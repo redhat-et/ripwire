@@ -11206,6 +11206,90 @@ inline void narrowTorchOpTargets( const IngestResult& ing, const HashMap<std::st
     keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].scope.empty(); } );
 }
 
+// ── A4-R5 cross-language FFI binding alias tables ────────────────────────────────────────────────
+// A pybind11 `m.def("name",&fn)` / extern-C decl / ctypes handle, captured syntactically at ingest,
+// becomes a FALLBACK alias edge consulted ONLY when the normal langCompatible ladder drops a call — so a
+// same-language local def ALWAYS wins (control-safe). All maps stay EMPTY on any binding-free corpus, so
+// the resolved graph — and the output — is byte-identical there. Targets are filtered to C-family defs
+// (the bound side is always C/C++). Deterministic: ing.bindingAliases is in a fixed total order.
+// N=2 is free (see buildGraph's byName: rw::svector<NodeId,1> and <NodeId,2> are both 16 B) and covers every
+// alias on both census corpora — measured max list length 1 and 2. An FFI alias naming three or more
+// C-family defs would be a genuinely ambiguous binding, not the common case.
+struct FfiAliasTables
+{
+    HashMap<std::string, rw::SmallVec<NodeId, 2>> pybind;         // Python-visible name → C/C++ def ids
+    HashMap<std::string, rw::SmallVec<NodeId, 2>> externC;        // extern-C symbol name  → C/C++ def ids
+    HashMap<std::string, char>                    ctypesHandle;   // "<fileId>#<var>"      → a ctypes CDLL handle var
+    HashMap<std::string, rw::SmallVec<NodeId, 2>> torchOp;        // TORCH-OP-BRIDGE "ns::op" → C/C++ def ids
+    bool active() const noexcept { return !pybind.empty() || !externC.empty() || !torchOp.empty(); }
+};
+inline FfiAliasTables buildFfiAliasTables( const IngestResult& ing, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName,
+                                           const HashMap<std::string, rw::SmallVec<NodeId, 2>>& canonByName, const HashMap<std::string, char>& classNames )
+{
+    FfiAliasTables t;
+    if( ing.bindingAliases.empty() )
+    {
+        return t;
+    }
+    PROFILE_SCOPE_DESCRIBE( "buildGraph/2i: FFI binding alias tables" );
+    std::string        sk;    // reused scope::name / "<fileId>#var" key buffer
+    std::vector<NodeId> tgt;
+    const auto pushCFamily = [ & ]( const rw::SmallVec<NodeId, 2>& srcIds )
+    {
+        for( NodeId c : srcIds )
+        {
+            if( ing.symbols[c].lang == Lang::Cpp || ing.symbols[c].lang == Lang::ObjC )
+            {
+                tgt.push_back( c );
+            }
+        }
+    };
+    for( const BindingAlias& ba : ing.bindingAliases )
+    {
+        if( ba.kind == BindKind::CtypesHandle )
+        {
+            sk.clear();  Narrower::appendUint( sk, ba.fileId );  sk.push_back( '#' );  sk.append( ba.aliasName );
+            t.ctypesHandle[ sk ] = 1;
+            continue;
+        }
+        tgt.clear();
+        if( !ba.targetScope.empty() )                        // prefer the scope::name canonical target
+        {
+            sk.clear();  sk.append( ba.targetScope ).append( "::" ).append( ba.targetName );
+            const auto cit = canonByName.find( sk );
+            if( cit != canonByName.end() )
+            {
+                pushCFamily( cit->second );
+            }
+        }
+        if( tgt.empty() )                                    // else the bare-name target
+        {
+            const auto bit = byName.find( ba.targetName );
+            if( bit != byName.end() )
+            {
+                pushCFamily( bit->second );
+            }
+        }
+        narrowTorchOpTargets( ing, classNames, ba, tgt );
+        if( tgt.empty() )
+        {
+            continue; // target not an in-repo C/C++ def → no alias edge
+        }
+        rw::SmallVec<NodeId, 2>& slot = ba.kind == BindKind::Pybind  ? t.pybind[ ba.aliasName ]
+                                      : ba.kind == BindKind::TorchOp ? t.torchOp[ ba.aliasName ]
+                                                                     : t.externC[ ba.aliasName ];
+        slot.insert( slot.end(), tgt.begin(), tgt.end() );
+    }
+    const auto dedup = [ & ]( HashMap<std::string, rw::SmallVec<NodeId, 2>>& m )
+    {
+        for( auto& [ k, v ] : m ) { sortutil::sortUnique( v ); }
+    };
+    dedup( t.pybind );
+    dedup( t.externC );
+    dedup( t.torchOp );
+    return t;
+}
+
 }   // namespace rw - closed so the resolve-worker SECTION below can reopen it at global scope, the
     // same mechanism as the ingest_*.h and verbs_*.h splits. It has to sit HERE rather than with the
     // includes at the top: it names every type declared above it (StdWrittenReceiverRule, ChaConeMemo,
@@ -11451,79 +11535,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         }
     }
 
-    // ── A4-R5 cross-language FFI binding alias tables ────────────────────────────────────────────────
-    // A pybind11 `m.def("name",&fn)` / extern-C decl / ctypes handle, captured syntactically at ingest,
-    // becomes a FALLBACK alias edge consulted ONLY when the normal langCompatible ladder drops a call — so a
-    // same-language local def ALWAYS wins (control-safe). All maps stay EMPTY on any binding-free corpus, so
-    // the resolved graph — and the output — is byte-identical there. Targets are filtered to C-family defs
-    // (the bound side is always C/C++). Deterministic: ing.bindingAliases is in a fixed total order.
-    // N=2 is free (see byName above: rw::svector<NodeId,1> and <NodeId,2> are both 16 B) and covers every
-    // alias on both census corpora — measured max list length 1 and 2. An FFI alias naming three or more
-    // C-family defs would be a genuinely ambiguous binding, not the common case.
-    HashMap<std::string, rw::SmallVec<NodeId, 2>> pybindAlias;    // Python-visible name → C/C++ def ids
-    HashMap<std::string, rw::SmallVec<NodeId, 2>> externCAlias;   // extern-C symbol name  → C/C++ def ids
-    HashMap<std::string, char>                    ctypesHandle;   // "<fileId>#<var>"      → a ctypes CDLL handle var
-    HashMap<std::string, rw::SmallVec<NodeId, 2>> torchOpAlias;   // TORCH-OP-BRIDGE "ns::op" → C/C++ def ids
-    if( !ing.bindingAliases.empty() )
-    {
-        PROFILE_SCOPE_DESCRIBE( "buildGraph/2i: FFI binding alias tables" );
-        std::string        sk;    // reused scope::name / "<fileId>#var" key buffer
-        std::vector<NodeId> tgt;
-        const auto pushCFamily = [ & ]( const rw::SmallVec<NodeId, 2>& srcIds )
-        {
-            for( NodeId c : srcIds )
-            {
-                if( ing.symbols[c].lang == Lang::Cpp || ing.symbols[c].lang == Lang::ObjC )
-                {
-                    tgt.push_back( c );
-                }
-            }
-        };
-        for( const BindingAlias& ba : ing.bindingAliases )
-        {
-            if( ba.kind == BindKind::CtypesHandle )
-            {
-                sk.clear();  Narrower::appendUint( sk, ba.fileId );  sk.push_back( '#' );  sk.append( ba.aliasName );
-                ctypesHandle[ sk ] = 1;
-                continue;
-            }
-            tgt.clear();
-            if( !ba.targetScope.empty() )                        // prefer the scope::name canonical target
-            {
-                sk.clear();  sk.append( ba.targetScope ).append( "::" ).append( ba.targetName );
-                const auto cit = canonByName.find( sk );
-                if( cit != canonByName.end() )
-                {
-                    pushCFamily( cit->second );
-                }
-            }
-            if( tgt.empty() )                                    // else the bare-name target
-            {
-                const auto bit = byName.find( ba.targetName );
-                if( bit != byName.end() )
-                {
-                    pushCFamily( bit->second );
-                }
-            }
-            narrowTorchOpTargets( ing, classNames, ba, tgt );
-            if( tgt.empty() )
-            {
-                continue; // target not an in-repo C/C++ def → no alias edge
-            }
-            rw::SmallVec<NodeId, 2>& slot = ba.kind == BindKind::Pybind  ? pybindAlias[ ba.aliasName ]
-                                          : ba.kind == BindKind::TorchOp ? torchOpAlias[ ba.aliasName ]
-                                                                         : externCAlias[ ba.aliasName ];
-            slot.insert( slot.end(), tgt.begin(), tgt.end() );
-        }
-        const auto dedup = [ & ]( HashMap<std::string, rw::SmallVec<NodeId, 2>>& m )
-        {
-            for( auto& [ k, v ] : m ) { sortutil::sortUnique( v ); }
-        };
-        dedup( pybindAlias );
-        dedup( externCAlias );
-        dedup( torchOpAlias );
-    }
-    const bool ffiActive = !pybindAlias.empty() || !externCAlias.empty() || !torchOpAlias.empty();
+    const FfiAliasTables ffi       = buildFfiAliasTables( ing, byName, canonByName, classNames );   // A4-R5 + TORCH-OP-BRIDGE
+    const bool           ffiActive = ffi.active();
 
     // P2-D one-hop type narrowing over the canonical scope::name map above (no new pass): Rule 1 pins `this->m()` / `self.m()` to the caller's enclosing class; Rule 2
     // pins `x.m()` to the variable's type (a parameter's through the lexical table); Rule 3 pins a call to the ONE included file defining it — all BEFORE the spray. See resolve.h.
@@ -12087,8 +12100,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             .implementorsOpen = implementorsOpen, .callResultAt = callResultAt, .returnTypesAt = returnTypesAt,
             .externalVeto = wExternalVeto, .extVeto = extVeto, .builtinGate = wBuiltinGate, .falseEdges = wFalseEdges,
             .jsImports = jsImports, .pyImportPins = pyImportPins, .pyScopes = pyScopes, .fnBinds = fnBinds,
-            .fnBindActive = fnBindActive, .pybindAlias = pybindAlias, .externCAlias = externCAlias, .torchOpAlias = torchOpAlias,
-            .ctypesHandle = ctypesHandle, .ffiActive = ffiActive,
+            .fnBindActive = fnBindActive, .pybindAlias = ffi.pybind, .externCAlias = ffi.externC, .torchOpAlias = ffi.torchOp,
+            .ctypesHandle = ffi.ctypesHandle, .ffiActive = ffiActive,
             .mdLinks = mdLinks, .anyMarkdownLink = anyMarkdownLink,
             .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop,
             .javaTypeMembers = sharedMemos.javaTypeMembers, .javaCanonSplit = sharedMemos.javaCanonSplit, .ownerClassBit = sharedMemos.ownerClassBit } );
