@@ -32,7 +32,7 @@
 #include "quality.h"              // shaKeyedCachePath / cacheRootKeyHex / readQSnapBlob / atomicWriteFile
 #include "warmsnap.h"             // statSig / Out
 #include "model.h"
-#include "infra/emit.h"   // rw::formatTo — the answer row's key
+#include "infra/sharedOnce.h"   // sharedOnce — the signature, lstat'd once per probe
 #include "infra/os.h"
 #include "infra/sortutil.h"
 #include "infra/Diagnostics.h"
@@ -64,9 +64,7 @@ inline std::uint64_t treeSignature( const IngestResult& ing, const std::string& 
 
 inline std::string answerKey( std::uint64_t signature )
 {
-    char key[ 64 ];
-    rw::formatTo( key, sizeof( key ), "rename-probe clean {:016x}", static_cast<unsigned long long>( signature ) );
-    return key;
+    return "rename-probe clean " + quality::hex16( signature );
 }
 
 // Whether the changed-path listing names no indexed path (false on a git-quoted line: it cannot be matched).
@@ -173,11 +171,7 @@ public:
 private:
     std::uint64_t signature()
     {
-        if( !sig_ )
-        {
-            sig_ = treeSignature( ing_, root_ );
-        }
-        return *sig_;
+        return sharedOnce( sig_, [ this ] { return treeSignature( ing_, root_ ); } );
     }
 
     const IngestResult&                  ing_;

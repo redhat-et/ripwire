@@ -154,7 +154,9 @@ rn_case untracked "git rm -q --cached app/cfg.py && $REN"
 echo "[M] mutation controls"
 RIPWIRE_TEST_NOTFOUND_MUTANT=noexternal RIPWIRE_STATS=1 "$BIN" "$PY" --callers=init_logger >"$DIR/out" 2>"$DIR/err"
 spawns "$DIR/err" callers
-if grep -qF 'external="1"' "$DIR/out"; then no "[M-noexternal] the mutant still answered external"; else ok "[M-noexternal] dropping the external check loses the answer (git_spawns=${n:-none})"; fi
+if ! grep -qF 'found="0"' "$DIR/out"; then no "[M-noexternal] the mutant printed no not-found answer to read"
+elif grep -qF 'external="1"' "$DIR/out"; then no "[M-noexternal] the mutant still answered external"
+else ok "[M-noexternal] dropping the external check loses the answer (git_spawns=${n:-none})"; fi
 RIPWIRE_TEST_NOTFOUND_MUTANT=probeclean RIPWIRE_STATS=1 "$BIN" "$PY" --callers=parse_user_records >"$DIR/out" 2>"$DIR/err"
 spawns "$DIR/err" callers
 if [ -n "$n" ] && [ "$n" -gt 0 ]; then ok "[M-probeclean] re-enabling the probe on a clean tree spawns git again (git_spawns=$n)"; else no "[M-probeclean] the mutant spawned no git child (${n:-no stats line})"; fi
