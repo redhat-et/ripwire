@@ -385,6 +385,16 @@ inline bool pythonImportBindOf( TSNode namesNode, TSNode aliasNode, std::string_
     return true;
 }
 
+// TS-EXPORT-PINS: `node` has a `type` keyword child — `export type { a } from` (the statement) or `export { type a } from` (the specifier).
+inline bool hasDirectTypeToken( TSNode node )
+{
+    for( std::uint32_t i = 0; !ts_node_is_null( node ) && i < ts_node_child_count( node ); ++i )
+    {
+        if( kindIs( ts_node_type( ts_node_child( node, i ) ), "type" ) ) { return true; }
+    }
+    return false;
+}
+
 // Web (lane alias-import): a RE-EXPORT — `export { a [as b] } from 'm'` (one record per specifier) and `export * from 'm'`. The
 // tags query captures the specifier's `name:` (with its `alias:` when written) or, for a star, the `source:` string itself. The
 // record binds no local name: var = the exported spelling ("*" for a star), typeName = the module, importedName = the name taken
@@ -409,15 +419,7 @@ inline bool webReexportBindOf( TSNode namesNode, TSNode aliasNode, std::string_v
     out.importedName = star || namespc ? std::string( kStar ) : std::string( nodeTextOf( namesNode, src ) );
     out.target       = std::string( pattern::stripQuotePair( nodeTextOf( fieldChild( out.directive, NodeField::Source ), src ) ) );
     // TS-EXPORT-PINS: a type-only re-export is recorded with isFromAssignment, so graph.h's import pin never follows it to a value
-    const auto hasTypeToken = []( TSNode node )
-    {
-        for( std::uint32_t i = 0; !ts_node_is_null( node ) && i < ts_node_child_count( node ); ++i )
-        {
-            if( kindIs( ts_node_type( ts_node_child( node, i ) ), "type" ) ) { return true; }
-        }
-        return false;
-    };
-    out.typeOnly = hasTypeToken( out.directive ) || ( !star && !namespc && hasTypeToken( parentOf( namesNode ) ) );
+    out.typeOnly = hasDirectTypeToken( out.directive ) || ( !star && !namespc && hasDirectTypeToken( parentOf( namesNode ) ) );
     return true;
 }
 
