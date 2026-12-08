@@ -2568,8 +2568,8 @@ struct FileHealth
                                       // errBytes above always describe the parse extraction actually read.
     std::uint32_t useBoundsBlanked = 0;   // its Rust layer (src/rustusebounds.h): precise-capturing use<..> bounds
                                           // blanked for the ADOPTED parse; 0 ⇒ the first parse was kept
-    std::uint32_t nlBytes   = 0;   // MINIFIED-LEX: '\n' bytes in the same leading sample as wsBytes (ingest.h isMinifiedHealth's
-                                   // long-line condition: a file of short import lines is not a bundle however few spaces it has)
+    std::uint32_t minifiedLineBytes = 0;   // MINIFIED-LEX: bytes on the file's minified lines (ingest_crawl.h minifiedLineSpans): long,
+                                           // packed code, its string literals and comments set aside. ingest.h hasMinifiedLines / isMinifiedHealth
 
     bool operator==( const FileHealth& ) const noexcept = default;   // the parse pool's "blob already holds this record" test
 };

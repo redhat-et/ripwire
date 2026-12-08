@@ -583,6 +583,161 @@ bool isDenylistedName( std::string_view name ) noexcept
 
 // (looksBinary moved to ingest.h as rw::looksBinary — unqualified lookup below still finds it, same namespace.)
 
+// MINIFIED-LEX, per line (owner 12-08: "yes, switch it to per-line"). A line is MINIFIED when it is long, packed CODE: at least
+// kMinifiedMinLineBytes, under kMinifiedWsPerMille whitespace, and — in a code language — still both once its string
+// literals, regex literals and comments are set aside. A base64 table in a string, a long regex, a long comment or an inline source map is data, so its
+// line stays indexed; so does every line that is unsure (precision over recall). Only a CODE language has minified lines: in
+// JSON / YAML / TOML / Markdown the literals are the content, a packed line is data, and its keys stay indexed (the RECALL arm
+// found package.json script keys among the drops a data-file rule made). The parse pool (ingest_parsepool.h
+// pruneMinifiedLineFacts) drops the nested defs that start on a minified line and the references, binds and route uses on
+// it; every other line of the file is indexed.
+using ByteSpans = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+
+inline bool isLiteralOrCommentNode( TSNode n )
+{
+    if( !ts_node_is_named( n ) )
+    {
+        return false;
+    }
+    const std::string_view type = ts_node_type( n );   // a regex literal is data too: openclaw's 2.5 KB route and phrase patterns
+    return type.ends_with( "string" ) || type.ends_with( "string_literal" ) || type.ends_with( "comment" ) || type.ends_with( "regex" )
+        || type.ends_with( "regex_literal" );
+}
+
+inline std::uint32_t asciiWhitespaceIn( std::string_view text ) noexcept
+{
+    std::uint32_t blanks = 0;   // a line's own bytes: no '\n'
+    for( const char c : text )
+    {
+        switch( c )
+        {
+            case ' ': case '\t': case '\r': case '\f': case '\v':
+                ++blanks;
+                break;
+            default:
+                break;
+        }
+    }
+    return blanks;
+}
+
+inline bool packedPerMille( std::uint64_t wsBytes, std::uint64_t judgedBytes ) noexcept
+{
+    return judgedBytes >= kMinifiedMinLineBytes && wsBytes * 1000ull < std::uint64_t( kMinifiedWsPerMille ) * judgedBytes;
+}
+
+// one candidate line: [start, end) without its '\n', its whitespace, and the literal/comment share of both
+struct PackedLine
+{
+    std::uint32_t start = 0, end = 0, ws = 0, literalBytes = 0, literalWs = 0;
+};
+
+// the long, low-whitespace lines: the only ones the literal walk below looks at (most files have none)
+inline std::vector<PackedLine> longPackedLines( std::string_view bytes )
+{
+    std::vector<PackedLine> lines;
+    for( std::size_t start = 0; start < bytes.size(); )
+    {
+        const std::size_t newline = bytes.find( '\n', start );
+        const std::size_t end     = newline == std::string_view::npos ? bytes.size() : newline;
+        if( end - start >= kMinifiedMinLineBytes )
+        {
+            const std::uint32_t ws = asciiWhitespaceIn( bytes.substr( start, end - start ) );
+            if( packedPerMille( ws, end - start ) )
+            {
+                lines.push_back( { std::uint32_t( start ), std::uint32_t( end ), ws } );
+            }
+        }
+        start = end + 1;
+    }
+    return lines;
+}
+
+// adds a literal/comment node's overlap with the candidate lines (ascending, disjoint) to their literal tallies; false ⇒ the
+// node overlaps none of them, so nothing beneath it can either
+inline bool tallyLiteralOverlap( std::vector<PackedLine>& lines, std::string_view bytes, TSNode n, bool literal )
+{
+    const std::uint32_t nodeStart = ts_node_start_byte( n );
+    const std::uint32_t nodeEnd   = ts_node_end_byte( n );
+    auto line = rw::sortutil::upperBound( lines.begin(), lines.end(), nodeStart, std::less<>{}, &PackedLine::end );   // the first line ending past it
+    if( line == lines.end() || line->start >= nodeEnd )
+    {
+        return false;
+    }
+    for( ; literal && line != lines.end() && line->start < nodeEnd; ++line )
+    {
+        const std::uint32_t lo = std::max( nodeStart, line->start );
+        const std::uint32_t hi = std::min( nodeEnd, line->end );
+        line->literalBytes += hi - lo;
+        line->literalWs    += asciiWhitespaceIn( bytes.substr( lo, hi - lo ) );
+    }
+    return true;
+}
+
+// ONE walk of the tree that skips every subtree no candidate line overlaps and stops at each literal or comment
+inline void tallyLiteralBytes( TSNode root, std::string_view bytes, std::vector<PackedLine>& lines )
+{
+    TSTreeCursor cursor  = ts_tree_cursor_new( root );
+    bool         descend = true;
+    const auto   visit   = [ & ]
+    {
+        const TSNode n       = ts_tree_cursor_current_node( &cursor );
+        const bool   literal = isLiteralOrCommentNode( n );
+        return tallyLiteralOverlap( lines, bytes, n, literal ) && !literal;
+    };
+    for( ;; )
+    {
+        if( descend && ts_tree_cursor_goto_first_child( &cursor ) )
+        {
+            descend = visit();
+            continue;
+        }
+        while( !ts_tree_cursor_goto_next_sibling( &cursor ) )
+        {
+            if( !ts_tree_cursor_goto_parent( &cursor ) )
+            {
+                ts_tree_cursor_delete( &cursor );
+                return;
+            }
+        }
+        descend = visit();
+    }
+}
+
+// THE per-line verdict: the file's minified lines, ascending ([start, end) byte spans, newline excluded)
+inline ByteSpans minifiedLineSpans( TSNode root, std::string_view bytes, Lang lang )
+{
+    if( !isCodeLang( lang ) || ts_node_is_null( root ) )   // model.h: a data or doc language has no minified line
+    {
+        return {};
+    }
+    std::vector<PackedLine> lines = longPackedLines( bytes );
+    if( !lines.empty() )
+    {
+        tallyLiteralBytes( root, bytes, lines );
+    }
+    ByteSpans spans;
+    for( const PackedLine& l : lines )
+    {
+        if( packedPerMille( l.ws - l.literalWs, ( l.end - l.start ) - l.literalBytes ) )
+        {
+            spans.emplace_back( l.start, l.end );
+        }
+    }
+    return spans;
+}
+
+// FileHealth::minifiedLineBytes: the bytes on the file's minified lines, saturating (the parse pool sets it beside the health)
+inline std::uint32_t minifiedLineBytesOf( TSNode root, std::string_view bytes, Lang lang )
+{
+    std::uint64_t minifiedBytes = 0;
+    for( const auto& [lineStart, lineEnd] : minifiedLineSpans( root, bytes, lang ) )
+    {
+        minifiedBytes += lineEnd - lineStart;
+    }
+    return std::uint32_t( std::min<std::uint64_t>( minifiedBytes, 0xFFFFFFFFull ) );
+}
+
 // §L1 — PARSE HEALTH, measured on the tree the ingest ALREADY built (no second parse, no second read).
 //
 // What it answers: of the files that ARE in the index, which ones did the parser only partly understand,
@@ -615,7 +770,6 @@ FileHealth measureFileHealth( TSNode root, std::string_view bytes )
     // lets the ERROR walk below dedup against them with std::lower_bound instead of a per-span scan.
     const std::size_t         sample = bytes.size() < kHealthWsSampleBytes ? bytes.size() : kHealthWsSampleBytes;
     std::uint32_t              ws    = 0;
-    std::uint32_t              nl    = 0;
     std::vector<std::uint32_t> badUtf8Positions;
     for( std::size_t i = 0; i < sample; )
     {
@@ -633,12 +787,10 @@ FileHealth measureFileHealth( TSNode root, std::string_view bytes )
             {
                 ++ws;
             }
-            nl += ( c == '\n' ) ? 1u : 0u;
         }
         i += std::size_t( seqLen );
     }
     h.wsBytes = ws;
-    h.nlBytes = nl;
 
     // Invalid UTF-8 in the leading sample is unparseable content by construction, but tree-sitter's own
     // error recovery does not reliably surface it as an ERROR/MISSING node (a garbage byte run can be

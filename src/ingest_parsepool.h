@@ -541,13 +541,14 @@ inline bool parseWorkerMayClaim( memguard::Watch& watch, bool reportFinished, un
     return !watch.isStopped() && ( t == 0 || !watch.oneWorkerOnly() );
 }
 
-// MINIFIED-LEX (owner 12-07: "drop minified symbols but keep the file listed"). A minified-suspect file (ingest.h
-// isMinifiedHealth) keeps its TOP-LEVEL defs — a def no other def and no function of the file encloses — so an exported name stays findable
-// and its importers still resolve; its nested defs, the bindings and route uses inside them, and every reference from the
-// file are dropped before the defs' lex stats are built. vllm's swagger-ui-bundle.js nests ~6.8 K function scopes on one
-// line: names like Mn/Re, ~46 K mostly name-only edges, and ~450 MiB of nested subtoken rows that cost the cold peak and the
-// blob. The file stays crawled, hashed, listed (--skipped why=minified-suspect) and searchable by --grep. Also counted for
-// RIPWIRE_STATS (`[mem] minified`).
+// MINIFIED-LEX (owner 12-07: "drop minified symbols but keep the file listed"; 12-08: "yes, switch it to per-line"). On a
+// MINIFIED LINE (ingest_crawl.h minifiedLineSpans: long, packed code once its literals and comments are set aside) the nested
+// defs that start there go — a top-level def (no other def and no function of the file encloses it) stays, so an exported name
+// stays findable and its importers still resolve — with the references, binds and route uses on the line and the binds and
+// route uses inside a dropped def, all before the defs' lex stats are built. Every other line of the file is indexed in full.
+// vllm's swagger-ui-bundle.js nests ~6.8 K function scopes on one line: names like Mn/Re, ~46 K mostly name-only edges, and
+// ~450 MiB of nested subtoken rows that cost the cold peak and the blob. The file stays crawled, hashed, listed (--skipped
+// why=minified-suspect) and searchable by --grep. Also counted for RIPWIRE_STATS (`[mem] minified`).
 struct MinifiedPruneTotals
 {
     std::atomic<std::size_t> files{ 0 }, defsDropped{ 0 }, refsDropped{ 0 }, bindsDropped{ 0 };
@@ -603,8 +604,8 @@ inline std::vector<std::pair<std::uint32_t, std::uint32_t>> outermostFunctionSpa
 inline const std::pair<std::uint32_t, std::uint32_t>* spanStartingAtOrBefore( const std::vector<std::pair<std::uint32_t, std::uint32_t>>& spans,
                                                                               std::uint32_t byte )
 {
-    const auto after = std::upper_bound( spans.begin(), spans.end(), byte,
-                                         []( std::uint32_t b, const std::pair<std::uint32_t, std::uint32_t>& span ) { return b < span.first; } );
+    const auto after = rw::sortutil::upperBound( spans.begin(), spans.end(), byte, std::less<>{},
+                                                 []( const std::pair<std::uint32_t, std::uint32_t>& span ) { return span.first; } );
     return after == spans.begin() ? nullptr : &*( after - 1 );
 }
 
@@ -701,28 +702,80 @@ inline std::size_t eraseFlaggedDefs( std::vector<RawDef>& defs, std::size_t firs
     return dropped;
 }
 
-// A minified-suspect file (ingest.h isMinifiedHealth) keeps its top-level defs only: the nested defs go, with their lex postings
-// (finishNewDefs never sees them), every call reference of the file, and the binds / route uses inside a dropped def. The file
-// itself stays in the listing and in --grep (owner 12-07: "yes, drop minified symbols but keep the file listed").
-inline void keepTopLevelFactsOnly( RawFacts& out, std::uint32_t fileId, std::size_t firstNewDefIndex, TSNode root )
+// THE TEST SEAM: RIPWIRE_TEST_MINIFIED_DROPS (any non-empty value) prints one `[minified-drop] path:line name` stderr line per
+// def the per-line rule drops, so test/minifiedlexpeakcheck.sh arm RECALL can list them over real repos; the value `keep` lists
+// them and drops nothing, the no-minified-rule parse arm D compares a blob against.
+enum class MinifiedDropSeam : std::uint8_t { Off, List, ListAndKeep };
+inline MinifiedDropSeam minifiedDropSeam() noexcept
 {
-    const std::vector<std::uint8_t>                          nested  = nestedDefFlags( out, firstNewDefIndex, root );
-    const std::vector<std::pair<std::uint32_t, std::uint32_t>> dropped = flaggedDefSpans( out.defs, firstNewDefIndex, nested );
-    const auto insideDropped = [ & ]( std::uint32_t byte )
+    static const MinifiedDropSeam seam = []
     {
-        const auto* span = spanStartingAtOrBefore( dropped, byte );
-        return span != nullptr && byte < span->second;
-    };
-    const std::size_t defsDropped  = eraseFlaggedDefs( out.defs, firstNewDefIndex, nested );
-    const std::size_t refsDropped  = std::erase_if( out.refs, [ & ]( const RawRef& r ) { return r.fileId == fileId; } );
-    const std::size_t bindsDropped = std::erase_if( out.binds, [ & ]( const RawBind& b ) { return b.fileId == fileId && insideDropped( b.startByte ); } );
-    std::erase_if( out.routeUses, [ & ]( const RawRouteUse& u ) { return u.fileId == fileId && insideDropped( u.startByte ); } );
+        const char* const value = std::getenv( "RIPWIRE_TEST_MINIFIED_DROPS" );
+        if( value == nullptr || *value == '\0' )
+        {
+            return MinifiedDropSeam::Off;
+        }
+        return std::string_view( value ) == "keep" ? MinifiedDropSeam::ListAndKeep : MinifiedDropSeam::List;
+    }();
+    return seam;
+}
+
+inline bool insideSpans( const ByteSpans& spans, std::uint32_t byte )
+{
+    const auto* span = spanStartingAtOrBefore( spans, byte );
+    return span != nullptr && byte < span->second;
+}
+
+// One parsed file as the minified-line prune sees it: its defs are out.defs[firstNewDefIndex..]; `path` names it for the test seam alone.
+struct MinifiedPruneFile
+{
+    std::uint32_t    fileId           = 0;
+    std::size_t      firstNewDefIndex = 0;
+    TSNode           root{};
+    std::string_view bytes;
+    std::string_view path;
+};
+
+// The file's facts on its minified lines (above): call only when its health holds some (hasMinifiedLines).
+inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file, const ByteSpans& minifiedLines )
+{
+    std::vector<std::uint8_t> dropDef = nestedDefFlags( out, file.firstNewDefIndex, file.root );
+    for( std::size_t defIndex = file.firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
+    {
+        std::uint8_t& drop = dropDef[ defIndex - file.firstNewDefIndex ];
+        drop = std::uint8_t( drop != 0 && insideSpans( minifiedLines, out.defs[defIndex].startByte ) );
+        if( drop != 0 && minifiedDropSeam() != MinifiedDropSeam::Off )
+        {
+            rw::emitTo( stderr, "[minified-drop] {}:{} {}\n", file.path, out.defs[defIndex].line, out.defs[defIndex].name );
+        }
+    }
+    if( minifiedDropSeam() == MinifiedDropSeam::ListAndKeep )
+    {
+        return;
+    }
+    const std::uint32_t fileId  = file.fileId;
+    const ByteSpans     dropped = flaggedDefSpans( out.defs, file.firstNewDefIndex, dropDef );
+    const auto          deadAt  = [ & ]( std::uint32_t byte ) { return insideSpans( minifiedLines, byte ) || insideSpans( dropped, byte ); };
+    const std::size_t defsDropped  = eraseFlaggedDefs( out.defs, file.firstNewDefIndex, dropDef );
+    const std::size_t refsDropped  = std::erase_if( out.refs, [ & ]( const RawRef& r ) { return r.fileId == fileId && insideSpans( minifiedLines, r.startByte ); } );
+    const std::size_t bindsDropped = std::erase_if( out.binds, [ & ]( const RawBind& b ) { return b.fileId == fileId && deadAt( b.startByte ); } );
+    std::erase_if( out.routeUses, [ & ]( const RawRouteUse& u ) { return u.fileId == fileId && deadAt( u.startByte ); } );
 
     MinifiedPruneTotals& totals = minifiedPruneTotals();
     totals.files.fetch_add( 1, std::memory_order_relaxed );
     totals.defsDropped.fetch_add( defsDropped, std::memory_order_relaxed );
     totals.refsDropped.fetch_add( refsDropped, std::memory_order_relaxed );
     totals.bindsDropped.fetch_add( bindsDropped, std::memory_order_relaxed );
+}
+
+// the parse pool's one call: only a file whose health counted minified lines pays for finding them again
+inline void pruneMinifiedLinesOf( RawFacts& out, const FileHealth& health, Lang lang, const MinifiedPruneFile& file )
+{
+    if( !hasMinifiedLines( health ) )
+    {
+        return;
+    }
+    pruneMinifiedLineFacts( out, file, minifiedLineSpans( file.root, file.bytes, lang ) );
 }
 
 inline void runParseWorker( ParsePoolShared& sh, unsigned t )
@@ -813,10 +866,8 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                                           out.refs, tagsShortfall );
                 } );
                 notePartialExtract( scan, pending.fileId, tagsShortfall, pending.bytes.size() );
-                if( isMinifiedHealth( scan.health[ pending.fileId ] ) )
-                {
-                    keepTopLevelFactsOnly( out, pending.fileId, firstNewDefIndex, root );   // MINIFIED-LEX: before the defs' lex stats
-                }
+                pruneMinifiedLinesOf( out, scan.health[ pending.fileId ], pending.le->lang,
+                                      { pending.fileId, firstNewDefIndex, root, pending.bytes, sh.files[ pending.fileId ] } );   // MINIFIED-LEX: before the defs' lex stats
                 finishNewDefs( out.defs, firstNewDefIndex, pending.bytes );   // B0.2: bytes still in memory
                 ts_tree_delete( pending.tree );
                 pending.tree = nullptr;
@@ -1037,6 +1088,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
 
                 // §L1 — before `bytes` can be moved below. May swap `tree` for the member-macro re-parse (macroreparse.h).
                 scan.health[ fileId ] = measureHealthAdoptingMemberMacroReparse( pg.p, le->lang, bytes, tree, macroWork );
+                scan.health[ fileId ].minifiedLineBytes = minifiedLineBytesOf( ts_tree_root_node( tree.get() ), bytes, le->lang );   // MINIFIED-LEX
                 const TSNode root = ts_tree_root_node( tree.get() );
                 // #72 follow-up: ONE preprocdead.h walk per file, shared by both capture drivers. It must
                 // be taken from the ADOPTED tree (the member-macro re-parse may have swapped it just
@@ -1074,10 +1126,8 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                                           out.refs, shortfall );
                 } );
                 notePartialExtract( scan, fileId, shortfall, bytes.size() );
-                if( isMinifiedHealth( scan.health[ fileId ] ) )
-                {
-                    keepTopLevelFactsOnly( out, static_cast<std::uint32_t>( fileId ), firstNewDefIndex, root );   // MINIFIED-LEX: before the defs' lex stats
-                }
+                pruneMinifiedLinesOf( out, scan.health[ fileId ], le->lang,
+                                      { static_cast<std::uint32_t>( fileId ), firstNewDefIndex, root, bytes, path } );   // MINIFIED-LEX: before the defs' lex stats
                 finishNewDefs( out.defs, firstNewDefIndex, bytes );   // B0.2: bytes still in memory
             }
         }

@@ -2447,7 +2447,7 @@ SkipHealthReport classifySkipHealth( const rw::IngestResult& ing )
         // below are false at 0 bytes), so such a file is rowed only if it still holds a flagged definition — never hidden.
         out.unmeasured += h.fileBytes == 0 ? 1u : 0u;
         const bool          degraded = rw::fileParseDegraded( ing, f );   // the ONE predicate (model.h) — grep + refusals route through it too
-        const bool          minified = rw::isMinifiedHealth( h );            // likewise the one minified verdict (ingest.h) --lint's order reads
+        const bool          minified = rw::hasMinifiedLines( h );            // likewise the one minified-line verdict (ingest.h); --lint's isMinifiedHealth implies it
         const bool          blanked  = rw::isMacroBlankedHealth( h );   // member-macro re-parse: rowed even when the adopted parse is clean
         const bool          useBlank = rw::isUseBoundsBlankedHealth( h );   // its Rust layer: the same rule
         out.degraded += degraded ? 1u : 0u;

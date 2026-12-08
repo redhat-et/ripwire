@@ -431,7 +431,7 @@ public:
         const std::size_t docStart  = docCommentStartVia( src, bodyStart, [ & ]( std::size_t pos ) noexcept
         {
             // the last '\n' strictly before pos, plus one — or 0
-            const auto after = std::lower_bound( newlines_.begin(), newlines_.end(), std::uint32_t( pos ) );
+            const auto after = rw::sortutil::lowerBound( newlines_.begin(), newlines_.end(), std::uint32_t( pos ) );
             return after == newlines_.begin() ? std::size_t( 0 ) : std::size_t( *( after - 1 ) ) + 1;
         } );
         const bool hasDoc  = bodyStart > docStart;
@@ -512,8 +512,8 @@ private:
 
     void addField( std::size_t fieldStart, std::size_t fieldEnd, std::uint32_t weight, RawDefLex& out )
     {
-        const auto first = std::lower_bound( tokStart_.begin(), tokStart_.end(), std::uint32_t( fieldStart ) );
-        const auto last  = std::lower_bound( first, tokStart_.end(), std::uint32_t( fieldEnd ) );
+        const auto first = rw::sortutil::lowerBound( tokStart_.begin(), tokStart_.end(), std::uint32_t( fieldStart ) );
+        const auto last  = rw::sortutil::lowerBound( first, tokStart_.end(), std::uint32_t( fieldEnd ) );
         const std::size_t lo = std::size_t( first - tokStart_.begin() );
         const std::size_t hi = std::size_t( last - tokStart_.begin() );
         for( std::size_t k = lo; k < hi; ++k )
