@@ -382,7 +382,6 @@ REGISTRY
 # The allocations S1 reports inside a reader function whose size is NOT a decoded count, with why.
 cat > "$TMP/s1_allow.tsv" <<'S1ALLOW'
 ingest_cache.h	finishCacheBlob	entryCount	writer: entryCount counts the in-memory records being written, not a decoded field
-ingest_cache.h	saveCache	slotCount	writer: slotCount sizes the table from the in-memory plan, not a decoded field
 S1ALLOW
 # The short-circuited closes S2 refuses, registered with why. Empty: the one row this held (saveCache) excused a live
 # instance of B1's exact shape until #250 made its fclose unconditional, and a stale row now fails the gate.
