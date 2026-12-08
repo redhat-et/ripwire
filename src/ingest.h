@@ -152,24 +152,25 @@ constexpr std::uint32_t kMinifiedWsPerMille    = 70;    // ws_freq < 0.070 ⇒ m
 // frequency, and flagging it would bury the real bundles under noise. Files under this size are never
 // flagged, and the floor is disclosed in the verb's legend.
 constexpr std::size_t   kMinifiedMinBytes      = 256;
-// …and only when the sample's lines are LONG: at least this many bytes per line (sample / (newlines + 1)), i.e. at most 3 line
-// breaks in 4 KB. Whitespace share alone flags ordinary source whose first 4 KB is import lines (openclaw's 443 KB
-// ChatController.kt at 44 B/line, llm-d's runner.go at 49 B/line, doctest.cpp): across vllm, vllm-omni, the llm-d scheduler,
-// openclaw and ripwire it flagged 123 code files, and with this condition 11, every one a bundle or a one-line blob
-// (MINIFIED-LEX scan, 12-07). A minified-suspect file keeps only its top-level defs (ingest_parsepool.h keepTopLevelFactsOnly),
-// so a false positive costs real symbols: this condition is what makes the verdict safe to act on.
+// A MINIFIED LINE (ingest_crawl.h minifiedLineSpans) holds at least this many bytes of packed code, its string literals and
+// comments set aside, under kMinifiedWsPerMille whitespace. Whitespace share alone flags ordinary source whose first 4 KB is
+// import lines (openclaw's 443 KB ChatController.kt at 44 B/line, llm-d's runner.go at 49 B/line, doctest.cpp); a whole-file
+// verdict flagged real code that carries one base64 table (openclaw's test/fixtures/media-playback.ts) and dropped its
+// symbols. Judged per line, only the minified lines lose facts (ingest_parsepool.h pruneMinifiedLineFacts).
 constexpr std::size_t   kMinifiedMinLineBytes  = 1000;
 
-// THE minified-suspect verdict on one file's recorded health: the leading sample's whitespace share under kMinifiedWsPerMille,
-// in lines of at least kMinifiedMinLineBytes, once the file holds kMinifiedMinBytes. --skipped's why="minified-suspect" (verbs_report.h classifySkipHealth) and --lint's
-// order (verbs_lint.h lintShippedFiles) both read it here, so the two can never disagree about which file is minified.
-// fileBytes == 0 (not measured) is never minified: the size floor is false at 0.
+// --skipped's why="minified-suspect" (verbs_report.h classifySkipHealth): the file holds at least one minified line, so some of
+// its nested defs and references were not indexed. fileBytes == 0 (not measured) never is: the size floor is false at 0.
+inline bool hasMinifiedLines( const FileHealth& h ) noexcept
+{
+    return h.fileBytes >= kMinifiedMinBytes && h.minifiedLineBytes > 0;
+}
+
+// THE minified-FILE verdict: at least half its bytes on minified lines — a bundle, not source with one packed line in it.
+// --lint's order (verbs_lint.h lintShippedFiles) reads it, so a file it calls shipped is one --skipped also rows.
 inline bool isMinifiedHealth( const FileHealth& h ) noexcept
 {
-    const std::size_t   sample   = h.fileBytes < kHealthWsSampleBytes ? h.fileBytes : kHealthWsSampleBytes;
-    const std::uint32_t wsPerMil = sample == 0 ? 1000u : std::uint32_t( ( std::uint64_t( h.wsBytes ) * 1000ull ) / sample );
-    const std::size_t   lineBytes = sample / ( std::size_t( h.nlBytes ) + 1u );
-    return h.fileBytes >= kMinifiedMinBytes && wsPerMil < kMinifiedWsPerMille && lineBytes >= kMinifiedMinLineBytes;
+    return hasMinifiedLines( h ) && std::uint64_t( h.minifiedLineBytes ) * 2u >= h.fileBytes;
 }
 
 // Extensions that are NOT source or text, so their absence from the index is not a disclosure the reader

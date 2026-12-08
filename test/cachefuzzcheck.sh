@@ -19,7 +19,7 @@
 #     [13:21) u64 blobWriteNs         [21:25) u32 entryCount
 #   RECORDS, [25, tableOffset), ascending pathHash:
 #     u32 pathLen, pathBytes, u64 contentHash, u64 sizeBytes, u64 mtimeNs, u64 ctimeNs,
-#     7x u32 FileHealth (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes), [rich: u32 dictCount + dict], u32 defCount, [def records], ...
+#     7x u32 FileHealth (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes, v62 minifiedLineBytes in that slot), [rich: u32 dictCount + dict], u32 defCount, [def records], ...
 #   OFFSET TABLE, entryCount x 32 B at tableOffset:
 #     u64 pathHash, u64 recOffset, u64 contentHash, u32 recLength, u32 recSum
 #   TRAILER, last 24 B: u64 tableOffset, u32 entryCount, u32 reserved, u64 tableSum
@@ -210,7 +210,7 @@ hash_off  = path_off + path_len
 size_off  = hash_off + 8
 mtime_off = size_off + 8
 ctime_off = mtime_off + 8
-hd_off    = ctime_off + 8 + 28   # past ctimeNs and the seven FileHealth u32s (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes): the v49 HEAD's family counts (defs first)
+hd_off    = ctime_off + 8 + 28   # past ctimeNs and the seven FileHealth u32s (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes — v62 minifiedLineBytes): the v49 HEAD's family counts (defs first)
 nd_off    = hd_off + 9 * 4       # past the nine head family counts (v51): the BODY's LEAN def-record count (readFileRecord's first count)
 
 mutations = {}

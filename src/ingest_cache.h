@@ -172,7 +172,9 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 61;           // 61: lane minified-lex — the FILE record gains a seventh FileHealth u32, nlBytes (the
+constexpr std::uint32_t kCacheVersion = 62;           // 62: lane minified-lex per line — the seventh FileHealth u32 now holds minifiedLineBytes (bytes
+                                                      //     on minified lines, ingest_crawl.h minifiedLineSpans); same shape, new meaning.
+                                                      // 61: lane minified-lex — the FILE record gains a seventh FileHealth u32, nlBytes (the
                                                       //     leading sample's newlines: isMinifiedHealth's long-line condition), after useBoundsBlanked.
                                                       // 60: lane qd-debug-leftover — the construct hits gain the debug-print shape tag
                                                       //     (lintrules.h kConstructShapeTags, appended); an older record lacks those hits.
@@ -415,7 +417,11 @@ constexpr std::uint32_t kCacheVersion = 61;           // 61: lane minified-lex �
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 374;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 376;          // bump on any grammar/.scm/extraction change
+                                                      // 376 = 2026-12-08, lane minified-lex per line (rich file tag 377; owner 12-08 "yes, switch it to per-line"):
+                                                      //   only a MINIFIED LINE (long, packed code once its string literals and comments are set aside: ingest_crawl.h
+                                                      //   minifiedLineSpans) loses facts — the nested defs that start on it and the references, binds and route uses on
+                                                      //   it (ingest_parsepool.h pruneMinifiedLineFacts); every other line is indexed in full. kCacheVersion 62.
                                                       // 374 = 2026-12-07, lane minified-lex (rich file tag 375): a minified-suspect file (ingest.h isMinifiedHealth,
                                                       //   now with its long-line condition) keeps only its top-level defs; its nested defs, the bindings and route
                                                       //   uses inside them and every reference from the file are dropped at extraction (ingest_parsepool.h
@@ -3083,7 +3089,7 @@ inline bool readRecordHead( ByteR& r, std::string_view& relOut, CachedRecordHead
     head.health.wsBytes   = r.u32();
     head.health.macroBlanked     = r.u32();  // v20: member-macro re-parse — rides the record so the disclosure survives a warm run
     head.health.useBoundsBlanked = r.u32();  // v44: its Rust layer (use<..> bounds blanked) — same reason
-    head.health.nlBytes          = r.u32();  // v61: newlines in the leading sample (ingest.h isMinifiedHealth's line condition)
+    head.health.minifiedLineBytes = r.u32();  // v62: bytes on minified lines (ingest_crawl.h minifiedLineSpans; v61 held newlines)
     FileFactCounts& c = head.counts;         // v49: the eight family counts, in the body's family order
     c.defs       = r.u32();
     c.refs       = r.u32();
@@ -3507,10 +3513,11 @@ inline CacheRecords loadCache( const std::string& path, std::string_view rootDir
     out.entryOf.assign( crawledFiles.size(), CacheRecords::kNoCacheEntry );
     out.head.resize( crawledFiles.size() );
 
-    // The head is the record's first bytes: its key (u32 length + bytes) then 4 u64 + 15 u32 (6 health fields and the 9
-    // family counts readRecordHead reads, v51's construct count the ninth). One prefix read covers every key up to 416
-    // bytes; a longer key takes a second read of exactly what the head needs (test/statgatecheck.sh (f)).
-    constexpr std::size_t kHeadFixedBytes = 4 + 4 * 8 + 15 * 4;
+    // The head is the record's first bytes: its key (u32 length + bytes) then 4 u64 + 16 u32 (7 health fields — v61's
+    // seventh, minifiedLineBytes since v62 — and the 9 family counts readRecordHead reads, v51's construct count the ninth).
+    // One prefix read covers every key up to 412 bytes; a longer key takes a second read of exactly what the head needs
+    // (test/statgatecheck.sh (f)).
+    constexpr std::size_t kHeadFixedBytes = 4 + 4 * 8 + 16 * 4;
     constexpr std::size_t kHeadProbeBytes = 512;
     std::string headBuf;
     {
@@ -3864,7 +3871,7 @@ inline void lexRowDictIndices( std::span<const std::uint64_t> dict, std::span<co
     const std::uint64_t* const dictEnd = dict.data() + dict.size();
     for( std::size_t k = 0; k < row.size(); ++k )
     {
-        cursor = std::lower_bound( cursor, dictEnd, row[k] );
+        cursor = rw::sortutil::lowerBound( cursor, dictEnd, row[k] );
         ASSUME( cursor != dictEnd && *cursor == row[k] );
         out[k] = std::uint32_t( cursor - dict.data() );
     }
@@ -4060,7 +4067,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                 w.u32( fh.errNodes );  w.u32( fh.errBytes );  w.u32( fh.fileBytes );  w.u32( fh.wsBytes );
                 w.u32( fh.macroBlanked );   // v20: the member-macro re-parse's per-file count (0 ⇒ the first parse was kept)
                 w.u32( fh.useBoundsBlanked );   // v44: the Rust precise-capture re-parse's per-file count (0 ⇒ first parse kept)
-                w.u32( fh.nlBytes );            // v61: newlines in the leading sample (MINIFIED-LEX)
+                w.u32( fh.minifiedLineBytes );  // v62: bytes on minified lines (MINIFIED-LEX per line)
             }
             // v49: the head copy of the eight family counts (readRecordHead), in the body's family order
             for( const std::size_t familyCount : { std::size_t( ix.defIndex[f].size() ), ix.refIndex[f].size(), std::size_t( ix.incIndex[f].size() ),
