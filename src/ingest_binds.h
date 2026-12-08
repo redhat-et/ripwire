@@ -2013,7 +2013,7 @@ inline RecvShape receiverOf( TSNode nameNode, Lang lang, std::string_view src )
         {
             rs.path = cppElementContainer( recvNode, src );   // `m[ k ].empty()`: the container's shape (parser version 165)
         }
-        else if( lang == Lang::Python )
+        else if( langFacts( lang ).torchOpCalls )
         {
             rs.path = pythonTorchOpPath( parent, src );       // `torch.ops._C.rms_norm()`: the custom op (TORCH-OP-BRIDGE)
         }
