@@ -372,30 +372,21 @@ public:
             return;
         }
         const std::uint64_t footprint = measuredFootprint();
-        if( hardBytes_ != 0 && footprint != 0 && footprint >= softLine() )
+        const bool          overLine  = hardBytes_ != 0 && footprint != 0 && footprint >= softLine();
+        const bool          inTarget  = backstopBytes_ != 0 && footprint < backstopBytes_ / 2;   // under an explicit target
+        const bool          pressure  = underPressure( footprint );
+        if( overLine && !inTarget )
         {
-            if( backstopBytes_ != 0 && footprint < backstopBytes_ / 2 )
-            {
-                // an explicit target's line: go on with one worker, never stop it for the line itself; critical OS pressure still
-                // stops the parse, as it does below the line
-                if( underPressure( footprint ) )
-                {
-                    (void)tripSoft( true );
-                }
-                else
-                {
-                    narrowToOneWorker( footprint );
-                }
-            }
-            else
-            {
-                stopLimit_.store( backstopBytes_ != 0 ? backstopBytes_ : hardBytes_, std::memory_order_relaxed );
-                (void)tripSoft( false );
-            }
+            stopLimit_.store( backstopBytes_ != 0 ? backstopBytes_ : hardBytes_, std::memory_order_relaxed );
+            (void)tripSoft( false );
         }
-        else if( underPressure( footprint ) )
+        else if( pressure )
         {
-            (void)tripSoft( true );
+            (void)tripSoft( true );   // critical OS pressure stops the parse, past a target's line as below it
+        }
+        else if( overLine )
+        {
+            narrowToOneWorker( footprint );   // an explicit target's line: go on with one worker, never stop
         }
     }
 
