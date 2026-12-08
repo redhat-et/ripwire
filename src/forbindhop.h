@@ -32,7 +32,7 @@
 #include "lexical.h"        // subtokens — the one identifier splitter
 #include "memberowner.h"    // MemberOwners / qualifiedMemberName — n= as the callers verb prints it
 #include "model.h"
-#include "serialize.h"      // escapeXml, lensRowPath, mayCarryEndLine
+#include "serialize.h"      // escapeXml, lensRowPath, mayCarryEndLine, spliceBeforeSigsClose
 
 #include <algorithm>
 #include <cstddef>
@@ -259,14 +259,7 @@ inline std::string renderBindRows( const IngestResult& ing, const Graph& g, std:
 // THE SPLICE: the <bind> rows go just inside the end of <sigs> (after the ranked rows, the <reg> splice point). Returns the bytes added.
 inline std::size_t spliceBindRows( std::string& sigs, const IngestResult& ing, const Graph& g, std::string_view task, std::string_view rootArg )
 {
-    constexpr std::string_view kClose = "</sigs>";
-    if( !sigs.ends_with( kClose ) )
-    {
-        return 0;
-    }
-    const std::string rows = renderBindRows( ing, g, task, rootArg );
-    sigs.insert( sigs.size() - kClose.size(), rows );
-    return rows.size();
+    return spliceBeforeSigsClose( sigs, renderBindRows( ing, g, task, rootArg ) );
 }
 
 }   // namespace rw
