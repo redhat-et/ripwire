@@ -155,6 +155,40 @@ esac
 exec 8>&-
 kill "$SRVB" 2>/dev/null; wait "$SRVB" 2>/dev/null
 
+# ═══════════════════════════════════════════════════════════════════════════════════════════════
+echo
+echo "=== Scenario C: more dirs than fopen() can live with — the server must still READ its files ==="
+# ═══════════════════════════════════════════════════════════════════════════════════════════════
+# 33,000 empty dirs under a high fd soft limit: every dir registers, so a watcher with no dir cap arms
+# cleanly and pushes every later descriptor past 32767 — where macOS fopen() refuses it (FILE keeps the
+# fd in a short). Pre-fix that server could not read one source file: fetch_body "cannot read file",
+# grep total=0 (the r1204 report on the primary checkout's 45K-dir untracked bench/). Post-fix the watcher
+# is not armed past kMaxWatchedDirs and every read works. Arms only where a kqueue watcher exists
+# (macOS/BSD); elsewhere no watcher fd is opened and the scenario passes without exercising the cap.
+WORKC="$TMP/workc"
+mkdir -p "$WORKC/src" "$WORKC/many"
+printf 'int watch_cap_probe( int x )\n{\n    return x + 1; // watch-cap-literal\n}\n' >"$WORKC/src/probe.c"
+python3 -c 'import os,sys
+for i in range( 33000 ): os.mkdir( os.path.join( sys.argv[1], "d%05d" % i ) )' "$WORKC/many"
+if ( ulimit -n 200000 ) 2>/dev/null; then
+    REQC="$( printf '%s\n%s\n%s\n' \
+        '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"fetch_body\",\"arguments\":{\"path\":\"$WORKC\",\"handle\":\"watch_cap_probe\"}}}" \
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"grep\",\"arguments\":{\"path\":\"$WORKC\",\"pattern\":\"watch-cap-literal\"}}}" )"
+    printf '%s\n' "$REQC" | ( ulimit -n 200000; exec "$BIN" "$WORKC" --mcp ) >"$WORKC/out.txt" 2>/dev/null
+    case "$( inner_for_id "$WORKC/out.txt" 2 )" in
+        *watch-cap-literal*) ok "scenario C: fetch_body read the source file past 33,000 watched-dir candidates";;
+        *)                   no "scenario C: fetch_body could not read the source file (watcher fds past the fopen ceiling?): $( inner_for_id "$WORKC/out.txt" 2 | head -c 200 )";;
+    esac
+    case "$( inner_for_id "$WORKC/out.txt" 3 )" in
+        *'"total":0,'*|"")  no "scenario C: grep found nothing — the server could not read the file it indexed";;
+        *'"total":'*)       ok "scenario C: grep read the file and found the literal";;
+        *)                  no "scenario C: grep answered something unexpected: $( inner_for_id "$WORKC/out.txt" 3 | head -c 200 )";;
+    esac
+else
+    echo "  (cannot raise ulimit -n to 200000 here — scenario C not exercised)"
+fi
+
 # ─── Summary ──────────────────────────────────────────────────────────────────────────────────────
 echo
 if [ "$fail" -eq 0 ]; then
