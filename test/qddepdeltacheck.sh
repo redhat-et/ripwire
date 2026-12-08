@@ -17,6 +17,10 @@
 #   (N)  a change that touches no manifest prints no <deps> and no deps legend, and (with BASE_BIN) is byte-identical to the base
 #        binary; its positive twin is a regression row the same run must print;
 #   (X)  well-formed XML (xmllint; SKIP when missing).
+#   (O)  an oversized manifest blob (16x the 4 MB size ceiling) deleted in the change: the touch is disclosed (unread=) and the
+#        run's peak memory footprint (macOS; SKIP elsewhere) stays within a quarter of the blob of a twin tree that deletes a
+#        small manifest (the batch drains the payload, never holds it); the twin must print its removal and both peaks must be
+#        measured, or the arm FAILS.
 #
 # Usage:  bash test/qddepdeltacheck.sh          (BIN=build/ripwire; BASE_BIN=<a binary without DEP-DELTA> adds the byte-identity arm)
 set -u
@@ -358,6 +362,37 @@ if grep -q '<dep change="add" pkg="koa" now="\^2.15.0" p="svc2/package.json:4"' 
 ( cd "$FX" && "$BIN" . --quality-delta > "$WORK/c2.out" 2> /dev/null )
 cn=$( grep -o '<dep [^>]*/>' "$WORK/c2.out" | wc -l | tr -d ' ' )
 if grep -q '<deps n="22" more="2">' "$WORK/c2.out" && [ "$cn" -eq 20 ] && grep -q 'pkg="pkg28" now="\^1.0.0" p="svc2/package.json:23"' "$WORK/c2.out" && ! grep -q 'pkg="pkg29"' "$WORK/c2.out"; then ok "(C) 22 adds: 20 shown in line order, n=22 more=2"; else no "(C) the cut: $cn shown, header $( grep -o '<deps [^>]*>' "$WORK/c2.out" )"; fi
+
+# (O) an oversized manifest: the cat-file batch drains a blob past the size ceiling instead of holding it (CodeRabbit #1017)
+OX="$WORK/ox"; OS="$WORK/os"; mkdir -p "$OX/big" "$OS/small"
+OBIG=$(( 64 * 1024 * 1024 ))   # 16x kDefaultMaxFileBytes (4 MB): big enough that a held blob outgrows the heap the run already freed
+{ printf '{\n  "name": "big",\n  "dependencies": {\n    "left-pad": "1.0.0"\n  },\n  "description": "'; head -c "$OBIG" /dev/zero | tr '\0' x; printf '"\n}\n'; } > "$OX/big/package.json"
+printf '{\n  "name": "small",\n  "dependencies": {\n    "right-pad": "1.0.0"\n  }\n}\n' > "$OS/small/package.json"
+printf 'int main() { return 0; }\n' | tee "$OS/main.c" > "$OX/main.c"
+for o in "$OX" "$OS"; do g "$o" init -q && g "$o" add -A && g "$o" commit -qm base || no "(O) fixture commit"; done
+opeak(){ # fixture outfile -> peak memory footprint in KB of one --quality-delta run there (macOS; "" elsewhere). The footprint, not
+    # max RSS: a cold run's file-backed pages (the trees it reads) count in RSS at the blob's size whatever the batch holds.
+    local d="$1"; shift
+    ( cd "$d" && /usr/bin/time -l "$BIN" . --quality-delta > "$1" 2> "$1.err" )
+    awk '/peak memory footprint/ { printf "%d", $1 / 1024 }' "$1.err"
+}
+rm "$OS/small/package.json" "$OX/big/package.json"
+if /usr/bin/time -l true > /dev/null 2>&1; then
+    okb_small="$( opeak "$OS" "$WORK/os.out" )"
+    okb_big="$( opeak "$OX" "$WORK/ob.out" )"
+else
+    ( cd "$OS" && "$BIN" . --quality-delta > "$WORK/os.out" 2> /dev/null ); ( cd "$OX" && "$BIN" . --quality-delta > "$WORK/ob.out" 2> /dev/null )
+    okb_small=skip; okb_big=skip
+fi
+osaw=$( grep -c '<dep change="remove" pkg="right-pad"' "$WORK/os.out" )
+ounread=$( grep -o '<deps [^>]*unread="[0-9]*"' "$WORK/ob.out" | sed -E 's/.*unread="([0-9]*)"/\1/' )
+echo "  (O) peak footprint: small-manifest twin ${okb_small:-?} KB, ${OBIG}-byte manifest ${okb_big:-?} KB; twin removals seen=$osaw; big unread=${ounread:-none}"
+if [ "${osaw:-0}" -eq 0 ]; then no "(O) the small-manifest twin printed no removal — zero FAILS"
+elif [ "${ounread:-0}" -lt 1 ]; then no "(O) the oversized manifest's touch was not disclosed (no unread= on <deps>)"; head -c 400 "$WORK/ob.out"
+elif [ "$okb_big" = skip ]; then ok "(O) oversized manifest disclosed unread=$ounread"; echo "  SKIP  (O) peak footprint: /usr/bin/time -l unavailable (macOS form expected)"
+elif [ -z "$okb_small" ] || [ -z "$okb_big" ] || [ "$okb_small" -eq 0 ] || [ "$okb_big" -eq 0 ]; then no "(O) a peak footprint was not measured"
+elif [ "$okb_big" -ge $(( okb_small + OBIG / 4096 )) ]; then no "(O) the oversized blob was held: peak $okb_big KB >= twin $okb_small KB + a quarter of the blob ($(( OBIG / 4096 )) KB)"
+else ok "(O) oversized manifest disclosed unread=$ounread; peak $okb_big KB < twin $okb_small KB + $(( OBIG / 4096 )) KB"; fi
 
 [ "$fail" -eq 0 ] && echo "qddepdeltacheck: PASS" || echo "qddepdeltacheck: FAIL"
 exit "$fail"

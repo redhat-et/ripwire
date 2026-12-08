@@ -109,6 +109,7 @@
 #include "btree.hpp"      // gtl::btree_map — sorted iteration (house rule: never std::map)
 
 #include <algorithm>
+#include <array>        // drainCatFilePayload: the fixed-size drain buffer
 #include <atomic>       // the git-spawn pool's work index
 #include <cctype>
 #include <charconv>     // enumerateRefs: the committer date's unix seconds (the ref window's order)
@@ -2956,6 +2957,23 @@ inline bool readCatFilePayload( std::FILE* pipe, const CatFileHeader& h, std::ve
     return got == body.size();
 }
 
+// Drain a payload of `size` bytes through a fixed-size buffer, then its framing LF: false on a short read or a missing LF. Lets
+// the batch step past an object its caller would not hold without allocating it.
+inline bool drainCatFilePayload( std::FILE* pipe, std::size_t size )
+{
+    std::array<char, 16 * 1024> chunk;
+    while( size > 0 )
+    {
+        const std::size_t got = std::fread( chunk.data(), 1, std::min( size, chunk.size() ), pipe );
+        if( got == 0 )
+        {
+            return false;
+        }
+        size -= got;
+    }
+    return std::fgetc( pipe ) == '\n';
+}
+
 // The batch's input list written to a temp file and `git cat-file --batch` started over it: the pipe and the list's path, or a
 // null pipe (the list removed) when either could not be made.
 inline std::pair<std::FILE*, std::string> openCatFileBatch( const std::string& root, const std::vector<std::string>& asked )
@@ -2984,10 +3002,12 @@ inline std::pair<std::FILE*, std::string> openCatFileBatch( const std::string& r
 }
 
 // One `git cat-file --batch` over `shas` (in order; object names with CatFileAsk::Names): onObject( sha, type, bytes ) per object.
+// An object whose payload is over maxPayload is drained, never held, and not handed to onObject: the caller sees no answer for it.
 // False when the batch did not serve every object in full (a start failure, a missing object id, a short read): the caller then
 // cannot trust its walk.
 template<class OnObject>
-inline bool catFileBatch( const std::string& root, const std::vector<std::string>& shas, OnObject onObject, CatFileAsk ask = CatFileAsk::Ids )
+inline bool catFileBatch( const std::string& root, const std::vector<std::string>& shas, OnObject onObject, CatFileAsk ask = CatFileAsk::Ids,
+                          std::size_t maxPayload = std::numeric_limits<std::size_t>::max() )
 {
     if( shas.empty() )
     {
@@ -3004,6 +3024,11 @@ inline bool catFileBatch( const std::string& root, const std::vector<std::string
     {
         const std::string   header = readCatFileHeaderLine( pipe );
         const CatFileHeader h      = catFileHeaderOf( header, shas[ served ], ask );   // size -1: "<sha> missing", the pipe ended, another object
+        if( h.size >= 0 && h.type != kCatFileMissing && std::size_t( h.size ) > maxPayload )
+        {
+            ok = drainCatFilePayload( pipe, std::size_t( h.size ) );
+            continue;
+        }
         ok = h.size >= 0 && readCatFilePayload( pipe, h, body ) && onObject( shas[ served ], h.type, std::string_view( body.data(), body.size() ) );
     }
     os::pclose( pipe );

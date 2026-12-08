@@ -922,12 +922,12 @@ inline std::pair<bool, gtl::btree_map<std::string, ManifestSide>> readGitSides( 
         {
             sides.emplace( name, ManifestSide{ true, std::nullopt } );
         }
-        else if( type == "blob" && bytes.size() <= kDefaultMaxFileBytes )
+        else if( type == "blob" )
         {
             sides.emplace( name, ManifestSide{ true, std::string( bytes ) } );
         }
-        return true;   // another type, or a blob over the size ceiling: left unread, so its touch is disclosed
-    }, crossref::CatFileAsk::Names );
+        return true;   // another type: left unread, so its touch is disclosed
+    }, crossref::CatFileAsk::Names, kDefaultMaxFileBytes );   // a blob over the size ceiling is drained, never held: no answer, so unread
     return { batched, std::move( sides ) };
 }
 
