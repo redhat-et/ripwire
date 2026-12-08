@@ -6,6 +6,7 @@
 #error "ingest_crawl.h is a SECTION of src/ingest.cpp's translation unit - include it only from ingest.cpp (see the ingest-family split note there)"
 #endif
 #include "infra/tablelookup.h"   // findByField — the same lookup wrap's agentTarget uses
+#include "infra/tschildren.h"    // ChildCursor — the RAII owner of a tree-sitter cursor
 #include "infra/sortutil.h"      // svLess — string_view order without libstdc++'s length subtraction (#343)
 #include "memguard.h"            // #350: memguard::Watch — the crawl stops when the memory guard says so
 
@@ -677,9 +678,10 @@ inline bool tallyLiteralOverlap( std::vector<PackedLine>& lines, std::string_vie
 // ONE walk of the tree that skips every subtree no candidate line overlaps and stops at each literal or comment
 inline void tallyLiteralBytes( TSNode root, std::string_view bytes, std::vector<PackedLine>& lines )
 {
-    TSTreeCursor cursor  = ts_tree_cursor_new( root );
-    bool         descend = true;
-    const auto   visit   = [ & ]
+    ChildCursor   owner( root );   // RAII: the cursor is freed on every exit, a throwing visit included
+    TSTreeCursor& cursor  = owner.cur;
+    bool          descend = true;
+    const auto    visit   = [ & ]
     {
         const TSNode n       = ts_tree_cursor_current_node( &cursor );
         const bool   literal = isLiteralOrCommentNode( n );
@@ -696,7 +698,6 @@ inline void tallyLiteralBytes( TSNode root, std::string_view bytes, std::vector<
         {
             if( !ts_tree_cursor_goto_parent( &cursor ) )
             {
-                ts_tree_cursor_delete( &cursor );
                 return;
             }
         }
