@@ -937,18 +937,57 @@ inline void expandElixirImplementationReferences( IngestResult& result )
     result.references = std::move( merged );
 }
 
+// Put the rows in reverse output order in place: rows[ n - 1 - k ] ends up holding the row refOrder puts at k. Cycle by cycle,
+// one move per row and no second array (REF-TRANSIENTS). refOrder is spent: each slot placed marks itself done there.
+inline void placeRefsReversed( std::vector<RawRef>& rows, std::vector<std::uint32_t>& refOrder )
+{
+    const std::size_t n = rows.size();
+    ASSUME( refOrder.size() == n, "placeRefsReversed: refOrder is orderReferences' permutation of every row" );
+    const auto sourceOf = [ & ]( std::size_t slot ) noexcept -> std::uint32_t& { return refOrder[ n - 1 - slot ]; };
+    for( std::size_t start = 0; start < n; ++start )
+    {
+        if( sourceOf( start ) == start )
+        {
+            continue;   // in place already, or placed by an earlier cycle
+        }
+        RawRef      held = std::move( rows[ start ] );
+        std::size_t slot = start;
+        for( ;; )
+        {
+            const std::size_t from = sourceOf( slot );
+            sourceOf( slot )       = std::uint32_t( slot );
+            if( from == start )
+            {
+                rows[ slot ] = std::move( held );
+                break;
+            }
+            rows[ slot ] = std::move( rows[ from ] );
+            slot         = from;
+        }
+    }
+}
+
+// emitReferences hands the dead tail of rawRefs back to the OS every this many rows (4 MiB of 64 B rows)
+inline constexpr std::size_t kRefDiscardStride = 65536;
+
 // rawRefs is consumed here (never read again) → MOVE its strings and its cold block into each Reference instead of copying.
-inline void emitReferences( IngestResult& result, std::vector<RawRef>& rawRefs, const std::vector<std::uint32_t>& refOrder, const DefSpanIndex& spanIndex )
+// REF-TRANSIENTS: the rows never live twice. They are put in reverse output order in place, then taken from the back: each row
+// leaves rawRefs (pop_back) as its Reference lands in result.references, whose reserved pages are touched only as rows land,
+// and every kRefDiscardStride rows the emptied tail's pages go back to the OS (os::vm_discard). The peak was rawRefs and the
+// references both whole (2 x 64 B a row); now it is one array, plus one batch.
+inline void emitReferences( IngestResult& result, std::vector<RawRef>& rawRefs, std::vector<std::uint32_t>& refOrder, const DefSpanIndex& spanIndex )
 {
     PROFILE_SCOPE_DESCRIBE( "ingest/build-model: emit refs" );
 
-    result.references.resize( rawRefs.size() );
+    placeRefsReversed( rawRefs, refOrder );
+    result.references.reserve( rawRefs.size() );
+    char*       discardEnd   = reinterpret_cast<char*>( rawRefs.data() + rawRefs.capacity() );
+    std::size_t sinceDiscard = 0;
     DefSweep refSweep{ spanIndex.spans, spanIndex.fileSpanStart };
-    std::size_t outRefIndex = 0;
-    for( std::uint32_t idx : refOrder )
+    while( !rawRefs.empty() )
     {
-        RawRef& r = rawRefs[ idx ];
-        Reference& ref = result.references[ outRefIndex++ ];
+        RawRef& r = rawRefs.back();
+        Reference& ref = result.references.emplace_back();
         ref.fileId      = r.fileId;
         ref.line        = r.line;        // ABS-3: 1-based use-site line for --uses p="file:line"
         ref.lang        = r.lang;
@@ -984,7 +1023,14 @@ inline void emitReferences( IngestResult& result, std::vector<RawRef>& rawRefs, 
                                       && ( r.role == RefRole::Call || r.role == RefRole::Macro || r.role == RefRole::Inert );
         ref.fromSymbol  = refTakesModuleScope ? refSweep.find( r.fileId, r.startByte )
                                               : refSweep.findOwnedDef( r.fileId, r.startByte );
+        rawRefs.pop_back();
+        if( ++sinceDiscard == kRefDiscardStride || rawRefs.empty() )
+        {
+            discardEnd   = os::vm_discard( rawRefs.data() + rawRefs.size(), discardEnd );
+            sinceDiscard = 0;
+        }
     }
+    memstats::note( "emit-refs" );   // REF-TRANSIENTS: the lifetime peak here holds the conversion's own
     expandElixirImplementationReferences( result );
 }
 

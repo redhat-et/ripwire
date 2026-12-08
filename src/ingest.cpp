@@ -369,7 +369,7 @@ static bool loadWarmModel( warmsnap::Session& snap, IngestResult& result )
         snap.richWhy = richRefused;
         return refuse( richRefused );
     }
-    if( !warmsnap::readModel( snap.modelSection, result, blob ) || ( snap.richView && !warmsnap::readRich( snap.richSection, result ) ) )
+    if( !warmsnap::readModel( snap.modelSection, snap.richView ? snap.richSection : std::string_view{}, result, blob ) || ( snap.richView && !warmsnap::readRich( snap.richSection, result ) ) )
     {
         IngestResult crawl;   // a section that does not parse leaves nothing of itself behind
         crawl.files             = std::move( result.files );
@@ -724,7 +724,7 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
     markExtentSuspects( result, raw.defs, spanIndex );
 
     // references: order a uint32 index permutation (radix by startByte), then MOVE each RawRef's strings
-    // into its Reference while the shared sweep attributes fromSymbol (ingest_model.h).
+    // into its Reference while the shared sweep attributes fromSymbol (ingest_model.h; it spends refOrder).
     std::vector<std::uint32_t> refOrder = orderReferences( raw.refs, result.files.size() );
     emitReferences( result, raw.refs, refOrder, spanIndex );
     std::vector<std::uint32_t>().swap( refOrder );
