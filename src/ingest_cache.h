@@ -3074,7 +3074,6 @@ inline constexpr std::size_t kMinRouteDefRecordBytes = 13;   // B6.3: 1×u32 (li
 inline constexpr std::size_t kMinRouteUseRecordBytes = 13;   // B6.3: 2×u32 (startByte,line) + 1×u8 (method) + 1×str(len u32, empty)
 inline constexpr std::size_t kMinConstOpenRecordBytes = 13;  // parser version 82: 2×u32 (startByte,endByte) + 1×u8 (namespaceOnly) + 1×str(len u32, empty)
 inline constexpr std::size_t kConstructRecordBytes    = 9;   // v51: 2×u32 (startByte,line) + 1×u8 (tag) — fixed size
-inline constexpr std::size_t kMinPrunedLexRecordBytes = 16;  // v63: 1×u32 (defCount) + 1×u64 (dlWeighted) + 1×u32 (hash count), no hashes
 // v51: the HEAD's construct count when the record's pool ran no construct pass (ingest.h WantConstructHits): the hits are
 // unknown, not zero. The body then holds a zero count; a --quality-delta ingest treats the record as a miss.
 inline constexpr std::uint32_t kConstructsAbsent      = 0xFFFFFFFFu;
@@ -3124,6 +3123,47 @@ inline bool headCountsFit( const FileFactCounts& c, std::uint64_t recLength ) no
                              + std::uint64_t( c.routeUses ) * kMinRouteUseRecordBytes + std::uint64_t( c.constOpens ) * kMinConstOpenRecordBytes
                              + std::uint64_t( c.constructs ) * kConstructRecordBytes;
     return need <= recLength;
+}
+
+// v63 (MINIFIED-NEUTRAL): a FILE record's last family, the corpus statistics of its dropped minified-line defs (model.h
+// PrunedLexStats; fileId re-labelled by the caller) — 0 or 1 row. A row's hashes are strictly ascending, each with a document
+// frequency of at least 1 and at most the row's def count; the hash count is bounded by the bytes left before it sizes anything.
+inline bool readPrunedLexFamily( ByteR& r, std::vector<PrunedLexStats>& out )
+{
+    const auto fits = [ &r ]( std::uint32_t count, std::size_t minBytes ) noexcept { return count <= std::size_t( r.end - r.p ) / minBytes; };
+    const std::uint32_t rowCount = r.u32();   // nothing is sized from it: a row past the record's bytes reads short and stops the loop
+    for( std::uint32_t j = 0; j < rowCount && r.ok; ++j )
+    {
+        PrunedLexStats pl;
+        pl.defCount                 = r.u32();
+        pl.dlWeighted               = r.u64();
+        const std::uint32_t nHashes = r.u32();
+        if( !fits( nHashes, sizeof( std::uint64_t ) + sizeof( std::uint32_t ) ) )
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
+                      "ingest: cache record count exceeds remaining bytes — cache treated as corrupt" );
+            r.ok = false;
+            return false;
+        }
+        pl.tokenHashes.resize( nHashes );
+        pl.tokenDfs.resize( nHashes );
+        if( !r.rawInto( pl.tokenHashes.data(), std::size_t( nHashes ) * sizeof( std::uint64_t ) )
+            || !r.rawInto( pl.tokenDfs.data(), std::size_t( nHashes ) * sizeof( std::uint32_t ) ) )
+        {
+            return false;
+        }
+        const bool ascending = std::ranges::adjacent_find( pl.tokenHashes, std::greater_equal<>{} ) == pl.tokenHashes.end();
+        const bool dfsFit    = std::ranges::all_of( pl.tokenDfs, [ & ]( std::uint32_t df ) { return df >= 1 && df <= pl.defCount; } );
+        if( !ascending || !dfsFit )
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
+                      "ingest: cache pruned-def statistics out of shape — cache treated as corrupt" );
+            r.ok = false;
+            return false;
+        }
+        out.push_back( std::move( pl ) );
+    }
+    return r.ok;
 }
 
 // Deserialise ONE file record out of a reader bounded to exactly that record's bytes. Lifted verbatim
@@ -3305,42 +3345,7 @@ inline bool readFileRecord( ByteR& r, std::vector<std::uint64_t>& fileDict,
         ch.tag       = r.enumU8<std::uint8_t>( kConstructTagCount );   // a tag past the table is a corrupt record
         ffOut.constructs.push_back( ch );
     }
-    // v63 (MINIFIED-NEUTRAL): the dropped minified-line defs' corpus statistics — 0 or 1 row (fileId re-labelled by the caller);
-    // a row's hashes strictly ascending, each with a document frequency of at least 1 and at most its def count
-    const std::uint32_t npl = r.u32();
-    if( !countFits( npl, kMinPrunedLexRecordBytes, kNoHeadCount ) )
-    {
-        return false;
-    }
-    for( std::uint32_t j = 0; j < npl && r.ok; ++j )
-    {
-        PrunedLexStats pl;
-        pl.defCount               = r.u32();
-        pl.dlWeighted             = r.u64();
-        const std::uint32_t nhash = r.u32();
-        if( !countFits( nhash, sizeof( std::uint64_t ) + sizeof( std::uint32_t ), kNoHeadCount ) )
-        {
-            return false;
-        }
-        pl.tokenHashes.resize( nhash );
-        pl.tokenDfs.resize( nhash );
-        if( !r.rawInto( pl.tokenHashes.data(), std::size_t( nhash ) * sizeof( std::uint64_t ) )
-            || !r.rawInto( pl.tokenDfs.data(), std::size_t( nhash ) * sizeof( std::uint32_t ) ) )
-        {
-            return false;
-        }
-        const bool ascending = std::ranges::adjacent_find( pl.tokenHashes, std::greater_equal<>{} ) == pl.tokenHashes.end();
-        const bool dfsFit    = std::ranges::all_of( pl.tokenDfs, [ & ]( std::uint32_t df ) { return df >= 1 && df <= pl.defCount; } );
-        if( !ascending || !dfsFit )
-        {
-            DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
-                      "ingest: cache pruned-def statistics out of shape — cache treated as corrupt" );
-            r.ok = false;
-            return false;
-        }
-        ffOut.prunedLex.push_back( std::move( pl ) );
-    }
-    return r.ok;
+    return readPrunedLexFamily( r, ffOut.prunedLex );   // v63
 }
 
 // What a load learned about the blob, beyond the facts themselves. Three numbers that used to be one

@@ -375,6 +375,39 @@ inline void writeBindRows( Out& o, const IngestResult& ing, const RowNameIds& na
     writeStream( o, ing.bindings.size(), chunkAt, rows.bytes );
 }
 
+// MINIFIED-NEUTRAL: IngestResult::prunedLex, the dropped minified-line defs' corpus statistics (lexical.h tallyPrunedLex) —
+// one row per file, ascending fileId, each row's hashes strictly ascending (what the cache record and the parse pool produce).
+inline void writePrunedLexRows( Out& o, const std::vector<PrunedLexStats>& rows )
+{
+    o.u64( rows.size() );
+    for( const PrunedLexStats& pl : rows )
+    {
+        o.u32( pl.fileId );
+        o.u32( pl.defCount );
+        o.u64( pl.dlWeighted );
+        o.vec( pl.tokenHashes );
+        o.vec( pl.tokenDfs );
+    }
+}
+
+inline void readPrunedLexRows( In& in, std::vector<PrunedLexStats>& rows, std::size_t fileCount )
+{
+    for( std::size_t i = 0, n = in.count( 32 ); i < n && in.ok; ++i )   // 2×u32 + u64 + two empty arrays' u64 counts
+    {
+        PrunedLexStats pl;
+        pl.fileId     = in.u32();
+        pl.defCount   = in.u32();
+        pl.dlWeighted = in.u64();
+        in.vec( pl.tokenHashes );
+        in.vec( pl.tokenDfs );
+        in.ok = in.ok && VALIDATE( pl.fileId < fileCount && pl.tokenHashes.size() == pl.tokenDfs.size()
+                                   && ( rows.empty() || rows.back().fileId < pl.fileId )
+                                   && std::ranges::adjacent_find( pl.tokenHashes, std::greater_equal<>{} ) == pl.tokenHashes.end(),
+                                   "warmsnap: a pruned-def statistics row does not fit this model" );
+        rows.push_back( std::move( pl ) );
+    }
+}
+
 // the small families: includes, constant opens, construct hits, FFI aliases, routes, document text, the lexical statistics
 inline void writeSideFamilies( Out& o, const IngestResult& ing )
 {
@@ -391,8 +424,7 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
     o.u64( ing.constructHits.size() );
     for( const ConstructHit& h : ing.constructHits ) { o.u32( h.fileId ); o.u32( h.startByte ); o.u32( h.line ); o.u8( h.tag ); }
     o.u8( ing.constructHitsForFiles == ing.files.size() ? 1 : 0 );
-    o.u64( ing.prunedLex.size() );   // MINIFIED-NEUTRAL: the dropped minified-line defs' corpus statistics (lexical.h tallyPrunedLex)
-    for( const PrunedLexStats& pl : ing.prunedLex ) { o.u32( pl.fileId ); o.u32( pl.defCount ); o.u64( pl.dlWeighted ); o.vec( pl.tokenHashes ); o.vec( pl.tokenDfs ); }
+    writePrunedLexRows( o, ing.prunedLex );
     o.u64( ing.bindingAliases.size() );
     for( const BindingAlias& a : ing.bindingAliases ) { o.u32( a.fileId ); o.u8( std::uint8_t( a.kind ) ); o.u8( a.lowConf ? 1 : 0 ); o.str( a.aliasName ); o.str( a.targetName ); o.str( a.targetScope ); }
     o.u64( ing.routeDefs.size() );
@@ -770,18 +802,7 @@ inline void readSideFamilies( In& in, IngestResult& ing, std::size_t fileCount )
         ing.constructHits.push_back( h );
     }
     ing.constructHitsForFiles = in.u8() != 0 ? fileCount : SIZE_MAX;
-    for( std::size_t i = 0, n = in.count( 32 ); i < n && in.ok; ++i )   // 2×u32 + u64 + two empty arrays' u64 counts
-    {
-        PrunedLexStats pl;
-        pl.fileId = in.u32();  pl.defCount = in.u32();  pl.dlWeighted = in.u64();
-        in.vec( pl.tokenHashes );
-        in.vec( pl.tokenDfs );
-        in.ok = in.ok && VALIDATE( pl.fileId < fileCount && pl.tokenHashes.size() == pl.tokenDfs.size()
-                                   && ( ing.prunedLex.empty() || ing.prunedLex.back().fileId < pl.fileId )
-                                   && std::ranges::adjacent_find( pl.tokenHashes, std::greater_equal<>{} ) == pl.tokenHashes.end(),
-                                   "warmsnap: a pruned-def statistics row does not fit this model" );
-        ing.prunedLex.push_back( std::move( pl ) );
-    }
+    readPrunedLexRows( in, ing.prunedLex, fileCount );
     for( std::size_t i = 0, n = in.count( 18 ); i < n && in.ok; ++i )
     {
         BindingAlias a;

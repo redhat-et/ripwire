@@ -585,12 +585,16 @@ struct LexCorpusRoles
     std::vector<std::uint8_t> roleOf;              // per unit; empty = every unit kCounted
     std::size_t               countedCount = 0;    // the units the statistics count (the BM25 N of a counted unit)
     std::size_t               rankedCount  = 0;    // counted + statsOut: the corpus a statsOut unit scores against
-    std::size_t               prunedCount  = 0;    // of both: counted documents no unit stands for (tallyPrunedLex below)
+    // MINIFIED-NEUTRAL: the minified-line defs the index dropped are COUNTED documents no unit stands for (tallyPrunedLex below):
+    // in N for both roles, their length in both averages, their df in every term's, and never scored
+    std::size_t               prunedCount  = 0;
+    std::uint64_t             prunedDl     = 0;
+    std::vector<int>          prunedDf;            // per unique query term, after the R3 fold (empty: no pruned document)
 
-    // MINIFIED-NEUTRAL: the dropped minified-line defs are counted documents with no unit — in N for both roles, never scored
-    void countPruned( std::size_t defCount ) noexcept
+    void countPruned( std::size_t defCount, std::uint64_t dlWeighted ) noexcept
     {
         prunedCount += defCount;
+        prunedDl += dlWeighted;
         countedCount += defCount;
         rankedCount += defCount;
     }
@@ -1325,21 +1329,34 @@ struct LexPrunedCorpus
     std::size_t      defCount   = 0;   // documents the statistics count that no unit stands for
     std::uint64_t    dlWeighted = 0;   // their summed length, the query's path and basename fields included
     std::vector<int> dfMatch;          // per match-table row: how many of them carry it
-    std::vector<int> dfTerm;           // per unique query term, after the R3 fold (foldPrunedDf)
 };
+
+// One file's path fields as a dropped def of it carries them — pass 1.5's full path (x kwPath) and pass 1.6's basename
+// (x kwBase) — into `row` (one per match-table row, zeroed here); returns their weighted length.
+inline int scanPrunedPathFields( const LexMatchTfTable& table, std::string_view path, int kwPath, int kwBase, std::vector<int>& row )
+{
+    std::ranges::fill( row, 0 );
+    int pathWt = 0;
+    if( kwPath > 0 )
+    {
+        table.scanTextInto( row.data(), pathWt, path, kwPath );
+    }
+    if( kwBase > 0 )
+    {
+        const std::size_t cut = path.find_last_of( '/' );
+        table.scanTextInto( row.data(), pathWt, cut == std::string_view::npos ? path : path.substr( cut + 1 ), kwBase );
+    }
+    return pathWt;
+}
 
 inline LexPrunedCorpus tallyPrunedLex( const LexMatchTfTable& table, const IngestResult& ing, int kwPath, int kwBase, std::string_view pathRootPrefix )
 {
     LexPrunedCorpus pruned;
     pruned.dfMatch.assign( table.matchCount(), 0 );
-    if( ing.prunedLex.empty() )
+    std::vector<std::uint64_t> matchHash;   // the persisted path's spelling of each row (addDocBodyFieldsFromPersistedStats)
+    for( const LexMatchTok& row : table.matchToks )
     {
-        return pruned;
-    }
-    std::vector<std::uint64_t> matchHash( table.matchCount() );
-    for( std::size_t m = 0; m < table.matchCount(); ++m )
-    {
-        matchHash[m] = lexSubtokenHash( table.matchToks[m].tok.data(), table.matchToks[m].tok.size() );
+        matchHash.push_back( lexSubtokenHash( row.tok.data(), row.tok.size() ) );
     }
     std::vector<int> pathRow( table.matchCount() );
     for( const PrunedLexStats& pl : ing.prunedLex )
@@ -1348,25 +1365,14 @@ inline LexPrunedCorpus tallyPrunedLex( const LexMatchTfTable& table, const Inges
         {
             continue;
         }
-        std::ranges::fill( pathRow, 0 );
-        int                    pathWt = 0;
-        const std::string_view path   = rw::sarif::rootRelativeUri( ing.files[ pl.fileId ], pathRootPrefix );
-        if( kwPath > 0 )
-        {
-            table.scanTextInto( pathRow.data(), pathWt, path, kwPath );   // pass 1.5's field
-        }
-        if( kwBase > 0 )
-        {
-            const std::size_t cut = path.find_last_of( '/' );
-            table.scanTextInto( pathRow.data(), pathWt, cut == std::string_view::npos ? path : path.substr( cut + 1 ), kwBase );   // pass 1.6's
-        }
+        const int pathWt = scanPrunedPathFields( table, rw::sarif::rootRelativeUri( ing.files[ pl.fileId ], pathRootPrefix ), kwPath, kwBase, pathRow );
         pruned.defCount += pl.defCount;
         pruned.dlWeighted += pl.dlWeighted + std::uint64_t( pathWt ) * pl.defCount;
-        for( std::size_t m = 0; m < table.matchCount(); ++m )
+        for( std::size_t m = 0; m < matchHash.size(); ++m )
         {
             const std::uint64_t* const at = rw::sortutil::findSorted( pl.tokenHashes, matchHash[m] );
-            const std::uint32_t        df = at != nullptr ? pl.tokenDfs[ std::size_t( at - pl.tokenHashes.data() ) ] : 0u;
-            pruned.dfMatch[m] += pathRow[m] > 0 ? int( pl.defCount ) : int( df );
+            const int                  df = at != nullptr ? int( pl.tokenDfs[ std::size_t( at - pl.tokenHashes.data() ) ] ) : 0;
+            pruned.dfMatch[m] += pathRow[m] > 0 ? int( pl.defCount ) : df;   // the path is in every one of them
         }
     }
     return pruned;
@@ -1374,14 +1380,16 @@ inline LexPrunedCorpus tallyPrunedLex( const LexMatchTfTable& table, const Inges
 
 // The R3 fold for the pruned df: a unique term's own row, plus each admitted variant's — a CEILING (a dropped def carrying
 // both is counted twice; capped at the pruned def count), as the folded nameDf is. Exact while RIPWIRE_QSTEM ships off.
-inline void foldPrunedDf( LexPrunedCorpus& pruned, const std::vector<LexMatchTok>& matchToks, std::size_t uniqueCount, const std::vector<char>& admitted )
+inline std::vector<int> foldPrunedDf( const LexPrunedCorpus& pruned, const std::vector<LexMatchTok>& matchToks, std::size_t uniqueCount,
+                                      const std::vector<char>& admitted )
 {
-    pruned.dfTerm.assign( pruned.dfMatch.begin(), pruned.dfMatch.begin() + std::ptrdiff_t( uniqueCount ) );
+    std::vector<int> dfTerm( pruned.dfMatch.begin(), pruned.dfMatch.begin() + std::ptrdiff_t( uniqueCount ) );
     for( std::size_t v = 0; v < admitted.size(); ++v )
     {
-        int& df = pruned.dfTerm[ matchToks[ uniqueCount + v ].u ];
+        int& df = dfTerm[ matchToks[ uniqueCount + v ].u ];
         df      = std::min( int( pruned.defCount ), df + ( admitted[v] != 0 ? pruned.dfMatch[ uniqueCount + v ] : 0 ) );
     }
+    return dfTerm;
 }
 
 // ── IDF-guard admission (rung R3) — the same decision after EITHER pass-2 source ─────────────────────────
@@ -1411,8 +1419,7 @@ inline std::vector<char> admitRareStemVariants( const LexMatchTfTable& table, st
 // ── L-W: the term evidence, read off the FINAL tf rows (LexTermTfTable: every field, the fold applied) — one S×U
 // integer scan, the same "tf > 0" fact the document frequency counts when scoring. nameMask is pass 1's
 // (addNameAndCalleeFieldsCapturingNameHits), sized for the same term count — asserted, not assumed.
-inline void recordTermEvidence( LexTermEvidence& evidence, const LexTermTfTable& table, const LexCorpusRoles& roles, const DedupedQueryTerms& dedup,
-                                const LexPrunedCorpus& pruned )
+inline void recordTermEvidence( LexTermEvidence& evidence, const LexTermTfTable& table, const LexCorpusRoles& roles, const DedupedQueryTerms& dedup )
 {
     const std::size_t S             = table.docCount();
     const std::size_t uniqueCount   = table.uniqueCount;
@@ -1423,9 +1430,9 @@ inline void recordTermEvidence( LexTermEvidence& evidence, const LexTermTfTable&
     evidence.termsCapped    = dedup.capped;
     evidence.terms.assign( dedup.uniqueToks.begin(), dedup.uniqueToks.end() );
     evidence.df.assign( uniqueCount, 0u );
-    for( std::size_t u = 0; u < uniqueCount && !pruned.dfTerm.empty(); ++u )
+    for( std::size_t u = 0; u < roles.prunedDf.size(); ++u )
     {
-        evidence.df[u] = std::uint32_t( pruned.dfTerm[u] );   // MINIFIED-NEUTRAL: the dropped defs carrying it
+        evidence.df[u] = std::uint32_t( roles.prunedDf[u] );   // MINIFIED-NEUTRAL: the dropped defs carrying it
     }
     evidence.anyMask.assign( S * evidenceWords, 0u );
     evidence.symbolCount = S;
@@ -1570,7 +1577,7 @@ struct LexBm25Stats
     double avgdlOf( bool statsOut ) const noexcept { return statsOut ? avgdlRanked : avgdlCounted; }
 };
 
-inline LexBm25Stats tallyBm25Stats( const LexTermTfTable& table, const LexCorpusRoles& roles, const LexPrunedCorpus& pruned )
+inline LexBm25Stats tallyBm25Stats( const LexTermTfTable& table, const LexCorpusRoles& roles )
 {
     const std::size_t S           = table.docCount();
     const std::size_t uniqueCount = table.uniqueCount;
@@ -1602,11 +1609,11 @@ inline LexBm25Stats tallyBm25Stats( const LexTermTfTable& table, const LexCorpus
     }
     // MINIFIED-NEUTRAL: the dropped defs, counted documents of both roles (roles.countPruned put them in N). Integer sums in a
     // double are exact below 2^53, so the length added here at the end is the sum the units would have made in doc order.
-    st.avgdlCounted += double( pruned.dlWeighted );
-    st.avgdlRanked += double( pruned.dlWeighted );
-    for( std::size_t u = 0; u < uniqueCount && !pruned.dfTerm.empty(); ++u )
+    st.avgdlCounted += double( roles.prunedDl );
+    st.avgdlRanked += double( roles.prunedDl );
+    for( std::size_t u = 0; u < roles.prunedDf.size(); ++u )
     {
-        st.dfreq[u] += pruned.dfTerm[u];
+        st.dfreq[u] += roles.prunedDf[u];
     }
     st.avgdlCounted /= double( roles.countedCount ? roles.countedCount : 1 );
     st.avgdlRanked /= double( roles.rankedCount ? roles.rankedCount : 1 );
@@ -1835,8 +1842,8 @@ inline std::vector<float> lexicalScoresTiered( const IngestResult& ing, const st
     addDocBodyFields( fields, ing );
 
     // the minified-line defs the index dropped, still documents of the corpus statistics (MINIFIED-NEUTRAL, above)
-    LexPrunedCorpus pruned = tallyPrunedLex( fields, ing, kwPath, kwBase, pathRootPrefix );
-    roles.countPruned( pruned.defCount );
+    const LexPrunedCorpus pruned = tallyPrunedLex( fields, ing, kwPath, kwBase, pathRootPrefix );
+    roles.countPruned( pruned.defCount, pruned.dlWeighted );
     for( std::size_t v = 0; v < fields.variantCount(); ++v )
     {
         fields.variantDocDf[v] += std::uint32_t( pruned.dfMatch[ fields.uniqueCount + v ] );   // the R3 admission's df (a ceiling: names too)
@@ -1846,15 +1853,18 @@ inline std::vector<float> lexicalScoresTiered( const IngestResult& ing, const st
     // which query terms separate
     const std::vector<char> admitted = admitRareStemVariants( fields, roles.rankedCount );
     const LexTermTfTable    terms    = std::move( fields ).foldAdmittedVariants( admitted );
-    foldPrunedDf( pruned, matchToks, dedup.uniqueToks.size(), admitted );
+    if( pruned.defCount > 0 )
+    {
+        roles.prunedDf = foldPrunedDf( pruned, matchToks, dedup.uniqueToks.size(), admitted );
+    }
     if( evidenceOut )
     {
-        recordTermEvidence( *evidenceOut, terms, roles, dedup, pruned );
+        recordTermEvidence( *evidenceOut, terms, roles, dedup );
     }
     const std::vector<char> termKept = judgeTermMargins( terms, roles, dedup.uniqueToks );
 
     // score: corpus statistics, then every candidate the MaxScore pruner (armed only on request) does not rule out
-    const LexBm25Stats stats = tallyBm25Stats( terms, roles, pruned );
+    const LexBm25Stats stats = tallyBm25Stats( terms, roles );
     LexTopKPruner      pruner( pruneTopK, alwaysExact, stats, dedup, termKept );
     return scoreLexCandidates( ing, terms, stats, roles, dedup, termKept, pruner, symbolScoreMul );
 }
