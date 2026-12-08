@@ -30,6 +30,7 @@
 #include "didyoumean.h"     // §P12.1: the near-miss suggester, for the "the name is wrong too" fallback
 #include "degradedscan.h"   // degradedTextHit — the ONE degraded-parse text scan (mcprefusal.h words the same facts for MCP)
 #include "crossref.h"       // worktreeRenameOf — the not-found answer offers the working tree's rename first
+#include "notfoundexternal.h"   // NOTFOUND-EXTERNAL: notFoundExternalOf — a name imported from outside the roots, answered first
 #include "serialize.h"      // escapeXml / jsonStr — the not-found answer document
 
 #include <cstdio>
@@ -297,24 +298,33 @@ inline std::string selectorNotFoundMessage( const IngestResult& ing, std::string
 // working-tree rename, when there is one, is offered FIRST: spelling-distance ranks a token swap (line_trim →
 // trim_line) far below an unrelated near-spelling, and the working tree holds better evidence than spelling.
 
-// The name to offer: the working tree's rename of the selector's NAME half first, else the spelling near-miss.
+// The name to offer: the working tree's rename of the selector's NAME half first, else the spelling near-miss. NOTFOUND-EXTERNAL:
+// a bare name the tree imports from a module outside the indexed roots offers neither — `external` names that module instead.
 struct NotFoundNear
 {
-    std::string name;
-    bool        renamed = false;   // a changed file's HEAD copy holds the selector's name and not this one
+    std::string      name;
+    bool             renamed = false;   // a changed file's HEAD copy holds the selector's name and not this one
+    NotFoundExternal external = {};     // modules != 0: no indexed definition, imported from external.from (notfoundexternal.h)
+
+    bool isExternal() const noexcept { return external.modules != 0; }
 };
 
-inline NotFoundNear notFoundNear( const IngestResult& ing, std::string_view spec, const std::string& gitRoot )
+// `useCleanRecord`: the CLI (not under --no-cache) lets the rename probe read the clean-tree record (worktreecleanrecord.h).
+inline NotFoundNear notFoundNear( const IngestResult& ing, std::string_view spec, const std::string& gitRoot, bool useCleanRecord = false )
 {
     if( spec.empty() || spec.front() == '@' )
     {
         return {};   // a line seed is diagnosed by its own fault sentences; it has no name to rename
     }
+    if( NotFoundExternal external = notFoundExternalOf( ing, spec ); external.modules != 0 )
+    {
+        return { {}, false, std::move( external ) };   // an exact import binding beats both the rename probe and a spelling guess
+    }
     std::string_view file, name;
     splitQualifiedSpec( spec, file, name );
     if( !gitRoot.empty() )
     {
-        std::string renamed = crossref::worktreeRenameOf( ing, name, gitRoot );
+        std::string renamed = crossref::worktreeRenameOf( ing, name, gitRoot, useCleanRecord );
         if( !renamed.empty() )
         {
             return { std::move( renamed ), true };
@@ -328,6 +338,19 @@ inline NotFoundNear notFoundNear( const IngestResult& ing, std::string_view spec
 inline std::string notFoundRenameClause( const NotFoundNear& near )
 {
     return near.renamed ? " (renamed in the working tree: did you mean '" + near.name + "'?)" : std::string();
+}
+
+// NOTFOUND-EXTERNAL: the stderr clause of an external miss, in place of the shared fault clause and its near-miss ("" otherwise).
+inline std::string notFoundExternalClause( const NotFoundNear& near )
+{
+    if( !near.isExternal() )
+    {
+        return {};
+    }
+    const NotFoundExternal& e = near.external;
+    return " (imported from '" + e.from + "', a module outside the indexed roots, in " + std::to_string( e.importFiles ) + ( e.importFiles == 1 ? " file" : " files" )
+         + ( e.modules > 1 ? " (" + std::to_string( e.modules ) + " outside modules)" : std::string() )
+         + ": no indexed definition to trace; add the checkout that defines it as a second root)";
 }
 
 // The same clause inside an MCP refusal sentence, right after the quoted echo of the spelling that missed. Those
@@ -378,6 +401,7 @@ struct NotFoundAnswer
     std::size_t                                            refused = 0;   // N != 0 (> 1): N definitions fit the selector and none was chosen (a refusal, not an absence); found= stays 0, the contract
     std::size_t                                            nearMatches = 0;   // IMPACT-PATH: N > 1 indexed files end with the path selector; near= is the first by path (matches=N)
     NotFoundText                                           text;              // BX2 FIX 9: empty unless a callers / uses / impact miss found the name as text
+    std::string                                            externalNext;      // NOTFOUND-EXTERNAL: the CLI's retry with a host root (near.isExternal()); it is next=
 
     // the legend sentence of a refused answer (refused != 0), spelled with the JSON/XML member by countFieldOrEmpty
     std::string_view refusedLegend() const
@@ -387,7 +411,7 @@ struct NotFoundAnswer
 };
 
 // BX2 FIX 9: the text evidence in each dialect — JSON members; XML root attributes and the <text> rows; the legend clause.
-inline std::string notFoundTextJson( const NotFoundText& t )
+inline std::string notFoundTextJson( const NotFoundText& t, bool withNext = true )
 {
     if( t.hits == 0 )
     {
@@ -400,13 +424,14 @@ inline std::string notFoundTextJson( const NotFoundText& t )
                                          : "\"p\":\"" + jsonStr( t.rows[k].path ) + ":" + std::to_string( t.rows[k].line ) + "\"";
         body += ( k == 0 ? "{" : ",{" ) + at + ",\"n\":" + std::to_string( t.rows[k].lines ) + "}";
     }
-    return body + "],\"next\":\"--grep=" + jsonStr( t.term ) + "\"";
+    return body + "]" + ( withNext ? ",\"next\":\"--grep=" + jsonStr( t.term ) + "\"" : std::string() );
 }
-inline std::string notFoundTextRootXml( const NotFoundText& t, std::vector<char>& esc )
+// `withNext` false: an external miss's next= (the host-root retry) takes the slot, so the grep is not offered as next= too
+inline std::string notFoundTextRootXml( const NotFoundText& t, std::vector<char>& esc, bool withNext = true )
 {
     return t.hits == 0 ? std::string()
                        : " text_hits=\"" + std::to_string( t.hits ) + "\" text_files=\"" + std::to_string( t.files ) + "\"" + ( t.floor ? " counts_floor=\"1\"" : "" )
-                             + " next=\"--grep=" + std::string( escapeXml( t.term, esc ) ) + "\"";
+                             + ( withNext ? " next=\"--grep=" + std::string( escapeXml( t.term, esc ) ) + "\"" : std::string() );
 }
 // The element's close: `/>` with no row, else `>` + the <text> rows + `</tag>`.
 inline std::string notFoundTextCloseXml( const NotFoundText& t, std::string_view tag, std::vector<char>& esc )
@@ -427,7 +452,47 @@ inline constexpr std::string_view kNotFoundTextLegend =
     "graph proved (a comment, a string, a property key, code no definition resolved); each <text p=FILE:LINE n=> is one file, its first "
     "such line and n= its lines (at most 20 rows, source files first; counts_floor=1: a scan budget stopped, the counts are floors); next= "
     "runs that grep.";
-inline std::string_view notFoundTextLegend( const NotFoundText& t ) noexcept { return t.hits == 0 ? std::string_view() : kNotFoundTextLegend; }
+// NOTFOUND-EXTERNAL: the same sentence when next= is the external retry instead of the grep — it stops before "; next= runs that grep."
+inline constexpr std::string_view kNotFoundTextLegendNoNext = kNotFoundTextLegend.substr( 0, kNotFoundTextLegend.size() - std::string_view( "; next= runs that grep." ).size() );
+static_assert( kNotFoundTextLegend.ends_with( "floors); next= runs that grep." ), "kNotFoundTextLegendNoNext cuts the grep's next= sentence off this tail" );
+inline std::string notFoundTextLegend( const NotFoundText& t, bool withNext = true )
+{
+    return t.hits == 0 ? std::string() : withNext ? std::string( kNotFoundTextLegend ) : std::string( kNotFoundTextLegendNoNext ) + ".";
+}
+// NOTFOUND-EXTERNAL: the answer's external attributes and their legend sentence ("" when the miss is not external).
+inline constexpr std::string_view kNotFoundExternalLegend =
+    " external=1 module=M imports=N: no indexed definition, and the tree imports the selector from module M, which no indexed root "
+    "holds (a host repo, a third-party package or the standard library), in N files (modules=K: K such modules; module= is the one most "
+    "files import); nothing here can be traced to it.";
+inline constexpr std::string_view kNotFoundExternalNextLegend =
+    " next=: the same question with HOST_ROOT, a checkout that defines module=, added as a second root.";
+inline std::string notFoundExternalRootXml( const NotFoundAnswer& a, std::vector<char>& esc )
+{
+    if( !a.near.isExternal() )
+    {
+        return {};
+    }
+    const NotFoundExternal& e = a.near.external;
+    return " external=\"1\" module=\"" + std::string( escapeXml( e.from, esc ) ) + "\" imports=\"" + std::to_string( e.importFiles ) + "\""
+         + countAttrXmlOrEmpty( "modules", e.modules > 1 ? e.modules : 0 )
+         + ( a.externalNext.empty() ? std::string() : " next=\"" + std::string( escapeXml( a.externalNext, esc ) ) + "\"" );
+}
+inline std::string notFoundExternalJson( const NotFoundAnswer& a )
+{
+    if( !a.near.isExternal() )
+    {
+        return {};
+    }
+    const NotFoundExternal& e = a.near.external;
+    return ",\"external\":true,\"module\":\"" + jsonStr( e.from ) + "\",\"imports\":" + std::to_string( e.importFiles )
+         + countFieldOrEmpty( "modules", e.modules > 1 ? e.modules : 0, /*json=*/true )
+         + ( a.externalNext.empty() ? std::string() : ",\"next\":\"" + jsonStr( a.externalNext ) + "\"" );
+}
+inline std::string notFoundExternalLegend( const NotFoundAnswer& a )
+{
+    return !a.near.isExternal() ? std::string()
+                                : std::string( kNotFoundExternalLegend ) + ( a.externalNext.empty() ? std::string() : std::string( kNotFoundExternalNextLegend ) );
+}
 
 inline void writeNotFoundAnswer( std::FILE* out, const NotFoundAnswer& a, bool json )
 {
@@ -442,7 +507,7 @@ inline void writeNotFoundAnswer( std::FILE* out, const NotFoundAnswer& a, bool j
         if( !a.missing.empty() ) { body += ",\"missing\":\"" + std::string( a.missing ) + "\""; }
         if( !a.near.name.empty() ) { body += ",\"near\":\"" + jsonStr( a.near.name ) + "\""; }
         if( a.near.renamed ) { body += ",\"near_renamed\":true"; }
-        body += countFieldOrEmpty( "matches", a.nearMatches, /*json=*/true ) + notFoundTextJson( a.text );   // BX2 FIX 9: plain text, never calls
+        body += countFieldOrEmpty( "matches", a.nearMatches, /*json=*/true ) + notFoundExternalJson( a ) + notFoundTextJson( a.text, a.externalNext.empty() );   // BX2 FIX 9: plain text, never calls
         rw::emitTo( out, "{}}}\n", body );
         return;
     }
@@ -456,18 +521,18 @@ inline void writeNotFoundAnswer( std::FILE* out, const NotFoundAnswer& a, bool j
     if( !a.missing.empty() ) { root += " missing=\"" + std::string( a.missing ) + "\""; }
     if( !a.near.name.empty() ) { root += " near=\"" + std::string( escapeXml( a.near.name, esc ) ) + "\""; }
     if( a.near.renamed ) { root += " near_renamed=\"1\""; }
-    root += countAttrXmlOrEmpty( "matches", a.nearMatches ) + notFoundTextRootXml( a.text, esc );   // BX2 FIX 9
+    root += countAttrXmlOrEmpty( "matches", a.nearMatches ) + notFoundExternalRootXml( a, esc ) + notFoundTextRootXml( a.text, esc, a.externalNext.empty() );   // BX2 FIX 9
     const std::string close = notFoundTextCloseXml( a.text, a.tag, esc );
     rw::emitTo( out, "<!-- ripwire {}: NOT FOUND, an answer and a refusal at once. found=0: no indexed definition matched the "
                      "selector echoed on this element, so nothing was listed or counted. Zero means none found, not none exists: "
                      "an unindexed file, a typo or an uncommitted rename can each hide the definition.{}{} near=: the indexed name "
                      "to retry with; near_renamed=1: the working tree renamed the selector to it (a DEFINITION of the selector left "
                      "a changed file that now defines near=; a mere mention is not a rename). On the CLI the exit status stays 1, a "
-                     "refusal, and stderr carries the same diagnosis; over MCP this document rides the refusal's error data.{}{} -->{}{}",
+                     "refusal, and stderr carries the same diagnosis; over MCP this document rides the refusal's error data.{}{}{} -->{}{}",
                  a.tag, a.refusedLegend(),
                  a.missing.empty() ? "" : " missing=from|to|both: the endpoint(s) that matched nothing; near= retries the first.",
                  a.nearMatches != 0 ? " matches=N: N indexed files end with the path selector and it cannot pick one; near= is the first by path, one whole path answers." : "",
-                 notFoundTextLegend( a.text ), root, close );
+                 notFoundTextLegend( a.text, a.externalNext.empty() ), notFoundExternalLegend( a ), root, close );
 }
 
 }   // namespace rw
