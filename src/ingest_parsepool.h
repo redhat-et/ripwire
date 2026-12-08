@@ -5,6 +5,7 @@
 
 #include "clones.h"     // cloneBodyKey — CLONES-PERSIST: the per-def clone key the cache carries
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
+#include "infra/tschildren.h" // ChildCursor — the RAII owner of a tree-sitter cursor
 #include "poolworkers.h" // rw::choosePoolWorkers — ONE statement of a pool's worker count: its knob, its work, its ceiling, its memory
 #include "memstats.h" // M0 MEM-STATS: RIPWIRE_STATS footprint readings at the pool join and after the cache write
 
@@ -569,8 +570,9 @@ inline std::vector<std::pair<std::uint32_t, std::uint32_t>> outermostFunctionSpa
     {
         return spans;
     }
-    TSTreeCursor cursor = ts_tree_cursor_new( root );
-    bool         descend = true;
+    ChildCursor   owner( root );   // RAII: the cursor is freed on every exit, a throwing visit included
+    TSTreeCursor& cursor = owner.cur;
+    bool          descend = true;
     for( ;; )
     {
         if( descend && ts_tree_cursor_goto_first_child( &cursor ) )
@@ -587,7 +589,6 @@ inline std::vector<std::pair<std::uint32_t, std::uint32_t>> outermostFunctionSpa
         {
             if( !ts_tree_cursor_goto_parent( &cursor ) )
             {
-                ts_tree_cursor_delete( &cursor );
                 return spans;
             }
         }
