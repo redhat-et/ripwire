@@ -508,7 +508,7 @@ public:
             intervals.emplace_back( lo, hi );
             for( const std::uint64_t hash : nameHashes )
             {
-                extraDf[hash] += occ.within( findSortedId( hash ), lo, hi ) ? 0u : 1u;
+                extraDf[hash] += occ.within( lexTokenIdOf( idHash_, hash ), lo, hi ) ? 0u : 1u;
             }
         }
         mergeDocumentFrequencies( dfOverIntervals( intervals, occ ), extraDf, out );
@@ -611,13 +611,6 @@ private:
             occ.at[ cursor[ tokId_[k] ]++ ] = k;
         }
         return occ;
-    }
-
-    // the id of a subtoken hash in this file's walk, or -1 when the file never holds it
-    std::int64_t findSortedId( std::uint64_t hash ) const noexcept
-    {
-        const std::uint64_t* const at = rw::sortutil::findSorted( idHash_, hash );
-        return at != nullptr ? std::int64_t( at - idHash_.data() ) : -1;
     }
 
     // a name's >= 2-byte subtoken hashes, distinct and ascending, into `hashes`; returns how many subtokens it has (the name
