@@ -1949,11 +1949,12 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "pruned_dirs", "pruned_dirs=N: subtrees pruned by built-in policy (vendor/build, CMakeCache.txt dirs); contents UNKNOWN", false, "skipped", MapHeaderRead::No, {}, "skipped" },
     { "ignored", "ignored=/ignored_dirs=: files / subtrees git ignore rules hid (else indexed); subtree contents UNKNOWN", false, "skipped", MapHeaderRead::No, {}, "skipped" },   // also defines ignored_dirs=
     { "ignore_mode", "ignore_mode=: git (rules applied), off (no-ignore flag), unavailable/root-ignored (not consulted, full walk)", false, "skipped", MapHeaderRead::No, {}, "skipped" },
-    { "degraded_parse", "degraded_parse=/minified_suspect=: counts of the h rows of each why=; those files stay indexed", false, "skipped", MapHeaderRead::No, {}, "skipped" },   // also defines minified_suspect=
+    { "degraded_parse", "degraded_parse=/minified_suspect=: counts of the h rows of each why=; both stay listed, minified lines keep top-level defs only", false, "skipped", MapHeaderRead::No, {}, "skipped" },   // also defines minified_suspect=
     { "unmeasured", "unmeasured=N: indexed files never parsed (doc pass, binary sniff, nest guard, read error); not health-counted", false, "skipped", MapHeaderRead::No, {}, "skipped" },
     { "max_file_size", "max_file_size=B: the effective per-file size ceiling in bytes (the max-file-size flag raises it)", false, "skipped", MapHeaderRead::No, {}, "skipped" },
     { "json_ceiling", "json_ceiling=/yaml_ceiling=: fixed .json/.yaml byte ceilings the max-file-size flag does NOT raise", false, "skipped", MapHeaderRead::No, {}, "skipped" },   // also defines yaml_ceiling=
-    { "ws_freq", "ws_freq=R: whitespace share of the leading 4096 bytes; under 0.070 = minified-suspect (never under 256 B)", true, "h", MapHeaderRead::No, {}, "skipped" },
+    { "ws_freq", "ws_freq=R: whitespace share of the leading 4096 bytes (reference only)", true, "h", MapHeaderRead::No, {}, "skipped" },
+    { "min_bytes", "min_bytes=N: bytes on minified lines (1000 B+ of code under 0.070 whitespace, string and regex literals and comments aside); >0 = minified-suspect (never under 256 B)", true, "h", MapHeaderRead::No, {}, "skipped" },
     { "x", "x=/files=: an unindexed extension and its file count (full list; the map's unindexed= is the top 6)", true, "e", MapHeaderRead::No, {}, "skipped" },   // also defines files= on <e>
     { "files", "files=/symbols=: per language, files with its symbols (FLOOR: symbol-less files uncounted) / symbols (exact)", true, "lang", MapHeaderRead::No, {}, "skipped" },   // also defines symbols=
     // nonlocal-state: src/nonlocalstate.h writeNonLocalStateReport (+ kNonLocalStateLegend)

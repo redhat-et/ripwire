@@ -2250,8 +2250,11 @@ constexpr const char* kSkippedLegend =
                  " the parse contains ERROR/MISSING nodes, or invalid UTF-8 in the leading sample (err= counts both, err_ratio= is the share"
                  " of the file's bytes covered by top-most ERROR spans plus one byte per bad UTF-8 sequence) and is a PARSER-STATE fact, never"
                  " a syntax verdict — a valid file in a dialect this grammar predates reads"
-                 " degraded too; why=minified-suspect means whitespace frequency ws_freq= is under 0.070 across the leading 4096 bytes"
-                 " (files under 256 bytes are never flagged — too little text to judge). Nothing here is dropped by these two flags."
+                 " degraded too; why=minified-suspect means a code file has a minified line: 1000 bytes or more of code under 0.070"
+                 " whitespace once its string literals, regex literals and comments are set aside (data and doc files are never flagged)"
+                 " (min_bytes= counts the bytes on such lines; files under 256 bytes are never flagged)."
+                 " On a minified line the nested definitions that start there and the references on it are not indexed; every other line is."
+                 " ws_freq= is the whitespace share of the leading 4096 bytes, for reference. degraded-parse drops nothing."
                  " <lang n= files= symbols=/> = corpus composition BY LANGUAGE: one row per language this build extracted at"
                  " least one symbol OR one file for, sorted files DESC then name ASC, absent languages simply not rowed. files= is a"
                  " FLOOR (derived from symbol-bearing files only — a file with zero extracted symbols is not attributed to any"
@@ -2594,8 +2597,8 @@ void writeHealthRows( rw::XmlWriter& w, std::vector<char>& esc, const rw::Ingest
         char row[ 192 ];
         const std::string_view rp = rootPrefix.empty() ? std::string_view( ing.files[ hr.fileIndex ] ) : rw::sarif::rootRelativeUri( ing.files[ hr.fileIndex ], rootPrefix );
         w.write( "<h p=\"" );  w.write( rw::escapeXml( rp, esc ) );
-        rw::formatTo( row, sizeof( row ), "\" why=\"{}\" err=\"{}\" err_ratio=\"{:.3f}\" ws_freq=\"{:.3f}\" bytes=\"{}\"",
-                       healthWhyList( hr ), h.errNodes, errFrac, wsFrac, h.fileBytes );
+        rw::formatTo( row, sizeof( row ), "\" why=\"{}\" err=\"{}\" err_ratio=\"{:.3f}\" ws_freq=\"{:.3f}\" min_bytes=\"{}\" bytes=\"{}\"",
+                       healthWhyList( hr ), h.errNodes, errFrac, wsFrac, h.minifiedLineBytes, h.fileBytes );
         w.write( row );
         w.write( rw::countAttrXmlOrEmpty( "extent_suspect_syms", hr.extentSuspectSyms ) );
         w.write( rw::countAttrXmlOrEmpty( "macro_blanked", hr.macroBlanked ) );

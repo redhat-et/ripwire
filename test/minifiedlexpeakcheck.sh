@@ -244,6 +244,14 @@ elif [ "$mfiles" = 1 ] && [ "${mdefs:-0}" -ge 620 ] && [ "${mrefs:-0}" -ge 1 ] &
 else
     no "M: files=$mfiles defs_dropped=$mdefs refs_dropped=$mrefs symbols=$bsyms row='$brow'"
 fi
+# H: every <h> row states min_bytes= (the bytes on minified lines), and the bundle's is positive and within the file
+hrows="$( grep -c '<h ' "$TMP/bskip.out" )"; hmin="$( grep -o '<h [^>]*min_bytes="[0-9]*"[^>]*/>' "$TMP/bskip.out" | grep -c . )"
+bmin="$( printf '%s' "$brow" | sed -n 's/.* min_bytes="\([0-9]*\)".*/\1/p' )"; bbytes="$( printf '%s' "$brow" | sed -n 's/.* bytes="\([0-9]*\)".*/\1/p' )"
+if [ -n "$bmin" ] && [ -n "$bbytes" ] && [ "$hrows" -ge 1 ] && [ "$hmin" = "$hrows" ] && [ "$bmin" -ge 1000 ] && [ "$bmin" -le "$bbytes" ]; then
+    ok "H: all $hrows <h> rows carry min_bytes=; bundle.js min_bytes=$bmin of bytes=$bbytes"
+else
+    no "H: <h> rows=$hrows with min_bytes=$hmin; bundle.js min_bytes='$bmin' bytes='$bbytes' row='$brow'"
+fi
 if grep -q 'bundle.js' "$TMP/bgrep.out"; then ok "L: --grep finds the bundle's nested text in bundle.js"; else no "L: --grep=bundleOnlyToken missed bundle.js: $( head -c 300 "$TMP/bgrep.out" )"; fi
 if grep -q 'startApp' "$TMP/bcall.out"; then ok "I: --callers=bundleEntry still names app.js's startApp"; else no "I: --callers=bundleEntry: $( head -c 300 "$TMP/bcall.out" )"; fi
 
