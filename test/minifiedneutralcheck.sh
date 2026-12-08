@@ -9,13 +9,17 @@
 # and df: every kept unit is scored exactly as it was with the defs indexed.
 #
 # Fixture (generated here, never committed): core/kv_cache_manager.py, one long method that answers the query
-# (KVCacheManager.allocate_slots), core/utils.py, short near-miss helpers, and static/kv-cache-bundle.js, ONE packed line
+# (KVCacheManager.allocate_slots), core/utils.py, short near-miss helpers, and static/kv-cache-allocation-bundle.js, ONE packed line
 # whose IIFE nests 400 functions (a .min.js is never crawled, so the name says bundle only). Each nested def's doc field is the line up to it, so the 400 defs carry a huge summed length;
-# the line names "kv cache block" once at its start, and the file's basename carries "kv" and "cache".
+# the line names "kv cache block" once at its start (so every nested def's doc holds those three), and the file's basename
+# carries "kv", "cache" and "allocation" — "allocation" is in no def's text, so only the carried path df (every dropped def
+# carries its file's basename) puts it in the bundle's 400 documents: the path-row mutant moves its idf.
 #   N  premise: the default run drops >= 400 defs (`[mem] minified files=1`), and RIPWIRE_TEST_MINIFIED_DROPS=keep (the rule
 #      lists but drops nothing: the index as it was before the prune) lists the same count.
-#   K  neutral: on the query "where is the KV cache block allocation", every scored row outside the bundle has the same lexical
-#      score (RIPWIRE_ROW_FEATURES: name, file, line, lex) with the defs dropped as with them kept, and the three expected
+#   K  neutral: on the query "where is the KV cache block allocation", every scored row outside the bundle that both runs dump has
+#      the same lexical score (RIPWIRE_ROW_FEATURES: name, file, line, lex) with the defs dropped as with them kept, no row outside
+#      the bundle is dumped only with them kept (the dump is page-bounded: with the defs kept, the bundle's own rows take page
+#      slots, so a weak row can be dumped only with them dropped; those are counted and named, not compared), and the three expected
 #      targets hold the same place among the printed rows outside the bundle (the kept defs' own rows can sit on the page too,
 #      so the absolute position counts them). Counts the rows it compared and FAILS on zero or on a target missing from page 1.
 #      Red on 8edb6669b (the prune without the carried statistics) and on each mutant that drops the carried length, count,
@@ -70,7 +74,7 @@ for tree in ('with', 'without'):
 os.makedirs(os.path.join(t, 'with', 'static'), exist_ok=True)
 line = '!function(){var kvCacheBlockTable={};' + ''.join('function q%d(e,t){var n%d=e.x%d+t.y%d;' % (i, i, i % 31, i % 29) for i in range(depth)) \
      + '}' * depth + 'return kvCacheBlockTable}();\n'
-open(os.path.join(t, 'with', 'static', 'kv-cache-bundle.js'), 'w').write(line)
+open(os.path.join(t, 'with', 'static', 'kv-cache-allocation-bundle.js'), 'w').write(line)
 EOF
 
 # run TREE LABEL CACHE [env...]: --for QUERY with row features -> $TMP/LABEL.{out,err,tsv}; the cache dir is kept (warm runs)
@@ -99,6 +103,20 @@ for ln in lines:
     if not ln or ln.startswith('#') or head is None: continue
     c = dict(zip(head, ln.split('\t')))
     if 'bundle' not in c.get('file', ''): rows.append(c)
+if mode == 'join':   # K: keep-path vs prune-path rows by (name, scope, file, line): same / differ / keep-only / prune-only
+    other = {}
+    for ln in open(sys.argv[3]).read().split('\n'):
+        if ln.startswith('task\t'): oh = ln.split('\t'); continue
+        if not ln or ln.startswith('#'): continue
+        c = dict(zip(oh, ln.split('\t')))
+        if 'bundle' not in c.get('file', ''): other[tuple(c.get(k, '?') for k in ('name', 'scope', 'file', 'line'))] = c.get('lex', '?')
+    mine = {tuple(c.get(k, '?') for k in ('name', 'scope', 'file', 'line')): c.get('lex', '?') for c in rows}
+    same = sum(1 for k in mine if k in other and mine[k] == other[k])
+    diff = ['%s %s->%s' % (k[0], mine[k], other[k]) for k in sorted(mine) if k in other and mine[k] != other[k]]
+    konly = [k[0] for k in sorted(mine) if k not in other]
+    ponly = [k[0] for k in sorted(other) if k not in mine]
+    print('%d\t%d\t%d\t%d\t%s' % (same, len(diff), len(konly), len(ponly), '; '.join(diff[:4] + ['kept-only ' + n for n in konly[:4]] + ['dropped-only ' + n for n in ponly[:4]])))
+    sys.exit(0)
 if mode == 'rows':
     for r in sorted('\t'.join(c.get(k, '?') for k in ('name', 'scope', 'file', 'line', 'lex')) for c in rows): print(r)
 else:
@@ -129,10 +147,13 @@ nrows="$( grep -vc '^MISSING' "$TMP/prune.rows" )"; tP="$( targetRanks prune )";
 nt="$( printf '%s' "$tK" | wc -w | tr -d ' ' )"
 if [ "$nrows" = 0 ] || [ "$nt" != 3 ]; then
     no "K: premise: $nrows scored rows outside the bundle with the defs dropped; targets printed with them kept: '$tK' (want 3)"
-elif cmp -s "$TMP/prune.rows" "$TMP/keep.rows" && [ "$tP" = "$tK" ]; then
-    ok "K: all $nrows scored rows outside the bundle keep their lexical score with the $pdefs defs dropped, and the targets their place ($tK)"
 else
-    no "K: dropped vs kept: targets '$tP' vs '$tK'; scores $( diff "$TMP/keep.rows" "$TMP/prune.rows" | grep '^[<>]' | head -6 | tr '\t\n' ' ;' )"
+    IFS=$'\t' read -r jsame jdiff jkonly jponly jwhy < <( python3 "$ROWS" join "$TMP/keep.tsv" "$TMP/prune.tsv" )
+    if [ "${jsame:-0}" -ge 8 ] && [ "$jdiff" = 0 ] && [ "$jkonly" = 0 ] && [ "$tP" = "$tK" ]; then
+        ok "K: all $jsame scored rows outside the bundle that both runs dump keep their lexical score with the $pdefs defs dropped, none is dumped only with them kept ($jponly only with them dropped: ${jwhy:-none}), and the targets keep their place ($tK)"
+    else
+        no "K: dropped vs kept: targets '$tP' vs '$tK'; $jsame rows equal (want >= 8), $jdiff differ, $jkonly dumped only with the defs kept: $jwhy"
+    fi
 fi
 
 # ---- U ----
