@@ -2713,6 +2713,7 @@ struct ReceiverEvidence
         // PY-RETURN-RECEIVERS: the Python RecvCall records (`f().m()`) by the outer call's (file, start), and their inner calls' keys
         std::vector<std::pair<std::uint64_t, const Binding*>> pyRecvCalls;
         std::vector<std::uint64_t>                            pyChainInners;
+        const std::vector<char>*                              overloadStubs = nullptr;   // graph.h pythonCollapsedOverloadStubs (PY-OVERLOAD-COLLAPSE)
     };
     const IngestResult&                                   ing;
     const HashMap<std::string, std::vector<std::string>>& chaUp;       // class name → its direct base names (sorted)
@@ -2744,6 +2745,7 @@ struct ReceiverEvidence
     HashMap<std::string, std::uint32_t>&                  callResultDecls   = tbl.callResultDecls;
     std::vector<std::pair<std::uint64_t, const Binding*>>& pyRecvCalls     = tbl.pyRecvCalls;
     std::vector<std::uint64_t>&                           pyChainInners     = tbl.pyChainInners;
+    const std::vector<char>*&                             overloadStubs     = tbl.overloadStubs;
     mutable HashMap<std::string, NodeId>                  pyCallValues;          // PY-RETURN-RECEIVERS: "<fileId>#<start>#<callee>" → the class that call returned (this worker's)
     mutable std::string                                   pyCallKey;
     mutable HashMap<std::string, std::string_view>        rustStdSpineMemo;      // "<fileId>#spine" → the proven final type name ("" unproven)
@@ -2921,7 +2923,8 @@ struct ReceiverEvidence
         {
             // a BODIED callable only: an interface's or an abstract class's bodyless signature is the contract a call
             // dispatches through, never the body it reaches — that call stays with the ladder (declined_iface= reads it)
-            if( callableKind( s.kind ) && !ownerClass[ s.id ].empty() && receiverHedgeLang( s.lang ) )
+            const bool collapsedStub = overloadStubs != nullptr && !overloadStubs->empty() && ( *overloadStubs )[ s.id ] != 0;   // PY-OVERLOAD-COLLAPSE
+            if( callableKind( s.kind ) && !ownerClass[ s.id ].empty() && receiverHedgeLang( s.lang ) && !collapsedStub )
             {
                 ( s.endByte > s.sigEndByte ? methodsByType : abstractByType )[ typeKey( ownerClass[ s.id ], "::", s.name ) ].push_back( s.id );
                 if( s.endByte <= s.sigEndByte )

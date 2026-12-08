@@ -6174,6 +6174,31 @@ inline TSNode pythonAwaitedCall( TSNode value, std::uint8_t& depth )
     }
     return {};
 }
+// PY-OVERLOAD-COLLAPSE (model.h LocalBindKind::PyOverloadStub): is the function_definition `def` decorated `@overload` or `@<x>.overload`
+// (`typing.overload`, `t.overload`)? Its decorators sit on the enclosing decorated_definition.
+inline bool pythonOverloadStub( TSNode def, std::string_view src )
+{
+    const TSNode up = parentOf( def );
+    if( ts_node_is_null( up ) || !kindIs( ts_node_type( up ), "decorated_definition" ) )
+    {
+        return false;
+    }
+    for( std::uint32_t i = 0, k = ts_node_named_child_count( up ); i < k; ++i )
+    {
+        const TSNode d = ts_node_named_child( up, i );
+        if( !kindIs( ts_node_type( d ), "decorator" ) || ts_node_named_child_count( d ) != 1 )
+        {
+            continue;
+        }
+        const TSNode           e    = ts_node_named_child( d, 0 );
+        const std::string_view name = kindIs( ts_node_type( e ), "attribute" ) ? nodeFieldText( e, NodeField::Attribute, src ) : identifierText( e, src );
+        if( name == "overload" )
+        {
+            return true;
+        }
+    }
+    return false;
+}
 inline void capturePythonCallResultFacts( BindCtx& cx, TSNode n, const char* t, std::uint32_t at )
 {
     if( kindIs( t, "function_definition" ) )
@@ -6190,6 +6215,10 @@ inline void capturePythonCallResultFacts( BindCtx& cx, TSNode n, const char* t, 
         }
         const bool async = ts_node_child_count( n ) > 0 && kindIs( ts_node_type( ts_node_child( n, 0 ) ), "async" );
         pushReturnType( cx, at, kWholeResult, cls, whole, async ? kAwaitResultBit : 0, self );
+        if( pythonOverloadStub( n, cx.src ) )
+        {
+            cx.binds->push_back( RawBind{ .fileId = cx.fileId, .startByte = at, .lang = cx.lang, .kind = LocalBindKind::PyOverloadStub } );
+        }
         return;
     }
     if( kindIs( t, "assignment" ) && ts_node_is_null( fieldChild( n, NodeField::Type ) ) )

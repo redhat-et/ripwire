@@ -174,10 +174,12 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 61;           // 61: lane leaner-blob — the COMPACT ROW CODEC (see the note above RowCursor): every family's
+constexpr std::uint32_t kCacheVersion = 62;           // 61: lane leaner-blob — the COMPACT ROW CODEC (see the note above RowCursor): every family's
                                                       //     rows carry varint/zigzag-delta numbers, one presence mask and string-table
                                                       //     indices, and the record gains its string table after the subtoken dictionary.
                                                       //     openclaw (66k files) 974.0 MB -> 342.9 MB (-64.8 %); every field exact.
+                                                      // 62: lane py-receivers (PY-OVERLOAD-COLLAPSE) — a Python `@overload` def records a
+                                                      //     PyOverloadStub row (LocalBindKind appended, so the kind bound moves); an older blob lacks them.
                                                       // 61: lane py-receivers (PY-RETURN-RECEIVERS) — a Python file records ReturnType, CallResult and
                                                       //     RecvCall rows (ingest_binds.h capturePythonCallResultFacts). No record shape changes; an older
                                                       //     blob of a .py file lacks those rows, so it is rejected (the train may fold this slot).
