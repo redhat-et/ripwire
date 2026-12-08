@@ -319,6 +319,55 @@ inline MemoryStop mergeMemoryStops( const std::vector<IngestResult>& parts )
     return merged;
 }
 
+// The crawl half of the merge, for one root: its files relabeled `<label>/<rel>` with their disk spellings and root index
+// beside them, and its size-dropped rows relabeled the same way. Also what a warm snapshot load rebuilds from each root's
+// replayed crawl (warmsnap_workspace.h loadWorkspaceModel), whose MODEL section then holds everything else the merge makes.
+inline void appendLabeledCrawl( IngestResult& m, IngestResult& part, const WorkspaceRoot& root, std::uint32_t rootIndex )
+{
+    // labeled + real paths (label applied HERE, never persisted — the per-root cache stays label-free).
+    //
+    // M12 (capture-audit-2026-09-04, lane L9): plain `<label>/<rel>`, not `<label>/./<rel>` — see
+    // labeledWorkspacePath's own header for the full history (the `/./` was §P8's 2026-07-28 fix for a
+    // join property that resolve.h's later R-R change silently broke, restored here by dropping it).
+    //
+    // Costs nothing structurally: every path index is keyed through lexicalNormalize(), which drops `.`
+    // components, so fileIndex/absIndex and the §3.1 cross-root include probes see the SAME keys as
+    // before (§3.1a's disk-shape probe strips the label prefix then normalizes, unaffected by the `./`
+    // either way); git's repo-relative paths still suffix-match at a '/' boundary; `--exclude=<label>/`
+    // still prefix-matches. The one visible change is the spelling a user pastes back — and what the
+    // tool PRINTS is exactly what it now accepts.
+    for( const std::string& f : part.files )
+    {
+        m.files.push_back( labeledWorkspacePath( root.label, root.arg, f ) );
+        m.realPaths.push_back( f );
+        m.fileRoot.push_back( rootIndex );
+    }
+
+    // §P0.5d: size-dropped files concatenate across roots, relabeled EXACTLY like files above so a
+    // --skipped row speaks the same `<label>/<rel>` vocabulary as every other emitted path. Parts
+    // arrive in canonical label order and each part is path-sorted, so the concatenation stays sorted.
+    for( SkippedOversize& sk : part.skippedOversize )
+    {
+        sk.path = labeledWorkspacePath( root.label, root.arg, sk.path );
+        m.skippedOversize.push_back( std::move( sk ) );
+    }
+}
+
+// The root identity tables of a merged workspace, in canonical root order.
+inline void setWorkspaceRootTables( IngestResult& m, const std::vector<WorkspaceRoot>& roots )
+{
+    // root identity tables (consumed by graph.h root-scoping, resolve.h cross-root probes, serialize.h prologue).
+    m.rootLabels.reserve( roots.size() );
+    m.rootPaths.reserve( roots.size() );
+    m.rootReals.reserve( roots.size() );
+    for( const WorkspaceRoot& r : roots )
+    {
+        m.rootLabels.push_back( r.label );
+        m.rootPaths.push_back( r.arg );
+        m.rootReals.push_back( r.real );
+    }
+}
+
 inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roots,
                                            std::vector<IngestResult>&        parts )
 {
@@ -411,33 +460,7 @@ inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roo
         const std::uint32_t fileOff = std::uint32_t( m.files.size() );
         const std::uint32_t symOff  = std::uint32_t( m.symbols.size() );
 
-        // labeled + real paths (label applied HERE, never persisted — the per-root cache stays label-free).
-        //
-        // M12 (capture-audit-2026-09-04, lane L9): plain `<label>/<rel>`, not `<label>/./<rel>` — see
-        // labeledWorkspacePath's own header for the full history (the `/./` was §P8's 2026-07-28 fix for a
-        // join property that resolve.h's later R-R change silently broke, restored here by dropping it).
-        //
-        // Costs nothing structurally: every path index is keyed through lexicalNormalize(), which drops `.`
-        // components, so fileIndex/absIndex and the §3.1 cross-root include probes see the SAME keys as
-        // before (§3.1a's disk-shape probe strips the label prefix then normalizes, unaffected by the `./`
-        // either way); git's repo-relative paths still suffix-match at a '/' boundary; `--exclude=<label>/`
-        // still prefix-matches. The one visible change is the spelling a user pastes back — and what the
-        // tool PRINTS is exactly what it now accepts.
-        for( const std::string& f : p.files )
-        {
-            m.files.push_back( labeledWorkspacePath( roots[r].label, roots[r].arg, f ) );
-            m.realPaths.push_back( f );
-            m.fileRoot.push_back( std::uint32_t( r ) );
-        }
-
-        // §P0.5d: size-dropped files concatenate across roots, relabeled EXACTLY like files above so a
-        // --skipped row speaks the same `<label>/<rel>` vocabulary as every other emitted path. Parts
-        // arrive in canonical label order and each part is path-sorted, so the concatenation stays sorted.
-        for( SkippedOversize& sk : p.skippedOversize )
-        {
-            sk.path = labeledWorkspacePath( roots[r].label, roots[r].arg, sk.path );
-            m.skippedOversize.push_back( std::move( sk ) );
-        }
+        appendLabeledCrawl( m, p, roots[r], std::uint32_t( r ) );   // files, their disk spellings and roots, the size-dropped rows
 
         mergeCrawlDisclosures( m, p, roots[r] );   // §L1 — see its own header
 
@@ -546,16 +569,7 @@ inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roo
         }
     }
 
-    // root identity tables (consumed by graph.h root-scoping, resolve.h cross-root probes, serialize.h prologue).
-    m.rootLabels.reserve( roots.size() );
-    m.rootPaths.reserve( roots.size() );
-    m.rootReals.reserve( roots.size() );
-    for( const WorkspaceRoot& r : roots )
-    {
-        m.rootLabels.push_back( r.label );
-        m.rootPaths.push_back( r.arg );
-        m.rootReals.push_back( r.real );
-    }
+    setWorkspaceRootTables( m, roots );   // root identity tables (graph.h root-scoping, resolve.h cross-root probes, serialize.h prologue)
 
     // macro-edges round: re-run the role="macro" retag over the MERGED corpus (model.h). Each part was
     // retagged at its own ingest() exit, but a #define defined in one root and invoked from another is

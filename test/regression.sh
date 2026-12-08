@@ -887,6 +887,7 @@ for _g in \
     morecontractcheck \
     mrowalkcheck \
     multirootcheck \
+    multirootsnapcheck \
     multiswecheck \
     namedfileinputcheck \
     nameinfocheck \
