@@ -31,7 +31,7 @@ CORPUS="$ROOT/test/fixture"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 fail=0
 mutants=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
@@ -195,8 +195,11 @@ inbody renderMapSym 'mapCallersOf' 'mapCallersOf' "(H11) the neighbourhood inclu
 inbody renderMapCrumb 'history\.back\(\)' 'history.back' "(H12) the breadcrumb's back walks the browser history (every level)"
 inbody renderMapCrumb 'history\.forward\(\)' 'history.forward' "(H13) ...and so does forward"
 inbody renderMapCrumb 'dirHash\(chain\[i\]\)' 'dirHash' "(H14) every directory on the path is a link"
-grep -q "location.hash = n.href || ('#node/' + n.gid)" "$PAGE" \
-    && ok "(H15) a click on a map node opens what it names (n.href)" || no "(H15) the canvas click does not follow a map node's href"
+if grep -q "location.hash = n.href || ('#node/' + n.gid)" "$PAGE"; then
+    ok "(H15) a click on a map node opens what it names (n.href)"
+else
+    no "(H15) the canvas click does not follow a map node's href"
+fi
 inbody mapSymCard "symList\('callers'" "symList" "(C1) the card lists the symbol's callers"
 inbody mapSymCard "symList\('callees'" "symList" "(C2) ...and its callees"
 inbody symLine 'symHash\(sid\)' 'symHash' "(C3) each listed caller/callee is a link to its own neighbourhood"
@@ -207,13 +210,20 @@ inbody mapCardForNode 'mapSymCard\(NODE_SID\[gid\]' 'NODE_SID' "(C7) the top-k n
 inbody mapFind 'mapNames\.find' 'mapNames.find' "(S1) search walks the packed name table — every symbol, drawn or not"
 inbody mapFind 'nameSyms\[k\]' 'nameSyms' "(S2) ...and maps each matching name to all of its symbols"
 inbody mapSearchPanel 'symHash\(sm\.sid\)' 'symHash' "(S3) every hit links to the symbol's place in the hierarchy"
-grep -q 'mapSearchSoon(q);' "$PAGE" && ok "(S4) the search box reaches the map search on the canvas views" || no "(S4) the search box never calls the map search"
+if grep -q 'mapSearchSoon(q);' "$PAGE"; then
+    ok "(S4) the search box reaches the map search on the canvas views"
+else
+    no "(S4) the search box never calls the map search"
+fi
 inbody draw 'labelZoomOrder' 'labelZoomOrder' "(Z1) draw() places labels beyond the fitted set as the zoom grows"
 inbody draw 'scale/fitScale' 'fitScale' "(Z2) ...budgeted by the zoom relative to the fit"
 inbody fitView 'fitScale = scale' 'fitScale' "(Z3) fitView records the fitted zoom"
 inbody mapFactLine 'MAP_INFO\.budget' 'MAP_INFO.budget' "(G2) the caption names the page budget when call lists were left out"
-grep -q 'if (!location.hash) location.hash = mapBootHash();' "$PAGE" && ok "(H16) an unhashed page boots into the hierarchy (or a focused run's symbol)" \
-    || no "(H16) the page does not boot into the hierarchy"
+if grep -q 'if (!location.hash) location.hash = mapBootHash();' "$PAGE"; then
+    ok "(H16) an unhashed page boots into the hierarchy (or a focused run's symbol)"
+else
+    no "(H16) the page does not boot into the hierarchy"
+fi
 [ "$judgedStatic" -gt 0 ] || no "(H0) premise: no static arm judged anything"
 
 # ── (B) B2: --html --query=X ──
