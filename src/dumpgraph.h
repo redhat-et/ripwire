@@ -23,8 +23,8 @@
 //   • a node's lang is the crawl's language for the file (crawlLangOfPath), so a .yml reads yaml; "unknown" is a file
 //     the crawl has no language row for.
 //   • languages reads LangFacts::fileEdges for every language with a node: "unmeasured" (Go, Java, Swift…) means the
-//     language's import graph is not measured, so its edges are not a total and a zero is not "no imports". Go's few
-//     edges through an in-tree go.mod replace can still appear; they are a floor, never the whole.
+//     language's import graph is not measured, so its edges are not a total and a zero is not "no imports". Go's edges
+//     (a package import a go.mod in the tree places: resolve.h appendGoPackageEdges) appear; they are a floor, never the whole.
 //   • import edges carry no prov key. Graph::outProv exists on SYMBOL edges only; the call-edge slice adds it there.
 //   • at is gitstamp::stampAt of the crawl root, null off git — never a made-up sha.
 //   • the exit code says whether the document reached stdout: a failed write exits 1 with a stderr line.

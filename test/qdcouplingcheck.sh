@@ -130,7 +130,8 @@ if [ "$dF" = 1 ] && [ "$fF" = 0 ]; then ok "(F) a moved file moves the dir rollu
 else no "(F) core dir rows=$dF core/u.h file rows=$fF: $( rows "$R" | head -6 )"; fi
 
 # ── (G) a Go-only repo: disclosed by name, never zero rows ──────────────────────────────────────────────
-R="$( newRepo g )"; ( cd "$R" && put go.mod 'module ex\n\ngo 1.21\n' && put a/a.go 'package a\n\nfunc A() int { return 1 }\n' \
+# no go.mod: nothing places ex/a in the tree, so the import draws no edge (a go.mod would: resolve.h appendGoPackageEdges)
+R="$( newRepo g )"; ( cd "$R" && put a/a.go 'package a\n\nfunc A() int { return 1 }\n' \
     && put b/b.go 'package b\n\nfunc B() int { return 2 }\n' && commit base \
     && put b/b.go 'package b\n\nimport "ex/a"\n\nfunc B() int { return a.A() }\n' && commit head ); qd "$R"
 uG="$( grep -c 'coupling_unread_for_lang="go"' "$R/qd.out" )"; nG="$( rows "$R" | grep -c . )"

@@ -664,6 +664,7 @@ for _g in \
     gitreaddeadlinecheck \
     gitspawncheck \
     gitstampcheck \
+    goidentitycheck \
     goinstcheck \
     gointerfacecheck \
     gokindcheck \
