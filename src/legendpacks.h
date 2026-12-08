@@ -510,6 +510,7 @@ inline constexpr LegendPackRow kLegendPackRows[] =
     { "skipped", "indexed", "skipped", "" },
     { "skipped", "json_ceiling", "skipped", "" },
     { "skipped", "max_file_size", "skipped", "" },
+    { "skipped", "min_bytes", "h", "" },
     { "skipped", "n", "lang", "" },
     { "skipped", "oversize", "skipped", "" },
     { "skipped", "pruned_dirs", "skipped", "" },

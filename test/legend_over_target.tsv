@@ -22,6 +22,7 @@ ripwire.metrics/v1	map-rank	12	 k="	s k=: rank	LEGEND-G-BLIND: the ranked rows' 
 ripwire.deps/v1	inc-target	99	<inc t="	inc t=: one include/import target as written	LEGEND-G-BLIND: tmux --deps printed <inc t="sys/types.h"/> with no t= reading (the audit verify's repro); present-only beside an <inc> row
 ripwire.context-ratio/v1	unit-kind	36	 t="	s t=: the unit's kind	LEGEND-G-BLIND: the s rows' t= rode undefined; present-only beside an <s> row
 ripwire.skipped/v1	lang-name	83	<lang n="	lang n=: a language this build extracted symbols from	LEGEND-G-BLIND: the <lang> census rows' n= rode undefined (the purpose line named the element only); present-only beside a <lang> row
+ripwire.skipped/v1	min-bytes	166	 min_bytes="	min_bytes=N: bytes on minified lines	MINIFIED-LEX (owner-approved TEXT.md 4, 2026-12-08): the per-line minified rule flags a file by the bytes on its minified lines, not by ws_freq; every <h> row states them as min_bytes= and the compact legend defines it (166 B); present-only beside an <h> row
 ripwire.connect/v1	terminal-name	50	<t n="	t n= / s n=: a terminal's / a join's symbol name	LEGEND-G-BLIND: the terminal and join rows' n= rode undefined (the CORE exemption hid it); present-only beside a <t> row
 ripwire.query/v1	map-rows	60	<s t="	s t= n=: kind, name	LEGEND-G-BLIND: the lexical-rank map printed its row keys undefined; same clause as map-diff; rides on n= so --order=stable (no k=) is defined too
 ripwire.query/v1	map-rank	12	 k="	s k=: rank	LEGEND-G-BLIND: the ranked rows' k=; its own present-only clause, absent under --order=stable
