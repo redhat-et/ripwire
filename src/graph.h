@@ -29,6 +29,7 @@
 #include "pincensus.h"           // eval-only per-call-site decision census (--pin-census); inert unless armed
 #include "externalnames.h"       // Phase 5: the committed builtin/stdlib tables behind the external-name veto
 #include "pyscopepin.h"          // PY-CLASS-SPRAY: a bare Python call binds through its lexical scope chain (pythonLexicalScopePin)
+#include "pygetattr.h"           // PY-IMPORT-PINS: may a package's module __getattr__ answer `from p import x` (pythonGetattrMayAnswer)
 #include "infra/sortutil.h"      // radix edge sorting for large integer-key graph edge lists
 #include "clones.h"              // scanCodeTokens / CodeScanOptions — BuiltinMethodGate::namedBeyondDefinition's code-token count
 #include "infra/mdslug.h"        // mdSlugOf — bindMarkdownLinks matches a link slug to a heading
@@ -2923,6 +2924,14 @@ struct PythonScopeFacts
     std::vector<std::vector<std::uint32_t>>           starBytes;     // parallel to starTargets: each star statement's byte in its file
 };
 
+// PY-IMPORT-PINS: what a def-scoped `from m import x [as y]` binds the local y to — m's file and the member x; file kNoFile when y names
+// no one member there (two imports disagree, an `import m as y`, or the def also binds y otherwise: finalizePythonScopedBinds)
+struct PythonScopedMember
+{
+    std::uint32_t file = kNoFile;
+    std::string   member;
+};
+
 struct ExternalVetoTables
 {
     HashMap<std::string, char>          importBind;
@@ -2944,7 +2953,9 @@ struct ExternalVetoTables
     HashMap<std::string, std::uint32_t> scopedImportBindFile;
     HashMap<std::string, std::uint32_t> scopedSubmoduleBindFile;
     HashMap<std::string, char>          scopedImportNames;   // "<fileId>#y": some def or class in the file imports y (pythonEnclosingDefBinds' pre-test)
-    HashMap<std::string, char>          pythonMultiFileClasses;   // IMPORT-PROVED-SPLITS: pythonMultiFileClassNames, built once per run
+    HashMap<std::string, PythonScopedMember> scopedMemberImport;   // PY-IMPORT-PINS: "<defId>#y" → a def-scoped from-import's member (pythonRenamedImportPin)
+    HashMap<std::string, char>          pythonGetattrCannotAnswer;   // PY-IMPORT-PINS: "<pkg>#x" — p's module __getattr__ cannot answer x (buildPythonGetattrCannotAnswer)
+    HashMap<std::string, char>          pythonMultiFileDefs;   // IMPORT-PROVED-SPLITS / PY-IMPORT-PINS: pythonMultiFileDefNames, built once per run
     PythonEnclosingDefs                 pythonEnclosing;          // PY-SCOPE-PARENT: pythonClassScopeChain's per-symbol parent column
 };
 
@@ -3091,13 +3102,14 @@ inline HashMap<std::string, char> buildPythonModuleRebindVetoes( const IngestRes
     return pythonModuleRebind;
 }
 
-// IMPORT-PROVED-SPLITS: every name Python classes carry in two or more files — the names a plain `from m import C` may tell apart
-inline HashMap<std::string, char> pythonMultiFileClassNames( const IngestResult& ing )
+// IMPORT-PROVED-SPLITS / PY-IMPORT-PINS: every name Python classes or functions carry in two or more files — the names a plain
+// `from m import f` may tell apart (a name one file defines needs no pin: the ladder's one candidate is it)
+inline HashMap<std::string, char> pythonMultiFileDefNames( const IngestResult& ing )
 {
-    HashMap<std::string, std::uint32_t> firstFile;   // name → the first file defining a class of it; UINT32_MAX once a second file does
+    HashMap<std::string, std::uint32_t> firstFile;   // name → the first file defining a class or function of it; UINT32_MAX once a second file does
     for( const Symbol& s : ing.symbols )
     {
-        if( langFacts( s.lang ).baseImportEvidence != BaseImportEvidence::PythonImport || s.kind != SymKind::Class )   // Python's import grammar
+        if( langFacts( s.lang ).baseImportEvidence != BaseImportEvidence::PythonImport || ( s.kind != SymKind::Class && s.kind != SymKind::Function ) )
         {
             continue;
         }
@@ -3191,8 +3203,8 @@ inline void addPythonLookupNames( const IngestResult& ing, HashMap<std::string, 
     }
 }
 
-// IMPORT-PROVED-SPLITS: the name of every plain `from m import C` in a Python file whose C names Python classes in two or more files
-// (`multi`: pythonMultiFileClassNames) — buildPythonNameBinds reads its bindings, so pythonRenamedImportPin can ask m's own bindings of it
+// IMPORT-PROVED-SPLITS / PY-IMPORT-PINS: the name of every plain `from m import C` in a Python file whose C names Python classes or functions in two or more files
+// (`multi`: pythonMultiFileDefNames) — buildPythonNameBinds reads its bindings, so pythonRenamedImportPin can ask m's own bindings of it
 inline void addPythonMultiFileImportNames( const IngestResult& ing, const HashMap<std::string, char>& multi, HashMap<std::string, char>& names )
 {
     for( const Binding& b : ing.bindings )
@@ -3266,12 +3278,13 @@ struct PythonImportVetoes
     HashMap<std::string, PythonSubmoduleBind> scopedSubmodules;       // PY-LOCAL-BIND: "<defId>#y", a def-scoped from-import's facts
     HashMap<std::string, std::uint32_t>       scopedImportBindFile;   // PY-LOCAL-BIND: "<defId>#y" → a def-scoped `import X as y`'s file
     HashMap<std::string, char>                scopedImportNames;      // PY-LOCAL-BIND: "<fileId>#y" of every def-scoped import
+    HashMap<std::string, PythonScopedMember>  scopedMemberImport;     // PY-IMPORT-PINS: "<defId>#y" → a def-scoped from-import's member
     HashMap<std::string, char>              importBind;
     HashMap<std::string, std::uint32_t>     importBindFile;
     HashMap<std::string, std::uint32_t>     memberImportFile;
     std::vector<std::vector<std::uint32_t>> importFiles;
     PythonScopeFacts                        scopes;
-    HashMap<std::string, char>              multiFileClasses;   // pythonMultiFileClassNames (ExternalVetoTables::pythonMultiFileClasses)
+    HashMap<std::string, char>              multiFileDefs;   // pythonMultiFileDefNames (ExternalVetoTables::pythonMultiFileDefs)
 };
 
 // FE-A: record the module FILE a `from m import x [as y]` binding names (ExternalVetoTables::memberImportFile) — Step-A's
@@ -3392,8 +3405,10 @@ inline const std::string& fileNameKey( std::string& key, std::uint32_t id, std::
 }
 
 // does package `sb.pkg`'s own namespace (may) bind the member x a from-import of its submodule `file` names? A def, class, assignment or
-// global of x, a dynamic namespace marker, any star import, an `import m as x` of another file, or a module-scope from-import of x naming
-// another submodule (a function-local one binds no package attribute) — finalizePythonSubmoduleBinds' and finalizePythonScopedBinds' test
+// global of x, a dynamic namespace write, any star import, an `import m as x` of another file, or a module-scope from-import of x naming
+// another submodule (a function-local one binds no package attribute) — finalizePythonSubmoduleBinds' and finalizePythonScopedBinds' test.
+// A module `__getattr__` (PEP 562) answers x before the submodule loads unless it provably raises AttributeError for x
+// (ExternalVetoTables::pythonGetattrCannotAnswer).
 inline bool pythonPackageMayBindMember( const HashMap<std::string, PythonSubmoduleBind>& pending, const ExternalVetoTables& t,
                                         const PythonSubmoduleBind& sb, std::uint32_t file, std::string& pk )
 {
@@ -3403,8 +3418,8 @@ inline bool pythonPackageMayBindMember( const HashMap<std::string, PythonSubmodu
         return false;
     }
     const auto marked = [ & ]( std::string_view name ) { return t.pythonModuleRebind.contains( fileNameKey( pk, p, name ) ); };
-    if( marked( sb.member ) || marked( kPythonDynamicBind ) || marked( kPythonDynamicWrite )
-        || ( p < t.pythonScopes.starTargets.size() && !t.pythonScopes.starTargets[ p ].empty() ) )
+    if( marked( sb.member ) || marked( kPythonDynamicWrite ) || ( p < t.pythonScopes.starTargets.size() && !t.pythonScopes.starTargets[ p ].empty() )
+        || ( marked( kPythonDynamicBind ) && !t.pythonGetattrCannotAnswer.contains( fileNameKey( pk, p, sb.member ) ) ) )
     {
         return true;
     }
@@ -3414,6 +3429,38 @@ inline bool pythonPackageMayBindMember( const HashMap<std::string, PythonSubmodu
     }
     const auto own = pending.find( fileNameKey( pk, p, sb.member ) );
     return own != pending.end() && own->second.file != file;
+}
+
+// PY-IMPORT-PINS part B: "<pkg>#x" for every from-import of a submodule x whose package p/__init__.py defines a module `__getattr__`
+// (kPythonDynamicBind) that provably cannot answer x (pygetattr::pythonGetattrMayAnswer, read off disk once per package; an unreadable
+// file answers nothing here, so the package keeps today's refusal)
+inline HashMap<std::string, char> buildPythonGetattrCannotAnswer( const IngestResult& ing, const HashMap<std::string, char>& pythonModuleRebind,
+                                                                  std::initializer_list<const HashMap<std::string, PythonSubmoduleBind>*> binds )
+{
+    HashMap<std::string, char>          out;
+    HashMap<std::uint32_t, std::string> texts;   // package fileId → its __init__.py text ("" unreadable)
+    std::string                         key;
+    for( const HashMap<std::string, PythonSubmoduleBind>* table : binds )
+    {
+        for( const auto& entry : *table )
+        {
+            const PythonSubmoduleBind& sb = entry.second;
+            if( sb.pkg == kNoFile || sb.member.empty() || !pythonModuleRebind.contains( fileNameKey( key, sb.pkg, kPythonDynamicBind ) ) )
+            {
+                continue;
+            }
+            const auto [ it, fresh ] = texts.try_emplace( sb.pkg );
+            if( fresh )
+            {
+                it->second = docparse::detail::readWholeFile( diskPath( ing, sb.pkg ) ).value_or( std::string{} );
+            }
+            if( !it->second.empty() && !pygetattr::pythonGetattrMayAnswer( it->second, sb.member ) )
+            {
+                out.try_emplace( fileNameKey( key, sb.pkg, sb.member ), '\0' );
+            }
+        }
+    }
+    return out;
 }
 
 inline void finalizePythonSubmoduleBinds( HashMap<std::string, PythonSubmoduleBind>& pending, ExternalVetoTables& t )
@@ -3511,7 +3558,8 @@ inline void finalizePythonScopedBinds( const IngestResult& ing, PythonImportVeto
     }
     t.scopedImportBindFile = std::move( iv.scopedImportBindFile );
     t.scopedImportNames    = std::move( iv.scopedImportNames );
-    if( t.scopedImportBindFile.empty() && t.scopedSubmoduleBindFile.empty() )
+    t.scopedMemberImport   = std::move( iv.scopedMemberImport );
+    if( t.scopedImportBindFile.empty() && t.scopedSubmoduleBindFile.empty() && t.scopedMemberImport.empty() )
     {
         return;
     }
@@ -3529,6 +3577,10 @@ inline void finalizePythonScopedBinds( const IngestResult& ing, PythonImportVeto
             {
                 it->second = kNoFile;
             }
+        }
+        if( const auto it = t.scopedMemberImport.find( pk ); it != t.scopedMemberImport.end() )
+        {
+            it->second.file = kNoFile;
         }
     }
 }
@@ -3692,6 +3744,25 @@ inline void addScopedSubmoduleCalleeNames( const IngestResult& ing, const HashMa
     }
 }
 
+// PY-IMPORT-PINS: a def-scoped import of y into ExternalVetoTables::scopedMemberImport, keyed "<scope>#y" — the file and member a
+// `from m import x [as y]` names (memberImportFile's resolution); an `import m as y`, a module outside the tree, or two imports of y in one
+// def that disagree record kNoFile.
+inline void recordScopedMemberImport( const Binding& b, std::uint32_t resolved, const HashMap<std::string, std::uint32_t>& fileIndex,
+                                      NodeId scope, std::string& key, HashMap<std::string, PythonScopedMember>& out, PythonSuffixMemo& memo )
+{
+    PythonScopedMember bound;
+    if( b.importedName != "module" )
+    {
+        bound.file   = resolved != kNoFile || b.typeName.front() == '.' ? resolved : memo.resolve( b.typeName, fileIndex, b.fileId );
+        bound.member = b.importedName.str().starts_with( kPythonFromMemberMark ) ? b.importedName.substr( kPythonFromMemberMark.size() ) : std::string( b.var );
+    }
+    const auto [ it, fresh ] = out.try_emplace( fileNameKey( key, scope, b.var ), bound );
+    if( !fresh && ( it->second.file != bound.file || it->second.member != bound.member ) )
+    {
+        it->second.file = kNoFile;   // two imports of y in one def that name different things: neither
+    }
+}
+
 // one Import binding's file tables: the module-form file, the member file and the submodule facts. PY-LOCAL-BIND: an import inside a
 // Python def or class (pythonImportScope) fills the scoped twins keyed by that scope, never the module-level tables.
 inline void recordPythonImportFiles( const IngestResult& ing, const Binding& b, std::uint32_t resolved, const HashMap<std::string, std::uint32_t>& fileIndex,
@@ -3705,6 +3776,7 @@ inline void recordPythonImportFiles( const IngestResult& ing, const Binding& b, 
     else
     {
         recordScopedImportBindFile( b, resolved, fileIndex, scope, key, t.scopedImportBindFile, memo );
+        recordScopedMemberImport( b, resolved, fileIndex, scope, key, t.scopedMemberImport, memo );
         t.scopedImportNames.try_emplace( fileNameKey( key, b.fileId, b.var ), '\0' );
     }
     recordMemberImportFile( b, resolved, fileIndex, key, t.memberImportFile, memo );
@@ -3744,8 +3816,8 @@ inline PythonImportVetoes buildPythonImportVetoes( const IngestResult& ing, cons
     t.scopes             = buildPythonStarTargets( ing, fileIndex, memo );
     HashMap<std::string, char> callees = pythonSubmoduleCalleeNames( ing, t.submodules );
     addScopedSubmoduleCalleeNames( ing, t.scopedSubmodules, callees );
-    t.multiFileClasses   = pythonMultiFileClassNames( ing );
-    addPythonMultiFileImportNames( ing, t.multiFileClasses, callees );
+    t.multiFileDefs   = pythonMultiFileDefNames( ing );
+    addPythonMultiFileImportNames( ing, t.multiFileDefs, callees );
     t.scopes.nameBinds   = buildPythonNameBinds( ing, std::move( callees ) );
     if( memstats::enabled() )
     {
@@ -3822,7 +3894,8 @@ inline ExternalVetoTables buildExternalVetoTables( const IngestResult& ing )
         t.memberImportFile    = std::move( iv.memberImportFile );
         t.importFiles         = std::move( iv.importFiles );
         t.pythonScopes        = std::move( iv.scopes );
-        t.pythonMultiFileClasses = std::move( iv.multiFileClasses );
+        t.pythonMultiFileDefs = std::move( iv.multiFileDefs );
+        t.pythonGetattrCannotAnswer = buildPythonGetattrCannotAnswer( ing, t.pythonModuleRebind, { &iv.submodules, &iv.scopedSubmodules } );
         finalizePythonSubmoduleBinds( iv.submodules, t );
         finalizePythonScopedBinds( ing, iv, t );
     }
@@ -9649,34 +9722,28 @@ struct PythonAliasShadow
 };
 
 // the module-scope member imports pythonRenamedImportPin may pin through, per "<fileId>#name". `renamed`: `from m import x as y` (PY-IMPORT-
-// ALIAS-CALL: y → x). IMPORT-PROVED-SPLITS `plainClasses`: "<fileId>#C" for every Python file where EVERY import of C is one module-scope
-// plain `from m import C` and C names Python classes in two or more files (pythonMultiFileClassNames): pythonRenamedImportPin pins such a
-// C only to a class.
+// ALIAS-CALL: y → x). IMPORT-PROVED-SPLITS / PY-IMPORT-PINS `plainImports`: "<fileId>#f" for every Python file where EVERY import of f is one
+// module-scope plain `from m import f` and f names Python classes or functions in two or more files (pythonMultiFileDefNames).
 struct PythonImportPins
 {
     HashMap<std::string, std::string> renamed;
-    HashMap<std::string, char>        plainClasses;
+    HashMap<std::string, char>        plainImports;
     std::vector<PythonAliasShadow>    shadows;
     std::vector<char>                 importingFiles;   // per fileId: 1 when some module-scope import there named a member (a superset of the keyed files)
-    [[nodiscard]] bool                empty() const noexcept { return renamed.empty() && plainClasses.empty(); }
-    // can `renamed` / `plainClasses` hold a key of file `f`? (no "<fileId>#name" key is built for a file with none)
+    [[nodiscard]] bool                empty() const noexcept { return renamed.empty() && plainImports.empty(); }
+    // can `renamed` / `plainImports` hold a key of file `f`? (no "<fileId>#name" key is built for a file with none)
     [[nodiscard]] bool importsIn( std::uint32_t f ) const noexcept { return f < importingFiles.size() && importingFiles[ f ] != 0; }
-    [[nodiscard]] bool                binds( const std::string& key ) const { return renamed.contains( key ) || plainClasses.contains( key ); }
-    // the member `key` ("<fileId>#name") imports and whether it is a plain import of a class (the member is the name itself); "" for none
-    struct Member
-    {
-        std::string_view name;
-        bool             plain = false;
-    };
-    [[nodiscard]] Member memberOf( const std::string& key, std::string_view name ) const
+    [[nodiscard]] bool                binds( const std::string& key ) const { return renamed.contains( key ) || plainImports.contains( key ); }
+    // the member `key` ("<fileId>#name") imports: the renamed member, `name` itself for a plain import; "" for none
+    [[nodiscard]] std::string_view memberOf( const std::string& key, std::string_view name ) const
     {
         if( const auto it = renamed.find( key ); it != renamed.end() )
         {
-            return { it->second, false };
+            return it->second;
         }
-        return plainClasses.contains( key ) ? Member{ name, true } : Member{};
+        return plainImports.contains( key ) ? name : std::string_view{};
     }
-    // moves every entry whose member is its own local name (a plain import) from `renamed` to `plainClasses`, and drops the poisoned ones
+    // moves every entry whose member is its own local name (a plain import) from `renamed` to `plainImports`, and drops the poisoned ones
     void splitPlain()
     {
         std::erase_if( renamed, [ & ]( const auto& kv )
@@ -9684,7 +9751,7 @@ struct PythonImportPins
             const bool plain = !kv.second.empty() && std::string_view( kv.first ).substr( kv.first.find( '#' ) + 1 ) == kv.second;
             if( plain )
             {
-                plainClasses.try_emplace( kv.first, '\0' );
+                plainImports.try_emplace( kv.first, '\0' );
             }
             return kv.second.empty() || plain;
         } );
@@ -9692,7 +9759,8 @@ struct PythonImportPins
 };
 
 // the member a Python import binding names under its local name, at module scope only: x for `from m import x as y`, and for a plain
-// `from m import x` when x names classes in two or more files (`multi`: IMPORT-PROVED-SPLITS); "" for any other import (it poisons the name)
+// `from m import x` when x names classes or functions in two or more files (`multi`: pythonMultiFileDefNames); "" for any other import (it
+// poisons the name)
 inline std::string pythonImportMember( const IngestResult& ing, const Binding& b, const HashMap<std::string, char>& multi )
 {
     if( pythonBindScope( ing, b ) != kNoNode )
@@ -9706,7 +9774,7 @@ inline std::string pythonImportMember( const IngestResult& ing, const Binding& b
     return b.importedName.empty() && multi.contains( b.var ) ? std::string( b.var ) : std::string{};
 }
 
-// `multi`: ExternalVetoTables::pythonMultiFileClasses (pythonMultiFileClassNames)
+// `multi`: ExternalVetoTables::pythonMultiFileDefs (pythonMultiFileDefNames)
 inline PythonImportPins buildPythonImportPins( const IngestResult& ing, const HashMap<std::string, char>& multi )
 {
     PythonImportPins out;
@@ -9760,35 +9828,18 @@ inline bool pythonNameBoundLocally( const IngestResult& ing, const PythonImportP
     } );
 }
 
-// PY-IMPORT-ALIAS-CALL: the ONE definition a bare Python call `y()` reaches through `from m import x as y`, else kNoNode. Decided only
-// when y's renamed import is its one binding where the call runs: no local or parameter of y in the caller or any def enclosing it
-// (localNameSet, which also holds a def-scoped import of y), no module-scope rebinding (`y = …`, `def y`, a `global y`, a dynamic
-// namespace write: pythonModuleRebind; the caller file's own `__getattr__` is never consulted for a name it binds), and no star import in the file (it may bind y after the rename); and only when m resolves to ONE
-// indexed file (memberImportFile) whose module scope binds x ONLY by that one function or class (pythonEndpointBindsOnlyByClass). A package that
-// re-exports x defines none there: no decision, the call falls to the unchanged ladder (a floor, not a guess). A comprehension target or lambda parameter
-// named y that covers the call byte is a binding too (PythonImportPins::shadows: the site-spanned records localNameSet skips).
-// `name` is the local name the call is written through: r.calleeName for the bare call `y()`, or, for IMPORT-PROVED-SPLITS
-// (ImportProvedClass), the receiver root C of a member call `C.m()` / the class of `C()`; there a plain `from m import C` (PythonImportPins::
-// plainClasses) pins too, but only to a class.
-inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImportPins& imports, const ExternalVetoTables& v,
-                                      const ExternalVeto& veto, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const Reference& r,
-                                      std::string_view name )
+// PY-IMPORT-ALIAS-CALL / PY-IMPORT-PINS: the ONE module-scope function or class `member` names in Python file `mf` when m's module scope
+// binds it ONLY by that def (pythonRenamedImportPin's endpoint test), else kNoNode. Two module-scope definitions: the later one wins at run
+// time, and which is later is not read here. A later `from fast import x`, a try-import, `x = other`, `x = deco(x)` or a star import that may
+// bind x leaves the name something else at run time (pythonEndpointBindsOnlyByClass; a star import of a file outside the tree,
+// `from _operator import *`, is unknown: no decision), and a dynamic namespace write (`globals()[...]`, `setattr(...)`) may bind it too. A
+// module `__getattr__` (PEP 562) answers only a name m does not bind, so it withholds only when x's def sits inside an `if`/`try`/`with`/loop at
+// module scope (kPythonCondDefPrefix: it may not run). A package that re-exports x defines none there: no decision (a floor, not a guess).
+inline NodeId pythonImportEndpoint( const IngestResult& ing, const ExternalVetoTables& v, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName,
+                                    std::uint32_t mf, std::string_view member, std::string& key )
 {
-    if( !imports.importsIn( r.fileId ) )
-    {
-        return kNoNode;   // no module-scope member import in r's file: no key to build
-    }
-    std::string key;
-    const auto [ member, plain ] = imports.memberOf( fileNameKey( key, r.fileId, name ), name );   // plain: IMPORT-PROVED-SPLITS' `from m import C`
-    if( member.empty() || r.fromSymbol == kNoNode || r.fromSymbol >= ing.symbols.size()
-        || v.pythonModuleRebind.contains( key ) || v.pythonModuleRebind.contains( fileNameKey( key, r.fileId, kPythonDynamicWrite ) )
-        || ( r.fileId < v.pythonScopes.starTargets.size() && !v.pythonScopes.starTargets[ r.fileId ].empty() ) || pythonNameBoundLocally( ing, imports, veto, r, name ) )
-    {
-        return kNoNode;
-    }
-    const auto mf = v.memberImportFile.find( fileNameKey( key, r.fileId, name ) );
     const auto dit = byName.find( std::string( member ) );
-    if( mf == v.memberImportFile.end() || mf->second == kNoFile || dit == byName.end() )
+    if( mf == kNoFile || dit == byName.end() )
     {
         return kNoNode;
     }
@@ -9797,29 +9848,64 @@ inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImpor
     {
         const Symbol& s = ing.symbols[ c ];
         // module scope = no enclosing def or class by span (a Python class's Symbol::scope is its own name, so scope.empty() cannot say it)
-        if( s.fileId == mf->second && s.lang == Lang::Python && ( s.kind == SymKind::Class || ( s.kind == SymKind::Function && !plain ) )   // a plain import pins only a class
-            && pythonClassScopeChain( ing, v, c ).empty() )
+        if( s.fileId == mf && s.lang == Lang::Python && ( s.kind == SymKind::Class || s.kind == SymKind::Function ) && pythonClassScopeChain( ing, v, c ).empty() )
         {
             if( only != kNoNode )
             {
-                return kNoNode;   // two module-scope definitions of x in m: the later one wins at run time, and which is later is not read here
+                return kNoNode;
             }
             only = c;
         }
     }
-    // m's own module scope must bind x ONLY by that def or class (pythonEndpointBindsOnlyByClass, the re-export chain's endpoint test): a later
-    // `from fast import x`, a try-import, `x = other`, `x = deco(x)` or a star import that may bind x leaves the name something else at run time
-    // (a star import of a file outside the tree, `from _operator import *`, is unknown: the call keeps the unchanged ladder), and a dynamic
-    // namespace write (`globals()[...]`, `setattr(...)`) may bind it too. A module `__getattr__` (PEP 562) answers only a name m does not
-    // bind, so it withholds only when x's def sits inside an `if`/`try`/`with`/loop at module scope (kPythonCondDefPrefix: it may not run)
     if( only != kNoNode
-        && ( !pythonEndpointBindsOnlyByClass( v, mf->second, member ) || v.pythonModuleRebind.contains( fileNameKey( key, mf->second, kPythonDynamicWrite ) )
-             || ( v.pythonModuleRebind.contains( fileNameKey( key, mf->second, kPythonDynamicBind ) )
-                  && v.pythonModuleRebind.contains( fileNameKey( key, mf->second, std::string{ kPythonCondDefPrefix }.append( member ) ) ) ) ) )
+        && ( !pythonEndpointBindsOnlyByClass( v, mf, member ) || v.pythonModuleRebind.contains( fileNameKey( key, mf, kPythonDynamicWrite ) )
+             || ( v.pythonModuleRebind.contains( fileNameKey( key, mf, kPythonDynamicBind ) )
+                  && v.pythonModuleRebind.contains( fileNameKey( key, mf, std::string{ kPythonCondDefPrefix }.append( member ) ) ) ) ) )
     {
         return kNoNode;
     }
     return only;
+}
+
+// PY-IMPORT-ALIAS-CALL / PY-IMPORT-PINS: the ONE definition a bare Python call `y()` reaches through `from m import x as y` or a plain
+// `from m import y` (y defined in two or more files: PythonImportPins::plainImports), else kNoNode (pythonImportEndpoint says when m's x is it).
+// A from-import of y inside the caller's own def binds the local y (ExternalVetoTables::scopedMemberImport, poisoned when the def binds y
+// any other way) and is the answer whenever it exists. Else the file's module-scope import decides only when it is y's one binding where the
+// call runs: no local or parameter of y in the caller or any def enclosing it (localNameSet, which also holds a def-scoped import of y), no
+// module-scope rebinding (`y = …`, `def y`, a `global y`, a dynamic namespace write: pythonModuleRebind; the caller file's own `__getattr__` is
+// never consulted for a name it binds), and no star import in the file (it may bind y after the import); and only when m resolves to ONE
+// indexed file (memberImportFile). A comprehension target or lambda parameter named y that covers the call byte is a binding too
+// (PythonImportPins::shadows: the site-spanned records localNameSet skips). `name` is the local name the call is written through:
+// r.calleeName for the bare call `y()`, or, for IMPORT-PROVED-SPLITS (ImportProvedClass), the receiver root C of a member call `C.m()` /
+// the class of `C()`, which keeps only a class.
+inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImportPins& imports, const ExternalVetoTables& v,
+                                      const ExternalVeto& veto, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const Reference& r,
+                                      std::string_view name )
+{
+    if( r.fromSymbol == kNoNode || r.fromSymbol >= ing.symbols.size() )
+    {
+        return kNoNode;
+    }
+    std::string key;
+    if( const auto local = v.scopedMemberImport.find( fileNameKey( key, r.fromSymbol, name ) ); local != v.scopedMemberImport.end() )
+    {
+        const PythonScopedMember& bound = local->second;
+        const bool                plain = bound.member == name;   // a plain import of a name one file defines keeps the ladder, as at module scope
+        return bound.file == kNoFile || ( plain && !v.pythonMultiFileDefs.contains( bound.member ) ) ? kNoNode
+                                                                                                      : pythonImportEndpoint( ing, v, byName, bound.file, bound.member, key );
+    }
+    if( !imports.importsIn( r.fileId ) )
+    {
+        return kNoNode;   // no module-scope member import in r's file: no key to build
+    }
+    const std::string_view member = imports.memberOf( fileNameKey( key, r.fileId, name ), name );
+    if( member.empty() || v.pythonModuleRebind.contains( key ) || v.pythonModuleRebind.contains( fileNameKey( key, r.fileId, kPythonDynamicWrite ) )
+        || ( r.fileId < v.pythonScopes.starTargets.size() && !v.pythonScopes.starTargets[ r.fileId ].empty() ) || pythonNameBoundLocally( ing, imports, veto, r, name ) )
+    {
+        return kNoNode;
+    }
+    const auto mf = v.memberImportFile.find( fileNameKey( key, r.fileId, name ) );
+    return mf == v.memberImportFile.end() ? kNoNode : pythonImportEndpoint( ing, v, byName, mf->second, member, key );
 }
 
 // tier 2, JS/TS: a bare name an ES named import pins, or a CommonJS `const { Node } = require('./a')` (a ModuleAlias, not
@@ -11504,7 +11590,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // ExternalVeto above buildGraph; `vetoExternal` is the refusal: no edge, one header count, one `C external`
     // census row with no target.
     const ExternalVeto externalVeto{ ing, canonByName, fieldNarrow.localNameSet, extVeto };
-    const PythonImportPins pyImportPins = buildPythonImportPins( ing, extVeto.pythonMultiFileClasses );   // PY-IMPORT-ALIAS-CALL (pythonRenamedImportPin)
+    const PythonImportPins pyImportPins = buildPythonImportPins( ing, extVeto.pythonMultiFileDefs );   // PY-IMPORT-ALIAS-CALL (pythonRenamedImportPin)
     const PythonLexicalScopes  pyScopes         = buildPythonLexicalScopes( ing, byName );   // PY-CLASS-SPRAY (pythonLexicalScopePin)
     // The builtin-method name gate (BuiltinMethodGate above): decides, in Rule 3's place, the calls whose name is a
     // method of the caller language's builtin map/list/set/string type. Inert (active=false) on a corpus with no

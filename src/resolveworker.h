@@ -1772,8 +1772,9 @@ struct ResolveWorker : ResolveRefs
                                                   ? jsMemberRootWritten( jsImports, r ) : JsWrittenRoot::None;
             // PY-IMPORT-ALIAS-CALL: `from m import x as y; y()` — the Python twin for a RENAMED member import (pythonRenamedImportPin
             // states when it decides). A plain `from m import x` keeps the ladder (the call's own spelling already names x), unless x is a
-            // class other files define too (IMPORT-PROVED-SPLITS: `Timer( .. )` binds the imported Timer, not every Timer).
-            if( !scipPinned && !canonical && !narrowed && !pyImportPins.empty() && r.role == RefRole::Call && r.recv == RecvKind::None
+            // class or function other files define too (IMPORT-PROVED-SPLITS, PY-IMPORT-PINS: `Timer( .. )` binds the imported Timer, not
+            // every Timer), at module scope or inside the caller's own def.
+            if( !scipPinned && !canonical && !narrowed && ( !pyImportPins.empty() || !extVeto.scopedMemberImport.empty() ) && r.role == RefRole::Call && r.recv == RecvKind::None
                 && r.qualifier.empty() && !r.memberCall && r.lang == Lang::Python )
             {
                 if( const NodeId pin = pythonRenamedImportPin( ing, pyImportPins, extVeto, externalVeto, byName, r, r.calleeName ); pin != kNoNode )

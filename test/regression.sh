@@ -992,6 +992,7 @@ for _g in \
     pyaliascallcheck \
     pydispatchgroupcheck \
     pyimportlayoutcheck \
+    pyimportpinscheck \
     pyimportprecisecheck \
     pymodcallsitescheck \
     pymodulealiascheck \
