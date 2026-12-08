@@ -317,7 +317,7 @@ inline CallDisposition javaCandidateRefused( SymSpanCounts& unresolvedOut, const
 // its memberPath "torch.ops.<ns>.<op>"), built in `key`; false for every other reference.
 inline bool torchOpKeyOf( const Reference& r, std::string& key )
 {
-    if( r.lang != Lang::Python || r.memberCall )
+    if( !langFacts( r.lang ).torchOpCalls || r.memberCall )
     {
         return false;
     }
