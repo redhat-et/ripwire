@@ -339,6 +339,25 @@ L7_OUT="$( loglit 'Repeated anchor phrase for the cap arm' )"
 { printf '%s' "$L7_OUT" | grep -q '<loglit [^>]*frag_capped="[1-9][0-9]*"[^>]*sites_floor="1"' && ! printf '%s' "$L7_OUT" | grep -q '^<ctx [^>]*next='; } \
     && ok "(L7) the scoring cap fired (1100 sites > 1024): frag_capped>0 + sites_floor=1, and no next= over a cut set" \
     || { no "(L7) the fired scoring cap is not disclosed as a floor (or next= still named)"; printf '%s\n' "$L7_OUT" | grep -o '<ctx [^>]*>\|<loglit [^>]*>'; }
+# (L8) CodeRabbit #1018: searchFragments adds both colon variants of a fragment while out[] grows; a view into a short
+# (inline-stored) fragment dangled across the reallocation. This line makes five searched patterns, so the fifth push
+# reallocates between the two colon reads. Under the ASan binary (CI) the pre-fix build aborts here; any build must answer
+# with an exit of 0 or 1 (a refusal), never a crash.
+L8_RC="$( loglit_rc 'alpha: bravo cc id42 Second chunk' )"
+{ [ "$L8_RC" = 0 ] || [ "$L8_RC" = 1 ]; } \
+    && ok "(L8) a fragment with both colon variants is read without a crash (exit $L8_RC)" \
+    || no "(L8) the colon-variant line crashed the log-literal reader (exit $L8_RC)"
+# (L9) CodeRabbit #1018: an opening quote with no valid close used to rescan the whole suffix, so a frameless line of
+# 150000 unmatched `"x` openings took quadratic time (~20 s before the fix on an M2; ms after). Each quote kind now fails
+# its search once. Bound: 15 s on the whole call — a generous ceiling the quadratic pass cannot meet at this size.
+L9_FILE="$WORK/l9flood.txt"
+python3 -c "print('WARNING:app:Session data corrupted for' + ' \"x' * 150000)" > "$L9_FILE"
+L9_T0="$( date +%s )"
+( cd "$LOGFX" && "$BIN" . --from-trace="$L9_FILE" --no-cache >/dev/null 2>&1 ); L9_RC=$?
+L9_S=$(( $( date +%s ) - L9_T0 ))
+{ [ "$L9_RC" -le 1 ] && [ "$L9_S" -le 15 ]; } \
+    && ok "(L9) a 150000-quote frameless line is read in ${L9_S}s (exit $L9_RC): the quote pass is linear" \
+    || no "(L9) a 150000-quote frameless line took ${L9_S}s (exit $L9_RC; bound 15 s): the quote pass rescans"
 if command -v xmllint >/dev/null 2>&1; then
     L5_B="$( loglit 'WARNING:app.sessions:Session data corrupted for abc123' )"
     { [ "$L1_OUT" = "$L5_B" ] && printf '%s' "$L1_OUT" | xmllint --noout - 2>/dev/null && printf '%s' "$L4_OUT" | xmllint --noout - 2>/dev/null \

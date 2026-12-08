@@ -167,17 +167,24 @@ inline std::vector<char> holeMask( std::string_view m )
 {
     std::vector<char> hole( m.size(), 0 );
     const auto n = std::ssize( m );
-    // quoted values: an opening quote not preceded by a letter/digit, a closing one not followed by a letter/digit
+    // quoted values: an opening quote not preceded by a letter/digit, a closing one not followed by a letter/digit. A quote
+    // kind whose search for a close ran to the end once has no close after any later opening either (its suffix is a
+    // subset), so it is not searched again: each kind fails at most once, and the pass stays linear.
+    bool noClose[3] = { false, false, false };   // ' " `
     for( std::ptrdiff_t i = 0; i < n; ++i )
     {
         const char q = m[ std::size_t( i ) ];
         if( ( q != '\'' && q != '"' && q != '`' ) || ( i > 0 && std::isalnum( static_cast<unsigned char>( m[ std::size_t( i - 1 ) ] ) ) ) ) { continue; }
+        bool& exhausted = noClose[ q == '\'' ? 0 : q == '"' ? 1 : 2 ];
+        if( exhausted ) { continue; }
+        exhausted = true;
         for( std::ptrdiff_t j = i + 1; j < n; ++j )
         {
             if( m[ std::size_t( j ) ] == q && ( j + 1 == n || !std::isalnum( static_cast<unsigned char>( m[ std::size_t( j + 1 ) ] ) ) ) )
             {
                 for( std::ptrdiff_t k = i + 1; k < j; ++k ) { hole[ std::size_t( k ) ] = 1; }
                 i = j;
+                exhausted = false;
                 break;
             }
         }
@@ -275,7 +282,7 @@ inline std::vector<std::string> searchFragments( const std::vector<std::string>&
         add( fragmentWithoutEdgeWord( out[k], /*dropLast=*/false ) );
         // a wrapped error `context: <cause>` — the cause has no value shape (`connection refused`), so the head up to
         // the last ": " (colon kept) and the tail after the first ": " are tried bare too
-        const std::string_view f = out[k];
+        const std::string f = out[k];   // a copy: add() grows `out`, and a view into out[k] would dangle (a short string lives inline)
         if( const std::size_t c = f.rfind( ": " ); c != std::string_view::npos ) { add( fragmentWithoutEdgeWord( std::string( f.substr( 0, c + 1 ) ) + " x", true ) ); }
         if( const std::size_t c = f.find( ": " ); c != std::string_view::npos )  { add( fragmentWithoutEdgeWord( "x " + std::string( f.substr( c + 2 ) ), false ) ); }
     }

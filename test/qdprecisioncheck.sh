@@ -19,11 +19,13 @@
 #       (WN3) decorated, but a body holds an `if` -> GATES
 #       (WN4) decorated, but the forwarded call is a builtin / library function, not one this repo defines -> GATES
 #       (WN5) decorated, one call whose closure argument holds statements (a loom-style test body) -> GATES
+#       (WN6) decorated TS forwarders whose argument is `limit = 5` (an assignment there, not a keyword argument) -> GATES
 #     (L) a document with the why= defines it (full legend); one without carries no forwarder sentence
 # (C) PREMISE COUNT — every arm found its row; a missing row would pass a "gates"/"minor" arm vacuously.
 # Red-before: on a binary without the change every (V) arm but the C family's FAILs (now= holds the doc lines) and every (WP) arm
 # gates (FAIL). Guard-off: the callee-subset refusal removed -> WN1 FAILS; the decorator test removed -> WN2 FAILS; the control-word
-# list emptied -> WN3 FAILS; the in-repo test removed -> WN4 FAILS; braces allowed in arguments -> WN5 FAILS.
+# list emptied -> WN3 FAILS; the in-repo test removed -> WN4 FAILS; braces allowed in arguments -> WN5 FAILS;
+# `name=value` read as a keyword argument in every language -> WN6 FAILS.
 #
 # Usage:  bash test/qdprecisioncheck.sh [BIN]
 
@@ -169,7 +171,7 @@ pyparam()
     { pyhelpers; pyfwd dec query_graph query_graph extra; pyfwd dec find_flows find_flows extra; pyfwd dec list_stats list_stats short; } >"$R/main.py"; commit "$R" base || return 1
     { pyhelpers; pyfwd dec query_graph query_graph extra; pyfwd dec find_flows find_flows extra; pyfwd dec list_stats list_stats extra; } >"$R/main.py"; commit "$R" head
 }
-# tsrepo <name> <variant>: a NestJS-style controller over an in-repo service; dec | closure
+# tsrepo <name> <variant>: a NestJS-style controller over an in-repo service; dec | closure | assign (an argument `limit = 5`: an assignment in TS)
 tsctl()
 {
     local v="$1" k; shift
@@ -178,6 +180,8 @@ tsctl()
         printf '  @Get("/%s")\n  async %sRoute(@Query("q") query: string, @Query("n") limit: number, @Query("k") kind: string, @Query("r") root: string): Promise<string[]> {\n' "$k" "$k"
         if [ "$v" = closure ]; then
             printf '    return await this.svc.%s(query, limit, kind, root, [1, 2, 3].map((v) => { const w = v * 2; return String(w + limit); }).join(","));\n' "$k"
+        elif [ "$v" = assign ]; then
+            printf '    return await this.svc.%s(query, limit = 5, kind, root, "standard");\n' "$k"
         else
             printf '    return await this.svc.%s(query, limit, kind, root, "standard");\n' "$k"
         fi
@@ -277,6 +281,9 @@ pyrepo wn4 builtin query_graph,find_flows,list_stats || { echo "git fixture setu
 fwdgates "(WN4) decorated, forwarding to a library function (json.dumps)" "$( dup wn4 )"
 tsrepo wn5 closure || { echo "git fixture setup failed"; exit 2; }
 fwdgates "(WN5) decorated, an argument closure holds statements" "$( dup wn5 )"
+# (WN6) CodeRabbit #1018: `name = value` is a keyword argument only where the language spells one (Python, Kotlin); in TS it assigns
+tsrepo wn6 assign || { echo "git fixture setup failed"; exit 2; }
+fwdgates "(WN6) decorated TS forwarders whose argument is an assignment (limit = 5)" "$( dup wn6 )"
 
 echo "── (L) legend"
 FULL="$( "$BIN" "$TMP/wp_py" --quality-delta=HEAD~1..HEAD --no-cache --legend=full 2>/dev/null )"   # status: exits 0 or 2 by design; the legend text is the verdict
@@ -289,7 +296,7 @@ case "$FULL1" in
 esac
 
 echo "── (C) premise count"
-want=$(( $( echo $VLANGS | wc -w ) + 1 + 5 + 5 ))
+want=$(( $( echo $VLANGS | wc -w ) + 1 + 5 + 6 ))
 if [ "$seen" -eq "$want" ]; then ok "(C) all $want arms found their rows"; else no "(C) $seen of $want arms found their rows"; fi
 
 echo

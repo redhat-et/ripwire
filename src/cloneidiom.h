@@ -1351,6 +1351,10 @@ inline bool forwarderChainStart( const IdiomTok& t ) noexcept
     return t.kind == CodeTokenKind::Identifier || t.text == "self" || t.text == "this";
 }
 
+// The languages whose call spells a keyword argument `name=value` (Python, Kotlin). Everywhere else (TypeScript, JavaScript, C++, Java)
+// `f(mode = value)` ASSIGNS to `mode`: logic, not plumbing.
+inline constexpr std::uint32_t kForwarderKeywordEqualsLangMask = langBit( Lang::Python ) | langBit( Lang::Kotlin );
+
 // Whether the `=` at t[k] is a keyword argument's: `name=value` right after the argument list's `(` or a `,` (the arguments start at t[a]).
 inline bool forwarderKeywordArgument( const std::vector<IdiomTok>& t, std::size_t a, std::size_t k ) noexcept
 {
@@ -1378,8 +1382,9 @@ inline bool forwarderNestedCallIsPlumbing( const IdiomTok& before, std::vector<s
     return before.kind != CodeTokenKind::Keyword || std::ranges::contains( kForwarderNonCallees, before.text );
 }
 
-// Whether the arguments t[a, b) are plumbing (see (T)); every callee found is added to `callees`.
-inline bool forwarderArgumentsArePlumbing( const std::vector<IdiomTok>& t, std::size_t a, std::size_t b, std::vector<std::uint64_t>& callees )
+// Whether the arguments t[a, b) are plumbing (see (T)); every callee found is added to `callees`. `keywordEquals`: the language spells a
+// keyword argument `name=value` (kForwarderKeywordEqualsLangMask); without it every `=` is an assignment.
+inline bool forwarderArgumentsArePlumbing( const std::vector<IdiomTok>& t, std::size_t a, std::size_t b, std::vector<std::uint64_t>& callees, bool keywordEquals )
 {
     for( std::size_t k = a; k < b; ++k )
     {
@@ -1388,7 +1393,7 @@ inline bool forwarderArgumentsArePlumbing( const std::vector<IdiomTok>& t, std::
         {
             return false;   // a block (a closure with statements), a declaration or control flow: logic, not plumbing
         }
-        if( w == "=" && !forwarderKeywordArgument( t, a, k ) )
+        if( w == "=" && !( keywordEquals && forwarderKeywordArgument( t, a, k ) ) )
         {
             return false;   // an assignment
         }
@@ -1444,7 +1449,7 @@ inline std::size_t forwarderPastCallSuffix( const std::vector<IdiomTok>& t, std:
 
 // One statement of (T) at t[i]: its end (past an optional `;`), or npos when it is not `[target =] [return] [await] chain( plumbing )`.
 // The chain's callee and every callee in its arguments are added to `callees`.
-inline std::size_t forwarderStatementEnd( const std::vector<IdiomTok>& t, std::size_t i, std::vector<std::uint64_t>& callees )
+inline std::size_t forwarderStatementEnd( const std::vector<IdiomTok>& t, std::size_t i, std::vector<std::uint64_t>& callees, bool keywordEquals )
 {
     std::size_t j = forwarderPastTarget( t, i );
     j += j < t.size() && t[j].text == "return" ? 1 : 0;
@@ -1456,7 +1461,7 @@ inline std::size_t forwarderStatementEnd( const std::vector<IdiomTok>& t, std::s
     }
     callees.push_back( fnv1a64( t[open - 1].text ) );
     const std::size_t close = idiomCloseOf( t, open, t.size() );
-    if( close >= t.size() || !forwarderArgumentsArePlumbing( t, open + 1, close, callees ) )
+    if( close >= t.size() || !forwarderArgumentsArePlumbing( t, open + 1, close, callees, keywordEquals ) )
     {
         return std::string_view::npos;
     }
@@ -1464,8 +1469,8 @@ inline std::size_t forwarderStatementEnd( const std::vector<IdiomTok>& t, std::s
 }
 
 // (T) over a body's tokens: the sorted + unique callees when it is one or two forwarding statements, else empty. `docstring`: the
-// language's first string statement is documentation (LangFacts::leadingDocstring).
-inline std::vector<std::uint64_t> thinForwarderCallees( std::vector<IdiomTok> t, bool docstring )
+// language's first string statement is documentation (LangFacts::leadingDocstring); `keywordEquals` as forwarderArgumentsArePlumbing's.
+inline std::vector<std::uint64_t> thinForwarderCallees( std::vector<IdiomTok> t, bool docstring, bool keywordEquals )
 {
     std::size_t a = 0, b = t.size();
     a += a < b && ( t[a].text == ":" || t[a].text == "=" || t[a].text == "=>" ) ? 1 : 0;   // Python's `:`, an expression body
@@ -1480,7 +1485,7 @@ inline std::vector<std::uint64_t> thinForwarderCallees( std::vector<IdiomTok> t,
     std::size_t                statements = 0;
     for( std::size_t i = 0; i < t.size(); )
     {
-        const std::size_t end = forwarderStatementEnd( t, i, callees );
+        const std::size_t end = forwarderStatementEnd( t, i, callees, keywordEquals );
         if( end == std::string_view::npos || ++statements > kForwarderMaxStatements )
         {
             return {};
@@ -1577,7 +1582,7 @@ inline MemberShape memberShapeOf( const Symbol& s, const std::string& bytes )
         std::vector<IdiomTok> body;   // string-aware: a docstring with a quote inside it is one token, not words
         scanCodeTokens( bytes, s.sigEndByte, s.endByte, stringAwareScanOptions( s.lang, true ),
                         [ & ]( std::string_view w, CodeTokenKind kind ) { body.push_back( { w, kind } ); } );
-        out.forwardCallees = thinForwarderCallees( std::move( body ), langFacts( s.lang ).leadingDocstring );
+        out.forwardCallees = thinForwarderCallees( std::move( body ), langFacts( s.lang ).leadingDocstring, langInMask( kForwarderKeywordEqualsLangMask, s.lang ) );
     }
     if( out.idiom == CloneIdiom::None )
     {

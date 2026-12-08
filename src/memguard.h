@@ -376,7 +376,16 @@ public:
         {
             if( backstopBytes_ != 0 && footprint < backstopBytes_ / 2 )
             {
-                narrowToOneWorker( footprint );   // an explicit target's line: go on with one worker, never stop
+                // an explicit target's line: go on with one worker, never stop it for the line itself; critical OS pressure still
+                // stops the parse, as it does below the line
+                if( underPressure( footprint ) )
+                {
+                    (void)tripSoft( true );
+                }
+                else
+                {
+                    narrowToOneWorker( footprint );
+                }
             }
             else
             {

@@ -8532,9 +8532,10 @@ inline std::vector<T> concatInFileOrder( std::vector<std::vector<T>>& perFile )
 }
 
 // What the walks of this process did (RIPWIRE_STATS: the quality-file-walk line): walks run, files read, the last worker count.
+// Every field is atomic: an MCP snapshot prefetch and a request's own walk can run at once, each bumping these.
 struct FileWalkCounts
 {
-    std::uint32_t              walks = 0, workers = 0;
+    std::atomic<std::uint32_t> walks{ 0 }, workers{ 0 };
     std::atomic<std::uint32_t> filesRead{ 0 };   // counted by the workers
 };
 inline FileWalkCounts& fileWalkCounts() noexcept
@@ -8903,8 +8904,8 @@ inline void QdPassMemo::walkFiles( const IngestResult& ing, FileWalkWants want )
             threw[f] = std::current_exception();
         }
     } );
-    ++fileWalkCounts().walks;
-    fileWalkCounts().workers = std::uint32_t( workers );
+    fileWalkCounts().walks.fetch_add( 1, std::memory_order_relaxed );
+    fileWalkCounts().workers.store( std::uint32_t( workers ), std::memory_order_relaxed );
     for( const std::exception_ptr& e : threw )
     {
         if( e )

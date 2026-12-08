@@ -308,10 +308,13 @@ private:
     TokKind          kindAt( std::size_t k ) const noexcept { return k < toks_.size() ? toks_[k].kind : TokKind::Punct; }
     bool             isIdent( std::size_t k ) const noexcept { return kindAt( k ) == TokKind::Ident; }
 
+    // whether token k (an index into the file's tokens) brackets template arguments; a token outside this scope never does
+    bool angled( std::size_t k ) const noexcept { return k >= sc_.open && k - sc_.open < angle_.size() && angle_[k - sc_.open] != 0; }
+
     // `<` ... `>` that brackets template arguments, not a comparison: static_cast<int>( x ), std::min<std::size_t>( a, b ).
     void markAngles()
     {
-        angle_.assign( sc_.close + 1, 0 );
+        angle_.assign( sc_.close + 1 - sc_.open, 0 );   // this scope's tokens only, indexed from sc_.open: N functions cost N spans, not N file prefixes
         for( std::size_t k = sc_.open; k < sc_.close; ++k )
         {
             if( !is( k, "<" ) || k == 0 || !isIdent( k - 1 ) )
@@ -345,7 +348,7 @@ private:
             {
                 for( std::size_t m = k; m <= j; ++m )
                 {
-                    angle_[m] = 1;
+                    angle_[m - sc_.open] = 1;
                 }
             }
         }
@@ -654,7 +657,7 @@ private:
         for( std::size_t k = a; k <= b; ++k )
         {
             const std::string_view op = text( k );
-            if( toks_[k].kind != TokKind::Punct || angle_[k] != 0 || ( op != "<" && op != "<=" && op != ">" && op != ">=" && op != "==" ) )
+            if( toks_[k].kind != TokKind::Punct || angled( k ) || ( op != "<" && op != "<=" && op != ">" && op != ">=" && op != "==" ) )
             {
                 continue;
             }
@@ -736,7 +739,7 @@ private:
                 }
                 --depth;
             }
-            else if( depth == 0 && ( stops( j ) || ( toks_[j].kind == TokKind::Punct && angle_[j] == 0 && ( is( j, "<" ) || is( j, ">" ) || is( j, "<=" ) || is( j, ">=" ) || is( j, "==" ) ) ) ) )
+            else if( depth == 0 && ( stops( j ) || ( toks_[j].kind == TokKind::Punct && !angled( j ) && ( is( j, "<" ) || is( j, ">" ) || is( j, "<=" ) || is( j, ">=" ) || is( j, "==" ) ) ) ) )
             {
                 break;
             }
@@ -1239,7 +1242,7 @@ private:
                     return true;
                 }
                 std::size_t callee = j;
-                while( callee > sc_.open && angle_[callee - 1] != 0 )
+                while( callee > sc_.open && angled( callee - 1 ) )
                 {
                     --callee;
                 }
@@ -1495,7 +1498,7 @@ private:
             {
                 continue;
             }
-            const auto compares = [ & ]( std::size_t j ) { return toks_[j].kind == TokKind::Punct && angle_[j] == 0 && ( isCompareOp( src_, toks_[j] ) || is( j, "!=" ) ); };
+            const auto compares = [ & ]( std::size_t j ) { return toks_[j].kind == TokKind::Punct && !angled( j ) && ( isCompareOp( src_, toks_[j] ) || is( j, "!=" ) ); };
             if( !compares( k + 5 ) && !( k > sc_.open + 1 && compares( k - 1 ) ) && !neutralMention( k ) )
             {
                 return true;

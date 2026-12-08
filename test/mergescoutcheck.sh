@@ -695,6 +695,27 @@ while IFS='|' read -r lang callee caller site <&3; do
         || ok "contract/$lang: the contract legend clause is present-only (absent from the clean A,Bok answer)"
 done 3<<< "$CXROWS"
 
+# ── CONTRACT under a memory-stopped re-read (CodeRabbit #1018): the lane re-ingests each arm's tree; when the memory guard
+# stops that ingest the tree is partial, and a call site in a file it never parsed must not read as "no break". The ingest
+# seam stops the Nth ingest of the process at its first entry: on this fixture 5 and 6 are the contract lane's two re-reads
+# (the changing arm's tree, then the site arm's; 1-4 are the working tree and the scout's own passes). Either stopped
+# re-read must print contracts_ok="0" on the pair — never the clean `conflicts="0" risks="0"/>` spelling with the break
+# silently gone. Premise: unstopped, the pair has the row. A fresh fixture: the ordinals count this process's ingests of it.
+rm -rf "$TMP/cx-py"; cx_build py
+CXP="$( "$BIN" "$CX" --merge-scout=A,B --no-cache 2>/dev/null | grep -o '<pair a="A" b="B"[^>]*>' )"
+if printf '%s' "$CXP" | grep -q 'contracts="1"'; then
+    ok "contract/memstop premise: unstopped, pair A-B carries contracts=\"1\""
+    for n in 5 6; do
+        CXS="$( RIPWIRE_TEST_MEMGUARD=ingest:$n "$BIN" "$CX" --merge-scout=A,B --no-cache 2>/dev/null | grep -o '<pair a="A" b="B"[^>]*>' )"
+        case "$CXS" in
+            *'contracts_ok="0"'*|*'contracts="1"'*) ok "contract/memstop ingest:$n: the pair says contracts unknown or keeps the row ($CXS)" ;;
+            *) no "contract/memstop ingest:$n: a memory-stopped re-read hid the break — pair '$CXS' (want contracts_ok=\"0\" or contracts=\"1\")" ;;
+        esac
+    done
+else
+    no "contract/memstop premise: unstopped pair A-B has no contracts=\"1\" ('$CXP')"
+fi
+
 # ── Summary ─────────────────────────────────────────────────────────────────────────────────────────
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; exit 0; else echo "SOME CHECKS FAILED"; exit 1; fi

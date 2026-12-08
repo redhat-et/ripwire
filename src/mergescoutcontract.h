@@ -92,7 +92,9 @@ inline std::unique_ptr<ContractTree> loadContractTree( const ContractTreeSource&
     tree->root    = tmpRoot;
     const std::string cachePath = msCachePath( src.repoHex, src.exclHex, arm.tipSha );
     tree->owned = ingestTrackedTree( tmpRoot.c_str(), src.excludes, std::string_view( cachePath ), src.maxFileBytes, /*captureValueUses=*/false );
-    tree->ing   = &tree->owned;
+    // a memory-stopped re-read is a partial tree: a call site in a file it never parsed would read as "no break", so the pair
+    // is disclosed unread (contracts unknown) rather than counted
+    tree->ing = tree->owned.memoryStop.isSet() ? nullptr : &tree->owned;
     return tree;
 }
 
