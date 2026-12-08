@@ -16,7 +16,10 @@
 #   R  control:   arm W with C a CONTENT edit of line 3 instead of a re-indent -> two real rewrites -> gates. Both
 #      binaries must agree here: the fix moves only rows a whitespace-only commit decided.
 #   P  Python: a re-indent that moves a line into an if-block is a REWRITE there; -w is per-language and Python is out.
-#   S  spawn parity: RIPWIRE_STATS=1 git_spawns= is identical on W and R (the fix adds no git process).
+#   S  spawn parity: RIPWIRE_STATS=1 git_spawns= is identical on M and R (the fix adds no git process). M carries the
+#      whitespace-only commit, R does not; both rows gate, so the answer's <verdict> takes the same branch on both
+#      (DONE-VERDICT: a non-gating dirty answer reads the tree's hunks once more, a gating one does not — W vs R would
+#      measure that branch, not the whitespace path). The arm asserts that premise and a non-zero count on each side.
 #
 # Out of scope, pinned so a later change is a decision (not drift): the per-FILE window count that is gate 1 and the
 # row's now= value counts commits from `git log --raw` (no content read; the walk's fast path), so a whitespace-only
@@ -131,11 +134,15 @@ fi
 # land between two runs), so both arms are counted from the same cold state; the comparison is W vs R, one binary.
 spawns(){ RIPWIRE_STATS=1 "$BIN" "$1" --quality-delta --legend=compact --no-cache 2>&1 >/dev/null \
             | grep -oE 'git_spawns=[0-9]+' | head -1; }
-SW="$( spawns "$W" )"; SR="$( spawns "$R" )"
-if [ -n "$SW" ] && [ "$SW" = "$SR" ]; then
-    ok "S: git process starts identical on W and R ($SW)"
+# the <verdict> row's v= (empty on a binary without one): M and R must agree, or the count compares two verdict branches
+verdict(){ "$BIN" "$1" --quality-delta --legend=compact --no-cache 2>/dev/null | grep -oE '<verdict v="[a-z]+"' | head -1 | cut -d'"' -f2; }
+SM="$( spawns "$M" )"; SR="$( spawns "$R" )"; VM="$( verdict "$M" )"; VR="$( verdict "$R" )"
+if [ "$VM" != "$VR" ]; then
+    no "S: premise — M and R take different verdict branches (M=${VM:-none} R=${VR:-none}), so their spawn counts are not comparable"
+elif [ "${SM#git_spawns=}" -gt 0 ] 2>/dev/null && [ "$SM" = "$SR" ]; then
+    ok "S: git process starts identical on M (whitespace-only commit) and R ($SM, verdict ${VM:-none})"
 else
-    no "S: git process starts differ or missing (W=${SW:-none} R=${SR:-none})"
+    no "S: git process starts differ, missing or zero (M=${SM:-none} R=${SR:-none})"
 fi
 
 [ "$fail" -eq 0 ] && { echo "qchurnwhitespacecheck: PASS"; exit 0; }
