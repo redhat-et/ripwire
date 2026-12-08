@@ -21,6 +21,7 @@
 #include "nextverb.h"     // nextFlag — the <pd> callees row's next=
 #include "sarif.h"
 #include "serialize.h"   // escapeXml / jsonStr
+#include "infra/sortutil.h"   // binarySearch — firstTorchOpRegistered
 
 #include <algorithm>
 #include <cstddef>
@@ -511,7 +512,7 @@ inline NodeId firstTorchOpRegistered( const IngestResult& ing, std::span<const N
     std::ranges::sort( registered );
     const auto at = std::ranges::find_if( rows, [ & ]( NodeId n )
     {
-        return cFamily( n ) && std::ranges::binary_search( registered, std::string_view( ing.symbols[ n ].name ) );
+        return cFamily( n ) && rw::sortutil::binarySearch( registered, std::string_view( ing.symbols[ n ].name ) );
     } );
     return at == rows.end() ? kNoNode : *at;
 }
