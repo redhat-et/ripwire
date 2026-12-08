@@ -1373,8 +1373,11 @@ The `auto` default withheld the route and the SessionStart primer from about hal
 delivery over a control arm on every default install. `arm=auto` (or `RIPWIRE_METER_ARM=auto`) still selects the
 same session-hash split, and `arm=control` still forces control. Window 2's population is the rows written under the
 `auto` default, from its start (2026-10-11) to the release that ships this change. Rows an unconfigured hook writes
-after that release carry `arm="treatment"` with no control population and belong to no readout; a later readout
-needs machines that set `arm=auto` explicitly.
+after that release carry `arm="treatment"` with no control population and belong to no readout, so the window-2
+readout is run with an explicit bound: `--since 2026-10-11T00:00:00Z --until <that release's tag time, UTC>`; without
+`--until` the report would count those rows. The log records the resolved arm, not where it came from, so a later
+readout needs machines that set `arm=auto` explicitly and is bounded the same way (recording the arm's source in
+each row is tracked for 0.7.3).
 
 **The readout instrument.** `python3 bench/routing_ab_report.py [--routing PATH] [--meter PATH]
 [--since AT] [--until AT]` (defaults: `$RIPWIRE_HOME/routing.jsonl` and
