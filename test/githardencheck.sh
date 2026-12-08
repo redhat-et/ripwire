@@ -339,7 +339,9 @@ src/ensemble.h|"git could not be mined here|disclosure text for an unmeasured fa
 src/ensemble.h|"git was mined but not one indexed file|disclosure text for an unmeasured family
 src/situ.h|return "git did not start";|the reason text of the --situ last-commit line, never run
 src/situ.h|return "git log exit " +|the reason text of the --situ last-commit line, never run
-src/situ.h|"git log printed nothing"|the reason text of the --situ last-commit line, never run'
+src/situ.h|"git log printed nothing"|the reason text of the --situ last-commit line, never run
+src/verbs_quality.h|step = std::format( "git rev-parse could not resolve {}", sha );|the failing step named in the --quality-delta refusal text, never run
+src/verbs_quality.h|step = std::format( "git archive exited {}", failure.archiveRc );|the failing step named in the --quality-delta refusal text, never run'
 bare_git_sites(){
     grep -rnE '"git [A-Za-z-]' "$1/src" 2>/dev/null > "$TMP/lscan.raw"
     sed "s|^$1/||" "$TMP/lscan.raw" | grep -v '^src/gitcmd.h:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' > "$TMP/lscan.sites"
