@@ -996,6 +996,7 @@ for _g in \
     pyimportprecisecheck \
     pymodcallsitescheck \
     pymodulealiascheck \
+    pyoverloadcheck \
     pyreturnrecvcheck \
     pyscopechaincheck \
     pyshapecheck \

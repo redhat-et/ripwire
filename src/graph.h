@@ -9719,6 +9719,62 @@ inline void pythonImportedBases( const BaseEvidenceTables& t, const Reference& r
     }
 }
 
+// PY-OVERLOAD-COLLAPSE (test/pyoverloadcheck.sh): per symbol, 1 for a Python `@overload` stub (model.h LocalBindKind::PyOverloadStub)
+// whose file holds, in the same scope (Symbol::scope: the class, "" at module level), an undecorated def of the same name — the
+// implementation, which is what the name means at run time. Such a stub is no call target: buildGraph drops it from the name table
+// (byName), the canonical scope table (canonByName) and the class method table (ReceiverEvidence::methodsByType). A group with no
+// implementation (a .pyi stub, an `if TYPE_CHECKING:` block alone) keeps every stub. Empty when the tree records no stub.
+inline std::vector<char> pythonCollapsedOverloadStubs( const IngestResult& ing )
+{
+    std::vector<std::uint64_t> marks;   // ( fileId, def start ) of every stub record
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind == LocalBindKind::PyOverloadStub )
+        {
+            marks.push_back( hashutil::packPair( b.fileId, b.startByte ) );
+        }
+    }
+    std::vector<char> stub;
+    if( marks.empty() )
+    {
+        return stub;
+    }
+    sortutil::sortUnique( marks );
+    stub.assign( ing.symbols.size(), 0 );
+    HashMap<std::string, char> implemented;   // "<fileId>#<scope>::<name>" of every undecorated-by-overload Python def
+    std::string                key;
+    const auto groupKey = [ & ]( const Symbol& s ) -> const std::string&
+    {
+        key.clear();
+        Narrower::appendUint( key, s.fileId );
+        key.append( 1, '#' ).append( s.scope ).append( "::" ).append( s.name );
+        return key;
+    };
+    for( const Symbol& s : ing.symbols )
+    {
+        if( s.lang != Lang::Python || ( s.kind != SymKind::Function && s.kind != SymKind::Method ) )
+        {
+            continue;
+        }
+        if( rw::sortutil::binarySearch( marks, hashutil::packPair( s.fileId, s.sigStartByte ) ) )
+        {
+            stub[ s.id ] = 1;
+        }
+        else
+        {
+            implemented.try_emplace( groupKey( s ), '\0' );
+        }
+    }
+    for( const Symbol& s : ing.symbols )
+    {
+        if( stub[ s.id ] != 0 && !implemented.contains( groupKey( s ) ) )
+        {
+            stub[ s.id ] = 0;   // no implementation beside it: the stubs are all the tree has of the name
+        }
+    }
+    return stub;
+}
+
 // PY-RETURN-RECEIVERS: is ReturnType record `b` a Python def's bare return-annotation name (the names buildPythonReturnClasses resolves)?
 inline bool isPythonBareReturnType( const IngestResult& ing, const Binding& b )
 {
@@ -11457,6 +11513,28 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         }
     }
 
+    // PY-OVERLOAD-COLLAPSE: a Python `@overload` stub beside its implementation is no call target (pythonCollapsedOverloadStubs)
+    const std::vector<char> pyOverloadStubs = pythonCollapsedOverloadStubs( ing );
+    if( !pyOverloadStubs.empty() )
+    {
+        for( auto& [ name, ids ] : byName )
+        {
+            if( std::ranges::any_of( ids, [ & ]( NodeId c ) { return pyOverloadStubs[ c ] != 0; } ) )
+            {
+                rw::SmallVec<NodeId, 2> kept;
+                for( const NodeId c : ids )
+                {
+                    if( pyOverloadStubs[ c ] == 0 )
+                    {
+                        kept.push_back( c );
+                    }
+                }
+                ids = std::move( kept );
+            }
+        }
+        std::erase_if( byName, []( const auto& kv ) { return kv.second.empty(); } );
+    }
+
     // B2.2 minimum arity: read every declaration's minimum BEFORE the collapse below folds declarations away.
     const std::vector<std::uint16_t> paramsMinOf = paramsMinAcrossDeclarations( ing, byName );
 
@@ -11490,7 +11568,10 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         {
             // a definition under scope::name; a C++ specialization's definition again under its template's family key, and
             // any symbol a specialization scopes (declarations too) as that specialization's existence marker
-            indexCanonicalScope( canonByName, canonFamilyByName, canonKey, s );
+            if( pyOverloadStubs.empty() || pyOverloadStubs[ s.id ] == 0 )   // PY-OVERLOAD-COLLAPSE: a stub beside its implementation is no target
+            {
+                indexCanonicalScope( canonByName, canonFamilyByName, canonKey, s );
+            }
         }
     }
 
@@ -11785,6 +11866,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         recvEv.types.chaUp           = &chaUp;             // (L) fix round 2: a JVM member type the callee's classes inherit
         recvEv.types.jsPinnedClasses = &jsPinnedClasses;   // (L) a TS call result's imported class
         recvEv.types.jsImportModules = &jsImportModules;   // lane L6: a TS import's module, for an interface type it names
+        recvEv.overloadStubs         = &pyOverloadStubs;   // PY-OVERLOAD-COLLAPSE: a stub beside its implementation is no class member target
         recvEv.types.pyReturnClasses = &pyReturnClasses;   // PY-RETURN-RECEIVERS: a Python call result's class
         recvEv.types.subclasses      = &g.implementors;    // PY-RETURN-RECEIVERS: `-> Self` types only a class the tree never subclasses (filled below, read in the resolve loop)
         recvEv.build();

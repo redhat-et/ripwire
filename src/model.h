@@ -2037,6 +2037,11 @@ enum class LocalBindKind : std::uint8_t
     // importedName and var EMPTY: Python's name-binding readers take any var as a name the def binds), read by
     // ReceiverEvidence::narrowPythonCallReceiver ONLY (its key never meets a Rust reference's).
     RecvCall,
+    // PY-OVERLOAD-COLLAPSE (test/pyoverloadcheck.sh): a Python def decorated `@overload` / `@typing.overload` — a typing stub, never a
+    // runtime target: the module or class keeps only the LAST undecorated def of the name. One record at the def's own start
+    // (startByte = Symbol::sigStartByte, the ReturnType join), no var (no name is bound). Read by graph.h pythonCollapsedOverloadStubs ONLY,
+    // which drops a stub from the call candidates when its file and scope also hold the implementation. APPENDED (cache u8).
+    PyOverloadStub,
 };
 // fix round 4: the TypeAlias rows that bind a spelling with no alias target (model.h LocalBindKind::TypeAlias, typeName)
 inline constexpr std::string_view kTypeBindForward  = "forward";
@@ -2044,7 +2049,7 @@ inline constexpr std::string_view kTypeBindShadow   = "shadow";
 inline constexpr std::string_view kTypeBindUnparsed = "unparsed";
 inline constexpr std::string_view kTypeBindUnrecorded = "unrecorded";
 // The number of LocalBindKind enumerators — the bound readBind validates a cached kind byte against (see kSymKindCount).
-inline constexpr std::size_t kLocalBindKindCount = static_cast<std::size_t>( LocalBindKind::RecvCall ) + 1;
+inline constexpr std::size_t kLocalBindKindCount = static_cast<std::size_t>( LocalBindKind::PyOverloadStub ) + 1;
 // FE-B: the kinds only graph.h ReceiverEvidence (and, for the two call-result kinds, its resolve loop) reads (see RecvType above).
 // L6's ImplBlock is in the set for the same reason: its var is the TRAIT / interface being implemented, never a name bound in the
 // enclosing function, so the generic binding readers (localNameSet, the fn-pointer tables, nonlocalstate) must skip it (its two
@@ -2057,7 +2062,8 @@ inline bool isReceiverEvidenceKind( LocalBindKind k ) noexcept
     static_assert( std::uint8_t( LocalBindKind::StaticMember ) - std::uint8_t( LocalBindKind::RecvType ) == 4, "FE-B's five receiver-evidence kinds stay one run" );
     static_assert( std::uint8_t( LocalBindKind::ImplBlock ) - std::uint8_t( LocalBindKind::CallResult ) == 8, "the call-result, in-place, dispatch and impl-block kinds stay one run" );
     return ( k >= LocalBindKind::RecvType && k <= LocalBindKind::StaticMember ) || ( k >= LocalBindKind::CallResult && k <= LocalBindKind::ImplBlock )
-        || k == LocalBindKind::RecvCall;   // lane rust-self-chain: its var is the INNER callee's name, never a local
+        || k == LocalBindKind::RecvCall    // lane rust-self-chain: its var is the INNER callee's name, never a local
+        || k == LocalBindKind::PyOverloadStub;   // PY-OVERLOAD-COLLAPSE: a def's typing mark, no local
 }
 // The language family whose call results take a callee's declared result type (train 29 call-result typing), ONE row read
 // by ingest (which records CallResult / ReturnType / TypeImport) and by graph.h (where the type resolves, and which
