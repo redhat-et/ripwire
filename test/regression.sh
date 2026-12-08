@@ -1027,6 +1027,7 @@ for _g in \
     qdrenameidentitycheck \
     qdspawncheck \
     qdtestdeadcheck \
+    qdtransientcheck \
     qdtype3oncecheck \
     qdunscannedcheck \
     qextractionkeycheck \

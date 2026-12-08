@@ -132,10 +132,34 @@ struct RefPairDelta
 
 // #387: what loadRefPairDelta prints and returns when one commit's tree could not be materialized at all — the environment,
 // exit 1, with the sha named. A memory-guard stop is not this: it is a PhaseStop, and the range form falls to the changed
-// files (qd-memory-degrade).
+// files (qd-memory-degrade). QD-TRANSIENT: this partial-clone advice is printed only for that cause, or when the caller did
+// not classify the failure (the changed-files subset); refTreeUnavailable names every other step.
 int refPairUnavailable( const std::string& sha )
 {
     rw::emitTo( stderr, "ripwire: --quality-delta: could not materialize or parse the tree at {} (on a partial clone, its blobs may be absent: ripwire never downloads them; to fetch them yourself, run `git archive {} >/dev/null` in that repository, then rerun)\n", sha.c_str(), sha.c_str() );
+    return 1;
+}
+
+// QD-TRANSIENT: the refusal for a tree loadRefTree could not make, naming the failing step and its exit status. Release
+// compiles DISCLOSE out, so before this every cause read as the partial-clone advice.
+int refTreeUnavailable( const std::string& sha, const rw::quality::MaterializeFailure& failure )
+{
+    using Why = rw::quality::MaterializeFailure::Why;
+    std::string step;
+    switch( failure.why )
+    {
+        case Why::None:
+        case Why::PartialClone:
+            return refPairUnavailable( sha );
+        case Why::IngestedEmpty:
+            rw::emitTo( stderr, "ripwire: --quality-delta: could not materialize the tree at {}: the tree ingested empty\n", sha );
+            return 1;
+        case Why::RevisionUnresolved: step = std::format( "git rev-parse could not resolve {}", sha ); break;
+        case Why::TempDirUnavailable: step = "cannot create the temp dir"; break;
+        case Why::ArchiveFailed:      step = std::format( "git archive exited {}", failure.archiveRc ); break;
+        case Why::ExtractFailed:      step = std::format( "tar extract exited {}", failure.extractRc ); break;
+    }
+    rw::emitTo( stderr, "ripwire: --quality-delta: could not materialize the tree at {}: {} (tried twice; the machine may be out of processes, memory or disk) — rerun when the load drops\n", sha, step );
     return 1;
 }
 
@@ -149,7 +173,7 @@ std::optional<int> recordLoad( rw::quality::RefTreeLoad load, const rw::quality:
     }
     if( load == RefTreeLoad::Unavailable )
     {
-        return refPairUnavailable( sha );
+        return refTreeUnavailable( sha, tree.unavailable );
     }
     stop.stopped = true;
     stop.hard    = load == RefTreeLoad::OverHardLimit;

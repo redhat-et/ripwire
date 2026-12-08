@@ -6242,6 +6242,58 @@ struct ArchivePipeStatus
     int extractRc = -1;
 };
 
+// archiveCommitInto's answer: how the attempt ended, and the two exit statuses that decided it.
+struct CommitExtractResult
+{
+    CommitExtract     outcome = CommitExtract::TempDirUnavailable;
+    ArchivePipeStatus status;
+};
+
+// QD-TRANSIENT: why materializeCommitTreeOutcome made no tree, with each child's exit status (-1: it never reported). The
+// refusing caller names the step from it (verbs_quality.h refPairUnavailable): DISCLOSE is compiled out of Release, so
+// before this every cause printed the same partial-clone advice.
+struct MaterializeFailure
+{
+    enum class Why : std::uint8_t
+    {
+        None,                 // no failure recorded (a tree loaded, or a caller that does not classify its failure)
+        RevisionUnresolved,
+        TempDirUnavailable,
+        ArchiveFailed,
+        ExtractFailed,
+        PartialClone,         // the absent-blob pre-check: deterministic, never retried
+        IngestedEmpty,        // the tree was made, and its ingest held no symbol and no file
+    };
+    Why why       = Why::None;
+    int archiveRc = -1;
+    int extractRc = -1;
+
+    // A child process or the filesystem failed: under machine load (fork EAGAIN, ENOSPC, process limits) one more try
+    // usually succeeds, and archiveCommitInto starts every attempt from a fresh directory.
+    bool transient() const noexcept
+    {
+        return why == Why::RevisionUnresolved || why == Why::TempDirUnavailable || why == Why::ArchiveFailed || why == Why::ExtractFailed;
+    }
+    // The RIPWIRE_STATS spelling of the step (in Why's order), and the exit status that step reported.
+    std::string_view step() const noexcept
+    {
+        constexpr std::string_view kStep[] = { "-", "revparse", "tempdir", "archive", "extract", "partial-clone", "ingest" };
+        static_assert( std::size( kStep ) == std::size_t( Why::IngestedEmpty ) + 1, "one spelling per Why" );
+        return kStep[ std::size_t( why ) ];
+    }
+    int rc() const noexcept
+    {
+        return why == Why::ArchiveFailed ? archiveRc : why == Why::ExtractFailed ? extractRc : -1;
+    }
+};
+
+// materializeCommitTreeOutcome's answer: the temp root, or empty with the failure that left it so.
+struct MaterializeResult
+{
+    std::string        root;
+    MaterializeFailure failure;
+};
+
 inline ArchivePipeStatus archivePipeInto( const std::string& archiveCmd, const std::string& tmpRoot )
 {
     // `-f -` reads stdin: GNU tar treats a Windows drive colon in -f as a remote host.
@@ -6271,14 +6323,14 @@ inline ArchivePipeStatus archivePipeInto( const std::string& archiveCmd, const s
 // Archive the resolved commit `rev` and extract it into a fresh `tmpRoot` (a stale leftover of a crashed run is removed
 // first). On any outcome but Extracted nothing is left behind. Says nothing itself: materializeCommitTree discloses, and
 // the HEAD prefetch (HeadTreePrefetch) only drops a failed attempt so the inline call can fail, and say so, as before.
-inline CommitExtract archiveCommitInto( const std::string& root, const std::string& rev, const std::string& tmpRoot, bool pruneCrawlSkipDirs )
+inline CommitExtractResult archiveCommitInto( const std::string& root, const std::string& rev, const std::string& tmpRoot, bool pruneCrawlSkipDirs )
 {
     namespace fs = std::filesystem;
     std::error_code ec;
     const auto      freshDir = [ &tmpRoot, &ec ] { fs::remove_all( fs::path( tmpRoot ), ec ); return fs::create_directories( fs::path( tmpRoot ), ec ) || !ec; };
     if( !freshDir() )
     {
-        return CommitExtract::TempDirUnavailable;
+        return {};
     }
     const std::string archiveCmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " archive --format=tar " + shSingleQuote( rev ) + " -- ";
     // The pruned archive is an optimisation, never a new way to fail: git refuses an exclude-only pathspec over an
@@ -6303,7 +6355,7 @@ inline CommitExtract archiveCommitInto( const std::string& root, const std::stri
         std::error_code e;
         fs::remove_all( fs::path( tmpRoot ), e );
     }
-    return outcome;
+    return { outcome, status };
 }
 
 // The temp root a materialized `tag` tree lives at: pid-suffixed (concurrent runs never collide) under the cache ladder.
@@ -6312,8 +6364,9 @@ inline std::string commitTreeTmpRoot( const char* tag )
     return cacheDirLadder() + "/ripwire-" + tag + "-" + std::to_string( os::getpid() );
 }
 
-inline std::string materializeCommitTree( const std::string& root, const std::string& committish, const char* tag, bool pruneCrawlSkipDirs = false )
+inline MaterializeResult materializeCommitTreeOutcome( const std::string& root, const std::string& committish, const char* tag, bool pruneCrawlSkipDirs = false )
 {
+    using Why = MaterializeFailure::Why;
     MaterializedTree tree;
 
     // r27 (Lane C routing) — RESOLVE THE REVISION FIRST. `git archive --output=FILE` really does write a file
@@ -6327,7 +6380,7 @@ inline std::string materializeCommitTree( const std::string& root, const std::st
     if( rev.empty() )
     {
         DISCLOSE( tree, MaterializedTree::DisclosureWhy::RevisionUnresolved, "quality: commit-tree revision does not resolve to a commit — refusing to archive" );
-        return tree.root;
+        return { tree.root, { Why::RevisionUnresolved } };
     }
 
     // F1 (HISTORY-WALK-HANG): on a partial clone `git archive` of a tree with an absent blob parses every object of the promisor pack
@@ -6339,26 +6392,55 @@ inline std::string materializeCommitTree( const std::string& root, const std::st
         if( absent != 0 )
         {
             DISCLOSE( tree, MaterializedTree::DisclosureWhy::ArchiveFailed, "quality: partial clone, the commit tree has blobs this clone does not hold - git archive not started" );
-            return tree.root;
+            return { tree.root, { Why::PartialClone } };
         }
     }
 
     tree.root = commitTreeTmpRoot( tag );
-    switch( archiveCommitInto( root, rev, tree.root, pruneCrawlSkipDirs ) )
+    const CommitExtractResult made = archiveCommitInto( root, rev, tree.root, pruneCrawlSkipDirs );
+    MaterializeFailure        failure { Why::None, made.status.archiveRc, made.status.extractRc };
+    switch( made.outcome )
     {
         case CommitExtract::Extracted:
             break;
         case CommitExtract::TempDirUnavailable:
             DISCLOSE( tree, MaterializedTree::DisclosureWhy::TempDirUnavailable, "quality: cannot create commit-tree temp dir" );
+            failure.why = Why::TempDirUnavailable;
             break;
         case CommitExtract::ArchiveFailed:
             DISCLOSE( tree, MaterializedTree::DisclosureWhy::ArchiveFailed, "quality: git archive failed — committed tree unavailable" );
+            failure.why = Why::ArchiveFailed;
             break;
         case CommitExtract::ExtractFailed:
             DISCLOSE( tree, MaterializedTree::DisclosureWhy::ExtractFailed, "quality: tar extract failed — committed tree unavailable" );
+            failure.why = Why::ExtractFailed;
             break;
     }
-    return tree.root;
+    return { tree.root, failure };
+}
+
+// The temp root alone, for the callers that only need "a tree or none" (merge-scout, dmm, the HEAD snapshot).
+inline std::string materializeCommitTree( const std::string& root, const std::string& committish, const char* tag, bool pruneCrawlSkipDirs = false )
+{
+    return materializeCommitTreeOutcome( root, committish, tag, pruneCrawlSkipDirs ).root;
+}
+
+// QD-TRANSIENT: materializeCommitTreeOutcome, tried ONCE more after a short pause when a child process or the filesystem
+// failed. Agents run ripwire in parallel on loaded machines, where one `git archive`, `tar` or `sh` fork can fail (EAGAIN,
+// ENOSPC) and the user's own rerun succeeds. The partial-clone pre-check is deterministic and is never retried.
+inline MaterializeResult materializeCommitTreeRetried( const std::string& root, const std::string& sha, const char* tag )
+{
+    MaterializeResult made = materializeCommitTreeOutcome( root, sha, tag );
+    if( !made.root.empty() || !made.failure.transient() )
+    {
+        return made;
+    }
+    if( std::getenv( "RIPWIRE_STATS" ) != nullptr )
+    {
+        rw::emitTo( stderr, "ripwire: stats qd-materialize retry=1 why={} rc={}\n", made.failure.step(), made.failure.rc() );
+    }
+    std::this_thread::sleep_for( std::chrono::milliseconds( 150 ) );
+    return materializeCommitTreeOutcome( root, sha, tag );
 }
 
 // ─── QD-SPAWN-DIET: the HEAD tree archived BESIDE the working-tree ingest ───────────────────────────────────────────
@@ -6407,7 +6489,7 @@ inline void archiveHeadIfNeeded( Slot& s, const std::string& root, const std::st
     }
     const std::string rev     = gitResolveCommitSha( root, "HEAD" );
     std::string       tmpRoot = commitTreeTmpRoot( "qhead" );   // not const: moved into the slot
-    if( !rev.empty() && archiveCommitInto( root, rev, tmpRoot, /*pruneCrawlSkipDirs=*/false ) == CommitExtract::Extracted )
+    if( !rev.empty() && archiveCommitInto( root, rev, tmpRoot, /*pruneCrawlSkipDirs=*/false ).outcome == CommitExtract::Extracted )
     {
         s.rev     = rev;
         s.tmpRoot = std::move( tmpRoot );
@@ -6892,6 +6974,7 @@ struct RefTree
     IngestResult ing;
     Graph        g;
     FileGraphStop graphStop = FileGraphStop::None;   // set when buildGraph's fold stopped: OverHardLimit with no graph
+    MaterializeFailure unavailable;                  // why the load returned Unavailable (loadRefTree only)
 };
 
 // `tag` MUST differ between the two sides of a pair. materializeCommitTree spells its temp root
@@ -6905,11 +6988,13 @@ inline RefTreeLoad loadRefTree( const std::string& repoRoot, const std::string& 
                                 std::size_t maxFileBytes, const char* tag, TmpTreeGuard& guard, RefTree& out )
 {
     ASSUME( tag != nullptr && *tag != '\0' );
-    const std::string tmpRoot = materializeCommitTree( repoRoot, sha, tag );
-    if( tmpRoot.empty() )
+    MaterializeResult made = materializeCommitTreeRetried( repoRoot, sha, tag );
+    if( made.root.empty() )
     {
-        return RefTreeLoad::Unavailable;  // materializeCommitTree already alerted
+        out.unavailable = made.failure;
+        return RefTreeLoad::Unavailable;  // materializeCommitTreeOutcome already alerted
     }
+    const std::string tmpRoot = std::move( made.root );
     guard.p = tmpRoot;                    // teardown is the CALLER's from here, success or not
 
     std::string cachePath;
@@ -6933,6 +7018,7 @@ inline RefTreeLoad loadRefTree( const std::string& repoRoot, const std::string& 
     {
         DISCLOSE( Diagnostics::answerRefused, "the only caller, --quality-delta=A..B, refuses with the sha named; nothing is scored",
                   "quality: a materialized commit tree ingested empty" );
+        out.unavailable.why = MaterializeFailure::Why::IngestedEmpty;
         return RefTreeLoad::Unavailable;
     }
     if( memguard::overHardLimit() )
