@@ -46,17 +46,24 @@ inline std::string reading( std::uint64_t bytes )
 }
 
 // one `[mem] phase=<phase> cur_mib=<now> peak_mib=<lifetime peak>` line when RIPWIRE_STATS is set (either reading may be
-// `unavailable`)
-inline void mark( const char* literal )   // a string literal: notePhase keeps the pointer, so it must be NUL-terminated and live forever
+// `unavailable`), and nothing else: a reading taken INSIDE a phase (REF-TRANSIENTS: rich-splice, emit-refs) is no boundary, so
+// the phase a memory-ceiling refusal names stays the last mark's
+inline void note( std::string_view phase )
 {
-    memceiling::notePhase( literal );
-    const std::string_view phase( literal );
     if( !enabled() )
     {
         return;
     }
     rw::emitTo( stderr, "[mem] phase={} cur_mib={} peak_mib={}\n", phase, reading( os::mem_footprint() ), reading( os::mem_footprint_peak() ) );
-    if( phase == "graph-end" )   // the allocator line's cost on this run: footprint readings taken, how many on a large block,
+}
+
+// a phase boundary: the phase a memory-ceiling refusal names from here on, and its note line
+inline void mark( const char* literal )   // a string literal: notePhase keeps the pointer, so it must be NUL-terminated and live forever
+{
+    memceiling::notePhase( literal );
+    const std::string_view phase( literal );
+    note( phase );
+    if( phase == "graph-end" && enabled() )   // the allocator line's cost on this run: footprint readings taken, how many on a large block,
     {                            // and how many the OS could not answer (admitted unchecked — memceiling.h noteUnreadable)
         rw::emitTo( stderr, "[mem] ceiling armed_mib={} readings={} large_readings={} unreadable={}\n", memceiling::budgetBytes() / memceiling::kMiB,
                     memceiling::g_state.readings.load( std::memory_order_relaxed ), memceiling::g_state.largeReadings.load( std::memory_order_relaxed ),

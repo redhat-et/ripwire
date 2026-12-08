@@ -1095,6 +1095,7 @@ for _g in \
     redactfixcheck \
     reexportcheck \
     refdisclosurecheck \
+    reftransientcheck \
     refusaltailcheck \
     refwindowcheck \
     regexbombcheck \

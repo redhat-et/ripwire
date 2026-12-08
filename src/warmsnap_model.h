@@ -22,9 +22,11 @@
 
 #include "scip.h"     // scipwire::Reader::varint
 #include "infra/emit.h"   // rw::emitTo — the RIPWIRE_SNAP_MODEL_PROBE line (modelProbe)
+#include "memstats.h"     // memstats::note — the RIPWIRE_STATS reading after the MODEL-RICH splice (readRich)
 
 #include <numeric>   // std::iota
 #include <ranges>    // std::views::iota + filter: refRowsOf
+#include <span>      // decodeRefRows: the rows it fills, and MODEL-RICH's places
 #include "docparse.h"   // markitdownMayRun: a bridge document's text depends on it
 
 namespace rw::warmsnap
@@ -589,16 +591,12 @@ struct RowTables
     bool symOk( NodeId id ) const noexcept { return id == kNoNode || id < symbolCount; }
 };
 
-// Decode one row stream chunk by chunk, in parallel, straight into the model's rows. False: some row did not decode.
-inline bool readRefRows( const Stream& refStream, const std::vector<std::uint64_t>& refShapes, const RowTables& t, std::vector<Reference>& refs )
+// Decode one row stream chunk by chunk, in parallel, straight into the model's rows: row i into refs[ i ], or with `at`
+// (MODEL-RICH) into refs[ at[ i ] ], a slot the caller sized, reset and placed. False: some row did not decode.
+inline bool decodeRefRows( const Stream& refStream, const std::vector<std::uint64_t>& refShapes, const RowTables& t, std::span<Reference> refs,
+                           std::span<const std::uint32_t> at )
 {
     std::atomic<bool> bad{ false };
-    const std::size_t rowCount = refStream.rowCount;
-    if( rowCount > refStream.bytes.size() )   // readStream already held the count to the stream's bytes (a row is at least six): said again at the allocation
-    {
-        return false;
-    }
-    refs.resize( rowCount );
     parallelFor( refStream.chunkAt.size() - 1, [ & ]( std::size_t c )
     {
         VarIn         row = refStream.chunk( c );
@@ -611,7 +609,7 @@ inline bool readRefRows( const Stream& refStream, const std::vector<std::uint64_
             const std::uint64_t shape = refShapes[ shapeAt ];
             const std::uint16_t flags = std::uint16_t( shape & 0xffff );
             const std::uint8_t  has   = std::uint8_t( ( shape >> 40 ) & 0xff );
-            Reference& x = refs[ i ];
+            Reference& x = refs[ at.empty() ? i : at[ i ] ];
             x.fileId     = prevFile  = row.delta( prevFile );
             x.startByte  = prevStart = row.delta( prevStart );
             x.line       = prevLine  = row.delta( prevLine );
@@ -707,7 +705,9 @@ inline bool refShapesKnown( const std::vector<std::uint64_t>& refShapes )
                      "warmsnap: a reference shape names a language, role or receiver this build does not know" );
 }
 
-inline bool readRowStreams( In& in, IngestResult& ing, std::size_t fileCount )
+// richSection: the MODEL-RICH section readRich splices in after this one (empty for a lean run); its first field is `total`, the
+// rows the spliced model holds.
+inline bool readRowStreams( In& in, IngestResult& ing, std::size_t fileCount, std::string_view richSection )
 {
     std::vector<std::uint32_t> nameEnds;
     std::string_view           nameBlob;
@@ -739,7 +739,21 @@ inline bool readRowStreams( In& in, IngestResult& ing, std::size_t fileCount )
             return false;
         }
     }
-    const bool decoded = readRefRows( refStream, refShapes, t, ing.references ) && readBindRows( bindStream, bindShapes, t, ing );
+    if( refStream.rowCount > refStream.bytes.size() )   // readStream already held the count to the stream's bytes (a row is at least six): said again at the allocation
+    {
+        return false;
+    }
+    // REF-TRANSIENTS: a rich load splices MODEL-RICH's rows in after these (readRich), so the array is reserved once for both. A
+    // rich row takes at least a byte of its section: a total past that reserves nothing extra, and readRich refuses the section.
+    std::uint64_t richTotal = 0;
+    if( richSection.size() >= sizeof( richTotal ) )
+    {
+        std::memcpy( &richTotal, richSection.data(), sizeof( richTotal ) );
+    }
+    const std::size_t room = richTotal <= refStream.rowCount + richSection.size() ? std::size_t( richTotal ) : 0;
+    ing.references.reserve( std::max( refStream.rowCount, room ) );
+    ing.references.resize( refStream.rowCount );
+    const bool decoded = decodeRefRows( refStream, refShapes, t, ing.references, {} ) && readBindRows( bindStream, bindShapes, t, ing );
     return VALIDATE( decoded, "warmsnap: a reference or binding row stream does not decode to this model" );
 }
 
@@ -803,7 +817,9 @@ inline void readSideFamilies( In& in, IngestResult& ing, std::size_t fileCount )
 }
 
 // Fill `ing` (whose crawl fields replayTree already set) from the section. False: nothing in `ing` may be used.
-inline bool readModel( std::string_view section, IngestResult& ing, BlobFacts& blob )
+// richSection: the MODEL-RICH section readRich will splice in after this one, empty for a lean run (readRowStreams reserves the
+// reference array for the spliced model: REF-TRANSIENTS, one array, never a second).
+inline bool readModel( std::string_view section, std::string_view richSection, IngestResult& ing, BlobFacts& blob )
 {
     PROFILE_SCOPE_DESCRIBE( "warmsnap: load the model section" );
     In in{ section };
@@ -833,7 +849,7 @@ inline bool readModel( std::string_view section, IngestResult& ing, BlobFacts& b
     in.vec( ing.entryDeclTypes );   // #452
     in.vec( ing.cloneKeys );
 
-    if( !readRowStreams( in, ing, fileCount ) )
+    if( !readRowStreams( in, ing, fileCount, richSection ) )
     {
         return false;
     }
@@ -875,7 +891,7 @@ inline void modelProbe( const IngestResult& ing )
 }
 
 // Splice MODEL-RICH into the lean model readModel just filled: each value-use reference at its index in the rich order, and the
-// lexical statistics. False: the section is not this model's, and `ing` holds a lean model the caller must not serve as rich.
+// lexical statistics. False: the section is not this model's, and the caller must not serve `ing` (it may hold half a splice).
 inline bool readRich( std::string_view section, IngestResult& ing )
 {
     PROFILE_SCOPE_DESCRIBE( "warmsnap: load the model-rich section (splice)" );
@@ -900,12 +916,32 @@ inline bool readRich( std::string_view section, IngestResult& ing )
         return false;
     }
     const std::size_t symbolCount = ing.symbols.size(), fileCount = ing.files.size();
-    RowTables              t( nameEnds, nameBlob, fileCount, symbolCount );
-    std::vector<Reference> rich;
-    if( !VALIDATE( readRefRows( refStream, refShapes, t, rich ), "warmsnap: a model-rich reference row does not decode to this model" ) )
+    RowTables         t( nameEnds, nameBlob, fileCount, symbolCount );
+    // the splice, in place (REF-TRANSIENTS): readModel reserved `total` rows, so the lean rows move up to their places from the
+    // back — a lean row only ever moves to a higher index, so the walk never overwrites one it has not moved yet — and each rich
+    // slot is reset; then the rich rows decode straight into their slots. No second array of rows is ever alive.
+    std::vector<Reference>& refs = ing.references;
+    std::size_t             lean = refs.size(), next = at.size();
+    refs.resize( std::size_t( total ) );
+    for( std::size_t i = refs.size(); next > 0; )   // once every rich slot is placed, the lean rows below it are in place
+    {
+        --i;
+        if( at[ next - 1 ] == i )
+        {
+            refs[ i ]          = Reference{};
+            refs[ i ].valueUse = true;
+            --next;
+        }
+        else if( --lean != i )
+        {
+            refs[ i ] = std::move( refs[ lean ] );
+        }
+    }
+    if( !VALIDATE( decodeRefRows( refStream, refShapes, t, refs, at ), "warmsnap: a model-rich reference row does not decode to this model" ) )
     {
         return false;
     }
+    memstats::note( "rich-splice" );   // REF-TRANSIENTS: the lifetime peak here holds the splice's own
     ing.hasLexStats = in.u8() != 0;
     in.vec( ing.lexTokenRowOffsets );
     in.vec( ing.lexTokenDict );
@@ -926,22 +962,6 @@ inline bool readRich( std::string_view section, IngestResult& ing )
     {
         return false;
     }
-    // the splice: rich rows at their places, the lean rows in order around them
-    std::vector<Reference> merged( static_cast<std::size_t>( total ) );
-    std::size_t lean = 0, next = 0;
-    for( std::size_t i = 0; i < merged.size(); ++i )
-    {
-        if( next < at.size() && at[ next ] == i )
-        {
-            merged[ i ]          = std::move( rich[ next++ ] );
-            merged[ i ].valueUse = true;
-        }
-        else
-        {
-            merged[ i ] = std::move( ing.references[ lean++ ] );
-        }
-    }
-    ing.references = std::move( merged );
     return true;
 }
 
