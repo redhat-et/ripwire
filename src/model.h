@@ -2585,6 +2585,21 @@ struct MemoryStop
     [[nodiscard]] bool isSet() const noexcept { return phase != Phase::None; }
 };
 
+// MINIFIED-NEUTRAL (owner 12-08, option B): the BM25 corpus statistics of the definitions the minified-line prune dropped
+// (ingest_parsepool.h pruneMinifiedLineFacts), one row per file that dropped any. The defs stay out of the index, the graph and
+// every answer; their count, their summed document length and the document frequency of every subtoken they carried still
+// enter --for's statistics (lexical.h tallyPrunedLex), so the ranking is what it was with them indexed.
+struct PrunedLexStats
+{
+    std::uint32_t              fileId     = 0;
+    std::uint32_t              defCount   = 0;   // the dropped defs: each one a document of the BM25 corpus
+    std::uint64_t              dlWeighted = 0;   // their summed document length: name (x3) + doc comment (x2) + body (x1) subtokens
+    std::vector<std::uint64_t> tokenHashes;      // ascending: every subtoken hash any of them carries in its name, doc or body
+    std::vector<std::uint32_t> tokenDfs;         // parallel: how many of them carry it (a document frequency)
+
+    bool operator==( const PrunedLexStats& ) const noexcept = default;
+};
+
 struct RustCrateRoots;   // resolve.h — IngestResult::rustCrateRoots holds one
 struct IncludeAdjMemo;   // resolve.h — IngestResult::includeAdjMemo holds one
 
@@ -2668,6 +2683,7 @@ struct IngestResult
     std::vector<std::uint32_t> lexTokenTfs;          // weighted tf, parallel to lexTokenIds
     std::vector<std::uint32_t> lexDocBodyDl;         // size symbols.size() — weighted doc+body token count
     std::vector<std::uint64_t> lexFileSig;           // size files.size()×kLexFileSigWords — B0.1 file Bloom
+    std::vector<PrunedLexStats> prunedLex;           // MINIFIED-NEUTRAL: per file that dropped minified-line defs, ascending fileId
 
     // ── Multi-root workspace identity — ALL EMPTY on a single-root run (the
     //    byte-identity quarantine: every consumer guards on emptiness). Populated ONLY by

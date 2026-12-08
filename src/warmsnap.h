@@ -105,7 +105,9 @@ namespace rw::warmsnap
 {
 
 inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x01"
-inline constexpr std::uint32_t kVersion = 21;                       // bump on ANY layout change in the header or the sections
+inline constexpr std::uint32_t kVersion = 22;                       // bump on ANY layout change in the header or the sections
+                                                                    // 22: MINIFIED-NEUTRAL — the MODEL section carries IngestResult::prunedLex
+                                                                    //     (after the construct hits).
                                                                     // 21: MINIFIED-LEX per line — that health u32 becomes minifiedLineBytes.
                                                                     // 20: MINIFIED-LEX — FileHealth gains nlBytes (the files section's health rows).
                                                                     // 19: OPENCLAW-SNAP — one snapshot per (root, options, --ignore-tests): a MODEL-RICH

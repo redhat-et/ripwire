@@ -172,7 +172,10 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 62;           // 62: lane minified-lex per line — the seventh FileHealth u32 now holds minifiedLineBytes (bytes
+constexpr std::uint32_t kCacheVersion = 63;           // 63: lane minified-neutral — the FILE record ends with the pruned-def statistics (model.h
+                                                      //     PrunedLexStats: count, summed length, per-hash document frequency) of its dropped
+                                                      //     minified-line defs; an older record lacks them.
+                                                      // 62: lane minified-lex per line — the seventh FileHealth u32 now holds minifiedLineBytes (bytes
                                                       //     on minified lines, ingest_crawl.h minifiedLineSpans); same shape, new meaning.
                                                       // 61: lane minified-lex — the FILE record gains a seventh FileHealth u32, nlBytes (the
                                                       //     leading sample's newlines: isMinifiedHealth's long-line condition), after useBoundsBlanked.
@@ -2632,7 +2635,7 @@ inline std::pair<std::size_t, std::size_t> cacheEntryRange( const std::vector<Ca
 // not racy. ctimeNs is the one an unprivileged writer cannot restore (see ingest_crawl.h statSizeTimes),
 // so it is what makes a same-(mtime,size) edit visible for free. -1 ⇒ unknown (the file was unstatable at
 // hash time) → the gate always re-hashes, which is the safe direction.
-struct FileFacts { std::uint64_t hash = 0; long long sizeBytes = -1; long long mtimeNs = -1; long long ctimeNs = -1; FileHealth health; std::vector<RawDef> defs; std::vector<RawRef> refs; std::vector<Include> incs; std::vector<RawBind> binds; std::vector<BindingAlias> ffis; std::vector<RouteDef> routeDefs; std::vector<RawRouteUse> routeUses; std::vector<ConstOpen> constOpens; std::vector<ConstructHit> constructs; bool constructsAbsent = false; };
+struct FileFacts { std::uint64_t hash = 0; long long sizeBytes = -1; long long mtimeNs = -1; long long ctimeNs = -1; FileHealth health; std::vector<RawDef> defs; std::vector<RawRef> refs; std::vector<Include> incs; std::vector<RawBind> binds; std::vector<BindingAlias> ffis; std::vector<RouteDef> routeDefs; std::vector<RawRouteUse> routeUses; std::vector<ConstOpen> constOpens; std::vector<ConstructHit> constructs; bool constructsAbsent = false; std::vector<PrunedLexStats> prunedLex; };
 
 // Empty every family of a decode scratch, keeping each array's capacity for the next record (WARM-DIRECT reuse).
 inline void clearFileFactsKeepCapacity( FileFacts& f ) noexcept
@@ -2647,6 +2650,7 @@ inline void clearFileFactsKeepCapacity( FileFacts& f ) noexcept
     f.constOpens.clear();
     f.constructs.clear();
     f.constructsAbsent = false;
+    f.prunedLex.clear();
 }
 
 // v49 (WARM-DIRECT): the eight per-file fact-family counts. The record carries them in its HEAD as well as before each
@@ -3070,6 +3074,7 @@ inline constexpr std::size_t kMinRouteDefRecordBytes = 13;   // B6.3: 1×u32 (li
 inline constexpr std::size_t kMinRouteUseRecordBytes = 13;   // B6.3: 2×u32 (startByte,line) + 1×u8 (method) + 1×str(len u32, empty)
 inline constexpr std::size_t kMinConstOpenRecordBytes = 13;  // parser version 82: 2×u32 (startByte,endByte) + 1×u8 (namespaceOnly) + 1×str(len u32, empty)
 inline constexpr std::size_t kConstructRecordBytes    = 9;   // v51: 2×u32 (startByte,line) + 1×u8 (tag) — fixed size
+inline constexpr std::size_t kMinPrunedLexRecordBytes = 16;  // v63: 1×u32 (defCount) + 1×u64 (dlWeighted) + 1×u32 (hash count), no hashes
 // v51: the HEAD's construct count when the record's pool ran no construct pass (ingest.h WantConstructHits): the hits are
 // unknown, not zero. The body then holds a zero count; a --quality-delta ingest treats the record as a miss.
 inline constexpr std::uint32_t kConstructsAbsent      = 0xFFFFFFFFu;
@@ -3299,6 +3304,41 @@ inline bool readFileRecord( ByteR& r, std::vector<std::uint64_t>& fileDict,
         ch.line      = r.u32();
         ch.tag       = r.enumU8<std::uint8_t>( kConstructTagCount );   // a tag past the table is a corrupt record
         ffOut.constructs.push_back( ch );
+    }
+    // v63 (MINIFIED-NEUTRAL): the dropped minified-line defs' corpus statistics — 0 or 1 row (fileId re-labelled by the caller);
+    // a row's hashes strictly ascending, each with a document frequency of at least 1 and at most its def count
+    const std::uint32_t npl = r.u32();
+    if( !countFits( npl, kMinPrunedLexRecordBytes, kNoHeadCount ) )
+    {
+        return false;
+    }
+    for( std::uint32_t j = 0; j < npl && r.ok; ++j )
+    {
+        PrunedLexStats pl;
+        pl.defCount               = r.u32();
+        pl.dlWeighted             = r.u64();
+        const std::uint32_t nhash = r.u32();
+        if( !countFits( nhash, sizeof( std::uint64_t ) + sizeof( std::uint32_t ), kNoHeadCount ) )
+        {
+            return false;
+        }
+        pl.tokenHashes.resize( nhash );
+        pl.tokenDfs.resize( nhash );
+        if( !r.rawInto( pl.tokenHashes.data(), std::size_t( nhash ) * sizeof( std::uint64_t ) )
+            || !r.rawInto( pl.tokenDfs.data(), std::size_t( nhash ) * sizeof( std::uint32_t ) ) )
+        {
+            return false;
+        }
+        const bool ascending = std::ranges::adjacent_find( pl.tokenHashes, std::greater_equal<>{} ) == pl.tokenHashes.end();
+        const bool dfsFit    = std::ranges::all_of( pl.tokenDfs, [ & ]( std::uint32_t df ) { return df >= 1 && df <= pl.defCount; } );
+        if( !ascending || !dfsFit )
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
+                      "ingest: cache pruned-def statistics out of shape — cache treated as corrupt" );
+            r.ok = false;
+            return false;
+        }
+        ffOut.prunedLex.push_back( std::move( pl ) );
     }
     return r.ok;
 }
@@ -3609,7 +3649,7 @@ struct CacheFileIndexes
 {
     std::vector<rw::SmallVec<std::uint32_t, 8>> defIndex;
     std::vector<std::vector<std::uint32_t>>     refIndex, bindIndex;
-    std::vector<rw::SmallVec<std::uint32_t, 2>> incIndex, ffiIndex, routeDefIndex, routeUseIndex, constOpenIndex, constructIndex;
+    std::vector<rw::SmallVec<std::uint32_t, 2>> incIndex, ffiIndex, routeDefIndex, routeUseIndex, constOpenIndex, constructIndex, prunedLexIndex;
 };
 
 inline CacheFileIndexes buildCacheFileIndexes( std::size_t fileCount,
@@ -3617,7 +3657,8 @@ inline CacheFileIndexes buildCacheFileIndexes( std::size_t fileCount,
                                                const std::vector<Include>& incs, const std::vector<RawBind>& binds,
                                                const std::vector<BindingAlias>& ffis,
                                                const std::vector<RouteDef>& routeDefs, const std::vector<RawRouteUse>& routeUses,
-                                               const std::vector<ConstOpen>& constOpens, const std::vector<ConstructHit>& constructs )
+                                               const std::vector<ConstOpen>& constOpens, const std::vector<ConstructHit>& constructs,
+                                               const std::vector<PrunedLexStats>& prunedLex )
 {
     CacheFileIndexes ix;
     ix.defIndex.resize( fileCount );
@@ -3629,6 +3670,7 @@ inline CacheFileIndexes buildCacheFileIndexes( std::size_t fileCount,
     ix.routeUseIndex.resize( fileCount );
     ix.constOpenIndex.resize( fileCount );
     ix.constructIndex.resize( fileCount );
+    ix.prunedLexIndex.resize( fileCount );
 
     // One generic grouping pass per family — an out-of-range fileId is DROPPED, never clamped, exactly as
     // the seven hand-written loops this replaces did.
@@ -3651,6 +3693,7 @@ inline CacheFileIndexes buildCacheFileIndexes( std::size_t fileCount,
     group( routeUses, ix.routeUseIndex );   // B6.3
     group( constOpens, ix.constOpenIndex ); // parser version 82
     group( constructs, ix.constructIndex ); // v51
+    group( prunedLex, ix.prunedLexIndex );  // v63
     return ix;
 }
 
@@ -3905,7 +3948,8 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                        const std::vector<RawBind>& binds, const std::vector<BindingAlias>& ffis,
                        const std::vector<RouteDef>& routeDefs, const std::vector<RawRouteUse>& routeUses,   // B6.3
                        const std::vector<ConstOpen>& constOpens,                                             // parser version 82
-                       const ConstructHitsToSave& constructHits )                                            // v51
+                       const ConstructHitsToSave& constructHits,                                             // v51
+                       const std::vector<PrunedLexStats>& prunedLex )                                        // v63
 {
     PROFILE_SCOPE_DESCRIBE( "ingest: saveCache (serialize + write)" );
 
@@ -3919,7 +3963,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
     }
 
     const std::size_t      F  = files.size();
-    const CacheFileIndexes ix = buildCacheFileIndexes( F, defs, refs, incs, binds, ffis, routeDefs, routeUses, constOpens, constructHits.hits );
+    const CacheFileIndexes ix = buildCacheFileIndexes( F, defs, refs, incs, binds, ffis, routeDefs, routeUses, constOpens, constructHits.hits, prunedLex );
 
     // This header field is no longer the racy-rule reference — loadCache now derives that from
     // a fresh stat() of the cache file itself (same clock+granularity domain as the per-file mtimes it's
@@ -4154,6 +4198,16 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                 w.u32( constructHits.hits[i].startByte );
                 w.u32( constructHits.hits[i].line );
                 w.u8( constructHits.hits[i].tag );
+            }
+            w.u32( std::uint32_t( ix.prunedLexIndex[f].size() ) );
+            for( const std::uint32_t i : ix.prunedLexIndex[f] )
+            {                                        // v63: the dropped minified-line defs' corpus statistics (fileId is the record's)
+                const PrunedLexStats& pl = prunedLex[i];
+                w.u32( pl.defCount );
+                w.u64( pl.dlWeighted );
+                w.u32( std::uint32_t( pl.tokenHashes.size() ) );
+                w.raw( pl.tokenHashes.data(), pl.tokenHashes.size() * sizeof( std::uint64_t ) );
+                w.raw( pl.tokenDfs.data(), pl.tokenDfs.size() * sizeof( std::uint32_t ) );
             }
             table.push_back( CacheEntry{ row.pathHash, recOffset,
                                          f < fileHash.size() ? fileHash[f] : 0,

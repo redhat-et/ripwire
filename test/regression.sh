@@ -883,6 +883,7 @@ for _g in \
     metriclegendcheck \
     metricscheck \
     minifiedlexpeakcheck \
+    minifiedneutralcheck \
     modifierguardcheck \
     moduleconstcheck \
     morecontractcheck \

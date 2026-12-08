@@ -136,6 +136,7 @@ struct RawFacts
     std::vector<RawRouteUse>  routeUses;   // B6.3: HTTP client-side calls (pre fromSymbol attribution)
     std::vector<ConstOpen>    constOpens;  // parser version 82: Ruby class/module opens (model.h ConstOpen)
     std::vector<ConstructHit> constructs;  // QD-CONSTRUCTS-AT-INGEST: --quality-delta construct hits (collectConstructHits)
+    std::vector<PrunedLexStats> prunedLex; // MINIFIED-NEUTRAL: the dropped minified-line defs' corpus statistics, one row per file
 };
 
 // A parsed-but-unqueried file waiting for the tags-query gate: owns its bytes and its TSTree until
@@ -240,6 +241,7 @@ inline std::size_t appendCacheHitFacts( FileFacts& hit, std::uint32_t fileId, In
     appendRelabelled( hit.routeUses, fileId, out.routeUses );     // B6.3
     appendRelabelled( hit.constOpens, fileId, out.constOpens );   // parser version 82
     appendRelabelled( hit.constructs, fileId, out.constructs );   // QD-CONSTRUCTS-AT-INGEST
+    appendRelabelled( hit.prunedLex, fileId, out.prunedLex );     // MINIFIED-NEUTRAL
     return growths;
 }
 
@@ -732,10 +734,37 @@ struct MinifiedPruneFile
 {
     std::uint32_t    fileId           = 0;
     std::size_t      firstNewDefIndex = 0;
-    TSNode           root{};
-    std::string_view bytes;
-    std::string_view path;
+    TSNode             root{};
+    const std::string& bytes;
+    std::string_view   path;
 };
+
+// MINIFIED-NEUTRAL (owner 12-08, option B): the flagged defs leave the index, but not --for's corpus statistics. Their count,
+// summed length and per-subtoken document frequency ride the file as one PrunedLexStats row (model.h; lexindex.h
+// FileDefLexStats::prunedStats), so BM25 ranks every kept unit exactly as it did with them indexed. Built here, while the
+// file's bytes are in memory, before the defs go.
+inline void notePrunedDefStats( RawFacts& out, const MinifiedPruneFile& file, const std::vector<std::uint8_t>& dropDef )
+{
+    std::vector<FileDefLexStats::PrunedDef> pruned;
+    for( std::size_t defIndex = file.firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
+    {
+        if( dropDef[ defIndex - file.firstNewDefIndex ] != 0 )
+        {
+            const RawDef& d = out.defs[defIndex];
+            pruned.push_back( { d.startByte, d.endByte, d.name } );
+        }
+    }
+    if( pruned.empty() )
+    {
+        return;
+    }
+    FileDefLexStats                       walk;
+    HashMap<std::uint64_t, std::uint32_t> scratch;
+    walk.reset( file.bytes );
+    PrunedLexStats stats = walk.prunedStats( file.bytes, pruned, scratch );
+    stats.fileId         = file.fileId;
+    out.prunedLex.push_back( std::move( stats ) );
+}
 
 // The file's facts on its minified lines (above): call only when its health holds some (hasMinifiedLines).
 inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file, const ByteSpans& minifiedLines )
@@ -754,6 +783,7 @@ inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file
     {
         return;
     }
+    notePrunedDefStats( out, file, dropDef );
     const std::uint32_t fileId  = file.fileId;
     const ByteSpans     dropped = flaggedDefSpans( out.defs, file.firstNewDefIndex, dropDef );
     const auto          deadAt  = [ & ]( std::uint32_t byte ) { return insideSpans( minifiedLines, byte ) || insideSpans( dropped, byte ); };
@@ -1306,9 +1336,11 @@ inline RawFacts mergeThreadFacts( std::vector<RawFacts>& tFacts )
     mergeFamily( tFacts, &RawFacts::routeUses, raw.routeUses );
     mergeFamily( tFacts, &RawFacts::constOpens, raw.constOpens );
     mergeFamily( tFacts, &RawFacts::constructs, raw.constructs );
+    mergeFamily( tFacts, &RawFacts::prunedLex, raw.prunedLex );
     orderByFile( raw.incs );
     orderByFile( raw.constOpens );
     orderByFile( raw.constructs );
+    orderByFile( raw.prunedLex );
     return raw;
 }
 
@@ -1642,7 +1674,7 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         if( !parseCut && !cacheFile.empty() && dirty.load() )
         {
             forgetNestRefusalsForCache( scan );   // a refused file is written UNKNOWN, so a warm run re-refuses it (ingest_prewarm.h)
-            const CacheSaveFacts saved = saveCache( std::string( cacheFile ), rootDir, result.files, scan.hash, scan.statSize, scan.statMtime, scan.statCtime, scan.health, raw.defs, raw.refs, raw.incs, raw.binds, raw.ffis, raw.routeDefs, raw.routeUses, raw.constOpens, { raw.constructs, scan.constructsKnown } );
+            const CacheSaveFacts saved = saveCache( std::string( cacheFile ), rootDir, result.files, scan.hash, scan.statSize, scan.statMtime, scan.statCtime, scan.health, raw.defs, raw.refs, raw.incs, raw.binds, raw.ffis, raw.routeDefs, raw.routeUses, raw.constOpens, { raw.constructs, scan.constructsKnown }, raw.prunedLex );
             memstats::mark( "save-cache" );   // M0: peak_mib holds the cache blob's own peak (card C1)
             if( savedOut != nullptr )
             {
