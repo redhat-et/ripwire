@@ -245,6 +245,7 @@ kEdgeCap	sink:shown
 kSpreadEdgeMax	none:a shape test, not a cut: a named symbol with more cross-file edges than this, a caller among them, gets the full page; under it every edge is listed (shown=total) (THETA6-FINISH)
 kByRows	none:an attribute budget, not a row cut: --defs prints by= (callers) on a name's first 3 rows only; every row is still printed, and each later row keeps in= (its caller count) for --callers (S2-DEFS-SEL)
 kMaxChainSegments	none:a lexical read bound on one ObjC++ call's `::` chain (ingest_names.h objcxxStdQualifierBefore): past 16 segments the chain is not read as std-rooted and the call keeps the unqualified reference it had before #778, so no answer row is cut
+kMaxLinks	none:a shape bound on one Python call's attribute chain (ingest_binds.h pythonTorchOpPath), not a cut: the only chains it reads as a custom op are torch.ops.<ns>.<op> (4 links) and torch.ops.<ns>.<op>.<overload> (5), so a chain past 5 links is no torch.ops call and keeps the plain member-call reference it had before TORCH-OP-BRIDGE; no answer row is cut
 kReadHintMargin	none:the margin RIPWIRE_READ_HINT=1 adds around each act range in Read= (offset=L-3, limit=E-L+7): it widens a Read parameter, cuts no row, and the legend clause states it ("3 lines of margin")
 # ORIENT-SKELETON: renderPage's rows past the page cap are not shown; pageHead prints dirs= (all rows) beside shown= (the
 # rows listed), and fileShares writes each row's unlisted files as +N.
