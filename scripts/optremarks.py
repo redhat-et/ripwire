@@ -91,6 +91,8 @@ HOT_FILES = (
     "src/resolveworker.h",        # the graph TU's one section: ResolveWorker::resolveAll, the per-reference resolve loop —
                                   # 31,861 ms of a 62,150 ms cold llvm-project run (51%), measured 2026-11-30. It was inside
                                   # graph.h's buildGraph until the carve, so this row keeps --hot covering the same code
+    "src/selfhookbases.h",        # the graph TU's second section: selfhook_detail::renamedImportBases, run once per buildGraph over every
+                                  # binding and every reference (PY-SELFHOOK-VETO moved it out of the self hook's per-render path)
 )
 
 # ---- the deliberate exclusions --------------------------------------------------------------------
