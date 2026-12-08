@@ -10,10 +10,11 @@
 #   (L1)  lossless: decode(answer) == twin, byte for byte — the whole answer (--page-bytes=0), the default page 1, page 2, a budget
 #         the answer fits, a budget that sheds, --signatures-only, and pages 1 and 2 at 3000 B (page 2 re-opens <sigs>)
 #   (L1n) MUTATION NEGATIVE CONTROL: the same comparison FAILS when one byte is dropped from a line, and when the r= a continuation
-#         page's first row must keep is elided (the decoder then numbers the rows from 1). The continuation page is page 2 at 2500 B,
-#         whose <sigs> opens on a DEFINITION line under both rankings (basename field on and RIPWIRE_BASENAME_W=0); at 3000 B the
-#         basename field (M2) made page 2 open on a VERBATIM row, the line-form regex found no target and the control went
-#         vacuous. It still fails closed: no definition line carrying r= first in a continuation page's <sigs> is a FAIL.
+#         page's first row must keep is elided (the decoder then numbers the rows from 1). The continuation page is page 2 at the
+#         first budget of 2500 2200 2000 3200 3500 4000 B whose <sigs> opens on a DEFINITION line. The corpus is this repo's own
+#         src/, so which row opens a page moves as src/ grows: at 3000 B the basename field (M2) made page 2 open on a VERBATIM
+#         row, and at 2500 B GRAPH-MAP's src/htmlmap.h did the same; a single budget makes the control vacuous on the next tree.
+#         It still fails closed: no budget whose page 2 opens <sigs> on a definition line carrying r= is a FAIL.
 #   (L2)  legend: each of the two clauses is present exactly once where its form is used, last before </ctx>, and absent from the twin;
 #         a continuation page carries neither (it re-sends no legend), and page 1 carries the clause of every section it names as
 #         continued= or deferred=, so the pages after it are defined
@@ -71,6 +72,13 @@ pair small1 --page-bytes=3000
 pair small2 --page-bytes=3000:2
 pair small3 --page-bytes=2500:2
 rw --page-bytes=0 >"$WORK/whole.on2"
+# (L1n) the continuation page: the first budget whose page 2 opens <sigs> on a definition line carrying r= (the same regex as the arm)
+for cont_bytes in 2500 2200 2000 3200 3500 4000; do
+    rw --page-bytes="$cont_bytes:2" >"$WORK/cont.on"
+    if python3 -c 'import re, sys; sys.exit(0 if re.search(rb"<sigs[^>]*><!\[CDATA\[[^<\n][^\n]*?[ \t]r=\d+(?= \| |\n|\]\]>)", open(sys.argv[1], "rb").read()) else 1)' "$WORK/cont.on"; then
+        RIPWIRE_NO_ROWLINES=1 rw --page-bytes="$cont_bytes:2" >"$WORK/cont.off"; echo "$cont_bytes" >"$WORK/cont.bytes"; break
+    fi
+done
 for arm in "--legend=first" "--json"; do
     tag="$( printf '%s' "$arm" | tr -c 'a-z0-9' '_' )"
     rw $arm >"$WORK/n_$tag.on"; RIPWIRE_NO_ROWLINES=1 rw $arm >"$WORK/n_$tag.off"
@@ -169,14 +177,15 @@ def differs(mutant):
 w = on["whole"]; m = re.search(rb"\n[^<\n]", w[w.index(b"<sigs"):w.index(b"</sigs>")])
 i = w.index(b"<sigs") + m.start() + 1 if m else -1      # the first byte of the first definition/pointer line of <sigs>
 say(i > 0 and differs(w[:i] + w[i + 1:]), "(L1n) [mutation negative control] one byte dropped from a line: the decode no longer equals the twin")
-s2 = on["small3"]; m = re.search(rb"(<sigs[^>]*><!\[CDATA\[[^<\n][^\n]*?)[ \t]r=\d+(?= \| |\n|\]\]>)", s2)
+cont_bytes = open(os.path.join(W, "cont.bytes")).read().strip() if os.path.exists(os.path.join(W, "cont.bytes")) else None
+s2 = rd("cont.on") if cont_bytes else b""; m = re.search(rb"(<sigs[^>]*><!\[CDATA\[[^<\n][^\n]*?)[ \t]r=\d+(?= \| |\n|\]\]>)", s2)
 m = m if m and re.search(rb' page="(?!1")\d+"', s2[:s2.index(b">")]) else None      # the target must sit on a continuation page
 def differs2(mutant):
-    try: return R.decode(mutant) != off["small3"]
+    try: return R.decode(mutant) != rd("cont.off")
     except Exception: return True
 say(m is not None and differs2(s2[:m.start(0)] + m.group(1) + s2[m.end(0):]),
-    "(L1n) [mutation negative control] the r= a continuation page's first row must keep (2500 B pages, page 2, %s), elided: the decode no longer equals the twin"
-    % (m.group(0)[m.group(0).rfind(b"r="):].decode() if m else "NO definition line with r= opens <sigs>"))
+    "(L1n) [mutation negative control] the r= a continuation page's first row must keep (%s B pages, page 2, %s), elided: the decode no longer equals the twin"
+    % (cont_bytes or "2500 2200 2000 3200 3500 4000", m.group(0)[m.group(0).rfind(b"r="):].decode() if m else "NO definition line with r= opens <sigs>"))
 
 # (L2) the legend clauses. READ-NARROW-A (forreadnarrow.h kRangedPointerClause): a page whose sigs hold a pointer line that spells its
 # range ('P L-E SYMS') carries a third clause, right after the line clause (before </ctx> on a page that has none); no other page does.
