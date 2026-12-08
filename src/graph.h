@@ -11182,8 +11182,13 @@ inline std::string_view canonicalCallQualifier( const Reference& r, const CallSc
 // file scope is not `cpu_sampling::neon::greedy_argmax`). Those two steps only narrow a list they leave non-empty, so a registration
 // keeps every target no step can tell apart (a CPU and a CUDA build of one op, registered under two dispatch keys, stay two — both
 // are real).
-inline void narrowTorchOpTargets( const IngestResult& ing, const HashMap<std::string, char>& classNames, std::uint32_t regFile, std::vector<NodeId>& tgt )
+// Any other alias (another kind, or a qualified `&ns::fn`, which the canonical lookup already keyed) is left as it is.
+inline void narrowTorchOpTargets( const IngestResult& ing, const HashMap<std::string, char>& classNames, const BindingAlias& ba, std::vector<NodeId>& tgt )
 {
+    if( ba.kind != BindKind::TorchOp || !ba.targetScope.empty() )
+    {
+        return;
+    }
     std::erase_if( tgt, [ & ]( NodeId c )
     {
         const Symbol&          s     = ing.symbols[ c ];
@@ -11197,7 +11202,7 @@ inline void narrowTorchOpTargets( const IngestResult& ing, const HashMap<std::st
             std::erase_if( tgt, [ & ]( NodeId c ) { return !keep( c ); } );
         }
     };
-    keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].fileId == regFile; } );
+    keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].fileId == ba.fileId; } );
     keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].scope.empty(); } );
 }
 
@@ -11500,10 +11505,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
                     pushCFamily( bit->second );
                 }
             }
-            if( ba.kind == BindKind::TorchOp && ba.targetScope.empty() )
-            {
-                narrowTorchOpTargets( ing, classNames, ba.fileId, tgt );
-            }
+            narrowTorchOpTargets( ing, classNames, ba, tgt );
             if( tgt.empty() )
             {
                 continue; // target not an in-repo C/C++ def → no alias edge
