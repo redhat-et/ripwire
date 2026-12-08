@@ -1088,6 +1088,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kMaxEditDistance` | `3` | BOUNDARY | same bandwidth as didYouMean()'s symbol-name cutoff |
 
+### `src/ingest_binds.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxLinks` | `5` | — | torch . ops . ns . op . overload |
+
 ### `src/ingest_metrics.h`
 
 Discloses: **none**
