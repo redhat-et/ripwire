@@ -121,7 +121,7 @@ struct SymSpanCounts
 };
 
 // RESOLVER-LADDER stage 0: what one callee spelling's calls had in common, under RIPWIRE_STATS only (reportNameHist prints
-// `[resolve] amb_top` / `amb_total` / `unres_top` / `cands_top`). Every field is a count or a language bit set, so the
+// `[mem] name_hist amb_top` / `amb_total` / `unres_top` / `cands_top`). Every field is a count or a language bit set, so the
 // merge is a plain sum / OR and the report is the same at any worker count.
 struct NameResolveHist
 {
@@ -1533,7 +1533,7 @@ struct ResolveWorker : ResolveRefs
     static constexpr std::uint32_t kNoFileRun = 0xFFFFFFFFu;
     static auto fileRunOf( const FileRuns& runs, std::uint32_t file ) -> std::uint32_t
     {
-        const auto at = std::lower_bound( runs.files.begin(), runs.files.end(), file );
+        const auto at = rw::sortutil::lowerBound( runs.files.begin(), runs.files.end(), file );
         return at != runs.files.end() && *at == file ? std::uint32_t( at - runs.files.begin() ) : kNoFileRun;
     }
     // the runs a file-decided bare call reads, ascending and unique: the included files' (walking whichever is smaller,
@@ -4135,7 +4135,9 @@ struct ResolveMemoBuilds   // `[mem] memo_builds`: times each shared whole-table
     std::size_t canonSplit = 0, javaCanonSplit = 0, baseEdges = 0, javaMembers = 0, ownerClassBit = 0;
 };
 // RESOLVER-LADDER stage 0: the per-name histogram, top kNameHistTop names by split calls, by unresolved calls and by ladder
-// asks, plus the split totals. Ties break by name, so the lines are the same at any worker count.
+// asks, plus the split totals. Ties break by name, so the lines are the same at any worker count. The lines ride the `[mem]`
+// family with the other resolve-phase counters: they print only on a call that resolved, and a call served from the cache
+// resolves nothing, so the stats lines outside `[mem]` stay the same cold and warm (qdtype3oncecheck D, ladderlocalcheck W).
 inline void reportNameHist( std::span<const ResolveOut> outs )
 {
     constexpr std::size_t kNameHistTop = 15;
@@ -4179,22 +4181,22 @@ inline void reportNameHist( std::span<const ResolveOut> outs )
             print( i + 1, rows[ i ].first, *rows[ i ].second );
         }
     };
-    rw::emitTo( stderr, "[resolve] amb_total sites={} same_file={} imported={} same_dir={} member={} receiver_known={} name_only={} targets={} names={}\n", total.amb,
+    rw::emitTo( stderr, "[mem] name_hist amb_total sites={} same_file={} imported={} same_dir={} member={} receiver_known={} name_only={} targets={} names={}\n", total.amb,
                 total.ambSameFile, total.ambImported, total.ambSameDir, total.ambMember, total.ambRecvKnown, total.ambNameOnly, total.ambTargets,
                 std::ranges::count_if( rows, []( const auto& r ) { return r.second->amb > 0; } ) );
     top( []( const NameResolveHist& h ) { return std::uint64_t( h.amb ); }, [ & ]( std::size_t k, std::string_view n, const NameResolveHist& h )
     {
-        rw::emitTo( stderr, "[resolve] amb_top rank={} name={} sites={} same_file={} imported={} same_dir={} member={} receiver_known={} name_only={} targets={}\n", k, n, h.amb,
+        rw::emitTo( stderr, "[mem] name_hist amb_top rank={} name={} sites={} same_file={} imported={} same_dir={} member={} receiver_known={} name_only={} targets={}\n", k, n, h.amb,
                     h.ambSameFile, h.ambImported, h.ambSameDir, h.ambMember, h.ambRecvKnown, h.ambNameOnly, h.ambTargets );
     } );
-    rw::emitTo( stderr, "[resolve] unres_total sites={}\n", total.unres );
+    rw::emitTo( stderr, "[mem] name_hist unres_total sites={}\n", total.unres );
     top( []( const NameResolveHist& h ) { return std::uint64_t( h.unres ); }, [ & ]( std::size_t k, std::string_view n, const NameResolveHist& h )
     {
-        rw::emitTo( stderr, "[resolve] unres_top rank={} name={} sites={} from={} defs_in={}\n", k, n, h.unres, langList( h.unresFromLangs ), langList( h.unresDefLangs ) );
+        rw::emitTo( stderr, "[mem] name_hist unres_top rank={} name={} sites={} from={} defs_in={}\n", k, n, h.unres, langList( h.unresFromLangs ), langList( h.unresDefLangs ) );
     } );
     top( []( const NameResolveHist& h ) { return h.ladderCands; }, [ & ]( std::size_t k, std::string_view n, const NameResolveHist& h )
     {
-        rw::emitTo( stderr, "[resolve] cands_top rank={} name={} sites={} cands={}\n", k, n, h.ladderSites, h.ladderCands );
+        rw::emitTo( stderr, "[mem] name_hist cands_top rank={} name={} sites={} cands={}\n", k, n, h.ladderSites, h.ladderCands );
     } );
 }
 
