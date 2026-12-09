@@ -12,8 +12,15 @@
 #   (s5) VAL: steerfar's flag declared `val` and never written: a val cannot be rewritten, no steer=.
 #   (s6) COMMENTS: steerfar's flag tested 4 statements after its loop, with 12 comment lines and a `checked@` label between:
 #        a comment and a label stand in a Kotlin `statements` list but are no step, no steer=.
-# s3-s6 read their premise (over 50 lines) from the same --metrics row.
-# Red on main (4ae6a2b7): s1 (Kotlin had no steer declaration shape, so no steer= at all).
+#   (s4b) SCOPE, NO FOR HEAD: (s4) with the closed lambda's `a` read by a plain `if (a == 5)`: out of scope, no steer=.
+#   (s4c) SCOPE, INSIDE: the same read before the `run { … }` closes: steer="1" (s4b's control).
+#   (s7) DESTRUCTURE: steerfar's flag, then `run { val (seen, n) = … }` holding the 12 statements and the test: the inner
+#        `seen` hides the outer one, no steer=.
+#   (s8) FOR PAIR: the same with `for ((seen, n) in …)`: no steer=.
+#   (s9) NESTED: the same `run { }` with no new `seen`: the outer flag is read, steer="1" (s7's and s8's control).
+# s3-s9 read their premise (over 50 lines) from the same --metrics row; a row with no loc= is a premise FAIL.
+# Red on main (4ae6a2b7): s1, s4c, s9 (Kotlin had no steer declaration shape, so no steer= at all). s7 and s8 were red
+# while a destructured name made no slot.
 # Usage: test/steerkotlincheck.sh [BIN]
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -43,14 +50,19 @@ else
     if [ "$( attr "$mf" steer )" = 1 ]; then ok "(s1) steerfar: steer=\"1\""; else no "(s1) steerfar: want steer=\"1\", got $mf"; fi
     if [ -z "$( attr "$mn" steer )" ]; then ok "(s2) steernear: no steer="; else no "(s2) steernear: want no steer=, got $mn"; fi
 fi
-near(){ local label="$1" sym="$2" why="$3" m; m="$( mrow "$sym" )"
-    if [ -z "$m" ] || [ "$( attr "$m" loc )" -le 50 ]; then no "($label) PREMISE: $sym (over 50 lines) missing from --metrics, got '${m:-none}'"
-    elif [ -z "$( attr "$m" steer )" ]; then ok "($label) $sym: no steer= ($why)"
-    else no "($label) $sym: want no steer=, got $m"; fi; }
-near s3 steercursor "bound + index reads"
-near s4 steerscope "closed lambda's local"
-near s5 steerval "a val is never rewritten"
-near s6 steercomment "comments and a label are no step"
+check(){ local label="$1" sym="$2" want="$3" why="$4" m loc; m="$( mrow "$sym" )"; loc="$( attr "$m" loc )"
+    if [ -z "$m" ] || [ -z "$loc" ] || [ "$loc" -le 50 ]; then no "($label) PREMISE: $sym (over 50 lines) missing from --metrics, got '${m:-none}'"
+    elif [ "$( attr "$m" steer )" = "$want" ]; then ok "($label) $sym: steer=\"$want\" ($why)"
+    else no "($label) $sym: want steer=\"$want\", got $m"; fi; }
+check s3 steercursor "" "bound + index reads"
+check s4 steerscope "" "closed lambda's local"
+check s4b steerscopeif "" "closed lambda's local, no for head"
+check s4c steerscopein 1 "read before the lambda closes"
+check s5 steerval "" "a val is never rewritten"
+check s6 steercomment "" "comments and a label are no step"
+check s7 steerdestructure "" "a destructured name hides the outer flag"
+check s8 steerforpair "" "a destructured for head hides the outer flag"
+check s9 steernested 1 "the outer flag read in a nested scope"
 
 if [ "$fail" = 0 ]; then echo "steerkotlincheck: PASS"; else echo "steerkotlincheck: FAIL"; fi
 exit "$fail"
