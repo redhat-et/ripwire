@@ -30,9 +30,12 @@ FIX="$TMP/parentcachefix"
 # deep.py is GENERATED, never committed: its 600-deep call nest trips the value walk's depth cap (ingest_valuerefs.h
 # kVrMaxDepth), whose plain-build DISCLOSE line would then ride every whole-repo run's stderr (readabilitycheck (H),
 # xmlwellformed --owners 2>&1 caught it on #604).
+# Each `leaf( ` carries a space: the nest is one 4 KB line, and with no whitespace it is a MINIFIED line (ingest.h
+# kMinifiedMinLineBytes, under kMinifiedWsPerMille whitespace) whose references the per-line rule drops (MINIFIED-LEX), so
+# deep() would lose its call for a reason this gate does not test. The parse tree, and its depth, are the same.
 if [ -d "$ROOT/test/parentcachefix" ] && cp -R "$ROOT/test/parentcachefix" "$FIX"; then
     python3 -c 'import sys
-open( sys.argv[ 1 ], "w" ).write( "def leaf(x):\n    return x\n\ndef deep():\n    return " + "leaf(" * 600 + "1" + ")" * 600
+open( sys.argv[ 1 ], "w" ).write( "def leaf(x):\n    return x\n\ndef deep():\n    return " + "leaf( " * 600 + "1" + ")" * 600
     + "\n\n\nclass Outer:\n    class Inner:\n        def m(self, a, b=2):\n            return leaf(a)\n\n    def call(self):\n        self.Inner().m(1, b=3)\n" )' "$FIX/deep.py" \
         || { echo "could not write the generated deep.py"; exit 2; }
 fi
