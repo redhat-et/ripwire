@@ -391,7 +391,8 @@ inline void readPrunedLexRows( In& in, std::vector<PrunedLexStats>& rows, std::s
         in.vec( pl.tokenDfs );
         in.ok = in.ok && VALIDATE( pl.fileId < fileCount && pl.tokenHashes.size() == pl.tokenDfs.size()
                                    && ( rows.empty() || rows.back().fileId < pl.fileId )
-                                   && std::ranges::adjacent_find( pl.tokenHashes, std::greater_equal<>{} ) == pl.tokenHashes.end(),
+                                   && std::ranges::adjacent_find( pl.tokenHashes, std::greater_equal<>{} ) == pl.tokenHashes.end()
+                                   && std::ranges::all_of( pl.tokenDfs, [ & ]( std::uint32_t df ) { return df >= 1 && df <= pl.defCount; } ),   // as readPrunedLexFamily
                                    "warmsnap: a pruned-def statistics row does not fit this model" );
         rows.push_back( std::move( pl ) );
     }

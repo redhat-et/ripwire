@@ -54,6 +54,9 @@
 #       both snapshots coexist; (KB) with RIPWIRE_BIN_OTHER set to the other build type of this tree, neither build
 #       serves the other's snapshot (why=producer). Without it KB prints SKIP.
 #
+#   PD  a pruned-def statistics row (a minified bundle's dropped defs) with df=0, both digests rebuilt, refuses the model
+#       section as the cache reader refuses the record (readPrunedLexFamily), and the answer is the full build's.
+#
 #   RIPWIRE_BIN=./build/ripwire bash test/warmsnapcheck.sh
 #   RIPWIRE_BIN=./build/ripwire RIPWIRE_BIN_OTHER=./build-rel/ripwire bash test/warmsnapcheck.sh   # with arm KB
 #
@@ -644,6 +647,92 @@ else
         done
     fi
 fi
+
+# ── PD: a pruned-def statistics row out of shape in the MODEL section ─────────────────────────────
+# A minified bundle's dropped defs leave one pruned-lex row per file (MINIFIED-NEUTRAL): per token, how many of the
+# dropped defs carry it (df). The cache reader refuses a df outside [1, defCount] (readPrunedLexFamily); the snapshot
+# reader must refuse the same row, or a doctored df reaches BM25's idf. The arm writes df=0 into the recorded row and
+# REBUILDS the section digest and the header digest, so only the row's own VALIDATE can refuse it. Premises: the row is
+# found exactly once in the snapshot (by the blob's own hashes and dfs, test/lib/cacheblob.py) and the digest port
+# reproduces the digests the writer stored before anything is changed.
+PD="$TMP/pd"; mkdir -p "$PD/core" "$PD/static"
+python3 - "$PD" <<'PYPD'
+import os, sys
+t = sys.argv[ 1 ]
+open( os.path.join( t, 'core', 'widget_table.py' ), 'w' ).write(
+    'class WidgetBlockTable:\n    def lookup(self, key):\n        """Find the widget block for a key."""\n        return key\n\n'
+    'def build_table(rows):\n    """Build the widget block table from rows."""\n    return WidgetBlockTable()\n' )
+depth = 60
+line = '!function(){var widgetBlockTable={};' + ''.join( 'function q%d(e,t){var n%d=e.x%d+t.y%d;' % ( i, i, i, i ) for i in range( depth ) ) \
+     + '}' * depth + 'return widgetBlockTable}();\n'
+open( os.path.join( t, 'static', 'widget-runtime-bundle.js' ), 'w' ).write( line )
+PYPD
+PDQ='--for=widget block table lookup'
+run "$TMP/pd.bin" "$PD" "$TMP/pd.p1" "$PDQ"; sleep 2; run "$TMP/pd.bin" "$PD" "$TMP/pd.p2" "$PDQ"; run "$TMP/pd.bin" "$PD" "$TMP/pd.p3" "$PDQ"
+if has "$TMP/pd.p3" 'model=loaded'; then ok "PD premise: the bundle tree's model section is served before the edit"
+else no "PD VACUOUS: the model was never served before the edit ($( cat "$TMP/pd.p3.stats" ))"; fi
+PDSNAP="$( snapfile "$TMP/pd.bin" )"
+pdout="$( python3 - "$PDSNAP" "$TMP/pd.bin" "$ROOT/test/lib" <<'PYDF'
+import struct, sys
+snap, blob, lib = sys.argv[ 1 ], sys.argv[ 2 ], sys.argv[ 3 ]
+sys.path.insert( 0, lib ); import cacheblob
+M = ( 1 << 64 ) - 1
+A, B = 0x9e3779b97f4a7c15, 0xc2b2ae3d27d4eb4f
+def mix( h, w ):
+    h ^= ( w * B ) & M
+    h = ( ( h << 31 ) | ( h >> 33 ) ) & M
+    return ( h * A ) & M
+def digest64( b ):   # src/infra/depwatch.h digest64
+    lane = [ 0x243753c19f0a1b63, 0x8f1bbcdcca62c1d6, 0x5be0cd19137e2179, 0x1f83d9abfb41bd6b ]
+    p, n = 0, len( b )
+    while n >= 32:
+        for k in range( 4 ): lane[ k ] = mix( lane[ k ], struct.unpack_from( '<Q', b, p + 8 * k )[ 0 ] )
+        p += 32; n -= 32
+    h = ( len( b ) * A ) & M
+    for k in range( 4 ): h = mix( h, lane[ k ] )
+    while n >= 8:
+        h = mix( h, struct.unpack_from( '<Q', b, p )[ 0 ] ); p += 8; n -= 8
+    tail = int.from_bytes( b[ p:p + n ], 'little' )
+    h = mix( h, tail ^ ( n << 56 ) )
+    h ^= h >> 29; h = ( h * B ) & M; h ^= h >> 32
+    return h
+def section_digest( s ):   # src/warmsnap.h sectionDigest
+    d = 0x53454354494f4e31
+    for at in range( 0, len( s ), 1 << 20 ): d = ( ( d ^ digest64( s[ at:at + ( 1 << 20 ) ] ) ) * A ) & M
+    return ( ( d ^ len( s ) ) * B ) & M
+try:
+    f = bytearray( open( snap, 'rb' ).read() )
+except OSError:
+    print( 'NOSNAP' ); raise SystemExit( 0 )
+span = lambda i: struct.unpack_from( '<QQQ', f, 56 + 24 * i )
+if struct.unpack_from( '<Q', f, 152 )[ 0 ] != digest64( bytes( f[ :152 ] ) ) or any( span( i )[ 2 ] != section_digest( bytes( f[ span( i )[ 0 ]:span( i )[ 0 ] + span( i )[ 1 ] ] ) ) for i in range( 4 ) ):
+    print( 'PORT digest port does not reproduce the stored digests' ); raise SystemExit( 0 )
+rows = [ r for rec in cacheblob.records( open( blob, 'rb' ).read() ) for r in rec.rows[ 'prunedLex' ] ]
+if len( rows ) != 1:
+    print( 'ROWS the blob carries %d pruned-lex rows, not 1' % len( rows ) ); raise SystemExit( 0 )
+hs, dfs = rows[ 0 ][ 'tokenHashes' ], rows[ 0 ][ 'tokenDfs' ]
+n = len( hs )
+pat = struct.pack( '<Q%dQ' % n, n, *hs ) + struct.pack( '<Q%dI' % n, n, *dfs )
+hits = [ ( i, at ) for i in ( 1, 2 ) for at in [ bytes( f[ span( i )[ 0 ]:span( i )[ 0 ] + span( i )[ 1 ] ] ).find( pat ) ] if at >= 0 ]
+if len( hits ) != 1:
+    print( 'FIND the row is in %d model sections, not 1' % len( hits ) ); raise SystemExit( 0 )
+i, at = hits[ 0 ]
+off, length, _ = span( i )
+struct.pack_into( '<I', f, off + at + 8 + 8 * n + 8, 0 )   # the first df
+struct.pack_into( '<Q', f, 56 + 24 * i + 16, section_digest( bytes( f[ off:off + length ] ) ) )
+struct.pack_into( '<Q', f, 152, digest64( bytes( f[ :152 ] ) ) )
+open( snap, 'wb' ).write( f )
+print( 'OK section=%d n=%d df0=%d defCount=%d' % ( i, n, dfs[ 0 ], rows[ 0 ][ 'defCount' ] ) )
+PYDF
+)"
+case "$pdout" in
+    OK*)
+        ok "PD premise: the digest port reproduces the stored digests, and the row is found once ($pdout)"
+        run "$TMP/pd.bin" "$PD" "$TMP/pd.out" "$PDQ"; full "$PD" "$TMP/pd.full" "$PDQ"
+        refused "PD a df=0 pruned-def statistics row refuses the model section" "$TMP/pd.out" 'model=loaded'
+        same    "PD ...and the answer == the full build's" "$TMP/pd.out" "$TMP/pd.full" ;;
+    *) no "PD premise: $pdout" ;;
+esac
 
 echo
 if [ "$fail" -eq 0 ]; then echo "warmsnapcheck: ALL PASS"; exit 0; fi
