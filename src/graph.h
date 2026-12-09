@@ -3766,7 +3766,7 @@ inline void recordScopedMemberImport( const Binding& b, std::uint32_t resolved, 
     PythonScopedMember bound;
     if( b.importedName != "module" )
     {
-        bound.file   = resolved != kNoFile || b.typeName.front() == '.' ? resolved : memo.resolve( b.typeName, fileIndex, b.fileId );
+        bound.file   = resolved != kNoFile || b.typeName.empty() || b.typeName.front() == '.' ? resolved : memo.resolve( b.typeName, fileIndex, b.fileId );
         bound.member = b.importedName.str().starts_with( kPythonFromMemberMark ) ? b.importedName.substr( kPythonFromMemberMark.size() ) : std::string( b.var );
     }
     const auto [ it, fresh ] = out.try_emplace( fileNameKey( key, scope, b.var ), bound );
