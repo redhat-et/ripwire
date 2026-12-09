@@ -1,9 +1,7 @@
 ---
 name: ripwire-before-you-build
 description: >
-  Starting a FEATURE (multi-symbol work): the plan, the API boundary and the scope from the codebase's
-  real structure. Implementing an EXISTING interface → --lego=Iface. ONE standalone symbol → reuse-first.
-  A small feature with an obvious home needs none of this.
+  About to write a symbol or feature, or add a dependency: reuse what exists (--exemplar), plan the scope.
 allowed-tools: Bash, Read
 ---
 

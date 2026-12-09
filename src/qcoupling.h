@@ -32,6 +32,7 @@
 // SEAM: a further granularity is another CouplingAt value with its own facts in CouplingSnap and its own pass in
 // couplingFindings, as at="class" was added; the finding record, the row adapter and the legend carry any at=.
 
+#include "infra/profileScope.h"   // PROFILE_SCOPE_DESCRIBE — compiled out unless -DRIPWIRE_PROFILE=ON
 #include "model.h"
 #include "graph.h"              // resolveStructuralIncludeAdj, rustContainmentCut, sccCycles — the --deps graph and its cycle cut
 #include "arch.h"               // computeModuleMetrics (Martin Ca/Ce/I/A/D per directory), fnv1a64
@@ -162,6 +163,7 @@ inline std::uint32_t couplingUnreadTouched( const CouplingSnap& base, const Coup
 // un-deduped occurrences folded to one), so a row here and a number there agree.
 inline CouplingSnap couplingSnapOf( const IngestResult& ing, std::string_view root )
 {
+    PROFILE_SCOPE_DESCRIBE( "qcoupling: couplingSnapOf (file graph + directory rollup)" );
     CouplingSnap snap;
     snap.known = true;
     const std::uint32_t        fileCount = std::uint32_t( ing.files.size() );
@@ -520,6 +522,7 @@ inline void rollUpClassEdges( CouplingSnap& snap, const IngestResult& ing, const
 // The class facts of one indexed tree into `snap` (its class* fields). `g` is that tree's call graph.
 inline void couplingClassesOf( CouplingSnap& snap, const IngestResult& ing, const Graph& g, std::string_view root )
 {
+    PROFILE_SCOPE_DESCRIBE( "qcoupling: couplingClassesOf (class-level coupling)" );
     const couplingclass::Owners        owners     = couplingclass::ownersOf( ing, root );
     const std::vector<std::uint32_t>   slotOfType = couplingclass::assignClassSlots( snap, ing, owners, root );
     couplingclass::rollUpClassEdges( snap, ing, g, owners, slotOfType );

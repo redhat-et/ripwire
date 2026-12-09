@@ -177,7 +177,19 @@ EOF
 # fixture, main ee8d1a50e's binary vs the train's: clean 2661 -> 2744, dirty 3988 -> 4072, scope 5262 -> 5346, refpair
 # 4392 -> 4476 (+83/+84 B, the same sentence; no other legend byte moved). Each pin is the next multiple of 100 over the
 # measured total.
-run_budget qd_clean       2800  8574  "$FX"  --quality-delta
+# qd dirty 4100 -> 4200, refpair 4500 -> 4600 (2026-11-30, lane qd-superlinear-s1, the fourteenth kind super-linear): the
+# ALWAYS-printed core's kind list names it ("THIRTEEN" -> "FOURTEEN", ", super-linear (report-only)", +28 B on every form; the
+# row reading rides only with a super-linear row). Measured on this fixture, base af1ffa1be vs the lane: clean 2754 -> 2782,
+# dirty 4082 -> 4110 and refpair 4486 -> 4514 without the registered qd-similar clause, scope 5356 -> 5384; no other legend
+# byte moved. clean and scope stay under their pins; dirty and refpair take the next multiple of 100.
+# qd 2800/4100/5400/4500 -> 2900/4200/5500/4600 (2026-12-05, train integration/m5-1204-qd, the fifteenth kind perf-shape from
+# lane qd-perf-shape): the ALWAYS-printed core's kind list names it ("FOURTEEN" -> "FIFTEEN", ", perf-shape (a hint: rule= names
+# the shape)"), which every form states because kind= can name it in every form (+42 B, the same sentence). Measured on CI's
+# Release leg for the train (run 47488567830, shard 4/4): clean 2803 (3 over 2800), dirty/scope/refpair 37/11/41 B over their pins
+# past the registered present-only clauses. Each pin is the next multiple of 100 over the old one, as for the twelfth and
+# thirteenth kinds.
+# train-072 (2026-12-07): both kinds ride (super-linear 15th + perf-shape 16th): pins re-measured on the train tip.
+run_budget qd_clean       2900  8574  "$FX"  --quality-delta
 printf '%s' "$DIRT" >> "$FX/src/base.cpp"
 # qd_dirty 3800 -> 3900 (2026-09-10, the string/perf round): the --quality-delta legend gained two facts a reader
 # needs to act on a row — the api-new-surface= count (one sentence, +105 B in every form, "printed even at zero"
@@ -185,8 +197,8 @@ printf '%s' "$DIRT" >> "$FX/src/base.cpp"
 # against the pre-round binary: clean 2177 -> 2282, dirty 3642 -> 3855, scope 4916 -> 5129, refpair 4058 -> 4271.
 # Three forms still clear their ceilings; the dirty form's 3800 had 158 B of headroom and the two sentences cost
 # 213 there, so the ceiling moves by less than the growth (45 B of headroom left) — a ratchet, not an allowance.
-run_budget qd_dirty       4100  8574  "$FX"  --quality-delta
-run_budget qd_dirty_scope 5400 10512  "$FX"  --quality-delta "--scope=src/*"
+run_budget qd_dirty       4200  8574  "$FX"  --quality-delta
+run_budget qd_dirty_scope 5500 10512  "$FX"  --quality-delta "--scope=src/*"
 # sd_uses 3800 -> 4100 (2026-10-07, lane count-floor-068, CALLSITE-LINE): every safe-delete <c> row now carries
 # sites_l=, the caller's call-site LINES beside p= (the caller's definition line) — graded answers that named every
 # caller were scored wrong for printing only definition lines — and the law this gate pins (no emitted name is
@@ -245,7 +257,7 @@ run_budget tg_empty       1590  1332  "$FXC" --test-gate
 # own HEAD~1..HEAD: that range means a different diff after every landing, so a budget on it would be a
 # ratchet whose value depends on whoever committed last.
 ( cd "$FX" && git add -A >/dev/null 2>&1 && git commit -qm dirt >/dev/null 2>&1 )
-run_budget qd_refpair     4500  8574  "$FX"  --quality-delta=HEAD~1..HEAD
+run_budget qd_refpair     4600  8574  "$FX"  --quality-delta=HEAD~1..HEAD
 
 echo
 echo "=== (b) the fraction, reported not asserted (see the header for why) ==============================="

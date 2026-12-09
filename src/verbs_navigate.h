@@ -16,6 +16,7 @@
 #include "contractseed.h" // BODILESS-SEED: a contract method seeds --impact/--callers/--safe-delete/--path from its implementors' bodies
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
+#include "usesgroup.h" // USES-FILEGROUP: UseRowGrouper — the file-grouped <u> rows of --uses, shared with the MCP uses verb
 #include "selectorrecover.h"   // X2 3b: impactPathSelect, receiverSpelling, fileDefNames — a resolvable selector is answered
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
 #include "infra/envnumber.h"   // readEnvNumber: the RIPWIRE_DEFS_ENRICH=0 kill switch
@@ -1252,12 +1253,13 @@ inline std::size_t appendMacroUseSites( const rw::IngestResult& ing, const rw::G
 // XF-ALIAS-HOP: a <u> row written as an alias whose chain reaches the definition says so (via="alias" alias=, hedge="name" when
 // the alias in scope there is not proven to be one that reaches); a direct site adds nothing.
 template <class Escape>
-inline void emitUseSiteAliasAttrs( const rw::IngestResult& ing, const UseSite& u, const Escape& ex )
+inline std::string useSiteAliasAttrsXml( const rw::IngestResult& ing, const UseSite& u, const Escape& ex )
 {
-    if( u.viaAlias != rw::kNoNode )
+    if( u.viaAlias == rw::kNoNode )
     {
-        rw::emitTo( stdout, " via=\"alias\" alias=\"{}\"{}", ex( ing.symbols[ u.viaAlias ].name ).c_str(), u.aliasHedged ? " hedge=\"name\"" : "" );
+        return {};
     }
+    return " via=\"alias\" alias=\"" + ex( ing.symbols[ u.viaAlias ].name ) + "\"" + ( u.aliasHedged ? " hedge=\"name\"" : "" );
 }
 
 // §A6b(ii): the refusal for a file: qualifier that names a file defining nothing of that name. Pre-fix --uses
@@ -1419,6 +1421,27 @@ std::optional<int> runUses( const MainDispatch& d )
         const std::size_t pageRows = upw.end - upw.begin;
         const bool        usDiscloseCap = pageRows < sites.size();
         const std::string usNext = usesNext( cfg, sym, upw.end, sites.size() );
+        // USES-FILEGROUP (usesgroup.h): a run of consecutive sites in one file is written once under <f p=>; the row order,
+        // and so the page cut above, is the flat form's own. Built before the
+        // legend, which defines the group only on an answer that carries one; the columnar form writes none.
+        std::string       rowsText;
+        rw::UseRowGrouper grouper( rowsText );
+        for( std::size_t siteIndex = upw.begin; !cfg.columnar && siteIndex < upw.end; ++siteIndex )
+        {
+            const UseSite&          u  = sites[ siteIndex ];
+            const std::string_view  rp = usSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ u.fileId ], usRootPrefix ) : std::string_view( ing.files[ u.fileId ] );
+            // §P8 collision: `in=` means three things tool-wide — enclosing NAME (--grep/--match/--lint),
+            // fan-in COUNT (--for/--pack-task/--exemplar), and here the enclosing symbol's canonical ID. The
+            // first two are load-bearing and stay; this one had ZERO consumers, so it is the one that moves.
+            // `in_id=` keeps the "enclosing" sense while saying it is an ID, per the index-vs-count rule.
+            // Inside an <f> the grouped row's in= is the enclosing scope::name again (the --grep sense); its id is p::in.
+            const std::string path = ex( rp );
+            const std::string in   = ex( u.in );
+            const std::string tail = useSiteAliasAttrsXml( ing, u, ex )
+                                   + ( u.viaMacro != kNoNode ? rw::viaMacroAttrXml( ing, u.viaMacro ) : std::string() );   // BX1 FIX 2
+            grouper.add( rw::UseRowFields{ refRoleTag( u.role ), path, u.line, in, tail } );
+        }
+        grouper.finish();
         // §H4 §3.4 item 2: the opener is shared with the MCP twin (src/graphlegend.h) — the two were
         // byte-identical copies of a sentence that promised "every use-site of SYM", which the qualified-call
         // round proved false and which a name-based static reference index cannot make true.
@@ -1440,7 +1463,9 @@ std::optional<int> runUses( const MainDispatch& d )
                        + rw::usesViaMacroLegend( usViaMacro > 0 ) + rw::viaMacroCappedLegend( usMacroCut.withheld > 0 )   // BX1 FIX 2; the ceiling's disclosure
                        + rw::unindexedRolesLegend( usUnindexed )   // B31: exactly when the root carries unindexed_roles=
                        + rw::memberDeclScanLegend( usDeclCapped )   // exactly when the root carries decl_scan=
-                       + usDefs.legend + rw::pageNextLegend( !usNext.empty() ) ).c_str(),   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides; USES-GQ-NEXT
+                       + usDefs.legend   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides
+                       + rw::usesFileGroupLegend( grouper.grouped() )   // USES-FILEGROUP: exactly when an <f p=> group rides
+                       + rw::pageNextLegend( !usNext.empty() ) ).c_str(),   // USES-GQ-NEXT
                      rw::capLegendClause( rw::computePageDisclosure( pageRows, sites.size(), upw.end,
                                                                     cfg.pageLimit, cfg.pageOffset, usDiscloseCap ).active ),
                      rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::rootRelPathsLegend( usSingleRoot ),
@@ -1489,26 +1514,7 @@ std::optional<int> runUses( const MainDispatch& d )
                      rw::nextAttrXml( usNext ) );   // USES-GQ-NEXT: the next page, on a cut page only
         rw::writeMultiRootTable( stdout, ing );   // M12: the roots list this element's own root= cannot carry
         rw::emitRaw( stdout, usDefs.rows.c_str() );   // VERB-DEF-ROWS: the definitions, before the use-site rows
-        for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
-        {
-            const UseSite&          u  = sites[ siteIndex ];
-            const std::string_view  rp = usSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ u.fileId ], usRootPrefix ) : std::string_view( ing.files[ u.fileId ] );
-            rw::emitTo( stdout, "<u role=\"{}\" p=\"{}:{}\"", refRoleTag( u.role ), ex( rp ).c_str(), u.line );
-            // §P8 collision: `in=` means three things tool-wide — enclosing NAME (--grep/--match/--lint),
-            // fan-in COUNT (--for/--pack-task/--exemplar), and here the enclosing symbol's canonical ID. The
-            // first two are load-bearing and stay; this one had ZERO consumers, so it is the one that moves.
-            // `in_id=` keeps the "enclosing" sense while saying it is an ID, per the index-vs-count rule.
-            if( !u.in.empty() )
-            {
-                rw::emitTo( stdout, " in_id=\"{}\"", ex( u.in ).c_str() );
-            }
-            emitUseSiteAliasAttrs( ing, u, ex );
-            if( u.viaMacro != kNoNode )
-            {
-                rw::emitTo( stdout, "{}", rw::viaMacroAttrXml( ing, u.viaMacro ) );   // BX1 FIX 2
-            }
-            rw::emitTo( stdout, "/>" );
-        }
+        rw::emitRaw( stdout, rowsText.c_str() );
         rw::emitTo( stdout, "</uses>" );
         return 0;
     }
@@ -4453,8 +4459,9 @@ std::optional<int> runAround( const MainDispatch& d )
         aroundAnn.seed = { ing.symbols[ focus ].name, cfg.aroundDepth, cfg.aroundFanout, definitionCountOfName( ing, focus ), eg.fanoutCut, eg.depthTruncated };
         aroundAnn.seed.unprovenDefs = arUnprovenDefs;   // H1: unproven_defs= beside defs= on the root, its clause in the map legend
         aroundAnchorDisclosure( arAnchor, aroundAnn.seed );   // D4: reflang= / reflang-origin= on the root + the A5 stderr sentence, in one call
+        aroundAnn.declineBreakdownUnstated = true;            // byte-identity with the pre-Graph& call (see MapAnnotations)
 
-        serialize( stdout, ing, rank, g.outOff, g.outTargets, int( eg.nodes.size() ), cfg.mostImportantLast, cfg.metrics, fanInPtr, &g.ambOut, false, g.outProv.empty() ? nullptr : &g.outProv, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut, g.bindLabel.empty() ? nullptr : &g.bindLabel, /*autoOrder=*/false, /*outEstTokens=*/nullptr, aroundCompose.tokens + aroundRoutes.tokens + wrap.tokens, aroundAnn, /*statsFirstScreen=*/false, aroundRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, /*gateDeclinedCalls=*/0, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, /*stdMemberDeclinedCalls=*/0, g.inertDeclinedCalls );
+        serialize( stdout, ing, g, rank, int( eg.nodes.size() ), cfg.mostImportantLast, cfg.metrics, fanInPtr, /*stable=*/false, cboPtr, testedPtr, lcom4Ptr, ampPtr, /*autoOrder=*/false, aroundCompose.tokens + aroundRoutes.tokens + wrap.tokens, aroundAnn, /*statsFirstScreen=*/false, aroundRootArg );
 
         if( !g.composeEdges.empty() )
         {

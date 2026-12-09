@@ -130,18 +130,23 @@ assert "Evidence-sufficiency stop" in find_bug
 assert "Do not turn a focused fix" in change_check
 assert "single-line leaf fix" in quality_bar
 
-# The 2026-08-04 pilot showed the dominant treatment loss is skill-POLICY: the agent pays a full
-# SKILL.md body read (2-6k tokens, replayed every later turn) to learn a scope guard that says the
-# read was unnecessary. The guard must live in the FRONTMATTER the agent sees for free.
-def frontmatter( text ):
+# The 2026-08-04 pilot showed the dominant treatment loss is skill-POLICY: the agent paid a full SKILL.md body
+# read to learn a scope guard, so the guards moved into the frontmatter. WORKFLOW-TEXT-DIET (owner 12-06) cut the
+# listing to 8 short descriptions without them: in the L4 slice that arm cost 0.84x of 0.7.1 per solved task with
+# the same success, and agents made 0 Skill calls. The guards now live in each SKILL.md body, read when the skill
+# is invoked; this check keeps them there.
+def body( text ):
     parts = text.split( "---" )
-    fm = parts[1] if len( parts ) >= 3 else ""
-    return " ".join( fm.split() )   # whitespace-normalized: guards must not depend on line-wrap positions
-assert "is enough" in frontmatter( find_bug ), "find-bug: evidence-sufficiency stop must be advertised in frontmatter"
-assert "single-line leaf fix" in frontmatter( quality_bar ), "quality-bar: scope guard must be advertised in frontmatter"
-assert "one-line leaf fix" in frontmatter( change_check ), "change-check: scope guard must be advertised in frontmatter"
+    return " ".join( "---".join( parts[2:] ).split() ) if len( parts ) >= 3 else ""   # whitespace-normalized
+assert "Evidence-sufficiency stop" in body( find_bug ), "find-bug: evidence-sufficiency stop must stay in the body"
+assert "single-line leaf fix" in body( quality_bar ), "quality-bar: scope guard must stay in the body"
+assert "one-line leaf fix" in body( change_check ), "change-check: scope guard must stay in the body"
+# Mutation control: body() leaves the frontmatter out, and find-bug stripped of its guard fails the arm.
+assert "name: ripwire-find-bug" not in body( find_bug ), "mutation control: body() still reads the frontmatter"
+stripped = find_bug.replace( "Evidence-sufficiency stop", "Evidence stop" )
+assert stripped != find_bug and "Evidence-sufficiency stop" not in body( stripped ), "mutation control: the find-bug arm cannot fail"
 
-# Every skill whose body offers a MENU of verbs gets a one-sentence stop rule in frontmatter too —
+# Every skill whose body offers a MENU of verbs states a one-sentence stop rule —
 # the pilot's ritual expansion (multiple calls where the first sufficed) is not find-bug-specific.
 stop_guards = {
     "ripwire-reuse-first":      "at most",
@@ -156,7 +161,7 @@ stop_guards = {
 }
 for skill_name, marker in stop_guards.items():
     text = ( root / "skills" / skill_name / "SKILL.md" ).read_text()
-    assert marker in frontmatter( text ).lower(), f"{skill_name}: stop rule ({marker!r}) must be advertised in frontmatter"
+    assert marker in body( text ).lower(), f"{skill_name}: stop rule ({marker!r}) must stay in the body"
 
 print( "agentloopcodexcheck: PASS — Codex arms are config-isolated and JSONL usage is captured" )
 PY

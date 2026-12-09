@@ -1142,6 +1142,7 @@ void refPairBasis( const rw::Config& cfg, const std::string& root, RefPairDelta&
 std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& baselineFile,
                                       RefPairDelta& refs, DeltaBasis& out )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd verb: resolveDeltaBasis (baseline select + snapshot + heal + delta)" );
     using namespace rw;
     const Config&       cfg  = d.cfg;
     const std::string&  root = d.root;
@@ -1230,7 +1231,7 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
         else if( !out.baseSel.isSidecarStale() && !out.baseSel.sidecarSymlinkRefused )
         { // the stale/healed case is silent by design — only the true "never baselined" case is informative. A refused
           // link (pathguard.h round 3) is not "never baselined" either, and pathguard has already said why on stderr.
-            rw::emitTo( stderr, "ripwire: no {} — auto-comparing the working tree vs git HEAD (commit the baseline with --quality-baseline to pin it)\n",
+            rw::emitTo( stderr, "ripwire: no {} — auto-comparing the working tree vs git HEAD; no pin needed (a --quality-baseline pin lapses at the next commit)\n",
                           baselineFile.c_str() );
         }
     }
@@ -1461,7 +1462,7 @@ std::optional<int> refuseForeignAckSelection( const rw::Config& cfg, const rw::q
 // this prose either: several gates grep the header counters (regressions=, gating=, stale=) and a
 // quoted example here would be matched ahead of the real one.
 
-// Always. The verb, the fourteen kinds, the three axes, the exit predicate, and the two counters that are
+// Always. The verb, the sixteen kinds, the three axes, the exit predicate, and the two counters that are
 // printed even at zero. Every row in the document — finding rows and stale-ack rows alike — carries
 // kind=, so it is defined here rather than in either conditional row dictionary.
 // P8 (L7): the bar= literals in emitRow mirror quality.h's constants — pinned here so a moved bar cannot drift the row
@@ -1481,11 +1482,11 @@ inline const char* qdBarAttrOf( std::string_view kind ) noexcept
 inline constexpr const char* kQdLegendCore =
     "<!-- ripwire quality-delta: only what a change made WORSE against the floor baseline= names below. "
     "Descriptive: weigh and fix the real ones, do not game the number (a wrong abstraction beats a low "
-    "score). FOURTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity "
+    "score). SIXTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity "
     "(LOC), nesting, params, duplication, dead-code, api-surface (new public contract drift), "
     "error-masking, short-horizon-churn, new-clone-of-reused-helper, placeholder (added stub/TODO), "
     "defect-shape (defect= names it), tangle (a long function's nesting, deep share and steering locals), "
-    "coupling. "
+    "coupling, super-linear (report-only), perf-shape (a hint: rule= names the shape). "
     "THREE independent axes, in this "
     "order: (1) acked findings are suppressed entirely (acked= counts them); (2) ORIGIN — a finding on a "
     "symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only "
@@ -1801,6 +1802,39 @@ inline constexpr const char* kQdZeroEvidenceLegend =
     "file two runs write in turn (a twin on the first write counts for the second): no row there is no verdict. One line, "
     "one row: when the arm also chains `&& ok ... || no ...`, this row stands for the line and no borrowed-verdict row is added. ";
 
+// Emitted only when a super-linear row is in the document (the fifteenth kind, report-only in stage 1): what multiplies,
+// the order alphabet, call=, and what stage 1 does not read. docs/SUPERLINEAR_IDIOMS.md holds the per-language idioms.
+inline constexpr const char* kQdSuperLinearLegend =
+    "super-linear (report-only, never gates): work inside a loop that grows faster than linearly in a container the code "
+    "can grow - a scan (find, count, erase, contains, an insert at the front, a copy or a substring of the whole) or an inner "
+    "loop, repeated on each trip of an enclosing loop over the same or a growing container. The order is N^k: k is the "
+    "operation's own cost plus each enclosing loop whose trip does not hand it a fresh piece; one sort (N log N) is never a "
+    "row. why= is the order token (N^2, N^2 log N, N^3, N^3 log N, N^4+), the containers outer to inner (\"grows in the "
+    "loop\" when the loop appends to it), then what repeats; call= the repeated operation (loop: an inner loop, or the "
+    "callback algorithm it names). A row names a shape, not a measured cost: a container that stays small keeps it cheap. "
+    "Fix: hoist the invariant work out of the loop, index the container once before it (a hash set or map), or walk the "
+    "smaller side; or ack the row with why the input stays small. Stage 1 reads one function's own loops in C and C++: a "
+    "loop in a caller, a callee's own cost, and a site whose every container is a parameter (its size is the caller's) "
+    "are not rows. ";
+
+// Emitted only when a defect-shape silent-cap row is in the document (beside kQdDefectShapeLegend): the stop shapes, what
+// counts as a trace, and the floors. The measured precision is stated: 12 of 17 rows on this project's own tree are real
+// (docs/EVALS.md, SILENT-CAP-2), so the row is a question to answer, not a verdict.
+inline constexpr const char* kQdSilentCapLegend =
+    "silent-cap: a C++ loop or walk that STOPS at a constant limit and leaves no trace. The site: a counter the function "
+    "grows (++n, n + 1 passed on, C.size() of a list it appends to) against a constant or a fixed array's size, as a loop "
+    "condition beside another one (more && n < kMax), a bare stop (if n >= kMax: break / continue / return), a keep with no "
+    "else (if n < kMax: append), or X.substr( a, kMax ). Silent: the limit is named nowhere else in the function or in "
+    "another function of the tree outside such a stop, no static_assert names it, nothing counts or flags beside the stop, "
+    "the counter and the walked list's size are not read after it, and a returned value is one the function returns "
+    "elsewhere too. Also not a row: a loop that appends nothing and calls nothing, a list that grows again after the "
+    "loop, a keep whose caller counts beside the call, a name with total in it beside the list. why= names the limit. Fix: record the stop where a reader sees it (a capped / floor attribute, a "
+    "DISCLOSE), or say why it cannot change an answer and ack the row. About six rows in ten are real on the measured trees; "
+    "the others are work bounds that cut no answer and stops disclosed in a way this check does not read. Not checked: a "
+    "number as the limit (a runaway guard), a limit that is a parameter or a member (the caller's requested size), a "
+    "search that leaves on a find, a size filter on one input (if x.size() > kMax: skip), a std::min clamp, a fixed "
+    "format buffer, a flag the stop sets that no reader emits, C and the other languages: no row there is no verdict. ";
+
 // Emitted only when a defect-shape count-drift row is in the document (beside kQdDefectShapeLegend): the two checks and
 // the floors.
 inline constexpr const char* kQdCountDriftLegend =
@@ -1837,6 +1871,20 @@ inline constexpr const char* kQdReusedCloneLegend =
 inline constexpr const char* kQdPlaceholderLegend =
     "placeholder never gates: the finding is the stub or TODO the change added, never something that existed getting "
     "worse. origin= is the symbol's own; on one that existed at the baseline it is sev=\"minor\". ";
+
+// Emitted only when a placeholder row carries facet="debug-leftover": what the facet counts.
+inline constexpr const char* kQdDebugLeftoverLegend =
+    "placeholder facet=\"debug-leftover\": the row's growth includes a native debug print the change added as a code line "
+    "(print, console.log, fmt.Println, dbg!, System.out.println, NSLog, p/pp/puts...), counted outside tests, vendored code, "
+    "CLI/script/tool paths and functions named for output; was= and now= count stubs, TODOs and prints together. ";
+// Emitted only when a perf-shape row is in the document: what the row is (a hint), its one rule today, and its floors.
+inline constexpr const char* kQdPerfShapeLegend =
+    "perf-shape is a hint and never gates: the change added a shape that costs later, inside a symbol it wrote; rule= names "
+    "the shape. rule=\"deprecated-call\": the symbol now calls more in-repo names whose definitions are marked deprecated "
+    "(an attribute, annotation, decorator or doc tag on the definition; Python also a DeprecationWarning warn at the body's "
+    "own indent) than at the baseline; was/now count distinct names and why= lists the ones called now. Matched by name: a "
+    "name with an unmarked definition too is skipped, and a marker on a prototype with no indexed body is not seen, so no "
+    "row is not no call. origin= is the symbol's own; on one that existed at the baseline it is sev=\"minor\". ";
 
 // Emitted only when an error-masking row is sev="minor" — the one way that kind is ever minor, so the
 // sentence explains a state the reader is looking at and costs nothing on any other report.
@@ -1942,6 +1990,13 @@ inline constexpr const char* kQdCloneSimLegend =
     "sim= % alike, floored: 100 exact, else 2*LCS/(|a|+|b|) over the whole normalized bodies (the near matcher's ratio, 80-99); "
     "cover= % of a member's own body the copy shares, LCS/|body|, least over members (200 tokens sharing 40 reads 20); both absent if a body was unreadable, changed since the scan, or past 4096 tokens. ";
 
+// NEARCLONE-BLOCK — printed only when a clone row carries block_at= (quality.h cloneBlockLocations).
+inline constexpr const char* kQdCloneBlockLegend =
+    "block_at= on a duplication row: the two bodies are not alike as wholes but share one contiguous run of 60+ normalized tokens "
+    "(8+ lines, 3+ statements; a block pasted inside a bigger function, or one half of a split), at these lines in at= order; "
+    "tokens= is the run, sim=/cover= count it as the shared part; it gates only when the run is at least half the smaller body, "
+    "else minor. Fix: call one shared helper from both. ";
+
 // #809 — printed only when a row IS a merge of overlapping exact and near groups (quality.h mergeOverlappingCloneRows sets
 // Regression::cloneMerged), so an answer without one keeps its legend bytes.
 inline constexpr const char* kQdCloneMergedLegend =
@@ -1953,6 +2008,12 @@ inline constexpr const char* kQdOperandLegend =
     "why= on a clone row: its members operate on DIFFERENT DATA, so the shared shape is reported minor: no literal in common "
     "(0 and 1 left out), or the same number of concrete parameters with a different type at some position; under 80 tokens, "
     "in distinct contexts. A type alias reads as a different type. ";
+
+// QD-PRECISION (WRAPPER-FAMILY) — printed only when a clone row's why= is the forwarder family's (cloneidiom.h kCloneForwarderWhy).
+inline constexpr const char* kQdForwarderLegend =
+    "why=\"thin forwarders, different targets\" on a clone row: every member carries a decorator, annotation, attribute or "
+    "registration macro, and its body is one or two statements that only pass arguments on to functions this repository defines; "
+    "no member calls only what another calls, so the shared text is the signature and the plumbing, not the work; reported minor. ";
 
 // QD-SHRINK-PAIR — printed only when a clone row's why= says it crossed the bar because a member shrank (quality.h demoteShrinkOnlyClones).
 inline constexpr const char* kQdShrinkLegend =
@@ -2101,16 +2162,24 @@ inline bool qdAnyLegendRow( const QualityDeltaLegendParts& p, Pred pred )
     return std::ranges::any_of( p.rows, pred ) || std::ranges::any_of( p.disclosedRows, pred );
 }
 
-// The two readings of a clone row's why=: the operand path's (QD-IDIOM-ELEMTYPE) and the shrink rule's (QD-SHRINK-PAIR).
-enum class CloneWhyReading : std::uint8_t { Operands, Shrink };
+// The three readings of a clone row's why=: the operand path's (QD-IDIOM-ELEMTYPE), the shrink rule's (QD-SHRINK-PAIR) and the
+// forwarder family's (QD-PRECISION). Row order IS the enum's declaration order.
+enum class CloneWhyReading : std::uint8_t { Operands, Shrink, Forwarders };
+inline constexpr const char* kQdCloneWhyLegends[] = { kQdOperandLegend, kQdShrinkLegend, kQdForwarderLegend };
+static_assert( std::size( kQdCloneWhyLegends ) == std::size_t( CloneWhyReading::Forwarders ) + 1, "one legend sentence per CloneWhyReading" );
+
+// Which reading a non-empty clone why= is.
+inline CloneWhyReading cloneWhyReadingOf( std::string_view why ) noexcept
+{
+    return rw::quality::isShrinkOnlyWhy( why ) ? CloneWhyReading::Shrink : why == rw::kCloneForwarderWhy ? CloneWhyReading::Forwarders : CloneWhyReading::Operands;
+}
 
 // The sentence for `reading` when a clone row's why= is of that reading, else "" (kept out of emitQualityDeltaLegend's own branches).
 inline const char* qdCloneWhyLegendFor( const QualityDeltaLegendParts& p, CloneWhyReading reading )
 {
-    const bool wantShrink = reading == CloneWhyReading::Shrink;
-    const bool any        = qdAnyLegendRow( p, [ wantShrink ]( const rw::quality::Regression& r )
-                                            { return ( r.kind == "duplication" || r.kind == "new-clone-of-reused-helper" ) && !r.why.empty() && rw::quality::isShrinkOnlyWhy( r.why ) == wantShrink; } );
-    return !any ? "" : wantShrink ? kQdShrinkLegend : kQdOperandLegend;
+    const bool any = qdAnyLegendRow( p, [ reading ]( const rw::quality::Regression& r )
+                                     { return ( r.kind == "duplication" || r.kind == "new-clone-of-reused-helper" ) && !r.why.empty() && cloneWhyReadingOf( r.why ) == reading; } );
+    return any ? kQdCloneWhyLegends[ std::size_t( reading ) ] : "";
 }
 
 // QD-REPEATED-DECISION's sentence when a row's fix= names a repeated decision or loop, else "".
@@ -2133,9 +2202,12 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && r.isMinor; },      kQdMaskReportOnlyLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && !r.facet.empty(); }, kQdFailureDefaultLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "placeholder"; },                       kQdPlaceholderLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == "placeholder" && !r.facet.empty(); },   kQdDebugLeftoverLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == "perf-shape"; },                        kQdPerfShapeLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
+    { []( const rw::quality::Regression& r ) { return !r.blockAt.empty(); },                            kQdCloneBlockLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "defect-shape"; },                      kQdDefectShapeLegend },
-    { []( const rw::quality::Regression& r ) { return !r.call.empty(); },                               kQdUncheckedStatusLegend },
+    { []( const rw::quality::Regression& r ) { return !r.call.empty() && r.kind != "super-linear"; },  kQdUncheckedStatusLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnhandledArm ); }, kQdUnhandledArmLegend },
     { []( const rw::quality::Regression& r )
@@ -2144,8 +2216,11 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::CountDrift ); }, kQdCountDriftLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::BorrowedVerdict ); }, kQdBorrowedVerdictLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::SilentCap ); }, kQdSilentCapLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "coupling"; },                          kQdCouplingLegend },
 };
@@ -2183,6 +2258,7 @@ inline void emitQualityDeltaRowLegend( const QualityDeltaLegendParts& p, std::FI
         }
         rw::emitRaw( out, qdCloneWhyLegendFor( p, CloneWhyReading::Operands ) );
         rw::emitRaw( out, qdCloneWhyLegendFor( p, CloneWhyReading::Shrink ) );
+        rw::emitRaw( out, qdCloneWhyLegendFor( p, CloneWhyReading::Forwarders ) );
     }
     for( const QdRowReadingLegend& reading : kQdRowReadings )
     {
@@ -2353,8 +2429,8 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     if( p.staleCollapsed )
     {
         // idea #11: the collapse, named where its attributes are. No flag spelling (a double dash is illegal in a comment).
-        std::fputs( "stale_by_kind= splits stale= by ack kind (kind:N, comma-separated): on an answer with no regression the stale "
-                    "sa rows are collapsed to these counts when that saves at least a quarter of the bytes, and stale_next= is the call that prints them. ", out );
+        std::fputs( "stale_by_kind= splits stale= by ack kind (kind:N, comma-separated): the stale sa rows are always collapsed to these "
+                    "counts (r rows never are), and stale_next= is the call that prints them. ", out );
     }
     std::fputs( "-->", out );   // every section constant above ends with its own separating space
 }
@@ -2848,10 +2924,17 @@ QdPartition applyScopeAndAcks( const rw::quality::Scope& scope, DeltaBasis& basi
     return out;
 }
 
+// A FACET NAME selects that facet alone: --ack-only=silent-cap must not also ack a format-arity row in src/silent-cap.cpp
+// because its canonical id holds the word (CR758). The api-surface facets and every defect-shape facet are names.
+inline bool isAckFacetName( std::string_view pat )
+{
+    return pat == "contract-change" || pat == "new-symbol" || std::ranges::find( rw::defectshape::kFacetNames, pat ) != rw::defectshape::kFacetNames.end();
+}
+
 // --ack-only=SUBSTR[,SUBSTR]: ack a SUBSET instead of everything on screen. Without it, the only way to accept one
 // deliberate contract change was to accept the whole report — which is how a ratchet quietly becomes a rubber stamp. A
 // finding matches if a pattern occurs in its kind, its canonical id or its FACET (so "api-surface", "src/quality.h", one
-// exact id, or "format-arity" all work). The facet is what makes this precise enough to be honest: "api-surface" also
+// exact id, or "format-arity" all work); a pattern that IS a facet name matches that facet exactly, never an id holding it. The facet is what makes this precise enough to be honest: "api-surface" also
 // covers the never-gating new-symbol rows, so acking by kind would sweep in 59 findings to accept 8;
 // --ack-only=contract-change accepts exactly the deliberate ones. The pseudo-token "gating" selects whatever would
 // actually exit 2.
@@ -2873,6 +2956,10 @@ bool ackOnlySelects( std::string_view ackOnly, const rw::quality::Regression& r,
         if( pat == "gating" )
         {
             return gates;
+        }
+        if( isAckFacetName( pat ) )
+        {
+            return r.facet == pat;
         }
         return !pat.empty() && ( r.kind.find( pat ) != std::string::npos || sym.find( pat ) != std::string_view::npos
                                  || ( !r.facet.empty() && r.facet.find( pat ) != std::string::npos ) );
@@ -3284,6 +3371,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
 // the bare form's snapshot writes the shared tree passes).
 QdReport computeQdReport( const QdComparison& c, std::vector<rw::quality::StaleAck> staleAcks, const std::string& baselineFile )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd verb: computeQdReport" );
     using namespace rw;
     QdReport rep{ .c = c, .staleAcks = std::move( staleAcks ) };
     // P1.4 — the <sa> family now carries THREE whys, and the third is counted SEPARATELY: stale= means
@@ -3323,6 +3411,14 @@ void emitQdStderrLines( const QdReport& rep )
     {
         rw::emitTo( stderr, "ripwire: quality-passes type3_runs={} type3_pairs={}\n", gType3PassRuns.load( std::memory_order_relaxed ),
                     gType3PassPairs.load( std::memory_order_relaxed ) );
+        const quality::QdPassRunCounts& runs = quality::qdPassRuns();   // QD-PASS-ONCE cost bound (test/qdpassoncecheck.sh): whole-tree passes this process ran
+        rw::emitTo( stderr, "ripwire: quality-pass-runs keys={} code_loc={} public_api={} body_hash={} defect_sites={} coupling={} macro_ids={}\n",
+                    runs.keys.load( std::memory_order_relaxed ), runs.codeLoc.load( std::memory_order_relaxed ), runs.publicApi.load( std::memory_order_relaxed ),
+                    runs.bodyHash.load( std::memory_order_relaxed ), runs.defectSites.load( std::memory_order_relaxed ), runs.coupling.load( std::memory_order_relaxed ),
+                    runs.macroIds.load( std::memory_order_relaxed ) );
+        const quality::FileWalkCounts& walk = quality::fileWalkCounts();   // QD-SPEED-2 (test/qdfilewalkcheck.sh): the per-file walks this process ran
+        rw::emitTo( stderr, "ripwire: quality-file-walk walks={} files_read={} workers={}\n", walk.walks.load( std::memory_order_relaxed ), walk.filesRead.load( std::memory_order_relaxed ),
+                    walk.workers.load( std::memory_order_relaxed ) );
     }
     if( rep.counts.gating == 0 && c.basis.historyUnread.any() )
     {
@@ -3497,44 +3593,45 @@ void emitQdJsonRows( std::FILE* out, const std::vector<rw::quality::Regression>&
 
 // RENDER, --json — same regressions, keys mirror the XML attr names (kind/sym/members/tokens/was/now/sev/churn/surface).
 // jsonUnsupportedVerb already refused --quality-baseline/--quality-ack, so reaching here with cfg.json means the plain
-// --quality-delta report. Every optional root member is the JSON spelling of a QdRootField.
-void emitQualityDeltaJson( const QdReport& rep )
+// --quality-delta report. Every optional root member is the JSON spelling of a QdRootField. This is the document up to
+// its stale rows: the root, "r" and "oos" (emitQdJsonDocument, after the stale fold, closes it).
+void emitQdJsonDocumentHead( std::FILE* out, const QdReport& rep )
 {
     using namespace rw;
     const QdComparison& c     = rep.c;
     const DeltaBasis&   basis = c.basis;
-    rw::emitTo( stdout, "{{\"baseline\":\"{}\",\"regressions\":{},\"minor\":{},\"acked\":{}{},"
+    rw::emitTo( out, "{{\"baseline\":\"{}\",\"regressions\":{},\"minor\":{},\"acked\":{}{},"
                  "\"preexisting-worse\":{},\"new-symbol\":{},\"gating\":{}{},\"api-new-surface\":{}{},\"r\":[",
                  jsonStr( basis.baseSel.marker ), basis.regs.size(), rep.counts.minor, c.part.ackedCount, rep.root.stale.json,
                  rep.counts.preexisting, rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.json, basis.apiNewSurface,
                  qdRootTail( rep.root, QdFormat::Json, {} ) );
-    emitQdJsonRows( stdout, basis.regs, /*gatingAllowed=*/true, basis.deltaRoot );
-    rw::emitRaw( stdout, "]," );
+    emitQdJsonRows( out, basis.regs, /*gatingAllowed=*/true, basis.deltaRoot );
+    rw::emitRaw( out, "]," );
     if( c.scope.active() )
     {
         // The JSON sibling of the XML out-of-scope element: a SEPARATE array, never a flag on a row
         // in "r", so a consumer that reads "r" and checks "gating" cannot accidentally count someone
         // else's debt as this run's. Emitted (possibly empty) whenever a scope was given, so its
         // absence means "no scope", never "no disclosed rows".
-        rw::emitRaw( stdout, "\"oos\":[" );
-        emitQdJsonRows( stdout, c.part.outOfScope, /*gatingAllowed=*/false, basis.deltaRoot );
-        rw::emitRaw( stdout, "]," );
+        rw::emitRaw( out, "\"oos\":[" );
+        emitQdJsonRows( out, c.part.outOfScope, /*gatingAllowed=*/false, basis.deltaRoot );
+        rw::emitRaw( out, "]," );
     }
-    std::fputs( quality::staleAcksJsonArray( rep.saRows ).c_str(), stdout );   // L2 — "sa":[...], same taxonomy as the XML sa= rows
-    std::fputs( quality::improvedJson( basis.extras.improved, basis.deltaRoot ).c_str(), stdout );   // QD-CREDIT-ROW (absent when none)
-    std::fputs( quality::depsJson( basis.deps ).c_str(), stdout );   // DEP-DELTA (absent when no manifest dependency changed)
-    rw::emitRaw( stdout, "}" );
 }
 
-// idea #11 — THE CLEAN-TREE PAYLOAD. A regression-free answer folds its stale-ack rows to counts (stale= and
-// stale_by_kind=), and stale_next= is the call that prints them; on a tree that IS its HEAD (head_basis="identity": the
-// floor is this tree's own snapshot) with nothing else to disclose, the verdict is the whole answer. Foreign-scope rows are
-// never folded: they are about findings suppressed RIGHT NOW. --show-stale restores today's document byte for byte, so
-// every folded row and attribute is one flag away (PROCESS rule 5).
+// idea #11 — THE STALE FOLD. An answer folds its stale-ack rows to counts (stale= and stale_by_kind=), and stale_next= is
+// the call that prints them; on a tree that IS its HEAD (head_basis="identity": the floor is this tree's own snapshot) with
+// nothing else to disclose, the verdict is the whole answer when that saves a quarter of the bytes. The stale rows fold
+// ALWAYS, whatever the saving (owner 12-06: "always fold stale acks"). Foreign-scope rows are never folded: they are about findings
+// suppressed RIGHT NOW. Regression and out-of-scope rows are never folded either: stale acks never gate, so the rows an
+// agent acts on stay whole beside the count (STALE-ACK-FOLD, 2026-12-06: on this repo's 5-commit range the 234 stale rows
+// were 20 KB of a 25.7 KB answer whose 11 regression rows were 1.9 KB). --show-stale restores today's document byte for
+// byte, so every folded row and attribute is one flag away (PROCESS rule 5).
 struct QdStaleFold
 {
     bool        verdictOnly = false;   // the identity-tree VERDICT: the root line alone (qdNothingElseToDisclose)
-    std::string attrs;                 // stale_by_kind= + stale_next=, on the folded root
+    std::string attrs;                 // stale_by_kind= + stale_next=, on the folded XML root
+    std::string json;                  // the same two, as the "stale_by_kind"/"stale_next" members of the folded --json document
 };
 
 // The identity-tree verdict's precondition: a working-tree answer whose floor is this tree's own snapshot
@@ -3546,25 +3643,25 @@ bool qdNothingElseToDisclose( const QdReport& rep )
 {
     const QdComparison& c     = rep.c;
     const DeltaBasis&   basis = c.basis;
-    return !c.refPair && basis.headBasis != nullptr && std::string_view( basis.headBasis ) == "identity"
+    return !c.refPair && basis.headBasis != nullptr && std::string_view( basis.headBasis ) == "identity" && basis.regs.empty()
         && !c.scope.active() && c.part.foreignAcks.empty() && c.part.ackedCount == 0 && rep.configDiag.total() == 0 && rep.baselineAbsorbed == 0
         && basis.apiNewSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.extras.shellCut == 0
         && c.refs.kinds == rw::quality::kAllKinds && rep.root.unscannedLangs.xml.empty() && basis.extras.apiUnread == 0
         && basis.deps.rows.empty() && basis.deps.unread == 0;
 }
 
-// The stale fold this answer could ship (whether it PAYS is emitQualityDeltaXml's to measure), or nullopt when it has a
-// regression, an out-of-scope row, no stale ack, or --show-stale.
-template<class Escape>
-std::optional<QdStaleFold> qdStaleFold( const QdReport& rep, const Escape& ex )
+// The stale fold this answer ships (always; whether its identity-tree verdict PAYS is emitQdWithStaleFold's to measure), or
+// nullopt when it has no stale ack or --show-stale was passed.
+std::optional<QdStaleFold> qdStaleFold( const QdReport& rep )
 {
     using namespace rw;
     const QdComparison& c = rep.c;
-    if( !c.basis.regs.empty() || !c.part.outOfScope.empty() || c.cfg.showStale || rep.staleAcks.empty() )
+    if( c.cfg.showStale || rep.staleAcks.empty() )
     {
         return std::nullopt;
     }
     const std::string kinds  = quality::staleByKindValue( rep.staleAcks );   // shared with the MCP twin (lane lean2b)
+    std::vector<char> esc;
     // A range replay names the two commits this answer compared (CR721), not the symbolic range: HEAD~1..HEAD followed after
     // HEAD moved would compare another pair. It carries the --quality-kinds selector too, so the replay lists the stale acks
     // of the kinds this answer counted and no others, in either form.
@@ -3578,7 +3675,62 @@ std::optional<QdStaleFold> qdStaleFold( const QdReport& rep, const Escape& ex )
         replay += " " + rw::nextFlag( "--scope=", c.cfg.qualityScope );
     }
     return QdStaleFold{ .verdictOnly = qdNothingElseToDisclose( rep ),
-                        .attrs       = " stale_by_kind=\"" + ex( kinds ) + "\"" + rw::nextAttrXml( replay + " --show-stale", "stale_next" ) };
+                        .attrs       = " stale_by_kind=\"" + std::string( escapeXml( kinds, esc ) ) + "\"" + rw::nextAttrXml( replay + " --show-stale", "stale_next" ),
+                        .json        = "\"stale_by_kind\":\"" + jsonStr( kinds ) + "\"" + rw::nextFieldJson( replay + " --show-stale --json", "stale_next" ) };
+}
+
+// THE CHOOSER, both formats. Stale rows ALWAYS fold, whatever the saving (owner 12-06, "always fold stale acks": they never
+// gate, and --show-stale is the one flag that prints them). The identity-tree VERDICT is a second collapse — it drops the
+// header too — and keeps the margin rule that governs it (compactlegend.h foldPays, owner ruling 5): it ships only when it
+// pays against the full document, else the stale-folded document does. `render( out, fold, verdict )` writes one whole
+// document; a failed render falls back to the stale-folded document.
+template<class Render>
+void emitQdWithStaleFold( const std::optional<QdStaleFold>& fold, const Render& render )
+{
+    using namespace rw;
+    if( !fold || !fold->verdictOnly )
+    {
+        render( stdout, fold ? &*fold : nullptr, /*verdict=*/false );
+        return;
+    }
+    const Rendered full    = renderToString( [ & ]( std::FILE* f ) { render( f, nullptr, /*verdict=*/false ); } );
+    const Rendered verdict = renderToString( [ & ]( std::FILE* f ) { render( f, &*fold, /*verdict=*/true ); } );
+    if( !full.ok || !verdict.ok || !foldPays( verdict.text, full.text ) )   // compactlegend.h: the margin and why
+    {
+        render( stdout, &*fold, /*verdict=*/false );   // a failed render was DISCLOSEd by renderToString
+        return;
+    }
+    std::fwrite( verdict.text.data(), 1, verdict.text.size(), stdout );
+}
+
+// The whole --json document over one FILE*. `fold` null renders every stale row as "sa"; otherwise "sa" carries only the
+// foreign-scope rows (absent when there are none) and the fold's "stale_by_kind"/"stale_next" stand where the rest were —
+// the MCP quality_delta twin's folded shape.
+void emitQdJsonDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* fold )
+{
+    using namespace rw;
+    emitQdJsonDocumentHead( out, rep );
+    const std::vector<quality::StaleAck>& served = fold != nullptr ? rep.c.part.foreignAcks : rep.saRows;
+    if( fold == nullptr || !served.empty() )
+    {
+        std::fputs( quality::staleAcksJsonArray( served ).c_str(), out );   // L2 — "sa":[...], same taxonomy as the XML sa= rows
+        rw::emitRaw( out, fold != nullptr ? "," : "" );
+    }
+    std::fputs( fold != nullptr ? fold->json.c_str() : "", out );
+    std::fputs( quality::improvedJson( rep.c.basis.extras.improved, rep.c.basis.deltaRoot ).c_str(), out );   // QD-CREDIT-ROW (absent when none)
+    std::fputs( quality::depsJson( rep.c.basis.deps ).c_str(), out );   // DEP-DELTA (absent when no manifest dependency changed)
+    rw::emitRaw( out, "}" );
+}
+
+// RENDER, --json.
+void emitQualityDeltaJson( const QdReport& rep )
+{
+    std::optional<QdStaleFold> fold = qdStaleFold( rep );
+    if( fold )
+    {
+        fold->verdictOnly = false;   // --json has no verdict form: the stale fold is its only collapse
+    }
+    emitQdWithStaleFold( fold, [ & ]( std::FILE* out, const QdStaleFold* f, bool ) { emitQdJsonDocument( out, rep, f ); } );
 }
 
 // The whole XML document over one FILE*: legend, root, rows, improvements, the out-of-scope disclosure and the <sa> rows.
@@ -3664,34 +3816,18 @@ void emitQdVerdict( std::FILE* out, const QdReport& rep, const QdStaleFold& fold
 // so the heading points at that attribute instead of asserting a floor.
 // 2026-09-02 (lane B): the marker states are still defined on the first screen — the only place a reader meets them — but
 // ONE state per run, the one in force, rather than all five on every call (emitQualityDeltaLegend).
-// Fix round 1 (rv-lean-trio item 5, owner ruling 5): a fold ships only when it PAYS (compactlegend.h foldPays: shorter
-// by its margin, as written AND as the compact layer delivers it). The whole XML document is one renderer over a FILE*,
-// so both candidates are rendered and measured, and the full document wins a fold that does not pay or a failed render
-// (fx, dirty tree, one stale ack: 1512 B folded vs 1481 B full).
+// Fix round 1 (rv-lean-trio item 5, owner ruling 5): the identity-tree verdict ships only when it PAYS (compactlegend.h
+// foldPays: shorter by its margin, as written AND as the compact layer delivers it). The whole XML document is one renderer
+// over a FILE*, so emitQdWithStaleFold renders and measures both. The stale rows themselves always fold (owner 12-06), even
+// where that costs bytes (fx, dirty tree, one stale ack: 1512 B folded vs 1481 B full).
 void emitQualityDeltaXml( const QdReport& rep )
 {
-    using namespace rw;
-    std::vector<char>                esc;
-    const std::optional<QdStaleFold> fold = qdStaleFold( rep, [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); } );
-    if( !fold )
-    {
-        emitQdXmlDocument( stdout, rep, /*fold=*/nullptr );
-        return;
-    }
-    const Rendered full   = renderToString( [ & ]( std::FILE* f ) { emitQdXmlDocument( f, rep, /*fold=*/nullptr ); } );
-    const Rendered folded = renderToString( [ & ]( std::FILE* f )
-                                            {
-                                                if( fold->verdictOnly ) { emitQdVerdict( f, rep, *fold ); }
-                                                else { emitQdXmlDocument( f, rep, &*fold ); }
-                                            } );
-    if( !full.ok || !folded.ok )
-    {
-        // renderToString DISCLOSEd the failed buffer; the full document is the superset, written straight to stdout
-        emitQdXmlDocument( stdout, rep, /*fold=*/nullptr );
-        return;
-    }
-    const std::string& chosen = foldPays( folded.text, full.text ) ? folded.text : full.text;   // compactlegend.h: the margin and why
-    std::fwrite( chosen.data(), 1, chosen.size(), stdout );
+    emitQdWithStaleFold( qdStaleFold( rep ),
+                         [ & ]( std::FILE* out, const QdStaleFold* fold, bool verdict )
+                         {
+                             if( verdict ) { emitQdVerdict( out, rep, *fold ); }
+                             else { emitQdXmlDocument( out, rep, fold ); }
+                         } );
 }
 
 // --quality-baseline / --quality-delta (the convergence-loop oracle): snapshot ccx + clone groups + dead candidates to
@@ -3708,6 +3844,7 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     {
         return std::nullopt;
     }
+    quality::setQualityOff( cfg.qualityOff );   // the super-linear kill switch, read by the site pass on both sides
     // D1 fix (HIGH): resolve BOTH sidecars against the analyzed ROOT, not the process CWD —
     // see quality::rootQualifiedSidecar's comment for why a bare relative filename is unsafe here
     // (a foreign cwd's sidecar could be silently rewritten, or even deleted by the stale-baseline

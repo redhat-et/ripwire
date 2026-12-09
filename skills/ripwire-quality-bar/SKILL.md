@@ -1,9 +1,7 @@
 ---
 name: ripwire-quality-bar
 description: >
-  Code QUALITY of what YOU just wrote, before commit or 'done', or a cleanup: --quality-delta lists what
-  got WORSE; exit 2 if old code did (new-symbol rows never gate, except defect-shape format-arity, a new
-  function at the ceiling and a tangled new one). Merge safety → change-check. Even a single-line leaf fix runs it.
+  Code QUALITY of what YOU just wrote: --quality-delta once before 'done'; fix the rows that gate.
 allowed-tools: Bash, Read
 ---
 
@@ -15,6 +13,9 @@ allowed-tools: Bash, Read
 
 Measure the delta, don't eyeball it. Even a single-line leaf fix runs it: the warm run is well under a second.
 
+--quality-delta lists what got WORSE; exit 2 if old code did (new-symbol rows never gate, except defect-shape
+format-arity, a new function at the ceiling and a tangled new one).
+
 ## The one call
 
 ```
@@ -22,11 +23,11 @@ ripwire <dir> --quality-delta --legend=compact
 ```
 
 In a git repo it compares the working tree with `git HEAD` (`baseline="git-HEAD"`) and lists only what YOUR change made
-worse, across 14 kinds (complexity, verbosity, nesting, params, duplication, dead-code, api-surface, error-masking,
-short-horizon-churn, new-clone-of-reused-helper, placeholder, defect-shape, tangle, coupling). **Watch `verbosity` hardest** —
-LOC growth is the most-measured agent failure mode. Long multi-commit change? `ripwire <dir> --quality-baseline` FIRST,
-on a clean tree, so later runs delta against where you started (dirty tree: refused; `--allow-dirty` pins anyway and
-stamps `baseline_absorbed="N"`).
+worse, across 16 kinds (complexity, verbosity, nesting, params, duplication, dead-code, api-surface, error-masking,
+short-horizon-churn, new-clone-of-reused-helper, placeholder, defect-shape, tangle, coupling, super-linear, perf-shape). **Watch `verbosity` hardest** —
+LOC growth is the most-measured agent failure mode. A `ripwire <dir> --quality-baseline` pin (clean tree; `--allow-dirty`
+stamps `baseline_absorbed="N"`) holds the floor across uncommitted edits only: it lapses at the next commit, so judge a
+series of commits with `--quality-delta=A..B` (the ratchet section below).
 
 ## Read the exit code — it is narrower than it looks
 
@@ -43,6 +44,15 @@ code is weak evidence. Before an extract-method fix, read `ev=` on the `cx=` row
 A `gating="0"` run on a leaf fix that keeps the signature and adds no branch, symbol, dependency or abstraction is
 confirmation: stop. Drill-down, `--dmm`, acking and a second round are for a run that reported something. Otherwise fix
 the real rows, re-run, converge; two rounds without progress → report what remains.
+
+## The ratchet: adopt on a legacy repo, then pay the debt down
+
+Adopting needs no pin: old debt gates only once a change makes it worse (no git: `ripwire <dir> --quality-baseline`
+once). Worsening an old row on purpose: `ripwire <dir> --quality-ack="why" --ack-only=gating` accepts the gating rows
+at today's size, and one that grows past it gates again. Pay down one function per commit: row 1 of
+`ripwire <dir> --quality-panel=strict --legend=compact`, refactor, re-run `--quality-delta`; keep the step only if
+`<improved>` names it and `regressions="0"`, else revert. A committed series: `ripwire <dir> --quality-delta=A..B`.
+Steps, guardrails, CI → `debt-ci.md`.
 
 ## Reference files — read only the one the answer sends you to
 

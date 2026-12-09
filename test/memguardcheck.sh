@@ -13,6 +13,7 @@
 #       disclosure refuses rather than answering from a partial index.
 #   (C) a default run is byte-identical to the same run with the guard's limit made huge (flag and env).
 #   (D) bad --max-memory / RIPWIRE_MAX_MEMORY values are refused with a message.
+#   (S) the readable size spelling (the narrowed line's default) on both sides of 1024 MiB: test/sizespelling_unit.cpp.
 #
 # Real footprints are machine-dependent, so the partial arms inject the trip instead: RIPWIRE_TEST_MEMGUARD=
 # crawl:N makes the crawl's Nth guarded entry read as over its line, parse:N the Nth parsed file, request:N the
@@ -669,8 +670,10 @@ else
     no "(B8bs) the never-firing seam changed the real outcome: $( b8why "$rc" "$TMP/b8bs.out" "$TMP/b8bs.err" )"
 fi
 RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_LARGEALLOC=off RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$EG" --no-cache --max-memory=64M >"$TMP/b8sp.out" 2>"$TMP/b8sp.err"; rc=$?
-if grep -q '^ripwire: the memory guard stopped the parse at the parse line (half of the 64M limit)' "$TMP/b8sp.err"; then
-    ok "(B8se) premise: eager readings (the slowest host) cut the parse at the parse line on this fixture without the seam (rc=$rc)"
+# PARSE-POOL-MEM (owner 12-06, option b): an explicit --max-memory below the machine's own limit is a TARGET at the parse
+#   line — crossing it narrows the parse to one worker instead of stopping it — so the premise reads that line instead.
+if grep -q '^ripwire: passed half the 64M limit at [0-9]*M; going on with one worker' "$TMP/b8sp.err"; then
+    ok "(B8se) premise: eager readings (the slowest host) reach the parse line on this fixture without the seam (rc=$rc)"
 else
     no "(B8se) premise: eager readings did not reach the parse line, so the arm below would prove nothing: $( b8why "$rc" "$TMP/b8sp.out" "$TMP/b8sp.err" )"
 fi
@@ -1119,7 +1122,12 @@ else
     no "(B11b) rc=$rc stderr: $( grep '^ripwire:' "$TMP/b11b.err" | head -c 250 )"
 fi
 
-# (B12) a REAL parse stop keeps what it parsed (review D1). eager:1 only drops the 5 s time gate — the footprint reading,
+# (B12) CONTRACT CHANGE (PARSE-POOL-MEM, owner 12-06, option b "soft target with one worker"): an explicit --max-memory
+#       below the machine's own limit (65% of RAM or the cgroup's memory.max) is a TARGET at the parse line. A real reading
+#       past it no longer stops the parse: the other workers finish the file they hold, one worker parses the rest, one
+#       stderr line says so, and the answer is the unconstrained run's bytes. The machine's limit still stops a runaway
+#       (B2/B26: the parse seam is that backstop). Until 12-06 this arm pinned the stop; the history below is that arm's.
+# (B12, before) a REAL parse stop keeps what it parsed (review D1). eager:1 only drops the 5 s time gate — the footprint reading,
 #       the parse line and the cut rule are the real ones. The big files sort LAST (z/), and the parse order is largest
 #       first, so a rule that kept a prefix of the SORTED list would keep nothing here (rc 5, "nothing built"); the
 #       claimed-prefix rule keeps the z/ files it parsed. The line crossed is named: the parse line, half the limit.
@@ -1194,17 +1202,23 @@ for attempt in 1 2 3 4 5 6 7 8; do
     # limit) refuses the moment the trees in flight pass the limit, before any file completes, so it would decide the run instead.
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}quarantine_size_mb=0" RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$EG12" --no-cache --max-memory=$B12LIM --top-k=3 >"$TMP/b12.out" 2>"$TMP/b12.err"; rc=$?
     hdr="$( grep -oE '<!-- files=[^>]*-->' "$TMP/b12.out" | head -1 )"
-    parsed="$( printf '%s' "$hdr" | grep -oE 'memory_parsed=[0-9]+' | grep -oE '[0-9]+' )"
-    b12trail="$b12trail [${b12lad[$b12i]} elems: rc=$rc parsed=${parsed:--}]"
-    if [ "$rc" = 0 ] && case "$hdr" in *"memory_stop=parse"*) true;; *) false;; esac && [ "${parsed:-0}" -ge 2 ] && grep -q 'p="z/' "$TMP/b12.out"; then
-        b12=pass; break
+    b12passed=0; grep -q "^ripwire: passed half the $B12LIM limit at " "$TMP/b12.err" && b12passed=1
+    b12trail="$b12trail [${b12lad[$b12i]} elems: rc=$rc passed_line=$b12passed]"
+    if [ "$rc" = 0 ] && [ "$b12passed" = 1 ] && ! grep -q 'memory_stop=' "$TMP/b12.out"; then
+        # the answer is the unconstrained one: same fixture, same readings, the machine's own limit (the overshoot's
+        # memory_peak=/memory_limit= disclosure, when a real peak passed the target, is the one difference allowed)
+        ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}quarantine_size_mb=0" RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$EG12" --no-cache --top-k=3 >"$TMP/b12u.out" 2>/dev/null
+        if cmp -s <( sed 's/ memory_peak=[0-9]*M memory_limit=[0-9]*M//' "$TMP/b12.out" ) "$TMP/b12u.out"; then
+            b12=pass; break
+        fi
+        break                    # finished but answered something else: the soft target changed the ANSWER — fails at once
     fi
     if [ "$rc" = 5 ] && grep -q '^ripwire: memory limit reached during the ' "$TMP/b12.err" && ! grep -q 'before anything was built' "$TMP/b12.err"; then
-        b12hi=$(( b12i - 1 ))   # too heavy: the parse stop landed too late for the hard line; lighter trees
-    elif [ "$rc" = 0 ] && ! grep -q 'memory_stop=' "$TMP/b12.out"; then
+        b12hi=$(( b12i - 1 ))   # too heavy: past the parse line on one worker the run still reached the hard line; lighter trees
+    elif [ "$rc" = 0 ] && [ "$b12passed" = 0 ] && ! grep -q 'memory_stop=' "$TMP/b12.out"; then
         b12lo=$(( b12i + 1 ))   # too light: the parse line was never crossed; heavier trees
     else
-        break                    # anything else (the D1 shape, a stop that keeps no z/ file, a wrong line) fails at once
+        break                    # anything else (a parse STOP under an explicit limit, a wrong line) fails at once
     fi
     if [ "$b12lo" -gt "$b12hi" ]; then b12lo=0; b12hi=4; fi   # the window closed on a noisy reading: walk the ladder again
     b12i=$(( ( b12lo + b12hi ) / 2 ))
@@ -1218,14 +1232,30 @@ if [ "$b12" != pass ] && [ -x /usr/bin/time ]; then
     b12diag=" unguarded: $( RIPWIRE_TEST_MEMGUARD=eager:1 /usr/bin/time -l "$BIN" "$EG12" --no-cache --max-memory=4G --top-k=3 2>&1 >/dev/null | grep -E 'peak memory footprint|maximum resident' | tr -s ' ' | tr '\n' ';' )"
 fi
 if [ "$b12" = pass ]; then
-    ok "(B12) a real parse stop ($B12LIM, eager readings) answers from the $parsed files it parsed — the big z/ files, first in the parse order (attempt $attempt)"
+    ok "(B12) a real crossing of the parse line under an explicit --max-memory=$B12LIM (eager readings) does not stop the parse: it finishes on one worker and answers the unconstrained run's bytes (attempt $attempt)"
 else
     no "(B12) rc=$rc header: $hdr stderr: $( grep '^ripwire:' "$TMP/b12.err" | head -c 200 ) rungs:$b12trail$b12diag"
 fi
-if [ "$b12" = pass ] && grep -q "^ripwire: the memory guard stopped the parse at the parse line (half of the $B12LIM limit)" "$TMP/b12.err"; then
-    ok "(B12b) the stop line names the parse line (half of the limit), not the limit it did not reach"
+if [ "$b12" = pass ] && [ "$( grep -c '^ripwire: passed half the ' "$TMP/b12.err" )" = 1 ] \
+   && grep -qE "^ripwire: passed half the $B12LIM limit at [0-9]+M; going on with one worker, answer complete \(the ([0-9]+\.[0-9]G|[0-9]+M) default still stops a runaway\)$" "$TMP/b12.err" \
+   && ! grep -q '^ripwire: the memory guard stopped' "$TMP/b12.err"; then
+    ok "(B12b) one stderr line names the limit, the footprint that passed half of it, that the parse went on with one worker, and the default that still stops a runaway; no stop line"
 else
     no "(B12b) stderr: $( grep '^ripwire:' "$TMP/b12.err" | head -c 250 )"
+fi
+# (B12c) owner 12-07: the default that still stops a runaway is spelled for reading — from 1024 MiB on in GiB with one
+#        decimal ("10.4G" on a 16 GiB machine), below that in whole MiB. The default is machine-derived, so this host shows
+#        one side of the switch; test/sizespelling_unit.cpp (arm S) pins both. RED on the build that printed "10650M".
+b12def="$( sed -nE 's/^ripwire: passed half the .* \(the ([^ ]+) default still stops a runaway\)$/\1/p' "$TMP/b12.err" | head -1 )"
+case "$b12def" in
+    [1-9]*.[0-9]G) case "${b12def%G}" in *[!0-9.]*|*.*.*) b12ok=0;; *) b12ok=1;; esac;;
+    [1-9]*M)       case "${b12def%M}" in *[!0-9]*) b12ok=0;; *) [ "${b12def%M}" -lt 1024 ] && b12ok=1 || b12ok=0;; esac;;
+    *)             b12ok=0;;
+esac
+if [ "$b12ok" = 1 ]; then
+    ok "(B12c) the default is spelled for reading: '$b12def' (1024 MiB and up as G with one decimal, below that whole MiB)"
+else
+    no "(B12c) the default read '${b12def:-<no narrowed line seen>}': want N.NG from 1024 MiB on, NNNM below it"
 fi
 
 # (B24) #387: in a cgroup v2 leaf with a finite memory.max, the guard reads the leaf's unreclaimable charge as well as this
@@ -1312,6 +1342,113 @@ else
     printf '  SKIP  (B24) no isolated cgroup v2 leaf to run in: neither a delegated parent cgroup (cgroup.procs writable, memory in cgroup.subtree_control) nor systemd-run --user, or no python3 (own leaf=%s)\n' "${b24_own:-none}"
 fi
 
+echo "=== (P) the memory-aware parse pool: sized from the memory the machine has, never below one worker ==="
+# PARSE-POOL-MEM (owner 12-06): the parse pool's worker count is min( cores, files, the ceiling, the knob, the workers whose
+# parse trees fit ), the room being min( the parse line minus the footprint, the memory the OS has available now ). The
+# available-memory reading has a test seam, RIPWIRE_TEST_MEM_AVAILABLE_MB=<MiB> (0 = unknown), so these arms drive it with
+# no flag. `[mem] pool name=parse n= cap=` (RIPWIRE_STATS) names the count and the term that chose it.
+pool_n(){ sed -n 's/^\[mem\] pool name=parse n=\([0-9]*\) cap=\([a-z]*\).*/\1 \2/p' "$1" | head -1; }
+RIPWIRE_PARSE_THREADS=4 RIPWIRE_STATS=1 "$BIN" "$FX" --no-cache >"$TMP/p1a.out" 2>"$TMP/p1a.err"
+RIPWIRE_TEST_MEM_AVAILABLE_MB=1 RIPWIRE_PARSE_THREADS=4 RIPWIRE_STATS=1 "$BIN" "$FX" --no-cache >"$TMP/p1b.out" 2>"$TMP/p1b.err"
+RIPWIRE_TEST_MEM_AVAILABLE_MB=0 RIPWIRE_PARSE_THREADS=4 RIPWIRE_STATS=1 "$BIN" "$FX" --no-cache >"$TMP/p1c.out" 2>"$TMP/p1c.err"
+p1a="$( pool_n "$TMP/p1a.err" )" p1b="$( pool_n "$TMP/p1b.err" )" p1c="$( pool_n "$TMP/p1c.err" )"
+# premise: with memory to spare the knob's four workers run, so a cut below can only come from the memory term
+if [ "${p1a%% *}" = 4 ]; then
+    ok "(P1) premise: RIPWIRE_PARSE_THREADS=4 with memory to spare runs 4 parse workers ($p1a)"
+else
+    no "(P1) premise: want 4 parse workers with memory to spare, the stats line says '${p1a:-<no [mem] pool line>}'"
+fi
+if [ "$p1b" = "1 memory" ] && cmp -s "$TMP/p1a.out" "$TMP/p1b.out"; then
+    ok "(P1) 1 MiB available (the seam, no flag) cuts the pool to one worker, cap=memory, and the answer is byte-identical"
+else
+    no "(P1) RIPWIRE_TEST_MEM_AVAILABLE_MB=1: want '1 memory' and the same bytes, got '${p1b:-<none>}' cmp=$( cmp -s "$TMP/p1a.out" "$TMP/p1b.out" && echo same || echo DIFF )"
+fi
+if [ "$p1c" = "$p1a" ] && cmp -s "$TMP/p1a.out" "$TMP/p1c.out"; then
+    ok "(P2) available memory unknown (seam 0): the old count ($p1c), the same bytes"
+else
+    no "(P2) RIPWIRE_TEST_MEM_AVAILABLE_MB=0: want '$p1a' (the count without the reading), got '${p1c:-<none>}'"
+fi
+# (P3) the one-worker projection: a limit whose parse line (half of it) is below what ONE worker needs (the footprint now
+#      plus the largest file's parse tree) is said up front, in ONE line naming the need and a --max-memory that fits; the
+#      run then goes on with one worker (an explicit limit below the machine's own is a target) and answers in full.
+PX="$TMP/px"; mkdir -p "$PX/s"
+python3 - "$PX" <<'PYP'
+import os, sys
+root = sys.argv[1]
+open( os.path.join( root, "dense.c" ), "w" ).write( "int dense[] = {" + ",".join( str( 100000 + i ) for i in range( 57000 ) ) + "};\nint use_dense(int i){ return dense[i]; }\n" )
+for i in range( 24 ):
+    open( os.path.join( root, "s", "f%02d.c" % i ), "w" ).write( "int s_%d(int x){ return use_dense(x) + %d; }\n" % ( i, i ) )
+PYP
+RIPWIRE_STATS=1 "$BIN" "$PX" --no-cache --max-memory=64M >"$TMP/p3.out" 2>"$TMP/p3.err"; rc=$?
+"$BIN" "$PX" --no-cache >"$TMP/p3u.out" 2>/dev/null
+p3n="$( grep -c '^ripwire: one parse worker needs ~' "$TMP/p3.err" )"
+if [ "$p3n" = 1 ] && grep -q '^ripwire: one parse worker needs ~[0-9]*M, over half the 64M limit; --max-memory=[0-9]*M fits — parsing on one worker anyway$' "$TMP/p3.err"; then
+    ok "(P3) a limit below one worker's need: the projection line was seen once, before the parse, with the need and a --max-memory that fits"
+else
+    no "(P3) projection lines seen: $p3n (want 1): $( grep '^ripwire:' "$TMP/p3.err" | head -c 300 )"
+fi
+if [ "$rc" = 0 ] && [ "$( pool_n "$TMP/p3.err" )" = "1 memory" ] && ! grep -q 'memory_stop=' "$TMP/p3.out" \
+   && cmp -s <( sed 's/ memory_peak=[0-9]*M memory_limit=[0-9]*M//' "$TMP/p3.out" ) "$TMP/p3u.out"; then
+    ok "(P3b) ... and the run goes on with one worker and answers the unconstrained run's bytes"
+else
+    no "(P3b) rc=$rc pool='$( pool_n "$TMP/p3.err" )' cmp=$( cmp -s "$TMP/p3.out" "$TMP/p3u.out" && echo same || echo DIFF ) stderr: $( grep '^ripwire:' "$TMP/p3.err" | head -c 200 )"
+fi
+"$BIN" "$PX" --no-cache --max-memory=1G >/dev/null 2>"$TMP/p3c.err"
+if ! grep -q '^ripwire: one parse worker' "$TMP/p3c.err"; then
+    ok "(P3c) a limit one worker fits under says nothing up front"
+else
+    no "(P3c) --max-memory=1G printed the projection line: $( grep '^ripwire:' "$TMP/p3c.err" | head -c 200 )"
+fi
+# (P3d) the --max-memory the projection line offers is pasted back by agents, so it must be a value the flag ACCEPTS
+#       (whole MiB: a decimal G like the narrowed line's "10.4G" default is refused, arm D) and a FIXED POINT: run at it,
+#       the projection must not fire again. The need's footprint term is read at run time and drifts between runs (CI saw
+#       +1.5..3 MiB on the pasted-back run, TRAIN-072), so a value of exactly twice the need re-fired. Swept, not one value:
+#       four parse-tree sizes x starting limits 64M (the flag's floor)..160M (the largest need is ~75M); every start that
+#       offers a value is judged (FAIL on zero), each offered value must sit above twice the need the same line states
+#       (headroom, so it cannot be the exact boundary), and its paste-back must exit 0 with no --max-memory line at all.
+p3dj=0; p3dbad=0; p3dmsg=""
+for p3dn in 57000 83000 109000 135000; do
+    P3DX="$TMP/p3dx$p3dn"; mkdir -p "$P3DX/s"
+    python3 - "$P3DX" "$p3dn" <<'PYP'
+import os, sys
+root, n = sys.argv[1], int( sys.argv[2] )
+open( os.path.join( root, "dense.c" ), "w" ).write( "int dense[] = {" + ",".join( str( 100000 + i ) for i in range( n ) ) + "};\nint use_dense(int i){ return dense[i]; }\n" )
+for i in range( 24 ):
+    open( os.path.join( root, "s", "f%02d.c" % i ), "w" ).write( "int s_%d(int x){ return use_dense(x) + %d; }\n" % ( i, i ) )
+PYP
+    for p3dl in 64 80 96 112 128 144 160; do
+        "$BIN" "$P3DX" --no-cache --max-memory="${p3dl}M" >/dev/null 2>"$TMP/p3ds.err"
+        p3dline="$( grep '^ripwire: one parse worker needs ~' "$TMP/p3ds.err" | head -1 )"
+        [ -n "$p3dline" ] || continue
+        p3dj=$(( p3dj + 1 ))
+        p3dneed="$( sed -nE 's/^ripwire: one parse worker needs ~([0-9]+)M, .*$/\1/p' <<<"$p3dline" )"
+        p3dfit="$( sed -nE 's/^ripwire: one parse worker needs .*--max-memory=([0-9]+)M fits — .*$/\1/p' <<<"$p3dline" )"
+        if [ -z "$p3dneed" ] || [ -z "$p3dfit" ] || [ "$p3dfit" -le $(( 2 * p3dneed )) ]; then
+            p3dbad=$(( p3dbad + 1 )); p3dmsg="$p3dmsg [n=$p3dn start=${p3dl}M offered '${p3dfit:-?}M' for need ~${p3dneed:-?}M: no headroom over twice the need]"
+            [ -n "$p3dfit" ] || continue
+        fi
+        "$BIN" "$P3DX" --no-cache --max-memory="${p3dfit}M" >/dev/null 2>"$TMP/p3d.err"; rc=$?
+        if [ "$rc" != 0 ] || grep -q -- "--max-memory" "$TMP/p3d.err"; then
+            p3dbad=$(( p3dbad + 1 )); p3dmsg="$p3dmsg [n=$p3dn start=${p3dl}M paste-back ${p3dfit}M rc=$rc: $( head -c 160 "$TMP/p3d.err" )]"
+        fi
+    done
+done
+if [ "$p3dj" -gt 0 ] && [ "$p3dbad" = 0 ]; then
+    ok "(P3d) the projection's --max-memory, pasted back, is accepted and a fixed point: $p3dj offered values judged across 4 sizes x 64M..160M, each above twice the need, none re-fired"
+else
+    no "(P3d) judged $p3dj offered values (want > 0), $p3dbad bad:$( head -c 900 <<<"$p3dmsg" )"
+fi
+# (P4) the backstop: the machine's own limit still STOPS a parse. With no --max-memory the limit is the machine's, and the
+#      parse seam (parse:N, the trip that stands for its parse line) cuts the parse exactly as before (memory_parsed=N).
+RIPWIRE_TEST_MEMGUARD=parse:10 "$BIN" "$FX" --no-cache >"$TMP/p4.out" 2>"$TMP/p4.err"; rc=$?
+hdr="$( grep -oE '<!-- files=[^>]*-->' "$TMP/p4.out" | head -1 )"
+if [ "$rc" = 0 ] && case "$hdr" in *"memory_stop=parse"*) true;; *) false;; esac && case "$hdr" in *"memory_parsed=10"*) true;; *) false;; esac \
+   && grep -q '^ripwire: the memory guard stopped the parse' "$TMP/p4.err"; then
+    ok "(P4) no flag: the machine's limit still stops the parse (memory_stop=parse memory_parsed=10, the stop line)"
+else
+    no "(P4) rc=$rc header: $hdr stderr: $( grep '^ripwire:' "$TMP/p4.err" | head -c 200 )"
+fi
+
 echo "=== (C) a default run is byte-identical to the guard made huge ==="
 for tree in "$FX" "$ROOT/test/fixture"; do
     "$BIN" "$tree" --no-cache >"$TMP/c_def.out" 2>&1
@@ -1330,7 +1467,7 @@ for tree in "$FX" "$ROOT/test/fixture"; do
 done
 
 echo "=== (D) bad values are refused with a message ==="
-for v in "" abc 0 10 64K -5 5X 1.5G 99999999999999999999G; do
+for v in "" abc 0 10 64K -5 5X 1.5G 10.4G 99999999999999999999G; do
     "$BIN" "$FX" --max-memory="$v" >/dev/null 2>"$TMP/d.err"; rc=$?
     if [ "$rc" = 1 ] && grep -q -- '--max-memory' "$TMP/d.err"; then
         ok "(D) --max-memory='$v' refused (exit 1, names the flag)"
@@ -1349,6 +1486,24 @@ if [ "$rc" = 0 ]; then
     ok "(D) the floor itself (64M) is accepted"
 else
     no "(D) --max-memory=64M rc=$rc"
+fi
+
+echo "=== (S) the readable size spelling on both sides of 1024 MiB (test/sizespelling_unit.cpp) ==="
+# The narrowed line's default is machine-derived, so no single host reaches both sides of the G switch; the unit pins each
+# side, the half-up tie and the carry. SIZESPELLING_UNIT_INCLUDE points at a mutant copy of src/infra/ to prove it goes red.
+. "$ROOT/scripts/cxxstd.sh"
+SCXX="${CXX:-$( command -v c++ || command -v clang++ )}"
+SINC="${SIZESPELLING_UNIT_INCLUDE:-$ROOT/src}"
+if "$SCXX" "$( ripwire_cxx_std_flag "$SCXX" )" -O1 -I"$SINC" -I"$ROOT/src" "$ROOT/test/sizespelling_unit.cpp" -o "$TMP/sizespelling_unit" 2>"$TMP/s_build.log"; then
+    "$TMP/sizespelling_unit" >"$TMP/s_run.log" 2>&1; rc=$?
+    sn="$( grep -c '^  PASS  ' "$TMP/s_run.log" )"
+    if [ "$rc" = 0 ] && [ "$sn" -ge 11 ]; then
+        ok "(S) sizespelling_unit: $sn case(s) hold (1023M / 1.0G / 10.4G / the 1.25G tie rounds up / 10.0G carry)"
+    else
+        no "(S) sizespelling_unit rc=$rc, $sn case(s) passed: $( grep -m3 'FAIL' "$TMP/s_run.log" | tr '\n' ';' )"
+    fi
+else
+    no "(S) sizespelling_unit does not compile: $( grep -m3 'error' "$TMP/s_build.log" | tr '\n' ';' )"
 fi
 
 echo

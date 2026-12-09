@@ -3,6 +3,7 @@ name: ripwire-router
 description: >
   Start HERE when unsure which ripwire skill fits, or 'how do I use ripwire?': the moment → skill map.
 allowed-tools: Bash, Read
+disable-model-invocation: true
 ---
 
 # ripwire router — the moment → skill map
@@ -35,7 +36,7 @@ the verb? `ripwire <dir> --help-task="<the task in words>"` recommends ONE comma
 
 - **Before you write a fn/class, even a quick one:** `--for="<task>"` to reuse first, then `--exemplar` for the shape
   to imitate (**ripwire-reuse-first**).
-- **Before you call it DONE:** `ripwire <dir> --quality-delta --legend=compact` — only what your change made worse, across 14 kinds, vs
+- **Before you call it DONE:** `ripwire <dir> --quality-delta --legend=compact` — only what your change made worse, across 16 kinds, vs
   `git HEAD` (**ripwire-quality-bar**).
 
 About to `Read` a whole file for one function, or `Grep` a symbol name? `--expand=SYM` and `--for="theExactName"`

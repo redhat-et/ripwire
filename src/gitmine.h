@@ -2864,7 +2864,7 @@ inline std::vector<std::vector<std::uint32_t>> gitCoChangeAndChurn(
     return resolveCommitStream( raw, ing, maxFiles, defaultWindowCutoffEpoch( root, churnMonths ), outChurn, onlyRoot );
 }
 
-// ── short-horizon churn (GitClear 2026: +15% "new code rewritten within two weeks" in AI-authored code) ──
+// ── short-horizon churn (code rewritten again within two weeks of landing, whoever wrote it; prevalence: docs/LINEAGE.md) ──
 //
 // Per-file commit count within a `days`-wide window measured DETERMINISTICALLY from git commit timestamps —
 // specifically `HEAD_commit_epoch − commit_epoch ≤ days·86400`, NOT the system wall clock. Anchoring the

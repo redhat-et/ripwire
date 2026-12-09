@@ -1261,8 +1261,9 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
 
     const std::size_t nfiles = ing.files.size();
     // One worker per core, or RIPWIRE_PARSE_THREADS=<n>: this walk is a parse pool too, and the knob is what lets a
-    // one-worker run and a many-worker run of --match/--lint show the same bytes (the first-K budgets below).
-    const unsigned nthreads = static_cast<unsigned>( std::min<std::size_t>( parsePoolWorkers(), nfiles ) );
+    // one-worker run and a many-worker run of --match/--lint show the same bytes (the first-K budgets below). It reads the
+    // knob as the parse pool does; the ingest parse pool's memory sizing (ingest_parsepool.h) is not applied to this walk.
+    const unsigned nthreads = static_cast<unsigned>( std::min<std::size_t>( rw::poolWorkersFromEnv( "RIPWIRE_PARSE_THREADS", kMaxParseWorkers ), nfiles ) );
 
     // NO mid-flight counter cap: a shared match counter raced by workers makes WHICH matches survive the cap
     // scheduling-dependent. Each worker drains every finished file into FirstKBudgets, whose survivors do not depend

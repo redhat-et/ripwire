@@ -583,6 +583,30 @@ inline std::size_t discardPayload( std::FILE* pipe, std::size_t size )
     return got;
 }
 
+// A `<name> missing` reply echoes the asked name whole, so a `<sha>:<path>` name with a space is matched in full, never split
+// at its last spaces into a type and a size.
+inline bool isMissingReply( std::string_view header, std::string_view asked ) noexcept
+{
+    return header.size() == asked.size() + 8 && header.starts_with( asked ) && header.ends_with( " missing" );
+}
+
+// A non-blob reply: a tree, commit or tag is framed like a blob, so its payload and framing LF are consumed (unconsumed, its
+// bytes would read as the next header and misalign every later name); an unframed reply consumes nothing. False when the
+// stream ended inside the payload.
+inline bool skipNonBlobPayload( std::FILE* pipe, std::string_view type, long long size )
+{
+    if( size < 0 || ( type != "tree" && type != "commit" && type != "tag" ) )
+    {
+        return true;
+    }
+    if( discardPayload( pipe, std::size_t( size ) ) != std::size_t( size ) )
+    {
+        return false;
+    }
+    (void)std::fgetc( pipe );   // the framing LF after the payload
+    return true;
+}
+
 // One payload of `size` bytes off a cat-file stream, read whole into `body`: the bytes read.
 inline std::size_t readPayload( std::FILE* pipe, std::size_t size, std::vector<char>& body )
 {
@@ -676,13 +700,25 @@ inline void streamBlobs( const std::string& root, const std::vector<std::string>
             break; // pipe ended early — degrade quietly
         }
 
-        const std::size_t sp2 = header.rfind( ' ' );
-        const std::size_t sp1 = ( sp2 == std::string::npos ) ? std::string::npos : header.rfind( ' ', sp2 - 1 );
+        const bool        missingReply = isMissingReply( header, shas[ served ] );
+        const std::size_t sp2          = header.rfind( ' ' );
+        const std::size_t sp1 = ( missingReply || sp2 == std::string::npos ) ? std::string::npos : header.rfind( ' ', sp2 - 1 );
         if( sp1 == std::string::npos ) { ++st.missing;  st.missingShas.push_back( shas[ served ] );  onBlob( shas[ served ], std::string_view{}, false ); continue; }
 
         const std::string_view type( header.data() + sp1 + 1, sp2 - sp1 - 1 );
         const long long        size = std::strtoll( header.c_str() + sp2 + 1, nullptr, 10 );
-        if( type != "blob" || size < 0 ) { ++st.nonBlob;  onBlob( shas[ served ], std::string_view{}, false ); continue; }
+        if( type != "blob" || size < 0 )
+        {
+            ++st.nonBlob;
+            onBlob( shas[ served ], std::string_view{}, false );
+            if( skipNonBlobPayload( pipe, type, size ) )
+            {
+                continue;
+            }
+            DISCLOSE( st, StreamBlobStats::DisclosureWhy::StreamEndedMidBlob,
+                      "crossref: git cat-file stream ended mid-object — stopping the batch rather than risk misattributing content" );
+            break;
+        }
 
         // The payload must be CONSUMED whatever its size — the stream is framed, so skipping bytes would
         // desync every subsequent header and start attributing content to the wrong sha. But an oversized

@@ -194,15 +194,18 @@ printf '%s' "$CL" | grep -oE '<group[^>]*exempt="[^"]*">(<f [^>]*>)*' | grep -q 
 # type3= the type-3 SUBSET total, and total= (new) is ALWAYS the true row total (groups + type3-group-
 # count), on the un-paged default run AND on a --limit run alike — pre-fix total= only existed once
 # --limit was passed, so the un-paged root carried no attribute equal to the row total at all.
+# NEARCLONE-BLOCK: type="block" groups are rows too, counted by block= (present only when non-zero, so absent reads 0).
 CLGROUPS="$( printf '%s' "$CL" | grep -oE '<clones[^>]*>' | grep -oE ' groups="[0-9]+"' | grep -oE '"[0-9]+"' | tr -d '"' )"
 CLTYPE3="$(  printf '%s' "$CL" | grep -oE '<clones[^>]*>' | grep -oE ' type3="[0-9]+"'  | grep -oE '"[0-9]+"' | tr -d '"' )"
 CLTOTAL="$(  printf '%s' "$CL" | grep -oE '<clones[^>]*>' | grep -oE ' total="[0-9]+"'  | grep -oE '"[0-9]+"' | tr -d '"' )"
+CLBLOCK="$(  printf '%s' "$CL" | grep -oE '<clones[^>]*>' | grep -oE ' block="[0-9]+"'  | grep -oE '"[0-9]+"' | tr -d '"' )"
+CLBLOCK="${CLBLOCK:-0}"
 [ -n "$CLTOTAL" ] \
     && ok "§A8.1: --clones (un-paged) root carries total= ($CLTOTAL)" \
     || no "§A8.1: --clones (un-paged) root is missing total="
-[ -n "$CLGROUPS" ] && [ -n "$CLTYPE3" ] && [ -n "$CLTOTAL" ] && [ "$(( CLGROUPS + CLTYPE3 ))" = "$CLTOTAL" ] \
-    && ok "§A8.1: total=$CLTOTAL == groups=$CLGROUPS + type3=$CLTYPE3" \
-    || no "§A8.1: arithmetic broken (groups=$CLGROUPS type3=$CLTYPE3 total=$CLTOTAL)"
+[ -n "$CLGROUPS" ] && [ -n "$CLTYPE3" ] && [ -n "$CLTOTAL" ] && [ "$(( CLGROUPS + CLTYPE3 + CLBLOCK ))" = "$CLTOTAL" ] \
+    && ok "§A8.1: total=$CLTOTAL == groups=$CLGROUPS + type3=$CLTYPE3 + block=$CLBLOCK" \
+    || no "§A8.1: arithmetic broken (groups=$CLGROUPS type3=$CLTYPE3 block=$CLBLOCK total=$CLTOTAL)"
 
 # a --limit run reaching every row: total= (from the paging half) must equal the SAME value, and the
 # row count it walks toward must equal groups+type3 too (the "true row total" the audit item names).

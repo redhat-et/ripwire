@@ -5,6 +5,7 @@ description: >
   'what has 10+ callers in src/?', 'untested symbols within one hop of main': --graph-query filters kind,
   complexity, fan-in, tested, file or cluster, bounded hops.
 allowed-tools: Bash, Read
+disable-model-invocation: true
 ---
 
 # Graph queries with ripwire

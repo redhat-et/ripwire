@@ -14,6 +14,8 @@
 #   (e) touch a command it must not: not ripwire, a posture or the dictionary itself, --json, a server, help, wrap
 #   (f) act at all under RIPWIRE_LEGEND_SEEN=0
 #   (g) name the flag to a binary too old to take it (rc 1 is the one failure a hook may never cause)
+#   (j) treat `--legend=compact` as a posture: it is the default spelled out (our CLAUDE.md block and skills spell it on most
+#       commands), so such a call is harvested and rewritten like a bare one, honestly; every other --legend=* is still skipped
 # and (h) the rewritten call is the point: rc 0, a smaller answer, rows byte-identical to the untouched call.
 #
 # Usage: test/legendseenhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
@@ -146,6 +148,79 @@ for c in "echo ripwire . --callers=helper" "ripwire . --callers=helper --json" "
     PRE="$( hook "$( prejson S1 "" "$c" )" )"
     if [ -z "$PRE" ]; then ok "(e) untouched: $c"; else no "(e) touched: $c -> $PRE"; fi
 done
+
+# ═══ (j) --legend=compact is no posture: harvested, rewritten, smaller, every definition still held ════════════════
+#     PROOF DIRECTION: tightened (a call the pre-LEGEND-SEEN-COMPACT hook skipped must now be harvested and rewritten), so
+#     it carries the red-on-the-unfixed-tree proof, measured: on 657cf6078's hook the first step records no FILE and the
+#     second is untouched. The quoted `--legend=full` arms are tightened too: 657cf6078's hook saw only up to the first
+#     quote, rewrote `ripwire . --grep="x" --legend=full`, and the binary refused the call (rc 1).
+cat >"$TMP/cover.py" <<'PY'
+import re, sys
+def fnv(s):
+    h = 14695981039346656037
+    for b in s.encode():
+        h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return "%016x" % h
+dic = {fnv(l + "\n"): l for l in open(sys.argv[1], encoding="utf-8").read().split("\n")[1:] if l}
+def comments(doc): return re.findall(r"<!--.*?-->", re.sub(r"<!\[CDATA\[.*?\]\]>", "", doc, flags=re.S), re.S)
+def names(text): return set(re.findall(r"([A-Za-z_][A-Za-z0-9_]*)=", text))
+plain, red = open(sys.argv[2]).read(), open(sys.argv[3]).read()
+held = " ".join(dic.get(h, "") for h in open(sys.argv[4]).read().split()) if sys.argv[4] != "-" else ""
+need = names(" ".join(comments(plain)))
+miss = sorted(need - names(" ".join(comments(red)) + " " + held))
+print(len(need), len(miss), " ".join(miss[:8]))
+PY
+"$BIN" --legend-dict >"$TMP/dict" 2>/dev/null
+cover(){ python3 "$TMP/cover.py" "$TMP/dict" "$@"; }
+LC1="ripwire . --callers=helper --legend=compact"
+( cd "$REPO" && env PATH="$HPATH" ripwire . --callers=helper --legend=compact ) >"$TMP/cplain1" 2>/dev/null
+( cd "$REPO" && env PATH="$HPATH" ripwire . --impact=helper --legend=compact ) >"$TMP/cplain2" 2>/dev/null
+step S6 "" "$LC1"
+if [ -z "$PRE" ] && [ "$RC" -eq 0 ] && [ -s "$( seenfile S6 )" ]; then
+    ok "(j) a first --legend=compact call: untouched, and its answer harvested ($( wc -l <"$( seenfile S6 )" | tr -d ' ' ) entry hashes)"
+else no "(j) a first --legend=compact call: pre=[$PRE] rc=$RC FILE $( [ -s "$( seenfile S6 )" ] && echo held || echo empty ) — skipped as a posture"; fi
+"$BIN" --legend-dict=seen <"$TMP/cplain1" >"$TMP/cwant"
+if [ -s "$TMP/cwant" ] && cmp -s "$TMP/cwant" "$( seenfile S6 )"; then ok "(j) FILE is exactly --legend-dict=seen of that answer"; else no "(j) FILE differs from the binary's own scan of the received answer"; fi
+# callers again (it holds this verb's entries: smaller), impact once (a new verb: rewritten, never larger), impact again (smaller)
+for vs in "callers lt" "impact le" "impact lt"; do
+    set -- $vs; v="$1"; want="$2"
+    cp "$( seenfile S6 )" "$TMP/held.$v"
+    step S6 "" "ripwire . --$v=helper --legend=compact"
+    case "$v" in callers) P="$TMP/cplain1" ;; *) P="$TMP/cplain2" ;; esac
+    PB="$( wc -c <"$P" | tr -d ' ' )"
+    if [ "$RUNCMD" = "ripwire --legend-seen=$( seenfile S6 ) . --$v=helper --legend=compact" ]; then ok "(j) --$v --legend=compact rewritten: --legend-seen= after the binary word, the posture kept"
+    else no "(j) --$v --legend=compact: want the flag after the binary word, got [$RUNCMD]"; fi
+    if [ "$RC" -eq 0 ] && [ "$OUTB" -gt 0 ] && [ "$OUTB" -"$want" "$PB" ] && [ "$( strip "$TMP/o" )" = "$( strip "$P" )" ]; then
+        ok "(j) --$v --legend=compact: rc 0, $OUTB B against $PB B without the hook ($( [ "$want" = lt ] && echo smaller || echo "not larger" )), rows byte-identical"
+    else no "(j) --$v --legend=compact: rc=$RC $OUTB B against $PB B (want $( [ "$want" = lt ] && echo smaller || echo "not larger" )), or rows moved"; fi
+    read -r nneed nmiss mlist <<<"$( cover "$P" "$TMP/o" "$TMP/held.$v" )"
+    if [ "${nneed:-0}" -gt 0 ] && [ "${nmiss:-1}" -eq 0 ]; then ok "(j) --$v: all $nneed name= the plain legend defines are defined in this answer or a held entry"
+    else no "(j) --$v: checked ${nneed:-0} names, ${nmiss:-?} defined nowhere the session holds: $mlist"; fi
+    [ "$want" = lt ] || continue
+    read -r cneed cmiss _ <<<"$( cover "$P" "$TMP/o" - )"
+    if [ "${cmiss:-0}" -gt 0 ]; then ok "(j) control: without the held entries the same check finds $cmiss of $cneed names undefined (it can fail)"
+    else no "(j) control: the cover check found nothing missing even with no held entries — the reduction or the check is vacuous"; fi
+done
+# past a quote: compact is rewritten, a refused posture is not (the binary exits 1 on --legend-seen= beside --legend=full)
+PRE="$( hook "$( prejson S6 "" 'ripwire . --grep="return x" --legend=compact' )" )"
+if printf '%s' "$PRE" | jq -e '.hookSpecificOutput.updatedInput.command | startswith("ripwire --legend-seen=")' >/dev/null 2>&1; then ok "(j) a --legend=compact past a quote is rewritten"
+else no "(j) a --legend=compact past a quote was not rewritten: [$PRE]"; fi
+nb="$( wc -l <"$( seenfile S6 )" | tr -d ' ' )"
+# a harvest from a skipped call must have had something NEW to add, or "the FILE did not grow" proves nothing
+( cd "$REPO" && env PATH="$HPATH" ripwire . --defs=helper ) >"$TMP/cother" 2>/dev/null
+nnew="$( "$BIN" --legend-dict=seen <"$TMP/cother" | LC_ALL=C sort -u | LC_ALL=C comm -13 "$( seenfile S6 )" - | wc -l | tr -d ' ' )"
+if [ "$nnew" -gt 0 ]; then ok "(j) the skip arms' answer carries $nnew entry hashes the FILE does not hold"; else no "(j) the skip arms' answer adds nothing new: the no-harvest check would be vacuous"; fi
+for c in "ripwire . --callers=helper --legend=full" "ripwire . --callers=helper --legend=ref" "ripwire . --callers=helper --legend=dict" \
+         "ripwire . --callers=helper --legend=compactx" "ripwire . --callers=helper --legend=compact --legend=full" \
+         "ripwire . --callers=helper --legend=compact --json" "ripwire --legend=compact --legend-dict=seen" \
+         'ripwire . --grep="return x" --legend=full' "ripwire . --for='how is helper called' --legend=full" \
+         'ripwire . --grep="return x" --legend-have=1' 'ripwire . --grep="return x" --mcp'; do
+    PRE="$( hook "$( prejson S6 "" "$c" )" )"
+    hook "$( postjson S6 "" "$c" "$TMP/cother" )" >/dev/null
+    if [ -z "$PRE" ] && [ "$( wc -l <"$( seenfile S6 )" | tr -d ' ' )" = "$nb" ]; then ok "(j) still skipped (no rewrite, no harvest): $c"
+    else no "(j) touched a posture it must skip: $c -> [$PRE]"; fi
+done
+if [ "$nb" -gt 0 ]; then ok "(j) the skip arms ran against a FILE holding $nb hashes"; else no "(j) the skip arms saw an empty FILE"; fi
 
 # ═══ (f) opt-out ══════════════════════════════════════════════════════════════════════════════════════════════════
 rm -rf "$STATE"
