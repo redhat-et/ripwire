@@ -124,27 +124,38 @@ inline bool plainStringLiteral( std::string_view s )
     return inner.size() + 2 == s.size() && inner.find_first_of( "\\\"'\n" ) == std::string_view::npos;
 }
 
-// is `s` a bracketed display holding only plain string literals, commas, colons and blanks (`("a", "b")`, `{"a": "m:x"}`)?
+// is `s` a bracketed display holding only plain string literals, commas, colons and blanks (`("a", "b")`, `{"a": "m:x"}`)? Two literals
+// with no comma or colon between them are ONE string (implicit concatenation: `("_o" "ps")` is "_ops"), and a parenthesized literal with
+// no comma is a string, not a tuple (`name in ("ab_cd")` is a SUBSTRING test): neither is a display of names.
 inline bool literalDisplay( std::string_view s )
 {
     if( s.size() < 2 || std::string_view( "([{" ).find( s.front() ) == std::string_view::npos || s.back() != ")]}"[ std::string_view( "([{" ).find( s.front() ) ] )
     {
         return false;
     }
+    const bool paren = s.front() == '(';
     s = s.substr( 1, s.size() - 2 );
+    bool needSep = false, literals = false, comma = false;
     for( std::size_t i = 0; i < s.size(); )
     {
         const char c = s[ i ];
         if( c == '"' || c == '\'' )
         {
             const std::size_t close = s.find( c, i + 1 );
-            if( close == std::string_view::npos || !plainStringLiteral( s.substr( i, close - i + 1 ) ) )
+            if( needSep || close == std::string_view::npos || !plainStringLiteral( s.substr( i, close - i + 1 ) ) )
             {
                 return false;
             }
             i = close + 1;
+            needSep = literals = true;
         }
-        else if( c == ',' || c == ':' || c == ' ' || c == '\t' || c == '\n' || c == '\r' )
+        else if( c == ',' || c == ':' )
+        {
+            comma   = comma || c == ',';
+            needSep = false;
+            ++i;
+        }
+        else if( c == ' ' || c == '\t' || c == '\n' || c == '\r' )
         {
             ++i;
         }
@@ -153,7 +164,7 @@ inline bool literalDisplay( std::string_view s )
             return false;
         }
     }
-    return true;
+    return !( paren && literals && !comma );
 }
 
 // does `ident` have exactly one module-scope assignment in `lines`, `CONST = {...}` / `CONST: dict[str, str] = {...}`, whose value is a
@@ -293,6 +304,41 @@ struct GetattrBody
     const std::vector<LogicalLine>& lines;
     std::string_view                param;
 
+    // does any line of block [b, e) rebind the parameter (`name = name.lower()`, `name += …`, `a, name = …`, a walrus, a `for` / `as` /
+    // `del` / `global` target)? A name test then reads the new value, which the file's spelling of x no longer bounds.
+    bool rebindsParam( std::size_t b, std::size_t e ) const
+    {
+        for( std::size_t i = b; i < e; ++i )
+        {
+            const std::string_view t = lines[ i ].text;
+            if( !hasIdentWord( t, param ) )
+            {
+                continue;
+            }
+            if( t.find( ":=" ) != std::string_view::npos || startsWithWord( t, "for" ) || startsWithWord( t, "del" ) || startsWithWord( t, "global" )
+                || startsWithWord( t, "nonlocal" ) || t.find( " as " ) != std::string_view::npos )
+            {
+                return true;
+            }
+            for( std::size_t at = t.find( '=' ); at != std::string_view::npos; at = t.find( '=', at + 1 ) )
+            {
+                const char prev = at > 0 ? t[ at - 1 ] : ' ';
+                const char next = at + 1 < t.size() ? t[ at + 1 ] : ' ';
+                if( next == '=' || prev == '=' || prev == '!' || prev == '<' || prev == '>' )
+                {
+                    ++at;   // a comparison (`==`, `!=`, `<=`, `>=`), never an assignment
+                    continue;
+                }
+                if( hasIdentWord( t.substr( 0, at ), param ) )
+                {
+                    return true;   // `name = …`, `name += …`, `a, name = …` (and, conservatively, `d[name] = …`)
+                }
+                break;
+            }
+        }
+        return false;
+    }
+
     // does block [b, e) return (or yield, or define a nested def or class) anywhere outside an `if` / `elif` name test?
     bool unguardedReturn( std::size_t b, std::size_t e ) const
     {
@@ -393,7 +439,7 @@ inline bool pythonGetattrMayAnswer( std::string_view src, std::string_view membe
             return true;   // no parameter read, or a one-line def: not followed
         }
         const GetattrBody body{ src, lines, t.substr( p, q - p ) };
-        if( body.unguardedReturn( i + 1, end ) || !body.endsInAttributeError( i + 1, end ) )
+        if( body.rebindsParam( i + 1, end ) || body.unguardedReturn( i + 1, end ) || !body.endsInAttributeError( i + 1, end ) )
         {
             return true;
         }

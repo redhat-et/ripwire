@@ -20,6 +20,9 @@
 #     rebind        c.py rebinds f at module scope (`f = g`): no pin
 #     getattrguard  __getattr__ returns another module for "_ops": the submodule never binds
 #     getattrname   MODULE_ATTRS names "_ops": the name test may answer it, so the submodule never binds
+#     getattrconcat   `if name in ("_ops_real"):` is a substring test of a parenthesized str (not a tuple): "_ops" may answer
+#     getattrimplicit `if name in ("_o" "ps", "zz"):` concatenates to "_ops": the display holds it, so it may answer
+#     getattrrebind   `name = "_" + name.lstrip("_")` rebinds the parameter before the test: the compared literal says nothing
 #
 # Usage: bash test/pyimportpinscheck.sh [BIN]     (default build/ripwire; exits non-zero on any failure)
 set -u
@@ -52,7 +55,8 @@ for a in "pin2 p/a.py:f" "local p/a.py:f" "getattr pkg/_ops.py:marlin" "getattrl
     if [ -n "$r" ] && ! printf '%s' "$r" | grep -q 'via="name"\|prov="split"\|~s\|~n'; then ok "$1: u is a proven caller of $2 (sites seen=$n; row: $r)"
     else no "$1: expected u as a proven caller of $2 (sites seen=$n; row: ${r:-none})"; { sed "s/<!--.*-->//; s/^/        | /" "$TMP/$1"; echo; }; fi
 done
-for a in "star p/a.py:f" "rebind p/a.py:f" "getattrguard pkg/_ops.py:marlin" "getattrname pkg/_ops.py:marlin"; do
+for a in "star p/a.py:f" "rebind p/a.py:f" "getattrguard pkg/_ops.py:marlin" "getattrname pkg/_ops.py:marlin" \
+         "getattrconcat pkg/_ops.py:marlin" "getattrimplicit pkg/_ops.py:marlin" "getattrrebind pkg/_ops.py:marlin"; do
     set -- $a
     callers "$1" "$2" || continue
     r=$( row "$1" ); n=$( seen "$1" ); judged=$(( judged + 1 ))
@@ -70,5 +74,5 @@ judged=$(( judged + 1 ))
 if [ "$rc" -eq 0 ] && [ -s "$TMP/d1" ] && cmp -s "$TMP/d1" "$TMP/cold" && cmp -s "$TMP/cold" "$TMP/warm"; then ok "warm == cold == --no-cache"
 else no "cache changes the answer (or a run failed / answered nothing)"; fi
 
-if [ "$judged" -ne 9 ]; then no "judged $judged arms, expected 9"; fi
+if [ "$judged" -ne 12 ]; then no "judged $judged arms, expected 12"; fi
 if [ "$fail" -eq 0 ]; then echo "ALL PASS (judged=$judged)"; else echo "SOME CHECKS FAILED"; exit 1; fi
