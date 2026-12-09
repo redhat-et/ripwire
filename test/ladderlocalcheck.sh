@@ -26,6 +26,10 @@
 #       NEGATIVE: the per-candidate ladder (base 7cbb2404d) asks 2N x N here and FAILS this arm.
 #   S   scaling: cands at 2N <= 2.5x cands at N (a per-candidate ladder is 4x).
 #   D   determinism: two runs of the widest tree of each shape are byte-identical.
+#   R   the Ruby memo key (PRECR-B F4): test/ladderlocalfix_rb/, 17 files each defining top-level `foo` and `bar`, class App
+#       whose first_call calls foo and second_call calls bar, and a JS file with nested functions (so the local-scope path
+#       runs). Ruby self-calls name a per-worker reachable list refilled per call; keyed in langCandMemo by its address, the
+#       first call's survivors answered the second. `--callees=App.second_call` must list bar rows (> 0) and no foo row.
 #   W   cache-blind stats: a cold and a warm map call print the same stats lines outside [mem] / [verbfs] / [warmsnap].
 #
 # Usage:  bash test/ladderlocalcheck.sh [BIN]   |   RIPWIRE_BIN=build/ripwire bash test/ladderlocalcheck.sh
@@ -115,6 +119,13 @@ for shape in ts tsn js member; do
         no "D  [$shape] two runs of the widest tree differ"
     fi
 done
+
+# R: the per-call Ruby reachable list is no memo key
+RB="$TMP/ladderlocalfix_rb"; cp -R "$ROOT/test/ladderlocalfix_rb" "$RB"
+( cd "$RB" && "$BIN" . --no-cache --callees=App.second_call ) > "$TMP/rb.out" 2>/dev/null
+rbFoo="$( grep -o '<s [^>]*n="foo"' "$TMP/rb.out" | wc -l | tr -d ' ' )"; rbBar="$( grep -o '<s [^>]*n="bar"' "$TMP/rb.out" | wc -l | tr -d ' ' )"
+if [ "$rbBar" -gt 0 ] && [ "$rbFoo" = 0 ]; then ok "R  --callees=App.second_call lists $rbBar bar rows and no foo row (the first call's survivors are not served to the second)"
+else no "R  --callees=App.second_call: foo rows=$rbFoo (want 0), bar rows=$rbBar (want > 0) — a memo keyed by a refilled buffer"; fi
 
 # W: the name histogram is cache-blind. A cold call resolves and prints it; a warm call is served the graph and resolves
 # nothing. So the RIPWIRE_STATS lines outside the per-run families ([mem], [verbfs], [warmsnap], git_spawns — the set

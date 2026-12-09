@@ -1475,12 +1475,12 @@ struct ResolveWorker : ResolveRefs
     // language) — on a single root only (sameRoot is then constant-true), for the name's whole list. RESOLVER-LADDER: also
     // the name's list minus its function-local definitions (ReachOutside's `outside`, one list per name for the worker's
     // life), which a call no local holds names instead — openclaw's object-literal `assertCurrent()` methods made that the
-    // path of most member calls, every one asked per candidate. The per-call answer (reachOutside.scratch) is not a list a
-    // memo can key.
+    // path of most member calls, every one asked per candidate. The per-call answers (reachOutside.scratch, rubyReachable)
+    // are not lists a memo can key: their address is constant while their contents change per call.
     auto langCandMemoKeys( bool multiRoot, bool localsYield, const rw::SmallVec<NodeId, 2>& nameIds, const rw::SmallVec<NodeId, 2>& baseIds,
                            const rw::SmallVec<NodeId, 2>& wholeName ) const -> bool
     {
-        const bool keyable = &nameIds == &baseIds || ( localsYield && &nameIds != &reachOutside.scratch );
+        const bool keyable = &nameIds == &baseIds || ( localsYield && &nameIds != &reachOutside.scratch && &nameIds != &rubyReachable );
         return !multiRoot && &baseIds == &wholeName && keyable && nameIds.size() >= kLangCandMemoMin;
     }
     // fills the empty `cand` from the memo of (nameIds, r.lang) and returns that memo; when the list minus the locals
