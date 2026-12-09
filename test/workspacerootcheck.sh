@@ -40,6 +40,14 @@
 # workspace per request would let tools/list describe a tree the call is not executing against. What was
 # actually wrong there was the SENTENCE. See the spec's Phase 0 fold and validation/phase0-handback.md §3.
 #
+#   W8  multi-root-started stdio, SUBSET of the startup roots (CodeRabbit, #1025): `ripwire R/a R/b RR/z --mcp`
+#       then `paths:[R/a,R/b]`. Every member is one of the roots the server was started on, so the member
+#       check admits it — but the plain-path fallback then judged the synthetic KEY as a filesystem path
+#       against the startup key and refused -32602, contradicting the member rule. RED before the fix (the
+#       subset was refused), GREEN after. The negatives must still refuse: a subset naming a member OUTSIDE
+#       the startup roots (names it), and a PLAIN outside path (the shipped sentence). The FULL startup
+#       workspace must still be served.
+#
 # Suite mechanics: `bash test/workspacerootcheck.sh [BIN]`; RIPWIRE_BIN honoured; BOTH seams (the
 # multirootcheck trap #20: a relative path must be resolved against $ROOT, or a red-first run silently
 # measures the wrong binary). No git fixture is built here, so test/lib/clean-env.sh has nothing to
@@ -70,7 +78,7 @@ declare -i rows=0
 # both helpers and read by the terminal `exit $fail`) and the row counter stays a plain counter.
 ok(){ rows+=1; printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ fail=1; rows+=1; printf '  FAIL  %s\n' "$*"; }
-EXPECTED_ROWS=14   # 7 arms x 2 decision rows (W1 W2 W3 W4 W5 W6 W7)
+EXPECTED_ROWS=20   # 7 arms x 2 decision rows (W1 W2 W3 W4 W5 W6 W7) + W8's 6
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
 
@@ -270,9 +278,55 @@ else
 fi
 
 echo
+echo "=== W8 — multi-root-started stdio: a SUBSET of the startup roots is a member-contained workspace ==="
+# Started on THREE roots (R/a, R/b, RR/z); the request names two of them. The startup key is not the request
+# key, so the plain-path fallback must not judge the request key as a path.
+mkfixture
+before="$( sha "$TMP/R/a/va.c" )"
+r8="$( edit "$TMP/R/a" "$TMP/R/b" "$TMP/RR/z" -- "[\"$TMP/R/a\",\"$TMP/R/b\"]" va.c uniq_a )"
+after="$( sha "$TMP/R/a/va.c" )"
+case "$r8" in
+    *'"result"'*) ok "(W8) subset [R/a,R/b] of a server started on [R/a,R/b,RR/z]: SERVED" ;;
+    *'-32602'*)   no "(W8) subset of the startup roots REFUSED — the plain-path fallback judged the workspace KEY as a path: $( printf '%s' "$r8" | head -c 220 )" ;;
+    *)            no "(W8) subset: unexpected reply: $( printf '%s' "$r8" | head -c 220 )" ;;
+esac
+[ "$before" != "$after" ] \
+    && ok "(W8) the subset edit LANDED on disk (served means written)" \
+    || no "(W8) subset reported no write — R/a/va.c is byte-identical"
+
+mkfixture
+before="$( sha "$TMP/T/O1/vo.c" )"
+r8o="$( edit "$TMP/R/a" "$TMP/R/b" "$TMP/RR/z" -- "[\"$TMP/R/a\",\"$TMP/T/O1\"]" vo.c uniq_o )"
+after="$( sha "$TMP/T/O1/vo.c" )"
+case "$r8o" in
+    *'-32602'*"T/O1"*) ok "(W8) a subset naming a member OUTSIDE the startup roots is still REFUSED, naming T/O1" ;;
+    *'"result"'*)      no "(W8) a member outside the startup roots was ADMITTED: $( printf '%s' "$r8o" | head -c 220 )" ;;
+    *)                 no "(W8) outside-member refusal changed or does not name T/O1: $( printf '%s' "$r8o" | head -c 220 )" ;;
+esac
+[ "$before" = "$after" ] \
+    && ok "(W8) the refused outside-member subset left T/O1/vo.c BYTE-IDENTICAL" \
+    || no "(W8) T/O1/vo.c CHANGED under the outside-member refusal"
+
+mkfixture
+r8f="$( edit "$TMP/R/a" "$TMP/R/b" "$TMP/RR/z" -- "[\"$TMP/R/a\",\"$TMP/R/b\",\"$TMP/RR/z\"]" va.c uniq_a )"
+case "$r8f" in
+    *'"result"'*) ok "(W8) the FULL startup workspace [R/a,R/b,RR/z] is still SERVED" ;;
+    *)            no "(W8) the full startup workspace no longer edits: $( printf '%s' "$r8f" | head -c 220 )" ;;
+esac
+
+mkfixture
+r8p="$( editpath "$TMP/R/a" "$TMP/R/b" "$TMP/RR/z" -- "\"$TMP/T/O1\"" vo.c uniq_o )"
+m8p="$( printf '%s' "$r8p" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p' )"
+if [ "$m8p" = "$shipped" ]; then
+    ok "(W8) a PLAIN outside path on a multi-root start keeps the shipped sentence (the fallback still guards plain paths)"
+else
+    no "(W8) plain outside path on a multi-root start: not refused with the shipped sentence — got: $( printf '%s' "${m8p:-$r8p}" | head -c 240 )"
+fi
+
+echo
 if [ "$fail" = 0 ]; then echo "ALL PASS"; else echo "FAILURES"; fi
-# Declared-row check: the W7 arms SKIP when curl is absent (2 rows), so the ceiling is 14 and the floor
-# is 12. Anything outside that band means an arm silently produced no decision — which reads exactly
+# Declared-row check: the W7 arms SKIP when curl is absent (2 rows), so the ceiling is EXPECTED_ROWS and the floor
+# is EXPECTED_ROWS-2. Anything outside that band means an arm silently produced no decision — which reads exactly
 # like a pass in the log — so it is a FAIL regardless of how the individual rows came out.
 #
 # This guard earned itself on its first run: it reported "emitted 14, expected 15" and the DECLARATION
