@@ -49,7 +49,13 @@ echo "pyreturnrecvcheck: $( "$BIN" --version 2>/dev/null )"
 callers(){ ( cd "$FIX" || exit 1; "$BIN" . --no-cache --callers="$2" --legend=compact ) >"$TMP/$1" 2>/dev/null; local rc=$?
            if [ "$rc" -ne 0 ] || [ ! -s "$TMP/$1" ]; then no "$1: --callers=$2 failed (rc=$rc), so its arms prove nothing"; : >"$TMP/$1"; fi; }
 row(){ perl -pe 's/<!--.*?-->//g' "$TMP/$1" | grep -o "<s [^>]*n=\"$2\"[^>]*>" | head -1; }
-declined(){ grep -o 'declined_calls="[0-9]*"' "$TMP/$1" | head -1 | tr -dc 0-9; }
+# declined TAG: declined_calls= read off the answer's ripwire.callers/v1 root, and ONLY off a root that is there: an answer with
+# no such root (a failed or empty run, a changed root) prints NOTHING, which every arm below fails as a premise. On a root that
+# is there, an absent declined_calls= is 0 by the attribute's own present-only contract (compactlegend.h: absent at 0).
+declined(){ local root; root=$( perl -pe 's/<!--.*?-->//g' "$TMP/$1" | grep -o '<callers schema="ripwire.callers/v1"[^>]*defs="[0-9][0-9]*"[^>]*>' | head -1 )
+            if [ -z "$root" ]; then return 0; fi
+            if printf '%s' "$root" | grep -q ' declined_calls="'; then printf '%s' "$root" | grep -o ' declined_calls="[0-9]*"' | tr -dc 0-9; else printf '0'; fi; }
+seen(){ head -c 200 "$TMP/$1" | tr '\n' ' '; }
 proven(){ [ -n "$1" ] && ! printf '%s' "$1" | grep -q 'via="name"\|prov="split"\|~s\|~n'; }
 
 callers eng   m/eng.py:Engine.step
@@ -67,9 +73,10 @@ done
 for a in "other drive2" "other drive3" "eng union" "eng tvar" "eng proto" "eng reassigned" "eng notawaited" "base selfbase" "run nomethod"; do
     set -- $a; r=$( row "$1" "$2" ); d=$( declined "$1" ); e=$( row eng "$2" ); judged=$(( judged + 1 ))
     # seen: a row in this answer, a declined call in it, or the call bound elsewhere (PY3b: drive2/drive3 now land on Engine.step)
-    if [ -z "$r" ] && [ "${d:-0}" -eq 0 ] && [ -z "$e" ]; then no "$2: the $1 answer neither lists nor declined the call (seen=0): the arm proves nothing"
+    if [ -z "$d" ]; then no "$2: premise: the $1 answer has no ripwire.callers/v1 root with defs= (saw: '$( seen "$1" )')"
+    elif [ -z "$r" ] && [ "$d" -eq 0 ] && [ -z "$e" ]; then no "$2: the $1 answer neither lists nor declined the call (seen=0): the arm proves nothing"
     elif proven "$r"; then no "$2: bound as a proven caller of $1 (must stay hedged or declined; row: $r)"
-    else ok "$2: not a proven caller of $1 (row: ${r:-none}; declined_calls=${d:-0}; Engine.step row: ${e:-none})"; fi
+    else ok "$2: not a proven caller of $1 (row: ${r:-none}; declined_calls=$d; Engine.step row: ${e:-none})"; fi
 done
 
 # determinism and warm == cold on the PY3a answer
