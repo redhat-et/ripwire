@@ -475,8 +475,8 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
                      IngestLayout )
 {
     PROFILE_SCOPE_DESCRIBE( "ingest: total (crawl + parse + model)" );
-    // Cheap (a handful of bytes serialized twice) and runs once per invocation — catches a
-    // writeDef/writeRef field added without updating kMinDefRecordBytesLean/kMinRefRecordBytes immediately
+    // Cheap (one default row per family serialized) and runs once per invocation — catches a
+    // writer whose default row changed size without updating its kMin*RecordBytes constant immediately
     // in any debug/ASan run, before it can silently weaken the cache record-count bounds check.
     verifyCacheRecordMinimaTripwire();
 
