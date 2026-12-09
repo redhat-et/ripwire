@@ -127,6 +127,7 @@ kGrepHitRefsMax	pending:B43 SILENT CUT, follow-up card: 0 fires in 140 large-rep
 kImportSpecMaxStates	sink:cutDepth
 kJsonEnvelopeDigitsMax	none:a byte reservation for the JSON envelope, not a cut (Stage 0 audit)
 kKeep	none:parse-cache eviction count: a work bound, the bytes are unchanged (Stage 0 audit)
+kKeepMapBelow	none:parse-cache writer memory: a record string table past 4096 entries is freed rather than cleared, so the next clear never sweeps a large bucket array; every string is still written, no row or answer is cut (LEANER-BLOB, format 61)
 kLineStartReach	none:the snap window of a line-start search, not a cut (Stage 0 audit)
 kLintDefaultPayloadBytes	sink:saturatedRules,lintDefaultShown
 kLitHubFanIn	none:a rank threshold, not a cut (Stage 0 audit)
