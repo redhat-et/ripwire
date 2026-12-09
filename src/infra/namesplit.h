@@ -46,6 +46,24 @@ inline bool isIdentifier( std::string_view s ) noexcept
     return !s.empty() && isIdentStart( s.front() ) && std::ranges::find_if_not( s, &isIdentChar ) == s.end();
 }
 
+// True when `s` starts with an ASCII identifier start (`[A-Za-z_]`) and every remaining byte is an ASCII
+// identifier byte (`isIdentChar`), one of `extraChars` (e.g. `".-"` for config keys in skillscan.h, `".:-"`
+// for shell function names in shstatus.h), or — when `allowNonAscii` is true — a non-ASCII byte (`>= 0x80`,
+// matching Python's `\w` in shstatus.h::Parser::isFuncName). Shared so the two do not duplicate the
+// start-and-tail check (--quality-delta's duplication kind).
+inline bool isIdentWithExtra( std::string_view s, std::string_view extraChars, bool allowNonAscii = false ) noexcept
+{
+    if( s.empty() || !isIdentStart( s.front() ) )
+    {
+        return false;
+    }
+    return std::all_of( s.begin() + 1, s.end(), [ extraChars, allowNonAscii ]( char c ) noexcept
+                        {
+                            return isIdentChar( c ) || ( allowNonAscii && static_cast<unsigned char>( c ) >= 0x80 )
+                                || extraChars.find( c ) != std::string_view::npos;
+                        } );
+}
+
 // The ONE "is this word spelled like an identifier" test: an interior underscore (snake_case, SCREAMING_CASE —
 // an '_' past the first byte with at least one byte after it) or a lower-to-upper step (camelCase, PascalCase
 // compounds). Plain English words fail both, which is what lets a caller treat a match as the writer's intent to

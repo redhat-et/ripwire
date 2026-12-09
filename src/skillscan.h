@@ -53,7 +53,7 @@
 #include "regexguard.h"        // every pattern here is compiled and matched through the one regex boundary
 #include "infra/vecappend.h"   // rw::appendMoved — the code pass's rows moved after the markdown pass's
 #include "infra/sortutil.h"    // rw::sortutil::svLess — string_view order without libstdc++ _S_compare wrap
-#include "infra/namesplit.h"   // isIdentChar / isIdentStart — the ONE ASCII identifier byte class, which is \b's word class here
+#include "infra/namesplit.h"   // isIdentChar / isIdentStart / isIdentWithExtra — the ONE ASCII identifier byte class, which is \b's word class here
 #include "infra/stackthreads.h"   // rw::runOnStackThreads — the scan runs on a thread whose stack its subject bound is computed for
 
 namespace rw
@@ -2110,16 +2110,6 @@ inline bool isHorizontalBlank( char c ) noexcept
     return c == ' ' || c == '\t';
 }
 
-// True when `s` is a plain config assignment key: `[A-Za-z_][A-Za-z0-9_.-]*`.
-inline bool isConfigAssignKey( std::string_view s ) noexcept
-{
-    if( s.empty() || !namesplit::isIdentStart( s.front() ) )
-    {
-        return false;
-    }
-    return std::all_of( s.begin() + 1, s.end(), []( char c ) noexcept { return namesplit::isIdentChar( c ) || c == '.' || c == '-'; } );
-}
-
 // True when `s` is a single non-empty plain path/token (`[A-Za-z0-9_.-/~+]`), optionally wrapped in one matching pair
 // of single or double quotes. Rejects `$` expansion, shell metacharacters, command substitution, and extra tokens.
 inline bool isConfigAssignPlainValue( std::string_view s ) noexcept
@@ -2172,7 +2162,7 @@ inline bool isStandaloneConfigAssignment( std::string_view line ) noexcept
     {
         val.remove_prefix( 1 );
     }
-    return isConfigAssignKey( key ) && isConfigAssignPlainValue( val );
+    return namesplit::isIdentWithExtra( key, ".-" ) && isConfigAssignPlainValue( val );
 }
 
 // GE-SKILLSCAN: what the fence tracker says about ONE line, the three facts that steer scanSkillTextOn's body checks.
@@ -2367,6 +2357,29 @@ inline void scanBodyInjectionLine( SkillFindingSink& sink, const std::vector<Inj
     }
 }
 
+// Severity + why= verdict for one matched EXFILTRATE pattern on a body line.
+struct ExfilVerdict
+{
+    SkillSeverity sev = SkillSeverity::Critical;
+    const char*   why = nullptr;
+};
+
+// Grade a matched exfil pattern: net-exfil keeps gradeNetExfil's verdict (#353); inside a config-language fence,
+// a standalone config assignment downgrades requiresCmdContext hits to WARN why="config-assignment" (#1010);
+// every other match is CRITICAL.
+inline ExfilVerdict gradeBodyExfilHit( const ExfilPattern& p, const NetExfilGrade& netGrade, SkillLineFence fence, std::string_view ln ) noexcept
+{
+    if( p.isNetExfilShape )
+    {
+        return { netGrade.sev, netGrade.why };
+    }
+    if( p.requiresCmdContext && fence.inConfigFence && isStandaloneConfigAssignment( ln ) )
+    {
+        return { SkillSeverity::Warn, kExfilConfigAssignWhy };
+    }
+    return { SkillSeverity::Critical, nullptr };
+}
+
 // GE-SKILLSCAN: one BODY line's first EXFILTRATE finding. requiresCmdContext patterns (api-key, cred paths) fire only with
 // command context — a fenced run-block (`fence.inFence`) or a co-occurring transmit verb; a bare prose mention of a
 // credential is documentation. Inside a config-language fence (`fence.inConfigFence`), a standalone config assignment
@@ -2398,14 +2411,8 @@ inline void scanBodyExfilLine( SkillFindingSink& sink, const std::vector<ExfilPa
         {
             continue;
         }
-        // #353: net-exfil's shape is a verb plus ANY var; only a credential-shaped source or a sensitive read into the
-        // upload makes it CRITICAL (gradeNetExfil). #1010: a standalone config assignment inside a config-language fence
-        // downgrades requiresCmdContext hits to WARN why="config-assignment" (reviewer still sees the row). Every other
-        // pattern here is CRITICAL as matched.
-        const bool          configAssign = !p.isNetExfilShape && p.requiresCmdContext && fence.inConfigFence && isStandaloneConfigAssignment( ln );
-        const SkillSeverity sev          = p.isNetExfilShape ? netGrade.sev : ( configAssign ? SkillSeverity::Warn : SkillSeverity::Critical );
-        const char*         why          = p.isNetExfilShape ? netGrade.why : ( configAssign ? kExfilConfigAssignWhy : nullptr );
-        sink.add( sev, lineNum, p.rule, ln, why, std::move( netGrade.where ) );
+        const ExfilVerdict verdict = gradeBodyExfilHit( p, netGrade, fence, ln );
+        sink.add( verdict.sev, lineNum, p.rule, ln, verdict.why, std::move( netGrade.where ) );
         break;   // one EXFILTRATE finding per line
     }
 }

@@ -25,7 +25,7 @@
 // Python pattern it implements.
 
 #include "infra/Diagnostics.h"  // ASSUME — the skip trio's recursion bound (UnguardedSkip)
-#include "infra/namesplit.h"   // isIdentChar / isIdentStart — the ONE ASCII identifier-character pair
+#include "infra/namesplit.h"   // isIdentChar / isIdentStart / isIdentWithExtra — the ONE ASCII identifier helper set
 #include "infra/shellword.h"   // trimView / shellIsRedirect — shared with darkflags.h
 #include "infra/sortutil.h"    // sortUnique / svLess
 
@@ -161,8 +161,9 @@ private:
 namespace detail
 {
 
-using rw::namesplit::isIdentChar;    // [A-Za-z0-9_]
-using rw::namesplit::isIdentStart;   // [A-Za-z_]
+using rw::namesplit::isIdentChar;        // [A-Za-z0-9_]
+using rw::namesplit::isIdentStart;       // [A-Za-z_]
+using rw::namesplit::isIdentWithExtra;   // ^[A-Za-z_][ident + extra]*$
 using rw::shellword::shellIsRedirect;
 using rw::shellword::trimView;
 using rw::sortutil::sortUnique;
@@ -1331,11 +1332,7 @@ private:
     }
     static bool isFuncName( std::string_view t ) noexcept   // ^[A-Za-z_][\w.:-]*$
     {
-        if( t.empty() || !isIdentStart( t[0] ) )
-        {
-            return false;
-        }
-        return std::all_of( t.begin() + 1, t.end(), []( char c ) { return isWordChar( c ) || c == '.' || c == ':' || c == '-'; } );
+        return isIdentWithExtra( t, ".:-", /*allowNonAscii=*/true );
     }
     std::uint32_t funcNode( std::string name, std::uint32_t ln, std::uint32_t pos, std::uint32_t body )
     {
