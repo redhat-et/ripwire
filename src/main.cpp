@@ -595,6 +595,7 @@ struct MainDispatch
                                                                     //   set= (answergrade.h). A render read by code, or a --for block's, never does.
     std::future<rw::ChurnTally>*           htmlChurnTally = nullptr; // GIT-WAIT: --html's churn walk, started beside the ingest (null or
                                                                     //   already taken: the html block mines it inline, as before)
+    std::string                            notesTreeWitness;        // [15]: what proves a bare-name note's file (notesTreeWitness); empty: nothing
 };
 
 }   // namespace — part 1: the shared preamble helpers + the verb-dispatch context
@@ -995,7 +996,7 @@ std::optional<int> runNotes( const MainDispatch& d )
         notes::NotesReadStats    noteStats;
         std::vector<notes::Note> all = notes::readNotesRelative( notes::notesPath( d.root ), d.root, noteStats );
         notes::sortNotes( all );
-        notes::markStaleNotes( all, ing, d.root, !cfg.noCache );   // D7: stale="1" changed_since= on a note whose target moved on
+        notes::markStaleNotes( all, ing, d.root, { !cfg.noCache, d.notesTreeWitness } );   // D7: stale="1" changed_since= on a note whose target moved on
         const bool anyStale = std::any_of( all.begin(), all.end(), []( const notes::Note& n ) { return n.stale; } );
 
         // the set of LIVE targets in the indexed tree: every symbol's canonical id + every file path, BOTH
@@ -3408,6 +3409,18 @@ static void finishWarmSnapshot( rw::warmsnap::Session& snap )
                     rw::warmsnap::kWhyNames[ std::size_t( snap.graphWhy ) ], snap.saved ? 1 : 0, rw::warmsnap::kWhyNames[ std::size_t( snap.unsavedWhy ) ],
                     !snap.richView ? "unread" : snap.richLoaded ? "loaded" : "built", rw::warmsnap::kWhyNames[ std::size_t( snap.richWhy ) ] );
     }
+}
+
+// CodeRabbit #1018 [15]: notestale's witness for a bare-name note's file: the warm snapshot's TREE KEY (every crawled
+// file's path and content hash) with its options key (excludes, --ignore-tests), so one witness is one symbol table.
+// Empty when this run has none: no snapshot, a file whose content is not pinned, or an ingest the memory guard cut.
+static std::string notesTreeWitness( const rw::warmsnap::Session& snap, const rw::IngestResult& ing )
+{
+    if( !snap.on() || !snap.treeKeyValid || ing.memoryStop.isSet() )
+    {
+        return {};
+    }
+    return std::format( "{:016x}{:016x}", snap.treeKey, snap.optionsKey );
 }
 
 // The dispatch winners that NEVER read the call graph. Each answers from d.ing (and, for some, git alone),
@@ -7026,11 +7039,12 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // surfacing seam (--for/--expand/MCP) stays byte-identical when there is nothing to show — the inertness
     // contract. Retrieval handlers below read notesPtr; --note-add/--notes have their own handler.
     rw::notes::NoteIndex noteIndex = multiRoot ? rw::notes::NoteIndex{} : rw::notes::loadNoteIndex( root );
+    const std::string    notesWitness = notesTreeWitness( warmSnap, ing );
     // D7: a note whose target changed since its sha carries stale="1" changed_since= wherever it is surfaced. Inert (no
     // I/O, no git) when no note is stamped; --notes/--note-add mark their own read (runNotes), so they skip this one.
     if( !noteIndex.empty() && !cfg.notesList && !cfg.noteAddFlag )
     {
-        rw::notes::markStaleNotes( noteIndex, ing, !cfg.noCache );
+        rw::notes::markStaleNotes( noteIndex, ing, { !cfg.noCache, notesWitness } );
     }
     const rw::notes::NoteIndex* const notesPtr = ( !multiRoot && !noteIndex.empty() ) ? &noteIndex : nullptr;
     // L3 follow-up (CodeRabbit 4053600616): read BEFORE notesPtr's emptiness nulling, so a sidecar that left
@@ -7043,7 +7057,7 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
                            ampPtr, cboPtr, testedPtr, lcom4Ptr, impurePtr, forChurn, redactCounts, redactPtr, notesPtr,
                            notesDegraded, grepPhases.valid ? &grepPhases : nullptr, needsValueUses, /*pageRowCap=*/-1, /*pageRowsOut=*/nullptr,
                            /*grepEncEveryRow=*/false, /*gradeSet=*/rw::answergrade::answerGradeOn( cfg.answerGradeSpec ),
-                           /*htmlChurnTally=*/htmlChurnTally.valid() ? &htmlChurnTally : nullptr };
+                           /*htmlChurnTally=*/htmlChurnTally.valid() ? &htmlChurnTally : nullptr, /*notesTreeWitness=*/notesWitness };
 
     // Every verb from here on answers from the built graph: its query and its emit are this scope (the self-profile's
     // "after the graph" share; the verbs' own scopes nest inside it).
