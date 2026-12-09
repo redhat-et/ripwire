@@ -2452,7 +2452,7 @@ struct ResolveWorker : ResolveRefs
                 else if( const ReceiverEvidence::DispatchReceiver recv = recvEv.dispatchReceiverOf( r );
                          recv.type != kNoNode && !( langFacts( r.lang ).contractSignaturesUnindexed && StdMemberGate::tableIndexOf( r ) != StdMemberGate::kNotStd ) )
                 {
-                    IfaceDispatchAnswer ans = ifaceTier.answer( recv.type, r.calleeName );
+                    IfaceDispatchAnswer ans = ifaceTier.answer( recv.type, r.calleeName, r );
                     for( NodeId c : ans.cand )
                     {
                         if( langCompatible( ing.symbols[ c ].lang, r.lang ) && sameRoot( c, r.fileId ) )

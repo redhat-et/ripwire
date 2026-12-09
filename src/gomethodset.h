@@ -49,7 +49,54 @@ struct GoSig
     std::vector<std::string> results;
 };
 
-inline constexpr char kGoTypeParam = '\x01';   // a type parameter's canonical spelling: matches any entry
+inline constexpr char kGoTypeParam = '\x01';   // a type parameter's canonical spelling, then its position byte: matches any entry
+inline constexpr char kGoTypeParamIndexBase = '0';   // the position byte: '0' + the parameter's index in the declaring list
+inline constexpr std::size_t kGoTypeParamMax = 64;   // a list longer than this is unread (the position byte stays printable)
+
+// does canonical spelling `t` hold a type parameter
+inline bool goHasTypeParam( std::string_view t ) noexcept
+{
+    return t.find( kGoTypeParam ) != std::string_view::npos;
+}
+inline bool goSigHasTypeParam( const GoSig& sig ) noexcept
+{
+    return std::ranges::any_of( sig.params, goHasTypeParam ) || std::ranges::any_of( sig.results, goHasTypeParam );
+}
+
+// `sig` with each type parameter slot replaced by the canonical spelling of its type argument (`args[i]` for parameter i);
+// unread when a slot's position has no argument. A slot an argument fills with the caller's own type parameter stays one.
+inline GoSig goSubstituted( const GoSig& sig, std::span<const std::string> args )
+{
+    GoSig      out{ sig.read, {}, {} };
+    const auto fill = [ & ]( const std::vector<std::string>& from, std::vector<std::string>& to )
+    {
+        for( const std::string& t : from )
+        {
+            std::string& s = to.emplace_back();
+            for( std::size_t i = 0; i < t.size(); ++i )
+            {
+                const std::size_t at = i + 1 < t.size() && t[ i ] == kGoTypeParam ? std::size_t( t[ i + 1 ] - kGoTypeParamIndexBase ) : kGoTypeParamMax;
+                if( t[ i ] != kGoTypeParam )
+                {
+                    s.push_back( t[ i ] );
+                }
+                else if( at < args.size() )
+                {
+                    s.append( args[ at ] );
+                    ++i;
+                }
+                else
+                {
+                    out.read = false;
+                    return;
+                }
+            }
+        }
+    };
+    fill( sig.params, out.params );
+    fill( sig.results, out.results );
+    return out;
+}
 
 // Go's identical-signature test, a type parameter on either side matching any entry (a generic interface compares arity there)
 inline bool goSigMatches( const GoSig& a, const GoSig& b ) noexcept
@@ -205,6 +252,12 @@ public:
         const bool  ok = type( rest, one );
         results.push_back( std::move( one ) );
         return ok;
+    }
+
+    // one written type (`int`, `pkg.T`, `[]T`) into its canonical spelling; false: unread
+    bool typeOf( std::string_view s, std::string& out ) const
+    {
+        return type( s, out );
     }
 
 private:
@@ -396,10 +449,12 @@ private:
     {
         const bool             qualified = whole.size() > first.size();
         const std::string_view cls       = qualified ? whole.substr( first.size() + 1 ) : whole;
-        if( !qualified && std::ranges::contains( typeParams_, cls ) )
+        if( const auto tp = std::ranges::find( typeParams_, cls ); !qualified && tp != typeParams_.end() )
         {
+            const std::size_t index = std::size_t( tp - typeParams_.begin() );
             out.push_back( kGoTypeParam );
-            return true;
+            out.push_back( char( kGoTypeParamIndexBase + char( std::min( index, kGoTypeParamMax ) ) ) );
+            return index < kGoTypeParamMax;
         }
         if( const NodeId c = types_.goResultClass( fileId_, at_, qualified ? whole : std::string_view{}, cls ); c != kNoNode )
         {
@@ -481,7 +536,11 @@ public:
     // `callee` called on a receiver typed `type`: the declarations of `callee` in the interface's set, then the bodies of `callee`
     // of every in-tree type implementing it, into `out`. `type` is the interface, or a Go type that holds no `callee` of its own
     // and promotes it from exactly one embedded interface (a struct embedding `fwksched.Scorer`). false: no closed set answers.
-    bool dispatch( NodeId type, std::string_view callee, std::vector<NodeId>& out ) const
+    // A member whose signature holds the interface's type parameter is compared after substituting the type arguments the
+    // receiver's declaration writes (`g Getter[int]`, a parameter of the calling function: receiverTypeArgs); with none to read, or a
+    // slot still a type parameter after it (`g Getter[T]` in a generic caller), no closed set answers: a type parameter is never
+    // proof of a match (CR #1023: `StringBox.Get() string` was proven for a `Getter[int]` call).
+    bool dispatch( NodeId type, std::string_view callee, const Reference& call, std::vector<NodeId>& out ) const
     {
         const Symbol& t     = ing_.symbols[ type ];
         const NodeId  iface = t.kind == SymKind::Interface ? type : promotingInterface( t.name, recvEv_.types.dirOf( t.fileId ), callee );
@@ -495,14 +554,21 @@ public:
         {
             return false;
         }
-        if( m->decl != kNoNode )
+        std::string argsKey;   // the type arguments the set was instantiated with, for implements' memo; empty when none
+        MethodSet   inst = set;
+        if( !instantiate( inst, iface == type ? &call : nullptr, ing_.symbols[ iface ].name, argsKey ) )
         {
-            out.push_back( m->decl );
+            return false;
+        }
+        const Member& want = inst.members[ std::size_t( m - set.members.begin() ) ];
+        if( want.decl != kNoNode )
+        {
+            out.push_back( want.decl );
         }
         for( NodeId b : bodiedNamed( callee ) )
         {
             const Symbol& s = ing_.symbols[ b ];
-            if( goSigMatches( sigOf( b ), m->sig ) && implements( set, iface, recvEv_.ownerClass[ b ], recvEv_.types.dirOf( s.fileId ) ) )
+            if( goSigMatches( sigOf( b ), want.sig ) && implements( inst, iface, argsKey, recvEv_.ownerClass[ b ], recvEv_.types.dirOf( s.fileId ) ) )
             {
                 out.push_back( b );
             }
@@ -512,6 +578,133 @@ public:
 
 private:
     static constexpr std::size_t kPromoteDepth = 4;   // embedded levels a promotion walk reads
+
+    // ---- a receiver's type arguments ---------------------------------------------------------------------------------
+    // `set` (interface `iface`'s) with its type parameters replaced by the arguments `call`'s receiver is declared with, and those
+    // arguments into `argsKey`; a set with none is left as it is. false: a member holds a type parameter and no argument for it
+    // could be read (`call` null: the receiver promotes the interface, and an embedded field's arguments are not read), or a slot
+    // is still a type parameter after the substitution.
+    bool instantiate( MethodSet& set, const Reference* call, std::string_view iface, std::string& argsKey ) const
+    {
+        if( std::ranges::none_of( set.members, [ ]( const Member& k ) { return goSigHasTypeParam( k.sig ); } ) )
+        {
+            return true;
+        }
+        const std::optional<std::vector<std::string>> args = call != nullptr ? receiverTypeArgs( *call, iface ) : std::nullopt;
+        if( !args )
+        {
+            return false;
+        }
+        for( Member& k : set.members )
+        {
+            k.sig = goSubstituted( k.sig, *args );
+            if( !k.sig.read || goSigHasTypeParam( k.sig ) )
+            {
+                return false;
+            }
+        }
+        for( const std::string& a : *args )
+        {
+            argsKey.append( a ).push_back( '\x1e' );
+        }
+        return true;
+    }
+    // The type arguments `call`'s receiver root is declared with, in canonical spellings: the root must be a parameter of the
+    // calling Go function written `name Iface[A, B]` (`iface` the interface's name). nullopt for anything else (a local, a
+    // field path, a pointer, a bare or differently named type): the caller declines.
+    std::optional<std::vector<std::string>> receiverTypeArgs( const Reference& call, std::string_view iface ) const
+    {
+        const ReceiverEvidence::Chain ch = ReceiverEvidence::chainOf( call );
+        if( !ch.valid || !ch.path.empty() || !ch.ctor.empty() || ch.root.empty() || call.fromSymbol >= ing_.symbols.size() )
+        {
+            return std::nullopt;
+        }
+        const Symbol& fn = ing_.symbols[ call.fromSymbol ];
+        const std::optional<std::string> text = fn.lang == Lang::Go ? docparse::detail::readWholeFile( diskPath( ing_, fn.fileId ) ) : std::nullopt;
+        const std::size_t end = text ? std::min<std::size_t>( fn.endByte > fn.sigEndByte ? fn.sigEndByte : fn.endByte, text->size() ) : 0;
+        if( !text || fn.sigStartByte >= end )
+        {
+            return std::nullopt;
+        }
+        std::string sig( text->substr( fn.sigStartByte, end - fn.sigStartByte ) );
+        gosig::blankComments( sig );
+        std::vector<std::string_view> typeParams;   // the caller's own: an argument naming one stays a type parameter
+        const std::optional<std::string_view> params = paramListOf( sig, fn.name, typeParams );
+        const std::optional<std::string_view> written = params ? paramTypeOf( *params, ch.root ) : std::nullopt;
+        const std::size_t open = written ? written->find( '[' ) : std::string_view::npos;
+        if( open == std::string_view::npos || gosig::matchClose( *written, open, '[', ']' ) + 1 != written->size() )
+        {
+            return std::nullopt;
+        }
+        const std::string_view named = written->substr( 0, open );
+        if( named.substr( named.find_last_of( '.' ) + 1 ) != iface )   // npos + 1 == 0: the whole name
+        {
+            return std::nullopt;
+        }
+        const GoSigReader        reader( ing_, recvEv_.types, fn.fileId, fn.sigStartByte, typeParams );
+        std::vector<std::string> args;
+        for( std::string_view arg : gosig::entries( written->substr( open + 1, written->size() - open - 2 ) ) )
+        {
+            if( !reader.typeOf( arg, args.emplace_back() ) )
+            {
+                return std::nullopt;
+            }
+        }
+        return args;
+    }
+    // `func [( recv )] name [TypeParams] ( params ) …`: the inside of the parameter list, with the receiver's and the function's own
+    // type parameters into `typeParams`; nullopt when the shape is not that
+    static std::optional<std::string_view> paramListOf( std::string_view sig, std::string_view name, std::vector<std::string_view>& typeParams )
+    {
+        if( !sig.starts_with( "func" ) || ( sig.size() > 4 && namesplit::isIdentChar( sig[ 4 ] ) ) )
+        {
+            return std::nullopt;
+        }
+        std::size_t p = gosig::skipSpace( sig, 4 );
+        if( p < sig.size() && sig[ p ] == '(' )
+        {
+            const std::size_t close = gosig::matchClose( sig, p, '(', ')' );
+            receiverTypeParams( sig.substr( p, close - p ), typeParams );
+            p = gosig::skipSpace( sig, close + 1 );
+        }
+        if( sig.substr( p, name.size() ) != name )
+        {
+            return std::nullopt;
+        }
+        p = gosig::skipSpace( sig, p + name.size() );
+        if( p < sig.size() && sig[ p ] == '[' )
+        {
+            const std::size_t close = gosig::matchClose( sig, p, '[', ']' );
+            gosig::typeParamNames( sig.substr( p + 1, close - std::min( close, p + 1 ) ), typeParams );
+            p = gosig::skipSpace( sig, close + 1 );
+        }
+        if( p >= sig.size() || sig[ p ] != '(' )
+        {
+            return std::nullopt;
+        }
+        const std::size_t close = gosig::matchClose( sig, p, '(', ')' );
+        return close < sig.size() ? std::optional<std::string_view>( sig.substr( p + 1, close - p - 1 ) ) : std::nullopt;
+    }
+    // the written type of parameter `root` in a parameter list's inside (`a, g Getter[int]`: bare names share the next type)
+    static std::optional<std::string_view> paramTypeOf( std::string_view params, std::string_view root )
+    {
+        bool waiting = false;   // `root` was a bare name: the next written type is its
+        for( std::string_view e : gosig::entries( params ) )
+        {
+            const std::size_t      w    = gosig::identEnd( e, 0 );
+            const std::string_view rest = gosig::trimView( e.substr( w ) );
+            if( rest.empty() )
+            {
+                waiting = waiting || e == root;
+                continue;
+            }
+            if( waiting || e.substr( 0, w ) == root )
+            {
+                return rest;
+            }
+        }
+        return std::nullopt;
+    }
 
     // ---- an interface's set ------------------------------------------------------------------------------------------
     MethodSet buildSet( NodeId iface ) const
@@ -597,13 +790,13 @@ private:
 
     // ---- a type's set ------------------------------------------------------------------------------------------------
     // does the type named `type` in package directory `dir` hold every member of `set` (interface `iface`'s)
-    bool implements( const MethodSet& set, NodeId iface, std::string_view type, std::string_view dir ) const
+    bool implements( const MethodSet& set, NodeId iface, std::string_view argsKey, std::string_view type, std::string_view dir ) const
     {
         if( type.empty() )
         {
             return false;
         }
-        key_.assign( std::to_string( iface ) ).push_back( '\x1f' );
+        key_.assign( std::to_string( iface ) ).append( argsKey ).push_back( '\x1f' );
         key_.append( type ).push_back( '\x1f' );
         key_.append( dir );
         if( const auto hit = implMemo_.find( key_ ); hit != implMemo_.end() )
@@ -639,7 +832,9 @@ private:
 
     static bool setHolds( const MethodSet& set, const Member& m )
     {
-        return set.closed && std::ranges::any_of( set.members, [ & ]( const Member& k ) { return k.name == m.name && goSigMatches( k.sig, m.sig ); } );
+        // an embedded interface's member still holding its own type parameter (a struct embedding `Getter[string]` is read by name,
+        // without its arguments) proves nothing
+        return set.closed && std::ranges::any_of( set.members, [ & ]( const Member& k ) { return k.name == m.name && !goSigHasTypeParam( k.sig ) && goSigMatches( k.sig, m.sig ); } );
     }
 
     // the one class each embedded field of the type named `type` names; none when another package declares a type of
