@@ -34,6 +34,13 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-09, train integration/train-072b (23 lanes incl. GO-DISPATCH, PRECR fixes, on main 13b5d56ff): RE-PINNED ONCE with
+#   UPDATE_GOLDEN=1 on the train tip (re-verified after the last src commit); the members' own pins (torch-op-bridge,
+#   resolver-gaps-r, qd-kinds-land-r, minified-lex/-neutral) are not taken.
+#   Watched text: kCacheVersion and kIngestCacheVersionMirror 60 -> 64 (one bump above the lanes' 61-63: leaner-blob row
+#   codec, minified-lex FileHealth, minified-neutral pruned-lex family, py-receivers rows); kParserVer and
+#   kIngestParserVerMirror 372 -> 382 (rich 383; above the lanes' 374-380); the QD-KINDS refactor of computeSnapshot
+#   (refactor only, as its own entries below say). kQSnapCacheScheme unchanged (52). Hash ebce2370e4…eff2aa45.
 # 2026-12-08, lane/torch-op-bridge (TORCH-OP-BRIDGE): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 372 -> 378 (rich 379; TorchOp aliases + the Python torch.ops chain are an extraction change).
 #   Nothing else moved: the same tree with kParserVer set back to 372 matches the train-072 pin 01dcce221b… exactly.
