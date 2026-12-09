@@ -2252,11 +2252,16 @@ inline constexpr std::string_view kPyBindingParents[]      = { "parameters",    
 inline constexpr std::string_view kPyLeftBindingParents[]  = { "assignment", "augmented_assignment", "for_statement", "for_in_clause" };
 inline constexpr std::string_view kPyNameBindingParents[]  = { "default_parameter", "typed_default_parameter", "named_expression" };
 
-// Is `id` an identifier spelling `head` that binds it in its function?
+// Is `id` an identifier spelling `head` that binds it in its function? The kind and text tests run first: they reject nearly every node
+// of a function body, and the parent climb they spare is the dearer step.
 inline bool pyBindsNameAt( TSNode id, std::string_view head, std::string_view src ) noexcept
 {
+    if( !kindIs( ts_node_type( id ), "identifier" ) || nodeTextOf( id, src ) != head )
+    {
+        return false;
+    }
     const TSNode parent = parentOf( id );
-    if( ts_node_is_null( parent ) || !kindIs( ts_node_type( id ), "identifier" ) || nodeTextOf( id, src ) != head )
+    if( ts_node_is_null( parent ) )
     {
         return false;
     }
@@ -2265,14 +2270,40 @@ inline bool pyBindsNameAt( TSNode id, std::string_view head, std::string_view sr
         || ( isOneOf( pt, kPyNameBindingParents ) && ts_node_eq( fieldChild( parent, NodeField::Name ), id ) );
 }
 
+// PY-RAISE-CTOR's per-file memo (one per captureTagsFacts pass: TagsFile::pyRaiseMemo). Every bare raise of a function asks the same two
+// questions, whose answers do not depend on where the raise sits: does this function definition bind the raised name (keyed by the
+// function's start byte and the name), and does the module bind it (keyed by the classes flag and the name)? Without the memo a
+// function of N bare raises walked its whole body N times (10 000 raises: 227 s against 0.7.1's 1.4 s).
+struct PyRaiseBindMemo
+{
+    HashMap<std::string, char> functionBinds;
+    HashMap<std::string, char> moduleBinds;
+};
+
+// The answer `compute()` gives for `key`, computed once per key in `memo`.
+template <typename Compute>
+inline bool memoizedAnswer( HashMap<std::string, char>& memo, std::string key, Compute&& compute )
+{
+    const auto [ it, inserted ] = memo.try_emplace( std::move( key ), char( 0 ) );
+    if( inserted )
+    {
+        it->second = compute() ? char( 1 ) : char( 0 );
+    }
+    return it->second != 0;
+}
+
 // Does a function enclosing `node` bind `head` itself (a parameter, an assignment, `except E as head`, a loop target)? Then a
 // `raise head` there raises that local value, whatever the module binds.
-inline bool pyEnclosingFunctionBinds( TSNode node, std::string_view head, std::string_view src )
+inline bool pyEnclosingFunctionBinds( TSNode node, std::string_view head, std::string_view src, PyRaiseBindMemo& memo )
 {
     for( TSNode up = parentOf( node ); !ts_node_is_null( up ); up = parentOf( up ) )
     {
-        if( kindIs( ts_node_type( up ), "function_definition" )
-            && anyChildBelow( up, /*maxDepth=*/ -1, /*namedOnly=*/ true, [ & ]( TSNode c ) { return pyBindsNameAt( c, head, src ); } ) )
+        if( !kindIs( ts_node_type( up ), "function_definition" ) )
+        {
+            continue;
+        }
+        const auto walk = [ & ] { return anyChildBelow( up, /*maxDepth=*/ -1, /*namedOnly=*/ true, [ & ]( TSNode c ) { return pyBindsNameAt( c, head, src ); } ); };
+        if( memoizedAnswer( memo.functionBinds, std::to_string( ts_node_start_byte( up ) ).append( "#" ).append( head ), walk ) )
         {
             return true;
         }
@@ -2280,13 +2311,20 @@ inline bool pyEnclosingFunctionBinds( TSNode node, std::string_view head, std::s
     return false;
 }
 
-// Keep the `raise X` / `raise m.X` capture whose @name is `name` as the call `X()`?
-inline bool pyRaiseNamesModuleBinding( TSNode root, TSNode name, std::string_view src )
+// Keep the `raise X` / `raise m.X` capture whose @name is `name` as the call `X()`? The module test runs first: a name the module does
+// not bind (a builtin, an exception instance) needs no function walk at all.
+inline bool pyRaiseNamesModuleBinding( TSNode root, TSNode name, std::string_view src, PyRaiseBindMemo& memo )
 {
     const TSNode           access = parentOf( name );
     const bool             dotted = !ts_node_is_null( access ) && kindIs( ts_node_type( access ), "attribute" );
     const std::string_view head   = nodeTextOf( dotted ? fieldChild( access, NodeField::Object ) : name, src );
-    return !head.empty() && !pyEnclosingFunctionBinds( name, head, src ) && pyModuleScopeBinds( root, head, /*classes=*/ !dotted, src, 0 );
+    if( head.empty() )
+    {
+        return false;
+    }
+    const auto moduleBinds = [ & ] { return pyModuleScopeBinds( root, head, /*classes=*/ !dotted, src, 0 ); };
+    return memoizedAnswer( memo.moduleBinds, std::string( dotted ? "m#" : "c#" ).append( head ), moduleBinds )
+        && !pyEnclosingFunctionBinds( name, head, src, memo );
 }
 
 

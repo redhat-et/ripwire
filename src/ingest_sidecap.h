@@ -2216,7 +2216,8 @@ enum class TagsCapture : std::uint8_t { Full, DefinitionsOnly, DefinitionsAndSha
 // load-bearing order (its own comment lists it); then the definition arm writes each RawDef field in exactly one step, and the
 // reference arm qualifies one RawRef. Every fact is decided as the single loop body this replaced decided it: byte-identical output.
 
-// One file's facts, read by every step. Nothing here is written during the pass.
+// One file's facts, read by every step. Nothing here is written during the pass but pyRaiseMemo, a cache whose every answer is the one
+// a recomputation gives.
 struct TagsFile
 {
     const LangEntry&     le;
@@ -2228,6 +2229,7 @@ struct TagsFile
     bool                 full;           // TagsCapture::Full: references, imports and the def arm's IS-A / HAS-A / macro-body edges too
     bool                 shape;          // the callables' cc_walk facts (Full or DefinitionsAndShape)
     bool                 fileHasError;   // extent honesty: the recovered-bit walk (parseRecoveredBits) only exists in a file the parser had to recover
+    PyRaiseBindMemo&     pyRaiseMemo;    // PY-RAISE-CTOR: the bare-raise binding answers, once per (function, name) and (module, name)
 };
 
 // Where the pass writes. A step that takes a TagsSinks& may append to these; no other step can.
@@ -3200,7 +3202,7 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
 // import (ingest_binds.h pyRaiseNamesModuleBinding): it may raise an instance, so it is no construction call.
 inline bool isUnboundRaiseCapture( const TagsFile& file, const TagsMatch& m )
 {
-    return m.refCap == "reference.raise" && !pyRaiseNamesModuleBinding( file.root, m.name.node, file.src );
+    return m.refCap == "reference.raise" && !pyRaiseNamesModuleBinding( file.root, m.name.node, file.src, file.pyRaiseMemo );
 }
 
 // The reference captures that are not a plain use-site, each ending the match: an element access names its receiver class's
@@ -3558,8 +3560,10 @@ void captureTagsFacts( TSQueryCursor* cursor, const LangEntry& le, std::uint32_t
     elixir.shortfall = &shortfall;
     if( le.lang == Lang::Elixir ) { elixir.prepare( cursor, query, root, src, fileId, binds, includes, refs ); }
 
-    const TagsFile file{ .le = le, .fileId = fileId, .src = src, .root = root, .elixir = elixir, .fileStem = fileStem,
-                         .full = mode == TagsCapture::Full, .shape = mode != TagsCapture::DefinitionsOnly, .fileHasError = ts_node_has_error( root ) };
+    PyRaiseBindMemo pyRaiseMemo;
+    const TagsFile  file{ .le = le, .fileId = fileId, .src = src, .root = root, .elixir = elixir, .fileStem = fileStem,
+                          .full = mode == TagsCapture::Full, .shape = mode != TagsCapture::DefinitionsOnly, .fileHasError = ts_node_has_error( root ),
+                          .pyRaiseMemo = pyRaiseMemo };
     TagsSinks      sinks{ .defs = defs, .refs = refs, .binds = binds, .includes = includes, .shortfall = shortfall };
     {
         PROFILE_SCOPE_DESCRIBE( "ingest/extractFile: tags query exec+captures" );

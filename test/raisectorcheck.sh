@@ -17,6 +17,11 @@
 # binding forms the walk does not read (`global X` inside a function, `del X`) are not seen.
 #
 # Each negative arm's decoy is live: the premise arm binds `pkg.other.ValueError` and `pkg.errors.Err` through real calls.
+#
+# SCALING (CR #1023): S1 a function of N bare `raise Err` costs about what N parenthesized `raise Err()` cost. Every bare raise asks
+# whether its function binds the name (pyEnclosingFunctionBinds walks the whole body) and whether the module does; the per-file memo
+# (ingest_binds.h PyRaiseBindMemo) answers each (function, name) once. Before it the flood was quadratic (10 000 raises: 227 s, 0.7.1
+# 1.4 s). User CPU, never wall; the divisor is floored at 0.05 s. S0 premise: the flood's raises are calls of Err (the walk ran).
 # The gate counts the arms it judged: zero judged arms is a FAIL.
 #
 # Usage:  test/raisectorcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/raisectorcheck.sh
@@ -198,6 +203,31 @@ if callees built_first n4; then
     if has_row n4 LocalError "pkg/app.py:$LOC" && [ "$( grep -c 't="cls"' "$DIR/n4.rows" )" = 1 ]; then ok "N raise e after e = LocalError(): only the construction call's row"
     else no "N built_first: $( tr '\n' ' ' < "$DIR/n4.rows" )"; fi
 fi
+
+echo "== scaling: N bare raises in one function vs N parenthesized ones"
+N=2000
+flood(){ # dir form
+    mkdir -p "$1"
+    printf 'class Err(Exception):\n    pass\n' > "$1/errs.py"
+    { printf 'from errs import Err\n\n\ndef check(x):\n'
+      i=0; while [ $i -lt $N ]; do printf '    if x == %d:\n        raise %s\n' "$i" "$2"; i=$(( i + 1 )); done; } > "$1/big.py"
+}
+flood "$DIR/sflood" "Err"; flood "$DIR/sctl" "Err()"
+ucpu(){ # dir -> user CPU seconds of one cold --callees=check run; the answer into $DIR/$(basename dir).xml
+    local t; t="$( { TIMEFORMAT=%U; time "$BIN" "$1" --no-cache --callees=check > "$DIR/$( basename "$1" ).xml" 2>/dev/null; } 2>&1 )"
+    printf '%s' "$t"
+}
+uf="$( ucpu "$DIR/sflood" )"; uc="$( ucpu "$DIR/sctl" )"
+if grep -q '<s t="cls" n="Err" p="errs.py:1"' "$DIR/sflood.xml" && grep -q '<s t="cls" n="Err" p="errs.py:1"' "$DIR/sctl.xml"; then
+    ok "S0 premise: the flood's $N bare raises and the control's $N calls both bind Err"
+    num='^[0-9]+([.][0-9]+)?$'
+    if ! [[ "$uf" =~ $num && "$uc" =~ $num ]]; then no "S1 the user-CPU readings are not numbers (flood '$uf', control '$uc'): no ratio to judge"
+    else
+        ratio="$( awk -v f="$uf" -v c="$uc" 'BEGIN { d = c < 0.05 ? 0.05 : c; printf "%.1f", f / d }' )"
+        if awk -v r="$ratio" 'BEGIN { exit !( r < 4 ) }'; then ok "S1 $N bare raises cost ${uf}s user vs ${uc}s for the parenthesized control (ratio $ratio < 4)"
+        else no "S1 $N bare raises cost ${uf}s user vs ${uc}s for the parenthesized control (ratio $ratio, want < 4): the bare-raise walk is quadratic"; fi
+    fi
+else no "S0 premise: check does not bind Err in both fixtures (flood: $( grep -o '<s [^>]*>' "$DIR/sflood.xml" | head -2 | tr '\n' ' ' ))"; fi
 
 echo "judged $judged arms"
 [ "$judged" -gt 0 ] || no "the gate judged zero arms"
