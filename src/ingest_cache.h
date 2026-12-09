@@ -3588,8 +3588,9 @@ inline constexpr std::size_t kMinStringEntryBytes     = 1;   // a string table e
 // runtime tripwire: serialize a DEFAULT-CONSTRUCTED row of every family through the real writer functions and ASSUME the
 // byte count matches the hand-pinned constants above. This is the runtime equivalent of the house
 // `static_assert( sizeof(X) == N )` layout tripwire — ByteW's size is only known at runtime, so it can't be a compile-time
-// static_assert. ASSUME is a no-op optimizer hint in release (never costs a shipped run anything); in any debug/ASan build
-// or CI it fires the moment a writer's fixed part changes without updating the matching constant above.
+// static_assert. DASSERT, not ASSUME: each check CALLS the writer (no accessor, so not a promise the optimizer may take,
+// test/selfcheckcheck.sh (C)); release does not evaluate it (never costs a shipped run anything), and in any debug/ASan
+// build or CI it fires the moment a writer's fixed part changes without updating the matching constant above.
 inline void verifyCacheRecordMinimaTripwire()
 {
     RecordStringTable strings;
@@ -3600,16 +3601,16 @@ inline void verifyCacheRecordMinimaTripwire()
         writeRow( probe, strings, cursor, row );
         return probe.b.size();
     };
-    ASSUME( rowBytes( []( ByteW& w, RecordStringTable& s, RowCursor& c, const RawDef& d ) { writeDef( w, s, c, d, 0, nullptr ); }, RawDef{} ) == kMinDefRecordBytes );
-    ASSUME( rowBytes( writeRef, RawRef{} ) == kMinRefRecordBytes );
-    ASSUME( rowBytes( writeInclude, Include{} ) == kMinIncRecordBytes );
-    ASSUME( rowBytes( writeBind, RawBind{} ) == kMinBindRecordBytes );
-    ASSUME( rowBytes( writeFfi, BindingAlias{} ) == kMinFfiRecordBytes );
-    ASSUME( rowBytes( writeRouteDef, RouteDef{} ) == kMinRouteDefRecordBytes );
-    ASSUME( rowBytes( writeRouteUse, RawRouteUse{} ) == kMinRouteUseRecordBytes );
-    ASSUME( rowBytes( writeConstOpen, ConstOpen{} ) == kMinConstOpenRecordBytes );
-    ASSUME( rowBytes( writeConstruct, ConstructHit{} ) == kConstructRecordBytes );
-    ASSUME( rowBytes( writePrunedLex, PrunedLexStats{} ) == kMinPrunedLexRecordBytes );
+    DASSERT( rowBytes( []( ByteW& w, RecordStringTable& s, RowCursor& c, const RawDef& d ) { writeDef( w, s, c, d, 0, nullptr ); }, RawDef{} ) == kMinDefRecordBytes );
+    DASSERT( rowBytes( writeRef, RawRef{} ) == kMinRefRecordBytes );
+    DASSERT( rowBytes( writeInclude, Include{} ) == kMinIncRecordBytes );
+    DASSERT( rowBytes( writeBind, RawBind{} ) == kMinBindRecordBytes );
+    DASSERT( rowBytes( writeFfi, BindingAlias{} ) == kMinFfiRecordBytes );
+    DASSERT( rowBytes( writeRouteDef, RouteDef{} ) == kMinRouteDefRecordBytes );
+    DASSERT( rowBytes( writeRouteUse, RawRouteUse{} ) == kMinRouteUseRecordBytes );
+    DASSERT( rowBytes( writeConstOpen, ConstOpen{} ) == kMinConstOpenRecordBytes );
+    DASSERT( rowBytes( writeConstruct, ConstructHit{} ) == kConstructRecordBytes );
+    DASSERT( rowBytes( writePrunedLex, PrunedLexStats{} ) == kMinPrunedLexRecordBytes );
 }
 // v51: the HEAD's construct count when the record's pool ran no construct pass (ingest.h WantConstructHits): the hits are
 // unknown, not zero. The body then holds a zero count; a --quality-delta ingest treats the record as a miss.
