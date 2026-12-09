@@ -2302,8 +2302,10 @@ inline std::vector<NodeId> pythonDispatchedMethodIds( const IngestResult& ing, c
 // first line that contains its closing text.
 namespace codelines
 {
-// `t` up to its first `#` outside a quoted string (a Python header line's trailing comment cut), trimmed.
-inline std::string_view beforeHashComment( std::string_view t ) noexcept
+// Calls f( k ) for each index k of `t` outside a single- or double-quoted string (inside one, a backslash escapes the next
+// character), and stops at the first call that returns false: the one quoting rule of a Python header line.
+template<class F>
+inline void forEachUnquoted( std::string_view t, F&& f ) noexcept
 {
     char quote = 0;
     for( std::size_t k = 0; k < t.size(); ++k )
@@ -2318,37 +2320,32 @@ inline std::string_view beforeHashComment( std::string_view t ) noexcept
         {
             quote = c;
         }
-        else if( c == '#' )
+        else if( !f( k ) )
         {
-            return lintdetail::trim( t.substr( 0, k ) );
+            return;
         }
     }
-    return t;
+}
+
+// `t` up to its first `#` outside a quoted string (a Python header line's trailing comment cut), trimmed.
+inline std::string_view beforeHashComment( std::string_view t ) noexcept
+{
+    std::size_t cut = t.size();
+    forEachUnquoted( t, [ t, &cut ]( std::size_t k ) { cut = t[k] == '#' ? k : cut; return cut == t.size(); } );
+    return cut == t.size() ? t : lintdetail::trim( t.substr( 0, cut ) );
 }
 
 // Opening minus closing brackets on a line outside quoted strings (a multi-line header closes when this sums to 0), so a
 // default like `x="("` never holds the header open.
 inline int bracketBalance( std::string_view t ) noexcept
 {
-    int  depth = 0;
-    char quote = 0;
-    for( std::size_t k = 0; k < t.size(); ++k )
+    int depth = 0;
+    forEachUnquoted( t, [ t, &depth ]( std::size_t k )
     {
         const char c = t[k];
-        if( quote != 0 )
-        {
-            quote = c == quote ? char( 0 ) : quote;
-            k += c == '\\' ? 1 : 0;
-        }
-        else if( c == '"' || c == '\'' )
-        {
-            quote = c;
-        }
-        else
-        {
-            depth += ( c == '(' || c == '[' || c == '{' ) ? 1 : ( c == ')' || c == ']' || c == '}' ) ? -1 : 0;
-        }
-    }
+        depth += ( c == '(' || c == '[' || c == '{' ) ? 1 : ( c == ')' || c == ']' || c == '}' ) ? -1 : 0;
+        return true;
+    } );
     return depth;
 }
 
