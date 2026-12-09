@@ -70,6 +70,8 @@ inline constexpr CompactLegendSpec kCompactLegendSpecs[] =
     { "r",   "map-diff",   "the ranked map anchored at at=: what the diff touched, the map's row vocabulary" },
     { "r",   "metrics",    "the ranked map with per-symbol metrics" },
     { "r",   "around",     "call neighbourhood of of=: depth= hops, fanout= kept per hop; absent rows lie outside that boundary" },
+    // NOTFOUND-EXTERNAL item 3 (verbs_navigate.h runAround): the not-found answer --around now prints under its own root
+    { "around", "around-miss", "--around found no definition of of=: the not-found answer, nothing listed (exit stays 1)" },
     { "r",   "query",      "lexical-rank map for the query term, the map's row vocabulary" },
     // ── the bundle family (root <ctx>) ──
     { "ctx", "pack-signatures", "the ranked map plus <sigs><d l= n= sc= pure=> signature rows" },
@@ -1551,6 +1553,16 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "module", "module=M: that outside module (the one most importing files name); next= retries with HOST_ROOT, a checkout that defines it, as a second root", false, "path", MapHeaderRead::No, {}, "path" },
     { "imports", "imports=N: the files that import the endpoint that matched nothing from outside", false, "path", MapHeaderRead::No, {}, "path" },
     { "modules", "modules=K: K different outside modules bind the endpoint that matched nothing; module= is the one most files import", false, "path", MapHeaderRead::No, {}, "path" },
+    // NOTFOUND-EXTERNAL item 3: the --around not-found answer (root <around>, key around-miss)
+    { "found", "found=0: no indexed definition matched the selector, nothing listed or counted (zero = none found, not none exists); exit stays 1", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "of", "of=: the name asked for", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "near", "near=: the indexed name to retry with", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "near_renamed", "near_renamed=1: a definition of the selector left a changed file that now defines near= (a rename, not a mention)", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "refused", "refused=N: N definitions fit the selector and it cannot pick one (a refusal, not an absence; found=0 counts the rows listed)", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "external", "external=1: no indexed definition, and the tree imports of= from a module no indexed root holds (a host repo, a third-party package or the standard library)", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "module", "module=M: that outside module (the one most importing files name); next= retries with HOST_ROOT, a checkout that defines it, as a second root", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "imports", "imports=N: the files that import of= from outside", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "modules", "modules=K: K different outside modules bind of=; module= is the one most files import", false, "around", MapHeaderRead::No, {}, "around-miss" },
     { "found", "found=0: no indexed definition matched the selector, nothing listed or counted (zero = none found, not none exists); exit stays 1", false, "defs", MapHeaderRead::No, {}, "defs" },
     { "of", "of=: the name asked for", false, "defs", MapHeaderRead::No, {}, "defs" },
     { "near", "near=: the indexed name to retry with", false, "defs", MapHeaderRead::No, {}, "defs" },

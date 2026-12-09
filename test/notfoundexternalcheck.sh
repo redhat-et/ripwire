@@ -101,6 +101,10 @@ rc="$( run "$PY" --around=init_logger )"
 if [ -s "$DIR/out" ]; then ok "[P-around] stdout is not empty ($( wc -c <"$DIR/out" | tr -d ' ' ) B)"; else no "[P-around] 0 bytes on stdout"; fi
 has "$DIR/out" '<around of="init_logger" found="0" external="1"' "[P-around] the not-found answer, external"
 if [ "$rc" -eq 1 ]; then ok "[C-around] exit status stays 1"; else no "[C-around] exit status $rc"; fi
+rc="$( run "$PY" --around=init_logger --metrics --legend=compact )"   # the skill's own spelling (ripwire-before-you-build)
+has "$DIR/out" 'external="1" module="hostpkg.log"' "[P-around-compact] --legend=compact keeps the not-found answer"
+hasnt "$DIR/err" 'has no compact legend' "[P-around-compact] no 'rerun with --legend=full' refusal"
+has "$DIR/out" 'module=M: that outside module' "[P-around-compact] the compact legend defines module="
 rc="$( run "$PY" --around=zqNoSuchName )"
 has "$DIR/out" '<around of="zqNoSuchName" found="0"' "[P-around] a plain miss answers found=0 too"
 has "$DIR/err" 'ripwire: --around symbol not found: zqNoSuchName' "[C-around] stderr keeps its refusal line"
