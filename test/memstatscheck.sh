@@ -28,8 +28,8 @@
 #   F  the plateau (macOS: phys_footprint): graph-tables cur_mib minus model cur_mib stays under kPlateauMib on the
 #      fixture (red on the whole-family reserve: 23.8 MiB; 16.7 by kind). Linux prints the reading as INFO (glibc's RSS moves with its own thresholds; the bound is the M2's).
 #      A reading printed `unavailable` is never a plateau: macOS FAILS (its reader always answers), elsewhere F is SKIP.
-#   S  the save peak (macOS: phys_footprint; card C1 SAVE-STREAM): on a second, larger generated fixture (240 C++ files, a ~50 MiB
-#      lean blob) the cache write lifts the lifetime peak by at most a quarter of the blob over the parse's own (save-cache peak_mib
+#   S  the save peak (macOS: phys_footprint; card C1 SAVE-STREAM): on a second, larger generated fixture (720 C++ files, a ~50 MiB
+#      blob; 240 files made ~50 MiB before the format-61 row codec cut it ~3x) the cache write lifts the lifetime peak by at most a quarter of the blob over the parse's own (save-cache peak_mib
 #      minus pool-join peak_mib). Building the whole blob in one doubling std::string lifts it by 33 MiB on a 50 MiB blob (red,
 #      M2 11-11); the windowed writer by 0. The parse's peak sits ~68 MiB above the pool join's cur_mib here, so that pair can not
 #      bound the save on a fixture a gate can afford. The premise (the blob is at least 40 MiB, both lines seen once) is counted first.
@@ -221,7 +221,7 @@ REPO2="$TMP/repo2"; mkdir -p "$REPO2/cpp"
 python3 - "$REPO2" <<'PY2'
 import sys, os
 root = sys.argv[1]
-for f in range( 240 ):
+for f in range( 720 ):
     out = [ f"struct Widget{f} {{ void run(); int size; }};" ]
     for fn in range( 50 ):
         body = [ f"    Widget{f} w{v}; w{v}.run(); int n{v} = {v};" for v in range( 25 ) ]
