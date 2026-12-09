@@ -355,6 +355,7 @@ for _g in \
     benchxmlpathcheck \
     binoverridecheck \
     blindspotcheck \
+    blobcodeccheck \
     bm25boundcheck \
     bm25check \
     bodiesshowncheck \

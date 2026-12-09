@@ -10,6 +10,7 @@
 #include <memory>            // std::unique_ptr — CacheRecords holds its open frame
 #include <optional>          // std::optional — cacheBlobIdentity: "this blob's identity" vs "there is no blob to identify"
 #include <limits>            // std::numeric_limits — saturatedTo
+#include <deque>             // std::deque — RecordStringTable keeps a composed text at a stable address (format 61)
 
 // ingest_cache.h — the raw-facts model + incremental cache, moved VERBATIM from ingest.cpp in the
 // 2026-08-29 split: RawDef (the pre-id-assignment definition record), the extraction identity
@@ -172,7 +173,11 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 60;           // 60: lane qd-debug-leftover — the construct hits gain the debug-print shape tag
+constexpr std::uint32_t kCacheVersion = 61;           // 61: lane leaner-blob — the COMPACT ROW CODEC (see the note above RowCursor): every family's
+                                                      //     rows carry varint/zigzag-delta numbers, one presence mask and string-table
+                                                      //     indices, and the record gains its string table after the subtoken dictionary.
+                                                      //     openclaw (66k files) 974.0 MB -> 342.9 MB (-64.8 %); every field exact.
+                                                      // 60: lane qd-debug-leftover — the construct hits gain the debug-print shape tag
                                                       //     (lintrules.h kConstructShapeTags, appended); an older record lacks those hits.
                                                       // 59: #995 CYCLE-TYPECHECK-EXCLUDE — an include record gains the isDeferred u8 (Include::isDeferred,
                                                       //     after the target): a Python import under `if TYPE_CHECKING:` or in a function body.
@@ -2681,6 +2686,22 @@ struct ByteW
     // The narrow ints written through it are explicit little-endian (see writeDef), so the width-packed
     // postings fields read back identically on either endianness the kArtifactArch guard admits.
     char* extend( std::size_t n ) { const std::size_t off = b.size(); b.resize( off + n ); return b.data() + off; }
+    // FORMAT 61 row codec (see the note above RecordStringTable): an LEB128 varint, and a u32 as a zigzag varint delta
+    // from `base` — exact for any pair of u32 values.
+    void vu( std::uint64_t v )
+    {
+        while( v >= 0x80u )
+        {
+            b.push_back( char( std::uint8_t( v ) | 0x80u ) );
+            v >>= 7;
+        }
+        b.push_back( char( v ) );
+    }
+    void vdelta( std::uint32_t v, std::uint32_t base )
+    {
+        const std::int64_t delta = std::int64_t( v ) - std::int64_t( base );
+        vu( delta >= 0 ? std::uint64_t( delta ) << 1 : ( std::uint64_t( -delta ) << 1 ) - 1 );
+    }
 };
 struct ByteR
 {
@@ -2702,7 +2723,8 @@ struct ByteR
         if( !VALIDATE( v < count ) )
         {
             DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
-                      "ingest: cache record carries a field past its range (an enum byte past its last enumerator, or a 16-bit field wider than 16 bits) — cache treated as corrupt" );
+                      "ingest: cache record carries a field past its range (an enum byte past its last enumerator, a number wider than its field, a varint "
+                      "longer than 64 bits, a presence bit past its family's fields, a string index past its record's table) — cache treated as corrupt" );
             ok = false;
             return false;
         }
@@ -2736,124 +2758,509 @@ struct ByteR
         }
         return std::uint16_t( v );
     }
+    // FORMAT 61 row codec: ByteW::vu's LEB128 varint. More than ten bytes, or a tenth byte past bit 63, is corruption.
+    std::uint64_t vu64()
+    {
+        std::uint64_t v = 0;
+        for( unsigned shift = 0; shift < 64; shift += 7 )
+        {
+            if( p >= end )
+            {
+                ok = false;
+                return 0;
+            }
+            const std::uint8_t byte = std::uint8_t( *p++ );
+            v |= std::uint64_t( byte & 0x7Fu ) << shift;
+            if( ( byte & 0x80u ) == 0 )
+            {
+                return fitsBelow( shift < 63 ? 0u : byte, 2u ) ? v : 0;
+            }
+        }
+        fitsBelow( 1u, 1u );   // an eleventh byte: no 64-bit value is spelled that long
+        return 0;
+    }
+    // The checked narrow reads of a varint (hazardpatterncheck rule D): a value wider than its field is corruption.
+    std::uint32_t vu32()
+    {
+        std::uint64_t v = vu64();
+        if( !fitsBelow( v, 0x100000000ull ) )
+        {
+            v = 0;
+        }
+        return std::uint32_t( v );
+    }
+    std::uint16_t vu16()
+    {
+        std::uint64_t v = vu64();
+        if( !fitsBelow( v, 0x10000u ) )
+        {
+            v = 0;
+        }
+        return std::uint16_t( v );
+    }
+    std::uint8_t vu8()
+    {
+        std::uint64_t v = vu64();
+        if( !fitsBelow( v, 0x100u ) )
+        {
+            v = 0;
+        }
+        return std::uint8_t( v );
+    }
+    // ByteW::vdelta's inverse: a delta whose magnitude, or whose sum with `base`, leaves u32 is corruption.
+    std::uint32_t vdelta32( std::uint32_t base )
+    {
+        const std::uint64_t zigzag = vu64();
+        if( !fitsBelow( zigzag >> 1, 0x100000000ull ) )
+        {
+            return 0;
+        }
+        const std::int64_t magnitude = std::int64_t( zigzag >> 1 );
+        const std::int64_t value     = ( zigzag & 1u ) != 0 ? std::int64_t( base ) - magnitude - 1 : std::int64_t( base ) + magnitude;
+        return fitsBelow( std::uint64_t( value ), 0x100000000ull ) ? std::uint32_t( value ) : 0;
+    }
+    // A row's presence mask: a bit past the family's last field is corruption.
+    std::uint64_t maskBelow( unsigned bitCount )
+    {
+        const std::uint64_t mask = vu64();
+        return fitsBelow( mask, std::uint64_t( 1 ) << bitCount ) ? mask : 0;
+    }
+    // A string field: its index into the record's string table (readStringTable). An index past the table is corruption.
+    std::string_view strAt( const std::vector<std::string_view>& table )
+    {
+        const std::uint64_t index = vu64();
+        return ok && fitsBelow( index, table.size() ) ? table[ std::size_t( index ) ] : std::string_view{};
+    }
+    // A string table entry: varint length, then the bytes.
+    std::string_view vview()
+    {
+        const std::uint64_t n = vu64();
+        if( !ok || n > std::uint64_t( end - p ) )
+        {
+            ok = false;
+            return {};
+        }
+        const std::string_view s( p, std::size_t( n ) );
+        p += n;
+        return s;
+    }
 };
 
-// withLex (B0.2 / v10 H3): the rich record (every record since format 56, ONE-PARSE) persists each def's doc/body subtoken
+// FORMAT 61 (lane leaner-blob) — the COMPACT ROW CODEC every family shares, one writer and one reader per family for every
+// language. Through format 60 a row spelled each integer as a fixed u32, each flag as a byte and each string as a u32 length
+// plus its bytes, so most of a row was zeros: on openclaw (66k files) the blob was 974 MB, the reference rows 531 MB at
+// ~79 B each. A format-61 row is:
+//   - its ENUM bytes (lang, kind, role, recv, method, tag): one fixed u8 each, read through ByteR::enumU8 as before;
+//   - its POSITIONS as zigzag varint deltas (ByteW::vdelta): startByte and line against the same family's previous row in
+//     this record (RowCursor), an end/name/span against the row's own start — exact for any u32 pair;
+//   - one varint PRESENCE MASK: a bit per optional field (a flag, a nonzero number, a nonempty string, maxBlock10 other
+//     than kTangleNoCap, resultIndex other than kWholeResult), ordered by measured frequency so a typical row's mask is one
+//     or two bytes. A set bit's payload follows, in bit order: a flag has none, a number is a varint, a string is a varint
+//     index into the record's STRING TABLE (RecordStringTable: each distinct string the record's rows carry, once, in
+//     first-use order; it sits right after the subtoken dictionary);
+//   - a def's subtoken postings exactly as format 56 packed them (narrowest index and tf widths), after the row's fields.
+// Every value is exact. The reader refuses a varint past its field's width, a mask bit past the family's last field, a
+// string index past the table and a delta that leaves u32, through the same `ok` path as a short read: that record
+// reparses, the rest of the blob stands. The minima below are each family's default row, checked against the writers by
+// verifyCacheRecordMinimaTripwire.
+struct RowCursor
+{
+    std::uint32_t start = 0;   // the previous row's startByte (0 before the first row of the family in this record)
+    std::uint32_t line  = 0;   // the previous row's line
+};
+
+// The writer half of a record's string table. Keys are views into storage that outlives the record's serialization (the
+// facts' own strings, the TextPool); a text the writer composes on the spot (a registrar qualifier's "@<litAt>" tail) is
+// copied into `owned_` first. A record with many strings drops its map afterwards rather than clearing it, so the next
+// record's clear never sweeps a large bucket array.
+class RecordStringTable
+{
+public:
+    void clear()
+    {
+        order_.clear();
+        owned_.clear();
+        if( ids_.size() > kKeepMapBelow )
+        {
+            ids_ = HashMap<std::string_view, std::uint32_t>{};
+        }
+        else
+        {
+            ids_.clear();
+        }
+    }
+    // The index of `s` (nonempty), added in first-use order. `composed` = `s` dies before the record is written out.
+    std::uint32_t idOf( std::string_view s, bool composed = false )
+    {
+        if( const auto hit = ids_.find( s ); hit != ids_.end() )
+        {
+            return hit->second;
+        }
+        if( composed )
+        {
+            s = owned_.emplace_back( s );
+        }
+        const std::uint32_t id = std::uint32_t( order_.size() );
+        order_.push_back( s );
+        ids_.emplace( s, id );
+        return id;
+    }
+    // u32 count, then each entry as a varint length and its bytes (ByteR::vview)
+    void write( ByteW& w ) const
+    {
+        w.u32( std::uint32_t( order_.size() ) );
+        for( const std::string_view s : order_ )
+        {
+            w.vu( s.size() );
+            w.b.append( s );
+        }
+    }
+
+private:
+    static constexpr std::size_t                  kKeepMapBelow = 4096;
+    std::vector<std::string_view>                 order_;
+    std::deque<std::string>                       owned_;
+    HashMap<std::string_view, std::uint32_t>      ids_;
+};
+
+// One row's presence mask: bit k is on[k].
+template<std::size_t N>
+inline std::uint64_t presenceMask( const std::array<bool, N>& on ) noexcept
+{
+    static_assert( N <= 64, "a presence mask is one varint u64" );
+    std::uint64_t mask = 0;
+    for( std::size_t k = 0; k < N; ++k )
+    {
+        mask |= std::uint64_t( on[ k ] ) << k;
+    }
+    return mask;
+}
+inline bool hasBit( std::uint64_t mask, unsigned bit ) noexcept
+{
+    return ( ( mask >> bit ) & 1u ) != 0;
+}
+
+// withLex (B0.2 / v10 H3): every def row (one record family since format 56, ONE-PARSE) persists the def's doc/body subtoken
 // stats. v10 encoding: the FILE record carries a sorted per-file subtoken DICTIONARY (see saveCache), and
 // each def row stores dict-relative indices at the narrowest width the dict size allows + tfs at the
 // narrowest width this def's max tf needs — exact integers either way (widths chosen from maxima, never
-// lossy), ~3 B/pair instead of the raw 12 B/pair of v9. Every record carries them (one blob family since format 56);
-// writeDef keeps the flag for the minima tripwire, which measures the row with and without the extra.
+// lossy), ~3 B/pair instead of the raw 12 B/pair of v9.
 inline unsigned lexDictIndexWidth( std::size_t dictCount ) noexcept
 {
     return dictCount <= 0x100 ? 1u : dictCount <= 0x10000 ? 2u : 4u;   // indices go up to dictCount-1
 }
 // v50 (CLONES-PERSIST): the def kinds that get a clone key — the kinds findClones compares — as a bit per SymKind
-// (ingest_parsepool.h rawDefCloneKey). The record does not depend on it: every def record carries a presence byte.
+// (ingest_parsepool.h rawDefCloneKey). The record does not depend on it: every def row says whether it carries a key.
 inline constexpr std::uint32_t kCloneKeyKindBits = ( 1u << unsigned( SymKind::Function ) ) | ( 1u << unsigned( SymKind::Method ) );
 static_assert( kSymKindCount <= 32, "kCloneKeyKindBits holds one bit per SymKind" );
-inline void writeDef( ByteW& w, const RawDef& d, bool withLex, std::size_t fileDictCount, const std::uint32_t* rowDictIndex )
+
+// A def row's subtoken postings (present when its token count is nonzero): the tf width byte, then every dict index, then
+// every tf, each at its width. rowDictIndex: this def's precomputed dict indices (saveCache assigns them during the k-way
+// dict merge — no per-hash search here), ascending because the row is sorted. One bulk extend + specialized fill loops per
+// width — no per-byte push_back on this multi-million-pair seam.
+inline void writeDefPostings( ByteW& w, const RawDef& d, std::size_t fileDictCount, const std::uint32_t* rowDictIndex )
 {
-    w.u32( d.line ); w.u32( d.startByte ); w.u32( d.endByte ); w.u32( d.nameByte ); w.u32( d.bodyByte ); w.u32( d.cx ); w.u32( d.ccx ); w.u32( d.loc ); w.u32( d.locals ); w.u32( d.ppAlt ); w.u32( d.humps ); w.u32( d.deepLoc ); w.u32( d.ev ); w.u32( d.params ); w.u32( d.paramsMin ); w.u8( d.maxNest ); w.u8( d.steer ); w.u32( d.deepDispatch ); w.u8( d.nestArmCut ); w.u32( d.maxBlock10 ); w.u8( d.cross ); w.u8( d.arityExact ); w.u8( d.testScope ); w.u8( d.recovered ); w.u8( d.internalLinkage ); w.u8( d.scopeRootsStd ); w.u8( d.entryDecl ); w.u32( d.fnScopeStart ); w.u32( d.fnScopeEnd ); w.u8( std::uint8_t( d.kind ) ); w.u8( std::uint8_t( d.lang ) ); w.str( d.name ); w.str( d.scope );
-    for( const std::uint8_t tagCount : d.evWhy ) { w.u8( tagCount ); }   // 8×u8, fixed order (model.h kEvWhyTagTable)
-    w.u8( d.cloneKey != 0 ? 1 : 0 );                                     // v50: clone-key presence byte (0 = no key), then the key
-    if( d.cloneKey != 0 ) { w.u64( d.cloneKey ); }
-    if( withLex )
+    ASSUME( d.lex.tokenHashes.size() == d.lex.tokenTfs.size() );
+    std::uint32_t maxTf = 0;
+    for( const std::uint32_t tf : d.lex.tokenTfs )
     {
-        ASSUME( d.lex.tokenHashes.size() == d.lex.tokenTfs.size() );
-        w.u32( d.lex.dlWeighted );
-        w.u32( std::uint32_t( d.lex.tokenHashes.size() ) );
-        std::uint32_t maxTf = 0;
-        for( const std::uint32_t tf : d.lex.tokenTfs )
+        if( tf > maxTf )
         {
-            if( tf > maxTf )
-            {
-                maxTf = tf;
-            }
+            maxTf = tf;
         }
-        const unsigned tfWidth  = maxTf <= 0xFFu ? 1u : maxTf <= 0xFFFFu ? 2u : 4u;   // exact-preserving by construction
-        const unsigned idxWidth = lexDictIndexWidth( fileDictCount );
-        w.u8( std::uint8_t( tfWidth ) );
-        // rowDictIndex: this def's precomputed dict indices (saveCache assigns them during the k-way
-        // dict merge — no per-hash search here), ascending because the row is sorted. One bulk extend +
-        // specialized fill loops per width — no per-byte push_back on this multi-million-pair seam.
-        const std::size_t count = d.lex.tokenTfs.size();
-        char*             p     = w.extend( count * ( idxWidth + tfWidth ) );
-        ASSUME( count == 0 || rowDictIndex != nullptr );   // null only with an empty row: verifyCacheRecordMinimaTripwire's probe
-        if( idxWidth == 1 )
+    }
+    const unsigned tfWidth  = maxTf <= 0xFFu ? 1u : maxTf <= 0xFFFFu ? 2u : 4u;   // exact-preserving by construction
+    const unsigned idxWidth = lexDictIndexWidth( fileDictCount );
+    w.u8( std::uint8_t( tfWidth ) );
+    // rowDictIndex: this def's precomputed dict indices (saveCache assigns them during the k-way
+    // dict merge — no per-hash search here), ascending because the row is sorted. One bulk extend +
+    // specialized fill loops per width — no per-byte push_back on this multi-million-pair seam.
+    const std::size_t count = d.lex.tokenTfs.size();
+    char*             p     = w.extend( count * ( idxWidth + tfWidth ) );
+    ASSUME( count == 0 || rowDictIndex != nullptr );   // null only with an empty row: verifyCacheRecordMinimaTripwire's probe
+    if( idxWidth == 1 )
+    {
+        for( std::size_t k = 0; k < count; ++k )
         {
-            for( std::size_t k = 0; k < count; ++k )
-            {
-                *p++ = char( rowDictIndex[k] );
-            }
+            *p++ = char( rowDictIndex[k] );
         }
-        else if( idxWidth == 2 )
+    }
+    else if( idxWidth == 2 )
+    {
+        for( std::size_t k = 0; k < count; ++k )
         {
-            for( std::size_t k = 0; k < count; ++k )
-            {
-                const std::uint32_t v = rowDictIndex[k];
-                p[0] = char( v );
-                p[1] = char( v >> 8 );
-                p += 2;
-            }
+            const std::uint32_t v = rowDictIndex[k];
+            p[0] = char( v );
+            p[1] = char( v >> 8 );
+            p += 2;
         }
-        else
+    }
+    else
+    {
+        for( std::size_t k = 0; k < count; ++k )
         {
-            for( std::size_t k = 0; k < count; ++k )
-            {
-                const std::uint32_t v = rowDictIndex[k];
-                p[0] = char( v );
-                p[1] = char( v >> 8 );
-                p[2] = char( v >> 16 );
-                p[3] = char( v >> 24 );
-                p += 4;
-            }
+            const std::uint32_t v = rowDictIndex[k];
+            p[0] = char( v );
+            p[1] = char( v >> 8 );
+            p[2] = char( v >> 16 );
+            p[3] = char( v >> 24 );
+            p += 4;
         }
-        const std::uint32_t* tfs = d.lex.tokenTfs.data();
-        if( tfWidth == 1 )
+    }
+    const std::uint32_t* tfs = d.lex.tokenTfs.data();
+    if( tfWidth == 1 )
+    {
+        for( std::size_t k = 0; k < count; ++k )
         {
-            for( std::size_t k = 0; k < count; ++k )
-            {
-                *p++ = char( tfs[k] );
-            }
+            *p++ = char( tfs[k] );
         }
-        else if( tfWidth == 2 )
+    }
+    else if( tfWidth == 2 )
+    {
+        for( std::size_t k = 0; k < count; ++k )
         {
-            for( std::size_t k = 0; k < count; ++k )
-            {
-                const std::uint32_t v = tfs[k];
-                p[0] = char( v );
-                p[1] = char( v >> 8 );
-                p += 2;
-            }
+            const std::uint32_t v = tfs[k];
+            p[0] = char( v );
+            p[1] = char( v >> 8 );
+            p += 2;
         }
-        else
+    }
+    else
+    {
+        for( std::size_t k = 0; k < count; ++k )
         {
-            for( std::size_t k = 0; k < count; ++k )
-            {
-                const std::uint32_t v = tfs[k];
-                p[0] = char( v );
-                p[1] = char( v >> 8 );
-                p[2] = char( v >> 16 );
-                p[3] = char( v >> 24 );
-                p += 4;
-            }
+            const std::uint32_t v = tfs[k];
+            p[0] = char( v );
+            p[1] = char( v >> 8 );
+            p[2] = char( v >> 16 );
+            p[3] = char( v >> 24 );
+            p += 4;
         }
     }
 }
+// The def row's presence bits, most frequent first (openclaw: name, dlWeighted and token count on ~every row, loc 96 %,
+// body 70 %, cx 66 %, clone key 64 %, ev 63 %, params 49 %, …). Payloads follow in this order.
+enum DefBit : unsigned
+{
+    kDefName, kDefDlWeighted, kDefTokens, kDefLoc, kDefBody, kDefCx, kDefCloneKey, kDefEv, kDefParams, kDefArityExact,
+    kDefParamsMin, kDefCcx, kDefMaxNest, kDefFnScopeStart, kDefFnScopeEnd, kDefTestScope, kDefScope, kDefLocals, kDefPpAlt,
+    kDefHumps, kDefDeepLoc, kDefSteer, kDefDeepDispatch, kDefNestArmCut, kDefMaxBlock10, kDefCross, kDefRecovered,
+    kDefInternalLinkage, kDefScopeRootsStd, kDefEntryDecl, kDefEvWhy0, kDefBitCount = kDefEvWhy0 + kEvWhyTagCount
+};
+inline void writeDef( ByteW& w, RecordStringTable& strings, RowCursor& cursor, const RawDef& d, std::size_t fileDictCount,
+                      const std::uint32_t* rowDictIndex )
+{
+    DASSERT( d.entryDecl <= 1 );   // a flag: its presence bit is its value
+    w.u8( std::uint8_t( d.kind ) );
+    w.u8( std::uint8_t( d.lang ) );
+    w.vdelta( d.line, cursor.line );
+    w.vdelta( d.startByte, cursor.start );
+    cursor = RowCursor{ d.startByte, d.line };
+    w.vdelta( d.endByte, d.startByte );
+    w.vdelta( d.nameByte, d.startByte );
+    const std::uint32_t        tokens = std::uint32_t( d.lex.tokenHashes.size() );
+    std::array<bool, kDefBitCount> on{};
+    on[ kDefName ] = !d.name.empty();             on[ kDefDlWeighted ] = d.lex.dlWeighted != 0;   on[ kDefTokens ] = tokens != 0;
+    on[ kDefLoc ] = d.loc != 0;                   on[ kDefBody ] = d.bodyByte != 0;               on[ kDefCx ] = d.cx != 0;
+    on[ kDefCloneKey ] = d.cloneKey != 0;         on[ kDefEv ] = d.ev != 0;                       on[ kDefParams ] = d.params != 0;
+    on[ kDefArityExact ] = d.arityExact != 0;     on[ kDefParamsMin ] = d.paramsMin != 0;         on[ kDefCcx ] = d.ccx != 0;
+    on[ kDefMaxNest ] = d.maxNest != 0;           on[ kDefFnScopeStart ] = d.fnScopeStart != 0;   on[ kDefFnScopeEnd ] = d.fnScopeEnd != 0;
+    on[ kDefTestScope ] = d.testScope != 0;       on[ kDefScope ] = !d.scope.empty();             on[ kDefLocals ] = d.locals != 0;
+    on[ kDefPpAlt ] = d.ppAlt != 0;               on[ kDefHumps ] = d.humps != 0;                 on[ kDefDeepLoc ] = d.deepLoc != 0;
+    on[ kDefSteer ] = d.steer != 0;               on[ kDefDeepDispatch ] = d.deepDispatch != 0;   on[ kDefNestArmCut ] = d.nestArmCut != 0;
+    on[ kDefMaxBlock10 ] = d.maxBlock10 != kTangleNoCap;                                          on[ kDefCross ] = d.cross != 0;
+    on[ kDefRecovered ] = d.recovered != 0;       on[ kDefInternalLinkage ] = d.internalLinkage != 0;
+    on[ kDefScopeRootsStd ] = d.scopeRootsStd != 0;                                               on[ kDefEntryDecl ] = d.entryDecl != 0;
+    for( std::size_t k = 0; k < kEvWhyTagCount; ++k )
+    {
+        on[ kDefEvWhy0 + k ] = d.evWhy[ k ] != 0;
+    }
+    w.vu( presenceMask( on ) );
+    // the payloads, in bit order; a zero (absent) field writes nothing, and the entryDecl flag has no payload
+    const std::uint64_t numbers[] = { 0, d.lex.dlWeighted, tokens, d.loc, 0, d.cx, 0, d.ev, d.params, d.arityExact, d.paramsMin, d.ccx,
+                                      d.maxNest, d.fnScopeStart, d.fnScopeEnd, d.testScope, 0, d.locals, d.ppAlt, d.humps, d.deepLoc,
+                                      d.steer, d.deepDispatch, d.nestArmCut, d.maxBlock10, d.cross, d.recovered, d.internalLinkage,
+                                      d.scopeRootsStd };
+    static_assert( std::size( numbers ) == kDefEntryDecl, "one payload slot per DefBit before the entryDecl flag" );
+    for( unsigned bit = 0; bit < kDefEntryDecl; ++bit )
+    {
+        if( !on[ bit ] )
+        {
+            continue;
+        }
+        switch( bit )
+        {
+            case kDefName:     w.vu( strings.idOf( d.name ) ); break;
+            case kDefScope:    w.vu( strings.idOf( d.scope ) ); break;
+            case kDefBody:     w.vdelta( d.bodyByte, d.startByte ); break;
+            case kDefCloneKey: w.u64( d.cloneKey ); break;
+            default:           w.vu( numbers[ bit ] ); break;
+        }
+    }
+    for( const std::uint8_t tagCount : d.evWhy )   // kEvWhyTagCount, fixed order (model.h kEvWhyTagTable)
+    {
+        if( tagCount != 0 )
+        {
+            w.vu( tagCount );
+        }
+    }
+    if( tokens != 0 )
+    {
+        writeDefPostings( w, d, fileDictCount, rowDictIndex );
+    }
+}
+// A def row's postings, mirroring writeDefPostings. False on corruption (r.ok is false then too).
+inline bool readDefPostings( ByteR& r, std::uint32_t tokenCount, const std::vector<std::uint64_t>& fileDict, RawDef& d )
+{
+    const std::uint8_t tfWidth = r.u8();
+    // a corrupt on-disk count/width must never reach resize() (the throw would escape ingest()'s
+    // never-throw contract) — every honest count is bounded by remaining bytes / min pair bytes
+    if( !r.ok || ( tfWidth != 1 && tfWidth != 2 && tfWidth != 4 ) ) { r.ok = false; return false; }
+    const unsigned    idxWidth  = lexDictIndexWidth( fileDict.size() );
+    const std::size_t needBytes = std::size_t( tokenCount ) * ( idxWidth + tfWidth );
+    if( std::size_t( r.end - r.p ) < needBytes ) { r.ok = false; return false; }
+    d.lex.tokenHashes.resize( tokenCount );
+    d.lex.tokenTfs.resize( tokenCount );
+    // decode indices → hashes through the file dict; the dict is strictly ascending (validated at
+    // load) and honest rows store strictly-ascending indices, so the decoded row is sorted — the
+    // invariant the query-time binary search relies on. Violations ⇒ corrupt ⇒ self-healing reparse.
+    // The whole row was bounds-checked ONCE above, so these are tight raw-pointer loops (this is the
+    // warm-path deserialize hot spot — ~1M pairs on a jax-class rich blob).
+    const unsigned char* q         = reinterpret_cast<const unsigned char*>( r.p );
+    const std::uint64_t* dict      = fileDict.data();
+    const std::uint32_t  dictCount = std::uint32_t( fileDict.size() );
+    std::uint64_t*       hashOut   = d.lex.tokenHashes.data();
+    std::uint32_t        prevIndex = 0;
+    bool                 rowOk     = true;
+    const auto decodeIndexRun = [ & ]( auto readOne )
+    {
+        for( std::uint32_t k = 0; k < tokenCount; ++k )
+        {
+            const std::uint32_t dictIndex = readOne();
+            if( dictIndex >= dictCount || ( k > 0 && dictIndex <= prevIndex ) ) { rowOk = false; return; }
+            hashOut[k] = dict[ dictIndex ];
+            prevIndex  = dictIndex;
+        }
+    };
+    if( idxWidth == 1 )
+    {
+        decodeIndexRun( [ & ]() noexcept
+                        { return std::uint32_t( *q++ ); } );
+    }
+    else if( idxWidth == 2 )
+    {
+        decodeIndexRun( [ & ]() noexcept
+                        { const std::uint32_t v = std::uint32_t( q[0] ) | std::uint32_t( q[1] ) << 8; q += 2; return v; } );
+    }
+    else
+    {
+        decodeIndexRun( [ & ]() noexcept
+                        { const std::uint32_t v = std::uint32_t( q[0] ) | std::uint32_t( q[1] ) << 8 | std::uint32_t( q[2] ) << 16 | std::uint32_t( q[3] ) << 24; q += 4; return v; } );
+    }
+    if( !rowOk ) { r.ok = false; return false; }
+    std::uint32_t* tfOut = d.lex.tokenTfs.data();
+    if( tfWidth == 1 )
+    {
+        for( std::uint32_t k = 0; k < tokenCount; ++k )
+        {
+            tfOut[k] = *q++;
+        }
+    }
+    else if( tfWidth == 2 )
+    {
+        for( std::uint32_t k = 0; k < tokenCount; ++k )
+        {
+            tfOut[k] = std::uint32_t( q[0] ) | std::uint32_t( q[1] ) << 8;
+            q += 2;
+        }
+    }
+    else
+    {
+        for( std::uint32_t k = 0; k < tokenCount; ++k )
+        {
+            tfOut[k] = std::uint32_t( q[0] ) | std::uint32_t( q[1] ) << 8 | std::uint32_t( q[2] ) << 16 | std::uint32_t( q[3] ) << 24;
+            q += 4;
+        }
+    }
+    r.p += needBytes;
+    return true;
+}
+inline RawDef readDef( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& cursor, const std::vector<std::uint64_t>& fileDict )
+{
+    RawDef d;
+    d.kind      = r.enumU8<SymKind>( kSymKindCount );
+    d.lang      = r.enumU8<Lang>( kLangCount );
+    d.line      = r.vdelta32( cursor.line );
+    d.startByte = r.vdelta32( cursor.start );
+    cursor      = RowCursor{ d.startByte, d.line };
+    d.endByte   = r.vdelta32( d.startByte );
+    d.nameByte  = r.vdelta32( d.startByte );
+    const std::uint64_t mask = r.maskBelow( kDefBitCount );
+    const auto          has  = [ mask ]( unsigned bit ) { return hasBit( mask, bit ); };
+    std::uint32_t       tokens = 0;
+    // the payloads, in writeDef's bit order; an absent field keeps RawDef's default (0, kTangleNoCap for maxBlock10)
+    if( has( kDefName ) ) { d.name = r.strAt( strings ); }
+    if( has( kDefDlWeighted ) ) { d.lex.dlWeighted = r.vu32(); }
+    if( has( kDefTokens ) ) { tokens = r.vu32(); }
+    if( has( kDefLoc ) ) { d.loc = r.vu32(); }
+    if( has( kDefBody ) ) { d.bodyByte = r.vdelta32( d.startByte ); }
+    if( has( kDefCx ) ) { d.cx = r.vu32(); }
+    if( has( kDefCloneKey ) ) { d.cloneKey = r.u64(); }   // any u64: findClones re-reads and compares every shared key
+    if( has( kDefEv ) ) { d.ev = r.vu16(); }
+    if( has( kDefParams ) ) { d.params = r.vu16(); }
+    if( has( kDefArityExact ) ) { d.arityExact = r.vu8(); }
+    if( has( kDefParamsMin ) ) { d.paramsMin = r.vu16(); }
+    if( has( kDefCcx ) ) { d.ccx = r.vu32(); }
+    if( has( kDefMaxNest ) ) { d.maxNest = r.vu8(); }
+    if( has( kDefFnScopeStart ) ) { d.fnScopeStart = r.vu32(); }
+    if( has( kDefFnScopeEnd ) ) { d.fnScopeEnd = r.vu32(); }
+    if( has( kDefTestScope ) ) { d.testScope = r.vu8(); }
+    if( has( kDefScope ) ) { d.scope = r.strAt( strings ); }
+    if( has( kDefLocals ) ) { d.locals = r.vu32(); }
+    if( has( kDefPpAlt ) ) { d.ppAlt = r.vu16(); }
+    if( has( kDefHumps ) ) { d.humps = r.vu16(); }
+    if( has( kDefDeepLoc ) ) { d.deepLoc = r.vu16(); }
+    if( has( kDefSteer ) ) { d.steer = r.vu8(); }
+    if( has( kDefDeepDispatch ) ) { d.deepDispatch = r.vu16(); }
+    if( has( kDefNestArmCut ) ) { d.nestArmCut = r.vu8(); }
+    if( has( kDefMaxBlock10 ) ) { d.maxBlock10 = r.vu32(); }
+    if( has( kDefCross ) ) { d.cross = r.vu8(); }
+    if( has( kDefRecovered ) ) { d.recovered = r.vu8(); }
+    if( has( kDefInternalLinkage ) ) { d.internalLinkage = r.vu8(); }
+    if( has( kDefScopeRootsStd ) ) { d.scopeRootsStd = r.vu8(); }
+    d.entryDecl = has( kDefEntryDecl ) ? 1 : 0;
+    for( unsigned k = 0; k < kEvWhyTagCount; ++k )
+    {
+        if( has( kDefEvWhy0 + k ) ) { d.evWhy[ k ] = r.vu8(); }
+    }
+    // B2.2: the extractor (ingest_sidecap.h) stores paramsMin only when it is <= params. A record past that rule is
+    // corruption, and a too-high minimum is the UNSAFE direction (the resolver drops a candidate for too few arguments),
+    // so it takes the same one refusal path as a short read: that file reparses and the rest of the blob stands.
+    if( r.ok && !VALIDATE( d.paramsMin <= d.params ) )
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
+                  "ingest: cache def record carries paramsMin above params — cache treated as corrupt" );
+        r.ok = false;
+    }
+    if( r.ok && tokens != 0 )
+    {
+        readDefPostings( r, tokens, fileDict, d );
+    }
+    return d;
+}
 // MEM-R1a: a registrar Value ref's object-literal offset is the row field litAt, but the record still spells it as the qualifier's
-// "@<litAt>" tail (the format every blob since the registrar lane holds), so the blob is byte-identical and no kParserVer moves.
-// Only a Value ref's qualifier is ever split (its text is "<scope><shadow>", two characters, from emitValueRef): a call's written
-// qualifier keeps any '@' it has.
-inline void writeRefQualifier( ByteW& w, const RawRef& r )
+// "@<litAt>" tail (the format every blob since the registrar lane holds). Only a Value ref's qualifier is ever split (its text is
+// "<scope><shadow>", two characters, from emitValueRef): a call's written qualifier keeps any '@' it has. `composed` holds the
+// spelled text when there is a tail.
+inline std::string_view refQualifierText( const RawRef& r, std::string& composed )
 {
     if( r.litAt == 0 )
     {
-        w.str( r.qualifier );
-        return;
+        return r.qualifier;
     }
     DASSERT( r.role == RefRole::Value && r.qualifier.size() == 2 );
-    w.str( std::string( r.qualifier ) + "@" + std::to_string( r.litAt ) );
+    composed = std::string( r.qualifier ) + "@" + std::to_string( r.litAt );
+    return composed;
 }
 // The reader's half. The blob is external input: a tail that is not a nonzero u32 in decimal is corruption (the record takes
 // readFileRecord's one refusal path), never a text to keep.
@@ -2884,179 +3291,320 @@ inline void readRefQualifier( ByteR& r, std::string_view qualifier, RawRef& x )
     x.qualifier = qualifier.substr( 0, 2 );
     x.litAt     = std::uint32_t( litAt );
 }
-inline void   writeRef( ByteW& w, const RawRef& r ) { w.u32( r.startByte ); w.u8( std::uint8_t( r.lang ) ); w.str( r.name ); w.u8( r.isInherit ? 1 : 0 ); w.u8( r.isDocLink ? 1 : 0 ); writeRefQualifier( w, r ); w.u8( std::uint8_t( r.recv ) ); w.str( r.recvVar ); w.u8( r.isCompose ? 1 : 0 ); w.str( r.fieldName() ); w.str( r.composeRel() ); w.u8( std::uint8_t( r.role ) ); w.u32( r.line ); w.u32( r.argCount ); w.u8( r.argCountKnown ? 1 : 0 ); w.u8( r.viaArrow ? 1 : 0 ); w.u8( r.qualifierRootsStd ? 1 : 0 ); w.u8( r.memberCall ? 1 : 0 ); w.str( r.memberRoot ); w.str( r.memberPath() ); w.str( r.memberCtor() ); w.str( r.memberVia() ); w.u8( r.memberFactory ? 1 : 0 ); w.u8( r.forwarded ? 1 : 0 ); w.u8( r.trailingLambda ? 1 : 0 ); w.u8( r.valueUse ? 1 : 0 ); if( r.isInherit ) { w.u32( r.baseBind ); } }
-
-// loadCache's countFits() bounds a corrupt on-disk record COUNT against remaining bytes /
-// minRecordBytes BEFORE reserve() — the guard that keeps a hostile blob's 0xFFFFFFFF count from reaching
-// an allocator. The minima below are named + pinned here (not hand-recounted inline at the call site) so
-// they sit next to the writer functions whose field list they must match. A LEAN def record is 14 u32 +
-// 13 u8 + 2 empty str(len u32) fields = 14*4 + 13*1 + 2*4 = 77 bytes (Phase 1, local-variable-indexing,
-// docs/LOCALS_INDEXING.md: `locals` u32 joined the run — 9 -> 10; the ppalt disclosure added `ppAlt`,
-// written as a u32 — 10 -> 11; the nesting profile then added `humps` and `deepLoc`, written as u32 each —
-// 11 -> 13; essential complexity then added `ev` as a u32 in the run plus the 8×u8 evWhy tag counters
-// after the strings — 13 -> 14 u32 and 4 -> 12 u8, so 56 + 12 + 8 = 76; L8's in-file `testScope` then
-// added one u8 in the run — 12 -> 13 u8, so 56 + 13 + 8 = 77; the extent-honesty `recovered` bit then added
-// one more u8 in the run — 13 -> 14 u8, so 56 + 14 + 8 = 78; the internal-linkage bit then added one more u8 in
-// the run — 14 -> 15 u8, so 56 + 15 + 8 = 79; #150's `scopeRootsStd` bit then added one more u8 in the run —
-// 15 -> 16 u8, so 56 + 16 + 8 = 80; the function-local scope span then added two u32 after the u8 run — 14 -> 16
-// u32, so 64 + 16 + 8 = 88); the RICH (withLex) extra is
-// dlWeighted u32 + tokenCount u32 + tfWidth u8 = 9 bytes. A ref record is 3 u32 + 8 u8 + 5 empty
-// str(len u32) fields = 3*4 + 8*1 + 5*4 = 40 bytes (39 until the `viaArrow` u8, kCacheVersion 23; #150's
-// `qualifierRootsStd` u8 then added a 9th u8 — 40 -> 41, kCacheVersion 25; FE-A's `memberCall` u8 and `memberRoot`
-// str then added a 10th u8 and a 6th str — 41 -> 46, kCacheVersion 28; FE-B's `memberPath` and `memberCtor` strs then
-// added a 7th and 8th str — 46 -> 54, kCacheVersion 29; fcall-forward fix 1's `forwarded` u8 then added a 12th u8 —
-// 59 -> 60, kCacheVersion 33; #155's `trailingLambda` u8 then added a 13th u8 — 60 -> 61, kCacheVersion 41; ONE-PARSE's
-// `valueUse` u8 then added a 14th u8 — 61 -> 62, kCacheVersion 56).
-// verifyCacheRecordMinimaTripwire() below derives these
-// same numbers from the REAL writer functions at runtime so the next field added to writeDef/writeRef
-// can't silently stale them.
-inline constexpr std::size_t kMinDefRecordBytesLean      = 105;  // 19×u32 + 21×u8 + 2×str(len u32, empty) (paramsMin u32: 88 -> 92, kCacheVersion 33; clone-key presence u8: 92 -> 93, v50; QD-TANGLE steer u8 + deepDispatch u32 + nestArmCut u8: 93 -> 99, v54; QD-TANGLE BLOCK FACTS maxBlock10 u32 + cross u8: 99 -> 104, v55; #452 entryDecl u8: 104 -> 105)
-inline constexpr std::size_t kMinDefRecordBytesRichExtra =  9;   // v10 rich withLex extra: dlWeighted u32 + tokenCount u32 + tfWidth u8
-inline constexpr std::size_t kMinRefRecordBytes          = 62;   // 3×u32 + 14×u8 + 9×str(len u32, empty)
-
-inline constexpr std::size_t kMinDefRecordBytes = kMinDefRecordBytesLean + kMinDefRecordBytesRichExtra;   // every def record is the rich one (format 56)
-
-// runtime tripwire: serialize a DEFAULT-CONSTRUCTED (all-empty) RawDef/RawRef through the real
-// writer functions and ASSUME the byte count matches the hand-pinned constants above. This is the runtime
-// equivalent of the house `static_assert( sizeof(X) == N )` layout tripwire — ByteW's size is only known at
-// runtime (strings, not a POD struct), so it can't be a compile-time static_assert. ASSUME is a no-op
-// optimizer hint in release (never costs a shipped run anything); in any debug/ASan build or CI it fires the
-// moment a field is added to writeDef/writeRef without updating the matching constant above.
-inline void verifyCacheRecordMinimaTripwire() noexcept
+// The reference row's presence bits, most frequent first (openclaw: name ~every row, argCountKnown 79 %, argCount 64 %,
+// memberCall 41 %, memberRoot 28 %; vllm: valueUse 76 %). An inherit ref's bit carries its baseBind.
+enum RefBit : unsigned
 {
-    ByteW probe;
-    writeDef( probe, RawDef{}, false, 0, nullptr );
-    ASSUME( probe.b.size() == kMinDefRecordBytesLean );
-    probe.b.clear();
-    writeDef( probe, RawDef{}, true, 0, nullptr );
-    ASSUME( probe.b.size() == kMinDefRecordBytesLean + kMinDefRecordBytesRichExtra );
-    probe.b.clear();
-    writeRef( probe, RawRef{} );
-    ASSUME( probe.b.size() == kMinRefRecordBytes );
+    kRefName, kRefArgCountKnown, kRefArgCount, kRefValueUse, kRefMemberCall, kRefMemberRoot, kRefRecvVar, kRefFieldName, kRefQualifier,
+    kRefComposeRel, kRefMemberPath, kRefInherit, kRefDocLink, kRefCompose, kRefViaArrow, kRefQualifierRootsStd, kRefMemberCtor,
+    kRefMemberVia, kRefMemberFactory, kRefForwarded, kRefTrailingLambda, kRefBitCount
+};
+inline void writeRef( ByteW& w, RecordStringTable& strings, RowCursor& cursor, const RawRef& r )
+{
+    w.u8( std::uint8_t( r.lang ) );
+    w.u8( std::uint8_t( r.role ) );
+    w.u8( std::uint8_t( r.recv ) );
+    w.vdelta( r.startByte, cursor.start );
+    w.vdelta( r.line, cursor.line );
+    cursor = RowCursor{ r.startByte, r.line };
+    std::string            composed;
+    const std::string_view qualifier = refQualifierText( r, composed );
+    const std::string_view texts[]   = { r.name, {}, {}, {}, {}, r.memberRoot, r.recvVar, r.fieldName(), qualifier, r.composeRel(),
+                                         r.memberPath(), {}, {}, {}, {}, {}, r.memberCtor(), r.memberVia() };   // by RefBit; {} = not a string
+    std::array<bool, kRefBitCount> on{};
+    for( unsigned bit = 0; bit < std::size( texts ); ++bit )
+    {
+        on[ bit ] = !texts[ bit ].empty();
+    }
+    on[ kRefArgCountKnown ] = r.argCountKnown;   on[ kRefArgCount ] = r.argCount != 0;   on[ kRefValueUse ] = r.valueUse;
+    on[ kRefMemberCall ] = r.memberCall;         on[ kRefInherit ] = r.isInherit;        on[ kRefDocLink ] = r.isDocLink;
+    on[ kRefCompose ] = r.isCompose;             on[ kRefViaArrow ] = r.viaArrow;        on[ kRefQualifierRootsStd ] = r.qualifierRootsStd;
+    on[ kRefMemberFactory ] = r.memberFactory;   on[ kRefForwarded ] = r.forwarded;      on[ kRefTrailingLambda ] = r.trailingLambda;
+    w.vu( presenceMask( on ) );
+    for( unsigned bit = 0; bit < std::size( texts ); ++bit )   // the payloads, in bit order; a flag has none
+    {
+        if( !on[ bit ] )
+        {
+            continue;
+        }
+        if( bit == kRefArgCount )
+        {
+            w.vu( r.argCount );
+        }
+        else if( bit == kRefInherit )
+        {
+            w.vu( r.baseBind );
+        }
+        else if( !texts[ bit ].empty() )
+        {
+            w.vu( strings.idOf( texts[ bit ], bit == kRefQualifier && r.litAt != 0 ) );
+        }
+    }
+}
+inline RawRef readRef( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& cursor )
+{
+    RawRef x;
+    x.lang      = r.enumU8<Lang>( kLangCount );
+    x.role      = r.enumU8<RefRole>( kRefRoleCount );
+    x.recv      = r.enumU8<RecvKind>( kRecvKindCount );
+    x.startByte = r.vdelta32( cursor.start );
+    x.line      = r.vdelta32( cursor.line );
+    cursor      = RowCursor{ x.startByte, x.line };
+    const std::uint64_t mask = r.maskBelow( kRefBitCount );
+    const auto          has  = [ mask ]( unsigned bit ) { return hasBit( mask, bit ); };
+    const auto          text = [ & ]( unsigned bit ) { return has( bit ) ? r.strAt( strings ) : std::string_view{}; };
+    // the payloads, in writeRef's bit order
+    x.name              = text( kRefName );
+    x.argCountKnown     = has( kRefArgCountKnown );
+    x.argCount          = has( kRefArgCount ) ? r.vu16() : 0;
+    x.valueUse          = has( kRefValueUse );
+    x.memberCall        = has( kRefMemberCall );
+    x.memberRoot        = text( kRefMemberRoot );
+    x.recvVar           = text( kRefRecvVar );
+    x.setFieldName( text( kRefFieldName ) );
+    const std::string_view qualifier = text( kRefQualifier );
+    x.setComposeRel( text( kRefComposeRel ) );
+    x.setMemberPath( text( kRefMemberPath ) );
+    x.isInherit         = has( kRefInherit );
+    x.baseBind          = x.isInherit ? r.vu32() : 0;
+    x.isDocLink         = has( kRefDocLink );
+    x.isCompose         = has( kRefCompose );
+    x.viaArrow          = has( kRefViaArrow );
+    x.qualifierRootsStd = has( kRefQualifierRootsStd );
+    x.setMemberCtor( text( kRefMemberCtor ) );
+    x.setMemberVia( text( kRefMemberVia ) );
+    x.memberFactory     = has( kRefMemberFactory );
+    x.forwarded         = has( kRefForwarded );
+    x.trailingLambda    = has( kRefTrailingLambda );
+    readRefQualifier( r, qualifier, x );
+    return x;
+}
+// The include row: its directive's start byte, then target and flags under the mask (format 59's isDeferred included).
+enum IncBit : unsigned { kIncTarget, kIncAngle, kIncLazy, kIncSymbolic, kIncValueUse, kIncDeferred, kIncBitCount };
+inline void writeInclude( ByteW& w, RecordStringTable& strings, RowCursor& cursor, const Include& inc )
+{
+    w.vdelta( inc.byte, cursor.start );
+    cursor.start = inc.byte;
+    w.vu( presenceMask( std::array<bool, kIncBitCount>{ !inc.target.empty(), inc.isAngle, inc.isLazy, inc.isSymbolic, inc.isValueUse, inc.isDeferred } ) );
+    if( !inc.target.empty() )
+    {
+        w.vu( strings.idOf( inc.target ) );
+    }
+}
+inline Include readInclude( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& cursor )
+{
+    Include inc;
+    inc.byte     = r.vdelta32( cursor.start );   // parser version 82: the directive's start byte (lexical nesting recovery)
+    cursor.start = inc.byte;
+    const std::uint64_t mask = r.maskBelow( kIncBitCount );
+    inc.target     = hasBit( mask, kIncTarget ) ? std::string( r.strAt( strings ) ) : std::string();
+    inc.isAngle    = hasBit( mask, kIncAngle );
+    inc.isLazy     = hasBit( mask, kIncLazy );       // kParserVer 72: TS/JS function-body require/import marker; parser version 82: Ruby autoload
+    inc.isSymbolic = hasBit( mask, kIncSymbolic );   // parser version 82: a Ruby constant target, resolved by index, never by path
+    inc.isValueUse = hasBit( mask, kIncValueUse );   // parser version 93 / format 21: argument or rescue origin — not narrow evidence
+    inc.isDeferred = hasBit( mask, kIncDeferred );   // format 59 (#995)
+    return inc;
 }
 
-inline RawDef readDef( ByteR& r, bool withLex, const std::vector<std::uint64_t>& fileDict )
+// The binding row: spans against its own start byte; resultIndex present when it is not kWholeResult.
+enum BindBit : unsigned { kBindVar, kBindTypeName, kBindImportedName, kBindResultIndex, kBindFromAssignment, kBindUnwrapDepth, kBindBitCount };
+inline void writeBind( ByteW& w, RecordStringTable& strings, RowCursor& cursor, const RawBind& b )
 {
-    RawDef d; d.line = r.u32(); d.startByte = r.u32(); d.endByte = r.u32(); d.nameByte = r.u32(); d.bodyByte = r.u32(); d.cx = r.u32(); d.ccx = r.u32(); d.loc = r.u32(); d.locals = r.u32(); d.ppAlt = r.u16Of32(); d.humps = r.u16Of32(); d.deepLoc = r.u16Of32(); d.ev = r.u16Of32(); d.params = r.u16Of32(); d.paramsMin = r.u16Of32(); d.maxNest = r.u8(); d.steer = r.u8(); d.deepDispatch = r.u16Of32(); d.nestArmCut = r.u8(); d.maxBlock10 = r.u32(); d.cross = r.u8(); d.arityExact = r.u8(); d.testScope = r.u8(); d.recovered = r.u8(); d.internalLinkage = r.u8(); d.scopeRootsStd = r.u8(); d.entryDecl = r.flagU8(); d.fnScopeStart = r.u32(); d.fnScopeEnd = r.u32(); d.kind = r.enumU8<SymKind>( kSymKindCount ); d.lang = r.enumU8<Lang>( kLangCount ); d.name = r.str(); d.scope = r.str();
-    // B2.2: the extractor (ingest_sidecap.h) stores paramsMin only when it is <= params. A record past that rule is
-    // corruption, and a too-high minimum is the UNSAFE direction (the resolver drops a candidate for too few arguments),
-    // so it takes the same one refusal path as a short read: that file reparses and the rest of the blob stands.
-    if( r.ok && !VALIDATE( d.paramsMin <= d.params ) )
+    w.u8( std::uint8_t( b.lang ) );
+    w.u8( std::uint8_t( b.kind ) );
+    w.vdelta( b.startByte, cursor.start );
+    cursor.start = b.startByte;
+    w.vdelta( b.spanStart, b.startByte );
+    w.vdelta( b.spanEnd, b.spanStart );
+    const std::string_view var = b.var, typeName = b.typeName, importedName = b.importedName;
+    w.vu( presenceMask( std::array<bool, kBindBitCount>{ !var.empty(), !typeName.empty(), !importedName.empty(), b.resultIndex != kWholeResult,
+                                                         b.isFromAssignment, b.unwrapDepth != 0 } ) );
+    for( const std::string_view text : { var, typeName, importedName } )
     {
-        DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
-                  "ingest: cache def record carries paramsMin above params — cache treated as corrupt" );
-        r.ok = false;
+        if( !text.empty() )
+        {
+            w.vu( strings.idOf( text ) );
+        }
     }
-    for( std::uint8_t& tagCount : d.evWhy ) { tagCount = r.u8(); }   // mirrors writeDef's fixed 8×u8 order
-    // v50: mirrors writeDef. The presence byte is 0 or 1; any other value is corruption and takes the one refusal path. Any
-    // u64 is a valid key: findClones re-reads and compares every shared key, so a wrong key costs a read, never an answer.
-    const std::uint8_t hasCloneKey = r.u8();
-    if( r.ok && !VALIDATE( hasCloneKey <= 1 ) )
+    if( b.resultIndex != kWholeResult )
     {
-        DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
-                  "ingest: cache def record carries a clone-key presence byte other than 0/1 — cache treated as corrupt" );
-        r.ok = false;
+        w.vu( b.resultIndex );
     }
-    if( r.ok && hasCloneKey == 1 ) { d.cloneKey = r.u64(); }
-    if( withLex && r.ok )
+    if( b.unwrapDepth != 0 )
     {
-        d.lex.dlWeighted = r.u32();
-        const std::uint32_t tokenCount = r.u32();
-        const std::uint8_t  tfWidth    = r.u8();
-        // a corrupt on-disk count/width must never reach resize() (the throw would escape ingest()'s
-        // never-throw contract) — every honest count is bounded by remaining bytes / min pair bytes
-        if( !r.ok || ( tfWidth != 1 && tfWidth != 2 && tfWidth != 4 ) ) { r.ok = false; return d; }
-        const unsigned    idxWidth  = lexDictIndexWidth( fileDict.size() );
-        const std::size_t needBytes = std::size_t( tokenCount ) * ( idxWidth + tfWidth );
-        if( std::size_t( r.end - r.p ) < needBytes ) { r.ok = false; return d; }
-        d.lex.tokenHashes.resize( tokenCount );
-        d.lex.tokenTfs.resize( tokenCount );
-        // decode indices → hashes through the file dict; the dict is strictly ascending (validated at
-        // load) and honest rows store strictly-ascending indices, so the decoded row is sorted — the
-        // invariant the query-time binary search relies on. Violations ⇒ corrupt ⇒ self-healing reparse.
-        // The whole row was bounds-checked ONCE above, so these are tight raw-pointer loops (this is the
-        // warm-path deserialize hot spot — ~1M pairs on a jax-class rich blob).
-        const unsigned char* q         = reinterpret_cast<const unsigned char*>( r.p );
-        const std::uint64_t* dict      = fileDict.data();
-        const std::uint32_t  dictCount = std::uint32_t( fileDict.size() );
-        std::uint64_t*       hashOut   = d.lex.tokenHashes.data();
-        std::uint32_t        prevIndex = 0;
-        bool                 rowOk     = true;
-        const auto decodeIndexRun = [ & ]( auto readOne )
-        {
-            for( std::uint32_t k = 0; k < tokenCount; ++k )
-            {
-                const std::uint32_t dictIndex = readOne();
-                if( dictIndex >= dictCount || ( k > 0 && dictIndex <= prevIndex ) ) { rowOk = false; return; }
-                hashOut[k] = dict[ dictIndex ];
-                prevIndex  = dictIndex;
-            }
-        };
-        if( idxWidth == 1 )
-        {
-            decodeIndexRun( [ & ]() noexcept
-                            { return std::uint32_t( *q++ ); } );
-        }
-        else if( idxWidth == 2 )
-        {
-            decodeIndexRun( [ & ]() noexcept
-                            { const std::uint32_t v = std::uint32_t( q[0] ) | std::uint32_t( q[1] ) << 8; q += 2; return v; } );
-        }
-        else
-        {
-            decodeIndexRun( [ & ]() noexcept
-                            { const std::uint32_t v = std::uint32_t( q[0] ) | std::uint32_t( q[1] ) << 8 | std::uint32_t( q[2] ) << 16 | std::uint32_t( q[3] ) << 24; q += 4; return v; } );
-        }
-        if( !rowOk ) { r.ok = false; return d; }
-        std::uint32_t* tfOut = d.lex.tokenTfs.data();
-        if( tfWidth == 1 )
-        {
-            for( std::uint32_t k = 0; k < tokenCount; ++k )
-            {
-                tfOut[k] = *q++;
-            }
-        }
-        else if( tfWidth == 2 )
-        {
-            for( std::uint32_t k = 0; k < tokenCount; ++k )
-            {
-                tfOut[k] = std::uint32_t( q[0] ) | std::uint32_t( q[1] ) << 8;
-                q += 2;
-            }
-        }
-        else
-        {
-            for( std::uint32_t k = 0; k < tokenCount; ++k )
-            {
-                tfOut[k] = std::uint32_t( q[0] ) | std::uint32_t( q[1] ) << 8 | std::uint32_t( q[2] ) << 16 | std::uint32_t( q[3] ) << 24;
-                q += 4;
-            }
-        }
-        r.p += needBytes;
+        w.vu( b.unwrapDepth );
     }
-    return d;
 }
-inline RawRef readRef ( ByteR& r ) { RawRef x; x.startByte = r.u32(); x.lang = r.enumU8<Lang>( kLangCount ); x.name = r.view(); x.isInherit = r.flagU8(); x.isDocLink = r.flagU8(); const std::string_view qualifier = r.view(); x.recv = r.enumU8<RecvKind>( kRecvKindCount ); x.recvVar = r.view(); x.isCompose = r.flagU8(); x.setFieldName( r.view() ); x.setComposeRel( r.view() ); x.role = r.enumU8<RefRole>( kRefRoleCount ); readRefQualifier( r, qualifier, x ); x.line = r.u32(); x.argCount = r.u16Of32(); x.argCountKnown = r.flagU8(); x.viaArrow = r.flagU8(); x.qualifierRootsStd = r.flagU8(); x.memberCall = r.flagU8(); x.memberRoot = r.view(); x.setMemberPath( r.view() ); x.setMemberCtor( r.view() ); x.setMemberVia( r.view() ); x.memberFactory = r.flagU8(); x.forwarded = r.flagU8(); x.trailingLambda = r.flagU8(); x.valueUse = r.flagU8(); if( x.isInherit ) { x.baseBind = r.u32(); } return x; }
-inline void   writeBind( ByteW& w, const RawBind& b ) { w.u32( b.startByte ); w.u8( std::uint8_t( b.lang ) ); w.u8( std::uint8_t( b.kind ) ); w.u8( b.isFromAssignment ? 1 : 0 ); w.u8( b.resultIndex ); w.u8( b.unwrapDepth ); w.u32( b.spanStart ); w.u32( b.spanEnd ); w.str( b.var ); w.str( b.typeName ); w.str( b.importedName ); }
-inline RawBind readBind( ByteR& r ) { RawBind b; b.startByte = r.u32(); b.lang = r.enumU8<Lang>( kLangCount ); b.kind = r.enumU8<LocalBindKind>( kLocalBindKindCount ); b.isFromAssignment = r.flagU8(); b.resultIndex = r.u8(); b.unwrapDepth = r.u8(); b.spanStart = r.u32(); b.spanEnd = r.u32(); b.var = r.view(); b.typeName = r.view(); b.importedName = r.view(); return b; }
-inline void   writeFfi( ByteW& w, const BindingAlias& a ) { w.u8( std::uint8_t( a.kind ) ); w.u8( a.lowConf ? 1 : 0 ); w.str( a.aliasName ); w.str( a.targetName ); w.str( a.targetScope ); }
-inline BindingAlias readFfi( ByteR& r ) { BindingAlias a; a.kind = r.enumU8<BindKind>( kBindKindCount ); a.lowConf = r.flagU8(); a.aliasName = r.str(); a.targetName = r.str(); a.targetScope = r.str(); return a; }
+inline RawBind readBind( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& cursor )
+{
+    RawBind b;
+    b.lang      = r.enumU8<Lang>( kLangCount );
+    b.kind      = r.enumU8<LocalBindKind>( kLocalBindKindCount );
+    b.startByte = r.vdelta32( cursor.start );
+    cursor.start = b.startByte;
+    b.spanStart = r.vdelta32( b.startByte );
+    b.spanEnd   = r.vdelta32( b.spanStart );
+    const std::uint64_t mask = r.maskBelow( kBindBitCount );
+    const auto          text = [ & ]( unsigned bit ) { return hasBit( mask, bit ) ? r.strAt( strings ) : std::string_view{}; };
+    b.var              = text( kBindVar );
+    b.typeName         = text( kBindTypeName );
+    b.importedName     = text( kBindImportedName );
+    b.resultIndex      = hasBit( mask, kBindResultIndex ) ? r.vu8() : kWholeResult;
+    b.isFromAssignment = hasBit( mask, kBindFromAssignment );
+    b.unwrapDepth      = hasBit( mask, kBindUnwrapDepth ) ? r.vu8() : 0;
+    return b;
+}
+
+// The small families (FFI aliases, route defs/uses, const-opens, construct hits): the same codec, no delta for the rare ones.
+enum FfiBit : unsigned { kFfiLowConf, kFfiAliasName, kFfiTargetName, kFfiTargetScope, kFfiBitCount };
+inline void writeFfi( ByteW& w, RecordStringTable& strings, RowCursor&, const BindingAlias& a )
+{
+    w.u8( std::uint8_t( a.kind ) );
+    w.vu( presenceMask( std::array<bool, kFfiBitCount>{ a.lowConf, !a.aliasName.empty(), !a.targetName.empty(), !a.targetScope.empty() } ) );
+    for( const std::string_view text : { std::string_view( a.aliasName ), std::string_view( a.targetName ), std::string_view( a.targetScope ) } )
+    {
+        if( !text.empty() )
+        {
+            w.vu( strings.idOf( text ) );
+        }
+    }
+}
+inline BindingAlias readFfi( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& )
+{
+    BindingAlias a;
+    a.kind = r.enumU8<BindKind>( kBindKindCount );
+    const std::uint64_t mask = r.maskBelow( kFfiBitCount );
+    const auto          text = [ & ]( unsigned bit ) { return hasBit( mask, bit ) ? std::string( r.strAt( strings ) ) : std::string(); };
+    a.lowConf     = hasBit( mask, kFfiLowConf );
+    a.aliasName   = text( kFfiAliasName );
+    a.targetName  = text( kFfiTargetName );
+    a.targetScope = text( kFfiTargetScope );
+    return a;
+}
 // B6.3: RouteDef needs no startByte (its handler is resolved by NAME in buildGraph); RawRouteUse mirrors
 // RawBind (startByte for the enclosing-def byte-span attribution done in the ingest() model-build below).
-inline void   writeRouteDef( ByteW& w, const RouteDef& d ) { w.u32( d.line ); w.u8( std::uint8_t( d.method ) ); w.str( d.path ); w.str( d.handlerName ); }
-inline RouteDef readRouteDef( ByteR& r ) { RouteDef d; d.line = r.u32(); d.method = r.enumU8<HttpMethod>( kHttpMethodCount ); d.path = r.str(); d.handlerName = r.str(); return d; }
-inline void   writeRouteUse( ByteW& w, const RawRouteUse& u ) { w.u32( u.startByte ); w.u32( u.line ); w.u8( std::uint8_t( u.method ) ); w.str( u.path ); }
-inline RawRouteUse readRouteUse( ByteR& r ) { RawRouteUse u; u.startByte = r.u32(); u.line = r.u32(); u.method = r.enumU8<HttpMethod>( kHttpMethodCount ); u.path = r.str(); return u; }
+enum RouteBit : unsigned { kRoutePath, kRouteHandlerName, kRouteBitCount };
+inline void writeRouteDef( ByteW& w, RecordStringTable& strings, RowCursor&, const RouteDef& d )
+{
+    w.u8( std::uint8_t( d.method ) );
+    w.vu( d.line );
+    w.vu( presenceMask( std::array<bool, kRouteBitCount>{ !d.path.empty(), !d.handlerName.empty() } ) );
+    for( const std::string_view text : { std::string_view( d.path ), std::string_view( d.handlerName ) } )
+    {
+        if( !text.empty() )
+        {
+            w.vu( strings.idOf( text ) );
+        }
+    }
+}
+inline RouteDef readRouteDef( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& )
+{
+    RouteDef d;
+    d.method = r.enumU8<HttpMethod>( kHttpMethodCount );
+    d.line   = r.vu32();
+    const std::uint64_t mask = r.maskBelow( kRouteBitCount );
+    d.path        = hasBit( mask, kRoutePath ) ? std::string( r.strAt( strings ) ) : std::string();
+    d.handlerName = hasBit( mask, kRouteHandlerName ) ? std::string( r.strAt( strings ) ) : std::string();
+    return d;
+}
+inline void writeRouteUse( ByteW& w, RecordStringTable& strings, RowCursor&, const RawRouteUse& u )
+{
+    w.u8( std::uint8_t( u.method ) );
+    w.vu( u.startByte );
+    w.vu( u.line );
+    w.vu( presenceMask( std::array<bool, 1>{ !u.path.empty() } ) );
+    if( !u.path.empty() )
+    {
+        w.vu( strings.idOf( u.path ) );
+    }
+}
+inline RawRouteUse readRouteUse( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& )
+{
+    RawRouteUse u;
+    u.method    = r.enumU8<HttpMethod>( kHttpMethodCount );
+    u.startByte = r.vu32();
+    u.line      = r.vu32();
+    u.path      = hasBit( r.maskBelow( 1 ), kRoutePath ) ? std::string( r.strAt( strings ) ) : std::string();
+    return u;
+}
+// parser version 82: span + own-body bit + written name (fileId is the record's)
+enum ConstOpenBit : unsigned { kConstOpenNamespaceOnly, kConstOpenWritten, kConstOpenBitCount };
+inline void writeConstOpen( ByteW& w, RecordStringTable& strings, RowCursor&, const ConstOpen& co )
+{
+    w.vu( co.startByte );
+    w.vdelta( co.endByte, co.startByte );
+    w.vu( presenceMask( std::array<bool, kConstOpenBitCount>{ co.namespaceOnly, !co.written.empty() } ) );
+    if( !co.written.empty() )
+    {
+        w.vu( strings.idOf( co.written ) );
+    }
+}
+inline ConstOpen readConstOpen( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& )
+{
+    ConstOpen co;                                   // fileId re-labelled by the caller
+    co.startByte = r.vu32();
+    co.endByte   = r.vdelta32( co.startByte );
+    const std::uint64_t mask = r.maskBelow( kConstOpenBitCount );
+    co.namespaceOnly = hasBit( mask, kConstOpenNamespaceOnly );
+    co.written       = hasBit( mask, kConstOpenWritten ) ? std::string( r.strAt( strings ) ) : std::string();
+    return co;
+}
+// v51: tag byte + span start + line, the positions as deltas (fileId is the record's)
+inline void writeConstruct( ByteW& w, RecordStringTable&, RowCursor& cursor, const ConstructHit& ch )
+{
+    w.u8( ch.tag );
+    w.vdelta( ch.startByte, cursor.start );
+    w.vdelta( ch.line, cursor.line );
+    cursor = RowCursor{ ch.startByte, ch.line };
+}
+inline ConstructHit readConstruct( ByteR& r, const std::vector<std::string_view>&, RowCursor& cursor )
+{
+    ConstructHit ch;                                // fileId re-labelled by the caller
+    ch.tag       = r.enumU8<std::uint8_t>( kConstructTagCount );   // a tag past the table is a corrupt record
+    ch.startByte = r.vdelta32( cursor.start );
+    ch.line      = r.vdelta32( cursor.line );
+    cursor       = RowCursor{ ch.startByte, ch.line };
+    return ch;
+}
 
-// Minimum serialized bytes of one row per family, beside kMinRefRecordBytes and minDefRecordBytes: an honest count is
-// bounded by the bytes left / its row minimum (readFileRecord's countFits, the warm planner's headCountsFit).
-inline constexpr std::size_t kMinIncRecordBytes      = 13;   // 5×u8 (isAngle,isLazy,isSymbolic,isValueUse,isDeferred) + 1×u32 (byte) + 1×str(len u32, empty)
-inline constexpr std::size_t kMinBindRecordBytes     = 29;   // 3×u32 + 5×u8 (lang,kind,isFromAssignment,resultIndex,unwrapDepth) + 3×str(len u32, empty)
-inline constexpr std::size_t kMinFfiRecordBytes      = 14;   // 2×u8 (kind,lowConf) + 3×str(len u32, empty)
-inline constexpr std::size_t kMinRouteDefRecordBytes = 13;   // B6.3: 1×u32 (line) + 1×u8 (method) + 2×str(len u32, empty)
-inline constexpr std::size_t kMinRouteUseRecordBytes = 13;   // B6.3: 2×u32 (startByte,line) + 1×u8 (method) + 1×str(len u32, empty)
-inline constexpr std::size_t kMinConstOpenRecordBytes = 13;  // parser version 82: 2×u32 (startByte,endByte) + 1×u8 (namespaceOnly) + 1×str(len u32, empty)
-inline constexpr std::size_t kConstructRecordBytes    = 9;   // v51: 2×u32 (startByte,line) + 1×u8 (tag) — fixed size
+// Minimum serialized bytes of one row per family — each family's DEFAULT row (every delta zero, the mask empty): an honest
+// count is bounded by the bytes left / its row minimum (readFileRecord's countFits, the warm planner's headCountsFit).
+inline constexpr std::size_t kMinDefRecordBytes       = 7;   // kind, lang, 4 deltas (line, startByte, endByte, nameByte), mask
+inline constexpr std::size_t kMinRefRecordBytes       = 6;   // lang, role, recv, 2 deltas (startByte, line), mask
+inline constexpr std::size_t kMinIncRecordBytes       = 2;   // 1 delta (byte), mask
+inline constexpr std::size_t kMinBindRecordBytes      = 6;   // lang, kind, 3 deltas (startByte, spanStart, spanEnd), mask
+inline constexpr std::size_t kMinFfiRecordBytes       = 2;   // kind, mask
+inline constexpr std::size_t kMinRouteDefRecordBytes  = 3;   // B6.3: method, line, mask
+inline constexpr std::size_t kMinRouteUseRecordBytes  = 4;   // B6.3: method, startByte, line, mask
+inline constexpr std::size_t kMinConstOpenRecordBytes = 3;   // parser version 82: startByte, 1 delta (endByte), mask
+inline constexpr std::size_t kConstructRecordBytes    = 3;   // v51: tag, 2 deltas (startByte, line) — the minimum since format 61
+inline constexpr std::size_t kMinStringEntryBytes     = 1;   // a string table entry: its varint length (the writer never stores "")
+
+// runtime tripwire: serialize a DEFAULT-CONSTRUCTED row of every family through the real writer functions and ASSUME the
+// byte count matches the hand-pinned constants above. This is the runtime equivalent of the house
+// `static_assert( sizeof(X) == N )` layout tripwire — ByteW's size is only known at runtime, so it can't be a compile-time
+// static_assert. ASSUME is a no-op optimizer hint in release (never costs a shipped run anything); in any debug/ASan build
+// or CI it fires the moment a writer's fixed part changes without updating the matching constant above.
+inline void verifyCacheRecordMinimaTripwire()
+{
+    RecordStringTable strings;
+    const auto rowBytes = [ &strings ]( auto writeRow, const auto& row )
+    {
+        ByteW     probe;
+        RowCursor cursor;
+        writeRow( probe, strings, cursor, row );
+        return probe.b.size();
+    };
+    ASSUME( rowBytes( []( ByteW& w, RecordStringTable& s, RowCursor& c, const RawDef& d ) { writeDef( w, s, c, d, 0, nullptr ); }, RawDef{} ) == kMinDefRecordBytes );
+    ASSUME( rowBytes( writeRef, RawRef{} ) == kMinRefRecordBytes );
+    ASSUME( rowBytes( writeInclude, Include{} ) == kMinIncRecordBytes );
+    ASSUME( rowBytes( writeBind, RawBind{} ) == kMinBindRecordBytes );
+    ASSUME( rowBytes( writeFfi, BindingAlias{} ) == kMinFfiRecordBytes );
+    ASSUME( rowBytes( writeRouteDef, RouteDef{} ) == kMinRouteDefRecordBytes );
+    ASSUME( rowBytes( writeRouteUse, RawRouteUse{} ) == kMinRouteUseRecordBytes );
+    ASSUME( rowBytes( writeConstOpen, ConstOpen{} ) == kMinConstOpenRecordBytes );
+    ASSUME( rowBytes( writeConstruct, ConstructHit{} ) == kConstructRecordBytes );
+}
 // v51: the HEAD's construct count when the record's pool ran no construct pass (ingest.h WantConstructHits): the hits are
 // unknown, not zero. The body then holds a zero count; a --quality-delta ingest treats the record as a miss.
 inline constexpr std::uint32_t kConstructsAbsent      = 0xFFFFFFFFu;
@@ -3120,8 +3668,8 @@ inline bool readFileRecord( ByteR& r, std::vector<std::uint64_t>& fileDict,
     // (length_error/bad_alloc) would escape ingest(), violating its never-throw contract. Every honest
     // count is bounded by remaining bytes / the record's MINIMUM serialized size; past that → corrupt →
     // the same self-healing reparse path as a truncated record.
-    // (B0.2) a RICH def record additionally carries at least dlWeighted + tokenCount (2×u32) — the pair
-    // arrays themselves are bounded per record inside readDef.
+    // v61: every row is variable-length, so each family's minimum (kMin*RecordBytes) is its smallest possible row; a def's
+    // posting arrays are bounded per row inside readDefPostings.
     // v49: a FAMILY count must also equal the head's copy, which the warm planner reserved from before this body was
     // read. The dictionary count has no head copy (it passes kNoHeadCount). One lambda, so every count is bounded by the bytes
     // left at the line that names it, before any reserve() or resize() sizes from it.
@@ -3182,111 +3730,48 @@ inline bool readFileRecord( ByteR& r, std::vector<std::uint64_t>& fileDict,
             }
         }
     }
-    const std::uint32_t nd = r.u32();
-    if( !countFits( nd, kMinDefRecordBytes, head.counts.defs ) )
+    // FORMAT 61: the record's string table — every string a row below carries is an index into it (RecordStringTable).
+    std::vector<std::string_view> strings;
     {
-        return false;
+        const std::uint32_t stringCount = r.u32();
+        if( !countFits( stringCount, kMinStringEntryBytes, kNoHeadCount ) )
+        {
+            return false;
+        }
+        strings.reserve( stringCount );
+        for( std::uint32_t j = 0; j < stringCount && r.ok; ++j )
+        {
+            strings.push_back( r.vview() );
+        }
     }
-    ffOut.defs.reserve( nd );
-    for( std::uint32_t j = 0; j < nd && r.ok; ++j )
+    // Each family: its count (equal to the head's copy, bounded by the bytes left / its row minimum), then its rows, each
+    // decoded against the family's RowCursor. Every family is reserved exactly before its loop (test/cachereservecheck.sh).
+    const auto family = [ & ]( auto& rows, std::size_t minRowBytes, std::uint32_t headCount, auto readRow )
     {
-        ffOut.defs.push_back( readDef( r, /*withLex=*/true, fileDict ) );
-    }
-    const std::uint32_t nr = r.u32();
-    if( !countFits( nr, kMinRefRecordBytes, head.counts.refs ) )
-    {
-        return false;
-    }
-    ffOut.refs.reserve( nr );
-    for( std::uint32_t j = 0; j < nr && r.ok; ++j )
-    {
-        ffOut.refs.push_back( readRef( r ) );
-    }
-    const std::uint32_t ni = r.u32();
-    if( !countFits( ni, kMinIncRecordBytes, head.counts.incs ) )
-    {
-        return false;
-    }
-    ffOut.incs.reserve( ni );
-    for( std::uint32_t j = 0; j < ni && r.ok; ++j )
-    {
-        const bool          isAngle    = r.flagU8();
-        const bool          isLazy     = r.flagU8();   // kParserVer 72: TS/JS function-body require/import marker; parser version 82: Ruby autoload
-        const bool          isSymbolic = r.flagU8();   // parser version 82: a Ruby constant target, resolved by index, never by path
-        const std::uint32_t byte       = r.u32();       // parser version 82: the directive's start byte (lexical nesting recovery)
-        const bool          isValueUse = r.flagU8();   // parser version 93 / format 21: argument or rescue origin — not narrow evidence
-        ffOut.incs.push_back( Include { 0, isAngle, isLazy, isSymbolic, byte, isValueUse, r.str(), r.flagU8() } );   // braced: target, then (format 59, #995) isDeferred, in order
-    }
-    const std::uint32_t nb = r.u32();
-    if( !countFits( nb, kMinBindRecordBytes, head.counts.binds ) )
-    {
-        return false;
-    }
-    ffOut.binds.reserve( nb );
-    for( std::uint32_t j = 0; j < nb && r.ok; ++j )
-    {
-        ffOut.binds.push_back( readBind( r ) );
-    }
-    const std::uint32_t na = r.u32();
-    if( !countFits( na, kMinFfiRecordBytes, head.counts.ffis ) )
-    {
-        return false;
-    }
-    ffOut.ffis.reserve( na );
-    for( std::uint32_t j = 0; j < na && r.ok; ++j )
-    {
-        ffOut.ffis.push_back( readFfi( r ) );
-    }
-    const std::uint32_t nrd = r.u32();
-    if( !countFits( nrd, kMinRouteDefRecordBytes, head.counts.routeDefs ) )
-    {
-        return false;
-    }
-    ffOut.routeDefs.reserve( nrd );
-    for( std::uint32_t j = 0; j < nrd && r.ok; ++j )
-    {
-        ffOut.routeDefs.push_back( readRouteDef( r ) ); // B6.3
-    }
-    const std::uint32_t nru = r.u32();
-    if( !countFits( nru, kMinRouteUseRecordBytes, head.counts.routeUses ) )
-    {
-        return false;
-    }
-    ffOut.routeUses.reserve( nru );
-    for( std::uint32_t j = 0; j < nru && r.ok; ++j )
-    {
-        ffOut.routeUses.push_back( readRouteUse( r ) ); // B6.3
-    }
-    const std::uint32_t nco = r.u32();
-    if( !countFits( nco, kMinConstOpenRecordBytes, head.counts.constOpens ) )
-    {
-        return false;
-    }
-    ffOut.constOpens.reserve( nco );
-    for( std::uint32_t j = 0; j < nco && r.ok; ++j )
-    {
-        ConstOpen co;                                   // parser version 82 (fileId re-labelled by the caller)
-        co.startByte     = r.u32();
-        co.endByte       = r.u32();
-        co.namespaceOnly = r.flagU8();
-        co.written       = r.str();
-        ffOut.constOpens.push_back( std::move( co ) );
-    }
-    const std::uint32_t nch = r.u32();
-    if( !countFits( nch, kConstructRecordBytes, head.counts.constructs ) )
-    {
-        return false;
-    }
-    ffOut.constructs.reserve( nch );
-    for( std::uint32_t j = 0; j < nch && r.ok; ++j )
-    {
-        ConstructHit ch;                                // v51 (fileId re-labelled by the caller)
-        ch.startByte = r.u32();
-        ch.line      = r.u32();
-        ch.tag       = r.enumU8<std::uint8_t>( kConstructTagCount );   // a tag past the table is a corrupt record
-        ffOut.constructs.push_back( ch );
-    }
-    return r.ok;
+        const std::uint32_t count = r.u32();
+        if( !countFits( count, minRowBytes, headCount ) )
+        {
+            return false;
+        }
+        rows.reserve( count );
+        RowCursor cursor;
+        for( std::uint32_t j = 0; j < count && r.ok; ++j )
+        {
+            rows.push_back( readRow( r, strings, cursor ) );
+        }
+        return r.ok;
+    };
+    const FileFactCounts& c = head.counts;
+    return family( ffOut.defs, kMinDefRecordBytes, c.defs,
+                   [ &fileDict ]( ByteR& br, const std::vector<std::string_view>& table, RowCursor& cursor ) { return readDef( br, table, cursor, fileDict ); } )
+        && family( ffOut.refs, kMinRefRecordBytes, c.refs, readRef )
+        && family( ffOut.incs, kMinIncRecordBytes, c.incs, readInclude )
+        && family( ffOut.binds, kMinBindRecordBytes, c.binds, readBind )
+        && family( ffOut.ffis, kMinFfiRecordBytes, c.ffis, readFfi )
+        && family( ffOut.routeDefs, kMinRouteDefRecordBytes, c.routeDefs, readRouteDef )          // B6.3
+        && family( ffOut.routeUses, kMinRouteUseRecordBytes, c.routeUses, readRouteUse )          // B6.3
+        && family( ffOut.constOpens, kMinConstOpenRecordBytes, c.constOpens, readConstOpen )      // parser version 82
+        && family( ffOut.constructs, kConstructRecordBytes, c.constructs, readConstruct );        // v51
 }
 
 // What a load learned about the blob, beyond the facts themselves. Three numbers that used to be one
@@ -3783,6 +4268,62 @@ inline void finishCacheBlob( ByteW& w, CacheBlobIndex& index )
     ASSUME( w.offset() == tableOffset + std::uint64_t( entryCount ) * kCacheEntryBytes + kCacheTrailerBytes );
 }
 
+// The merged fact rows saveCache serializes, one view per family (each indexed per file by CacheFileIndexes).
+struct CacheFactRows
+{
+    const std::vector<RawDef>&       defs;
+    const std::vector<RawRef>&       refs;
+    const std::vector<Include>&      incs;
+    const std::vector<RawBind>&      binds;
+    const std::vector<BindingAlias>& ffis;
+    const std::vector<RouteDef>&     routeDefs;
+    const std::vector<RawRouteUse>&  routeUses;
+    const std::vector<ConstOpen>&    constOpens;
+    const std::vector<ConstructHit>& constructs;
+};
+// FORMAT 61: one record's string table and rows, reused from record to record. The rows are serialized first because the
+// table they fill precedes them in the record.
+struct RecordRowScratch
+{
+    ByteW             rows;
+    RecordStringTable strings;
+};
+// Write file `f`'s record body after its head and subtoken dictionary: the string table, then each family's count and rows
+// in readFileRecord's order. `pairDictIndex`: every def row's dict indices, in row order (saveCache's dictionary merge).
+inline void writeRecordRows( ByteW& w, RecordRowScratch& scratch, const CacheFactRows& facts, const CacheFileIndexes& ix, std::uint32_t f,
+                             std::size_t fileDictCount, const std::uint32_t* pairDictIndex )
+{
+    ByteW&             rows    = scratch.rows;
+    RecordStringTable& strings = scratch.strings;
+    rows.b.clear();
+    strings.clear();
+    const auto family = [ & ]( const auto& indices, const auto& source, auto writeRow )
+    {
+        rows.u32( std::uint32_t( indices.size() ) );
+        RowCursor cursor;
+        for( const std::uint32_t i : indices )
+        {
+            writeRow( rows, strings, cursor, source[ i ] );
+        }
+    };
+    std::size_t rowOffset = 0;   // running slot offset into pairDictIndex
+    family( ix.defIndex[ f ], facts.defs, [ & ]( ByteW& out, RecordStringTable& table, RowCursor& cursor, const RawDef& d )
+            {
+                writeDef( out, table, cursor, d, fileDictCount, pairDictIndex + rowOffset );
+                rowOffset += d.lex.tokenHashes.size();
+            } );
+    family( ix.refIndex[ f ], facts.refs, writeRef );
+    family( ix.incIndex[ f ], facts.incs, writeInclude );
+    family( ix.bindIndex[ f ], facts.binds, writeBind );
+    family( ix.ffiIndex[ f ], facts.ffis, writeFfi );
+    family( ix.routeDefIndex[ f ], facts.routeDefs, writeRouteDef );         // B6.3
+    family( ix.routeUseIndex[ f ], facts.routeUses, writeRouteUse );         // B6.3
+    family( ix.constOpenIndex[ f ], facts.constOpens, writeConstOpen );      // parser version 82
+    family( ix.constructIndex[ f ], facts.constructs, writeConstruct );      // v51
+    strings.write( w );
+    w.raw( rows.b.data(), rows.b.size() );
+}
+
 // write the cache atomically (path.tmp → rename); groups the merged raw facts back by file.
 // T5: `rootDir` is the CURRENT invocation's ingest root — every file key is stored root-relative
 // (relForHash) rather than verbatim, so the cache blob is committable/portable (see kCacheVersion=3).
@@ -3826,6 +4367,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
 
     const std::size_t      F  = files.size();
     const CacheFileIndexes ix = buildCacheFileIndexes( F, defs, refs, incs, binds, ffis, routeDefs, routeUses, constOpens, constructHits.hits );
+    const CacheFactRows    factRows{ defs, refs, incs, binds, ffis, routeDefs, routeUses, constOpens, constructHits.hits };
 
     // This header field is no longer the racy-rule reference — loadCache now derives that from
     // a fresh stat() of the cache file itself (same clock+granularity domain as the per-file mtimes it's
@@ -3936,6 +4478,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
         std::vector<std::size_t>   runOffsets, nextRunOffsets;                 // sorted-run bounds inside the ping-pong buffer
         std::vector<std::uint32_t> pairDictIndex;                              // pair slot → dict index, in def-row order
         std::string                carryBuf;                                   // one carry-over record, verified before it is appended
+        RecordRowScratch           rowScratch;                                 // FORMAT 61: one record's rows and string table, reused
         for( const CacheWriteRow& row : plan )
         {
             if( w.b.size() >= kSaveWindowBytes )   // a record boundary: no record straddles a window, so its bytes are whole in `w`
@@ -4049,66 +4592,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                 w.u32( std::uint32_t( fileDict.size() ) );
                 w.raw( fileDict.data(), fileDict.size() * sizeof( std::uint64_t ) );
             }
-            w.u32( std::uint32_t( ix.defIndex[f].size() ) );
-            {
-                std::size_t rowOffset = 0; // running slot offset into pairDictIndex
-                for( std::uint32_t i : ix.defIndex[f] )
-                {
-                    writeDef( w, defs[i], /*withLex=*/true, fileDict.size(), pairDictIndex.data() + rowOffset );
-                    rowOffset += defs[i].lex.tokenHashes.size();
-                }
-            }
-            w.u32( std::uint32_t( ix.refIndex[f].size() ) );
-            for( std::uint32_t i : ix.refIndex[f] )
-            {
-                writeRef( w, refs[i] );
-            }
-            w.u32( std::uint32_t( ix.incIndex[f].size() ) );
-            for( std::uint32_t i : ix.incIndex[f] )
-            {
-                w.u8( incs[i].isAngle    ? 1 : 0 );
-                w.u8( incs[i].isLazy     ? 1 : 0 );
-                w.u8( incs[i].isSymbolic ? 1 : 0 );
-                w.u32( incs[i].byte );
-                w.u8( incs[i].isValueUse ? 1 : 0 );
-                w.str( incs[i].target );
-                w.u8( std::uint8_t( incs[i].isDeferred ) );   // format 59 (#995)
-            }
-            w.u32( std::uint32_t( ix.bindIndex[f].size() ) );
-            for( std::uint32_t i : ix.bindIndex[f] )
-            {
-                writeBind( w, binds[i] );
-            }
-            w.u32( std::uint32_t( ix.ffiIndex[f].size() ) );
-            for( std::uint32_t i : ix.ffiIndex[f] )
-            {
-                writeFfi( w, ffis[i] );
-            }
-            w.u32( std::uint32_t( ix.routeDefIndex[f].size() ) );
-            for( std::uint32_t i : ix.routeDefIndex[f] )
-            {
-                writeRouteDef( w, routeDefs[i] ); // B6.3
-            }
-            w.u32( std::uint32_t( ix.routeUseIndex[f].size() ) );
-            for( std::uint32_t i : ix.routeUseIndex[f] )
-            {
-                writeRouteUse( w, routeUses[i] ); // B6.3
-            }
-            w.u32( std::uint32_t( ix.constOpenIndex[f].size() ) );
-            for( std::uint32_t i : ix.constOpenIndex[f] )
-            {                                        // parser version 82: span + own-body bit + written name (fileId is the record's)
-                w.u32( constOpens[i].startByte );
-                w.u32( constOpens[i].endByte );
-                w.u8( constOpens[i].namespaceOnly ? 1 : 0 );
-                w.str( constOpens[i].written );
-            }
-            w.u32( std::uint32_t( ix.constructIndex[f].size() ) );
-            for( std::uint32_t i : ix.constructIndex[f] )
-            {                                        // v51: span start + line + tag byte (fileId is the record's)
-                w.u32( constructHits.hits[i].startByte );
-                w.u32( constructHits.hits[i].line );
-                w.u8( constructHits.hits[i].tag );
-            }
+            writeRecordRows( w, rowScratch, factRows, ix, f, fileDict.size(), pairDictIndex.data() );
             table.push_back( CacheEntry{ row.pathHash, recOffset,
                                          f < fileHash.size() ? fileHash[f] : 0,
                                          std::uint32_t( w.b.size() - recStart ),

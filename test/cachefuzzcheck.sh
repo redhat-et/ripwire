@@ -975,8 +975,9 @@ fi
 # WHY THESE ARMS CAN FAIL, and are not stopped by an earlier guard: Part 1's garbage payload never isolates
 # one enum byte, and a stale digest would be refused by recSum before any enum is read. Each mutant here
 # changes exactly ONE enum byte and then rebuilds every recSum and the tableSum, so the ONLY thing that can
-# refuse it is a range check at the enum read. The walker below mirrors readFileRecord field by field and
-# asserts it lands on each record's exact end — a layout it no longer understands is a FAIL, never a guess.
+# refuse it is a range check at the enum read. The planner below walks every record with test/lib/cacheblob.py (the one
+# Python reader of readFileRecord's layout), which asserts it lands on each record's exact end — a layout it no longer
+# understands is a FAIL, never a guess.
 #
 # Per field class, three runs against the SAME byte:
 #   (a) value = the enumerator COUNT (first invalid) and 255: exit 0, stdout byte-identical to --no-cache,
@@ -991,12 +992,17 @@ fi
 # The enumerator counts are DERIVED from src/model.h, not written here, so appending an enumerator without
 # moving its k*Count constant turns (c)'s last-enumerator control red instead of going unnoticed.
 #
-# The same three runs cover the 16-BIT FIELDS the writer stores in a u32 slot (readDef's ppAlt and params,
-# readRef's argCount — hazardpatterncheck.sh rule D). `std::uint16_t( r.u32() )` kept the low bits of 0x10000
-# and believed a 0: (a) values 0x10000 and 0xFFFFFFFF must refuse that record, (c) 0xFFFF must be accepted.
+# The same three runs cover the 16-BIT FIELDS (readDef's ppAlt and params, readRef's argCount — hazardpatterncheck.sh
+# rule D), a varint since format 61: a narrowing read that kept the low bits of 0x10000 would believe a 0, so (a) values
+# 0x10000 and 0xFFFFFFFF must refuse that record (ByteR::vu16), (c) 0xFFFF must be accepted. Those rows are re-encoded
+# with cacheblob.encode_row and spliced back, every length, offset and digest rebuilt.
 # The same runs cover readDef's PAIR rule paramsMin <= params (B2.2; the extractor never writes a larger minimum, and a
 # too-high one drops a candidate for too few arguments): on the first def with params >= 1, (a) paramsMin = params + 1
 # must refuse that record, (c) paramsMin = params (or 0 where it already equals params) must be accepted.
+# The FLAGS (def.entryDecl, ref.forwarded, ref.trailingLambda, bind.isFromAssignment, ffi.lowConf, include.isAngle) were
+# u8 bytes that had to hold 0 or 1; since format 61 they are presence-mask bits, so the arms move to the mask itself: (a) a
+# bit past the family's last field, and the mask's top bit, must refuse that record (ByteR::maskBelow), (c) the flag
+# flipped — another valid mask — must be accepted.
 echo
 echo "=== Part 3: out-of-range enum byte in a checksum-valid ingest-cache record — DEV build ==="
 EFX="$TMP/enumfx"; mkdir -p "$EFX/ffi" "$EFX/routes"
@@ -1020,10 +1026,11 @@ else
     GOOD_RECORDS=""
 fi
 
-python3 - "$ROOT/src/model.h" "$EDIR/good.cache" "$EDIR" >"$EDIR/plan.tsv" 2>"$EDIR/plan.err" <<'PYEOF'
+python3 - "$ROOT/src/model.h" "$EDIR/good.cache" "$EDIR" "$ROOT/test/lib" >"$EDIR/plan.tsv" 2>"$EDIR/plan.err" <<'PYEOF'
 import re, struct, sys
 
 model_path, good_path, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, sys.argv[4]); import cacheblob   # the one Python reader of the record layout (format 61's compact row codec)
 # comments stripped FIRST: an enumerator's own comment may spell a brace (LocalBindKind's "spans {0,0}"), and a
 # brace match run over the raw text stops there and under-counts the enum
 src = re.sub(r"//[^\n]*", "", open(model_path, encoding="utf-8").read())
@@ -1041,123 +1048,85 @@ ENUM_OF = { "def.kind": "SymKind", "def.lang": "Lang", "ref.lang": "Lang", "ref.
             "bind.lang": "Lang", "bind.kind": "LocalBindKind", "ffi.kind": "BindKind",
             "routedef.method": "HttpMethod", "routeuse.method": "HttpMethod" }
 count = { e: enumerator_count(e) for e in set(ENUM_OF.values()) }
+FAMILY_OF = { "def": "defs", "ref": "refs", "bind": "binds", "ffi": "ffis", "routedef": "routeDefs", "routeuse": "routeUses", "include": "incs" }
+BITS_OF = { "defs": cacheblob.DEF_BITS, "refs": cacheblob.REF_BITS, "binds": cacheblob.BIND_BITS, "ffis": cacheblob.FFI_BITS, "incs": cacheblob.INC_BITS }
 
-blob = bytearray(open(good_path, "rb").read())
-HDR, TRAILER, ENTRY = 25, 24, 32   # the header (see the note on the first HDR above), the trailer, and one table row
-table_off, n = struct.unpack_from("<QI", blob, len(blob) - TRAILER)[0:2]
-sites = {}
-pmin = {}
-for i in range(n):
-    e = table_off + i * ENTRY
-    rec_off = struct.unpack_from("<Q", blob, e + 8)[0]
-    rec_len = struct.unpack_from("<I", blob, e + 24)[0]
-    p = rec_off
-    def u8():
-        global p; v = blob[p]; p += 1; return v
-    def u32():
-        global p; v = struct.unpack_from("<I", blob, p)[0]; p += 4; return v
-    def skip(k):
-        global p; p += k
-    def s():
-        global p; ln = u32(); p += ln
-    def site(cls):
-        sites.setdefault(cls, (p, blob[p])); skip(1)
-    def site32(cls, rel):                                                 # a u32 slot `rel` bytes ahead; p does not move
-        sites.setdefault(cls, (p + rel, struct.unpack_from("<I", blob, p + rel)[0]))
-    s(); skip(4 * 8 + 6 * 4 + 9 * 4)                                      # path, hash/size/mtime/ctime, FileHealth (6 u32 since v44), head family counts (8 u32 since v49, 9 since v51)
-    dict_count = u32(); skip(8 * dict_count)                              # cache v56 (ONE-PARSE): every record carries the subtoken dictionary
-    idx_w = 1 if dict_count <= 0x100 else 2 if dict_count <= 0x10000 else 4   # ingest_cache.h lexDictIndexWidth
-    for _ in range(u32()):                                                # defs (every def carries its subtoken rows since v56)
-        site32("def.ppAlt", 9 * 4); site32("def.params", 13 * 4)
-        if "def.paramsMin" not in pmin and struct.unpack_from("<I", blob, p + 13 * 4)[0] >= 1:   # B2.2 pair rule: a def with params >= 1
-            pmin["def.paramsMin"] = (p + 14 * 4, struct.unpack_from("<I", blob, p + 14 * 4)[0], struct.unpack_from("<I", blob, p + 13 * 4)[0])
-        skip(17 * 4 + 9); site("def.entryDecl"); skip(2 * 4); site("def.kind"); site("def.lang"); s(); s(); skip(8)   # #452: +1 u8 (entryDecl) after scopeRootsStd; #150: +1 u8 (scopeRootsStd); cache v26: +2 u32 (fnScopeStart/End) before kind; cache v33: +1 u32 (paramsMin) after params; cache v54: steer u8 + deepDispatch u32 + nestArmCut u8 after maxNest; cache v55: maxBlock10 u32 + cross u8 after nestArmCut
-        has_key = blob[p]; skip(1 + (8 if has_key else 0))               # cache v50: clone-key presence u8, then the u64 key when 1
-        skip(4); tok = u32(); tf_w = u8(); skip(tok * (idx_w + tf_w))   # cache v56: dlWeighted u32, tokenCount u32, tfWidth u8, then the rows
-    for _ in range(u32()):                                                # refs
-        skip(4); site("ref.lang"); s(); skip(2); s(); site("ref.recv"); s(); skip(1); s(); s(); site("ref.role"); site32("ref.argCount", 4); skip(12); s(); s(); s(); s(); skip(1); site("ref.forwarded"); site("ref.trailingLambda"); skip(1)   # cache v56: + valueUse u8 before the baseBind tail; line, argCount, argCountKnown, viaArrow, #150's qualifierRootsStd, FE-A's memberCall u8 + memberRoot str, FE-B's memberPath + memberCtor + memberVia strs, memberFactory u8, fcall-forward's forwarded u8, #155's trailingLambda u8
-    for _ in range(u32()):                                                # includes
-        site("include.isAngle"); skip(2 + 4 + 1); s(); skip(1)   # cache v59 (#995): + isDeferred u8 after the target
-    for _ in range(u32()):                                                # binds
-        skip(4); site("bind.lang"); site("bind.kind"); site("bind.isFromAssignment"); skip(2 + 8); s(); s(); s()   # isFromAssignment, resultIndex/unwrapDepth (v33), spanStart/End
-    for _ in range(u32()):                                                # FFI aliases
-        site("ffi.kind"); site("ffi.lowConf"); s(); s(); s()
-    for _ in range(u32()):                                                # route defs
-        skip(4); site("routedef.method"); s(); s()
-    for _ in range(u32()):                                                # route uses
-        skip(8); site("routeuse.method"); s()
-    for _ in range(u32()):                                                # const-opens
-        skip(9); s()
-    skip(u32() * 9)                                                       # cache v51: construct hits (startByte, line u32; tag u8)
-    if p != rec_off + rec_len:
-        raise SystemExit(f"walker desynchronised from the record layout at entry {i}: ended at {p}, record ends at {rec_off + rec_len}")
+blob = open(good_path, "rb").read()
+recs = cacheblob.records(blob)   # raises unless every record decodes to its exact last byte — a layout it no longer understands is a FAIL
+def first_row(cls, pred=lambda row: True):
+    fam = FAMILY_OF[cls.split(".")[0]]
+    for rec in recs:
+        for row in rec.rows[fam]:
+            if pred(row):
+                return rec, fam, row
+    return None
 
-def blob_checksum(data):
-    P, M = 1099511628211, (1 << 64) - 1
-    lane = [1469598103934665603, 1099511628211, 0x100000001b3, 0x9e3779b97f4a7c15,
-            0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9, 0xff51afd7ed558ccd, 0xc4ceb9fe1a85ec53]
-    k8 = len(data) - len(data) % 8
-    for i in range(0, k8, 8):
-        for k in range(8):
-            lane[k] = ((lane[k] ^ data[i + k]) * P) & M
-    for k, i in enumerate(range(k8, len(data))):
-        lane[k] = ((lane[k] ^ data[i]) * P) & M
-    h = 1469598103934665603
-    for k in range(8):
-        h = ((h ^ lane[k]) * P) & M
-    return h
+def rebuilt_with(off, value):
+    """one fixed enum byte replaced; every recSum and the table digest rebuilt (cacheblob.splice, same length)"""
+    return cacheblob.splice(blob, off, 1, bytes([value]))
 
-def rebuilt_with(off, value, width=1):
-    b = bytearray(blob)
-    if width == 1:
-        b[off] = value
-    else:
-        struct.pack_into("<I", b, off, value)
-    for i in range(n):
-        e = table_off + i * ENTRY
-        ro = struct.unpack_from("<Q", b, e + 8)[0]; rl = struct.unpack_from("<I", b, e + 24)[0]
-        struct.pack_into("<I", b, e + 28, blob_checksum(bytes(b[ro:ro + rl])) & 0xFFFFFFFF)
-    struct.pack_into("<Q", b, len(b) - 8, blob_checksum(bytes(b[:HDR]) + bytes(b[table_off:table_off + n * ENTRY])))
-    return bytes(b)
+def rebuilt_row(rec, fam, row, edits, extra_mask_bits=0):
+    """the row re-encoded (cacheblob.encode_row) with `edits` applied, optionally with presence bits past the family's
+    fields OR-ed into its mask; spliced over the row's own bytes, sums rebuilt"""
+    edited = dict(row); edited.update(edits)
+    data = cacheblob.encode_row(fam, edited, rec.strings)
+    if extra_mask_bits:
+        moff = row["@"]["mask"] - row["@"]["row"][0]
+        old = cacheblob.Reader(data, moff, len(data)); m = old.vu()
+        data = data[:moff] + cacheblob.varint(m | extra_mask_bits) + data[old.p:]
+    start, end = row["@"]["row"]
+    return cacheblob.splice(blob, start, end - start, data)
 
 for cls, enum in ENUM_OF.items():
-    if cls not in sites:
+    hit = first_row(cls)
+    if hit is None:
         print(f"{cls}\t{enum}\tABSENT\t-\t-\t-")
         continue
-    off, orig = sites[cls]
+    rec, fam, row = hit
+    field = cls.split(".")[1]
+    off, orig = row["@"][field], row[field]
     c = count[enum]
     control = c - 1 if orig != c - 1 else 0
     for tag, value in (("count", c), ("255", 255), ("inrange", control)):
-        data = rebuilt_with(off, value)
-        path = f"{outdir}/{cls}.{tag}.cache"
-        open(path, "wb").write(data)
+        open(f"{outdir}/{cls}.{tag}.cache", "wb").write(rebuilt_with(off, value))
         print(f"{cls}\t{enum}\t{tag}\t{value}\t{orig}\t{c}")
+# The 16-BIT FIELDS (readDef's ppAlt and params, readRef's argCount) are varints since format 61: a value past 16 bits must
+# refuse the record (ByteR::vu16), 0xFFFF must be accepted. The row is re-encoded with the value, so the field is present.
 for cls in ("def.ppAlt", "def.params", "ref.argCount"):
-    if cls not in sites:
+    hit = first_row(cls)
+    if hit is None:
         print(f"{cls}\tu16\tABSENT\t-\t-\t-")
         continue
-    off, orig = sites[cls]
+    rec, fam, row = hit
+    field = cls.split(".")[1]
     for tag, value in (("wide", 0x10000), ("allones", 0xFFFFFFFF), ("inrange", 0xFFFF)):
-        open(f"{outdir}/{cls}.{tag}.cache", "wb").write(rebuilt_with(off, value, 4))
-        print(f"{cls}\tu16\t{tag}\t{value}\t{orig}\t65536")
-if "def.paramsMin" not in pmin:
+        edits = {field: value}
+        if field == "params":
+            edits["paramsMin"] = 0   # keep the B2.2 pair rule out of this arm
+        open(f"{outdir}/{cls}.{tag}.cache", "wb").write(rebuilt_row(rec, fam, row, edits))
+        print(f"{cls}\tu16\t{tag}\t{value}\t{row[field]}\t65536")
+hit = first_row("def.paramsMin", lambda row: row["params"] >= 1)   # B2.2 pair rule: a def with params >= 1
+if hit is None:
     print("def.paramsMin\tpmin\tABSENT\t-\t-\t-")
 else:
-    off, orig, params = pmin["def.paramsMin"]
+    rec, fam, row = hit
+    orig, params = row["paramsMin"], row["params"]
     for tag, value in (("above", params + 1), ("inrange", params if orig != params else 0)):
-        open(f"{outdir}/def.paramsMin.{tag}.cache", "wb").write(rebuilt_with(off, value, 4))
+        open(f"{outdir}/def.paramsMin.{tag}.cache", "wb").write(rebuilt_row(rec, fam, row, {"paramsMin": value}))
         print(f"def.paramsMin\tpmin\t{tag}\t{value}\t{orig}\t{params}")
-# The same three runs cover the FLAG bytes (a bool the writer stores as 0 or 1). `r.u8() != 0` read a 2 as true: a doctored
-# `trailingLambda` byte made a Kotlin call without a trailing lambda drop its Java candidates (CodeRabbit on PR #441). (a) the
-# values 2 and 255 must refuse that record, (c) the other legal value (1 - orig) must be accepted.
+# The FLAGS (a bool the writer stores) are presence bits since format 61, so a flag can no longer hold a 2; the same arms
+# now hold the mask itself: (a) a bit past the family's last field must refuse the record (ByteR::maskBelow) — the first
+# bit past it and the top bit of the u64; (c) the flag itself flipped, a different valid mask, must be accepted.
 for cls in ("def.entryDecl", "ref.forwarded", "ref.trailingLambda", "bind.isFromAssignment", "ffi.lowConf", "include.isAngle"):   # def.entryDecl: #452's @main byte (CodeRabbit 6149224310)
-    if cls not in sites:
+    hit = first_row(cls)
+    if hit is None:
         print(f"{cls}\tflag\tABSENT\t-\t-\t-")
         continue
-    off, orig = sites[cls]
-    for tag, value in (("two", 2), ("allones", 255), ("inrange", 1 - orig if orig in (0, 1) else 0)):
-        open(f"{outdir}/{cls}.{tag}.cache", "wb").write(rebuilt_with(off, value))
-        print(f"{cls}\tflag\t{tag}\t{value}\t{orig}\t2")
+    rec, fam, row = hit
+    field = cls.split(".")[1]; bits = BITS_OF[fam]
+    for tag, extra, edits in (("pastbit", 1 << len(bits), {}), ("topbit", 1 << 63, {}), ("inrange", 0, {field: not row[field]})):
+        open(f"{outdir}/{cls}.{tag}.cache", "wb").write(rebuilt_row(rec, fam, row, edits, extra))
+        print(f"{cls}\tflag\t{tag}\t{int(not row[field]) if tag == 'inrange' else extra}\t{int(bool(row[field]))}\t{len(bits)}")
 PYEOF
 planRc=$?
 if [ "$planRc" -ne 0 ]; then
@@ -1172,7 +1141,7 @@ elif [ -n "$GOOD_RECORDS" ]; then
         mutant="$EDIR/$cls.$tag.cache"
         if [ "$enum" = "u16" ]; then what="16-bit field stored wider than 16 bits"
         elif [ "$enum" = "pmin" ]; then what="paramsMin above its def's params ($enumCount)"
-        elif [ "$enum" = "flag" ]; then what="flag byte other than 0 or 1"
+        elif [ "$enum" = "flag" ]; then what="presence mask with a bit past its family's $enumCount fields"
         else what="$enum byte past the last enumerator (count $enumCount)"; fi
         if cmp -s "$mutant" "$EDIR/good.cache"; then
             no "[enum:$cls=$value] the mutation did not take (mutant equals the good cache)"
