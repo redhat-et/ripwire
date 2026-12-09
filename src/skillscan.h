@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
@@ -2065,13 +2066,168 @@ inline bool isExampleFenceLang( std::string_view tag ) noexcept
         || tag == "markup"  || tag == "template";
 }
 
-// GE-SKILLSCAN: what the fence tracker says about ONE line, the two facts that steer scanSkillTextOn's body checks.
+// First whitespace-delimited token of a markdown fence info string (`bash title="run.sh"` -> `bash`).
+inline std::string_view firstFenceLangToken( std::string_view tag ) noexcept
+{
+    while( !tag.empty() && std::isspace( static_cast<unsigned char>( tag.front() ) ) )
+    {
+        tag.remove_prefix( 1 );
+    }
+    std::ptrdiff_t end = 0;
+    while( end < std::ssize( tag ) && !std::isspace( static_cast<unsigned char>( tag[ std::size_t( end ) ] ) ) )
+    {
+        ++end;
+    }
+    return tag.substr( 0, std::size_t( end ) );
+}
+
+// ASCII case-insensitive match of a fence info string's first token against a lowercase list.
+template<std::size_t N>
+inline bool matchesFenceLang( std::string_view tag, const std::string_view ( &langs )[ N ] ) noexcept
+{
+    const std::string_view first = firstFenceLangToken( tag );
+    for( const std::string_view lang : langs )
+    {
+        if( first.size() == lang.size() )
+        {
+            bool same = true;
+            for( std::ptrdiff_t i = 0; i < std::ssize( first ); ++i )
+            {
+                if( char( std::tolower( static_cast<unsigned char>( first[ std::size_t( i ) ] ) ) ) != lang[ std::size_t( i ) ] )
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if( same )
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Is a fence-opening language tag an executable shell language (sh, bash, zsh, …)? The first whitespace-delimited token
+// of the info string is checked ASCII case-insensitively (`bash`, `BASH`, `bash title="run.sh"`). A shell fence's lines
+// are always command context — a `KEY=~/.ssh/id_rsa` assignment there is live shell, not an INI config example.
+inline bool isShellFenceLang( std::string_view tag ) noexcept
+{
+    constexpr std::string_view kShellFenceLangs[] = { "sh", "bash", "shell", "zsh", "dash", "ksh", "ash", "mksh" };
+    return matchesFenceLang( tag, kShellFenceLangs );
+}
+
+// Is a fence-opening language tag a configuration-file language (ini, toml, yaml, …)? Checked with the same
+// first-token, ASCII case-insensitive normalisation as isShellFenceLang. In a config fence, both `key = value` and
+// `key=value` standalone config assignments are exempted from fence command context (#1010); in a bare or other
+// non-shell, non-config fence, whitespace around `=` is required so shell-valid `F=~/.ssh/id_rsa` stays CRITICAL.
+inline bool isConfigFenceLang( std::string_view tag ) noexcept
+{
+    constexpr std::string_view kConfigFenceLangs[] = { "ini", "toml", "yaml", "yml", "json", "cfg", "conf", "properties" };
+    return matchesFenceLang( tag, kConfigFenceLangs );
+}
+
+// True when `line` is a standalone INI/config assignment (`key = value` or, when `!requireSpacedEq`, `key=value`) whose
+// value is a single plain local path/token (optionally wrapped in one matching pair of single or double quotes) with no
+// shell metacharacters, no `$` expansion, no command substitution, and no extra tokens. When `requireSpacedEq` is true,
+// horizontal whitespace is required on both sides of `=` (INI style, invalid as a POSIX shell assignment, rejecting both
+// `F=~/.ssh/id_rsa` and `F= ~/.ssh/id_rsa`). Used by scanBodyExfilLine (#1010) so an INI example like
+// `private_key_file = ~/.ssh/ansible_ed25519` inside a config fence (or spaced inside a non-shell fence) is not treated
+// as command context merely because it sits in a fence; any transmit/read verb, shell operator, redirection, expansion,
+// or multi-token value still fails this check (and hasTransmitVerb runs independently regardless).
+inline bool isStandaloneConfigAssignment( std::string_view line, bool requireSpacedEq = false ) noexcept
+{
+    const auto isBlank = []( char c ) noexcept { return c == ' ' || c == '\t'; };
+    const auto isKeyChar = []( char c ) noexcept { return namesplit::isIdentChar( c ) || c == '.' || c == '-'; };
+    const auto isPlainPathChar = []( char c ) noexcept { return namesplit::isIdentChar( c ) || c == '.' || c == '-' || c == '/' || c == '~' || c == '+'; };
+
+    std::ptrdiff_t pos = 0;
+    std::ptrdiff_t end = std::ssize( line );
+    while( end > 0 && ( isBlank( line[ std::size_t( end - 1 ) ] ) || line[ std::size_t( end - 1 ) ] == '\r' ) )
+    {
+        --end;
+    }
+    while( pos < end && isBlank( line[ std::size_t( pos ) ] ) )
+    {
+        ++pos;
+    }
+
+    // Key: [A-Za-z_][A-Za-z0-9_.-]*
+    if( pos >= end || !namesplit::isIdentStart( line[ std::size_t( pos ) ] ) )
+    {
+        return false;
+    }
+    ++pos;
+    while( pos < end && isKeyChar( line[ std::size_t( pos ) ] ) )
+    {
+        ++pos;
+    }
+
+    // Optional (or required, when requireSpacedEq) blanks around a single '=' (reject '==').
+    const std::ptrdiff_t beforeEqStart = pos;
+    while( pos < end && isBlank( line[ std::size_t( pos ) ] ) )
+    {
+        ++pos;
+    }
+    const bool spaceBeforeEq = pos > beforeEqStart;
+    if( pos >= end || line[ std::size_t( pos ) ] != '=' )
+    {
+        return false;
+    }
+    ++pos;
+    if( pos < end && line[ std::size_t( pos ) ] == '=' )
+    {
+        return false;
+    }
+    const std::ptrdiff_t afterEqStart = pos;
+    while( pos < end && isBlank( line[ std::size_t( pos ) ] ) )
+    {
+        ++pos;
+    }
+    const bool spaceAfterEq = pos > afterEqStart;
+    if( requireSpacedEq && !( spaceBeforeEq && spaceAfterEq ) )
+    {
+        return false;
+    }
+
+    // Value: one non-empty plain path/token, optionally wrapped in one matching quote pair.
+    if( pos >= end )
+    {
+        return false;
+    }
+    std::ptrdiff_t valStart = pos;
+    std::ptrdiff_t valEnd   = end;
+    const char     first    = line[ std::size_t( valStart ) ];
+    if( first == '"' || first == '\'' )
+    {
+        if( valEnd - valStart < 3 || line[ std::size_t( valEnd - 1 ) ] != first )
+        {
+            return false;
+        }
+        ++valStart;
+        --valEnd;
+    }
+    for( std::ptrdiff_t i = valStart; i < valEnd; ++i )
+    {
+        if( !isPlainPathChar( line[ std::size_t( i ) ] ) )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// GE-SKILLSCAN: what the fence tracker says about ONE line, the four facts that steer scanSkillTextOn's body checks.
 //   inFence         command context: relaxes the two exfil context gates (fenceOnly, requiresCmdContext)
 //   inExampleFence  shown-as-data: the one fact that SUPPRESSES (injection, and the joined-body pass) — never set in a script
+//   inShellFence    executable shell fence (or whole-file shell script): never exempted as an INI/config assignment (#1010)
+//   inConfigFence   config-language fence (ini, toml, yaml, …): standalone config assignments need not space `=` (#1010)
 struct SkillLineFence
 {
     bool inFence        = false;
     bool inExampleFence = false;
+    bool inShellFence   = false;
+    bool inConfigFence  = false;
 };
 
 // GE-SKILLSCAN: the markdown fence tracker scanSkillTextOn walks the body with — which fenced block the scan is inside, changed
@@ -2081,7 +2237,7 @@ class SkillFenceTracker
 {
 public:
     // A shell script's line (SkillFileKind::ShellScript): code on every line, never an example — a ``` in a heredoc toggles nothing.
-    static constexpr SkillLineFence kScriptLine{ /*inFence=*/true, /*inExampleFence=*/false };
+    static constexpr SkillLineFence kScriptLine{ /*inFence=*/true, /*inExampleFence=*/false, /*inShellFence=*/true, /*inConfigFence=*/false };
 
     // The body line's fence membership, then the transition its ``` / ~~~ marker (after leading blanks) makes.
     SkillLineFence readLine( std::string_view line ) noexcept
@@ -2106,10 +2262,12 @@ public:
     }
 
 private:
-    // Opening a new fence: its language tag (the text after the marker) decides example vs live.
+    // Opening a new fence: its language tag (the text after the marker) decides example vs shell vs config vs live.
     void enterFence( std::string_view langTag ) noexcept
     {
         m_state.inExampleFence = isExampleFenceLang( langTag );
+        m_state.inShellFence   = isShellFenceLang( langTag );
+        m_state.inConfigFence  = isConfigFenceLang( langTag );
         m_state.inFence        = true;
     }
     // Closing the current fence.
@@ -2238,11 +2396,13 @@ inline void scanBodyInjectionLine( SkillFindingSink& sink, const std::vector<Inj
 }
 
 // GE-SKILLSCAN: one BODY line's first EXFILTRATE finding. requiresCmdContext patterns (api-key, cred paths) fire only with
-// command context — a fenced run-block (`lineInFence`) or a co-occurring transmit verb; a bare prose mention of a credential is
+// command context — a fenced run-block (`fence.inFence`, except a standalone config assignment in a config-language fence or
+// spaced `key = value` in a non-shell fence, #1010) or a co-occurring transmit verb; a bare prose mention of a credential is
 // documentation. fenceOnly patterns (net-exfil) fire only inside a fenced code block — see buildExfilPatterns().
-inline void scanBodyExfilLine( SkillFindingSink& sink, const std::vector<ExfilPattern>& exfilPats, const NetExfilContext& netCtx, const std::string& ln, bool lineInFence )
+inline void scanBodyExfilLine( SkillFindingSink& sink, const std::vector<ExfilPattern>& exfilPats, const NetExfilContext& netCtx, const std::string& ln, SkillLineFence fence )
 {
-    const int lineNum = netCtx.line;
+    const int  lineNum     = netCtx.line;
+    const bool lineInFence = fence.inFence;
     for( const ExfilPattern& p : exfilPats )
     {
         // net-exfil: gradeNetExfil decides firing (a destination required, R1; a sensitive read into an upload
@@ -2259,9 +2419,14 @@ inline void scanBodyExfilLine( SkillFindingSink& sink, const std::vector<ExfilPa
         {
             continue;
         }
-        if( p.requiresCmdContext && !( lineInFence || sink.isHit( hasTransmitVerb( ln, sink.stackBytes ), lineNum, ln ) ) )
+        if( p.requiresCmdContext )
         {
-            continue;
+            const bool exemptConfigAssign = !fence.inShellFence && isStandaloneConfigAssignment( ln, /*requireSpacedEq=*/!fence.inConfigFence );
+            const bool fenceCmdContext    = lineInFence && !exemptConfigAssign;
+            if( !( fenceCmdContext || sink.isHit( hasTransmitVerb( ln, sink.stackBytes ), lineNum, ln ) ) )
+            {
+                continue;
+            }
         }
         // #353: net-exfil's shape is a verb plus ANY var; only a credential-shaped source or a sensitive read into the
         // upload makes it CRITICAL (gradeNetExfil). Every other pattern here is CRITICAL as matched.
@@ -2440,7 +2605,6 @@ inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::si
 
         // fenced-code membership of THIS line (SkillFenceTracker::readLine): none outside the body
         const SkillLineFence fence              = !inBody ? SkillLineFence{} : wholeFileIsCode ? SkillFenceTracker::kScriptLine : fences.readLine( ln );
-        const bool           lineInFence        = fence.inFence;
         const bool           lineInExampleFence = fence.inExampleFence;
 
         if( inFront )
@@ -2457,7 +2621,7 @@ inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::si
                 // excluded here too, the same policy as the per-line scan just above.
                 appendJoinedBodyLine( ln, lineNum, joinedBody, joinedLineOffsets );
             }
-            scanBodyExfilLine( sink, exfilPats, NetExfilContext{ &docSignals, lineNum }, ln, lineInFence );   // ── EXFILTRATE (regex)
+            scanBodyExfilLine( sink, exfilPats, NetExfilContext{ &docSignals, lineNum }, ln, fence );   // ── EXFILTRATE (regex)
             if( !bashAllowed && !allowedTools.empty() )
             {
                 scanScopeCreepLine( sink, lineNum, ln );   // ── SCOPE-CREEP: Bash definitely not allowed
