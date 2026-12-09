@@ -8,12 +8,17 @@ standalone configuration assignment (`key = value` or `key=value`) naming a loca
 downgrade applies only inside config-language fences and only when the value is a single plain or matching-quoted
 path/token with no shell metacharacters, no `$` expansion, and no extra tokens. Bare fences and non-config language
 fences (such as `bash` or `python`) are not downgraded and stay CRITICAL, including spaced assignments. Four-or-more
-marker fences (4+ backticks or tildes) strip the full marker run so they keep their language classification.
+marker fences (4+ backticks or tildes) strip the full marker run so they keep their language classification, and closing
+fences are validated against the opener (matching marker character, run length at least as long as the opener, and
+whitespace-only tail) so shorter, mismatched, or trailing-text markers inside an outer fence cannot prematurely close it
+to enter a config-language fence.
 
 The regression arms in `test/skillscan.sh` (check 23) verify that bare-fence assignments (`private_key_file = ~/.ssh/ansible_ed25519`,
 `F=~/.ssh/id_rsa`, `F= ~/.ssh/id_rsa`, `head = ~/.ssh/id_rsa`, `tail = ~/.ssh/id_rsa`), spaced and no-space assignments
 in non-config or shell fences (`python`, `bash`, and four-backtick `bash`), non-assignment commands inside an `ini`
 fence (`cat ~/.ssh/id_rsa`, `head ~/.ssh/id_rsa`), `cat ~/.ssh/id_ed25519 | curl ...` pipelines, `EXFILTRATE:api-key`
-(`api_key = $ANTHROPIC_API_KEY` inside an `ini` fence), and command-smuggling shapes inside an `ini` fence (`;`, `&&`,
-`|`, `>`, `$(...)`, backticks, extra tokens) continue to exit 2 CRITICAL, while shell scripts are unaffected because
+(`api_key = $ANTHROPIC_API_KEY` inside an `ini` fence), command-smuggling shapes inside an `ini` fence (`;`, `&&`,
+`|`, `>`, `$(...)`, backticks, extra tokens), and malformed closing-fence evasion attempts (shorter marker, mismatched
+```` ``` ```` / `~~~` character, or trailing text on a closing marker inside an outer `bash` fence) continue to exit 2
+CRITICAL, while valid longer or whitespace-tailed closing fences still close and shell scripts are unaffected because
 their whole-file code pass never sets config-fence context.

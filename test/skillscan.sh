@@ -936,6 +936,26 @@ i1010_crit "$I1010/bare_head_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: space
 printf '%s\n' '```' 'tail = ~/.ssh/id_rsa' '```' >"$I1010/bare_tail_eq.md"
 i1010_crit "$I1010/bare_tail_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: spaced reader command (tail = ~/.ssh/id_rsa) in bare fence"
 
+# Closing-fence validation in SkillFenceTracker: a closing marker must match the opening character, be at least as long,
+# and carry only trailing whitespace; shorter, mismatched, or trailing-text markers cannot close an outer non-config fence
+# to smuggle an inner config-language fence (nor drop a bash line out of fence context).
+printf '%s\n' '````bash' '```' '```ini' 'cat = ~/.ssh/id_rsa' '````' >"$I1010/fence_short_close_bypass.md"
+i1010_crit "$I1010/fence_short_close_bypass.md" 4 "EXFILTRATE:ssh-aws-creds" "evasion: shorter 3-backtick line does not close 4-backtick bash fence before inner ini block"
+printf '%s\n' '~~~bash' 'echo ok' "$( printf '~~~ \t' )" '~~~ini' 'private_key_file = ~/.ssh/ansible_ed25519' '~~~' >"$I1010/tilde_ini_ws_close.md"
+i1010_warn "$I1010/tilde_ini_ws_close.md" 5 "EXFILTRATE:ssh-aws-creds" "correctly delimited tilde ini fence after whitespace-tailed close downgrades to WARN"
+printf '%s\n' '```bash' 'echo ok' '````' '```ini' 'private_key_file = ~/.ssh/id_rsa' '```' >"$I1010/fence_longer_close_bash.md"
+i1010_warn "$I1010/fence_longer_close_bash.md" 5 "EXFILTRATE:ssh-aws-creds" "longer 4-backtick close ends 3-backtick bash fence so following ini fence downgrades to WARN"
+printf '%s\n' '```ini' '# header' '````' '```bash' 'private_key_file = ~/.ssh/id_rsa' '```' >"$I1010/fence_longer_close_ini.md"
+i1010_crit "$I1010/fence_longer_close_ini.md" 5 "EXFILTRATE:ssh-aws-creds" "longer 4-backtick close ends 3-backtick ini fence so following bash fence stays CRITICAL"
+printf '%s\n' '```bash' '~~~' '```ini' 'cat = ~/.ssh/id_rsa' '```' >"$I1010/fence_tilde_not_close_tick.md"
+i1010_crit "$I1010/fence_tilde_not_close_tick.md" 4 "EXFILTRATE:ssh-aws-creds" "evasion: ~~~ does not close backtick bash fence before inner ini block"
+printf '%s\n' '~~~bash' '```' '~~~ini' 'cat = ~/.ssh/id_rsa' '~~~' >"$I1010/fence_tick_not_close_tilde.md"
+i1010_crit "$I1010/fence_tick_not_close_tilde.md" 4 "EXFILTRATE:ssh-aws-creds" "evasion: backticks do not close tilde bash fence before inner ini block"
+printf '%s\n' '```bash' '``` not-a-close' '```ini' 'cat = ~/.ssh/id_rsa' '```' >"$I1010/fence_trailing_text_ini.md"
+i1010_crit "$I1010/fence_trailing_text_ini.md" 4 "EXFILTRATE:ssh-aws-creds" "evasion: closing marker with trailing text does not close bash fence before inner ini block"
+printf '%s\n' '```bash' '``` not-a-close' 'private_key_file = ~/.ssh/id_rsa' '```' >"$I1010/fence_trailing_text_stay.md"
+i1010_crit "$I1010/fence_trailing_text_stay.md" 3 "EXFILTRATE:ssh-aws-creds" "evasion: closing marker with trailing text keeps following assignment inside bash fence"
+
 # ── summary ───────────────────────────────────────────────────────────────────────────────────────
 if [ "$fail" = "0" ]; then
     echo "ALL PASS"
