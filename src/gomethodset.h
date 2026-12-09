@@ -23,6 +23,8 @@
 // list is a floor, like every count); neither ever adds one.
 
 #include "docparse.h"   // detail::readWholeFile — a Go file's signatures and interface bodies are read off its bytes
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one ASCII identifier-byte pair
+#include "infra/shellword.h"   // shellword::trimView — the one both-ends ASCII whitespace trim
 #include "model.h"
 #include "receiverevidence.h"
 
@@ -64,38 +66,22 @@ inline bool goSigMatches( const GoSig& a, const GoSig& b ) noexcept
 
 namespace gosig
 {
-inline bool identChar( char c ) noexcept { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_'; }
+using shellword::trimView;
 inline bool isIdentifier( std::string_view s ) noexcept
 {
-    return !s.empty() && std::isdigit( static_cast<unsigned char>( s.front() ) ) == 0 && std::ranges::all_of( s, identChar );
+    return !s.empty() && namesplit::isIdentStart( s.front() ) && std::ranges::all_of( s, namesplit::isIdentChar );
 }
+// the end of the identifier bytes starting at `at`
 inline std::size_t identEnd( std::string_view s, std::size_t at ) noexcept
 {
-    while( at < s.size() && identChar( s[ at ] ) )
-    {
-        ++at;
-    }
-    return at;
+    const std::string_view rest = s.substr( std::min( at, s.size() ) );
+    return s.size() - rest.size() + std::size_t( std::ranges::find_if_not( rest, namesplit::isIdentChar ) - rest.begin() );
 }
+// the first non-whitespace byte at or after `at`; text.size() when none
 inline std::size_t skipSpace( std::string_view text, std::size_t at ) noexcept
 {
-    while( at < text.size() && std::isspace( static_cast<unsigned char>( text[ at ] ) ) != 0 )
-    {
-        ++at;
-    }
-    return at;
-}
-inline std::string_view trimmed( std::string_view s ) noexcept
-{
-    while( !s.empty() && std::isspace( static_cast<unsigned char>( s.front() ) ) != 0 )
-    {
-        s.remove_prefix( 1 );
-    }
-    while( !s.empty() && std::isspace( static_cast<unsigned char>( s.back() ) ) != 0 )
-    {
-        s.remove_suffix( 1 );
-    }
-    return s;
+    const std::string_view rest = trimView( text.substr( std::min( at, text.size() ) ) );
+    return rest.empty() ? text.size() : std::size_t( rest.data() - text.data() );
 }
 // the byte of the bracket closing the one at `open` (comments skipped); text.size() when unmatched
 inline std::size_t matchClose( std::string_view text, std::size_t open, char o, char c ) noexcept
@@ -144,7 +130,7 @@ inline std::vector<std::string_view> entries( std::string_view list )
         depth += ( c == '(' || c == '[' || c == '{' ) ? 1 : ( c == ')' || c == ']' || c == '}' ) ? -1 : 0;
         if( c == ',' && depth == 0 )
         {
-            out.push_back( trimmed( list.substr( from, i - from ) ) );
+            out.push_back( trimView( list.substr( from, i - from ) ) );
             from = i + 1;
         }
     }
@@ -200,24 +186,16 @@ public:
     {
     }
 
-    // `( params ) results` — the part of a signature after the method's name
-    GoSig read( std::string_view afterName ) const
-    {
-        GoSig sig;
-        sig.read = signature( afterName, sig.params, sig.results );
-        return sig;
-    }
-
-private:
+    // `( params ) results` — the part of a signature after the method's name — into `params` and `results`; false: unread
     bool signature( std::string_view s, std::vector<std::string>& params, std::vector<std::string>& results ) const
     {
-        s = gosig::trimmed( s );
+        s = gosig::trimView( s );
         const std::size_t close = !s.empty() && s.front() == '(' ? gosig::matchClose( s, 0, '(', ')' ) : s.size();
         if( close >= s.size() || !list( s.substr( 1, close - 1 ), params ) )
         {
             return false;
         }
-        const std::string_view rest = gosig::trimmed( s.substr( close + 1 ) );
+        const std::string_view rest = gosig::trimView( s.substr( close + 1 ) );
         if( rest.empty() )
         {
             return true;
@@ -232,6 +210,7 @@ private:
         return ok;
     }
 
+private:
     // a parameter (or result) list's inside: every entry named (`a, b int`, the bare names sharing the next type) or none
     bool list( std::string_view inside, std::vector<std::string>& out ) const
     {
@@ -276,7 +255,7 @@ private:
     // one type, written into `out` in its canonical spelling
     bool type( std::string_view s, std::string& out ) const
     {
-        s = gosig::trimmed( s );
+        s = gosig::trimView( s );
         if( s.empty() )
         {
             return false;
@@ -304,7 +283,7 @@ private:
         }
         if( word == "chan" )
         {
-            const std::string_view rest = gosig::trimmed( s.substr( w ) );
+            const std::string_view rest = gosig::trimView( s.substr( w ) );
             const bool             send = rest.starts_with( "<-" );
             out.append( send ? "chan<- " : "chan " );
             return type( send ? rest.substr( 2 ) : rest, out );
@@ -315,8 +294,8 @@ private:
         }
         if( word == "interface" || word == "struct" )
         {
-            const std::string_view rest = gosig::trimmed( s.substr( w ) );
-            const bool             empty = rest.size() >= 2 && rest.front() == '{' && rest.back() == '}' && gosig::trimmed( rest.substr( 1, rest.size() - 2 ) ).empty();
+            const std::string_view rest = gosig::trimView( s.substr( w ) );
+            const bool             empty = rest.size() >= 2 && rest.front() == '{' && rest.back() == '}' && gosig::trimView( rest.substr( 1, rest.size() - 2 ) ).empty();
             out.append( word == "interface" ? "any" : "struct{}" );
             return empty;   // an inline interface or struct with members: unread
         }
@@ -325,7 +304,7 @@ private:
     bool arrayOrSlice( std::string_view s, std::string& out ) const
     {
         const std::size_t      close = gosig::matchClose( s, 0, '[', ']' );
-        const std::string_view len   = close < s.size() ? gosig::trimmed( s.substr( 1, close - 1 ) ) : std::string_view{ "?" };
+        const std::string_view len   = close < s.size() ? gosig::trimView( s.substr( 1, close - 1 ) ) : std::string_view{ "?" };
         if( !std::ranges::all_of( len, []( char c ) { return std::isdigit( static_cast<unsigned char>( c ) ) != 0; } ) )
         {
             return false;   // a length named by a constant (or `...`): the same spelling may be two lengths
@@ -336,7 +315,7 @@ private:
     }
     bool mapType( std::string_view s, std::string& out ) const
     {
-        s = gosig::trimmed( s );
+        s = gosig::trimView( s );
         const std::size_t close = !s.empty() && s.front() == '[' ? gosig::matchClose( s, 0, '[', ']' ) : s.size();
         if( close >= s.size() )
         {
@@ -411,7 +390,7 @@ private:
             out.append( *sep == '[' ? "[]" : "]" );
             p = close + 1;
         }
-        return gosig::trimmed( s.substr( p ) ).empty();
+        return gosig::trimView( s.substr( p ) ).empty();
     }
     // a type name `first` (bare) or `whole` (`pkg.T`): `package.T` (an in-tree class by its own file's package, an outside one
     // by the import path, a bare one the index holds no class for by this file's package), a predeclared one by its name, a type
@@ -573,7 +552,7 @@ private:
         while( set.closed && from < body.size() )
         {
             const std::size_t      end  = std::min( body.find_first_of( "\n;", from ), body.size() );
-            const std::string_view elem = gosig::trimmed( std::string_view( body ).substr( from, end - from ) );
+            const std::string_view elem = gosig::trimView( std::string_view( body ).substr( from, end - from ) );
             set.closed = elem.empty() || embed( set, elem, t.fileId, std::uint32_t( at.open + std::size_t( elem.data() - body.data() ) ) );
             from = end + 1;
         }
@@ -802,7 +781,7 @@ private:
         gosig::blankComments( sig );
         std::vector<std::string_view> typeParams( specParams.begin(), specParams.end() );
         std::size_t                   p = 0;
-        if( sig.starts_with( "func" ) && ( sig.size() == 4 || !gosig::identChar( sig[ 4 ] ) ) )
+        if( sig.starts_with( "func" ) && ( sig.size() == 4 || !namesplit::isIdentChar( sig[ 4 ] ) ) )
         {
             p = gosig::skipSpace( sig, 4 );
             if( p < sig.size() && sig[ p ] == '(' )
@@ -824,7 +803,9 @@ private:
             p = gosig::skipSpace( sig, close + 1 );
         }
         const GoSigReader reader( ing_, recvEv_.types, s.fileId, s.sigStartByte, typeParams );
-        return reader.read( std::string_view( sig ).substr( std::min( p, sig.size() ) ) );
+        GoSig             out;
+        out.read = reader.signature( std::string_view( sig ).substr( std::min( p, sig.size() ) ), out.params, out.results );
+        return out;
     }
     // the type parameters a receiver `( b *Box[T, U] )` names
     static void receiverTypeParams( std::string_view recv, std::vector<std::string_view>& out )
@@ -851,7 +832,7 @@ private:
         const std::size_t last = std::min<std::size_t>( t.endByte, text.size() );
         for( std::size_t at = text.find( t.name, t.sigStartByte ); at != std::string_view::npos && at < last; at = text.find( t.name, at + 1 ) )
         {
-            if( ( at > 0 && gosig::identChar( text[ at - 1 ] ) ) || ( at + t.name.size() < text.size() && gosig::identChar( text[ at + t.name.size() ] ) ) )
+            if( ( at > 0 && namesplit::isIdentChar( text[ at - 1 ] ) ) || ( at + t.name.size() < text.size() && namesplit::isIdentChar( text[ at + t.name.size() ] ) ) )
             {
                 continue;
             }
@@ -864,7 +845,7 @@ private:
                 body.paramsClose        = std::max( body.paramsOpen, std::min( close, last ) );
                 p                       = gosig::skipSpace( text, close + 1 );
             }
-            if( text.substr( std::min( p, text.size() ), 9 ) != "interface" || ( p + 9 < text.size() && gosig::identChar( text[ p + 9 ] ) ) )
+            if( text.substr( std::min( p, text.size() ), 9 ) != "interface" || ( p + 9 < text.size() && namesplit::isIdentChar( text[ p + 9 ] ) ) )
             {
                 continue;
             }

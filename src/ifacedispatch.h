@@ -311,20 +311,7 @@ public:
     IfaceDispatchAnswer answer( NodeId type, std::string_view callee ) const
     {
         IfaceDispatchAnswer out;
-        if( type == kNoNode || type >= ing_.symbols.size() )
-        {
-            return out;
-        }
-        // GO-DISPATCH: Go's method-set rule lists the interface's method and every in-tree implementor's: each one an edge
-        if( langFacts( ing_.symbols[ type ].lang ).methodSetDispatch && goSets_.dispatch( type, callee, out.cand ) )
-        {
-            settle( out );
-            out.proven    = out.fired;
-            out.methodSet = out.fired;
-            return out;
-        }
-        out.cand.clear();
-        if( !dispatchesThrough( type, callee ) )
+        if( type == kNoNode || type >= ing_.symbols.size() || methodSetAnswer( type, callee, out ) || !dispatchesThrough( type, callee ) )
         {
             return out;
         }
@@ -361,6 +348,21 @@ public:
     }
 
 private:
+    // GO-DISPATCH: Go's method-set rule (gomethodset.h) lists the interface's method and every in-tree implementor's, each one
+    // an edge: true with `out` answered; false with `out` untouched when the language has no such rule or no closed set answers
+    bool methodSetAnswer( NodeId type, std::string_view callee, IfaceDispatchAnswer& out ) const
+    {
+        if( !langFacts( ing_.symbols[ type ].lang ).methodSetDispatch || !goSets_.dispatch( type, callee, out.cand ) )
+        {
+            out.cand.clear();
+            return false;
+        }
+        settle( out );
+        out.proven    = out.fired;
+        out.methodSet = out.fired;
+        return true;
+    }
+
     // the candidates once, ascending, then the non-test ones first (filter.h isTestSymbol; each part keeps id order): the list a
     // <dc gate="iface"> row names leads with what production code runs (RUST-DYN-NAMESAKE: mdbook's renderers before the
     // testsuite's Spy). Order only: the set, its count and the one-candidate proof are unchanged.
