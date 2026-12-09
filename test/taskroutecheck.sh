@@ -750,6 +750,54 @@ case "$CI2" in *'intent="change-impact"'*'--situ='*'table/get_context.cc'*) ok "
 CI0="$( route 'If I change db/does_not_exist.cc, what else has to change with it?' )"
 case "$CI0" in *'--situ='*) no "change-impact recommended a file this build never indexed: $CI0";; *) ok "change-impact abstains on a file this build never indexed";; esac
 
+# ── HELPTASK-SYMBOL-IMPACT (#1027): a question that names a FUNCTION, not a file ───────────────────────────────────────
+# "is it safe to change X" / "what breaks if I change X" / "safe to rename X" / "who calls X" all abstained at score 0:
+# the only change-impact card needed an indexed file. SI1-SI4 are RED against the pre-lane binary (train-072b 8e794ddb2:
+# each abstains, score="0"). The repro from the report: a Go method asked about as `lockRec.conflicts`, whose lowercase
+# member name has no cue word, so the resolver alone saw only the type `lockRec`.
+SI="$TMP/symimpact repo"; mkdir -p "$SI/lock"
+printf 'module example.com/locks\n\ngo 1.22\n' >"$SI/go.mod"
+cat >"$SI/lock/lock.go" <<'GO'
+package lock
+
+type lockRec struct {
+	owner string
+	mode  int
+}
+
+func (l lockRec) conflicts(other lockRec) bool {
+	return l.owner != other.owner && (l.mode == 2 || other.mode == 2)
+}
+
+func Acquire(held []lockRec, want lockRec) bool {
+	for _, h := range held {
+		if h.conflicts(want) {
+			return false
+		}
+	}
+	return true
+}
+
+func Upgrade(held []lockRec, r lockRec) bool {
+	r.mode = 2
+	return Acquire(held, r)
+}
+GO
+SI_SAVED_REPO="$REPO"; REPO="$SI"
+SI1="$( route 'is it safe to change `lockRec.conflicts`' )"
+case "$SI1" in *'status="recommend"'*'intent="symbol-impact"'*"--impact=&apos;lockRec.conflicts&apos;"*) ok "SI1 Type.method + safe-to-change -> --impact=Type.method";; *) no "SI1 symbol-impact route wrong: $SI1";; esac
+SI2="$( route 'who calls `lockRec.conflicts`?' )"
+case "$SI2" in *'status="recommend"'*'intent="symbol-callers"'*"--callers=&apos;lockRec.conflicts&apos;"*) ok "SI2 who calls Type.method -> --callers=Type.method";; *) no "SI2 symbol-callers route wrong: $SI2";; esac
+SI3="$( route 'is it safe to rename `conflicts`' )"
+case "$SI3" in *'intent="symbol-impact"'*"--impact=&apos;conflicts&apos;"*) ok "SI3 a backticked lowercase name fills the symbol slot -> --impact=X";; *) no "SI3 backticked name not resolved: $SI3";; esac
+SI4="$( route 'what breaks if I change Upgrade' )"
+case "$SI4" in *'intent="symbol-impact"'*"--impact=&apos;Upgrade&apos;"*) ok "SI4 what-breaks + an identifier-shaped name -> --impact=X";; *) no "SI4 symbol-impact paraphrase missed: $SI4";; esac
+SI5="$( route 'is it safe to change the weather forecast' )"
+case "$SI5" in *'--impact='*|*'--callers='*) no "SI5 symbol card fired with no indexed symbol: $SI5";; *'<task-route '*) ok "SI5 control: no indexed symbol, no symbol route";; *) no "SI5 the router answered nothing to read: $SI5";; esac
+SI6="$( route 'what breaks if I change lock/lock.go' )"
+case "$SI6" in *'intent="change-impact"'*'--situ='*) ok "SI6 control: a question naming an indexed FILE keeps --situ (the file card runs first)";; *) no "SI6 the file question lost its --situ route: $SI6";; esac
+REPO="$SI_SAVED_REPO"
+
 RF1="$( route 'How does db/db_iter.cc reach db/wide/wide_columns_helper.h?' )"
 case "$RF1" in *'status="recommend"'*'intent="reach-flow"'*'--for='*) ok "S4 mining template -> --for=task";; *) no "reach-flow route wrong: $RF1";; esac
 RF2="$( route 'how is util/heap.h used by table/iter_heap.h' )"

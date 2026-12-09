@@ -454,6 +454,14 @@ struct SymbolMention
     std::size_t pos     = 0;
 };
 
+// Where `name` sits wrapped in backticks in the task (the name's own position), or npos.
+inline std::size_t backtickedAt( std::string_view lowerTask, std::string_view name )
+{
+    const std::string ticked = "`" + std::string( name ) + "`";
+    const std::size_t at     = lowerTask.find( ticked );
+    return at == std::string_view::npos ? at : at + 1;
+}
+
 inline SymbolMention symbolMention( std::string_view task, std::string_view lowerTask, std::string_view name )
 {
     // lowerTask is always lowerAscii( task ) at every call site (resolveTaskSymbols builds it once, byte
@@ -490,7 +498,15 @@ inline SymbolMention symbolMention( std::string_view task, std::string_view lowe
     {
         return {};
     }
-    const std::size_t pos = findInSymbolSlot( lowerTask, name );
+    // A name the task wraps in backticks was marked as code by its writer: that fills the symbol slot as a cue word would
+    // (`who calls \`conflicts\`` has no cue before the name). It stays a WEAK reading, so weakEvidenceKind and the
+    // sole-reading rule in resolveTaskSymbols still apply: a backticked word that is only a heading or a config key, or one
+    // of two weak names, still resolves nothing.
+    std::size_t pos = findInSymbolSlot( lowerTask, name );
+    if( pos == std::string_view::npos )
+    {
+        pos = backtickedAt( lowerTask, name );
+    }
     if( pos == std::string_view::npos )
     {
         return {};
@@ -1499,6 +1515,99 @@ inline std::optional<RouteChoice> changeImpactTaskChoice( const RouteContext& ct
                         commandWithValue( ctx.root, "--situ=", file ), 100, 63 };
 }
 
+// The one `Scope.member` (or `Scope#member`) spelling the task writes whose member AND scope are both indexed code names, or
+// "" when there is none or more than one. Identifier segments only (a path or `os.path.join` with an unindexed scope is not
+// one); a sentence's closing '.' is not a separator.
+// The dotted spellings the task writes: identifier segments joined by '.' or '#' (a '.' or '#' counts only when an identifier
+// byte follows it, so a sentence's closing period is not one), never part of a longer word, a longer dotted name or a path.
+inline std::vector<std::string_view> dottedSpellings( std::string_view task )
+{
+    const auto isIdent = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_'; };
+    const auto joins   = [ & ]( std::size_t at ) { return ( task[at] == '.' || task[at] == '#' ) && at + 1 < task.size() && isIdent( task[at + 1] ); };
+    std::vector<std::string_view> out;
+    for( std::size_t i = 0; i < task.size(); )
+    {
+        const bool starts = isIdent( task[i] ) && ( i == 0 || !( isIdent( task[i - 1] ) || task[i - 1] == '.' || task[i - 1] == '#' || task[i - 1] == '/' ) );
+        if( !starts )
+        {
+            ++i;
+            continue;
+        }
+        std::size_t end = i;
+        while( end < task.size() && ( isIdent( task[end] ) || joins( end ) ) )
+        {
+            ++end;
+        }
+        const std::string_view whole = task.substr( i, end - i );
+        if( whole.find_first_of( ".#" ) != std::string_view::npos && ( end == task.size() || task[end] != '/' ) )
+        {
+            out.push_back( whole );
+        }
+        i = end;
+    }
+    return out;
+}
+
+// The one `Scope.member` (or `Scope#member`) spelling the task writes whose member AND scope are both indexed code names, or ""
+// when there is none or more than one.
+inline std::string qualifiedMemberMention( std::string_view task, const IngestResult& ing )
+{
+    const auto isCode = [ & ]( std::string_view n )
+    { return std::any_of( ing.symbols.begin(), ing.symbols.end(), [ & ]( const Symbol& s ) { return s.kind != SymKind::Section && s.name == n; } ); };
+    std::string hit;
+    for( const std::string_view whole : dottedSpellings( task ) )
+    {
+        const std::size_t      sep    = whole.find_last_of( ".#" );
+        const std::string_view head   = whole.substr( 0, sep );
+        const std::string_view scope  = head.substr( head.find_last_of( ".#" ) + 1 );   // npos + 1 == 0: the whole head
+        const std::string_view member = whole.substr( sep + 1 );
+        if( std::isdigit( static_cast<unsigned char>( member.front() ) ) || !isCode( member ) || !isCode( scope ) )
+        {
+            continue;
+        }
+        if( !hit.empty() && hit != whole )
+        {
+            return {};   // two different qualified names: not one target
+        }
+        hit = std::string( whole );
+    }
+    return hit;
+}
+
+// `is it safe to change X` / `what breaks if I change X` / `blast radius of X` / `safe to rename X` — exactly one resolved
+// symbol plus change-impact wording routes to --impact=X, the TRANSITIVE blast radius (a one-hop --callers under-counts what
+// a change can break). `who calls X` / `callers of X` routes to --callers=X. The file twin above (changeImpactTaskChoice)
+// runs first, so a question that names an indexed FILE keeps --situ. Before this card every such question abstained at
+// score 0: the only change-impact card needed a file (#1027: a Go method asked about as `lockRec.conflicts`).
+inline std::optional<RouteChoice> symbolImpactTaskChoice( const RouteContext& ctx )
+{
+    // `lockRec.conflicts` resolves to its qualifier alone (the method's lowercase name has no cue), so a Type.method spelling
+    // the task writes is the target when both of its names are indexed; the verb's own dotted-scope tier then resolves it.
+    const std::string target = qualifiedMemberMention( ctx.task, ctx.ing );
+    if( target.empty() && ctx.symbols.size() != 1 )
+    {
+        return std::nullopt;
+    }
+    const std::string_view symbol = target.empty() ? std::string_view( ctx.symbols[0] ) : std::string_view( target );
+    const int callersScore = phraseScore( ctx.lower, { { "who calls", 9 }, { "what calls", 8 }, { "callers of", 8 },
+                                                       { "call sites of", 8 }, { "where is it called", 7 } } );
+    if( callersScore >= 7 )
+    {
+        return RouteChoice{ "symbol-callers", "ripwire-navigate", "one exact indexed symbol plus who-calls wording",
+                            commandWithValue( ctx.root, "--callers=", symbol ), 100, 62 };
+    }
+    const int impactScore = phraseScore( ctx.lower, { { "safe to change", 9 }, { "safe to rename", 9 }, { "safe to modify", 9 },
+                                                      { "safe to edit", 9 }, { "safe to remove", 8 }, { "safe to delete", 8 },
+                                                      { "what breaks if", 9 }, { "what would break", 8 }, { "blast radius", 7 },
+                                                      { "what depends on", 7 }, { "if i change", 4 }, { "if i rename", 4 } } );
+    if( impactScore < 7 )
+    {
+        return std::nullopt;
+    }
+    return RouteChoice{ "symbol-impact", "ripwire-navigate", "one exact indexed symbol plus change-impact wording",
+                        commandWithValue( ctx.root, "--impact=", symbol ), 100, 62 };
+}
+
 // `how does A reach B` / `call chain from A into B` / `how is A used by B` — two files the task itself
 // names, both indexed, plus reach/call-chain wording. --for=task is the only shipped surface for a
 // file-grain path question (no file-grain --path exists; round 2 backlog), so this widens the same
@@ -1582,7 +1691,7 @@ inline std::optional<RouteChoice> locateImplementationTaskChoice( std::string_vi
 inline std::optional<RouteChoice> roundOneL4Choice( const RouteContext& ctx )
 {
     using Card = std::optional<RouteChoice> ( * )( const RouteContext& );
-    static constexpr Card kCards[] = { testCoverageTaskChoice, changeImpactTaskChoice, reachTaskChoice };
+    static constexpr Card kCards[] = { testCoverageTaskChoice, changeImpactTaskChoice, symbolImpactTaskChoice, reachTaskChoice };
     for( const Card card : kCards )
     {
         if( std::optional<RouteChoice> choice = card( ctx ) )
