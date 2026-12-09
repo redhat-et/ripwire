@@ -22,6 +22,14 @@
 // dangling= by --notes), a bare name defined in more than one file, an unreadable current file, a binary/oversized
 // old blob, and any run where git could not answer (not a checkout, the batch did not start).
 //
+// A BARE NAME'S FILE (CodeRabbit #1018 [15]). Only the symbols can say which file defines a bare name, and whether only
+// one does, so its file is recorded as a "where" row keyed on a TREE WITNESS: the warm snapshot's tree key (every
+// crawled file's path and content hash) with its options key (main.cpp notesTreeWitness). The same witness means the
+// same symbol table, so the recorded file, or the recorded "no single file", still holds, and the run walks no symbol.
+// A changed tree misses and walks once. A run with no witness and a record to keep (no warm snapshot: the MCP verbs,
+// RIPWIRE_NO_WARMSNAP, --max-memory, a racy file) leaves a bare name UNCHECKED rather than walk on every call; --no-cache
+// keeps no record and checks from scratch, as it always did.
+//
 // COST. Zero work, zero I/O when no note carries a sha (the inertness contract: byte-identical, no git). Otherwise one
 // read of each target's current file and, for verdicts not already cached, ONE `git cat-file --batch` for the whole
 // run (crossref::streamBlobs). The verdict is a pure function of (note sha, target, the target file's current blob
@@ -43,6 +51,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,7 +79,7 @@ struct StaleProbe
     bool                                                     open = false; // asked of git this run (the record had no row)
 };
 
-inline constexpr std::string_view kStaleCacheHeader = "# ripwire notestale v2: <sha>\\t<target>\\t<path>\\t<current blob id>\\t<0 fresh|1 stale|2 sha unknown here>";
+inline constexpr std::string_view kStaleCacheHeader = "# ripwire notestale v3: <sha>\\t<target>\\t<path>\\t<current blob id>\\t<0 fresh|1 stale|2 sha unknown here>";
 inline constexpr std::size_t      kStaleCacheMaxRows = 4096;   // a blow-up guard: past it only this run's rows are kept
 
 inline std::string staleCachePath( const std::string& root )
@@ -86,6 +95,10 @@ inline StaleCacheRows readStaleCache( const std::string& path )
     StaleCacheRows rows;
     std::ifstream  in( path, std::ios::binary );
     std::string    line;
+    if( !std::getline( in, line ) || line != kStaleCacheHeader )
+    {
+        return rows;   // another version's record (v2 where rows carry no tree witness): unknown, every note is checked afresh
+    }
     while( in && std::getline( in, line ) )
     {
         const std::size_t lastTab = line.rfind( '\t' );
@@ -255,14 +268,22 @@ inline StaleVerdict compareWithOld( const StaleProbe& p, std::string_view was, s
     return allKept ? StaleVerdict::Fresh : StaleVerdict::Stale;
 }
 
+// How one markStaleNotes run may use the record: `on` false = --no-cache (no record read or written, a bare name walked
+// as before); `treeWitness` = what proves a bare name's file (the header's A BARE NAME'S FILE), empty when nothing does.
+struct StaleRecordUse
+{
+    bool        on;
+    std::string treeWitness;
+};
+
 // One markStaleNotes run: the record, the current file bytes, and the counters, shared by its three phases. Order is cost
 // order — the record first (one read of each target file, no symbol walk, no git), the span walk only for symbol targets
 // the record could not answer, git only for what is still open.
 class StaleRun
 {
 public:
-    StaleRun( std::vector<Note>& notes, const std::string& root, bool useCache )
-        : notes( notes ), root( root ), useCache( useCache ),
+    StaleRun( std::vector<Note>& notes, const std::string& root, StaleRecordUse use )
+        : notes( notes ), root( root ), useCache( use.on ), treeWitness( std::move( use.treeWitness ) ),
           cachePath( useCache ? staleCachePath( root ) : std::string() ),
           cached( useCache ? readStaleCache( cachePath ) : StaleCacheRows{} )
     {
@@ -284,7 +305,7 @@ public:
         askGit();
         if( useCache && !newRows.empty() )
         {
-            writeStaleCache( cachePath, cached, newRows );
+            writeStaleCache( cachePath, withoutSupersededWhere(), newRows );
         }
         if( std::getenv( "RIPWIRE_STATS" ) != nullptr )
         {
@@ -305,6 +326,7 @@ private:
     std::vector<Note>&                notes;
     const std::string&                root;
     const bool                        useCache;
+    const std::string                 treeWitness;   // empty: this run cannot prove a bare name's file (notesTreeWitness)
     const std::string                 cachePath;
     const StaleCacheRows              cached;
     std::vector<StaleProbe>           probes;
@@ -323,15 +345,56 @@ private:
         return p.key + "\t" + refToken;
     }
 
-    // A bare name's file is what the last span walk found, recorded as a "where" row (`W <sha> <target> <path>`): a hit
-    // on that file's verdict row needs no walk. A def that left that file changed it, so the verdict row misses.
-    std::string whereKey( const StaleProbe& p ) const { return "W\t" + notes[ p.note ].sha + "\t" + notes[ p.note ].target + "\t"; }
+    // A bare name's file is what the last span walk found under this tree witness, recorded as a "where" row
+    // (`W <sha> <target> <witness> <path>`); an empty path records that no single file defines it (none, or more than
+    // one). A row of another witness never matches, and writing this run's drops the older ones for the same note.
+    std::string whereKey( const StaleProbe& p ) const
+    {
+        return "W\t" + notes[ p.note ].sha + "\t" + notes[ p.note ].target + "\t" + treeWitness + "\t";
+    }
 
-    std::string recordedWhere( const StaleProbe& p ) const
+    bool isBareName( const StaleProbe& p ) const { return p.isSymbol && notes[ p.note ].target.find( "::" ) == std::string::npos; }
+
+    // the recorded file; "" = recorded as no single file; nullopt = nothing recorded under this witness
+    std::optional<std::string> recordedWhere( const StaleProbe& p ) const
     {
         const std::string prefix = whereKey( p );
         const auto it = sortutil::lowerBound( cached.begin(), cached.end(), prefix, []( const auto& row, const std::string& k ) { return row.first < k; } );
-        return ( it != cached.end() && it->first.starts_with( prefix ) ) ? it->first.substr( prefix.size() ) : std::string();
+        if( it == cached.end() || !it->first.starts_with( prefix ) )
+        {
+            return std::nullopt;
+        }
+        return it->first.substr( prefix.size() );
+    }
+
+    // `W <sha> <target>\t` of a where row: the note it answers, whatever the witness
+    static std::string whereNoteKey( const std::string& whereRow )
+    {
+        const std::size_t targetEnd = whereRow.find( '\t', whereRow.find( '\t', 2 ) + 1 );
+        return whereRow.substr( 0, targetEnd + 1 );
+    }
+
+    // The record minus the where rows this run replaces: a note's file under an older witness is never read again.
+    StaleCacheRows withoutSupersededWhere() const
+    {
+        HashSet<std::string> replaced;
+        for( const auto& row : newRows )
+        {
+            if( row.first.starts_with( "W\t" ) )
+            {
+                replaced.insert( whereNoteKey( row.first ) );
+            }
+        }
+        StaleCacheRows kept;
+        for( const auto& row : cached )
+        {
+            const bool superseded = row.first.starts_with( "W\t" ) && replaced.contains( whereNoteKey( row.first ) );
+            if( !superseded )
+            {
+                kept.push_back( row );
+            }
+        }
+        return kept;
     }
 
     // read the target file and key the probe; false = unreadable now (Unchecked)
@@ -358,13 +421,30 @@ private:
         return ( v == nullptr && useCache ) ? findStaleRow( cached, refKey( p ) ) : v;
     }
 
+    // A bare name with a record to keep: the witness's where row, or Unchecked when there is no witness. True = answered.
+    bool answerBareFromRecord( StaleProbe& p )
+    {
+        if( treeWitness.empty() )
+        {
+            return true;   // no witness: Unchecked, never a walk on every call
+        }
+        const std::optional<std::string> where = recordedWhere( p );
+        if( where && where->empty() )
+        {
+            ++stats.cacheHits;
+            return true;   // recorded under this witness: no single file defines it (Unchecked)
+        }
+        p.path = where.value_or( std::string() );
+        return false;
+    }
+
     // true = the record answered this probe
     bool answerFromRecord( StaleProbe& p )
     {
         const bool bare = p.isSymbol && p.path.empty();
-        if( bare && useCache )
+        if( bare && useCache && answerBareFromRecord( p ) )
         {
-            p.path = recordedWhere( p );
+            return true;
         }
         const StaleVerdict* v = ( !p.path.empty() && keyProbe( p ) ) ? recordedVerdict( p ) : nullptr;
         if( v != nullptr )
@@ -391,6 +471,10 @@ private:
         collectStaleSpans( needSpans, notes, ing, root, stats );
         for( StaleProbe* p : needSpans )
         {
+            if( p->spans.empty() && isBareName( *p ) && !treeWitness.empty() )
+            {
+                newRows.emplace_back( whereKey( *p ), StaleVerdict::Unchecked );   // no single file under this witness
+            }
             if( p->curOid.empty() && !p->spans.empty() && keyProbe( *p ) )   // a bare name's file is known now
             {
                 newRows.emplace_back( whereKey( *p ) + p->path, StaleVerdict::Fresh );
@@ -472,27 +556,29 @@ private:
 
 // THE ENTRY POINT: set Note::stale / Note::changedSince on every note whose target changed since its sha. Never removes
 // or reorders a note.
-inline void markStaleNotes( std::vector<Note>& notes, const IngestResult& ing, const std::string& root, bool useCache )
+// `use`: whether the record is read and written, and what proves a bare name's file this run (StaleRecordUse).
+inline void markStaleNotes( std::vector<Note>& notes, const IngestResult& ing, const std::string& root, StaleRecordUse use )
 {
     if( root.empty() || std::none_of( notes.begin(), notes.end(), []( const Note& n ) { return crossref::isBlobSha( n.sha ); } ) )
     {
         return;   // the inert case: no stamped note, no I/O, no git
     }
-    StaleRun( notes, root, useCache ).run( ing );
+    StaleRun( notes, root, std::move( use ) ).run( ing );
 }
 
 // The NoteIndex form (the retrieval surfaces: the map, --for, --expand): the index's notes are already sorted and
 // indexed by target, and marking never moves one, so byTarget stays valid.
-inline void markStaleNotes( NoteIndex& idx, const IngestResult& ing, bool useCache )
+inline void markStaleNotes( NoteIndex& idx, const IngestResult& ing, StaleRecordUse use )
 {
-    markStaleNotes( idx.notes, ing, idx.root, useCache );
+    markStaleNotes( idx.notes, ing, idx.root, std::move( use ) );
 }
 
-// The MCP verbs' spelling (each holds its own ingest): the loaded index, marked. Inert on an empty index.
+// The MCP verbs' spelling (each holds its own ingest): the loaded index, marked. Inert on an empty index. No tree
+// witness: a bare name is left unchecked there (with the record kept), never walked on every call.
 inline NoteIndex loadMarkedNoteIndex( const std::string& root, const IngestResult& ing, bool useCache = true )
 {
     NoteIndex marked = loadNoteIndex( root );
-    markStaleNotes( marked.notes, ing, marked.root, useCache );
+    markStaleNotes( marked.notes, ing, marked.root, StaleRecordUse{ useCache, std::string() } );
     return marked;
 }
 

@@ -23,6 +23,15 @@
 #   (K) a directory note and a was-a-tree note (a non-blob git reply) leave a later unchanged file unmarked
 #   (L) a path absent at the note's sha reads stale, with or without a space in it
 #   (M) after a rename, the warm verdict record answers what --no-cache answers
+#   (N)-(S) a BARE-NAME note's file is proven by a tree witness (CodeRabbit #1018 [15], notestale.h A BARE NAME'S FILE):
+#   (N) unique-name control: an edited f reads stale="1" warm and --no-cache, and again once a second f is gone
+#   (O) a second definition of f added in a new file: the warm run is NOT stale="1" (unchecked, as --no-cache); red on
+#       aadf203d3, whose warm "where" record still named a.cpp (reproC/r5)
+#   (Q) an unchanged tree walks no symbol (symbol_scans=0); an edit elsewhere walks once, the run after it does not
+#   (R) no tree witness (RIPWIRE_NO_WARMSNAP=1, a fresh record): the bare note is served unchecked with symbol_scans=0,
+#       never walked on every call (the MCP verbs take the same keyless path: notestale.h loadMarkedNoteIndex)
+#   (S) a v2 record (no tree witness) is not trusted: a planted v2 row that would say stale="1" on the ambiguous tree
+#       is ignored, and the note is checked afresh
 #
 # Operates on a private temp git repo. Usage: bash test/notestalecheck.sh [BIN]
 
@@ -228,6 +237,71 @@ nM="$( judged "$M_COLD" )"; wM="$( note_text "$M_WARM" 'bare f note' )"; cM="$( 
 if [ "$nM" -lt 1 ] || [ -z "$wM" ]; then no "(M) rename: judged $nM stamped notes cold, warm note '${wM:-absent}' (want 1 each)"
 elif [ "$wM" = "$cM" ]; then ok "(M) rename: the warm note equals --no-cache ($( printf '%s' "$cM" | grep -oE 'stale="[01]"' || echo unmarked ))"
 else no "(M) rename: warm '$wM' != --no-cache '$cM'"; fi
+
+# (N)-(S) a bare-name note's file and the tree witness
+RN="$( newrepo barename )"
+printf 'int f(){return 1;}\nint g(){return 0;}\n' > "$RN/a.cpp"; printf 'int h(){return 2;}\n' > "$RN/c.cpp"
+SN="$( commit "$RN" init )"
+printf 'int f(){return 7;}\nint g(){return 0;}\n' > "$RN/a.cpp"   # f's body changed since the note's sha: unique, stale
+printf '# ripwire field notes v1\nf\t2026-12-09\tbare f witness note\t%s\tmain\n' "$SN" > "$RN/.ripwire_notes"
+wantN="stale=\"1\" changed_since=\"${SN:0:7}\""
+nstats(){ ( cd "$1" && shift && RIPWIRE_STATS=1 perl -e 'alarm shift; exec @ARGV' 30 "$BIN" . --notes "$@" 2>&1 >/dev/null ) | grep 'stats notestale' | tail -1; }
+scans(){ printf '%s' "$1" | sed -nE 's/.*symbol_scans=([0-9]+).*/\1/p'; }
+N_W1="$( rt "$RN" . --notes )"; N_W2="$( rt "$RN" . --notes )"; N_C="$( rt "$RN" . --no-cache --notes )"
+nN="$( judged "$N_C" )"
+if [ "$nN" -lt 1 ]; then no "(N) unique control: judged $nN stamped notes (want 1)"
+elif note_text "$N_W1" 'bare f witness note' | grep -qF "$wantN" && note_text "$N_W2" 'bare f witness note' | grep -qF "$wantN" \
+     && note_text "$N_C" 'bare f witness note' | grep -qF "$wantN"; then ok "(N) unique bare name: stale=\"1\" warm (twice) and --no-cache"
+else no "(N) unique bare name lost its stale mark: warm '$( note_text "$N_W2" 'bare f witness note' )' cold '$( note_text "$N_C" 'bare f witness note' )'"; fi
+# (Q) the unchanged tree: the record answers, no symbol walk
+qs="$( nstats "$RN" )"
+if [ -z "$qs" ]; then no "(Q) no stats notestale line on the unchanged tree"
+elif [ "$( scans "$qs" )" = 0 ]; then ok "(Q) unchanged tree: $qs"
+else no "(Q) unchanged tree still walks symbols: $qs"; fi
+# (O) a second definition of f in a new file
+printf 'int f(){return 9;}\n' > "$RN/b.cpp"
+O_W1="$( rt "$RN" . --notes )"; O_W2="$( rt "$RN" . --notes )"; O_C="$( rt "$RN" . --no-cache --notes )"
+nO="$( judged "$O_C" )"
+if [ "$nO" -lt 1 ]; then no "(O) ambiguous bare name: judged $nO stamped notes (want 1)"
+elif note_text "$O_C" 'bare f witness note' | grep -q 'stale='; then no "(O) premise: --no-cache marks the ambiguous name: $( note_text "$O_C" 'bare f witness note' )"
+elif note_text "$O_W1" 'bare f witness note' | grep -q 'stale=' || note_text "$O_W2" 'bare f witness note' | grep -q 'stale='; then
+    no "(O) a second definition of f: the warm run still says $( note_text "$O_W1" 'bare f witness note' | grep -oE 'stale="[0-9]"' ) (cold: unchecked)"
+else ok "(O) a second definition of f: warm (twice) and --no-cache both leave the ambiguous name unchecked"; fi
+qa="$( nstats "$RN" )"
+if [ "$( scans "$qa" )" = 0 ]; then ok "(Q) the ambiguous name is recorded: the next run walks no symbol ($qa)"
+else no "(Q) the ambiguous name walks on every run: ${qa:-no stats line}"; fi
+# (Q) an edit elsewhere: exactly one walk, then none
+printf 'int h(){return 3;}\n' > "$RN/c.cpp"
+qe1="$( nstats "$RN" )"; qe2="$( nstats "$RN" )"
+if [ "$( scans "$qe1" )" -gt 0 ] 2>/dev/null && [ "$( scans "$qe2" )" = 0 ]; then ok "(Q) an edit elsewhere walks once ($( scans "$qe1" ) symbols), then not again"
+else no "(Q) after an edit elsewhere: first run '${qe1:-none}', second '${qe2:-none}' (want a walk, then symbol_scans=0)"; fi
+rm -f "$RN/b.cpp"
+N_W3="$( rt "$RN" . --notes )"
+if note_text "$N_W3" 'bare f witness note' | grep -qF "$wantN"; then ok "(N) the second f removed: the warm run reads stale=\"1\" again"
+else no "(N) the second f removed: warm '$( note_text "$N_W3" 'bare f witness note' )' (want $wantN)"; fi
+# (R) no tree witness: unchecked, no walk
+mkdir -p "$WORK/tmp-keyless"   # a fresh record: nothing recorded can answer for the walk
+rs="$( TMPDIR="$WORK/tmp-keyless" RIPWIRE_NO_WARMSNAP=1 nstats "$RN" )"
+R1="$( TMPDIR="$WORK/tmp-keyless" RIPWIRE_NO_WARMSNAP=1 rt "$RN" . --notes )"
+nR="$( judged "$R1" )"
+if [ "$nR" -lt 1 ] || [ -z "$rs" ]; then no "(R) keyless: judged $nR stamped notes, stats '${rs:-none}' (want 1 and a line)"
+elif note_text "$R1" 'bare f witness note' | grep -q 'stale=' || [ "$( scans "$rs" )" != 0 ]; then
+    no "(R) keyless: '$( note_text "$R1" 'bare f witness note' | grep -oE 'stale="[0-9]"' )' with $rs (want unchecked, symbol_scans=0)"
+else ok "(R) no tree witness: the bare note is served unchecked, no symbol walked ($rs)"; fi
+# (S) a planted v2 record is not trusted
+printf 'int f(){return 9;}\n' > "$RN/b.cpp"
+rt "$RN" . --notes >/dev/null
+REC="$( find "$WORK/tmp" -name 'ripwire-notestale-*.tsv' -print0 2>/dev/null | xargs -0 grep -l "$SN" 2>/dev/null | head -1 )"   # this repo's record: it names SN
+AOID="$( git -C "$RN" hash-object a.cpp )"
+if [ -z "$REC" ]; then no "(S) no verdict record to plant over"
+else
+    { printf '%s\n' '# ripwire notestale v2: <sha>\t<target>\t<path>\t<current blob id>\t<0 fresh|1 stale|2 sha unknown here>'
+      printf 'W\t%s\tf\ta.cpp\t0\n%s\tf\ta.cpp\t%s\t1\n' "$SN" "$SN" "$AOID"; } > "$REC"
+    S1="$( rt "$RN" . --notes )"; nS="$( judged "$S1" )"
+    if [ "$nS" -lt 1 ]; then no "(S) v2 record: judged $nS stamped notes (want 1)"
+    elif note_text "$S1" 'bare f witness note' | grep -q 'stale='; then no "(S) a v2 record's row was trusted: $( note_text "$S1" 'bare f witness note' )"
+    else ok "(S) a planted v2 record is not trusted: the ambiguous name reads unchecked"; fi
+fi
 
 if [ -s "$CRASH" ]; then no "a run exited non-zero: $( tr '\n' ';' < "$CRASH" )"; else ok "every run exited 0"; fi
 
