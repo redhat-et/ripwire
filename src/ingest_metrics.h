@@ -1026,7 +1026,7 @@ inline void steer_luaDeclaration( CcAccum& acc, TSNode n, Lang lang, std::string
 
 // Kotlin: `var seen = false`, `var n: Int = 0` (#873). The name is the variable_declaration's simple_identifier, its written type
 // the user_type beside it, and the initializer the next named child of the property_declaration. Only a `var` can be rewritten,
-// so a `val` only shadows; a destructuring `val (a, b) = …` names no single local and makes no slot.
+// so a `val` only shadows; a destructuring `val (a, b) = …` holds its names in a multi_variable_declaration (steer_kotlinShadow).
 inline constexpr std::string_view kSteerKotlinPrimitiveTypes[] = { "Int",   "Long",    "Short", "Byte",  "UInt",   "ULong", "UShort",
                                                                    "UByte", "Boolean", "Char",  "Float", "Double", "String" };
 inline bool steer_isKotlinPrimitiveType( TSNode type, std::string_view src ) noexcept
@@ -1047,6 +1047,19 @@ inline void steer_kotlinDeclaration( CcAccum& acc, TSNode n, Lang lang, std::str
     const bool   prim  = isVar && ( steer_isKotlinPrimitiveType( firstChildOfType( decl, "user_type" ), src )
                                     || ( !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral ) );
     steer_declare( acc, ts_node_named_child( decl, 0 ), prim, src, steer_scopeEndOf( n, lang ) );
+}
+// Kotlin names that only hide an outer local, never a slot: a `for (a in …)` head's, and each name of a destructuring
+// `val (a, b) = …` or `for ((a, b) in …)` (a multi_variable_declaration). A property's own single name is steer_kotlinDeclaration's;
+// a lambda's destructured parameter is not read.
+inline void steer_kotlinShadow( CcAccum& acc, TSNode n, Lang lang, std::string_view src )
+{
+    const TSNode p     = parentOf( n );
+    const bool   multi = !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "multi_variable_declaration" );
+    const TSNode owner = multi ? parentOf( p ) : p;
+    if( !ts_node_is_null( owner ) && ( kindIs( ts_node_type( owner ), "for_statement" ) || ( multi && kindIs( ts_node_type( owner ), "property_declaration" ) ) ) )
+    {
+        steer_declare( acc, ts_node_named_child( n, 0 ), false, src, steer_scopeEndOf( n, lang ) );
+    }
 }
 
 // The declaration shapes, per grammar. True when `n` was a declaration (its children are still walked: an initializer can write).
@@ -1143,12 +1156,7 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
     }
     if( shape == SteerDecl::Kotlin && kindIs( t, "variable_declaration" ) )
     {
-        // a property_declaration's own name (declared above), or a for head's: `for (a in …)` only hides an outer `a` in the loop
-        const TSNode p = parentOf( n );
-        if( !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "for_statement" ) )
-        {
-            steer_declare( acc, ts_node_named_child( n, 0 ), false, src, steer_scopeEndOf( n, lang ) );
-        }
+        steer_kotlinShadow( acc, n, lang, src );
         return true;
     }
     return false;
