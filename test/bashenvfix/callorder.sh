@@ -60,3 +60,8 @@ co_uncalled_caller() { co_via; }
 co_via() { : "${CO_VIA:?}"; }
 CO_VIA=1
 co_via
+co_procsub() { : "${CO_PROCSUB:?}"; }
+cat <(CO_PROCSUB=1)
+co_procsub
+cat <(CO_PLAIN=1) >(CO_PLAIN=2)
+: "${CO_PLAIN:?}"

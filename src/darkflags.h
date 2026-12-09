@@ -1395,6 +1395,8 @@ struct ShellScan
     bool                       isContinued = false;    // the previous line ended in `\`: the same command goes on
     std::vector<HeredocOpener> heredocs;               // bodies still to come, in opening order (`cat <<A <<B`)
     bool                       isFunctionNext = false; // `name()` or `function name` seen: the next `{` is its body
+    bool                       hasUntrackedBody = false; // a function body that is not a `{ … }` group (`f() if … fi`, `f() ( … )`):
+                                                         // its writes look top-level, so the call-order rule stands down (#1015)
     bool                       isFunctionName = false; // `function` seen: the next word is the name
     std::vector<Brace>         braces;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> functionEnds;   // per function: its closing `}` (line, col)
@@ -1633,8 +1635,9 @@ inline void shellCommandWord( std::string_view line, std::size_t at, const Shell
         shellBraceWord( w.word == "{", lineNo, at, st );
         return;   // reserved words: a command still follows
     }
-    st.isFunctionNext = shellIsFunctionHead( line, at, w );
-    st.isFunctionName = w.word == "function";
+    st.hasUntrackedBody = st.hasUntrackedBody || st.isFunctionNext;   // a head whose body did not open with `{`
+    st.isFunctionNext   = shellIsFunctionHead( line, at, w );
+    st.isFunctionName   = w.word == "function";
     if( st.isFunctionNext )
     {
         st.functionName = w.word.substr( 0, w.word.find( "()" ) );
@@ -2058,7 +2061,8 @@ inline void shellLineStart( std::uint32_t lineNo, ShellScan& st, FileHarvest& fh
     st.isContinued = false;
 }
 
-// What the byte at `i` opens in frame `f`: a `$( … )` / `$(( … ))` (Subst), a command-position `( … )` / `(( … ))` or a
+// What the byte at `i` opens in frame `f`: a `$( … )` / `$(( … ))` or a word-start `<( … )` / `>( … )` process
+// substitution (Subst: a child shell, whose writes end at its `)`), a command-position `( … )` / `(( … ))` or a
 // `for (( … ))` header (Command), the element list of `X=( … )` (List), or nothing.
 enum class ShellParen : std::uint8_t { None, Subst, Command, List };
 
@@ -2067,6 +2071,11 @@ inline ShellParen shellParenAt( const ShellScan::Frame& f, std::string_view line
     if( line[i] == '$' )
     {
         return i + 1 < line.size() && line[ i + 1 ] == '(' ? ShellParen::Subst : ShellParen::None;
+    }
+    if( ( line[i] == '<' || line[i] == '>' ) && i + 1 < line.size() && line[ i + 1 ] == '(' )
+    {
+        const bool isProcSub = f.atWordStart && !f.isDq && !f.isArith && !f.isList && !f.isDblTest && !f.isPattern;
+        return isProcSub ? ShellParen::Subst : ShellParen::None;
     }
     if( line[i] != '(' || f.isDq || f.isList || f.isDblTest || f.isPattern )
     {
@@ -2672,9 +2681,9 @@ inline void shellDropCalledAfterReads( std::string_view bytes, const ShellScan& 
 {
     using Pos = std::pair<std::uint32_t, std::uint32_t>;
     const std::size_t n = shell.functionDefs.size();
-    if( n == 0 )
+    if( n == 0 || shell.hasUntrackedBody )
     {
-        return;
+        return;   // no function, or one whose body the scanner cannot bound: every read stays, as before #1015
     }
     std::vector<std::uint32_t> byName( n );
     for( std::uint32_t f = 0; f < n; ++f ) { byName[f] = f; }
