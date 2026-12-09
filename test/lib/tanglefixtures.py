@@ -242,6 +242,28 @@ def kt_steerscope():
                  "    for (a in 0..10) {\n        if (a == 5) {\n            break\n        }\n        total += a\n    }\n")
 
 
+KT_SCOPE_RUN = ("    run {\n        var a = 0\n        for (x in xs) {\n            if (x == 3) {\n                a += 1\n"
+                "            }\n        }\n")
+KT_SCOPE_TEST = "    if (a == 5) {\n        total += 1\n    }\n"
+
+
+def kt_steerscopeif():
+    # steerscope's twin with no for head: the closed lambda's `a` read by a plain `if`, 12 statements later, is out of scope
+    return kt_fn("steerscopeif(xs: List<Int>)", "", KT_SCOPE_RUN + "        total += a\n    }\n", 12, KT_SCOPE_TEST)
+
+
+def kt_steerscopein():
+    # the same read inside the `run { … }`, before it closes: in scope, so it steers
+    return kt_fn("steerscopein(xs: List<Int>)", "", KT_SCOPE_RUN, 12, KT_SCOPE_TEST + "    }\n")
+
+
+def kt_steerinner(name, opener):
+    # steerfar's rewritten flag, then `opener` opens a scope holding the 12 statements and the test (it may name a new `seen`)
+    return kt_fn(f"{name}(xs: List<Int>)", "    var seen = false\n",
+                 "    for (x in xs) {\n        if (x == 3) {\n            seen = true\n        }\n    }\n" + opener, 12,
+                 "    if (seen) {\n        total += 1\n    }\n    }\n")
+
+
 def armnest():
     arms = ""
     for k in range(6):
@@ -282,6 +304,11 @@ def main():
         write(d, "steercursor.kt", kt_steercursor())
         write(d, "steercomment.kt", kt_steercomment())
         write(d, "steerscope.kt", kt_steerscope())
+        write(d, "steerscopeif.kt", kt_steerscopeif())
+        write(d, "steerscopein.kt", kt_steerscopein())
+        write(d, "steerdestructure.kt", kt_steerinner("steerdestructure", "    run {\n        val (seen, n) = Pair(xs.size > 3, xs.size)\n"))
+        write(d, "steerforpair.kt", kt_steerinner("steerforpair", "    for ((seen, n) in xs.map { (it == 3) to it }) {\n"))
+        write(d, "steernested.kt", kt_steerinner("steernested", "    run {\n"))
         return
     hdr = "#include <vector>\n"
     extra = {"v1": 0, "wip": -35, "c2": 3, "wt": 6}[stage]
