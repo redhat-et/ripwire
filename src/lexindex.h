@@ -662,7 +662,7 @@ private:
         }
         for( const std::uint64_t hash : nameHashes )
         {
-            df[hash] += std::binary_search( rowHashes.begin(), rowHashes.end(), hash ) ? 0u : 1u;
+            df[hash] += rw::sortutil::binarySearch( rowHashes, hash ) ? 0u : 1u;
         }
     }
 
