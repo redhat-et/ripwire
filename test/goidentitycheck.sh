@@ -38,6 +38,8 @@
 #   (M) G0 replace evidence: modc's go.mod replaces example.com/org/modb with a directory the tree lacks, so its import of
 #       modb/pkg/client draws NO edge (the in-tree modb is not what modc builds against); its `replace example.com/ext =>
 #       ./ext` reaches ext/ext.go
+#   (O) G0 a file of only `package x` (doc.go, no symbol) is one of its package's files: k.go's import of pkg/onlydoc
+#       reaches pkg/onlydoc/doc.go (CodeRabbit #1023: the census read Go files off the symbol list)   [FAILs on f16bdeaca]
 #   (N) G0 one pair once: h.go imports pkg/f under two names, and draws ONE edge: --deps gives f.go afferent="1"
 #   (H) G0 dependency views read the edges: --deps gives iface.go afferent="1" and c.go a transitive cone of 4
 #   (I) determinism: two --dump-graph runs are byte-identical
@@ -122,6 +124,8 @@ has(){ grep -qxF "$1" "$TMP/pairs"; }
 if has "pkg/c/c.go -> pkg/iface/iface.go" && has "pkg/c/c.go -> pkg/iface/doc.go"; then ok "(E) c.go imports the iface package: an edge to each of its 2 files ($n edges in all)"
 else no "(E) c.go -> iface package edges missing: $( tr '\n' ';' <"$TMP/pairs" )"; fi
 if has "pkg/c/c.go -> pkg/d/d.go"; then ok "(E) c.go -> d.go (a second in-module import)"; else no "(E) c.go -> d.go missing"; fi
+if has "pkg/k/k.go -> pkg/onlydoc/doc.go"; then ok "(O) a package whose one file declares nothing is still imported: k.go -> onlydoc/doc.go"
+else no "(O) k.go -> pkg/onlydoc/doc.go missing: $( grep '^pkg/k/' "$TMP/pairs" | tr '\n' ';' )"; fi
 
 grep -q 'iface_test.go$' "$TMP/pairs" && no "(F) a _test.go file is an import target: $( grep 'iface_test.go$' "$TMP/pairs" )" || ok "(F) iface_test.go is never a package's importable file"
 grep -q '^pkg/c/c.go -> pkg/b/' "$TMP/pairs" && no "(F) the blank import of pkg/b drew an edge" || ok "(F) the blank import \`_ \"example.com/m/pkg/b\"\` draws nothing"
