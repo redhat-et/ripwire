@@ -22,6 +22,8 @@
 #     "ran clean, no conflicts"
 #   - multi-root workspace refuses (single-root only, like --pr-context/--quality-delta)
 #   - determinism (byte-identical run-to-run) and xmllint-clean output
+#   - contract2 (FU-MS-TMPROOT): a C / Go / Rust contract break between TWO BRANCH arms (two live trees) keeps its row,
+#     as the same break does with one working-tree arm; each live tree has its own temp root
 #
 # Usage:
 #   test/mergescoutcheck.sh                          # uses build/ripwire
@@ -715,6 +717,89 @@ if printf '%s' "$CXP" | grep -q 'contracts="1"'; then
 else
     no "contract/memstop premise: unstopped pair A-B has no contracts=\"1\" ('$CXP')"
 fi
+
+
+# ── CONTRACT, two BRANCH arms, C / Go / Rust (FU-MS-TMPROOT, CodeRabbit #1018 [R3-8]) ─────────────────────────────────
+# The contract lane materializes each named arm's tree; the C, Go and Rust arity readers re-read the callee's signature
+# TEXT from that tree (editcheckarity.h). When both live trees shared one temp root (ripwire-qms-<pid>), extracting the site
+# arm wiped the changing arm's files while its readers still used them: they re-read the OLD signature, the call looked
+# compatible and the pair printed conflicts="0" risks="0" with no contract row. The py/ts/cpp arms above read no source
+# text there, so they stayed green. Per language: base f(n) with one caller; A widens to f(n, s) and fixes that caller;
+# B adds a NEW file calling f(n). A,B (two branch arms, two live trees) must carry contracts="1" and the row, exactly as
+# the same break does with B as the working-tree arm (one live tree). Counts what it judged and FAILs on zero.
+#   lang | callee | new caller | site
+C2ROWS="c|compute_total|invoice_line|src/invoice.c:4
+go|ComputeTotal|InvoiceLine|invoice.go:3
+rs|compute_total|invoice_line|invoice.rs:2"
+c2_build()
+{
+    cx_repo "2$1"
+    case "$1" in
+    c)
+        cx_put src/core.h    'int compute_total(int n);\n'
+        cx_put src/core.c    '#include "core.h"\nint compute_total(int n)\n{\n    return n + 1;\n}\n'
+        cx_put src/report.c  '#include "core.h"\nint build_report(int n)\n{\n    return compute_total(n);\n}\n'
+        cx_commit base
+        cx_branch A
+        cx_put src/core.h    'int compute_total(int n, int scale);\n'
+        cx_put src/core.c    '#include "core.h"\nint compute_total(int n, int scale)\n{\n    return n * scale + 1;\n}\n'
+        cx_put src/report.c  '#include "core.h"\nint build_report(int n)\n{\n    return compute_total(n, 1);\n}\n'
+        cx_commit A
+        cx_branch B
+        cx_put src/invoice.c '#include "core.h"\nint invoice_line(int n)\n{\n    return compute_total(n) * 2;\n}\n'
+        cx_commit B ;;
+    go)
+        cx_put core.go    'package main\nfunc ComputeTotal(n int) int {\n\treturn n + 1\n}\n'
+        cx_put report.go  'package main\nfunc BuildReport(n int) int {\n\treturn ComputeTotal(n)\n}\n'
+        cx_commit base
+        cx_branch A
+        cx_put core.go    'package main\nfunc ComputeTotal(n int, s int) int {\n\treturn n*s + 1\n}\n'
+        cx_put report.go  'package main\nfunc BuildReport(n int) int {\n\treturn ComputeTotal(n, 1)\n}\n'
+        cx_commit A
+        cx_branch B
+        cx_put invoice.go 'package main\nfunc InvoiceLine(n int) int {\n\treturn ComputeTotal(n) * 2\n}\n'
+        cx_commit B ;;
+    rs)
+        cx_put core.rs    'pub fn compute_total(n: i32) -> i32 {\n    n + 1\n}\n'
+        cx_put report.rs  'pub fn build_report(n: i32) -> i32 {\n    compute_total(n)\n}\n'
+        cx_commit base
+        cx_branch A
+        cx_put core.rs    'pub fn compute_total(n: i32, s: i32) -> i32 {\n    n * s + 1\n}\n'
+        cx_put report.rs  'pub fn build_report(n: i32) -> i32 {\n    compute_total(n, 1)\n}\n'
+        cx_commit A
+        cx_branch B
+        cx_put invoice.rs 'pub fn invoice_line(n: i32) -> i32 {\n    compute_total(n) * 2\n}\n'
+        cx_commit B ;;
+    esac
+    git -C "$CX" checkout -q main
+}
+c2judged=0
+while IFS='|' read -r lang callee caller site <&3; do
+    c2_build "$lang"
+    C2AB="$( "$BIN" "$CX" --merge-scout=A,B --no-cache 2>/dev/null )"
+    C2ROW="$( printf '%s' "$C2AB" | grep -o '<contract [^>]*/>' | head -1 )"
+    # control: the same B change as an uncommitted working-tree arm (one live tree) must show the row the gate asks for
+    git -C "$CX" checkout -q B -- . 2>/dev/null   # B's files, staged on main: the working-tree arm
+    C2WT="$( "$BIN" "$CX" --merge-scout=A --no-cache 2>/dev/null | grep -o '<contract [^>]*/>' | head -1 )"
+    git -C "$CX" reset -q --hard main 2>/dev/null; git -C "$CX" clean -qfd 2>/dev/null
+    if printf '%s' "$C2WT" | grep -qF "id=\"$callee\""; then
+        ok "contract2/$lang control: the working-tree arm (one live tree) reports the $callee break"
+    else
+        no "contract2/$lang control: even the one-tree form lost the row ('$C2WT') — the fixture, not the temp root, is wrong"
+        continue
+    fi
+    c2judged=$(( c2judged + 1 ))
+    if printf '%s' "$C2AB" | grep -q '<pair a="A" b="B" conflicts="0" risks="0" contracts="1">' \
+       && printf '%s' "$C2ROW" | grep -qF "id=\"$callee\"" && printf '%s' "$C2ROW" | grep -qF 'by="A"' \
+       && printf '%s' "$C2ROW" | grep -qF 'params_was="1" params_now="2"' && printf '%s' "$C2ROW" | grep -qF "in=\"$caller\"" \
+       && printf '%s' "$C2ROW" | grep -qF "site=\"$site\"" && printf '%s' "$C2ROW" | grep -qF 'args="1"'; then
+        ok "contract2/$lang: two branch arms keep the break (A,B contracts=\"1\": $callee 1 -> 2 params, $caller at $site passes 1)"
+    else
+        no "contract2/$lang: two branch arms lost the contract row — pair '$( printf '%s' "$C2AB" | grep -o '<pair a="[^>]*>' | head -1 )' row '$C2ROW'"
+    fi
+done 3<<< "$C2ROWS"
+[ "$c2judged" -eq 3 ] && ok "contract2: judged $c2judged of 3 languages (C, Go, Rust)" \
+                      || no "contract2: judged $c2judged of 3 languages — a control failed, so the two-tree arm proved nothing there"
 
 # ── Summary ─────────────────────────────────────────────────────────────────────────────────────────
 echo

@@ -70,8 +70,14 @@ struct ContractTreeSource
     std::string                     exclHex;
 };
 
-inline std::unique_ptr<ContractTree> loadContractTree( const ContractTreeSource& src, const Arm& arm )
+// `tag` names the tree's temp root (`<cache>/ripwire-<tag>-<pid>`, quality.h commitTreeTmpRoot), which materializeCommitTree
+// REMOVES before extracting into it. Two trees live at once in contractBreaksOfArm (the changing arm's and a site arm's), and the
+// C, Go and Rust arity readers re-read signature TEXT from both roots, so each live tree needs its own tag: with one shared root
+// the site tree's extraction wiped the changing arm's files under its readers, they re-read the old signature, and the break
+// went unreported (FU-MS-TMPROOT; test/mergescoutcheck.sh contract2). A root is removed by its tree's guard, after its readers.
+inline std::unique_ptr<ContractTree> loadContractTree( const ContractTreeSource& src, const Arm& arm, const char* tag )
 {
+    ASSUME( tag != nullptr && *tag != '\0' );
     auto tree = std::make_unique<ContractTree>();
     if( arm.ref == kWorkingTreeRef )
     {
@@ -83,7 +89,7 @@ inline std::unique_ptr<ContractTree> loadContractTree( const ContractTreeSource&
     {
         return tree;
     }
-    const std::string tmpRoot = quality::materializeCommitTree( src.root, arm.tipSha, "qms", /*pruneCrawlSkipDirs=*/true );
+    const std::string tmpRoot = quality::materializeCommitTree( src.root, arm.tipSha, tag, /*pruneCrawlSkipDirs=*/true );
     if( tmpRoot.empty() )
     {
         return tree;
@@ -305,7 +311,7 @@ inline bool armMovedAContract( const Arm& arm ) noexcept
 inline void contractBreaksOfArm( ScoutResult& result, const ContractTreeSource& src, std::size_t by )
 {
     const Arm&                           armBy  = result.arms[by];
-    const std::unique_ptr<ContractTree>  byTree = loadContractTree( src, armBy );
+    const std::unique_ptr<ContractTree>  byTree = loadContractTree( src, armBy, "qmsby" );   // lives across the site loop
     const bool                           byRead = byTree->ing != nullptr;
     const std::vector<ContractCandidate> cands  = byRead ? contractCandidates( armBy, *byTree ) : std::vector<ContractCandidate>{};
     for( std::size_t site = 0; site < result.arms.size(); ++site )
@@ -315,7 +321,7 @@ inline void contractBreaksOfArm( ScoutResult& result, const ContractTreeSource& 
         {
             continue;
         }
-        const std::unique_ptr<ContractTree> siteTree = byRead ? loadContractTree( src, armSite ) : nullptr;
+        const std::unique_ptr<ContractTree> siteTree = byRead ? loadContractTree( src, armSite, "qmssite" ) : nullptr;   // one at a time: removed before the next
         if( siteTree == nullptr || siteTree->ing == nullptr )
         {
             // a tree the index pass read could not be read again: the pair's contract count is unknown, not zero
