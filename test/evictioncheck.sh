@@ -695,10 +695,15 @@ gone(){ [ ! -e "$1" ]; }
 # (s) root A: its blob (6 days), its snapshot and grep record (4 days), against root B's blob (1 day). 2.32e9 is over
 #     budget and A's companions alone (15 MiB) do not reach low water, so A's blob must go; evicting it alone does, so the
 #     old sweep stopped there and left A's snapshot and grep record behind, reachable by nothing.
+# The planted parse blobs carry THIS build's tag (read off the blob arm (h) wrote): another build's tag is not a parse
+# blob of the group at all (PRECR-A 01: another build's blob never borrows the group's date), so a fixed tag would stop
+# meaning "the root's parse blob" at the next kCacheVersion or kParserVer bump.
+BTAG="$( basename "$OWN3" 2>/dev/null | sed -nE 's/^ripwire-[0-9a-f]{16}-(c[0-9]+p[0-9]+)\.bin$/\1/p' )"
+if [ -n "$BTAG" ]; then ok "(s) premise: this build's blob tag is $BTAG"; else no "(s) premise: no build tag read off '$OWN3'"; BTAG=c0p0; fi
 CBN="$TMP/cachebase-orphan"; CDN="$CBN/ripwire"; mkdir -p "$CDN"
 AN=a7a7a7a7a7a7a7a7; BN=b8b8b8b8b8b8b8b8
-ABLOB="$CDN/ripwire-$AN-c60p372.bin"; ASNAP="$CDN/ripwire-warmsnap-$AN-0123456789abcdef-fedcba9876543210.bin"
-AGREP="$CDN/ripwire-verbfs-$AN-grep-00112233445566ff.bin"; BBLOB="$CDN/ripwire-$BN-c60p372.bin"
+ABLOB="$CDN/ripwire-$AN-$BTAG.bin"; ASNAP="$CDN/ripwire-warmsnap-$AN-0123456789abcdef-fedcba9876543210.bin"
+AGREP="$CDN/ripwire-verbfs-$AN-grep-00112233445566ff.bin"; BBLOB="$CDN/ripwire-$BN-$BTAG.bin"
 truncate -s 1500M "$ABLOB"; truncate -s 10M "$ASNAP"; truncate -s 5M "$AGREP"; truncate -s 700M "$BBLOB"
 touch -t "$( daysago 6 )" "$ABLOB"; touch -t "$( daysago 4 )" "$ASNAP" "$AGREP"; touch -t "$( daysago 1 )" "$BBLOB"
 nseed=0; for f in "$ABLOB" "$ASNAP" "$AGREP" "$BBLOB"; do [ -e "$f" ] && nseed=$(( nseed + 1 )); done
@@ -719,13 +724,13 @@ fi
 #      and 3 days), 2.41e9 in all. One variant (0.31e9) does not reach low water and two (0.63e9) do, so the blob and the
 #      newest variant stay; the old sweep took the blob first and left all three variants unservable.
 CBV="$TMP/cachebase-variants"; CDV="$CBV/ripwire"; mkdir -p "$CDV"; CN=c9c9c9c9c9c9c9c9
-VBLOB="$CDV/ripwire-$CN-c60p372.bin"; truncate -s 1400M "$VBLOB"; touch -t "$( daysago 6 )" "$VBLOB"
+VBLOB="$CDV/ripwire-$CN-$BTAG.bin"; truncate -s 1400M "$VBLOB"; touch -t "$( daysago 6 )" "$VBLOB"
 for v in 1 2 3; do truncate -s 300M "$CDV/ripwire-warmsnap-$CN-000000000000000$v-00000000000000aa.bin"; done
 touch -t "$( daysago 5 )" "$CDV/ripwire-warmsnap-$CN-0000000000000001-00000000000000aa.bin"
 touch -t "$( daysago 4 )" "$CDV/ripwire-warmsnap-$CN-0000000000000002-00000000000000aa.bin"
 touch -t "$( daysago 3 )" "$CDV/ripwire-warmsnap-$CN-0000000000000003-00000000000000aa.bin"
 sweeprun "$CBV"
-vleft="$( find "$CDV" -maxdepth 1 -name "ripwire-*$CN*" | sed "s#.*/ripwire-##; s/^$CN-c60p372.bin/blob/; s/-$CN//; s/-00000000000000aa.bin//; s/-00000000000000/-/" | sort | tr '\n' ' ' )"
+vleft="$( find "$CDV" -maxdepth 1 -name "ripwire-*$CN*" | sed "s#.*/ripwire-##; s/^$CN-$BTAG.bin/blob/; s/-$CN//; s/-00000000000000aa.bin//; s/-00000000000000/-/" | sort | tr '\n' ' ' )"
 if [ "$vleft" = "blob warmsnap-03 " ]; then ok "(s2) one root over budget gave up its two oldest snapshot variants and kept its blob and newest variant"
 elif [ -e "$VBLOB" ] && [ "$( printf '%s' "$vleft" | wc -w | tr -d ' ' )" -eq 4 ]; then no "(s2) VACUOUS: the sweep evicted nothing of root C"
 else no "(s2) root C kept [$vleft], expected [blob warmsnap-03 ]: the sweep took the parse blob before its companions"; fi
@@ -756,7 +761,7 @@ fi
 #      Root B: blob written 3 days ago, never served since. 2.41e9 is over budget and either blob alone reaches low water:
 #      least-recently-WRITTEN takes A's (the root in use), least-recently-USED takes B's.
 CBL="$TMP/cachebase-lru"; CDL="$CBL/ripwire"; mkdir -p "$CDL"
-LBLOB="$CDL/ripwire-$AN-c60p372.bin"; LSNAP="$CDL/ripwire-warmsnap-$AN-0123456789abcdef-fedcba9876543210.bin"; LB="$CDL/ripwire-$BN-c60p372.bin"
+LBLOB="$CDL/ripwire-$AN-$BTAG.bin"; LSNAP="$CDL/ripwire-warmsnap-$AN-0123456789abcdef-fedcba9876543210.bin"; LB="$CDL/ripwire-$BN-$BTAG.bin"
 truncate -s 1500M "$LBLOB"; printf 'served-snapshot' >"$LSNAP"; truncate -s 800M "$LB"
 touch -t "$( daysago 6 )" "$LBLOB"; touch -t "$( daysago 3 )" "$LB"
 sweeprun "$CBL"
