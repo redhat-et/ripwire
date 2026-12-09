@@ -3130,7 +3130,7 @@ inline bool headCountsFit( const FileFactCounts& c, std::uint64_t recLength ) no
 // frequency of at least 1 and at most the row's def count; the hash count is bounded by the bytes left before it sizes anything.
 inline bool readPrunedLexFamily( ByteR& r, std::vector<PrunedLexStats>& out )
 {
-    const auto fits = [ &r ]( std::uint32_t count, std::size_t minBytes ) noexcept { return count <= std::size_t( r.end - r.p ) / minBytes; };
+    const auto countFits = [ &r ]( std::uint32_t count, std::size_t minBytes ) noexcept { return count <= std::size_t( r.end - r.p ) / minBytes; };   // readFileRecord's idiom
     const std::uint32_t rowCount = r.u32();   // nothing is sized from it: a row past the record's bytes reads short and stops the loop
     for( std::uint32_t j = 0; j < rowCount && r.ok; ++j )
     {
@@ -3138,7 +3138,7 @@ inline bool readPrunedLexFamily( ByteR& r, std::vector<PrunedLexStats>& out )
         pl.defCount                 = r.u32();
         pl.dlWeighted               = r.u64();
         const std::uint32_t nHashes = r.u32();
-        if( !fits( nHashes, sizeof( std::uint64_t ) + sizeof( std::uint32_t ) ) )
+        if( !countFits( nHashes, sizeof( std::uint64_t ) + sizeof( std::uint32_t ) ) )
         {
             DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
                       "ingest: cache record count exceeds remaining bytes — cache treated as corrupt" );
