@@ -82,7 +82,7 @@ inline constexpr LegendPackCensus kLegendPackCensus[] =
     { "zoom", 3 },
 };
 
-// 482 rows.
+// 483 rows.
 inline constexpr LegendPackRow kLegendPackRows[] =
 {
     { "affected", "@purpose", "", "" },
