@@ -375,8 +375,8 @@ Rule buildRule()
 }
 EOF
 run7 --quality-delta --quality-ack="fixture 7: accepted super-linear" >/dev/null 2>&1
-n7="$( grep -c '^ack super-linear ' "$REPO7/.ripwire_quality_acks" 2>/dev/null )"   # status: a missing ledger counts 0 and FAILs below
-if [ "${n7:-0}" -lt 1 ]; then no "(7) PREMISE: no super-linear ack recorded on the C++ site — the arm is vacuous"
+n7="$( cat "$REPO7/.ripwire_quality_acks" 2>/dev/null | grep -c '^ack super-linear ' )"   # status: grep -c prints 0 on no ledger; 0 FAILs below
+if [ "$n7" -lt 1 ]; then no "(7) PREMISE: no super-linear ack recorded on the C++ site — the arm is vacuous"
 else
     for off in "" "--quality-off=super-linear" "--quality-off=super-linear:cpp"; do
         run7 --quality-delta --show-stale ${off:+"$off"} >"$TMP/sl7" 2>/dev/null
