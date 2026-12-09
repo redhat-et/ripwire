@@ -174,22 +174,19 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 63;           // 61: lane leaner-blob — the COMPACT ROW CODEC (see the note above RowCursor): every family's
-                                                      //     rows carry varint/zigzag-delta numbers, one presence mask and string-table
-                                                      //     indices, and the record gains its string table after the subtoken dictionary.
-                                                      //     openclaw (66k files) 974.0 MB -> 342.9 MB (-64.8 %); every field exact.
-                                                      // 62: lane py-receivers (PY-OVERLOAD-COLLAPSE) — a Python `@overload` def records a
-                                                      //     PyOverloadStub row (LocalBindKind appended, so the kind bound moves); an older blob lacks them.
-                                                      // 61: lane py-receivers (PY-RETURN-RECEIVERS) — a Python file records ReturnType, CallResult and
-                                                      //     RecvCall rows (ingest_binds.h capturePythonCallResultFacts). No record shape changes; an older
-                                                      //     blob of a .py file lacks those rows, so it is rejected (the train may fold this slot).
-                                                      // 63: lane minified-neutral — the FILE record ends with the pruned-def statistics (model.h
-                                                      //     PrunedLexStats: count, summed length, per-hash document frequency) of its dropped
-                                                      //     minified-line defs; an older record lacks them.
-                                                      // 62: lane minified-lex per line — the seventh FileHealth u32 now holds minifiedLineBytes (bytes
-                                                      //     on minified lines, ingest_crawl.h minifiedLineSpans); same shape, new meaning.
-                                                      // 61: lane minified-lex — the FILE record gains a seventh FileHealth u32, nlBytes (the
-                                                      //     leading sample's newlines: isMinifiedHealth's long-line condition), after useBoundsBlanked.
+constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE bump above every lane number (the lanes held 61-63), for:
+                                                      //     leaner-blob: the COMPACT ROW CODEC (see the note above RowCursor): every family's rows carry
+                                                      //       varint/zigzag-delta numbers, one presence mask and string-table indices, and the record gains its
+                                                      //       string table after the subtoken dictionary. openclaw (66k files) 974.0 MB -> 342.9 MB (-64.8 %); every field exact.
+                                                      //     minified-lex: the FILE record's seventh FileHealth u32 (after useBoundsBlanked) holds minifiedLineBytes
+                                                      //       (bytes on minified lines, ingest_crawl.h minifiedLineSpans).
+                                                      //     minified-neutral: the FILE record ends with the pruned-def statistics family (model.h PrunedLexStats: count,
+                                                      //       summed length, per-hash document frequency of its dropped minified-line defs; raw framing after the
+                                                      //       row-codec families, readPrunedLexFamily).
+                                                      //     py-receivers: a Python file records ReturnType, CallResult and RecvCall rows (ingest_binds.h
+                                                      //       capturePythonCallResultFacts), and an `@overload` def a PyOverloadStub row (LocalBindKind appended, so
+                                                      //       the kind bound moves).
+                                                      //     A blob of format 60, or of any lane's 61-63, is refused and rebuilt from source.
                                                       // 60: lane qd-debug-leftover — the construct hits gain the debug-print shape tag
                                                       //     (lintrules.h kConstructShapeTags, appended); an older record lacks those hits.
                                                       // 59: #995 CYCLE-TYPECHECK-EXCLUDE — an include record gains the isDeferred u8 (Include::isDeferred,
@@ -431,29 +428,23 @@ constexpr std::uint32_t kCacheVersion = 63;           // 61: lane leaner-blob �
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 380;          // bump on any grammar/.scm/extraction change
-                                                      // 378 = 2026-12-07, TORCH-OP-BRIDGE (rich file tag 379; above the 376 two lanes hold): a C++ registration
-                                                      //   inside a TORCH_LIBRARY* block records a BindKind::TorchOp alias, and a Python `torch.ops.<ns>.<op>()`
-                                                      //   call records the op in memberPath (model.h kTorchOpPathMark). kCacheVersion unchanged (59).
+constexpr std::uint32_t kParserVer    = 382;          // bump on any grammar/.scm/extraction change
+                                                      // 382 = 2026-12-09, train 072b: ONE bump above every lane number (rich file tag 383; the lanes held 374-380), for:
+                                                      //   resolver-gaps R1 PY-PROPERTY-READ (374 on its lane): Python attribute reads `recv.p` record RefRole::Subscript
+                                                      //     sites named `p` (tags.scm @reference.property, ingest_binds.h propertyReadRef); graph.h binds them to a proven
+                                                      //     class's property getter (test/propertyreadcheck.sh).
+                                                      //   resolver-gaps R2 PY-RAISE-CTOR (376): a bare `raise X` / `raise m.X` whose name the file binds at module scope
+                                                      //     records the call `X()` (tags.scm @reference.raise, ingest_binds.h pyRaiseNamesModuleBinding; test/raisectorcheck.sh).
+                                                      //   TORCH-OP-BRIDGE (378): a C++ registration inside a TORCH_LIBRARY* block records a BindKind::TorchOp alias, and a
+                                                      //     Python `torch.ops.<ns>.<op>()` call records the op in memberPath (model.h kTorchOpPathMark).
+                                                      //   ts-export-pins (380): an exported TS/JS const that is not a function is a JsExport VALUE record (isFromAssignment,
+                                                      //     its shape in typeName) and a type-only re-export's ReExport record sets isFromAssignment.
+                                                      //   minified-lex (374, per line 376; owner 12-07 / 12-08): only a MINIFIED LINE (long, packed code once its string
+                                                      //     literals and comments are set aside: ingest_crawl.h minifiedLineSpans) loses facts — the nested defs that start
+                                                      //     on it and the references, binds and route uses on it (ingest_parsepool.h pruneMinifiedLineFacts); every other
+                                                      //     line is indexed in full.
+                                                      //   kCacheVersion 64. Caches written by 373-381 hold one lane's extraction, or none of them.
                                                       // --- history: 372 ---
-                                                      // 376 = 2026-12-06, lane resolver-gaps R2 (rich file tag 377): PY-RAISE-CTOR — a bare `raise X` /
-                                                      //   `raise m.X` whose name the file binds at module scope records the call `X()` (tags.scm
-                                                      //   @reference.raise, ingest_binds.h pyRaiseNamesModuleBinding; test/raisectorcheck.sh)
-                                                      // 374 = 2026-12-06, lane resolver-gaps R1 (rich file tag 375): PY-PROPERTY-READ — Python attribute
-                                                      //   reads `recv.p` record RefRole::Subscript sites named `p` (tags.scm @reference.property, ingest_binds.h
-                                                      //   propertyReadRef); graph.h binds them to a proven class's property getter (test/propertyreadcheck.sh)
-                                                      // 380 = 2026-12-07, lane ts-export-pins (rich file tag 381; above the 0.7.2 lanes' 374-378, the train
-                                                      //   renumbers): an exported TS/JS const that is not a function is a JsExport VALUE record (isFromAssignment,
-                                                      //   its shape in typeName) and a type-only re-export's ReExport record sets isFromAssignment. No record
-                                                      //   shape changes; kCacheVersion unchanged (60). A 372 blob lacks those records.
-                                                      // 376 = 2026-12-08, lane minified-lex per line (rich file tag 377; owner 12-08 "yes, switch it to per-line"):
-                                                      //   only a MINIFIED LINE (long, packed code once its string literals and comments are set aside: ingest_crawl.h
-                                                      //   minifiedLineSpans) loses facts — the nested defs that start on it and the references, binds and route uses on
-                                                      //   it (ingest_parsepool.h pruneMinifiedLineFacts); every other line is indexed in full. kCacheVersion 62.
-                                                      // 374 = 2026-12-07, lane minified-lex (rich file tag 375): a minified-suspect file (ingest.h isMinifiedHealth,
-                                                      //   now with its long-line condition) keeps only its top-level defs; its nested defs, the bindings and route
-                                                      //   uses inside them and every reference from the file are dropped at extraction (ingest_parsepool.h
-                                                      //   keepTopLevelFactsOnly; owner 12-07). kCacheVersion 61 (FileHealth::nlBytes).
                                                       // 372 = 2026-12-04, int-071 round 2: ONE bump (rich file tag 373) for the CX-PARITY review fixes (Elixir default
                                                       //   arms and rescue/catch handlers, Elixir fn lambdas, with/else default, Java `case null, default`): cx/ccx/nest
                                                       //   move at ingest. kCacheVersion unchanged (59). Caches written by 370-371 hold the round-1 numbers.

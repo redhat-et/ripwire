@@ -1010,6 +1010,9 @@ EFX="$TMP/enumfx"; mkdir -p "$EFX/ffi" "$EFX/routes"
 cp -R "$FIXTURE/." "$EFX/"
 cp -R "$ROOT/test/ffifix/." "$EFX/ffi/"            # BindKind (pybind11, extern "C", ctypes handle)
 cp -R "$ROOT/test/routeedgefix/." "$EFX/routes/"   # HttpMethod on both route records
+# cache v63 (MINIFIED-NEUTRAL): one packed line nesting 40 functions, so a record carries a pruned-lex row for the arms below
+mkdir -p "$EFX/web"
+python3 -c 'import sys; open(sys.argv[1], "w").write("!function(){var t={};" + "".join("function q%d(e,r){var n%d=e.a%d+r.b%d;" % (i, i, i % 7, i % 5) for i in range(40)) + "}" * 40 + "return t}();\n")' "$EFX/web/app-bundle.js"
 EDIR="$TMP/enum"; mkdir -p "$EDIR"
 "$BIN" "$EFX" --no-cache --no-stable >"$EDIR/truth.xml" 2>/dev/null
 "$BIN" "$EFX" --cache="$EDIR/good.cache" --no-stable >/dev/null 2>&1
@@ -1128,6 +1131,21 @@ for cls in ("def.entryDecl", "ref.forwarded", "ref.trailingLambda", "bind.isFrom
     for tag, extra, edits in (("pastbit", 1 << len(bits), {}), ("topbit", 1 << 63, {}), ("inrange", 0, {field: not row[field]})):
         open(f"{outdir}/{cls}.{tag}.cache", "wb").write(rebuilt_row(rec, fam, row, edits, extra))
         print(f"{cls}\tflag\t{tag}\t{int(not row[field]) if tag == 'inrange' else extra}\t{int(bool(row[field]))}\t{len(bits)}")
+# cache v63 (MINIFIED-NEUTRAL): the pruned-def statistics row, the record's last family (raw framing; readPrunedLexFamily).
+# (a) a df of 0, a df above the row's def count and two hashes out of ascending order must refuse the record; (c) the first
+# df set to the def count (the largest legal value, or 1 where it already is) must be accepted.
+hit = next(((rec, rec.rows["prunedLex"][0]) for rec in recs if rec.rows["prunedLex"]), None)
+if hit is None or len(hit[1]["tokenHashes"]) < 2:
+    print("prunedLex.df\tpruned\tABSENT\t-\t-\t-")
+else:
+    rec, row = hit
+    hs, dfs, dc = list(row["tokenHashes"]), list(row["tokenDfs"]), row["defCount"]
+    for tag, value, edits in (("zero", 0, {"tokenDfs": tuple([0] + dfs[1:])}),
+                              ("above", dc + 1, {"tokenDfs": tuple([dc + 1] + dfs[1:])}),
+                              ("order", 0, {"tokenHashes": tuple([hs[1], hs[0]] + hs[2:]), "tokenDfs": tuple([dfs[1], dfs[0]] + dfs[2:])}),
+                              ("inrange", dc if dfs[0] != dc else 1, {"tokenDfs": tuple([dc if dfs[0] != dc else 1] + dfs[1:])})):
+        open(f"{outdir}/prunedLex.df.{tag}.cache", "wb").write(rebuilt_row(rec, "prunedLex", row, edits))
+        print(f"prunedLex.df\tpruned\t{tag}\t{value}\t{dfs[0]}\t{dc}")
 PYEOF
 planRc=$?
 if [ "$planRc" -ne 0 ]; then
@@ -1143,6 +1161,7 @@ elif [ -n "$GOOD_RECORDS" ]; then
         if [ "$enum" = "u16" ]; then what="16-bit field stored wider than 16 bits"
         elif [ "$enum" = "pmin" ]; then what="paramsMin above its def's params ($enumCount)"
         elif [ "$enum" = "flag" ]; then what="presence mask with a bit past its family's $enumCount fields"
+        elif [ "$enum" = "pruned" ]; then what="pruned-lex row out of shape ($tag; def count $enumCount)"
         else what="$enum byte past the last enumerator (count $enumCount)"; fi
         if cmp -s "$mutant" "$EDIR/good.cache"; then
             no "[enum:$cls=$value] the mutation did not take (mutant equals the good cache)"

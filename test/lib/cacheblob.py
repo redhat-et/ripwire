@@ -1,8 +1,9 @@
-"""cacheblob.py — the ONE Python reader of ripwire's parse-cache blob (kCacheVersion 61, the compact row codec).
+"""cacheblob.py — the ONE Python reader of ripwire's parse-cache blob (kCacheVersion 64: format 61's compact row codec, the
+v62 FileHealth minifiedLineBytes slot and the v63 pruned-lex family).
 
 It mirrors src/ingest_cache.h field by field: readRecordHead, the subtoken dictionary, the record's string table, and each
 family's row reader (readDef, readRef, readInclude, readBind, readFfi, readRouteDef, readRouteUse, readConstOpen,
-readConstruct). Every record must decode to its exact last byte; anything else raises LayoutError — a layout this reader
+readConstruct), then the raw-framed pruned-lex family (readPrunedLexFamily). Every record must decode to its exact last byte; anything else raises LayoutError — a layout this reader
 no longer understands is a failure, never a guess. Gates import it instead of carrying their own walker:
     sys.path.insert(0, ROOT + "/test/lib"); import cacheblob
     for rec in cacheblob.records(blob_bytes): rec.rel, rec.head, rec.dict, rec.strings, rec.rows["refs"][0]["name"]
@@ -12,9 +13,12 @@ Bump CACHE_VERSION together with kCacheVersion when the record layout changes.
 """
 import struct
 
-CACHE_VERSION = 61
+CACHE_VERSION = 64
 HEADER_BYTES, TRAILER_BYTES, ENTRY_BYTES = 25, 24, 32
-FAMILIES = ("defs", "refs", "incs", "binds", "ffis", "routeDefs", "routeUses", "constOpens", "constructs")
+FAMILIES = ("defs", "refs", "incs", "binds", "ffis", "routeDefs", "routeUses", "constOpens", "constructs")   # the head counts' order
+TAIL_FAMILIES = ("prunedLex",)   # v63 (MINIFIED-NEUTRAL): after the row-codec families, raw framing, no head count
+ALL_FAMILIES = FAMILIES + TAIL_FAMILIES
+HEALTH_U32S = 7                  # FileHealth: errNodes .. useBoundsBlanked, then minifiedLineBytes (v62; v61 held nlBytes)
 TANGLE_NO_CAP, WHOLE_RESULT, EV_WHY_TAGS = 0xFFFFFFFF, 0xFF, 8
 
 # presence-mask bit order per family (ingest_cache.h DefBit, RefBit, IncBit, BindBit, FfiBit, RouteBit, ConstOpenBit)
@@ -222,6 +226,22 @@ def read_construct(r, strings, cur, _dict_count):
     return row
 
 
+def read_pruned_lex(r, strings, cur, _dict_count):
+    """ingest_cache.h readPrunedLexFamily's one row: u32 defCount, u64 dlWeighted, u32 n, n x u64 hash, n x u32 df. The
+    hashes are strictly ascending and every df is in [1, defCount], or the C++ reader refuses the record."""
+    row = _row(r, {}); at = row["@"]
+    at["defCount"] = r.p; row["defCount"] = r.u32()
+    at["dlWeighted"] = r.p; row["dlWeighted"] = r.u64()
+    at["n"] = r.p; n = r.u32()
+    r.need(12 * n)
+    at["tokenHashes"] = r.p; row["tokenHashes"] = struct.unpack_from("<%dQ" % n, r.b, r.p); r.p += 8 * n
+    at["tokenDfs"] = r.p; row["tokenDfs"] = struct.unpack_from("<%dI" % n, r.b, r.p); r.p += 4 * n
+    hs, dfs = row["tokenHashes"], row["tokenDfs"]
+    if any(hs[k] >= hs[k + 1] for k in range(n - 1)) or any(not 1 <= df <= row["defCount"] for df in dfs):
+        raise LayoutError("pruned-lex row out of shape (hashes not ascending, or a df outside [1, defCount])")
+    return row
+
+
 READERS = {
     "defs": read_def,
     "refs": read_ref,
@@ -233,6 +253,7 @@ READERS = {
     "routeUses": _family_row(("method",), ROUTE_BITS[:1], {"path"}, {}, (("startByte", None), ("line", None))),
     "constOpens": _family_row((), CONSTOPEN_BITS, {"written"}, {}, (("startByte", None), ("endByte", "startByte"))),
     "constructs": read_construct,
+    "prunedLex": read_pruned_lex,
 }
 
 
@@ -252,7 +273,7 @@ def read_record(blob, off, length):
     rec.offset, rec.length = off, length
     rec.rel = r.str32()
     rec.head = {"hash": r.u64(), "size": r.u64(), "mtime": r.u64(), "ctime": r.u64(),
-                "health": tuple(r.u32() for _ in range(6)), "counts": tuple(r.u32() for _ in range(9))}
+                "health": tuple(r.u32() for _ in range(HEALTH_U32S)), "counts": tuple(r.u32() for _ in range(9))}
     n = r.u32(); r.need(8 * n)
     rec.dict = [struct.unpack_from("<Q", blob, r.p + 8 * k)[0] for k in range(n)]; r.p += 8 * n
     rec.at = {"strings": r.p}
@@ -260,7 +281,7 @@ def read_record(blob, off, length):
     for _ in range(n):
         ln = r.vu(); r.need(ln); rec.strings.append(bytes(blob[r.p:r.p + ln])); r.p += ln
     rec.rows = {}
-    for fam in FAMILIES:
+    for fam in ALL_FAMILIES:
         rec.at[fam] = r.p
         cur = [0, 0]
         rows = rec.rows[fam] = []
@@ -275,7 +296,7 @@ def read_record(blob, off, length):
 
 
 def records(blob):
-    """Every record of a version-61 blob, in table order."""
+    """Every record of a version-CACHE_VERSION blob, in table order."""
     version, entries = frame(blob)
     if version != CACHE_VERSION:
         raise LayoutError("blob format %d, this reader knows %d — update test/lib/cacheblob.py with kCacheVersion" % (version, CACHE_VERSION))
@@ -360,6 +381,9 @@ def encode_row(family, row, strings):
                 out += varint(row[f])
             elif on[f] and f == "isInherit":
                 out += varint(row["baseBind"])
+    elif family == "prunedLex":
+        hs, dfs = row["tokenHashes"], row["tokenDfs"]
+        out += struct.pack("<IQI", row["defCount"], row["dlWeighted"], len(hs)) + struct.pack("<%dQ" % len(hs), *hs) + struct.pack("<%dI" % len(dfs), *dfs)
     elif family == "constructs":
         out += bytes([row["tag"]]) + _vdelta(row["startByte"], cur[0]) + _vdelta(row["line"], cur[1])
     else:

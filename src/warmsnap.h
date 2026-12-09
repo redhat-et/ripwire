@@ -106,13 +106,12 @@ namespace rw::warmsnap
 {
 
 inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x01"
-inline constexpr std::uint32_t kVersion = 22;                       // bump on ANY layout change in the header or the sections
-                                                                    // 20: PY-SELFHOOK-VETO — GRAPH stores Graph::renamedImportBases (the self hook's
-                                                                    //     renamed-import base edges); a v19 snapshot is refused and rebuilt
-                                                                    // 22: MINIFIED-NEUTRAL — the MODEL section carries IngestResult::prunedLex
-                                                                    //     (after the construct hits).
-                                                                    // 21: MINIFIED-LEX per line — that health u32 becomes minifiedLineBytes.
-                                                                    // 20: MINIFIED-LEX — FileHealth gains nlBytes (the files section's health rows).
+inline constexpr std::uint32_t kVersion = 23;                       // bump on ANY layout change in the header or the sections
+                                                                    // 23: train 072b — ONE bump above every lane number (the lanes held 19-22), for:
+                                                                    //     PY-SELFHOOK-VETO: GRAPH stores Graph::renamedImportBases (the self hook's renamed-import base edges).
+                                                                    //     MINIFIED-LEX: the files section's FileHealth rows gain minifiedLineBytes.
+                                                                    //     MINIFIED-NEUTRAL: the MODEL section carries IngestResult::prunedLex (after the construct hits).
+                                                                    //     A snapshot of 18-22 is refused and rebuilt.
                                                                     // 19: OPENCLAW-SNAP — one snapshot per (root, options, --ignore-tests): a MODEL-RICH
                                                                     //     section (value-use references + the lexical CSR) between MODEL and GRAPH, MODEL
                                                                     //     the lean projection, GRAPH in lean reference numbering, the class out of the name

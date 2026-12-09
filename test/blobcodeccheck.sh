@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# blobcodeccheck.sh — the parse-cache COMPACT ROW CODEC (kCacheVersion 61, lane leaner-blob; ingest_cache.h, the note above
-# RowCursor) is exact, small, and refuses what it cannot read.
+# blobcodeccheck.sh — the parse-cache COMPACT ROW CODEC (format 61, lane leaner-blob; ingest_cache.h, the note above RowCursor)
+# and the record's tail family, the pruned-def statistics (format 63, MINIFIED-NEUTRAL; readPrunedLexFamily), are exact, small,
+# and refuse what they cannot read. kCacheVersion 64 (train 072b) carries both.
 #
 # WHY. Through format 60 every row spelled each integer as a u32, each flag as a byte and each string as a u32 length + its
 # bytes; openclaw's blob was 974 MB, 531 MB of it reference rows at ~79 B each. Format 61 writes varint/zigzag-delta numbers,
@@ -13,21 +14,29 @@
 #       record with readFileRecord and saveCache re-encodes it from those DECODED facts -> blob 2. Every record but the
 #       touched file must be byte-identical between the two blobs: any field the reader drops, misreads or reorders changes
 #       the re-encoded bytes. The touched file's record must differ (the arm can see a change). Every one of the nine
-#       families must hold rows in the fixture, or the arm would not reach that family's reader.
+#       row-codec families and the pruned-lex family must hold rows in the fixture, or the arm would not reach that reader.
 #   (D) LAYOUT. test/lib/cacheblob.py (the one Python reader of the format) walks every record of both blobs to its exact
 #       last byte, each family's row count equals the head's copy, every row re-encoded by cacheblob.encode_row is the C++
 #       writer's bytes exactly, and the writer's table invariants hold: no empty and no duplicate string-table entry, and
 #       every entry is referenced by some row.
-#   (A) ANSWERS. The warm map, --for, --callers, --defs and --uses are byte-identical to --no-cache.
+#   (P) PRUNED-LEX FIELDS. The fixture's packed bundle line (web/widget-runtime-bundle.js) drops its nested defs from the
+#       index (ingest_parsepool.h pruneMinifiedLineFacts) and its record carries their statistics row. The same tree run
+#       with the keep seam (RIPWIRE_TEST_MINIFIED_DROPS=keep) indexes those defs instead, so their own def rows, postings and
+#       dlWeighted land in that blob. Field by field, the pruned row must equal what those rows give: defCount = the kept
+#       nested defs (and `[mem] minified defs_dropped`), every token hash with the same document frequency, and dlWeighted
+#       = their summed dlWeighted plus the name weight (x3) of each one-subtoken name `qN`, which a def row does not hold.
+#   (A) ANSWERS. The warm map, --for (twice: once on the bundle's tokens, so the carried statistics reach the score),
+#       --callers, --defs and --uses are byte-identical to --no-cache.
 #   (S) SIZE CEILING. The record bodies (record bytes less the fixed head and the subtoken dictionary, whose layout format 61
 #       did not change, so the measure is the same for every format) average at most CEIL (24) bytes per fact row. Format 60
 #       wrote 66 B per row on this fixture, format 61 writes 15 (measured 2026-12-08). RED on a format-60 binary.
 #   (C) CORRUPTION. One field of one record is doctored and every recSum and the table digest rebuilt (cacheblob.splice),
 #       so the only thing that can refuse the record is the row decoder: an eleven-byte varint, a varint past 64 bits, a
 #       presence bit past the family's fields, a string index past the table, a delta that leaves u32, a 16-bit field
-#       of 0x10000, a string-table count past the bytes left, a string entry longer than the record, and the record cut one
-#       byte short. Each: exit 0, exactly that record refused (cached_records = N-1), output byte-identical to --no-cache.
-#       Controls (an in-range 0xFFFF argCount, another valid string index): the record is ACCEPTED (cached_records = N), so
+#       of 0x10000, a string-table count past the bytes left, a string entry longer than the record, the record cut one
+#       byte short, and in the pruned-lex row: two hashes swapped (not ascending), a df of 0, a df above the row's def
+#       count, a hash count past the bytes left and a row count past the bytes left. Each: exit 0, exactly that record refused (cached_records = N-1), output byte-identical to --no-cache.
+#       Controls (an in-range 0xFFFF argCount, another valid string index, a pruned row's dlWeighted + 1): the record is ACCEPTED (cached_records = N), so
 #       the refusals come from the decoder's checks and not from a digest the mutation failed to rebuild.
 #
 # Usage:  test/blobcodeccheck.sh   |   RIPWIRE_BIN=build/ripwire test/blobcodeccheck.sh
@@ -45,8 +54,8 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 echo "blobcodeccheck: BIN=$BIN  TMP=$TMP"
 
-# ── the fixture: every one of the nine families ───────────────────────────────────────────────────────────────────
-FX="$TMP/fx"; mkdir -p "$FX/ffi" "$FX/routes" "$FX/cpp" "$FX/py" "$FX/rb"
+# ── the fixture: every one of the nine row-codec families, and a pruned-lex row ─────────────────────────────────────
+FX="$TMP/fx"; mkdir -p "$FX/ffi" "$FX/routes" "$FX/cpp" "$FX/py" "$FX/rb" "$FX/web"
 cp -R "$ROOT/test/ffifix/." "$FX/ffi/"            # FFI aliases (pybind11, extern "C", ctypes)
 cp -R "$ROOT/test/routeedgefix/." "$FX/routes/"   # route defs and uses
 cp "$ROOT/src/pagerank.cpp" "$ROOT/src/pagerank.h" "$FX/cpp/"   # C++ defs, refs, binds, includes
@@ -74,12 +83,24 @@ def total( items ):
     except Exception:
         return 0
 PY
+# one packed line (>= 1000 bytes, no whitespace: ingest.h kMinifiedMinLineBytes / kMinifiedWsPerMille), an IIFE nesting 60
+# functions: each one a nested def on a minified line, dropped from the index with its statistics kept. Not named .min.js,
+# which is never crawled.
+python3 - "$FX/web/widget-runtime-bundle.js" <<'PY'
+import sys
+depth = 60
+open(sys.argv[1], "w").write("!function(){var widgetBlockTable={};" + "".join("function q%d(e,t){var n%d=e.x%d+t.y%d;" % (i, i, i % 31, i % 29) for i in range(depth))
+                             + "}" * depth + "return widgetBlockTable}();\n")
+PY
 ( cd "$FX" && git init -q && git add -A && git -c user.name=g -c user.email=g@example.invalid commit -qm fixture ) || { no "could not commit the fixture"; exit 1; }
 W="$TMP/w"; mkdir -p "$W"
 "$BIN" "$FX" --no-cache --no-stable >"$W/truth.map" 2>/dev/null
 # a --quality-delta ingest is the one that records construct hits (ingest.h WantConstructHits); it also writes the blob
 RIPWIRE_CACHE_STATS=1 "$BIN" "$FX" --cache="$W/b1.cache" --quality-delta --no-stable >/dev/null 2>"$W/cold.err"
 cp "$W/b1.cache" "$W/b2.cache"
+RIPWIRE_STATS=1 "$BIN" "$FX" --cache="$W/k.cache" --no-stable >/dev/null 2>"$W/prune.err"   # (P): the default prune, its [mem] line
+RIPWIRE_TEST_MINIFIED_DROPS=keep "$BIN" "$FX" --cache="$W/keep.cache" --no-stable >/dev/null 2>"$W/keep.err"   # (P): the keep seam
+DROPPED="$( grep -E '^\[mem\] minified ' "$W/prune.err" | grep -oE 'defs_dropped=[0-9]+' | head -1 | cut -d= -f2 )"
 printf '\n# blobcodeccheck: touched\n' >> "$FX/py/pargates.py"
 RIPWIRE_CACHE_STATS=1 "$BIN" "$FX" --cache="$W/b2.cache" --quality-delta --no-stable >/dev/null 2>"$W/warm.err"
 WARM_REUSED="$( grep -oE 'reused=[0-9]+' "$W/warm.err" | head -1 | cut -d= -f2 )"   # records decoded and served (the touched file reparses)
@@ -90,15 +111,17 @@ sys.path.insert(0, sys.argv[1]); import cacheblob
 b1, b2, touched = open(sys.argv[2], "rb").read(), open(sys.argv[3], "rb").read(), sys.argv[4].encode()
 def check(blob, tag):
     recs = cacheblob.records(blob)          # raises LayoutError unless every record decodes to its exact last byte
-    rows = {f: 0 for f in cacheblob.FAMILIES}; bad = 0; entries = 0
+    rows = {f: 0 for f in cacheblob.ALL_FAMILIES}; bad = 0; entries = 0
     for rec in recs:
-        for k, fam in enumerate(cacheblob.FAMILIES):
+        for k, fam in enumerate(cacheblob.ALL_FAMILIES):
             n = len(rec.rows[fam]); rows[fam] += n
+            if fam in cacheblob.TAIL_FAMILIES:
+                continue   # the pruned-lex tail has no head count
             if fam != "constructs" or rec.head["counts"][8] != 0xFFFFFFFF:
                 if n != rec.head["counts"][k]:
                     bad += 1; print("LAYOUT %s %s: %s rows %d, head says %d" % (tag, rec.rel, fam, n, rec.head["counts"][k]))
         used = set()
-        for fam in cacheblob.FAMILIES:
+        for fam in cacheblob.ALL_FAMILIES:
             for row in rec.rows[fam]:
                 start, end = row["@"]["row"]
                 if cacheblob.encode_row(fam, row, rec.strings) != blob[start:end]:   # the Python writer agrees with the C++ one
@@ -115,11 +138,15 @@ def check(blob, tag):
 import struct
 def body_bytes(blob):
     _, entries = cacheblob.frame(blob); body = rows_ = 0
+    try:   # the pruned-lex tail is no fact row: left out, so the measure is the row codec's alone
+        tails = {r.offset: r.offset + r.length - r.at["prunedLex"] for r in cacheblob.records(blob)}
+    except cacheblob.LayoutError:
+        tails = {}
     for (_, off, _, ln, _) in entries:
-        kl = struct.unpack_from("<I", blob, off)[0]; p = off + 4 + kl + 32 + 24
+        kl = struct.unpack_from("<I", blob, off)[0]; p = off + 4 + kl + 32 + 4 * cacheblob.HEALTH_U32S
         counts = struct.unpack_from("<9I", blob, p); p += 36
         dc = struct.unpack_from("<I", blob, p)[0]; p += 4 + 8 * dc
-        body += off + ln - p; rows_ += sum(c for c in counts[:8]) + (counts[8] if counts[8] != 0xFFFFFFFF else 0)
+        body += off + ln - p - tails.get(off, 0); rows_ += sum(c for c in counts[:8]) + (counts[8] if counts[8] != 0xFFFFFFFF else 0)
     return body, rows_
 body, nrows = body_bytes(b1)
 print("SIZE body=%d rows=%d perrow=%.2f" % (body, nrows, body / max(nrows, 1)))
@@ -129,7 +156,7 @@ except cacheblob.LayoutError as e:
     print("LAYOUTERROR %s" % e); sys.exit(0)
 same = sum(1 for k in a if k in b and a[k] == b[k]); differ = sorted(k.decode() for k in a if k in b and a[k] != b[k])
 print("ROUNDTRIP records=%d same=%d differ=%d differing=%s only=%d" % (len(a), same, len(differ), ",".join(differ), len(set(a) ^ set(b))))
-print("EMPTYFAMILIES %s" % ",".join(f for f in cacheblob.FAMILIES if rows[f] == 0))
+print("EMPTYFAMILIES %s" % ",".join(f for f in cacheblob.ALL_FAMILIES if rows[f] == 0))
 print("BAD %d" % (bad1 + bad2))
 PY
 cat "$W/rd.txt" | sed 's/^/    /' | cut -c1-220
@@ -161,15 +188,53 @@ else
     no "(S) record bodies average ${perrow:-?} B per fact row, over the ceiling $CEIL (format 60 wrote 66 on this fixture, format 61 15)"
 fi
 
+# ── (P) the pruned-lex row, field by field, against the keep seam's own def rows ─────────────────────────────────────
+python3 - "$ROOT/test/lib" "$W/k.cache" "$W/keep.cache" "web/widget-runtime-bundle.js" >"$W/pl.txt" 2>&1 <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1]); import cacheblob
+from collections import Counter
+rel = sys.argv[4].encode()
+try:
+    prune = next(r for r in cacheblob.records(open(sys.argv[2], "rb").read()) if r.rel == rel)
+    keep = next(r for r in cacheblob.records(open(sys.argv[3], "rb").read()) if r.rel == rel)
+except (cacheblob.LayoutError, StopIteration) as e:
+    print("PLERROR %r" % e); sys.exit(0)
+if len(prune.rows["prunedLex"]) != 1:
+    print("PLERROR the bundle record holds %d pruned-lex rows" % len(prune.rows["prunedLex"])); sys.exit(0)
+row = prune.rows["prunedLex"][0]
+kept = [d for d in keep.rows["defs"] if d["name"].startswith(b"q") and d["name"][1:].isdigit()]
+df = Counter(); dl = 0
+for d in kept:
+    dl += d["dlWeighted"]
+    df.update(set(keep.dict[i] for i, _ in d["postings"]))
+want = {"defCount": len(kept), "dlWeighted": dl + 3 * len(kept), "tokenHashes": tuple(sorted(df)), "tokenDfs": tuple(df[h] for h in sorted(df))}
+judged = bad = 0
+for f, v in want.items():
+    judged += 1
+    if row[f] != v:
+        bad += 1; print("FIELD %s: pruned row %s, keep rows give %s" % (f, str(row[f])[:80], str(v)[:80]))
+print("PL defCount=%d hashes=%d dl=%d judged=%d bad=%d keptDefs=%d prunedDefsInPrune=%d" % (row["defCount"], len(row["tokenHashes"]), row["dlWeighted"], judged, bad, len(kept),
+      sum(1 for d in prune.rows["defs"] if d["name"].startswith(b"q") and d["name"][1:].isdigit())))
+PY
+sed 's/^/    /' "$W/pl.txt" | cut -c1-220
+read -r pdc phs pdl pj pb pk pp <<<"$( sed -n 's/^PL defCount=\([0-9]*\) hashes=\([0-9]*\) dl=\([0-9]*\) judged=\([0-9]*\) bad=\([0-9]*\) keptDefs=\([0-9]*\) prunedDefsInPrune=\([0-9]*\)/\1 \2 \3 \4 \5 \6 \7/p' "$W/pl.txt" )"
+if grep -q '^PLERROR' "$W/pl.txt" || [ -z "${pj:-}" ]; then
+    no "(P) no pruned-lex row to judge: $( grep -m1 -E 'PLERROR|Error' "$W/pl.txt" )"
+elif [ "$pj" -eq 4 ] && [ "$pb" = 0 ] && [ "${pk:-0}" -ge 60 ] && [ "$pdc" = "${DROPPED:-x}" ] && [ "$pp" = 0 ] && [ "${phs:-0}" -gt 0 ]; then
+    ok "(P) the bundle's pruned-lex row equals its $pk kept defs field by field (defCount=$pdc = defs_dropped, $phs hashes with their dfs, dlWeighted=$pdl); the pruned blob holds none of those defs"
+else
+    no "(P) pruned-lex row: judged=${pj:-0} bad=${pb:-?} keptDefs=${pk:-?} defCount=${pdc:-?} defs_dropped=${DROPPED:-none} defs left in the pruned blob=${pp:-?}"
+fi
+
 # ── (A) warm answers equal --no-cache ─────────────────────────────────────────────────────────────────────────────
 nA=0; k=0
-for args in "" "--for=render widget" "--callers=total" "--defs=render" "--uses=helper"; do
+for args in "" "--for=render widget" "--for=widget block table runtime" "--callers=total" "--defs=render" "--uses=helper"; do
     k=$(( k + 1 ))
     "$BIN" "$FX" --no-cache --no-stable ${args:+"$args"} >"$W/a_cold.$k" 2>/dev/null
     RIPWIRE_NO_WARMSNAP=1 "$BIN" "$FX" --cache="$W/b2.cache" --no-stable ${args:+"$args"} >"$W/a_warm.$k" 2>/dev/null
     if [ -s "$W/a_cold.$k" ] && cmp -s "$W/a_cold.$k" "$W/a_warm.$k"; then nA=$(( nA + 1 )); else no "(A) warm '${args:-map}' differs from --no-cache"; fi
 done
-[ "$nA" -eq 5 ] && ok "(A) 5 warm answers (map, --for, --callers, --defs, --uses) byte-identical to --no-cache"
+[ "$nA" -eq 6 ] && ok "(A) 6 warm answers (map, --for x2, --callers, --defs, --uses) byte-identical to --no-cache"
 
 # ── (C) doctored records are refused, controls accepted ───────────────────────────────────────────────────────────
 C="$TMP/c"; mkdir -p "$C"
@@ -208,6 +273,20 @@ open("%s/record-cut-short.cache" % out, "wb").write(cacheblob.splice(blob, rec.o
 emit("control-u16-max", "accept", at["argCount"], varint(0xFFFF))
 other = next(k for k in range(len(rec.strings)) if rec.strings[k] != ref["name"])
 emit("control-other-string", "accept", at["name"], varint(other))
+# the pruned-lex row (raw framing): a fixed-width count rewritten in place, or the row re-encoded (cacheblob.encode_row)
+import struct
+prec = next(r for r in recs if r.rows["prunedLex"]); prow = prec.rows["prunedLex"][0]; pat = prow["@"]
+def emit_row(name, kind, edits):
+    edited = dict(prow); edited.update(edits); start, end = pat["row"]
+    open("%s/%s.cache" % (out, name), "wb").write(cacheblob.splice(blob, start, end - start, cacheblob.encode_row("prunedLex", edited, prec.strings)))
+    print("%s\t%s" % (name, kind))
+hs, dfs = list(prow["tokenHashes"]), list(prow["tokenDfs"])
+emit_row("pruned-hashes-not-ascending", "refuse", {"tokenHashes": tuple([hs[1], hs[0]] + hs[2:]), "tokenDfs": tuple([dfs[1], dfs[0]] + dfs[2:])})
+emit_row("pruned-df-zero", "refuse", {"tokenDfs": tuple([0] + dfs[1:])})
+emit_row("pruned-df-above-count", "refuse", {"tokenDfs": tuple([prow["defCount"] + 1] + dfs[1:])})
+emit("pruned-hash-count-past-bytes", "refuse", pat["n"], struct.pack("<I", 0x7FFFFFFF), 4)
+emit("pruned-row-count-past-bytes", "refuse", prec.at["prunedLex"], struct.pack("<I", 0x7FFFFFFF), 4)
+emit_row("control-pruned-dl", "accept", {"dlWeighted": prow["dlWeighted"] + 1})
 PY
 if [ -z "$N" ] || [ "$N" -lt 2 ] || [ ! -s "$C/plan.tsv" ]; then
     no "(C) no baseline to doctor (cached_records='${N:-none}', planner: $( head -c 200 "$C/plan.err" ))"
