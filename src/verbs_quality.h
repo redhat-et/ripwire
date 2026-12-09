@@ -2116,8 +2116,8 @@ inline constexpr const char* kQdVerdictLegend =
     "(kind p:line). Fix it, or say in your summary why it stays; run quality-delta again only after editing a gating row's "
     "symbol, and a row still gating after that one fix round is reported, not chased. v=\"warn\": nothing gates, but "
     "broken_callers= 1-hop callers of the contract_changes= changed public signatures are flagged incompatible (edit-check's "
-    "arity test), or tests= test files (registered shell gates included) reach the change, or the answer is partial (exit 6); "
-    "next= is the one follow-up (the edit check of the first broken contract, else the first test's run command). "
+    "arity test), or contract_unchecked= changed public signatures were not checked (past the first 8, or no single definition), or tests= test files (registered shell gates included) reach the change, or the answer is partial (exit 6); "
+    "next= is the one follow-up (the edit check of the first broken contract, else of the first unchecked one, else the first test's run command). "
     "v=\"pass\": nothing gates, no flagged caller, no test reaches the change as far as the call graph sees (counts are floors): "
     "done. untested= impacted symbols no test reaches (test-gate's u rows), a floor, never a verdict by itself. ";
 
@@ -3755,6 +3755,7 @@ struct QdDoneVerdict
     std::string      first;                 // block: the first gating row, "kind p:line" (emitQdGatingLine's row)
     std::size_t      contractChanges = 0;   // contract-change rows whose 1-hop callers were checked
     std::size_t      brokenCallers   = 0;   // their callers flagged incompatible (editCheckCallers' arity test)
+    std::size_t      contractUnchecked = 0; // contract-change rows past kQdVerdictContractCap or with no single definition: never "pass"
     std::size_t      tests           = 0;   // test files that reach the change (test-gate's t rows) plus registered shell gates it obligates
     std::size_t      untested        = 0;   // impacted symbols no test reaches (test-gate's u rows)
     std::string      next;                  // the one pasteable follow-up, or empty
@@ -3764,8 +3765,8 @@ struct QdDoneVerdict
 // how many contracts were checked, how many of their callers are flagged, and the selector of the first broken one.
 struct QdBrokenContracts
 {
-    std::size_t checked = 0, broken = 0;
-    std::string firstSelector;
+    std::size_t checked = 0, broken = 0, unchecked = 0;   // unchecked: past the cap, or no single definition the selector names
+    std::string firstSelector, firstUnchecked;
 };
 inline constexpr std::size_t kQdVerdictContractCap = 8;   // a wider change is past the verdict's one-call reach: --edit-check per symbol
 
@@ -3775,17 +3776,28 @@ QdBrokenContracts qdBrokenContracts( const MainDispatch& d, const std::vector<rw
     QdBrokenContracts out;
     for( const quality::Regression& r : regs )
     {
-        if( r.kind != "api-surface" || r.facet != "contract-change" || r.path.empty() || out.checked == kQdVerdictContractCap )
+        if( r.kind != "api-surface" || r.facet != "contract-change" )
         {
             continue;
         }
         const std::size_t         sep      = r.sym.rfind( "::" );
-        const std::string         selector = r.path + ":" + ( sep == std::string::npos ? r.sym : r.sym.substr( sep + 2 ) );
+        const std::string         selector = r.path.empty() ? std::string() : r.path + ":" + ( sep == std::string::npos ? r.sym : r.sym.substr( sep + 2 ) );
+        const auto                unchecked = [ & ]
+        {
+            ++out.unchecked;   // a contract this row cannot vouch for: the verdict is never "pass" over it (contract_unchecked=)
+            if( out.firstUnchecked.empty() ) { out.firstUnchecked = selector; }
+        };
+        if( selector.empty() || out.checked == kQdVerdictContractCap )
+        {
+            unchecked();
+            continue;
+        }
         const std::vector<NodeId> matches  = resolveAllByNameQualified( d.ing, selector );
         const auto                atLine   = std::find_if( matches.begin(), matches.end(), [ & ]( NodeId n ) { return d.ing.symbols[ n ].line == r.line; } );
         if( atLine == matches.end() && matches.size() != 1 )
         {
-            continue;   // the row's definition is not the one a selector names: no caller count is claimed for it
+            unchecked();   // the row's definition is not the one a selector names: no caller count is claimed for it
+            continue;
         }
         const NodeId              focus     = atLine != matches.end() ? *atLine : matches.front();
         const std::vector<NodeId> overloads = editCheckOverloadSet( d.ing, d.g, focus );
@@ -3822,12 +3834,16 @@ QdDoneVerdict qdFoldedVerdict( const MainDispatch& d, const QdComparison& c, con
     using namespace rw;
     const QdBrokenContracts contracts = qdBrokenContracts( d, c.basis.regs );
     const TestGateResult    tg        = computeTestGate( d.root, d.ing, d.g, changed, /*narrowByDiff=*/true, &hunks );
-    QdDoneVerdict           v{ .contractChanges = contracts.checked, .brokenCallers = contracts.broken,
+    QdDoneVerdict           v{ .contractChanges = contracts.checked, .brokenCallers = contracts.broken, .contractUnchecked = contracts.unchecked,
                                .tests    = tg.tests.size() + tg.shellGates.obligations.size(),   // a shell gate is a test file the graph cannot walk
                                .untested = tg.untested.size() };
     if( !contracts.firstSelector.empty() )
     {
         v.next = nextFlag( "--edit-check=", contracts.firstSelector );
+    }
+    else if( !contracts.firstUnchecked.empty() )
+    {
+        v.next = nextFlag( "--edit-check=", contracts.firstUnchecked );   // the first contract this row did not check
     }
     else if( v.tests != 0 )
     {
@@ -3836,7 +3852,7 @@ QdDoneVerdict qdFoldedVerdict( const MainDispatch& d, const QdComparison& c, con
     }
     // a partial answer (unread history, a changed-files index) never reads as done
     const bool partial = c.refs.degraded || c.basis.notes.historyUnread.any();
-    v.level            = ( v.brokenCallers != 0 || v.tests != 0 || partial ) ? "warn" : "pass";
+    v.level            = ( v.brokenCallers != 0 || v.contractUnchecked != 0 || v.tests != 0 || partial ) ? "warn" : "pass";
     return v;
 }
 
@@ -3878,8 +3894,9 @@ void emitQdDoneVerdictRow( std::FILE* out, const QdDoneVerdict& v, const Escape&
         rw::emitTo( out, "<verdict v=\"block\" gating=\"{}\"{}/>", v.gating, v.first.empty() ? std::string() : " first=\"" + ex( v.first ) + "\"" );
         return;
     }
-    const std::string contracts = v.contractChanges == 0 ? std::string()
-                                : std::format( " contract_changes=\"{}\" broken_callers=\"{}\"", v.contractChanges, v.brokenCallers );
+    const std::string contracts = ( v.contractChanges == 0 ? std::string()
+                                  : std::format( " contract_changes=\"{}\" broken_callers=\"{}\"", v.contractChanges, v.brokenCallers ) )
+                                + ( v.contractUnchecked == 0 ? std::string() : std::format( " contract_unchecked=\"{}\"", v.contractUnchecked ) );
     rw::emitTo( out, "<verdict v=\"{}\"{} tests=\"{}\" untested=\"{}\"{}/>", v.level, contracts, v.tests, v.untested,
                 v.next.empty() ? std::string() : rw::nextAttrXml( v.next ) );
 }

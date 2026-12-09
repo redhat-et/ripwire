@@ -94,6 +94,19 @@ printf 'def api(a, b):\n    return a + b\n' > "$C/lib.py"
 qd "$C" "$TMP/wc.out"
 expect wc "$TMP/wc.out" 0 warn contract_changes=1 broken_callers=1 next="--edit-check=lib.py:api"
 
+# ── (wk) WARN, PAST THE CAP: nine contract changes, eight compatible (a defaulted parameter), the ninth breaks its caller ─────
+K="$( repo warncap )"
+{ for n in a1 a2 a3 a4 a5 a6 a7 a8 z9; do printf 'def %s(p):\n    return p\n\n' "$n"; done; } > "$K/lib.py"
+{ printf 'from lib import a1, a2, a3, a4, a5, a6, a7, a8, z9\n\n\ndef run():\n'; for n in a1 a2 a3 a4 a5 a6 a7 a8 z9; do printf '    %s(1)\n' "$n"; done; } > "$K/app.py"
+commit "$K" base
+{ for n in a1 a2 a3 a4 a5 a6 a7 a8; do printf 'def %s(p, q=None):\n    return p\n\n' "$n"; done; printf 'def z9(p, q):\n    return p\n'; } > "$K/lib.py"
+qd "$K" "$TMP/wk.out"
+wkrows="$( grep -o 'surface="contract-change"' "$TMP/wk.out" | wc -l | tr -d ' ' )"   # rows, not lines: the answer is one line
+if [ "$wkrows" = 9 ]; then ok "(wk) PREMISE: 9 contract-change rows"
+else no "(wk) PREMISE: $wkrows contract-change rows, want 9"; fi
+# red before the fix: v="pass" contract_changes="8" broken_callers="0" (the ninth, broken, row was never checked)
+expect wk "$TMP/wk.out" 0 warn contract_changes=8 broken_callers=0 contract_unchecked=1 next="--edit-check=lib.py:z9"
+
 # ── (p) PASS: a body edit nothing tests and nothing calls ────────────────────────────────────────────────────────────────
 P="$( repo pass )"
 printf 'def lonely(x):\n    return x + 1\n' > "$P/lib.py"
@@ -116,6 +129,6 @@ else no "(n2) range form: rc=$n2rc, verdict rows=$( grep -c '<verdict' "$TMP/n2.
 if [ "$n3rc" = 0 ] && [ -s "$TMP/n3.out" ] && ! grep -q 'verdict' "$TMP/n3.out"; then ok "(n2) --json: no verdict"
 else no "(n2) --json: rc=$n3rc, verdict mentions=$( grep -c 'verdict' "$TMP/n3.out" )"; fi
 
-if [ "$seen" -lt 5 ]; then no "PREMISE: saw $seen <verdict> rows over the 5 positive arms, want 5"; else ok "PREMISE: $seen <verdict> rows over the 5 positive arms"; fi
+if [ "$seen" -lt 6 ]; then no "PREMISE: saw $seen <verdict> rows over the 6 positive arms, want 6"; else ok "PREMISE: $seen <verdict> rows over the 6 positive arms"; fi
 [ "$fail" = 0 ] && echo "qdverdictcheck: OK" || echo "qdverdictcheck: FAIL"
 exit "$fail"
