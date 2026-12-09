@@ -27,6 +27,8 @@ def coupling(body, cur):
     for _ in range(classes): cur = text(cur) + 4                # the type id + its RFC
     return words(cur), classAt, dirsAt                          # classEdges
 
+defectAt = -1   # set by parse(): where the defect-site record (u32 count, then the pairs) starts (test/cachefuzzcheck.sh)
+
 def parse(path, sha):
     blob = open(path, "rb").read()
     if len(blob) < 32:
@@ -39,9 +41,9 @@ def parse(path, sha):
     if shaAt < 16:
         print("fnv1a64(sha) not found in the header"); sys.exit(3)
     cur = shaAt + 8
-    for recBytes in (12, 12, 12, 12, 12, 12, 12, 12, 12, 16, 16, 16, 16, 0, 16, 0, 136, 8):   # ccx loc nest params defs mask maskReport failureDefault (v31) placeholder | bodyHash | moveCid (v28) | bodyCid (v30) | tangle (v36) + its known byte | tangleCap (v40) + its known byte | moveSketch key+128 B (v29) | cloneGroups
+    for recBytes in (12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 0, 12, 16, 16, 16, 16, 0, 16, 0, 136, 8):   # ccx loc nest params defs mask maskReport failureDefault (v31) placeholder debug (v51) + its known byte, perfShape (v50) | bodyHash | moveCid (v28) | bodyCid (v30) | tangle (v36) + its known byte | tangleCap (v40) + its known byte | moveSketch key+128 B (v29) | cloneGroups
         if recBytes == 0:
-            cur += 1; continue   # v36 / v40: the tangle and tangleCap maps' known byte (a u8, no count)
+            cur += 1; continue   # v51 / v36 / v40: the debug, tangle and tangleCap maps' known byte (a u8, no count)
         n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * recBytes
     deadAt = cur
     n = struct.unpack_from("<I", body, cur)[0]
@@ -49,12 +51,15 @@ def parse(path, sha):
     cur += 4 + n * 8
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 8   # publicApi
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 12 + 1   # publicParamsBySym (v45) + its known byte
+    global defectAt
+    defectAt = cur
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 16  # defectSites (v18): anchor + site per record
     cur, classAt, dirsAt = coupling(body, cur)                              # the coupling record (v44, src/qcoupling.h appendCouplingBlob)
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4                    # v47 bodySetBySym: key, count, count sorted hashes per key
     for _ in range(n):
         cur += 8; m = struct.unpack_from("<I", body, cur)[0]; cur += 4 + 8 * m
     cur += 1                                                                # its known byte
+    n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 16 + 1       # v49 superLinearSites: anchor + site per record, then superLinearKnown
     if cur != len(body):
         print("structure does not end on the trailer (%d != %d)" % (cur, len(body))); sys.exit(3)
     return body, shaAt, deadAt, dead, classAt, dirsAt
@@ -130,4 +135,5 @@ def main():
         print("producer_bytes_flipped=%d" % (shaAt - 16 if flip else 0))
     elif cmd in RECORD_FORGES:
         RECORD_FORGES[cmd](body, classAt, dirsAt, sys.argv[4])
-main()
+if __name__ == "__main__":   # test/cachefuzzcheck.sh imports parse()
+    main()

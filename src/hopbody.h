@@ -138,26 +138,6 @@ inline bool isStatementLine( std::string_view line, Lang lang ) noexcept
     return t.find_first_not_of( "{}()[];, \t\r" ) != std::string_view::npos;
 }
 
-// The triple quote that opens a Python docstring on this trimmed line (after an optional r/u/b/f prefix), a single quote for a
-// one-line '…' / "…" docstring, or "" when the line is not a string literal.
-inline std::string_view pythonDocstringQuote( std::string_view t ) noexcept
-{
-    std::size_t k = 0;
-    while( k < t.size() && k < 2 && std::string_view( "rRuUbBfF" ).find( t[k] ) != std::string_view::npos )
-    {
-        ++k;
-    }
-    const std::string_view q = t.substr( k );
-    for( const std::string_view open : { std::string_view( "\"\"\"" ), std::string_view( "'''" ), std::string_view( "\"" ), std::string_view( "'" ) } )
-    {
-        if( q.starts_with( open ) )
-        {
-            return open;
-        }
-    }
-    return {};
-}
-
 // The statement lines of a body (isStatementLine), a leading Python docstring not counted (F4: only the FIRST statement can be one);
 // counting stops past `stopAbove` (the caller needs no exact count beyond its bound).
 inline std::size_t bodyStatementLines( std::string_view body, Lang lang, std::size_t stopAbove ) noexcept

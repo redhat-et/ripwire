@@ -103,8 +103,8 @@
 #include "infra/sortutil.h"  // svLess — AnchorSet::dirs sort and search in byte order, never through operator<
 #include "filter.h"          // pathTierOf — source / test / doc, the reader's tier
 #include "layout.h"          // layout::lineOf — a byte offset's line
-#include "hopbody.h"         // renderBodyElement — the --expand body element, no callee rows; pythonDocstringQuote
-#include "langfacts.h"       // langFacts(...).leadingDocstring — which languages have a docstring convention
+#include "hopbody.h"         // renderBodyElement — the --expand body element, no callee rows
+#include "langfacts.h"       // langFacts(...).leadingDocstring — which languages have a docstring convention; pythonDocstringQuote
 #include "lintrules.h"       // kLintExtRows — the extensions of every indexed language
 #include "model.h"
 #include "nextverb.h"        // nextFlag / nextAttrXml

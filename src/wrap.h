@@ -314,8 +314,8 @@ inline void wrapPrintLegendSeenLine( std::FILE* out, const std::string_view agen
 //   HK2: the SubagentStart note, for the row with a subagentBrief (SubagentStart is a Claude Code event).
 //   HOOK-DEDUP (2026-11-24): the SessionStart primer sends the paste block below and stays silent when a CLAUDE.md Claude Code loads
 //   already holds it word for word (hooks/ripwire-nudge.sh claudeMdHoldsBlurb): for the row whose context file is CLAUDE.md. The
-//   note does not offer the hook as a substitute for the paste: the meter's control arm (arm=auto, the default, half the sessions
-//   by session-id hash) never gets the primer (CodeRabbit #744 round 3). test/hookcheck.sh (3i6) holds it.
+//   note does not offer the hook as a substitute for the paste: the meter's control arm (arm=auto or arm=control in
+//   meter.conf; the default is treatment) never gets the primer (CodeRabbit #744 round 3). test/hookcheck.sh (3i6) holds it.
 inline void wrapPrintHookNotes( std::FILE* out, const std::string_view agent )
 {
     const AgentTarget* row = agentTarget( agent );
@@ -333,7 +333,7 @@ inline void wrapPrintHookNotes( std::FILE* out, const std::string_view agent )
     {
         rw::emitRaw( out, "# The hook install above also sends the block below at session start, and skips it when a CLAUDE.md Claude Code\n"
                           "#   loads already holds it word for word. Pasting it is the reliable path: the hook sends it only in sessions where\n"
-                          "#   the primer is on, and by default about half of sessions are its control arm, which gets no primer.\n" );
+                          "#   the primer is on, and a meter.conf arm=auto or arm=control puts sessions in its control arm, which gets no primer.\n" );
     }
 }
 
@@ -478,7 +478,7 @@ inline constexpr std::string_view kBlurbLinesDiet[] = {
         kBlurbEditSlot[ 0 ],
         kBlurbEditSlot[ 1 ],
         "- Before writing a new fn/class/helper: `--exemplar=\"<what you're writing>\" --legend=compact`.",
-        "- Before calling work done: `--quality-delta --legend=compact` (what you made worse), then `--test-gate --legend=compact` (tests to run).",
+        "- Before calling work done: `--quality-delta --legend=compact` once (what you made worse); fix the rows that gate, then stop. `--test-gate --legend=compact` (tests to run) when you do not know the change's tests.",
         "- A zero means \"none found\", never \"none exists\"; counts marked counts_floor are floors.",
         "Defaults to break (less context is more accurate, not just cheaper):",
         "- Do NOT read a whole file to understand one symbol: `--expand=SYM --legend=compact` gives the body + callee sigs.",

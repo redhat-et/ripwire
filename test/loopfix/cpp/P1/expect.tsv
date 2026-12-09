@@ -1,0 +1,2 @@
+order	class	note
+N^2	growing-membership	src/handlerrule.h:618 contains( rule.readers, fn ), reduced

@@ -24,6 +24,7 @@
 // `module.exports = { a, b }` object is no export list (ES `export`, export lists and `exports.NAME =` are); a Python `__all__` built by anything but one
 // literal list is no list (the name rule applies); a Ruby `private :name` call is unread, and a section line inside a nested class
 // also closes the outer class's later members.
+#include "infra/profileScope.h"   // PROFILE_SCOPE_DESCRIBE — compiled out unless -DRIPWIRE_PROFILE=ON
 #include "docparse.h"   // docparse::detail::readWholeFile — the canonical whole-file read
 #include "filter.h"     // isTestPath
 #include "graph.h"      // namespaceCompatible: what a type definition is
@@ -545,51 +546,100 @@ inline void judgeFileDefs( const IngestResult& ing, std::span<const NodeId> ids,
 // One byte per node: 1 = part of the public API (Verdict::api). Each file is read at most once, and only when its row reads text.
 // `only` non-empty: judge just the files holding those nodes (--edit-check asks about one definition); other bytes stay 0.
 // An unreadable file reads as empty text: no word, list or package line of its own (each row's default for a definition).
-inline std::vector<std::uint8_t> apiByNode( const IngestResult& ing, std::string_view root, std::span<const NodeId> only = {} )
+// What apiByNode reads for every file: the export names, the root, and the root's absolute spelling (the Cargo.toml walk's stop).
+struct ApiTree
+{
+    std::vector<std::pair<std::uint32_t, std::string_view>> exports;
+    std::string_view                                        root;
+    std::string                                             rootAbs;
+};
+inline ApiTree apiTreeOf( const IngestResult& ing, std::string_view root )
 {
     namespace fs = std::filesystem;
-    std::vector<std::uint8_t> out( ing.symbols.size(), 0 );
-    const auto exports = exportNamesByFile( ing );
-    std::vector<std::vector<NodeId>> byFile = defsByFile( ing, only );
     std::error_code ec;
-    std::string rootAbs = root.empty() ? std::string() : fs::absolute( fs::path( std::string( root ) ), ec ).lexically_normal().generic_string();
-    while( rootAbs.size() > 1 && rootAbs.back() == '/' )
+    ApiTree tree{ exportNamesByFile( ing ), root, root.empty() ? std::string() : fs::absolute( fs::path( std::string( root ) ), ec ).lexically_normal().generic_string() };
+    while( tree.rootAbs.size() > 1 && tree.rootAbs.back() == '/' )
     {
-        rootAbs.pop_back();   // root `.` normalizes to "/cwd/": the Cargo.toml walk stops above stopAbs.size(), so a kept slash skipped the root manifest
+        tree.rootAbs.pop_back();   // root `.` normalizes to "/cwd/": the Cargo.toml walk stops above stopAbs.size(), so a kept slash skipped the root manifest
     }
+    return tree;
+}
+
+// What one file's decision needs: nothing (no definition, or a row that reads no text), no text (a header outside the row's word
+// files: apiJudgeFile's `src` is never read), or the file's text.
+enum class ApiFileNeeds : std::uint8_t
+{
+    Nothing,
+    NoText,
+    Text,
+};
+inline ApiFileNeeds apiFileNeeds( const IngestResult& ing, std::string_view root, std::uint32_t f, std::span<const NodeId> ids )
+{
+    if( ids.empty() )
+    {
+        return ApiFileNeeds::Nothing;
+    }
+    const ApiSurface row = langFacts( ing.symbols[ ids.front() ].lang ).api;   // a copy of spans over static tables
+    if( !rowReadsText( row ) )
+    {
+        return ApiFileNeeds::Nothing;
+    }
+    const std::string_view rel = relativeTo( ing.files[f], root );
+    if( row.mark == ApiMark::HeaderFile && !std::ranges::any_of( row.wordFiles, [&]( std::string_view x ) { return rel.ends_with( x ); } ) )
+    {
+        return ApiFileNeeds::NoText;
+    }
+    return ApiFileNeeds::Text;
+}
+
+// One file's decisions into out[ ids ] (each node of file f, so files may be judged on several threads at once). `ids` is
+// file f's definitions (enclosingOf reorders them); `src` its text, read only when apiFileNeeds says Text.
+inline void apiJudgeFile( const IngestResult& ing, const ApiTree& tree, std::uint32_t f, std::vector<NodeId>& ids, std::string_view src, std::vector<std::uint8_t>& out )
+{
+    namespace fs = std::filesystem;
+    const ApiFileNeeds needs = apiFileNeeds( ing, tree.root, f, ids );
+    if( needs == ApiFileNeeds::Nothing )
+    {
+        return;
+    }
+    const ApiSurface       row = langFacts( ing.symbols[ ids.front() ].lang ).api;
+    const std::string_view rel = relativeTo( ing.files[f], tree.root );
+    if( needs == ApiFileNeeds::NoText )
+    {
+        for( const NodeId i : ids )   // a header needs no text, and outside wordFiles only a header is API
+        {
+            out[i] = judge( ing.symbols[i], ApiFile{ .rel = rel }, {} ).api ? 1 : 0;
+        }
+        return;
+    }
+    std::vector<std::string_view> names;
+    const auto fileIdOf = &std::pair<std::uint32_t, std::string_view>::first;   // the file id, never the name, is the key here
+    for( auto it = rw::sortutil::lowerBound( tree.exports, f, std::ranges::less{}, fileIdOf ); it != tree.exports.end() && it->first == f; ++it )
+    {
+        names.push_back( it->second );
+    }
+    std::error_code ec;
+    const bool library = !row.libraryTarget
+                      || rustLibraryTargetAbove( fs::absolute( fs::path( ing.files[f] ), ec ).lexically_normal().generic_string(), tree.rootAbs, true );
+    const ApiFile file = apiFileOf( ing, ids, rel, src, names, library );
+    const std::vector<NodeId> parent = enclosingOf( ing, ids );
+    judgeFileDefs( ing, ids, parent, file, out );
+}
+
+inline std::vector<std::uint8_t> apiByNode( const IngestResult& ing, std::string_view root, std::span<const NodeId> only = {} )
+{
+    PROFILE_SCOPE_DESCRIBE( "publicapi: apiByNode (public surface decision per symbol)" );
+    std::vector<std::uint8_t> out( ing.symbols.size(), 0 );
+    const ApiTree tree = apiTreeOf( ing, root );
+    std::vector<std::vector<NodeId>> byFile = defsByFile( ing, only );
     for( std::uint32_t f = 0; f < byFile.size(); ++f )
     {
-        std::vector<NodeId>& ids = byFile[f];
-        if( ids.empty() )
+        std::string src;
+        if( apiFileNeeds( ing, root, f, byFile[f] ) == ApiFileNeeds::Text )
         {
-            continue;
+            src = docparse::detail::readWholeFile( ing.files[f] ).value_or( std::string() );
         }
-        const ApiSurface row = langFacts( ing.symbols[ ids.front() ].lang ).api;   // a copy of spans over static tables
-        if( !rowReadsText( row ) )
-        {
-            continue;
-        }
-        const std::string_view rel = relativeTo( ing.files[f], root );
-        if( row.mark == ApiMark::HeaderFile && !std::ranges::any_of( row.wordFiles, [&]( std::string_view x ) { return rel.ends_with( x ); } ) )
-        {
-            for( const NodeId i : ids )   // a header needs no text, and outside wordFiles only a header is API
-            {
-                out[i] = judge( ing.symbols[i], ApiFile{ .rel = rel }, {} ).api ? 1 : 0;
-            }
-            continue;
-        }
-        const std::string src = docparse::detail::readWholeFile( ing.files[f] ).value_or( std::string() );
-        std::vector<std::string_view> names;
-        const auto fileIdOf = &std::pair<std::uint32_t, std::string_view>::first;   // the file id, never the name, is the key here
-        for( auto it = rw::sortutil::lowerBound( exports, f, std::ranges::less{}, fileIdOf ); it != exports.end() && it->first == f; ++it )
-        {
-            names.push_back( it->second );
-        }
-        const bool library = !row.libraryTarget
-                          || rustLibraryTargetAbove( fs::absolute( fs::path( ing.files[f] ), ec ).lexically_normal().generic_string(), rootAbs, true );
-        const ApiFile file = apiFileOf( ing, ids, rel, src, names, library );
-        const std::vector<NodeId> parent = enclosingOf( ing, ids );
-        judgeFileDefs( ing, ids, parent, file, out );
+        apiJudgeFile( ing, tree, f, byFile[f], src, out );
     }
     return out;
 }

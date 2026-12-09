@@ -16,9 +16,15 @@ set -u
 # core legend is pinned by test/corelegendcheck.sh, so the full legend is switched back on here.
 export RIPWIRE_NO_CORE_LEGEND=1
 . "$( cd "$( dirname "$0" )/.." && pwd )/test/lib/clean-env.sh"   # T14 builds a git repo: hermetic git env (gitenvhermeticcheck D)
-RIPWIRE="${RIPWIRE_BIN:-${RIPWIRE:-./build/ripwire}}" # RIPWIRE_BIN first: pargates.py and regression.sh set it (binoverridecheck)
+# BOTH seams, the house convention (binoverridecheck): positional $1, then RIPWIRE_BIN (pargates.py and regression.sh set it), then
+# the older RIPWIRE= spelling. This gate used to ignore $1, so a lane's local repro handed it one binary and it tested ./build/ripwire.
+RIPWIRE="${1:-${RIPWIRE_BIN:-${RIPWIRE:-./build/ripwire}}}"
 case "$RIPWIRE" in /*) ;; *) RIPWIRE="$PWD/$RIPWIRE" ;; esac
-[ -x "$RIPWIRE" ] || { echo "SKIP: no binary at $RIPWIRE"; exit 0; }
+# A missing binary is a FAIL, never a SKIP: exit 0 here read as a pass when the path handed in was wrong.
+if [ ! -x "$RIPWIRE" ]; then
+  echo "FAIL no ripwire binary at $RIPWIRE — build first (cmake --build build -j) or pass the binary as \$1"
+  exit 2
+fi
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" TMPDIR="$T/"; mkdir -p "$HOME"
 fails=0

@@ -61,7 +61,7 @@ BASHBIN="$( command -v bash )" || { echo "workflowhookcheck: bash is required"; 
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 # PATHs holding exactly the tools under test: macOS ships /usr/bin/jq, so a PATH that keeps /usr/bin cannot prove the no-jq arm.
 PBIN="$TMP/pbin"; NORW="$TMP/norw"; NOJQ="$TMP/nojq"; mkdir -p "$PBIN" "$NORW" "$NOJQ"
-for tool in cat tr sed grep head dirname; do
+for tool in cat tr sed grep head dirname wc; do   # wc: the CLAUDE.md check sizes each memory file (hooks/ripwire-claudemd.sh)
     tp="$( command -v "$tool" )" || { echo "workflowhookcheck: $tool is required"; exit 2; }
     ln -s "$tp" "$NORW/$tool"; ln -s "$tp" "$NOJQ/$tool"
 done
@@ -124,7 +124,7 @@ HRC=0
 hook()
 {
     _j="$1"; _p="$2"; shift 2
-    HOUT="$( printf '%s' "$_j" | env HOME="$FHOME" PATH="$_p" "$@" "$BASHBIN" "$HOOK" )"
+    HOUT="$( printf '%s' "$_j" | env HOME="$FHOME" CLAUDE_CONFIG_DIR="$FHOME/.claude" PATH="$_p" "$@" "$BASHBIN" "$HOOK" )"   # hermetic: never the real user CLAUDE.md
     HRC=$?
     [ "$HRC" -eq 0 ] || no "exit status $HRC (every path must exit 0) for: $*"
 }
@@ -132,11 +132,12 @@ hook()
 delivered(){ printf '%s' "$HOUT" | "$JQ" -r '.hookSpecificOutput.additionalContext' >"$TMP/ctx" 2>/dev/null; }
 
 # The two lines that send the agent to --exemplar before it writes and to --edit-check AFTER it changes a signature
-# (lane WORKFLOW-EXEMPLAR, 2026-12-01): every copy of the text must carry both, on one line each. --edit-check compares the
+# (lane WORKFLOW-EXEMPLAR, 2026-12-01): every copy of the text must carry both, on one line each. WORKFLOW-TEXT-DIET (2026-12-06)
+# folded the "add a feature" line and the "new function, helper or test" line into one (both named --exemplar). --edit-check compares the
 # symbol with git HEAD, so run before the edit it reports status="unchanged": no copy may send the agent there before the edit.
 for copy in "$TEXT" "$TMP/readme_block"; do
     cn="$( basename "$copy" )"
-    grep -qxF -- "- about to write a new function, helper or test → \`ripwire . --exemplar='<what it does in plain words>'\`, and reuse or imitate what it names" "$copy" \
+    grep -qxF -- "- add a feature, or write a new function, helper or test → \`ripwire . --exemplar='<what it does in plain words>'\`, and reuse or imitate what it names; change behaviour → \`ripwire . --for='<the change in plain words>'\`" "$copy" \
         && ok "$cn names --exemplar before writing" || no "$cn lacks the --exemplar line"
     grep -qxF -- "- after changing a function's signature or behaviour → \`ripwire . --edit-check=X\` (the callers it now breaks)" "$copy" \
         && ok "$cn names --edit-check after changing a signature" || no "$cn lacks the --edit-check line"
@@ -466,12 +467,12 @@ if [ "$nscan" -gt 0 ] && [ -z "$dq" ]; then
 else
     no "(V5) $nscan files scanned; a double-quoted verbatim-question --for clause in:${dq:- (none, but nothing was scanned)}"
 fi
-# (V3) size pin: the text grows by at most 16 B over the 1,881 B it holds after ZSH-LINE (owner 12-04: +109 B for the zsh
-#      glob-quoting line, -2 B for PREFIX-NO-PROBE; 1,774 B after WORKFLOW-QUOTE, 1,711 B before it, 1,695 B before VERBATIM-Q, 1,455 B on d46e04e80)
+# (V3) size pin: the text grows by at most 16 B over the 1,748 B it holds after WORKFLOW-TEXT-DIET (2026-12-06: two pairs of
+#      lines naming one verb folded, the done line made "once"; 1,881 B after ZSH-LINE, 1,774 B after WORKFLOW-QUOTE, 1,455 B on d46e04e80)
 tb="$( wc -c <"$TEXT" | tr -d ' ' )"
-[ "$tb" -le $(( 1881 + 16 )) ] \
-    && ok "(V3) the text is $tb B, at most 16 B over the 1,881 B after PREFIX-NO-PROBE and ZSH-LINE" \
-    || no "(V3) the text is $tb B, more than 16 B over the 1,881 B after PREFIX-NO-PROBE and ZSH-LINE"
+[ "$tb" -le $(( 1748 + 16 )) ] \
+    && ok "(V3) the text is $tb B, at most 16 B over the 1,748 B after WORKFLOW-TEXT-DIET" \
+    || no "(V3) the text is $tb B, more than 16 B over the 1,748 B after WORKFLOW-TEXT-DIET"
 # (V4) route pin on the fixture repo with the binary under test: a verbatim how question naming two symbols in backticks
 #      gets the --for page (not a verb route); a verbatim where-defined question naming one still ranks that definition first.
 #      (BUILD asked for the second to route to --defs: no --for route to --defs existed on main d46e04e80. S2 SUBJECT-ROUTE #909
@@ -563,8 +564,8 @@ fi
 # (V6) WORKFLOW-QUOTE (2026-12-04, owner 0.7.1: single quotes + plain words): in the workflow text and its README copy, no
 #      command template is double-quoted (inside "..." a pasted $(...) or backtick runs), every template is single-quoted,
 #      and the literal line's `--grep='<the text, each ' as '\''>'` clause, with its own ' rule applied, passes every V6
-#      question through byte for byte under sh, bash and zsh and runs nothing. PREMISE: 2 copies, at least 5 single-quoted
-#      templates in each, and the grep clause runs with apostrophes and injections; zero of any FAILS.
+#      question through byte for byte under sh, bash and zsh and runs nothing. PREMISE: 2 copies, at least 4 single-quoted
+#      templates in each (5 until WORKFLOW-TEXT-DIET folded the two --exemplar lines into one), and the grep clause runs with apostrophes and injections; zero of any FAILS.
 V6TOUT="$( python3 - "$TEXT" "$TMP/readme_block" "$TMP/vstub" "$TMP/vrun" <<'PY'
 import os, re, subprocess, sys
 text, block, stub, run = sys.argv[1:5]
@@ -583,8 +584,8 @@ for f in ( text, block ):
         bad.append( "%s double-quotes a template: %s" % ( name, line[:140] ) )
     n = len( sq.findall( t ) )
     counts.append( n )
-    if n < 5:
-        bad.append( "PREMISE: %s holds %d single-quoted templates (want >= 5)" % ( name, n ) )
+    if n < 4:
+        bad.append( "PREMISE: %s holds %d single-quoted templates (want >= 4)" % ( name, n ) )
     clauses += [ m.group( 0 ) for m in grep_clause.finditer( t ) ]
 if len( clauses ) != 2 or len( set( clauses ) ) != 1:
     bad.append( "want one --grep='<…>' clause in each copy, spelled the same: %r" % clauses )
@@ -676,10 +677,10 @@ else
     no "(P) premise: $ncopy of 2 copies inspected"
 fi
 tb="$( wc -c <"$TEXT" | tr -d ' ' )"
-if [ "$tb" -le 1881 ]; then
-    ok "(P2) the text is $tb B, not over the 1,881 B of PREFIX-NO-PROBE plus ZSH-LINE ($(( tb - 1881 )) B)"
+if [ "$tb" -le 1748 ]; then
+    ok "(P2) the text is $tb B, not over the 1,748 B of WORKFLOW-TEXT-DIET ($(( tb - 1748 )) B)"
 else
-    no "(P2) the text is $tb B, $(( tb - 1881 )) B over the 1,881 B of PREFIX-NO-PROBE plus ZSH-LINE (re-sent every request: trim a line)"
+    no "(P2) the text is $tb B, $(( tb - 1748 )) B over the 1,748 B of WORKFLOW-TEXT-DIET (re-sent every request: trim a line)"
 fi
 
 echo "(Z) the text tells the agent to quote its own globs under zsh (lane ZSH-LINE, 2026-12-04)"
@@ -705,6 +706,45 @@ if [ "$ncopy" = 2 ]; then
 else
     no "(Z) premise: $ncopy of 2 copies inspected"
 fi
+
+echo "(D) no second copy: with this version's block in CLAUDE.md the lines that repeat it are left out (WORKFLOW-TEXT-DIET)"
+# (D1) every prefix the hook drops starts exactly ONE line of the text: a reworded line cannot silently stay in (or drop out).
+#      PREMISE: the prefixes are read from the hook itself and counted; zero FAILS.
+prefixes="$( sed -n '/^kRepeatsBlock=(/,/)$/p' "$HOOK" | grep -oE '"[^"]+"' | sed 's/^"//;s/"$//' )"
+npfx=0; bad=0
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    npfx=$(( npfx + 1 ))
+    n="$( awk -v p="$p" 'index($0, p) == 1 { c++ } END { print c + 0 }' "$TEXT" )"
+    [ "$n" = 1 ] || { no "(D1) prefix '$p' starts $n lines of the text (want 1)"; bad=1; }
+done <<<"$prefixes"
+[ "$npfx" -gt 0 ] && [ "$bad" = 0 ] && ok "(D1) $npfx prefixes, each starts exactly one line" \
+    || { [ "$npfx" -gt 0 ] || no "(D1) premise: no prefix read from the hook"; }
+# The expected delivery: the text minus those lines (the trailing newline added back, as delivered() does).
+printf '%s\n' "$prefixes" >"$TMP/prefixes"   # a file, not awk -v: BSD awk refuses a newline inside a -v string
+awk 'NR == FNR { if( $0 != "" ) P[++n] = $0; next } { for( i = 1; i <= n; i++ ) if( index($0, P[i]) == 1 ) next; print }' \
+    "$TMP/prefixes" "$TEXT" >"$TMP/short"
+DREPO="$TMP/drepo"; mkdir -p "$DREPO" && git -C "$DREPO" init -q
+"$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into/,/^# --- end paste ---$/p' | sed '1d;$d' >"$DREPO/CLAUDE.md"
+[ -s "$DREPO/CLAUDE.md" ] && ok "(D) premise: the fixture CLAUDE.md holds the block ($( wc -c <"$DREPO/CLAUDE.md" | tr -d ' ' ) B)" \
+    || no "(D) premise: \`ripwire wrap claude\` printed no block"
+for arm in "$HPATH" "$NOJQ"; do
+    hook "$( payload "$DREPO" )" "$arm"
+    delivered
+    cmp -s "$TMP/ctx" "$TMP/short" \
+        && ok "(D2) block present ($( [ "$arm" = "$NOJQ" ] && echo no jq || echo jq )): the text minus $npfx lines, $( wc -c <"$TMP/ctx" | tr -d ' ' ) of $( wc -c <"$TEXT" | tr -d ' ' ) B" \
+        || { no "(D2) block present: not the shortened text"; diff "$TMP/short" "$TMP/ctx" | head -6; }
+done
+# (D3) an edited block is not this version's: the full text again. And the user-level CLAUDE.md counts as well.
+sed 's/Orient on a task/Orient on a TASK/' "$DREPO/CLAUDE.md" >"$DREPO/CLAUDE.md.e" && mv "$DREPO/CLAUDE.md.e" "$DREPO/CLAUDE.md"
+hook "$( payload "$DREPO" )" "$HPATH"; delivered
+if cmp -s "$TMP/ctx" "$TEXT"; then ok "(D3) an edited block: the full text"; else no "(D3) an edited block did not get the full text"; fi
+mkdir -p "$FHOME/.claude"
+"$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into/,/^# --- end paste ---$/p' | sed '1d;$d' >"$FHOME/.claude/CLAUDE.md"
+hook "$( payload "$REPO" )" "$HPATH"; delivered
+cmp -s "$TMP/ctx" "$TMP/short" && ok "(D4) the block in the user-level CLAUDE.md: the shortened text" \
+    || no "(D4) the block in the user-level CLAUDE.md did not shorten the text"
+rm -f "$FHOME/.claude/CLAUDE.md"
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
 exit "$fail"

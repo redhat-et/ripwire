@@ -1,0 +1,2 @@
+order	class	note
+-	reused-buffer	the M5 FP shape 8 look-alike: a by-reference scratch buffer reused across trips (src/clones.h:1014)

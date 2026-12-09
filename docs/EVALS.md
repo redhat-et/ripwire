@@ -21,7 +21,7 @@ section, and it is not an afterthought.
 | **Co-change / known-item evals** | `--eval`, `--eval-retrieval` (see `bench/ANSWERQUALITY.md`) | Whether the tool surfaces the other files a real historical commit touched; and known-item retrieval across four rankers. |
 | **Ensemble calibration harness** | `bench/ensemblecal/` | Whether `--ensemble`'s four evidence families are actually orthogonal, how often each fires, how stable each is across commits — and the preset ladder derived from that (§9). |
 | **Differential argv harness** | `test/argvdiffcheck.sh` | That a refactor changed *nothing observable*: two binaries, every argv vector, stdout + stderr + exit code byte-identical. |
-| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 1015 gate scripts (counts snapshot 2026-12-05) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
+| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 1028 gate scripts (counts snapshot 2026-12-07) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
 | **`--quality-delta`** | `src/quality.h` | Ten measured code-quality failure modes, reported only where a change made them worse. |
 
 ### The labeling protocol (why the held-out eval is allowed to disagree with the ranker)
@@ -888,6 +888,43 @@ corpora that produced the measured column above: `test/skillevalcheck.sh` ALL PA
 skill description, skill body, or ranker code changed in this round — the recalibration is the
 whole diff, isolated in its own commit per METHODOLOGY §5.
 
+### Skill-routing floor recalibration — 2026-12-06 (lane/workflow-text-diet, deliberate, skill listing cut to 8)
+
+**Why.** The skill listing now shows 8 short descriptions; the other 8 skills stay installed with
+`disable-model-invocation: true`. That change was measured live, not by this proxy: in an L4 slice of 12
+multi-file and "how does X work" tasks, 2 runs each, P-llmd per solved task was 0.84x of 0.7.1 (90 % CI
+0.72-0.95) with the same success, and agents made 0 Skill calls. The BM25 description proxy scores text
+agents did not use, so its floors move to ~10pp under the new measured values instead of blocking the change.
+
+| Instrument | Metric | Measured | Old floor | New floor | New margin |
+| --- | --- | --- | --- | --- | --- |
+| `skillevalcheck.sh` split=test | bm25-desc hit@1 | 48.5% | 52.0% | 30.0% | 18.5pp |
+| `skillevalcheck.sh` split=dev | bm25-desc hit@1 | 54.8% | 59.0% | 36.0% | 18.8pp |
+
+The arm that required stop-rule sentences in four descriptions is retired; the sep-auc floor is unmoved
+(0.875 measured vs 0.83).
+
+**Union is primary (same day, owner decision).** The two lexical arms were tuned to complement each
+other: one shape of prompt routes by the description (`bm25-desc`), another by the body
+(`for-routed`; see "Length-aware desc+body mix" above), and the high judged number was their union.
+The first short descriptions cut that union from 120/160 on main to 111/160. Five of the eight
+listed descriptions (orient, write-tests, find-bug, fresh-eyes, navigate) then got back the trigger
+words that carried the lost rows: +269 chars, a 1,306 B listing, inside the 1,311 B the L4 slice
+measured for the shipped arm. That restored the union to 122/160. `skillroutingjudgedcheck.sh` now
+floors the union and reports each arm under its own lower floor:
+
+| Instrument | Metric | main | Measured | Old floor | New floor | New margin |
+| --- | --- | --- | --- | --- | --- | --- |
+| `skillroutingjudgedcheck.sh` (n=160) | union hit@1 (either arm right) | 120 (75.0%) | 122 (76.3%) | — | 65.0% | 11.3pp |
+| `skillroutingjudgedcheck.sh` (n=160) | bm25-desc judged hit@1 | 92 (57.5%) | 79 (49.4%) | 55.0% | 40.0% | 9.4pp |
+| `skillroutingjudgedcheck.sh` (n=160) | for-routed judged hit@1 | 96 (60.0%) | 95 (59.4%) | 55.0% | 50.0% | 9.4pp |
+
+The cold-start orientation row passes when either arm routes it (both do). A control relabels every
+judged row to the wrong skill and must drop the union below the floor (measured 18/160). With the
+same descriptions, `skillevalcheck.sh` measures split=test 48.5% and dev 54.8% against the floors above.
+The bm25 arms still index the 8 skills hidden from the listing: 12 of the 21 judged rows `bm25-desc`
+still loses against main go to one of them, and 64 of the 160 judged rows are labelled with one.
+
 ### Skill-routing consensus content gaps — PRE-REGISTERED 2026-08-11 (before any skill edit)
 
 **Evidence base.** The S1 ceiling check (blind two-rater protocol, sealed key, raters saw only the
@@ -1328,6 +1365,19 @@ the change by an unconfigured hook carry `arm="treatment"` with no control popul
 hand-backs (`<agent-message …>`) like `<task-notification>` and `<system-reminder>`: they are harness events,
 not prompts. `bench/routing_ab_report.py` now prints per-arm counts, says `NO CONTROL ARM` when an arm has no
 prompts, and marks the 2026-09-02 registration window void (it had no control arm); the readout clock restarts at the release that ships `arm=auto`, and the report prints the new window's readout date once its start date is recorded in this section.
+
+**Amendment, 2026-12-07 — the shipped default is `treatment` again, and window 2 closes at that release.** An
+unconfigured install (no `RIPWIRE_METER_ARM`, no `arm=` line in `~/.ripwire/meter.conf`) now resolves every session
+to `treatment` in `hooks/ripwire-claude-route.sh`, `hooks/ripwire-claude-toolroute.sh` and `hooks/ripwire-nudge.sh`.
+The `auto` default withheld the route and the SessionStart primer from about half of all sessions, and the owner chose
+delivery over a control arm on every default install. `arm=auto` (or `RIPWIRE_METER_ARM=auto`) still selects the
+same session-hash split, and `arm=control` still forces control. Window 2's population is the rows written under the
+`auto` default, from its start (2026-10-11) to the release that ships this change. Rows an unconfigured hook writes
+after that release carry `arm="treatment"` with no control population and belong to no readout, so the window-2
+readout is run with an explicit bound: `--since 2026-10-11T00:00:00Z --until <that release's tag time, UTC>`; without
+`--until` the report would count those rows. The log records the resolved arm, not where it came from, so a later
+readout needs machines that set `arm=auto` explicitly and is bounded the same way (recording the arm's source in
+each row is tracked for 0.7.3).
 
 **The readout instrument.** `python3 bench/routing_ab_report.py [--routing PATH] [--meter PATH]
 [--since AT] [--until AT]` (defaults: `$RIPWIRE_HOME/routing.jsonl` and
@@ -6084,7 +6134,7 @@ copy here would be exactly the dialect divergence that gate exists to catch. Com
 tags, wrap, stable-order defaults), seven individually invoked standalone gates (`g1freshcheck`,
 `skillscan`, `htmlexport`, `compresscheck`, `handoffcheck`, `releaseinstallcheck`,
 `taskroutecheck`), and a single loop
-(**1015 gate scripts** at the counts snapshot 2026-12-05; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
+(**1028 gate scripts** at the counts snapshot 2026-12-07; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
 
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same scripts in parallel so a full
 verification fits in one sitting. It does not modify `regression.sh`.
@@ -6411,9 +6461,9 @@ Replayed on the 20 merges before 8861b0d4d (range form, tangle kind only; record
 leaves the function no worse (or acks it).
 
 The first ten each target a failure mode measured in the literature; `placeholder` (added 0.6.7) is an
-honesty check on "done" — a stub or TODO the change added — and never gates. `defect-shape` carries eight
+honesty check on "done" — a stub or TODO the change added — and never gates. `defect-shape` carries nine
 facets in `defect=` (`format-arity`, `utf8-cut`, `dedup-first`, `vacuous-assert`, `unchecked-status`, `unhandled-arm`,
-`zero-evidence`, `count-drift`), shapes this project's own
+`zero-evidence`, `count-drift`, `silent-cap`), shapes this project's own
 code review kept finding; only `format-arity` gates, and on any origin (new-symbol rows never gate, except
 defect-shape format-arity, a new function at the ceiling (QD-ENTRY-CEILING) and a tangled new function (TANGLE-GATE-B)). Measured (2026-10-07): recall 7/8 on the eight review findings it was built
 from; with every site treated as new, 0 format-arity false positives on this tree (1,330 literal-format calls),
@@ -6490,6 +6540,113 @@ and is not published here.
   (80e60ca7d), and it is found at both sites. This tree at the PR head has 0 sites. `test/defectshapecheck.sh` §4f pins
   the self, name-set, C++-literal and wrapped-list positives, five premise-counted negatives and the quiet-on-fix arm. Precision
   beyond the fixture and the seed is not measured.
+
+### SILENT-CAP-2 (2026-11-25): the `silent-cap` facet, measured
+
+CR-QD-3 left the "disclose this cap" class (45 of 1,240 CodeRabbit items since #501, the largest class an algorithm can reach) without a
+facet: its prototype matched named `k*` constants and looked for a disclosure word in the body, and measured recall 3/43 at 40 % / 55 %
+precision. `silent-cap` (src/silentcap.h) finds the site by structure and decides silence by what the code does after the stop. The rule,
+its eleven trace tests and the stated misses are in the legend (`--quality-delta` prints it beside a row) and in the file header.
+
+**Provenance.** Measured on an Apple M2 Pro (16 GB). Two instruments read the facet's own code (`capScanCpp` and `capResolve`
+in `src/silentcap.h`): the product, `ripwire . --quality-delta --no-cache`, run on a copy of this tree without `third_party/`
+committed as one change over a one-file seed commit, so every site is new and every silent-cap row prints; and a standalone
+driver that compiles `src/silentcap.h` and prints every finding with its verdict (lane tooling, not in this repository). The two
+print the same 19 sites on this tree at b1d4856d4 (and the same 18 at fe284b2af). Both resolve names across the WHOLE tree: the
+product run holds every file in its one change, and the driver reads every C++ file it is given. So the driver stands in for a
+whole-tree product run on the seed replay and on the two outside trees, which the driver read whole (all of `src/` at each seed
+commit; every non-test file of envoy and dgl). A degraded `--quality-delta=A..B` run holds only the changed files and resolves
+a limit against their names alone, so it can report more sites: a cap whose limit is named only in an unchanged file (a
+`static_assert` in an untouched header) stays silent there and prints, where a whole-tree run resolves it away. The seeds are the 45 "disclose this cap" CodeRabbit items harvested for CR-QD-3;
+the driver ran over `src/` at each seed's reviewed commit and at its fix commit. Outside trees: envoy at 744a11b5b (4,313
+non-test `.h`/`.cc`/`.cpp` files) and dgl (265 non-test files; its revision was not recorded, and it has no cap site of any
+verdict). The labels of the current rows are pinned in the table under **Precision**; rows of the earlier rounds are named in
+the text.
+
+**Recall.** The 43 `src/` seeds replayed at their reviewed commit (the other 2 of the 45 are docs-table items), matched by hand on
+function and limit, since a review anchor is rarely the cap's own line:
+
+| seed subtype (how the limit is written at the site) | seeds | found |
+| --- | --- | --- |
+| named constant: a row, reader or byte cap | 14 | 6 |
+| literal or fixed array: a number, `sizeof`, `std::size`, a `char buf[192]` | 8 | 2 |
+| budget: files, bytes or nodes visited | 4 | 2 |
+| depth | 4 | 2 |
+| no cap site of its own: a cut flag a caller drops, a cap applied in the wrong order, `capped` set too eagerly | 13 | 0 |
+| **all `src/` seeds** | **43** | **12** |
+| docs-table | 2 | not a code shape |
+
+Every found seed that has a fix commit (6 of the 12) prints no row on the fix tree. The 12 found, by their review anchor:
+`infra/diagnostics.cpp:586`, `foronesidereach.h:389`, `forreadercallers.h:254`, `forimportspec.h:757`, `degradedscan.h:195`,
+`fordispatchhop.h:609` (two items), `forfilesyms.h:1104` and `:1108`, `ingest_metrics.h:1008`, `resolve.h:1532`,
+`forrowfeatures.h:45`. The CR758 round-1 rule (below) changes no silent row on any of the 56 seed and fix trees.
+
+**Precision.** Every row hand read, three labels: real (silent, and reachable on an input the tool accepts), guard (silent, a
+runaway guard not reachable in practice), false (disclosed in a way the check does not read, or a work bound that cuts no answer).
+
+| tree | files | rows | real | guard | false | real / rows | Wilson 95 % |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| this project's `src/` at f814e59d1, first rule (driver) | 326 | 23 | 12 | 1 | 10 | 52 % | [0.33, 0.71] |
+| this project's `src/` at f814e59d1, after the 11-26 round (driver) | 326 | 17 | 12 | 1 | 4 | 71 % | [0.47, 0.87] |
+| this project at fe284b2af (product) | 337 | 18 | 12 | 1 | 5 | 67 % | [0.44, 0.84] |
+| this project at b1d4856d4, CR758 round-1 rule (product) | 340 | 19 | 12 | 1 | 6 | 63 % | [0.41, 0.81] |
+| this project at e6858bc38, CR758 round-2 rule (driver and product) | 341 | 20 | 12 | 2 | 6 | 60 % | [0.39, 0.78] |
+| envoy (non-test), both rounds | 4,313 | 4 | 2 | 0 | 2 | 50 % | [0.15, 0.85] |
+| dgl (non-test) | 265 | 0 | - | - | - | - | - |
+
+The first hand read left 2 rows unsure; read again, one is real (a dispatch answer keeps two call sites and drops the rest uncounted)
+and one is false (a doc-body ride-along on rows the answer already prints). The 11-26 round took the two largest false classes:
+
+- a work bound that cuts no answer row (4 rows, 2 removed): a loop that appends nothing and calls nothing (a boost given to a
+  file's first k symbols), and a list that grows again after the capped loop (the cap bounded one source, not the list). The 2 left
+  are an additive fold's scope and a line's kept hits: both append under the cap exactly as a real cut does.
+- a list sample beside a count (3 rows, 2 removed): a keep whose caller counts beside the call (`++r.tests; noteSite( … )`), and a
+  name with `total` in it kept beside the list. The 1 left is a rollup's top directories with no total printed.
+- one cheap rule beside them: a list whose last element is compared after the walk (a cache's completeness test).
+
+The 4 false rows left after the round: the fold scope, the line's kept hits, the rollup's top directories, the doc-body
+ride-along. On envoy both false rows are protocol refusals that return an error. No seed was lost in the round (12 of 43 before
+and after). Main code added since brings two more false rows (a clone cache's retention count, and a co-change list's tail that
+only fills to a size from rows below the support floor), so the share at b1d4856d4 is 12 of 19 (12 of 20 after CR758
+round 2, below). That is below the 80 % a gating facet needs, so the facet is report-only and its legend states the measured
+share ("about six rows in ten").
+
+The 19 rows at b1d4856d4 (`src/`, file:line of the stop, its limit, the label):
+
+| label | rows |
+| --- | --- |
+| real (12) | `degradedscan.h:81` kDegradedScanFiles + kDegradedScanBytes (one row), `fordispatchhop.h:375` kForDispatchSites, `forgraphverb.h:467` kGraphSubjectAttempts, `forreexport.h:792` and `:805` kReexportUseCap, `forreexport.h:1019` kReexportNameCap, `forreexport.h:1446` kReexportDefCap, `graph.h:1258` kChaConeCap, `ingest_metrics.h:1351` std::size( stack ), `memceiling.h:178` sizeof( text ), `resolve.h:1664` kMaxRustUseTreeDepth, `verbs_grep.h:972` kGrepHitRefsMax |
+| guard (1) | `ingest_names.h:3896` kExtendChainCap |
+| false (6) | `fordocbody.h:219` kForDocBodyFiles, `forfold.h:77` kForBodyFoldRows, `forliteral.h:4352` kForRegLineHits, `graph.h:19301` kImportTierRollupDirs, `situ.h:490` kCoTailFillTo, `verbfs.h:923` kCloneEntriesKept |
+
+**CR758 round 1** (CodeRabbit on #758) tightened six reads: `std::size( x )` is a fixed limit only when `x` is a constant, a
+`T x[ N ]` or a `std::array` (of a runtime container it is the caller's size, so not a site); a loop comparison counts only as a
+conjunct of the whole condition (`i < kCap || more()` goes on past the cap); a one-argument `DISCLOSE( msg )` beside a stop is a
+debug trace and discloses nothing; a stop that returns is not retested by a `back()` read after the walk; a cut's site identity
+is the whole cut expression, receiver to limit; and a `static_assert` ties a stop only when it names the same constant by
+namespace (a same-named `kCap` in a sibling namespace ties nothing). On this tree the rule moves no silent row (19 before and
+after); on envoy its 4 rows are unchanged. The caller-counts read became one forward pass per function: a function of 20,000
+consecutive calls scans in 0.13 s instead of 2.84 s (driver, best of 5); this tree's `src/` (0.51 s / 0.52 s) and envoy
+(0.67 s / 0.70 s) are unchanged within noise.
+
+**CR758 round 2** tightened five more reads: parentheses around a whole loop condition hide no conjunction; a parenthesized
+comparison is a conjunct only with `&&` (or the condition's edge) on both sides, so `( i < kCap ) == false` is none; a cut's
+grouped receiver (`( pick ? a : b ).substr`) is part of its identity; a count after a stop counts only the rows the stop kept,
+so only a keep takes a count from the statements after it; and a caller's count excuses a keep only when its unqualified call
+binds to that keep (lookup outward from the caller's namespace, one body of the name in the nearest namespace that has one).
+The count read surfaces one row on this tree, `docdrift.h:435` kMaxHexDigits, which an unrelated `++i` after the stop used to
+excuse: a u64 overflow guard on a hex literal's digits, labelled guard. The share is 12 of 20 (60 %); envoy's 4 rows and every
+seed row on the 56 seed and fix trees are unchanged (the same docdrift.h row is the only change on those trees).
+
+**What the measurement removed.** A bare number as the limit: 81 such sites on this tree; of the 13 hand read none was real (7
+line windows or grammar bounds, 6 runaway guards), so a number is not reported. A `std::min( x.size(), kMax )` clamp: 15 rows, most
+with the uncut list kept beside. "One hop" as direct callers only: with it and with number limits the rule printed 111 rows on this
+tree and found 14 seeds; letting ANY other function that names the limit outside a silent stop disclose it left 23 rows and 12 seeds.
+
+**Against `test/capdisclose.map`** (212 rows, kept): of its 13 rows hand-marked `SILENT CUT`, the rule reports 5 by itself; 2 more are
+bounded searches (the probe exemption) and 6 have no stop shape the rule reads. It reports 11 limits the map does not hold (the map
+covers answer-path files and named constants): two scan budgets, a cone cap, a use-tree depth, two fixed arrays among them.
+
 Two format-arity floors (a delta review, 2026-10-08; 0 hits on the three corpora above): the macro skip sees a name this
 file `#define`s and a function-like macro the tree defines, not a lower-case object-like macro defined only in another
 file; and only a literal `#if 0` is skipped, so `#if false`, `#if (0)`, `#if 0 && …` and the `#else` of `#if 1` are
@@ -6582,6 +6739,40 @@ undecorated placeholder method, which still counts when its message says "not im
 The stricter reading is what "a stub" means in conversation, and on library code it is rare: most hits
 are declared-unimplemented BRANCHES ("… is not implemented for directed graphs"). That is still what the
 kind is for — a change that adds one has a stated gap — and it is why the kind is report-only.
+
+### placeholder facet="debug-leftover" (2026-12-04) — and why its precision guard is a path ROLE
+
+A native ad-hoc print the change ADDED as a code line (after Chou et al., *Following Breadcrumbs in Code*,
+arXiv:2610.11041: 882K accidentally committed ad-hoc logs, statement precision 81-98% loose). The line must open with
+the language's spelling (`print(`, `console.log(`, `fmt.Println(`, `dbg!(`, `System.out.println(`, Ruby `p`/`pp`/`puts`,
+`IO.inspect(`, ...; C/C++ `printf`/`std::cerr` only with a debug word) and its first byte must start a tree node, so a
+print in a docstring or a block comment never counts. It is part of the placeholder count (one row, one ack identity per
+symbol, the way failure-default is part of error-masking's) and report-only like every placeholder row.
+
+The guard decides WHERE a print counts, because the line alone cannot tell output from a leftover. Measured on
+kubernetes history (a local full clone, HEAD 3596eb69d251, the only one of django / rails /
+vue-core / kubernetes on the measuring machine with history; the other three are 1-commit clones), with the
+reference detector the C++ rule mirrors (lane notes: `precision2/collect.py`, `score.py`):
+
+| set (newest-first non-merge commits, <= 3 lines a commit) | n | real leftover |
+| --- | --- | --- |
+| print-like ADDED lines, 2026-11-25 back to 2023-05-16 | 200 | 170 dropped by role (cmd/ 75, test/ 35, `*_test` 32, hack/ 23, examples/ 3, tools/ 2), 8 by name, 4 file scope |
+| every fire left (that window + a deeper walk to 2019) | 78 | 16 / 78 = 0.21, Wilson 95% [0.13, 0.31] |
+| fires outside `vendor/` / `third_party/` / `node_modules/` | 16 | **16 / 16 = 1.00, [0.81, 1.00]** |
+
+All 62 false fires sat in vendored code (the vendored program's own CLI output, library diagnostics, flag-guarded
+traces), so vendored directories joined the guard; the 16 true ones come from 10 commits (effective n nearer 10), and
+15 of them are gone at HEAD. Limits, stated: one Go corpus, one rater; Python, JS and Ruby rules are not measured
+here; recall is not measured, and the role guard drops most added prints by design (a recall floor, never a finding).
+A second read, Python / Ruby / TypeScript, on the prints that SURVIVED at HEAD of django, rails and vue-core (1-commit clones
+here, so no added-line population exists; every symbol made new against an empty base, the shipped C++ rule): 26 fired symbols,
+1 a leftover (vue-core's server renderer `console.log(err)`). A survivor population is mostly deliberate output by construction,
+so this is not a precision estimate; it named the Python and Ruby product-output classes the guard then took out — a print
+under a verbosity / debug / quiet switch (an `if verbose` modifier or the enclosing `if`'s condition), a Ruby local named
+`p`/`pp` under an operator (`pp << row`), `commands/` and `guides/` directories, a function named `pp` — after which the same
+trees fire 6 symbols, 1 a leftover. Those changes were fit on that sample: 1/6 is a training-set number.
+Gate: `test/qddebugleftovercheck.sh` (one arm per language family, the guard's negatives on the same run, and the facet on
+the `--json` and MCP surfaces).
 
 ### Co-change: the finding that contradicted the obvious design
 
@@ -7287,7 +7478,7 @@ Listed because the reason is more useful than the silence.
   shipped**. See `bench/locbench/anchorhop_calib.json`. The mention anchor's reproducible numbers are
   the ablations in §4.
 - **A single round gate-count.** Two in-tree numbers disagree (`test/pargates.py`'s docstring says
-  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 1015 at the counts snapshot 2026-12-05. The <!-- gatecount -->
+  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 1028 at the counts snapshot 2026-12-07. The <!-- gatecount -->
   loop is the authority; the stale docstrings are a known drift. Since 2026-09-10 the number is not
   written by hand anywhere, and since 2026-11-02 it is the dated counts snapshot `docs/counts.tsv`
   (so two open changes that each add a gate never conflict on it): `docs/gatecount_build.py` rewrites

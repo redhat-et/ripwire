@@ -8,7 +8,7 @@
 // a change touches the script. The CLI and the MCP quality_delta tool both read it here, so the two surfaces cannot disagree.
 
 #include "crossref.h"   // crossref::worktreeChangedPaths / gitListChecked — the changed paths, root-relative
-#include "quality.h"    // unscannedLangs, gitHeadSha
+#include "quality.h"    // unscannedLangs, forEachGitNulRecord
 
 #include <string>
 #include <string_view>
@@ -25,15 +25,16 @@ inline std::string unscannedLangsOf( const crossref::GitListing& changed, const 
     return changed.ok ? unscannedLangs( ing, rootPath, changed.lines ) : std::string( kUnscannedLangsUnknown );
 }
 
-// The working-tree answer's value: the paths that differ from HEAD (modified, staged, deleted) and the untracked, not-ignored files,
-// judged against the working tree's index. `treeIsHead` (HeadBasis::treeIsHead): nothing differs from HEAD, so git need not be asked.
-inline std::string worktreeUnscannedLangs( const std::string& root, const IngestResult& ing, std::string_view rootPath, bool treeIsHead )
+// The working-tree answer's value: `changed` holds the paths that differ from HEAD (modified, staged, deleted) and the untracked,
+// not-ignored files (qddepdelta.h worktreeChangedListing: asked once, <deps> reads it too), judged against the working tree's index.
+// `treeIsHead` (HeadBasis::treeIsHead): no indexed file differs from HEAD, so no language went unscanned.
+inline std::string worktreeUnscannedLangs( const crossref::GitListing& changed, const IngestResult& ing, std::string_view rootPath, bool treeIsHead )
 {
     if( treeIsHead )
     {
         return {};
     }
-    return unscannedLangsOf( crossref::worktreeChangedPaths( root, gitHeadSha( root ) ), ing, rootPath );
+    return unscannedLangsOf( changed, ing, rootPath );
 }
 
 // The range form's changed files: what git says changed between the two commits (judge them against the target commit's index).

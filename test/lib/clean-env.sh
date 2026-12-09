@@ -31,7 +31,10 @@ unset CODEX_HOME AGENTS_HOME HERMES_HOME CLAUDE_CONFIG_DIR RIPWIRE_DATA_HOME
 #     RIPWIRE_TEST_SOFTLINES=0 (memguard.h) turns the guard's time-gated soft lines off: exported, it would silently turn
 #     every arm that needs a REAL soft stop (memguardcheck B12, the B8se and memceilingcheck Ke premises) into a run the
 #     hard line alone decides. The arms that want it set it per command.
-unset RIPWIRE_MAX_MEMORY RIPWIRE_TEST_MEMGUARD RIPWIRE_MEM_BUDGET_MB RIPWIRE_TEST_SOFTLINES
+#     RIPWIRE_TEST_MEM_AVAILABLE_MB (poolworkers.h) replaces the OS's available-memory reading the pools size their workers
+#     from: exported, it would pin every gate's worker counts (never its answer) and turn memguardcheck (P1)/(P2) into
+#     arms about the exported value. The arms that want it set it per command.
+unset RIPWIRE_MAX_MEMORY RIPWIRE_TEST_MEMGUARD RIPWIRE_MEM_BUDGET_MB RIPWIRE_TEST_SOFTLINES RIPWIRE_TEST_MEM_AVAILABLE_MB
 # (4) THE GIT BUDGETS (gitmine.h THE BUDGET / THE READ BUDGET): an exported RIPWIRE_GIT_WALK_SECONDS or
 #     RIPWIRE_GIT_READ_SECONDS changes where every gate's history walk and diff reads get CUT, and `0` removes the
 #     limit altogether. scripts/ci-xplat-outputs.sh exports the walk one deliberately, so a gate suite run from a

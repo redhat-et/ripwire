@@ -73,11 +73,18 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  # Cancel a superseded run on a PULL REQUEST only. On main every push is a distinct commit that deserves its
-  # own verdict: on 2026-09-07 three consecutive main runs were cancelled by unrelated pushes inside the
-  # ~26-min window, with zero failures among the 45 jobs that had completed — the signal was thrown away, not
-  # superseded. A queued main run costs runner minutes; a cancelled one costs the answer.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Cancel a superseded run on a PULL REQUEST, and on a workflow_dispatch run of any ref but main. Never on main: every
+  # push there is a distinct commit that deserves its own verdict: on 2026-09-07 three consecutive main runs were
+  # cancelled by unrelated pushes inside the ~26-min window, with zero failures among the 45 jobs that had completed —
+  # the signal was thrown away, not superseded. A queued main run costs runner minutes; a cancelled one costs the
+  # answer. The same holds for a dispatch on main (the full proof on the exact commit about to be tagged) and for the
+  # nightly schedule, so neither cancels.
+  # A dispatch on a lane or train branch (lane/*, integration/*) is the opposite case: it is the full matrix, ~5 h, and
+  # a lane that pushes a fix re-dispatches on the new head, so the run on the superseded head can only answer for a
+  # commit nobody will merge (guarded_merge judges only the newest dispatch run on the EXACT head sha) while it holds
+  # runners the new head is queued behind. On 2026-12-07 five such runs were cancelled by hand. The group is per ref,
+  # so a newer dispatch on the same branch cancels the older one and nothing else.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
 
 # Never RIPWIRE_NATIVE in CI: -march=native would bake in whatever ISA the CI runner's host happens to
 # expose that week, defeating the entire point of testing the portable default.

@@ -36,8 +36,9 @@
 
 ; settings constants (r3 q10 — bench/headtohead/r3-headroom-2026-08-03): `static final int
 ; MAX_POOL_SIZE = 32;` — the config-constant idiom. The pattern captures every field declarator
-; (the grammar exposes no cheap static+final discriminant), and the SCREAMING_SNAKE gate in
-; ingest.cpp (constCaptureNeedsScreamingGate) keeps the field-noise exclusion above intact:
+; (the grammar exposes no cheap static+final discriminant), and the SCREAMING_SNAKE gate
+; (LangFacts::constNeedsScreamingGate in langfacts.h, applied by ingest_names.h::dropConstantCapture)
+; keeps the field-noise exclusion above intact:
 ; camelCase instance fields stay unindexed. Shape verified with --match on the constcheck fixture.
 (field_declaration
   declarator: (variable_declarator

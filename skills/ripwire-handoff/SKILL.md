@@ -5,6 +5,7 @@ description: >
   purpose, entry points, the design docs that say WHY, bus-factor risk, as a pasteable brief.
   Understanding it yourself → orient.
 allowed-tools: Bash, Read
+disable-model-invocation: true
 ---
 
 # Handoff with ripwire

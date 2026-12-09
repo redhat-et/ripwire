@@ -1,9 +1,8 @@
 ---
 name: ripwire-change-check
 description: >
-  Merge-SAFETY of an existing diff, yours before you push or a PR you review: blast radius, tests to run,
-  a broken contract (--edit-check=SYM), branch conflicts and landing order, work stranded on old branches,
-  which ref defines it. Code QUALITY → quality-bar. Even a one-line leaf fix runs --edit-check.
+  Merge-SAFETY of a diff or PR: blast radius, tests to run, broken contracts, untrusted SKILL.md or
+  .mcp.json.
 allowed-tools: Bash, Read
 ---
 
@@ -11,7 +10,9 @@ allowed-tools: Bash, Read
 
 > Routing: a change you have NOT written yet → **ripwire-before-you-build** · did the code itself get worse →
 > **ripwire-quality-bar**, FIRST (the chain is "did it get worse" → "is it safe to merge") · risk not tied to a diff →
-> **ripwire-fresh-eyes** · a test for existing untested code → **ripwire-write-tests**.
+> **ripwire-fresh-eyes** · a test for existing untested code → **ripwire-write-tests** · an untrusted SKILL.md or
+> `.mcp.json` BEFORE installing it → invoke **ripwire-security-scan** by name (`ripwire --scan-skills=DIR`; CRITICAL
+> is a hard block).
 
 Run from the repo root with changes staged or unstaged, or the PR branch checked out: these verbs read `git diff`.
 

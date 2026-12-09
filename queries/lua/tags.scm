@@ -32,10 +32,13 @@
 ;     `lua/plenary/path.lua`, which defines `shorten` and `_get_parent` this way. It degrades honestly
 ;     rather than guessing — `--uses=_get_parent` reports `defs="0" external="1" count="2"`, i.e. "two
 ;     use-sites, no definition found here", never a wrong definition.
-;   - `require "mod"` is NOT an import directive — Lua has no import syntax; require is an ordinary
-;     global function. It is therefore captured by the plain call pattern below (exactly as Ruby's
-;     `require` is), NOT by ingest.cpp::captureIncludes, and Lua is correspondingly absent from
-;     lintrules.h's dependencyCapable set: a Lua file is never a node in the --deps/--arch graph.
+;   - `require "mod"` is not an import directive of THIS query — Lua has no import syntax; require is an
+;     ordinary global function, so the query sees it only through the plain call pattern below, as a
+;     @reference.call named `require`. The file dependency is recognised separately, outside the query:
+;     ingest_relations.h::captureIncludes (directiveTargetOf, luaRequireTarget) reads a `require "a.b"` /
+;     `require( "a.b" )` call whose name is the bare identifier `require`, and resolve.h::resolveLuaRequire
+;     maps the dotted specifier to `a/b.lua` or `a/b/init.lua`. depdialect.h::dependencyDialect maps Lua to
+;     DepDialect::Lua, so a Lua file can be a node in the --deps/--arch graph.
 
 ; ---- definitions ----
 

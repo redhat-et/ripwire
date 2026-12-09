@@ -6,6 +6,7 @@
 // Catches Type-1 (exact) and Type-2 (renamed-variable) clones. Agent value: "this already exists — reuse
 // it, don't reimplement" (and "if you fix this, fix its twins"). Type-3 (gapped) clones are a later upgrade.
 
+#include "infra/profileScope.h"   // PROFILE_SCOPE_DESCRIBE — compiled out unless -DRIPWIRE_PROFILE=ON
 #include "model.h"
 #include "infra/sortutil.h"   // sortUnique
 #include "infra/Diagnostics.h"  // DISCLOSE — graceful-degrade on the Type-3 pair-cap guard (never throw)
@@ -14,6 +15,7 @@
 #include "verbfs_seam.h"        // VERB-FS: the groups of an unchanged input are served from the record (src/verbfs.h)
 #include "infra/namesplit.h"    // isIdentChar / isIdentStart — the ONE ASCII identifier-byte pair (scanCodeTokens)
 #include "infra/strkern.h"      // strkern::find — the block-comment close (scanCodeTokens)
+#include "infra/emit.h"         // rw::faultSwitchOnOnce — RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO (Type3PairSearch)
 
 #include <algorithm>
 #include <array>
@@ -475,8 +477,12 @@ struct CloneGroup
 {
     std::vector<NodeId> members;
     std::uint32_t       tokens;
-    std::uint8_t        type       = 2;      // 2 = exact (Type-1/2), 3 = gapped near-miss (Type-3)
-    float               similarity = 1.0f;   // 1.0 for exact; LCS-ratio in [kType3MinSimilarity,1) for Type-3
+    std::uint8_t        type       = 2;      // 2 = exact (Type-1/2), 3 = gapped near-miss (Type-3), 4 = shared block (cloneblock.h)
+    float               similarity = 1.0f;   // 1.0 for exact; LCS-ratio in [kType3MinSimilarity,1) for Type-3; run/smaller body for a block
+    // NEARCLONE-BLOCK, type 4 only (zero otherwise): the shared run's first and last line in members[0] and members[1].
+    // `tokens` is then the run's length, not a body's.
+    std::uint32_t       runLine[2] = { 0, 0 };
+    std::uint32_t       runEnd[2]  = { 0, 0 };
 };
 
 // CLONES-PERSIST: findClones runs in two passes over flat arrays (no per-body string, no node map).
@@ -699,6 +705,33 @@ private:
 
 inline std::vector<CloneGroup> findClonesComputed( const IngestResult& ing, int minTokens );
 
+// VERB-FS, both clone passes: the record's groups for `digest` while every file their computation read still carries its stored
+// signature; otherwise `compute()`'s, offered to the record with the files it read (each through readCloneSourceFile, on this thread).
+struct RecordedCloneGroups
+{
+    std::vector<CloneGroup> groups;
+    bool                    served = false;
+};
+template<class Compute>
+inline RecordedCloneGroups recordedCloneGroups( const verbfs::Seams& seam, const IngestResult& ing, int minTokens, std::uint64_t digest, Compute&& compute )
+{
+    RecordedCloneGroups      r;
+    const verbfs::CloneServe served = seam.cloneServe( ing, minTokens, digest, r.groups );
+    if( served.served )
+    {
+        r.served = true;
+        return r;
+    }
+    std::vector<std::uint32_t> reads;
+    {
+        const clonepass::CloneReadLog log( reads );
+        r.groups = compute();
+    }
+    sortutil::sortUnique( reads );
+    seam.cloneKeep( ing, minTokens, digest, r.groups, reads, served.startNs );
+    return r;
+}
+
 // Find function/method bodies with identical normalized token streams (≥ minTokens, ≥2 members).
 // VERB-FS (src/verbfs.h): on the primary index of a cached run, the groups of an input digest whose read files all still carry
 // their stored signatures are the stored ones; otherwise the pass runs exactly as it always did and offers its result.
@@ -709,26 +742,13 @@ inline std::vector<CloneGroup> findClones( const IngestResult& ing, int minToken
     {
         return findClonesComputed( ing, minTokens );
     }
-    const std::uint64_t      digest = clonepass::cloneInputDigest( ing, minTokens );
-    std::vector<CloneGroup>  out;
-    const verbfs::CloneServe served = seam.cloneServe( ing, minTokens, digest, out );
-    if( served.served )
-    {
-        return out;
-    }
-    std::vector<std::uint32_t> reads;
-    {
-        const clonepass::CloneReadLog log( reads );
-        out = findClonesComputed( ing, minTokens );
-    }
-    sortutil::sortUnique( reads );
-    seam.cloneKeep( ing, minTokens, digest, out, reads, served.startNs );
-    return out;
+    return recordedCloneGroups( seam, ing, minTokens, clonepass::cloneInputDigest( ing, minTokens ), [ & ] { return findClonesComputed( ing, minTokens ); } ).groups;
 }
 
 // The exact pass itself: key, verify, group, order.
 inline std::vector<CloneGroup> findClonesComputed( const IngestResult& ing, int minTokens )
 {
+    PROFILE_SCOPE_DESCRIBE( "clones: findClonesComputed (exact/type-2 groups, whole corpus)" );
     std::vector<clonepass::VerifyRow> shared = clonepass::sharedKeyRows( clonepass::keyBodies( ing, minTokens ) );
     clonepass::normalizeShared( ing, minTokens, shared );
     std::sort( shared.begin(), shared.end(), []( const clonepass::VerifyRow& x, const clonepass::VerifyRow& y ) { return x.run != y.run ? x.run < y.run : x.seq < y.seq; } );
@@ -1182,6 +1202,7 @@ using Type3Buckets = HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 4>>;
 // The partner list holds each partner ONCE (CodeRabbit 4542253208): a per-candidate stamp drops a repeat as it is
 // visited, so the list is bounded by the candidate count, not by ia's raw bucket visits. Shipped corpora do not reach the cap, and test/clonebandcheck.sh runs both walks, capped and
 // uncapped, against each other (-DCTX_TYPE3_BUCKET_WALK compiles the candidate walk out).
+struct FaultType3PairCapZero;   // the fault switch's tag (rw::faultSwitchOnOnce); never defined
 class Type3PairSearch
 {
 public:
@@ -1236,7 +1257,7 @@ private:
     // the order the pass has always run them; false = the cap stops the pass before this pair.
     bool gatePair( std::uint32_t ia, std::uint32_t ib )
     {
-        if( comparedPairs_ >= kType3MaxPairs )
+        if( comparedPairs_ >= maxPairs_ )
         {
             return false;
         }
@@ -1413,6 +1434,9 @@ private:
     Type3Stats&                       st_;
     std::vector<CloneGroup>           out_;
     std::size_t                       comparedPairs_ = 0;
+    // kType3MaxPairs; 0 under the non-NDEBUG fault switch RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO (test/qdpassoncecheck.sh P: a capped
+    // value, served from the clone record, discloses the cap again), so a fixture reaches the cap a shipped corpus does not
+    const std::size_t                 maxPairs_ = rw::faultSwitchOnOnce<FaultType3PairCapZero>( "RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO" ) ? 0 : kType3MaxPairs;
     CloneLcsBits                      lcsBits_;   // the bit-parallel LCS, loaded with candidate lcsBitsFor_ (QD-LCS)
     std::uint32_t                     lcsBitsFor_ = ~std::uint32_t( 0 );   // the candidate lcsBits_ holds; none at the start
     std::vector<std::uint32_t>        verifyPrevRow_, verifyCurRow_;   // the RIPWIRE_LCS_VERIFY plain DP's rows
@@ -1432,8 +1456,57 @@ private:
 inline std::atomic<std::uint32_t> gType3PassRuns{ 0 };
 inline std::atomic<std::uint64_t> gType3PassPairs{ 0 };
 
+inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut );
+
+// QD-TYPE3-RECORD (perf/VERB_PERF_AUDIT_1204 L1: the near-miss pass was 42 % of an unchanged-tree --quality-delta on envoy after
+// QD-PASS-ONCE). The near-miss pairs are a function of the same inputs the exact pass's VERB-FS record already keys (src/verbfs.h part 2):
+// the candidate bodies cloneInputDigest covers (the same predicate, cloneCandidates), the threshold, and the bytes of every file the
+// pass reads, each through readCloneSourceFile, which the read log lists. So the pairs ride that record under their own digest (the
+// exact pass's, mixed with a salt: an entry of one pass is never the other's), served only while every read file still carries its
+// stored signature; anything else computes exactly as before and offers its result. A caller that asks for the pass's statistics
+// (--clones) or its self-check (RIPWIRE_LCS_VERIFY) always computes. RIPWIRE_NO_VERBFS=1 is the kill switch (no record armed).
+// type3_runs / type3_pairs (the quality-passes stats line) count the value a call OBTAINED, computed or served; the `[verbfs] clones`
+// line beside it says which.
+inline constexpr std::uint64_t kType3DigestSalt = 0x5433'5f50'4149'5253ull;   // "SRIAP_3T"
+inline constexpr std::uint64_t kType3CapHitSalt = 0x5433'5f50'4143'4150ull;   // "PACAP_3T": the pairs of a run whose cap fired
+
 inline std::vector<CloneGroup> findClonesType3( const IngestResult& ing, int minTokens, Type3Stats* statsOut = nullptr )
 {
+    const verbfs::Seams& seam = verbfs::seams();
+    if( statsOut != nullptr || seam.cloneServe == nullptr || seam.cloneKeep == nullptr || std::getenv( "RIPWIRE_LCS_VERIFY" ) != nullptr )
+    {
+        return findClonesType3Computed( ing, minTokens, statsOut );
+    }
+    const std::uint64_t digest = hashutil::hashMix( clonepass::cloneInputDigest( ing, minTokens ) ^ kType3DigestSalt );
+    // A value computed with the pair cap fired is a FLOOR and its run disclosed that; it is kept under its own digest, so a
+    // served copy discloses it again (the cap's degrade line, never on stdout) instead of passing a floor off as complete.
+    const std::uint64_t capDigest = hashutil::hashMix( digest ^ kType3CapHitSalt );
+    Type3Stats          st;
+    std::vector<CloneGroup> groups;
+    const verbfs::CloneServe served = seam.cloneServe( ing, minTokens, digest, groups );
+    if( served.served || seam.cloneServe( ing, minTokens, capDigest, groups ).served )
+    {
+        if( !served.served )
+        {
+            DISCLOSE( st, Type3Stats::DisclosureWhy::PairCapHit, "clones: Type-3 pair cap hit — first N compared (both-gate-surviving) near-misses kept, rest skipped" );
+        }
+        gType3PassRuns.fetch_add( 1, std::memory_order_relaxed );   // a computed value counts itself
+        gType3PassPairs.fetch_add( groups.size(), std::memory_order_relaxed );
+        return groups;
+    }
+    std::vector<std::uint32_t> reads;
+    {
+        const clonepass::CloneReadLog log( reads );
+        groups = findClonesType3Computed( ing, minTokens, &st );
+    }
+    sortutil::sortUnique( reads );
+    seam.cloneKeep( ing, minTokens, st.pairCapHit ? capDigest : digest, groups, reads, served.startNs );
+    return groups;
+}
+
+inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut )
+{
+    PROFILE_SCOPE_DESCRIBE( "clones: findClonesType3 (near-miss groups, whole corpus)" );
     Type3Stats st;
 
     // per-file candidate ids: same body-region gate as findClones (real body, function/method).
@@ -1579,9 +1652,17 @@ struct CloneMeasure
     std::uint8_t simPct   = 0;
     std::uint8_t coverPct = 0;
 };
+// The tokens a member shares with the first: the LCS for a near group; for a block group (NEARCLONE-BLOCK) its contiguous run
+// (cg.tokens), a floor on the LCS, so the same two ratios read it.
+inline std::size_t cloneSharedTokens( const CloneGroup& cg, CloneLcsBits& firstMember, const std::vector<std::uint32_t>& other )
+{
+    return cg.type == 4 ? std::size_t( cg.tokens ) : firstMember.lcs( other );
+}
+// The group types whose measure reads the bodies: near (3) and block (4); an exact group (2) is 100/100 by definition.
+inline constexpr bool cloneTypeReadsBodies( std::uint8_t type ) noexcept { return type == 3 || type == 4; }
 inline CloneMeasure measureCloneGroup( const CloneGroup& cg, const IngestResult& ing )
 {
-    if( cg.type != 3 )
+    if( !cloneTypeReadsBodies( cg.type ) )
     {
         return { 100, 100 };
     }
@@ -1614,7 +1695,7 @@ inline CloneMeasure measureCloneGroup( const CloneGroup& cg, const IngestResult&
     lcs.load( streams.front() );
     for( std::size_t k = 1; k < streams.size(); ++k )
     {
-        const std::size_t shared = lcs.lcs( streams[k] );
+        const std::size_t shared = cloneSharedTokens( cg, lcs, streams[k] );
         const std::size_t a = streams.front().size(), b = streams[k].size();
         m.simPct   = std::min( m.simPct, std::uint8_t( 200 * shared / ( a + b ) ) );
         m.coverPct = std::min( m.coverPct, std::uint8_t( 100 * shared / std::max( a, b ) ) );

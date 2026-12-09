@@ -86,9 +86,13 @@ auc=$( awk '$1=="split=test" && $2=="bm25-desc"{print $6}' "$TMP/a" )
 # identical to the full text — the bm25 arm tracks vocabulary, not the reader). Floors re-derived per the header
 # rule from the landed measurement: hit@1 52.0 (10pp under), sep-auc 0.83 (~0.07 under). What Codex users read
 # before this round (the same descriptions cut at 350) measured 60.0% / 0.910 and would have failed the old floor.
-awk -v v="$h1"  'BEGIN{exit !(v+0 >= 52.0)}' \
-    && ok "bm25-desc hit@1 (split=test) = ${h1}% (floor 52.0%)" \
-    || no "bm25-desc hit@1 (split=test) = ${h1}% fell under the 52.0% floor — a skill description likely broke routing"
+# 2026-12-06 (WORKFLOW-TEXT-DIET, on the owner's decision): the 8 listed descriptions went to <= 117 chars and 8 skills left
+# Claude Code's listing (disable-model-invocation). The lexical arm fell to 40.0% here (dev 46.4%). The owner shipped it on
+# the L4 slice instead: P-llmd per solved task 0.84x of 0.7.1 (90 % CI 0.72-0.95), success 24/24 both, and 0 Skill tool calls
+# in 24 sessions (0 in 48 0.7.1 sessions). Floors re-derived per the header rule: hit@1 30.0 (10pp under); sep-auc 0.83 holds.
+awk -v v="$h1"  'BEGIN{exit !(v+0 >= 30.0)}' \
+    && ok "bm25-desc hit@1 (split=test) = ${h1}% (floor 30.0%)" \
+    || no "bm25-desc hit@1 (split=test) = ${h1}% fell under the 30.0% floor — a skill description likely broke routing"
 awk -v v="$auc" 'BEGIN{exit !(v+0 >= 0.83)}' \
     && ok "bm25-desc sep-auc (split=test) = ${auc} (floor 0.83 — negatives stay quiet)" \
     || no "bm25-desc sep-auc (split=test) = ${auc} fell under 0.83 — positives/negatives no longer separate"
@@ -178,80 +182,17 @@ done
 #     moved by this round). Full record in docs/EVALS.md §4.
 h1d=$(  awk '$1=="split=dev" && $2=="bm25-desc"{gsub("%","",$3); print $3}' "$TMP/a" )
 aucd=$( awk '$1=="split=dev" && $2=="bm25-desc"{print $6}' "$TMP/a" )
-awk -v v="$h1d"  'BEGIN{exit !(v+0 >= 59.0)}' \
-    && ok "dev-split bm25-desc hit@1 = ${h1d}% (floor 59.0%)" \
-    || no "dev-split bm25-desc hit@1 = ${h1d}% fell under the 59.0% floor"
+#     2026-12-06 (WORKFLOW-TEXT-DIET, the owner's L4 decision, see (5)): measured 46.4%; floor 36.0 (10pp under).
+awk -v v="$h1d"  'BEGIN{exit !(v+0 >= 36.0)}' \
+    && ok "dev-split bm25-desc hit@1 = ${h1d}% (floor 36.0%)" \
+    || no "dev-split bm25-desc hit@1 = ${h1d}% fell under the 36.0% floor"
 awk -v v="$aucd" 'BEGIN{exit !(v+0 >= 0.75)}' \
     && ok "dev-split bm25-desc sep-auc = ${aucd} (floor 0.75)" \
     || no "dev-split bm25-desc sep-auc = ${aucd} fell under 0.75"
 
-# ── 13) the four frontmatter STOP RULES are PRESENT and LOAD-BEARING ─────────────────────────────────
-# 2026-09-10 audit F-R1-03: #112 restored four stop rules to the skill descriptions, and NO row in this
-# corpus could see them. Deleting all four left split=test bm25-desc hit@1 byte-identical (63.8%) and
-# split=dev 1.4pp BETTER, with all 15 arms above green — the same failure #112 itself repaired, still
-# open, because the fix restored the TEXT without adding a measurement.
-#
-# Two assertions, because a stop rule can fail in two different ways:
-#   (a) PRESENCE, exact. Each sentence is pinned here verbatim. The strip below must actually remove
-#       something from each of the four descriptions; a rewrite that drops or REWORDS a rule makes its
-#       strip a no-op, and this arm says which one and stops. This is the half that catches the defect
-#       directly, and it cannot be fooled by a corpus that happens to score the same either way.
-#   (b) LOAD-BEARING, differential. The same 16 stop-rule rows are scored twice — against skills/ and
-#       against a mechanically stripped copy — and the real tree must win by a margin. This is what
-#       proves (a) is guarding something that matters rather than a decorative sentence.
-# Measured on this commit: 75.0% with the rules, 50.0% without (n=16). Floors: 65.0% absolute (10pp
-# under measured, the file's own header rule) and a >= 12.5pp gap (half the measured 25.0pp).
-# HONEST LIMIT, stated because the number would otherwise read as more than it is: 8 of the 16 rows echo
-# the rules' own wording and carry all of the discrimination; the 8 written to AVOID that wording score
-# 50.0% with the rules and 50.0% without — measured, not assumed. A lexical ranker can only detect a
-# sentence's removal through rows that share its words, so "phrase it without quoting the rule" is not
-# available to this instrument. See the marker block in prompts.tsv.
-STOPTSV="$TMP/stoprules.tsv"
-awk -F'\t' 'BEGIN{p=0} /STOP-RULE ROWS \(2026-09-10/{p=1;next} /STOP-RULE ROWS . END/{p=0} p && !/^#/ && NF>=3' "$CORPUS" >"$STOPTSV"
-stopRows=$( wc -l <"$STOPTSV" | tr -d ' ' )
-stopSkills=$( awk -F'\t' '{print $2}' "$STOPTSV" | sort -u | wc -l | tr -d ' ' )
-{ [ "$stopRows" = 16 ] && [ "$stopSkills" = 4 ]; } \
-    && ok "stop-rule rows sliced from the corpus: ${stopRows} rows over ${stopSkills} skills" \
-    || no "stop-rule slice found ${stopRows} rows / ${stopSkills} skills (want 16 / 4) — the marker block moved or shrank"
-NOSTOP="$TMP/skills_nostop"
-rm -rf "$NOSTOP"; cp -R "$SKILLS" "$NOSTOP"
-strip_rule(){   # $1 = skill dir, $2 = the sentence, verbatim
-    local f="$NOSTOP/$1/SKILL.md"
-    [ -f "$f" ] || { no "stop-rule arm: no SKILL.md for $1"; return; }
-    python3 - "$f" "$2" <<'PY'
-import re, sys
-# The frontmatter FOLDS: a description is a wrapped YAML block, so a stop rule can straddle a newline +
-# indent ("Stop at the first rung\n  that answers."). Match the sentence word-for-word with any run of
-# whitespace between words — exact on the WORDS, tolerant of where the wrap happens to fall, which is a
-# formatting fact and not the thing this arm measures.
-path, sentence = sys.argv[1], sys.argv[2]
-text = open(path, encoding="utf-8").read()
-pattern = re.compile(r"\s+".join(re.escape(w) for w in sentence.split()))
-found = pattern.search(text)
-if not found:
-    sys.exit(3)
-open(path, "w", encoding="utf-8").write(text[:found.start()] + text[found.end():])
-PY
-    case $? in
-        0) ok "stop rule PRESENT in $1: \"${2:0:44}...\"";;
-        3) no "stop rule MISSING from $1 — the sentence this arm measures is no longer in the description: \"$2\"";;
-        *) no "stop-rule strip failed for $1";;
-    esac
-}
-strip_rule ripwire-before-you-build 'A small feature with an obvious home needs none of this.'
-strip_rule ripwire-fresh-eyes       'A single-lens question is a single call.'
-strip_rule ripwire-orient           'Stop at the first rung that answers.'
-strip_rule ripwire-write-tests      'For one target one --seams or --callers pass suffices.'
-"$BIN" "$SKILLS" --eval-skills="$STOPTSV" --no-cache >"$TMP/stop.on"  2>/dev/null
-"$BIN" "$NOSTOP" --eval-skills="$STOPTSV" --no-cache >"$TMP/stop.off" 2>/dev/null
-stopOn=$(  awk '$1=="bm25-desc"{gsub("%","",$2); print $2}' "$TMP/stop.on" )
-stopOff=$( awk '$1=="bm25-desc"{gsub("%","",$2); print $2}' "$TMP/stop.off" )
-awk -v v="$stopOn" 'BEGIN{exit !(v+0 >= 65.0)}' \
-    && ok "stop-rule rows route with the rules present: bm25-desc hit@1 = ${stopOn}% (floor 65.0%)" \
-    || no "stop-rule rows fell to ${stopOn}% (floor 65.0%) — a stop rule stopped doing its job"
-awk -v on="$stopOn" -v off="$stopOff" 'BEGIN{exit !((on+0)-(off+0) >= 12.5)}' \
-    && ok "the rules are LOAD-BEARING: ${stopOn}% with them vs ${stopOff}% without (gap floor 12.5pp)" \
-    || no "stripping all four stop rules moved hit@1 only ${stopOn}% -> ${stopOff}% — this arm measures nothing"
+# ── 13) RETIRED 2026-12-06 (WORKFLOW-TEXT-DIET, owner decision): it pinned four stop-rule sentences in the descriptions
+# (2026-09-10 audit F-R1-03). The 8 listed descriptions are now one short routing line each, without them, shipped on the L4
+# slice (see (5)); the sentences stay in the skill bodies. The STOP-RULE ROWS block in prompts.tsv still scores in the arms above.
 
 # ── a skills directory the harness cannot fully read never takes the process down ───────────────────
 # Every entry below used to raise an uncaught std::filesystem_error from a throwing overload (the range-for's

@@ -1,0 +1,2 @@
+order	class	note
+-	tree-lookup	synthetic (D6): a map.find in a loop is N log N, not a row

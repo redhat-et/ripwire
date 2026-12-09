@@ -23,6 +23,7 @@
 #   (3) FINDING-GONE — the acked symbol survives (same canonId) but its complexity is refactored back
 #       under the bar: stale="1", why="finding-gone", exit code unchanged from (1).
 #   (4) a second, independent clean fixture also reports stale="0" (not a one-off on the first tree).
+#   (7) a live C++ super-linear ack reads stale="0" with the kind on, off, and off for C++ only (--quality-off=super-linear:cpp).
 #
 # Own temp repo, own private cache dir. Needs git.
 # Usage:  test/staleackcheck.sh   |   test/staleackcheck.sh asan/ripwire   |   RIPWIRE_BIN=asan/ripwire test/staleackcheck.sh
@@ -126,13 +127,13 @@ fi
 sed 's/<quality-delta.*//' "$TMP/targetgone_c" | grep -q 'stale_by_kind=' \
     && ok "(2c) stale_by_kind= and stale_next= are defined in the collapsed answer's own legend" \
     || no "(2c) stale_by_kind= emitted with no legend definition"
-# ── (2m) the MCP twin folds too (lane lean2b, card #9 MCP-FOLD; owner bar LOSSLESS). The fold rides only when it PAYS (foldPays:
-#     at least a quarter of the bytes; JSON rows are cheaper than the CLI's legend-carrying XML, so the two surfaces can decide
-#     differently on a two-row ledger). So the arm predicts the default answer EXACTLY from the show_stale=true one: the "sa"
-#     array replaced by "stale_by_kind" (the CLI's own string) + "stale_next":"show_stale=true" when that is under 75 % of the
-#     bytes, else the show_stale=true document byte for byte. Either way stale = the CLI's count and show_stale=true lists the
-#     CLI --show-stale rows by key. Run on this two-row tree (no fold: it saves < 25 %) and again after twelve more acks go
-#     stale (fold). RED on ffbec708: show_stale is refused as an unknown argument, and the 14-row default carries "sa".
+# ── (2m) the MCP twin folds too (lane lean2b, card #9 MCP-FOLD; owner bar LOSSLESS). STALE-ACK-FOLD (owner 12-06, "always
+#     fold stale acks"): the fold rides whatever it saves, so the arm predicts the default answer EXACTLY from the
+#     show_stale=true one: the "sa" array replaced by "stale_by_kind" (the CLI's own string) + "stale_next":"show_stale=true".
+#     stale = the CLI's count and show_stale=true lists the CLI --show-stale rows by key. Run on this two-row tree (the fold
+#     saves < 25 % here and ships anyway) and again after twelve more acks go stale. RED on ffbec708: show_stale is refused
+#     as an unknown argument, and the 14-row default carries "sa"; RED on d0d7aabfa for the two-row tree (the default
+#     carried "sa" because the fold did not pay).
 if command -v python3 >/dev/null 2>&1; then
     mcpqd(){ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"quality_delta","arguments":{"path":"%s"%s}}}\n' "$REPO" "$1" \
              | env -u TMPDIR XDG_CACHE_HOME="$XDG" "$BIN" --mcp 2>/dev/null \
@@ -156,20 +157,19 @@ kinds = re.search( r'<quality-delta\b[^>]*\bstale_by_kind="([^"]*)"', cliC ).gro
 cliKeys = sorted( re.findall( r'<sa kind="[^"]*" key="([0-9a-f]+)"', cliF ) )
 cut = fT.rfind( '"sa":[' )
 folded = fT[ :cut ] + '"stale_by_kind":"' + kinds + '","stale_next":"show_stale=true"}'
-pays = len( folded.encode() ) * 100 < len( fT.encode() ) * 75
 ok = True
 for cond, msg in (
         ( f.get( "stale" ) == stale > 0 and f.get( "regressions" ) == 0, "show_stale=true: stale == the CLI's (%r vs %r), no regression" % ( f.get( "stale" ), stale ) ),
         ( sorted( a[ "key" ] for a in f.get( "sa", [] ) ) == cliKeys,   "show_stale=true lists the CLI --show-stale rows by key (%d)" % len( cliKeys ) ),
         ( "stale_by_kind" not in f and "stale_next" not in f,           "show_stale=true carries no fold key" ),
-        ( pays == ( want == "fold" ),                                   "the fixture's fold decision is the expected one (%s, pays=%s)" % ( want, pays ) ),
-        ( dT == ( folded if pays else fT ),                             "the default answer is exactly the predicted %s document" % ( "folded" if pays else "full" ) ) ):
+        ( want == "fold",                                               "the arm expects the fold (always, owner 12-06), got %r" % want ),
+        ( dT == folded,                                                 "the default answer is exactly the predicted folded document" ) ):
     if not cond: print( "    " + msg ); ok = False
 sys.exit( 0 if ok else 1 )
 PY
         then ok "$1"; else no "$1"; fi
     }
-    mcpfold "(2m) MCP quality_delta, 2 stale rows: the fold does not pay, the default is the show_stale=true document byte for byte" full "$TMP/targetgone_c" "$TMP/targetgone"
+    mcpfold "(2m) MCP quality_delta, 2 stale rows: the default folds although it saves under a quarter (always fold)" fold "$TMP/targetgone_c" "$TMP/targetgone"
     # twelve more acked symbols, then deleted: 14 stale rows — the fold pays
     { cat "$REPO/src/lib.cpp"; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "int gone$i( int a ) { return a * $i; }"; done; } >"$TMP/lib_more.cpp"
     cp "$ACKS" "$TMP/acks_saved"   # restored below: the arms after this one read the two-row ledger
@@ -202,20 +202,21 @@ else
     no "(3) exit code changed from the no-stale run ($rcClean -> $rcFG) — disclosure must never gate"
 fi
 
-# ── (2d) fix round 1 (owner ruling 5, rv-lean-trio item 5): a fold ships only when it PAYS (a quarter of the bytes, in both
-#     postures). ONE stale row on a dirty, regression-free tree costs less than the collapse's own attributes and legend
-#     sentence, so the default answer IS the full document — byte-identical to --show-stale, the <sa> row printed — in
-#     both postures. RED on 33873861: the default collapsed the one row (fx: 1512 B collapsed vs 1481 B full).
+# ── (2d) STALE-ACK-FOLD (owner 12-06, "always fold stale acks"; supersedes fix round 1's "only when it PAYS" for stale rows):
+#     ONE stale row on a dirty, regression-free tree costs less than the collapse's own attributes and legend sentence, and the
+#     default folds it anyway, in both postures: no <sa> row, the same stale=, stale_by_kind=, stale_next=, the same exit;
+#     --show-stale still prints the row. RED on d0d7aabfa: the default printed the <sa> row (the fold did not pay).
 run --quality-delta >"$TMP/fg_default" 2>/dev/null; rcFGd=$?
 run --quality-delta --legend=full >"$TMP/fg_full" 2>/dev/null
 run --quality-delta --show-stale --legend=full >"$TMP/fg_full_show" 2>/dev/null
 fgStale="$( grep -o 'stale="[0-9]*"' "$TMP/findinggone" | head -1 )"
 if [ "$fgStale" = 'stale="1"' ] && grep -q 'at="[0-9a-f]*+dirty' "$TMP/findinggone"; then
-    if cmp -s "$TMP/fg_default" "$TMP/findinggone" && cmp -s "$TMP/fg_full" "$TMP/fg_full_show" && grep -q '<sa ' "$TMP/fg_default" \
-       && [ "$rcFGd" -eq "$rcFG" ]; then
-        ok "(2d) one stale row on a dirty tree: the collapse does not pay, the default is the full document (both postures)"
+    if ! grep -q '<sa ' "$TMP/fg_default" && ! grep -q '<sa ' "$TMP/fg_full" && grep -q '<sa ' "$TMP/fg_full_show" \
+       && grep -q 'stale="1"' "$TMP/fg_default" && grep -q 'stale_by_kind="complexity:1"' "$TMP/fg_default" \
+       && grep -q 'stale_next="--quality-delta --show-stale"' "$TMP/fg_full" && [ "$rcFGd" -eq "$rcFG" ]; then
+        ok "(2d) one stale row on a dirty tree: the default folds it although that saves no bytes (both postures); --show-stale prints it"
     else
-        no "(2d) the one-row collapse shipped although it does not pay"
+        no "(2d) the one-row fold did not ship, or lost its count"
         grep -o '<quality-delta[^>]*>' "$TMP/fg_default" "$TMP/fg_full"
     fi
 else
@@ -341,5 +342,48 @@ run3 "${next5argv[@]}" --no-cache >"$TMP/range5r" 2>/dev/null; rr5=$?
 rows5="$( grep -o '<sa ' "$TMP/range5r" | wc -l | tr -d ' ' )"
 if [ "$rr5" = 0 ] && [ -n "$n5" ] && [ "$n5" -gt 0 ] && [ "$rows5" = "$n5" ]; then ok "(6) the stale_next= call lists the $n5 stale rows the folded answer counted"
 else no "(6) the stale_next= call '${next5:-none}' (rc=$rr5) lists $rows5 <sa> rows, the folded answer counted '${n5:-none}'"; fi
+
+# ── (7) a per-language super-linear switch never judges a live ack (CodeRabbit #1018 O24) ─────────────────────────────────
+# A C++ super-linear site acked live: --show-stale with the kind on, fully off, or off for C++ only must all read stale="0" (the
+# kind or one of its tables off = the ack is not judged, as --help says). Red before: super-linear:cpp read it finding-gone.
+REPO7="$( mktemp -d )"; G7=( git -C "$REPO7" ); trap 'rm -rf "$REPO" "$REPO2" "$REPO3" "$REPO7" "$TMP"' EXIT
+run7(){ env -u TMPDIR XDG_CACHE_HOME="$XDG" "$BIN" "$REPO7" "$@"; }
+"${G7[@]}" init -q; "${G7[@]}" config user.email x@y; "${G7[@]}" config user.name x; "${G7[@]}" config commit.gpgsign false
+echo seed >"$REPO7/SEED.md"; "${G7[@]}" add -A; "${G7[@]}" commit -qm seed
+cat > "$REPO7/site.h" <<'EOF'
+#include <algorithm>
+#include <string>
+#include <vector>
+
+struct Rule
+{
+    std::vector<std::string> readers;
+};
+std::vector<std::string> callsOf();
+Rule buildRule()
+{
+    Rule                     rule;
+    std::vector<std::string> calls = callsOf();
+    for( const std::string& fn : calls )
+    {
+        if( std::find( rule.readers.begin(), rule.readers.end(), fn ) == rule.readers.end() )
+        {
+            rule.readers.push_back( fn );
+        }
+    }
+    return rule;
+}
+EOF
+run7 --quality-delta --quality-ack="fixture 7: accepted super-linear" >/dev/null 2>&1
+n7="$( cat "$REPO7/.ripwire_quality_acks" 2>/dev/null | grep -c '^ack super-linear ' )"   # status: grep -c prints 0 on no ledger; 0 FAILs below
+if [ "$n7" -lt 1 ]; then no "(7) PREMISE: no super-linear ack recorded on the C++ site — the arm is vacuous"
+else
+    for off in "" "--quality-off=super-linear" "--quality-off=super-linear:cpp"; do
+        run7 --quality-delta --show-stale ${off:+"$off"} >"$TMP/sl7" 2>/dev/null
+        st7="$( grep -oE ' stale="[0-9]+"' "$TMP/sl7" | head -1 | grep -oE '[0-9]+' )"
+        if [ "$st7" = 0 ] && ! grep -q '<sa kind="super-linear"' "$TMP/sl7"; then ok "(7) '${off:-kind on}': the live super-linear ack ($n7) reads stale=\"0\""
+        else no "(7) '${off:-kind on}': the live super-linear ack reads stale=\"${st7:-none}\" $( grep -o '<sa kind="super-linear"[^>]*>' "$TMP/sl7" | head -1 )"; fi
+    done
+fi
 
 [ "$fail" -eq 0 ] && echo "staleackcheck: ALL PASS" || { echo "staleackcheck: SOME CHECKS FAILED"; exit 1; }

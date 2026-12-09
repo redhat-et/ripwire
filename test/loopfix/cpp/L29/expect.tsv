@@ -1,0 +1,2 @@
+order	class	note
+-	filled-once	dogfood (lane range), src/quality.h superLinearSitesOf: a line table filled under `if( t.empty() )` inside the site loop

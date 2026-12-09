@@ -28,6 +28,9 @@
 #   R6  MODIFIER — --allow-dirty alone (no --quality-baseline) refuses, naming both flags; it is a modifier
 #       and the accept-and-ignore class is what validateModifierGuards exists to prevent.
 #   R7  DETERMINISM + WELL-FORMEDNESS on the delta that carries the new attribute.
+#   R8  THE NEVER-PINNED HINT (RATCHET-TEXT, 2026-12-06): a git tree says no pin is needed (a) — counted, red on zero;
+#       a tree without git still asks for --quality-baseline (b); a pin gates an edit and lapses silently at the next
+#       commit, sidecar removed (c); control (d): the predicate of (a) rejects the old "commit the baseline" hint.
 #
 # RED-FIRST EVIDENCE: R2, R3, R4 and R6 all FAIL against the pre-fix binary — the baseline was written
 # silently at exit 0, --allow-dirty was not a flag at all, and the delta root carried nothing. Run
@@ -183,6 +186,36 @@ if command -v xmllint >/dev/null 2>&1; then
 else
     echo "  SKIP  xmllint not installed"
 fi
+
+echo
+echo "── R8 — the never-pinned hint: no pin on a git repo, a pin where there is no git, and the pin lapses at a commit ──"
+# RATCHET-TEXT (owner 12-06): the git-repo hint used to say "commit the baseline with --quality-baseline to pin it", which
+# nudged a legacy repo toward a pin it does not need (and the sidecar is gitignored). A pin is honored only at the HEAD it
+# was taken at, so it lapses at the next commit; the new hint says both. Where a pin IS required (no git), the fatal
+# message must still say so.
+hint_ok(){ [ "$( grep -c 'no pin needed' "$1" )" -ge 1 ] && ! grep -q 'commit the baseline' "$1"; }
+D="$( fresh r8a )"
+( cd "$D" && "$BIN" . --no-cache --quality-delta > "$D/q" 2>"$D/e" ); rc=$?
+n="$( grep -c 'no pin needed' "$D/e" )"
+if [ "$rc" -eq 0 ] && hint_ok "$D/e"; then ok "R8a: git tree, never pinned: exit 0 and the hint says no pin is needed ($n line)"
+else no "R8a: git tree, never pinned: rc=$rc, hint lines=$n, stderr: $( head -c 300 "$D/e" )"; fi
+D="$( fresh r8b )"; rm -rf "$D/.git"
+( cd "$D" && "$BIN" . --no-cache --quality-delta > /dev/null 2>"$D/e" ); rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'run `ripwire <dir> --quality-baseline` BEFORE' "$D/e" && ! grep -q 'no pin needed' "$D/e"; then
+    ok "R8b: no git, never pinned: exit 1 and the message still asks for --quality-baseline"
+else no "R8b: no git, never pinned: rc=$rc, stderr: $( head -c 300 "$D/e" )"; fi
+D="$( fresh r8c )"
+( cd "$D" && "$BIN" . --no-cache --quality-baseline > /dev/null 2>&1 ); dirty "$D"
+( cd "$D" && "$BIN" . --no-cache --quality-delta > "$D/q1" 2>/dev/null )
+G1="$( root_of "$D/q1" | grep -oE 'gating="[0-9]+"' | tr -dc '0-9' )"
+( cd "$D" && git commit -qam worsen >/dev/null 2>&1 && "$BIN" . --no-cache --quality-delta > "$D/q2" 2>"$D/e2" ); rc=$?
+B2="$( root_of "$D/q2" | grep -oE 'baseline="[^"]*"' )"
+if [ "$rc" -eq 0 ] && [ "${G1:-0}" -ge 1 ] && [ "$B2" = 'baseline="git-HEAD (stale sidecar removed)"' ] && [ ! -s "$D/e2" ] && [ ! -e "$D/.ripwire_quality_baseline" ]; then
+    ok "R8c: the pin gated the edit (gating=\"$G1\") and lapsed at the commit: $B2, stderr empty, sidecar removed (rc=$rc)"
+else no "R8c: pin lapse not as stated (rc=$rc): gating before commit='$G1', after: $B2, stderr: $( head -c 200 "$D/e2" ), sidecar present: $( [ -e "$D/.ripwire_quality_baseline" ] && echo yes || echo no )"; fi
+printf 'ripwire: no ./.ripwire_quality_baseline — auto-comparing the working tree vs git HEAD (commit the baseline with --quality-baseline to pin it)\n' > "$TMP/oldhint"
+if hint_ok "$TMP/oldhint"; then no "R8d: control: R8a's predicate accepts the OLD hint, so R8a cannot fail"
+else ok "R8d: control: R8a's predicate rejects the old 'commit the baseline' hint"; fi
 
 echo
 [ "$fail" -eq 0 ] && echo "baselinedirtycheck: ALL PASS" || echo "baselinedirtycheck: FAILURES"

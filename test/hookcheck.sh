@@ -513,7 +513,7 @@ if [ -x "$REALBIN" ]; then
     else no "SessionStart dedup: the Codex primer (block ${#SSD_CODEX} B) went silent or changed (out=${#ssd_out} B)"; fi
     rm -f "$SSDCWD/CLAUDE.md"
     # the recipe names the paste as the reliable path and says the hook skips the control arm, for Claude only; it never says
-    # the hook alone delivers the block (the control arm, half the sessions under the default arm=auto, gets no primer)
+    # the hook alone delivers the block (the control arm, under a meter.conf arm=auto or arm=control, gets no primer)
     ssd_wcl="$( PATH="$WITH_REAL" ripwire wrap claude 2>/dev/null )"; ssd_wxl="$( PATH="$WITH_REAL" ripwire wrap codex 2>/dev/null )"
     ssd_wc="$( printf '%s\n' "$ssd_wcl" | grep -c -e 'Pasting it is the reliable path' -e 'its control arm, which gets no primer' )"
     ssd_wx="$( printf '%s\n' "$ssd_wxl" | grep -c -e 'Pasting it is the reliable path' -e 'its control arm, which gets no primer' )"
@@ -1013,7 +1013,7 @@ LASTROW="$( meterrows "$DEFAULT_LOG" )"
 # ── M19-M20: the arm is on every row, and the PreToolUse path is now ARM-INDEPENDENT ───────────────
 # §RETIRED (2026-09-02): with both tiers silent in both arms, the PreToolUse path can no longer differ
 # by arm — so these arms assert exactly that, plus the two things that did NOT change: the arm is still
-# resolved, still recorded on the row, and now defaults to the auto split (issue #381). The one behaviour the arm does
+# resolved, still recorded on the row, and defaults to treatment (owner 2026-12-07; the auto split from issue #381 until then). The one behaviour the arm does
 # separate is the SessionStart primer, gated by A3/A4.
 # OR-chain pattern (P4.2, 2026-08-29): a literal `grep -rn needle .` would demote category to "" before
 # the arm is consulted, and these arms would pass for the wrong reason (nudge=none).
@@ -1025,30 +1025,27 @@ OUTM19="$( run_meter "$L19" "$( bashjson meter19 "grep -rn 'needle|other' ." )" 
     || no "M19 meter: arm=[$( meterrowget "$L19" 1 arm )] nudged=[$( meterrowget "$L19" 1 nudged )] nudge=[$( meterrowget "$L19" 1 nudge )] out=[$OUTM19]"
 TM20="$TMP/tm20"; mkdir -p "$TM20"; L20="$TMP/m20.jsonl"
 OUTM20="$( run_meter "$L20" "$( bashjson meter20 "grep -rn 'needle|other' ." )" "$TM20" )"
-# Issue #381: with no env override and no meter.conf the arm is now the `auto` split (it used to be
-# `treatment` for every session, so no control arm could ever exist). Expected side computed here the way
-# the meter hashes a session id.
-M20H="$( printf '%s' meter20 | cksum | cut -d' ' -f1 )"
-if [ "$(( M20H % 100 ))" -lt 50 ]; then M20WANT=control; else M20WANT=treatment; fi
-[ "$( meterrowget "$L20" 1 arm )" = "$M20WANT" ] && [ -z "$OUTM20" ] \
+# With no env override and no meter.conf the arm is `treatment` (owner 2026-12-07). It was the `auto` split
+# from issue #381 until then, which withheld the route and the primer from about half of all sessions.
+[ "$( meterrowget "$L20" 1 arm )" = "treatment" ] && [ -z "$OUTM20" ] \
     && [ "$( meterrowget "$L20" 1 nudge )" = "retired" ] \
-    && ok "M20 meter: DEFAULT arm is the auto split ($M20WANT for this session), and the PreToolUse path is silent" \
-    || no "M20 meter: default arm=[$( meterrowget "$L20" 1 arm )] want=[$M20WANT] nudge=[$( meterrowget "$L20" 1 nudge )] out=[${OUTM20:+set}]"
-# Twin for the old default: an EXPLICIT treatment is still honoured, on a session the auto split would
-# have put in control (so the arm cannot pass by coincidence).
+    && ok "M20 meter: DEFAULT arm is treatment, and the PreToolUse path is silent" \
+    || no "M20 meter: default arm=[$( meterrowget "$L20" 1 arm )] want=[treatment] nudge=[$( meterrowget "$L20" 1 nudge )] out=[${OUTM20:+set}]"
+# Twins on a session the auto split puts in control (so neither can pass by coincidence): an EXPLICIT auto
+# keeps the experiment, and the same session with no override lands in treatment.
 M20CSID=""
 for _m in meter20c1 meter20c2 meter20c3 meter20c4 meter20c5 meter20c6; do
     _mh="$( printf '%s' "$_m" | cksum | cut -d' ' -f1 )"; [ "$(( _mh % 100 ))" -lt 50 ] && { M20CSID="$_m"; break; }
 done
 TM20C="$TMP/tm20c"; mkdir -p "$TM20C"; L20C="$TMP/m20c.jsonl"
-run_meter "$L20C" "$( bashjson "$M20CSID" "grep -rn 'needle|other' ." )" "$TM20C" RIPWIRE_METER_ARM=treatment >/dev/null 2>&1
-[ -n "$M20CSID" ] && [ "$( meterrowget "$L20C" 1 arm )" = "treatment" ] \
-    && ok "M20c meter: an explicit RIPWIRE_METER_ARM=treatment is honoured over the auto default" \
-    || no "M20c meter: explicit treatment gave arm=[$( meterrowget "$L20C" 1 arm )] for control-side session [$M20CSID]"
+run_meter "$L20C" "$( bashjson "$M20CSID" "grep -rn 'needle|other' ." )" "$TM20C" RIPWIRE_METER_ARM=auto >/dev/null 2>&1
+[ -n "$M20CSID" ] && [ "$( meterrowget "$L20C" 1 arm )" = "control" ] \
+    && ok "M20c meter: an explicit RIPWIRE_METER_ARM=auto keeps the split over the treatment default" \
+    || no "M20c meter: explicit auto gave arm=[$( meterrowget "$L20C" 1 arm )] for control-side session [$M20CSID]"
 TM20D="$TMP/tm20d"; mkdir -p "$TM20D"; L20D="$TMP/m20d.jsonl"
 run_meter "$L20D" "$( bashjson "$M20CSID" "grep -rn 'needle|other' ." )" "$TM20D" >/dev/null 2>&1
-[ -n "$M20CSID" ] && [ "$( meterrowget "$L20D" 1 arm )" = "control" ] \
-    && ok "M20d meter: the same control-side session with no override lands in control (the default really is auto)" \
+[ -n "$M20CSID" ] && [ "$( meterrowget "$L20D" 1 arm )" = "treatment" ] \
+    && ok "M20d meter: the same control-side session with no override lands in treatment (the default really is treatment)" \
     || no "M20d meter: unconfigured control-side session [$M20CSID] got arm=[$( meterrowget "$L20D" 1 arm )]"
 # meter.conf PARSING (issue #381 fix round 1; the same arms as A10-A18 in routehookcheck, for meter_init): a
 # final line without a newline is not lost, a CRLF value is not read as treatment, and near-miss values still
@@ -1065,7 +1062,7 @@ meter_conf_arm()   # meter_conf_arm LABEL SESSION CONFBYTES(printf format) WANT
     [ -n "$2" ] && [ "$( meterrowget "$_cl" 1 arm )" = "$4" ] && ok "$1 meter: meter.conf [$3] -> $4" \
         || no "$1 meter: meter.conf [$3] gave arm=[$( meterrowget "$_cl" 1 arm )], want $4 (session [$2])"
 }
-meter_conf_arm M20e1 "$M20CSID" 'arm=treatment' treatment
+meter_conf_arm M20e1 "$M20CSID" 'arm=auto' control
 meter_conf_arm M20e2 "$M20TRT" 'arm=control' control
 meter_conf_arm M20e3 "$M20TRT" 'arm=control\r\n' control
 meter_conf_arm M20e4 "$M20CSID" 'arm=auto\r\n' control
@@ -1073,7 +1070,7 @@ meter_conf_arm M20e5 "$M20TRT" 'sweep=0\r\narm=control\r\nenabled=1\r\n' control
 meter_conf_arm M20e6 "$M20TRT" 'sweep=0\narm=control' control
 meter_conf_arm M20e7 "$M20CSID" 'arm=controlx\n' treatment
 meter_conf_arm M20e8 "$M20CSID" 'arm=control\rx\n' treatment
-meter_conf_arm M20e9 "$M20CSID" 'arm=treatment\r\n' treatment
+meter_conf_arm M20e9 "$M20CSID" 'arm=auto\n' control
 _cd="$TMP/mca_en"; mkdir -p "$_cd"; printf 'enabled=0\r\n' >"$_cd/meter.conf"; _cl="$TMP/mca_en.jsonl"; : >"$_cl"
 run_meter "$_cl" "$( bashjson "$M20TRT" "grep -rn 'needle|other' ." )" "$_cd" RIPWIRE_HOME="$_cd" >/dev/null 2>&1
 [ ! -s "$_cl" ] && ok "M20f meter: a CRLF meter.conf's enabled=0 turns counting off (the CR is not part of the value)" \
@@ -2815,12 +2812,14 @@ done
 [ "$FXROWS" -eq 1000 ] && [ -z "$FX2BAD" ] && ok "FX2 balance: every cell is within 250 ± 60 of 1,000 ($FXCT/$FXCO/$FXTT/$FXTO)" \
     || no "FX2 balance: cell(s) outside 190..310:${FX2BAD:- (no table)}"
 
-# FX3 — the golden primer labels, recorded from #779's hook (0799eda28) on ids fxgold-0..fxgold-31, T=treatment C=control
+# FX3 — the golden primer labels, recorded from #779's hook (0799eda28) on ids fxgold-0..fxgold-31, T=treatment C=control.
+# The rows run under an explicit RIPWIRE_METER_ARM=auto: the unset default is treatment since 2026-12-07, and what must
+# stay byte-identical is the split the experiment selects.
 FXGOLD="TTTTTTCCTCCTTTTCTCCTTTTCTTTTTTTT"
 FXL3="$FXT/fx3.jsonl"; FX3ROWS=""; FX3CELL=""
 for fxi in $( seq 0 31 ); do
     printf '{"session_id":"fxgold-%s","cwd":"%s","tool_name":"Grep","tool_input":{"pattern":"x"}}' "$fxi" "$REPO" \
-        | env -u RIPWIRE_METER_ARM RIPWIRE_METER_LOG="$FXL3" PATH="$WITH_RIPWIRE" TMPDIR="$FXT/tmp" bash "$HOOK" >/dev/null 2>&1
+        | env RIPWIRE_METER_ARM=auto RIPWIRE_METER_LOG="$FXL3" PATH="$WITH_RIPWIRE" TMPDIR="$FXT/tmp" bash "$HOOK" >/dev/null 2>&1
     printf 'fxgold-%s\n' "$fxi"
 done >"$FXT/goldids"
 FX3ROWS="$( python3 -c 'import json, sys

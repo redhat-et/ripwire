@@ -197,7 +197,7 @@ inline void writeStatus( const std::string& path, const WarmStatus& st )
 struct MeterRow
 {
     std::string_view status;           // deferred | warm-done | warm-crashed
-    std::string_view cause;            // overrun | busy | lock-wait | finished | child-gone
+    std::string_view cause;            // overrun | cold | busy | lock-wait | finished | child-gone
     int              deadlineMs = 0;
     long long        ms         = -1;
     int              rc         = -1;
@@ -519,8 +519,9 @@ inline std::optional<int> relayChild( ChildPipes& pipes, long long childPid, Clo
     return reaped < 0 ? 1 : exitCodeOf( status );   // a failed wait leaves the code unknown: 1, never the initial 0
 }
 
-// The overrun: make sure the child is in its own session (it said 'S'), tell it, leave the marker, record the row.
-inline void deferChild( ChildPipes& pipes, long long childPid, const WarmPaths& paths, int deadlineMs )
+// The hand-off: make sure the child is in its own session (it said 'S'), tell it, leave the marker. The caller records
+// the row.
+inline void handOffChild( ChildPipes& pipes, long long childPid, const WarmPaths& paths )
 {
     if( pipes.upR.valid() )   // no 'S' yet: wait (bounded) until the child is in its own session
     {
@@ -533,14 +534,171 @@ inline void deferChild( ChildPipes& pipes, long long childPid, const WarmPaths& 
     pipes.downW.reset( -1 );
     pipes.outR.reset( -1 );
     pipes.errR.reset( -1 );
+}
+
+// The overrun: hand the child off and record the row.
+inline void deferChild( ChildPipes& pipes, long long childPid, const WarmPaths& paths, int deadlineMs )
+{
+    handOffChild( pipes, childPid, paths );
     appendMeterRow( paths.rootKey, MeterRow{ "deferred", "overrun", deadlineMs, deadlineMs, -1, -1 } );
+}
+
+// A COLD root (no parse cache for it yet) is indexed from scratch, which no prompt-hook deadline outlasts on a repository
+// of any size (ROUTE-HOOK-DELIVER, 2026-12-06: 2.5-6 s+ on the L4 repositories under load).
+inline bool isColdRoot( const std::string& root )
+{
+    os::stat_t blobStat {};
+    return os::stat( quality::rootKeyedCachePath( root, quality::RootBlobFamily::Parse ).c_str(), &blobStat ) != 0;
+}
+
+// A cold root's call abstains at once: its parent closes its pipe ends, hands the child off, and records cause=cold.
+inline void deferCold( ChildPipes& pipes, long long childPid, const WarmPaths& paths, int deadlineMs, Clock::time_point t0 )
+{
+    pipes.outW.reset( -1 );
+    pipes.errW.reset( -1 );
+    pipes.upW.reset( -1 );
+    pipes.downR.reset( -1 );
+    handOffChild( pipes, childPid, paths );
+    const long long elapsed = std::chrono::duration_cast<std::chrono::milliseconds>( Clock::now() - t0 ).count();
+    appendMeterRow( paths.rootKey, MeterRow{ "deferred", "cold", deadlineMs, elapsed, -1, -1 } );
+}
+
+// THE FACTS HELPER (ROUTE-HOOK-DELIVER, 2026-12-06). The abstention's git facts are read in a second forked process,
+// forked beside the child and asleep until HALF the deadline, so they are ready at the overrun while the relay goes on:
+// an answer the child sends meanwhile is relayed the moment it arrives, and an answer inside half the deadline (a warm
+// root) ends the helper before it has started a single git child. Read beside every call, their git children competed with the
+// child's own; read synchronously, they held up the relay; read only at the overrun, every abstention ended a second or
+// more past the deadline where a git child costs ~0.2-0.6 s (an endpoint agent checking each exec). The helper's stdout
+// is /dev/null: a hook's `$( … )` waits for every holder of its pipe, and the answer the caller reads is the parent's.
+struct FactsHelper
+{
+    long long          pid = -1;
+    pathguard::OwnedFd docR{ -1 };
+};
+
+// The helper's body: none of the relay's descriptors (a held write end would keep the relay from reading EOF, a held
+// downW the child from reading its 'D'), stdout on /dev/null, asleep until `halfway`, then the facts down `docW`.
+template<class PrepareAbstain>
+[[noreturn]] void runFactsHelper( ChildPipes& pipes, pathguard::OwnedFd& docW, PrepareAbstain& prepareAbstain, Clock::time_point halfway )
+{
+    for( pathguard::OwnedFd* fd : { &pipes.outR, &pipes.outW, &pipes.errR, &pipes.errW, &pipes.upR, &pipes.upW, &pipes.downR, &pipes.downW } )
+    {
+        fd->reset( -1 );
+    }
+    if( const pathguard::OwnedFd devNull( os::open( "/dev/null", O_WRONLY | O_CLOEXEC ) ); devNull.valid() )
+    {
+        os::dup2( devNull.get(), STDOUT_FILENO );   // the copy on STDOUT_FILENO stays; the owner closes the original
+    }
+    if( const auto wait = std::chrono::ceil<std::chrono::milliseconds>( halfway - Clock::now() ).count(); wait > 0 )
+    {
+        sleepMs( int( wait ) );
+    }
+    const std::string doc  = prepareAbstain();
+    std::size_t       sent = 0;
+    while( sent < doc.size() )
+    {
+        const auto n = os::write_nosigpipe( docW.get(), doc.data() + sent, doc.size() - sent );
+        if( n < 0 && errno == EINTR )
+        {
+            continue;
+        }
+        if( n <= 0 )
+        {
+            std::_Exit( 1 );   // the parent has gone (it relayed an answer) or the pipe failed: nothing to finish
+        }
+        sent += std::size_t( n );
+    }
+    std::_Exit( 0 );
+}
+
+template<class PrepareAbstain>
+void startFactsHelper( FactsHelper& helper, ChildPipes& pipes, PrepareAbstain& prepareAbstain, Clock::time_point halfway )
+{
+    int fds[ 2 ] = { -1, -1 };
+    if( os::pipe_cloexec( fds ) != 0 )
+    {
+        return;   // collectFacts reads them synchronously instead
+    }
+    pathguard::OwnedFd docR( fds[ 0 ] );
+    pathguard::OwnedFd docW( fds[ 1 ] );
+    std::fflush( stdout );
+    std::fflush( stderr );
+    const auto pid = os::fork_session();
+    if( pid == 0 )
+    {
+        docR.reset( -1 );
+        runFactsHelper( pipes, docW, prepareAbstain, halfway );
+    }
+    if( pid > 0 )
+    {
+        helper.pid = (long long)pid;
+        helper.docR.reset( docR.release() );
+    }
+}
+
+// The helper's document, or the facts read here when there is no helper or it did not deliver a whole one.
+template<class PrepareAbstain>
+std::string collectFacts( FactsHelper& helper, PrepareAbstain& prepareAbstain )
+{
+    if( helper.pid < 0 )
+    {
+        return prepareAbstain();
+    }
+    std::string doc;
+    char        buf[ 4096 ];
+    for( ;; )
+    {
+        const auto n = os::read( helper.docR.get(), buf, sizeof( buf ) );
+        if( n < 0 && errno == EINTR )
+        {
+            continue;
+        }
+        if( n <= 0 )
+        {
+            break;
+        }
+        doc.append( buf, std::size_t( n ) );
+    }
+    helper.docR.reset( -1 );
+    int       status = 0;
+    os::pid_t reaped = -1;
+    do
+    {
+        reaped = os::waitpid( os::pid_t( helper.pid ), &status, 0 );
+    } while( reaped < 0 && errno == EINTR );
+    helper.pid = -1;
+    if( reaped < 0 || !WIFEXITED( status ) || WEXITSTATUS( status ) != 0 || doc.empty() )
+    {
+        return prepareAbstain();
+    }
+    return doc;
+}
+
+// An answer arrived: the helper's facts are not needed (it is most often still asleep). End it and reap it.
+inline void dropFactsHelper( FactsHelper& helper )
+{
+    if( helper.pid < 0 )
+    {
+        return;
+    }
+    helper.docR.reset( -1 );
+    (void)os::kill( os::pid_t( helper.pid ), SIGKILL );
+    int       status = 0;
+    os::pid_t reaped = -1;
+    do
+    {
+        reaped = os::waitpid( os::pid_t( helper.pid ), &status, 0 );
+    } while( reaped < 0 && errno == EINTR );
+    helper.pid = -1;
 }
 
 // THE ENTRY POINT, called from main() while the process is still single-threaded. Returns the exit code when this
 // process is the PARENT and has answered (the child's answer, or the abstention); nullopt when the caller must run the
-// verb itself: the synchronous fallback, or this process is the child. The abstention comes in two steps so its cost
-// lands in time the parent spends waiting anyway: `prepareAbstain()` returns the document (it runs git for the facts),
-// called right after the fork while the child works; `emitAbstain( doc )` prints it, called only at the overrun.
+// verb itself: the synchronous fallback, or this process is the child. The abstention comes in two steps:
+// `prepareAbstain()` returns the document (it runs git for the facts) and `emitAbstain( doc )` prints it. Prepare runs
+// here when the call abstains at once (busy, lock-wait, a cold root), and in the facts helper once the child is halfway
+// to the deadline without an answer; never beside a child that answers inside half the deadline. Emit runs only when the
+// call abstains.
 template<class PrepareAbstain, class EmitAbstain>
 std::optional<int> superviseHelpTask( const std::string& root, int deadlineMs, PrepareAbstain&& prepareAbstain, EmitAbstain&& emitAbstain )
 {
@@ -578,6 +736,10 @@ std::optional<int> superviseHelpTask( const std::string& root, int deadlineMs, P
     }
     recordCrashedChild( paths, deadlineMs );
     os::unlink( paths.marker.c_str() );   // a new child: an older marker names a pid that is not ours
+    // A cold root abstains at once instead of waiting the deadline out: the facts are read HERE, before the child exists,
+    // so they never compete with its parse, and the child builds the index in the background as an overrun child does.
+    const bool  cold    = isColdRoot( root );
+    std::string coldDoc = cold ? prepareAbstain() : std::string();
 
     ChildPipes pipes;
     std::fflush( stdout );
@@ -609,12 +771,21 @@ std::optional<int> superviseHelpTask( const std::string& root, int deadlineMs, P
     // The parent. Its copy of the lock descriptor closes WITHOUT LOCK_UN: the child shares the open file description,
     // and the flock stays held until the child's copy closes.
     lock.reset( -1 );
-    std::string doc = prepareAbstain();   // the child's output waits in the pipes meanwhile
+    if( cold )
+    {
+        deferCold( pipes, (long long)pid, paths, deadlineMs, t0 );
+        emitAbstain( coldDoc );
+        return 0;
+    }
+    FactsHelper helper;   // the abstention's git facts, read from HALF the deadline on (above)
+    startFactsHelper( helper, pipes, prepareAbstain, t0 + std::chrono::milliseconds( deadlineMs / 2 ) );
     if( const std::optional<int> rc = relayChild( pipes, (long long)pid, deadline ) )
     {
+        dropFactsHelper( helper );
         return rc;
     }
     deferChild( pipes, (long long)pid, paths, deadlineMs );
+    std::string doc = collectFacts( helper, prepareAbstain );
     emitAbstain( doc );
     return 0;
 }

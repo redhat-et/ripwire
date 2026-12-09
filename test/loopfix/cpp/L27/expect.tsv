@@ -1,0 +1,2 @@
+order	class	note
+-	merge-cursor	loopcheck (F) self-check, src/loopfacts.h collectFields: a cursor declared before the walk, only moved forward

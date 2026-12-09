@@ -38,8 +38,9 @@
 
 ; settings constants (r3 q10 — bench/headtohead/r3-headroom-2026-08-03): `PASSWORD_HASHERS = [...]`
 ; at toplevel or class level. (constant) is Ruby's own syntactic class for uppercase-initial names,
-; so a lowercase local `x = 1` (left: (identifier)) can never match; the SCREAMING_SNAKE gate in
-; ingest.cpp (constCaptureNeedsScreamingGate) then drops CamelCase aliases. Unscoped on purpose:
+; so a lowercase local `x = 1` (left: (identifier)) can never match; the SCREAMING_SNAKE gate
+; (LangFacts::constNeedsScreamingGate in langfacts.h, applied by ingest_names.h::dropConstantCapture)
+; then drops CamelCase aliases. Unscoped on purpose:
 ; a method-local constant assignment is a Ruby SyntaxError (dynamic constant assignment), so this
 ; pattern structurally cannot capture locals. Shape verified with --match on the constcheck fixture.
 (assignment

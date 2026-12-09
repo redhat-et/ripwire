@@ -125,6 +125,7 @@ jobs:
   #                         pre-change binary (RIPWIRE_BASE) and skips here, as it does in ci.yml.
   #   docdriftcheck         --doc-drift's parallel index workers.
   #   mergescoutcheck       crossref's git-spawn worker pool.
+  #   qdfilewalkcheck       --quality-delta's per-file walk (quality.h FileWalk on src/qdfilewalk.h): 1, 2 and 8 workers.
   # No gate binds a TSan binary by its own variable (there is no RIPWIRE_TSAN_BIN), and none of these needs a plain
   # binary beside the TSan one: each takes the binary under test as RIPWIRE_BIN.
   #
@@ -367,6 +368,12 @@ jobs:
         if: ${{ !cancelled() && steps.control.outcome == 'success' }}
         timeout-minutes: 20
         run: RIPWIRE_BIN=tsan/ripwire "$RUNNER_TEMP/tsanrun.sh" mergescoutcheck bash test/mergescoutcheck.sh
+
+      - name: Race gate — --quality-delta's per-file walk workers (test/qdfilewalkcheck.sh)
+        id: qdfilewalkcheck
+        if: ${{ !cancelled() && steps.control.outcome == 'success' }}
+        timeout-minutes: 20
+        run: RIPWIRE_BIN=tsan/ripwire "$RUNNER_TEMP/tsanrun.sh" qdfilewalkcheck bash test/qdfilewalkcheck.sh
 
       # What the tracking issue quotes: the ids of the failed steps, and the head of the oldest report file. Base64, so
       # a report's text travels as one opaque line and is decoded into a file on the other side, never into a command.
