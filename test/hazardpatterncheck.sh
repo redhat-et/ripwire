@@ -32,7 +32,7 @@
 #       line of 2^32+33 as 33 and joined a finding to a site that is not there (withprofilecheck.sh arm 8).
 #   (D) A DECODED VALUE NARROWED WITHOUT A CHECK. `std::uint16_t( r.u32() )`: a cast to a narrower integer of a
 #       reader call (or a local assigned from one, with no comparison on it in between). The writer never stores a
-#       value the field cannot hold, so one that does not fit is corruption, refused by ByteR::u16Of32( ) (fitsBelow is a bound). Red on
+#       value the field cannot hold, so one that does not fit is corruption, refused by a checked reader such as RowR::varint<T>( ) (fitsBelow is a bound). Red on
 #       the base: readDef's five u16 fields and readRef's argCount.
 #   (E) RAW ACQUISITIONS crashsweepcheck's S2 does not name: descriptors (socket, ::accept, pipe, dup, kqueue …),
 #       heap (malloc family, a non-placement `new`), and tree-sitter handles (ts_parser_new, ts_query_new,
@@ -596,7 +596,7 @@ WHAT = {"a": "builds an enum from a byte reader — use ByteR::enumU8<E>( count 
         "b1": "has a catch handler that records nothing",
         "b2": "throws with no try around it in its own function",
         "c": "calls a throwing (or overflow-undefined) standard API — use the error_code / from_chars spelling",
-        "d": "narrows a decoded value with no check — use a checked reader (ByteR::u16Of32)",
+        "d": "narrows a decoded value with no check — use a checked reader (RowR::varint<T>)",
         "e": "acquires a raw resource with no RAII owner — give it one"}
 for rule, keyCols in (("a", 3), ("b1", 3), ("b2", 2), ("c", 3), ("d", 3), ("e", 3)):
     seen = rows(os.path.join(out, rule + ".tsv"))

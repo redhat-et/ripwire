@@ -994,14 +994,14 @@ fi
 #
 # The same three runs cover the 16-BIT FIELDS (readDef's ppAlt and params, readRef's argCount — hazardpatterncheck.sh
 # rule D), a varint since format 61: a narrowing read that kept the low bits of 0x10000 would believe a 0, so (a) values
-# 0x10000 and 0xFFFFFFFF must refuse that record (ByteR::vu16), (c) 0xFFFF must be accepted. Those rows are re-encoded
+# 0x10000 and 0xFFFFFFFF must refuse that record (RowR::varint), (c) 0xFFFF must be accepted. Those rows are re-encoded
 # with cacheblob.encode_row and spliced back, every length, offset and digest rebuilt.
 # The same runs cover readDef's PAIR rule paramsMin <= params (B2.2; the extractor never writes a larger minimum, and a
 # too-high one drops a candidate for too few arguments): on the first def with params >= 1, (a) paramsMin = params + 1
 # must refuse that record, (c) paramsMin = params (or 0 where it already equals params) must be accepted.
 # The FLAGS (def.entryDecl, ref.forwarded, ref.trailingLambda, bind.isFromAssignment, ffi.lowConf, include.isAngle) were
 # u8 bytes that had to hold 0 or 1; since format 61 they are presence-mask bits, so the arms move to the mask itself: (a) a
-# bit past the family's last field, and the mask's top bit, must refuse that record (ByteR::maskBelow), (c) the flag
+# bit past the family's last field, and the mask's top bit, must refuse that record (RowR::mask), (c) the flag
 # flipped — another valid mask — must be accepted.
 echo
 echo "=== Part 3: out-of-range enum byte in a checksum-valid ingest-cache record — DEV build ==="
@@ -1091,7 +1091,7 @@ for cls, enum in ENUM_OF.items():
         open(f"{outdir}/{cls}.{tag}.cache", "wb").write(rebuilt_with(off, value))
         print(f"{cls}\t{enum}\t{tag}\t{value}\t{orig}\t{c}")
 # The 16-BIT FIELDS (readDef's ppAlt and params, readRef's argCount) are varints since format 61: a value past 16 bits must
-# refuse the record (ByteR::vu16), 0xFFFF must be accepted. The row is re-encoded with the value, so the field is present.
+# refuse the record (RowR::varint), 0xFFFF must be accepted. The row is re-encoded with the value, so the field is present.
 for cls in ("def.ppAlt", "def.params", "ref.argCount"):
     hit = first_row(cls)
     if hit is None:
@@ -1115,7 +1115,7 @@ else:
         open(f"{outdir}/def.paramsMin.{tag}.cache", "wb").write(rebuilt_row(rec, fam, row, {"paramsMin": value}))
         print(f"def.paramsMin\tpmin\t{tag}\t{value}\t{orig}\t{params}")
 # The FLAGS (a bool the writer stores) are presence bits since format 61, so a flag can no longer hold a 2; the same arms
-# now hold the mask itself: (a) a bit past the family's last field must refuse the record (ByteR::maskBelow) — the first
+# now hold the mask itself: (a) a bit past the family's last field must refuse the record (RowR::mask) — the first
 # bit past it and the top bit of the u64; (c) the flag itself flipped, a different valid mask, must be accepted.
 for cls in ("def.entryDecl", "ref.forwarded", "ref.trailingLambda", "bind.isFromAssignment", "ffi.lowConf", "include.isAngle"):   # def.entryDecl: #452's @main byte (CodeRabbit 6149224310)
     hit = first_row(cls)
