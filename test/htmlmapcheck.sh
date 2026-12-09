@@ -249,6 +249,7 @@ printf 'def f():\n    return g()\n\ndef g():\n    return 1\n' > "$XC/x\"q</scrip
 printf '# </script><img src=x onerror=alert(1)>\n\ntext\n' > "$XC/doc.md"
 XPAGE="$TMP/x.html"
 "$BIN" "$XC" --html --no-cache >"$XPAGE" 2>/dev/null; xrc=$?
+if [ "$xrc" -eq 0 ]; then ok "(X0) the hostile-name --html run exits 0"; else no "(X0) the hostile-name --html run exited $xrc"; fi
 cat >"$TMP/x.py" <<'XPY'
 import json, re, sys
 page, rc = open(sys.argv[1], encoding='utf-8').read(), sys.argv[2]
