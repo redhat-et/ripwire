@@ -38,4 +38,11 @@ harness the file gets read at most once, never twice.
 REFUSE (file byte-identical, same contract as every other refusal above) if an explicit `path` resolves
 outside it — `path outside workspace; start the server on that root or pass an absolute in-root path`.
 Read verbs stay unrestricted at any `path`. A bare `ripwire --mcp` with no startup root is unchanged: every
-verb still requires its own `path`.
+verb still requires its own `path`. A `paths` workspace is judged per member: the refusal names the member that is
+outside, and a subset of a multi-root start's roots is refused too (a server serves the workspace it started on).
+
+**Bare stdio server, edit outside the launch directory:** with no startup root there is no pin, so the edit is applied
+and the answer carries `_out_of_workspace`, a sentence naming the directory that was written (the canonical path, not
+the spelling you passed), the workspace the server assumed at launch, and the remedy (start the server on the tree you
+mean to edit). Read it as "the write happened, in that tree". It appears only when the write landed, never on a refused
+edit, and never for an edit inside the launch directory.

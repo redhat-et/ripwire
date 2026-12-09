@@ -1,52 +1,51 @@
 #!/usr/bin/env bash
-# workspacerootcheck.sh — the gate for per-member containment of `paths[]` workspace KEYS (SBE-F1).
+# workspacerootcheck.sh — the gate for per-member containment of `paths[]` workspace KEYS on the stdio edit pin.
 #
 # THE DEFECT. A `paths:[a, b]` request does not put a path in `path`; it puts the synthetic workspace
-# KEY — the members' real paths joined by '\x1f' with a trailing separator (`mcpWorkspaceKey`,
-# src/mcpindex.h:947). That key is NOT a filesystem path, but the stdio edit-verb pin judged it with
-# `mcpPathInsideRoot` (src/mcp.h:678), a string prefix test. So the FIRST-SORTED member decided for every
+# KEY — the members' real paths joined by '\x1f' with a trailing separator (`mcpWorkspaceKey`, in
+# src/mcpindex.h). That key is NOT a filesystem path, but the stdio edit-verb pin judged it with
+# `mcpPathInsideRoot` (src/mcp.h), a string prefix test. So the FIRST-SORTED member decided for every
 # member: with `[R/a, RR/z]` the key begins with R/a, the prefix matched, the whole request was ADMITTED
 # — and the edit silently rewrote RR/z/victim.c, a tree entirely outside the pinned workspace. No
-# refusal, no disclosure. The member that decides is the one whose LABEL sorts first (workspace.h:164),
-# and `label` is the shortest unique whole-segment SUFFIX of the real path, not the path itself — so
-# argv order cannot move it (that is §2.1's determinism rule, applied to a security decision).
+# refusal, no disclosure. The member that decides is the one whose LABEL sorts first (the label sort in
+# src/workspace.h), and `label` is the shortest unique whole-segment SUFFIX of the real path, not the path
+# itself — so argv order cannot move it (that is the determinism rule, applied to a security decision).
 #
 # THE FIX. Containment is decided per MEMBER at both key-blind gates; a violation refuses -32602 and
 # NAMES the offending member. A single-root non-key path is untouched — it keeps the shipped sentence
 # byte for byte (mcprobustcheck D-2 pins that string).
 #
-# ARMS (all on EDIT verbs — read verbs keep "a request may name any path" on every tier, D4):
+# ARMS (all on EDIT verbs — read verbs keep "a request may name any path" on every tier):
 #   W1  stdio ESCAPE [R/a, RR/z]: refused, names RR/z, victim BYTE-IDENTICAL.   RED at base (served+written)
 #   W2  argv-swap [RR/z, R/a]: SAME verdict AND the same named member as W1.   RED at base x2 — both
 #       orders SERVE the escape (the label sort canonicalizes argv, so one key is built from either
 #       order and the shared verdict is the defect); both refuse naming RR/z post-fix. Invariance is
-#       the POST-fix property, not a base one — described from the Phase-0 probe S2 measurement, which
-#       is the canon for this header: at base S1 and S2 both read SERVED=1 REFUSED=0 WROTE=YES.
+#       the POST-fix property, not a base one.
 #   W3  reason-fix [R/a, T/O1] (outside member's label sorts FIRST): refused at base AND post-fix, but
 #       post-fix it names T/O1 — the refusal must survive the sort variable moving, not depend on it.
 #   W4  all-inside control [R/a, R/b]: SERVED and the edit lands.              GREEN both sides — the fix
-#       must not over-block what already worked (A11's capability, multirootcheck owns it in full).
+#       must not over-block what already worked (multirootcheck's A11 arm owns it in full).
 #   W5  plain outside path (non-key): refused with the SHIPPED sentence, no member clause. Byte-exact.
 #   W6  multi-root-started stdio: `ripwire R/a R/b --mcp` makes defaultRoot ITSELF the key
 #       (mcpStdioPolicy). Its OWN key must still edit — a member-vs-key containment test would refuse
 #       everything and turn a working start into an outage.        GREEN both sides (this is the trap)
 #   W7  HTTP: a `paths` request is refused with the one-workspace sentence, not the "run a second
-#       server for the other tree" misdirection; a PLAIN path keeps the shipped sentence. AC-2'
+#       server for the other tree" misdirection; a PLAIN path keeps the shipped sentence.
 #
-# WHY W7 ASSERTS THE REFUSAL RATHER THAN ADMISSION. The pre-dispatch shape wanted an all-inside
-# workspace ADMITTED over HTTP. It is refused on purpose: §2b pins one listener to ONE workspace
-# (mcp.h:513), --listen advertises a single root (cli.h:5113), and the catalog's root properties are
-# resolved ONCE and "fixed for the listener's life" (mcpserver.h:500-511) — admitting a different
-# workspace per request would let tools/list describe a tree the call is not executing against. What was
-# actually wrong there was the SENTENCE. See the spec's Phase 0 fold and validation/phase0-handback.md §3.
+# WHY W7 ASSERTS THE REFUSAL RATHER THAN ADMISSION. An all-inside workspace could be ADMITTED over HTTP.
+# It is refused on purpose: one listener is pinned to ONE workspace (mcpserver.h §2b), --listen advertises
+# a single root, and the catalog's root properties (pinnedRootHasGit / pinnedRootIsGitDir) are resolved
+# ONCE and fixed for the listener's life — admitting a different workspace per request would let
+# tools/list describe a tree the call is not executing against. What was wrong there was the SENTENCE.
 #
-#   W8  multi-root-started stdio, SUBSET of the startup roots (CodeRabbit, #1025): `ripwire R/a R/b RR/z --mcp`
-#       then `paths:[R/a,R/b]`. Every member is one of the roots the server was started on, so the member
-#       check admits it — but the plain-path fallback then judged the synthetic KEY as a filesystem path
-#       against the startup key and refused -32602, contradicting the member rule. RED before the fix (the
-#       subset was refused), GREEN after. The negatives must still refuse: a subset naming a member OUTSIDE
-#       the startup roots (names it), and a PLAIN outside path (the shipped sentence). The FULL startup
-#       workspace must still be served.
+#   W8  multi-root-started stdio, SUBSET of the startup roots: `ripwire R/a R/b RR/z --mcp` then
+#       `paths:[R/a,R/b]`. No member is outside, so mcpOutOfWorkspaceMember reports none, but the request's
+#       key is not the startup key, so the whole-path test refuses it with the shipped sentence and the file
+#       is untouched. That refusal is INTENTIONAL and fails closed: a server started on a workspace serves
+#       that workspace, and a smaller root set is a different one. The arm pins it so that admitting subsets
+#       later is a deliberate, reviewed change and not a side effect. Beside it: a subset naming a member
+#       OUTSIDE the startup roots is refused naming it, the FULL startup workspace is still served, and a
+#       PLAIN outside path keeps the shipped sentence.
 #
 # Suite mechanics: `bash test/workspacerootcheck.sh [BIN]`; RIPWIRE_BIN honoured; BOTH seams (the
 # multirootcheck trap #20: a relative path must be resolved against $ROOT, or a red-first run silently
@@ -134,7 +133,7 @@ case "$r1" in
     *'-32602'*)
         no "(W1) escape refused but did NOT name RR/z — a caller cannot tell which member escaped: $( printf '%s' "$r1" | head -c 220 )" ;;
     *'"result"'*)
-        no "(W1) escape ADMITTED — the outside member's file was fair game (SBE-F1): $( printf '%s' "$r1" | head -c 200 )" ;;
+        no "(W1) escape ADMITTED — the outside member's file was fair game: $( printf '%s' "$r1" | head -c 200 )" ;;
     *)  no "(W1) unexpected: $( printf '%s' "$r1" | head -c 200 )" ;;
 esac
 [ "$before" = "$after" ] \
@@ -278,21 +277,28 @@ else
 fi
 
 echo
-echo "=== W8 — multi-root-started stdio: a SUBSET of the startup roots is a member-contained workspace ==="
-# Started on THREE roots (R/a, R/b, RR/z); the request names two of them. The startup key is not the request
-# key, so the plain-path fallback must not judge the request key as a path.
+echo "=== W8 — multi-root-started stdio: a SUBSET of the startup roots is REFUSED (fail closed, on purpose) ==="
+# Started on THREE roots (R/a, R/b, RR/z); the request names two of them. The server is pinned to the workspace it was
+# started on, and a subset is a different workspace (a different key). No member is outside, so this is the shipped
+# plain sentence, not the member-naming one.
 mkfixture
 before="$( sha "$TMP/R/a/va.c" )"
 r8="$( edit "$TMP/R/a" "$TMP/R/b" "$TMP/RR/z" -- "[\"$TMP/R/a\",\"$TMP/R/b\"]" va.c uniq_a )"
 after="$( sha "$TMP/R/a/va.c" )"
+m8="$( printf '%s' "$r8" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p' )"
 case "$r8" in
-    *'"result"'*) ok "(W8) subset [R/a,R/b] of a server started on [R/a,R/b,RR/z]: SERVED" ;;
-    *'-32602'*)   no "(W8) subset of the startup roots REFUSED — the plain-path fallback judged the workspace KEY as a path: $( printf '%s' "$r8" | head -c 220 )" ;;
+    *'-32602'*)
+        if [ "$m8" = "$shipped" ]; then
+            ok "(W8) subset [R/a,R/b] of a server started on [R/a,R/b,RR/z]: REFUSED -32602 with the shipped sentence"
+        else
+            no "(W8) subset refused but not with the shipped sentence — got: $( printf '%s' "${m8:-$r8}" | head -c 240 )"
+        fi ;;
+    *'"result"'*) no "(W8) subset of the startup roots was ADMITTED — the pin is no longer the workspace the server started on: $( printf '%s' "$r8" | head -c 220 )" ;;
     *)            no "(W8) subset: unexpected reply: $( printf '%s' "$r8" | head -c 220 )" ;;
 esac
-[ "$before" != "$after" ] \
-    && ok "(W8) the subset edit LANDED on disk (served means written)" \
-    || no "(W8) subset reported no write — R/a/va.c is byte-identical"
+[ "$before" = "$after" ] \
+    && ok "(W8) the refused subset left R/a/va.c BYTE-IDENTICAL" \
+    || no "(W8) R/a/va.c CHANGED under the subset refusal"
 
 mkfixture
 before="$( sha "$TMP/T/O1/vo.c" )"

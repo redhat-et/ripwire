@@ -1,4 +1,4 @@
-### Fixed — the bare-stdio edit tier now says when an edit leaves its workspace
+### Fixed — the bare-stdio edit tier now says when an edit leaves its workspace (#1025, thanks @pt-act)
 
 A bare `ripwire --mcp` with no startup root serves the launch directory as an assumed workspace. On that tier an edit
 verb that named a tree outside it was applied with nothing in the answer saying so: no refusal, and a receipt that
@@ -8,7 +8,8 @@ that root or pass an absolute in-root path`, and the listener refuses with its o
 bare launch, which is the shape a host runs by default, did neither.
 
 It now answers with `_out_of_workspace` beside `_index` and `_fresh`: the target, the workspace the server assumed at
-launch, and the remedy. The edit still applies. The tier is deliberately not pinned into the refusal: it is the soft
+launch, and the remedy. The target is named by the directory that was written, not by the spelling of the request, so
+`../B`, `sub/../../B` and a symlink all read as the same tree. The edit still applies. The tier is deliberately not pinned into the refusal: it is the soft
 tier by design, and a `paths` multi-root workspace is a documented capability: a workspace with a member outside the
 launch directory is refused on the startup-root tier (per member, naming it), so a refusal here would have removed the
 cross-tree form from the one tier that still allows it. Read verbs keep naming any path, on every tier.

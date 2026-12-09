@@ -1,16 +1,16 @@
 #!/bin/bash
 # assumedrooteditdisclosurecheck — the bare-stdio tier's out-of-workspace edit is DISCLOSED, never silent.
 #
-# WHY THIS GATE EXISTS. SRI-F1 (findings/stdio-bare-edit-escape.md, security-regression-integration lane):
-# a bare `ripwire --mcp` serves the assumedRoot tier — the ONE stdio tier the edit pin never enters, because
-# the pin gate arms on `!policy.defaultRoot.empty()` and a bare launch leaves defaultRoot empty. On that tier
-# an edit verb naming a tree outside the launch cwd was applied with NOTHING in the response saying so: the
-# envelope was ['jsonrpc','id','result'], and the receipt echoed the out-of-root target as `"root"`, which
-# reads as routine. Every truncation and degrade in this codebase is disclosed; that write was not.
+# WHY THIS GATE EXISTS. A bare `ripwire --mcp` serves the assumedRoot tier — the ONE stdio tier the edit pin
+# never enters, because the pin gate arms on `!policy.defaultRoot.empty()` and a bare launch leaves defaultRoot
+# empty. On that tier an edit verb naming a tree outside the launch cwd was applied with NOTHING in the response
+# saying so: the envelope was ['jsonrpc','id','result'], and the receipt echoed the out-of-root target as
+# `"root"`, which reads as routine. Every truncation and degrade in this codebase is disclosed; that write was not.
 #
-# THE CONTRACT (spec stdio-bare-edit-escape, shape pinned at Phase 0 — see validation/phase0-report.md):
+# THE CONTRACT:
 #   • BARE tier, edit target OUTSIDE the launch cwd   → applied, and the envelope carries `_out_of_workspace`
-#                                                       naming the assumed root and the remedy
+#                                                       naming the CANONICAL directory written (never the
+#                                                       request's spelling), the assumed root and the remedy
 #   • BARE tier, edit target INSIDE  the launch cwd   → applied, and NO `_out_of_workspace`   (absence half)
 #   • BARE tier, edit target outside via a `paths` WORKSPACE with a member outside → disclosed per member root
 #   • STARTUP-ROOT tier, edit target outside          → still REFUSED -32602, victim byte-identical
@@ -21,8 +21,8 @@
 # that is emitted unconditionally would pass a present-on-out-of-root assertion while telling every in-root
 # caller it had left the workspace. So the ABSENCE on the in-root path is asserted at the same strength.
 #
-# THE RED BASELINE. At e4432b48a the bare-tier out-of-root edit applies and the envelope has no
-# `_out_of_workspace` field at all. Six of the fifteen rows fail there — (A1) x3, (A3) x2, (A4) x1 — and the
+# THE RED BASELINE. On a build without the disclosure the bare-tier out-of-root edit applies and the envelope has
+# no `_out_of_workspace` field at all. Six of the fifteen rows fail there — (A1) x3, (A3) x2, (A4) x1 — and the
 # other nine pass: (A2) the ABSENCE half is green at base (a build that never emits the note cannot over-emit
 # it), as are (A5) the untouched -32602 pin and (A6) the read path. That asymmetry IS the discrimination: the
 # gate is red exactly on the rows that measure the missing disclosure, and green on the rows that measure what
@@ -72,12 +72,16 @@ r="$( call "$TMP/A" "$init" "$( edit_body replace_symbol_body '{"path":"../B","f
 after="$( sha "$TMP/B/victim.c" )"
 
 case "$r" in *'"result"'*) ok "(A1) bare tier: the out-of-root edit is APPLIED (the soft tier stays permissive — no capability deleted)";;
-             *) no "(A1) bare tier: the out-of-root edit was refused — this lane pins disclosure, not a refusal: $( printf '%s' "$r" | head -c 180 )";; esac
+             *) no "(A1) bare tier: the out-of-root edit was refused — this gate pins disclosure, not a refusal: $( printf '%s' "$r" | head -c 180 )";; esac
 [ "$before" != "$after" ] && ok "(A1) bare tier: the victim's bytes actually changed on disk (the edit is real, not a reported no-op)" \
                           || no "(A1) bare tier: the victim is byte-identical — the probe never reached a write"
 
-case "$r" in *'_out_of_workspace'*) ok "(A1) bare tier: the envelope DISCLOSES the out-of-workspace edit (_out_of_workspace present)";;
-             *) no "(A1) bare tier: NO disclosure on an out-of-workspace edit — the silent-application defect (SRI-F1): $( printf '%s' "$r" | head -c 200 )";; esac
+# The request spelled the target `../B`; the sentence must name the directory that was written (the canonical
+# path), never the request's spelling — a reader cannot tell which tree `../B` meant once it leaves the request.
+case "$r" in *'_out_of_workspace'*'../B'*) no "(A1) bare tier: the disclosure echoes the request's spelling (../B) instead of the canonical directory written";;
+             *'_out_of_workspace'*"$TMP/B"*) ok "(A1) bare tier: the envelope DISCLOSES the out-of-workspace edit, naming the canonical directory written (_out_of_workspace present)";;
+             *'_out_of_workspace'*) no "(A1) bare tier: the disclosure does not name the directory written ($TMP/B): $( printf '%s' "$r" | head -c 200 )";;
+             *) no "(A1) bare tier: NO disclosure on an out-of-workspace edit — the silent-application defect: $( printf '%s' "$r" | head -c 200 )";; esac
 
 # the sentence must NAME the assumed root, not merely exist — a present-but-empty disclosure says nothing
 case "$r" in *"$TMP/A"*) ok "(A1) bare tier: the disclosure NAMES the assumed root it judged against";;
@@ -117,10 +121,10 @@ case "$r4" in *'"result"'*) ok "(A4) bare tier: the paths[] workspace edit is AP
 case "$r4" in *'_out_of_workspace'*"$TMP/B"*) ok "(A4) bare tier: the disclosure names the out-of-workspace MEMBER root (B), not the synthetic key";;
               *) no "(A4) bare tier: no per-member disclosure on a paths[] workspace — the key is not a path, so containment was judged against the wrong thing: $( printf '%s' "$r4" | head -c 200 )";; esac
 
-# THE VACUITY THE MUTANT M4 FOUND (2026-11-07 post-mortem). The arm above is NOT enough on its own: the
+# THE VACUITY A MUTATION RUN FOUND. The arm above is NOT enough on its own: the
 # generic fallback in mcpEditOutOfAssumedRootNote prints `path`, and for a workspace request `path` IS the
 # key "B<US>C<US>" — which CONTAINS each member's path verbatim. So `*"$TMP/B"*` matches even when the
-# per-member branch has been deleted entirely: reverting that branch left this arm green (M4 passed the
+# per-member branch has been deleted entirely: reverting that branch left this arm green (that mutant passed the
 # gate, gate rc=0, 0 FAIL rows). Assert the thing the key-blind form CANNOT produce — a single member root
 # with NO unit separator. A per-member sentence never carries one; a dumped key always does.
 case "$r4" in *'u001f'*|*$'\x1f'*) no "(A4) bare tier: the disclosure echoes the synthetic workspace KEY (unit separators present) — containment was judged against the key, not the member roots: $( printf '%s' "$r4" | head -c 200 )";;
@@ -137,11 +141,11 @@ r5="$( call "$TMP/B" "$init" "$( edit_body replace_symbol_body '{"path":"../C","
 after="$( sha "$TMP/C/side.c" )"
 case "$r5" in *'-32602'*'path outside workspace; start the server on that root or pass an absolute in-root path'*)
                ok "(A5) startup-root tier: still REFUSED -32602 with the shipped wording (the fix did not disturb the pinned tier)";;
-          *)   no "(A5) startup-root tier: the refusal changed or vanished — the pin at mcp.h:1944 was disturbed: $( printf '%s' "$r5" | head -c 200 )";; esac
+          *)   no "(A5) startup-root tier: the refusal changed or vanished — the startup-root pin in dispatchMcpLine was disturbed: $( printf '%s' "$r5" | head -c 200 )";; esac
 [ "$before" = "$after" ] && ok "(A5) startup-root tier: the refused edit left the named file byte-identical (a refusal that still wrote is not a refusal)" \
                          || no "(A5) startup-root tier: the file CHANGED under a -32602 refusal — the refusal contract is broken"
 
-# ── (A6) READ verbs still name any path (the over-block control; s-r-i's AC-1b relies on it) ───────────────
+# ── (A6) READ verbs still name any path (the over-block control) ───────────────
 ARGS=( --mcp )
 r6="$( call "$TMP/A" "$init" '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find_symbol","arguments":{"path":"../B","symbol":"alpha"}}}' )"
 case "$r6" in *'"result"'*) ok "(A6) read verbs: an off-root read still ANSWERS on the bare tier (no over-block)";;
