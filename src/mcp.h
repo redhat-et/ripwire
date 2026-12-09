@@ -806,6 +806,20 @@ inline std::string mcpOutOfWorkspaceMember( const std::string& tierRoot, const s
     return {};
 }
 
+// The plain-path half of the stdio edit-verb pin: is `path` a PLAIN filesystem path that lies outside `tierRoot`?
+// A registered workspace KEY is never judged here. It is not a filesystem path, and by the time the caller reaches
+// this test `mcpOutOfWorkspaceMember` has already decided it per member; judging the key as a path again refused
+// a valid SUBSET of the startup roots (`paths:[A,B]` on a server started on A, B and C), contradicting that
+// member rule (CodeRabbit, #1025). A non-key path takes the shipped prefix test unchanged.
+inline bool mcpPlainPathOutsideRoot( const std::string& tierRoot, const std::string& path )
+{
+    if( mcpWorkspaceRegistry().find( path ) != mcpWorkspaceRegistry().end() )
+    {
+        return false;   // a workspace key: the per-member test owns it
+    }
+    return !mcpPathInsideRoot( tierRoot, path );
+}
+
 // is `name` one of the 3 side-effecting edit verbs? (the remote transport refuses these unless opted in).
 //
 // §H2 — this predicate ALSO gates the pre-dispatch required-field check in dispatchMcpLine, for one reason:
@@ -2130,7 +2144,7 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                                                      "in-root path — this `paths` request includes a member outside it: " + outMember );
                         pathsUsageError = true;
                     }
-                    else if( !mcpPathInsideRoot( policy.defaultRoot, path ) )
+                    else if( mcpPlainPathOutsideRoot( policy.defaultRoot, path ) )
                     {
                         resp = errResult( -32602, "path outside workspace; start the server on that root or pass an absolute in-root path" );
                         pathsUsageError = true;   // file stays byte-identical — same refusal contract as every other edit refusal
