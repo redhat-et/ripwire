@@ -124,7 +124,7 @@ same_model()
 }
 cat >"$TMP/fam.py" <<'PYFAM'
 # fam.py SNAP [SNAP2] — decode the MODEL section's side families (warmsnap_model.h writeSideFamilies: includes, constant
-# opens, construct hits, FFI aliases, route defs, route uses). They are found by scanning for the one offset at which
+# opens, construct hits, [the pruned-lex rows, skipped], FFI aliases, route defs, route uses). They are found by scanning for the one offset at which
 # all six parse as well-formed rows whose fileId is below the file count; the streams before them are not decoded.
 # One SNAP: per family, its row count and whether it is in fileId order. Two: per family, EQUAL / PERMUTATION / VALUES.
 import struct, sys
@@ -167,6 +167,18 @@ def rdef( r ):
     f, l, me = r.u( '<IIB' ); return ( f, l, me, r.str(), r.str() )
 def ruse( r ):
     f, l, fr, me = r.u( '<IIIB' ); return ( f, l, fr, me, r.str() )
+def pruned( r, F ):   # MINIFIED-NEUTRAL: writePrunedLexRows sits between the construct-hit flag and the FFI aliases
+    n, = r.u( '<Q' )
+    if n > F: raise ValueError
+    for _ in range( n ):
+        f, dc, dl = r.u( '<IIQ' )
+        if f >= F: raise ValueError
+        k, = r.u( '<Q' )
+        if k > 1 << 20: raise ValueError
+        r.u( '<%dQ' % k )
+        k2, = r.u( '<Q' )
+        if k2 != k: raise ValueError
+        r.u( '<%dI' % k2 )
 NAMES = ( 'includes', 'constOpens', 'constructHits', 'bindingAliases', 'routeDefs', 'routeUses' )
 def decode( p ):
     m = model( p ); F = file_count( m )
@@ -175,6 +187,7 @@ def decode( p ):
             r = Rd( m, at ); fs = [ fam( r, F, inc ), fam( r, F, cop ), fam( r, F, con ) ]
             flag, = r.u( '<B' )
             if flag > 1: raise ValueError
+            pruned( r, F )
             fs += [ fam( r, F, ffi ), fam( r, F, rdef ), fam( r, F, ruse ) ]
         except ( ValueError, struct.error, UnicodeDecodeError ):
             continue
