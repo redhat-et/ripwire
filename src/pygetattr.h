@@ -8,6 +8,9 @@
 //      module-scope display of string literals that nothing writes) or `if name in ("a", "b"):` — and its fall-through path ends in
 //      `raise AttributeError…` (directly, or as the `else:` of a chain of name tests);
 //   2. x appears nowhere in the file as an identifier or inside a string literal or comment (so no name test can match it).
+// and none of three shapes that make the hook answer every name, or raise something else, is present (CR #1023): a `yield` in a hook
+// body (a generator never raises), `AttributeError` named outside a `raise` / `except` line (`AttributeError = RuntimeError`), or
+// `__getattr__` bound by a line other than its `def` (`__getattr__ = lambda key: ...`, an import, `del`, `global`).
 // Anything else, anything this reader does not follow (a one-line def, a nested def, `match`, a test with `or`, a string with an
 // escape), is read as "may answer": the caller keeps today's refusal.
 
@@ -339,6 +342,14 @@ struct GetattrBody
         return false;
     }
 
+    // does any line of block [b, e) say `yield`? The hook is then a generator: calling it returns a generator object for EVERY name
+    // and never raises, whatever its body tests.
+    bool yields( std::size_t b, std::size_t e ) const
+    {
+        return std::any_of( lines.begin() + std::ptrdiff_t( b ), lines.begin() + std::ptrdiff_t( e ),
+                            []( const LogicalLine& l ) { return hasIdentWord( l.text, "yield" ); } );
+    }
+
     // does block [b, e) return (or yield, or define a nested def or class) anywhere outside an `if` / `elif` name test?
     bool unguardedReturn( std::size_t b, std::size_t e ) const
     {
@@ -411,6 +422,43 @@ struct GetattrBody
     }
 };
 
+// does the file name `AttributeError` on a line that is not a `raise` or an `except` clause (`AttributeError = RuntimeError`, an
+// import, `except E as AttributeError`)? The hook's `raise AttributeError` may then raise something else, which the import system
+// does not turn into a submodule load.
+inline bool namesAttributeErrorOutsideRaise( const std::vector<LogicalLine>& lines )
+{
+    return std::any_of( lines.begin(), lines.end(), []( const LogicalLine& l )
+    {
+        if( !hasIdentWord( l.text, "AttributeError" ) )
+        {
+            return false;
+        }
+        const std::size_t as = l.text.rfind( " as " );
+        return startsWithWord( l.text, "except" ) ? as != std::string_view::npos && hasIdentWord( l.text.substr( as ), "AttributeError" )
+                                                  : !startsWithWord( l.text, "raise" );
+    } );
+}
+
+// does a line other than a `def __getattr__` header bind `__getattr__` (an assignment, `globals()["__getattr__"] = …`, an import,
+// `del`, `global`, a `for` / `as` target)? The hook the reader follows may then not be the one Python calls.
+inline bool rebindsHookElsewhere( std::string_view src, const std::vector<LogicalLine>& lines )
+{
+    const GetattrBody hook{ src, lines, "__getattr__" };
+    for( std::size_t i = 0; i < lines.size(); ++i )
+    {
+        const std::string_view t = lines[ i ].text;
+        if( startsWithWord( t, "def" ) || !hasIdentWord( t, "__getattr__" ) )
+        {
+            continue;
+        }
+        if( startsWithWord( t, "import" ) || startsWithWord( t, "from" ) || hook.rebindsParam( i, i + 1 ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // may the module `__getattr__` of the package whose __init__.py text is `src` answer `member` (see the file comment)? True unless proven not.
 inline bool pythonGetattrMayAnswer( std::string_view src, std::string_view member )
 {
@@ -419,6 +467,10 @@ inline bool pythonGetattrMayAnswer( std::string_view src, std::string_view membe
         return true;   // check 2: a name test, a re-export, a MODULE_ATTRS key or a comment may name it
     }
     const std::vector<LogicalLine> lines = logicalLines( src );
+    if( namesAttributeErrorOutsideRaise( lines ) || rebindsHookElsewhere( src, lines ) )
+    {
+        return true;
+    }
     bool                           any   = false;
     for( std::size_t i = 0; i < lines.size(); ++i )
     {
@@ -439,7 +491,7 @@ inline bool pythonGetattrMayAnswer( std::string_view src, std::string_view membe
             return true;   // no parameter read, or a one-line def: not followed
         }
         const GetattrBody body{ src, lines, t.substr( p, q - p ) };
-        if( body.rebindsParam( i + 1, end ) || body.unguardedReturn( i + 1, end ) || !body.endsInAttributeError( i + 1, end ) )
+        if( body.yields( i + 1, end ) || body.rebindsParam( i + 1, end ) || body.unguardedReturn( i + 1, end ) || !body.endsInAttributeError( i + 1, end ) )
         {
             return true;
         }
