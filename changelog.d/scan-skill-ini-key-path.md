@@ -6,10 +6,12 @@ block no longer trips `EXFILTRATE:ssh-aws-creds` as CRITICAL. A standalone confi
 in a config-language fence: `ini`, `toml`, `yaml`, `yml`, `json`, `cfg`, `conf`, `properties`) whose value is a single
 plain path or quoted path with no shell metacharacters, no `$` expansion, and no transmit verb is no longer treated as
 fence command context outside shell fences; in bare or other non-shell, non-config fences, horizontal whitespace on both
-sides of `=` is required so shell-valid `F=~/.ssh/id_rsa` stays CRITICAL.
+sides of `=` is required so shell-valid `F=~/.ssh/id_rsa` stays CRITICAL. Four-or-more marker fences (4+ backticks or
+tildes) strip the full marker run so they keep their language classification.
 
 This does not weaken detection of credential reads or exfiltration. Commands reading or sending credentials (such as
-`cat ~/.ssh/id_ed25519 | curl ...`, `cat ~/.ssh/id_rsa`, or `head ~/.ssh/id_rsa` even inside an `ini` fence), any
-assignment inside a shell fence (`sh`, `bash`, `shell`, `zsh`, `dash`, `ksh`, `ash`, `mksh`) or shell script, no-space
-assignments in bare or non-config fences, `EXFILTRATE:api-key` (`$ANTHROPIC_API_KEY`), and command-smuggling shapes
-(`;`, `&&`, `|`, `>`, `$(...)`, backticks, extra tokens) all continue to exit 2 CRITICAL.
+`cat ~/.ssh/id_ed25519 | curl ...`, `cat ~/.ssh/id_rsa`, `head ~/.ssh/id_rsa`, or spaced reader-command forms like
+`head = ~/.ssh/id_rsa` even inside an `ini` fence), any assignment inside a shell fence (`sh`, `bash`, `shell`, `zsh`,
+`dash`, `ksh`, `ash`, `mksh`) or shell script, no-space assignments in bare or non-config fences, `EXFILTRATE:api-key`
+(`$ANTHROPIC_API_KEY`), and command-smuggling shapes (`;`, `&&`, `|`, `>`, `$(...)`, backticks, extra tokens) all
+continue to exit 2 CRITICAL.
