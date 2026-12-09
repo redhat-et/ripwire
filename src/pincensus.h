@@ -67,14 +67,16 @@ enum class PinMech : std::uint8_t
                         // receiver bound OUTSIDE the indexed tree: a builtin/stdlib name with no in-repo evidence,
                         // an external import binding, or a `super()` whose MRO left the tree). The row exists so
                         // the veto's OWN precision can be measured against SCIP's `@external`.
-    Import       = 10   // an ES named-import binding pinned it: `import { f } from './m.js'` names the module and
+    Import       = 10,  // an ES named-import binding pinned it: `import { f } from './m.js'` names the module and
                         // the export, so the target is READ, not chosen. Deliberately NOT folded into `Binding`:
                         // that label is scored as the A4-R5 cross-language FFI population, and quietly doubling
                         // its membership with a same-language, module-scoped mechanism would change what every
                         // existing reading of `binding=` means — the silent-redefinition failure this instrument
                         // exists to end. It is not `ReceiverRule` either: no receiver, no type, no include graph.
+    Dispatch     = 11   // GO-DISPATCH: >1 non-self targets, NOT a split — a Go interface-typed receiver reaches the interface's
+                        // method and every in-tree implementor's (gomethodset.h GoMethodSets), each one proven by the method-set rule
 };
-constexpr std::uint8_t kPinMechCount = 11;   // one past Import — the census trailer's per-mechanism counter width
+constexpr std::uint8_t kPinMechCount = 12;   // one past Dispatch — the census trailer's per-mechanism counter width
 
 inline const char* pinMechName( std::uint8_t m ) noexcept
 {
@@ -91,6 +93,7 @@ inline const char* pinMechName( std::uint8_t m ) noexcept
         case PinMech::Binding:      return "binding";
         case PinMech::External:     return "external";
         case PinMech::Import:       return "import";
+        case PinMech::Dispatch:     return "dispatch";
     }
     return "?";
 }
@@ -483,7 +486,8 @@ inline bool writePinCensus( const char* path, const PinCensus& pc, const IngestR
     rw::emitRaw( f, "#   SCIP join (buildScipOverlay maps a SCIP definition to a symbol by exact file+line), listed in full.\n" );
     rw::emitRaw( f, "# ids are path::scope::name#NODEID (path::name#NODEID when unscoped) — NEVER a bare name: the\n" );
     rw::emitRaw( f, "#   handle is the join key and is stable across runs of one binary on one corpus, --scip or not.\n" );
-    rw::emitRaw( f, "# mech: unique|qualified|receiver-rule|cone|arity|locality|split|scip|binding|external|import — the stage that DECIDED the site\n" );
+    rw::emitRaw( f, "# mech: unique|qualified|receiver-rule|cone|arity|locality|split|scip|binding|external|import|dispatch — the stage that DECIDED the site\n" );
+    rw::emitRaw( f, "#   dispatch (Go): a receiver typed as an in-tree interface reaches its method and every in-tree implementor's: >1 targets, no split.\n" );
     rw::emitRaw( f, "#   external (Phase 5): the external-name VETO refused the site — an EMPTY target list, no edge; the row is\n" );
     rw::emitRaw( f, "#   scored right iff SCIP's answer is @external (the name was bound outside the indexed tree).\n" );
     rw::emitRaw( f, "# flags: q=qualified r=receiver-rule c=cha-cone a=arity l=locality-tiebreak-fired m=es-import-binding (every stage that fired)\n" );

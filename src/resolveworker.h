@@ -2426,7 +2426,8 @@ struct ResolveWorker : ResolveRefs
             // language through ReceiverEvidence::dispatchReceiverOf — and the types implementing it own the callee's bodies: one,
             // reached through proven edges only, is the edge (via="impl"); otherwise the call declines with exactly that list
             // (gate="iface"). A Rust standard-member name (`clone`, `iter`) on a trait object stays with the std gate below.
-            bool ifaceImpl = false;
+            bool ifaceImpl   = false;
+            bool methodSetAll = false;   // GO-DISPATCH: Go's method-set rule listed the targets, every one an edge (no split, no ladder)
             if( !scipPinned && !canonical && ( !narrowed || narrower.identityDispatchClaimFor( r ) ) )
             {
                 ifaceCand.clear();
@@ -2434,6 +2435,7 @@ struct ResolveWorker : ResolveRefs
                 bool                   statedField = false;   // TS-FIELD-SELF: the receiver is `this.f` with f stated as another type
                 bool                   openList    = false;   // RUST-DYN-NAMESAKE: the candidates are the open trait's visible impl bodies
                 bool                   fieldSplit  = false;   // CPP-PTR-ALIAS: a C++ member's dispatch split (Rule 2b) that must decline
+                bool                   methodSet   = false;   // GO-DISPATCH: the answer is Go's method-set rule's (IfaceDispatchAnswer::methodSet)
                 std::string_view       bound;
                 const bool             cppSplit = narrowed;
                 if( cppSplit )
@@ -2462,12 +2464,19 @@ struct ResolveWorker : ResolveRefs
                     bound       = recv.bound;
                     statedField = !ifaceCand.empty() && recvEv.foreignFieldOwner( r ) != kNoNode;
                     openList    = !ifaceCand.empty() && ans.open;
+                    methodSet   = !ifaceCand.empty() && ans.methodSet;
                 }
                 if( ifaceCand.size() > 1 && std::any_of( ifaceCand.begin(), ifaceCand.end(), [ & ]( NodeId c ) { return !arityCannotTake( r, c ); } ) )
                 {
                     std::erase_if( ifaceCand, [ & ]( NodeId c ) { return arityCannotTake( r, c ); } );   // an arity the call cannot pass is no candidate
                 }
-                if( ifaceCand.size() == 1 && proven && !cppSplit )   // C++ one subclass: class identity's own proven edge, as before
+                if( methodSet )   // GO-DISPATCH: the interface's method and every implementor's, each proven by Go's own rule
+                {
+                    cand.assign( ifaceCand.begin(), ifaceCand.end() );
+                    narrowed     = true;
+                    methodSetAll = true;
+                }
+                else if( ifaceCand.size() == 1 && proven && !cppSplit )   // C++ one subclass: class identity's own proven edge, as before
                 {
                     cand.assign( 1, ifaceCand.front() );
                     narrowed  = true;
@@ -3098,8 +3107,8 @@ struct ResolveWorker : ResolveRefs
             }
             // ---- tier ladder (the name-based fallback) — SKIPPED when SCIP pinned this site, and for Rule 2's class-identity CLAIM (a type fact, not a locality guess)
             const bool identityClaim = narrowed && narrower.identityClaimFor( r );
-            if( !scipPinned && ( r.lang == Lang::Elixir || identityClaim ) ) { tier = cand; }
-            if( !scipPinned && r.lang != Lang::Elixir && !identityClaim )
+            if( !scipPinned && ( r.lang == Lang::Elixir || identityClaim || methodSetAll ) ) { tier = cand; }
+            if( !scipPinned && r.lang != Lang::Elixir && !identityClaim && !methodSetAll )
             {
                 if( cand.empty() )
                 {
@@ -3375,6 +3384,7 @@ struct ResolveWorker : ResolveRefs
             // declaring the member is a genuine split (the shape Rule 2c also keeps whole), not a locality race.
             if( !scipPinned && !bindingPinned && r.lang != Lang::Elixir && tier.size() > 1 && !ing.symbols[ r.fromSymbol ].scope.empty()
              && r.recv != RecvKind::FieldOfThis && r.recv != RecvKind::FieldOfVar && r.recv != RecvKind::SuperObj && !identityClaim
+             && !methodSetAll   // GO-DISPATCH: every implementor runs for some receiver, the caller's neighbour no likelier than another
              && !isJsTsLitRecv( r.recv ) && r.recv != RecvKind::JavaTypeCandidate && !nameOnly   // FE-B: a name-only call keeps every candidate
              && rustPath != ReceiverEvidence::PathOwners::Split   // RUST-PATH-OWNER: same-named types the path cannot tell apart are a genuine split (#74)
              && !templateFamily )   // QUAL-NS-CALL-BIND F4: which member of a template family a dependent `Traits<T>::f()` reaches is T's to say, not locality's
@@ -3601,7 +3611,9 @@ struct ResolveWorker : ResolveRefs
             }
 
             bool splitPick = false;
-            if( !scipPinned && !bindingPinned )   // a SCIP-pinned call is PRECISE — never an ambiguity clue (that is the whole point).
+            // a SCIP-pinned call is PRECISE — never an ambiguity clue (that is the whole point); nor is a Go method-set dispatch: every
+            // target runs for some receiver, by the language's own rule (GO-DISPATCH)
+            if( !scipPinned && !bindingPinned && !methodSetAll )
             {
                 std::uint32_t pickTargets = 0;   // non-self tier survivors = EXACTLY the targets the 1/k edge split spans
                 for( NodeId c : tier )
@@ -3667,8 +3679,12 @@ struct ResolveWorker : ResolveRefs
                 // rules below cannot append more candidates, and on the ES-import path it says nothing about
                 // which stage decided. Reporting `receiver-rule` for a module binding — no receiver, no type,
                 // no include graph — is exactly the mislabel this census exists to prevent.
-                const PinDecision d = classifyPin( scipPinned && !torchOpPinned, bindingPinned, importPinned, nReal, canonical,
-                                                   narrowed && !importPinned, censusCone, censusArity, censusLocality );
+                PinDecision d = classifyPin( scipPinned && !torchOpPinned, bindingPinned, importPinned, nReal, canonical,
+                                             narrowed && !importPinned, censusCone, censusArity, censusLocality );
+                if( methodSetAll && d.mech == PinMech::Split )
+                {
+                    d.mech = PinMech::Dispatch;   // GO-DISPATCH: every target proven by the method-set rule, never a split
+                }
                 out.census.addRow( r.fromSymbol, r.calleeName, d.mech, d.flags, censusPreS6c, nReal, r.line );
                 for( NodeId to : tier )
                 {

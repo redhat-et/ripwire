@@ -31,6 +31,7 @@
 #include "filter.h"   // isTestSymbol — a declined list names the non-test implementors first
 #include "langfacts.h"
 #include "receiverevidence.h"
+#include "gomethodset.h"   // GO-DISPATCH: Go's method-set rule, the dispatch tier's Go list
 #include "smallvec.h"
 
 #include <algorithm>
@@ -58,6 +59,7 @@ struct IfaceDispatchAnswer
     bool                fired  = false;
     bool                proven = false;
     bool                open   = false;   // the list is what the tree shows of an implementors list it cannot close (openTraitAnswer): never a proof
+    bool                methodSet = false;   // GO-DISPATCH: Go's method-set rule decided the list, every member an edge (gomethodset.h)
     std::vector<NodeId> cand;
 };
 
@@ -279,7 +281,7 @@ class IfaceDispatch
 public:
     IfaceDispatch( const IngestResult& ing, const ReceiverEvidence& recvEv, const std::vector<std::vector<NodeId>>& implementors,
                    const std::vector<std::vector<std::uint8_t>>& bound, const std::vector<char>& open )
-        : ing_( ing ), recvEv_( recvEv ), implementors_( implementors ), bound_( bound ), open_( open ), sam_( ing, recvEv )
+        : ing_( ing ), recvEv_( recvEv ), implementors_( implementors ), bound_( bound ), open_( open ), sam_( ing, recvEv ), goSets_( ing, recvEv )
     {
         EXPECTS( bound.empty() || bound.size() == implementors.size(), "buildGraph sizes the bound map with the implementors map" );
         for( const Symbol& s : ing.symbols )
@@ -309,7 +311,20 @@ public:
     IfaceDispatchAnswer answer( NodeId type, std::string_view callee ) const
     {
         IfaceDispatchAnswer out;
-        if( type == kNoNode || type >= ing_.symbols.size() || !dispatchesThrough( type, callee ) )
+        if( type == kNoNode || type >= ing_.symbols.size() )
+        {
+            return out;
+        }
+        // GO-DISPATCH: Go's method-set rule lists the interface's method and every in-tree implementor's: each one an edge
+        if( langFacts( ing_.symbols[ type ].lang ).methodSetDispatch && goSets_.dispatch( type, callee, out.cand ) )
+        {
+            settle( out );
+            out.proven    = out.fired;
+            out.methodSet = out.fired;
+            return out;
+        }
+        out.cand.clear();
+        if( !dispatchesThrough( type, callee ) )
         {
             return out;
         }
@@ -560,6 +575,7 @@ private:
     const std::vector<char>&                      open_;       // graph.h implementorsOpen: a clause names an implementor the map cannot list
     HashMap<std::string, char>                    contract_;   // "Owner::name" of every bodyless member
     SamCounter                                          sam_;   // the SAM count: abstract members per class identity
+    GoMethodSets                                        goSets_;   // GO-DISPATCH: Go's method sets, read on a Go interface-typed receiver's first call
     bool                                                javaInTree_ = false;   // a samLambdas-language symbol exists (a Kotlin SAM can take its lambda)
     HashMap<std::string, std::vector<const Binding*>>   implBlocks_;      // "T\x1fX" → the `impl T for X` blocks (ImplBlock)
     mutable HashMap<NodeId, std::vector<Row>>     memo_;       // T → its closure

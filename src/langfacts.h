@@ -309,6 +309,13 @@ struct LangFacts
     /// candidate is never the only implementor (ifacedispatch.h: a list of two or more is still declined, as a floor).
     bool structuralTyping = false;
 
+    /// Go: a type implements an interface by its METHOD SET alone, and the set is closed under the language's rules (a type's own
+    /// methods, those its embedded fields promote, an embedded interface's), so a call on a receiver typed as an in-tree interface
+    /// reaches the interface's method and the same-named method of every in-tree type whose method set holds the interface's
+    /// methods by name and signature (gomethodset.h GoMethodSets): each one an edge. TypeScript types structurally too, but an
+    /// object literal conforms unnamed, so its list stays a floor and declines.
+    bool methodSetDispatch = false;
+
     /// Java: a lambda or a method reference implements any interface with exactly one abstract method, with no class the index
     /// keeps, so such an interface's implementors list is open (ifacedispatch.h). Kotlin opts in per interface (`fun interface`,
     /// recorded at ingest as an anonymous implementor) and, below, through Java.
@@ -839,7 +846,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::TypeScript, .overloadSignatures = true, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,
       .writtenBindingUndecided = true, .namespaceBodies = true, .objectLiteralMembers = true, .containmentOwners = true,
       .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kTsSubjectKeywords, .subjectImportForm = SubjectImportForm::EsNamed, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiExportWords, .privateWords = kApiPrivateWords, .privateNamePrefix = "#", .membersByOwner = true, .declarationFiles = ".d.ts", .rowsGate = true }, .decoratorForm = DecoratorForm::AtSigil },
-    { .lang = Lang::Go, .structuralTyping = true, .writtenModule = WrittenModuleRule::PackageDir,
+    { .lang = Lang::Go, .structuralTyping = true, .methodSetDispatch = true, .writtenModule = WrittenModuleRule::PackageDir,
       .memberNeverReachesFreeFunction = true, .moduleCallReachesFunctionsOnly = true, .signatureRows = true,
       .testRunnerEntry = TestRunnerEntry::GoTestName, .memberDecl = MemberDecl::NameThenType, .steerDecl = SteerDecl::Go, .assertionCalls = kGoAssertionCalls, .arityReader = ArityReader::Go, .evCounted = true, .legoContract = LegoContract::InterfacesOnly, .subjectDeclKeywords = kGoSubjectKeywords, .parenReceiverSpelling = true, .declTypeSpelling = DeclTypeSpelling::NameThenType, .api = { .mark = ApiMark::CapitalName, .packageDirs = kApiInternalDirs, .packageLine = "package main" } },
     { .lang = Lang::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,

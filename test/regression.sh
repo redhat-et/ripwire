@@ -669,6 +669,7 @@ for _g in \
     gitspawncheck \
     gitstampcheck \
     gitwaitcheck \
+    godispatchcheck \
     goidentitycheck \
     goinstcheck \
     gointerfacecheck \
