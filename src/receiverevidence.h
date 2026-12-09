@@ -4041,7 +4041,7 @@ struct ReceiverEvidence
     // 0; above it a shared-name Go embed's classes (baseHomes), else kNoNode (every class of the name)
     std::span<const NodeId> levelOwners( std::string_view type, std::string_view t, std::size_t depth, NodeId cls ) const
     {
-        const bool goWalk = depth > 0 && !embedHome.empty() && ( cls == kNoNode || ing.symbols[ cls ].lang == Lang::Go );   // embedHome names Go classes
+        const bool goWalk = depth > 0 && !embedHome.empty() && ( cls == kNoNode || langFacts( ing.symbols[ cls ].lang ).embedPromotion );   // embedHome names Go classes
         if( const std::vector<NodeId>* homes = goWalk ? baseHomes( depth == 1 ? type : std::string_view{}, t ) : nullptr; homes != nullptr )
         {
             return *homes;
