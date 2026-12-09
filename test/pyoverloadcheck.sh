@@ -37,7 +37,10 @@ callers(){ ( cd "$FIX" || exit 1; "$BIN" . --no-cache --callers="$2" --legend=co
            if [ "$rc" -ne 0 ] || [ ! -s "$TMP/$1" ]; then no "$1: --callers=$2 failed (rc=$rc), so its arms prove nothing"; : >"$TMP/$1"; fi; }
 row(){ perl -pe 's/<!--.*?-->//g' "$TMP/$1" | grep -o "<s [^>]*n=\"$2\"[^>]*>" | head -1; }
 ofdef(){ printf '%s' "$1" | grep -o 'of_def="[^"]*"'; }
-defs(){ grep -o '<callers [^>]*' "$TMP/$1" | grep -o ' defs="[0-9]*"' | tr -dc 0-9; }
+# defs TAG: defs= on the answer's ripwire.callers/v1 root, or NOTHING. defs= rides every --callers root, so an absent one is a
+# premise failure (a failed or empty run, a changed root), never a count: no default stands in for it.
+defs(){ perl -pe 's/<!--.*?-->//g' "$TMP/$1" | grep -o '<callers schema="ripwire.callers/v1"[^>]*>' | head -1 | grep -o ' defs="[0-9][0-9]*"' | tr -dc 0-9; }
+seen(){ head -c 200 "$TMP/$1" | tr '\n' ' '; }
 
 callers f m/ov.py:f
 callers g m/ov2.py:g
@@ -48,9 +51,10 @@ callers k k
 # arm TAG CALLER WANT_OF_DEF WANT_DEFS: the caller's row carries exactly that of_def=, and the answer still lists every def
 for a in 'f|u|of_def="3"|3' 'g|u2|of_def="3"|3' 'm|um|of_def="3"|3' 'm|umro|of_def="3"|3' 'h|uh|of_def="1~s 2~s"|2' 'k|uk|of_def="1~s 2~s"|3'; do
     IFS='|' read -r t c w n <<<"$a"; set -- "$t" "$c" "$w" "$n"; r=$( row "$1" "$2" ); o=$( ofdef "$r" ); d=$( defs "$1" ); judged=$(( judged + 1 ))
-    if [ -z "$r" ]; then no "$2: no row in the $1 answer (the arm judged nothing)"
-    elif [ "$o" = "$3" ] && [ "${d:-0}" = "$4" ] && ! printf '%s' "$r" | grep -q 'via="name"'; then ok "$2: $o with defs=$d (row: $r)"
-    else no "$2: expected $3 with defs=$4, got ${o:-no of_def} with defs=${d:-0} (row: $r)"; sed 's/^/        | /' "$TMP/$1"; echo; fi
+    if [ -z "$d" ]; then no "$2: premise: the $1 answer has no defs= on a ripwire.callers/v1 root (saw: '$( seen "$1" )')"
+    elif [ -z "$r" ]; then no "$2: no row in the $1 answer (the arm judged nothing)"
+    elif [ "$o" = "$3" ] && [ "$d" = "$4" ] && ! printf '%s' "$r" | grep -q 'via="name"'; then ok "$2: $o with defs=$d (row: $r)"
+    else no "$2: expected $3 with defs=$4, got ${o:-no of_def} with defs=$d (row: $r)"; sed 's/^/        | /' "$TMP/$1"; echo; fi
 done
 
 # determinism and warm == cold on the PY4 answer
