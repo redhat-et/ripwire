@@ -216,16 +216,47 @@ struct CodeScanOptions
     bool singleQuoteStrings      = false;   // `'` opens a string literal, not a char literal (Python, Ruby, the JS family)
     bool slashComments           = true;    // `//` to EOL and `/* … */` are comments (off: Python's `//` is floor division)
     bool tripleQuoteStrings      = false;   // `"""…"""` / `'''…'''` is one string to its closing triple (Python)
+    bool nestedBlockComments     = false;   // `/* a /* b */ c */` is ONE comment: each `/*` needs its own `*/` (Rust, Swift, Kotlin, Dart)
 };
 
+// The languages whose block comments nest. In C, C++ and the Java family the first `*/` closes the comment, so the code after
+// `/* a /* b */` is live there and must stay so.
+inline constexpr Lang kNestedBlockCommentLangs[] = { Lang::Rust, Lang::Swift, Lang::Kotlin, Lang::Dart };
+constexpr bool nestsBlockComments( Lang lang ) noexcept
+{
+    return std::ranges::find( kNestedBlockCommentLangs, lang ) != std::ranges::end( kNestedBlockCommentLangs );
+}
+
 // The scanner options for `lang`'s comment and string rules, in ONE place (the two consumers that read string literals spelled the
-// same five fields: graph.h identifierTokenCountExceeds, forcallerhop.h forBodyHoldsTaskMessage). Python: `//` is floor division, not a
+// same six fields: graph.h identifierTokenCountExceeds, forcallerhop.h forBodyHoldsTaskMessage). Python: `//` is floor division, not a
 // comment, and `"""`/`'''` open one triple-quoted string; `#` comments and `'` strings per the two language masks above.
 inline CodeScanOptions stringAwareScanOptions( Lang lang, bool munchMultiByteOperators ) noexcept
 {
     return CodeScanOptions{ .stripHashComments = usesHashLineComments( lang ), .munchMultiByteOperators = munchMultiByteOperators,
                             .singleQuoteStrings = usesSingleQuoteStrings( lang ), .slashComments = lang != Lang::Python,
-                            .tripleQuoteStrings = lang == Lang::Python };
+                            .tripleQuoteStrings = lang == Lang::Python, .nestedBlockComments = nestsBlockComments( lang ) };
+}
+
+// The byte just past the block comment that opens at `open` (`/*`), or the end of `span` when it never closes. Nested: every
+// `/*` opens one more level and every `*/` closes one (nestsBlockComments); flat: the first `*/` closes it.
+inline std::size_t blockCommentEnd( std::string_view span, std::size_t open, bool nested ) noexcept
+{
+    const std::size_t n = span.size();
+    if( !nested )
+    {
+        const std::size_t close = strkern::find( span, "*/", open + 2 );
+        return close == std::string_view::npos ? n : close + 2;
+    }
+    std::size_t level = 1;
+    std::size_t i     = open + 2;
+    while( i + 1 < n && level > 0 )
+    {
+        const bool opens  = span[i] == '/' && span[i + 1] == '*';
+        const bool closes = span[i] == '*' && span[i + 1] == '/';
+        level             = opens ? level + 1 : ( closes ? level - 1 : level );
+        i += ( opens || closes ) ? 2 : 1;
+    }
+    return level > 0 ? n : i;
 }
 
 template<typename Sink>
@@ -280,8 +311,7 @@ inline void scanCodeTokens( const std::string& src, std::size_t a, std::size_t b
         }
         if( options.slashComments && c == '/' && i + 1 < n && src[i + 1] == '*' )
         {
-            const std::size_t close = strkern::find( span, "*/", i + 2 );
-            i                       = close == std::string_view::npos ? n : close + 2;
+            i = blockCommentEnd( span, i, options.nestedBlockComments );
             continue;
         }
         if( stripHashComments && c == '#' )

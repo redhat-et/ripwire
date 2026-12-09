@@ -49,7 +49,7 @@ inline constexpr Travels kTravels[] = {
     { "skip bytes= next=;", { "<fold", "<slice", "<skip", "sigs_next=" } },          // the fold legend's last piece: it also defines sigs_next=
     { "; b follow_of=W:", { "follow_of=", "<follow_cut" } },                         // kForCompactFoldFollowLegend
     { "; d mem= ", { "mem=", "mem_more=" } },                                        // formembers.h kForCompactMemberNamesLegend
-    { "; d defines= ", { "defines=", "defines_more=" } },                              // formacrodefines.h kForCompactMacroDefinesLegend
+    { "; d defines= ", { "defines=", "defines_more=", "defines_unread=" } },     // formacrodefines.h kForCompactMacroDefinesLegend
     { "; c via=name:", { "via=" } },                                                 // graphlegend.h kForCompactViaNameClause
     { "; c prov=split:", { "prov=" } },                                              // kForCompactSplitClause
     { " h value_refs=N:", { "value_refs=" } },                                       // kForHopValueRefsClause

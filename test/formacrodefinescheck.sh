@@ -18,6 +18,12 @@
 #   A3 [P] hostile: a lone `{`/`}` inside a string literal, a line comment and a block comment do not shift the depth —
 #          the item after them is still listed (this is what reading through clones.h scanCodeTokens buys)
 #   A4 [P] the cap, READ FROM src/formacrodefines.h: 12 top-level items print kForMacroDefinesCap names and defines_more="4"
+#   A5 [P] rules: a matcher's words are not items, a nested block comment hides what it holds, `static mut`/`const unsafe fn`
+#          list the NAME not the modifier, `macro_rules! inner` lists inner and `macro_rules! $name` lists nothing
+#   A6 [P] capdup: a name two arms both mint past the cap counts ONCE in defines_more= (distinct names, not occurrences)
+#   (no arm for defines_unread="1": the CLI cannot reach it on purpose. A warm run re-crawls a file it cannot read, or whose
+#   size moved, so the row is gone before the splice runs; only a file changed between the crawl and the splice reaches it.
+#   Its DISCLOSE site is listed by test/selfcheckcheck.sh, and the legend clause that names it rides with defines=.)
 #   B1 [G] the fold serves the macro's body (the default run): no defines= on it
 #   B2 [G] a function row in the same answer never carries defines=
 #   F1 [G] RIPWIRE_NO_MACRO_DEFINES=1: no defines=, no clause; --json carries none. Positive twin: unset, both are present
@@ -46,7 +52,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 FIX="$ROOT/test/formacrodefinesfix"
-for d in plain depth hostile cap; do [ -d "$FIX/$d" ] || { echo "fixture $FIX/$d missing"; exit 2; }; done
+for d in plain depth hostile cap rules capdup; do [ -d "$FIX/$d" ] || { echo "fixture $FIX/$d missing"; exit 2; }; done
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"; mkdir -p "$HOME"
 Q="the tool table the macro mints"
@@ -64,7 +70,7 @@ run(){ # run <fixture> <outfile> [extra env assignments...]
 }
 unfolded(){ run "$1" "$2" RIPWIRE_NO_BODY_FOLD=1 RIPWIRE_NO_BODY_SLOT=1; }
 
-for fx in plain depth hostile cap; do
+for fx in plain depth hostile cap rules capdup; do
     unfolded "$fx" "$TMP/$fx.xml"
     [ -s "$TMP/$fx.xml" ] || { no "$fx: empty answer"; }
 done
@@ -89,6 +95,7 @@ want = {
     'plain':   'ALL_TOOL_NAMES,tool_supports_provider,ToolTable',
     'depth':   'ALL_TOOL_NAMES,built_in_tools',
     'hostile': 'OPENER,CLOSER,after_the_braces',
+    'rules':   'COUNTER,unsafe_tool,inner,real_tool',
 }
 for fx, expect in want.items():
     t, rows, hit = one( f'{tmp}/{fx}.xml' )
@@ -118,6 +125,17 @@ else:
     want_more = str( 12 - cap )
     good = len( got ) == cap and more == want_more and got[0] == 'SLOT_00'
     print( ( 'PASS' if good else 'FAIL' ) + f' A4-cap: {len(got)} names (cap {cap}), defines_more={more} (want {want_more}), first={got[0] if got else None}' )
+
+# A6: distinct names past the cap, counted once each
+t, rows, hit = one( f'{tmp}/capdup.xml' )
+if len( hit ) != 1:
+    print( f'FAIL A6-capdup: {len(hit)} rows carry defines=, want exactly 1' )
+else:
+    got  = hit[0]['defines'].split( ',' )
+    more = hit[0].get( 'defines_more' )
+    want_more = str( 13 - cap )   # 13 distinct names: SLOT_00..SLOT_10, EXTRA_A (twice), SLOT_11
+    good = len( got ) == min( cap, 13 ) and more == want_more and len( set( got ) ) == len( got )
+    print( ( 'PASS' if good else 'FAIL' ) + f' A6-capdup: {len(got)} names, defines_more={more} (want {want_more}: a repeat past the cap counts once)' )
 
 # B2: a non-macro row never carries defines=
 for fx in ( 'plain', 'cap' ):
@@ -192,9 +210,12 @@ else
     ok "F1: the handle unset carries defines= and its clause, RIPWIRE_NO_MACRO_DEFINES=1 drops both"
 fi
 # F1 --json
-RIPWIRE_NO_BODY_FOLD=1 RIPWIRE_NO_BODY_SLOT=1 "$BIN" "$FIX/plain" --for="$Q" --json >"$TMP/plain.json" 2>/dev/null || true
+RIPWIRE_NO_BODY_FOLD=1 RIPWIRE_NO_BODY_SLOT=1 "$BIN" "$FIX/plain" --for="$Q" --json >"$TMP/plain.json" 2>/dev/null; jrc=$?
 if ! grep -q 'defines="' "$TMP/plain.xml"; then
     no "F1-json: the XML twin of this question carries no defines= — the --json half proves nothing"
+elif [ "$jrc" -ne 0 ] || ! python3 -I -c 'import json, sys; json.load( open( sys.argv[1] ) )' "$TMP/plain.json" 2>/dev/null; then
+    # an empty or broken --json answer carries no defines= either: absence proves nothing until the answer itself is sound
+    no "F1-json: --json exited $jrc or wrote no valid JSON — the absence check cannot judge it"
 elif grep -q '"defines"' "$TMP/plain.json" || grep -q 'defines=' "$TMP/plain.json"; then
     no "F1-json: --json carries defines= (the posture excludes it)"
 else
@@ -212,7 +233,7 @@ else
     no "X1: two runs differ"
 fi
 if command -v xmllint >/dev/null 2>&1; then
-    for f in plain depth hostile cap; do
+    for f in plain depth hostile cap rules capdup; do
         if xmllint --noout "$TMP/$f.xml" 2>/dev/null; then ok "X2-$f: well-formed"; else no "X2-$f: xmllint rejected the answer"; fi
     done
 else
