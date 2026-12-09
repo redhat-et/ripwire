@@ -301,6 +301,7 @@ for _g in \
     abiarchretirecheck \
     abicheck \
     accessshapecheck \
+    ackhintcheck \
     ackonlycheck \
     actkeepcheck \
     actlinecheck \

@@ -2877,6 +2877,47 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
     }
 }
 
+// ACK-ONLY-DISCOVERY (#1027): a reporter acked 23 rows to accept one, because bare --quality-ack accepts the whole report and the
+// narrowing flag sat in the help. When the gating rows name at most kAckHintIds canonical ids, a second stderr line prints the
+// narrow ack ready to paste: the ids as --ack-only= matches them (the rows' own display spelling, a substring of the stored id).
+// Nothing when nothing gates, when this run is itself an ack, or when an id cannot be one comma-list item (a clone row's member
+// set, an empty id). It never acks: the reader still writes the reason.
+inline constexpr std::size_t kAckHintIds = 3;
+inline void emitQdAckHintLine( const std::vector<rw::quality::Regression>& regs, const std::string& deltaRoot )
+{
+    std::vector<std::string> ids;
+    for( const rw::quality::Regression& r : regs )
+    {
+        if( !rw::quality::rowGates( r ) )
+        {
+            continue;
+        }
+        std::string id = rw::quality::displaySym( r.sym, deltaRoot );
+        if( id.empty() || id.find_first_of( ", " ) != std::string::npos )
+        {
+            return;
+        }
+        if( std::ranges::find( ids, id ) == ids.end() )
+        {
+            ids.push_back( std::move( id ) );
+        }
+        if( ids.size() > kAckHintIds )
+        {
+            return;
+        }
+    }
+    if( ids.empty() )
+    {
+        return;
+    }
+    std::string list;
+    for( const std::string& id : ids )
+    {
+        list.append( list.empty() ? "" : "," ).append( id );
+    }
+    rw::emitTo( stderr, "ripwire: to accept only these, not the whole report: --quality-ack=\"<reason>\" --ack-only={}\n", list );
+}
+
 // A present-only JSON string member of a --quality-delta row: `,"name":"value"` when `v` is non-empty, empty otherwise.
 inline std::string presentJsonMember( std::string_view name, const std::string& v )
 {
@@ -3445,6 +3486,10 @@ void emitQdStderrLines( const QdReport& rep )
     // §A4 (minor): emitted BEFORE the format fork — the line is about the EXIT CODE, which both formats share, so it
     // belongs to neither (under --json the fork used to return first, and a script reading `$?` got no subject).
     emitQdGatingLine( c.basis.regs, rep.counts.gating, c.basis.deltaRoot );
+    if( rep.counts.gating != 0 && !c.cfg.qualityAck && c.cfg.qualityAckReason.empty() )
+    {
+        emitQdAckHintLine( c.basis.regs, c.basis.deltaRoot );   // ACK-ONLY-DISCOVERY (#1027)
+    }
 }
 
 // ── the ROW MODEL: one --quality-delta row's printed facts, decided once for the XML and JSON emitters ─────────────────

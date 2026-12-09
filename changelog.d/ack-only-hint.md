@@ -1,0 +1,3 @@
+### Fixed — `--quality-delta` prints the narrow ack when one or a few symbols gate (#1027, thanks @muayyad-alsadi)
+
+`--quality-ack` accepts every finding on screen, so accepting one deliberate change could accept the rest; `--ack-only` narrows it but was easy to miss. When `--quality-delta` exits 2 and its gating findings name at most 3 symbols, it now prints, on stderr after the gating line, the command that accepts only those: `ripwire: to accept only these, not the whole report: --quality-ack="<reason>" --ack-only=<ids>`. The `--quality-ack` help line names `--ack-only` too. Output is unchanged when nothing gates or when more symbols gate.
