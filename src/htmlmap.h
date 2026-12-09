@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>   // std::getenv / std::strtoull — the (G3) budget test hook
 #include <string>
 #include <string_view>
 #include <vector>
@@ -584,7 +585,14 @@ inline MapSizes writeMapPayload( std::FILE* out, const IngestResult& ing, const 
     std::string       syms  = buildSymStream( ing, mi, facts, nameLayer.nameOf, std::vector<std::uint8_t>( mi.bySid.size(), 1 ) );
     const std::size_t fixed = tree.dirNames.size() + tree.dirPar.size() + tree.fileNames.size() + tree.fileMeta.size() + fedges.size()
                             + nameLayer.names.size() + syms.size();
-    const std::vector<std::uint8_t> keep = chooseCallLists( g, mi, facts, budget > fixed ? budget - fixed : 0 );
+    // Test hook (test/htmlmapcheck.sh (G3)): RIPWIRE_TEST_HTML_MAP_EDGE_BUDGET=N spends N characters on the call lists, so the
+    // fixture corpus reaches the budget cut a large repository reaches at kHtmlPageBudgetBytes.
+    std::size_t edgeBudget = budget > fixed ? budget - fixed : 0;
+    if( const char* knob = std::getenv( "RIPWIRE_TEST_HTML_MAP_EDGE_BUDGET" ); knob != nullptr && *knob != '\0' )
+    {
+        edgeBudget = std::size_t( std::strtoull( knob, nullptr, 10 ) );
+    }
+    const std::vector<std::uint8_t> keep = chooseCallLists( g, mi, facts, edgeBudget );
     if( std::find( keep.begin(), keep.end(), std::uint8_t( 0 ) ) != keep.end() )
     {
         syms = buildSymStream( ing, mi, facts, nameLayer.nameOf, keep );
@@ -644,8 +652,8 @@ inline constexpr char kScriptMap[] = R"JS(
   };
   // skip k varints: every varint ends on exactly one terminal digit, so this counts terminals
   MapCursor.prototype.skip = function(k) {
-    var s = this.s, p = this.p;
-    while (k > 0) { if (mapLut[s.charCodeAt(p++)] < MAP_HALF) { k--; } }
+    var s = this.s, p = this.p, n = s.length;
+    while (k > 0 && p < n) { if (mapLut[s.charCodeAt(p++)] < MAP_HALF) { k--; } }   // a short stream ends the skip, never the tab
     this.p = p;
   };
   function unzig(z) { return (z % 2) ? -(z + 1)/2 : z/2; }

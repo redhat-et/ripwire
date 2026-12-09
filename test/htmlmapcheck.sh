@@ -39,8 +39,8 @@ command -v python3 >/dev/null || { echo "htmlmapcheck: python3 required"; exit 2
 echo "htmlmapcheck: BIN=$BIN  CORPUS=$CORPUS"
 
 PAGE="$TMP/page.html"
-"$BIN" "$CORPUS" --html --no-cache >"$PAGE" 2>/dev/null
-[ -s "$PAGE" ] || { echo "htmlmapcheck: --html produced no page"; exit 2; }
+"$BIN" "$CORPUS" --html --no-cache >"$PAGE" 2>/dev/null; prc=$?
+[ "$prc" -eq 0 ] && [ -s "$PAGE" ] || { echo "htmlmapcheck: --html exited $prc with $( wc -c <"$PAGE" | tr -d ' ' ) B"; exit 2; }
 
 # ── the decoder: the page's own format, re-implemented. Prints PASS/FAIL lines; exit 1 on any FAIL. ──
 cat >"$TMP/decode.py" <<'PY'
@@ -140,6 +140,17 @@ if mode == 'edges':
     out(len(cross) > 0 and agg == cross, '(E3) the %d file-to-file weights are exactly the %d cross-file pairs the call lists hold' % (len(agg), len(cross)))
     out(info['keptSrc'] == info['syms'] and info['budget'] == 30000000,
         '(G1) budget %d B stated; on this corpus every call list fits (%d of %d sources kept)' % (info['budget'], info['keptSrc'], info['syms']))
+if mode == 'budget':
+    # (G3) a page cut by the budget: every symbol flagged 'call list left out' HAS a non-empty list on the uncut page
+    full = open(sys.argv[4], encoding='utf-8').read()
+    m = re.search(r'const MAP_EDGES = (.*?);\n', full); fes = list(stream(json.loads(m.group(1)))) if m else []
+    i = 0; src = -1; has = set()
+    while i < len(fes):
+        src += fes[i] + 1; n = fes[i + 1]; i += 2 + n; has.add(src)
+    offs = [s for s, r in enumerate(recs) if r[4]]
+    out(info['keptSrc'] < info['syms'] and len(offs) > 0, '(G3) premise: the budget cut %d of %d sources (%d flagged left out)' % (info['syms'] - info['keptSrc'], info['syms'], len(offs)))
+    wrong = [recs[s][1] for s in offs if s not in has]
+    out(len(offs) > 0 and not wrong, '(G3) every flagged symbol has calls to leave out (%d leaves flagged: %s)' % (len(wrong), ', '.join(wrong[:5])))
 if mode == 'b2':
     want = sys.argv[4]; focus = const('FOCUS')
     out(focus is not None and focus >= 0 and recs[focus][1] == want, '(B4) FOCUS opens the page on %s in the map' % want)
@@ -226,11 +237,52 @@ else
 fi
 [ "$judgedStatic" -gt 0 ] || no "(H0) premise: no static arm judged anything"
 
+# ── (G3) the budget cut, forced small on the fixture (RIPWIRE_TEST_HTML_MAP_EDGE_BUDGET) ──
+BPAGE="$TMP/budget.html"
+RIPWIRE_TEST_HTML_MAP_EDGE_BUDGET=8 "$BIN" "$CORPUS" --html --no-cache >"$BPAGE" 2>/dev/null; brc=$?
+if [ "$brc" -eq 0 ] && [ -s "$BPAGE" ]; then python3 "$TMP/decode.py" "$BPAGE" "$CORPUS" budget "$PAGE" || fail=1
+else no "(G3) premise: the budget-cut --html run exited $brc with $( wc -c <"$BPAGE" | tr -d ' ' ) B"; fi
+
+# ── (X) hostile names: a path segment and a heading that try to close the <script> and break the string tables ──
+XC="$TMP/xcorpus"; mkdir -p "$XC/x\"q</script>" || exit 2
+printf 'def f():\n    return g()\n\ndef g():\n    return 1\n' > "$XC/x\"q</script>/a<b>.py"
+printf '# </script><img src=x onerror=alert(1)>\n\ntext\n' > "$XC/doc.md"
+XPAGE="$TMP/x.html"
+"$BIN" "$XC" --html --no-cache >"$XPAGE" 2>/dev/null; xrc=$?
+cat >"$TMP/x.py" <<'XPY'
+import json, re, sys
+page, rc = open(sys.argv[1], encoding='utf-8').read(), sys.argv[2]
+opens, closes = len(re.findall(r'<script', page, re.I)), len(re.findall(r'</script', page, re.I))
+def const(n):
+    m = re.search(r'const ' + n + r' = (".*?");\n', page)
+    return None if m is None else json.loads(m.group(1)).split('\n')
+names, files, dirs = const('MAP_NAMES'), const('MAP_FILES'), const('MAP_DIRS')
+ok1 = rc == '0' and opens > 0 and opens == closes
+print(('  PASS  ' if ok1 else '  FAIL  ') + '(X1) rc=%s: %d <script openings, %d closings — no name closes the element early' % (rc, opens, closes))
+ok2 = names is not None and '</script><img src=x onerror=alert(1)>' in names and files is not None and 'a<b>.py' in files \
+      and dirs is not None and 'x"q<' in dirs and 'script>' in dirs
+print(('  PASS  ' if ok2 else '  FAIL  ') + '(X2) the hostile heading, file and directory names round-trip through the string tables verbatim')
+sys.exit(0 if ok1 and ok2 else 1)
+XPY
+python3 "$TMP/x.py" "$XPAGE" "$xrc" || fail=1
+sed 's#\\u003c/script\\u003e#</script>#' "$XPAGE" >"$TMP/xmut.html"   # (Xm) one name written unescaped
+if python3 "$TMP/x.py" "$TMP/xmut.html" 0 >/dev/null; then no "(Xm) MUTANT CONTROL VACUOUS: a raw </script> in a name still passes (X1)"
+else mutants=$(( mutants + 1 )); ok "(Xm) a name written with a raw </script> turns (X1) red"; fi
+inbody linkTo 'escHtml\(text\)' 'escHtml(text)' "(X3) every map link escapes its text before it reaches innerHTML"
+
+# ── (K) the page's varint skip stops at the stream's end (MapCursor.prototype.skip): a short or damaged stream ends the skip,
+# never the tab (an unbounded `while (k > 0)` reads past the string forever). Pinned on the shipped page; (Km) the loop
+# without its bound must turn the pin red.
+KPIN='while (k > 0 && p < n)'
+if grep -qF "$KPIN" "$PAGE"; then ok "(K) the page's MapCursor.skip loop is bounded by the stream length"; else no "(K) the page's MapCursor.skip loop has no stream bound ('$KPIN' missing)"; fi
+sed 's/while (k > 0 \&\& p < n)/while (k > 0)/' "$PAGE" >"$TMP/kmut.html"
+if grep -qF "$KPIN" "$TMP/kmut.html"; then no "(Km) MUTANT CONTROL VACUOUS: the unbounded loop still matches (K)"; else mutants=$(( mutants + 1 )); ok "(Km) the skip loop without its bound turns (K) red"; fi
+
 # ── (B) B2: --html --query=X ──
 QSYM=total_area
 QPAGE="$TMP/q.html"
-"$BIN" "$CORPUS" --html --query="$QSYM" --no-cache >"$QPAGE" 2>/dev/null
-if [ -s "$QPAGE" ] && grep -q '"label":"'"$QSYM"'"' "$QPAGE"; then
+"$BIN" "$CORPUS" --html --query="$QSYM" --no-cache >"$QPAGE" 2>/dev/null; qrc=$?
+if [ "$qrc" -eq 0 ] && [ -s "$QPAGE" ] && grep -q '"label":"'"$QSYM"'"' "$QPAGE"; then
     python3 "$TMP/decode.py" "$QPAGE" "$CORPUS" b2 "$QSYM" || fail=1
 else
     no "(B0) premise: --query=$QSYM produced no page naming $QSYM"
