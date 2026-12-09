@@ -290,6 +290,8 @@ def read_record(blob, off, length):
             row = READERS[fam](r, rec.strings, cur, len(rec.dict))
             row["@"]["row"], row["@"]["cursor"] = (start, r.p), before
             rows.append(row)
+    if len(rec.rows["prunedLex"]) > 1:
+        raise LayoutError("record %r carries %d pruned-lex rows; the writer emits at most one" % (rec.rel, len(rec.rows["prunedLex"])))
     if r.p != off + length:
         raise LayoutError("record %r ends at %d, its table entry says %d" % (rec.rel, r.p, off + length))
     return rec

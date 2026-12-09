@@ -3670,6 +3670,15 @@ inline bool readPrunedLexFamily( ByteR& r, std::vector<PrunedLexStats>& out )
 {
     const auto countFits = [ &r ]( std::uint32_t count, std::size_t minBytes ) noexcept { return count <= std::size_t( r.end - r.p ) / minBytes; };   // readFileRecord's idiom
     const std::uint32_t rowCount = r.u32();
+    // the writer emits at most ONE row per file (ingest_parsepool.h notePrunedDefStats runs once per parse); two rows for one
+    // file would be double-counted by lexical.h tallyPrunedLex and refused by the warm snapshot's readPrunedLexRows
+    if( rowCount > 1 )
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
+                  "ingest: cache pruned-def statistics out of shape — cache treated as corrupt" );
+        r.ok = false;
+        return false;
+    }
     if( !countFits( rowCount, kMinPrunedLexRecordBytes ) )
     {
         DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
@@ -3709,6 +3718,22 @@ inline bool readPrunedLexFamily( ByteR& r, std::vector<PrunedLexStats>& out )
         out.push_back( std::move( pl ) );
     }
     return r.ok;
+}
+
+// The record's last family ends at the record's last byte (test/lib/cacheblob.py read_record holds the same): bytes left
+// over are a layout this reader does not know — a tail family a newer writer appended without a version bump, or damage
+// whose digests were rebuilt — and take readFileRecord's one refusal path like a short read. The pruned-def statistics
+// are that last family, so the refusal says its shape is wrong (no new disclosure text).
+inline bool recordFullyRead( ByteR& r )
+{
+    if( r.p == r.end )
+    {
+        return true;
+    }
+    DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
+              "ingest: cache pruned-def statistics out of shape — cache treated as corrupt" );
+    r.ok = false;
+    return false;
 }
 
 // Deserialise ONE file record out of a reader bounded to exactly that record's bytes. Lifted verbatim
@@ -3828,7 +3853,8 @@ inline bool readFileRecord( RowR& r, std::vector<std::uint64_t>& fileDict,
         && family( ffOut.routeUses, kMinRouteUseRecordBytes, c.routeUses, readRouteUse )          // B6.3
         && family( ffOut.constOpens, kMinConstOpenRecordBytes, c.constOpens, readConstOpen )      // parser version 82
         && family( ffOut.constructs, kConstructRecordBytes, c.constructs, readConstruct )         // v51
-        && readPrunedLexFamily( r, ffOut.prunedLex );                                             // v63 (MINIFIED-NEUTRAL)
+        && readPrunedLexFamily( r, ffOut.prunedLex )                                              // v63 (MINIFIED-NEUTRAL)
+        && recordFullyRead( r );                                                                  // the last family ends the record
 }
 
 // What a load learned about the blob, beyond the facts themselves. Three numbers that used to be one

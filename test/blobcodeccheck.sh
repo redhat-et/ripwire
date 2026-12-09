@@ -287,6 +287,11 @@ emit_row("pruned-df-above-count", "refuse", {"tokenDfs": tuple([prow["defCount"]
 emit("pruned-hash-count-past-bytes", "refuse", pat["n"], struct.pack("<I", 0x7FFFFFFF), 4)
 emit("pruned-row-count-past-bytes", "refuse", prec.at["prunedLex"], struct.pack("<I", 0x7FFFFFFF), 4)
 emit_row("control-pruned-dl", "accept", {"dlWeighted": prow["dlWeighted"] + 1})
+# the writer emits one pruned row per file: a second copy of it (row count 2) would be summed twice by tallyPrunedLex
+pend = prec.offset + prec.length; prow_bytes = blob[prec.at["prunedLex"] + 4:pend]
+emit("pruned-row-twice", "refuse", prec.at["prunedLex"], struct.pack("<I", 2) + prow_bytes + prow_bytes, 4 + len(prow_bytes))
+# the last family ends the record (cacheblob.read_record holds the same): one byte past it is a layout this reader does not know
+emit("record-trailing-byte", "refuse", pend - 1, blob[pend - 1:pend] + b"\x00", 1)
 PY
 if [ -z "$N" ] || [ "$N" -lt 2 ] || [ ! -s "$C/plan.tsv" ]; then
     no "(C) no baseline to doctor (cached_records='${N:-none}', planner: $( head -c 200 "$C/plan.err" ))"
