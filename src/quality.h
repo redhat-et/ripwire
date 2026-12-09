@@ -458,7 +458,11 @@ struct Snapshot
     gtl::btree_map<std::uint64_t, std::uint64_t> tangleCapBySym;
     bool                                         tangleCapKnown = false;
     gtl::btree_map<std::uint64_t, CloneSketch>   moveSketchBySym; // QD-ENTRY-CEILING MOVES — qualityKey → the clone matcher's minhash sketch (cloneSketchOfStream, 128 B) of the same body moveCidBySym identifies, so a body moved WITH a small edit is still recognized (MovedBodies). A sidecar or blob without it recognizes exact moves only
-    std::vector<std::uint64_t>             cloneGroups; // sorted hash(sorted member canonIds)
+    std::vector<std::uint64_t>             cloneGroups; // sorted hash(sorted member canonIds) of whole-body groups and their held pairs
+    // v53 BLOCK-HELD — sorted hash(sorted member canonIds) of the baseline's BLOCK pairs (NEARCLONE-BLOCK, CloneGroup type 4), apart
+    // from cloneGroups: a block pair and a whole-body pair of the same two functions hash alike, so one set let a shared block at the
+    // baseline hold a whole-body copy made later. Read only for a current block row (cloneGroupHeld), and by the ack-staleness lookup.
+    std::vector<std::uint64_t>             blockGroups;
     std::vector<std::uint64_t>             dead;        // sorted hash(canonId) of dead-candidate symbols
     std::vector<std::uint64_t>             publicApi;   // Q1 contract drift — sorted hash(canonId) of PUBLIC/exported symbols (see publicapi::apiByNode)
     // v45 API-ARITY-PUBLIC-SET — hash(canonId) → MAX parameter count over the PUBLIC definitions of the key only: the api-surface
@@ -5709,7 +5713,10 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // out Python docstrings, Ruby =begin blocks, Lua long comments, Elixir @doc heredocs and Clojure docstrings and ; comments, so a v51
 // blob's loc values for those languages are larger and a head scan would read every documented body as having shrunk. Bumped
 // 51 -> 52. kParserVer stays: no extraction change.
-constexpr std::uint32_t kQSnapCacheScheme = 52;
+// v53 (2026-12-09, lane BLOCK-HELD, M2 kit 1209 item 6) — a blob shape change: Snapshot::blockGroups, the baseline's block pairs, is
+// its own record at the end of the blob, and cloneGroups no longer holds them. In one set a block pair at the baseline held a
+// whole-body copy of the same two functions made later (rc 0, no duplication row). A v52 blob is short by the record. Bumped 52 -> 53.
+constexpr std::uint32_t kQSnapCacheScheme = 53;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,
@@ -5977,6 +5984,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     appendCouplingBlob( buf, s.coupling );   // v44 (QD-COUPLING)
     appendBodySetBlob( buf, s.bodySetBySym, s.bodySetKnown );   // v47
     appendSuperLinearBlob( buf, s.superLinearSites, s.superLinearKnown );   // v49
+    putVec( s.blockGroups );   // v53 (BLOCK-HELD): last, so the record offsets before it (test/lib/qsnapblob.py) do not move
 
     const std::uint64_t sum = fnv1a64( std::string_view( buf.data(), buf.size() ) );
     qsnapPut( buf, sum );
@@ -6157,12 +6165,14 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
 
     if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getValMap( s.debugBySym ) || !getKnown( s.debugKnown ) || !getValMap( s.perfShapeBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
         || !getValMap( s.publicParamsBySym ) || !getKnown( s.publicParamsKnown ) || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling )
-        || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) || !readSuperLinearBlob( p, end, s.superLinearSites, s.superLinearKnown ) )
+        || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) || !readSuperLinearBlob( p, end, s.superLinearSites, s.superLinearKnown )
+        || !getVec( s.blockGroups ) )
     {
         return false;
     }
 
     std::sort( s.cloneGroups.begin(), s.cloneGroups.end() );   // computeDelta binary_searches these — enforce order
+    std::sort( s.blockGroups.begin(), s.blockGroups.end() );
     std::sort( s.dead.begin(),        s.dead.end() );
     std::sort( s.publicApi.begin(),   s.publicApi.end() );
     std::sort( s.defectSites.begin(), s.defectSites.end() );   // computeDelta merges these in key order
@@ -8024,29 +8034,45 @@ inline void pushTwinWidenedPairs( const HeldClonePairSink& sink, const std::vect
     }
 }
 
-// The tree's clone groups, one list per clone pass (Facts::exactClones / type3Clones / blockClones).
+// The tree's whole-body clone groups, one list per pass (Facts::exactClones / type3Clones). Block pairs (Facts::blockClones) go to
+// their own set: baselineBlockGroupHashes (BLOCK-HELD).
 struct ClonePassGroups
 {
     const std::vector<CloneGroup>& exact;   // findClones
     const std::vector<CloneGroup>& type3;   // findClonesType3, the near-miss pass
-    const std::vector<CloneGroup>& block;   // NEARCLONE-BLOCK: findClonesBlock
 };
+
+// The member-set hash of every group in `groups` whose members all sit in baseline files (cloneGroupIsInBaseline), appended to `out`.
+inline void appendBaselineGroupHashes( std::vector<std::uint64_t>& out, const std::vector<CloneGroup>& groups, const IngestResult& ing,
+                                       std::string_view root, const std::vector<char>* fileInBaseline )
+{
+    for( const CloneGroup& cg : groups )
+    {
+        if( cloneGroupIsInBaseline( cg, ing, fileInBaseline ) ) { out.push_back( cloneGroupHash( cg, ing, root ) ); }
+    }
+}
 
 inline std::vector<std::uint64_t> baselineCloneGroupHashes( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline,
                                                             const ClonePassGroups& passes )
 {
     PROFILE_SCOPE_DESCRIBE( "qd: baselineCloneGroupHashes (clone groups of the baseline side)" );
     std::vector<std::uint64_t> out;
-    for( const std::vector<CloneGroup>* groups : { &passes.exact, &passes.type3, &passes.block } )   // a block pair the baseline already had is held too
-    {
-        for( const CloneGroup& cg : *groups )
-        {
-            if( cloneGroupIsInBaseline( cg, ing, fileInBaseline ) ) { out.push_back( cloneGroupHash( cg, ing, root ) ); }
-        }
-    }
+    appendBaselineGroupHashes( out, passes.exact, ing, root, fileInBaseline );   // whole-body groups; block pairs: baselineBlockGroupHashes
+    appendBaselineGroupHashes( out, passes.type3, ing, root, fileInBaseline );
     const HeldClonePairSink sink{ out, ing, root, fileInBaseline };
     pushExactGroupPairs( sink, passes.exact );
     pushTwinWidenedPairs( sink, passes.exact, passes.type3 );
+    rw::sortutil::sortUnique( out );
+    return out;
+}
+
+// BLOCK-HELD: the baseline's block pairs, in their own set (Snapshot::blockGroups). A block pair the baseline already had holds the
+// same block row now; it never holds a whole-body group of the same two functions, which is new duplication.
+inline std::vector<std::uint64_t> baselineBlockGroupHashes( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline,
+                                                            const std::vector<CloneGroup>& block )
+{
+    std::vector<std::uint64_t> out;
+    appendBaselineGroupHashes( out, block, ing, root, fileInBaseline );
     rw::sortutil::sortUnique( out );
     return out;
 }
@@ -9284,7 +9310,9 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     {
         const std::vector<CloneGroup>& exact = facts.exactClones( ing );
         const std::vector<CloneGroup>& type3 = facts.type3Clones( ing );
-        snap.cloneGroups                     = baselineCloneGroupHashes( ing, root, fileInBaseline, { exact, type3, facts.blockClones( ing ) } );
+        const std::vector<CloneGroup>& block = facts.blockClones( ing );
+        snap.cloneGroups                     = baselineCloneGroupHashes( ing, root, fileInBaseline, { exact, type3 } );
+        snap.blockGroups                     = baselineBlockGroupHashes( ing, root, fileInBaseline, block );
     }
     // §D#4 error-masking + placeholder baseline: per-canonId counts (the SUMs the delta compares), from one pass.
     if( ( scope.kinds & ( kindBit( "error-masking" ) | kindBit( "placeholder" ) ) ) != 0 )
@@ -9413,6 +9441,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
 
     std::sort( snap.dead.begin(),        snap.dead.end() );
     std::sort( snap.cloneGroups.begin(), snap.cloneGroups.end() );
+    std::sort( snap.blockGroups.begin(), snap.blockGroups.end() );
     rw::sortutil::sortUnique( snap.publicApi );   // overloads collapse to one canonId
     return snap;
 }
@@ -9729,6 +9758,21 @@ inline void writeHexPairLines( std::ostream& f, std::string_view tag, const HexM
     }
 }
 
+// The snapshot's four hash-set records, one "<tag> <hash>" line per element, the hash in hex. `block` is BLOCK-HELD's (v53): a
+// sidecar written before it keeps its block pairs in `clone`, and readBaseline then reads them there.
+inline void writeHashSetRecords( std::ostream& f, const Snapshot& s )
+{
+    const std::pair<std::string_view, const std::vector<std::uint64_t>*> sets[] = {
+        { "clone", &s.cloneGroups }, { "block", &s.blockGroups }, { "dead", &s.dead }, { "api", &s.publicApi } };
+    for( const auto& [ tag, set ] : sets )
+    {
+        for( std::uint64_t h : *set )
+        {
+            f << tag << ' ' << std::hex << h << std::dec << '\n';
+        }
+    }
+}
+
 // MOVES: "moves <key> <sketch>", the key in hex and the 128 sketch bytes as 256 hex digits, one per record.
 inline void writeMoveSketchLines( std::ostream& f, const gtl::btree_map<std::uint64_t, CloneSketch>& m )
 {
@@ -9922,18 +9966,7 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
     writeHexPairLines( f, "movec", s.moveCidBySym );  // MOVED-BODY: the move identity of a body over a bar
     writeHexPairLines( f, "bodyc", s.bodyCidBySym );  // QD-RENAME-IDENTITY: the same identity for every callable
     writeMoveSketchLines( f, s.moveSketchBySym );      // MOVES: the clone sketch of that body
-    for( std::uint64_t h : s.cloneGroups )
-    {
-        f << "clone " << std::hex << h << std::dec << '\n';
-    }
-    for( std::uint64_t h : s.dead )
-    {
-        f << "dead " << std::hex << h << std::dec << '\n';
-    }
-    for( std::uint64_t h : s.publicApi )
-    {
-        f << "api " << std::hex << h << std::dec << '\n';
-    }
+    writeHashSetRecords( f, s );
     writePublicArityLines( f, s );
     writeDefectSiteLines( f, s.defectSites );
     writeSuperLinearLines( f, s );
@@ -10238,6 +10271,10 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
         {
             readSet( out.cloneGroups );
         }
+        else if( kind == "block" )
+        {
+            readSet( out.blockGroups );
+        }
         else if( kind == "dead" )
         {
             readSet( out.dead );
@@ -10296,7 +10333,7 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
     // (computeDelta would gate every one and name phantom findings). Refuse it the way the foreign-header
     // sidecar above is refused: loudly, with the re-pin, instead of comparing against a floor it cannot read.
     const bool whollyEmpty = out.locBySym.empty() && out.ccxBySym.empty() && out.nestBySym.empty() && out.paramsBySym.empty()
-                          && out.maskBySym.empty() && out.placeholderBySym.empty() && out.bodyHashBySym.empty() && out.cloneGroups.empty() && out.dead.empty()
+                          && out.maskBySym.empty() && out.placeholderBySym.empty() && out.bodyHashBySym.empty() && out.cloneGroups.empty() && out.blockGroups.empty() && out.dead.empty()
                           && out.publicApi.empty();
     if( out.locBySym.empty() && !whollyEmpty )
     {
@@ -10306,6 +10343,7 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
     }
     validateBodySets( out, stats );
     std::sort( out.cloneGroups.begin(), out.cloneGroups.end() );
+    std::sort( out.blockGroups.begin(), out.blockGroups.end() );
     std::sort( out.dead.begin(),        out.dead.end() );
     std::sort( out.publicApi.begin(),   out.publicApi.end() );
     std::sort( out.defectSites.begin(), out.defectSites.end() );
@@ -12791,7 +12829,7 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
     };
     healSet( base.dead );
     healSet( base.publicApi );
-    // base.cloneGroups is deliberately untouched — see the WHAT IS NOT REMAPPED note above.
+    // base.cloneGroups and base.blockGroups are deliberately untouched — see the WHAT IS NOT REMAPPED note above.
 
     moved += healDefectSites( base, al );
     return moved;
@@ -13417,7 +13455,9 @@ inline std::optional<StaleAckWhy> staleForConstructCount( std::uint64_t key, con
 // possible from the ledger alone; see the L2 header comment for why that is the honest classification).
 inline std::optional<StaleAckWhy> staleForCloneKind( std::uint64_t key, const Snapshot& snap )
 {
-    return rw::sortutil::binarySearch( snap.cloneGroups.begin(), snap.cloneGroups.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
+    const bool live = rw::sortutil::binarySearch( snap.cloneGroups.begin(), snap.cloneGroups.end(), key )
+                   || rw::sortutil::binarySearch( snap.blockGroups.begin(), snap.blockGroups.end(), key );   // an ack of a block row (BLOCK-HELD)
+    return live ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
 }
 
 // short-horizon-churn: bodyHashBySym (pathQualifiedKey-keyed) is its existence oracle; whether the churn
@@ -14336,9 +14376,13 @@ public:
         return true;
     }
     // a current clone group the baseline holds: by its member set or pairs, or (QD-RENAME-IDENTITY) by its members' unchanged bodies
+    // BLOCK-HELD: a baseline BLOCK pair holds only a current block row (type 4); a whole-body group of the same two functions is new.
     bool cloneGroupHeld( const CloneGroup& cg, std::uint64_t h ) const
     {
-        return cloneGroupHeldAtBaseline( cg, h, base_.cloneGroups, ing_, root_ ) || contentMoves_.holdsCloneGroup( cg, base_, keyByNode_, nowMove_.body )
+        const bool blockHeld = cg.type == 4
+                            && ( rw::sortutil::binarySearch( base_.blockGroups.begin(), base_.blockGroups.end(), h )
+                                 || cloneGroupHeldAcrossRenames( cg, base_.blockGroups, base_.renamedFrom, ing_, root_ ) );
+        return blockHeld || cloneGroupHeldAtBaseline( cg, h, base_.cloneGroups, ing_, root_ ) || contentMoves_.holdsCloneGroup( cg, base_, keyByNode_, nowMove_.body )
             || cloneGroupHeldAcrossRenames( cg, base_.cloneGroups, base_.renamedFrom, ing_, root_ );
     }
 
@@ -14367,7 +14411,7 @@ private:
     static bool recordsNothing( const Snapshot& b ) noexcept
     {
         return b.locBySym.empty() && b.ccxBySym.empty() && b.nestBySym.empty() && b.paramsBySym.empty() && b.maskBySym.empty() && b.placeholderBySym.empty()
-            && b.bodyHashBySym.empty() && b.cloneGroups.empty() && b.dead.empty() && b.publicApi.empty();
+            && b.bodyHashBySym.empty() && b.cloneGroups.empty() && b.blockGroups.empty() && b.dead.empty() && b.publicApi.empty();
     }
 
     const IngestResult&               ing_;
