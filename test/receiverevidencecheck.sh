@@ -1266,11 +1266,40 @@ for f in UsePair UseGroupedLast; do   # the second result types the second name;
     notproven $CR/go callees "src/app/app.go:$f" "Get src/model/model.go:7"             # [N]
 done
 # An interface result types the binding as the interface: `pkg.Package( … )` then answers exactly as the written twin
-# UseIfaceWritten does — the interface's bodyless signature (Packager.Package :18) is a dispatch contract FE-B leaves to the
-# ladder (declined on base for the written type too), so that row is a floor shared with the twin (interface dispatch: L6),
-# and an implementor is never proven.
+# UseIfaceWritten does. GO-DISPATCH (gomethodset.h): model.Packager's whole method set is in the tree and Deb and Rpm hold
+# Package(*Info) error, so the call is a proven dispatch edge to the interface's method (:18) and to both implementors. The
+# OPEN twin callresult/goopen (Packager and a.Client embed fmt.Stringer, an interface outside the tree; every implementor
+# gains String()) keeps the old floor: no implementor is proven there, and the site stays name-only or declined.
+GO_OPEN_OK=0
+mkdir -p "$TMP/fix/callresult/goopen" && cp -R "$TMP/fix/callresult/go/." "$TMP/fix/callresult/goopen/" \
+    && python3 -I - "$TMP/fix/callresult/goopen" <<'PY' && GO_OPEN_OK=1
+import os, sys
+d = sys.argv[ 1 ]
+def patch( rel, old, new ):
+    p = os.path.join( d, rel )
+    s = open( p, encoding = "utf-8" ).read()
+    if s.count( old ) != 1:
+        sys.exit( 1 )
+    open( p, "w", encoding = "utf-8" ).write( s.replace( old, new ) )
+def append( rel, text ):
+    with open( os.path.join( d, rel ), "a", encoding = "utf-8" ) as f:
+        f.write( text )
+patch( "src/model/model.go", "package model\n", "package model\n\nimport \"fmt\"\n" )
+patch( "src/model/model.go", "type Packager interface {\n\tPackage(info *Info) error\n}", "type Packager interface {\n\tPackage(info *Info) error\n\tfmt.Stringer\n}" )
+patch( "src/a/a.go", "package a\n", "package a\n\nimport \"fmt\"\n" )
+patch( "src/a/a.go", "type Client interface {\n\tDo() error\n}", "type Client interface {\n\tDo() error\n\tfmt.Stringer\n}" )
+append( "src/model/extra.go", "\nfunc (d *Deb) String() string { return \"deb\" }\n\nfunc (r *Rpm) String() string { return \"rpm\" }\n" )
+append( "src/b/b.go", "\nfunc (c *Client) String() string { return \"b\" }\n" )
+PY
+[ "$GO_OPEN_OK" = 1 ] && ok "(L) the open twin callresult/goopen embeds fmt.Stringer in model.Packager and a.Client" \
+    || no "(L) the open twin callresult/goopen could not embed fmt.Stringer in model.Packager and a.Client"
 for f in UseIface UseQualifiedFn UseIfaceWritten; do
-    notproven $CR/go callees "src/app/app.go:$f" "Package src/model/extra.go:31" "Package src/model/extra.go:35"   # [N] never an implementor
+    proven    $CR/go     callees "src/app/app.go:$f" "method Package src/model/model.go:18" "method Package src/model/extra.go:31" "method Package src/model/extra.go:35"   # [P] GO-DISPATCH: interface + both implementors
+    notproven $CR/goopen callees "src/app/app.go:$f" "Package src/model/extra.go:31" "Package src/model/extra.go:35"   # [N] open Packager: never an implementor
+    # the open twin's negative is not vacuous: the call site is still answered, hedged or declined
+    GO_OPEN_F="$( answer $CR/goopen callees "src/app/app.go:$f" )"
+    if grep -qE '<dc n="Package"|n="[A-Za-z]*\.?Package"[^>]* via="name"' "$GO_OPEN_F"; then ok "(L) goopen --callees=$f still answers pkg.Package hedged or declined"
+    else no "(L) goopen --callees=$f: no hedged or declined Package row (the [N] arm above judged nothing)"; fi
 done
 proven    $CR/go callees src/app/app.go:UseQualifiedFn "fn Get src/model/model.go:54"   # [P] `model.Get` reaches the package func, never a method (nfpm.Get)
 notproven $CR/go callees src/app/app.go:UseQualifiedFn "Get src/model/model.go:7" "Get src/model/model.go:13"   # [N]
@@ -1380,11 +1409,16 @@ for f in near_plain_use near_plain_use_result; do   # `use std::fs::File; fn f()
     notproven $CR/rust callees "src/fix1.rs:$f"             "sync_all src/osfile.rs:5"                  # [N] std's File, not osfile::File
 done
 notproven $CR/cpp  callees src/fix1.cpp:nearLoadExt         "get src/model.cpp:5" "get src/model.cpp:7" # [N] ext::Config, not cfg::Config
-# B3 the typed fact is the CLASS, not its name: package a's interface Client never reaches package b's struct Client.Do
-#    (an interface result proves no member at all: the bodyless signature is the ladder's, L6), and the in-repo shape
-#    (declinedsitefix's `pkg, err := pkgr.Get(..)` → the pkgr.Packager interface, beside forbodyslotfix's struct Packager)
-#    is pinned on a temp copy of those two trees.
-notproven $CR/go   callees src/app/fix1.go:NearIfaceNamesake "Do src/b/b.go:5"                          # [N]
+# B3 the typed fact is the CLASS, not its name. GO-DISPATCH: package a's interface Client has its whole method set in the tree
+#    and *b.Client holds Do() error, so Go's structural rule makes b's struct a real implementor: the call is a proven
+#    dispatch edge to it. On the OPEN twin (a.Client embeds fmt.Stringer) it is never proven. The in-repo shape
+#    (declinedsitefix's `pkg, err := pkgr.Get(..)` → the pkgr.Packager interface, open there, beside forbodyslotfix's struct
+#    Packager in another package) is pinned on a temp copy of those two trees.
+proven    $CR/go     callees src/app/fix1.go:NearIfaceNamesake "method Do src/b/b.go:5"                # [P] GO-DISPATCH
+notproven $CR/goopen callees src/app/fix1.go:NearIfaceNamesake "Do src/b/b.go:5"                       # [N] open a.Client
+GO_OPEN_F="$( answer $CR/goopen callees src/app/fix1.go:NearIfaceNamesake )"
+if grep -qE '<dc n="Do"|n="[A-Za-z]*\.?Do"[^>]* via="name"' "$GO_OPEN_F"; then ok "(L) goopen --callees=NearIfaceNamesake still answers c.Do hedged or declined"
+else no "(L) goopen --callees=NearIfaceNamesake: no hedged or declined Do row (the [N] arm above judged nothing)"; fi
 mkdir -p "$TMP/b3real" && cp -R "$ROOT/test/declinedsitefix/go" "$TMP/b3real/dsf" && cp -R "$ROOT/test/forbodyslotfix/src/go" "$TMP/b3real/fbs"
 ( cd "$TMP/b3real" && "$BIN" . --no-cache --callees=doPackage 2>/dev/null ) >"$TMP/b3real.xml"
 if P rows "$TMP/b3real.xml"; then

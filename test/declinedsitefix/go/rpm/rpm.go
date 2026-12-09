@@ -15,3 +15,7 @@ func (RPM) ConventionalFileName(info *pkgr.Info) string {
 func (RPM) Package(info *pkgr.Info, w io.Writer) error {
 	return nil
 }
+
+func (RPM) String() string {
+	return "rpm"
+}

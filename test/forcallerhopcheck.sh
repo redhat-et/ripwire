@@ -47,6 +47,7 @@
 #   R14 [P] F5: the seed is the narrow funnel whose own body holds a string literal with >= 2 task words (rankword: lookup_word r=3, not
 #       command_not_found_hook r=1; hook_user r=2 holds a ONE-word literal, below the bar); R15 [P] a question with no message-bearing narrow funnel carries none (a statement keeps R3's fallback)
 #   R16 [P] F2: a seed whose only first-hop caller is a by-name match (Go interface, Python duck typing) carries none (rankgo, rankpy)
+#   R16c [P] rankgo's closed twin (Store without its fmt.Stringer embed): the caller is a proven dispatch edge and the hop rides
 #   X1 [G] determinism  X2 [G] xmllint well-formed  X3 [G] no "--" inside a legend comment
 #
 # Usage:  bash test/forcallerhopcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/forcallerhopcheck.sh
@@ -488,6 +489,29 @@ for q in "rankgo:duplicate key error:memStore::Put" "rankpy:bad header error:Hea
         no "(R16pre) $d: the fixture no longer routes ranked with a via=name caller"
     fi
 done
+# R16c (GO-DISPATCH): rankgo's Store embeds fmt.Stringer, so its method set is open and the arm above keeps its by-name caller.
+# The CLOSED twin (the same file with the embed and its import removed) proves s.Put as a dispatch edge: the callers verb
+# prints saveAll with no via=, and --for rides the ranked hop (saveAll, then Import and Sync at d=2). Red before the dispatch tier.
+RGC="$TMP/rankgo_closed"; mkdir -p "$RGC"
+python3 - test/forcallerhopfix/rankgo/store.go "$RGC/store.go" <<'PY'
+import sys
+s = open( sys.argv[1], encoding = "utf-8" ).read()
+c = s.replace( "\tfmt.Stringer\n", "" ).replace( 'import (\n\t"errors"\n\t"fmt"\n)\n', 'import "errors"\n' )
+open( sys.argv[2], "w", encoding = "utf-8" ).write( c )
+sys.exit( 0 if c != s and "\tfmt.Stringer\n" not in c and '"fmt"' not in c else 1 )
+PY
+if [ $? = 0 ]; then
+    run "$RGC" --callers=memStore::Put >"$TMP/r16cc"; run "$RGC" --for="duplicate key error" >"$TMP/r16cf"
+    R16C_N="$( grep -c '<s t="fn" n="saveAll" p="store.go:[0-9]*" sites_at=' "$TMP/r16cc" )"
+    if [ "$R16C_N" = 1 ] && ! grep -q ' via="name"' "$TMP/r16cc" \
+       && grep -q '<callers [^>]*of="memStore::Put"[^>]* d2="2"' "$TMP/r16cf" && grep -q 'n="saveAll"' "$TMP/r16cf"; then
+        ok "(R16c) [P] rankgo closed twin: saveAll is a proven caller (1 row judged, no via=) and --for rides the ranked hop (d2=2)"
+    else
+        no "(R16c) rankgo closed twin: proven saveAll rows=$R16C_N, via=name $( grep -c ' via="name"' "$TMP/r16cc" ), ranked hop $( grep -c '<callers ' "$TMP/r16cf" )"
+    fi
+else
+    no "(R16c-pre) rankgo: the closed twin could not drop Store's fmt.Stringer embed"
+fi
 
 # ── X ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 python3 - "$TMP/p1" "$TMP/p4f" "$TMP/r1" "$TMP/r1f" <<'PY'
