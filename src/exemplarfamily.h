@@ -2264,10 +2264,7 @@ struct ExemplarContract
 
 namespace exemplar_detail
 {
-inline bool goTypeNameOk( std::string_view s ) noexcept
-{
-    return !s.empty() && namesplit::isIdentStart( s.front() ) && std::ranges::find_if_not( s, &namesplit::isIdentChar ) == s.end();
-}
+inline bool goTypeNameOk( std::string_view s ) noexcept { return namesplit::isIdentifier( s ); }
 
 // One Go value spec `_ I = &T{}` / `_ I = (*T)(nil)` / `_ I = T{}`: (I, T), or two empty views when it is not an interface assertion.
 inline std::pair<std::string_view, std::string_view> goAssertSpec( std::string_view spec ) noexcept

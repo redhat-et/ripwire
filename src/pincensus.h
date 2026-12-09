@@ -39,6 +39,7 @@
 #include "resolve.h"        // canonicalIdForEmit — the census id must be the map's id= spelling
 #include "scipoverlay.h"    // kScipNonDefExternal / kScipNonDefInIndex — the O-row sentinel kinds
 
+#include <algorithm>   // ranges::count_if — the census call total
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -503,14 +504,7 @@ inline bool writePinCensus( const char* path, const PinCensus& pc, const IngestR
     writePinCensusSymbolRows( f, ing, canon );
     // calls= is counted HERE, off the references, never summed from the buckets it is checked against: a sum of
     // the buckets would balance by construction and catch nothing.
-    std::size_t callCount = 0;
-    for( const Reference& r : ing.references )
-    {
-        if( isResolvableCallReference( r ) )
-        {
-            ++callCount;
-        }
-    }
+    const std::size_t callCount = std::size_t( std::ranges::count_if( ing.references, []( const Reference& r ) { return isResolvableCallReference( r ); } ) );
     rw::emitTo( f, "# dispositions calls={}", callCount );
     for( std::size_t d = 0; d < kCallDispositionCount; ++d )
     {

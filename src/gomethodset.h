@@ -67,10 +67,7 @@ inline bool goSigMatches( const GoSig& a, const GoSig& b ) noexcept
 namespace gosig
 {
 using shellword::trimView;
-inline bool isIdentifier( std::string_view s ) noexcept
-{
-    return !s.empty() && namesplit::isIdentStart( s.front() ) && std::ranges::all_of( s, namesplit::isIdentChar );
-}
+using namesplit::isIdentifier;
 // the end of the identifier bytes starting at `at`
 inline std::size_t identEnd( std::string_view s, std::size_t at ) noexcept
 {
