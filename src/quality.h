@@ -13107,9 +13107,9 @@ inline std::optional<StaleAckWhy> staleForDefectShape( std::uint64_t key, const 
 // finding-gone (the defect-shape rule: the anchor cannot be recovered from the mixed key).
 inline std::optional<StaleAckWhy> staleForSuperLinear( std::uint64_t key, const Snapshot& snap )
 {
-    if( !snap.superLinearKnown )
+    if( !snap.superLinearKnown || !superLinearOffKey().empty() )
     {
-        return std::nullopt;   // the kind was off (or the snapshot predates it): an ack is not judged, as a build without the kind
+        return std::nullopt;   // the kind or one of its tables was off (or the snapshot predates it): an ack is not judged
     }
     const std::vector<DefectSiteKey>& sites = snap.superLinearSites;   // sorted by (anchor, site)
     std::vector<std::uint64_t>        vals;
