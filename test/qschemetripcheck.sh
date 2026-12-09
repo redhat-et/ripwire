@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-08, #873 Kotlin steering locals (PLACEHOLDER numbers, the landing renumbers if a lane lands first): RE-PINNED with
+#   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 372 -> 376 (rich file tag 377; 373 and 374 are held by
+#   the open #1019 and #1014): the QD-TANGLE steer walk reads Kotlin (langfacts.h SteerDecl::Kotlin), so a Kotlin function's
+#   steer= moves. kCacheVersion and kQSnapCacheScheme stay: no record changes shape and no watched quality.h function moved.
+#   The hash was derived on main 13b5d56f: 0bc3019b7d7aa104f9ee8934af7571c69f261daaece77b8802965e79401374af.
 # 2026-12-07, train integration/train-072 (train-072-s1 + #1008's train-072-qd + QD-SPEED-2 + QD-READ-POOL + QD-PRECISION on main
 #   de39d3c84): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the train tip. Watched text: kQSnapCacheScheme 49 (S1) -> 50 (perf-shape's
 #   perfShapeBySym) -> 51 (debug-leftover's debugBySym + known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym,

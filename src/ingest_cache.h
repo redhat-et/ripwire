@@ -413,7 +413,13 @@ constexpr std::uint32_t kCacheVersion = 60;           // 60: lane qd-debug-lefto
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 372;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 376;          // bump on any grammar/.scm/extraction change
+                                                      // 376 = 2026-12-08 (#873 Kotlin, PLACEHOLDER: above main's 372 and the open PRs' 373 (#1019) and
+                                                      //   374 (#1014); rich file tag 377; the landing renumbers if a lane lands first): the QD-TANGLE steering walk
+                                                      //   reads Kotlin (langfacts.h SteerDecl::Kotlin): a `var` is a slot, `a = …` / `a += …` / `a++` a write, a
+                                                      //   member of a `statements` list one step, so a Kotlin function's steer= moves. A v372 blob holds Kotlin
+                                                      //   steer 0. kCacheVersion unchanged.
+                                                      // --- history: 372 ---
                                                       // 372 = 2026-12-04, int-071 round 2: ONE bump (rich file tag 373) for the CX-PARITY review fixes (Elixir default
                                                       //   arms and rescue/catch handlers, Elixir fn lambdas, with/else default, Java `case null, default`): cx/ccx/nest
                                                       //   move at ingest. kCacheVersion unchanged (59). Caches written by 370-371 hold the round-1 numbers.
