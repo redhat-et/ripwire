@@ -508,7 +508,11 @@ inline std::vector<std::uint8_t> chooseCallLists( const Graph& g, const MapIndex
     for( const NodeId id : byRank )
     {
         sourceTargets( g, mi, id, tg );
-        const std::size_t c = tg.empty() ? 0 : listCost( mi.sidOf[ id ], tg );
+        if( tg.empty() )
+        {
+            continue;   // nothing to leave out: a leaf keeps its (empty) list, so its card never says the budget dropped it
+        }
+        const std::size_t c = listCost( mi.sidOf[ id ], tg );
         full = full || c > edgeBudget;
         if( full )
         {
