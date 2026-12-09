@@ -927,6 +927,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kGitWalkLogMaxBytes` | `1048576` | — | rotate the slow-walk log to .1 past 1 MiB |
 
+### `src/gomethodset.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kPromoteDepth` | `4` | — | embedded levels a promotion walk reads |
+
 ### `src/graph.h`
 
 Discloses: `files_capped`, `importers_capped`
