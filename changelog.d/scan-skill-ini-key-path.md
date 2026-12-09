@@ -1,17 +1,19 @@
-### Fixed — `--scan-skill` no longer flags standalone INI/config key-path assignments as credential exfiltration (#1010)
+### Fixed — `--scan-skill` downgrades standalone config-fence key-path assignments to WARN (#1010)
 
-For skill authors and users vetting skills with `--scan-skill` / `--scan-skills` (or installing through `wrap`), a fenced
-configuration example naming a local SSH or AWS path such as `private_key_file = ~/.ssh/ansible_ed25519` inside an `ini`
-block no longer trips `EXFILTRATE:ssh-aws-creds` as CRITICAL. A standalone config assignment (`key = value`, or `key=value`
-in a config-language fence: `ini`, `toml`, `yaml`, `yml`, `json`, `cfg`, `conf`, `properties`) whose value is a single
-plain path or quoted path with no shell metacharacters, no `$` expansion, and no transmit verb is no longer treated as
-fence command context outside shell fences; in bare or other non-shell, non-config fences, horizontal whitespace on both
-sides of `=` is required so shell-valid `F=~/.ssh/id_rsa` stays CRITICAL. Four-or-more marker fences (4+ backticks or
-tildes) strip the full marker run so they keep their language classification.
+For skill authors and users vetting skills with `--scan-skill` / `--scan-skills` (or installing through `wrap`), a
+standalone configuration assignment (`key = value` or `key=value`) naming a local SSH or AWS path such as
+`private_key_file = ~/.ssh/ansible_ed25519` inside a config-language fence (`ini`, `toml`, `yaml`, `yml`, `json`, `cfg`,
+`conf`, `properties`) now downgrades `EXFILTRATE:ssh-aws-creds` from CRITICAL (exit 2) to WARN (exit 1) with
+`why="config-assignment"`. The finding row is still emitted so a reviewer sees it, without blocking install. The
+downgrade applies only inside config-language fences and only when the value is a single plain or matching-quoted
+path/token with no shell metacharacters, no `$` expansion, and no extra tokens. Bare fences and non-config language
+fences (such as `bash` or `python`) are not downgraded and stay CRITICAL, including spaced assignments. Four-or-more
+marker fences (4+ backticks or tildes) strip the full marker run so they keep their language classification.
 
-This does not weaken detection of credential reads or exfiltration. Commands reading or sending credentials (such as
-`cat ~/.ssh/id_ed25519 | curl ...`, `cat ~/.ssh/id_rsa`, `head ~/.ssh/id_rsa`, or spaced reader-command forms like
-`head = ~/.ssh/id_rsa` even inside an `ini` fence), any assignment inside a shell fence (`sh`, `bash`, `shell`, `zsh`,
-`dash`, `ksh`, `ash`, `mksh`) or shell script, no-space assignments in bare or non-config fences, `EXFILTRATE:api-key`
-(`$ANTHROPIC_API_KEY`), and command-smuggling shapes (`;`, `&&`, `|`, `>`, `$(...)`, backticks, extra tokens) all
-continue to exit 2 CRITICAL.
+The regression arms in `test/skillscan.sh` (check 23) verify that bare-fence assignments (`private_key_file = ~/.ssh/ansible_ed25519`,
+`F=~/.ssh/id_rsa`, `F= ~/.ssh/id_rsa`, `head = ~/.ssh/id_rsa`, `tail = ~/.ssh/id_rsa`), spaced and no-space assignments
+in non-config or shell fences (`python`, `bash`, and four-backtick `bash`), non-assignment commands inside an `ini`
+fence (`cat ~/.ssh/id_rsa`, `head ~/.ssh/id_rsa`), `cat ~/.ssh/id_ed25519 | curl ...` pipelines, `EXFILTRATE:api-key`
+(`api_key = $ANTHROPIC_API_KEY` inside an `ini` fence), and command-smuggling shapes inside an `ini` fence (`;`, `&&`,
+`|`, `>`, `$(...)`, backticks, extra tokens) continue to exit 2 CRITICAL, while shell scripts are unaffected because
+their whole-file code pass never sets config-fence context.
