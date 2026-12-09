@@ -166,10 +166,10 @@ if [ "$judged" -ge 8 ]; then ok "(C) judged $judged served verbs"; else no "(C) 
 # ── (O) root order ───────────────────────────────────────────────────────────────────────────────────────────────────
 cold "$B" "$A" --callers=init_logger; cp "$TMP/cold" "$TMP/ba.cold"
 run "$B" "$A" --callers=init_logger
-if statline >/dev/null && ! has model=loaded && cmp -s "$TMP/ba.cold" "$TMP/o"; then ok "(O) B A is not served A B's snapshot ($( statline | cut -c27- )) and answers as B A --no-cache"
+if statline >/dev/null && ! has model=loaded && [ -s "$TMP/ba.cold" ] && cmp -s "$TMP/ba.cold" "$TMP/o"; then ok "(O) B A is not served A B's snapshot ($( statline | cut -c27- )) and answers as B A --no-cache"
 else no "(O) B A after A B: $( statline || echo 'no stats line' ); identical to --no-cache: $( cmp -s "$TMP/ba.cold" "$TMP/o" && echo yes || echo no )"; fi
 run "$B" "$A" --callers=init_logger; run "$B" "$A" --callers=init_logger
-if served && cmp -s "$TMP/ba.cold" "$TMP/o"; then ok "(O) B A is then served from its own snapshot, byte-identical to --no-cache"
+if served && [ -s "$TMP/ba.cold" ] && cmp -s "$TMP/ba.cold" "$TMP/o"; then ok "(O) B A is then served from its own snapshot, byte-identical to --no-cache"
 else no "(O) B A once recorded: $( statline || echo 'no stats line' )"; fi
 run "$A" "$B" --callers=init_logger
 if served; then ok "(O) A B is still served beside it"; else no "(O) A B after B A: $( statline || echo 'no stats line' )"; fi

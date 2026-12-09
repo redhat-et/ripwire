@@ -178,7 +178,7 @@ then
         no "(F) --for beside a corrupt MODEL-RICH: $( statline || echo 'no snapshot-stats line' )"
     fi
     cold --for="$FOR"
-    if [ "$wrc" = 0 ] && cmp -s "$TMP/cold" "$TMP/forwarm"; then ok "(F) ...and answers as --no-cache does"
+    if [ "$wrc" = 0 ] && [ -s "$TMP/cold" ] && cmp -s "$TMP/cold" "$TMP/forwarm"; then ok "(F) ...and answers as --no-cache does"
     else no "(F) --for beside a corrupt MODEL-RICH diverges from --no-cache"; fi
 else
     no "(F) no snapshot with a MODEL-RICH section to corrupt in $( basename "$XA" )"
