@@ -19,7 +19,8 @@
 #     [13:21) u64 blobWriteNs         [21:25) u32 entryCount
 #   RECORDS, [25, tableOffset), ascending pathHash:
 #     u32 pathLen, pathBytes, u64 contentHash, u64 sizeBytes, u64 mtimeNs, u64 ctimeNs,
-#     7x u32 FileHealth (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes, v62 minifiedLineBytes in that slot), [rich: u32 dictCount + dict], u32 defCount, [def records], ...
+#     7x u32 FileHealth (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes, v62 minifiedLineBytes in that slot), [rich: u32 dictCount + dict], u32 defCount, [def records], ...,
+#     u32 constructCount + constructs (v51), u32 prunedLexCount + rows (v63: u32 defCount, u64 dlWeighted, u32 n, n x u64 hash, n x u32 df)
 #   OFFSET TABLE, entryCount x 32 B at tableOffset:
 #     u64 pathHash, u64 recOffset, u64 contentHash, u32 recLength, u32 recSum
 #   TRAILER, last 24 B: u64 tableOffset, u32 entryCount, u32 reserved, u64 tableSum
@@ -1089,6 +1090,8 @@ for i in range(n):
     for _ in range(u32()):                                                # const-opens
         skip(9); s()
     skip(u32() * 9)                                                       # cache v51: construct hits (startByte, line u32; tag u8)
+    for _ in range(u32()):                                                # cache v63 (MINIFIED-NEUTRAL): pruned-def statistics rows
+        skip(4 + 8); skip(u32() * (8 + 4))                                #   defCount u32, dlWeighted u64, n u32, n hashes u64 + n dfs u32
     if p != rec_off + rec_len:
         raise SystemExit(f"walker desynchronised from the record layout at entry {i}: ended at {p}, record ends at {rec_off + rec_len}")
 

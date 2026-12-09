@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-08, lane minified-neutral (MINIFIED-NEUTRAL, owner option B): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kCacheVersion
+#   and kIngestCacheVersionMirror 62 -> 63 (the FILE record ends with the pruned-def statistics family: per file, the dropped
+#   minified-line defs' count, weighted length and per-subtoken df, model.h PrunedLexStats). kParserVer and kQSnapCacheScheme
+#   unchanged: no extracted fact and no Snapshot record moves; the rows feed --for's BM25 corpus statistics only.
 # 2026-12-08, lane minified-lex per line: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror
 #   61 -> 62 (the seventh FileHealth u32 now holds minifiedLineBytes); kParserVer and kIngestParserVerMirror 374 -> 376 (rich 377: only a
 #   minified LINE of a code file loses facts, ingest_parsepool.h pruneMinifiedLineFacts). kQSnapCacheScheme unchanged (keyed on the
