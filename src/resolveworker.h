@@ -545,6 +545,16 @@ struct ResolveWorker : ResolveRefs
         }
         return out.size() > before;
     }
+    // TORCH-OP-BRIDGE, MULTI-ROOT: buildFfiAliasTables merges every root's (ns, op) registrations under one key, so two checkouts that
+    // both register `demo::step` would pin each caller to both kernels. Keep the caller's own root's targets when it has any; a root
+    // that registers none (a Python frontend checkout beside a separate csrc root) keeps every root's, as one workspace.
+    void keepSameRootTargetsIfAny( std::vector<NodeId>& targets, std::uint32_t refFileId ) const
+    {
+        if( multiRoot && std::ranges::any_of( targets, [ & ]( NodeId c ) { return sameRoot( c, refFileId ); } ) )
+        {
+            std::erase_if( targets, [ & ]( NodeId c ) { return !sameRoot( c, refFileId ); } );
+        }
+    }
     auto recordDecline( const Reference& r, std::span<const NodeId> declinedCand, DeclinedSiteKind kind )
     {
         EXPECTS( siteIndex < ing.references.size(), "the resolve loop's own reference" );
@@ -1984,6 +1994,7 @@ struct ResolveWorker : ResolveRefs
                                     && appendAliasTargets( torchOpAlias, bindKey, r.fromSymbol, tier );
             if( torchOpPinned )
             {
+                keepSameRootTargetsIfAny( tier, r.fileId );
                 scipPinned    = true;
                 bindingPinned = true;   // amb= honesty mark + prov="binding", like every FFI edge
                 tierConf      = 0.2f;

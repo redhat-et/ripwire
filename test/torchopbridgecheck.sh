@@ -31,6 +31,10 @@
 #   C4  test/torchopbridgefix_split/: an unqualified `&gather` registered inside `namespace vllm`, while csrc/third.cpp also
 #       defines `cutlass::gather`; the survivors span two scopes, so the op declines: pkg/use.py run is no proven caller of
 #       cutlass::gather (PRECR-B F3). Premise: run is a def in the index and calls torch.ops._C.gather.
+#   C5  test/torchopbridgefix_roots/alpha + beta as TWO roots, each registering `demo::step` to its own kernel: call_alpha binds
+#       only alpha's step_alpha and call_beta only beta's step_beta (one callee each; the merged alias table gave both, CR #1023)
+#   P5  test/torchopbridgefix_roots/front + kern as two roots: a Python frontend root that registers nothing still binds the
+#       kern root's registration (call_front -> step2_kernel)
 #   W   cold (--no-cache) and warm (snapshot served: graph=loaded) print the same bytes for every verb above
 #   Z   the gate counts the bridged edges it saw (P1-P4) and FAILS on zero
 #
@@ -104,6 +108,24 @@ elif [ -n "$SROW" ] && ! printf '%s' "$SROW" | grep -q 'via="name"\|prov="split"
     no "C4 an unqualified registration spanning vllm:: and cutlass:: pinned run as a proven caller of cutlass::gather: $SROW"
 else ok "C4 an unqualified registration spanning two namespaces binds neither: run is no proven caller of cutlass::gather (row: ${SROW:-none})"; fi
 
+# ── C5 / P5 multi-root: a caller binds its own root's registration; a root with none keeps the others' ──────────────────
+ROOTS="$TMP/torchopbridgefix_roots"; cp -R "$ROOT/test/torchopbridgefix_roots" "$ROOTS"
+mrcallees(){ "$BIN" "$ROOTS/$1" "$ROOTS/$2" --no-cache --callees="$3" 2>/dev/null | perl -pe 's/<!--.*?-->//g; s/<root [^>]*>//g'; }
+for pair in "alpha step_alpha step_beta" "beta step_beta step_alpha"; do
+    set -- $pair
+    MR="$( mrcallees alpha beta "call_$1" )"
+    cnt="$( printf '%s' "$MR" | grep -o ' count="[0-9]*"' | head -1 | tr -dc 0-9 )"
+    if ! printf '%s' "$MR" | grep -q "of=\"call_$1\" defs=\"1\""; then no "C5 premise: call_$1 is not a def in the two-root index"
+    elif [ "${cnt:-0}" = "1" ] && printf '%s' "$MR" | grep -q "<s t=\"fn\" n=\"$2\"" && ! printf '%s' "$MR" | grep -q "n=\"$3\""; then
+        ok "C5 call_$1 binds only its own root's $2 (count=1)"; seen=$(( seen + 1 ))
+    else no "C5 call_$1 must bind only $2 (count=${cnt:-none}): $( printf '%s' "$MR" | grep -o '<s [^>]*>' | tr '\n' ' ' )"; fi
+done
+FR="$( mrcallees front kern call_front )"
+if ! printf '%s' "$FR" | grep -q 'of="call_front" defs="1"'; then no "P5 premise: call_front is not a def in the two-root index"
+elif printf '%s' "$FR" | grep -q '<s t="fn" n="step2_kernel" p="kern/csrc/bind.cpp:3"'; then
+    ok "P5 a frontend root with no registration binds the kern root's op: call_front -> step2_kernel"; seen=$(( seen + 1 ))
+else no "P5 call_front lost its cross-root op: $( printf '%s' "$FR" | grep -o '<s [^>]*>' | tr '\n' ' ' )"; fi
+
 # ── W cold == warm (snapshot served) ─────────────────────────────────────────────────────────────────────────────
 C="$TMP/cache"; mkdir -p "$C"
 warm(){ RIPWIRE_SNAPSHOT_STATS=1 "$BIN" "$CORPUS" --cache="$C/ripwire.bin" "$@" 2>"$TMP/w.err"; }
@@ -118,7 +140,7 @@ for v in "${verbs[@]}"; do
 done
 
 # ── Z the gate saw what it asserts ───────────────────────────────────────────────────────────────────────────────
-if [ "$seen" -ge 5 ]; then ok "Z saw $seen bridged rows (P1 x2, P2, P3, P4)"; else no "Z saw $seen bridged rows, want 5"; fi
+if [ "$seen" -ge 8 ]; then ok "Z saw $seen bridged rows (P1 x2, P2, P3, P4, C5 x2, P5)"; else no "Z saw $seen bridged rows, want 8"; fi
 
 echo
 [ "$fail" = "0" ] && { echo "torchopbridgecheck: ALL PASS"; exit 0; } || { echo "torchopbridgecheck: FAILURES"; exit 1; }
