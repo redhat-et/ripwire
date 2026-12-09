@@ -2596,9 +2596,10 @@ inline void noteGoReplaceSet( GoModuleCensus& census, const GoModReads& reads, H
     census.replaceSetOf[ fileId ] = at->second;
 }
 
-// FE-A's Go module census: for every Go file, the go.mod at or above its directory INSIDE the root (read once per
-// directory); every module path found joins `modules`. A file with none above it is unknown (underModule 0). graph.h's
-// false-edge rules keep it (collectGoModules), and GO-IDENTITY's package import edges read its package paths.
+// FE-A's Go module census: for every Go file (by its .go name, so a doc.go of only `package x` and its comment counts too),
+// the go.mod at or above its directory INSIDE the root (read once per directory); every module path found joins `modules`.
+// A file with none above it is unknown (underModule 0). graph.h's false-edge rules keep it (collectGoModules), and
+// GO-IDENTITY's package import edges read its package paths.
 inline GoModuleCensus goModuleCensus( const IngestResult& ing )
 {
     GoModuleCensus census;
@@ -2610,15 +2611,15 @@ inline GoModuleCensus goModuleCensus( const IngestResult& ing )
     HashMap<std::string, char>          seenModule;
     HashMap<std::string, std::uint32_t> replaceSetAt;   // go.mod disk directory → its replaceSets entry
     std::vector<char>          isGoFile( ing.files.size(), 0 );
-    for( const Symbol& s : ing.symbols )
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
     {
-        if( s.lang != Lang::Go || s.fileId >= ing.files.size() || census.underModule[ s.fileId ] != 0 )
+        std::string_view rel = rootRelPath( ing, f );
+        if( includeLangOf( rel ) != IncludeLang::Go )
         {
             continue;
         }
-        isGoFile[ s.fileId ] = 1;
-        std::string_view rel  = rootRelPath( ing, s.fileId );
-        std::string      disk = diskPath( ing, s.fileId );
+        isGoFile[ f ] = 1;
+        std::string disk = diskPath( ing, f );
         // walk up as many directories as the root-relative path has, never above the root
         while( true )
         {
@@ -2633,9 +2634,9 @@ inline GoModuleCensus goModuleCensus( const IngestResult& ing )
             const std::vector<std::string>& paths  = reads.read( disk, modDir );
             if( !paths.empty() )
             {
-                census.underModule[ s.fileId ] = 1;
-                noteGoPackagePath( ing, census, reads, disk, s.fileId, modDir );
-                noteGoReplaceSet( census, reads, replaceSetAt, disk, s.fileId );
+                census.underModule[ f ] = 1;
+                noteGoPackagePath( ing, census, reads, disk, f, modDir );
+                noteGoReplaceSet( census, reads, replaceSetAt, disk, f );
                 for( const std::string& m : paths )
                 {
                     if( seenModule.try_emplace( m, '\0' ).second )
@@ -2652,7 +2653,7 @@ inline GoModuleCensus goModuleCensus( const IngestResult& ing )
             rel = modDir;
         }
     }
-    std::sort( census.modules.begin(), census.modules.end() );         // determinism: discovery order follows symbol order
+    std::sort( census.modules.begin(), census.modules.end() );         // determinism: discovery order follows file order
     std::sort( reads.replacedDirs.begin(), reads.replacedDirs.end() );   // ... and so would a tie between two replaces of one dir
     noteGoReplacedPaths( ing, census, isGoFile, reads.replacedDirs );
     return census;
