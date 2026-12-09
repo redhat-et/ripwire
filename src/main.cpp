@@ -228,7 +228,15 @@ using rw::quality::deadCodeEligibleKind;
 // and the age pass retires a version nobody runs any more. See quality.h rootBlobTail.
 std::string defaultCachePath( const std::string& root )
 {
-    return rw::quality::rootKeyedCachePath( root, rw::quality::RootBlobFamily::Parse );
+    std::string path = rw::quality::rootKeyedCachePath( root, rw::quality::RootBlobFamily::Parse );
+    // The minified keep seam (RIPWIRE_TEST_MINIFIED_DROPS=keep, ingest_parsepool.h) indexes defs the per-line rule drops:
+    // its blob, and the warm snapshot named after it, get their own name so a later normal run never serves them.
+    const char* const seam = std::getenv( "RIPWIRE_TEST_MINIFIED_DROPS" );
+    if( seam != nullptr && std::string_view( seam ) == "keep" && path.ends_with( ".bin" ) )
+    {
+        path.insert( path.size() - 4, "-keep" );
+    }
+    return path;
 }
 
 // computeHeadSnapshot / gitHeadSha / gitRepoHasHistory / cacheDirLadder now live in quality.h (the

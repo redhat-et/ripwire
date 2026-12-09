@@ -30,6 +30,8 @@
 #   X  exact: the cold blob equals, byte for byte (the header's wall-clock stamp and the trailer digest aside), the blob of a run
 #      with RIPWIRE_TEST_DEF_LEX_SPANS=1, which sends every dropped def through buildDefLexStats's own spans: the interval count
 #      of prunedStats is the per-def union it replaces.
+#   S  seam isolation: a normal run after a RIPWIRE_TEST_MINIFIED_DROPS=keep run in the same cache dir answers as the cold prune
+#      (the keep blob, and the warm snapshot named after it, carry their own name and are never served to it).
 #
 # Usage: RIPWIRE_BIN=build/ripwire bash test/minifiedneutralcheck.sh
 set -u
@@ -197,6 +199,20 @@ elif [ "${same%% *}" = same ]; then
     ok "X: the blob (${same#same } B) is byte-identical to the per-def span walk's ($sdefs dropped defs)"
 else
     no "X: interval count vs per-def spans: blob $same"
+fi
+
+# ---- S ----
+# The keep seam's blob indexes the defs the per-line rule drops, so it must never serve a normal run: a keep run first, then
+# a normal run in the SAME cache dir (after the racy window, so a shared blob would be served) must answer as the cold prune.
+run with seamkeep c-seam RIPWIRE_TEST_MINIFIED_DROPS=keep
+sleep 2
+run with seamnorm c-seam
+if cmp -s "$TMP/prune.out" "$TMP/seamkeep.out" && cmp -s "$TMP/prune.tsv" "$TMP/seamkeep.tsv"; then
+    no "S: premise: the keep seam answers as the prune does — S could not tell the two blobs apart"
+elif [ -s "$TMP/prune.out" ] && cmp -s "$TMP/prune.out" "$TMP/seamnorm.out" && cmp -s "$TMP/prune.tsv" "$TMP/seamnorm.tsv"; then
+    ok "S: a normal run after a keep-seam run in one cache dir answers as the cold prune ($( wc -c <"$TMP/seamnorm.out" | tr -d ' ' ) B, row features equal)"
+else
+    no "S: a normal run after a keep-seam run: answer $( cmp -s "$TMP/prune.out" "$TMP/seamnorm.out" && echo same || echo differs ), features $( cmp -s "$TMP/prune.tsv" "$TMP/seamnorm.tsv" && echo same || echo differs ) vs the cold prune — served the keep blob"
 fi
 
 if [ "$fail" = 0 ]; then echo "PASS minifiedneutralcheck"; else echo "FAIL minifiedneutralcheck"; exit 1; fi
