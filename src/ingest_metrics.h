@@ -522,7 +522,7 @@ inline constexpr std::pair<std::string_view, TangleKind> kTangleKinds[] = {
     { "raw_string_literal", TangleKind::PrimLiteral }, { "character_literal", TangleKind::PrimLiteral },
     { "subscript_expression", TangleKind::Subscript }, { "subscript", TangleKind::Subscript }, { "index_expression", TangleKind::Subscript },
     { "element_access_expression", TangleKind::Subscript }, { "array_access", TangleKind::Subscript },
-    { "bracket_index_expression", TangleKind::Subscript },
+    { "bracket_index_expression", TangleKind::Subscript }, { "indexing_expression", TangleKind::Subscript },
 };
 inline TangleKind tangleKindOf( const char* t ) noexcept
 {
@@ -814,17 +814,19 @@ inline CcAccum::SteerSlot* steer_find( CcAccum& acc, std::string_view name, std:
 }
 
 // The end byte of the block a declaration lives in: the nearest enclosing block or for-loop (a for-head name lives in the loop).
-// Python scopes by function, so its slots never close.
+// Python scopes by function, so its slots never close. Kotlin's braces hold a `statements` list and no block node: the list is
+// the block (a `run { … }` lambda's local closes with it).
 inline std::uint32_t steer_scopeEndOf( TSNode n, Lang lang ) noexcept
 {
-    if( langFacts( lang ).steerDecl == SteerDecl::Python )
+    const SteerDecl shape = langFacts( lang ).steerDecl;
+    if( shape == SteerDecl::Python )
     {
         return UINT32_MAX;
     }
     for( TSNode p = parentOf( n ); !ts_node_is_null( p ); p = parentOf( p ) )
     {
         const char* pt = ts_node_type( p );
-        if( tangleKindOf( pt ) == TangleKind::Block || std::strncmp( pt, "for", 3 ) == 0 )
+        if( tangleKindOf( pt ) == TangleKind::Block || std::strncmp( pt, "for", 3 ) == 0 || ( shape == SteerDecl::Kotlin && kindIs( pt, "statements" ) ) )
         {
             return ts_node_end_byte( p );
         }
@@ -832,9 +834,12 @@ inline std::uint32_t steer_scopeEndOf( TSNode n, Lang lang ) noexcept
     return UINT32_MAX;
 }
 
+// A bare name's kinds: `identifier`, or Kotlin's `simple_identifier` (#873; no other steered grammar has that kind).
+inline constexpr std::string_view kSteerNameKinds[] = { "identifier", "simple_identifier" };
+
 inline void steer_declare( CcAccum& acc, TSNode nameNode, bool prim, std::string_view src, std::uint32_t scopeEnd = UINT32_MAX )
 {
-    if( ts_node_is_null( nameNode ) || !kindIs( ts_node_type( nameNode ), "identifier" ) )
+    if( ts_node_is_null( nameNode ) || !std::ranges::contains( kSteerNameKinds, std::string_view( ts_node_type( nameNode ) ) ) )
     {
         return;   // a pattern or a destructuring declarator: no single name, no slot (C/C++ pointer/reference/array wrappers are
                   // unwrapped by steer_cDeclaration)
@@ -852,7 +857,7 @@ inline void steer_declare( CcAccum& acc, TSNode nameNode, bool prim, std::string
 
 inline void steer_write( CcAccum& acc, TSNode target, std::string_view src )
 {
-    if( ts_node_is_null( target ) || !kindIs( ts_node_type( target ), "identifier" ) )
+    if( ts_node_is_null( target ) || !std::ranges::contains( kSteerNameKinds, std::string_view( ts_node_type( target ) ) ) )
     {
         return;   // a member, an element or a dereference: not a local's own write
     }
@@ -1019,6 +1024,31 @@ inline void steer_luaDeclaration( CcAccum& acc, TSNode n, Lang lang, std::string
     }
 }
 
+// Kotlin: `var seen = false`, `var n: Int = 0` (#873). The name is the variable_declaration's simple_identifier, its written type
+// the user_type beside it, and the initializer the next named child of the property_declaration. Only a `var` can be rewritten,
+// so a `val` only shadows; a destructuring `val (a, b) = …` names no single local and makes no slot.
+inline constexpr std::string_view kSteerKotlinPrimitiveTypes[] = { "Int",   "Long",    "Short", "Byte",  "UInt",   "ULong", "UShort",
+                                                                   "UByte", "Boolean", "Char",  "Float", "Double", "String" };
+inline bool steer_isKotlinPrimitiveType( TSNode type, std::string_view src ) noexcept
+{
+    return !ts_node_is_null( type ) && kindIs( ts_node_type( type ), "user_type" )
+        && std::ranges::contains( kSteerKotlinPrimitiveTypes, nodeTextOf( type, src ) );
+}
+inline void steer_kotlinDeclaration( CcAccum& acc, TSNode n, Lang lang, std::string_view src )
+{
+    const TSNode decl = firstChildOfType( n, "variable_declaration" );
+    if( ts_node_is_null( decl ) )
+    {
+        return;
+    }
+    const TSNode kind  = firstChildOfType( n, "binding_pattern_kind" );
+    const bool   isVar = !ts_node_is_null( kind ) && nodeTextOf( kind, src ) == "var";
+    const TSNode value = ts_node_next_named_sibling( decl );
+    const bool   prim  = isVar && ( steer_isKotlinPrimitiveType( firstChildOfType( decl, "user_type" ), src )
+                                    || ( !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral ) );
+    steer_declare( acc, ts_node_named_child( decl, 0 ), prim, src, steer_scopeEndOf( n, lang ) );
+}
+
 // The declaration shapes, per grammar. True when `n` was a declaration (its children are still walked: an initializer can write).
 // A Go `var` spec whose declaration (through a grouped `var ( … )` list) starts a top-level block: the spec itself starts after `var`.
 inline bool steer_goVarTop( const CcAccum& acc, TSNode spec ) noexcept
@@ -1106,6 +1136,21 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
         steer_luaDeclaration( acc, n, lang, src );
         return true;
     }
+    if( shape == SteerDecl::Kotlin && kindIs( t, "property_declaration" ) )
+    {
+        steer_kotlinDeclaration( acc, n, lang, src );
+        return true;
+    }
+    if( shape == SteerDecl::Kotlin && kindIs( t, "variable_declaration" ) )
+    {
+        // a property_declaration's own name (declared above), or a for head's: `for (a in …)` only hides an outer `a` in the loop
+        const TSNode p = parentOf( n );
+        if( !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "for_statement" ) )
+        {
+            steer_declare( acc, ts_node_named_child( n, 0 ), false, src, steer_scopeEndOf( n, lang ) );
+        }
+        return true;
+    }
     return false;
 }
 
@@ -1128,15 +1173,25 @@ inline bool steer_isDeclarationsAssignment( TSNode n, const char* t ) noexcept
 }
 
 // A write to a bare name, in any steered grammar: assignment (plain and compound) and increment/decrement.
-// C#'s `x++` / `--x`: a postfix or prefix unary expression writes only when its operator is a step (`-x`, `!x` read).
-inline bool steer_isCSharpStep( TSNode n, const char* t, std::string_view src ) noexcept
+// C#'s `x++` / `--x` (postfix_unary_expression / prefix_unary_expression) and Kotlin's `a++` / `--a` (postfix_expression /
+// prefix_expression, #873): the grammar's postfix or prefix kind writes only when its operator is a step (`-x`, `!x`, `a!!` read).
+inline constexpr std::string_view kSteerCSharpSteps[] = { "postfix_unary_expression", "prefix_unary_expression" };
+inline constexpr std::string_view kSteerKotlinSteps[] = { "postfix_expression", "prefix_expression" };
+inline bool steer_isStepOf( std::span<const std::string_view> kinds, TSNode n, const char* t, std::string_view src ) noexcept
 {
-    if( !kindIs( t, "postfix_unary_expression" ) && !kindIs( t, "prefix_unary_expression" ) )
+    if( !std::ranges::contains( kinds, std::string_view( t ) ) )
     {
         return false;
     }
     const std::string_view text = nodeTextOf( n, src );
     return text.starts_with( "++" ) || text.starts_with( "--" ) || text.ends_with( "++" ) || text.ends_with( "--" );
+}
+// The bare name a Kotlin `assignment` writes: its directly_assignable_expression holds the name alone (`this.n = …`, `xs[i] = …`
+// hold a suffix too, and write no local).
+inline TSNode steer_kotlinAssignTarget( TSNode n ) noexcept
+{
+    const TSNode target = firstChildOfType( n, "directly_assignable_expression" );
+    return !ts_node_is_null( target ) && ts_node_named_child_count( target ) == 1u ? ts_node_named_child( target, 0 ) : TSNode{};
 }
 // The operand a step writes: the `argument` field (C, C++, JS, TS), else the first named child (Go inc/dec, C# unary).
 inline TSNode steer_stepOperand( TSNode n ) noexcept
@@ -1163,9 +1218,13 @@ inline void steer_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
     {
         steer_write( acc, steer_stepOperand( n ), src );
     }
-    else if( steer_isCSharpStep( n, t, src ) )
+    else if( steer_isStepOf( kSteerCSharpSteps, n, t, src ) || steer_isStepOf( kSteerKotlinSteps, n, t, src ) )
     {
         steer_write( acc, ts_node_named_child( n, 0 ), src );
+    }
+    else if( kindIs( t, "assignment" ) )   // Kotlin: `a = …` / `a += …` (Python's assignment is its declaration shape, above)
+    {
+        steer_write( acc, steer_kotlinAssignTarget( n ), src );
     }
 }
 
@@ -1289,7 +1348,7 @@ inline void cross_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
     }
     // `x.n++`, `x[i]--`, Go's `x.n++` statement and C#'s `x.Value++` (a bare name is steer_write's; CodeRabbit #743: the Go and C#
     // forms were steer's only)
-    if( kindIs( t, "update_expression" ) || kindIs( t, "inc_statement" ) || kindIs( t, "dec_statement" ) || steer_isCSharpStep( n, t, src ) )
+    if( kindIs( t, "update_expression" ) || kindIs( t, "inc_statement" ) || kindIs( t, "dec_statement" ) || steer_isStepOf( kSteerCSharpSteps, n, t, src ) )
     {
         const TSNode arg = steer_stepOperand( n );
         if( !ts_node_is_null( arg ) && !kindIs( ts_node_type( arg ), "identifier" ) )
@@ -1395,6 +1454,23 @@ inline CrossQuiet cross_quietOf( bool blocksOn, bool frameQuiet, TSNode n, const
 }
 
 inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view src );   // a branch's condition reads, below
+// Kotlin wraps no statement in a `_statement` node (an assignment or a call stands bare in its list), and its declaration's own
+// variable_declaration is no second step: a statement is a member of a `statements` list, or the one statement of a braceless
+// body (`if (a) n = 3`) (#873). A comment (an extra) and a jump label (`outer@`) stand in that list too, and are no step.
+inline bool steer_isKotlinStatement( TSNode n, const char* t ) noexcept
+{
+    if( ts_node_is_extra( n ) || kindIs( t, "label" ) )
+    {
+        return false;
+    }
+    const TSNode p = parentOf( n );
+    if( ts_node_is_null( p ) )
+    {
+        return false;
+    }
+    const char* pt = ts_node_type( p );
+    return kindIs( pt, "statements" ) || ( kindIs( pt, "control_structure_body" ) && !kindIs( t, "statements" ) );
+}
 // Per named node, before the walk dispatches on it: the statement clock, then a declaration or a write (steering walks only).
 inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
 {
@@ -1402,7 +1478,7 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     {
         return;
     }
-    if( steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
+    if( langFacts( lang ).steerDecl == SteerDecl::Kotlin ? steer_isKotlinStatement( n, t ) : steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
     {
         ++acc.stmt;
     }
@@ -1433,7 +1509,7 @@ inline bool steer_isOrderComparison( TSNode c, const char* t, std::string_view s
     {
         return isOrder( nodeFieldText( c, NodeField::Operator, src ) );
     }
-    if( kindIs( t, "comparison_operator" ) )   // Python: the operators are the node's anonymous children
+    if( kindIs( t, "comparison_operator" ) || kindIs( t, "comparison_expression" ) )   // Python, Kotlin: the operators are anonymous children
     {
         const std::uint32_t kids = ts_node_child_count( c );
         for( std::uint32_t i = 0; i < kids; ++i )
@@ -1446,6 +1522,30 @@ inline bool steer_isOrderComparison( TSNode c, const char* t, std::string_view s
         }
     }
     return false;
+}
+// Kotlin's `while (c)` and `do { } while (c)` hold the condition as a plain child beside the control_structure_body, and `when (s)`
+// its subject in a when_subject: the first named child that is neither (only Kotlin has control_structure_body and when_subject).
+inline TSNode steer_kotlinCondition( TSNode branch ) noexcept
+{
+    const char* t = ts_node_type( branch );
+    if( kindIs( t, "when_expression" ) )
+    {
+        return firstChildOfType( branch, "when_subject" );
+    }
+    if( !kindIs( t, "while_statement" ) && !kindIs( t, "do_while_statement" ) )
+    {
+        return TSNode{};
+    }
+    const std::uint32_t kids = ts_node_named_child_count( branch );
+    for( std::uint32_t i = 0; i < kids; ++i )
+    {
+        const TSNode c = ts_node_named_child( branch, i );
+        if( !kindIs( ts_node_type( c ), "control_structure_body" ) )
+        {
+            return c;
+        }
+    }
+    return TSNode{};
 }
 inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view src )
 {
@@ -1460,6 +1560,10 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
     }
     if( ts_node_is_null( cond ) )
     {
+        cond = steer_kotlinCondition( branch );   // Kotlin while / do-while / when: no field (#873)
+    }
+    if( ts_node_is_null( cond ) )
+    {
         return;
     }
     TSNode stack[ 64 ];
@@ -1469,7 +1573,7 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
     {
         const TSNode c = stack[ --depth ];
         const char*  t = ts_node_type( c );
-        if( kindIs( t, "identifier" ) )
+        if( std::ranges::contains( kSteerNameKinds, std::string_view( t ) ) )
         {
             CcAccum::SteerSlot* slot = steer_find( acc, nodeTextOf( c, src ), ts_node_start_byte( c ) );
             if( slot != nullptr && slot->prim && slot->rewritten && !slot->steered && acc.stmt - slot->lastWrite >= kSteerStmts )
@@ -1502,16 +1606,21 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
         {
             only = fieldChild( c, NodeField::Expression );
         }
-        else if( kindIs( t, "dot_index_expression" ) || kindIs( t, "method_index_expression" ) )   // Lua `t.f`, `t:m`: the table
+        else if( kindIs( t, "dot_index_expression" ) || kindIs( t, "method_index_expression" ) || kindIs( t, "navigation_expression" ) )
         {
-            only = ts_node_named_child_count( c ) > 0 ? ts_node_named_child( c, 0 ) : TSNode{};
+            only = ts_node_named_child_count( c ) > 0 ? ts_node_named_child( c, 0 ) : TSNode{};   // Lua `t.f`, `t:m`, Kotlin `x.f`: the object
         }
         else if( kindIs( t, "call_expression" ) || kindIs( t, "call" ) || kindIs( t, "method_invocation" ) || kindIs( t, "invocation_expression" )
                  || kindIs( t, "function_call" ) )
         {
             only = fieldChild( c, NodeField::Arguments );
+            if( ts_node_is_null( only ) )
+            {
+                only = firstChildOfType( c, "call_suffix" );   // Kotlin names no field: the suffix holds the arguments
+            }
         }
-        else if( kindIs( t, "lambda_expression" ) || kindIs( t, "lambda" ) || kindIs( t, "arrow_function" ) || kindIs( t, "closure_expression" ) )
+        else if( kindIs( t, "lambda_expression" ) || kindIs( t, "lambda" ) || kindIs( t, "arrow_function" ) || kindIs( t, "closure_expression" )
+                 || kindIs( t, "lambda_literal" ) )
         {
             continue;
         }
