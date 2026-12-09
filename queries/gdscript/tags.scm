@@ -32,7 +32,7 @@
 
 ; ---- constants and enums ----
 
-; `const MAX := 5`. NOT gated on SCREAMING_SNAKE (constCaptureNeedsScreamingGate returns false for
+; `const MAX := 5`. NOT gated on SCREAMING_SNAKE (LangFacts::constNeedsScreamingGate is false for
 ; GDScript, deliberately): like Rust's const_item, the `const` keyword is the evidence, not the case.
 ; go-local-var (train 30): script (source) or inner-class (class_body) scope only — a `const` inside a
 ; func body is local to it and is not captured (it was indexed as a top-level var). Same rule as the
