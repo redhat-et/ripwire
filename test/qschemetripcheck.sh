@@ -34,6 +34,8 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-09, lane/train-c (CodeRabbit #1023, PY-PROPERTY-READ `with ... as o.p` store): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 382 -> 384 (rich 385; above train 072b's rich 383). Nothing else moved.
 # 2026-12-09, train integration/train-072b (23 lanes incl. GO-DISPATCH, PRECR fixes, on main 13b5d56ff): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1 on the train tip (re-verified after the last src commit); the members' own pins (torch-op-bridge,
 #   resolver-gaps-r, qd-kinds-land-r, minified-lex/-neutral) are not taken.
