@@ -35,7 +35,7 @@
 set -u
 
 root=${1:-.}
-bin=${2:-./build/ripwire}
+bin=${RIPWIRE_BIN:-${2:-./build/ripwire}}   # RIPWIRE_BIN first, as every gate: binoverridecheck (4) caught this one running ./build/ripwire under a failing stub
 if [ ! -x "$bin" ]; then
   echo "resolveworkercheck: no binary at $bin" >&2
   exit 2
