@@ -181,7 +181,8 @@ if [ "${LOOPCHECK_CLOCK:-}" != cpu ] && [ "$( /usr/bin/time -l true 2>&1 | awk '
 # The kind's cost at a size is ON minus OFF. Each of the four runs (S ON, S OFF, 4S ON, 4S OFF) is repeated in interleaved
 # rounds and the MINIMUM kept (noise only adds work: a contended core, a cold cache); a ratio over 6x is re-measured with as
 # many rounds again before it reads bad, so one slow round cannot fail the arm and a real quadratic (16x) still does.
-# A kind cost at S under the floor (CPU: 40 ms or 5 % of the run; instructions: 5 % of the run) is noise, so a ratio over
+# A kind cost at S under the floor (CPU: 40 ms or 5 % of the run; instructions: 5 % of the run; either way at least the
+# host's own spread at S, median minus minimum of the ON and of the OFF samples, added) is noise, so a ratio over
 # it means nothing (LOOPCHECK-E: CI read 16 -> 98 cpu-ms as 6.1x and 6 -> 57 as 9.5x): that reads `floor` and the caller
 # re-measures one size up; at the LAST size the 4S cost is judged against the floor and the line says so. A run that
 # measured nothing (a counter that reads 0) falls back to CPU time; a run that did not finish reads `nocost`.
@@ -226,6 +227,7 @@ def run_once(d, off):
     return round(((r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime)) * 1000), None
 
 best = [None] * 4
+seen = [[] for _ in range(4)]   # every sample: the spread at S is part of the floor
 def rounds(n):
     global clock
     for k in range(n):
@@ -235,17 +237,19 @@ def rounds(n):
             if why:
                 print("nocost (the %s run did not finish: %s, in %s)" % (names[i], why, runs[i][0])); sys.exit(0)
             if v <= 0 and clock == "instructions":   # a counter that reads 0: fall back to CPU time and start over
-                clock = "cpu"; best[:] = [None] * 4; return rounds(5)
+                clock = "cpu"; best[:] = [None] * 4; seen[:] = [[] for _ in range(4)]; return rounds(5)
             if v <= 0:
                 print("nocost (the %s run measured %d %s, in %s)" % (names[i], v, clock, runs[i][0])); sys.exit(0)
             best[i] = v if best[i] is None else min(best[i], v)
+            seen[i].append(v)
     return n
 
 reps = rounds(3 if clock == "instructions" else 5)
 def judge():
     on_s, off_s, on_b, off_b = best
     ks, kb = on_s - off_s, on_b - off_b
-    floor = max(0.05 * on_s, 40 if clock == "cpu" else 0)
+    spread = sum(sorted(x)[len(x) // 2] - min(x) for x in seen[:2])   # a noisy host (a loaded laptop, mixed cores) widens the floor
+    floor = max(0.05 * on_s, 40 if clock == "cpu" else 0, spread)
     unit = "cpu-ms" if clock == "cpu" else "instructions"
     ratio = kb / max(ks, floor)
     text = "%.2f %s S=%d/%d 4S=%d/%d (ON/OFF, min of %%d)" % (ratio, unit, on_s, off_s, on_b, off_b)
