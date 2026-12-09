@@ -502,12 +502,15 @@ sys.exit( 0 if c != s and "\tfmt.Stringer\n" not in c and '"fmt"' not in c else 
 PY
 if [ $? = 0 ]; then
     run "$RGC" --callers=memStore::Put >"$TMP/r16cc"; run "$RGC" --for="duplicate key error" >"$TMP/r16cf"
+    # counted, never a bare absence: the proven row (spelled as the verb prints it today), the hedged rows, the hop's saveAll row
     R16C_N="$( grep -c '<s t="fn" n="saveAll" p="store.go:[0-9]*" sites_at=' "$TMP/r16cc" )"
-    if [ "$R16C_N" = 1 ] && ! grep -q ' via="name"' "$TMP/r16cc" \
-       && grep -q '<callers [^>]*of="memStore::Put"[^>]* d2="2"' "$TMP/r16cf" && grep -q 'n="saveAll"' "$TMP/r16cf"; then
-        ok "(R16c) [P] rankgo closed twin: saveAll is a proven caller (1 row judged, no via=) and --for rides the ranked hop (d2=2)"
+    R16C_HEDGED="$( grep -c ' via="name"' "$TMP/r16cc" )"
+    R16C_HOP="$( grep -c '<s [^>]*n="saveAll"' "$TMP/r16cf" )"
+    if [ "$R16C_N" = 1 ] && [ "$R16C_HEDGED" = 0 ] && [ "$R16C_HOP" -ge 1 ] \
+       && grep -q '<callers [^>]*of="memStore::Put"[^>]* d2="2"' "$TMP/r16cf"; then
+        ok "(R16c) [P] rankgo closed twin: saveAll is a proven caller (1 row judged, 0 hedged) and --for rides the ranked hop (d2=2)"
     else
-        no "(R16c) rankgo closed twin: proven saveAll rows=$R16C_N, via=name $( grep -c ' via="name"' "$TMP/r16cc" ), ranked hop $( grep -c '<callers ' "$TMP/r16cf" )"
+        no "(R16c) rankgo closed twin: proven saveAll rows=$R16C_N, via=name rows $R16C_HEDGED, hop saveAll rows $R16C_HOP, ranked hop $( grep -c '<callers ' "$TMP/r16cf" )"
     fi
 else
     no "(R16c-pre) rankgo: the closed twin could not drop Store's fmt.Stringer embed"
