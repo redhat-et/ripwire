@@ -11,6 +11,7 @@
 #include <optional>          // std::optional — cacheBlobIdentity: "this blob's identity" vs "there is no blob to identify"
 #include <limits>            // std::numeric_limits — saturatedTo
 #include <deque>             // std::deque — RecordStringTable keeps a composed text at a stable address (format 61)
+#include <initializer_list>  // writeTexts — a row's present string fields
 
 // ingest_cache.h — the raw-facts model + incremental cache, moved VERBATIM from ingest.cpp in the
 // 2026-08-29 split: RawDef (the pre-id-assignment definition record), the extraction identity
@@ -2709,7 +2710,19 @@ struct ByteR
     std::uint8_t  u8 () { if( p >= end ) { ok = false; return 0; } return std::uint8_t( *p++ ); }
     std::uint32_t u32() { std::uint32_t v = 0; if( p + 4 > end ) { ok = false; return 0; } std::memcpy( &v, p, 4 ); p += 4; return v; }
     std::uint64_t u64() { std::uint64_t v = 0; if( p + 8 > end ) { ok = false; return 0; } std::memcpy( &v, p, 8 ); p += 8; return v; }
-    std::string_view view() { const std::uint32_t n = u32(); if( !ok || p + n > end ) { ok = false; return {}; } std::string_view s( p, n ); p += n; return s; }
+    // The next `n` bytes as a view (a length the caller read just before); past the end is a short read.
+    std::string_view take( std::uint64_t n )
+    {
+        if( !ok || n > std::uint64_t( end - p ) )
+        {
+            ok = false;
+            return {};
+        }
+        const std::string_view s( p, std::size_t( n ) );
+        p += n;
+        return s;
+    }
+    std::string_view view() { return take( u32() ); }
     std::string      str () { const std::string_view s = view(); return ok ? std::string( s ) : std::string{}; }
     bool rawInto( void* dst, std::size_t n )   // B0.2: bulk array read — overflow-safe bound, memcpy into caller storage
     { if( !ok || std::size_t( end - p ) < n ) { ok = false; return false; } if( n ) { std::memcpy( dst, p, n ); p += n; } return true; }
@@ -2738,111 +2751,6 @@ struct ByteR
     {
         const std::uint8_t v = u8();
         return fitsBelow( v, enumCount ) ? E( v ) : E{};
-    }
-    // A FLAG byte: the writer stores a bool as exactly 0 or 1, so any other value is corruption, same as an enum byte past its
-    // count. `u8() != 0` read a 2 as true; a doctored trailingLambda byte then dropped the Java candidates of a Kotlin call that
-    // has no trailing lambda (CodeRabbit on PR #441; test/cachefuzzcheck.sh Part 3, flag arms). Same refusal path as fitsBelow.
-    bool flagU8()
-    {
-        return enumU8<std::uint8_t>( 2 ) != 0;
-    }
-    // A 16-bit field the writer stores in a u32 slot (writeDef's ppAlt/humps/deepLoc/ev/params, writeRef's argCount).
-    // The writer only ever holds a uint16_t there; a plain `std::uint16_t( u32() )` kept the low bits of a wider value
-    // and believed them (test/hazardpatterncheck.sh rule D, test/cachefuzzcheck.sh Part 3).
-    std::uint16_t u16Of32()
-    {
-        std::uint32_t v = u32();
-        if( !fitsBelow( v, 0x10000u ) )
-        {
-            v = 0;
-        }
-        return std::uint16_t( v );
-    }
-    // FORMAT 61 row codec: ByteW::vu's LEB128 varint. More than ten bytes, or a tenth byte past bit 63, is corruption.
-    std::uint64_t vu64()
-    {
-        std::uint64_t v = 0;
-        for( unsigned shift = 0; shift < 64; shift += 7 )
-        {
-            if( p >= end )
-            {
-                ok = false;
-                return 0;
-            }
-            const std::uint8_t byte = std::uint8_t( *p++ );
-            v |= std::uint64_t( byte & 0x7Fu ) << shift;
-            if( ( byte & 0x80u ) == 0 )
-            {
-                return fitsBelow( shift < 63 ? 0u : byte, 2u ) ? v : 0;
-            }
-        }
-        fitsBelow( 1u, 1u );   // an eleventh byte: no 64-bit value is spelled that long
-        return 0;
-    }
-    // The checked narrow reads of a varint (hazardpatterncheck rule D): a value wider than its field is corruption.
-    std::uint32_t vu32()
-    {
-        std::uint64_t v = vu64();
-        if( !fitsBelow( v, 0x100000000ull ) )
-        {
-            v = 0;
-        }
-        return std::uint32_t( v );
-    }
-    std::uint16_t vu16()
-    {
-        std::uint64_t v = vu64();
-        if( !fitsBelow( v, 0x10000u ) )
-        {
-            v = 0;
-        }
-        return std::uint16_t( v );
-    }
-    std::uint8_t vu8()
-    {
-        std::uint64_t v = vu64();
-        if( !fitsBelow( v, 0x100u ) )
-        {
-            v = 0;
-        }
-        return std::uint8_t( v );
-    }
-    // ByteW::vdelta's inverse: a delta whose magnitude, or whose sum with `base`, leaves u32 is corruption.
-    std::uint32_t vdelta32( std::uint32_t base )
-    {
-        const std::uint64_t zigzag = vu64();
-        if( !fitsBelow( zigzag >> 1, 0x100000000ull ) )
-        {
-            return 0;
-        }
-        const std::int64_t magnitude = std::int64_t( zigzag >> 1 );
-        const std::int64_t value     = ( zigzag & 1u ) != 0 ? std::int64_t( base ) - magnitude - 1 : std::int64_t( base ) + magnitude;
-        return fitsBelow( std::uint64_t( value ), 0x100000000ull ) ? std::uint32_t( value ) : 0;
-    }
-    // A row's presence mask: a bit past the family's last field is corruption.
-    std::uint64_t maskBelow( unsigned bitCount )
-    {
-        const std::uint64_t mask = vu64();
-        return fitsBelow( mask, std::uint64_t( 1 ) << bitCount ) ? mask : 0;
-    }
-    // A string field: its index into the record's string table (readStringTable). An index past the table is corruption.
-    std::string_view strAt( const std::vector<std::string_view>& table )
-    {
-        const std::uint64_t index = vu64();
-        return ok && fitsBelow( index, table.size() ) ? table[ std::size_t( index ) ] : std::string_view{};
-    }
-    // A string table entry: varint length, then the bytes.
-    std::string_view vview()
-    {
-        const std::uint64_t n = vu64();
-        if( !ok || n > std::uint64_t( end - p ) )
-        {
-            ok = false;
-            return {};
-        }
-        const std::string_view s( p, std::size_t( n ) );
-        p += n;
-        return s;
     }
 };
 
@@ -2905,7 +2813,7 @@ public:
         ids_.emplace( s, id );
         return id;
     }
-    // u32 count, then each entry as a varint length and its bytes (ByteR::vview)
+    // u32 count, then each entry as a varint length and its bytes (RowR::vview)
     void write( ByteW& w ) const
     {
         w.u32( std::uint32_t( order_.size() ) );
@@ -2938,6 +2846,98 @@ inline std::uint64_t presenceMask( const std::array<bool, N>& on ) noexcept
 inline bool hasBit( std::uint64_t mask, unsigned bit ) noexcept
 {
     return ( ( mask >> bit ) & 1u ) != 0;
+}
+
+// FORMAT 61: a record BODY reader — ByteR plus the compact row codec (the note above RowCursor) over the record's own string
+// table, which readFileRecord fills before the first family. Every read folds a bad value into `ok`, like a short read.
+struct RowMask;
+struct RowR : ByteR
+{
+    std::vector<std::string_view> strings;   // the record's string table: views into the record's own bytes
+
+    RowR( const char* begin, const char* stop ) : ByteR{ begin, stop } {}
+    // ByteW::vu's LEB128 varint. More than ten bytes, or a tenth byte past bit 63, is corruption.
+    std::uint64_t vu64()
+    {
+        std::uint64_t v = 0;
+        for( unsigned shift = 0; shift < 64; shift += 7 )
+        {
+            if( p >= end )
+            {
+                ok = false;
+                return 0;
+            }
+            const std::uint8_t byte = std::uint8_t( *p++ );
+            v |= std::uint64_t( byte & 0x7Fu ) << shift;
+            if( ( byte & 0x80u ) == 0 )
+            {
+                return fitsBelow( shift < 63 ? 0u : byte, 2u ) ? v : 0;
+            }
+        }
+        fitsBelow( 1u, 1u );   // an eleventh byte: no 64-bit value is spelled that long
+        return 0;
+    }
+    // A varint that must fit T: a wider value is corruption (hazardpatterncheck rule D — a narrowing that kept the low bits of
+    // 0x10000 believed a 0).
+    template<class T>
+    T varint()
+    {
+        static_assert( sizeof( T ) <= 4, "a u64 field reads vu64" );
+        const std::uint64_t v = vu64();
+        return fitsBelow( v, std::uint64_t( std::numeric_limits<T>::max() ) + 1u ) ? T( v ) : T{};
+    }
+    std::uint32_t vu32() { return varint<std::uint32_t>(); }
+    std::uint16_t vu16() { return varint<std::uint16_t>(); }
+    std::uint8_t  vu8 () { return varint<std::uint8_t>(); }
+    // ByteW::vdelta's inverse: a delta whose magnitude, or whose sum with `base`, leaves u32 is corruption.
+    std::uint32_t vdelta32( std::uint32_t base )
+    {
+        const std::uint64_t zigzag = vu64();
+        if( !fitsBelow( zigzag >> 1, 0x100000000ull ) )
+        {
+            return 0;
+        }
+        const std::int64_t magnitude = std::int64_t( zigzag >> 1 );
+        const std::int64_t value     = ( zigzag & 1u ) != 0 ? std::int64_t( base ) - magnitude - 1 : std::int64_t( base ) + magnitude;
+        return fitsBelow( std::uint64_t( value ), 0x100000000ull ) ? std::uint32_t( value ) : 0;
+    }
+    // A row's presence mask: a bit past the family's last field is corruption.
+    RowMask mask( unsigned bitCount );
+    // A string field: its index into `strings`. An index past the table is corruption.
+    std::string_view text()
+    {
+        const std::uint64_t index = vu64();
+        return ok && fitsBelow( index, strings.size() ) ? strings[ std::size_t( index ) ] : std::string_view{};
+    }
+    // A string table entry: varint length, then the bytes.
+    std::string_view vview() { return take( vu64() ); }
+};
+// One row's presence mask: which optional fields the row carries, and a present string field read through it — in the
+// writer's bit order, so a caller reads the payloads in the order it asks.
+struct RowMask
+{
+    RowR&         r;
+    std::uint64_t bits;
+
+    bool             has( unsigned bit ) const { return hasBit( bits, bit ); }
+    std::string_view text( unsigned bit ) { return has( bit ) ? r.text() : std::string_view{}; }
+    std::string      copy( unsigned bit ) { return std::string( text( bit ) ); }
+};
+inline RowMask RowR::mask( unsigned bitCount )
+{
+    const std::uint64_t bits = vu64();
+    return RowMask{ *this, fitsBelow( bits, std::uint64_t( 1 ) << bitCount ) ? bits : 0 };
+}
+// A row's present string fields, as indices into the record's string table, in bit order (an empty string is absent).
+inline void writeTexts( ByteW& w, RecordStringTable& strings, std::initializer_list<std::string_view> texts )
+{
+    for( const std::string_view text : texts )
+    {
+        if( !text.empty() )
+        {
+            w.vu( strings.idOf( text ) );
+        }
+    }
 }
 
 // withLex (B0.2 / v10 H3): every def row (one record family since format 56, ONE-PARSE) persists the def's doc/body subtoken
@@ -3185,7 +3185,7 @@ inline bool readDefPostings( ByteR& r, std::uint32_t tokenCount, const std::vect
     r.p += needBytes;
     return true;
 }
-inline RawDef readDef( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& cursor, const std::vector<std::uint64_t>& fileDict )
+inline RawDef readDef( RowR& r, RowCursor& cursor, const std::vector<std::uint64_t>& fileDict )
 {
     RawDef d;
     d.kind      = r.enumU8<SymKind>( kSymKindCount );
@@ -3195,43 +3195,42 @@ inline RawDef readDef( ByteR& r, const std::vector<std::string_view>& strings, R
     cursor      = RowCursor{ d.startByte, d.line };
     d.endByte   = r.vdelta32( d.startByte );
     d.nameByte  = r.vdelta32( d.startByte );
-    const std::uint64_t mask = r.maskBelow( kDefBitCount );
-    const auto          has  = [ mask ]( unsigned bit ) { return hasBit( mask, bit ); };
-    std::uint32_t       tokens = 0;
+    const RowMask m      = r.mask( kDefBitCount );
+    std::uint32_t tokens = 0;
     // the payloads, in writeDef's bit order; an absent field keeps RawDef's default (0, kTangleNoCap for maxBlock10)
-    if( has( kDefName ) ) { d.name = r.strAt( strings ); }
-    if( has( kDefDlWeighted ) ) { d.lex.dlWeighted = r.vu32(); }
-    if( has( kDefTokens ) ) { tokens = r.vu32(); }
-    if( has( kDefLoc ) ) { d.loc = r.vu32(); }
-    if( has( kDefBody ) ) { d.bodyByte = r.vdelta32( d.startByte ); }
-    if( has( kDefCx ) ) { d.cx = r.vu32(); }
-    if( has( kDefCloneKey ) ) { d.cloneKey = r.u64(); }   // any u64: findClones re-reads and compares every shared key
-    if( has( kDefEv ) ) { d.ev = r.vu16(); }
-    if( has( kDefParams ) ) { d.params = r.vu16(); }
-    if( has( kDefArityExact ) ) { d.arityExact = r.vu8(); }
-    if( has( kDefParamsMin ) ) { d.paramsMin = r.vu16(); }
-    if( has( kDefCcx ) ) { d.ccx = r.vu32(); }
-    if( has( kDefMaxNest ) ) { d.maxNest = r.vu8(); }
-    if( has( kDefFnScopeStart ) ) { d.fnScopeStart = r.vu32(); }
-    if( has( kDefFnScopeEnd ) ) { d.fnScopeEnd = r.vu32(); }
-    if( has( kDefTestScope ) ) { d.testScope = r.vu8(); }
-    if( has( kDefScope ) ) { d.scope = r.strAt( strings ); }
-    if( has( kDefLocals ) ) { d.locals = r.vu32(); }
-    if( has( kDefPpAlt ) ) { d.ppAlt = r.vu16(); }
-    if( has( kDefHumps ) ) { d.humps = r.vu16(); }
-    if( has( kDefDeepLoc ) ) { d.deepLoc = r.vu16(); }
-    if( has( kDefSteer ) ) { d.steer = r.vu8(); }
-    if( has( kDefDeepDispatch ) ) { d.deepDispatch = r.vu16(); }
-    if( has( kDefNestArmCut ) ) { d.nestArmCut = r.vu8(); }
-    if( has( kDefMaxBlock10 ) ) { d.maxBlock10 = r.vu32(); }
-    if( has( kDefCross ) ) { d.cross = r.vu8(); }
-    if( has( kDefRecovered ) ) { d.recovered = r.vu8(); }
-    if( has( kDefInternalLinkage ) ) { d.internalLinkage = r.vu8(); }
-    if( has( kDefScopeRootsStd ) ) { d.scopeRootsStd = r.vu8(); }
-    d.entryDecl = has( kDefEntryDecl ) ? 1 : 0;
+    if( m.has( kDefName ) ) { d.name = r.text(); }
+    if( m.has( kDefDlWeighted ) ) { d.lex.dlWeighted = r.vu32(); }
+    if( m.has( kDefTokens ) ) { tokens = r.vu32(); }
+    if( m.has( kDefLoc ) ) { d.loc = r.vu32(); }
+    if( m.has( kDefBody ) ) { d.bodyByte = r.vdelta32( d.startByte ); }
+    if( m.has( kDefCx ) ) { d.cx = r.vu32(); }
+    if( m.has( kDefCloneKey ) ) { d.cloneKey = r.u64(); }   // any u64: findClones re-reads and compares every shared key
+    if( m.has( kDefEv ) ) { d.ev = r.vu16(); }
+    if( m.has( kDefParams ) ) { d.params = r.vu16(); }
+    if( m.has( kDefArityExact ) ) { d.arityExact = r.vu8(); }
+    if( m.has( kDefParamsMin ) ) { d.paramsMin = r.vu16(); }
+    if( m.has( kDefCcx ) ) { d.ccx = r.vu32(); }
+    if( m.has( kDefMaxNest ) ) { d.maxNest = r.vu8(); }
+    if( m.has( kDefFnScopeStart ) ) { d.fnScopeStart = r.vu32(); }
+    if( m.has( kDefFnScopeEnd ) ) { d.fnScopeEnd = r.vu32(); }
+    if( m.has( kDefTestScope ) ) { d.testScope = r.vu8(); }
+    if( m.has( kDefScope ) ) { d.scope = r.text(); }
+    if( m.has( kDefLocals ) ) { d.locals = r.vu32(); }
+    if( m.has( kDefPpAlt ) ) { d.ppAlt = r.vu16(); }
+    if( m.has( kDefHumps ) ) { d.humps = r.vu16(); }
+    if( m.has( kDefDeepLoc ) ) { d.deepLoc = r.vu16(); }
+    if( m.has( kDefSteer ) ) { d.steer = r.vu8(); }
+    if( m.has( kDefDeepDispatch ) ) { d.deepDispatch = r.vu16(); }
+    if( m.has( kDefNestArmCut ) ) { d.nestArmCut = r.vu8(); }
+    if( m.has( kDefMaxBlock10 ) ) { d.maxBlock10 = r.vu32(); }
+    if( m.has( kDefCross ) ) { d.cross = r.vu8(); }
+    if( m.has( kDefRecovered ) ) { d.recovered = r.vu8(); }
+    if( m.has( kDefInternalLinkage ) ) { d.internalLinkage = r.vu8(); }
+    if( m.has( kDefScopeRootsStd ) ) { d.scopeRootsStd = r.vu8(); }
+    d.entryDecl = m.has( kDefEntryDecl ) ? 1 : 0;
     for( unsigned k = 0; k < kEvWhyTagCount; ++k )
     {
-        if( has( kDefEvWhy0 + k ) ) { d.evWhy[ k ] = r.vu8(); }
+        if( m.has( kDefEvWhy0 + k ) ) { d.evWhy[ k ] = r.vu8(); }
     }
     // B2.2: the extractor (ingest_sidecap.h) stores paramsMin only when it is <= params. A record past that rule is
     // corruption, and a too-high minimum is the UNSAFE direction (the resolver drops a candidate for too few arguments),
@@ -3341,7 +3340,7 @@ inline void writeRef( ByteW& w, RecordStringTable& strings, RowCursor& cursor, c
         }
     }
 }
-inline RawRef readRef( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& cursor )
+inline RawRef readRef( RowR& r, RowCursor& cursor )
 {
     RawRef x;
     x.lang      = r.enumU8<Lang>( kLangCount );
@@ -3350,32 +3349,30 @@ inline RawRef readRef( ByteR& r, const std::vector<std::string_view>& strings, R
     x.startByte = r.vdelta32( cursor.start );
     x.line      = r.vdelta32( cursor.line );
     cursor      = RowCursor{ x.startByte, x.line };
-    const std::uint64_t mask = r.maskBelow( kRefBitCount );
-    const auto          has  = [ mask ]( unsigned bit ) { return hasBit( mask, bit ); };
-    const auto          text = [ & ]( unsigned bit ) { return has( bit ) ? r.strAt( strings ) : std::string_view{}; };
+    RowMask m = r.mask( kRefBitCount );
     // the payloads, in writeRef's bit order
-    x.name              = text( kRefName );
-    x.argCountKnown     = has( kRefArgCountKnown );
-    x.argCount          = has( kRefArgCount ) ? r.vu16() : 0;
-    x.valueUse          = has( kRefValueUse );
-    x.memberCall        = has( kRefMemberCall );
-    x.memberRoot        = text( kRefMemberRoot );
-    x.recvVar           = text( kRefRecvVar );
-    x.setFieldName( text( kRefFieldName ) );
-    const std::string_view qualifier = text( kRefQualifier );
-    x.setComposeRel( text( kRefComposeRel ) );
-    x.setMemberPath( text( kRefMemberPath ) );
-    x.isInherit         = has( kRefInherit );
+    x.name              = m.text( kRefName );
+    x.argCountKnown     = m.has( kRefArgCountKnown );
+    x.argCount          = m.has( kRefArgCount ) ? r.vu16() : 0;
+    x.valueUse          = m.has( kRefValueUse );
+    x.memberCall        = m.has( kRefMemberCall );
+    x.memberRoot        = m.text( kRefMemberRoot );
+    x.recvVar           = m.text( kRefRecvVar );
+    x.setFieldName( m.text( kRefFieldName ) );
+    const std::string_view qualifier = m.text( kRefQualifier );
+    x.setComposeRel( m.text( kRefComposeRel ) );
+    x.setMemberPath( m.text( kRefMemberPath ) );
+    x.isInherit         = m.has( kRefInherit );
     x.baseBind          = x.isInherit ? r.vu32() : 0;
-    x.isDocLink         = has( kRefDocLink );
-    x.isCompose         = has( kRefCompose );
-    x.viaArrow          = has( kRefViaArrow );
-    x.qualifierRootsStd = has( kRefQualifierRootsStd );
-    x.setMemberCtor( text( kRefMemberCtor ) );
-    x.setMemberVia( text( kRefMemberVia ) );
-    x.memberFactory     = has( kRefMemberFactory );
-    x.forwarded         = has( kRefForwarded );
-    x.trailingLambda    = has( kRefTrailingLambda );
+    x.isDocLink         = m.has( kRefDocLink );
+    x.isCompose         = m.has( kRefCompose );
+    x.viaArrow          = m.has( kRefViaArrow );
+    x.qualifierRootsStd = m.has( kRefQualifierRootsStd );
+    x.setMemberCtor( m.text( kRefMemberCtor ) );
+    x.setMemberVia( m.text( kRefMemberVia ) );
+    x.memberFactory     = m.has( kRefMemberFactory );
+    x.forwarded         = m.has( kRefForwarded );
+    x.trailingLambda    = m.has( kRefTrailingLambda );
     readRefQualifier( r, qualifier, x );
     return x;
 }
@@ -3386,23 +3383,20 @@ inline void writeInclude( ByteW& w, RecordStringTable& strings, RowCursor& curso
     w.vdelta( inc.byte, cursor.start );
     cursor.start = inc.byte;
     w.vu( presenceMask( std::array<bool, kIncBitCount>{ !inc.target.empty(), inc.isAngle, inc.isLazy, inc.isSymbolic, inc.isValueUse, inc.isDeferred } ) );
-    if( !inc.target.empty() )
-    {
-        w.vu( strings.idOf( inc.target ) );
-    }
+    writeTexts( w, strings, { inc.target } );
 }
-inline Include readInclude( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& cursor )
+inline Include readInclude( RowR& r, RowCursor& cursor )
 {
     Include inc;
     inc.byte     = r.vdelta32( cursor.start );   // parser version 82: the directive's start byte (lexical nesting recovery)
     cursor.start = inc.byte;
-    const std::uint64_t mask = r.maskBelow( kIncBitCount );
-    inc.target     = hasBit( mask, kIncTarget ) ? std::string( r.strAt( strings ) ) : std::string();
-    inc.isAngle    = hasBit( mask, kIncAngle );
-    inc.isLazy     = hasBit( mask, kIncLazy );       // kParserVer 72: TS/JS function-body require/import marker; parser version 82: Ruby autoload
-    inc.isSymbolic = hasBit( mask, kIncSymbolic );   // parser version 82: a Ruby constant target, resolved by index, never by path
-    inc.isValueUse = hasBit( mask, kIncValueUse );   // parser version 93 / format 21: argument or rescue origin — not narrow evidence
-    inc.isDeferred = hasBit( mask, kIncDeferred );   // format 59 (#995)
+    RowMask m      = r.mask( kIncBitCount );
+    inc.target     = m.copy( kIncTarget );
+    inc.isAngle    = m.has( kIncAngle );
+    inc.isLazy     = m.has( kIncLazy );       // kParserVer 72: TS/JS function-body require/import marker; parser version 82: Ruby autoload
+    inc.isSymbolic = m.has( kIncSymbolic );   // parser version 82: a Ruby constant target, resolved by index, never by path
+    inc.isValueUse = m.has( kIncValueUse );   // parser version 93 / format 21: argument or rescue origin — not narrow evidence
+    inc.isDeferred = m.has( kIncDeferred );   // format 59 (#995)
     return inc;
 }
 
@@ -3419,13 +3413,7 @@ inline void writeBind( ByteW& w, RecordStringTable& strings, RowCursor& cursor, 
     const std::string_view var = b.var, typeName = b.typeName, importedName = b.importedName;
     w.vu( presenceMask( std::array<bool, kBindBitCount>{ !var.empty(), !typeName.empty(), !importedName.empty(), b.resultIndex != kWholeResult,
                                                          b.isFromAssignment, b.unwrapDepth != 0 } ) );
-    for( const std::string_view text : { var, typeName, importedName } )
-    {
-        if( !text.empty() )
-        {
-            w.vu( strings.idOf( text ) );
-        }
-    }
+    writeTexts( w, strings, { var, typeName, importedName } );
     if( b.resultIndex != kWholeResult )
     {
         w.vu( b.resultIndex );
@@ -3435,7 +3423,7 @@ inline void writeBind( ByteW& w, RecordStringTable& strings, RowCursor& cursor, 
         w.vu( b.unwrapDepth );
     }
 }
-inline RawBind readBind( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& cursor )
+inline RawBind readBind( RowR& r, RowCursor& cursor )
 {
     RawBind b;
     b.lang      = r.enumU8<Lang>( kLangCount );
@@ -3444,14 +3432,13 @@ inline RawBind readBind( ByteR& r, const std::vector<std::string_view>& strings,
     cursor.start = b.startByte;
     b.spanStart = r.vdelta32( b.startByte );
     b.spanEnd   = r.vdelta32( b.spanStart );
-    const std::uint64_t mask = r.maskBelow( kBindBitCount );
-    const auto          text = [ & ]( unsigned bit ) { return hasBit( mask, bit ) ? r.strAt( strings ) : std::string_view{}; };
-    b.var              = text( kBindVar );
-    b.typeName         = text( kBindTypeName );
-    b.importedName     = text( kBindImportedName );
-    b.resultIndex      = hasBit( mask, kBindResultIndex ) ? r.vu8() : kWholeResult;
-    b.isFromAssignment = hasBit( mask, kBindFromAssignment );
-    b.unwrapDepth      = hasBit( mask, kBindUnwrapDepth ) ? r.vu8() : 0;
+    RowMask m          = r.mask( kBindBitCount );
+    b.var              = m.text( kBindVar );
+    b.typeName         = m.text( kBindTypeName );
+    b.importedName     = m.text( kBindImportedName );
+    b.resultIndex      = m.has( kBindResultIndex ) ? r.vu8() : kWholeResult;
+    b.isFromAssignment = m.has( kBindFromAssignment );
+    b.unwrapDepth      = m.has( kBindUnwrapDepth ) ? r.vu8() : 0;
     return b;
 }
 
@@ -3461,24 +3448,17 @@ inline void writeFfi( ByteW& w, RecordStringTable& strings, RowCursor&, const Bi
 {
     w.u8( std::uint8_t( a.kind ) );
     w.vu( presenceMask( std::array<bool, kFfiBitCount>{ a.lowConf, !a.aliasName.empty(), !a.targetName.empty(), !a.targetScope.empty() } ) );
-    for( const std::string_view text : { std::string_view( a.aliasName ), std::string_view( a.targetName ), std::string_view( a.targetScope ) } )
-    {
-        if( !text.empty() )
-        {
-            w.vu( strings.idOf( text ) );
-        }
-    }
+    writeTexts( w, strings, { a.aliasName, a.targetName, a.targetScope } );
 }
-inline BindingAlias readFfi( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& )
+inline BindingAlias readFfi( RowR& r, RowCursor& )
 {
     BindingAlias a;
     a.kind = r.enumU8<BindKind>( kBindKindCount );
-    const std::uint64_t mask = r.maskBelow( kFfiBitCount );
-    const auto          text = [ & ]( unsigned bit ) { return hasBit( mask, bit ) ? std::string( r.strAt( strings ) ) : std::string(); };
-    a.lowConf     = hasBit( mask, kFfiLowConf );
-    a.aliasName   = text( kFfiAliasName );
-    a.targetName  = text( kFfiTargetName );
-    a.targetScope = text( kFfiTargetScope );
+    RowMask m     = r.mask( kFfiBitCount );
+    a.lowConf     = m.has( kFfiLowConf );
+    a.aliasName   = m.copy( kFfiAliasName );
+    a.targetName  = m.copy( kFfiTargetName );
+    a.targetScope = m.copy( kFfiTargetScope );
     return a;
 }
 // B6.3: RouteDef needs no startByte (its handler is resolved by NAME in buildGraph); RawRouteUse mirrors
@@ -3489,22 +3469,16 @@ inline void writeRouteDef( ByteW& w, RecordStringTable& strings, RowCursor&, con
     w.u8( std::uint8_t( d.method ) );
     w.vu( d.line );
     w.vu( presenceMask( std::array<bool, kRouteBitCount>{ !d.path.empty(), !d.handlerName.empty() } ) );
-    for( const std::string_view text : { std::string_view( d.path ), std::string_view( d.handlerName ) } )
-    {
-        if( !text.empty() )
-        {
-            w.vu( strings.idOf( text ) );
-        }
-    }
+    writeTexts( w, strings, { d.path, d.handlerName } );
 }
-inline RouteDef readRouteDef( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& )
+inline RouteDef readRouteDef( RowR& r, RowCursor& )
 {
     RouteDef d;
     d.method = r.enumU8<HttpMethod>( kHttpMethodCount );
     d.line   = r.vu32();
-    const std::uint64_t mask = r.maskBelow( kRouteBitCount );
-    d.path        = hasBit( mask, kRoutePath ) ? std::string( r.strAt( strings ) ) : std::string();
-    d.handlerName = hasBit( mask, kRouteHandlerName ) ? std::string( r.strAt( strings ) ) : std::string();
+    RowMask m     = r.mask( kRouteBitCount );
+    d.path        = m.copy( kRoutePath );
+    d.handlerName = m.copy( kRouteHandlerName );
     return d;
 }
 inline void writeRouteUse( ByteW& w, RecordStringTable& strings, RowCursor&, const RawRouteUse& u )
@@ -3513,18 +3487,15 @@ inline void writeRouteUse( ByteW& w, RecordStringTable& strings, RowCursor&, con
     w.vu( u.startByte );
     w.vu( u.line );
     w.vu( presenceMask( std::array<bool, 1>{ !u.path.empty() } ) );
-    if( !u.path.empty() )
-    {
-        w.vu( strings.idOf( u.path ) );
-    }
+    writeTexts( w, strings, { u.path } );
 }
-inline RawRouteUse readRouteUse( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& )
+inline RawRouteUse readRouteUse( RowR& r, RowCursor& )
 {
     RawRouteUse u;
     u.method    = r.enumU8<HttpMethod>( kHttpMethodCount );
     u.startByte = r.vu32();
     u.line      = r.vu32();
-    u.path      = hasBit( r.maskBelow( 1 ), kRoutePath ) ? std::string( r.strAt( strings ) ) : std::string();
+    u.path      = r.mask( 1 ).copy( kRoutePath );
     return u;
 }
 // parser version 82: span + own-body bit + written name (fileId is the record's)
@@ -3534,19 +3505,16 @@ inline void writeConstOpen( ByteW& w, RecordStringTable& strings, RowCursor&, co
     w.vu( co.startByte );
     w.vdelta( co.endByte, co.startByte );
     w.vu( presenceMask( std::array<bool, kConstOpenBitCount>{ co.namespaceOnly, !co.written.empty() } ) );
-    if( !co.written.empty() )
-    {
-        w.vu( strings.idOf( co.written ) );
-    }
+    writeTexts( w, strings, { co.written } );
 }
-inline ConstOpen readConstOpen( ByteR& r, const std::vector<std::string_view>& strings, RowCursor& )
+inline ConstOpen readConstOpen( RowR& r, RowCursor& )
 {
     ConstOpen co;                                   // fileId re-labelled by the caller
     co.startByte = r.vu32();
     co.endByte   = r.vdelta32( co.startByte );
-    const std::uint64_t mask = r.maskBelow( kConstOpenBitCount );
-    co.namespaceOnly = hasBit( mask, kConstOpenNamespaceOnly );
-    co.written       = hasBit( mask, kConstOpenWritten ) ? std::string( r.strAt( strings ) ) : std::string();
+    RowMask m        = r.mask( kConstOpenBitCount );
+    co.namespaceOnly = m.has( kConstOpenNamespaceOnly );
+    co.written       = m.copy( kConstOpenWritten );
     return co;
 }
 // v51: tag byte + span start + line, the positions as deltas (fileId is the record's)
@@ -3557,7 +3525,7 @@ inline void writeConstruct( ByteW& w, RecordStringTable&, RowCursor& cursor, con
     w.vdelta( ch.line, cursor.line );
     cursor = RowCursor{ ch.startByte, ch.line };
 }
-inline ConstructHit readConstruct( ByteR& r, const std::vector<std::string_view>&, RowCursor& cursor )
+inline ConstructHit readConstruct( RowR& r, RowCursor& cursor )
 {
     ConstructHit ch;                                // fileId re-labelled by the caller
     ch.tag       = r.enumU8<std::uint8_t>( kConstructTagCount );   // a tag past the table is a corrupt record
@@ -3661,7 +3629,7 @@ inline bool headCountsFit( const FileFactCounts& c, std::uint64_t recLength ) no
 // own last byte, so a corrupt count can never walk into the next record.
 // Returns false on any corruption; `relOut` is the record's own stored root-relative path key, which
 // the caller compares against the key it looked up (the pathHash-collision guard).
-inline bool readFileRecord( ByteR& r, std::vector<std::uint64_t>& fileDict,
+inline bool readFileRecord( RowR& r, std::vector<std::uint64_t>& fileDict,
                             std::string& relOut, FileFacts& ffOut )
 {
     // count validation: a corrupt on-disk count (e.g. 0xFFFFFFFF) must never reach reserve() — the throw
@@ -3731,17 +3699,17 @@ inline bool readFileRecord( ByteR& r, std::vector<std::uint64_t>& fileDict,
         }
     }
     // FORMAT 61: the record's string table — every string a row below carries is an index into it (RecordStringTable).
-    std::vector<std::string_view> strings;
     {
         const std::uint32_t stringCount = r.u32();
         if( !countFits( stringCount, kMinStringEntryBytes, kNoHeadCount ) )
         {
             return false;
         }
-        strings.reserve( stringCount );
+        r.strings.clear();
+        r.strings.reserve( stringCount );
         for( std::uint32_t j = 0; j < stringCount && r.ok; ++j )
         {
-            strings.push_back( r.vview() );
+            r.strings.push_back( r.vview() );
         }
     }
     // Each family: its count (equal to the head's copy, bounded by the bytes left / its row minimum), then its rows, each
@@ -3757,13 +3725,13 @@ inline bool readFileRecord( ByteR& r, std::vector<std::uint64_t>& fileDict,
         RowCursor cursor;
         for( std::uint32_t j = 0; j < count && r.ok; ++j )
         {
-            rows.push_back( readRow( r, strings, cursor ) );
+            rows.push_back( readRow( r, cursor ) );
         }
         return r.ok;
     };
     const FileFactCounts& c = head.counts;
     return family( ffOut.defs, kMinDefRecordBytes, c.defs,
-                   [ &fileDict ]( ByteR& br, const std::vector<std::string_view>& table, RowCursor& cursor ) { return readDef( br, table, cursor, fileDict ); } )
+                   [ &fileDict ]( RowR& rr, RowCursor& cursor ) { return readDef( rr, cursor, fileDict ); } )
         && family( ffOut.refs, kMinRefRecordBytes, c.refs, readRef )
         && family( ffOut.incs, kMinIncRecordBytes, c.incs, readInclude )
         && family( ffOut.binds, kMinBindRecordBytes, c.binds, readBind )
@@ -3894,7 +3862,7 @@ struct CacheRecords
             return false;
         }
         clearFileFactsKeepCapacity( out );
-        ByteR       r{ recBuf.data(), recBuf.data() + recBuf.size() };
+        RowR        r( recBuf.data(), recBuf.data() + recBuf.size() );
         std::string rel;
         bool        decoded = false;
         {
