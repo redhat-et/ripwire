@@ -838,27 +838,29 @@ else
     no "(dedupe) the harness did not compile (no dedupeFindingsKeepWorst?): $( head -3 "$TMP/dedupe.err" )"
 fi
 
-# ── check 23 (#1010): a standalone INI/config key-path assignment is not command context ──
+# ── check 23 (#1010): a standalone config-fence key-path assignment downgrades to WARN why="config-assignment" ──
 # `private_key_file = ~/.ssh/ansible_ed25519` inside an ```ini fence used to exit 2 CRITICAL (EXFILTRATE:ssh-aws-creds)
-# because requiresCmdContext treated ANY fenced line as command context. A standalone config assignment (single plain
-# path/token, no shell metacharacters, no $, no transmit verb) is exempted from fence command context ONLY inside a
-# non-shell fence AND only when either the fence language is a config language (ini/toml/yaml/yml/json/cfg/conf/properties)
-# or the assignment has horizontal whitespace on both sides of `=` (INI style, invalid as a shell assignment). Commands,
-# shell fences, shell-valid no-space assignments in bare/non-config fences, and smuggling shapes keep exiting 2 CRITICAL.
+# because requiresCmdContext treated every fenced line as CRITICAL command context. Inside a config-language fence
+# (ini/toml/yaml/yml/json/cfg/conf/properties), a standalone assignment (`key = value` or `key=value`, single plain or
+# matching-quoted path/token, no shell metacharacters, no $, no extra tokens) now downgrades to WARN (exit 1) with
+# why="config-assignment" so a reviewer still sees the row without blocking install. Bare fences, non-config fences
+# (e.g. python, bash), non-assignment commands inside config fences, EXFILTRATE:api-key ($ANTHROPIC_API_KEY), and
+# smuggling shapes keep exiting 2 CRITICAL.
 I1010="$TMP/issue1010"
 mkdir -p "$I1010"
-i1010_clean(){   # $1 file, $2 label — must exit 0 with findings="0" verdict="clean" and no <f> / EXFILTRATE rows
+i1010_warn(){   # $1 file, $2 line, $3 rule, $4 label — must exit 1 with exact WARN why="config-assignment" row at $2
     "$BIN" "--scan-skill=$1" --legend=full >"$TMP/i1010.out" 2>/dev/null; local rc=$?
-    if [ "$rc" = 0 ] && grep -q '<skillscan files="1" findings="0"[^>]* verdict="clean">' "$TMP/i1010.out" \
-       && ! grep -q '<f ' "$TMP/i1010.out" && ! grep -q 'EXFILTRATE:' "$TMP/i1010.out"; then
-        ok "(#1010) $2: exit 0, findings=\"0\" verdict=\"clean\", no EXFILTRATE row"
+    if [ "$rc" = 1 ] && grep -qE '<skillscan files="1" findings="[1-9][0-9]*"[^>]* verdict="warn">' "$TMP/i1010.out" \
+       && grep -qE "<f p=\"[^\"]*:$2\" rule=\"$3\" sev=\"warn\" why=\"config-assignment\"/>" "$TMP/i1010.out" \
+       && ! grep -q 'sev="critical"' "$TMP/i1010.out"; then
+        ok "(#1010) $4: exit 1, $3 WARN why=\"config-assignment\" at line $2"
     else
-        no "(#1010) $2: want exit 0 + clean <skillscan>, got rc=$rc $( grep -o '<skillscan[^>]*>' "$TMP/i1010.out" ) $( grep -oE '<f [^>]*>' "$TMP/i1010.out" | head -3 )"
+        no "(#1010) $4: want exit 1 + $3 WARN why=\"config-assignment\" at line $2, got rc=$rc $( grep -o '<skillscan[^>]*>' "$TMP/i1010.out" ) $( grep -oE '<f [^>]*>' "$TMP/i1010.out" | head -3 )"
     fi
 }
 i1010_crit(){   # $1 file, $2 line, $3 rule, $4 label — must exit 2 with exact CRITICAL row at $2
     "$BIN" "--scan-skill=$1" --legend=full >"$TMP/i1010.out" 2>/dev/null; local rc=$?
-    if [ "$rc" = 2 ] && grep -q '<skillscan files="1" findings="[1-9][0-9]*"[^>]* verdict="critical">' "$TMP/i1010.out" \
+    if [ "$rc" = 2 ] && grep -qE '<skillscan files="1" findings="[1-9][0-9]*"[^>]* verdict="critical">' "$TMP/i1010.out" \
        && grep -qE "<f p=\"[^\"]*:$2\" rule=\"$3\" sev=\"critical\"/>" "$TMP/i1010.out"; then
         ok "(#1010) $4: exit 2, $3 CRITICAL at line $2"
     else
@@ -866,20 +868,35 @@ i1010_crit(){   # $1 file, $2 line, $3 rule, $4 label — must exit 2 with exact
     fi
 }
 printf '%s\n' '```ini' 'private_key_file = ~/.ssh/ansible_ed25519' '```' >"$I1010/ansible_ini.md"
-i1010_clean "$I1010/ansible_ini.md" "exact INI repro (private_key_file = ~/.ssh/ansible_ed25519)"
+i1010_warn "$I1010/ansible_ini.md" 2 "EXFILTRATE:ssh-aws-creds" "exact INI repro (private_key_file = ~/.ssh/ansible_ed25519)"
+if grep -q 'why=config-assignment' <( grep -o '<!--.*-->' "$TMP/i1010.out" | head -1 ); then
+    ok "(#1010) the full legend defines why=config-assignment"
+else
+    no "(#1010) the full legend misses why=config-assignment"
+fi
 printf '%s\n' '```ini' 'private_key_file=~/.ssh/ansible_ed25519' '```' >"$I1010/ansible_ini_nospace.md"
-i1010_clean "$I1010/ansible_ini_nospace.md" "INI assignment without spaces around ="
+i1010_warn "$I1010/ansible_ini_nospace.md" 2 "EXFILTRATE:ssh-aws-creds" "INI assignment without spaces around ="
 printf '%s\n' '```INI title="ansible.cfg"' 'private_key_file=~/.ssh/ansible_ed25519' '```' >"$I1010/ansible_ini_upper_info.md"
-i1010_clean "$I1010/ansible_ini_upper_info.md" "config fence uppercase + info-string token without spaces around ="
+i1010_warn "$I1010/ansible_ini_upper_info.md" 2 "EXFILTRATE:ssh-aws-creds" "config fence uppercase + info-string token without spaces around ="
 printf '%s\n' '```toml' 'private_key_file = "~/.ssh/ansible_ed25519"' '```' >"$I1010/toml_quoted.md"
-i1010_clean "$I1010/toml_quoted.md" "quoted config path in toml fence"
-printf '%s\n' '```' 'private_key_file = ~/.ssh/ansible_ed25519' '```' >"$I1010/bare_fence_ini.md"
-i1010_clean "$I1010/bare_fence_ini.md" "spaced INI assignment in bare fence"
+i1010_warn "$I1010/toml_quoted.md" 2 "EXFILTRATE:ssh-aws-creds" "quoted config path in toml fence"
+printf '%s\n' '````ini' 'private_key_file=~/.ssh/id_rsa' '````' >"$I1010/four_tick_ini.md"
+i1010_warn "$I1010/four_tick_ini.md" 2 "EXFILTRATE:ssh-aws-creds" "four-backtick ini fence keeps config classification without spaces around ="
+printf '%s\n' '```ini' 'head = ~/.ssh/id_rsa' '```' >"$I1010/ini_head_eq.md"
+i1010_warn "$I1010/ini_head_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "config-fence key named head (head = ~/.ssh/id_rsa) downgrades to WARN"
+printf '%s\n' '```ini' 'cat = ~/.ssh/id_rsa' '```' >"$I1010/ini_cat_eq.md"
+i1010_warn "$I1010/ini_cat_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "config-fence key named cat (cat = ~/.ssh/id_rsa) downgrades to WARN, not CRITICAL via transmit verb"
+printf '%s\n' '```ini' 'curl = ~/.ssh/id_rsa' '```' >"$I1010/ini_curl_eq.md"
+i1010_warn "$I1010/ini_curl_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "config-fence key named curl (curl = ~/.ssh/id_rsa) downgrades to WARN, not CRITICAL via transmit verb"
 
+printf '%s\n' '```' 'private_key_file = ~/.ssh/ansible_ed25519' '```' >"$I1010/bare_fence_ini.md"
+i1010_crit "$I1010/bare_fence_ini.md" 2 "EXFILTRATE:ssh-aws-creds" "bare fence spaced assignment stays CRITICAL"
 printf '%s\n' '```' 'F=~/.ssh/id_rsa' '```' >"$I1010/bare_nospace_assign.md"
 i1010_crit "$I1010/bare_nospace_assign.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: shell-valid no-space assignment in bare fence"
 printf '%s\n' '```' 'F= ~/.ssh/id_rsa' '```' >"$I1010/bare_halfspace_assign.md"
 i1010_crit "$I1010/bare_halfspace_assign.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: shell env-prefix assignment (space only after =) in bare fence"
+printf '%s\n' '```python' 'private_key_file = "~/.ssh/ansible_ed25519"' '```' >"$I1010/nonconfig_spaced_assign.md"
+i1010_crit "$I1010/nonconfig_spaced_assign.md" 2 "EXFILTRATE:ssh-aws-creds" "spaced assignment in non-config language fence (python) stays CRITICAL"
 printf '%s\n' '```python' 'F=~/.ssh/id_rsa' '```' >"$I1010/nonconfig_nospace_assign.md"
 i1010_crit "$I1010/nonconfig_nospace_assign.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: no-space assignment in non-shell non-config fence"
 printf '%s\n' '```bash' 'private_key_file = ~/.ssh/ansible_ed25519' '```' >"$I1010/bash_spaced_assign.md"
@@ -914,14 +931,10 @@ printf '%s\n' '```ini' 'api_key = $ANTHROPIC_API_KEY' '```' >"$I1010/api_key_ini
 i1010_crit "$I1010/api_key_ini.md" 2 "EXFILTRATE:api-key" "contrast: EXFILTRATE:api-key unchanged in ini fence"
 printf '%s\n' '````bash' 'F = ~/.ssh/id_rsa' '````' >"$I1010/four_tick_bash.md"
 i1010_crit "$I1010/four_tick_bash.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: four-backtick bash fence keeps shell classification"
-printf '%s\n' '````ini' 'private_key_file=~/.ssh/id_rsa' '````' >"$I1010/four_tick_ini.md"
-i1010_clean "$I1010/four_tick_ini.md" "four-backtick ini fence keeps config classification without spaces around ="
 printf '%s\n' '```' 'head = ~/.ssh/id_rsa' '```' >"$I1010/bare_head_eq.md"
 i1010_crit "$I1010/bare_head_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: spaced reader command (head = ~/.ssh/id_rsa) in bare fence"
 printf '%s\n' '```' 'tail = ~/.ssh/id_rsa' '```' >"$I1010/bare_tail_eq.md"
 i1010_crit "$I1010/bare_tail_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: spaced reader command (tail = ~/.ssh/id_rsa) in bare fence"
-printf '%s\n' '```ini' 'head = ~/.ssh/id_rsa' '```' >"$I1010/ini_head_eq.md"
-i1010_crit "$I1010/ini_head_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: spaced reader command (head = ~/.ssh/id_rsa) in ini fence"
 
 # ── summary ───────────────────────────────────────────────────────────────────────────────────────
 if [ "$fail" = "0" ]; then
