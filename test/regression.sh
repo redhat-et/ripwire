@@ -340,6 +340,7 @@ for _g in \
     aritycheck \
     artifactcheck \
     assertedcheck \
+    assumedrooteditdisclosurecheck \
     astqueryregexcheck \
     astrocheck \
     atcheck \
@@ -1361,6 +1362,7 @@ for _g in \
     withgraphcheck \
     withprofilecheck \
     workflowhookcheck \
+    workspacerootcheck \
     worktreeleakcheck \
     wrapperprefixcheck \
     wrapverbscheck \
