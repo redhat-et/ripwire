@@ -4835,6 +4835,7 @@ public:
         // finds its group by binary search (a flat index, no node-based map).
         std::vector<std::string> rootOf( blobs_.size() );
         std::vector<std::string> roots;
+        const OwnBuildBlobTails  ownTails = ownBuildBlobTails();
         date_.reserve( blobs_.size() );
         for( std::size_t i = 0; i < blobs_.size(); ++i )
         {
@@ -4842,6 +4843,12 @@ public:
             const std::string name = std::filesystem::path( blobs_[ i ].path ).filename().string();
             rootOf[ i ]            = cacheBlobRootKey( name );
             role_[ i ]             = servedGroupRole( name, rootOf[ i ] );
+            // another build's parse blob of R is never served by this build: it neither borrows the group's last-use date
+            // (the age pass would otherwise keep it while R is in use) nor keeps R's companions alive as a parse blob
+            if( role_[ i ] == ServedGroupRole::ParseBlob && isOtherBuildRootBlob( name, ownTails ) )
+            {
+                role_[ i ] = ServedGroupRole::None;
+            }
             if( role_[ i ] != ServedGroupRole::None )
             {
                 roots.push_back( rootOf[ i ] );

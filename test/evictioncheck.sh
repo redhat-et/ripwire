@@ -768,4 +768,29 @@ else
     if gone "$LB"; then ok "(t2) ...and evicted the root unused for 3 days instead"; else no "(t2) the root unused for 3 days kept its blob"; fi
 fi
 
+# (u) PRECR-A: another BUILD's parse blob of a root in use is never served by this build, so it does not borrow the group's
+#     last-use date: the 30-day age pass evicts it. A root of a tiny repo is recorded and served by this build (its own blob
+#     and snapshot, both in use); beside them sits a 69-day-old parse blob of the SAME root written by another build
+#     (format c50p300). Another root's cold save sweeps the directory. NEGATIVE: the root's own blob and snapshot are kept.
+CBU="$TMP/cachebase-otherbuild"; mkdir -p "$CBU/ripwire"; UREPO="$TMP/repo-otherbuild"; cp -R "$REPO" "$UREPO"
+urun(){ env -u XDG_CACHE_HOME TMPDIR="$CBU" "$BIN" "$UREPO" >"$CBU.out" 2>"$CBU.err"; }
+urun; sleep 2; urun; urun
+UOWN="$( find "$CBU/ripwire" -mindepth 1 -maxdepth 2 -type f -name 'ripwire-????????????????-c*p*.bin' 2>/dev/null | head -1 )"
+USNAP="$( find "$CBU/ripwire" -mindepth 1 -maxdepth 2 -type f -name 'ripwire-warmsnap-*.bin' 2>/dev/null | head -1 )"
+if [ -z "$UOWN" ] || [ -z "$USNAP" ]; then
+    no "(u) VACUOUS: no own parse blob ('$UOWN') or snapshot ('$USNAP') was recorded for the tiny root"
+else
+    UKEY="$( basename "$UOWN" | sed -E 's/^ripwire-([0-9a-f]{16})-c.*/\1/' )"
+    UOTHER="$CBU/ripwire/ripwire-$UKEY-c50p300.bin"
+    if [ "$( basename "$UOWN" )" = "$( basename "$UOTHER" )" ]; then no "(u) VACUOUS: this build's own blob tail is c50p300"; else
+    printf 'another build' >"$UOTHER"; touch -t "$( daysago 69 )" "$UOTHER"
+    SREPO="$TMP/repo-sweeper"; mkdir -p "$SREPO"; printf 'int sweeper( void )\n{\n    return 3;\n}\n' >"$SREPO/s.cpp"
+    env -u XDG_CACHE_HOME TMPDIR="$CBU" "$BIN" "$SREPO" >"$CBU.s.out" 2>"$CBU.s.err"   # another root's cold save sweeps the dir
+    if [ -e "$UOWN" ] && [ -e "$USNAP" ]; then ok "(u) the root in use keeps its own parse blob and snapshot"
+    else no "(u) the sweep evicted the root in use's own blob ($( [ -e "$UOWN" ] && echo kept || echo gone )) or snapshot ($( [ -e "$USNAP" ] && echo kept || echo gone ))"; fi
+    if gone "$UOTHER"; then ok "(u) another build's 69-day-old parse blob of that root is age-evicted"
+    else no "(u) another build's 69-day-old parse blob of the root in use survived the age pass: it borrowed the group's last-use date"; fi
+    fi
+fi
+
 [ "$fail" -eq 0 ] && echo "evictioncheck: ALL PASS" || { echo "evictioncheck: SOME CHECKS FAILED"; exit 1; }
