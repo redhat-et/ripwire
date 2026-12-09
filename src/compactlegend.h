@@ -2160,6 +2160,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // LT1 (verbs_lint.h rankLintRowsByImportance): the <f> rows' order, read only where a finding row is printed.
     { "rule", "f rows run most important first: authored, then tool/vendored/generated/minified files; error, warn, info; source, then tests; PageRank place; path:line", true, "f", MapHeaderRead::No, {}, "lint" },
     { "unavailable", "unavailable=/unavailable_why=: families that could not be measured here, and why; s unavail=: those for that row (absent from fired= is then no evidence)", false, "ensemble", MapHeaderRead::No, {}, "ensemble" },
+    { "floor_rules", "floor_rules=: rules that spent their per-rule budget (findings_capped=1); those families are FLOORS", false, "ensemble", MapHeaderRead::No, {}, "ensemble" },
     // merge-scout (mergescout.h writeSymRows): the <sym p= id=/> rows an arm's changed symbols print; seen only when an arm
     // changed code (the working-tree arm on a dirty tree), so the floor could not pin it stably.
     { "p", "sym p= id=: a changed symbol's file and identity (id= is the file itself on a file-level row)", true, "sym", MapHeaderRead::No, {}, "merge-scout" },
