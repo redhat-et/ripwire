@@ -31,6 +31,18 @@ inline constexpr std::string_view kBandWithin  = ": every file within d=";   // 
 inline constexpr std::string_view kBandOf      = " of ";               // + SYM
 inline constexpr std::string_view kBandListed  = " in the indexed call graph is listed (";   // + F " of " N
 inline constexpr std::string_view kBandSuffix  = " files); files_next= lists the deeper ones.";
+// VALUE-REF-STOP (#1027): the radius stops at a function used as a value (the verb's cut_at_value_ref=F, valuerefs.h). The page
+// claims no coverage then; it names the cut and where to continue:
+//   stop="cut at a value use: F is used as a value (stored or passed), so a caller through it is not in this radius. Continue at
+//         --callers=F (its vr rows, called_by=)."
+inline constexpr std::string_view kValueCutPrefix = "cut at a value use: ";   // + F
+inline constexpr std::string_view kValueCutMid    = " is used as a value (stored or passed), so a caller through it is not in this radius. Continue at --callers=";   // + F
+inline constexpr std::string_view kValueCutSuffix = " (its vr rows, called_by=).";
+// cut_at_value_ref='s readings: the impact root's and the exercises root's (compact rows and full legend clauses).
+inline constexpr std::string_view kValueCutImpactReading =
+    "cut_at_value_ref=F: F (of= or a reached function, nearest first) is used as a value, so a caller through it is not in reaches= and stop= names this cut, not coverage; value_ref_cuts=N: N such functions";
+inline constexpr std::string_view kValueCutExercisesReading =
+    "cut_at_value_ref=F: F (a test or reached symbol) stores, passes or calls through a function value the walk does not follow, so reaches= is a floor; value_ref_cuts=N: N such symbols; the callees verb on F lists them";
 // The legend readings (compactlegend.h, the impact schema's rows).
 inline constexpr std::string_view kStopReading =
     "stop=: what this page provably covers (every reaching function, every reaching file, or every file within d=K); search only past it";

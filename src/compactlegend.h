@@ -1097,6 +1097,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // EXPLORATORY-STOP (lookupstop.h impactClause): the coverage page's root stop= and the rollup's covered_d=, present-only
     { "stop", rw::exploratorystop::kStopReading, false, "impact", MapHeaderRead::No, {}, "impact" },
     { "covered_d", rw::exploratorystop::kCoveredReading, true, "files", MapHeaderRead::No, {}, "impact" },
+    // VALUE-REF-STOP (valuerefs.h valueRefCutBack / valueRefCutForward): present-only, the walk's cut at a function value
+    { "cut_at_value_ref", rw::exploratorystop::kValueCutImpactReading, false, "impact", MapHeaderRead::No, {}, "impact" },
+    { "cut_at_value_ref", rw::exploratorystop::kValueCutExercisesReading, false, "exercises", MapHeaderRead::No, {}, "exercises" },
     { "side", "alts side=from|to of=: further definitions that endpoint's name binds, not printed above (the pick is not provably unique): <d p= sel= class=>, sel= pastes as that endpoint", true, "alts", MapHeaderRead::No, {}, "path" },
     { "decl_only", "alts d decl_only=1: no body (a header declaration or interface contract), not a second definition", true, "d", MapHeaderRead::No, {}, "path" },
     { "sel_proven", "alts d sel_proven=0: no spelling tried binds it alone; its sel= names the file and owner and may bind more than that definition", true, "d", MapHeaderRead::No, {}, "path" },

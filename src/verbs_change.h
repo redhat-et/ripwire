@@ -126,6 +126,20 @@ std::optional<int> runAffected( const MainDispatch& d )
     return std::nullopt;
 }
 
+// VALUE-REF-STOP (#1027, valuerefs.h valueRefCutForward): where --exercises' walk stops at a function value — a table a reached
+// symbol holds or calls through, a function it stores or passes — over the test's symbols, then the rows in rank order.
+inline rw::ValueRefCut exercisesValueCut( const rw::IngestResult& ing, std::span<const rw::NodeId> seeds, std::span<const rw::NodeId> show )
+{
+    std::vector<rw::NodeId> order( seeds.begin(), seeds.end() );
+    order.insert( order.end(), show.begin(), show.end() );
+    std::vector<char> inWalk( ing.symbols.size(), 0 );
+    for( const rw::NodeId n : order )
+    {
+        inWalk[ n ] = 1;
+    }
+    return rw::valueRefCutForward( ing, rw::ValueRefIndex( ing ), order, inWalk );
+}
+
 // --exercises=TESTFILE (§P11.2b): the INVERSE of --affected. §P11.2 recorded the test<->code map as
 // one-directional: the tool answered "which tests reach this code" and nothing answered "what does this
 // test exercise?" — the FIRST question when a test fails and you hold its name and nothing else. One BFS
@@ -177,6 +191,8 @@ std::optional<int> runExercises( const MainDispatch& d )
     const auto [ rank, prIters, prConverged ] = rankGraph( g );
     const rw::RankDisclosure prD{ prIters, prConverged, true };   // W2-F: the legend says "PageRank desc" — so disclose the run
     std::sort( show.begin(), show.end(), [ & ]( NodeId a, NodeId b ) { return rank[a] != rank[b] ? rank[a] > rank[b] : a < b; } );
+    const rw::ValueRefCut exCut     = exercisesValueCut( ing, sel.seeds, show );   // VALUE-REF-STOP (#1027)
+    const std::string     exCutAttr = rw::valueRefCutField( exCut, rw::valueRefCutName( ing, exCut ), /*json=*/false );
 
     // §P8 / src/pageview.h, THE TRUNCATION VOCABULARY: the symbol listing is the PRIMARY (--limit-windowed)
     // one, so it takes the paging half; the seed-file listing is a second, independent listing and discloses
@@ -207,11 +223,13 @@ std::optional<int> runExercises( const MainDispatch& d )
                  "<t> = the seed test files the pattern matched; <s> = the covered symbols, PageRank desc. "
                  "harness=script|mixed says the seed set contains shell gates, whose subprocess coverage this walk cannot see. "
                  "{}"     // M21(b)/E1: the run=/run_unknown= rule and the <g> group row, testmap.h's ONE wording — rows-gated
-                 "{}{}-->{}", rw::runHintClauseIfRows( exRowsXml.files, rw::runsAreRootRelative( ing, d.root ) ), rw::graphCountFloorBrief( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str(), rw::rootRelPathsLegend( exSingleRoot ) );
+                 "{}{}{}-->{}", rw::runHintClauseIfRows( exRowsXml.files, rw::runsAreRootRelative( ing, d.root ) ),
+                 rw::valueRefCutLegend( exCut, rw::exploratorystop::kValueCutExercisesReading ),   // VALUE-REF-STOP: exactly when the root carries it
+                 rw::graphCountFloorBrief( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str(), rw::rootRelPathsLegend( exSingleRoot ) );
     const std::string exRootAttr = exSingleRoot ? ( " root=\"" + ex( cfg.roots[0] ) + "\"" ) : std::string();
     rw::emitTo( stdout, "<exercises of=\"{}\" seed_files=\"{}\" shown_seed_files=\"{}\" seed_files_capped=\"{}\" test_symbols=\"{}\" reaches=\"{}\"{}{}{}{}>",
                  ex( cfg.exercisesFile ).c_str(), sel.testFiles.size(), shownSeed,
-                 unsigned( shownSeed < sel.testFiles.size() ), sel.seeds.size(), show.size(), harnessAttr.c_str(),
+                 unsigned( shownSeed < sel.testFiles.size() ), sel.seeds.size(), show.size(), harnessAttr + exCutAttr,   // VALUE-REF-STOP
                  ( pageDisclosure( epab, sizeof( epab ), shownRows, show.size(), epw.end, cfg.pageLimit, cfg.pageOffset, true )
                    + rw::renderDisclosure( prD, rw::DiscloseAs::XmlAttrs ) ).c_str(),
                  exRootAttr.c_str(),

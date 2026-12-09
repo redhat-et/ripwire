@@ -17,6 +17,7 @@
 
 #include "valuerefindex.h"      // ValueRefIndex, the rows, the --uses filter (the resolution core)
 #include "graphlegend.h"       // countFieldOrEmpty — the absent-at-zero count spelling
+#include "memberowner.h"       // MemberOwners / qualifiedMemberName — cut_at_value_ref= spells the cut as the rows do
 #include "model.h"
 #include "nextverb.h"     // nextFlag — the <pd> callees row's next=
 #include "sarif.h"
@@ -475,6 +476,110 @@ inline const char* valueRefsDepthLegendFor( const ValueRefRows& rows ) noexcept
 {
     return valueRefsDepthLegend( rows.depthCut.files > 0 );
 }
+
+// ── VALUE-REF-STOP (#1027, the honesty stage) ───────────────────────────────────────────────────────────────────
+// A call-graph walk stops where a function is used as a value. --impact's reach (callers, transitively) holds no function
+// that runs a reached one through a table, field or argument: Go `operations[m](…)` in Tree.Call runs setlk, which reaches
+// overlap, yet --impact=overlap listed neither Tree.Call nor its test and said it covered every caller. --exercises (callees,
+// transitively) does not walk into the functions a reached symbol stores, passes or calls through a table. The walk is NOT
+// widened here (no edge is added: that is the recall stage); the answer names where it stops: cut_at_value_ref= the first
+// such symbol in the walk's own order (nearest first), value_ref_cuts= how many when more than one. Both read the one
+// ValueRefIndex --callers' value_refs= reads; no language is special-cased.
+struct ValueRefCut
+{
+    std::size_t count = 0;
+    NodeId      first = kNoNode;
+
+    void note( NodeId n ) noexcept
+    {
+        first = count == 0 ? n : first;
+        ++count;
+    }
+};
+
+// Back side (--impact): the members of `ordered` (the answered definitions, then the reach in row order; each once) that are used
+// as a value somewhere a caller can run them from (ValueRefIndex::isValueReferenced, the dead-code rule: a wrapper decorator or
+// a store inside the function itself does not count).
+inline ValueRefCut valueRefCutBack( const ValueRefIndex& idx, std::span<const NodeId> ordered )
+{
+    std::vector<NodeId> used;
+    std::ranges::copy_if( ordered, std::back_inserter( used ), [ & ]( NodeId n ) { return idx.isValueReferenced( n ); } );
+    ValueRefCut cut;
+    cut.first = used.empty() ? kNoNode : used.front();
+    rw::sortutil::sortUnique( used );   // a definition the walk also reached (a recursive seed) counts once
+    cut.count = used.size();
+    return cut;
+}
+
+// Forward side (--exercises): the members of `ordered` (the walk, seeds first; `inWalk` marks every one) whose body stores or
+// passes a function the walk does not hold, or calls through a table or field (container scope) that holds one. A call through a
+// called PARAMETER is not asked here: the function passed into it is a value use in the caller, which the first test reads when
+// the caller is walked.
+inline ValueRefCut valueRefCutForward( const IngestResult& ing, const ValueRefIndex& idx, std::span<const NodeId> ordered,
+                                       const std::vector<char>& inWalk )
+{
+    std::vector<char> cutAt( inWalk.size(), 0 );
+    const auto        walked  = [ & ]( NodeId n ) { return n < inWalk.size() && inWalk[ n ] != 0; };
+    const auto        escapes = [ & ]( std::uint32_t valueRef )
+    {
+        return std::ranges::any_of( idx.targetsOf( valueRef ), [ & ]( NodeId t ) { return !walked( t ); } );
+    };
+    for( std::uint32_t i = 0; i < ing.references.size(); ++i )
+    {
+        const Reference& r = ing.references[ i ];
+        if( r.role == RefRole::Value && walked( r.fromSymbol ) && !r.fieldName().starts_with( '@' ) && escapes( i ) )
+        {
+            cutAt[ r.fromSymbol ] = 1;   // a decorator row is a fact about the definition, not a value this body hands on
+        }
+    }
+    for( const std::uint32_t t : idx.madeIn( ordered, RefRole::Through ) )
+    {
+        const Reference& tr = ing.references[ t ];
+        const char       sc = ValueRefIndex::scopeOf( tr );
+        if( walked( tr.fromSymbol ) && cutAt[ tr.fromSymbol ] == 0 && ( sc == 'f' || sc == 'l' )
+            && std::ranges::any_of( idx.valuesThrough( t ), escapes ) )
+        {
+            cutAt[ tr.fromSymbol ] = 1;
+        }
+    }
+    ValueRefCut cut;
+    for( const NodeId n : ordered )
+    {
+        if( n < cutAt.size() && cutAt[ n ] != 0 )
+        {
+            cutAt[ n ] = 0;   // each once, whatever `ordered` repeats
+            cut.note( n );
+        }
+    }
+    return cut;
+}
+
+// The first cut's name as the rows spell it (n="Owner.name"), "" when there is no cut.
+inline std::string valueRefCutName( const IngestResult& ing, const ValueRefCut& cut )
+{
+    return cut.count == 0 ? std::string() : qualifiedMemberName( MemberOwners( ing ), ing.symbols[ cut.first ] );
+}
+
+// ` cut_at_value_ref="NAME"` (+ ` value_ref_cuts="N"` when N > 1), or nothing; `json` spells the same as keys
+// (`,"cut_at_value_ref":"NAME"` + `,"value_ref_cuts":N`). `name` is the first cut, as valueRefCutName spells it.
+inline std::string valueRefCutField( const ValueRefCut& cut, std::string_view name, bool json )
+{
+    if( cut.count == 0 )
+    {
+        return {};
+    }
+    std::vector<char> esc;
+    const std::string first = json ? ",\"cut_at_value_ref\":\"" + jsonStr( name ) + "\""
+                                   : " cut_at_value_ref=\"" + std::string( escapeXml( name, esc ) ) + "\"";
+    return first + ( cut.count > 1 ? countFieldOrEmpty( "value_ref_cuts", cut.count, json ) : std::string() );
+}
+
+// The verb's legend clause for cut_at_value_ref=, exactly when the root carries it.
+inline std::string valueRefCutLegend( const ValueRefCut& cut, std::string_view reading )
+{
+    return cut.count == 0 ? std::string() : std::string( reading ) + ". ";
+}
+
 
 }   // namespace rw
 

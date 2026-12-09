@@ -3714,6 +3714,8 @@ struct ImpactView
     std::size_t                    implBodies    = 0;   // ... and the implementor bodies `seeds` holds for them: impls=
     std::size_t                    rowsEnd       = 0;   // IMPACT-POINTER-TAIL: the end of the window's full <s> rows — runImpact's imRows.end,
                                                         // the one value the legend predicates read too; past it, one <t> row per file
+    rw::ValueRefCut                valueCut {};         // VALUE-REF-STOP (valuerefs.h): of= or a reached function used as a value
+    std::string_view               valueCutName;        // ... its first, as the rows spell it (cut_at_value_ref=)
 };
 
 
@@ -3798,7 +3800,8 @@ int emitImpactColumnar( const ImpactView& v )
                                  + rw::declinedSiteCutAttrXml( v.dc.cut )                         // ix2-slice: + the <dc> cut, as the XML root
                                  + rw::declinedIfaceAttrXml( v.declinedIface )
                                  + ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
-                                     + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() ) )   // value uses + IX-3 template lookups (rows: the XML form)
+                                     + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
+                                     + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) )   // value uses + IX-3 template lookups (rows: the XML form); VALUE-REF-STOP
                                  + std::string( v.rootAttr )
                                  + pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
                                                    v.pageLimit, v.pageOffset, true )
@@ -3883,7 +3886,8 @@ int emitImpactJson( const ImpactView& v )
     rw::emitTo( stdout, ",\"radius_tested\":{},\"radius_untested\":{}{}{}", v.radius.tested, v.radius.untested,
                  rw::radiusTestTierFields( v.radius.tests, v.testsIgnored, /*json=*/true ) + rw::declinedCallsKeyJson( v.declinedCalls ) + rw::declinedSiteCutKeyJson( v.dc.cut ) + rw::declinedIfaceKeyJson( v.declinedIface ),   // A6; then the XML root's declined_calls=/shown_dc=/dc_next=/declined_iface=
                  ( rw::valueRefsCountKeyJson( v.valueRefs.rows.size() ) + rw::valueRefsDepthKeyJson( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
-                   + rw::patternDispatchKeyJson( v.patternSites.size(), v.valueRefs.patternWideSites.size() ) ) );   // IX-3: the XML root's pattern counts
+                   + rw::patternDispatchKeyJson( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
+                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/true ) ) );   // IX-3: the XML root's pattern counts; VALUE-REF-STOP
     if( v.singleRoot ) { rw::emitTo( stdout, ",\"root\":\"{}\"", jsonStr( v.rootRaw ).c_str() ); }   // R-E
     rw::emitTo( stdout, "{}{}{},\"impact\":[",
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
@@ -3922,7 +3926,8 @@ int emitImpactXml( const ImpactView& v )
                  v.imports.xmlAttrs.c_str(), v.radius.tested, v.radius.untested,
                  ( rw::radiusTestTierFields( v.radius.tests, v.testsIgnored, /*json=*/false ) + rw::declinedCallsAttrXml( v.declinedCalls ) + rw::declinedSiteCutAttrXml( v.dc.cut ) + rw::declinedIfaceAttrXml( v.declinedIface ) ).c_str(),   // tier-3 declines into the radius (+ the <dc> cut)
                  ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
-                   + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero
+                   + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
+                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero; VALUE-REF-STOP
                  std::string( v.rootAttr ).c_str(),
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
@@ -3964,6 +3969,7 @@ struct ImpactRootReadings
     bool        contract    = false;   // BODILESS-SEED: impls= on the root (contractseed.h)
     std::size_t radiusTests = 0;       // IMPACT-TEST-TIER: radius_tests= on the root (graph.h radiusTiers)
     bool        anyAsserted = false;   // lane asserted-signal: a shown row carries asserted="1" (callhierarchy.h anyAssertedRowIn)
+    rw::ValueRefCut valueCut {};       // VALUE-REF-STOP: cut_at_value_ref= on the root (valuerefs.h valueRefCutBack)
 };
 
 inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing, const rw::Graph& g, const std::vector<rw::NodeId>& reach,
@@ -4013,7 +4019,8 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                    + rw::valueRefsDepthLegendFor( imValueRefs )
                    + rw::patternDispatchLegend( !imValueRefs.patternSites.empty() || !imValueRefs.patternWideSites.empty(), true )   // IX-3: exactly when pattern_dispatch=/pattern_too_wide= rides
                    + std::string( rw::slotJoinLegend( imValueRefs.slotCallers, true, imValueRefs.slotCands ) )   // IX-1: exactly when a <vr> row carries via=slot|slot-name
-                   + std::string( rw::impactRingLegend( imRing, !cfg.columnar ) ) ).c_str(),   // HOP1: exactly when reaches_hedged= / <ring> ride
+                   + std::string( rw::impactRingLegend( imRing, !cfg.columnar ) )   // HOP1: exactly when reaches_hedged= / <ring> ride
+                   + rw::valueRefCutLegend( imRoot.valueCut, rw::exploratorystop::kValueCutImpactReading ) ).c_str(),   // VALUE-REF-STOP
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
 }
 
@@ -4247,6 +4254,11 @@ std::optional<int> runImpact( const MainDispatch& d )
         rw::ImpactRing          imRing      = rw::impactSlotRing( ing, imBackHops, seeds, reach, rw::ImpactRingLens{ &imTestReach, rank } );
         rw::sizeImpactRing( imRing, cfg.pageLimit, imPage.end - imPage.begin, show.size(), cfg.impactSym );   // hub-fold (c): proven rows keep the --limit page
         const std::vector<std::uint32_t>& imPatterns = imValueRefs.patternSites;   // IX-3: beside the radius, never in it
+        // VALUE-REF-STOP (#1027): the radius stops at of= or a reached function used as a value; the first, nearest (d=, then rank)
+        std::vector<NodeId> imCutOrder( seeds.begin(), seeds.end() );
+        imCutOrder.insert( imCutOrder.end(), show.begin(), show.end() );
+        const rw::ValueRefCut imValueCut     = rw::valueRefCutBack( imVri, imCutOrder );
+        const std::string     imValueCutName = rw::valueRefCutName( ing, imValueCut );
         // ix2-slice (IX-4, declinedsites.h): the <dc> rows of exactly the declines declined_calls= counts, cut as --callers cuts;
         // no cand= under any legend (as the MCP twin): --help promises the rows byte-identical across postures (legendcostcheck C)
         const rw::ImpactDeclinedRows imDc = rw::impactDeclinedRows( ing, g, imDeclineTargets, imDeclinedCalls, cfg.pageLimit, cfg.impactSym,
@@ -4263,7 +4275,8 @@ std::optional<int> runImpact( const MainDispatch& d )
         emitImpactLegend( cfg, ing, g, reach, show, imPage, imRows, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
                           imDeclinedCalls, imDeclinedIface, imFiles, imAttr, imListing, imValueRefs, prD, imDc, imRing,
                           ImpactRootReadings{ .contract = imContract.contracts > 0, .radiusTests = imRadius.tests,
-                                              .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imRows.begin, imRows.end ) } );
+                                              .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imRows.begin, imRows.end ),
+                                              .valueCut = imValueCut } );
         // P2.1 + §P8 G1: the rank-ordered listing's 40 is a DEFAULT now, not a ceiling — see the §P10.3 note
         // above runImpact; pageDisclosure emits the ` shown= capped=` bytes this verb used to hand-roll
         // (src/pageview.h, THE TRUNCATION VOCABULARY, rules 1-3). LB-G: the same NAMED constant
@@ -4274,7 +4287,8 @@ std::optional<int> runImpact( const MainDispatch& d )
                                imSingleRoot ? cfg.roots[0] : std::string_view(), cfg.pageLimit, cfg.pageOffset,
                                &imTestReach, imRadius, cfg.ignoreTests, imDeclinedCalls, imDeclinedIface, g, imDepth, imByDepth, imValueRefs,
                                imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls,
-                               imRows.end };   // IMPACT-POINTER-TAIL: the full rows' end, computed once above
+                               imRows.end,     // IMPACT-POINTER-TAIL: the full rows' end, computed once above
+                               imValueCut, imValueCutName };   // VALUE-REF-STOP
 
         if( cfg.columnar ) { return emitImpactColumnar( view ); }
         if( cfg.json     ) { return emitImpactJson( view ); }

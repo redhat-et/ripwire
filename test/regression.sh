@@ -1317,6 +1317,7 @@ for _g in \
     usesunarmedcheck \
     usingdeclcheck \
     utf8scrubcheck \
+    valuerefstopcheck \
     vendoredassetcheck \
     vendoredbundlecheck \
     vendorpatchcheck \
