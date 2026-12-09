@@ -119,11 +119,11 @@ callees_is "(F)" UseGet "pkg/gen/gen.go:Getter.Get" "pkg/gen/gen.go:IntBox.Get"
 
 echo "=== (G) an open method set keeps the name tiers ==="
 verb callees UsePrint
-h="$( head_of callees )"; n="$( rows | grep -c . )"; d="$( attr "$h" declined_calls )"
+h="$( head_of callees )"; n="$( rows | grep -c . )"
 proven="$( grep -o '<s [^>]*>' "$TMP/o" | grep -vc ' via="name"' )"
 if [ "$rc" -ne 0 ] || [ -z "$h" ]; then no "(G) premise: rc=$rc $( head -c 300 "$TMP/err" )"
-elif [ $(( n + ${d:-0} )) -eq 0 ]; then no "(G) UsePrint judged 0 rows and 0 declined calls  [head: $h]"
-elif [ "$proven" -eq 0 ]; then ok "(G) UsePrint (Printer embeds fmt.Stringer): $n rows, all via=\"name\"; declined_calls=${d:-0}"
+elif [ "$n" -eq 0 ]; then no "(G) UsePrint judged 0 rows  [head: $h]"
+elif [ "$proven" -eq 0 ]; then ok "(G) UsePrint (Printer embeds fmt.Stringer): $n rows, all via=\"name\""
 else no "(G) UsePrint: $proven proven row(s) through an open method set  [$( grep -o '<s [^>]*>' "$TMP/o" | tr '\n' ' ' )]"; fi
 
 echo "=== (H) fan-out: the answer pages, the graph keeps every edge ==="
