@@ -23,8 +23,9 @@
 #       (`why=ok`), and --for refuses only that section (`rich_why=checksum`) and answers as --no-cache does.
 #   (G) order: the rich model a --for loads (MODEL + MODEL-RICH spliced) holds its reference rows in the order a --for
 #       that built it holds them (RIPWIRE_SNAP_MODEL_PROBE=1 digests the rows; the answers alone cannot see the order).
-#   (E) memory: a lean verb's peak (macOS `peak memory footprint`, else max RSS) on the shared snapshot is at most 1.05x its
-#       peak on a snapshot only lean verbs wrote (best of three each).
+#   (E) memory: a lean verb's peak FOOTPRINT (macOS `peak memory footprint`) on the shared snapshot is at most 1.05x its
+#       peak on a snapshot only lean verbs wrote (best of three each). Where there is no footprint reading (Linux), the
+#       max-RSS pair is printed as INFO, report-only; a run that read no peak at all still FAILs.
 #
 # Usage:
 #   bash test/snapsharecheck.sh [BIN]
@@ -206,22 +207,32 @@ else
 fi
 
 # ── (E) memory: the shared snapshot costs a lean verb nothing ────────────────────────────────────────────────────────
+# The contract is the memory a lean verb OWNS. The snapshot is mapped read-only (os::file_map), and the shared one is longer
+# by its MODEL-RICH section, which a lean verb never reads. macOS `peak memory footprint` (phys_footprint) leaves clean
+# file-backed pages out, so it is the reading that FAILs. Linux has no peak reading without them: max RSS counts every page
+# of the mapping the kernel put in the page table, read or not (fault-around, large folios), and the ratio wanders between
+# runs: the gcc Release leg read 1.072x, then 1.056x, with no change to the code a --callers runs (train-072b, 12-09),
+# while the heap families a --callers builds (RIPWIRE_STATS `[mem] family`) are the same on both snapshots. There the pair
+# is INFO, as warmpeakcheck W/F and largeallocpeakcheck read the footprint only. Proven: a lean run that splices MODEL-RICH
+# (ingest.cpp loadWarmModel taking the rich arguments whenever the section is there) FAILs the footprint arm, and only it:
+# 15712 KiB against 13296 KiB, 1.18x (macOS, 12-09); the unmutated binary reads 13184 against 13216 KiB.
 TIMEV=""
 if /usr/bin/time -l true >/dev/null 2>&1; then TIMEV="-l"; elif /usr/bin/time -v true >/dev/null 2>&1; then TIMEV="-v"; fi
-peak()   # XDG: the best of three --callers runs, in KiB
+peak()   # XDG: the best of three --callers runs, as "FOOTPRINT RSS" in KiB (0: no such reading on this host)
 {
-    local best="" i v
+    local bf="" br="" i f r
     for i in 1 2 3; do
         ( cd "$W" && env -u TMPDIR XDG_CACHE_HOME="$1" /usr/bin/time "$TIMEV" "$BIN" . --callers="$SYM" >/dev/null 2>"$TMP/t" </dev/null )
         if [ "$TIMEV" = -l ]; then
-            v="$( grep 'peak memory footprint' "$TMP/t" | awk '{print int($1/1024)}' )"
-            [ -n "$v" ] || v="$( grep 'maximum resident set size' "$TMP/t" | awk '{print int($1/1024)}' )"
+            f="$( awk '/peak memory footprint/ { print int( $1 / 1024 ) }' "$TMP/t" )"
+            r="$( awk '/maximum resident set size/ { print int( $1 / 1024 ) }' "$TMP/t" )"
         else
-            v="$( grep 'Maximum resident set size' "$TMP/t" | awk '{print $NF}' )"
+            f=""; r="$( awk '/Maximum resident set size/ { print $NF }' "$TMP/t" )"
         fi
-        [ -n "$v" ] && { [ -z "$best" ] || [ "$v" -lt "$best" ]; } && best="$v"
+        [ -n "$f" ] && { [ -z "$bf" ] || [ "$f" -lt "$bf" ]; } && bf="$f"
+        [ -n "$r" ] && { [ -z "$br" ] || [ "$r" -lt "$br" ]; } && br="$r"
     done
-    echo "${best:-0}"
+    echo "${bf:-0} ${br:-0}"
 }
 if [ -z "$TIMEV" ]; then
     echo "  SKIP  (E) no /usr/bin/time with -l or -v on this host"
@@ -229,11 +240,17 @@ else
     XL="$TMP/xl"; mkdir -p "$XL"
     run "$XL" --callers="$SYM"; run "$XL" --callers="$SYM"   # status: a lean-only snapshot (no MODEL-RICH); (E) compares against it
     run "$XB" --for="$FOR"                                   # status: XB's snapshot is whole again after (C)
-    pl="$( peak "$XL" )"; ps="$( peak "$XB" )"
-    if [ "$pl" -gt 0 ] && [ "$ps" -gt 0 ] && [ "$ps" -le $(( pl * 105 / 100 )) ]; then
-        ok "(E) --callers peak on the shared snapshot ${ps} KiB <= 1.05 x its lean-only-snapshot peak ${pl} KiB"
+    read -r fl rl <<<"$( peak "$XL" )"; read -r fs rs <<<"$( peak "$XB" )"
+    if [ "$fl" -gt 0 ] && [ "$fs" -gt 0 ]; then
+        if [ "$fs" -le $(( fl * 105 / 100 )) ]; then
+            ok "(E) --callers peak footprint on the shared snapshot ${fs} KiB <= 1.05 x its lean-only-snapshot peak ${fl} KiB"
+        else
+            no "(E) --callers peak footprint on the shared snapshot ${fs} KiB against ${fl} KiB on a lean-only one (limit 1.05x)"
+        fi
+    elif [ "$rl" -gt 0 ] && [ "$rs" -gt 0 ]; then
+        echo "  INFO  (E) report-only, no peak-footprint reading here: --callers max RSS on the shared snapshot ${rs} KiB, lean-only ${rl} KiB ($( awk -v a="$rs" -v b="$rl" 'BEGIN { printf "%.3f", a / b }' )x; RSS counts the mapping's clean pages)"
     else
-        no "(E) --callers peak on the shared snapshot ${ps} KiB against ${pl} KiB on a lean-only one (limit 1.05x; 0 = unread)"
+        no "(E) read no peak: footprint ${fs}/${fl} KiB, max RSS ${rs}/${rl} KiB (shared/lean-only)"
     fi
 fi
 
