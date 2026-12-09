@@ -60,6 +60,7 @@ def parse(path, sha):
         cur += 8; m = struct.unpack_from("<I", body, cur)[0]; cur += 4 + 8 * m
     cur += 1                                                                # its known byte
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 16 + 1       # v49 superLinearSites: anchor + site per record, then superLinearKnown
+    n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 8            # v53 blockGroups (BLOCK-HELD): the baseline's block-pair hashes
     if cur != len(body):
         print("structure does not end on the trailer (%d != %d)" % (cur, len(body))); sys.exit(3)
     return body, shaAt, deadAt, dead, classAt, dirsAt

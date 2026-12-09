@@ -815,7 +815,7 @@ muts["qsnap_trailer_bytes_corrupted"] = mut_trailer_corrupted
 # CR758 quality.h 1440: one more defect-site record whose site value carries facet bits 15 (the four-bit facet mask, v42),
 # past the ten declared facets: a checksum-valid blob the reader must refuse, not keep as a baseline site no current one
 # matches. The record run is found by STRUCTURE (test/lib/qsnapblob.py parse: the coupling, body-set and super-linear
-# records follow it since v44/v47/v49), never assumed to end the body.
+# records follow it since v44/v47/v49, and the block-pair set since v53), never assumed to end the body.
 def mut_undeclared_facet(b):
     sys.path.insert(0, sys.argv[4])
     import qsnapblob
