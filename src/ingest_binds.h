@@ -2099,8 +2099,9 @@ inline std::optional<RawRef> subscriptOperatorRef( TSNode access, TSNode recv, s
 // call `recv.p()` ONLY where a receiver rule proves the class (subscriptOperatorProven), and resolveworker.h then keeps only
 // the property GETTER among that call's targets (a read never runs the setter, a plain method or a field). Everything else is
 // dropped before any tally. Not a read of the value: a method call's callee (its own @reference.call), an assignment's whole
-// target (the setter runs), a `del` (the deleter), a target inside a multiple assignment, an annotation. A compound
-// assignment (`o.p += 1`) runs the getter first and is kept. The operator names keep their own subscript meaning.
+// target (the setter runs), a `with ... as` target (the setter too), a `del` (the deleter), a target inside a multiple
+// assignment, an annotation. A compound assignment (`o.p += 1`) runs the getter first and is kept. The operator names keep
+// their own subscript meaning.
 inline std::optional<RawRef> propertyReadRef( TSNode access, TSNode recv, std::uint32_t fileId, Lang lang, std::string_view src )
 {
     const SubscriptOperatorNames* ops = subscriptOperatorNamesOf( lang );
@@ -2118,8 +2119,10 @@ inline std::optional<RawRef> propertyReadRef( TSNode access, TSNode recv, std::u
     {
         const char* pt         = ts_node_type( parent );
         const bool  callee     = kindIs( pt, "call" ) && ts_node_eq( fieldChild( parent, NodeField::Function ), access );
-        const bool  storedInto = ( kindIs( pt, "assignment" ) || kindIs( pt, "for_statement" ) || kindIs( pt, "for_in_clause" ) )
-                              && ts_node_eq( fieldChild( parent, NodeField::Left ), access );
+        // `with ctx() as o.p:` stores into o.p too: the grammar wraps the whole alias in as_pattern_target (no field to check)
+        const bool  storedInto = ( ( kindIs( pt, "assignment" ) || kindIs( pt, "for_statement" ) || kindIs( pt, "for_in_clause" ) )
+                                   && ts_node_eq( fieldChild( parent, NodeField::Left ), access ) )
+                              || kindIs( pt, "as_pattern_target" );
         if( callee || storedInto || subscriptOperatorName( access, *ops ).empty() )
         {
             return std::nullopt;
