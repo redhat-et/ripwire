@@ -162,6 +162,33 @@ rn_case edit "$REN"
 rn_case stage "$REN && git add -A"
 rn_case untracked "git rm -q --cached app/cfg.py && $REN"
 
+echo "[I] a config that names 'include' only in a branch still records; a real include section still refuses (T5)"
+# gitstampcache refused the clean-tree record for ANY config whose bytes held "include" — a branch named lane/include-target
+# was enough — so every not-found probe in every checkout of such a repo asked git again. Probed from a LINKED WORKTREE, the
+# shape agents work in (its config is the shared commondir one). The control: a real [include] section must still refuse.
+INC="$DIR/inc"; mkdir -p "$INC/app"
+printf 'def load_user_config(path):\n    return path\n' >"$INC/app/cfg.py"
+gitseed "$INC"
+( cd "$INC" && git branch lane/include-target && git config branch.lane/include-target.merge refs/heads/lane/include-target \
+    && git worktree add -q "$DIR/inc-wt" -b wt ) >/dev/null 2>&1
+INCWT="$DIR/inc-wt"
+inc_probes(){   # DIR: the snapshot, then three not-found probes (the second records; the third is served by the record)
+    sleep 3
+    warm "$1" load_user_config; rc="$( run "$1" --callers=nope.py:load_user_configs )"; rc="$( run "$1" --callers=nope.py:load_user_configs )"
+    rc="$( run "$1" --callers=nope.py:load_user_configs )"
+}
+if [ -d "$INCWT/app" ] && grep -q 'include-target' "$INC/.git/config"; then
+    inc_probes "$INCWT"
+    zero "$DIR/err" callers "[I-branch] a linked worktree whose config names lane/include-target is served by the clean-tree record"
+    printf '[include]\n\tpath = extra.cfg\n' >>"$INC/.git/config"
+    inc_probes "$INCWT"
+    spawns "$DIR/err" callers
+    if [ -n "$n" ] && [ "$n" -gt 0 ]; then ok "[I-real] a real [include] section still refuses the record (git_spawns=$n)"
+    else no "[I-real] a real [include] section no longer refuses the record (${n:-no stats line})"; fi
+else
+    no "[I] premise: the fixture worktree or its include-named branch was not created"
+fi
+
 echo "[M] mutation controls"
 RIPWIRE_TEST_NOTFOUND_MUTANT=noexternal RIPWIRE_STATS=1 "$BIN" "$PY" --callers=init_logger >"$DIR/out" 2>"$DIR/err"
 spawns "$DIR/err" callers

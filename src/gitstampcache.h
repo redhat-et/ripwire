@@ -44,6 +44,7 @@
 //
 // Gate: test/c1stampcheck.sh.
 
+#include "gitconfiginclude.h"   // gitconfig::opensIncludeSection — an include section, not the bytes "include"
 #include "gitstampstore.h"
 #include "quality.h"    // shaKeyedCachePath / cacheRootKeyHex / readQSnapBlob / atomicWriteFile / isBareCommitSha
 #include "warmsnap.h"   // collectGitInputs (the config files git read), Out / In (the byte layout), depwatch digests
@@ -276,7 +277,7 @@ inline bool addHistoryDeps( std::vector<depwatch::Dep>& deps, const std::string&
 }
 
 // Every row read by THIS record's rules (collectGitInputs read its own without the symlink refusal); false on doubt, and on
-// any configuration that mentions `include`, which can name a file that does not exist yet.
+// any configuration that opens an include section (gitconfig::opensIncludeSection), which can name a file that does not exist yet.
 inline bool readAllDeps( std::vector<depwatch::Dep>& deps )
 {
     for( depwatch::Dep& d : deps )
@@ -289,7 +290,7 @@ inline bool readAllDeps( std::vector<depwatch::Dep>& deps )
         if( d.seam == depwatch::Seam::WholeFile && d.answer != depwatch::kAbsent && isConfigFile( d.path ) )
         {
             const std::optional<std::string> bytes = pathguard::readRegularFileNoFollow( d.path );
-            if( !bytes || mention_detail::asciiLower( *bytes ).contains( "include" ) )
+            if( !bytes || gitconfig::opensIncludeSection( *bytes ) )
             {
                 return false;
             }

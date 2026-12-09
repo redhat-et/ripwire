@@ -37,7 +37,7 @@
 // FILTER DRIVERS (2026-10-15). ripwire also neutralises repository-configured filter and diff programs for its own
 // git children. `filter.<name>.clean/smudge/process` drivers are named by the repository, so no fixed -c key covers
 // them: hardenFilterDriversFor() asks git which drivers the local/worktree scopes define (cheap-tier gated on the
-// same candidate files: "filter" or "include"; a candidate that exists but cannot be read as a plain file is always
+// same candidate files: "filter" or an include section; a candidate that exists but cannot be read as a plain file is always
 // probed) and pins each to an empty command on every later git child (gitcmd.h FILTER DRIVERS), disclosing
 // git_harden=filter-driver. A server that meets a root only in a request (MCP/LSP) probes it before that request is
 // dispatched (hardenLateRoot, once per root, from the MCP dispatch and from getIndex). Diff programs
@@ -49,6 +49,7 @@
 // asserted (CONTRIBUTING §2) — so nothing is claimed for hooks. Revisit when a git version is shown to run one on
 // a read-only call. The `ext::` transport is already refused at the one place a URL reaches git (main.cpp's clone).
 
+#include "gitconfiginclude.h"   // gitconfig::opensIncludeSection — the include test both config shortcuts share
 #include "infra/strkern.h"   // strkern::lowerFoldedEquals — the house A-Z case fold (reused, not re-rolled)
 #include "pathguard.h"       // pathguard::readRegularFileNoFollow — config candidates are read non-blocking and regular-file-only
 #include "gitmine.h"         // rw::popenTrimmed — the one popen-and-trim shape in the tree (never a second)
@@ -139,7 +140,7 @@ inline FsmonitorForm probeFsmonitorForm( const std::string& root )
 // default map — a 14% tax on the one path this tool exists to keep cheap). So the subprocess runs only when a local
 // config file could possibly carry the key: the checkout's own config — `.git/config` (or, when `.git` is a FILE,
 // the `gitdir:` it names, its `config.worktree`, and the `commondir` config a linked worktree shares) — contains
-// the bytes "fsmonitor" or "include", case-insensitively (config keys are). A hostile value must spell the key in
+// the bytes "fsmonitor", or opens an include section (gitconfiginclude.h), case-insensitively (config keys are). A hostile value must spell the key in
 // one of those files or reach it through an include/includeIf, so this is a SOUND gate on the subprocess, not a
 // substitute for it: the authoritative answer is still git's (test/githardencheck.sh arms H and I pin the include
 // and the worktree shapes). A global or system config is the user's own writing and is not scanned.
@@ -247,7 +248,7 @@ inline std::vector<std::filesystem::path> gitResolvedConfigDirs( const std::stri
 // a `.git` directory git rejects is skipped and the walk goes on up. The gitdir's `commondir` file, when present,
 // names the dir whose `config` is shared (a linked worktree; git honours it in ANY gitdir). Local config is then
 // gitdir/config, gitdir/config.worktree and commondir/config (+ includes, which the byte scan below reaches through
-// the word "include"). So the union over EVERY ancestor-or-self D of those candidates — never stopping at the first
+// any [include]/[includeIf] header, gitconfiginclude.h). So the union over EVERY ancestor-or-self D of those candidates — never stopping at the first
 // `.git`, never judging which one git accepts — is a SUPERSET of the files git can read as local config. A superset
 // is the safe direction: an extra candidate can only trigger the authoritative `git config --get` probe, never hide
 // a value. Pointer files are read both as git reads them (the rest of the file, trailing CR/LF dropped, relative
@@ -519,7 +520,7 @@ inline LocalConfigNeedles localConfigNeedles( const std::string& root )
         {
             if( c >= 'A' && c <= 'Z' ) { c = static_cast<char>( c + ( 'a' - 'A' ) ); }
         }
-        const bool include = bytes->find( "include" ) != std::string::npos;
+        const bool include = gitconfig::opensIncludeSection( *bytes );   // a section header, not the bytes "include" (gitconfiginclude.h)
         found.fsmonitor    = found.fsmonitor || include || bytes->find( "fsmonitor" ) != std::string::npos;
         found.filter       = found.filter || include || bytes->find( "filter" ) != std::string::npos;
     }

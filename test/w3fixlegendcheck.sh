@@ -555,7 +555,7 @@ esac
 
 # ══ 9. selector refusal: unindexed PATH half, and the five newly-routed arms ═══════════════════════════════
 echo "── 9. selector refusal honesty"
-refuse(){ "$BIN" "$ROOT" "$@" 2>&1 >/dev/null | head -1; }
+refuse(){ "$BIN" "$ROOT" "$@" 2>&1 >/dev/null | grep -m1 '^ripwire: '; }   # the refusal line, not stderr line 1: a plain build may print a [math degraded]/[validate] disclosure first
 # (9a) an unindexed file half must NOT be described as a file that "defines no X".
 for V in --uses --callers --callees --impact --around --edit-check; do
     M="$( refuse "$V=zzz_no_such.h:rankGraphTeleport" )"

@@ -31,6 +31,7 @@
 #       GIT_CONFIG_COUNT=1 entry survives (COUNT becomes 2, ours is appended, theirs stays at index 0); on
 #       the boolean copy COUNT stays 1.
 #   (H) the cheap pre-scan is sound: a hook reached only through `[include] path=` is still neutralised.
+#   (H2) the same through a header placed off a line start (after another header; after a lone CR), in mixed case.
 #   (I) a linked worktree (`.git` is a file naming a gitdir; the config lives in the commondir) is still probed.
 #   (J) the git-backed verbs across root shapes and entry points. Each shape first proves plain git fires the
 #       hook THERE (presence), then runs the git-backed verbs (map, --situ, --quality-delta, --hotspots,
@@ -180,6 +181,25 @@ rm -f "$TMP/MARK"; "$BIN" "$FH" --situ >/dev/null 2> "$TMP/situh.err"
 [ "$( fired )" -eq 0 ] && grep -q 'git_harden=fsmonitor-hook' "$TMP/situh.err" \
     && ok "(H) a hook reached only through [include] is still neutralised and disclosed" \
     || no "(H) include-hidden hook: fired=$( fired ), disclosure=$( grep -c git_harden= "$TMP/situh.err" )"
+
+# ── (H2) the include test reads section headers, not lines: two shapes git follows that a line-start reader misses ─
+# The cheap tier now asks for an include SECTION (src/gitconfiginclude.h), not the bytes "include", so a branch named
+# lane/include-x no longer forces the probe. These are the two header placements git honours away from a line start:
+# a header after another header on one line, and headers separated by a lone CR (whitespace to git's parser). Each must
+# still be read as an include. Mixed case too: section names are case-insensitive.
+for shape in sameline cr; do
+    FH2="$TMP/fh2_$shape"; cp -R "$FX" "$FH2"
+    ( cd "$FH2" && "$REALGIT" config --unset core.fsmonitor ) >/dev/null 2>&1
+    if [ "$shape" = sameline ]; then printf '[user] [Include] path = %s\n' "$TMP/hidden.inc" >>"$FH2/.git/config"
+    else printf '[user]\r[INCLUDE]\r\tpath = %s\n' "$TMP/hidden.inc" >>"$FH2/.git/config"; fi
+    rm -f "$TMP/MARK"; "$REALGIT" -C "$FH2" status --porcelain >/dev/null 2>&1
+    if [ "$( fired )" -ge 1 ]; then ok "(H2-$shape) presence: git follows the include in this shape (hook fired $( fired ))"
+    else no "(H2-$shape) git did not follow the include — the arm cannot conclude"; fi
+    rm -f "$TMP/MARK"; "$BIN" "$FH2" --situ >/dev/null 2> "$TMP/situh2.err"
+    [ "$( fired )" -eq 0 ] && grep -q 'git_harden=fsmonitor-hook' "$TMP/situh2.err" \
+        && ok "(H2-$shape) the include is read as one: the hook is neutralised and disclosed" \
+        || no "(H2-$shape) include-hidden hook: fired=$( fired ), disclosure=$( grep -c git_harden= "$TMP/situh2.err" )"
+done
 
 # ── (I) a linked worktree: .git is a FILE naming a gitdir whose commondir holds the config ────────────────
 "$REALGIT" -C "$FX" worktree add -q "$TMP/wt" -b gatewt >/dev/null 2>&1 || no "(I) could not create a linked worktree"
