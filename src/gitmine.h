@@ -2864,7 +2864,7 @@ inline std::vector<std::vector<std::uint32_t>> gitCoChangeAndChurn(
     return resolveCommitStream( raw, ing, maxFiles, defaultWindowCutoffEpoch( root, churnMonths ), outChurn, onlyRoot );
 }
 
-// ── short-horizon churn (GitClear 2026: +15% "new code rewritten within two weeks" in AI-authored code) ──
+// ── short-horizon churn (code rewritten again within two weeks of landing, whoever wrote it; prevalence: docs/LINEAGE.md) ──
 //
 // Per-file commit count within a `days`-wide window measured DETERMINISTICALLY from git commit timestamps —
 // specifically `HEAD_commit_epoch − commit_epoch ≤ days·86400`, NOT the system wall clock. Anchoring the
@@ -2887,16 +2887,22 @@ inline std::int64_t gitHeadCommitEpoch( const std::string& root )
 {
     // G3: the shared reader. `log -1 --format=%ct` prints exactly one line, so the first is the whole
     // answer; gitCommandLines strips the CR/LF tail, and the trailing-space strip is kept for the value.
-    const std::string     cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " log --no-ext-diff --no-textconv -1 --format=%ct HEAD 2>/dev/null";
-    const GitCommandLines res = gitCommandLinesStamped( root, cmd, []( const GitCommandLines& r )
+    // GIT-SPAWN-DIET-2: a one-shot CLI run reads it once (gitcallmemo.h; --quality-delta asked it three times). The first line
+    // is what is remembered — every reading below uses that line and nothing else — and a read the exit path cut is not.
+    const std::string        cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " log --no-ext-diff --no-textconv -1 --format=%ct HEAD 2>/dev/null";
+    const gitcallmemo::Ran   res = gitcallmemo::remembered( root, cmd, [ &root, &cmd ]
     {
-        return r.status == 0 && r.lines.size() == 1 && std::strtoll( r.lines.front().c_str(), nullptr, 10 ) > 0;
+        const GitCommandLines lines = gitCommandLinesStamped( root, cmd, []( const GitCommandLines& r )
+        {
+            return r.status == 0 && r.lines.size() == 1 && std::strtoll( r.lines.front().c_str(), nullptr, 10 ) > 0;
+        } );
+        return gitcallmemo::Ran { lines.status, lines.isStarted && !lines.lines.empty() ? lines.lines.front() : std::string(), !lines.abandoned };
     } );
-    if( !res.isStarted || res.lines.empty() )
+    if( res.out.empty() )
     {
         return 0;
     }
-    std::string out = res.lines.front();
+    std::string out = res.out;
     while( !out.empty() && out.back() == ' ' )
     {
         out.pop_back();

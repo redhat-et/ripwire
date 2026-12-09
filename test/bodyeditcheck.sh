@@ -18,6 +18,8 @@
 #         edit form frees can be spent on ranges; the saving the form makes is what the fit decides, before those decorations
 #   (E7)  well formed (xmllint), no newline outside CDATA is checked by xmllint's parse of the minified root, deterministic (two runs)
 #   (E8)  MUTATION NEGATIVE CONTROLS: E2's detector FAILS on the OFF page; E4's FAILS on an ON page with one other-file body removed
+#   (E9)  CAPPED DEFAULT (int-071 round 3): the arms above read the uncapped page; with the exploratory cap on, every body the edit page
+#         serves or points at is on page 1 or behind a pointer row with next= (test/lib/honestcut.py)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -33,6 +35,11 @@ WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "bodyeditcheck: BIN=$BIN${PARENT:+ PARENT=$PARENT}"
 cd "$ROOT" || exit 2
 unset RIPWIRE_BODY_POINTERS RIPWIRE_BODIES_EDIT RIPWIRE_ROUTING
+# EXPLORE-CAP + ORD (int-071 round 3): EDIT's page is exploratory and over the 10,000 B cap, so the cap's pointer form decides
+# (body_form="pointer": every body a <skip next=> row) and the edit form never runs. This gate pins the edit form, not the cap
+# (classbudgetcheck owns that): read the uncapped page, as forbodyslotcheck does; (E9) holds the capped default to the honest-cut
+# contract (test/lib/honestcut.py) for every body the uncapped edit page serves or points at.
+export RIPWIRE_EXPLORATORY_CAP=0
 EDIT="fix the act line insertion in a for answer"   # its OFF page 1 folds bodies from verbs_for.h (the top file) and two other files
 PLAIN="rank symbols by pagerank and serialize the map"
 rw(){ RIPWIRE_ROUTING=0 "$BIN" src --no-cache "$@" 2>/dev/null; }   # the OFF switch
@@ -123,5 +130,8 @@ open(sys.argv[2], 'w').write(t[:m.start()] + t[m.end():] if m else t)
 PY
 M="$( judge "$WORK/edit.off" "$WORK/edit.mut" )"
 case " $M " in *" E4=0 "*) ok "(E8) mutation: E4 fails with one other-file body removed";; *) no "(E8) E4 passed a page with a body removed";; esac
+env -u RIPWIRE_EXPLORATORY_CAP "$BIN" src --no-cache --for="$EDIT" >"$WORK/edit.cap" 2>/dev/null
+if WHY="$( python3 -I "$ROOT/test/lib/honestcut.py" "$WORK/edit.cap" --from "$WORK/edit.on" )"; then ok "(E9) capped default: $( printf '%s' "$WHY" | tr '\n' ';' )"
+else no "(E9) capped default: $( printf '%s' "${WHY:-no answer}" | tr '\n' ';' )"; fi
 if [ "$fail" -eq 0 ]; then echo "bodyeditcheck: PASS"; exit 0; fi
 echo "bodyeditcheck: FAIL"; exit 1

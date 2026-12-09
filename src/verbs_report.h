@@ -589,6 +589,12 @@ std::optional<int> runArchViews( const MainDispatch& d )
     const bool             avSingleRoot = ing.realPaths.empty() && cfg.roots.size() == 1;
     const std::string_view avRootArg    = avSingleRoot ? cfg.roots[0] : std::string_view();
 
+    // --dump-graph (#477): the same file graph --deps counts, whole, as JSON for a tool. Ahead of --deps (its precedence row).
+    if( cfg.dumpGraph )
+    {
+        return rw::dumpgraph::runDumpGraph( ing );
+    }
+
     // --deps: the file→file physical dependency view (#include / import counts + targets), heaviest
     // first — the "why pull in 100 headers for something simple" detector.
     if( cfg.deps )
@@ -1051,6 +1057,7 @@ struct CloneRowSource
     const rw::IngestResult&                   ing;
     const std::vector<rw::CloneGroup>&        cg;
     const std::vector<rw::CloneGroup>&        cg3;
+    const std::vector<rw::CloneGroup>&        cgb;   // NEARCLONE-BLOCK: the block pairs, after cg3 in the flat index
     const std::vector<rw::CloneIdiomVerdict>& vx;
     const std::vector<rw::CloneIdiomVerdict>& vx3;
     const std::vector<std::uint32_t>&         gidOfGroup;
@@ -1058,10 +1065,31 @@ struct CloneRowSource
     const std::string&                        rootPrefix;
 };
 
+// NEARCLONE-BLOCK: one block row. share= is the run over the SMALLER member's body; each <f> p= is the line the shared run
+// starts on in that member (not the definition line), so the copy is one ranged read away.
+std::string cloneBlockRowXml( const CloneRowSource& src, const rw::CloneGroup& gp, std::vector<char>& esc )
+{
+    const char* const exempt = cloneGroupExemptKind( src.ing, gp );
+    std::string       row    = std::format( "<group type=\"block\" tokens=\"{}\" n=\"{}\" share=\"{:.2f}\" lines=\"{}\"{}>", gp.tokens, gp.members.size(),
+                                            gp.similarity, rw::blockRunLines( gp ), exempt ? std::string( " exempt=\"" ) + exempt + "\"" : std::string() );
+    for( std::size_t m = 0; m < gp.members.size() && m < 2; ++m )
+    {
+        const rw::Symbol&      sym = src.ing.symbols[ gp.members[m] ];
+        const std::string_view rp  = src.singleRoot ? rw::sarif::rootRelativeUri( src.ing.files[ sym.fileId ], src.rootPrefix )
+                                                    : std::string_view( src.ing.files[ sym.fileId ] );
+        row += "<f n=\"" + std::string( rw::escapeXml( sym.name, esc ) ) + "\" p=\"" + std::string( rw::escapeXml( rp, esc ) ) + ":" + std::to_string( gp.runLine[m] ) + "\"/>";
+    }
+    return row + "</group>";
+}
+
 // One <group> row, by its FLAT index (cg's rows, then cg3's): gid= its clone component, the exempt=/idiom= annotations, one <f>
 // per member with p= root-relative on a single root.
 std::string cloneRowXml( const CloneRowSource& src, std::size_t flat, std::vector<char>& esc )
 {
+    if( flat >= src.cg.size() + src.cg3.size() )
+    {
+        return cloneBlockRowXml( src, src.cgb[ flat - src.cg.size() - src.cg3.size() ], esc );
+    }
     const bool            isType3   = flat >= src.cg.size();
     const rw::CloneGroup& gp        = isType3 ? src.cg3[ flat - src.cg.size() ] : src.cg[ flat ];
     const char* const     exempt    = cloneGroupExemptKind( src.ing, gp );
@@ -1126,6 +1154,45 @@ inline std::string clonesPageNext( const rw::Config& cfg, std::size_t windowEnd,
     return rw::pagedNext( cfg.packTopN > 0 ? "--clones --pack-top-n=" + std::to_string( cfg.packTopN ) : std::string( "--clones" ), cfg.pageLimit, windowEnd );
 }
 
+// NEARCLONE-BLOCK: the block rows' sentence, present only when a block row exists (so every other answer keeps its bytes).
+inline constexpr const char* kClonesBlockLegend =
+    "type=block: two functions share one CONTIGUOUS run of at least 60 normalized tokens over 8+ lines and 3+ statements, though "
+    "their whole bodies are not alike (a block pasted inside a bigger function, or one half of a split): tokens= is the run, "
+    "share= the run over the smaller body, lines= its line span, and each p= is the line the run STARTS on in that member; "
+    "pairs the type 2/3 rows already hold are left out, block rows carry no gid= and stay out of clone_groups/dup_loc/dup_pct; "
+    "block= on the root counts them (block_capped=1: the seed list was cut, a floor). ";
+
+// NEARCLONE-BLOCK: block= (and block_capped= when the seed list was cut) on the --clones root, present only with a block row.
+std::string cloneBlockRootAttrs( std::size_t blocks, bool capped )
+{
+    if( blocks == 0 )
+    {
+        return {};
+    }
+    return std::format( " block=\"{}\"{}", blocks, capped ? " block_capped=\"1\"" : "" );
+}
+
+// The --clones row order over the flat index of `lists` (each list's rows follow the previous lists'): every list's first `cap`
+// rows in list order (the bare page), then every list's rest. A permutation of the flat index: each group at exactly one row.
+std::vector<std::size_t> cloneRowOrder( std::initializer_list<std::size_t> lists, std::size_t cap )
+{
+    std::vector<std::size_t> rows;
+    for( const bool heads : { true, false } )
+    {
+        std::size_t flat = 0;
+        for( const std::size_t n : lists )
+        {
+            const std::size_t keep = std::min( cap, n );
+            for( std::size_t i = heads ? 0 : keep; i < ( heads ? keep : n ); ++i )
+            {
+                rows.push_back( flat + i );
+            }
+            flat += n;
+        }
+    }
+    return rows;
+}
+
 int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
 {
     using namespace rw;
@@ -1138,6 +1205,8 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
     const std::vector<CloneGroup> cg  = findClones( ing, 40 );
     Type3Stats                    t3Stats;   // pairCapHit: the Type-3 pair cap fired, so counts_floor= / type3_capped= ride
     const std::vector<CloneGroup> cg3 = findClonesType3( ing, 40, &t3Stats );   // gapped near-misses (excludes exact = Type-1/2)
+    bool                          blockCapped = false;
+    const std::vector<CloneGroup> cgb = findClonesBlock( ing, cg3, &blockCapped );   // NEARCLONE-BLOCK: shared blocks (excludes cg3's pairs)
     const int                     cap = cfg.packTopN > 0 ? cfg.packTopN : 40;
 
     // IDIOM CLASS (cloneidiom.h): a read-only pass over the members of the groups already found. It only
@@ -1160,35 +1229,19 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
     // the two per-list heads first (the bare rows, byte for byte), then each list's tail. Every row sits at exactly one
     // index, so walking next_offset from the bare run returns every group exactly once. `flat` (the cg-then-cg3 index)
     // is unchanged — gid= and the idiom verdicts are still looked up through it; only the ROW ORDER moved.
-    const bool                 clonePaging = cfg.pageLimit > 0 || cfg.pageOffset > 0;
-    const std::size_t          keep12      = std::min<std::size_t>( std::size_t( cap > 0 ? cap : 0 ), cg.size()  );
-    const std::size_t          keep3       = std::min<std::size_t>( std::size_t( cap > 0 ? cap : 0 ), cg3.size() );
-    std::vector<std::size_t>   rows;
-    rows.reserve( cg.size() + cg3.size() );
-    for( std::size_t i = 0; i < keep12; ++i )
-    {
-        rows.push_back( i );
-    }
-    for( std::size_t i = 0; i < keep3; ++i )
-    {
-        rows.push_back( cg.size() + i );
-    }
-    for( std::size_t i = keep12; i < cg.size(); ++i )
-    {
-        rows.push_back( i );
-    }
-    for( std::size_t i = keep3; i < cg3.size(); ++i )
-    {
-        rows.push_back( cg.size() + i );
-    }
-    ASSUME( rows.size() == cg.size() + cg3.size() );   // a permutation of the flat stream: every group at exactly one row
+    // NEARCLONE-BLOCK: the block rows are a third list after both, in the flat index and in each half of the row order.
+    const bool                     clonePaging = cfg.pageLimit > 0 || cfg.pageOffset > 0;
+    const std::size_t              keepCap     = std::size_t( cap > 0 ? cap : 0 );
+    const std::vector<std::size_t> rows        = cloneRowOrder( { cg.size(), cg3.size(), cgb.size() }, keepCap );
+    const std::size_t              bareRows    = std::min( keepCap, cg.size() ) + std::min( keepCap, cg3.size() ) + std::min( keepCap, cgb.size() );
+    ASSUME( rows.size() == cg.size() + cg3.size() + cgb.size() );   // a permutation of the flat stream: every group at exactly one row
 
     // The denominator is honest either way: every group that EXISTS, not just the kept ones.
-    const std::size_t cloneTotal = cg.size() + cg3.size();
+    const std::size_t cloneTotal = rows.size();
     char              cpab[ kPageDisclosureCap ];
 
     std::size_t exemptGroupCount = 0;   // over ALL groups (cloneGroupExemptKind above)
-    for( const std::vector<CloneGroup>* list : { &cg, &cg3 } )
+    for( const std::vector<CloneGroup>* list : { &cg, &cg3, &cgb } )
     {
         exemptGroupCount += std::size_t( std::ranges::count_if( *list, [ & ]( const CloneGroup& gp ) { return cloneGroupExemptKind( ing, gp ) != nullptr; } ) );
     }
@@ -1203,7 +1256,7 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
     const CloneGrouping grouping = groupClones( ing, cg, cg3 );
     // PG1: the page, byte-budgeted on the rows it will print (cloneRowsWindow above); rendered once, printed as priced.
     std::vector<char>          esc;
-    const CloneRowSource       rowSrc{ ing, cg, cg3, vx, vx3, grouping.gidOfGroup, clnSingleRoot, clnRootPrefix };
+    const CloneRowSource       rowSrc{ ing, cg, cg3, cgb, vx, vx3, grouping.gidOfGroup, clnSingleRoot, clnRootPrefix };
     std::vector<std::string>   rowXml( rows.size() );
     const auto                 rowAt = [ & ]( std::size_t rowIndex ) -> const std::string&
     {
@@ -1213,10 +1266,10 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
         }
         return rowXml[ rowIndex ];
     };
-    const PageWindow           clonePage = cloneRowsWindow( cfg, rows.size(), keep12 + keep3, [ & ]( std::size_t rowIndex ) { return rowAt( rowIndex ).size(); } );
+    const PageWindow           clonePage = cloneRowsWindow( cfg, rows.size(), bareRows, [ & ]( std::size_t rowIndex ) { return rowAt( rowIndex ).size(); } );
 
-    rw::emitTo( stdout, "<!-- ripwire clones: function bodies with similar normalized token streams (identifiers/literals normalized, so renamed copies match). type=2 exact/renamed (Type-1/2); type=3 gapped near-miss (an inserted/changed statement, similarity in [0.80,1.0)). Reuse don't reimplement; a fix to one likely belongs in all. groups= and type3= are the two GROUP-TYPE totals (each capped independently, so neither is the row count); total= is the true row total (groups + type3-group-count) and is ALWAYS present, paged or not; shown= is the number of group rows that follow this run. capped=\"1\" means rows were dropped. exempt= on a group ⇒ every member is on a path the quality-delta verb's duplication kind deliberately ignores (fixture dirs / shell test-runners repeat boilerplate by convention) — a fact here, never a gate there; exempt_groups= counts them over ALL groups. idiom= on a group names the RECOGNIZED SHAPE every one of its members classifies to, from a CLOSED set of five: threshold-ladder (a chain of if-compare-return and nothing else), switch-name-table (a switch whose every arm is a label plus a literal return), builder-chain (a param-struct initializer chain), one-statement (a body of one return statement, leading EXPECTS/ASSUME/DASSERT/VALIDATE asserts aside), call-sequence (a body of call statements and nothing else). demoted=\"1\" additionally means the quality-delta verb's duplication kind reports this group as minor rather than gating on it, which happens only when the WHOLE conjunction holds: every member the same recognized idiom, no two members sharing a single non-keyword identifier, no two members sharing an enclosing context (file plus scope), and the group under 80 normalized tokens. For one-statement and call-sequence the shared-identifier test leaves out each member's own parameter names, every std:: chain and standard container/string words (size, empty, begin, end, find, rfind, substr, npos, front, back, data, first, second, starts_with, ends_with, contains), and a pair whose bodies are identical once each member's parameters are renamed never demotes. Five cross-domain bucketing ladders that share only the idiom are noise; two ladders over the same enum, or two in one namespace, are a copy. The idiom name is printed precisely so a human can overrule the demotion by reading the members: a demoted row is annotated, never removed. idiom_groups= and demoted_groups= count each of those over ALL groups. FLOOR on the classifier, since a silence here would read as coverage: the shape is read off the body's TOKEN stream and not a parse tree, so a macro-assembled body classifies as whatever its raw tokens spell; the table arm models case-labelled switches only; and builder-chain models the field-assignment spelling, not the fluent chained-call one. gid= on a row is its CLONE COMPONENT: the Type-3 pass reports PAIRS, so three functions that are all near-copies of each other arrive as three rows of two; rows sharing a gid are one cluster, and clone_groups= counts the clusters (union-find over the pair graph, over ALL detected rows, not just the shown ones). dup_pct=duplicated-LOC/total-LOC as a percentage, where duplicated-LOC sums, per cluster, every member's loc EXCEPT the largest member's (one instance is the code you keep, the rest is the redundancy — so a 3-clone cluster counts its lines TWICE) and total-LOC is every function/method body the detector considered; dup_loc= and total_loc= are those two operands. counts_floor=\"1\" type3_capped=\"1\" (present only on a run where the Type-3 pair cap fired): a dropped pair is a cluster left unmerged — clone_groups/dup_loc/dup_pct are floors, never totals. A page without an explicit limit is also cut to stay under the 24,000-character output ceiling; next= on a cut page is the next page as one pasteable call, and the pages in turn hold every group once (page-bytes=0, the flag, is every group in one answer). raise the default cap with limit=N (offset=M pages; a cut listing carries total=/has_more=/next_offset= so a paging loop can continue from it). -->{}", rw::rootRelPathsLegend( clnSingleRoot ) );
-    rw::emitTo( stdout, "<clones groups=\"{}\" type3=\"{}\"{} exempt_groups=\"{}\" idiom_groups=\"{}\" demoted_groups=\"{}\" clone_groups=\"{}\" dup_loc=\"{}\" total_loc=\"{}\" dup_pct=\"{:.1f}\"{}{}{}>",
+    rw::emitTo( stdout, "<!-- ripwire clones: function bodies with similar normalized token streams (identifiers/literals normalized, so renamed copies match). type=2 exact/renamed (Type-1/2); type=3 gapped near-miss (an inserted/changed statement, similarity in [0.80,1.0)). Reuse don't reimplement; a fix to one likely belongs in all. groups= and type3= are the two GROUP-TYPE totals (each capped independently, so neither is the row count); total= is the true row total (groups + type3-group-count) and is ALWAYS present, paged or not; shown= is the number of group rows that follow this run. capped=\"1\" means rows were dropped. exempt= on a group ⇒ every member is on a path the quality-delta verb's duplication kind deliberately ignores (fixture dirs / shell test-runners repeat boilerplate by convention) — a fact here, never a gate there; exempt_groups= counts them over ALL groups. idiom= on a group names the RECOGNIZED SHAPE every one of its members classifies to, from a CLOSED set of five: threshold-ladder (a chain of if-compare-return and nothing else), switch-name-table (a switch whose every arm is a label plus a literal return), builder-chain (a param-struct initializer chain), one-statement (a body of one return statement, leading EXPECTS/ASSUME/DASSERT/VALIDATE asserts aside), call-sequence (a body of call statements and nothing else). demoted=\"1\" additionally means the quality-delta verb's duplication kind reports this group as minor rather than gating on it, which happens only when the WHOLE conjunction holds: every member the same recognized idiom, no two members sharing a single non-keyword identifier, no two members sharing an enclosing context (file plus scope), and the group under 80 normalized tokens. For one-statement and call-sequence the shared-identifier test leaves out each member's own parameter names, every std:: chain and standard container/string words (size, empty, begin, end, find, rfind, substr, npos, front, back, data, first, second, starts_with, ends_with, contains), and a pair whose bodies are identical once each member's parameters are renamed never demotes. Five cross-domain bucketing ladders that share only the idiom are noise; two ladders over the same enum, or two in one namespace, are a copy. The idiom name is printed precisely so a human can overrule the demotion by reading the members: a demoted row is annotated, never removed. idiom_groups= and demoted_groups= count each of those over ALL groups. FLOOR on the classifier, since a silence here would read as coverage: the shape is read off the body's TOKEN stream and not a parse tree, so a macro-assembled body classifies as whatever its raw tokens spell; the table arm models case-labelled switches only; and builder-chain models the field-assignment spelling, not the fluent chained-call one. gid= on a row is its CLONE COMPONENT: the Type-3 pass reports PAIRS, so three functions that are all near-copies of each other arrive as three rows of two; rows sharing a gid are one cluster, and clone_groups= counts the clusters (union-find over the pair graph, over ALL detected rows, not just the shown ones). dup_pct=duplicated-LOC/total-LOC as a percentage, where duplicated-LOC sums, per cluster, every member's loc EXCEPT the largest member's (one instance is the code you keep, the rest is the redundancy — so a 3-clone cluster counts its lines TWICE) and total-LOC is every function/method body the detector considered; dup_loc= and total_loc= are those two operands. counts_floor=\"1\" type3_capped=\"1\" (present only on a run where the Type-3 pair cap fired): a dropped pair is a cluster left unmerged — clone_groups/dup_loc/dup_pct are floors, never totals. A page without an explicit limit is also cut to stay under the 24,000-character output ceiling; next= on a cut page is the next page as one pasteable call, and the pages in turn hold every group once (page-bytes=0, the flag, is every group in one answer). raise the default cap with limit=N (offset=M pages; a cut listing carries total=/has_more=/next_offset= so a paging loop can continue from it). {}-->{}", cgb.empty() ? "" : kClonesBlockLegend, rw::rootRelPathsLegend( clnSingleRoot ) );
+    rw::emitTo( stdout, "<clones groups=\"{}\" type3=\"{}\"{} exempt_groups=\"{}\" idiom_groups=\"{}\" demoted_groups=\"{}\" clone_groups=\"{}\" dup_loc=\"{}\" total_loc=\"{}\" dup_pct=\"{:.1f}\"{}{}{}{}>",
                  cg.size(), cg3.size(),
                  // M2: pageDisclosure's paging half (which spells total= itself) now also rides on a CUT bare run,
                  // so the verb's own total= yields to it whenever that half is active — never two total= on one root.
@@ -1228,6 +1281,7 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
                  static_cast<unsigned long long>( grouping.duplicatedLoc ), static_cast<unsigned long long>( grouping.totalLoc ),
                  cloneDuplicationPercent( grouping ),
                  t3Stats.pairCapHit ? " counts_floor=\"1\" type3_capped=\"1\"" : "",
+                 cloneBlockRootAttrs( cgb.size(), blockCapped ),
                  pageDisclosure( cpab, sizeof( cpab ), clonePage.end - clonePage.begin, cloneTotal, clonePage.end,
                                  cfg.pageLimit, cfg.pageOffset, true ),
                  clnRootAttr + rw::nextAttrXml( clonesPageNext( cfg, clonePage.end, rows.size() ) ) );

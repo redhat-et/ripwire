@@ -92,8 +92,8 @@ run(){
 outcome(){ sed -n 's/^ripwire: stats qbase-child outcome=\([a-z]*\) why=\([a-z-]*\).*/\1 \2/p' "$WORK/$1.err" | tr '\n' ';'; }
 spawns(){ grep -c '^ripwire: stats qbase-child outcome=[cf]' "$WORK/$1.err"; }
 ingests(){ grep -c 'ripwire: cache-stats ' "$WORK/$1.err"; }
-answer_err(){   # stderr without the stats families and the fallback's own debug disclosure
-    grep -v -E '^ripwire: (stats|memory-projection|cache-stats|quality-passes)|^\[mem\]|base child unavailable' "$WORK/$1.err" \
+answer_err(){   # stderr without the stats families (a `[stats]`, quality-pass-runs or quality-file-walk counter counts per process: the child's passes are not the parent's) and the fallback's own debug disclosure
+    grep -v -E '^ripwire: (stats|memory-projection|cache-stats|quality-passes|quality-pass-runs|quality-file-walk)|^\[mem\]|^\[stats\] |base child unavailable' "$WORK/$1.err" \
         | sed -E 's/ripwire-qdpair-(base|target)[-a-z]*-[0-9]+/ripwire-qdpair-\1-PID/g; s#/(tmp|t)-[a-z-]+/#/T/#g'
 }
 same(){ cmp -s "$WORK/$1.out" "$WORK/$2.out" && cmp -s "$WORK/$1.rc" "$WORK/$2.rc" && [ "$( answer_err "$1" )" = "$( answer_err "$2" )" ]; }

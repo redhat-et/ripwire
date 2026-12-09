@@ -19,6 +19,8 @@
 #      (a) cwd has ./skills/install.sh → the checkout line; (b) else <exeDir>/../share/ripwire/
 #      skills/install.sh exists (the curl installer's staged copy) → `bash "<abs path>"`;
 #      (c) else a clone-pointer comment, never a dead command. Plus byte-determinism per case.
+#   9. WRAP-KEEPS-AGENTS-MD: in a directory with AGENTS.md and no CLAUDE.md, the CLAUDE.md block opens with `@AGENTS.md`;
+#      with a CLAUDE.md (or none of either) the recipe is unchanged; wrap writes no file.
 #
 # Usage:
 #   test/wrapverbscheck.sh                          # uses build/ripwire
@@ -505,6 +507,53 @@ if printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | "$BIN" --mcp 2>/d
 else
     no "8: the MCP schema's legend field does not say that \"full\" restores the full legend"
 fi
+
+echo
+echo "=== 9. WRAP-KEEPS-AGENTS-MD: a CLAUDE.md created beside AGENTS.md imports it; AGENTS.md is never touched ==="
+# Claude Code reads AGENTS.md only while no CLAUDE.md exists (code.claude.com/docs/en/memory), so a block pasted into a NEW
+# CLAUDE.md beside AGENTS.md must open with `@AGENTS.md` (LR6: envoy's 9.5 KB AGENTS.md went unread). Fixtures: only_agents
+# (AGENTS.md alone), both (+ CLAUDE.md), dotclaude (+ .claude/CLAUDE.md), none (neither). Premise: the AGENTS.md fixtures
+# exist and wrap sees them; zero seen is a FAIL, not a pass.
+WK="$TMP/wk"; mkdir -p "$WK/only_agents" "$WK/both" "$WK/dotclaude/.claude" "$WK/none"
+for _d in only_agents both dotclaude; do printf '# repo rules\nRun make check before commit.\n' >"$WK/$_d/AGENTS.md"; done
+printf '# my rules\n' >"$WK/both/CLAUDE.md"; printf '# my rules\n' >"$WK/dotclaude/.claude/CLAUDE.md"
+wk_seen=0
+for _d in only_agents both dotclaude; do [ -f "$WK/$_d/AGENTS.md" ] && wk_seen=$(( wk_seen + 1 )); done
+wk_sum(){ find "$WK" -type f -exec cksum {} + | sort; }
+wk_sum >"$TMP/wk_before"
+for _d in only_agents both dotclaude none; do ( cd "$WK/$_d" && "$BIN" wrap claude >"$TMP/wk_$_d.out" 2>/dev/null ); done
+( cd "$WK/only_agents" && "$BIN" wrap codex >"$TMP/wk_codex.out" 2>/dev/null )
+wk_block(){ sed -n '/^# --- paste into/,/^# --- end paste ---$/p' "$1" | sed '1d;$d'; }
+if [ "$wk_seen" -eq 3 ]; then ok "9: premise — 3 AGENTS.md fixtures exist"; else no "9: premise — saw $wk_seen of 3 AGENTS.md fixtures"; fi
+if [ "$( wk_block "$TMP/wk_only_agents.out" | head -n 1 )" = "@AGENTS.md" ]; then
+    ok "9: AGENTS.md without CLAUDE.md — the CLAUDE.md block opens with the @AGENTS.md import"
+else
+    no "9: AGENTS.md without CLAUDE.md — the CLAUDE.md block does not open with @AGENTS.md (a new CLAUDE.md would hide AGENTS.md)"
+fi
+if grep -qF '# AGENTS.md is here and CLAUDE.md is not. Claude Code reads AGENTS.md only while no CLAUDE.md exists, so the' "$TMP/wk_only_agents.out"; then
+    ok "9: the recipe says why the import is there"
+else
+    no "9: the recipe adds the import without saying why"
+fi
+wk_block "$TMP/wk_only_agents.out" | sed '1,2d' >"$TMP/wk_rest"; wk_block "$TMP/wk_none.out" >"$TMP/wk_plain"
+if [ -s "$TMP/wk_plain" ] && cmp -s "$TMP/wk_rest" "$TMP/wk_plain"; then
+    ok "9: after the import line and its blank line, the block is the plain block byte for byte"
+else
+    no "9: the block after the import differs from the plain block (or the plain block is empty)"
+fi
+for _d in both dotclaude none; do
+    if cmp -s "$TMP/wk_$_d.out" "$TMP/wk_none.out" && ! grep -q '^@AGENTS.md$' "$TMP/wk_$_d.out"; then
+        ok "9: $_d — no import, output identical to the no-AGENTS.md recipe"
+    else
+        no "9: $_d — output differs from the no-AGENTS.md recipe or carries @AGENTS.md"
+    fi
+done
+if ! grep -qF -- '# --- paste into AGENTS.md ---' "$TMP/wk_codex.out"; then no "9: wrap codex printed no AGENTS.md block — the arm saw nothing"
+elif grep -q '^@AGENTS.md$' "$TMP/wk_codex.out"; then no "9: wrap codex (its block goes INTO AGENTS.md) carries an @AGENTS.md import"
+else ok "9: wrap codex — its AGENTS.md block is printed and has no self-import"; fi
+wk_sum >"$TMP/wk_after"
+if cmp -s "$TMP/wk_before" "$TMP/wk_after"; then ok "9: wrap wrote no file — AGENTS.md and CLAUDE.md bytes unchanged, nothing created"
+else no "9: wrap changed or created a file in the fixtures"; fi
 
 echo
 if [ "$fail" -eq 0 ]; then

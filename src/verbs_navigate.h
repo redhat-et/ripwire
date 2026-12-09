@@ -9,10 +9,14 @@
 #include "pathroute.h" // PATH-ROUTE v2: the route verdict (hedged / refused name-stitched chain), shared with MCP path_between
 #include "pathanswer.h" // PATH-ANSWER: the one --path answer writer, shared with MCP path_between
 #include "exploratorystopswitch.h" // EXPLORATORY-STOP: exploratoryStopOn — covered_d= on the impact rollup
+#include "impactptrswitch.h"   // IMPACT-POINTER-TAIL: a cut window's rows past the first 10 as one <t> pointer row per file
+#include "impactptrrows.h"     // ... and their renderer, shared with the MCP twin
+#include "crawlscopeflags.h"   // crawlScopeFlags — the --uses / --graph-query next= replay the crawl scope
 #include "typeuse.h"   // L7: --impact of a type seeds its walk from the symbols that name it
 #include "contractseed.h" // BODILESS-SEED: a contract method seeds --impact/--callers/--safe-delete/--path from its implementors' bodies
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
+#include "usesgroup.h" // USES-FILEGROUP: UseRowGrouper — the file-grouped <u> rows of --uses, shared with the MCP uses verb
 #include "selectorrecover.h"   // X2 3b: impactPathSelect, receiverSpelling, fileDefNames — a resolvable selector is answered
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
 #include "infra/envnumber.h"   // readEnvNumber: the RIPWIRE_DEFS_ENRICH=0 kill switch
@@ -63,13 +67,13 @@ inline const char* modScopeRowsLegend( const rw::IngestResult& ing, std::span<co
 // `callers(name("X"),1)` reports the identical number --callers does — and it shipped the marker on neither.
 // That is the §B4 echo-site shape src/graphlegend.h's own header indicts, so the shared constants land here
 // too rather than a sixth wording. #60's clause rides the SHOWN rows, so a page without an owner pays 0 B.
-inline void emitGraphQueryLegend( const rw::IngestResult& ing, const rw::Graph& g, const rw::RankDisclosure& prD,
-                                  std::span<const rw::NodeId> shownRows )
+// pageClauses: the clauses that ride THIS page only (modScopeRowsLegend's #60 clause, USES-GQ-NEXT's next-page clause), "" when none.
+inline void emitGraphQueryLegend( const rw::Graph& g, const rw::RankDisclosure& prD, std::string_view pageClauses )
 {
     rw::emitTo( stdout, "<!-- ripwire graph-query: a fixed-operator node-set query over the call graph (sources "
                  "name/all; filters kind/cx/fanin/file/layer; bounded closure callers/callees; joins and/or/not), "
                  "ranked by importance + capped at the top-k limit (default 200); narrow the query or raise top-k for more. NOT Datalog. "
-                 "{}{}{}-->", modScopeRowsLegend( ing, shownRows ),
+                 "{}{}{}-->", pageClauses,
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
 }
 
@@ -600,6 +604,22 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
     return std::nullopt;
 }
 
+// USES-GQ-NEXT: a --graph-query page that stops short of its last row (end < total) names the next page as one pasteable call: the
+// same expression, a non-default --top-k and the crawl-scope flags ride; "" on the last page.
+inline std::string graphQueryNext( const rw::Config& cfg, std::size_t end, std::size_t total )
+{
+    if( end >= total )
+    {
+        return {};
+    }
+    // a SPELLED --top-k rides (topKExplicit), so an explicit --top-k=200 is kept too; the default is the next page's default
+    const std::string topK = cfg.topKExplicit ? " --top-k=" + std::to_string( cfg.topK ) : std::string();
+    // the expression in its single-quoted form (query.h singleQuotedLiterals): a "-quoted literal would print as &quot; in the
+    // "-delimited attribute and fail when the raw text is pasted; ' prints raw (nextverb.h appendNextValueXml)
+    return rw::pagedNext( rw::nextFlag( "--graph-query=", rw::query::singleQuotedLiterals( cfg.graphQuery ) ) + topK + crawlScopeFlags( cfg ),
+                          cfg.pageLimit, end );
+}
+
 std::optional<int> runGraphQuery( const MainDispatch& d )
 {
     using namespace rw;
@@ -655,17 +675,20 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
 
         std::vector<char> esc;
         const auto ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
-        emitGraphQueryLegend( ing, g, prD, std::span<const NodeId>( result ).subspan( gqPw.begin, keep ) );
+        const std::string gqNext = graphQueryNext( cfg, gqPw.end, total );
+        emitGraphQueryLegend( g, prD, std::string( modScopeRowsLegend( ing, std::span<const NodeId>( result ).subspan( gqPw.begin, keep ) ) )
+                                          + rw::pageNextLegend( !gqNext.empty() ) );
         // §P8 vocabulary (see src/pageview.h, THE TRUNCATION VOCABULARY): count= is the true total and
         // shown= the --top-k slice, but capped= was missing — so a caller reading a 200-row answer had to
         // know the default top-k to tell a complete result from a truncated one. Rule 3: the bit is always
         // emitted alongside shown=, so "no capped attribute" is never something a parser must interpret.
         char gqAb[ kPageDisclosureCap ];
         const std::string gqRootAttr = gqSingleRoot ? ( " root=\"" + ex( cfg.roots[0] ) + "\"" ) : std::string();
-        rw::emitTo( stdout, "<query expr=\"{}\" count=\"{}\"{}{}{}{}>",
+        rw::emitTo( stdout, "<query expr=\"{}\" count=\"{}\"{}{}{}{}{}>",
                      ex( cfg.graphQuery ).c_str(), total,
                      pageDisclosure( gqAb, sizeof( gqAb ), keep, total, gqPw.end, cfg.pageLimit, cfg.pageOffset, true ),
-                     rw::graphCountFloorAttrXml( g ).c_str(), gqRootAttr.c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::XmlAttrs ).c_str() );
+                     rw::graphCountFloorAttrXml( g ).c_str(), gqRootAttr.c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::XmlAttrs ).c_str(),
+                     rw::nextAttrXml( gqNext ) );   // USES-GQ-NEXT: the next page, on a cut page only
         for( std::size_t ri = gqPw.begin; ri < gqPw.end; ++ri )
         {
             const NodeId            c  = result[ ri ];
@@ -1230,12 +1253,13 @@ inline std::size_t appendMacroUseSites( const rw::IngestResult& ing, const rw::G
 // XF-ALIAS-HOP: a <u> row written as an alias whose chain reaches the definition says so (via="alias" alias=, hedge="name" when
 // the alias in scope there is not proven to be one that reaches); a direct site adds nothing.
 template <class Escape>
-inline void emitUseSiteAliasAttrs( const rw::IngestResult& ing, const UseSite& u, const Escape& ex )
+inline std::string useSiteAliasAttrsXml( const rw::IngestResult& ing, const UseSite& u, const Escape& ex )
 {
-    if( u.viaAlias != rw::kNoNode )
+    if( u.viaAlias == rw::kNoNode )
     {
-        rw::emitTo( stdout, " via=\"alias\" alias=\"{}\"{}", ex( ing.symbols[ u.viaAlias ].name ).c_str(), u.aliasHedged ? " hedge=\"name\"" : "" );
+        return {};
     }
+    return " via=\"alias\" alias=\"" + ex( ing.symbols[ u.viaAlias ].name ) + "\"" + ( u.aliasHedged ? " hedge=\"name\"" : "" );
 }
 
 // §A6b(ii): the refusal for a file: qualifier that names a file defining nothing of that name. Pre-fix --uses
@@ -1258,6 +1282,22 @@ inline int refuseUsesFileQualifier( const rw::IngestResult& ing, const rw::Confi
 // carried no shown=/capped= either, so a 118-site listing looked the same as a 3-site one to a parser. It
 // pages now, with NO display cap: completeness is this verb's whole contract, so a bare --uses must keep
 // printing every site (discloseCap=false, byte-identical un-paginated) and only an explicit --limit windows.
+// USES-GQ-NEXT: a --uses page that stops short of its last site (end < total) names the next page as one pasteable call, as --callers
+// does: the same SYM, --format=columnar on a columnar page and the crawl-scope flags ride; "" on the last page. The stem (the call
+// without its --limit/--offset) is shared with the member arm (fielduses.h renderFieldUses), which pages the same way.
+inline std::string usesNextStem( const rw::Config& cfg, std::string_view sym )
+{
+    return rw::nextFlag( "--uses=", sym ) + ( cfg.columnar ? " --format=columnar" : "" ) + crawlScopeFlags( cfg );
+}
+inline std::string usesNext( const rw::Config& cfg, std::string_view sym, std::size_t end, std::size_t total )
+{
+    if( end >= total )
+    {
+        return {};
+    }
+    return rw::pagedNext( usesNextStem( cfg, sym ), cfg.pageLimit, end );
+}
+
 std::optional<int> runUses( const MainDispatch& d )
 {
     using namespace rw;
@@ -1294,7 +1334,8 @@ std::optional<int> runUses( const MainDispatch& d )
         // member-variable round (card A3): ONE resolved field takes the per-site path (fielduses.h — the renderer
         // the MCP twin returns); a bare field name declared by several owners refuses with the Owner.field
         // spellings; a member selector on an unserved language refuses by language name. One arm, one branch.
-        if( const std::optional<int> memberExit = memberUsesArm( ing, g, defs, sym, usSingleRoot, cfg.roots[ 0 ], cfg.pageLimit, cfg.pageOffset ); memberExit )
+        if( const std::optional<int> memberExit = memberUsesArm( ing, g, defs, sym, usSingleRoot, cfg.roots[ 0 ], cfg.pageLimit, cfg.pageOffset,
+                                                                         usesNextStem( cfg, sym ) ); memberExit )
         {
             return memberExit;
         }
@@ -1379,6 +1420,28 @@ std::optional<int> runUses( const MainDispatch& d )
         const PageWindow  upw      = pageWindow( sites.size(), effectiveRowCap( cfg.pageLimit, rw::kUseSiteRowCap ), cfg.pageOffset );
         const std::size_t pageRows = upw.end - upw.begin;
         const bool        usDiscloseCap = pageRows < sites.size();
+        const std::string usNext = usesNext( cfg, sym, upw.end, sites.size() );
+        // USES-FILEGROUP (usesgroup.h): a run of consecutive sites in one file is written once under <f p=>; the row order,
+        // and so the page cut above, is the flat form's own. Built before the
+        // legend, which defines the group only on an answer that carries one; the columnar form writes none.
+        std::string       rowsText;
+        rw::UseRowGrouper grouper( rowsText );
+        for( std::size_t siteIndex = upw.begin; !cfg.columnar && siteIndex < upw.end; ++siteIndex )
+        {
+            const UseSite&          u  = sites[ siteIndex ];
+            const std::string_view  rp = usSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ u.fileId ], usRootPrefix ) : std::string_view( ing.files[ u.fileId ] );
+            // §P8 collision: `in=` means three things tool-wide — enclosing NAME (--grep/--match/--lint),
+            // fan-in COUNT (--for/--pack-task/--exemplar), and here the enclosing symbol's canonical ID. The
+            // first two are load-bearing and stay; this one had ZERO consumers, so it is the one that moves.
+            // `in_id=` keeps the "enclosing" sense while saying it is an ID, per the index-vs-count rule.
+            // Inside an <f> the grouped row's in= is the enclosing scope::name again (the --grep sense); its id is p::in.
+            const std::string path = ex( rp );
+            const std::string in   = ex( u.in );
+            const std::string tail = useSiteAliasAttrsXml( ing, u, ex )
+                                   + ( u.viaMacro != kNoNode ? rw::viaMacroAttrXml( ing, u.viaMacro ) : std::string() );   // BX1 FIX 2
+            grouper.add( rw::UseRowFields{ refRoleTag( u.role ), path, u.line, in, tail } );
+        }
+        grouper.finish();
         // §H4 §3.4 item 2: the opener is shared with the MCP twin (src/graphlegend.h) — the two were
         // byte-identical copies of a sentence that promised "every use-site of SYM", which the qualified-call
         // round proved false and which a name-based static reference index cannot make true.
@@ -1400,7 +1463,9 @@ std::optional<int> runUses( const MainDispatch& d )
                        + rw::usesViaMacroLegend( usViaMacro > 0 ) + rw::viaMacroCappedLegend( usMacroCut.withheld > 0 )   // BX1 FIX 2; the ceiling's disclosure
                        + rw::unindexedRolesLegend( usUnindexed )   // B31: exactly when the root carries unindexed_roles=
                        + rw::memberDeclScanLegend( usDeclCapped )   // exactly when the root carries decl_scan=
-                       + usDefs.legend ).c_str(),   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides
+                       + usDefs.legend   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides
+                       + rw::usesFileGroupLegend( grouper.grouped() )   // USES-FILEGROUP: exactly when an <f p=> group rides
+                       + rw::pageNextLegend( !usNext.empty() ) ).c_str(),   // USES-GQ-NEXT
                      rw::capLegendClause( rw::computePageDisclosure( pageRows, sites.size(), upw.end,
                                                                     cfg.pageLimit, cfg.pageOffset, usDiscloseCap ).active ),
                      rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::rootRelPathsLegend( usSingleRoot ),
@@ -1429,12 +1494,12 @@ std::optional<int> runUses( const MainDispatch& d )
                                    + selectorAttrs + usRootAttr + upage + rw::graphCountFloorAttrXml( g )   // §H4 §3.4
                                    + rw::valueRefsDepthAttrXml( ing, usDepthCut, rw::VrRender{ usSingleRoot, usRootPrefix } )   // the depth cut that makes count= a floor; absent when none
                                    + rw::aliasUsesAttrXml( usAliasFacts, /*columnar=*/true ) + usViaMacroAttr   // BX1 FIX 2
-                                   + usDefs.listedAttr;   // VERB-DEF-ROWS
+                                   + usDefs.listedAttr + rw::nextAttrXml( usNext );   // VERB-DEF-ROWS; USES-GQ-NEXT
             emitColumnarUseSites( stdout, ing, attr, ufiles, ulines, uroles, uins, usRootPrefix, usDefs.rows );   // VERB-DEF-ROWS: before <cols>
             return 0;
         }
 
-        rw::emitTo( stdout, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}>",
+        rw::emitTo( stdout, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}>",
                      ex( sym ).c_str(), defs.size(), external ? 1 : 0, sites.size() - usHedged,
                      rw::unindexedRolesAttrXml( usUnindexed ),   // B31: beside the count it qualifies; absent when armed
                      rw::memberDeclScanAttrXml( usDeclCapped ),   // USES-DECL-SCAN-CAPPED: external="1" unchecked past the budget
@@ -1445,29 +1510,11 @@ std::optional<int> runUses( const MainDispatch& d )
                      rw::valueRefsDepthAttrXml( ing, usDepthCut, rw::VrRender{ usSingleRoot, usRootPrefix } ).c_str(),   // the depth cut that makes count= a floor; absent when none
                      rw::aliasUsesAttrXml( usAliasFacts, /*columnar=*/false ).c_str(),   // XF-ALIAS-HOP; absent when no alias reaches
                      usViaMacroAttr,   // BX1 FIX 2: absent when no macro reaches
-                     usDefs.listedAttr );   // VERB-DEF-ROWS: a cut table says so
+                     usDefs.listedAttr,   // VERB-DEF-ROWS: a cut table says so
+                     rw::nextAttrXml( usNext ) );   // USES-GQ-NEXT: the next page, on a cut page only
         rw::writeMultiRootTable( stdout, ing );   // M12: the roots list this element's own root= cannot carry
         rw::emitRaw( stdout, usDefs.rows.c_str() );   // VERB-DEF-ROWS: the definitions, before the use-site rows
-        for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
-        {
-            const UseSite&          u  = sites[ siteIndex ];
-            const std::string_view  rp = usSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ u.fileId ], usRootPrefix ) : std::string_view( ing.files[ u.fileId ] );
-            rw::emitTo( stdout, "<u role=\"{}\" p=\"{}:{}\"", refRoleTag( u.role ), ex( rp ).c_str(), u.line );
-            // §P8 collision: `in=` means three things tool-wide — enclosing NAME (--grep/--match/--lint),
-            // fan-in COUNT (--for/--pack-task/--exemplar), and here the enclosing symbol's canonical ID. The
-            // first two are load-bearing and stay; this one had ZERO consumers, so it is the one that moves.
-            // `in_id=` keeps the "enclosing" sense while saying it is an ID, per the index-vs-count rule.
-            if( !u.in.empty() )
-            {
-                rw::emitTo( stdout, " in_id=\"{}\"", ex( u.in ).c_str() );
-            }
-            emitUseSiteAliasAttrs( ing, u, ex );
-            if( u.viaMacro != kNoNode )
-            {
-                rw::emitTo( stdout, "{}", rw::viaMacroAttrXml( ing, u.viaMacro ) );   // BX1 FIX 2
-            }
-            rw::emitTo( stdout, "/>" );
-        }
+        rw::emitRaw( stdout, rowsText.c_str() );
         rw::emitTo( stdout, "</uses>" );
         return 0;
     }
@@ -3000,6 +3047,33 @@ struct Inputs
     const rw::MemberOwners& owners;
 };
 
+// by='s locations: one edge per caller in another non-test file (one per file:line), the members themselves excluded — rankedCrossFileEdges'
+// own filters, applied while collecting so a definition with thousands of callers stops at the first location past kByMax instead of
+// ranking them all (CodeRabbit #984: quadratic). nullopt: more than kByMax locations (the whole list or none).
+inline std::optional<std::vector<rw::tinyshape::detail::Edge>> byEdges( const Inputs& in, std::span<const rw::NodeId> callers,
+                                                                       std::span<const rw::NodeId> members, std::string_view repFile )
+{
+    const rw::IngestResult&                  ing = in.ing;
+    std::vector<rw::tinyshape::detail::Edge> edges;
+    for( const rw::NodeId c : callers )
+    {
+        const rw::Symbol&      cs   = ing.symbols[ c ];
+        const std::string_view file = rw::rootRelPath( ing, cs.fileId );
+        const std::string      line = std::to_string( cs.line );
+        const auto sameSite = [ & ]( const rw::tinyshape::detail::Edge& e ) { return e.file == file && e.line == line; };
+        if( std::ranges::contains( members, c ) || file.empty() || file == repFile || rw::isTestPath( file ) || std::ranges::any_of( edges, sameSite ) )
+        {
+            continue;
+        }
+        if( edges.size() == kByMax )
+        {
+            return std::nullopt;
+        }
+        edges.push_back( { false, false, std::string( file ), line, rw::qualifiedMemberName( in.owners, cs ) } );
+    }
+    return edges;
+}
+
 // by=: the group's callers in other non-test files, ranked as the tiny page ranks its edges, as "file:L name, ..." — empty when there
 // are none or more than kByMax (a cut list would send the reader to --callers anyway; in= already counts them).
 inline std::string callersBy( const Inputs& in, const rw::DefLookup& L, const rw::DefRow& r )
@@ -3018,21 +3092,14 @@ inline std::string callersBy( const Inputs& in, const rw::DefLookup& L, const rw
         rw::defslookup_detail::collectCallers( ing, in.g, m, callers );
     }
     rw::sortutil::sortUnique( callers );
-    std::vector<rw::tinyshape::detail::Edge> edges;
-    for( const rw::NodeId c : callers )
+    const std::string_view repFile = rw::rootRelPath( ing, ing.symbols[ r.rep ].fileId );
+    std::optional<std::vector<rw::tinyshape::detail::Edge>> edges = byEdges( in, callers, members, repFile );
+    if( !edges )
     {
-        if( std::ranges::find( members, c ) == members.end() )
-        {
-            const rw::Symbol& cs = ing.symbols[ c ];
-            edges.push_back( { false, false, std::string( rw::rootRelPath( ing, cs.fileId ) ), std::to_string( cs.line ), rw::qualifiedMemberName( in.owners, cs ) } );
-        }
+        return {};
     }
-    const rw::tinyshape::detail::EdgeSet set = rw::tinyshape::detail::rankedCrossFileEdges( std::move( edges ), rw::rootRelPath( ing, ing.symbols[ r.rep ].fileId ), false );
+    const rw::tinyshape::detail::EdgeSet set = rw::tinyshape::detail::rankedCrossFileEdges( std::move( *edges ), repFile, false );
     std::string by;
-    if( set.list.size() > kByMax )
-    {
-        return by;
-    }
     for( const rw::tinyshape::detail::Edge& e : set.list )
     {
         by += ( by.empty() ? "" : ", " ) + e.file + ":" + e.line + " " + e.name;
@@ -3602,6 +3669,8 @@ struct ImpactView
     const rw::ImpactRing*          ring = nullptr;  // HOP1 (backhops.h): the hedged slot ring — reaches_hedged= and its d=2 rows; never in reaches=
     std::size_t                    contractSeeds = 0;   // BODILESS-SEED (contractseed.h): the selector's contract seeds — impls= rides when > 0
     std::size_t                    implBodies    = 0;   // ... and the implementor bodies `seeds` holds for them: impls=
+    std::size_t                    rowsEnd       = 0;   // IMPACT-POINTER-TAIL: the end of the window's full <s> rows — runImpact's imRows.end,
+                                                        // the one value the legend predicates read too; past it, one <t> row per file
 };
 
 
@@ -3803,7 +3872,7 @@ int emitImpactXml( const ImpactView& v )
     std::vector<char> esc;
     const auto        ex        = [ & ]( std::string_view t ) -> std::string { return std::string( escapeXml( t, esc ) ); };
     char              ipab[ kPageDisclosureCap ];
-    const std::size_t shownRows = v.page.end - v.page.begin;
+    const std::size_t shownRows = v.rowsEnd - v.page.begin;   // IMPACT-POINTER-TAIL: a folded page 1 shows its full rows; next_offset= is their end
     rw::emitTo( stdout, "<impact of=\"{}\" defs=\"{}\" reaches=\"{}\"{}{}{} radius_tested=\"{}\" radius_untested=\"{}\"{}{}{}{}{}{}{}>",
                  ex( v.sym ).c_str(), v.defs, v.reaches, rw::impactRingAttrXml( *v.ring ) + rw::unprovenDefsAttrXml( v.unprovenDefs ) + rw::implsAttrXml( v.contractSeeds, v.implBodies ) + rw::defsListedAttrXml( v.attrib.groups, v.defListing ),   // HOP1: the hedged ring beside reaches=; H1; attrib-multidef
                  rw::byDepthAttrXml( v.byDepth ),                                                              // 0.6.5: partitions reaches= by hop depth
@@ -3812,15 +3881,16 @@ int emitImpactXml( const ImpactView& v )
                  ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
                    + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero
                  std::string( v.rootAttr ).c_str(),
-                 pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
+                 pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
                  rw::graphCountFloorAttrXml( v.g ).c_str(), rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs ).c_str(),
                  rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first
-                   + rw::nextAttrXml( impactAllNext( v ), "all_next" ) );   // BAND DC: a windowing root names the complete call
+                   + rw::nextAttrXml( impactAllNext( v ), "all_next" )   // BAND DC: a windowing root names the complete call
+                   + rw::nextAttrXml( rw::impactptr::rowsNext( v.sym, v.rowsEnd, v.page.end ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the <t> rows, full
     rw::emitRaw( stdout, rw::defTableXml( v.ing, v.attrib.groups, v.defListing, v.rootPrefix, rw::DefRows::SoleToo ).c_str() );   // attrib-multidef: the groups, by ix=; IMPACT-SOLE-DEF: the one group too
     rw::emitImpactFileRollupXml( stdout, v.ing, v.fileRollup, v.rootPrefix );   // idea #6: before the symbol window
     const rw::MemberOwners imOwners( v.ing );   // QUALNAME-1: n="Owner.name" on a member row (memberowner.h)
-    for( std::size_t i = v.page.begin; i < v.page.end; ++i )
+    for( std::size_t i = v.page.begin; i < v.rowsEnd; ++i )   // IMPACT-POINTER-TAIL: the full rows; the rest of the window follows as <t> rows
     {
         const Symbol&          s  = v.ing.symbols[ v.show[i] ];
         const std::string_view rp = v.singleRoot ? rw::sarif::rootRelativeUri( v.ing.files[ s.fileId ], v.rootPrefix )
@@ -3834,6 +3904,8 @@ int emitImpactXml( const ImpactView& v )
                        + anchorMissAttr( imLink && rw::oneHopRowIsLink( v.g, v.seeds, v.show[ i ], true, &v.g.outAnchorMiss ) ),
                      v.attrib.ofDefXml( v.show[i] ) );                                     // attrib-multidef
     }
+    rw::emitRaw( stdout, rw::impactptr::pointerRowsXml( v.ing, std::span<const rw::NodeId>( v.show ).subspan( v.rowsEnd, v.page.end - v.rowsEnd ), imOwners,
+                                                        v.singleRoot, v.rootPrefix ).c_str() );   // IMPACT-POINTER-TAIL: the rest of the window, one <t> row per file
     rw::emitImportRowsXml( stdout, v.ing, v.importPage, v.rootPrefix, v.importLazyPage );
     rw::emitTo( stdout, "{}{}</impact>", rw::declinedSitesXml( v.dc.views, /*callersForm=*/true ),   // ix2-slice (IX-4): each declined call the count names
                  rw::valueRefsXml( v.ing, v.valueRefs, true, rw::VrRender{ v.singleRoot, v.rootPrefix },
@@ -3852,7 +3924,7 @@ struct ImpactRootReadings
 };
 
 inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing, const rw::Graph& g, const std::vector<rw::NodeId>& reach,
-                              const std::vector<rw::NodeId>& show, const rw::PageWindow& imPage, const rw::ImpactReach& imWalk,
+                              const std::vector<rw::NodeId>& show, const rw::PageWindow& imPage, const rw::PageWindow& imRows, const rw::ImpactReach& imWalk,
                               const rw::ImportTier& imports, const std::vector<rw::NodeId>& seeds, const std::vector<std::uint32_t>& imDepth,
                               const std::vector<char>& imProven, std::size_t imUnprovenDefs, std::size_t imDeclinedCalls, std::size_t imDeclinedIface,
                               const rw::ImpactFileRollup& imFiles, const rw::ReachAttribution& imAttr, const rw::DefTableListing& imListing,
@@ -3864,6 +3936,7 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
         return;
     }
     const bool imHasModScope = anyModuleScopeRow( ing, std::span<const rw::NodeId>( show ).subspan( imPage.begin, imPage.end - imPage.begin ) );
+    const std::string imAllNext = rw::directRootAllNext( "--impact=", cfg.impactSym, imPage.end < show.size(), show.size() );   // the root's all_next= (impactAllNext)
     rw::emitTo( stdout, "{}{}. {}{}{}{}{}{}{}{}{}{}{}{}{}-->", rw::kImpactLegendOpen, rw::kPageRaiseCapClause,
                  reach.empty() ? std::string()
                                : std::string( rw::impactDepthLegend( cfg.columnar ) )
@@ -3873,15 +3946,16 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                    + rw::importersNextLegend( !imports.next.empty() && !cfg.columnar )
                    + rw::importersRollupLegend( rw::importTierRollupShown( imports ) ) ).c_str(),   // IMPACT-ROLLUP: every dialect carries it
                  ( rw::impactTsImportLegend( imports.importsUnresolved, imports.tsconfigUnread ) + rw::impactNoFileEdgesLegend( imports.noFileEdgeLangs != 0 )
-                   + rw::viaNameLegend( std::any_of( show.begin() + imPage.begin, show.begin() + imPage.end,
+                   + rw::viaNameLegend( std::any_of( show.begin() + imRows.begin, show.begin() + imRows.end,   // IMPACT-POINTER-TAIL: the full <s> rows
                                                      [ & ]( rw::NodeId n ) { return rw::impactRowNameOnly( imProven, n ); } ), true, cfg.columnar )
-                   + rw::impactLinkLegendFor( g, seeds, imDepth, show, imPage.begin, imPage.end )
-                   + rw::impactAnchorLegendFor( g, seeds, imDepth, show, imPage.begin, imPage.end ) ).c_str(),
+                   + rw::impactLinkLegendFor( g, seeds, imDepth, show, imRows.begin, imRows.end )
+                   + rw::impactAnchorLegendFor( g, seeds, imDepth, show, imRows.begin, imRows.end )
+                   + rw::impactptr::pointerRowLegend( imRows.end < imPage.end, !imAllNext.empty() ) ).c_str(),   // the <t> rows past them
                  ( std::string( rw::testedLensLegend( cfg.columnar ) ) + rw::assertedLensLegend( cfg.columnar, imRoot.anyAsserted ) ).c_str(), ( rw::impactTestedPartitionLegend( imRoot.radiusTests, cfg.ignoreTests, !cfg.columnar )   // IMPACT-TEST-TIER
                    + rw::testColumnLegend( cfg.columnar && rw::anyTestRowIn( ing, show, imPage.begin, imPage.end ) ) ).c_str(),   // TIER-FOLLOWUP: the <test> column
                  rw::kTestedLensBlindSpotLegend,
                  ( rw::unprovenDefsVerbLegend( rw::UnprovenDefsVerb::Impact, imUnprovenDefs > 0 ) + rw::implsLegend( imRoot.contract ) ).c_str(),   // BODILESS-SEED: impls=
-                 std::string( rw::allNextLegend( rw::directRootAllNext( "--impact=", cfg.impactSym, imPage.end < show.size(), show.size() ) ) )   // BAND DC: exactly when the root carries all_next=
+                 std::string( rw::allNextLegend( imAllNext ) )   // BAND DC: exactly when the root carries all_next=
                    + rw::declinedCallsLegendForRows( imDeclinedCalls > 0, g.gateDeclinedCalls > 0, g.stdMemberDeclinedCalls > 0, !imDc.views.empty() )
                    + rw::declinedSitesLegend( rw::declinedSitesLegendFlags( imDc.views, /*callersForm=*/true, imDc.cut, cfg.columnar ) ),   // ix2-slice: + the <dc> rows, one per counted call
                  rw::declinedIfaceLegend( imDeclinedIface > 0 ),
@@ -4032,12 +4106,12 @@ inline int impactPathOrRefuse( const rw::Config& cfg, const rw::IngestResult& in
                                      "ripwire: --impact symbol not found: ", cfg.impactSym, "--impact=" );   // §B4.2
 }
 
-// EXPLORATORY-STOP (lookupstop.h impactClause): the proven band runImpact prints as covered_d=, on the default posture's XML only (the
-// stop page is that posture's: JSON, columnar and --legend=full answers stay byte-identical to before), and only while the switch is
-// on; 0 prints nothing.
+// EXPLORATORY-STOP (lookupstop.h impactClause): the proven band runImpact prints as covered_d=, on the XML answer only (both legend
+// postures serve the stop page; JSON and columnar answers stay byte-identical to before), and only while the switch is on; 0 prints
+// nothing.
 inline std::uint32_t impactCoveredDepthShown( const rw::Config& cfg, const rw::ImpactFileRollup& files )
 {
-    const bool shown = !cfg.json && !cfg.columnar && cfg.legend == "compact" && rw::exploratorystop::exploratoryStopOn( cfg.exploratoryStopSpec );
+    const bool shown = !cfg.json && !cfg.columnar && rw::exploratorystop::exploratoryStopOn( cfg.exploratoryStopSpec );
     return shown ? rw::impactCoveredDepth( files ) : 0;
 }
 
@@ -4140,10 +4214,13 @@ std::optional<int> runImpact( const MainDispatch& d )
         const auto           importPage     = std::span<const std::uint32_t>( imports.files ).first( imports.shown );
         const auto           importLazyPage = std::span<const char>( imports.lazy ).first( imports.shown );
 
-        emitImpactLegend( cfg, ing, g, reach, show, imPage, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
+        // IMPACT-POINTER-TAIL (impactptrswitch.h): the rows of the window printed as full <s> rows; past them, one <t> row per file
+        const rw::PageWindow imRows{ imPage.begin, rw::impactptr::fullRowsEnd( imPage.begin, imPage.end, show.size(), cfg.pageLimit,
+                                                                               cfg.pageOffset, !cfg.json && !cfg.columnar ) };
+        emitImpactLegend( cfg, ing, g, reach, show, imPage, imRows, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
                           imDeclinedCalls, imDeclinedIface, imFiles, imAttr, imListing, imValueRefs, prD, imDc, imRing,
                           ImpactRootReadings{ .contract = imContract.contracts > 0, .radiusTests = imRadius.tests,
-                                              .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imPage.begin, imPage.end ) } );
+                                              .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imRows.begin, imRows.end ) } );
         // P2.1 + §P8 G1: the rank-ordered listing's 40 is a DEFAULT now, not a ceiling — see the §P10.3 note
         // above runImpact; pageDisclosure emits the ` shown= capped=` bytes this verb used to hand-roll
         // (src/pageview.h, THE TRUNCATION VOCABULARY, rules 1-3). LB-G: the same NAMED constant
@@ -4153,7 +4230,8 @@ std::optional<int> runImpact( const MainDispatch& d )
                                imports, importPage, importLazyPage, prD, imSingleRoot, imRootPrefix, imRootAttr,
                                imSingleRoot ? cfg.roots[0] : std::string_view(), cfg.pageLimit, cfg.pageOffset,
                                &imTestReach, imRadius, cfg.ignoreTests, imDeclinedCalls, imDeclinedIface, g, imDepth, imByDepth, imValueRefs,
-                               imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls };
+                               imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls,
+                               imRows.end };   // IMPACT-POINTER-TAIL: the full rows' end, computed once above
 
         if( cfg.columnar ) { return emitImpactColumnar( view ); }
         if( cfg.json     ) { return emitImpactJson( view ); }
@@ -4381,8 +4459,9 @@ std::optional<int> runAround( const MainDispatch& d )
         aroundAnn.seed = { ing.symbols[ focus ].name, cfg.aroundDepth, cfg.aroundFanout, definitionCountOfName( ing, focus ), eg.fanoutCut, eg.depthTruncated };
         aroundAnn.seed.unprovenDefs = arUnprovenDefs;   // H1: unproven_defs= beside defs= on the root, its clause in the map legend
         aroundAnchorDisclosure( arAnchor, aroundAnn.seed );   // D4: reflang= / reflang-origin= on the root + the A5 stderr sentence, in one call
+        aroundAnn.declineBreakdownUnstated = true;            // byte-identity with the pre-Graph& call (see MapAnnotations)
 
-        serialize( stdout, ing, rank, g.outOff, g.outTargets, int( eg.nodes.size() ), cfg.mostImportantLast, cfg.metrics, fanInPtr, &g.ambOut, false, g.outProv.empty() ? nullptr : &g.outProv, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut, g.bindLabel.empty() ? nullptr : &g.bindLabel, /*autoOrder=*/false, /*outEstTokens=*/nullptr, aroundCompose.tokens + aroundRoutes.tokens + wrap.tokens, aroundAnn, /*statsFirstScreen=*/false, aroundRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, /*gateDeclinedCalls=*/0, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, /*stdMemberDeclinedCalls=*/0, g.inertDeclinedCalls );
+        serialize( stdout, ing, g, rank, int( eg.nodes.size() ), cfg.mostImportantLast, cfg.metrics, fanInPtr, /*stable=*/false, cboPtr, testedPtr, lcom4Ptr, ampPtr, /*autoOrder=*/false, aroundCompose.tokens + aroundRoutes.tokens + wrap.tokens, aroundAnn, /*statsFirstScreen=*/false, aroundRootArg );
 
         if( !g.composeEdges.empty() )
         {

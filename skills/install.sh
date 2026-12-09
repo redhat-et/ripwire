@@ -1054,7 +1054,9 @@ done
 # lists name + description at session start; the body loads only when the skill is invoked). The prefix diet shortened the
 # descriptions to their routing words; --prefix-full / RIPWIRE_PREFIX_FULL=1 installs the pre-diet text instead, from
 # skills/PREFIX_FULL_DESCRIPTIONS.tsv: each listed skill becomes a MARKED COPY (the copy path above: ours on re-run, replaced by
-# the link again on a run without the switch) whose front-matter description is that line. test/prefixbudgetcheck.sh drives it.
+# the link again on a run without the switch) whose front-matter description is that line, and which drops a
+# `disable-model-invocation` line: the pre-diet listing held all 16 skills (WORKFLOW-TEXT-DIET hides 8 of them from the listing).
+# test/prefixbudgetcheck.sh drives it.
 # full_description_for NAME — the pre-diet description for NAME, or nothing when the file has no line for it; false when the
 # table cannot be read (the caller then fails that skill instead of silently installing the slim one).
 full_description_for()
@@ -1072,6 +1074,7 @@ install_full_description_copy()
         NR == 1 && $0 == "---" { fm = 1; print; next }
         fm && $0 == "---" { fm = 0; skip = 0; print; next }
         fm && /^description:/ { print "description: >"; print "  " ENVIRON["FULLDESC"]; skip = 1; next }
+        fm && /^disable-model-invocation:/ { next }
         fm && skip && /^  / { next }
         { skip = 0; print }' "$_sk" >"$tmp" || return 1
     mv "$tmp" "$_sk" || return 1

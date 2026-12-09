@@ -56,8 +56,8 @@
 
 ; ---- constants (r3 q10 settings-constant lane) ----
 ; PHP declares constants by KEYWORD, not by convention, so — unlike Java's and C#'s field_declaration
-; patterns — these two need no SCREAMING_SNAKE gate (ingest.cpp's constCaptureNeedsScreamingGate
-; deliberately does not list Php). Same reasoning Rust's const_item/static_item already ride: the
+; patterns — these two need no SCREAMING_SNAKE gate (langfacts.h's LangFacts::constNeedsScreamingGate
+; is deliberately false for Php). Same reasoning Rust's const_item/static_item already ride: the
 ; keyword IS the evidence, so a lower-case `const version = '1'` is still a real constant and is kept.
 (const_declaration
   (const_element

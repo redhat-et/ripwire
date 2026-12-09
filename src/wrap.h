@@ -314,8 +314,8 @@ inline void wrapPrintLegendSeenLine( std::FILE* out, const std::string_view agen
 //   HK2: the SubagentStart note, for the row with a subagentBrief (SubagentStart is a Claude Code event).
 //   HOOK-DEDUP (2026-11-24): the SessionStart primer sends the paste block below and stays silent when a CLAUDE.md Claude Code loads
 //   already holds it word for word (hooks/ripwire-nudge.sh claudeMdHoldsBlurb): for the row whose context file is CLAUDE.md. The
-//   note does not offer the hook as a substitute for the paste: the meter's control arm (arm=auto, the default, half the sessions
-//   by session-id hash) never gets the primer (CodeRabbit #744 round 3). test/hookcheck.sh (3i6) holds it.
+//   note does not offer the hook as a substitute for the paste: the meter's control arm (arm=auto or arm=control in
+//   meter.conf; the default is treatment) never gets the primer (CodeRabbit #744 round 3). test/hookcheck.sh (3i6) holds it.
 inline void wrapPrintHookNotes( std::FILE* out, const std::string_view agent )
 {
     const AgentTarget* row = agentTarget( agent );
@@ -333,7 +333,7 @@ inline void wrapPrintHookNotes( std::FILE* out, const std::string_view agent )
     {
         rw::emitRaw( out, "# The hook install above also sends the block below at session start, and skips it when a CLAUDE.md Claude Code\n"
                           "#   loads already holds it word for word. Pasting it is the reliable path: the hook sends it only in sessions where\n"
-                          "#   the primer is on, and by default about half of sessions are its control arm, which gets no primer.\n" );
+                          "#   the primer is on, and a meter.conf arm=auto or arm=control puts sessions in its control arm, which gets no primer.\n" );
     }
 }
 
@@ -419,7 +419,7 @@ inline constexpr std::string_view kBlurbLinesFull[] = {
         "- Before writing a new fn/class/helper: `--exemplar=\"<what you're writing>\" --legend=compact` — duplicates are born on small tasks.",
         "- Before calling work done: `--quality-delta --legend=compact` (what you made worse), then `--test-gate --legend=compact`.",
         "- Trust notes: counts marked counts_floor are floors, not totals; a zero means \"none found\", never \"none exists\".",
-        "- Legend posture: the commands above ask for the compact legend (terse definitions of only the attributes present); add `--legend=full` when a definition's reasoning is needed — a term you do not recognise, a floor or cap you need explained, a map a human will read. On a session of about 10 or more ripwire calls, `ripwire --legend-dict=core` read in FULL (13 definitions, about 1.5 KB; its line 1 carries `have=`) lets `--legend-have=<that have>` leave those definitions out of every answer, nothing lost: a definition you do not hold stays in the answer that needs it. `ripwire --legend-dict=KEY` (callers, impact, grep…) is the core plus one verb's pack and repays within 3 calls of that verb. The flag asserts you read the lines, and a value you merely looked up backs nothing — so on a shorter session pass none.",
+        "- Legend posture: the commands above ask for the compact legend (terse definitions of only the attributes present); add `--legend=full` only after an answer leaves a definition's reasoning unclear — a term you do not recognise, a floor or cap you need explained, a map a human will read; it lengthens the legend, not the page (a capped `--for` page stays capped), so never up front. On a session of about 10 or more ripwire calls, `ripwire --legend-dict=core` read in FULL (13 definitions, about 1.5 KB; its line 1 carries `have=`) lets `--legend-have=<that have>` leave those definitions out of every answer, nothing lost: a definition you do not hold stays in the answer that needs it. `ripwire --legend-dict=KEY` (callers, impact, grep…) is the core plus one verb's pack and repays within 3 calls of that verb. The flag asserts you read the lines, and a value you merely looked up backs nothing — so on a shorter session pass none.",
         // HONEST COST (2026-11-17, lane dict-core-packs): this line first taught a first-line cut of the dictionary (78 B
         // read, 130 KB asserted), then the whole dictionary (about 131 calls to repay). It now teaches the core TIER:
         // 1,512 B, repaid in 11 calls over 453 measured answers (9 over the 388 that are not --for), and a verb's pack
@@ -468,7 +468,7 @@ inline constexpr std::string_view kBlurbLinesFull[] = {
 }
 inline constexpr std::string_view kBlurbLinesDiet[] = {
         "## ripwire — deterministic codebase maps (on PATH as `ripwire`)",
-        "Reach for it BEFORE blind grep + whole-file reads; add `--legend=full` when a definition is unclear.",
+        "Reach for it BEFORE blind grep + whole-file reads; add `--legend=full` only after an answer leaves a definition unclear.",
         "- Orient on a task, \"how does X work / where is Y\": `ripwire <dir> --for=\"<task in words>\"` — ranked, quality-annotated",
         kOrientAnchorLine,
         kPlanLanesLine,
@@ -478,7 +478,7 @@ inline constexpr std::string_view kBlurbLinesDiet[] = {
         kBlurbEditSlot[ 0 ],
         kBlurbEditSlot[ 1 ],
         "- Before writing a new fn/class/helper: `--exemplar=\"<what you're writing>\" --legend=compact`.",
-        "- Before calling work done: `--quality-delta --legend=compact` (what you made worse), then `--test-gate --legend=compact` (tests to run).",
+        "- Before calling work done: `--quality-delta --legend=compact` once (what you made worse); fix the rows that gate, then stop. `--test-gate --legend=compact` (tests to run) when you do not know the change's tests.",
         "- A zero means \"none found\", never \"none exists\"; counts marked counts_floor are floors.",
         "Defaults to break (less context is more accurate, not just cheaper):",
         "- Do NOT read a whole file to understand one symbol: `--expand=SYM --legend=compact` gives the body + callee sigs.",
@@ -499,6 +499,26 @@ inline std::vector<std::string_view> wrapUseWhenBlurbLines( const bool readBefor
     return out;
 }
 
+// WRAP-KEEPS-AGENTS-MD: Claude Code reads AGENTS.md only while no CLAUDE.md exists (https://code.claude.com/docs/en/memory,
+// "When Claude Code reads AGENTS.md"), so a CLAUDE.md created to hold the block hides the repo's AGENTS.md (LR6: envoy lost its
+// 9.5 KB AGENTS.md, vscode its 270 B). In that case only — AGENTS.md here, no CLAUDE.md or .claude/CLAUDE.md here — the block
+// opens with the `@AGENTS.md` import the same page recommends. AGENTS.md is never written; an existing CLAUDE.md gets the block
+// as before. test/wrapverbscheck.sh holds both directions.
+// Prints the note saying why, and returns the lines that open the block ("" when the import does not apply).
+inline std::string_view wrapAgentsMdImport( std::FILE* out, const std::string_view targetFile )
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const bool agentsMd = targetFile == "CLAUDE.md" && fs::is_regular_file( "AGENTS.md", ec ) && !ec;
+    if( !agentsMd || fs::exists( "CLAUDE.md", ec ) || fs::exists( ".claude/CLAUDE.md", ec ) )
+    {
+        return {};
+    }
+    rw::emitRaw( out, "# AGENTS.md is here and CLAUDE.md is not. Claude Code reads AGENTS.md only while no CLAUDE.md exists, so the\n"
+                      "#   block starts with an @AGENTS.md import that keeps it loaded once you create CLAUDE.md. AGENTS.md is unchanged.\n" );
+    return "@AGENTS.md\n\n";
+}
+
 // Print the pasteable context-wiring block for one agent: a comment fence naming the client's own
 // rules file, the shared body as plain lines (they land in a markdown-ish context file, so no `#`
 // prefix — a leading `#` would turn prose into headings on paste), and a closing comment fence.
@@ -513,7 +533,8 @@ inline void wrapPrintBlurb( std::FILE* out, const std::string_view agent )
 
     rw::emitTo( out, "#\n# context wiring — a binary on PATH is invisible to an agent until its rules file says when\n"
                        "# to reach for it. Paste the block below into {}:\n", std::string_view( targetFile.data(), targetFile.size() ) );
-    rw::emitTo( out, "# --- paste into {} ---\n", std::string_view( targetFile.data(), targetFile.size() ) );
+    const std::string_view agentsMdImport = wrapAgentsMdImport( out, targetFile );
+    rw::emitTo( out, "# --- paste into {} ---\n{}", std::string_view( targetFile.data(), targetFile.size() ), agentsMdImport );
     const bool routesSubagents = !blurbRow->subagentBrief.empty();
     const bool locatorRoute    = routesSubagents && locatorRouteOn();
     for( const std::string_view line : wrapUseWhenBlurbLines( blurbRow->readBeforeEdit ) )
@@ -942,9 +963,10 @@ inline void wrapEmitCliFirst( const AgentTarget& row, const std::string& token,
         "{} . --for=\"<your task>\"\n"
         "#\n"
         "# ...every follow-up call answers with the compact legend by default (terse definitions of only the\n"
-        "# attributes the answer carries; the payload is byte-identical either way). Add --legend=full when a\n"
-        "# definition's reasoning is needed -- `ripwire --help` carries the measured saving (one place,\n"
-        "# gate-held) -- this line does not repeat it, because two copies of a number is one that goes stale:\n"
+        "# attributes the answer carries; the payload is byte-identical either way). Add --legend=full only after an\n"
+        "# answer leaves a definition's reasoning unclear (it lengthens the legend, not the page) -- `ripwire\n"
+        "# --help` carries the measured saving (one place, gate-held) -- this line does not repeat it, because\n"
+        "# two copies of a number is one that goes stale:\n"
         "#   ripwire . --callers=SYM --legend=full\n", row.contextFile, token.c_str() );
     if( !row.contextNote.empty() )
     {

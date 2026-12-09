@@ -271,6 +271,8 @@ struct Config
                                                            //   --clones page (runMaintenanceViewsServed); 0 = the verb's own default page
     bool             metrics           = false;            // --metrics: annotate symbols with fan-in/out + role (descriptive)
     bool             deps              = false;            // --deps: file→file dependency view (#include/import counts)
+    bool             dumpGraph         = false;            // --dump-graph: the resolved file/import graph, one uncapped versioned JSON document (#477, dumpgraph.h)
+    std::string_view dumpRoleSpec;                         // --role=import|call|all as typed (empty = import): the edge family --dump-graph emits; slice 1 serves import only
     bool             hotspots          = false;            // --hotspots: complexity × recent git churn (maintenance-pain map)
     bool             clones            = false;            // --clones: token-normalized duplicate function bodies
     bool             readability       = false;            // --biggest-first (was --readability, now a hidden alias): the Posnett/Hindle/Devanbu
@@ -387,19 +389,20 @@ struct Config
     bool             baselineUpdate  = false;              // --baseline-update: merge current violations into baseline (accept new debt), exit 0
     bool             deadCode        = false;              // --dead-code[=DIR]: internal source functions with zero indexed callers (a name-based graph reading, not a confidence score)
     std::string_view deadCodeDir;                          // --dead-code=DIR: restrict scan to DIR — matched as WHOLE path components (a dir, a nested dir, or a filename); a filter naming nothing indexed REFUSES (§P0.3). Leading ./ anchors DIR at the repo root instead of matching that component anywhere (§A10.6)
-    bool             qualityBaseline = false;              // --quality-baseline: snapshot ccx/clones/dead to .ripwire_quality_baseline
+    bool             qualityBaseline = false;              // --quality-baseline: snapshot every kind to .ripwire_quality_baseline
     bool             allowDirty      = false;              // --allow-dirty: let --quality-baseline pin on a tree that DIFFERS from HEAD (H11) — the sidecar is
                                                             // then stamped dirty=1/absorbed=N and every later --quality-delta carries baseline_absorbed=
     bool             showStale       = false;              // --show-stale: with --quality-delta, print the stale-ack rows (and the full header) a
-                                                            // regression-free answer collapses to counts (idea #11)
+                                                            // default answer collapses to counts (idea #11; STALE-ACK-FOLD: with <r> rows too)
     bool             qualityDelta    = false;              // --quality-delta: report only code-quality regressions vs that baseline (exit 2 if any MAJOR unacked one)
     std::string_view qualityDeltaRange;                    // --quality-delta=REV|A..B (R-I): compare two COMMITTED trees instead of the working
                                                             // tree vs a baseline — the WAVE-level measurement. Same grammar --dmm= takes
-                                                            // (quality::resolveRefSpec owns it), same 13 kinds/gating/ack contract out
+                                                            // (quality::resolveRefSpec owns it), same 16 kinds/gating/ack contract out
     bool             qualityAck      = false;              // --quality-ack[=REASON]: accept the current findings into .ripwire_quality_acks (per-finding ratchet); shares qualityDelta's baseline resolution
     std::string_view qualityAckReason;                     // the reason recorded next to each acked finding
     std::string_view qualityAckOnly;                       // --ack-only=SUBSTR[,SUBSTR]: ack only findings whose kind, canonical id or facet (e.g. format-arity) contains one of these (default: all)
-    std::string_view qualityKinds;                         // qd-memory-degrade --quality-kinds=K[,K]: run only these kinds of the range form (the names are validated in the verb)
+    std::string_view qualityKinds;                         // qd-memory-degrade --quality-kinds=K[,K]: run only these kinds of either --quality-delta form (the names are validated in the verb)
+    std::string_view qualityOff;                           // qd-superlinear --quality-off=K[,K]: the kill switch, super-linear or super-linear:<lang> (also RIPWIRE_QUALITY_OFF)
     std::string_view qualityScope;                         // P1 --scope=GLOB[,GLOB...]: the OWNERSHIP partition for a shared working tree —
                                                             // findings outside it are printed but never gate, and --quality-ack refuses to write them.
                                                             // Grammar + floors: rw::quality's SCOPE block. Only with --quality-delta/--quality-ack (refused elsewhere)
@@ -1335,6 +1338,9 @@ inline constexpr char kHelpHead[] =
         "                               A windowed answer (has_more=\"1\") names in all_next= the ONE call that lists every row of total=, in columnar form;\n"
         "                               --limit sizes the declined call sites too: where that call holds more of them than rows it says shown_dc=\n"
         "                               (of declined_calls=), and its dc_next= lists them all\n"
+        "                               page 1 of a cut window (XML, no --limit, no --offset) prints rows 11-40 as one <t p= sym=name:L,...> row per file:\n"
+        "                               rows_next= serves them as <s> rows, and shown=/next_offset= stop at row 10, so --offset pages serve them unfolded;\n"
+        "                               RIPWIRE_IMPACT_PTR=0 prints every row as <s>\n"
         "                               importers= is a SECOND, weaker reach beside it: the files that directly include/import a file defining SYM,\n"
         "                               emitted as <f p=> rows, lazy=\"1\" on a lazy one (format=columnar carries the count only; --limit sizes it). NEVER added to reaches= —\n"
         "                               files and symbols are different units, and an importer may use a different symbol from that file, or none at all.\n"
@@ -1554,6 +1560,16 @@ inline constexpr char kHelpHead[] =
         "                               file's own #include/import targets, capped at 24) — both absent when the count is 0 (a\n"
         "                               documented zero, not a degrade), so a body no longer needs a second --outline call just to\n"
         "                               learn what else lives in its file.\n"
+        "                               LONG-BODY WINDOW (one definition, no range slice, no explicit --pack-budget-bytes, no\n"
+        "                               --page-bytes=0): a body over 80 lines is served as its WINDOW — lines 1-40 (the signature first),\n"
+        "                               then only its structure: its branch, loop, return, throw/raise, yield and #if/#else lines and nested\n"
+        "                               definition heads (the index's methods and members included) — at most 80, the shallowest-indented\n"
+        "                               first, the last one always kept — plus the last line. Each elided run is ONE line \"... lines A-B\n"
+        "                               elided\" (A-B counted within the def, as the NAME:START-END slice takes them). The <b> says so:\n"
+        "                               win=\"K/T\" (K of its T lines shown) and next=\"--expand=FILE:LINE:NAME:41-T\" (the rest, as a slice,\n"
+        "                               paged like any slice); the root carries full_next=\"--expand=NAME --page-bytes=0\" (every body whole).\n"
+        "                               A body of at most 80 lines, an ambiguous name's bodies and a range slice are served exactly as\n"
+        "                               before.\n"
         "                               CHEAPEST-COMPLETE-ANSWER SERVING (no explicit --top-k, no range slice): the verb ALSO measures\n"
         "                               the (possibly map-less) bundle against the requested symbols' whole FILE(s) and emits the\n"
         "                               SMALLER, disclosed on the root as mode=\"bundle|whole-file\" reason=\"the two byte counts\" — on a\n"
@@ -1649,6 +1665,21 @@ inline constexpr char kHelpHead[] =
         "                               references target not in the tree) are counted in tsconfig_unread=N: numbers above are then\n"
         "                               over resolved edges only. The nearest tsconfig's aliases apply to every TS/JS file below it,\n"
         "                               whether or not its include lists the file (a references project owns its own)\n"
+        "    --dump-graph --role=import dump the whole file/import graph as one uncapped, versioned JSON document\n"
+        "                               the resolved file->file import graph for TOOL consumers (#477): JSON always, with or\n"
+        "                               without --json. schema=ripwire.graph/v1, schemaVersion= bumps with the key set.\n"
+        "                               nodes are files in crawl order (id, root-relative path, lang); edges are distinct\n"
+        "                               directed includer->included pairs (from, to, role=import), the graph --deps and --arch\n"
+        "                               count, one edge per file pair, and import edges never carry prov. totals= are TOTALS,\n"
+        "                               never floors: no cap, no paging, and a run that cannot emit the whole document exits\n"
+        "                               non-zero with nothing on stdout (so does a path that is not UTF-8); a stdout that\n"
+        "                               refuses the write exits non-zero, and its output may be incomplete or absent.\n"
+        "                               omitted= counts what the graph leaves out (lazyEdges; unresolvedImports: in-repo imports\n"
+        "                               no edge resolved; tsconfigUnread: configs whose extends base is not in the tree).\n"
+        "                               languages= says per language whether file edges were resolved, unmeasured (Go, Java,\n"
+        "                               Swift: not a total, not zero) or not_applicable. at= is the house stamp, null off git.\n"
+        "                               One root per dump.\n"
+        "                               --role=call and --role=all parse and refuse until the call-edge slice lands.\n"
         "    --hotspots                 rank files by complexity times recent git churn — where maintenance hurts\n"
         "                               complexity x recent git churn (maintenance pain); each row's top= is the worst function's\n"
         "                               BARE name, top_ccx= its cognitive complexity, top_l= its source line (build an --expand\n"
@@ -1765,7 +1796,7 @@ inline constexpr char kHelpHead[] =
         "                               from the corpus rather than invented. propose= is a SUGGESTION, never a safe-to-blind-apply\n"
         "                               rename -- an actual rename needs --uses to prove the complete reference set first. Exit 0\n"
         "                               always: a lens, not a gate. Pages limit=N (offset=M); default 40 rows\n"
-        "    --naming-locals            (with --lint) run the naming rules over local variables too; off by default\n"
+        "    --naming-locals            (with --lint) run the naming rules over C/C++ local variables too; off by default\n"
         "                               OPT-IN --lint MODIFIER (requires --lint; refused alone), OFF by default:\n"
         "                               local-variable-indexing plan Phase 2 (docs/LOCALS_INDEXING.md). Runs the\n"
         "                               naming-short/naming-wordy/naming-underscore/naming-case predicates (same tags, same rule\n"
@@ -1851,8 +1882,8 @@ inline constexpr char kHelpHead[] =
         "                               spelling you passed, so a rules file means the same thing in every checkout\n"
         "    --arch=FILE --baseline     write .ripwire_arch_baseline (accept current debt as baseline), exit 0\n"
         "    --arch=FILE --baseline-update  merge current violations into baseline (accept new debt), exit 0\n"
-        "    --lint                     run the built-in AST checks: c-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout\n"
-        "                               built-in AST checks (c-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout, ...). naming-uninformative\n"
+        "    --lint                     run the built-in AST checks: c-style-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout\n"
+        "                               built-in AST checks (c-style-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout, ...). naming-uninformative\n"
         "                               is ONE-SIDED by design: it fires only when a name's subtokens are ALL corpus-common\n"
         "                               (BM25 idf over the identifier-name corpus) AND its body clears a size floor — a\n"
         "                               high-idf (distinctive) name is never penalised, unlike the withdrawn name<->body rule.\n"
@@ -1939,8 +1970,8 @@ inline constexpr char kHelpHead[] =
         "                               not in count= (code outside the tree may call them; zero means none found here), each with the\n"
         "                               unused-in-file verdict (v=unused|test-only|file-only|unknown, why= names a string, registry,\n"
         "                               decorator or re-export that may reach it); files= of files_total= and shown= of total= disclose caps\n"
-        "    --quality-baseline         snapshot today's complexity, clones and dead code as the floor to measure against\n"
-        "                               snapshot ccx/clones/dead-code to .ripwire_quality_baseline (run BEFORE a change, on a CLEAN tree). On a tree that\n"
+        "    --quality-baseline         snapshot every kind's findings today as the floor to measure against, except coupling\n"
+        "                               snapshot every kind but coupling to .ripwire_quality_baseline (run BEFORE a change, on a CLEAN tree): a pinned run says coupling_base=\"unread\" and judges no coupling row. On a tree that\n"
         "                               DIFFERS from HEAD it computes the HEAD delta FIRST and REFUSES (exit 1) rather than pin the debt already in the\n"
         "                               tree as the floor — it names how many gating findings it would absorb and the first of them. Commit, or pass\n"
         "                               --allow-dirty. The pin is stamped with HEAD and with THIS build's identity, and only this build honors it.\n"
@@ -1948,14 +1979,14 @@ inline constexpr char kHelpHead[] =
         "                               (with --quality-baseline) pin anyway: the sidecar is stamped with the dirty pin and the absorbed count, and every\n"
         "                               later --quality-delta against it carries baseline_absorbed=\"N\" — so a green exit beside that attribute reads as\n"
         "                               \"clean SINCE THE PIN\", never \"clean\". Refused alone.\n"
-        "    --show-stale               (with --quality-delta) print the stale-ack rows and the full header a clean answer collapses\n"
-        "                               — a regression-free answer keeps only stale= and stale_by_kind= (its <sa> rows collapsed), and on a tree\n"
-        "                               that IS its HEAD only the verdict; either fold only when it saves a quarter of the bytes. Refused alone.\n"
-        "    --quality-delta            before a PR: report ONLY what your change made worse, across 13 kinds\n"
-        "                               — pair with --test-gate. Each kind is measured against the baseline (complexity/verbosity/nesting/params/dup/dead/api-surface + error-masking/short-horizon-churn/new-clone-of-reused-helper + placeholder + defect-shape + tangle);\n"
+        "    --show-stale               (with --quality-delta) print the stale-ack rows and the full header the default answer collapses\n"
+        "                               — the default keeps stale= and stale_by_kind= (its <sa> rows always collapsed, every <r> row kept), and on\n"
+        "                               a tree that IS its HEAD only the verdict when that saves a quarter of the bytes. Refused alone.\n"
+        "    --quality-delta            before a PR: report ONLY what your change made worse, across 16 kinds\n"
+        "                               — pair with --test-gate. Each kind is measured against the baseline (complexity/verbosity/nesting/params/dup/dead/api-surface + error-masking/short-horizon-churn/new-clone-of-reused-helper + placeholder + defect-shape + tangle + coupling at class/file/dir + super-linear, report-only + perf-shape, hints);\n"
         "                               every finding is classified by ORIGIN: a symbol that EXISTED at the baseline and got worse (preexisting-worse=\"N\", no attribute on the row) vs one that exists only\n"
         "                               because the code is NEW (new-symbol=\"N\", origin=\"new-symbol\" on the row). A small numeric delta is additionally sev=\"minor\". EXIT 2 ONLY on a major AND unacked row that is\n"
-        "                               preexisting-worse, defect-shape format-arity (any origin), a new function at the ceiling or a tangled new one — the gating=\"N\" header count. New-symbol rows are still PRINTED (they are the debt you are adding — read them);\n"
+        "                               preexisting-worse, defect-shape format-arity (any origin), a new function at the ceiling or a tangled new one, or a coupling facet=\"new-cycle\" row unless every file the change put in the cycle is test code — the gating=\"N\" header count. New-symbol rows are still PRINTED (they are the debt you are adding — read them);\n"
         "                               new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling (4x the bar: ccx 60 or 240 lines,\n"
         "                               not a moved body, not test code, ceiling= on the row) and a new one at tangle 6 or more (not moved, not test code); exit 0 means\n"
         "                               no unacked, in-scope row gated over the kinds the answer ran, not \"clean\": minor rows and the other new-symbol rows still print. Clone kinds classify by member set (new-symbol only if EVERY member is new); short-horizon-churn is preexisting\n"
@@ -1967,9 +1998,19 @@ inline constexpr char kHelpHead[] =
         "                               log-only counts a Rust Err arm of print/log macros and a C++ catch of `std::cerr <<`, `LOG( x ) <<` or `fprintf( stderr, … )` (sev=\"minor\").\n"
         "                               facet=\"failure-default\": a read, parse or spawn failure returned as an empty success (a TypeScript catch or .catch returning []/null/{}/false/0/''\n"
         "                               around JSON.parse/fs reads/exec/spawn/fetch, in a function typed to return an array/boolean/object; a C++ value_or( empty ) on a file read); it never gates by itself.\n"
+        "                               The complexity kind's ccx is SonarSource-style cognitive complexity (a control costs 1 + its nesting, an else-if 1);\n"
+        "                               cyclomatic cx is not a quality-delta kind (it is the metrics map's per-symbol cx=).\n"
         "                               placeholder = a stub the change ADDED (todo!()/unimplemented!(), Kotlin TODO(), NotImplementedException, a bare raise NotImplementedError as a free function's body,\n"
-        "                               a throw/raise/panic/assert saying \"not implemented\") or a comment line opening with TODO/FIXME that names no issue (#12, ABC-12, a URL); new-symbol by\n"
-        "                               construction, so it never gates. Counted per enclosing symbol, like error-masking: a file-level TODO outside every definition is not counted.\n"
+        "                               a throw/raise/panic/assert saying \"not implemented\") or a comment line opening with TODO/FIXME that names no issue (#12, ABC-12, a URL); it never gates:\n"
+        "                               origin= is the symbol's own, and a row in a symbol that existed is sev=\"minor\". Counted per enclosing symbol, like error-masking: a file-level TODO outside every definition is not counted.\n"
+        "                               placeholder facet=\"debug-leftover\" = a native debug print the change ADDED as a code line (print(, console.log(/debug(, fmt.Println(, println!/dbg!(,\n"
+        "                               System.out.println(, NSLog(, Ruby p/pp/puts, IO.inspect(, var_dump(, debugger; C/C++ printf/cerr only with a debug word in the line), counted in the placeholder row.\n"
+        "                               Not counted in tests, vendored code, CLI/script/example/doc/tool directories, an entry-point file (main.*, __main__, manage.py, setup.py), a\n"
+        "                               function whose name says it outputs (log/print/dump/report/usage...), or at file scope. Bash is out of scope (a script's output is its product).\n"
+        "                               perf-shape = a HINT (it never gates): a shape the change ADDED inside a symbol it wrote, named by rule=. deprecated-call: the symbol calls more in-repo\n"
+        "                               names whose definitions are marked deprecated ([[deprecated]], __attribute__((deprecated)), @Deprecated, @deprecated, #[deprecated], [Obsolete],\n"
+        "                               @available(*, deprecated), Go's // Deprecated:, a Python DeprecationWarning warn at the body's own indent) than at the baseline; why= lists the names called now.\n"
+        "                               Matched by name: a name that also has an unmarked definition is skipped, and a marker on a prototype with no indexed body is not seen (a floor).\n"
         "                               defect-shape = a known defect shape the change ADDED, named by defect=: format-arity (a literal std::format/print/format_to, fmt::, rw::emitTo/formatTo or\n"
         "                               Python \"literal\".format whose fields do not match its arguments — GATES on any origin, a defect not debt), utf8-cut and dedup-first (C++) and\n"
         "                               vacuous-assert (Bash test scripts) and unchecked-status (a dropped pclose/rename/write/system/fflush/close/waitpid status in C/C++; Python\n"
@@ -1978,11 +2019,23 @@ inline constexpr char kHelpHead[] =
         "                               or match ending a value-returning function with no else; the row carries why=) and zero-evidence (a Bash test script's arm\n"
         "                               that passes when its runs exit 0 and print nothing - an absence grep, a cmp of two answers - with no twin arm on that\n"
         "                               evidence) and count-drift (a count word whose list of names in Markdown or a C/C++ string disagrees with\n"
-        "                               itself or with the tree's string array of those names; the row carries why=) and borrowed-verdict (a Bash test\n"
-        "                               script reporting a verdict through `cmd && ok \"…\" || no \"…\"` on ONE line, where the `||` fires when the PASS\n"
-        "                               reporter itself returns non-zero, so a failed write of the PASS line prints FAIL for an arm that passed; the\n"
-        "                               wrapped spelling is the same construct and deliberately not a row) — report-only, always sev=\"minor\".\n"
+        "                               itself or with the tree's string array of those names; the row carries why=), borrowed-verdict (a Bash\n"
+        "                               test script reporting a verdict through `cmd && ok \"…\" || no \"…\"` on ONE line, where the `||` fires when\n"
+        "                               the PASS reporter itself returns non-zero, so a failed write of the PASS line prints FAIL for an arm that\n"
+        "                               passed; the wrapped spelling is the same construct and deliberately not a row) and silent-cap (a C++ loop\n"
+        "                               or walk that stops at a constant limit with no flag, count or total beside it and no other function naming\n"
+        "                               the limit; the row carries why=; about six of its rows in ten are real). EVERY SHAPE BUT format-arity is\n"
+        "                               report-only and always sev=\"minor\"; format-arity gates on any origin, as its own clause above says.\n"
         "                               A site is new only when its text occurs more often than in the baseline: a moved one is not.\n"
+        "                               api-surface = the public contract a change can break: a C/C++/Objective-C header (and CUDA .cuh), a Metal kernel/vertex/fragment\n"
+        "                               function, a Python name with no leading _ (only __all__'s names when a module has one literal list), a TS/JS export (or CommonJS\n"
+        "                               exports.NAME), Rust pub in a library crate (not pub(crate), src/bin/ or main.rs), a Go capitalised name outside package main,\n"
+        "                               Java/C# public or protected, Kotlin not private/internal, Swift public/open, Ruby not private/protected (on its line or after\n"
+        "                               such a line in its class), PHP not private, Lua not local, Elixir def/defmacro (not defp), Dart/GDScript no leading _, Clojure\n"
+        "                               defn (not defn-); a member of a non-public type, a test file and an internal/ directory (Go, Java, Kotlin) are not. A visibility\n"
+        "                               flip or a grown arity on one is a row (a Go method's and a Swift function's arity are not read); it gates for C/C++/Objective-C\n"
+        "                               (CUDA, Metal), TS/JS and C#, and is sev=\"minor\" in every other language until its precision is measured. api-unread= names\n"
+        "                               the language of a changed definition whose surface it does not read (Protobuf, whose contract is its field numbers).\n"
         "                               Test-fixture dirs + doc sections are exempt from dead-code/churn; churn needs COMMITTED thrash evidence (rewritten across recent commits AND again by this diff), never the current edit alone\n"
         // §B7.2 (CA4): the strict-sha staleness rule and — the part that matters — the fact that this verb
         // can DELETE a file in the user's tree were disclosed nowhere a user reads before running it. The
@@ -2000,28 +2053,33 @@ inline constexpr char kHelpHead[] =
         // R-I: the WAVE-level form. Its own row rather than a bracket on the one above, because the floor it
         // compares against is a different KIND of thing (a commit, not a sidecar or the working tree) and the
         // row above spends eight lines on sidecar staleness that this form never touches.
-        "    --quality-delta=REV|A..B   the same 13-kind report between two committed trees — a whole branch at once\n"
-        "                               the same 13-kind report between two COMMITTED TREES instead of the working tree vs a baseline — the WAVE-level measurement (=A..B = tree B against tree A;\n"
+        "    --quality-delta=REV|A..B   the same 15-kind report between two committed trees — a whole branch at once\n"
+        "                               the same 15-kind report between two COMMITTED TREES instead of the working tree vs a baseline — the WAVE-level measurement (=A..B = tree B against tree A;\n"
         "                               =REV = that commit against its FIRST PARENT; an EMPTY side of the range means HEAD). Same grammar --dmm= takes, and A...B is REFUSED rather than read as A..B.\n"
         "                               Use it to measure a whole integration branch at once (--quality-delta=<merge-base>..<head>): per-lane checks each compare against their own baseline and cannot\n"
         "                               see a regression the WAVE introduced. Identical output contract to the bare form — same kinds, gating=\"N\", exit 2, and the same .ripwire_quality_acks ratchet\n"
         "                               (acks are keyed root-relative, so a ledger recorded from working-tree runs applies unchanged). base_ref= and target_ref= disclose the two RESOLVED shas.\n"
         "                               No sidecar is read, written or deleted by this form, and at= is omitted: the two refs ARE the anchor. A==B is a legal, empty, exit-0 comparison.\n"
         "                               ONE KIND CANNOT BE MEASURED HERE and says so as churn=\"unavailable\": short-horizon-churn needs git history at the tree being judged, and both trees are\n"
-        "                               materialized OUT of the repo into temp dirs. The other 12 kinds are computed exactly as the bare form computes them.\n"
+        "                               materialized OUT of the repo into temp dirs. The other 15 kinds are computed exactly as the bare form computes them.\n"
         "                               UNDER MEMORY PRESSURE IT ANSWERS PART OF THE QUESTION rather than nothing: when the guard stops either commit's full tree, or projects that the\n"
         "                               target phase will not fit the limit, it ingests only both commits' CHANGED files and runs the kinds those decide; the header names the rest\n"
         "                               (kinds_skipped=, ingest_scope=\"changed-files\", memory_need=, also_skipped=) and kinds_next= replays exactly them. Exit 2 when a row gates (the\n"
         "                               skipped kinds only add rows), else 6 — partial, never 0; exit 5 only when even the changed files do not fit or cannot stand in for the trees\n"
         "                               (a symlink, an export attribute). --quality-ack (it needs every kind's rows) skips the projection: only a real memory stop refuses it (exit 5, ledger untouched).\n"
-        "    --quality-kinds=K[,K...]   (with --quality-delta=A..B) run only the named kinds — the replay a partial answer hands back\n"
-        "                               (with --quality-delta=A..B) run ONLY the named kinds, comma-separated, of the thirteen: api-surface, complexity, dead-code, defect-shape,\n"
-        "                               duplication, error-masking, nesting, new-clone-of-reused-helper, params, placeholder, short-horizon-churn, tangle, verbosity. The same code\n"
-        "                               and bars apply; exact/near overlaps merge only when both clone kinds are selected. The header names the unselected kinds (kinds_skipped=,\n"
-        "                               skipped_why=\"selector\"); stale acks are judged only for selected kinds, and passes they do not need are skipped. Unknown names are refused\n"
-        "                               (exit 1); also refused beside --quality-ack or --quality-baseline and on the bare form (working tree and MCP have no selector yet).\n"
+        "    --quality-kinds=K[,K...]   (with --quality-delta) run only the named kinds — the replay a partial answer hands back\n"
+        "                               (with --quality-delta or --quality-delta=A..B) run ONLY the named kinds, comma-separated, of the sixteen: api-surface, complexity, coupling, dead-code, defect-shape,\n"
+        "                               duplication, error-masking, nesting, new-clone-of-reused-helper, params, perf-shape, placeholder, short-horizon-churn, super-linear, tangle, verbosity. A named kind's rows are\n"
+        "                               exactly its rows in a full answer (same code, same bars), except that exact/near clone overlaps merge only when both clone kinds are named; the\n"
+        "                               header names the others (kinds_skipped=, skipped_why=\"selector\"), stale acks are judged for the named kinds only, and a pass no named kind needs\n"
+        "                               does not run. An unknown name is refused (exit 1) naming the sixteen; refused beside --quality-ack or --quality-baseline (the MCP quality_delta\n"
+        "                               tool has no selector yet).\n"
         "                               A selection the changed files cannot answer (whole-tree kinds, with or without defect-shape) is never pre-empted by the memory\n"
         "                               projection: it runs in full, and only a real memory stop refuses it (exit 5) — so the kinds_next= replay is not degraded again.\n"
+        "    --quality-off=K[,K...]     (with --quality-delta) the super-linear kind's kill switch: super-linear, or super-linear:<lang>\n"
+        "                               for one language's table (lang as the map spells it: cpp, c, py, ts, js, rs). Off, the kind computes no site on either side and\n"
+        "                               prints no super-linear row; its acks are not judged stale. Any other name is refused (exit 1). RIPWIRE_QUALITY_OFF\n"
+        "                               takes the same list (the MCP quality_delta tool; there an unknown name is ignored).\n"
         "    --dmm[=REV|A..B]           score a change as ONE number in [0,1], so quality trends across commits\n"
         "                               the DELTA MAINTAINABILITY MODEL scalar: ONE comparable number in [0,1] for a change, so quality becomes TRENDABLE across commits instead of a per-kind list (di Biase, Rastogi, Bruntink and van Deursen, TechDebt 2019; thresholds and arithmetic from PyDriller's deltamaintainability reference implementation). Bare = the WORKING TREE vs git HEAD (what --quality-delta compares); =REV = that commit vs its FIRST PARENT (the per-commit scalar); =A..B = tree B vs tree A.\n"
         "                               A UNIT is a function/method definition with a body; its VOLUME is its line span. Per property a unit is LOW risk iff size: loc<=15, complexity: cyclomatic<=5, interfacing: params<=2. good = low-risk volume ADDED plus high-risk volume REMOVED; bad = low-risk REMOVED plus high-risk ADDED; dmm = good/(good+bad). So DELETING a god function scores 1.000 and GROWING one scores 0.000.\n"
@@ -2029,7 +2087,7 @@ inline constexpr char kHelpHead[] =
         "                               IT IS A DELTA, NEVER A LEVEL: a unit you edit without changing its size, complexity or parameter count sits in the same bin with the same volume on both sides and contributes NOTHING. Touching bad code is not punished, deliberately, because a gate that punishes it is a gate people route around.\n"
         "                               dmm=\"UNAVAILABLE\" means good+bad was 0 (a rename, a literal edit, a comment reflow): the change is outside what the model measures. That is NEVER to be read as 1.000 or 0.000, and reason= says which case it was. Same token per property.\n"
         "                               VOLUME IS PHYSICAL LINE SPAN (size_metric=\"physical-loc\"), where the reference implementation uses non-comment non-blank lines, so a heavily commented unit crosses the size threshold here earlier. NO THRESHOLD, NO VERDICT, ALWAYS EXIT 0.\n"
-        "    --quality-ack[=REASON]     accept the current findings as known, until one of them gets worse\n"
+        "    --quality-ack[=REASON]     the ratchet: accept findings at today's size, and one that grows gates again (--ack-only=gating)\n"
         "                               accept the current findings into .ripwire_quality_acks (per-finding ratchet): re-runs suppress them honestly (acked=\"N\") until one WORSENS past its acked size.\n"
         "                               =REASON implies the --quality-delta report it acks; the reason-less spelling needs --quality-delta\n"
         "                               beside it (refused alone). An ack with 0 findings to accept writes nothing and says so.\n"
@@ -2040,7 +2098,9 @@ inline constexpr char kHelpHead[] =
         "                               change silently accepts the rest — how a ratchet turns into a rubber stamp. Prefer\n"
         "                               the facet: --ack-only=contract-change acks the deliberate arity changes WITHOUT the\n"
         "                               never-gating api-surface new-symbol rows; a defect-shape facet (format-arity,\n"
-        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict) selects that shape alone. Matching nothing refuses (exit 1) rather\n"
+        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, silent-cap) selects that shape alone:\n"
+        "                               a token that IS a facet name (one of those, contract-change, new-symbol) matches the facet exactly, never a\n"
+        "                               kind or a canonical id that holds it (src/silent-cap.cpp); any other token is a substring. Matching nothing refuses (exit 1) rather\n"
         "                               than falling back to acking everything. Whatever you leave unacked stays visible.\n"
         "                               Matching a merged clone row also accepts its component findings.\n"
         "    --scope=GLOB[,GLOB...]     (with --quality-delta/--quality-ack) file findings by OWNERSHIP when one tree has several writers\n"
@@ -2927,7 +2987,8 @@ inline constexpr char kHelpTail[] =
         "                               signature only, no lens/quality extras, no doc bodies. Composes with --top-k.\n"
         "    --legend=full|compact|dict|last|first legend posture for every XML verb — compact is the default; dict drops the\n"
         "                               prose for a pointer; full restores the long form; --for answers ANSWER-FIRST and in\n"
-        "                               pages by default (last spells that); first is the legend-first order, unpaged\n"
+        "                               pages by default (last spells that; on every other XML verb last moves the legend after\n"
+        "                               the rows, nothing else); first is the legend-first order, unpaged\n"
         "                               --legend=dict (item D, 2026-11-17) drops the prose legend of ONE TIER — the core plus\n"
         "                               this answer's own verb pack — and names that tier: every root attribute stays exactly\n"
         "                               where it was, and legend=\"dict\" dict=\"ripwire --legend-dict=KEY\" dictv= is added, so one\n"
@@ -2958,8 +3019,8 @@ inline constexpr char kHelpTail[] =
         "                               next_offset= est_tokens= at= root= graph_ambiguous= …), adds a versioned schema id\n"
         "                               on the root (schema=\"ripwire.<verb>/v1\") and replaces the explanatory prose with\n"
         "                               ONE legend defining exactly the attributes the answer carries — the meanings live\n"
-        "                               here and in the full legend. An --impact answer also gains its coverage page there\n"
-        "                               (stop=, covered_d=; --exploratory-stop). DATA comments stay (the map header, pack-task's\n"
+        "                               here and in the full legend. An --impact answer carries its coverage page (stop=, covered_d=;\n"
+        "                               --exploratory-stop) in both postures. DATA comments stay (the map header, pack-task's\n"
         "                               body-omitted rows, +more). Per call this drops 2.8-5.8 KB on the navigation verbs\n"
         "                               (--edit-check's legend 7.4 KB -> 0.9 KB). --for compacts too (ripwire.for/v1 header);\n"
         "                               under --token-budget it never costs a row --legend=full would keep, unless its\n"
@@ -2998,6 +3059,8 @@ inline constexpr char kHelpTail[] =
         "                               INLINE CAP: when stdout is a pipe or a file, page 1 at the default page size holds at most\n"
         "                               28000 B (an agent harness shows about 30000 inline); a --legend=full answer past it is served\n"
         "                               answer-first in pages (--legend=full --page-bytes=12000:K). RIPWIRE_INLINE_CAP_BYTES=0 off.\n"
+        "                               --legend=full grows only the legend: a --for answer over its class cap (7000 or 10000) is\n"
+        "                               served the default page, byte for byte, and one within it the full-legend answer.\n"
         "                               Every page's rows, joined, are the whole answer's rows byte for byte. --legend=first\n"
         "                               (legend-first, unpaged) and --token-budget= (a shed, not a page) do not page.\n"
         "                               ROWS AS LINES: the answer-first answer serves the rows of <sigs> and <tail> as text lines in\n"
@@ -3078,7 +3141,7 @@ inline constexpr char kHelpTail[] =
         "                               stop= on the root says what the page covers (every reaching function, every reaching file,\n"
         "                               or every file within K hops). Never when a caller may be missing (declined calls, value\n"
         "                               uses, interface contracts, slot or pattern dispatch, unproven definitions, a hedged ring),\n"
-        "                               on a file selector, or with --legend=full. off serves every answer byte for byte as\n"
+        "                               or on a file selector. off serves every answer byte for byte as\n"
         "                               before. The flag decides over RIPWIRE_EXPLORATORY_STOP=0 in both directions.\n"
         "    --no-verb-route            (with --for) never ROUTE: a bare --for whose text names a symbol in backticks and asks who\n"
         "                               calls it, where it is used, what it reaches or what breaks is answered by --callers /\n"
@@ -3110,7 +3173,7 @@ inline constexpr char kHelpTail[] =
         "                               --for answers are not reduced (0 of 65), and say so on stderr. Under about 10 calls pass\n"
         "                               nothing. REFUSED: an empty value; any value that is no tier of this binary, even beside\n"
         "                               a valid one; --mcp/--listen/--lsp; --legend=full. The whole dictionary's dictv= is a\n"
-        "                               valid HAVE too (have=\"full\"), about 160 KB (about 130 calls to repay, measured at 131 KB).\n"
+        "                               valid HAVE too (have=\"full\"), about 180 KB (about 130 calls to repay, measured at 131 KB).\n"
         "    --legend-seen=FILE         leave out the legend definitions FILE says you already hold\n"
         "                               FILE: one entry hash per line (16 hex), the hashes `ripwire --legend-dict=seen` prints for\n"
         "                               answers you RECEIVED (stdin; their comments, CDATA skipped) — append them as you go:\n"
@@ -3130,7 +3193,7 @@ inline constexpr char kHelpTail[] =
         "                               *_total counts are there, their rows are not) — supported for the default map,\n"
         "                               --for, --pack-task, --callers/--callees/\n"
         "                               --impact, --quality-delta, --test-gate, --metrics, --flags (the CI/scripting verbs), plus\n"
-        "                               --plan-lanes which is JSON-native. That set is an ALLOW-list: every other verb (and --format=columnar/candidates, --detail,\n"
+        "                               --plan-lanes and --dump-graph which are JSON-native. That set is an ALLOW-list: every other verb (and --format=columnar/candidates, --detail,\n"
         "                               --map-diff, --scip composed with it) refuses loudly on stderr + exit 1 rather than\n"
         "                               silently falling back to XML — a verb added tomorrow refuses by default.\n"
         "                               Deterministic: same 2-run byte-diff + stable key order contract as the XML.\n"
@@ -3246,6 +3309,9 @@ inline constexpr char kHelpTail[] =
         "                               line, memory_peak= in the default map's header, and _memory_peak in the MCP envelope.\n"
         "                               The limit is a rule of thumb that keeps the machine from running out of memory, and the\n"
         "                               65% default is not a measured threshold, so an overshoot is information, not a failure.\n"
+        "                               A limit below the default is a target for the parse: past half of it the parse goes on\n"
+        "                               with one worker, says so on stderr, and answers in full; the default still stops a runaway.\n"
+        "                               The parse pool sizes itself from free memory, so a busy machine needs no flag.\n"
         "    --refetch                  when the root is a git URL, clone it fresh instead of reusing the cached copy\n"
         "                               when the root is a git URL, force a fresh clone instead of reusing the\n"
         "                               cached one (default: reuse forever; stderr notes the cached clone's age)\n"
@@ -3642,6 +3708,7 @@ inline constexpr BoolFlag kBoolFlags[] =
     // the analysis lenses
     { "--metrics",            &Config::metrics            },
     { "--deps",               &Config::deps               },
+    { "--dump-graph",         &Config::dumpGraph          },
     { "--hotspots",           &Config::hotspots           },
     { "--clones",             &Config::clones             },
     { "--biggest-first",      &Config::readability        },   // was --readability; the alias is hand-written below (deprecatedReadabilityFlag), kept out of this table by house convention (§ "deprecation-warning aliases")
@@ -3777,6 +3844,7 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--lookup-stop=", &Config::lookupStopSpec  , EmptyValue::Refuse, "on or off",                              "--lookup-stop=off" },
     { "--exploratory-stop=", &Config::exploratoryStopSpec, EmptyValue::Refuse, "on or off",                      "--exploratory-stop=off" },
     { "--def-sigs=",     &Config::defSigsSpec,     EmptyValue::Refuse, "on or off",                              "--def-sigs=off" },
+    { "--role=",        &Config::dumpRoleSpec    , EmptyValue::Refuse, "an edge family: import (call and all are a later slice)", "--role=import" },
     { "--connect=",     &Config::connectSpec     , EmptyValue::Refuse, "two or more symbol names, A,B[,C]",      "--connect=parseArgs,serialize,rankGraph" },
     { "--impact=",      &Config::impactSym       , EmptyValue::Refuse, "a symbol name",                          "--impact=parseArgs" },
     { "--mentions=",    &Config::mentionsSym     , EmptyValue::Refuse, "a symbol name",                          "--mentions=parseArgs" },
@@ -3870,6 +3938,7 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--scope=",          &Config::qualityScope    , EmptyValue::Refuse, "one or more path globs, comma-separated",          "--scope=src/quality.h" },
     // qd-memory-degrade: `--quality-kinds=` (an unset variable) must not read as "every kind" — the caller asked for a subset
     { "--quality-kinds=",  &Config::qualityKinds    , EmptyValue::Refuse, "one or more quality kinds, comma-separated",       "--quality-kinds=dead-code,duplication" },
+    { "--quality-off=",    &Config::qualityOff      , EmptyValue::Refuse, "super-linear or super-linear:<lang>, comma-separated", "--quality-off=super-linear" },
     // --regex= sets the pattern AND the regex-mode bool; it already called refuseEmptyValue directly and the
     // table prints the SAME sentence, so this row is byte-identical to the arm it replaces.
     { "--regex=",          &Config::grep            , EmptyValue::Refuse, "a regular expression",                             "--regex='parse[A-Z]'",
@@ -4089,7 +4158,7 @@ inline constexpr IntFlag kIntFlags[] =
 //                              nowhere to keep)
 //   • a bare no-op / bare pair --route, --quality-ack (the =REASON form is a kViewFlags row)
 inline constexpr std::size_t kHandWrittenFlagArms = 28;   // +1 lane/ls1-legendseen (2026-11-18): --legend-seen=FILE (value arm taking a path, same shape as --legend-have=: read in main.cpp, never against a closed set here); +1 lane/legend-ref-cli (2026-11-16): --legend-have= (value arm taking a dictionary version, same shape as --mcp-legend= but open-valued: the value is checked against legenddict::dictionaryVersion() in main.cpp, not against a closed set here, because cli.h cannot include legenddict.h without shifting declaration order); +2 lane/lean-answers-068 (2026-10-07): --whereis-listing= and --mcp-legend= (closed-value arms, same shape as --grep-in=); +1 #350 (2026-09-28): --max-memory= (byte-size arm, same shape as --max-file-size=); +1: --color-by= (enum-value arm); +3 G3 (2026-08-15 harvest): --and=/--not=/--grep-scope= (repeatable-value arms, same shape as --exclude=); +1 R-H: --grep-in= (closed-value arm, same shape as --grep-scope=); +1 lane/flag-biggest-first (2026-09-23): --readability (deprecation-warning alias, same shape as --stable/--most-important-last/--no-auto-order) — its kBoolFlags row is renamed to --biggest-first (same Config::readability member), so the old spelling moves OUT of the table and becomes a hand-written arm, per the house rule that deprecation-warning aliases stay hand-written
-inline constexpr std::size_t kTotalFlagArms = 238;  // +1 lane/exploratory-stop (2026-12-01): --exploratory-stop= (kViewFlags row) — on|off, EXPLORATORY-STOP, an impact answer's proven coverage (covered_d=, stop=), lookupstop.h; +1 lane/stop-page (2026-12-01): --lookup-stop= (kViewFlags row) — on|off, S4 STOP-PAGE, the stop page of an exact lookup answer, lookupstop.h; +1 lane/s3s6 (2026-11-30): --def-sigs= (kViewFlags row) — on|off, S6 SIG-ON-DEFS, the signature line on a --defs row and on the where-defined tiny page, defsigswitch.h; +1 lane/orient-skeleton (2026-12-01): --skeleton= (kViewFlags row) — on|off, a whole-repo orient question's page 1 as the directory skeleton, forskeleton.h; +1 lane/qsubject-core (2026-11-30): --qsubject= (kViewFlags row) — on|off, the report-only subject= on a --for answer's root, questionsubject.h; +1 lane/answer-grade (2026-11-29): --answer-grade= (kViewFlags row) — on|off, the report-only set= grade on a --for answer's callers and definitions blocks, answergrade.h; +1 lane/history-honesty (2026-11-26): --include-bots (kBoolFlags row) — the churn / co-change walks keep bot-authored commits, gitmine.h WHOSE HISTORY; +1 lane/nb1-nobodies-flag (2026-11-21, owner ruling 162): --bodies= (kViewFlags row) — inline|pointer, the form of the bodies on a --for answer's first page, forbodyptr.h; +1 lane/fmt2-rowlines (2026-11-21, owner ruling 153): --rows= (kViewFlags row) — lines|elements, the form of a --for answer's <sigs>/<tail> rows, forrowlines.h; +1 task E (2026-10-25, #440): --lsp-langmap= (kViewFlags row) — the --lsp client languageId→tag alias map file, config not recompile; +1 lane/ls1-legendseen (2026-11-18): --legend-seen= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/rt1-route (2026-11-18): --no-verb-route (kBoolFlags row) — the --for answer, never routed to the verb the question names (verbs_forroute.h); +1 lane/af1-answerfirst (2026-11-18): --page-bytes= (kViewFlags row) — the page size (and page) of the answer-first --for answer, forpages.h; +1 lane/legend-ref-cli (2026-11-16): --legend-have= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/route-hook-cold (2026-11-10, issue #594): --deadline-ms= (kIntFlags row) — --help-task answers in time or abstains while a detached child warms the index; +1 lane/defs-lookup (2026-10-27): --defs= (kViewFlags row) — the definitions each name binds (defslookup.h); +1 lane/qd-memory-degrade (2026-10-14): --quality-kinds= (kViewFlags row) — run only the named quality kinds of the range form (the replay a degraded answer names); +1 lane/whereis-lean (2026-10-10, review C1): --whereis-full-text (kBoolFlags row) — the same --whereis page with every t= line whole, the <t_cut next=> replay; +1 lane/lean-trio (2026-10-10): --show-stale (kBoolFlags row) — prints the stale-ack rows a regression-free --quality-delta collapses; +1 lane/map-inventory-d7 (2026-10-08): --no-inventory (kBoolFlags row) — the default map without its <inv> tier; +1 knob-honesty-068 (2026-10-07): --lint-max-per-rule= (kIntFlags row) — the per-rule lint budget a floored answer's findings_next= names; +2 lane/lean-answers-068 (2026-10-07): --whereis-listing= and --mcp-legend= (hand-written closed-value arms, see kHandWrittenFlagArms); +1 lane/mcp-tool-profile-065 (2026-09-26): --mcp-tools= (kViewFlags row) — list only a subset of the MCP tools (names and/or the core/full profiles); +1 #350 (2026-09-28): --max-memory= (hand-written byte-size arm, see kHandWrittenFlagArms); +1 lane/flag-biggest-first (2026-09-23): --readability renamed to --biggest-first, kept working as a hand-written deprecated alias (see kHandWrittenFlagArms); +1 lane/r1-for-sections-stub (2026-09-19, L2/B1): --sections= (kViewFlags row) — the closed-set opt-in that restores the <lego>/<compose> sections --for collapses to a counted stub by default; +1 --lsp (kBoolFlags row, 2026-09-15): the navigation LSP server stdio entry point — Phase 1 PoC, docs/LSP.md; +1 lane/recent-scope (2026-09-12, C1-b): --in= (kViewFlags row) — the directory-scoped <recent scope=> block of --rank-by=churn-decay; +2 P4 (capture-audit 2026-09-04, lane L7): --zoom-levels= (kIntFlags row, the printed-levels ceiling) and --include-builtins (kBoolFlags row, the external-surface builtin opt-in); +1 P9 (capture-audit 2026-09-04, lane L8): --no-post-check (kBoolFlags row, the edit receipt's folded verification opt-out); +1 lane/ca-L2 (2026-09-04, H11): --allow-dirty (kBoolFlags row) — the explicit consent --quality-baseline needs before it pins a floor on a tree that differs from HEAD; +1 lane/n6-c (2026-09-03): --no-ignore (kBoolFlags row, the .gitignore-by-default escape hatch); +1 lane/af-scope (2026-08-29): --scope= (kViewFlags row, the quality-delta ownership partition); +1 --quality-delta= (kViewFlags, R-I ref-pair form); +1 --help-task= (kViewFlags); +2 VT-1: --run-trace= (kViewFlags) and --run-timeout= (kIntFlags); +1: --handoff (kBoolFlags row); +1 --readability (kBoolFlags row); +2 §CLIO: --cochange-groups (kBoolFlags), --cochange-recur= (kIntFlags); +1 --context-ratio (kBoolFlags row); +1 --nonlocal-state (kBoolFlags row); +2 --field-affinity (kBoolFlags) and --field-affinity= (kViewFlags); +1 --comment-coherence (kBoolFlags row); +2 --dmm (kBoolFlags) and --dmm= (kViewFlags); +2 --quality-panel (kBoolFlags) and --quality-panel= (kViewFlags); +1 --naming-consistency (kBoolFlags row); +1 --naming-locals (kBoolFlags row, local-variable-indexing plan Phase 2); +1 --skipped (kBoolFlags row, §P0.5d itemization); +1 --with-profile= (kViewFlags row, the --lint × #PROF_TSV heat join); +1 --color-by= (hand-written enum-value arm); +1 --sarif (kBoolFlags row, W1-SARIF: SARIF 2.1.0 export for --lint); +1 --signatures-only (kBoolFlags row, T3 terminal-by-default --for opt-out); +3 L7: --lint-catalog (kBoolFlags), --lint-select= and --lint-ignore= (kViewFlags); +3 G3 (2026-08-15 harvest): --and=/--not=/--grep-scope= (hand-written arms); +1 R-H: --grep-in= (hand-written arm); +1 R2: --pattern= (kViewFlags row, the code-shaped structural search); +1 lane/safe-delete (2026-08-21): --safe-delete= (kViewFlags row, the composed "can I delete this?" read); +1 lane/compact-conceptual (2026-08-22): --auto-bodies (kBoolFlags row, the compact-conceptual-serving opt-out); +5 CLI edit bridge (2026-08-27): --replace-symbol-body=/--insert-before-symbol=/--insert-after-symbol=/--edit-payload=/--edit-target-file= (kViewFlags rows); +1 --handles (kBoolFlags row, grep edit handles); +1 --legend= (kViewFlags row, compact schema dialect); +3 edit-plan: --edit-plan= (kViewFlags) and --dry-run/--apply (kBoolFlags rows); +1 --agent= (kViewFlags row, the --doctor Codex surface); +1 lane/paper-slice (2026-08-28): --slice= (kViewFlags row, the ARISE-motivated def-use slice); +1 lane/af-planlint (2026-08-29): --plan-lint= (kViewFlags row, the PLAN-format structure gate, P3.2); +2 lane/or-arise (2026-08-30): --slice-flow= (kViewFlags row) and --slice-depth= (kIntFlags row) — the ARISE rung-2 cross-statement data-flow slice; +1 lane/at-seed (2026-08-30): --at= (kViewFlags row) — the FILE:LINE enclosing-chain report, with the @FILE:LINE selector spelling resolved in graph.h (no flag arm of its own); +1 CARD-1 phase 2 (2026-08-31): --pin-census= (kViewFlags row) — the eval-only S6-C silent-pin census, written beside the map and never into it
+inline constexpr std::size_t kTotalFlagArms = 241;  // +1 lane/qd-superlinear-s1 (2026-11-29): --quality-off= (kViewFlags row) — the super-linear kind's kill switch, the kind or one language's table, also RIPWIRE_QUALITY_OFF; +2 #477 slice 1 (2026-11-28): --dump-graph (kBoolFlags row) and --role= (kViewFlags row) — the lossless file/import graph export for tool consumers, dumpgraph.h; +1 lane/exploratory-stop (2026-12-01): --exploratory-stop= (kViewFlags row) — on|off, EXPLORATORY-STOP, an impact answer's proven coverage (covered_d=, stop=), lookupstop.h; +1 lane/stop-page (2026-12-01): --lookup-stop= (kViewFlags row) — on|off, S4 STOP-PAGE, the stop page of an exact lookup answer, lookupstop.h; +1 lane/s3s6 (2026-11-30): --def-sigs= (kViewFlags row) — on|off, S6 SIG-ON-DEFS, the signature line on a --defs row and on the where-defined tiny page, defsigswitch.h; +1 lane/orient-skeleton (2026-12-01): --skeleton= (kViewFlags row) — on|off, a whole-repo orient question's page 1 as the directory skeleton, forskeleton.h; +1 lane/qsubject-core (2026-11-30): --qsubject= (kViewFlags row) — on|off, the report-only subject= on a --for answer's root, questionsubject.h; +1 lane/answer-grade (2026-11-29): --answer-grade= (kViewFlags row) — on|off, the report-only set= grade on a --for answer's callers and definitions blocks, answergrade.h; +1 lane/history-honesty (2026-11-26): --include-bots (kBoolFlags row) — the churn / co-change walks keep bot-authored commits, gitmine.h WHOSE HISTORY; +1 lane/nb1-nobodies-flag (2026-11-21, owner ruling 162): --bodies= (kViewFlags row) — inline|pointer, the form of the bodies on a --for answer's first page, forbodyptr.h; +1 lane/fmt2-rowlines (2026-11-21, owner ruling 153): --rows= (kViewFlags row) — lines|elements, the form of a --for answer's <sigs>/<tail> rows, forrowlines.h; +1 task E (2026-10-25, #440): --lsp-langmap= (kViewFlags row) — the --lsp client languageId→tag alias map file, config not recompile; +1 lane/ls1-legendseen (2026-11-18): --legend-seen= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/rt1-route (2026-11-18): --no-verb-route (kBoolFlags row) — the --for answer, never routed to the verb the question names (verbs_forroute.h); +1 lane/af1-answerfirst (2026-11-18): --page-bytes= (kViewFlags row) — the page size (and page) of the answer-first --for answer, forpages.h; +1 lane/legend-ref-cli (2026-11-16): --legend-have= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/route-hook-cold (2026-11-10, issue #594): --deadline-ms= (kIntFlags row) — --help-task answers in time or abstains while a detached child warms the index; +1 lane/defs-lookup (2026-10-27): --defs= (kViewFlags row) — the definitions each name binds (defslookup.h); +1 lane/qd-memory-degrade (2026-10-14): --quality-kinds= (kViewFlags row) — run only the named quality kinds of the range form (the replay a degraded answer names); +1 lane/whereis-lean (2026-10-10, review C1): --whereis-full-text (kBoolFlags row) — the same --whereis page with every t= line whole, the <t_cut next=> replay; +1 lane/lean-trio (2026-10-10): --show-stale (kBoolFlags row) — prints the stale-ack rows a regression-free --quality-delta collapses; +1 lane/map-inventory-d7 (2026-10-08): --no-inventory (kBoolFlags row) — the default map without its <inv> tier; +1 knob-honesty-068 (2026-10-07): --lint-max-per-rule= (kIntFlags row) — the per-rule lint budget a floored answer's findings_next= names; +2 lane/lean-answers-068 (2026-10-07): --whereis-listing= and --mcp-legend= (hand-written closed-value arms, see kHandWrittenFlagArms); +1 lane/mcp-tool-profile-065 (2026-09-26): --mcp-tools= (kViewFlags row) — list only a subset of the MCP tools (names and/or the core/full profiles); +1 #350 (2026-09-28): --max-memory= (hand-written byte-size arm, see kHandWrittenFlagArms); +1 lane/flag-biggest-first (2026-09-23): --readability renamed to --biggest-first, kept working as a hand-written deprecated alias (see kHandWrittenFlagArms); +1 lane/r1-for-sections-stub (2026-09-19, L2/B1): --sections= (kViewFlags row) — the closed-set opt-in that restores the <lego>/<compose> sections --for collapses to a counted stub by default; +1 --lsp (kBoolFlags row, 2026-09-15): the navigation LSP server stdio entry point — Phase 1 PoC, docs/LSP.md; +1 lane/recent-scope (2026-09-12, C1-b): --in= (kViewFlags row) — the directory-scoped <recent scope=> block of --rank-by=churn-decay; +2 P4 (capture-audit 2026-09-04, lane L7): --zoom-levels= (kIntFlags row, the printed-levels ceiling) and --include-builtins (kBoolFlags row, the external-surface builtin opt-in); +1 P9 (capture-audit 2026-09-04, lane L8): --no-post-check (kBoolFlags row, the edit receipt's folded verification opt-out); +1 lane/ca-L2 (2026-09-04, H11): --allow-dirty (kBoolFlags row) — the explicit consent --quality-baseline needs before it pins a floor on a tree that differs from HEAD; +1 lane/n6-c (2026-09-03): --no-ignore (kBoolFlags row, the .gitignore-by-default escape hatch); +1 lane/af-scope (2026-08-29): --scope= (kViewFlags row, the quality-delta ownership partition); +1 --quality-delta= (kViewFlags, R-I ref-pair form); +1 --help-task= (kViewFlags); +2 VT-1: --run-trace= (kViewFlags) and --run-timeout= (kIntFlags); +1: --handoff (kBoolFlags row); +1 --readability (kBoolFlags row); +2 §CLIO: --cochange-groups (kBoolFlags), --cochange-recur= (kIntFlags); +1 --context-ratio (kBoolFlags row); +1 --nonlocal-state (kBoolFlags row); +2 --field-affinity (kBoolFlags) and --field-affinity= (kViewFlags); +1 --comment-coherence (kBoolFlags row); +2 --dmm (kBoolFlags) and --dmm= (kViewFlags); +2 --quality-panel (kBoolFlags) and --quality-panel= (kViewFlags); +1 --naming-consistency (kBoolFlags row); +1 --naming-locals (kBoolFlags row, local-variable-indexing plan Phase 2); +1 --skipped (kBoolFlags row, §P0.5d itemization); +1 --with-profile= (kViewFlags row, the --lint × #PROF_TSV heat join); +1 --color-by= (hand-written enum-value arm); +1 --sarif (kBoolFlags row, W1-SARIF: SARIF 2.1.0 export for --lint); +1 --signatures-only (kBoolFlags row, T3 terminal-by-default --for opt-out); +3 L7: --lint-catalog (kBoolFlags), --lint-select= and --lint-ignore= (kViewFlags); +3 G3 (2026-08-15 harvest): --and=/--not=/--grep-scope= (hand-written arms); +1 R-H: --grep-in= (hand-written arm); +1 R2: --pattern= (kViewFlags row, the code-shaped structural search); +1 lane/safe-delete (2026-08-21): --safe-delete= (kViewFlags row, the composed "can I delete this?" read); +1 lane/compact-conceptual (2026-08-22): --auto-bodies (kBoolFlags row, the compact-conceptual-serving opt-out); +5 CLI edit bridge (2026-08-27): --replace-symbol-body=/--insert-before-symbol=/--insert-after-symbol=/--edit-payload=/--edit-target-file= (kViewFlags rows); +1 --handles (kBoolFlags row, grep edit handles); +1 --legend= (kViewFlags row, compact schema dialect); +3 edit-plan: --edit-plan= (kViewFlags) and --dry-run/--apply (kBoolFlags rows); +1 --agent= (kViewFlags row, the --doctor Codex surface); +1 lane/paper-slice (2026-08-28): --slice= (kViewFlags row, the ARISE-motivated def-use slice); +1 lane/af-planlint (2026-08-29): --plan-lint= (kViewFlags row, the PLAN-format structure gate, P3.2); +2 lane/or-arise (2026-08-30): --slice-flow= (kViewFlags row) and --slice-depth= (kIntFlags row) — the ARISE rung-2 cross-statement data-flow slice; +1 lane/at-seed (2026-08-30): --at= (kViewFlags row) — the FILE:LINE enclosing-chain report, with the @FILE:LINE selector spelling resolved in graph.h (no flag arm of its own); +1 CARD-1 phase 2 (2026-08-31): --pin-census= (kViewFlags row) — the eval-only S6-C silent-pin census, written beside the map and never into it
 static_assert( std::size( kBoolFlags ) + std::size( kViewFlags ) + std::size( kIntFlags ) + kHandWrittenFlagArms == kTotalFlagArms,
                "a --flag arm was added or removed without updating the ledger above — count the arms in parseArgs and fix the counter" );
 
@@ -4722,6 +4791,7 @@ inline constexpr ShapingVerb kShapingVerbs[] = {
     { "--affected",          nullptr, &Config::affectedFiles },
     { "--plan-lint",         nullptr, &Config::planLintFile },
     { "--plan-lanes",        &Config::planLanesFlag,      nullptr },
+    { "--dump-graph",        &Config::dumpGraph,          nullptr },   // #477: uncapped by contract, so a knob has nothing to cut
     { "--help-task",         nullptr, &Config::helpTask },
     { "--arch",              nullptr, &Config::archRules },
     { "--mermaid",           &Config::mermaid,            nullptr },   // plain and `--zoom --mermaid` (the one --zoom shape outside honorsPaging)
@@ -5082,6 +5152,7 @@ inline void refuseLegendSeenMisuse( Config& c )
     else if( c.mermaid )                      { nonXml = "--mermaid"; }
     else if( c.html || !c.htmlFile.empty() )  { nonXml = "--html"; }
     else if( c.planLanesFlag )                { nonXml = "--plan-lanes (JSON-native)"; }
+    else if( c.dumpGraph )                    { nonXml = "--dump-graph (JSON-native)"; }
     else if( c.sarif )                        { nonXml = "--sarif (JSON)"; }
     else if( c.eval || c.evalRetrieval || !c.evalMined.empty() || !c.evalSkills.empty() || !c.evalStray.empty() ) { nonXml = "--eval* (text tables)"; }
     return nonXml;
@@ -5584,6 +5655,33 @@ inline void validateForClosedModifiers( Config& c ) noexcept
                                                            "a --for or --impact answer" } );
 }
 
+// #477 slice 1: --role= picks the edge family --dump-graph emits. Only import exists in this slice. call and all parse and
+// refuse by name, so the flag's spelling is final from v1 and the later slice adds a value rather than a spelling.
+inline void validateDumpGraphRole( Config& c ) noexcept
+{
+    if( c.dumpRoleSpec.empty() )
+    {
+        return;
+    }
+    if( !c.dumpGraph )
+    {
+        rw::emitRaw( stderr, "ripwire: --role= picks the edge family of --dump-graph only — pass both (e.g. ripwire <dir> --dump-graph --role=import)\n" );
+        c.ok = false;
+        return;
+    }
+    if( c.dumpRoleSpec == "call" || c.dumpRoleSpec == "all" )
+    {
+        rw::emitTo( stderr, "ripwire: --dump-graph --role={} is not served yet: slice 1 dumps import edges only (--role=import, the default)\n", c.dumpRoleSpec );
+        c.ok = false;
+        return;
+    }
+    if( c.dumpRoleSpec != "import" )
+    {
+        rw::emitTo( stderr, "ripwire: --role= is import, call or all, not '{}' (e.g. ripwire <dir> --dump-graph --role=import)\n", c.dumpRoleSpec );
+        c.ok = false;
+    }
+}
+
 inline void validateModifierGuards( Config& c ) noexcept
 {
     validatePagingHonored( c );      // §P8/G2: --limit/--offset on a verb that windows nothing (see its header)
@@ -5597,6 +5695,7 @@ inline void validateModifierGuards( Config& c ) noexcept
     validatePageBytes( c );          // AF1: after the posture, which decides whether the answer is answer-first at all
     applyExpandCeiling( c );         // CL1: a bare --expand's body budget keeps the whole answer under the output ceiling
     validateForClosedModifiers( c ); // FMT2 --rows= is lines|elements, NB1 --bodies= is inline|pointer; each with --for only
+    validateDumpGraphRole( c );      // #477: --role= rides --dump-graph only; call/all parse and refuse by name in slice 1
     validateSectionsModifier( c );   // L2 (round-1 lever B1): --sections= modifies --for only, closed set
     validateGrepHandleModifier( c );
     validateDefaultCeilingModifiers( c );   // P4 (L7): --zoom-levels / --include-builtins ride their verb only
@@ -5687,10 +5786,10 @@ inline void validateModifierGuards( Config& c ) noexcept
     // baseline arm) and reaches nothing else, so alone it is the accept-and-ignore class every modifier
     // around it refuses. Named with the flag it modifies, because a caller who typed it alone was reaching
     // for that verb.
-    // idea #11: --show-stale restores the rows a regression-free --quality-delta collapses, and is read nowhere else.
+    // idea #11: --show-stale restores the stale rows --quality-delta collapses, and is read nowhere else.
     if( c.showStale && !c.qualityDelta )
     {
-        rw::emitRaw( stderr, "ripwire: --show-stale modifies --quality-delta (it prints the stale-ack rows a regression-free answer collapses) — pass both (e.g. ripwire <dir> --quality-delta --show-stale)\n" );
+        rw::emitRaw( stderr, "ripwire: --show-stale modifies --quality-delta (it prints the stale-ack rows the default answer collapses) — pass both (e.g. ripwire <dir> --quality-delta --show-stale)\n" );
         c.ok = false;
     }
 
@@ -5943,6 +6042,35 @@ inline void validateAgent( Config& c ) noexcept
     if( !c.agent.empty() && c.agent != "codex" && c.agent != "claude" )
     {
         rw::emitTo( stderr, "ripwire: unsupported --agent value '{}' (supported: codex, claude)\n", std::string_view( c.agent.data(), c.agent.size() ) );
+        c.ok = false;
+    }
+}
+
+// qd-superlinear — --quality-off= is the super-linear kind's kill switch: a closed list (the kind, or one language's table),
+// and only beside a verb that computes the kind. A misspelled name would leave the kind on with exit 0, so it is refused.
+inline void validateQualityOff( Config& c ) noexcept
+{
+    if( c.qualityOff.empty() )
+    {
+        return;
+    }
+    static constexpr std::array<std::string_view, 7> kOffNames = { "super-linear",    "super-linear:cpp", "super-linear:c", "super-linear:py",
+                                                                   "super-linear:ts", "super-linear:js",  "super-linear:rs" };
+    for( std::string_view list = c.qualityOff; !list.empty(); )
+    {
+        const std::size_t      comma = list.find( ',' );
+        const std::string_view token = list.substr( 0, comma );
+        if( std::find( kOffNames.begin(), kOffNames.end(), token ) == kOffNames.end() )
+        {
+            rw::emitTo( stderr, "ripwire: --quality-off= names super-linear or super-linear:<lang> (cpp, c, py, ts, js, rs), comma-separated; got '{}'\n", token );
+            c.ok = false;
+            return;
+        }
+        list = comma == std::string_view::npos ? std::string_view{} : list.substr( comma + 1 );
+    }
+    if( c.ok && !c.qualityDelta && !c.qualityBaseline && c.qualityDeltaRange.empty() )
+    {
+        rw::emitRaw( stderr, "ripwire: --quality-off= turns a --quality-delta kind off — pass it with --quality-delta or --quality-baseline\n" );
         c.ok = false;
     }
 }
@@ -6247,18 +6375,20 @@ inline void validateConfig( Config& c ) noexcept
         c.ok = false;
     }
 
-    // qd-memory-degrade — --quality-kinds selects kinds of the RANGE form only: the working-tree form (and its MCP twin) has
-    // no selector yet, so there it would be a silently ignored flag. Beside --quality-ack it would accept a partial report as
-    // if it were the whole one; beside --quality-baseline it would pin a floor missing every unnamed kind. Refused by name.
+    validateQualityOff( c );
+
+    // qd-memory-degrade — --quality-kinds selects kinds of either --quality-delta form (the working tree since CHECK-DEFAULTS).
+    // Beside --quality-ack it would accept a partial report as if it were the whole one; beside --quality-baseline it would pin
+    // a floor missing every unnamed kind. Refused by name.
     if( !c.qualityKinds.empty() && ( c.qualityAck || c.qualityBaseline ) )
     {
         rw::emitTo( stderr, "ripwire: --quality-kinds runs a subset of the kinds, and {} needs every kind's rows — drop one of the two\n",
                     c.qualityAck ? "--quality-ack" : "--quality-baseline" );
         c.ok = false;
     }
-    else if( !c.qualityKinds.empty() && c.qualityDeltaRange.empty() )
+    else if( !c.qualityKinds.empty() && !c.qualityDelta )
     {
-        rw::emitRaw( stderr, "ripwire: --quality-kinds selects kinds of the range form --quality-delta=A..B (two commits); the working-tree --quality-delta has no kind selector\n" );
+        rw::emitRaw( stderr, "ripwire: --quality-kinds selects the kinds of --quality-delta — pass both (e.g. ripwire <dir> --quality-delta --quality-kinds=defect-shape)\n" );
         c.ok = false;
     }
 

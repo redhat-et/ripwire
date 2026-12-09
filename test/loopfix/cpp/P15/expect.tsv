@@ -1,0 +1,2 @@
+order	class	note
+N^2	lookup-deref	the M5 FP shape 1 (a find whose result is dereferenced): a row is allowed, a set fix is not (S1 prints no fix=)

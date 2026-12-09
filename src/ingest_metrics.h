@@ -24,6 +24,25 @@ namespace
 // Decision-point node types across our grammars (C++/Python/TS/Go/Rust/Swift + Ruby). Reported as a raw
 // number (--metrics), never a gate — the map's distribution is the local baseline the agent reads against.
 //
+// THE CONVENTION (CX-PARITY, 2026-12-04; gate test/cxparitycheck.sh asserts it once per shape for every language):
+//   cx   +1 per if / elif / else-if, loop, NON-DEFAULT case / arm / when-entry (a wildcard-only `_`, `default` or
+//        `else` arm adds none: cc_isDefaultArm), catch / except / rescue (the try itself adds none), ternary, each
+//        short-circuit operator (&& || and or ??, Kotlin ?:; cc_isBooleanJoin), and each comprehension for / if clause.
+//   ccx  +1 per switch / match / when as a whole (not per arm), +1+nesting per if / loop / catch / ternary, +1 per
+//        SEQUENCE of like boolean operators (cc_boolOp). Comprehension clauses add none.
+//   nest a switch / match / when is one nesting level; so is each if / loop / catch / ternary.
+//   `?.` optional chaining is NOT a decision: it propagates a null, it does not fork the path a reader follows.
+// One decision per arm NODE: C/C++/JS/Java give `case 1: case 2:` one node per label, a C# switch_section holds both
+// labels in one node and a Java `case 1, 2 ->` rule is one node — a grammar's arm, not its label count, is the unit.
+// A match GUARD (`case p if g:`, `p if g =>`, `p when g =>`) is part of its arm and adds no decision of its own.
+// Elixir's `_ ->` arm (`with … else` too) and a `cond`'s `true ->` are its default arms; each `rescue` clause is a handler;
+// an anonymous `fn` is a lambda, so only its clauses after the first count (cc_elixirControlFacts).
+// Grammars with no control nodes (Elixir, Clojure) reach the same convention through cc_keywordFacts: Clojure `case` /
+// `cond` / `condp` / `cond->` clauses are arms, the trailing unpaired form and a `:else` / `true` cond test are the
+// default, `(and …)` / `(or …)` are joins (one per extra operand; one cognitive run per list, cc_operatorText), `catch`
+// is a handler, `for` is a comprehension (one per binding and :when/:while), `some->` is nil propagation like `?.`.
+// A Clojure `cond` scores as one switch (ccx +1 as a whole), not as an else-if chain: a named choice for 0.7.1.
+//
 // `lang` exists for exactly ONE reason and the PHP/Lua port round added it: `do_statement` is a LOOP in
 // the C family and a TRY in Swift (both decisions), but in Lua `do … end` is a bare SCOPE BLOCK — no
 // condition, no branch. Counting it would not be a floor, it would be a wrong number, which is the one
@@ -32,22 +51,34 @@ namespace
 inline bool isDecisionType( const char* t, Lang lang ) noexcept
 {
     return    kindIs( t, "if_statement" )       || kindIs( t, "if_expression" )
-           || kindIs( t, "for_statement" )      || kindIs( t, "for_range_loop" )
+           || kindIs( t, "for_statement" )      || kindIs( t, "enhanced_for_statement" )      || kindIs( t, "for_range_loop" )
            || kindIs( t, "for_in_statement" )   || kindIs( t, "for_expression" )
            || kindIs( t, "while_statement" )    || kindIs( t, "while_expression" )
-           || ( kindIs( t, "do_statement" ) && lang != Lang::Lua ) || kindIs( t, "loop_expression" )
+           || ( kindIs( t, "do_statement" ) && lang != Lang::Lua && lang != Lang::Swift ) || kindIs( t, "loop_expression" )
            || ( lang == Lang::Kotlin && kindIs( t, "do_while_statement" ) )   // Kotlin's own do/while spelling —
                                                                              // lang test first so every other
                                                                              // language short-circuits on one
                                                                              // byte compare (this chain runs per
                                                                              // named node of every def body)
+           // CX-PARITY: the per-arm nodes four grammars spell their own way (C-family case_statement is below).
+           // TS/JS switch_case, Java switch_block_statement_group (`case 1:`) and switch_rule (`case 1 ->`),
+           // Python match `case_clause`, Swift `switch_entry`, Go type-switch `type_case`. Their default
+           // spellings either are their own node (switch_default, default_case) or are caught by cc_isDefaultArm.
+           || kindIs( t, "switch_case" )        || kindIs( t, "switch_block_statement_group" )
+           || kindIs( t, "switch_rule" )        || kindIs( t, "case_clause" )
+           || kindIs( t, "switch_entry" )       || kindIs( t, "type_case" )
+           // Python comprehension clauses: `[y for y in xs if y > a]` loops once and filters once — the same
+           // two decisions as the for/if statement pair it abbreviates (cx only; ccx scores neither). No `lang`
+           // test: of the vendored grammars only tree-sitter-python has either node kind (checked in every
+           // third_party/deps/*/src/parser.c, 2026-12-04), and the shared-file Lang:: ratchet may not rise.
+           || kindIs( t, "for_in_clause" )      || kindIs( t, "if_clause" )
            // Lua: `repeat … until c` is a real post-test loop, and `elseif c then` is the flat +1 arm of
            // an if-chain (a SIBLING statement in this grammar, not a child clause, so cc_walk's else-if
            // flattening below never sees it and it must be counted here).
            || kindIs( t, "repeat_statement" )   || kindIs( t, "elseif_statement" )
            // PHP 8: each `match` arm is a decision, exactly like C#'s switch_expression_arm and Ruby's
            // `when`. `match_default_expression` is the fall-through arm and is deliberately NOT counted,
-           // matching how a C-family `default:` label is not a decision.
+           // matching how a C-family `default:` label is not a decision (cc_isDefaultArm, applied in cc_walk).
            || kindIs( t, "match_conditional_expression" )
            || kindIs( t, "case_statement" )     || kindIs( t, "match_arm" )
            || kindIs( t, "expression_case" )    || kindIs( t, "communication_case" )
@@ -61,11 +92,16 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
            // `catch_clause`) — but `catch_block` is ALSO a real node-type spelling in the vendored Swift
            // and Elixir grammars, where it is a PRE-EXISTING, disclosed gap (neither language's catch is
            // counted today, matching how Elixir's try/rescue routes entirely through the separate
-           // elixirDecision keyword channel below, not through this predicate). Un-guarded, this string
+           // keyword channel below (cc_keywordFacts), not through this predicate). Un-guarded, this string
            // would silently start counting Swift's and Elixir's catch too — an undisclosed behavior change
            // to two already-shipped languages, out of scope for the Kotlin port. `lang` scopes it to Kotlin
            // only, same carve-out shape as the Lua `do_statement` guard above.
-           || ( lang == Lang::Kotlin && ( kindIs( t, "when_entry" ) || kindIs( t, "catch_block" ) ) )
+           // CX-PARITY closed the Swift half: Swift's `do { } catch { }` used to count the `do` (one decision
+           // whatever the number of catches, and one for a bare `do { }` scope block, which has none); it now
+           // counts each catch_block, as every other language counts its catch. Elixir's catch arms are
+           // stab_clauses counted through cc_keywordFacts, so the Elixir spelling stays out. (The Swift grammar has no
+           // when_entry, so one Kotlin-or-Swift test covers both.)
+           || ( ( lang == Lang::Kotlin || lang == Lang::Swift ) && ( kindIs( t, "when_entry" ) || kindIs( t, "catch_block" ) ) )
            // GDScript: `pattern_section` is one `match` ARM — the decision, exactly as Kotlin's
            // when_entry and the C-family case_statement are. The `match_statement` CONTAINER scores
            // flat +1 in cc_isNestingControl instead, so the two never double-count the same arm.
@@ -101,17 +137,25 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
 // switch costs 1 (not 1-per-case), rewarding dispatch tables over deep if/else (the house style).
 // else-if chains are flattened (a C-family else-if = +1, not +1+nesting). Boolean runs collapse:
 // `a && b && c` = +1, `a && b || c` = +2. Reported as `ccx` (raw fact, never a gate).
-// Known approximations: plain C-family `else {}` blocks aren't separately scored; recursion isn't added.
+// `else` (and Python's `else:`, Ruby's `elsif`) is the whitepaper's hybrid increment: +1 with no nesting
+// increment, scored on the else_clause / elif_clause below. Java, C# and Go have no else-clause node, so a plain
+// `else {}` there is not scored (an else-if is: its `if` is the alternative). Known approximation: recursion isn't added.
 // `lang` is read for the SAME single carve-out isDecisionType documents: Lua's `do … end` is a bare scope
 // block, not a loop or a try, so it neither scores nor deepens nesting. Every other language is unchanged.
 inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
 {
     return    kindIs( t, "if_statement" )      || kindIs( t, "if_expression" )
-           || kindIs( t, "for_statement" )     || kindIs( t, "for_range_loop" )
+           || kindIs( t, "for_statement" )     || kindIs( t, "enhanced_for_statement" )     || kindIs( t, "for_range_loop" )
            || kindIs( t, "for_in_statement" )  || kindIs( t, "for_expression" )
            || kindIs( t, "while_statement" )   || kindIs( t, "while_expression" )
-           || ( kindIs( t, "do_statement" ) && lang != Lang::Lua ) || kindIs( t, "loop_expression" )
+           || ( kindIs( t, "do_statement" ) && lang != Lang::Lua && lang != Lang::Swift ) || kindIs( t, "loop_expression" )
            || ( lang == Lang::Kotlin && kindIs( t, "do_while_statement" ) )   // Kotlin's own do/while spelling (lang test first, see isDecisionType)
+           // CX-PARITY: Go's three switch heads and Python's `match` are switch containers like every other
+           // language's (flat +1, one nesting level); Swift scores its catch_block, not the `do` (isDecisionType).
+           || kindIs( t, "expression_switch_statement" ) || kindIs( t, "type_switch_statement" )
+           || kindIs( t, "select_statement" )
+           // `match_statement` exists only in the Python and GDScript grammars, so it needs no `lang` test.
+           || kindIs( t, "match_statement" )
            // Lua `repeat … until c` opens a nested body and scores, exactly like `while`. Lua's
            // `elseif_statement` is deliberately absent for the C-family else-if reason: flat +1, no deeper
            // nesting — and because it is a SIBLING here, cc_walk's else-if detector cannot flatten it, so
@@ -126,11 +170,11 @@ inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
            // this grammar's own spelling of a catch handler (own nested body, scores like catch_clause) —
            // but it is ALSO a real node-type spelling in the vendored Swift/Elixir grammars (a PRE-EXISTING,
            // disclosed gap there, out of scope for the Kotlin port — see isDecisionType's matching comment),
-           // so `lang` scopes it to Kotlin only.
-           || ( lang == Lang::Kotlin && ( kindIs( t, "when_expression" ) || kindIs( t, "catch_block" ) ) )
+           // so `lang` scopes it to Kotlin and (since CX-PARITY) Swift; the Swift grammar has no when_expression.
+           || ( ( lang == Lang::Kotlin || lang == Lang::Swift ) && ( kindIs( t, "when_expression" ) || kindIs( t, "catch_block" ) ) )
            // GDScript: `match_statement` is the switch-equivalent CONTAINER (flat +1; the arms score
-           // through isDecisionType's pattern_section) — mirrors switch_statement/when_expression.
-           || ( lang == Lang::GDScript && kindIs( t, "match_statement" ) )
+           // through isDecisionType's pattern_section) — mirrors switch_statement/when_expression. It is
+           // matched with Python's by the un-guarded `match_statement` test above (only those two grammars have it).
            // Ruby (tree-sitter-ruby): the block control forms each open a nested body, so they raise nesting
            // AND score. `case`/`case_match` is the switch-equivalent container (flat +1, arms score via
            // isDecisionType — mirrors switch_statement). The trailing MODIFIER forms (`x if a`) have no nested
@@ -148,6 +192,18 @@ inline bool cc_isNestingOnly( const char* t ) noexcept   // raises nesting, scor
 {
     return    kindIs( t, "lambda_expression" ) || kindIs( t, "lambda" )
            || kindIs( t, "closure_expression" );
+}
+// #965 (@rdxrahul12): a Ruby block / do_block raises nesting and scores nothing, as a lambda does, except the body block of an
+// arrow lambda `->(x) { }`: the lambda already counted that level, and counting both double-counts it. ts_node_parent re-walks
+// from the root, so the parent is read only for a Ruby block.
+inline bool cc_isRubyBlockScope( TSNode n, const char* t, Lang lang ) noexcept
+{
+    if( lang != Lang::Ruby || !( kindIs( t, "block" ) || kindIs( t, "do_block" ) ) )
+    {
+        return false;
+    }
+    const TSNode parent = ts_node_parent( n );
+    return ts_node_is_null( parent ) || !kindIs( ts_node_type( parent ), "lambda" );
 }
 
 // A node's source text, or "" when the node is null or its byte range does not lie inside `src`. The
@@ -191,6 +247,8 @@ inline TSNode firstChildOfType( TSNode n, const char* type ) noexcept
 // a boolean run?) and cc_isBooleanJoin (cyclomatic: does it count as a decision at all?). They ask
 // different questions of the same string, and before the PHP/Lua port they answered them from two
 // hand-copied spans — a duplication --quality-delta scored the moment the second one grew a case.
+std::string_view clojureJoinHead( TSNode list, std::string_view src ) noexcept;   // ingest_clojure.h (later in this TU)
+
 inline std::string_view cc_operatorText( TSNode n, std::string_view src ) noexcept
 {
     const std::string_view viaOperator = nodeFieldText( n, NodeField::Operator, src );
@@ -202,14 +260,29 @@ inline std::string_view cc_operatorText( TSNode n, std::string_view src ) noexce
     // left/op/right. Every language that resolves through `operator` above is untouched by this
     // fallback (it only runs when that field is absent), so the widening cannot move an existing
     // score; without it GDScript's `and`/`or`/`&&`/`||` joins read as empty and never count.
-    return nodeFieldText( n, NodeField::Op, src );
+    const std::string_view viaOp = nodeFieldText( n, NodeField::Op, src );
+    if( !viaOp.empty() || ts_node_is_null( n ) )
+    {
+        return viaOp;
+    }
+    // CX-PARITY: three join nodes carry their operator as a bare anonymous token with no field at all — Kotlin's
+    // conjunction/disjunction (Swift's carry `op`, read above) and elvis, Swift's nil-coalescing. The node kind IS
+    // the operator there, so it is spelled from the kind; every kind here exists in no other vendored grammar.
+    const char* const t = ts_node_type( n );
+    if( kindIs( t, "conjunction_expression" ) )    { return "&&"; }
+    if( kindIs( t, "disjunction_expression" ) )    { return "||"; }
+    if( kindIs( t, "elvis_expression" ) )          { return "?:"; }
+    if( kindIs( t, "nil_coalescing_expression" ) ) { return "??"; }
+    if( kindIs( t, "list_lit" ) )                  { return clojureJoinHead( n, src ); }   // Clojure (and …)/(or …)
+    return {};
 }
 
-// the boolean-operator spelling of a node, or "" if it isn't one (&&/|| for C-family, and/or for Python)
+// the short-circuit spelling of a node, or "" if it isn't one: &&/|| for C-family, and/or for Python/Ruby/Lua/…,
+// and the null-coalescing ?? (Kotlin ?:) — a short-circuit join exactly like ||, so it scores the same way.
 inline std::string_view cc_boolOp( TSNode n, std::string_view src ) noexcept
 {
     const std::string_view o = cc_operatorText( n, src );
-    return ( o == "&&" || o == "||" || o == "and" || o == "or" ) ? o : std::string_view{};
+    return ( o == "&&" || o == "||" || o == "and" || o == "or" || o == "??" || o == "?:" ) ? o : std::string_view{};
 }
 
 // Myers' &&/|| extension for CYCLOMATIC counting: does this binary operator join two conditions?
@@ -223,15 +296,31 @@ inline std::string_view cc_boolOp( TSNode n, std::string_view src ) noexcept
 //     not the length test, keeps a grammar's non-boolean spelling from accidentally scoring.
 // Python is deliberately absent from both: its `and`/`or` parse to a `boolean_operator` NODE, which
 // isDecisionType already names, so counting it here too would double it.
+// CX-PARITY added Ruby (`a and b` parses to the same `binary` node as `a && b`) and the null-coalescing joins
+// ?? (TS/JS/C#/PHP/Swift) and ?: (Kotlin elvis): each short-circuits exactly as || does.
 /// Recognize short-circuit boolean joins, including word operators supported by the given language.
 inline bool cc_isBooleanJoin( TSNode n, std::string_view src, Lang lang ) noexcept
 {
     const std::string_view o        = cc_operatorText( n, src );
     const bool             wordLang = ( lang == Lang::Lua || lang == Lang::Php || lang == Lang::Elixir
-                                       || lang == Lang::GDScript );
-    return    o == "&&" || o == "||"
+                                       || lang == Lang::GDScript || lang == Lang::Ruby );
+    return    o == "&&" || o == "||" || o == "??" || o == "?:"
            || ( wordLang && ( o == "and" || o == "or" ) )
            || ( lang == Lang::Php && o == "xor" );
+}
+
+// The node kinds a short-circuit join can be in each grammar (cc_isBooleanJoin then reads the operator): the C-family
+// binary_expression, Elixir/GDScript binary_operator, Ruby binary, Kotlin/Swift conjunction/disjunction, Kotlin elvis,
+// Swift nil-coalescing. Python's boolean_operator is a decision NODE (isDecisionType) and is deliberately absent.
+// Only binary_operator needs a `lang` test (Python and Dart spell it too); every other kind here exists in exactly one
+// vendored grammar (third_party/deps/*/src/parser.c, 2026-12-04), so it carries none and the shared-file ratchet holds.
+inline bool cc_isJoinKind( const char* t, Lang lang ) noexcept
+{
+    return    kindIs( t, "binary_expression" )
+           || ( ( lang == Lang::Elixir || lang == Lang::GDScript ) && kindIs( t, "binary_operator" ) )
+           || kindIs( t, "binary" )                 || kindIs( t, "elvis_expression" )
+           || kindIs( t, "conjunction_expression" ) || kindIs( t, "disjunction_expression" )
+           || kindIs( t, "nil_coalescing_expression" );
 }
 
 // ── O(children) child collection for whole-subtree walks ─────────────────────────────────────────────
@@ -384,6 +473,9 @@ struct CcAccum
     std::uint32_t            blockNext = 0;
     bool                     declTop   = false;            // the node being noted starts a top-level block: a declaration there is top-level
     std::uint64_t            topNames  = 0;                // a 64-bit filter over the top-level slots' names (crossName_bit): a read whose bit is clear is no top-level local
+    // Clojure `case` test forms as sorted (start, end) byte spans, recorded once when the walk reaches the case list (cc_keywordFacts):
+    // each test is then one binary search, not a rescan of the case's children per child. Empty in every other language.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> inertSpans;
 };
 
 // QD-TANGLE FLAT DISPATCH (the false-positive class STAGE0 2.4 named: parseArgs, an `if( a == "--flag" )` chain; envoy's 40-case
@@ -430,6 +522,7 @@ inline constexpr std::pair<std::string_view, TangleKind> kTangleKinds[] = {
     { "raw_string_literal", TangleKind::PrimLiteral }, { "character_literal", TangleKind::PrimLiteral },
     { "subscript_expression", TangleKind::Subscript }, { "subscript", TangleKind::Subscript }, { "index_expression", TangleKind::Subscript },
     { "element_access_expression", TangleKind::Subscript }, { "array_access", TangleKind::Subscript },
+    { "bracket_index_expression", TangleKind::Subscript },
 };
 inline TangleKind tangleKindOf( const char* t ) noexcept
 {
@@ -896,6 +989,36 @@ inline void steer_pythonAssignment( CcAccum& acc, TSNode n, std::string_view src
     steer_declare( acc, left, prim, src );
 }
 
+// Lua: `local a, b = 1, {}` (#873). The names and the values sit in the declaration's own assignment_statement, a variable_list and an
+// expression_list; a bare `local a` holds the variable_list directly. Primitive by the matching initializer; a `<const>` or `<close>`
+// name (its attribute follows it in the list) only shadows.
+inline void steer_luaDeclaration( CcAccum& acc, TSNode n, Lang lang, std::string_view src )
+{
+    const TSNode assign = firstChildOfType( n, "assignment_statement" );
+    const TSNode names  = firstChildOfType( ts_node_is_null( assign ) ? n : assign, "variable_list" );
+    const TSNode values = ts_node_is_null( assign ) ? TSNode{} : firstChildOfType( assign, "expression_list" );
+    if( ts_node_is_null( names ) )
+    {
+        return;
+    }
+    const std::uint32_t scopeEnd = steer_scopeEndOf( n, lang );
+    const std::uint32_t kids     = ts_node_named_child_count( names );
+    std::uint32_t       valueAt  = 0;
+    for( std::uint32_t i = 0; i < kids; ++i )
+    {
+        const TSNode name = ts_node_named_child( names, i );
+        if( !kindIs( ts_node_type( name ), "identifier" ) )
+        {
+            continue;   // the attribute of the name before it
+        }
+        const TSNode next   = i + 1u < kids ? ts_node_named_child( names, i + 1u ) : TSNode{};
+        const bool   shadow = !ts_node_is_null( next ) && kindIs( ts_node_type( next ), "attribute" );
+        const TSNode value  = ts_node_is_null( values ) ? TSNode{} : ts_node_named_child( values, valueAt );
+        ++valueAt;
+        steer_declare( acc, name, !shadow && !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral, src, scopeEnd );
+    }
+}
+
 // The declaration shapes, per grammar. True when `n` was a declaration (its children are still walked: an initializer can write).
 // A Go `var` spec whose declaration (through a grouped `var ( … )` list) starts a top-level block: the spec itself starts after `var`.
 inline bool steer_goVarTop( const CcAccum& acc, TSNode spec ) noexcept
@@ -978,7 +1101,30 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
         steer_declare( acc, fieldChild( n, NodeField::Pattern ), prim, src, steer_scopeEndOf( n, lang ) );
         return true;
     }
+    if( shape == SteerDecl::Lua && kindIs( t, "variable_declaration" ) )
+    {
+        steer_luaDeclaration( acc, n, lang, src );
+        return true;
+    }
     return false;
+}
+
+// The target list of an `a, b = …` assignment_statement: Go's `left` field, else Lua's variable_list (the grammar names no field).
+inline TSNode steer_assignTargets( TSNode n ) noexcept
+{
+    const TSNode left = fieldChild( n, NodeField::Left );
+    if( !ts_node_is_null( left ) )
+    {
+        return left;
+    }
+    return firstChildOfType( n, "variable_list" );
+}
+// Lua's `local a = 1` wraps an assignment_statement that is the declaration's own: no write (the slot was just declared) and no
+// second statement on the clock.
+inline bool steer_isDeclarationsAssignment( TSNode n, const char* t ) noexcept
+{
+    const TSNode decl = kindIs( t, "assignment_statement" ) ? parentOf( n ) : TSNode{};   // Go's own assignment_statement has `left`
+    return !ts_node_is_null( decl ) && ts_node_is_null( fieldChild( n, NodeField::Left ) ) && kindIs( ts_node_type( decl ), "variable_declaration" );
 }
 
 // A write to a bare name, in any steered grammar: assignment (plain and compound) and increment/decrement.
@@ -1004,9 +1150,9 @@ inline void steer_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
     {
         steer_write( acc, fieldChild( n, NodeField::Left ), src );
     }
-    else if( kindIs( t, "assignment_statement" ) )   // Go: `a, b = …` / `a += …`
+    else if( kindIs( t, "assignment_statement" ) && !steer_isDeclarationsAssignment( n, t ) )   // Go: `a, b = …` / `a += …`; Lua: `a, b = …`
     {
-        const TSNode left = fieldChild( n, NodeField::Left );
+        const TSNode left = steer_assignTargets( n );
         const std::uint32_t names = ts_node_is_null( left ) ? 0u : ts_node_named_child_count( left );
         for( std::uint32_t i = 0; i < names; ++i )
         {
@@ -1029,8 +1175,8 @@ inline void steer_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
 // `x[i] += …`, `x.n++`), by a mutator call on it (`x.push_back( … )`, `x.add( … )`; the name list the labelled census used), and by
 // `&x` (C, C++) or `&mut x` (Rust) passed as an argument. It is READ by any other mention, except a plain `=` target and a name that
 // only spells a member, a qualified name's segment or a keyword argument (crossQuietChild).
-inline constexpr std::array<std::string_view, 6> kCrossAccessKinds = { "field_expression", "member_expression", "selector_expression", "attribute",
-                                                                         "field_access", "member_access_expression" };
+inline constexpr std::array<std::string_view, 7> kCrossAccessKinds = { "field_expression", "member_expression", "selector_expression", "attribute",
+                                                                         "field_access", "member_access_expression", "dot_index_expression" };
 inline bool cross_isAccess( const char* t ) noexcept
 {
     return std::ranges::contains( kCrossAccessKinds, std::string_view( t ) ) || tangleKindOf( t ) == TangleKind::Subscript;
@@ -1127,9 +1273,9 @@ inline void cross_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
         }
         return;
     }
-    if( kindIs( t, "assignment_statement" ) )   // Go: `x.f, y[i] = …`
+    if( kindIs( t, "assignment_statement" ) )   // Go and Lua: `x.f, y[i] = …`
     {
-        const TSNode        left  = fieldChild( n, NodeField::Left );
+        const TSNode        left  = steer_isDeclarationsAssignment( n, t ) ? TSNode{} : steer_assignTargets( n );
         const std::uint32_t names = ts_node_is_null( left ) ? 0u : ts_node_named_child_count( left );
         for( std::uint32_t i = 0; i < names; ++i )
         {
@@ -1205,20 +1351,28 @@ inline TSNode cross_quietChild( TSNode n, const char* t, std::string_view src )
             if( kindIs( t, "assignment_expression" ) || kindIs( t, "assignment" ) || kindIs( t, "assignment_statement" ) )
             {
                 const std::string_view op = nodeFieldText( n, NodeField::Operator, src );
-                return op.empty() || op == "=" ? fieldChild( n, NodeField::Left ) : TSNode{};
+                return op.empty() || op == "=" ? steer_assignTargets( n ) : TSNode{};
             }
             return kindIs( t, "attribute" ) ? fieldChild( n, NodeField::Attribute ) : TSNode{};
         case 'f': return kindIs( t, "field_access" ) ? fieldChild( n, NodeField::Field ) : TSNode{};
         case 'k': return kindIs( t, "keyword_argument" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
-        case 'm':
-            return kindIs( t, "method_invocation" ) || kindIs( t, "member_access_expression" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
+        case 'm': return kindIs( t, "method_invocation" ) || kindIs( t, "member_access_expression" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
         case 'q': return kindIs( t, "qualified_identifier" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
         case 's': return kindIs( t, "scoped_identifier" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
         default:  return TSNode{};
     }
 }
+// Lua's `t.f` and `t:m`: the field or method name is no read either (#873).
+inline TSNode cross_luaQuietChild( TSNode n, const char* t ) noexcept
+{
+    if( kindIs( t, "dot_index_expression" ) )
+    {
+        return fieldChild( n, NodeField::Field );
+    }
+    return kindIs( t, "method_index_expression" ) ? fieldChild( n, NodeField::Method ) : TSNode{};
+}
 // A quiet list (`a, b = …`) quiets its names too.
-inline constexpr std::array<std::string_view, 3> kCrossQuietListKinds = { "expression_list", "pattern_list", "tuple_pattern" };
+inline constexpr std::array<std::string_view, 4> kCrossQuietListKinds = { "expression_list", "pattern_list", "tuple_pattern", "variable_list" };
 // Which children of a node the walk pushes quiet: the one cross_quietChild names, or all of a quiet list's.
 struct CrossQuiet
 {
@@ -1232,9 +1386,15 @@ inline CrossQuiet cross_quietOf( bool blocksOn, bool frameQuiet, TSNode n, const
     {
         return {};
     }
-    return { cross_quietChild( n, t, src ), frameQuiet && std::ranges::contains( kCrossQuietListKinds, std::string_view( t ) ) };
+    TSNode quiet = cross_quietChild( n, t, src );
+    if( ts_node_is_null( quiet ) )
+    {
+        quiet = cross_luaQuietChild( n, t );
+    }
+    return { quiet, frameQuiet && std::ranges::contains( kCrossQuietListKinds, std::string_view( t ) ) };
 }
 
+inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view src );   // a branch's condition reads, below
 // Per named node, before the walk dispatches on it: the statement clock, then a declaration or a write (steering walks only).
 inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
 {
@@ -1242,7 +1402,7 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     {
         return;
     }
-    if( steer_isStatement( t ) )
+    if( steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
     {
         ++acc.stmt;
     }
@@ -1256,6 +1416,10 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
         cross_noteWrite( acc, n, t, src );   // QD-TANGLE BLOCK FACTS: a member or element write, a mutator call, `&x` passed on
     }
     acc.declTop = false;
+    if( kindIs( t, "elseif_statement" ) )
+    {
+        steer_noteCondition( acc, n, src );   // Lua's elseif is a sibling arm, not a nested if, and carries its own condition (#873)
+    }
 }
 
 // A branch's condition: every identifier it reads (a member's own name and a callee's name are not reads of a local). The
@@ -1338,7 +1502,12 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
         {
             only = fieldChild( c, NodeField::Expression );
         }
-        else if( kindIs( t, "call_expression" ) || kindIs( t, "call" ) || kindIs( t, "method_invocation" ) || kindIs( t, "invocation_expression" ) )
+        else if( kindIs( t, "dot_index_expression" ) || kindIs( t, "method_index_expression" ) )   // Lua `t.f`, `t:m`: the table
+        {
+            only = ts_node_named_child_count( c ) > 0 ? ts_node_named_child( c, 0 ) : TSNode{};
+        }
+        else if( kindIs( t, "call_expression" ) || kindIs( t, "call" ) || kindIs( t, "method_invocation" ) || kindIs( t, "invocation_expression" )
+                 || kindIs( t, "function_call" ) )
         {
             only = fieldChild( c, NodeField::Arguments );
         }
@@ -1368,7 +1537,7 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
 // irreducible every control construct STRICTLY BETWEEN it and its target construct; irreducibility then
 // propagates OUTWARD to the function root (stopping at closure/nested-fn boundaries); a marked switch head
 // contributes every arm. ev = 1 + Σ (own cx decision weight of every marked construct). Weights are
-// EXACTLY `isNamed && isDecisionType(t)` — one weight-1 arena node per cyclo-counted decision node and
+// EXACTLY `isNamed && isDecisionType(t) && !cc_isDefaultArm` — one weight-1 arena node per cyclo-counted decision node and
 // never more — which is what makes ev <= cx structural rather than hoped for (boolean operators add to
 // cyclo but never enter the arena, widening the gap only in the safe direction).
 //
@@ -1438,15 +1607,15 @@ inline std::string_view ev_childText( TSNode n, std::string_view src, std::initi
     return {};
 }
 
-// does the node carry an ANONYMOUS keyword child with this exact spelling? (C# `goto case 1;` /
-// `yield break;` — the discriminating token is unnamed, so type-based lookup cannot see it.)
-inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view keyword ) noexcept
+// does the node carry a direct child with this exact spelling? ChildScope::AnonOnly: only an ANONYMOUS (keyword) child counts.
+enum class ChildScope : std::uint8_t { AnonOnly, Any };
+inline bool ev_hasChildSpelled( TSNode n, std::string_view src, std::string_view keyword, ChildScope scope ) noexcept
 {
     const std::uint32_t childCount = ts_node_child_count( n );
     for( std::uint32_t ci = 0; ci < childCount; ++ci )
     {
         const TSNode child = ts_node_child( n, ci );
-        if( ts_node_is_named( child ) )
+        if( scope == ChildScope::AnonOnly && ts_node_is_named( child ) )
         {
             continue;
         }
@@ -1455,6 +1624,86 @@ inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view 
         {
             return true;
         }
+    }
+    return false;
+}
+// does the node carry an ANONYMOUS keyword child with this exact spelling? (C# `goto case 1;` /
+// `yield break;` — the discriminating token is unnamed, so type-based lookup cannot see it.)
+inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view keyword ) noexcept
+{
+    return ev_hasChildSpelled( n, src, keyword, ChildScope::AnonOnly );
+}
+
+// McCabe counts DECISIONS: a switch over N case labels and a `default:` has N+1 paths and N decisions, so the default
+// arm adds none. A C-family `case_statement` and a C# `switch_section` are one node for both spellings; the default
+// one carries the anonymous `default` token among its direct children (its statements are named children, so a
+// `default` inside them is never seen here). A section that holds `case 1:` and `default:` together IS the default
+// path. Other grammars spell the default arm as its own node (`default_case`, `switch_default`, PHP's
+// `default_statement`), which isDecisionType never names.
+//
+// CX-PARITY widened it to every grammar whose default arm is an ordinary arm node (the rule lives beside isDecisionType):
+//   * Java: a switch_block_statement_group / switch_rule whose switch_label holds `default` (`case null, default ->` too);
+//   * Swift: a switch_entry carrying `default_keyword`; Kotlin: a when_entry opened by `else`;
+//   * Rust match_arm, Python case_clause, C# switch_expression_arm: a WILDCARD-ONLY arm — the leading pattern is exactly
+//     `_` and no guard follows (`_ if a =>` / `case _ if a:` / `_ when a =>` can fail and fall through, so they count).
+// And one non-arm: a Python match GUARD's `if_clause` (`case p if g:`) shares its node kind with the comprehension filter
+// isDecisionType counts, but a guard is part of its arm (Rust/C#/Swift guards are not separate nodes and never counted).
+inline bool cc_isWildcardOnlyArm( TSNode n, std::string_view src ) noexcept
+{
+    // Bounded-shape read (an arm's first two named children; the indexed form is O(1)-ish at index 0/1): `_` then no guard.
+    if( nodeTextOf( ts_node_named_child( n, 0 ), src ) != "_" )
+    {
+        return false;
+    }
+    const TSNode next = ts_node_named_child( n, 1 );
+    return ts_node_is_null( next ) || !( kindIs( ts_node_type( next ), "if_clause" ) || kindIs( ts_node_type( next ), "when_clause" ) );
+}
+inline bool cc_javaArmHasDefaultLabel( TSNode n, std::string_view src ) noexcept
+{
+    // The labels lead the group; stop at the first statement so a long arm body is never scanned.
+    const std::uint32_t named = ts_node_named_child_count( n );
+    for( std::uint32_t i = 0; i < named; ++i )
+    {
+        const TSNode child = ts_node_named_child( n, i );
+        if( !kindIs( ts_node_type( child ), "switch_label" ) )
+        {
+            return false;
+        }
+        // ChildScope::Any: a `case null, default ->` label spells its `default` as a child the grammar does not give as the
+        // anonymous keyword, so the label is read by its text.
+        if( ev_hasChildSpelled( child, src, "default", ChildScope::Any ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+inline bool cc_isDefaultArm( TSNode n, const char* t, std::string_view src ) noexcept
+{
+    if( kindIs( t, "case_statement" ) || kindIs( t, "switch_section" ) )
+    {
+        return ev_hasAnonKeyword( n, src, "default" );
+    }
+    if( kindIs( t, "switch_block_statement_group" ) || kindIs( t, "switch_rule" ) )
+    {
+        return cc_javaArmHasDefaultLabel( n, src );
+    }
+    if( kindIs( t, "switch_entry" ) )
+    {
+        return !ts_node_is_null( firstChildOfType( n, "default_keyword" ) );
+    }
+    if( kindIs( t, "when_entry" ) )
+    {
+        return ev_hasAnonKeyword( n, src, "else" );
+    }
+    if( kindIs( t, "match_arm" ) || kindIs( t, "case_clause" ) || kindIs( t, "switch_expression_arm" ) )
+    {
+        return cc_isWildcardOnlyArm( n, src );
+    }
+    if( kindIs( t, "if_clause" ) )   // Python only (no other vendored grammar has an if_clause node)
+    {
+        const TSNode prev = ts_node_prev_named_sibling( n );
+        return !ts_node_is_null( prev ) && kindIs( ts_node_type( prev ), "case_pattern" );
     }
     return false;
 }
@@ -1523,6 +1772,12 @@ inline std::uint32_t ev_findThrowTarget( const EvCtx& ctx, std::uint32_t from ) 
 // complete). A weight-0 transparent wrapper alone (a goto label around the tail return, a bare Try) does
 // not make a jump a contributor — the tag counts must explain a RAISED ev, not narrate the walk.
 // Already-marked nodes still count — two breaks under one if are two contributing jumps, not one.
+// A Case arm counts whatever its weight: a marked arm keeps its switch in the residue, and a default arm carries weight 0
+// (cc_isDefaultArm) — `default: goto case 1;` raised ev with no tag before this rule.
+inline bool ev_raisesWhenMarked( const CtrlNode& c ) noexcept
+{
+    return c.weight > 0 || CtrlKind( c.kind ) == CtrlKind::Switch || CtrlKind( c.kind ) == CtrlKind::Case;
+}
 inline bool ev_markBetween( EvCtx& ctx, std::uint32_t from, std::uint32_t target, bool excludeDirectArm ) noexcept
 {
     bool contributed = false;
@@ -1533,7 +1788,7 @@ inline bool ev_markBetween( EvCtx& ctx, std::uint32_t from, std::uint32_t target
             continue;
         }
         ctx.arena[i].marked = 1;
-        if( ctx.arena[i].weight > 0 || CtrlKind( ctx.arena[i].kind ) == CtrlKind::Switch )
+        if( ev_raisesWhenMarked( ctx.arena[i] ) )
         {
             contributed = true;
         }
@@ -1584,13 +1839,13 @@ inline bool ev_ctrlKindFor( const char* t, Lang lang, CtrlKind& kindOut ) noexce
         kindOut = CtrlKind::Branch;
         return true;
     }
-    // loops (Swift's do_statement is a TRY and is handled below)
-    if(    kindIs( t, "for_statement" )       || kindIs( t, "for_range_loop" )
+    // loops (Swift's do_statement is a TRY handled below; Lua's is a plain scope block)
+    if(    kindIs( t, "for_statement" )       || kindIs( t, "enhanced_for_statement" )       || kindIs( t, "for_range_loop" )
         || kindIs( t, "for_in_statement" )    || kindIs( t, "for_expression" )
         || kindIs( t, "while_statement" )     || kindIs( t, "while_expression" )
         || kindIs( t, "loop_expression" )     || kindIs( t, "foreach_statement" )
-        || kindIs( t, "repeat_while_statement" )
-        || ( kindIs( t, "do_statement" ) && lang != Lang::Swift )
+        || kindIs( t, "repeat_while_statement" ) || kindIs( t, "repeat_statement" )
+        || ( kindIs( t, "do_statement" ) && lang != Lang::Swift && lang != Lang::Lua )
         || kindIs( t, "while" )               || kindIs( t, "until" )
         || kindIs( t, "for" )                 || kindIs( t, "while_modifier" )
         || kindIs( t, "until_modifier" ) )
@@ -1615,7 +1870,8 @@ inline bool ev_ctrlKindFor( const char* t, Lang lang, CtrlKind& kindOut ) noexce
         || kindIs( t, "default_case" )        || kindIs( t, "type_case" )
         || kindIs( t, "case_clause" )         || kindIs( t, "switch_entry" )
         || kindIs( t, "switch_rule" )         || kindIs( t, "switch_block_statement_group" )
-        || kindIs( t, "when" )                || kindIs( t, "in_clause" ) )
+        || kindIs( t, "when" )                || kindIs( t, "in_clause" )
+        || kindIs( t, "switch_case" )         || kindIs( t, "switch_default" ) )   // TS/JS arms (CX-PARITY: weighted like every arm)
     {
         kindOut = CtrlKind::Case;
         return true;
@@ -1701,7 +1957,7 @@ inline std::uint32_t ev_noteNode( EvCtx& ctx, TSNode n, const char* t, std::uint
     CtrlKind kind;
     if( ev_ctrlKindFor( t, lang, kind ) )
     {
-        return ev_appendCtrl( ctx, n, kind, std::uint16_t( isDecisionType( t, lang ) ? 1 : 0 ), parentIdx, lang, src );
+        return ev_appendCtrl( ctx, n, kind, std::uint16_t( isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) ? 1 : 0 ), parentIdx, lang, src );
     }
 
     // ── jumps. Every rule below: resolve the target (ancestors only — the arena already holds them in a
@@ -1948,7 +2204,7 @@ inline void ev_finalize( EvCtx& ctx, std::uint32_t& evOut, std::array<std::uint8
             const auto markChainNode = [ & ]( std::uint32_t idx )
             {
                 ctx.arena[ idx ].marked = 1;
-                if( ctx.arena[ idx ].weight > 0 || CtrlKind( ctx.arena[ idx ].kind ) == CtrlKind::Switch )
+                if( ev_raisesWhenMarked( ctx.arena[ idx ] ) )
                 {
                     contributed = true;   // same contributor rule as ev_markBetween: a crossed construct that raises ev
                 }
@@ -2184,10 +2440,87 @@ inline TangleBlockScore tangleBlocks_score( const CcAccum& acc ) noexcept
     return out;
 }
 
+// Is the if/if_expression `n` (whose parent is `p`) an else-if link, i.e. the parent if's `alternative`? In the
+// grammars that link the next arm with no else_clause wrapper (Java, C#, Go: `alternative` is the bare if) only the
+// ALTERNATIVE is; an if that is the parent's CONSEQUENCE is a braceless nested body (`if (a) if (b) x;`) and nests,
+// exactly as its braced form does. A grammar with no `alternative` field at all (Swift: no field names, and bodies
+// always take braces) keeps the old reading: an if directly under an if there can only be the else arm.
+inline bool cc_isElseIfLink( TSNode n, TSNode p )
+{
+    if( ts_node_is_null( p ) || !( kindIs( ts_node_type( p ), "if_statement" ) || kindIs( ts_node_type( p ), "if_expression" ) ) )
+    {
+        return false;
+    }
+    constexpr std::string_view kAlternative = "alternative";
+    const bool grammarHasAlternative = ts_language_field_id_for_name( ts_node_language( p ), kAlternative.data(), std::uint32_t( kAlternative.size() ) ) != 0;
+    return !grammarHasAlternative || ts_node_eq( n, fieldChild( p, NodeField::Alternative ) );
+}
+
+// Keyword controls: languages whose grammar has no control nodes spell if/case/loop as an ordinary call or list, and
+// the head text supplies the keyword. `decisions` adds to cx, `control` opens a nesting level, `inert` (quoted data)
+// skips the subtree. The Clojure reader is defined later in this TU's Clojure section; the forward declaration keeps
+// ingest.cpp's section order unchanged.
+struct CcKeywordFacts
+{
+    std::uint32_t decisions = 0;
+    bool control = false;
+    bool inert   = false;
+};
+// Not noexcept: a `case` list records its test spans into `inertSpans` (allocates; see A4-F25 on cc_walk).
+CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans );
+
+// CX-PARITY: the default arm of an Elixir `case` / `receive` / `cond` (a `do_block` stab_clause) or of a `with … else`
+// (an `else_block` one): a wildcard-only `_ ->`, or `true ->` in a `cond` (the `:else` of Elixir). Like `default:` it adds
+// no decision.
+inline bool cc_elixirDefaultArm( TSNode clause, TSNode parent, std::string_view src ) noexcept
+{
+    const TSNode args = fieldChild( clause, NodeField::Left );
+    const bool   arms = kindIs( ts_node_type( parent ), "do_block" ) || kindIs( ts_node_type( parent ), "else_block" );
+    if( !arms || ts_node_is_null( args ) || ts_node_named_child_count( args ) != 1 )
+    {
+        return false;
+    }
+    const std::string_view pattern = nodeTextOf( ts_node_named_child( args, 0 ), src );
+    return pattern == "_" || ( pattern == "true" && nodeFieldText( parentOf( parent ), NodeField::Target, src ) == "cond" );
+}
+
+// Elixir controls are ordinary calls whose target text supplies the keyword. CX-PARITY: each `->` clause is one arm
+// (a decision unless it is the default, cc_elixirDefaultArm); a `rescue` / `catch` clause is a handler, so it also
+// scores +1+nesting and opens one nesting level, and `try` itself is neither, as in the C family. An anonymous `fn`
+// is a lambda, which no language counts: its first clause adds none, and each clause after it is one arm (N-1 for N).
+inline CcKeywordFacts cc_elixirControlFacts( TSNode n, std::string_view src ) noexcept
+{
+    if( kindIs( ts_node_type( n ), "stab_clause" ) )
+    {
+        const TSNode parent  = parentOf( n );
+        const bool   handler = kindIs( ts_node_type( parent ), "rescue_block" ) || kindIs( ts_node_type( parent ), "catch_block" );
+        if( kindIs( ts_node_type( parent ), "anonymous_function" ) )
+        {
+            const TSNode prev = ts_node_prev_named_sibling( n );
+            return { !ts_node_is_null( prev ) && kindIs( ts_node_type( prev ), "stab_clause" ) ? 1u : 0u, false, false };
+        }
+        return { cc_elixirDefaultArm( n, parent, src ) ? 0u : 1u, handler, false };
+    }
+    const auto keyword = nodeFieldText( n, NodeField::Target, src );
+    const bool decision = keyword == "if" || keyword == "unless" || keyword == "for" || keyword == "with";
+    const bool control  = decision || keyword == "case" || keyword == "cond" || keyword == "receive";
+    return { decision ? 1u : 0u, control, keyword == "quote" };
+}
+
+inline CcKeywordFacts cc_keywordFacts( TSNode n, Lang lang, std::string_view src, CcAccum& acc )
+{
+    switch( lang )
+    {
+        case Lang::Elixir:  return cc_elixirControlFacts( n, src );
+        case Lang::Clojure: return clojureControlFacts( n, src, acc.inertSpans );
+        default:            return {};
+    }
+}
+
 // A4-F25: NOT noexcept — the frame-stack vector allocates, so under memory pressure bad_alloc must be
 // allowed to propagate to the per-file degrade catch, not turn into terminate().
 /// Accumulate syntactic complexity and nesting in one iterative walk from start.
-/// Update acc in place using the supplied initial depth/nesting; quoted Elixir AST is excluded.
+/// Update acc in place using the supplied initial depth/nesting; quoted data is excluded.
 inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view src, CcAccum& acc, int startDepth,
                       bool countLocals,   // Phase 1: countLocals gates on lang (LangFacts::localsCounted), C/C++ only
                       Lang lang, EvCtx* evCtx )   // essential complexity: nullptr outside LangFacts::evCounted — zero work then
@@ -2233,18 +2566,16 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         const std::uint32_t ctrl = ( evCtx != nullptr && isNamed ) ? ev_noteNode( *evCtx, n, t, frame.ctrl, lang, src ) : frame.ctrl;
 
         // cyclomatic (flat decision count) accumulated in the SAME DFS as cognitive — one walk, both metrics.
-        // Elixir controls are ordinary calls whose target text supplies the keyword.
-        const auto elixirKeyword = lang == Lang::Elixir ? nodeFieldText( n, NodeField::Target, src ) : std::string_view{};
-        if( elixirKeyword == "quote" )
+        const CcKeywordFacts keyword = isNamed ? cc_keywordFacts( n, lang, src, acc ) : CcKeywordFacts{};
+        if( keyword.inert )
         {
             continue; // quoted AST is not executed control flow
         }
         cross_noteNode( acc, !acc.blocks.empty(), n, t, nesting, !frame.quiet && isNamed, src );   // QD-TANGLE BLOCK FACTS, before the steering note
         // QD-TANGLE: the statement clock, a declaration or a write — before the dispatch below, so every named node is seen once.
         steer_noteNode( acc, n, t, lang, src );
-        const bool elixirDecision = elixirKeyword == "if" || elixirKeyword == "unless" || elixirKeyword == "for" || elixirKeyword == "with";
-        const bool elixirControl = elixirDecision || elixirKeyword == "case" || elixirKeyword == "cond" || elixirKeyword == "receive" || elixirKeyword == "try";
-        if( isNamed && ( isDecisionType( t, lang ) || elixirDecision || ( lang == Lang::Elixir && kindIs( t, "stab_clause" ) ) ) )
+        acc.cyclo += keyword.decisions;
+        if( isNamed && isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) )   // Elixir's `->` arms: cc_keywordFacts
         {
             ++acc.cyclo;
         }
@@ -2264,19 +2595,16 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         {
             acc.locals += cc_countLocalDeclarators( n );
         }
-        else if( ( kindIs( t, "binary_expression" )
-                   || ( ( lang == Lang::Elixir || lang == Lang::GDScript ) && kindIs( t, "binary_operator" ) ) )
-                 && cc_isBooleanJoin( n, src, lang ) )
+        else if( cc_isJoinKind( t, lang ) && cc_isBooleanJoin( n, src, lang ) )
         {
             ++acc.cyclo;   // Myers' &&/|| extension — see cc_isBooleanJoin for the two spelling families
         }
 
-        if( isNamed && ( cc_isNestingControl( t, lang ) || elixirControl ) )
+        if( isNamed && ( cc_isNestingControl( t, lang ) || keyword.control ) )
         {
             const bool   isIf = ( kindIs( t, "if_statement" ) || kindIs( t, "if_expression" ) );
             const TSNode p    = parentOf( n );
-            const bool   elseIf = isIf && !ts_node_is_null( p )
-                                  && ( kindIs( ts_node_type( p ), "if_statement" ) || kindIs( ts_node_type( p ), "if_expression" ) );
+            const bool   elseIf = isIf && cc_isElseIfLink( n, p );
             const std::uint32_t childNest = elseIf ? nesting : nesting + 1;   // else-if doesn't deepen
             acc.cog += elseIf ? 1u : ( 1u + nesting );                           // flat +1 for else-if, else +1+nesting
             cc_noteDepth( n, nesting, childNest, acc, frame.chain );
@@ -2332,7 +2660,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             }
             continue;
         }
-        if( cc_isNestingOnly( t ) )
+        if( cc_isNestingOnly( t ) || cc_isRubyBlockScope( n, t, lang ) )
         {
             cc_noteDepth( n, nesting, nesting + 1, acc, frame.chain );   // a lambda/closure body deepens nesting
             collectChildren( n, cursor.cur, kids );

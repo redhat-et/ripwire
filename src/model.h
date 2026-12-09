@@ -1740,6 +1740,14 @@ struct Include
                                     //   buildGraph's fileIncludes skips these; every other consumer keeps them.
     std::string   target;           // raw include path ("foo.h", <vector>), module name, or (isSymbolic)
                                     //   the constant AS WRITTEN (`Base`, `::App::User`, `ActiveRecord::Base`)
+    bool          isDeferred = false; // #995 (kCacheVersion 59): Python only — true ⇒ the import does not run when its module
+                                    //   loads: it sits under an `if TYPE_CHECKING:` / `if typing.TYPE_CHECKING:` arm (type-only)
+                                    //   or inside a function or method body (deferred). The standard way to break an import
+                                    //   cycle at runtime, so --quality-delta's new-cycle facet leaves an edge whose EVERY
+                                    //   directive is deferred out of its cycles (qcoupling.h CouplingSnap::deferred). Every
+                                    //   dependency view (--deps, --arch, navigation, co-change) keeps the edge. A class body
+                                    //   runs at import time, so a class-body import is not deferred. Last, so the positional
+                                    //   initialisers above it keep their meaning.
 };
 
 // A Ruby class/module OPEN (parser version 82): `class X < Y … end` / `module M … end`, one record per open, with
@@ -2572,6 +2580,7 @@ struct MemoryStop
 };
 
 struct RustCrateRoots;   // resolve.h — IngestResult::rustCrateRoots holds one
+struct IncludeAdjMemo;   // resolve.h — IngestResult::includeAdjMemo holds one
 
 struct IngestResult
 {
@@ -2695,6 +2704,11 @@ struct IngestResult
     //    re-reads each Cargo.toml, so the three passes of a run would read them three times). A fresh IngestResult starts
     //    empty, so a re-ingest never sees a stale table; a copy shares the pointer (same files, same table).
     mutable std::shared_ptr<const RustCrateRoots> rustCrateRoots;
+
+    // ── Derived, never stored: the include adjacency every verb-side builder shares (resolve.h IncludeAdjMemo, L3 r1204), built on
+    //    the first request and served only to the IngestResult whose files/includes arrays it was built from. A copy shares the
+    //    pointer and, having other arrays, resets the slot and builds its own; a fresh IngestResult starts empty.
+    mutable std::shared_ptr<IncludeAdjMemo> includeAdjMemo;
 };
 
 // A callable's tangle inputs: its own facts, and its block facts when the walk measured them (`blocks` = IngestResult::tangleBlocks).

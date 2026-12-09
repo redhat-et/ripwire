@@ -45,16 +45,16 @@ revived against this residual: it counted line-match attempts BETWEEN engine cal
 answers and still bounded nothing inside one call.)
 
 **Totals are a dated snapshot.** Every total on this page (the table below, the class counts, the
-file count) is the counts snapshot taken 2026-12-02 (`docs/counts.tsv`), so two open changes that each add a
+file count) is the counts snapshot taken 2026-12-07 (`docs/counts.tsv`), so two open changes that each add a
 cap do not both rewrite the same line; the per-file tables are re-read from `src/` on every run.
 `python3 docs/counts_snapshot.py show` prints today's numbers beside these.
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 512 | 176 | 317 | **195** |
+| 525 | 183 | 320 | **205** |
 
 Plus 11 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 512 + 11 is the 523 constants this generator parses out of `src/`.
+are not counted as caps, and 525 + 11 is the 536 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **153 of 512 caps are classified
-(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 359 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **153 of 525 caps are classified
+(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 372 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -227,12 +227,21 @@ Discloses: `capped`, `bridges_capped`, `count_capped`, `files_capped`, `inc_capp
 | `kIntFlagMax` | `1000000000` | — | parsePosInt/parseNonNegInt's own overflow ceiling |
 | `kPageValueMax` | `1000000000` | — | — |
 
+### `src/cloneblock.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kBlockMaxBucket` | `64` | — | a selected gram in more bodies than this seeds nothing (boilerplate) |
+
 ### `src/cloneidiom.h`
 
 Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kForwarderMaxStatements` | `2` | — | — |
 | `kIdiomMaxCondTokens` | `8` | BOUNDARY | `( a.b < Limit::Hi )` is 7; anything longer is not a scalar threshold |
 | `kIdiomMaxLabelTokens` | `6` | BOUNDARY | `case Enum::Member :` |
 | `kIdiomMaxReturnTokens` | `6` | BOUNDARY | `return Enum::Member ;` is 3; a call or an expression is not a table return |
@@ -469,6 +478,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kExpandMaxPer` | `8` | OUTPUT | — |
 | `kExpandMaxSeeds` | `8` | OUTPUT | out-of-range env means OFF, never a clamp-and-guess |
+
+### `src/expandwindow.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kExpandWindowMaxStructLines` | `80` | — | structural lines kept past the head, at most |
 
 ### `src/fieldaffinity.h`
 
@@ -738,7 +755,7 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
-| `kExploratoryCapBytes` | `0` | — | 0 = no class cap: an exploratory page 1 keeps today's page 1 (parked) |
+| `kExploratoryCapBytes` | `10000` | — | — |
 | `kLookupCapBytes` | `7000` | — | — |
 | `kPageCapPercent` | `100` | OUTPUT | % of today's page 1; a cut row is on page 2 (root next=), disclosed by budget_bytes= page= withheld_bytes= |
 
@@ -978,6 +995,14 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxNameBytes` | `160` | — | — |
+
+### `src/impactptrswitch.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kImpactFullRows` | `10` | — | the direct callers first (graph.h orderImpactRows: depth, production, rank) |
 
 ### `src/infra/blanktext.h`
 
@@ -1360,6 +1385,14 @@ Discloses: `cells_capped`, `decls_capped`
 | `kMaxCells` | `2048` | — | — |
 | `kRowCap` | `40` | — | — |
 
+### `src/notestale.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kStaleCacheMaxRows` | `4096` | — | a blow-up guard: past it only this run's rows are kept |
+
 ### `src/notfoundtext.h`
 
 Discloses: **none**
@@ -1471,6 +1504,14 @@ Discloses: `ellipsis_capped`, `hits_capped`
 | `kMaxMetavars` | `32` | — | bindings live in a fixed-size env on the stack |
 | `kMaxPatternBytes` | `4096` | — | a pattern is a code SHAPE, not a file |
 
+### `src/perfshape.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxPerfRules` | `4` | — | a u32 holds four byte counters |
+
 ### `src/prcontext.h`
 
 Discloses: `capped`
@@ -1487,6 +1528,22 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kBestSinceMaxBlobs` | `512` | — | history versions measured per call, newest first; more = cut |
 
+### `src/qddepdelta.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kDepShown` | `20` | — | <deps> lists at most this many (path and line order), the rest counted in more= |
+
+### `src/qdfilewalk.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxWorkers` | `8` | — | — |
+
 ### `src/quality.h`
 
 Discloses: **none**
@@ -1495,6 +1552,7 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kClonePairExpandCap` | `512` | — | — |
 | `kImprovedShown` | `20` | — | the section lists at most this many (largest fall first), then more=N |
+| `kLuaMaxLongLevel` | `8` | — | `--[========[`: deeper levels read as a plain `--` line |
 | `kMaxCacheBlobAgeDays` | `30.0` | BOUNDARY | — |
 | `kMaxCacheBlobCount` | `4096` | BOUNDARY | bound every future hygiene scan |
 | `kMaxEditLockAgeDays` | `1.0` | BOUNDARY | — |
@@ -1761,10 +1819,13 @@ Discloses: `capped`
 
 ### `src/tracelocus.h`
 
-Discloses: `name_ladder_capped`
+Discloses: `frag_capped`, `name_ladder_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kLogLiteralHitsPerFragment` | `1024` | — | hits scored per searched fragment; frag_capped= counts the cut ones and the |
+| `kLogLiteralMaxLines` | `64` | — | message lines read; lines= counts them all, read= the ones read |
+| `kLogLiteralRowsShown` | `10` | — | rows listed; sites= is the total |
 | `kMeasuredDigitsPricedWidth` | `6` | OUTPUT | — |
 | `kNameCandidateCap` | `8` | OUTPUT | — |
 | `kTestHopBasenameRowCap` | `3` | OUTPUT | — |
@@ -1788,6 +1849,15 @@ Discloses: `capped`, `value_refs_depth_capped`
 | `kSlotCallerCap` | `8` | — | — |
 | `kSlotTargetCap` | `16` | — | — |
 | `kValueRefRowCap` | `64` | — | — |
+
+### `src/verbfs.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kTrigramMaxBits` | `16` | — | bitCount = distinct (<= 2^24) * bits + 63 stays below 2^32 |
+| `kTrigramMaxProbes` | `8` | — | the most slices one probe carries (four 64-bit mixes) |
 
 ### `src/verbfs_qmetrics.h`
 

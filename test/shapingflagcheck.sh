@@ -145,12 +145,17 @@ git status --porcelain 2>/dev/null | grep -vE '^\?\? (build|asan|tsan)' | LC_ALL
 # already does), and `runForSkeleton` replays an explicit --max-tokens in the page's next=. --for's row keeps honorsMaxTokens=false
 # and no verb starts or stops honouring the flag: a re-pin, not a column change (re-derived by the greps below on the restacked
 # chain tip, CHAIN-RESTACK).
+# lane/verb-cap USES-GQ-NEXT (2026-12-04, --top-k 16->17): ONE new read, --graph-query's. `graphQueryNext` (src/verbs_navigate.h)
+# reads cfg.topK only to REPLAY a non-default --top-k in a cut page's next=, so the next page is shaped exactly as this one was (the
+# same kind as #780's batchReplayFlags read). No verb starts or stops honouring --top-k: kShapingVerbs' honorsTopK column is
+# untouched and this is a re-pin, not a column change. (verb-cap fix round 1 respells the predicate as cfg.topKExplicit on the same
+# line, so the count stays 17.)
 MAXSITES="$( grep -c 'cfg\.maxTokens\|c\.maxTokens' src/main.cpp src/verbs_*.h src/mcpserver.h 2>/dev/null | awk -F: '{s+=$2} END{print s+0}' )"
 TOPSITES="$( grep -c 'cfg\.topK\|c\.topK'           src/main.cpp src/verbs_*.h src/mcpserver.h 2>/dev/null | awk -F: '{s+=$2} END{print s+0}' )"
 [ "$MAXSITES" = 31 ] && ok "(A) --max-tokens has 31 read sites outside cli.h (grep 'cfg\\.maxTokens' src/main.cpp src/verbs_*.h src/mcpserver.h)" \
                      || no "(A) --max-tokens read sites moved 31 -> $MAXSITES: a verb gained or lost the budget, so kShapingVerbs' honorsMaxTokens column must be re-decided (and this number re-pinned)"
-[ "$TOPSITES" = 16 ] && ok "(A) --top-k has 16 read sites outside cli.h" \
-                     || no "(A) --top-k read sites moved 16 -> $TOPSITES: re-decide kShapingVerbs' honorsTopK column and re-pin this number"
+[ "$TOPSITES" = 17 ] && ok "(A) --top-k has 17 read sites outside cli.h" \
+                     || no "(A) --top-k read sites moved 17 -> $TOPSITES: re-decide kShapingVerbs' honorsTopK column and re-pin this number"
 # no OTHER file may read them: a third file would be a verb family this table has never heard of.
 # 2026-08-29 main.cpp split: src/verbs_*.h are SECTIONS of main.cpp's own TU (RIPWIRE_MAIN_TU-guarded),
 # so they count as main.cpp in this derivation — the counts above sweep them, the exclusion below too.
@@ -463,7 +468,7 @@ fprobeFor()
         --slice-flow=)   printf '%s' '--slice-flow=back' ;;
         --agent=)        printf '%s' '--agent=codex' ;;
         --export=)       printf '%s' '--export=cc.json' ;;
-        --quality-panel=) printf '%s' '--quality-panel=default' ;;
+        --quality-panel=) printf '%s' '--quality-panel=default' ;;  --quality-off=) printf '%s' '--quality-off=super-linear' ;;   # --quality-off= is a closed kind list: a bogus name refuses before any knob
         --limit=)        printf '%s' '--limit=3' ;;
         --offset=)       printf '%s' '--offset=1' ;;
         --max-file-size=) printf '%s' '--max-file-size=1M' ;;  --max-memory=) printf '%s' '--max-memory=8G' ;;

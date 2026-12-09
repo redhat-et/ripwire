@@ -458,8 +458,17 @@ JCLAUSE='tail order on this code question'
 jfor(){ "$BIN" "$1" --no-cache --for="$2" --legend="$3" 2>/dev/null </dev/null; }
 j1="$( jfor "$JX" "how does frob widget work" full )"; rj1=$?
 arm "J1 a code question over an index with a doc unit carries the clause" sh -c '[ "$1" = 0 ] && case "$2" in *"<tail"*) case "$2" in *"$3"*) exit 0;; esac;; esac; exit 1' _ "$rj1" "$j1" "$JCLAUSE"
-j1c="$( jfor "$JX" "how does frob widget work" compact )"; rj1c=$?
+# LEGEND-FLAG-BUDGET (12-04): a spelled --legend=compact --for is the default posture, whose page 1 carries the core legend
+# (definitions one pointer away), so J1c reads the whole compact legend with RIPWIRE_NO_CORE_LEGEND=1, as corelegendcheck does.
+# J1d holds the default page to the core-legend contract: the compact clause is on it, or it names the full-legend pointer and
+# --legend=last (the compact dialect, last) carries the clause.
+j1c="$( RIPWIRE_NO_CORE_LEGEND=1 jfor "$JX" "how does frob widget work" compact )"; rj1c=$?
 arm "J1c and its compact twin" sh -c '[ "$1" = 0 ] && case "$2" in *"t order: code files first"*) exit 0;; esac; exit 1' _ "$rj1c" "$j1c"
+j1d="$( "$BIN" "$JX" --no-cache --for="how does frob widget work" 2>/dev/null </dev/null )"; rj1d=$?
+j1l="$( jfor "$JX" "how does frob widget work" last )"; rj1l=$?
+arm "J1d the default page carries the clause or the full-legend pointer to a --legend=last page that does" sh -c '[ "$1" = 0 ] && [ "$3" = 0 ] || exit 1
+  case "$2" in *"t order: code files first"*) exit 0;; esac
+  case "$2" in *"FULL LEGEND (every definition): this call with the legend=last flag"*) case "$4" in *"t order: code files first"*) exit 0;; esac;; esac; exit 1' _ "$rj1d" "$j1d" "$rj1l" "$j1l"
 j2="$( jfor "$JX" "where is the frob widget documentation" full )"; rj2=$?
 arm "J2 a question asking for doc text does not (the plain order)" sh -c '[ "$1" = 0 ] && case "$2" in *"<tail"*) case "$2" in *"$3"*) exit 1;; esac; exit 0;; esac; exit 1' _ "$rj2" "$j2" "$JCLAUSE"
 j3="$( jfor "$JC" "how does frob widget work" full )"; rj3=$?

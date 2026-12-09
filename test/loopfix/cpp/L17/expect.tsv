@@ -1,0 +1,2 @@
+order	class	note
+-	carried-cursor	blind read row 7 (src/cppscopechain.h:420 headLabels): the inner loop starts at the outer cursor, which jumps past it

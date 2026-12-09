@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 #include "infra/Diagnostics.h"  // VALIDATE — the environment is external input
@@ -56,13 +57,47 @@ struct PageBudgetKnob
 // names; everything else is exploratory), read from the question's words, so every next= page re-derives it.
 // A page over its cap DEGRADES in a fixed order, each step only while it is still over (forpages.h budgetedPlan): (1) the core legend
 // leaves page 1 behind kFullLegendPointer, (2) bodies become pointer rows (forbodyptr.h), (3) rows are cut from the end at a row
-// boundary onto page 2 (the root's next=). Page 1 never holds a row today's page 1 does not.
+// boundary onto page 2 (the root's next=). Page 1 never holds a row today's page 1 does not. Step 3 never cuts the act line (<act
+// read=>, the reading instruction): when the row cut ends page 1 before it, page 1 still carries it, after its last row, and the cap
+// counts it, so one more row moves to page 2 instead (ACT-KEEP: on base 58289f5da the cut dropped it on 9 of 22 capped dev lookup pages).
 // MEASURED (FIRED + graded, dev-130, tmp/orch-1130/class-budget fire2): lookup 7000 B keeps every item at -50.8 % page-1 bytes.
-// EXPLORATORY IS NOT CAPPED (kExploratoryCapBytes 0 = today's page 1): a served cap lost items the emulation kept — 10000 B lost
-// 6 Complete / 15 items over 121 rows, 11000 B still 4 items on the first 51 (fire3; ld-cockroach-04 R1-R2, ld-envoy-05 R1 sit
-// deeper than the page's fixed block). Parked with that angle: rank the cut by item value, not by row order.
+// EXPLORATORY (EXPLORE-CAP-BUILD, owner 12-04): 10,000 B with the ORD cut order below (the plain cut held 12,000 B). Parked at 0
+// after fire3 (10000 B lost 6 Complete / 15 items over 121 rows);
+// re-measured on the 171 exploratory dev rows (EXPLORE-CAP stage 0 Q1, real arms + class-path emulation, then fired on this
+// build, tmp/orch-1204/explore-cap-build/RESULT.md): every item a cap moves off page 1 is on page 2, one next= away.
 inline constexpr std::size_t kLookupCapBytes      = 7000;
-inline constexpr std::size_t kExploratoryCapBytes = 0;   // 0 = no class cap: an exploratory page 1 keeps today's page 1 (parked)
+inline constexpr std::size_t kExploratoryCapBytes = 10000;
+
+// The exploratory cap this process serves: kExploratoryCapBytes, or RIPWIRE_EXPLORATORY_CAP=N bytes (a measurement arm). 0 is the
+// OFF switch: an exploratory page 1 is then byte-identical to the one served before the cap (classbudgetcheck (K)), the lookup cap
+// untouched. A value that is not one number is the default.
+// `name`'s number, or `fallback` when it is unset or not one number (external input: a bad value is the default).
+[[nodiscard]] inline std::uint64_t envNumberOr( const char* name, std::uint64_t fallback ) noexcept
+{
+    const EnvNumber knob = readEnvNumber( name );
+    return knob.set && VALIDATE( knob.parsed ) ? knob.value : fallback;
+}
+[[nodiscard]] inline std::size_t exploratoryCapBytes() noexcept
+{
+    return static_cast<std::size_t>( envNumberOr( "RIPWIRE_EXPLORATORY_CAP", kExploratoryCapBytes ) );
+}
+
+// EXPLORE-CAP-BUILD ORD: how an exploratory page 1 that must cut rows orders what it keeps (verbs_for.h serveForPage). kOrderNamed:
+// the question-sites block keeps only its entries naming a file or word page 1 lacks (forqsites.h keepAbsentSites), and the tail rows
+// page 1 holds put rows of files the page already names first (foranswerfirst.h capOrderTail); kOrderSites then rows of a file the
+// question's own words occur in; kOrderTerms then rows whose path or symbols carry a question word; kOrderDiverse puts the rows of a
+// file the page already names LAST instead (a file not yet on the page first); kOrderQsOff moves the whole question-sites block from
+// a page 1 that cuts rows to page 2 (stage 0 QSOFF; page 1's deferred= names it), instead of keepAbsentSites' thinning. Measured on
+// the 171 exploratory dev rows at 10,000 B, page 3 followed: the default (named + sites + qs-off) keeps 120 Complete rows on page 1,
+// the plain cut 117, the plain 12,000 B cut 120 (tmp/orch-1204/explore-cap-build/RESULT.md). RIPWIRE_CAP_ORDER=0 is the OFF
+// switch: the plain cut, byte for byte; RIPWIRE_CAP_ORDER=N serves the bits of N (a measurement arm). Unset, or not one number:
+// kCapOrderDefault. A lookup page keeps its own order (step 3a).
+inline constexpr unsigned kOrderNamed = 1, kOrderTerms = 2, kOrderSites = 4, kOrderDiverse = 8, kOrderQsOff = 16;
+inline constexpr unsigned kCapOrderDefault = kOrderNamed | kOrderSites | kOrderQsOff;
+[[nodiscard]] inline unsigned capOrderBits() noexcept
+{
+    return static_cast<unsigned>( envNumberOr( "RIPWIRE_CAP_ORDER", kCapOrderDefault ) & ( kOrderNamed | kOrderTerms | kOrderSites | kOrderDiverse | kOrderQsOff ) );
+}
 
 // ON by default (ship-ON rule: the sealed verdict runs on the lane branch). RIPWIRE_CLASS_BUDGET=0 turns it off: every answer is then
 // byte-identical to the one served before the class budget existed (test/classbudgetcheck.sh (O)). Any other value, or unset, is on.
@@ -73,7 +108,7 @@ inline constexpr std::size_t kExploratoryCapBytes = 0;   // 0 = no class cap: an
     return !knob.isZero();
 }
 // The cap page 1 of `lookup`'s class is held to; 0 when the class budget does not apply (off, the page budget not at its default, or
-// an exploratory question while kExploratoryCapBytes is 0).
+// an exploratory question under RIPWIRE_EXPLORATORY_CAP=0).
 [[nodiscard]] inline std::size_t classCapBytes( bool lookup ) noexcept
 {
     const PageBudgetKnob knob = pageBudgetKnob();
@@ -82,7 +117,7 @@ inline constexpr std::size_t kExploratoryCapBytes = 0;   // 0 = no class cap: an
     {
         return 0;
     }
-    return lookup ? kLookupCapBytes : kExploratoryCapBytes;
+    return lookup ? kLookupCapBytes : exploratoryCapBytes();
 }
 // The posture this process serves, as --version discloses it (classbudget=): on only where it applies.
 [[nodiscard]] inline std::string_view defaultClassBudgetName() noexcept { return classCapBytes( true ) > 0 ? "on" : "off"; }

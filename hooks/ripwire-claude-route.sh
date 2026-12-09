@@ -18,7 +18,7 @@
 # The round cannot separate the three, and the registration says so.
 #
 # THE ARM IS THE METER'S ARM, NOT A SECOND COIN FLIP. It resolves `arm` exactly as meter_init() in
-# hooks/ripwire-nudge.sh does — env over `meter.conf` over the `auto` default (issue #381; it was `treatment`), with the literal
+# hooks/ripwire-nudge.sh does — env over `meter.conf` over the `treatment` default (`auto` 2026-10-07 to 2026-12-07, issue #381), with the literal
 # `auto` selecting the same stable session-id hash — so a session lands on the SAME side in both
 # instruments and the two logs join on session_hash. A control session runs the classifier, writes the
 # identical row and the identical pending file, and injects NOTHING; its adoption-within-two number is
@@ -53,11 +53,13 @@ meter_home()
     [ "${RIPWIRE_ROUTE_METER:-1}" != 0 ] || return 1
     meterHome="${RIPWIRE_HOME:-${HOME:+$HOME/.ripwire}}"
     [ -n "$meterHome" ] || return 1
-    mkdir -p "$meterHome/routing-pending" 2>/dev/null || return 1
+    [ -d "$meterHome/routing-pending" ] || mkdir -p "$meterHome/routing-pending" 2>/dev/null || return 1
     routingLog="$meterHome/routing.jsonl"
     # A session that ends before two ripwire calls leaves its pending file behind; expire the strays so
-    # routing-pending/ never accumulates unboundedly. Best-effort, like everything else here.
-    find "$meterHome/routing-pending" -type f -name '*.json' -mtime +7 -delete 2>/dev/null || true
+    # routing-pending/ never accumulates unboundedly. Best-effort, like everything else here. On one prompt in 32
+    # (ROUTE-HOOK-DELIVER): every external command this hook starts costs 60-200 ms on a machine whose endpoint agent
+    # checks each exec, and a week-old stray does not need sweeping on every prompt to stay bounded.
+    [ $(( RANDOM % 32 )) != 0 ] || find "$meterHome/routing-pending" -type f -name '*.json' -mtime +7 -delete 2>/dev/null || true
 }
 
 hash_text()
@@ -72,6 +74,7 @@ hash_text()
 #      ANY other value, including a hash that does not come back as a plain integer, reads as
 #      `treatment`. That last clause is why a broken `cksum` cannot silently invent a third population.
 route_arm="treatment"
+# An optional second argument is SESSION's cksum, already computed by the caller: the same number, one child fewer.
 resolve_arm()
 {
     _ra_conf=""
@@ -86,13 +89,14 @@ resolve_arm()
             case "$_ra_k" in arm) _ra_conf="$_ra_v" ;; esac
         done < "$_ra_home/meter.conf"
     fi
-    # UNSET (no env, no `arm=` in meter.conf) is `auto`, not `treatment` (issue #381): the shipped default
-    # used to put every session on treatment, so the pre-registered treatment-minus-control difference could
-    # never be computed. An explicit `treatment` stays the opt-out; any OTHER value still reads as treatment.
-    case "${RIPWIRE_METER_ARM:-${_ra_conf:-auto}}" in
+    # UNSET (no env, no `arm=` in meter.conf) is `treatment` again (ROUTE-HOOK-DELIVER, owner 2026-12-07): the
+    # `auto` default of issue #381 withheld the route from about half of all sessions. An explicit `auto` (or
+    # `control`) keeps the experiment; any OTHER value still reads as treatment.
+    case "${RIPWIRE_METER_ARM:-${_ra_conf:-treatment}}" in
         control) route_arm="control" ;;
         auto)
-            _ra_h="$( printf '%s' "$1" | cksum 2>/dev/null | cut -d' ' -f1 )"
+            _ra_h="${2-}"
+            [ -n "$_ra_h" ] || _ra_h="$( printf '%s' "$1" | cksum 2>/dev/null | cut -d' ' -f1 )"
             case "$_ra_h" in
                 ''|*[!0-9]*) route_arm="treatment" ;;
                 *) if [ "$(( _ra_h % 100 ))" -lt 50 ]; then route_arm="control"; else route_arm="treatment"; fi ;;
@@ -341,8 +345,23 @@ fi
 # The UserPromptSubmit arm.
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
 command -v ripwire >/dev/null 2>&1 || exit 0
-prompt="$( printf '%s' "$input" | jq -r '.prompt // .user_prompt // .input // empty' 2>/dev/null )"
-cwd="$( printf '%s' "$input" | jq -r '.cwd // .workdir // empty' 2>/dev/null )"
+# EXEC BUDGET (ROUTE-HOOK-DELIVER, 2026-12-06). This arm runs under an 8 s timeout, and the L4 0.7.1 sessions measured it
+# timing out in 20/48 and 72/74 sessions: on a machine whose endpoint agent checks every exec, each external command
+# costs 60-200 ms under load, and the arm used to start about forty of them (jq per field, cksum|cut per hash, sed,
+# grep, head, date, wc, tr, a `ripwire --help` probe) around the classifier. So every field below comes from ONE jq
+# child, each hash from one cksum, the meter row, the pending record and the injected context from one more jq, and
+# what bash can do itself (byte length, the XML attribute reads) it does. `$( … )` drops trailing newlines, and so
+# do the reads below, so every value is the one the per-field `jq -r` calls produced.
+fields="$( printf '%s' "$input" | jq -r '[ ( .prompt // .user_prompt // .input // empty ), ( .cwd // .workdir // empty ),
+                                            ( .session_id // .conversation_id // empty ) ] as [ $p, $c, $s ]
+                                          | "prompt=\( $p // "" | tostring | @sh )\ncwd=\( $c // "" | tostring | @sh )\nsession=\( $s // "" | tostring | @sh )"' 2>/dev/null )" || exit 0
+prompt=""; cwd=""; session=""
+eval "$fields" 2>/dev/null || exit 0
+nl='
+'
+while [ "${prompt%"$nl"}" != "$prompt" ]; do prompt="${prompt%"$nl"}"; done
+while [ "${cwd%"$nl"}" != "$cwd" ]; do cwd="${cwd%"$nl"}"; done
+while [ "${session%"$nl"}" != "$session" ]; do session="${session%"$nl"}"; done
 [ -n "$prompt" ] && [ -n "$cwd" ] && [ -d "$cwd" ] || exit 0
 # Route only inside a git work tree (issue #327). Outside one `--help-task` has no file list from git and
 # walks the whole tree under cwd: a session started in $HOME measured over 30 s for one prompt, past the
@@ -351,26 +370,52 @@ cwd="$( printf '%s' "$input" | jq -r '.cwd // .workdir // empty' 2>/dev/null )"
 # The answer must be `true`, not only exit 0: a bare repository, or a cwd inside a `.git` directory, prints
 # `false` with status 0, and routing there would walk git's own metadata.
 # The hook answers for the JSON cwd, so git's repository-selection variables inherited from the caller are
-# cleared first (git's own list, plus GIT_DIR/GIT_WORK_TREE if git cannot print it). With GIT_DIR exported,
+# cleared first (git's own list, written out: `git rev-parse --local-env-vars` was one more exec on every prompt and
+# prints this same set on git 2.50). With GIT_DIR exported,
 # `git -C "$cwd"` answers for THAT repository: a non-git cwd reads `true` and routes, and the classifier,
 # which runs git too, would read that repository's file list instead of the cwd's.
-# shellcheck disable=SC2046 # word splitting is intended: one variable name per word
-unset $( git rev-parse --local-env-vars 2>/dev/null ) GIT_DIR GIT_WORK_TREE
-insideWorkTree="$( git -C "$cwd" rev-parse --is-inside-work-tree 2>/dev/null )" || exit 0
-[ "$insideWorkTree" = true ] || exit 0
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR \
+      GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE \
+      GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR GIT_INTERNAL_SUPER_PREFIX
+# The question is answered with stat calls, git's own discovery walk, where the cwd is absolute (Claude Code sends it
+# absolute): `/usr/bin/git` is Apple's xcrun shim, and the child measured 0.27-0.82 s per prompt on the L4 machine. Walking
+# up from cwd, the first directory that holds a `.git` (directory, or the file a linked worktree or submodule has) makes
+# cwd a work tree; reaching a directory that IS a git directory first (HEAD, objects/, refs/: a bare repository, or a
+# `.git` itself), or a cwd with a `.git` component, makes it not one; the root with neither, too. A relative cwd still
+# asks git. Where the two could disagree (a `.git` file naming a removed gitdir, safe.directory), the classifier runs
+# under its deadline and its own git calls fail closed.
+rw_in_work_tree()
+{
+    _wt="$1"
+    case "$_wt/" in */.git/*) return 1 ;; esac
+    while :
+    do
+        [ -e "$_wt/.git" ] && return 0
+        [ -f "$_wt/HEAD" ] && [ -d "$_wt/objects" ] && [ -d "$_wt/refs" ] && return 1
+        case "$_wt" in ''|/) return 1 ;; esac
+        _wt="${_wt%/*}"
+    done
+}
+case "$cwd" in
+    /*) rw_in_work_tree "${cwd%/}" || exit 0 ;;
+    *)  insideWorkTree="$( git -C "$cwd" rev-parse --is-inside-work-tree 2>/dev/null )" || exit 0
+        [ "$insideWorkTree" = true ] || exit 0 ;;
+esac
 # #350: a home directory, a filesystem root or a system tree is nobody's project, whatever git says about it (a
 # dotfiles repository makes $HOME a work tree), so a background hook never crawls one: exit silently. The rule is the
 # binary's own (src/rootguard.h), not a second list here — run from that directory with no root, ripwire answers
 # "no project root" for exactly those directories and prints its plain usage anywhere else. One exec, no crawl, and
 # only inside a work tree: it follows the test above, so a non-git cwd never reaches even this bare call.
-if ( cd "$cwd" 2>/dev/null && ripwire 2>&1 >/dev/null ) | grep -q 'no project root'; then
-    exit 0
-fi
-session="$( printf '%s' "$input" | jq -r '.session_id // .conversation_id // empty' 2>/dev/null )"
+guard="$( cd "$cwd" 2>/dev/null && ripwire 2>&1 >/dev/null )"
+case "$guard" in *'no project root'*) exit 0 ;; esac
 
 # A very long prompt is a paste, not a task description, and `--help-task` is not built to read one.
 # Bailing keeps the classifier's measured precision meaningful rather than extrapolated.
-promptBytes="$( printf '%s' "$prompt" | wc -c | tr -d ' ' )"
+# ${#prompt} counts characters in a UTF-8 locale and bytes under LC_ALL=C: the byte count `wc -c` gave, with no child.
+# LC_ALL is put back exactly as it came (unset stays unset), so the lead strip below reads the caller's locale.
+if [ -n "${LC_ALL+set}" ]; then lcAll="$LC_ALL"; LC_ALL=C; promptBytes="${#prompt}"; LC_ALL="$lcAll"
+else LC_ALL=C; promptBytes="${#prompt}"; unset LC_ALL
+fi
 case "$promptBytes" in ''|*[!0-9]*) exit 0;; esac
 [ "$promptBytes" -le 8192 ] || exit 0
 
@@ -436,16 +481,26 @@ then
 fi
 
 # Issue #594 (@WingedGuardian): a cold index outlived the harness's hook timeout, was killed, saved no cache, and timed
-# out every prompt after it. --deadline-ms answers in time or abstains by the deadline while the binary itself finishes
-# the index in the background (src/helpdeadline.h); it is passed only to a binary whose --help lists it, so an older one
-# runs exactly as before. 6000 ms leaves the 8 s timeout room for the rest of this hook.
-route="$( ripwire "$cwd" --help-task="$prompt" $( ripwire --help 2>/dev/null | grep -q -- '--deadline-ms=' && echo --deadline-ms=6000 ) 2>/dev/null )" || exit 0
+# out every prompt after it. --deadline-ms answers in time or abstains by the deadline (src/helpdeadline.h).
+# ROUTE-HOOK-DELIVER (2026-12-06): 6000 ms assumed the rest of this hook costs under a second; on the L4 machine it cost
+# 3-5 s, so the 8 s timeout killed the hook before it printed in 72/74 sessions. The deadline is now what keeps the whole
+# hook inside ~2 s: a warm root answers well inside it, and a root with no index yet abstains at once while its index is
+# built in the background (helpdeadline.h), so the next prompt is warm. No `ripwire --help` probe either (one more exec
+# per prompt): the installer registers this file from the install that ships the binary, and a binary too old for
+# --deadline-ms refuses the flag, which reads as a silent abstain below, never a blocked prompt.
+route="$( ripwire "$cwd" --help-task="$prompt" --deadline-ms=1500 2>/dev/null )" || exit 0
 # The root's ATTRIBUTE, not a byte prefix: since the compact legend became the CLI default (L1) the root reads
 # <task-route schema="ripwire.help-task/v1" status=…>, and an older binary still prints status= first. Both match.
 status=abstain
 [[ "$route" =~ \<task-route[^\>]*\ status=\"recommend\" ]] && status=recommend
 
-resolve_arm "${session:-prompt}"
+# Both checksums in ONE cksum child (it prints one `CRC LENGTH NAME` line per operand, in order). The session's is also
+# the arm's hash; a prompt with no session id hashes `prompt:<prompt checksum>` as before, which needs a second child.
+promptHash=""; sessionHash=""
+{ read -r promptHash _ _; read -r sessionHash _ _; } < <( cksum <( printf '%s' "$prompt" ) <( printf '%s' "${session:-prompt}" ) 2>/dev/null )
+case "$promptHash" in ''|*[!0-9]*) promptHash="$( hash_text "$prompt" )" ;; esac
+armHash="$sessionHash"
+resolve_arm "${session:-prompt}" "$armHash"
 
 # Best-effort route meter. It records enough to evaluate coverage and adoption while deliberately
 # making prompt recovery impossible from this log: a checksum and a byte length, never the text, and a
@@ -454,46 +509,59 @@ resolve_arm "${session:-prompt}"
 #
 # `agent` separates these rows from hooks/ripwire-codex-route.sh's, which share this file and carry no
 # arm: an analysis that pooled them would put an un-armed population into the treatment side.
+#
+# `router:"prompt"` (2026-09-03) distinguishes this row from hooks/ripwire-claude-toolroute.sh's
+# `router:"toolcall"` rows, the second router arm pre-registered in docs/EVALS.md -- both routers
+# share this same log (one file, one contamination surface), and bench/routing_ab_report.py reads
+# `router` and reports each SEPARATELY; the two are never pooled into one A/B readout.
+meter=0
 if meter_home; then
-    # `router:"prompt"` (2026-09-03) distinguishes this row from hooks/ripwire-claude-toolroute.sh's
-    # `router:"toolcall"` rows, the second router arm pre-registered in docs/EVALS.md -- both routers
-    # share this same log (one file, one contamination surface), and bench/routing_ab_report.py reads
-    # `router` and reports each SEPARATELY; the two are never pooled into one A/B readout.
-    promptHash="$( hash_text "$prompt" )"
-    [ -n "$session" ] || session="prompt:$promptHash"
-    sessionHash="$( hash_text "$session" )"
-    intent="$( printf '%s' "$route" | sed -n 's/.*<choice intent="\([^"]*\)".*/\1/p' | head -1 )"
-    # The first flag AFTER the root's open tag: an abstain's root carries next="--for=…" (HELP-TASK-ROUTE (a)), which is a
-    # follow-up, not a recommendation, so an abstain row keeps recommended="" as before.
-    recommended="$( printf '%s' "${route#*<task-route*>}" | grep -oE -- '--[a-z0-9-]+' | head -1 )"
-    now="$( date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || true )"
-    jq -cn --arg at "$now" --arg status "$status" --arg intent "$intent" --arg hash "$promptHash" \
-        --arg sessionHash "$sessionHash" --arg recommended "$recommended" --arg arm "$route_arm" \
-        --argjson bytes "$promptBytes" \
-        '{v:2,at:$at,agent:"claude",router:"prompt",event:"UserPromptSubmit",status:$status,intent:$intent,
-          recommended:$recommended,arm:$arm,session_hash:$sessionHash,prompt_hash:$hash,
-          prompt_bytes:$bytes}' >>"$routingLog" 2>/dev/null || true
-
-    # The pending file is written in BOTH arms. That is the whole design: the control arm's
-    # adoption-within-two is the counterfactual the band is measured against, and it cannot exist if
-    # only treatment sessions are observed.
-    pending="$meterHome/routing-pending/$sessionHash.json"
-    rm -f "$pending"
-    if [ "$status" = recommend ] && [ -n "$recommended" ]; then
-        tmp="$pending.$$.tmp"
-        jq -cn --arg sessionHash "$sessionHash" --arg promptHash "$promptHash" --arg intent "$intent" \
-            --arg recommended "$recommended" --arg arm "$route_arm" \
-            '{v:2,agent:"claude",session_hash:$sessionHash,prompt_hash:$promptHash,intent:$intent,
-              recommended:$recommended,arm:$arm,remaining:2}' \
-            >"$tmp" 2>/dev/null && mv "$tmp" "$pending"
-    fi
+    meter=1
+    [ -n "$session" ] || { session="prompt:$promptHash"; sessionHash="$( hash_text "$session" )"; }
 fi
-
-[ "$status" = recommend ] || exit 0
-[ "$route_arm" = control ] && exit 0
+intent=""
+[[ "$route" =~ \<choice\ intent=\"([^\"]*)\" ]] && intent="${BASH_REMATCH[1]}"
+# The first flag AFTER the root's open tag: an abstain's root carries next="--for=…" (HELP-TASK-ROUTE (a)), which is a
+# follow-up, not a recommendation, so an abstain row keeps recommended="" as before.
+recommended=""
+afterRoot="${route#*<task-route*>}"
+[[ "$afterRoot" =~ --[a-z0-9-]+ ]] && recommended="${BASH_REMATCH[0]}"
+inject=0
+[ "$status" = recommend ] && [ "$route_arm" != control ] && inject=1
 
 # printf, not an inline \n: inside double quotes the shell keeps \n as two literal characters, and the
 # injected context then carries a visible backslash-n instead of a line break.
-context="$( printf '%s\n%s' 'Ripwire produced a confidence-gated CLI recommendation before tool selection. Prefer it when it answers the task (add --legend=full if a definition is unclear); continue beyond it when implementation or verification still needs more evidence.' "$route" )"
-jq -cn --arg context "$context" \
-    '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$context}}' 2>/dev/null || exit 0
+context="$( printf '%s\n%s' 'Ripwire produced a confidence-gated CLI recommendation before tool selection. Prefer it when it answers the task (add --legend=full only after an answer leaves a definition unclear); continue beyond it when implementation or verification still needs more evidence.' "$route" )"
+# ONE jq child writes all three lines: the meter row (its `at` is jq's own clock: the `date -u` format, no `date`
+# child), the pending record (or null), and the hook's JSON answer (or null). jq -c never prints a raw newline inside
+# a value, so each is exactly one line.
+out="$( jq -cn --arg status "$status" --arg intent "$intent" --arg hash "$promptHash" \
+        --arg sessionHash "$sessionHash" --arg recommended "$recommended" --arg arm "$route_arm" \
+        --argjson bytes "$promptBytes" --argjson meter "$meter" --argjson inject "$inject" --arg context "$context" \
+        'if $meter == 1 then {v:2,at:(now|todate),agent:"claude",router:"prompt",event:"UserPromptSubmit",status:$status,
+            intent:$intent,recommended:$recommended,arm:$arm,session_hash:$sessionHash,prompt_hash:$hash,
+            prompt_bytes:$bytes} else null end,
+         if $meter == 1 and $status == "recommend" and $recommended != "" then {v:2,agent:"claude",session_hash:$sessionHash,
+            prompt_hash:$hash,intent:$intent,recommended:$recommended,arm:$arm,remaining:2} else null end,
+         if $inject == 1 then {hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$context}} else null end' \
+        2>/dev/null )" || exit 0
+rowLine=""; pendingLine=""; answerLine=""
+{ IFS= read -r rowLine; IFS= read -r pendingLine; IFS= read -r answerLine; } <<EOF_OUT
+$out
+EOF_OUT
+if [ "$meter" = 1 ]; then
+    [ "$rowLine" = null ] || printf '%s\n' "$rowLine" >>"$routingLog" 2>/dev/null || true
+    # The pending file is written in BOTH arms. That is the whole design: the control arm's
+    # adoption-within-two is the counterfactual the band is measured against, and it cannot exist if
+    # only treatment sessions are observed. A stale record is removed first, as before; `rm` runs only when there is one.
+    pending="$meterHome/routing-pending/$sessionHash.json"
+    [ ! -e "$pending" ] || rm -f "$pending"
+    if [ "$pendingLine" != null ] && [ -n "$pendingLine" ]; then
+        # One write(2) of one short line, and its only reader (--observe, on a later PreToolUse) runs after this hook
+        # has exited: no temp file and `mv` child are needed for it to read whole.
+        printf '%s\n' "$pendingLine" >"$pending" 2>/dev/null || true
+    fi
+fi
+[ "$inject" = 1 ] && [ "$answerLine" != null ] && [ -n "$answerLine" ] || exit 0
+printf '%s\n' "$answerLine"
+exit 0

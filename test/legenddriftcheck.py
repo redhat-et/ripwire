@@ -53,11 +53,14 @@ def run_ripwire_verb(binary_path, corpus_path, verb_and_args):
     """Run ripwire with a specific verb and return XML output."""
     try:
         cmd = [binary_path, corpus_path] + verb_and_args
+        # LEGEND-FULL-LEAK (2026-12-06): over the class cap, --for --legend=full is served the default page and its core legend
+        # (legendfullcapcheck), so the class cap is off here: the suite keeps reading the FULL legend's prose.
         result = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
-            timeout=60
+            timeout=60,
+            env=dict(os.environ, RIPWIRE_CLASS_BUDGET="0")
         )
         return result.stdout, None
     except subprocess.TimeoutExpired:

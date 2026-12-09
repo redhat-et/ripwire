@@ -1159,18 +1159,7 @@ bool kotlinStringsNestTooDeep( std::string_view bytes ) noexcept
 // LAST byte the literal consumed (the caller's ++i steps past it), or npos when the window ends inside
 // the literal (the caller stops scanning — the truncation-honesty case above).
 //
-// Ordinary "…" / '…' with backslash escapes. An unterminated-on-line literal returns the newline's own
-// index, so the scan RESUMES on the next line — a lone quote in broken code must not mask the rest of
-// the window.
-std::size_t sniffSkipQuoted( std::string_view head, std::size_t openIndex, char quote ) noexcept
-{
-    for( std::size_t i = openIndex + 1; i < head.size(); ++i )
-    {
-        if( head[ i ] == '\\' ) { ++i; continue; }                   // skip the escaped char (incl. \")
-        if( head[ i ] == quote || head[ i ] == '\n' ) { return i; }
-    }
-    return std::string_view::npos;
-}
+// Ordinary "…" / '…' with backslash escapes: namesplit::skipQuoted (shared with quality.h's documentation line rule).
 
 // R"delim( … )delim" — no escapes, so skip to its exact closing sequence, allocation-free (rIndex names
 // the R; the prefix letters u8/u/U/L before it are plain identifier chars to this scan and need no
@@ -1208,9 +1197,9 @@ std::size_t sniffSkipMaskedRegion( std::string_view head, std::size_t i ) noexce
     if( c == '/' && next == '/' ) { return head.find( '\n', i + 2 ); }
     if( c == '/' && next == '*' ) { const std::size_t close = head.find( "*/", i + 2 ); return ( close == npos ) ? npos : close + 1; }
     if( c == 'R' && next == '"' ) { return sniffSkipRawString( head, i ); }
-    if( c == '"' )                { return sniffSkipQuoted( head, i, '"' ); }
+    if( c == '"' )                { return namesplit::skipQuoted( head, i, '"' ); }
     const bool identBefore = i > 0 && ( std::isalnum( static_cast<unsigned char>( head[ i - 1 ] ) ) || head[ i - 1 ] == '_' );
-    if( c == '\'' && !identBefore ) { return sniffSkipQuoted( head, i, '\'' ); }
+    if( c == '\'' && !identBefore ) { return namesplit::skipQuoted( head, i, '\'' ); }
     return i;
 }
 

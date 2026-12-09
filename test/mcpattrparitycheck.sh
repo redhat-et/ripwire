@@ -128,7 +128,10 @@ def cliAt( corpus, args ):
     # operand asks for full too — unless the arm spells its own --legend=, or reads --json (no XML legend).
     if not any( a.startswith( "--legend=" ) or a == "--json" for a in args ):
         args = args + [ "--legend=full" ]
-    return subprocess.run( [ BIN, corpus ] + args, capture_output = True, text = True ).stdout
+    # LEGEND-FULL-LEAK (2026-12-06): over the class cap a --for --legend=full call is served the default PAGE (legendfullcapcheck);
+    # the unpaged full answer these twins compare with the MCP payload is the class-cap-off one, so --legend=full runs turn it off.
+    env = dict( os.environ, RIPWIRE_CLASS_BUDGET = "0" ) if "--legend=full" in args else None
+    return subprocess.run( [ BIN, corpus ] + args, capture_output = True, text = True, env = env ).stdout
 
 def cli( args ):
     return cliAt( ROOT, args )
@@ -277,13 +280,12 @@ if jDef is not None and jFull is not None:
     check( cliStale is not None and cliStale == jDef.get( "stale" ) == jFull.get( "stale" ),
            "COUNT: stale= agrees on the CLI (%r), MCP default (%r) and show_stale=true (%r)" % ( cliStale, jDef.get( "stale" ), jFull.get( "stale" ) ) )
     mcpFolds = "stale_by_kind" in jDef
-    # the twin folds only where the CLI does, and declines only where its JSON fold would not PAY (foldPays: < 75 % of the bytes)
+    # the twin folds exactly where the CLI does — always, whatever it saves (STALE-ACK-FOLD, owner 12-06 "always fold stale acks")
     cut      = qdFull.rfind( '"sa":[' )
     predict  = qdFull[ :cut ] + '"stale_by_kind":"' + ( mKinds.group( 1 ) if mKinds else "" ) + '","stale_next":"show_stale=true"}'
-    jsonPays = bool( mKinds ) and cut >= 0 and len( predict.encode() ) * 100 < len( qdFull.encode() ) * 75
-    check( mcpFolds == jsonPays and ( not mcpFolds or qdMcp == predict ),
-           "COUNT: the MCP default folds exactly when the CLI does AND the JSON fold pays, into the predicted bytes (cli=%s pays=%s mcp=%s)"
-           % ( bool( mKinds ), jsonPays, mcpFolds ) )
+    cliFolds = bool( mKinds ) and cut >= 0
+    check( mcpFolds == cliFolds and ( not mcpFolds or qdMcp == predict ),
+           "COUNT: the MCP default folds exactly when the CLI does, into the predicted bytes (cli=%s mcp=%s)" % ( cliFolds, mcpFolds ) )
     if mcpFolds:
         check( "sa" not in jDef and jDef.get( "stale_next" ) == "show_stale=true",
                "COUNT: a folded twin drops sa and names show_stale=true in stale_next (got %r)" % ( jDef.get( "stale_next" ), ) )
@@ -347,7 +349,7 @@ else:
     # walk cache's key, so no other run is served this prefix). Unforced, history_unread rides the CLI root only on a runner slow
     # enough to hit the 20 s clock, and this arm flaked red there (#688). Premise first: the cut root must carry it (else vacuous).
     forCutXml = subprocess.run( [ BIN, ROOT, "--for=pagerank power iteration", "--signatures-only", "--legend=full" ], capture_output = True,
-                                text = True, env = dict( os.environ, RIPWIRE_GIT_WALK_COMMITS = "1" ) ).stdout
+                                text = True, env = dict( os.environ, RIPWIRE_GIT_WALK_COMMITS = "1", RIPWIRE_CLASS_BUDGET = "0" ) ).stdout
     forCutRoot = xmlRootAttrs( forCutXml, "ctx" ) or set()
     check( "history_unread" in forCutRoot, "for root, walk cut at 1 commit: premise: the CLI root carries history_unread (got %s)" % ",".join( sorted( forCutRoot ) ) )
     report( "for root, walk cut at 1 commit", forCutRoot, xmlRootAttrs( forMcp, "ctx" ) or set(), declaredLens( forMcp ) )
@@ -437,8 +439,15 @@ print( "=== DIALECT: a verb's XML root vs its own --json / --format=columnar ===
 
 impXml = cli( [ "--impact=escapeXml" ] )
 impCol = cli( [ "--impact=escapeXml", "--format=columnar" ] )
-report( "impact columnar root", xmlRootAttrs( impXml, "impact" ) or set(),
-        ( xmlRootAttrs( impCol, "impact" ) or set() ), declaredLens( impCol ) )
+# rows_next= (IMPACT-POINTER-TAIL, verb-cap c8ddcad51/647286967) is the call that serves the XML page 1's <t sym=> pointer rows (rows
+# 11-40) as full <s> rows. It says something ONLY about those pointer rows, which only the XML page-1 fold prints, so like a QUALIFIES
+# entry it is owed only by a twin that prints pointer rows: exempt while the columnar answer has none (it lists every row in columns).
+impColRoot = xmlRootAttrs( impCol, "impact" ) or set()
+impXmlRoot = xmlRootAttrs( impXml, "impact" ) or set()
+colPointers = re.findall( r'<t p="[^"]*" sym="', stripComments( impCol ) )
+check( "rows_next" in impXmlRoot, "impact XML root carries rows_next= (the exemption below has a subject: %s)" % ( "yes" if "rows_next" in impXmlRoot else "NO" ) )
+report( "impact columnar root", impXmlRoot - ( { "rows_next" } if not colPointers else set() ),
+        impColRoot, declaredLens( impCol ) )
 
 # --for --json: the XML carries <compose>/<field> and <d …>/<doc> sections; --help promises "SAME content",
 # so every CHILD ELEMENT of the XML form maps to a JSON key (or is declared on the root).

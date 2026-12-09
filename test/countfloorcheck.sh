@@ -596,7 +596,10 @@ echo "=== N: every new attribute is defined where it rides ==="
 for dialect in compact full; do
     L_A="$( run c --safe-delete=cell --legend=$dialect )"; L_C="$( run c --safe-delete=width_of --legend=$dialect )"
     L_E="$( run py --grep=APP_BACKEND_ENV --legend=$dialect )"
-    L_K="$( run tsl '--for=which router classes implement the Router interface' --legend=$dialect )"
+    # LEGEND-FLAG-BUDGET (12-04): a spelled --legend=compact --for is the default posture, whose page 1 carries the core legend
+    # (definitions one pointer away), so L_K reads the whole legend with RIPWIRE_NO_CORE_LEGEND=1, as corelegendcheck does; (N/core)
+    # below holds the default page to the core-legend contract.
+    L_K="$( RIPWIRE_NO_CORE_LEGEND=1 run tsl '--for=which router classes implement the Router interface' --legend=$dialect )"
     L_P="$( run pc --grep=PC_TABLE_MARK --legend=$dialect )"; L_PN="$( run pc --grep=PC_NAMED_MARK --legend=$dialect )"
     for pair in "L_A:callers_floor=" "L_A:uses_floor=" "L_A:unmodelled" "L_C:sites_at=" "L_E:callers_floor=" "L_E:floor_next=" \
                 "L_K:implementors_floor=" "L_K:shown_implementors=" "L_K:floor_next=" "L_P:vals=" "L_P:p= beside vals=" "L_PN:reads=" "L_PN:reads_at="; do
@@ -604,6 +607,15 @@ for dialect in compact full; do
         comments "${!var}" | grep -qF -- "$term" \
             && ok "(N/$dialect) $term defined in the legend of the $var answer" || no "(N/$dialect) $term is not defined in the $var legend"
     done
+done
+# (N/core) the default --for page defines each L_K term itself, or names the full-legend pointer and --legend=last defines it
+L_KD="$( run tsl '--for=which router classes implement the Router interface' )"
+L_KL="$( run tsl '--for=which router classes implement the Router interface' --legend=last )"
+for term in implementors_floor= shown_implementors= floor_next=; do
+    if comments "$L_KD" | grep -qF -- "$term"; then ok "(N/core) $term defined on the default L_K page itself"
+    elif comments "$L_KD" | grep -qF 'FULL LEGEND (every definition): this call with the legend=last flag' && comments "$L_KL" | grep -qF -- "$term"; then
+        ok "(N/core) the default L_K page points at the full legend, and --legend=last defines $term"
+    else no "(N/core) $term: the default L_K page neither defines it nor points at a --legend=last page that does"; fi
 done
 OUT_N="$( run c --safe-delete=helper_dead --legend=compact )"
 [ -n "$( root_tag "$OUT_N" safe-delete )" ] || no "(N) premise: no <safe-delete> answer for helper_dead (an empty answer must not read as present-only)"

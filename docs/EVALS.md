@@ -21,7 +21,7 @@ section, and it is not an afterthought.
 | **Co-change / known-item evals** | `--eval`, `--eval-retrieval` (see `bench/ANSWERQUALITY.md`) | Whether the tool surfaces the other files a real historical commit touched; and known-item retrieval across four rankers. |
 | **Ensemble calibration harness** | `bench/ensemblecal/` | Whether `--ensemble`'s four evidence families are actually orthogonal, how often each fires, how stable each is across commits — and the preset ladder derived from that (§9). |
 | **Differential argv harness** | `test/argvdiffcheck.sh` | That a refactor changed *nothing observable*: two binaries, every argv vector, stdout + stderr + exit code byte-identical. |
-| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 993 gate scripts (counts snapshot 2026-12-02) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
+| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 1028 gate scripts (counts snapshot 2026-12-07) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
 | **`--quality-delta`** | `src/quality.h` | Ten measured code-quality failure modes, reported only where a change made them worse. |
 
 ### The labeling protocol (why the held-out eval is allowed to disagree with the ranker)
@@ -426,6 +426,84 @@ commit, local Release build with profile-guided optimization), codegraph 1.6.2, 
 repository for now. The rule at the top of this file asks for an in-repo pin, and these numbers do not have one yet.
 Treat them as reported, not yet reproducible from this checkout, until the harness is committed.
 
+## 2c. ripwire 0.7.1 against 0.7.0 (measured 2026-12-05)
+
+ripwire's column in the README's speed and memory tables, and what changed from 0.7.0, verb by verb. Both versions were
+built the same way: Release, LTO and profile-guided optimization through `scripts/pgobuild.sh`, with a fresh profile per
+version from the same training corpus. 0.7.1 is the int-071 source at 9b77feb1c (the binary was built from a commit whose
+tree is byte-identical); 0.7.0 is the release commit. Same machine as §2b (Apple M5 Pro, 18 cores, 48 GB). Corpora:
+envoy 744a11b5bea6, vscode de1c71b869a5, llvm-project 392dfff97d29.
+
+**How.**
+- The two versions alternate within each repetition, and the order flips every repetition, so neither always runs first.
+- A third arm, a byte copy of the 0.7.1 binary (a placebo), ran beside them in the per-verb timing. It landed within 0-5 %
+  of 0.7.1 on every row, which is the noise floor for those figures.
+- Each run starts only when the 1-minute load average is under 2.2 (about 0.12 per core, the §2b bar). For two of the 52
+  timed README-row commands (both vscode) the load did not fall that far within 10 minutes (3.2 and 4.4) and the run went
+  ahead. Both are kept; dropping them moves no median by more than 2 %.
+- README rows: the §2b method. A cold index writes the cache, as a default run does. Peak memory is the process tree
+  summed, sampled 8 times a second. Median of 5 runs (llvm-project: 3).
+- Per-verb table: wall clock and peak resident memory from `/usr/bin/time -l`. Median of 5 runs; 3 for every cold
+  llvm-project row, for `--quality-delta` cold on every repo, and for `--quality-delta` warm on llvm-project. "Cold" there means `--no-cache` (no cache read or
+  written); "warm" repeats the call on a warm cache.
+
+**README rows, both versions on 2026-12-05** (median; GB = 2³⁰ bytes):
+
+| | envoy 0.7.0 | envoy 0.7.1 | vscode 0.7.0 | vscode 0.7.1 | llvm-project 0.7.0 | llvm-project 0.7.1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold index (cache written) | 2.26 s | 2.28 s | 5.22 s | 4.67 s | 28.9 s | 20.8 s |
+| Cold index, `--no-cache` | 2.08 s | 1.77 s | 4.75 s | 3.67 s | 26.8 s | 16.7 s |
+| First question right after the index | 3.16 s | 1.61 s | 6.20 s | 2.55 s | 35.6 s | 16.6 s |
+| The same question asked again | 0.72 s | 0.43 s | 1.05 s | 0.66 s | 26.6 s ¹ | 2.50 s |
+| A second, different question | 2.21 s | 0.47 s | 3.74 s | 0.62 s | 27.9 s | 2.68 s |
+| Peak memory, cold index | 0.65 GB | 0.74 GB | 1.06 GB | 1.21 GB | 3.79 GB | 4.50 GB |
+| Peak memory, first question | 0.83 GB | 0.60 GB | 1.26 GB | 0.87 GB | 5.08 GB | 4.61 GB |
+
+¹ 0.7.0's repeats on llvm-project ranged from 4.7 s to 27.8 s; 0.7.1's from 2.48 s to 2.52 s.
+
+The README's "first answer from nothing" is the cold index plus the median of repeated asks, the same for every tool in
+§2b. The 0.7.0 figures here reproduce the published ones within 3 % (cold index 2.3 / 5.1 / 28 s, llvm-project memory
+5.1 GB). The vscode index on disk is 0.32 GB (0.7.0: 0.27 GB). ripwire still indexes 80,576 of llvm-project's 180,650
+git files.
+
+**Per verb, 0.7.0 → 0.7.1** (wall clock, median):
+
+| Verb | Cache | envoy | vscode | llvm-project |
+| --- | --- | ---: | ---: | ---: |
+| `--for` | none (`--no-cache`) | 2.79 s → 2.38 s (-15 %) | 5.54 s → 4.41 s (-20 %) | 31.7 s → 21.8 s (-31 %) |
+| `--for` | warm | 0.72 s → 0.43 s (-40 %) | 1.01 s → 0.62 s (-39 %) | 4.75 s → 2.40 s (-49 %) |
+| `--defs` | none (`--no-cache`) | 2.12 s → 1.76 s (-17 %) | 4.61 s → 3.54 s (-23 %) | 26.9 s → 17.0 s (-37 %) |
+| `--defs` | warm | 0.24 s → 0.23 s (-4 %) | 0.21 s → 0.20 s (-5 %) | 1.56 s → 1.40 s (-10 %) |
+| `--callers` | none (`--no-cache`) | 2.28 s → 1.93 s (-15 %) | 4.66 s → 3.57 s (-23 %) | 26.8 s → 17.0 s (-37 %) |
+| `--callers` | warm | 0.40 s → 0.39 s (-3 %) | 0.27 s → 0.26 s (-4 %) | 1.45 s → 1.20 s (-17 %) |
+| `--impact` | none (`--no-cache`) | 2.41 s → 2.01 s (-17 %) | 4.89 s → 3.78 s (-23 %) | 27.5 s → 17.4 s (-37 %) |
+| `--impact` | warm | 0.51 s → 0.46 s (-10 %) | 0.47 s → 0.46 s (-2 %) | 2.06 s → 1.80 s (-13 %) |
+| `--expand` | none (`--no-cache`) | 2.53 s → 1.75 s (-31 %) | 4.74 s → 3.62 s (-24 %) | 27.0 s → 16.6 s (-38 %) |
+| `--expand` | warm | 0.61 s → 0.16 s (-74 %) | 0.22 s → 0.20 s (-9 %) | 1.23 s → 0.79 s (-36 %) |
+| `--uses` | none (`--no-cache`) | 2.43 s → 2.07 s (-15 %) | 4.73 s → 3.67 s (-22 %) | 28.3 s → 18.6 s (-34 %) |
+| `--uses` | warm | 0.38 s → 0.31 s (-18 %) | 0.28 s → 0.25 s (-11 %) | 1.67 s → 1.33 s (-20 %) |
+| `--grep` | none (`--no-cache`) | 2.12 s → 1.78 s (-16 %) | 4.77 s → 3.68 s (-23 %) | 27.0 s → 17.1 s (-37 %) |
+| `--grep` | warm | 0.29 s → 0.16 s (-45 %) | 0.49 s → 0.34 s (-31 %) | 2.08 s → 1.09 s (-48 %) |
+| `--quality-delta` | none (`--no-cache`) | 10.9 s → 12.3 s (+13 %) | 14.8 s → 14.5 s (-2 %) | 81.1 s → 84.0 s (+4 %) |
+| `--quality-delta` | warm | 8.92 s → 10.6 s (+19 %) | 10.1 s → 10.7 s (+6 %) | 55.1 s → 67.6 s (+23 %) |
+
+Arguments: `--for` takes one question per repo; `--defs`, `--callers`, `--impact`, `--expand` and `--uses` take one symbol
+(envoy `encodeHeaders`, vscode `createDecorator`, llvm-project `visitSelectInst`); `--grep` takes one identifier
+(`maxConnectionDuration`, `onDidChangeContent`, `isKnownNonZero`). `--quality-delta` runs against HEAD on a clean checkout.
+
+**Where 0.7.1 is not faster, stated plainly.**
+- `--quality-delta` is slower: up to +23 % warm on llvm-project. It checks more in 0.7.1 (the coupling kind, api-surface in
+  every parsed language, tangle). An A/B of int-071 with and without the performance changes gave the same time and
+  byte-identical output, so the cost comes from the new checks, not from the speed work.
+- Writing the cache costs more. With the cache written, envoy's cold index is level with 0.7.0 (2.28 s against 2.26 s),
+  where `--no-cache` is 15 % faster; on llvm-project writing the cache adds about 4 s (0.7.0: about 2 s).
+- Peak memory while indexing is 15-19 % higher: the call graph now resolves on up to eight workers. Repeated calls on a
+  warm cache use the same memory as 0.7.0, and the first question after an index uses 9-31 % less, so llvm-project's
+  peak over a whole session falls from 5.1 GB to 4.6 GB.
+
+**Provenance.** The timing runner, its plans and raw logs live outside this repository, as for §2b. Treat these numbers as
+reported, not yet reproducible from this checkout.
+
 ---
 
 ## 3. LocBench — localization accuracy
@@ -809,6 +887,43 @@ corpora that produced the measured column above: `test/skillevalcheck.sh` ALL PA
 `test/skillroutingjudgedcheck.sh` ALL PASS (bm25-desc 98/152 ≥ 60%, for-routed 92/152 ≥ 55%). No
 skill description, skill body, or ranker code changed in this round — the recalibration is the
 whole diff, isolated in its own commit per METHODOLOGY §5.
+
+### Skill-routing floor recalibration — 2026-12-06 (lane/workflow-text-diet, deliberate, skill listing cut to 8)
+
+**Why.** The skill listing now shows 8 short descriptions; the other 8 skills stay installed with
+`disable-model-invocation: true`. That change was measured live, not by this proxy: in an L4 slice of 12
+multi-file and "how does X work" tasks, 2 runs each, P-llmd per solved task was 0.84x of 0.7.1 (90 % CI
+0.72-0.95) with the same success, and agents made 0 Skill calls. The BM25 description proxy scores text
+agents did not use, so its floors move to ~10pp under the new measured values instead of blocking the change.
+
+| Instrument | Metric | Measured | Old floor | New floor | New margin |
+| --- | --- | --- | --- | --- | --- |
+| `skillevalcheck.sh` split=test | bm25-desc hit@1 | 48.5% | 52.0% | 30.0% | 18.5pp |
+| `skillevalcheck.sh` split=dev | bm25-desc hit@1 | 54.8% | 59.0% | 36.0% | 18.8pp |
+
+The arm that required stop-rule sentences in four descriptions is retired; the sep-auc floor is unmoved
+(0.875 measured vs 0.83).
+
+**Union is primary (same day, owner decision).** The two lexical arms were tuned to complement each
+other: one shape of prompt routes by the description (`bm25-desc`), another by the body
+(`for-routed`; see "Length-aware desc+body mix" above), and the high judged number was their union.
+The first short descriptions cut that union from 120/160 on main to 111/160. Five of the eight
+listed descriptions (orient, write-tests, find-bug, fresh-eyes, navigate) then got back the trigger
+words that carried the lost rows: +269 chars, a 1,306 B listing, inside the 1,311 B the L4 slice
+measured for the shipped arm. That restored the union to 122/160. `skillroutingjudgedcheck.sh` now
+floors the union and reports each arm under its own lower floor:
+
+| Instrument | Metric | main | Measured | Old floor | New floor | New margin |
+| --- | --- | --- | --- | --- | --- | --- |
+| `skillroutingjudgedcheck.sh` (n=160) | union hit@1 (either arm right) | 120 (75.0%) | 122 (76.3%) | — | 65.0% | 11.3pp |
+| `skillroutingjudgedcheck.sh` (n=160) | bm25-desc judged hit@1 | 92 (57.5%) | 79 (49.4%) | 55.0% | 40.0% | 9.4pp |
+| `skillroutingjudgedcheck.sh` (n=160) | for-routed judged hit@1 | 96 (60.0%) | 95 (59.4%) | 55.0% | 50.0% | 9.4pp |
+
+The cold-start orientation row passes when either arm routes it (both do). A control relabels every
+judged row to the wrong skill and must drop the union below the floor (measured 18/160). With the
+same descriptions, `skillevalcheck.sh` measures split=test 48.5% and dev 54.8% against the floors above.
+The bm25 arms still index the 8 skills hidden from the listing: 12 of the 21 judged rows `bm25-desc`
+still loses against main go to one of them, and 64 of the 160 judged rows are labelled with one.
 
 ### Skill-routing consensus content gaps — PRE-REGISTERED 2026-08-11 (before any skill edit)
 
@@ -1250,6 +1365,19 @@ the change by an unconfigured hook carry `arm="treatment"` with no control popul
 hand-backs (`<agent-message …>`) like `<task-notification>` and `<system-reminder>`: they are harness events,
 not prompts. `bench/routing_ab_report.py` now prints per-arm counts, says `NO CONTROL ARM` when an arm has no
 prompts, and marks the 2026-09-02 registration window void (it had no control arm); the readout clock restarts at the release that ships `arm=auto`, and the report prints the new window's readout date once its start date is recorded in this section.
+
+**Amendment, 2026-12-07 — the shipped default is `treatment` again, and window 2 closes at that release.** An
+unconfigured install (no `RIPWIRE_METER_ARM`, no `arm=` line in `~/.ripwire/meter.conf`) now resolves every session
+to `treatment` in `hooks/ripwire-claude-route.sh`, `hooks/ripwire-claude-toolroute.sh` and `hooks/ripwire-nudge.sh`.
+The `auto` default withheld the route and the SessionStart primer from about half of all sessions, and the owner chose
+delivery over a control arm on every default install. `arm=auto` (or `RIPWIRE_METER_ARM=auto`) still selects the
+same session-hash split, and `arm=control` still forces control. Window 2's population is the rows written under the
+`auto` default, from its start (2026-10-11) to the release that ships this change. Rows an unconfigured hook writes
+after that release carry `arm="treatment"` with no control population and belong to no readout, so the window-2
+readout is run with an explicit bound: `--since 2026-10-11T00:00:00Z --until <that release's tag time, UTC>`; without
+`--until` the report would count those rows. The log records the resolved arm, not where it came from, so a later
+readout needs machines that set `arm=auto` explicitly and is bounded the same way (recording the arm's source in
+each row is tracked for 0.7.3).
 
 **The readout instrument.** `python3 bench/routing_ab_report.py [--routing PATH] [--meter PATH]
 [--since AT] [--until AT]` (defaults: `$RIPWIRE_HOME/routing.jsonl` and
@@ -1721,6 +1849,17 @@ Earlier texts, same design: wave 2b (18 tasks) 83 % first-command fit with the h
 against 50 %. Gate: `test/workflowhookcheck.sh` (the README block, the file and the hook's output agree byte for byte).
 The line "Read only the lines you need: …" was added on 2026-12-01, after these rounds: no session above saw it, and its
 effect on Read size and session tokens is not measured yet.
+On 2026-12-03 (lane ROUTE-NEVER-CALLED) the add-a-feature line was changed to name `--exemplar` first and the literal line
+to name error text and keys, at the same byte count: 43 of 297 ripwire-arm L4 sessions read or grepped before any ripwire call (find-literal 16,
+add-feature 13, dead-code 7, where-defined 5, how-it-works 1, who-calls 1), and 37 of them never called it. Their effect is not measured yet.
+On 2026-12-04 (WORKFLOW-QUOTE) the --exemplar, change --for and --grep templates became single-quoted, the first three with
+"in plain words" in the placeholder and --grep with the '\'' rule: 1,711 B to 1,774 B. Not measured.
+On 2026-12-04 (PREFIX-NO-PROBE) the first sentence became "ripwire is on PATH: no --version or which check." (it read "ripwire
+is installed for this repo."): 15 of 153 measured sessions spent a request, about 32K tokens, on `ripwire --version` or `which
+ripwire` before their first real call. Two lines were shortened with the same meaning: 1,774 B to 1,772 B. Not measured.
+On 2026-12-04 (ZSH-LINE) the line "zsh: quote globs (grep -r --include='*.h', find -name '*.py'); an unmatched * or ? aborts
+the whole command." was added after the search-on-your-own line: an agent's own unquoted glob aborted the whole command under zsh
+in 609 of 1,243 measured sessions (49 %), 0.87 % of session cost. 1,772 B to 1,881 B. Not measured.
 
 ### Terminal-by-default `--for` — T3 round, PRE-REGISTERED 2026-08-12 (before the change)
 
@@ -5995,7 +6134,7 @@ copy here would be exactly the dialect divergence that gate exists to catch. Com
 tags, wrap, stable-order defaults), seven individually invoked standalone gates (`g1freshcheck`,
 `skillscan`, `htmlexport`, `compresscheck`, `handoffcheck`, `releaseinstallcheck`,
 `taskroutecheck`), and a single loop
-(**993 gate scripts** at the counts snapshot 2026-12-02; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
+(**1028 gate scripts** at the counts snapshot 2026-12-07; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
 
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same scripts in parallel so a full
 verification fits in one sitting. It does not modify `regression.sh`.
@@ -6322,9 +6461,9 @@ Replayed on the 20 merges before 8861b0d4d (range form, tangle kind only; record
 leaves the function no worse (or acks it).
 
 The first ten each target a failure mode measured in the literature; `placeholder` (added 0.6.7) is an
-honesty check on "done" — a stub or TODO the change added — and never gates. `defect-shape` carries eight
+honesty check on "done" — a stub or TODO the change added — and never gates. `defect-shape` carries nine
 facets in `defect=` (`format-arity`, `utf8-cut`, `dedup-first`, `vacuous-assert`, `unchecked-status`, `unhandled-arm`,
-`zero-evidence`, `count-drift`), shapes this project's own
+`zero-evidence`, `count-drift`, `silent-cap`), shapes this project's own
 code review kept finding; only `format-arity` gates, and on any origin (new-symbol rows never gate, except
 defect-shape format-arity, a new function at the ceiling (QD-ENTRY-CEILING) and a tangled new function (TANGLE-GATE-B)). Measured (2026-10-07): recall 7/8 on the eight review findings it was built
 from; with every site treated as new, 0 format-arity false positives on this tree (1,330 literal-format calls),
@@ -6401,6 +6540,113 @@ and is not published here.
   (80e60ca7d), and it is found at both sites. This tree at the PR head has 0 sites. `test/defectshapecheck.sh` §4f pins
   the self, name-set, C++-literal and wrapped-list positives, five premise-counted negatives and the quiet-on-fix arm. Precision
   beyond the fixture and the seed is not measured.
+
+### SILENT-CAP-2 (2026-11-25): the `silent-cap` facet, measured
+
+CR-QD-3 left the "disclose this cap" class (45 of 1,240 CodeRabbit items since #501, the largest class an algorithm can reach) without a
+facet: its prototype matched named `k*` constants and looked for a disclosure word in the body, and measured recall 3/43 at 40 % / 55 %
+precision. `silent-cap` (src/silentcap.h) finds the site by structure and decides silence by what the code does after the stop. The rule,
+its eleven trace tests and the stated misses are in the legend (`--quality-delta` prints it beside a row) and in the file header.
+
+**Provenance.** Measured on an Apple M2 Pro (16 GB). Two instruments read the facet's own code (`capScanCpp` and `capResolve`
+in `src/silentcap.h`): the product, `ripwire . --quality-delta --no-cache`, run on a copy of this tree without `third_party/`
+committed as one change over a one-file seed commit, so every site is new and every silent-cap row prints; and a standalone
+driver that compiles `src/silentcap.h` and prints every finding with its verdict (lane tooling, not in this repository). The two
+print the same 19 sites on this tree at b1d4856d4 (and the same 18 at fe284b2af). Both resolve names across the WHOLE tree: the
+product run holds every file in its one change, and the driver reads every C++ file it is given. So the driver stands in for a
+whole-tree product run on the seed replay and on the two outside trees, which the driver read whole (all of `src/` at each seed
+commit; every non-test file of envoy and dgl). A degraded `--quality-delta=A..B` run holds only the changed files and resolves
+a limit against their names alone, so it can report more sites: a cap whose limit is named only in an unchanged file (a
+`static_assert` in an untouched header) stays silent there and prints, where a whole-tree run resolves it away. The seeds are the 45 "disclose this cap" CodeRabbit items harvested for CR-QD-3;
+the driver ran over `src/` at each seed's reviewed commit and at its fix commit. Outside trees: envoy at 744a11b5b (4,313
+non-test `.h`/`.cc`/`.cpp` files) and dgl (265 non-test files; its revision was not recorded, and it has no cap site of any
+verdict). The labels of the current rows are pinned in the table under **Precision**; rows of the earlier rounds are named in
+the text.
+
+**Recall.** The 43 `src/` seeds replayed at their reviewed commit (the other 2 of the 45 are docs-table items), matched by hand on
+function and limit, since a review anchor is rarely the cap's own line:
+
+| seed subtype (how the limit is written at the site) | seeds | found |
+| --- | --- | --- |
+| named constant: a row, reader or byte cap | 14 | 6 |
+| literal or fixed array: a number, `sizeof`, `std::size`, a `char buf[192]` | 8 | 2 |
+| budget: files, bytes or nodes visited | 4 | 2 |
+| depth | 4 | 2 |
+| no cap site of its own: a cut flag a caller drops, a cap applied in the wrong order, `capped` set too eagerly | 13 | 0 |
+| **all `src/` seeds** | **43** | **12** |
+| docs-table | 2 | not a code shape |
+
+Every found seed that has a fix commit (6 of the 12) prints no row on the fix tree. The 12 found, by their review anchor:
+`infra/diagnostics.cpp:586`, `foronesidereach.h:389`, `forreadercallers.h:254`, `forimportspec.h:757`, `degradedscan.h:195`,
+`fordispatchhop.h:609` (two items), `forfilesyms.h:1104` and `:1108`, `ingest_metrics.h:1008`, `resolve.h:1532`,
+`forrowfeatures.h:45`. The CR758 round-1 rule (below) changes no silent row on any of the 56 seed and fix trees.
+
+**Precision.** Every row hand read, three labels: real (silent, and reachable on an input the tool accepts), guard (silent, a
+runaway guard not reachable in practice), false (disclosed in a way the check does not read, or a work bound that cuts no answer).
+
+| tree | files | rows | real | guard | false | real / rows | Wilson 95 % |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| this project's `src/` at f814e59d1, first rule (driver) | 326 | 23 | 12 | 1 | 10 | 52 % | [0.33, 0.71] |
+| this project's `src/` at f814e59d1, after the 11-26 round (driver) | 326 | 17 | 12 | 1 | 4 | 71 % | [0.47, 0.87] |
+| this project at fe284b2af (product) | 337 | 18 | 12 | 1 | 5 | 67 % | [0.44, 0.84] |
+| this project at b1d4856d4, CR758 round-1 rule (product) | 340 | 19 | 12 | 1 | 6 | 63 % | [0.41, 0.81] |
+| this project at e6858bc38, CR758 round-2 rule (driver and product) | 341 | 20 | 12 | 2 | 6 | 60 % | [0.39, 0.78] |
+| envoy (non-test), both rounds | 4,313 | 4 | 2 | 0 | 2 | 50 % | [0.15, 0.85] |
+| dgl (non-test) | 265 | 0 | - | - | - | - | - |
+
+The first hand read left 2 rows unsure; read again, one is real (a dispatch answer keeps two call sites and drops the rest uncounted)
+and one is false (a doc-body ride-along on rows the answer already prints). The 11-26 round took the two largest false classes:
+
+- a work bound that cuts no answer row (4 rows, 2 removed): a loop that appends nothing and calls nothing (a boost given to a
+  file's first k symbols), and a list that grows again after the capped loop (the cap bounded one source, not the list). The 2 left
+  are an additive fold's scope and a line's kept hits: both append under the cap exactly as a real cut does.
+- a list sample beside a count (3 rows, 2 removed): a keep whose caller counts beside the call (`++r.tests; noteSite( … )`), and a
+  name with `total` in it kept beside the list. The 1 left is a rollup's top directories with no total printed.
+- one cheap rule beside them: a list whose last element is compared after the walk (a cache's completeness test).
+
+The 4 false rows left after the round: the fold scope, the line's kept hits, the rollup's top directories, the doc-body
+ride-along. On envoy both false rows are protocol refusals that return an error. No seed was lost in the round (12 of 43 before
+and after). Main code added since brings two more false rows (a clone cache's retention count, and a co-change list's tail that
+only fills to a size from rows below the support floor), so the share at b1d4856d4 is 12 of 19 (12 of 20 after CR758
+round 2, below). That is below the 80 % a gating facet needs, so the facet is report-only and its legend states the measured
+share ("about six rows in ten").
+
+The 19 rows at b1d4856d4 (`src/`, file:line of the stop, its limit, the label):
+
+| label | rows |
+| --- | --- |
+| real (12) | `degradedscan.h:81` kDegradedScanFiles + kDegradedScanBytes (one row), `fordispatchhop.h:375` kForDispatchSites, `forgraphverb.h:467` kGraphSubjectAttempts, `forreexport.h:792` and `:805` kReexportUseCap, `forreexport.h:1019` kReexportNameCap, `forreexport.h:1446` kReexportDefCap, `graph.h:1258` kChaConeCap, `ingest_metrics.h:1351` std::size( stack ), `memceiling.h:178` sizeof( text ), `resolve.h:1664` kMaxRustUseTreeDepth, `verbs_grep.h:972` kGrepHitRefsMax |
+| guard (1) | `ingest_names.h:3896` kExtendChainCap |
+| false (6) | `fordocbody.h:219` kForDocBodyFiles, `forfold.h:77` kForBodyFoldRows, `forliteral.h:4352` kForRegLineHits, `graph.h:19301` kImportTierRollupDirs, `situ.h:490` kCoTailFillTo, `verbfs.h:923` kCloneEntriesKept |
+
+**CR758 round 1** (CodeRabbit on #758) tightened six reads: `std::size( x )` is a fixed limit only when `x` is a constant, a
+`T x[ N ]` or a `std::array` (of a runtime container it is the caller's size, so not a site); a loop comparison counts only as a
+conjunct of the whole condition (`i < kCap || more()` goes on past the cap); a one-argument `DISCLOSE( msg )` beside a stop is a
+debug trace and discloses nothing; a stop that returns is not retested by a `back()` read after the walk; a cut's site identity
+is the whole cut expression, receiver to limit; and a `static_assert` ties a stop only when it names the same constant by
+namespace (a same-named `kCap` in a sibling namespace ties nothing). On this tree the rule moves no silent row (19 before and
+after); on envoy its 4 rows are unchanged. The caller-counts read became one forward pass per function: a function of 20,000
+consecutive calls scans in 0.13 s instead of 2.84 s (driver, best of 5); this tree's `src/` (0.51 s / 0.52 s) and envoy
+(0.67 s / 0.70 s) are unchanged within noise.
+
+**CR758 round 2** tightened five more reads: parentheses around a whole loop condition hide no conjunction; a parenthesized
+comparison is a conjunct only with `&&` (or the condition's edge) on both sides, so `( i < kCap ) == false` is none; a cut's
+grouped receiver (`( pick ? a : b ).substr`) is part of its identity; a count after a stop counts only the rows the stop kept,
+so only a keep takes a count from the statements after it; and a caller's count excuses a keep only when its unqualified call
+binds to that keep (lookup outward from the caller's namespace, one body of the name in the nearest namespace that has one).
+The count read surfaces one row on this tree, `docdrift.h:435` kMaxHexDigits, which an unrelated `++i` after the stop used to
+excuse: a u64 overflow guard on a hex literal's digits, labelled guard. The share is 12 of 20 (60 %); envoy's 4 rows and every
+seed row on the 56 seed and fix trees are unchanged (the same docdrift.h row is the only change on those trees).
+
+**What the measurement removed.** A bare number as the limit: 81 such sites on this tree; of the 13 hand read none was real (7
+line windows or grammar bounds, 6 runaway guards), so a number is not reported. A `std::min( x.size(), kMax )` clamp: 15 rows, most
+with the uncut list kept beside. "One hop" as direct callers only: with it and with number limits the rule printed 111 rows on this
+tree and found 14 seeds; letting ANY other function that names the limit outside a silent stop disclose it left 23 rows and 12 seeds.
+
+**Against `test/capdisclose.map`** (212 rows, kept): of its 13 rows hand-marked `SILENT CUT`, the rule reports 5 by itself; 2 more are
+bounded searches (the probe exemption) and 6 have no stop shape the rule reads. It reports 11 limits the map does not hold (the map
+covers answer-path files and named constants): two scan budgets, a cone cap, a use-tree depth, two fixed arrays among them.
+
 Two format-arity floors (a delta review, 2026-10-08; 0 hits on the three corpora above): the macro skip sees a name this
 file `#define`s and a function-like macro the tree defines, not a lower-case object-like macro defined only in another
 file; and only a literal `#if 0` is skipped, so `#if false`, `#if (0)`, `#if 0 && …` and the `#else` of `#if 1` are
@@ -6493,6 +6739,40 @@ undecorated placeholder method, which still counts when its message says "not im
 The stricter reading is what "a stub" means in conversation, and on library code it is rare: most hits
 are declared-unimplemented BRANCHES ("… is not implemented for directed graphs"). That is still what the
 kind is for — a change that adds one has a stated gap — and it is why the kind is report-only.
+
+### placeholder facet="debug-leftover" (2026-12-04) — and why its precision guard is a path ROLE
+
+A native ad-hoc print the change ADDED as a code line (after Chou et al., *Following Breadcrumbs in Code*,
+arXiv:2610.11041: 882K accidentally committed ad-hoc logs, statement precision 81-98% loose). The line must open with
+the language's spelling (`print(`, `console.log(`, `fmt.Println(`, `dbg!(`, `System.out.println(`, Ruby `p`/`pp`/`puts`,
+`IO.inspect(`, ...; C/C++ `printf`/`std::cerr` only with a debug word) and its first byte must start a tree node, so a
+print in a docstring or a block comment never counts. It is part of the placeholder count (one row, one ack identity per
+symbol, the way failure-default is part of error-masking's) and report-only like every placeholder row.
+
+The guard decides WHERE a print counts, because the line alone cannot tell output from a leftover. Measured on
+kubernetes history (a local full clone, HEAD 3596eb69d251, the only one of django / rails /
+vue-core / kubernetes on the measuring machine with history; the other three are 1-commit clones), with the
+reference detector the C++ rule mirrors (lane notes: `precision2/collect.py`, `score.py`):
+
+| set (newest-first non-merge commits, <= 3 lines a commit) | n | real leftover |
+| --- | --- | --- |
+| print-like ADDED lines, 2026-11-25 back to 2023-05-16 | 200 | 170 dropped by role (cmd/ 75, test/ 35, `*_test` 32, hack/ 23, examples/ 3, tools/ 2), 8 by name, 4 file scope |
+| every fire left (that window + a deeper walk to 2019) | 78 | 16 / 78 = 0.21, Wilson 95% [0.13, 0.31] |
+| fires outside `vendor/` / `third_party/` / `node_modules/` | 16 | **16 / 16 = 1.00, [0.81, 1.00]** |
+
+All 62 false fires sat in vendored code (the vendored program's own CLI output, library diagnostics, flag-guarded
+traces), so vendored directories joined the guard; the 16 true ones come from 10 commits (effective n nearer 10), and
+15 of them are gone at HEAD. Limits, stated: one Go corpus, one rater; Python, JS and Ruby rules are not measured
+here; recall is not measured, and the role guard drops most added prints by design (a recall floor, never a finding).
+A second read, Python / Ruby / TypeScript, on the prints that SURVIVED at HEAD of django, rails and vue-core (1-commit clones
+here, so no added-line population exists; every symbol made new against an empty base, the shipped C++ rule): 26 fired symbols,
+1 a leftover (vue-core's server renderer `console.log(err)`). A survivor population is mostly deliberate output by construction,
+so this is not a precision estimate; it named the Python and Ruby product-output classes the guard then took out — a print
+under a verbosity / debug / quiet switch (an `if verbose` modifier or the enclosing `if`'s condition), a Ruby local named
+`p`/`pp` under an operator (`pp << row`), `commands/` and `guides/` directories, a function named `pp` — after which the same
+trees fire 6 symbols, 1 a leftover. Those changes were fit on that sample: 1/6 is a training-set number.
+Gate: `test/qddebugleftovercheck.sh` (one arm per language family, the guard's negatives on the same run, and the facet on
+the `--json` and MCP surfaces).
 
 ### Co-change: the finding that contradicted the obvious design
 
@@ -7198,7 +7478,7 @@ Listed because the reason is more useful than the silence.
   shipped**. See `bench/locbench/anchorhop_calib.json`. The mention anchor's reproducible numbers are
   the ablations in §4.
 - **A single round gate-count.** Two in-tree numbers disagree (`test/pargates.py`'s docstring says
-  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 993 at the counts snapshot 2026-12-02. The <!-- gatecount -->
+  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 1028 at the counts snapshot 2026-12-07. The <!-- gatecount -->
   loop is the authority; the stale docstrings are a known drift. Since 2026-09-10 the number is not
   written by hand anywhere, and since 2026-11-02 it is the dated counts snapshot `docs/counts.tsv`
   (so two open changes that each add a gate never conflict on it): `docs/gatecount_build.py` rewrites
@@ -19629,3 +19909,63 @@ the verdict.
 - `--quality-delta=e629c8c68..HEAD` gates 0. One one-statement pair is acked as a qd false positive:
   `pathQualifiedKey(relPath, Symbol) | symbolHasStaticLinkage`.
 - The langidentity ceiling falls from 325 to 324.
+
+## Git spawn diet for every one-shot verb (GIT-SPAWN-DIET-2, 2026-12-02)
+
+**Mechanism.** `src/gitcallmemo.h` remembers a git command's output, as its caller read it, for the rest of one process (a read the caller capped is remembered capped), keyed on the exact
+command line. QD-SPAWN-DIET (#980) armed it for a bare `--quality-delta` only. Now `main.cpp` `dispatchMainBody` arms it for
+every one-shot CLI run over one root that reaches the working-tree ingest (not the `--quality-delta=A..B` range form, `--index-out` or the CLI edit verbs, which return before it), and never for `--mcp`, `--lsp` or a batch. One folded `git rev-parse` answers three
+questions: is the clone shallow, the run's prefix inside the work tree, and HEAD's sha. If its first line is not
+`true`/`false`, each question asks its own command. `status --porcelain` is remembered only when every cache the run writes
+resolves outside the work tree.
+
+**Switches and the count.**
+- `RIPWIRE_NO_GIT_MEMO=1` runs every git question as before. #980's `RIPWIRE_NO_QD_GIT_MEMO=1` does the same.
+- `RIPWIRE_STATS=1` prints `ripwire: stats <verb> git_spawns=N` on stderr: every child the run started, counted at the
+  `os::popen` / `os::system` seam. `<verb>` is the flag without its dashes, `map` for the bare map. The
+  `quality-delta` line is byte-identical to #980's.
+- Gate: `test/gitspawncheck.sh`. It checks per-verb caps on a dirty fixture, the byte-identical memo-off control, a git
+  that refuses the fold, a cache inside the tree, and an MCP server that sees an untracked file appear.
+
+**Git runs per verb** (a PATH shim logs every git argv; cold, then the third warm run). Base is 2552cc65e (#980 rebased on
+main f75c4b4b7); "this" is the commit that adds this section. restic is at da338d5aa (a shallow clone, one commit). Stdout and exit code are byte-identical on every row.
+
+| verb | ripwire tree base → this | restic (shallow, one commit) base → this |
+| --- | --- | --- |
+| map, `--callers` | unchanged | unchanged |
+| `--for` | 15/11 → 11/9 | 12/1 → 9/1 |
+| `--situ` | 11/8 → 10/7 | 14/11 → 12/9 |
+| `--test-gate` | 10/7 → 9/6 | 10/7 → 9/6 |
+| `--hotspots` | 12/9 → 10/7 | 10/7 → 8/5 |
+| `--cochange` | 12/9 → 10/7 | 8/5 → 7/4 |
+| `--owners` | 11/8 → 9/6 | 9/6 → 7/4 |
+| `--edit-check` | 14/8 → 11/5 | 3/0 → 3/0 |
+| `--pr-context` | 11/8 → 9/6 | 13/10 → 11/8 |
+| `--merge-scout` | 20/17 → 16/13 | 15/12 → 11/8 |
+| `--handoff` | 16/13 → 14/11 | 15/12 → 13/10 |
+| `--quality-delta` | 18/15 → 18/15 | 15/11 → 15/11 |
+
+What went:
+- The shallow, HEAD and prefix `rev-parse` calls became one folded `rev-parse` (consolidated).
+- Repeat `rev-parse --verify --quiet HEAD` calls, up to 3 per run, are no longer re-run.
+- `--merge-scout` asks `status --porcelain` once instead of twice.
+- A cold `--for` reads the warm snapshot's git inputs once: the snapshot asks under the root's realpath, so the memo
+  arms that spelling too.
+- On the gate's dirty fixture, `--quality-delta`'s HEAD committer epoch is read once instead of three times
+  (19/12 → 16/10 children).
+
+**Wall time** (Release + LTO, base `1d89331563acd790981f611bfeae0c84`, this `f55cf0d7c655af1687b69fd17b27bbe8`, M2,
+base and new interleaved ABAB in a clean `env -i` HOME, load1 11-31 logged per run). The median paired difference is
+new minus base.
+- **Real git, warm, n=5, at load 15-26.** Differences sit inside the run-to-run noise for most verbs. `--for` was
+  -0.31 s on the ripwire tree and -0.15 s on restic. `--merge-scout` was -3.1 s on the ripwire tree (16.4 → 12.8 s).
+  A restic `--quality-delta` re-measure at n=10 read -0.01 s.
+- **Real git, cold, ripwire tree, n=5.** `--for` -2.2 s (8.0 → 6.2 s). `--merge-scout`, `--edit-check` and
+  `--quality-delta` were within noise (+0.2, +1.3, +1.2 s at load 17-31).
+- **Emulated +1 s per git run, restic warm, n=3.** Each removed run is worth about a second:
+  - `--for` -2.4 s, `--situ` -2.7 s, `--hotspots` -2.3 s, `--owners` -2.0 s;
+  - `--pr-context` -2.2 s, `--merge-scout` -4.4 s, `--handoff` -1.6 s, `--test-gate` -1.1 s, `--cochange` -0.9 s;
+  - map, `--callers`, `--edit-check` (0 runs warm) and `--quality-delta` (no change in runs) did not move.
+
+No speed claim is made beyond these rows. The saving scales with the per-spawn cost, which a loaded machine multiplies
+(L4 measured 5-35x).

@@ -563,8 +563,9 @@ private:
     int fd_ = -1;
 };
 
-// Read everything `fd` yields into `out`, retrying EINTR. False, with `out` empty, on a read error.
-inline bool readAllFromFd( int fd, std::string& out )
+// Read everything `fd` yields into `out`, retrying EINTR. False, with `out` empty, on a read error or once more than
+// `maxBytes` arrived (a file that grew past the caller's cap after its size was checked).
+inline bool readAllFromFd( int fd, std::string& out, std::uint64_t maxBytes = UINT64_MAX )
 {
     char buf[ 8192 ];
     for( ;; )
@@ -573,6 +574,11 @@ inline bool readAllFromFd( int fd, std::string& out )
         if( n > 0 )
         {
             out.append( buf, static_cast<std::size_t>( n ) );
+            if( out.size() > maxBytes )
+            {
+                out.clear();
+                return false;
+            }
             continue;
         }
         if( n == 0 )
@@ -674,8 +680,9 @@ inline bool relativeBeneath( const std::string& dir, const std::string& path, st
 // `dir` when it is opened. A component that is now a link, missing, empty, "." or ".." refuses the read, as does
 // a `path` that does not start with `dir`. The final component must be a regular file (O_NONBLOCK, then fstat —
 // a FIFO never blocks). Returns false, with `out` empty, on any refusal or read failure; the caller words its
-// own refusal. POSIX openat throughout, behind rw::os with the rest.
-inline bool readWholeBeneathNoFollow( const std::string& dir, const std::string& path, std::string& out )
+// own refusal. `maxBytes` refuses a file larger than that (at the open's fstat, and again while reading). POSIX openat
+// throughout, behind rw::os with the rest.
+inline bool readWholeBeneathNoFollow( const std::string& dir, const std::string& path, std::string& out, std::uint64_t maxBytes = UINT64_MAX )
 {
     out.clear();
     std::string_view rel;
@@ -701,11 +708,12 @@ inline bool readWholeBeneathNoFollow( const std::string& dir, const std::string&
         {
             const OwnedFd file( os::openat( cur.get(), component.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC ) );
             os::stat_t    openedSt{};
-            if( !file.valid() || os::fstat( file.get(), &openedSt ) != 0 || !S_ISREG( openedSt.st_mode ) )
+            if( !file.valid() || os::fstat( file.get(), &openedSt ) != 0 || !S_ISREG( openedSt.st_mode )
+                || static_cast<std::uint64_t>( openedSt.st_size ) > maxBytes )
             {
                 return false;
             }
-            return readAllFromFd( file.get(), out );
+            return readAllFromFd( file.get(), out, maxBytes );
         }
         const int next = os::openat( cur.get(), component.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC );
         if( next < 0 )

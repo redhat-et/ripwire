@@ -31,6 +31,8 @@
 #include "serialize.h"     // packSignatures / packBodies / escapeXml / kForPayloadBudgetBytes
 #include "redact.h"
 #include "tracein.h"        // table-driven stack-trace/sanitizer/compiler frame extraction (pure string work)
+#include "tracelog.h"       // E10: the no-frame reading — log/exception message prefix strip, fragments, format templates
+#include "search.h"         // E10: grepCollectEach / grepEnrich — the --grep literal scan the log-literal reading searches with
 #include "infra/namesplit.h"      // stripTrailingGroup/stripTemplateArgs — shared with ingest.cpp's H4 re-split
 #include "mention.h"        // mention_detail::pathSuffixMatches — the longest-suffix file match
 
@@ -40,6 +42,7 @@
 #include <optional>   // renderTraceBlock / renderTestHopBlock: nullopt is a buffer that failed
 #include <string>
 #include <string_view>
+#include <tuple>     // E10: logLiteralBetter's lexicographic key
 #include <utility>
 #include <vector>
 
@@ -904,6 +907,8 @@ struct FromTraceInputs
                                                                                          // bodyBudgetBytes is derived from it and also carries the packBudget default,
                                                                                          // so it cannot answer "what ceiling did the caller ask for"
     bool                                compress             = false;
+    bool                                logLiteral           = false;                    // E10: with no frame, read the lines as log/exception messages
+                                                                                         // (--from-trace and MCP from_trace; --run-trace keeps its own no-frame record)
     const std::vector<std::uint32_t>*  fanIn  = nullptr;
     const std::vector<char>*           impure = nullptr;
     const std::vector<std::uint8_t>*   tested = nullptr;
@@ -1017,6 +1022,263 @@ inline CeilingLadderChoice climbDeliveredLadder( BuildFn&& build, const std::str
 // --for-style bundle: the <trace> map, the suspects' signatures, and the innermost in-corpus symbol's FULL
 // body. `srcNote` is the trace's human-readable source label (a filename, "<stdin>", or an MCP caller's own
 // label) — "--" runs are collapsed here so it stays legal inside the emitted XML comment (G4).
+// ── E10 (r1204): log-line anchoring — the reading taken when the input carries NO frame ─────────────────────────────
+// `WARNING:app.sessions:Session data corrupted for abc123` names no path:line, so extractFrames finds nothing; the verb
+// used to refuse while --grep found the emitting literal 20 times in 20 (expts SWEEP_C E10). Each non-empty line is read
+// as a log / exception MESSAGE (tracelog.h strips the prefix and cuts literal fragments around the filled placeholders),
+// the longest fragments are searched as LITERALS (search.h's scan, the --grep sieve), a hit counts only inside a string
+// literal, and that literal — a format string, holes as wildcards — is matched against the whole message. Rows are the
+// emitting SITES (their enclosing symbol), never frames: via="log-literal" on every row says what kind of evidence it is.
+// Nothing matched = the old refusal, unchanged.
+inline constexpr int kLogLiteralMaxLines         = 64;   // message lines read; lines= counts them all, read= the ones read
+inline constexpr int kLogLiteralHitsPerFragment  = 1024; // hits scored per searched fragment; frag_capped= counts the cut ones and the
+                                                         // answer then says sites_floor="1" and withholds next=
+inline constexpr int kLogLiteralRowsShown        = 10;   // rows listed; sites= is the total
+
+struct LogLiteralSite
+{
+    std::uint32_t fileId    = 0;
+    std::uint32_t line      = 0;
+    NodeId        sym       = kNoNode;
+    std::string   enclosing;
+    int           inputLine = 0;      // 1-based input line this site renders
+    bool          isExact   = false;  // the literal (holes as wildcards) renders the WHOLE message
+    bool          isEmit    = false;  // the source line carries an emitting call (raise/throw/log/…) — a tie-breaker only
+    PathTier      tier      = PathTier::Source;
+    int           score     = 0;      // exact: the template's literal bytes; fragment: message-fragment bytes the literal holds
+};
+
+struct LogLiteralMessage
+{
+    int                      inputLine = 0;
+    std::string              message;
+    std::vector<std::string> fragments;   // every literal fragment of the message
+    std::vector<std::string> searched;    // the patterns searched for it (tracelog::searchFragments)
+};
+
+// the ranking key, best first: source before test/bench before doc, exact before fragment, an emitting call, more literal bytes
+inline bool logLiteralBetter( const LogLiteralSite& a, const LogLiteralSite& b, const IngestResult& ing ) noexcept
+{
+    // one lexicographic key: a smaller tuple ranks first (exactness, an emit call and more literal bytes are negated into it)
+    const auto key = [ & ]( const LogLiteralSite& x )
+    {
+        return std::tuple( x.tier, !x.isExact, !x.isEmit, -x.score, std::string_view( ing.files[ x.fileId ] ), x.line, x.inputLine );
+    };
+    return key( a ) < key( b );
+}
+
+inline bool logLiteralSameEvidence( const LogLiteralSite& a, const LogLiteralSite& b ) noexcept
+{
+    return a.tier == b.tier && a.isExact == b.isExact && a.isEmit == b.isEmit && a.score == b.score;
+}
+
+inline std::vector<LogLiteralMessage> logLiteralMessages( std::string_view text, int& linesSeen )
+{
+    std::vector<LogLiteralMessage> out;
+    linesSeen = 0;
+    int lineNo = 0;
+    std::size_t at = 0;
+    while( at <= text.size() )
+    {
+        const std::size_t nl  = text.find( '\n', at );
+        const std::size_t end = nl == std::string_view::npos ? text.size() : nl;
+        ++lineNo;
+        const std::string_view raw = tracelog::trimSpaces( text.substr( at, end - at ) );
+        if( !raw.empty() )
+        {
+            ++linesSeen;
+            if( std::ssize( out ) < kLogLiteralMaxLines )
+            {
+                const std::string_view msg = tracelog::stripLogPrefix( raw );
+                if( !msg.empty() )
+                {
+                    LogLiteralMessage m{ lineNo, std::string( msg ), tracelog::messageFragments( msg ), {} };
+                    m.searched = tracelog::searchFragments( m.fragments );
+                    out.push_back( std::move( m ) );
+                }
+            }
+        }
+        if( nl == std::string_view::npos ) { break; }
+        at = nl + 1;
+    }
+    return out;
+}
+
+// score one grep hit of fragment `frag` against every message whose text holds that fragment
+inline void scoreLogLiteralHit( const GrepHit& hit, const std::string& frag, const IngestResult& ing,
+                                const std::vector<LogLiteralMessage>& msgs, std::vector<LogLiteralSite>& sites )
+{
+    const std::size_t at = hit.text.find( frag );
+    if( at == std::string::npos ) { return; }
+    const std::string_view lit = tracelog::enclosingLiteral( hit.text, at, frag.size(), tracelog::usesHashComments( ing.files[ hit.fileId ] ) );
+    if( lit.empty() ) { return; }   // a comment or an identifier, not a string literal
+    const std::vector<std::string> pieces = tracelog::templatePieces( lit );
+    for( const LogLiteralMessage& m : msgs )
+    {
+        if( m.message.find( frag ) == std::string::npos ) { continue; }
+        LogLiteralSite s;
+        s.isExact = tracelog::templateMatchesWhole( pieces, m.message );
+        if( s.isExact )
+        {
+            s.score = tracelog::templateLiteralBytes( pieces );
+        }
+        else
+        {
+            for( const std::string& f : m.fragments )
+            {
+                if( lit.find( f ) != std::string_view::npos ) { s.score += int( f.size() ); }
+            }
+            for( const std::string& f : m.searched )   // no whole fragment inside: the longest edge-trimmed one that is
+            {
+                if( s.score == 0 && lit.find( f ) != std::string_view::npos ) { s.score = std::max( s.score, int( f.size() ) ); }
+            }
+            if( s.score < tracelog::kMinFragmentScore ) { continue; }
+        }
+        s.fileId    = hit.fileId;
+        s.line      = hit.line;
+        s.sym       = hit.enclosingId;
+        s.enclosing = hit.enclosing;
+        s.inputLine = m.inputLine;
+        s.isEmit    = tracelog::looksLikeEmitSite( hit.text );
+        s.tier      = pathTierOf( rootRelPath( ing, hit.fileId ) );
+        sites.push_back( std::move( s ) );
+    }
+}
+
+inline FromTraceResult logLiteralBundle( const IngestResult& ing, const std::string& text, std::string_view srcNoteIn, const FromTraceInputs& in )
+{
+    FromTraceResult res;   // ok=false unless a literal matched — the caller then refuses exactly as before
+    int linesSeen = 0;
+    const std::vector<LogLiteralMessage> msgs = logLiteralMessages( text, linesSeen );
+
+    // the searched fragments: the longest few of each message, deduplicated across messages
+    std::vector<std::string> pats;
+    for( const LogLiteralMessage& m : msgs )
+    {
+        pats.insert( pats.end(), m.searched.begin(), m.searched.end() );
+    }
+    sortutil::sortUnique( pats );
+    if( pats.empty() || ing.files.empty() )
+    {
+        return res;
+    }
+
+    const std::vector<GrepCollection> cols = grepCollectEach( ing, pats, /*regex=*/false, /*noPrefilter=*/false );
+    int fragCapped  = 0;   // fragments with more hits than kLogLiteralHitsPerFragment: the rest were never scored
+    int scanUnclean = 0;   // fragments whose scan was incomplete (collection budget, unreadable file, degraded scan)
+    std::vector<LogLiteralSite> sites;
+    for( std::size_t p = 0; p < pats.size() && p < cols.size(); ++p )
+    {
+        const std::vector<GrepRawHit>& raw = cols[ p ].raw;
+        const std::size_t window = std::min<std::size_t>( raw.size(), std::size_t( kLogLiteralHitsPerFragment ) );
+        if( raw.size() > window )
+        {
+            ++fragCapped;
+        }
+        if( !cols[ p ].cleanScan() )
+        {
+            ++scanUnclean;
+        }
+        for( const GrepHit& hit : grepEnrich( ing, std::span<const GrepRawHit>( raw ).first( window ) ) )
+        {
+            scoreLogLiteralHit( hit, pats[ p ], ing, msgs, sites );
+        }
+    }
+    if( sites.empty() )
+    {
+        return res;
+    }
+
+    // one row per emitting site (its enclosing symbol, else its file:line), the best evidence kept
+    std::ranges::stable_sort( sites, [ & ]( const LogLiteralSite& a, const LogLiteralSite& b ) { return logLiteralBetter( a, b, ing ); } );
+    std::vector<LogLiteralSite> rows;
+    {
+        std::vector<std::uint64_t> seen;
+        for( LogLiteralSite& s : sites )
+        {
+            const std::uint64_t id = s.sym != kNoNode ? ( std::uint64_t( 1 ) << 63 ) | std::uint64_t( s.sym )
+                                                      : ( std::uint64_t( s.fileId ) << 32 ) | std::uint64_t( s.line );
+            const auto it = sortutil::lowerBound( seen, id );
+            if( it != seen.end() && *it == id ) { continue; }
+            seen.insert( it, id );
+            rows.push_back( std::move( s ) );
+        }
+    }
+    const int total = int( std::ssize( rows ) );
+    const int tie   = int( std::ranges::count_if( rows, [ & ]( const LogLiteralSite& s ) { return logLiteralSameEvidence( s, rows.front() ); } ) );
+    const int shown = std::min( total, kLogLiteralRowsShown );
+    const bool isFloor = fragCapped > 0 || scanUnclean > 0;   // sites=/tie= then count a cut set: floors, and no next= is named
+    int matchedLines = 0;
+    for( const LogLiteralMessage& m : msgs )
+    {
+        matchedLines += std::ranges::any_of( rows, [ & ]( const LogLiteralSite& r ) { return r.inputLine == m.inputLine; } ) ? 1 : 0;
+    }
+
+    std::vector<char> esc;
+    const auto        ex         = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
+    const std::string rootPrefix = in.rootArg.empty() ? std::string() : rw::sarif::rootPrefixOf( in.rootArg );
+    const auto        pathRel    = [ & ]( std::uint32_t fileId ) -> std::string
+    {
+        return std::string( in.rootArg.empty() ? std::string_view( ing.files[ fileId ] ) : rw::sarif::rootRelativeUri( ing.files[ fileId ], rootPrefix ) );
+    };
+
+    std::string whole = ctxRootOpen( srcNoteIn, {} );
+    if( in.notesDegraded )
+    {
+        ctxRootOpenAppendAttrs( whole, notes::kNotesDegradedAttr );
+    }
+    // next= names rank 1 only when rank 1 is decided: not under a tie, not over a cut set
+    if( const LogLiteralSite& top = rows.front(); top.sym != kNoNode && tie < 2 && !isFloor )
+    {
+        ctxRootOpenAppendAttrs( whole, nextAttrXml( nextFlag( "--expand=", pathRel( top.fileId ) + ":" + ing.symbols[ top.sym ].name ) ) );
+    }
+    whole += "<!-- ripwire log-literal anchoring for \"";
+    whole += xmlCommentText( srcNoteIn );
+    whole += "\": no stack-trace, sanitizer or compiler frame in the input, so each line was read as a LOG / EXCEPTION MESSAGE"
+             " (prefix stripped: timestamps, [groups], level, logger name, one ExcType:) and matched against indexed STRING"
+             " LITERALS (a lexical scan of the hit line: comments and code are never literals), format holes (%s {} %(name)d"
+             " f-string) as wildcards. Rows are emitting SITES, never frames."
+             " lines=/read=/matched=: non-empty input lines / those read as messages (the first " + std::to_string( kLogLiteralMaxLines ) + ") /"
+             " those with a site."
+             " fragments=: literal fragments searched (the longest " + std::to_string( tracelog::kFragmentsPerLine ) + " per message, filled"
+             " placeholders cut out, each also less its edge words)."
+             " frag_capped=N: N fragments hit more than " + std::to_string( kLogLiteralHitsPerFragment ) + " lines, the rest never scored;"
+             " scan_unclean=N: N fragment scans were incomplete; sites_floor=1 (with either): sites= and tie= are floors and rank 1"
+             " may be outranked by an unscored site, so no next= is named."
+             " sites=/shown=: emitting sites matched / rows listed (the first " + std::to_string( kLogLiteralRowsShown ) + ")."
+             " tie=N: the first N rows share the best evidence; the input cannot tell them apart, so no next= is named."
+             " site via=log-literal: a string literal that renders the message, NOT a stack frame."
+             " match=exact|fragment: the literal (holes as wildcards) renders the whole message / shares only fragments of it."
+             " r=N: rank N, rows in r= order; ln=N: the input line this site renders; p=/l= the literal's file and line, n=/t= its"
+             " enclosing symbol and kind."
+             " -->";
+    whole += "<loglit lines=\"" + std::to_string( linesSeen ) + "\" read=\"" + std::to_string( msgs.size() )
+           + "\" matched=\"" + std::to_string( matchedLines ) + "\" fragments=\"" + std::to_string( pats.size() ) + "\" sites=\"" + std::to_string( total ) + "\" shown=\"" + std::to_string( shown ) + "\"";
+    if( tie >= 2 )        { whole += " tie=\"" + std::to_string( tie ) + "\""; }
+    if( fragCapped > 0 )  { whole += " frag_capped=\"" + std::to_string( fragCapped ) + "\""; }
+    if( scanUnclean > 0 ) { whole += " scan_unclean=\"" + std::to_string( scanUnclean ) + "\""; }
+    if( isFloor )         { whole += " sites_floor=\"1\""; }
+    whole += ">";
+    for( int r = 0; r < shown; ++r )
+    {
+        const LogLiteralSite& s = rows[ std::size_t( r ) ];
+        whole += "<site r=\"" + std::to_string( r + 1 ) + "\" via=\"log-literal\" match=\"" + ( s.isExact ? "exact" : "fragment" ) + "\"";
+        if( s.sym != kNoNode )
+        {
+            whole += " n=\"" + ex( s.enclosing ) + "\" t=\"" + symTag( ing.symbols[ s.sym ].kind ) + "\"";
+        }
+        whole += " p=\"" + ex( pathRel( s.fileId ) ) + "\" l=\"" + std::to_string( s.line ) + "\" ln=\"" + std::to_string( s.inputLine ) + "\"/>";
+    }
+    whole += "</loglit></ctx>";
+    spliceRootAttrs( whole, pricedRootAttr( whole.size(), kBytesPerTokenDefault, 0, nullptr ) );
+
+    res.ok         = true;
+    res.frameCount = 0;
+    res.inCorpus   = 0;
+    res.xml        = std::move( whole );
+    return res;
+}
+
 inline FromTraceResult fromTraceBundleText( const IngestResult& ing, const Graph& g, const std::string& text,
                                             std::string_view srcNoteIn, const FromTraceInputs& inArg )
 {
@@ -1041,7 +1303,8 @@ inline FromTraceResult fromTraceBundleText( const IngestResult& ing, const Graph
     std::vector<tracein::ParsedFrame>& frames = scan.frames;
     if( frames.empty() )
     {
-        return res; // ok=false — nothing parseable
+        // E10: no frame — read the lines as log / exception messages when the caller asked for it (ok=false when nothing matched)
+        return in.logLiteral ? logLiteralBundle( ing, text, srcNoteIn, in ) : res;
     }
 
     const tracein::FrameFormat dominant   = tracein::dominantFormat( frames );

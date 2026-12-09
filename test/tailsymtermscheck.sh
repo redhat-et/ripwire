@@ -132,7 +132,7 @@ run() {   # run OUTFILE ARGS... -> rc file beside the output; HOME/TMPDIR privat
     echo $? > "$o.rc"                                                                              # and read by ok() (a non-0 run fails)
 }
 run "$TMP/d.xml"   --no-cache "--for=$Q"
-run "$TMP/d.full"  --no-cache "--for=$Q" --legend=full
+RIPWIRE_CLASS_BUDGET=0 run "$TMP/d.full"  --no-cache "--for=$Q" --legend=full   # the FULL legend's prose: over the class cap --legend=full is the default page
 run "$TMP/d.cmp"   --no-cache "--for=$Q" --legend=compact
 run "$TMP/d.json"  --no-cache "--for=$Q" --json
 run "$TMP/n.xml"   --no-cache "--for=$QN"
@@ -148,7 +148,7 @@ printf '%s\n' \
 RIPWIRE_NO_FILE_SYMS=1 run "$TMP/ns.xml" --no-cache "--for=$Q"   # arm i's premise: with no <syms> block, nothing is cut from tsym=
 export RIPWIRE_NO_TAIL_SYM_TERMS=1
 run "$TMP/a.xml"   --no-cache "--for=$Q"
-run "$TMP/a.full"  --no-cache "--for=$Q" --legend=full
+RIPWIRE_CLASS_BUDGET=0 run "$TMP/a.full"  --no-cache "--for=$Q" --legend=full   # the FULL legend's prose: over the class cap --legend=full is the default page
 run "$TMP/a.json"  --no-cache "--for=$Q" --json
 run "$TMP/an.xml"  --no-cache "--for=$QN"
 unset RIPWIRE_NO_TAIL_SYM_TERMS

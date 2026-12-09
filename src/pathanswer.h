@@ -17,6 +17,7 @@
 #include "hopbody.h"        // PATH-HOP-BODY / BODY-ON-ROUTE
 #include "hoprecord.h"      // HopFacts, hopLegend, hopRootAttrsXml
 #include "infra/emit.h"     // emitTo / emitRaw
+#include "memstats.h"       // memstats::enabled — the RIPWIRE_STATS gate of the vri_by_symbol line
 #include "model.h"
 #include "pathgaps.h"       // PATH-GAP, the near sink, the handler rule, the bridge, the glob endpoint
 #include "pathpairs.h"      // TRACE-EP: the reaching definition pairs and their rows
@@ -27,6 +28,7 @@
 #include "valuerefindex.h"  // ValueRefIndex, toValueRefs
 #include "valuerefs.h"      // valueRefsDepthAttrXml
 
+#include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <optional>
@@ -143,6 +145,13 @@ inline void writePathAnswer( std::FILE* out, const IngestResult& ing, const Grap
     const HopFacts          pthHops   = pathHopFacts( ing, g, pthPairs, pthRows, sf.redact, pthRoute.declinedRef );   // a declined last hop: its record's call
     // ix2-slice (IX-2 P1): the hedged bridge — the fewest-crossings chain over declined / value / closure / namesake / slot hops
     const PathBridge     pthBridge = path.empty() ? pathBridge( ing, g, srcDefs, dstDefs, valueIndex(), *pthBackHops ) : PathBridge{};
+    if( memstats::enabled() )   // VRI-BY-SYMBOL: the bridge walk's per-node lookups, as counts (valuerefindex.h VriBySymbolStats)
+    {
+        const auto n = [ ]( const std::atomic<std::uint64_t>& c ) { return c.load( std::memory_order_relaxed ); };
+        rw::emitTo( stderr, "[stats] vri_by_symbol made_in_asks={} made_in_steps={} sites_in_asks={} sites_in_steps={} post_sites_in_asks={} post_sites_in_steps={} targets_asks={} targets_steps={}\n",
+                    n( g_vriBySymbolStats.madeInAsks ), n( g_vriBySymbolStats.madeInSteps ), n( g_vriBySymbolStats.sitesInAsks ), n( g_vriBySymbolStats.sitesInSteps ),
+                    n( g_vriBySymbolStats.postSitesInAsks ), n( g_vriBySymbolStats.postSitesInSteps ), n( g_vriBySymbolStats.targetsAsks ), n( g_vriBySymbolStats.targetsSteps ) );
+    }
     // HOP1 (#6): to= has a backward hop the provider follows → the root next= is the callers verb on to=, not the gap bodies
     const std::string        pthSinkCallers = path.empty() && pthGaps.any() && !dstGlob ? pathSinkCallersSelector( ing, *pthBackHops, dstDefs, ep.dst, sf.singleRoot, sf.rootPrefix )
                                                                                          : std::string();

@@ -1,10 +1,8 @@
 ---
 name: ripwire-orient
 description: >
-  Landing COLD in an unfamiliar repo or subsystem, or about to open several files for one question: map
-  first, read only what ranks highest — subsystems, entry points, 'how does X work / where is Y'. Also
-  recover context after compaction (--recall), divide code for subagents (--partition). NAMED symbol →
-  navigate. Stop at the first rung that answers.
+  Landing COLD in an unfamiliar repo, 'how does X work / where is Y', about to open several files, or briefing
+  someone else or subagents: map first (subsystems, entry points), read only what ranks top.
 allowed-tools: Bash, Read
 ---
 
@@ -23,7 +21,7 @@ allowed-tools: Bash, Read
 | what past sessions or design docs already say (first: a doc may already answer) | `ripwire <dir> --recall="<the task>"` |
 | the one-call orient: ranked map, subsystems, entries, files the ranking left out (`<inv>`) | `ripwire <dir>` (once per session) |
 | an architecture summary a human reads: modules, god-files by `afferent`, cycles | `ripwire <dir> --report` |
-| "where is the code for X / how does X work" | `ripwire <dir> --for='<the question as asked, word for word>'` |
+| "where is the code for X / how does X work" | `ripwire <dir> --for='<the question word for word, each ' as '\''>'` |
 | everything under one budget: ranking + top bodies + callers + notes + tests | `ripwire <dir> --pack-task="<task>" --legend=compact` |
 | a file-by-file view, or cohesive modules | `ripwire <dir> --tree --legend=compact` · `ripwire <dir> --communities --legend=compact` |
 

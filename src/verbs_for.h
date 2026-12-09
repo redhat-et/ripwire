@@ -1053,7 +1053,7 @@ struct GradeFit
     std::size_t tokenLimit   = 0;       // a --token-budget / --max-tokens limit the answer's price must stay within (0: none)
     bool        asked        = false;   // --answer-grade=on was typed: a grade that does not fit is named on stderr
     bool        fitted       = false;   // the limit is a fitted budget's (runForLensFitted): it holds est_tokens= plus the held blocks' price
-    std::size_t capBytes     = 0;       // CLASS-BUDGET: page 1's class cap, over the root's budget_bytes= (an answer may state none)
+    std::size_t capBytes     = 0;       // CLASS-BUDGET + INLINE-GUARD 3a: page 1's cap, over the root's budget_bytes= (an answer may state none)
 };
 
 // A grade that did not fit: the page is served ungraded (report-only, so the answer is the one without it, byte for byte). A grade the
@@ -1085,7 +1085,7 @@ inline std::optional<GradeCapHit> gradeOverByteCap( const std::string& graded, c
     }
     if( fit.capBytes > 0 && served > fit.capBytes )
     {
-        return GradeCapHit{ .limit = "the class cap", .value = fit.capBytes };
+        return GradeCapHit{ .limit = "the page 1 cap", .value = fit.capBytes };   // the class cap or the inline cap, the tighter
     }
     return std::nullopt;
 }
@@ -5062,7 +5062,13 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // L3 follow-up (CodeRabbit 4053600616): known this early (d.notesDegraded needs no render), folded into
         // the SAME reserve as the splices above so the ladder's remaining-budget arithmetic sees it too.
         const std::string notesDegradedAttrStr = d.notesDegraded ? std::string( rw::notes::kNotesDegradedAttr ) : std::string();
-        const std::string notesDegradedNoteStr = d.notesDegraded ? ( " [" + std::string( rw::notes::kNotesDegradedReading ) + "]" ) : std::string();
+        // D7: the stale pair's reading rides the same splice, present only when a rendered row carries it (an answer whose
+        // notes are all on unchanged targets keeps its bytes); unrendered sigs fall back to "the index holds a stale note".
+        const bool        staleSurfaced = d.notesPtr != nullptr
+            && ( sigsPreRendered ? sigsStr.contains( " stale=\"1\" changed_since=" )
+                                 : std::any_of( d.notesPtr->notes.begin(), d.notesPtr->notes.end(), []( const rw::notes::Note& n ) { return n.stale; } ) );
+        const std::string notesDegradedNoteStr = ( d.notesDegraded ? ( " [" + std::string( rw::notes::kNotesDegradedReading ) + "]" ) : std::string() )
+                                               + ( staleSurfaced ? ( " [" + std::string( rw::notes::kNotesStaleReading ) + "]" ) : std::string() );
         const std::size_t droppedPositiveSpliceReserve = droppedPositiveNote.size() + sigsCeilingNote.size() + sigsCeilingAttr.size()
                                                        + capAttrsStr.size() + capNoteStr.size()
                                                        + notesDegradedAttrStr.size() + notesDegradedNoteStr.size();
@@ -6228,17 +6234,40 @@ inline bool forPagingApplies( const rw::Config& cfg ) noexcept
 // form, AFTER paging cut it with its bodies in — so it ends at the row it ended at — and before the row lines encode it.
 // θ17 (forbodyptr.h pointEditBodies, default OFF: RIPWIRE_BODIES_EDIT): only an edit task's bodies in its top file become pointer rows.
 // CLASS-BUDGET (forpagebudgetswitch.h): `classPointed` — the page budget planned page 1 with its bodies as pointer rows (degrade step 2).
-inline void forBodyPointers( const MainDispatch& d, std::string& page, bool classPointed = false )
+// EDIT-ACT-KEEP: `editRead` — the uncapped edit form's act read= (serveForPage), kept whole on a class-pointed page.
+inline void forBodyPointers( const MainDispatch& d, std::string& page, bool classPointed = false, std::string_view editRead = {} )
 {
     const std::string_view root = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
     if( d.cfg.forPage == 1 && ( classPointed || rw::bodyptr::bodyPointersOn( d.cfg.bodiesSpec ) ) )
     {
-        (void)rw::bodyptr::pointBodies( page, d.ing, root );
+        (void)rw::bodyptr::pointBodiesKeepingEdit( page, d.ing, root, classPointed ? editRead : std::string_view() );
     }
     else if( d.cfg.forPage == 1 && rw::bodyptr::bodyEditFormOn( d.cfg.bodiesSpec ) )
     {
         (void)rw::bodyptr::pointEditBodies( page, d.ing, root, d.cfg.forTask );
     }
+}
+// LEGEND-FLAG-BUDGET (owner 12-04): the --for page is served in the DEFAULT legend posture when no --legend is spelled AND when the
+// spelled posture is the default dialect itself — --legend=compact (the default, spelled) or --legend=dict (byte-identical to compact on
+// --for, legenddefaultcheck D1). Measured (tmp/orch-1204/explore-cap Q0): 75 of 117 real agent --for calls spelled --legend=compact, and
+// every one of them lost the core legend and the class budget, though the default it asked for carries both. That posture's page 1 is
+// now the defaulted page 1 byte for byte (the core legend, the class cap, a next= that spells no --legend). The route and RT2's early
+// page still read Config::legendDefaulted (their measurement was the flagless call). --legend=full and --legend=first opt out.
+inline bool forDefaultLegendPosture( const rw::Config& cfg ) noexcept
+{
+    return cfg.legendDefaulted || ( cfg.legend == rw::kDefaultLegendPosture && ( cfg.legendSpelled.empty() || cfg.legendSpelled == "dict" ) );
+}
+// θ5's core legend on this call's page 1: the default posture, unless RIPWIRE_NO_CORE_LEGEND (forpages.h coreLegendOn)
+inline bool forCoreLegendOn( const rw::Config& cfg ) noexcept
+{
+    return rw::forpages::detail::coreLegendOn( forDefaultLegendPosture( cfg ) );
+}
+// The class budget's posture (forClassCapBytes): the default posture as forCoreLegendOn serves it, and --legend=last — which keeps
+// its whole legend (it is what the core legend's pointer names) and so degrades by bodies and rows only (forpages.h classPlan steps
+// 2-3; step 1 has no core legend to point away). Only --legend=full (and the unpaged --legend=first) keep today's page.
+inline bool forClassBudgetPosture( const rw::Config& cfg ) noexcept
+{
+    return rw::forpages::detail::coreLegendOn( forDefaultLegendPosture( cfg ) || cfg.legendSpelled == "last" );
 }
 // A SPELLED --legend rides each page's next= (θ5, CR #740): page 1 of a spelled posture keeps the whole legend and is cut there,
 // so a continuation without it would be cut under the core-legend refill and skip the rows between the two cuts. It is named
@@ -6250,9 +6279,11 @@ inline std::string forPageCall( const rw::Config& cfg )
     // ORIENT-SKELETON: a spelled --skeleton rides every page's next= the way --qsubject does, so a continuation of an answer asked
     // without the skeleton is not answered with it (RIPWIRE_SKELETON rides in the environment and adds nothing)
     std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );
-    if( !cfg.legendDefaulted && !cfg.legend.empty() )
+    if( !forDefaultLegendPosture( cfg ) && !cfg.legend.empty() )
     {
-        call += " " + rw::nextFlag( "--legend=", cfg.legend );
+        // LEGEND-FLAG-BUDGET: --legend=last no longer pages as --legend=compact does (compact is the default posture's page now), so it
+        // rides as typed; --legend=full rides as it always did
+        call += " " + rw::nextFlag( "--legend=", cfg.legendSpelled == "last" ? cfg.legendSpelled : std::string_view( cfg.legend ) );
     }
     return call;
 }
@@ -6269,12 +6300,12 @@ inline std::size_t forInlineCapBytes( const rw::Config& cfg ) noexcept
     return rw::inlineCapBytes();
 }
 // CLASS-BUDGET (forpagebudgetswitch.h): the cap page 1 of THIS call is held to by its question's class (lookupgate.h, the question's
-// words only, so every next= page reads the same one); 0 when the class budget does not apply. It applies to the defaulted CLI posture
-// (the core legend: θ5) at the default page size — the size every default page's next= spells — and nowhere else: a spelled --legend
-// or another --page-bytes keeps today's page.
+// words only, so every next= page reads the same one); 0 when the class budget does not apply. It applies to the default CLI posture,
+// flagless or spelled (forClassBudgetPosture: compact, dict, last), at the default page size — the size every default page's next=
+// spells — and nowhere else: --legend=full or another --page-bytes keeps today's page.
 inline std::size_t forClassCapBytes( const rw::Config& cfg )
 {
-    if( !rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ) || cfg.forPageBytes != rw::forpages::kForPageBytesDefault )
+    if( !forClassBudgetPosture( cfg ) || cfg.forPageBytes != rw::forpages::kForPageBytesDefault )
     {
         return 0;
     }
@@ -6287,9 +6318,65 @@ struct ServedForPage
 {
     bool        exists      = true;
     bool        pointBodies = false;
-    std::size_t capBytes    = 0;   // CLASS-BUDGET: page 1's class cap (0: none) — every report-only attribute added after paging fits under it
+    std::size_t capBytes    = 0;   // CLASS-BUDGET + INLINE-GUARD 3a: page 1's tighter cap (0: none) — every report-only attribute added after paging fits under it
+    std::size_t sitesPage   = 1;   // EXPLORE-CAP-BUILD ORD kOrderQsOff: the page the question-sites block rides (2: page 1 cut rows)
+    std::string editRead;          // EDIT-ACT-KEEP: the uncapped edit form's act read= a class-pointed page 1 keeps ("" : none)
 };
-inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0 )
+// EXPLORE-CAP-BUILD ORD (forpagebudgetswitch.h capOrderBits): an exploratory page 1 that must cut rows reorders the tail rows it holds
+// (foranswerfirst.h capOrderTail, as step 3a) and, when `sites` (the question-sites block page 1 appends) is given, keeps only the
+// entries naming a file or word that page 1 without them lacks, or under kOrderQsOff moves the whole block to page 2 (page 1 names it
+// in deferred=); the plan is made with what is left reserved, on every page, so each one windows the same document. `sites` is
+// rewritten in place for the caller to append. Returns the page the block rides.
+inline constexpr std::string_view kQsDeferred = " qs";   // what page 1's deferred= gains when the block moves to page 2
+inline std::size_t capOrderInto( const MainDispatch& d, std::string& doc, rw::forpages::PageAsk& ask, std::string* sites )
+{
+    const unsigned bits = rw::pagebudget::capOrderBits();
+    if( bits == 0 )
+    {
+        return 1;
+    }
+    rw::answerfirst::CapOrderAsk order{ .namedFiles = ( bits & rw::pagebudget::kOrderNamed ) != 0, .siteFiles = ( bits & rw::pagebudget::kOrderSites ) != 0,
+                                        .terms = ( bits & rw::pagebudget::kOrderTerms ) != 0, .diverse = ( bits & rw::pagebudget::kOrderDiverse ) != 0,
+                                        .sites = {}, .words = {} };
+    if( order.siteFiles && sites != nullptr ) { order.sites = rw::qsites::sitesFiles( *sites ); }
+    if( order.terms ) { order.words = rw::answerfirst::wordParts( d.cfg.forTask ); }
+    ask.leadForCut = [ order = std::move( order ) ]( std::string& whole, std::size_t within ) { return rw::answerfirst::capOrderTail( whole, within, order ); };
+    const bool qsOff = ( bits & rw::pagebudget::kOrderQsOff ) != 0;
+    if( ( ( bits & rw::pagebudget::kOrderNamed ) == 0 && !qsOff ) || sites == nullptr || sites->empty() )
+    {
+        return 1;
+    }
+    rw::forpages::PageAsk first = ask;
+    first.page                  = 1;
+    std::string probe           = doc;
+    if( !rw::forpages::pageAnswer( probe, first ).rowsCut )
+    {
+        return 1;
+    }
+    if( qsOff )
+    {
+        ask.reserveBytes = kQsDeferred.size() + std::string_view( " deferred=\"\"" ).size();   // page 1's deferred= naming the block
+        return 2;
+    }
+    *sites           = rw::qsites::keepAbsentSites( *sites, probe );
+    ask.reserveBytes = sites->empty() ? 0 : sites->size() + 1;
+    return 1;
+}
+// EDIT-ACT-KEEP: the act read= the edit-file form gives page 1 as served WITHOUT the class cap (`ask` before the class steps: today's page
+// 1, as RIPWIRE_EXPLORATORY_CAP=0 / RIPWIRE_CLASS_BUDGET=0 serves it), or "" when the task is no edit task or the form does not apply.
+inline std::string forUncappedEditRead( const MainDispatch& d, const std::string& doc, const rw::forpages::PageAsk& ask, std::string_view root )
+{
+    if( !rw::bodyptr::bodyEditFormOn( d.cfg.bodiesSpec ) || !rw::bodyptr::isEditTask( d.cfg.forTask ) )
+    {
+        return {};
+    }
+    rw::forpages::PageAsk today = ask;
+    today.page                  = 1;
+    std::string pageOne         = doc;
+    (void)rw::forpages::pageAnswer( pageOne, today );
+    return rw::bodyptr::editFormRead( std::move( pageOne ), d.ing, root, d.cfg.forTask );
+}
+inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0, std::string* sites = nullptr )
 {
     const rw::Config& cfg = d.cfg;
     if( !forPagingApplies( cfg ) )
@@ -6299,20 +6386,28 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
     const std::string                    call     = forPageCall( cfg );
     const rw::pagebudget::PageBudgetKnob knob     = rw::pagebudget::pageBudgetKnob();   // SIZE-PAGE: every page plans with page 1's reserve: one plan
     const std::size_t                    classCap = forClassCapBytes( cfg );
-    rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ),
+    rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = forCoreLegendOn( cfg ),
                                .capBytes = knob.bytes, .capPercent = knob.percent, .reserveBytes = reserveBytes,
                                .inlineCapBytes = forInlineCapBytes( cfg ) };
+    std::size_t sitesPage = 1;
+    std::string editRead;
     if( classCap > 0 )
     {
+        const std::string_view root = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? cfg.roots[0] : std::string_view();
+        editRead         = forUncappedEditRead( d, doc, ask, root );   // before the class steps: the uncapped page 1
         ask.capBytes     = classCap;
         ask.capPercent   = 0;
         ask.classCap     = true;
         // every page plans page 1 the same way, so the pointer rows apply whatever page is asked (forBodyPointers serves page 1 only)
-        const std::string_view root = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? cfg.roots[0] : std::string_view();
-        ask.bodyPointers = [ &d, root ]( std::string& page ) { (void)rw::bodyptr::pointBodies( page, d.ing, root ); };
-        if( rw::lookupgate::lookupClass( cfg.forTask ) == rw::lookupgate::Lookup::WhoCalls )
+        ask.bodyPointers = [ &d, root, editRead ]( std::string& page ) { (void)rw::bodyptr::pointBodiesKeepingEdit( page, d.ing, root, editRead ); };
+        const rw::lookupgate::Lookup cls = rw::lookupgate::lookupClass( cfg.forTask );
+        if( cls == rw::lookupgate::Lookup::WhoCalls )
         {
             ask.leadForCut = []( std::string& whole, std::size_t within ) { return rw::answerfirst::leadSmallSubjectCallers( whole, within ); };
+        }
+        else if( cls == rw::lookupgate::Lookup::None )
+        {
+            sitesPage = capOrderInto( d, doc, ask, sites );   // EXPLORE-CAP-BUILD ORD: the exploratory cut's order
         }
     }
     const rw::forpages::PageResult res = rw::forpages::pageAnswer( doc, ask );
@@ -6322,7 +6417,11 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
         rw::emitTo( stderr, "ripwire: --page-bytes={}:{}: this answer has {} page{} at that size — the root's next= names each one\n",
                     cfg.forPageBytes, cfg.forPage, res.pages, res.pages == 1 ? "" : "s" );
     }
-    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? res.classCapBytes : 0 };
+    // the tighter of the class cap and the inline cap (CodeRabbit #984: an inline spill on a root that states no budget_bytes=, or a
+    // posture with no class cap, still bounds what the caller adds after paging)
+    const std::size_t cap = res.classCapBytes == 0 || res.inlineCapBytes == 0 ? std::max( res.classCapBytes, res.inlineCapBytes )
+                                                                              : std::min( res.classCapBytes, res.inlineCapBytes );
+    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? cap : 0, .sitesPage = sitesPage, .editRead = std::move( editRead ) };
 }
 
 // CL1 (outputceiling.h): --page-bytes=0 is the caller's explicit request for the WHOLE answer (LT1: on every paged verb — --for here,
@@ -6413,6 +6512,21 @@ inline rw::answergrade::AnswerGradeMarks tinyAnswerGrade( const MainDispatch& d,
 inline std::size_t forSitesBytes( const rw::ForAnswerLedger& ledger ) noexcept
 {
     return ledger.questionSites.empty() ? 0 : ledger.questionSites.size() + 1;
+}
+
+// EXPLORE-CAP-BUILD ORD kOrderQsOff: the question-sites bytes this page carries (0 when the block rides another page, see
+// ServedForPage::sitesPage); page 1 of a moved block names it in deferred= instead
+inline std::size_t forSitesBytesOnPage( const rw::ForAnswerLedger& ledger, const ServedForPage& served, std::size_t page, std::string& doc )
+{
+    if( served.sitesPage == page )
+    {
+        return forSitesBytes( ledger );
+    }
+    if( page == 1 )
+    {
+        rw::answerfirst::addDeferred( doc, kQsDeferred.substr( 1 ) );
+    }
+    return 0;
 }
 
 // The est_tokens= limit a page-1 insert must stay within: --token-budget, the --max-tokens ceiling under --detail, the tighter of the
@@ -6594,15 +6708,18 @@ inline void finishLegendFirstPage( const MainDispatch& d, std::string& doc, ForP
     (void)decorateRendered( doc, {}, r.ledger );   // READ-NARROW-A (forreadnarrow.h): last; never paged, so no ceiling
 }
 
+// Whether runForLensLegendFirstAct finishes the legend-first page (finishLegendFirstPage) instead of letting the render through.
+// ANSWER-GRADE needs the finished answer too. QSUBJECT: the subject is a page-1 insert too, so it alone takes this path (CodeRabbit on
+// #914: with the act line and θ11 both off the legend-first answer went straight through, without it).
+inline bool legendFirstFinishes( const rw::Config& cfg )
+{
+    return rw::actline::actLineOn() || rw::answergrade::answerGradeOn( cfg.answerGradeSpec ) || rw::qsites::thetaElevenOn()
+        || rw::qsubject::questionSubjectOn( cfg.qsubjectSpec );
+}
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
-    const bool        act    = rw::actline::actLineOn();
-    const bool        graded = rw::answergrade::answerGradeOn( cfg.answerGradeSpec );   // ANSWER-GRADE needs the finished answer too
-    // QSUBJECT: the subject is a page-1 insert too, so it alone takes this path (CodeRabbit on #914: with the act line and θ11 both off
-    // the legend-first answer went straight through, without it); off, the guard is the act line's, the grade's and θ11's as before
-    const bool        inserts = act || graded || rw::qsites::thetaElevenOn() || rw::qsubject::questionSubjectOn( cfg.qsubjectSpec );
-    if( cfg.legendAnswerFirst || !inserts || cfg.json || cfg.columnar || cfg.candidates )
+    if( cfg.legendAnswerFirst || !legendFirstFinishes( cfg ) || cfg.json || cfg.columnar || cfg.candidates )
     {
         return std::nullopt;
     }
@@ -6732,17 +6849,17 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
             std::fwrite( early->data(), 1, early->size(), stdout );
             return r.rc;
         }
-        const std::size_t sitesBytes = forSitesBytes( r.ledger );
-        const ServedForPage served = serveForPage( d, doc, sitesBytes );
+        const ServedForPage served = serveForPage( d, doc, forSitesBytes( r.ledger ), &r.ledger.questionSites );   // ORD may thin or move the block
+        const std::size_t sitesBytes = forSitesBytesOnPage( r.ledger, served, d.cfg.forPage, doc );
         if( !served.exists )
         {
             return 1;
         }
-        forBodyPointers( d, doc, served.pointBodies );
+        forBodyPointers( d, doc, served.pointBodies, served.editRead );
         const std::ptrdiff_t rowsGap = encodeRowsGap( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
         applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger, served.capBytes ) );   // ANSWER-GRADE: after paging, so no row moves
         forSubjectInto( doc, d, sitesBytes, forInsertTokenLimit( d.cfg ), served.capBytes );   // QSUBJECT (report-only): after paging, so no row moves
-        rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
+        rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage, served.sitesPage );   // θ11: before the size line, so it names the bytes delivered
         // READ-NARROW-A (forreadnarrow.h): on the page as served, so the plan and the cut above are the switched-off answer's; the
         // logged pointer ranges go in while the page stays within the budget_bytes= it states and CLASS-BUDGET's cap, priced through
         // the render's ledger (both orders the same number; a page pricePage re-priced falls to its own as-delivered split: statedPrice)
@@ -6776,15 +6893,64 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
 // cap with the whole full legend after its rows, and the rows past the cap one next= away (`--legend=full --page-bytes=12000:2`, which
 // cli.h validateLegendModifier reads as that form). An answer within the cap is the legend-first answer byte for byte (the measuring
 // render is the one runForLensLegendFirstAct prints). nullopt: not this posture, or no capture — the paths below serve it as before.
+//
+// LEGEND-FULL-LEAK (owner 12-06, "cap still applies"): --legend=full grows ONLY the legend; it never lifts the question class's cap
+// (forClassCapBytes). MEASURED (L4-BASE-071, full sessions): 22 of 41 0.7.1 agent --for calls added it — the wrap block and the route
+// hooks said "add --legend=full if a definition is unclear" — and their page 1 ran at a median 19,579 B against 9,986 B capped. So the
+// cap the legend-first answer is measured against is the class cap of the DEFAULT posture when it has one, and over it the legend is
+// cut to the core: the call is served the default page itself (runForLens on forDefaultPostureOf) — its rows, bodies, act line and a
+// next= that spells no --legend, byte for byte as without the flag. That is the rule that keeps rows: a 3-8 KB prose legend counted
+// inside a 7-10 KB cap would push rows to page 2. Within the cap the legend-first answer is served as before. With no class cap
+// (RIPWIRE_CLASS_BUDGET=0, a RIPWIRE_PAGE_BUDGET arm) the inline cap alone applies, as before. Gate: test/legendfullcapcheck.sh.
+std::optional<int> runForLens( const MainDispatch& d );
+std::optional<int> runForVerbRoute( const MainDispatch& d );
+inline rw::Config forDefaultPostureOf( const rw::Config& cfg )
+{
+    rw::Config c        = cfg;
+    c.legend            = rw::kDefaultLegendPosture;
+    c.legendSpelled     = {};
+    c.legendDefaulted   = true;   // validateLegendModifier's flagless resolution, so every downstream reader serves the default page
+    c.legendAnswerFirst = true;
+    return c;
+}
+// LEGEND-FULL-LEAK over the class cap: the default page, as main() dispatches a flagless --for — the verb route first (an explicit
+// --legend=full is never routed), then the lens (CodeRabbit #1011: a who-calls question over the cap was a ranked <ctx>, not the routed
+// answer). The measuring render's pointer ranges go with it: the default render logs its own, as on a fresh run.
+inline std::optional<int> runForFlaglessDefault( const MainDispatch& d, const rw::Config& dflt )
+{
+    rw::readnarrow::resetRangeLog();
+    MainDispatch dd{ dflt, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
+                     d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
+    dd.gradeSet = d.gradeSet;   // the flagless dispatch's: a routed verb answer carries its set= grade there
+    if( std::optional<int> routed = runForVerbRoute( dd ) )
+    {
+        return routed;
+    }
+    return runForLens( dd );
+}
+// The caps a --legend=full page 1 is measured against: the default posture's class cap and the X2 3a inline cap (0: none).
+struct FullLegendCaps
+{
+    std::size_t classCap = 0, inlineCap = 0;
+    [[nodiscard]] std::size_t tighter() const noexcept
+    {
+        return classCap == 0 || inlineCap == 0 ? std::max( classCap, inlineCap ) : std::min( classCap, inlineCap );
+    }
+};
 inline std::optional<int> runForLensFullCapped( const MainDispatch& d )
 {
     const rw::Config& cfg   = d.cfg;
     rw::Config        paged = cfg;
     paged.legendAnswerFirst = true;
     paged.pageBytesSpec     = "12000";   // as the next= pages spell it: no tiny shape and no early page, so page 1 plans as page 2 does
-    const bool measured     = rw::actline::actLineOn() || rw::qsites::thetaElevenOn();   // runForLensLegendFirstAct's capture
-    if( cfg.legendAnswerFirst || cfg.legend != "full" || !cfg.pageBytesSpec.empty() || cfg.forPage != 1 || !measured
-        || rw::pageBytesConflict( paged ) != nullptr || forInlineCapBytes( paged ) == 0 )
+    const rw::Config     dflt = forDefaultPostureOf( cfg );
+    const FullLegendCaps caps{ .classCap  = rw::pageBytesConflict( dflt ) == nullptr ? forClassCapBytes( dflt ) : 0,   // LEGEND-FULL-LEAK
+                               .inlineCap = rw::pageBytesConflict( paged ) == nullptr ? forInlineCapBytes( paged ) : 0 };
+    // runForLensLegendFirstAct's own test: a finished page is what it prints. An unfinished one goes straight through; the class cap
+    // still measures it (CodeRabbit #1011), the 3a inline cap as before does not
+    const bool finished = legendFirstFinishes( cfg );
+    if( cfg.legendAnswerFirst || cfg.legend != "full" || !cfg.pageBytesSpec.empty() || cfg.forPage != 1
+        || ( caps.classCap == 0 && ( caps.inlineCap == 0 || !finished ) ) )
     {
         return std::nullopt;
     }
@@ -6795,14 +6961,27 @@ inline std::optional<int> runForLensFullCapped( const MainDispatch& d )
         return std::nullopt;
     }
     std::string doc = r.out->bytes;
-    finishLegendFirstPage( d, doc, r );   // the legend-first answer as runForLensLegendFirstAct prints it, measured against the cap
-    if( doc.size() <= forInlineCapBytes( paged ) )
+    if( finished )
+    {
+        finishLegendFirstPage( d, doc, r );   // the legend-first answer as runForLensLegendFirstAct prints it, measured against the cap
+    }
+    const bool within = doc.size() <= caps.tighter();
+    if( within && finished )
     {
         replayForPostureNotices( r );
         std::fwrite( doc.data(), 1, doc.size(), stdout );
         return r.rc;
     }
     d.redactCounts = redactedBefore;   // the measuring render's tally is discarded with its answer: the run reports the one it prints
+    if( within )   // unfinished: the paths below print it as before, from their own render
+    {
+        rw::readnarrow::resetRangeLog();
+        return std::nullopt;
+    }
+    if( caps.classCap > 0 )   // LEGEND-FULL-LEAK: over the class cap — the default page, as a flagless run serves it
+    {
+        return runForFlaglessDefault( d, dflt );
+    }
     const MainDispatch pd{ paged, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
                            d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
     if( std::optional<int> rc = runForLensAnswerFirst( pd ) )

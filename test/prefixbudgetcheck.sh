@@ -32,10 +32,11 @@ no() { echo "  FAIL $*"; fail=1; }
 
 # Ceilings. The pre-diet prefix (main 9c53d4283) was 5,442 B of ripwire listing lines + a 3,934 B block = 9,376 B (L4 trace
 # audit: 2.57 B per token, so 3,648 tokens). The ceilings sit about 2 % over the diet text: room for a word, not a paragraph.
-LISTING_MAX=4450
+LISTING_MAX=1330   # WORKFLOW-TEXT-DIET (2026-12-06): 8 listed skills (was 16 skills, 4,436 B, ceiling 4450). Routing complement
+                   # restore (owner 12-06, v2): 1,306 B, inside the 1,311 B listing the L4 slice measured for the shipped arm
 BLOCK_MAX=2600
-FULL_BLOCK_SHA=c955907c28c97bfafa38234c6df5e4f8eb6412e66141df64d11f7b1e3e4de820
-FULL_BLOCK_BYTES=3934
+FULL_BLOCK_SHA=d9e78a3b0e386d31845cf8297f683f654a732a1a083f572dabfbf7ac07864828
+FULL_BLOCK_BYTES=4050   # the pre-diet block with its Legend posture line as of LEGEND-FULL-LEAK (f3588be87); 3,934 B before it
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
 
@@ -55,8 +56,8 @@ for name in sorted(os.listdir(root)):
     if not s.startswith('---\n'):
         continue
     fm = s[4:s.find('\n---', 4)]
-    if re.search(r'^audience: contributor', fm, re.M):
-        continue
+    if re.search(r'^audience: contributor', fm, re.M) or re.search(r'^disable-model-invocation:[ \t]*true[ \t]*$', fm, re.M):
+        continue   # Claude Code leaves a disable-model-invocation skill out of the listing (WORKFLOW-TEXT-DIET hides 8 of 16)
     m = re.search(r'^description:[ \t]*(>[-+]?)?[ \t]*(.*)\n((?:[ \t]+.*\n?)*)', fm + '\n', re.M)
     if not m:
         continue
@@ -159,9 +160,10 @@ echo "=== E. the installer's OFF arm: --prefix-full installs the pre-diet descri
 RIPWIRE_NO_LOCATOR_AGENT=1 bash "$SKILLS/install.sh" --prefix-full "$TMP/inst" >"$TMP/inst_full.log" 2>&1; rcF=$?
 read -r nFull fullBytes < <( listing "$TMP/inst" )
 want="$( awk -F'\t' '!/^#/ && NF == 2 { n++; b += length("- " $1 ": " $2 "\n") } END { print n + 0 }' "$SKILLS/PREFIX_FULL_DESCRIPTIONS.tsv" )"
-[ "$rcF" -eq 0 ] && [ "${nFull:-0}" -gt 0 ] && [ "$nFull" -eq "$nSkills" ] && [ "$nFull" -eq "$want" ] \
-    && ok "E: --prefix-full installed ${nFull} skills (rc 0), one per line of PREFIX_FULL_DESCRIPTIONS.tsv" \
-    || no "E: --prefix-full rc=${rcF}, installed ${nFull:-0} skills, expected ${nSkills} = ${want} file lines"
+# The OFF arm lists every skill (the copy drops disable-model-invocation), so it lists more than the ON arm's ${nSkills}.
+[ "$rcF" -eq 0 ] && [ "${nFull:-0}" -gt 0 ] && [ "$nFull" -ge "$nSkills" ] && [ "$nFull" -eq "$want" ] \
+    && ok "E: --prefix-full listed ${nFull} skills (rc 0; ON lists ${nSkills}), one per line of PREFIX_FULL_DESCRIPTIONS.tsv" \
+    || no "E: --prefix-full rc=${rcF}, listed ${nFull:-0} skills, expected ${want} file lines (at least the ${nSkills} ON lists)"
 bad=0
 while IFS="$( printf '\t' )" read -r name desc; do
     case "$name" in '#'*|'') continue ;; esac

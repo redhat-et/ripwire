@@ -1830,6 +1830,12 @@ int setenv( const char* name, const char* value, int overwrite )
     return error == 0 ? 0 : fail( error );
 }
 
+// developer_git: Apple's xcrun shim has no Windows counterpart: "" (gitcmd.h then runs "git", as before).
+std::string developer_git()
+{
+    return {};
+}
+
 // which: the program Windows starts for `command`: the search is oswin::searchProgramPath (PATH in order, PATHEXT,
 // empty or relative entries never searched, so a checkout carrying its own copy of this program or of git.exe must not
 // answer), tested on every platform. The one Windows fact it needs, "a file, not a directory", is asked here.
@@ -2924,12 +2930,19 @@ void file_unmap( const char* p, std::size_t ) noexcept { ::UnmapViewOfFile( p );
 std::uint64_t mem_footprint() { return commitCharge( false ); }
 std::uint64_t mem_footprint_peak() { return commitCharge( true ); }
 
-std::uint64_t mem_physical()
+// GlobalMemoryStatusEx's reading, all zero when the call fails (each caller's "unknown")
+static MEMORYSTATUSEX memoryStatus()
 {
     MEMORYSTATUSEX status {};
     status.dwLength = sizeof( status );
-    return ::GlobalMemoryStatusEx( &status ) ? std::uint64_t( status.ullTotalPhys ) : 0;
+    if( !::GlobalMemoryStatusEx( &status ) )
+    {
+        status = MEMORYSTATUSEX {};
+    }
+    return status;
 }
+std::uint64_t mem_physical() { return std::uint64_t( memoryStatus().ullTotalPhys ); }
+std::uint64_t mem_available() { return std::uint64_t( memoryStatus().ullAvailPhys ); }
 
 // The low-memory notification object is created once and kept for the process's life by a function-local static's
 // RAII owner; QueryMemoryResourceNotification only reads its state, so a poll is one call and no thread waits on it.

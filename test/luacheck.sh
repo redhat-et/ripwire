@@ -234,10 +234,9 @@ CX="$( cxof "$BIN" "$FIX" fallback )"
 MET="$( "$BIN" "$FIX" --metrics --no-cache 2>/dev/null )"
 echo "$MET" | grep -q 'n="countdown"[^>]*nest="1"' && ok 'countdown(): nest=1 (the do-block does not deepen nesting either)' \
     || no "countdown(): expected nest=1: $( echo "$MET" | grep -o 'n="countdown"[^>]*nest="[0-9]*"' )"
-# ev= is a DISCLOSED non-goal for Lua (LangFacts::evCounted) — assert the absence, so today's silence
-# can never be read as "ev == 0" and a future round that adds ev has to come here and say so.
-echo "$MET" | grep -q 'n="countdown"[^>]*ev="' && no 'countdown(): ev= emitted, but Lua is outside LangFacts::evCounted — one of the two is now wrong' \
-    || ok 'countdown(): no ev= attribute (Lua is deliberately outside LangFacts::evCounted; "not measured", not zero)'
+# Lua now measures ev: countdown's only return is at the tail, so ev=1 is omitted. Mutation 7f proves coverage is live.
+echo "$MET" | grep -q 'n="countdown"[^>]*ev="' && no 'countdown(): expected ev=1 (omitted), but ev= was emitted' \
+    || ok 'countdown(): no ev= attribute (measured ev=1; only a tail return)'
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo
@@ -339,6 +338,18 @@ pyedit "$TMP/mut/greeter.lua" 'util.shout(self.name)' 'util.shoutX(self.name)' \
              && no "mutation: greet -> shout edge survived a renamed call site (tautology)" \
              || ok "mutation: renamed util.shout() call site -> greet -> shout edge vanished"; } \
     || no "mutation 7e: the call-site rename did not apply — the arm would have been inert"
+
+# 7f. Add an early return inside repeat -> ev=2; the tail return alone left ev=1 (omitted).
+mutate
+pyedit "$TMP/mut/main.lua" '  repeat
+    total = total - 1' '  repeat
+    do return total end
+    total = total - 1' \
+    && { MET="$( "$BIN" "$TMP/mut" --metrics --no-cache 2>/dev/null )"
+         echo "$MET" | grep -q 'n="countdown"[^>]*ev="2" ev_floor="1" ev_why="guard-return:1"' \
+             && ok "mutation: return inside repeat -> ev=2, guard-return:1 (Lua ev is measured)" \
+             || no "mutation: expected countdown ev=2, ev_floor=1, ev_why=guard-return:1"; } \
+    || no "mutation 7f: the return edit did not apply — the arm would have been inert"
 
 # ─── Summary ──────────────────────────────────────────────────────────────────
 echo

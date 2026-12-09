@@ -259,10 +259,11 @@ inline bool isNoCallersThreshold( const RepairThreshold& t ) noexcept
 {
     return t.value == 0 && t.cmp != RepairCmp::AtLeast;
 }
-// `all` in a set position: the bare word, or all with no argument (`all()`); all(x) has no strict form.
+// `all` in a set position: the bare word, or all with no argument (`all()`); all(x) has no strict form. A QUOTED "all" is a symbol's
+// name, never the keyword (CodeRabbit #984: fanin("all",0) was hoisted into the every-symbol not()).
 inline bool isRepairAll( const RepairNode& n ) noexcept
 {
-    return ( n.op == "all" && n.args.empty() ) || ( n.op.empty() && n.lit == "all" );
+    return ( n.op == "all" && n.args.empty() ) || ( n.op.empty() && n.lit == "all" && !n.isQuoted );
 }
 
 inline bool isRepairFilter( const std::string& op )

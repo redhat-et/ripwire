@@ -63,6 +63,11 @@ say(){ if [ "$1" = 0 ]; then ok "$2"; else no "$3"; fi; }
 DIR="${KEEP_DIR:-$( mktemp -d )}"; [ -n "${KEEP_DIR:-}" ] || trap 'rm -rf "$DIR"' EXIT; mkdir -p "$DIR"
 echo "forkeybodycheck: BIN=$BIN"
 unset RIPWIRE_NO_KEY_BODY
+# EXPLORE-CAP + ORD (int-071 round 3): the unrouted src/ question (QS) is an exploratory page over the 10,000 B cap, so its key bodies
+# become pointer rows (<skip next=>, body_form="pointer") and (K4)'s ON-minus-the-group pages no longer equal the twin's. This gate pins
+# the key-body group's placement and coverage, not the cap (classbudgetcheck owns that): read the uncapped page, as forbodyslotcheck
+# does; (KC) holds the capped default to the honest-cut contract (test/lib/honestcut.py) for every backticked name.
+export RIPWIRE_EXPLORATORY_CAP=0
 
 # ── fixture ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 F="$DIR/fx"; mkdir -p "$F/src" "$F/tests" "$F/flood"
@@ -146,6 +151,7 @@ for k in 1 2 3 4 5 6; do
     srcon --page-bytes=12000:$k >"$DIR/pg$k.on"; srcoff --page-bytes=12000:$k >"$DIR/pg$k.off"
 done
 srcon >"$DIR/def.on"
+( cd "$ROOT" && env -u RIPWIRE_EXPLORATORY_CAP "$BIN" src --no-cache --for="$QS" 2>/dev/null ) >"$DIR/def.cap"
 cli 'Who calls `big_function`?' >"$DIR/big.on"
 cli 'Who calls `alpha_one`, `beta_two` or `gamma_three`?' >"$DIR/cap.on"
 # CB1: six names, so the cap of 5 is exercised and not merely outnumbered (K6b)
@@ -369,8 +375,11 @@ say(ron == rd("r.on2") and uon == rd("u.on2"), "(K9) two runs byte-identical (ro
 sys.exit(1 if bad else 0)
 PY
 [ $? -eq 0 ] || fail=1
+# (KC) the capped default (the exploratory cap on) keeps every backticked name's body on page 1 or behind a pointer row with next=
+if WHY="$( python3 -I "$ROOT/test/lib/honestcut.py" "$DIR/def.cap" pageEnds streamCuts )"; then ok "(KC) capped default: $( printf '%s' "$WHY" | tr '\n' ';' )"
+else no "(KC) capped default: $( printf '%s' "${WHY:-no answer}" | tr '\n' ';' )"; fi
 if command -v xmllint >/dev/null 2>&1; then
-    for f in r.on u.on big.on cap.on cap6.on pg1.on r.mcp; do
+    for f in r.on u.on big.on cap.on cap6.on pg1.on r.mcp def.cap; do
         xmllint --noout "$DIR/$f" 2>/dev/null
         say $? "(K9) $f is well formed" "(K9) xmllint rejects $f"
     done

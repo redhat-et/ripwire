@@ -105,7 +105,11 @@ done
 Z="$DIR/zero"; mkdir -p "$Z"
 printf 'int budgetDeclOnly( int seed );\nint budgetOtherDecl( int seed );\n' >"$Z/decls.h"
 
-forq(){ ( cd "$F" && "$BIN" . --no-cache --for="$1" --legend=compact 2>/dev/null ); }
+# forq reads the UNCAPPED page (int-071 round 3): these "how does `X` ..." questions are exploratory, and under EXPLORE-CAP + ORD
+# their page is over the 10,000 B cap, so every body becomes a pointer row (<skip next=>, body_form="pointer"). This gate pins the
+# delivery unit of a served body, so it reads the page with the cap off; (C13) holds the capped default to the honest-cut contract.
+forq(){ ( cd "$F" && RIPWIRE_EXPLORATORY_CAP=0 "$BIN" . --no-cache --for="$1" --legend=compact 2>/dev/null ); }
+forcap(){ ( cd "$F" && "$BIN" . --no-cache --for="$1" 2>/dev/null ); }
 packq(){ ( cd "$F" && "$BIN" . --no-cache --pack-task="$1" --legend=compact 2>/dev/null ); }
 
 Q1='how does `budgetEdgeA` parse the token budget'
@@ -118,6 +122,7 @@ forq  "$Q3" >"$DIR/large.for";  packq "$Q3" >"$DIR/large.pack"
 forq  "$Q4" >"$DIR/three.for"
 forq  "$Q2" >"$DIR/b121.for2"
 ( cd "$Z" && "$BIN" . --no-cache --for='how does `budgetDeclOnly` parse the token budget' --legend=compact 2>/dev/null ) >"$DIR/zero.for"
+forcap "$Q1" >"$DIR/a120.cap"; forcap "$Q2" >"$DIR/b121.cap"; forcap "$Q3" >"$DIR/large.cap"
 
 python3 -I - "$DIR" <<'PY'
 import os, re, sys
@@ -300,6 +305,13 @@ say( rd( "b121.for" ) == rd( "b121.for2" ), "(C11) two runs byte-identical", "(C
 sys.exit( 1 if bad else 0 )
 PY
 [ $? -eq 0 ] || fail=1
+
+# ── (C13) THE CAPPED DEFAULT CUTS HONESTLY (test/lib/honestcut.py) ─────────────────────────────────────────────────────────
+# With the exploratory cap on (the default), each subject's body is on page 1 as a <b>, or a pointer row (<skip n= next=>) serves it.
+for pair in a120.cap:budgetEdgeA b121.cap:budgetEdgeB large.cap:budgetLarge; do
+    if WHY="$( python3 -I "$ROOT/test/lib/honestcut.py" "$DIR/${pair%%:*}" "${pair#*:}" )"; then ok "(C13) capped default: $WHY"
+    else no "(C13) capped default: ${WHY:-no answer}"; fi
+done
 
 # ── (C12) well formed ───────────────────────────────────────────────────────────────────────────────────────
 if command -v xmllint >/dev/null 2>&1; then

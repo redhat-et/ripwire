@@ -29,7 +29,7 @@ full command reference. Run `ripwire --help` for the current flag list. The bina
 `--help`, report this guide as a defect.
 
 <details>
-<summary><b>Evidence basis.</b> Fifty years of software-engineering results. 50 repositories and 85 papers are folded. A survey of 240 tools is separate.</summary>
+<summary><b>Evidence basis.</b> Fifty years of software-engineering results. 50 repositories and 95 papers are folded. A survey of 240 tools is separate.</summary>
 
 The counts come from `docs/LINEAGE.md`. Counts are current as of 2026-11-26. Nineteen of the folded papers are from 2026, two published in the last two months, and none in the last thirty days. The survey describes 240 tools that contributed no lesson. The two sets are disjoint, so the counts add.
 
@@ -342,7 +342,7 @@ identity of the index, and says which one is at fault.
 
 ### 5. Command families
 
-The `--help` output groups 208 long flags advertised in `--help` into seven families. The `--help=`
+The `--help` output groups 211 long flags advertised in `--help` into seven families. The `--help=`
 column below is the argument that prints one family: `ripwire --help=navigate`. `ripwire
 --help=--FLAG` prints one flag's full text — the caveats, the units, what it refuses and why.
 `ripwire --help=all` is the whole catalog, about 46,000 tokens.
@@ -419,7 +419,7 @@ This is the part to wire into a script.
 
 `--json` emits JSON instead of XML, with keys mirroring the XML attribute names one to one. It is an
 allow-list: the default map, `--for`, `--pack-task`, `--callers`, `--callees`, `--impact`,
-`--quality-delta`, `--test-gate`, `--metrics`, `--flags`, and `--plan-lanes`, which is JSON-native. Every other
+`--quality-delta`, `--test-gate`, `--metrics`, `--flags`, and `--plan-lanes` and `--dump-graph`, which are JSON-native. Every other
 verb refuses on stderr with exit 1 rather than silently falling back to XML, so a verb added tomorrow
 refuses by default.
 

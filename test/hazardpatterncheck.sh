@@ -504,6 +504,7 @@ gitoracle.h	loadOracleCache	Fate	1	range-checked against kFateTable in the same 
 REGA
 cat > "$TMP/reg_b1.tsv" <<'REGB1'
 infra/emit.h	emitTo	silent	1	not an answer path: std::print's failed write is made silent to keep fputs's contract, which the header documents
+infra/parallelfor.h	parallelFor	silent	1	not an answer path: a thread the platform refuses only makes the loop slower; the workers that started (always this thread) still claim every index, so every slot is written
 ingest_astquery.h	astQueryGrouped	silent	1	FINDING: a file whose query walk throws drops out of --match/--lint hits with no disclosure in any build; file held by the regexguard and crash-fixes lanes
 ingest_astquery.h	blobPoolWorker	alert-only	1	records in every build: the handler is the sink form DISCLOSE( ( BlobDefsSlot{ slot } ), WorkerThrew, … ), whose disclose() clears that blob's lines and marks it Failed, so the blob confirms no definition (its rows read kind="text"); the parenthesized sink is what the RECORDS pattern does not see
 ingest_astquery.h	spanTiersOfFiles	alert-only	1	FINDING (disclosure lane): a tier worker that throws leaves its files unclassified for --grep-in, silent in Release
@@ -551,7 +552,7 @@ infra/profileScope.h	create	new	1	profiling build only: registered in m_threads,
 infra/profileScope.h	registry	new	1	profiling build only: the registry core is leaked on purpose so retire() is safe during static destruction
 valuerefindex.h	buildBase	new	1	handed in the same statement to NarrowBase::index, a std::unique_ptr; ValueRefIndex( const Narrowed& ) is private, so std::make_unique cannot reach it
 infra/svector.h	grow	new	1	the spilled buffer is owned by the svector: delete[] on every regrow, clear and destruction
-ingest_astquery.h	astQueryGrouped	ts_parser_parse_string	1	the tree is deleted by hand in the same block after the walk
+ingest_astquery.h	astQueryOneFile	ts_parser_parse_string	1	the tree is deleted by hand before each return that follows the parse
 ingest_astquery.h	astQueryGrouped	ts_query_cursor_new	1	deleted by hand after the file loop; the per-file catch keeps a throw from leaving the loop early
 ingest_astquery.h	astQueryGrouped	ts_query_new	1	a compile probe, deleted inside the same if
 ingest_astquery.h	collectGatedLocalNames	ts_parser_new	1	deleted before each of the three returns

@@ -5,6 +5,7 @@ description: >
   building block that already exists, the house pattern to imitate, the duplicate you'd recreate
   (--exemplar). A whole feature → before-you-build. One --exemplar or --grep call at most.
 allowed-tools: Bash, Read
+disable-model-invocation: true
 ---
 
 # Reuse before you write

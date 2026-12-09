@@ -4,6 +4,7 @@ description: >
   Security review: vet an untrusted SKILL.md or .mcp.json BEFORE installing it, or audit code on an
   untrusted-input path (parser, deserializer, exec, endpoint). One scan pass is the verdict.
 allowed-tools: Bash, Read
+disable-model-invocation: true
 ---
 
 # Security scan with ripwire

@@ -138,8 +138,10 @@ if ! printf '%s' "$cd_tail" | grep -q ' capped="1"'; then
     no "#1c default regime premise: the default <tail> is not capped ('$cd_tail') — this arm measures nothing; re-anchor it on a capped tail"
 # FOLD C (forbudget-soft round C; rule 4): the default tail carries page 0 of the file page, so its next= is the page FROM ITS
 # FIRST UNPRINTED PAGE ROW (`--limit=40 --offset=K`); that call must answer with a <files> page whose rows start at K.
-elif cd_off="$( printf '%s' "$cd_tail" | sed -nE "s/.*capped=\"1\" next=\"--for='$CONCTASK' --limit=40( --offset=([0-9]+))?\"( p_only=\"[0-9]+\")?>\$/\2/p" )"; \
-     printf '%s' "$cd_tail" | grep -qE "capped=\"1\" next=\"--for='$CONCTASK' --limit=40( --offset=[0-9]+)?\"( p_only=\"[0-9]+\")?>\$" && [ "$cp_rc" -eq 0 ] \
+# ORD (int-071 round 3): an exploratory page 1 that cut rows names its cut order after next= (cut_first="named-files,question-sites"),
+# so the tail's closing attributes may carry it; next= is still the file-page call this arm follows.
+elif cd_off="$( printf '%s' "$cd_tail" | sed -nE "s/.*capped=\"1\" next=\"--for='$CONCTASK' --limit=40( --offset=([0-9]+))?\"( p_only=\"[0-9]+\")?( cut_first=\"[a-z,-]+\")?>\$/\2/p" )"; \
+     printf '%s' "$cd_tail" | grep -qE "capped=\"1\" next=\"--for='$CONCTASK' --limit=40( --offset=[0-9]+)?\"( p_only=\"[0-9]+\")?( cut_first=\"[a-z,-]+\")?>\$" && [ "$cp_rc" -eq 0 ] \
      && [ -n "$cp_tot" ] && [ -n "$cd_ttot" ] && [ "$cp_tot" -ge "$cd_ttot" ] 2>/dev/null \
      && "$BIN" src --for="$CONCTASK" --limit=40 ${cd_off:+--offset=$cd_off} --no-cache 2>/dev/null | grep -qE "^<files [^>]* offset=\"${cd_off:-0}\""; then
     ok "#1c default regime: the capped <tail> carries the file-page next= (D-4; offset=${cd_off:-0}, FOLD C) that answers; the page holds $cp_tot files >= the tail's $cd_ttot"

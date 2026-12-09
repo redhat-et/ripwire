@@ -28,8 +28,14 @@
 #   (V) VERBATIM-Q (2026-12-02): the how/where line asks for the user's question word for word (V1); no shipped text under
 #       hooks/, skills/, docs/ or README.md asks for it "in your (own) words" (V2, counting the files it scanned); the text
 #       grows at most 16 B (V3); verbatim questions still get the --for page and rank the named definition first (V4);
-#       the clause is single-quoted, `--for='<the question as asked, word for word>'`, in the text (V1) and no shipped
+#       the clause is single-quoted, `--for='<the question word for word, each ' as '\''>'` since VERBATIM-Q-APOSTROPHE, in the text (V1) and no shipped
 #       text double-quotes a verbatim-question clause (V5, counting the files it scanned)
+#   (R) ROUTE-NEVER-CALLED (2026-12-03): the find-literal, add-feature, dead-code and where-defined lines each name their exact
+#       command right after the arrow (--grep, --exemplar, --dead-code, --defs), counting the cue lines found
+#   (P) PREFIX-NO-PROBE (2026-12-04): line 1 of every copy says ripwire is on PATH and needs no --version or which check
+#       (P1, counting the copies inspected); the text is no larger than 1,881 B, PREFIX-NO-PROBE plus ZSH-LINE (P2)
+#   (Z) ZSH-LINE (2026-12-04): every copy carries the owner-approved zsh glob-quoting line verbatim, right after the
+#       search-on-your-own line (Z1, counting the copies inspected, FAIL on zero)
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
 set -u
@@ -55,7 +61,7 @@ BASHBIN="$( command -v bash )" || { echo "workflowhookcheck: bash is required"; 
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 # PATHs holding exactly the tools under test: macOS ships /usr/bin/jq, so a PATH that keeps /usr/bin cannot prove the no-jq arm.
 PBIN="$TMP/pbin"; NORW="$TMP/norw"; NOJQ="$TMP/nojq"; mkdir -p "$PBIN" "$NORW" "$NOJQ"
-for tool in cat tr sed grep head dirname; do
+for tool in cat tr sed grep head dirname wc; do   # wc: the CLAUDE.md check sizes each memory file (hooks/ripwire-claudemd.sh)
     tp="$( command -v "$tool" )" || { echo "workflowhookcheck: $tool is required"; exit 2; }
     ln -s "$tp" "$NORW/$tool"; ln -s "$tp" "$NOJQ/$tool"
 done
@@ -118,7 +124,7 @@ HRC=0
 hook()
 {
     _j="$1"; _p="$2"; shift 2
-    HOUT="$( printf '%s' "$_j" | env HOME="$FHOME" PATH="$_p" "$@" "$BASHBIN" "$HOOK" )"
+    HOUT="$( printf '%s' "$_j" | env HOME="$FHOME" CLAUDE_CONFIG_DIR="$FHOME/.claude" PATH="$_p" "$@" "$BASHBIN" "$HOOK" )"   # hermetic: never the real user CLAUDE.md
     HRC=$?
     [ "$HRC" -eq 0 ] || no "exit status $HRC (every path must exit 0) for: $*"
 }
@@ -126,11 +132,12 @@ hook()
 delivered(){ printf '%s' "$HOUT" | "$JQ" -r '.hookSpecificOutput.additionalContext' >"$TMP/ctx" 2>/dev/null; }
 
 # The two lines that send the agent to --exemplar before it writes and to --edit-check AFTER it changes a signature
-# (lane WORKFLOW-EXEMPLAR, 2026-12-01): every copy of the text must carry both, on one line each. --edit-check compares the
+# (lane WORKFLOW-EXEMPLAR, 2026-12-01): every copy of the text must carry both, on one line each. WORKFLOW-TEXT-DIET (2026-12-06)
+# folded the "add a feature" line and the "new function, helper or test" line into one (both named --exemplar). --edit-check compares the
 # symbol with git HEAD, so run before the edit it reports status="unchanged": no copy may send the agent there before the edit.
 for copy in "$TEXT" "$TMP/readme_block"; do
     cn="$( basename "$copy" )"
-    grep -qxF -- '- about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names' "$copy" \
+    grep -qxF -- "- add a feature, or write a new function, helper or test → \`ripwire . --exemplar='<what it does in plain words>'\`, and reuse or imitate what it names; change behaviour → \`ripwire . --for='<the change in plain words>'\`" "$copy" \
         && ok "$cn names --exemplar before writing" || no "$cn lacks the --exemplar line"
     grep -qxF -- "- after changing a function's signature or behaviour → \`ripwire . --edit-check=X\` (the callers it now breaks)" "$copy" \
         && ok "$cn names --edit-check after changing a signature" || no "$cn lacks the --edit-check line"
@@ -430,7 +437,7 @@ done <"$TMP/verbs"
 echo "(V) the --for line asks for the user's question as asked (lane VERBATIM-Q, X4 lever 1, 2026-12-02)"
 # (V1) the how/where line of the text asks for the question word for word, not a paraphrase, in the exact single-quoted
 #      clause the owner approved 2026-12-02 (CodeRabbit round): single quotes keep a backtick or $ in the question inert
-VCLAUSE="--for='<the question as asked, word for word>'"
+VCLAUSE="--for='<the question word for word, each ' as '\\''>'"
 nhow="$( grep -c 'how does X work' "$TEXT" )"
 if [ "$nhow" = 1 ] && grep 'how does X work' "$TEXT" | grep -qF -- "\`ripwire . $VCLAUSE\`"; then
     ok "(V1) the text's one how-does-X-work line carries the exact clause \`ripwire . $VCLAUSE\`"
@@ -460,12 +467,12 @@ if [ "$nscan" -gt 0 ] && [ -z "$dq" ]; then
 else
     no "(V5) $nscan files scanned; a double-quoted verbatim-question --for clause in:${dq:- (none, but nothing was scanned)}"
 fi
-# (V3) size pin: the text grows by at most 16 B over the 1,695 B it held before VERBATIM-Q (main aededf5ef; it was 1,455 B on
-#      d46e04e80, then #949's --exemplar / --edit-check lines landed first: train 0.7.1)
+# (V3) size pin: the text grows by at most 16 B over the 1,748 B it holds after WORKFLOW-TEXT-DIET (2026-12-06: two pairs of
+#      lines naming one verb folded, the done line made "once"; 1,881 B after ZSH-LINE, 1,774 B after WORKFLOW-QUOTE, 1,455 B on d46e04e80)
 tb="$( wc -c <"$TEXT" | tr -d ' ' )"
-[ "$tb" -le $(( 1695 + 16 )) ] \
-    && ok "(V3) the text is $tb B, at most 16 B over the 1,695 B before VERBATIM-Q" \
-    || no "(V3) the text is $tb B, more than 16 B over the 1,695 B before VERBATIM-Q"
+[ "$tb" -le $(( 1748 + 16 )) ] \
+    && ok "(V3) the text is $tb B, at most 16 B over the 1,748 B after WORKFLOW-TEXT-DIET" \
+    || no "(V3) the text is $tb B, more than 16 B over the 1,748 B after WORKFLOW-TEXT-DIET"
 # (V4) route pin on the fixture repo with the binary under test: a verbatim how question naming two symbols in backticks
 #      gets the --for page (not a verb route); a verbatim where-defined question naming one still ranks that definition first.
 #      (BUILD asked for the second to route to --defs: no --for route to --defs existed on main d46e04e80. S2 SUBJECT-ROUTE #909
@@ -482,6 +489,262 @@ VW="$( cd "$REPO" && "$BIN" . --for='where is `helper` defined?' 2>/dev/null | p
 [ "$VW" = "app.py:1-2 helper" ] \
     && ok "(V4) a verbatim where-defined question ranks the named definition first ($VW)" \
     || no "(V4) the verbatim where-defined question's first row is [$VW], not helper's definition app.py:1-2"
+# (V6) VERBATIM-Q-APOSTROPHE (2026-12-03): the clause, taken LITERALLY as every shipped copy spells it, passes any question
+#      through byte for byte and runs nothing in it. Each copy's `--for='<…>'` is read from the file; an `' as X` rule inside
+#      the placeholder is applied to the question; the line `ripwire . --for='…'` runs under sh -c, bash -c and zsh -c (when
+#      present) with `ripwire` a stub that records its argv. Questions hold 0-3+ apostrophes, $(touch F), `touch F`, double
+#      quotes, backslashes, $VAR and a newline. Every copy must spell one clause (sync). PREMISE: the copies, the
+#      apostrophe runs and the injection runs are counted, and zero of any FAILS. Red on the bare clause of 12-02.
+mkdir -p "$TMP/vstub" "$TMP/vrun"
+printf '#!/bin/sh\nprintf "%%s\\0" "$@" >"$VOUT"\n' >"$TMP/vstub/ripwire"; chmod +x "$TMP/vstub/ripwire"
+V6OUT="$( python3 - "$ROOT" "$TMP/vstub" "$TMP/vrun" <<'PY'
+import os, re, subprocess, sys
+root, stub, run = sys.argv[1:4]
+files = [ os.path.join( d, f ) for top in ( "hooks", "skills", "docs" ) for d, _, fs in os.walk( os.path.join( root, top ) ) for f in fs
+          if f.endswith( ( ".md", ".sh", ".txt" ) ) ] + [ os.path.join( root, "README.md" ), os.path.join( root, "src/wrap.h" ) ]
+clause = re.compile( r"(--for=')<([^\n]*?(?:word for word|as asked)[^\n]*?)>(')" )
+copies = []
+for f in sorted( files ):
+    try:
+        text = open( f, encoding = "utf-8" ).read()
+    except OSError:
+        continue
+    copies += [ ( os.path.relpath( f, root ), m ) for m in clause.finditer( text ) ]
+bad = []
+if not copies:
+    print( "FAIL no copy of the --for='<the question ...>' clause found" ); sys.exit( 0 )
+spellings = sorted( { m.group( 0 ) for _, m in copies } )
+if len( spellings ) != 1:
+    bad.append( "copies disagree: " + " | ".join( spellings ) )
+qs = [ "how does the ranking work", "what's the entry point?", "what's $(touch PWNED) doing in it's loop",
+       "don't `touch PWNED` won't", "isn't it 'quoted' \"double\" and back\\slash \\' end", "trailing backslash it's \\",
+       "it's $HOME and ${PATH} and $(true)", "two lines: what's\nthis", "''''" ]
+shells = [ s for s in ( "sh", "bash", "zsh" ) if subprocess.run( [ "sh", "-c", "command -v " + s ], capture_output = True ).returncode == 0 ]
+napos = ninj = 0
+for spelling in spellings:
+    m = clause.fullmatch( spelling )
+    rules = re.findall( r"(?<!\S)(\S*'\S*) as (\S+)", m.group( 2 ) )
+    for q in qs:
+        e = q
+        for frm, to in rules:
+            e = e.replace( frm, to )
+        line = "ripwire . " + m.group( 1 ) + e + m.group( 3 )
+        for sh in shells:
+            marker = os.path.join( run, "PWNED" )
+            if os.path.exists( marker ):
+                os.remove( marker )
+            out = os.path.join( run, "argv" )
+            if os.path.exists( out ):
+                os.remove( out )
+            env = { "PATH": stub + ":/usr/bin:/bin", "VOUT": out, "HOME": run }
+            subprocess.run( [ sh, "-c", line ], cwd = run, env = env, capture_output = True, timeout = 30 )
+            got = open( out, "rb" ).read() if os.path.exists( out ) else None
+            want = b".\0" + ( "--for=" + q ).encode() + b"\0"
+            napos += q.count( "'" ) > 0
+            ninj += "touch PWNED" in q
+            if got != want:
+                bad.append( "%s: %r reached ripwire as %r" % ( sh, q, got ) )
+            if os.path.exists( marker ):
+                bad.append( "%s: %r RAN a command (PWNED exists)" % ( sh, q ) )
+print( "copies=%d shells=%s apostrophe_runs=%d injection_runs=%d" % ( len( copies ), ",".join( shells ), napos, ninj ) )
+if len( copies ) < 5 or napos == 0 or ninj == 0 or not shells:
+    bad.append( "PREMISE: %d copies (want >= 5), %d apostrophe runs, %d injection runs" % ( len( copies ), napos, ninj ) )
+for b in bad[:8]:
+    print( "FAIL " + b )
+print( "BAD %d" % len( bad ) )
+PY
+)"
+v6fails="$( printf '%s\n' "$V6OUT" | grep -c '^FAIL' )"
+if [ "$v6fails" = 0 ] && printf '%s\n' "$V6OUT" | grep -q '^BAD 0$'; then
+    ok "(V6) every copy of the clause passes a question through byte for byte and runs nothing: $( printf '%s\n' "$V6OUT" | head -1 )"
+else
+    no "(V6) the clause does not pass every question through intact:"; printf '%s\n' "$V6OUT" | sed 's/^/        /'
+fi
+
+# (V6) WORKFLOW-QUOTE (2026-12-04, owner 0.7.1: single quotes + plain words): in the workflow text and its README copy, no
+#      command template is double-quoted (inside "..." a pasted $(...) or backtick runs), every template is single-quoted,
+#      and the literal line's `--grep='<the text, each ' as '\''>'` clause, with its own ' rule applied, passes every V6
+#      question through byte for byte under sh, bash and zsh and runs nothing. PREMISE: 2 copies, at least 4 single-quoted
+#      templates in each (5 until WORKFLOW-TEXT-DIET folded the two --exemplar lines into one), and the grep clause runs with apostrophes and injections; zero of any FAILS.
+V6TOUT="$( python3 - "$TEXT" "$TMP/readme_block" "$TMP/vstub" "$TMP/vrun" <<'PY'
+import os, re, subprocess, sys
+text, block, stub, run = sys.argv[1:5]
+dq = re.compile( r'--[a-z-]+=\\?"(<|the )' )
+sq = re.compile( r"--[a-z-]+='<" )
+grep_clause = re.compile( r"(--grep=')<([^\n]*?)>(')" )
+bad = []; counts = []; clauses = []
+for f in ( text, block ):
+    try:
+        t = open( f, encoding = "utf-8" ).read()
+    except OSError:
+        bad.append( "cannot read " + f ); continue
+    name = os.path.basename( f )
+    for m in dq.finditer( t ):
+        line = t[ t.rfind( "\n", 0, m.start() ) + 1 : t.find( "\n", m.start() ) ]
+        bad.append( "%s double-quotes a template: %s" % ( name, line[:140] ) )
+    n = len( sq.findall( t ) )
+    counts.append( n )
+    if n < 4:
+        bad.append( "PREMISE: %s holds %d single-quoted templates (want >= 4)" % ( name, n ) )
+    clauses += [ m.group( 0 ) for m in grep_clause.finditer( t ) ]
+if len( clauses ) != 2 or len( set( clauses ) ) != 1:
+    bad.append( "want one --grep='<…>' clause in each copy, spelled the same: %r" % clauses )
+qs = [ "ERROR_STRING", "can't open file", "$(touch PWNED) it's", "don't `touch PWNED` won't", "a \"double\" and back\\slash \\' end",
+       "trailing backslash it's \\", "$HOME ${PATH} $(true)", "''''" ]
+shells = [ s for s in ( "sh", "bash", "zsh" ) if subprocess.run( [ "sh", "-c", "command -v " + s ], capture_output = True ).returncode == 0 ]
+napos = ninj = 0
+for spelling in sorted( set( clauses ) ):
+    m = grep_clause.fullmatch( spelling )
+    rules = re.findall( r"(?<!\S)(\S*'\S*) as (\S+)", m.group( 2 ) )
+    if not rules:
+        bad.append( "the --grep clause carries no ' rule: " + spelling )
+    for q in qs:
+        e = q
+        for frm, to in rules:
+            e = e.replace( frm, to )
+        line = "ripwire . " + m.group( 1 ) + e + m.group( 3 )
+        for sh in shells:
+            marker = os.path.join( run, "PWNED" ); out = os.path.join( run, "argv" )
+            for p in ( marker, out ):
+                if os.path.exists( p ):
+                    os.remove( p )
+            subprocess.run( [ sh, "-c", line ], cwd = run, env = { "PATH": stub + ":/usr/bin:/bin", "VOUT": out, "HOME": run },
+                            capture_output = True, timeout = 30 )
+            got = open( out, "rb" ).read() if os.path.exists( out ) else None
+            napos += q.count( "'" ) > 0
+            ninj += "touch PWNED" in q
+            if got != b".\0" + ( "--grep=" + q ).encode() + b"\0":
+                bad.append( "%s: %r reached ripwire as %r" % ( sh, q, got ) )
+            if os.path.exists( marker ):
+                bad.append( "%s: %r RAN a command (PWNED exists)" % ( sh, q ) )
+print( "copies=2 single_quoted=%s grep_shells=%s apostrophe_runs=%d injection_runs=%d" % ( "/".join( map( str, counts ) ), ",".join( shells ), napos, ninj ) )
+if napos == 0 or ninj == 0 or not shells:
+    bad.append( "PREMISE: %d apostrophe runs, %d injection runs, shells %r" % ( napos, ninj, shells ) )
+for b in bad[:8]:
+    print( "FAIL " + b )
+print( "BAD %d" % len( bad ) )
+PY
+)"
+if [ "$( printf '%s\n' "$V6TOUT" | grep -c '^FAIL' )" = 0 ] && printf '%s\n' "$V6TOUT" | grep -q '^BAD 0$'; then
+    ok "(V6) every template in the workflow text and its README copy is single-quoted, and the --grep clause passes text through intact: $( printf '%s\n' "$V6TOUT" | head -1 )"
+else
+    no "(V6) a workflow-text template is double-quoted, or the --grep clause does not pass text through intact:"; printf '%s\n' "$V6TOUT" | sed 's/^/        /'
+fi
+
+echo "(R) each never-called class names its command on its own line (lane ROUTE-NEVER-CALLED, 2026-12-03)"
+# 43 of 297 ripwire-arm L4 sessions read or grepped before any ripwire call (find-literal 16, add-feature 13, dead-code 7, where-defined 5, 2 other); 37 never called it
+# (tmp/orch-1203/next-hop-census rider a). A trigger works only when it names the call, so the line that carries each class's
+# cue must name that class's exact command. PREMISE: the cue lines found are counted; a missing cue FAILS, not passes.
+ncue=0
+for pair in 'find a literal|`ripwire . --grep=' 'add a feature|`ripwire . --exemplar=' \
+            'unused or dead code|`ripwire . --dead-code`' 'where is X defined|`ripwire . --defs=X`'; do
+    cue="${pair%%|*}"; cmd="${pair#*|}"
+    line="$( grep -F -- "$cue" "$TEXT" | head -1 )"
+    [ -n "$line" ] && ncue=$(( ncue + 1 ))
+    case "$line" in
+        "- $cue"*" → $cmd"*) ok "(R) \"$cue\" names $cmd" ;;
+        *) no "(R) the \"$cue\" line does not name $cmd first after its arrow: ${line:-(no such line)}" ;;
+    esac
+done
+if [ "$ncue" = 4 ]; then
+    ok "(R) premise: 4 of 4 class cue lines found"
+else
+    no "(R) premise: $ncue of 4 class cue lines found"
+fi
+
+echo "(P) the text says ripwire is on PATH, so the agent skips a probe call (lane PREFIX-NO-PROBE, 2026-12-04)"
+# 15 of 153 measured sessions spent a whole request (about 32K tokens flat) on `ripwire --version` or `which ripwire` before
+# their first real call, under a first line that said only "ripwire is installed for this repo" (SESSION_TOKENS_LEARNINGS.md,
+# PREFIX-DIET / PREFIX-NO-PROBE). The hook speaks only when `command -v ripwire` succeeds, so "on PATH" is true whenever the
+# text is delivered. (P1) the FIRST line of every copy opens with the PATH claim and names both probes it makes unneeded;
+# (P2) the prefix is re-sent on every request, so the text is no larger than 1,881 B: the 1,772 B this lane left plus the
+# owner-approved ZSH-LINE line (109 B), measured on int-071 round 2 (owner 12-04: raise P2 to the combined size).
+# PREMISE: the copies inspected are counted and the arm FAILS on zero.
+ncopy=0
+for copy in "$TEXT" "$TMP/readme_block"; do
+    [ -s "$copy" ] || continue
+    ncopy=$(( ncopy + 1 ))
+    cn="$( basename "$copy" )"
+    first="$( head -1 "$copy" )"
+    case "$first" in
+        'ripwire is on PATH: no --version or which check.'*) ok "(P1) $cn opens with the PATH claim and names --version and which" ;;
+        *) no "(P1) $cn line 1 does not open with the PATH claim: $( printf '%s' "$first" | head -c 80 )" ;;
+    esac
+done
+if [ "$ncopy" = 2 ]; then
+    ok "(P) premise: 2 of 2 copies inspected"
+else
+    no "(P) premise: $ncopy of 2 copies inspected"
+fi
+tb="$( wc -c <"$TEXT" | tr -d ' ' )"
+if [ "$tb" -le 1748 ]; then
+    ok "(P2) the text is $tb B, not over the 1,748 B of WORKFLOW-TEXT-DIET ($(( tb - 1748 )) B)"
+else
+    no "(P2) the text is $tb B, $(( tb - 1748 )) B over the 1,748 B of WORKFLOW-TEXT-DIET (re-sent every request: trim a line)"
+fi
+
+echo "(Z) the text tells the agent to quote its own globs under zsh (lane ZSH-LINE, 2026-12-04)"
+# An agent's own unquoted glob (grep -r --include=*.h, find -name *.py) matches nothing under zsh, which then aborts the whole
+# compound command with "no matches found": 1,215 such failing calls in 609 of 1,243 sessions (49 %), PRICED at 0.87 % of all
+# session cost (tmp/orch-1204/spill-zsh/RESULT.md Q2). (Z1) every copy carries the owner-approved line byte for byte, on the
+# line after "search on your own only for what it says is missing." PREMISE: the copies inspected are counted, zero FAILS.
+zline="zsh: quote globs (grep -r --include='*.h', find -name '*.py'); an unmatched * or ? aborts the whole command."
+ncopy=0
+for copy in "$TEXT" "$TMP/readme_block"; do
+    [ -s "$copy" ] || continue
+    ncopy=$(( ncopy + 1 ))
+    cn="$( basename "$copy" )"
+    after="$( grep -A1 -F -- 'search on your own only for what it says is missing.' "$copy" | sed -n 2p )"
+    if [ "$after" = "$zline" ]; then
+        ok "(Z1) $cn carries the zsh line verbatim after the search-on-your-own line"
+    else
+        no "(Z1) $cn: the line after the search-on-your-own line is not the zsh line: ${after:-(none)}"
+    fi
+done
+if [ "$ncopy" = 2 ]; then
+    ok "(Z) premise: 2 of 2 copies inspected"
+else
+    no "(Z) premise: $ncopy of 2 copies inspected"
+fi
+
+echo "(D) no second copy: with this version's block in CLAUDE.md the lines that repeat it are left out (WORKFLOW-TEXT-DIET)"
+# (D1) every prefix the hook drops starts exactly ONE line of the text: a reworded line cannot silently stay in (or drop out).
+#      PREMISE: the prefixes are read from the hook itself and counted; zero FAILS.
+prefixes="$( sed -n '/^kRepeatsBlock=(/,/)$/p' "$HOOK" | grep -oE '"[^"]+"' | sed 's/^"//;s/"$//' )"
+npfx=0; bad=0
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    npfx=$(( npfx + 1 ))
+    n="$( awk -v p="$p" 'index($0, p) == 1 { c++ } END { print c + 0 }' "$TEXT" )"
+    [ "$n" = 1 ] || { no "(D1) prefix '$p' starts $n lines of the text (want 1)"; bad=1; }
+done <<<"$prefixes"
+[ "$npfx" -gt 0 ] && [ "$bad" = 0 ] && ok "(D1) $npfx prefixes, each starts exactly one line" \
+    || { [ "$npfx" -gt 0 ] || no "(D1) premise: no prefix read from the hook"; }
+# The expected delivery: the text minus those lines (the trailing newline added back, as delivered() does).
+printf '%s\n' "$prefixes" >"$TMP/prefixes"   # a file, not awk -v: BSD awk refuses a newline inside a -v string
+awk 'NR == FNR { if( $0 != "" ) P[++n] = $0; next } { for( i = 1; i <= n; i++ ) if( index($0, P[i]) == 1 ) next; print }' \
+    "$TMP/prefixes" "$TEXT" >"$TMP/short"
+DREPO="$TMP/drepo"; mkdir -p "$DREPO" && git -C "$DREPO" init -q
+"$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into/,/^# --- end paste ---$/p' | sed '1d;$d' >"$DREPO/CLAUDE.md"
+[ -s "$DREPO/CLAUDE.md" ] && ok "(D) premise: the fixture CLAUDE.md holds the block ($( wc -c <"$DREPO/CLAUDE.md" | tr -d ' ' ) B)" \
+    || no "(D) premise: \`ripwire wrap claude\` printed no block"
+for arm in "$HPATH" "$NOJQ"; do
+    hook "$( payload "$DREPO" )" "$arm"
+    delivered
+    cmp -s "$TMP/ctx" "$TMP/short" \
+        && ok "(D2) block present ($( [ "$arm" = "$NOJQ" ] && echo no jq || echo jq )): the text minus $npfx lines, $( wc -c <"$TMP/ctx" | tr -d ' ' ) of $( wc -c <"$TEXT" | tr -d ' ' ) B" \
+        || { no "(D2) block present: not the shortened text"; diff "$TMP/short" "$TMP/ctx" | head -6; }
+done
+# (D3) an edited block is not this version's: the full text again. And the user-level CLAUDE.md counts as well.
+sed 's/Orient on a task/Orient on a TASK/' "$DREPO/CLAUDE.md" >"$DREPO/CLAUDE.md.e" && mv "$DREPO/CLAUDE.md.e" "$DREPO/CLAUDE.md"
+hook "$( payload "$DREPO" )" "$HPATH"; delivered
+if cmp -s "$TMP/ctx" "$TEXT"; then ok "(D3) an edited block: the full text"; else no "(D3) an edited block did not get the full text"; fi
+mkdir -p "$FHOME/.claude"
+"$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into/,/^# --- end paste ---$/p' | sed '1d;$d' >"$FHOME/.claude/CLAUDE.md"
+hook "$( payload "$REPO" )" "$HPATH"; delivered
+cmp -s "$TMP/ctx" "$TMP/short" && ok "(D4) the block in the user-level CLAUDE.md: the shortened text" \
+    || no "(D4) the block in the user-level CLAUDE.md did not shorten the text"
+rm -f "$FHOME/.claude/CLAUDE.md"
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
 exit "$fail"

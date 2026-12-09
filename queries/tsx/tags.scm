@@ -95,7 +95,8 @@
 ; Shape verified with --match: the (program …) wrapper keeps function-local consts out; the export
 ; form nests (program (export_statement (lexical_declaration …))) so it needs its own pattern.
 ; "const"-keyword-anchored (a top-level `let` is a mutable counter, not config). Scoped to
-; SCREAMING_SNAKE names in ingest.cpp (constCaptureNeedsScreamingGate — tags predicates did not run before #355),
+; SCREAMING_SNAKE names by LangFacts::constNeedsScreamingGate (langfacts.h, applied by
+; ingest_names.h::dropConstantCapture — tags predicates did not run before #355),
 ; so `const retryBudget = 3` stays unindexed and an ALL-CAPS arrow const dedups to its Function def.
 
 (program

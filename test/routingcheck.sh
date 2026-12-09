@@ -13,6 +13,8 @@
 #         EDIT whole, GAP --legend=compact, GAP --legend=full, GAP over MCP, GAP --json)
 #   (J)   --json: the header carries "file_gap_pct":N, the XML value, on the GAP answer; none on LOW, NAMED or RIPWIRE_ROUTING=0
 #   (T)   θ17 default: the EDIT question's default page has body_form="edit"; RIPWIRE_ROUTING=0 has none
+#   (C)   CAPPED DEFAULTS (int-071 round 3; the arms above read the uncapped pages): GAP's header stays grounded and its clause is on
+#         page 1 or one --legend=last away; every EDIT body is on page 1 or behind a pointer row with next= (test/lib/honestcut.py)
 #   (D)   well formed (xmllint) and deterministic (two ON runs)
 #   (M)   MUTATION NEGATIVE CONTROLS: G1's detector FAILS on the OFF GAP page; G2's detector FAILS on the ON GAP page
 set -u
@@ -26,6 +28,11 @@ PARENT="${RIPWIRE_PARENT_BIN:-}"
 echo "routingcheck: BIN=$BIN${PARENT:+ PARENT=$PARENT}"
 cd "$ROOT" || exit 2
 unset RIPWIRE_ROUTING RIPWIRE_BODIES_EDIT RIPWIRE_BODY_POINTERS
+# EXPLORE-CAP + ORD (int-071 round 3): GAP and EDIT are exploratory pages over the 10,000 B cap. Capped, GAP's page 1 sheds its legend
+# to the core pointer (the file-gap clause one --legend=last away) and EDIT's bodies take the cap's pointer form, not the edit form.
+# This gate pins the routing defaults, not the cap (classbudgetcheck owns that): read the uncapped pages, as forbodyslotcheck does;
+# (C) holds the capped defaults to the honest-cut contract.
+export RIPWIRE_EXPLORATORY_CAP=0
 exec python3 - "$BIN" "$PARENT" <<'PY'
 import json, os, re, subprocess, sys
 BIN, PARENT = sys.argv[1], sys.argv[2]
@@ -37,9 +44,10 @@ fail = 0
 def ok(m): print("  PASS  " + m)
 def no(m):
     global fail; fail = 1; print("  FAIL  " + m)
-def run(argv, off=False, binary=None):
+def run(argv, off=False, binary=None, capped=False):
     env = dict(os.environ)
     if off: env["RIPWIRE_ROUTING"] = "0"
+    if capped: env.pop("RIPWIRE_EXPLORATORY_CAP", None)   # the shipped default: the exploratory cap on
     p = subprocess.run([binary or BIN, "src", "--no-cache"] + argv, capture_output=True, env=env, stdin=subprocess.DEVNULL)
     if p.returncode != 0:   # a crash or refusal fails here, with its stderr, not later as a confusing missing attribute
         no(f"{argv} exited {p.returncode}: {p.stderr.decode('utf8', 'replace').strip()[:400]}")
@@ -118,6 +126,26 @@ else: no("(J) a --json answer carries file_gap_pct where it does not ground the 
 # T
 if 'body_form="edit"' in root(A["edit"]) and 'body_form="edit"' not in root(O["edit"]): ok("(T) EDIT: the edit-file form is the default, off under RIPWIRE_ROUTING=0")
 else: no("(T) EDIT: the edit-file form is not the default (or not off under the switch)")
+# C: the capped defaults (int-071 round 3). GAP keeps its grounded header; its clause rides page 1 or the page names the full-legend
+# pointer and the capped --legend=last page carries it. EDIT keeps every body the uncapped edit page serves or points at, on page 1 or
+# behind a pointer row with next= (test/lib/honestcut.py).
+POINTER = "FULL LEGEND (every definition): this call with the legend=last flag"
+gcap, gcap_last = run(["--for=" + GAP], capped=True), run(["--for=" + GAP, "--legend=last"], capped=True)
+n = attr(gcap, "file_gap_pct")
+head_ok = attr(gcap, "confidence") == "high" and n is not None and n.isdigit() and int(n) >= 20
+if head_ok and (gcap.count(COMPACT_DEF) == 1 or (POINTER in gcap and gcap_last.count(COMPACT_DEF) == 1)):
+    ok(f"(C) GAP capped: file_gap_pct={n} on a high header; the clause " + ("rides page 1" if COMPACT_DEF in gcap else "is one --legend=last away (the page names the pointer)"))
+else: no("(C) GAP capped: no grounded high header, or the clause is neither on page 1 nor one --legend=last away")
+ecap = run(["--for=" + EDIT], capped=True)
+import tempfile
+with tempfile.TemporaryDirectory() as td:
+    for name, text in (("cap", ecap), ("ref", A["edit"])):
+        with open(os.path.join(td, name), "w") as fh: fh.write(text)
+    hc = subprocess.run([sys.executable, "-I", os.path.join("test", "lib", "honestcut.py"), os.path.join(td, "cap"), "--from", os.path.join(td, "ref")],
+                        capture_output=True, text=True)
+why = hc.stdout.strip().replace("\n", "; ")
+if hc.returncode == 0: ok("(C) EDIT capped: " + why)
+else: no("(C) EDIT capped: " + (why or hc.stderr.strip()[:300]))
 # D
 for k, t in (("gap", A["gap"]), ("edit", A["edit"]), ("gap compact", gapc), ("gap full", gapf)):
     if subprocess.run(["xmllint", "--noout", "-"], input=t.encode(), capture_output=True).returncode == 0: ok(f"(D) {k}: well formed")

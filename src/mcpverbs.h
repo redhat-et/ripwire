@@ -40,16 +40,22 @@
 #include "callhierarchy.h"  // H14/M13: the shared 1-hop call-hierarchy computation — find_symbol / find_referencing_symbols
 #include "graphlegend.h"   // §H4 §3.4: the ONE counts_floor= marker + shared graph-count legend wording (CLI ≡ MCP)
 #include "crossref.h"      // the shared cross-branch content index (whereis / stray_content)
+#include "notestale.h"     // D7: loadMarkedNoteIndex — the CLI surfaces' stale reading, on the MCP verbs too
 #include "qdbestsince.h"   // D4: quality::tangleBestSince — quality_delta's ratchet (CLI parity)
+#include "qddepdelta.h"    // DEP-DELTA: quality::dependencyDelta — the CLI's <deps> facts, as "deps"
+#include "qdunscanned.h"   // CHECK-DEFAULTS: quality::worktreeUnscannedLangs — quality_delta's unscanned_langs= (CLI parity)
 #include "darkflags.h"     // the shared dark-content gate harvest (flags)
 #include "flipimpact.h"    // the flags verb's `symbol` argument: one gate's flip blast radius
 #include "typeuse.h"       // L7: the impact verb's type tier (CLI ≡ MCP)
+#include "impactptrswitch.h"   // IMPACT-POINTER-TAIL: a cut impact window's rows past the first 10 as <t> pointer rows (CLI ≡ MCP)
+#include "impactptrrows.h"     // ... and their one renderer
 #include "docdrift.h"      // the shared doc-anchor verifier (doc_drift)
 #include "exemplar.h"      // §B6 M2: selectExemplar + kExemplarSelectionRule — the ONE selector/wording both surfaces use
 #include "mcprefusal.h"    // §B6 M7/M8/M9: the shared verb+field refusal table both MCP arms speak
 #include "compactlegend.h" // M1: applyCompactDialect — the batch sub-answer compaction (applyCompactToBatchSubs)
 #include "sarif.h"         // G1 (2026-08-15): rw::sarif::rootRelativeUri/rootPrefixOf — grepHitsJson's root-relative `file` (CLI ≡ MCP, no re-derivation)
 #include "slice.h"         // lane/tc-sliceat: the shared --slice / MCP slice def-use core (sliceBundleText — ONE emitter, two surfaces)
+#include "usesgroup.h"     // USES-FILEGROUP: UseRowGrouper — the file-grouped <u> rows of the uses verb (CLI ≡ MCP)
 #include "fielduses.h"     // the member-variable round: the ONE --uses=Owner.field renderer (renderFieldUses — CLI ≡ MCP)
 #include "testmap.h"       // lane/t10-mcp-coverage: writeAffectedReport — the shared --affected / `affected` verb renderer
 #include "fordispatchhop.h"   // mf1-nx wave 4: the dispatch element (the CLI twin's rows)
@@ -471,21 +477,15 @@ inline std::string analyzeToString( const std::string& root, int topK, bool stab
     //    uses; serialize() emits root= and the shared legend clause from there, so nothing else moves.
     const std::string_view anRootArg = ix.ing.realPaths.empty() ? std::string_view( root ) : std::string_view();
     return captureXml( [ & ]( std::FILE* f )
-                       { serialize( f, ix.ing, ix.rank, ix.g.outOff, ix.g.outTargets, topK,
-                                    /*mostImportantLast=*/false, /*metrics=*/false, /*fanIn=*/nullptr,
-                                    &ix.g.ambOut, stable,
-                                    ix.g.outProv.empty() ? nullptr : &ix.g.outProv,
-                                    /*cbo=*/nullptr, /*tested=*/nullptr,
-                                    /*lcom4=*/nullptr, /*amp=*/nullptr, &ix.g.unresolvedOut,
-                                    ix.g.bindLabel.empty() ? nullptr : &ix.g.bindLabel,
-                                    /*autoOrder=*/false, /*outEstTokens=*/nullptr,
-                                    /*extraPayloadTokens=*/0,
+                       { serialize( f, ix.ing, ix.g, ix.rank, topK,
+                                    /*mostImportantLast=*/false, /*metrics=*/false, /*fanIn=*/nullptr, stable,
+                                    /*cbo=*/nullptr, /*tested=*/nullptr, /*lcom4=*/nullptr, /*amp=*/nullptr,
+                                    /*autoOrder=*/false, /*extraPayloadTokens=*/0,
                                     // W2-F: the map's convergence disclosure. The CLI map carries pr_iters= and
                                     // this one must too — "the clause landed at 3 of its 5 echo sites" is the
                                     // §B4 family, and mcpclidiffcheck is the gate that keeps the two surfaces one.
                                     /*ann=*/rw::MapAnnotations{ .prDisclosure = ix.prDisclosure, .codeFirstRows = ix.isCleanWorkingSet, .inventoryTier = ix.isCleanWorkingSet },
-                                    /*statsFirstScreen=*/true, anRootArg, &ix.g.locPinOut, ix.g.externalCalls, &ix.g.declinedOut, ix.g.gateDeclinedCalls,
-                                    ix.g.outNameOnly.empty() ? nullptr : &ix.g.outNameOnly, ix.g.stdMemberDeclinedCalls, ix.g.inertDeclinedCalls ); } );
+                                    /*statsFirstScreen=*/true, anRootArg ); } );
 }
 
 // `rank_by` verb (lane/t10-mcp-coverage): the MCP twin of --rank-by=pagerank|authority|hub|rrf — the SAME
@@ -542,18 +542,12 @@ inline std::string rankByText( const std::string& root, std::string_view mode, i
 
     const std::string_view rbRootArg = ix.ing.realPaths.empty() ? std::string_view( root ) : std::string_view();
     return captureXml( [ & ]( std::FILE* f )
-                       { serialize( f, ix.ing, rank, ix.g.outOff, ix.g.outTargets, topK,
-                                    /*mostImportantLast=*/false, /*metrics=*/false, /*fanIn=*/nullptr,
-                                    &ix.g.ambOut, stable,
-                                    ix.g.outProv.empty() ? nullptr : &ix.g.outProv,
-                                    /*cbo=*/nullptr, /*tested=*/nullptr,
-                                    /*lcom4=*/nullptr, /*amp=*/nullptr, &ix.g.unresolvedOut,
-                                    ix.g.bindLabel.empty() ? nullptr : &ix.g.bindLabel,
-                                    /*autoOrder=*/false, /*outEstTokens=*/nullptr,
-                                    /*extraPayloadTokens=*/0,
+                       { serialize( f, ix.ing, ix.g, rank, topK,
+                                    /*mostImportantLast=*/false, /*metrics=*/false, /*fanIn=*/nullptr, stable,
+                                    /*cbo=*/nullptr, /*tested=*/nullptr, /*lcom4=*/nullptr, /*amp=*/nullptr,
+                                    /*autoOrder=*/false, /*extraPayloadTokens=*/0,
                                     /*ann=*/rw::MapAnnotations{ .rankByLabel = rankByLabel, .prDisclosure = disclosure, .codeFirstRows = rankByLabel == nullptr, .inventoryTier = rankByLabel == nullptr },   // pagerank: the map scope's code-first pick
-                                    /*statsFirstScreen=*/true, rbRootArg, &ix.g.locPinOut, ix.g.externalCalls, &ix.g.declinedOut, ix.g.gateDeclinedCalls,
-                                    ix.g.outNameOnly.empty() ? nullptr : &ix.g.outNameOnly, ix.g.stdMemberDeclinedCalls, ix.g.inertDeclinedCalls ); } );
+                                    /*statsFirstScreen=*/true, rbRootArg ); } );
 }
 
 // ─── the cross-branch + dark-content MCP twins (`whereis`, `stray_content`, `flags`) ───
@@ -1465,15 +1459,17 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     // R-H adds the tier arm the CLI emitter also adds: a listing that held comment/string rows back did not
     // print every hit it found, so it may not claim to be exhaustive. notfound-on-cut: nor may an index the memory
     // guard cut (the files it never read may hold a hit) — the claim line below carries that fifth term.
-    const bool scanExhaustive  = collected.cleanScan() && aux.oversizeUnread == 0;   // LARGE-PARTIAL-1: the CLI's oversize term
-    const bool windowWhole     = grepPage.begin == 0 && grepPage.end == collected.raw.size();
+    const bool scanExhaustive  = collected.cleanScan() && aux.readWhole();   // LARGE-PARTIAL-1 + AG-EDGES-984: the CLI's off-index read term
+    // the window arm spans the unindexed list too (the CLI's auxWindow twin): grepAuxJson below windows it the same way (CodeRabbit #984)
+    const PageWindow auxWindow = pageWindow( aux.hits.size(), effectiveRowCap( page.limit, grepRowCap ), page.offset );
+    const bool windowWhole     = grepPage.begin == 0 && grepPage.end == collected.raw.size() && auxWindow.begin == 0 && auxWindow.end == aux.hits.size();
     const bool nothingHeldBack = tierReport.suppressedComment == 0 && tierReport.suppressedString == 0;
     // S3 GRADE-REACH: the CLI <grep> root's set=/why=/unproven= (verbs_grep.h grepGrade, answergrade.h gradeGrepListing) as JSON keys
     // after complete, from the same four conditions — this verb is literal-only, so the regex arm never fires (mcpclidiffcheck LENS2)
     const std::string grepGrade = !answergrade::answerGradeOn() ? std::string()
                                 : answergrade::gradeKeysJson( answergrade::gradeAttrs( answergrade::gradeGrepListing(
                                       { .regex       = false,
-                                        .scanClean   = collected.cleanScan() && !ing.memoryStop.isSet() && aux.oversizeUnread == 0,
+                                        .scanClean   = collected.cleanScan() && !ing.memoryStop.isSet() && aux.readWhole(),
                                         .windowWhole = windowWhole,
                                         .heldBack    = tierReport.suppressedComment + tierReport.suppressedString } ) ) );
 
@@ -1567,8 +1563,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     // block below is: existing key-order-sensitive gates read up through "hits" first.
     // H4: the SAME window the indexed list obeyed, over this list's own length (the CLI emitter's auxPage
     // twin) — `limit` reached only the hits array before, so a three-row page shipped 29 unindexed rows.
-    out += grepAuxJson( aux.hits, pageWindow( aux.hits.size(), effectiveRowCap( page.limit, grepRowCap ), page.offset ),
-                        singleRootJ, rootPrefixJ );
+    out += grepAuxJson( aux.hits, auxWindow, singleRootJ, rootPrefixJ );
     // R1 (the 2026-08-12 usage mine): the CLI <enc>/<suggest> twins, appended AFTER "hits" so the
     // historic key order three other gates read (files,total,shown,capped) is byte-untouched.
     out += grepEnclosingJson( ix, GrepEncPageJson{ encRowsJ, carriersJ, singleRootJ, rootPrefixJ } );
@@ -3220,7 +3215,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
 
     // L3: field-notes surfacing — parity with the CLI --for lens. loadNoteIndex reads root/.ripwire_notes (a
     // small file); nullptr when EMPTY so the bundle stays byte-identical when there is nothing to surface.
-    const notes::NoteIndex        noteIndex = notes::loadNoteIndex( root );
+    const notes::NoteIndex        noteIndex = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
     const notes::NoteIndex* const notesPtr  = noteIndex.empty() ? nullptr : &noteIndex;
 
     // knob-honesty-068 (orchestrator ruling C3): the assembly is one pass (assembleMcpFor above), run once or twice below.
@@ -3755,8 +3750,10 @@ inline std::optional<std::string> impactText( const std::string& root, const std
         imAttr.markNamed( imNamed, show[ i ] );
     }
     const DefTableListing imListing = defTableListing( imAttr.groups, imNamed );
-    const bool          imHasVia    = std::any_of( show.begin() + ipw.begin, show.begin() + ipw.end, [ & ]( NodeId n ) { return impactRowNameOnly( proven, n ); } );
-    const bool          imHasLink   = std::any_of( show.begin() + ipw.begin, show.begin() + ipw.end, [ & ]( NodeId n ) { return impactDirectLink( g, seeds, depth, n ); } );
+    // IMPACT-POINTER-TAIL (impactptrswitch.h), as on the CLI: past the window's full rows, one <t> pointer row per file
+    const std::size_t   imFullEnd   = impactptr::fullRowsEnd( ipw.begin, ipw.end, show.size(), page.limit, page.offset, true );
+    const bool          imHasVia    = std::any_of( show.begin() + ipw.begin, show.begin() + imFullEnd, [ & ]( NodeId n ) { return impactRowNameOnly( proven, n ); } );
+    const bool          imHasLink   = std::any_of( show.begin() + ipw.begin, show.begin() + imFullEnd, [ & ]( NodeId n ) { return impactDirectLink( g, seeds, depth, n ); } );
     // BAND DC (handoffwindow.h): the complete call a windowing root names, the CLI root's all_next= by the same rule
     const std::string   imAllNext   = directRootAllNext( "--impact=", symbol, ipw.end < show.size(), show.size() );
     rw::emitTo( mem, "{}{}. {}{}{}{}{}{}{}{}{}{}{}{}-->", kImpactLegendOpen, kPageRaiseCapClause,
@@ -3765,8 +3762,9 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                     + importersRollupLegend( importTierRollupShown( imports ) ) ).c_str(),   // cut-fix E, as on the CLI; IMPACT-ROLLUP likewise
                   ( impactTsImportLegend( imports.importsUnresolved, imports.tsconfigUnread ) + impactNoFileEdgesLegend( imports.noFileEdgeLangs != 0 )   // #220: exactly when the root carries them, as on the CLI
                     + viaNameLegend( imHasVia, true )
-                    + viaLinkLegend( imHasLink ) + impactAnchorLegendFor( g, seeds, depth, show, ipw.begin, ipw.end ) ).c_str(),
-                  ( std::string( kTestedRowLegend ) + assertedLensLegend( false, anyAssertedRowIn( ing, impTestReach, show, ipw.begin, ipw.end ) ) ).c_str(),   // lane asserted-signal: present-only
+                    + viaLinkLegend( imHasLink ) + impactAnchorLegendFor( g, seeds, depth, show, ipw.begin, imFullEnd )
+                    + impactptr::pointerRowLegend( imFullEnd < ipw.end, !imAllNext.empty() ) ).c_str(),   // IMPACT-POINTER-TAIL, as on the CLI
+                  ( std::string( kTestedRowLegend ) + assertedLensLegend( false, anyAssertedRowIn( ing, impTestReach, show, ipw.begin, imFullEnd ) ) ).c_str(),   // lane asserted-signal: present-only
                   impactTestedPartitionLegend( radius.tests, /*testsIgnored=*/false ),   // A6; IMPACT-TEST-TIER, as on the CLI (the server never drops tests)
                   kTestedLensBlindSpotLegend,                       // F-02: rides with the partition, byte-identical to the CLI twin
                   ( unprovenDefsVerbLegend( UnprovenDefsVerb::Impact, unprovenDefs > 0 ) + implsLegend( imContract.contracts > 0 ) ).c_str(),   // H1, BODILESS-SEED: exactly when the root carries them, as on the CLI
@@ -3789,7 +3787,7 @@ inline std::optional<std::string> impactText( const std::string& root, const std
     // same meaning as the CLI --impact — the two surfaces must not diverge on an honesty marker.
     // §B6 M4: the window and the disclosure now come from the shared pageview.h trio, exactly as they do on
     // the CLI arm, instead of a hand-rolled 40-row slice with a hand-rolled shown=/capped= pair.
-    const std::size_t shownRows = ipw.end - ipw.begin;
+    const std::size_t shownRows = imFullEnd - ipw.begin;   // IMPACT-POINTER-TAIL, as on the CLI: a folded page 1 shows its full rows
     char              ipab[ kPageDisclosureCap ];
     // R-E fix (2026-08-19): root-relative p= + root=, exactly as the CLI --impact now emits them. The first
     // R-E landing converted the CLI arm alone, so mcpclidiffcheck's attribute-set lens went red (CLI has
@@ -3800,20 +3798,23 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                   byDepthAttrXml( byDepth ),                                                                        // 0.6.5: the CLI root's by_depth=
                   imports.xmlAttrs.c_str(), radius.tested, radius.untested, ( radiusTestTierFields( radius.tests, /*testsIgnored=*/false, /*json=*/false ) + declinedCallsAttrXml( declinedCalls ) + declinedSiteCutAttrXml( imDc.cut ) + declinedIfaceAttrXml( declinedIface ) ).c_str(),
                   ( valueRefsCountAttrXml( imValueRefs.rows.size() ) + valueRefsDepthAttrXml( ing, imValueRefs.depthCut, VrRender{ imSingleRoot, imRootPrefix } ) ), imRootAttr.c_str(),
-                  pageDisclosure( ipab, sizeof( ipab ), shownRows, show.size(), ipw.end, page.limit, page.offset, true ),
+                  pageDisclosure( ipab, sizeof( ipab ), shownRows, show.size(), imFullEnd, page.limit, page.offset, true ),   // next_offset= past the full rows
                   graphCountFloorAttrXml( g ).c_str(), renderDisclosure( prD, DiscloseAs::XmlAttrs ).c_str(),   // M15: gauge + marker
                   nextAttrXml( impactRootNext( ing, imRing, VrRender{ imSingleRoot, imRootPrefix }, nextFlag( "--safe-delete=", symbol ) ) )   // P3 (L7): the CLI twin's next=, same rule (mcpclidiffcheck)
-                    + nextAttrXml( imAllNext, "all_next" ) );   // BAND DC: the CLI twin's all_next=
+                    + nextAttrXml( imAllNext, "all_next" )   // BAND DC: the CLI twin's all_next=
+                    + nextAttrXml( impactptr::rowsNext( symbol, imFullEnd, ipw.end ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the CLI twin's rows_next=
     rw::emitRaw( mem, defTableXml( ing, imAttr.groups, imListing, imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view(), DefRows::SoleToo ).c_str() );   // attrib-multidef; IMPACT-SOLE-DEF
     emitImpactFileRollupXml( mem, ing, imFiles, imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view() );   // idea #6, as on the CLI
     const MemberOwners imOwners( ing );   // QUALNAME-1: n="Owner.name" on a member row, as on the CLI (memberowner.h)
-    for( std::size_t i = ipw.begin; i < ipw.end; ++i )
+    for( std::size_t i = ipw.begin; i < imFullEnd; ++i )
     { const Symbol& s = ing.symbols[ show[i] ];
       const std::string_view rp = imSingleRoot ? sarif::rootRelativeUri( ing.files[ s.fileId ], imRootPrefix ) : std::string_view( ing.files[ s.fileId ] );
       // A6: tested="1" only (never a literal 0) — see kTestedRowLegend. 0.6.5: d= as on the CLI row.
       rw::emitTo( mem, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"{}{}{}{}/>", symTag( s.kind ), ex( qualifiedMemberName( imOwners, s ) ).c_str(), ex( rp ).c_str(), s.line,
                     depthRunAttrXml( show, depth, i, ipw.begin ), radiusTierRowAttrXml( ing, impTestReach, show[i] ),   // IMPACT-TEST-TIER
                     impactLinkAttrs( g, proven, seeds, depth, show[ i ] ), imAttr.ofDefXml( show[i] ) ); }
+    rw::emitRaw( mem, impactptr::pointerRowsXml( ing, std::span<const NodeId>( show ).subspan( imFullEnd, ipw.end - imFullEnd ), imOwners, imSingleRoot,
+                                                 imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view() ).c_str() );   // IMPACT-POINTER-TAIL, as on the CLI
     // the import tier's rows, after the symbol rows and under their own tag — a different unit, so a
     // different element (see the CLI arm and kImpactImportTierLegend for why they are never one number).
     emitImportRowsXml( mem, ing, std::span<const std::uint32_t>( imports.files ).first( imports.shown ), imRootPrefix,
@@ -4048,7 +4049,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     // member-variable round (card A3): no symbol but ONE field → the per-site renderer the CLI arm prints (fielduses.h).
     if( const std::vector<FieldId> fields = defs.empty() ? resolveFieldSelector( ing, sym ) : std::vector<FieldId>{}; fields.size() == 1 )
     {
-        return renderFieldUses( ing, fields[ 0 ], FieldUsesArgs{ symbol, ing.realPaths.empty(), root, page.limit, page.offset, ix.g } );
+        return renderFieldUses( ing, fields[ 0 ], FieldUsesArgs{ symbol, ing.realPaths.empty(), root, page.limit, page.offset, ix.g,
+                                                                 nextFlag( "--uses=", symbol ) } );   // USES-GQ-NEXT: the CLI root's next=, as on the CLI
     }
 
     struct UseSite { std::uint32_t fileId; std::uint32_t line; RefRole role; std::string in; NodeId from; };   // from: rankUseSites' weight
@@ -4119,6 +4121,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     char              upab[ kPageDisclosureCap ];
     const char* const upage         = pageDisclosure( upab, sizeof( upab ), upageRows, sites.size(), upw.end,
                                                       page.limit, page.offset, usDiscloseCap );
+    // USES-GQ-NEXT: a cut page names its next page as the CLI call (the CLI twin's next=; mcpclidiffcheck LENS 1), as impact's all_next=
+    const std::string usNext = upw.end < sites.size() ? pagedNext( nextFlag( "--uses=", symbol ), page.limit, upw.end ) : std::string();
 
     std::vector<char> esc;
     const auto ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
@@ -4128,6 +4132,19 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     const std::string  usDefPrefix = ing.realPaths.empty() ? sarif::rootPrefixOf( root ) : std::string();
     const UsesDefTable usDefs      = usesDefTable( ing, defs, usDefPrefix );
 
+    // USES-FILEGROUP (usesgroup.h): the CLI --uses rows, grouped by the same writer; built before the legend, which defines the
+    // group only on an answer that carries one. usDefPrefix is the rows' root prefix too (usRootPrefix below, same value).
+    std::string   rowsText;
+    UseRowGrouper grouper( rowsText );
+    for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
+    {
+        const UseSite& u = sites[ siteIndex ];
+        const std::string_view up = ing.realPaths.empty() ? sarif::rootRelativeUri( ing.files[ u.fileId ], usDefPrefix ) : std::string_view( ing.files[ u.fileId ] );
+        const std::string path = ex( up );
+        const std::string in   = ex( u.in );   // §P8: MCP twin of the CLI --uses rename
+        grouper.add( UseRowFields{ refRoleTag( u.role ), path, u.line, in, {} } );
+    }
+    grouper.finish();
     rw::MemoryStream stream;
     std::FILE* const mem = stream.open();
     if( !mem )
@@ -4148,7 +4165,9 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsLegend( declinedLiteralCalls > 0 )
                     + unindexedRolesLegend( usUnindexed )
                     + memberDeclScanLegend( usDeclCapped )
-                    + usDefs.legend ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
+                    + usDefs.legend   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
+                    + usesFileGroupLegend( grouper.grouped() )   // USES-FILEGROUP: exactly when an <f p=> group rides
+                    + pageNextLegend( !usNext.empty() ) ).c_str(),   // USES-GQ-NEXT
                   capLegendClause( computePageDisclosure( upageRows, sites.size(), upw.end,
                                                           page.limit, page.offset, usDiscloseCap ).active ),
                   graphCountDisclosure( rw::graphGaugeClauses( ix.g ) ).c_str(),
@@ -4160,25 +4179,16 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     const bool         usSingleRoot = ing.realPaths.empty();
     const std::string  usRootPrefix = usSingleRoot ? sarif::rootPrefixOf( root ) : std::string();
     const std::string  usRootAttr   = usSingleRoot ? ( " root=\"" + ex( root ) + "\"" ) : std::string();
-    rw::emitTo( mem, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}>",
+    rw::emitTo( mem, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}>",
                   ex( symbol ).c_str(), defs.size(), external ? 1 : 0, sites.size(), unindexedRolesAttrXml( usUnindexed ),
                   memberDeclScanAttrXml( usDeclCapped ), usRootAttr.c_str(), upage,
                   graphCountFloorAttrXml( ix.g ).c_str(),
                   ( valueRefsDepthAttrXml( ing, usDepthCut, VrRender{ usSingleRoot, usRootPrefix } )
                     + declinedLiteralCallsAttrXml( declinedLiteralCalls ) ).c_str(),   // of= echoes the selector as TYPED (an @-seed stays an @-seed)
-                  usDefs.listedAttr );   // VERB-DEF-ROWS: a cut table says so, as on the CLI
+                  usDefs.listedAttr,   // VERB-DEF-ROWS: a cut table says so, as on the CLI
+                  nextAttrXml( usNext ) );   // USES-GQ-NEXT: the next page, on a cut page only, as on the CLI
     rw::emitRaw( mem, usDefs.rows.c_str() );   // VERB-DEF-ROWS: the definitions, before the use-site rows, as on the CLI
-    for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
-    {
-        const UseSite& u = sites[ siteIndex ];
-        const std::string_view up = usSingleRoot ? sarif::rootRelativeUri( ing.files[ u.fileId ], usRootPrefix ) : std::string_view( ing.files[ u.fileId ] );
-        rw::emitTo( mem, "<u role=\"{}\" p=\"{}:{}\"", refRoleTag( u.role ), ex( up ).c_str(), u.line );
-        if( !u.in.empty() )
-        {
-            rw::emitTo( mem, " in_id=\"{}\"", ex( u.in ).c_str() ); // §P8: MCP twin of the CLI --uses rename
-        }
-        rw::emitRaw( mem, "/>" );
-    }
+    rw::emitRaw( mem, rowsText.c_str() );
     rw::emitRaw( mem, "</uses>" );
     return mcpAnswerText( stream );
 }
@@ -4955,7 +4965,7 @@ inline std::string connectText( const std::string& root, const std::vector<std::
 //
 // quality_baseline WRITES the `.ripwire_quality_baseline` sidecar (a side-effect verb, like the edit verbs),
 // stamping the current HEAD sha. quality_delta is READ-ONLY: it reports ONLY what the working tree made WORSE
-// vs the baseline (13 kinds), honoring the exact precedence the CLI --quality-delta uses:
+// vs the baseline (16 kinds), honoring the exact precedence the CLI --quality-delta uses:
 //   (1) an explicit sidecar (from quality_baseline) wins — UNLESS it is STALE (pinned at a different HEAD),
 //   (2) else auto-compare vs git HEAD (computeHeadSnapshot), (3) else degrade with a clear message.
 // Both reuse quality::computeSnapshot / writeBaseline / selectBaseline / computeHeadSnapshot / gitHeadSha /
@@ -5015,6 +5025,8 @@ struct QualityDeltaOutcome
     // code, so this field is the only way it learns that "gating":0 is a floor over history that could not be read.
     std::string                       historyJson;
     rw::quality::DeltaExtras          extras;   // D4 ratchet source + disclosure, QD-CREDIT-ROW improvements (the CLI's DeltaBasis::extras)
+    rw::quality::DepFacts             deps;     // DEP-DELTA: the CLI's DeltaBasis::deps
+    std::string                       unscannedLangs;   // CHECK-DEFAULTS: the CLI root's unscanned_langs= twin (quality::worktreeUnscannedLangs), present-only
 };
 
 // §B6 M10 — a CORRUPT sidecar used to read as "no sidecar". readBaseline reports a file that yields no header,
@@ -5117,6 +5129,7 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
     // made it honor sidecars this arm dropped, which is the divergence R3 revoked.
     rw::quality::BaselineSelection baseSel = rw::quality::selectBaseline( root, sidecar, /*removeStaleFile=*/false );
     rw::quality::TreePasses        passes;   // QD-IDENTITY-ONCE: the CLI's sharing, over this `ing` (verbs_quality.h DeltaBasis::passes)
+    bool                           treeIsHead = false;   // CHECK-DEFAULTS: the CLI's DeltaBasis::treeIsHead
     if( !baseSel.isSidecarHonored() )
     {
         // #228 part 1 — the IDENTITY BASIS, through the SAME seam the CLI takes (quality::computeHeadBasis).
@@ -5131,6 +5144,7 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
         }
         baseSel.snapshot       = std::move( basis.snapshot );
         oc.headBasis           = basis.basis;
+        treeIsHead             = basis.treeIsHead();
     }
 
     // R1 IDENTITY: the SAME healing pre-pass the CLI runs, through the one entry point, and BEFORE
@@ -5146,7 +5160,10 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
     oc.regs       = rw::quality::computeDelta( ing, g, baseSel.snapshot, root, {}, rw::kDefaultMaxFileBytes, &oc.registerMacroExcluded, &oc.apiNewSurface,
                                                nullptr, &oc.declinedCallExcluded, &oc.valueRefExcluded, rw::quality::KindScope{}, &historyUnread, &passes, &oc.extras );
     historyUnread.renames = heal.renames.refusedPartial && baseSel.marker == std::string_view( "sidecar" );   // the CLI's own rule
+    const rw::crossref::GitListing changedPaths = rw::quality::worktreeChangedListing( root, treeIsHead );   // asked once: <deps> + unscanned_langs= (CLI parity)
+    oc.deps = rw::quality::dependencyDelta( root, changedPaths, rw::quality::gitHeadSha( root ), {}, ing );   // DEP-DELTA: the CLI's own facts (working-tree form)
     oc.historyJson = rw::quality::historyUnreadDisclosure( historyUnread ).second;
+    oc.unscannedLangs = rw::quality::worktreeUnscannedLangs( changedPaths, ing, root, treeIsHead );   // every kind runs here, defect-shape included
 
     // signal-to-noise round: honor the per-finding ack ratchet exactly like the CLI — the acks sidecar is
     // root-qualified (same SIDECAR LOCATION discipline as the baseline), suppression is reported via `acked`.
@@ -5186,10 +5203,11 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
 // is how the next consumer picks the wrong one. Gate: test/mcpclidiffcheck.sh diffs the two key sets.
 //
 // Lane lean2b (ideas-32b card #9, owner bar LOSSLESS): `showStale` is the MCP `show_stale` argument, the CLI --show-stale
-// twin. Absent/false, a regression-free answer with stale acks folds its "sa" rows to "stale_by_kind" (stale split by ack
-// kind, quality::staleByKindValue — the CLI's own counts) and "stale_next" (the argument that prints them), but only when
-// that PAYS (compactlegend.h foldPays, the CLI's margin). Every count (stale, acked, regressions, gating, ...) stays on the
-// root either way; show_stale=true returns the full document byte for byte as it read before this fold existed.
+// twin. Absent/false, an answer with stale acks folds its "sa" rows to "stale_by_kind" (stale split by ack
+// kind, quality::staleByKindValue — the CLI's own counts) and "stale_next" (the argument that prints them), ALWAYS,
+// whatever the saving (owner 12-06, "always fold stale acks"). Every count (stale, acked, regressions, gating, ...) stays on
+// the root, and so does every "r" row (STALE-ACK-FOLD: a stale ack never gates, so the fold no longer waits for an empty
+// "r"); show_stale=true returns the full document byte for byte as it read before this fold existed.
 inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& root, bool showStale = false )
 {
     const QualityDeltaOutcome oc = computeQualityDelta( root );
@@ -5241,6 +5259,9 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
                     + oc.historyJson
                     + rw::quality::ratchetAttrsJson( oc.extras )
                     + countFieldOrEmpty( "shell_cut", oc.extras.shellCut, /*json=*/true )   // CR712-SHSTATUS-DEPTH (QdRootFields::shellCut)
+                    + ( oc.unscannedLangs.empty() ? std::string() : ",\"unscanned_langs\":\"" + oc.unscannedLangs + "\"" )   // CHECK-DEFAULTS (QdRootFields::unscannedLangs)
+                    + ( oc.extras.apiUnread == 0 ? std::string() : ",\"api-unread\":\"" + rw::publicapi::unreadLangList( oc.extras.apiUnread ) + "\"" )   // API-SURFACE-LANGS (QdRootFields::apiUnread)
+                    + rw::quality::couplingRootAttrs( oc.extras, []( std::string_view s ) { return std::string( s ); } ).second                     // QD-COUPLING (QdRootFields::coupling)
                     + ",\"at\":" + atJson + ",\"r\":[";
     bool first = true;
     for( const rw::quality::Regression& r : oc.regs )
@@ -5298,7 +5319,7 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
         {
             out += ",\"call\":\"" + mcpdetail::jsonEscape( r.call ) + "\""; // QD-UNCHECKED-STATUS (mirrors the XML)
         }
-        out += rw::quality::cloneRowAttrs( r, /*json=*/true );   // LAND-809 (mirrors the XML)
+        out += rw::quality::cloneRowAttrs( r, /*json=*/true ) + rw::quality::cloneLocationAttrs( r, /*json=*/true, []( const std::string& s ) { return mcpdetail::jsonEscape( s ); } );   // LAND-809 (mirrors the XML)
         for( const auto& [ name, text ] : { std::pair<const char*, const std::string*>{ "why", &r.why }, { "fix", &r.fix }, { "locals", &r.locals } } )
         {
             if( !text->empty() )
@@ -5306,23 +5327,27 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
                 out += ",\"" + std::string( name ) + "\":\"" + mcpdetail::jsonEscape( *text ) + "\"";   // QD-TANGLE (mirrors the XML)
             }
         }
+        for( const auto& [ name, text ] : r.attrs )
+        {
+            out += ",\"" + std::string( name ) + "\":\"" + mcpdetail::jsonEscape( text ) + "\"";   // QD-COUPLING (mirrors the XML)
+        }
         out += "}";
     }
     out += "],";
-    // the regression-free fold (lane lean2b): "r" is empty, so the stale rows are the only thing left out — counted per kind
-    std::string folded;
-    if( !showStale && oc.regs.empty() && !oc.staleAcks.empty() )
+    // the stale fold (lane lean2b; STALE-ACK-FOLD: "r" kept whole, always folded): the stale rows are the only thing left
+    // out — counted per kind
+    if( !showStale && !oc.staleAcks.empty() )
     {
-        folded = out + "\"stale_by_kind\":\"" + mcpdetail::jsonEscape( rw::quality::staleByKindValue( oc.staleAcks ) )
-               + "\",\"stale_next\":\"" + mcpdetail::jsonEscape( rw::nextFlag( "show_stale=", "true" ) ) + "\"" + rw::quality::improvedJson( oc.extras.improved, root ) + "}";
+        out += "\"stale_by_kind\":\"" + mcpdetail::jsonEscape( rw::quality::staleByKindValue( oc.staleAcks ) )
+             + "\",\"stale_next\":\"" + mcpdetail::jsonEscape( rw::nextFlag( "show_stale=", "true" ) ) + "\"";
     }
-    out += rw::quality::staleAcksJsonArray( oc.staleAcks );   // L2 — "sa":[...], same taxonomy the CLI's <sa kind= key= why=/> rows carry
+    else
+    {
+        out += rw::quality::staleAcksJsonArray( oc.staleAcks );   // L2 — "sa":[...], same taxonomy the CLI's <sa kind= key= why=/> rows carry
+    }
     out += rw::quality::improvedJson( oc.extras.improved, root );   // QD-CREDIT-ROW (the CLI's own renderer; absent when none)
+    out += rw::quality::depsJson( oc.deps );   // DEP-DELTA (the CLI's own renderer; absent when no manifest dependency changed)
     out += "}";
-    if( !folded.empty() && rw::foldPays( folded, out ) )
-    {
-        return { std::move( folded ), std::string() };
-    }
     return { std::move( out ), std::string() };
 }
 
@@ -5510,7 +5535,7 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
         }
     }
 
-    const notes::NoteIndex        noteIndex = notes::loadNoteIndex( root );
+    const notes::NoteIndex        noteIndex = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
     const notes::NoteIndex* const notesPtr  = noteIndex.empty() ? nullptr : &noteIndex;
 
     // PAGING-POC (#294 + the #362 review round, item 6): the page branch sits AFTER every ranking
@@ -5578,7 +5603,7 @@ inline FromTraceResult fromTraceText( const std::string& root, const std::string
             fanIn[i] = ro[i + 1] - ro[i];
         }
     }
-    const notes::NoteIndex        noteIndex = notes::loadNoteIndex( root );
+    const notes::NoteIndex        noteIndex = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
     const notes::NoteIndex* const notesPtr  = noteIndex.empty() ? nullptr : &noteIndex;
 
     FromTraceInputs in;
@@ -5587,6 +5612,7 @@ inline FromTraceResult fromTraceText( const std::string& root, const std::string
     // forbudget-soft (sibling of the CLI --from-trace): the caller's budget_tokens is named on the root and read as a SOFT
     // target (no ceiling ladder, no over_ceiling for it) — this twin used to shape by it without naming it at all
     in.budgetTokens = budgetTokens;
+    in.logLiteral   = true;   // E10: the CLI twin reads a frameless input as log / exception messages too
     in.fanIn  = &fanIn;
     in.impure = &impure;
     in.redact = redact;
@@ -6267,7 +6293,7 @@ inline FetchOutcome fetchBody( const std::string& root, const std::string& handl
     // file leaves `notesJson` empty → the key is omitted → the payload is byte-identical (the inertness contract).
     std::string notesJson;
     {
-        const notes::NoteIndex ni    = notes::loadNoteIndex( root );
+        const notes::NoteIndex ni    = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
         const std::string      canon = canonicalId( relForHash( ing.files[ fileId ], ni.root ), s.scope, s.name );   // D5: root-relative note key
         if( const auto* hits = ni.find( canon ) )
         {
@@ -6291,6 +6317,10 @@ inline FetchOutcome fetchBody( const std::string& root, const std::string& handl
                     {
                         notesJson += ",\"branch\":\"" + mcpdetail::jsonEscape( n.branch ) + "\"";
                     }
+                }
+                if( n.stale )   // D7: present-only, the CLI JSON's pair (serialize.h appendJsonNoteArray)
+                {
+                    notesJson += ",\"stale\":true,\"changed_since\":\"" + mcpdetail::jsonEscape( n.changedSince ) + "\"";
                 }
                 notesJson += "}";
                 first = false;

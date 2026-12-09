@@ -99,7 +99,7 @@ while IFS=$'\t' read -r q _; do
     rw "$q" --token-budget=600 --qsubject=off >"$WORK/budgetoff.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
     RIPWIRE_QSUBJECT=0 rw "$q" --token-budget=600 >"$WORK/budgetenv.$n.xml"; echo $? >"$WORK/budgetenv.$n.rc"   # status: kept — (M) reads only a served answer
     RIPWIRE_QSUBJECT=0 rw "$q" --token-budget=100000 >"$WORK/bigbudgetenv.$n.xml"; echo $? >"$WORK/bigbudgetenv.$n.rc"   # status: kept — (M) reads only a served answer
-    rw "$q" --page-bytes=1500 --qsubject=off >"$WORK/pageoff.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" --page-bytes=1500 --qsubject=off >"$WORK/pageoff.$n.xml"; echo $? >"$WORK/pageoff.$n.rc"   # status: kept — (P) accepts a refused page 2 only beside a served page 1
     rw "$q" --json >"$WORK/json.$n.xml"; echo $? >"$WORK/json.$n.rc"   # status: kept — (P) reads only a served, parseable --json answer
     if [ -n "${BASE_BIN:-}" ]; then ( cd "$FX" && "$BASE_BIN" "$FX" --no-cache "--for=$q" 2>/dev/null ) >"$WORK/base.$n.xml"; fi   # status: output only — the python judge below reads every file and fails on what it holds
 done <"$WORK/cases.tsv"
@@ -211,6 +211,9 @@ for n, (q, want, wtype, wmulti, row) in enumerate(cases, 1):
     elif attr(root(rd(f"pageoff.{n}.xml")), "pages") not in (None, "1"):
         # page 1 at the same --page-bytes=1500 says page 2 exists: refusing it is a failed call, not a one-page answer
         fails.append(f"P {row} page2: refused (rc {rc(f'page2.{n}.rc')}) though page 1 says pages={attr(root(rd(f'pageoff.{n}.xml')), 'pages')}")
+    elif rc(f"pageoff.{n}.rc") != 0 or not root(rd(f"pageoff.{n}.xml")):
+        # an absent pages= proves a one-page answer only on a served page 1 (CodeRabbit #984: two failed calls counted as one page)
+        fails.append(f"P {row} page2: refused, and page 1 at the same size was not served either (rc {rc(f'pageoff.{n}.rc')})")
     else: seen["Pone"] += 1   # a one-page answer (page 1 states no pages= above 1): page 2 does not exist and is refused, nothing printed
     carried = [("Cpage", v) for v in NEXT.findall(rd(f"pageoff.{n}.xml")) if "--page-bytes=" in v]
     carried += [("Cbudget", v) for v in NEXT.findall(rd(f"budgetoff.{n}.xml")) if v.startswith("--for=") and q in html.unescape(v) and " --limit=" not in v and " --offset=" not in v]

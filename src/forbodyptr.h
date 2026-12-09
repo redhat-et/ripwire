@@ -459,27 +459,71 @@ namespace detail
     (void)std::from_chars( v.data(), v.data() + v.size(), n );
     return n;
 }
-// Does a range listed in `value` (P:L-E,…) already hold `range`?
-[[nodiscard]] inline bool listedRangeHolds( std::string_view value, std::string_view range )
+// One `P:L-E` item: its path and lines (`P:L` alone is the one line L).
+struct ListedSpan
 {
-    const std::size_t      c    = range.rfind( ':' );
-    const std::string_view path = range.substr( 0, c ), lines = range.substr( c + 1 );
-    const unsigned         l = lineNumber( lines.substr( 0, lines.find( '-' ) ) ), e = lineNumber( lines.substr( lines.find( '-' ) + 1 ) );
+    std::string_view path;
+    unsigned         l = 0, e = 0;
+};
+[[nodiscard]] inline ListedSpan listedSpan( std::string_view item )
+{
+    const std::size_t      c     = item.rfind( ':' );
+    const std::string_view lines = c == std::string_view::npos ? std::string_view() : item.substr( c + 1 );
+    const std::size_t      dash  = lines.find( '-' );
+    const unsigned         l     = lineNumber( lines.substr( 0, dash ) );
+    return { item.substr( 0, c == std::string_view::npos ? 0 : c ), l, dash == std::string_view::npos ? l : lineNumber( lines.substr( dash + 1 ) ) };
+}
+// ACT-KEEP: fold `range` into the first range listed in `value` (P:L-E,…) of the same file that holds, overlaps or abuts it (one line
+// apart): that item becomes their union, in its place. False when none does (the caller appends it). Measured on the θ17 edit form: a
+// body pointer's range one line wider than the act line's range for the same body (P:4-38 then P:3-39) listed one body twice.
+[[nodiscard]] inline bool mergeListedRange( std::string& value, std::string_view range )
+{
+    const ListedSpan r = listedSpan( range );
     for( std::size_t at = 0; at <= value.size(); )
     {
         const std::size_t      next = std::min( value.find( ',', at ), value.size() );
-        const std::string_view item = value.substr( at, next - at );
-        const std::size_t      ic   = item.rfind( ':' );
-        if( ic != std::string_view::npos && item.substr( 0, ic ) == path )
+        const std::string_view item = std::string_view( value ).substr( at, next - at );
+        const ListedSpan       s    = listedSpan( item );
+        if( !s.path.empty() && s.path == r.path && s.l <= r.e + 1 && r.l <= s.e + 1 )
         {
-            const std::string_view il = item.substr( ic + 1 );
-            if( lineNumber( il.substr( 0, il.find( '-' ) ) ) <= l && lineNumber( il.substr( il.find( '-' ) + 1 ) ) >= e ) { return true; }
+            if( s.l <= r.l && s.e >= r.e )
+            {
+                return true;   // already held: the item stays as it is spelled
+            }
+            const std::string merged = std::string( s.path ) + ":" + std::to_string( std::min( s.l, r.l ) ) + "-" + std::to_string( std::max( s.e, r.e ) );
+            value.replace( at, next - at, merged );
+            return true;
         }
         at = next + 1;
     }
     return false;
 }
-// Append the ranges the act line does not already hold to its read= value. False when the page keeps no act line (the act-line
+// One pass over a listed value (P:L-E,…): each item folded into the first earlier item of its file it holds, overlaps or abuts.
+[[nodiscard]] inline std::string foldPass( std::string_view value )
+{
+    std::string folded;
+    for( std::size_t from = 0; from <= value.size(); )
+    {
+        const std::size_t      next = std::min( value.find( ',', from ), value.size() );
+        const std::string_view item = value.substr( from, next - from );
+        if( folded.empty() || !mergeListedRange( folded, item ) ) { folded.append( folded.empty() ? "" : "," ).append( item ); }
+        from = next + 1;
+    }
+    return folded;
+}
+// ACT-KEEP: one file's ranges that hold, overlap or abut each other are one range — the act line's own items included, and a range a
+// merge widened folded again until none touches (each pass that changes the value shortens it, so it ends).
+inline void foldListedRanges( std::string& value )
+{
+    std::string folded = foldPass( value );
+    while( folded.size() < value.size() )   // a pass that folds nothing returns the value as it was
+    {
+        value.swap( folded );
+        folded = foldPass( value );
+    }
+}
+// Append the ranges the act line does not already hold to its read= value (one that overlaps or abuts a listed range of its file widens
+// that range instead: mergeListedRange). False when the page keeps no act line (the act-line
 // producer omits it when a top row has no e=): no element can hold the ranges, so the caller keeps the bodies inline.
 // Where the page's top-level act element's read= value sits: [valueAt, valueEnd) and the element's end; nullopt with no act line.
 struct ActValueSpan
@@ -508,8 +552,9 @@ struct ActValueSpan
     std::string value = doc.substr( at->valueAt, at->valueEnd - at->valueAt );
     for( const std::string& r : ranges )
     {
-        if( !r.empty() && r.find( ',' ) == std::string::npos && !listedRangeHolds( value, r ) ) { value.append( "," ).append( r ); }
+        if( !r.empty() && r.find( ',' ) == std::string::npos && !mergeListedRange( value, r ) ) { value.append( "," ).append( r ); }
     }
+    foldListedRanges( value );
     doc.replace( at->valueAt, at->valueEnd - at->valueAt, value );
     return true;
 }
@@ -562,6 +607,40 @@ inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::
     doc.swap( *out );
     forpages::detail::pricePage( doc );
     return job.applied;
+}
+
+// EDIT-ACT-KEEP (owner 12-05, "Fix in 0.7.1"): the act line's read= value the edit-file form gives `uncappedPageOne` (page 1 as served
+// without the class cap), or "" when the form does not apply to it. MEASURED on int-071 r3 (tmp/orch-1204/early-rerun RESULT_R3 "Edit-target
+// act gap"): 52 of 93 dev edit rows went from body_form="edit" uncapped to "pointer" under the exploratory cap, and 24 of them lost
+// 34 act ranges, 6 of them the gold function's own.
+[[nodiscard]] inline std::string editFormRead( std::string uncappedPageOne, const IngestResult& ing, std::string_view rootArg, std::string_view task )
+{
+    if( pointEditBodies( uncappedPageOne, ing, rootArg, task ).bodies == 0 )
+    {
+        return {};
+    }
+    const std::optional<detail::ActValueSpan> at = detail::actValueSpan( uncappedPageOne );
+    return at ? uncappedPageOne.substr( at->valueAt, at->valueEnd - at->valueAt ) : std::string();
+}
+// The pointer form (pointBodies) for a page the class cap pointed, whose act line then holds every range of `editRead` — the uncapped
+// edit form's read= (editFormRead), in its order and folded by the same rule (appendActRanges) — so the cap never costs the edit task
+// a range: the page planner counts these bytes, and a page over its cap drops a row, not a range. `editRead` empty: pointBodies alone.
+inline Applied pointBodiesKeepingEdit( std::string& doc, const IngestResult& ing, std::string_view rootArg, std::string_view editRead )
+{
+    const Applied applied = pointBodies( doc, ing, rootArg );
+    std::vector<std::string> ranges;
+    for( std::size_t from = 0; !editRead.empty() && from <= editRead.size(); )
+    {
+        const std::size_t next = std::min( editRead.find( ',', from ), editRead.size() );
+        ranges.emplace_back( editRead.substr( from, next - from ) );
+        from = next + 1;
+    }
+    if( !ranges.empty() && detail::firstPageRoot( doc ) && detail::appendActRanges( doc, ranges ) )
+    {
+        detail::refreshActReadHint( doc );
+        forpages::detail::pricePage( doc );
+    }
+    return applied;
 }
 
 }   // namespace rw::bodyptr

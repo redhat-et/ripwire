@@ -130,8 +130,11 @@ QUERIES_CAPPED=(stale cache buffer resize DISCLOSE)
 # GrepHit (68 hits on main b059ac593, 75 once forliteral-3 added its matches: any identifier the --grep code itself
 # uses grows with every grep change) was swapped for AstQuerySpec (34 hits on main and on that lane: a type of the
 # AST-query verb, which no --grep or --for change touches).
+# langOfPath (73 hits on int-071 70bcfa81c, past the headroom: --dump-graph's import role and LEGEND-PRESENT-ALL's per-language
+# map comments both call it, and every new language-aware surface will) was swapped for TokenBudget (20 hits on cd11226a6
+# 2026-10-20, on fa5e6ac75 and on 70bcfa81c: the --token-budget type, which no --grep, language or legend change touches).
 UNCAPPED_HEADROOM=70
-QUERIES_UNCAPPED=(appendCdataSafe truncateUtf8WithEllipsis resolveAtSeed langOfPath RankedGraph McpPageArgs
+QUERIES_UNCAPPED=(appendCdataSafe truncateUtf8WithEllipsis resolveAtSeed TokenBudget RankedGraph McpPageArgs
                   AstQuerySpec GrepRawHit lineStarts rankGraphTeleport findByField xmllint)
 
 # ── presence guards (CONTRIBUTING.md §2: a gate that cannot observe what it asserts is green for the

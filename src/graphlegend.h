@@ -461,6 +461,15 @@ inline constexpr const char* kUsesLegendOpen =
     // prose essay re-inflating, and a missing honesty fact is not a licence to spend 370 B stating it.
     "in_id=canonical id (root-relative path::scope::name) of the symbol the site sits INSIDE; a scope-less enclosing symbol degrades to its bare name; <file-scope> is the file's MODULE SCOPE, owning a top-level or anonymous-callback CALL; absent for other roles there. "; // LB-G, #60
 
+// USES-FILEGROUP (usesgroup.h): the grouped rows' three attributes, defined on the answers that carry a group and on no
+// other (UseRowGrouper::grouped()) — a one-site answer, the Owner.field answer and the columnar form never meet an <f p=>.
+inline constexpr const char* kUsesFileGroupLegend =
+    "<f p=file> holds a run of consecutive sites in that file: each <u l=> inside is one site per listed line, and in= is in_id= less its leading path (in_id = p::in). ";
+inline const char* usesFileGroupLegend( bool grouped )
+{
+    return grouped ? kUsesFileGroupLegend : "";
+}
+
 // The member-variable round (card A3): the clause the `Owner.field` answer appends to the opener above — ONLY
 // on that answer, so the name-matched --uses legend keeps its byte budget (test/graphlegendbudgetcheck.sh) and
 // every attribute the member form emits is defined where the reader meets it (test/legendcoveragecheck.sh's
@@ -661,6 +670,9 @@ inline constexpr const char* kCallersNextBareNameLegend = "next= is the one past
 inline constexpr const char* kCallersNextPageLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=); uses_next= is the uses verb on this selector (the call sites). ";
 inline constexpr const char* kCallersNextPageBareNameLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=); uses_next= is the uses verb on the called name (all same-named definitions' call sites, including sites bound to other definitions, because a declined call names no single definition). ";
 // C2 rider (train 31): the callees form's two readings — expand on the selector, or the next page with expand riding as expand_next=.
+// USES-GQ-NEXT (VERB-CAP-071): a cut --uses / --graph-query page's root next= is its next page; present exactly when next= rides.
+inline constexpr const char* kPageNextLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=). ";
+inline const char* pageNextLegend( bool on ) noexcept { return on ? kPageNextLegend : ""; }
 inline constexpr const char* kCalleesNextExpandLegend = "next= is the one pasteable follow-up (expand on this selector: the body). ";
 inline constexpr const char* kCalleesNextPageLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=); expand_next= is expand on this selector (the body). ";
 

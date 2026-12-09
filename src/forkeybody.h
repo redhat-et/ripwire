@@ -231,10 +231,10 @@ inline NodeId keyBodyFor( const IngestResult& ing, std::string_view task, [[mayb
 
 // THE UNROUTED ANSWER: insert the key block (its legend comment, then the element) right after the first top-level row block of a
 // finished answer-first --for document, when that block ends inside the default page. est_tokens= is re-priced: the element at the body
-// rate and the legend as markup, exactly through `ledger` when it converged, else at the densest markup rate (an upper bound). Returns
-// whether the document changed.
+// rate and the legend as markup, exactly through `ledger` when it converged (and the ledger follows them, as SIGX's does), else at the
+// densest markup rate (an upper bound). Returns whether the document changed.
 inline bool insertKeyBodies( std::string& doc, const IngestResult& ing, std::string_view task, std::string_view rootArg, RedactCounts* redact,
-                             const ForAnswerLedger* ledger )
+                             ForAnswerLedger* ledger )
 {
     const std::string_view                       view = doc;
     const std::optional<answerfirst::RootBody>   rb   = answerfirst::rootBody( view );
@@ -263,8 +263,10 @@ inline bool insertKeyBodies( std::string& doc, const IngestResult& ing, std::str
     out.append( view.substr( 0, first->end ) ).append( kKeyBodyLegend ).append( kb.xml ).append( view.substr( first->end ) );
     if( ledger != nullptr && ledger->priced )
     {
-        repriceRootAfterCut( out, PricedRootInputs{ ledger->markupBytes, ledger->bodyTokens + tokensForEmittedBytes( kb.xml.size(), kBytesPerTokenBody ) },
-                             pricedBytes + kb.xml.size() );
+        const PricedRootInputs keyed{ ledger->markupBytes, ledger->bodyTokens + tokensForEmittedBytes( kb.xml.size(), kBytesPerTokenBody ) };
+        repriceRootAfterCut( out, keyed, pricedBytes + kb.xml.size() );
+        ledger->markupBytes = keyed.markupBytes + kKeyBodyLegend.size();   // the legend as markup, the element in bodyTokens
+        ledger->bodyTokens  = keyed.bodyTokens;
     }
     else
     {

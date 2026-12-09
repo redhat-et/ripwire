@@ -320,5 +320,13 @@ if [ "$( shared_state_fingerprint )" = "$SHARED_STATE_BEFORE" ]; then
 else
     no "shared state: src/ or $BIN CHANGED while this gate ran — under pargates that hands every concurrent gate a missing or busy binary (rc=2 / exit 126)"
 fi
+# ══ 9. THE ONE-LINE HELP SAYS C/C++ (CHECK-DEFAULTS, audit U3) ═══════════════════════════════════════════
+# The locals are counted only in C and C++ (LangFacts::localsCounted), and the summary line is all `ripwire --help` prints,
+# so the language limit belongs on it: a Python run with the modifier is otherwise silently the plain --lint.
+NL_SUMMARY="$( "$BIN" --help 2>/dev/null | grep -E '^ +--naming-locals ' )"   # status: no summary line (a failed run) fails the C/C++ arm below
+[ -n "$NL_SUMMARY" ] || no "help: presence - ripwire --help has no --naming-locals summary line"
+printf '%s' "$NL_SUMMARY" | grep -q 'C/C++' \
+    && ok "help: the --naming-locals summary line says it reads C/C++ locals" \
+    || no "help: the --naming-locals summary line does not say it reads C/C++ locals only: $NL_SUMMARY"
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "SOME CHECKS FAILED"; exit 1; }

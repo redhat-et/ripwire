@@ -6,11 +6,11 @@
 #
 # THE CONTRACT these arms pin. Why a kind is LOCAL: every per-symbol baseline key is path-qualified (quality.h qualityKey)
 # and so is the canonical id, so an UNCHANGED file yields the same keys and metrics in both trees and no row of such a kind:
-#   * The 13 kinds split by input scope. LOCAL kinds (api-surface, complexity, error-masking, nesting, params,
-#     placeholder, tangle, verbosity) need only the changed files' trees. defect-shape is LOCAL when the changed files define
+#   * The 16 kinds split by input scope. LOCAL kinds (api-surface, complexity, error-masking, nesting, params,
+#     placeholder, super-linear, tangle, verbosity) need only the changed files' trees. defect-shape is LOCAL when the changed files define
 #     the same C-family macro names on both sides and either the base's whole macro set was read (P1) or no changed
-#     file is C++ (P0); otherwise it is skipped. WHOLE-TREE kinds (dead-code, duplication, new-clone-of-reused-helper)
-#     need every file. short-horizon-churn is unavailable in the range form.
+#     file is C++ (P0); otherwise it is skipped. WHOLE-TREE kinds (dead-code, duplication, new-clone-of-reused-helper,
+#     perf-shape) need every file. short-horizon-churn is unavailable in the range form.
 #   * When the base commit fit but the target phase is projected past the limit (P1), when the guard stopped a commit's
 #     full ingest (P0), or when it stopped the target's ingest or graph after the projection said it fits (P1-late),
 #     the range form ingests only the changed files of BOTH commits (never through a cache) and runs the kinds that can
@@ -22,7 +22,7 @@
 #     with no gating row (never 0). Exit 5 with nothing on stdout only when even the changed files do not fit, or when
 #     the changed files cannot stand in for the trees (a symlink, an export attribute) — named on one line.
 #   * When memory suffices the degraded path is unreachable: output byte-identical to the build before it (L, T).
-#   * --quality-kinds=K[,K] (range form only) runs exactly those kinds (the replay's selector): kinds_skipped=
+#   * --quality-kinds=K[,K] (range form, and the working-tree form since CHECK-DEFAULTS) runs exactly those kinds (the replay's selector): kinds_skipped=
 #     skipped_why="selector"; stale acks are checked for the selected kinds only.
 #
 # SEAMS (RIPWIRE_TEST_MEMGUARD, memguard.h): crawl:N and parse:N count per INGEST (each ingest's own Watch), so (E) depends
@@ -40,8 +40,9 @@
 #   (F) even the changed files do not fit (hard line after the base ingest, and every later reading): exit 5; the
 #       pre-check refusal says the changed files were NOT tried, never that they "did not fit" (review C3).
 #   (G) near misses under project:1: an empty diff, a rename-only diff, a non-code-only diff, and A..A.
-#   (H) --quality-kinds: unknown kind refused naming the 12; refused beside --quality-ack and on the bare form; each
-#       single kind = (A)'s rows of that kind; all 12 named = byte-identical to no flag.
+#   (H) --quality-kinds: unknown kind refused naming the 12; refused beside --quality-ack; each single kind = (A)'s rows of
+#       that kind (duplication: plus the per-group duplication row of each (A) reuse row); all 12 named = byte-identical to no flag; on the working-tree form (CHECK-DEFAULTS) a selected kind's rows
+#       are the full working-tree answer's rows of it, and all 16 named = that answer byte for byte.
 #   (I) --quality-ack is never pre-empted by the projection (review C2: project:1 acks in full, the same ledger as an
 #       unpressured ack); a real stop (crawl:12) refuses it (exit 5) and leaves the ledger untouched.
 #   (J) --scope naming an unchanged file under pressure is not refused as "names nothing indexed".
@@ -84,10 +85,10 @@ WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/tmp"
 echo "qddegradecheck: BIN=$BIN"
 
-LOCAL_KINDS="api-surface complexity defect-shape error-masking nesting params placeholder tangle verbosity"
+LOCAL_KINDS="api-surface complexity defect-shape error-masking nesting params placeholder super-linear tangle verbosity"
 LOCAL_CSV="$( echo "$LOCAL_KINDS" | tr ' ' ',' )"
-WHOLE_KINDS="dead-code,duplication,new-clone-of-reused-helper"
-ALL13="api-surface,complexity,dead-code,defect-shape,duplication,error-masking,nesting,new-clone-of-reused-helper,params,placeholder,short-horizon-churn,tangle,verbosity"
+WHOLE_KINDS="coupling,dead-code,duplication,new-clone-of-reused-helper,perf-shape"   # coupling (#845) reads the whole base import graph
+ALL16="api-surface,complexity,coupling,dead-code,defect-shape,duplication,error-masking,nesting,new-clone-of-reused-helper,params,perf-shape,placeholder,short-horizon-churn,super-linear,tangle,verbosity"
 
 g(){ git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
 
@@ -118,8 +119,8 @@ mkfx(){
     g "$R" add -A; g "$R" commit -qm base
 }
 # target: complexity+nesting (grow), verbosity (chatty), params (wide 5->6), api-surface (api_scale 1->2, a header),
-# error-masking (an emptied catch), dead-code (legacy_used loses its caller), duplication + new-clone-of-reused-helper
-# (helper, fan-in 3, copied), placeholder (a TODO, a NotImplementedError stub), defect-shape (a .format arity miss); tangle (sweep, new)
+# error-masking (an emptied catch), dead-code (legacy_used loses its caller), new-clone-of-reused-helper
+# (helper, fan-in 3, copied), duplication (twin_a/twin_b, no reused helper), placeholder (a TODO, a NotImplementedError stub), defect-shape (a .format arity miss); tangle (sweep, new); super-linear (readersOf, new)
 mktarget(){
     local R="$1"
     printf '#pragma once\ninline int api_scale( int a, int b ) { return a * b; }\n' >"$R/src/api.h"
@@ -142,12 +143,23 @@ mktarget(){
         printf 'int drive( int x ) { return use1( x ) + use2( x ) + use3( x ) + wide( 1, 2, 3, 4, 5, 6 ) + grow( x ) + api_scale( x, 2 ) + chatty( x ); }\n'
     } >"$R/src/core.cpp"
     printf 'int helper_copy( int a, int b ) { int s = 0; for( int i = 0; i < a; ++i ) { s += i * b; if( s > 100 ) { s -= b; } } return s + a - b; }\n' >"$R/src/copy.cpp"
+    # a clone pair with NO reused helper: since QD-METRIC-FIXES the helper copy above is one new-clone-of-reused-helper row
+    # (no duplication row beside it), so duplication needs a group of its own to keep (A)'s one-row-per-kind premise
+    printf 'int twin_a( int n ) { int t = 0; for( int k = 0; k < n; ++k ) { if( k %% 3 == 0 ) { t += k * 7; } else { t -= k; } } return t * 2 - n; }\n' >>"$R/src/copy.cpp"
+    printf 'int twin_b( int n ) { int t = 0; for( int k = 0; k < n; ++k ) { if( k %% 3 == 1 ) { t += k * 7; } else { t -= k; } } return t * 2 - n; }\n' >>"$R/src/copy.cpp"
     {   # tangle (a NEW function: a 90-line body whose statements sit at nesting 6 — a new-symbol row, never gating)
         printf 'int sweep( int n )\n{\n    int r = 0;\n    for( int a = 0; a < n; ++a ) {\n        for( int b = 0; b < a; ++b ) {\n'
         printf '            if( a %% 2 ) {\n                while( r < b ) {\n                    if( b %% 3 ) {\n                        for( int c = 0; c < 2; ++c ) {\n'
         for i in $( seq 1 80 ); do printf '                            r += c * %s;\n' "$i"; done
         printf '                        }\n                    }\n                    ++r;\n                }\n            }\n        }\n    }\n    return r;\n}\n'
     } >"$R/src/deep.cpp"
+    {   # super-linear (a NEW function: the list it appends to is searched on every trip — test/loopfix/cpp/P1; report-only)
+        printf '#include <algorithm>\n#include <string>\n#include <vector>\n'
+        printf 'std::vector<std::string> callsOf();\nstd::vector<std::string> readersOf()\n{\n    std::vector<std::string> readers;\n'
+        printf '    std::vector<std::string> calls = callsOf();\n    for( const std::string& fn : calls )\n    {\n'
+        printf '        if( std::find( readers.begin(), readers.end(), fn ) == readers.end() )\n        {\n            readers.push_back( fn );\n        }\n    }\n'
+        printf '    return readers;\n}\n'
+    } >"$R/src/collect.cpp"
     printf 'def other():\n    # TODO: wire this up\n    return 1\n\ndef greet(name):\n    return "hello {} {}".format(name)\n\ndef later():\n    raise NotImplementedError\n' >"$R/py/mod.py"
     g "$R" add -A; g "$R" commit -qm target
 }
@@ -261,7 +273,7 @@ fi
 
 # ── (E) P0: the guard cut the base commit's FULL ingest (crawl seam: the full tree has more entries than the changed set) ─
 qd RIPWIRE_TEST_MEMGUARD=crawl:12 "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache; cp "$WORK/o" "$WORK/E.xml"; cp "$WORK/e" "$WORK/E.err"; ERC=$RC
-if [ -s "$WORK/E.xml" ] && [ "$( attr "$WORK/E.xml" kinds_skipped )" = "dead-code,defect-shape,duplication,new-clone-of-reused-helper" ] \
+if [ -s "$WORK/E.xml" ] && [ "$( attr "$WORK/E.xml" kinds_skipped )" = "coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper,perf-shape" ] \
    && [ "$( attr "$WORK/E.xml" ingest_scope )" = changed-files ] && [ "$( ingests )" = 3 ] && [ "$ERC" = "$( degrc "$WORK/E.xml" )" ]; then
     ok "(E) P0: the cut full ingest is never scored; the changed files answer (rc=$ERC); defect-shape skipped (a changed C++ file)"
 else
@@ -303,7 +315,7 @@ for ext in c m h cc hpp; do
     printf 'int one( int v ) { return v + 1; }\n' >"$FX3/src/x.$ext"; g "$FX3" add -A; g "$FX3" commit -qm target
     ( cd "$FX3" && TMPDIR="$WORK/tmp" RIPWIRE_TEST_MEMGUARD=crawl:12 "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache >"$WORK/E3.xml" 2>/dev/null )
     want="$WHOLE_KINDS"; why="defect-shape stays local"
-    case "$ext" in c|m) ;; *) want="dead-code,defect-shape,duplication,new-clone-of-reused-helper"; why="defect-shape needs the whole macro set" ;; esac
+    case "$ext" in c|m) ;; *) want="coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper,perf-shape"; why="defect-shape needs the whole macro set" ;; esac
     if [ "$( attr "$WORK/E3.xml" kinds_skipped )" = "$want" ]; then
         ok "(E3) P0, a changed .$ext file: kinds_skipped=\"$want\" ($why)"
     else no "(E3) P0, a changed .$ext file: kinds_skipped=\"$( attr "$WORK/E3.xml" kinds_skipped )\", want \"$want\""; fi
@@ -347,24 +359,62 @@ else no "(G) A..A: rc $r1 vs $r2 or the answers differ"; fi
 # ── (H) --quality-kinds ───────────────────────────────────────────────────────────────────────────────────────
 qd "$BIN" . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity,dupe --no-cache
 if [ "$RC" = 1 ] && [ ! -s "$WORK/o" ] && grep -q "dupe" "$WORK/e" && grep -q "new-clone-of-reused-helper" "$WORK/e" && grep -q "short-horizon-churn" "$WORK/e"; then
-    ok "(H) an unknown kind is refused (exit 1) naming it and the 13 kinds"
+    ok "(H) an unknown kind is refused (exit 1) naming it and the 16 kinds"
 else no "(H) unknown kind: rc=$RC stderr: $( head -c 300 "$WORK/e" )"; fi
 qd "$BIN" . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity --quality-ack --no-cache
 if [ "$RC" = 1 ] && [ ! -e "$FX/.ripwire_quality_acks" ] && grep -q -- '--quality-kinds.*--quality-ack\|--quality-ack.*--quality-kinds' "$WORK/e" && ! grep -q 'unknown flag' "$WORK/e"; then
     ok "(H) --quality-kinds beside --quality-ack is refused (exit 1) naming both flags, no ledger written"
 else no "(H) with --quality-ack rc=$RC stderr: $( head -c 300 "$WORK/e" )"; fi
-# S3: the selector is the range form's (the bare form's MCP twin has no such field yet) — refused by name on the bare form
-qd "$BIN" . --quality-delta --quality-kinds=complexity --no-cache
-if [ "$RC" = 1 ] && [ ! -s "$WORK/o" ] && grep -q -- '--quality-kinds' "$WORK/e" && grep -q 'A\.\.B' "$WORK/e" && ! grep -q 'unknown flag' "$WORK/e"; then
-    ok "(H) --quality-kinds on the bare (working-tree) form is refused (exit 1) naming the range form"
-else no "(H) bare form: rc=$RC stderr: $( head -c 300 "$WORK/e" )"; fi
-for k in api-surface complexity dead-code defect-shape duplication error-masking nesting new-clone-of-reused-helper params placeholder verbosity; do
+# CHECK-DEFAULTS: the selector runs on the bare (working-tree) form too. FW holds the target as an uncommitted change over the
+# base commit (a soft reset), so its full working-tree answer has rows of several kinds; a selected kind's rows are exactly
+# that answer's rows of the kind, the header names the other twelve as the caller's (skipped_why="selector"), and all
+# thirteen named is the unselected answer byte for byte.
+qd "$BIN" . --quality-kinds=complexity --no-cache
+if [ "$RC" = 1 ] && [ ! -s "$WORK/o" ] && grep -q -- '--quality-kinds.*--quality-delta' "$WORK/e" && ! grep -q 'unknown flag' "$WORK/e"; then
+    ok "(H) --quality-kinds without --quality-delta is refused (exit 1) naming both flags"
+else no "(H) --quality-kinds alone: rc=$RC stderr: $( head -c 300 "$WORK/e" )"; fi
+FW="$WORK/fw"; cp -R "$FX" "$FW"; g "$FW" reset -q --soft HEAD~1
+qdin "$FW" "$BIN" . --quality-delta --no-cache; wrc=$RC; cp "$WORK/o" "$WORK/W.xml"
+[ -n "$( rows "$WORK/W.xml" complexity )" ] && [ -n "$( rows "$WORK/W.xml" error-masking )" ] \
+    && ok "(H) presence: the working-tree answer has complexity and error-masking rows (rc=$wrc)" \
+    || no "(H) presence: the working-tree answer lacks complexity or error-masking rows (rc=$wrc): $( head -c 300 "$WORK/e" )"
+NOTHERS=$(( $( printf '%s\n' "$ALL16" | tr ',' '\n' | grep -c . ) - 1 ))   # every kind but the selected one
+for k in complexity error-masking; do
+    qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$k" --no-cache
+    if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/W.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ] \
+       && [ "$( attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -c . )" = "$NOTHERS" ] && ! attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -qx "$k"; then
+        ok "(H) working tree --quality-kinds=$k: exactly the full answer's $k rows, the other $NOTHERS in kinds_skipped= (selector)"
+    else no "(H) working tree --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/W.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why ) skipped=$( attr "$WORK/o" kinds_skipped ) stderr: $( head -c 200 "$WORK/e" )"; fi
+done
+qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$ALL16" --no-cache
+if [ "$RC" = "$wrc" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/W.xml"; then ok "(H) working tree, all 16 named: byte-identical to no selector"; else no "(H) working tree, all 15 named: rc=$RC (want $wrc) or output differs"; fi
+# A single clone kind keeps its per-group rows (#809, the 0.7.1 notes): one clone, one row is a merge of the full answer, so
+# --quality-kinds=duplication prints (A)'s duplication rows PLUS the duplication row of each group (A) reports as
+# new-clone-of-reused-helper — exactly one per reuse row, same members, and no other.
+qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=duplication" --no-cache
+if [ "$( attr "$WORK/o" skipped_why )" = selector ] && python3 - "$WORK/o" "$WORK/A.xml" <<'PY'
+import re, sys
+def rows(path, kind):
+    doc = open(path, encoding="utf-8", errors="replace").read()
+    return [m.group(0) for m in re.finditer(r'<r [^>]*/>', doc) if f' kind="{kind}"' in m.group(0)]
+def attr(row, a):
+    m = re.search(f' {a}="([^"]*)"', row)
+    return m.group(1) if m else None
+sel, fullDup, fullReuse = rows(sys.argv[1], "duplication"), rows(sys.argv[2], "duplication"), rows(sys.argv[2], "new-clone-of-reused-helper")
+assert rows(sys.argv[1], "new-clone-of-reused-helper") == [], "a reuse row in a duplication-only answer"
+twins = [r for r in sel if attr(r, "members") in {attr(f, "sym") for f in fullReuse}]
+assert fullReuse and len(twins) == len(fullReuse), (len(twins), len(fullReuse))
+assert fullDup and sorted(r for r in sel if r not in twins) == sorted(fullDup), (sel, fullDup)
+PY
+then ok "(H) --quality-kinds=duplication: exactly (A)'s duplication rows plus one per-group duplication row for each of (A)'s reuse rows"
+else no "(H) --quality-kinds=duplication: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want (A)'s $( rows "$WORK/A.xml" duplication | grep -c . ) + $( rows "$WORK/A.xml" new-clone-of-reused-helper | grep -c . ) per-group twin(s) why=$( attr "$WORK/o" skipped_why )"; fi
+for k in api-surface complexity dead-code defect-shape error-masking nesting new-clone-of-reused-helper params placeholder verbosity; do
     qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$k" --no-cache
     if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/A.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ]; then ok "(H) --quality-kinds=$k: exactly (A)'s $k rows"
     else no "(H) --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/A.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why )"; fi
 done
-qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$ALL13" --no-cache
-if [ "$RC" = "$ARC" ] && cmp -s "$WORK/o" "$WORK/A.xml"; then ok "(H) all 12 named: byte-identical to no selector"; else no "(H) all 12 named: rc=$RC or output differs from (A)"; fi
+qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$ALL16" --no-cache
+if [ "$RC" = "$ARC" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/A.xml"; then ok "(H) all 12 named: byte-identical to no selector"; else no "(H) all 12 named: rc=$RC or output differs from (A)"; fi
 
 # ── (I) --quality-ack: the projection never pre-empts it (C2); a real stop refuses it ───────────────────────────
 # Each run acks in its own copy of the fixture, so the ledgers compare. ackl: the ledger's ack lines (no header).
@@ -407,7 +457,7 @@ qd RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD --json 
 if python3 - "$WORK/o" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert d["kinds_skipped"] == ["dead-code", "duplication", "new-clone-of-reused-helper"], d.get("kinds_skipped")
+assert d["kinds_skipped"] == ["coupling", "dead-code", "duplication", "new-clone-of-reused-helper", "perf-shape"], d.get("kinds_skipped")
 assert d["skipped_why"] == "memory" and d["ingest_scope"] == "changed-files"
 assert d["also_skipped"] == ["config-warnings", "stale-acks"] and "stale" not in d and "register-macro-excluded" not in d
 assert d["kinds_next"].startswith("--quality-delta=") and "memory_need" in d and "memory_limit" in d
@@ -591,7 +641,7 @@ qd RIPWIRE_TEST_MEMGUARD=crawl:12 "$BIN" . --quality-delta=HEAD~1..HEAD --qualit
 if [ "$RC" = 5 ] && [ ! -s "$WORK/o" ] && [ "$( grep -c '^ripwire: [^c]' "$WORK/e" )" = 1 ] && grep -q 'defect-shape' "$WORK/e"; then
     ok "(R) a defect-shape-only selection the changed files cannot decide (a changed C++ file, no whole macro set) refuses (exit 5) — never an empty pass"
 else no "(R) defect-shape-only under a stop: rc=$RC stdout=$( wc -c <"$WORK/o" | tr -d ' ' )B stderr: $( grep '^ripwire: [^c]' "$WORK/e" | head -c 300 )"; fi
-REPLAY_KINDS="dead-code,defect-shape,duplication,new-clone-of-reused-helper"
+REPLAY_KINDS="coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper,perf-shape"
 qd RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$REPLAY_KINDS" --no-cache
 if [ -s "$WORK/o" ] && ! hasattr "$WORK/o" ingest_scope && [ "$( rows "$WORK/o" )" = "$( rows "$WORK/A.xml" "$REPLAY_KINDS" )" ] && [ -n "$( rows "$WORK/o" )" ] \
    && { [ "$RC" = 0 ] || [ "$RC" = 2 ]; }; then
@@ -608,6 +658,34 @@ if grep -q '^ack dead-code' "$FSS/.ripwire_quality_acks" 2>/dev/null; then
     else no "(S) rc=$RC sa rows: $( grep -o '<sa [^>]*>' "$WORK/o" | head -c 300 )"; fi
 else
     no "(S) premise: --quality-ack --ack-only=dead-code wrote no dead-code ack"
+fi
+# CHECK-DEFAULTS, the working-tree twin: ack the target's dead-code rows, put the tracked tree back to the base (the untracked ledger stays), so
+# every dead-code ack is finding-gone; the full answer reports them (premise), the complexity selection must not
+FSW="$WORK/fsw"; cp -R "$FX" "$FSW"; g "$FSW" reset -q --soft HEAD~1
+( cd "$FSW" && TMPDIR="$WORK/tmp" "$BIN" . --quality-delta --quality-ack --ack-only=dead-code --no-cache >/dev/null 2>&1 )   # status: the premise below needs dead-code acks in the ledger
+g "$FSW" reset -q --hard HEAD
+qdin "$FSW" "$BIN" . --quality-delta --show-stale --no-cache
+if grep -q '^ack dead-code' "$FSW/.ripwire_quality_acks" 2>/dev/null && grep -q '<sa [^>]*kind="dead-code' "$WORK/o"; then
+    qdin "$FSW" "$BIN" . --quality-delta --quality-kinds=complexity --show-stale --no-cache
+    if { [ "$RC" = 0 ] || [ "$RC" = 2 ]; } && grep -q '<quality-delta ' "$WORK/o" && ! grep -q '<sa [^>]*kind="dead-code' "$WORK/o"; then
+        ok "(S) working tree --quality-kinds=complexity: a finding-gone dead-code ack is not reported (stale acks judged for the selected kinds only; rc=$RC)"
+    else no "(S) working tree rc=$RC sa rows: $( grep -o '<sa [^>]*>' "$WORK/o" | head -c 300 ) stderr: $( head -c 200 "$WORK/e" )"; fi
+else
+    no "(S) premise: no finding-gone dead-code ack in the full working-tree answer (rc=$RC): $( grep -o '<sa [^>]*>' "$WORK/o" | head -c 300 )"
+fi
+# ... and on a tree that IS its HEAD with stale acks, the root-line verdict fold never drops kinds_skipped=: ack every row of
+# the uncommitted target, put the tracked tree back to the base (the untracked ledger stays) and commit the ledger, so every
+# complexity ack's finding is gone
+FSV="$WORK/fsv"; cp -R "$FX" "$FSV"; g "$FSV" reset -q --soft HEAD~1
+( cd "$FSV" && TMPDIR="$WORK/tmp" "$BIN" . --quality-delta --quality-ack --no-cache >/dev/null 2>&1 )   # status: the premise below needs stale complexity acks
+g "$FSV" reset -q --hard HEAD; g "$FSV" add .ripwire_quality_acks; g "$FSV" commit -qm acks
+qdin "$FSV" "$BIN" . --quality-delta --quality-kinds=complexity --no-cache
+if grep -q '^ack complexity' "$FSV/.ripwire_quality_acks" 2>/dev/null && [ "$( attr "$WORK/o" stale )" != 0 ] && [ -n "$( attr "$WORK/o" stale )" ]; then
+    [ "$( attr "$WORK/o" skipped_why )" = selector ] && [ -n "$( attr "$WORK/o" kinds_skipped )" ] \
+        && ok "(S) identity tree with stale complexity acks, --quality-kinds=complexity: kinds_skipped= kept (no root-line fold)" \
+        || no "(S) identity tree, --quality-kinds=complexity: kinds_skipped=\"$( attr "$WORK/o" kinds_skipped )\" skipped_why=\"$( attr "$WORK/o" skipped_why )\": $( head -c 300 "$WORK/o" | tail -c 200 )"
+else
+    no "(S) premise: no stale complexity ack on the committed tree (stale=\"$( attr "$WORK/o" stale )\", rc=$RC)"
 fi
 
 # ── (T) S2: a limit near (above) the measured peak answers in full ─────────────────────────────────────────────
@@ -707,7 +785,7 @@ if [ "$RC" = 6 ] && [ "$( attr "$WORK/o" gating )" = 0 ] && [ -n "$( rows "$WORK
 else no "(V) rc=$RC gating=$( attr "$WORK/o" gating ) rows=$( rows "$WORK/o" | grep -c . )"; fi
 
 # ── (W) C1: a selector's exclusions are not memory cuts ─────────────────────────────────────────────────────────
-others(){ echo "$ALL13" | tr ',' '\n' | grep -vx -e "$1" -e "${2:-}" | paste -sd, -; }   # the 13 kinds without $1 (and $2)
+others(){ echo "$ALL16" | tr ',' '\n' | grep -vx -e "$1" -e "${2:-}" | paste -sd, -; }   # the 16 kinds without $1 (and $2)
 emptyskip(){ grep -q 'skipped *$' "$WORK/e"; }
 qd RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity --no-cache
 if [ "$( attr "$WORK/o" ingest_scope )" = changed-files ] && [ "$( attr "$WORK/o" kinds_skipped )" = "$( others complexity )" ] \

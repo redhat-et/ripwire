@@ -1,0 +1,2 @@
+order	class	note
+?	head-condition	synthetic C: strlen of a loaded string in the loop condition is N^2; S1 reads the operations of a loop body, not of its own condition (later rule)

@@ -86,7 +86,10 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
 #include "binstale.h"              // --doctor's tracked-binary-staleness check (git-order, not mtime)
 #include "codexdoctor.h"           // --doctor --agent=codex: live binary/skills/hooks/MCP surface parity
 #include "crossref.h"              // --stray-content / --whereis — the cross-branch content index
+#include "notestale.h"             // D7: markStaleNotes — a surfaced note whose target changed since its sha says so
 #include "qdbestsince.h"           // D4: quality::tangleBestSince — the --quality-delta ratchet's history reader
+#include "qddepdelta.h"            // DEP-DELTA: quality::dependencyDelta — the <deps> facts of --quality-delta
+#include "qdunscanned.h"           // CHECK-DEFAULTS: quality::worktreeUnscannedLangs / rangeUnscannedLangs — the --quality-delta unscanned_langs= changed files
 #include "darkflags.h"             // --flags — the dark-content (compile/cmake/env gate) dashboard
 #include "flipimpact.h"            // --flags --flip=NAME: the blast radius of turning ONE of those gates ON
 #include "layout.h"                // --layout=STRUCT — computed field offsets + tripwires + mirror drift
@@ -97,8 +100,10 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
                                     // status ledger, terminal glyphs, stale hourglass lines, undischarged owed mentions)
 #include "gitoracle.h"             // --with-history: the shared "was this name ever here" git-history oracle
 #include "mergescout.h"            // L1: --merge-scout=REF[,REF...] — read-only cross-branch overlap + landing order
+#include "mergescoutcontract.h"    // --merge-scout's contract lane: one arm moves a parameter list, the other arm's new call still passes the old one
 #include "landingplan.h"           // --stray-content --plan — composes crossref's sweep with mergescout's overlap oracle
 #include "lanes.h"                 // --plan-lanes=N --task / --plan-lanes --brief — the PRE-HOC lane plan (JSON on stdout)
+#include "dumpgraph.h"             // --dump-graph — the lossless file/import graph export for tool consumers (#477)
 #include "exemplar.h"              // A3-F5: shared --exemplar selection (ccx ceiling + fixture penalty + task→kind confidence)
 #include "didyoumean.h"            // §P12.1 / §B6 M8: the ONE near-miss suggester, now shared with the MCP refusal table
 #include "selectorrefuse.h"        // §B4.2: the ONE file:name selector not-found refusal — all six SYM-taking verbs
@@ -592,6 +597,7 @@ struct MainDispatch
 #include "verbs_for.h"
 #include "mappages.h"   // CL1: the flagless map, paged under the output ceiling (runDefaultMapPaged)
 #include "forlegendentries.h"   // LS1: verbs_for.h's --for legend clauses as legend-dictionary entries (legenddict::kForDocEntries)
+#include "crawlscopeflags.h"   // crawlScopeFlags: the crawl-scope flags a pasted next= replays
 #include "verbs_navigate.h"
 #include "verbs_quality.h"
 #include "verbs_change.h"
@@ -974,6 +980,8 @@ std::optional<int> runNotes( const MainDispatch& d )
         notes::NotesReadStats    noteStats;
         std::vector<notes::Note> all = notes::readNotesRelative( notes::notesPath( d.root ), d.root, noteStats );
         notes::sortNotes( all );
+        notes::markStaleNotes( all, ing, d.root, !cfg.noCache );   // D7: stale="1" changed_since= on a note whose target moved on
+        const bool anyStale = std::any_of( all.begin(), all.end(), []( const notes::Note& n ) { return n.stale; } );
 
         // the set of LIVE targets in the indexed tree: every symbol's canonical id + every file path, BOTH
         // relativized against d.root (relForHash) to match the root-relative `all` targets above.
@@ -1021,6 +1029,12 @@ std::optional<int> runNotes( const MainDispatch& d )
                            " both omitted entirely on a note stored before provenance stamping (absent means none recorded, never empty) -->",
                            all.size(), targetCount, danglingCount );
             w.write( hdr );
+            // D7: the stale pair's definition, present ONLY when some row carries it (an all-fresh listing keeps its bytes).
+            if( anyStale )
+            {
+                w.write( "<!-- stale=\"1\" changed_since=SHA: this note's target (the symbol's definition, or the file) changed since that commit;"
+                         " the note is still listed: read the code before following it. Absent: unchanged, or not checkable (no sha=, git unavailable) -->" );
+            }
             // The read's own shortfall, on <notes> itself and ONLY when there is one (a clean sidecar's bytes are
             // unchanged), each carrying its definition in the same write so the attribute is never undefined where met.
             if( noteStats.symlinkRefused )
@@ -1288,28 +1302,6 @@ inline std::string churnDecayWindowLabel( std::string_view minedSpan )
     label += std::to_string( int( rw::kChurnDecayHalfLifeDays ) );
     label += "d";
     return label;
-}
-
-// The crawl-scope flags a pasted continuation must replay so it indexes the SAME files this run did: --exclude,
-// --max-file-size, --no-ignore, --ignore-tests (the enumeration below says why these four and no others). Each is
-// returned with its leading space; empty at the defaults. Shared by scopedMapNextInvocation and leanMapPointer.
-inline std::string crawlScopeFlags( const rw::Config& cfg )
-{
-    std::string inv;
-    for( const std::string& x : cfg.excludes )
-    {
-        inv += " " + rw::nextFlag( "--exclude=", x );
-    }
-    // The ceiling is replayed as the BYTE COUNT it resolved to, not as the caller's "2K": parseByteSize accepts
-    // plain digits, and the number is what shaped the crawl. Omitted at the default, so the common hint is
-    // unchanged to the byte.
-    if( cfg.maxFileBytes != rw::kDefaultMaxFileBytes )
-    {
-        inv += " --max-file-size=" + std::to_string( cfg.maxFileBytes );
-    }
-    if( cfg.noIgnore )     { inv += " --no-ignore"; }
-    if( cfg.ignoreTests )  { inv += " --ignore-tests"; }
-    return inv;
 }
 
 // C1-b (2026-09-12): --in=DIR's page of <recent scope=> rows, from the SAME mining pass as the global block. The prefix is
@@ -1758,6 +1750,26 @@ inline UnservedDefs unservedByOffset( const rw::IngestResult& ing, const std::ve
     return u;
 }
 
+// EXPAND-WINDOW (src/expandwindow.h): a long body is windowed on a ONE-token, ONE-definition --expand only, on the default page. Served as before:
+// an ambiguous name or several tokens (the #289 multi-definition answers), a NAME:START-END slice (the caller's own range), an explicit
+// --pack-budget-bytes (the caller's size), --page-bytes=0 (the whole answer, which full_next= names) and --for. (--expand refuses --json.)
+inline bool expandWindowApplies( const rw::Config& cfg, std::size_t definitions, bool sliced ) noexcept
+{
+    return cfg.expand.size() == 1 && definitions == 1 && !sliced && cfg.forTask.empty() && !cfg.packBudgetExplicit && !rw::wholeAnswerAsked( cfg );
+}
+
+// EXPAND-WINDOW: the root's full_next= when the render windowed a body: the request's one token (expandWindowApplies) as the whole answer
+// (--page-bytes=0), with the crawl scope, as unserved_next= spells its call. "" when no body was windowed.
+inline std::string expandWindowFullNext( const rw::Config& cfg, const rw::EmittedBodies& record )
+{
+    if( std::none_of( record.kept.begin(), record.kept.end(), []( const rw::EmittedBody& b ) { return b.isWindowed; } ) )
+    {
+        return {};
+    }
+    ASSUME( cfg.expand.size() == 1, "only a one-token --expand windows a body (expandWindowApplies)" );
+    return rw::nextAttrXml( rw::nextFlag( "--expand=", cfg.expand.front() ) + " --page-bytes=0" + crawlScopeFlags( cfg ), "full_next" );
+}
+
 // PG1: `--expand=… --offset=K` continues a many-definition --expand (the offset form of unserved_next=, unservedByOffset): the first K
 // definitions the tokens resolve to, in resolution order, were served by the pages before this one, so they are dropped from the
 // request. false (after one stderr line) when K is at or past the last definition: there is nothing left to serve.
@@ -2141,14 +2153,13 @@ int runDefaultMap( const MainDispatch& d )
     // is unchanged, so this hoist adds no git subprocess to any path that did not already run one.
     const bool        isChurnRanked = ( cfg.rankBy == RankBy::Churn || cfg.rankBy == RankBy::ChurnDecay ) && !multiRoot;
     const std::string mapDiffAt     = ( mapDiffActive && !multiRoot ) || isChurnRanked ? gitstamp::stampAt( root ) : std::string();
-    // §A4d: BOTH serializations take the same per-edge provenance vector — resolved once here rather than
-    // spelled as the same empty-check ternary on each arm, so the two formats cannot drift on this input.
-    const std::vector<std::uint8_t>* mapProvPtr = g.outProv.empty() ? nullptr : &g.outProv;
+    // §A4d: BOTH serializations read the same per-edge provenance column — from `g` itself (serialize.h), so the two formats
+    // cannot drift on this input.
 
     int                               mapTopK = cfg.topK;
     rw::MapAnnotations::MaxTokensFit maxTokensFit;
-    // §B1.2: the run-provenance annotations, resolved ONCE for both serializations for the same reason
-    // mapProvPtr is — the churn stamp used to be spelled on the XML arm only, so `--rank-by=churn --json`
+    // §B1.2: the run-provenance annotations, resolved ONCE for both serializations so they cannot drift
+    // — the churn stamp used to be spelled on the XML arm only, so `--rank-by=churn --json`
     // and `--rank-by=pagerank --json` emitted keyset-identical headers over differently-meaning k=.
     // §B2.1: the windowless ranker label, from the ONE table serialize.h holds — so "which rankers stamp"
     // is a property of that table rather than of a switch here that a new ranker could be added without.
@@ -2226,7 +2237,7 @@ int runDefaultMap( const MainDispatch& d )
         {
             return {};
         }
-        serialize( m, ing, rank, g.outOff, g.outTargets, k, cfg.mostImportantLast, cfg.metrics, fanInPtr, &g.ambOut, cfg.stable, mapProvPtr, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut, g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, /*outEstTokens=*/nullptr, extraPayloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls, g.inertDeclinedCalls );
+        serialize( m, ing, g, rank, k, cfg.mostImportantLast, cfg.metrics, fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, extraPayloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg );
         const rw::MemoryStreamBytes measured = probe.finish();
         return measured.isWhole ? std::string( measured.bytes ) : std::string();
     };
@@ -2239,7 +2250,7 @@ int runDefaultMap( const MainDispatch& d )
             DISCLOSE( maxTokensFit, rw::MapAnnotations::MaxTokensFit::DisclosureWhy::ProbeUnmeasured, "runDefaultMap: open_memstream failed for the --max-tokens fit probe — the map is emitted unshaped and its ceiling unverified" );
             return 0;
         }
-        serialize( m, ing, rank, g.outOff, g.outTargets, k, cfg.mostImportantLast, cfg.metrics, fanInPtr, &g.ambOut, cfg.stable, mapProvPtr, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut, g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, /*outEstTokens=*/nullptr, extraPayloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls, g.inertDeclinedCalls );
+        serialize( m, ing, g, rank, k, cfg.mostImportantLast, cfg.metrics, fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, extraPayloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg );
         const rw::MemoryStreamBytes measured = probe.finish();
         if( !measured.isWhole )
         {
@@ -2281,9 +2292,8 @@ int runDefaultMap( const MainDispatch& d )
             DISCLOSE( maxTokensFit, rw::MapAnnotations::MaxTokensFit::DisclosureWhy::ProbeUnmeasured, "runDefaultMap: open_memstream failed for the --max-tokens JSON ceiling probe — the ceiling verdict is unverified" );
             return 0;                                // reads as "fits" — the same safe direction measureMapBytes takes
         }
-        serializeJson( m, ing, rank, g.outOff, g.outTargets, k, cfg.mostImportantLast, cfg.metrics,
-                       fanInPtr, &g.ambOut, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut,
-                       g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, /*outEstTokens=*/nullptr, mapProvPtr, mapAnn, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls );
+        serializeJson( m, ing, g, rank, k, cfg.mostImportantLast, cfg.metrics,
+                       fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, mapAnn, mapRootArg );
         const rw::MemoryStreamBytes measured = probe.finish();
         if( !measured.isWhole )
         {
@@ -2633,6 +2643,7 @@ int runDefaultMap( const MainDispatch& d )
     EmittedBodies            expandRecord;   // expand-lean-k64: which requested bodies the render above actually emitted
     // expand-lean-k64's posture (leanEligible below): the runs whose root names unserved definitions — and so the only ones PG1 may cut.
     const bool expandLeanPosture = expandLeanPostureOf( cfg, exactNameExpandDefault );
+    const bool expandWindowOn    = expandWindowApplies( cfg, expandNodes.size(), !expandRanges.empty() );   // EXPAND-WINDOW
     // CL1 + PG1 (fitExpandBodies): the render below is re-run until the <bodies> section fits its page, and a many-definition request
     // may be cut to the prefix it served — expandNodes then holds that prefix and expandRest the definitions continued by --offset.
     const auto renderBodiesAt = [ & ]( std::size_t budget ) -> const rw::ChargedSection&
@@ -2641,7 +2652,7 @@ int runDefaultMap( const MainDispatch& d )
         { expandRecord = EmittedBodies{};   // a re-render starts from empty: the record is what THIS render emitted
           packBodies( f, ing, expandNodes, budget, g.outOff, g.outTargets, rw::withAnchorEdge( rw::CalleeEdgeBytes( g.outNameOnly, nullptr, nullptr ), &g.outAnchorMiss ), cfg.compress, redactPtr,
                       expandRangesPtr, d.notesPtr, /*outEmitted=*/&expandRecord,
-                      /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder ); },   // V1: octocode F2 sibs=/inc=
+                      /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {}, /*bodyLineCap=*/0, expandWindowOn ); },   // V1: octocode F2 sibs=/inc=
         rw::kBytesPerTokenBody );
         return bodiesSection;
     };
@@ -2691,6 +2702,9 @@ int runDefaultMap( const MainDispatch& d )
             ctxUnservedAttr = un.attrs;
         }
     }
+    // EXPAND-WINDOW: a windowed body's full_next= rides where the unserved names do — the bundle only, priced into it below (a
+    // whole-file serving is whole, and carries neither).
+    ctxUnservedAttr += expandWindowFullNext( cfg, expandRecord );
 
     // The --expand fallback: estimateExpandBodyTokens is no longer the primary estimate (measured bytes are),
     // but it remains the honest answer on the degrade path — better than dropping the <bodies> block out of the
@@ -3025,7 +3039,8 @@ int runDefaultMap( const MainDispatch& d )
         {
             emitSection( bodiesSection, [ & ]{ packBodies( out, ing, expandNodes, expandBudget, g.outOff, g.outTargets, rw::withAnchorEdge( rw::CalleeEdgeBytes( g.outNameOnly, nullptr, nullptr ), &g.outAnchorMiss ), cfg.compress, redactPtr,
                                                            expandRangesPtr, d.notesPtr, /*outEmitted=*/nullptr,
-                                                           /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder ); } );
+                                                           /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {},
+                                                           /*bodyLineCap=*/0, expandWindowOn ); } );
             bodiesEmittedEarly = true;
         }
         // T3: fill-aware auto important-last — ONLY on this, the default map emission. --no-auto-order opts
@@ -3040,18 +3055,17 @@ int runDefaultMap( const MainDispatch& d )
         // extension blocks below (hasExtension) are correctly no-ops since their trigger flags are all
         // refused above. §A4b: MULTI-ROOT was never in that refusal list despite serialize.h's comment
         // claiming it was — the JSON sibling emits the roots table itself now, as the XML always has.
-        // §F5: mapAnn / mapProvPtr / mapAutoOrder are resolved once, ABOVE the --max-tokens search, so the
+        // §F5: mapAnn / mapAutoOrder are resolved once, ABOVE the --max-tokens search, so the
         // probe and this emission describe the same document — see their definitions there (that hoist carries
         // the r26-stamp / §A9.6 / §A4d / §B1.2 rationale the ternaries used to carry here).
         if( cfg.json )
         {
-            serializeJson( out, ing, rank, g.outOff, g.outTargets, mapTopK, cfg.mostImportantLast, cfg.metrics,
-                           fanInPtr, &g.ambOut, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut,
-                           g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, &mapEstTokens, mapProvPtr, mapAnn, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls );
+            mapEstTokens = serializeJson( out, ing, g, rank, mapTopK, cfg.mostImportantLast, cfg.metrics,
+                                          fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, mapAnn, mapRootArg );
         }
         else
         {
-            serialize( out, ing, rank, g.outOff, g.outTargets, mapTopK, cfg.mostImportantLast, cfg.metrics, fanInPtr, &g.ambOut, cfg.stable, mapProvPtr, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut, g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, &mapEstTokens, payloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls, g.inertDeclinedCalls );
+            mapEstTokens = serialize( out, ing, g, rank, mapTopK, cfg.mostImportantLast, cfg.metrics, fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, payloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg );
         }
     }
     else
@@ -3099,7 +3113,8 @@ int runDefaultMap( const MainDispatch& d )
     {
         emitSection( bodiesSection, [ & ]{ packBodies( out, ing, expandNodes, expandBudget, g.outOff, g.outTargets, rw::withAnchorEdge( rw::CalleeEdgeBytes( g.outNameOnly, nullptr, nullptr ), &g.outAnchorMiss ), cfg.compress, redactPtr,
                                                        expandRangesPtr, d.notesPtr, /*outEmitted=*/nullptr,
-                                                       /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder ); } );   // L3: --expand bodies surface notes; V1: sibs=/inc=
+                                                       /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {},
+                                                       /*bodyLineCap=*/0, expandWindowOn ); } );   // L3: --expand bodies surface notes; V1: sibs=/inc=
     }
     if( !outlineNodes.empty() )
     { // resolved (and refused on a miss) above, before the first stdout byte
@@ -3235,7 +3250,8 @@ VerbPrecedence scanReportVerbPrecedence( const rw::Config& c )
         { "--for",              !c.forTask.empty(), true  }, { "--pack-task",     c.packTaskFlag,    true },
         { "--query",            !c.query.empty(),   true  },
         { "--lego",             !c.legoType.empty()       }, { "--exemplar",     !c.exemplar.empty()      },
-        { "--recall",           !c.recall.empty()         }, { "--deps",          c.deps                  },
+        { "--recall",           !c.recall.empty()         }, { "--dump-graph",    c.dumpGraph             },
+        { "--deps",              c.deps                   },
         { "--arch",             !c.archRules.empty()      },
         { "--ensemble",          c.ensemble               }, { "--context-ratio", c.contextRatio          },   // §F1: runMaintenanceViews arms 1-2
         { "--hotspots",          c.hotspots               },
@@ -3365,6 +3381,8 @@ static void finishWarmSnapshot( rw::warmsnap::Session& snap )
 // verb here is the whole change, and the reason it qualifies belongs beside its name.
 //
 //   --deps / --arch   the include-closure and architecture views: the INCLUDE graph, not the call graph.
+//   --dump-graph      #477: rw::dumpgraph::runDumpGraph reads resolveStructuralIncludeAdj( d.ing ), the same
+//                     include adjacency --deps counts; dumpgraph.h names no Graph type at all.
 //   --whereis         WHEREIS-NO-GRAPH: runCrossRef's arm reads d.ing (seed, def sites, near-miss), the
 //                     redaction tally and the repo's refs (crossref::computeWhereis), never d.g. Its MCP
 //                     twin answers from getIndex(), not from here.
@@ -3388,7 +3406,7 @@ static void finishWarmSnapshot( rw::warmsnap::Session& snap )
 // --grep is the standing counter-example: it looks like a text scan but binds `const Graph& g = d.g`
 // (verbs_grep.h), so it builds and reads the graph like any other graph verb.
 inline constexpr std::string_view kGraphUnreadWinners[] = {
-    "--deps", "--arch", "--whereis", "--stray-content", "--ensemble", "--context-ratio", "--hotspots",
+    "--deps", "--arch", "--dump-graph", "--whereis", "--stray-content", "--ensemble", "--context-ratio", "--hotspots",
 };
 
 bool graphUnreadByWinner( const rw::Config& c, const char* winner )
@@ -3515,6 +3533,7 @@ inline constexpr std::string_view kJsonVerbs[] =
     "--for", "--pack-task", "--callers", "--callees", "--impact", "--quality-delta", "--test-gate", "--metrics", "--defs",
     "--flags",        // the gate rows, Bash env reads (form/colon/default) included — a CI contract check's input
     "--plan-lanes",   // JSON-NATIVE: emits JSON with or without the flag, and says so (the redundancy note in main)
+    "--dump-graph",   // JSON-NATIVE (#477): the lossless graph export for tool consumers; --json is its documented spelling, so no note
 };
 
 // the flags that may ride along under --json without selecting a verb of their own: the map-shaping flags (a
@@ -3527,6 +3546,8 @@ inline constexpr std::string_view kJsonRideAlongFlags[] =
     "--cache", "--since", "--pin-census", "--scip", "--legend",
     "--anchor", "--no-route", "--adaptive", "--no-mention-boost", "--cochange-boost", "--no-doc-mention", "--signatures-only",
     "--auto-bodies", "--with-graph", "--scope", "--task", "--brief",
+    "--role",         // --dump-graph's edge family (cli.h validateDumpGraphRole refuses it anywhere else)
+    "--show-stale",   // STALE-ACK-FOLD: --quality-delta --json folds its "sa" rows too, and its "stale_next" replays with this flag
 };
 
 // the first flag set on this invocation that is NEITHER a JSON verb NOR a ride-along — the verb to name in the
@@ -4202,10 +4223,48 @@ static std::vector<std::future<rw::quality::HistoryWalk>> startHistoryWalks( con
 
 // C1-STAMP: the run whose at= stamp and history key may come from the STAMP record and whose status probe starts early —
 // a one-shot --for over one root (dispatchMainBody; gitstamp.h, gitstampcache.h).
+// ROUTE-HOOK-DELIVER (2026-12-06): --help-task stamps too (runHelpTask's git=/dirty= facts are stampAt's), and it is the
+// call a prompt hook makes under a deadline, so it takes the same two savings: the rev-parse answers from the STAMP record
+// and `git status` started beside the load. Measured on the L4 machine, where each git child costs ~0.2-0.6 s, they were
+// most of a warm answer's time.
 static bool isOneShotStampedFor( const rw::Config& cfg, bool multiRoot, const char* winner )
 {
-    return !multiRoot && cfg.roots.size() == 1 && cfg.helpTask.empty() && winner != nullptr && std::string_view( winner ) == "--for";
+    if( multiRoot || cfg.roots.size() != 1 || winner == nullptr )
+    {
+        return false;
+    }
+    const std::string_view verb( winner );
+    return verb == "--help-task" || ( cfg.helpTask.empty() && verb == "--for" );
 }
+
+// GIT-SPAWN-DIET-2: under RIPWIRE_STATS, `ripwire: stats <verb> git_spawns=N` when the run's dispatch returns — every child it
+// started (os::popen / os::system; on these verbs each is a shell running git), so test/gitspawncheck.sh can pin the count
+// per verb. <verb> is the winning verb's flag without its dashes, `map` for the bare map; --quality-delta keeps #980's line.
+class GitSpawnStatsLine
+{
+public:
+    explicit GitSpawnStatsLine( const char* winner ) : verb( winner != nullptr ? std::string_view( winner ).substr( 2 ) : std::string_view( "map" ) ) {}
+    GitSpawnStatsLine( const GitSpawnStatsLine& )            = delete;
+    GitSpawnStatsLine& operator=( const GitSpawnStatsLine& ) = delete;
+    ~GitSpawnStatsLine()
+    {
+        if( std::getenv( "RIPWIRE_STATS" ) == nullptr )
+        {
+            return;
+        }
+        try
+        {
+            rw::emitTo( stderr, "ripwire: stats {} git_spawns={}\n", verb, rw::os::childSpawnCount() );
+        }
+        catch( ... )   // a destructor that may run while a refusal unwinds: a stats line is never worth std::terminate
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "the stats line is a diagnostic on stderr; stdout and the exit code do not depend on it" );
+        }
+    }
+
+private:
+    std::string_view verb;
+};
 
 static int dispatchMain( const rw::Config& cfg, char** argv );
 static int dispatchMainBody( const rw::Config& cfg, char** argv );
@@ -4351,8 +4410,15 @@ static bool nativeCompactLegendVerb( const rw::Config& c ) noexcept
 // the answering verb (`--callers=X --lint --sarif` answers --callers, in XML), so the capture is skipped only where the
 // answer is CERTAINLY not XML: SARIF, with nothing on the command line but the flags that shape a lint run. Anything
 // else is captured, which is the safe direction — a capture of a non-XML answer passes it through unchanged.
+// --dump-graph (#477) when it is the verb that answers: JSON-native, and whole or absent. Through the capture, a write
+// that failed into the capture file replayed the prefix it held: truncated JSON on stdout beside exit 1.
 static bool certainlyNonXmlAnswer( const rw::Config& cfg, char** argv ) noexcept
 {
+    if( cfg.legendDefaulted && cfg.dumpGraph )
+    {
+        const char* const winner = scanReportVerbPrecedence( cfg ).winner;
+        return winner != nullptr && std::string_view( winner ) == "--dump-graph";
+    }
     if( !cfg.legendDefaulted || !cfg.sarif || argv == nullptr || argv[ 0 ] == nullptr )
     {
         return false;
@@ -4531,6 +4597,22 @@ static void applyCliSeenPosture( const rw::Config& cfg, std::string& doc )
     }
 }
 
+// --legend=last on a captured (non---for) verb: the legend goes after the rows (compactlegend.h moveLegendLast). Only a SPELLED
+// `last` moves anything — the default posture also sets legendAnswerFirst, which is why this reads legendSpelled, and why every
+// default answer stays byte-identical. An answer with no leading legend to move is REFUSED, naming the flag and the accepted form:
+// serving it legend-first under --legend=last is the accepted-and-ignored flag this stage exists to end. false = refused.
+[[nodiscard]] static bool applyCliLegendLast( const rw::Config& cfg, std::string& doc )
+{
+    if( cfg.legendSpelled != "last" || rw::moveLegendLast( doc ) == rw::LegendLastOutcome::Last )
+    {
+        return true;
+    }
+    const rw::CompactRootInfo root = rw::findCompactRoot( doc );
+    rw::emitTo( stderr, "ripwire: --legend=last moves the legend after the rows, and this answer (<{}>) carries no leading legend to move — "
+                        "rerun with --legend=compact (e.g. ripwire <dir> --callers=SYM --legend=compact)\n", std::string_view( root.tag.data(), root.tag.size() ) );
+    return false;
+}
+
 // ITEM D: the prose-free DEFAULT, applied to a finished compact answer. Runs when nobody asked for a posture, or when
 // --legend=dict named this one; an asked --legend=compact clears legendProseOff and is the registered opt-out (D3).
 static void applyCliDictPosture( const rw::Config& cfg, std::string& doc )
@@ -4608,6 +4690,10 @@ static int finishCompactCapture( const rw::Config& cfg, std::string& doc, int rc
             // leaves the ref answer alone, so the order is safe either way rather than merely untested.
             applyCliDictPosture( cfg, doc );
             applyCliSeenPosture( cfg, doc );   // LS1: refused beside either posture above, so at most one of the three reduces
+            if( !applyCliLegendLast( cfg, doc ) )   // LAST: placement only, after every stage that reads or rewrites the legend
+            {
+                return 1;
+            }
             return emitCaptured();
         case rw::CompactOutcome::NotXml:
             if( cfg.legendDefaulted )
@@ -4688,12 +4774,16 @@ static void discloseHistoryPolicy( const rw::Config& cfg, char** argv )
     }
 }
 
-// S4 STOP-PAGE under a posture the compact capture does not take (--legend=full): a callers, defs or grep answer is captured for its
-// stop page alone (lookupstop.h applyFullStopPage), so both postures serve the same page and differ in the legend only.
+// S4 STOP-PAGE under a posture the compact capture does not take (--legend=full): a callers, defs or grep answer — and an impact
+// answer, EXPLORATORY-STOP's coverage page and its spelled switch on next= (I6) — is captured for its stop page alone (lookupstop.h
+// applyFullStopPage), so both postures serve the same page and differ in the legend only.
 static bool stopPageCaptures( const rw::Config& cfg, char** argv ) noexcept
 {
     const bool lookupVerb = !cfg.callers.empty() || !cfg.defsSpec.empty() || !cfg.grep.empty();
-    return lookupVerb && !certainlyNonXmlAnswer( cfg, argv ) && rw::lookupstop::lookupStopOn( cfg.lookupStopSpec );
+    const bool lookupPage = lookupVerb && rw::lookupstop::lookupStopOn( cfg.lookupStopSpec );
+    const bool impactPage = !cfg.impactSym.empty()
+                         && ( !cfg.exploratoryStopSpec.empty() || rw::exploratorystop::exploratoryStopOn( cfg.exploratoryStopSpec ) );
+    return ( lookupPage || impactPage ) && !certainlyNonXmlAnswer( cfg, argv );
 }
 
 // Does this run's stdout pass through the compact dialect? The one test runWithCompactLegend and the #594 deadline
@@ -4708,6 +4798,10 @@ static bool compactCaptures( const rw::Config& cfg, char** argv ) noexcept
 // since nothing was resolved), in the dialect the run would have printed it in.
 static std::string deadlineAbstainDoc( const rw::Config& cfg, const std::string& root )
 {
+    // ROUTE-HOOK-DELIVER: the same per-process git memo a one-shot run arms (gitcallmemo.h), so HEAD and the shallow bit
+    // come from ONE folded rev-parse child instead of two. Disarmed again on return, before any fork that follows.
+    rw::gitcallmemo::Session gitMemo;
+    gitMemo.arm( root, true );
     const std::string              stamp = rw::gitstamp::stampAt( root );
     rw::taskroute::TaskRouteResult route;
     route.facts.git   = !stamp.empty();
@@ -4757,7 +4851,8 @@ static int finishOwnCapture( const rw::Config& cfg, const OwnCapture own, std::s
 {
     if( own.stop )
     {
-        (void)rw::lookupstop::applyFullStopPage( doc, cfg.lookupStopSpec );
+        (void)rw::lookupstop::applyFullStopPage( doc, { cfg.lookupStopSpec, cfg.exploratoryStopSpec } );
+        rw::lookupstop::carryExploratorySwitch( doc, cfg.exploratoryStopSpec );   // I6, as finishCompactCapture: impact answers only
     }
     applyCliRefPosture( cfg, doc );
     applyCliSeenPosture( cfg, doc );   // refused beside --legend-have=, so at most one of the two reduces
@@ -4953,6 +5048,23 @@ static int answerLegendDict( int argc, char** argv )
 
 static int finishMainRun( const rw::Config& cfg, char** argv );
 
+// RIPWIRE_STATS: `[stats] decl-wrap asks=N parses=P` as main returns, when a verb asked where a declaration starts (declwrap.h) —
+// printed by a destructor so every return path of every verb prints it once. Nothing is printed when no verb asked.
+struct DeclWrapStatsLine
+{
+    DeclWrapStatsLine() = default;
+    DeclWrapStatsLine( const DeclWrapStatsLine& )            = delete;
+    DeclWrapStatsLine& operator=( const DeclWrapStatsLine& ) = delete;
+    ~DeclWrapStatsLine()
+    {
+        const rw::DeclWrapCounts c = rw::declWrapCounts();
+        if( c.asks > 0 && rw::memstats::enabled() )
+        {
+            rw::emitTo( stderr, "[stats] decl-wrap asks={} parses={}\n", c.asks, c.parses );
+        }
+    }
+};
+
 int main( int argc, char** argv )
 {
     using namespace rw;
@@ -4974,6 +5086,7 @@ int main( int argc, char** argv )
     {
         return 1;
     }
+    const DeclWrapStatsLine declWrapStats;   // RIPWIRE_STATS: printed as main returns, after every verb
     if( !checkLegendHandshake( cfg ) )
     {
         return 1;   // the refusal is on stderr, and it names both dictionary versions
@@ -5397,7 +5510,7 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
                 // The sentence is the allow-list (kJsonVerbs) spelled out; keep the two in step.
                 rw::emitTo( stderr, "ripwire: --json is not yet supported for {} — supported: the default map, "
                               "--for, --pack-task, --callers/--callees, --impact, --quality-delta, --test-gate, "
-                              "--metrics, --defs, --flags, and --plan-lanes which is JSON-native (e.g. ripwire <dir> --callers=SYM --json)\n", std::string_view( unsupported.data(), unsupported.size() ) );
+                              "--metrics, --defs, --flags, and --plan-lanes and --dump-graph which are JSON-native (e.g. ripwire <dir> --callers=SYM --json)\n", std::string_view( unsupported.data(), unsupported.size() ) );
             }
             return 1;
         }
@@ -5691,6 +5804,10 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
         if( cfg.planLanesFlag )
         {
             return refuse( "--plan-lanes", "the carve, the at= stamp and the churn/hotspot lens are all per-repo; run it per root" );
+        }
+        if( cfg.dumpGraph )
+        {
+            return refuse( "--dump-graph", "node paths are relative to ONE root and at= stamps one repo; dump each root on its own" );
         }
         if( cfg.noteAddFlag || cfg.notesList )
         {
@@ -6322,19 +6439,25 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // while the files they depend on read the same (gitstampcache.h), and `git status` starts here, beside the snapshot load,
     // to be joined where stampAt consumes it (gitstamp.h DirtyPrefetch). Both are declared before the walks, so the walks
     // join first, the probe next, and the record is written last, once every answer of this run is in.
+    // GIT-SPAWN-DIET-2: declared first, so destroyed last: its RIPWIRE_STATS line counts every child the objects below joined.
+    const GitSpawnStatsLine    gitSpawnStats( verbPrec.winner );
+    // QD-SPAWN-DIET + GIT-SPAWN-DIET-2: a one-shot CLI run over one root asks each per-process git fact once (gitcallmemo.h),
+    // armed before the early status probe below. Status is remembered only when every cache this run writes resolves outside
+    // the work tree (asked at the first status question): then nothing the run writes can show in it.
+    rw::gitcallmemo::Session   gitMemo;
+    gitMemo.arm( root, !multiRoot && cfg.roots.size() <= 1 );
+    gitMemo.rememberStatusWhen( [ &root, &cfg ] { return rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ); } );
     const bool                 isStampedFor = isOneShotStampedFor( cfg, multiRoot, verbPrec.winner );
     rw::gitstampcache::Session gitStampSession;
     gitStampSession.arm( root, isStampedFor && !cfg.noCache );
     const rw::gitstamp::DirtyPrefetch dirtyPrefetch( root, isStampedFor && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
-    // QD-SPAWN-DIET: a one-shot bare --quality-delta over one root asks each HEAD fact once (gitcallmemo.h), and archives HEAD
-    // on a worker beside the working-tree ingest when the run will read that tree (quality.h HeadTreePrefetch).
+    // QD-SPAWN-DIET: a one-shot bare --quality-delta archives HEAD on a worker beside the working-tree ingest when the run will
+    // read that tree (quality.h HeadTreePrefetch).
     const bool                 isBareQd = cfg.qualityDelta && cfg.qualityDeltaRange.empty() && !cfg.qualityBaseline && !multiRoot
                                        && verbPrec.winner != nullptr && std::string_view( verbPrec.winner ) == "--quality-delta";
-    rw::gitcallmemo::Session   qdGitMemo;
-    qdGitMemo.arm( root, isBareQd );
     rw::os::stat_t             sidecarStat {};
     rw::quality::HeadTreePrefetch qdHeadPrefetch( root, cfg.excludes, cfg.maxFileBytes,
-                                                  qdGitMemo.isArmed() && cfg.maxMemoryBytes == 0
+                                                  isBareQd && gitMemo.isArmed() && cfg.maxMemoryBytes == 0
                                                   && rw::os::stat( rw::quality::baselinePath( root ).c_str(), &sidecarStat ) != 0
                                                   && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
     std::vector<std::future<quality::HistoryWalk>> historyWalks = startHistoryWalks( cfg, multiRoot, ws, root );
@@ -6421,7 +6544,13 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // history mining so a hook or agent asking where to start pays the least repository-aware cost available.
     if( !cfg.helpTask.empty() )
     {
-        return runHelpTask( cfg, ing, root );
+        // ROUTE-HOOK-DELIVER: keep what this ingest learned. Without the save every --help-task walked the tree again
+        // and started its git children (ls-files, rev-parse, config) to record a snapshot it then dropped; the next
+        // prompt's hook replays the crawl instead. Answer first: the save is cost, never content (warmsnap.h).
+        const int rc = runHelpTask( cfg, ing, root );
+        std::fflush( stdout );
+        finishWarmSnapshot( warmSnap );
+        return rc;
     }
 
     if( std::getenv( "RIPWIRE_STATS" ) )   // how many std::strings the stored model holds (+ their bytes)
@@ -6738,7 +6867,13 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // (a workspace has no single repo root — notes are a per-repo artifact), and nullptr when EMPTY so every
     // surfacing seam (--for/--expand/MCP) stays byte-identical when there is nothing to show — the inertness
     // contract. Retrieval handlers below read notesPtr; --note-add/--notes have their own handler.
-    const rw::notes::NoteIndex noteIndex = multiRoot ? rw::notes::NoteIndex{} : rw::notes::loadNoteIndex( root );
+    rw::notes::NoteIndex noteIndex = multiRoot ? rw::notes::NoteIndex{} : rw::notes::loadNoteIndex( root );
+    // D7: a note whose target changed since its sha carries stale="1" changed_since= wherever it is surfaced. Inert (no
+    // I/O, no git) when no note is stamped; --notes/--note-add mark their own read (runNotes), so they skip this one.
+    if( !noteIndex.empty() && !cfg.notesList && !cfg.noteAddFlag )
+    {
+        rw::notes::markStaleNotes( noteIndex, ing, !cfg.noCache );
+    }
     const rw::notes::NoteIndex* const notesPtr = ( !multiRoot && !noteIndex.empty() ) ? &noteIndex : nullptr;
     // L3 follow-up (CodeRabbit 4053600616): read BEFORE notesPtr's emptiness nulling, so a sidecar that left
     // EVERY line unparsed (notes empty, but the read was not clean) still reaches the map/--expand roots —
@@ -6806,12 +6941,6 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // runQualityViews, in the order that chain evaluated them.
     if( std::optional<int> handled = runQualityDelta( dsp ) )
     {
-        qdHeadPrefetch.finish();   // joined first, so the count below includes every child it started
-        if( std::getenv( "RIPWIRE_STATS" ) )
-        {
-            // QD-SPAWN-DIET: every child this run started (os::popen / os::system); on this path each is a git command
-            rw::emitTo( stderr, "ripwire: stats quality-delta git_spawns={}\n", rw::os::childSpawnCount() );
-        }
         return *handled;
     }
 

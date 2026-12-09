@@ -1,9 +1,8 @@
 ---
 name: ripwire-find-bug
 description: >
-  A SYMPTOM — crash, exception, wrong output, failing test, error string — and no idea which code is
-  responsible: ranks candidates; a stack trace maps onto frames; 'my last edit broke it' → --situ. One
-  clear hit plus one focused read is enough.
+  A SYMPTOM (crash, exception, wrong output, failing test, error text, a slow profile, 'my last edit broke it')
+  and no idea which code: ranks candidates.
 allowed-tools: Bash, Read
 ---
 

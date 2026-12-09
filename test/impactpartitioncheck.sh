@@ -528,7 +528,7 @@ def legend_of(doc):
     m = re.match(r"\A(?:\s*<!--.*?-->)+", doc, re.S)
     return m.group(0) if m else ""
 
-CARRIES = [ ("--impact=isPublicApi",  "radius_tested="),
+CARRIES = [ ("--impact=apiByNode",    "radius_tested="),
             ("--callers=buildGraph",  "hop_tested="),
             ("--callees=buildGraph",  "hop_tested=") ]
 # L1 (2026-09-19): the CLI default legend is compact; arms (4)/(5) read the FULL legend's caveat and row reading, so the XML

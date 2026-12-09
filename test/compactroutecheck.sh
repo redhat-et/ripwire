@@ -63,14 +63,20 @@ bodycount(){ python3 -c 'import re,sys; t=open(sys.argv[1]).read(); print(len(re
 # <hops> and <fold> start past page 1's cut (its 12 KB of <sigs>/<tail> rows come first). Every arm below is about the
 # ANSWER's content, so it reads --page-bytes=0, the whole answer in one call — row-identical to the joined pages
 # (forpagescheck P2). Arm (P) holds the DEFAULT page to present-or-disclosed-deferred for both sections.
+# LEGEND-FULL-LEAK (2026-12-06): with the class cap on, --legend=full over the cap is served the default page (legendfullcapcheck),
+# so the two full-legend reads below turn the class cap off to keep reading the full legend's prose and the 3a paged form.
 rw --for="$CONC"                  >"$TMP/concpage"
 rw --for="$CONC" --page-bytes=0   >"$TMP/conc"
-RIPWIRE_INLINE_CAP_BYTES=0 rw --for="$CONC" --legend=full >"$TMP/concfull"   # the legend-first whole form (SPILL off)
-rw --for="$CONC" --legend=full    >"$TMP/concspill"   # non-tty: over the inline cap this is the answer-first paged form
+RIPWIRE_CLASS_BUDGET=0 RIPWIRE_INLINE_CAP_BYTES=0 rw --for="$CONC" --legend=full >"$TMP/concfull"   # status: arm (3) reads the content -- the legend-first whole form (class cap + SPILL off)
+RIPWIRE_CLASS_BUDGET=0 rw --for="$CONC" --legend=full >"$TMP/concspill"   # status: arm (3s) reads the content -- non-tty, class cap off: over the inline cap this is the answer-first paged form
 rw --for="$CONC" --auto-bodies --page-bytes=0 >"$TMP/optout"
 rw --for="$CONC" --signatures-only --legend=full >"$TMP/sigonly"
 rw --for="$CONC" --no-route       >"$TMP/noroute"
-rw --for="$NAME"                  >"$TMP/name"
+# The lookup class cap (kLookupCapBytes, 7,000 B; int-071 round 3): the name-exact page is ~14 KB uncapped, so under the class budget
+# its anchor body is a pointer row (<skip next=>, body_form="pointer"). Arm (4) pins the ROUTE's bundle, not the page cap
+# (classbudgetcheck owns that), so it reads the uncapped page; (4k) holds the capped default to the honest-cut contract.
+RIPWIRE_CLASS_BUDGET=0 rw --for="$NAME" >"$TMP/name"
+rw --for="$NAME"                  >"$TMP/namecap"
 
 # ── (0) presence guards: the two routes really are the two routes ───────────────────────────────────────
 grep -q 'anchors: ' "$TMP/conc" \
@@ -177,6 +183,8 @@ grep -q '<hops ' "$TMP/name" \
 { grep -q 'bundle="auto" bodies="1"' "$TMP/name" && grep -q "<b [^>]*n=\"$NAME\"[^>]*><!\[CDATA\[" "$TMP/name"; } \
     && ok "(4b) the name-exact route still serves the anchor's own body inline under bundle=\"auto\"" \
     || no "(4b) the name-exact route lost its anchor body or its bundle=\"auto\" disclosure"
+if WHY="$( python3 -I "$ROOT/test/lib/honestcut.py" "$TMP/namecap" "$NAME" )"; then ok "(4k) capped default: $WHY"
+else no "(4k) capped default: ${WHY:-no answer}"; fi
 
 # ── (5) the opt-out restores today's behaviour, and is guarded ──────────────────────────────────────────
 OB=$( bodycount "$TMP/optout" )
@@ -207,7 +215,7 @@ OB=$( bodycount "$TMP/optout" )
     || no "(7) --no-route went compact: the un-routed path's golden neutrality is broken"
 
 # ── (8) determinism + well-formedness ───────────────────────────────────────────────────────────────────
-for V in conc concpage optout sigonly noroute name; do
+for V in conc concpage optout sigonly noroute name namecap; do
     if command -v xmllint >/dev/null 2>&1; then
         xmllint --noout "$TMP/$V" 2>/dev/null \
             && ok "(8) $V is well-formed XML" \

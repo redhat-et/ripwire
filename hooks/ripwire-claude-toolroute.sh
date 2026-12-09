@@ -18,7 +18,7 @@
 #
 # THE ARM IS THE METER'S ARM, NOT A SECOND COIN FLIP. `resolve_arm` below reimplements the exact rule
 # meter_init() (hooks/ripwire-nudge.sh) and hooks/ripwire-claude-route.sh's own `resolve_arm` apply —
-# env over `meter.conf` over the `auto` default (issue #381; it was `treatment`), `auto` selecting the same stable session-id hash
+# env over `meter.conf` over the `treatment` default (`auto` 2026-10-07 to 2026-12-07, issue #381), `auto` selecting the same stable session-id hash
 # — so a session lands on the same side across all three instruments. A control session runs the same
 # classification and writes the identical row; it injects nothing. Reimplemented rather than sourced:
 # sourcing either sibling script would run its own top-level PreToolUse/UserPromptSubmit body.
@@ -166,10 +166,10 @@ resolve_arm()
             case "$_ra_k" in arm) _ra_conf="$_ra_v" ;; esac
         done < "$_ra_home/meter.conf"
     fi
-    # UNSET (no env, no `arm=` in meter.conf) is `auto`, not `treatment` (issue #381): the shipped default
-    # used to put every session on treatment, so the pre-registered treatment-minus-control difference could
-    # never be computed. An explicit `treatment` stays the opt-out; any OTHER value still reads as treatment.
-    case "${RIPWIRE_METER_ARM:-${_ra_conf:-auto}}" in
+    # UNSET (no env, no `arm=` in meter.conf) is `treatment` again (ROUTE-HOOK-DELIVER, owner 2026-12-07): the
+    # `auto` default of issue #381 withheld the route from about half of all sessions. An explicit `auto` (or
+    # `control`) keeps the experiment; any OTHER value still reads as treatment.
+    case "${RIPWIRE_METER_ARM:-${_ra_conf:-treatment}}" in
         control) route_arm="control" ;;
         auto)
             _ra_h="$( printf '%s' "$1" | cksum 2>/dev/null | cut -d' ' -f1 )"
@@ -433,7 +433,7 @@ case "$recommended" in
 esac
 [ -n "$runCmd" ] || exit 0
 
-context="$( printf '%s\n%s' 'Ripwire produced a confidence-gated CLI recommendation from the shape of this tool call, before it ran. Prefer it when it answers the need (add --legend=full if a definition is unclear); continue with the original call when more evidence is still required.' "$runCmd" )"
+context="$( printf '%s\n%s' 'Ripwire produced a confidence-gated CLI recommendation from the shape of this tool call, before it ran. Prefer it when it answers the need (add --legend=full only after an answer leaves a definition unclear); continue with the original call when more evidence is still required.' "$runCmd" )"
 jq -cn --arg context "$context" \
     '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$context}}' \
     2>/dev/null || exit 0

@@ -62,6 +62,7 @@
 #include "model.h"
 #include "infra/depwatch.h"
 #include "infra/os.h"
+#include "infra/parallelfor.h"   // rw::parallelFor — parallelFor below sizes it for the stat sweeps
 #include "infra/ownedfile.h"   // SnapWriter::out: the streamed write's FILE*, owned from the line that opens it
 #include "infra/statclock.h"   // saturatingNanoseconds
 #include "infra/Diagnostics.h"
@@ -93,7 +94,8 @@ namespace rw::warmsnap
 {
 
 inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x01"
-inline constexpr std::uint32_t kVersion = 17;                       // bump on ANY layout change in the header or the three sections
+inline constexpr std::uint32_t kVersion = 18;                       // bump on ANY layout change in the header or the three sections
+                                                                    // 18: L3 include-adj memo (r1204) — sizeof( IngestResult ) 1256 -> 1272 (includeAdjMemo, not stored)
                                                                     // 17: #486 rebase-landed (#452) — the MODEL section carries IngestResult::entryDeclTypes (after
                                                                     //     tangleBlocks); 15 and 16 are held by in-flight lanes (revision-gate, uses-external-credit)
                                                                     // 7: lane tangle-rule — the MODEL section carries IngestResult::tangleBlocks (after fnLocalScopes)
@@ -437,29 +439,13 @@ struct WatchedPath
     std::uint8_t follow = 0;
 };
 
-// fn( i ) for every i in [0, n), on up to hardware_concurrency threads; fn must touch only slot i and shared atomics.
+// fn( i ) for every i in [0, n), on up to hardware_concurrency threads (one per 2 048 items), 256 items a claim; fn must touch
+// only slot i and shared atomics (infra/parallelfor.h, the loop --quality-delta's file walk shares).
 template <class Fn>
 inline void parallelFor( std::size_t n, Fn&& fn )
 {
     const std::size_t workers = std::min<std::size_t>( std::max<unsigned>( std::thread::hardware_concurrency(), 1u ), ( n + 2047 ) / 2048 );
-    if( workers <= 1 )
-    {
-        for( std::size_t i = 0; i < n; ++i ) { fn( i ); }
-        return;
-    }
-    std::atomic<std::size_t> next{ 0 };
-    const auto body = [ & ]() noexcept
-    {
-        for( std::size_t at = next.fetch_add( 256, std::memory_order_relaxed ); at < n; at = next.fetch_add( 256, std::memory_order_relaxed ) )
-        {
-            for( std::size_t i = at; i < std::min( n, at + 256 ); ++i ) { fn( i ); }
-        }
-    };
-    std::vector<std::thread> pool;
-    pool.reserve( workers - 1 );
-    for( std::size_t t = 1; t < workers; ++t ) { pool.emplace_back( body ); }
-    body();
-    for( std::thread& th : pool ) { th.join(); }
+    rw::parallelFor( n, workers, 256, fn );
 }
 
 // ── what the crawl hands over while it walks (ingest_crawl.h collectSources) ────────────────────────────────────────
@@ -626,17 +612,24 @@ inline GitInputs collectGitInputs( const std::string& rootReal )
     }
     const std::string cmd = gitCmd( " -C " ) + shSingleQuote( rootReal ) + " rev-parse --absolute-git-dir --git-common-dir 2>/dev/null && "
                           + gitCmd( " -C " ) + shSingleQuote( rootReal ) + " config --list --show-origin -z 2>/dev/null";
-    std::FILE* pipe = os::popen( cmd.c_str(), "r" );
-    std::string bytes;
-    if( pipe != nullptr )
+    // GIT-SPAWN-DIET-2: a cold one-shot --for records this twice (the snapshot's TREE section and the STAMP record); the
+    // second reads the first's child (gitcallmemo.h — the git dir and the config do not move under a one-shot run).
+    const gitcallmemo::Ran inputs = gitcallmemo::remembered( rootReal, cmd, [ &cmd ]
     {
-        char chunk[ 8192 ];
-        for( std::size_t n = std::fread( chunk, 1, sizeof( chunk ), pipe ); n > 0 && bytes.size() < ( 4u << 20 ); n = std::fread( chunk, 1, sizeof( chunk ), pipe ) )
+        std::FILE* pipe = os::popen( cmd.c_str(), "r" );
+        std::string listing;
+        if( pipe != nullptr )
         {
-            bytes.append( chunk, n );
+            char chunk[ 8192 ];
+            for( std::size_t n = std::fread( chunk, 1, sizeof( chunk ), pipe ); n > 0 && listing.size() < ( 4u << 20 ); n = std::fread( chunk, 1, sizeof( chunk ), pipe ) )
+            {
+                listing.append( chunk, n );
+            }
         }
-    }
-    const int rc = pipe != nullptr ? os::pclose( pipe ) : -1;
+        return gitcallmemo::Ran { pipe != nullptr ? os::pclose( pipe ) : -1, std::move( listing ), true };
+    } );
+    const int          rc    = inputs.status;
+    const std::string& bytes = inputs.out;
     if( rc != 0 || bytes.size() >= ( 4u << 20 ) )
     {
         g.usable = false;

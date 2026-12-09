@@ -134,8 +134,13 @@ if [ "${PLAIN_GATING:-0}" -ge 2 ]; then ok "(0) …with $PLAIN_GATING gating row
 if grep -q 'scope="alpha"' "$TMP/alpha.xml"; then ok "(1) the report names the scope it was taken under"; else no "(1) no scope= on the report root"; fi
 inscope_part "$TMP/alpha.xml" >"$TMP/alpha.in"
 oos_part     "$TMP/alpha.xml" >"$TMP/alpha.out"
-grep -q 'beta/lib.h' "$TMP/alpha.in" && no "(1) a beta row is in the GATING half of an alpha-scoped report" \
-                                     || ok "(1) no out-of-scope row leaks into the gating half"
+# A row's OWNER is its p=. Since CLONE-ROW-AT (717ad9949) a clone row also lists every member's file:line in at=, so the
+# straddling a_twin | b_twin group — in scope for BOTH owners by design, arm (4) — names beta/lib.h inside an alpha row;
+# matching the bare path would read that row as beta's. (1N) below keeps the detector honest on a real beta row.
+grep -q 'p="beta/lib.h' "$TMP/alpha.in" && no "(1) a beta row is in the GATING half of an alpha-scoped report" \
+                                       || ok "(1) no out-of-scope row leaks into the gating half"
+grep -q 'p="beta/lib.h' "$TMP/alpha.out" && ok "(1N) the p= detector fires on the disclosed half, where beta's own rows sit" \
+                                        || no "(1N) the p= detector found no beta row even in the disclosed half (vacuous)"
 if grep -q 'alpha/lib.h' "$TMP/alpha.in"; then ok "(1) the agent's own rows are still there"; else { no "(1) the scope dropped the agent's OWN rows"; cat "$TMP/alpha.in"; }; fi
 grep -q 'beta/lib.h' "$TMP/alpha.out" && ok "(1B) the sibling's rows are still PRINTED, under <out-of-scope>" \
                                       || { no "(1B) the sibling's rows were SUPPRESSED, not disclosed"; cat "$TMP/alpha.out"; }

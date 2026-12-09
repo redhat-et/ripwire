@@ -315,7 +315,8 @@ while IFS='|' read -r verb corpus cliargs cliphrase descphrase; do
     case "$corpus" in .) corpusDir="$ROOT" ;; SFIX) corpusDir="$SFIX" ;; *) no "LENS4 $verb: unknown corpus column '$corpus'"; continue ;; esac
     # the anchor phrase lives in the FULL legend; --recall is prose and refuses --legend=full.
     case "$cliargs" in --recall=*) lf="" ;; *) lf="--legend=full" ;; esac
-    eval "\"$BIN\" \"$corpusDir\" $cliargs $lf" 2>/dev/null >"$TMP/l4.cli"
+    # class cap off: over it, --for --legend=full is served the default page and its core legend (legendfullcapcheck)
+    eval "RIPWIRE_CLASS_BUDGET=0 \"$BIN\" \"$corpusDir\" $cliargs $lf" 2>/dev/null >"$TMP/l4.cli"
     grep -qF "$cliphrase" "$TMP/l4.cli" || { no "LENS4 $verb: the CLI itself no longer states \"$cliphrase\" — the gate's anchor moved, re-derive it"; continue; }
     D="$( desc_of "$verb" )"
     printf '%s' "$D" | grep -qF "$descphrase" \

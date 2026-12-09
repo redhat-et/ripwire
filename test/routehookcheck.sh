@@ -234,38 +234,45 @@ route_run "$H6" "$WITH_RIPWIRE" "$( promptjson junksession "$REPO" "$RECPROMPT" 
     && ok "A6 arm: an unrecognized arm value reads as treatment (no invented third population)" \
     || no "A6 arm: arm=banana produced arm=[$( rowget "$H6/routing.jsonl" 1 arm )]"
 
-# THE DEFAULT IS `auto` (issue #381). With no env override and no meter.conf the router used to resolve
-# `treatment` for EVERY session, so the pre-registered treatment-minus-control difference could never be
-# computed (one machine logged 18968 prompts, 0 of them control). The shipped default must now be the
-# meter's own random per-session split. Eight session ids, hashed exactly as the meter hashes them.
-# RED on a hook whose default is treatment (the control-side sessions come back treatment).
-DEFBAD=""; DEFCTL=0; DEFTRT=0
+# THE DEFAULT IS `treatment` (owner 2026-12-07; it was `auto` from issue #381 until then). The `auto` default
+# withheld the route from about half of all sessions, so with no env override and no meter.conf every session
+# must now be routed, including the ones the auto split puts in control. Eight session ids, hashed exactly as
+# the meter hashes them; RED on a hook whose default is still auto (the control-side sessions come back control).
+# The experiment stays available: an explicit RIPWIRE_METER_ARM=auto still follows the split for the same ids.
+DEFBAD=""; DEFCTL=0; DEFTRT=0; AUTOBAD=""
 for sid in s1 s2 s3 s4 s5 s6 s7 s8; do
     h="$( printf '%s' "$sid" | cksum | cut -d' ' -f1 )"
     if [ "$(( h % 100 ))" -lt 50 ]; then want=control; DEFCTL=$(( DEFCTL + 1 )); else want=treatment; DEFTRT=$(( DEFTRT + 1 )); fi
     HD="$TMP/hd_$sid"; mkdir -p "$HD"
     route_run "$HD" "$WITH_RIPWIRE" "$( promptjson "$sid" "$REPO" "$RECPROMPT" )" >/dev/null 2>&1
     got="$( rowget "$HD/routing.jsonl" 1 arm )"
-    [ "$got" = "$want" ] || DEFBAD="$DEFBAD [$sid -> $got, auto says $want]"
+    [ "$got" = "treatment" ] || DEFBAD="$DEFBAD [$sid -> $got]"
+    HDA="$TMP/hda_$sid"; mkdir -p "$HDA"
+    route_run "$HDA" "$WITH_RIPWIRE" "$( promptjson "$sid" "$REPO" "$RECPROMPT" )" RIPWIRE_METER_ARM=auto >/dev/null 2>&1
+    got="$( rowget "$HDA/routing.jsonl" 1 arm )"
+    [ "$got" = "$want" ] || AUTOBAD="$AUTOBAD [$sid -> $got, auto says $want]"
 done
-[ -z "$DEFBAD" ] && [ "$DEFCTL" -gt 0 ] && [ "$DEFTRT" -gt 0 ] \
-    && ok "A7 arm default: no env and no meter.conf resolves to auto (both arms populated: $DEFCTL control / $DEFTRT treatment of 8)" \
-    || no "A7 arm default: unconfigured router did not follow the auto split:$DEFBAD (control=$DEFCTL treatment=$DEFTRT)"
-# An explicit `arm=treatment` in meter.conf is still honoured (the opt-out), for a session that auto
-# would have put in control; and a meter.conf that sets other keys but no arm= takes the same default.
+[ -z "$DEFBAD" ] && [ "$DEFCTL" -gt 0 ] \
+    && ok "A7 arm default: no env and no meter.conf resolves to treatment for all 8 sessions ($DEFCTL of them control-side under auto)" \
+    || no "A7 arm default: unconfigured router did not resolve treatment:$DEFBAD (control-side ids=$DEFCTL)"
+[ -z "$AUTOBAD" ] && [ "$DEFCTL" -gt 0 ] && [ "$DEFTRT" -gt 0 ] \
+    && ok "A7b arm: an explicit RIPWIRE_METER_ARM=auto keeps the split (both arms populated: $DEFCTL control / $DEFTRT treatment of 8)" \
+    || no "A7b arm: RIPWIRE_METER_ARM=auto did not follow the split:$AUTOBAD (control=$DEFCTL treatment=$DEFTRT)"
+# An explicit `arm=auto` in meter.conf keeps the experiment, for a session the split puts in control; and a
+# meter.conf that sets other keys but no arm= takes the treatment default for that same session.
 CTLSID=""
 for sid in s1 s2 s3 s4 s5 s6 s7 s8; do
     h="$( printf '%s' "$sid" | cksum | cut -d' ' -f1 )"; [ "$(( h % 100 ))" -lt 50 ] && { CTLSID="$sid"; break; }
 done
-H7A="$TMP/h7a"; mkdir -p "$H7A"; printf 'arm=treatment\n' >"$H7A/meter.conf"
+H7A="$TMP/h7a"; mkdir -p "$H7A"; printf 'arm=auto\n' >"$H7A/meter.conf"
 route_run "$H7A" "$WITH_RIPWIRE" "$( promptjson "$CTLSID" "$REPO" "$RECPROMPT" )" >/dev/null 2>&1
-[ -n "$CTLSID" ] && [ "$( rowget "$H7A/routing.jsonl" 1 arm )" = "treatment" ] \
-    && ok "A8 arm default: an explicit meter.conf arm=treatment is honoured over the auto default" \
-    || no "A8 arm default: meter.conf arm=treatment gave arm=[$( rowget "$H7A/routing.jsonl" 1 arm )] for control-side session [$CTLSID]"
+[ -n "$CTLSID" ] && [ "$( rowget "$H7A/routing.jsonl" 1 arm )" = "control" ] \
+    && ok "A8 arm default: an explicit meter.conf arm=auto keeps the split over the treatment default" \
+    || no "A8 arm default: meter.conf arm=auto gave arm=[$( rowget "$H7A/routing.jsonl" 1 arm )] for control-side session [$CTLSID]"
 H7B="$TMP/h7b"; mkdir -p "$H7B"; printf 'sweep=0\n' >"$H7B/meter.conf"
 route_run "$H7B" "$WITH_RIPWIRE" "$( promptjson "$CTLSID" "$REPO" "$RECPROMPT" )" >/dev/null 2>&1
-[ -n "$CTLSID" ] && [ "$( rowget "$H7B/routing.jsonl" 1 arm )" = "control" ] \
-    && ok "A9 arm default: a meter.conf with no arm= line follows the auto default too" \
+[ -n "$CTLSID" ] && [ "$( rowget "$H7B/routing.jsonl" 1 arm )" = "treatment" ] \
+    && ok "A9 arm default: a meter.conf with no arm= line takes the treatment default too" \
     || no "A9 arm default: arm-less meter.conf gave arm=[$( rowget "$H7B/routing.jsonl" 1 arm )] for control-side session [$CTLSID]"
 
 # meter.conf PARSING (issue #381 fix round 1; the same three arms run against resolve_arm in
@@ -287,7 +294,7 @@ conf_arm()   # conf_arm LABEL SESSION CONFBYTES(printf format) WANT
     [ -n "$2" ] && [ "$_cg" = "$4" ] && ok "$1: meter.conf [$3] -> $4" \
         || no "$1: meter.conf [$3] gave arm=[$_cg], want $4 (session [$2])"
 }
-conf_arm A10 "$CTLSID" 'arm=treatment' treatment             # no final newline: a lost line would leave auto = control
+conf_arm A10 "$CTLSID" 'arm=auto' control                    # no final newline: a lost line would leave the treatment default
 conf_arm A11 "$TRTSID" 'arm=control' control                 # no final newline: a lost line would leave auto = treatment
 conf_arm A12 "$TRTSID" 'arm=control\r\n' control             # CRLF: a CR left in the value reads as treatment
 conf_arm A13 "$CTLSID" 'arm=auto\r\n' control                # CRLF auto: the CR in the value read as treatment
@@ -297,7 +304,7 @@ conf_arm A15 "$TRTSID" 'sweep=0\narm=control' control       # last line is the a
 # treatment (any unrecognized value fails toward treatment).
 conf_arm A16 "$CTLSID" 'arm=controlx\n' treatment
 conf_arm A17 "$CTLSID" 'arm=control\rx\n' treatment
-conf_arm A18 "$CTLSID" 'arm=treatment\r\n' treatment         # explicit treatment still honoured under CRLF
+conf_arm A18 "$CTLSID" 'arm=auto\n' control                  # explicit auto keeps the experiment (the default is treatment)
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
 # (O) ADOPTION-WITHIN-TWO — the loop the band is measured through, closed from the PreToolUse hook

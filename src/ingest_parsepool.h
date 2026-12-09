@@ -5,7 +5,7 @@
 
 #include "clones.h"     // cloneBodyKey — CLONES-PERSIST: the per-def clone key the cache carries
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
-#include "poolworkers.h" // rw::poolWorkersFromEnv — ONE statement of a pool's worker count and its knob
+#include "poolworkers.h" // rw::choosePoolWorkers — ONE statement of a pool's worker count: its knob, its work, its ceiling, its memory
 #include "memstats.h" // M0 MEM-STATS: RIPWIRE_STATS footprint readings at the pool join and after the cache write
 
 // ingest_parsepool.h — the parallel parse pool, moved VERBATIM out of ingest() in the 2026-08-30
@@ -523,6 +523,24 @@ struct ConstructCursorGuard
     }
 };
 
+// #350: before a worker claims its next file. The previous file is done (every path through the worker's body ends its
+// iteration), so it is reported first; then the stop flag is read BEFORE claiming, which is what keeps the finished set an
+// unbroken prefix of the work order — a file once claimed is always completed. PARSE-POOL-MEM: once an explicit target's
+// parse line is passed, worker 0 alone claims the rest; the worker that sees the crossing first says so at once, so a later
+// stop or refusal cannot swallow the line (the overshoot line says it too, if the peak passes the target itself).
+inline bool parseWorkerMayClaim( memguard::Watch& watch, bool reportFinished, unsigned t )
+{
+    if( reportFinished )
+    {
+        watch.parseFileDone();
+        if( const std::uint64_t narrowedAt = watch.takeNarrowedNotice(); narrowedAt != 0 )
+        {
+            rw::emitTo( stderr, "ripwire: {}\n", memguard::narrowedLine( narrowedAt ) );
+        }
+    }
+    return !watch.isStopped() && ( t == 0 || !watch.oneWorkerOnly() );
+}
+
 inline void runParseWorker( ParsePoolShared& sh, unsigned t )
 {
     IngestFileScan& scan = sh.scan;
@@ -622,19 +640,10 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
             flushPendingParsed();
         }
 
-        // #350: the memory guard. The previous file is done (every path through the body below ends its iteration),
-        // so report it; then look at the stop flag BEFORE claiming, which is what keeps the finished set an unbroken
-        // prefix of the work order — a file once claimed is always completed.
-        if( sh.memWatch != nullptr )
+        // #350: the memory guard, before the claim (parseWorkerMayClaim says why there)
+        if( sh.memWatch != nullptr && !parseWorkerMayClaim( *sh.memWatch, claimedAny, t ) )
         {
-            if( claimedAny )
-            {
-                sh.memWatch->parseFileDone();
-            }
-            if( sh.memWatch->isStopped() )
-            {
-                break;
-            }
+            break;
         }
 
         const std::size_t orderIndex = sh.nextFile.fetch_add( 1, std::memory_order_relaxed );
@@ -907,13 +916,112 @@ inline void mergeFamily( std::vector<RawFacts>& tFacts, std::vector<Row> RawFact
     }
 }
 
-// The parse pool's worker count: one per core, or RIPWIRE_PARSE_THREADS=<n> workers (1 <= n <= kMaxParseWorkers). The
-// knob exists for the determinism gate (test/snapdeterminismcheck.sh): a one-worker run and a many-worker run of one
-// build must write the same bytes, and only a run that picks its worker count can show it. n may exceed the cores,
-// so a small CI runner still interleaves several workers. A value that is not a whole number in range is refused
-// with one stderr line, and the pool keeps one worker per core.
+// The parse pool's worker count through the ONE sizing function every pool shares (src/poolworkers.h choosePoolWorkers):
+// one per core, or RIPWIRE_PARSE_THREADS=<n> workers (1 <= n <= kMaxParseWorkers); at most one per file; at most the
+// ceiling below; and at most the workers whose parse trees fit the room — the PARSE line (half memguard's limit: crossing
+// it is what stops, or under an explicit target narrows, the parse) less the footprint now, and never more than the OS has
+// available now. The knob exists for the determinism gate (test/snapdeterminismcheck.sh): a one-worker run and a
+// many-worker run of one build must write the same bytes, and only a run that picks its worker count can show it. n may
+// exceed the cores, so a small CI runner still interleaves several workers. A value that is not a whole number in range
+// is refused with one stderr line, and the pool keeps one worker per core.
 inline constexpr unsigned kMaxParseWorkers = 256;
-inline unsigned parsePoolWorkers() { return rw::poolWorkersFromEnv( "RIPWIRE_PARSE_THREADS", kMaxParseWorkers ); }
+
+// ── WHAT ONE PARSE WORKER COSTS (PARSE-POOL-MEM, measured 12-06) ──────────────────────────────────────────────────
+// Not a per-symbol constant like resolve's: a worker holds the tree-sitter tree and the bytes of the file in flight, and
+// the parse runs biggest file first, so k workers hold the k largest files of the parse order at once. The cost of k
+// workers is therefore a prefix sum over the input: costOf( k ) = k x kParseWorkerFixedBytes + sum over the k largest
+// files to parse of kParseTreeBytesPerSourceByte x their size.
+//
+// The tree term, one worker, single-file corpora, peak at the pool join minus the empty run's (MEM-AWARE-WORKERS pilot):
+//
+//     file                                          bytes        added peak   B per source byte
+//     ripwire src/main.cpp (C++)                      457,562     4.8 MiB      11
+//     ccxt php/async/binance.php                      780,124    15.3 MiB      21
+//     ripwire src/graph.h (C++)                     1,090,950    22.5 MiB      22
+//     cpython Parser/parser.c                       1,349,643    29.5 MiB      23
+//     cpython Modules/unicodename_db.h (dense data) 2,302,602   164   MiB      75
+//
+// Ordinary code is 11-25 B per source byte; a dense literal table is 75. Rounded UP past the worst case, to 80: an
+// estimate that is low spends memory the machine does not have, one that is high only runs a worker fewer. The largest
+// file the crawl admits is 4 MiB (kDefaultMaxFileBytes), so one worker's tree term is at most 320 MiB.
+inline constexpr std::uint64_t kParseTreeBytesPerSourceByte = 80;
+// Known low case, measured 12-06: a synthetic table of one-character literals ("1,1,1,...", 320 KB) costs ~150 B per source
+// byte of tree on top of ~90 of facts, so on such a file the estimate is about half the truth. No corpus above holds one;
+// where one appears, memguard's parse line is still what catches it (the parse narrows or stops there, as before).
+//
+// The fixed term: a TSParser, two TSQueryCursors, the lexScratch map and the macro and record scratch, measured as the
+// slope of the pool-join peak over the worker count on a corpus of 2,100 one-function files in seven languages (no tree
+// worth counting): 17.6 -> 19.0-20.3 MiB from 1 to 10 workers, about 0.2 MiB per worker, lean and rich alike. Rounded UP to
+// 1 MiB, for the scratch that grows with real code (macro arguments, records).
+inline constexpr std::uint64_t kParseWorkerFixedBytes = 1024ull * 1024ull;
+
+// ── THE DIMINISHING-RETURNS CEILING ──────────────────────────────────────────────────────────────────────────────
+// One worker per core is not the right default here either. Measured 12-06 on a 10-core M2 (16 GiB), plain build, cold
+// (--no-cache), RIPWIRE_RESOLVE_THREADS=1 so only the parse pool varies, 3 runs per cell with the order of N interleaved,
+// every output byte-identical to N=1. The machine was shared and LOADED (load average 12-20 throughout), so the wall
+// column is the fastest of the three runs and only its direction is trusted; the peak at the pool join is not sensitive
+// to load. wall s / pool-join peak MiB:
+//
+//     workers   cpython (4,482 files)   ccxt (6,806)    zulip (7,969)   ripwire (6,045)
+//     1         28.9 / 217              49.3 / 206      13.9 / 137      21.2 / 146
+//     2         17.0 / 279              30.0 / 172       7.1 /  97      11.6 / 211
+//     4         12.5 / 282              18.9 / 196       8.3 / 104       6.9 / 245
+//     8          9.4 / 278              15.4 / 215       4.7 / 121       6.2 / 264
+//     10        12.1 / 326              15.5 / 292       6.7 / 100       6.8 / 314
+//
+// 4 -> 8 still buys 10-43% of the wall on every corpus for 0-16% more peak; 8 -> 10 buys nothing on any of them (the
+// fastest run is slower or equal) and costs +17% (cpython), +36% (ccxt) and +19% (ripwire) at the pool join. The same
+// rule resolve's ceiling uses lands on the same number: 8. RIPWIRE_PARSE_THREADS still asks for fewer.
+inline constexpr std::size_t kParseWorkerDiminishing = 8;
+
+struct ParsePoolSizing
+{
+    rw::PoolChoice choice;
+    rw::PoolBudget room;
+    std::uint64_t  cost      = 0;   // costOf( choice.workers )
+    std::uint64_t  oneWorker = 0;   // costOf( 1 ): the projection's need on top of the footprint
+    std::uint64_t  inUse     = 0;   // the footprint the room was measured from
+};
+
+// `parsedFirstBytes`: the sizes of the files the parse order puts first among those that need a parse, largest first.
+inline ParsePoolSizing parsePoolSizing( std::span<const std::uintmax_t> parsedFirstBytes, std::size_t nfiles )
+{
+    const auto costOf = [ parsedFirstBytes ]( std::size_t workers ) noexcept
+    {
+        std::uint64_t bytes = std::uint64_t( workers ) * kParseWorkerFixedBytes;
+        for( std::size_t slot = 0; slot < workers && slot < parsedFirstBytes.size(); ++slot )
+        {
+            bytes += kParseTreeBytesPerSourceByte * std::uint64_t( parsedFirstBytes[ slot ] );   // a file is at most 4 MiB: no overflow
+        }
+        return bytes;
+    };
+    ParsePoolSizing sizing;
+    sizing.inUse     = memguard::measuredFootprint();
+    sizing.room      = rw::poolBudget( rw::PoolLine::Parse );
+    sizing.choice    = rw::choosePoolWorkers( rw::poolWorkersFromEnv( "RIPWIRE_PARSE_THREADS", kMaxParseWorkers ), nfiles, kParseWorkerDiminishing, sizing.room, costOf );
+    sizing.cost      = costOf( sizing.choice.workers );
+    sizing.oneWorker = costOf( 1 );
+    return sizing;
+}
+
+// The pool's disclosure, never a byte of stdout: the projection line on stderr when even ONE worker's need passes the parse
+// line (said before the parse starts, with the --max-memory that fits), and the `[mem] pool name=parse` stats line.
+inline void sayParsePoolSizing( const ParsePoolSizing& sizing )
+{
+    const std::uint64_t hard = memguard::limits().hardBytes;
+    const std::uint64_t need = sizing.inUse + sizing.oneWorker;
+    // RIPWIRE_TEST_SOFTLINES=0 drops the parse line itself (memguard.h), so there is no line left for the projection to pass
+    if( hard != 0 && sizing.inUse != 0 && need > hard / 2 && !memguard::softLinesOffForTest() )
+    {
+        rw::emitTo( stderr, "ripwire: {}\n", memguard::oneWorkerProjectionLine( need ) );
+    }
+    if( memstats::enabled() )
+    {
+        rw::emitTo( stderr, "[mem] pool name=parse n={} cap={} room_mib={} cost_mib={} one_worker_mib={} ceiling={}\n", sizing.choice.workers, sizing.choice.cap,
+                    sizing.room.capped ? std::to_string( sizing.room.bytes / memguard::kMiB ) : std::string( "none" ), sizing.cost / memguard::kMiB,
+                    sizing.oneWorker / memguard::kMiB, kParseWorkerDiminishing );
+    }
+}
 
 // DET-INCLUDES: the families the model-build tail does NOT re-sort (ingest.cpp moves includes, constant opens and
 // construct hits into the IngestResult as they are) are put in fileId order here, once, after the merge. A worker
@@ -1025,7 +1133,7 @@ inline bool applyMemoryParseCut( IngestResult& result, memguard::Watch* memWatch
     {
         return false;
     }
-    result.memoryStop.limitBytes  = memWatch->hardBytes();
+    result.memoryStop.limitBytes  = memWatch->stopLimitBytes();
     result.memoryStop.parsedFiles = static_cast<std::uint32_t>( parsed );
     if( memWatch->trippedByPressure() )
     {
@@ -1050,6 +1158,45 @@ inline void dropRichOnlyFacts( RawFacts& raw )
     for( RawDef& d : raw.defs )
     {
         d.lex = RawDefLex{};
+    }
+}
+
+// The parse ORDER: priority (cache misses, then hits, then grammarless files), each largest first, then fileId — so the
+// big-file tail is spread across the workers and the first files claimed are the ones the pool's memory term charges for.
+template <class Priority>
+inline std::vector<std::size_t> buildParseOrder( std::span<const std::uintmax_t> fileByteSize, const Priority& priority )
+{
+    std::vector<std::size_t> order( fileByteSize.size() );
+    std::iota( order.begin(), order.end(), std::size_t( 0 ) );
+    // one key, descending: priority, then size, then the fileId inverted (so equal sizes keep fileId order); a total order
+    std::ranges::sort( order, std::greater<>{}, [ & ]( std::size_t fileId ) noexcept { return std::tuple( priority( fileId ), fileByteSize[ fileId ], SIZE_MAX - fileId ); } );
+    return order;
+}
+
+// PARSE-POOL-MEM: the files the first workers claim are the head of the parse order — the cache misses (priority 2),
+// largest first — so their sizes are what k workers hold in flight. Hits and grammarless files charge the fixed cost only,
+// and so does a run whose order is plain fileId order (`order` empty: nothing needed a fresh parse, the prewarm was ready).
+template <class Priority>
+inline std::vector<std::uintmax_t> parsedFirstBytes( std::span<const std::size_t> order, std::span<const std::uintmax_t> fileByteSize, const Priority& priority )
+{
+    std::vector<std::uintmax_t> bytes;
+    for( std::size_t slot = 0; slot < order.size() && bytes.size() <= kMaxParseWorkers && priority( order[ slot ] ) == 2; ++slot )
+    {
+        bytes.push_back( fileByteSize[ order[ slot ] ] );
+    }
+    return bytes;
+}
+
+// Cold: no cache to size from, so each worker's accumulators are sized from the crawl's parseable byte count
+// (coldParseReserve carries the calibration and the reasoning behind the numbers).
+inline void reserveColdFamilies( std::vector<RawFacts>& tFacts, const ColdParseReserve& cold )
+{
+    for( RawFacts& tf : tFacts )
+    {
+        tf.defs.reserve( cold.defs );
+        tf.refs.reserve( cold.refs );
+        tf.incs.reserve( cold.incs );
+        tf.binds.reserve( cold.binds );
     }
 }
 
@@ -1091,16 +1238,13 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         // Entries pre-filled by the prewarm miss-detection pass (cache-present files that were read+hashed
         // there) stay as-is. Workers fill the remaining 0-valued entries for files they process.
         ASSUME( scan.hash.size() == nfiles );
-        const unsigned nthreads = static_cast<unsigned>( std::min<std::size_t>( parsePoolWorkers(), nfiles ) );
-
-        std::vector<RawFacts>   tFacts( nthreads );
         std::vector<const CachedRecordHead*> cacheCandidateFacts( nfiles, nullptr );
         std::vector<const CachedRecordHead*> cacheHitFacts( nfiles, nullptr );
         std::vector<std::uint8_t>            lateMiss( nfiles, 0 );   // WARM-DIRECT: hits whose record failed in a worker
 
-        // Per-file byte sizes are wanted in two places below — the cold-path reserve, and the
-        // longest-file-first work order. Fill at most once, on demand, so a warm run that also skips
-        // the work order still performs no stat pass at all (exactly as before this was hoisted).
+        // Per-file byte sizes are wanted in three places below — the cold-path reserve, the longest-file-first work order
+        // and the pool's memory term. Fill at most once, on demand, so a warm run that also skips the work order still
+        // performs no stat pass at all (exactly as before this was hoisted).
         std::vector<std::uintmax_t> fileByteSize;
         const auto ensureFileByteSize = [ & ]()
         {
@@ -1121,11 +1265,45 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
             }
         };
 
-        if( !cache.empty() )
+        const bool    warmRun = !cache.empty();   // a cache to reuse records from: hits are marked, and reserved from their counts
+        WarmHitTotals warmHits;
+        if( warmRun )
+        {
+            PROFILE_SCOPE_DESCRIBE( "ingest/parse-pool: mark cache hits" );
+
+            warmHits = markCacheHits( cache, scan, cacheCandidateFacts, cacheHitFacts );
+        }
+        std::vector<std::size_t> parseOrder;
+        const auto parsePriority = [ & ]( std::size_t fileId ) noexcept
+        {
+            const LangEntry* le = scan.lang[ fileId ];
+            if( le == nullptr || le->grammar == nullptr )
+            {
+                return 0;   // docs/markdown and unknowns do not consume the tags-query barrier
+            }
+            if( warmRun && cacheHitFacts[ fileId ] != nullptr )
+            {
+                return 1;   // warm cache hit: cheap copy, no parse/query work
+            }
+            return 2;       // cache miss/no-cache: full parse + tags query
+        };
+        if( !prewarm.ready.load( std::memory_order_acquire ) )
+        {
+            PROFILE_SCOPE_DESCRIBE( "ingest/parse-pool: build work order" );
+
+            ensureFileByteSize();
+            parseOrder = buildParseOrder( fileByteSize, parsePriority );
+        }
+        const ParsePoolSizing sizing   = parsePoolSizing( parsedFirstBytes( parseOrder, fileByteSize, parsePriority ), nfiles );
+        const unsigned        nthreads = static_cast<unsigned>( sizing.choice.workers );
+        sayParsePoolSizing( sizing );
+
+        std::vector<RawFacts> tFacts( nthreads );
+        if( warmRun )
         {
             PROFILE_SCOPE_DESCRIBE( "ingest/parse-pool: prepare cache-hit reuse" );
 
-            reserveWarmFamilies( tFacts, markCacheHits( cache, scan, cacheCandidateFacts, cacheHitFacts ), nthreads );
+            reserveWarmFamilies( tFacts, warmHits, nthreads );
         }
         else
         {
@@ -1134,58 +1312,10 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
             PROFILE_SCOPE_DESCRIBE( "ingest/parse-pool: prepare cold reserve" );
 
             ensureFileByteSize();
-            const ColdParseReserve cold = coldParseReserve( scan.lang, fileByteSize, nthreads );
-            for( unsigned t = 0; t < nthreads; ++t )
-            {
-                tFacts[ t ].defs.reserve( cold.defs );
-                tFacts[ t ].refs.reserve( cold.refs );
-                tFacts[ t ].incs.reserve( cold.incs );
-                tFacts[ t ].binds.reserve( cold.binds );
-            }
+            reserveColdFamilies( tFacts, coldParseReserve( scan.lang, fileByteSize, nthreads ) );
         }
-        std::vector<std::thread>          pool;
+        std::vector<std::thread> pool;
         pool.reserve( nthreads );
-        std::vector<std::size_t>          parseOrder;
-        {
-            PROFILE_SCOPE_DESCRIBE( "ingest/parse-pool: build work order" );
-
-            if( !prewarm.ready.load( std::memory_order_acquire ) )
-            {
-                parseOrder.resize( nfiles );
-                std::iota( parseOrder.begin(), parseOrder.end(), std::size_t( 0 ) );
-
-                ensureFileByteSize();   // already filled by the cold-path reserve above; a no-op there
-
-                const auto parsePriority = [ & ]( std::size_t fileId ) noexcept
-                {
-                    const LangEntry* le = scan.lang[ fileId ];
-                    if( le == nullptr || le->grammar == nullptr )
-                    {
-                        return 0;   // docs/markdown and unknowns do not consume the tags-query barrier
-                    }
-                    if( !cache.empty() && cacheHitFacts[ fileId ] != nullptr )
-                    {
-                        return 1;   // warm cache hit: cheap copy, no parse/query work
-                    }
-                    return 2;       // cache miss/no-cache: full parse + tags query
-                };
-                std::stable_sort( parseOrder.begin(), parseOrder.end(),
-                                  [ & ]( std::size_t a, std::size_t b ) noexcept
-                                  {
-                                      const int pa = parsePriority( a );
-                                      const int pb = parsePriority( b );
-                                      if( pa != pb )
-                                      {
-                                          return pa > pb;
-                                      }
-                                      if( fileByteSize[a] != fileByteSize[b] )
-                                      {
-                                          return fileByteSize[a] > fileByteSize[b];
-                                      }
-                                      return a < b;
-                                  } );
-            }
-        }
         std::atomic<std::size_t>          nextFile{ 0 };   // lock-free work queue: threads fetch_add for the next parseOrder slot
 
         ParsePoolShared shared{ result.files, cache, scan, prewarm, queryReadyGate, cacheCandidateFacts, cacheHitFacts, lateMiss,

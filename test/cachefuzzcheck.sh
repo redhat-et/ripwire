@@ -718,7 +718,7 @@ else
     cp "$QBLOB" "$TMP/q_good.bin"
 
     QHEAD="$( git -C "$QREPO" rev-parse --verify HEAD 2>/dev/null )"
-    python3 - "$TMP/q_good.bin" "$MUTDIR" "$QHEAD" <<'PYEOF' || no "Part 2: the qsnap header layout this table mutates no longer matches the blob (see the line above) — the offset rows would be refused by an earlier guard and prove nothing"
+    python3 - "$TMP/q_good.bin" "$MUTDIR" "$QHEAD" "$ROOT/test/lib" <<'PYEOF' || no "Part 2: the qsnap header layout this table mutates no longer matches the blob (see the line above) — the offset rows would be refused by an earlier guard and prove nothing"
 import struct, sys
 
 good_path, outdir, head_sha = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -811,6 +811,27 @@ def mut_trailer_corrupted(b):
     return bytes(p)
 muts["qsnap_trailer_bytes_corrupted"] = mut_trailer_corrupted
 
+# CR758 quality.h 1440: one more defect-site record whose site value carries facet bits 15 (the four-bit facet mask, v42),
+# past the ten declared facets: a checksum-valid blob the reader must refuse, not keep as a baseline site no current one
+# matches. The record run is found by STRUCTURE (test/lib/qsnapblob.py parse: the coupling, body-set and super-linear
+# records follow it since v44/v47/v49), never assumed to end the body.
+def mut_undeclared_facet(b):
+    sys.path.insert(0, sys.argv[4])
+    import qsnapblob
+    qsnapblob.parse(good_path, head_sha)   # exits 3 (a FAIL above) when the layout does not walk to the trailer
+    at = qsnapblob.defectAt
+    p = bytearray(b[:body_len])
+    n = struct.unpack_from("<I", p, at)[0] if at >= 0 else 0
+    if n == 0:
+        print("qsnap layout: no defect-site record in the good blob (count 0 or not found) - nothing to append to")
+        sys.exit(4)
+    anchor = struct.unpack_from("<Q", p, at + 4)[0]
+    struct.pack_into("<I", p, at, n + 1)
+    end = at + 4 + 16 * n
+    p[end:end] = struct.pack("<QQ", anchor, 0x5A5A0000 | 15)
+    return with_recomputed_trailer(p)
+muts["qsnap_undeclared_facet_recomputed_checksum"] = mut_undeclared_facet
+
 names = []
 for name, fn in muts.items():
     data = fn(good)
@@ -864,6 +885,26 @@ PYEOF
             fi
             cp "$TMP/q_good.bin" "$QBLOB"
         done
+    fi
+
+    # CR758 1440: a site record naming an undeclared facet is a corrupt blob. Red on a reader that keeps it (exit 0, the same
+    # output, nothing said: the record never matches a current site, so only the disclosure can show the refusal).
+    if [ -s "$MUTDIR/qsnap_undeclared_facet_recomputed_checksum.bin" ]; then
+        cp "$MUTDIR/qsnap_undeclared_facet_recomputed_checksum.bin" "$QBLOB"
+        out="$TMP/qf_undeclared.out"; err="$TMP/qf_undeclared.err"
+        qrun >"$out" 2>"$err"; rc=$?
+        if [ "$rc" -ne 0 ]; then
+            no "[qsnap_undeclared_facet] exit $rc"
+        elif ! diff -q "$TMP/q_truth" "$out" >/dev/null 2>&1; then
+            no "[qsnap_undeclared_facet] OUTPUT POISONED"
+        elif ! grep -q 'HEAD Snapshot cache corrupt' "$err"; then
+            no "[qsnap_undeclared_facet] a defect site on facet 12 (of 9 declared) was read as a baseline site, not refused as corrupt"
+        else
+            ok "[qsnap_undeclared_facet] a defect site on an undeclared facet is refused: disclosed as a corrupt cache, byte-identical"
+        fi
+        cp "$TMP/q_good.bin" "$QBLOB"
+    else
+        no "[qsnap_undeclared_facet] the mutant was not generated, so the refusal was never tried"
     fi
 
     # filesystem-shape: directory at the qsnap blob path.
@@ -1036,7 +1077,7 @@ for i in range(n):
     for _ in range(u32()):                                                # refs
         skip(4); site("ref.lang"); s(); skip(2); s(); site("ref.recv"); s(); skip(1); s(); s(); site("ref.role"); site32("ref.argCount", 4); skip(12); s(); s(); s(); s(); skip(1); site("ref.forwarded"); site("ref.trailingLambda"); skip(1)   # cache v56: + valueUse u8 before the baseBind tail; line, argCount, argCountKnown, viaArrow, #150's qualifierRootsStd, FE-A's memberCall u8 + memberRoot str, FE-B's memberPath + memberCtor + memberVia strs, memberFactory u8, fcall-forward's forwarded u8, #155's trailingLambda u8
     for _ in range(u32()):                                                # includes
-        site("include.isAngle"); skip(2 + 4 + 1); s()
+        site("include.isAngle"); skip(2 + 4 + 1); s(); skip(1)   # cache v59 (#995): + isDeferred u8 after the target
     for _ in range(u32()):                                                # binds
         skip(4); site("bind.lang"); site("bind.kind"); site("bind.isFromAssignment"); skip(2 + 8); s(); s(); s()   # isFromAssignment, resultIndex/unwrapDepth (v33), spanStart/End
     for _ in range(u32()):                                                # FFI aliases

@@ -15,7 +15,7 @@
 #include "infra/sparseCsr.h"     // first-party infra math (src/infra/)
 #include "infra/csrverify.h"     // structural gate, ASSUME'd after every production CSR build
 #include "infra/hashutil.h"      // packPair — composite integer keys
-#include "poolworkers.h"         // rw::poolWorkersFromEnv — ONE statement of a thread pool's worker count and its knob
+#include "poolworkers.h"         // rw::choosePoolWorkers — ONE statement of a thread pool's worker count: its knob, its work, its ceiling, its memory
 #include "memguard.h"            // rw::memguard::limits — the ONE hard memory limit; the resolve pool's cap reads it, never a second policy
 #include "infra/os.h"            // rw::os::mem_footprint — what ingest has already spent, which that cap subtracts
 #include "pagerank.h"            // double-precision PageRank kernel over float CSR storage
@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>       // gPyScopeChainCalls / gPyScopeChainVisits — RIPWIRE_STATS `[mem] py_scope_chain`
 #include <cmath>
 #include <cstdint>
 #include <charconv>      // std::from_chars — collectFileClassEvidence reads the fileId back out of a "<fileId>#name" key
@@ -471,6 +472,19 @@ inline std::uint8_t edgeKindByte( std::uint8_t stored ) noexcept
     return std::uint8_t( stored & kEdgeKindMask );
 }
 
+// `from` has a resolved out-edge to `to` (outTargets ascend within a source). One spelling for every caller: --for's literal
+// anchors (forliteral.h) and quality-delta's declined-reuse judge (#996).
+inline bool callsOnGraph( const Graph& g, NodeId from, NodeId to ) noexcept
+{
+    if( std::size_t( from ) + 1 >= g.outOff.size() )
+    {
+        return false;
+    }
+    const auto b = g.outTargets.begin() + g.outOff[from];
+    const auto e = g.outTargets.begin() + g.outOff[from + 1];
+    return rw::sortutil::binarySearch( b, e, to );
+}
+
 // FE-B: is the call edge from → to the asked kind, over the raw out-CSR. want is kEdgeName or kEdgeLink.
 // false for an edge that does not exist and for an empty kind vector.
 inline bool edgeNameOnlyInCsr( const std::vector<std::uint32_t>& outOff, const std::vector<NodeId>& outTargets,
@@ -693,6 +707,8 @@ inline const char* provLabel( std::uint8_t prov ) noexcept
 // lane L6: the attribute a provenance value is spelled under — via="impl" (how the receiver reached the target, like FE-B's
 // via="name"), prov= for every other value. kProvImpl is the value buildGraph writes for an ImplOnly-marked edge.
 inline constexpr std::uint8_t kProvImpl = 6u;
+// C1: the value an edge carries as ONE arm of a k-way split the resolver could not choose between (prov="split")
+inline constexpr std::uint8_t kProvSplit = 3u;
 inline const char* provAttrName( std::uint8_t prov ) noexcept
 {
     return prov == kProvImpl ? "via" : "prov";
@@ -2929,6 +2945,7 @@ struct ExternalVetoTables
     HashMap<std::string, std::uint32_t> scopedSubmoduleBindFile;
     HashMap<std::string, char>          scopedImportNames;   // "<fileId>#y": some def or class in the file imports y (pythonEnclosingDefBinds' pre-test)
     HashMap<std::string, char>          pythonMultiFileClasses;   // IMPORT-PROVED-SPLITS: pythonMultiFileClassNames, built once per run
+    PythonEnclosingDefs                 pythonEnclosing;          // PY-SCOPE-PARENT: pythonClassScopeChain's per-symbol parent column
 };
 
 // FE-A: resolvePythonModuleSuffix scans every indexed path, and FE-A asks it about every UNRESOLVED absolute import (the
@@ -3827,6 +3844,7 @@ inline ExternalVetoTables buildExternalVetoTables( const IngestResult& ing )
             }
         }
     }
+    t.pythonEnclosing = buildPythonEnclosingDefs( ing );
     return t;
 }
 
@@ -9380,7 +9398,16 @@ inline void pythonReexportChain( const BaseEvidenceTables& t, const std::vector<
 // function or method out to the module (an enclosing CLASS body is not in the chain — Python skips it, so `class Outer: Base = Other;
 // class Mid: class Sub(Base)` binds Base at module scope — but the innermost scope is, being the namespace the statement runs in).
 // The module itself is kNoNode and always implied.
-inline std::vector<NodeId> pythonClassScopeChain( const IngestResult& ing, NodeId derived )
+// RIPWIRE_STATS `[mem] py_scope_chain calls= visits=` (lane PY-SCOPE-PARENT, test/pyscopechaincheck.sh): the chains asked and the symbols
+// each one read. Relaxed: summed over the resolve workers and read once at the end, never a synchronization point.
+inline std::atomic<std::uint64_t> gPyScopeChainCalls{ 0 };
+inline std::atomic<std::uint64_t> gPyScopeChainVisits{ 0 };
+inline bool pyScopeChainStatsOn() noexcept
+{
+    static const bool on = memstats::enabled();   // read once: the chain is asked per call site, too often for a getenv each
+    return on;
+}
+inline std::vector<NodeId> pythonClassScopeChainScan( const IngestResult& ing, NodeId derived )
 {
     const Symbol&       d = ing.symbols[ derived ];
     std::vector<NodeId> chain;
@@ -9390,7 +9417,17 @@ inline std::vector<NodeId> pythonClassScopeChain( const IngestResult& ing, NodeI
     {
         --lo;
     }
-    for( std::size_t i = lo; i < ing.symbols.size() && ing.symbols[ i ].fileId == d.fileId; ++i )
+    std::size_t hi = derived;
+    while( hi < ing.symbols.size() && ing.symbols[ hi ].fileId == d.fileId )
+    {
+        ++hi;
+    }
+    if( pyScopeChainStatsOn() )
+    {
+        gPyScopeChainCalls.fetch_add( 1, std::memory_order_relaxed );
+        gPyScopeChainVisits.fetch_add( ( derived - lo ) + ( hi - lo ), std::memory_order_relaxed );   // the walk back, then the file's run
+    }
+    for( std::size_t i = lo; i < hi; ++i )
     {
         const Symbol& s = ing.symbols[ i ];
         const bool    def = s.kind == SymKind::Function || s.kind == SymKind::Method || s.kind == SymKind::Class;
@@ -9408,6 +9445,43 @@ inline std::vector<NodeId> pythonClassScopeChain( const IngestResult& ing, NodeI
     return chain;
 }
 
+// pythonClassScopeChainScan's answer, read off the column: the parents of `derived` up to the module, the innermost one kept even
+// when it is a class and every other class dropped, in symbol-id order as the scan lists them
+inline std::vector<NodeId> pythonClassScopeChain( const IngestResult& ing, const ExternalVetoTables& t, NodeId derived )
+{
+    const PythonEnclosingDefs& d = t.pythonEnclosing;
+    if( d.symbols != ing.symbols.size() )
+    {
+        if( d.symbols != 0 )
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "a parent column built from another symbol table: the scan answers, the same chain at its old cost" );
+        }
+        return pythonClassScopeChainScan( ing, derived );
+    }
+    NodeId                        lo  = 0;
+    const std::span<const NodeId> run = pythonEnclosingRunOf( d, derived, lo );
+    if( run.empty() )
+    {
+        return pythonClassScopeChainScan( ing, derived );
+    }
+    std::vector<NodeId> chain;
+    std::uint64_t       hops = 1;
+    for( NodeId p = run[ derived - lo ]; p != kNoNode; p = run[ p - lo ], ++hops )
+    {
+        if( chain.empty() || ing.symbols[ p ].kind != SymKind::Class )
+        {
+            chain.push_back( p );
+        }
+    }
+    if( pyScopeChainStatsOn() )
+    {
+        gPyScopeChainCalls.fetch_add( 1, std::memory_order_relaxed );
+        gPyScopeChainVisits.fetch_add( hops, std::memory_order_relaxed );
+    }
+    std::ranges::sort( chain );
+    return chain;
+}
+
 // PY-LOCAL-BIND: does a def enclosing r's caller bind r.recvVar? Python then reads that def's y by closure, never the module's, so the
 // module-level tables must not prove the call (CodeRabbit #592). Only files where some def imports y are scanned (scopedImportNames).
 inline bool pythonEnclosingDefBinds( const IngestResult& ing, const ExternalVetoTables& t, const ExternalVeto& veto, const Reference& r, std::string& key )
@@ -9416,7 +9490,7 @@ inline bool pythonEnclosingDefBinds( const IngestResult& ing, const ExternalVeto
     {
         return false;
     }
-    return std::ranges::any_of( pythonClassScopeChain( ing, r.fromSymbol ), [ & ]( NodeId a ) {
+    return std::ranges::any_of( pythonClassScopeChain( ing, t, r.fromSymbol ), [ & ]( NodeId a ) {
         const SymKind k = ing.symbols[ a ].kind;
         return ( k == SymKind::Function || k == SymKind::Method ) && veto.localNameSet.contains( fileNameKey( key, a, r.recvVar ) );
     } );
@@ -9479,7 +9553,7 @@ inline const PythonNameBind* pythonBaseNameProven( const BaseEvidenceTables& t, 
         return nullptr;
     }
     const bool          scoped = std::ranges::any_of( it->second, []( const PythonNameBind& b ) { return b.scope != kNoNode; } );
-    const std::vector<NodeId> chain = scoped ? pythonClassScopeChain( t.ing, r.fromSymbol ) : std::vector<NodeId>{};
+    const std::vector<NodeId> chain = scoped ? pythonClassScopeChain( t.ing, t.extVeto, r.fromSymbol ) : std::vector<NodeId>{};
     int  here        = 0;
     const PythonNameBind* sole = nullptr;
     bool importOnly  = false;
@@ -9678,7 +9752,7 @@ inline bool pythonNameBoundLocally( const IngestResult& ing, const PythonImportP
     {
         return true;
     }
-    return std::ranges::any_of( pythonClassScopeChain( ing, r.fromSymbol ), [ & ]( NodeId outer )
+    return std::ranges::any_of( pythonClassScopeChain( ing, veto.tables, r.fromSymbol ), [ & ]( NodeId outer )
     {
         Reference at = r;
         at.fromSymbol = outer;
@@ -9724,7 +9798,7 @@ inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImpor
         const Symbol& s = ing.symbols[ c ];
         // module scope = no enclosing def or class by span (a Python class's Symbol::scope is its own name, so scope.empty() cannot say it)
         if( s.fileId == mf->second && s.lang == Lang::Python && ( s.kind == SymKind::Class || ( s.kind == SymKind::Function && !plain ) )   // a plain import pins only a class
-            && pythonClassScopeChain( ing, c ).empty() )
+            && pythonClassScopeChain( ing, v, c ).empty() )
         {
             if( only != kNoNode )
             {
@@ -11420,6 +11494,10 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     ScopedRecvDecls scopedRecvDecls = buildScopedRecvDecls( ing, &declPointees );   // not const: (L) call-result typing fills an `auto` declaration's type
     const HashMap<std::string, std::vector<std::string>> usingReexports = buildUsingReexports( ing );
     const Narrower narrower( canonByName, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports, &rule3Includes );
+    // RESOLVE-SHARED-MEMOS: CANON-SPLIT's tables over canonByName and over the Java member map, one copy each for this
+    // Narrower and every resolve worker's (resolve.h CanonSplitIndex) — built by the first ask, once
+    ResolveSharedMemos sharedMemos;
+    narrower.identity.canonIndex = &sharedMemos.canonSplit;
     HashMap<std::string, char> memberFields = Narrower::memberFieldNames( ing );   // Rule 2c's member-field veto and Rule 2b's declared-member set, "<Owner>#<field>" (C/C++)
 
     // ── Phase 5: the external-name VETO (docs/EVALS.md "Phase 5", mechanism 1) — the predicate lives in
@@ -11897,8 +11975,12 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     fillImplementorBound( g, boundEdges );
     // CPP-BASE-BY-NAME: from here on the C-family base walk reads how each base clause was bound (resolve.h BaseWalkGuard)
     static_assert( Narrower::kBaseBoundOther == std::uint8_t( BaseBound::Other ), "resolve.h names BaseBound::Other by value" );
-    const Narrower::BaseWalkGuard baseWalkGuard{ classIds, g.implementors, g.implementorBound, chaUp, Narrower::baseClauseQualifiers( ing ) };
+    const Narrower::BaseWalkGuard baseWalkGuard{ classIds, g.implementors, g.implementorBound, chaUp, Narrower::baseClauseQualifiers( ing ), {} };
     narrower.baseGuard = &baseWalkGuard;
+    // RESOLVE-SHARED-MEMOS: the whole-table memos every worker reads, owned here so they exist ONCE whatever the pool's
+    // width (resolve.h BuiltOnce; test/resolveworkercheck.sh arm (K) counts the builds). The two eager ones are built on
+    // this thread; the lazy ones (both CANON-SPLIT indexes above, the guard's base-edge CSR) by the first worker that asks.
+    sharedMemos.buildEager( ing, recvTables.ownerClass, classNames );   // LADDER-HOIST: recvTables.ownerClass and classNames are final here
     g.rubyMainMixins = rubyMainObjectMixins( ing, rubyBases );
     // ── THE RESOLVE WORKERS (resolveworker.h) ───────────────────────────────────────────────────────
     // Every piece of state the resolve loop writes, and every rule it runs, live in ONE named unit —
@@ -11943,7 +12025,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         HashMap<std::string, FlatRecvType> wVarTypeAdds;
         const ExternalVeto       wExternalVeto{ ing, canonByName, fieldNarrow.localNameSet, extVeto };
         const Narrower           wNarrower( canonByName, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports, &rule3Includes, &wVarTypeAdds );
-        wNarrower.baseGuard = &baseWalkGuard;   // the same guard: it is read-only from here on
+        wNarrower.baseGuard = &baseWalkGuard;   // the same guard: read-only from here on, but for the CSR its first asker builds once
+        wNarrower.identity.canonIndex = &sharedMemos.canonSplit;
         ReceiverEvidence         wRecvEv( ing, chaUp, classNames, recvTables );
         const BuiltinMethodGate  wBuiltinGate{ ing, wExternalVeto, extVeto, includeAdj, jsImports, builtinGateTables };
         const FalseEdgeRules     wFalseEdges{ ing, classNames, wExternalVeto, extVeto, includeAdj, falseEdgeTables };
@@ -11971,7 +12054,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             .fnBindActive = fnBindActive, .pybindAlias = pybindAlias, .externCAlias = externCAlias,
             .ctypesHandle = ctypesHandle, .ffiActive = ffiActive,
             .mdLinks = mdLinks, .anyMarkdownLink = anyMarkdownLink,
-            .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop } );
+            .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop,
+            .javaTypeMembers = sharedMemos.javaTypeMembers, .javaCanonSplit = sharedMemos.javaCanonSplit, .ownerClassBit = sharedMemos.ownerClassBit } );
         worker.resolveRange( refRanges[ w ], refRanges[ w + 1 ] );
         worker.collectStats();
     };
@@ -11987,9 +12071,12 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
                     jsImports.targets.bucket_count(), jsImports.shadows.size(), jsImports.shadows.bucket_count(), acc.bucket_count() );
     }
     runResolvePool( workerCount, runResolveRange );
+    // RESOLVE-SHARED-MEMOS: the workers were the last readers of the shared memos (no Narrower is called again, and the
+    // merge reads none of them), so they go before the merge builds on top of them rather than after it
+    const ResolveMemoBuilds memoBuilds = sharedMemos.release( baseWalkGuard );
     bool anyImplSite = false;
     mergeResolveOut( g, acc, outs, N, census, anyImplSite );
-    reportResolveStats( outs );
+    reportResolveStats( outs, memoBuilds );
 
     memstats::mark( "graph-resolved" );   // M0: the resolve loop done, every side table still alive (card G1c)
     if( memstats::enabled() )
@@ -16100,6 +16187,9 @@ struct StructuralIncludeAdj
     rw::FileAdjacency                       adj;               // UN-deduped occurrences, minus the all-lazy pairs
     std::vector<std::uint32_t>              lazyEdgesByFile;   // distinct (f, to) pairs left out, per f
     std::uint64_t                           lazyEdges = 0;     // Σ lazyEdgesByFile
+    std::vector<std::uint64_t>              deferredPairs;     // #995: sorted ( f << 32 | to ) of the pairs in adj whose EVERY directive is
+                                                               //   Include::isDeferred (Python TYPE_CHECKING / function body); kept in adj,
+                                                               //   read only by --quality-delta's new-cycle judgment (qcoupling.h)
     std::uint64_t                           importsUnresolved = 0;   // #220: in-repo TS/JS directives with no edge
     TsImportExtras                          tsExtras;                // #220 part 2: imports_dts= / tsconfig_unread=
 };
@@ -16114,6 +16204,14 @@ inline StructuralIncludeAdj resolveStructuralIncludeAdj( const IngestResult& ing
     {
         return out;   // no lazy directive anywhere: the structure IS the full graph, byte-identical to before
     }
+    for( const auto& [ pair, bits ] : lazyPairs )
+    {
+        if( bits == kPairDeferred )   // deferred and not lazy: still an edge of adj
+        {
+            out.deferredPairs.push_back( pair );
+        }
+    }
+    std::sort( out.deferredPairs.begin(), out.deferredPairs.end() );   // the map's order is not the answer's
     // `dropped` collects the ids the cut removes from one file's row so the PAIR count is over DISTINCT ids. The
     // un-deduped adjacency is in DIRECTIVE order, not sorted (buildPreciseIncludeAdj sorts only when dedup=true), so
     // the earlier "equal ids are adjacent" shortcut counted a pair once per RUN of equal ids: `Errors::Boom`,
@@ -16128,7 +16226,7 @@ inline StructuralIncludeAdj resolveStructuralIncludeAdj( const IngestResult& ing
         for( const std::uint32_t to : outs )
         {
             const auto it = lazyPairs.find( ( std::uint64_t( f ) << 32 ) | std::uint64_t( to ) );
-            if( it != lazyPairs.end() && it->second != 0 )
+            if( it != lazyPairs.end() && ( it->second & kPairLazy ) != 0 )
             {
                 dropped.push_back( to );
                 continue;
@@ -16485,7 +16583,7 @@ inline ImporterScan scanImporterEdges( std::uint32_t f, const std::span<const st
         }
         const std::uint64_t key = ( std::uint64_t( f ) << 32 ) | std::uint64_t( to );
         const auto          it  = lazyPairs->find( key );
-        if( it == lazyPairs->end() || it->second == 0 )
+        if( it == lazyPairs->end() || ( it->second & kPairLazy ) == 0 )
         {
             r.allLazy = false;      // this edge (or an untracked one) is not lazy → the row is not
         }

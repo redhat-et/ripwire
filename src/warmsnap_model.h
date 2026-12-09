@@ -30,9 +30,9 @@ namespace rw::warmsnap
 
 #if defined( _LIBCPP_VERSION ) && defined( __LP64__ )
 // Not stored: files / crawlRoot / crawlRootPrefixes / skippedOversize (the TREE section's), reparsedFiles (0: nothing was
-// re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots (derived on first use), and the five
+// re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots and includeAdjMemo (derived on first use), and the five
 // multi-root vectors (a multi-root merge does not use the snapshot).
-static_assert( sizeof( IngestResult ) == 1256 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
+static_assert( sizeof( IngestResult ) == 1272 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
                "the model changed shape: store and load the new field in writeModel / readModel below, bump warmsnap::kVersion, then re-pin these sizes" );
 #endif
 
@@ -380,7 +380,7 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
     {
         o.u32( i.fileId );
         o.u32( i.byte );
-        o.u8( std::uint8_t( ( i.isAngle ? 1 : 0 ) | ( i.isLazy ? 2 : 0 ) | ( i.isSymbolic ? 4 : 0 ) | ( i.isValueUse ? 8 : 0 ) ) );
+        o.u8( std::uint8_t( ( i.isAngle ? 1 : 0 ) | ( i.isLazy ? 2 : 0 ) | ( i.isSymbolic ? 4 : 0 ) | ( i.isValueUse ? 8 : 0 ) | ( std::uint8_t( i.isDeferred ) << 4 ) ) );
         o.str( i.target );
     }
     o.u64( ing.constOpens.size() );
@@ -647,7 +647,7 @@ inline void readSideFamilies( In& in, IngestResult& ing, std::size_t fileCount )
         inc.fileId = in.u32();
         inc.byte   = in.u32();
         const std::uint8_t flags = in.u8();
-        inc.isAngle = ( flags & 1 ) != 0;  inc.isLazy = ( flags & 2 ) != 0;  inc.isSymbolic = ( flags & 4 ) != 0;  inc.isValueUse = ( flags & 8 ) != 0;
+        inc.isAngle = ( flags & 1 ) != 0;  inc.isLazy = ( flags & 2 ) != 0;  inc.isSymbolic = ( flags & 4 ) != 0;  inc.isValueUse = ( flags & 8 ) != 0;  inc.isDeferred = ( flags & 16 ) != 0;
         inc.target  = in.str();
         ing.includes.push_back( std::move( inc ) );
     }

@@ -537,15 +537,40 @@ inline bool appendRangeLine( std::string& lines, const RangeRow& r, bool withSig
     return !sig.empty();
 }
 
-// S4: the question's spelling of the named symbol the listed rows define (the first named symbol whose last segment a listed row's
-// name shares: answergrade.h gradeTinyPage's own match), XML-escaped for stop=; empty when none.
+// S4: whether a listed row named `rowName` may be a definition of the question's `sym` AS QUALIFIED: the segments both spell (split on
+// "::", "." and "#", compared last first) agree, so `A::run` never matches a row `B::run` (CodeRabbit #984: stop= named a selector the
+// rows did not define). A bare `run` is its last segment alone, as before. A row printed with fewer segments (a namespaced C++ free
+// function prints bare) matches: its owner is not on the row, so answergrade.h gradeListedDefs resolves `sym` as qualified instead.
+[[nodiscard]] inline bool rowNamesSymbol( std::string_view rowName, std::string_view sym ) noexcept
+{
+    const auto dropSep = []( std::string_view& s )
+    {
+        for( const std::string_view sep : { std::string_view( "::" ), std::string_view( "." ), std::string_view( "#" ) } )
+        {
+            if( s.ends_with( sep ) ) { s.remove_suffix( sep.size() ); return; }
+        }
+    };
+    while( !sym.empty() && !rowName.empty() )
+    {
+        const std::string_view want = forroute::lastSegment( sym );
+        const std::string_view have = forroute::lastSegment( rowName );
+        if( want.empty() || want != have ) { return false; }
+        sym.remove_suffix( want.size() );
+        rowName.remove_suffix( have.size() );
+        dropSep( sym );
+        dropSep( rowName );
+    }
+    return true;
+}
+
+// S4: the question's spelling of the named symbol the listed rows define (the first named symbol a listed row's name defines as
+// qualified: rowNamesSymbol, answergrade.h gradeTinyPage's own match), XML-escaped for stop=; empty when none.
 [[nodiscard]] inline std::string namedSpelling( const std::vector<std::string>& syms, const std::vector<RangeRow>& rows )
 {
     for( const RangeRow& r : rows )
     {
-        const std::string      name = rowlines::unescaped( r.n );
-        const std::string_view seg  = forroute::lastSegment( name );
-        const auto hit = std::ranges::find_if( syms, [ & ]( const std::string& s ) { return !seg.empty() && forroute::lastSegment( s ) == seg; } );
+        const std::string name = rowlines::unescaped( r.n );
+        const auto hit = std::ranges::find_if( syms, [ & ]( const std::string& s ) { return rowNamesSymbol( name, s ); } );
         if( hit != syms.end() )
         {
             std::vector<char> esc;

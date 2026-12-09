@@ -1,0 +1,2 @@
+order	class	note
+-	constant-operand	src/ingest_binds.h:354 std::find over a static constexpr table

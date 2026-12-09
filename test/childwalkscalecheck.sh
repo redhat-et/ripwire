@@ -570,6 +570,31 @@ b_rc_off="$(      usercpu "$TMP/reachc_off"   "$BIN" --top-k=100000 )"
 b_rc_on="$(       usercpu "$TMP/reachc"       "$BIN" --top-k=100000 )"
 arm "(B38) importContainerReach/c" "$b_rc_off" "$b_rc_on" 8 0.30 "2000 #include lines inside 2000 nested #ifdef vs the same 2000 lines at file scope"
 
+# #997 review — clojureControlFacts: a Clojure `case` test slot is decided ONCE, when the walk reaches the case list
+# (clojureRecordCaseTests -> CcAccum::inertSpans), not by rescanning the case's children for every child. Measured on
+# a2ec3047c: a 3000-arm keyword case 5.95 s user CPU and 3000 `(if …)` arms over 180 s (train tip: 0.07 s). The control is
+# the same 10000 forms as a `(do …)` body (same width, the same 5000 ifs, no case). A run over 60 s is killed and FAILs.
+python3 - "$TMP" <<'PY'
+import os, sys
+for name, head, arm in ( ( "cljcase_kw", "case x", lambda i: f"  {i} :k{i}" ), ( "cljcase_kw_off", "do", lambda i: f"  {i} :k{i}" ),
+                         ( "cljcase_if", "case x", lambda i: f"  {i} (if x {i} 0)" ), ( "cljcase_if_off", "do", lambda i: f"  {i} (if x {i} 0)" ) ):
+    d = os.path.join( sys.argv[1], name ); os.makedirs( d, exist_ok=True )
+    with open( os.path.join( d, "c.clj" ), "w" ) as f:
+        f.write( "(ns p.c)\n(defn bc [x]\n (" + head + "\n" + "\n".join( arm( i ) for i in range( 5000 ) ) + "))\n" )
+PY
+for pairName in kw if; do
+    b_cc_off="$( usercpu "$TMP/cljcase_${pairName}_off" perl -e 'alarm shift; exec @ARGV' 60 "$BIN" --metrics )"
+    b_cc_on="$(  usercpu "$TMP/cljcase_${pairName}"     perl -e 'alarm shift; exec @ARGV' 60 "$BIN" --metrics )"
+    arm "(B41) clojureCaseTests/$pairName" "$b_cc_off" "$b_cc_on" 8 0.30 "a 5000-arm Clojure case ($pairName arms) vs the same 10000 forms in a do body"
+done
+# Premise: the walk really counted the wide case (5000 arms, plus the 5000 ifs in the if corpus), so the timing above is not vacuous.
+for spec in cljcase_kw:5001 cljcase_if:10001 cljcase_if_off:5001; do
+    corpus="${spec%%:*}"; want="${spec##*:}"
+    got="$( perl -e 'alarm shift; exec @ARGV' 60 "$BIN" "$TMP/$corpus" --metrics --no-cache 2>/dev/null | python3 -c 'import sys, xml.etree.ElementTree as ET
+print( next( ( s.get("cx") for s in ET.parse( sys.stdin ).iter( "s" ) if s.get( "n" ) == "bc" ), "none" ) )' 2>/dev/null )"
+    if [ "$got" = "$want" ]; then ok "(B41) premise: $corpus bc cx=$got"; else no "(B41) premise: $corpus bc cx=$got, expected $want"; fi
+done
+
 # ── (C) byte-identical against a reference binary ────────────────────────────────────────────────────
 echo
 echo "=== (C) byte-identical output vs RIPWIRE_REF_BIN ==="

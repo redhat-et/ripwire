@@ -34,6 +34,117 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-07, train integration/train-072 (train-072-s1 + #1008's train-072-qd + QD-SPEED-2 + QD-READ-POOL + QD-PRECISION on main
+#   de39d3c84): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the train tip. Watched text: kQSnapCacheScheme 49 (S1) -> 50 (perf-shape's
+#   perfShapeBySym) -> 51 (debug-leftover's debugBySym + known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym,
+#   as test/lib/qsnapblob.py walks them) -> 52 (QD-PRECISION: locBySym values leave documentation blocks out); kCacheVersion and
+#   kIngestCacheVersionMirror 59 -> 60 (debug-leftover); kQualityKindNames 16. The members' own pins (older bases) are not taken.
+#   Hash 01dcce221b…dc480bbc36a.
+# 2026-12-06, lane/qd-speed-2 (QD-SPEED round 2, serial one-read walk): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY:
+#   codeLocByNode's per-body loop moved into codeLocOfBody + codeLocSeed (the walk and the serial pass share them); computeSnapshot
+#   first asks QdPassMemo::walkFiles to fill its per-file values in one read per file, and addDeadSet takes the register-macro ids
+#   from the memo (the same registeredMacroSymbolIds value it computed itself). Proof no byte moved: a zulip tracked-edit qsnap blob
+#   from the round-1 binary and from this one differ in 16 of 15 971 356 bytes, the header's producer identity and the trailer
+#   checksum only; 72/72 identity stdout+rc on cpython/zulip/ccxt. kQSnapCacheScheme unchanged. Hash c2bb64cf86…d9769439.
+# 2026-12-05, lane/qd-speed-1 (QD-SPEED round 1: lane/qd-snapshot-cost ac25c4ca8 + f26ca4fb2 cherry-picked onto the train tip
+#   3cb1c47d5): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot reads its quality keys, code lines, move
+#   identities, public surface and coupling facts from QdPassMemo (QD-PASS-ONCE: the same derivations, kept so computeDelta does
+#   not repeat them); the memo's one bodyHashSetsBySym pass now serves both bodyHashBySym (the folds) and v47 bodySetBySym (the
+#   keys with two or more definitions), as the train's addKindPasses built them; the manifest functions that are whole-tree passes
+#   gain a PROFILE_SCOPE_DESCRIBE line (compiled out unless -DRIPWIRE_PROFILE=ON). No record, key or blob byte changes, so
+#   kQSnapCacheScheme stays the train's 49 (the lane's own pin e38dd1618d… on 89c597dd4 is not taken). Hash c6892e0059…f4f806c9.
+# 2026-12-06, train-072-s1 quality-delta follow-up: RE-PINNED with UPDATE_GOLDEN=1. REFACTOR ONLY: the v49 super-linear record is
+#   written and read by appendSuperLinearBlob / readSuperLinearBlob (both join the manifest, beside the body-set pair) instead
+#   of inline code and two lambdas in serializeSnapshot / deserializeSnapshot. Same bytes; kQSnapCacheScheme stays 49.
+#   Hash 5183f66794…0c294ec565.
+# 2026-12-06, train-072-s1 (#758 silent-cap + QD-SUPERLINEAR S1 on main d0d7aabfa): RE-PINNED with UPDATE_GOLDEN=1 on the train
+#   tip, ONE re-pin for both members (their own pins, 42/43 on older bases, are not taken). kQSnapCacheScheme 47 -> 48 (#758: the
+#   defect-shape site SET grew by silent-cap; defectSitesOf reads its sites through defectSiteAtOf + FileLineTable, the same
+#   newline table #868 built, now lazy) and 48 -> 49 (S1: the blob gains the super-linear site records and superLinearKnown after
+#   the body-set record; the key folds loopLangsSchemeFold() + superLinearOffKey()). kParserVer and kCacheVersion unchanged. Hash b078105470…5fcabcdb87.
+# 2026-12-04, lane qd-debug-leftover (rebased onto main 12-05: its 47 is 49; train-072 on train-072-s1's 49: 51): Watched text: kCacheVersion and kIngestCacheVersionMirror
+#   59 -> 60 (the construct hits gain the debug-print shape tag); kQSnapCacheScheme 50 -> 51 (debugBySym + its known byte after
+#   placeholderBySym). Re-pinned once at the train tip (see the train entry above when present).
+# 2026-12-04, lane qd-perf-shape (rebased onto main 12-05: its 47 is 48; train-072 on train-072-s1's 49: 50): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kQSnapCacheScheme 49 -> 50 (a BLOB SHAPE change: the
+#   Snapshot gains perfShapeBySym after placeholderBySym, the perf-shape kind's packed per-rule counts), serializeSnapshot and
+#   deserializeSnapshot write and read that map, and computeSnapshot's addKindPasses fills it. kParserVer stays: no extraction change.
+# 2026-12-04, int-071 round 2: RE-PINNED with UPDATE_GOLDEN=1, ONE re-pin for round 2 naming both reasons the watched text moved:
+#   (1) lane CLONE-ROW-AT part 2 (#996 follow-up; its own re-pin folded in here): kQSnapCacheScheme 46 -> 47, a BLOB SHAPE change:
+#   serializeSnapshot / deserializeSnapshot gain bodySetBySym (each overloaded key's sorted raw-body hashes: key, u32 count, the
+#   hashes) and its known byte after the coupling record, written and read by appendBodySetBlob / readBodySetBlob (both now in
+#   the manifest, with bodyHashSetsBySym; test/lib/qsnapblob.py walks the record); the reader VALIDATEs the count bound, key order
+#   and sort. computeSnapshot's kind passes record the sets (and the folds) also when only the duplication kind is selected;
+#   bodyHashesBySym is now foldBodyHashSets( bodyHashSetsBySym ), the same values. (2) kParserVer and kIngestParserVerMirror
+#   370 -> 372 (rich 373) for the CX-PARITY review fixes. kCacheVersion unchanged (59). Hash 7e8d96d2b5…af28c64c51.
+# 2026-12-04, int-071 (first 0.7.1 integration): RE-PINNED with UPDATE_GOLDEN=1, ONE re-pin for the integration. Watched text:
+#   kParserVer and kIngestParserVerMirror 368 -> 370 (rich 371), one bump above every lane number for #997 Clojure control
+#   metrics (367 on the train; its own re-pin 12328af3d dropped), ride-071 CUDA-CONST-DEFS (368) and CX-PARITY. kCacheVersion (59)
+#   and kQSnapCacheScheme unchanged. Hash 6dc9329d8e…46a49f48.
+# 2026-12-04, ride-071 CUDA-CONST-DEFS: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror
+#   366 -> 368 (rich 369; 367 is 366's rich tag): a module-scope CUDA memory-space variable with no `extern` takes its `;` as
+#   bodyByte, so --defs reads it as a definition. kCacheVersion and kQSnapCacheScheme unchanged. Hash 25b0a34fc2…792c98a7.
+# 2026-12-04, train-072 (cherry-pick of lane/no-arch-file c9e4136ba, #995 CYCLE-TYPECHECK-EXCLUDE): RE-PINNED with UPDATE_GOLDEN=1
+#   on the train tip, ONE re-pin naming both reasons the watched text moved: (1) kCacheVersion and kIngestCacheVersionMirror 58 -> 59
+#   (an include record gains the isDeferred u8: a Python import under `if TYPE_CHECKING:` or in a function body; the train was
+#   still at 58, so the lane's 59 stands), and (2) kQSnapCacheScheme 45 -> 46 (the coupling blob gains CouplingSnap::deferred,
+#   which new-cycle leaves out of its cycles; the lane's placeholder 45 is taken on the train by API-ARITY-PUBLIC-SET, so it
+#   becomes 46). kParserVer stays 366 (the kCacheVersion bump already rejects every older blob). The lane's own pin is not taken.
+#   Hash 6940677174…1d101f3d.
+# 2026-12-03, train-072 r3-fixes quality-delta follow-up: RE-PINNED with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot records a
+#   public definition through recordPublicDef (publicApi + the public arity + its known flag, set by the first public definition),
+#   deserializeSnapshot reads its three known bytes through one getKnown lambda, writeBaseline's arity lines moved to
+#   writePublicArityLines. Same bytes, except that a snapshot with no public definition now records known 0 (it has no arity to
+#   compare either way); kQSnapCacheScheme stays 45. Hash 416dee00e9…4716d871.
+# 2026-12-03, train-072 r3-fixes API-ARITY-PUBLIC-SET: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kQSnapCacheScheme 44 -> 45, and
+#   serializeSnapshot / deserializeSnapshot / computeSnapshot gain publicParamsBySym + its known byte (a BLOB SHAPE change after
+#   the publicApi set; test/lib/qsnapblob.py walks it). kParserVer and kCacheVersion unchanged. Hash ed035afd55…7eb7f7bb.
+# 2026-12-03, train-072 r3-fixes: RE-DERIVED with UPDATE_GOLDEN=1 on the train tip. kParserVer and kIngestParserVerMirror
+#   364 -> 366 (rich 367), ONE bump for the cherry-picked #993 (Java enhanced_for_statement, @inverteum) and #965 (Ruby
+#   block nesting, @rdxrahul12); each re-pinned for 359 on its own branch, and that pin is not taken. Hash 165fea1c0a…63d43cdd.
+# 2026-12-03, train-072 (integration/train-072 on main f75c4b4b7 + train-071): RE-DERIVED ONCE on the train tip with UPDATE_GOLDEN=1,
+#   not taken from any member. ONE bump of each number above main: kParserVer and kIngestParserVerMirror 362 -> 364 (rich 365)
+#   for #985 QD-METRIC-FIXES, #972 (#875 Lua ev, @HelloItsJustin) and #960 (#873 Lua steering locals, @thebrownhuman), each 364
+#   on its own branch; kQSnapCacheScheme 43 -> 44 for #987/#991 (publicApi set) and #990 (coupling blob), which were 44, 45 and
+#   45/46 on their branches (the entries below keep the branch numbers they were written with). kCacheVersion 58 unchanged.
+#   #868's watched-text move (defectSitesOf's newline table, a counter) is instrument/refactor only, and the train's std:: ->
+#   rw::sortutil ordered searches (searchcallcheck) answer the same (searchkernelcheck). Hash 69074b042f…61e1404eaa.
+# 2026-12-02, #873 Lua steering locals (PLACEHOLDER numbers, the landing renumbers if a lane lands first): RE-PINNED with
+#   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 362 -> 364 (rich file tag 365): the QD-TANGLE steer walk
+#   reads Lua (langfacts.h SteerDecl::Lua), so a Lua function's steer= and block facts move. kCacheVersion and kQSnapCacheScheme
+#   stay: no record changes shape and no watched quality.h function moved.
+#   The hash was RE-DERIVED on main 44a174986 (over #486's 362): 76d04c407a…099cfca5.
+# 2026-12-03, #875 (PR #972), rebased onto upstream/main f75c4b4b7: RE-DERIVED with UPDATE_GOLDEN=1 on the final sources.
+#   kParserVer and kIngestParserVerMirror 362 -> 364 (above historical rich 363; reserved rich 365): Lua ev coverage,
+#   repeat loops and transparent do blocks. ONE-PARSE stamps both lean and rich blobs with 364.
+#   kCacheVersion 58 and kQSnapCacheScheme 43 are unchanged from upstream: record shapes are unchanged.
+# 2026-12-02, lane qd-coupling (#845 PR1, on main f75c4b4b7): RE-PINNED with UPDATE_GOLDEN=1. Watched text: serializeSnapshot /
+#   deserializeSnapshot gain the coupling blob (Snapshot::coupling, src/qcoupling.h) and computeSnapshot's kind passes compute it;
+#   the blob shape changed, so kQSnapCacheScheme 43 -> 45 (44 is api-surface-langs's);
+#   then (owner: class level in PR1) the at="class" type facts joined the blob, 45 -> 46. train-072 lands both
+#   as the train's one 43 -> 44 (see the 2026-12-03 train-072 entry above).
+# 2026-11-30, lane quad-quality-rescans merged with origin/main 6cbc5cec5: RE-PINNED with UPDATE_GOLDEN=1. Only ONE
+#   side had moved the pin since the merge base 40425ccea — main, 65f64fca68 -> 91316a50c4 — and this lane still carried the
+#   base value while having already moved watched text, which is why qschemetripcheck was red on #868 before this merge. The
+#   merge therefore keeps main's side and the re-derivation is this lane's own debt, not a merge resolution. Exactly TWO of
+#   the 35 manifest functions differ from main, both from this lane and both INSTRUMENT-OR-REFACTOR ONLY:
+#   defectSitesOf — a site's line number was `std::count( src.begin(), src.begin() + st.startByte, '\n' )` per site and is
+#   now one pass collecting the file's newline offsets plus a `lower_bound` per site, which is the same number by definition
+#   (the count of newline offsets strictly below the offset IS lower_bound's distance), plus the defect_line_bytes counter;
+#   rustDropImplMethodIds — one `++qualityScanCounters().rustDropDefs` line and nothing else. Neither changes what a cached
+#   Snapshot represents: no dead-set, clone-identity or blob-shape move, so kQSnapCacheScheme is UNTOUCHED at main's 42
+#   (lane borrowed-verdict's), kDefectFacetMask still 15 and kLegacyFacetMasks still { 3, 7 }. kCacheVersion 57, kParserVer
+#   354 and their quality.h mirrors are main's, untouched here. Hash 7554eb3b37…5307c9120.
+# 2026-12-02, lane api-surface-more (stacked on lane/api-surface-langs 3ab4b3965): kQSnapCacheScheme 44 -> 45, no re-pin needed (the
+#   watched text did not move). Ruby, PHP, Lua, Elixir, Dart, GDScript and Clojure rows of LangFacts::api now read a surface, so a
+#   v44 blob's publicApi set lacks their definitions. Hash unchanged.
+# 2026-12-02, lane api-surface-langs (on main 44a174986): RE-PINNED with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
+#   publicApi set reads publicapi::apiByNode (one public-API decision for every language) instead of the C/C++-header-only
+#   isPublicApi, so a cached Snapshot's publicApi set means something new: kQSnapCacheScheme 43 -> 44. Blob shape unchanged.
+#   Hash 833624d205…b15c6755. Rebased onto main f75c4b4b7 (main still at 43, so 44 is free): the watched text did not move, same hash.
+# 2026-12-02, lane/qd-metric-fixes (QD-METRIC-FIXES): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 362 -> 364 (rich file tag 365): a braceless nested if nests (cc_isElseIfLink) and a C-family /
+#   C# default: arm is no cyclomatic decision (cc_isDefaultArm), so cached ccx/nest/cx/ev values are stale.
+#   kCacheVersion 58 and kQSnapCacheScheme 43 unchanged (no record shape moved).
 # 2026-12-02, train 0.7.1 (integration/train-071, on main 44a174986 + #968): RE-PIN ONLY, kQSnapCacheScheme unchanged. #979
 #   (SEARCH-KERNEL) re-pinned on its older base (kCacheVersion 57 / kParserVer 358); on this tip the watched text is main's
 #   58/362 plus #979's std:: -> rw::sortutil ordered searches in pythonDispatchedMethodIds, isDeadCandidate, uncalledBody and
@@ -128,6 +239,18 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   scans Markdown and C/C++ string literals for the count-drift facet, and Bash tests for zero-evidence, so a cached snapshot
 #   gains defect-shape sites of two new facets: kQSnapCacheScheme 38 -> 39 in the same diff (41 after the rebase above). kCacheVersion and kParserVer
 #   unchanged (no extraction change). Hash 804f175a7e…b4c2507.
+# 2026-11-26, lane silent-cap2 (on lane/cr-qd3 65289fd62): RE-PINNED with UPDATE_GOLDEN=1. defectSitesOf now also runs the
+#   silent-cap scan over C++ files and resolves its pending sites against the tree's name sets, and defectSiteValue spells
+#   facets 7 and 8 with the extension mark (count-drift's site values move), so a cached snapshot gains sites of a ninth
+#   facet and holds stale count-drift values: kQSnapCacheScheme moves to 42 in the same diff (40 is #743's, 41 #750's). kCacheVersion and
+#   kParserVer unchanged (no extraction change). Hash 60b6637b9d…329c15a6.
+# 2026-11-28, lane silent-cap2 CodeRabbit round 1 (#758, on main 6d8d11fb9): RE-PINNED with UPDATE_GOLDEN=1. The silent-cap
+#   scan's reads moved (a cut site's text is the whole cut expression, a static_assert ties by namespace, std::size of a
+#   runtime container is no limit), all inside the still-unreleased v42 facet, so kQSnapCacheScheme stays 42 (main is at 41;
+#   no v42 blob shipped). kCacheVersion and kParserVer unchanged (kParserVer 354 is main's, #842). Hash 1321c155a1…af7c8b4e.
+# 2026-11-28, lane silent-cap2 CodeRabbit round 2 (#758, on main 6d8d11fb9): RE-PINNED with UPDATE_GOLDEN=1. deserializeSnapshot's
+#   getDefectSites now VALIDATEs each site's facet (a record on an undeclared facet fails the blob as corrupt, so it is recomputed);
+#   the blob shape and what a site means are unchanged, so kQSnapCacheScheme stays 42 (still unreleased). Hash ea304be1bf…5769f963.
 # 2026-11-23, train ge3 rebased onto main 326dec9f4 (#721, lane GE721): RE-PINNED ONCE with UPDATE_GOLDEN=1 from the
 #   rebased build (hash 4e92d58b18…50535f5b). Watched text moved by the train's qd-lessons-2 members (defectSitesOf's shell-cut
 #   counter + legacySite, as on the 11-22 composed tip) on top of main's pin a606e48d5b…2f4e02ec, and by the CR721 fix
@@ -830,7 +953,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   So no entry an older blob can hold means anything different here: what counts as dead, a clone group's
 #   identity and the serialized fields are untouched. The population grows by one zero-valued key per file that
 #   holds a top-level call, and that growth is INERT — a commit that ADDS such a file reports regressions="0"
-#   api-new-surface="0" (measured), because an owner is excluded from isPublicApi, isDeadCandidate, codeLocByNode
+#   api-new-surface="0" (measured), because an owner is excluded from the public-API decision, isDeadCandidate, codeLocByNode
 #   and computeDelta's churn arm, and its metrics are all 0, which is under every bar. Independently, the v14
 #   producer identity (a SHA-256 over every file under src/ and queries/) is folded into qsnapExclHex AND the
 #   sidecar header, so a blob or baseline written by 755f9026 (producer 819ef2bf…) is never named or believed by

@@ -578,12 +578,13 @@ enum class AstWalk : std::uint8_t
 };
 
 // The tags an AstWalk::HandlerShapes group's rows carry: src/handlershape.h emits them, lintrules.h routes the
-// first three to the error-masking kind and the last two to the placeholder kind.
+// first three to the error-masking kind, stub and todo to the placeholder kind, and debug-print to the debug-leftover kind.
 inline constexpr std::string_view kShapeLogOnly     = "log-only";
 inline constexpr std::string_view kShapeRethrowOnly = "rethrow-only";
 inline constexpr std::string_view kShapeFailureDefault = "failure-default";   // error-masking's report-only facet (handlershape.h)
 inline constexpr std::string_view kShapeStub        = "stub";
 inline constexpr std::string_view kShapeTodo        = "todo";
+inline constexpr std::string_view kShapeDebugPrint  = "debug-print";   // the debug-leftover kind (handlershape.h debugPrintRule)
 
 // src/pattern.h owns the compiled form; ingest.h only ever holds a BORROWED pointer to it, so this
 // header stays free of tree-sitter. main.cpp includes pattern.h to build the set and read the
@@ -604,6 +605,12 @@ std::vector<pattern::GrammarRow> supportedPatternGrammars();
 // second copy of kLangTable. nullptr when the extension has no grammar (the caller refuses, never
 // guesses). The ::TSLanguage spelling rides the global-scope forward declaration at the top of this header.
 const ::TSLanguage* sliceGrammarForFile( std::string_view path );
+
+// --dump-graph (#477): the language the CRAWL gave one file path — the same lowerExtensionOf + kLangTable rule (with the
+// .txt-as-reST admission) the crawl applied, so a node's lang= names what was parsed. lintrules.h langOfPath answers for
+// the lint table's CODE languages only and calls every data or document file Unknown. Lang::Unknown for an extension the
+// crawl has no row for.
+Lang crawlLangOfPath( std::string_view path );
 
 // §L3 applicability, in the pattern surface's own terms, counted per grammar OBJECT — the same
 // extension-based (never content-sniffed) convention computeGrammarDisclosure uses for --match, so
