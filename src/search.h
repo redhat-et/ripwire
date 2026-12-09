@@ -1526,6 +1526,49 @@ inline GrepCollection rankGrepSites( const IngestResult& ing, std::vector<std::v
              regexLinesSkipped, facts.engineLineBytesMax, facts.regexStackBytes };
 }
 
+// One site of grepCollectEach's pass 1, tagged with the pattern (its index in `pats`) that found it.
+struct PatternSite
+{
+    std::uint32_t pattern;
+    GrepMatchSite site;
+};
+
+// grepCollectEach's pass 2: rank each pattern's sites, building ONE pattern's per-file table at a time from the pattern-tagged per-file
+// runs (each run is in pattern order, so a cursor per file walks it once). Pattern k's table holds what a [k][f] slot would have held,
+// in the same order, so every collection is byte-identical to the one-table-per-pattern layout. rankGrepSites frees the table it is
+// handed (its rows hold the sites by then), so each pattern gets a fresh one: one table is alive at a time, never patterns x files.
+inline std::vector<GrepCollection> rankEachPattern( const IngestResult& ing, std::size_t patternCount, const std::vector<std::vector<PatternSite>>& perFileSites,
+                                                    const std::vector<char>& perFileAbandoned, const std::vector<std::uint32_t>& perFileSkipped,
+                                                    const GrepPassOneFacts& facts )
+{
+    std::vector<std::uint32_t> hitFiles;   // only a file with a site can hold one for any pattern
+    for( std::uint32_t f = 0; f < perFileSites.size(); ++f )
+    {
+        if( !perFileSites[f].empty() )
+        {
+            hitFiles.push_back( f );
+        }
+    }
+    std::vector<std::size_t>                cursor( perFileSites.size(), 0 );
+    std::vector<std::vector<GrepMatchSite>> table;
+    std::vector<GrepCollection>             out;
+    out.reserve( patternCount );
+    for( std::uint32_t k = 0; k < patternCount; ++k )
+    {
+        table.assign( perFileSites.size(), {} );
+        for( std::uint32_t f : hitFiles )
+        {
+            const std::vector<PatternSite>& run = perFileSites[f];
+            for( ; cursor[f] < run.size() && run[cursor[f]].pattern == k; ++cursor[f] )
+            {
+                table[f].push_back( run[cursor[f]].site );
+            }
+        }
+        out.push_back( rankGrepSites( ing, table, perFileAbandoned, perFileSkipped, facts ) );
+    }
+    return out;
+}
+
 // FOR-SCAN-ONCE: the scan of one or more patterns over the indexed files. Every file is READ ONCE and searched for each pattern in
 // turn, so K literal patterns cost one read of the corpus instead of K (reports/ml-stage0-1113 § FOR-SCAN-ONCE: the read is about 0.6
 // of a scan). result[k] is byte for byte what a scan of pats[k] alone collects: each pattern has its own sites, its own budget and its
@@ -1564,7 +1607,10 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
     const std::unique_ptr<verbfs::GrepSieve> sieve = verbfs::seams().grepSieve != nullptr ? verbfs::seams().grepSieve( ing, pats, regex, noPrefilter ) : nullptr;
 
     // ── pass 1: parallel scan, one worker per hardware thread, one file at a time, every pattern per file ────
-    std::vector<std::vector<std::vector<GrepMatchSite>>> perPatternSites( pats.size(), std::vector<std::vector<GrepMatchSite>>( fileCount ) );   // [k][f] written by exactly one worker
+    // [f]: file f's sites for every pattern, each tagged with its pattern, in pattern order (written by exactly one worker). One slot per
+    // FILE, not per (pattern, file): a frameless --from-trace paste searches up to ~960 patterns, and a patterns x files table of empty
+    // vectors was 1.1 GiB on llvm-project before any site was found (M2 kit 1209 item 35). Pass 2 builds one pattern's table at a time.
+    std::vector<std::vector<PatternSite>>   perFileSites( fileCount );
     std::vector<char>                       perFileAbandoned( regex ? fileCount : 0, 0 );   // slot f: the engine abandoned a match in f
     std::vector<std::uint32_t>              perFileSkipped( regex ? fileCount : 0, 0 );     // slot f: lines too long for the engine in f
     std::atomic<std::size_t>                engineLineBytesMax { 0 };    // every worker stores the SAME value: one settled stack, one pattern
@@ -1582,6 +1628,7 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
             workerDegraded.store( true, std::memory_order_relaxed );
             return;
         }
+        std::vector<GrepMatchSite> scratch;   // this worker's per-(pattern, file) buffer, reused
         try
         {
             for( std::uint32_t f = nextFileId.fetch_add( 1 ); f < fileCount; f = nextFileId.fetch_add( 1 ) )
@@ -1609,8 +1656,13 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
                 }
                 for( std::size_t k = 0; k < pats.size(); ++k )
                 {
-                    const auto [ isAbandoned, linesSkipped ] = grepScanText( text, pats[k], regex ? &reLocal.regex : nullptr, budgetCount, perPatternSites[k][f], linePolicy,
+                    scratch.clear();   // one pattern's sites in this file, as its own [k][f] slot would hold them
+                    const auto [ isAbandoned, linesSkipped ] = grepScanText( text, pats[k], regex ? &reLocal.regex : nullptr, budgetCount, scratch, linePolicy,
                                                                              !wordBounded.empty() && wordBounded[k] != 0 );
+                    for( const GrepMatchSite& site : scratch )
+                    {
+                        perFileSites[f].push_back( { std::uint32_t( k ), site } );
+                    }
                     if( isAbandoned )
                     {
                         perFileAbandoned[f] = 1;
@@ -1652,13 +1704,7 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
     // ── pass 2, per pattern ───────────────────────────────────────────────────────────────────────────
     const GrepPassOneFacts facts{ unreadableCount.load( std::memory_order_relaxed ), workerDegraded.load( std::memory_order_relaxed ),
                                   engineLineBytesMax.load( std::memory_order_relaxed ), regex ? scanStackBytes : 0 };
-    std::vector<GrepCollection> out;
-    out.reserve( pats.size() );
-    for( std::vector<std::vector<GrepMatchSite>>& perFileSites : perPatternSites )
-    {
-        out.push_back( rankGrepSites( ing, perFileSites, perFileAbandoned, perFileSkipped, facts ) );
-    }
-    return out;
+    return rankEachPattern( ing, pats.size(), perFileSites, perFileAbandoned, perFileSkipped, facts );
 }
 
 // FOR-SCAN-ONCE: the literal patterns one block of an answer may scan, read in ONE pass over the corpus. 50 % of --for calls made two
