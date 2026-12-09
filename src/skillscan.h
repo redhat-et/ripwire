@@ -2189,6 +2189,9 @@ struct SkillLineFence
 // GE-SKILLSCAN: the markdown fence tracker scanSkillTextOn walks the body with — which fenced block the scan is inside, changed
 // only by its two named transitions (enterFence, leaveFence). readLine answers a line's membership as the state BEFORE its own marker toggles anything,
 // so the lines BETWEEN the ``` markers read inFence, the opening marker reads false and the closing one true.
+// A closing marker must use the opening marker character, have run length >= the opening run, and carry only trailing
+// horizontal whitespace / CR (mirroring MarkdownFenceTracker in docparse.h); shorter, mismatched, or info-bearing
+// marker lines stay content of the open fence.
 class SkillFenceTracker
 {
 public:
@@ -2205,17 +2208,18 @@ public:
         }
         if( line.size() >= 3 && ( line.compare( 0, 3, "```" ) == 0 || line.compare( 0, 3, "~~~" ) == 0 ) )
         {
+            const char  marker = line.front();
+            std::size_t run    = 3;
+            while( run < line.size() && line[ run ] == marker )
+            {
+                ++run;
+            }
+            const std::string_view rest = line.substr( run );
             if( !m_state.inFence )
             {
-                const char  marker = line.front();
-                std::size_t runEnd = 3;
-                while( runEnd < line.size() && line[ runEnd ] == marker )
-                {
-                    ++runEnd;
-                }
-                enterFence( line.substr( runEnd ) );
+                enterFence( marker, run, rest );
             }
-            else
+            else if( marker == m_openChar && run >= m_openRun && rest.find_first_not_of( " \t\r" ) == std::string_view::npos )
             {
                 leaveFence();
             }
@@ -2224,9 +2228,12 @@ public:
     }
 
 private:
-    // Opening a new fence: its language tag (the text after the marker) decides example vs config vs live.
-    void enterFence( std::string_view langTag ) noexcept
+    // Opening a new fence: record its marker character and run length, and let its language tag (the text after the
+    // marker) decide example vs config vs live.
+    void enterFence( char marker, std::size_t run, std::string_view langTag ) noexcept
     {
+        m_openChar             = marker;
+        m_openRun              = run;
         m_state.inExampleFence = isExampleFenceLang( langTag );
         m_state.inConfigFence  = isConfigFenceLang( langTag );
         m_state.inFence        = true;
@@ -2234,10 +2241,14 @@ private:
     // Closing the current fence.
     void leaveFence() noexcept
     {
-        m_state = SkillLineFence{};
+        m_openChar = 0;
+        m_openRun  = 0;
+        m_state    = SkillLineFence{};
     }
 
     SkillLineFence m_state;
+    char           m_openChar = 0;
+    std::size_t    m_openRun  = 0;
 };
 
 // GE-SKILLSCAN: feed one body line to the whitespace-normalized joined-body INJECTION pass (A4-F12 §3). A phrase split across a
