@@ -68,3 +68,6 @@ perlang	ingest_ruby.h
 # argtypepick.h (lane overload-split): the C++ argument-type overload pick (graph.h B2.3), C++ overload resolution only.
 perlang	argtypepick.h
 perlang	pyscopepin.h
+# gomethodset.h (lane go-dispatch, BRIEF-5 PR2): Go method sets and Go signature reading (GoMethodSets, GoSigReader), reached only
+#   through langFacts(lang).methodSetDispatch; its five `Lang::Go` symbol filters are the file's point. Shared files add none.
+perlang	gomethodset.h
