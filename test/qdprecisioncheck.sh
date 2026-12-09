@@ -8,7 +8,8 @@
 #     `///` and `//!`; `///` in C++, CUDA, Metal, Swift, C# and Dart; Go `//`; Ruby `#` and `=begin`; Lua `---` and `--[[ ]]`;
 #     GDScript `##`; Bash `#`; Clojure's docstring and `;;`), grown from 5 to 70 statements; the row's was=/now= must be the code
 #     lines exactly. (VN) a string that is NOT a docstring (an assignment's value, a call argument, a string after a statement)
-#     still counts as code.
+#     still counts as code. (VQ) a bracket inside a quoted default (`def f(x="(")`) does not hold the header open: the docstring
+#     after it is left out, and a docstring-only edit makes no row.
 # (2) WRAPPER-FAMILY. Adding one parameter to one `@mcp.tool()` forwarder made six GATING duplication rows against its sibling
 #     forwarders (sim 80-93): the shared text was the signature, the forwarded arguments and two calls to existing helpers. A group
 #     of DECORATED THIN FORWARDERS to different targets (cloneidiom.h) is now minor, why="thin forwarders, different targets":
@@ -127,6 +128,25 @@ else
     seen=$(( seen + 1 ))
     case "$r" in *' now="79"'*) ok "(VN) every non-docstring string line counted: now=79";; *) no "(VN) want now=79 (def, x = 1, 6 string and call lines, 70 statements, return), got: $r";; esac
 fi
+
+echo "── (VQ) a bracket inside a quoted default does not hold the header open (CodeRabbit #1018)"
+# f's header holds "(" in a string default and grows 5 -> 70 statements: its row must count code lines only (now=72). g's header
+# holds '[' and only its docstring grows: no verbosity row at all. Red on a quote-blind bracket count: the docstring reads as code.
+VQ="$TMP/vq"; mkdir -p "$VQ"
+( cd "$VQ" && git init -q . && git config user.email t@t && git config user.name t && git config commit.gpgsign false ) || { echo "git fixture setup failed"; exit 2; }
+vq(){ printf 'def f(x="("):\n    """F doc.\n'; rep "$2" '    F line %s.\n'; printf '    """\n'; rep "$1" '    x = x + %s\n'; printf '    return x\n\n\n'
+      printf "def g(y='['):\n    \"\"\"G doc.\n"; rep "$3" '    G line %s.\n'; printf '    """\n'; rep 20 '    y = y + %s\n'; printf '    return y\n'; }
+vq 5 10 10 >"$VQ/q.py"; ( cd "$VQ" && git add -A && git commit -qm base ) || exit 2
+vq 70 79 79 >"$VQ/q.py"; ( cd "$VQ" && git add -A && git commit -qm head ) || exit 2
+VQOUT="$( "$BIN" "$VQ" --quality-delta=HEAD~1..HEAD --no-cache --quality-kinds=verbosity 2>/dev/null )"   # status: exits 0 or 2 by design; the rows are the verdict
+r="$( printf '%s' "$VQOUT" | tr '<' '\n' | grep '^r kind="verbosity"' | grep 'sym="f"' )"   # status: an empty r FAILs below
+if [ -z "$r" ]; then no "(VQ) no verbosity row for f() — the arm is vacuous"
+else
+    seen=$(( seen + 1 ))
+    case "$r" in *' was="7"'*' now="72"'*) ok "(VQ) f(x=\"(\"): was=7 now=72, its docstring left out";; *) no "(VQ) f(x=\"(\"): want was=7 now=72 (def, statements, return), got: $r";; esac
+fi
+rg="$( printf '%s' "$VQOUT" | tr '<' '\n' | grep '^r kind="verbosity"' | grep 'sym="g"' )"   # status: an empty rg is the pass
+if [ -z "$rg" ]; then ok "(VQ) g(y='['): a docstring-only edit makes no verbosity row"; else no "(VQ) g(y='['): a docstring-only edit made a verbosity row: $rg"; fi
 
 # ── (W) the forwarder family ─────────────────────────────────────────────────────────────────────────────────────────────────
 # Every (W) repo commits two forwarders at the base and adds a third at the head: a new member set beside existing members, so
@@ -296,7 +316,7 @@ case "$FULL1" in
 esac
 
 echo "── (C) premise count"
-want=$(( $( echo $VLANGS | wc -w ) + 1 + 5 + 6 ))
+want=$(( $( echo $VLANGS | wc -w ) + 1 + 1 + 5 + 6 ))
 if [ "$seen" -eq "$want" ]; then ok "(C) all $want arms found their rows"; else no "(C) $seen of $want arms found their rows"; fi
 
 echo

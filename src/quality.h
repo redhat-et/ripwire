@@ -2326,13 +2326,28 @@ inline std::string_view beforeHashComment( std::string_view t ) noexcept
     return t;
 }
 
-// Opening minus closing brackets on a line (a multi-line header closes when this sums to 0).
+// Opening minus closing brackets on a line outside quoted strings (a multi-line header closes when this sums to 0), so a
+// default like `x="("` never holds the header open.
 inline int bracketBalance( std::string_view t ) noexcept
 {
-    int depth = 0;
-    for( const char c : t )
+    int  depth = 0;
+    char quote = 0;
+    for( std::size_t k = 0; k < t.size(); ++k )
     {
-        depth += ( c == '(' || c == '[' || c == '{' ) ? 1 : ( c == ')' || c == ']' || c == '}' ) ? -1 : 0;
+        const char c = t[k];
+        if( quote != 0 )
+        {
+            quote = c == quote ? char( 0 ) : quote;
+            k += c == '\\' ? 1 : 0;
+        }
+        else if( c == '"' || c == '\'' )
+        {
+            quote = c;
+        }
+        else
+        {
+            depth += ( c == '(' || c == '[' || c == '{' ) ? 1 : ( c == ')' || c == ']' || c == '}' ) ? -1 : 0;
+        }
     }
     return depth;
 }
