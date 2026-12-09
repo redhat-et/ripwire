@@ -36,6 +36,7 @@
 #include "mcpindex.h"           // gitHeadMoveToken / statOf — the spawn-free ref-state token for "sha unknown" rows
 #include "infra/gitblob.h"     // blobOid — git's blob id of the CURRENT bytes, computed without a git child
 #include "infra/sortutil.h"    // lowerBound — the house ordered search (searchcallcheck)
+#include "pathguard.h"         // readWholeBeneathNoFollow — the no-follow, non-blocking, capped read of a noted path
 
 #include <algorithm>
 #include <cstdint>
@@ -64,12 +65,12 @@ struct StaleProbe
     std::vector<std::pair<std::uint32_t, std::uint32_t>>     spans;        // current def byte spans; empty ⇒ a FILE target
     bool                                                     isSymbol = false;
     std::string                                              curOid;       // blob id of the file's current bytes
-    std::string                                              key;          // cache key: sha \t target \t curOid
+    std::string                                              key;          // cache key: sha \t target \t path \t curOid
     StaleVerdict                                             verdict = StaleVerdict::Unchecked;
     bool                                                     open = false; // asked of git this run (the record had no row)
 };
 
-inline constexpr std::string_view kStaleCacheHeader = "# ripwire notestale v1: <sha>\\t<target>\\t<current blob id>\\t<0 fresh|1 stale|2 sha unknown here>";
+inline constexpr std::string_view kStaleCacheHeader = "# ripwire notestale v2: <sha>\\t<target>\\t<path>\\t<current blob id>\\t<0 fresh|1 stale|2 sha unknown here>";
 inline constexpr std::size_t      kStaleCacheMaxRows = 4096;   // a blow-up guard: past it only this run's rows are kept
 
 inline std::string staleCachePath( const std::string& root )
@@ -131,15 +132,13 @@ inline void writeStaleCache( const std::string& path, StaleCacheRows rows, const
     }
 }
 
+// A noted path comes from a committed notes file, so it is untrusted: read it root-anchored, never through a symlink, never
+// blocking (a FIFO or device is refused at the open), and never past kMaxBlobBytes (an old blob that large gets no verdict
+// either). False = not checked.
 inline bool readCurrentFile( const std::string& root, const std::string& rel, std::string& out )
 {
-    std::ifstream in( root + "/" + rel, std::ios::binary );
-    if( !in )
-    {
-        return false;
-    }
-    out.assign( std::istreambuf_iterator<char>( in ), std::istreambuf_iterator<char>() );
-    return !in.bad();
+    const std::string abs = root.ends_with( '/' ) ? root + rel : root + "/" + rel;
+    return rw::pathguard::readWholeBeneathNoFollow( root, abs, out, crossref::kMaxBlobBytes );
 }
 
 // The per-run counters RIPWIRE_STATS=1 prints (`ripwire: stats notestale …`): how much of the check ran, so a gate can
@@ -349,7 +348,7 @@ private:
             it = current.emplace( p.path, std::move( bytes ) ).first;
         }
         p.curOid = gitblob::blobOid( it->second );
-        p.key    = notes[ p.note ].sha + "\t" + notes[ p.note ].target + "\t" + p.curOid;
+        p.key    = notes[ p.note ].sha + "\t" + notes[ p.note ].target + "\t" + p.path + "\t" + p.curOid;
         return true;
     }
 
@@ -408,7 +407,7 @@ private:
     // A text blob was not served for this name. "Missing" is a path absent from a commit this clone HAS (stale: what the
     // note describes did not exist there), or a commit this clone does not have (a note from an unfetched branch): one
     // `rev-parse --verify` tells them apart, asked only here (a rare shape) and recorded either way. Not in the blob batch:
-    // a commit object there is a non-blob whose payload streamBlobs does not consume. Binary/oversized: no verdict.
+    // a commit object there would be a non-blob reply, which answers nothing. Binary/oversized: no verdict.
     void decideMissing( StaleProbe& p )
     {
         const std::string& sha  = notes[ p.note ].sha;
@@ -416,6 +415,10 @@ private:
         p.verdict = have ? StaleVerdict::Stale : StaleVerdict::Unchecked;
         newRows.emplace_back( have ? p.key : refKey( p ), p.verdict );
     }
+
+    // `<sha>:./<path>`: git resolves a `./` path from the -C directory (the analysis root), where a bare `<sha>:<path>`
+    // resolves from the repository top and misses every note under a subdirectory root. A missing reply echoes this spelling.
+    std::string gitObjectName( const StaleProbe& p ) const { return notes[ p.note ].sha + ":./" + p.path; }
 
     void askGit()
     {
@@ -425,7 +428,7 @@ private:
             p.open = !p.curOid.empty() && p.verdict == StaleVerdict::Unchecked && ( !p.isSymbol || !p.spans.empty() ) && findStaleRow( cached, p.key ) == nullptr;
             if( p.open )
             {
-                ask.push_back( notes[ p.note ].sha + ":" + p.path );
+                ask.push_back( gitObjectName( p ) );
             }
         }
         std::sort( ask.begin(), ask.end() );
@@ -452,7 +455,7 @@ private:
         const bool answered = !st.startFailed && !st.endedEarly;
         for( StaleProbe& p : probes )
         {
-            const std::string name = notes[ p.note ].sha + ":" + p.path;
+            const std::string name = gitObjectName( p );
             const auto        it   = p.open ? old.find( name ) : old.end();
             if( it != old.end() )
             {

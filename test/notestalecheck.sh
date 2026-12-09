@@ -18,6 +18,11 @@
 #   every run's exit status is checked, so an absence arm cannot pass on a crash
 #   (F) the warm path: with the verdict record warm and the target files unchanged, a --for run starts exactly as many
 #       git children as the same run on a sidecar with no stamped notes (RIPWIRE_STATS=1 git_spawns=)
+#   (I) a subdirectory analysis root: unchanged targets read unmarked, an edited one stale
+#   (J) a FIFO at a noted path: the run exits 0 under an alarm and the note is served unchecked
+#   (K) a directory note and a was-a-tree note (a non-blob git reply) leave a later unchanged file unmarked
+#   (L) a path absent at the note's sha reads stale, with or without a space in it
+#   (M) after a rename, the warm verdict record answers what --no-cache answers
 #
 # Operates on a private temp git repo. Usage: bash test/notestalecheck.sh [BIN]
 
@@ -144,6 +149,85 @@ H2="$( runc --notes )"
 noteline "$H2" 'note from a commit fetched later' | grep -qF "stale=\"1\" changed_since=\"${OSHA:0:7}\"" \
     && ok "(H) after the fetch the recorded 'unknown' verdict is re-asked: the note is stale" \
     || no "(H) the recorded 'sha unknown' verdict survived the fetch: $( noteline "$H2" 'note from a commit fetched later' )"
+
+# ── (I)-(M): CodeRabbit round 2 on #1018 — each arm counts the notes it judged and FAILS on zero ──────────────────────
+# a fresh repo per arm; every run is bounded by an alarm (a blocking read must fail the arm, never hang the gate)
+newrepo(){ d="$WORK/$1"; mkdir -p "$d"; ( cd "$d" && git init -q && git config user.email t@t && git config user.name t \
+    && git config commit.gpgsign false ); printf '%s' "$d"; }
+commit(){ ( cd "$1" && git add -A && git commit -qm "$2" >/dev/null 2>&1 ); git -C "$1" rev-parse HEAD; }
+# rt DIR ARGS...: run the binary in DIR under a 30 s alarm; a non-zero exit is recorded (rc 142 = the alarm fired)
+rt(){ d="$1"; shift; ( cd "$d" && perl -e 'alarm shift; exec @ARGV' 30 "$BIN" "$@" 2>/dev/null ); r=$?; [ "$r" = 0 ] || echo "rc=$r: ${d##*/} $*" >> "$CRASH"; return 0; }
+notes_of(){ printf '%s' "$1" | grep -oE '<note [^>]*>(<!\[CDATA\[)?[^<]*' ; }
+judged(){ notes_of "$1" | grep -c 'sha="' | tr -d ' '; }
+note_text(){ notes_of "$1" | grep 'sha="' | grep -F "[$2"; }   # the stamped note whose text starts with $2 (CDATA)
+
+# (I) a subdirectory analysis root: git must resolve the note's path from the root, not from the repository top
+RI="$( newrepo subroot )"; mkdir -p "$RI/lib"
+printf 'int f( int x ) { return x + 1; }\n' > "$RI/lib/a.cpp"; printf 'int g( int y ) { return y; }\n' > "$RI/lib/b.cpp"
+SI="$( commit "$RI" init )"
+printf '# ripwire field notes v1\na.cpp\t2026-12-08\tsubroot file note\t%s\tmain\nf\t2026-12-08\tsubroot symbol note\t%s\tmain\n' "$SI" "$SI" > "$RI/lib/.ripwire_notes"
+I1="$( rt "$RI" lib --no-cache --notes )"; nI="$( judged "$I1" )"
+if [ "$nI" -lt 2 ]; then no "(I) subdirectory root: judged $nI stamped notes (want 2)"
+elif notes_of "$I1" | grep -q 'stale="1"'; then no "(I) subdirectory root: an unchanged target reads stale: $( notes_of "$I1" | grep 'stale="1"' | head -1 )"
+else ok "(I) subdirectory root: $nI stamped notes on unchanged targets, none stale"; fi
+printf 'int f( int x ) { return x + 2; }\n' > "$RI/lib/a.cpp"
+I2="$( rt "$RI" lib --no-cache --notes )"
+note_text "$I2" 'subroot file note' | grep -qF "stale=\"1\" changed_since=\"${SI:0:7}\"" \
+    && ok "(I) subdirectory root: an edited target still reads stale (the check ran)" \
+    || no "(I) subdirectory root: the edited file's note lacks stale=\"1\": $( note_text "$I2" 'subroot file note' )"
+
+# (J) a FIFO at a noted path: the read never blocks, the note is served unchecked, and the run exits 0 in time
+RJ="$( newrepo fifo )"
+printf 'int fx( int x ) { return x; }\n' > "$RJ/x.cpp"; printf 'int k( int x ) { return x; }\n' > "$RJ/k.cpp"
+SJ="$( commit "$RJ" init )"
+rm -f "$RJ/x.cpp"; mkfifo "$RJ/x.cpp"
+printf '# ripwire field notes v1\nx.cpp\t2026-12-08\tfifo note\t%s\tmain\n' "$SJ" > "$RJ/.ripwire_notes"
+J1="$( cd "$RJ" && perl -e 'alarm shift; exec @ARGV' 30 "$BIN" . --no-cache --notes 2>/dev/null )"; rJ=$?
+nJ="$( judged "$J1" )"
+if [ "$rJ" != 0 ]; then no "(J) a FIFO at a noted path: --notes exited rc=$rJ (142 = blocked until the alarm)"
+elif [ "$nJ" -lt 1 ]; then no "(J) a FIFO at a noted path: judged $nJ stamped notes (want 1)"
+elif note_text "$J1" 'fifo note' | grep -q 'stale='; then no "(J) a FIFO at a noted path was judged: $( note_text "$J1" 'fifo note' )"
+else ok "(J) a FIFO at a noted path: exit 0 in time, $nJ note served unchecked"; fi
+
+# (K) a non-blob reply before an unchanged file: the batch must stay aligned. K1: a note on a path that is a directory now;
+#     K2: a note on a path that was a directory at the note's sha and is a regular file now (git answers a tree)
+RK="$( newrepo nonblob )"; mkdir -p "$RK/lib" "$RK/d.cpp"
+printf 'int z( int x ) { return x; }\n' > "$RK/z.cpp"; printf 'int l( int x ) { return x; }\n' > "$RK/lib/l.cpp"; printf 'int dd;\n' > "$RK/d.cpp/in.cpp"
+SK="$( commit "$RK" init )"
+rm -rf "$RK/d.cpp"; printf 'int now( int x ) { return x; }\n' > "$RK/d.cpp"
+printf '# ripwire field notes v1\nlib\t2026-12-08\tdirectory note\t%s\tmain\nd.cpp\t2026-12-08\twas-a-tree note\t%s\tmain\nz.cpp\t2026-12-08\tunchanged z note\t%s\tmain\n' "$SK" "$SK" "$SK" > "$RK/.ripwire_notes"
+K1="$( rt "$RK" . --no-cache --notes )"; nK="$( judged "$K1" )"
+if [ "$nK" -lt 3 ]; then no "(K) non-blob replies: judged $nK stamped notes (want 3)"
+elif note_text "$K1" 'unchanged z note' | grep -q 'stale='; then no "(K) a non-blob reply misaligned the batch: the unchanged z.cpp reads $( note_text "$K1" 'unchanged z note' )"
+else ok "(K) a directory note and a was-a-tree note leave the unchanged z.cpp unmarked ($nK notes judged)"; fi
+
+# (L) a path with a space that did not exist at the note's sha: the missing reply is matched whole, so the note reads stale
+RL="$( newrepo spacepath )"
+printf 'int z( int x ) { return x; }\n' > "$RL/z.cpp"
+SL="$( commit "$RL" init )"
+printf 'int s( int x ) { return x; }\n' > "$RL/new file.cpp"; printf 'int n( int x ) { return x; }\n' > "$RL/newfile.cpp"
+printf '# ripwire field notes v1\nnew file.cpp\t2026-12-08\tspace note\t%s\tmain\nnewfile.cpp\t2026-12-08\tnospace note\t%s\tmain\n' "$SL" "$SL" > "$RL/.ripwire_notes"
+L1="$( rt "$RL" . --no-cache --notes )"; nL="$( judged "$L1" )"
+if [ "$nL" -lt 2 ]; then no "(L) missing paths: judged $nL stamped notes (want 2)"
+else
+    for n in 'space note' 'nospace note'; do
+        note_text "$L1" "$n" | grep -qF "stale=\"1\" changed_since=\"${SL:0:7}\"" && ok "(L) a path absent at the sha reads stale: $n" \
+            || no "(L) a path absent at the sha lacks stale=\"1\" ($n): $( note_text "$L1" "$n" )"
+    done
+fi
+
+# (M) a rename: the warm verdict record answers exactly what --no-cache answers (the verdict key carries the path)
+RM="$( newrepo rename )"
+printf 'int f( int x ) { return x + 1; }\n' > "$RM/a.cpp"; printf 'int h( int x ) { return x; }\n' > "$RM/c.cpp"
+SM="$( commit "$RM" init )"
+printf '# ripwire field notes v1\nf\t2026-12-08\tbare f note\t%s\tmain\n' "$SM" > "$RM/.ripwire_notes"
+rt "$RM" . --notes >/dev/null                      # warm the verdict record on a.cpp
+git -C "$RM" mv a.cpp b.cpp
+M_WARM="$( rt "$RM" . --notes )"; M_COLD="$( rt "$RM" . --no-cache --notes )"
+nM="$( judged "$M_COLD" )"; wM="$( note_text "$M_WARM" 'bare f note' )"; cM="$( note_text "$M_COLD" 'bare f note' )"
+if [ "$nM" -lt 1 ] || [ -z "$wM" ]; then no "(M) rename: judged $nM stamped notes cold, warm note '${wM:-absent}' (want 1 each)"
+elif [ "$wM" = "$cM" ]; then ok "(M) rename: the warm note equals --no-cache ($( printf '%s' "$cM" | grep -oE 'stale="[01]"' || echo unmarked ))"
+else no "(M) rename: warm '$wM' != --no-cache '$cM'"; fi
 
 if [ -s "$CRASH" ]; then no "a run exited non-zero: $( tr '\n' ';' < "$CRASH" )"; else ok "every run exited 0"; fi
 
