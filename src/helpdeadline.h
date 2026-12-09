@@ -246,7 +246,8 @@ inline void appendMeterRow( const std::string& rootKey, const MeterRow& row )
 struct ChildSession
 {
     bool              active = false;
-    int               downFd = -1;   // the parent writes 'D' here at the overrun; EOF means the parent is gone
+    int               downFd = -1;   // the parent writes 'D' here at the overrun, 'A' once it relayed a released answer; EOF means the parent is gone
+    int               upFd   = -1;   // after 'S': 'R' + the exit code here hands the answer over early (releaseAnswer)
     int               lockFd = -1;   // the inherited warm lock: open (flock held) until this process exits
     int               deadlineMs = 0;
     std::string       statusPath;
@@ -269,7 +270,8 @@ inline void noteIndexedFiles( std::size_t count ) noexcept
 }
 
 // Was this child's answer abandoned? The parent writes 'D' at the overrun and then exits; a parent killed by the
-// harness writes nothing, and the pipe reads as EOF. Either is "deferred". Nothing readable yet = in time.
+// harness writes nothing, and the pipe reads as EOF. Either is "deferred". Nothing readable yet = in time, and so is
+// 'A': the parent relayed an answer this child released early (releaseAnswer) and exited before this child finished.
 inline bool parentDeferred( int downFd )
 {
     os::pollfd ready = { downFd, POLLIN, 0 };
@@ -277,8 +279,40 @@ inline bool parentDeferred( int downFd )
     {
         return false;
     }
-    char byte = 0;
-    return os::read( downFd, &byte, 1 ) >= 0;   // 'D' (1 byte) or EOF (0): both mean nobody is waiting for this answer
+    char       byte = 0;
+    const auto got  = os::read( downFd, &byte, 1 );
+    return got >= 0 && !( got == 1 && byte == 'A' );   // 'D' (1 byte) or EOF (0): nobody is waiting for this answer
+}
+
+// Is this process a deadline child (the verb runs here, the parent relays)? False on every plain run.
+inline bool inDeadlineChild() noexcept
+{
+    return childSession().active;
+}
+
+// THE EARLY HAND-OFF (CodeRabbit #1018 [28]). The answer is complete on stdout, and what is left is cost, never content
+// (the warm snapshot's finalization). Without this the parent relays only once both pipes close, at this process's
+// exit, so an answer that was ready in time could still become an abstention. 'R' and the exit code go up the started
+// pipe, then stdout and stderr move onto /dev/null: the parent reads EOF and relays now. Anything this process prints
+// afterwards is discarded. A no-op in every process but a deadline child, and once per child.
+inline void releaseAnswer( int rc )
+{
+    ChildSession& s = childSession();
+    if( !s.active || s.upFd < 0 )
+    {
+        return;
+    }
+    std::fflush( stdout );
+    std::fflush( stderr );
+    const char released[ 2 ] = { 'R', static_cast<char>( static_cast<std::uint8_t>( rc ) ) };
+    (void)os::write_nosigpipe( s.upFd, released, sizeof( released ) );   // a parent already gone: EPIPE, never SIGPIPE
+    os::close( s.upFd );
+    s.upFd = -1;
+    if( const pathguard::OwnedFd devNull( os::open( "/dev/null", O_WRONLY | O_CLOEXEC ) ); devNull.valid() )
+    {
+        os::dup2( devNull.get(), STDOUT_FILENO );
+        os::dup2( devNull.get(), STDERR_FILENO );
+    }
 }
 
 // Called once, with the verb's final exit code, at the end of main. A no-op in every process but a deadline child.
@@ -297,6 +331,11 @@ inline void finishChild( int rc )
         appendMeterRow( s.rootKey, MeterRow{ "warm-done", "finished", s.deadlineMs, ms, rc, s.files } );
     }
     os::close( s.downFd );
+    if( s.upFd >= 0 )
+    {
+        os::close( s.upFd );
+        s.upFd = -1;
+    }
 }
 
 // ── the parent's side ────────────────────────────────────────────────────────────────────────────────────────────
@@ -407,7 +446,7 @@ inline void becomeChild( ChildPipes& pipes, pathguard::OwnedFd& lock, const Warm
     s.startedUnix   = unixNow();
     writeStatus( s.statusPath, WarmStatus{ "running", (long long)os::getpid(), s.startedUnix, -1, -1, -1 } );
     (void)os::write( pipes.upW.get(), "S", 1 );
-    pipes.upW.reset( -1 );
+    s.upFd = pipes.upW.release();   // stays open for releaseAnswer's 'R'; close-on-exec, so no git child holds it
 
     // test-only: a slow index on a tiny fixture (see the header comment)
     if( const char* const delay = std::getenv( "RIPWIRE_TEST_HELPTASK_DELAY_MS" ); delay != nullptr && *delay != '\0' )
@@ -446,21 +485,76 @@ inline bool relayOnce( pathguard::OwnedFd& fd, std::string* keep, std::FILE* for
     return true;
 }
 
+// What the child said up the started pipe: 'S' (in its own session), then, if it released its answer early, 'R' and the
+// exit code (releaseAnswer). EOF closes the pipe.
+struct ChildSignals
+{
+    bool               started     = false;
+    bool               codeIsNext  = false;   // 'R' arrived; its exit code byte has not
+    std::optional<int> releasedRc;            // the exit code of an answer released before the child exits
+};
+
+inline void readChildSignals( ChildPipes& pipes, ChildSignals& sig )
+{
+    char       buf[ 16 ];
+    const auto got = os::read( pipes.upR.get(), buf, sizeof( buf ) );
+    if( got <= 0 )
+    {
+        if( got < 0 && errno == EINTR )
+        {
+            return;
+        }
+        pipes.upR.reset( -1 );
+        return;
+    }
+    for( std::size_t i = 0; i < std::size_t( got ); ++i )
+    {
+        if( sig.codeIsNext )
+        {
+            sig.releasedRc = int( static_cast<std::uint8_t>( buf[ i ] ) );
+            sig.codeIsNext = false;
+        }
+        else if( buf[ i ] == 'S' )
+        {
+            sig.started = true;
+        }
+        else if( buf[ i ] == 'R' )
+        {
+            sig.codeIsNext = true;
+        }
+    }
+}
+
+// After both relay pipes closed: a child that released its answer wrote 'R' and its exit code BEFORE it closed them, so
+// they are already readable here; a child that exited reads EOF. Nothing readable = no release.
+inline void drainChildSignals( ChildPipes& pipes, ChildSignals& sig )
+{
+    while( pipes.upR.valid() && !sig.releasedRc )
+    {
+        os::pollfd up = { pipes.upR.get(), POLLIN, 0 };
+        if( os::poll( &up, 1, 0 ) <= 0 || up.revents == 0 )
+        {
+            return;
+        }
+        readChildSignals( pipes, sig );
+    }
+}
+
 // Relay until the child closes stdout and stderr, or the deadline passes. stderr is forwarded as it arrives; stdout is
-// held, so an abandoned answer never reaches the caller half-printed. True = the child finished in time.
-// One poll's worth: a closed descriptor (-1) polls as nothing, and revents != 0 covers POLLIN and POLLHUP (EOF) alike.
-inline void drainReady( const os::pollfd ( &fds )[ 3 ], ChildPipes& pipes, std::string& out, bool& started )
+// held, so an abandoned answer never reaches the caller half-printed. True = the child finished (or released its answer)
+// in time. One poll's worth: a closed descriptor (-1) polls as nothing, and revents != 0 covers POLLIN and POLLHUP (EOF)
+// alike.
+inline void drainReady( const os::pollfd ( &fds )[ 3 ], ChildPipes& pipes, std::string& out, ChildSignals& sig )
 {
     if( fds[ 0 ].revents != 0 ) { relayOnce( pipes.outR, &out, nullptr ); }
     if( fds[ 1 ].revents != 0 ) { relayOnce( pipes.errR, nullptr, stderr ); }
     if( pipes.upR.valid() && fds[ 2 ].revents != 0 )
     {
-        started = true;
-        pipes.upR.reset( -1 );
+        readChildSignals( pipes, sig );
     }
 }
 
-inline bool relayUntil( ChildPipes& pipes, std::string& out, bool& started, Clock::time_point deadline )
+inline bool relayUntil( ChildPipes& pipes, std::string& out, ChildSignals& sig, Clock::time_point deadline )
 {
     while( pipes.outR.valid() || pipes.errR.valid() )
     {
@@ -475,7 +569,7 @@ inline bool relayUntil( ChildPipes& pipes, std::string& out, bool& started, Cloc
         }
         if( n > 0 )
         {
-            drainReady( fds, pipes, out, started );
+            drainReady( fds, pipes, out, sig );
         }
         else if( left == 0 )
         {
@@ -502,11 +596,27 @@ inline std::optional<int> relayChild( ChildPipes& pipes, long long childPid, Clo
     pipes.errW.reset( -1 );
     pipes.upW.reset( -1 );
     pipes.downR.reset( -1 );
-    std::string out;
-    bool        started = false;
-    if( !relayUntil( pipes, out, started, deadline ) )
+    std::string  out;
+    ChildSignals sig;
+    if( !relayUntil( pipes, out, sig, deadline ) )
     {
+        if( sig.started )
+        {
+            pipes.upR.reset( -1 );   // handOffChild waits on an open upR for an 'S' that already came
+        }
         return std::nullopt;
+    }
+    drainChildSignals( pipes, sig );
+    if( sig.releasedRc )
+    {
+        // The child goes on finishing (its snapshot) after this process exits: 'A' tells its finishChild that the answer
+        // was relayed in time, so it records no warm-done row.
+        (void)os::write_nosigpipe( pipes.downW.get(), "A", 1 );
+        pipes.downW.reset( -1 );
+        pipes.upR.reset( -1 );
+        std::fwrite( out.data(), 1, out.size(), stdout );
+        std::fflush( stdout );
+        return *sig.releasedRc;
     }
     int       status = 0;
     os::pid_t reaped = -1;

@@ -34,10 +34,17 @@
 #        and the gate SIGKILLs the parent at N + 1 s, as a harness timeout does) still leaves an indexing child: it
 #        finishes (state=finished rc=0) and the root's cache exists. Red on 3b0103d5f, which read the cold facts
 #        BEFORE the fork, so the kill left no child and the next prompt was cold again (CodeRabbit #1018 [11])
+#   (P)  an answer that is ready in time is relayed before the warm snapshot is finalized: with the finalization held
+#        6 s (the test-only RIPWIRE_TEST_SNAPSHOT_FINISH_DELAY_MS knob) a warm call answers by N, byte-identical to the
+#        plain run, with no deferred and no warm-done row, and the child still finishes (state=finished rc=0). Premise:
+#        a plain run with a 2.5 s finalization delay takes at least 2.5 s (the knob is live on this path). Red on
+#        3b0103d5f, whose parent relayed only after the child exited (CodeRabbit #1018 [28])
 #   (I), (J) and (K) are red on f9079aa56 (before the CodeRabbit round 1 fixes on #598); (K) there exits 141: the
 #        parent's 'D' to a child that had already exited raised SIGPIPE (os::write_nosigpipe now).
 #
 # TEST KNOB, test-only: RIPWIRE_TEST_HELPTASK_DELAY_MS=N makes the deadline child sleep N ms before the verb runs.
+# TEST KNOB, test-only: RIPWIRE_TEST_SNAPSHOT_FINISH_DELAY_MS=N makes the warm snapshot's finalization (main.cpp
+# finishWarmSnapshot) sleep N ms, on any run that finalizes one; (P) uses it.
 # Each arm runs under its own TMPDIR (the cache dir) and RIPWIRE_HOME (the meter log) inside a private temp tree.
 # Usage:  test/helptaskdeadlinecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/helptaskdeadlinecheck.sh
 
@@ -426,6 +433,27 @@ elif [ -n "$st" ] && grep -q '^state=finished' "$st" && grep -q '^rc=0' "$st" &&
     ok "(O) the parent killed mid-facts (N=$N, killed at $(( N / 1000 + 1 )) s) left an indexing child: state=finished rc=0, $blobs cache blob"
 else
     no "(O) the parent killed mid-facts left no finished child: status '$( tr '\n' ' ' <"$st" 2>/dev/null )', blobs $blobs"
+fi
+
+# ── (P) an in-time answer is relayed before the snapshot is finalized ────────────────────────────────────────────
+fresh_env p
+"$BIN" "$WORK/repo" --help-task="$TASK_NAMED" >"$E/p.plain" 2>/dev/null   # warm: the parse cache and the snapshot exist
+t0=$( now_ms )
+RIPWIRE_TEST_SNAPSHOT_FINISH_DELAY_MS=2500 "$BIN" "$WORK/repo" --help-task="$TASK_NAMED" >/dev/null 2>&1
+t1=$( now_ms ); pwall=$(( t1 - t0 ))
+N=2000
+t0=$( now_ms )
+RIPWIRE_TEST_SNAPSHOT_FINISH_DELAY_MS=6000 "$BIN" "$WORK/repo" --help-task="$TASK_NAMED" --deadline-ms=$N >"$E/p.out" 2>/dev/null; rc=$?; note_rc $rc
+t1=$( now_ms ); wall=$(( t1 - t0 ))
+wait_children "$TMPDIR" || no "(P) the child never finished"
+st="$( status_file "$TMPDIR" )"
+if [ "$pwall" -lt 2500 ] || [ ! -s "$E/p.plain" ]; then
+    no "(P) zero-evidence premise: a plain run with a 2500 ms finalization delay took ${pwall} ms (the knob is not live), or the plain answer is empty"
+elif [ "$rc" = 0 ] && cmp -s "$E/p.plain" "$E/p.out" && [ "$wall" -lt "$N" ] && [ "$( rows deferred )" = 0 ] && [ "$( rows warm-done )" = 0 ] \
+     && [ -n "$st" ] && grep -q '^state=finished' "$st" && grep -q '^rc=0' "$st"; then
+    ok "(P) a 6 s finalization never costs an in-time answer: relayed in ${wall} ms (N=$N), byte-identical, no deferred or warm-done row; the child finished"
+else
+    no "(P) slow finalization: exit $rc in ${wall} ms (N=$N), deferred rows $( rows deferred ), warm-done rows $( rows warm-done ), status '$( tr '\n' ' ' <"$st" 2>/dev/null )', stdout $( head -c 200 "$E/p.out" )"
 fi
 
 # ── (L) each prompt hook's deadline fits the timeout skills/install.sh registers for it ─────────────────────────

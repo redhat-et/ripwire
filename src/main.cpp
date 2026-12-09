@@ -3374,12 +3374,27 @@ static rw::Graph graphFromWarmSnapshot( rw::warmsnap::Session& snap, const rw::I
 
 // Write what this run learned, and — under RIPWIRE_SNAPSHOT_STATS — say which stages it did not repeat. stderr only,
 // env-gated, and its own variable: RIPWIRE_CACHE_STATS consumers compare that stream between cached and uncached runs.
+// TEST KNOB, test-only (test/helptaskdeadlinecheck.sh (P)): RIPWIRE_TEST_SNAPSHOT_FINISH_DELAY_MS=N makes the
+// snapshot's finalization sleep N ms, so a gate can build a slow one on a tiny fixture.
+static void testSnapshotFinishDelay()
+{
+    if( const char* const delay = std::getenv( "RIPWIRE_TEST_SNAPSHOT_FINISH_DELAY_MS" ); delay != nullptr && *delay != '\0' )
+    {
+        const long long ms = std::strtoll( delay, nullptr, 10 );
+        if( VALIDATE( ms > 0 && ms <= 600000, "RIPWIRE_TEST_SNAPSHOT_FINISH_DELAY_MS is a test knob in 1..600000 ms" ) )
+        {
+            rw::helpdeadline::sleepMs( int( ms ) );
+        }
+    }
+}
+
 static void finishWarmSnapshot( rw::warmsnap::Session& snap )
 {
     if( !snap.on() )
     {
         return;
     }
+    testSnapshotFinishDelay();
     rw::warmsnap::saveSnapshot( snap );
     snap.releaseFile();   // the file's bytes and this run's sections are not read again: give them back
     std::string().swap( snap.treeOut );
@@ -5127,6 +5142,22 @@ static int answerLegendDict( int argc, char** argv )
 
 static int finishMainRun( const rw::Config& cfg, char** argv );
 
+// CodeRabbit #1018 [28]: a deadline child's --help-task keeps its warm snapshot here instead of finishing it before the
+// answer is written (under the compact legend the answer reaches stdout only after the verb returns). main() hands the
+// parent the answer first (helpdeadline.h releaseAnswer), then finishes the snapshot: the save is cost, never content.
+static std::unique_ptr<rw::warmsnap::Session> gAnsweredSnapshot;
+
+static void finishAnsweredSnapshot( int rc )
+{
+    if( gAnsweredSnapshot == nullptr )
+    {
+        return;
+    }
+    rw::helpdeadline::releaseAnswer( rc );
+    finishWarmSnapshot( *gAnsweredSnapshot );
+    gAnsweredSnapshot.reset();
+}
+
 // RIPWIRE_STATS: `[stats] decl-wrap asks=N parses=P` as main returns, when a verb asked where a declaration starts (declwrap.h) —
 // printed by a destructor so every return path of every verb prints it once. Nothing is printed when no verb asked.
 struct DeclWrapStatsLine
@@ -5204,6 +5235,7 @@ int main( int argc, char** argv )
         }
     }
     const int rc = finishMainRun( cfg, argv );
+    finishAnsweredSnapshot( rc );
     rw::helpdeadline::finishChild( rc );
     return rc;
 }
@@ -6613,7 +6645,9 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // typed in). Not armed under --scip or --pin-census (the graph then holds an overlay or a census this file does not
     // store), under --max-memory (the guard watches the crawl and the parse a load would skip: a run asked to stop at a
     // limit must do the work the limit is about), or when RIPWIRE_NO_WARMSNAP is set.
-    rw::warmsnap::Session warmSnap;
+    // Owned through a pointer so a deadline child's --help-task can finish it after the answer is out (gAnsweredSnapshot).
+    std::unique_ptr<rw::warmsnap::Session> warmSnapOwner = std::make_unique<rw::warmsnap::Session>();
+    rw::warmsnap::Session&                 warmSnap      = *warmSnapOwner;
     warmSnap.ignoreTests = cfg.ignoreTests;   // the view applyIgnoreTests gives the graph below: keyed, never shared (warmsnap.h viewKeyOf)
     const bool warmSnapArmed = cfg.scipIndex.empty() && cfg.pinCensus.empty() && cfg.maxMemoryBytes == 0 && std::getenv( "RIPWIRE_NO_WARMSNAP" ) == nullptr;
     if( multiRoot )
@@ -6667,6 +6701,11 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
         // prompt's hook replays the crawl instead. Answer first: the save is cost, never content (warmsnap.h).
         const int rc = runHelpTask( cfg, ing, root );
         std::fflush( stdout );
+        if( rw::helpdeadline::inDeadlineChild() )
+        {
+            gAnsweredSnapshot = std::move( warmSnapOwner );   // finished in main() once the parent has the answer ([28])
+            return rc;
+        }
         finishWarmSnapshot( warmSnap );
         return rc;
     }
