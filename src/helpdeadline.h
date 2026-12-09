@@ -696,9 +696,9 @@ inline void dropFactsHelper( FactsHelper& helper )
 // process is the PARENT and has answered (the child's answer, or the abstention); nullopt when the caller must run the
 // verb itself: the synchronous fallback, or this process is the child. The abstention comes in two steps:
 // `prepareAbstain()` returns the document (it runs git for the facts) and `emitAbstain( doc )` prints it. Prepare runs
-// here when the call abstains at once (busy, lock-wait, a cold root), and in the facts helper once the child is halfway
-// to the deadline without an answer; never beside a child that answers inside half the deadline. Emit runs only when the
-// call abstains.
+// here when the call abstains at once (busy, lock-wait; a cold root only after its indexing child is forked), and in the
+// facts helper once the child is halfway to the deadline without an answer; never beside a child that answers inside
+// half the deadline. Emit runs only when the call abstains.
 template<class PrepareAbstain, class EmitAbstain>
 std::optional<int> superviseHelpTask( const std::string& root, int deadlineMs, PrepareAbstain&& prepareAbstain, EmitAbstain&& emitAbstain )
 {
@@ -736,10 +736,10 @@ std::optional<int> superviseHelpTask( const std::string& root, int deadlineMs, P
     }
     recordCrashedChild( paths, deadlineMs );
     os::unlink( paths.marker.c_str() );   // a new child: an older marker names a pid that is not ours
-    // A cold root abstains at once instead of waiting the deadline out: the facts are read HERE, before the child exists,
-    // so they never compete with its parse, and the child builds the index in the background as an overrun child does.
-    const bool  cold    = isColdRoot( root );
-    std::string coldDoc = cold ? prepareAbstain() : std::string();
+    // A cold root abstains at once instead of waiting the deadline out, and the child builds the index in the background
+    // as an overrun child does. Its facts are read only AFTER the fork: they run git (`status --porcelain` is slow on a
+    // large tree), and a hook timeout that kills this process during them must not leave the root with no indexing child.
+    const bool cold = isColdRoot( root );
 
     ChildPipes pipes;
     std::fflush( stdout );
@@ -774,7 +774,8 @@ std::optional<int> superviseHelpTask( const std::string& root, int deadlineMs, P
     if( cold )
     {
         deferCold( pipes, (long long)pid, paths, deadlineMs, t0 );
-        emitAbstain( coldDoc );
+        std::string doc = prepareAbstain();
+        emitAbstain( doc );
         return 0;
     }
     FactsHelper helper;   // the abstention's git facts, read from HALF the deadline on (above)

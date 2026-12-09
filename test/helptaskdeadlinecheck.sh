@@ -30,6 +30,10 @@
 #        finishes: the answer, byte-identical to the plain run, not the abstention. The facts are read by the facts helper
 #        from N/2 (helpdeadline.h); the knob holds the child past N/2, and a fake git makes the helper's `status` sleep 8 s,
 #        past N
+#   (O)  a COLD root whose abstention facts outlast the hook timeout (a fake git makes the parent's `status` sleep 5 s,
+#        and the gate SIGKILLs the parent at N + 1 s, as a harness timeout does) still leaves an indexing child: it
+#        finishes (state=finished rc=0) and the root's cache exists. Red on 3b0103d5f, which read the cold facts
+#        BEFORE the fork, so the kill left no child and the next prompt was cold again (CodeRabbit #1018 [11])
 #   (I), (J) and (K) are red on f9079aa56 (before the CodeRabbit round 1 fixes on #598); (K) there exits 141: the
 #        parent's 'D' to a child that had already exited raised SIGPIPE (os::write_nosigpipe now).
 #
@@ -339,7 +343,8 @@ wait_children "$TMPDIR" || no "(I) a deadline child never finished"
 # fake_git DIR MODE: a `git` on PATH that runs the real one; MODE=linger backgrounds an 8 s sleep that inherits every
 # descriptor not marked close-on-exec; MODE=slowfacts makes every `status` call of the facts helper sleep 8 s: outside
 # THIS gate's process group (the helper and the deadline child each left it, setsid) and not under the deadline child
-# (the pid its status file names, found among the call's ancestors).
+# (the pid its status file names, found among the call's ancestors); MODE=slowcold makes every `status` call NOT under the
+# deadline child sleep 5 s (the parent's abstention facts; before the fork there is no child, so every call sleeps).
 REAL_GIT="$( command -v git )"
 GATE_PGID="$( ps -o pgid= -p $$ | tr -d ' ' )"
 fake_git(){
@@ -353,6 +358,11 @@ case "$2" in
         p=\$\$; mine=0
         for _ in 1 2 3 4; do p=\$( ps -o ppid= -p "\$p" | tr -d ' ' ); [ "\$p" = "\$child" ] && mine=1; done
         [ "\$( ps -o pgid= -p \$\$ | tr -d ' ' )" != "$GATE_PGID" ] && [ "\$mine" = 0 ] && { mkdir -p "$1/slept"; sleep 8; } ;; esac ;;
+    slowcold) case " \$* " in *" status "*)
+        child=\$( find "\$TMPDIR/ripwire/locks" -name 'ripwire-warm-*.status' -exec sed -n 's/^pid=//p' {} + 2>/dev/null | head -1 )
+        p=\$\$; mine=0
+        for _ in 1 2 3 4; do p=\$( ps -o ppid= -p "\$p" | tr -d ' ' ); [ "\$p" = "\$child" ] && mine=1; done
+        [ "\$mine" = 0 ] && { mkdir -p "$1/slept"; sleep 5; touch "$1/slept/done"; } ;; esac ;;
 esac
 exec "$REAL_GIT" "\$@"
 EOF
@@ -394,6 +404,29 @@ else
     no "(K) slow git facts: slept=$( [ -d "$E/bin/slept" ] && echo 1 || echo 0 ) exit $rc in ${wall} ms, stdout $( head -c 200 "$E/k.out" )"
 fi
 wait_children "$TMPDIR" || no "(K) the child never finished"
+
+# ── (O) a hook timeout during a cold root's abstention facts still leaves an indexing child ────────────────────────
+fresh_env o
+fake_git "$E/bin" slowcold
+N=1000
+PATH="$E/bin:$PATH" "$BIN" "$WORK/repo" --help-task="$TASK_NAMED" --deadline-ms=$N >"$E/o.out" 2>/dev/null &
+parent=$!
+sleep $(( N / 1000 + 1 ))
+killed=0; [ ! -s "$E/o.out" ] && kill -9 "$parent" 2>/dev/null && killed=1   # the harness's hard timeout, mid-facts
+wait "$parent" 2>/dev/null
+for i in $( seq 1 50 ); do [ -f "$E/bin/slept/done" ] && break; sleep 0.2; done   # the orphaned slow git, gone
+st="$( status_file "$TMPDIR" )"
+blobs=0
+if [ -n "$st" ] && wait_children "$TMPDIR"; then
+    blobs=$( find "$TMPDIR/ripwire" -name 'ripwire-*.bin' -not -path '*/locks/*' 2>/dev/null | wc -l | tr -d ' ' )
+fi
+if [ ! -d "$E/bin/slept" ] || [ "$killed" = 0 ]; then
+    no "(O) zero-evidence premise: the parent's git facts never slept (slept=$( [ -d "$E/bin/slept" ] && echo 1 || echo 0 )) or the parent had already exited (killed=$killed), so the arm judged nothing"
+elif [ -n "$st" ] && grep -q '^state=finished' "$st" && grep -q '^rc=0' "$st" && [ "$blobs" -ge 1 ]; then
+    ok "(O) the parent killed mid-facts (N=$N, killed at $(( N / 1000 + 1 )) s) left an indexing child: state=finished rc=0, $blobs cache blob"
+else
+    no "(O) the parent killed mid-facts left no finished child: status '$( tr '\n' ' ' <"$st" 2>/dev/null )', blobs $blobs"
+fi
 
 # ── (L) each prompt hook's deadline fits the timeout skills/install.sh registers for it ─────────────────────────
 # deadline + helpdeadline.h kStartedWaitMs (the bounded handoff past N) + 1000 ms for the rest of the hook <= timeout.
