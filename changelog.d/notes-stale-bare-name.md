@@ -1,0 +1,3 @@
+### Fixed — a note on a bare name no longer reads stale from another definition
+
+A note on a bare name (`--note-add` on `f`, not `a.cpp:f`) no longer says `stale="1"` from a different definition of the same name. When the name is defined in more than one file the note is left unchecked, and the file a name resolves to is recorded against the tree, so an unchanged tree still walks no symbol. Where no warm snapshot proves the tree (MCP verbs, `RIPWIRE_NO_WARMSNAP=1`, a `--max-memory` stop) a bare-name note is unchecked instead of walked on every call. Notes on `file:symbol` and on files are unchanged.
