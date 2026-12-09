@@ -1267,6 +1267,7 @@ for _g in \
     statgatecheck \
     stdmembergatecheck \
     stdqualcheck \
+    steerkotlincheck \
     steerluacheck \
     stemtokcheck \
     straynographcheck \
