@@ -28,6 +28,9 @@
 #   C1  torch.ops.aten.add: add_control calls nothing in the tree
 #   C2  torch.ops.other_ns.my_norm: other_ns_control is no caller of the C++ my_norm
 #   C3  x.impl( "foo", &foo ) outside a TORCH_LIBRARY file: call_foo is no caller of foo
+#   C4  test/torchopbridgefix_split/: an unqualified `&gather` registered inside `namespace vllm`, while csrc/third.cpp also
+#       defines `cutlass::gather`; the survivors span two scopes, so the op declines: pkg/use.py run is no proven caller of
+#       cutlass::gather (PRECR-B F3). Premise: run is a def in the index and calls torch.ops._C.gather.
 #   W   cold (--no-cache) and warm (snapshot served: graph=loaded) print the same bytes for every verb above
 #   Z   the gate counts the bridged edges it saw (P1-P4) and FAILS on zero
 #
@@ -90,6 +93,16 @@ for f in add_control other_ns_control call_foo; do
     if q --callees="$f" | grep -q "of=\"$f\" defs=\"1\""; then present=$(( present + 1 )); else no "C premise: $f is not a def in the index"; fi
 done
 if [ "$present" = "3" ]; then ok "C premise: the three control callers are defs in the index (3/3)"; fi
+
+# C4: a registration whose namesakes span two namespaces binds neither
+SPLIT="$TMP/torchopbridgefix_split"; cp -R "$ROOT/test/torchopbridgefix_split" "$SPLIT"
+SC="$( "$BIN" "$SPLIT" --no-cache --callers=csrc/third.cpp:gather 2>/dev/null | perl -pe 's/<!--.*?-->//g' )"
+SROW="$( printf '%s' "$SC" | grep -o '<s [^>]*n="run"[^>]*>' | head -1 )"
+if ! "$BIN" "$SPLIT" --no-cache --callees=run 2>/dev/null | grep -q 'of="run" defs="1"' || ! printf '%s' "$SC" | grep -q 'of="csrc/third.cpp:gather" defs="1"'; then
+    no "C4 premise: run or csrc/third.cpp:gather is not a def in the index (callers: $( printf '%s' "$SC" | cut -c1-200 ))"
+elif [ -n "$SROW" ] && ! printf '%s' "$SROW" | grep -q 'via="name"\|prov="split"\|~s\|~n'; then
+    no "C4 an unqualified registration spanning vllm:: and cutlass:: pinned run as a proven caller of cutlass::gather: $SROW"
+else ok "C4 an unqualified registration spanning two namespaces binds neither: run is no proven caller of cutlass::gather (row: ${SROW:-none})"; fi
 
 # ── W cold == warm (snapshot served) ─────────────────────────────────────────────────────────────────────────────
 C="$TMP/cache"; mkdir -p "$C"

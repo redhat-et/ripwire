@@ -11424,6 +11424,12 @@ inline void narrowTorchOpTargets( const IngestResult& ing, const HashMap<std::st
     };
     keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].fileId == ba.fileId; } );
     keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].scope.empty(); } );
+    // survivors in two or more namespaces (an unqualified `&gather` inside `namespace vllm` with vllm::gather and
+    // cutlass::gather both defined) are a guess, not a pin: decline rather than prove both
+    if( tgt.size() > 1 && std::ranges::any_of( tgt, [ & ]( NodeId c ) { return ing.symbols[ c ].scope != ing.symbols[ tgt.front() ].scope; } ) )
+    {
+        tgt.clear();
+    }
 }
 
 // ── A4-R5 cross-language FFI binding alias tables ────────────────────────────────────────────────
