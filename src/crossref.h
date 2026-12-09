@@ -676,13 +676,34 @@ inline void streamBlobs( const std::string& root, const std::vector<std::string>
             break; // pipe ended early — degrade quietly
         }
 
+        // "<name> missing" echoes the asked name whole, so a `<sha>:<path>` name with a space is matched in full, never split
+        const std::string_view asked( shas[ served ] );
+        const bool missingReply = header.size() == asked.size() + 8 && std::string_view( header ).starts_with( asked ) && header.ends_with( " missing" );
         const std::size_t sp2 = header.rfind( ' ' );
-        const std::size_t sp1 = ( sp2 == std::string::npos ) ? std::string::npos : header.rfind( ' ', sp2 - 1 );
+        const std::size_t sp1 = ( missingReply || sp2 == std::string::npos ) ? std::string::npos : header.rfind( ' ', sp2 - 1 );
         if( sp1 == std::string::npos ) { ++st.missing;  st.missingShas.push_back( shas[ served ] );  onBlob( shas[ served ], std::string_view{}, false ); continue; }
 
         const std::string_view type( header.data() + sp1 + 1, sp2 - sp1 - 1 );
         const long long        size = std::strtoll( header.c_str() + sp2 + 1, nullptr, 10 );
-        if( type != "blob" || size < 0 ) { ++st.nonBlob;  onBlob( shas[ served ], std::string_view{}, false ); continue; }
+        if( type != "blob" || size < 0 )
+        {
+            // a tree/commit/tag reply is framed like a blob: consume its payload and LF, or its bytes read as the next header
+            ++st.nonBlob;
+            const bool framed = ( type == "tree" || type == "commit" || type == "tag" ) && size >= 0;   // not an unframed `<name> ambiguous`
+            if( framed && discardPayload( pipe, std::size_t( size ) ) != std::size_t( size ) )
+            {
+                DISCLOSE( st, StreamBlobStats::DisclosureWhy::StreamEndedMidBlob,
+                          "crossref: git cat-file stream ended mid-object — stopping the batch rather than risk misattributing content" );
+                onBlob( shas[ served ], std::string_view{}, false );
+                break;
+            }
+            if( framed )
+            {
+                (void)std::fgetc( pipe );   // the framing LF after the payload
+            }
+            onBlob( shas[ served ], std::string_view{}, false );
+            continue;
+        }
 
         // The payload must be CONSUMED whatever its size — the stream is framed, so skipping bytes would
         // desync every subsequent header and start attributing content to the wrong sha. But an oversized
