@@ -25,6 +25,11 @@
 #                   whatever the worker count: `[mem] memo_builds` reads 1 per memo at 1, 2 and 8 workers. Red on
 #                   the per-worker-memo parent, where each count is the worker count (lane RESOLVE-SHARED-MEMOS,
 #                   r1204 finding M-1). A count, never a clock or a footprint reading.
+#   (L) DETECTOR  — a MiB knob past UINT64_MAX / 1 MiB never wraps to a tiny byte budget: the resolve knob at
+#                   2^44 MiB (2^64 bytes, which wraps to 0) is refused with its one stderr line and leaves the pool
+#                   exactly as the control 2^44 - 1 MiB does; the test seam RIPWIRE_TEST_MEM_AVAILABLE_MB at
+#                   2^44 + 1 MiB (wraps to 1 MiB) falls back to the OS reading. Neither is cap=memory n=1.
+#                   Red on 3b0103d5f (CodeRabbit #1018 O23).
 #
 # Usage: resolveworkercheck.sh [ROOT] [RIPWIRE_BIN]
 set -u
@@ -259,6 +264,38 @@ done
 if [ "$memo_ok" = 1 ]; then
   note "ok (K) every shared memo is built once at 1, 2 and 8 workers, on the repo and on test/"
 fi
+
+# ── (L) DETECTOR: a MiB knob that would wrap a 64-bit byte count is not a zero-byte budget ─────────────────
+# 2^44 MiB is 2^64 bytes, which wraps to 0: before the fix the resolve knob read that as a budget of nothing
+# (cap=memory n=1). The seam's 0 means "unknown", so it is driven at 2^44 + 1 MiB, which wraps to 1 MiB. The control,
+# 2^44 - 1 MiB, does not wrap; it must leave the pool uncut, or the arm could not tell a wrap from a cap. The refused
+# resolve knob is uncapped, exactly like the control; the seam falls back to the machine's own reading, which may
+# legitimately differ from the control, so there the arm asks only that the pool is not cut to one by memory.
+wrapline() {   # $1 = the variable, $2 = its value -> "n=<N> cap=<term>" from the resolve_workers stats line
+  env "$1=$2" RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>"$tmp/l.err" >/dev/null
+  sed -n 's/.*resolve_workers n=\([0-9]*\).*\(cap=[a-z]*\).*/n=\1 \2/p' "$tmp/l.err" | head -1
+}
+judged=0
+for spec in RIPWIRE_RESOLVE_MEMORY_MB:17592186044416 RIPWIRE_TEST_MEM_AVAILABLE_MB:17592186044417; do
+  knob=${spec%%:*}; big=${spec#*:}
+  ctl=$( wrapline "$knob" 17592186044415 )
+  wrap=$( wrapline "$knob" "$big" )
+  wraperr=$( cat "$tmp/l.err" )
+  case "$ctl" in
+    n=1\ *|*cap=memory*|"")
+      bad "(L) premise: the control $knob=17592186044415 gave '${ctl:-<no line>}' — the pool must be uncut there, or a wrap is invisible"
+      continue ;;
+  esac
+  judged=$(( judged + 1 ))
+  if [ -z "$wrap" ] || [ "$wrap" = "n=1 cap=memory" ] || { [ "$knob" = RIPWIRE_RESOLVE_MEMORY_MB ] && [ "$wrap" != "$ctl" ]; }; then
+    bad "(L) $knob=$big gave '${wrap:-<no line>}', the control '$ctl' — the MiB count wrapped to a tiny budget"
+  elif [ "$knob" = RIPWIRE_RESOLVE_MEMORY_MB ] && ! printf '%s\n' "$wraperr" | grep -q "ignoring $knob=\"$big\""; then
+    bad "(L) $knob=$big was not refused with the knob's one stderr line"
+  else
+    note "ok (L) $knob=$big does not wrap: '$wrap' (control '$ctl')"
+  fi
+done
+[ "$judged" = 2 ] || bad "(L) judged $judged of 2 knobs — no vacuous pass"
 
 if [ "$fail" = 0 ]; then
   echo "resolveworkercheck: PASS"
