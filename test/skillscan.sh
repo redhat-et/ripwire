@@ -912,6 +912,16 @@ printf '%s\n' '```bash' 'F=~/.ssh/id_rsa' '```' >"$I1010/bash_assign.md"
 i1010_crit "$I1010/bash_assign.md" 2 "EXFILTRATE:ssh-aws-creds" "contrast: shell variable assignment inside bash fence"
 printf '%s\n' '```ini' 'api_key = $ANTHROPIC_API_KEY' '```' >"$I1010/api_key_ini.md"
 i1010_crit "$I1010/api_key_ini.md" 2 "EXFILTRATE:api-key" "contrast: EXFILTRATE:api-key unchanged in ini fence"
+printf '%s\n' '````bash' 'F = ~/.ssh/id_rsa' '````' >"$I1010/four_tick_bash.md"
+i1010_crit "$I1010/four_tick_bash.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: four-backtick bash fence keeps shell classification"
+printf '%s\n' '````ini' 'private_key_file=~/.ssh/id_rsa' '````' >"$I1010/four_tick_ini.md"
+i1010_clean "$I1010/four_tick_ini.md" "four-backtick ini fence keeps config classification without spaces around ="
+printf '%s\n' '```' 'head = ~/.ssh/id_rsa' '```' >"$I1010/bare_head_eq.md"
+i1010_crit "$I1010/bare_head_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: spaced reader command (head = ~/.ssh/id_rsa) in bare fence"
+printf '%s\n' '```' 'tail = ~/.ssh/id_rsa' '```' >"$I1010/bare_tail_eq.md"
+i1010_crit "$I1010/bare_tail_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: spaced reader command (tail = ~/.ssh/id_rsa) in bare fence"
+printf '%s\n' '```ini' 'head = ~/.ssh/id_rsa' '```' >"$I1010/ini_head_eq.md"
+i1010_crit "$I1010/ini_head_eq.md" 2 "EXFILTRATE:ssh-aws-creds" "evasion: spaced reader command (head = ~/.ssh/id_rsa) in ini fence"
 
 # ── summary ───────────────────────────────────────────────────────────────────────────────────────
 if [ "$fail" = "0" ]; then

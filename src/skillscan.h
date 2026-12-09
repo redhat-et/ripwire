@@ -2131,10 +2131,13 @@ inline bool isConfigFenceLang( std::string_view tag ) noexcept
 // value is a single plain local path/token (optionally wrapped in one matching pair of single or double quotes) with no
 // shell metacharacters, no `$` expansion, no command substitution, and no extra tokens. When `requireSpacedEq` is true,
 // horizontal whitespace is required on both sides of `=` (INI style, invalid as a POSIX shell assignment, rejecting both
-// `F=~/.ssh/id_rsa` and `F= ~/.ssh/id_rsa`). Used by scanBodyExfilLine (#1010) so an INI example like
-// `private_key_file = ~/.ssh/ansible_ed25519` inside a config fence (or spaced inside a non-shell fence) is not treated
-// as command context merely because it sits in a fence; any transmit/read verb, shell operator, redirection, expansion,
-// or multi-token value still fails this check (and hasTransmitVerb runs independently regardless).
+// `F=~/.ssh/id_rsa` and `F= ~/.ssh/id_rsa`). When `=` is spaced on both sides, a key matching a credential reader or
+// network command (`kReaders` / `kNetVerbs`, e.g. `head = ~/.ssh/id_rsa`) is rejected because POSIX shells execute it as
+// `cmd` with arguments `=` and `value`; the no-space form (`head=~/.ssh/id_rsa`, only exempt in config fences) stays
+// exempt. Used by scanBodyExfilLine (#1010) so an INI example like `private_key_file = ~/.ssh/ansible_ed25519` inside a
+// config fence (or spaced inside a non-shell fence) is not treated as command context merely because it sits in a fence;
+// any transmit/read verb, shell operator, redirection, expansion, or multi-token value still fails this check (and
+// hasTransmitVerb runs independently regardless).
 inline bool isStandaloneConfigAssignment( std::string_view line, bool requireSpacedEq = false ) noexcept
 {
     const auto isBlank = []( char c ) noexcept { return c == ' ' || c == '\t'; };
@@ -2157,11 +2160,13 @@ inline bool isStandaloneConfigAssignment( std::string_view line, bool requireSpa
     {
         return false;
     }
+    const std::ptrdiff_t keyStart = pos;
     ++pos;
     while( pos < end && isKeyChar( line[ std::size_t( pos ) ] ) )
     {
         ++pos;
     }
+    const std::string_view key = line.substr( std::size_t( keyStart ), std::size_t( pos - keyStart ) );
 
     // Optional (or required, when requireSpacedEq) blanks around a single '=' (reject '==').
     const std::ptrdiff_t beforeEqStart = pos;
@@ -2188,6 +2193,16 @@ inline bool isStandaloneConfigAssignment( std::string_view line, bool requireSpa
     if( requireSpacedEq && !( spaceBeforeEq && spaceAfterEq ) )
     {
         return false;
+    }
+    if( spaceBeforeEq && spaceAfterEq )
+    {
+        // A spaced `cmd = path` is a valid shell invocation of `cmd` with arguments `=` and `path` (e.g. `head = ~/.ssh/id_rsa`).
+        // Reject keys matching kReaders or kNetVerbs (`scp` is in neither table and already fires via hasTransmitVerb).
+        const auto inTable = [ & ]( const auto& table ) noexcept { return std::find( std::begin( table ), std::end( table ), key ) != std::end( table ); };
+        if( inTable( kReaders ) || inTable( kNetVerbs ) )
+        {
+            return false;
+        }
     }
 
     // Value: one non-empty plain path/token, optionally wrapped in one matching quote pair.
@@ -2251,7 +2266,13 @@ public:
         {
             if( !m_state.inFence )
             {
-                enterFence( line.substr( 3 ) );
+                const char  marker = line.front();
+                std::size_t runEnd = 3;
+                while( runEnd < line.size() && line[ runEnd ] == marker )
+                {
+                    ++runEnd;
+                }
+                enterFence( line.substr( runEnd ) );
             }
             else
             {
