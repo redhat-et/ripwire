@@ -224,7 +224,7 @@ inline bool loadWorkspaceModel( Session& ws, WorkspaceParts& parts, const std::v
     }
     IngestResult m = mergedWorkspaceCrawl( crawls, roots );
     BlobFacts    blob;
-    if( !readModel( ws.modelSection, m, blob ) || ( ws.richView && !readRich( ws.richSection, m ) ) )
+    if( !readModel( ws.modelSection, ws.richView ? ws.richSection : std::string_view{}, m, blob ) || ( ws.richView && !readRich( ws.richSection, m ) ) )
     {
         return refuse( Why::Checksum );
     }

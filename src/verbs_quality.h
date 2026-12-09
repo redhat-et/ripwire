@@ -3835,7 +3835,7 @@ QdDoneVerdict qdFoldedVerdict( const MainDispatch& d, const QdComparison& c, con
         v.next                = run.starts_with( "--" ) ? std::string( "--test-gate" ) : run;   // no runner: the gate lists them
     }
     // a partial answer (unread history, a changed-files index) never reads as done
-    const bool partial = c.refs.degraded || c.basis.historyUnread.any();
+    const bool partial = c.refs.degraded || c.basis.notes.historyUnread.any();
     v.level            = ( v.brokenCallers != 0 || v.tests != 0 || partial ) ? "warn" : "pass";
     return v;
 }
