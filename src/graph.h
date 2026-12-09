@@ -4439,7 +4439,9 @@ jsReexportHops( const IngestResult& ing, const std::vector<const Binding*>& reex
     return { std::move( reexports ), std::move( stars ) };
 }
 
-inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const BindKindCounts& bindCounts )
+// `workspace`: the multi-root include context the re-export hops resolve through (resolve.h joinNormalizeLookup: a labelled hit in
+// another root is no evidence), the one the import pins of the same answer read; nullptr on a single root.
+inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const BindKindCounts& bindCounts, const WsIncludeCtx* workspace )
 {
     JsExportTables ex;
     ex.shadows.reserve( bindCounts.allOf( LocalBindKind::JsShadow ) );
@@ -4493,12 +4495,13 @@ inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const B
         }
     }
     ex.vocabulary = jsModuleVocabulary( ing );
-    std::tie( ex.reexports, ex.stars ) = jsReexportHops( ing, sidecars.reexports, JsModuleCtx{ ex.files, nullptr, ex.vocabulary } );
+    std::tie( ex.reexports, ex.stars ) = jsReexportHops( ing, sidecars.reexports, JsModuleCtx{ ex.files, workspace, ex.vocabulary } );
     return ex;
 }
-inline JsExportTables buildJsExportTables( const IngestResult& ing )   // --affected's class-new rows (testmap.h ClassNewJsBinds)
+// --affected's class-new rows (testmap.h ClassNewJsBinds): no workspace, as that reader's own pinJsImport calls pass none
+inline JsExportTables buildJsExportTables( const IngestResult& ing )
 {
-    return buildJsExportTablesSized( ing, BindKindCounts::of( ing ) );
+    return buildJsExportTablesSized( ing, BindKindCounts::of( ing ), nullptr );
 }
 
 // The definition `moduleFile` exports under `name` — kNoNode when the export is ambiguous, matches no definition,
@@ -4599,7 +4602,7 @@ inline JsImportTables buildJsImportTables( const IngestResult& ing, const WsIncl
     }
     tables.targets.reserve( bindCounts.allOf( LocalBindKind::JsImport ) );
     tables.importingFiles.assign( ing.files.size(), 0 );
-    JsExportTables   ex = buildJsExportTablesSized( ing, bindCounts );
+    JsExportTables   ex = buildJsExportTablesSized( ing, bindCounts, workspace );
     BareTsResolver   bareTs{ ing, ex.files, std::nullopt };   // #711: the file edge's resolver, over ex.files (which outlives it)
     for( const Binding& b : ing.bindings )
     {

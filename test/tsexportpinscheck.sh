@@ -30,6 +30,13 @@
 #     G6  a const bound to `mocks.Pinger` in a module that itself defines a bodied Pinger keeps its edge (not noncallable).
 #     G7  a const bound to a call in a module that itself declares the name (`export const OwnerError = resolveGlobalSingleton(
 #         key, () => class … )` beside `export type OwnerError = …`) keeps its edge (not noncallable).
+#   MULTI-ROOT (two roots, `app` = mr/work/app and `lib` = mr/else/lib; CR #1023): a re-export hop resolves through the workspace
+#   context the import pin reads (resolve.h joinNormalizeLookup), never by the labelled path alone.
+#     M1  app/barrel.ts `export { run } from "../lib/api"` names /work/lib/api.ts, which does not exist: go() is no proven caller of
+#         root lib's lib/api.ts:run, though the labelled join `lib/api.ts` spells it (the base binary FAILs).
+#     M2  a same-root hop (app/barrel2.ts -> app/impl2.ts) still pins run2, over the namesake in app/other.ts.
+#     M3  a genuine cross-root path on disk (`../../else/lib/api3`) pins run3 in root lib (the base binary FAILs: the labelled
+#         join escapes, so the hop was unknown).
 #   CACHE: warm == cold (the export-value records round-trip through the ingest cache).
 #
 # Usage: RIPWIRE_BIN=build/ripwire bash test/tsexportpinscheck.sh
@@ -408,6 +415,80 @@ ce="$( "$BIN" "$FX" --no-cache --callees=ui/view.ts:render 2>/dev/null )"
 if ! grep -q 'count="[0-9]*"' <<<"$ce"; then no "P5c premise: --callees=ui/view.ts:render returned no answer"
 elif grep -q 'translate.ts' <<<"$ce"; then no "P5c render has a callee in translate.ts ($( grep -o 'count="[0-9]*"' <<<"$ce" | head -1 ))"
 else ok "P5c render's t() binds nothing in translate.ts ($( grep -o 'count="[0-9]*"' <<<"$ce" | head -1 ))"; fi
+
+# MULTI-ROOT: re-export hops through the workspace context (M1-M3).
+MR="$TMP/mr"
+m(){ mkdir -p "$( dirname "$MR/$1" )"; cat >"$MR/$1"; }
+m else/lib/api.ts <<'TS'
+export function run(): number {
+  return 1;
+}
+TS
+m else/lib/api3.ts <<'TS'
+export function run3(): number {
+  return 3;
+}
+TS
+m work/app/other.ts <<'TS'
+export function run(): number {
+  return 2;
+}
+export function run2(): number {
+  return 22;
+}
+export function run3(): number {
+  return 33;
+}
+TS
+m work/app/impl2.ts <<'TS'
+export function run2(): number {
+  return 20;
+}
+TS
+m work/app/barrel.ts <<'TS'
+export { run } from "../lib/api";
+TS
+m work/app/barrel2.ts <<'TS'
+export { run2 } from "./impl2";
+TS
+m work/app/barrel3.ts <<'TS'
+export { run3 } from "../../else/lib/api3";
+TS
+m work/app/main.ts <<'TS'
+import { run } from "./barrel";
+import { run2 } from "./barrel2";
+import { run3 } from "./barrel3";
+import { run as other, run2 as other2, run3 as other3 } from "./other";
+export function go(): void {
+  run();
+  other();
+}
+export function go2(): void {
+  run2();
+  other2();
+}
+export function go3(): void {
+  run3();
+  other3();
+}
+TS
+# marm ARM TEXT CALLER FILE WANT: the --callees answer of CALLER over both roots; WANT has (a proven row in FILE) | unproven (none,
+# or a hedged one). Premise: the caller matched a definition and the answer judged at least one call site (count= + declined_calls=).
+marm(){
+    local out r d c k good=
+    out="$( "$BIN" "$MR/work/app" "$MR/else/lib" --no-cache --callees="$3" 2>/dev/null | perl -pe 's/<!--.*?-->//g' )"
+    r="$( grep -o "<s [^>]*p=\"$4:[0-9]*\"[^>]*>" <<<"$out" | head -1 )"; d="$( defs "$out" )"
+    c="$( grep -o ' count="[0-9]*"' <<<"$out" | head -1 | tr -dc 0-9 )"; k="$( grep -o 'declined_calls="[0-9]*"' <<<"$out" | head -1 | tr -dc 0-9 )"
+    case $5 in
+        has)      [ -n "$r" ] && ! hedged "$r" && good=1 ;;
+        unproven) { [ -z "$r" ] || hedged "$r"; } && good=1 ;;
+    esac
+    if [ "${d:-0}" -lt 1 ] || [ $(( ${c:-0} + ${k:-0} )) -lt 1 ]; then no "$1 $2  (premise: --callees=$3 matched defs=${d:-0} and judged $(( ${c:-0} + ${k:-0} )) call sites)"; return; fi
+    if [ -n "$good" ]; then ok "$1 $2  (defs=$d, sites=$(( ${c:-0} + ${k:-0} )); row: ${r:-none})"; else no "$1 $2  (defs=$d; row: ${r:-none})"; fi
+}
+marm M1 "a labelled-only cross-root hop pins nothing: go is no proven caller of lib/api.ts:run" go lib/api.ts unproven
+marm M2 "a same-root hop in a multi-root run pins run2 to app/impl2.ts" go2 app/impl2.ts has
+marm M3 "a genuine on-disk cross-root hop pins run3 to lib/api3.ts" go3 lib/api3.ts has
 
 # CACHE: the new export-value records survive the ingest cache (warm == cold).
 "$BIN" "$FX" --cache="$TMP/c" --callers=ui/translate.ts:I18nManager.t >/dev/null 2>&1
