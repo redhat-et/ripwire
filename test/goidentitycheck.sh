@@ -14,7 +14,9 @@
 #      type is a base by name, as before. An embedded type whose name other packages share is a base only through the ONE class
 #      the embed names (a qualified spelling's class, else the embedder's own package's): the walks collect that class's
 #      members only. Two embeds of one name that name two classes: a walk past the embedder's direct bases collects nothing by
-#      the name. Otherwise the call is answered by the other tiers, never proven through a namesake.
+#      the name. Otherwise the call is answered by the other tiers, never proven through a namesake. Past depth 1 a walk carries
+#      each base's class (walkHomedLevels): a shared-name base expands that class's own embeds, every other base the homes its
+#      embedder's name records — never the whole tree's homes of a name.
 #   G0 (resolve.h appendGoPackageEdges): every Go import spec draws an edge to every non-test .go file of the ONE in-tree
 #      directory whose import path (nearest go.mod's module + the directory below it, or a local replace's) it names.
 #      Two directories carrying one path: no edge. A path outside the tree, a blank `_` import: no edge. Dependency views
@@ -31,6 +33,9 @@
 #       never reaches e.Helper.Assist
 #   (L) guard: two packages that each declare Base and a Panel{Base} (a tree holding one package twice): each Panel.Promoted
 #       keeps its proven edge to its OWN package's Base.Render, and only that one
+#   (S1)-(S3) E1 past depth 1 (CR #1023): Outer{ deepa.Mid } reaches deepa's Deep.Ping (depth 3) and Base.Hello (depth 2), and
+#       Outer2{ deepa.Hub } deepa's Wheel.Pong, each as the one proven callee — never deepb's namesake Base or Hub{ Leaf }   [FAIL on 44f8a75dc]
+#   (S4) guard: a depth-2 promotion through one package's names (Mid -> Core.Spin) stays the one proven callee
 #   (E) G0: --dump-graph --role=import has the c.go → iface package edges, both files of the package    [FAILs on 7828c4fa4]
 #   (F) G0 near misses: iface_test.go is never a target; the blank import of pkg/b, `fmt`, the k8s.io path and the
 #       duplicated module path example.com/dup/x (two directories) draw no edge
@@ -110,6 +115,26 @@ rows="$( grep -o '<s t="[a-z]*" n="Panel.Promoted"[^>]*>' "$TMP/c" )"
 if [ "$rc" -eq 0 ] && [ "$( grep -c . <<<"$rows" )" -eq 1 ] && grep -q 'p="pkg/twin1/w.go' <<<"$rows" && ! grep -q 'via=\|prov=' <<<"$rows"; then
     ok "(L) twin1's Panel.Promoted keeps its proven edge to twin1's Base.Render, and twin2's draws none: $rows"
 else no "(L) rows to pkg/twin1/w.go:Base.Render: rc=$rc [${rows:-none}]"; fi
+
+echo "=== (S) promotion past depth 1 keeps the embedder's package (CR #1023) ==="
+# pkg/deepc: Outer{ deepa.Mid }, deepa.Mid{ Base, Core }, deepa.Base{ Deep }; Outer2{ deepa.Hub }, deepa.Hub{ Spoke }, Spoke{ Wheel }.
+# pkg/deepb declares the namesakes Base (Ping, Hello; embedded by deepb.Other) and Hub{ Leaf } (Leaf.Pong). Depth 2 read a shared
+# name's homes across the tree, and the name walk merged every namesake's embeds: o.Ping() was a PROVEN edge to deepb.Base.Ping.
+# deep_arm ARM CALLER NAME PATH: CALLER's one callee is NAME at PATH, a proven row (no via=, no prov=), and nothing in pkg/deepb
+deep_arm(){
+    local arm="$1" caller="$2" want="$3" at="$4" rows n
+    ( cd "$FIX" && "$BIN" . --no-cache --callees="$caller" ) 2>"$TMP/err" | sed 's/<!--[^>]*-->//g' >"$TMP/c"; rc=${PIPESTATUS[0]}
+    rows="$( grep -o '<s t="[a-z]*" n="[^"]*" p="[^"]*"[^>]*>' "$TMP/c" )"; n="$( grep -c . <<<"$rows" )"
+    if [ "$rc" -ne 0 ] || ! grep -q "of=\"$caller\" defs=\"1\"" "$TMP/c" || [ -z "$rows" ]; then
+        no "$arm premise: --callees=$caller rc=$rc drew no row (a caller missing from the index proves nothing) $( head -c 300 "$TMP/err" )"
+    elif [ "$n" -eq 1 ] && grep -q "n=\"$want\" p=\"$at\"" <<<"$rows" && ! grep -q 'via=\|prov=\|pkg/deepb/' <<<"$rows"; then
+        ok "$arm $caller reaches only $want at $at, proven: $rows"
+    else no "$arm $caller: want one proven row $want at $at, got $n: $( tr '\n' ' ' <<<"$rows" )"; fi
+}
+deep_arm "(S1)" UseDeepPing Deep.Ping pkg/deepa/deepa.go:7           # Mid -> Base (no Ping) -> Deep: never deepb.Base.Ping   [FAILs on 44f8a75dc]
+deep_arm "(S2)" UseDeepHello Base.Hello pkg/deepa/deepa.go:13        # depth 2: deepa.Base only, never split with deepb's    [FAILs on 44f8a75dc]
+deep_arm "(S3)" UseHubPong Wheel.Pong pkg/deepa/deepa.go:36          # a shared-name Hub expands its own embeds, not deepb.Hub's Leaf [FAILs on 44f8a75dc]
+deep_arm "(S4)" UseDeepSpin Core.Spin pkg/deepa/deepa.go:23          # control: a depth-2 one-package promotion stays proven
 
 echo "=== (E)-(I) Go package imports are file edges ==="
 ( cd "$FIX" && "$BIN" . --no-cache --dump-graph --role=import ) >"$TMP/g1" 2>"$TMP/err"; grc=$?
