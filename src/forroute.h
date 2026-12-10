@@ -1038,6 +1038,16 @@ inline constexpr std::string_view kChangeWords[] = {
     }
     return tok;
 }
+[[nodiscard]] inline bool hasFileExtension( std::string_view tok ) noexcept
+{
+    const std::size_t dot = tok.rfind( '.' );
+    if( dot == 0 || dot == std::string_view::npos )
+    {
+        return false;
+    }
+    const std::size_t extLen = tok.size() - dot - 1;
+    return extLen >= 1 && extLen <= 10 && tok.find_first_not_of( "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", dot + 1 ) == std::string_view::npos;
+}
 } // namespace detail
 
 // #934: whether the question asks which tests to run for a changed file, respecting the existing
@@ -1055,37 +1065,25 @@ inline constexpr std::string_view kChangeWords[] = {
         && detail::hasAnyCue( g, detail::kChangeWords, /*wholeWord=*/true );
 }
 
-// #934: path-shaped spans (backticked or bare) in `q`, in source order with duplicates dropped.
-// The caller checks which candidate names an indexed file.
+// #934: path-shaped spans (backticked or bare) in `q`, strictly in source order with duplicates
+// dropped. The caller checks which candidate names an indexed file.
 [[nodiscard]] inline std::vector<std::string> extractFilePaths( std::string_view q )
 {
-    std::vector<std::string> paths;
-    const auto               add = [ & ]( std::string_view raw )
+    std::vector<std::string>             paths;
+    std::unordered_set<std::string_view> seen;
+    for( std::size_t at = 0; at < q.size(); )
     {
-        const std::string_view tok = detail::trimPathToken( raw );
-        if( tok.empty() || !detail::pathShaped( tok ) )
+        const std::size_t      end = std::min( q.find_first_of( " \t\n\r\f\v", at ), q.size() );
+        const std::string_view tok = detail::trimPathToken( q.substr( at, end - at ) );
+        at                         = end + 1;
+        if( tok.empty() || ( !detail::pathShaped( tok ) && !detail::hasFileExtension( tok ) ) )
         {
-            return;
+            continue;
         }
-        const std::string s( tok );
-        if( std::ranges::find( paths, s ) == paths.end() )
+        if( seen.insert( tok ).second )
         {
-            paths.push_back( s );
+            paths.emplace_back( tok );
         }
-    };
-    detail::forEachBacktickSpan( q, [ & ]( std::string_view span )
-    {
-        if( span.find_first_of( " \t\n\r\f\v" ) == std::string_view::npos )
-        {
-            add( span );
-        }
-    } );
-    const std::string prose = detail::withoutBacktickSpans( q );
-    for( std::size_t at = 0; at < prose.size(); )
-    {
-        const std::size_t end = std::min( prose.find_first_of( " \t\n\r\f\v", at ), prose.size() );
-        add( std::string_view( prose ).substr( at, end - at ) );
-        at = end + 1;
     }
     return paths;
 }
