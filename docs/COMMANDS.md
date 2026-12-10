@@ -3137,9 +3137,9 @@ $ ./build/ripwire . --dmm
 
 ### `--quality-ack[=REASON]`
 
-**Answers:** the ratchet: accept findings at today's size, and one that grows gates again (all shown, or --ack-only=ID|gating) accept the current findings into .ripwire_quality_acks (per-finding ratchet): re-runs suppress them honestly (acked="N") until one WORSENS past its acked size.
+**Answers:** the ratchet: accept findings at today's size;
 
-=REASON implies the --quality-delta report it acks; the reason-less spelling needs --quality-delta beside it (refused alone). An ack with 0 findings to accept writes nothing and says so.
+one that grows gates again (or --ack-only=ID|gating) accept the current findings into .ripwire_quality_acks (per-finding ratchet): re-runs suppress them honestly (acked="N") until one WORSENS past its acked size. =REASON implies the --quality-delta report it acks; the reason-less spelling needs --quality-delta beside it (refused alone). An ack with 0 findings to accept writes nothing and says so.
 
 **Try it**
 
