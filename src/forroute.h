@@ -60,6 +60,7 @@ enum class RouteKind : std::uint8_t
     WhereUsed,      // → --uses (RT2)
     WhereDefined,   // → --defs (S2 SUBJECT-ROUTE: the question asks where its subject is defined)
     FindLiteral,    // → --grep (S2 SUBJECT-ROUTE: the question asks where a quoted text is, and names no symbol)
+    AffectedTests,  // → --affected (#934: the question names an indexed file and asks which tests to run when it changes)
 };
 
 // One row per routed kind, indexed by RouteKind: its name and the verb flag that answers it, spelled as a selector flag takes it.
@@ -77,10 +78,14 @@ inline constexpr KindRow kKindRows[] =
     { "where-used", "--uses=" },          // WhereUsed
     { "where-defined", "--defs=" },       // WhereDefined
     { "find-literal", "--grep=" },        // FindLiteral
+    { "affected-tests", "--affected=" },  // AffectedTests
 };
-static_assert( std::size( kKindRows ) == std::size_t( RouteKind::FindLiteral ) + 1, "one row per RouteKind, in enum order" );
-// The call-graph kinds (rule R's): their answers are call edges, which W2's evidence (partialwarn.h) reads. The S2 kinds are not.
-[[nodiscard]] constexpr bool isCallGraphKind( RouteKind k ) noexcept { return k != RouteKind::None && k != RouteKind::WhereDefined && k != RouteKind::FindLiteral; }
+static_assert( std::size( kKindRows ) == std::size_t( RouteKind::AffectedTests ) + 1, "one row per RouteKind, in enum order" );
+// The call-graph kinds (rule R's): their answers are call edges, which W2's evidence (partialwarn.h) reads. The S2 and affected-tests kinds are not.
+[[nodiscard]] constexpr bool isCallGraphKind( RouteKind k ) noexcept
+{
+    return k != RouteKind::None && k != RouteKind::WhereDefined && k != RouteKind::FindLiteral && k != RouteKind::AffectedTests;
+}
 [[nodiscard]] constexpr std::string_view kindName( RouteKind k ) noexcept { return kKindRows[ std::size_t( k ) ].name; }
 [[nodiscard]] constexpr std::string_view verbFlag( RouteKind k ) noexcept { return kKindRows[ std::size_t( k ) ].verbFlag; }
 
@@ -1005,6 +1010,84 @@ namespace detail
     }
     RouteDecision d{ kind, detail::ruleFourSymbol( q, s ) };
     return d.sym.empty() ? RouteDecision{} : d;
+}
+
+namespace detail
+{
+inline constexpr std::string_view kTestWords[] = { "test", "tests", "testing" };
+inline constexpr std::string_view kChangeWords[] = {
+    "change", "changes", "changed", "changing", "edit", "edits", "edited", "editing",
+    "modify", "modifies", "modified", "modifying", "touch", "touches", "touched", "touching" };
+
+[[nodiscard]] inline std::string_view trimPathToken( std::string_view tok ) noexcept
+{
+    const std::size_t first = tok.find_first_not_of( "([{\"'`" );
+    if( first == std::string_view::npos )
+    {
+        return {};
+    }
+    const std::size_t last = tok.find_last_not_of( ".,;:?!)]}\"'`" );
+    if( last == std::string_view::npos || last < first )
+    {
+        return {};
+    }
+    tok = tok.substr( first, last - first + 1 );
+    while( tok.starts_with( "./" ) )
+    {
+        tok.remove_prefix( 2 );
+    }
+    return tok;
+}
+} // namespace detail
+
+// #934: whether the question asks which tests to run for a changed file, respecting the existing
+// callees, call-path and quoted-literal vetoes. Checked on guardText so words inside a file path
+// (e.g. `tests/foo.py`) never self-trigger the test or change cue.
+[[nodiscard]] inline bool asksAffectedTests( std::string_view q )
+{
+    const std::string lq = rw::routeLower( q );
+    if( detail::asksCallees( lq ) || detail::asksPath( lq ) || detail::quotesLiteral( q ) )
+    {
+        return false;
+    }
+    const std::string g = detail::guardText( lq );
+    return detail::hasAnyCue( g, detail::kTestWords, /*wholeWord=*/true )
+        && detail::hasAnyCue( g, detail::kChangeWords, /*wholeWord=*/true );
+}
+
+// #934: path-shaped spans (backticked or bare) in `q`, in source order with duplicates dropped.
+// The caller checks which candidate names an indexed file.
+[[nodiscard]] inline std::vector<std::string> extractFilePaths( std::string_view q )
+{
+    std::vector<std::string> paths;
+    const auto               add = [ & ]( std::string_view raw )
+    {
+        const std::string_view tok = detail::trimPathToken( raw );
+        if( tok.empty() || !detail::pathShaped( tok ) )
+        {
+            return;
+        }
+        const std::string s( tok );
+        if( std::ranges::find( paths, s ) == paths.end() )
+        {
+            paths.push_back( s );
+        }
+    };
+    detail::forEachBacktickSpan( q, [ & ]( std::string_view span )
+    {
+        if( span.find_first_of( " \t\n\r\f\v" ) == std::string_view::npos )
+        {
+            add( span );
+        }
+    } );
+    const std::string prose = detail::withoutBacktickSpans( q );
+    for( std::size_t at = 0; at < prose.size(); )
+    {
+        const std::size_t end = std::min( prose.find_first_of( " \t\n\r\f\v", at ), prose.size() );
+        add( std::string_view( prose ).substr( at, end - at ) );
+        at = end + 1;
+    }
+    return paths;
 }
 
 } // namespace rw::forroute
