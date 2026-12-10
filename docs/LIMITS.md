@@ -933,6 +933,7 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kGoTypeParamMax` | `64` | — | a list longer than this is unread (the position byte stays printable) |
 | `kPromoteDepth` | `4` | — | embedded levels a promotion walk reads |
 
 ### `src/graph.h`
