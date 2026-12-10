@@ -1990,14 +1990,22 @@ struct ResolveWorker : ResolveRefs
             // Python def, which the name ladder would pick — so the registration's C/C++ targets PIN the site, as a SCIP site is
             // pinned (the ladder is skipped), with the FFI provenance and the pybind fallback's confidence. An (ns, op) no in-tree
             // TORCH_LIBRARY block registers (`torch.ops.aten.add`, another namespace) pins nothing and takes the ladder as before.
-            const bool torchOpPinned = ffiActive && !scipPinned && !torchOpAlias.empty() && torchOpKeyOf( r, bindKey )
-                                    && appendAliasTargets( torchOpAlias, bindKey, r.fromSymbol, tier );
+            // Only the module pins (CodeRabbit #1023): a `torch` the caller or a def enclosing it binds other than by `import torch`
+            // (`def run( torch ):`, `torch = load()`) may be any object, so the call takes the ladder, and the registration is the
+            // FFI fallback the ladder falls to when it finds no def (A4-R5 above): the same hedged edge, never a pin.
+            const bool torchOpCall   = ffiActive && !scipPinned && !torchOpAlias.empty() && torchOpKeyOf( r, bindKey );
+            const bool torchShadowed = torchOpCall && localHidesImport( falseEdges.localEvidenceOf( r, kTorchOpRoot ) );
+            const bool torchOpPinned = torchOpCall && !torchShadowed && appendAliasTargets( torchOpAlias, bindKey, r.fromSymbol, tier );
             if( torchOpPinned )
             {
                 keepSameRootTargetsIfAny( tier, r.fileId );
                 scipPinned    = true;
                 bindingPinned = true;   // amb= honesty mark + prov="binding", like every FFI edge
                 tierConf      = 0.2f;
+            }
+            else if( torchShadowed && bindingTier.empty() && appendAliasTargets( torchOpAlias, bindKey, r.fromSymbol, bindingTier ) )
+            {
+                keepSameRootTargetsIfAny( bindingTier, r.fileId );
             }
 
             // ---- name-based resolution (the fallback ladder below + P2-D narrowing) — SKIPPED when the SCIP overlay pinned this site.
@@ -2763,8 +2771,7 @@ struct ResolveWorker : ResolveRefs
                             // a def-scoped import of the name is that scope's binding, read like the file's. A star import proves only a candidate its chain reaches.
                             case Rule3NameProof::PythonImport:
                             {
-                                const char local = falseEdges.localEvidenceOfCaller( r );
-                                if( local != 0 && ( ( local & kLocalNameImport ) == 0 || ( local & kLocalNameDeclared ) != 0 ) )
+                                if( localHidesImport( falseEdges.localEvidenceOfCaller( r ) ) )
                                 {
                                     return false;
                                 }
