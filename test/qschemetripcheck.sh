@@ -34,6 +34,12 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-10, integration/train-072c (assembled: lane/cr12-16 + lane/parked-ours + lane/npos-072 + lane/community-072c on
+#   5e4fb2283): RE-PIN CHECKED ONCE with UPDATE_GOLDEN=1 on the combined tip; the hash did not move (14c7a799aa…73475c68be,
+#   the parked-ours pin). The combined tree carries kParserVer and kIngestParserVerMirror 386 (rich 387): ONE bump above 384
+#   for both the Clojure binding heads (parked-ours) and #596 Smali (community-072c), and kQSnapCacheScheme 54 (npos-072;
+#   the constant itself is not in the hashed text). kCacheVersion unchanged (64). community-072c's own tip re-pin
+#   (dce156dd3, the same 14c7a799 hash) is not taken: its entry is folded into this one.
 # 2026-12-10, lane/parked-ours (cr-fix-072 on Train C, CodeRabbit #1009 #27/#28): RE-PINNED ONCE with UPDATE_GOLDEN=1.
 #   Watched text: kParserVer and kIngestParserVerMirror 384 -> 386 (rich 387): a Clojure `clojure.core/let`-style or
 #   `when-first` scope binds its names, so Clojure cx/ccx/nest move at ingest. kCacheVersion (64) and kQSnapCacheScheme (53)
