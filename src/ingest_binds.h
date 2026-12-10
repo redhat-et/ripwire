@@ -1032,7 +1032,7 @@ struct SubscriptOperatorNames
     std::string_view write;   // `recv[ k ] = v`
 };
 inline constexpr SubscriptOperatorNames kSubscriptOperatorMethods[] = {
-    { Lang::Python, kPySubscriptRead, kPySubscriptWrite },   // langfacts.h: isPropertyReadSite reads the same two names
+    { Lang::Python, kPySubscriptRead, kPySubscriptWrite },   // model.h: isPropertyReadSite reads the same two names
     { Lang::Ruby,   "[]",          "[]=" },
 };
 

@@ -726,7 +726,7 @@ struct LangFacts
     /// Python (PY-PROPERTY-READ): the decorators that make a def a property GETTER, as a decorator value reference (role Value)
     /// spells its `into=` (ingest_valuerefs.h emitDecorators: "@" + the decorator expression); `@x.setter` / `@x.deleter` are
     /// not getters. A language that has them records an attribute read `recv.p` as a RefRole::Subscript site naming the getter
-    /// it may run (ingest_binds.h propertyReadRef, isPropertyReadSite below). Empty: an attribute read runs no code.
+    /// it may run (ingest_binds.h propertyReadRef, model.h isPropertyReadSite). Empty: an attribute read runs no code.
     std::span<const std::string_view> propertyGetterDecorators = {};
     constexpr bool isPropertyGetterDecorator( std::string_view d ) const noexcept { return std::ranges::contains( propertyGetterDecorators, d ); }
     /// VERBOSITY-DOCSTRINGS: the documentation block form the verbosity kind's code-line count leaves out (DocBlockForm above).
@@ -1011,16 +1011,6 @@ inline constexpr std::array<Lang, 1> kCallNeverNamesTrait = { Lang::Rust };
 inline constexpr std::array<Lang, 1> kSelectorTypeOnlyByModule = { Lang::Go };
 static_assert( langFacts( Lang::Go ).memberNeverReachesFreeFunction && langFacts( Lang::Go ).moduleCallReachesFunctionsOnly,
                "GO-KIND-VETO is read inside the memberNeverReachesFreeFunction erase, on a call no module alias proved" );
-
-// RefRole::Subscript is shared: an element access names its class's subscript operator (Python `__getitem__`, Ruby `[]`), and in
-// a language with property getters an attribute read names the getter it may run (PY-PROPERTY-READ). The operator names tell
-// the two apart exactly, since propertyReadRef never records one.
-inline bool isPropertyReadSite( Lang lang, RefRole role, std::string_view name ) noexcept
-{
-    return role == RefRole::Subscript && !langFacts( lang ).propertyGetterDecorators.empty() && name != kPySubscriptRead && name != kPySubscriptWrite;
-}
-static_assert( !langFacts( Lang::Python ).propertyGetterDecorators.empty() && langFacts( Lang::Ruby ).propertyGetterDecorators.empty(),
-               "isPropertyReadSite: a Ruby subscript site (`[]`) must never read as a property read" );
 
 // LangFacts::leadingDocstring's line form (hopbody.h bodyStatementLines, quality.h codeLinesInBody, forliteral.h): the triple quote
 // that opens a Python docstring on this trimmed line (after an optional r/u/b/f prefix), a single quote for a
