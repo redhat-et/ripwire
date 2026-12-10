@@ -1,0 +1,826 @@
+#pragma once
+
+// mirrors.h — the two detectors behind `--clones --mirrors`: re-implementations whose BODIES differ.
+//   (1) Shape overlap: two named member sets that mostly coincide. A shape is a struct/record's indexed fields (every
+//       language whose grammar captures @definition.field), or, for JavaScript/TypeScript, a LEXICAL read of an
+//       interface / type literal, a destructured parameter object (`function X({ a, b })`), a propTypes /
+//       defaultProps object, or a class's this.props reads: a component rebuilt from scratch still takes the props of the one it imitates.
+//   (2) Module call mirrors: two files calling the same set of names that neither side defines (IDF-weighted cosine).
+// DEPENDENCY SCOPING: a file under a node_modules/ directory belongs to that PACKAGE. With any such file present, the
+// project's own files are compared with one package at a time, so a score never depends on which other packages are
+// installed, and package-to-package pairs are never reported.
+// Both are lexical leads, not proofs; the output says so.
+
+#include "clones.h"             // rw::scanCodeTokens, rw::readCloneSourceFile
+#include "model.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace rw
+{
+
+inline constexpr std::size_t kShapeMinShared      = 4;
+inline constexpr float       kShapeMinContainment = 0.60f;   // shared / the SMALLER shape
+inline constexpr std::size_t kShapeMaxSizeRatio   = 8;       // a 5-member shape inside a 200-member one says nothing
+inline constexpr std::size_t kMirrorMinShared     = 5;
+inline constexpr float       kMirrorMinCosine     = 0.30f;
+
+struct ShapePair
+{
+    std::uint32_t            fileA = 0, fileB = 0;
+    std::uint32_t            lineA = 0, lineB = 0;
+    std::string              nameA, nameB;
+    std::size_t              shared      = 0;
+    float                    containment = 0.0f;
+    float                    jaccard     = 0.0f;
+    std::size_t              alternates  = 0;   // other qualifying shapes of the same package, not listed
+    std::vector<std::string> sharedFields;
+};
+
+struct ShapeResult
+{
+    std::size_t            candidates = 0;
+    std::vector<ShapePair> pairs;
+};
+
+struct ModuleMirrorPair
+{
+    std::uint32_t            fileA = 0, fileB = 0;
+    std::size_t              shared = 0;
+    float                    cosine = 0.0f;
+    std::size_t              alternates = 0;   // other matching files of b's package, not listed
+    std::vector<std::string> topCallees;
+};
+
+struct ModuleMirrorResult
+{
+    std::size_t                   filesConsidered = 0;
+    std::size_t                   packages        = 0;
+    std::vector<ModuleMirrorPair> pairs;
+};
+
+namespace mirrorsdetail
+{
+
+// "…/node_modules/@scope/name" for a dependency file, "" for the project's own. The LAST node_modules wins (nested).
+inline std::string_view packageKeyOf( std::string_view path ) noexcept
+{
+    constexpr std::string_view kDir = "node_modules/";
+    std::size_t at = path.rfind( kDir );
+    while( at != std::string_view::npos && at != 0 && path[ at - 1 ] != '/' )
+    {
+        at = path.rfind( kDir, at - 1 );
+    }
+    if( at == std::string_view::npos )
+    {
+        return {};
+    }
+    std::size_t end = path.find( '/', at + kDir.size() );
+    if( end != std::string_view::npos && at + kDir.size() < path.size() && path[ at + kDir.size() ] == '@' )
+    {
+        end = path.find( '/', end + 1 );
+    }
+    return end == std::string_view::npos ? path : path.substr( 0, end );
+}
+
+inline bool hasAnySuffix( std::string_view path, std::initializer_list<std::string_view> suffixes ) noexcept
+{
+    return std::any_of( suffixes.begin(), suffixes.end(), [ & ]( std::string_view s ) { return path.ends_with( s ); } );
+}
+
+inline bool isJsFamilyPath( std::string_view path ) noexcept
+{
+    return hasAnySuffix( path, { ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts" } );
+}
+
+// Prose and data files carry names that look like calls (a README's code fence); they re-implement nothing.
+inline bool isProseOrDataPath( std::string_view path ) noexcept
+{
+    return hasAnySuffix( path, { ".md", ".mdx", ".markdown", ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", ".html" } );
+}
+
+inline bool isInSorted( const std::vector<std::string_view>& sorted, std::string_view s ) noexcept
+{
+    return std::binary_search( sorted.begin(), sorted.end(), s );
+}
+
+// Member names nearly every component or record carries: they never count toward a shape match.
+inline bool isUbiquitousMember( std::string_view s ) noexcept
+{
+    static const std::vector<std::string_view> table = { "as", "children", "className", "data", "default", "id", "key", "length",
+                                                         "name", "props", "ref", "state", "style", "type", "value" };
+    return isInSorted( table, s );
+}
+
+// Built-in container/string/promise methods: shared by almost any two files, so they never count toward a mirror.
+inline bool isUbiquitousCallee( std::string_view s ) noexcept
+{
+    static const std::vector<std::string_view> table = {
+        "Array", "Boolean", "Error", "Number", "Object", "String", "TypeError", "apply", "assign", "bind", "call", "catch", "concat",
+        "create", "defineProperty", "entries", "every", "filter", "find", "findIndex", "forEach", "freeze", "from", "get", "has",
+        "hasOwnProperty", "includes", "indexOf", "isArray", "join", "keys", "log", "map", "max", "min", "next", "pop", "push",
+        "reduce", "reject", "replace", "require", "resolve", "reverse", "set", "shift", "slice", "some", "sort", "splice", "split",
+        "stringify", "substring", "test", "then", "toString", "trim", "unshift", "values", "warn" };
+    return isInSorted( table, s );
+}
+
+struct Tok
+{
+    std::string_view text;
+    CodeTokenKind    kind = CodeTokenKind::Punctuation;
+    bool word() const noexcept { return kind == CodeTokenKind::Identifier || kind == CodeTokenKind::Keyword; }
+};
+
+struct Shape
+{
+    std::uint32_t            fileId = 0;
+    std::uint32_t            line   = 0;
+    std::string              name;
+    std::vector<std::string> fields;
+    std::vector<std::string> bases;   // type names this declaration builds on, resolved within its own file
+};
+
+// The index just past the bracket closing toks[open]; toks.size() when it never closes.
+inline std::size_t pastClose( const std::vector<Tok>& t, std::size_t open ) noexcept
+{
+    std::size_t depth = 0;
+    for( std::size_t i = open; i < t.size(); ++i )
+    {
+        const std::string_view s = t[ i ].text;
+        if( s == "{" || s == "(" || s == "[" )
+        {
+            ++depth;
+        }
+        else if( ( s == "}" || s == ")" || s == "]" ) && --depth == 0 )
+        {
+            return i + 1;
+        }
+    }
+    return t.size();
+}
+
+// Member names of the type literal opening at t[open] == "{": a word at the literal's own depth followed by `:`, `?:`
+// or (a method signature) `(`.
+inline void typeLiteralMembers( const std::vector<Tok>& t, std::size_t open, std::vector<std::string>& out )
+{
+    const std::size_t end = pastClose( t, open );
+    for( std::size_t i = open + 1; i + 1 < end; ++i )
+    {
+        const std::string_view s = t[ i ].text;
+        if( s == "{" || s == "(" || s == "[" )
+        {
+            i = pastClose( t, i ) - 1;
+            continue;
+        }
+        if( !t[ i ].word() )
+        {
+            continue;
+        }
+        std::size_t k = i + 1;
+        if( k < end && t[ k ].text == "?" )
+        {
+            ++k;
+        }
+        const std::string_view prev   = t[ i - 1 ].text;
+        const bool             method = k < end && t[ k ].text == "(" && ( prev == "{" || prev == ";" || prev == "," );
+        if( method || ( k < end && t[ k ].text == ":" ) )
+        {
+            out.emplace_back( s );
+        }
+    }
+}
+
+// Keys of the destructuring pattern opening at t[open] == "{": `{ a, b = 1, c: alias, ...rest }` → a b c.
+inline void patternKeys( const std::vector<Tok>& t, std::size_t open, std::vector<std::string>& out )
+{
+    const std::size_t end     = pastClose( t, open );
+    bool              atStart = true;
+    for( std::size_t i = open + 1; i + 1 < end; ++i )
+    {
+        const std::string_view s = t[ i ].text;
+        if( s == "{" || s == "(" || s == "[" )
+        {
+            i = pastClose( t, i ) - 1;
+            atStart = false;
+            continue;
+        }
+        if( s == "," )
+        {
+            atStart = true;
+            continue;
+        }
+        if( atStart && t[ i ].word() )
+        {
+            out.emplace_back( s );
+        }
+        atStart = false;
+    }
+}
+
+// `interface N … { }` and `type N = …` at t[i]. Brace blocks give members; words outside them are candidate bases.
+inline std::size_t readTypeDecl( const std::vector<Tok>& t, std::size_t i, Shape& s )
+{
+    const bool isInterface = t[ i ].text == "interface";
+    s.name                 = std::string( t[ i + 1 ].text );
+    std::size_t k          = i + 2;
+    while( k < t.size() )
+    {
+        const std::string_view w = t[ k ].text;
+        if( w == "{" )
+        {
+            typeLiteralMembers( t, k, s.fields );
+            k = pastClose( t, k );
+            if( isInterface )
+            {
+                break;
+            }
+            continue;
+        }
+        if( w == ";" || w == "}" || w == "export" || w == "interface" || w == "declare" || w == "function" || w == "const" || w == "class" || w == "import" )
+        {
+            break;
+        }
+        if( t[ k ].word() )
+        {
+            s.bases.emplace_back( w );
+        }
+        ++k;
+    }
+    return k;
+}
+
+// `({ a, b }…) {` / `=>`: is t[i] == "(" a parameter list that starts with a destructuring pattern?
+inline bool opensDestructuredParams( const std::vector<Tok>& t, std::size_t i ) noexcept
+{
+    if( i + 1 >= t.size() || t[ i ].text != "(" || t[ i + 1 ].text != "{" )
+    {
+        return false;
+    }
+    const std::size_t after = pastClose( t, i );
+    if( after >= t.size() )
+    {
+        return false;
+    }
+    return t[ after ].text == "{" || t[ after ].text == ":" || ( t[ after ].text == "=" && after + 1 < t.size() && t[ after + 1 ].text == ">" );
+}
+
+// The declared name that owns the parameter list at t[open]: `function N(`, `N = (`, `N = forwardRef((`, `N(`.
+inline std::string_view ownerNameOf( const std::vector<Tok>& t, std::size_t open ) noexcept
+{
+    for( std::size_t back = 1; back <= 8 && back <= open; ++back )
+    {
+        const Tok& c = t[ open - back ];
+        if( c.text == ";" || c.text == "{" || c.text == "}" )
+        {
+            break;
+        }
+        if( c.text == "=" && open >= back + 1 && t[ open - back - 1 ].word() )
+        {
+            return t[ open - back - 1 ].text;
+        }
+        if( c.text == "function" && back >= 2 && t[ open - back + 1 ].word() )
+        {
+            return t[ open - back + 1 ].text;
+        }
+    }
+    return open >= 1 && t[ open - 1 ].word() && t[ open - 1 ].text != "function" ? t[ open - 1 ].text : std::string_view( "(anonymous)" );
+}
+
+inline void jsShapesOf( const std::string& bytes, std::uint32_t fileId, std::vector<Shape>& out )
+{
+    std::vector<Tok> t;
+    scanCodeTokens( bytes, 0, bytes.size(), false, false, [ & ]( std::string_view text, CodeTokenKind kind ) { t.push_back( { text, kind } ); } );
+
+    std::uint32_t line = 1;
+    const char*   seen = bytes.data();
+    const auto    lineAt = [ & ]( std::size_t k )   // k only ever grows
+    {
+        line += std::uint32_t( std::count( seen, t[ k ].text.data(), '\n' ) );
+        seen = t[ k ].text.data();
+        return line;
+    };
+
+    Shape       classProps;
+    std::size_t classEnd = 0;
+    const auto  flushClass = [ & ]
+    {
+        if( !classProps.fields.empty() )
+        {
+            out.push_back( std::move( classProps ) );
+        }
+        classProps = {};
+        classEnd   = 0;
+    };
+
+    for( std::size_t i = 0; i < t.size(); ++i )
+    {
+        if( classEnd != 0 && i >= classEnd )
+        {
+            flushClass();
+        }
+        const std::string_view w = t[ i ].text;
+        if( ( w == "interface" || w == "type" ) && i + 2 < t.size() && t[ i + 1 ].word()
+            && ( w == "interface" || t[ i + 2 ].text == "=" || t[ i + 2 ].text == "<" ) )
+        {
+            Shape s{ fileId, lineAt( i ), {}, {}, {} };
+            const std::size_t next = readTypeDecl( t, i, s );
+            out.push_back( std::move( s ) );
+            i = next > i ? next - 1 : i;
+        }
+        else if( w == "class" && i + 1 < t.size() && ( t[ i + 1 ].word() || t[ i + 1 ].text == "{" ) )
+        {
+            std::size_t            open  = i + 1;
+            const bool             named = t[ i + 1 ].word() && t[ i + 1 ].text != "extends";
+            const std::string_view owner = named ? t[ i + 1 ].text : i >= 2 && t[ i - 1 ].text == "=" ? t[ i - 2 ].text : std::string_view( "(anonymous)" );
+            while( open < t.size() && t[ open ].text != "{" )
+            {
+                ++open;
+            }
+            flushClass();
+            classProps = { fileId, lineAt( i ), std::string( owner ) + ".props", {}, {} };
+            classEnd   = open < t.size() ? pastClose( t, open ) : 0;
+        }
+        else if( classEnd != 0 && w == "this" && i + 4 < t.size() && t[ i + 2 ].text == "props" && t[ i + 3 ].text == "." && t[ i + 4 ].word() )
+        {
+            classProps.fields.emplace_back( t[ i + 4 ].text );
+        }
+        else if( classEnd != 0 && w == "}" && i + 4 < t.size() && t[ i + 1 ].text == "=" && t[ i + 2 ].text == "this" && t[ i + 4 ].text == "props" )
+        {
+            std::size_t depth = 0;
+            for( std::size_t k = i + 1; k-- > 0; )   // back to the pattern's own `{`
+            {
+                if( t[ k ].text == "}" )
+                {
+                    ++depth;
+                }
+                else if( t[ k ].text == "{" && --depth == 0 )
+                {
+                    patternKeys( t, k, classProps.fields );
+                    break;
+                }
+            }
+        }
+        else if( ( w == "propTypes" || w == "defaultProps" ) && i + 2 < t.size() && t[ i + 1 ].text == "=" && t[ i + 2 ].text == "{" )
+        {
+            const bool member = i >= 2 && t[ i - 1 ].text == "." && t[ i - 2 ].word();
+            Shape      s{ fileId, lineAt( i ), ( member ? std::string( t[ i - 2 ].text ) + "." : std::string() ) + std::string( w ), {}, {} };
+            patternKeys( t, i + 2, s.fields );
+            out.push_back( std::move( s ) );
+        }
+        else if( opensDestructuredParams( t, i ) )
+        {
+            Shape s{ fileId, lineAt( i ), std::string( ownerNameOf( t, i ) ), {}, {} };
+            patternKeys( t, i + 1, s.fields );
+            out.push_back( std::move( s ) );
+        }
+    }
+    flushClass();
+}
+
+// Fold each base declared in the same file into the shape that names it (`extends`, `A & { }`, `Wrap<{ }>`).
+inline void flattenBases( std::vector<Shape>& shapes, std::size_t from )
+{
+    HashMap<std::string, std::size_t> byName;
+    for( std::size_t i = from; i < shapes.size(); ++i )
+    {
+        byName.emplace( shapes[ i ].name, i );
+    }
+    std::vector<std::vector<std::string>> flat( shapes.size() - from );
+    for( std::size_t i = from; i < shapes.size(); ++i )
+    {
+        std::vector<std::size_t> work{ i };
+        std::vector<std::size_t> visited{ i };
+        while( !work.empty() && visited.size() < 64 )
+        {
+            const Shape& s = shapes[ work.back() ];
+            work.pop_back();
+            flat[ i - from ].insert( flat[ i - from ].end(), s.fields.begin(), s.fields.end() );
+            for( const std::string& b : s.bases )
+            {
+                const auto it = byName.find( b );
+                if( it != byName.end() && std::find( visited.begin(), visited.end(), it->second ) == visited.end() )
+                {
+                    visited.push_back( it->second );
+                    work.push_back( it->second );
+                }
+            }
+        }
+    }
+    for( std::size_t i = from; i < shapes.size(); ++i )
+    {
+        shapes[ i ].fields = std::move( flat[ i - from ] );
+    }
+}
+
+inline std::vector<Shape> collectShapes( const IngestResult& ing )
+{
+    std::vector<Shape> shapes;
+    HashMap<std::string, std::size_t> keyToIdx;
+    for( const Symbol& f : ing.fields )
+    {
+        if( f.scope.empty() || f.name.empty() || f.fileId >= ing.files.size() || isJsFamilyPath( ing.files[ f.fileId ] ) )
+        {
+            continue;
+        }
+        const auto [ it, inserted ] = keyToIdx.emplace( std::to_string( f.fileId ) + '\x1f' + std::string( f.scope ), shapes.size() );
+        if( inserted )
+        {
+            shapes.push_back( { f.fileId, f.line, std::string( f.scope ), {}, {} } );
+        }
+        shapes[ it->second ].fields.emplace_back( f.name );
+    }
+    std::string bytes;
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        if( !isJsFamilyPath( ing.files[ f ] ) || !readCloneSourceFile( ing, f, bytes ) )
+        {
+            continue;
+        }
+        const std::size_t from = shapes.size();
+        jsShapesOf( bytes, f, shapes );
+        flattenBases( shapes, from );
+    }
+    for( Shape& s : shapes )
+    {
+        std::erase_if( s.fields, []( const std::string& n ) { return isUbiquitousMember( n ); } );
+        std::sort( s.fields.begin(), s.fields.end() );
+        s.fields.erase( std::unique( s.fields.begin(), s.fields.end() ), s.fields.end() );
+    }
+    std::erase_if( shapes, []( const Shape& s ) { return s.fields.size() < kShapeMinShared; } );
+    std::sort( shapes.begin(), shapes.end(), [ & ]( const Shape& a, const Shape& b )
+    {
+        if( ing.files[ a.fileId ] != ing.files[ b.fileId ] ) { return ing.files[ a.fileId ] < ing.files[ b.fileId ]; }
+        return a.line != b.line ? a.line < b.line : a.name < b.name;
+    } );
+    return shapes;
+}
+
+// Per file: its package key ("" = the project's own).
+inline std::vector<std::string_view> packageKeys( const IngestResult& ing )
+{
+    std::vector<std::string_view> keys( ing.files.size() );
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        keys[ f ] = packageKeyOf( diskPath( ing, f ) );
+    }
+    return keys;
+}
+
+struct Scoping
+{
+    std::vector<std::string_view> package;
+    CloneSides                    sides;   // --cross-root only (clones.h cloneSidesOf)
+    bool                          hasOwn = false;
+
+    // May files x (the reporting side) and y form a pair?
+    bool admits( std::uint32_t x, std::uint32_t y ) const noexcept
+    {
+        if( !sides.empty() && sides[ x ] == sides[ y ] )
+        {
+            return false;
+        }
+        return !hasOwn || package[ x ].empty();   // with project files present, the reporting side is always one of them
+    }
+};
+
+inline Scoping scopingOf( const IngestResult& ing, bool crossRootOnly )
+{
+    Scoping s;
+    s.package   = packageKeys( ing );
+    s.hasOwn    = std::any_of( s.package.begin(), s.package.end(), []( std::string_view k ) { return k.empty(); } );
+    if( crossRootOnly )
+    {
+        s.sides = cloneSidesOf( ing );
+    }
+    return s;
+}
+
+}   // namespace mirrorsdetail
+
+inline ShapeResult findShapeOverlaps( const IngestResult& ing, bool crossRootOnly )
+{
+    using namespace mirrorsdetail;
+    ShapeResult res;
+    const std::vector<Shape> shapes = collectShapes( ing );
+    const Scoping            scope  = scopingOf( ing, crossRootOnly );
+    res.candidates                  = shapes.size();
+
+    HashMap<std::string, std::vector<std::uint32_t>> byField;
+    for( std::uint32_t i = 0; i < shapes.size(); ++i )
+    {
+        for( const std::string& n : shapes[ i ].fields )
+        {
+            byField[ n ].push_back( i );
+        }
+    }
+
+    std::vector<std::uint32_t> hits( shapes.size(), 0 );
+    std::vector<std::uint32_t> touched;
+    for( std::uint32_t a = 0; a < shapes.size(); ++a )
+    {
+        const Shape& sa = shapes[ a ];
+        if( scope.hasOwn && !scope.package[ sa.fileId ].empty() )
+        {
+            continue;
+        }
+        for( const std::string& n : sa.fields )
+        {
+            for( const std::uint32_t b : byField[ n ] )
+            {
+                if( b != a && hits[ b ]++ == 0 )
+                {
+                    touched.push_back( b );
+                }
+            }
+        }
+        std::sort( touched.begin(), touched.end() );
+        const std::size_t first = res.pairs.size();
+        std::vector<std::string_view> pairPackage;   // parallel to res.pairs[first..]
+        for( const std::uint32_t b : touched )
+        {
+            const std::size_t shared = std::exchange( hits[ b ], 0u );
+            const Shape&      sb     = shapes[ b ];
+            const bool        bIsOwn = scope.package[ sb.fileId ].empty();
+            if( shared < kShapeMinShared || !scope.admits( sa.fileId, sb.fileId ) || ( bIsOwn && scope.hasOwn && b < a ) )
+            {
+                continue;
+            }
+            const std::size_t smaller = std::min( sa.fields.size(), sb.fields.size() );
+            const std::size_t larger  = std::max( sa.fields.size(), sb.fields.size() );
+            const float       contain = float( shared ) / float( smaller );
+            if( contain < kShapeMinContainment || larger > smaller * kShapeMaxSizeRatio )
+            {
+                continue;
+            }
+            ShapePair p;
+            p.fileA = sa.fileId;  p.lineA = sa.line;  p.nameA = sa.name;
+            p.fileB = sb.fileId;  p.lineB = sb.line;  p.nameB = sb.name;
+            p.shared      = shared;
+            p.containment = contain;
+            p.jaccard     = float( shared ) / float( sa.fields.size() + sb.fields.size() - shared );
+            std::set_intersection( sa.fields.begin(), sa.fields.end(), sb.fields.begin(), sb.fields.end(), std::back_inserter( p.sharedFields ) );
+
+            // One row per (shape, package): a package ships the same type in its cjs, esm and .d.ts builds.
+            const std::string_view pkg = scope.package[ sb.fileId ];
+            const auto             it  = pkg.empty() ? pairPackage.end() : std::find( pairPackage.begin(), pairPackage.end(), pkg );
+            if( it == pairPackage.end() )
+            {
+                pairPackage.push_back( pkg );
+                res.pairs.push_back( std::move( p ) );
+                continue;
+            }
+            ShapePair&        kept = res.pairs[ first + std::size_t( it - pairPackage.begin() ) ];
+            const std::size_t alts = kept.alternates + 1;
+            if( p.shared > kept.shared || ( p.shared == kept.shared && p.jaccard > kept.jaccard ) )
+            {
+                kept = std::move( p );
+            }
+            kept.alternates = alts;
+        }
+        touched.clear();
+    }
+
+    HashMap<std::string, bool> said;
+    std::erase_if( res.pairs, [ & ]( const ShapePair& x )
+    {
+        std::string key = std::to_string( x.fileA ) + '\x1f' + std::to_string( x.fileB ) + '\x1f' + x.nameB;
+        for( const std::string& n : x.sharedFields )
+        {
+            key += '\x1f' + n;
+        }
+        return !said.emplace( std::move( key ), true ).second;
+    } );
+
+    std::stable_sort( res.pairs.begin(), res.pairs.end(), []( const ShapePair& x, const ShapePair& y )
+    {
+        if( x.shared != y.shared ) { return x.shared > y.shared; }
+        return x.containment != y.containment ? x.containment > y.containment : x.jaccard > y.jaccard;
+    } );
+    return res;
+}
+
+namespace mirrorsdetail
+{
+
+// One comparison: the files of `docs`, reporting a pair when wanted( x, y ) says so.
+template<class Wanted>
+inline void scoreCallScope( const IngestResult& ing, const std::vector<std::uint32_t>& docs,
+                            const std::vector<std::vector<std::string_view>>& calls,
+                            const std::vector<std::vector<std::string_view>>& defines, Wanted&& wanted,
+                            std::vector<ModuleMirrorPair>& out )
+{
+    HashMap<std::string_view, bool> inTree;   // a name EITHER side defines is not an external call
+    for( const std::uint32_t f : docs )
+    {
+        for( const std::string_view n : defines[ f ] )
+        {
+            inTree.emplace( n, true );
+        }
+    }
+    HashMap<std::string_view, std::vector<std::uint32_t>> postings;
+    for( std::uint32_t d = 0; d < docs.size(); ++d )
+    {
+        for( const std::string_view n : calls[ docs[ d ] ] )
+        {
+            if( !inTree.contains( n ) )
+            {
+                postings[ n ].push_back( d );
+            }
+        }
+    }
+    std::vector<std::string_view> terms;
+    terms.reserve( postings.size() );
+    for( const auto& kv : postings )
+    {
+        terms.push_back( kv.first );
+    }
+    std::sort( terms.begin(), terms.end() );   // canonical order: deterministic FP accumulation
+
+    // IDF over THIS scope only, and every external name weighs in its file's norm, so a few shared calls inside a large
+    // file score low.
+    std::vector<double> normSq( docs.size(), 0.0 );
+    struct Acc { double dot = 0.0; std::vector<std::uint32_t> terms; };
+    HashMap<std::uint64_t, Acc> acc;
+    std::vector<std::uint64_t>  keys;
+    for( std::uint32_t ti = 0; ti < terms.size(); ++ti )
+    {
+        const std::vector<std::uint32_t>& list = postings[ terms[ ti ] ];
+        const double idf = std::log( 1.0 + double( docs.size() ) / double( list.size() ) );
+        const double w2  = idf * idf;
+        for( const std::uint32_t d : list )
+        {
+            normSq[ d ] += w2;
+        }
+        if( list.size() > 32 )
+        {
+            continue;   // ubiquitous: still weighs in each norm, never nominates a pair
+        }
+        for( std::size_t a = 0; a < list.size(); ++a )
+        {
+            for( std::size_t b = a + 1; b < list.size(); ++b )
+            {
+                const std::uint32_t fa = docs[ list[ a ] ], fb = docs[ list[ b ] ];
+                if( !wanted( fa, fb ) && !wanted( fb, fa ) )
+                {
+                    continue;
+                }
+                const std::uint64_t key = ( std::uint64_t( list[ a ] ) << 32 ) | list[ b ];
+                const auto [ it, inserted ] = acc.try_emplace( key );
+                if( inserted )
+                {
+                    keys.push_back( key );
+                }
+                it->second.dot += w2;
+                it->second.terms.push_back( ti );
+            }
+        }
+    }
+    std::sort( keys.begin(), keys.end() );
+    for( const std::uint64_t key : keys )
+    {
+        const Acc&          pa = acc[ key ];
+        const std::uint32_t a = std::uint32_t( key >> 32 ), b = std::uint32_t( key );
+        if( pa.terms.size() < kMirrorMinShared )
+        {
+            continue;
+        }
+        const float cosine = float( pa.dot / ( std::sqrt( normSq[ a ] ) * std::sqrt( normSq[ b ] ) ) );
+        if( cosine < kMirrorMinCosine )
+        {
+            continue;
+        }
+        const bool          forward = wanted( docs[ a ], docs[ b ] );
+        ModuleMirrorPair    p;
+        p.fileA  = forward ? docs[ a ] : docs[ b ];
+        p.fileB  = forward ? docs[ b ] : docs[ a ];
+        p.shared = pa.terms.size();
+        p.cosine = cosine;
+        for( std::size_t k = 0; k < pa.terms.size() && k < 8; ++k )
+        {
+            p.topCallees.emplace_back( terms[ pa.terms[ k ] ] );
+        }
+        out.push_back( std::move( p ) );
+    }
+}
+
+}   // namespace mirrorsdetail
+
+inline ModuleMirrorResult findModuleCalleeMirrors( const IngestResult& ing, bool crossRootOnly )
+{
+    using namespace mirrorsdetail;
+    ModuleMirrorResult res;
+    const Scoping      scope = scopingOf( ing, crossRootOnly );
+
+    std::vector<std::vector<std::string_view>> calls( ing.files.size() ), defines( ing.files.size() );
+    for( const Reference& r : ing.references )
+    {
+        const std::string_view name( r.calleeName );
+        if( r.role == RefRole::Call && r.fileId < ing.files.size() && name.size() >= 2 && !isUbiquitousCallee( name )
+            && !isProseOrDataPath( ing.files[ r.fileId ] ) )
+        {
+            calls[ r.fileId ].push_back( name );
+        }
+    }
+    for( const Symbol& s : ing.symbols )
+    {
+        if( s.fileId < ing.files.size() && !s.name.empty() )
+        {
+            defines[ s.fileId ].push_back( s.name );
+        }
+    }
+
+    std::vector<std::uint32_t> own;
+    HashMap<std::string_view, std::size_t>  packageIndex;
+    std::vector<std::vector<std::uint32_t>> packages;   // in first-file order, which is path order
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        std::sort( calls[ f ].begin(), calls[ f ].end() );
+        calls[ f ].erase( std::unique( calls[ f ].begin(), calls[ f ].end() ), calls[ f ].end() );
+        if( scope.package[ f ].empty() )
+        {
+            if( !calls[ f ].empty() )
+            {
+                own.push_back( f );
+            }
+            continue;
+        }
+        const auto [ it, inserted ] = packageIndex.emplace( scope.package[ f ], packages.size() );
+        if( inserted )
+        {
+            packages.emplace_back();
+        }
+        if( !calls[ f ].empty() )
+        {
+            packages[ it->second ].push_back( f );
+        }
+    }
+    res.packages        = packages.size();
+    res.filesConsidered = own.size();
+    for( const auto& p : packages )
+    {
+        res.filesConsidered += p.size();
+    }
+
+    if( own.empty() )   // every root is a dependency: compare them with each other, the only question left to ask
+    {
+        for( const auto& p : packages )
+        {
+            own.insert( own.end(), p.begin(), p.end() );
+        }
+        std::sort( own.begin(), own.end() );
+        packages.clear();
+    }
+    {
+        scoreCallScope( ing, own, calls, defines, [ & ]( std::uint32_t x, std::uint32_t y ) { return scope.admits( x, y ) && x < y; }, res.pairs );
+    }
+    for( const std::vector<std::uint32_t>& pkg : packages )
+    {
+        if( pkg.empty() )
+        {
+            continue;
+        }
+        std::vector<std::uint32_t> docs = own;
+        docs.insert( docs.end(), pkg.begin(), pkg.end() );
+        std::sort( docs.begin(), docs.end() );
+        scoreCallScope( ing, docs, calls, defines, [ & ]( std::uint32_t x, std::uint32_t y )
+        {
+            return scope.package[ x ].empty() && !scope.package[ y ].empty() && scope.admits( x, y );
+        }, res.pairs );
+    }
+
+    std::stable_sort( res.pairs.begin(), res.pairs.end(), []( const ModuleMirrorPair& a, const ModuleMirrorPair& b )
+    {
+        return a.cosine != b.cosine ? a.cosine > b.cosine : a.shared > b.shared;
+    } );
+
+    // One row per (project file, package), its best: a package ships the same module as cjs, esm and umd builds.
+    HashMap<std::string, std::size_t> kept;
+    std::vector<ModuleMirrorPair>     best;
+    for( ModuleMirrorPair& m : res.pairs )
+    {
+        const std::string_view pkg = scope.package[ m.fileB ];
+        if( !pkg.empty() )
+        {
+            const auto [ it, inserted ] = kept.emplace( std::to_string( m.fileA ) + '\x1f' + std::string( pkg ), best.size() );
+            if( !inserted )
+            {
+                ++best[ it->second ].alternates;
+                continue;
+            }
+        }
+        best.push_back( std::move( m ) );
+    }
+    res.pairs = std::move( best );
+    return res;
+}
+
+}   // namespace rw

@@ -2003,6 +2003,10 @@ public:
     template< typename RelFn >
     bool prunes( std::string_view name, RelFn&& rel )
     {
+        if( tlCrawlDependencyRoot && std::ranges::find( kDependencyShippedDirs, name ) != std::end( kDependencyShippedDirs ) )
+        {
+            return false;
+        }
         return isSkippedCrawlDir( name ) && !( isTrackedBuildOutputName( name ) && tracked( rel() ) );
     }
 

@@ -461,6 +461,7 @@ for _g in \
     crossdirincludecheck \
     crossrefcheck \
     crossrefdegradecheck \
+    crossrootmirrorcheck \
     csharpcheck \
     csharpcondcheck \
     cudacheck \
