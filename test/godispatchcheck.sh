@@ -36,6 +36,10 @@
 #                                                                                                       [FAILs on 1a12b711e]
 #   (U2) control, the gRPC shape: srv.server embeds pb.UnimplementedGreeterServer, which provides pb's unexported
 #        mustEmbedUnimplementedGreeterServer: --callees=Serve keeps server.Greet (and the Unimplemented struct's own)
+#   (U3) flatc.I embeds flata.J and flatb.K, each with its own unexported seal(): two methods, both in the set, so
+#        --callees=UseFlat is {I.Run, FlatBoth.Run}; flata.FlatX (Run and flata's seal only) is not                  [FAILs on 520fc499a]
+#   (U4) --callees=Reseal (sealcall.I's seal) is {I.seal, Real.seal}: sealwrap.Wrapper is a sealcall.I through the promoted
+#        Real, and its own seal() is sealwrap's, another method the call never reaches                        [FAILs on 520fc499a]
 #   (P) --callees=Advance is {Namer.Step, Promoted.Step, Settled.Step}: Shadowed (its own Label() int hides Base.s
 #       Label() string) and Ambiguous (Label() from two embeds at depth 1) are not; Promoted (one promotion) and Settled
 #       (a direct Label() settles the pair) are the controls                                           [FAILs on 1a12b711e]
@@ -145,6 +149,8 @@ callees_is "(S2)" Start "pkg/preany/preany.go:Goer.Go" "pkg/preany/preany.go:Jus
 echo "=== (U) an unexported method name is qualified by its package ==="
 callees_is "(U1)" Seal "pkg/sealapi/sealapi.go:I.Run" "pkg/sealapi/sealapi.go:Real.Run"
 callees_is "(U2)" Serve "pkg/pb/pb.go:GreeterServer.Greet" "pkg/pb/pb.go:UnimplementedGreeterServer.Greet" "pkg/srv/srv.go:server.Greet"
+callees_is "(U3)" UseFlat "pkg/flatc/flatc.go:I.Run" "pkg/flatc/flatc.go:FlatBoth.Run"
+callees_is "(U4)" Reseal "pkg/sealcall/sealcall.go:I.seal" "pkg/sealcall/sealcall.go:Real.seal"
 
 echo "=== (P) promotion by depth: a direct method shadows, a same-depth pair is ambiguous ==="
 callees_is "(P)" Advance "pkg/promo/promo.go:Namer.Step" "pkg/promo/promo.go:Promoted.Step" "pkg/promo/promo.go:Settled.Step"

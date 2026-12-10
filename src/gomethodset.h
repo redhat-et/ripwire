@@ -557,9 +557,9 @@ public:
         }
         const MethodSet set = setOf( iface );   // a copy: the implements walk below may add sets, and the table moves its entries
         const auto      m   = std::ranges::find( set.members, callee, &Member::name );
-        if( !set.closed || m == set.members.end() )
+        if( !set.closed || m == set.members.end() || std::ranges::count( set.members, callee, &Member::name ) > 1 )
         {
-            return false;
+            return false;   // two packages' unexported namesakes: which one the call names is its package's, not read here
         }
         std::string argsKey;   // the type arguments the set was instantiated with, for implements' memo; empty when none
         MethodSet   inst = set;
@@ -572,10 +572,10 @@ public:
         {
             out.push_back( want.decl );
         }
-        for( NodeId b : bodiedNamed( callee ) )
+        for( NodeId b : bodiedNamed( callee ) )   // an unexported `b` of another package is another method (ue.T.seal is no ud.seal)
         {
             const Symbol& s = ing_.symbols[ b ];
-            if( goSigMatches( sigOf( b ), want.sig ) && implements( inst, iface, argsKey, recvEv_.ownerClass[ b ], recvEv_.types.dirOf( s.fileId ) ) )
+            if( namesMember( recvEv_.types.dirOf( s.fileId ), want ) && goSigMatches( sigOf( b ), want.sig ) && implements( inst, iface, argsKey, recvEv_.ownerClass[ b ], recvEv_.types.dirOf( s.fileId ) ) )
             {
                 out.push_back( b );
             }
@@ -789,9 +789,12 @@ private:
         return inner.closed;
     }
 
-    static void addMember( MethodSet& set, Member m )
+    // one member per method name, an unexported name's package being part of it (namesMember): `ua.J` and `ub.K` embedded in one
+    // interface each bring their own `seal()`, two methods that both stay in the set (CR #1023)
+    void addMember( MethodSet& set, Member m ) const
     {
-        if( std::ranges::find( set.members, m.name, &Member::name ) == set.members.end() )
+        const std::string_view home = m.decl == kNoNode ? std::string_view{} : recvEv_.types.dirOf( ing_.symbols[ m.decl ].fileId );
+        if( std::ranges::none_of( set.members, [ & ]( const Member& k ) { return k.name == m.name && ( m.decl == kNoNode || namesMember( home, k ) ); } ) )
         {
             set.members.push_back( std::move( m ) );
         }
