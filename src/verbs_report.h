@@ -1167,8 +1167,8 @@ inline constexpr const char* kClonesCrossRootLegend =
     "package-to-package pair; dup_loc/dup_pct then count those pairs only. ";
 inline constexpr const char* kClonesMirrorsLegend =
     "After the clone rows, two LEXICAL leads for re-implementations whose bodies differ (read both sides before acting). "
-    "<struct-overlaps>: <pair a= b=> are two member sets as file:line::name (indexed struct fields; for JS/TS also interface and "
-    "type members, destructured parameter keys, propTypes/defaultProps and this.props reads), shared= members in common, containment= shared over the smaller "
+    "<struct-overlaps>: <pair a= b=> are two member sets as file:line::name (indexed struct fields and Rust structs; for JS/TS also interface, type "
+    "and public class members, destructured parameter and props keys, objects or lists named ...props, this.props reads; no .vue or .svelte files), shared= members in common, containment= shared over the smaller "
     "set, jaccard= shared over the union, fields= the shared names, more= further matching sets of b=s package left out; common names "
     "(id, name, type, children, ...) never count. <module-mirrors>: <mirror a= b=> are two files calling the same names that neither "
     "side defines, shared= their number, cosine= IDF-weighted similarity over all such names of each file, callees= up to 8 of them, "

@@ -2,9 +2,11 @@
 
 // mirrors.h — the two detectors behind `--clones --mirrors`: re-implementations whose BODIES differ.
 //   (1) Shape overlap: two named member sets that mostly coincide. A shape is a struct/record's indexed fields (every
-//       language whose grammar captures @definition.field), or, for JavaScript/TypeScript, a LEXICAL read of an
-//       interface / type literal, a destructured parameter object (`function X({ a, b })`), a propTypes /
-//       defaultProps object, or a class's this.props reads: a component rebuilt from scratch still takes the props of the one it imitates.
+//       language whose grammar captures @definition.field), or a LEXICAL read where the grammar captures none:
+//       Rust struct bodies, and in JavaScript/TypeScript an interface / type literal, a class's public fields and
+//       accessors, a destructured parameter object or `= props`, this.props reads, and the object or list handed to a
+//       name ending in `Props`/`props`. A component rebuilt from scratch still takes the inputs of the one it imitates.
+//       No rule names a framework. .vue and .svelte files are not indexed, so they are not read.
 //   (2) Module call mirrors: two files calling the same set of names that neither side defines (IDF-weighted cosine).
 // DEPENDENCY SCOPING: a file under a node_modules/ directory belongs to that PACKAGE. With any such file present, the
 // project's own files are compared with one package at a time, so a score never depends on which other packages are
@@ -270,7 +272,7 @@ inline bool opensDestructuredParams( const std::vector<Tok>& t, std::size_t i ) 
     {
         return false;
     }
-    return t[ after ].text == "{" || t[ after ].text == ":" || ( t[ after ].text == "=" && after + 1 < t.size() && t[ after + 1 ].text == ">" );
+    return t[ after ].text == "{" || t[ after ].text == ":" || t[ after ].text == "=>";
 }
 
 // The declared name that owns the parameter list at t[open]: `function N(`, `N = (`, `N = forwardRef((`, `N(`.
@@ -295,19 +297,209 @@ inline std::string_view ownerNameOf( const std::vector<Tok>& t, std::size_t open
     return open >= 1 && t[ open - 1 ].word() && t[ open - 1 ].text != "function" ? t[ open - 1 ].text : std::string_view( "(anonymous)" );
 }
 
-inline void jsShapesOf( const std::string& bytes, std::uint32_t fileId, std::vector<Shape>& out )
+// Is t[i] the first token on its line?
+inline bool startsLine( const std::vector<Tok>& t, std::size_t i ) noexcept
+{
+    if( i == 0 )
+    {
+        return true;
+    }
+    const char* from = t[ i - 1 ].text.data() + t[ i - 1 ].text.size();
+    return std::find( from, t[ i ].text.data(), '\n' ) != t[ i ].text.data();
+}
+
+// Public data members of the class body opening at t[open] == "{": fields and get/set accessors. Methods and
+// private/protected/static members are not a component's inputs.
+inline void classMembers( const std::vector<Tok>& t, std::size_t open, std::vector<std::string>& out )
+{
+    const std::size_t end      = pastClose( t, open );
+    bool              atStart  = true;
+    bool              hidden   = false;
+    bool              accessor = false;
+    for( std::size_t i = open + 1; i + 1 < end; ++i )
+    {
+        const std::string_view s = t[ i ].text;
+        if( startsLine( t, i ) )
+        {
+            atStart = true;
+        }
+        if( s == "@" )   // a decorator and its arguments: the member name still follows
+        {
+            ++i;
+            while( i + 2 < end && t[ i + 1 ].text == "." )
+            {
+                i += 2;
+            }
+            if( i + 1 < end && t[ i + 1 ].text == "(" )
+            {
+                i = pastClose( t, i + 1 ) - 1;
+            }
+            atStart = true;
+            continue;
+        }
+        if( s == "{" || s == "(" || s == "[" )
+        {
+            i       = pastClose( t, i ) - 1;
+            atStart = s == "{";
+            hidden  = hidden && s != "{";
+            continue;
+        }
+        if( s == ";" )
+        {
+            atStart = true;
+            hidden  = false;
+            continue;
+        }
+        if( !atStart )
+        {
+            continue;
+        }
+        if( s == "private" || s == "protected" || s == "static" )
+        {
+            hidden = true;
+            continue;
+        }
+        if( s == "public" || s == "readonly" || s == "declare" || s == "override" || s == "abstract" || s == "accessor" )
+        {
+            continue;
+        }
+        if( ( s == "get" || s == "set" ) && t[ i + 1 ].word() )
+        {
+            accessor = true;
+            continue;
+        }
+        const std::string_view next = t[ i + 1 ].text;
+        const std::string_view then = i + 2 < end ? t[ i + 2 ].text : std::string_view();
+        const bool optionalMethod   = next == "?" && then == "(";
+        const bool arrow            = next == "=" && ( then == "(" || then == "async" );
+        const bool field            = next == ":" || next == "=" || next == ";" || next == "?" || next == "!" || next == "}" || startsLine( t, i + 1 );
+        if( t[ i ].word() && !hidden && ( accessor ? next == "(" : field && !optionalMethod && !arrow ) )
+        {
+            out.emplace_back( s );
+        }
+        atStart  = false;
+        accessor = false;
+    }
+}
+
+// The names in the `{ key: … }` object or `[ 'name', … ]` list opening at t[open].
+inline void objectKeys( const std::vector<Tok>& t, std::size_t open, std::vector<std::string>& out )
+{
+    if( t[ open ].text == "{" )
+    {
+        typeLiteralMembers( t, open, out );
+        patternKeys( t, open, out );
+        return;
+    }
+    const std::size_t end = pastClose( t, open );
+    for( std::size_t i = open + 1; i + 1 < end; ++i )
+    {
+        std::string_view s = t[ i ].text;
+        if( t[ i ].kind == CodeTokenKind::String && s.size() >= 2 )
+        {
+            out.emplace_back( s.substr( 1, s.size() - 2 ) );
+        }
+        else if( t[ i ].word() )
+        {
+            out.emplace_back( s );
+        }
+    }
+}
+
+// Where the object or list a `…props` name introduces opens: `props: {`, `fooProps = [`, `buildProps({`, `defineProps<{`.
+inline std::size_t propsObjectAt( const std::vector<Tok>& t, std::size_t i ) noexcept
+{
+    const std::string_view w = t[ i ].text;
+    const bool named = w == "props" || w.ends_with( "Props" ) || w == "propTypes" || w == "propsFactory";
+    if( !named || i + 2 >= t.size() )
+    {
+        return 0;
+    }
+    const std::string_view next = t[ i + 1 ].text;
+    const std::string_view then = t[ i + 2 ].text;
+    const bool introduces = next == ":" || next == "=" || ( next == "(" && w != "props" ) || ( next == "<" && then == "{" );
+    return introduces && ( then == "{" || then == "[" ) ? i + 2 : 0;
+}
+
+// The `{` of a pattern assigned from props at t[close] == "}": `} = props`, `} = $props()`, `} = this.props`.
+inline std::size_t propsPatternAt( const std::vector<Tok>& t, std::size_t close ) noexcept
+{
+    std::size_t k = close + 2;
+    if( t[ close ].text != "}" || close + 2 >= t.size() || t[ close + 1 ].text != "=" )
+    {
+        return 0;
+    }
+    if( ( t[ k ].text == "this" || t[ k ].text == "$" ) && k + 1 < t.size() )
+    {
+        k += t[ k ].text == "this" ? 2 : 1;
+    }
+    if( k >= t.size() || ( t[ k ].text != "props" && t[ k ].text != "$props" ) || ( k + 1 < t.size() && t[ k + 1 ].text == "." ) )
+    {
+        return 0;
+    }
+    std::size_t depth = 0;
+    for( std::size_t o = close + 1; o-- > 0; )   // back to the pattern's own `{`
+    {
+        if( t[ o ].text == "}" )
+        {
+            ++depth;
+        }
+        else if( t[ o ].text == "{" && --depth == 0 )
+        {
+            return o;
+        }
+    }
+    return 0;
+}
+
+// The tokens of one file, and a line lookup that must be asked in increasing token order.
+struct TokenFile
 {
     std::vector<Tok> t;
-    scanCodeTokens( bytes, 0, bytes.size(), false, false, [ & ]( std::string_view text, CodeTokenKind kind ) { t.push_back( { text, kind } ); } );
+    std::uint32_t    line = 1;
+    const char*      seen = nullptr;
 
-    std::uint32_t line = 1;
-    const char*   seen = bytes.data();
-    const auto    lineAt = [ & ]( std::size_t k )   // k only ever grows
+    explicit TokenFile( const std::string& bytes ) : seen( bytes.data() )
+    {
+        scanCodeTokens( bytes, 0, bytes.size(), false, true, [ & ]( std::string_view text, CodeTokenKind kind ) { t.push_back( { text, kind } ); } );
+    }
+    std::uint32_t lineAt( std::size_t k ) noexcept
     {
         line += std::uint32_t( std::count( seen, t[ k ].text.data(), '\n' ) );
         seen = t[ k ].text.data();
         return line;
-    };
+    }
+};
+
+// `struct Name … { field: Type, }` — for a grammar that captures no fields (Rust).
+inline void structShapesOf( const std::string& bytes, std::uint32_t fileId, std::vector<Shape>& out )
+{
+    TokenFile               file( bytes );
+    const std::vector<Tok>& t = file.t;
+    for( std::size_t i = 0; i + 2 < t.size(); ++i )
+    {
+        if( t[ i ].text != "struct" || !t[ i + 1 ].word() )
+        {
+            continue;
+        }
+        std::size_t open = i + 2;
+        while( open < t.size() && t[ open ].text != "{" && t[ open ].text != ";" && t[ open ].text != "(" )
+        {
+            ++open;
+        }
+        if( open < t.size() && t[ open ].text == "{" )
+        {
+            Shape s{ fileId, file.lineAt( i ), std::string( t[ i + 1 ].text ), {}, {} };
+            typeLiteralMembers( t, open, s.fields );
+            out.push_back( std::move( s ) );
+        }
+    }
+}
+
+inline void jsShapesOf( const std::string& bytes, std::uint32_t fileId, std::vector<Shape>& out )
+{
+    TokenFile               file( bytes );
+    const std::vector<Tok>& t = file.t;
 
     Shape       classProps;
     std::size_t classEnd = 0;
@@ -331,7 +523,7 @@ inline void jsShapesOf( const std::string& bytes, std::uint32_t fileId, std::vec
         if( ( w == "interface" || w == "type" ) && i + 2 < t.size() && t[ i + 1 ].word()
             && ( w == "interface" || t[ i + 2 ].text == "=" || t[ i + 2 ].text == "<" ) )
         {
-            Shape s{ fileId, lineAt( i ), {}, {}, {} };
+            Shape s{ fileId, file.lineAt( i ), {}, {}, {} };
             const std::size_t next = readTypeDecl( t, i, s );
             out.push_back( std::move( s ) );
             i = next > i ? next - 1 : i;
@@ -346,39 +538,43 @@ inline void jsShapesOf( const std::string& bytes, std::uint32_t fileId, std::vec
                 ++open;
             }
             flushClass();
-            classProps = { fileId, lineAt( i ), std::string( owner ) + ".props", {}, {} };
+            const std::uint32_t at = file.lineAt( i );
+            if( open < t.size() )
+            {
+                Shape members{ fileId, at, std::string( owner ), {}, {} };
+                classMembers( t, open, members.fields );
+                out.push_back( std::move( members ) );
+            }
+            classProps = { fileId, at, std::string( owner ) + ".props", {}, {} };
             classEnd   = open < t.size() ? pastClose( t, open ) : 0;
         }
         else if( classEnd != 0 && w == "this" && i + 4 < t.size() && t[ i + 2 ].text == "props" && t[ i + 3 ].text == "." && t[ i + 4 ].word() )
         {
             classProps.fields.emplace_back( t[ i + 4 ].text );
         }
-        else if( classEnd != 0 && w == "}" && i + 4 < t.size() && t[ i + 1 ].text == "=" && t[ i + 2 ].text == "this" && t[ i + 4 ].text == "props" )
+        else if( const std::size_t open = propsPatternAt( t, i ); open != 0 )
         {
-            std::size_t depth = 0;
-            for( std::size_t k = i + 1; k-- > 0; )   // back to the pattern's own `{`
+            if( classEnd != 0 && t[ i + 2 ].text == "this" )
             {
-                if( t[ k ].text == "}" )
-                {
-                    ++depth;
-                }
-                else if( t[ k ].text == "{" && --depth == 0 )
-                {
-                    patternKeys( t, k, classProps.fields );
-                    break;
-                }
+                patternKeys( t, open, classProps.fields );
+                continue;
             }
+            Shape s{ fileId, file.lineAt( i ), "props", {}, {} };
+            patternKeys( t, open, s.fields );
+            out.push_back( std::move( s ) );
         }
-        else if( ( w == "propTypes" || w == "defaultProps" ) && i + 2 < t.size() && t[ i + 1 ].text == "=" && t[ i + 2 ].text == "{" )
+        else if( const std::size_t keys = propsObjectAt( t, i ); keys != 0 )
         {
-            const bool member = i >= 2 && t[ i - 1 ].text == "." && t[ i - 2 ].word();
-            Shape      s{ fileId, lineAt( i ), ( member ? std::string( t[ i - 2 ].text ) + "." : std::string() ) + std::string( w ), {}, {} };
-            patternKeys( t, i + 2, s.fields );
+            const bool  member = i >= 2 && t[ i - 1 ].text == "." && t[ i - 2 ].word();
+            const bool  called = i >= 2 && t[ i + 1 ].text == "(" && t[ i - 1 ].text == "=";   // `const barProps = buildProps({`
+            std::string name   = called ? std::string( t[ i - 2 ].text ) : ( member ? std::string( t[ i - 2 ].text ) + "." : std::string() ) + std::string( w );
+            Shape       s{ fileId, file.lineAt( i ), std::move( name ), {}, {} };
+            objectKeys( t, keys, s.fields );
             out.push_back( std::move( s ) );
         }
         else if( opensDestructuredParams( t, i ) )
         {
-            Shape s{ fileId, lineAt( i ), std::string( ownerNameOf( t, i ) ), {}, {} };
+            Shape s{ fileId, file.lineAt( i ), std::string( ownerNameOf( t, i ) ), {}, {} };
             patternKeys( t, i + 1, s.fields );
             out.push_back( std::move( s ) );
         }
@@ -441,12 +637,13 @@ inline std::vector<Shape> collectShapes( const IngestResult& ing )
     std::string bytes;
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
-        if( !isJsFamilyPath( ing.files[ f ] ) || !readCloneSourceFile( ing, f, bytes ) )
+        const bool isRust = ing.files[ f ].ends_with( ".rs" );
+        if( ( !isRust && !isJsFamilyPath( ing.files[ f ] ) ) || !readCloneSourceFile( ing, f, bytes ) )
         {
             continue;
         }
         const std::size_t from = shapes.size();
-        jsShapesOf( bytes, f, shapes );
+        ( isRust ? structShapesOf : jsShapesOf )( bytes, f, shapes );
         flattenBases( shapes, from );
     }
     for( Shape& s : shapes )

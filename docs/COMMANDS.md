@@ -1940,7 +1940,9 @@ $ ./build/ripwire . --clones
 
 ### `--mirrors`
 
-**Answers:** (with --clones) also list rewrites whose bodies differ Two leads: matching member sets (struct fields, TS types, component props), and files that call the same external names.
+**Answers:** (with --clones) also list rewrites whose bodies differ Two leads: matching member sets (struct fields, TS types, class inputs, props), and files that call the same external names.
+
+.vue/.svelte files are not indexed.
 
 ### `--cross-root`
 

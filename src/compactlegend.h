@@ -990,7 +990,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "total_loc", "total_loc=N: lines of every function body the detector considered; dup_pct= is dup_loc= over it", false, "clones", MapHeaderRead::No, {}, "clones" },
     { "cross_root", "cross_root=1: only pairs crossing workspace roots; all node_modules/ files are one side", false, "clones", MapHeaderRead::No, {}, "clones" },
     { "candidates", "struct-overlaps candidates=/pairs=: member sets considered / matching pairs; shown= capped=1 mark a cut", true, "struct-overlaps", MapHeaderRead::No, {}, "clones" },
-    { "containment", "pair a=/b= file:line::name of two member sets (struct fields, JS/TS types, destructured props): shared=, containment= shared over the smaller, jaccard= over the union, fields= the names; lexical lead", true, "pair", MapHeaderRead::No, {}, "clones" },
+    { "containment", "pair a=/b= file:line::name of two member sets (struct fields, JS/TS types, class members, props): shared=, containment= shared over the smaller, jaccard= over the union, fields= the names; lexical lead", true, "pair", MapHeaderRead::No, {}, "clones" },
     { "more", "pair/mirror more=N: further matches in the same package left out", true, "pair", MapHeaderRead::No, {}, "clones" },
     { "packages", "module-mirrors files=/packages=: files with calls / node_modules packages, each compared with the project on its own", true, "module-mirrors", MapHeaderRead::No, {}, "clones" },
     { "callees", "mirror a=/b= two files calling the same names neither defines: shared=, cosine= IDF-weighted similarity, callees= up to 8; lexical lead", true, "mirror", MapHeaderRead::No, {}, "clones" },

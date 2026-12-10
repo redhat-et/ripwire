@@ -14,6 +14,11 @@
 #   (H) the flags refuse loudly where they would silently do nothing
 #   (I) the continuation command keeps both flags
 #   (J) deterministic and well-formed
+#   (K) class inputs (Angular, web components) match a package's `declare class`; private members never count
+#   (L) a Vue `props:` object matches a `...Props = factory({ })` object, and a `props: []` list an interface
+#   (M) names destructured from `props` are a member set
+#   (N) a Rust struct matches across two roots, and a `std::` path in a field type is not a member
+#   (O) classes that share only method names or private fields do not pair
 # Fixtures are generated here: a committed node_modules/ would be ignored by git and by the crawl.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -156,6 +161,100 @@ for i in 1 2 3; do helper "copy$i" > "node_modules/widgets/dist/c$i.js"; sed -i 
 paged="$( "$BIN" src node_modules --clones --mirrors --cross-root --limit=1 --no-cache --legend=compact 2>/dev/null )"
 has "(I) next= keeps --mirrors and --cross-root" 'next="[^"]*--clones --mirrors --cross-root' "$paged"
 rm -f node_modules/widgets/dist/c[123].js
+
+mkdir -p "$T/f/src" "$T/f/node_modules/kit/types"; cd "$T/f" || exit 1
+cat > src/upload.ts <<'EOF'
+export class UploadComponent {
+  @Input() acceptTypes: string
+  @Input() maxSizeBytes = 100
+  @Input()
+  maxFileCount?: number
+  @Input() set allowMultiple(v: boolean) { this.many = v }
+  private many = false
+  onDrop(event: DragEvent): void { const hiddenLocal: number = 1 }
+}
+EOF
+cat > node_modules/kit/types/drop.d.ts <<'EOF'
+export declare class DropZoneComponent {
+  private readonly injector;
+  acceptTypes: string | null;
+  maxSizeBytes: number;
+  maxFileCount: number;
+  allowMultiple: boolean;
+  ngOnInit(): void;
+}
+EOF
+cat > src/crumbs.js <<'EOF'
+export default {
+  name: 'Crumbs',
+  props: { crumbItems: Array, dividerText: String, activeColor: String, maxVisible: { type: Number, default: 4 } },
+}
+EOF
+cat > node_modules/kit/types/crumbs.js <<'EOF'
+export const makeTrailProps = propsFactory({
+  crumbItems: Array, dividerText: String, activeColor: String, maxVisible: Number,
+}, 'Trail')
+EOF
+cat > src/pager.js <<'EOF'
+export default { name: 'Pager', props: ['totalPages', 'currentPage', 'siblingCount', 'onPageChange'] }
+EOF
+cat > node_modules/kit/types/pager.d.ts <<'EOF'
+export interface PaginationProps { totalPages: number; currentPage: number; siblingCount: number; onPageChange(p: number): void }
+EOF
+cat > src/toast.js <<'EOF'
+export function toast(props) {
+  const { toastTitle, toastTone, autoHideMs, onDismiss } = props
+  return [toastTitle, toastTone, autoHideMs, onDismiss]
+}
+EOF
+cat > node_modules/kit/types/toast.d.ts <<'EOF'
+export interface SnackbarProps { toastTitle: string; toastTone: string; autoHideMs: number; onDismiss(): void }
+EOF
+cat > src/job.ts <<'EOF'
+export class LocalJob {
+  private queueName: string
+  private retryLimit: number
+  private backoffBase: number
+  private deadLetter: string
+  start() {} stop() {} pause() {} resume() {}
+}
+EOF
+cat > node_modules/kit/types/job.d.ts <<'EOF'
+export declare class KitWorker {
+  queueName: string; retryLimit: number; backoffBase: number; deadLetter: string;
+  start(): void; stop(): void; pause(): void; resume(): void;
+}
+EOF
+fw="$( "$BIN" src node_modules --clones --mirrors --cross-root --no-cache --legend=compact 2>/dev/null | sed 's/<pair /\n<pair /g' )"
+has "(K) class inputs match a declare class"   'UploadComponent.*DropZoneComponent|DropZoneComponent.*UploadComponent' "$fw"
+hasnt "(K) private members are not shared"     '<pair [^>]*(injector|many|hiddenLocal)' "$fw"
+has "(L) props object matches a props factory" '<pair [^>]*makeTrailProps' "$fw"
+has "(L) props list matches an interface"      '<pair [^>]*PaginationProps' "$fw"
+has "(M) destructured props are a member set"  '<pair [^>]*SnackbarProps' "$fw"
+hasnt "(O) private fields and methods do not pair" '<pair [^>]*KitWorker' "$fw"
+
+mkdir -p "$T/r/app" "$T/r/lib"; cd "$T/r" || exit 1
+cat > app/bar.rs <<'EOF'
+pub struct WindowStrip<'a> {
+    pub(crate) caption: &'a str,
+    #[allow(dead_code)]
+    show_minimize: bool,
+    show_maximize: bool,
+    on_close_window: std::sync::Arc<dyn Fn()>,
+}
+EOF
+cat > lib/title_bar.rs <<'EOF'
+pub struct TitleBar {
+    caption: String,
+    show_minimize: bool,
+    show_maximize: bool,
+    on_close_window: Option<std::rc::Rc<dyn Fn()>>,
+}
+EOF
+rs="$( "$BIN" app lib --clones --mirrors --cross-root --no-cache --legend=compact 2>/dev/null | sed 's/<pair /\n<pair /g' )"
+has "(N) Rust structs match across roots" 'WindowStrip.*TitleBar|TitleBar.*WindowStrip' "$rs"
+hasnt "(N) a path segment is not a member" '<pair [^>]*[",]std[",]' "$rs"
+cd "$T/p" || exit 1
 
 run > "$T/a.xml"; run > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(J) deterministic"; else bad "(J) two runs differ"; fi
