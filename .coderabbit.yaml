@@ -34,6 +34,8 @@ reviews:
         that ships nothing, and a Diagnostics::answerUnchanged reason must be true. A count that cannot be a total must be
         labelled a floor; a zero means none found. Flag silent zeros, undisclosed truncation, and gate arms
         that cannot fail.
+        Flag a find/rfind/find_first_of-family result (also Python str.find, JS indexOf) used in arithmetic or as an index or substr start (pos + 1, substr( pos + 1 )) on a path where it was not first compared to npos or -1: npos + 1 wraps to 0 and silently reads from the start.
+        Likewise flag unsigned arithmetic that can pass zero or wrap: size() - 1 on a possibly empty container, a - b without a >= b, i-- > 0 or x-- == 0 counters, and bounds checks written as off + len > size on values read from input (write len > size - off).
   sequence_diagrams: false
   pre_merge_checks:
     docstrings:
