@@ -1,0 +1,6 @@
+{
+  "name": "outside-import-fixture",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "devDependencies": { "mylib": "link:./libs/mylib", "vitest": "^3.0.0" }
+}

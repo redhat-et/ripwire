@@ -206,66 +206,30 @@ if python3 - "$TMP/pn.fresh" "$TMP/pn.bin" "$ROOT" <<'PY'
 import copy, pathlib, re, struct, sys, xml.etree.ElementTree as ET
 from collections import Counter
 
-# readFileRecord/writeBind in ingest_cache.h, lean cache v59 (#995 CYCLE-TYPECHECK-EXCLUDE: 58 -> 59, an include record ends with the isDeferred u8 after its target, read below; lane asserted-signal, train m5-1126-3: 56 -> 57, queries/python/tags.scm records the `assert` statement as a call reference named `assert`, no record shape change, walked layout unchanged; lane c1-one-parse, ONE-PARSE #729: 55 -> 56, one record shape for both verb classes: every record carries the subtoken dictionary (u32 count + u64 each) before the defs, and every RawRef a valueUse u8 after trailingLambda, both taken below; lane tangle-rule: 54 -> 55, a DEF record gains maxBlock10 u32 + cross u8 after nestArmCut, a record this lean fixture never holds, walked layout unchanged; lane qd-tangle, train ge2: 53 -> 54, a DEF record gains steer u8 + deepDispatch u32 + nestArmCut u8 after maxNest, a record this lean fixture never holds, walked layout unchanged; lane rust-self-chain, train 1117d2: 52 -> 53, LocalBindKind::RecvCall appended (readBind's kind bound moves), a Rust record no Python fixture writes, walked rows and layout unchanged; lane failure-default, TRAIN-1111h: 51 -> 52, the construct-hit tag table gains an appended failure-default tag value, walked rows and layout unchanged; lane qd-constructs: 50 -> 51, the record head gains a ninth family count and the record ends with the construct-hit family, both taken below; lane clones-persist: 49 -> 50, a DEF record ends with a clone-key presence u8 (+ the u64 key), a record this lean fixture never holds, layout of the walked records unchanged; lane warm-direct: 48 -> 49, the record head gains the eight family counts after FileHealth, taken below; train 42b: 46 -> 48, lane alias-import's appended LocalBindKind::ReExport (its placeholder 47), a TS/JS record no Python fixture writes, layout unchanged; train 40: 44 -> 46 for lane js-def-naming, its PLACEHOLDER 45: appended LocalBindKind::JsObjectLiteral, a JS/TS record no Python fixture writes, layout unchanged; train 37b: 43 -> 44, lane rust-degraded: FileHealth gains useBoundsBlanked, a sixth u32 (the walker below skips 6 * 4); train 36: 40 -> 43, #155 appends a `trailingLambda` u8 to every RawRef after `forwarded`, taken below; train 34: 39 -> 40 appended LocalBindKind::JsRebind only, a JS/TS record no Python fixture writes; train 33: 38 -> 39 moved the number only, above every live 38; lane l6-iface fix round 1: 37 -> 38 appended LocalBindKind::ImplBlock only;
-# lane l6-iface: 36 -> 37 appended LocalBindKind::DispatchType only, no
-# record layout change; train renumbers) (train 30: 34 -> 36 moved the number only, above three lanes'
-# 33/33/35; name-template-dispatch: 32 -> 35 appended RefRole::Pattern = 11 only; fcall-forward: a RawRef appends the `forwarded` u8 after memberFactory; call-result-typing: a bind record gains two u8 after isFromAssignment, resultIndex and unwrapDepth, which a
-# Python bind leaves at 0xFF / 0 — asserted below; train 29: 33 -> 34 moved the number only; arity-min: 32 -> 33 appends
-# paramsMin to the DEF record, which this lean fixture never holds; train 28: 31 -> 32 moved the number only). No heuristic
-# string searches: walk the counted arrays and require complete file coverage, clean parse health and exact EOF.
-blob = pathlib.Path(sys.argv[2]).read_bytes()
-endian = '<' if sys.byteorder == 'little' else '>'
-assert blob[:4] == b'CTPK' and struct.unpack_from(endian + 'I', blob, 4)[0] == 60, 'update the cache walker for a new layout'
-table, count = struct.unpack_from(endian + 'QI', blob, len(blob) - 24)
-assert count == 5 == struct.unpack_from(endian + 'I', blob, 21)[0], 'all five fixtures must be cached'
-assert table + count * 32 == len(blob) - 24, 'cache table bounds'
+# The record layout is read by test/lib/cacheblob.py, the one Python reader of the blob (format 61, lane leaner-blob: the
+# compact row codec; it walks every record to its exact last byte and raises on a layout it does not know). Before format
+# 61 this gate carried its own walker; its history lives in git. No heuristic string searches: the counted rows, complete
+# file coverage, clean parse health and exact EOF.
+sys.path.insert(0, sys.argv[3] + '/test/lib'); import cacheblob
 facts = {}
-for i in range(count):
-    off = table + i * 32
-    pos = struct.unpack_from(endian + 'Q', blob, off + 8)[0]
-    end = pos + struct.unpack_from(endian + 'I', blob, off + 24)[0]
-    assert 25 <= pos <= end <= table, 'cache record bounds'
-    def take(n):
-        global pos
-        assert n >= 0 and pos + n <= end, 'truncated cache record'
-        data = blob[pos:pos + n]; pos += n
-        return data
-    def number(fmt):
-        return struct.unpack(endian + fmt, take(struct.calcsize(fmt)))[0]
-    def string():
-        return take(number('I')).decode('utf-8')
-    path = string()
+for rec in cacheblob.records(pathlib.Path(sys.argv[2]).read_bytes()):
+    path = rec.rel.decode('utf-8')
     assert path not in facts, 'duplicate file record'
-    take(4 * 8)  # content hash and size/mtime/ctime
-    health = struct.unpack(endian + '6I', take(6 * 4))   # v44: + useBoundsBlanked (0: no Python file is re-parsed)
+    health = rec.head['health']
     assert health[0] == health[1] == health[5] == 0 and health[2] > 0, (path, 'fixture must parse cleanly', health)
-    take(9 * 4)  # v49: the head copy of the family counts (each family's own count follows below); v51: nine, + construct hits
-    take(8 * number('I'))  # v56: the subtoken dictionary every record carries (a def-free fixture may still hold one)
-    assert number('I') == 0, 'fixture must contain no definitions'
-    for _ in range(number('I')):  # RawRef: only its variable-length strings affect the walk
-        take(5); string(); inherit = take(2)[0]; string(); take(1); string(); take(1)
-        string(); string(); take(13)  # argCount is serialized u32, narrowed by u16Of32 on read
-        for _ in range(4):
-            string()  # memberRoot/memberPath/memberCtor/memberVia
-        take(4)  # memberFactory, forwarded (fcall-forward), trailingLambda (#155), valueUse (v56, ONE-PARSE)
-        if inherit:
-            take(4)  # baseBind
+    assert not rec.rows['defs'], 'fixture must contain no definitions'
+    for fam in ('ffis', 'routeDefs', 'routeUses', 'constOpens'):   # absent in this Python fixture
+        assert not rec.rows[fam], 'unexpected auxiliary fact'
     incs = []
-    for _ in range(number('I')):
-        flags = tuple(take(3)); byte = number('I'); value_use = number('B')
-        incs.append((string(), byte, flags, value_use))
-        assert number('B') in (0, 1), (path, 'v59 (#995): the include record ends with the isDeferred u8')
+    for inc in rec.rows['incs']:
+        incs.append((inc['target'].decode('utf-8'), inc['byte'], (int(inc['isAngle']), int(inc['isLazy']), int(inc['isSymbolic'])), int(inc['isValueUse'])))
     binds = []
-    for _ in range(number('I')):
-        byte = number('I'); lang = number('B'); kind = number('B'); assignment = number('B')
-        assert (number('B'), number('B')) == (0xFF, 0), (path, 'a Python bind carries no call-result position / unwrap depth')
-        spans = (number('I'), number('I'))
-        binds.append((string(), string(), string(), byte, lang, kind, assignment, spans))
-    for _ in range(4):  # FFI aliases, route defs/uses, const-opens: absent in this Python fixture
-        assert number('I') == 0, 'unexpected auxiliary fact'
-    take(number('I') * 9)  # v51: --quality-delta construct hits (startByte, line u32; tag u8), fixed size
-    assert pos == end, (path, 'cache walker desynchronised')
+    for b in rec.rows['binds']:
+        assert (b['resultIndex'], b['unwrapDepth']) == (0xFF, 0), (path, 'a Python bind carries no call-result position / unwrap depth')
+        binds.append((b['var'].decode('utf-8'), b['typeName'].decode('utf-8'), b['importedName'].decode('utf-8'), b['startByte'], b['lang'], b['kind'],
+                      int(b['isFromAssignment']), (b['spanStart'], b['spanEnd'])))
     facts[path] = (incs, binds)
+assert len(facts) == 5, 'all five fixtures must be cached'
 
 # Derive enum values from their declarations; do not mistake a Type/VarDecl for an Import.
 model = re.sub(r'//[^\n]*', '', pathlib.Path(sys.argv[3], 'src/model.h').read_text())

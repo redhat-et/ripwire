@@ -35,7 +35,9 @@
 #   (N2) near miss: four by-name hops each with ONE candidate (cands=1): route_hedged="unlikely", printed, never refused.
 #   (N3) near miss: three by-name hops with cands=2 each (the LARGE-DEV cpython-02 shape, a TRUE chain): hedged, never refused.
 #   (N4) a TRUE 4-hop TypeScript dependency-injection chain (interface-typed fields, one production decorator: route_cands 2): hedged, printed.
-#   (N5) the same chain in Go (a production implementor and a fake per interface: route_cands 16): hedged, printed.
+#   (N5) the same chain in Go (a production implementor and a fake per interface: route_cands 16), its interfaces OPEN (each embeds
+#        fmt.Stringer, outside the tree, so no hop is a proven dispatch edge): hedged, printed.
+#   (N5c) its closed twin (no embed): every hop is a proven dispatch edge (GO-DISPATCH), printed unhedged, route_by_name=0.
 #   (N6) five by-name hops with one candidate each (the shape of a chain whose first hop binds a builtin receiver to the repo's one
 #        same-named definition: route_cands 1): hedged and printed, never refused.
 #   (U) a hedge of >= 4 by-name hops says the chain is unlikely, names that route_cands counts in-repo definitions only (builtin and
@@ -283,6 +285,30 @@ func (h *FakeHandler) Handle(req string) string { return "" }
 type FakeRouter struct{}
 func (r *FakeRouter) Dispatch(req string) string { return "" }
 EOF
+# (N5) keeps the chain HEDGED: every interface embeds fmt.Stringer (outside the tree), so no method set is closed and each hop
+# stays a by-name match (GO-DISPATCH, gomethodset.h). (N5c) is the same tree before that edit: closed interfaces, every hop a
+# proven dispatch edge. Every type implements fmt.Stringer in both.
+cat > "$TMP/n5/strings.go" <<'EOF'
+package di
+
+func (c *Conn) String() string        { return "conn" }
+func (r *Repo) String() string        { return "repo" }
+func (h *Handler) String() string     { return "handler" }
+func (r *Router) String() string      { return "router" }
+func (c *FakeConn) String() string    { return "fakeconn" }
+func (r *FakeRepo) String() string    { return "fakerepo" }
+func (h *FakeHandler) String() string { return "fakehandler" }
+func (r *FakeRouter) String() string  { return "fakerouter" }
+EOF
+mkdir -p "$TMP/n5c" && cp "$TMP/n5/"* "$TMP/n5c/"
+python3 - "$TMP/n5/app.go" <<'PY' || no "(N5-pre) the open chain could not embed fmt.Stringer in its four interfaces"
+import re, sys
+s = open( sys.argv[1] ).read()
+o, k = re.subn( r"^(type I[A-Za-z]+ interface\{ [^}]*?) \}$", r"\1; fmt.Stringer }", s, flags = re.M )
+o = o.replace( "package di\n", "package di\n\nimport \"fmt\"\n", 1 )
+open( sys.argv[1], "w" ).write( o )
+sys.exit( 0 if k == 4 else 1 )
+PY
 # (N6) five by-name hops, each name defined once (cands=1 everywhere)
 cat > "$TMP/n6/m.py" <<'EOF'
 class Pump:
@@ -394,6 +420,17 @@ if [ "$( attr reachable <<<"$N5" )" = 1 ] && [ "$( attr route_by_name <<<"$N5" )
     ok "(N5) a true 4-hop Go DI chain (route_cands $( attr route_cands <<<"$N5" )) is hedged and printed whole, never refused"
 else
     no "(N5) $( grep -o '<path [^>]*>' <<<"$N5" ) rows=[$( rows <<<"$N5" )]"
+fi
+# (N5c) the closed twin of N5: each field's interface has every method in the tree, so each hop is a proven dispatch edge and the
+# path prints unhedged through the production implementors. Red before the dispatch tier (route_by_name="4" there).
+N5C="$( run n5c --path=App.Serve,Conn.Execute )"
+N5C_ROWS="$( rows <<<"$N5C" )"
+if [ "$( attr reachable <<<"$N5C" )" = 1 ] && [ "$( attr hops <<<"$N5C" )" = 4 ] && case "$( attr route_by_name <<<"$N5C" )" in -|0) true;; *) false;; esac \
+   && [ "$( attr route_hedged <<<"$N5C" )" = - ] && [ "$N5C_ROWS" = "App.Serve Router.Dispatch Handler.Handle Repo.Save Conn.Execute" ] \
+   && ! grep -q 'fmt.Stringer' "$TMP/n5c/app.go"; then
+    ok "(N5c) the closed Go DI chain: 5 rows judged, App.Serve->Router.Dispatch->Handler.Handle->Repo.Save->Conn.Execute, route_by_name=0, unhedged"
+else
+    no "(N5c) $( grep -o '<path [^>]*>' <<<"$N5C" ) rows=[$N5C_ROWS]"
 fi
 # (N6) five by-name hops, one candidate each
 N6="$( run n6 --path=Pump.prevent,Clamp.step_d )"

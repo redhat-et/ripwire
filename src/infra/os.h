@@ -743,6 +743,27 @@ struct dirwatch_event
     return p == MAP_FAILED ? nullptr : p;
 }
 [[gnu::always_inline]] inline void vm_unmap( void* p, std::size_t bytes ) noexcept { ::munmap( p, bytes ); }
+// vm_discard: the whole pages inside [begin, end) go back to the OS now. Their bytes are unspecified afterwards, so the caller
+// holds no object there (REF-TRANSIENTS, ingest_model.h emitReferences: the dead tail of an array it empties from the back).
+// macOS maps fresh zero pages over them (MAP_FIXED: phys_footprint drops at once, where MADV_FREE and MADV_DONTNEED leave it,
+// and unlike MADV_FREE_REUSABLE the pages need no MADV_FREE_REUSE when the block is reused, M2 12-08); Linux MADV_DONTNEED;
+// elsewhere nothing. Returns where the released pages begin, or `end` when none was whole or the OS refused: the next call's end.
+inline char* vm_discard( void* begin, void* end ) noexcept
+{
+    static const std::uintptr_t page = std::uintptr_t( ::sysconf( _SC_PAGESIZE ) );
+    const std::uintptr_t        lo   = ( reinterpret_cast<std::uintptr_t>( begin ) + page - 1 ) & ~( page - 1 );
+    const std::uintptr_t        hi   = reinterpret_cast<std::uintptr_t>( end ) & ~( page - 1 );
+    bool                        released = false;
+    if( lo < hi )
+    {
+#if defined( __APPLE__ )
+        released = ::mmap( reinterpret_cast<void*>( lo ), hi - lo, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0 ) != MAP_FAILED;
+#elif defined( __linux__ )
+        released = ::madvise( reinterpret_cast<void*>( lo ), hi - lo, MADV_DONTNEED ) == 0;
+#endif
+    }
+    return released ? reinterpret_cast<char*>( lo ) : static_cast<char*>( end );
+}
 // file_map: the first `bytes` of the open file `fd`, mapped read-only and shared (clean file-backed pages, which the
 // footprint does not count), nullptr when refused or when `bytes` is 0. file_unmap gives the view back. The descriptor
 // may be closed once the view exists. The one caller is the warm snapshot (warmsnap.h openSnapshot): its writers replace
@@ -1432,6 +1453,8 @@ int dirwatch_poll( int watchFd, dirwatch_event* events, int eventCount, const ::
 // vm_map / vm_unmap (see the POSIX branch): VirtualAlloc committed read-write, VirtualFree. No Windows caller yet.
 void* vm_map( std::size_t bytes ) noexcept;
 void  vm_unmap( void* p, std::size_t bytes ) noexcept;
+// vm_discard (see the POSIX branch): releases nothing here and returns `end`, so a caller's array simply stays resident.
+char* vm_discard( void* begin, void* end ) noexcept;
 // file_map / file_unmap (see the POSIX branch): CreateFileMapping PAGE_READONLY + MapViewOfFile FILE_MAP_READ over the
 // descriptor's handle; the mapping object is closed at once (the view keeps it alive). UnmapViewOfFile.
 const char* file_map( int fd, std::size_t bytes ) noexcept;

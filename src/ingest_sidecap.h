@@ -4,6 +4,7 @@
 #endif
 
 #include "mapinventory.h"  // inventoryEntryStyle: the #452 extraction gate reads the style, not a Lang compare
+#include "infra/shellword.h"   // trimView: the registration texts' blanks
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 
 // ingest_sidecap.h — parse infrastructure + the fused side-capture passes, moved VERBATIM from
@@ -164,6 +165,9 @@ struct FfiCtx
     bool                       cish      = false;
     bool                       py        = false;
     bool                       hasPybind = false;
+    bool                       hasTorchLib = false;   // TORCH-OP-BRIDGE: the file spells a TORCH_LIBRARY* registration macro
+    std::string                torchNs;               // the namespace of the TORCH_LIBRARY* block the walk is inside ("" none)
+    std::uint32_t              torchEnd = 0;          // that block's end byte (blocks never nest; pre-order meets it first)
 };
 
 FfiCtx makeFfiCtx( std::uint32_t fileId, Lang lang, std::string_view src, std::vector<BindingAlias>& ffis )
@@ -176,7 +180,149 @@ FfiCtx makeFfiCtx( std::uint32_t fileId, Lang lang, std::string_view src, std::v
     cx.py        = ( lang == Lang::Python );
     cx.hasPybind = cx.cish && ( src.find( "pybind11" ) != std::string_view::npos
                              || src.find( "PYBIND11" ) != std::string_view::npos );
+    cx.hasTorchLib = cx.cish && src.find( "TORCH_LIBRARY" ) != std::string_view::npos;   // also STABLE_TORCH_LIBRARY*, *_IMPL, *_EXPAND
     return cx;
+}
+
+// ── TORCH-OP-BRIDGE: PyTorch custom-op registrations (BindKind::TorchOp) ─────────────────────────────────────────────────
+// `TORCH_LIBRARY_EXPAND( TORCH_EXTENSION_NAME, ops ) { ops.def( "rms_norm(Tensor! out, …) -> ()" ); ops.impl( "rms_norm",
+// TORCH_BOX( &rms_norm ) ); }` makes `torch.ops._C.rms_norm( … )` in Python run the C++ rms_norm. The block is parsed as a
+// function definition named by the macro; its first macro argument is the library namespace.
+
+// `text` is one identifier (or, `qualified`, a `::`-joined path of them) and nothing else
+inline bool torchIsName( std::string_view text, bool qualified = false ) noexcept
+{
+    return !text.empty() && std::ranges::all_of( text, [ qualified ]( char c ) { return pattern::isIdentChar( c ) || ( qualified && c == ':' ); } );
+}
+
+// A library namespace as the macro spells it: an identifier as written, TORCH_EXTENSION_NAME as `_C` (the name every
+// torch-extension build defines it to for the main extension), CONCAT( a, b ) as the two joined; "" for anything else.
+inline std::string torchLibraryNamespace( std::string_view arg )
+{
+    arg = rw::shellword::trimView( arg );
+    if( arg == "TORCH_EXTENSION_NAME" )
+    {
+        return "_C";
+    }
+    if( arg.starts_with( "CONCAT(" ) && arg.ends_with( ')' ) )
+    {
+        const std::string_view inner = arg.substr( 7, arg.size() - 8 );
+        const std::size_t      comma = inner.find( ',' );
+        if( comma == std::string_view::npos )
+        {
+            return {};
+        }
+        const std::string head = torchLibraryNamespace( inner.substr( 0, comma ) );
+        const std::string tail = torchLibraryNamespace( inner.substr( comma + 1 ) );
+        return head.empty() || tail.empty() ? std::string() : head + tail;
+    }
+    return torchIsName( arg ) ? std::string( arg ) : std::string();
+}
+
+// The namespace a `TORCH_LIBRARY*( ns, … ) { … }` definition registers into, when `def` is one ("" otherwise): its text
+// starts with the macro name (`STABLE_`, `_IMPL`, `_FRAGMENT`, `_EXPAND` spellings alike), then the parenthesized arguments.
+inline std::string torchLibraryBlockNamespace( std::string_view def )
+{
+    std::string_view head = def;
+    if( head.starts_with( "STABLE_" ) )
+    {
+        head.remove_prefix( 7 );
+    }
+    const std::size_t open = head.find( '(' );
+    if( !head.starts_with( "TORCH_LIBRARY" ) || open == std::string_view::npos
+        || !std::ranges::all_of( head.substr( 0, open ), []( char c ) { return std::isupper( static_cast<unsigned char>( c ) ) != 0 || c == '_'; } ) )
+    {
+        return {};
+    }
+    int         depth = 0;
+    std::size_t end   = open + 1;
+    for( ; end < head.size(); ++end )   // the first argument ends at a top-level ',' or the closing ')'
+    {
+        const char c = head[ end ];
+        if( c == '(' ) { ++depth; }
+        else if( c == ')' && depth-- == 0 ) { break; }
+        else if( c == ',' && depth == 0 ) { break; }
+    }
+    return end < head.size() ? torchLibraryNamespace( head.substr( open + 1, end - open - 1 ) ) : std::string();
+}
+
+// The op name a registration's first argument names: the schema's name before `(` (def) or the name itself (impl), an
+// overload suffix (`op.out`) dropped. "" when the argument is no string or the name is no identifier. A schema split over
+// adjacent literals is a concatenated_string whose first literal holds the name.
+inline std::string torchOpNameOf( TSNode arg, std::string_view src )
+{
+    if( kindIs( ts_node_type( arg ), "concatenated_string" ) )
+    {
+        arg = ts_node_named_child( arg, 0 );
+    }
+    if( ts_node_is_null( arg ) || !kindIs( ts_node_type( arg ), "string_literal" ) )
+    {
+        return {};
+    }
+    const std::string text = ffiUnquote( nodeTextOf( arg, src ) );
+    const std::string_view name = rw::shellword::trimView( std::string_view( text ).substr( 0, text.find_first_of( "(." ) ) );
+    return torchIsName( name ) ? std::string( name ) : std::string();
+}
+
+// The C++ function a registration argument names — `&fn`, `&ns::fn`, `TORCH_BOX( &fn )` — or "" (a dispatch key, a lambda,
+// a template-id, a plain name without `&`).
+inline std::string_view torchOpTargetOf( std::string_view text )
+{
+    text = rw::shellword::trimView( text );
+    if( text.starts_with( "TORCH_BOX(" ) && text.ends_with( ')' ) )
+    {
+        text = rw::shellword::trimView( text.substr( 10, text.size() - 11 ) );
+    }
+    if( !text.starts_with( '&' ) )
+    {
+        return {};
+    }
+    text = rw::shellword::trimView( text.substr( 1 ) );
+    return torchIsName( text, /*qualified=*/true ) ? text : std::string_view();
+}
+
+// Entering a `TORCH_LIBRARY*( ns, m ) { … }` definition names the namespace the registrations inside it go to.
+inline void torchLibraryEnter( FfiCtx& cx, TSNode n, const char* t )
+{
+    if( !cx.hasTorchLib || !kindIs( t, "function_definition" ) || ts_node_start_byte( n ) < cx.torchEnd )
+    {
+        return;
+    }
+    if( std::string ns = torchLibraryBlockNamespace( nodeTextOf( n, cx.src ) ); !ns.empty() )
+    {
+        cx.torchNs  = std::move( ns );
+        cx.torchEnd = ts_node_end_byte( n );
+    }
+}
+
+// `X.def( "op(…)…", &target )` / `X.impl( "op", [key,] &target )` inside a TORCH_LIBRARY* block: one TorchOp alias
+// "ns::op" → target. A schema-only def (no target) binds nothing; its impl elsewhere does.
+inline void torchOpVisitCall( FfiCtx& cx, TSNode args )
+{
+    if( ts_node_is_null( args ) || ts_node_named_child_count( args ) < 2 )
+    {
+        return;
+    }
+    const std::string op = torchOpNameOf( ts_node_named_child( args, 0 ), cx.src );
+    if( op.empty() )
+    {
+        return;
+    }
+    const std::uint32_t n = ts_node_named_child_count( args );
+    for( std::uint32_t i = 1; i < n; ++i )
+    {
+        const std::string_view tgt = torchOpTargetOf( nodeTextOf( ts_node_named_child( args, i ), cx.src ) );
+        if( tgt.empty() )
+        {
+            continue;
+        }
+        auto [ scope, name ] = ffiSplitScopeName( tgt );
+        if( !name.empty() )
+        {
+            cx.ffis->push_back( BindingAlias{ cx.fileId, BindKind::TorchOp, false, cx.torchNs + "::" + op, std::move( name ), std::move( scope ) } );
+        }
+        return;
+    }
 }
 
 // `m.def( "alias", &Scope::target )` — the alias string and the `&`-stripped target text of a pybind def
@@ -228,14 +374,21 @@ void ffiVisitNode( FfiCtx& cx, TSNode n, const char* t )
 
     const auto nodeSrc = [ & ]( TSNode nn ) noexcept -> std::string_view { return nodeTextOf( nn, src ); };
 
+        torchLibraryEnter( cx, n, t );
         // pybind11:  m.def("alias", &target)  /  cls.def("alias", &Scope::method)  /  .def_static(...)
-        if( hasPybind && kindIs( t, "call_expression" ) )
+        // TORCH-OP-BRIDGE: m.def("op(…)", &target) / m.impl("op", …, &target) inside a TORCH_LIBRARY* block
+        if( ( hasPybind || cx.hasTorchLib ) && kindIs( t, "call_expression" ) )
         {
             const TSNode fn = fieldChild( n, NodeField::Function );
+            const bool inTorchLib = cx.hasTorchLib && ts_node_start_byte( n ) < cx.torchEnd;
             if( !ts_node_is_null( fn ) && kindIs( ts_node_type( fn ), "field_expression" ) )
             {
                 const std::string_view meth = nodeSrc( fieldChild( fn, NodeField::Field ) );
-                if( meth == "def" || meth == "def_static" )
+                if( inTorchLib && ( meth == "def" || meth == "impl" ) )
+                {
+                    torchOpVisitCall( cx, fieldChild( n, NodeField::Arguments ) );
+                }
+                else if( hasPybind && ( meth == "def" || meth == "def_static" ) )
                 {
                     auto [ alias, tgt ] = pybindDefParts( fieldChild( n, NodeField::Arguments ), src );
                     if( !alias.empty() && !tgt.empty() )
@@ -3043,22 +3196,32 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
     }
 }
 
+// A @reference.raise capture (`raise X`, `raise m.X`) whose raised name the file does not bind at module scope by a class or an
+// import (ingest_binds.h pyRaiseNamesModuleBinding): it may raise an instance, so it is no construction call.
+inline bool isUnboundRaiseCapture( const TagsFile& file, const TagsMatch& m )
+{
+    return m.refCap == "reference.raise" && !pyRaiseNamesModuleBinding( file.root, m.name.node, file.src );
+}
+
 // The reference captures that are not a plain use-site, each ending the match: an element access names its receiver class's
 // subscript operator, a Ruby mixin and a base-clause type are base edges (Emitted); a C++ cast keyword, an intrinsic JSX tag and a
 // using-DIRECTIVE are no reference at all (Drop). Keep: a plain use-site.
 inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m )
 {
     const Lang lang = file.le.lang;
-    // An element access: @name is its RECEIVER, and the site names the receiver class's subscript operator
-    // method (ingest_binds.h subscriptOperatorRef) — never a call by itself (RefRole::Subscript).
-    if( m.refCap == "reference.subscript" )
+    // An element access, or a Python attribute read: @name is its RECEIVER, and the site names the receiver class's subscript
+    // operator method (ingest_binds.h subscriptOperatorRef) or the property getter the read may run (propertyReadRef) — never
+    // a call by itself (RefRole::Subscript).
+    const bool subscript = m.refCap == "reference.subscript";
+    if( subscript || m.refCap == "reference.property" )
     {
-        std::optional<RawRef> sub = subscriptOperatorRef( m.roleNode, m.name.node, file.fileId, lang, file.src );
-        if( !sub )
+        std::optional<RawRef> site = subscript ? subscriptOperatorRef( m.roleNode, m.name.node, file.fileId, lang, file.src )
+                                               : propertyReadRef( m.roleNode, m.name.node, file.fileId, lang, file.src );
+        if( !site )
         {
             return CaptureFate::Drop;
         }
-        sinks.refs.push_back( std::move( *sub ) );
+        sinks.refs.push_back( std::move( *site ) );
         return CaptureFate::Emitted;
     }
     // H4: a C++ cast keyword is not a call — see isCppCastKeyword. Valid input, skipped, no alert.
@@ -3070,9 +3233,11 @@ inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks,
     // (never a call edge — graph.h admits Call+Macro only), and the grammar KEYWORD forms
     // (`using namespace ns;` / `using enum E;`) are dropped here at capture time, where the
     // query predicate a tags pattern cannot express IS enforceable (see the helper's note).
+    // PY-RAISE-CTOR: a bare `raise X` whose X the file does not bind at module scope (isUnboundRaiseCapture) may raise an
+    // instance; the rest go on to the plain reference arm below as the call `X()`.
     if( ( lang == Lang::Cpp && isCppCastKeyword( m.name.text ) )
         || ( ( lang == Lang::TypeScript || lang == Lang::JavaScript ) && isJsxIntrinsicTagIdentifier( m.roleNode, m.name.node, m.name.text ) )
-        || ( m.refCap == "reference.import" && usingDeclarationIsDirective( m.roleNode ) ) )
+        || ( m.refCap == "reference.import" && usingDeclarationIsDirective( m.roleNode ) ) || isUnboundRaiseCapture( file, m ) )
     {
         return CaptureFate::Drop;
     }

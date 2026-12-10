@@ -17,6 +17,7 @@
 #include "workspace.h"             // multi-root workspaces: root hygiene + labels + the id-offset merge
 #include "graph.h"
 #include "warmsnap_graph.h"        // the warm snapshot: the crawl replayed, the resolved graph loaded instead of rebuilt
+#include "warmsnap_workspace.h"    // ...and its multi-root form: one snapshot of the merged model and graph (MULTIROOT-WARMSNAP)
 #include "lsp_langmap.h"          // task E: the --lsp client languageId→tag alias map — after model.h (langFromTag) and docparse.h (its read helper)
 #include "scip.h"                  // SCIP precision overlay (--scip=index.scip)
 #include "serialize.h"
@@ -227,7 +228,15 @@ using rw::quality::deadCodeEligibleKind;
 // and the age pass retires a version nobody runs any more. See quality.h rootBlobTail.
 std::string defaultCachePath( const std::string& root )
 {
-    return rw::quality::rootKeyedCachePath( root, rw::quality::RootBlobFamily::Parse );
+    std::string path = rw::quality::rootKeyedCachePath( root, rw::quality::RootBlobFamily::Parse );
+    // The minified keep seam (RIPWIRE_TEST_MINIFIED_DROPS=keep, ingest_parsepool.h) indexes defs the per-line rule drops:
+    // its blob, and the warm snapshot named after it, get their own name so a later normal run never serves them.
+    const char* const seam = std::getenv( "RIPWIRE_TEST_MINIFIED_DROPS" );
+    if( seam != nullptr && std::string_view( seam ) == "keep" && path.ends_with( ".bin" ) )
+    {
+        path.insert( path.size() - 4, "-keep" );
+    }
+    return path;
 }
 
 // computeHeadSnapshot / gitHeadSha / gitRepoHasHistory / cacheDirLadder now live in quality.h (the
@@ -544,6 +553,10 @@ std::optional<int> runEditPreviewGuard( const rw::Config& c )
     return std::nullopt;
 }
 
+// The window --html's churn lens mines, in ONE spelling: mined with it (early, startHtmlChurnTally, or inline) and then printed
+// by the page's churn legend, so the page never claims a horizon the run did not mine.
+constexpr const char* kHtmlChurnWindow = "18 months ago";
+
 struct MainDispatch
 {
     const rw::Config&                     cfg;
@@ -580,6 +593,8 @@ struct MainDispatch
     bool                                   gradeSet = false;        // S3 GRADE-REACH: this verb render IS the answer served (the bare verb, or a
                                                                     //   routed one) and the grade is on: the callers / defs / grep emitters print
                                                                     //   set= (answergrade.h). A render read by code, or a --for block's, never does.
+    std::future<rw::ChurnTally>*           htmlChurnTally = nullptr; // GIT-WAIT: --html's churn walk, started beside the ingest (null or
+                                                                    //   already taken: the html block mines it inline, as before)
 };
 
 }   // namespace — part 1: the shared preamble helpers + the verb-dispatch context
@@ -2414,8 +2429,11 @@ int runDefaultMap( const MainDispatch& d )
         // be a bare literal here and the legend said only "0 1-2 3-9 10-29 30+" — five buckets of an unnamed
         // unit over an unstated horizon, which reads as "commits ever". Naming a constant and passing it is
         // what keeps the page from making a claim the run cannot back.
-        static constexpr const char* kHtmlChurnWindow = "18 months ago";
-        const bool htmlChurnOk = mineChurnPerFile( ing, root, multiRoot, ws, std::string_view(), htmlScope, kHtmlChurnWindow, htmlChurn );
+        // (kHtmlChurnWindow, above MainDispatch.) GIT-WAIT: the walk's git half usually ran beside the ingest; its tally maps here.
+        const bool       isPrefetched = d.htmlChurnTally != nullptr && d.htmlChurnTally->valid();
+        const ChurnTally prefetched   = isPrefetched ? d.htmlChurnTally->get() : ChurnTally{};
+        const bool htmlChurnOk = isPrefetched ? gitChurnCounts( root, ing, htmlChurn, kHtmlChurnWindow, nullptr, UINT32_MAX, &prefetched )
+                                              : mineChurnPerFile( ing, root, multiRoot, ws, std::string_view(), htmlScope, kHtmlChurnWindow, htmlChurn );
 
         // tested for the --color-by=tested lens: QMetrics is computed upstream only under
         // --metrics/--for/--exemplar, so on a bare --html run testedPtr is null and every node would
@@ -3368,10 +3386,12 @@ static void finishWarmSnapshot( rw::warmsnap::Session& snap )
     if( std::getenv( "RIPWIRE_SNAPSHOT_STATS" ) != nullptr )
     {
         // unsaved_why=: why a stage this run built is NOT waiting for the next run (ok: nothing it built was held back)
-        rw::emitTo( stderr, "ripwire: snapshot-stats tree={} model={} graph={} why={} model_why={} graph_why={} saved={} unsaved_why={}\n",
+        // rich=: the MODEL-RICH section — loaded (spliced in), built (this rich run assembled its model), or unread (a lean run)
+        rw::emitTo( stderr, "ripwire: snapshot-stats tree={} model={} graph={} why={} model_why={} graph_why={} saved={} unsaved_why={} rich={} rich_why={}\n",
                     snap.treeReplayed ? "replayed" : "walked", snap.modelLoaded ? "loaded" : "built", snap.graphLoaded ? "loaded" : "built",
                     rw::warmsnap::kWhyNames[ std::size_t( snap.why ) ], rw::warmsnap::kWhyNames[ std::size_t( snap.modelWhy ) ],
-                    rw::warmsnap::kWhyNames[ std::size_t( snap.graphWhy ) ], snap.saved ? 1 : 0, rw::warmsnap::kWhyNames[ std::size_t( snap.unsavedWhy ) ] );
+                    rw::warmsnap::kWhyNames[ std::size_t( snap.graphWhy ) ], snap.saved ? 1 : 0, rw::warmsnap::kWhyNames[ std::size_t( snap.unsavedWhy ) ],
+                    !snap.richView ? "unread" : snap.richLoaded ? "loaded" : "built", rw::warmsnap::kWhyNames[ std::size_t( snap.richWhy ) ] );
     }
 }
 
@@ -4235,6 +4255,65 @@ static bool isOneShotStampedFor( const rw::Config& cfg, bool multiRoot, const ch
     }
     const std::string_view verb( winner );
     return verb == "--help-task" || ( cfg.helpTask.empty() && verb == "--for" );
+}
+
+// GIT-WAIT: a one-shot --html over one root (the map's own path: no report verb won). Its page asks git the stamp's questions
+// (htmlProvenanceFor → stampAt) and one churn walk, each serially on the main thread after the graph, so their children set
+// the page's floor. They read nothing the run produces, so they start here, beside the ingest: the STAMP record and the early
+// status probe exactly as a --for's, the churn walk's git half and HEAD's sha on workers. Every consumer joins where it read
+// the answer before; same commands, same answers, same count.
+// Test hook (test/gitwaitcheck.sh (M)): RIPWIRE_TEST_GITWAIT_MUTANT=serial runs --html's git questions inline, as before this
+// lane — the gate's serial control, and the mutant its critical-path bound must catch.
+inline constexpr std::string_view kGitWaitMutantNames[] = { "serial" };
+
+static bool isOneShotHtml( const rw::Config& cfg, bool multiRoot, const char* winner )
+{
+    return cfg.html && winner == nullptr && !multiRoot && cfg.roots.size() == 1 && rw::envChoice( "RIPWIRE_TEST_GITWAIT_MUTANT", kGitWaitMutantNames ) == 0;
+}
+
+// The early status probe may start only when no write of this run can land in the work tree before stampAt reads it: the
+// caches (writesStayOutsideWorkTree) and, for --html=FILE, the page itself — base opened it before the stamp's status ran.
+static bool isEarlyStatusSafe( const rw::Config& cfg, const std::string& root, bool isHtml )
+{
+    return rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile )
+        && ( !isHtml || cfg.htmlFile.empty() || rw::gitstamp::writesStayOutsideWorkTree( root, cfg.htmlFile ) );
+}
+
+// The churn walk's git half (gitmine.h gitChurnTally), on a worker. Invalid when not wanted: the html block then mines inline.
+static std::future<rw::ChurnTally> startHtmlChurnTally( bool isWanted, const std::string& root )
+{
+    if( !isWanted )
+    {
+        return {};
+    }
+    try
+    {
+        return std::async( std::launch::async, [ root ] { return rw::gitChurnTally( root, kHtmlChurnWindow ); } );
+    }
+    catch( const std::system_error& )   // no thread: the html block mines inline, exactly as before
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "an early worker could not start a thread, so its consumer runs the same step inline: same bytes" );
+        return {};
+    }
+}
+
+// HEAD's sha, asked on a worker so stampAt finds it answered. Only while the per-process memo is armed for this root (else the
+// later ask would be a second child) and only on a git root (stampAt asks nothing off one).
+static std::future<void> startHtmlHeadProbe( bool isWanted, const std::string& root )
+{
+    if( !isWanted || !rw::gitcallmemo::isArmedFor( root ) || !rw::hasEnclosingGitRepo( root ) )
+    {
+        return {};
+    }
+    try
+    {
+        return std::async( std::launch::async, [ root ] { static_cast<void>( rw::quality::gitHeadSha( root ) ); } );
+    }
+    catch( const std::system_error& )   // no thread: stampAt asks HEAD itself, exactly as before
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "an early worker could not start a thread, so its consumer runs the same step inline: same bytes" );
+        return {};
+    }
 }
 
 // GIT-SPAWN-DIET-2: under RIPWIRE_STATS, `ripwire: stats <verb> git_spawns=N` when the run's dispatch returns — every child it
@@ -5480,6 +5559,62 @@ static int runDefaultMapPaged( const MainDispatch& d )
     return rc;
 }
 
+// A multi-root run's ingest. MULTIROOT-WARMSNAP: first the merged model the workspace snapshot holds, when every root's
+// crawl replays (warmsnap_workspace.h). Else ONE existing per-root cache blob per root (the exact defaultCachePath keying,
+// label-free content), each root crawled + parsed independently in canonical order under its own part session (its crawl
+// replayed or recorded, its tree key pinned), then merged by one id-offset pass, and the merge recorded for the next run.
+// Incrementality is structural: an edit in root2 dirties ONLY root2's blob — root1's load is a pure warm hit
+// (RIPWIRE_CACHE_STATS proves it per root). nullopt: over the memory guard's hard limit between roots, refused (exit 5)
+// with its one stderr line already written. `typedRoots`: the roots in the order they were typed (the snapshot key's).
+static std::optional<rw::IngestResult> ingestWorkspace( const rw::Config& cfg, const std::vector<rw::WorkspaceRoot>& ws, const std::vector<std::string>& typedRoots,
+                                                        bool needsValueUses, bool warmSnapArmed, rw::warmsnap::Session& warmSnap )
+{
+    using namespace rw;
+
+    rw::warmsnap::WorkspaceParts wsSnap;
+    const bool                   wsArmed = warmSnapArmed && !cfg.noCache;
+    if( wsArmed )
+    {
+        for( const WorkspaceRoot& r : ws )
+        {
+            wsSnap.blobPaths.push_back( defaultCachePath( r.arg ) );
+        }
+        rw::warmsnap::armWorkspace( warmSnap, wsSnap, ws, typedRoots, cfg.excludes, cfg.maxFileBytes, !cfg.noIgnore, needsValueUses );
+        IngestResult served;
+        if( rw::warmsnap::loadWorkspaceModel( warmSnap, wsSnap, ws, served ) )
+        {
+            return served;
+        }
+    }
+    std::vector<IngestResult> parts;
+    parts.reserve( ws.size() );
+    for( const WorkspaceRoot& r : ws )
+    {
+        const std::string         cachePath = cfg.noCache ? std::string() : defaultCachePath( r.arg );
+        const rw::warmsnap::Armed armed( wsArmed ? wsSnap.roots[ parts.size() ].get() : nullptr );
+        parts.push_back( ingest( r.arg.c_str(), cfg.excludes, cachePath, cfg.maxFileBytes, needsValueUses,
+                                 /*excludeLabel=*/r.label, /*respectGitignore=*/!cfg.noIgnore ) );
+        // #350: the hard line after EACH root, so an over-limit workspace stops before ingesting the next one
+        // (the post-merge check in dispatchMainBody still runs for the last root and the merge itself)
+        if( parts.size() < ws.size() && rw::memguard::overHardLimit() )
+        {
+            rw::memguard::answerStops();   // this refusal answers for any stop the roots so far recorded
+            DISCLOSE( Diagnostics::answerRefused, "main: over the memory guard's hard limit between workspace roots — exit 5, one stderr line" );
+            rw::emitTo( stderr, "ripwire: {}\n", rw::memguard::hardStopLine( "ingest of workspace root " + std::to_string( parts.size() ) + " of "
+                                                                           + std::to_string( ws.size() ) + " (" + r.label + ")" ) );
+            rw::abandonGitWalks();   // the refusal is out: do not wait for the history walks' futures (gitmine.h)
+            return std::nullopt;
+        }
+    }
+    IngestResult merged = mergeWorkspaceIngests( ws, parts );
+    if( wsArmed )
+    {
+        rw::warmsnap::recordWorkspaceTree( warmSnap, wsSnap );
+        rw::warmsnap::recordWorkspaceModel( warmSnap, wsSnap, merged );
+    }
+    return merged;
+}
+
 static int dispatchMainBody( const rw::Config& cfg, char** argv )
 {
     using namespace rw;
@@ -6447,10 +6582,14 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     rw::gitcallmemo::Session   gitMemo;
     gitMemo.arm( root, !multiRoot && cfg.roots.size() <= 1 );
     gitMemo.rememberStatusWhen( [ &root, &cfg ] { return rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ); } );
-    const bool                 isStampedFor = isOneShotStampedFor( cfg, multiRoot, verbPrec.winner );
+    const bool                 isHtml       = isOneShotHtml( cfg, multiRoot, verbPrec.winner );   // GIT-WAIT
+    const bool                 isStampedFor = isOneShotStampedFor( cfg, multiRoot, verbPrec.winner ) || isHtml;
     rw::gitstampcache::Session gitStampSession;
     gitStampSession.arm( root, isStampedFor && !cfg.noCache );
-    const rw::gitstamp::DirtyPrefetch dirtyPrefetch( root, isStampedFor && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
+    const bool                 isEarlyStatus = isStampedFor && isEarlyStatusSafe( cfg, root, isHtml );
+    const rw::gitstamp::DirtyPrefetch dirtyPrefetch( root, isEarlyStatus );
+    std::future<rw::ChurnTally> htmlChurnTally = startHtmlChurnTally( isHtml, root );
+    const std::future<void>     htmlHeadProbe  = startHtmlHeadProbe( isHtml, root );
     // QD-SPAWN-DIET: a one-shot bare --quality-delta archives HEAD on a worker beside the working-tree ingest when the run will
     // read that tree (quality.h HeadTreePrefetch).
     const bool                 isBareQd = cfg.qualityDelta && cfg.qualityDeltaRange.empty() && !cfg.qualityBaseline && !multiRoot
@@ -6469,43 +6608,22 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
         ~AbandonWalksOnUnwind() { if( std::uncaught_exceptions() > uncaught ) { rw::abandonGitWalks(); } }
     } abandonWalksOnUnwind;
     IngestResult ing;
-    // The warm snapshot (warmsnap.h) serves the one ingest a single-root run makes. Not armed for a multi-root merge (each
-    // root has its own blob and the graph is the merge's), under --scip or --pin-census (the graph then holds an overlay or
-    // a census this file does not store), under --max-memory (the guard watches the crawl and the parse a load would skip:
-    // a run asked to stop at a limit must do the work the limit is about), or when RIPWIRE_NO_WARMSNAP is set.
+    // The warm snapshot (warmsnap.h) serves the one ingest a single-root run makes, and the merged one of a multi-root run
+    // (warmsnap_workspace.h: one snapshot of the merged model and graph, keyed on every root and on the order they were
+    // typed in). Not armed under --scip or --pin-census (the graph then holds an overlay or a census this file does not
+    // store), under --max-memory (the guard watches the crawl and the parse a load would skip: a run asked to stop at a
+    // limit must do the work the limit is about), or when RIPWIRE_NO_WARMSNAP is set.
     rw::warmsnap::Session warmSnap;
     warmSnap.ignoreTests = cfg.ignoreTests;   // the view applyIgnoreTests gives the graph below: keyed, never shared (warmsnap.h viewKeyOf)
-    const bool warmSnapArmed = !multiRoot && cfg.scipIndex.empty() && cfg.pinCensus.empty() && cfg.maxMemoryBytes == 0 && std::getenv( "RIPWIRE_NO_WARMSNAP" ) == nullptr;
+    const bool warmSnapArmed = cfg.scipIndex.empty() && cfg.pinCensus.empty() && cfg.maxMemoryBytes == 0 && std::getenv( "RIPWIRE_NO_WARMSNAP" ) == nullptr;
     if( multiRoot )
     {
-        // Multi-root ingest: ONE existing per-root cache blob per root (the exact
-        // defaultCachePath keying, label-free content), each root crawled + parsed independently in canonical
-        // order, then merged by one id-offset pass. Incrementality is structural: an edit in root2 dirties
-        // ONLY root2's blob — root1's load is a pure warm hit (RIPWIRE_CACHE_STATS proves it per root).
-        std::vector<IngestResult> parts;
-        parts.reserve( ws.size() );
-        for( const WorkspaceRoot& r : ws )
+        std::optional<IngestResult> merged = ingestWorkspace( cfg, ws, resolvedRoots, needsValueUses, warmSnapArmed, warmSnap );
+        if( !merged )
         {
-            std::string cachePath;
-            if( !cfg.noCache )
-            {
-                cachePath = defaultCachePath( r.arg );
-            }
-            parts.push_back( ingest( r.arg.c_str(), cfg.excludes, cachePath, cfg.maxFileBytes, needsValueUses,
-                                     /*excludeLabel=*/r.label, /*respectGitignore=*/!cfg.noIgnore ) );
-            // #350: the hard line after EACH root, so an over-limit workspace stops before ingesting the next one
-            // (the post-merge check below still runs for the last root and the merge itself)
-            if( parts.size() < ws.size() && rw::memguard::overHardLimit() )
-            {
-                rw::memguard::answerStops();   // this refusal answers for any stop the roots so far recorded
-                DISCLOSE( Diagnostics::answerRefused, "main: over the memory guard's hard limit between workspace roots — exit 5, one stderr line" );
-                rw::emitTo( stderr, "ripwire: {}\n", rw::memguard::hardStopLine( "ingest of workspace root " + std::to_string( parts.size() ) + " of "
-                                                                                   + std::to_string( ws.size() ) + " (" + r.label + ")" ) );
-                rw::abandonGitWalks();   // the refusal is out: do not wait for the history walks' futures (gitmine.h)
-                return 5;
-            }
+            return 5;   // over the memory guard's hard limit between roots: refused, its one stderr line written
         }
-        ing = mergeWorkspaceIngests( ws, parts );
+        ing = std::move( *merged );
     }
     else
     {
@@ -6607,7 +6725,8 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
         family( "bindingAliases", ing.bindingAliases );
         family( "routeDefs", ing.routeDefs );
         family( "routeUses", ing.routeUses );
-        family( "lexTokenHashes", ing.lexTokenHashes );
+        family( "lexTokenDict", ing.lexTokenDict );
+        family( "lexTokenIds", ing.lexTokenIds );
         family( "lexTokenTfs", ing.lexTokenTfs );
         std::array<std::size_t, kLocalBindKindCount> kindAll {};
         std::array<std::size_t, kLocalBindKindCount> kindScoped {};
@@ -6884,7 +7003,8 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     const MainDispatch dsp{ cfg, ing, g, root, multiRoot, ws, fanIn, fanInPtr, qmetrics,
                            ampPtr, cboPtr, testedPtr, lcom4Ptr, impurePtr, forChurn, redactCounts, redactPtr, notesPtr,
                            notesDegraded, grepPhases.valid ? &grepPhases : nullptr, needsValueUses, /*pageRowCap=*/-1, /*pageRowsOut=*/nullptr,
-                           /*grepEncEveryRow=*/false, /*gradeSet=*/rw::answergrade::answerGradeOn( cfg.answerGradeSpec ) };
+                           /*grepEncEveryRow=*/false, /*gradeSet=*/rw::answergrade::answerGradeOn( cfg.answerGradeSpec ),
+                           /*htmlChurnTally=*/htmlChurnTally.valid() ? &htmlChurnTally : nullptr };
 
     // Every verb from here on answers from the built graph: its query and its emit are this scope (the self-profile's
     // "after the graph" share; the verbs' own scopes nest inside it).

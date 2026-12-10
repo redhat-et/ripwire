@@ -641,6 +641,13 @@ inline const char* refRoleTag( RefRole r ) noexcept
     return enumTableAt( kRefRoleTagTable, r, "read" );   // a byte past the enum (a corrupt cache byte is VALIDATEd on read)
 }
 
+// RefRole::Subscript carries the IMPLICIT member calls a receiver proof must take up: an element access names its receiver
+// class's subscript operator (Python `__getitem__` / `__setitem__`: ingest_binds.h kSubscriptOperatorMethods), and a Python
+// attribute read names the property getter it may run (PY-PROPERTY-READ, ingest_binds.h propertyReadRef). The operator names
+// tell the two apart exactly: propertyReadRef never records one (langfacts.h isPropertyReadSite).
+inline constexpr std::string_view kPySubscriptRead  = "__getitem__";
+inline constexpr std::string_view kPySubscriptWrite = "__setitem__";
+
 // Reference-as-value round: the grammar family whose value positions src/ingest_valuerefs.h reads, and whose
 // visibility rule src/valuerefs.h resolves under — ONE table both sides index, so the capture and the resolver
 // cannot disagree about which languages are armed. None = not armed (no Value/Through rows are captured).
@@ -1374,6 +1381,11 @@ struct TangleDetailFacts
 // An unresolved reference (call/usage). Resolved into an edge in the graph stage.
 // The prefix of a C++ call's memberPath that marks an ELEMENT-ACCESS receiver (Reference::memberPath, its C++ reading).
 inline constexpr std::string_view kCppElementMark = "[]";
+// TORCH-OP-BRIDGE: a Python call through a PyTorch custom op — `torch.ops.<ns>.<op>( … )`, or `torch.ops.<ns>.<op>.default( … )`
+// — carries this mark + "<ns>.<op>" as its memberPath (recv FieldOfVar, recvVar "", memberCall false; the chain readers gate on
+// memberCall, the element readers on C/C++). resolveworker.h binds it to the BindKind::TorchOp alias "<ns>::<op>"
+// (ingest_binds.h pythonTorchOpPath writes it).
+inline constexpr std::string_view kTorchOpPathMark = "torch.ops.";
 
 // A Python queue call's KEYWORD arguments (isQueueCallName), carried on its call reference's composeRel (a call is no compose record and no value-ref slot, so the
 // field is free there): "" none, else "k<count>" and a trailing "o" when any keyword is spelled other than `timeout` / `block` (the two
@@ -1568,6 +1580,10 @@ struct Reference : RefColdFields
     //   (`s.run { }`, `with( x ) { }`); the trailing lambda of a stdlib scope function. graph.h FalseEdgeRules' Kotlin arm drops
     //   the Java-method edge such a call would bind.
     bool          trailingLambda = false;
+    // OPENCLAW-SNAP: a row only the RICH ingest holds (RawRef::valueUse: a value-use site, a blanked macro's type use), which a lean
+    //   ingest drops (ingest_parsepool.h dropRichOnlyFacts). The warm snapshot stores the lean projection in MODEL and these rows in
+    //   MODEL-RICH (warmsnap_model.h), so one snapshot serves both verb classes. Sits in the last alignment pad byte before baseBind.
+    bool          valueUse = false;
     // lane lego-transitive fix 1 (test/legotransitivecheck.sh NS arms), an INHERIT ref only (isInherit): the same-file declaration
     //   the base name binds to by the language's lexical lookup, as 1 + the byte its name starts at (ingest_relations.h
     //   localBaseBinding; 0 = no enclosing scope declares it, 0xFFFFFFFF = a scope too large to read, nothing proven). On an
@@ -1852,6 +1868,8 @@ enum class LocalBindKind : std::uint8_t
                //     whole program for a `export { f as g }` clause, whose target may be declared anywhere in
                //     the file. Re-export (`export { f } from ...`) and default exports record nothing: see
                //     ingest_jsimports.h for why an absent name must degrade rather than refuse.
+               //     TS-EXPORT-PINS: isFromAssignment marks a VALUE declarator (`export const x = a.b`), typeName
+               //     its shape (ingest_jsimports.h jsExportValueShape).
     JsShadow,  // lexical declaration hiding an ES import; spanStart/spanEnd cover the declaring scope.
     ElixirCallable, // var=name/arity, typeName=module, importedName=definition keyword; span is the declaration.
     ElixirDefault,  // var=callable name/arity, importedName=full name/arity, typeName=module; no synthetic symbol.
@@ -2022,8 +2040,9 @@ enum class LocalBindKind : std::uint8_t
     // `export * as ns from './m'` (BARREL-SHORT-KEY) is a NAMESPACE re-export: var = ns, importedName = "*" (a star has var "*").
     // fromSymbol kNoNode, spans {0,0}, sited at the
     // statement. Written by ingest_importcap.h emitCapturedImportBind (the binds channel's Web arm) and read by forreexport.h
-    // ONLY (the --for re-export hop rows): it is never a call edge and no resolver table reads it (every other binding reader
-    // filters by kind). APPENDED (cache u8).
+    // (the --for re-export hop rows) and, since TS-EXPORT-PINS, by graph.h buildJsExportTablesSized: an ES import pin follows a
+    // relative re-export chain (jsExportChainEnd). It is never a call edge itself. isFromAssignment = a type-only re-export.
+    // APPENDED (cache u8).
     ReExport,
     // Lane rust-self-chain (test/receiverevidencecheck.sh RUST-SELF-CHAIN, root rust7): a Rust MEMBER call written on another
     // call's result — each hop after the first of `Router::new().route( a ).layer( b )`, `T::open()?.read()`, `x.get().await.text()`.
@@ -2032,8 +2051,16 @@ enum class LocalBindKind : std::uint8_t
     // same: no span), resultIndex = the call's hop depth (1: the inner call is the chain's ROOT — a path call `T::f()` or a member
     // call on a named receiver, read through its own Reference; k: the inner call is itself the depth k-1 record's call),
     // unwrapDepth = the `?` operators between the two, isFromAssignment = an `.await` applied to the inner result first.
-    // Read by receiverevidence.h ReceiverEvidence::rustChainReceiver ONLY. APPENDED (cache u8).
+    // Read by receiverevidence.h ReceiverEvidence::rustChainReceiver ONLY. APPENDED (cache u8). PY-RETURN-RECEIVERS: a Python member
+    // call written directly on a call's result (`f().m()`) records one too (resultIndex 1, no unwrap, the inner callee's name in
+    // importedName and var EMPTY: Python's name-binding readers take any var as a name the def binds), read by
+    // ReceiverEvidence::narrowPythonCallReceiver ONLY (its key never meets a Rust reference's).
     RecvCall,
+    // PY-OVERLOAD-COLLAPSE (test/pyoverloadcheck.sh): a Python def decorated `@overload` / `@typing.overload` — a typing stub, never a
+    // runtime target: the module or class keeps only the LAST undecorated def of the name. One record at the def's own start
+    // (startByte = Symbol::sigStartByte, the ReturnType join), no var (no name is bound). Read by graph.h pythonCollapsedOverloadStubs ONLY,
+    // which drops a stub from the call candidates when its file and scope also hold the implementation. APPENDED (cache u8).
+    PyOverloadStub,
 };
 // fix round 4: the TypeAlias rows that bind a spelling with no alias target (model.h LocalBindKind::TypeAlias, typeName)
 inline constexpr std::string_view kTypeBindForward  = "forward";
@@ -2041,7 +2068,7 @@ inline constexpr std::string_view kTypeBindShadow   = "shadow";
 inline constexpr std::string_view kTypeBindUnparsed = "unparsed";
 inline constexpr std::string_view kTypeBindUnrecorded = "unrecorded";
 // The number of LocalBindKind enumerators — the bound readBind validates a cached kind byte against (see kSymKindCount).
-inline constexpr std::size_t kLocalBindKindCount = static_cast<std::size_t>( LocalBindKind::RecvCall ) + 1;
+inline constexpr std::size_t kLocalBindKindCount = static_cast<std::size_t>( LocalBindKind::PyOverloadStub ) + 1;
 // FE-B: the kinds only graph.h ReceiverEvidence (and, for the two call-result kinds, its resolve loop) reads (see RecvType above).
 // L6's ImplBlock is in the set for the same reason: its var is the TRAIT / interface being implemented, never a name bound in the
 // enclosing function, so the generic binding readers (localNameSet, the fn-pointer tables, nonlocalstate) must skip it (its two
@@ -2054,11 +2081,13 @@ inline bool isReceiverEvidenceKind( LocalBindKind k ) noexcept
     static_assert( std::uint8_t( LocalBindKind::StaticMember ) - std::uint8_t( LocalBindKind::RecvType ) == 4, "FE-B's five receiver-evidence kinds stay one run" );
     static_assert( std::uint8_t( LocalBindKind::ImplBlock ) - std::uint8_t( LocalBindKind::CallResult ) == 8, "the call-result, in-place, dispatch and impl-block kinds stay one run" );
     return ( k >= LocalBindKind::RecvType && k <= LocalBindKind::StaticMember ) || ( k >= LocalBindKind::CallResult && k <= LocalBindKind::ImplBlock )
-        || k == LocalBindKind::RecvCall;   // lane rust-self-chain: its var is the INNER callee's name, never a local
+        || k == LocalBindKind::RecvCall    // lane rust-self-chain: its var is the INNER callee's name, never a local
+        || k == LocalBindKind::PyOverloadStub;   // PY-OVERLOAD-COLLAPSE: a def's typing mark, no local
 }
 // The language family whose call results take a callee's declared result type (train 29 call-result typing), ONE row read
 // by ingest (which records CallResult / ReturnType / TypeImport) and by graph.h (where the type resolves, and which
-// receiver tables the typed local lands in). None: the language records nothing (JavaScript, Python, …).
+// receiver tables the typed local lands in). None: the language records nothing (JavaScript, …) — except Python (PY-RETURN-RECEIVERS),
+// whose ReturnType / CallResult / RecvCall rows no family table reads: CallResultTypes::pythonResultClass resolves them.
 enum class CallResultFamily : std::uint8_t { None, Go, Rust, Cpp, Jvm, TypeScript };
 inline CallResultFamily callResultFamilyOf( Lang l ) noexcept
 {
@@ -2230,9 +2259,13 @@ static_assert( sizeof( Binding ) == 9 * sizeof( std::uint32_t ), "Binding grew: 
 //                  a bare `x.foo()` never manufactures an FFI edge. (Not itself an alias edge.)
 //   Jni          — decoded in buildGraph from a `Java_pkg_Cls_method` def name (no ingest capture); not
 //                  stored here.
-enum class BindKind : std::uint8_t { Pybind, ExternC, CtypesHandle };
+//   TorchOp      — a PyTorch custom-op registration inside a `TORCH_LIBRARY*( ns, m ) { … }` block:
+//                  `m.def( "op(…) -> …", &target )` / `m.impl( "op", [key,] TORCH_BOX( &target ) )`. aliasName
+//                  is "ns::op" (the library namespace, TORCH_EXTENSION_NAME read as `_C`, then the op name);
+//                  a Python `torch.ops.<ns>.<op>( … )` call names exactly that key. Sound (explicit).
+enum class BindKind : std::uint8_t { Pybind, ExternC, CtypesHandle, TorchOp };
 // The number of BindKind enumerators — the bound readFfi validates a cached kind byte against (see kSymKindCount).
-inline constexpr std::size_t kBindKindCount = static_cast<std::size_t>( BindKind::CtypesHandle ) + 1;
+inline constexpr std::size_t kBindKindCount = static_cast<std::size_t>( BindKind::TorchOp ) + 1;
 static_assert( enumCountIsExact<BindKind, kBindKindCount>(), "kBindKindCount must name the LAST BindKind enumerator — move it with the append" );
 
 struct BindingAlias
@@ -2240,7 +2273,7 @@ struct BindingAlias
     std::uint32_t fileId  = 0;                  // the file the binding declaration lives in (restamped on cache load)
     BindKind      kind    = BindKind::Pybind;
     bool          lowConf = false;              // a name-pattern guess (ExternC/ctypes) → honesty flag on the edge
-    std::string   aliasName;                    // foreign-visible name (pybind "name"); or the ctypes handle var
+    std::string   aliasName;                    // foreign-visible name (pybind "name"; TorchOp "ns::op"); or the ctypes handle var
     std::string   targetName;                   // C/C++ symbol final-segment name (`cpp_fn`, `method`); "" for CtypesHandle
     std::string   targetScope;                  // C/C++ symbol scope (`T` for `&T::method`); "" if none
 };
@@ -2535,6 +2568,8 @@ struct FileHealth
                                       // errBytes above always describe the parse extraction actually read.
     std::uint32_t useBoundsBlanked = 0;   // its Rust layer (src/rustusebounds.h): precise-capturing use<..> bounds
                                           // blanked for the ADOPTED parse; 0 ⇒ the first parse was kept
+    std::uint32_t minifiedLineBytes = 0;   // MINIFIED-LEX: bytes on the file's minified lines (ingest_crawl.h minifiedLineSpans): long,
+                                           // packed code, its string literals and comments set aside. ingest.h hasMinifiedLines / isMinifiedHealth
 
     bool operator==( const FileHealth& ) const noexcept = default;   // the parse pool's "blob already holds this record" test
 };
@@ -2577,6 +2612,21 @@ struct MemoryStop
         byPressure = byPressure || why == DisclosureWhy::CrawlUnderPressure || why == DisclosureWhy::ParseUnderPressure;
     }
     [[nodiscard]] bool isSet() const noexcept { return phase != Phase::None; }
+};
+
+// MINIFIED-NEUTRAL (owner 12-08, option B): the BM25 corpus statistics of the definitions the minified-line prune dropped
+// (ingest_parsepool.h pruneMinifiedLineFacts), one row per file that dropped any. The defs stay out of the index, the graph and
+// every answer; their count, their summed document length and the document frequency of every subtoken they carried still
+// enter --for's statistics (lexical.h tallyPrunedLex), so the ranking is what it was with them indexed.
+struct PrunedLexStats
+{
+    std::uint32_t              fileId     = 0;
+    std::uint32_t              defCount   = 0;   // the dropped defs: each one a document of the BM25 corpus
+    std::uint64_t              dlWeighted = 0;   // their summed document length: name (x3) + doc comment (x2) + body (x1) subtokens
+    std::vector<std::uint64_t> tokenHashes;      // ascending: every subtoken hash any of them carries in its name, doc or body
+    std::vector<std::uint32_t> tokenDfs;         // parallel: how many of them carry it (a document frequency)
+
+    bool operator==( const PrunedLexStats& ) const noexcept = default;
 };
 
 struct RustCrateRoots;   // resolve.h — IngestResult::rustCrateRoots holds one
@@ -2655,10 +2705,14 @@ struct IngestResult
     //    when hasLexStats is false (lean ingest, multi-root merge, stub) the scan path runs unchanged.
     bool                       hasLexStats = false;
     std::vector<std::uint32_t> lexTokenRowOffsets;   // size symbols.size()+1 — CSR row bounds (32-bit ids)
-    std::vector<std::uint64_t> lexTokenHashes;       // sorted ascending within each symbol's row
-    std::vector<std::uint32_t> lexTokenTfs;          // weighted tf, parallel to lexTokenHashes
+    // OPENCLAW-SNAP memory: a row entry is a 4 B index into ONE sorted dictionary of the distinct subtoken hashes, not the 8 B hash
+    // itself (22 M entries on a 66k-file tree: 88 MB less). The dictionary is ascending, so ascending ids are ascending hashes.
+    std::vector<std::uint64_t> lexTokenDict;         // every distinct subtoken hash the rows hold, ascending (lexindex.h lexTokenIdOf)
+    std::vector<std::uint32_t> lexTokenIds;          // per entry: its hash's index in lexTokenDict; ascending within each symbol's row
+    std::vector<std::uint32_t> lexTokenTfs;          // weighted tf, parallel to lexTokenIds
     std::vector<std::uint32_t> lexDocBodyDl;         // size symbols.size() — weighted doc+body token count
     std::vector<std::uint64_t> lexFileSig;           // size files.size()×kLexFileSigWords — B0.1 file Bloom
+    std::vector<PrunedLexStats> prunedLex;           // MINIFIED-NEUTRAL: per file that dropped minified-line defs, ascending fileId
 
     // ── Multi-root workspace identity — ALL EMPTY on a single-root run (the
     //    byte-identity quarantine: every consumer guards on emptiness). Populated ONLY by
@@ -3175,8 +3229,7 @@ inline void suppressShadowedReferences( IngestResult& ing )
         if( isVar )
         {
             // braced push_back, NOT emplace_back( a, b ): a PARENTHESIZED aggregate initialization needs
-            // P0960, which Clang gained in 20 — CI's Xcode 15.4 toolchain would reject it. Same reason
-            // ingest.cpp's LexPair rows are braced; see the note beside that push_back.
+            // P0960, which Clang gained in 20 — CI's Xcode 15.4 toolchain would reject it.
             ev.varSpans[ key ].push_back( VarSpan{ b.spanStart, b.spanEnd } );
         }
         else

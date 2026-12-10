@@ -3143,7 +3143,16 @@ MODS="$TMP/modscope/src"; mkdir -p "$MODS"
 printf 'export function setPhase(p: string): void { console.log(p) }\n' > "$MODS/lifecycle.ts"
 printf "import { setPhase } from './lifecycle'\nsetPhase('starting')\n"  > "$MODS/index.ts"
 "$BIN" "$TMP/modscope" --no-cache --callers=setPhase --legend=compact >"$TMP/s.mods" 2>/dev/null </dev/null
-liveDoc(){ case "$1" in extent_suspect_files|extent_suspect_syms) printf '%s' "$TMP/s.hot" ;; macro_blanked_files|macro_blanked) printf '%s' "$TMP/s.leak" ;; use_bounds_blanked_files|use_bounds_blanked) printf '%s' "$TMP/s.rust" ;; t) printf '%s' "$TMP/s.mods" ;; *) printf '' ;; esac; }
+# NOTFOUND-EXTERNAL: modules= (selectorrefuse.h notFoundExternalRootXml) rides only a not-found answer whose selector the tree
+# imports from two or more outside modules, and the per-verb kCompactAttributeReadings rows define it there, not a tool-wide
+# term. Same route as t=: a live --callers miss below must CARRY modules= and DEFINE it.
+XEXT="$TMP/xext/pkg"; mkdir -p "$XEXT"
+printf 'from hostlog.log import init_logger\nlog = init_logger(__name__)\n' > "$XEXT/a.py"
+printf 'from hostlog.log import init_logger\nlog = init_logger(__name__)\n' > "$XEXT/b.py"
+printf 'from otherlog import init_logger\nlog = init_logger(__name__)\n'    > "$XEXT/c.py"
+printf 'def run_job():\n    return 1\n' > "$XEXT/job.py"
+"$BIN" "$TMP/xext" --no-cache --callers=init_logger --legend=compact >"$TMP/s.ext" 2>/dev/null </dev/null
+liveDoc(){ case "$1" in extent_suspect_files|extent_suspect_syms) printf '%s' "$TMP/s.hot" ;; macro_blanked_files|macro_blanked) printf '%s' "$TMP/s.leak" ;; use_bounds_blanked_files|use_bounds_blanked) printf '%s' "$TMP/s.rust" ;; t) printf '%s' "$TMP/s.mods" ;; modules) printf '%s' "$TMP/s.ext" ;; *) printf '' ;; esac; }
 while IFS='|' read -r kind name where <&3; do
     case "$kind" in
         PASS) ok "(S) $name" ;;

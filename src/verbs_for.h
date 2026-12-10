@@ -42,6 +42,7 @@
 #include "forcallerhop.h"   // mf1-nx: a name-exact answer about ONE function carries that function's callers
 #include "subjectanchor.h"  // SUBJECT-ANCHOR: the symbol a descriptive subject names is the anchor, not the words around it
 #include "regindex.h"       // registrar: <reg> rows joining a registry key to its registrations
+#include "forbindhop.h"     // BIND-HOP: <bind> rows naming the other side of a cross-language binding the question names
 #include "epmanifest.h"     // ep-manifest: the manifest entry-point groups that register a shown row
 #include "listedin.h"       // manifest-noncode: the build/package/registry manifest lines that list a shown file (creation tasks)
 #include "answergrade.h"     // ANSWER-GRADE: the report-only set= grade on the callers hop and the definitions blocks, class= on the root
@@ -675,6 +676,7 @@ struct ForLensHeaderParts
     bool             initSlotsPresent = false;   // FOR-SLOTS (forslots.h): a shown initializer row carries slots= (set after the
                                             // <sigs> splice), so its clause defines it
     bool             regPresent = false;         // registrar (regindex.h spliceRegRows): a <reg> row rides in <sigs>
+    bool             bindHopPresent = false;     // BIND-HOP (forbindhop.h spliceBindRows): a <bind> row rides in <sigs>
     bool             slotJoinPresent = false;    // IX1-V2 (forslots.h spliceSlotJoinRows): a shown row carries slot_by= / slot_fields=
     bool             slotNamePresent = false;    // fix1 F-4: a printed slot caller carries the field-name-only mark (`~`)
     bool             ctorHopPresent = false;     // OWNER-CTOR-HOP (forctorhop.h): the r=1 row carries ctor_l= (set after the splice)
@@ -1141,6 +1143,7 @@ inline std::string peerRowClauses( const ForLensHeaderParts& p, bool compact )
     out += presentOnlyClause( p.slotNamePresent, compact, rw::kForCompactSlotNameLegend, rw::kForSlotNameLegend );   // fix1 F-4
     out += presentOnlyClause( p.ctorHopPresent, compact, rw::kForCompactCtorHopLegend, rw::kForCtorHopLegend );
     out += presentOnlyClause( p.regPresent, compact, rw::kForCompactRegLegend, rw::kForRegLegend );   // registrar
+    out += presentOnlyClause( p.bindHopPresent, compact, rw::kForCompactBindHopLegend, rw::kForBindHopLegend );   // BIND-HOP
     out += presentOnlyClause( p.epPresent, compact, rw::kForCompactEpManifestLegend, rw::kForEpManifestLegend );   // ep-manifest
     out += presentOnlyClause( p.listedPresent, compact, rw::kForCompactListedInLegend, rw::kForListedInLegend );   // manifest-noncode
     out += presentOnlyClause( p.filePagePresent, compact, rw::kForCompactFilePageLegend, rw::kForFilePageLegend );   // FOR-FILE-ANCHOR
@@ -5629,6 +5632,17 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             if( rw::spliceRegRows( sigsStr, ing, shownSigIds, cfg.forTask ) > 0 )
             {
                 headerParts.regPresent = true;   // the clause rides beside the rows it defines
+                headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
+            }
+        }
+        // ── BIND-HOP (forbindhop.h): <bind> rows — the other side of a cross-language binding the question names — the same
+        // posture, after the ranked rows (no row moves); a tree with no binding edge adds nothing
+        if( autoBundleMode && plan.compact && !cfg.json && cfg.tokenBudget <= 0 && rw::forBindHopOn() && sigsPreRendered
+            && !enrich.surfaceOff && !enrich.hopsCutMarker )
+        {
+            if( rw::spliceBindRows( sigsStr, ing, g, cfg.forTask, flRootArg ) > 0 )
+            {
+                headerParts.bindHopPresent = true;   // the clause rides beside the rows it defines
                 headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
             }
         }

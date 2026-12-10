@@ -40,6 +40,12 @@ inline bool isIdentChar( char c ) noexcept
 // ...and the same minus the digits: what may START an identifier.
 inline bool isIdentStart( char c ) noexcept { return isIdentChar( c ) && !( c >= '0' && c <= '9' ); }
 
+// The ONE "is this whole spelling an ASCII identifier" test: a start byte, then identifier bytes (a Go type name, a parameter).
+inline bool isIdentifier( std::string_view s ) noexcept
+{
+    return !s.empty() && isIdentStart( s.front() ) && std::ranges::find_if_not( s, &isIdentChar ) == s.end();
+}
+
 // The ONE "is this word spelled like an identifier" test: an interior underscore (snake_case, SCREAMING_CASE —
 // an '_' past the first byte with at least one byte after it) or a lower-to-upper step (camelCase, PascalCase
 // compounds). Plain English words fail both, which is what lets a caller treat a match as the writer's intent to

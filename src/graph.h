@@ -29,6 +29,7 @@
 #include "pincensus.h"           // eval-only per-call-site decision census (--pin-census); inert unless armed
 #include "externalnames.h"       // Phase 5: the committed builtin/stdlib tables behind the external-name veto
 #include "pyscopepin.h"          // PY-CLASS-SPRAY: a bare Python call binds through its lexical scope chain (pythonLexicalScopePin)
+#include "pygetattr.h"           // PY-IMPORT-PINS: may a package's module __getattr__ answer `from p import x` (pythonGetattrMayAnswer)
 #include "infra/sortutil.h"      // radix edge sorting for large integer-key graph edge lists
 #include "clones.h"              // scanCodeTokens / CodeScanOptions — BuiltinMethodGate::namedBeyondDefinition's code-token count
 #include "infra/mdslug.h"        // mdSlugOf — bindMarkdownLinks matches a link slug to a heading
@@ -141,6 +142,11 @@ struct Graph
     // tree opens (rubyMainObjectMixins), sorted by (base, fileId, line). Not in `implementors`: main is no symbol, so the
     // graph's class readers (closure, CHA, ranks) never see it; only --lego's targeted answer lists it.
     std::vector<RubyMainMixinRow> rubyMainMixins;
+    // PY-SELFHOOK-VETO: the self hook's renamed-import base edges, (derived class, base class) in the order selfhookbases.h derives them —
+    // the base clauses spelled with a module-scope renamed import, which `implementors` never holds (no class has the written name).
+    // Not in `implementors` either: only the self hook (forselfhook.h provenParents) reads them. Derived once here from the resolver's
+    // own Phase-5 tables, so a served run, whose graph is the snapshot's, builds no table to read them.
+    std::vector<std::pair<NodeId, NodeId>> renamedImportBases;
     std::vector<std::vector<NodeId>> mentions;       // code symbol id → markdown file-nodes that name it in a `backtick` (doc↔code)
     std::vector<std::uint32_t> ambOut;      // per-symbol: # outgoing calls that STILL resolved to MULTIPLE in-repo
                                             // defs AFTER canonical/narrow/locality resolution (the resolver could
@@ -2923,6 +2929,14 @@ struct PythonScopeFacts
     std::vector<std::vector<std::uint32_t>>           starBytes;     // parallel to starTargets: each star statement's byte in its file
 };
 
+// PY-IMPORT-PINS: what a def-scoped `from m import x [as y]` binds the local y to — m's file and the member x; file kNoFile when y names
+// no one member there (two imports disagree, an `import m as y`, or the def also binds y otherwise: finalizePythonScopedBinds)
+struct PythonScopedMember
+{
+    std::uint32_t file = kNoFile;
+    std::string   member;
+};
+
 struct ExternalVetoTables
 {
     HashMap<std::string, char>          importBind;
@@ -2944,7 +2958,9 @@ struct ExternalVetoTables
     HashMap<std::string, std::uint32_t> scopedImportBindFile;
     HashMap<std::string, std::uint32_t> scopedSubmoduleBindFile;
     HashMap<std::string, char>          scopedImportNames;   // "<fileId>#y": some def or class in the file imports y (pythonEnclosingDefBinds' pre-test)
-    HashMap<std::string, char>          pythonMultiFileClasses;   // IMPORT-PROVED-SPLITS: pythonMultiFileClassNames, built once per run
+    HashMap<std::string, PythonScopedMember> scopedMemberImport;   // PY-IMPORT-PINS: "<defId>#y" → a def-scoped from-import's member (pythonRenamedImportPin)
+    HashMap<std::string, char>          pythonGetattrCannotAnswer;   // PY-IMPORT-PINS: "<pkg>#x" — p's module __getattr__ cannot answer x (buildPythonGetattrCannotAnswer)
+    HashMap<std::string, char>          pythonMultiFileDefs;   // IMPORT-PROVED-SPLITS / PY-IMPORT-PINS: pythonMultiFileDefNames, built once per run
     PythonEnclosingDefs                 pythonEnclosing;          // PY-SCOPE-PARENT: pythonClassScopeChain's per-symbol parent column
 };
 
@@ -3091,13 +3107,14 @@ inline HashMap<std::string, char> buildPythonModuleRebindVetoes( const IngestRes
     return pythonModuleRebind;
 }
 
-// IMPORT-PROVED-SPLITS: every name Python classes carry in two or more files — the names a plain `from m import C` may tell apart
-inline HashMap<std::string, char> pythonMultiFileClassNames( const IngestResult& ing )
+// IMPORT-PROVED-SPLITS / PY-IMPORT-PINS: every name Python classes or functions carry in two or more files — the names a plain
+// `from m import f` may tell apart (a name one file defines needs no pin: the ladder's one candidate is it)
+inline HashMap<std::string, char> pythonMultiFileDefNames( const IngestResult& ing )
 {
-    HashMap<std::string, std::uint32_t> firstFile;   // name → the first file defining a class of it; UINT32_MAX once a second file does
+    HashMap<std::string, std::uint32_t> firstFile;   // name → the first file defining a class or function of it; UINT32_MAX once a second file does
     for( const Symbol& s : ing.symbols )
     {
-        if( langFacts( s.lang ).baseImportEvidence != BaseImportEvidence::PythonImport || s.kind != SymKind::Class )   // Python's import grammar
+        if( langFacts( s.lang ).baseImportEvidence != BaseImportEvidence::PythonImport || ( s.kind != SymKind::Class && s.kind != SymKind::Function ) )
         {
             continue;
         }
@@ -3191,8 +3208,8 @@ inline void addPythonLookupNames( const IngestResult& ing, HashMap<std::string, 
     }
 }
 
-// IMPORT-PROVED-SPLITS: the name of every plain `from m import C` in a Python file whose C names Python classes in two or more files
-// (`multi`: pythonMultiFileClassNames) — buildPythonNameBinds reads its bindings, so pythonRenamedImportPin can ask m's own bindings of it
+// IMPORT-PROVED-SPLITS / PY-IMPORT-PINS: the name of every plain `from m import C` in a Python file whose C names Python classes or functions in two or more files
+// (`multi`: pythonMultiFileDefNames) — buildPythonNameBinds reads its bindings, so pythonRenamedImportPin can ask m's own bindings of it
 inline void addPythonMultiFileImportNames( const IngestResult& ing, const HashMap<std::string, char>& multi, HashMap<std::string, char>& names )
 {
     for( const Binding& b : ing.bindings )
@@ -3228,6 +3245,14 @@ inline HashMap<std::string, std::vector<PythonNameBind>> buildPythonNameBinds( c
         wanted.try_emplace( name, c );
     }
     addPythonLookupNames( ing, wanted );
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind == LocalBindKind::ReturnType && !b.typeName.empty() && b.importedName.empty() && b.fileId < ing.files.size()
+            && isPythonSourcePath( rootRelPath( ing, b.fileId ) ) )
+        {
+            wanted.try_emplace( std::string( b.typeName ), '\0' );   // PY-RETURN-RECEIVERS: buildPythonReturnClasses reads a return annotation's bindings
+        }
+    }
     std::string                                       key;
     for( const Binding& b : ing.bindings )
     {
@@ -3266,12 +3291,13 @@ struct PythonImportVetoes
     HashMap<std::string, PythonSubmoduleBind> scopedSubmodules;       // PY-LOCAL-BIND: "<defId>#y", a def-scoped from-import's facts
     HashMap<std::string, std::uint32_t>       scopedImportBindFile;   // PY-LOCAL-BIND: "<defId>#y" → a def-scoped `import X as y`'s file
     HashMap<std::string, char>                scopedImportNames;      // PY-LOCAL-BIND: "<fileId>#y" of every def-scoped import
+    HashMap<std::string, PythonScopedMember>  scopedMemberImport;     // PY-IMPORT-PINS: "<defId>#y" → a def-scoped from-import's member
     HashMap<std::string, char>              importBind;
     HashMap<std::string, std::uint32_t>     importBindFile;
     HashMap<std::string, std::uint32_t>     memberImportFile;
     std::vector<std::vector<std::uint32_t>> importFiles;
     PythonScopeFacts                        scopes;
-    HashMap<std::string, char>              multiFileClasses;   // pythonMultiFileClassNames (ExternalVetoTables::pythonMultiFileClasses)
+    HashMap<std::string, char>              multiFileDefs;   // pythonMultiFileDefNames (ExternalVetoTables::pythonMultiFileDefs)
 };
 
 // FE-A: record the module FILE a `from m import x [as y]` binding names (ExternalVetoTables::memberImportFile) — Step-A's
@@ -3392,8 +3418,10 @@ inline const std::string& fileNameKey( std::string& key, std::uint32_t id, std::
 }
 
 // does package `sb.pkg`'s own namespace (may) bind the member x a from-import of its submodule `file` names? A def, class, assignment or
-// global of x, a dynamic namespace marker, any star import, an `import m as x` of another file, or a module-scope from-import of x naming
-// another submodule (a function-local one binds no package attribute) — finalizePythonSubmoduleBinds' and finalizePythonScopedBinds' test
+// global of x, a dynamic namespace write, any star import, an `import m as x` of another file, or a module-scope from-import of x naming
+// another submodule (a function-local one binds no package attribute) — finalizePythonSubmoduleBinds' and finalizePythonScopedBinds' test.
+// A module `__getattr__` (PEP 562) answers x before the submodule loads unless it provably raises AttributeError for x
+// (ExternalVetoTables::pythonGetattrCannotAnswer).
 inline bool pythonPackageMayBindMember( const HashMap<std::string, PythonSubmoduleBind>& pending, const ExternalVetoTables& t,
                                         const PythonSubmoduleBind& sb, std::uint32_t file, std::string& pk )
 {
@@ -3403,8 +3431,8 @@ inline bool pythonPackageMayBindMember( const HashMap<std::string, PythonSubmodu
         return false;
     }
     const auto marked = [ & ]( std::string_view name ) { return t.pythonModuleRebind.contains( fileNameKey( pk, p, name ) ); };
-    if( marked( sb.member ) || marked( kPythonDynamicBind ) || marked( kPythonDynamicWrite )
-        || ( p < t.pythonScopes.starTargets.size() && !t.pythonScopes.starTargets[ p ].empty() ) )
+    if( marked( sb.member ) || marked( kPythonDynamicWrite ) || ( p < t.pythonScopes.starTargets.size() && !t.pythonScopes.starTargets[ p ].empty() )
+        || ( marked( kPythonDynamicBind ) && !t.pythonGetattrCannotAnswer.contains( fileNameKey( pk, p, sb.member ) ) ) )
     {
         return true;
     }
@@ -3414,6 +3442,38 @@ inline bool pythonPackageMayBindMember( const HashMap<std::string, PythonSubmodu
     }
     const auto own = pending.find( fileNameKey( pk, p, sb.member ) );
     return own != pending.end() && own->second.file != file;
+}
+
+// PY-IMPORT-PINS part B: "<pkg>#x" for every from-import of a submodule x whose package p/__init__.py defines a module `__getattr__`
+// (kPythonDynamicBind) that provably cannot answer x (pygetattr::pythonGetattrMayAnswer, read off disk once per package; an unreadable
+// file answers nothing here, so the package keeps today's refusal)
+inline HashMap<std::string, char> buildPythonGetattrCannotAnswer( const IngestResult& ing, const HashMap<std::string, char>& pythonModuleRebind,
+                                                                  std::initializer_list<const HashMap<std::string, PythonSubmoduleBind>*> binds )
+{
+    HashMap<std::string, char>          out;
+    HashMap<std::uint32_t, std::string> texts;   // package fileId → its __init__.py text ("" unreadable)
+    std::string                         key;
+    for( const HashMap<std::string, PythonSubmoduleBind>* table : binds )
+    {
+        for( const auto& entry : *table )
+        {
+            const PythonSubmoduleBind& sb = entry.second;
+            if( sb.pkg == kNoFile || sb.member.empty() || !pythonModuleRebind.contains( fileNameKey( key, sb.pkg, kPythonDynamicBind ) ) )
+            {
+                continue;
+            }
+            const auto [ it, fresh ] = texts.try_emplace( sb.pkg );
+            if( fresh )
+            {
+                it->second = docparse::detail::readWholeFile( diskPath( ing, sb.pkg ) ).value_or( std::string{} );
+            }
+            if( !it->second.empty() && !pygetattr::pythonGetattrMayAnswer( it->second, sb.member ) )
+            {
+                out.try_emplace( fileNameKey( key, sb.pkg, sb.member ), '\0' );
+            }
+        }
+    }
+    return out;
 }
 
 inline void finalizePythonSubmoduleBinds( HashMap<std::string, PythonSubmoduleBind>& pending, ExternalVetoTables& t )
@@ -3511,7 +3571,8 @@ inline void finalizePythonScopedBinds( const IngestResult& ing, PythonImportVeto
     }
     t.scopedImportBindFile = std::move( iv.scopedImportBindFile );
     t.scopedImportNames    = std::move( iv.scopedImportNames );
-    if( t.scopedImportBindFile.empty() && t.scopedSubmoduleBindFile.empty() )
+    t.scopedMemberImport   = std::move( iv.scopedMemberImport );
+    if( t.scopedImportBindFile.empty() && t.scopedSubmoduleBindFile.empty() && t.scopedMemberImport.empty() )
     {
         return;
     }
@@ -3529,6 +3590,10 @@ inline void finalizePythonScopedBinds( const IngestResult& ing, PythonImportVeto
             {
                 it->second = kNoFile;
             }
+        }
+        if( const auto it = t.scopedMemberImport.find( pk ); it != t.scopedMemberImport.end() )
+        {
+            it->second.file = kNoFile;
         }
     }
 }
@@ -3692,6 +3757,25 @@ inline void addScopedSubmoduleCalleeNames( const IngestResult& ing, const HashMa
     }
 }
 
+// PY-IMPORT-PINS: a def-scoped import of y into ExternalVetoTables::scopedMemberImport, keyed "<scope>#y" — the file and member a
+// `from m import x [as y]` names (memberImportFile's resolution); an `import m as y`, a module outside the tree, or two imports of y in one
+// def that disagree record kNoFile.
+inline void recordScopedMemberImport( const Binding& b, std::uint32_t resolved, const HashMap<std::string, std::uint32_t>& fileIndex,
+                                      NodeId scope, std::string& key, HashMap<std::string, PythonScopedMember>& out, PythonSuffixMemo& memo )
+{
+    PythonScopedMember bound;
+    if( b.importedName != "module" )
+    {
+        bound.file   = resolved != kNoFile || b.typeName.empty() || b.typeName.front() == '.' ? resolved : memo.resolve( b.typeName, fileIndex, b.fileId );
+        bound.member = b.importedName.str().starts_with( kPythonFromMemberMark ) ? b.importedName.substr( kPythonFromMemberMark.size() ) : std::string( b.var );
+    }
+    const auto [ it, fresh ] = out.try_emplace( fileNameKey( key, scope, b.var ), bound );
+    if( !fresh && ( it->second.file != bound.file || it->second.member != bound.member ) )
+    {
+        it->second.file = kNoFile;   // two imports of y in one def that name different things: neither
+    }
+}
+
 // one Import binding's file tables: the module-form file, the member file and the submodule facts. PY-LOCAL-BIND: an import inside a
 // Python def or class (pythonImportScope) fills the scoped twins keyed by that scope, never the module-level tables.
 inline void recordPythonImportFiles( const IngestResult& ing, const Binding& b, std::uint32_t resolved, const HashMap<std::string, std::uint32_t>& fileIndex,
@@ -3705,6 +3789,7 @@ inline void recordPythonImportFiles( const IngestResult& ing, const Binding& b, 
     else
     {
         recordScopedImportBindFile( b, resolved, fileIndex, scope, key, t.scopedImportBindFile, memo );
+        recordScopedMemberImport( b, resolved, fileIndex, scope, key, t.scopedMemberImport, memo );
         t.scopedImportNames.try_emplace( fileNameKey( key, b.fileId, b.var ), '\0' );
     }
     recordMemberImportFile( b, resolved, fileIndex, key, t.memberImportFile, memo );
@@ -3744,8 +3829,8 @@ inline PythonImportVetoes buildPythonImportVetoes( const IngestResult& ing, cons
     t.scopes             = buildPythonStarTargets( ing, fileIndex, memo );
     HashMap<std::string, char> callees = pythonSubmoduleCalleeNames( ing, t.submodules );
     addScopedSubmoduleCalleeNames( ing, t.scopedSubmodules, callees );
-    t.multiFileClasses   = pythonMultiFileClassNames( ing );
-    addPythonMultiFileImportNames( ing, t.multiFileClasses, callees );
+    t.multiFileDefs   = pythonMultiFileDefNames( ing );
+    addPythonMultiFileImportNames( ing, t.multiFileDefs, callees );
     t.scopes.nameBinds   = buildPythonNameBinds( ing, std::move( callees ) );
     if( memstats::enabled() )
     {
@@ -3754,9 +3839,14 @@ inline PythonImportVetoes buildPythonImportVetoes( const IngestResult& ing, cons
     return t;
 }
 
+// PY-SELFHOOK-VETO: how many times this process built the whole-corpus Phase-5 tables. RIPWIRE_STATS=1 prints it on each self-hook render
+// (`[stats] selfhook veto_builds=N`, forselfhook.h): 1 on a cold run (buildGraph's), 0 on a served one (test/selfhookvetocheck.sh).
+// A count of work: no answer reads it.
+inline std::atomic<std::uint32_t> gExternalVetoBuilds{ 0 };
 inline ExternalVetoTables buildExternalVetoTables( const IngestResult& ing )
 {
     PROFILE_SCOPE_DESCRIBE( "buildGraph/2e: Phase-5 external-veto tables" );
+    gExternalVetoBuilds.fetch_add( 1, std::memory_order_relaxed );
     ExternalVetoTables t;
     std::string        key;   // reused "<fileId>#name" buffer
     const auto fileKey = [ & ]( std::uint32_t fileId, std::string_view name )
@@ -3822,7 +3912,8 @@ inline ExternalVetoTables buildExternalVetoTables( const IngestResult& ing )
         t.memberImportFile    = std::move( iv.memberImportFile );
         t.importFiles         = std::move( iv.importFiles );
         t.pythonScopes        = std::move( iv.scopes );
-        t.pythonMultiFileClasses = std::move( iv.multiFileClasses );
+        t.pythonMultiFileDefs = std::move( iv.multiFileDefs );
+        t.pythonGetattrCannotAnswer = buildPythonGetattrCannotAnswer( ing, t.pythonModuleRebind, { &iv.submodules, &iv.scopedSubmodules } );
         finalizePythonSubmoduleBinds( iv.submodules, t );
         finalizePythonScopedBinds( ing, iv, t );
     }
@@ -4044,6 +4135,8 @@ struct JsImportTarget
     bool            renamed = false;                      // `import { f as g }` — the local spelling is private
     std::uint32_t   moduleFile = UINT32_MAX;              // lane L6: the indexed file the specifier resolved to (UINT32_MAX: none) —
                                                           //   an interface's module, which the export table (functions and classes) does not pin
+    bool            noncallable = false;                  // TS-EXPORT-PINS: the export is a const whose value is a member read or a call
+                                                          //   result (JsExportFact::noncallable): a bare call through it binds no definition
 };
 
 // One export of one module: the definition it names, plus the region a definition must sit INSIDE to be
@@ -4054,6 +4147,7 @@ struct JsExportFact
 {
     NodeId               node = kNoNode;
     bool                 ambiguous = false;
+    bool                 noncallable = false;   // TS-EXPORT-PINS: `export const t = translation.t` / `= make()` — a value, not a definition
     std::vector<VarSpan> spans;
 };
 
@@ -4218,14 +4312,18 @@ inline std::pair<std::uint32_t, JsImportOutcome> resolveJsImportModule( std::str
     {
         return { kNoFile, JsImportOutcome::Refused };   // an emitted file and its source both answer the specifier
     }
+    bool declaredOutside = false;   // BRIEF-6: the project config places it nowhere and a package.json above declares it a dependency
     if( fileId == kNoFile && ctx.bareTs != nullptr && tsimport::isBareTsSpecifier( importer, module ) )
     {
         // #711: the file edge's answer for the same specifier (buildPreciseIncludeAdjWithContext), so the two cannot disagree
-        fileId = resolveBareTsSpecifier( *ctx.bareTs, ctx.workspace, importerFileId, module ).file;
+        const tsimport::Outcome bare = resolveBareTsSpecifier( *ctx.bareTs, ctx.workspace, importerFileId, module );
+        fileId          = bare.file;
+        declaredOutside = bare.verdict == tsimport::Verdict::External && ctx.bareTs->resolver
+                          && ctx.bareTs->resolver->declaresOutsideDependency( lexicalNormalize( importer ), module );
     }
     if( fileId == kNoFile )
     {
-        return { kNoFile, jsModuleIsForeign( module, ctx.vocabulary ) ? JsImportOutcome::External : JsImportOutcome::Unlisted };
+        return { kNoFile, declaredOutside || jsModuleIsForeign( module, ctx.vocabulary ) ? JsImportOutcome::External : JsImportOutcome::Unlisted };
     }
     return { fileId, JsImportOutcome::Unlisted };
 }
@@ -4234,13 +4332,112 @@ inline std::pair<std::uint32_t, JsImportOutcome> resolveJsImportModule( std::str
 // vocabulary, every module's export facts ("<fileId>#<exported name>" → the definition, kNoNode when ambiguous or
 // unmatched) and the JsShadow spans. buildJsImportTables pins every ES import binding through it; --affected's
 // class-new rows (testmap.h ClassNewJsBinds) pin a test file's construction through the SAME pinJsImport.
+// TS-EXPORT-PINS: one named re-export `export { a as b } from "./m"` — the file it hands the name to and the name taken there.
+// file == kNoFile: a hop this table does not follow (a bare specifier, a module that resolves to no file or to two, a type-only or a
+// namespace re-export).
+struct JsReexportHop
+{
+    std::uint32_t file = kNoFile;
+    std::string   name;
+};
+// Where an export chain ends: Absent (the module does not export the name), Unknown (it may, but no single answer is proven: an
+// unfollowed hop, the hop bound, two star exporters) or Ended (the module that declares it: `node` the definition, kNoNode when the
+// declaration is not a function or class, `noncallable` when it is a const bound to a member read or a call result).
+enum class JsChain : std::uint8_t { Absent, Unknown, Ended };
+struct JsChainEnd
+{
+    JsChain state       = JsChain::Absent;
+    NodeId  node        = kNoNode;
+    bool    noncallable = false;
+};
+inline constexpr int kJsReexportHops = 4;   // re-export hops an import pin follows (kPythonReexportHops' bound)
+
 struct JsExportTables
 {
     HashMap<std::string, std::uint32_t>        files;
     HashMap<std::string, char>                 vocabulary;
     HashMap<std::string, JsExportFact>         exported;
     HashMap<std::string, std::vector<VarSpan>> shadows;
+    HashMap<std::string, std::vector<JsReexportHop>>   reexports;   // TS-EXPORT-PINS: "<fileId>#<exported name>" → its named re-export(s)
+    HashMap<std::uint32_t, std::vector<std::uint32_t>> stars;       //   fileId → its `export * from` targets (kNoFile: unfollowed)
+    mutable HashMap<std::string, JsChainEnd>           chainMemo;   //   "<hops left>|<fileId>#<name>" → jsExportChainEnd's answer
 };
+
+// TS-EXPORT-PINS: the bindings the export tables read beside the JsExport records themselves.
+struct JsExportSidecars
+{
+    std::vector<const Binding*> valueExports;   // `export const x = <not a function>` (ingest_jsimports.h captureJsExportStatement)
+    std::vector<const Binding*> reexports;      // `export … from` records (ingest_importcap.h webReexportBindOf)
+    HashMap<std::string, char>  boundLocals;    // "<fileId>#<name>" a module-scope import, module alias or object literal binds
+};
+inline JsExportSidecars jsExportSidecars( const IngestResult& ing )
+{
+    JsExportSidecars out;
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind == LocalBindKind::JsExport && b.isFromAssignment ) { out.valueExports.push_back( &b ); }
+        else if( b.kind == LocalBindKind::ReExport ) { out.reexports.push_back( &b ); }
+        else if( b.kind == LocalBindKind::JsImport || b.kind == LocalBindKind::ModuleAlias || b.kind == LocalBindKind::JsObjectLiteral )
+        {
+            out.boundLocals.try_emplace( jsImportKey( b.fileId, b.var ), 1 );
+        }
+    }
+    return out;
+}
+
+inline void markJsNoncallableExports( const IngestResult& ing, const JsExportSidecars& sidecars, HashMap<std::string, JsExportFact>& exported )
+{
+    // A value export is NONCALLABLE when it is a const bound to a call result (typeName "()") or to a member read whose root is a
+    // module-scope local (typeName = the root) that no import, module alias or object literal binds: `translation.t` on
+    // `const translation = projectI18n( i18n )`. A member of an imported module or object (`ns.t`, `obj.t`) may itself be a
+    // definition named t, and so may a value in a module that declares `t` itself — a bodied namesake (`mocks.T` over a class T
+    // declared inside `vi.hoisted( … )`) or a module-level one (`export type E = InstanceType<typeof E>` beside
+    // `export const E = resolveGlobalSingleton( key, () => class … )`): both stay opaque — an export the table knows of and pins
+    // nothing through, as before. A bare signature (`t( k ): string` in an interface or a parameter's type) does not count.
+    HashMap<std::string, char> declaredHere;   // "<fileId>#<exported name>" of a value export → its module declares a namesake
+    for( const Binding* b : sidecars.valueExports )
+    {
+        if( !b->typeName.empty() ) { declaredHere.try_emplace( jsImportKey( b->fileId, b->var ), 0 ); }
+    }
+    for( const Symbol& symbol : ing.symbols )
+    {
+        const bool typeDecl = symbol.scope.empty()
+            && ( symbol.kind == SymKind::Struct || symbol.kind == SymKind::Interface || symbol.kind == SymKind::NamedType || symbol.kind == SymKind::Alias );
+        const bool declares = typeDecl || symbol.kind == SymKind::Class || symbol.sigEndByte != symbol.endByte;
+        const auto wanted   = declaredHere.empty() || !declares ? declaredHere.end() : declaredHere.find( jsImportKey( symbol.fileId, symbol.name ) );
+        if( wanted != declaredHere.end() ) { wanted->second = 1; }
+    }
+    for( const Binding* b : sidecars.valueExports )
+    {
+        const std::string key         = jsImportKey( b->fileId, b->var );
+        const bool        memberRead  = !b->typeName.empty() && b->typeName != "()";
+        const bool        noncallable = ( b->typeName == "()" || ( memberRead && !sidecars.boundLocals.contains( jsImportKey( b->fileId, b->typeName ) ) ) )
+            && declaredHere.find( key )->second == 0;
+        JsExportFact& fact = exported.find( key )->second;
+        fact.noncallable = noncallable && fact.spans.size() == 1;
+    }
+}
+
+// TS-EXPORT-PINS: each re-export's module, resolved once → ( named hops by "<fileId>#<exported name>", star targets by fileId ).
+// Only a RELATIVE specifier is followed (a bare package or workspace specifier keeps the name ladder it had); a type-only re-export
+// (isFromAssignment) binds no value and a namespace re-export (`export * as ns`) no single definition, so both stay unfollowed hops.
+inline std::pair<HashMap<std::string, std::vector<JsReexportHop>>, HashMap<std::uint32_t, std::vector<std::uint32_t>>>
+jsReexportHops( const IngestResult& ing, const std::vector<const Binding*>& reexportBinds, const JsModuleCtx& ctx )
+{
+    HashMap<std::string, std::vector<JsReexportHop>>   reexports;
+    HashMap<std::uint32_t, std::vector<std::uint32_t>> stars;
+    for( const Binding* r : reexportBinds )
+    {
+        const std::string_view spec     = r->typeName;
+        const bool             relative = spec.starts_with( "./" ) || spec.starts_with( "../" );
+        const bool             star     = r->var == "*";
+        const bool             followed = relative && !r->isFromAssignment && ( star || r->importedName != "*" );
+        const std::uint32_t    target   = followed ? resolveJsImportModule( rootRelPath( ing, r->fileId ), spec, r->fileId, ctx ).first : kNoFile;
+        if( star ) { stars[ r->fileId ].push_back( target ); }
+        else       { reexports[ jsImportKey( r->fileId, r->var ) ].push_back( { target, r->importedName } ); }
+    }
+    return { std::move( reexports ), std::move( stars ) };
+}
 
 inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const BindKindCounts& bindCounts )
 {
@@ -4265,6 +4462,7 @@ inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const B
             const std::string key = jsImportKey( b.fileId, b.var );
             if( b.var == "default" && !exported[ key ].spans.empty() ) { exported[ key ].ambiguous = true; }
             exported[ key ].spans.push_back( { b.spanStart, b.spanEnd } );
+            if( b.isFromAssignment ) { continue; }   // TS-EXPORT-PINS: a value names no definition (markJsNoncallableExports)
             byLocal[ jsImportKey( b.fileId, b.importedName.empty() ? b.var : b.importedName ) ].push_back( key );
         }
         else if( b.kind == LocalBindKind::JsShadow )
@@ -4272,6 +4470,8 @@ inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const B
             ex.shadows[ jsImportKey( b.fileId, b.var ) ].push_back( { b.spanStart, b.spanEnd } );
         }
     }
+    const JsExportSidecars sidecars = jsExportSidecars( ing );
+    markJsNoncallableExports( ing, sidecars, exported );
     for( auto& [ localKey, keys ] : byLocal )
     {
         sortutil::sortUnique( keys );   // one definition may answer one export ONCE: a repeat would tombstone it as ambiguous
@@ -4293,6 +4493,7 @@ inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const B
         }
     }
     ex.vocabulary = jsModuleVocabulary( ing );
+    std::tie( ex.reexports, ex.stars ) = jsReexportHops( ing, sidecars.reexports, JsModuleCtx{ ex.files, nullptr, ex.vocabulary } );
     return ex;
 }
 inline JsExportTables buildJsExportTables( const IngestResult& ing )   // --affected's class-new rows (testmap.h ClassNewJsBinds)
@@ -4306,6 +4507,52 @@ inline NodeId jsExportedNode( const JsExportTables& ex, std::uint32_t moduleFile
 {
     const auto found = ex.exported.find( jsImportKey( moduleFile, name ) );
     return found != ex.exported.end() ? found->second.node : kNoNode;
+}
+
+// TS-EXPORT-PINS: where `name`, as exported by `file`, is declared. The module's own export (a declaration or a local clause) answers
+// first; else ONE named re-export hands it on; else `export * from` targets do, and only when exactly ONE of them exports the name
+// (two is ambiguous — TypeScript refuses a conflicting star export — and a target the table cannot follow may be the other one).
+// `default` never travels through a star. Each hop spends one of `hopsLeft`; a chain that needs more is Unknown.
+inline JsChainEnd jsExportChainEnd( const JsExportTables& ex, std::uint32_t file, std::string_view name, int hopsLeft )
+{
+    const std::string key   = jsImportKey( file, name );
+    const auto        own   = ex.exported.find( key );
+    const auto        named = ex.reexports.find( key );
+    if( named == ex.reexports.end() && own != ex.exported.end() )
+    {
+        return { JsChain::Ended, own->second.node, own->second.noncallable };
+    }
+    if( hopsLeft == 0 )
+    {
+        const bool exportsNothing = named == ex.reexports.end() && ( name == "default" || !ex.stars.contains( file ) );
+        return { exportsNothing ? JsChain::Absent : JsChain::Unknown };
+    }
+    const std::string memoKey = std::to_string( hopsLeft ) + "|" + key;
+    if( const auto memo = ex.chainMemo.find( memoKey ); memo != ex.chainMemo.end() )
+    {
+        return memo->second;
+    }
+    JsChainEnd end;
+    if( named != ex.reexports.end() )
+    {
+        const JsReexportHop& hop = named->second.front();
+        const bool one = own == ex.exported.end() && named->second.size() == 1 && hop.file != kNoFile;
+        end            = one ? jsExportChainEnd( ex, hop.file, hop.name, hopsLeft - 1 ) : JsChainEnd{ JsChain::Unknown };
+        if( end.state == JsChain::Absent ) { end = { JsChain::Unknown }; }   // a re-export of a name its module does not export
+    }
+    else if( const auto stars = ex.stars.find( file ); stars != ex.stars.end() && name != "default" )
+    {
+        int exporters = 0;
+        for( const std::uint32_t target : stars->second )
+        {
+            const JsChainEnd hit = target == kNoFile ? JsChainEnd{ JsChain::Unknown } : jsExportChainEnd( ex, target, name, hopsLeft - 1 );
+            if( hit.state == JsChain::Unknown ) { exporters = 2; break; }
+            if( hit.state == JsChain::Ended ) { ++exporters; end = hit; }
+        }
+        if( exporters > 1 ) { end = { JsChain::Unknown }; }
+    }
+    ex.chainMemo.try_emplace( memoKey, end );
+    return end;
 }
 
 // Where `import { exportName } from "module"` in `fileId` lands: Pinned to the definition, or why not (resolveJsImportModule).
@@ -4323,8 +4570,14 @@ inline JsImportTarget pinJsImport( const IngestResult& ing, const JsExportTables
     target.moduleFile = moduleFile == kNoFile ? UINT32_MAX : moduleFile;   // lane L6: an interface's module (the export table pins none)
     if( moduleFile != kNoFile )
     {
-        target.node    = jsExportedNode( ex, moduleFile, exportName );
-        target.outcome = target.node != kNoNode ? JsImportOutcome::Pinned : moduleOutcome;
+        // TS-EXPORT-PINS: a RELATIVE import follows the module's re-export chain; a bare one (package, workspace, tsconfig alias)
+        // reads the module's own exports only, as before.
+        const bool       relative = module.starts_with( "./" ) || module.starts_with( "../" );
+        const JsChainEnd end      = jsExportChainEnd( ex, moduleFile, exportName, relative ? kJsReexportHops : 0 );
+        const bool       ended    = end.state == JsChain::Ended;
+        target.node        = ended ? end.node : kNoNode;
+        target.noncallable = ended && relative && end.noncallable;
+        target.outcome     = target.node != kNoNode ? JsImportOutcome::Pinned : moduleOutcome;
     }
     return target;
 }
@@ -7174,6 +7427,7 @@ struct FalseEdgeRules
         std::string source;           // module as written, or an identifier when fromIdentifier
         bool        fromIdentifier = false;
         bool        tombstone      = false;   // the name is bound twice in one file: decide nothing
+        bool        provenOutside  = false;   // an ES import the binder already proved External (pinJsImport): no vocabulary re-check
     };
 
     const IngestResult&                         ing;
@@ -7531,7 +7785,7 @@ struct FalseEdgeRules
         {
             return externalnames::jsGlobalKindOf( a.source ) == externalnames::JsGlobal::Object && !jsFileBinds( r, a.source );
         }
-        return jsModuleIsForeign( a.source, jsVocabulary );
+        return a.provenOutside || jsModuleIsForeign( a.source, jsVocabulary );   // proven: a declared dependency a tree directory also spells
     }
 
     // The one entry point. `ids` is the name's whole candidate list; `kept` (cleared here) receives the narrowed list on Narrow.
@@ -7590,258 +7844,31 @@ struct FalseEdgeRules
     }
 };
 
-// The module path a go.mod declares (`module example.com/x`), or "" when the file has no module line.
-inline std::string goModulePathOf( std::string_view text )
-{
-    std::size_t at = 0;
-    while( at < text.size() )
-    {
-        std::size_t end = text.find( '\n', at );
-        if( end == std::string_view::npos ) { end = text.size(); }
-        std::string_view line = text.substr( at, end - at );
-        at = end + 1;
-        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) ) { line.remove_prefix( 1 ); }
-        if( !line.starts_with( "module" ) || line.size() < 7 || ( line[ 6 ] != ' ' && line[ 6 ] != '\t' ) ) { continue; }
-        line.remove_prefix( 7 );
-        // The comment goes FIRST: `module x // c` and `module "x" // c` are x. goModToken (resolve.h) then reads the
-        // path as the go.mod grammar spells it — bare, an interpreted string or a raw (backquoted) one — the reader the
-        // replace lines below and resolve.h's replace aliases share, so the three spellings cannot drift apart.
-        return std::string( goModToken( line.substr( 0, line.find( "//" ) ) ) );
-    }
-    return {};
-}
-
-// A go.mod's LOCAL replaces, as ( module path, directory as written ): every `replace X => ./local` (or ../, /) — a
-// module replaced by a local directory is this tree's code under another path (a multi-root workspace's sibling root).
-// Both the one-line form and the lines of a `replace ( … )` block; a version on either side is dropped.
-inline std::vector<std::pair<std::string, std::string>> goLocalReplaces( std::string_view text )
-{
-    std::vector<std::pair<std::string, std::string>> out;
-    for( std::size_t at = 0; at < text.size(); )
-    {
-        std::size_t end = text.find( '\n', at );
-        end = end == std::string_view::npos ? text.size() : end;
-        std::string_view line = text.substr( at, end - at );
-        line = trimWs( line.substr( 0, line.find( "//" ) ) );   // a comment is no directive: `// a => ./b` names nothing
-        at = end + 1;
-        if( line.starts_with( "replace" ) )
-        {
-            line = trimWs( line.substr( 7 ) );
-        }
-        const std::size_t arrow = line.find( "=>" );
-        if( arrow == std::string_view::npos || line.starts_with( "(" ) )
-        {
-            continue;
-        }
-        // either side may be quoted (`"X" => "./x"`, a raw `X`); goModToken also drops a version: `X v1.2.3 => ./x`
-        const std::string_view left   = goModToken( line.substr( 0, arrow ) );
-        const std::string_view target = goModToken( line.substr( arrow + 2 ) );
-        if( !left.empty() && !target.empty() && ( target.front() == '.' || target.front() == '/' ) )
-        {
-            out.emplace_back( left, target );   // goModToken dropped the quotes and a version on each side
-        }
-    }
-    return out;
-}
-
-// The module paths a go.mod puts in the tree: its `module` line, and the left side of every local replace.
-inline std::vector<std::string> goModuleTreePaths( std::string_view text )
-{
-    std::vector<std::string> paths;
-    if( std::string m = goModulePathOf( text ); !m.empty() )
-    {
-        paths.push_back( std::move( m ) );
-    }
-    for( auto& [ module, dir ] : goLocalReplaces( text ) )
-    {
-        paths.push_back( std::move( module ) );
-    }
-    return paths;
-}
-
-// FE-B: root-relative directory `base` joined with a go.mod replace target `rel` (`./third/lib`, `../svc`); nullopt
-// when the target is absolute or climbs above the root (no root-relative file can sit under it).
-inline std::optional<std::string> goJoinRelDir( std::string_view base, std::string_view rel )
-{
-    if( rel.starts_with( '/' ) )
-    {
-        return std::nullopt;
-    }
-    std::vector<std::string_view> parts;
-    for( std::string_view p : { base, rel } )
-    {
-        while( !p.empty() )
-        {
-            const std::size_t slash = p.find( '/' );
-            const std::string_view seg = p.substr( 0, slash );
-            p = slash == std::string_view::npos ? std::string_view{} : p.substr( slash + 1 );
-            if( seg == ".." )
-            {
-                if( parts.empty() )
-                {
-                    return std::nullopt;
-                }
-                parts.pop_back();
-            }
-            else if( !seg.empty() && seg != "." )
-            {
-                parts.push_back( seg );
-            }
-        }
-    }
-    std::string joined;
-    for( std::string_view p : parts )
-    {
-        joined.append( joined.empty() ? 0 : 1, '/' ).append( p );
-    }
-    return joined;
-}
-
-// FE-B: a Go package's import path — its go.mod's module path, then the package directory below the go.mod's directory
-// (`example.com/qm` + `quoted/lib` under `quoted` → `example.com/qm/lib`); "" when the go.mod has no module line.
-inline std::string goPackageImportPath( std::string_view modulePath, std::string_view modDir, std::string_view pkgDir )
-{
-    if( modulePath.empty() )
-    {
-        return {};
-    }
-    std::string_view below = pkgDir.substr( std::min( modDir.size(), pkgDir.size() ) );
-    below.remove_prefix( below.starts_with( '/' ) ? 1 : 0 );
-    std::string path( modulePath );
-    if( !below.empty() )
-    {
-        path.append( 1, '/' ).append( below );
-    }
-    return path;
-}
-
-// The go.mod files collectGoModules reads, once per disk directory: each one's tree paths (empty: no go.mod there), its
-// own `module` line, and (FE-B) every local replace as ( root-relative replaced directory, module path ).
-struct GoModReads
-{
-    HashMap<std::string, std::vector<std::string>>   treePaths;
-    HashMap<std::string, std::string>                moduleLine;
-    std::vector<std::pair<std::string, std::string>> replacedDirs;
-
-    // the tree paths of the go.mod in disk directory `disk` (root-relative `modDir`), read on first use
-    const std::vector<std::string>& read( const std::string& disk, std::string_view modDir )
-    {
-        auto [ it, fresh ] = treePaths.try_emplace( disk, std::vector<std::string>{} );
-        if( fresh )
-        {
-            if( const std::optional<std::string> text = docparse::detail::readWholeFile( disk + "/go.mod" ) )
-            {
-                it->second = goModuleTreePaths( *text );
-                moduleLine.try_emplace( disk, goModulePathOf( *text ) );
-                for( auto& [ module, dir ] : goLocalReplaces( *text ) )
-                {
-                    if( std::optional<std::string> under = goJoinRelDir( modDir, dir ) )
-                    {
-                        replacedDirs.emplace_back( std::move( *under ), std::move( module ) );
-                    }
-                }
-            }
-        }
-        return it->second;
-    }
-};
-
-// FE-B: record `fileId`'s package import path, its go.mod found in disk directory `disk` (root-relative `modDir`)
-inline void noteGoPackagePath( const IngestResult& ing, FalseEdgeRules& rules, const GoModReads& reads, const std::string& disk,
-                               std::uint32_t fileId, std::string_view modDir )
-{
-    if( const auto ml = reads.moduleLine.find( disk ); ml != reads.moduleLine.end() )
-    {
-        rules.goPackages.note( rules.goPackages.nearest, fileId, goPackageImportPath( ml->second, modDir, includerDir( rootRelPath( ing, fileId ) ) ) );
-    }
-}
-
-// FE-B: every Go file under a locally replaced directory (the deepest one when replaces nest) gets the replaced module's
-// path plus the directory below it — `replace github.com/up/lib => ./third/lib` makes third/lib/x.go `github.com/up/lib`
-inline void noteGoReplacedPaths( const IngestResult& ing, FalseEdgeRules& rules, const std::vector<char>& isGoFile,
-                                 const std::vector<std::pair<std::string, std::string>>& replacedDirs )
-{
-    for( std::uint32_t f = 0; f < isGoFile.size() && !replacedDirs.empty(); ++f )
-    {
-        if( isGoFile[ f ] == 0 )
-        {
-            continue;
-        }
-        const std::string_view pkgDir = includerDir( rootRelPath( ing, f ) );
-        const std::pair<std::string, std::string>* best = nullptr;
-        for( const auto& rd : replacedDirs )
-        {
-            if( ( rd.first.empty() || pathIsUnder( pkgDir, rd.first ) ) && ( best == nullptr || rd.first.size() > best->first.size() ) )
-            {
-                best = &rd;
-            }
-        }
-        if( best != nullptr )
-        {
-            rules.goPackages.note( rules.goPackages.replaced, f, goPackageImportPath( best->second, best->first, pkgDir ) );
-        }
-    }
-}
-
-// FE-A's Go module census: for every Go file, the go.mod at or above its directory INSIDE the root (read once per
-// directory); every module path found joins goModules. A file with none above it is unknown (goUnderModule 0).
+// FE-A's Go module census (resolve.h goModuleCensus), kept in the false-edge rules: every module path, which files sit
+// under one, and each file's package import paths (receiverevidence.h reads them).
 inline void collectGoModules( const IngestResult& ing, FalseEdgeRules& rules )
 {
-    rules.goUnderModule.assign( ing.files.size(), 0 );
-    rules.goPackages.nearest.assign( ing.files.size(), std::string{} );
-    rules.goPackages.replaced.assign( ing.files.size(), std::string{} );
-    GoModReads                 reads;
-    HashMap<std::string, char> seenModule;
-    std::vector<char>          isGoFile( ing.files.size(), 0 );
-    for( const Symbol& s : ing.symbols )
-    {
-        if( s.lang != Lang::Go || s.fileId >= ing.files.size() || rules.goUnderModule[ s.fileId ] != 0 )
-        {
-            continue;
-        }
-        isGoFile[ s.fileId ] = 1;
-        std::string_view rel  = rootRelPath( ing, s.fileId );
-        std::string      disk = diskPath( ing, s.fileId );
-        // walk up as many directories as the root-relative path has, never above the root
-        while( true )
-        {
-            const std::size_t relCut  = rel.rfind( '/' );
-            const std::size_t diskCut = disk.rfind( '/' );
-            if( diskCut == std::string::npos )
-            {
-                break;
-            }
-            disk.resize( diskCut );
-            const std::string_view          modDir = relCut == std::string_view::npos ? std::string_view{} : rel.substr( 0, relCut );
-            const std::vector<std::string>& paths  = reads.read( disk, modDir );
-            if( !paths.empty() )
-            {
-                rules.goUnderModule[ s.fileId ] = 1;
-                noteGoPackagePath( ing, rules, reads, disk, s.fileId, modDir );
-                for( const std::string& m : paths )
-                {
-                    if( seenModule.try_emplace( m, '\0' ).second )
-                    {
-                        rules.goModules.push_back( m );
-                    }
-                }
-                break;
-            }
-            if( relCut == std::string_view::npos )
-            {
-                break;   // the root itself was the last directory read
-            }
-            rel = modDir;
-        }
-    }
-    std::sort( rules.goModules.begin(), rules.goModules.end() );         // determinism: discovery order follows symbol order
-    std::sort( reads.replacedDirs.begin(), reads.replacedDirs.end() );   // ... and so would a tie between two replaces of one dir
-    noteGoReplacedPaths( ing, rules, isGoFile, reads.replacedDirs );
+    GoModuleCensus census = goModuleCensus( ing );
+    rules.goModules     = std::move( census.modules );
+    rules.goUnderModule = std::move( census.underModule );
+    rules.goPackages    = std::move( census.packages );
 }
 
 // The JS/TS records whose span hides what a name was bound to: a declaration shadowing an import (JsShadow), and FC3's
 // written binding (JsRebind) — a name written in its scope no longer names its declared module, so it is never vetoed as outside.
 inline constexpr std::array<LocalBindKind, 2> kJsHidingKinds = { LocalBindKind::JsShadow, LocalBindKind::JsRebind };
+
+// FE-A: one name `k` a file binds to a module (or, fromIdentifier, to a global object). The same name bound twice to different
+// sources decides nothing (tombstone).
+inline void noteFalseEdgeAlias( FalseEdgeRules& rules, const std::string& k, std::string_view source, bool fromIdentifier, bool provenOutside )
+{
+    auto [ it, fresh ] = rules.alias.try_emplace( k, FalseEdgeRules::Alias{ std::string( source ), fromIdentifier, false, provenOutside } );
+    if( !fresh && ( it->second.source != source || it->second.fromIdentifier != fromIdentifier ) )
+    {
+        it->second.tombstone = true;   // one name, two different bindings: decide nothing
+    }
+    it->second.provenOutside = it->second.provenOutside || provenOutside;
+}
 
 // FE-A: the binding facts — every ModuleAlias (Go dot imports apart), every name a JS/TS import or alias binds, and every
 // JsShadow span. Returns whether any alias exists (only then is the JS module vocabulary worth building).
@@ -7861,11 +7888,7 @@ inline bool collectFalseEdgeBindings( const IngestResult& ing, FalseEdgeRules& r
         else if( b.kind == LocalBindKind::ModuleAlias )
         {
             const std::string k = jsImportKey( b.fileId, b.var );
-            auto [ it, fresh ] = rules.alias.try_emplace( k, FalseEdgeRules::Alias{ b.typeName, b.isFromAssignment, false } );
-            if( !fresh && ( it->second.source != b.typeName || it->second.fromIdentifier != b.isFromAssignment ) )
-            {
-                it->second.tombstone = true;   // one name, two different bindings: decide nothing
-            }
+            noteFalseEdgeAlias( rules, k, b.typeName, b.isFromAssignment, false );
             rules.bound.try_emplace( k, '\0' );
             anyAlias = true;
         }
@@ -7876,6 +7899,32 @@ inline bool collectFalseEdgeBindings( const IngestResult& ing, FalseEdgeRules& r
         else if( std::find( kJsHidingKinds.begin(), kJsHidingKinds.end(), b.kind ) != kJsHidingKinds.end() )
         {
             rules.shadows[ jsImportKey( b.fileId, b.var ) ].push_back( { b.spanStart, b.spanEnd } );
+        }
+    }
+    return anyAlias;
+}
+
+// FE-A (BRIEF-6, test/outsideimportcheck.sh): a default or named ES VALUE import whose module the binder proved outside the tree
+// (pinJsImport: External — a `node:` or bare specifier no project config, workspace package or module-vocabulary segment places
+// here, or a dependency a package.json above declares from outside it) binds the package's export, never an in-repo namesake:
+// rule (3) reads a member call through it as through `import * as` (`import path from "node:path"; path.resolve()`). A type-only
+// import, a module that resolves, and a name bound twice (Refused) are not External and keep the ladder. Returns whether any
+// such alias was added.
+inline bool collectOutsideImportAliases( const IngestResult& ing, const JsImportTables& jsImports, FalseEdgeRules& rules )
+{
+    bool anyAlias = false;
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind != LocalBindKind::JsImport || b.fileId >= ing.files.size() || b.var.empty() || b.importedName.empty() )
+        {
+            continue;
+        }
+        const std::string k   = jsImportKey( b.fileId, b.var );
+        const auto        pin = jsImports.targets.find( k );
+        if( pin != jsImports.targets.end() && pin->second.outcome == JsImportOutcome::External )
+        {
+            noteFalseEdgeAlias( rules, k, b.typeName, false, true );
+            anyAlias = true;
         }
     }
     return anyAlias;
@@ -9062,13 +9111,16 @@ inline void collectRustOutsideUses( const IngestResult& ing, FalseEdgeRules& rul
 
 // RESOLVE-WORKERS: fills the SHARED tables; the caller binds one shell per resolve worker over them.
 inline FalseEdgeRules::Tables buildFalseEdgeRules( const IngestResult& ing, const HashMap<std::string, char>& classNames, const ExternalVeto& veto,
-                                                   const ExternalVetoTables& vetoTables, const rw::FileAdjacency& directIncludes )
+                                                   const ExternalVetoTables& vetoTables, const rw::FileAdjacency& directIncludes,
+                                                   const JsImportTables& jsImports )
 {
     PROFILE_SCOPE_DESCRIBE( "buildGraph/2h: FE-A false-edge rules" );
     FalseEdgeRules::Tables tables;
     FalseEdgeRules         rules{ ing, classNames, veto, vetoTables, directIncludes, tables };
     rules.goDotImport.assign( ing.files.size(), 0 );
-    if( collectFalseEdgeBindings( ing, rules ) )
+    const bool anyModuleAlias  = collectFalseEdgeBindings( ing, rules );
+    const bool anyOutsideAlias = collectOutsideImportAliases( ing, jsImports, rules );
+    if( anyModuleAlias || anyOutsideAlias )
     {
         rules.jsVocabulary = jsModuleVocabulary( ing );
     }
@@ -9372,16 +9424,18 @@ inline constexpr int kPythonReexportHops = 4;   // member-import hops provenBase
 
 // a Python `from m import N` names m's file `f`; when m defines no candidate it may RE-EXPORT the name (a package
 // __init__.py's `from pkg._mod import N`): follow those member imports of `link`, a few hops, until a file defines one
-inline void pythonReexportChain( const BaseEvidenceTables& t, const std::vector<NodeId>& cand, std::uint32_t f, std::string_view link,
-                                 std::vector<NodeId>& out )
+// (PY-RETURN-RECEIVERS: the tables it reads are the ingest result and the Python import tables alone, so a return annotation's class
+// is followed by the same chain, buildPythonReturnClasses)
+inline void pythonReexportChain( const IngestResult& ing, const ExternalVetoTables& extVeto, const std::vector<NodeId>& cand, std::uint32_t f,
+                                 std::string_view link, std::vector<NodeId>& out )
 {
     std::string key;
     for( int hop = 0; hop < kPythonReexportHops && f != kNoFile && out.empty(); ++hop )
     {
-        appendCandidatesIn( t.ing, cand, f, out );
+        appendCandidatesIn( ing, cand, f, out );
         if( !out.empty() )
         {
-            if( !pythonEndpointBindsOnlyByClass( t.extVeto, f, link ) )
+            if( !pythonEndpointBindsOnlyByClass( extVeto, f, link ) )
             {
                 out.clear();   // the endpoint's class is not the name's one binding there: a later rebind or a star import may supply what it means
             }
@@ -9390,7 +9444,7 @@ inline void pythonReexportChain( const BaseEvidenceTables& t, const std::vector<
         // hop through `f` only when its import of `link` is the name's one binding there (pythonFileBindsOnlyByImport): `from pkg.x.a import
         // Other as Base` exports Other, a star import or a later `Base = Other` or `global Base` exports whatever it left, and the candidates
         // here are named Base (the import keys memberImportFile by the alias). A file that fails the test, or is unknown, ends the chain
-        f = pythonFileBindsOnlyByImport( t.extVeto, f, link ) ? pythonImportFileOf( t.extVeto.memberImportFile, f, link, key ) : kNoFile;
+        f = pythonFileBindsOnlyByImport( extVeto, f, link ) ? pythonImportFileOf( extVeto.memberImportFile, f, link, key ) : kNoFile;
     }
 }
 
@@ -9603,7 +9657,7 @@ inline void pythonImportedBases( const BaseEvidenceTables& t, const Reference& r
         {
             return;   // `from m import Other as Base`: the candidates are named Base, the class the clause means is m's Other (E1)
         }
-        pythonReexportChain( t, cand, pythonImportFileOf( t.extVeto.memberImportFile, r.fileId, r.calleeName, key ), r.calleeName, out );
+        pythonReexportChain( t.ing, t.extVeto, cand, pythonImportFileOf( t.extVeto.memberImportFile, r.fileId, r.calleeName, key ), r.calleeName, out );
         return;
     }
     if( qual.find( '.' ) != std::string_view::npos )
@@ -9612,7 +9666,7 @@ inline void pythonImportedBases( const BaseEvidenceTables& t, const Reference& r
     }
     if( const std::uint32_t f = pythonBaseQualifierFile( t.extVeto, *bind, r.fileId, qual, key ); f != kNoFile )
     {
-        pythonReexportChain( t, cand, f, r.calleeName, out );
+        pythonReexportChain( t.ing, t.extVeto, cand, f, r.calleeName, out );
         return;
     }
     const std::uint32_t pkg = pythonImportFileOf( t.extVeto.memberImportFile, r.fileId, qual, key );
@@ -9632,8 +9686,161 @@ inline void pythonImportedBases( const BaseEvidenceTables& t, const Reference& r
     }
     if( out.empty() )
     {
-        pythonReexportChain( t, cand, pkg, link, out );
+        pythonReexportChain( t.ing, t.extVeto, cand, pkg, link, out );
     }
+}
+
+// PY-OVERLOAD-COLLAPSE (test/pyoverloadcheck.sh): per symbol, 1 for a Python `@overload` stub (model.h LocalBindKind::PyOverloadStub)
+// whose file holds, in the same scope (Symbol::scope: the class, "" at module level), an undecorated def of the same name — the
+// implementation, which is what the name means at run time. Such a stub is no call target: buildGraph drops it from the name table
+// (byName), the canonical scope table (canonByName) and the class method table (ReceiverEvidence::methodsByType). A group with no
+// implementation (a .pyi stub, an `if TYPE_CHECKING:` block alone) keeps every stub. Empty when the tree records no stub.
+inline std::vector<char> pythonCollapsedOverloadStubs( const IngestResult& ing )
+{
+    std::vector<std::uint64_t> marks;   // ( fileId, def start ) of every stub record
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind == LocalBindKind::PyOverloadStub )
+        {
+            marks.push_back( hashutil::packPair( b.fileId, b.startByte ) );
+        }
+    }
+    std::vector<char> stub;
+    if( marks.empty() )
+    {
+        return stub;
+    }
+    sortutil::sortUnique( marks );
+    stub.assign( ing.symbols.size(), 0 );
+    HashMap<std::string, char> implemented;   // "<fileId>#<scope>::<name>" of every undecorated-by-overload Python def
+    std::string                key;
+    const auto groupKey = [ & ]( const Symbol& s ) -> const std::string&
+    {
+        key.clear();
+        Narrower::appendUint( key, s.fileId );
+        key.append( 1, '#' ).append( s.scope ).append( "::" ).append( s.name );
+        return key;
+    };
+    for( const Symbol& s : ing.symbols )
+    {
+        if( s.kind != SymKind::Function && s.kind != SymKind::Method )   // a stub record is Python's alone; its file holds no other language
+        {
+            continue;
+        }
+        if( rw::sortutil::binarySearch( marks, hashutil::packPair( s.fileId, s.sigStartByte ) ) )
+        {
+            stub[ s.id ] = 1;
+        }
+        else
+        {
+            implemented.try_emplace( groupKey( s ), '\0' );
+        }
+    }
+    for( const Symbol& s : ing.symbols )
+    {
+        if( stub[ s.id ] != 0 && !implemented.contains( groupKey( s ) ) )
+        {
+            stub[ s.id ] = 0;   // no implementation beside it: the stubs are all the tree has of the name
+        }
+    }
+    return stub;
+}
+
+// PY-OVERLOAD-COLLAPSE: drop every collapsed stub (pythonCollapsedOverloadStubs) from the name table, and a name left with no def
+inline void dropCollapsedOverloadStubs( HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const std::vector<char>& stubs )
+{
+    if( stubs.empty() )
+    {
+        return;
+    }
+    const auto isStub = [ & ]( NodeId c ) { return stubs[ c ] != 0; };
+    for( auto& [ name, ids ] : byName )
+    {
+        if( !std::ranges::any_of( ids, isStub ) )
+        {
+            continue;
+        }
+        rw::SmallVec<NodeId, 2> kept;
+        for( const NodeId c : ids )
+        {
+            if( !isStub( c ) )
+            {
+                kept.push_back( c );
+            }
+        }
+        ids = std::move( kept );
+    }
+    std::erase_if( byName, []( const auto& kv ) { return kv.second.empty(); } );
+}
+
+// PY-RETURN-RECEIVERS: is ReturnType record `b` a Python def's bare return-annotation name (the names buildPythonReturnClasses resolves)?
+inline bool isPythonBareReturnType( const IngestResult& ing, const Binding& b )
+{
+    return b.kind == LocalBindKind::ReturnType && !b.typeName.empty() && b.importedName.empty() && b.fileId < ing.files.size()
+        && isPythonSourcePath( rootRelPath( ing, b.fileId ) );
+}
+
+// PY-RETURN-RECEIVERS: "<fileId>#T" → the ONE module-scope Python class a bare return annotation `-> T` (or `-> Self`, recorded as the
+// def's own class name) means in that file, as a class statement's base name is proven (pythonImportedBases, pythonReexportChain): the
+// file's own module-scope class T when it is T's only module-scope binding there (pythonEndpointBindsOnlyByClass), else a plain
+// `from m import T` that is T's only binding, followed through m's re-exports to the file defining T. A class with `Protocol` among its
+// direct bases types nothing (a structural contract, never what the call returns); a name that resolves to none or to two, nothing.
+inline HashMap<std::string, NodeId> buildPythonReturnClasses( const IngestResult& ing, const ExternalVetoTables& v,
+                                                              const HashMap<std::string, std::vector<std::string>>& chaUp )
+{
+    HashMap<std::string, std::vector<NodeId>> classes;   // T → the module-scope Python classes named T
+    for( const Binding& b : ing.bindings )
+    {
+        if( isPythonBareReturnType( ing, b ) )
+        {
+            classes.try_emplace( std::string( b.typeName ) );
+        }
+    }
+    HashMap<std::string, NodeId> out;
+    if( classes.empty() )
+    {
+        return out;
+    }
+    for( const Symbol& s : ing.symbols )
+    {
+        if( s.kind != SymKind::Class || !langFacts( s.lang ).returnAnnotatedReceivers )
+        {
+            continue;
+        }
+        if( const auto it = classes.find( s.name ); it != classes.end() && pythonClassScopeChain( ing, v, s.id ).empty() )
+        {
+            it->second.push_back( s.id );
+        }
+    }
+    const auto structural = [ & ]( NodeId c )
+    {
+        const auto up = chaUp.find( ing.symbols[ c ].name );
+        return up != chaUp.end() && std::ranges::any_of( up->second, []( std::string_view base ) { return base == "Protocol" || base.ends_with( ".Protocol" ); } );
+    };
+    std::string         key;
+    std::string         fileKey;
+    std::vector<NodeId> found;
+    for( const Binding& b : ing.bindings )
+    {
+        if( !isPythonBareReturnType( ing, b ) || out.contains( fileNameKey( key, b.fileId, b.typeName ) ) )
+        {
+            continue;
+        }
+        const std::vector<NodeId>& cand = classes.find( std::string( b.typeName ) )->second;
+        found.clear();
+        appendCandidatesIn( ing, cand, b.fileId, found );
+        if( found.empty() && pythonFileBindsOnlyByImport( v, b.fileId, b.typeName ) )
+        {
+            pythonReexportChain( ing, v, cand, pythonImportFileOf( v.memberImportFile, b.fileId, b.typeName, fileKey ), b.typeName, found );
+        }
+        else if( found.size() == 1 && !pythonEndpointBindsOnlyByClass( v, b.fileId, b.typeName ) )
+        {
+            found.clear();   // the file's own class is not the name's one binding there: a later rebind, an import or a star may mean another
+        }
+        out.emplace( key, found.size() == 1 && !structural( found.front() ) ? found.front() : kNoNode );
+    }
+    std::erase_if( out, []( const auto& kv ) { return kv.second == kNoNode; } );
+    return out;
 }
 
 // PY-IMPORT-ALIAS-CALL: what pythonRenamedImportPin reads. `renamed`: "<fileId>#y" → the member a module-scope `from m import x as y`
@@ -9649,34 +9856,28 @@ struct PythonAliasShadow
 };
 
 // the module-scope member imports pythonRenamedImportPin may pin through, per "<fileId>#name". `renamed`: `from m import x as y` (PY-IMPORT-
-// ALIAS-CALL: y → x). IMPORT-PROVED-SPLITS `plainClasses`: "<fileId>#C" for every Python file where EVERY import of C is one module-scope
-// plain `from m import C` and C names Python classes in two or more files (pythonMultiFileClassNames): pythonRenamedImportPin pins such a
-// C only to a class.
+// ALIAS-CALL: y → x). IMPORT-PROVED-SPLITS / PY-IMPORT-PINS `plainImports`: "<fileId>#f" for every Python file where EVERY import of f is one
+// module-scope plain `from m import f` and f names Python classes or functions in two or more files (pythonMultiFileDefNames).
 struct PythonImportPins
 {
     HashMap<std::string, std::string> renamed;
-    HashMap<std::string, char>        plainClasses;
+    HashMap<std::string, char>        plainImports;
     std::vector<PythonAliasShadow>    shadows;
     std::vector<char>                 importingFiles;   // per fileId: 1 when some module-scope import there named a member (a superset of the keyed files)
-    [[nodiscard]] bool                empty() const noexcept { return renamed.empty() && plainClasses.empty(); }
-    // can `renamed` / `plainClasses` hold a key of file `f`? (no "<fileId>#name" key is built for a file with none)
+    [[nodiscard]] bool                empty() const noexcept { return renamed.empty() && plainImports.empty(); }
+    // can `renamed` / `plainImports` hold a key of file `f`? (no "<fileId>#name" key is built for a file with none)
     [[nodiscard]] bool importsIn( std::uint32_t f ) const noexcept { return f < importingFiles.size() && importingFiles[ f ] != 0; }
-    [[nodiscard]] bool                binds( const std::string& key ) const { return renamed.contains( key ) || plainClasses.contains( key ); }
-    // the member `key` ("<fileId>#name") imports and whether it is a plain import of a class (the member is the name itself); "" for none
-    struct Member
-    {
-        std::string_view name;
-        bool             plain = false;
-    };
-    [[nodiscard]] Member memberOf( const std::string& key, std::string_view name ) const
+    [[nodiscard]] bool                binds( const std::string& key ) const { return renamed.contains( key ) || plainImports.contains( key ); }
+    // the member `key` ("<fileId>#name") imports: the renamed member, `name` itself for a plain import; "" for none
+    [[nodiscard]] std::string_view memberOf( const std::string& key, std::string_view name ) const
     {
         if( const auto it = renamed.find( key ); it != renamed.end() )
         {
-            return { it->second, false };
+            return it->second;
         }
-        return plainClasses.contains( key ) ? Member{ name, true } : Member{};
+        return plainImports.contains( key ) ? name : std::string_view{};
     }
-    // moves every entry whose member is its own local name (a plain import) from `renamed` to `plainClasses`, and drops the poisoned ones
+    // moves every entry whose member is its own local name (a plain import) from `renamed` to `plainImports`, and drops the poisoned ones
     void splitPlain()
     {
         std::erase_if( renamed, [ & ]( const auto& kv )
@@ -9684,7 +9885,7 @@ struct PythonImportPins
             const bool plain = !kv.second.empty() && std::string_view( kv.first ).substr( kv.first.find( '#' ) + 1 ) == kv.second;
             if( plain )
             {
-                plainClasses.try_emplace( kv.first, '\0' );
+                plainImports.try_emplace( kv.first, '\0' );
             }
             return kv.second.empty() || plain;
         } );
@@ -9692,7 +9893,8 @@ struct PythonImportPins
 };
 
 // the member a Python import binding names under its local name, at module scope only: x for `from m import x as y`, and for a plain
-// `from m import x` when x names classes in two or more files (`multi`: IMPORT-PROVED-SPLITS); "" for any other import (it poisons the name)
+// `from m import x` when x names classes or functions in two or more files (`multi`: pythonMultiFileDefNames); "" for any other import (it
+// poisons the name)
 inline std::string pythonImportMember( const IngestResult& ing, const Binding& b, const HashMap<std::string, char>& multi )
 {
     if( pythonBindScope( ing, b ) != kNoNode )
@@ -9706,7 +9908,7 @@ inline std::string pythonImportMember( const IngestResult& ing, const Binding& b
     return b.importedName.empty() && multi.contains( b.var ) ? std::string( b.var ) : std::string{};
 }
 
-// `multi`: ExternalVetoTables::pythonMultiFileClasses (pythonMultiFileClassNames)
+// `multi`: ExternalVetoTables::pythonMultiFileDefs (pythonMultiFileDefNames)
 inline PythonImportPins buildPythonImportPins( const IngestResult& ing, const HashMap<std::string, char>& multi )
 {
     PythonImportPins out;
@@ -9760,35 +9962,18 @@ inline bool pythonNameBoundLocally( const IngestResult& ing, const PythonImportP
     } );
 }
 
-// PY-IMPORT-ALIAS-CALL: the ONE definition a bare Python call `y()` reaches through `from m import x as y`, else kNoNode. Decided only
-// when y's renamed import is its one binding where the call runs: no local or parameter of y in the caller or any def enclosing it
-// (localNameSet, which also holds a def-scoped import of y), no module-scope rebinding (`y = …`, `def y`, a `global y`, a dynamic
-// namespace write: pythonModuleRebind; the caller file's own `__getattr__` is never consulted for a name it binds), and no star import in the file (it may bind y after the rename); and only when m resolves to ONE
-// indexed file (memberImportFile) whose module scope binds x ONLY by that one function or class (pythonEndpointBindsOnlyByClass). A package that
-// re-exports x defines none there: no decision, the call falls to the unchanged ladder (a floor, not a guess). A comprehension target or lambda parameter
-// named y that covers the call byte is a binding too (PythonImportPins::shadows: the site-spanned records localNameSet skips).
-// `name` is the local name the call is written through: r.calleeName for the bare call `y()`, or, for IMPORT-PROVED-SPLITS
-// (ImportProvedClass), the receiver root C of a member call `C.m()` / the class of `C()`; there a plain `from m import C` (PythonImportPins::
-// plainClasses) pins too, but only to a class.
-inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImportPins& imports, const ExternalVetoTables& v,
-                                      const ExternalVeto& veto, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const Reference& r,
-                                      std::string_view name )
+// PY-IMPORT-ALIAS-CALL / PY-IMPORT-PINS: the ONE module-scope function or class `member` names in Python file `mf` when m's module scope
+// binds it ONLY by that def (pythonRenamedImportPin's endpoint test), else kNoNode. Two module-scope definitions: the later one wins at run
+// time, and which is later is not read here. A later `from fast import x`, a try-import, `x = other`, `x = deco(x)` or a star import that may
+// bind x leaves the name something else at run time (pythonEndpointBindsOnlyByClass; a star import of a file outside the tree,
+// `from _operator import *`, is unknown: no decision), and a dynamic namespace write (`globals()[...]`, `setattr(...)`) may bind it too. A
+// module `__getattr__` (PEP 562) answers only a name m does not bind, so it withholds only when x's def sits inside an `if`/`try`/`with`/loop at
+// module scope (kPythonCondDefPrefix: it may not run). A package that re-exports x defines none there: no decision (a floor, not a guess).
+inline NodeId pythonImportEndpoint( const IngestResult& ing, const ExternalVetoTables& v, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName,
+                                    std::uint32_t mf, std::string_view member, std::string& key )
 {
-    if( !imports.importsIn( r.fileId ) )
-    {
-        return kNoNode;   // no module-scope member import in r's file: no key to build
-    }
-    std::string key;
-    const auto [ member, plain ] = imports.memberOf( fileNameKey( key, r.fileId, name ), name );   // plain: IMPORT-PROVED-SPLITS' `from m import C`
-    if( member.empty() || r.fromSymbol == kNoNode || r.fromSymbol >= ing.symbols.size()
-        || v.pythonModuleRebind.contains( key ) || v.pythonModuleRebind.contains( fileNameKey( key, r.fileId, kPythonDynamicWrite ) )
-        || ( r.fileId < v.pythonScopes.starTargets.size() && !v.pythonScopes.starTargets[ r.fileId ].empty() ) || pythonNameBoundLocally( ing, imports, veto, r, name ) )
-    {
-        return kNoNode;
-    }
-    const auto mf = v.memberImportFile.find( fileNameKey( key, r.fileId, name ) );
     const auto dit = byName.find( std::string( member ) );
-    if( mf == v.memberImportFile.end() || mf->second == kNoFile || dit == byName.end() )
+    if( mf == kNoFile || dit == byName.end() )
     {
         return kNoNode;
     }
@@ -9797,29 +9982,64 @@ inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImpor
     {
         const Symbol& s = ing.symbols[ c ];
         // module scope = no enclosing def or class by span (a Python class's Symbol::scope is its own name, so scope.empty() cannot say it)
-        if( s.fileId == mf->second && s.lang == Lang::Python && ( s.kind == SymKind::Class || ( s.kind == SymKind::Function && !plain ) )   // a plain import pins only a class
-            && pythonClassScopeChain( ing, v, c ).empty() )
+        if( s.fileId == mf && s.lang == Lang::Python && ( s.kind == SymKind::Class || s.kind == SymKind::Function ) && pythonClassScopeChain( ing, v, c ).empty() )
         {
             if( only != kNoNode )
             {
-                return kNoNode;   // two module-scope definitions of x in m: the later one wins at run time, and which is later is not read here
+                return kNoNode;
             }
             only = c;
         }
     }
-    // m's own module scope must bind x ONLY by that def or class (pythonEndpointBindsOnlyByClass, the re-export chain's endpoint test): a later
-    // `from fast import x`, a try-import, `x = other`, `x = deco(x)` or a star import that may bind x leaves the name something else at run time
-    // (a star import of a file outside the tree, `from _operator import *`, is unknown: the call keeps the unchanged ladder), and a dynamic
-    // namespace write (`globals()[...]`, `setattr(...)`) may bind it too. A module `__getattr__` (PEP 562) answers only a name m does not
-    // bind, so it withholds only when x's def sits inside an `if`/`try`/`with`/loop at module scope (kPythonCondDefPrefix: it may not run)
     if( only != kNoNode
-        && ( !pythonEndpointBindsOnlyByClass( v, mf->second, member ) || v.pythonModuleRebind.contains( fileNameKey( key, mf->second, kPythonDynamicWrite ) )
-             || ( v.pythonModuleRebind.contains( fileNameKey( key, mf->second, kPythonDynamicBind ) )
-                  && v.pythonModuleRebind.contains( fileNameKey( key, mf->second, std::string{ kPythonCondDefPrefix }.append( member ) ) ) ) ) )
+        && ( !pythonEndpointBindsOnlyByClass( v, mf, member ) || v.pythonModuleRebind.contains( fileNameKey( key, mf, kPythonDynamicWrite ) )
+             || ( v.pythonModuleRebind.contains( fileNameKey( key, mf, kPythonDynamicBind ) )
+                  && v.pythonModuleRebind.contains( fileNameKey( key, mf, std::string{ kPythonCondDefPrefix }.append( member ) ) ) ) ) )
     {
         return kNoNode;
     }
     return only;
+}
+
+// PY-IMPORT-ALIAS-CALL / PY-IMPORT-PINS: the ONE definition a bare Python call `y()` reaches through `from m import x as y` or a plain
+// `from m import y` (y defined in two or more files: PythonImportPins::plainImports), else kNoNode (pythonImportEndpoint says when m's x is it).
+// A from-import of y inside the caller's own def binds the local y (ExternalVetoTables::scopedMemberImport, poisoned when the def binds y
+// any other way) and is the answer whenever it exists. Else the file's module-scope import decides only when it is y's one binding where the
+// call runs: no local or parameter of y in the caller or any def enclosing it (localNameSet, which also holds a def-scoped import of y), no
+// module-scope rebinding (`y = …`, `def y`, a `global y`, a dynamic namespace write: pythonModuleRebind; the caller file's own `__getattr__` is
+// never consulted for a name it binds), and no star import in the file (it may bind y after the import); and only when m resolves to ONE
+// indexed file (memberImportFile). A comprehension target or lambda parameter named y that covers the call byte is a binding too
+// (PythonImportPins::shadows: the site-spanned records localNameSet skips). `name` is the local name the call is written through:
+// r.calleeName for the bare call `y()`, or, for IMPORT-PROVED-SPLITS (ImportProvedClass), the receiver root C of a member call `C.m()` /
+// the class of `C()`, which keeps only a class.
+inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImportPins& imports, const ExternalVetoTables& v,
+                                      const ExternalVeto& veto, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const Reference& r,
+                                      std::string_view name )
+{
+    if( r.fromSymbol == kNoNode || r.fromSymbol >= ing.symbols.size() )
+    {
+        return kNoNode;
+    }
+    std::string key;
+    if( const auto local = v.scopedMemberImport.find( fileNameKey( key, r.fromSymbol, name ) ); local != v.scopedMemberImport.end() )
+    {
+        const PythonScopedMember& bound = local->second;
+        const bool                plain = bound.member == name;   // a plain import of a name one file defines keeps the ladder, as at module scope
+        return bound.file == kNoFile || ( plain && !v.pythonMultiFileDefs.contains( bound.member ) ) ? kNoNode
+                                                                                                      : pythonImportEndpoint( ing, v, byName, bound.file, bound.member, key );
+    }
+    if( !imports.importsIn( r.fileId ) )
+    {
+        return kNoNode;   // no module-scope member import in r's file: no key to build
+    }
+    const std::string_view member = imports.memberOf( fileNameKey( key, r.fileId, name ), name );
+    if( member.empty() || v.pythonModuleRebind.contains( key ) || v.pythonModuleRebind.contains( fileNameKey( key, r.fileId, kPythonDynamicWrite ) )
+        || ( r.fileId < v.pythonScopes.starTargets.size() && !v.pythonScopes.starTargets[ r.fileId ].empty() ) || pythonNameBoundLocally( ing, imports, veto, r, name ) )
+    {
+        return kNoNode;
+    }
+    const auto mf = v.memberImportFile.find( fileNameKey( key, r.fileId, name ) );
+    return mf == v.memberImportFile.end() ? kNoNode : pythonImportEndpoint( ing, v, byName, mf->second, member, key );
 }
 
 // tier 2, JS/TS: a bare name an ES named import pins, or a CommonJS `const { Node } = require('./a')` (a ModuleAlias, not
@@ -11174,6 +11394,128 @@ inline std::string_view canonicalCallQualifier( const Reference& r, const CallSc
     return inCallerBody || !callerScopesMayDeclare( r, named, at ) ? named.scope : std::string_view( r.qualifier );
 }
 
+// TORCH-OP-BRIDGE: the defs a registration's UNQUALIFIED `&fn` (or `TORCH_BOX( &fn )`) can name, narrowed in place. Written
+// unqualified, it is a free function visible where the registration sits, never a class member: a method, or a def whose scope is a
+// class or struct the tree defines (`Sm90RowOrScalarBroadcast<…>::get_workspace_size` for `&get_workspace_size`), goes for good — an
+// op whose function is defined outside the tree binds nothing. Then the registering file's own definition wins (`&mm` inside
+// `namespace vllm::cutlass_w4a8` in w4a8_mm_entry.cu); else a namespace-free one wins over namespaced namesakes (`&greedy_argmax` at
+// file scope is not `cpu_sampling::neon::greedy_argmax`). Those two steps only narrow a list they leave non-empty, so a registration
+// keeps every target no step can tell apart (a CPU and a CUDA build of one op, registered under two dispatch keys, stay two — both
+// are real).
+// Any other alias (another kind, or a qualified `&ns::fn`, which the canonical lookup already keyed) is left as it is.
+inline void narrowTorchOpTargets( const IngestResult& ing, const HashMap<std::string, char>& classNames, const BindingAlias& ba, std::vector<NodeId>& tgt )
+{
+    if( ba.kind != BindKind::TorchOp || !ba.targetScope.empty() )
+    {
+        return;
+    }
+    std::erase_if( tgt, [ & ]( NodeId c )
+    {
+        const Symbol&          s     = ing.symbols[ c ];
+        const std::string_view owner = std::string_view( s.scope ).substr( 0, s.scope.find( '<' ) );
+        return s.kind == SymKind::Method || ( !owner.empty() && classNames.contains( std::string( owner ) ) );
+    } );
+    const auto keepOnly = [ & ]( auto&& keep )
+    {
+        if( std::ranges::any_of( tgt, keep ) )
+        {
+            std::erase_if( tgt, [ & ]( NodeId c ) { return !keep( c ); } );
+        }
+    };
+    keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].fileId == ba.fileId; } );
+    keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].scope.empty(); } );
+    // survivors in two or more namespaces (an unqualified `&gather` inside `namespace vllm` with vllm::gather and
+    // cutlass::gather both defined) are a guess, not a pin: decline rather than prove both
+    if( tgt.size() > 1 && std::ranges::any_of( tgt, [ & ]( NodeId c ) { return ing.symbols[ c ].scope != ing.symbols[ tgt.front() ].scope; } ) )
+    {
+        tgt.clear();
+    }
+}
+
+// ── A4-R5 cross-language FFI binding alias tables ────────────────────────────────────────────────
+// A pybind11 `m.def("name",&fn)` / extern-C decl / ctypes handle, captured syntactically at ingest,
+// becomes a FALLBACK alias edge consulted ONLY when the normal langCompatible ladder drops a call — so a
+// same-language local def ALWAYS wins (control-safe). All maps stay EMPTY on any binding-free corpus, so
+// the resolved graph — and the output — is byte-identical there. Targets are filtered to C-family defs
+// (the bound side is always C/C++). Deterministic: ing.bindingAliases is in a fixed total order.
+// N=2 is free (see buildGraph's byName: rw::svector<NodeId,1> and <NodeId,2> are both 16 B) and covers every
+// alias on both census corpora — measured max list length 1 and 2. An FFI alias naming three or more
+// C-family defs would be a genuinely ambiguous binding, not the common case.
+struct FfiAliasTables
+{
+    HashMap<std::string, rw::SmallVec<NodeId, 2>> pybind;         // Python-visible name → C/C++ def ids
+    HashMap<std::string, rw::SmallVec<NodeId, 2>> externC;        // extern-C symbol name  → C/C++ def ids
+    HashMap<std::string, char>                    ctypesHandle;   // "<fileId>#<var>"      → a ctypes CDLL handle var
+    HashMap<std::string, rw::SmallVec<NodeId, 2>> torchOp;        // TORCH-OP-BRIDGE "ns::op" → C/C++ def ids
+    bool active() const noexcept { return !pybind.empty() || !externC.empty() || !torchOp.empty(); }
+};
+inline FfiAliasTables buildFfiAliasTables( const IngestResult& ing, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName,
+                                           const HashMap<std::string, rw::SmallVec<NodeId, 2>>& canonByName, const HashMap<std::string, char>& classNames )
+{
+    FfiAliasTables t;
+    if( ing.bindingAliases.empty() )
+    {
+        return t;
+    }
+    PROFILE_SCOPE_DESCRIBE( "buildGraph/2i: FFI binding alias tables" );
+    std::string        sk;    // reused scope::name / "<fileId>#var" key buffer
+    std::vector<NodeId> tgt;
+    const auto pushCFamily = [ & ]( const rw::SmallVec<NodeId, 2>& srcIds )
+    {
+        for( NodeId c : srcIds )
+        {
+            if( ing.symbols[c].lang == Lang::Cpp || ing.symbols[c].lang == Lang::ObjC )
+            {
+                tgt.push_back( c );
+            }
+        }
+    };
+    for( const BindingAlias& ba : ing.bindingAliases )
+    {
+        if( ba.kind == BindKind::CtypesHandle )
+        {
+            sk.clear();  Narrower::appendUint( sk, ba.fileId );  sk.push_back( '#' );  sk.append( ba.aliasName );
+            t.ctypesHandle[ sk ] = 1;
+            continue;
+        }
+        tgt.clear();
+        if( !ba.targetScope.empty() )                        // prefer the scope::name canonical target
+        {
+            sk.clear();  sk.append( ba.targetScope ).append( "::" ).append( ba.targetName );
+            const auto cit = canonByName.find( sk );
+            if( cit != canonByName.end() )
+            {
+                pushCFamily( cit->second );
+            }
+        }
+        if( tgt.empty() )                                    // else the bare-name target
+        {
+            const auto bit = byName.find( ba.targetName );
+            if( bit != byName.end() )
+            {
+                pushCFamily( bit->second );
+            }
+        }
+        narrowTorchOpTargets( ing, classNames, ba, tgt );
+        if( tgt.empty() )
+        {
+            continue; // target not an in-repo C/C++ def → no alias edge
+        }
+        rw::SmallVec<NodeId, 2>& slot = ba.kind == BindKind::Pybind  ? t.pybind[ ba.aliasName ]
+                                      : ba.kind == BindKind::TorchOp ? t.torchOp[ ba.aliasName ]
+                                                                     : t.externC[ ba.aliasName ];
+        slot.insert( slot.end(), tgt.begin(), tgt.end() );
+    }
+    const auto dedup = [ & ]( HashMap<std::string, rw::SmallVec<NodeId, 2>>& m )
+    {
+        for( auto& [ k, v ] : m ) { sortutil::sortUnique( v ); }
+    };
+    dedup( t.pybind );
+    dedup( t.externC );
+    dedup( t.torchOp );
+    return t;
+}
+
 }   // namespace rw - closed so the resolve-worker SECTION below can reopen it at global scope, the
     // same mechanism as the ingest_*.h and verbs_*.h splits. It has to sit HERE rather than with the
     // includes at the top: it names every type declared above it (StdWrittenReceiverRule, ChaConeMemo,
@@ -11181,6 +11523,7 @@ inline std::string_view canonicalCallQualifier( const Reference& r, const CallSc
 
 #define RIPWIRE_GRAPH_TU 1
 #include "resolveworker.h"   // ResolveRefs + ResolveWorker: the resolve loop, its 13 objects and its 33 rules
+#include "selfhookbases.h"   // selfhook_detail::renamedImportBases: the self hook's renamed-import bases (Graph::renamedImportBases)
 
 namespace rw
 {
@@ -11291,6 +11634,10 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         }
     }
 
+    // PY-OVERLOAD-COLLAPSE: a Python `@overload` stub beside its implementation is no call target (pythonCollapsedOverloadStubs)
+    const std::vector<char> pyOverloadStubs = pythonCollapsedOverloadStubs( ing );
+    dropCollapsedOverloadStubs( byName, pyOverloadStubs );
+
     // B2.2 minimum arity: read every declaration's minimum BEFORE the collapse below folds declarations away.
     const std::vector<std::uint16_t> paramsMinOf = paramsMinAcrossDeclarations( ing, byName );
 
@@ -11324,7 +11671,10 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         {
             // a definition under scope::name; a C++ specialization's definition again under its template's family key, and
             // any symbol a specialization scopes (declarations too) as that specialization's existence marker
-            indexCanonicalScope( canonByName, canonFamilyByName, canonKey, s );
+            if( pyOverloadStubs.empty() || pyOverloadStubs[ s.id ] == 0 )   // PY-OVERLOAD-COLLAPSE: a stub beside its implementation is no target
+            {
+                indexCanonicalScope( canonByName, canonFamilyByName, canonKey, s );
+            }
         }
     }
 
@@ -11419,75 +11769,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         }
     }
 
-    // ── A4-R5 cross-language FFI binding alias tables ────────────────────────────────────────────────
-    // A pybind11 `m.def("name",&fn)` / extern-C decl / ctypes handle, captured syntactically at ingest,
-    // becomes a FALLBACK alias edge consulted ONLY when the normal langCompatible ladder drops a call — so a
-    // same-language local def ALWAYS wins (control-safe). All maps stay EMPTY on any binding-free corpus, so
-    // the resolved graph — and the output — is byte-identical there. Targets are filtered to C-family defs
-    // (the bound side is always C/C++). Deterministic: ing.bindingAliases is in a fixed total order.
-    // N=2 is free (see byName above: rw::svector<NodeId,1> and <NodeId,2> are both 16 B) and covers every
-    // alias on both census corpora — measured max list length 1 and 2. An FFI alias naming three or more
-    // C-family defs would be a genuinely ambiguous binding, not the common case.
-    HashMap<std::string, rw::SmallVec<NodeId, 2>> pybindAlias;    // Python-visible name → C/C++ def ids
-    HashMap<std::string, rw::SmallVec<NodeId, 2>> externCAlias;   // extern-C symbol name  → C/C++ def ids
-    HashMap<std::string, char>                    ctypesHandle;   // "<fileId>#<var>"      → a ctypes CDLL handle var
-    if( !ing.bindingAliases.empty() )
-    {
-        PROFILE_SCOPE_DESCRIBE( "buildGraph/2i: FFI binding alias tables" );
-        std::string        sk;    // reused scope::name / "<fileId>#var" key buffer
-        std::vector<NodeId> tgt;
-        const auto pushCFamily = [ & ]( const rw::SmallVec<NodeId, 2>& srcIds )
-        {
-            for( NodeId c : srcIds )
-            {
-                if( ing.symbols[c].lang == Lang::Cpp || ing.symbols[c].lang == Lang::ObjC )
-                {
-                    tgt.push_back( c );
-                }
-            }
-        };
-        for( const BindingAlias& ba : ing.bindingAliases )
-        {
-            if( ba.kind == BindKind::CtypesHandle )
-            {
-                sk.clear();  Narrower::appendUint( sk, ba.fileId );  sk.push_back( '#' );  sk.append( ba.aliasName );
-                ctypesHandle[ sk ] = 1;
-                continue;
-            }
-            tgt.clear();
-            if( !ba.targetScope.empty() )                        // prefer the scope::name canonical target
-            {
-                sk.clear();  sk.append( ba.targetScope ).append( "::" ).append( ba.targetName );
-                const auto cit = canonByName.find( sk );
-                if( cit != canonByName.end() )
-                {
-                    pushCFamily( cit->second );
-                }
-            }
-            if( tgt.empty() )                                    // else the bare-name target
-            {
-                const auto bit = byName.find( ba.targetName );
-                if( bit != byName.end() )
-                {
-                    pushCFamily( bit->second );
-                }
-            }
-            if( tgt.empty() )
-            {
-                continue; // target not an in-repo C/C++ def → no alias edge
-            }
-            rw::SmallVec<NodeId, 2>& slot = ( ba.kind == BindKind::Pybind ) ? pybindAlias[ ba.aliasName ]
-                                                                            : externCAlias[ ba.aliasName ];
-            slot.insert( slot.end(), tgt.begin(), tgt.end() );
-        }
-        const auto dedup = [ & ]( HashMap<std::string, rw::SmallVec<NodeId, 2>>& m )
-        {
-            for( auto& [ k, v ] : m ) { sortutil::sortUnique( v ); }
-        };
-        dedup( pybindAlias );
-        dedup( externCAlias );
-    }
-    const bool ffiActive = !pybindAlias.empty() || !externCAlias.empty();
+    const FfiAliasTables ffi       = buildFfiAliasTables( ing, byName, canonByName, classNames );   // A4-R5 + TORCH-OP-BRIDGE
+    const bool           ffiActive = ffi.active();
 
     // P2-D one-hop type narrowing over the canonical scope::name map above (no new pass): Rule 1 pins `this->m()` / `self.m()` to the caller's enclosing class; Rule 2
     // pins `x.m()` to the variable's type (a parameter's through the lexical table); Rule 3 pins a call to the ONE included file defining it — all BEFORE the spray. See resolve.h.
@@ -11504,14 +11787,15 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // ExternalVeto above buildGraph; `vetoExternal` is the refusal: no edge, one header count, one `C external`
     // census row with no target.
     const ExternalVeto externalVeto{ ing, canonByName, fieldNarrow.localNameSet, extVeto };
-    const PythonImportPins pyImportPins = buildPythonImportPins( ing, extVeto.pythonMultiFileClasses );   // PY-IMPORT-ALIAS-CALL (pythonRenamedImportPin)
+    const PythonImportPins pyImportPins = buildPythonImportPins( ing, extVeto.pythonMultiFileDefs );   // PY-IMPORT-ALIAS-CALL (pythonRenamedImportPin)
+    g.renamedImportBases = selfhook_detail::renamedImportBases( ing, extVeto, pyImportPins );   // PY-SELFHOOK-VETO: the self hook's bases, from these same tables
     const PythonLexicalScopes  pyScopes         = buildPythonLexicalScopes( ing, byName );   // PY-CLASS-SPRAY (pythonLexicalScopePin)
     // The builtin-method name gate (BuiltinMethodGate above): decides, in Rule 3's place, the calls whose name is a
     // method of the caller language's builtin map/list/set/string type. Inert (active=false) on a corpus with no
     // symbol in a gated language.
     BuiltinMethodGate::Tables builtinGateTables = buildBuiltinMethodGate( ing, externalVeto, extVeto, includeAdj, jsImports );
     const BuiltinMethodGate   builtinGate{ ing, externalVeto, extVeto, includeAdj, jsImports, builtinGateTables };
-    FalseEdgeRules::Tables falseEdgeTables = buildFalseEdgeRules( ing, classNames, externalVeto, extVeto, includeAdj );   // FE-A (test/falseedgecheck.sh)
+    FalseEdgeRules::Tables falseEdgeTables = buildFalseEdgeRules( ing, classNames, externalVeto, extVeto, includeAdj, jsImports );   // FE-A (test/falseedgecheck.sh)
     const FalseEdgeRules   falseEdges{ ing, classNames, externalVeto, extVeto, includeAdj, falseEdgeTables };
 
     HashMap<std::uint64_t, EdgeAcc> acc;
@@ -11605,6 +11889,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             jsImportModules.try_emplace( key, target.moduleFile );
         }
     }
+    const HashMap<std::string, NodeId> pyReturnClasses = buildPythonReturnClasses( ing, extVeto, chaUp );   // PY-RETURN-RECEIVERS: `-> T` in its own file
     ReceiverEvidence::Tables recvTables;                  // RESOLVE-WORKERS: built once, shared by every worker's shell
     ReceiverEvidence         recvEv( ing, chaUp, classNames, recvTables );
     HashMap<std::string, char> qualifierVerdicts = buildQualifierVerdicts( ing, extVeto, falseEdges );   // h1-annot
@@ -11618,6 +11903,9 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         recvEv.types.chaUp           = &chaUp;             // (L) fix round 2: a JVM member type the callee's classes inherit
         recvEv.types.jsPinnedClasses = &jsPinnedClasses;   // (L) a TS call result's imported class
         recvEv.types.jsImportModules = &jsImportModules;   // lane L6: a TS import's module, for an interface type it names
+        recvEv.overloadStubs         = &pyOverloadStubs;   // PY-OVERLOAD-COLLAPSE: a stub beside its implementation is no class member target
+        recvEv.types.pyReturnClasses = &pyReturnClasses;   // PY-RETURN-RECEIVERS: a Python call result's class
+        recvEv.types.subclasses      = &g.implementors;    // PY-RETURN-RECEIVERS: `-> Self` types only a class the tree never subclasses (filled below, read in the resolve loop)
         recvEv.build();
         // h1-annot: a Python `x op= v` that drops x's class (ReceiverEvidence::augDropsClass) drops Rule 2's constructed type too
         std::string augKey;
@@ -11995,6 +12283,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // of the same, and its own ResolveOut. mergeResolveOut folds the outputs in worker-index order, which is
     // reference order, so the answer is the serial answer for ANY worker count.
     const MdLinkPins mdLinks = bindMarkdownLinks( ing );   // a pure function of ing: built once, shared
+    const std::vector<char> pyPropertyGetter = pyPropertyGetterBits( ing, byName );   // PY-PROPERTY-READ: built once, shared
     const bool anyMarkdownLink = std::ranges::any_of( ing.references, []( const Reference& r )
                                                       { return langFacts( r.lang ).linkSections && !r.isDocLink; } );
     const ResolvePoolChoice        poolChoice  = resolvePoolChoice( ing );   // workers, and which term chose the number
@@ -12051,11 +12340,12 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             .implementorsOpen = implementorsOpen, .callResultAt = callResultAt, .returnTypesAt = returnTypesAt,
             .externalVeto = wExternalVeto, .extVeto = extVeto, .builtinGate = wBuiltinGate, .falseEdges = wFalseEdges,
             .jsImports = jsImports, .pyImportPins = pyImportPins, .pyScopes = pyScopes, .fnBinds = fnBinds,
-            .fnBindActive = fnBindActive, .pybindAlias = pybindAlias, .externCAlias = externCAlias,
-            .ctypesHandle = ctypesHandle, .ffiActive = ffiActive,
+            .fnBindActive = fnBindActive, .pybindAlias = ffi.pybind, .externCAlias = ffi.externC, .torchOpAlias = ffi.torchOp,
+            .ctypesHandle = ffi.ctypesHandle, .ffiActive = ffiActive,
             .mdLinks = mdLinks, .anyMarkdownLink = anyMarkdownLink,
             .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop,
-            .javaTypeMembers = sharedMemos.javaTypeMembers, .javaCanonSplit = sharedMemos.javaCanonSplit, .ownerClassBit = sharedMemos.ownerClassBit } );
+            .javaTypeMembers = sharedMemos.javaTypeMembers, .javaCanonSplit = sharedMemos.javaCanonSplit, .ownerClassBit = sharedMemos.ownerClassBit,
+            .pyPropertyGetter = pyPropertyGetter } );
         worker.resolveRange( refRanges[ w ], refRanges[ w + 1 ] );
         worker.collectStats();
     };
@@ -18687,101 +18977,153 @@ inline ConnectResult connectSourceJoint( const IngestResult& ing, const Graph& g
 
 // ---- community detection (--communities): one level of Louvain local-moving on the UNDIRECTED projection
 //      of the call graph (unit edge weights). Deterministic: nodes processed in id order; on a (near-)tie
-//      the move resolves to the LOWER community id; fixed pass cap; ankerl insertion-ordered maps. Returns
+//      the move resolves to the LOWER community id; fixed pass cap; candidates in first-touched order. Returns
 //      node→community with ids compacted to 0..count-1 in first-seen-by-node-id order. -------------------
 struct Communities { std::vector<std::uint32_t> comm; std::uint32_t count = 0; };
 
 // A weighted undirected neighbour: target node + edge weight. Self-loops are excluded by the builders.
 struct WEdge { NodeId to; double w; };
 
+// One node's links toward its neighbouring communities, for louvainLocalMoving (LOUVAIN-MEMSET, 12-07): weightTo[c] = the summed
+// edge weight from the node into community c, live while isLinked[c]; `linked` = those c in first-touch order. reset() writes only
+// the touched entries. It was a HashMap cleared per node, and ankerl's clear() zeroes the whole bucket array, which grows to the
+// largest neighbour set seen (a hub) and never shrinks: every later node paid that memset (openclaw --html: __bzero 86-91 % of the
+// page phase, 21-34 s). Candidates are scanned in the map's own order (its insertion order = first touch), so every module answer
+// is byte-identical. test/louvainscratchcheck.sh bounds the reset work through the counters.
+struct LouvainLinks
+{
+    std::vector<double>        weightTo;
+    std::vector<std::uint8_t>  isLinked;
+    std::vector<std::uint32_t> linked;
+    std::uint64_t              visits = 0, resetSlots = 0;   // RIPWIRE_STATS: edges gathered, scratch entries reset
+
+    explicit LouvainLinks( std::uint32_t communityCount ) : weightTo( communityCount, 0.0 ), isLinked( communityCount, 0 ) {}
+
+    void gather( const std::vector<WEdge>& edges, const std::vector<std::uint32_t>& comm )
+    {
+        for( const WEdge& e : edges )
+        {
+            const std::uint32_t c = comm[e.to];
+            if( isLinked[c] == 0 )
+            {
+                isLinked[c] = 1;
+                linked.push_back( c );
+            }
+            weightTo[c] += e.w;
+        }
+        visits += edges.size();
+    }
+
+    // The community with the largest Louvain gain for a node of degree `degree` pulled out of `home` (weighted, constants
+    // dropped: k_iin(C) − degree·Σtot(C)/m2). Staying home is the first candidate; a gain within 1e-9 of the best is a tie and
+    // goes to the LOWER community id.
+    std::uint32_t best( std::uint32_t home, double degree, const std::vector<double>& commTot, double m2 ) const
+    {
+        std::uint32_t bestComm = home;
+        double        bestGain = weightTo[home] - degree * commTot[home] / m2;   // weightTo is 0 when no edge reaches home
+        for( const std::uint32_t c : linked )
+        {
+            const double gain = weightTo[c] - degree * commTot[c] / m2;
+            if( gain > bestGain + 1e-9 )                     { bestGain = gain; bestComm = c; }   // strictly better
+            else if( gain > bestGain - 1e-9 && c < bestComm ) {                  bestComm = c; }   // tie → lower id
+        }
+        return bestComm;
+    }
+
+    void reset()
+    {
+        for( const std::uint32_t c : linked )
+        {
+            weightTo[c] = 0.0;
+            isLinked[c] = 0;
+        }
+        resetSlots += linked.size();
+        linked.clear();
+    }
+};
+
+// node→community ids compacted to 0..K-1 in first-seen (node-id) order, rewritten in place
+inline Communities compactCommunityIds( std::vector<std::uint32_t> comm )
+{
+    Communities                out;
+    std::vector<std::uint32_t> remap( comm.size(), kNoNode );
+    for( std::uint32_t& c : comm )
+    {
+        std::uint32_t& id = remap[c];
+        if( id == kNoNode )
+        {
+            id = out.count++;
+        }
+        c = id;
+    }
+    out.comm = std::move( comm );
+    return out;
+}
+
 // The deterministic Louvain local-moving core, shared by the symbol graph (unit weights, --communities) and
 // every CONTRACTED super-node level (summed weights, --zoom). `adj[i]` = i's weighted neighbours (no self-
 // loops; a neighbour may appear once, its w pre-summed). Returns node→community, ids compacted 0..K-1 in
 // first-seen-by-node-id order. Determinism is identical at every level: nodes visited in id order, a
-// (near-)tie resolves to the LOWER community id (so the result never depends on map iteration), the same
-// fixed 16-pass cap, ankerl insertion-ordered maps. This is the ONE place the algorithm lives, so the
-// single-level and multi-level paths cannot drift.
+// (near-)tie resolves to the LOWER community id, candidates in first-touch order (LouvainLinks), the same
+// fixed 16-pass cap. This is the ONE place the algorithm lives, so the single-level and multi-level paths cannot drift.
 // `selfLoop` (optional, one per node): the weight a node already holds inside itself — a contracted super-node's internal edges,
 // each counted from both ends — added to its degree (and to the total) the way a self-loop counts in modularity, and never to the
 // link toward a community (it moves with the node). Without it a contracted level sees its super-nodes as light as their cut
 // edges alone, and every level merges more until one group remains (ORIENT-SKELETON's file clusters, forskeleton.h). Null: unchanged.
+// MEMORY: a node's degree is summed again when it is visited (the same terms in the same order, so the same double) rather than
+// kept in an N-long array, and the scratch is gone before the ids are compacted, so the dense scratch costs no peak over the map
+// it replaced. RIPWIRE_STATS: one `[stats] louvain nodes= passes= visits= reset_slots=` line per call.
 inline Communities louvainLocalMoving( const std::vector<std::vector<WEdge>>& adj, const std::vector<double>* selfLoop = nullptr )
 {
     PROFILE_SCOPE_DESCRIBE( "louvainLocalMoving: modularity local-moving passes" );
-    const std::uint32_t N = std::uint32_t( adj.size() );
-    Communities out;
-    out.comm.assign( N, 0 );
-    if( N == 0 )
+    const std::uint32_t N        = std::uint32_t( adj.size() );
+    const auto          degreeOf = [&]( NodeId i )
     {
-        return out;
-    }
-
-    std::vector<std::uint32_t> comm( N );
-    std::vector<double>        deg( N ), commTot( N );
-    double m2 = 0.0;
-    for( NodeId i = 0; i < N; ++i )
-    {
-        comm[i] = i;
         double d = selfLoop != nullptr && i < selfLoop->size() ? ( *selfLoop )[i] : 0.0;
         for( const WEdge& e : adj[i] )
         {
             d += e.w;
         }
-        deg[i] = d;  commTot[i] = d;  m2 += d;
-    }
-
-    HashMap<std::uint32_t, double> linkTo;   // neighbour-community → summed edge weight from i (reused per node)
-    for( int pass = 0; pass < 16 && m2 > 0.0; ++pass )
+        return d;
+    };
+    std::vector<std::uint32_t> comm( N );
     {
-        bool improved = false;
+        std::vector<double> commTot( N );                             // Σ degree of each community's members
+        double              m2 = 0.0;
         for( NodeId i = 0; i < N; ++i )
         {
-            if( adj[i].empty() )
+            comm[i]    = i;
+            commTot[i] = degreeOf( i );
+            m2        += commTot[i];
+        }
+        LouvainLinks links( N );
+        int          passesRun = 0;
+        for( bool improved = true; improved && passesRun < 16 && m2 > 0.0; ++passesRun )
+        {
+            improved = false;
+            for( NodeId i = 0; i < N; ++i )
             {
-                continue;
-            }
-            const std::uint32_t ci = comm[i];
-            commTot[ ci ] -= deg[i];                                  // pull i out of its community
-            linkTo.clear();
-            for( const WEdge& e : adj[i] )
-            {
-                linkTo[comm[e.to]] += e.w;
-            }
-            // Louvain gain (weighted), constants dropped:  k_iin(C) − deg[i]·Σtot(C)/m2 ; maximize.
-            std::uint32_t best     = ci;
-            double        bestGain = ( linkTo.contains( ci ) ? linkTo[ci] : 0.0 ) - deg[i] * commTot[ci] / m2;
-            for( const auto& [ c, kin ] : linkTo )
-            {
-                const double gain = kin - deg[i] * commTot[c] / m2;
-                if( gain > bestGain + 1e-9 )               { bestGain = gain; best = c; }   // strictly better
-                else if( gain > bestGain - 1e-9 && c < best ) {              best = c; }     // tie → lower id
-            }
-            commTot[ best ] += deg[i];                                // place i in the chosen community
-            comm[i] = best;
-            if( best != ci )
-            {
-                improved = true;
+                if( adj[i].empty() )
+                {
+                    continue;
+                }
+                const std::uint32_t home   = comm[i];
+                const double        degree = degreeOf( i );
+                commTot[ home ] -= degree;                            // pull i out of its community
+                links.gather( adj[i], comm );
+                const std::uint32_t chosen = links.best( home, degree, commTot, m2 );
+                links.reset();
+                commTot[ chosen ] += degree;                          // place i in the chosen community
+                comm[i]   = chosen;
+                improved |= chosen != home;
             }
         }
-        if( !improved )
+        if( memstats::enabled() )
         {
-            break;
+            rw::emitTo( stderr, "[stats] louvain nodes={} passes={} visits={} reset_slots={}\n", N, passesRun, links.visits, links.resetSlots );
         }
     }
-
-    // compact community ids to 0..K-1 in first-seen (node-id) order
-    HashMap<std::uint32_t, std::uint32_t> remap;
-    for( NodeId i = 0; i < N; ++i )
-    {
-        const auto it = remap.find( comm[i] );
-        if( it == remap.end() ) { const std::uint32_t nid = std::uint32_t( remap.size() ); remap.emplace( comm[i], nid ); out.comm[i] = nid; }
-        else
-        {
-            out.comm[i] = it->second;
-        }
-    }
-    out.count = std::uint32_t( remap.size() );
-    return out;
+    return compactCommunityIds( std::move( comm ) );
 }
 
 // the UNDIRECTED unit-weight adjacency of the symbol call graph (in+out edges, deduped, self-loops dropped) —

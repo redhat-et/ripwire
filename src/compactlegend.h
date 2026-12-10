@@ -70,6 +70,8 @@ inline constexpr CompactLegendSpec kCompactLegendSpecs[] =
     { "r",   "map-diff",   "the ranked map anchored at at=: what the diff touched, the map's row vocabulary" },
     { "r",   "metrics",    "the ranked map with per-symbol metrics" },
     { "r",   "around",     "call neighbourhood of of=: depth= hops, fanout= kept per hop; absent rows lie outside that boundary" },
+    // NOTFOUND-EXTERNAL item 3 (verbs_navigate.h runAround): the not-found answer --around now prints under its own root
+    { "around", "around-miss", "--around found no definition of of=: the not-found answer, nothing listed (exit stays 1)" },
     { "r",   "query",      "lexical-rank map for the query term, the map's row vocabulary" },
     // ── the bundle family (root <ctx>) ──
     { "ctx", "pack-signatures", "the ranked map plus <sigs><d l= n= sc= pure=> signature rows" },
@@ -418,7 +420,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // Its reading on --deps/--arch, the same sentence both full legends carry (graphlegend.h kGraphPartialAttrXml): not a
     // floor, because a missing edge can merge two cycles into one and moves a ratio either way.
     { "graph_partial",     "graph_partial=1: measured over resolved edges; unresolved imports could add, merge or remove cycles and change ratios" },
-    { "no_file_edges",     "no_file_edges=LANGS: this build resolves almost none of these languages' imports to files (Go only across go.mod replace); counts over them (ca/ce and violations= of the arch verb) are floors over the resolved edges only, and a coupling number absent beside it is unknown, not zero" },
+    { "no_file_edges",     "no_file_edges=LANGS: this build resolves almost none of these languages' imports to files (Go: only imports a go.mod in the tree places); counts over them (ca/ce and violations= of the arch verb) are floors over the resolved edges only, and a coupling number absent beside it is unknown, not zero" },
     { "unmeasured_files",  "unmeasured_files=N: files in the no_file_edges= languages; an edge to or from them is in a count only where this build resolved it" },
     { "masked_files",      "masked_files=N: no_file_edges= files, left out of dep_files=/ccd/nccd/shape and propagation_cost (an edgeless one would count as a cone of one; one with an edge has only a floor)", true },
     // DEPS-SHAPE-HONEST / RUST-MOD-DECL (serialize.h packDeps): absent-at-zero counts on <health>, so they read here (arm (S))
@@ -1527,6 +1529,40 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "text_hits", "text_hits=N: beside found=0, the name as a whole word on N lines: PLAIN TEXT, never a call or use", false, "impact", MapHeaderRead::No, {}, "impact" },
     { "text_files", "text_files=K: the files holding them (<text> rows, at most 20)", false, "impact", MapHeaderRead::No, {}, "impact" },
     { "n", "<text p=FILE:LINE n=N>: one file of that text, its first such line, n= its lines (text, not a call)", true, "text", MapHeaderRead::No, {}, "impact" },
+    // NOTFOUND-EXTERNAL (selectorrefuse.h notFoundExternalRootXml): present only on a not-found answer whose selector the tree imports from outside.
+    { "external", "external=1: no indexed definition, and the tree imports of= from a module no indexed root holds (a host repo, a third-party package or the standard library)", false, "callers", MapHeaderRead::No, {}, "callers" },
+    { "module", "module=M: that outside module (the one most importing files name); next= retries with HOST_ROOT, a checkout that defines it, as a second root", false, "callers", MapHeaderRead::No, {}, "callers" },
+    { "imports", "imports=N: the files that import of= from outside", false, "callers", MapHeaderRead::No, {}, "callers" },
+    { "modules", "modules=K: K different outside modules bind of=; module= is the one most files import", false, "callers", MapHeaderRead::No, {}, "callers" },
+    { "external", "external=1: no indexed definition, and the tree imports of= from a module no indexed root holds (a host repo, a third-party package or the standard library)", false, "callees", MapHeaderRead::No, {}, "callees" },
+    { "module", "module=M: that outside module (the one most importing files name); next= retries with HOST_ROOT, a checkout that defines it, as a second root", false, "callees", MapHeaderRead::No, {}, "callees" },
+    { "imports", "imports=N: the files that import of= from outside", false, "callees", MapHeaderRead::No, {}, "callees" },
+    { "modules", "modules=K: K different outside modules bind of=; module= is the one most files import", false, "callees", MapHeaderRead::No, {}, "callees" },
+    { "module", "module=M: that outside module (the one most importing files name); next= retries with HOST_ROOT, a checkout that defines it, as a second root", false, "uses", MapHeaderRead::No, {}, "uses" },
+    { "imports", "imports=N: the files that import of= from outside", false, "uses", MapHeaderRead::No, {}, "uses" },
+    { "modules", "modules=K: K different outside modules bind of=; module= is the one most files import", false, "uses", MapHeaderRead::No, {}, "uses" },
+    { "external", "external=1: no indexed definition, and the tree imports of= from a module no indexed root holds (a host repo, a third-party package or the standard library)", false, "impact", MapHeaderRead::No, {}, "impact" },
+    { "module", "module=M: that outside module (the one most importing files name); next= retries with HOST_ROOT, a checkout that defines it, as a second root", false, "impact", MapHeaderRead::No, {}, "impact" },
+    { "imports", "imports=N: the files that import of= from outside", false, "impact", MapHeaderRead::No, {}, "impact" },
+    { "modules", "modules=K: K different outside modules bind of=; module= is the one most files import", false, "impact", MapHeaderRead::No, {}, "impact" },
+    { "external", "external=1: no indexed definition, and the tree imports of= from a module no indexed root holds (a host repo, a third-party package or the standard library)", false, "defs", MapHeaderRead::No, {}, "defs" },
+    { "module", "module=M: that outside module (the one most importing files name); next= retries with HOST_ROOT, a checkout that defines it, as a second root", false, "defs", MapHeaderRead::No, {}, "defs" },
+    { "imports", "imports=N: the files that import of= from outside", false, "defs", MapHeaderRead::No, {}, "defs" },
+    { "modules", "modules=K: K different outside modules bind of=; module= is the one most files import", false, "defs", MapHeaderRead::No, {}, "defs" },
+    { "external", "external=1: no indexed definition, and the tree imports the endpoint that matched nothing from a module no indexed root holds (a host repo, a third-party package or the standard library)", false, "path", MapHeaderRead::No, {}, "path" },
+    { "module", "module=M: that outside module (the one most importing files name); next= retries with HOST_ROOT, a checkout that defines it, as a second root", false, "path", MapHeaderRead::No, {}, "path" },
+    { "imports", "imports=N: the files that import the endpoint that matched nothing from outside", false, "path", MapHeaderRead::No, {}, "path" },
+    { "modules", "modules=K: K different outside modules bind the endpoint that matched nothing; module= is the one most files import", false, "path", MapHeaderRead::No, {}, "path" },
+    // NOTFOUND-EXTERNAL item 3: the --around not-found answer (root <around>, key around-miss)
+    { "found", "found=0: no indexed definition matched the selector, nothing listed or counted (zero = none found, not none exists); exit stays 1", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "of", "of=: the name asked for", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "near", "near=: the indexed name to retry with", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "near_renamed", "near_renamed=1: a definition of the selector left a changed file that now defines near= (a rename, not a mention)", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "refused", "refused=N: N definitions fit the selector and it cannot pick one (a refusal, not an absence; found=0 counts the rows listed)", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "external", "external=1: no indexed definition, and the tree imports of= from a module no indexed root holds (a host repo, a third-party package or the standard library)", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "module", "module=M: that outside module (the one most importing files name); next= retries with HOST_ROOT, a checkout that defines it, as a second root", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "imports", "imports=N: the files that import of= from outside", false, "around", MapHeaderRead::No, {}, "around-miss" },
+    { "modules", "modules=K: K different outside modules bind of=; module= is the one most files import", false, "around", MapHeaderRead::No, {}, "around-miss" },
     { "found", "found=0: no indexed definition matched the selector, nothing listed or counted (zero = none found, not none exists); exit stays 1", false, "defs", MapHeaderRead::No, {}, "defs" },
     { "of", "of=: the name asked for", false, "defs", MapHeaderRead::No, {}, "defs" },
     { "near", "near=: the indexed name to retry with", false, "defs", MapHeaderRead::No, {}, "defs" },
@@ -1786,6 +1822,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // fix= rides on complexity rows WITHOUT why= (repeateddecision.h), so a row of its own: under the why row a complexity-only
     // answer emitted fix= with no definition (legendcoveragecheck G, quality-delta-refs-default | r@fix).
     { "fix", "r fix=: the shape the row calls for, with its lines (name the decision once / name the loop once: one condition or loop body repeated); report-only", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    // DONE-VERDICT (src/verbs_quality.h emitQdDoneVerdictRow): the working-tree answer's first row, present-only.
+    { "v", "verdict v=: is the change done. block: gating= rows gate; fix first= (kind p:line) or say why it stays, re-run only after editing a gating symbol, then report what still gates. warn: flagged callers, unchecked contracts or tests reach it, or the answer is partial. pass: done as far as the call graph sees (counts are floors)", true, "verdict", MapHeaderRead::No, {}, "quality-delta" },   // also defines gating= first= on <verdict>
+    { "contract_changes", "verdict contract_changes=/broken_callers=: changed public signatures checked / their 1-hop callers flagged incompatible (edit-check's arity test)", true, "verdict", MapHeaderRead::No, {}, "quality-delta" },   // also defines broken_callers=
+    { "contract_unchecked", "verdict contract_unchecked=N: changed public signatures the row did not check (past the first 8, or no single definition); never pass", true, "verdict", MapHeaderRead::No, {}, "quality-delta" },
+    { "untested", "verdict tests=/untested=: test files (shell gates included) reaching the change / impacted symbols no test reaches (test-gate's t/u rows); untested= never decides v=", true, "verdict", MapHeaderRead::No, {}, "quality-delta" },   // also defines tests=
     { "locals", "r locals=: a tangle row's steering locals (set in one step, read by a branch 10+ statements later)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "ratchet", "r ratchet=TAG: a tangle row above its best since TAG (an input rose over its minimum); why= adds best since TAG", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "n", "improved n= more=: what this change made better, never a row or gating; i kind= sym= was= now= p=: over the kind's bar at baseline, lower now", true, "improved", MapHeaderRead::No, {}, "quality-delta" },
@@ -1921,11 +1962,12 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "pruned_dirs", "pruned_dirs=N: subtrees pruned by built-in policy (vendor/build, CMakeCache.txt dirs); contents UNKNOWN", false, "skipped", MapHeaderRead::No, {}, "skipped" },
     { "ignored", "ignored=/ignored_dirs=: files / subtrees git ignore rules hid (else indexed); subtree contents UNKNOWN", false, "skipped", MapHeaderRead::No, {}, "skipped" },   // also defines ignored_dirs=
     { "ignore_mode", "ignore_mode=: git (rules applied), off (no-ignore flag), unavailable/root-ignored (not consulted, full walk)", false, "skipped", MapHeaderRead::No, {}, "skipped" },
-    { "degraded_parse", "degraded_parse=/minified_suspect=: counts of the h rows of each why=; those files stay indexed", false, "skipped", MapHeaderRead::No, {}, "skipped" },   // also defines minified_suspect=
+    { "degraded_parse", "degraded_parse=/minified_suspect=: counts of the h rows of each why=; both stay listed, minified lines keep top-level defs only", false, "skipped", MapHeaderRead::No, {}, "skipped" },   // also defines minified_suspect=
     { "unmeasured", "unmeasured=N: indexed files never parsed (doc pass, binary sniff, nest guard, read error); not health-counted", false, "skipped", MapHeaderRead::No, {}, "skipped" },
     { "max_file_size", "max_file_size=B: the effective per-file size ceiling in bytes (the max-file-size flag raises it)", false, "skipped", MapHeaderRead::No, {}, "skipped" },
     { "json_ceiling", "json_ceiling=/yaml_ceiling=: fixed .json/.yaml byte ceilings the max-file-size flag does NOT raise", false, "skipped", MapHeaderRead::No, {}, "skipped" },   // also defines yaml_ceiling=
-    { "ws_freq", "ws_freq=R: whitespace share of the leading 4096 bytes; under 0.070 = minified-suspect (never under 256 B)", true, "h", MapHeaderRead::No, {}, "skipped" },
+    { "ws_freq", "ws_freq=R: whitespace share of the leading 4096 bytes (reference only)", true, "h", MapHeaderRead::No, {}, "skipped" },
+    { "min_bytes", "min_bytes=N: bytes on minified lines (1000 B+ of code under 0.070 whitespace, string and regex literals and comments aside); >0 = minified-suspect (never under 256 B)", true, "h", MapHeaderRead::No, {}, "skipped" },
     { "x", "x=/files=: an unindexed extension and its file count (full list; the map's unindexed= is the top 6)", true, "e", MapHeaderRead::No, {}, "skipped" },   // also defines files= on <e>
     { "files", "files=/symbols=: per language, files with its symbols (FLOOR: symbol-less files uncounted) / symbols (exact)", true, "lang", MapHeaderRead::No, {}, "skipped" },   // also defines symbols=
     // nonlocal-state: src/nonlocalstate.h writeNonLocalStateReport (+ kNonLocalStateLegend)
@@ -2162,6 +2204,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // LT1 (verbs_lint.h rankLintRowsByImportance): the <f> rows' order, read only where a finding row is printed.
     { "rule", "f rows run most important first: authored, then tool/vendored/generated/minified files; error, warn, info; source, then tests; PageRank place; path:line", true, "f", MapHeaderRead::No, {}, "lint" },
     { "unavailable", "unavailable=/unavailable_why=: families that could not be measured here, and why; s unavail=: those for that row (absent from fired= is then no evidence)", false, "ensemble", MapHeaderRead::No, {}, "ensemble" },
+    { "floor_rules", "floor_rules=: rules that spent their per-rule budget (findings_capped=1); those families are FLOORS", false, "ensemble", MapHeaderRead::No, {}, "ensemble" },
     // merge-scout (mergescout.h writeSymRows): the <sym p= id=/> rows an arm's changed symbols print; seen only when an arm
     // changed code (the working-tree arm on a dirty tree), so the floor could not pin it stably.
     { "p", "sym p= id=: a changed symbol's file and identity (id= is the file itself on a file-level row)", true, "sym", MapHeaderRead::No, {}, "merge-scout" },

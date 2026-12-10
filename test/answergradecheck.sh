@@ -13,6 +13,8 @@
 #         bases, decorators, hooks through self, name-keyed lookups, config strings, fixture parameters, re-exports under a second
 #         name, namesakes, cut, zero, unindexed hits) prints set="floor" or "ranked" — never exact; the count seen is printed and the
 #         arm FAILs on zero; each one's expected why= kind is checked where the rule is specific
+#   (A2c) GO-DISPATCH: A2's Go interface shape is an OPEN Runner (it embeds fmt.Stringer); its CLOSED twin is a proven dispatch
+#         edge and grades exact (3 callers judged, FAIL on fewer); (G1c) the same through the callers verb
 #   (A3)  the external-qualifier namesake (Go `uniseg.StringWidth(` beside an in-tree StringWidth) stays exact
 #   (A4)  definitions: the name-exact <sigs> head of a unique name is exact; two definitions print floor why=defs:2
 #   (A5)  CLASS-SIGNAL: where-defined questions print class="where-defined" (and answer="defs" grade= when a definitions block is
@@ -156,6 +158,11 @@ POS = {
            "src/a.rs": "use crate::pos_target_rs;\n\npub fn use_a() -> i32 {\n    pos_target_rs(1)\n}\n\npub fn use_b() -> i32 {\n    pos_target_rs(2)\n}\n"}, "pos_target_rs"),
 }
 
+# GO-DISPATCH: the CLOSED twin of ADV's open Runner: every element of Runner's method set is in the tree and T implements it, so
+# `r.RunIt()` in Through is a proven dispatch edge and the whole caller set {Direct, Direct2, Through} is exact (A2c, G1c)
+GO_RUNNER_CLOSED = {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\ntype Runner interface {\n\tRunIt() int\n}\n\ntype T struct{}\n\n"
+     "func (T) RunIt() int {\n\treturn 1\n}\n\nfunc Direct() int {\n\treturn T{}.RunIt()\n}\n\nfunc Direct2() int {\n\tvar t T\n\treturn t.RunIt()\n}\n\nfunc Through(r Runner) int {\n\treturn r.RunIt()\n}\n"}
+
 GO_RAWFOO = {"go.mod": "module example.com/fix\n\ngo 1.21\n", "lib/lib.go": "package lib\n\nfunc RawFoo(x int) int {\n\treturn x + 1\n}\n",
              "lib/a.go": "package lib\n\nfunc UseA() int {\n\treturn RawFoo(1)\n}\n", "lib/b.go": "package lib\n\nfunc UseB() int {\n\treturn RawFoo(2)\n}\n"}
 
@@ -183,8 +190,10 @@ ADV = [
      "int D::vrun()\n{\n    return 1;\n}\nint go(Base* b)\n{\n    return b->vrun();\n}\nint go2(D* d)\n{\n    return d->vrun();\n}\n"}, "who calls D::vrun", None),
  ("C++ member of a class with an unindexed base", {"w.cpp": "#include <ext/base.h>\nclass W : public ext::Base {\npublic:\n    int hookIt();\n};\nint W::hookIt()\n{\n    return 1;\n}\n"
      "int callA(W& w)\n{\n    return w.hookIt();\n}\nint callB(W& w)\n{\n    return w.hookIt();\n}\n"}, "W::hookIt", ("lang",)),
- ("Go method called through an in-tree interface", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\ntype Runner interface {\n\tRunIt() int\n}\n\ntype T struct{}\n\n"
-     "func (T) RunIt() int {\n\treturn 1\n}\n\nfunc Direct() int {\n\treturn T{}.RunIt()\n}\n\nfunc Direct2() int {\n\tvar t T\n\treturn t.RunIt()\n}\n\nfunc Through(r Runner) int {\n\treturn r.RunIt()\n}\n"}, "T.RunIt", None),
+ # GO-DISPATCH: the interface is OPEN (it embeds fmt.Stringer, outside the tree), so `r.RunIt()` stays a by-name match and the answer
+ # must not grade exact; the CLOSED Runner is a proven dispatch edge and grades exact (A2c / G1c below, GO_RUNNER_CLOSED)
+ ("Go method called through an open in-tree interface", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\nimport \"fmt\"\n\ntype Runner interface {\n\tRunIt() int\n\tfmt.Stringer\n}\n\ntype T struct{}\n\n"
+     "func (T) RunIt() int {\n\treturn 1\n}\n\nfunc (T) String() string {\n\treturn \"t\"\n}\n\nfunc Direct() int {\n\treturn T{}.RunIt()\n}\n\nfunc Direct2() int {\n\tvar t T\n\treturn t.RunIt()\n}\n\nfunc Through(r Runner) int {\n\treturn r.RunIt()\n}\n"}, "T.RunIt", None),
  ("Go method named String", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\ntype T struct{}\n\nfunc (T) String() string {\n\treturn \"t\"\n}\n\n"
      "func A() string {\n\tvar t T\n\treturn t.String()\n}\n\nfunc B() string {\n\tvar t T\n\treturn t.String()\n}\n"}, "String", ("lang",)),
  ("Rust impl Trait for method", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub trait Shape {\n    fn area_of(&self) -> i32;\n}\n\npub struct Sq;\n\n"
@@ -315,6 +324,15 @@ if adv_seen == 0:
     no("(A2) premise: no adversarial fixture answered")
 elif refused == adv_seen and not arm_fail.get("A2"):
     ok("(A2) every adversarial fixture prints floor or ranked (%d/%d)" % (refused, adv_seen))
+# (A2c) GO-DISPATCH positive: the closed Runner's caller set is proven whole, so it grades exact (3 callers, Through among them)
+runner_closed = fixture("go-runner-closed", GO_RUNNER_CLOSED)
+rc_c, a_c, _ = run(runner_closed, "T.RunIt")
+s_c, w_c = callers_set(a_c)
+n_c = len(re.findall(r'<s [^>]*n="(?:Direct|Direct2|Through)"', a_c))
+if rc_c == 0 and s_c == "exact" and n_c == 3 and not re.search(r'<s [^>]*n="Through"[^>]* via="name"', a_c):
+    ok("(A2c) the closed Go Runner: callers set=exact, 3 callers judged, Through proven (no via=)")
+else:
+    no("(A2c) the closed Go Runner: rc=%s set=%s why=%s, callers judged %d (want exact, 3, Through proven)" % (rc_c, s_c, w_c, n_c))
 
 s, w = callers_set(on.get("extq Go uniseg namesake", ""))
 (ok if s == "exact" else no)("(A3) Go external-qualifier namesake: callers set=%s why=%s (want exact)" % (s, w))
@@ -537,6 +555,14 @@ for i, (label, files, task, kinds) in enumerate(ADV):
 print("  (G1) callers verb, adversarial fixtures seen %d, never exact %d" % (vadv, vref))
 if vadv == 0: no("(G1) premise: no adversarial fixture answered the callers verb")
 elif vref == vadv and not arm_fail.get("G1"): ok("(G1) the callers verb never grades an adversarial fixture exact (%d/%d)" % (vref, vadv))
+# (G1c) GO-DISPATCH positive: --callers=T.RunIt on the closed Runner prints a root set="exact" over its 3 callers
+rc_g, a_g = verb_off("callers go runner closed", runner_closed, ["--callers=T.RunIt"])
+s_g, w_g = root_set(a_g, "callers")
+n_g = len(re.findall(r'<s [^>]*n="(?:Direct|Direct2|Through)"', a_g))
+if rc_g == 0 and s_g == "exact" and n_g == 3:
+    ok("(G1c) callers verb on the closed Go Runner: set=exact over 3 judged callers")
+else:
+    no("(G1c) callers verb on the closed Go Runner: rc=%s set=%s why=%s, callers judged %d (want exact, 3)" % (rc_g, s_g, w_g, n_g))
 
 # (G2) routed
 r_seen = 0

@@ -787,23 +787,24 @@ CNT10="$( cd "$TS10" || exit 1; "$BIN" "$TS10" --affected=src/util.ts --no-cache
 printf '%s' "$CNT10" | grep -q '<g via="class-new" total="1" shown="1"><new p="test/x.test.ts" l="6" class="Eng"/></g>' \
     && ok '(9i4b) TS recall: Eng bound to src/b while the namesake is aliased (Eng as Other) and unrelated imports sit around it — l="6" kept' \
     || no "(9i4b) TS recall: an aliased namesake dropped the line: $( printf '%s' "$CNT10" | sed 's/^.*-->//' )"
-# Barrel FLOOR (hono's `import { RegExpRouter } from "../reg-exp-router"`): the name is bound to src/eng/index.ts, which only RE-EXPORTS the class
-# (`export { Eng } from "./router"`). The import resolver records no re-export (ingest_jsimports.h), so the construction resolves to nothing and the
-# row keeps no l= (exact or none; the row itself stays).
+# Barrel (hono's `import { RegExpRouter } from "../reg-exp-router"`): the name is bound to src/eng/index.ts, which only RE-EXPORTS the class
+# (`export { Eng } from "./router"`). The import pin follows the relative re-export chain (graph.h jsExportChainEnd, TS-EXPORT-PINS), so the
+# construction resolves to the reached class and the row reads l="3".
 TS11="$TMP/classnew-ts11"; mkdir -p "$TS11/src/eng" "$TS11/test"
 cp "$TS4/src/a.ts" "$TS4/src/util.ts" "$TS11/src/"
 printf 'import { leaf } from "../util";\nexport class Eng { run(p: number) { return leaf(p); } }\n' > "$TS11/src/eng/router.ts"
 printf 'export { Eng } from "./router";\n'                                                          > "$TS11/src/eng/index.ts"
 printf 'import { Eng } from "../src/eng";\ntest("x", () => {\n  const x = new Eng();\n});\n'     > "$TS11/test/x.test.ts"
 CNT11="$( cd "$TS11" || exit 1; "$BIN" "$TS11" --affected=src/util.ts --no-cache 2>/dev/null )"
-printf '%s' "$CNT11" | grep -q '<g via="class-new" total="1" shown="1"><new p="test/x.test.ts" class="Eng"/></g>' \
-    && ok '(9i4b) TS floor: Eng imported through a barrel (src/eng/index.ts re-exporting ./router) keeps the row, no l= (the resolver records no re-export)' \
-    || no "(9i4b) TS floor: a barrel import row is missing or claims a line: $( printf '%s' "$CNT11" | sed 's/^.*-->//' )"
+printf '%s' "$CNT11" | grep -q '<g via="class-new" total="1" shown="1"><new p="test/x.test.ts" l="3" class="Eng"/></g>' \
+    && ok '(9i4b) TS barrel: Eng imported through a barrel (src/eng/index.ts re-exporting ./router) — l="3", the chain is followed' \
+    || no "(9i4b) TS barrel: a barrel import row is missing or misses its line: $( printf '%s' "$CNT11" | sed 's/^.*-->//' )"
 # (9i5) THE RESOLVED-EDGE RULE: a TS/JS row's l= is the earliest construction whose callee RESOLVES to the reached class (Eng in src/eng), never one
 # that merely carries its name or comes from its module. ren: `import { Foo as Eng }` + `import { Eng as Real }` — new Eng() (line 4) builds Foo,
 # new Real() (line 5) builds Eng → l="5". dflt: `import Eng` of `export default class Foo` → l="5" from new Real(). js: the .js twin of ren.
 # expren: `export { Foo as Eng, Eng as Engine }` in the class file → l="5" from new Engine(). bar1/bar2: a barrel `export { Foo as Eng } from` /
-# `export * ... export { Bar as Eng } from "./bar"` — nothing resolves through a re-export, so no l= (never the renamed class's line 3).
+# `export * ... export { Bar as Eng } from "./bar"` — the re-export chain is followed, so new Eng() (line 3) builds Foo / Bar and only
+# new Engine() (line 4, `Eng as Engine`) builds the reached class → l="4" (never the renamed class's line 3).
 # Recall/controls: only (a lone `import { Foo as Eng }` + new Eng()) — no row; req (`const { Eng } = require( class file )`) → l="3";
 # shadow (an arrow parameter Eng hides the import inside the test callback, line 3; the real new Eng() is line 4) → l="4".
 cn9i5(){ ( cd "$TMP/classnew-9i5/$1" || exit 1; "$BIN" "$TMP/classnew-9i5/$1" --affected="src/util.$2" --no-cache 2>/dev/null ) | grep -oE '<g via="class-new"[^>]*>.*</g>'; }
@@ -826,7 +827,7 @@ printf 'export * from "./eng";\nexport { Bar as Eng } from "./bar";\nexport { En
 mk9i5 only ts ': number' "$ENG2" 'import { Foo as Eng } from "../src/eng";\ntest("x", () => {\n  const x = new Eng();\n});\n'
 mk9i5 req ts ': number' "$ENG2" 'const { Eng } = require("../src/eng");\ntest("x", () => {\n  const x = new Eng();\n});\n'
 mk9i5 shadow ts ': number' "$ENG2" 'import { Eng, Foo } from "../src/eng";\ntest("x", () => {\n  [Foo].map((Eng: any) => new Eng());\n  const y = new Eng();\n});\n'
-for c in 'ren ts l="5" ' 'dflt ts l="5" ' 'js js l="5" ' 'expren ts l="5" ' 'bar1 ts -' 'bar2 ts -' 'req ts l="3" ' 'shadow ts l="4" '; do
+for c in 'ren ts l="5" ' 'dflt ts l="5" ' 'js js l="5" ' 'expren ts l="5" ' 'bar1 ts l="4" ' 'bar2 ts l="4" ' 'req ts l="3" ' 'shadow ts l="4" '; do
     d=${c%% *}; rest=${c#* }; e=${rest%% *}; want=${rest#* }; [ "$want" = - ] && want=
     got="$( cn9i5 "$d" "$e" )"
     [ "$got" = "<g via=\"class-new\" total=\"1\" shown=\"1\"><new p=\"test/x.test.$e\" ${want}class=\"Eng\"/></g>" ] \

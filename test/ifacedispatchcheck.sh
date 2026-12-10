@@ -48,7 +48,9 @@
 #   (M) fix round 1, B2 — Rust method set: through `dyn T` a candidate sits in an `impl T for X` block (or is T's default);
 #       an inherent method of X never is
 #   (L) legend clauses ride with the rows (cands=K a floor; the iface clause only beside an iface row)   (J) --json gate / bound
-#   (Go) FLOOR: Go interfaces are structural; no implements clause names an implementor, so the tier has none (4c)
+#   (Go) LIFTED (GO-DISPATCH): a Go interface whose whole method set is in the tree dispatches by Go's structural rule
+#        (gomethodset.h): Packager.Package plus its 6 implementors, proven. FLOOR kept on the OPEN twin (Packager embeds
+#        fmt.Stringer, outside the tree): no implementor is proven and the row stays the name list (4c)
 #
 # RED ON BASE: every [P] arm fails on a binary without the tier; [C] arms are controls that pass on both; [FLOOR] arms pin a
 # stated limit. Exits non-zero on any failure.
@@ -65,7 +67,7 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 fail=0
 
 python3 - "$BIN" "$ROOT" <<'PY' || fail=1
-import json, os, re, subprocess, sys
+import json, os, re, shutil, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
 
 BIN, ROOT = sys.argv[1], sys.argv[2]
@@ -476,11 +478,40 @@ dcs = j.get( "dc", [] )
 say( rc == 0 and len( dcs ) == 1 and dcs[ 0 ].get( "gate" ) == "iface" and dcs[ 0 ].get( "bound" ) == "R: Renderer" and dcs[ 0 ].get( "cands" ) == 6,
      "[P] j_json", "--json \"dc\":[{... \"cands\":6, \"gate\":\"iface\", \"bound\":\"R: Renderer\"}]", out[ :400 ] )
 
-# ── (Go) floor ─────────────────────────────────────────────────────────────────────────────────────────────────────
-print( "=== (Go) FLOOR: structural interfaces ===" )
+# ── (Go) structural interfaces: the CLOSED floor is lifted (GO-DISPATCH), an OPEN interface keeps it ─────────────────────────
+# Go writes no implements clause. A Packager whose whole method set is in the tree (test/ifacedispatchfix/go) now dispatches by
+# Go's own rule (gomethodset.h): pkg.Package reaches the interface's method and the 6 in-tree types whose method sets hold it.
+# The floor this arm used to pin (a name-list <dc> row) stays pinned on the OPEN twin built below: the same tree with Packager
+# embedding fmt.Stringer, an interface outside the tree, so no implementor can be proven.
+print( "=== (Go) structural interfaces: closed Packager lifted, open Packager keeps the floor ===" )
 a = ask( GO, "callees", "doPackage" )
-say( a.ok and one_dc( a, "Package", line_of( os.path.join( GO, "cmd", "package.go" ), "pkg.Package" ), "6", gate = None ), "[FLOOR] go_structural",
-     "Go: no implements clause names a Packager implementor, so the tier has none; the row stays the name list (4c structural conformance)", a.why() )
+GO_IMPL = ( "Apk", "Arch", "Deb", "Ipk", "Rpm", "Srpm" )
+want_pkg = { "Packager.Package" } | { t + ".Package" for t in GO_IMPL }
+got_pkg = { r.get( "qn" ) for r in a.rows if r.get( "n" ) == "Package" }
+say( a.ok and got_pkg == want_pkg and not [ d for d in a.dc if d.get( "n" ) == "Package" ]
+     and not any( "via" in r or "prov" in r for r in a.rows ), "[LIFTED] go_structural",
+     "Go: the closed Packager dispatches pkg.Package to Packager.Package and its 6 implementors, every row proven, no <dc> row",
+     "judged %d Package rows %s; %s" % ( len( got_pkg ), sorted( got_pkg ), a.why() ) )
+GO_TMP = tempfile.mkdtemp()
+GOO = os.path.join( GO_TMP, "go_open" )
+shutil.copytree( GO, GOO )
+pk = os.path.join( GOO, "pkgr", "pkgr.go" )
+with open( pk, encoding = "utf-8" ) as f:
+    closed_src = f.read()
+open_src = closed_src.replace( 'import "io"\n', 'import (\n\t"fmt"\n\t"io"\n)\n', 1 ).replace(
+    "\tPackage(info *Info, w io.Writer) error\n}", "\tPackage(info *Info, w io.Writer) error\n\tfmt.Stringer\n}", 1 )
+with open( pk, "w", encoding = "utf-8" ) as f:
+    f.write( open_src )
+for t in GO_IMPL:
+    with open( os.path.join( GOO, t.lower(), t.lower() + ".go" ), "a", encoding = "utf-8" ) as f:
+        f.write( "\nfunc (%s) String() string {\n\treturn \"%s\"\n}\n" % ( t, t.lower() ) )
+o = ask( GOO, "callees", "doPackage" )
+say( "\tfmt.Stringer\n}" in open_src and '"fmt"' in open_src and o.ok
+     and one_dc( o, "Package", line_of( os.path.join( GOO, "cmd", "package.go" ), "pkg.Package" ), "6", gate = None )
+     and not any( r.get( "n" ) == "Package" for r in o.rows ), "[FLOOR] go_structural_open",
+     "Go: Packager embeds fmt.Stringer (outside the tree), so its method set is open: no implementor is proven and the row stays the name list (4c structural conformance)",
+     o.why() )
+shutil.rmtree( GO_TMP, ignore_errors = True )
 
 print( "ifacedispatchcheck: %d PASS, %d FAIL" % ( npass, nfail ) )
 sys.exit( 1 if nfail else 0 )

@@ -23,6 +23,9 @@
 #include "defsdecl.h"   // DEFS-DECL-TYPED: decl= / type= on a named-location row (RIPWIRE_DEFS_DECL)
 #include "fortinyshape.h"   // the theta6 edge ranking: a --defs row's by= callers (rankedCrossFileEdges, kSpreadEdgeMax)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
+#include "infra/shquote.h"   // shSingleQuote — NOTFOUND-EXTERNAL: a root in the external retry that is not one plain shell word
+#include <algorithm>
+#include <cctype>
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
 
 // verbs_navigate.h — the navigate family, moved VERBATIM from main.cpp in the 2026-08-29 split:
@@ -169,10 +172,49 @@ inline std::string notFoundGitRoot( const rw::IngestResult& ing, const rw::Confi
     return ing.realPaths.empty() && cfg.roots.size() == 1 ? std::string( cfg.roots[0] ) : std::string();
 }
 
+// NOTFOUND-EXTERNAL: the retry an external miss offers as next= — the same verb over the roots as typed plus HOST_ROOT, the
+// checkout that defines the imported module (a placeholder: nothing here knows where it lives). --path retries both endpoints.
+inline std::string externalRetryOf( const rw::Config& cfg, const rw::NotFoundAnswer& answer, std::string_view spec, std::string_view retryForm )
+{
+    const auto shellWord = []( std::string_view w )
+    {
+        const bool plain = !w.empty() && std::ranges::all_of( w, []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || std::string_view( "_./-+@%:,=~" ).contains( c ); } );
+        return plain ? std::string( w ) : rw::shSingleQuote( std::string( w ) );
+    };
+    std::string retry = "ripwire";
+    for( const std::string_view root : cfg.roots )
+    {
+        retry += " " + shellWord( root );
+    }
+    retry += " HOST_ROOT ";
+    if( answer.tag == "path" && answer.echo.size() == 2 )
+    {
+        return retry + shellWord( "--path=" + answer.echo[ 0 ].second + "," + answer.echo[ 1 ].second );
+    }
+    return retry + shellWord( std::string( retryForm ) + std::string( spec ) );
+}
+
+// NOTFOUND-EXTERNAL: an external miss replaces the shared fault clause (and its spelling near-miss) with the import it found; the
+// degraded-parse note and a budget-capped definition scan still speak, since either makes the miss a floor.
+inline std::string notFoundStderrTail( const rw::IngestResult& ing, const rw::NotFoundNear& near, std::string_view spec, std::string_view retryForm )
+{
+    if( !near.isExternal() )
+    {
+        return rw::selectorFaultClause( ing, spec, retryForm );
+    }
+    rw::LexicalDefHit capped;
+    capped.capped = near.external.defScanCapped;
+    return rw::notFoundExternalClause( near ) + rw::degradedParseClause( ing, spec ) + rw::lexicalDefClause( ing, spec, capped );
+}
+
 inline int refuseNotFoundWithAnswer( const rw::IngestResult& ing, const rw::Config& cfg, rw::NotFoundAnswer answer,
                                      std::string_view prefix, std::string_view spec, std::string_view retryForm )
 {
-    rw::emitTo( stderr, "{}{}{}{}\n", prefix, spec, rw::notFoundRenameClause( answer.near ), rw::selectorFaultClause( ing, spec, retryForm ) );
+    rw::emitTo( stderr, "{}{}{}{}\n", prefix, spec, rw::notFoundRenameClause( answer.near ), notFoundStderrTail( ing, answer.near, spec, retryForm ) );
+    if( answer.near.isExternal() )
+    {
+        answer.externalNext = externalRetryOf( cfg, answer, spec, retryForm );
+    }
     answer.refused = rw::refusedMatchCount( ing, spec );   // js-def-naming fix 1: several definitions fit and none was chosen: refused=N beside found=0
     rw::attachNotFoundText( ing, answer );                  // BX2 FIX 9: callers / uses / impact only; plain text, never calls
     rw::writeNotFoundAnswer( stdout, answer, cfg.json );
@@ -346,7 +388,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         {
             const std::string verb = std::string( wantCallers ? "--callers" : "--callees" );   // one arm, two spellings
             return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ wantCallers ? "callers" : "callees", { { "of", std::string( sym ) } }, {},
-                                                                           rw::notFoundNear( ing, sym, notFoundGitRoot( ing, cfg ) ) },
+                                                                           rw::notFoundNear( ing, sym, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                              "ripwire: " + verb + " symbol not found: ", sym, verb + "=" );   // §B4.2 shared refusal
         }
         const std::vector<NodeId>& result = chRows.rows;
@@ -1274,7 +1316,7 @@ inline std::string useSiteAliasAttrsXml( const rw::IngestResult& ing, const UseS
 inline int refuseUsesFileQualifier( const rw::IngestResult& ing, const rw::Config& cfg, std::string_view sym )
 {
     return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "uses", { { "of", std::string( sym ) } }, {},
-                                                                   rw::notFoundNear( ing, sym, notFoundGitRoot( ing, cfg ) ) },
+                                                                   rw::notFoundNear( ing, sym, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                      "ripwire: --uses symbol not found: ", sym, "--uses=" );
 }
 
@@ -1385,10 +1427,11 @@ std::optional<int> runUses( const MainDispatch& d )
         // made defs wrongly empty for a selector that DID resolve).
         if( defs.empty() && sites.empty() )
         {
-            const rw::NotFoundNear near = rw::notFoundNear( ing, sel.suggestName, notFoundGitRoot( ing, cfg ) );
+            const rw::NotFoundNear near = rw::notFoundNear( ing, sel.suggestName, notFoundGitRoot( ing, cfg ), !cfg.noCache );
             const std::string      msg  = "ripwire: --uses selector matched no indexed definition: " + std::string( sym ) + rw::notFoundRenameClause( near );
-            rw::emitTo( stderr, "{}\n", near.renamed ? msg : withDidYouMean( ing, sel.suggestName, msg ) );
+            rw::emitTo( stderr, "{}\n", near.renamed ? msg : near.isExternal() ? msg + rw::notFoundExternalClause( near ) : withDidYouMean( ing, sel.suggestName, msg ) );
             rw::NotFoundAnswer answer{ "uses", { { "of", std::string( sym ) } }, {}, near };
+            answer.externalNext = near.isExternal() ? externalRetryOf( cfg, answer, sym, "--uses=" ) : std::string();
             rw::attachNotFoundText( ing, answer );   // BX2 FIX 9
             rw::writeNotFoundAnswer( stdout, answer, cfg.json );
             return 1;
@@ -3306,7 +3349,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     if( names.size() == 1 && looks[0].matches.empty() && looks[0].dataDefs == 0 )
     {
         return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "defs", { { "of", std::string( names[0] ) } }, {},
-                                                                       rw::notFoundNear( ing, names[0], notFoundGitRoot( ing, cfg ) ) },
+                                                                       rw::notFoundNear( ing, names[0], notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                          "ripwire: --defs symbol not found: ", names[0], "--defs=" );   // the shared refusal
     }
     const std::size_t offset = names.size() == 1 ? std::size_t( std::max( cfg.pageOffset, 0 ) ) : 0;   // --offset pages one name's rows
@@ -3507,7 +3550,7 @@ std::optional<int> runPathServed( const MainDispatch& d, std::span<const rw::Nod
             const std::string_view missing = srcDefs.empty() ? srcN : dstN;
             return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "path", { { "from", std::string( srcN ) }, { "to", std::string( dstN ) } },
                                                                            srcDefs.empty() && dstDefs.empty() ? "both" : srcDefs.empty() ? "from" : "to",
-                                                                           rw::notFoundNear( ing, missing, notFoundGitRoot( ing, cfg ) ) },
+                                                                           rw::notFoundNear( ing, missing, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                              "ripwire: --path endpoint not found: ", missing, "--path=" );
         }
 
@@ -4102,7 +4145,7 @@ inline int impactPathOrRefuse( const rw::Config& cfg, const rw::IngestResult& in
         return 1;
     }
     return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "impact", { { "of", std::string( cfg.impactSym ) } }, {},
-                                                                   rw::notFoundNear( ing, cfg.impactSym, notFoundGitRoot( ing, cfg ) ) },
+                                                                   rw::notFoundNear( ing, cfg.impactSym, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                      "ripwire: --impact symbol not found: ", cfg.impactSym, "--impact=" );   // §B4.2
 }
 
@@ -4408,9 +4451,10 @@ std::optional<int> runAround( const MainDispatch& d )
         const NodeId focus          = resolveFocus( ing, cfg.around, &arUnprovenDefs, &arAnchor );
         if( focus == kNoNode )
         {
-            rw::emitTo( stderr, "{}\n", selectorNotFoundMessage( ing, "ripwire: --around symbol not found: ",
-                                                                   cfg.around, "--around=" ).c_str() );   // §B4.2
-            return 1;
+            // NOTFOUND-EXTERNAL item 3: the not-found answer on stdout too (it printed 0 bytes), beside the same §B4.2 refusal
+            return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "around", { { "of", std::string( cfg.around ) } }, {},
+                                                                           rw::notFoundNear( ing, cfg.around, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
+                                             "ripwire: --around symbol not found: ", cfg.around, "--around=" );
         }
         const EgoGraph eg = egoGraph( g, focus, cfg.aroundDepth, cfg.aroundFanout );
         std::vector<float> rank( ing.symbols.size(), 0.f );

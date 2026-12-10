@@ -71,7 +71,8 @@ struct ResolveStats
     std::size_t globAsks = 0, globAnswers = 0, globReads = 0, globVerdicts = 0;
     std::size_t canonAsks = 0, canonKeyed = 0, inheritedAsks = 0, inheritedWalks = 0;
     std::size_t clauseAsks = 0, clauseReads = 0, levelsQueued = 0, reachAsks = 0, reachKept = 0;
-    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0;
+    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0, ladderByFile = 0;
+    std::size_t memoNames = 0, memoLists = 0, memoBytes = 0, memoMaxBytes = 0;   // langCandMemo's size when a worker's range ends
 
     void add( const ResolveStats& o ) noexcept
     {
@@ -89,6 +90,9 @@ struct ResolveStats
         reachAsks += o.reachAsks;       reachKept += o.reachKept;
         ladderSites += o.ladderSites;   ladderCands += o.ladderCands;   ladderGrouped += o.ladderGrouped;
         ladderScopeAsks += o.ladderScopeAsks;                           ladderScopeReads += o.ladderScopeReads;
+        ladderByFile += o.ladderByFile;
+        memoNames += o.memoNames;       memoLists += o.memoLists;       memoBytes += o.memoBytes;
+        memoMaxBytes = std::max( memoMaxBytes, o.memoMaxBytes );
     }
 };
 
@@ -113,6 +117,28 @@ struct SymSpanCounts
     {
         EXPECTS( holds( id ), "a worker counts only the symbols its own references name" );
         return count[ id - base ];
+    }
+};
+
+// RESOLVER-LADDER stage 0: what one callee spelling's calls had in common, under RIPWIRE_STATS only (reportNameHist prints
+// `[mem] name_hist amb_top` / `amb_total` / `unres_top` / `cands_top`). Every field is a count or a language bit set, so the
+// merge is a plain sum / OR and the report is the same at any worker count.
+struct NameResolveHist
+{
+    // split calls (the ambOut sites): how many had a target in the caller's own file, in a file it includes, in its
+    // directory; were member calls; were member calls the ladder PROVED (a receiver it could read); bound by name only
+    std::uint32_t amb = 0, ambSameFile = 0, ambImported = 0, ambSameDir = 0, ambMember = 0, ambRecvKnown = 0, ambNameOnly = 0;
+    std::uint64_t ambTargets = 0;                        // the split's non-self targets, summed
+    std::uint32_t unres = 0, unresFromLangs = 0, unresDefLangs = 0;   // unresolved sites; bit per Lang of the callers / of the defs
+    std::uint32_t ladderSites = 0;
+    std::uint64_t ladderCands = 0;                       // ladderProves asks those sites cost
+
+    void add( const NameResolveHist& o ) noexcept
+    {
+        amb += o.amb;                 ambSameFile += o.ambSameFile;   ambImported += o.ambImported;   ambSameDir += o.ambSameDir;
+        ambMember += o.ambMember;     ambRecvKnown += o.ambRecvKnown; ambNameOnly += o.ambNameOnly;   ambTargets += o.ambTargets;
+        unres += o.unres;             unresFromLangs |= o.unresFromLangs;                            unresDefLangs |= o.unresDefLangs;
+        ladderSites += o.ladderSites; ladderCands += o.ladderCands;
     }
 };
 
@@ -159,6 +185,7 @@ struct ResolveOut
     bool                      anyImplSite = false;   // lane L6: some site committed an edge by one-implementor dispatch
     HashMap<std::uint64_t, EdgeAcc> acc;             // this range's edges; keys are disjoint across workers (see above)
     ResolveStats              stats;                 // RIPWIRE_STATS, copied off the worker's objects when its range ends
+    HashMap<std::string_view, NameResolveHist> nameHist;   // RIPWIRE_STATS only (empty otherwise): keyed by the call's spelling
 
     // the symbol-id span the references [first, last) name, so the four counter arrays cover exactly it
     void coverSymbols( const IngestResult& ing, std::size_t first, std::size_t last )
@@ -180,6 +207,43 @@ struct ResolveOut
         locPinOut.cover( lo, hi );
     }
 };
+
+// PY-PROPERTY-READ: one byte per symbol, set on a Python def that a property-getter decorator (`@property`,
+// `@cached_property`) sits on — the only defs an attribute read can run. The decorator's value reference
+// (ingest_valuerefs.h) carries the def's name and the decorator's line; the def is that name's first definition
+// in the same file at or below that line, so the getter is marked and its `@x.setter` / `@x.deleter` twin is not.
+// Empty when the tree holds no getter: the loop then reads no byte (every read site was erased at ingest).
+inline std::vector<char> pyPropertyGetterBits( const IngestResult& ing, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName )
+{
+    std::vector<char> getter;
+    for( const Reference& r : ing.references )
+    {
+        if( r.role != RefRole::Value || !langFacts( r.lang ).isPropertyGetterDecorator( r.fieldName() ) )
+        {
+            continue;
+        }
+        const auto it = byName.find( r.calleeName.str() );
+        if( it == byName.end() )
+        {
+            continue;
+        }
+        NodeId def = kNoNode;
+        for( const NodeId c : it->second )
+        {
+            const Symbol& s = ing.symbols[ c ];
+            if( s.fileId == r.fileId && s.line >= r.line && ( def == kNoNode || s.line < ing.symbols[ def ].line ) )
+            {
+                def = c;
+            }
+        }
+        if( def != kNoNode )
+        {
+            getter.resize( ing.symbols.size(), 0 );
+            getter[ def ] = 1;
+        }
+    }
+    return getter;
+}
 
 // ResolveRefs — the resolve loop's INPUTS, named. Every member is a buildGraph local that the loop, or
 // one of the rules below, reads. Before this struct they were implicit `[&]` captures spread over 33
@@ -260,6 +324,7 @@ struct ResolveRefs
     bool                                                 fnBindActive;
     const HashMap<std::string, rw::SmallVec<NodeId, 2>>& pybindAlias;
     const HashMap<std::string, rw::SmallVec<NodeId, 2>>& externCAlias;
+    const HashMap<std::string, rw::SmallVec<NodeId, 2>>& torchOpAlias;   // TORCH-OP-BRIDGE "ns::op" → its registered C/C++ defs
     const HashMap<std::string, char>&                    ctypesHandle;
     bool                                                 ffiActive;
 
@@ -284,6 +349,7 @@ struct ResolveRefs
     // LADDER-HOIST: "c's owner is a class" is read per candidate (84 M ladder asks on vscode); one byte per symbol replaces a
     // string-keyed probe per ask
     const std::vector<std::uint8_t>&  ownerClassBit;
+    const std::vector<char>&          pyPropertyGetter;   // PY-PROPERTY-READ: pyPropertyGetterBits, built once
 };
 
 // ── Issue #74: the one taxonomy both JavaTypeCandidate give-up exits use ────────────────────────────
@@ -312,6 +378,29 @@ inline CallDisposition javaCandidateRefused( SymSpanCounts& unresolvedOut, const
 //
 // The hash is the flat containers' own byte hash and a bucket hit is CONFIRMED with memcmp, so two unequal lists
 // never share an index.
+// TORCH-OP-BRIDGE: the BindKind::TorchOp alias key "ns::op" a Python `torch.ops.<ns>.<op>( … )` call names (model.h kTorchOpPathMark,
+// its memberPath "torch.ops.<ns>.<op>"), built in `key`; false for every other reference.
+inline bool torchOpKeyOf( const Reference& r, std::string& key )
+{
+    if( !langFacts( r.lang ).torchOpCalls || r.memberCall )
+    {
+        return false;
+    }
+    std::string_view path = r.memberPath();
+    if( !path.starts_with( kTorchOpPathMark ) )
+    {
+        return false;
+    }
+    path.remove_prefix( kTorchOpPathMark.size() );
+    const std::size_t dot = path.find( '.' );
+    if( dot == std::string_view::npos )
+    {
+        return false;
+    }
+    key.assign( path.substr( 0, dot ) ).append( "::" ).append( path.substr( dot + 1 ) );
+    return true;
+}
+
 inline constexpr std::uint32_t kNoCandidateList = 0xFFFFFFFFu;
 inline std::uint64_t candidateListHash( std::span<const NodeId> cand ) noexcept
 {
@@ -437,6 +526,25 @@ struct ResolveWorker : ResolveRefs
     // `siteIndex` is the site's index in ing.references, carried by the resolve loop: a proven subscript runs the ladder on a
     // COPY of its site (subscriptCall, role Call), so the address of `r` is not an element of ing.references there.
     std::size_t siteIndex = 0;
+    // A4-R5 / TORCH-OP-BRIDGE: the C/C++ defs one FFI alias table's `key` row names, the caller itself and ids past the graph
+    // left out, appended to `out`; true when it appended any.
+    bool appendAliasTargets( const HashMap<std::string, rw::SmallVec<NodeId, 2>>& table, const std::string& key, NodeId from, std::vector<NodeId>& out ) const
+    {
+        const auto it = table.find( key );
+        if( it == table.end() )
+        {
+            return false;
+        }
+        const std::size_t before = out.size();
+        for( NodeId c : it->second )
+        {
+            if( c != from && c < N )
+            {
+                out.push_back( c );
+            }
+        }
+        return out.size() > before;
+    }
     auto recordDecline( const Reference& r, std::span<const NodeId> declinedCand, DeclinedSiteKind kind )
     {
         EXPECTS( siteIndex < ing.references.size(), "the resolve loop's own reference" );
@@ -448,7 +556,7 @@ struct ResolveWorker : ResolveRefs
         out.declines.push_back( { list, r.fromSymbol, std::uint32_t( siteIndex ), kind } );
     }
     std::vector<NodeId>      bindingTier;   // A4-R5 reused FFI-alias fallback candidate buffer
-    std::string              bindKey;       // A4-R5 reused "<fileId>#var" key buffer for the ctypes-handle gate
+    std::string              bindKey;       // A4-R5 reused "<fileId>#var" key buffer for the ctypes-handle gate (and TORCH-OP-BRIDGE's "ns::op")
     std::vector<NodeId>      rule3Out;   // reused Rule-3 output buffer (candidates from the single included file)
     Rule3FileMemo            rule3Memo;  // Rule 3's answer per (caller file, byName entry): one walk per name per file, not per call
     Rule3FileMemo            rule3MemoMember;   // the same for a member call, which reads the includer-directory closure (EXTQUAL-FIX1)
@@ -558,10 +666,27 @@ struct ResolveWorker : ResolveRefs
         const NodeId cls = known && !written.empty() ? recvEv.types.cppResultClass( written, t.name ) : kNoNode;
         return cls != kNoNode && ing.symbols[ to ].scope == ing.symbols[ cls ].name;
     }
+    // PY-RETURN-RECEIVERS: the class a Python callee's ONE declared whole result names (its ReturnType, resolved in its own file), for a
+    // member call written directly on the call (`f().m()`); kNoNode for none, two records, or an `async def` (its call is a coroutine)
+    auto pythonWholeResultClass( NodeId callee ) -> NodeId
+    {
+        const Symbol& cs             = ing.symbols[ callee ];
+        const auto    [ rtLo, rtHi ] = recordsAt( returnTypesAt, ( std::uint64_t( cs.fileId ) << 32 ) | cs.sigStartByte );
+        if( rtHi - rtLo != 1 )
+        {
+            return kNoNode;
+        }
+        const Binding& rt = ing.bindings[ rtLo->second ];
+        return rt.resultIndex == kWholeResult && rt.unwrapDepth == 0 ? recvEv.types.resultClassOf( rt, cs.lang ) : kNoNode;
+    }
     // the call `r` (reference `site`) committed ONE proven edge to `callee`: type every local its result binds (by position
     // and unwrap depth) with the class the callee's declared type resolves to
     auto typeCallResults( const Reference& r, NodeId callee, std::size_t site )
     {
+        if( langFacts( r.lang ).returnAnnotatedReceivers && recvEv.pythonChainInner( r ) && !sharesCallKey( site ) )
+        {
+            recvEv.notePythonCallValue( r, pythonWholeResultClass( callee ) );   // PY-RETURN-RECEIVERS: `f().m()` reads it next
+        }
         const auto [ crLo, crHi ] = recordsAt( callResultAt, ( std::uint64_t( r.fileId ) << 32 ) | r.startByte );
         if( crLo == crHi )
         {
@@ -729,7 +854,7 @@ struct ResolveWorker : ResolveRefs
         {
             return !( langFacts( ref.lang ).moduleCallReachesFunctionsOnly && cs.kind == SymKind::Method );   // Go `pkg.F()`: never a method
         }
-        if( ref.lang == Lang::Python && ref.recv == RecvKind::NamedVar )
+        if( pyNamedVarRecv( ref ) )
         {
             if( !f.pyBindRead )
             {
@@ -761,6 +886,49 @@ struct ResolveWorker : ResolveRefs
     // the hedge ladder, the candidates ladderProves was asked about, the calls answered through their list's groups
     // (ladderOpenPositions), and scopeIsClass's asks and the scope lookups they cost
     std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0;
+    std::size_t ladderByFile = 0;   // RESOLVER-LADDER: the calls answered by file run (ladderProvedByFile), `[mem] ladder by_file=`
+    // RESOLVER-LADDER stage 0: the per-name histogram is kept only under RIPWIRE_STATS (out.nameHist; reportNameHist)
+    const bool nameHistOn = memstats::enabled();
+    // the ladder asks since `candsBefore` (a ladderCands reading taken when this call reached the ladder)
+    void noteLadderCost( const Reference& r, std::size_t candsBefore )
+    {
+        if( !nameHistOn )
+        {
+            return;
+        }
+        NameResolveHist& h = out.nameHist[ std::string_view( r.calleeName ) ];
+        ++h.ladderSites;
+        h.ladderCands += ladderCands - candsBefore;
+    }
+    void noteSplit( const Reference& r, std::span<const NodeId> tier, bool nameOnly, std::uint32_t targets )
+    {
+        if( !nameHistOn )
+        {
+            return;
+        }
+        NameResolveHist& h = out.nameHist[ std::string_view( r.calleeName ) ];
+        bool same = false, imported = false, dir = false;
+        for( const NodeId c : tier )
+        {
+            if( c == r.fromSymbol )
+            {
+                continue;
+            }
+            const std::uint32_t f = symFileId[ c ];
+            same     = same || f == r.fileId;
+            imported = imported || fileIncludes.contains( r.fileId, f );
+            dir      = dir || ( f != r.fileId && fileDir[ f ] == fileDir[ r.fileId ] );
+        }
+        const bool member = isMemberCallRef( r );
+        ++h.amb;
+        h.ambSameFile += same ? 1u : 0u;
+        h.ambImported += imported ? 1u : 0u;
+        h.ambSameDir += dir ? 1u : 0u;
+        h.ambMember += member ? 1u : 0u;
+        h.ambRecvKnown += member && !nameOnly ? 1u : 0u;
+        h.ambNameOnly += nameOnly ? 1u : 0u;
+        h.ambTargets += targets;
+    }
     // LADDER-GROUPS (test/laddergroupscheck.sh): a memoized list's candidates by what the hedge ladder asks of them — the ones no
     // class owns, and the class-owned ones by owner name — as positions in `ids`. Built on the first call that reaches the
     // ladder with the list whole; every later call of the name reads it (ladderOpenPositions).
@@ -771,6 +939,15 @@ struct ResolveWorker : ResolveRefs
     {
         std::vector<std::uint32_t> freeAt;    // ascending
         std::vector<std::uint32_t> ownedAt;   // by ( owner class name, position ): one owner's candidates are one run, ascending
+    };
+    // RESOLVER-LADDER (test/ladderlocalcheck.sh): a memoized file-sorted list's runs, one per file — the file, where its run starts
+    // (start has one more entry: the end), and whether the file is a .d.ts declaration. Built on the first file-decided bare call
+    // that reaches the ladder with the list whole (ladderProvedByFile); 9 bytes per FILE of such a list, in this worker.
+    struct FileRuns
+    {
+        std::vector<std::uint32_t> files;   // ascending
+        std::vector<std::uint32_t> start;
+        std::vector<std::uint8_t>  dts;
     };
     struct LangCandidates;   // defined with langCandMemo, below
     auto ladderGroupsOf( LangCandidates& memo ) -> const LadderGroups&
@@ -824,7 +1001,7 @@ struct ResolveWorker : ResolveRefs
             }
             if( f.root == Root::Named )
             {
-                return false;
+                return ladderNamedOpen( f, memo, open );
             }
             if( f.root == Root::This || f.root == Root::Super )
             {
@@ -852,29 +1029,85 @@ struct ResolveWorker : ResolveRefs
         {
             open.assign( groups.freeAt.begin(), groups.freeAt.end() );
         }
-        if( coneOpen && !groups.ownedAt.empty() )
+        if( coneOpen )
         {
-            const auto ownerAt   = [ & ]( std::uint32_t at ) { return std::string_view( recvEv.ownerClass[ memo.ids[ at ] ] ); };
-            const auto openOwner = [ & ]( std::string_view owner )
-            {
-                for( const std::uint32_t at : rw::sortutil::equalRange( groups.ownedAt, owner, std::less<>{}, ownerAt ) )
-                {
-                    open.push_back( at );
-                }
-            };
-            const std::size_t freeCount = open.size();
-            openOwner( f.callerCls );
-            for( const std::string_view base : recvEv.coneAbove( f.callerCls ) )
-            {
-                openOwner( base );
-            }
-            if( open.size() > freeCount )
-            {
-                std::sort( open.begin(), open.end() );
-            }
+            openConeGroups( memo, f.callerCls, open );
         }
         return true;
     }
+    // LADDER-GROUPS: append the positions of `memo`'s candidates owned by `cls` or a class in its by-name cone (coneAbove) to
+    // `open`, keeping it ascending — the candidates a cone question (ReceiverEvidence::inCone) can answer true for
+    void openConeGroups( LangCandidates& memo, std::string_view cls, std::vector<std::uint32_t>& open )
+    {
+        const LadderGroups& groups = ladderGroupsOf( memo );
+        if( groups.ownedAt.empty() )
+        {
+            return;
+        }
+        const auto ownerAt   = [ & ]( std::uint32_t at ) { return std::string_view( recvEv.ownerClass[ memo.ids[ at ] ] ); };
+        const auto openOwner = [ & ]( std::string_view owner )
+        {
+            for( const std::uint32_t at : rw::sortutil::equalRange( groups.ownedAt, owner, std::less<>{}, ownerAt ) )
+            {
+                open.push_back( at );
+            }
+        };
+        const std::size_t before = open.size();
+        openOwner( cls );
+        for( const std::string_view base : recvEv.coneAbove( cls ) )
+        {
+            openOwner( base );
+        }
+        if( open.size() > before )
+        {
+            std::sort( open.begin(), open.end() );
+        }
+    }
+    // RESOLVER-LADDER (test/ladderlocalcheck.sh, arm C on the `member` shape): a member call through a root that may be a module
+    // alias or a class name (Root::Named — openclaw's `params.assertCurrent()`, the receiver read as no local). ladderNamedProves
+    // can return true for a candidate the module root names, the file a Python import binding of the receiver names, or, when the
+    // root names a class, a candidate owned by that class or one in its cone. With no module root and no Python binding to read,
+    // only that cone's groups are open — none when the root names no class. A module root or a Python NamedVar receiver leaves
+    // every candidate open (false: asked one by one, as before). The module root and the class are read once, as
+    // ladderNamedProves itself caches them in `f`.
+    auto ladderNamedOpen( LadderRefFacts& f, LangCandidates& memo, std::vector<std::uint32_t>& open ) -> bool
+    {
+        const Reference& ref = f.ref;
+        if( !f.moduleRead )
+        {
+            f.module     = recvEv.moduleRootOf( ref, f.chain.root );
+            f.moduleRead = true;
+        }
+        if( f.module.has_value() || pyNamedVarRecv( ref ) )
+        {
+            return false;
+        }
+        if( f.namesCls < 0 )
+        {
+            f.cls      = recvEv.unalias( ref.fileId, f.chain.root );
+            f.namesCls = recvEv.namesClass( ref, f.chain.root, f.cls ) ? 1 : 0;
+        }
+        if( f.namesCls != 0 )
+        {
+            openConeGroups( memo, f.cls, open );
+        }
+        return true;
+    }
+    // the ladder's three language tests, each named once (ladderProves, ladderNamedProves and the by-group / by-file reads
+    // ask them): Go's package is its directory; a JS / TS call is also proven by a .d.ts declaration; a Python call on a
+    // plain variable reads that variable's binding, candidate by candidate
+    static auto packageIsDirectory( Lang lang ) -> bool { return lang == Lang::Go; }
+    static auto readsDtsDeclarations( Lang lang ) -> bool { return lang == Lang::TypeScript || lang == Lang::JavaScript; }
+    static auto pyNamedVarRecv( const Reference& ref ) -> bool { return ref.lang == Lang::Python && ref.recv == RecvKind::NamedVar; }
+    // RESOLVER-LADDER (test/ladderlocalcheck.sh): ladderProves' last arm. A receiverless call in a language with no implicit
+    // receiver and no scope rule of its own (JS, TS, Python, Lua, ...; Go keeps its directory rule per candidate) is proven by
+    // facts about each candidate's FILE: the caller's own file (each candidate there still asked localDefOutOfReach), a file the
+    // caller includes, a .d.ts declaration (JS / TS). A file-local helper re-declared in N files made each call ask N times.
+    auto fileDecidesBareCall( const Reference& ref ) const -> bool
+    {
+        return !isMemberCallRef( ref ) && !langFacts( ref.lang ).implicitReceiver && !langFacts( ref.lang ).scopeDecidesBareCalls && !packageIsDirectory( ref.lang );
+    }
+    // ladderProvedByFile (with langCandMemo, below) reads such a call's whole memoized list by file run.
     auto ladderProves( LadderRefFacts& f, NodeId c ) -> bool
     {
         using Root = LadderRefFacts::Root;
@@ -944,11 +1177,11 @@ struct ResolveWorker : ResolveRefs
         {
             return true;
         }
-        if( ref.lang == Lang::Go )
+        if( packageIsDirectory( ref.lang ) )
         {
             return fileDir[ cs.fileId ] == fileDir[ ref.fileId ];   // one package is one directory
         }
-        return ( ref.lang == Lang::TypeScript || ref.lang == Lang::JavaScript ) && rootRelPath( ing, cs.fileId ).ends_with( ".d.ts" );
+        return readsDtsDeclarations( ref.lang ) && rootRelPath( ing, cs.fileId ).ends_with( ".d.ts" );
     }
     // StdMemberGate's receiver exception. A C++ receiver may carry a WRITTEN type the rules above could not map to a class — a
     // local or parameter declared `SmallVec<NodeId, 2>` (an alias), a member field Rule 2b has a type for (`items_`,
@@ -1228,6 +1461,7 @@ struct ResolveWorker : ResolveRefs
         std::uint32_t       nsPassRoles  = 0;     // bit k: every one passes namespaceCompatible( RefRole( k ), … )
         bool                sortedByFile = false; // ids is non-decreasing in symFileId, so one file's ids are one run
         std::unique_ptr<LadderGroups> ladder;     // null until a call reaches the ladder with this list
+        std::unique_ptr<FileRuns>     runs;       // null until a file-decided bare call reaches the ladder with this list whole
     };
     struct NameLangCandidates
     {
@@ -1237,11 +1471,57 @@ struct ResolveWorker : ResolveRefs
     static_assert( kLangCount <= 32 && kRefRoleCount <= 32, "the memo's language and role sets are 32-bit masks" );
     static constexpr std::size_t kLangCandMemoMin = 16;   // below this the walks are cheaper than the memo lookup
     HashMap<const rw::SmallVec<NodeId, 2>*, NameLangCandidates> langCandMemo;
+    // the whole-name path for a name with many definitions: the language filter's survivors, memoized per (name,
+    // language) — on a single root only (sameRoot is then constant-true), for the name's whole list. RESOLVER-LADDER: also
+    // the name's list minus its function-local definitions (ReachOutside's `outside`, one list per name for the worker's
+    // life), which a call no local holds names instead — openclaw's object-literal `assertCurrent()` methods made that the
+    // path of most member calls, every one asked per candidate. The per-call answers (reachOutside.scratch, rubyReachable)
+    // are not lists a memo can key: their address is constant while their contents change per call.
+    auto langCandMemoKeys( bool multiRoot, bool localsYield, const rw::SmallVec<NodeId, 2>& nameIds, const rw::SmallVec<NodeId, 2>& baseIds,
+                           const rw::SmallVec<NodeId, 2>& wholeName ) const -> bool
+    {
+        const bool keyable = &nameIds == &baseIds || ( localsYield && &nameIds != &reachOutside.scratch && &nameIds != &rubyReachable );
+        return !multiRoot && &baseIds == &wholeName && keyable && nameIds.size() >= kLangCandMemoMin;
+    }
+    // fills the empty `cand` from the memo of (nameIds, r.lang) and returns that memo; when the list minus the locals
+    // left no candidate, the per-call path admits from the whole list, and its loop stops at the FIRST compatible
+    // candidate (its condition re-reads cand.empty()): the same here, returning nullptr (cand is then no memoized list)
+    auto memoizedCandidates( const Reference& r, const rw::SmallVec<NodeId, 2>& nameIds, const rw::SmallVec<NodeId, 2>& baseIds,
+                             std::vector<NodeId>& cand ) -> LangCandidates*
+    {
+        NameLangCandidates& memo    = langCandMemo[ &nameIds ];
+        const std::size_t   langIdx = static_cast<std::size_t>( r.lang );
+        ASSUME( langIdx < kLangCount, "a reference's language is a Lang enumerator" );
+        if( ( memo.filledLangs >> langIdx & 1u ) == 0 )
+        {
+            fillLangCandidates( nameIds, r.lang, memo.byLang[ langIdx ] );
+            memo.filledLangs |= 1u << langIdx;
+        }
+        LangCandidates& lists = memo.byLang[ langIdx ];
+        cand.assign( lists.ids.begin(), lists.ids.end() );
+        if( !cand.empty() || &nameIds == &baseIds )
+        {
+            return &lists;
+        }
+        const auto first = std::ranges::find_if( baseIds, [ & ]( NodeId c ) { return langCompatible( symLang[ c ], r.lang ); } );
+        if( first != baseIds.end() )
+        {
+            cand.push_back( *first );   // sameRoot is constant-true on a single root
+        }
+        return nullptr;
+    }
     // the candidates of `cand` the ladder proves, in cand's order, appended to `proved`.
     // LADDER-GROUPS: a whole memoized list is asked by group (cand only ever loses candidates while candMemo is set, so the
     // same size is the same list); any other list candidate by candidate, as before
     void ladderProvedOf( LadderRefFacts& f, const std::vector<NodeId>& cand, LangCandidates* candMemo, std::vector<NodeId>& proved )
     {
+        if( candMemo != nullptr && cand.size() == candMemo->ids.size() && cand.size() >= kLadderGroupMin && candMemo->sortedByFile && fileDecidesBareCall( f.ref ) )
+        {
+            DASSERT( std::ranges::equal( cand, candMemo->ids ), "the memoized list is cand, position for position" );
+            ++ladderByFile;
+            ladderProvedByFile( f, *candMemo, proved );
+            return;
+        }
         if( candMemo != nullptr && cand.size() == candMemo->ids.size() && cand.size() >= kLadderGroupMin && ladderOpenPositions( f, *candMemo, ladderOpenScratch ) )
         {
             DASSERT( std::ranges::equal( cand, candMemo->ids ), "the memoized list is cand, position for position" );
@@ -1263,7 +1543,105 @@ struct ResolveWorker : ResolveRefs
             }
         }
     }
-    auto fillLangCandidates( const rw::SmallVec<NodeId, 2>& ids, Lang lang, LangCandidates& out )
+    auto fileRunsOf( LangCandidates& memo ) -> const FileRuns&
+    {
+        if( memo.runs == nullptr )
+        {
+            memo.runs = std::make_unique<FileRuns>();
+            FileRuns& runs = *memo.runs;
+            for( std::uint32_t at = 0; at < memo.ids.size(); ++at )
+            {
+                const std::uint32_t file = symFileId[ memo.ids[ at ] ];
+                if( runs.files.empty() || runs.files.back() != file )
+                {
+                    runs.files.push_back( file );
+                    runs.start.push_back( at );
+                    runs.dts.push_back( rootRelPath( ing, file ).ends_with( ".d.ts" ) ? 1u : 0u );
+                }
+            }
+            runs.start.push_back( std::uint32_t( memo.ids.size() ) );
+        }
+        return *memo.runs;
+    }
+    // RESOLVER-LADDER: on a whole memoized list sorted by file, a file-decided bare call (fileDecidesBareCall) reads RUNS: the
+    // included files' (walking whichever is smaller, the caller's include set or the list's files), the .d.ts ones and its own,
+    // ascending — the candidates ladderProves would prove, in cand's order, appended to `proved`. ladderCands counts the
+    // candidates read, not the namesakes skipped.
+    void ladderProvedByFile( LadderRefFacts& f, LangCandidates& memo, std::vector<NodeId>& proved )
+    {
+        const Reference& ref = f.ref;
+        if( falseEdges.isLocalOfCaller( ref ) )
+        {
+            return;   // a local or parameter of the caller spelled like the callee proves no candidate (ladderProves)
+        }
+        const FileRuns&                   runs = fileRunsOf( memo );
+        const std::vector<std::uint32_t>& hit  = fileRunsRead( ref, runs );
+        const std::uint32_t               own  = fileRunOf( runs, ref.fileId );
+        for( const std::uint32_t k : hit )
+        {
+            for( std::uint32_t at = runs.start[ k ]; at < runs.start[ k + 1 ]; ++at )
+            {
+                const NodeId c = memo.ids[ at ];
+                ++ladderCands;
+                if( k != own || !localDefOutOfReach( ing, c, ref ) )   // the caller's own file first, as ladderProves asks it
+                {
+                    proved.push_back( c );
+                }
+            }
+        }
+    }
+    static constexpr std::uint32_t kNoFileRun = 0xFFFFFFFFu;
+    static auto fileRunOf( const FileRuns& runs, std::uint32_t file ) -> std::uint32_t
+    {
+        const auto at = rw::sortutil::lowerBound( runs.files.begin(), runs.files.end(), file );
+        return at != runs.files.end() && *at == file ? std::uint32_t( at - runs.files.begin() ) : kNoFileRun;
+    }
+    // the runs a file-decided bare call reads, ascending and unique: the included files' (walking whichever is smaller,
+    // the caller's include set or the list's files), the .d.ts ones (JS / TS) and its own
+    auto fileRunsRead( const Reference& ref, const FileRuns& runs ) -> const std::vector<std::uint32_t>&
+    {
+        std::vector<std::uint32_t>& hit = ladderOpenScratch;   // the runs read, by index
+        hit.clear();
+        if( fileIncludes.setSize( ref.fileId ) < runs.files.size() )
+        {
+            fileIncludes.forEach( ref.fileId, [ & ]( std::uint32_t file )
+            {
+                if( const std::uint32_t k = fileRunOf( runs, file ); k != kNoFileRun )
+                {
+                    hit.push_back( k );
+                }
+            } );
+        }
+        else
+        {
+            for( std::uint32_t k = 0; k < runs.files.size(); ++k )
+            {
+                if( fileIncludes.contains( ref.fileId, runs.files[ k ] ) )
+                {
+                    hit.push_back( k );
+                }
+            }
+        }
+        if( readsDtsDeclarations( ref.lang ) )
+        {
+            for( std::uint32_t k = 0; k < runs.files.size(); ++k )
+            {
+                if( runs.dts[ k ] != 0 )
+                {
+                    hit.push_back( k );
+                }
+            }
+        }
+        const std::uint32_t own = fileRunOf( runs, ref.fileId );
+        if( own != kNoFileRun )
+        {
+            hit.push_back( own );
+        }
+        std::sort( hit.begin(), hit.end() );
+        hit.erase( std::unique( hit.begin(), hit.end() ), hit.end() );
+        return hit;
+    }
+    void fillLangCandidates( const rw::SmallVec<NodeId, 2>& ids, Lang lang, LangCandidates& out )
     {
         for( NodeId c : ids )
         {
@@ -1306,6 +1684,22 @@ struct ResolveWorker : ResolveRefs
         const ReceiverEvidence::Chain ch = ReceiverEvidence::chainOf( r );
         bool isStatic = false, superOnly = false;
         return ch.valid && ch.path.empty() && ch.ctor.empty() && ( ch.root == "cls" || ( !recvEv.rootClass( r, ch, isStatic, superOnly ).empty() && isStatic ) );
+    }
+    // PY-PROPERTY-READ (test/propertyreadcheck.sh): an attribute read runs a property GETTER of the proven class and nothing
+    // else — not a plain method of that name, not the property's setter, never a by-name guess. Narrows `tier` to the getters;
+    // false when none is left (the site makes no edge). Any other subscript site keeps its tier.
+    auto keepsPropertyGetter( const Reference& site, bool nameOnly ) -> bool
+    {
+        if( !isPropertyReadSite( site.lang, site.role, site.calleeName ) )
+        {
+            return true;
+        }
+        if( nameOnly || pyPropertyGetter.empty() )
+        {
+            tier.clear();
+        }
+        std::erase_if( tier, [ & ]( NodeId c ) { return pyPropertyGetter[ c ] == 0; } );
+        return !tier.empty();
     }
     auto subscriptOperatorProven( const Reference& r ) -> bool
     {
@@ -1569,17 +1963,7 @@ struct ResolveWorker : ResolveRefs
                 if( !pybindAlias.empty()
                     && ( r.lang == Lang::Python || r.lang == Lang::JavaScript || r.lang == Lang::TypeScript ) )
                 {
-                    const auto pit = pybindAlias.find( r.calleeName );
-                    if( pit != pybindAlias.end() )
-                    {
-                        for( NodeId c : pit->second )
-                        {
-                            if( c != r.fromSymbol && c < N )
-                            {
-                                bindingTier.push_back( c );
-                            }
-                        }
-                    }
+                    appendAliasTargets( pybindAlias, r.calleeName, r.fromSymbol, bindingTier );
                 }
                 if( bindingTier.empty() && !externCAlias.empty()
                     && r.lang == Lang::Python && r.recv == RecvKind::NamedVar && !r.recvVar.empty() )
@@ -1587,20 +1971,22 @@ struct ResolveWorker : ResolveRefs
                     Narrower::appendSymVarKey( bindKey, r.fileId, r.recvVar );
                     if( ctypesHandle.find( bindKey ) != ctypesHandle.end() )
                     {
-                        const auto eit = externCAlias.find( r.calleeName );
-                        if( eit != externCAlias.end() )
-                        {
-                            for( NodeId c : eit->second )
-                            {
-                                if( c != r.fromSymbol && c < N )
-                                {
-                                    bindingTier.push_back( c );
-                                }
-                            }
-                            bindingLowConf = !bindingTier.empty();
-                        }
+                        bindingLowConf = appendAliasTargets( externCAlias, r.calleeName, r.fromSymbol, bindingTier );
                     }
                 }
+            }
+
+            // ---- TORCH-OP-BRIDGE: `torch.ops.<ns>.<op>( … )` dispatches to the op registered as (ns, op) — never to a same-named
+            // Python def, which the name ladder would pick — so the registration's C/C++ targets PIN the site, as a SCIP site is
+            // pinned (the ladder is skipped), with the FFI provenance and the pybind fallback's confidence. An (ns, op) no in-tree
+            // TORCH_LIBRARY block registers (`torch.ops.aten.add`, another namespace) pins nothing and takes the ladder as before.
+            const bool torchOpPinned = ffiActive && !scipPinned && !torchOpAlias.empty() && torchOpKeyOf( r, bindKey )
+                                    && appendAliasTargets( torchOpAlias, bindKey, r.fromSymbol, tier );
+            if( torchOpPinned )
+            {
+                scipPinned    = true;
+                bindingPinned = true;   // amb= honesty mark + prov="binding", like every FFI edge
+                tierConf      = 0.2f;
             }
 
             // ---- name-based resolution (the fallback ladder below + P2-D narrowing) — SKIPPED when the SCIP overlay pinned this site.
@@ -1772,8 +2158,9 @@ struct ResolveWorker : ResolveRefs
                                                   ? jsMemberRootWritten( jsImports, r ) : JsWrittenRoot::None;
             // PY-IMPORT-ALIAS-CALL: `from m import x as y; y()` — the Python twin for a RENAMED member import (pythonRenamedImportPin
             // states when it decides). A plain `from m import x` keeps the ladder (the call's own spelling already names x), unless x is a
-            // class other files define too (IMPORT-PROVED-SPLITS: `Timer( .. )` binds the imported Timer, not every Timer).
-            if( !scipPinned && !canonical && !narrowed && !pyImportPins.empty() && r.role == RefRole::Call && r.recv == RecvKind::None
+            // class or function other files define too (IMPORT-PROVED-SPLITS, PY-IMPORT-PINS: `Timer( .. )` binds the imported Timer, not
+            // every Timer), at module scope or inside the caller's own def.
+            if( !scipPinned && !canonical && !narrowed && ( !pyImportPins.empty() || !extVeto.scopedMemberImport.empty() ) && r.role == RefRole::Call && r.recv == RecvKind::None
                 && r.qualifier.empty() && !r.memberCall && r.lang == Lang::Python )
             {
                 if( const NodeId pin = pythonRenamedImportPin( ing, pyImportPins, extVeto, externalVeto, byName, r, r.calleeName ); pin != kNoNode )
@@ -1803,13 +2190,17 @@ struct ResolveWorker : ResolveRefs
                         }
                     }
                     const JsImportTarget& bound = imported->second;
-                    if( !shadowed && bound.outcome == JsImportOutcome::External )
+                    // `Panel.render()` beside `import { render } from "pkg"` is not the imported `render` (OUTSIDE-VETO): a member call's
+                    // receiver decides it, and FE-A rule (3) reads an outside receiver root (graph.h collectOutsideImportAliases)
+                    if( !shadowed && bound.outcome == JsImportOutcome::External && !r.memberCall )
                     {
                         disposition = vetoExternal( r );
                         continue;
                     }
+                    // TS-EXPORT-PINS: an import of a const bound to a member read or a call result (`export const t = translation.t`)
+                    // is pinned to no definition — a bare call through it is unresolved, never matched by name to another `t`
                     if( shadowed || bound.outcome == JsImportOutcome::Refused
-                        || ( bound.outcome == JsImportOutcome::Unlisted && bound.renamed ) )
+                        || ( bound.outcome == JsImportOutcome::Unlisted && bound.renamed ) || ( bound.noncallable && !r.memberCall ) )
                     {
                         ++out.unresolvedOut[ r.fromSymbol ];
                         disposition = CallDisposition::Unresolved;
@@ -2035,7 +2426,8 @@ struct ResolveWorker : ResolveRefs
             // language through ReceiverEvidence::dispatchReceiverOf — and the types implementing it own the callee's bodies: one,
             // reached through proven edges only, is the edge (via="impl"); otherwise the call declines with exactly that list
             // (gate="iface"). A Rust standard-member name (`clone`, `iter`) on a trait object stays with the std gate below.
-            bool ifaceImpl = false;
+            bool ifaceImpl   = false;
+            bool methodSetAll = false;   // GO-DISPATCH: Go's method-set rule listed the targets, every one an edge (no split, no ladder)
             if( !scipPinned && !canonical && ( !narrowed || narrower.identityDispatchClaimFor( r ) ) )
             {
                 ifaceCand.clear();
@@ -2043,6 +2435,7 @@ struct ResolveWorker : ResolveRefs
                 bool                   statedField = false;   // TS-FIELD-SELF: the receiver is `this.f` with f stated as another type
                 bool                   openList    = false;   // RUST-DYN-NAMESAKE: the candidates are the open trait's visible impl bodies
                 bool                   fieldSplit  = false;   // CPP-PTR-ALIAS: a C++ member's dispatch split (Rule 2b) that must decline
+                bool                   methodSet   = false;   // GO-DISPATCH: the answer is Go's method-set rule's (IfaceDispatchAnswer::methodSet)
                 std::string_view       bound;
                 const bool             cppSplit = narrowed;
                 if( cppSplit )
@@ -2071,12 +2464,19 @@ struct ResolveWorker : ResolveRefs
                     bound       = recv.bound;
                     statedField = !ifaceCand.empty() && recvEv.foreignFieldOwner( r ) != kNoNode;
                     openList    = !ifaceCand.empty() && ans.open;
+                    methodSet   = !ifaceCand.empty() && ans.methodSet;
                 }
                 if( ifaceCand.size() > 1 && std::any_of( ifaceCand.begin(), ifaceCand.end(), [ & ]( NodeId c ) { return !arityCannotTake( r, c ); } ) )
                 {
                     std::erase_if( ifaceCand, [ & ]( NodeId c ) { return arityCannotTake( r, c ); } );   // an arity the call cannot pass is no candidate
                 }
-                if( ifaceCand.size() == 1 && proven && !cppSplit )   // C++ one subclass: class identity's own proven edge, as before
+                if( methodSet )   // GO-DISPATCH: the interface's method and every implementor's, each proven by Go's own rule
+                {
+                    cand.assign( ifaceCand.begin(), ifaceCand.end() );
+                    narrowed     = true;
+                    methodSetAll = true;
+                }
+                else if( ifaceCand.size() == 1 && proven && !cppSplit )   // C++ one subclass: class identity's own proven edge, as before
                 {
                     cand.assign( 1, ifaceCand.front() );
                     narrowed  = true;
@@ -2417,20 +2817,9 @@ struct ResolveWorker : ResolveRefs
                         continue;
                     }
                 }
-                else if( !multiRoot && nameIds == baseIds && baseIds == &it->second && cand.empty() && nameIds->size() >= kLangCandMemoMin )
+                else if( cand.empty() && langCandMemoKeys( multiRoot, localsYield, *nameIds, *baseIds, it->second ) )
                 {
-                    // the whole-name path for a name with many definitions: the language filter's survivors, memoized
-                    // per (name, language) — sameRoot is constant-true on a single root, so they are this loop's own
-                    NameLangCandidates& memo    = langCandMemo[ nameIds ];
-                    const std::size_t   langIdx = static_cast<std::size_t>( r.lang );
-                    ASSUME( langIdx < kLangCount, "a reference's language is a Lang enumerator" );
-                    if( ( memo.filledLangs >> langIdx & 1u ) == 0 )
-                    {
-                        fillLangCandidates( *nameIds, r.lang, memo.byLang[ langIdx ] );
-                        memo.filledLangs |= 1u << langIdx;
-                    }
-                    candMemo = &memo.byLang[ langIdx ];
-                    cand.assign( candMemo->ids.begin(), candMemo->ids.end() );
+                    candMemo = memoizedCandidates( r, *nameIds, *baseIds, cand );
                 }
                 else
                 {
@@ -2625,6 +3014,7 @@ struct ResolveWorker : ResolveRefs
                 provedScratch.clear();
                 LadderRefFacts ladderFacts( r );   // the call's own facts, read once for all its candidates
                 ++ladderSites;
+                const std::size_t ladderCandsBefore = ladderCands;
                 if( !memberRule3.empty() && !isMemberCallRef( r ) )
                 {
                     // an implicit receiver's Rule 3 answer, kept where the lookup proves it — Rule 3's own decision, as before
@@ -2662,6 +3052,7 @@ struct ResolveWorker : ResolveRefs
                     // the whole proven list here, swapped or not; empty (a name-only call: nameOnly enters this block false) it cuts nothing
                     freeDeclReach.keepDeclared( freeDeclLookup, r, provedScratch, cand, ownerIsClassFn, declaredScratch );
                 }
+                noteLadderCost( r, ladderCandsBefore );
                 // a name-only MEMBER call never reaches a free function where the language has no way to (Python, Go, C++,
                 // Rust, Ruby, Java, C#, Swift: a function is reached through a member only as a method, or through a module
                 // alias, which proves itself above) — JS/TS object properties, Kotlin extensions and C function-pointer fields
@@ -2716,8 +3107,8 @@ struct ResolveWorker : ResolveRefs
             }
             // ---- tier ladder (the name-based fallback) — SKIPPED when SCIP pinned this site, and for Rule 2's class-identity CLAIM (a type fact, not a locality guess)
             const bool identityClaim = narrowed && narrower.identityClaimFor( r );
-            if( !scipPinned && ( r.lang == Lang::Elixir || identityClaim ) ) { tier = cand; }
-            if( !scipPinned && r.lang != Lang::Elixir && !identityClaim )
+            if( !scipPinned && ( r.lang == Lang::Elixir || identityClaim || methodSetAll ) ) { tier = cand; }
+            if( !scipPinned && r.lang != Lang::Elixir && !identityClaim && !methodSetAll )
             {
                 if( cand.empty() )
                 {
@@ -2993,6 +3384,7 @@ struct ResolveWorker : ResolveRefs
             // declaring the member is a genuine split (the shape Rule 2c also keeps whole), not a locality race.
             if( !scipPinned && !bindingPinned && r.lang != Lang::Elixir && tier.size() > 1 && !ing.symbols[ r.fromSymbol ].scope.empty()
              && r.recv != RecvKind::FieldOfThis && r.recv != RecvKind::FieldOfVar && r.recv != RecvKind::SuperObj && !identityClaim
+             && !methodSetAll   // GO-DISPATCH: every implementor runs for some receiver, the caller's neighbour no likelier than another
              && !isJsTsLitRecv( r.recv ) && r.recv != RecvKind::JavaTypeCandidate && !nameOnly   // FE-B: a name-only call keeps every candidate
              && rustPath != ReceiverEvidence::PathOwners::Split   // RUST-PATH-OWNER: same-named types the path cannot tell apart are a genuine split (#74)
              && !templateFamily )   // QUAL-NS-CALL-BIND F4: which member of a template family a dependent `Traits<T>::f()` reaches is T's to say, not locality's
@@ -3212,8 +3604,16 @@ struct ResolveWorker : ResolveRefs
             // below to set the edge's kEdgeMarkSplit. One predicate, two granularities — the per-symbol count and the per-edge
             // marks are derived from one decision, so the biconditional the gate asserts (a symbol carries amb= iff
             // at least one of its edges carries prov="split") holds by construction rather than by agreement.
+            if( subscript && !keepsPropertyGetter( site, nameOnly ) )
+            {
+                disposition = CallDisposition::Undefined;
+                continue;
+            }
+
             bool splitPick = false;
-            if( !scipPinned && !bindingPinned )   // a SCIP-pinned call is PRECISE — never an ambiguity clue (that is the whole point).
+            // a SCIP-pinned call is PRECISE — never an ambiguity clue (that is the whole point); nor is a Go method-set dispatch: every
+            // target runs for some receiver, by the language's own rule (GO-DISPATCH)
+            if( !scipPinned && !bindingPinned && !methodSetAll )
             {
                 std::uint32_t pickTargets = 0;   // non-self tier survivors = EXACTLY the targets the 1/k edge split spans
                 for( NodeId c : tier )
@@ -3227,6 +3627,7 @@ struct ResolveWorker : ResolveRefs
                 {
                     ++out.ambOut[r.fromSymbol];
                     splitPick = true;
+                    noteSplit( r, tier, nameOnly, pickTargets );
                 }
             }
             // A4-R5 provenance (visible today, no serialize change): a cross-language binding edge is resolved via a
@@ -3278,8 +3679,12 @@ struct ResolveWorker : ResolveRefs
                 // rules below cannot append more candidates, and on the ES-import path it says nothing about
                 // which stage decided. Reporting `receiver-rule` for a module binding — no receiver, no type,
                 // no include graph — is exactly the mislabel this census exists to prevent.
-                const PinDecision d = classifyPin( scipPinned, bindingPinned, importPinned, nReal, canonical,
-                                                   narrowed && !importPinned, censusCone, censusArity, censusLocality );
+                PinDecision d = classifyPin( scipPinned && !torchOpPinned, bindingPinned, importPinned, nReal, canonical,
+                                             narrowed && !importPinned, censusCone, censusArity, censusLocality );
+                if( methodSetAll && d.mech == PinMech::Split )
+                {
+                    d.mech = PinMech::Dispatch;   // GO-DISPATCH: every target proven by the method-set rule, never a split
+                }
                 out.census.addRow( r.fromSymbol, r.calleeName, d.mech, d.flags, censusPreS6c, nReal, r.line );
                 for( NodeId to : tier )
                 {
@@ -3352,7 +3757,7 @@ struct ResolveWorker : ResolveRefs
             // target is the caller) types nothing: a floor.
             // A Rust module path (`model::load()`) is a qualifier the canonical tier cannot place but the crate layout can.
             const bool evidenced = scipPinned || canonical || narrowed || importPinned || languageLookupProved || ( hedgeEligible && !nameOnly );
-            if( !callResultAt.empty() && nReal == 1 && !nameOnly && !splitPick && !bindingPinned && !subscript && !ifaceImpl )   // L6: one implementor in the tree types nothing
+            if( ( !callResultAt.empty() || recvEv.pythonChainsAny() ) && nReal == 1 && !nameOnly && !splitPick && !bindingPinned && !subscript && !ifaceImpl )   // L6: one implementor in the tree types nothing
             {
                 for( NodeId to : tier )
                 {
@@ -3374,6 +3779,23 @@ struct ResolveWorker : ResolveRefs
     // them after the workers are gone. Called once, when the range ends.
     void collectStats()
     {
+        if( nameHistOn )
+        {
+            for( const auto& [ caller, site ] : out.unresolvedSites )
+            {
+                const Reference& r = ing.references[ site ];
+                NameResolveHist& h = out.nameHist[ std::string_view( r.calleeName ) ];
+                ++h.unres;
+                h.unresFromLangs |= 1u << static_cast<std::uint32_t>( r.lang );
+                if( const auto it = byName.find( r.calleeName.str() ); it != byName.end() )
+                {
+                    for( const NodeId c : it->second )
+                    {
+                        h.unresDefLangs |= 1u << static_cast<std::uint32_t>( symLang[ c ] );
+                    }
+                }
+            }
+        }
         ResolveStats& t = out.stats;
         t.elementCalls = aliasWalk.elementCalls;  t.elementPushes = aliasWalk.elementPushes;
         t.elements     = aliasWalk.elements;      t.depthCut      = aliasWalk.depthCut.walks;
@@ -3396,6 +3818,38 @@ struct ResolveWorker : ResolveRefs
         t.reachAsks      = reachOutside.asks;       t.reachKept = reachOutside.kept;
         t.ladderSites    = ladderSites;             t.ladderCands = ladderCands;         t.ladderGrouped = ladderGrouped;
         t.ladderScopeAsks = ladderScopeAsks;        t.ladderScopeReads = ladderScopeReads;
+        t.ladderByFile    = ladderByFile;
+        if( nameHistOn )
+        {
+            langCandMemoSize( t );   // a walk over the memo: RIPWIRE_STATS only
+        }
+    }
+    // RESOLVER-LADDER: what langCandMemo holds when the range ends (its peak: it only grows) — entries, filled lists, and
+    // bytes: the entries plus each list's ids, groups and file runs, by capacity
+    void langCandMemoSize( ResolveStats& t ) const
+    {
+        std::size_t bytes = langCandMemo.size() * ( sizeof( const void* ) + sizeof( NameLangCandidates ) );
+        std::size_t lists = 0;
+        for( const auto& [ key, memo ] : langCandMemo )
+        {
+            for( const LangCandidates& c : memo.byLang )
+            {
+                lists += c.ids.capacity() > 0 ? 1u : 0u;
+                bytes += c.ids.capacity() * sizeof( NodeId );
+                if( c.ladder != nullptr )
+                {
+                    bytes += sizeof( LadderGroups ) + ( c.ladder->freeAt.capacity() + c.ladder->ownedAt.capacity() ) * sizeof( std::uint32_t );
+                }
+                if( c.runs != nullptr )
+                {
+                    bytes += sizeof( FileRuns ) + ( c.runs->files.capacity() + c.runs->start.capacity() ) * sizeof( std::uint32_t ) + c.runs->dts.capacity();
+                }
+            }
+        }
+        t.memoNames = langCandMemo.size();
+        t.memoLists = lists;
+        t.memoBytes = bytes;
+        t.memoMaxBytes = bytes;
     }
 };
 
@@ -3753,6 +4207,72 @@ struct ResolveMemoBuilds   // `[mem] memo_builds`: times each shared whole-table
 {
     std::size_t canonSplit = 0, javaCanonSplit = 0, baseEdges = 0, javaMembers = 0, ownerClassBit = 0;
 };
+// RESOLVER-LADDER stage 0: the per-name histogram, top kNameHistTop names by split calls, by unresolved calls and by ladder
+// asks, plus the split totals. Ties break by name, so the lines are the same at any worker count. The lines ride the `[mem]`
+// family with the other resolve-phase counters: they print only on a call that resolved, and a call served from the cache
+// resolves nothing, so the stats lines outside `[mem]` stay the same cold and warm (qdtype3oncecheck D, ladderlocalcheck W).
+inline void reportNameHist( std::span<const ResolveOut> outs )
+{
+    constexpr std::size_t kNameHistTop = 15;
+    HashMap<std::string_view, NameResolveHist> all;
+    for( const ResolveOut& o : outs )
+    {
+        for( const auto& [ name, h ] : o.nameHist )
+        {
+            all[ name ].add( h );
+        }
+    }
+    std::vector<std::pair<std::string_view, const NameResolveHist*>> rows;
+    rows.reserve( all.size() );
+    NameResolveHist total;
+    for( const auto& [ name, h ] : all )
+    {
+        rows.emplace_back( name, &h );
+        total.add( h );
+    }
+    const auto langList = []( std::uint32_t bits )
+    {
+        std::string s;
+        for( std::uint32_t k = 0; k < 32; ++k )
+        {
+            if( ( bits >> k & 1u ) != 0 )
+            {
+                s.append( s.empty() ? "" : "," ).append( langTag( Lang( k ) ) );
+            }
+        }
+        return s.empty() ? std::string( "-" ) : s;
+    };
+    const auto top = [ & ]( auto key, auto print )
+    {
+        std::sort( rows.begin(), rows.end(), [ & ]( const auto& a, const auto& b )
+        {
+            const auto ka = key( *a.second ), kb = key( *b.second );
+            return ka != kb ? ka > kb : a.first < b.first;
+        } );
+        for( std::size_t i = 0; i < rows.size() && i < kNameHistTop && key( *rows[ i ].second ) > 0; ++i )
+        {
+            print( i + 1, rows[ i ].first, *rows[ i ].second );
+        }
+    };
+    rw::emitTo( stderr, "[mem] name_hist amb_total sites={} same_file={} imported={} same_dir={} member={} receiver_known={} name_only={} targets={} names={}\n", total.amb,
+                total.ambSameFile, total.ambImported, total.ambSameDir, total.ambMember, total.ambRecvKnown, total.ambNameOnly, total.ambTargets,
+                std::ranges::count_if( rows, []( const auto& r ) { return r.second->amb > 0; } ) );
+    top( []( const NameResolveHist& h ) { return std::uint64_t( h.amb ); }, [ & ]( std::size_t k, std::string_view n, const NameResolveHist& h )
+    {
+        rw::emitTo( stderr, "[mem] name_hist amb_top rank={} name={} sites={} same_file={} imported={} same_dir={} member={} receiver_known={} name_only={} targets={}\n", k, n, h.amb,
+                    h.ambSameFile, h.ambImported, h.ambSameDir, h.ambMember, h.ambRecvKnown, h.ambNameOnly, h.ambTargets );
+    } );
+    rw::emitTo( stderr, "[mem] name_hist unres_total sites={}\n", total.unres );
+    top( []( const NameResolveHist& h ) { return std::uint64_t( h.unres ); }, [ & ]( std::size_t k, std::string_view n, const NameResolveHist& h )
+    {
+        rw::emitTo( stderr, "[mem] name_hist unres_top rank={} name={} sites={} from={} defs_in={}\n", k, n, h.unres, langList( h.unresFromLangs ), langList( h.unresDefLangs ) );
+    } );
+    top( []( const NameResolveHist& h ) { return h.ladderCands; }, [ & ]( std::size_t k, std::string_view n, const NameResolveHist& h )
+    {
+        rw::emitTo( stderr, "[mem] name_hist cands_top rank={} name={} sites={} cands={}\n", k, n, h.ladderSites, h.ladderCands );
+    } );
+}
+
 inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveMemoBuilds& memo )
 {
     if( !memstats::enabled() )
@@ -3782,8 +4302,11 @@ inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveM
     rw::emitTo( stderr, "[mem] subclass_walk clause_asks={} clause_reads={} levels={}\n", t.clauseAsks, t.clauseReads, t.levelsQueued );
     rw::emitTo( stderr, "[mem] memo_builds canon_split={} java_canon_split={} base_edges={} java_members={} owner_class_bit={}\n", memo.canonSplit,
                 memo.javaCanonSplit, memo.baseEdges, memo.javaMembers, memo.ownerClassBit );
-    rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={} scope_asks={} scope_reads={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped, t.ladderScopeAsks,
-                t.ladderScopeReads );
+    rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={} scope_asks={} scope_reads={} by_file={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped,
+                t.ladderScopeAsks, t.ladderScopeReads, t.ladderByFile );
+    rw::emitTo( stderr, "[mem] lang_cand_memo names={} lists={} kib={} worker_max_kib={} workers={}\n", t.memoNames, t.memoLists, t.memoBytes / 1024,
+                t.memoMaxBytes / 1024, outs.size() );
+    reportNameHist( outs );
 }
 
 // RESOLVE-SHARED-MEMOS (r1204 finding M-1): the whole-table memos every resolve worker reads, owned by buildGraph so they

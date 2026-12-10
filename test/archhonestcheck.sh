@@ -16,6 +16,7 @@
 #   (I) the root's graph_partial= stays single when a TS unresolved import already set it (xmllint refuses a duplicate)
 #   (J) every --arch exit path carries the root disclosure; the stderr floor line rides exactly when it fires
 #   (K) a no-edge language that DOES have an observed edge (Go across roots through go.mod replace) keeps its numbers + attribute
+#   The Go fixtures of (A)-(J), (M), (N) carry no go.mod: an in-module Go import is a file edge since GO-IDENTITY, a tree without one draws none
 #   (L) legends: compact defines the new attributes; the arch and deps comments carry the clause only when fired
 #   (M) fix round 1, C2: a no-edge file with no observed edge is out of BOTH system denominators (dep_files=, propagation_cost), counted in masked_files=
 #   (N) fix round 1, C3: --cochange, --impact (CLI, json, columnar, MCP) and --export=cc.json do not print a measured-looking zero for a no-edge file
@@ -67,7 +68,7 @@ put(){ mkdir -p "$( dirname "$1" )"; printf '%b' "$2" > "$1"; }
 mkfix(){ # lang dir
     local l="$1" d="$2"
     case "$l" in
-    go)    put "$d/go.mod" 'module example.com/m\n\ngo 1.21\n'
+    go)    # no go.mod: nothing places example.com/m/b in the tree, so the import draws no edge (a go.mod would: resolve.h appendGoPackageEdges)
            put "$d/a/a.go" 'package a\n\nimport "example.com/m/b"\n\ntype A struct{}\n\nfunc F() int { return b.G() }\n'
            put "$d/b/b.go" 'package b\n\ntype B struct{}\n\nfunc G() int { return 1 }\n' ;;
     java)  put "$d/a/A.java" 'package a;\n\nimport b.B;\n\npublic class A { int f() { return new B().g(); } }\n'
@@ -315,7 +316,7 @@ mkm(){ # lang dir : eleven single-file units in lang, plus a Ruby pair with one 
         if [ "$l" = go ]; then put "$d/p$i/p.go" "package p$i\n\nimport \"example.com/m/b\"\n\ntype P$i struct{}\n"
         else put "$d/p$i/p$i.py" "class P$i:\n    pass\n"; fi
     done
-    if [ "$l" = go ]; then put "$d/go.mod" 'module example.com/m\n\ngo 1.21\n'; put "$d/a/a.go" 'package a\n\ntype A struct{}\n'; put "$d/b/b.go" 'package b\n\ntype B struct{}\n'
+    if [ "$l" = go ]; then put "$d/a/a.go" 'package a\n\ntype A struct{}\n'; put "$d/b/b.go" 'package b\n\ntype B struct{}\n'
     else put "$d/a/a.py" 'class A:\n    pass\n'; put "$d/b/b.py" 'class B:\n    pass\n'; fi
     put "$d/t/t.rb" "require_relative 'lib/h'\nclass T; end\n"; put "$d/t/lib/h.rb" 'class H; end\n'
 }

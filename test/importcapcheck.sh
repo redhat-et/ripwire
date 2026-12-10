@@ -834,7 +834,18 @@ printf 'package main\n\nfunc a() {\n\timport "inbody"\n}\n' > "$GO/cmd/nested.go
 
 "$BIN" "$GO" --deps --no-cache > "$TMP/go.xml" 2>/dev/null
 grep -o '<f p="[^"]*"\|<inc t="[^"]*"' "$TMP/go.xml" > "$TMP/go.rows"
+# main.go's in-module import (example.com/app/pkg/util) and its ./replaced replace are file edges since GO-IDENTITY
+# (resolve.h appendGoPackageEdges): both targets carry a row, and main.go's rows rank first. The Include rows are unchanged.
 cat > "$TMP/go.want" <<'GOWANT'
+<f p="pkg/util/util.go"
+<f p="replaced/ext.go"
+<f p="main.go"
+<inc t="&quot;fmt&quot;"
+<inc t="f2 &quot;os&quot;"
+<inc t=". &quot;strings&quot;"
+<inc t="_ &quot;embed&quot;"
+<inc t="(&#10;&#9;&quot;example.com/app/pkg/util&quot;&#10;&#9;alias &quot;example.com/ext&quot;&#10;&#9;. &quot;math&quot;&#10;&#9;_ &quot;net/http/pprof&quot;&#10;&#9;&quot;strconv&quot;"
+<inc t="&quot;C&quot;"
 <f p="cmd/broken.go"
 <inc t="b( {&#10;import &quot;after/error&quot;"
 <f p="cmd/err.go"
@@ -849,13 +860,6 @@ cat > "$TMP/go.want" <<'GOWANT'
 <inc t="&quot;é世界/pkg&quot;"
 <inc t="&quot;z&quot;"
 <inc t="(&quot;é世界/pkg/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-<f p="main.go"
-<inc t="&quot;fmt&quot;"
-<inc t="f2 &quot;os&quot;"
-<inc t=". &quot;strings&quot;"
-<inc t="_ &quot;embed&quot;"
-<inc t="(&#10;&#9;&quot;example.com/app/pkg/util&quot;&#10;&#9;alias &quot;example.com/ext&quot;&#10;&#9;. &quot;math&quot;&#10;&#9;_ &quot;net/http/pprof&quot;&#10;&#9;&quot;strconv&quot;"
-<inc t="&quot;C&quot;"
 GOWANT
 
 # ── arm 14: the Go capture is COMPILED IN ─────────────────────────────────────────────────────────────

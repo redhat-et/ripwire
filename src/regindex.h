@@ -52,7 +52,7 @@
 #include "model.h"
 #include "nextverb.h"         // nextAttrXml / nextFlag — the capped row's shell-safe follow-up
 #include "resolve.h"           // resolvePreciseInclude, resolvePythonModuleSuffix, lexicalNormalize — an import's module file
-#include "serialize.h"         // escapeXml
+#include "serialize.h"         // escapeXml, spliceBeforeSigsClose
 #include "infra/sortutil.h"   // svLess: the cut names are sorted and binary-searched
 #include "verbfs_slotreg_seam.h" // SLOTREG: a served index answers RegIndex::build from its record (src/verbfs_slotreg.h)
 
@@ -1049,14 +1049,7 @@ inline std::string renderRegRows( const IngestResult& ing, std::span<const NodeI
 // THE SPLICE: the <reg> rows go just inside the end of <sigs> (after the ranked rows they join). Returns the bytes added.
 inline std::size_t spliceRegRows( std::string& sigs, const IngestResult& ing, std::span<const NodeId> shownIds, std::string_view task )
 {
-    constexpr std::string_view kClose = "</sigs>";
-    if( !sigs.ends_with( kClose ) )
-    {
-        return 0;
-    }
-    const std::string rows = renderRegRows( ing, shownIds, task );
-    sigs.insert( sigs.size() - kClose.size(), rows );
-    return rows.size();
+    return spliceBeforeSigsClose( sigs, renderRegRows( ing, shownIds, task ) );
 }
 
 }   // namespace rw

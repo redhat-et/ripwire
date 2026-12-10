@@ -5,7 +5,7 @@
 # identity basis (quality.h computeHeadBasis) takes the HEAD snapshot from the working tree's own ingest, and
 # computeDelta then judges that SAME ingest. findClones, findClonesType3 and the construct re-parse are pure
 # functions of it, yet each ran twice: envoy spent two thirds of a 123 s call in two identical Type-3 passes and
-# timed out at 120 s. quality::TreePasses now computes them once per call and hands the value to every reader.
+# timed out at 120 s. quality::Facts now computes them once per call and hands the value to every reader.
 #
 # THE ARMS (each reads the count off the RIPWIRE_STATS line `ripwire: quality-passes type3_runs=N type3_pairs=P`):
 #   P   PREMISE — the fixture really holds a near-clone pair: type3_pairs >= 1 on every arm below, and the arm

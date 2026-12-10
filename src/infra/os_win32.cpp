@@ -2910,6 +2910,7 @@ static std::uint64_t commitCharge( bool peak )
 }
 void* vm_map( std::size_t bytes ) noexcept { return ::VirtualAlloc( nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE ); }
 void  vm_unmap( void* p, std::size_t ) noexcept { ::VirtualFree( p, 0, MEM_RELEASE ); }
+char* vm_discard( void*, void* end ) noexcept { return static_cast<char*>( end ); }
 const char* file_map( int fd, std::size_t bytes ) noexcept
 {
     const HANDLE file = reinterpret_cast<HANDLE>( ::_get_osfhandle( fd ) );

@@ -5,6 +5,7 @@
 
 #include "clones.h"     // cloneBodyKey — CLONES-PERSIST: the per-def clone key the cache carries
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
+#include "infra/tschildren.h" // ChildCursor — the RAII owner of a tree-sitter cursor
 #include "poolworkers.h" // rw::choosePoolWorkers — ONE statement of a pool's worker count: its knob, its work, its ceiling, its memory
 #include "memstats.h" // M0 MEM-STATS: RIPWIRE_STATS footprint readings at the pool join and after the cache write
 
@@ -135,6 +136,7 @@ struct RawFacts
     std::vector<RawRouteUse>  routeUses;   // B6.3: HTTP client-side calls (pre fromSymbol attribution)
     std::vector<ConstOpen>    constOpens;  // parser version 82: Ruby class/module opens (model.h ConstOpen)
     std::vector<ConstructHit> constructs;  // QD-CONSTRUCTS-AT-INGEST: --quality-delta construct hits (collectConstructHits)
+    std::vector<PrunedLexStats> prunedLex; // MINIFIED-NEUTRAL: the dropped minified-line defs' corpus statistics, one row per file
 };
 
 // A parsed-but-unqueried file waiting for the tags-query gate: owns its bytes and its TSTree until
@@ -239,6 +241,7 @@ inline std::size_t appendCacheHitFacts( FileFacts& hit, std::uint32_t fileId, In
     appendRelabelled( hit.routeUses, fileId, out.routeUses );     // B6.3
     appendRelabelled( hit.constOpens, fileId, out.constOpens );   // parser version 82
     appendRelabelled( hit.constructs, fileId, out.constructs );   // QD-CONSTRUCTS-AT-INGEST
+    appendRelabelled( hit.prunedLex, fileId, out.prunedLex );     // MINIFIED-NEUTRAL
     return growths;
 }
 
@@ -541,6 +544,271 @@ inline bool parseWorkerMayClaim( memguard::Watch& watch, bool reportFinished, un
     return !watch.isStopped() && ( t == 0 || !watch.oneWorkerOnly() );
 }
 
+// MINIFIED-LEX (owner 12-07: "drop minified symbols but keep the file listed"; 12-08: "yes, switch it to per-line"). On a
+// MINIFIED LINE (ingest_crawl.h minifiedLineSpans: long, packed code once its literals and comments are set aside) the nested
+// defs that start there go — a top-level def (no other def and no function of the file encloses it) stays, so an exported name
+// stays findable and its importers still resolve — with the references, binds and route uses on the line and the binds and
+// route uses inside a dropped def, all before the defs' lex stats are built. Every other line of the file is indexed in full.
+// vllm's swagger-ui-bundle.js nests ~6.8 K function scopes on one line: names like Mn/Re, ~46 K mostly name-only edges, and
+// ~450 MiB of nested subtoken rows that cost the cold peak and the blob. The file stays crawled, hashed, listed (--skipped
+// why=minified-suspect) and searchable by --grep. Also counted for RIPWIRE_STATS (`[mem] minified`).
+struct MinifiedPruneTotals
+{
+    std::atomic<std::size_t> files{ 0 }, defsDropped{ 0 }, refsDropped{ 0 }, bindsDropped{ 0 };
+};
+inline MinifiedPruneTotals& minifiedPruneTotals() noexcept
+{
+    static MinifiedPruneTotals totals;
+    return totals;
+}
+
+// The spans of the file's OUTERMOST function-boundary nodes (ingest_metrics.h isFunctionBoundaryKind: a function, method, lambda,
+// arrow, closure), ascending; the walk does not descend into one. A webpack bundle wraps its modules in anonymous arrows that
+// are no def of their own, so "no def encloses it" alone would keep every module-level function of the bundle as top-level.
+inline std::vector<std::pair<std::uint32_t, std::uint32_t>> outermostFunctionSpans( TSNode root )
+{
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> spans;
+    if( ts_node_is_null( root ) )
+    {
+        return spans;
+    }
+    ChildCursor   owner( root );   // RAII: the cursor is freed on every exit, a throwing visit included
+    TSTreeCursor& cursor = owner.cur;
+    bool          descend = true;
+    for( ;; )
+    {
+        if( descend && ts_tree_cursor_goto_first_child( &cursor ) )
+        {
+            const TSNode n = ts_tree_cursor_current_node( &cursor );
+            descend = !isFunctionBoundaryKind( ts_node_type( n ) );
+            if( !descend )
+            {
+                spans.emplace_back( ts_node_start_byte( n ), ts_node_end_byte( n ) );
+            }
+            continue;
+        }
+        while( !ts_tree_cursor_goto_next_sibling( &cursor ) )
+        {
+            if( !ts_tree_cursor_goto_parent( &cursor ) )
+            {
+                return spans;
+            }
+        }
+        const TSNode n = ts_tree_cursor_current_node( &cursor );
+        descend = !isFunctionBoundaryKind( ts_node_type( n ) );
+        if( !descend )
+        {
+            spans.emplace_back( ts_node_start_byte( n ), ts_node_end_byte( n ) );
+        }
+    }
+}
+
+// the last of the ascending byte spans that starts at or before `byte` (nullptr: none does)
+inline const std::pair<std::uint32_t, std::uint32_t>* spanStartingAtOrBefore( const std::vector<std::pair<std::uint32_t, std::uint32_t>>& spans,
+                                                                              std::uint32_t byte )
+{
+    const auto after = rw::sortutil::upperBound( spans.begin(), spans.end(), byte, std::less<>{},
+                                                 []( const std::pair<std::uint32_t, std::uint32_t>& span ) { return span.first; } );
+    return after == spans.begin() ? nullptr : &*( after - 1 );
+}
+
+// One flag per def of the file (index - firstNewDefIndex), 1 = NESTED: inside another def of the file, or strictly inside a
+// function-boundary node (a def that IS the function node, or that wraps it as `export function f` / `const f = () => …` does,
+// is not inside it). One node captured twice (identical spans) keeps both.
+inline std::vector<std::uint8_t> nestedDefFlags( const RawFacts& out, std::size_t firstNewDefIndex, TSNode root )
+{
+    // the file's defs by (start ascending, end descending): an enclosing def comes before everything it holds
+    std::vector<std::size_t> order;
+    for( std::size_t defIndex = firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
+    {
+        order.push_back( defIndex );
+    }
+    std::sort( order.begin(), order.end(), [ & ]( std::size_t a, std::size_t b )
+    {
+        const RawDef& da = out.defs[a];
+        const RawDef& db = out.defs[b];
+        return da.startByte != db.startByte ? da.startByte < db.startByte : ( da.endByte != db.endByte ? da.endByte > db.endByte : a < b );
+    } );
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>> fnSpans = outermostFunctionSpans( root );
+    const auto insideFunction = [ & ]( const RawDef& d )
+    {
+        const auto* span = spanStartingAtOrBefore( fnSpans, d.startByte );
+        return span != nullptr && d.startByte < span->second && d.endByte <= span->second
+            && !( d.startByte == span->first && d.endByte == span->second );
+    };
+    std::vector<std::uint8_t> nested( out.defs.size() - firstNewDefIndex, 0 );
+    std::uint32_t outerStart = 0, outerEnd = 0;
+    bool          haveOuter  = false;
+    for( const std::size_t defIndex : order )
+    {
+        const RawDef& d           = out.defs[defIndex];
+        const bool    sameSpan    = haveOuter && d.startByte == outerStart && d.endByte == outerEnd;
+        const bool    insideOuter = haveOuter && d.startByte >= outerStart && d.endByte <= outerEnd && !sameSpan;
+        if( insideOuter || insideFunction( d ) )
+        {
+            nested[ defIndex - firstNewDefIndex ] = 1;
+            continue;
+        }
+        outerStart = d.startByte;
+        outerEnd   = d.endByte;
+        haveOuter  = true;
+    }
+    return nested;
+}
+
+// the flagged defs' byte spans, merged, ascending
+inline std::vector<std::pair<std::uint32_t, std::uint32_t>> flaggedDefSpans( const std::vector<RawDef>& defs, std::size_t firstNewDefIndex,
+                                                                             const std::vector<std::uint8_t>& flags )
+{
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> spans;
+    for( std::size_t defIndex = firstNewDefIndex; defIndex < defs.size(); ++defIndex )
+    {
+        if( flags[ defIndex - firstNewDefIndex ] != 0 )
+        {
+            spans.emplace_back( defs[defIndex].startByte, defs[defIndex].endByte );
+        }
+    }
+    std::sort( spans.begin(), spans.end() );
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> merged;
+    for( const auto& [spanStart, spanEnd] : spans )
+    {
+        if( !merged.empty() && spanStart <= merged.back().second )
+        {
+            merged.back().second = std::max( merged.back().second, spanEnd );
+        }
+        else
+        {
+            merged.emplace_back( spanStart, spanEnd );
+        }
+    }
+    return merged;
+}
+
+// erase the flagged defs (from firstNewDefIndex on), keeping the rest in order; returns how many went
+inline std::size_t eraseFlaggedDefs( std::vector<RawDef>& defs, std::size_t firstNewDefIndex, const std::vector<std::uint8_t>& flags )
+{
+    std::size_t keptDefs = firstNewDefIndex;
+    for( std::size_t defIndex = firstNewDefIndex; defIndex < defs.size(); ++defIndex )
+    {
+        if( flags[ defIndex - firstNewDefIndex ] != 0 )
+        {
+            continue;
+        }
+        if( keptDefs != defIndex )
+        {
+            defs[keptDefs] = std::move( defs[defIndex] );
+        }
+        ++keptDefs;
+    }
+    const std::size_t dropped = defs.size() - keptDefs;
+    defs.resize( keptDefs );
+    return dropped;
+}
+
+// THE TEST SEAM: RIPWIRE_TEST_MINIFIED_DROPS (any non-empty value) prints one `[minified-drop] path:line name` stderr line per
+// def the per-line rule drops, so test/minifiedlexpeakcheck.sh arm RECALL can list them over real repos; the value `keep` lists
+// them and drops nothing, the no-minified-rule parse arm D compares a blob against.
+enum class MinifiedDropSeam : std::uint8_t { Off, List, ListAndKeep };
+inline MinifiedDropSeam minifiedDropSeam() noexcept
+{
+    static const MinifiedDropSeam seam = []
+    {
+        const char* const value = std::getenv( "RIPWIRE_TEST_MINIFIED_DROPS" );
+        if( value == nullptr || *value == '\0' )
+        {
+            return MinifiedDropSeam::Off;
+        }
+        return std::string_view( value ) == "keep" ? MinifiedDropSeam::ListAndKeep : MinifiedDropSeam::List;
+    }();
+    return seam;
+}
+
+inline bool insideSpans( const ByteSpans& spans, std::uint32_t byte )
+{
+    const auto* span = spanStartingAtOrBefore( spans, byte );
+    return span != nullptr && byte < span->second;
+}
+
+// One parsed file as the minified-line prune sees it: its defs are out.defs[firstNewDefIndex..]; `path` names it for the test seam alone.
+struct MinifiedPruneFile
+{
+    std::uint32_t    fileId           = 0;
+    std::size_t      firstNewDefIndex = 0;
+    TSNode             root{};
+    const std::string& bytes;
+    std::string_view   path;
+};
+
+// MINIFIED-NEUTRAL (owner 12-08, option B): the flagged defs leave the index, but not --for's corpus statistics. Their count,
+// summed length and per-subtoken document frequency ride the file as one PrunedLexStats row (model.h; lexindex.h
+// FileDefLexStats::prunedStats), so BM25 ranks every kept unit exactly as it did with them indexed. Built here, while the
+// file's bytes are in memory, before the defs go.
+inline void notePrunedDefStats( RawFacts& out, const MinifiedPruneFile& file, const std::vector<std::uint8_t>& dropDef )
+{
+    std::vector<FileDefLexStats::PrunedDef> pruned;
+    for( std::size_t defIndex = file.firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
+    {
+        if( dropDef[ defIndex - file.firstNewDefIndex ] != 0 )
+        {
+            const RawDef& d = out.defs[defIndex];
+            pruned.push_back( { d.startByte, d.endByte, d.name } );
+        }
+    }
+    if( pruned.empty() )
+    {
+        return;
+    }
+    FileDefLexStats                       walk;
+    HashMap<std::uint64_t, std::uint32_t> scratch;
+    walk.reset( file.bytes );
+    PrunedLexStats stats = walk.prunedStats( file.bytes, pruned, scratch );
+    stats.fileId         = file.fileId;
+    out.prunedLex.push_back( std::move( stats ) );
+}
+
+// The file's facts on its minified lines (above): call only when its health holds some (hasMinifiedLines).
+inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file, const ByteSpans& minifiedLines )
+{
+    std::vector<std::uint8_t> dropDef = nestedDefFlags( out, file.firstNewDefIndex, file.root );
+    for( std::size_t defIndex = file.firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
+    {
+        std::uint8_t& drop = dropDef[ defIndex - file.firstNewDefIndex ];
+        drop = std::uint8_t( drop != 0 && insideSpans( minifiedLines, out.defs[defIndex].startByte ) );
+        if( drop != 0 && minifiedDropSeam() != MinifiedDropSeam::Off )
+        {
+            rw::emitTo( stderr, "[minified-drop] {}:{} {}\n", file.path, out.defs[defIndex].line, out.defs[defIndex].name );
+        }
+    }
+    if( minifiedDropSeam() == MinifiedDropSeam::ListAndKeep )
+    {
+        return;
+    }
+    notePrunedDefStats( out, file, dropDef );
+    const std::uint32_t fileId  = file.fileId;
+    const ByteSpans     dropped = flaggedDefSpans( out.defs, file.firstNewDefIndex, dropDef );
+    const auto          deadAt  = [ & ]( std::uint32_t byte ) { return insideSpans( minifiedLines, byte ) || insideSpans( dropped, byte ); };
+    const std::size_t defsDropped  = eraseFlaggedDefs( out.defs, file.firstNewDefIndex, dropDef );
+    const std::size_t refsDropped  = std::erase_if( out.refs, [ & ]( const RawRef& r ) { return r.fileId == fileId && insideSpans( minifiedLines, r.startByte ); } );
+    const std::size_t bindsDropped = std::erase_if( out.binds, [ & ]( const RawBind& b ) { return b.fileId == fileId && deadAt( b.startByte ); } );
+    std::erase_if( out.routeUses, [ & ]( const RawRouteUse& u ) { return u.fileId == fileId && deadAt( u.startByte ); } );
+
+    MinifiedPruneTotals& totals = minifiedPruneTotals();
+    totals.files.fetch_add( 1, std::memory_order_relaxed );
+    totals.defsDropped.fetch_add( defsDropped, std::memory_order_relaxed );
+    totals.refsDropped.fetch_add( refsDropped, std::memory_order_relaxed );
+    totals.bindsDropped.fetch_add( bindsDropped, std::memory_order_relaxed );
+}
+
+// the parse pool's one call: only a file whose health counted minified lines pays for finding them again
+inline void pruneMinifiedLinesOf( RawFacts& out, const FileHealth& health, Lang lang, const MinifiedPruneFile& file )
+{
+    if( !hasMinifiedLines( health ) )
+    {
+        return;
+    }
+    pruneMinifiedLineFacts( out, file, minifiedLineSpans( file.root, file.bytes, lang ) );
+}
+
 inline void runParseWorker( ParsePoolShared& sh, unsigned t )
 {
     IngestFileScan& scan = sh.scan;
@@ -563,6 +831,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
     // stats (lexindex.h). Rich ingests only; a def's stats ride the RawDef through dedup/sort/cache
     // so alignment with the eventual Symbol is free. scratch is reused across defs (no rehash churn).
     HashMap<std::uint64_t, std::uint32_t> lexScratch;
+    FileDefLexStats                       fileLex;   // MINIFIED-LEX: per-file token walk the defs' stats are summed from
     if( sh.captureValueUses )
     {
         lexScratch.reserve( 1024 );
@@ -584,10 +853,16 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
         {
             return;
         }
+        if( firstNewDefIndex >= defs.size() )
+        {
+            return;
+        }
+        fileLex.reset( fileBytes );   // MINIFIED-LEX: the file walked once, every def summed from it (lexindex.h FileDefLexStats)
         for( std::size_t defIndex = firstNewDefIndex; defIndex < defs.size(); ++defIndex )
         {
-            buildDefLexStats( fileBytes, defs[ defIndex ].startByte, defs[ defIndex ].endByte, lexScratch, defs[ defIndex ].lex );
+            fileLex.build( fileBytes, defs[ defIndex ].startByte, defs[ defIndex ].endByte, lexScratch, defs[ defIndex ].lex );
         }
+        fileLex.trim();
     };
 
     constexpr std::size_t kMaxPendingParsedFiles = 4;
@@ -622,6 +897,8 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                                           out.refs, tagsShortfall );
                 } );
                 notePartialExtract( scan, pending.fileId, tagsShortfall, pending.bytes.size() );
+                pruneMinifiedLinesOf( out, scan.health[ pending.fileId ], pending.le->lang,
+                                      { pending.fileId, firstNewDefIndex, root, pending.bytes, sh.files[ pending.fileId ] } );   // MINIFIED-LEX: before the defs' lex stats
                 finishNewDefs( out.defs, firstNewDefIndex, pending.bytes );   // B0.2: bytes still in memory
                 ts_tree_delete( pending.tree );
                 pending.tree = nullptr;
@@ -842,6 +1119,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
 
                 // §L1 — before `bytes` can be moved below. May swap `tree` for the member-macro re-parse (macroreparse.h).
                 scan.health[ fileId ] = measureHealthAdoptingMemberMacroReparse( pg.p, le->lang, bytes, tree, macroWork );
+                scan.health[ fileId ].minifiedLineBytes = minifiedLineBytesOf( ts_tree_root_node( tree.get() ), bytes, le->lang );   // MINIFIED-LEX
                 const TSNode root = ts_tree_root_node( tree.get() );
                 // #72 follow-up: ONE preprocdead.h walk per file, shared by both capture drivers. It must
                 // be taken from the ADOPTED tree (the member-macro re-parse may have swapped it just
@@ -879,6 +1157,8 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                                           out.refs, shortfall );
                 } );
                 notePartialExtract( scan, fileId, shortfall, bytes.size() );
+                pruneMinifiedLinesOf( out, scan.health[ fileId ], le->lang,
+                                      { static_cast<std::uint32_t>( fileId ), firstNewDefIndex, root, bytes, path } );   // MINIFIED-LEX: before the defs' lex stats
                 finishNewDefs( out.defs, firstNewDefIndex, bytes );   // B0.2: bytes still in memory
             }
         }
@@ -1056,9 +1336,11 @@ inline RawFacts mergeThreadFacts( std::vector<RawFacts>& tFacts )
     mergeFamily( tFacts, &RawFacts::routeUses, raw.routeUses );
     mergeFamily( tFacts, &RawFacts::constOpens, raw.constOpens );
     mergeFamily( tFacts, &RawFacts::constructs, raw.constructs );
+    mergeFamily( tFacts, &RawFacts::prunedLex, raw.prunedLex );
     orderByFile( raw.incs );
     orderByFile( raw.constOpens );
     orderByFile( raw.constructs );
+    orderByFile( raw.prunedLex );
     return raw;
 }
 
@@ -1351,6 +1633,15 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         // alive needlessly raises the cold-run peak on large trees.
         std::vector<RawFacts>().swap( tFacts );
         memstats::mark( "pool-join" );   // M0 MEM-STATS: the merged families, per-thread storage released (src/memstats.h)
+        if( memstats::enabled() )        // MINIFIED-LEX: defs whose subtoken stats came from the one file walk, and those that walked their own spans
+        {
+            rw::emitTo( stderr, "[mem] def_lex served={} fallback={}\n", FileDefLexStats::servedTotal.load( std::memory_order_relaxed ),
+                        FileDefLexStats::fallbackTotal.load( std::memory_order_relaxed ) );
+            const MinifiedPruneTotals& pruned = minifiedPruneTotals();
+            rw::emitTo( stderr, "[mem] minified files={} defs_dropped={} refs_dropped={} binds_dropped={}\n", pruned.files.load( std::memory_order_relaxed ),
+                        pruned.defsDropped.load( std::memory_order_relaxed ), pruned.refsDropped.load( std::memory_order_relaxed ),
+                        pruned.bindsDropped.load( std::memory_order_relaxed ) );
+        }
 
         // P1-15: the SAME drift count, carried out of the function instead of only to stderr. The MCP
         // server discloses it per incremental pass (`_reingest`), which it could not do from an env-gated
@@ -1383,7 +1674,7 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         if( !parseCut && !cacheFile.empty() && dirty.load() )
         {
             forgetNestRefusalsForCache( scan );   // a refused file is written UNKNOWN, so a warm run re-refuses it (ingest_prewarm.h)
-            const CacheSaveFacts saved = saveCache( std::string( cacheFile ), rootDir, result.files, scan.hash, scan.statSize, scan.statMtime, scan.statCtime, scan.health, raw.defs, raw.refs, raw.incs, raw.binds, raw.ffis, raw.routeDefs, raw.routeUses, raw.constOpens, { raw.constructs, scan.constructsKnown } );
+            const CacheSaveFacts saved = saveCache( std::string( cacheFile ), rootDir, result.files, scan.hash, scan.statSize, scan.statMtime, scan.statCtime, scan.health, raw.defs, raw.refs, raw.incs, raw.binds, raw.ffis, raw.routeDefs, raw.routeUses, raw.constOpens, { raw.constructs, scan.constructsKnown }, raw.prunedLex );
             memstats::mark( "save-cache" );   // M0: peak_mib holds the cache blob's own peak (card C1)
             if( savedOut != nullptr )
             {

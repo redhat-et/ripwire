@@ -14,11 +14,16 @@
 
 #include "model.h"
 #include "infra/hashutil.h"   // fnv1aMultiply — the same sanitizer-clean modulo-2^64 FNV family as the cache hashes
+#include "infra/sortutil.h"  // findSorted — lexTokenIdOf, the house ordered search
 #include "infra/strkern.h"   // classMasks — THE byte-parallel character-class kernel the walk below is built on
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <numeric>   // std::partial_sum — prunedStats's occurrence table
+#include <span>
 #include <cstdint>
+#include <cstdlib>   // std::getenv — FileDefLexStats's test seam
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,6 +35,9 @@ namespace rw
 // are shared because the index-time builder must weigh doc/body EXACTLY like the query-time scan).
 inline constexpr int kLexWeightDoc  = 2;
 inline constexpr int kLexWeightBody = 1;
+// the NAME field's weight (lexical.h pass 1): shared since MINIFIED-NEUTRAL, whose index-time PrunedLexStats counts a dropped
+// def's name into the document length exactly as the query-time scan would have.
+inline constexpr int kLexWeightName = 3;
 
 // per-FILE subtoken pre-filter signature (B0.1): one bit per subtoken hash over the file's doc/body
 // fields. No false negatives — a clear bit proves NO symbol in the file contains that subtoken, so the
@@ -42,25 +50,21 @@ inline constexpr std::size_t   lexSigWord( std::uint64_t hash ) noexcept { retur
 // a * continuation line), returning the byte where that doc-comment begins. So [docCommentStart, endByte)
 // covers doc-comment + signature + body — the text we index so a query matches intent + behavior, not just
 // the name. Bounded at 16 lines; stops at the first non-comment line (no bridging across blank gaps).
-inline std::size_t docCommentStart( const std::string& src, std::size_t defStart ) noexcept
+// `lineStartOf( pos )` is the start of the line holding byte pos (the byte after the last '\n' before it, or 0):
+// docCommentStart scans back for it, FileDefLexStats reads it from a line table — the scan is O(line) per def, which on
+// a one-line minified bundle is O(file) per def.
+template<class LineStartFn>
+inline std::size_t docCommentStartVia( const std::string& src, std::size_t defStart, LineStartFn&& lineStartOf ) noexcept
 {
     if( defStart > src.size() )
     {
         defStart = src.size();
     }
-    std::size_t ls = defStart;
-    while( ls > 0 && src[ls - 1] != '\n' )
-    {
-        --ls; // start of the def's own line
-    }
+    std::size_t ls = lineStartOf( defStart ); // start of the def's own line
     for( int guard = 0; guard < 16 && ls > 0; ++guard )     // up to 16 preceding comment lines
     {
         const std::size_t pe = ls - 1;                      // '\n' ending the previous line
-        std::size_t       ps = pe;
-        while( ps > 0 && src[ps - 1] != '\n' )
-        {
-            --ps; // start of the previous line
-        }
+        const std::size_t ps = lineStartOf( pe );           // start of the previous line
         std::size_t t = ps;
         while( t < pe && ( src[t] == ' ' || src[t] == '\t' ) )
         {
@@ -75,6 +79,18 @@ inline std::size_t docCommentStart( const std::string& src, std::size_t defStart
         ls = ps;
     }
     return ls;
+}
+
+inline std::size_t docCommentStart( const std::string& src, std::size_t defStart ) noexcept
+{
+    return docCommentStartVia( src, defStart, [ & ]( std::size_t pos ) noexcept
+    {
+        while( pos > 0 && src[pos - 1] != '\n' )
+        {
+            --pos;
+        }
+        return pos;
+    } );
 }
 
 // ASCII lowercase for one already-classified token byte. The tokenizer's consumers all need it and none
@@ -246,6 +262,14 @@ inline std::uint64_t lexSubtokenHash( const char* tok, std::size_t tokLen ) noex
     return h;
 }
 
+// OPENCLAW-SNAP: the dictionary index of subtoken hash `hash` (IngestResult::lexTokenDict, ascending), or -1 when no stored row
+// holds it — then no row can match it either.
+inline std::int64_t lexTokenIdOf( std::span<const std::uint64_t> dict, std::uint64_t hash ) noexcept
+{
+    const std::uint64_t* const at = rw::sortutil::findSorted( dict, hash );
+    return at != nullptr ? std::int64_t( at - dict.data() ) : -1;
+}
+
 // per-definition persisted lexical statistics (B0.2) — SoA pair arrays sorted by hash (deterministic
 // regardless of accumulation order), plus the weighted doc/body token count (the def's Pass-2 dl share).
 struct RawDefLex
@@ -338,6 +362,432 @@ inline void buildDefLexStats( const std::string& src, std::uint32_t startByte, s
         out.tokenTfs.push_back( scratch.find( hash )->second );
     }
 }
+
+// MINIFIED-LEX: every def of ONE file from a single tokenization of that file. buildDefLexStats walks each def's own spans,
+// so a file whose defs nest walks the same bytes once per enclosing def: a minified webpack bundle nests thousands of
+// function scopes on one line, and vllm's 1.5 MB swagger-ui-bundle.js spent ~25 s of one parse worker there (plus an
+// O(line) docCommentStart scan per def — O(file) on a one-line file). Here the file is walked ONCE into its >= 2-byte
+// tokens (start byte, dense id ranked by hash); a def's stats are then the tokens whose start lies in its fields, summed
+// into a per-id array, so the per-def cost is one array add per token instead of a classify + hash + hash-map add.
+//
+// SAME BYTES AS buildDefLexStats, by the boundary rule: a field [a, b) walked on its own yields exactly the whole-file
+// tokens that start inside it whenever no whole-file token crosses a or b — a byte on either side of each boundary is a
+// separator (or the boundary is the text's edge). The walk's only context is A[k-1], U[k-1] and L[k+1] (see THE ALGEBRA
+// above); at a clean boundary the field walk and the file walk read the same values there. A def with a boundary inside a
+// token (none was seen in the trees measured, but a grammar may produce one) takes buildDefLexStats itself.
+class FileDefLexStats
+{
+public:
+    // Tokenize `src` (the file the next defs come from). Cheap to call per file: the buffers keep their capacity.
+    void reset( const std::string& src )
+    {
+        tokStart_.clear();
+        tokId_.clear();
+        idHash_.clear();
+        newlines_.clear();
+        ids_.clear();
+        forEachLexSubtokenHashed( src, [ & ]( std::size_t tokStartByte, std::size_t tokEndByte, std::uint64_t tokenHash )
+        {
+            if( tokEndByte - tokStartByte < 2 )
+            {
+                return;
+            }
+            const auto [it, added] = ids_.try_emplace( tokenHash, std::uint32_t( idHash_.size() ) );
+            if( added )
+            {
+                idHash_.push_back( tokenHash );
+            }
+            tokStart_.push_back( std::uint32_t( tokStartByte ) );
+            tokId_.push_back( it->second );
+        } );
+        // rank the first-seen ids by hash, so ascending id IS ascending hash (the row order buildDefLexStats sorts to)
+        rankOf_.resize( idHash_.size() );
+        order_.resize( idHash_.size() );
+        for( std::uint32_t id = 0; id < order_.size(); ++id )
+        {
+            order_[id] = id;
+        }
+        std::sort( order_.begin(), order_.end(), [ & ]( std::uint32_t a, std::uint32_t b ) { return idHash_[a] < idHash_[b]; } );
+        for( std::uint32_t rank = 0; rank < order_.size(); ++rank )
+        {
+            rankOf_[ order_[rank] ] = rank;
+        }
+        for( std::uint32_t& id : tokId_ )
+        {
+            id = rankOf_[id];
+        }
+        std::sort( idHash_.begin(), idHash_.end() );
+        tf_.assign( idHash_.size(), 0u );
+        for( std::size_t k = 0; k < src.size(); ++k )
+        {
+            if( src[k] == '\n' )
+            {
+                newlines_.push_back( std::uint32_t( k ) );
+            }
+        }
+    }
+
+    // One def's stats, byte-identical to buildDefLexStats( src, startByte, endByte, scratch, out ) on the src reset() read.
+    void build( const std::string& src, std::uint32_t startByte, std::uint32_t endByte, HashMap<std::uint64_t, std::uint32_t>& scratch, RawDefLex& out )
+    {
+        const std::size_t bodyStart = std::min<std::size_t>( startByte, src.size() );
+        const std::size_t end       = std::min<std::size_t>( endByte, src.size() );
+        const std::size_t docStart  = docCommentStartVia( src, bodyStart, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
+        const bool hasDoc  = bodyStart > docStart;
+        const bool hasBody = end > bodyStart;
+        if( spansOnly_ || !fieldsWalkable( src, docStart, bodyStart, end ) )
+        {
+            ++fallbacks_;
+            buildDefLexStats( src, startByte, endByte, scratch, out );
+            return;
+        }
+        ++served_;
+        out.dlWeighted = 0;
+        touched_.clear();
+        if( hasDoc )
+        {
+            addField( docStart, bodyStart, std::uint32_t( kLexWeightDoc ), out );
+        }
+        if( hasBody )
+        {
+            addField( bodyStart, end, std::uint32_t( kLexWeightBody ), out );
+        }
+        std::sort( touched_.begin(), touched_.end() );
+        out.tokenHashes.resize( touched_.size() );
+        out.tokenTfs.resize( touched_.size() );
+        for( std::size_t k = 0; k < touched_.size(); ++k )
+        {
+            const std::uint32_t id = touched_[k];
+            out.tokenHashes[k] = idHash_[id];
+            out.tokenTfs[k]    = tf_[id];
+            tf_[id]            = 0;
+        }
+    }
+
+    // MINIFIED-NEUTRAL: what the defs the minified-line prune drops would have added to --for's BM25 corpus statistics had they
+    // been indexed (model.h PrunedLexStats), from the reset() walk of `src` — their count, their summed document length (name x3
+    // + doc x2 + body x1, the fields lexical.h weighs; the callee and path fields are the query's), and per subtoken hash the
+    // number of them that carry it in any of those fields. EXACTLY what one build() per def plus a hash-set union with the name
+    // would give, at a fraction of the cost: on a packed line every nested def's doc field is the line up to it, so their fields
+    // overlap almost wholly (vllm's swagger-ui-bundle.js: 6,757 defs, ~1.17 G weighted subtokens), and walking each would put
+    // back the ~25 s the per-file walk removed. Instead a def is the token-index interval [lo, hi) its fields cover, and the
+    // number of defs carrying token t is the defs less those that fall wholly inside a gap between two consecutive occurrences
+    // of t — one dominance count per gap (lo >= A, hi <= B), answered offline with a Fenwick tree in O((T + V + D) log T).
+    // A def whose field boundary falls inside a token walks its own spans (buildDefLexStats), as build() does; the test seam
+    // RIPWIRE_TEST_DEF_LEX_SPANS sends every def there, so a gate can compare the two (test/minifiedneutralcheck.sh arm X).
+    struct PrunedDef
+    {
+        std::uint32_t    startByte = 0;
+        std::uint32_t    endByte   = 0;
+        std::string_view name;
+    };
+    PrunedLexStats prunedStats( const std::string& src, std::span<const PrunedDef> defs, HashMap<std::uint64_t, std::uint32_t>& scratch ) const
+    {
+        PrunedLexStats out;
+        out.defCount = std::uint32_t( defs.size() );
+        const TokenOccurrences                               occ = occurrencesById();
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> intervals;   // the walked defs' fields, as [lo, hi) token indices
+        HashMap<std::uint64_t, std::uint32_t>                extraDf;     // the span-walked defs, and names outside their def's fields
+        std::vector<std::uint64_t>                           nameHashes;
+        RawDefLex                                            spans;
+        for( const PrunedDef& d : defs )
+        {
+            out.dlWeighted += nameSubtokenHashes( d.name, nameHashes ) * std::uint64_t( kLexWeightName );
+            const std::size_t bodyStart = std::min<std::size_t>( d.startByte, src.size() );
+            const std::size_t end       = std::min<std::size_t>( d.endByte, src.size() );
+            const std::size_t docStart  = docCommentStartVia( src, bodyStart, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
+            if( spansOnly_ || !fieldsWalkable( src, docStart, bodyStart, end ) )
+            {
+                buildDefLexStats( src, d.startByte, d.endByte, scratch, spans );
+                out.dlWeighted += spans.dlWeighted;
+                countUnion( spans.tokenHashes, nameHashes, extraDf );
+                continue;
+            }
+            const auto [lo, hi, dl] = walkedFields( docStart, bodyStart, end );
+            out.dlWeighted += dl;
+            intervals.emplace_back( lo, hi );
+            for( const std::uint64_t hash : nameHashes )
+            {
+                extraDf[hash] += occ.within( lexTokenIdOf( idHash_, hash ), lo, hi ) ? 0u : 1u;
+            }
+        }
+        mergeDocumentFrequencies( dfOverIntervals( intervals, occ ), extraDf, out );
+        return out;
+    }
+
+    // Give back a big file's buffers, so one large file does not pin its token arrays in the worker for the rest of the run.
+    void trim()
+    {
+        constexpr std::size_t kKeepTokens = std::size_t( 1 ) << 18;
+        if( tokStart_.capacity() > kKeepTokens )
+        {
+            std::vector<std::uint32_t>().swap( tokStart_ );
+            std::vector<std::uint32_t>().swap( tokId_ );
+            std::vector<std::uint64_t>().swap( idHash_ );
+            std::vector<std::uint32_t>().swap( newlines_ );
+            std::vector<std::uint32_t>().swap( tf_ );
+            std::vector<std::uint32_t>().swap( touched_ );
+            std::vector<std::uint32_t>().swap( rankOf_ );
+            std::vector<std::uint32_t>().swap( order_ );
+            HashMap<std::uint64_t, std::uint32_t>().swap( ids_ );
+        }
+    }
+
+    // What this process's builders did, summed as each one is destroyed (RIPWIRE_STATS `[mem] def_lex`, ingest_parsepool.h):
+    // defs served from the file walk, and defs that took buildDefLexStats because a field boundary fell inside a token.
+    static inline std::atomic<std::size_t> servedTotal{ 0 };
+    static inline std::atomic<std::size_t> fallbackTotal{ 0 };
+
+    FileDefLexStats() = default;
+    FileDefLexStats( const FileDefLexStats& ) = delete;
+    FileDefLexStats& operator=( const FileDefLexStats& ) = delete;
+    ~FileDefLexStats()
+    {
+        servedTotal.fetch_add( served_, std::memory_order_relaxed );
+        fallbackTotal.fetch_add( fallbacks_, std::memory_order_relaxed );
+    }
+
+private:
+
+    static bool isAlnumByte( char c ) noexcept
+    {
+        return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' );
+    }
+
+    // no token crosses byte x: x is an edge of the text, or a byte on either side of it is a separator
+    static bool cleanBoundary( const std::string& src, std::size_t x ) noexcept
+    {
+        return x == 0 || x >= src.size() || !isAlnumByte( src[x - 1] ) || !isAlnumByte( src[x] );
+    }
+
+    // a def's fields [docStart, bodyStart) and [bodyStart, end) read off the file walk: no whole-file token crosses a boundary
+    // either field has (else the def walks its own spans, buildDefLexStats)
+    static bool fieldsWalkable( const std::string& src, std::size_t docStart, std::size_t bodyStart, std::size_t end ) noexcept
+    {
+        const bool hasDoc  = bodyStart > docStart;
+        const bool hasBody = end > bodyStart;
+        return !( hasDoc && !cleanBoundary( src, docStart ) ) && !( ( hasDoc || hasBody ) && !cleanBoundary( src, bodyStart ) )
+            && !( hasBody && !cleanBoundary( src, end ) );
+    }
+
+    // the start of the line holding byte pos: the last '\n' strictly before pos, plus one — or 0 (docCommentStartVia's line table)
+    std::size_t lineStartAt( std::size_t pos ) const noexcept
+    {
+        const auto after = rw::sortutil::lowerBound( newlines_.begin(), newlines_.end(), std::uint32_t( pos ) );
+        return after == newlines_.begin() ? std::size_t( 0 ) : std::size_t( *( after - 1 ) ) + 1;
+    }
+
+    // each id's occurrences in the file walk, ascending token index (CSR: id's are at[ begin[id], begin[id + 1] ))
+    struct TokenOccurrences
+    {
+        std::vector<std::uint32_t> begin;
+        std::vector<std::uint32_t> at;
+
+        bool within( std::int64_t id, std::uint32_t lo, std::uint32_t hi ) const noexcept   // an occurrence in [lo, hi); id -1: never
+        {
+            if( id < 0 )
+            {
+                return false;
+            }
+            const auto first = at.begin() + begin[ std::size_t( id ) ];
+            const auto last  = at.begin() + begin[ std::size_t( id ) + 1 ];
+            const auto found = rw::sortutil::lowerBound( first, last, lo );
+            return found != last && *found < hi;
+        }
+    };
+    TokenOccurrences occurrencesById() const
+    {
+        TokenOccurrences occ;
+        occ.begin.assign( idHash_.size() + 1, 0 );
+        for( const std::uint32_t id : tokId_ )
+        {
+            ++occ.begin[ id + 1 ];
+        }
+        std::partial_sum( occ.begin.begin(), occ.begin.end(), occ.begin.begin() );
+        occ.at.resize( tokId_.size() );
+        std::vector<std::uint32_t> cursor( occ.begin.begin(), occ.begin.end() - 1 );
+        for( std::uint32_t k = 0; k < tokId_.size(); ++k )
+        {
+            occ.at[ cursor[ tokId_[k] ]++ ] = k;
+        }
+        return occ;
+    }
+
+    // a name's >= 2-byte subtoken hashes, distinct and ascending, into `hashes`; returns how many subtokens it has (the name
+    // field's length before the weight, repeats counted as lexical.h pass 1 counts them)
+    static std::uint64_t nameSubtokenHashes( std::string_view name, std::vector<std::uint64_t>& hashes )
+    {
+        hashes.clear();
+        forEachLexSubtokenHashed( name, [ & ]( std::size_t tokStartByte, std::size_t tokEndByte, std::uint64_t tokenHash )
+        {
+            if( tokEndByte - tokStartByte >= 2 )
+            {
+                hashes.push_back( tokenHash );
+            }
+        } );
+        const std::uint64_t subtokens = hashes.size();
+        std::sort( hashes.begin(), hashes.end() );
+        hashes.erase( std::unique( hashes.begin(), hashes.end() ), hashes.end() );
+        return subtokens;
+    }
+
+    // a walkable def's fields read off the file walk: [lo, hi) the token indices its doc and body cover together, and their
+    // weighted length (build()'s addField sums, without the per-token adds)
+    struct WalkedFields
+    {
+        std::uint32_t lo = 0, hi = 0;
+        std::uint64_t dl = 0;
+    };
+    WalkedFields walkedFields( std::size_t docStart, std::size_t bodyStart, std::size_t end ) const noexcept
+    {
+        const auto tokenIndexAt = [ & ]( std::size_t byte ) noexcept
+        {
+            return std::uint32_t( rw::sortutil::lowerBound( tokStart_.begin(), tokStart_.end(), std::uint32_t( byte ) ) - tokStart_.begin() );
+        };
+        const bool          hasDoc  = bodyStart > docStart;
+        const bool          hasBody = end > bodyStart;
+        const std::uint32_t docLo   = tokenIndexAt( docStart );
+        const std::uint32_t bodyLo  = tokenIndexAt( bodyStart );
+        const std::uint32_t bodyHi  = tokenIndexAt( end );
+        return { hasDoc ? docLo : bodyLo, hasBody ? bodyHi : bodyLo,
+                 ( hasDoc ? std::uint64_t( bodyLo - docLo ) * kLexWeightDoc : 0u ) + ( hasBody ? std::uint64_t( bodyHi - bodyLo ) * kLexWeightBody : 0u ) };
+    }
+
+    // one span-walked def: every hash of its doc/body row, and every name hash the row lacks, carried by one more def
+    static void countUnion( const std::vector<std::uint64_t>& rowHashes, const std::vector<std::uint64_t>& nameHashes, HashMap<std::uint64_t, std::uint32_t>& df )
+    {
+        for( const std::uint64_t hash : rowHashes )
+        {
+            ++df[hash];
+        }
+        for( const std::uint64_t hash : nameHashes )
+        {
+            df[hash] += rw::sortutil::binarySearch( rowHashes, hash ) ? 0u : 1u;
+        }
+    }
+
+    // the walked df (per id, ascending id = ascending hash) and the extra df (by hash) into out's ascending (hash, df) rows
+    void mergeDocumentFrequencies( const std::vector<std::uint32_t>& walkedDf, const HashMap<std::uint64_t, std::uint32_t>& extraDf, PrunedLexStats& out ) const
+    {
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> rows( extraDf.begin(), extraDf.end() );
+        for( std::size_t id = 0; id < walkedDf.size(); ++id )
+        {
+            rows.emplace_back( idHash_[id], walkedDf[id] );
+        }
+        std::sort( rows.begin(), rows.end() );
+        for( const auto& [hash, df] : rows )
+        {
+            if( df == 0 )
+            {
+                continue;
+            }
+            if( !out.tokenHashes.empty() && out.tokenHashes.back() == hash )
+            {
+                out.tokenDfs.back() += df;
+                continue;
+            }
+            out.tokenHashes.push_back( hash );
+            out.tokenDfs.push_back( df );
+        }
+    }
+
+    // per id, how many of the token-index intervals [lo, hi) hold at least one of its occurrences (occ): the
+    // intervals less those inside one gap (A, B) between consecutive occurrences — lo >= A and hi <= B, the gaps' A = previous
+    // occurrence + 1 (0 before the first) and B = next occurrence (the token count after the last). An interval holding none of
+    // the id's occurrences sits in exactly one such gap (an empty one too), and one holding any sits in none. Gaps by A
+    // descending, intervals entering a Fenwick tree over hi as their lo reaches A: each gap is one prefix count.
+    std::vector<std::uint32_t> dfOverIntervals( std::vector<std::pair<std::uint32_t, std::uint32_t>>& intervals, const TokenOccurrences& occ ) const
+    {
+        if( intervals.empty() )
+        {
+            return {};
+        }
+        const std::uint32_t tokenCount = std::uint32_t( tokStart_.size() );
+        const std::size_t   idCount    = idHash_.size();
+        struct Gap
+        {
+            std::uint32_t from, to, id;   // from = A, to = B
+        };
+        std::vector<Gap> gaps;
+        gaps.reserve( occ.at.size() + idCount );
+        for( std::uint32_t id = 0; id < idCount; ++id )
+        {
+            std::uint32_t from = 0;
+            for( std::uint32_t k = occ.begin[id]; k < occ.begin[ id + 1 ]; ++k )
+            {
+                gaps.push_back( { from, occ.at[k], id } );
+                from = occ.at[k] + 1;
+            }
+            gaps.push_back( { from, tokenCount, id } );
+        }
+        std::sort( gaps.begin(), gaps.end(), []( const Gap& a, const Gap& b ) { return a.from != b.from ? a.from > b.from : a.id < b.id; } );
+        std::sort( intervals.begin(), intervals.end(), std::greater<>{} );   // lo descending
+        std::vector<std::uint32_t> fenwick( std::size_t( tokenCount ) + 2, 0 );   // over hi + 1
+        const auto add = [ & ]( std::uint32_t hi ) noexcept
+        {
+            for( std::size_t x = std::size_t( hi ) + 1; x < fenwick.size(); x += x & ( ~x + 1 ) )
+            {
+                ++fenwick[x];
+            }
+        };
+        const auto atMost = [ & ]( std::uint32_t hi ) noexcept   // intervals entered so far with their hi <= `hi`
+        {
+            std::uint32_t n = 0;
+            for( std::size_t x = std::size_t( hi ) + 1; x > 0; x -= x & ( ~x + 1 ) )
+            {
+                n += fenwick[x];
+            }
+            return n;
+        };
+        std::vector<std::uint32_t> df( idCount, std::uint32_t( intervals.size() ) );
+        std::size_t                entered = 0;
+        for( const Gap& g : gaps )
+        {
+            for( ; entered < intervals.size() && intervals[entered].first >= g.from; ++entered )
+            {
+                add( intervals[entered].second );
+            }
+            df[ g.id ] -= atMost( g.to );
+        }
+        return df;
+    }
+
+    void addField( std::size_t fieldStart, std::size_t fieldEnd, std::uint32_t weight, RawDefLex& out )
+    {
+        const auto first = rw::sortutil::lowerBound( tokStart_.begin(), tokStart_.end(), std::uint32_t( fieldStart ) );
+        const auto last  = rw::sortutil::lowerBound( first, tokStart_.end(), std::uint32_t( fieldEnd ) );
+        const std::size_t lo = std::size_t( first - tokStart_.begin() );
+        const std::size_t hi = std::size_t( last - tokStart_.begin() );
+        for( std::size_t k = lo; k < hi; ++k )
+        {
+            const std::uint32_t id = tokId_[k];
+            if( tf_[id] == 0 )
+            {
+                touched_.push_back( id );
+            }
+            tf_[id] += weight;
+        }
+        out.dlWeighted += std::uint32_t( hi - lo ) * weight;
+    }
+
+    std::vector<std::uint32_t>             tokStart_;   // >= 2-byte tokens of the file, ascending start byte
+    std::vector<std::uint32_t>             tokId_;      // parallel: the token's id (rank of its hash in idHash_)
+    std::vector<std::uint64_t>             idHash_;     // the file's distinct token hashes, ascending
+    std::vector<std::uint32_t>             newlines_;   // byte offsets of '\n', ascending (docCommentStartVia's line table)
+    std::vector<std::uint32_t>             tf_;         // per id: the current def's weighted tf (all zero between defs)
+    std::vector<std::uint32_t>             touched_;    // ids the current def touched
+    std::vector<std::uint32_t>             rankOf_, order_;   // reset()'s ranking scratch
+    HashMap<std::uint64_t, std::uint32_t>  ids_;        // hash -> first-seen id, reset()'s only
+    std::size_t                            served_    = 0;
+    std::size_t                            fallbacks_ = 0;
+    // THE TEST SEAM: RIPWIRE_TEST_DEF_LEX_SPANS (any non-empty value) sends every def through buildDefLexStats's own spans,
+    // the builder this one replaced, so test/minifiedlexpeakcheck.sh arm B can compare the two blobs byte for byte.
+    bool spansOnly_ = []
+    {
+        const char* const seam = std::getenv( "RIPWIRE_TEST_DEF_LEX_SPANS" );
+        return seam != nullptr && *seam != '\0';
+    }();
+};
 
 
 }   // namespace rw

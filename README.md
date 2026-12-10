@@ -1298,6 +1298,17 @@ ripwire . --test-gate                              # before you commit: which te
 > **Written for your agent.** By default, every command prints compact XML sized for an AI agent to read, not for a person
 > scanning a terminal. Human-readable output is on the roadmap.
 
+### Cache
+
+ripwire keeps its index on disk: a parse cache and a warm snapshot per repository, in `$TMPDIR/ripwire` (else
+`$XDG_CACHE_HOME/ripwire`, else `/tmp/ripwire-<uid>`). A second run in the same place reuses both; on a 66k-file
+repository that's ~10 s instead of ~1.5-3 minutes. Run it on the same root spelling (`ripwire .` from the repository,
+or always the same absolute path) to keep hitting one snapshot. A multi-root run (`ripwire A B`) keeps one more
+snapshot, of the merged index, for that list of roots in that order; it counts against the same 2 GiB budget. In a
+container, the cache lasts as long as that directory: point `XDG_CACHE_HOME` (with `TMPDIR` unset) or `TMPDIR` at a
+persistent volume to keep it across pods. `ripwire . --doctor` shows the directory and its size;
+`RIPWIRE_CACHE_STATS=1` shows reuse (`reparsed=0`).
+
 <details>
 <summary>CLI or MCP, the <code>-DCMAKE_BUILD_TYPE=Release</code> trap, and the honesty contract in one line</summary>
 
@@ -1887,9 +1898,9 @@ wrong, and it has. These are the results that say so, all in-tree, all published
 ### In the tests
 
 <details>
-<summary><b>1028 gate scripts</b> (counts snapshot 2026-12-07), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
+<summary><b>1054 gate scripts</b> (counts snapshot 2026-12-09), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
 
-`test/regression.sh` named **1028 gate scripts** at the counts snapshot 2026-12-07 and is the authoritative list; <!-- gatecount -->
+`test/regression.sh` named **1054 gate scripts** at the counts snapshot 2026-12-09 and is the authoritative list; <!-- gatecount -->
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same set in parallel. On top of them sit the
 contracts that do not fit a unit test: two runs byte-identical, warm output identical to cold, output
 that pipes clean through `xmllint --noout`, a sanitizer build with `-fno-sanitize-recover=all`, and a
@@ -1898,7 +1909,7 @@ and requires stdout, stderr and exit code to match on each. The gate count above
 are the dated counts snapshot in `docs/counts.tsv` (`python3 docs/counts_snapshot.py show` prints today's
 numbers beside it), so two open changes that each add a gate or a cap never conflict on a total.
 
-Another gate derives the cap inventory. At the counts snapshot 2026-12-07 the tool had 525 compile-time caps and 11 ranking parameters.
+Another gate derives the cap inventory. At the counts snapshot 2026-12-09 the tool had 532 compile-time caps and 11 ranking parameters.
 [`docs/LIMITS.md`](docs/LIMITS.md) lists each cap, its value, and whether the file discloses a truncation
 when the cap fires, and `python3 docs/limits_build.py --check` proves that list against `src/`.
 [`docs/TUNING.md`](docs/TUNING.md) lists the measured cost of the caps the sweep has measured, and names
