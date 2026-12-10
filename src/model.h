@@ -602,9 +602,20 @@ inline const char* refRoleTag( RefRole r ) noexcept
 // RefRole::Subscript carries the IMPLICIT member calls a receiver proof must take up: an element access names its receiver
 // class's subscript operator (Python `__getitem__` / `__setitem__`: ingest_binds.h kSubscriptOperatorMethods), and a Python
 // attribute read names the property getter it may run (PY-PROPERTY-READ, ingest_binds.h propertyReadRef). The operator names
-// tell the two apart exactly: propertyReadRef never records one (langfacts.h isPropertyReadSite).
+// tell the two apart exactly: propertyReadRef never records one (isPropertyReadSite below).
 inline constexpr std::string_view kPySubscriptRead  = "__getitem__";
 inline constexpr std::string_view kPySubscriptWrite = "__setitem__";
+// It lives here, not in langfacts.h, because it reads RefRole and the two operator names above: langfacts.h includes only the leaf
+// lang.h (#892), so a fact that needs the data model is a model.h helper over a LangFacts column.
+// RefRole::Subscript is shared: an element access names its class's subscript operator (Python `__getitem__`, Ruby `[]`), and in
+// a language with property getters an attribute read names the getter it may run (PY-PROPERTY-READ). The operator names tell
+// the two apart exactly, since propertyReadRef never records one.
+inline bool isPropertyReadSite( Lang lang, RefRole role, std::string_view name ) noexcept
+{
+    return role == RefRole::Subscript && !langFacts( lang ).propertyGetterDecorators.empty() && name != kPySubscriptRead && name != kPySubscriptWrite;
+}
+static_assert( !langFacts( Lang::Python ).propertyGetterDecorators.empty() && langFacts( Lang::Ruby ).propertyGetterDecorators.empty(),
+               "isPropertyReadSite: a Ruby subscript site (`[]`) must never read as a property read" );
 
 // Reference-as-value round: the grammar family whose value positions src/ingest_valuerefs.h reads, and whose
 // visibility rule src/valuerefs.h resolves under — ONE table both sides index, so the capture and the resolver
