@@ -32,6 +32,10 @@
 #   (S1) a package declaring its own `any` (Name() string): --callees=Drive (Runner embeds it) is {Runner.Run, Both.Run};
 #        OnlyRun (no Name) is not                                                                       [FAILs on 1a12b711e]
 #   (S2) control: the predeclared `any` adds nothing: --callees=Start is {Goer.Go, JustGo.Go}
+#   (U1) sealapi.I holds the unexported seal(): --callees=Seal is {I.Run, Real.Run}; sealimpl.T (its own seal) is not
+#                                                                                                       [FAILs on 1a12b711e]
+#   (U2) control, the gRPC shape: srv.server embeds pb.UnimplementedGreeterServer, which provides pb's unexported
+#        mustEmbedUnimplementedGreeterServer: --callees=Serve keeps server.Greet (and the Unimplemented struct's own)
 #   (G) open set: UsePrint (Printer embeds fmt.Stringer) keeps the name tiers: every callee row is via="name" (none proven)
 #   (H) fan-out: --callees=UseFan counts 61 (Fanner.Fan + 60 implementors) and shows the callees cap (40 rows, capped);
 #       --callers of the 60th implementor (T60.Fan), past the shown page, still lists UseFan, proven: the graph keeps it [FAILs on b7c7debad]
@@ -134,6 +138,10 @@ else no "(F3) UseGetT: $proven proven row(s) through an unsubstituted type param
 echo "=== (S) an in-tree \`any\` shadows the predeclared one ==="
 callees_is "(S1)" Drive "pkg/shadow/shadow.go:Runner.Run" "pkg/shadow/shadow.go:Both.Run"
 callees_is "(S2)" Start "pkg/preany/preany.go:Goer.Go" "pkg/preany/preany.go:JustGo.Go"
+
+echo "=== (U) an unexported method name is qualified by its package ==="
+callees_is "(U1)" Seal "pkg/sealapi/sealapi.go:I.Run" "pkg/sealapi/sealapi.go:Real.Run"
+callees_is "(U2)" Serve "pkg/pb/pb.go:GreeterServer.Greet" "pkg/pb/pb.go:UnimplementedGreeterServer.Greet" "pkg/srv/srv.go:server.Greet"
 
 echo "=== (G) an open method set keeps the name tiers ==="
 verb callees UsePrint
