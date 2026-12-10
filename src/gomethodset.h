@@ -644,7 +644,7 @@ private:
             return std::nullopt;
         }
         const std::string_view named = written->substr( 0, open );
-        if( named.substr( named.find_last_of( '.' ) + 1 ) != iface )   // npos + 1 == 0: the whole name
+        if( namesplit::afterLast( named, "." ) != iface )   // no dot: the whole name
         {
             return std::nullopt;
         }
