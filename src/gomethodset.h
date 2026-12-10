@@ -750,15 +750,17 @@ private:
     }
 
     // one embedded element `elem` (at byte `at` of file `fileId`) into `set`; false when it leaves the set open
+    // `any` and `error` are the predeclared ones only when no in-tree type of that name is in scope: a package may declare its
+    // own (`type any interface{ Name() string }`), and the written name is resolved first (CR #1023)
     bool embed( MethodSet& set, std::string_view elem, std::uint32_t fileId, std::uint32_t at ) const
     {
-        if( elem == "any" )
+        const bool predeclaredName = elem == "any" || elem == "error";
+        if( predeclaredName && recvEv_.types.goResultClass( fileId, at, {}, elem ) == kNoNode )
         {
-            return true;
-        }
-        if( elem == "error" )
-        {
-            addMember( set, Member{ "Error", GoSig{ true, {}, { "string" } }, kNoNode } );
+            if( elem == "error" )
+            {
+                addMember( set, Member{ "Error", GoSig{ true, {}, { "string" } }, kNoNode } );
+            }
             return true;
         }
         const std::size_t      dot  = elem.find( '.' );
