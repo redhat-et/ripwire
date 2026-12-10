@@ -35,6 +35,8 @@
 #   (F) G0 near misses: iface_test.go is never a target; the blank import of pkg/b, `fmt`, the k8s.io path and the
 #       duplicated module path example.com/dup/x (two directories) draw no edge
 #   (G) G0 several modules in one tree (#999's layout, no go.work): moda's import of modb/pkg/client reaches both its files
+#   (Q) a FIFO named sub/go.mod: --callers=Leaf answers under a 20 s alarm and lists Top (the census refuses the FIFO as
+#       unreadable instead of blocking in open)                                                          [FAILs on 1a12b711e]
 #   (R1) two modules each replace example.com/lib with their own in-tree copy: each import reaches its own copy     [FAILs on 1a12b711e]
 #   (R2) mod1's replace names a directory outside the tree: mod1 draws nothing, mod2 still reaches lib2          [FAILs on 1a12b711e]
 #   (M) G0 replace evidence: modc's go.mod replaces example.com/org/modb with a directory the tree lacks, so its import of
@@ -151,6 +153,22 @@ if grep -q 'afferent="1"' <<<"$fi_row" && grep -q 'transitive="4"' <<<"$c_row"; 
 else no "(H) --deps carries no Go edge: iface=[${fi_row:-none}] c=[${c_row:-none}]"; fi
 
 if cmp -s "$TMP/g1" "$TMP/g2"; then ok "(I) --dump-graph --role=import is byte-identical across two runs"; else no "(I) two runs differ"; fi
+
+echo "=== (Q) a FIFO named go.mod never blocks an ingest (CR #1023) ==="
+# The go.mod census read every go.mod with a blocking open: a FIFO waited for a writer that never came, so every verb on the
+# tree hung (open$NOCANCEL). Each run is under a 20 s alarm (rc 142 = it hung); the FIFO is refused as unreadable.
+Q="$TMP/qfifo"; mkdir -p "$Q/sub"
+printf 'module example.com/fx13\n\ngo 1.22\n' >"$Q/go.mod"
+printf 'package sub\n\nfunc Leaf() int { return 1 }\n\nfunc Top() int { return Leaf() }\n' >"$Q/sub/s.go"
+if ! mkfifo "$Q/sub/go.mod" 2>/dev/null || [ ! -p "$Q/sub/go.mod" ]; then
+    echo "  SKIP  (Q) mkfifo is unavailable on this platform: no FIFO to read"
+else
+    perl -e 'alarm 20; exec @ARGV' "$BIN" "$Q" --no-cache --callers=Leaf >"$TMP/q.out" 2>"$TMP/q.err"; qrc=$?
+    if [ "$qrc" -eq 0 ] && grep -q 'n="Top"' "$TMP/q.out"; then ok "(Q) --callers=Leaf answers past a FIFO go.mod (rc 0, Top listed)"
+    else no "(Q) a FIFO go.mod: rc=$qrc (142 = hung past the 20 s alarm) $( head -c 300 "$TMP/q.err" )"; fi
+    perl -e 'alarm 20; exec @ARGV' "$BIN" "$Q" --no-cache --dump-graph --role=import >/dev/null 2>&1; qrc=$?
+    [ "$qrc" -eq 0 ] && ok "(Q2) control: --dump-graph --role=import (no import spec: no go.mod is read) answers" || no "(Q2) --dump-graph on a FIFO go.mod: rc=$qrc"
+fi
 
 echo "=== (R) a replace answers only for its own go.mod's importers (CR #1023) ==="
 # R1: two modules each replace example.com/lib with their own in-tree copy; R2: mod1's replace points outside the tree, mod2's at
