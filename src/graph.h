@@ -3417,6 +3417,28 @@ inline const std::string& fileNameKey( std::string& key, std::uint32_t id, std::
     return key;
 }
 
+// issue #935: `import pkg; pkg.f()` where pkg's module file RE-EXPORTS f (`from .sub import f [as f]`) calls the def in `sub`, not in pkg. True
+// when module file `pkg` binds `name` by a module-scope from-import naming exactly `target`'s file (memberImportFile: the ONE file; kNoFile
+// when two imports disagree or the module is unresolved), and nothing else may rebind it: no module-scope def, class, assignment, `global`
+// or conditional def of the name (pythonModuleRebind), no `import m as name` (importBindFile), no def-local import of it (scopedImportNames: it
+// binds a local, not the package attribute), no `globals()` / `setattr` write, and no star import in `pkg` (v1: a star may bind the name
+// after the import, and its target is not read). Anything else withholds. `key` is the caller's reused buffer.
+inline bool pythonModuleReexports( const ExternalVetoTables& v, std::uint32_t pkg, std::string_view name, std::uint32_t target, std::string& key )
+{
+    const auto mf = v.memberImportFile.find( fileNameKey( key, pkg, name ) );
+    if( target == kNoFile || mf == v.memberImportFile.end() || mf->second != target )
+    {
+        return false;
+    }
+    const HashMap<std::string, char>& rebound = v.pythonModuleRebind;
+    if( rebound.contains( fileNameKey( key, pkg, name ) ) || rebound.contains( fileNameKey( key, pkg, std::string{ kPythonCondDefPrefix }.append( name ) ) )
+        || rebound.contains( fileNameKey( key, pkg, kPythonDynamicWrite ) ) || ( pkg < v.pythonScopes.starTargets.size() && !v.pythonScopes.starTargets[ pkg ].empty() ) )
+    {
+        return false;
+    }
+    return !v.importBindFile.contains( fileNameKey( key, pkg, name ) ) && !v.scopedImportNames.contains( fileNameKey( key, pkg, name ) );
+}
+
 // does package `sb.pkg`'s own namespace (may) bind the member x a from-import of its submodule `file` names? A def, class, assignment or
 // global of x, a dynamic namespace write, any star import, an `import m as x` of another file, or a module-scope from-import of x naming
 // another submodule (a function-local one binds no package attribute) — finalizePythonSubmoduleBinds' and finalizePythonScopedBinds' test.
@@ -5011,8 +5033,9 @@ struct BuiltinMethodGate
         key.clear();  Narrower::appendUint( key, r.fileId );  key.push_back( '#' );  key.append( r.recvVar );
         if( const auto mit = vetoTables.importBindFile.find( key ); mit != vetoTables.importBindFile.end() )
         {
-            // `import m [as x]`: the bound name IS a module (importedName == "module"); trust its file when it has one
-            return ( mit->second == kNoFile || mit->second == target.fileId || r.recv == RecvKind::FieldOfVar ) ? Verdict::Admit : Verdict::Impossible;
+            // `import m [as x]`: the bound name IS a module (importedName == "module"); trust its file when it has one, or when m re-exports the name from the target's file (#935)
+            return ( mit->second == kNoFile || mit->second == target.fileId || r.recv == RecvKind::FieldOfVar
+                     || pythonModuleReexports( vetoTables, mit->second, r.calleeName, target.fileId, key ) ) ? Verdict::Admit : Verdict::Impossible;
         }
         // `from pkg import m`: m is a module when the target lives in m.py or m/__init__.py; otherwise m is a member
         // (an instance, a function, a class) and its `.get` is not the target's free function.

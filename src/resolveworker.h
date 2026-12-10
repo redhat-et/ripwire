@@ -875,7 +875,9 @@ struct ResolveWorker : ResolveRefs
                 }
                 f.pyBindRead = true;
             }
-            if( f.pyBindFile == cs.fileId )
+            // the module the receiver names IS the candidate's file, or re-exports the called name from it (`from .sub import f` in the
+            // package's __init__.py, issue #935: pythonModuleReexports reads the same memberImportFile entry the name gate does)
+            if( f.pyBindFile == cs.fileId || ( f.pyBindFile && pythonModuleReexports( extVeto, *f.pyBindFile, ref.calleeName, cs.fileId, bindKey ) ) )
             {
                 return true;
             }
