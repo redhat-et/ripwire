@@ -1940,13 +1940,13 @@ $ ./build/ripwire . --clones
 
 ### `--mirrors`
 
-**Answers:** (with --clones) re-implementations whose bodies differ: matching member sets (struct fields, TS types, component props) and files that call the same external names
+**Answers:** (with --clones) also list rewrites whose bodies differ Two leads: matching member sets (struct fields, TS types, component props), and files that call the same external names.
 
 ### `--cross-root`
 
-**Answers:** (with --clones on 2+ roots) only pairs across roots;
+**Answers:** (with --clones on 2+ roots) only pairs across roots Every node_modules/ file is one side, and a node_modules root keeps its dist/ build/ out/ (e.g.
 
-every node_modules/ file is one side, and a node_modules root keeps its dist/ build/ out/ (e.g. src node_modules)
+src node_modules --clones --cross-root).
 
 ### `--biggest-first`
 
