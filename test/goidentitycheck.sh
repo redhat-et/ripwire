@@ -35,6 +35,8 @@
 #   (F) G0 near misses: iface_test.go is never a target; the blank import of pkg/b, `fmt`, the k8s.io path and the
 #       duplicated module path example.com/dup/x (two directories) draw no edge
 #   (G) G0 several modules in one tree (#999's layout, no go.work): moda's import of modb/pkg/client reaches both its files
+#   (R1) two modules each replace example.com/lib with their own in-tree copy: each import reaches its own copy     [FAILs on 1a12b711e]
+#   (R2) mod1's replace names a directory outside the tree: mod1 draws nothing, mod2 still reaches lib2          [FAILs on 1a12b711e]
 #   (M) G0 replace evidence: modc's go.mod replaces example.com/org/modb with a directory the tree lacks, so its import of
 #       modb/pkg/client draws NO edge (the in-tree modb is not what modc builds against); its `replace example.com/ext =>
 #       ./ext` reaches ext/ext.go
@@ -149,6 +151,30 @@ if grep -q 'afferent="1"' <<<"$fi_row" && grep -q 'transitive="4"' <<<"$c_row"; 
 else no "(H) --deps carries no Go edge: iface=[${fi_row:-none}] c=[${c_row:-none}]"; fi
 
 if cmp -s "$TMP/g1" "$TMP/g2"; then ok "(I) --dump-graph --role=import is byte-identical across two runs"; else no "(I) two runs differ"; fi
+
+echo "=== (R) a replace answers only for its own go.mod's importers (CR #1023) ==="
+# R1: two modules each replace example.com/lib with their own in-tree copy; R2: mod1's replace points outside the tree, mod2's at
+# the one in-tree copy. Before the fix the replaced directories were pooled across modules: R1 drew nothing (two directories
+# carried the path) and R2 drew mod1/a.go -> lib2 (another module's replace answered for mod1).
+mkrep(){   # mkrep DIR MOD1_REPLACE_TARGET HAS_LIB1
+    local d="$1"; mkdir -p "$d/lib2" "$d/mod1" "$d/mod2"
+    if [ "$3" = 1 ]; then mkdir -p "$d/lib1"; printf 'module example.com/lib\n\ngo 1.22\n' >"$d/lib1/go.mod"; printf 'package lib\n\nfunc One() int { return 1 }\n' >"$d/lib1/lib.go"; fi
+    printf 'module example.com/lib\n\ngo 1.22\n' >"$d/lib2/go.mod"; printf 'package lib\n\nfunc Two() int { return 2 }\n' >"$d/lib2/lib.go"
+    printf 'module example.com/mod1\n\ngo 1.22\n\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => %s\n' "$2" >"$d/mod1/go.mod"
+    printf 'module example.com/mod2\n\ngo 1.22\n\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => ../lib2\n' >"$d/mod2/go.mod"
+    printf 'package main\n\nimport "example.com/lib"\n\nfunc main() { _ = lib.One() }\n' >"$d/mod1/a.go"
+    printf 'package main\n\nimport "example.com/lib"\n\nfunc main() { _ = lib.Two() }\n' >"$d/mod2/b.go"
+}
+reppairs(){ ( cd "$1" && "$BIN" . --no-cache --dump-graph --role=import ) 2>/dev/null | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin); p = {n["id"]: n["path"] for n in d["nodes"]}
+print(" ".join(sorted(p[e["from"]] + "->" + p[e["to"]] for e in d["edges"])))'; }
+mkrep "$TMP/r1" ../lib1 1; mkrep "$TMP/r2" ../../elsewhere/lib 0
+r1="$( reppairs "$TMP/r1" )"; r2="$( reppairs "$TMP/r2" )"
+if [ "$r1" = "mod1/a.go->lib1/lib.go mod2/b.go->lib2/lib.go" ]; then ok "(R1) each module's own replace answers: $r1"
+else no "(R1) two modules replacing one path with their own copies: got [${r1}] want [mod1/a.go->lib1/lib.go mod2/b.go->lib2/lib.go]"; fi
+if [ "$r2" = "mod2/b.go->lib2/lib.go" ]; then ok "(R2) a replace outside the tree draws nothing; the other module's still answers for it alone: $r2"
+else no "(R2) got [${r2}] want [mod2/b.go->lib2/lib.go] (mod1's replace names no in-tree directory)"; fi
 
 if [ "$fail" -eq 0 ]; then echo "goidentitycheck: PASS"; else echo "goidentitycheck: FAIL"; fi
 exit "$fail"
