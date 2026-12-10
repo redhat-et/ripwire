@@ -2683,8 +2683,11 @@ struct ReceiverEvidence
         HashMap<std::string, std::vector<std::string>>        embeds;          // "Class" → its other bases: Go embedded classes (promotion)
         HashMap<std::string, std::vector<NodeId>>             embedHome;       // GO-IDENTITY: "Owner\x1fBase" and "Base" → the classes (sorted) a
                                                                                //   shared-name Go base's embeds name
-        struct GoEmbed { std::string owner; std::string base; NodeId home; std::uint32_t fileId; std::uint32_t at; };
+        struct GoEmbed { std::string owner; std::string base; NodeId home; std::uint32_t fileId; std::uint32_t at; NodeId ownerId; };
         std::vector<GoEmbed>                                  goEmbedsPending; // GO-IDENTITY: such embeds, settled once every field is read (settleGoEmbeds)
+        struct GoBase { std::string name; NodeId home; };
+        HashMap<NodeId, std::vector<GoBase>>                  goEmbedsOf;      // GO-IDENTITY (CR #1023): an embedding Go class → its embedded bases, each with
+                                                                               //   the ONE class it names (kNoNode: a one-package name, every class of it)
         HashMap<std::string, RustStdField>                    memberStd;
         HashMap<std::string, std::string>                     nameAlias;       // "<fileId>#local" → the class name it imports
         // ( fromSymbol scope, var ) → its bindings in record order: a CSR behind a packed u64 key (K1a LOCALTYPE-PACK; it was a
@@ -2726,6 +2729,7 @@ struct ReceiverEvidence
     HashMap<std::string, std::vector<std::string>>&       embeds            = tbl.embeds;
     HashMap<std::string, std::vector<NodeId>>&            embedHome         = tbl.embedHome;
     std::vector<Tables::GoEmbed>&                         goEmbedsPending   = tbl.goEmbedsPending;
+    HashMap<NodeId, std::vector<Tables::GoBase>>&         goEmbedsOf        = tbl.goEmbedsOf;
     HashMap<std::string, RustStdField>&                   memberStd         = tbl.memberStd;
     HashMap<std::string, std::string>&                    nameAlias         = tbl.nameAlias;
     rw::IdKeyedCsr<rw::RefNames, LocalFact>&              localType         = tbl.localType;
@@ -3181,12 +3185,29 @@ struct ReceiverEvidence
         {
             return;
         }
+        const NodeId ownerId = classLike( from.kind ) ? b.fromSymbol : classAt( from.fileId, from.sigStartByte, from.endByte, b.fromSymbol );
         if( types.goTypeNameIsOnePackage( type, cls ) )
         {
             addBase( owner, type );
+            noteGoBase( ownerId, type, kNoNode );
             return;
         }
-        goEmbedsPending.push_back( Tables::GoEmbed{ owner, std::string( type ), cls, b.fileId, b.startByte } );
+        goEmbedsPending.push_back( Tables::GoEmbed{ owner, std::string( type ), cls, b.fileId, b.startByte, ownerId } );
+    }
+    // GO-IDENTITY (CR #1023): Go class `ownerId` embeds `base`, which stands for class `home` (kNoNode: every class of a one-package
+    // name). The walks past depth 1 expand a shared-name class's own embeds from here (forEachHomedBase): `embeds` merges every
+    // namesake's under the one name.
+    void noteGoBase( NodeId ownerId, std::string_view base, NodeId home )
+    {
+        if( ownerId == kNoNode || !langFacts( ing.symbols[ ownerId ].lang ).embedPromotion )
+        {
+            return;
+        }
+        std::vector<Tables::GoBase>& bases = goEmbedsOf[ ownerId ];
+        if( std::ranges::none_of( bases, [ & ]( const Tables::GoBase& g ) { return g.name == base && g.home == home; } ) )
+        {
+            bases.push_back( Tables::GoBase{ std::string( base ), home } );
+        }
     }
     // GO-IDENTITY E1: an embedded base whose name other packages share is a base only through the class the embed names (a
     // qualified spelling's, else the embedder's own package's: Go reads an unqualified type in its own package); the walks then
@@ -3212,6 +3233,7 @@ struct ReceiverEvidence
             addBase( e.owner, e.base );
             note( e.owner + '\x1f' + e.base, home );
             note( e.base, home );
+            noteGoBase( e.ownerId, e.base, home );
         }
         goEmbedsPending.clear();
     }
@@ -4037,14 +4059,106 @@ struct ReceiverEvidence
         const auto it = embedHome.find( homeKey );
         return it == embedHome.end() ? nullptr : &it->second;
     }
-    // the classes whose members base `t` at level `depth` of a walk from `type` (class `cls`) contributes: `cls` itself at depth
-    // 0; above it a shared-name Go embed's classes (baseHomes), else kNoNode (every class of the name)
-    std::span<const NodeId> levelOwners( std::string_view type, std::string_view t, std::size_t depth, NodeId cls ) const
+    // GO-IDENTITY (CR #1023): one base of a homed walk level: its name and the classes it stands for (none: every class of the name)
+    struct HomedBase
     {
-        const bool goWalk = depth > 0 && !embedHome.empty() && ( cls == kNoNode || langFacts( ing.symbols[ cls ].lang ).embedPromotion );   // embedHome names Go classes
-        if( const std::vector<NodeId>* homes = goWalk ? baseHomes( depth == 1 ? type : std::string_view{}, t ) : nullptr; homes != nullptr )
+        std::string_view        name;
+        rw::SmallVec<NodeId, 2> homes;
+    };
+    // walkBaseLevels for a walk that reads Go embeds (embedHome): each base carries the classes it stands for, taken from the class
+    // that embeds it. A base with classes (a shared-name Go embed) expands only those classes' own embeds (goEmbedsOf); any other
+    // base expands its name's bases, a shared-name embed among them through the embedder's name (baseHomes). Depth 2 read a shared
+    // name's homes across the whole tree, so `Outer{ a.Mid }`, `a.Mid{ Base }` beside `b.Other{ Base }` promoted b.Base's methods
+    // as a proven edge (test/goidentitycheck.sh (S)). A name seen at a shallower depth is skipped, as there; a name two embedders
+    // reach at one depth keeps the classes of both.
+    template <class Visit>
+    bool walkHomedLevels( std::string_view type, Visit&& visit ) const
+    {
+        std::vector<HomedBase>        level{ HomedBase{ type, {} } };
+        std::vector<HomedBase>        next;
+        std::vector<std::string_view> seen{ type };
+        for( std::size_t depth = 0; depth < kWalkCap && !level.empty(); ++depth )
         {
-            return *homes;
+            if( visit( level, depth ) )
+            {
+                return true;
+            }
+            next.clear();
+            const std::size_t shallower = seen.size();
+            for( const HomedBase& at : level )
+            {
+                forEachHomedBase( at, [ & ]( std::string_view b, std::span<const NodeId> homes )
+                {
+                    if( std::find( seen.begin(), seen.begin() + std::ptrdiff_t( shallower ), b ) != seen.begin() + std::ptrdiff_t( shallower ) )
+                    {
+                        return;
+                    }
+                    const auto same = std::ranges::find( next, b, &HomedBase::name );
+                    if( same == next.end() )
+                    {
+                        seen.push_back( b );
+                        next.push_back( HomedBase{ b, rw::SmallVec<NodeId, 2>( homes.begin(), homes.end() ) } );
+                    }
+                    else
+                    {
+                        mergeHomes( same->homes, homes );
+                    }
+                } );
+            }
+            level.swap( next );
+        }
+        return false;
+    }
+    // `into` |= `homes`, either empty meaning every class of the name
+    static void mergeHomes( rw::SmallVec<NodeId, 2>& into, std::span<const NodeId> homes )
+    {
+        if( homes.empty() )
+        {
+            into.clear();
+            return;
+        }
+        for( NodeId h : into.empty() ? std::span<const NodeId>{} : homes )
+        {
+            if( std::ranges::find( into, h ) == into.end() )
+            {
+                into.push_back( h );
+            }
+        }
+    }
+    // base `at`'s own bases into `fn( name, homes )` (homes empty: every class of the name)
+    template <class Fn>
+    void forEachHomedBase( const HomedBase& at, Fn&& fn ) const
+    {
+        const auto byName = [ & ]( std::string_view b )
+        {
+            const std::vector<NodeId>* homes = baseHomes( at.name, b );
+            fn( b, homes == nullptr ? std::span<const NodeId>{} : std::span<const NodeId>( *homes ) );
+        };
+        if( at.homes.empty() )
+        {
+            forEachBase( at.name, byName );
+            return;
+        }
+        if( const auto it = chaUp.find( std::string( at.name ) ); it != chaUp.end() )
+        {
+            for( const std::string& b : it->second ) { byName( b ); }
+        }
+        for( NodeId home : at.homes )
+        {
+            const auto it = goEmbedsOf.find( home );
+            for( const Tables::GoBase& g : it == goEmbedsOf.end() ? std::span<const Tables::GoBase>{} : std::span<const Tables::GoBase>( it->second ) )
+            {
+                fn( g.name, g.home == kNoNode ? std::span<const NodeId>{} : std::span<const NodeId>( &g.home, 1 ) );
+            }
+        }
+    }
+    // the classes whose members a level base contributes: `cls` itself at depth 0; above it the classes the base stands for, else
+    // kNoNode (every class of the name)
+    std::span<const NodeId> levelOwners( std::span<const NodeId> homes, std::size_t depth, NodeId cls ) const
+    {
+        if( depth > 0 && !homes.empty() )
+        {
+            return homes;
         }
         ownerOne = depth == 0 ? cls : kNoNode;
         return { &ownerOne, 1 };
@@ -4089,19 +4203,32 @@ struct ReceiverEvidence
         bool        redeclared = false;   // a nearer level declared the name WITHOUT a body: the nearest declaration wins, no ancestor body runs
         std::size_t foundDepth = 0;
         const bool  gated      = abstractNames.contains( name );   // no class declares the name bodyless: neither walk below can matter
-        const bool  stopped    = walkBaseLevels( type, [ & ]( const std::vector<std::string_view>& level, std::size_t depth )
+        // one level of either walk: `forEachOwned( collect )` hands each base's name and the classes it contributes to `collect`
+        const auto visitLevel = [ & ]( std::size_t depth, auto&& forEachOwned )
         {
             if( ( superOnly && depth == 0 ) || ( depth > 0 && !basesByName ) )
             {
                 return depth > 0;
             }
-            for( std::string_view t : level )
-            {
-                const bool abstractHere = collectOwned( t, name, levelOwners( type, t, depth, cls ), gated );
-                redeclared              = redeclared || abstractHere;
-            }
+            forEachOwned( [ & ]( std::string_view t, std::span<const NodeId> owners ) { redeclared = collectOwned( t, name, owners, gated ) || redeclared; } );
             foundDepth = depth;
             return redeclared || !found.empty();
+        };
+        // embedHome names Go classes: a walk from a Go class (or an unknown one) carries each base's classes (walkHomedLevels)
+        const bool goWalk  = !embedHome.empty() && ( cls == kNoNode || langFacts( ing.symbols[ cls ].lang ).embedPromotion );
+        const bool stopped = goWalk ? walkHomedLevels( type, [ & ]( const std::vector<HomedBase>& level, std::size_t depth )
+        {
+            return visitLevel( depth, [ & ]( auto&& collect )
+            {
+                for( const HomedBase& b : level ) { collect( b.name, levelOwners( std::span<const NodeId>( b.homes.data(), b.homes.size() ), depth, cls ) ); }
+            } );
+        } )
+                                    : walkBaseLevels( type, [ & ]( const std::vector<std::string_view>& level, std::size_t depth )
+        {
+            return visitLevel( depth, [ & ]( auto&& collect )
+            {
+                for( std::string_view t : level ) { collect( t, levelOwners( {}, depth, cls ) ); }
+            } );
         } );
         if( redeclared || ( stopped && !found.empty() && gated && overloadedAbove( type, name, foundDepth ) ) )
         {
