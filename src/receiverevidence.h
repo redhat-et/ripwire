@@ -4163,6 +4163,30 @@ struct ReceiverEvidence
         ownerOne = depth == 0 ? cls : kNoNode;
         return { &ownerOne, 1 };
     }
+    // the base levels of `type` (class `cls`) as `visit( depth, forEachOwned )`, where `forEachOwned( collect )` hands each base's
+    // name and the classes whose members it contributes (levelOwners) to `collect`; true when a visit stopped the walk. embedHome
+    // names Go classes: a walk from a Go class, or an unknown one, carries each base's classes (walkHomedLevels).
+    template <class Visit>
+    bool walkOwnedLevels( std::string_view type, NodeId cls, Visit&& visit ) const
+    {
+        if( !embedHome.empty() && ( cls == kNoNode || langFacts( ing.symbols[ cls ].lang ).embedPromotion ) )
+        {
+            return walkHomedLevels( type, [ & ]( const std::vector<HomedBase>& level, std::size_t depth )
+            {
+                return visit( depth, [ & ]( auto&& collect )
+                {
+                    for( const HomedBase& b : level ) { collect( b.name, levelOwners( std::span<const NodeId>( b.homes.data(), b.homes.size() ), depth, cls ) ); }
+                } );
+            } );
+        }
+        return walkBaseLevels( type, [ & ]( const std::vector<std::string_view>& level, std::size_t depth )
+        {
+            return visit( depth, [ & ]( auto&& collect )
+            {
+                for( std::string_view t : level ) { collect( t, levelOwners( {}, depth, cls ) ); }
+            } );
+        } );
+    }
     // base `t`'s callables named `name` owned by one of `owners` into `found`; true when it adds none and one of them re-declares
     // the name without a body (abstractOn; `gated`: some class does)
     bool collectOwned( std::string_view t, std::string_view name, std::span<const NodeId> owners, bool gated ) const
@@ -4203,8 +4227,7 @@ struct ReceiverEvidence
         bool        redeclared = false;   // a nearer level declared the name WITHOUT a body: the nearest declaration wins, no ancestor body runs
         std::size_t foundDepth = 0;
         const bool  gated      = abstractNames.contains( name );   // no class declares the name bodyless: neither walk below can matter
-        // one level of either walk: `forEachOwned( collect )` hands each base's name and the classes it contributes to `collect`
-        const auto visitLevel = [ & ]( std::size_t depth, auto&& forEachOwned )
+        const bool  stopped    = walkOwnedLevels( type, cls, [ & ]( std::size_t depth, auto&& forEachOwned )
         {
             if( ( superOnly && depth == 0 ) || ( depth > 0 && !basesByName ) )
             {
@@ -4213,22 +4236,6 @@ struct ReceiverEvidence
             forEachOwned( [ & ]( std::string_view t, std::span<const NodeId> owners ) { redeclared = collectOwned( t, name, owners, gated ) || redeclared; } );
             foundDepth = depth;
             return redeclared || !found.empty();
-        };
-        // embedHome names Go classes: a walk from a Go class (or an unknown one) carries each base's classes (walkHomedLevels)
-        const bool goWalk  = !embedHome.empty() && ( cls == kNoNode || langFacts( ing.symbols[ cls ].lang ).embedPromotion );
-        const bool stopped = goWalk ? walkHomedLevels( type, [ & ]( const std::vector<HomedBase>& level, std::size_t depth )
-        {
-            return visitLevel( depth, [ & ]( auto&& collect )
-            {
-                for( const HomedBase& b : level ) { collect( b.name, levelOwners( std::span<const NodeId>( b.homes.data(), b.homes.size() ), depth, cls ) ); }
-            } );
-        } )
-                                    : walkBaseLevels( type, [ & ]( const std::vector<std::string_view>& level, std::size_t depth )
-        {
-            return visitLevel( depth, [ & ]( auto&& collect )
-            {
-                for( std::string_view t : level ) { collect( t, levelOwners( {}, depth, cls ) ); }
-            } );
         } );
         if( redeclared || ( stopped && !found.empty() && gated && overloadedAbove( type, name, foundDepth ) ) )
         {
