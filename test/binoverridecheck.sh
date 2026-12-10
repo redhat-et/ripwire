@@ -243,8 +243,17 @@ try:
 except ( OSError, ValueError, AttributeError ):
     HINT = {}
 toRun.sort( key=lambda g: ( -HINT.get( g, float( "inf" ) ), g ) )
+#    POOL SIZE (2026-12-10): BINOVERRIDE_JOBS, default 2, named like GATEEXIT_JOBS and LEGENDCOV_JOBS. It was a fixed 6:
+#    six sentinel gates at once beside a build ran a 16 GB dev machine out of memory (it rebooted, 12-09). CI passes 6
+#    in .github/workflows/ci.yml, as before. Verdicts do not depend on it.
+try:
+    JOBS = max( 1, int( os.environ.get( "BINOVERRIDE_JOBS" ) or 2 ) )
+except ValueError:
+    JOBS = 2
+    no( "BINOVERRIDE_JOBS=%r is not a whole number (ran with 2 workers)" % os.environ.get( "BINOVERRIDE_JOBS" ) )
+print( "  INFO  (4) %d worker(s) (BINOVERRIDE_JOBS)" % JOBS, flush=True )
 results = {}
-with cf.ThreadPoolExecutor( max_workers=6 ) as ex:
+with cf.ThreadPoolExecutor( max_workers=JOBS ) as ex:
     for g, rc, out in ex.map( run_one, toRun ):
         results[g] = ( rc, out )
 
