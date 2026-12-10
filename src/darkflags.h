@@ -1319,6 +1319,36 @@ struct ShellPending
     bool              isGlobal = false;
 };
 
+// What the call-order rule (#1015) reads from one file's scan: every function body that opened with `{`, every command
+// word that may name a function, and whether some function body was not a `{ … }` group (then the rule stands down).
+struct ShellCallGraph
+{
+    // A `{` body: its name, where the `{` sits, the function it is nested in (UINT32_MAX = none, ShellScan::kNoFunction),
+    // and whether it was defined at the file's top level (in no function and no subshell). Parallel to functionEnds.
+    struct FunctionDef
+    {
+        std::string_view                        name;
+        std::pair<std::uint32_t, std::uint32_t> open{ 0, 0 };
+        std::uint32_t                           parent = UINT32_MAX;
+        bool                                    isTopLevel = false;
+    };
+
+    // A word at command position that may name a function: where it runs, and the function body it sits in.
+    struct Call
+    {
+        std::string_view name;
+        std::uint32_t    line = 0;
+        std::uint32_t    col = 0;
+        std::uint32_t    function = UINT32_MAX;
+    };
+
+    std::vector<FunctionDef> defs;                 // per function, in the order the bodies open
+    std::string_view         headName;             // the head just seen: the name its `{` defines
+    std::vector<Call>        calls;                // command words that look like a function name, in scan order
+    bool                     hasUntrackedBody = false;   // a body that is not a `{ … }` group (`f() if … fi`, `f() ( … )`):
+                                                         // its writes look top-level, so the rule cannot trust them
+};
+
 // The scanner's state across lines: quoting and command context nest (`"$( cmd "$X" )"`), and both `'…'` and `"…"`
 // may span lines, so this is per FILE, like forEachCodeByte's block-comment flag.
 struct ShellScan
@@ -1328,7 +1358,7 @@ struct ShellScan
     static constexpr std::uint32_t kNoFunction = UINT32_MAX;
 
     using Pending = ShellPending;
-    static_assert( kNoFunction == UINT32_MAX, "ShellPending::function defaults to kNoFunction, spelled UINT32_MAX there" );
+    static_assert( kNoFunction == UINT32_MAX, "ShellPending::function and ShellCallGraph default to kNoFunction, spelled UINT32_MAX there" );
 
     struct Frame
     {
@@ -1355,25 +1385,6 @@ struct ShellScan
         ShellCommand             cmd;            // the current command's place in a pipeline or job
     };
 
-    // A function body that opened with `{` (#1015): its name, where the `{` sits, the function it is nested in, and
-    // whether it was defined at the file's top level (in no function and no subshell). Parallel to functionEnds.
-    struct FunctionDef
-    {
-        std::string_view                        name;
-        std::pair<std::uint32_t, std::uint32_t> open{ 0, 0 };
-        std::uint32_t                           parent = kNoFunction;
-        bool                                    isTopLevel = false;
-    };
-
-    // A word at command position that may name a function: where it runs, and the function body it sits in.
-    struct Call
-    {
-        std::string_view name;
-        std::uint32_t    line = 0;
-        std::uint32_t    col = 0;
-        std::uint32_t    function = kNoFunction;
-    };
-
     struct Brace
     {
         bool          isFunction = false;    // this `{` opened a function body
@@ -1395,14 +1406,10 @@ struct ShellScan
     bool                       isContinued = false;    // the previous line ended in `\`: the same command goes on
     std::vector<HeredocOpener> heredocs;               // bodies still to come, in opening order (`cat <<A <<B`)
     bool                       isFunctionNext = false; // `name()` or `function name` seen: the next `{` is its body
-    bool                       hasUntrackedBody = false; // a function body that is not a `{ … }` group (`f() if … fi`, `f() ( … )`):
-                                                         // its writes look top-level, so the call-order rule stands down (#1015)
     bool                       isFunctionName = false; // `function` seen: the next word is the name
     std::vector<Brace>         braces;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> functionEnds;   // per function: its closing `}` (line, col)
-    std::vector<FunctionDef>   functionDefs;           // per function, in the order the bodies open (#1015)
-    std::string_view           functionName;           // the head just seen: the name its `{` defines
-    std::vector<Call>          calls;                  // command words that look like a function name, in scan order
+    ShellCallGraph             callGraph;              // what the call-order rule reads (#1015)
     std::vector<std::pair<std::size_t, std::uint32_t>>   scopedWrites;  // (fh.writes index, function) per local write
     std::vector<ShellFunctionWrite> functionWrites;    // every write inside a function body (shellCloseScopes)
     bool                       isLastPipe = false;     // `shopt -s lastpipe` in force here (a child's is undone at its end)
@@ -1596,7 +1603,7 @@ inline void shellBraceWord( bool isOpen, std::uint32_t lineNo, std::size_t at, S
         if( isFunction )
         {
             st.functionEnds.emplace_back( UINT32_MAX, UINT32_MAX );
-            st.functionDefs.push_back( ShellScan::FunctionDef{ std::exchange( st.functionName, {} ), { lineNo, std::uint32_t( at ) },
+            st.callGraph.defs.push_back( ShellCallGraph::FunctionDef{ std::exchange( st.callGraph.headName, {} ), { lineNo, std::uint32_t( at ) },
                                                                st.function(), st.function() == ShellScan::kNoFunction && st.frames.size() == 1 } );
         }
         st.braces.push_back( ShellScan::Brace{ isFunction, isFunction ? std::uint32_t( st.functionEnds.size() - 1 ) : st.function() } );
@@ -1619,6 +1626,23 @@ inline void shellHoldWrite( ShellScan::Frame& f, std::string_view name, std::uin
     f.pending.push_back( ShellScan::Pending{ FileHarvest::Read{ std::string( name ), lineNo, {}, 0, std::uint32_t( at ) }, function, isImplicit } );
 }
 
+// A command word that is not `{` / `}`: a function head (`f()`, or `function` whose name comes next), or a word that may
+// call a function (#1015). A head whose body did not open with `{` leaves a body the scanner cannot bound.
+inline void shellHeadOrCall( std::string_view line, std::size_t at, const ShellWord& w, std::uint32_t lineNo, ShellScan& st )
+{
+    st.callGraph.hasUntrackedBody = st.callGraph.hasUntrackedBody || st.isFunctionNext;
+    st.isFunctionNext             = shellIsFunctionHead( line, at, w );
+    st.isFunctionName             = w.word == "function";
+    if( st.isFunctionNext )
+    {
+        st.callGraph.headName = w.word.substr( 0, w.word.find( "()" ) );
+    }
+    else if( !st.isFunctionName && shellIsPlainName( w.word ) )
+    {
+        st.callGraph.calls.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
+    }
+}
+
 // The COMMAND word of a simple command: a test opens a test context, a keyword opens its argument list, a group or
 // function definition updates the scope state, and position-after-a-reserved-word continues.
 inline void shellCommandWord( std::string_view line, std::size_t at, const ShellWord& w, std::uint32_t lineNo, ShellScan& st )
@@ -1627,7 +1651,7 @@ inline void shellCommandWord( std::string_view line, std::size_t at, const Shell
     if( std::exchange( st.isFunctionName, false ) )
     {
         st.isFunctionNext = true;   // `function NAME`: the name; its body follows
-        st.functionName   = w.word.substr( 0, w.word.find( "()" ) );
+        st.callGraph.headName = w.word.substr( 0, w.word.find( "()" ) );
         return;
     }
     if( w.word == "{" || w.word == "}" )
@@ -1635,17 +1659,7 @@ inline void shellCommandWord( std::string_view line, std::size_t at, const Shell
         shellBraceWord( w.word == "{", lineNo, at, st );
         return;   // reserved words: a command still follows
     }
-    st.hasUntrackedBody = st.hasUntrackedBody || st.isFunctionNext;   // a head whose body did not open with `{`
-    st.isFunctionNext   = shellIsFunctionHead( line, at, w );
-    st.isFunctionName   = w.word == "function";
-    if( st.isFunctionNext )
-    {
-        st.functionName = w.word.substr( 0, w.word.find( "()" ) );
-    }
-    else if( !st.isFunctionName && shellIsPlainName( w.word ) )
-    {
-        st.calls.push_back( ShellScan::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
-    }
+    shellHeadOrCall( line, at, w, lineNo, st );
     f.isTest    = w.word == "[" || w.word == "[[" || w.word == "test";
     f.isDblTest = w.word == "[[";
     f.isCmdPos  = std::find( std::begin( kShellReservedWords ), std::end( kShellReservedWords ), w.word ) != std::end( kShellReservedWords );
@@ -2066,16 +2080,26 @@ inline void shellLineStart( std::uint32_t lineNo, ShellScan& st, FileHarvest& fh
 // `for (( … ))` header (Command), the element list of `X=( … )` (List), or nothing.
 enum class ShellParen : std::uint8_t { None, Subst, Command, List };
 
-inline ShellParen shellParenAt( const ShellScan::Frame& f, std::string_view line, std::size_t i ) noexcept
+// A `$(` anywhere code runs, or a `<(` / `>(` process substitution at a word's start in plain code: a child shell opens.
+inline bool shellIsSubstOpen( const ShellScan::Frame& f, std::string_view line, std::size_t i ) noexcept
 {
+    if( i + 1 >= line.size() || line[ i + 1 ] != '(' )
+    {
+        return false;
+    }
     if( line[i] == '$' )
     {
-        return i + 1 < line.size() && line[ i + 1 ] == '(' ? ShellParen::Subst : ShellParen::None;
+        return true;
     }
-    if( ( line[i] == '<' || line[i] == '>' ) && i + 1 < line.size() && line[ i + 1 ] == '(' )
+    const bool isPlainWordStart = f.atWordStart && !f.isDq && !f.isArith && !f.isList && !f.isDblTest && !f.isPattern;
+    return ( line[i] == '<' || line[i] == '>' ) && isPlainWordStart;
+}
+
+inline ShellParen shellParenAt( const ShellScan::Frame& f, std::string_view line, std::size_t i ) noexcept
+{
+    if( shellIsSubstOpen( f, line, i ) )
     {
-        const bool isProcSub = f.atWordStart && !f.isDq && !f.isArith && !f.isList && !f.isDblTest && !f.isPattern;
-        return isProcSub ? ShellParen::Subst : ShellParen::None;
+        return ShellParen::Subst;
     }
     if( line[i] != '(' || f.isDq || f.isList || f.isDblTest || f.isPattern )
     {
@@ -2512,8 +2536,8 @@ inline void shellDropShadowedReads( const std::vector<FileHarvest::Read>& shadow
     fh.reads.resize( kept );
 }
 
-// For each position (sorted ascending), the innermost function body it sits in (an index into shell.functionDefs), or
-// kNoFunction. One sweep: bodies open in functionDefs order and nest properly, so a stack holds exactly the bodies
+// For each position (sorted ascending), the innermost function body it sits in (an index into shell.callGraph.defs), or
+// kNoFunction. One sweep: bodies open in callGraph.defs order and nest properly, so a stack holds exactly the bodies
 // open at the current position.
 inline std::vector<std::uint32_t> shellInnermostFunctions( const ShellScan& shell, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& at )
 {
@@ -2526,9 +2550,9 @@ inline std::vector<std::uint32_t> shellInnermostFunctions( const ShellScan& shel
     };
     for( std::size_t k = 0; k < at.size(); ++k )
     {
-        for( ; next < shell.functionDefs.size() && shell.functionDefs[ next ].open <= at[k]; ++next )
+        for( ; next < shell.callGraph.defs.size() && shell.callGraph.defs[ next ].open <= at[k]; ++next )
         {
-            closeBefore( shell.functionDefs[ next ].open );
+            closeBefore( shell.callGraph.defs[ next ].open );
             open.push_back( std::uint32_t( next ) );
         }
         closeBefore( at[k] );
@@ -2544,15 +2568,15 @@ inline std::vector<std::uint32_t> shellInnermostFunctions( const ShellScan& shel
 inline std::vector<std::uint8_t> shellFollowedFunctions( std::string_view bytes, const ShellScan& shell, const std::vector<std::uint32_t>& byName,
                                                          const std::vector<std::uint32_t>& callCount )
 {
-    const std::size_t          n = shell.functionDefs.size();
+    const std::size_t          n = shell.callGraph.defs.size();
     std::vector<std::uint8_t>  isFollowed( n, 0 );
     std::vector<std::uint32_t> mentions( n, 0 );
-    const auto nameOf = [ & ]( std::uint32_t f ) { return shell.functionDefs[f].name; };
+    const auto nameOf = [ & ]( std::uint32_t f ) { return shell.callGraph.defs[f].name; };
     for( std::size_t k = 0; k < n; )
     {
         std::size_t to = k + 1;
         while( to < n && nameOf( byName[to] ) == nameOf( byName[k] ) ) { ++to; }
-        const ShellScan::FunctionDef& d = shell.functionDefs[ byName[k] ];
+        const ShellCallGraph::FunctionDef& d = shell.callGraph.defs[ byName[k] ];
         isFollowed[ byName[k] ] = to == k + 1 && d.isTopLevel && shellIsPlainName( d.name ) ? 1 : 0;
         k = to;
     }
@@ -2607,7 +2631,7 @@ struct ShellCallSpan
 inline std::vector<ShellCallSpan> shellCallSpans( const ShellScan& shell, const std::vector<std::uint8_t>& isFollowed,
                                                   const std::vector<std::uint32_t>& edgeFrom, const std::vector<std::uint32_t>& edgeCall )
 {
-    const std::size_t          n = shell.functionDefs.size();
+    const std::size_t          n = shell.callGraph.defs.size();
     std::vector<ShellCallSpan> span( n );
     const auto widen = []( ShellCallSpan& s, std::pair<std::uint32_t, std::uint32_t> first, std::pair<std::uint32_t, std::uint32_t> last )
     {
@@ -2648,7 +2672,7 @@ inline std::vector<ShellCallSpan> shellCallSpans( const ShellScan& shell, const 
                 }
                 continue;
             }
-            const ShellScan::Call& c = shell.calls[ edgeCall[ stack.back().edge++ ] ];
+            const ShellCallGraph::Call& c = shell.callGraph.calls[ edgeCall[ stack.back().edge++ ] ];
             if( c.function == ShellScan::kNoFunction )
             {
                 widen( span[f], { c.line, c.col }, { c.line, c.col } );
@@ -2680,8 +2704,8 @@ inline std::vector<ShellCallSpan> shellCallSpans( const ShellScan& shell, const 
 inline void shellDropCalledAfterReads( std::string_view bytes, const ShellScan& shell, const std::vector<FileHarvest::Read>& shadowing, FileHarvest& fh )
 {
     using Pos = std::pair<std::uint32_t, std::uint32_t>;
-    const std::size_t n = shell.functionDefs.size();
-    if( n == 0 || shell.hasUntrackedBody )
+    const std::size_t n = shell.callGraph.defs.size();
+    if( n == 0 || shell.callGraph.hasUntrackedBody )
     {
         return;   // no function, or one whose body the scanner cannot bound: every read stays, as before #1015
     }
@@ -2689,18 +2713,18 @@ inline void shellDropCalledAfterReads( std::string_view bytes, const ShellScan& 
     for( std::uint32_t f = 0; f < n; ++f ) { byName[f] = f; }
     std::sort( byName.begin(), byName.end(), [ & ]( std::uint32_t a, std::uint32_t b )
     {
-        const std::strong_ordering c = sortutil::svCompare( shell.functionDefs[a].name, shell.functionDefs[b].name );
+        const std::strong_ordering c = sortutil::svCompare( shell.callGraph.defs[a].name, shell.callGraph.defs[b].name );
         return c != 0 ? c < 0 : a < b;
     } );
     // Calls grouped by callee (a definition's first index when a name repeats: a repeated name is not followed).
     std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;   // (callee, call index)
-    for( std::uint32_t k = 0; k < shell.calls.size(); ++k )
+    for( std::uint32_t k = 0; k < shell.callGraph.calls.size(); ++k )
     {
-        const auto it = rw::sortutil::lowerBound( byName.begin(), byName.end(), shell.calls[k].name, [ & ]( std::uint32_t f, std::string_view w )
+        const auto it = rw::sortutil::lowerBound( byName.begin(), byName.end(), shell.callGraph.calls[k].name, [ & ]( std::uint32_t f, std::string_view w )
         {
-            return sortutil::svLess( shell.functionDefs[f].name, w );
+            return sortutil::svLess( shell.callGraph.defs[f].name, w );
         } );
-        if( it != byName.end() && shell.functionDefs[ *it ].name == shell.calls[k].name )
+        if( it != byName.end() && shell.callGraph.defs[ *it ].name == shell.callGraph.calls[k].name )
         {
             edges.emplace_back( *it, k );
         }
