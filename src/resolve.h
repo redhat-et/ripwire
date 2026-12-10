@@ -2492,11 +2492,20 @@ inline std::string goPackageImportPath( std::string_view modulePath, std::string
 
 // The go.mod files goModuleCensus reads, once per disk directory: each one's tree paths (empty: no go.mod there), its
 // own `module` line, and (FE-B) every local replace as ( root-relative replaced directory, module path ).
+// GO-IDENTITY: one local replace of one go.mod: the module path it maps and the root-relative directory it names ("" with
+// inTree false: the directory is outside the root, so this root holds none of the module's files)
+struct GoReplace
+{
+    std::string module;
+    std::string dir;
+    bool        inTree = false;
+};
+
 struct GoModReads
 {
     HashMap<std::string, std::vector<std::string>>   treePaths;
     HashMap<std::string, std::string>                moduleLine;
-    HashMap<std::string, std::vector<std::string>>   replaceLefts;   // GO-IDENTITY: every module path a local replace maps
+    HashMap<std::string, std::vector<GoReplace>>     replaces;   // GO-IDENTITY: per go.mod (disk directory), each local replace
     std::vector<std::pair<std::string, std::string>> replacedDirs;
 
     // the tree paths of the go.mod in disk directory `disk` (root-relative `modDir`), read on first use
@@ -2511,8 +2520,9 @@ struct GoModReads
                 moduleLine.try_emplace( disk, goModulePathOf( *text ) );
                 for( auto& [ module, dir ] : goLocalReplaces( *text ) )
                 {
-                    replaceLefts[ disk ].push_back( module );
-                    if( std::optional<std::string> under = goJoinRelDir( modDir, dir ) )
+                    std::optional<std::string> under = goJoinRelDir( modDir, dir );
+                    replaces[ disk ].push_back( GoReplace{ module, under.value_or( std::string{} ), under.has_value() } );
+                    if( under )
                     {
                         replacedDirs.emplace_back( std::move( *under ), std::move( module ) );
                     }
@@ -2530,14 +2540,24 @@ struct GoModuleCensus
     std::vector<std::string>              modules;
     std::vector<char>                     underModule;
     GoPackagePaths                        packages;
-    std::vector<std::vector<std::string>> replaceSets;    // GO-IDENTITY: one go.mod's local replace module paths
+    std::vector<std::vector<GoReplace>>   replaceSets;    // GO-IDENTITY: one go.mod's local replaces, ( module path, directory ) each
     std::vector<std::uint32_t>            replaceSetOf;   // fileId → its go.mod's replaceSets entry (kNoFile: none)
 
-    // does a local replace in file `f`'s go.mod map import path `path` (the replaced module or a package below it)
-    bool replacedFor( std::uint32_t f, std::string_view path ) const
+    // the local replace in file `f`'s OWN go.mod that maps import path `path` (the replaced module or a package below it; the
+    // longest module path when two nest), or null. Each go.mod's replaces are its own: another module's replace of the same
+    // path never answers for this file (CR #1023: the dirs were pooled across modules).
+    const GoReplace* replaceFor( std::uint32_t f, std::string_view path ) const
     {
         const std::uint32_t set = f < replaceSetOf.size() ? replaceSetOf[ f ] : kNoFile;
-        return set != kNoFile && std::ranges::any_of( replaceSets[ set ], [ & ]( const std::string& m ) { return pathIsUnder( path, m ); } );
+        const GoReplace*    best = nullptr;
+        for( const GoReplace& r : set != kNoFile ? std::span<const GoReplace>( replaceSets[ set ] ) : std::span<const GoReplace>{} )
+        {
+            if( pathIsUnder( path, r.module ) && ( best == nullptr || r.module.size() > best->module.size() ) )
+            {
+                best = &r;
+            }
+        }
+        return best;
     }
 };
 
@@ -2583,15 +2603,15 @@ inline void noteGoReplacedPaths( const IngestResult& ing, GoModuleCensus& census
 inline void noteGoReplaceSet( GoModuleCensus& census, const GoModReads& reads, HashMap<std::string, std::uint32_t>& setAt, const std::string& disk,
                               std::uint32_t fileId )
 {
-    const auto lefts = reads.replaceLefts.find( disk );
-    if( lefts == reads.replaceLefts.end() )
+    const auto own = reads.replaces.find( disk );
+    if( own == reads.replaces.end() )
     {
         return;
     }
     const auto [ at, fresh ] = setAt.try_emplace( disk, std::uint32_t( census.replaceSets.size() ) );
     if( fresh )
     {
-        census.replaceSets.push_back( lefts->second );
+        census.replaceSets.push_back( own->second );
     }
     census.replaceSetOf[ fileId ] = at->second;
 }
@@ -2668,18 +2688,17 @@ struct GoPackage
     bool                       twoDirs = false;
 };
 
-// import path → its package, over every non-test Go file the census gave a path (the views point into `census`):
-// both its paths, or only a local replace's (`replacedOnly`)
-inline std::pair<std::vector<GoPackage>, HashMap<std::string_view, std::uint32_t>> goPackageIndex( const IngestResult& ing, const GoModuleCensus& census,
-                                                                                                  bool replacedOnly )
+// import path → its package, over every non-test Go file the census gave a path (the views point into `census`): its nearest
+// go.mod's path only. A local replace's path is not pooled here: it answers only for an importer whose OWN go.mod writes the
+// replace (GoModuleCensus::replaceFor, CR #1023)
+inline std::pair<std::vector<GoPackage>, HashMap<std::string_view, std::uint32_t>> goPackageIndex( const IngestResult& ing, const GoModuleCensus& census )
 {
     std::vector<GoPackage>                   packages;
     HashMap<std::string_view, std::uint32_t> packageOf;
     for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
     {
         const std::string_view rel = rootRelPath( ing, f );
-        const std::string_view nearest = replacedOnly ? std::string_view{} : GoPackagePaths::pathIn( census.packages.nearest, f );
-        for( const std::string_view path : { nearest, GoPackagePaths::pathIn( census.packages.replaced, f ) } )
+        for( const std::string_view path : { GoPackagePaths::pathIn( census.packages.nearest, f ) } )
         {
             if( path.empty() || rel.ends_with( "_test.go" ) )
             {
@@ -2699,6 +2718,40 @@ inline std::pair<std::vector<GoPackage>, HashMap<std::string_view, std::uint32_t
         }
     }
     return { std::move( packages ), std::move( packageOf ) };
+}
+
+// GO-IDENTITY: root-relative directory → the non-test Go files directly in it, in id order (the views point into `ing`)
+inline HashMap<std::string_view, std::vector<std::uint32_t>> goPackagesByDir( const IngestResult& ing )
+{
+    HashMap<std::string_view, std::vector<std::uint32_t>> byDir;
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
+    {
+        const std::string_view rel = rootRelPath( ing, f );
+        if( includeLangOf( rel ) == IncludeLang::Go && !rel.ends_with( "_test.go" ) )
+        {
+            byDir[ includerDir( rel ) ].push_back( f );
+        }
+    }
+    return byDir;
+}
+
+// The files of import path `path`, which the importer's own go.mod maps through replace `r`: the package in r's directory plus
+// the part of `path` below r's module. None when r names a directory outside the root (a sibling root's is resolveGoImport's).
+inline std::span<const std::uint32_t> replacedPackageFiles( const GoReplace& r, std::string_view path, const HashMap<std::string_view, std::vector<std::uint32_t>>& byDir )
+{
+    if( !r.inTree )
+    {
+        return {};
+    }
+    std::string_view below = path.substr( r.module.size() );
+    below.remove_prefix( below.starts_with( '/' ) ? 1 : 0 );
+    std::string dir = r.dir;
+    if( !below.empty() )
+    {
+        dir.append( dir.empty() ? 0 : 1, '/' ).append( below );
+    }
+    const auto it = byDir.find( std::string_view( dir ) );
+    return it == byDir.end() ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>( it->second );
 }
 
 // GO-IDENTITY G0: a Go import spec names a PACKAGE — the non-test `.go` files of ONE directory — by its import path, which
@@ -2724,8 +2777,8 @@ inline void appendGoPackageEdges( const IngestResult& ing, std::vector<std::uint
         return;   // no Go import spec: no go.mod is read
     }
     const GoModuleCensus census                    = goModuleCensus( ing );
-    const auto [ packages, packageOf ]             = goPackageIndex( ing, census, false );
-    const auto [ replacedPackages, replacedOf ]    = goPackageIndex( ing, census, true );
+    const auto [ packages, packageOf ]             = goPackageIndex( ing, census );
+    const HashMap<std::string_view, std::vector<std::uint32_t>> packageInDir = goPackagesByDir( ing );
     HashSet<std::uint64_t>                       drawn;
     for( std::size_t k = 0; k < edgeFrom.size(); ++k )
     {
@@ -2733,13 +2786,12 @@ inline void appendGoPackageEdges( const IngestResult& ing, std::vector<std::uint
     }
     for( const Binding& b : ing.bindings | std::views::filter( goSpec ) )
     {
-        const std::string_view path     = b.typeName;
-        const bool             replaced = census.replacedFor( b.fileId, path );
-        const auto&            index    = replaced ? replacedOf : packageOf;
-        const auto&            pool     = replaced ? replacedPackages : packages;
-        const auto             it       = index.find( path );
-        const std::span<const std::uint32_t> files = it == index.end() || pool[ it->second ].twoDirs
-                                                   ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>( pool[ it->second ].files );
+        const std::string_view path  = b.typeName;
+        const GoReplace*       local = census.replaceFor( b.fileId, path );
+        const auto             it    = packageOf.find( path );
+        const std::span<const std::uint32_t> files = local != nullptr ? replacedPackageFiles( *local, path, packageInDir )
+                                                   : it == packageOf.end() || packages[ it->second ].twoDirs
+                                                   ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>( packages[ it->second ].files );
         for( const std::uint32_t to : files | std::views::filter( [ & ]( std::uint32_t t ) { return t != b.fileId && drawn.insert( hashutil::packPair( b.fileId, t ) ).second; } ) )
         {
             edgeFrom.push_back( b.fileId );
