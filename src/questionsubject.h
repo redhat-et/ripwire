@@ -1040,7 +1040,7 @@ struct Cue
 }
 [[nodiscard]] inline std::string_view leafOfDotted( std::string_view n ) noexcept
 {
-    n = n.substr( n.rfind( '.' ) == std::string_view::npos ? 0 : n.rfind( '.' ) + 1 );
+    n = rw::namesplit::afterLast( n, "." );
     return n.substr( n.rfind( "::" ) == std::string_view::npos ? 0 : n.rfind( "::" ) + 2 );
 }
 

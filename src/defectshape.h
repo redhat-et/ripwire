@@ -5566,7 +5566,7 @@ inline bool commentStatesOmission( std::string_view src, std::size_t b, std::siz
         std::ranges::transform( lower, lower.begin(), []( unsigned char c ) { return static_cast<char>( std::tolower( c ) ); } );
         const bool phrase = std::any_of( kPhrases.begin(), kPhrases.end(), [ & ]( std::string_view p ) { return lower.find( p ) != std::string::npos; } );
         const bool names  = std::any_of( missing.begin(), missing.end(), [ & ]( const std::string& m )
-                                         { return rw::namesplit::containsWordBoundedBy( text, std::string_view( m ).substr( m.rfind( ':' ) == std::string::npos ? 0 : m.rfind( ':' ) + 1 ), isIdentChar ); } );
+                                         { return rw::namesplit::containsWordBoundedBy( text, rw::namesplit::afterLast( m, ":" ), isIdentChar ); } );
         if( phrase || names )
         {
             return true;

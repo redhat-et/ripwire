@@ -23,6 +23,7 @@
 #include "externalnames.h"   // kRustStdReceiverTypes / kRustStdDerefTypes / kRustPreludeTypes (lane std-namesake)
 #include "infra/hashutil.h"     // packPair: the chain tables' ( file, byte ) keys
 #include "infra/idkeyedmap.h"   // IdKeyedCsr: localType's packed ( scope, name ) → facts table (K1a LOCALTYPE-PACK)
+#include "infra/namesplit.h"   // afterLast — a Rust package directory's last component (namesplit:: through resolve.h before)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the operatorResult sort takes (portablebuildcheck #6)
 #include "langfacts.h"   // langFacts(l).overloadsWithoutArity — overloadedAbove's language column
 #include "model.h"
@@ -1182,7 +1183,7 @@ struct CallResultTypes
             }
             if( const std::string_view pkg = rustPackageDirOf( path ); !pkg.empty() )
             {
-                std::string name( pkg.substr( pkg.rfind( '/' ) == std::string_view::npos ? 0 : pkg.rfind( '/' ) + 1 ) );
+                std::string name( rw::namesplit::afterLast( pkg, "/" ) );
                 std::replace( name.begin(), name.end(), '-', '_' );
                 rust.packageNames.try_emplace( std::move( name ), '\1' );
             }

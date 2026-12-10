@@ -1264,7 +1264,7 @@ inline std::string_view reexportFromPackage( const std::vector<std::string_view>
         if( tokens[ i ] == "from" && reexportModuleLike( tokens[ i + 1 ] ) && !relative )
         {
             const std::string_view m = tokens[ i + 1 ];
-            return m.substr( m.rfind( '/' ) == std::string_view::npos ? 0 : m.rfind( '/' ) + 1 );
+            return rw::namesplit::afterLast( m, "/" );
         }
     }
     return {};

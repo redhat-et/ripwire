@@ -36,6 +36,7 @@
 #include "darkflags.h"    // forEachLine — the one line splitter over raw file text (CR stripped)
 #include "whereelse.h"    // the where-else family: manifest table + reader, ancestor walk, bounded path names, vendored dirs
 #include "lintrules.h"    // lintdetail::indentOf — the leading-blank count of a raw line
+#include "infra/namesplit.h"   // afterLast — the base name after the last separator
 #include "model.h"        // IngestResult, rootRelPath, diskPath
 #include "redact.h"       // redactInPlace — a printed <ln> is a manifest line (a script or config value can hold a token)
 #include "serialize.h"    // escapeXml, truncateUtf8WithEllipsis
@@ -218,7 +219,7 @@ inline std::vector<std::size_t> linesNaming( const std::vector<ManifestLine>& li
                                              bool& dirOnly )
 {
     const std::vector<Token> toks = tokensFor( rel, mdir, dirTokens );
-    const std::string_view   base = rel.substr( rel.rfind( '/' ) == std::string_view::npos ? 0 : rel.rfind( '/' ) + 1 );
+    const std::string_view   base = rw::namesplit::afterLast( rel, "/" );
     const std::string_view   stem = base.substr( 0, std::min( base.find( '.' ), base.size() ) );   // index.ts → index
     std::vector<std::size_t> mine;
     dirOnly = true;

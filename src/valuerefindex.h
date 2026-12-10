@@ -6,6 +6,7 @@
 #include "graph.h"             // jsImportKey — the "fileId#name" key, reused for containers
 #include "mention.h"           // pathStem — a module path's file stem
 #include "resolve.h"           // includerDir, resolvePreciseInclude — a module path's file
+#include "infra/namesplit.h"   // afterLast — a crate directory's last component
 #include "infra/Diagnostics.h"   // EXPECTS/ENSURES — the window and index invariants
 #include "infra/sortutil.h"      // svLess: the method-name list slot_join::memberCalls binary-searches
 #include "infra/idkeyedmap.h"    // IdKeyedMap: the narrow base's ( owner, interned name ) tables, no text per key
@@ -369,7 +370,7 @@ private:
     // A crate's name as a path spells it: its directory's last component, `-` as `_` (`crates/nu-engine` → nu_engine).
     static std::string crateName( std::string_view crate )
     {
-        std::string n( crate.substr( crate.rfind( '/' ) == std::string_view::npos ? 0 : crate.rfind( '/' ) + 1 ) );
+        std::string n( rw::namesplit::afterLast( crate, "/" ) );
         std::ranges::replace( n, '-', '_' );
         return n;
     }
