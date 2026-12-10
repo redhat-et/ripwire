@@ -53,6 +53,13 @@ inline constexpr char kGoTypeParam = '\x01';   // a type parameter's canonical s
 inline constexpr char kGoTypeParamIndexBase = '0';   // the position byte: '0' + the parameter's index in the declaring list
 inline constexpr std::size_t kGoTypeParamMax = 64;   // a list longer than this is unread (the position byte stays printable)
 
+// a Go identifier visible outside its package (an ASCII capital first; a non-ASCII first letter is read as unexported, which only
+// ever drops a match)
+inline bool goExported( std::string_view name ) noexcept
+{
+    return !name.empty() && std::isupper( static_cast<unsigned char>( name.front() ) ) != 0;
+}
+
 // does canonical spelling `t` hold a type parameter
 inline bool goHasTypeParam( std::string_view t ) noexcept
 {
@@ -811,12 +818,20 @@ private:
         return all;
     }
 
+    // An UNEXPORTED method name is qualified by its package (the Go spec's "identical" names): `m` is held only by a method
+    // declared in the package directory of m's own declaration, so another package's `seal()` never satisfies it (CR #1023). A
+    // promotion carries that: gRPC's `mustEmbedUnimplementedFooServer` comes from the pb package's own Unimplemented struct.
+    bool namesMember( std::string_view providerDir, const Member& m ) const
+    {
+        return goExported( m.name ) || m.decl == kNoNode || recvEv_.types.dirOf( ing_.symbols[ m.decl ].fileId ) == providerDir;
+    }
+
     // does the type named `type` in `dir` hold method `m` (name and signature): its own, else one an embedded field promotes
     bool holds( std::string_view type, std::string_view dir, const Member& m, std::size_t depth ) const
     {
         recvEv_.found.clear();
         recvEv_.collectMethods( type, m.name, kNoNode );
-        const bool own = std::ranges::any_of( recvEv_.found, [ & ]( NodeId c )   // sigOf reads files, never this scratch
+        const bool own = namesMember( dir, m ) && std::ranges::any_of( recvEv_.found, [ & ]( NodeId c )   // sigOf reads files, never this scratch
         {
             const Symbol& s = ing_.symbols[ c ];
             return s.lang == Lang::Go && s.endByte > s.sigEndByte && recvEv_.types.dirOf( s.fileId ) == dir && goSigMatches( sigOf( c ), m.sig );
@@ -836,7 +851,11 @@ private:
     {
         // an embedded interface's member still holding its own type parameter (a struct embedding `Getter[string]` is read by name,
         // without its arguments) proves nothing
-        return set.closed && std::ranges::any_of( set.members, [ & ]( const Member& k ) { return k.name == m.name && !goSigHasTypeParam( k.sig ) && goSigMatches( k.sig, m.sig ); } );
+        // and an unexported name is the same declaration (its package qualifies it: namesMember)
+        return set.closed && std::ranges::any_of( set.members, [ & ]( const Member& k )
+        {
+            return k.name == m.name && ( goExported( m.name ) || k.decl == m.decl ) && !goSigHasTypeParam( k.sig ) && goSigMatches( k.sig, m.sig );
+        } );
     }
 
     // the one class each embedded field of the type named `type` names; none when another package declares a type of
