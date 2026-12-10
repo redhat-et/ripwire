@@ -167,7 +167,8 @@ else
     if [ "$qrc" -eq 0 ] && grep -q 'n="Top"' "$TMP/q.out"; then ok "(Q) --callers=Leaf answers past a FIFO go.mod (rc 0, Top listed)"
     else no "(Q) a FIFO go.mod: rc=$qrc (142 = hung past the 20 s alarm) $( head -c 300 "$TMP/q.err" )"; fi
     perl -e 'alarm 20; exec @ARGV' "$BIN" "$Q" --no-cache --dump-graph --role=import >/dev/null 2>&1; qrc=$?
-    [ "$qrc" -eq 0 ] && ok "(Q2) control: --dump-graph --role=import (no import spec: no go.mod is read) answers" || no "(Q2) --dump-graph on a FIFO go.mod: rc=$qrc"
+    if [ "$qrc" -eq 0 ]; then ok "(Q2) control: --dump-graph --role=import (no import spec: no go.mod is read) answers"
+    else no "(Q2) --dump-graph on a FIFO go.mod: rc=$qrc"; fi
 fi
 
 echo "=== (R) a replace answers only for its own go.mod's importers (CR #1023) ==="
