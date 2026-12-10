@@ -15,6 +15,7 @@
 
 #include "clones.h"             // rw::scanCodeTokens, rw::readCloneSourceFile
 #include "model.h"
+#include "infra/tablelookup.h"
 
 #include <algorithm>
 #include <cmath>
@@ -110,29 +111,27 @@ inline bool isProseOrDataPath( std::string_view path ) noexcept
     return hasAnySuffix( path, { ".md", ".mdx", ".markdown", ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", ".html" } );
 }
 
-inline bool isInSorted( const std::vector<std::string_view>& sorted, std::string_view s ) noexcept
-{
-    return std::binary_search( sorted.begin(), sorted.end(), s );
-}
-
 // Member names nearly every component or record carries: they never count toward a shape match.
-inline bool isUbiquitousMember( std::string_view s ) noexcept
-{
-    static const std::vector<std::string_view> table = { "as", "children", "className", "data", "default", "id", "key", "length",
-                                                         "name", "props", "ref", "state", "style", "type", "value" };
-    return isInSorted( table, s );
-}
+inline constexpr std::string_view kUbiquitousMembers[] = { "as", "children", "className", "data", "default", "id", "key", "length",
+    "name", "props", "ref", "state", "style", "type", "value" };
 
 // Built-in container/string/promise methods: shared by almost any two files, so they never count toward a mirror.
+inline constexpr std::string_view kUbiquitousCallees[] = {
+    "Array", "Boolean", "Error", "Number", "Object", "String", "TypeError", "apply", "assign", "bind", "call", "catch", "concat",
+    "create", "defineProperty", "entries", "every", "filter", "find", "findIndex", "forEach", "freeze", "from", "get", "has",
+    "hasOwnProperty", "includes", "indexOf", "isArray", "join", "keys", "log", "map", "max", "min", "next", "pop", "push",
+    "reduce", "reject", "replace", "require", "resolve", "reverse", "set", "shift", "slice", "some", "sort", "splice", "split",
+    "stringify", "substring", "test", "then", "toString", "trim", "unshift", "values", "warn" };
+static_assert( std::ranges::is_sorted( kUbiquitousMembers ) && std::ranges::is_sorted( kUbiquitousCallees ) );
+
+inline bool isUbiquitousMember( std::string_view s ) noexcept
+{
+    return std::ranges::binary_search( kUbiquitousMembers, s );
+}
+
 inline bool isUbiquitousCallee( std::string_view s ) noexcept
 {
-    static const std::vector<std::string_view> table = {
-        "Array", "Boolean", "Error", "Number", "Object", "String", "TypeError", "apply", "assign", "bind", "call", "catch", "concat",
-        "create", "defineProperty", "entries", "every", "filter", "find", "findIndex", "forEach", "freeze", "from", "get", "has",
-        "hasOwnProperty", "includes", "indexOf", "isArray", "join", "keys", "log", "map", "max", "min", "next", "pop", "push",
-        "reduce", "reject", "replace", "require", "resolve", "reverse", "set", "shift", "slice", "some", "sort", "splice", "split",
-        "stringify", "substring", "test", "then", "toString", "trim", "unshift", "values", "warn" };
-    return isInSorted( table, s );
+    return std::ranges::binary_search( kUbiquitousCallees, s );
 }
 
 struct Tok
@@ -151,18 +150,21 @@ struct Shape
     std::vector<std::string> bases;   // type names this declaration builds on, resolved within its own file
 };
 
+// +1 for an opening bracket, -1 for a closing one, 0 for any other token.
+inline int bracketStep( std::string_view s ) noexcept
+{
+    return int( isOneOf( s, { "{", "(", "[" } ) ) - int( isOneOf( s, { "}", ")", "]" } ) );
+}
+
 // The index just past the bracket closing toks[open]; toks.size() when it never closes.
 inline std::size_t pastClose( const std::vector<Tok>& t, std::size_t open ) noexcept
 {
-    std::size_t depth = 0;
+    int depth = 0;
     for( std::size_t i = open; i < t.size(); ++i )
     {
-        const std::string_view s = t[ i ].text;
-        if( s == "{" || s == "(" || s == "[" )
-        {
-            ++depth;
-        }
-        else if( ( s == "}" || s == ")" || s == "]" ) && --depth == 0 )
+        const int step = bracketStep( t[ i ].text );
+        depth += step;
+        if( step < 0 && depth == 0 )
         {
             return i + 1;
         }
@@ -661,20 +663,9 @@ inline std::vector<Shape> collectShapes( const IngestResult& ing )
     return shapes;
 }
 
-// Per file: its package key ("" = the project's own).
-inline std::vector<std::string_view> packageKeys( const IngestResult& ing )
-{
-    std::vector<std::string_view> keys( ing.files.size() );
-    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
-    {
-        keys[ f ] = packageKeyOf( diskPath( ing, f ) );
-    }
-    return keys;
-}
-
 struct Scoping
 {
-    std::vector<std::string_view> package;
+    std::vector<std::string_view> package;   // per file; "" = the project's own
     CloneSides                    sides;   // --cross-root only (clones.h cloneSidesOf)
     bool                          hasOwn = false;
 
@@ -692,7 +683,10 @@ struct Scoping
 inline Scoping scopingOf( const IngestResult& ing, bool crossRootOnly )
 {
     Scoping s;
-    s.package   = packageKeys( ing );
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        s.package.push_back( packageKeyOf( diskPath( ing, f ) ) );
+    }
     s.hasOwn    = std::any_of( s.package.begin(), s.package.end(), []( std::string_view k ) { return k.empty(); } );
     if( crossRootOnly )
     {

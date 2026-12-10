@@ -281,7 +281,7 @@ inline std::size_t gramGroupEnd( const std::vector<Mark>& marks, std::size_t i, 
 }
 
 // Pair the entries of one group [i, j) across candidates; false when kBlockMaxSeeds cut it.
-inline bool seedGroup( const std::vector<Mark>& marks, std::size_t i, std::size_t j, std::vector<Seed>& seeds, std::span<const std::uint32_t> candSide )
+inline bool seedGroup( const std::vector<Mark>& marks, std::size_t i, std::size_t j, std::vector<Seed>& seeds, std::span<const std::uint32_t> candSide = {} )
 {
     for( std::size_t x = i; x < j; ++x )
     {

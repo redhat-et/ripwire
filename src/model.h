@@ -2897,16 +2897,9 @@ inline const std::string& diskPath( const IngestResult& ing, std::uint32_t fileI
 // Is `path` a node_modules directory, or inside one?
 inline bool isDependencyPath( std::string_view path ) noexcept
 {
-    constexpr std::string_view kDir = "node_modules";
-    for( std::size_t at = path.find( kDir ); at != std::string_view::npos; at = path.find( kDir, at + 1 ) )
-    {
-        const std::size_t end = at + kDir.size();
-        if( ( at == 0 || path[ at - 1 ] == '/' ) && ( end == path.size() || path[ end ] == '/' ) )
-        {
-            return true;
-        }
-    }
-    return false;
+    constexpr std::string_view kInside = "/node_modules/";
+    return path.contains( kInside ) || path.starts_with( kInside.substr( 1 ) ) || path.ends_with( kInside.substr( 0, kInside.size() - 1 ) )
+           || path == kInside.substr( 1, kInside.size() - 2 );
 }
 
 // The ONE degraded-parse predicate (2026-08-30, degradedhintcheck): does this indexed file's recorded
