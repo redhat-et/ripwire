@@ -7,6 +7,7 @@
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 #include "epmanifest.h"       // D1: collectManifestsAbove — the entry-point targets a setup.cfg / pyproject.toml names (unindexed by the crawl)
 #include "forunused.h"        // forUnusedOn: --dead-code=PATH names the table only when the table is on
+#include "infra/namesplit.h"  // afterLast — an entry-point target's attribute after its last dot
 #include "infra/sortutil.h"   // svLess: the explicit byte order the test-only name vetting sorts by (portablebuildcheck #6)
 
 // verbs_quality.h — the quality family, moved VERBATIM from main.cpp in the 2026-08-29 split:
@@ -4669,7 +4670,7 @@ inline void dropTestOnlyEntryPoints( const rw::IngestResult& ing, std::vector<rw
                 const std::size_t colon = e.target.find( ':' );
                 if( colon == std::string::npos ) { return false; }
                 const std::string_view attr = std::string_view( e.target ).substr( colon + 1 );
-                return attr.substr( attr.rfind( '.' ) == std::string_view::npos ? 0 : attr.rfind( '.' ) + 1 ) == name;
+                return rw::namesplit::afterLast( attr, "." ) == name;
             } );
         } );
     };
