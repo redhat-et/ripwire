@@ -3,8 +3,8 @@
 `--quality-delta` reports only what a change made worse, in sixteen kinds. `--help` and the answer's own legend define
 every kind and attribute in full; this page is the index, one line per kind, plus a section for a kind whose rules need
 more room than a legend sentence. A row gates (exit 2) only when it is unacked, in scope, major and on a symbol that existed
-at the baseline; new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling and a tangled
-new function. `placeholder`, `super-linear` and `perf-shape` rows never gate.
+at the baseline; new-symbol rows never gate, except defect-shape format-arity/npos-wrap/unsigned-wrap, a new function at the
+ceiling and a tangled new function. `placeholder`, `super-linear` and `perf-shape` rows never gate.
 
 | Kind | What a row says |
 | --- | --- |

@@ -38,6 +38,10 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   Watched text: kParserVer and kIngestParserVerMirror 384 -> 386 (rich 387): a Clojure `clojure.core/let`-style or
 #   `when-first` scope binds its names, so Clojure cx/ccx/nest move at ingest. kCacheVersion (64) and kQSnapCacheScheme (53)
 #   unchanged. (The lane's own 372 -> 374 pin 56a0829085… on d0d7aabfa is not taken.) Hash 14c7a799aa…73475c68be.
+# 2026-12-10, lane/npos-072 (npos-wrap / npos-stored / unsigned-wrap defect shapes, on integration/train-072c 44f8a75dc):
+#   RE-PINNED ONCE with UPDATE_GOLDEN=1; the hash did not move (8fa10eb1d0…452437ed). kQSnapCacheScheme 53 -> 54 (three new
+#   defect-shape facets in the cached site values; the constant itself is not in the hashed text) and none of the manifest
+#   functions changed. kParserVer (384) and kCacheVersion unchanged.
 # 2026-12-09, integration/train-072c (Train C + M5 items 6 and 35, on 8e794ddb2): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the
 #   final tree. Watched text, both moves kept: kParserVer and kIngestParserVerMirror 382 -> 384 (Train C, CR #1023 property
 #   store) and kQSnapCacheScheme 52 -> 53 (BLOCK-HELD Snapshot::blockGroups, c32f69873). The two side pins (e6cd2738… and

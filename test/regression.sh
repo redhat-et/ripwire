@@ -930,6 +930,7 @@ for _g in \
     notestalecheck \
     notfoundexternalcheck \
     notfoundtextcheck \
+    nposwrapcheck \
     nsfiltercheck \
     nulbytecheck \
     numericrefusecheck \

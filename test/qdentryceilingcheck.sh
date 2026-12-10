@@ -287,12 +287,13 @@ JM="$( cd "$WORK/n4" && "$BIN" . --quality-delta --json --no-cache 2>/dev/null )
 if printf '%s' "$JM" | grep -q '"origin":"moved"'; then ok "J: --json carries \"origin\":\"moved\""; else no "J: --json lacks origin moved"; fi
 
 # ═══ L) LEGEND — the exception is stated wherever the rule is ═════════════════════════════════════════
-PHRASE='new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling'   # TANGLE-GATE-B added a third exception after it
-# compact spends fewer bytes (its prose has a stair-step target): the exception names the ceiling= row it defines
-CPHRASE='new-symbol rows never gate, except defect-shape format-arity, ceiling='
+PHRASE='new-symbol rows never gate, except defect-shape format-arity/npos-wrap/unsigned-wrap, a new function at the ceiling'   # TANGLE-GATE-B added a third exception after it; npos-072 the two wrap facets
+# compact spends fewer bytes (its prose has a stair-step target): the exception names the ceiling= row it defines and, by owner
+# ruling 2026-12-10 (npos-072 PUBLIC_TEXT §4a ii), points at the defect= row for which shapes gate instead of listing them
+CPHRASE='new-symbol rows never gate, except a gating defect= shape, ceiling='
 for leg in full compact; do
     T="$( cd "$WORK/p1" && "$BIN" . --quality-delta --no-cache --legend=$leg 2>/dev/null | tr '\n' ' ' | tr -s ' ' )"   # status: output only — the L arm FAILs when the phrase count is 0
-    a="$( printf '%s' "$T" | grep -o 'never gate, except defect-shape' | wc -l | tr -d ' ' )"
+    a="$( printf '%s' "$T" | grep -o 'new-symbol rows never gate' | wc -l | tr -d ' ' )"
     ph="$PHRASE"; [ "$leg" = compact ] && ph="$CPHRASE"
     q="$( printf '%s' "$T" | grep -o "$ph" | wc -l | tr -d ' ' )"
     if [ "$q" -ge 1 ] && [ "$a" = "$q" ]; then ok "L: --legend=$leg states the ceiling exception ($q)"; else no "L: --legend=$leg: phrase x$q of $a"; fi
