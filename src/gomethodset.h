@@ -813,7 +813,7 @@ private:
             return hit->second != 0;
         }
         std::string memoKey = key_;
-        const bool  all     = std::ranges::all_of( set.members, [ & ]( const Member& m ) { return holds( type, dir, m, 0 ); } );
+        const bool  all     = std::ranges::all_of( set.members, [ & ]( const Member& m ) { return holds( type, dir, m ); } );
         implMemo_.emplace( std::move( memoKey ), char( all ? 1 : 0 ) );
         return all;
     }
@@ -826,36 +826,105 @@ private:
         return goExported( m.name ) || m.decl == kNoNode || recvEv_.types.dirOf( ing_.symbols[ m.decl ].fileId ) == providerDir;
     }
 
-    // does the type named `type` in `dir` hold method `m` (name and signature): its own, else one an embedded field promotes
-    bool holds( std::string_view type, std::string_view dir, const Member& m, std::size_t depth ) const
+    // one provider at a depth: a named Go type in its package directory, or an embedded interface (its set, flattened)
+    struct Provider
     {
-        recvEv_.found.clear();
-        recvEv_.collectMethods( type, m.name, kNoNode );
-        const bool own = namesMember( dir, m ) && std::ranges::any_of( recvEv_.found, [ & ]( NodeId c )   // sigOf reads files, never this scratch
+        std::string_view type;
+        std::string      dir;
+        NodeId           iface = kNoNode;
+    };
+    // Does the type named `type` in `dir` hold method `m` (name and signature)? Go's selector rule, read as a walk over embedding
+    // depths (CR #1023): depth 0 is the type's own methods, depth d+1 what the depth-d types embed. At each depth the PROVIDERS of
+    // m's NAME are counted whatever their signature: none, go one deeper; exactly one, its signature decides (a direct method of
+    // the same name with another signature shadows every promoted one); more than one, the selector is ambiguous and nothing is
+    // promoted. Past kPromoteDepth levels the answer is no (a floor: it only drops an implementor).
+    bool holds( std::string_view type, std::string_view dir, const Member& m ) const
+    {
+        std::vector<Provider> level{ Provider{ type, std::string( dir ), kNoNode } };
+        std::vector<Provider> next;
+        for( std::size_t depth = 0; depth <= kPromoteDepth && !level.empty(); ++depth )
         {
-            const Symbol& s = ing_.symbols[ c ];
-            return s.lang == Lang::Go && s.endByte > s.sigEndByte && recvEv_.types.dirOf( s.fileId ) == dir && goSigMatches( sigOf( c ), m.sig );
-        } );
-        if( own || depth >= kPromoteDepth )
-        {
-            return own;
+            if( const std::optional<bool> verdict = levelVerdict( level, m ) )
+            {
+                return *verdict;
+            }
+            next.clear();
+            for( const Provider& p : level )
+            {
+                appendEmbedded( p, next );
+            }
+            level.swap( next );
         }
-        return std::ranges::any_of( embeddedOf( type ), [ & ]( NodeId base )
-        {
-            const Symbol& b = ing_.symbols[ base ];
-            return b.kind == SymKind::Interface ? setHolds( setOf( base ), m ) : holds( b.name, recvEv_.types.dirOf( b.fileId ), m, depth + 1 );
-        } );
+        return false;
     }
 
-    static bool setHolds( const MethodSet& set, const Member& m )
+    // one depth's verdict on `m`: nullopt when no provider at this depth has m's name; else true only for exactly one provider
+    // whose signature matches (two or more: an ambiguous selector)
+    std::optional<bool> levelVerdict( const std::vector<Provider>& level, const Member& m ) const
     {
-        // an embedded interface's member still holding its own type parameter (a struct embedding `Getter[string]` is read by name,
-        // without its arguments) proves nothing
-        // and an unexported name is the same declaration (its package qualifies it: namesMember)
-        return set.closed && std::ranges::any_of( set.members, [ & ]( const Member& k )
+        std::size_t providers = 0;
+        bool        verdict   = false;
+        for( const Provider& p : level )
         {
-            return k.name == m.name && ( goExported( m.name ) || k.decl == m.decl ) && !goSigHasTypeParam( k.sig ) && goSigMatches( k.sig, m.sig );
-        } );
+            if( const std::optional<bool> v = p.iface != kNoNode ? interfaceProvides( p.iface, m ) : typeProvides( p.type, p.dir, m ) )
+            {
+                ++providers;
+                verdict = *v;
+            }
+        }
+        return providers == 0 ? std::nullopt : std::optional<bool>( providers == 1 && verdict );
+    }
+
+    // what provider `p` embeds, one provider per embedded field (an interface embeds nothing further: its set is flat)
+    void appendEmbedded( const Provider& p, std::vector<Provider>& out ) const
+    {
+        if( p.iface != kNoNode )
+        {
+            return;
+        }
+        for( NodeId base : embeddedOf( p.type ) )
+        {
+            const Symbol& b = ing_.symbols[ base ];
+            out.push_back( b.kind == SymKind::Interface ? Provider{ {}, {}, base } : Provider{ b.name, std::string( recvEv_.types.dirOf( b.fileId ) ), kNoNode } );
+        }
+    }
+    // nullopt: the type named `type` in `dir` declares no method of m's name (another package's unexported namesake is another
+    // name: namesMember); else whether one of its methods of that name has m's signature
+    std::optional<bool> typeProvides( std::string_view type, std::string_view dir, const Member& m ) const
+    {
+        if( !namesMember( dir, m ) )
+        {
+            return std::nullopt;
+        }
+        recvEv_.found.clear();
+        recvEv_.collectMethods( type, m.name, kNoNode );
+        const auto mine = [ & ]( NodeId c )
+        {
+            const Symbol& s = ing_.symbols[ c ];
+            return s.lang == Lang::Go && s.endByte > s.sigEndByte && recvEv_.types.dirOf( s.fileId ) == dir;
+        };
+        if( std::ranges::none_of( recvEv_.found, mine ) )
+        {
+            return std::nullopt;
+        }
+        return std::ranges::any_of( recvEv_.found, [ & ]( NodeId c ) { return mine( c ) && goSigMatches( sigOf( c ), m.sig ); } );   // sigOf never reads this scratch
+    }
+    // nullopt: embedded interface `iface`'s set holds no member of m's name (an unexported one only as the same declaration); an
+    // open set may hold anything, so it is a provider that proves nothing. A member still holding its own type parameter (a struct
+    // embedding `Getter[string]` is read by name, without its arguments) proves nothing either.
+    std::optional<bool> interfaceProvides( NodeId iface, const Member& m ) const
+    {
+        const MethodSet& set = setOf( iface );
+        if( !set.closed )
+        {
+            return false;
+        }
+        const auto k = std::ranges::find_if( set.members, [ & ]( const Member& x ) { return x.name == m.name && ( goExported( m.name ) || x.decl == m.decl ); } );
+        if( k == set.members.end() )
+        {
+            return std::nullopt;
+        }
+        return !goSigHasTypeParam( k->sig ) && goSigMatches( k->sig, m.sig );
     }
 
     // the one class each embedded field of the type named `type` names; none when another package declares a type of

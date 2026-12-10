@@ -36,6 +36,9 @@
 #                                                                                                       [FAILs on 1a12b711e]
 #   (U2) control, the gRPC shape: srv.server embeds pb.UnimplementedGreeterServer, which provides pb's unexported
 #        mustEmbedUnimplementedGreeterServer: --callees=Serve keeps server.Greet (and the Unimplemented struct's own)
+#   (P) --callees=Advance is {Namer.Step, Promoted.Step, Settled.Step}: Shadowed (its own Label() int hides Base.s
+#       Label() string) and Ambiguous (Label() from two embeds at depth 1) are not; Promoted (one promotion) and Settled
+#       (a direct Label() settles the pair) are the controls                                           [FAILs on 1a12b711e]
 #   (G) open set: UsePrint (Printer embeds fmt.Stringer) keeps the name tiers: every callee row is via="name" (none proven)
 #   (H) fan-out: --callees=UseFan counts 61 (Fanner.Fan + 60 implementors) and shows the callees cap (40 rows, capped);
 #       --callers of the 60th implementor (T60.Fan), past the shown page, still lists UseFan, proven: the graph keeps it [FAILs on b7c7debad]
@@ -142,6 +145,9 @@ callees_is "(S2)" Start "pkg/preany/preany.go:Goer.Go" "pkg/preany/preany.go:Jus
 echo "=== (U) an unexported method name is qualified by its package ==="
 callees_is "(U1)" Seal "pkg/sealapi/sealapi.go:I.Run" "pkg/sealapi/sealapi.go:Real.Run"
 callees_is "(U2)" Serve "pkg/pb/pb.go:GreeterServer.Greet" "pkg/pb/pb.go:UnimplementedGreeterServer.Greet" "pkg/srv/srv.go:server.Greet"
+
+echo "=== (P) promotion by depth: a direct method shadows, a same-depth pair is ambiguous ==="
+callees_is "(P)" Advance "pkg/promo/promo.go:Namer.Step" "pkg/promo/promo.go:Promoted.Step" "pkg/promo/promo.go:Settled.Step"
 
 echo "=== (G) an open method set keeps the name tiers ==="
 verb callees UsePrint
