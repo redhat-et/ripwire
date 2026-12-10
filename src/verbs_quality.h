@@ -1510,8 +1510,8 @@ inline constexpr const char* kQdLegendCore =
     "symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only "
     "because the code is NEW carries origin=\"new-symbol\"; (3) MATERIALITY — a small numeric delta is "
     "sev=\"minor\", and minor= counts them. EXIT 2 fires only on a gating row (gating=): unacked, in-scope, major, and "
-    "preexisting-worse or a new-symbol exception — new-symbol rows never gate, except defect-shape format-arity, a new "
-    "function at the ceiling and a tangled new function. Exit 0 is no verdict on new or minor rows: read them. Clone kinds are new-symbol only when EVERY member is new; short-horizon-churn is "
+    "preexisting-worse or a new-symbol exception — new-symbol rows never gate, except defect-shape format-arity/npos-wrap/unsigned-wrap, "
+    "a new function at the ceiling and a tangled new function. Exit 0 is no verdict on new or minor rows: read them. Clone kinds are new-symbol only when EVERY member is new; short-horizon-churn is "
     "preexisting by construction. preexisting-worse= and new-symbol= partition regressions=. stale= is a "
     "FOURTH axis, never gating and never counted in regressions=: rows in the .ripwire_quality_acks ledger "
     "whose target no longer applies. "
@@ -1771,7 +1771,8 @@ inline constexpr const char* kQdDefectShapeLegend =
     "so a crash reads as PASS. A site is new only when its normalized text occurs more often than "
     "at the baseline (repo-wide, per shape), so a moved or renamed one is not; was= and now= count the shape's sites "
     "in the anchor, the innermost definition or, for top-level code, the file (then sym= is the path). "
-    "format-arity gates on any origin: a placeholder/argument mismatch is a defect, not debt. utf8-cut, "
+    "format-arity gates on any origin: a placeholder/argument mismatch is a defect, not debt; npos-wrap and unsigned-wrap "
+    "gate in a changed function. utf8-cut, "
     "dedup-first and vacuous-assert are always sev=\"minor\": report-only by facet, not by size. Python "
     "percent-formatting and f-strings are not checked, nor the C printf family (printf, fprintf, snprintf), nor a format held in a named constant, a macro or a "
     "runtime wrapper, a pack expansion, an argument that may be a macro (a name the file #defines, a function-like "
@@ -1884,6 +1885,36 @@ inline constexpr const char* kQdReusedCloneLegend =
     "new-clone-of-reused-helper is the one row for its clone group: duplication finds the same group, so no duplication "
     "row is printed beside it. sym= is the member list, helper= the reused helper, now= its fan-in (tokens= and at= read as on every "
     "clone row). ";
+
+// Emitted only when a defect-shape npos-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it gates,
+// what clears it, the fix, and the floors.
+inline constexpr const char* kQdNposWrapLegend =
+    "npos-wrap: C++ `x.find( c ) + K` (find, rfind or a find_*_of; K any addend) with no npos test of that value earlier in the "
+    "function. On a miss npos + K wraps: a Release build silently reads it as the start of the text, and -fsanitize=integer "
+    "traps it. GATES in a changed function (one the change added or edited); in a function it did not edit the row is "
+    "sev=\"minor\". p= is the first new site's line. Cleared by any earlier test the scan "
+    "can read: the same call, or a name bound to it, compared with npos (a ?: arm, an if, an early return, a loop condition); "
+    "a find on the same receiver whose literal holds this needle, compared with npos (find( \"::\" ) proves rfind( ':' )); or a "
+    "starts_with / ends_with / contains on it with such a literal. Fix: branch on npos (`p == npos ? whole : s.substr( p + 1 )`), "
+    "or ack the row naming the invariant that makes the byte present. Not checked: a guard after the site, a helper or "
+    "invariant that proves the byte, a value parenthesized before the +, `K + x.find( c )`: no row there is no verdict. ";
+
+// Emitted only when a defect-shape npos-stored row is in the document (beside kQdDefectShapeLegend): the shape and why it is
+// report-only.
+inline constexpr const char* kQdNposStoredLegend =
+    "npos-stored: C++ `p = x.find( c ); ... p + K` where nothing compares p (==, !=, <, >, a std::min / std::max clamp) "
+    "earlier in the function and no presence test clears the find. p= is the first new use's line. Report-only: whether a "
+    "test the scan sees dominates the use is not proven, so it is debt to read; npos-wrap is the gating inline form. ";
+
+// Emitted only when a defect-shape unsigned-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it
+// gates, the fix, and the floors.
+inline constexpr const char* kQdUnsignedWrapLegend =
+    "unsigned-wrap: C++ `n-- > 0` or `n-- == 0` where the nearest declaration of n earlier in the function (its parameters "
+    "included) is unsigned (size_t, size_type, unsigned, a uintN_t). The final test still decrements, so a counter at 0 wraps to "
+    "its type's maximum: a Release build is silent, and -fsanitize=integer traps it. GATES in a changed function, like "
+    "npos-wrap. p= is the first new site's line. Fix: count a 1-based cursor down (`for( std::size_t c = n; c > 0; --c )`, "
+    "index c - 1), or ack the row. Not checked: a member, global or auto counter, `n--` alone, `n-- != 0`, `--n`, "
+    "`size() - 1`: no row there is no verdict. ";
 
 // Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
 inline constexpr const char* kQdPlaceholderLegend =
@@ -2226,6 +2257,12 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::BorrowedVerdict ); }, kQdBorrowedVerdictLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::SilentCap ); }, kQdSilentCapLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposWrap ); }, kQdNposWrapLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposStored ); }, kQdNposStoredLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnsignedWrap ); }, kQdUnsignedWrapLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
@@ -2841,7 +2878,7 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
     // M12: displaySym, not first->sym raw — the XML/JSON rows both normalize sym's path segment
     // for display (quality::displaySym); this stderr line was the one caller that skipped it,
     // so it named "./src/…::rw::…" beside a row that named the same finding "src/…::rw::…".
-    // a gating row on NEW code is defect-shape format-arity, a new function at the ceiling or a tangled new function (rowGates); the line names
+    // a gating row on NEW code is defect-shape format-arity/npos-wrap/unsigned-wrap, a new function at the ceiling or a tangled new function (rowGates); the line names
     // either part only when there is one, so every run without them keeps its bytes.
     const std::size_t newGating = static_cast<std::size_t>( std::count_if( regs.begin(), regs.end(), []( const quality::Regression& r )
                                                                            { return r.isNewSymbol && quality::rowGates( r ); } ) );
@@ -2872,7 +2909,7 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
     }
     else
     {
-        rw::emitTo( stderr, "ripwire: --quality-delta gating: {} gating finding(s), {} of them defect-shape format-arity on new code; first: {} {}{} (was={} now={})\n",
+        rw::emitTo( stderr, "ripwire: --quality-delta gating: {} gating finding(s), {} of them defect-shape format-arity/npos-wrap/unsigned-wrap on new code; first: {} {}{} (was={} now={})\n",
                       gatingCount, newGating, first->kind.c_str(), quality::displaySym( first->sym, deltaRoot ).c_str(), at.c_str(), was, now );
     }
 }

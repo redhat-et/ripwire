@@ -3075,7 +3075,11 @@ else no "$L: after --ack-only=silent-cap want the silent-cap row gone and the fo
 #   D2: format-arity is the one exception to "new-symbol rows never gate", and every surface that states the
 #   rule states the exception in ONE fixed phrase (PHRASE below), so no surface still reads unqualified.
 L="surfaces"
-PHRASE='new-symbol rows never gate, except defect-shape format-arity'
+PHRASE='new-symbol rows never gate, except defect-shape format-arity/npos-wrap/unsigned-wrap'
+#   npos-072 (owner 12-04 / 12-10): npos-wrap and unsigned-wrap gate in a changed function, an added one included, so the long
+#   form names them; owner ruling 2026-12-10 (PUBLIC_TEXT §4a alternative ii): the COMPACT legend, which has a 940 B prose target,
+#   says "except a gating defect= shape" instead, and its defect= row says which shapes gate. PHRASE_ERE accepts either form.
+PHRASE_ERE='new-symbol rows never gate, except (defect-shape format-arity/npos-wrap/unsigned-wrap|a gating defect= shape)'
 #   QD-ENTRY-CEILING (2026-11-13) adds the second exception, a NEW function at 4x the bar, and TANGLE-GATE-B (2026-11-21)
 #   the third, a new function at tangle 6 or more: every statement of the rule names both, in the long form (legend,
 #   help, MCP, docs) or the compact legend's ceiling= row and tangle row.
@@ -3084,7 +3088,7 @@ phrase_ok(){  # LABEL TEXT — the text states the exception, and every "new-sym
     local all qual flat   # whitespace-normalized first: a sentence may wrap anywhere in a document
     flat="$( printf '%s' "$2" | tr '\n' ' ' | tr -s ' ' )"
     all="$( printf '%s' "$flat" | grep -o 'new-symbol rows never gate' | wc -l | tr -d ' ' )"
-    qual="$( printf '%s' "$flat" | grep -oE "$PHRASE$CEILX" | wc -l | tr -d ' ' )"
+    qual="$( printf '%s' "$flat" | grep -oE "$PHRASE_ERE$CEILX" | wc -l | tr -d ' ' )"
     if [ "$qual" -ge 1 ] && [ "$all" = "$qual" ]; then ok "$1: states '$PHRASE' + the ceiling exception ($qual), no unqualified 'new-symbol rows never gate'"
     else no "$1: '$PHRASE' + the ceiling exception x$qual, 'new-symbol rows never gate' x$all — an exception is missing or a sentence still reads unqualified"; fi
 }

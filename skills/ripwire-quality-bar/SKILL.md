@@ -14,7 +14,7 @@ allowed-tools: Bash, Read
 Measure the delta, don't eyeball it. Even a single-line leaf fix runs it: the warm run is well under a second.
 
 --quality-delta lists what got WORSE; exit 2 if old code did (new-symbol rows never gate, except defect-shape
-format-arity, a new function at the ceiling and a tangled new one).
+format-arity/npos-wrap/unsigned-wrap, a new function at the ceiling and a tangled new one).
 
 ## The one call
 
@@ -32,7 +32,7 @@ series of commits with `--quality-delta=A..B` (the ratchet section below).
 ## Read the exit code — it is narrower than it looks
 
 Exit 2 = at least one row gates, exactly the header's `gating="N"`: major, unacked, in scope, on code that already
-existed (`preexisting-worse`), or one of three new-symbol exceptions — defect-shape format-arity, a new function at the
+existed (`preexisting-worse`), or one of three new-symbol exceptions — defect-shape format-arity/npos-wrap/unsigned-wrap, a new function at the
 ceiling, a new function at tangle 6 or more — or a `coupling` `new-cycle` row, unless every file the change put in the
 cycle is test code. Read `gating=`, not `regressions=`. **Exit 0 means no row gated, NOT
 "clean"**: open the `origin="new-symbol"` rows — they are the debt you are adding. Moved code: unchanged keeps its

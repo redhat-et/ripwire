@@ -36,7 +36,7 @@
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
 #include "looplang.h"           // the super-linear kind: the generic loop reader (loopfacts.h) and the per-language tables
 #include "silentcap.h"          // the defect-shape facet silent-cap (its cap scan and the tree's two name sets)
-#include "countdrift.h"         // the defect-shape kind's nine per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict)
+#include "countdrift.h"         // the defect-shape kind's per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, npos-wrap, npos-stored, unsigned-wrap)
 #include "arch.h"               // fnv1a64
 #include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives this header and qcoupling.h share
 #include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
@@ -1765,7 +1765,7 @@ inline std::uint64_t defectFileAnchor( std::string_view relPath )
     return pathQualifiedKey( relPath, "<file>", "" );
 }
 
-// A site value's low FOUR bits are its facet (sixteen facets, ten used; QD-UNCHECKED-STATUS widened two bits to three at
+// A site value's low FOUR bits are its facet (sixteen facets, thirteen used; QD-UNCHECKED-STATUS widened two bits to three at
 // kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42; the tenth, silent-cap, needed
 // no widening and moved no site value, at 43). Every widening moves every site
 // value whose hash had the newly claimed bit set, and with it the defectRowKey of every row holding such a site, so each one
@@ -5716,7 +5716,12 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // v53 (2026-12-09, lane BLOCK-HELD, M2 kit 1209 item 6) — a blob shape change: Snapshot::blockGroups, the baseline's block pairs, is
 // its own record at the end of the blob, and cloneGroups no longer holds them. In one set a block pair at the baseline held a
 // whole-body copy of the same two functions made later (rc 0, no duplication row). A v52 blob is short by the record. Bumped 52 -> 53.
-constexpr std::uint32_t kQSnapCacheScheme = 53;
+// v54 (2026-12-10, lane npos-072: DEFECT-SHAPE-NPOS revived on Train C) — no blob shape change; three new defect-shape facets add
+// SITES in C++ files: npos-wrap (an inline `x.find( c ) + K` with no npos test of that value), npos-stored (`p = x.find( c ); ...
+// p + K` untested) and unsigned-wrap (`n-- > 0` / `n-- == 0` on an unsigned counter). A v53 blob holds none of them, so a head scan
+// would read every existing one as added. Facets 10-12 fit the four facet bits: no site value moves, kLegacyFacetMasks is
+// unchanged. Bumped 53 -> 54. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 54;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,
@@ -11125,7 +11130,8 @@ struct DeltaNotes
 // gating attribute, the --json / MCP "gating", the exit code, --ack-only=gating, the scoped-out would-gate
 // count, the allow-dirty absorbed count and the stderr naming line — asks this. A row gates when it is major
 // (not sev="minor") AND either preexisting-worse or a defect-shape format-arity row: new-symbol rows never
-// gate, except defect-shape format-arity, because a placeholder/argument mismatch is a defect, not debt, and a new function at the
+// gate, except defect-shape format-arity, because a placeholder/argument mismatch is a defect, not debt, npos-wrap / unsigned-wrap
+// in a new function (an added function is a changed one: defectshape::facetGatesInChangedFunction), and a new function at the
 // ceiling (Regression::ceiling, QD-ENTRY-CEILING), because a function that starts that large is how the 1,000-line function starts.
 // The origin= attribute VALUE every surface (XML, --json, MCP) emits; nullptr = preexisting-worse, which carries none.
 inline const char* originValue( const Regression& r ) noexcept
@@ -11180,7 +11186,7 @@ inline bool rowGates( const Regression& r ) noexcept
         return coupling_kind::gates( r );
     }
     return !r.isMinor
-        && ( !r.isNewSymbol || r.ceiling != 0 || r.kind == "tangle" || ( r.kind == "defect-shape" && r.facet == defectshape::facetName( defectshape::Facet::FormatArity ) ) );
+        && ( !r.isNewSymbol || r.ceiling != 0 || r.kind == "tangle" || ( r.kind == "defect-shape" && defectshape::facetNameGatesOnNewCode( r.facet ) ) );
 }
 
 // B10.2 — kind → the ATTRIBUTE NAME its facet value is emitted under. `Regression::facet` carries only the
@@ -11201,7 +11207,7 @@ inline constexpr FacetAttr kFacetAttrs[] = {
     { "short-horizon-churn",        "churn"   },   // self / ambient
     { "api-surface",                "surface" },   // new-symbol / contract-change
     { "duplication",                "idiom"   },   // the recognized clone-body shape (cloneidiom.h)
-    { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict
+    { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict / silent-cap / npos-wrap / npos-stored / unsigned-wrap
     { "coupling",                   "facet"   },   // QD-COUPLING: new-cycle / coupling-change
     { "error-masking",              "facet"   },   // failure-default: the growth includes a read failure returned as an empty success
     { "placeholder",                "facet"   },   // debug-leftover: the growth includes an added native debug print (kPlaceholderDebugFacet)
@@ -14587,6 +14593,16 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const Graph& g
 // why= lists the deprecated names the symbol calls now (the baseline keeps counts, not names, so the list is the
 // current set, of which now-was are new).
 // `facts`: the tree's facts; the body hashes are read (and gathered, once per ingest: QD-KINDS H7) only for a candidate row.
+// Did the definition under `key` (a qualityKey) change its raw body since the baseline? False when either side holds no body hash
+// for it (a key the baseline did not hold: ask Origin::existed about that one).
+inline bool bodyRewritten( const IngestResult& ing, const Snapshot& base, Facts& facts, std::uint64_t key )
+{
+    const gtl::btree_map<std::uint64_t, std::uint64_t>& nowBodyHash = facts.bodyHash( ing );
+    const auto nb = nowBodyHash.find( key );
+    const auto bb = base.bodyHashBySym.find( key );
+    return nb != nowBodyHash.end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
+}
+
 inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, const PerfShapeCounts& now,
                                  Facts& facts )
 {
@@ -14596,13 +14612,7 @@ inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResu
     }
     const Snapshot&                   base      = origin.base();
     const std::vector<std::uint64_t>& keyByNode = origin.keys();
-    const auto rewrote = [ & ]( std::uint64_t key )
-    {
-        const gtl::btree_map<std::uint64_t, std::uint64_t>& nowBodyHash = facts.bodyHash( ing );
-        const auto nb = nowBodyHash.find( key );
-        const auto bb = base.bodyHashBySym.find( key );
-        return nb != nowBodyHash.end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
-    };
+    const auto rewrote = [ & ]( std::uint64_t key ) { return bodyRewritten( ing, base, facts, key ); };
     ScratchMap<std::uint8_t> seen( ing.symbols.size() );
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
     {
@@ -14651,8 +14661,9 @@ inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResu
 // credited to the anchors that hold more copies of it now than at the baseline, in anchor-key order
 // (deterministic). An anchor credited with a new site of a facet gets ONE row for that facet; was= and now=
 // count the anchor's sites of that facet on each side. format-arity gates on ANY origin — a placeholder /
-// argument mismatch is a defect, not debt; the other facets are report-only:
-// sev="minor" by facet, not by size. A file the baseline could not read judges none of its sites.
+// argument mismatch is a defect, not debt; npos-wrap and unsigned-wrap gate only on a row anchored in a CHANGED function (one the
+// baseline did not hold, or whose raw body differs from the baseline's: bodyRewritten), so an existing site the change did not
+// touch never gates, whatever made it read as new; the other facets are report-only: sev="minor" by facet, not by size. A file the baseline could not read judges none of its sites.
 // Called from computeDelta with its Origin (the healed floor, the existed oracle and the locator).
 inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, std::string_view root,
                                    Facts& facts, const std::vector<std::string>* macroOverride, std::uint32_t& shellCut )
@@ -14799,8 +14810,10 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
                                       : !rw::sortutil::binarySearch( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ c.anchor, kDefectFilePresent } );
         const std::string   sym = ( owner != kNoNode && owner < g.canonId.size() && !g.canonId[owner].empty() ) ? g.canonId[owner] : rel;
         const std::uint64_t rowKey = defectRowKey( c.anchor, c.facet, defectSiteValsOf( nowSites, c.anchor, c.facet, []( const DefectSiteAt& d RW_LIFETIMEBOUND ) -> const DefectSiteKey& { return d.key; } ) );
-        regs.push_back( { "defect-shape", sym, was, now, rowKey, !defectshape::facetGatesOnAnyOrigin( c.facet ),
-                          std::string( defectshape::facetName( c.facet ) ), isNew } );
+        // npos-wrap / unsigned-wrap: gating only in a CHANGED function — one the baseline did not hold, or whose body the change edited
+        const bool inChangedFn = owner != kNoNode && ( isNew || bodyRewritten( ing, base, facts, c.anchor ) );
+        const bool gates       = defectshape::facetGatesOnAnyOrigin( c.facet ) || ( defectshape::facetGatesInChangedFunction( c.facet ) && inChangedFn );
+        regs.push_back( { "defect-shape", sym, was, now, rowKey, !gates, std::string( defectshape::facetName( c.facet ) ), isNew } );
         // unchecked-status and unhandled-arm name their SITE, not the definition: p= is the first new site's line, and
         // call= the call whose status is dropped / why= what the classifier leaves out, so the row reads without opening
         // the body (a 300-line function holds many calls and switches)
