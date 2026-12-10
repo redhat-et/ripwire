@@ -29,6 +29,9 @@
 #       StringBox.Get() string is not either (CR #1023: the type parameter was taken as proof)       [FAILs on 1a12b711e]
 #   (F2) --callees=UsePair (Pair[int], two members) is {Pair.First, Full.First}; Half (Put(string)) is not  [FAILs on 1a12b711e]
 #   (F3) a generic caller (UseGetT, Getter[T]) writes no type argument: every callee row is via="name"      [FAILs on 1a12b711e]
+#   (S1) a package declaring its own `any` (Name() string): --callees=Drive (Runner embeds it) is {Runner.Run, Both.Run};
+#        OnlyRun (no Name) is not                                                                       [FAILs on 1a12b711e]
+#   (S2) control: the predeclared `any` adds nothing: --callees=Start is {Goer.Go, JustGo.Go}
 #   (G) open set: UsePrint (Printer embeds fmt.Stringer) keeps the name tiers: every callee row is via="name" (none proven)
 #   (H) fan-out: --callees=UseFan counts 61 (Fanner.Fan + 60 implementors) and shows the callees cap (40 rows, capped);
 #       --callers of the 60th implementor (T60.Fan), past the shown page, still lists UseFan, proven: the graph keeps it [FAILs on b7c7debad]
@@ -127,6 +130,10 @@ if [ "$rc" -ne 0 ] || [ -z "$h" ]; then no "(F3) premise: rc=$rc $( head -c 300 
 elif [ "$n" -eq 0 ]; then no "(F3) UseGetT judged 0 rows  [head: $h]"
 elif [ "$proven" -eq 0 ]; then ok "(F3) UseGetT (Getter[T] in a generic caller, nothing to substitute): $n rows, all via=\"name\""
 else no "(F3) UseGetT: $proven proven row(s) through an unsubstituted type parameter  [$( grep -o '<s [^>]*>' "$TMP/o" | tr '\n' ' ' )]"; fi
+
+echo "=== (S) an in-tree \`any\` shadows the predeclared one ==="
+callees_is "(S1)" Drive "pkg/shadow/shadow.go:Runner.Run" "pkg/shadow/shadow.go:Both.Run"
+callees_is "(S2)" Start "pkg/preany/preany.go:Goer.Go" "pkg/preany/preany.go:JustGo.Go"
 
 echo "=== (G) an open method set keeps the name tiers ==="
 verb callees UsePrint
