@@ -1293,6 +1293,7 @@ for _g in \
     tomllangcheck \
     toolcallroutecheck \
     torchopbridgecheck \
+    torchopstopcheck \
     tornreadcheck \
     traceasanlinearcheck \
     tracecheck \
