@@ -1386,6 +1386,7 @@ inline constexpr std::string_view kCppElementMark = "[]";
 // memberCall, the element readers on C/C++). resolveworker.h binds it to the BindKind::TorchOp alias "<ns>::<op>"
 // (ingest_binds.h pythonTorchOpPath writes it).
 inline constexpr std::string_view kTorchOpPathMark = "torch.ops.";
+inline constexpr std::string_view kTorchOpRoot     = kTorchOpPathMark.substr( 0, kTorchOpPathMark.find( '.' ) );   // the chain's root name, `torch`
 
 // A Python queue call's KEYWORD arguments (isQueueCallName), carried on its call reference's composeRel (a call is no compose record and no value-ref slot, so the
 // field is free there): "" none, else "k<count>" and a trailing "o" when any keyword is spelled other than `timeout` / `block` (the two

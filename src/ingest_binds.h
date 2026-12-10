@@ -1913,11 +1913,11 @@ inline std::string pythonTorchOpPath( TSNode access, std::string_view src )
         links[ count++ ] = pattern::nodeText( name, src );
         node = fieldChild( node, NodeField::Object );
     }
-    if( count == kMaxLinks || ts_node_is_null( node ) || !kindIs( ts_node_type( node ), "identifier" ) || pattern::nodeText( node, src ) != "torch" )
+    if( count == kMaxLinks || ts_node_is_null( node ) || !kindIs( ts_node_type( node ), "identifier" ) || pattern::nodeText( node, src ) != kTorchOpRoot )
     {
         return {};
     }
-    links[ count++ ] = "torch";
+    links[ count++ ] = kTorchOpRoot;
     // links runs callee-first: [ op, ns, ops, torch ] or [ overload, op, ns, ops, torch ]
     if( ( count != 4 && count != 5 ) || links[ count - 2 ] != "ops" )
     {

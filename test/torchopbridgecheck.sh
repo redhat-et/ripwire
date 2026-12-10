@@ -35,6 +35,11 @@
 #       only alpha's step_alpha and call_beta only beta's step_beta (one callee each; the merged alias table gave both, CR #1023)
 #   P5  test/torchopbridgefix_roots/front + kern as two roots: a Python frontend root that registers nothing still binds the
 #       kern root's registration (call_front -> step2_kernel)
+#   SH1 test/torchopbridgefix_shadow/: `torch` bound by the caller (a parameter, a local, an enclosing def's parameter) pins
+#       nothing: shadow_param / shadow_local / shadow_closure have no step_kernel callee (CR #1023)          [FAILs on 44f8a75dc]
+#   SH2 the module still pins: call_module (module-scope import), local_import (`import torch` in the def) and guarded_step (a
+#       module-scope `try: import torch / except: torch = None`) reach step_kernel and not the ladder's Optimizer.step
+#   SH3 a shadowed call the ladder finds nothing for keeps the hedged FFI edge: shadow_kept -> scale_kernel, amb + prov="binding"
 #   W   cold (--no-cache) and warm (snapshot served: graph=loaded) print the same bytes for every verb above
 #   Z   the gate counts the bridged edges it saw (P1-P4) and FAILS on zero
 #
@@ -126,6 +131,30 @@ elif printf '%s' "$FR" | grep -q '<s t="fn" n="step2_kernel" p="kern/csrc/bind.c
     ok "P5 a frontend root with no registration binds the kern root's op: call_front -> step2_kernel"; seen=$(( seen + 1 ))
 else no "P5 call_front lost its cross-root op: $( printf '%s' "$FR" | grep -o '<s [^>]*>' | tr '\n' ' ' )"; fi
 
+# ── SH a `torch` the caller binds is not the module (CR #1023) ───────────────────────────────────────────────────────
+# test/torchopbridgefix_shadow/: TORCH_LIBRARY( demo ) registers step -> step_kernel and scale -> scale_kernel; py/sched.py has a
+# method Optimizer.step, the name ladder's candidate for a `.step()` member call. Before the fix every `torch.ops.demo.step()` was
+# pinned to step_kernel by the spelling `torch` alone, a parameter or local of that name included.
+SHAD="$TMP/torchopbridgefix_shadow"; cp -R "$ROOT/test/torchopbridgefix_shadow" "$SHAD"
+shcallees(){ "$BIN" "$SHAD" --no-cache --callees="$1" 2>/dev/null | perl -pe 's/<!--.*?-->//g' | grep -o '<callees [^>]*>\|<s t="[a-z]*" n="[^"]*" p="[^"]*"[^>]*>'; }
+for f in shadow_param shadow_local shadow_closure; do
+    SH="$( shcallees "$f" )"
+    if ! printf '%s' "$SH" | grep -q "of=\"$f\" defs=\"1\"" || ! printf '%s' "$SH" | grep -q '<s '; then
+        no "SH1 premise: $f is not a def in the index, or its call drew no row at all: $( printf '%s' "$SH" | tr '\n' ' ' )"
+    elif printf '%s' "$SH" | grep -q 'n="step_kernel"'; then no "SH1 $f's own \`torch\` still pins the op to step_kernel: $( printf '%s' "$SH" | tr '\n' ' ' )"
+    else ok "SH1 $f: a parameter, local or closure named torch takes the ladder, never the pin: $( printf '%s' "$SH" | grep '<s ' | tr '\n' ' ' )"; seen=$(( seen + 1 )); fi
+done
+for f in call_module local_import guarded_step; do
+    SH="$( shcallees "$f" )"
+    if printf '%s' "$SH" | grep -q '<s t="fn" n="step_kernel" p="csrc/bind.cpp:3"' && ! printf '%s' "$SH" | grep -q 'n="Optimizer.step"'; then
+        ok "SH2 $f: the module \`torch\` (module scope, a def-local import, a try/except fallback) still pins step_kernel"; seen=$(( seen + 1 ))
+    else no "SH2 $f lost its pin to step_kernel: $( printf '%s' "$SH" | tr '\n' ' ' )"; fi
+done
+SHMAP="$( "$BIN" "$SHAD" --no-cache 2>/dev/null | grep -o '<s t="fn" n="shadow_kept"[^>]*><c [^>]*>' )"
+if printf '%s' "$SHMAP" | grep -q 'amb="1".*<c n="scale_kernel" prov="binding"/>'; then
+    ok "SH3 shadow_kept: with no Python def to find, a shadowed call keeps the hedged FFI edge (amb, prov=\"binding\"): $SHMAP"; seen=$(( seen + 1 ))
+else no "SH3 shadow_kept lost its hedged edge to scale_kernel: [${SHMAP:-none}]"; fi
+
 # ── W cold == warm (snapshot served) ─────────────────────────────────────────────────────────────────────────────
 C="$TMP/cache"; mkdir -p "$C"
 warm(){ RIPWIRE_SNAPSHOT_STATS=1 "$BIN" "$CORPUS" --cache="$C/ripwire.bin" "$@" 2>"$TMP/w.err"; }
@@ -140,7 +169,7 @@ for v in "${verbs[@]}"; do
 done
 
 # ── Z the gate saw what it asserts ───────────────────────────────────────────────────────────────────────────────
-if [ "$seen" -ge 8 ]; then ok "Z saw $seen bridged rows (P1 x2, P2, P3, P4, C5 x2, P5)"; else no "Z saw $seen bridged rows, want 8"; fi
+if [ "$seen" -ge 15 ]; then ok "Z saw $seen bridged rows (P1 x2, P2, P3, P4, C5 x2, P5, SH1 x3, SH2 x3, SH3)"; else no "Z saw $seen bridged rows, want 15"; fi
 
 echo
 [ "$fail" = "0" ] && { echo "torchopbridgecheck: ALL PASS"; exit 0; } || { echo "torchopbridgecheck: FAILURES"; exit 1; }

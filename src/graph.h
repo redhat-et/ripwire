@@ -7583,12 +7583,14 @@ struct FalseEdgeRules
     // by span: the innermost function or method of the same file whose span holds the current one, at most 8 levels.
     bool isLocalOfCaller( const Reference& r ) const { return localEvidenceOfCaller( r ) != 0; }
     // the evidence (resolve.h localNameEvidence) of the innermost of those scopes binding the name, 0 when none does
-    char localEvidenceOfCaller( const Reference& r ) const
+    char localEvidenceOfCaller( const Reference& r ) const { return localEvidenceOf( r, r.calleeName ); }
+    // the same for `name`, a name the call is written through (TORCH-OP-BRIDGE: the receiver root `torch`)
+    char localEvidenceOf( const Reference& r, std::string_view name ) const
     {
         NodeId cur = r.fromSymbol;
         for( int depth = 0; depth <= 8 && cur != kNoNode; ++depth )
         {
-            if( const auto it = veto.localNameSet.find( fileNameKey( key, cur, r.calleeName ) ); it != veto.localNameSet.end() )
+            if( const auto it = veto.localNameSet.find( fileNameKey( key, cur, name ) ); it != veto.localNameSet.end() )
             {
                 return it->second;
             }

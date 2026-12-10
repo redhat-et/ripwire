@@ -6871,6 +6871,12 @@ inline bool assignmentNamesNoClass( const Binding& b, const HashMap<std::string,
 inline constexpr char kLocalNameBound    = 1;   // some binding record names the variable
 inline constexpr char kLocalNameDeclared = 2;   // a declaration record does
 inline constexpr char kLocalNameImport   = 4;   // RULE3-MEMBER-GUARD fix 4: a def-scoped import does (Python `def f(): from a import conv`)
+// does local evidence `e` bind the name some other way than a def-scoped import alone (a parameter, an assignment, a loop target…):
+// then it hides the module's import of the name. 0 (no local binding) hides nothing.
+inline constexpr bool localHidesImport( char e ) noexcept
+{
+    return e != 0 && ( ( e & kLocalNameImport ) == 0 || ( e & kLocalNameDeclared ) != 0 );
+}
 
 inline char localNameEvidence( LocalBindKind kind ) noexcept
 {
