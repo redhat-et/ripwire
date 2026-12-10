@@ -367,11 +367,17 @@ private:
         return it->first.substr( prefix.size() );
     }
 
-    // `W <sha> <target>\t` of a where row: the note it answers, whatever the witness
+    // `W <sha> <target>\t` of a where row: the note it answers, whatever the witness. A row cut short of its target's tab (a
+    // damaged record) keys as itself, which no well-formed row's key equals.
     static std::string whereNoteKey( const std::string& whereRow )
     {
-        const std::size_t targetEnd = whereRow.find( '\t', whereRow.find( '\t', 2 ) + 1 );
-        return whereRow.substr( 0, targetEnd + 1 );
+        const std::size_t shaEnd = whereRow.find( '\t', 2 );
+        if( shaEnd == std::string::npos )
+        {
+            return whereRow;
+        }
+        const std::size_t targetEnd = whereRow.find( '\t', shaEnd + 1 );
+        return targetEnd == std::string::npos ? whereRow : whereRow.substr( 0, targetEnd + 1 );
     }
 
     // The record minus the where rows this run replaces: a note's file under an older witness is never read again.
