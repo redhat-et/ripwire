@@ -44,6 +44,10 @@
 #       unreadable instead of blocking in open)                                                          [FAILs on 1a12b711e]
 #   (R1) two modules each replace example.com/lib with their own in-tree copy: each import reaches its own copy     [FAILs on 1a12b711e]
 #   (R2) mod1's replace names a directory outside the tree: mod1 draws nothing, mod2 still reaches lib2          [FAILs on 1a12b711e]
+#   (R3) mod1 replaces example.com/lib per version to two directories: mod1 draws nothing (R4: one directory still answers)
+#                                                                                                               [FAILs on 8d478dc8b]
+#   (R5) self-test: the R arms require the graph command's own exit status (a stub that prints a graph and exits 7);
+#        8d478dc8b's reppairs returned the JSON parser's status and accepted it
 #   (M) G0 replace evidence: modc's go.mod replaces example.com/org/modb with a directory the tree lacks, so its import of
 #       modb/pkg/client draws NO edge (the in-tree modb is not what modc builds against); its `replace example.com/ext =>
 #       ./ext` reaches ext/ext.go
@@ -209,16 +213,40 @@ mkrep(){   # mkrep DIR MOD1_REPLACE_TARGET HAS_LIB1
     printf 'package main\n\nimport "example.com/lib"\n\nfunc main() { _ = lib.One() }\n' >"$d/mod1/a.go"
     printf 'package main\n\nimport "example.com/lib"\n\nfunc main() { _ = lib.Two() }\n' >"$d/mod2/b.go"
 }
-reppairs(){ ( cd "$1" && "$BIN" . --no-cache --dump-graph --role=import ) 2>/dev/null | python3 -I -c '
+# the import edges as sorted "from->to" pairs; the graph command's own status first (CR #1030: the parser's status was the
+# pipeline's, so a failing command that still printed a graph passed): "RC=<n>" when it fails
+reppairs(){
+    local rc; ( cd "$1" && "$BIN" . --no-cache --dump-graph --role=import ) >"$TMP/rep.json" 2>/dev/null; rc=$?
+    [ "$rc" -eq 0 ] || { printf 'RC=%s' "$rc"; return; }
+    python3 -I -c '
 import json, sys
-d = json.load(sys.stdin); p = {n["id"]: n["path"] for n in d["nodes"]}
-print(" ".join(sorted(p[e["from"]] + "->" + p[e["to"]] for e in d["edges"])))'; }
+d = json.load(open(sys.argv[1])); p = {n["id"]: n["path"] for n in d["nodes"]}
+print(" ".join(sorted(p[e["from"]] + "->" + p[e["to"]] for e in d["edges"])))' "$TMP/rep.json" || printf 'PARSE-FAILED'; }
 mkrep "$TMP/r1" ../lib1 1; mkrep "$TMP/r2" ../../elsewhere/lib 0
 r1="$( reppairs "$TMP/r1" )"; r2="$( reppairs "$TMP/r2" )"
 if [ "$r1" = "mod1/a.go->lib1/lib.go mod2/b.go->lib2/lib.go" ]; then ok "(R1) each module's own replace answers: $r1"
 else no "(R1) two modules replacing one path with their own copies: got [${r1}] want [mod1/a.go->lib1/lib.go mod2/b.go->lib2/lib.go]"; fi
 if [ "$r2" = "mod2/b.go->lib2/lib.go" ]; then ok "(R2) a replace outside the tree draws nothing; the other module's still answers for it alone: $r2"
 else no "(R2) got [${r2}] want [mod2/b.go->lib2/lib.go] (mod1's replace names no in-tree directory)"; fi
+# R3 (CR #1030): mod1 replaces example.com/lib per version, v1.0.0 => ../lib1 and v1.1.0 => ../lib2, and requires v1.1.0. The
+# versions are not read, so which directory the build uses is unknown: mod1 draws no edge (the first record, lib1, was drawn).
+# mod2's single replace still answers.
+mkrep "$TMP/r3" ../lib1 1
+printf 'module example.com/mod1\n\ngo 1.22\n\nrequire example.com/lib v1.1.0\n\nreplace example.com/lib v1.0.0 => ../lib1\n\nreplace example.com/lib v1.1.0 => ../lib2\n' >"$TMP/r3/mod1/go.mod"
+r3="$( reppairs "$TMP/r3" )"
+if [ "$r3" = "mod2/b.go->lib2/lib.go" ]; then ok "(R3) two version-qualified replaces to different directories: mod1 draws none, mod2 still answers: $r3"
+else no "(R3) got [${r3}] want [mod2/b.go->lib2/lib.go] (mod1's two replaces disagree; neither is selected)"; fi
+# R4 control: the same two version-qualified replaces naming ONE directory agree, and answer
+mkrep "$TMP/r4" ../lib1 1
+printf 'module example.com/mod1\n\ngo 1.22\n\nrequire example.com/lib v1.1.0\n\nreplace example.com/lib v1.0.0 => ../lib1\n\nreplace example.com/lib v1.1.0 => ../lib1\n' >"$TMP/r4/mod1/go.mod"
+r4="$( reppairs "$TMP/r4" )"
+if [ "$r4" = "mod1/a.go->lib1/lib.go mod2/b.go->lib2/lib.go" ]; then ok "(R4) control: two version-qualified replaces to one directory still answer: $r4"
+else no "(R4) got [${r4}] want [mod1/a.go->lib1/lib.go mod2/b.go->lib2/lib.go]"; fi
+# R5 (CR #1030): reppairs fails on a failing graph command even when it printed a graph: a stub that prints R2's graph and exits 7
+printf '#!/bin/sh\n"%s" "$@"\nexit 7\n' "$BIN" >"$TMP/failbin"; chmod +x "$TMP/failbin"
+r5="$( BIN="$TMP/failbin" reppairs "$TMP/r2" )"
+if [ "$r5" = "RC=7" ]; then ok "(R5) a graph command exiting 7 after printing a graph is a failure: $r5"
+else no "(R5) reppairs accepted a failing graph command: [${r5}]"; fi
 
 if [ "$fail" -eq 0 ]; then echo "goidentitycheck: PASS"; else echo "goidentitycheck: FAIL"; fi
 exit "$fail"
