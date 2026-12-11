@@ -2930,7 +2930,7 @@ inline bool ackHintSelectsOthers( const std::string& list, const std::vector<std
                                   const std::string& deltaRoot )
 {
     return std::ranges::any_of( regs, [ & ]( const rw::quality::Regression& r )
-                                { return !std::ranges::binary_search( sortedIds, rw::quality::displaySym( r.sym, deltaRoot ) ) && ackOnlySelects( list, r, /*inScope=*/true, {} ); } );
+                                { return !rw::sortutil::binarySearch( sortedIds.begin(), sortedIds.end(), rw::quality::displaySym( r.sym, deltaRoot ) ) && ackOnlySelects( list, r, /*inScope=*/true, {} ); } );
 }
 inline void emitQdAckHintLine( const std::vector<rw::quality::Regression>& regs, const std::string& deltaRoot )
 {
