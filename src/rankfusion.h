@@ -137,6 +137,24 @@ inline std::array<std::size_t, 3> fusionEnvValues( const char* name, std::size_t
     return vals;
 }
 
+// does `name`, lowercased byte by byte, equal the already-lowercase `lower`?
+inline bool equalsLowerAscii( std::string_view name, std::string_view lower ) noexcept
+{
+    if( name.size() != lower.size() )
+    {
+        return false;
+    }
+    for( std::size_t k = 0; k < name.size(); ++k )
+    {
+        const char c = name[k];
+        if( ( ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c ) != lower[k] )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 // is `word` (punctuation at either end ignored, case ignored) an English function word? Only an all-letter word can be one,
 // so `is_valid`, `in()` and `--for` are never dropped.
 inline bool isProseStopword( std::string_view word ) noexcept
@@ -226,24 +244,6 @@ inline std::vector<std::uint32_t> positiveRanks( const std::vector<float>& score
     return rank;
 }
 
-// does `name`, lowercased byte by byte, equal the already-lowercase `lower`?
-inline bool equalsLowerAscii( std::string_view name, std::string_view lower ) noexcept
-{
-    if( name.size() != lower.size() )
-    {
-        return false;
-    }
-    for( std::size_t k = 0; k < name.size(); ++k )
-    {
-        const char c = name[k];
-        if( ( ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c ) != lower[k] )
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 // One whitespace word's identifier runs that are spelled as CODE: identifier shape (snake_case / camelCase), call form
 // (`name(`), a member of a dotted or `::` chain, or a single backticked word. A plain English word is none of these.
 inline void collectCodeLikeRuns( std::string_view word, std::vector<std::string>& seenLower, std::string& out )
@@ -307,6 +307,7 @@ inline NameProseFusion nameProseFusionFor( std::string_view task )
     {
         if( isRouteStopword( routeLower( w ) ) )
         {
+            droppedStop = true;   // the router's own stopwords are function words too: not counted, not in the view
             continue;
         }
         ++contentWords;
