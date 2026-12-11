@@ -1,5 +1,0 @@
-### Added — `--quality-delta` has a fifteenth kind, `super-linear`: a loop that repeats work over a container that can grow (report-only)
-
-A loop that scans, erases from or loops over a container that can grow, once on each trip, is reported as a `super-linear` row; `why=` gives the order, N^2 or worse. A generic loop reader runs over one table per language, and C and C++ are on in this release. The rows never gate, and they are listed by a rank key (the byte operation, a tier, a size band and the order) rather than by symbol. `--quality-off=super-linear` (or `super-linear:<lang>`, also `RIPWIRE_QUALITY_OFF`) turns the kind off, and a run with it off gives the answer a build without the kind gave.
-
-Measured on a blind read of the top 30 rows: 9 of 30 were real, which met the bar set before the read; `test/slrankcheck.sh` pins 5 real rows in the top 10 and 10 in the top 30. One rule, a camelCase noun rule, was tuned on the 93 labeled rows, so the ranking is fitted to that set. Gates: `test/loopcheck.sh`, `test/slrankcheck.sh`.

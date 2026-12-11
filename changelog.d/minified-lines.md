@@ -1,5 +1,0 @@
-### Changed — minified code is judged line by line, and only that line's facts are left out
-
-In a code file, a minified line is one with 1,000 B or more of packed code at under 7 % whitespace, after its string literals, regex literals and comments are set aside. A file is no longer judged whole. Only the minified line loses facts: the nested definitions that start on it, and the references, bindings and route uses on it. A top-level definition stays, and every other line of the file is indexed in full. JSON, YAML, TOML, Markdown and Protobuf files are never pruned. `--skipped` lists a file with any minified line, with `min_bytes=`. `--lint` calls a file a shipped bundle when half its bytes are minified.
-
-The definitions left out still count in `--for`'s ranking statistics, so a bundle does not re-rank the repository. On vllm, `swagger-ui-bundle.js` held 98 % of the indexed definition length (6,757 definitions). Dropping them outright would have moved the average definition length from 4,322 to 92 and pushed `allocate_slots` and `Scheduler.schedule` off page 1. Gates: `test/minifiedlexpeakcheck.sh`, `test/minifiedneutralcheck.sh`.

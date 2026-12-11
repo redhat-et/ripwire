@@ -1,3 +1,0 @@
-### Added — Python `torch.ops.<ns>.<op>()` calls bind to their C++ `TORCH_LIBRARY` registration
-
-A C++ `m.def( "op(...)", &fn )` or `m.impl( "op", …, &fn )` inside a `TORCH_LIBRARY*` block now records the op name. A Python call spelled `torch.ops.<ns>.<op>(...)` or `torch.ops.<ns>.<op>.<overload>(...)` binds to the registered C/C++ definition, marked as a binding (`prov="binding"`), as other language-boundary calls are. A registration that names the function without its namespace leaves out class methods, then prefers the registering file's own definition, then one outside any namespace. When the candidates sit in two scopes, it declines. Gate: `test/torchopbridgecheck.sh`.
