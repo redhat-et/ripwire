@@ -11,6 +11,7 @@
 #   (A3) three gating symbols: one hint naming the three ids, comma-separated, in row order.
 #   (N1) NEGATIVE: four gating symbols -> no hint (the whole-report case keeps its bytes); nothing gating -> no hint and no
 #        gating line; the ack run itself prints no hint.
+#   (A4) a C++ operator() id: the hint is single-quoted, and pasted through the shell as printed it acks the row.
 #   (N2) NEGATIVE: an id that would also select another symbol's visible row (f0 selects f01) -> no hint.
 #   (P)  PREMISE: each fixture's gating= is what the arm needs (counted from the XML), FAIL otherwise; arms seen, FAIL on zero.
 set -u
@@ -101,7 +102,26 @@ if [ "$rc" = 2 ] && [ -n "$g" ] && [ "$g" -ge 1 ] && [ -n "$f01rows" ] && ! prin
     else no "(N2) the hint names an id that also selects another symbol's row: $( hintline )"; fi
 else no "(N2) premise lost: rc=$rc gating=${g:-none} f01 rows: ${f01rows:-<none>}"; fi
 
+# (A4) CR 4882519971 on #1030: a C++ call operator's id holds `()`, which a shell reads as syntax. The hint prints that list in
+# single quotes, and the line pasted through the shell as printed acks the row (the re-run exits 0). A bare id list (A1) keeps
+# its bytes.
+mkdir -p "$WORK/callop" && cd "$WORK/callop" || exit 1
+git init -q . && git config user.email t@t && git config user.name t
+{ echo '#pragma once'; echo 'struct Op'; echo '{'; simple 'operator()' | sed 's/^inline //'; echo '};'; } > op.h
+git add op.h && git commit -qm base
+{ echo '#pragma once'; echo 'struct Op'; echo '{'; grown 'operator()' | sed 's/^inline //'; echo '};'; } > op.h
+rc=$( qd ); h=$( hintline )
+case "$h" in
+    "${HINT}'"*"operator()'")
+        ack="$( printf '%s' "$h" | sed 's/.*: --quality-ack="<reason>" //' )"
+        sh -c "\"\$1\" . --quality-delta --quality-ack='ackhintcheck A4' $ack" sh "$BIN" >/dev/null 2>"$WORK/a4err.txt"; arc=$?
+        rc2=$( qd )
+        if [ "$arc" = 0 ] && [ "$rc2" = 0 ]; then ok "(A4) the operator() hint is single-quoted and works pasted through the shell: $h"
+        else no "(A4) pasted '$ack': ack rc=$arc, re-run rc=$rc2 ($( head -c 300 "$WORK/a4err.txt" ))"; fi ;;
+    *) no "(A4) rc=$rc: the operator() hint is not single-quoted: '${h}' gating=$( gating )" ;;
+esac
+
 # (P)
-if [ "$seen" -lt 8 ]; then no "(P) only $seen arms passed of 8 (vacuous or lost premise)"; fi
+if [ "$seen" -lt 9 ]; then no "(P) only $seen arms passed of 9 (vacuous or lost premise)"; fi
 if [ "$fail" -ne 0 ]; then echo "ackhintcheck: FAIL"; exit 1; fi
 echo "ackhintcheck: PASS"

@@ -8,6 +8,7 @@
 #include "epmanifest.h"       // D1: collectManifestsAbove — the entry-point targets a setup.cfg / pyproject.toml names (unindexed by the crawl)
 #include "forunused.h"        // forUnusedOn: --dead-code=PATH names the table only when the table is on
 #include "infra/namesplit.h"  // afterLast — an entry-point target's attribute after its last dot
+#include "infra/shquote.h"    // shSingleQuote: the --ack-only hint, paste-safe as printed
 #include "infra/sortutil.h"   // svLess: the explicit byte order the test-only name vetting sorts by (portablebuildcheck #6)
 
 // verbs_quality.h — the quality family, moved VERBATIM from main.cpp in the 2026-08-29 split:
@@ -1890,12 +1891,14 @@ inline constexpr const char* kQdReusedCloneLegend =
 // Emitted only when a defect-shape npos-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it gates,
 // what clears it, the fix, and the floors.
 inline constexpr const char* kQdNposWrapLegend =
-    "npos-wrap: C++ `x.find( c ) + K` (find, rfind or a find_*_of; K any addend) with no npos test of that value earlier in the "
-    "function. On a miss npos + K wraps: a Release build silently reads it as the start of the text, and -fsanitize=integer "
+    "npos-wrap: C++ `x.find( c ) + K` (find, rfind or a find_*_of; K any addend but a literal 0) with no npos test of that value "
+    "earlier in the function. On a miss npos + K wraps to K - 1 (npos + 1 is 0, the start of the text): a Release build silently "
+    "reads it as a position, and -fsanitize=integer "
     "traps it. GATES in a changed function (one the change added or edited); in a function it did not edit the row is "
     "sev=\"minor\". p= is the first new site's line. Cleared by any earlier test the scan "
     "can read: the same call, or a name bound to it, compared with npos (a ?: arm, an if, an early return, a loop condition); "
-    "a find on the same receiver whose literal holds this needle, compared with npos (find( \"::\" ) proves rfind( ':' )); or a "
+    "a find on the same receiver whose literal holds this needle, compared with npos (find( \"::\" ) proves rfind( ':' ); one "
+    "with no start position does not clear a find that has one); or a "
     "starts_with / ends_with / contains on it with such a literal. Fix: branch on npos (`p == npos ? whole : s.substr( p + 1 )`), "
     "or ack the row naming the invariant that makes the byte present. Not checked: a guard after the site, a helper or "
     "invariant that proves the byte, a value parenthesized before the +, `K + x.find( c )`: no row there is no verdict. ";
@@ -1910,12 +1913,13 @@ inline constexpr const char* kQdNposStoredLegend =
 // Emitted only when a defect-shape unsigned-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it
 // gates, the fix, and the floors.
 inline constexpr const char* kQdUnsignedWrapLegend =
-    "unsigned-wrap: C++ `n-- > 0` or `n-- == 0` where the nearest declaration of n earlier in the function (its parameters "
-    "included) is unsigned (size_t, size_type, unsigned, a uintN_t). The final test still decrements, so a counter at 0 wraps to "
-    "its type's maximum: a Release build is silent, and -fsanitize=integer traps it. GATES in a changed function, like "
-    "npos-wrap. p= is the first new site's line. Fix: count a 1-based cursor down (`for( std::size_t c = n; c > 0; --c )`, "
-    "index c - 1), or ack the row. Not checked: a member, global or auto counter, `n--` alone, `n-- != 0`, `--n`, "
-    "`size() - 1`: no row there is no verdict. ";
+    "unsigned-wrap: a C++ counter n post-decremented inside its own test against zero (the `> 0` and `== 0` forms) where the "
+    "nearest declaration of n in scope earlier in the function (its parameters included) is unsigned (size_t, size_type, "
+    "unsigned, a uintN_t) and no left operand of && tests n nonzero first. The final test still decrements, so a counter at 0 "
+    "wraps to its type's maximum: a Release build is silent, and -fsanitize=integer traps it. GATES in a changed function, like "
+    "npos-wrap. p= is the first new site's line. Fix: count a 1-based cursor down (test c > 0, then pre-decrement c; index "
+    "c - 1), or ack the row. Not checked: a member, global or auto counter, a post-decrement alone or tested with != 0, a "
+    "pre-decrement, `size() - 1`: no row there is no verdict. ";
 
 // Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
 inline constexpr const char* kQdPlaceholderLegend =
@@ -2924,6 +2928,15 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
 bool ackOnlySelects( std::string_view ackOnly, const rw::quality::Regression& r, bool inScope, std::string_view mergedSym );   // defined below
 inline constexpr std::size_t kAckHintIds = 3;
 
+// The hint's id list, paste-safe as printed: bare when every byte is one a POSIX shell reads as plain word text (every
+// common id, so those lines keep their bytes), else single-quoted (a C++ operator() id: the shell reads the parentheses
+// as syntax).
+inline std::string ackHintShellWord( const std::string& list )
+{
+    const bool plain = list.find_first_not_of( "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./:,+=@%-" ) == std::string::npos;
+    return plain ? list : rw::shSingleQuote( list );
+}
+
 // Would `--ack-only=list` also select a visible row of a symbol not in `ids`? The ids are sorted, so each row costs one
 // binary search beside the selector's own match.
 inline bool ackHintSelectsOthers( const std::string& list, const std::vector<std::string>& sortedIds, const std::vector<rw::quality::Regression>& regs,
@@ -2969,7 +2982,7 @@ inline void emitQdAckHintLine( const std::vector<rw::quality::Regression>& regs,
     {
         return;
     }
-    rw::emitTo( stderr, "ripwire: to accept only these, not the whole report: --quality-ack=\"<reason>\" --ack-only={}\n", list );
+    rw::emitTo( stderr, "ripwire: to accept only these, not the whole report: --quality-ack=\"<reason>\" --ack-only={}\n", ackHintShellWord( list ) );
 }
 
 // A present-only JSON string member of a --quality-delta row: `,"name":"value"` when `v` is non-empty, empty otherwise.
