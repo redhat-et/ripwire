@@ -20,17 +20,22 @@
 // bounded at gamma of the top prose score so it can never outrank real prose evidence on the name alone. A symbol the
 // name ranker scored zero is untouched (n = 0), so the name ranker's blind spot zeroes nothing either.
 //
+// SCOPE. A method whose ENCLOSING scope the task spells as code (`Truncator` named, `Truncator.words` edited) takes the
+// multiplicative half only, at kFusionDefaultScopePct of a name hit: the class name cannot pick the method, the prose can,
+// and with no additive floor a named class never floods the answer with every member it has.
+//
 // GATE. Only when the routed ranker is subtoken+body AND the task has at least kFusionMinContentWords non-stopword
 // words AND at least one code-like token. A short ordinary query (every in-repo eval row, every routing-eval row) has
 // fewer words than the gate, takes none of this code, and is byte-identical. Pure function of (ing, task): no clock,
 // no RNG, sequential float arithmetic in symbol-id order.
 //
-// KNOB. RIPWIRE_FUSION="<betaPct>,<gammaPct>" overrides the two constants (the house experiment pattern: filepool.h,
-// siblift.h); "0,0" turns the fusion off, which must reproduce the unfused ranking exactly.
+// KNOB. RIPWIRE_FUSION="<betaPct>,<gammaPct>,<scopePct>" overrides the three constants (the house experiment pattern:
+// filepool.h, siblift.h); "0,0,0" turns the fusion off, which must reproduce the unfused ranking exactly.
 
 #include "lexical.h"            // lexicalScoresNameExactRanked, splitRouteWords, routeLower, isRouteStopword
 #include "infra/namesplit.h"    // hasIdentifierShape, isIdentChar, isIdentStart
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <string>
 #include <string_view>
@@ -42,32 +47,36 @@ namespace rw
 inline constexpr std::size_t kFusionMinContentWords = 24;    // below this the task is a query, not an issue: the router owns it
 inline constexpr std::size_t kFusionMaxTokens       = 32;    // distinct code-like tokens read, in task order
 inline constexpr std::size_t kFusionMinTokenBytes   = 3;     // `os`, `np`, `id` name nothing worth a blend
-inline constexpr std::size_t kFusionDefaultBetaPct  = 100;   // fused prose multiplier at n == 1 is ( 1 + beta )
+inline constexpr std::size_t kFusionDefaultBetaPct  = 50;    // fused prose multiplier at n == 1 is ( 1 + beta )
 inline constexpr std::size_t kFusionDefaultGammaPct = 10;    // name-only floor, as a share of the top prose score
+inline constexpr std::size_t kFusionDefaultScopePct = 50;    // a member of a named scope: this share of beta, no floor
 inline constexpr std::size_t kFusionMaxPct          = 400;   // env values past this are OFF, never a clamp-and-guess
 
 struct NameProseFusion
 {
-    std::string codeTokens;      // the task's code-like tokens, space-joined, task order, deduplicated
-    float       beta  = 0.f;
-    float       gamma = 0.f;
-    bool        on() const noexcept { return !codeTokens.empty() && ( beta > 0.f || gamma > 0.f ); }
+    std::string              codeTokens;    // the task's code-like tokens, space-joined, task order, deduplicated
+    std::vector<std::string> lowerTokens;   // the same tokens lowercased, same order
+    float                    beta  = 0.f;
+    float                    gamma = 0.f;
+    float                    scope = 0.f;   // a named-scope member's n, as a share of a name hit's
+    bool                     on() const noexcept { return !codeTokens.empty() && ( beta > 0.f || gamma > 0.f ); }
 };
 
 namespace rankfusion_detail
 {
 
-// "<betaPct>,<gammaPct>" from RIPWIRE_FUSION; the defaults when unset; (0,0) = off for anything malformed or out of range.
-inline std::pair<std::size_t, std::size_t> fusionPercents()
+// "<betaPct>,<gammaPct>,<scopePct>" from RIPWIRE_FUSION; the defaults when unset; all zero = off for anything malformed or
+// out of range (never a clamp-and-guess).
+inline std::array<std::size_t, 3> fusionPercents()
 {
     const char* env = std::getenv( "RIPWIRE_FUSION" );
     if( !env )
     {
-        return { kFusionDefaultBetaPct, kFusionDefaultGammaPct };
+        return { kFusionDefaultBetaPct, kFusionDefaultGammaPct, kFusionDefaultScopePct };
     }
-    std::size_t      vals[2] = { 0, 0 };
-    std::size_t      which   = 0;
-    bool             digit   = false;
+    std::array<std::size_t, 3> vals  = { 0, 0, 0 };
+    std::size_t                which = 0;
+    bool                       digit = false;
     for( const char* p = env; *p != '\0'; ++p )
     {
         if( *p >= '0' && *p <= '9' )
@@ -76,24 +85,49 @@ inline std::pair<std::size_t, std::size_t> fusionPercents()
             digit       = true;
             if( vals[which] > kFusionMaxPct )
             {
-                return { 0, 0 };
+                return { 0, 0, 0 };
             }
         }
-        else if( *p == ',' && which == 0 && digit )
+        else if( *p == ',' && which < 2 && digit )
         {
-            which = 1;
+            ++which;
             digit = false;
         }
         else
         {
-            return { 0, 0 };
+            return { 0, 0, 0 };
         }
     }
-    if( which != 1 || !digit )
+    if( which != 2 || !digit )
     {
-        return { 0, 0 };
+        return { 0, 0, 0 };
     }
-    return { vals[0], vals[1] };
+    return vals;
+}
+
+// does `name`, lowercased byte by byte, equal the already-lowercase `lower`?
+inline bool equalsLowerAscii( std::string_view name, std::string_view lower ) noexcept
+{
+    if( name.size() != lower.size() )
+    {
+        return false;
+    }
+    for( std::size_t k = 0; k < name.size(); ++k )
+    {
+        const char c = name[k];
+        if( ( ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c ) != lower[k] )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// the innermost segment of a scope spelled `A::B` or `A.B`
+inline std::string_view scopeLeaf( std::string_view scope ) noexcept
+{
+    const std::size_t cut = scope.find_last_of( ":." );
+    return cut == std::string_view::npos ? scope : scope.substr( cut + 1 );
 }
 
 // One whitespace word's identifier runs that are spelled as CODE: identifier shape (snake_case / camelCase), call form
@@ -146,7 +180,7 @@ inline void collectCodeLikeRuns( std::string_view word, std::vector<std::string>
 inline NameProseFusion nameProseFusionFor( std::string_view task )
 {
     NameProseFusion fusion;
-    const auto [ betaPct, gammaPct ] = rankfusion_detail::fusionPercents();
+    const auto [ betaPct, gammaPct, scopePct ] = rankfusion_detail::fusionPercents();
     if( betaPct == 0 && gammaPct == 0 )
     {
         return fusion;
@@ -170,9 +204,11 @@ inline NameProseFusion nameProseFusionFor( std::string_view task )
     {
         return fusion;
     }
-    fusion.codeTokens = std::move( tokens );
-    fusion.beta       = float( betaPct ) / 100.f;
-    fusion.gamma      = float( gammaPct ) / 100.f;
+    fusion.codeTokens  = std::move( tokens );
+    fusion.lowerTokens = std::move( seenLower );
+    fusion.beta        = float( betaPct ) / 100.f;
+    fusion.gamma       = float( gammaPct ) / 100.f;
+    fusion.scope       = float( scopePct ) / 100.f;
     return fusion;
 }
 
@@ -204,20 +240,32 @@ inline std::uint32_t applyNameProseFusion( const IngestResult& ing, const NamePr
     std::uint32_t touched = 0;
     for( std::size_t i = 0; i < lensRank.size(); ++i )
     {
-        if( !( nameScore[i] > 0.f ) )
+        if( nameScore[i] > 0.f )
+        {
+            const float n = nameScore[i] / nameTop;
+            lensRank[i]   = lensRank[i] * ( 1.f + fusion.beta * n ) + fusion.gamma * proseTop * n;
+            ++touched;
+            continue;
+        }
+        // a member of a scope the task spells: the multiplicative half only, and only where the prose already scored it
+        const std::string_view leaf = rankfusion_detail::scopeLeaf( ing.symbols[i].scope );
+        if( !( fusion.scope > 0.f ) || !( lensRank[i] > 0.f ) || leaf.size() < kFusionMinTokenBytes )
         {
             continue;
         }
-        const float n = nameScore[i] / nameTop;
-        lensRank[i]   = lensRank[i] * ( 1.f + fusion.beta * n ) + fusion.gamma * proseTop * n;
-        ++touched;
+        const auto namesLeaf = [ & ]( const std::string& lower ) { return rankfusion_detail::equalsLowerAscii( leaf, lower ); };
+        if( std::any_of( fusion.lowerTokens.begin(), fusion.lowerTokens.end(), namesLeaf ) )
+        {
+            lensRank[i] *= 1.f + fusion.beta * fusion.scope;
+            ++touched;
+        }
     }
     return touched;
 }
 
 inline std::string nameProseFusionNote( std::uint32_t touched )
 {
-    return " [name fusion: " + std::to_string( touched ) + " symbols whose name the task spells as code had their name-exact score blended into the prose score]";
+    return " [name fusion: " + std::to_string( touched ) + " symbols whose name or enclosing scope the task spells as code had that name evidence blended into the prose score]";
 }
 
 }   // namespace rw
