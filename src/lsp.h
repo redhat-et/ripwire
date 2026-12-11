@@ -897,7 +897,7 @@ inline void lspAppendHoverDefs( std::string& md, const rw::IngestResult& ing, co
         }
         if( d.ok && s.sigStartByte < d.bytes.size() )
         {
-            const std::string doc = rw::docCommentBefore( d.bytes, s.sigStartByte );
+            const std::string doc = rw::docCommentBefore( d.bytes, s );   // #1031: read past attribute lines
             if( !doc.empty() ) md += "\n" + doc + "\n";
         }
     }
