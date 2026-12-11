@@ -2379,7 +2379,7 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
         rw::emitRaw( out, "value-ref-excluded= is a FLOOR, not a finding: symbols this run kept out of the dead-code kind only because a table, "
                              "field, argument or registering decorator holds them as a VALUE (matched by name; it is not a proven call; the callers "
                              "verb lists the sites; @classmethod-style wrappers do not count), "
-                             "the --dead-code verb's own rule. Never gates; absent at zero. " );
+                             "the dead-code verb's own rule. Never gates; absent at zero. " );
     }
 
     // (3) the two identity re-filings, each keyed to the attribute family it defines. The second is
