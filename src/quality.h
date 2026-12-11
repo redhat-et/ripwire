@@ -5179,6 +5179,29 @@ inline std::vector<CacheBlobStat> listCacheFamily( const std::string& dir, const
     return mine;
 }
 
+// The count pass of evictOldCacheFamily: keep the `keep` newest of `mine`, delete the rest. keepPath is never deleted, so it
+// holds one of the `keep` slots wherever its mtime sorts: moved to the front, the others keep the remaining keep - 1 (a newer
+// blob another process published does not push the total to keep + 1).
+inline void evictBeyondCount( std::vector<CacheBlobStat> mine, const std::string& keepPath, std::size_t keep )
+{
+    namespace fs = std::filesystem;
+    std::sort( mine.begin(), mine.end(), []( const CacheBlobStat& a, const CacheBlobStat& b ){ return a.mtime > b.mtime; } );   // newest first
+    const auto kept = std::ranges::find( mine, keepPath, &CacheBlobStat::path );
+    if( kept != mine.end() )
+    {
+        std::rotate( mine.begin(), kept, kept + 1 );
+    }
+    for( std::size_t i = keep; i < mine.size(); ++i )
+    {
+        if( mine[i].path == keepPath )
+        {
+            continue;
+        }
+        std::error_code de;
+        fs::remove( fs::path( mine[i].path ), de );   // best-effort; a failed unlink just leaves an extra file
+    }
+}
+
 // Hygiene: within one (repo, excludes) FAMILY, keep at most `keep` HEAD-snapshot cache files (newest by mtime);
 // delete older ones so HEAD-sha churn (a new file per commit) cannot grow the cache dir without bound. Scoping
 // per family (repoHex-exclHex prefix) — not per bare repo — means alternating --exclude configs do not evict
@@ -5241,16 +5264,7 @@ inline void evictOldCacheFamily( const std::string& dir, const std::string& pref
     // count pass (the original behavior): keep only the `keep` newest, delete the rest (disabled via keep == max()).
     if( keep != std::numeric_limits<std::size_t>::max() && mine.size() > keep )
     {
-        std::sort( mine.begin(), mine.end(), []( const CacheBlobStat& a, const CacheBlobStat& b ){ return a.mtime > b.mtime; } );   // newest first
-        for( std::size_t i = keep; i < mine.size(); ++i )
-        {
-            if( mine[i].path == keepPath )
-            {
-                continue;
-            }
-            std::error_code de;
-            fs::remove( fs::path( mine[i].path ), de );   // best-effort; a failed unlink just leaves an extra file
-        }
+        evictBeyondCount( std::move( mine ), keepPath, keep );
     }
 }
 
