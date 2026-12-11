@@ -8790,7 +8790,8 @@ struct FactNeeds
 // pass, so it is not gathered.
 inline FactNeeds recordNeeds( const KindScope& scope, const std::vector<char>* fileInBaseline )
 {
-    const KindMask hashKinds = kindBit( "short-horizon-churn" ) | kindBit( "new-clone-of-reused-helper" ) | kindBit( "duplication" ) | kindBit( "perf-shape" );
+    const KindMask hashKinds = kindBit( "short-horizon-churn" ) | kindBit( "new-clone-of-reused-helper" ) | kindBit( "duplication" ) | kindBit( "perf-shape" )
+                             | kindBit( "defect-shape" );
     return { .codeLoc = true, .publicApi = true, .bodyHash = ( scope.kinds & hashKinds ) != 0,
              .defects = kindSelected( scope.kinds, "defect-shape" ) && scope.macroOverride == nullptr && fileInBaseline == nullptr,
              .macroIds = kindSelected( scope.kinds, "dead-code" ) };
@@ -9390,8 +9391,10 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
     // new-clone-of-reused-helper reads the same rewrite test (#996: a member this diff rewrote into a copy), both clone kinds read
     // each overload's own body (v47 bodySetBySym: a new overload beside an existing name is new code), and so does perf-shape
-    // (appendPerfShapeRows: a count that rose around an untouched body makes no row).
-    if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" ) || kindSelected( scope.kinds, "perf-shape" ) )
+    // (appendPerfShapeRows: a count that rose around an untouched body makes no row), and defect-shape (appendDefectShapeRows:
+    // npos-wrap / unsigned-wrap gate in a function whose body changed; without the hashes an edited function read as untouched).
+    if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" )
+        || kindSelected( scope.kinds, "perf-shape" ) || kindSelected( scope.kinds, "defect-shape" ) )
     {
         snap.bodyHashBySym = facts.bodyHash( ing );
         for( const auto& [ key, hs ] : facts.bodySets( ing ) )   // v47: the keys holding two or more definitions
