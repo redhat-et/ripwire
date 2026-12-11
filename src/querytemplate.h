@@ -1,0 +1,337 @@
+#pragma once
+
+// querytemplate.h — strip issue-TEMPLATE scaffolding out of a long pasted --for query. A pure pre-pass over
+// the query text: no corpus, no I/O, no scores.
+//
+// A pasted issue often spends most of its bytes on the tracker's own form rather than on the problem: a
+// checklist of ticked `- [x] I have searched …` boxes, `<!-- instructions to the reporter -->` comments, and
+// an environment collector's dump of version numbers. None of that names the code to change, and the
+// repository's OWN meta files (the issue template, the contributing guide, the env-collector script) are
+// written in exactly that vocabulary — so left in, the form outranks the problem.
+//
+// queryshape.h answers "is this text form-shaped" (a verdict the document tier reads). This header answers
+// the other half: "which BYTES of it are form", and returns the query without them. It is deliberately
+// STRUCTURAL — markdown markers and number density, never a vocabulary of template phrases — so it carries
+// no natural-language or tracker-specific word list and cannot be fitted to one project's template.
+//
+// The text is cut into segments at four inline markers (inline, because callers routinely collapse the
+// query's newlines to spaces, so "at a line start" is not something this pass may rely on):
+//   <!-- … -->        a comment                    → dropped (unterminated: to the end of the text)
+//   - [ ] / - [x]     a task-list item             → dropped, up to the next marker
+//   # … ######        a heading, opening a section → dropped only when it is a bare label whose whole
+//                                                    section was dropped (a checklist's own heading)
+//   ``` … ```         a fenced block               → kept, unless it is a version dump (below)
+// and any segment after the first that is a KEYED listing dense in version-shaped numbers
+// (`PyTorch version: 2.3 … OS: … Python version: 3.10.12`) is a collector dump and is dropped, with the bare
+// labels of its section. The first segment — the title, by construction of an issue paste — is never dropped.
+//
+// CONSERVATISM: the pass does nothing at all (returns empty → the caller keeps its own bytes) unless the
+// query is long AND at least one segment was dropped, so a short or marker-free query ranks byte-for-byte
+// as before. It also refuses to return a remainder too short to be a query.
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rw
+{
+namespace querytemplate
+{
+
+inline constexpr std::size_t kMinQueryBytes    = 200;   // shorter than this is a phrase, not a pasted issue
+inline constexpr std::size_t kMinKeptBytes     = 12;    // a remainder under this is no query — keep the original
+inline constexpr std::size_t kMinVersionTokens = 4;     // a dump lists several versions, a sentence names one or two
+inline constexpr std::size_t kWordsPerVersion  = 14;    // … at least one word in fourteen is such a number
+inline constexpr std::size_t kMaxLabelWords    = 16;    // a heading segment longer than this carries section prose
+inline constexpr std::size_t kMaxItemWords     = 32;    // a task-list item is a sentence; past this it has run into the body
+
+enum class SegKind : std::uint8_t { Text, Heading, Checkbox, Comment, Fence };
+
+struct Segment
+{
+    SegKind     kind  = SegKind::Text;
+    std::size_t begin = 0;
+    std::size_t end   = 0;
+    bool        drop  = false;
+    bool        dump  = false;   // a version dump — its section's bare labels go with it
+};
+
+namespace detail
+{
+
+inline bool isSpace( char c ) noexcept { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+inline bool isDigit( char c ) noexcept { return c >= '0' && c <= '9'; }
+
+inline bool atTokenStart( std::string_view t, std::size_t i ) noexcept { return i == 0 || isSpace( t[i - 1] ); }
+inline bool atTokenEnd( std::string_view t, std::size_t i ) noexcept { return i >= t.size() || isSpace( t[i] ); }
+
+// `- [ ]` / `- [x]` / `* [X]` as a token of its own → the marker's length, else 0.
+inline std::size_t checkboxAt( std::string_view t, std::size_t i ) noexcept
+{
+    constexpr std::size_t kLen = 5;
+    if( i + kLen > t.size() || !atTokenStart( t, i ) || !atTokenEnd( t, i + kLen ) )
+    {
+        return 0;
+    }
+    const bool bullet = ( t[i] == '-' || t[i] == '*' ) && t[i + 1] == ' ' && t[i + 2] == '[' && t[i + 4] == ']';
+    const bool mark   = t[i + 3] == ' ' || t[i + 3] == 'x' || t[i + 3] == 'X';
+    return ( bullet && mark ) ? kLen : 0;
+}
+
+// A run of 1..6 `#` as a token of its own → its length, else 0.
+inline std::size_t headingAt( std::string_view t, std::size_t i ) noexcept
+{
+    if( t[i] != '#' || !atTokenStart( t, i ) )
+    {
+        return 0;
+    }
+    std::size_t n = 0;
+    while( i + n < t.size() && t[i + n] == '#' )
+    {
+        ++n;
+    }
+    return ( n <= 6 && i + n < t.size() && isSpace( t[i + n] ) ) ? n : 0;
+}
+
+// The end of a bracketed span opened at `i` (`open` is there): just past the next `close`, or the end of the text.
+inline std::size_t spanEnd( std::string_view t, std::size_t i, std::string_view open, std::string_view close ) noexcept
+{
+    const std::size_t e = t.find( close, i + open.size() );
+    return e == std::string_view::npos ? t.size() : e + close.size();
+}
+
+inline std::size_t wordCount( std::string_view s ) noexcept
+{
+    std::size_t words = 0;
+    for( std::size_t i = 0; i < s.size(); ++i )
+    {
+        words += ( !isSpace( s[i] ) && atTokenStart( s, i ) ) ? 1u : 0u;
+    }
+    return words;
+}
+
+// digits '.' digits — `2.3`, the head of `3.10.12`; counted non-overlapping, left to right.
+inline std::size_t versionTokenCount( std::string_view s ) noexcept
+{
+    std::size_t count = 0;
+    for( std::size_t i = 0; i < s.size(); )
+    {
+        if( !isDigit( s[i] ) )
+        {
+            ++i;
+            continue;
+        }
+        std::size_t j = i;
+        while( j < s.size() && isDigit( s[j] ) )
+        {
+            ++j;
+        }
+        if( j + 1 < s.size() && s[j] == '.' && isDigit( s[j + 1] ) )
+        {
+            ++count;
+            ++j;
+            while( j < s.size() && isDigit( s[j] ) )
+            {
+                ++j;
+            }
+        }
+        i = j;
+    }
+    return count;
+}
+
+// `key:` tokens — a word of two or more bytes ending in a colon. A collector prints one per line it writes.
+inline std::size_t keyTokenCount( std::string_view s ) noexcept
+{
+    std::size_t count = 0;
+    for( std::size_t i = 1; i < s.size(); ++i )
+    {
+        count += ( s[i] == ':' && !isSpace( s[i - 1] ) && atTokenEnd( s, i + 1 ) ) ? 1u : 0u;
+    }
+    return count;
+}
+
+// A version dump is KEYED: several version numbers, at least as many `key:` labels as numbers, and dense.
+// The key test is what keeps a traceback (interpreter paths carry `python3.10`), a log excerpt (IP addresses,
+// timestamps) and a results table out — all number-dense, none of them key: value listings.
+inline bool isVersionDump( std::string_view s ) noexcept
+{
+    const std::size_t versions = versionTokenCount( s );
+    return versions >= kMinVersionTokens && keyTokenCount( s ) >= versions && versions * kWordsPerVersion >= wordCount( s );
+}
+
+// Where the task-list item opened at `begin` really ends, given that the next marker is at `end`. The caller's
+// newlines are usually gone, so the LAST item of a list has no line end and would otherwise swallow the issue
+// body that follows it: an item longer than kMaxItemWords stops at its first sentence end, or at that many words.
+inline std::size_t itemEnd( std::string_view t, std::size_t begin, std::size_t end ) noexcept
+{
+    std::size_t words = 0, sentenceEnd = 0, capEnd = end;
+    for( std::size_t i = begin; i < end; ++i )
+    {
+        if( isSpace( t[i] ) || !atTokenStart( t, i ) )
+        {
+            continue;
+        }
+        if( ++words > kMaxItemWords )
+        {
+            capEnd = i;
+            break;
+        }
+        const char before = i >= begin + 2 ? t[i - 2] : ' ';
+        if( sentenceEnd == 0 && words > 2 && ( before == '.' || before == '?' || before == '!' ) )
+        {
+            sentenceEnd = i;
+        }
+    }
+    if( capEnd == end )
+    {
+        return end;
+    }
+    return sentenceEnd != 0 ? sentenceEnd : capEnd;
+}
+
+inline std::vector<Segment> segment( std::string_view t )
+{
+    std::vector<Segment> segs;
+    SegKind              kind  = SegKind::Text;
+    std::size_t          start = 0;
+    const auto cut = [&]( std::size_t end, SegKind next )
+    {
+        const std::size_t item = kind == SegKind::Checkbox ? itemEnd( t, start, end ) : end;
+        if( item < end )
+        {
+            segs.push_back( { SegKind::Checkbox, start, item, false } );
+            kind  = SegKind::Text;
+            start = item;
+        }
+        if( end > start )
+        {
+            segs.push_back( { kind, start, end, false } );
+        }
+        kind  = next;
+        start = end;
+    };
+    for( std::size_t i = 0; i < t.size(); )
+    {
+        const bool fence   = t.substr( i, 3 ) == "```";
+        const bool comment = !fence && t.substr( i, 4 ) == "<!--";
+        if( fence || comment )
+        {
+            const std::size_t end = fence ? spanEnd( t, i, "```", "```" ) : spanEnd( t, i, "<!--", "-->" );
+            cut( i, fence ? SegKind::Fence : SegKind::Comment );
+            cut( end, SegKind::Text );
+            i = end;
+            continue;
+        }
+        const std::size_t box  = checkboxAt( t, i );
+        const std::size_t head = box == 0 ? headingAt( t, i ) : 0;
+        if( box + head > 0 )
+        {
+            cut( i, box > 0 ? SegKind::Checkbox : SegKind::Heading );
+            i += box + head;
+            continue;
+        }
+        ++i;
+    }
+    cut( t.size(), SegKind::Text );
+    return segs;
+}
+
+inline bool bareLabel( std::string_view t, const Segment& s ) noexcept
+{
+    return wordCount( t.substr( s.begin, s.end - s.begin ) ) <= kMaxLabelWords;
+}
+
+// One section — the heading segment at `first` and its body up to `last`. Two things go beyond what was
+// already marked: the heading, when it is a bare label and its whole body went (a checklist's own heading);
+// and, in a section that holds a version dump, every bare label around the dump (the heading, a placeholder
+// fence, a closing tag) — an environment section is its dump, and what is left of it names only the collector.
+inline void markSection( std::string_view t, std::vector<Segment>& segs, std::size_t first, std::size_t last )
+{
+    std::size_t dropped = 0;
+    bool        hasDump = false;
+    for( std::size_t k = first; k < last; ++k )
+    {
+        dropped += ( k > first && segs[k].drop ) ? 1u : 0u;
+        hasDump = hasDump || segs[k].dump;
+    }
+    const std::size_t body = last - first - 1;
+    for( std::size_t k = first; k < last; ++k )
+    {
+        const bool emptied = k == first && body > 0 && dropped == body;
+        if( !segs[k].drop && ( hasDump || emptied ) && bareLabel( t, segs[k] ) )
+        {
+            segs[k].drop = true;
+        }
+    }
+}
+
+// Mark what is form: every checkbox item and comment, every later segment that is a version dump, and then
+// what markSection adds per section. The segments before the first heading (the title) are no section.
+// → whether anything was marked.
+inline bool markBoilerplate( std::string_view t, std::vector<Segment>& segs )
+{
+    bool any = false;
+    for( std::size_t i = 0; i < segs.size(); ++i )
+    {
+        Segment& s = segs[i];
+        s.dump = i > 0 && isVersionDump( t.substr( s.begin, s.end - s.begin ) );
+        s.drop = s.dump || s.kind == SegKind::Checkbox || s.kind == SegKind::Comment;
+        any    = any || s.drop;
+    }
+    for( std::size_t i = 0; any && i < segs.size(); )
+    {
+        std::size_t next = i + 1;
+        while( next < segs.size() && segs[next].kind != SegKind::Heading )
+        {
+            ++next;
+        }
+        if( segs[i].kind == SegKind::Heading )
+        {
+            markSection( t, segs, i, next );
+        }
+        i = next;
+    }
+    return any;
+}
+
+} // namespace detail
+
+// The query with its template scaffolding removed, or EMPTY when the pass does not apply (short query, no
+// form segment found, or nothing worth keeping) — the caller then ranks its own bytes unchanged.
+inline std::string stripBoilerplate( std::string_view query )
+{
+    if( query.size() < kMinQueryBytes )
+    {
+        return {};
+    }
+    std::vector<Segment> segs = detail::segment( query );
+    if( !detail::markBoilerplate( query, segs ) )
+    {
+        return {};
+    }
+    std::string out;
+    out.reserve( query.size() );
+    for( const Segment& s : segs )
+    {
+        if( s.drop )
+        {
+            continue;
+        }
+        if( !out.empty() && !detail::isSpace( out.back() ) && !detail::isSpace( query[s.begin] ) )
+        {
+            out.push_back( ' ' );   // a dropped span must not weld its two neighbours into one word
+        }
+        out.append( query.substr( s.begin, s.end - s.begin ) );
+    }
+    while( !out.empty() && detail::isSpace( out.back() ) )
+    {
+        out.pop_back();
+    }
+    return out.size() >= kMinKeptBytes ? out : std::string{};
+}
+
+} // namespace querytemplate
+} // namespace rw

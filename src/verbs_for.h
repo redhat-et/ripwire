@@ -6,6 +6,7 @@
 #include "outputceiling.h"   // CL1: kOutputCeilingChars — the --page-bytes=0 size line; X2 3a: inlineCapBytes
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "infra/sortutil.h"   // sortUnique
+#include "querytemplate.h" // QUERY-TEMPLATE: a pasted issue's tracker form is cut from the task before it is ranked
 #include "forliteral.h" // MF1-LIT: a task naming a literal gets its byte-exact sites and owner bodies, appended
 #include "forqsites.h"  // θ11 (default on, RIPWIRE_THETA11=0 off): the question's own sites, inside page 1's root
 #include "forpage.h"    // L-W: the --for --limit=N file page, coverage=, the thin rule and the widening next=
@@ -130,7 +131,7 @@ inline std::string applyStructuralExpansionNoted( const rw::IngestResult& ing, s
 // which is the gate doing its job: pruning is contracted to be BYTE-NEUTRAL, not nearly so. Measured
 // cost of giving it up on this route: none detectable — 384.7 vs 378.2 ms on django, 283.2 vs 269.8 ms
 // on webpack, 159.3 vs 159.0 ms on this repo, exhaustive at or inside the noise of pruned every time.
-rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task, bool compactCandidate = false,
+rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawTask, bool compactCandidate = false,
                                     bool fullDistribution = false )   // deep-tail: the file-grain tail reads the WHOLE
                                                                       //   positive-score distribution (its total= is a
                                                                       //   real count, and its order runs far past the
@@ -147,6 +148,13 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     const std::string&                root      = d.root;
     const bool                        multiRoot = d.multiRoot;
     const std::vector<WorkspaceRoot>& ws        = d.ws;
+
+    // QUERY-TEMPLATE (querytemplate.h): a long pasted issue ranks on its problem text, not on its tracker form — the
+    // ticked checklist, the reporter-instruction comments and the version dump are cut before any ranker or anchor
+    // reads the task. Empty = the pass did not apply, and `task` is then the caller's own bytes. The SHAPE verdict
+    // below still reads rawTask: the checkboxes this pass removes are that classifier's evidence.
+    const std::string      templateStripped = querytemplate::stripBoilerplate( rawTask );
+    const std::string_view task             = templateStripped.empty() ? rawTask : std::string_view( templateStripped );
 
     // H2 (B0 r2): --for's consumers only read the top-K of this rank, so lexicalScores may skip symbols that
     // provably cannot enter that top-K (exact MaxScore pruning — emitted bytes identical). --adaptive/--anchor
@@ -192,7 +200,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     // Query SHAPE (queryshape.h): a pasted trace / sanitizer report / compiler diagnostic, or a pasted
     // issue-template form. ROUTED PATH ONLY — route= is the one place this can be disclosed, so under
     // --no-route the classifier is not even asked and the ranking is byte-identical to what it always was.
-    const queryshape::Verdict shape = routeOn ? queryshape::classify( task ) : queryshape::Verdict{};
+    const queryshape::Verdict shape = routeOn ? queryshape::classify( rawTask ) : queryshape::Verdict{};
 
     // §P4 tier de-prioritization (filter.h): fixtures / present/ decks / generated captures score down,
     // folded INTO BM25 scoring (pruning-bound-safe) and BEFORE the B8 mention anchor — a fixture the task
