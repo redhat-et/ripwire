@@ -24,6 +24,7 @@
 #include "forbudgetfit.h" // TOKEN-BUDGET-MONOTONE: a budget sheds the unbudgeted answer, it never re-decides its posture
 #include "forowner.h"   // the question's owner (owner-hop's found set) and the one owner body of an explanatory question
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
+#include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
 #include "formembers.h" // member-names: mem= on the shown owner rows of a compact-route answer
 #include "forslots.h"   // FOR-SLOTS: slots= on the shown initializer rows of a compact-route answer
@@ -179,7 +180,11 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
 
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
-    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution )
+    // FN-IN-FILE (forinfile.h): the ladder orders a top file's rows by their own scores, most of them outside the top-K, so
+    // it is a full-distribution consumer like --adaptive and --anchor. Routed path only.
+    const rw::InFileLiftParams  inFile   = routeOn ? rw::inFileParams() : rw::InFileLiftParams{};
+    const rw::ClassMemberParams clsMembers = routeOn ? rw::classMemberParams() : rw::ClassMemberParams{};
+    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && inFile.files == 0 && clsMembers.seeds == 0 )
     {
         forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
                                    : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
@@ -349,6 +354,17 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
             out.expandNote = applyStructuralExpansionNoted( ing, lensRank, expSeeds, expPer );
             rw::rowFeaturesStage( rw::RowStage::Expand, lensRank );
         }
+    }
+
+    // FN-IN-FILE (forinfile.h): each of the top-ranked files raises its next best-matching definitions to a short slot
+    // ladder below its own best row. File order is unchanged by construction; a zero-score definition never moves.
+    if( clsMembers.seeds > 0 )
+    {
+        out.mentionNote += rw::classMemberLiftNote( rw::applyClassMemberLift( ing, lensRank, clsMembers ) );
+    }
+    if( inFile.files > 0 )
+    {
+        out.mentionNote += rw::inFileLiftNote( rw::applyInFileLift( ing, lensRank, inFile ) );
     }
 
     // B3 co-change prior boost (OPT-IN, EXPERIMENTAL): files that historically change WITH the top seeds get a
