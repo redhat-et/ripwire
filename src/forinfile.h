@@ -20,11 +20,14 @@
 // then byte-identical to what it was before this header existed).
 
 #include "infra/emit.h"   // rw::emitTo — a rejected RIPWIRE_INFILE is config feedback, reported in every build flavour
+#include "mention.h"      // parseCappedCsvPair — the shared "<a>,<b>" env grammar
 #include "model.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rw
@@ -157,6 +160,134 @@ inline std::uint32_t applyInFileLift( const IngestResult& ing, std::vector<float
         }
     }
     return moved;
+}
+
+// ── CLASS-MEMBER LADDER ─────────────────────────────────────────────────────────────────────────────────────────────
+// A type row that ranks near the top is a CONTAINER: the words matched the class, and the place to read or edit is one
+// of its member functions, whose own rows sit far down the list behind every other file's best row. Each type row
+// among the top `seeds` rows therefore brings its best-matching member functions (own score positive, best first, at
+// most `members`) to the slots directly BELOW it. The type row itself does not move, nothing rises above it, and a
+// member the words never touched stays where it was — so the first row, the file order and the set of types shown
+// are all unchanged; only what follows a type row is.
+// A member is a function or method of the same file that lies inside the type's own byte span, or (languages whose
+// methods are written outside the type body) whose scope is the type's name.
+// RIPWIRE_CLSMEM="<seeds>,<members>" overrides the default; RIPWIRE_CLSMEM=0 turns it off.
+struct ClassMemberParams
+{
+    std::size_t seeds   = 0;   // top-ranked rows scanned for type rows; 0 = off
+    std::size_t members = 0;   // member functions raised per type row
+};
+
+inline constexpr std::size_t       kClassMemberMaxSeeds   = 40;
+inline constexpr std::size_t       kClassMemberMaxMembers = 8;
+inline constexpr ClassMemberParams kClassMemberDefault    = { 10, 5 };
+inline constexpr float             kClassMemberStep       = 0.999f;   // slot j = type score * step^(j+1): directly below, in order
+
+inline ClassMemberParams classMemberParams()
+{
+    const char* env = std::getenv( "RIPWIRE_CLSMEM" );
+    if( !env )
+    {
+        return kClassMemberDefault;
+    }
+    if( std::string_view( env ) == "0" )
+    {
+        return {};
+    }
+    const auto [ seeds, members ] = parseCappedCsvPair( std::string_view( env ), kClassMemberMaxSeeds, kClassMemberMaxMembers );
+    if( seeds == 0 || members == 0 )
+    {
+        rw::emitTo( stderr, "ripwire: RIPWIRE_CLSMEM is set but malformed or out of range (want \"<seeds 1-40>,<members 1-8>\", or 0) — class-member lift OFF\n" );
+        return {};
+    }
+    return { seeds, members };
+}
+
+inline bool isTypeRowKind( SymKind k ) noexcept
+{
+    return k == SymKind::Class || k == SymKind::Struct || k == SymKind::Interface;
+}
+
+// Returns how many member rows actually rose.
+inline std::uint32_t applyClassMemberLift( const IngestResult& ing, std::vector<float>& rank, const ClassMemberParams& p )
+{
+    const std::size_t N = ing.symbols.size();
+    if( p.seeds == 0 || p.members == 0 || rank.size() != N || N == 0 )
+    {
+        return 0;
+    }
+    std::vector<NodeId> top;
+    for( NodeId i = 0; i < N; ++i )
+    {
+        if( rank[i] > 0.f ) { top.push_back( i ); }
+    }
+    const auto        byScore = [ & ]( NodeId a, NodeId b ) { return rank[a] != rank[b] ? rank[a] > rank[b] : a < b; };
+    const std::size_t seedCount = std::min( p.seeds, top.size() );
+    std::partial_sort( top.begin(), top.begin() + std::ptrdiff_t( seedCount ), top.end(), byScore );
+    top.resize( seedCount );
+
+    // Every seed's members are chosen from the scores as they stood BEFORE any slot was written (targets), so the result
+    // does not depend on the order the seeds are visited in.
+    std::vector<std::pair<NodeId, float>> targets;
+    std::vector<NodeId>                   members;
+    for( const NodeId seed : top )
+    {
+        const Symbol& cls = ing.symbols[seed];
+        if( !isTypeRowKind( cls.kind ) )
+        {
+            continue;
+        }
+        members.clear();
+        const auto consider = [ & ]( NodeId m )
+        {
+            const Symbol& s = ing.symbols[m];
+            const bool    fn     = s.kind == SymKind::Function || s.kind == SymKind::Method;
+            const bool    inside = s.sigStartByte > cls.sigStartByte && s.sigStartByte < cls.endByte;
+            if( fn && rank[m] > 0.f && ( inside || ( !s.scope.empty() && s.scope == cls.name ) ) )
+            {
+                members.push_back( m );
+            }
+        };
+        // symbols[] is dense per file (ids are assigned file by file), so the file's rows are the contiguous run around the seed
+        for( NodeId m = seed; m-- > 0 && ing.symbols[m].fileId == cls.fileId; )
+        {
+            consider( m );
+        }
+        for( NodeId m = seed + 1; m < N && ing.symbols[m].fileId == cls.fileId; ++m )
+        {
+            consider( m );
+        }
+        const std::size_t take = std::min( p.members, members.size() );
+        std::partial_sort( members.begin(), members.begin() + std::ptrdiff_t( take ), members.end(), byScore );
+        float slot = rank[seed];
+        for( std::size_t j = 0; j < take; ++j )
+        {
+            slot *= kClassMemberStep;
+            targets.emplace_back( members[j], slot );
+        }
+    }
+    std::uint32_t moved = 0;
+    for( const auto& [ m, slot ] : targets )
+    {
+        if( slot > rank[m] )
+        {
+            rank[m] = slot;
+            ++moved;
+        }
+    }
+    return moved;
+}
+
+inline std::string classMemberLiftNote( std::uint32_t moved )
+{
+    if( moved == 0 )
+    {
+        return {};
+    }
+    char nb[ 160 ];
+    rw::formatTo( nb, sizeof( nb ), " [class members: {} member function{} of the top-ranked type rows placed directly below their type's row]",
+                  moved, moved == 1 ? "" : "s" );
+    return nb;
 }
 
 // The header note for a lift that moved something ("" otherwise — silence means nothing happened).

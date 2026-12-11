@@ -174,8 +174,9 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     std::vector<char> ifaceExact;
     // FN-IN-FILE (forinfile.h): the ladder orders a top file's rows by their own scores, most of them outside the top-K, so
     // it is a full-distribution consumer like --adaptive and --anchor. Routed path only.
-    const rw::InFileLiftParams inFile = routeOn ? rw::inFileParams() : rw::InFileLiftParams{};
-    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && inFile.files == 0 )
+    const rw::InFileLiftParams  inFile   = routeOn ? rw::inFileParams() : rw::InFileLiftParams{};
+    const rw::ClassMemberParams clsMembers = routeOn ? rw::classMemberParams() : rw::ClassMemberParams{};
+    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && inFile.files == 0 && clsMembers.seeds == 0 )
     {
         forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
                                    : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
@@ -349,6 +350,10 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
 
     // FN-IN-FILE (forinfile.h): each of the top-ranked files raises its next best-matching definitions to a short slot
     // ladder below its own best row. File order is unchanged by construction; a zero-score definition never moves.
+    if( clsMembers.seeds > 0 )
+    {
+        out.mentionNote += rw::classMemberLiftNote( rw::applyClassMemberLift( ing, lensRank, clsMembers ) );
+    }
     if( inFile.files > 0 )
     {
         out.mentionNote += rw::inFileLiftNote( rw::applyInFileLift( ing, lensRank, inFile ) );
