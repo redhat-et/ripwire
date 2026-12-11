@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # querycheck.sh — gate for ABS-5: composable graph-query operators (--graph-query=EXPR). A FIXED, CLOSED
-# operator set (NOT a Datalog engine): sources name()/all; filters kind/cx/fanin/file; bounded transitive-
+# operator set (NOT a Datalog engine): sources name()/all; filters kind/cx/ccx/fanin/file; bounded transitive-
 # closure callers/callees(SET[,depth]); 2-relation joins and/or/not. Each evaluates to a deterministic,
 # sorted node-set.
 #
@@ -48,6 +48,23 @@ if is 'callees(name("d1"),3)' 3; then ok "closure: callees(d1,3) → d2,d3,d4 (3
 # ── filters (node predicates) ─────────────────────────────────────────────────────────────────────────
 if { is 'kind(all,fn)' 8 && is 'kind(all,cls)' 1; }; then ok "filter kind: 8 fn + 1 cls (Gadget)"; else no "kind filter counts wrong"; fi
 if { is 'cx(name("hot"),3)' 1 && is 'cx(name("d4"),3)' 0; }; then ok "filter cx>=3: catches complex hot(), not trivial d4()"; else no "cx filter wrong"; fi
+# ccx is cognitive complexity, not cx: hot()'s for (+1) and the if nested in it (+2) and its else (+1) make ccx=4, where its
+# cyclomatic cx is 3 — so ccx(hot,4) keeps it and cx(hot,4) drops it. d4() has no control flow: ccx=0.
+if { is 'ccx(name("hot"),4)' 1 && is 'ccx(name("hot"),5)' 0 && is 'cx(name("hot"),4)' 0 && is 'ccx(name("d4"),1)' 0; }; then
+    ok "filter ccx>=4: hot() has cognitive complexity 4 (cyclomatic 3), trivial d4() has 0"
+else
+    no "ccx filter wrong"
+fi
+# #1027: rows carry the metrics the filters test — hot() reads in=2 (its two callers) cx=3 ccx=4; Gadget (a class) carries
+# in= but no cx=/ccx=/nest=/params=, which only the complexity walk of a function or method measures.
+hotrow="$( q 'name("hot")' | grep -oE '<s [^>]*n="hot"[^>]*>' )"
+gadrow="$( q 'kind(all,cls)' | grep -oE '<s [^>]*n="Gadget"[^>]*>' )"
+if { printf '%s' "$hotrow" | grep -qE ' in="2" loc="1" cx="3" ccx="4" nest="[0-9]+" params="0"/>$' \
+     && printf '%s' "$gadrow" | grep -qE ' in="[0-9]+"' && ! printf '%s' "$gadrow" | grep -qE ' (cx|ccx|nest|params)='; }; then
+    ok "row metrics: hot() in=2 loc=1 cx=3 ccx=4 nest= params=0; class Gadget has in= and no fn-only metrics"
+else
+    no "row metrics wrong: hot=[$hotrow] Gadget=[$gadrow]"
+fi
 if { is 'fanin(name("hot"),2)' 1 && is 'fanin(name("hot"),3)' 0; }; then ok "filter fanin>=2: hot() has exactly 2 callers"; else no "fanin filter wrong"; fi
 if is 'file(all,"chain")' 4; then ok "filter file~chain: 4 nodes (d1..d4)"; else no "file filter should be 4"; fi
 
@@ -70,6 +87,10 @@ REF2="$( q 'and(file(or(all,all),"chain"),callers(name("d4"),3))' | norm )"   # 
 { [ -n "$PD1" ] && [ "$PD1" = "$PD2" ] && [ "$PD1" = "$REF1" ] && [ "$PD1" = "$REF2" ]; } \
     && ok "pushdown equivalence: file(all,…) mixed with a node-set, both and()-arg orders, byte-identical to an unpushed control" \
     || no "pushdown equivalence broke: PD1/PD2/REF1/REF2 differ (file())"
+PD4="$( q 'and(ccx(all,1),file(all,"util"))'          | norm )"           # ccx(all,…) as the FIRST arg
+REF4="$( q 'and(ccx(or(all,all),1),file(all,"util"))' | norm )"
+{ [ -n "$PD4" ] && [ "$PD4" = "$REF4" ]; } && ok "pushdown equivalence: ccx(all,…) as and()'s first arg matches its unpushed control" \
+    || no "ccx(all,…) pushdown differs from its unpushed control"
 PD3="$( q 'and(kind(all,fn),callers(name("d4"),3))'          | norm )"        # predicate(all,…) as the FIRST arg
 REF3="$( q 'and(kind(or(all,all),fn),callers(name("d4"),3))' | norm )"
 [ "$PD3" = "$REF3" ] && ok "pushdown equivalence: kind(all,…) as and()'s first arg matches its unpushed control" \

@@ -210,14 +210,14 @@ else
     no "(E) --legend=full has no type|alias|functype clause"
 fi
 "$BIN" "$TMP/g" --no-cache --graph-query='kind(all,functype)' > "$TMP/q.xml" 2>&1; rc=$?
-qn="$( grep -o '<s [^>]*n="[^"]*"' "$TMP/q.xml" | sed 's/.* n="\([^"]*\)"/\1/' | LC_ALL=C sort | tr '\n' ' ' )"
+qn="$( grep -o '<s [^>]* n="[^"]*"' "$TMP/q.xml" | sed 's/.* n="\([^"]*\)"/\1/' | LC_ALL=C sort | tr '\n' ' ' )"
 if [ "$rc" -eq 0 ] && [ "$qn" = "Handler eventFormatterFunc " ]; then
     ok "(E) kind(all,functype) selects exactly Handler and eventFormatterFunc"
 else
     no "(E) kind(all,functype) rc=$rc selected [$qn]: $( head -c 300 "$TMP/q.xml" )"
 fi
 "$BIN" "$TMP/g" --no-cache --graph-query='kind(all,struct)' > "$TMP/qs.xml" 2>&1; rc=$?
-qs="$( grep -o '<s [^>]*n="[^"]*"' "$TMP/qs.xml" | sed 's/.* n="\([^"]*\)"/\1/' | LC_ALL=C sort | tr '\n' ' ' )"
+qs="$( grep -o '<s [^>]* n="[^"]*"' "$TMP/qs.xml" | sed 's/.* n="\([^"]*\)"/\1/' | LC_ALL=C sort | tr '\n' ' ' )"
 if [ "$rc" -eq 0 ] && [ "$qs" = "Box Inner Outer Pair " ]; then
     ok "(E) kind(all,struct) selects exactly the four structs"
 else

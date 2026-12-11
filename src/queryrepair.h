@@ -20,7 +20,7 @@
 //   an unquoted or 'single-quoted' literal             file(all,src/utils)    → file(all,"src/utils")
 //   a bare word where a set goes                       callers(foo)           → callers(name("foo"))
 //   (a QUOTED "all" is such a name too, never the whole set: callers("all") → callers(name("all")))
-//   spelling variants                                  fan-in|fan_in → fanin, complexity → cx, function → fn, …
+//   spelling variants                                  fan-in|fan_in → fanin, complexity → cx, cognitive → ccx, function → fn, …
 //   fan-in ZERO — fanin(S,N) keeps fan-in >= N, so N=0 is the one threshold that filters nothing, and nobody writes
 //   it meaning that:                                   fanin(S,0)             → not(S,fanin(all,1))
 //                                                      and(fanin(all,0),A,B)  → not(and(A,B),fanin(all,1))
@@ -89,6 +89,7 @@ inline std::string repairOpName( std::string_view word )
 {
     static constexpr RepairAlias kOps[] = {
         { "fanin", "fanin" }, { "indegree", "fanin" }, { "cx", "cx" }, { "complexity", "cx" }, { "cyclomatic", "cx" },
+        { "ccx", "ccx" }, { "cognitive", "ccx" },
         { "kind", "kind" }, { "file", "file" }, { "path", "file" }, { "name", "name" }, { "symbol", "name" },
         { "layer", "layer" }, { "callers", "callers" }, { "callees", "callees" }, { "and", "and" }, { "or", "or" },
         { "not", "not" }, { "all", "all" },
@@ -220,7 +221,7 @@ struct RepairParser
     }
 };
 
-// How a fanin()/cx() threshold was written: a bare `N` (the strict grammar's own reading, >= N), an explicit `>=N` / `>N`
+// How a fanin()/cx()/ccx() threshold was written: a bare `N` (the strict grammar's own reading, >= N), an explicit `>=N` / `>N`
 // (at least N, N+1), or `=N` / `==N` (exactly N, which the strict grammar has no filter for).
 enum class RepairCmp : std::uint8_t
 {
@@ -268,7 +269,7 @@ inline bool isRepairAll( const RepairNode& n ) noexcept
 
 inline bool isRepairFilter( const std::string& op )
 {
-    return op == "kind" || op == "cx" || op == "fanin" || op == "file" || op == "layer";
+    return op == "kind" || op == "cx" || op == "ccx" || op == "fanin" || op == "file" || op == "layer";
 }
 
 // A fan-in-zero filter over every symbol (fanin(all,0) / fanin(0) / fan-in:0): and() hoists it into one not().

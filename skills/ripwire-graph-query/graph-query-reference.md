@@ -40,12 +40,16 @@ Datalog: no user rules, no unbounded recursion.
 | source | `all` | every INDEXED symbol |
 | filter | `kind(EXPR, K)` | keep kind K: `fn` `method` `cls` `struct` `iface` `var` `sec` |
 | filter | `cx(EXPR, N)` | keep cyclomatic complexity ≥ N |
+| filter | `ccx(EXPR, N)` | keep cognitive complexity ≥ N (nesting-weighted; the `ccx=` of `--metrics`) |
 | filter | `fanin(EXPR, N)` | keep in-degree (caller count) ≥ N |
 | filter | `file(EXPR, "RE")` | keep symbols whose file path matches the ECMAScript regex RE |
 | closure | `callers(EXPR [, D=1])` | nodes that transitively (≤ D hops) CALL anything in EXPR |
 | closure | `callees(EXPR [, D=1])` | nodes transitively (≤ D hops) CALLED BY anything in EXPR |
 | join | `and(A, B)` / `or(A, B)` | intersection / union |
 | join | `not(A, B)` | difference (A minus B) |
+
+Every row carries `in=` (callers, what `fanin()` counts) and `loc=`; a function or method row adds `cx=`, `ccx=`,
+`nest=` and `params=`, so a result can be sorted by any of them without a second call.
 
 ## Verified examples (single-quote the whole expression for the shell)
 

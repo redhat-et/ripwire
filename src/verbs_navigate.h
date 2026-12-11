@@ -26,6 +26,8 @@
 #include "infra/shquote.h"   // shSingleQuote — NOTFOUND-EXTERNAL: a root in the external retry that is not one plain shell word
 #include <algorithm>
 #include <cctype>
+#include <format>            // std::format — graphQueryRowMetrics composes the row's metric attributes
+#include <limits>            // std::numeric_limits — params_floor= at the params field's width
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
 
 // verbs_navigate.h — the navigate family, moved VERBATIM from main.cpp in the 2026-08-29 split:
@@ -74,8 +76,10 @@ inline const char* modScopeRowsLegend( const rw::IngestResult& ing, std::span<co
 inline void emitGraphQueryLegend( const rw::Graph& g, const rw::RankDisclosure& prD, std::string_view pageClauses )
 {
     rw::emitTo( stdout, "<!-- ripwire graph-query: a fixed-operator node-set query over the call graph (sources "
-                 "name/all; filters kind/cx/fanin/file/layer; bounded closure callers/callees; joins and/or/not), "
+                 "name/all; filters kind/cx/ccx/fanin/file/layer; bounded closure callers/callees; joins and/or/not), "
                  "ranked by importance + capped at the top-k limit (default 200); narrow the query or raise top-k for more. NOT Datalog. "
+                 "Row metrics: in= callers (what fanin() counts); loc= lines of the def; on a fn/method only, cx= cyclomatic and ccx= "
+                 "cognitive complexity (what cx()/ccx() test), nest= deepest nesting, params= parameters (params_floor=1: a floor). "
                  "{}{}{}-->", pageClauses,
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
 }
@@ -662,6 +666,28 @@ inline std::string graphQueryNext( const rw::Config& cfg, std::size_t end, std::
                           cfg.pageLimit, end );
 }
 
+// #1027: a --graph-query row's metrics, so a result can be read and sorted by the numbers its filters test. in= is the caller
+// count fanin() reads (the same in-edge row); loc= rides when the def spans lines; cx=/ccx=/nest=/params= only on a function or
+// method, the kinds the complexity walk measures, so a class never carries a 0 it cannot have (appendFnShapeAttrs' rule).
+inline std::string graphQueryRowMetrics( const rw::Graph& g, rw::NodeId id, const rw::Symbol& s )
+{
+    const auto* ro    = g.inEdges.rowOffsets();
+    std::string attrs = std::format( " in=\"{}\"", ro[id + 1] - ro[id] );
+    if( s.loc > 0 )
+    {
+        attrs += std::format( " loc=\"{}\"", s.loc );
+    }
+    if( s.kind == rw::SymKind::Function || s.kind == rw::SymKind::Method )
+    {
+        attrs += std::format( " cx=\"{}\" ccx=\"{}\" nest=\"{}\" params=\"{}\"", s.cx, s.ccx, unsigned( s.maxNest ), unsigned( s.params ) );
+        if( s.params == std::numeric_limits<decltype( s.params )>::max() )
+        {
+            attrs += " params_floor=\"1\"";   // countParams saturates at the field width (CR #586)
+        }
+    }
+    return attrs;
+}
+
 std::optional<int> runGraphQuery( const MainDispatch& d )
 {
     using namespace rw;
@@ -736,8 +762,8 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
             const NodeId            c  = result[ ri ];
             const Symbol&           s  = ing.symbols[c];
             const std::string_view  rp = gqSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ s.fileId ], gqRootPrefix ) : std::string_view( ing.files[ s.fileId ] );
-            rw::emitTo( stdout, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"/>",
-                         symTag( s.kind ), ex( s.name ).c_str(), ex( rp ).c_str(), s.line );
+            rw::emitTo( stdout, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"{}/>",
+                         symTag( s.kind ), ex( s.name ).c_str(), ex( rp ).c_str(), s.line, graphQueryRowMetrics( g, c, s ) );
         }
         rw::emitTo( stdout, "</query>" );
         return 0;

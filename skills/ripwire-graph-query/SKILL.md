@@ -20,7 +20,7 @@ recursion) to a deterministic, importance-ranked node set capped at `--top-k` (d
 |---|---|---|
 | source | `name("X")` · `all` | symbols named X · every indexed symbol |
 | filter | `kind(EXPR, K)` | keep kind K: `fn` `method` `cls` `struct` `iface` `var` `sec` |
-| filter | `cx(EXPR, N)` · `fanin(EXPR, N)` | complexity ≥ N · caller count ≥ N |
+| filter | `cx(EXPR, N)` · `ccx(EXPR, N)` · `fanin(EXPR, N)` | cyclomatic ≥ N · cognitive ≥ N · caller count ≥ N |
 | filter | `file(EXPR, "RE")` | file path matches the ECMAScript regex RE |
 | closure | `callers(EXPR [, D=1])` · `callees(EXPR [, D=1])` | nodes that reach / are reached within D hops |
 | join | `and(A, B)` · `or(A, B)` · `not(A, B)` | intersection · union · A minus B |
@@ -29,6 +29,8 @@ recursion) to a deterministic, importance-ranked node set capped at `--top-k` (d
 # the refactor short-list, then its blast radius (≤3 hops)
 ripwire <dir> --graph-query='and(cx(all,15),file(all,"src/"))'
 ripwire <dir> --graph-query='callers(and(cx(all,15),file(all,"src/")),3)'
+# the functions over SonarSource's cognitive-complexity bar (15)
+ripwire <dir> --graph-query='ccx(kind(all,fn),15)'
 # the de-facto API surface: 10+ callers
 ripwire <dir> --graph-query='fanin(all,10)'
 ```
