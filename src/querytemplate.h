@@ -45,6 +45,7 @@ inline constexpr std::size_t kMinKeptBytes     = 12;    // a remainder under thi
 inline constexpr std::size_t kMinVersionTokens = 4;     // a dump lists several versions, a sentence names one or two
 inline constexpr std::size_t kWordsPerVersion  = 10;    // … and at least one word in ten is such a number
 inline constexpr std::size_t kMaxLabelWords    = 16;    // a heading segment longer than this carries section prose
+inline constexpr std::size_t kMaxItemWords     = 32;    // a task-list item is a sentence; past this it has run into the body
 
 enum class SegKind : std::uint8_t { Text, Heading, Checkbox, Comment, Fence };
 
@@ -146,6 +147,36 @@ inline bool isVersionDump( std::string_view s ) noexcept
     return versions >= kMinVersionTokens && versions * kWordsPerVersion >= wordCount( s );
 }
 
+// Where the task-list item opened at `begin` really ends, given that the next marker is at `end`. The caller's
+// newlines are usually gone, so the LAST item of a list has no line end and would otherwise swallow the issue
+// body that follows it: an item longer than kMaxItemWords stops at its first sentence end, or at that many words.
+inline std::size_t itemEnd( std::string_view t, std::size_t begin, std::size_t end ) noexcept
+{
+    std::size_t words = 0, sentenceEnd = 0, capEnd = end;
+    for( std::size_t i = begin; i < end; ++i )
+    {
+        if( isSpace( t[i] ) || !atTokenStart( t, i ) )
+        {
+            continue;
+        }
+        if( ++words > kMaxItemWords )
+        {
+            capEnd = i;
+            break;
+        }
+        const char before = i >= begin + 2 ? t[i - 2] : ' ';
+        if( sentenceEnd == 0 && words > 2 && ( before == '.' || before == '?' || before == '!' ) )
+        {
+            sentenceEnd = i;
+        }
+    }
+    if( capEnd == end )
+    {
+        return end;
+    }
+    return sentenceEnd != 0 ? sentenceEnd : capEnd;
+}
+
 inline std::vector<Segment> segment( std::string_view t )
 {
     std::vector<Segment> segs;
@@ -153,6 +184,13 @@ inline std::vector<Segment> segment( std::string_view t )
     std::size_t          start = 0;
     const auto cut = [&]( std::size_t end, SegKind next )
     {
+        const std::size_t item = kind == SegKind::Checkbox ? itemEnd( t, start, end ) : end;
+        if( item < end )
+        {
+            segs.push_back( { SegKind::Checkbox, start, item, false } );
+            kind  = SegKind::Text;
+            start = item;
+        }
         if( end > start )
         {
             segs.push_back( { kind, start, end, false } );
