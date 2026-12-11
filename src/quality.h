@@ -5,6 +5,7 @@
 #include "infra/vecappend.h"  // rw::appendMoved — the per-file lists of the walk and the cap scan merged in file order
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
 #include "langfacts.h"
+#include "infra/sizeparse.h"
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 
 
@@ -36,7 +37,7 @@
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
 #include "looplang.h"           // the super-linear kind: the generic loop reader (loopfacts.h) and the per-language tables
 #include "silentcap.h"          // the defect-shape facet silent-cap (its cap scan and the tree's two name sets)
-#include "countdrift.h"         // the defect-shape kind's nine per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict)
+#include "countdrift.h"         // the defect-shape kind's per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, npos-wrap, npos-stored, unsigned-wrap)
 #include "arch.h"               // fnv1a64
 #include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives this header and qcoupling.h share
 #include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
@@ -458,7 +459,11 @@ struct Snapshot
     gtl::btree_map<std::uint64_t, std::uint64_t> tangleCapBySym;
     bool                                         tangleCapKnown = false;
     gtl::btree_map<std::uint64_t, CloneSketch>   moveSketchBySym; // QD-ENTRY-CEILING MOVES — qualityKey → the clone matcher's minhash sketch (cloneSketchOfStream, 128 B) of the same body moveCidBySym identifies, so a body moved WITH a small edit is still recognized (MovedBodies). A sidecar or blob without it recognizes exact moves only
-    std::vector<std::uint64_t>             cloneGroups; // sorted hash(sorted member canonIds)
+    std::vector<std::uint64_t>             cloneGroups; // sorted hash(sorted member canonIds) of whole-body groups and their held pairs
+    // v53 BLOCK-HELD — sorted hash(sorted member canonIds) of the baseline's BLOCK pairs (NEARCLONE-BLOCK, CloneGroup type 4), apart
+    // from cloneGroups: a block pair and a whole-body pair of the same two functions hash alike, so one set let a shared block at the
+    // baseline hold a whole-body copy made later. Read only for a current block row (cloneGroupHeld), and by the ack-staleness lookup.
+    std::vector<std::uint64_t>             blockGroups;
     std::vector<std::uint64_t>             dead;        // sorted hash(canonId) of dead-candidate symbols
     std::vector<std::uint64_t>             publicApi;   // Q1 contract drift — sorted hash(canonId) of PUBLIC/exported symbols (see publicapi::apiByNode)
     // v45 API-ARITY-PUBLIC-SET — hash(canonId) → MAX parameter count over the PUBLIC definitions of the key only: the api-surface
@@ -1761,7 +1766,7 @@ inline std::uint64_t defectFileAnchor( std::string_view relPath )
     return pathQualifiedKey( relPath, "<file>", "" );
 }
 
-// A site value's low FOUR bits are its facet (sixteen facets, ten used; QD-UNCHECKED-STATUS widened two bits to three at
+// A site value's low FOUR bits are its facet (sixteen facets, thirteen used; QD-UNCHECKED-STATUS widened two bits to three at
 // kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42; the tenth, silent-cap, needed
 // no widening and moved no site value, at 43). Every widening moves every site
 // value whose hash had the newly claimed bit set, and with it the defectRowKey of every row holding such a site, so each one
@@ -3426,6 +3431,7 @@ inline ContentIdIndex contentIdsBySym( const IngestResult& ing, const Graph& g, 
 // S4: cacheDirLadder, the shared per-user cache-directory ladder, lives in cachedir.h (moved down 2026-12-02 so gitmine.h
 // can reach it); every quality::cacheDirLadder spelling resolves through this using-declaration. One definition.
 using rw::cacheDirLadder;
+using rw::CacheDirSource;
 
 // popen a shell command and return its trimmed stdout ("" on any failure — never crashes). THE one copy of
 // the popen-trim shape is rw::popenTrimmed in gitmine.h (the lower header; moved 2026-09-04 when resolveSinceScope
@@ -3946,7 +3952,11 @@ inline std::string cacheRootKeyHex( const std::string& root )
 // not include this header; it relies on ingest.cpp including quality.h (line 13) before ingest_cache.h, and a reorder
 // that broke that fails the build on the undeclared name rather than passing.
 constexpr std::uint32_t kIngestCacheVersionMirror   = 64;   // MUST equal ingest.cpp's kCacheVersion (gated); 64 = train 072b (leaner-blob compact row codec + minified-lex FileHealth minifiedLineBytes + minified-neutral pruned-def statistics family + py-receivers Python ReturnType / CallResult / RecvCall / PyOverloadStub rows), 60 = lane qd-debug-leftover (construct-hit debug-print tag), 59 = #995 (include record isDeferred u8), 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
-constexpr std::uint32_t kIngestParserVerMirror    = 382;  // MUST equal ingest.cpp's kParserVer   (gated)
+constexpr std::uint32_t kIngestParserVerMirror    = 386;  // MUST equal ingest.cpp's kParserVer   (gated)
+                                                          // 386 = 2026-12-10, train C: ONE bump above 384 (rich 387) for Clojure qualified / when-first binding heads
+                                                          //   (parked-ours, CodeRabbit #1009 #27/#28) and #596 Smali (@muayyad-alsadi: the Smali language row, its 304/305 renumbered above 384/385).
+                                                          // 384 = 2026-12-09, train C: ONE bump above 382 (rich 383) for the PY-PROPERTY-READ
+                                                          //   `with ... as o.p` store (CodeRabbit #1023).
                                                           // 382 = 2026-12-09, train 072b: ONE bump above every lane number (rich 383) for PY-PROPERTY-READ (374 on its lane),
                                                           //   PY-RAISE-CTOR (376), TORCH-OP-BRIDGE (378), ts-export-pins (380) and minified-lex per line (374/376).
                                                           // 372 = 2026-12-04, int-071 round 2: ONE bump (rich 373) for the CX-PARITY review fixes (Elixir, Java).
@@ -5169,6 +5179,29 @@ inline std::vector<CacheBlobStat> listCacheFamily( const std::string& dir, const
     return mine;
 }
 
+// The count pass of evictOldCacheFamily: keep the `keep` newest of `mine`, delete the rest. keepPath is never deleted, so it
+// holds one of the `keep` slots wherever its mtime sorts: moved to the front, the others keep the remaining keep - 1 (a newer
+// blob another process published does not push the total to keep + 1).
+inline void evictBeyondCount( std::vector<CacheBlobStat> mine, const std::string& keepPath, std::size_t keep )
+{
+    namespace fs = std::filesystem;
+    std::sort( mine.begin(), mine.end(), []( const CacheBlobStat& a, const CacheBlobStat& b ){ return a.mtime > b.mtime; } );   // newest first
+    const auto kept = std::ranges::find( mine, keepPath, &CacheBlobStat::path );
+    if( kept != mine.end() )
+    {
+        std::rotate( mine.begin(), kept, kept + 1 );
+    }
+    for( std::size_t i = keep; i < mine.size(); ++i )
+    {
+        if( mine[i].path == keepPath )
+        {
+            continue;
+        }
+        std::error_code de;
+        fs::remove( fs::path( mine[i].path ), de );   // best-effort; a failed unlink just leaves an extra file
+    }
+}
+
 // Hygiene: within one (repo, excludes) FAMILY, keep at most `keep` HEAD-snapshot cache files (newest by mtime);
 // delete older ones so HEAD-sha churn (a new file per commit) cannot grow the cache dir without bound. Scoping
 // per family (repoHex-exclHex prefix) — not per bare repo — means alternating --exclude configs do not evict
@@ -5231,16 +5264,7 @@ inline void evictOldCacheFamily( const std::string& dir, const std::string& pref
     // count pass (the original behavior): keep only the `keep` newest, delete the rest (disabled via keep == max()).
     if( keep != std::numeric_limits<std::size_t>::max() && mine.size() > keep )
     {
-        std::sort( mine.begin(), mine.end(), []( const CacheBlobStat& a, const CacheBlobStat& b ){ return a.mtime > b.mtime; } );   // newest first
-        for( std::size_t i = keep; i < mine.size(); ++i )
-        {
-            if( mine[i].path == keepPath )
-            {
-                continue;
-            }
-            std::error_code de;
-            fs::remove( fs::path( mine[i].path ), de );   // best-effort; a failed unlink just leaves an extra file
-        }
+        evictBeyondCount( std::move( mine ), keepPath, keep );
     }
 }
 
@@ -5261,9 +5285,40 @@ inline void evictOldCacheFamily( const std::string& dir, const std::string& pref
 // both call fs::remove, and a double-remove is a benign no-op (the second just gets ENOENT via the error_code
 // overload). This sweep matches "ripwire-" (not a narrower family prefix), so it also backstops qsnap/qheadsnap
 // blobs that outlive their own keep-2 cap between runs — one dir-wide safety net under the per-family caps.
-constexpr double         kMaxCacheBlobAgeDays = 30.0;
-constexpr std::uintmax_t kMaxCacheDirBytes    = 2ull * 1024 * 1024 * 1024;   // 2 GB
-constexpr std::size_t    kMaxCacheBlobCount   = 4096;                         // bound every future hygiene scan
+inline constexpr double kMaxCacheBlobAgeDays = 30.0;
+inline constexpr std::uintmax_t kMaxCacheDirBytes = 2ull * 1024 * 1024 * 1024;
+inline constexpr std::size_t kMaxCacheBlobCount = 4096;   // bound every future hygiene scan
+
+inline std::size_t cacheLimit( const char* name, std::size_t fallback, bool ( *parse )( const char*, std::size_t& ) noexcept,
+                               std::size_t max = SIZE_MAX )
+{
+    if( const char* value = std::getenv( name ); value && *value )
+    {
+        std::size_t limit = 0;
+        const bool parsed = parse( value, limit );
+        if( VALIDATE( parsed && limit <= max, "invalid cache limit" ) )
+        {
+            return limit;
+        }
+        rw::emitTo( stderr, "ripwire: rejected {}='{}' — using default {}\n", name, value, fallback );
+    }
+    return fallback;
+}
+
+inline std::size_t cacheMaxBlobAgeDays()
+{
+    return cacheLimit( "RIPWIRE_CACHE_MAX_AGE_DAYS", static_cast<std::size_t>( kMaxCacheBlobAgeDays ), rw::parsePosU64, 36500 );
+}
+
+inline std::uintmax_t cacheMaxDirBytes()
+{
+    return cacheLimit( "RIPWIRE_CACHE_MAX_BYTES", kMaxCacheDirBytes, rw::parseByteSize );
+}
+
+inline std::size_t cacheMaxBlobCount()
+{
+    return cacheLimit( "RIPWIRE_CACHE_MAX_BLOBS", kMaxCacheBlobCount, rw::parsePosU64 );
+}
 
 // 2026-09-06 stranger audit: the advisory edit locks (mcpedit.h editLockPath — <cacheDir>/locks/<xx>/ripwire-edit-
 // <hash>.lock, one per distinct target path ever edited) are deliberately never unlinked by their holder, and the
@@ -5334,7 +5389,7 @@ inline void sweepStaleCacheBlobsOnce( const std::string& dir, const std::string&
         return; // only the first saveCache in this process sweeps, and a --no-cache process none (above)
     }
 
-    evictOldCacheFamily( dir, "ripwire-", keepPath, kMaxCacheBlobCount, kMaxCacheBlobAgeDays, kMaxCacheDirBytes );
+    evictOldCacheFamily( dir, "ripwire-", keepPath, cacheMaxBlobCount(), cacheMaxBlobAgeDays(), cacheMaxDirBytes() );
     sweepStaleEditLocks( dir );
 }
 
@@ -5707,7 +5762,15 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // out Python docstrings, Ruby =begin blocks, Lua long comments, Elixir @doc heredocs and Clojure docstrings and ; comments, so a v51
 // blob's loc values for those languages are larger and a head scan would read every documented body as having shrunk. Bumped
 // 51 -> 52. kParserVer stays: no extraction change.
-constexpr std::uint32_t kQSnapCacheScheme = 52;
+// v53 (2026-12-09, lane BLOCK-HELD, M2 kit 1209 item 6) — a blob shape change: Snapshot::blockGroups, the baseline's block pairs, is
+// its own record at the end of the blob, and cloneGroups no longer holds them. In one set a block pair at the baseline held a
+// whole-body copy of the same two functions made later (rc 0, no duplication row). A v52 blob is short by the record. Bumped 52 -> 53.
+// v54 (2026-12-10, lane npos-072: DEFECT-SHAPE-NPOS revived on Train C) — no blob shape change; three new defect-shape facets add
+// SITES in C++ files: npos-wrap (an inline `x.find( c ) + K` with no npos test of that value), npos-stored (`p = x.find( c ); ...
+// p + K` untested) and unsigned-wrap (`n-- > 0` / `n-- == 0` on an unsigned counter). A v53 blob holds none of them, so a head scan
+// would read every existing one as added. Facets 10-12 fit the four facet bits: no site value moves, kLegacyFacetMasks is
+// unchanged. Bumped 53 -> 54. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 54;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,
@@ -5975,6 +6038,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     appendCouplingBlob( buf, s.coupling );   // v44 (QD-COUPLING)
     appendBodySetBlob( buf, s.bodySetBySym, s.bodySetKnown );   // v47
     appendSuperLinearBlob( buf, s.superLinearSites, s.superLinearKnown );   // v49
+    putVec( s.blockGroups );   // v53 (BLOCK-HELD): last, so the record offsets before it (test/lib/qsnapblob.py) do not move
 
     const std::uint64_t sum = fnv1a64( std::string_view( buf.data(), buf.size() ) );
     qsnapPut( buf, sum );
@@ -6155,12 +6219,14 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
 
     if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getValMap( s.debugBySym ) || !getKnown( s.debugKnown ) || !getValMap( s.perfShapeBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
         || !getValMap( s.publicParamsBySym ) || !getKnown( s.publicParamsKnown ) || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling )
-        || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) || !readSuperLinearBlob( p, end, s.superLinearSites, s.superLinearKnown ) )
+        || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) || !readSuperLinearBlob( p, end, s.superLinearSites, s.superLinearKnown )
+        || !getVec( s.blockGroups ) )
     {
         return false;
     }
 
     std::sort( s.cloneGroups.begin(), s.cloneGroups.end() );   // computeDelta binary_searches these — enforce order
+    std::sort( s.blockGroups.begin(), s.blockGroups.end() );
     std::sort( s.dead.begin(),        s.dead.end() );
     std::sort( s.publicApi.begin(),   s.publicApi.end() );
     std::sort( s.defectSites.begin(), s.defectSites.end() );   // computeDelta merges these in key order
@@ -8022,29 +8088,45 @@ inline void pushTwinWidenedPairs( const HeldClonePairSink& sink, const std::vect
     }
 }
 
-// The tree's clone groups, one list per clone pass (Facts::exactClones / type3Clones / blockClones).
+// The tree's whole-body clone groups, one list per pass (Facts::exactClones / type3Clones). Block pairs (Facts::blockClones) go to
+// their own set: baselineBlockGroupHashes (BLOCK-HELD).
 struct ClonePassGroups
 {
     const std::vector<CloneGroup>& exact;   // findClones
     const std::vector<CloneGroup>& type3;   // findClonesType3, the near-miss pass
-    const std::vector<CloneGroup>& block;   // NEARCLONE-BLOCK: findClonesBlock
 };
+
+// The member-set hash of every group in `groups` whose members all sit in baseline files (cloneGroupIsInBaseline), appended to `out`.
+inline void appendBaselineGroupHashes( std::vector<std::uint64_t>& out, const std::vector<CloneGroup>& groups, const IngestResult& ing,
+                                       std::string_view root, const std::vector<char>* fileInBaseline )
+{
+    for( const CloneGroup& cg : groups )
+    {
+        if( cloneGroupIsInBaseline( cg, ing, fileInBaseline ) ) { out.push_back( cloneGroupHash( cg, ing, root ) ); }
+    }
+}
 
 inline std::vector<std::uint64_t> baselineCloneGroupHashes( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline,
                                                             const ClonePassGroups& passes )
 {
     PROFILE_SCOPE_DESCRIBE( "qd: baselineCloneGroupHashes (clone groups of the baseline side)" );
     std::vector<std::uint64_t> out;
-    for( const std::vector<CloneGroup>* groups : { &passes.exact, &passes.type3, &passes.block } )   // a block pair the baseline already had is held too
-    {
-        for( const CloneGroup& cg : *groups )
-        {
-            if( cloneGroupIsInBaseline( cg, ing, fileInBaseline ) ) { out.push_back( cloneGroupHash( cg, ing, root ) ); }
-        }
-    }
+    appendBaselineGroupHashes( out, passes.exact, ing, root, fileInBaseline );   // whole-body groups; block pairs: baselineBlockGroupHashes
+    appendBaselineGroupHashes( out, passes.type3, ing, root, fileInBaseline );
     const HeldClonePairSink sink{ out, ing, root, fileInBaseline };
     pushExactGroupPairs( sink, passes.exact );
     pushTwinWidenedPairs( sink, passes.exact, passes.type3 );
+    rw::sortutil::sortUnique( out );
+    return out;
+}
+
+// BLOCK-HELD: the baseline's block pairs, in their own set (Snapshot::blockGroups). A block pair the baseline already had holds the
+// same block row now; it never holds a whole-body group of the same two functions, which is new duplication.
+inline std::vector<std::uint64_t> baselineBlockGroupHashes( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline,
+                                                            const std::vector<CloneGroup>& block )
+{
+    std::vector<std::uint64_t> out;
+    appendBaselineGroupHashes( out, block, ing, root, fileInBaseline );
     rw::sortutil::sortUnique( out );
     return out;
 }
@@ -8722,7 +8804,8 @@ struct FactNeeds
 // pass, so it is not gathered.
 inline FactNeeds recordNeeds( const KindScope& scope, const std::vector<char>* fileInBaseline )
 {
-    const KindMask hashKinds = kindBit( "short-horizon-churn" ) | kindBit( "new-clone-of-reused-helper" ) | kindBit( "duplication" ) | kindBit( "perf-shape" );
+    const KindMask hashKinds = kindBit( "short-horizon-churn" ) | kindBit( "new-clone-of-reused-helper" ) | kindBit( "duplication" ) | kindBit( "perf-shape" )
+                             | kindBit( "defect-shape" );
     return { .codeLoc = true, .publicApi = true, .bodyHash = ( scope.kinds & hashKinds ) != 0,
              .defects = kindSelected( scope.kinds, "defect-shape" ) && scope.macroOverride == nullptr && fileInBaseline == nullptr,
              .macroIds = kindSelected( scope.kinds, "dead-code" ) };
@@ -9282,7 +9365,9 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     {
         const std::vector<CloneGroup>& exact = facts.exactClones( ing );
         const std::vector<CloneGroup>& type3 = facts.type3Clones( ing );
-        snap.cloneGroups                     = baselineCloneGroupHashes( ing, root, fileInBaseline, { exact, type3, facts.blockClones( ing ) } );
+        const std::vector<CloneGroup>& block = facts.blockClones( ing );
+        snap.cloneGroups                     = baselineCloneGroupHashes( ing, root, fileInBaseline, { exact, type3 } );
+        snap.blockGroups                     = baselineBlockGroupHashes( ing, root, fileInBaseline, block );
     }
     // §D#4 error-masking + placeholder baseline: per-canonId counts (the SUMs the delta compares), from one pass.
     if( ( scope.kinds & ( kindBit( "error-masking" ) | kindBit( "placeholder" ) ) ) != 0 )
@@ -9320,8 +9405,10 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
     // new-clone-of-reused-helper reads the same rewrite test (#996: a member this diff rewrote into a copy), both clone kinds read
     // each overload's own body (v47 bodySetBySym: a new overload beside an existing name is new code), and so does perf-shape
-    // (appendPerfShapeRows: a count that rose around an untouched body makes no row).
-    if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" ) || kindSelected( scope.kinds, "perf-shape" ) )
+    // (appendPerfShapeRows: a count that rose around an untouched body makes no row), and defect-shape (appendDefectShapeRows:
+    // npos-wrap / unsigned-wrap gate in a function whose body changed; without the hashes an edited function read as untouched).
+    if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" )
+        || kindSelected( scope.kinds, "perf-shape" ) || kindSelected( scope.kinds, "defect-shape" ) )
     {
         snap.bodyHashBySym = facts.bodyHash( ing );
         for( const auto& [ key, hs ] : facts.bodySets( ing ) )   // v47: the keys holding two or more definitions
@@ -9411,6 +9498,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
 
     std::sort( snap.dead.begin(),        snap.dead.end() );
     std::sort( snap.cloneGroups.begin(), snap.cloneGroups.end() );
+    std::sort( snap.blockGroups.begin(), snap.blockGroups.end() );
     rw::sortutil::sortUnique( snap.publicApi );   // overloads collapse to one canonId
     return snap;
 }
@@ -9727,6 +9815,21 @@ inline void writeHexPairLines( std::ostream& f, std::string_view tag, const HexM
     }
 }
 
+// The snapshot's four hash-set records, one "<tag> <hash>" line per element, the hash in hex. `block` is BLOCK-HELD's (v53): a
+// sidecar written before it keeps its block pairs in `clone`, and readBaseline then reads them there.
+inline void writeHashSetRecords( std::ostream& f, const Snapshot& s )
+{
+    const std::pair<std::string_view, const std::vector<std::uint64_t>*> sets[] = {
+        { "clone", &s.cloneGroups }, { "block", &s.blockGroups }, { "dead", &s.dead }, { "api", &s.publicApi } };
+    for( const auto& [ tag, set ] : sets )
+    {
+        for( std::uint64_t h : *set )
+        {
+            f << tag << ' ' << std::hex << h << std::dec << '\n';
+        }
+    }
+}
+
 // MOVES: "moves <key> <sketch>", the key in hex and the 128 sketch bytes as 256 hex digits, one per record.
 inline void writeMoveSketchLines( std::ostream& f, const gtl::btree_map<std::uint64_t, CloneSketch>& m )
 {
@@ -9920,18 +10023,7 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
     writeHexPairLines( f, "movec", s.moveCidBySym );  // MOVED-BODY: the move identity of a body over a bar
     writeHexPairLines( f, "bodyc", s.bodyCidBySym );  // QD-RENAME-IDENTITY: the same identity for every callable
     writeMoveSketchLines( f, s.moveSketchBySym );      // MOVES: the clone sketch of that body
-    for( std::uint64_t h : s.cloneGroups )
-    {
-        f << "clone " << std::hex << h << std::dec << '\n';
-    }
-    for( std::uint64_t h : s.dead )
-    {
-        f << "dead " << std::hex << h << std::dec << '\n';
-    }
-    for( std::uint64_t h : s.publicApi )
-    {
-        f << "api " << std::hex << h << std::dec << '\n';
-    }
+    writeHashSetRecords( f, s );
     writePublicArityLines( f, s );
     writeDefectSiteLines( f, s.defectSites );
     writeSuperLinearLines( f, s );
@@ -10236,6 +10328,10 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
         {
             readSet( out.cloneGroups );
         }
+        else if( kind == "block" )
+        {
+            readSet( out.blockGroups );
+        }
         else if( kind == "dead" )
         {
             readSet( out.dead );
@@ -10294,7 +10390,7 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
     // (computeDelta would gate every one and name phantom findings). Refuse it the way the foreign-header
     // sidecar above is refused: loudly, with the re-pin, instead of comparing against a floor it cannot read.
     const bool whollyEmpty = out.locBySym.empty() && out.ccxBySym.empty() && out.nestBySym.empty() && out.paramsBySym.empty()
-                          && out.maskBySym.empty() && out.placeholderBySym.empty() && out.bodyHashBySym.empty() && out.cloneGroups.empty() && out.dead.empty()
+                          && out.maskBySym.empty() && out.placeholderBySym.empty() && out.bodyHashBySym.empty() && out.cloneGroups.empty() && out.blockGroups.empty() && out.dead.empty()
                           && out.publicApi.empty();
     if( out.locBySym.empty() && !whollyEmpty )
     {
@@ -10304,6 +10400,7 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
     }
     validateBodySets( out, stats );
     std::sort( out.cloneGroups.begin(), out.cloneGroups.end() );
+    std::sort( out.blockGroups.begin(), out.blockGroups.end() );
     std::sort( out.dead.begin(),        out.dead.end() );
     std::sort( out.publicApi.begin(),   out.publicApi.end() );
     std::sort( out.defectSites.begin(), out.defectSites.end() );
@@ -11085,7 +11182,8 @@ struct DeltaNotes
 // gating attribute, the --json / MCP "gating", the exit code, --ack-only=gating, the scoped-out would-gate
 // count, the allow-dirty absorbed count and the stderr naming line — asks this. A row gates when it is major
 // (not sev="minor") AND either preexisting-worse or a defect-shape format-arity row: new-symbol rows never
-// gate, except defect-shape format-arity, because a placeholder/argument mismatch is a defect, not debt, and a new function at the
+// gate, except defect-shape format-arity, because a placeholder/argument mismatch is a defect, not debt, npos-wrap / unsigned-wrap
+// in a new function (an added function is a changed one: defectshape::facetGatesInChangedFunction), and a new function at the
 // ceiling (Regression::ceiling, QD-ENTRY-CEILING), because a function that starts that large is how the 1,000-line function starts.
 // The origin= attribute VALUE every surface (XML, --json, MCP) emits; nullptr = preexisting-worse, which carries none.
 inline const char* originValue( const Regression& r ) noexcept
@@ -11140,7 +11238,7 @@ inline bool rowGates( const Regression& r ) noexcept
         return coupling_kind::gates( r );
     }
     return !r.isMinor
-        && ( !r.isNewSymbol || r.ceiling != 0 || r.kind == "tangle" || ( r.kind == "defect-shape" && r.facet == defectshape::facetName( defectshape::Facet::FormatArity ) ) );
+        && ( !r.isNewSymbol || r.ceiling != 0 || r.kind == "tangle" || ( r.kind == "defect-shape" && defectshape::facetNameGatesOnNewCode( r.facet ) ) );
 }
 
 // B10.2 — kind → the ATTRIBUTE NAME its facet value is emitted under. `Regression::facet` carries only the
@@ -11161,7 +11259,7 @@ inline constexpr FacetAttr kFacetAttrs[] = {
     { "short-horizon-churn",        "churn"   },   // self / ambient
     { "api-surface",                "surface" },   // new-symbol / contract-change
     { "duplication",                "idiom"   },   // the recognized clone-body shape (cloneidiom.h)
-    { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict
+    { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict / silent-cap / npos-wrap / npos-stored / unsigned-wrap
     { "coupling",                   "facet"   },   // QD-COUPLING: new-cycle / coupling-change
     { "error-masking",              "facet"   },   // failure-default: the growth includes a read failure returned as an empty success
     { "placeholder",                "facet"   },   // debug-leftover: the growth includes an added native debug print (kPlaceholderDebugFacet)
@@ -12789,7 +12887,7 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
     };
     healSet( base.dead );
     healSet( base.publicApi );
-    // base.cloneGroups is deliberately untouched — see the WHAT IS NOT REMAPPED note above.
+    // base.cloneGroups and base.blockGroups are deliberately untouched — see the WHAT IS NOT REMAPPED note above.
 
     moved += healDefectSites( base, al );
     return moved;
@@ -13415,7 +13513,9 @@ inline std::optional<StaleAckWhy> staleForConstructCount( std::uint64_t key, con
 // possible from the ledger alone; see the L2 header comment for why that is the honest classification).
 inline std::optional<StaleAckWhy> staleForCloneKind( std::uint64_t key, const Snapshot& snap )
 {
-    return rw::sortutil::binarySearch( snap.cloneGroups.begin(), snap.cloneGroups.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
+    const bool live = rw::sortutil::binarySearch( snap.cloneGroups.begin(), snap.cloneGroups.end(), key )
+                   || rw::sortutil::binarySearch( snap.blockGroups.begin(), snap.blockGroups.end(), key );   // an ack of a block row (BLOCK-HELD)
+    return live ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
 }
 
 // short-horizon-churn: bodyHashBySym (pathQualifiedKey-keyed) is its existence oracle; whether the churn
@@ -14334,9 +14434,13 @@ public:
         return true;
     }
     // a current clone group the baseline holds: by its member set or pairs, or (QD-RENAME-IDENTITY) by its members' unchanged bodies
+    // BLOCK-HELD: a baseline BLOCK pair holds only a current block row (type 4); a whole-body group of the same two functions is new.
     bool cloneGroupHeld( const CloneGroup& cg, std::uint64_t h ) const
     {
-        return cloneGroupHeldAtBaseline( cg, h, base_.cloneGroups, ing_, root_ ) || contentMoves_.holdsCloneGroup( cg, base_, keyByNode_, nowMove_.body )
+        const bool blockHeld = cg.type == 4
+                            && ( rw::sortutil::binarySearch( base_.blockGroups.begin(), base_.blockGroups.end(), h )
+                                 || cloneGroupHeldAcrossRenames( cg, base_.blockGroups, base_.renamedFrom, ing_, root_ ) );
+        return blockHeld || cloneGroupHeldAtBaseline( cg, h, base_.cloneGroups, ing_, root_ ) || contentMoves_.holdsCloneGroup( cg, base_, keyByNode_, nowMove_.body )
             || cloneGroupHeldAcrossRenames( cg, base_.cloneGroups, base_.renamedFrom, ing_, root_ );
     }
 
@@ -14365,7 +14469,7 @@ private:
     static bool recordsNothing( const Snapshot& b ) noexcept
     {
         return b.locBySym.empty() && b.ccxBySym.empty() && b.nestBySym.empty() && b.paramsBySym.empty() && b.maskBySym.empty() && b.placeholderBySym.empty()
-            && b.bodyHashBySym.empty() && b.cloneGroups.empty() && b.dead.empty() && b.publicApi.empty();
+            && b.bodyHashBySym.empty() && b.cloneGroups.empty() && b.blockGroups.empty() && b.dead.empty() && b.publicApi.empty();
     }
 
     const IngestResult&               ing_;
@@ -14541,6 +14645,16 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const Graph& g
 // why= lists the deprecated names the symbol calls now (the baseline keeps counts, not names, so the list is the
 // current set, of which now-was are new).
 // `facts`: the tree's facts; the body hashes are read (and gathered, once per ingest: QD-KINDS H7) only for a candidate row.
+// Did the definition under `key` (a qualityKey) change its raw body since the baseline? False when either side holds no body hash
+// for it (a key the baseline did not hold: ask Origin::existed about that one).
+inline bool bodyRewritten( const IngestResult& ing, const Snapshot& base, Facts& facts, std::uint64_t key )
+{
+    const gtl::btree_map<std::uint64_t, std::uint64_t>& nowBodyHash = facts.bodyHash( ing );
+    const auto nb = nowBodyHash.find( key );
+    const auto bb = base.bodyHashBySym.find( key );
+    return nb != nowBodyHash.end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
+}
+
 inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, const PerfShapeCounts& now,
                                  Facts& facts )
 {
@@ -14550,13 +14664,7 @@ inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResu
     }
     const Snapshot&                   base      = origin.base();
     const std::vector<std::uint64_t>& keyByNode = origin.keys();
-    const auto rewrote = [ & ]( std::uint64_t key )
-    {
-        const gtl::btree_map<std::uint64_t, std::uint64_t>& nowBodyHash = facts.bodyHash( ing );
-        const auto nb = nowBodyHash.find( key );
-        const auto bb = base.bodyHashBySym.find( key );
-        return nb != nowBodyHash.end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
-    };
+    const auto rewrote = [ & ]( std::uint64_t key ) { return bodyRewritten( ing, base, facts, key ); };
     ScratchMap<std::uint8_t> seen( ing.symbols.size() );
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
     {
@@ -14605,8 +14713,9 @@ inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResu
 // credited to the anchors that hold more copies of it now than at the baseline, in anchor-key order
 // (deterministic). An anchor credited with a new site of a facet gets ONE row for that facet; was= and now=
 // count the anchor's sites of that facet on each side. format-arity gates on ANY origin — a placeholder /
-// argument mismatch is a defect, not debt; the other facets are report-only:
-// sev="minor" by facet, not by size. A file the baseline could not read judges none of its sites.
+// argument mismatch is a defect, not debt; npos-wrap and unsigned-wrap gate only on a row anchored in a CHANGED function (one the
+// baseline did not hold, or whose raw body differs from the baseline's: bodyRewritten), so an existing site the change did not
+// touch never gates, whatever made it read as new; the other facets are report-only: sev="minor" by facet, not by size. A file the baseline could not read judges none of its sites.
 // Called from computeDelta with its Origin (the healed floor, the existed oracle and the locator).
 inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Origin& origin, std::string_view root,
                                    Facts& facts, const std::vector<std::string>* macroOverride, std::uint32_t& shellCut )
@@ -14753,8 +14862,10 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
                                       : !rw::sortutil::binarySearch( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ c.anchor, kDefectFilePresent } );
         const std::string   sym = ( owner != kNoNode && owner < g.canonId.size() && !g.canonId[owner].empty() ) ? g.canonId[owner] : rel;
         const std::uint64_t rowKey = defectRowKey( c.anchor, c.facet, defectSiteValsOf( nowSites, c.anchor, c.facet, []( const DefectSiteAt& d RW_LIFETIMEBOUND ) -> const DefectSiteKey& { return d.key; } ) );
-        regs.push_back( { "defect-shape", sym, was, now, rowKey, !defectshape::facetGatesOnAnyOrigin( c.facet ),
-                          std::string( defectshape::facetName( c.facet ) ), isNew } );
+        // npos-wrap / unsigned-wrap: gating only in a CHANGED function — one the baseline did not hold, or whose body the change edited
+        const bool inChangedFn = owner != kNoNode && ( isNew || bodyRewritten( ing, base, facts, c.anchor ) );
+        const bool gates       = defectshape::facetGatesOnAnyOrigin( c.facet ) || ( defectshape::facetGatesInChangedFunction( c.facet ) && inChangedFn );
+        regs.push_back( { "defect-shape", sym, was, now, rowKey, !gates, std::string( defectshape::facetName( c.facet ) ), isNew } );
         // unchecked-status and unhandled-arm name their SITE, not the definition: p= is the first new site's line, and
         // call= the call whose status is dropped / why= what the classifier leaves out, so the row reads without opening
         // the body (a 300-line function holds many calls and switches)

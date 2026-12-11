@@ -49,6 +49,7 @@
 #       is named by its blob's identity, so without the blob nothing can ever serve it (budget.sh S5 left a 308 MB one).
 #  (s2) ...and inside one group a companion goes before the parse blob: one root over budget with three snapshot variants
 #       gives up its oldest variants, not its blob.
+#  (n2) RIPWIRE_CACHE_MAX_BLOBS counts this run's own blob (keepPath) within the limit: a NEWER other blob goes at limit 1.
 #   (t) CACHE-KEY: least-recently-USED, per root. (t1) a run the snapshot serves refreshes the snapshot's mtime, not
 #       the blob's (the blob's is the stat gate's racy-rule reference); (t2) the sweep dates a root's parse blob by its
 #       group's newest member, so a root served today outlives a root merely written more recently.
@@ -667,7 +668,7 @@ fi
 # RED on the pre-fix source (two bare returns, no rebase in the body at all), GREEN on the fixed one.
 # cacheDirLadder() lives in src/cachedir.h since WALK-CLOCK-SILENCE (the git walk log shares the directory).
 QH="$ROOT/src/cachedir.h"
-ladderbody="$( awk '/^inline std::string cacheDirLadder\(\)/{f=1} f{print} f&&/^}/{exit}' "$QH" )"
+ladderbody="$( awk '/^inline std::string cacheDirLadder\(/{f=1} f{print} f&&/^}/{exit}' "$QH" )"
 if [ -z "$ladderbody" ]; then
     no "(m) could not extract cacheDirLadder()'s body from src/cachedir.h — the arm is not observing what it claims"
 else
@@ -684,6 +685,114 @@ else
     fi
 fi
 
+# (n) Exercise the actual save and eviction path with a symlinked override parent.
+echo "  ARM   override dir + env caps (#303)"
+scratch="$TMP/override-check"
+parent="$scratch/cachebase"
+override="$scratch/override-link"
+ignored="$scratch/tmp"
+mkdir -p "$parent" "$ignored"
+chmod 0755 "$parent"
+ln -s "$parent" "$override"
+mkdir -m 0700 "$parent/ripwire"
+# Reuse the build tag from the earlier real cache write so the seed exercises
+# the count limit rather than cleanup of another ripwire version's blobs.
+seed="$parent/ripwire/ripwire-0000000000000001-${ownblob##*-}"
+touch "$seed"
+env -u XDG_CACHE_HOME RIPWIRE_CACHE_DIR="$override" TMPDIR="$ignored" RIPWIRE_CACHE_MAX_BLOBS=1 \
+    "$BIN" "$REPO" >"$scratch/run.out" 2>"$scratch/run.err"
+run_rc=$?
+new_blob="$( find "$parent/ripwire" -mindepth 2 -maxdepth 2 -type f -name 'ripwire-*-c*p*.bin' -print -quit )"
+if [ "$run_rc" -eq 0 ] && grep -q 'n="tiny"' "$scratch/run.out" \
+    && [ -n "$new_blob" ] && [ ! -e "$seed" ] && [ ! -e "$ignored/ripwire" ]; then
+    ok "(n) wrote a sharded blob under the override, evicted the seeded blob, and left TMPDIR unused"
+else
+    no "(n) expected a new blob and eviction under the override only (exit=$run_rc)"
+fi
+if [ "$( mode_of "$parent" )" = 755 ] && [ "$( mode_of "$parent/ripwire" )" = 700 ]; then
+    ok "(n) symlinked parent retains its permissions and the cache child is private"
+else
+    no "(n) override parent permissions changed or the cache child is not private"
+fi
+
+# (n2) CR 4882519957 on #1030: the blob this run writes (keepPath) holds one of the RIPWIRE_CACHE_MAX_BLOBS slots wherever its
+# mtime sorts. A blob NEWER than it (another process published it after this one wrote; a future mtime stands in for that)
+# must go under a limit of 1: kept beside keepPath, the dir would hold 2 blobs past a limit of 1.
+parent2="$scratch/cachebase2"
+mkdir -p "$parent2" && mkdir -m 0700 "$parent2/ripwire"
+newer="$parent2/ripwire/ripwire-0000000000000002-${ownblob##*-}"
+touch "$newer" && touch -t 209901010000 "$newer"
+env -u XDG_CACHE_HOME RIPWIRE_CACHE_DIR="$parent2" TMPDIR="$ignored" RIPWIRE_CACHE_MAX_BLOBS=1 \
+    "$BIN" "$REPO" >"$scratch/run2.out" 2>"$scratch/run2.err"
+run2_rc=$?
+own2="$( find "$parent2/ripwire" -mindepth 2 -maxdepth 2 -type f -name 'ripwire-*-c*p*.bin' -print -quit )"
+if [ "$run2_rc" -ne 0 ] || [ -z "$own2" ]; then
+    no "(n2) premise: the run did not write its own blob under the limit-1 override (exit=$run2_rc)"
+elif [ ! -e "$newer" ]; then
+    ok "(n2) RIPWIRE_CACHE_MAX_BLOBS=1 counts this run's own blob: it stays, the newer other blob went"
+else
+    no "(n2) RIPWIRE_CACHE_MAX_BLOBS=1 kept the newer other blob beside this run's own — keepPath sat outside the count"
+fi
+
+env -u XDG_CACHE_HOME PATH="$( dirname "$BIN" ):$PATH" RIPWIRE_CACHE_DIR="$override" TMPDIR="$ignored" \
+    RIPWIRE_CACHE_MAX_BYTES=1MB RIPWIRE_CACHE_MAX_AGE_DAYS=1 RIPWIRE_CACHE_MAX_BLOBS=7 \
+    "$BIN" "$REPO" --doctor >"$scratch/doctor.out" 2>"$scratch/doctor.err"
+doctor_rc=$?
+doctor_row="$( grep -oE '<c n="cache-dir"[^>]*/>' "$scratch/doctor.out" )"
+if [ "$doctor_rc" -eq 0 ] && printf '%s\n' "$doctor_row" | grep -F "dir=\"$override/ripwire\"" \
+    | grep -q 'dir_source="override" cap_bytes="1048576" cap_age_days="1" cap_blobs="7"'; then
+    ok "(n) --doctor reports the override and all effective caps"
+else
+    no "(n) --doctor did not report the override and effective caps (exit=$doctor_rc)"
+fi
+
+env -u XDG_CACHE_HOME PATH="$( dirname "$BIN" ):$PATH" RIPWIRE_CACHE_DIR="$override" TMPDIR="$ignored" \
+    RIPWIRE_CACHE_MAX_BYTES=18446744073709551615G RIPWIRE_CACHE_MAX_AGE_DAYS=0.25 RIPWIRE_CACHE_MAX_BLOBS=-1 \
+    "$BIN" "$REPO" --doctor >"$scratch/caps.out" 2>"$scratch/caps.err"
+caps_rc=$?
+caps_row="$( grep -oE '<c n="cache-dir"[^>]*/>' "$scratch/caps.out" )"
+if [ "$caps_rc" -eq 0 ] && printf '%s\n' "$caps_row" | grep -q 'cap_bytes="2147483648" cap_age_days="30" cap_blobs="4096"' \
+    && grep -Fq "rejected RIPWIRE_CACHE_MAX_BYTES='18446744073709551615G'" "$scratch/caps.err" \
+    && grep -Fq "rejected RIPWIRE_CACHE_MAX_AGE_DAYS='0.25'" "$scratch/caps.err" \
+    && grep -Fq "rejected RIPWIRE_CACHE_MAX_BLOBS='-1'" "$scratch/caps.err"; then
+    ok "(n) invalid caps are reported and each shipped default is restored"
+else
+    no "(n) an invalid cap was accepted or rejected without disclosure (exit=$caps_rc)"
+fi
+
+touch "$scratch/not-a-directory"
+for bad_override in "$scratch/not-a-directory" 'relative-cache'; do
+    (
+        cd "$scratch" || exit 2
+        env -u XDG_CACHE_HOME PATH="$( dirname "$BIN" ):$PATH" RIPWIRE_CACHE_DIR="$bad_override" TMPDIR="$ignored" \
+            "$BIN" "$REPO" --doctor
+    ) >"$scratch/invalid.out" 2>"$scratch/invalid.err"
+    invalid_rc=$?
+    invalid_row="$( grep -oE '<c n="cache-dir"[^>]*/>' "$scratch/invalid.out" )"
+    if [ "$invalid_rc" -eq 1 ] && printf '%s\n' "$invalid_row" | grep '<c n="cache-dir" ok="0"' \
+        | grep -q 'dir_source="override"' && [ ! -e "$ignored/ripwire" ] && [ ! -e "$scratch/relative-cache" ]; then
+        ok "(n) unusable override ($bad_override) fails closed"
+    else
+        no "(n) unusable override ($bad_override) was accepted or fell back (exit=$invalid_rc)"
+    fi
+done
+grep -Fxq "ripwire: RIPWIRE_CACHE_DIR must be an absolute path — got 'relative-cache'" "$scratch/invalid.err" \
+    && ok "(n) relative override is reported on a complete stderr line" \
+    || no "(n) relative override did not produce the expected stderr line"
+
+# (n) the relative-override error prints ONCE per process: a --for asks the cache directory many times (15 on the
+# 12-02 measurement, each one printed the line), and the reader needs it once. RED on cab2d73d0 (#532's head).
+(
+    cd "$scratch" || exit 2
+    env -u XDG_CACHE_HOME RIPWIRE_CACHE_DIR='relative-cache' TMPDIR="$ignored" "$BIN" "$REPO" --for="where is main defined"
+) >"$scratch/relfor.out" 2>"$scratch/relfor.err"
+relfor_lines="$( grep -c 'RIPWIRE_CACHE_DIR must be an absolute path' "$scratch/relfor.err" )"
+relfor_bytes="$( wc -c <"$scratch/relfor.out" | tr -d ' ' )"
+if [ "$relfor_lines" -eq 1 ] && [ "$relfor_bytes" -gt 0 ]; then
+    ok "(n) a --for under a relative override prints the error once (1 line) and still answers ($relfor_bytes B)"
+else
+    no "(n) a --for under a relative override printed the error $relfor_lines time(s), answer $relfor_bytes B (want 1 and > 0)"
+fi
 
 # ── (s)/(t) CACHE-KEY: a root's served group (parse blobs + warm snapshots + VERB-FS records) is evicted and dated as one ──
 # Fake roots with sparse members, so the real 2 GiB budget is crossed without disk. Every date is inside the 30-day window:

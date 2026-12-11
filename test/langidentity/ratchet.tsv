@@ -59,6 +59,10 @@
 #   310 at fa5e6ac75, 309 after the Elixir follow-up's stab_clause move. Measured with this tip's binary by langidentitycheck.
 # 309 -> 307 (QD-PRECISION, lane/qd-precision): codeLinesInBody's `lang == Lang::Lua` and its C-like `lang != Lang::Lua` read the
 #   LangFacts columns (dashDashComments, docBlocks) inside the new codelines::CodeLineReader. Measured with the lane binary by langidentitycheck.
+# 311 -> 311 (#892): macroRefLang (model.h) was a `switch` of `case` labels, so it was never counted; its seven readers moved to
+#   langFacts( l ).preprocessorDefine and left no `== Lang::` compare behind. Measured per file with the built binaries (base binary on the
+#   bee2097ba tree, lane binary on the lane tree): 311 before, 311 after, every per-file row the counter counts identical (the new
+#   `static_assert` adds one `== Lang::` line, a lambda with no `in=`, that the counter does not count; same pattern as #903). The ceiling does not move.
 ceiling	307
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h

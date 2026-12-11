@@ -1527,6 +1527,7 @@ inline constexpr ExtractFamily kExtractFamilyByLang[] = {
     ExtractFamily::Scripting,        // GDScript
     ExtractFamily::Scripting,        // Clojure
     ExtractFamily::DocsData,         // Proto
+    ExtractFamily::JvmDotNet,        // Smali — Dalvik bytecode, the same family as Java and Kotlin
 };
 static_assert( std::size( kExtractFamilyByLang ) == kLangCount, "one profile family row per Lang, in enumerator order" );
 static_assert( kExtractFamilyByLang[ std::size_t( Lang::Kotlin ) ] == ExtractFamily::JvmDotNet && kExtractFamilyByLang[ std::size_t( Lang::C ) ] == ExtractFamily::CFamily,
@@ -2181,7 +2182,7 @@ inline bool isCFamilyTypeSpecifier( Lang lang, TSNode node ) noexcept
 // function prototype with no body of its own adopts that definition's body. `body` comes back unchanged otherwise.
 inline TSNode annotatedSiblingBody( TSNode body, Lang lang, SymKind kind, TSNode roleNode, std::string_view src ) noexcept
 {
-    if( !ts_node_is_null( body ) || !macroRefLang( lang ) || !( kind == SymKind::Function || kind == SymKind::Method )
+    if( !ts_node_is_null( body ) || !langFacts( lang ).preprocessorDefine || !( kind == SymKind::Function || kind == SymKind::Method )
         || !kindIs( ts_node_type( roleNode ), "function_declarator" ) )
     {
         return body;
@@ -2216,7 +2217,8 @@ enum class TagsCapture : std::uint8_t { Full, DefinitionsOnly, DefinitionsAndSha
 // load-bearing order (its own comment lists it); then the definition arm writes each RawDef field in exactly one step, and the
 // reference arm qualifies one RawRef. Every fact is decided as the single loop body this replaced decided it: byte-identical output.
 
-// One file's facts, read by every step. Nothing here is written during the pass.
+// One file's facts, read by every step. Nothing here is written during the pass but pyRaiseMemo, a cache whose every answer is the one
+// a recomputation gives.
 struct TagsFile
 {
     const LangEntry&     le;
@@ -2228,6 +2230,7 @@ struct TagsFile
     bool                 full;           // TagsCapture::Full: references, imports and the def arm's IS-A / HAS-A / macro-body edges too
     bool                 shape;          // the callables' cc_walk facts (Full or DefinitionsAndShape)
     bool                 fileHasError;   // extent honesty: the recovered-bit walk (parseRecoveredBits) only exists in a file the parser had to recover
+    PyRaiseBindMemo&     pyRaiseMemo;    // PY-RAISE-CTOR: the bare-raise binding answers, once per (function, name) and (module, name)
 };
 
 // Where the pass writes. A step that takes a TagsSinks& may append to these; no other step can.
@@ -2747,6 +2750,12 @@ inline TSNode positionalBodyOf( Lang lang, TSNode defNode )
     {
         body = firstChildOfKind( defNode, /*namedOnly=*/false, { "message_body", "enum_body", "{" } );
     }
+    // Smali's statements are positional children of method_definition, not a body field, so a method with
+    // code would otherwise keep bodyByte 0 and read as bodyless (sigEndByte == endByte).
+    if( ts_node_is_null( body ) && langFacts( lang ).statementsAfterSignature )
+    {
+        body = smaliFirstStatement( defNode );
+    }
     return body;
 }
 
@@ -2981,11 +2990,23 @@ inline IndexedName elixirIndexedName( const TagsFile& file, const TagsMatch& m, 
 // The definition's index name and kind: the identity's name (LB-E: a test title is a display string — see testMacroTitleOf), the
 // file's stem for the module's own CommonJS export function (lane js-def-naming, ingest_names.h isCjsModuleExportsItself; Drop when
 // there is no stem to name it by, as before), Elixir's own (elixirIndexedName).
-inline IndexedName indexedNameOf( const TagsFile& file, const TagsMatch& m, const DefIdentity& id, const DefCodeNodes& code, std::uint16_t params )
+inline IndexedName indexedNameOf( const TagsFile& file, const TagsMatch& m, const DefIdentity& id, const DefCodeNodes& code, std::uint16_t params,
+                                  ExtractShortfall& shortfall )
 {
     if( file.le.lang == Lang::Elixir )
     {
         return elixirIndexedName( file, m, id, params );
+    }
+    if( langFacts( file.le.lang ).classArrowSignatureKeys && id.kind == SymKind::Method )
+    {
+        const std::string qualified = smaliQualifiedMethodName( code.defNode, id.name.text, file.src );
+        if( qualified.empty() )
+        {
+            DISCLOSE( shortfall, ExtractShortfall::DisclosureWhy::SmaliMethodUnqualified,
+                      "smali method has no enclosing class identifier — definition not indexed" );
+            return IndexedName{ .fate = CaptureFate::Drop };
+        }
+        return IndexedName{ defNameFromCapture( file.le.lang, qualified ), id.kind };
     }
     if( m.defCap == "definition.cjsexport" && isCjsModuleExportsItself( id.name.node, file.src ) )
     {
@@ -3159,7 +3180,7 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
     fillDefinitionExtent( d, code, id, aliasTargetStartOf( file, m ) );
     fillDefinitionComplexity( d, file, id, code );
     fillDefinitionParameters( d, file, m, id, code );
-    IndexedName indexed = indexedNameOf( file, m, id, code, d.params );
+    IndexedName indexed = indexedNameOf( file, m, id, code, d.params, sinks.shortfall );
     if( indexed.fate != CaptureFate::Keep )
     {
         return;
@@ -3200,7 +3221,7 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
 // import (ingest_binds.h pyRaiseNamesModuleBinding): it may raise an instance, so it is no construction call.
 inline bool isUnboundRaiseCapture( const TagsFile& file, const TagsMatch& m )
 {
-    return m.refCap == "reference.raise" && !pyRaiseNamesModuleBinding( file.root, m.name.node, file.src );
+    return m.refCap == "reference.raise" && !pyRaiseNamesModuleBinding( file.root, m.name.node, file.src, file.pyRaiseMemo );
 }
 
 // The reference captures that are not a plain use-site, each ending the match: an element access names its receiver class's
@@ -3381,6 +3402,18 @@ inline void readReceiverFacts( const TagsFile& file, const TagsMatch& m, RawRef&
     }
 }
 
+// A reference's index name: the capture's final segment (`a.b.c` binds by `c`), or, where the language keys members by their
+// whole class->signature spelling (LangFacts classArrowSignatureKeys, Smali), that key — the raw capture when it cannot be read.
+inline std::string referenceNameOf( const TagsFile& file, const TagsMatch& m )
+{
+    if( !langFacts( file.le.lang ).classArrowSignatureKeys )
+    {
+        return finalSegment( m.name.text );
+    }
+    std::string key = smaliCallKey( m.name.node, file.src );
+    return key.empty() ? std::string( m.name.text ) : key;
+}
+
 // The reference arm (TagsCapture::Full only): a use-site's role, name, qualifier and receiver facts into one RawRef.
 inline void captureReference( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m )
 {
@@ -3398,7 +3431,7 @@ inline void captureReference( const TagsFile& file, TagsSinks& sinks, const Tags
     // ABS-3: @reference.call is a call use-site; @reference.import a using-decl re-export. EDGE-PRELUDE-VETO: @reference.macro is a macro
     // invocation the grammar spells as one (Rust `name!(..)`): role Macro, so it binds only to an indexed macro of the name (graph.h).
     r.role      = isImportRef ? RefRole::Import : ( m.refCap == "reference.macro" ? RefRole::Macro : RefRole::Call );
-    r.name      = finalSegment( m.name.text );
+    r.name      = referenceNameOf( file, m );
     if( lang == Lang::Clojure )
     {
         r.qualifier = nodeFieldText( parentOf( m.name.node ), NodeField::Namespace, file.src );
@@ -3522,6 +3555,7 @@ inline void captureRubyFilePasses( const TagsFile& file, TagsSinks& sinks )
 /// `ppDead` is this file's decided-dead byte ranges (preprocDeadRangesFor, computed ONCE per file by the
 /// parse-pool worker and shared with captureSideFacts — the ranges outlive both calls because a queued
 /// file's tags pass runs later, at the prewarm flush).
+
 void captureTagsFacts( TSQueryCursor* cursor, const LangEntry& le, std::uint32_t fileId, std::string_view src, TSNode root,
                        std::vector<RawDef>& defs, std::vector<RawRef>& refs, std::vector<RawBind>& binds, std::vector<Include>& includes,
                        const std::vector<PreprocDeadRange>& ppDead, ExtractShortfall& shortfall, TagsCapture mode = TagsCapture::Full,
@@ -3558,8 +3592,10 @@ void captureTagsFacts( TSQueryCursor* cursor, const LangEntry& le, std::uint32_t
     elixir.shortfall = &shortfall;
     if( le.lang == Lang::Elixir ) { elixir.prepare( cursor, query, root, src, fileId, binds, includes, refs ); }
 
-    const TagsFile file{ .le = le, .fileId = fileId, .src = src, .root = root, .elixir = elixir, .fileStem = fileStem,
-                         .full = mode == TagsCapture::Full, .shape = mode != TagsCapture::DefinitionsOnly, .fileHasError = ts_node_has_error( root ) };
+    PyRaiseBindMemo pyRaiseMemo;
+    const TagsFile  file{ .le = le, .fileId = fileId, .src = src, .root = root, .elixir = elixir, .fileStem = fileStem,
+                          .full = mode == TagsCapture::Full, .shape = mode != TagsCapture::DefinitionsOnly, .fileHasError = ts_node_has_error( root ),
+                          .pyRaiseMemo = pyRaiseMemo };
     TagsSinks      sinks{ .defs = defs, .refs = refs, .binds = binds, .includes = includes, .shortfall = shortfall };
     {
         PROFILE_SCOPE_DESCRIBE( "ingest/extractFile: tags query exec+captures" );

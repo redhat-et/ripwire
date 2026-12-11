@@ -301,6 +301,7 @@ for _g in \
     abiarchretirecheck \
     abicheck \
     accessshapecheck \
+    ackhintcheck \
     ackonlycheck \
     actkeepcheck \
     actlinecheck \
@@ -724,6 +725,7 @@ for _g in \
     htmlmapcheck \
     htmlrendercheck \
     identitycheck \
+    identpartscheck \
     ifacedispatchcheck \
     ifacepeelcheck \
     impactdepthcheck \
@@ -928,6 +930,7 @@ for _g in \
     notestalecheck \
     notfoundexternalcheck \
     notfoundtextcheck \
+    nposwrapcheck \
     nsfiltercheck \
     nulbytecheck \
     numericrefusecheck \
@@ -1240,6 +1243,7 @@ for _g in \
     slotjoincheck \
     slotregcheck \
     slrankcheck \
+    smalicheck \
     snapdeterminismcheck \
     snapsharecheck \
     spectimingcheck \
@@ -1291,6 +1295,7 @@ for _g in \
     tomllangcheck \
     toolcallroutecheck \
     torchopbridgecheck \
+    torchopstopcheck \
     tornreadcheck \
     traceasanlinearcheck \
     tracecheck \
@@ -1317,6 +1322,7 @@ for _g in \
     usesunarmedcheck \
     usingdeclcheck \
     utf8scrubcheck \
+    valuerefstopcheck \
     vendoredassetcheck \
     vendoredbundlecheck \
     vendorpatchcheck \

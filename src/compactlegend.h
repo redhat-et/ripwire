@@ -875,7 +875,11 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // three attributes on the <b> (serialize.h kTruncatedBodyLegend is the full reading). ELEMENT-qualified: pr-context's
     // root truncated= and the doctor/naming-calibration truncated= rows below are other elements' attributes.
     // next= is NOT restated here: the generic next= term above rides every document that carries one (review N1).
-    { "truncated",         "<b truncated=1 lines=lo-hi/T>: cut at the byte budget, or at cap_lines= when that is present; lines= shown of its T", true, "b" },
+    // CodeRabbit #1009 #3: a WINDOWED <b> carries truncated=1 too, but no lines=; its own win= reading (below) gives the cause, so this one
+    // steps aside on a payload whose <b> carries win=. Only a one-definition --expand windows (main.cpp expandWindowApplies): that
+    // payload holds one <b>, so no byte-cut body shares it.
+    { "truncated",         "<b truncated=1 lines=lo-hi/T>: cut at the byte budget, or at cap_lines= when that is present; lines= shown of its T", true, "b",
+      MapHeaderRead::No, {}, {}, "b", "win" },
     // review M1: a body whose FIRST line alone exceeds the budget is served whole, never as a fragment
     { "over_ceiling",      "<b over_ceiling=1>: its first line alone exceeds the budget, served whole", true, "b" },
     // CB1: the CAUSE of the cut, not its extent. Without this, truncated= alone would read as "cut at the byte
@@ -1097,6 +1101,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // EXPLORATORY-STOP (lookupstop.h impactClause): the coverage page's root stop= and the rollup's covered_d=, present-only
     { "stop", rw::exploratorystop::kStopReading, false, "impact", MapHeaderRead::No, {}, "impact" },
     { "covered_d", rw::exploratorystop::kCoveredReading, true, "files", MapHeaderRead::No, {}, "impact" },
+    // VALUE-REF-STOP (valuerefs.h valueRefCutBack / valueRefCutForward): present-only, the walk's cut at a function value
+    { "cut_at_value_ref", rw::exploratorystop::kValueCutImpactReading, false, "impact", MapHeaderRead::No, {}, "impact" },
+    { "cut_at_value_ref", rw::exploratorystop::kValueCutExercisesReading, false, "exercises", MapHeaderRead::No, {}, "exercises" },
     { "side", "alts side=from|to of=: further definitions that endpoint's name binds, not printed above (the pick is not provably unique): <d p= sel= class=>, sel= pastes as that endpoint", true, "alts", MapHeaderRead::No, {}, "path" },
     { "decl_only", "alts d decl_only=1: no body (a header declaration or interface contract), not a second definition", true, "d", MapHeaderRead::No, {}, "path" },
     { "sel_proven", "alts d sel_proven=0: no spelling tried binds it alone; its sel= names the file and owner and may bind more than that definition", true, "d", MapHeaderRead::No, {}, "path" },
@@ -1178,7 +1185,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "coupling_base", "coupling_base=unread: the baseline has no coupling record (a sidecar); no coupling row was judged", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_deferred_edges", "coupling_deferred_edges=N: cycle-closing imports set aside: Python under if TYPE_CHECKING: or in a function body", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "preexisting-worse", "preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
-    { "new-symbol", "new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "new-symbol", "new-symbol=N: NEW code; new-symbol rows never gate, except a gating defect= shape, ceiling=, tangle", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "register-macro-excluded", "register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "declined-call-excluded", "declined-call-excluded=N: symbols kept out of dead-code only because a declined call may mean them; a floor", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "api-new-surface", "api-new-surface=N: new PUBLIC symbols; a count, never gates, not in regressions=", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
@@ -1687,7 +1694,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "agent", "agent=: the agent named by the agent flag; its live-integration c rows follow the built-in checks", false, "doctor", MapHeaderRead::No, {}, "doctor" },
     { "copied", "copied=1: the PATH binary is a byte-identical copy of this one, an ok copied install", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "loaded", "loaded=/expected=: grammars whose tags query compiled / grammars compiled in; a shortfall fails the row", true, "c", MapHeaderRead::No, {}, "doctor" },   // also defines expected=
-    { "dir", "dir=: the per-user cache directory scanned (TMPDIR/XDG_CACHE_HOME ladder); unwritable fails the row", true, "c", MapHeaderRead::No, {}, "doctor" },
+    { "dir", "dir=: the per-user cache directory scanned (RIPWIRE_CACHE_DIR, TMPDIR, XDG_CACHE_HOME, then platform temp); unwritable fails the row", true, "c", MapHeaderRead::No, {}, "doctor" },
+    { "dir_source", "dir_source=: the cache directory source (override, tmpdir, xdg or fallback)", true, "c", MapHeaderRead::No, {}, "doctor" },
+    { "cap_bytes", "cap_bytes=N: the cache eviction budget in bytes", true, "c", MapHeaderRead::No, {}, "doctor" },
+    { "cap_age_days", "cap_age_days=N: the cache eviction age limit in whole days", true, "c", MapHeaderRead::No, {}, "doctor" },
+    { "cap_blobs", "cap_blobs=N: the cache eviction budget in blobs", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "blobs", "blobs=N: ripwire cache blobs in dir=; the scan stops at 4096 (blobs_floor=1 then)", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "blobs_floor", "blobs_floor=1: the 4096-blob scan cap fired; blobs= and bytes= are FLOORS, not totals", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "bytes", "bytes=N: total size in bytes of the blobs counted (short when truncated=1)", true, "c", MapHeaderRead::No, {}, "doctor" },
@@ -1832,7 +1843,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "n", "improved n= more=: what this change made better, never a row or gating; i kind= sym= was= now= p=: over the kind's bar at baseline, lower now", true, "improved", MapHeaderRead::No, {}, "quality-delta" },
     // DEP-DELTA (src/qddepdelta.h depsXml): present only when the diff changed a manifest's dependencies
     { "n", "deps n= more= unread=: the diff's manifest dependency changes, never a row or gating (unread=: manifests not read, a floor); dep change=add|remove|downgrade (the range's floor fell)|loosen (floor dropped, or ceiling rose) pkg= was= now= p= table=, in_tree= this tree's package of that name, declared_in= another manifest declaring it; upgrades, tightenings and in-tree deps print nothing", true, "deps", MapHeaderRead::No, {}, "quality-delta" },
-    { "defect", "r defect=: a defect-shape row's shape: format-arity (gates, any origin) or utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict / silent-cap (always sev=minor)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "defect", "r defect=: a defect-shape row's shape: format-arity (gates, any origin) or npos-wrap / unsigned-wrap (gate in a changed function) or utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict / silent-cap / npos-stored (always sev=minor)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "call", "r call=: the call an unchecked-status row drops the status of; its p= is that site's line. Fix: check it (check=True) or (void) it with a reason", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // --expand's bundle (src/main.cpp runDefaultMap): the ride-along note and the map it carries inside the <ctx>.
     { "note", "note=: the ranked map rides along with the payload; top-k=0 serves the payload alone", false, "ctx", MapHeaderRead::No, {}, "expand" },

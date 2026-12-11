@@ -310,8 +310,8 @@ crossref.h	streamBlobs	popen	1	closes	the read loop leaves by break/continue onl
 darkflags.h	readWhole	fopen	1	closes	fclose before the size-cap return and before the final return
 diffhunks.h	gitDiffHunksAllVsHead	popen	1	closes	continue-only loop; pclose after it
 diffhunks.h	gitDiffHunksVsHead	popen	1	closes	continue-only loop; pclose after it
-docparse.h	openRegularFileStream	fdopen	1	owned	stored straight into pathguard::NoFollowRead, whose destructor fcloses it
-docparse.h	openRegularFileStream	open	1	owned	fdopen'd into NoFollowRead; ::close only when fdopen declined it
+docparse.h	openNonBlockingRead	fdopen	1	owned	returned to its two callers, each storing it straight into an owner: readWholeFile's OwnedFile, openRegularFileStream's pathguard::NoFollowRead (both destructors fclose it)
+docparse.h	openNonBlockingRead	open	1	owned	fdopen'd and returned; ::close only when fdopen declined it
 docparse.h	runMarkitdown	popen	1	closes	no exit between popen and pclose
 gitmine.h	forEachGitLogRecord	popen	1	closes	the shared --name-only reader: the walk loop leaves by stream end or the abandon break; one pclose after it, on the only exit past the failed open
 gitmine.h	gitCommandLines	popen	1	closes	status = pclose after the loop; no exit between

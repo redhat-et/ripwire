@@ -50,6 +50,10 @@ echo "snapsharecheck: BIN=$BIN  TMP=$TMP"
 
 W="$TMP/w"; mkdir -p "$W"
 for d in "$ROOT"/test/*fix; do cp -R "$d" "$W/" 2>/dev/null; done
+# Settle the copy past warmsnap's racy window (kRacySlackNs, 2 s) before any run records: on a fast machine arm (A)
+# recorded nothing (unsaved_why=racy) and (E) then read 46 MB against 13.5 MB. The rule reads ctime as well as mtime,
+# and `touch -t` back-dates only mtime (it sets ctime to now; measured: unsaved_why=racy on both runs), so wait it out.
+sleep 3
 NF="$( find "$W" -type f | wc -l | tr -d ' ' )"
 echo "snapsharecheck: corpus $NF files"
 FOR='distance between two points'

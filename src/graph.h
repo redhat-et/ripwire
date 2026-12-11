@@ -2054,7 +2054,7 @@ inline void collapseDeclarationsOfName( const IngestResult& ing, bool multiRoot,
         // EDGE-PRELUDE-VETO: a macro of a language without #define (a Rust `macro_rules!`, which owns no body span) is no prototype of a
         // same-named function: it stays, so a `name!(..)` site still finds it (it marks no definition either: it evicts nothing)
         const Symbol& s = ing.symbols[ id ];
-        if( isDefinitionNotDeclaration( s ) || !keyHasDefinition[ keyOf( id ) ] || ( s.kind == SymKind::Macro && !macroRefLang( s.lang ) ) )
+        if( isDefinitionNotDeclaration( s ) || !keyHasDefinition[ keyOf( id ) ] || ( s.kind == SymKind::Macro && !langFacts( s.lang ).preprocessorDefine ) )
         {
             kept.push_back( id );
         }
@@ -4439,7 +4439,9 @@ jsReexportHops( const IngestResult& ing, const std::vector<const Binding*>& reex
     return { std::move( reexports ), std::move( stars ) };
 }
 
-inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const BindKindCounts& bindCounts )
+// `workspace`: the multi-root include context the re-export hops resolve through (resolve.h joinNormalizeLookup: a labelled hit in
+// another root is no evidence), the one the import pins of the same answer read; nullptr on a single root.
+inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const BindKindCounts& bindCounts, const WsIncludeCtx* workspace )
 {
     JsExportTables ex;
     ex.shadows.reserve( bindCounts.allOf( LocalBindKind::JsShadow ) );
@@ -4493,12 +4495,13 @@ inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const B
         }
     }
     ex.vocabulary = jsModuleVocabulary( ing );
-    std::tie( ex.reexports, ex.stars ) = jsReexportHops( ing, sidecars.reexports, JsModuleCtx{ ex.files, nullptr, ex.vocabulary } );
+    std::tie( ex.reexports, ex.stars ) = jsReexportHops( ing, sidecars.reexports, JsModuleCtx{ ex.files, workspace, ex.vocabulary } );
     return ex;
 }
-inline JsExportTables buildJsExportTables( const IngestResult& ing )   // --affected's class-new rows (testmap.h ClassNewJsBinds)
+// --affected's class-new rows (testmap.h ClassNewJsBinds): no workspace, as that reader's own pinJsImport calls pass none
+inline JsExportTables buildJsExportTables( const IngestResult& ing )
 {
-    return buildJsExportTablesSized( ing, BindKindCounts::of( ing ) );
+    return buildJsExportTablesSized( ing, BindKindCounts::of( ing ), nullptr );
 }
 
 // The definition `moduleFile` exports under `name` — kNoNode when the export is ambiguous, matches no definition,
@@ -4599,7 +4602,7 @@ inline JsImportTables buildJsImportTables( const IngestResult& ing, const WsIncl
     }
     tables.targets.reserve( bindCounts.allOf( LocalBindKind::JsImport ) );
     tables.importingFiles.assign( ing.files.size(), 0 );
-    JsExportTables   ex = buildJsExportTablesSized( ing, bindCounts );
+    JsExportTables   ex = buildJsExportTablesSized( ing, bindCounts, workspace );
     BareTsResolver   bareTs{ ing, ex.files, std::nullopt };   // #711: the file edge's resolver, over ex.files (which outlives it)
     for( const Binding& b : ing.bindings )
     {
@@ -7580,12 +7583,14 @@ struct FalseEdgeRules
     // by span: the innermost function or method of the same file whose span holds the current one, at most 8 levels.
     bool isLocalOfCaller( const Reference& r ) const { return localEvidenceOfCaller( r ) != 0; }
     // the evidence (resolve.h localNameEvidence) of the innermost of those scopes binding the name, 0 when none does
-    char localEvidenceOfCaller( const Reference& r ) const
+    char localEvidenceOfCaller( const Reference& r ) const { return localEvidenceOf( r, r.calleeName ); }
+    // the same for `name`, a name the call is written through (TORCH-OP-BRIDGE: the receiver root `torch`)
+    char localEvidenceOf( const Reference& r, std::string_view name ) const
     {
         NodeId cur = r.fromSymbol;
         for( int depth = 0; depth <= 8 && cur != kNoNode; ++depth )
         {
-            if( const auto it = veto.localNameSet.find( fileNameKey( key, cur, r.calleeName ) ); it != veto.localNameSet.end() )
+            if( const auto it = veto.localNameSet.find( fileNameKey( key, cur, name ) ); it != veto.localNameSet.end() )
             {
                 return it->second;
             }

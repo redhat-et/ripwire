@@ -815,7 +815,7 @@ muts["qsnap_trailer_bytes_corrupted"] = mut_trailer_corrupted
 # CR758 quality.h 1440: one more defect-site record whose site value carries facet bits 15 (the four-bit facet mask, v42),
 # past the ten declared facets: a checksum-valid blob the reader must refuse, not keep as a baseline site no current one
 # matches. The record run is found by STRUCTURE (test/lib/qsnapblob.py parse: the coupling, body-set and super-linear
-# records follow it since v44/v47/v49), never assumed to end the body.
+# records follow it since v44/v47/v49, and the block-pair set since v53), never assumed to end the body.
 def mut_undeclared_facet(b):
     sys.path.insert(0, sys.argv[4])
     import qsnapblob
@@ -990,7 +990,7 @@ fi
 #       Lang-indexed shift): no sanitizer report AND cached_records = N-1, and the (c) mutants under the same
 #       binary: cached_records = N. That is the LIVENESS half — a sanitizer-clean run over a cache the ASan binary
 #       never loaded (a key mismatch, an earlier refusal) would otherwise pass while proving nothing.
-# The enumerator counts are DERIVED from src/model.h, not written here, so appending an enumerator without
+# The enumerator counts are DERIVED from src/lang.h (Lang) and src/model.h (the rest), not written here, so appending an enumerator without
 # moving its k*Count constant turns (c)'s last-enumerator control red instead of going unnoticed.
 #
 # The same three runs cover the 16-BIT FIELDS (readDef's ppAlt and params, readRef's argCount — hazardpatterncheck.sh
@@ -1030,19 +1030,20 @@ else
     GOOD_RECORDS=""
 fi
 
-python3 - "$ROOT/src/model.h" "$EDIR/good.cache" "$EDIR" "$ROOT/test/lib" >"$EDIR/plan.tsv" 2>"$EDIR/plan.err" <<'PYEOF'
+python3 - "$ROOT/src/lang.h" "$ROOT/src/model.h" "$EDIR/good.cache" "$EDIR" "$ROOT/test/lib" >"$EDIR/plan.tsv" 2>"$EDIR/plan.err" <<'PYEOF'
 import re, struct, sys
 
-model_path, good_path, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
-sys.path.insert(0, sys.argv[4]); import cacheblob   # the one Python reader of the record layout (format 61's compact row codec)
+lang_path, model_path, good_path, outdir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+sys.path.insert(0, sys.argv[5]); import cacheblob   # the one Python reader of the record layout (format 61's compact row codec)
 # comments stripped FIRST: an enumerator's own comment may spell a brace (LocalBindKind's "spans {0,0}"), and a
-# brace match run over the raw text stops there and under-counts the enum
-src = re.sub(r"//[^\n]*", "", open(model_path, encoding="utf-8").read())
+# brace match run over the raw text stops there and under-counts the enum. The pool is lang.h THEN model.h: Lang lives
+# in the first (#892), the rest in the second, and each enum is searched across both so the layout may move again.
+src = "\n".join(re.sub(r"//[^\n]*", "", open(p, encoding="utf-8").read()) for p in (lang_path, model_path))
 
 def enumerator_count(name):
     m = re.search(r"enum\s+class\s+" + name + r"\s*:\s*std::uint8_t\s*\{(.*?)\}\s*;", src, re.S)
     if not m:
-        raise SystemExit(f"enum {name} not found in model.h")
+        raise SystemExit(f"enum {name} not found in lang.h or model.h")
     names = [t.strip() for t in m.group(1).split(",") if t.strip()]
     if not names or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", t) for t in names):
         raise SystemExit(f"enum {name}: unexpected enumerator list {names}")
