@@ -54,25 +54,32 @@ std::string smaliCallKey( TSNode fullSignature, std::string_view src )
 // statements are not a `body` field. The first named node after the signature that is not method
 // metadata (an `.annotation`, `.param` or `.parameter` block) is the body start; a method with none
 // (an abstract or native one: signature, perhaps metadata, then `.end method`) returns null and stays bodyless.
+// A comment is no body (CR #1030: `.method public abstract f()V`, a comment, `.end method` was bodied); one
+// before the first statement still starts the body, as before. One cursor pass: a run of comments before the
+// signature is not rescanned per child (CR #1030: 32 000 comments took 5.4 s).
 TSNode smaliFirstStatement( TSNode methodDef )
 {
-    bool seenSignature = false;
-    const std::uint32_t childCount = ts_node_named_child_count( methodDef );
-    for( std::uint32_t childIndex = 0; childIndex < childCount; ++childIndex )
+    bool        seenSignature = false;
+    TSNode      start{};
+    bool        bodied = false;
+    ChildCursor cursor( methodDef );
+    forEachNamedChild( methodDef, cursor.cur, [ & ]( TSNode child )
     {
-        const TSNode     child = ts_node_named_child( methodDef, childIndex );
-        const char*const kind  = ts_node_type( child );
+        const char* const kind = ts_node_type( child );
         if( !seenSignature )
         {
             seenSignature = kindIs( kind, "method_signature" );
-            continue;
+            return true;
         }
-        if( !kindIs( kind, "annotation_directive" ) && !kindIs( kind, "param_directive" ) && !kindIs( kind, "parameter_directive" ) )
+        if( kindIs( kind, "annotation_directive" ) || kindIs( kind, "param_directive" ) || kindIs( kind, "parameter_directive" ) )
         {
-            return child;
+            return true;
         }
-    }
-    return {};
+        start  = ts_node_is_null( start ) ? child : start;
+        bodied = !kindIs( kind, "comment" );
+        return !bodied;
+    } );
+    return bodied ? start : TSNode{};
 }
 
 } // namespace

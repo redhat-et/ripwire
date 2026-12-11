@@ -22,7 +22,17 @@ def attr( tag, name ):
 
 
 # CodeRabbit #1009 #11: any non-empty next= used to pass. A pointer row's next= must serve THAT body: an --expand selector naming
-# the row's own definition — `P:L:NAME` (the row's p= and l=), `P:NAME` or the bare NAME (shell-quoted or not).
+# the row's own definition — `P:L:NAME` (the row's p= and a line L inside its served range l=..e=), `P:NAME` or the bare NAME
+# (shell-quoted or not). CodeRabbit #1030: a wrapped definition (`template<…>`, `export`, a decorator) is served from its wrapper,
+# so l= precedes the definition line the selector names; any line outside l=..e= still fails.
+def in_range( line, skip ):
+    lo, hi = attr( skip, "l" ), attr( skip, "e" ) or attr( skip, "l" )
+    try:
+        return int( lo ) <= int( line ) <= int( hi )
+    except ( TypeError, ValueError ):
+        return False
+
+
 def serves( skip, name ):
     m = re.match( r"--expand=(?:'([^']*)'|(\S+))(?:\s|$)", attr( skip, "next" ) or "" )
     if not m:
@@ -32,7 +42,7 @@ def serves( skip, name ):
         return False
     if len( parts ) >= 2 and parts[ 0 ] != attr( skip, "p" ):
         return False
-    return len( parts ) < 3 or parts[ 1 ] == attr( skip, "l" )
+    return len( parts ) < 3 or in_range( parts[ 1 ], skip )
 
 
 def holds( page, name ):

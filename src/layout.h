@@ -642,7 +642,16 @@ inline std::string_view declarationHead( std::string_view src, std::string_view 
         return line;
     }
     const std::string_view fromLine = src.substr( std::size_t( line.data() - src.data() ) );
-    const std::size_t      headEnd  = fromLine.find_first_of( "{;" );
+    std::size_t            headEnd  = fromLine.find_first_of( "{;\"'" );
+    while( headEnd != std::string_view::npos && ( fromLine[ headEnd ] == '"' || fromLine[ headEnd ] == '\'' ) )   // a `;` in a literal ends nothing (CR #1030)
+    {
+        std::size_t close = headEnd + 1;
+        while( close < fromLine.size() && fromLine[ close ] != fromLine[ headEnd ] && fromLine[ close ] != '\n' )
+        {
+            close += fromLine[ close ] == '\\' ? 2 : 1;
+        }
+        headEnd = close < fromLine.size() ? fromLine.find_first_of( "{;\"'", close + 1 ) : std::string_view::npos;
+    }
     return headEnd == std::string_view::npos ? line : fromLine.substr( 0, headEnd + 1 );
 }
 

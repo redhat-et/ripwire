@@ -71,6 +71,7 @@ struct CrossEnumCase
     bool          flag = false;
     FixSplit      split  = FixSplit::P;
     FixAllman     allman = FixAllman::M;
+    FixNoted      noted  = FixNoted::N1;
 };
 
 // An unscoped enum with no fixed type in another file: its size is the compiler's choice, so the member stays unsized.

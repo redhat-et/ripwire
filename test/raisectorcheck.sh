@@ -213,12 +213,15 @@ flood(){ # dir form
       i=0; while [ $i -lt $N ]; do printf '    if x == %d:\n        raise %s\n' "$i" "$2"; i=$(( i + 1 )); done; } > "$1/big.py"
 }
 flood "$DIR/sflood" "Err"; flood "$DIR/sctl" "Err()"
-ucpu(){ # dir -> user CPU seconds of one cold --callees=check run; the answer into $DIR/$(basename dir).xml
-    local t; t="$( { TIMEFORMAT=%U; time "$BIN" "$1" --no-cache --callees=check > "$DIR/$( basename "$1" ).xml" 2>/dev/null; } 2>&1 )"
+ucpu(){ # dir -> user CPU seconds of one cold --callees=check run; the answer into $DIR/$(basename dir).xml; the run's status
+        # into $DIR/$(basename dir).rc (CR #1030: printf's status was the function's, so a failed run still gave a time)
+    local t; t="$( { TIMEFORMAT=%U; time "$BIN" "$1" --no-cache --callees=check > "$DIR/$( basename "$1" ).xml" 2>/dev/null; echo $? > "$DIR/$( basename "$1" ).rc"; } 2>&1 )"
     printf '%s' "$t"
 }
 uf="$( ucpu "$DIR/sflood" )"; uc="$( ucpu "$DIR/sctl" )"
-if grep -q '<s t="cls" n="Err" p="errs.py:1"' "$DIR/sflood.xml" && grep -q '<s t="cls" n="Err" p="errs.py:1"' "$DIR/sctl.xml"; then
+frc="$( cat "$DIR/sflood.rc" 2>/dev/null )"; crc="$( cat "$DIR/sctl.rc" 2>/dev/null )"
+if [ "$frc" != 0 ] || [ "$crc" != 0 ]; then no "S0 a timed run failed (flood exit '${frc:-?}', control exit '${crc:-?}'): no answer or time to judge"
+elif grep -q '<s t="cls" n="Err" p="errs.py:1"' "$DIR/sflood.xml" && grep -q '<s t="cls" n="Err" p="errs.py:1"' "$DIR/sctl.xml"; then
     ok "S0 premise: the flood's $N bare raises and the control's $N calls both bind Err"
     num='^[0-9]+([.][0-9]+)?$'
     if ! [[ "$uf" =~ $num && "$uc" =~ $num ]]; then no "S1 the user-CPU readings are not numbers (flood '$uf', control '$uc'): no ratio to judge"

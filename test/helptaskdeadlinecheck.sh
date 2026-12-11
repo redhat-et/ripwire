@@ -418,7 +418,12 @@ fake_git "$E/bin" slowcold
 N=1000
 PATH="$E/bin:$PATH" "$BIN" "$WORK/repo" --help-task="$TASK_NAMED" --deadline-ms=$N >"$E/o.out" 2>/dev/null &
 parent=$!
-sleep $(( N / 1000 + 1 ))
+t0=$( now_ms )
+# the kill must land inside the delayed facts call: wait (bounded) for the fake git's marker, then past the deadline (CR #1030:
+# a startup slower than the fixed sleep killed the parent before the facts call began, and the arm failed a correct build)
+for i in $( seq 1 300 ); do [ -d "$E/bin/slept" ] && break; kill -0 "$parent" 2>/dev/null || break; sleep 0.1; done
+left=$(( ( N / 1000 + 1 ) * 1000 - ( $( now_ms ) - t0 ) ))
+[ "$left" -gt 0 ] && sleep "$( printf '%d.%03d' $(( left / 1000 )) $(( left % 1000 )) )"
 killed=0; [ ! -s "$E/o.out" ] && kill -9 "$parent" 2>/dev/null && killed=1   # the harness's hard timeout, mid-facts
 wait "$parent" 2>/dev/null
 for i in $( seq 1 50 ); do [ -f "$E/bin/slept/done" ] && break; sleep 0.2; done   # the orphaned slow git, gone

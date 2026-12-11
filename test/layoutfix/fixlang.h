@@ -16,6 +16,8 @@ enum class FixAllman                              // Allman: the scoped default 
 {
     M,
 };
+#define FIX_NOTE( x )                              // expands to nothing: the head's `;` is inside a string literal
+enum class FixNoted FIX_NOTE( ";" ) : unsigned char { N1 };   // 1 B: the quoted `;` does not end the head (CR #1030)
 namespace other
 {
 enum class Shade : unsigned char { Blue };        // 1 B here, but stdmembers.h's own unscoped Shade must not borrow it

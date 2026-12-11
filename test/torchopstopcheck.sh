@@ -17,7 +17,9 @@
 #   (T3)  CONTROLS: --impact=plain_kernel (an ordinary C++ chain) keeps stop="covered: …" and next="--safe-delete=…";
 #         --impact=lone_kernel (a non-torch r.impl()) is a value cut at lone_fn, never "covered:".
 #   (T4)  OFF: --exploratory-stop=off on the positive set prints no stop= and next="--safe-delete=…".
-#   With RIPWIRE_BASE_BIN set, every T3/T4 answer is byte-identical to it.
+#   With RIPWIRE_BASE_BIN set (a binary from before the value cut): the unchanged T3 control (plain_kernel) is byte-identical to
+#   it, and each T4 answer is identical once the cut's own additions (cut_at_value_ref=, value_ref_cuts= and their legend clause)
+#   are taken out of both; lone_kernel's answer is the cut's new contract, judged by T3 alone (CR #1030).
 #   Premise: every arm counts the answers it judged and FAILs on zero.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -42,6 +44,11 @@ def no(m): print("  FAIL  " + m); bad[0] = 1
 
 REPO = os.path.join(WORK, "torchopfix")
 shutil.copytree(FIX, REPO)
+
+# the value cut's own additions to an answer: its two attributes and its legend clause (T4 keeps the cut field; off drops only stop=)
+def without_cut(a):
+    a = re.sub(r' (cut_at_value_ref|value_ref_cuts)="[^"]*"', "", a)
+    return re.sub(r" cut_at_value_ref=F: .*?value_ref_cuts=N: N such functions\.", "", a, flags=re.S)
 
 def run(binary, argv):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
@@ -107,7 +114,7 @@ for kernel in ("plain_kernel", "lone_kernel"):
             good = "covered:" not in a and attr(root, "cut_at_value_ref") == "lone_fn" and stop.startswith("cut at a value use: lone_fn ")
             want = "the value cut at lone_fn, no covered:"
         (ok if good else no)("(T3) %s: %s%s" % (label, want, "" if good else " -- got stop=%r next=%r" % (stop, attr(root, "next"))))
-        if BASE:
+        if BASE and kernel == "plain_kernel":
             seen["base"] += 1
             brc, b = run(BASE, argv)
             (ok if (brc, b) == (rc, a) else no)("(T3) %s: %s the base binary" % (label, "byte-identical to" if (brc, b) == (rc, a) else "DIFFERS from"))
@@ -128,13 +135,14 @@ for kernel in ("my_norm_kernel", "my_add_kernel"):
     if BASE:
         seen["base"] += 1
         brc, b = run(BASE, argv)
-        (ok if (brc, b) == (rc, a) else no)("(T4) %s: %s the base binary" % (label, "byte-identical to" if (brc, b) == (rc, a) else "DIFFERS from"))
+        same = ( brc, without_cut( b ) ) == ( rc, without_cut( a ) )
+        (ok if same else no)("(T4) %s: %s the base binary, the cut's additions aside" % (label, "identical to" if same else "DIFFERS from"))
 
 # Premise: each arm judged something.
 for k, want in (("pos", 4), ("callers", 2), ("ctl", 4), ("off", 2)):
     (ok if seen[k] == want else no)("premise: %s answers judged %d of %d" % (k, seen[k], want))
 if BASE:
-    (ok if seen["base"] == 6 else no)("premise: base comparisons %d of 6" % seen["base"])
+    (ok if seen["base"] == 4 else no)("premise: base comparisons %d of 4" % seen["base"])
 sys.exit(1 if bad[0] else 0)
 PY
 if [ "$fail" -ne 0 ]; then echo "torchopstopcheck: FAIL"; exit 1; fi

@@ -585,6 +585,14 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
         // where THIS process stands (its cwd and $PWD), which the options key no longer names (warmsnap.h optionsKeyOf):
         // the replayed tree's own prefixes were the recording process's, so a cwd-relative selector is resolved afresh
         result.crawlRootPrefixes = selectorRootPrefixes( result.crawlRoot );
+        // the crawl's escaped-root disclosure, replayed: the walk that refused those links is not run, and its one-per-site trace
+        // (a dev build's stderr line) would otherwise depend on whether this call was served (WARMTREE-DISCLOSE-REPLAY). The SAME
+        // site runs on a scratch sink, so the line is byte for byte the crawl's; the replayed count stays the recorded one.
+        if( result.crawlSkips.escapedFiles > 0 )
+        {
+            CrawlSkips scratch;
+            recordRootEscape( scratch, std::string{}, {} );
+        }
     }
     if( !crawlReplayed )
     {
