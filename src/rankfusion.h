@@ -33,6 +33,7 @@
 // filepool.h, siblift.h); "0,0,0" turns the fusion off, which must reproduce the unfused ranking exactly.
 
 #include "lexical.h"            // lexicalScoresNameExactRanked, splitRouteWords, routeLower, isRouteStopword
+#include "model.h"              // scopeLastSegment — the innermost owner of a Symbol::scope
 #include "infra/namesplit.h"    // hasIdentifierShape, isIdentChar, isIdentStart
 #include <algorithm>
 #include <array>
@@ -121,13 +122,6 @@ inline bool equalsLowerAscii( std::string_view name, std::string_view lower ) no
         }
     }
     return true;
-}
-
-// the innermost segment of a scope spelled `A::B` or `A.B`
-inline std::string_view scopeLeaf( std::string_view scope ) noexcept
-{
-    const std::size_t cut = scope.find_last_of( ":." );
-    return cut == std::string_view::npos ? scope : scope.substr( cut + 1 );
 }
 
 // One whitespace word's identifier runs that are spelled as CODE: identifier shape (snake_case / camelCase), call form
@@ -248,7 +242,7 @@ inline std::uint32_t applyNameProseFusion( const IngestResult& ing, const NamePr
             continue;
         }
         // a member of a scope the task spells: the multiplicative half only, and only where the prose already scored it
-        const std::string_view leaf = rankfusion_detail::scopeLeaf( ing.symbols[i].scope );
+        const std::string_view leaf = scopeLastSegment( ing.symbols[i].scope );
         if( !( fusion.scope > 0.f ) || !( lensRank[i] > 0.f ) || leaf.size() < kFusionMinTokenBytes )
         {
             continue;
