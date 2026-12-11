@@ -6595,7 +6595,7 @@ inline std::vector<NposNameEvent> nposNameEvents( std::string_view src, const st
     std::ranges::sort( boundNames );
     for( std::size_t k = from; k < to; ++k )
     {
-        if( toks[k].kind == TokKind::Ident && std::ranges::binary_search( boundNames, tokText( src, toks[k] ) ) && plainNameAt( src, toks, k, from )
+        if( toks[k].kind == TokKind::Ident && rw::sortutil::binarySearch( boundNames.begin(), boundNames.end(), tokText( src, toks[k] ) ) && plainNameAt( src, toks, k, from )
             && comparedWithNpos( src, toks, k, k, from, to ) )
         {
             events.push_back( { tokText( src, toks[k] ), k, nullptr } );
