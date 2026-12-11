@@ -7,6 +7,7 @@
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "infra/sortutil.h"   // sortUnique
 #include "forliteral.h" // MF1-LIT: a task naming a literal gets its byte-exact sites and owner bodies, appended
+#include "forliteralrank.h" // LITERAL-SITE / TRACE-FRAME / LINE-ANCHOR lifts: a quoted message's owner, a pasted frame, a linked line, in the ranking
 #include "forqsites.h"  // θ11 (default on, RIPWIRE_THETA11=0 off): the question's own sites, inside page 1's root
 #include "forpage.h"    // L-W: the --for --limit=N file page, coverage=, the thin rule and the widening next=
 #include "foranswerfirst.h" // ITEM R: a finished --for answer serves its ANSWER first (a permutation)
@@ -292,6 +293,22 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
             out.mentionNote += fileSubjectNote( moved );
         }
         rw::rowFeaturesStage( rw::RowStage::FileSubject, lensRank );
+    }
+    // LITERAL-SITE + TRACE-FRAME lifts (forliteralrank.h): the definition whose body holds a message the task quotes, and the
+    // in-corpus frames of a traceback the task pastes (folded to one line or not), land just below the top score. Routed path only;
+    // inert (no scan, byte-identical) when the task quotes no multi-word literal and pastes no frame.
+    if( !cfg.noRoute && !cfg.noMentionBoost )
+    {
+        const std::uint32_t lineLifts  = applyLineAnchorLift( ing, task, lensRank );
+        const std::uint32_t frameLifts = applyTraceFrameLift( ing, task, lensRank );
+        const std::uint32_t siteLifts  = applyLiteralSiteLift( ing, task, lensRank );
+        if( lineLifts + frameLifts + siteLifts > 0 )
+        {
+            char nb[ 240 ];
+            rw::formatTo( nb, sizeof( nb ), " [literal anchor: {} definition{} at a linked line + {} traceback frame{} + {} holding a quoted message, lifted below the top score]",
+                          lineLifts, lineLifts == 1 ? "" : "s", frameLifts, frameLifts == 1 ? "" : "s", siteLifts );
+            out.mentionNote += nb;
+        }
     }
     // PATH-FROM-UPSTREAM (forgraphverb.h): `path from A to B` — a caller of A never outranks the path's own rows. Routed path only.
     if( !cfg.noRoute )
