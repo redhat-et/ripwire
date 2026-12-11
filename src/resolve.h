@@ -2550,14 +2550,22 @@ struct GoModuleCensus
     {
         const std::uint32_t set = f < replaceSetOf.size() ? replaceSetOf[ f ] : kNoFile;
         const GoReplace*    best = nullptr;
-        for( const GoReplace& r : set != kNoFile ? std::span<const GoReplace>( replaceSets[ set ] ) : std::span<const GoReplace>{} )
+        const std::span<const GoReplace> replaces = set != kNoFile ? std::span<const GoReplace>( replaceSets[ set ] ) : std::span<const GoReplace>{};
+        for( const GoReplace& r : replaces )
         {
             if( pathIsUnder( path, r.module ) && ( best == nullptr || r.module.size() > best->module.size() ) )
             {
                 best = &r;
             }
         }
-        return best;
+        // two replaces of that module to different places (`lib v1.0.0 => ./old`, `lib v1.1.0 => ./new`: the version is dropped, so
+        // which one the build selects is not read): the module is replaced, by neither directory this reads (CR #1030)
+        static const GoReplace kConflicting{};
+        const bool conflicting = best != nullptr && std::ranges::any_of( replaces, [ & ]( const GoReplace& r )
+        {
+            return r.module == best->module && ( r.dir != best->dir || r.inTree != best->inTree );
+        } );
+        return conflicting ? &kConflicting : best;
     }
 };
 
