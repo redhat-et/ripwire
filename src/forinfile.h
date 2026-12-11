@@ -16,8 +16,8 @@
 //   - reorder a file's own rows: the ladder is filled in the file's own score order.
 // It needs every candidate's true score, so the caller scores exhaustively (no MaxScore pruning) when it is on.
 //
-// RIPWIRE_INFILE="<files>,<rows>,<ladder%>" overrides the default; RIPWIRE_INFILE=0 turns the stage off (the rank is
-// then byte-identical to what it was before this header existed).
+// EXPERIMENT, OFF unless RIPWIRE_INFILE="<files>,<rows>,<ladder%>" parses in range (the rank is then byte-identical to
+// what it was before this header existed). The class-member ladder below is the part that is on by default.
 
 #include "infra/emit.h"   // rw::emitTo — a rejected RIPWIRE_INFILE is config feedback, reported in every build flavour
 #include "mention.h"      // parseCappedCsvPair — the shared "<a>,<b>" env grammar
@@ -42,7 +42,7 @@ struct InFileLiftParams
 
 inline constexpr std::size_t      kInFileMaxFiles  = 20;   // env values outside the ranges mean OFF, never a clamp-and-guess
 inline constexpr std::size_t      kInFileMaxRows   = 8;
-inline constexpr InFileLiftParams kInFileDefault   = { 3, 2, 90 };
+inline constexpr InFileLiftParams kInFileDefault   = {};   // OFF by default: an experiment until a train run supports a setting
 
 // "<files>,<rows>,<ladder%>" — {0,0,0} for anything malformed or out of range.
 inline InFileLiftParams inFileParamsParse( std::string_view s )
