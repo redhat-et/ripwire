@@ -542,6 +542,24 @@ inline ValueRefCut valueRefCutForward( const IngestResult& ing, const ValueRefIn
             cutAt[ tr.fromSymbol ] = 1;
         }
     }
+    // a call through a struct field (`o->fn()`, the slot join: slotSiteRows' sites) that may reach a function the walk does not
+    // hold, stored into that field elsewhere (CR #1030: `ops.fn = cb` in another file left run() uncut)
+    for( const NodeId n : ordered )
+    {
+        if( !walked( n ) || cutAt[ n ] != 0 )
+        {
+            continue;
+        }
+        for( const std::uint32_t c : idx.slots().callsIn( n ) )
+        {
+            const SlotSiteRow site = slotSiteOf( ing, idx, c );
+            if( std::ranges::any_of( site.targets, [ & ]( NodeId t ) { return !walked( t ); } ) )
+            {
+                cutAt[ n ] = 1;
+                break;
+            }
+        }
+    }
     ValueRefCut cut;
     for( const NodeId n : ordered )
     {

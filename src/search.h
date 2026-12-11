@@ -1537,7 +1537,9 @@ struct PatternSite
 // runs (each run is in pattern order, so a cursor per file walks it once). Pattern k's table holds what a [k][f] slot would have held,
 // in the same order, so every collection is byte-identical to the one-table-per-pattern layout. rankGrepSites frees the table it is
 // handed (its rows hold the sites by then), so each pattern gets a fresh one: one table is alive at a time, never patterns x files.
-inline std::vector<GrepCollection> rankEachPattern( const IngestResult& ing, std::size_t patternCount, const std::vector<std::vector<PatternSite>>& perFileSites,
+// `perFileSites` is consumed: a file's run is freed once its last pattern's sites are copied out, so a one-pattern scan never holds
+// the tagged runs and the table whole at once (CR #1030: 64 files of 1 MiB of "x\n" held 256 MiB of runs beside the table).
+inline std::vector<GrepCollection> rankEachPattern( const IngestResult& ing, std::size_t patternCount, std::vector<std::vector<PatternSite>>& perFileSites,
                                                     const std::vector<char>& perFileAbandoned, const std::vector<std::uint32_t>& perFileSkipped,
                                                     const GrepPassOneFacts& facts )
 {
@@ -1558,10 +1560,15 @@ inline std::vector<GrepCollection> rankEachPattern( const IngestResult& ing, std
         table.assign( perFileSites.size(), {} );
         for( std::uint32_t f : hitFiles )
         {
-            const std::vector<PatternSite>& run = perFileSites[f];
+            std::vector<PatternSite>& run = perFileSites[f];
             for( ; cursor[f] < run.size() && run[cursor[f]].pattern == k; ++cursor[f] )
             {
                 table[f].push_back( run[cursor[f]].site );
+            }
+            if( cursor[f] == run.size() && !run.empty() )
+            {
+                std::vector<PatternSite>().swap( run );   // every pattern's sites of this file are out: the run is done
+                cursor[f] = 0;
             }
         }
         out.push_back( rankGrepSites( ing, table, perFileAbandoned, perFileSkipped, facts ) );

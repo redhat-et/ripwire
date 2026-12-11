@@ -510,6 +510,10 @@ run CrossEnumCase
 { [ "$( field split sz )" = "1" ] && [ "$( field split as )" = "std::uint8_t" ] && [ "$( field allman sz )" = "4" ]; } \
     && ok "CrossEnumCase: FixSplit's two-line head sized 1 B as std::uint8_t (not the scoped 4), Allman FixAllman 4 B" \
     || no "CrossEnumCase: split.sz='$( field split sz )' split.as='$( field split as )' split.why='$( field split why )' allman.sz='$( field allman sz )' allman.why='$( field allman why )' (want 1 / std::uint8_t / 4)"
+# CodeRabbit #1030: a `;` inside a string literal in the head does not end it — FixNoted's fixed type follows `FIX_NOTE( ";" )`
+{ [ "$( field noted sz )" = "1" ] && [ "$( field noted as )" = "unsigned char" ]; } \
+    && ok "CrossEnumCase: FixNoted's head reads past the quoted ';' to its fixed type: 1 B as unsigned char" \
+    || no "CrossEnumCase: noted.sz='$( field noted sz )' noted.as='$( field noted as )' noted.why='$( field noted why )' (want 1 / unsigned char)"
 run CrossEnumLocalCase
 { has 'f n="shade"' && [ "$( field shade sized )" = "0" ] && [ -z "$( field shade sz )" ]; } \
     && ok "CrossEnumLocalCase: the own file's unscoped Shade stays unsized (why=$( field shade why )); fixlang.h's other::Shade does not size it" \

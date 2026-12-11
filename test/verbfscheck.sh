@@ -372,6 +372,7 @@ else
             # (verbfs.h layoutKeyedRecordPath), not by --cache, so on one root the rev pass's serving build met the record it wrote
             # itself in the fwd pass (why=ok) and the arm failed a correct build
             kf="$TMP/kb-$kdir-fix"; rm -rf "$kf"; cp -R "$FIX" "$kf"
+            sleep 3   # the copies' fresh ctimes leave the 2 s racy window before the recording runs (CR #1030: none was settled)
             for kp in 1 2; do ( cd "$kf" && "$kr" "$kf" --cache="$kc" --grep=connection </dev/null >/dev/null 2>&1 ); done
             ( cd "$kf" && RIPWIRE_STATS=1 "$kr" "$kf" --cache="$kc" --grep=connection </dev/null >"$TMP/kbp.out" 2>"$TMP/kbp.err" )
             if [ "$( field kbp grep why )" != ok ]; then no "KB ($kdir) VACUOUS: the recording build never served its own record (why='$( field kbp grep why )')"; continue; fi
@@ -410,6 +411,9 @@ elif [ "$keok" = 1 ]; then ok "KE two layouts ($kelab) alternate on one root and
 else no "KE two layouts ($kelab) alternating refuse each other's record or differ in the answer (records=$kerecs, runs:$kewhys)"; fi
 
 # ── D: determinism ────────────────────────────────────────────────────────────────────────────────────────────────
+# Past the racy window first, so d1 records the tree and d2 is served from it: the served answer, stderr included, is the
+# one compared (WARMTREE-DISCLOSE-REPLAY: M9's out-of-root link discloses on the crawl; a served run replays that line).
+sleep 3
 run d1 warm --for="$MT"; run d2 warm --for="$MT"
 if same d1 d2 && cmp -s "$TMP/d1.err" "$TMP/d2.err"; then ok "D two served calls are byte-identical"; else no "D the served answer is not deterministic"; fi
 

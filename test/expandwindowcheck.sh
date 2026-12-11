@@ -321,11 +321,24 @@ if [ "$rc" = 0 ] && grep -q '<b [^>]*win="' "$TMP/cl.xml" && grep -qF '<b win=K/
 else no "(N) windowed compact legend (rc=$rc): win clause $( grep -cF '<b win=K/T' "$TMP/cl.xml" ), byte-cut clause $( grep -cF '<b truncated=1 lines=lo-hi/T>' "$TMP/cl.xml" )"; fi
 fx --expand=twin --offset=1 >"$TMP/off.xml"; rc=$?; fnx="$( attr "$TMP/off.xml" full_next )"
 if [ "$rc" = 0 ] && [ -n "$fnx" ]; then
-    eval "set -- $fnx"; fx "$@" >"$TMP/offw.xml"
+    eval "set -- $fnx"; fx "$@" >"$TMP/offw.xml"; orc=$?
     nb="$( grep -o '<b [^>]*n="twin"' "$TMP/offw.xml" | grep -c . )"
-    if printf '%s' "$fnx" | grep -q -- '--offset=1' && [ "$nb" = 1 ] && grep -q '<b [^>]*p="c.c"' "$TMP/offw.xml"; then
+    # whole: no win= on the body, and every line of c.c's definition in it (CR #1030: a windowed twin passed as whole)
+    whole="$( python3 -I - "$FX/c.c" "$TMP/offw.xml" <<'PYW'
+import re, sys
+want = [l.strip() for l in open(sys.argv[1]).read().splitlines() if l.strip()]
+doc = open(sys.argv[2]).read()
+m = re.search(r'<b [^>]*p="c\.c[^"]*"[^>]*>(.*?)</b>', doc, re.S)
+if not m or ' win="' in m.group(0)[:m.group(0).index(">")]:
+    print("no-or-windowed"); sys.exit()
+text = m.group(1).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+got = [l.strip() for l in re.sub(r"<!\[CDATA\[|\]\]>", "", text).splitlines() if l.strip()]
+print("whole" if all(w in got for w in want) else "partial:%d/%d" % (sum(w in got for w in want), len(want)))
+PYW
+)"
+    if [ "$orc" = 0 ] && printf '%s' "$fnx" | grep -q -- '--offset=1' && [ "$nb" = 1 ] && grep -q '<b [^>]*p="c.c"' "$TMP/offw.xml" && [ "$whole" = whole ]; then
         ok "(O) full_next=\"$fnx\" keeps --offset=1 and serves the one skipped-past definition (c.c) whole"
-    else no "(O) full_next=\"$fnx\" served $nb twin bodies ($( grep -o '<b [^>]*p="[^"]*"' "$TMP/offw.xml" | tr '\n' ' ' ))"; fi
+    else no "(O) full_next=\"$fnx\" (exit $orc, body $whole) served $nb twin bodies ($( grep -o '<b [^>]*p="[^"]*"' "$TMP/offw.xml" | tr '\n' ' ' ))"; fi
 else no "(O) --expand=twin --offset=1 (rc=$rc): no full_next= (the long twin was not windowed)"; fi
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "SOME FAILED"; fi

@@ -17,9 +17,14 @@
 #   (V4)  NEGATIVE CONTROL: the same three fixtures with the table replaced by a direct call -> no cut_at_value_ref= /
 #         value_ref_cuts= anywhere, --impact keeps stop="covered: every function that reaches …", and --exercises carries no cut.
 #   (V5)  value_ref_cuts=N rides only when N > 1 (a fixture with two stored functions in the reach: N = 2).
+#   (V6)  --exercises: the walk reaches run(), which calls through a struct field (`o->fn( x )`) that another production file
+#         initializes with cb (`{ .fn = cb }`), outside the walk -> cut_at_value_ref="run" (CR #1030)         [FAILs on 8d478dc8b]
+#   (V7)  --exercises=test/test_a.c reaches setup_h() in ANOTHER test file, which passes cb_h as a value -> cut_at_value_ref=
+#         "setup_h" (CR #1030: the walk mask dropped reached test-path symbols)                                [FAILs on 8d478dc8b]
 #   (P)   PREMISE: positive and negative answers counted; FAIL on zero of either.
 #   (Z)   SELF-TEST: the checks run over mutated copies of real answers (cut attribute dropped; stop= turned back into the
-#         covered claim; a cut added to a negative answer; the legend clause dropped) and each must FAIL — every arm bites.
+#         covered claim; a cut added to a negative answer; the legend clause dropped; the exercises cut renamed to another
+#         nonempty name) and each must FAIL — every arm bites.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -218,9 +223,9 @@ LANGS = [
         "overlap", "setlk", "lock/lock_test.go", "operations"),
  ("Python", {"pkg/__init__.py": "", "pkg/ops.py": PY_TABLE, "tests/test_ops.py": PY_TEST},
             {"pkg/__init__.py": "", "pkg/ops.py": PY_DIRECT, "tests/test_ops.py": PY_TEST},
-            "overlap_py", "setlk_py", "tests/test_ops.py", None),
+            "overlap_py", "setlk_py", "tests/test_ops.py", "call_py"),
  ("C", {"ops.c": C_TABLE, "test/test_ops.c": C_TEST}, {"ops.c": C_DIRECT, "test/test_ops.c": C_TEST},
-       "overlap_c", "setlk_c", "test/test_ops.c", None),
+       "overlap_c", "setlk_c", "test/test_ops.c", "call_c"),
 ]
 
 for lang, table, direct, of, stored, test, ex_cut in LANGS:
@@ -248,7 +253,7 @@ for lang, table, direct, of, stored, test, ex_cut in LANGS:
     # (V3) --exercises on the test
     a = run(r, ["--exercises=" + test, "--legend=compact"])
     got = attr(root_open(a), "cut_at_value_ref")
-    e = check_exercises_cut(a, ex_cut if ex_cut else got)
+    e = check_exercises_cut(a, ex_cut)   # CR #1030: an expected name per fixture (it was compared with itself for Python and C)
     if got is None or e: no("(V3) %s --exercises=%s: %s | root %s" % (lang, test, "; ".join(e) or "no cut_at_value_ref=", root_open(a)[:400]))
     else:
         seen["pos"] += 1; ok("(V3) %s --exercises=%s: cut_at_value_ref=%s" % (lang, test, got))
@@ -285,6 +290,25 @@ a = run(fixture("one-cut", {"ops.c": C_TABLE}), ["--impact=overlap_c", "--legend
 if attr(root_open(a), "value_ref_cuts") is None and attr(root_open(a), "cut_at_value_ref") == "setlk_c": ok("(V5) one cut: no value_ref_cuts=")
 else: no("(V5) one cut: root %s" % root_open(a)[:400])
 
+# (V6) a call through a struct field whose stored function lies outside the walk (CR #1030)
+SLOT = {"ops.h": "struct ops { int (*fn)(int); };\nint run(struct ops *o, int x);\nextern struct ops the_ops;\n",
+        "run.c": "#include \"ops.h\"\nint run(struct ops *o, int x)\n{\n    return o->fn(x);\n}\n",
+        "init.c": "#include \"ops.h\"\nstatic int cb(int x)\n{\n    return x + 1;\n}\nstruct ops the_ops = { .fn = cb };\n",
+        "test/test_run.c": "#include \"../ops.h\"\nint test_run(void)\n{\n    return run(&the_ops, 1);\n}\n"}
+a = run(fixture("slot-cut", SLOT), ["--exercises=test/test_run.c", "--legend=compact"])
+e = check_exercises_cut(a, "run")
+if e: no("(V6) slot call: %s | root %s" % ("; ".join(e), root_open(a)[:400]))
+else: seen["pos"] += 1; ok("(V6) slot call: --exercises=test/test_run.c names cut_at_value_ref=run (o->fn may hold cb, outside the walk)")
+
+# (V7) a reached helper in another test file hands on a function value (CR #1030)
+HELPER = {"src/lib.c": "int cb_h(int x)\n{\n    return x * 2;\n}\nvoid reg_h(int (*f)(int))\n{\n    (void)f;\n}\n",
+          "test/helpers.c": "int cb_h(int x);\nvoid reg_h(int (*f)(int));\nvoid setup_h(void)\n{\n    reg_h(cb_h);\n}\n",
+          "test/test_a.c": "void setup_h(void);\nint test_a(void)\n{\n    setup_h();\n    return 0;\n}\n"}
+a = run(fixture("helper-cut", HELPER), ["--exercises=test/test_a.c", "--legend=compact"])
+e = check_exercises_cut(a, "setup_h")
+if e: no("(V7) test helper: %s | root %s" % ("; ".join(e), root_open(a)[:400]))
+else: seen["pos"] += 1; ok("(V7) test helper: --exercises=test/test_a.c names cut_at_value_ref=setup_h (it passes cb_h)")
+
 # (P) premise
 for k in ("pos", "neg", "premise"):
     if seen[k] == 0: no("(P) %s answers checked: 0 (vacuous)" % k)
@@ -300,6 +324,7 @@ if {"impact", "exercises", "negative"} <= set(samples):
     }
     xa, xcut = samples["exercises"]
     mut["exercises: cut attribute dropped"] = (check_exercises_cut, re.sub(r' cut_at_value_ref="[^"]*"', "", xa), xcut)
+    mut["exercises: cut renamed"] = (check_exercises_cut, re.sub(r' cut_at_value_ref="[^"]*"', ' cut_at_value_ref="unrelated_name"', xa), xcut)
     na, nof = samples["negative"]
     mut["negative: a cut added"] = (lambda d, o: check_no_cut(d, covered_of=o), na.replace("<impact ", '<impact cut_at_value_ref="x" ', 1), nof)
     for label, (fn, doc, arg) in mut.items():

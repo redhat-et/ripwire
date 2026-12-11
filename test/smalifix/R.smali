@@ -12,3 +12,16 @@
     .annotation runtime Ljava/lang/Deprecated;
     .end annotation
 .end method
+
+# abstract with a comment before .end method: a comment is no statement, so it stays bodyless (CR #1030).
+
+.method public abstract noted()V
+    # implemented by subclasses
+.end method
+
+# a comment before the first statement: still a body, which starts at that comment as before.
+
+.method public lead()V
+    # say nothing
+    return-void
+.end method

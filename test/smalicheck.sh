@@ -6,7 +6,8 @@
 #                 addTwo invokes Lcom/example/A; -> addOne(I)I (spaces around ->).
 #   Decoy.smali — Lcom/example/Decoy;->addOne(I)I, which must not receive that edge.
 #   R.smali     — Lcom/example/R; with an abstract run()V: a method with no statements stays bodyless;
-#                 and an abstract tagged()V whose only child after the signature is an .annotation block.
+#                 and an abstract tagged()V whose only child after the signature is an .annotation block;
+#                 an abstract noted()V holding only a comment (bodyless); lead()V, a comment then return-void (bodied).
 #
 # Indexed names keep the class and the JVM descriptor, so <init> stays intact and a
 # bare addOne does not collide across classes. Fields, const-string, switches,
@@ -118,6 +119,15 @@ grep -q 'decl_only="1"' "$TMP/defs_run" \
 grep -q 'decl_only="1"' "$TMP/defs_tagged" \
     && ok "body span: the abstract tagged()V (an .annotation block, no statements) stays bodyless" \
     || no "body span: tagged()V's .annotation block read as its body: $( grep -o '<d [^>]*>' "$TMP/defs_tagged" )"
+# CR #1030: a comment alone after the signature is no body; a comment before a statement still starts one
+"$BIN" "$FIX" --no-cache --defs='Lcom/example/R;->noted()V' >"$TMP/defs_noted" 2>&1
+"$BIN" "$FIX" --no-cache --defs='Lcom/example/R;->lead()V' >"$TMP/defs_lead" 2>&1
+if [ "$( grep -c '<d n=' "$TMP/defs_noted" )" -ne 1 ]; then no "body span: premise — --defs noted()V holds no one definition row"
+elif grep -q 'decl_only="1"' "$TMP/defs_noted"; then ok "body span: the abstract noted()V (a comment, no statements) stays bodyless"
+else no "body span: noted()V's comment read as its body: $( grep -o '<d [^>]*>' "$TMP/defs_noted" )"; fi
+if [ "$( grep -c '<d n=' "$TMP/defs_lead" )" -ne 1 ]; then no "body span: premise — --defs lead()V holds no one definition row"
+elif ! grep -q 'decl_only=' "$TMP/defs_lead" && grep -q 'sig=".method public lead()V"' "$TMP/defs_lead"; then ok "body span: lead()V (a comment, then return-void) has a body, its signature stopping at the comment"
+else no "body span: lead()V: $( grep -o '<d [^>]*>' "$TMP/defs_lead" )"; fi
 
 echo
 echo "=== naming: the pack does not judge a class->signature key as one identifier ==="

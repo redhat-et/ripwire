@@ -271,23 +271,34 @@ fi
 # 2^44 - 1 MiB, does not wrap; it must leave the pool uncut, or the arm could not tell a wrap from a cap. The refused
 # resolve knob is uncapped, exactly like the control; the seam falls back to the machine's own reading, which may
 # legitimately differ from the control, so there the arm asks only that the pool is not cut to one by memory.
-wrapline() {   # $1 = the variable, $2 = its value -> "n=<N> cap=<term>" from the resolve_workers stats line
-  env "$1=$2" RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>"$tmp/l.err" >/dev/null
+wrapline() {   # $1 = the variable, $2 = its value -> "n=<N> cap=<term>" from the resolve_workers stats line; "RC=<n>" when the
+               # run failed (CR #1030: the line is printed before the workers run, so a later failure still printed it)
+  local rc
+  if [ -n "$1" ]; then env "$1=$2" RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>"$tmp/l.err" >/dev/null; rc=$?
+  else RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>"$tmp/l.err" >/dev/null; rc=$?; fi
+  [ "$rc" -eq 0 ] || { printf 'RC=%s' "$rc"; return; }
   sed -n 's/.*resolve_workers n=\([0-9]*\).*\(cap=[a-z]*\).*/n=\1 \2/p' "$tmp/l.err" | head -1
 }
+# the machine's own reading (no knob): a refused seam falls back to it, and when it alone cuts the pool to one by memory, a
+# wrap to 1 MiB is indistinguishable from the correct answer (CR #1030), so the seam arm is not judged then
+own=$( wrapline "" "" )
 judged=0
 for spec in RIPWIRE_RESOLVE_MEMORY_MB:17592186044416 RIPWIRE_TEST_MEM_AVAILABLE_MB:17592186044417; do
   knob=${spec%%:*}; big=${spec#*:}
   ctl=$( wrapline "$knob" 17592186044415 )
   wrap=$( wrapline "$knob" "$big" )
   wraperr=$( cat "$tmp/l.err" )
+  if [ "$knob" = RIPWIRE_TEST_MEM_AVAILABLE_MB ] && [ "$own" = "n=1 cap=memory" ]; then
+    note "skip (L) $knob: this machine's own reading already cuts the pool to one by memory ('$own'), so the seam's fallback cannot show a wrap here"
+    continue
+  fi
   case "$ctl" in
-    n=1\ *|*cap=memory*|"")
+    RC=*|n=1\ *|*cap=memory*|"")
       bad "(L) premise: the control $knob=17592186044415 gave '${ctl:-<no line>}' — the pool must be uncut there, or a wrap is invisible"
       continue ;;
   esac
   judged=$(( judged + 1 ))
-  if [ -z "$wrap" ] || [ "$wrap" = "n=1 cap=memory" ] || { [ "$knob" = RIPWIRE_RESOLVE_MEMORY_MB ] && [ "$wrap" != "$ctl" ]; }; then
+  if [ -z "$wrap" ] || [ "${wrap#RC=}" != "$wrap" ] || [ "$wrap" = "n=1 cap=memory" ] || { [ "$knob" = RIPWIRE_RESOLVE_MEMORY_MB ] && [ "$wrap" != "$ctl" ]; }; then
     bad "(L) $knob=$big gave '${wrap:-<no line>}', the control '$ctl' — the MiB count wrapped to a tiny budget"
   elif [ "$knob" = RIPWIRE_RESOLVE_MEMORY_MB ] && ! printf '%s\n' "$wraperr" | grep -q "ignoring $knob=\"$big\""; then
     bad "(L) $knob=$big was not refused with the knob's one stderr line"
@@ -295,7 +306,7 @@ for spec in RIPWIRE_RESOLVE_MEMORY_MB:17592186044416 RIPWIRE_TEST_MEM_AVAILABLE_
     note "ok (L) $knob=$big does not wrap: '$wrap' (control '$ctl')"
   fi
 done
-[ "$judged" = 2 ] || bad "(L) judged $judged of 2 knobs — no vacuous pass"
+[ "$judged" -ge 1 ] || bad "(L) judged $judged knobs — no vacuous pass"
 
 if [ "$fail" = 0 ]; then
   echo "resolveworkercheck: PASS"
