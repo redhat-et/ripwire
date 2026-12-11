@@ -29,13 +29,18 @@
 // issue-signal table in the sprint notes): a code-shaped token one file defines points at an edited file about 40% of the
 // time, 15% at 2-5 files, under 5% past that. BM25's own IDF is far flatter than that curve, so it is not left to carry it alone.
 //
-// LEAD VIEW. The same long task is also ranked by its LEAD SEGMENT alone (the text before the first markdown structure
-// marker, else its first kFusionLeadChars bytes cut at a word): an issue states its subject first and the template, the
-// environment dump and the narrative after it dilute that statement. The two prose rankings are fused by reciprocal rank,
-// 1 / ( k + rank ) summed over the views a symbol scores in, and mapped back onto the prose score scale (the top fused
-// symbol keeps the top prose score), so every later stage reads the scale it always read. Measured on the sprint's train
-// half with the frozen binary (sprint notes, Lane 11): row-level RRF of the default answer with the lead-only answer.
-// RIPWIRE_FUSION_LEAD="<leadChars>,<rrfK>" overrides the two constants; "0,0" turns the lead view off.
+// THREE VIEWS (the default-on part). The same long task is ranked three times by the SAME subtoken+body ranker: whole, with
+// its English function words removed, and by its LEAD SEGMENT alone (the text before the first markdown structure marker
+// within kFusionLeadChars bytes, else its first sentence, else that many bytes cut at a word). An issue states its subject
+// first; the template, the environment dump and the narrative after it dilute that statement. The three rankings are fused
+// by reciprocal rank, weight / ( k + rank ) summed over the views a symbol scores in, weights 1 : 1 : 2 and k = 60, and
+// mapped back onto the prose score scale (the top fused symbol keeps the top prose score), so every later stage, the
+// mention anchor first among them, reads the scale it always read. The form and constants are the ones measured on the
+// sprint's train half with the frozen binary (sprint notes, Lane 11: row-level RRF of the three answers), not tuned here.
+// RIPWIRE_FUSION_LEAD="<leadChars>,<rrfK>,<leadWeight>" overrides them; "0,0,0" turns the views off.
+//
+// NAME BLEND (experimental, default OFF: RIPWIRE_FUSION defaults to 0,0,0). Everything above this paragraph about the
+// name-exact blend describes what RIPWIRE_FUSION="50,10,50" turns on; it was simulated, never measured in a ripwire run.
 //
 // GATE. Only when the routed ranker is subtoken+body AND the task has at least kFusionMinContentWords non-stopword
 // words AND at least one code-like token. A short ordinary query (every in-repo eval row, every routing-eval row) has
@@ -51,6 +56,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -59,15 +65,16 @@
 namespace rw
 {
 
-inline constexpr std::size_t kFusionMinContentWords = 24;    // below this the task is a query, not an issue: the router owns it
+inline constexpr std::size_t kFusionMinContentWords = 40;    // below this the task is a query, not an issue: the router owns it
 inline constexpr std::size_t kFusionMaxTokens       = 32;    // distinct code-like tokens read, in task order
 inline constexpr std::size_t kFusionMinTokenBytes   = 3;     // `os`, `np`, `id` name nothing worth a blend
-inline constexpr std::size_t kFusionDefaultBetaPct  = 50;    // fused prose multiplier at n == 1 is ( 1 + beta )
-inline constexpr std::size_t kFusionDefaultGammaPct = 10;    // name-only floor, as a share of the top prose score
-inline constexpr std::size_t kFusionDefaultScopePct = 50;    // a member of a named scope: this share of beta, no floor
+inline constexpr std::size_t kFusionDefaultBetaPct  = 0;     // fused prose multiplier at n == 1 is ( 1 + beta )
+inline constexpr std::size_t kFusionDefaultGammaPct = 0;     // name-only floor, as a share of the top prose score
+inline constexpr std::size_t kFusionDefaultScopePct = 0;     // a member of a named scope: this share of beta, no floor
 inline constexpr float       kFusionRarityHalfDf    = 4.f;   // defining files past the first at which a name's evidence halves
 inline constexpr std::size_t kFusionMaxPct          = 400;
-inline constexpr std::size_t kFusionLeadChars       = 100;   // the lead segment's length when no structure marker ends it sooner
+inline constexpr std::size_t kFusionLeadChars       = 200;   // the lead segment's cap when no structure marker or sentence ends it sooner
+inline constexpr std::size_t kFusionLeadWeight      = 2;     // the lead view's reciprocal-rank weight; the other two views weigh 1
 inline constexpr std::size_t kFusionLeadMinChars    = 20;    // a marker before this is the task's own opening, not the end of its lead
 inline constexpr std::size_t kFusionRrfK            = 60;    // the reciprocal-rank constant   // env values past this are OFF, never a clamp-and-guess
 
@@ -79,10 +86,12 @@ struct NameProseFusion
     float                    gamma = 0.f;
     float                    scope = 0.f;   // a named-scope member's n, as a share of a name hit's
     std::string_view         lead;          // the task's lead segment (a view into the task); empty = no lead view
-    std::size_t              rrfK  = 0;
+    std::string              noStopTask;    // the task without its English function words; empty = no such view
+    std::size_t              rrfK       = 0;
+    std::size_t              leadWeight = 0;
     bool                     nameOn() const noexcept { return !codeTokens.empty() && ( beta > 0.f || gamma > 0.f ); }
-    bool                     leadOn() const noexcept { return !lead.empty() && rrfK > 0; }
-    bool                     on() const noexcept { return nameOn() || leadOn(); }
+    bool                     viewsOn() const noexcept { return rrfK > 0 && ( !lead.empty() || !noStopTask.empty() ); }
+    bool                     on() const noexcept { return nameOn() || viewsOn(); }
 };
 
 namespace rankfusion_detail
@@ -128,19 +137,57 @@ inline std::array<std::size_t, 3> fusionEnvValues( const char* name, std::size_t
     return vals;
 }
 
+// is `word` (punctuation at either end ignored, case ignored) an English function word? Only an all-letter word can be one,
+// so `is_valid`, `in()` and `--for` are never dropped.
+inline bool isProseStopword( std::string_view word ) noexcept
+{
+    static constexpr std::string_view kStop[] = {
+        "the", "a", "an", "is", "are", "was", "were", "be", "been", "being", "am", "to", "of", "in", "for", "on", "with", "at", "by", "from",
+        "as", "into", "about", "and", "or", "but", "if", "then", "than", "so", "that", "this", "these", "those", "it", "its", "i", "we", "you",
+        "they", "he", "she", "my", "our", "your", "their", "me", "us", "them", "do", "does", "did", "done", "have", "has", "had", "having",
+        "will", "would", "can", "could", "should", "may", "might", "must", "shall", "not", "no", "there", "here", "when", "where", "which",
+        "what", "who", "how", "why", "also", "just", "very", "some", "any", "all", "each", "only", "such", "both", "more", "most", "other",
+        "same", "too", "please", "thanks", "hi", "hello" };
+    const auto isLetter = []( char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ); };
+    while( !word.empty() && !isLetter( word.front() ) && !namesplit::isIdentChar( word.front() ) )
+    {
+        word.remove_prefix( 1 );
+    }
+    while( !word.empty() && !isLetter( word.back() ) && !namesplit::isIdentChar( word.back() ) )
+    {
+        word.remove_suffix( 1 );
+    }
+    if( word.empty() || !std::all_of( word.begin(), word.end(), isLetter ) )
+    {
+        return false;
+    }
+    return std::any_of( std::begin( kStop ), std::end( kStop ), [ & ]( std::string_view stop ) noexcept { return equalsLowerAscii( word, stop ); } );
+}
+
 // The lead segment of a long task: the text before its first markdown structure marker (a heading, a fence, bold, an HTML
-// comment, a task-list box) when that lies in [ kFusionLeadMinChars, maxChars ], else the first maxChars bytes cut back to a
-// whole word. Empty when the task is not meaningfully longer than its own lead.
+// comment, a task-list box) within maxChars, else its first sentence, else the first maxChars bytes cut back to a whole
+// word. Empty when the task is not meaningfully longer than its own lead.
 inline std::string_view leadSegment( std::string_view task, std::size_t maxChars )
 {
     static constexpr std::string_view kMarkers[] = { " ##", " ```", " **", " <!--", " - [" };
     std::size_t cut = std::min( maxChars, task.size() );
+    bool              marked = false;
     for( const std::string_view marker : kMarkers )
     {
         const std::size_t at = task.find( marker, kFusionLeadMinChars );
         if( at != std::string_view::npos && at < cut )
         {
-            cut = at;
+            cut    = at;
+            marked = true;
+        }
+    }
+    static constexpr std::string_view kSentenceEnds[] = { ". ", "? ", "! " };
+    for( const std::string_view stop : kSentenceEnds )
+    {
+        const std::size_t at = marked ? std::string_view::npos : task.find( stop, kFusionLeadMinChars );
+        if( at != std::string_view::npos && at + 1 < cut )
+        {
+            cut = at + 1;   // keep the stop itself, cut at the space after it
         }
     }
     while( cut > 0 && cut < task.size() && task[cut] != ' ' && task[cut - 1] != ' ' )
@@ -249,8 +296,10 @@ inline NameProseFusion nameProseFusionFor( std::string_view task )
     NameProseFusion fusion;
     const auto [ betaPct, gammaPct, scopePct ] =
         rankfusion_detail::fusionEnvValues( "RIPWIRE_FUSION", 3, { kFusionDefaultBetaPct, kFusionDefaultGammaPct, kFusionDefaultScopePct } );
-    const auto [ leadChars, rrfK, leadUnused ] = rankfusion_detail::fusionEnvValues( "RIPWIRE_FUSION_LEAD", 2, { kFusionLeadChars, kFusionRrfK, 0 } );
-    static_cast<void>( leadUnused );
+    const auto [ leadChars, rrfK, leadWeight ] =
+        rankfusion_detail::fusionEnvValues( "RIPWIRE_FUSION_LEAD", 3, { kFusionLeadChars, kFusionRrfK, kFusionLeadWeight } );
+    std::string noStop;
+    bool        droppedStop = false;
     std::size_t              contentWords = 0;
     std::vector<std::string> seenLower;
     std::string              tokens;
@@ -261,6 +310,15 @@ inline NameProseFusion nameProseFusionFor( std::string_view task )
             continue;
         }
         ++contentWords;
+        if( rankfusion_detail::isProseStopword( w ) )
+        {
+            droppedStop = true;
+        }
+        else
+        {
+            noStop += noStop.empty() ? "" : " ";
+            noStop += w;
+        }
         if( w.find( "://" ) == std::string_view::npos )
         {
             rankfusion_detail::collectCodeLikeRuns( w, seenLower, tokens );
@@ -270,10 +328,15 @@ inline NameProseFusion nameProseFusionFor( std::string_view task )
     {
         return fusion;
     }
-    if( leadChars > 0 && rrfK > 0 )
+    if( rrfK > 0 )
     {
-        fusion.lead = rankfusion_detail::leadSegment( task, leadChars );
-        fusion.rrfK = rrfK;
+        fusion.rrfK       = rrfK;
+        fusion.leadWeight = leadWeight;
+        fusion.lead       = ( leadChars > 0 && leadWeight > 0 ) ? rankfusion_detail::leadSegment( task, leadChars ) : std::string_view{};
+        if( droppedStop && !noStop.empty() )
+        {
+            fusion.noStopTask = std::move( noStop );
+        }
     }
     if( !tokens.empty() && ( betaPct > 0 || gammaPct > 0 ) )
     {
@@ -286,34 +349,38 @@ inline NameProseFusion nameProseFusionFor( std::string_view task )
     return fusion;
 }
 
-// Reciprocal-rank fusion of the whole-task prose score (`lensRank`) with the lead-segment prose score (`leadRank`), written
-// back into `lensRank` on its own scale: the top fused symbol keeps the top prose score. Returns the symbols it re-scored;
-// 0 means the vector is byte-identical to what it was.
-inline std::uint32_t applyLeadViewFusion( std::vector<float>& lensRank, const std::vector<float>& leadRank, std::size_t rrfK )
+// Reciprocal-rank fusion of the whole-task prose score (`lensRank`, weight 1) with the same ranker's score over the task minus
+// its function words (`stopRank`, weight 1) and over its lead segment (`leadRank`, weight `leadWeight`), written back into
+// `lensRank` on its own scale: the top fused symbol keeps the top prose score. An EMPTY view vector is a view the task does
+// not have. Returns the symbols it re-scored; 0 means the vector is byte-identical to what it was.
+inline std::uint32_t applyViewFusion( std::vector<float>& lensRank, const std::vector<float>& stopRank, const std::vector<float>& leadRank,
+                                      std::size_t rrfK, std::size_t leadWeight )
 {
-    if( rrfK == 0 || lensRank.empty() || leadRank.size() != lensRank.size() )
+    const bool hasStop = stopRank.size() == lensRank.size();
+    const bool hasLead = leadRank.size() == lensRank.size() && leadWeight > 0;
+    if( rrfK == 0 || lensRank.empty() || ( !hasStop && !hasLead ) )
     {
         return 0;
     }
     float proseTop = 0.f;
-    float leadTop  = 0.f;
-    for( std::size_t i = 0; i < lensRank.size(); ++i )
+    for( const float v : lensRank )
     {
-        proseTop = std::max( proseTop, lensRank[i] );
-        leadTop  = std::max( leadTop, leadRank[i] );
+        proseTop = std::max( proseTop, v );
     }
-    if( !( proseTop > 0.f ) || !( leadTop > 0.f ) )
+    if( !( proseTop > 0.f ) )
     {
-        return 0;   // one view scored nothing: there is nothing to fuse, the other stands as it was
+        return 0;   // the whole task scored nothing: there is no scale to map a fused ranking onto
     }
     const std::vector<std::uint32_t> wholeRanks = rankfusion_detail::positiveRanks( lensRank );
-    const std::vector<std::uint32_t> leadRanks  = rankfusion_detail::positiveRanks( leadRank );
+    const std::vector<std::uint32_t> stopRanks  = hasStop ? rankfusion_detail::positiveRanks( stopRank ) : std::vector<std::uint32_t>{};
+    const std::vector<std::uint32_t> leadRanks  = hasLead ? rankfusion_detail::positiveRanks( leadRank ) : std::vector<std::uint32_t>{};
     const auto reciprocal = [ & ]( std::uint32_t rank ) noexcept { return rank == 0 ? 0.0 : 1.0 / double( rrfK + rank ); };
     std::vector<double> fused( lensRank.size(), 0.0 );
     double              fusedTop = 0.0;
     for( std::size_t i = 0; i < lensRank.size(); ++i )
     {
-        fused[i] = reciprocal( wholeRanks[i] ) + reciprocal( leadRanks[i] );
+        fused[i] = reciprocal( wholeRanks[i] ) + ( hasStop ? reciprocal( stopRanks[i] ) : 0.0 )
+                   + ( hasLead ? double( leadWeight ) * reciprocal( leadRanks[i] ) : 0.0 );
         fusedTop = std::max( fusedTop, fused[i] );
     }
     std::uint32_t touched = 0;
@@ -417,7 +484,7 @@ inline std::uint32_t applyNameProseFusion( const IngestResult& ing, const NamePr
 
 inline std::string nameProseFusionNote( std::uint32_t leadFused, std::uint32_t nameFused )
 {
-    return " [view fusion: " + std::to_string( leadFused ) + " symbols ranked by reciprocal-rank fusion of the whole task with its lead segment; "
+    return " [view fusion: " + std::to_string( leadFused ) + " symbols ranked by reciprocal-rank fusion of the whole task, the task minus its function words and its lead segment; "
            + std::to_string( nameFused ) + " whose name or enclosing scope the task spells as code had that name evidence blended in]";
 }
 

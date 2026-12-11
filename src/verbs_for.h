@@ -268,11 +268,14 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     // NAME-PROSE FUSION (rankfusion.h): after the R4 capture above (the honesty signal reads the prose evidence alone) and before
     // the mention anchor, whose ceiling is then the fused top score.
     std::uint32_t leadFused = 0;
-    if( fusion.leadOn() )
+    if( fusion.viewsOn() )
     {
-        const std::vector<float> leadRank = lexicalScoresTiered( ing, g.outOff, g.outTargets, fusion.lead, /*pruneTopK=*/0, nullptr, &tierMul, 0, kForBasenameFieldW,
-                                                                 {}, nullptr, statsOutPtr );
-        leadFused = applyLeadViewFusion( lensRank, leadRank, fusion.rrfK );
+        const auto viewScores = [ & ]( std::string_view view )
+        {
+            return view.empty() ? std::vector<float>{}
+                                : lexicalScoresTiered( ing, g.outOff, g.outTargets, view, /*pruneTopK=*/0, nullptr, &tierMul, 0, kForBasenameFieldW, {}, nullptr, statsOutPtr );
+        };
+        leadFused = applyViewFusion( lensRank, viewScores( fusion.noStopTask ), viewScores( fusion.lead ), fusion.rrfK, fusion.leadWeight );
     }
     const std::uint32_t nameFused = applyNameProseFusion( ing, fusion, &tierMul, lensRank );
 
