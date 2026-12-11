@@ -17,6 +17,7 @@
 #include "memberowner.h"   // QUALNAME-1: MemberOwners — the <d> row folds a member's sc= into n="Owner.name"
 #include "graph.h"     // H6/F2: definitionCountOfName — the ONE resolver behind --lego's defs= single-pick disclosure
 #include "langfacts.h"   // #404: langFacts(l).legoContract — which type definitions' --lego <m> contract is read
+#include "decoratorrun.h"   // #1031: decoratorRunStart — docCommentBefore( src, Symbol ) reads past attribute lines
 #include "graphlegend.h"   // R-E fix (2026-08-19): rw::rootRelPathsLegend — the ONE root= definition
 #include "lintrules.h"   // §P9.4: langOfPath / dependencyCapableMask — packDeps' dep_files= denominator
 #include "langfacts.h"   // index-alias-const: LangFacts::aliasTargetDefs picks the C++ alias clause over the Go named-type one
@@ -5066,6 +5067,24 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
     return doc.substr( b0, b1 - b0 );
 }
 
+// #1031: the doc comment of a definition, read past the attribute and decorator lines between it and the definition (Rust
+// `/// doc` above `#[derive( .. )]`, TypeScript `/** doc */` above `@Component({ .. })` over several lines). The comment
+// directly above wins; else the comment above the run of attributes (decoratorrun.h, in the language's DecoratorForm). Every
+// surface that shows a doc reads it here, so they all show the same one.
+inline std::string docCommentBefore( const std::string& src, const Symbol& s )
+{
+    std::string doc = docCommentBefore( src, s.sigStartByte );
+    if( doc.empty() )
+    {
+        const std::size_t top = decoratorRunStart( src, s.sigStartByte, langFacts( s.lang ).decoratorForm );
+        if( top < lineStartAt( src, s.sigStartByte ) )
+        {
+            doc = docCommentBefore( src, top );
+        }
+    }
+    return doc;
+}
+
 // --compress (P2-B): strip block comments /* … */ and line comments // … from a body string, while
 // preserving comment-like text that appears INSIDE string or char literals.  Also collapses runs of
 // 3+ blank (whitespace-only) lines down to a single blank line, and drops leading-whitespace-only lines
@@ -6983,7 +7002,7 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
                 const SigRowFacts rowFacts{ metrics, fanIn, qbuf, pure, globalRank, topRowNext, spelling.elideZeroMetrics, &sigOwners };
                 std::string head = sigRowHead( ing, id, rowFacts, esc, rootArg );   // d1: rank fact (ladder path)
 
-                std::string doc = docCommentBefore( src, a );
+                std::string doc = docCommentBefore( src, s );
                 redactInPlace( doc, redact );
                 const bool hadDoc = !doc.empty();
                 if( globalRank > kForDocExcerptRankCount )
@@ -7353,7 +7372,7 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
             // identity (n=/id=) + descriptive facts (cx=complexity, ccx=cognitive, in=reuse-count, Q3 lens, pure)
             // d1: rank 0 = non-lens serving — r= (and P7's p=) absent by contract.
             std::string row = sigRowHead( ing, id, SigRowFacts{ metrics, fanIn, qbuf, pure, /*rank=*/0u, {}, false, &sigOwners }, esc, rootArg );
-            std::string doc = docCommentBefore( src, a );   // L2: the human-written intent, if any
+            std::string doc = docCommentBefore( src, s );   // L2: the human-written intent, if any
             redactInPlace( doc, redact );                    // a doc-comment body can hold a pasted secret
             if( !doc.empty() ) { row += "<doc>";  row += escapeXml( doc, esc );  row += "</doc>";  used += doc.size() + 12; }
             row += escapeXml( sig, esc );
@@ -13090,7 +13109,7 @@ inline std::size_t collectJsonSigEntries( const IngestResult& ing, const std::ve
             }
             const bool pureSig = pureFromSig( sig, s.lang ) && !( lens.impure && id < lens.impure->size() && (*lens.impure)[id] );
 
-            std::string doc = docCommentBefore( src, a );
+            std::string doc = docCommentBefore( src, s );
             redactInPlace( doc, redact );                   // §B0: same seam, same order as the XML sibling (:1586)
             const bool hadDoc = !doc.empty();
             if( lens.rankAdaptivePayload )
