@@ -1,0 +1,256 @@
+#pragma once
+
+// querytemplate.h — strip issue-TEMPLATE scaffolding out of a long pasted --for query. A pure pre-pass over
+// the query text: no corpus, no I/O, no scores.
+//
+// A pasted issue often spends most of its bytes on the tracker's own form rather than on the problem: a
+// checklist of ticked `- [x] I have searched …` boxes, `<!-- instructions to the reporter -->` comments, and
+// an environment collector's dump of version numbers. None of that names the code to change, and the
+// repository's OWN meta files (the issue template, the contributing guide, the env-collector script) are
+// written in exactly that vocabulary — so left in, the form outranks the problem.
+//
+// queryshape.h answers "is this text form-shaped" (a verdict the document tier reads). This header answers
+// the other half: "which BYTES of it are form", and returns the query without them. It is deliberately
+// STRUCTURAL — markdown markers and number density, never a vocabulary of template phrases — so it carries
+// no natural-language or tracker-specific word list and cannot be fitted to one project's template.
+//
+// The text is cut into segments at four inline markers (inline, because callers routinely collapse the
+// query's newlines to spaces, so "at a line start" is not something this pass may rely on):
+//   <!-- … -->        a comment                    → dropped (unterminated: to the end of the text)
+//   - [ ] / - [x]     a task-list item             → dropped, up to the next marker
+//   # … ######        a heading, opening a section → dropped only when it is a bare label whose whole
+//                                                    section was dropped (a checklist's own heading)
+//   ``` … ```         a fenced block               → kept, unless it is a version dump (below)
+// and any segment after the first that is DENSE in version-shaped numbers (`1.2`, `3.10.12`) is a
+// collector dump and is dropped. The first segment — the title, by construction of an issue paste — is
+// never dropped.
+//
+// CONSERVATISM: the pass does nothing at all (returns empty → the caller keeps its own bytes) unless the
+// query is long AND at least one segment was dropped, so a short or marker-free query ranks byte-for-byte
+// as before. It also refuses to return a remainder too short to be a query.
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rw
+{
+namespace querytemplate
+{
+
+inline constexpr std::size_t kMinQueryBytes    = 200;   // shorter than this is a phrase, not a pasted issue
+inline constexpr std::size_t kMinKeptBytes     = 12;    // a remainder under this is no query — keep the original
+inline constexpr std::size_t kMinVersionTokens = 4;     // a dump lists several versions, a sentence names one or two
+inline constexpr std::size_t kWordsPerVersion  = 10;    // … and at least one word in ten is such a number
+inline constexpr std::size_t kMaxLabelWords    = 16;    // a heading segment longer than this carries section prose
+
+enum class SegKind : std::uint8_t { Text, Heading, Checkbox, Comment, Fence };
+
+struct Segment
+{
+    SegKind     kind  = SegKind::Text;
+    std::size_t begin = 0;
+    std::size_t end   = 0;
+    bool        drop  = false;
+};
+
+namespace detail
+{
+
+inline bool isSpace( char c ) noexcept { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+inline bool isDigit( char c ) noexcept { return c >= '0' && c <= '9'; }
+
+inline bool atTokenStart( std::string_view t, std::size_t i ) noexcept { return i == 0 || isSpace( t[i - 1] ); }
+inline bool atTokenEnd( std::string_view t, std::size_t i ) noexcept { return i >= t.size() || isSpace( t[i] ); }
+
+// `- [ ]` / `- [x]` / `* [X]` as a token of its own → the marker's length, else 0.
+inline std::size_t checkboxAt( std::string_view t, std::size_t i ) noexcept
+{
+    constexpr std::size_t kLen = 5;
+    if( i + kLen > t.size() || !atTokenStart( t, i ) || !atTokenEnd( t, i + kLen ) )
+    {
+        return 0;
+    }
+    const bool bullet = ( t[i] == '-' || t[i] == '*' ) && t[i + 1] == ' ' && t[i + 2] == '[' && t[i + 4] == ']';
+    const bool mark   = t[i + 3] == ' ' || t[i + 3] == 'x' || t[i + 3] == 'X';
+    return ( bullet && mark ) ? kLen : 0;
+}
+
+// A run of 1..6 `#` as a token of its own → its length, else 0.
+inline std::size_t headingAt( std::string_view t, std::size_t i ) noexcept
+{
+    if( t[i] != '#' || !atTokenStart( t, i ) )
+    {
+        return 0;
+    }
+    std::size_t n = 0;
+    while( i + n < t.size() && t[i + n] == '#' )
+    {
+        ++n;
+    }
+    return ( n <= 6 && i + n < t.size() && isSpace( t[i + n] ) ) ? n : 0;
+}
+
+// The end of a bracketed span opened at `i` (`open` is there): just past the next `close`, or the end of the text.
+inline std::size_t spanEnd( std::string_view t, std::size_t i, std::string_view open, std::string_view close ) noexcept
+{
+    const std::size_t e = t.find( close, i + open.size() );
+    return e == std::string_view::npos ? t.size() : e + close.size();
+}
+
+inline std::size_t wordCount( std::string_view s ) noexcept
+{
+    std::size_t words = 0;
+    for( std::size_t i = 0; i < s.size(); ++i )
+    {
+        words += ( !isSpace( s[i] ) && atTokenStart( s, i ) ) ? 1u : 0u;
+    }
+    return words;
+}
+
+// digits '.' digits — `2.3`, the head of `3.10.12`; counted non-overlapping, left to right.
+inline std::size_t versionTokenCount( std::string_view s ) noexcept
+{
+    std::size_t count = 0;
+    for( std::size_t i = 0; i < s.size(); )
+    {
+        if( !isDigit( s[i] ) )
+        {
+            ++i;
+            continue;
+        }
+        std::size_t j = i;
+        while( j < s.size() && isDigit( s[j] ) )
+        {
+            ++j;
+        }
+        if( j + 1 < s.size() && s[j] == '.' && isDigit( s[j + 1] ) )
+        {
+            ++count;
+            ++j;
+            while( j < s.size() && isDigit( s[j] ) )
+            {
+                ++j;
+            }
+        }
+        i = j;
+    }
+    return count;
+}
+
+inline bool isVersionDump( std::string_view s ) noexcept
+{
+    const std::size_t versions = versionTokenCount( s );
+    return versions >= kMinVersionTokens && versions * kWordsPerVersion >= wordCount( s );
+}
+
+inline std::vector<Segment> segment( std::string_view t )
+{
+    std::vector<Segment> segs;
+    SegKind              kind  = SegKind::Text;
+    std::size_t          start = 0;
+    const auto cut = [&]( std::size_t end, SegKind next )
+    {
+        if( end > start )
+        {
+            segs.push_back( { kind, start, end, false } );
+        }
+        kind  = next;
+        start = end;
+    };
+    for( std::size_t i = 0; i < t.size(); )
+    {
+        const bool fence   = t.substr( i, 3 ) == "```";
+        const bool comment = !fence && t.substr( i, 4 ) == "<!--";
+        if( fence || comment )
+        {
+            const std::size_t end = fence ? spanEnd( t, i, "```", "```" ) : spanEnd( t, i, "<!--", "-->" );
+            cut( i, fence ? SegKind::Fence : SegKind::Comment );
+            cut( end, SegKind::Text );
+            i = end;
+            continue;
+        }
+        const std::size_t box  = checkboxAt( t, i );
+        const std::size_t head = box == 0 ? headingAt( t, i ) : 0;
+        if( box + head > 0 )
+        {
+            cut( i, box > 0 ? SegKind::Checkbox : SegKind::Heading );
+            i += box + head;
+            continue;
+        }
+        ++i;
+    }
+    cut( t.size(), SegKind::Text );
+    return segs;
+}
+
+// Mark what is form: every checkbox item and comment, every later segment that is a version dump, and then
+// every bare heading label whose whole section went. → whether anything was marked.
+inline bool markBoilerplate( std::string_view t, std::vector<Segment>& segs )
+{
+    bool any = false;
+    for( std::size_t i = 0; i < segs.size(); ++i )
+    {
+        Segment& s = segs[i];
+        s.drop = s.kind == SegKind::Checkbox || s.kind == SegKind::Comment
+              || ( i > 0 && isVersionDump( t.substr( s.begin, s.end - s.begin ) ) );
+        any = any || s.drop;
+    }
+    for( std::size_t i = 0; any && i < segs.size(); ++i )
+    {
+        if( segs[i].kind != SegKind::Heading || segs[i].drop )
+        {
+            continue;
+        }
+        std::size_t body = 0, dropped = 0;
+        for( std::size_t j = i + 1; j < segs.size() && segs[j].kind != SegKind::Heading; ++j )
+        {
+            ++body;
+            dropped += segs[j].drop ? 1u : 0u;
+        }
+        const bool bareLabel = wordCount( t.substr( segs[i].begin, segs[i].end - segs[i].begin ) ) <= kMaxLabelWords;
+        segs[i].drop = body > 0 && dropped == body && bareLabel;
+    }
+    return any;
+}
+
+} // namespace detail
+
+// The query with its template scaffolding removed, or EMPTY when the pass does not apply (short query, no
+// form segment found, or nothing worth keeping) — the caller then ranks its own bytes unchanged.
+inline std::string stripBoilerplate( std::string_view query )
+{
+    if( query.size() < kMinQueryBytes )
+    {
+        return {};
+    }
+    std::vector<Segment> segs = detail::segment( query );
+    if( !detail::markBoilerplate( query, segs ) )
+    {
+        return {};
+    }
+    std::string out;
+    out.reserve( query.size() );
+    for( const Segment& s : segs )
+    {
+        if( s.drop )
+        {
+            continue;
+        }
+        if( !out.empty() && !detail::isSpace( out.back() ) && !detail::isSpace( query[s.begin] ) )
+        {
+            out.push_back( ' ' );   // a dropped span must not weld its two neighbours into one word
+        }
+        out.append( query.substr( s.begin, s.end - s.begin ) );
+    }
+    while( !out.empty() && detail::isSpace( out.back() ) )
+    {
+        out.pop_back();
+    }
+    return out.size() >= kMinKeptBytes ? out : std::string{};
+}
+
+} // namespace querytemplate
+} // namespace rw
