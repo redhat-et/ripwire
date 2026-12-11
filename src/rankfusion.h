@@ -72,11 +72,11 @@ inline constexpr std::size_t kFusionDefaultBetaPct  = 0;     // fused prose mult
 inline constexpr std::size_t kFusionDefaultGammaPct = 0;     // name-only floor, as a share of the top prose score
 inline constexpr std::size_t kFusionDefaultScopePct = 0;     // a member of a named scope: this share of beta, no floor
 inline constexpr float       kFusionRarityHalfDf    = 4.f;   // defining files past the first at which a name's evidence halves
-inline constexpr std::size_t kFusionMaxPct          = 400;
+inline constexpr std::size_t kFusionMaxPct          = 400;   // env values past this are OFF, never a clamp-and-guess
 inline constexpr std::size_t kFusionLeadChars       = 200;   // the lead segment's cap when no structure marker or sentence ends it sooner
 inline constexpr std::size_t kFusionLeadWeight      = 2;     // the lead view's reciprocal-rank weight; the other two views weigh 1
 inline constexpr std::size_t kFusionLeadMinChars    = 20;    // a marker before this is the task's own opening, not the end of its lead
-inline constexpr std::size_t kFusionRrfK            = 60;    // the reciprocal-rank constant   // env values past this are OFF, never a clamp-and-guess
+inline constexpr std::size_t kFusionRrfK            = 60;    // the reciprocal-rank constant
 
 struct NameProseFusion
 {
