@@ -126,16 +126,23 @@ std::optional<int> runAffected( const MainDispatch& d )
     return std::nullopt;
 }
 
-// VALUE-REF-STOP (#1027, valuerefs.h valueRefCutForward): where --exercises' walk stops at a function value — a table a reached
-// symbol holds or calls through, a function it stores or passes — over the test's symbols, then the rows in rank order, then the
-// reached symbols the rows leave out (a helper in another test file, CR #1030: its value uses were never read). The walk is the
-// whole forward reach, before the rows drop test paths.
-inline rw::ValueRefCut exercisesValueCut( const rw::IngestResult& ing, const rw::Graph& g, const std::vector<rw::NodeId>& seeds, std::span<const rw::NodeId> show )
+// --exercises' walk order: the test's symbols, then the rows in rank order.
+inline std::vector<rw::NodeId> seedsThenRows( const std::vector<rw::NodeId>& seeds, std::span<const rw::NodeId> show )
 {
-    std::vector<char> inWalk = rw::forwardReach( g, seeds );
-    inWalk.resize( ing.symbols.size(), 0 );
     std::vector<rw::NodeId> order( seeds.begin(), seeds.end() );
     order.insert( order.end(), show.begin(), show.end() );
+    return order;
+}
+
+// VALUE-REF-STOP (#1027, valuerefs.h valueRefCutForward): where --exercises' walk stops at a function value — a table a reached
+// symbol holds or calls through, a function it stores or passes — over `order` (the test's symbols, then the rows in rank order),
+// then the reached symbols the rows leave out (a helper in another test file, CR #1030: its value uses were never read). The walk
+// is the whole forward reach of `order` (the rows lie inside the seeds' reach, so it is the seeds' reach), before the rows drop
+// test paths.
+inline rw::ValueRefCut exercisesValueCut( const rw::IngestResult& ing, const rw::Graph& g, std::vector<rw::NodeId> order )
+{
+    std::vector<char> inWalk = rw::forwardReach( g, order );
+    inWalk.resize( ing.symbols.size(), 0 );
     std::vector<char> listed( ing.symbols.size(), 0 );
     for( const rw::NodeId n : order )
     {
@@ -203,7 +210,7 @@ std::optional<int> runExercises( const MainDispatch& d )
     const auto [ rank, prIters, prConverged ] = rankGraph( g );
     const rw::RankDisclosure prD{ prIters, prConverged, true };   // W2-F: the legend says "PageRank desc" — so disclose the run
     std::sort( show.begin(), show.end(), [ & ]( NodeId a, NodeId b ) { return rank[a] != rank[b] ? rank[a] > rank[b] : a < b; } );
-    const rw::ValueRefCut exCut     = exercisesValueCut( ing, g, sel.seeds, show );   // VALUE-REF-STOP (#1027)
+    const rw::ValueRefCut exCut     = exercisesValueCut( ing, g, seedsThenRows( sel.seeds, show ) );   // VALUE-REF-STOP (#1027)
     const std::string     exCutAttr = rw::valueRefCutField( exCut, rw::valueRefCutName( ing, exCut ), /*json=*/false );
 
     // §P8 / src/pageview.h, THE TRUNCATION VOCABULARY: the symbol listing is the PRIMARY (--limit-windowed)
