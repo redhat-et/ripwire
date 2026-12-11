@@ -237,9 +237,9 @@ done
 #     callers('all') get no suggestion (name("all") does not resolve) where the quotes used to fall away into callers(all);
 #     a bare top-level all still reads as the whole set. Nor is fanin("all",0) hoisted into the every-symbol not() (CodeRabbit #984).
 gt_expr=( 'cx:==2'                    'cx:=2'                    'fanin:==3'                       'fanin:>=0'      'fanin:==0'             'cx:>2'      'all(name("nosuchthing"))' 'and(fanin(all(name("nosuchthing")),0),kind(all,fn))'
-          'callers("all")' "callers('all')" 'and(fanin("all",0),kind(fn))' 'all kind:fn' )
+          'callers("all")' "callers('all')" 'and(fanin("all",0),kind(fn))' 'all kind:fn' 'ccx:>14' 'cognitive:==2' )
 gt_want=( 'not(cx(all,2),cx(all,3))' 'not(cx(all,2),cx(all,3))' 'not(fanin(all,3),fanin(all,4))' 'fanin(all,0)'   'not(all,fanin(all,1))' 'cx(all,3)'  ''                         ''
-          ''               ''               ''                             'and(all,kind(all,fn))' )
+          ''               ''               ''                             'and(all,kind(all,fn))' 'ccx(all,15)' 'not(ccx(all,2),ccx(all,3))' )
 gt_n=0
 for i in "${!gt_expr[@]}"; do
     e="${gt_expr[$i]}"; want="${gt_want[$i]}"
