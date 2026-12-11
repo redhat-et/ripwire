@@ -172,7 +172,7 @@ inline bool applyFilePooling( const IngestResult& ing, std::vector<float>& lensR
 
 // ── sprint073 FILE-EVIDENCE PRIOR (default ON, conceptual route only) ────────────────────────────────────────
 // A file's place in a --for ranking is set by its single best symbol row (a max-pool): one sharp lexical
-// hit outranks a file holding eight moderate ones. This adds a BOUNDED file-level prior to every leading
+// hit outranks a file holding ten moderate ones. This adds a BOUNDED file-level prior to every leading
 // row instead of re-slotting files:
 //
 //   pooled(f) = sum of f's top-M row scores among the leading kFilePriorWindow rows
@@ -190,8 +190,8 @@ inline bool applyFilePooling( const IngestResult& ing, std::vector<float>& lensR
 // RIPWIRE_FILE_PRIOR="<M>,<pct>" overrides the two constants (ablation / tuning); RIPWIRE_NO_FILE_PRIOR=1
 // turns it off (byte-identical to the pre-prior binary).
 inline constexpr std::size_t kFilePriorWindow = 200;   // leading rows that count as evidence; the tail is noise
-inline constexpr std::size_t kFilePriorTopM   = 8;     // rows pooled per file — caps what sheer file size can earn
-inline constexpr std::size_t kFilePriorPct    = 20;    // the bound: max gain as a percentage of the top score
+inline constexpr std::size_t kFilePriorTopM   = 10;    // rows pooled per file — caps what sheer file size can earn
+inline constexpr std::size_t kFilePriorPct    = 15;    // the bound: max gain as a percentage of the top score
 
 inline std::pair<std::size_t, std::size_t> filePriorParams()
 {
