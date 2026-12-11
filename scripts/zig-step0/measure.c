@@ -23,7 +23,9 @@
  *   flags  span_head  line
  * status is clean, error, timeout, read_error, or too_big.
  * flags lists dialect keywords found inside the first top-most ERROR span.
- * path is relative to the corpus root. Rows are sorted by path.
+ * path is relative to the corpus root, with backslash, tab, newline and carriage
+ * return written as \\, \t, \n and \r so a row always has ten fields.
+ * Rows are sorted by path. A row that cannot be written fails the run.
  */
 
 #define _GNU_SOURCE
@@ -57,6 +59,7 @@ static char **      g_paths   = NULL;
 static size_t       g_path_n  = 0;
 static size_t       g_path_cap = 0;
 static int          g_walk_error = 0;
+static int          g_write_error = 0;   /* a row's fprintf failed: the TSV is partial */
 
 static uint64_t mono_ns( void )
 {
@@ -430,12 +433,25 @@ static const char *relative_path( const char *full )
     return full;
 }
 
+/* path with backslash, tab, newline and carriage return escaped (summarize.py reverses it) */
+static int write_path( FILE *out, const char *path )
+{
+    for( const char *c = path; *c != '\0'; ++c )
+    {
+        const char *esc = *c == '\\' ? "\\\\" : *c == '\t' ? "\\t" : *c == '\n' ? "\\n" : *c == '\r' ? "\\r" : NULL;
+        if( ( esc != NULL ? fputs( esc, out ) : fputc( *c, out ) ) == EOF )
+        {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static void write_row( FILE *out, const char *path, uint64_t bytes, const char *status,
                        uint64_t err_bytes, uint32_t err_nodes, uint32_t missing_nodes,
                        const char *first_line, const char *flags, const char *span, const char *line )
 {
-    fprintf( out, "%s\t%llu\t%s\t%llu\t%u\t%u\t%s\t%s\t%s\t%s\n",
-             path,
+    if( write_path( out, path ) != 0 || fprintf( out, "\t%llu\t%s\t%llu\t%u\t%u\t%s\t%s\t%s\t%s\n",
              ( unsigned long long ) bytes,
              status,
              ( unsigned long long ) err_bytes,
@@ -444,13 +460,16 @@ static void write_row( FILE *out, const char *path, uint64_t bytes, const char *
              first_line,
              flags,
              span,
-             line );
+             line ) < 0 )
+    {
+        g_write_error = 1;
+    }
 }
 
 static int measure_one( TSParser *parser, const char *full, uint64_t limit_ns, FILE *out )
 {
     const char *rel = relative_path( full );
-    int         fd = open( full, O_RDONLY );
+    int         fd = open( full, O_RDONLY | O_NONBLOCK );   /* a FIFO put in a file's place must not block before fstat refuses it */
     if( fd < 0 )
     {
         write_row( out, rel, 0, "read_error", 0, 0, 0, "", "", "", "" );
@@ -720,6 +739,22 @@ int main( int argc, char **argv )
     }
     qsort( g_paths, g_path_n, sizeof( *g_paths ), cmp_path );
 
+    /* the output must not be one of the inputs: opening it truncates the file before it is measured */
+    struct stat out_st;
+    if( stat( argv[ 2 ], &out_st ) == 0 )
+    {
+        for( size_t i = 0; i < g_path_n; i++ )
+        {
+            struct stat in_st;
+            if( stat( g_paths[ i ], &in_st ) == 0 && in_st.st_dev == out_st.st_dev && in_st.st_ino == out_st.st_ino )
+            {
+                fprintf( stderr, "%s: the output is the corpus input %s\n", argv[ 2 ], g_paths[ i ] );
+                ts_parser_delete( parser );
+                return 2;
+            }
+        }
+    }
+
     FILE *out = fopen( argv[ 2 ], "w" );
     if( out == NULL )
     {
@@ -745,6 +780,13 @@ int main( int argc, char **argv )
     }
     free( g_paths );
     g_paths = NULL;
+    if( g_write_error || ferror( out ) )
+    {
+        fprintf( stderr, "%s: a row could not be written\n", argv[ 2 ] );
+        fclose( out );
+        ts_parser_delete( parser );
+        return 1;
+    }
     if( fclose( out ) != 0 )
     {
         perror( argv[ 2 ] );

@@ -19,11 +19,34 @@ TIMEOUT_MS=${ZIG_STEP0_TIMEOUT_MS:-10000}
 PIN_TAG_SHA=b670c8df85a1568f498aa5c8cae42f51a90473c0
 PIN_MASTER_SHA=6479aa13f32f701c383083d8b28360ebd682fb7d
 
+# the manifest is tab-separated: a tab or newline in the cache path would split its fields
+case $CACHE in
+    *$'\t'* | *$'\n'*) echo "ZIG_STEP0_CACHE must not contain a tab or newline: $CACHE" >&2; exit 1 ;;
+esac
+
 mkdir -p "$CACHE/grammars" "$CACHE/corpora" "$BUILD" "$CACHE/tsv"
+
+# one run at a time per cache: two runs would append to one manifest and overwrite each other's TSVs
+if ! mkdir "$CACHE/.lock" 2>/dev/null; then
+    echo "another zig-step0 run holds $CACHE/.lock (remove it if no run is active)" >&2
+    exit 1
+fi
+trap 'rmdir "$CACHE/.lock"' EXIT
+
+# a cached checkout is reused only at its pin with no tracked file changed or deleted
+verify_checkout() {
+    local dest=$1 sha=$2 got
+    got=$( git -C "$dest" rev-parse HEAD 2>/dev/null || true )
+    if [[ $got != "$sha" ]] || [[ -n $( git -C "$dest" status --porcelain --untracked-files=no 2>/dev/null || echo broken ) ]]; then
+        echo "cached checkout $dest is not a clean $sha; remove it and re-run to fetch it again" >&2
+        exit 1
+    fi
+}
 
 fetch_grammar() {
     local dest=$1 sha=$2
     if [[ -f $dest/.pin ]] && [[ $( cat "$dest/.pin" ) == "$sha" ]]; then
+        verify_checkout "$dest" "$sha"
         return
     fi
     rm -rf "$dest"
@@ -44,6 +67,7 @@ fetch_grammar() {
 fetch_zig_std() {
     local dest=$1 tag=$2 sha=$3
     if [[ -f $dest/.pin ]] && [[ $( cat "$dest/.pin" ) == "$sha" ]]; then
+        verify_checkout "$dest" "$sha"
         return
     fi
     rm -rf "$dest"
@@ -63,6 +87,7 @@ fetch_zig_std() {
 fetch_ghostty() {
     local dest=$1 tag=$2 sha=$3 zigver=$4
     if [[ -f $dest/.pin ]] && [[ $( cat "$dest/.pin" ) == "$sha" ]]; then
+        verify_checkout "$dest" "$sha"
         return
     fi
     rm -rf "$dest"
@@ -96,17 +121,21 @@ cc -std=c11 -Wall -Wextra -Werror -O2 -I"$TS/lib/include" \
     -c "$ROOT/scripts/zig-step0/measure.c" -o "$BUILD/measure.o"
 
 build_pin() {
-    local name=$1 src=$2
-    # parser.c is about 6 MB and the generated file forces -O0. Rebuild only
-    # when the pinned source is newer than the object.
-    if [[ ! -f $BUILD/parser-$name.o || $src/src/parser.c -nt $BUILD/parser-$name.o ]]; then
-        cc -std=c11 -O0 -w -I"$src/src" -c "$src/src/parser.c" -o "$BUILD/parser-$name.o"
+    local name=$1 src=$2 sha=$3
+    # parser.c is about 6 MB and the generated file forces -O0. The object is
+    # reused only when its name matches the verified pin and the compiler.
+    local key obj
+    key=$( { printf '%s\n' "$sha"; cc --version 2>&1; } | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])' )
+    obj=$BUILD/parser-$name-$key.o
+    if [[ ! -f $obj ]]; then
+        cc -std=c11 -O0 -w -I"$src/src" -c "$src/src/parser.c" -o "$obj.tmp"
+        mv "$obj.tmp" "$obj"
     fi
-    cc -o "$BUILD/measure-$name" "$BUILD/measure.o" "$BUILD/parser-$name.o" "$BUILD/libtree-sitter.o" -lm
+    cc -o "$BUILD/measure-$name" "$BUILD/measure.o" "$obj" "$BUILD/libtree-sitter.o" -lm
 }
 
-build_pin v1.1.2 "$CACHE/grammars/v1.1.2"
-build_pin 6479aa13 "$CACHE/grammars/6479aa13"
+build_pin v1.1.2 "$CACHE/grammars/v1.1.2" "$PIN_TAG_SHA"
+build_pin 6479aa13 "$CACHE/grammars/6479aa13" "$PIN_MASTER_SHA"
 
 smoke() {
     local name=$1
