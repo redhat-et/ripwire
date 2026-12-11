@@ -1042,6 +1042,11 @@ for name in "$WRAP" "$STORED" "$UWRAP"; do
     else no "§4 the compact legend's defect= row does not name $name: ${LEGROW:-<no defect= row>}"; fi
 done
 FULL="$( cd "$WORK/nw" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null )"
+# §4 the full legend holding all three readings is well-formed XML: it is emitted inside the answer's <!-- --> comment, where
+# a double hyphen is not allowed (CR 4882511135 on #1030: the unsigned-wrap reading spelled `n--`)
+if ! command -v xmllint >/dev/null 2>&1; then echo "  SKIP  §4 xml well-formedness of the full legend (xmllint not installed)"
+elif printf '%s' "$FULL" | grep -q "$UWRAP: " && printf '%s' "$FULL" | xmllint --noout - 2>/dev/null; then ok "§4 the full-legend answer with all three readings is well-formed XML"
+else no "§4 the full-legend answer is not well-formed XML: $( printf '%s' "$FULL" | xmllint --noout - 2>&1 | head -2 )"; fi
 for reading in "$WRAP: " "$STORED: " "$UWRAP: "; do
     if printf '%s' "$FULL" | grep -q -- "$reading"; then ok "§4 the full legend carries the '$reading' reading"
     else no "§4 the full legend of a run that holds the row has no '$reading' reading"; fi
