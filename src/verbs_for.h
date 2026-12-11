@@ -41,6 +41,7 @@
 #include "forselfhook.h"      // lane self-hook: a served Python override names where its base classes reach it through self
 #include "forcallerhop.h"   // mf1-nx: a name-exact answer about ONE function carries that function's callers
 #include "subjectanchor.h"  // SUBJECT-ANCHOR: the symbol a descriptive subject names is the anchor, not the words around it
+#include "rankfusion.h"     // NAME-PROSE FUSION: a long task's code-like tokens, name-exact scored and blended into the prose score
 #include "regindex.h"       // registrar: <reg> rows joining a registry key to its registrations
 #include "forbindhop.h"     // BIND-HOP: <bind> rows naming the other side of a cross-language binding the question names
 #include "epmanifest.h"     // ep-manifest: the manifest entry-point groups that register a shown row
@@ -168,10 +169,13 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     // SUBJECT-ANCHOR: the ranker and the mention anchor read the names alone when the words were dropped from the route
     const std::string_view rankTask = subjectRoute.rankQuery.empty() ? task : std::string_view( subjectRoute.rankQuery );
     const bool        compactRoute = routeOn && compactCandidate && rc.which == LexMode::SubtokenBody;
+    // NAME-PROSE FUSION (rankfusion.h): off unless the routed ranker is the prose one and the task is long prose spelling code-like
+    // tokens. The blend reads every named symbol's prose score, so a fused task scores exhaustively (no MaxScore pruning) below.
+    const NameProseFusion fusion = ( routeOn && rc.which == LexMode::SubtokenBody ) ? nameProseFusionFor( task ) : NameProseFusion{};
 
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
-    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution )
+    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && !fusion.on() )
     {
         forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
                                    : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
@@ -261,6 +265,10 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
         out.maxLexicalScore = maxScoreUndoingTier( lensRank, tierMul );
     }
 
+    // NAME-PROSE FUSION (rankfusion.h): after the R4 capture above (the honesty signal reads the prose evidence alone) and before
+    // the mention anchor, whose ceiling is then the fused top score.
+    const std::uint32_t fusedSymbols = applyNameProseFusion( ing, fusion, &tierMul, lensRank );
+
     // --anchor (EXPERIMENTAL): lexically-anchored graph expansion (byte-identical without the flag).
     if( cfg.anchor )
     {
@@ -292,6 +300,10 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
             out.mentionNote += fileSubjectNote( moved );
         }
         rw::rowFeaturesStage( rw::RowStage::FileSubject, lensRank );
+    }
+    if( fusedSymbols > 0 )
+    {
+        out.mentionNote += nameProseFusionNote( fusedSymbols );   // disclosed beside the mention anchor's own note
     }
     // PATH-FROM-UPSTREAM (forgraphverb.h): `path from A to B` — a caller of A never outranks the path's own rows. Routed path only.
     if( !cfg.noRoute )
