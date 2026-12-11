@@ -490,6 +490,7 @@ for _g in \
     defsigcheck \
     defslookupcheck \
     degradedhintcheck \
+    deliverymetercheck \
     demoterefillcheck \
     dependencypincheck \
     deplangscheck \
