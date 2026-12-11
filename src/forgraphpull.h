@@ -20,6 +20,11 @@
 //             neighbour into a slot just under #1, above files the ranker had placed by evidence.
 // A file with no positive lexical score is never raised: an edge alone is not evidence the task is about it.
 //
+// THE BUILT-IN SETTING IS THE NARROW ONE (measured 2026-12-11, LocBench train, multi-file instances n=38): among the files
+// the text ranks 11th to 20th, the ONE with the most call edges to the top 3 files takes file slot 10; slots 1-9 are not
+// touched. That gained 4 instances and lost none. The proportional raise described above (override: slot 0) gained 2 and
+// lost 2 on the same instances and is not the default.
+//
 // RIPWIRE_NO_GRAPH_PULL turns it off (byte-identical to the ranking without this pass).
 // RIPWIRE_GRAPH_PULL="<seeds>,<mul%>,<add%>,<dir%>,<syms>,<import x10>,<inheritance x10>,<share>,<slot>,<max files>,<window>,<need import>" overrides the constants below for calibration.
 
@@ -44,19 +49,19 @@ namespace rw
 struct GraphPullParams
 {
     std::uint32_t seeds  = 3;     // top-ranked files that pull
-    std::uint32_t mulPct = 100;   // raise = score * mulPct% * coupling ...
+    std::uint32_t mulPct = 0;     // proportional mode (slot == 0): raise = score * mulPct% * coupling ...
     std::uint32_t addPct = 0;     // ... + topScore * addPct% * coupling
     std::uint32_t dirPct = 0;     // coupling a same-directory file gets from a seed with no edge to it, percent
     std::uint32_t syms   = 3;     // symbols per pulled file that are raised, best first (0 = every positive one)
     std::uint32_t impW10 = 0;     // weight of one resolved import, in tenths of a call edge (0 = imports are not read)
     std::uint32_t inhW10 = 0;     // weight of one base/derived pair, in tenths of a call edge (0 = inheritance is not read)
-    std::uint32_t share  = 0;     // whose edges the coupling is a share of: 0 the pulled file's, 1 the larger of its and the seed's, 2 their geometric
+    std::uint32_t share  = 3;     // whose edges the coupling is a share of: 0 the pulled file's, 1 the larger of its and the seed's, 2 their geometric
                                   // mean; 3 = no share, the seed-weighted edge count itself (for choosing the most-connected file)
     // PLACEMENT instead of a proportional raise, when slot > 0: the `maxFiles` most-coupled files ranked below file slot `slot` and
     // within the first `window` files are placed AT that slot — every file above it keeps its place.
-    std::uint32_t slot       = 0;   // 1-based file slot a placed file takes (0 = proportional raise, the fields above)
-    std::uint32_t maxFiles   = 0;   // files placed at most (0 = 1)
-    std::uint32_t window     = 0;   // only files within this many leading files are placed (0 = any)
+    std::uint32_t slot       = 10;  // 1-based file slot a placed file takes (0 = proportional raise, the fields above)
+    std::uint32_t maxFiles   = 1;   // files placed at most (0 = 1)
+    std::uint32_t window     = 20;  // only files within this many leading files are placed (0 = any)
     std::uint32_t needImport = 0;   // 1 = a placed file must also share a resolved import with a seed
 };
 
