@@ -21,9 +21,9 @@
 //   # … ######        a heading, opening a section → dropped only when it is a bare label whose whole
 //                                                    section was dropped (a checklist's own heading)
 //   ``` … ```         a fenced block               → kept, unless it is a version dump (below)
-// and any segment after the first that is DENSE in version-shaped numbers (`1.2`, `3.10.12`) is a
-// collector dump and is dropped. The first segment — the title, by construction of an issue paste — is
-// never dropped.
+// and any segment after the first that is a KEYED listing dense in version-shaped numbers
+// (`PyTorch version: 2.3 … OS: … Python version: 3.10.12`) is a collector dump and is dropped, with the bare
+// labels of its section. The first segment — the title, by construction of an issue paste — is never dropped.
 //
 // CONSERVATISM: the pass does nothing at all (returns empty → the caller keeps its own bytes) unless the
 // query is long AND at least one segment was dropped, so a short or marker-free query ranks byte-for-byte
@@ -43,7 +43,7 @@ namespace querytemplate
 inline constexpr std::size_t kMinQueryBytes    = 200;   // shorter than this is a phrase, not a pasted issue
 inline constexpr std::size_t kMinKeptBytes     = 12;    // a remainder under this is no query — keep the original
 inline constexpr std::size_t kMinVersionTokens = 4;     // a dump lists several versions, a sentence names one or two
-inline constexpr std::size_t kWordsPerVersion  = 10;    // … and at least one word in ten is such a number
+inline constexpr std::size_t kWordsPerVersion  = 14;    // … at least one word in fourteen is such a number
 inline constexpr std::size_t kMaxLabelWords    = 16;    // a heading segment longer than this carries section prose
 inline constexpr std::size_t kMaxItemWords     = 32;    // a task-list item is a sentence; past this it has run into the body
 
@@ -55,6 +55,7 @@ struct Segment
     std::size_t begin = 0;
     std::size_t end   = 0;
     bool        drop  = false;
+    bool        dump  = false;   // a version dump — its section's bare labels go with it
 };
 
 namespace detail
@@ -141,10 +142,24 @@ inline std::size_t versionTokenCount( std::string_view s ) noexcept
     return count;
 }
 
+// `key:` tokens — a word of two or more bytes ending in a colon. A collector prints one per line it writes.
+inline std::size_t keyTokenCount( std::string_view s ) noexcept
+{
+    std::size_t count = 0;
+    for( std::size_t i = 1; i < s.size(); ++i )
+    {
+        count += ( s[i] == ':' && !isSpace( s[i - 1] ) && atTokenEnd( s, i + 1 ) ) ? 1u : 0u;
+    }
+    return count;
+}
+
+// A version dump is KEYED: several version numbers, at least as many `key:` labels as numbers, and dense.
+// The key test is what keeps a traceback (interpreter paths carry `python3.10`), a log excerpt (IP addresses,
+// timestamps) and a results table out — all number-dense, none of them key: value listings.
 inline bool isVersionDump( std::string_view s ) noexcept
 {
     const std::size_t versions = versionTokenCount( s );
-    return versions >= kMinVersionTokens && versions * kWordsPerVersion >= wordCount( s );
+    return versions >= kMinVersionTokens && keyTokenCount( s ) >= versions && versions * kWordsPerVersion >= wordCount( s );
 }
 
 // Where the task-list item opened at `begin` really ends, given that the next marker is at `end`. The caller's
@@ -224,32 +239,60 @@ inline std::vector<Segment> segment( std::string_view t )
     return segs;
 }
 
+inline bool bareLabel( std::string_view t, const Segment& s ) noexcept
+{
+    return wordCount( t.substr( s.begin, s.end - s.begin ) ) <= kMaxLabelWords;
+}
+
+// One section — the heading segment at `first` and its body up to `last`. Two things go beyond what was
+// already marked: the heading, when it is a bare label and its whole body went (a checklist's own heading);
+// and, in a section that holds a version dump, every bare label around the dump (the heading, a placeholder
+// fence, a closing tag) — an environment section is its dump, and what is left of it names only the collector.
+inline void markSection( std::string_view t, std::vector<Segment>& segs, std::size_t first, std::size_t last )
+{
+    std::size_t dropped = 0;
+    bool        hasDump = false;
+    for( std::size_t k = first; k < last; ++k )
+    {
+        dropped += ( k > first && segs[k].drop ) ? 1u : 0u;
+        hasDump = hasDump || segs[k].dump;
+    }
+    const std::size_t body = last - first - 1;
+    for( std::size_t k = first; k < last; ++k )
+    {
+        const bool emptied = k == first && body > 0 && dropped == body;
+        if( !segs[k].drop && ( hasDump || emptied ) && bareLabel( t, segs[k] ) )
+        {
+            segs[k].drop = true;
+        }
+    }
+}
+
 // Mark what is form: every checkbox item and comment, every later segment that is a version dump, and then
-// every bare heading label whose whole section went. → whether anything was marked.
+// what markSection adds per section. The segments before the first heading (the title) are no section.
+// → whether anything was marked.
 inline bool markBoilerplate( std::string_view t, std::vector<Segment>& segs )
 {
     bool any = false;
     for( std::size_t i = 0; i < segs.size(); ++i )
     {
         Segment& s = segs[i];
-        s.drop = s.kind == SegKind::Checkbox || s.kind == SegKind::Comment
-              || ( i > 0 && isVersionDump( t.substr( s.begin, s.end - s.begin ) ) );
-        any = any || s.drop;
+        s.dump = i > 0 && isVersionDump( t.substr( s.begin, s.end - s.begin ) );
+        s.drop = s.dump || s.kind == SegKind::Checkbox || s.kind == SegKind::Comment;
+        any    = any || s.drop;
     }
-    for( std::size_t i = 0; any && i < segs.size(); ++i )
+    for( std::size_t i = 0; any && i < segs.size(); )
     {
-        if( segs[i].kind != SegKind::Heading || segs[i].drop )
+        std::size_t next = i + 1;
+        while( next < segs.size() && segs[next].kind != SegKind::Heading )
         {
-            continue;
+            ++next;
         }
-        std::size_t body = 0, dropped = 0;
-        for( std::size_t j = i + 1; j < segs.size() && segs[j].kind != SegKind::Heading; ++j )
+        if( segs[i].kind == SegKind::Heading )
         {
-            ++body;
-            dropped += segs[j].drop ? 1u : 0u;
+            markSection( t, segs, i, next );
         }
-        const bool bareLabel = wordCount( t.substr( segs[i].begin, segs[i].end - segs[i].begin ) ) <= kMaxLabelWords;
-        segs[i].drop = body > 0 && dropped == body && bareLabel;
+        i = next;
     }
     return any;
 }
