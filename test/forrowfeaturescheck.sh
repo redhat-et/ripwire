@@ -117,7 +117,7 @@ python3 - "$TSV" "$TMP/on.out" "$TASK" <<'PY' || fail=1
 import re, sys
 tsv, ans, task = sys.argv[1], open( sys.argv[2] ).read(), sys.argv[3]
 COLS = ( "task node name scope file line kind printed ans_pos ans_tag section d_pos r lens_rank cand score lex tier "
-         "d_anchor d_mention d_file_subject d_path_upstream d_siblift d_pool d_expand d_cochange d_doc_mention "
+         "d_anchor d_mention d_file_subject d_path_upstream d_graph_pull d_siblift d_pool d_expand d_cochange d_doc_mention "
          "head_dist anchor_dist head_edge head_prov reach_prov same_file same_dir file_rank name_terms any_terms name_idf any_idf "
          "path_terms terms def_count demote row_source head_rr" ).split()
 bad = 0
