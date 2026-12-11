@@ -49,6 +49,7 @@
 #       is named by its blob's identity, so without the blob nothing can ever serve it (budget.sh S5 left a 308 MB one).
 #  (s2) ...and inside one group a companion goes before the parse blob: one root over budget with three snapshot variants
 #       gives up its oldest variants, not its blob.
+#  (n2) RIPWIRE_CACHE_MAX_BLOBS counts this run's own blob (keepPath) within the limit: a NEWER other blob goes at limit 1.
 #   (t) CACHE-KEY: least-recently-USED, per root. (t1) a run the snapshot serves refreshes the snapshot's mtime, not
 #       the blob's (the blob's is the stat gate's racy-rule reference); (t2) the sweep dates a root's parse blob by its
 #       group's newest member, so a root served today outlives a root merely written more recently.
@@ -712,6 +713,25 @@ if [ "$( mode_of "$parent" )" = 755 ] && [ "$( mode_of "$parent/ripwire" )" = 70
     ok "(n) symlinked parent retains its permissions and the cache child is private"
 else
     no "(n) override parent permissions changed or the cache child is not private"
+fi
+
+# (n2) CR 4882519957 on #1030: the blob this run writes (keepPath) holds one of the RIPWIRE_CACHE_MAX_BLOBS slots wherever its
+# mtime sorts. A blob NEWER than it (another process published it after this one wrote; a future mtime stands in for that)
+# must go under a limit of 1: kept beside keepPath, the dir would hold 2 blobs past a limit of 1.
+parent2="$scratch/cachebase2"
+mkdir -p "$parent2" && mkdir -m 0700 "$parent2/ripwire"
+newer="$parent2/ripwire/ripwire-0000000000000002-${ownblob##*-}"
+touch "$newer" && touch -t 209901010000 "$newer"
+env -u XDG_CACHE_HOME RIPWIRE_CACHE_DIR="$parent2" TMPDIR="$ignored" RIPWIRE_CACHE_MAX_BLOBS=1 \
+    "$BIN" "$REPO" >"$scratch/run2.out" 2>"$scratch/run2.err"
+run2_rc=$?
+own2="$( find "$parent2/ripwire" -mindepth 2 -maxdepth 2 -type f -name 'ripwire-*-c*p*.bin' -print -quit )"
+if [ "$run2_rc" -ne 0 ] || [ -z "$own2" ]; then
+    no "(n2) premise: the run did not write its own blob under the limit-1 override (exit=$run2_rc)"
+elif [ ! -e "$newer" ]; then
+    ok "(n2) RIPWIRE_CACHE_MAX_BLOBS=1 counts this run's own blob: it stays, the newer other blob went"
+else
+    no "(n2) RIPWIRE_CACHE_MAX_BLOBS=1 kept the newer other blob beside this run's own — keepPath sat outside the count"
 fi
 
 env -u XDG_CACHE_HOME PATH="$( dirname "$BIN" ):$PATH" RIPWIRE_CACHE_DIR="$override" TMPDIR="$ignored" \
