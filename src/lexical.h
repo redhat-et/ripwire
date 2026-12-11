@@ -1230,7 +1230,7 @@ inline void addDocBodyFieldsByFileScan( LexMatchTfTable& table, const IngestResu
             const Symbol&     s         = ing.symbols[i];
             const std::size_t bodyStart = std::min<std::size_t>( s.sigStartByte, src.size() );
             const std::size_t end       = std::min<std::size_t>( s.endByte, src.size() );
-            const std::size_t docStart  = docCommentStart( src, bodyStart );
+            const std::size_t docStart  = docCommentStart( src, bodyStart, langFacts( s.lang ).decoratorForm );   // #1031: as the index read it
             const int* const  variantTf = table.row( i ) + table.uniqueCount;
             // snapshot the variant columns: df must count ONLY pass-2 (doc/body) growth, never pass-1 name/callee tf
             std::copy( variantTf, variantTf + variantCount, variantTfBefore.begin() );

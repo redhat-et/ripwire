@@ -428,7 +428,12 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 382;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 384;          // bump on any grammar/.scm/extraction change
+                                                      // 384 = 2026-12-11, #1031 (above main's 382 and its rich tag 383): a def's
+                                                      //   persisted doc/body statistics (lexindex.h docCommentStartVia) read the doc comment above its
+                                                      //   attribute and decorator lines (decoratorrun.h), so a Rust `/// doc` above `#[derive]` and a TS doc
+                                                      //   above `@Component` are indexed. kCacheVersion unchanged (64): the record shape is the same.
+                                                      // --- history: 382 ---
                                                       // 382 = 2026-12-09, train 072b: ONE bump above every lane number (rich file tag 383; the lanes held 374-380), for:
                                                       //   resolver-gaps R1 PY-PROPERTY-READ (374 on its lane): Python attribute reads `recv.p` record RefRole::Subscript
                                                       //     sites named `p` (tags.scm @reference.property, ingest_binds.h propertyReadRef); graph.h binds them to a proven
