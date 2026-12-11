@@ -707,6 +707,7 @@ for _g in \
     graphformendpointscheck \
     graphlegendbudgetcheck \
     graphqueryrefusecheck \
+    graphquerydoccheck \
     grepanchorcheck \
     grepandcheck \
     grepbytescheck \
