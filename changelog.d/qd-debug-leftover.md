@@ -1,6 +1,6 @@
 ### Added — `--quality-delta` placeholder facet `debug-leftover`: a debug print the change added
 
-A facet of the placeholder kind (the kind set stays fourteen). A native ad-hoc print the change ADDED as a code line — Python `print(`, `console.log(`/`debug(`,
+A facet of the placeholder kind (no new kind). A native ad-hoc print the change ADDED as a code line — Python `print(`, `console.log(`/`debug(`,
 Go `fmt.Println(`, Rust `dbg!(`/`println!(`, Java `System.out.println(`, Kotlin/Swift/Dart/Lua `print(`, C# `Console.WriteLine(`,
 PHP `var_dump(`, Ruby `p`/`pp`/`puts`, Elixir `IO.inspect(`, `NSLog(`, `debugger`; C/C++ `printf`/`std::cerr` only with a
 debug word in the line — is counted in the symbol's placeholder count, and its row carries `facet="debug-leftover"`; like
