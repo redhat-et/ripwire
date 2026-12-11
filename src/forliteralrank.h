@@ -27,7 +27,8 @@
 //
 // CONTRACT.
 //   * INERT WITHOUT A LITERAL OR A FRAME — no qualifying run and no frame: no scan, lensRank untouched, byte-identical.
-//   * BOUNDED — at most kLitRankMaxPatterns runs scanned (one corpus pass), kLitRankMaxLifts + kTraceFrameMaxLifts lifts.
+//   * BOUNDED — at most kLitRankMaxPatterns runs and as many windows scanned (one corpus pass); kLineAnchorMaxLifts + kTraceFrameMaxLifts +
+//     kLitRankMaxLifts lifts.
 //   * DETERMINISTIC — runs in (bytes desc, text order); owners in the scan's own tier-then-path order; no hashing.
 //   * RIPWIRE_NO_LITERAL_LIFT=1 / RIPWIRE_NO_TRACE_FRAME_LIFT=1 turn each off (the ablation switches).
 // Reads file bytes through the grep verb's own reader (ranking-side: nothing here changes extraction or the cache key).
@@ -54,7 +55,7 @@ inline constexpr std::size_t kLitRankMinWords    = 3;     // a run shorter than 
 inline constexpr std::size_t kLitRankMinBytes    = 16;
 inline constexpr std::size_t kLitRankMaxSpan     = 400;   // a quoted span longer than this is a pasted block, read run by run all the same, but its close is not looked for further
 inline constexpr std::size_t kLitRankCueBytes    = 160;   // text read after an Error:/Exception:/Warning: cue
-inline constexpr std::size_t kLitRankMaxPatterns = 6;     // runs scanned, longest first
+inline constexpr std::size_t kLitRankMaxPatterns = 6;     // whole runs scanned, longest first; and as many of their one-word-shorter windows
 inline constexpr std::size_t kLitRankMaxRawHits  = 64;    // a run with more sites corpus-wide (any tier) is prose
 inline constexpr std::size_t kLitRankMaxSites    = 6;     // ...and so is one with more SOURCE sites than this
 inline constexpr std::size_t kLitRankMaxOwners   = 3;     // definitions one run may lift
@@ -70,6 +71,8 @@ inline constexpr float       kLitRankGapStep     = 0.05f; // slot i lands at top
 
 namespace litrank_detail
 {
+
+using rw::namesplit::isIdentChar;
 
 inline bool isPlainWordByte( char c ) noexcept
 {
@@ -175,11 +178,37 @@ inline std::vector<std::string> literalRunsOf( std::string_view task )
         }
     }
     // longest first (the most specific message), text order within a length: a stable sort keeps appearance order
-    std::ranges::stable_sort( runs, []( const std::string& a, const std::string& b ) { return a.size() > b.size(); } );
+    const auto longestFirst = []( const std::string& a, const std::string& b ) { return a.size() > b.size(); };
+    std::ranges::stable_sort( runs, longestFirst );
     if( runs.size() > kLitRankMaxPatterns )
     {
         runs.resize( kLitRankMaxPatterns );
     }
+    // WINDOWS: a run of 4+ words also stands as itself minus its first word and minus its last one. What the program printed and what
+    // the source spells differ at the edges (a plural, an interpolated word that happens to be a plain one), so the whole run can miss
+    // where a window hits. Windows are scanned in the same pass, after every whole run, under the same site and owner bounds.
+    std::vector<std::string> windows;
+    for( const std::string& run : runs )
+    {
+        const std::size_t firstSpace = run.find( ' ' ), lastSpace = run.rfind( ' ' );
+        if( std::ranges::count( run, ' ' ) + 1 <= std::ptrdiff_t( kLitRankMinWords ) )
+        {
+            continue;
+        }
+        for( const std::string& w : { run.substr( 0, lastSpace ), run.substr( firstSpace + 1 ) } )
+        {
+            if( w.size() >= kLitRankMinBytes && std::ranges::find( runs, w ) == runs.end() && std::ranges::find( windows, w ) == windows.end() )
+            {
+                windows.push_back( w );
+            }
+        }
+    }
+    std::ranges::stable_sort( windows, longestFirst );
+    if( windows.size() > kLitRankMaxPatterns )
+    {
+        windows.resize( kLitRankMaxPatterns );
+    }
+    runs.insert( runs.end(), windows.begin(), windows.end() );
     return runs;
 }
 
