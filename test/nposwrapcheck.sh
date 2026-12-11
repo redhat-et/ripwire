@@ -33,6 +33,11 @@
 #   §1U UNSIGNED  — 05f62f5cf's loop verbatim in a new function; `n-- == 0` on an unsigned parameter; `unsigned long long`
 #                   with `0u`; added to a function that existed (gates, preexisting-worse). Negatives with twins: a signed
 #                   counter, the 1-based cursor fix, a nearer signed declaration shadowing an unsigned one.
+#   §3b CR ROUND 1 (#1030), negatives with twins: `+ 0` (npos + 0 is npos; twin `+ 1`); an npos test of p made BEFORE p was
+#                   rebound clears the first find, one made AFTER `p = s.find( '/' )` does not (twin); a guard with a start
+#                   position clears a default-bounds rfind, a default-bounds guard does not clear find( ':', 1 ) (twin);
+#                   `n && n-- > 0` (twin unguarded; `!n &&` is a positive); an unsigned declaration in a block or a for-init
+#                   that ENDED before the decrement (twins decrement inside it).
 #   §4 ENUMERATIONS — the three facet names in --help (the defect-shape list and the --ack-only list) and in the compact
 #                   legend's defect= row; --ack-only=NAME selects each; the full legend carries each facet's reading.
 #   §5 GATING     — npos-wrap and unsigned-wrap rows in a changed function carry gating="1" whatever their origin and are
@@ -41,9 +46,14 @@
 #   §6 MOVED      — an untouched site is not new: a corpus whose baseline already holds the shape, edited elsewhere,
 #                   prints no row (qd reports only what got worse); and an existing site inside a function the change
 #                   edited elsewhere prints no row either (the site itself was not touched).
+#   §6c INITIALIZER — the unsigned-wrap identity leaves the declaration's initializer out: `= 0` edited to `= 0u` leaves the
+#                   untouched decrement the baseline's site (no row); a second decrement alike counts 1 -> 2 and gates (twin).
 #   §7 UNTOUCHED FUNCTION — a site that reads as new in a function whose own body did not change (its guard was deleted in
 #                   the ENCLOSING function, the site sits in a local class's method) prints, but sev="minor", never gating:
 #                   gating is for changed functions only.
+#
+#   §8 KINDS-SCOPED RANGE — `--quality-delta=A..B --quality-kinds=defect-shape` reads an edited function as changed (the
+#                   one-kind base snapshot records the body hashes): its row gates, the untouched function's stays minor.
 #
 # STATED FLOORS (no row is not a verdict on these): a find whose receiver is not a plain postfix expression (a literal,
 # a braced temporary); a value parenthesized before the `+`; `K + x.find( c )` (the find on the right); a guard the
@@ -200,6 +210,34 @@ std::string_view viaLocal7( std::string_view v )
         }
     };
     return Cut7{ v }.head();
+}
+EOF
+# §6c (CR 4882511075): an unsigned-wrap decrement whose declaration's INITIALIZER the change edits; and its twin, which also
+# gains a second decrement alike (the identity is counted, so the added one is new)
+cat >"$WORK/nw/src/initedit.cpp" <<'EOF'
+#include <cstddef>
+std::size_t initEdit( std::size_t extra )
+{
+    std::size_t n = 0;
+    std::size_t steps = extra;
+    while( n-- > 0 )
+    {
+        ++steps;
+    }
+    return steps;
+}
+EOF
+cat >"$WORK/nw/src/initedit2.cpp" <<'EOF'
+#include <cstddef>
+std::size_t initEditT( std::size_t extra )
+{
+    std::size_t n = 0;
+    std::size_t steps = extra;
+    while( n-- > 0 )
+    {
+        ++steps;
+    }
+    return steps;
 }
 EOF
 ( cd "$WORK/nw" && git add -A >/dev/null 2>&1 && git commit -qm base >/dev/null 2>&1 ) \
@@ -625,6 +663,168 @@ std::size_t shadowedT( std::size_t i )
     return f( 3 ) + i;
 }
 EOF
+# CR round 1 on #1030 — each a negative with its twin, judged in the same run (§2/§3 reading):
+# npos-wrap: `+ 0` adds nothing, so npos + 0 is npos (CR 4882511048); the twin adds 1
+cat >"$WORK/nw/src/n_pluszero.cpp" <<'EOF'
+#include <string>
+std::size_t plusZero( const std::string& s )
+{
+    return s.find( ':' ) + 0;
+}
+EOF
+cat >"$WORK/nw/src/t_pluszero.cpp" <<'EOF'
+#include <string>
+std::size_t plusZeroT( const std::string& s )
+{
+    return s.find( ':' ) + 1;
+}
+EOF
+# npos-wrap: a test of p before p is rebound still proves the first find (the negative); a test AFTER `p = s.find( '/' )`
+# tests the '/' search, so `s.find( ':' ) + 1` is unguarded (the twin; CR on defectshape.h 6577-6581: the stale binding cleared it)
+cat >"$WORK/nw/src/n_rebind.cpp" <<'EOF'
+#include <string>
+std::size_t reboundBefore( const std::string& s )
+{
+    auto p = s.find( ':' );
+    if( p == std::string::npos )
+    {
+        return 0;
+    }
+    p = s.find( '/' );
+    return s.find( ':' ) + 1 + p;
+}
+EOF
+cat >"$WORK/nw/src/t_rebind.cpp" <<'EOF'
+#include <string>
+std::size_t reboundAfter( const std::string& s )
+{
+    auto p = s.find( ':' );
+    p = s.find( '/' );
+    if( p == std::string::npos )
+    {
+        return 0;
+    }
+    return s.find( ':' ) + 1 + p;
+}
+EOF
+# npos-wrap: a guard WITH a start position proves the byte present, so it clears a default-bounds rfind (the negative); a
+# default-bounds guard does not clear a search that starts past it, find( ':', 1 ) (the twin; CR on defectshape.h 6515-6520)
+cat >"$WORK/nw/src/n_bounds.cpp" <<'EOF'
+#include <string>
+std::size_t boundedGuard( const std::string& s )
+{
+    if( s.find( ':', 1 ) == std::string::npos )
+    {
+        return 0;
+    }
+    return s.rfind( ':' ) + 1;
+}
+EOF
+cat >"$WORK/nw/src/t_bounds.cpp" <<'EOF'
+#include <string>
+std::size_t boundedSite( const std::string& s )
+{
+    if( s.find( ':' ) == std::string::npos )
+    {
+        return 0;
+    }
+    return s.find( ':', 1 ) + 1;
+}
+EOF
+# unsigned-wrap: `n &&` keeps zero from reaching the decrement (CR 4882511066); the twin drops the guard
+cat >"$WORK/nw/src/n_uand.cpp" <<'EOF'
+bool andGuard( unsigned n )
+{
+    return n && n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/t_uand.cpp" <<'EOF'
+bool andGuardT( unsigned n )
+{
+    return n-- > 0;
+}
+EOF
+# unsigned-wrap: `!n &&` lets ONLY zero through, so it is no guard (a positive)
+cat >"$WORK/nw/src/p_unot.cpp" <<'EOF'
+bool notGuard( unsigned n )
+{
+    return !n && n-- == 0;
+}
+EOF
+# unsigned-wrap: an unsigned declaration in a block that ENDED before the decrement does not name the counter (CR 4882511055);
+# the twin decrements inside that block, which still encloses it
+cat >"$WORK/nw/src/n_ublock.cpp" <<'EOF'
+bool blockShadow()
+{
+    int n = 0;
+    {
+        unsigned n = 1;
+        (void)n;
+    }
+    return n-- == 0;
+}
+EOF
+cat >"$WORK/nw/src/t_ublock.cpp" <<'EOF'
+bool blockShadowT()
+{
+    int n = 0;
+    {
+        unsigned n = 1;
+        return n-- == 0;
+    }
+}
+EOF
+# unsigned-wrap: a for-init's unsigned counter is out of scope after its loop, where the int parameter is decremented; the
+# twin decrements the for-init's own counter
+cat >"$WORK/nw/src/n_ufor.cpp" <<'EOF'
+int forShadow( int n )
+{
+    for( unsigned n = 3; n > 0; --n )
+    {
+    }
+    return n-- == 0 ? 1 : 0;
+}
+EOF
+cat >"$WORK/nw/src/t_ufor.cpp" <<'EOF'
+int forShadowT( int n )
+{
+    for( unsigned n = 3; n-- > 0; )
+    {
+    }
+    return n;
+}
+EOF
+# §6c: the initializer edit (initedit.cpp keeps its one decrement; initedit2.cpp gains a second one alike)
+cat >"$WORK/nw/src/initedit.cpp" <<'EOF'
+#include <cstddef>
+std::size_t initEdit( std::size_t extra )
+{
+    std::size_t n = 0u;
+    std::size_t steps = extra;
+    while( n-- > 0 )
+    {
+        ++steps;
+    }
+    return steps;
+}
+EOF
+cat >"$WORK/nw/src/initedit2.cpp" <<'EOF'
+#include <cstddef>
+std::size_t initEditT( std::size_t extra )
+{
+    std::size_t n = 0u;
+    std::size_t steps = extra;
+    while( n-- > 0 )
+    {
+        ++steps;
+    }
+    while( n-- > 0 )
+    {
+        ++steps;
+    }
+    return steps;
+}
+EOF
 # §6: old.cpp's baseline sites are untouched; only its OTHER function changes
 cat >"$WORK/nw/src/old.cpp" <<'EOF'
 #include <string_view>
@@ -683,12 +883,12 @@ COMPACT_OUT="$QD_OUT"
 NWRAP="$( nw_rows | grep -c "defect=\"$WRAP\"" )"
 NSTORED="$( nw_rows | grep -c "defect=\"$STORED\"" )"
 NUWRAP="$( nw_rows | grep -c "defect=\"$UWRAP\"" )"
-if [ "$NWRAP" -ge 16 ]; then ok "§0 the run printed $NWRAP $WRAP rows (want >= 16: 7 positives + 9 twins)"
-else no "§0 the run printed $NWRAP $WRAP rows, want >= 16 — the scan judged (almost) nothing"; fi
+if [ "$NWRAP" -ge 19 ]; then ok "§0 the run printed $NWRAP $WRAP rows (want >= 19: 7 positives + 12 twins)"
+else no "§0 the run printed $NWRAP $WRAP rows, want >= 19 — the scan judged (almost) nothing"; fi
 if [ "$NSTORED" -ge 4 ]; then ok "§0 the run printed $NSTORED $STORED rows (want >= 4: 2 positives + 2 twins)"
 else no "§0 the run printed $NSTORED $STORED rows, want >= 4"; fi
-if [ "$NUWRAP" -ge 7 ]; then ok "§0 the run printed $NUWRAP $UWRAP rows (want >= 7: 4 positives + 3 twins)"
-else no "§0 the run printed $NUWRAP $UWRAP rows, want >= 7 — the scan judged (almost) nothing"; fi
+if [ "$NUWRAP" -ge 12 ]; then ok "§0 the run printed $NUWRAP $UWRAP rows (want >= 12: 5 positives + 6 twins + §6c's twin)"
+else no "§0 the run printed $NUWRAP $UWRAP rows, want >= 12 — the scan judged (almost) nothing"; fi
 
 # §1
 nw_has "§1 #987's pre-fix line, verbatim, in a new function" "$WRAP" p_987
@@ -703,6 +903,7 @@ nw_has "§1U 05f62f5cf's pre-fix loop (writeSites)" "$UWRAP" p_05f
 nw_has "§1U n-- == 0 on an unsigned parameter" "$UWRAP" p_ueq
 nw_has "§1U unsigned long long, 0u" "$UWRAP" p_ull
 nw_has "§1U added to a function that existed at the baseline" "$UWRAP" keptu
+nw_has "§1U !n && n-- == 0: a test that lets only zero through is no guard" "$UWRAP" p_unot
 R05F="$( nw_row "$UWRAP" p_05f )"
 if printf '%s' "$R05F" | grep -q 'p="src/p_05f.cpp:7"'; then ok "§1U the row names the site's line (p=src/p_05f.cpp:7)"
 else no "§1U the row does not name the site's line: ${R05F:-<no row>}"; fi
@@ -728,8 +929,14 @@ nw_pair n_sbound   t_sbound   "$STORED" "the stored name bounded by a comparison
 nw_pair n_usigned  t_usigned  "$UWRAP"  "a signed counter does not wrap"
 nw_pair n_ucursor  t_ucursor  "$UWRAP"  "the 1-based cursor fix (c > 0; --c)"
 nw_pair n_ushadow  t_ushadow  "$UWRAP"  "the nearest declaration (a lambda's int parameter) decides"
-if [ "$PAIRS" = 15 ]; then ok "§3 all 15 negatives silent beside a firing twin"
-else no "§3 $PAIRS of 15 negatives silent beside a firing twin (zero means nothing was judged)"; fi
+nw_pair n_pluszero t_pluszero "$WRAP"   "+ 0 adds nothing: npos + 0 is npos"
+nw_pair n_rebind   t_rebind   "$WRAP"   "the npos test of p came before p was rebound to another find"
+nw_pair n_bounds   t_bounds   "$WRAP"   "a guard with a start position proves the byte; a default-bounds guard does not clear find( ':', 1 )"
+nw_pair n_uand     t_uand     "$UWRAP"  "n && keeps zero from the decrement"
+nw_pair n_ublock   t_ublock   "$UWRAP"  "the unsigned declaration's block ended before the decrement"
+nw_pair n_ufor     t_ufor     "$UWRAP"  "the for-init's unsigned counter is out of scope after its loop"
+if [ "$PAIRS" = 21 ]; then ok "§3 all 21 negatives silent beside a firing twin"
+else no "§3 $PAIRS of 21 negatives silent beside a firing twin (zero means nothing was judged)"; fi
 
 # §5 GATING
 G987="$( nw_row "$WRAP" p_987 )"
@@ -777,6 +984,12 @@ if [ "$QD_OK" = 1 ] && [ "$NWRAP" -ge 1 ] && [ "$NUWRAP" -ge 1 ]; then
     else no "§6 an untouched baseline site was reported: $( nw_any old )"; fi
     if [ -z "$( nw_any edited )" ]; then ok "§6b the existing sites of a function edited elsewhere print no row (src/edited.cpp)"
     else no "§6b an existing site in an edited function was reported: $( nw_any edited )"; fi
+    # §6c: the identity leaves the initializer out, and counts: the edit alone is no row, a second decrement alike is one
+    R6C="$( nw_row "$UWRAP" initedit2 )"
+    if [ -z "$R6C" ]; then no "§6c the twin (src/initedit2.cpp gained a second decrement) printed no $UWRAP row, so the absence below proves nothing"
+    elif ! printf '%s' "$R6C" | grep -q 'was="1" now="2"' || ! printf '%s' "$R6C" | grep -q 'gating="1"'; then no "§6c the twin's row does not count 1 -> 2 and gate: $R6C"
+    elif [ -n "$( nw_any initedit )" ]; then no "§6c an edit to the declaration's initializer made the untouched decrement new: $( nw_any initedit )"
+    else ok "§6c an initializer edit leaves the decrement the baseline's site (no row); a second decrement alike counts 1 -> 2 and gates"; fi
 else
     no "§6 the run saw no $WRAP or no $UWRAP row, so the absence in src/old.cpp proves nothing"
 fi
@@ -790,6 +1003,18 @@ elif printf '%s' "$R7" | grep -q 'sev="minor"' && ! printf '%s' "$R7" | grep -q 
 else
     no "§7 the site in the untouched local method gates or is major: $R7"
 fi
+
+# §8 (CR 4882511125) — the range form with --quality-kinds=defect-shape judges a changed function as changed: the base snapshot
+# of that one kind records the body hashes too, so kept.cpp's new site in an EXISTING, edited function gates, while §7's site
+# in a function whose own body did not change stays sev="minor" (the two readings are told apart, not both minor)
+rm -rf "$WORK/nwr" && cp -R "$WORK/nw" "$WORK/nwr" && ( cd "$WORK/nwr" && git add -A >/dev/null 2>&1 && git commit -qm change >/dev/null 2>&1 ) \
+    || no "§8: the range copy could not be committed"
+nw_run nwr --legend=compact --quality-delta=HEAD~1..HEAD --quality-kinds=defect-shape
+R8="$( nw_row "$WRAP" kept )"
+R8M="$( nw_row "$WRAP" local7 )"
+if [ -z "$R8" ] || [ -z "$R8M" ]; then no "§8 the kinds-scoped range run lost a row (kept: ${R8:-<none>}; local7: ${R8M:-<none>})"
+elif printf '%s' "$R8" | grep -q 'gating="1"' && printf '%s' "$R8M" | grep -q 'sev="minor"'; then ok "§8 --quality-kinds=defect-shape, range form: the edited function's row gates, the untouched one's is minor"
+else no "§8 --quality-kinds=defect-shape, range form: kept=$R8 local7=$R8M (want gating=\"1\" and sev=\"minor\")"; fi
 
 # §5b a corpus whose only shape is npos-stored exits 0
 mkdir -p "$WORK/st/src" && ( cd "$WORK/st" && git init -q && git config user.email t@t && git config user.name t ) \

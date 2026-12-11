@@ -6379,10 +6379,25 @@ struct MemberCall
     std::string_view member;      // a kFindMembers / kPresenceMembers spelling (static)
     std::string      needle;      // the first argument's literal content, as spelled (escapes kept); empty when not a literal
     std::string      text;        // the whole call, joined
+    std::size_t      args  = 0;   // the argument count: 1 is the default search bounds (the whole text, the whole needle)
 };
 
 inline constexpr std::array<std::string_view, 3> kMemberSeps = { ".", "->", "::" };
 inline constexpr std::array<std::string_view, 2> kEqualityOps = { "==", "!=" };
+
+// Is the token a literal zero (`0`, `0u`, `0UL`, `0z`)?
+inline bool isZeroLiteral( std::string_view src, const Tok& t ) noexcept
+{
+    const std::string_view s = tokText( src, t );
+    return t.kind == TokKind::Number && s.starts_with( '0' ) && s.find_first_not_of( "0uUlLzZ", 1 ) == std::string_view::npos && s.find( '0', 1 ) == std::string_view::npos;
+}
+
+// Does the `+` at `plus` add something to the value before it? Not when it adds a literal zero that ends the sum
+// (`x.find( c ) + 0;`): npos + 0 is npos, so nothing wraps. `+ 0 + 1` still adds.
+inline bool addsNonzeroAt( std::string_view src, const std::vector<Tok>& toks, std::size_t plus, std::size_t to ) noexcept
+{
+    return !( plus + 1 < to && isZeroLiteral( src, toks[plus + 1] ) && !( plus + 2 < to && tokIs( src, toks[plus + 2], "+" ) ) );
+}
 
 // Is the token one of `spellings`?
 inline bool tokIn( std::string_view src, const Tok& t, std::span<const std::string_view> spellings ) noexcept
@@ -6443,9 +6458,8 @@ inline std::size_t receiverStart( std::string_view src, const std::vector<Tok>& 
 }
 
 // The literal content of a call's first argument when that argument is one string or character literal, else empty.
-inline std::string firstArgLiteral( std::string_view src, const std::vector<Tok>& toks, std::size_t open, std::size_t close )
+inline std::string firstArgLiteral( std::string_view src, const std::vector<Tok>& toks, const std::vector<ArgRange>& args )
 {
-    const std::vector<ArgRange> args = splitArgs( src, toks, open, close );
     if( args.empty() || args[0].first != args[0].last )
     {
         return {};
@@ -6476,7 +6490,8 @@ inline std::vector<MemberCall> memberCallsIn( std::string_view src, const std::v
         {
             continue;
         }
-        out.push_back( { start, close, joinTokens( src, toks, start, k - 2 ), *m, firstArgLiteral( src, toks, k + 1, close ), joinTokens( src, toks, start, close ) } );
+        const std::vector<ArgRange> args = splitArgs( src, toks, k + 1, close );
+        out.push_back( { start, close, joinTokens( src, toks, start, k - 2 ), *m, firstArgLiteral( src, toks, args ), joinTokens( src, toks, start, close ), args.size() } );
     }
     return out;
 }
@@ -6501,14 +6516,18 @@ inline bool comparedWithNpos( std::string_view src, const std::vector<Tok>& toks
 
 // Does a found-ness proof of `g` prove `c` cannot miss? The same call always does; otherwise the receivers must match
 // and both needles be literals: a find / presence needle holding c's (find( "::" ) proves rfind( ':' )), one holding a byte
-// of c's find_*_of set, or (for find_*_of and find_*_not_of) the same set.
+// of c's find_*_of set, or (for find_*_of and find_*_not_of) the same set. SEARCH BOUNDS: a `c` with a start position
+// (find( ':', 1 )) is not cleared by a default-bounds `g` (find( ':' )): a byte present in the text is not present past c's
+// start. A `g` with a start position of its own still clears it (STATED FLOOR: the two starts are not compared; a scan that
+// steps through a text reads that way, skillscan.h scanSkillTextOn among them). A `g` with a count (three arguments)
+// searched only a prefix of its literal, so it clears nothing.
 inline bool guardCovers( const MemberCall& g, const MemberCall& c )
 {
     if( g.text == c.text )
     {
         return true;
     }
-    if( g.recv != c.recv || g.needle.empty() || c.needle.empty() )
+    if( g.recv != c.recv || g.needle.empty() || c.needle.empty() || ( c.args > 1 && g.args < 2 ) || g.args > 2 )
     {
         return false;
     }
@@ -6554,6 +6573,63 @@ inline bool plainNameAt( std::string_view src, const std::vector<Tok>& toks, std
     return k == from || !tokIn( src, toks[k - 1], kMemberSeps );
 }
 
+// A binding of a name to a find (`call` set), or a plain read of a bound name compared with npos (`call` null).
+struct NposNameEvent
+{
+    std::string_view  name;
+    std::size_t       at   = 0;
+    const MemberCall* call = nullptr;
+};
+
+// The bindings and the bound names' npos-compared reads in [from, to), sorted by (name, token); at one token a read sorts
+// before a binding (a read at a binding's own token is not that binding's test). One pass over the tokens.
+inline std::vector<NposNameEvent> nposNameEvents( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, const std::vector<NposBinding>& binds )
+{
+    std::vector<NposNameEvent>    events;
+    std::vector<std::string_view> boundNames;
+    for( const NposBinding& b : binds )
+    {
+        events.push_back( { tokText( src, toks[ b.nameAt ] ), b.nameAt, b.call } );
+        boundNames.push_back( events.back().name );
+    }
+    std::ranges::sort( boundNames );
+    for( std::size_t k = from; k < to; ++k )
+    {
+        if( toks[k].kind == TokKind::Ident && std::ranges::binary_search( boundNames, tokText( src, toks[k] ) ) && plainNameAt( src, toks, k, from )
+            && comparedWithNpos( src, toks, k, k, from, to ) )
+        {
+            events.push_back( { tokText( src, toks[k] ), k, nullptr } );
+        }
+    }
+    std::ranges::sort( events, []( const NposNameEvent& a, const NposNameEvent& b )
+                       { return a.name != b.name ? a.name < b.name : a.at != b.at ? a.at < b.at : ( a.call == nullptr ) > ( b.call == nullptr ); } );
+    return events;
+}
+
+// Each plain read of a bound name compared with npos, credited to the find bound to that name LAST before it: after
+// `p = s.find( ':' ); p = s.find( '/' );` a `p == npos` tests the '/' search, not the ':' one (a test before the rebinding
+// still proves the first). One pass over the function's tokens, then one sort of the bindings and the tested reads by
+// (name, token): a function of N tokens and B bindings costs N log B + (B + R) log (B + R), never N per binding.
+inline std::vector<NposGuard> nposBoundNameGuards( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, const std::vector<NposBinding>& binds )
+{
+    const std::vector<NposNameEvent> events = nposNameEvents( src, toks, from, to, binds );
+    std::vector<NposGuard>           out;
+    const MemberCall*                reaching = nullptr;
+    for( std::size_t i = 0; i < events.size(); ++i )
+    {
+        reaching = ( i == 0 || events[i].name != events[i - 1].name ) ? nullptr : reaching;   // a new name: nothing bound yet
+        if( events[i].call != nullptr )
+        {
+            reaching = events[i].call;
+        }
+        else if( reaching != nullptr )
+        {
+            out.push_back( { events[i].at, reaching } );
+        }
+    }
+    return out;
+}
+
 // Every found-ness proof in [from, to): each find call compared with npos, each name bound to one and compared with npos
 // later (a parenthesized `( p = x.find( c ) ) != npos` included), and each starts_with / ends_with / contains call.
 inline std::vector<NposGuard> nposGuardsOf( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, const std::vector<MemberCall>& finds,
@@ -6573,14 +6649,11 @@ inline std::vector<NposGuard> nposGuardsOf( std::string_view src, const std::vec
         {
             out.push_back( { b.nameAt, b.call } );
         }
-        const std::string_view name = tokText( src, toks[ b.nameAt ] );
-        for( std::size_t k = b.nameAt + 1; k < to; ++k )
-        {
-            if( tokText( src, toks[k] ) == name && plainNameAt( src, toks, k, from ) && comparedWithNpos( src, toks, k, k, from, to ) )
-            {
-                out.push_back( { k, b.call } );
-            }
-        }
+    }
+    if( !binds.empty() )
+    {
+        const std::vector<NposGuard> bound = nposBoundNameGuards( src, toks, from, to, binds );
+        out.insert( out.end(), bound.begin(), bound.end() );
     }
     for( const MemberCall& p : presence )
     {
@@ -6646,7 +6719,7 @@ inline void nposStoredSites( std::string_view src, const std::vector<Tok>& toks,
     std::vector<std::size_t> reported;   // the binding name tokens already given a site
     for( std::size_t u = from + 1; u + 2 < to; ++u )
     {
-        if( toks[u].kind != TokKind::Ident || !tokIs( src, toks[u + 1], "+" ) || !plainNameAt( src, toks, u, from ) )
+        if( toks[u].kind != TokKind::Ident || !tokIs( src, toks[u + 1], "+" ) || !plainNameAt( src, toks, u, from ) || !addsNonzeroAt( src, toks, u + 1, to ) )
         {
             continue;
         }
@@ -6675,7 +6748,7 @@ inline void scanNposWrapFunction( std::string_view src, const std::vector<Tok>& 
     const std::vector<NposGuard>   guards   = nposGuardsOf( src, toks, from, to, finds, binds, presence );
     for( const MemberCall& c : finds )
     {
-        if( c.close + 2 < to && tokIs( src, toks[c.close + 1], "+" ) && !nposGuardedBefore( guards, c, c.start ) )
+        if( c.close + 2 < to && tokIs( src, toks[c.close + 1], "+" ) && addsNonzeroAt( src, toks, c.close + 1, to ) && !nposGuardedBefore( guards, c, c.start ) )
         {
             out.push_back( { Facet::NposWrap, toks[c.start].begin, joinTokens( src, toks, c.start, c.close + 2 ) } );
         }
@@ -6711,13 +6784,6 @@ inline constexpr std::array<std::string_view, 9> kUnsignedTypeNames = { "size_t"
                                                                         "uint32_t", "uint64_t", "uintptr_t", "uintmax_t" };
 inline constexpr std::array<std::string_view, 4> kIntWidthWords      = { "int", "long", "short", "char" };
 
-// Is the token a literal zero (`0`, `0u`, `0UL`, `0z`)?
-inline bool isZeroLiteral( std::string_view src, const Tok& t ) noexcept
-{
-    const std::string_view s = tokText( src, t );
-    return t.kind == TokKind::Number && s.starts_with( '0' ) && s.find_first_not_of( "0uUlLzZ", 1 ) == std::string_view::npos && s.find( '0', 1 ) == std::string_view::npos;
-}
-
 // The unsigned type token a DECLARATION of the name at `k` begins with (`size_t k`, `unsigned long long k`, `const std::size_t& k`),
 // or toks.size() when the name at `k` is not declared there or not as an unsigned type.
 inline std::size_t unsignedDeclTypeAt( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t k ) noexcept
@@ -6739,40 +6805,64 @@ inline std::size_t unsignedDeclTypeAt( std::string_view src, const std::vector<T
     return tokIn( src, toks[t], kUnsignedTypeNames ) ? t : toks.size();
 }
 
-// The last token of the declarator that starts at the name `k`: the one before the first `;` `,` `)` at its own depth, not past `to`.
-inline std::size_t declaratorEnd( std::string_view src, const std::vector<Tok>& toks, std::size_t k, std::size_t to ) noexcept
+// A backward walk's block depth, for scope: `}` minus `{` passed so far, and the lowest it reached (the innermost block that
+// still encloses the walk's start). A token at a depth above the lowest sits in a block that ended before the start.
+struct BackScope
 {
-    int depth = 0;
-    for( std::size_t e = k + 1; e < to; ++e )
+    int depth  = 0;
+    int lowest = 0;
+
+    bool inEndedBlock() const noexcept { return depth > lowest; }
+};
+
+// One token of a backward walk, for scope: is the token at `k` a brace, and the cursor (k + 1, or less) to resume from. A `}`
+// enters a block that ended before the walk's start; its `{` leaves it, and when `)` precedes that `{` the walk resumes before
+// the matching `(` (the ended block's head: a for-init, a lambda's parameters). A `{` below every depth seen opens a block that
+// encloses the start: its head stays in the walk.
+inline std::pair<bool, std::size_t> stepBackScope( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t k, BackScope& scope ) noexcept
+{
+    if( tokIs( src, toks[k], "}" ) )
     {
-        const std::string_view s = tokText( src, toks[e] );
-        if( depth == 0 && ( s == ";" || s == "," || s == ")" ) )
-        {
-            return e - 1;
-        }
-        depth += ( s == "(" || s == "[" || s == "{" ) ? 1 : ( s == ")" || s == "]" || s == "}" ) ? -1 : 0;
+        ++scope.depth;
+        return { true, k + 1 };
     }
-    return to - 1;
+    if( !tokIs( src, toks[k], "{" ) )
+    {
+        return { false, k + 1 };
+    }
+    --scope.depth;
+    if( scope.depth < scope.lowest )
+    {
+        scope.lowest = scope.depth;
+        return { true, k + 1 };
+    }
+    const std::size_t head = ( scope.depth == scope.lowest && k > from && tokIs( src, toks[k - 1], ")" ) ) ? openBracketOf( src, toks, k - 1, from ) : toks.size();
+    return { true, head < toks.size() ? head + 1 : k + 1 };
 }
 
-// The declaration of the name used at `use` that is nearest before it in [from, use): its unsigned type token and the
-// declarator's last token, or {toks.size(), 0} when the nearest declaration is not unsigned or none is visible. A plain
-// read or write of the name is skipped; any other `T name` (int, auto, a class type) ends the search.
+// The declaration of the name used at `use` that is nearest before it in [from, use) and still in scope there: its unsigned
+// type token and the declared name's token, or {toks.size(), 0} when the nearest declaration is not unsigned or none is
+// visible. A plain read or write of the name is skipped; any other `T name` (int, auto, a class type) ends the search.
+// SCOPE (stepBackScope): a declaration in a block that ended before the use, or in that block's head, is skipped; one in a
+// block that still encloses the use, or in its head (the function's parameters), stays eligible.
 inline std::pair<std::size_t, std::size_t> unsignedDeclBefore( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t use ) noexcept
 {
     static constexpr std::array<std::string_view, 9> kNotTypes = { "return", "case", "goto", "throw", "delete", "sizeof", "else", "do", "co_return" };
     const std::string_view name = tokText( src, toks[use] );
+    BackScope              scope;
     for( std::size_t cursor = use; cursor > from; --cursor )
     {
-        const std::size_t k = cursor - 1;
-        if( tokText( src, toks[k] ) != name || !plainNameAt( src, toks, k, from ) || k == from )
+        const std::size_t k              = cursor - 1;
+        const auto [ isBrace, resumeAt ] = stepBackScope( src, toks, from, k, scope );
+        cursor                           = resumeAt;
+        if( isBrace || scope.inEndedBlock() || tokText( src, toks[k] ) != name || !plainNameAt( src, toks, k, from ) || k == from )
         {
             continue;
         }
         const std::size_t ty = unsignedDeclTypeAt( src, toks, from, k );
         if( ty < toks.size() )
         {
-            return { ty, declaratorEnd( src, toks, k, use ) };
+            return { ty, k };
         }
         std::size_t t = k;
         while( t > from && ( tokIs( src, toks[t - 1], "&" ) || tokIs( src, toks[t - 1], "*" ) || tokIs( src, toks[t - 1], "const" ) ) )
@@ -6787,22 +6877,49 @@ inline std::pair<std::size_t, std::size_t> unsignedDeclBefore( std::string_view 
     return { toks.size(), 0 };
 }
 
+// Is the decrement of the name at `k` the right operand of a `&&` whose left operand tests that name nonzero (`n && n-- > 0`,
+// `n > 0 && …`, `n != 0 && …`, `0 < n && …`, `0 != n && …`)? Then a zero counter never reaches the decrement. The left operand
+// must be the whole operand: `!n && …`, `m + n && …` or `x.n && …` is no such test.
+inline bool nonzeroTestedBefore( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t k ) noexcept
+{
+    static constexpr std::array<std::string_view, 10> kOperandStarts = { "(", "&&", "||", "return", "=", ",", ";", "{", "?", ":" };
+    if( k < from + 2 || !tokIs( src, toks[k - 1], "&&" ) )
+    {
+        return false;
+    }
+    const std::string_view name  = tokText( src, toks[k] );
+    const std::size_t      last  = k - 2;   // the left operand's last token
+    std::size_t            first = toks.size();
+    if( tokText( src, toks[last] ) == name && plainNameAt( src, toks, last, from ) )
+    {
+        const bool zeroLeft = last >= from + 2 && ( tokIs( src, toks[last - 1], "<" ) || tokIs( src, toks[last - 1], "!=" ) ) && isZeroLiteral( src, toks[last - 2] );
+        first               = zeroLeft ? last - 2 : last;   // `0 < n` / `0 != n`, else `n`
+    }
+    else if( last >= from + 2 && isZeroLiteral( src, toks[last] ) && ( tokIs( src, toks[last - 1], ">" ) || tokIs( src, toks[last - 1], "!=" ) )
+             && tokText( src, toks[last - 2] ) == name && plainNameAt( src, toks, last - 2, from ) )
+    {
+        first = last - 2;   // `n > 0` / `n != 0`
+    }
+    return first < toks.size() && ( first == from || tokIn( src, toks[first - 1], kOperandStarts ) );
+}
+
 // unsigned-wrap over one outermost function's tokens [from, to): each `name -- > 0` / `name -- == 0` whose nearest earlier
-// declaration of name is unsigned. The site text is that declaration (with its initializer) and the test, so two loops over
-// counters declared alike in different functions are told apart.
+// declaration of name in scope is unsigned and that no `name &&` test guards. The site text is that declaration's type and
+// name and the test: the initializer is left out, so an edit to it (`= 0` to `= 0u`) leaves the untouched decrement the
+// site the baseline held; two decrements alike in one function are two of one site, counted.
 inline void scanUnsignedWrapFunction( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::vector<Site>& out )
 {
     for( std::size_t k = from + 1; k + 3 < to; ++k )
     {
         if( toks[k].kind != TokKind::Ident || !tokIs( src, toks[k + 1], "--" ) || !( tokIs( src, toks[k + 2], ">" ) || tokIs( src, toks[k + 2], "==" ) )
-            || !isZeroLiteral( src, toks[k + 3] ) || !plainNameAt( src, toks, k, from ) )
+            || !isZeroLiteral( src, toks[k + 3] ) || !plainNameAt( src, toks, k, from ) || nonzeroTestedBefore( src, toks, from, k ) )
         {
             continue;
         }
-        const auto [ ty, declEnd ] = unsignedDeclBefore( src, toks, from, k );
+        const auto [ ty, declName ] = unsignedDeclBefore( src, toks, from, k );
         if( ty < toks.size() )
         {
-            out.push_back( { Facet::UnsignedWrap, toks[k].begin, joinTokens( src, toks, ty, declEnd ) + " ; " + joinTokens( src, toks, k, k + 3 ) } );
+            out.push_back( { Facet::UnsignedWrap, toks[k].begin, joinTokens( src, toks, ty, declName ) + " ; " + joinTokens( src, toks, k, k + 3 ) } );
         }
     }
 }
