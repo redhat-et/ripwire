@@ -281,13 +281,13 @@ inline std::size_t gramGroupEnd( const std::vector<Mark>& marks, std::size_t i, 
 }
 
 // Pair the entries of one group [i, j) across candidates; false when kBlockMaxSeeds cut it.
-inline bool seedGroup( const std::vector<Mark>& marks, std::size_t i, std::size_t j, std::vector<Seed>& seeds )
+inline bool seedGroup( const std::vector<Mark>& marks, std::size_t i, std::size_t j, std::vector<Seed>& seeds, std::span<const std::uint32_t> candSide = {} )
 {
     for( std::size_t x = i; x < j; ++x )
     {
         for( std::size_t y = x + 1; y < j; ++y )
         {
-            if( marks[y].cand == marks[x].cand )
+            if( marks[y].cand == marks[x].cand || ( !candSide.empty() && candSide[ marks[x].cand ] == candSide[ marks[y].cand ] ) )
             {
                 continue;
             }
@@ -313,7 +313,7 @@ inline bool seedLess( const Seed& x, const Seed& y ) noexcept
 
 // Every seed: each selected-gram group held by 2..kBlockMaxBucket candidates pairs its entries across candidates. The list
 // comes back in (a, b, diagonal, position) order, the order bestPairRun walks it in.
-inline std::vector<Seed> seedPairs( std::vector<Mark>& marks, bool& capped )
+inline std::vector<Seed> seedPairs( std::vector<Mark>& marks, bool& capped, std::span<const std::uint32_t> candSide = {} )
 {
     std::sort( marks.begin(), marks.end(), []( const Mark& x, const Mark& y )
                { return x.hash != y.hash ? x.hash < y.hash : x.cand != y.cand ? x.cand < y.cand : x.pos < y.pos; } );
@@ -324,7 +324,7 @@ inline std::vector<Seed> seedPairs( std::vector<Mark>& marks, bool& capped )
         j = gramGroupEnd( marks, i, distinct );
         if( distinct >= 2 && distinct <= kBlockMaxBucket && j - i <= 2 * kBlockMaxBucket )
         {
-            capped = !seedGroup( marks, i, j, seeds );
+            capped = !seedGroup( marks, i, j, seeds, candSide );
         }
     }
     std::sort( seeds.begin(), seeds.end(), seedLess );
@@ -528,7 +528,8 @@ inline std::vector<std::uint64_t> nearPairKeys( const std::vector<CloneGroup>& n
 // The block pairs of `ing`: CloneGroup{ {lo, hi}, run tokens, type 4, similarity = run / smaller body } with runLine / runEnd =
 // the run's first and last line in each member. `nearGroups` = findClonesType3's output (those pairs are skipped).
 // `capped` (optional) is set when kBlockMaxSeeds cut the seed list: the rows are then a floor.
-inline std::vector<CloneGroup> findClonesBlock( const IngestResult& ing, const std::vector<CloneGroup>& nearGroups, bool* capped = nullptr )
+inline std::vector<CloneGroup> findClonesBlock( const IngestResult& ing, const std::vector<CloneGroup>& nearGroups, bool* capped = nullptr,
+                                                const CloneSides* sides = nullptr )
 {
     using namespace cloneblockdetail;
     const std::vector<std::uint64_t> nearPairs = nearPairKeys( nearGroups );
@@ -539,7 +540,12 @@ inline std::vector<CloneGroup> findClonesBlock( const IngestResult& ing, const s
         winnow( s, ci, marks );
     }
     bool                    cut   = false;
-    const std::vector<Seed> seeds = seedPairs( marks, cut );
+    std::vector<std::uint32_t> candSide;   // --cross-root only
+    for( std::uint32_t ci = 0; sides != nullptr && ci < s.cands.size(); ++ci )
+    {
+        candSide.push_back( ( *sides )[ ing.symbols[ s.cands[ci].id ].fileId ] );
+    }
+    const std::vector<Seed> seeds = seedPairs( marks, cut, candSide );
     std::vector<Mark>().swap( marks );
 
     std::vector<CloneGroup> out;

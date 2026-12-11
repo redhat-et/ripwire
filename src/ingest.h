@@ -314,6 +314,23 @@ inline bool isTrackedBuildOutputName( std::string_view dirName ) noexcept
 // thread, as WantConstructHits below is: each materialized-tree ingest holds one for the duration of its ingest() call.
 inline thread_local bool tlCrawlTreeAllTracked = false;
 
+// --cross-root: an installed package ships its code in the very directories the denylist calls build output, so a root
+// under node_modules/ keeps them. Scoped on the thread like the flag above; only the --cross-root multi-root ingest sets it.
+inline constexpr std::string_view kDependencyShippedDirs[] = { "node_modules", "dist", "build", "out" };
+inline thread_local bool          tlCrawlDependencyRoot    = false;
+
+class CrawlDependencyRoot
+{
+public:
+    explicit CrawlDependencyRoot( bool on ) noexcept : prev_( tlCrawlDependencyRoot ) { tlCrawlDependencyRoot = on; }
+    ~CrawlDependencyRoot() { tlCrawlDependencyRoot = prev_; }
+    CrawlDependencyRoot( const CrawlDependencyRoot& )            = delete;
+    CrawlDependencyRoot& operator=( const CrawlDependencyRoot& ) = delete;
+
+private:
+    bool prev_;
+};
+
 class CrawlTreeAllTracked
 {
 public:

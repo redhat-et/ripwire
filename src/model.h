@@ -2894,6 +2894,14 @@ inline const std::string& diskPath( const IngestResult& ing, std::uint32_t fileI
     return ing.realPaths.empty() ? ing.files[ fileId ] : ing.realPaths[ fileId ];
 }
 
+// Is `path` a node_modules directory, or inside one?
+inline bool isDependencyPath( std::string_view path ) noexcept
+{
+    constexpr std::string_view kInside = "/node_modules/";
+    return path.contains( kInside ) || path.starts_with( kInside.substr( 1 ) ) || path.ends_with( kInside.substr( 0, kInside.size() - 1 ) )
+           || path == kInside.substr( 1, kInside.size() - 2 );
+}
+
 // The ONE degraded-parse predicate (2026-08-30, degradedhintcheck): does this indexed file's recorded
 // parse hold ERROR/MISSING nodes? fileBytes == 0 is the NOT-MEASURED sentinel and answers false — "we
 // did not look" is not "degraded" (see FileHealth above). The skipped verb's classifySkipHealth applies

@@ -129,6 +129,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
 #include "prcontext.h"
 #include "ccjson.h"
 #include "cli.h"
+#include "mirrors.h"
 #include "embedded_queries.h"      // configure-generated tags.scm table shared with ingest and --doctor
 #include "infra/hashutil.h"        // sanitizer-clean modulo-2^64 FNV multiplication
 #include "infra/charconvcompat.h"  // rw::parseFloating — FP from_chars is `= delete` on older libc++, unavailable below macOS 26
@@ -5571,8 +5572,11 @@ static std::optional<rw::IngestResult> ingestWorkspace( const rw::Config& cfg, c
 {
     using namespace rw;
 
+    // --cross-root crawls a node_modules root with its dist/ and build/ (ingest.h CrawlDependencyRoot), a crawl the workspace
+    // snapshot's key does not name: such a run neither replays nor records one.
+    const auto isCrossRootDependency = [ & ]( const WorkspaceRoot& r ) { return cfg.crossRoot && isDependencyPath( r.real ); };
     rw::warmsnap::WorkspaceParts wsSnap;
-    const bool                   wsArmed = warmSnapArmed && !cfg.noCache;
+    const bool                   wsArmed = warmSnapArmed && !cfg.noCache && std::ranges::none_of( ws, isCrossRootDependency );
     if( wsArmed )
     {
         for( const WorkspaceRoot& r : ws )
@@ -5592,6 +5596,7 @@ static std::optional<rw::IngestResult> ingestWorkspace( const rw::Config& cfg, c
     {
         const std::string         cachePath = cfg.noCache ? std::string() : defaultCachePath( r.arg );
         const rw::warmsnap::Armed armed( wsArmed ? wsSnap.roots[ parts.size() ].get() : nullptr );
+        const CrawlDependencyRoot dependencyRoot( isCrossRootDependency( r ) );
         parts.push_back( ingest( r.arg.c_str(), cfg.excludes, cachePath, cfg.maxFileBytes, needsValueUses,
                                  /*excludeLabel=*/r.label, /*respectGitignore=*/!cfg.noIgnore ) );
         // #350: the hard line after EACH root, so an over-limit workspace stops before ingesting the next one

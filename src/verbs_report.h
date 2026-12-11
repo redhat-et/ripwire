@@ -4,6 +4,7 @@
 #endif
 
 #include "infra/emit.h" // rw::emitTo / rw::formatTo — THE emitter and its buffer-shaped sibling
+#include "valuerefs.h"   // VrRender / vrPath — the --mirrors rows' p= spelled as every other verb's
 #include <format>            // arch-honest: the present-only <metrics> attributes and the --report clause
 #include <optional>
 #include <string_view>       // the %.*s (precision, pointer) pair collapses to one view
@@ -1151,7 +1152,156 @@ inline std::string clonesPageNext( const rw::Config& cfg, std::size_t windowEnd,
     {
         return {};
     }
-    return rw::pagedNext( cfg.packTopN > 0 ? "--clones --pack-top-n=" + std::to_string( cfg.packTopN ) : std::string( "--clones" ), cfg.pageLimit, windowEnd );
+    std::string verb = "--clones";
+    verb += cfg.mirrors ? " --mirrors" : "";
+    verb += cfg.crossRoot ? " --cross-root" : "";
+    if( cfg.packTopN > 0 )
+    {
+        verb += " --pack-top-n=" + std::to_string( cfg.packTopN );
+    }
+    return rw::pagedNext( verb, cfg.pageLimit, windowEnd );
+}
+
+// --cross-root and --mirrors: each sentence is printed only on a run that asked for the flag.
+inline constexpr const char* kClonesCrossRootLegend =
+    "cross_root=1: only pairs that cross workspace roots, with every node_modules/ file counted as one side, so no "
+    "package-to-package pair; dup_loc/dup_pct then count those pairs only. ";
+inline constexpr const char* kClonesMirrorsLegend =
+    "After the clone rows, two LEXICAL leads for re-implementations whose bodies differ (read both sides before acting). "
+    "<struct-overlaps>: <pair a= b=> are two member sets as file:line::name (indexed struct fields and Rust structs; for JS/TS also interface, type "
+    "and public class members, destructured parameter and props keys, objects or lists named ...props, this.props reads; no .vue or .svelte files), shared= members in common, containment= shared over the smaller "
+    "set, jaccard= shared over the union, fields= the shared names, more= further matching sets of b=s package left out; common names "
+    "(id, name, type, children, ...) never count. <module-mirrors>: <mirror a= b=> are two files calling the same names that neither "
+    "side defines, shared= their number, cosine= IDF-weighted similarity over all such names of each file, callees= up to 8 of them, "
+    "more= further matching files of b=s package left out. "
+    "<function-mirrors>: <fn-mirror a= b=> are two functions as file:line::name sharing 2 or more RARE calls that neither side "
+    "defines (a call at most 1% of the compared functions make, never under 4 or over 64 of them, so styling and builder calls drop out), "
+    "shared= their number, calls= up to 8 of them, more= further matching functions left out; one row per project function (with no node_modules/, per function of the root with fewer functions). "
+    "functions= non-test functions with calls; skipped_tests= test functions left out (a library's tests call its API as a rebuild would). "
+    "With node_modules/ files present each package is compared on its own with the project, so a score does not depend on what else "
+    "is installed. candidates= member sets considered; files= files with calls; packages= dependency packages; each section lists at "
+    "most 20 rows (pack-top-n=N raises it), pairs= is the total, shown= and capped=1 mark a cut. ";
+
+inline std::string clonesFlagLegends( const rw::Config& cfg )
+{
+    return std::string( cfg.crossRoot ? kClonesCrossRootLegend : "" ) + ( cfg.mirrors ? kClonesMirrorsLegend : "" );
+}
+
+inline const char* clonesCrossRootAttr( const rw::Config& cfg ) noexcept
+{
+    return cfg.crossRoot ? " cross_root=\"1\"" : "";
+}
+
+// True (and says why on stderr) when --cross-root has only one root to work with.
+inline bool refusesCrossRoot( const rw::Config& cfg, const rw::IngestResult& ing )
+{
+    if( !cfg.crossRoot || !ing.fileRoot.empty() )
+    {
+        return false;
+    }
+    rw::emitRaw( stderr, "ripwire: --cross-root needs 2+ workspace roots (e.g. ripwire src node_modules --clones --cross-root)\n" );
+    return true;
+}
+
+// The three clone passes; --cross-root narrows each one to pairs that cross sides.
+struct ClonePasses
+{
+    std::vector<rw::CloneGroup> exact, gapped, block;
+    rw::Type3Stats              gappedStats;
+    bool                        blockCapped = false;
+};
+
+inline ClonePasses clonePassesOf( const rw::Config& cfg, const rw::IngestResult& ing )
+{
+    using namespace rw;
+    const CloneSides        sides = cfg.crossRoot ? cloneSidesOf( ing ) : CloneSides();
+    const CloneSides* const cross = cfg.crossRoot ? &sides : nullptr;
+    ClonePasses             p;
+    p.exact = findClones( ing, 40 );
+    if( cross )
+    {
+        keepCrossSideGroups( ing, sides, p.exact );
+    }
+    // gapped near-misses (excludes exact = Type-1/2). Cross-root runs the pass itself: its recorded groups answer the unfiltered question.
+    p.gapped = cross ? findClonesType3Computed( ing, 40, &p.gappedStats, cross ) : findClonesType3( ing, 40, &p.gappedStats );
+    p.block  = findClonesBlock( ing, p.gapped, &p.blockCapped, cross );   // NEARCLONE-BLOCK: shared blocks (excludes gapped's pairs)
+    return p;
+}
+
+// --mirrors: what the three sections after the clone rows share: the p= spelling (valuerefs.h vrPath), the escape buffer
+// and the row cap.
+struct MirrorsEmit
+{
+    const rw::IngestResult& ing;
+    rw::VrRender            render;
+    std::size_t             cap;
+    std::vector<char>       esc;
+
+    std::string path( std::uint32_t f ) { return std::string( rw::escapeXml( rw::vrPath( ing, f, render ), esc ) ); }
+    std::string cutAt( std::size_t total ) const { return total > cap ? std::format( " shown=\"{}\" capped=\"1\"", cap ) : std::string(); }
+    static std::string more( std::size_t n ) { return n > 0 ? std::format( " more=\"{}\"", n ) : std::string(); }
+};
+
+inline void emitStructOverlaps( MirrorsEmit& e, bool crossRoot )
+{
+    using namespace rw;
+    const ShapeResult so = findShapeOverlaps( e.ing, crossRoot );
+    rw::emitTo( stdout, "<struct-overlaps candidates=\"{}\" pairs=\"{}\"{}>", so.candidates, so.pairs.size(), e.cutAt( so.pairs.size() ) );
+    for( std::size_t i = 0; i < so.pairs.size() && i < e.cap; ++i )
+    {
+        const ShapePair& p = so.pairs[i];
+        rw::emitTo( stdout, "<pair a=\"{}:{}::{}\" b=\"{}:{}::{}\" shared=\"{}\" containment=\"{:.2f}\" jaccard=\"{:.2f}\" fields=\"{}\"{}/>",
+                    e.path( p.fileA ), p.lineA, std::string( rw::escapeXml( p.nameA, e.esc ) ), e.path( p.fileB ), p.lineB, std::string( rw::escapeXml( p.nameB, e.esc ) ), p.shared, p.containment, p.jaccard,
+                    std::string( rw::escapeXml( taskroute::commaSymbols( p.sharedFields ), e.esc ) ), MirrorsEmit::more( p.alternates ) );
+    }
+    rw::emitTo( stdout, "</struct-overlaps>" );
+}
+
+inline void emitModuleMirrors( MirrorsEmit& e, bool crossRoot )
+{
+    using namespace rw;
+    const ModuleMirrorResult mm = findModuleCalleeMirrors( e.ing, crossRoot );
+    rw::emitTo( stdout, "<module-mirrors files=\"{}\" packages=\"{}\" pairs=\"{}\"{}>", mm.filesConsidered, mm.packages, mm.pairs.size(), e.cutAt( mm.pairs.size() ) );
+    for( std::size_t i = 0; i < mm.pairs.size() && i < e.cap; ++i )
+    {
+        const ModuleMirrorPair& m = mm.pairs[i];
+        rw::emitTo( stdout, "<mirror a=\"{}\" b=\"{}\" shared=\"{}\" cosine=\"{:.2f}\" callees=\"{}\"{}/>", e.path( m.fileA ), e.path( m.fileB ), m.shared,
+                    m.cosine, std::string( rw::escapeXml( taskroute::commaSymbols( m.topCallees ), e.esc ) ), MirrorsEmit::more( m.alternates ) );
+    }
+    rw::emitTo( stdout, "</module-mirrors>" );
+}
+
+inline void emitFunctionMirrors( MirrorsEmit& e, bool crossRoot )
+{
+    using namespace rw;
+    const FunctionMirrorResult fm    = findFunctionCallMirrors( e.ing, crossRoot );
+    const auto                 fnRef = [ & ]( NodeId id )
+    {
+        const Symbol& s = e.ing.symbols[ id ];
+        return std::format( "{}:{}::{}", e.path( s.fileId ), s.line, std::string( rw::escapeXml( s.scope.empty() ? s.name : s.scope + "::" + s.name, e.esc ) ) );
+    };
+    rw::emitTo( stdout, "<function-mirrors functions=\"{}\" skipped_tests=\"{}\" pairs=\"{}\"{}>", fm.functions, fm.skippedTests, fm.pairs.size(),
+                e.cutAt( fm.pairs.size() ) );
+    for( std::size_t i = 0; i < fm.pairs.size() && i < e.cap; ++i )
+    {
+        const FunctionMirrorPair& m = fm.pairs[i];
+        rw::emitTo( stdout, "<fn-mirror a=\"{}\" b=\"{}\" shared=\"{}\" calls=\"{}\"{}/>", fnRef( m.symA ), fnRef( m.symB ), m.shared,
+                    std::string( rw::escapeXml( taskroute::commaSymbols( m.calls ), e.esc ) ), MirrorsEmit::more( m.alternates ) );
+    }
+    rw::emitTo( stdout, "</function-mirrors>" );
+}
+
+// --mirrors: the three sections after the clone rows (mirrors.h), each capped and saying so.
+inline void emitClonesMirrors( const rw::IngestResult& ing, const rw::Config& cfg, bool singleRoot, const std::string& rootPrefix )
+{
+    if( !cfg.mirrors )
+    {
+        return;
+    }
+    MirrorsEmit e{ ing, rw::VrRender{ singleRoot, rootPrefix }, cfg.packTopN > 0 ? std::size_t( cfg.packTopN ) : 20u, {} };
+    emitStructOverlaps( e, cfg.crossRoot );
+    emitModuleMirrors( e, cfg.crossRoot );
+    emitFunctionMirrors( e, cfg.crossRoot );
 }
 
 // NEARCLONE-BLOCK: the block rows' sentence, present only when a block row exists (so every other answer keeps its bytes).
@@ -1202,11 +1352,11 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
     std::vector<char>  clnRootEsc;
     const std::string  clnRootAttr   = clnSingleRoot ? ( " root=\"" + std::string( escapeXml( cfg.roots[0], clnRootEsc ) ) + "\"" ) : std::string();
 
-    const std::vector<CloneGroup> cg  = findClones( ing, 40 );
-    Type3Stats                    t3Stats;   // pairCapHit: the Type-3 pair cap fired, so counts_floor= / type3_capped= ride
-    const std::vector<CloneGroup> cg3 = findClonesType3( ing, 40, &t3Stats );   // gapped near-misses (excludes exact = Type-1/2)
-    bool                          blockCapped = false;
-    const std::vector<CloneGroup> cgb = findClonesBlock( ing, cg3, &blockCapped );   // NEARCLONE-BLOCK: shared blocks (excludes cg3's pairs)
+    if( refusesCrossRoot( cfg, ing ) )
+    {
+        return 1;
+    }
+    const auto [ cg, cg3, cgb, t3Stats, blockCapped ] = clonePassesOf( cfg, ing );
     const int                     cap = cfg.packTopN > 0 ? cfg.packTopN : 40;
 
     // IDIOM CLASS (cloneidiom.h): a read-only pass over the members of the groups already found. It only
@@ -1268,7 +1418,7 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
     };
     const PageWindow           clonePage = cloneRowsWindow( cfg, rows.size(), bareRows, [ & ]( std::size_t rowIndex ) { return rowAt( rowIndex ).size(); } );
 
-    rw::emitTo( stdout, "<!-- ripwire clones: function bodies with similar normalized token streams (identifiers/literals normalized, so renamed copies match). type=2 exact/renamed (Type-1/2); type=3 gapped near-miss (an inserted/changed statement, similarity in [0.80,1.0)). Reuse don't reimplement; a fix to one likely belongs in all. groups= and type3= are the two GROUP-TYPE totals (each capped independently, so neither is the row count); total= is the true row total (groups + type3-group-count) and is ALWAYS present, paged or not; shown= is the number of group rows that follow this run. capped=\"1\" means rows were dropped. exempt= on a group ⇒ every member is on a path the quality-delta verb's duplication kind deliberately ignores (fixture dirs / shell test-runners repeat boilerplate by convention) — a fact here, never a gate there; exempt_groups= counts them over ALL groups. idiom= on a group names the RECOGNIZED SHAPE every one of its members classifies to, from a CLOSED set of five: threshold-ladder (a chain of if-compare-return and nothing else), switch-name-table (a switch whose every arm is a label plus a literal return), builder-chain (a param-struct initializer chain), one-statement (a body of one return statement, leading EXPECTS/ASSUME/DASSERT/VALIDATE asserts aside), call-sequence (a body of call statements and nothing else). demoted=\"1\" additionally means the quality-delta verb's duplication kind reports this group as minor rather than gating on it, which happens only when the WHOLE conjunction holds: every member the same recognized idiom, no two members sharing a single non-keyword identifier, no two members sharing an enclosing context (file plus scope), and the group under 80 normalized tokens. For one-statement and call-sequence the shared-identifier test leaves out each member's own parameter names, every std:: chain and standard container/string words (size, empty, begin, end, find, rfind, substr, npos, front, back, data, first, second, starts_with, ends_with, contains), and a pair whose bodies are identical once each member's parameters are renamed never demotes. Five cross-domain bucketing ladders that share only the idiom are noise; two ladders over the same enum, or two in one namespace, are a copy. The idiom name is printed precisely so a human can overrule the demotion by reading the members: a demoted row is annotated, never removed. idiom_groups= and demoted_groups= count each of those over ALL groups. FLOOR on the classifier, since a silence here would read as coverage: the shape is read off the body's TOKEN stream and not a parse tree, so a macro-assembled body classifies as whatever its raw tokens spell; the table arm models case-labelled switches only; and builder-chain models the field-assignment spelling, not the fluent chained-call one. gid= on a row is its CLONE COMPONENT: the Type-3 pass reports PAIRS, so three functions that are all near-copies of each other arrive as three rows of two; rows sharing a gid are one cluster, and clone_groups= counts the clusters (union-find over the pair graph, over ALL detected rows, not just the shown ones). dup_pct=duplicated-LOC/total-LOC as a percentage, where duplicated-LOC sums, per cluster, every member's loc EXCEPT the largest member's (one instance is the code you keep, the rest is the redundancy — so a 3-clone cluster counts its lines TWICE) and total-LOC is every function/method body the detector considered; dup_loc= and total_loc= are those two operands. counts_floor=\"1\" type3_capped=\"1\" (present only on a run where the Type-3 pair cap fired): a dropped pair is a cluster left unmerged — clone_groups/dup_loc/dup_pct are floors, never totals. A page without an explicit limit is also cut to stay under the 24,000-character output ceiling; next= on a cut page is the next page as one pasteable call, and the pages in turn hold every group once (page-bytes=0, the flag, is every group in one answer). raise the default cap with limit=N (offset=M pages; a cut listing carries total=/has_more=/next_offset= so a paging loop can continue from it). {}-->{}", cgb.empty() ? "" : kClonesBlockLegend, rw::rootRelPathsLegend( clnSingleRoot ) );
+    rw::emitTo( stdout, "<!-- ripwire clones: function bodies with similar normalized token streams (identifiers/literals normalized, so renamed copies match). type=2 exact/renamed (Type-1/2); type=3 gapped near-miss (an inserted/changed statement, similarity in [0.80,1.0)). Reuse don't reimplement; a fix to one likely belongs in all. groups= and type3= are the two GROUP-TYPE totals (each capped independently, so neither is the row count); total= is the true row total (groups + type3-group-count) and is ALWAYS present, paged or not; shown= is the number of group rows that follow this run. capped=\"1\" means rows were dropped. exempt= on a group ⇒ every member is on a path the quality-delta verb's duplication kind deliberately ignores (fixture dirs / shell test-runners repeat boilerplate by convention) — a fact here, never a gate there; exempt_groups= counts them over ALL groups. idiom= on a group names the RECOGNIZED SHAPE every one of its members classifies to, from a CLOSED set of five: threshold-ladder (a chain of if-compare-return and nothing else), switch-name-table (a switch whose every arm is a label plus a literal return), builder-chain (a param-struct initializer chain), one-statement (a body of one return statement, leading EXPECTS/ASSUME/DASSERT/VALIDATE asserts aside), call-sequence (a body of call statements and nothing else). demoted=\"1\" additionally means the quality-delta verb's duplication kind reports this group as minor rather than gating on it, which happens only when the WHOLE conjunction holds: every member the same recognized idiom, no two members sharing a single non-keyword identifier, no two members sharing an enclosing context (file plus scope), and the group under 80 normalized tokens. For one-statement and call-sequence the shared-identifier test leaves out each member's own parameter names, every std:: chain and standard container/string words (size, empty, begin, end, find, rfind, substr, npos, front, back, data, first, second, starts_with, ends_with, contains), and a pair whose bodies are identical once each member's parameters are renamed never demotes. Five cross-domain bucketing ladders that share only the idiom are noise; two ladders over the same enum, or two in one namespace, are a copy. The idiom name is printed precisely so a human can overrule the demotion by reading the members: a demoted row is annotated, never removed. idiom_groups= and demoted_groups= count each of those over ALL groups. FLOOR on the classifier, since a silence here would read as coverage: the shape is read off the body's TOKEN stream and not a parse tree, so a macro-assembled body classifies as whatever its raw tokens spell; the table arm models case-labelled switches only; and builder-chain models the field-assignment spelling, not the fluent chained-call one. gid= on a row is its CLONE COMPONENT: the Type-3 pass reports PAIRS, so three functions that are all near-copies of each other arrive as three rows of two; rows sharing a gid are one cluster, and clone_groups= counts the clusters (union-find over the pair graph, over ALL detected rows, not just the shown ones). dup_pct=duplicated-LOC/total-LOC as a percentage, where duplicated-LOC sums, per cluster, every member's loc EXCEPT the largest member's (one instance is the code you keep, the rest is the redundancy — so a 3-clone cluster counts its lines TWICE) and total-LOC is every function/method body the detector considered; dup_loc= and total_loc= are those two operands. counts_floor=\"1\" type3_capped=\"1\" (present only on a run where the Type-3 pair cap fired): a dropped pair is a cluster left unmerged — clone_groups/dup_loc/dup_pct are floors, never totals. A page without an explicit limit is also cut to stay under the 24,000-character output ceiling; next= on a cut page is the next page as one pasteable call, and the pages in turn hold every group once (page-bytes=0, the flag, is every group in one answer). raise the default cap with limit=N (offset=M pages; a cut listing carries total=/has_more=/next_offset= so a paging loop can continue from it). {}{}-->{}", cgb.empty() ? "" : kClonesBlockLegend, clonesFlagLegends( cfg ), rw::rootRelPathsLegend( clnSingleRoot ) );
     rw::emitTo( stdout, "<clones groups=\"{}\" type3=\"{}\"{} exempt_groups=\"{}\" idiom_groups=\"{}\" demoted_groups=\"{}\" clone_groups=\"{}\" dup_loc=\"{}\" total_loc=\"{}\" dup_pct=\"{:.1f}\"{}{}{}{}>",
                  cg.size(), cg3.size(),
                  // M2: pageDisclosure's paging half (which spells total= itself) now also rides on a CUT bare run,
@@ -1284,12 +1434,13 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
                  cloneBlockRootAttrs( cgb.size(), blockCapped ),
                  pageDisclosure( cpab, sizeof( cpab ), clonePage.end - clonePage.begin, cloneTotal, clonePage.end,
                                  cfg.pageLimit, cfg.pageOffset, true ),
-                 clnRootAttr + rw::nextAttrXml( clonesPageNext( cfg, clonePage.end, rows.size() ) ) );
+                 clonesCrossRootAttr( cfg ) + clnRootAttr + rw::nextAttrXml( clonesPageNext( cfg, clonePage.end, rows.size() ) ) );
     for( std::size_t rowIndex = clonePage.begin; rowIndex < clonePage.end; ++rowIndex )
     {
         const std::string& row = rowAt( rowIndex );
         std::fwrite( row.data(), 1, row.size(), stdout );
     }
+    emitClonesMirrors( ing, cfg, clnSingleRoot, clnRootPrefix );
     rw::emitTo( stdout, "</clones>" );
     return 0;
 }

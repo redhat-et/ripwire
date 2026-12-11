@@ -767,6 +767,41 @@ inline std::vector<CloneGroup> findClonesComputed( const IngestResult& ing, int 
     return out;
 }
 
+// --cross-root: the SIDE each file stands on. A pair is reported only across sides. The project's own files take their
+// workspace root; every dependency file (under node_modules/) shares ONE side, so package-to-package copies never show.
+// A workspace of dependencies only keeps one side per root, the one question it can still answer.
+using CloneSides = std::vector<std::uint32_t>;   // fileId → side
+inline constexpr std::uint32_t kDependencySide = ~std::uint32_t( 0 );
+
+inline CloneSides cloneSidesOf( const IngestResult& ing )
+{
+    CloneSides sides( ing.files.size(), 0 );
+    bool       hasOwn = false;
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        sides[f] = f < ing.fileRoot.size() ? ing.fileRoot[f] : 0u;
+        hasOwn   = hasOwn || !isDependencyPath( diskPath( ing, f ) );
+    }
+    for( std::uint32_t f = 0; hasOwn && f < ing.files.size(); ++f )
+    {
+        if( isDependencyPath( diskPath( ing, f ) ) )
+        {
+            sides[f] = kDependencySide;
+        }
+    }
+    return sides;
+}
+
+// --cross-root, exact pass: the pass has no pair cap, so its groups are filtered after the fact.
+inline void keepCrossSideGroups( const IngestResult& ing, const CloneSides& sides, std::vector<CloneGroup>& groups )
+{
+    std::erase_if( groups, [ & ]( const CloneGroup& g )
+    {
+        const std::uint32_t first = sides[ ing.symbols[ g.members[0] ].fileId ];
+        return std::ranges::all_of( g.members, [ & ]( NodeId id ) { return sides[ ing.symbols[id].fileId ] == first; } );
+    } );
+}
+
 // ── Type-3 (gapped / near-miss) clone detection ────────────────────────────────────────────────────────────
 //
 // Two symbols are a Type-3 clone when their NORMALIZED token streams are HIGHLY similar but NOT identical (an
@@ -1207,8 +1242,8 @@ class Type3PairSearch
 {
 public:
     Type3PairSearch( const std::vector<Type3Cand>& cands, const std::vector<std::uint32_t>& candTokens, const std::vector<std::uint8_t>& candSig,
-                     const Type3Buckets& buckets, Type3Stats& st, bool verifyLcs = false ) noexcept
-        : cands_( cands ), candTokens_( candTokens ), candSig_( candSig ), buckets_( buckets ), st_( st ), verifyLcs_( verifyLcs )
+                     const Type3Buckets& buckets, Type3Stats& st, bool verifyLcs = false, std::span<const std::uint32_t> candSide = {} ) noexcept
+        : cands_( cands ), candTokens_( candTokens ), candSig_( candSig ), buckets_( buckets ), st_( st ), candSide_( candSide ), verifyLcs_( verifyLcs )
     {
     }
 
@@ -1245,6 +1280,11 @@ private:
     // Reads the SoA candTokens array ONLY (Y3): two 4-byte loads from a cache-resident array per raw visit.
     bool inLengthBand( std::uint32_t ia, std::uint32_t ib ) const noexcept
     {
+        // --cross-root: a same-side pair is no candidate. Here, before the cap, so dependency pairs cannot use it up.
+        if( !candSide_.empty() && candSide_[ia] == candSide_[ib] )
+        {
+            return false;
+        }
         const std::uint32_t lo = std::min( candTokens_[ia], candTokens_[ib] ), hi = std::max( candTokens_[ia], candTokens_[ib] );
         return hi != 0 && !( float( lo ) / float( hi ) < kType3LenBand );
     }
@@ -1432,6 +1472,7 @@ private:
     const std::vector<std::uint8_t>&  candSig_;      // SoA minhash bytes, kSketchHashes per candidate
     const Type3Buckets&               buckets_;
     Type3Stats&                       st_;
+    std::span<const std::uint32_t>    candSide_;   // --cross-root: side per candidate; empty = every pair
     std::vector<CloneGroup>           out_;
     std::size_t                       comparedPairs_ = 0;
     // kType3MaxPairs; 0 under the non-NDEBUG fault switch RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO (test/qdpassoncecheck.sh P: a capped
@@ -1456,7 +1497,7 @@ private:
 inline std::atomic<std::uint32_t> gType3PassRuns{ 0 };
 inline std::atomic<std::uint64_t> gType3PassPairs{ 0 };
 
-inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut );
+inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut, const CloneSides* sides = nullptr );
 
 // QD-TYPE3-RECORD (perf/VERB_PERF_AUDIT_1204 L1: the near-miss pass was 42 % of an unchanged-tree --quality-delta on envoy after
 // QD-PASS-ONCE). The near-miss pairs are a function of the same inputs the exact pass's VERB-FS record already keys (src/verbfs.h part 2):
@@ -1504,7 +1545,7 @@ inline std::vector<CloneGroup> findClonesType3( const IngestResult& ing, int min
     return groups;
 }
 
-inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut )
+inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut, const CloneSides* sides )
 {
     PROFILE_SCOPE_DESCRIBE( "clones: findClonesType3 (near-miss groups, whole corpus)" );
     Type3Stats st;
@@ -1525,6 +1566,8 @@ inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing,
     std::vector<std::uint8_t>             candSig;      // SoA: kSketchHashes minhash bytes per candidate (Y3 pre-gate)
     HashMap<std::uint64_t, NodeId>        streamSeen;   // stream-hash → first id with that exact stream (dedup)
     HashMap<std::string, std::uint32_t>   interner;     // normalized token text → dense u32 id (order-free semantics)
+
+    std::vector<std::uint32_t>            candSide;     // --cross-root only: side per candidate
 
     std::string bytes;
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
@@ -1561,6 +1604,11 @@ inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing,
                 sh ^= 0x2full;
                 sh = hashutil::fnv1aMultiply( sh );
             }
+            // --cross-root: one representative per stream PER SIDE, or a copy on one side would hide its twin on the other
+            if( sides != nullptr )
+            {
+                sh = hashutil::hashMix( sh ^ ( *sides )[f] );
+            }
             if( streamSeen.find( sh ) != streamSeen.end() )
             {
                 continue; // exact clone of an earlier candidate → skip (Type-1/2)
@@ -1586,6 +1634,10 @@ inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing,
             candSig.resize( candSig.size() + kSketchHashes );
             cloneSketchSig( fp, candSig.data() + candSig.size() - kSketchHashes );
 #endif
+            if( sides != nullptr )
+            {
+                candSide.push_back( ( *sides )[f] );
+            }
             cands.push_back( { id, std::move( toks ), std::move( fp ) } );
         }
     }
@@ -1615,7 +1667,7 @@ inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing,
     }
 
     const bool              verifyLcs = std::getenv( "RIPWIRE_LCS_VERIFY" ) != nullptr;
-    std::vector<CloneGroup> out       = Type3PairSearch( cands, candTokens, candSig, buckets, st, verifyLcs ).run();
+    std::vector<CloneGroup> out       = Type3PairSearch( cands, candTokens, candSig, buckets, st, verifyLcs, candSide ).run();
     if( verifyLcs )
     {
         rw::emitTo( stderr, "ripwire: lcs-verify pairs={} early_exits={} mismatches={}\n", st.lcsVerified, st.lcsVerifyExits, st.lcsVerifyMismatches );
