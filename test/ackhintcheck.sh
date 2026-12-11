@@ -11,6 +11,7 @@
 #   (A3) three gating symbols: one hint naming the three ids, comma-separated, in row order.
 #   (N1) NEGATIVE: four gating symbols -> no hint (the whole-report case keeps its bytes); nothing gating -> no hint and no
 #        gating line; the ack run itself prints no hint.
+#   (N2) NEGATIVE: an id that would also select another symbol's visible row (f0 selects f01) -> no hint.
 #   (P)  PREMISE: each fixture's gating= is what the arm needs (counted from the XML), FAIL otherwise; arms seen, FAIL on zero.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -89,7 +90,18 @@ repo none 0; rc=$( qd )
 if [ "$rc" = 0 ] && [ "$( gating )" = 0 ] && [ -z "$( hintline )" ] && ! grep -q 'gating:' "$WORK/err.txt"; then ok "(N1) nothing gating: no hint, no gating line"
 else no "(N1) none: rc=$rc gating=$( gating ) stderr=$( head -c 300 "$WORK/err.txt" )"; fi
 
+# (N2) CR 4882519964 on #1030: an id is a SUBSTRING selector, so --ack-only=f0 also accepts a visible row of f01. f0 gates; f01 is a
+# NEW flat function over the complexity bar (its new-symbol row prints but never gates: no ceiling, no tangle). A hint would accept f01's row too, against "only these": no hint.
+# Premise: an f01 row is in the report, none of f01's rows gates, and f0 gates (else the arm judged nothing).
+flat(){ printf 'inline int %s( int a )\n{\n    int t = 0;\n' "$1"; for i in $( seq 1 18 ); do printf '    if( a == %d ) { t += %d; }\n' "$i" "$i"; done; printf '    return t;\n}\n'; }
+repo collide 1; flat f01 >> lib.h; rc=$( qd ); g=$( gating )
+f01rows="$( tr '>' '\n' <"$WORK/out.xml" | grep '<r ' | grep 'sym="f01"' )"
+if [ "$rc" = 2 ] && [ -n "$g" ] && [ "$g" -ge 1 ] && [ -n "$f01rows" ] && ! printf '%s' "$f01rows" | grep -q 'gating="1"'; then
+    if [ -z "$( hintline )" ]; then ok "(N2) f0 gates and f01's row prints: --ack-only=f0 would accept both, so no hint"
+    else no "(N2) the hint names an id that also selects another symbol's row: $( hintline )"; fi
+else no "(N2) premise lost: rc=$rc gating=${g:-none} f01 rows: ${f01rows:-<none>}"; fi
+
 # (P)
-if [ "$seen" -lt 7 ]; then no "(P) only $seen arms passed of 7 (vacuous or lost premise)"; fi
+if [ "$seen" -lt 8 ]; then no "(P) only $seen arms passed of 8 (vacuous or lost premise)"; fi
 if [ "$fail" -ne 0 ]; then echo "ackhintcheck: FAIL"; exit 1; fi
 echo "ackhintcheck: PASS"
