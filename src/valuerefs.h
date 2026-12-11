@@ -519,6 +519,19 @@ inline bool callsThroughEscapingSlot( const IngestResult& ing, const ValueRefInd
     return std::ranges::any_of( idx.slots().callsIn( n ), [ & ]( std::uint32_t c ) { return std::ranges::any_of( slotSiteOf( ing, idx, c ).targets, outside ); } );
 }
 
+// Marks in `cutAt` each walked member of `ordered` not yet cut that calls through an escaping slot (callsThroughEscapingSlot).
+inline void cutAtEscapingSlots( const IngestResult& ing, const ValueRefIndex& idx, std::span<const NodeId> ordered, const std::vector<char>& inWalk,
+                                std::vector<char>& cutAt )
+{
+    for( const NodeId n : ordered )
+    {
+        if( n < inWalk.size() && inWalk[ n ] != 0 && cutAt[ n ] == 0 && callsThroughEscapingSlot( ing, idx, n, inWalk ) )
+        {
+            cutAt[ n ] = 1;
+        }
+    }
+}
+
 // Forward side (--exercises): the members of `ordered` (the walk, seeds first; `inWalk` marks every one) whose body stores or
 // passes a function the walk does not hold, or calls through a table or field (container scope) that holds one. A call through a
 // called PARAMETER is not asked here: the function passed into it is a value use in the caller, which the first test reads when
@@ -550,13 +563,7 @@ inline ValueRefCut valueRefCutForward( const IngestResult& ing, const ValueRefIn
             cutAt[ tr.fromSymbol ] = 1;
         }
     }
-    for( const NodeId n : ordered )
-    {
-        if( walked( n ) && cutAt[ n ] == 0 && callsThroughEscapingSlot( ing, idx, n, inWalk ) )
-        {
-            cutAt[ n ] = 1;
-        }
-    }
+    cutAtEscapingSlots( ing, idx, ordered, inWalk, cutAt );
     ValueRefCut cut;
     for( const NodeId n : ordered )
     {
