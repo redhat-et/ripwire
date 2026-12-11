@@ -414,6 +414,17 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         absorbCapDisclosure( docMentionInfo.caps, out.capNote, out.capAttrs, out.capJson );
         rw::rowFeaturesStage( rw::RowStage::DocMention, lensRank );
     }
+
+    // sprint073 file-evidence prior (filepool.h applyFileEvidencePrior): a bounded file-level term added to
+    // every leading row, so a file with several moderate hits is not out-ranked by one sharp hit elsewhere.
+    // Runs LAST so it pools the fully-resolved scores. Conceptual (subtoken+body) route only.
+    if( routeOn && rc.which == LexMode::SubtokenBody )
+    {
+        if( const auto [ priorM, priorPct ] = filePriorParams(); priorM > 0 )
+        {
+            applyFileEvidencePrior( ing, lensRank, priorM, priorPct );
+        }
+    }
     return out;
 }
 

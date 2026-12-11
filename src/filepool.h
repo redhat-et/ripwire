@@ -170,4 +170,89 @@ inline bool applyFilePooling( const IngestResult& ing, std::vector<float>& lensR
     return moved;
 }
 
+// ── sprint073 FILE-EVIDENCE PRIOR (default ON, conceptual route only) ────────────────────────────────────────
+// A file's place in a --for ranking is set by its single best symbol row (a max-pool): one sharp lexical
+// hit outranks a file holding ten moderate ones. This adds a BOUNDED file-level prior to every leading
+// row instead of re-slotting files:
+//
+//   pooled(f) = sum of f's top-M row scores among the leading kFilePriorWindow rows
+//   row      += pct% x topScore x pooled(f) / max_f pooled
+//
+// Why this is not r5 above (rejected): r5 forced whole files onto a slot ladder and moved a file only when
+// the pooled ORDER promoted it. This is additive and smooth — a row can gain at most pct% of the top
+// score, so a row leading by more than that margin is never overtaken, and rows of ONE file keep their
+// relative order exactly (they all gain the same amount). Rows outside the window gain nothing and every
+// row inside gains something, so the window's membership is unchanged; only its internal order moves.
+//
+// Scope: the subtoken+body (conceptual / issue-prose) route only. The name-exact route answers "where is
+// THIS symbol" and its #1 must stay the named symbol whatever file it lives in. Language-neutral: reads
+// nothing but scores and file ids. Ranking-side only — no extraction or cache-key change.
+// RIPWIRE_FILE_PRIOR="<M>,<pct>" overrides the two constants (ablation / tuning); RIPWIRE_NO_FILE_PRIOR=1
+// turns it off (byte-identical to the pre-prior binary).
+inline constexpr std::size_t kFilePriorWindow = 200;   // leading rows that count as evidence; the tail is noise
+inline constexpr std::size_t kFilePriorTopM   = 10;    // rows pooled per file — caps what sheer file size can earn
+inline constexpr std::size_t kFilePriorPct    = 15;    // the bound: max gain as a percentage of the top score
+
+inline std::pair<std::size_t, std::size_t> filePriorParams()
+{
+    if( std::getenv( "RIPWIRE_NO_FILE_PRIOR" ) )
+    {
+        return { 0, 0 };
+    }
+    if( const char* env = std::getenv( "RIPWIRE_FILE_PRIOR" ) )
+    {
+        return parseCappedCsvPair( std::string_view( env ), kPoolMaxTopK, 100 );   // malformed / out of range = OFF
+    }
+    return { kFilePriorTopM, kFilePriorPct };
+}
+
+// Returns true if any score changed. Deterministic: the pool is summed in (score desc, id asc) order.
+inline bool applyFileEvidencePrior( const IngestResult& ing, std::vector<float>& lensRank, std::size_t topM, std::size_t pct )
+{
+    if( topM == 0 || pct == 0 || lensRank.size() != ing.symbols.size() )
+    {
+        return false;
+    }
+    std::vector<std::uint32_t> lead;
+    for( std::uint32_t i = 0; i < lensRank.size(); ++i )
+    {
+        if( lensRank[i] > 0.f )
+        {
+            lead.push_back( i );
+        }
+    }
+    if( lead.size() < 2 )
+    {
+        return false;
+    }
+    const std::size_t keep = std::min( kFilePriorWindow, lead.size() );
+    std::partial_sort( lead.begin(), lead.begin() + std::ptrdiff_t( keep ), lead.end(), [ & ]( const std::uint32_t a, const std::uint32_t b )
+                       { return lensRank[a] != lensRank[b] ? lensRank[a] > lensRank[b] : a < b; } );
+    lead.resize( keep );
+
+    std::vector<float>         pooled( ing.files.size(), 0.f );
+    std::vector<std::uint32_t> taken ( ing.files.size(), 0 );
+    float                      norm = 0.f;
+    for( const std::uint32_t id : lead )
+    {
+        const std::uint32_t f = ing.symbols[id].fileId;
+        if( taken[f] < topM )
+        {
+            pooled[f] += lensRank[id];
+            ++taken[f];
+            norm = std::max( norm, pooled[f] );
+        }
+    }
+    if( norm <= 0.f )
+    {
+        return false;
+    }
+    const float unit = ( float( pct ) / 100.0f ) * lensRank[ lead[0] ] / norm;
+    for( const std::uint32_t id : lead )
+    {
+        lensRank[id] += unit * pooled[ ing.symbols[id].fileId ];
+    }
+    return true;
+}
+
 } // namespace rw
