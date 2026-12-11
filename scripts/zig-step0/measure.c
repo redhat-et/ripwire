@@ -433,18 +433,29 @@ static const char *relative_path( const char *full )
     return full;
 }
 
-/* path with backslash, tab, newline and carriage return escaped (summarize.py reverses it) */
+/* the escape a path byte is written as in a row, NULL for itself (summarize.py reverses these) */
+static const char *escape_of( char c )
+{
+    switch( c )
+    {
+        case '\\': return "\\\\";
+        case '\t': return "\\t";
+        case '\n': return "\\n";
+        case '\r': return "\\r";
+        default: return NULL;
+    }
+}
+
+/* path with backslash, tab, newline and carriage return escaped */
 static int write_path( FILE *out, const char *path )
 {
-    for( const char *c = path; *c != '\0'; ++c )
+    int rc = 0;
+    for( const char *c = path; *c != '\0' && rc != EOF; ++c )
     {
-        const char *esc = *c == '\\' ? "\\\\" : *c == '\t' ? "\\t" : *c == '\n' ? "\\n" : *c == '\r' ? "\\r" : NULL;
-        if( ( esc != NULL ? fputs( esc, out ) : fputc( *c, out ) ) == EOF )
-        {
-            return -1;
-        }
+        const char *esc = escape_of( *c );
+        rc = esc != NULL ? fputs( esc, out ) : fputc( *c, out );
     }
-    return 0;
+    return rc == EOF ? -1 : 0;
 }
 
 static void write_row( FILE *out, const char *path, uint64_t bytes, const char *status,
@@ -688,6 +699,44 @@ static int measure_one( TSParser *parser, const char *full, uint64_t limit_ns, F
     return 0;
 }
 
+/* 1 (reported) when the output is one of the corpus inputs: opening it truncates the file before it is measured */
+static int output_is_input( const char *out_path )
+{
+    struct stat out_st;
+    if( stat( out_path, &out_st ) != 0 )
+    {
+        return 0;
+    }
+    for( size_t i = 0; i < g_path_n; i++ )
+    {
+        struct stat in_st;
+        if( stat( g_paths[ i ], &in_st ) == 0 && in_st.st_dev == out_st.st_dev && in_st.st_ino == out_st.st_ino )
+        {
+            fprintf( stderr, "%s: the output is the corpus input %s\n", out_path, g_paths[ i ] );
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* closes the TSV; 1 (reported) when a row could not be written or the close failed: the TSV is partial */
+static int finish_output( FILE *out, const char *out_path )
+{
+    const int unwritten = g_write_error || ferror( out );
+    const int closed    = fclose( out );
+    if( unwritten )
+    {
+        fprintf( stderr, "%s: a row could not be written\n", out_path );
+        return 1;
+    }
+    if( closed != 0 )
+    {
+        perror( out_path );
+        return 1;
+    }
+    return 0;
+}
+
 int main( int argc, char **argv )
 {
     if( argc < 3 || argc > 4 )
@@ -739,20 +788,10 @@ int main( int argc, char **argv )
     }
     qsort( g_paths, g_path_n, sizeof( *g_paths ), cmp_path );
 
-    /* the output must not be one of the inputs: opening it truncates the file before it is measured */
-    struct stat out_st;
-    if( stat( argv[ 2 ], &out_st ) == 0 )
+    if( output_is_input( argv[ 2 ] ) )
     {
-        for( size_t i = 0; i < g_path_n; i++ )
-        {
-            struct stat in_st;
-            if( stat( g_paths[ i ], &in_st ) == 0 && in_st.st_dev == out_st.st_dev && in_st.st_ino == out_st.st_ino )
-            {
-                fprintf( stderr, "%s: the output is the corpus input %s\n", argv[ 2 ], g_paths[ i ] );
-                ts_parser_delete( parser );
-                return 2;
-            }
-        }
+        ts_parser_delete( parser );
+        return 2;
     }
 
     FILE *out = fopen( argv[ 2 ], "w" );
@@ -767,7 +806,7 @@ int main( int argc, char **argv )
     {
         if( measure_one( parser, g_paths[ i ], limit_ns, out ) != 0 )
         {
-            fclose( out );
+            ( void ) fclose( out );   /* the run already failed; the partial TSV is not read */
             ts_parser_delete( parser );
             return 1;
         }
@@ -780,20 +819,11 @@ int main( int argc, char **argv )
     }
     free( g_paths );
     g_paths = NULL;
-    if( g_write_error || ferror( out ) )
-    {
-        fprintf( stderr, "%s: a row could not be written\n", argv[ 2 ] );
-        fclose( out );
-        ts_parser_delete( parser );
-        return 1;
-    }
-    if( fclose( out ) != 0 )
-    {
-        perror( argv[ 2 ] );
-        ts_parser_delete( parser );
-        return 1;
-    }
     ts_parser_delete( parser );
+    if( finish_output( out, argv[ 2 ] ) != 0 )
+    {
+        return 1;
+    }
     fprintf( stderr, "files %zu\n", g_path_n );
     return 0;
 }

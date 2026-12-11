@@ -147,6 +147,43 @@ def timeout_phrase(runs):
     return f"{ms / 1000:g} second" + ("" if ms == 1000 else "s")
 
 
+def pins_finish_same_files(runs, pins):
+    # ERROR bytes are compared only when the pins finished the same files: a timeout is left out of a pin's
+    # byte total, so it must not win the tie-break over a pin that parsed that file with errors.
+    def finished_files(pin):
+        return {
+            (run["corpus_id"], r["path"])
+            for run in runs
+            if run["pin_id"] == pin
+            for r in run["rows"]
+            if r["status"] in ("clean", "error")
+        }
+
+    return len({frozenset(finished_files(pin)) for pin in pins}) == 1
+
+
+def write_cell_verdict(w, best_run):
+    # the 95% verdict over the recommended pin's cells; a cell where nothing finished is unknown, never clean
+    focus = best_run["zig-std-0.15.1"]["stats"]
+    other_err = sum(
+        run["stats"]["err_bytes"] for cid, run in best_run.items() if cid != "zig-std-0.15.1"
+    )
+    below = [cid for cid, run in best_run.items()
+             if run["stats"]["finished"] and run["stats"]["clean"] * 100 < 95 * run["stats"]["finished"]]
+    unassessed = [cid for cid, run in best_run.items() if not run["stats"]["finished"]]
+    if below == ["zig-std-0.15.1"]:
+        w("`zig-std-0.15.1` is the cell under 95% clean. It is not a half-parsed library:")
+        w(f"its ERROR bytes are {pct(focus['err_bytes'], focus['file_bytes'], 3)} of that corpus,")
+        w(f"and the other three corpora together hold {other_err} ERROR bytes. The shapes are")
+        w("in the failure section.")
+    elif below:
+        w("Cells under 95% clean: " + ", ".join(f"`{cid}`" for cid in below) + ". The shapes are in the failure section.")
+    elif not unassessed:
+        w("Every cell is at or above 95% clean.")
+    if unassessed:
+        w("No file finished parsing in: " + ", ".join(f"`{cid}`" for cid in unassessed) + "; their clean rate is unknown.")
+
+
 def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: summarize.py <manifest.tsv> <RESULTS.md>")
@@ -453,18 +490,7 @@ def main():
 
     # Recommendation. "Parses more" is the issue's rule: more clean files on the
     # pooled set, then fewer ERROR bytes. A tie keeps the tagged pin.
-    # ERROR bytes are compared only when the pins finished the same files: a timeout is left out of a pin's
-    # byte total, so it must not win the tie-break over a pin that parsed that file with errors.
-    def finished_files(pin):
-        return {
-            (run["corpus_id"], r["path"])
-            for run in runs
-            if run["pin_id"] == pin
-            for r in run["rows"]
-            if r["status"] in ("clean", "error")
-        }
-
-    same_finished = len({frozenset(finished_files(pin)) for pin in pins}) == 1
+    same_finished = pins_finish_same_files(runs, pins)
     order = sorted(
         pins,
         key=lambda pin: (pooled[pin]["clean"], -pooled[pin]["err_bytes"] if same_finished else 0),
@@ -526,24 +552,7 @@ def main():
             )
         )
     w("")
-    focus = best_run["zig-std-0.15.1"]["stats"]
-    other_err = sum(
-        run["stats"]["err_bytes"] for cid, run in best_run.items() if cid != "zig-std-0.15.1"
-    )
-    below = [cid for cid, run in best_run.items()
-             if run["stats"]["finished"] and run["stats"]["clean"] * 100 < 95 * run["stats"]["finished"]]
-    unassessed = [cid for cid, run in best_run.items() if not run["stats"]["finished"]]
-    if below == ["zig-std-0.15.1"]:
-        w("`zig-std-0.15.1` is the cell under 95% clean. It is not a half-parsed library:")
-        w(f"its ERROR bytes are {pct(focus['err_bytes'], focus['file_bytes'], 3)} of that corpus,")
-        w(f"and the other three corpora together hold {other_err} ERROR bytes. The shapes are")
-        w("in the failure section.")
-    elif below:
-        w("Cells under 95% clean: " + ", ".join(f"`{cid}`" for cid in below) + ". The shapes are in the failure section.")
-    elif not unassessed:
-        w("Every cell is at or above 95% clean.")
-    if unassessed:
-        w("No file finished parsing in: " + ", ".join(f"`{cid}`" for cid in unassessed) + "; their clean rate is unknown.")
+    write_cell_verdict(w, best_run)
     w(f"Vendoring can use the recommended pin, `{best}`. This step does not vendor")
     w("it and does not extract symbols; the issue asked for the table first.")
     w("")

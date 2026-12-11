@@ -511,6 +511,14 @@ inline ValueRefCut valueRefCutBack( const ValueRefIndex& idx, std::span<const No
     return cut;
 }
 
+// Whether `n` calls through a struct field (`o->fn()`, the slot join: slotSiteRows' sites) that may reach a function `inWalk`
+// does not hold, stored into that field elsewhere (CR #1030: `ops.fn = cb` in another file left run() uncut).
+inline bool callsThroughEscapingSlot( const IngestResult& ing, const ValueRefIndex& idx, NodeId n, const std::vector<char>& inWalk )
+{
+    const auto outside = [ & ]( NodeId t ) { return t >= inWalk.size() || inWalk[ t ] == 0; };
+    return std::ranges::any_of( idx.slots().callsIn( n ), [ & ]( std::uint32_t c ) { return std::ranges::any_of( slotSiteOf( ing, idx, c ).targets, outside ); } );
+}
+
 // Forward side (--exercises): the members of `ordered` (the walk, seeds first; `inWalk` marks every one) whose body stores or
 // passes a function the walk does not hold, or calls through a table or field (container scope) that holds one. A call through a
 // called PARAMETER is not asked here: the function passed into it is a value use in the caller, which the first test reads when
@@ -542,22 +550,11 @@ inline ValueRefCut valueRefCutForward( const IngestResult& ing, const ValueRefIn
             cutAt[ tr.fromSymbol ] = 1;
         }
     }
-    // a call through a struct field (`o->fn()`, the slot join: slotSiteRows' sites) that may reach a function the walk does not
-    // hold, stored into that field elsewhere (CR #1030: `ops.fn = cb` in another file left run() uncut)
     for( const NodeId n : ordered )
     {
-        if( !walked( n ) || cutAt[ n ] != 0 )
+        if( walked( n ) && cutAt[ n ] == 0 && callsThroughEscapingSlot( ing, idx, n, inWalk ) )
         {
-            continue;
-        }
-        for( const std::uint32_t c : idx.slots().callsIn( n ) )
-        {
-            const SlotSiteRow site = slotSiteOf( ing, idx, c );
-            if( std::ranges::any_of( site.targets, [ & ]( NodeId t ) { return !walked( t ); } ) )
-            {
-                cutAt[ n ] = 1;
-                break;
-            }
+            cutAt[ n ] = 1;
         }
     }
     ValueRefCut cut;

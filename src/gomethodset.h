@@ -669,7 +669,17 @@ public:
         {
             out.push_back( want.decl );
         }
-        for( NodeId b : bodiedNamed( callee ) )   // an unexported `b` of another package is another method (ue.T.seal is no ud.seal)
+        return implementorBodies( inst, iface, argsKey, want, out );
+    }
+
+private:
+    static constexpr std::size_t kPromoteDepth = 4;   // embedded levels a promotion walk reads
+
+    // the bodies named `want` of every in-tree type implementing `inst` (interface `iface`, instantiated with `argsKey`), into
+    // `out`. false: a generic type whose own type parameters may make it an implementor, so no closed set answers (CR #1030).
+    bool implementorBodies( const MethodSet& inst, NodeId iface, const std::string& argsKey, const Member& want, std::vector<NodeId>& out ) const
+    {
+        for( NodeId b : bodiedNamed( want.name ) )   // an unexported `b` of another package is another method (ue.T.seal is no ud.seal)
         {
             const Symbol& s = ing_.symbols[ b ];
             if( !namesMember( recvEv_.types.dirOf( s.fileId ), want ) )
@@ -680,7 +690,7 @@ public:
             const GoProof all = own == GoProof::No ? GoProof::No : implements( inst, iface, argsKey, recvEv_.ownerClass[ b ], recvEv_.types.dirOf( s.fileId ) );
             if( all == GoProof::Unsure || ( all == GoProof::Yes && own == GoProof::Unsure ) )
             {
-                return false;   // a generic type whose own type parameters may make it an implementor: no closed answer (CR #1030)
+                return false;
             }
             if( all == GoProof::Yes )
             {
@@ -689,9 +699,6 @@ public:
         }
         return true;
     }
-
-private:
-    static constexpr std::size_t kPromoteDepth = 4;   // embedded levels a promotion walk reads
 
     // ---- a receiver's type arguments ---------------------------------------------------------------------------------
     // `set` (interface `iface`'s) with its type parameters replaced by the arguments `call`'s receiver is declared with, and those
