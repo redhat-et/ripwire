@@ -267,7 +267,14 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
 
     // NAME-PROSE FUSION (rankfusion.h): after the R4 capture above (the honesty signal reads the prose evidence alone) and before
     // the mention anchor, whose ceiling is then the fused top score.
-    const std::uint32_t fusedSymbols = applyNameProseFusion( ing, fusion, &tierMul, lensRank );
+    std::uint32_t leadFused = 0;
+    if( fusion.leadOn() )
+    {
+        const std::vector<float> leadRank = lexicalScoresTiered( ing, g.outOff, g.outTargets, fusion.lead, /*pruneTopK=*/0, nullptr, &tierMul, 0, kForBasenameFieldW,
+                                                                 {}, nullptr, statsOutPtr );
+        leadFused = applyLeadViewFusion( lensRank, leadRank, fusion.rrfK );
+    }
+    const std::uint32_t nameFused = applyNameProseFusion( ing, fusion, &tierMul, lensRank );
 
     // --anchor (EXPERIMENTAL): lexically-anchored graph expansion (byte-identical without the flag).
     if( cfg.anchor )
@@ -301,9 +308,9 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
         }
         rw::rowFeaturesStage( rw::RowStage::FileSubject, lensRank );
     }
-    if( fusedSymbols > 0 )
+    if( leadFused > 0 || nameFused > 0 )
     {
-        out.mentionNote += nameProseFusionNote( fusedSymbols );   // disclosed beside the mention anchor's own note
+        out.mentionNote += nameProseFusionNote( leadFused, nameFused );   // disclosed beside the mention anchor's own note
     }
     // PATH-FROM-UPSTREAM (forgraphverb.h): `path from A to B` — a caller of A never outranks the path's own rows. Routed path only.
     if( !cfg.noRoute )

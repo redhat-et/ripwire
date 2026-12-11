@@ -29,6 +29,14 @@
 // issue-signal table in the sprint notes): a code-shaped token one file defines points at an edited file about 40% of the
 // time, 15% at 2-5 files, under 5% past that. BM25's own IDF is far flatter than that curve, so it is not left to carry it alone.
 //
+// LEAD VIEW. The same long task is also ranked by its LEAD SEGMENT alone (the text before the first markdown structure
+// marker, else its first kFusionLeadChars bytes cut at a word): an issue states its subject first and the template, the
+// environment dump and the narrative after it dilute that statement. The two prose rankings are fused by reciprocal rank,
+// 1 / ( k + rank ) summed over the views a symbol scores in, and mapped back onto the prose score scale (the top fused
+// symbol keeps the top prose score), so every later stage reads the scale it always read. Measured on the sprint's train
+// half with the frozen binary (sprint notes, Lane 11): row-level RRF of the default answer with the lead-only answer.
+// RIPWIRE_FUSION_LEAD="<leadChars>,<rrfK>" overrides the two constants; "0,0" turns the lead view off.
+//
 // GATE. Only when the routed ranker is subtoken+body AND the task has at least kFusionMinContentWords non-stopword
 // words AND at least one code-like token. A short ordinary query (every in-repo eval row, every routing-eval row) has
 // fewer words than the gate, takes none of this code, and is byte-identical. Pure function of (ing, task): no clock,
@@ -58,7 +66,10 @@ inline constexpr std::size_t kFusionDefaultBetaPct  = 50;    // fused prose mult
 inline constexpr std::size_t kFusionDefaultGammaPct = 10;    // name-only floor, as a share of the top prose score
 inline constexpr std::size_t kFusionDefaultScopePct = 50;    // a member of a named scope: this share of beta, no floor
 inline constexpr float       kFusionRarityHalfDf    = 4.f;   // defining files past the first at which a name's evidence halves
-inline constexpr std::size_t kFusionMaxPct          = 400;   // env values past this are OFF, never a clamp-and-guess
+inline constexpr std::size_t kFusionMaxPct          = 400;
+inline constexpr std::size_t kFusionLeadChars       = 100;   // the lead segment's length when no structure marker ends it sooner
+inline constexpr std::size_t kFusionLeadMinChars    = 20;    // a marker before this is the task's own opening, not the end of its lead
+inline constexpr std::size_t kFusionRrfK            = 60;    // the reciprocal-rank constant   // env values past this are OFF, never a clamp-and-guess
 
 struct NameProseFusion
 {
@@ -67,7 +78,11 @@ struct NameProseFusion
     float                    beta  = 0.f;
     float                    gamma = 0.f;
     float                    scope = 0.f;   // a named-scope member's n, as a share of a name hit's
-    bool                     on() const noexcept { return !codeTokens.empty() && ( beta > 0.f || gamma > 0.f ); }
+    std::string_view         lead;          // the task's lead segment (a view into the task); empty = no lead view
+    std::size_t              rrfK  = 0;
+    bool                     nameOn() const noexcept { return !codeTokens.empty() && ( beta > 0.f || gamma > 0.f ); }
+    bool                     leadOn() const noexcept { return !lead.empty() && rrfK > 0; }
+    bool                     on() const noexcept { return nameOn() || leadOn(); }
 };
 
 namespace rankfusion_detail
@@ -75,12 +90,12 @@ namespace rankfusion_detail
 
 // "<betaPct>,<gammaPct>,<scopePct>" from RIPWIRE_FUSION; the defaults when unset; all zero = off for anything malformed or
 // out of range (never a clamp-and-guess).
-inline std::array<std::size_t, 3> fusionPercents()
+inline std::array<std::size_t, 3> fusionEnvValues( const char* name, std::size_t count, const std::array<std::size_t, 3>& defaults )
 {
-    const char* env = std::getenv( "RIPWIRE_FUSION" );
+    const char* env = std::getenv( name );
     if( !env )
     {
-        return { kFusionDefaultBetaPct, kFusionDefaultGammaPct, kFusionDefaultScopePct };
+        return defaults;
     }
     std::array<std::size_t, 3> vals  = { 0, 0, 0 };
     std::size_t                which = 0;
@@ -96,7 +111,7 @@ inline std::array<std::size_t, 3> fusionPercents()
                 return { 0, 0, 0 };
             }
         }
-        else if( *p == ',' && which < 2 && digit )
+        else if( *p == ',' && which + 1 < count && digit )
         {
             ++which;
             digit = false;
@@ -106,11 +121,62 @@ inline std::array<std::size_t, 3> fusionPercents()
             return { 0, 0, 0 };
         }
     }
-    if( which != 2 || !digit )
+    if( which + 1 != count || !digit )
     {
         return { 0, 0, 0 };
     }
     return vals;
+}
+
+// The lead segment of a long task: the text before its first markdown structure marker (a heading, a fence, bold, an HTML
+// comment, a task-list box) when that lies in [ kFusionLeadMinChars, maxChars ], else the first maxChars bytes cut back to a
+// whole word. Empty when the task is not meaningfully longer than its own lead.
+inline std::string_view leadSegment( std::string_view task, std::size_t maxChars )
+{
+    static constexpr std::string_view kMarkers[] = { " ##", " ```", " **", " <!--", " - [" };
+    std::size_t cut = std::min( maxChars, task.size() );
+    for( const std::string_view marker : kMarkers )
+    {
+        const std::size_t at = task.find( marker, kFusionLeadMinChars );
+        if( at != std::string_view::npos && at < cut )
+        {
+            cut = at;
+        }
+    }
+    while( cut > 0 && cut < task.size() && task[cut] != ' ' && task[cut - 1] != ' ' )
+    {
+        --cut;   // inside a word: back to its start
+    }
+    if( cut < kFusionLeadMinChars || cut * 2 > task.size() )
+    {
+        return {};
+    }
+    return task.substr( 0, cut );
+}
+
+// each positive score's 1-based rank by ( score desc, id asc ); 0 for a symbol the view did not score
+inline std::vector<std::uint32_t> positiveRanks( const std::vector<float>& score )
+{
+    std::vector<std::uint32_t> order;
+    for( std::size_t i = 0; i < score.size(); ++i )
+    {
+        if( score[i] > 0.f )
+        {
+            order.push_back( std::uint32_t( i ) );
+        }
+    }
+    std::sort( order.begin(), order.end(), [ & ]( std::uint32_t a, std::uint32_t b ) noexcept
+    {
+        if( score[a] > score[b] ) { return true; }
+        if( score[b] > score[a] ) { return false; }
+        return a < b;
+    } );
+    std::vector<std::uint32_t> rank( score.size(), 0 );
+    for( std::size_t r = 0; r < order.size(); ++r )
+    {
+        rank[ order[r] ] = std::uint32_t( r + 1 );
+    }
+    return rank;
 }
 
 // does `name`, lowercased byte by byte, equal the already-lowercase `lower`?
@@ -181,11 +247,10 @@ inline void collectCodeLikeRuns( std::string_view word, std::vector<std::string>
 inline NameProseFusion nameProseFusionFor( std::string_view task )
 {
     NameProseFusion fusion;
-    const auto [ betaPct, gammaPct, scopePct ] = rankfusion_detail::fusionPercents();
-    if( betaPct == 0 && gammaPct == 0 )
-    {
-        return fusion;
-    }
+    const auto [ betaPct, gammaPct, scopePct ] =
+        rankfusion_detail::fusionEnvValues( "RIPWIRE_FUSION", 3, { kFusionDefaultBetaPct, kFusionDefaultGammaPct, kFusionDefaultScopePct } );
+    const auto [ leadChars, rrfK, leadUnused ] = rankfusion_detail::fusionEnvValues( "RIPWIRE_FUSION_LEAD", 2, { kFusionLeadChars, kFusionRrfK, 0 } );
+    static_cast<void>( leadUnused );
     std::size_t              contentWords = 0;
     std::vector<std::string> seenLower;
     std::string              tokens;
@@ -201,16 +266,66 @@ inline NameProseFusion nameProseFusionFor( std::string_view task )
             rankfusion_detail::collectCodeLikeRuns( w, seenLower, tokens );
         }
     }
-    if( contentWords < kFusionMinContentWords || tokens.empty() )
+    if( contentWords < kFusionMinContentWords )
     {
         return fusion;
     }
-    fusion.codeTokens  = std::move( tokens );
-    fusion.lowerTokens = std::move( seenLower );
-    fusion.beta        = float( betaPct ) / 100.f;
-    fusion.gamma       = float( gammaPct ) / 100.f;
-    fusion.scope       = float( scopePct ) / 100.f;
+    if( leadChars > 0 && rrfK > 0 )
+    {
+        fusion.lead = rankfusion_detail::leadSegment( task, leadChars );
+        fusion.rrfK = rrfK;
+    }
+    if( !tokens.empty() && ( betaPct > 0 || gammaPct > 0 ) )
+    {
+        fusion.codeTokens  = std::move( tokens );
+        fusion.lowerTokens = std::move( seenLower );
+        fusion.beta        = float( betaPct ) / 100.f;
+        fusion.gamma       = float( gammaPct ) / 100.f;
+        fusion.scope       = float( scopePct ) / 100.f;
+    }
     return fusion;
+}
+
+// Reciprocal-rank fusion of the whole-task prose score (`lensRank`) with the lead-segment prose score (`leadRank`), written
+// back into `lensRank` on its own scale: the top fused symbol keeps the top prose score. Returns the symbols it re-scored;
+// 0 means the vector is byte-identical to what it was.
+inline std::uint32_t applyLeadViewFusion( std::vector<float>& lensRank, const std::vector<float>& leadRank, std::size_t rrfK )
+{
+    if( rrfK == 0 || lensRank.empty() || leadRank.size() != lensRank.size() )
+    {
+        return 0;
+    }
+    float proseTop = 0.f;
+    float leadTop  = 0.f;
+    for( std::size_t i = 0; i < lensRank.size(); ++i )
+    {
+        proseTop = std::max( proseTop, lensRank[i] );
+        leadTop  = std::max( leadTop, leadRank[i] );
+    }
+    if( !( proseTop > 0.f ) || !( leadTop > 0.f ) )
+    {
+        return 0;   // one view scored nothing: there is nothing to fuse, the other stands as it was
+    }
+    const std::vector<std::uint32_t> wholeRanks = rankfusion_detail::positiveRanks( lensRank );
+    const std::vector<std::uint32_t> leadRanks  = rankfusion_detail::positiveRanks( leadRank );
+    const auto reciprocal = [ & ]( std::uint32_t rank ) noexcept { return rank == 0 ? 0.0 : 1.0 / double( rrfK + rank ); };
+    std::vector<double> fused( lensRank.size(), 0.0 );
+    double              fusedTop = 0.0;
+    for( std::size_t i = 0; i < lensRank.size(); ++i )
+    {
+        fused[i] = reciprocal( wholeRanks[i] ) + reciprocal( leadRanks[i] );
+        fusedTop = std::max( fusedTop, fused[i] );
+    }
+    std::uint32_t touched = 0;
+    for( std::size_t i = 0; i < lensRank.size(); ++i )
+    {
+        if( fused[i] > 0.0 )
+        {
+            lensRank[i] = float( double( proseTop ) * fused[i] / fusedTop );
+            ++touched;
+        }
+    }
+    return touched;
 }
 
 // Fold the name-exact score of the task's code-like tokens into `lensRank` (the prose score, size == ing.symbols.size()).
@@ -218,7 +333,7 @@ inline NameProseFusion nameProseFusionFor( std::string_view task )
 inline std::uint32_t applyNameProseFusion( const IngestResult& ing, const NameProseFusion& fusion, const std::vector<float>* symbolScoreMul,
                                            std::vector<float>& lensRank )
 {
-    if( !fusion.on() || lensRank.size() != ing.symbols.size() || lensRank.empty() )
+    if( !fusion.nameOn() || lensRank.size() != ing.symbols.size() || lensRank.empty() )
     {
         return 0;
     }
@@ -300,9 +415,10 @@ inline std::uint32_t applyNameProseFusion( const IngestResult& ing, const NamePr
     return touched;
 }
 
-inline std::string nameProseFusionNote( std::uint32_t touched )
+inline std::string nameProseFusionNote( std::uint32_t leadFused, std::uint32_t nameFused )
 {
-    return " [name fusion: " + std::to_string( touched ) + " symbols whose name or enclosing scope the task spells as code had that name evidence blended into the prose score]";
+    return " [view fusion: " + std::to_string( leadFused ) + " symbols ranked by reciprocal-rank fusion of the whole task with its lead segment; "
+           + std::to_string( nameFused ) + " whose name or enclosing scope the task spells as code had that name evidence blended in]";
 }
 
 }   // namespace rw
