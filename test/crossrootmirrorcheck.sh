@@ -21,6 +21,8 @@
 #   (O) classes that share only method names or private fields do not pair
 #   (P) a function matches a library function by RARE calls they share (<function-mirrors>): calls many
 #       functions make (styling, builders) never count, nor names either side defines, nor library tests
+#   (Q) with the cache on: a --cross-root run after a plain one still reads dist/, and a plain run after it still
+#       prunes it (the multi-root warm snapshot never serves one crawl to the other)
 # Fixtures are generated here: a committed node_modules/ would be ignored by git and by the crawl.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -150,6 +152,13 @@ rm -rf node_modules/noise* node_modules/other
 plain="$( "$BIN" src node_modules --clones --no-cache --legend=compact 2>/dev/null )"
 hasnt "(G) without --cross-root, dist/ stays pruned"       'n="parseTokenList"'               "${plain#*-->}"
 hasnt "(G) without --mirrors, no mirror element"           '<(struct-overlaps|module-mirrors)' "${plain#*-->}"
+
+warm() { "$BIN" src node_modules --clones "$@" --legend=compact 2>/dev/null; }
+warm >/dev/null; warm >/dev/null   # records the per-root caches and the workspace snapshot, then serves from them
+w1="$( warm --cross-root )"
+has   "(Q) a cached --cross-root run still reads dist/"     'n="parseTokenList"'               "${w1#*-->}"
+w2="$( warm )"
+hasnt "(Q) a cached plain run after it still prunes dist/"   'n="parseTokenList"'               "${w2#*-->}"
 
 refuse() {   # $1 = label, rest = argv
   local label="$1"; shift

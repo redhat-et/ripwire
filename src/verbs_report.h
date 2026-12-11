@@ -4,6 +4,7 @@
 #endif
 
 #include "infra/emit.h" // rw::emitTo / rw::formatTo — THE emitter and its buffer-shaped sibling
+#include "valuerefs.h"   // VrRender / vrPath — the --mirrors rows' p= spelled as every other verb's
 #include <format>            // arch-honest: the present-only <metrics> attributes and the --report clause
 #include <optional>
 #include <string_view>       // the %.*s (precision, pointer) pair collapses to one view
@@ -1227,20 +1228,16 @@ inline ClonePasses clonePassesOf( const rw::Config& cfg, const rw::IngestResult&
     return p;
 }
 
-// --mirrors: how each of the three sections after the clone rows prints a path, a name and a cut.
+// --mirrors: what the three sections after the clone rows share: the p= spelling (valuerefs.h vrPath), the escape buffer
+// and the row cap.
 struct MirrorsEmit
 {
     const rw::IngestResult& ing;
-    bool                    singleRoot;
-    const std::string&      rootPrefix;
+    rw::VrRender            render;
     std::size_t             cap;
     std::vector<char>       esc;
 
-    std::string xml( std::string_view s ) { return std::string( rw::escapeXml( s, esc ) ); }
-    std::string path( std::uint32_t f )
-    {
-        return xml( singleRoot ? rw::sarif::rootRelativeUri( ing.files[f], rootPrefix ) : std::string_view( ing.files[f] ) );
-    }
+    std::string path( std::uint32_t f ) { return std::string( rw::escapeXml( rw::vrPath( ing, f, render ), esc ) ); }
     std::string cutAt( std::size_t total ) const { return total > cap ? std::format( " shown=\"{}\" capped=\"1\"", cap ) : std::string(); }
     static std::string more( std::size_t n ) { return n > 0 ? std::format( " more=\"{}\"", n ) : std::string(); }
 };
@@ -1254,8 +1251,8 @@ inline void emitStructOverlaps( MirrorsEmit& e, bool crossRoot )
     {
         const ShapePair& p = so.pairs[i];
         rw::emitTo( stdout, "<pair a=\"{}:{}::{}\" b=\"{}:{}::{}\" shared=\"{}\" containment=\"{:.2f}\" jaccard=\"{:.2f}\" fields=\"{}\"{}/>",
-                    e.path( p.fileA ), p.lineA, e.xml( p.nameA ), e.path( p.fileB ), p.lineB, e.xml( p.nameB ), p.shared, p.containment, p.jaccard,
-                    e.xml( taskroute::commaSymbols( p.sharedFields ) ), MirrorsEmit::more( p.alternates ) );
+                    e.path( p.fileA ), p.lineA, std::string( rw::escapeXml( p.nameA, e.esc ) ), e.path( p.fileB ), p.lineB, std::string( rw::escapeXml( p.nameB, e.esc ) ), p.shared, p.containment, p.jaccard,
+                    std::string( rw::escapeXml( taskroute::commaSymbols( p.sharedFields ), e.esc ) ), MirrorsEmit::more( p.alternates ) );
     }
     rw::emitTo( stdout, "</struct-overlaps>" );
 }
@@ -1269,7 +1266,7 @@ inline void emitModuleMirrors( MirrorsEmit& e, bool crossRoot )
     {
         const ModuleMirrorPair& m = mm.pairs[i];
         rw::emitTo( stdout, "<mirror a=\"{}\" b=\"{}\" shared=\"{}\" cosine=\"{:.2f}\" callees=\"{}\"{}/>", e.path( m.fileA ), e.path( m.fileB ), m.shared,
-                    m.cosine, e.xml( taskroute::commaSymbols( m.topCallees ) ), MirrorsEmit::more( m.alternates ) );
+                    m.cosine, std::string( rw::escapeXml( taskroute::commaSymbols( m.topCallees ), e.esc ) ), MirrorsEmit::more( m.alternates ) );
     }
     rw::emitTo( stdout, "</module-mirrors>" );
 }
@@ -1281,7 +1278,7 @@ inline void emitFunctionMirrors( MirrorsEmit& e, bool crossRoot )
     const auto                 fnRef = [ & ]( NodeId id )
     {
         const Symbol& s = e.ing.symbols[ id ];
-        return std::format( "{}:{}::{}", e.path( s.fileId ), s.line, e.xml( s.scope.empty() ? s.name : s.scope + "::" + s.name ) );
+        return std::format( "{}:{}::{}", e.path( s.fileId ), s.line, std::string( rw::escapeXml( s.scope.empty() ? s.name : s.scope + "::" + s.name, e.esc ) ) );
     };
     rw::emitTo( stdout, "<function-mirrors functions=\"{}\" skipped_tests=\"{}\" pairs=\"{}\"{}>", fm.functions, fm.skippedTests, fm.pairs.size(),
                 e.cutAt( fm.pairs.size() ) );
@@ -1289,7 +1286,7 @@ inline void emitFunctionMirrors( MirrorsEmit& e, bool crossRoot )
     {
         const FunctionMirrorPair& m = fm.pairs[i];
         rw::emitTo( stdout, "<fn-mirror a=\"{}\" b=\"{}\" shared=\"{}\" calls=\"{}\"{}/>", fnRef( m.symA ), fnRef( m.symB ), m.shared,
-                    e.xml( taskroute::commaSymbols( m.calls ) ), MirrorsEmit::more( m.alternates ) );
+                    std::string( rw::escapeXml( taskroute::commaSymbols( m.calls ), e.esc ) ), MirrorsEmit::more( m.alternates ) );
     }
     rw::emitTo( stdout, "</function-mirrors>" );
 }
@@ -1301,7 +1298,7 @@ inline void emitClonesMirrors( const rw::IngestResult& ing, const rw::Config& cf
     {
         return;
     }
-    MirrorsEmit e{ ing, singleRoot, rootPrefix, cfg.packTopN > 0 ? std::size_t( cfg.packTopN ) : 20u, {} };
+    MirrorsEmit e{ ing, rw::VrRender{ singleRoot, rootPrefix }, cfg.packTopN > 0 ? std::size_t( cfg.packTopN ) : 20u, {} };
     emitStructOverlaps( e, cfg.crossRoot );
     emitModuleMirrors( e, cfg.crossRoot );
     emitFunctionMirrors( e, cfg.crossRoot );
