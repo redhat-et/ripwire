@@ -1173,6 +1173,10 @@ inline constexpr const char* kClonesMirrorsLegend =
     "(id, name, type, children, ...) never count. <module-mirrors>: <mirror a= b=> are two files calling the same names that neither "
     "side defines, shared= their number, cosine= IDF-weighted similarity over all such names of each file, callees= up to 8 of them, "
     "more= further matching files of b=s package left out. "
+    "<function-mirrors>: <fn-mirror a= b=> are two functions as file:line::name sharing 2 or more RARE calls that neither side "
+    "defines (a call at most 1% of the compared functions make, never under 4 or over 64 of them, so styling and builder calls drop out), "
+    "shared= their number, calls= up to 8 of them, more= further matching functions left out; one row per project function (with no node_modules/, per function of the root with fewer functions). "
+    "functions= non-test functions with calls; skipped_tests= test functions left out (a library's tests call its API as a rebuild would). "
     "With node_modules/ files present each package is compared on its own with the project, so a score does not depend on what else "
     "is installed. candidates= member sets considered; files= files with calls; packages= dependency packages; each section lists at "
     "most 20 rows (pack-top-n=N raises it), pairs= is the total, shown= and capped=1 mark a cut. ";
@@ -1223,45 +1227,84 @@ inline ClonePasses clonePassesOf( const rw::Config& cfg, const rw::IngestResult&
     return p;
 }
 
-// --mirrors: the two sections after the clone rows (mirrors.h), each capped and saying so.
-inline void emitClonesMirrors( const rw::IngestResult& ing, const rw::Config& cfg, bool singleRoot, const std::string& rootPrefix )
+// --mirrors: how each of the three sections after the clone rows prints a path, a name and a cut.
+struct MirrorsEmit
+{
+    const rw::IngestResult& ing;
+    bool                    singleRoot;
+    const std::string&      rootPrefix;
+    std::size_t             cap;
+    std::vector<char>       esc;
+
+    std::string xml( std::string_view s ) { return std::string( rw::escapeXml( s, esc ) ); }
+    std::string path( std::uint32_t f )
+    {
+        return xml( singleRoot ? rw::sarif::rootRelativeUri( ing.files[f], rootPrefix ) : std::string_view( ing.files[f] ) );
+    }
+    std::string cutAt( std::size_t total ) const { return total > cap ? std::format( " shown=\"{}\" capped=\"1\"", cap ) : std::string(); }
+    static std::string more( std::size_t n ) { return n > 0 ? std::format( " more=\"{}\"", n ) : std::string(); }
+};
+
+inline void emitStructOverlaps( MirrorsEmit& e, bool crossRoot )
 {
     using namespace rw;
+    const ShapeResult so = findShapeOverlaps( e.ing, crossRoot );
+    rw::emitTo( stdout, "<struct-overlaps candidates=\"{}\" pairs=\"{}\"{}>", so.candidates, so.pairs.size(), e.cutAt( so.pairs.size() ) );
+    for( std::size_t i = 0; i < so.pairs.size() && i < e.cap; ++i )
+    {
+        const ShapePair& p = so.pairs[i];
+        rw::emitTo( stdout, "<pair a=\"{}:{}::{}\" b=\"{}:{}::{}\" shared=\"{}\" containment=\"{:.2f}\" jaccard=\"{:.2f}\" fields=\"{}\"{}/>",
+                    e.path( p.fileA ), p.lineA, e.xml( p.nameA ), e.path( p.fileB ), p.lineB, e.xml( p.nameB ), p.shared, p.containment, p.jaccard,
+                    e.xml( taskroute::commaSymbols( p.sharedFields ) ), MirrorsEmit::more( p.alternates ) );
+    }
+    rw::emitTo( stdout, "</struct-overlaps>" );
+}
+
+inline void emitModuleMirrors( MirrorsEmit& e, bool crossRoot )
+{
+    using namespace rw;
+    const ModuleMirrorResult mm = findModuleCalleeMirrors( e.ing, crossRoot );
+    rw::emitTo( stdout, "<module-mirrors files=\"{}\" packages=\"{}\" pairs=\"{}\"{}>", mm.filesConsidered, mm.packages, mm.pairs.size(), e.cutAt( mm.pairs.size() ) );
+    for( std::size_t i = 0; i < mm.pairs.size() && i < e.cap; ++i )
+    {
+        const ModuleMirrorPair& m = mm.pairs[i];
+        rw::emitTo( stdout, "<mirror a=\"{}\" b=\"{}\" shared=\"{}\" cosine=\"{:.2f}\" callees=\"{}\"{}/>", e.path( m.fileA ), e.path( m.fileB ), m.shared,
+                    m.cosine, e.xml( taskroute::commaSymbols( m.topCallees ) ), MirrorsEmit::more( m.alternates ) );
+    }
+    rw::emitTo( stdout, "</module-mirrors>" );
+}
+
+inline void emitFunctionMirrors( MirrorsEmit& e, bool crossRoot )
+{
+    using namespace rw;
+    const FunctionMirrorResult fm    = findFunctionCallMirrors( e.ing, crossRoot );
+    const auto                 fnRef = [ & ]( NodeId id )
+    {
+        const Symbol& s = e.ing.symbols[ id ];
+        return std::format( "{}:{}::{}", e.path( s.fileId ), s.line, e.xml( s.scope.empty() ? s.name : s.scope + "::" + s.name ) );
+    };
+    rw::emitTo( stdout, "<function-mirrors functions=\"{}\" skipped_tests=\"{}\" pairs=\"{}\"{}>", fm.functions, fm.skippedTests, fm.pairs.size(),
+                e.cutAt( fm.pairs.size() ) );
+    for( std::size_t i = 0; i < fm.pairs.size() && i < e.cap; ++i )
+    {
+        const FunctionMirrorPair& m = fm.pairs[i];
+        rw::emitTo( stdout, "<fn-mirror a=\"{}\" b=\"{}\" shared=\"{}\" calls=\"{}\"{}/>", fnRef( m.symA ), fnRef( m.symB ), m.shared,
+                    e.xml( taskroute::commaSymbols( m.calls ) ), MirrorsEmit::more( m.alternates ) );
+    }
+    rw::emitTo( stdout, "</function-mirrors>" );
+}
+
+// --mirrors: the three sections after the clone rows (mirrors.h), each capped and saying so.
+inline void emitClonesMirrors( const rw::IngestResult& ing, const rw::Config& cfg, bool singleRoot, const std::string& rootPrefix )
+{
     if( !cfg.mirrors )
     {
         return;
     }
-    std::vector<char> esc;
-    const auto xml  = [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); };
-    const auto path = [ & ]( std::uint32_t f ) { return xml( singleRoot ? sarif::rootRelativeUri( ing.files[f], rootPrefix ) : std::string_view( ing.files[f] ) ); };
-    const std::size_t cap   = cfg.packTopN > 0 ? std::size_t( cfg.packTopN ) : 20u;
-    const auto        cutAt = [ cap ]( std::size_t total )
-    {
-        return total > cap ? std::format( " shown=\"{}\" capped=\"1\"", cap ) : std::string();
-    };
-
-    const ShapeResult so = findShapeOverlaps( ing, cfg.crossRoot );
-    rw::emitTo( stdout, "<struct-overlaps candidates=\"{}\" pairs=\"{}\"{}>", so.candidates, so.pairs.size(), cutAt( so.pairs.size() ) );
-    for( std::size_t i = 0; i < so.pairs.size() && i < cap; ++i )
-    {
-        const ShapePair& p = so.pairs[i];
-        rw::emitTo( stdout, "<pair a=\"{}:{}::{}\" b=\"{}:{}::{}\" shared=\"{}\" containment=\"{:.2f}\" jaccard=\"{:.2f}\" fields=\"{}\"{}/>",
-                    path( p.fileA ), p.lineA, xml( p.nameA ), path( p.fileB ), p.lineB, xml( p.nameB ), p.shared, p.containment, p.jaccard,
-                    xml( taskroute::commaSymbols( p.sharedFields ) ),
-                    p.alternates > 0 ? std::format( " more=\"{}\"", p.alternates ) : std::string() );
-    }
-    rw::emitTo( stdout, "</struct-overlaps>" );
-
-    const ModuleMirrorResult mm = findModuleCalleeMirrors( ing, cfg.crossRoot );
-    rw::emitTo( stdout, "<module-mirrors files=\"{}\" packages=\"{}\" pairs=\"{}\"{}>", mm.filesConsidered, mm.packages, mm.pairs.size(), cutAt( mm.pairs.size() ) );
-    for( std::size_t i = 0; i < mm.pairs.size() && i < cap; ++i )
-    {
-        const ModuleMirrorPair& m = mm.pairs[i];
-        rw::emitTo( stdout, "<mirror a=\"{}\" b=\"{}\" shared=\"{}\" cosine=\"{:.2f}\" callees=\"{}\"{}/>",
-                    path( m.fileA ), path( m.fileB ), m.shared, m.cosine, xml( taskroute::commaSymbols( m.topCallees ) ),
-                    m.alternates > 0 ? std::format( " more=\"{}\"", m.alternates ) : std::string() );
-    }
-    rw::emitTo( stdout, "</module-mirrors>" );
+    MirrorsEmit e{ ing, singleRoot, rootPrefix, cfg.packTopN > 0 ? std::size_t( cfg.packTopN ) : 20u, {} };
+    emitStructOverlaps( e, cfg.crossRoot );
+    emitModuleMirrors( e, cfg.crossRoot );
+    emitFunctionMirrors( e, cfg.crossRoot );
 }
 
 // NEARCLONE-BLOCK: the block rows' sentence, present only when a block row exists (so every other answer keeps its bytes).

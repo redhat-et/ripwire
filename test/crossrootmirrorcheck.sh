@@ -19,6 +19,8 @@
 #   (M) names destructured from `props` are a member set
 #   (N) a Rust struct matches across two roots, and a `std::` path in a field type is not a member
 #   (O) classes that share only method names or private fields do not pair
+#   (P) a function matches a library function by RARE calls they share (<function-mirrors>): calls many
+#       functions make (styling, builders) never count, nor names either side defines, nor library tests
 # Fixtures are generated here: a committed node_modules/ would be ignored by git and by the crawl.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -254,6 +256,51 @@ EOF
 rs="$( "$BIN" app lib --clones --mirrors --cross-root --no-cache --legend=compact 2>/dev/null | sed 's/<pair /\n<pair /g' )"
 has "(N) Rust structs match across roots" 'WindowStrip.*TitleBar|TitleBar.*WindowStrip' "$rs"
 hasnt "(N) a path segment is not a member" '<pair [^>]*[",]std[",]' "$rs"
+
+cat > app/home.rs <<'EOF'
+impl Home {
+    fn render_title_bar(&self, window: &mut Window) -> Div {
+        div().flex().px_2().gap_2().on_mouse_down(|_, w| w.start_window_move())
+            .child(button().on_click(|_, w| w.minimize_window()))
+            .child(button().on_click(|_, w| w.zoom_window()))
+            .child(button().on_click(|_, w| w.remove_window()))
+            .child(self.caption_text())
+    }
+    fn render_sidebar(&self) -> Div {
+        div().flex().px_2().gap_2().child(self.caption_text())
+    }
+    fn caption_text(&self) -> Div { div() }
+}
+EOF
+cat > lib/title_bar_impl.rs <<'EOF'
+impl TitleBar {
+    pub fn render(self, window: &mut Window) -> Div {
+        div().flex().px_2().gap_2().on_mouse_down(|_, w| w.start_window_move())
+            .child(icon().on_click(|_, w| w.minimize_window()))
+            .child(icon().on_click(|_, w| w.zoom_window()))
+            .child(icon().on_click(|_, w| w.remove_window()))
+            .child(self.caption_text())
+    }
+    fn caption_text(&self) -> Div { div() }
+}
+pub fn panel() -> Div { div().flex().px_2().gap_2() }
+pub fn tabs() -> Div { div().flex().px_2().gap_2() }
+pub fn menu() -> Div { div().flex().px_2().gap_2() }
+pub fn list() -> Div { div().flex().px_2().gap_2() }
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn window_controls() { let w = window(); w.start_window_move(); w.minimize_window(); w.zoom_window(); w.remove_window(); }
+}
+EOF
+fm="$( "$BIN" app lib --clones --mirrors --cross-root --no-cache --legend=compact 2>/dev/null | sed 's/<fn-mirror /\n<fn-mirror /g' )"
+has   "(P) a function matches by rare shared calls"   '<fn-mirror a="[^"]*home.rs:[0-9]+::[^"]*render_title_bar" b="[^"]*title_bar_impl.rs:[0-9]+::[^"]*render"' "$fm"
+has   "(P) the shared rare calls are named"           '<fn-mirror [^>]*calls="[^"]*minimize_window' "$fm"
+hasnt "(P) calls many functions make do not count"    '<fn-mirror [^>]*calls="[^"]*(flex|px_2|gap_2)' "$fm"
+hasnt "(P) common calls alone do not pair"            '<fn-mirror a="[^"]*render_sidebar' "$fm"
+hasnt "(P) a name either side defines does not count" '<fn-mirror [^>]*calls="[^"]*caption_text' "$fm"
+hasnt "(P) a library test is not a match"            '<fn-mirror [^>]*window_controls' "$fm"
+has   "(P) test functions are counted, not compared"  '<function-mirrors [^>]*skipped_tests="1"' "$fm"
 cd "$T/p" || exit 1
 
 run > "$T/a.xml"; run > "$T/b.xml"

@@ -993,6 +993,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "containment", "pair a=/b= file:line::name of two member sets (struct fields, JS/TS types, class members, props): shared=, containment= shared over the smaller, jaccard= over the union, fields= the names; lexical lead", true, "pair", MapHeaderRead::No, {}, "clones" },
     { "more", "pair/mirror more=N: further matches in the same package left out", true, "pair", MapHeaderRead::No, {}, "clones" },
     { "packages", "module-mirrors files=/packages=: files with calls / node_modules packages, each compared with the project on its own", true, "module-mirrors", MapHeaderRead::No, {}, "clones" },
+    { "skipped_tests", "function-mirrors functions=/skipped_tests=: non-test functions with calls / test functions left out", true, "function-mirrors", MapHeaderRead::No, {}, "clones" },
+    { "calls", "fn-mirror a=/b= two functions as file:line::name sharing 2+ rare calls neither defines: shared=, calls= up to 8, more= other matches; lexical lead", true, "fn-mirror", MapHeaderRead::No, {}, "clones" },
     { "callees", "mirror a=/b= two files calling the same names neither defines: shared=, cosine= IDF-weighted similarity, callees= up to 8; lexical lead", true, "mirror", MapHeaderRead::No, {}, "clones" },
     // NEARCLONE-BLOCK: present only with a type=block row (verbs_report.h cloneBlockRootAttrs)
     { "block", "block=N: type=block rows, two bodies not alike as wholes sharing one contiguous 60+ token run; block_capped=1: the seed list was cut, a floor", false, "clones", MapHeaderRead::No, {}, "clones" },   // also defines block_capped=

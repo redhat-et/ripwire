@@ -8,6 +8,9 @@
 //       name ending in `Props`/`props`. A component rebuilt from scratch still takes the inputs of the one it imitates.
 //       No rule names a framework. .vue and .svelte files are not indexed, so they are not read.
 //   (2) Module call mirrors: two files calling the same set of names that neither side defines (IDF-weighted cosine).
+//   (3) Function call mirrors: two functions sharing 2+ RARE calls that neither side defines. A call is rare when few
+//       functions in the comparison make it, so styling and builder calls drop out without a list. Test functions
+//       are left out: a library's tests call its own API the way a rebuild would.
 // DEPENDENCY SCOPING: a file under a node_modules/ directory belongs to that PACKAGE. With any such file present, the
 // project's own files are compared with one package at a time, so a score never depends on which other packages are
 // installed, and package-to-package pairs are never reported.
@@ -15,6 +18,7 @@
 
 #include "clones.h"             // rw::scanCodeTokens, rw::readCloneSourceFile
 #include "model.h"
+#include "filter.h"             // isTestSymbol
 #include "infra/tablelookup.h"
 
 #include <algorithm>
@@ -36,6 +40,10 @@ inline constexpr float       kShapeMinContainment = 0.60f;   // shared / the SMA
 inline constexpr std::size_t kShapeMaxSizeRatio   = 8;       // a 5-member shape inside a 200-member one says nothing
 inline constexpr std::size_t kMirrorMinShared     = 5;
 inline constexpr float       kMirrorMinCosine     = 0.30f;
+inline constexpr std::size_t kFnMirrorMinShared   = 2;    // rare calls two functions must share
+inline constexpr std::size_t kFnMirrorRarePercent = 1;    // a call is rare when at most this percent of the functions make it,
+inline constexpr std::size_t kFnMirrorRareFloor   = 4;    //   but never fewer than this many (a small tree has no 1%)
+inline constexpr std::size_t kFnMirrorRareCeiling = 64;   //   and never more: one name may not nominate a quadratic number of pairs
 
 struct ShapePair
 {
@@ -62,6 +70,22 @@ struct ModuleMirrorPair
     float                    cosine = 0.0f;
     std::size_t              alternates = 0;   // other matching files of b's package, not listed
     std::vector<std::string> topCallees;
+};
+
+struct FunctionMirrorPair
+{
+    NodeId                   symA = kNoNode, symB = kNoNode;
+    std::size_t              shared     = 0;
+    double                   score      = 0.0;   // sum of the shared calls' IDF
+    std::size_t              alternates = 0;     // other matching functions for symA, not listed
+    std::vector<std::string> calls;
+};
+
+struct FunctionMirrorResult
+{
+    std::size_t                     functions    = 0;   // non-test functions with a call
+    std::size_t                     skippedTests = 0;   // test functions left out
+    std::vector<FunctionMirrorPair> pairs;
 };
 
 struct ModuleMirrorResult
@@ -802,6 +826,54 @@ inline ShapeResult findShapeOverlaps( const IngestResult& ing, bool crossRootOnl
 namespace mirrorsdetail
 {
 
+// One term's posting list for sharedTermPairs: the docs (local indices) that hold it and the weight a pair gains from it.
+struct TermPosting
+{
+    std::uint32_t                     term   = 0;
+    const std::vector<std::uint32_t>* docs   = nullptr;
+    double                            weight = 0.0;
+};
+
+struct PairAcc
+{
+    double                     weight = 0.0;
+    std::vector<std::uint32_t> terms;
+};
+
+// Every pair of docs sharing a term that wanted( x, y ) or wanted( y, x ) admits (x, y local indices), with its summed
+// weight and shared terms, sorted by key ( a << 32 | b, a < b ). Terms are added in `postings` order: a fixed FP sum.
+template<class Wanted>
+inline std::vector<std::pair<std::uint64_t, PairAcc>> sharedTermPairs( const std::vector<TermPosting>& postings, Wanted&& wanted )
+{
+    HashMap<std::uint64_t, std::size_t>          index;
+    std::vector<std::pair<std::uint64_t, PairAcc>> out;
+    for( const TermPosting& tp : postings )
+    {
+        const std::vector<std::uint32_t>& list = *tp.docs;
+        for( std::size_t a = 0; a < list.size(); ++a )
+        {
+            for( std::size_t b = a + 1; b < list.size(); ++b )
+            {
+                if( !wanted( list[ a ], list[ b ] ) && !wanted( list[ b ], list[ a ] ) )
+                {
+                    continue;
+                }
+                const std::uint64_t key = ( std::uint64_t( list[ a ] ) << 32 ) | list[ b ];
+                const auto [ it, inserted ] = index.try_emplace( key, out.size() );
+                if( inserted )
+                {
+                    out.emplace_back( key, PairAcc() );
+                }
+                PairAcc& acc = out[ it->second ].second;
+                acc.weight += tp.weight;
+                acc.terms.push_back( tp.term );
+            }
+        }
+    }
+    std::sort( out.begin(), out.end(), []( const auto& x, const auto& y ) { return x.first < y.first; } );
+    return out;
+}
+
 // One comparison: the files of `docs`, reporting a pair when wanted( x, y ) says so.
 template<class Wanted>
 inline void scoreCallScope( const IngestResult& ing, const std::vector<std::uint32_t>& docs,
@@ -838,10 +910,8 @@ inline void scoreCallScope( const IngestResult& ing, const std::vector<std::uint
 
     // IDF over THIS scope only, and every external name weighs in its file's norm, so a few shared calls inside a large
     // file score low.
-    std::vector<double> normSq( docs.size(), 0.0 );
-    struct Acc { double dot = 0.0; std::vector<std::uint32_t> terms; };
-    HashMap<std::uint64_t, Acc> acc;
-    std::vector<std::uint64_t>  keys;
+    std::vector<double>      normSq( docs.size(), 0.0 );
+    std::vector<TermPosting> nominating;
     for( std::uint32_t ti = 0; ti < terms.size(); ++ti )
     {
         const std::vector<std::uint32_t>& list = postings[ terms[ ti ] ];
@@ -851,40 +921,19 @@ inline void scoreCallScope( const IngestResult& ing, const std::vector<std::uint
         {
             normSq[ d ] += w2;
         }
-        if( list.size() > 32 )
+        if( list.size() <= 32 )   // a ubiquitous name still weighs in each norm, but never nominates a pair
         {
-            continue;   // ubiquitous: still weighs in each norm, never nominates a pair
-        }
-        for( std::size_t a = 0; a < list.size(); ++a )
-        {
-            for( std::size_t b = a + 1; b < list.size(); ++b )
-            {
-                const std::uint32_t fa = docs[ list[ a ] ], fb = docs[ list[ b ] ];
-                if( !wanted( fa, fb ) && !wanted( fb, fa ) )
-                {
-                    continue;
-                }
-                const std::uint64_t key = ( std::uint64_t( list[ a ] ) << 32 ) | list[ b ];
-                const auto [ it, inserted ] = acc.try_emplace( key );
-                if( inserted )
-                {
-                    keys.push_back( key );
-                }
-                it->second.dot += w2;
-                it->second.terms.push_back( ti );
-            }
+            nominating.push_back( { ti, &list, w2 } );
         }
     }
-    std::sort( keys.begin(), keys.end() );
-    for( const std::uint64_t key : keys )
+    for( const auto& [ key, pa ] : sharedTermPairs( nominating, [ & ]( std::uint32_t x, std::uint32_t y ) { return wanted( docs[ x ], docs[ y ] ); } ) )
     {
-        const Acc&          pa = acc[ key ];
         const std::uint32_t a = std::uint32_t( key >> 32 ), b = std::uint32_t( key );
         if( pa.terms.size() < kMirrorMinShared )
         {
             continue;
         }
-        const float cosine = float( pa.dot / ( std::sqrt( normSq[ a ] ) * std::sqrt( normSq[ b ] ) ) );
+        const float cosine = float( pa.weight / ( std::sqrt( normSq[ a ] ) * std::sqrt( normSq[ b ] ) ) );
         if( cosine < kMirrorMinCosine )
         {
             continue;
@@ -1007,6 +1056,199 @@ inline ModuleMirrorResult findModuleCalleeMirrors( const IngestResult& ing, bool
                 ++best[ it->second ].alternates;
                 continue;
             }
+        }
+        best.push_back( std::move( m ) );
+    }
+    res.pairs = std::move( best );
+    return res;
+}
+
+namespace mirrorsdetail
+{
+
+// One comparison over the functions `units`: pairs sharing kFnMirrorMinShared+ rare calls, when wanted( x, y ) says so.
+template<class Wanted>
+inline void scoreFunctionScope( const std::vector<NodeId>& units, const std::vector<std::vector<std::string_view>>& calls,
+                                const HashMap<std::string_view, bool>& inTree, Wanted&& wanted, std::vector<FunctionMirrorPair>& out )
+{
+    HashMap<std::string_view, std::vector<std::uint32_t>> postings;
+    for( std::uint32_t u = 0; u < units.size(); ++u )
+    {
+        for( const std::string_view n : calls[ units[ u ] ] )
+        {
+            if( !inTree.contains( n ) )
+            {
+                postings[ n ].push_back( u );
+            }
+        }
+    }
+    const std::size_t maxDf = std::clamp( units.size() * kFnMirrorRarePercent / 100, kFnMirrorRareFloor, kFnMirrorRareCeiling );
+    std::vector<std::string_view> terms;
+    for( const auto& kv : postings )
+    {
+        if( kv.second.size() >= 2 && kv.second.size() <= maxDf )
+        {
+            terms.push_back( kv.first );
+        }
+    }
+    std::sort( terms.begin(), terms.end() );   // canonical order: deterministic FP accumulation
+    std::vector<TermPosting> rare;
+    for( std::uint32_t ti = 0; ti < terms.size(); ++ti )
+    {
+        const std::vector<std::uint32_t>& list = postings[ terms[ ti ] ];
+        rare.push_back( { ti, &list, std::log( 1.0 + double( units.size() ) / double( list.size() ) ) } );
+    }
+    for( const auto& [ key, pa ] : sharedTermPairs( rare, [ & ]( std::uint32_t x, std::uint32_t y ) { return wanted( units[ x ], units[ y ] ); } ) )
+    {
+        if( pa.terms.size() < kFnMirrorMinShared )
+        {
+            continue;
+        }
+        const NodeId x = units[ std::uint32_t( key >> 32 ) ], y = units[ std::uint32_t( key ) ];
+        FunctionMirrorPair p;
+        p.symA   = wanted( x, y ) ? x : y;
+        p.symB   = wanted( x, y ) ? y : x;
+        p.shared = pa.terms.size();
+        p.score  = pa.weight;
+        for( std::size_t k = 0; k < pa.terms.size() && k < 8; ++k )
+        {
+            p.calls.emplace_back( terms[ pa.terms[ k ] ] );
+        }
+        out.push_back( std::move( p ) );
+    }
+}
+
+}   // namespace mirrorsdetail
+
+// Function call mirrors: per function, the external calls it makes; the project's functions are compared with one
+// package at a time (module mirrors' scoping), and each project function keeps its best match.
+inline FunctionMirrorResult findFunctionCallMirrors( const IngestResult& ing, bool crossRootOnly )
+{
+    using namespace mirrorsdetail;
+    FunctionMirrorResult res;
+    const Scoping        scope = scopingOf( ing, crossRootOnly );
+
+    std::vector<std::vector<std::string_view>> calls( ing.symbols.size() );
+    for( const Reference& r : ing.references )
+    {
+        const std::string_view name( r.calleeName );
+        if( r.role == RefRole::Call && r.fromSymbol < ing.symbols.size() && r.fileId < ing.files.size() && name.size() >= 2
+            && !isUbiquitousCallee( name ) && !isProseOrDataPath( ing.files[ r.fileId ] ) )
+        {
+            calls[ r.fromSymbol ].push_back( name );
+        }
+    }
+    std::vector<std::vector<std::string_view>> defines( ing.files.size() );
+    for( const Symbol& s : ing.symbols )
+    {
+        if( s.fileId < ing.files.size() && !s.name.empty() )
+        {
+            defines[ s.fileId ].push_back( s.name );
+        }
+    }
+
+    std::vector<NodeId>                    own;
+    HashMap<std::string_view, std::size_t> packageIndex;
+    std::vector<std::vector<NodeId>>       packages;   // in first-symbol order, which is path order
+    for( NodeId id = 0; id < ing.symbols.size(); ++id )
+    {
+        std::vector<std::string_view>& c = calls[ id ];
+        if( c.empty() || ing.symbols[ id ].kind == SymKind::ModuleScope || ing.symbols[ id ].fileId >= ing.files.size() )
+        {
+            continue;
+        }
+        if( isTestSymbol( ing, id ) )
+        {
+            ++res.skippedTests;
+            continue;
+        }
+        std::sort( c.begin(), c.end() );
+        c.erase( std::unique( c.begin(), c.end() ), c.end() );
+        ++res.functions;
+        const std::string_view pkg = scope.package[ ing.symbols[ id ].fileId ];
+        if( pkg.empty() )
+        {
+            own.push_back( id );
+            continue;
+        }
+        const auto [ it, inserted ] = packageIndex.emplace( pkg, packages.size() );
+        if( inserted )
+        {
+            packages.emplace_back();
+        }
+        packages[ it->second ].push_back( id );
+    }
+    if( own.empty() )   // every root is a dependency: compare them with each other, as module mirrors does
+    {
+        for( const auto& p : packages )
+        {
+            own.insert( own.end(), p.begin(), p.end() );
+        }
+        std::sort( own.begin(), own.end() );
+        packages.clear();
+    }
+    const auto fileOf  = [ & ]( NodeId id ) { return ing.symbols[ id ].fileId; };
+    // Which side reports: a project function, so each one keeps its own best row. Without node_modules there is no
+    // project marker, so the root with fewer functions reports (a project is usually smaller than the library it uses).
+    std::vector<std::size_t> rootFunctions( ing.rootLabels.size(), 0 );
+    for( const NodeId id : own )
+    {
+        if( fileOf( id ) < ing.fileRoot.size() && ing.fileRoot[ fileOf( id ) ] < rootFunctions.size() )
+        {
+            ++rootFunctions[ ing.fileRoot[ fileOf( id ) ] ];
+        }
+    }
+    const auto reportsBefore = [ & ]( NodeId x, NodeId y )
+    {
+        const std::uint32_t rx = fileOf( x ) < ing.fileRoot.size() ? ing.fileRoot[ fileOf( x ) ] : 0u;
+        const std::uint32_t ry = fileOf( y ) < ing.fileRoot.size() ? ing.fileRoot[ fileOf( y ) ] : 0u;
+        if( rx == ry || rx >= rootFunctions.size() || ry >= rootFunctions.size() )
+        {
+            return x < y;
+        }
+        return rootFunctions[ rx ] != rootFunctions[ ry ] ? rootFunctions[ rx ] < rootFunctions[ ry ] : rx < ry;
+    };
+    const auto inTreeOf = [ & ]( const std::vector<NodeId>& units )   // a name EITHER side defines is not an external call
+    {
+        HashMap<std::string_view, bool> inTree;
+        for( const NodeId id : units )
+        {
+            for( const std::string_view n : defines[ fileOf( id ) ] )
+            {
+                inTree.emplace( n, true );
+            }
+        }
+        return inTree;
+    };
+    scoreFunctionScope( own, calls, inTreeOf( own ), [ & ]( NodeId x, NodeId y )
+    {
+        return scope.admits( fileOf( x ), fileOf( y ) ) && reportsBefore( x, y );
+    }, res.pairs );
+    for( const std::vector<NodeId>& pkg : packages )
+    {
+        std::vector<NodeId> units = own;
+        units.insert( units.end(), pkg.begin(), pkg.end() );
+        std::sort( units.begin(), units.end() );
+        scoreFunctionScope( units, calls, inTreeOf( units ), [ & ]( NodeId x, NodeId y )
+        {
+            return scope.package[ fileOf( x ) ].empty() && !scope.package[ fileOf( y ) ].empty() && scope.admits( fileOf( x ), fileOf( y ) );
+        }, res.pairs );
+    }
+
+    std::stable_sort( res.pairs.begin(), res.pairs.end(), []( const FunctionMirrorPair& a, const FunctionMirrorPair& b )
+    {
+        return a.shared != b.shared ? a.shared > b.shared : a.score > b.score;
+    } );
+    // One row per project function, its best match; the rest are counted in more=.
+    HashMap<NodeId, std::size_t>    kept;
+    std::vector<FunctionMirrorPair> best;
+    for( FunctionMirrorPair& m : res.pairs )
+    {
+        const auto [ it, inserted ] = kept.emplace( m.symA, best.size() );
+        if( !inserted )
+        {
+            ++best[ it->second ].alternates;
+            continue;
         }
         best.push_back( std::move( m ) );
     }
