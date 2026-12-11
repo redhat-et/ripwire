@@ -433,17 +433,13 @@ static const char *relative_path( const char *full )
     return full;
 }
 
-/* the escape a path byte is written as in a row, NULL for itself (summarize.py reverses these) */
+/* the escape a path byte is written as in a row, NULL for itself (summarize.py reverses these); c is never NUL */
 static const char *escape_of( char c )
 {
-    switch( c )
-    {
-        case '\\': return "\\\\";
-        case '\t': return "\\t";
-        case '\n': return "\\n";
-        case '\r': return "\\r";
-        default: return NULL;
-    }
+    static const char  escaped[]   = "\\\t\n\r";
+    static const char *spelling[]  = { "\\\\", "\\t", "\\n", "\\r" };
+    const char        *hit         = strchr( escaped, c );
+    return hit != NULL ? spelling[ hit - escaped ] : NULL;
 }
 
 /* path with backslash, tab, newline and carriage return escaped */
