@@ -2919,8 +2919,19 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
 // narrowing flag sat in the help. When the gating rows name at most kAckHintIds canonical ids, a second stderr line prints the
 // narrow ack ready to paste: the ids as --ack-only= matches them (the rows' own display spelling, a substring of the stored id).
 // Nothing when nothing gates, when this run is itself an ack, or when an id cannot be one comma-list item (a clone row's member
-// set, an empty id). It never acks: the reader still writes the reason.
+// set, an empty id), or when the list would also select a visible row of another symbol (an id is a substring selector: f0
+// also selects f01, so the line would accept more than "only these"). It never acks: the reader still writes the reason.
+bool ackOnlySelects( std::string_view ackOnly, const rw::quality::Regression& r, bool inScope, std::string_view mergedSym );   // defined below
 inline constexpr std::size_t kAckHintIds = 3;
+
+// Would `--ack-only=list` also select a visible row of a symbol not in `ids`? The ids are sorted, so each row costs one
+// binary search beside the selector's own match.
+inline bool ackHintSelectsOthers( const std::string& list, const std::vector<std::string>& sortedIds, const std::vector<rw::quality::Regression>& regs,
+                                  const std::string& deltaRoot )
+{
+    return std::ranges::any_of( regs, [ & ]( const rw::quality::Regression& r )
+                                { return !std::ranges::binary_search( sortedIds, rw::quality::displaySym( r.sym, deltaRoot ) ) && ackOnlySelects( list, r, /*inScope=*/true, {} ); } );
+}
 inline void emitQdAckHintLine( const std::vector<rw::quality::Regression>& regs, const std::string& deltaRoot )
 {
     std::vector<std::string> ids;
@@ -2952,6 +2963,11 @@ inline void emitQdAckHintLine( const std::vector<rw::quality::Regression>& regs,
     for( const std::string& id : ids )
     {
         list.append( list.empty() ? "" : "," ).append( id );
+    }
+    std::ranges::sort( ids );
+    if( ackHintSelectsOthers( list, ids, regs, deltaRoot ) )
+    {
+        return;
     }
     rw::emitTo( stderr, "ripwire: to accept only these, not the whole report: --quality-ack=\"<reason>\" --ack-only={}\n", list );
 }
