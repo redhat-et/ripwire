@@ -29,12 +29,14 @@
 #include "receiverevidence.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -116,6 +118,101 @@ inline bool goSigMatches( const GoSig& a, const GoSig& b ) noexcept
         } );
     };
     return a.read && b.read && same( a.params, b.params ) && same( a.results, b.results );
+}
+
+// What a candidate method's signature proves against a wanted one that holds no type parameter (CR #1030): No when no reading
+// of the candidate's own type parameters makes the two identical (`Get() []T` is never `Get() int`), Yes when they are
+// identical with none, Unsure when a binding of its parameters would make them so (`Get() T` as `Get() int`): the type's
+// constraints and its other methods' bindings are not read, so a type parameter is never proof.
+enum class GoProof : std::uint8_t { No, Yes, Unsure };
+
+namespace gosig
+{
+// can `s` be the spelling of ONE type: nonempty, its brackets and parentheses balanced, no top-level comma or entry separator
+inline bool oneTypeSpelling( std::string_view s ) noexcept
+{
+    int depth = 0;
+    for( const char c : s )
+    {
+        depth += c == '(' || c == '[' ? 1 : c == ')' || c == ']' ? -1 : 0;
+        if( depth < 0 || ( depth == 0 && c == ',' ) || c == '\x1c' || c == '\x1d' )
+        {
+            return false;
+        }
+    }
+    return !s.empty() && depth == 0;
+}
+// does pattern `p` (canonical, its type parameters free or bound in `bound`) spell `w` exactly
+inline bool unify( std::string_view p, std::string_view w, std::array<std::string_view, kGoTypeParamMax>& bound, std::array<bool, kGoTypeParamMax>& set )
+{
+    while( !p.empty() && p.front() != kGoTypeParam )
+    {
+        if( w.empty() || p.front() != w.front() )
+        {
+            return false;
+        }
+        p.remove_prefix( 1 );
+        w.remove_prefix( 1 );
+    }
+    if( p.empty() )
+    {
+        return w.empty();
+    }
+    const std::size_t at = p.size() > 1 ? std::size_t( p[ 1 ] - kGoTypeParamIndexBase ) : kGoTypeParamMax;
+    if( at >= kGoTypeParamMax )
+    {
+        return false;
+    }
+    p.remove_prefix( 2 );
+    if( set[ at ] )
+    {
+        return w.starts_with( bound[ at ] ) && unify( p, w.substr( bound[ at ].size() ), bound, set );
+    }
+    set[ at ] = true;
+    for( std::size_t n = 1; n <= w.size(); ++n )
+    {
+        if( bound[ at ] = w.substr( 0, n ); oneTypeSpelling( bound[ at ] ) && unify( p, w.substr( n ), bound, set ) )
+        {
+            return true;
+        }
+    }
+    set[ at ] = false;
+    return false;
+}
+// a signature's entries as one string, params and results apart
+inline std::string joined( const GoSig& sig )
+{
+    std::string s;
+    for( const std::string& t : sig.params )
+    {
+        s.append( t ).push_back( '\x1d' );
+    }
+    s.push_back( '\x1c' );
+    for( const std::string& t : sig.results )
+    {
+        s.append( t ).push_back( '\x1d' );
+    }
+    return s;
+}
+}   // namespace gosig
+
+inline GoProof goSigProof( const GoSig& cand, const GoSig& want )
+{
+    if( !cand.read || !want.read || cand.params.size() != want.params.size() || cand.results.size() != want.results.size() )
+    {
+        return GoProof::No;
+    }
+    if( goSigHasTypeParam( want ) )
+    {
+        return GoProof::Unsure;
+    }
+    if( !goSigHasTypeParam( cand ) )
+    {
+        return cand.params == want.params && cand.results == want.results ? GoProof::Yes : GoProof::No;
+    }
+    std::array<std::string_view, kGoTypeParamMax> bound{};
+    std::array<bool, kGoTypeParamMax>             set{};
+    return gosig::unify( gosig::joined( cand ), gosig::joined( want ), bound, set ) ? GoProof::Unsure : GoProof::No;
 }
 
 namespace gosig
@@ -575,7 +672,17 @@ public:
         for( NodeId b : bodiedNamed( callee ) )   // an unexported `b` of another package is another method (ue.T.seal is no ud.seal)
         {
             const Symbol& s = ing_.symbols[ b ];
-            if( namesMember( recvEv_.types.dirOf( s.fileId ), want ) && goSigMatches( sigOf( b ), want.sig ) && implements( inst, iface, argsKey, recvEv_.ownerClass[ b ], recvEv_.types.dirOf( s.fileId ) ) )
+            if( !namesMember( recvEv_.types.dirOf( s.fileId ), want ) )
+            {
+                continue;
+            }
+            const GoProof own = goSigProof( sigOf( b ), want.sig );
+            const GoProof all = own == GoProof::No ? GoProof::No : implements( inst, iface, argsKey, recvEv_.ownerClass[ b ], recvEv_.types.dirOf( s.fileId ) );
+            if( all == GoProof::Unsure || ( all == GoProof::Yes && own == GoProof::Unsure ) )
+            {
+                return false;   // a generic type whose own type parameters may make it an implementor: no closed answer (CR #1030)
+            }
+            if( all == GoProof::Yes )
             {
                 out.push_back( b );
             }
@@ -619,6 +726,9 @@ private:
     // The type arguments `call`'s receiver root is declared with, in canonical spellings: the root must be a parameter of the
     // calling Go function written `name Iface[A, B]` (`iface` the interface's name). nullopt for anything else (a local, a
     // field path, a pointer, a bare or differently named type): the caller declines.
+    // The parameter's arguments are read once per ( caller, root, interface ) and kept with the body offsets that declare the
+    // root again (CR #1030: every call re-read the whole file); a call after such a declaration may name the inner binding
+    // (`{ var g Getter[string] = …; g.Get() }` inside `func Use( g Getter[int] )`), so it declines.
     std::optional<std::vector<std::string>> receiverTypeArgs( const Reference& call, std::string_view iface ) const
     {
         const ReceiverEvidence::Chain ch = ReceiverEvidence::chainOf( call );
@@ -626,18 +736,88 @@ private:
         {
             return std::nullopt;
         }
-        const Symbol& fn = ing_.symbols[ call.fromSymbol ];
+        key_.assign( std::to_string( call.fromSymbol ) ).push_back( '\x1f' );
+        key_.append( ch.root ).push_back( '\x1f' );
+        key_.append( iface );
+        auto [ it, fresh ] = argsMemo_.try_emplace( key_ );
+        if( fresh )
+        {
+            it->second = parameterTypeArgs( ing_.symbols[ call.fromSymbol ], ch.root, iface );
+        }
+        const ParamArgs& got = it->second;
+        if( !got.args || ( !got.redeclared.empty() && got.redeclared.front() < call.startByte ) )
+        {
+            return std::nullopt;
+        }
+        return got.args;
+    }
+    struct ParamArgs
+    {
+        std::optional<std::vector<std::string>> args;
+        std::vector<std::uint32_t>              redeclared;   // ascending file offsets in the body where the root is declared again
+    };
+    // `root`'s type arguments as parameter `root Iface[A, B]` of Go function `fn` writes them, and where its body declares the name again
+    ParamArgs parameterTypeArgs( const Symbol& fn, std::string_view root, std::string_view iface ) const
+    {
+        ParamArgs out;
         const std::optional<std::string> text = fn.lang == Lang::Go ? docparse::detail::readWholeFile( diskPath( ing_, fn.fileId ) ) : std::nullopt;
         const std::size_t end = text ? std::min<std::size_t>( fn.endByte > fn.sigEndByte ? fn.sigEndByte : fn.endByte, text->size() ) : 0;
         if( !text || fn.sigStartByte >= end )
         {
-            return std::nullopt;
+            return out;
         }
-        std::string sig( text->substr( fn.sigStartByte, end - fn.sigStartByte ) );
+        const std::size_t bodyEnd = std::min<std::size_t>( fn.endByte, text->size() );
+        out.redeclared = redeclarations( std::string_view( *text ).substr( end, bodyEnd > end ? bodyEnd - end : 0 ), root, std::uint32_t( end ) );
+        out.args = writtenTypeArgs( fn, *text, end, root, iface );
+        return out;
+    }
+    // The offsets (`base` + position in `body`) where `body` may declare `root` again: `root :=` and `a, root, b :=`, after `var` /
+    // `const`, and `root Type` / `root, b Type` (a function literal's parameter, a `var ( … )` line). A string or comment holding
+    // such a spelling only adds an offset, which only declines.
+    static std::vector<std::uint32_t> redeclarations( std::string_view body, std::string_view root, std::uint32_t base )
+    {
+        std::vector<std::uint32_t> out;
+        const auto blank = [ & ]( std::size_t at ) { while( at < body.size() && ( body[ at ] == ' ' || body[ at ] == '\t' ) ) { ++at; } return at; };
+        for( std::size_t at = body.find( root ); at != std::string_view::npos; at = body.find( root, at + 1 ) )
+        {
+            const std::size_t after = at + root.size();
+            if( ( at > 0 && namesplit::isIdentChar( body[ at - 1 ] ) ) || ( after < body.size() && namesplit::isIdentChar( body[ after ] ) ) )
+            {
+                continue;
+            }
+            std::size_t before = at;
+            while( before > 0 && ( body[ before - 1 ] == ' ' || body[ before - 1 ] == '\t' ) )
+            {
+                --before;
+            }
+            const std::size_t word = before - std::min<std::size_t>( before, 5 );
+            const bool keyword = ( before >= 3 && body.substr( before - 3, 3 ) == "var" && ( before == 3 || !namesplit::isIdentChar( body[ before - 4 ] ) ) )
+                              || ( before >= 5 && body.substr( word, 5 ) == "const" && ( word == 0 || !namesplit::isIdentChar( body[ word - 1 ] ) ) );
+            std::size_t p = blank( after );
+            while( p < body.size() && body[ p ] == ',' )   // `root, b, c` then what follows the list
+            {
+                p = blank( p + 1 );
+                const std::size_t e = gosig::identEnd( body, p );
+                p = e == p ? body.size() : blank( e );
+            }
+            const bool typed = p > after && p < body.size() && body[ p - 1 ] != ',' && body[ p ] != '\n'
+                            && ( namesplit::isIdentStart( body[ p ] ) || body[ p ] == '[' || body.substr( p ).starts_with( "..." )
+                                 || ( body[ p ] == '*' && p + 1 < body.size() && body[ p + 1 ] != ' ' ) || body.substr( p ).starts_with( "<-chan" ) );
+            if( keyword || body.substr( std::min( p, body.size() ) ).starts_with( ":=" ) || typed )
+            {
+                out.push_back( base + std::uint32_t( at ) );
+            }
+        }
+        return out;
+    }
+    // the type arguments of `root`'s written parameter type, when it is `Iface[A, B]` (`end`: the signature's end in `text`)
+    std::optional<std::vector<std::string>> writtenTypeArgs( const Symbol& fn, const std::string& text, std::size_t end, std::string_view root, std::string_view iface ) const
+    {
+        std::string sig( text.substr( fn.sigStartByte, end - fn.sigStartByte ) );
         gosig::blankComments( sig );
         std::vector<std::string_view> typeParams;   // the caller's own: an argument naming one stays a type parameter
         const std::optional<std::string_view> params = paramListOf( sig, fn.name, typeParams );
-        const std::optional<std::string_view> written = params ? paramTypeOf( *params, ch.root ) : std::nullopt;
+        const std::optional<std::string_view> written = params ? paramTypeOf( *params, root ) : std::nullopt;
         const std::size_t open = written ? written->find( '[' ) : std::string_view::npos;
         if( open == std::string_view::npos || gosig::matchClose( *written, open, '[', ']' ) + 1 != written->size() )
         {
@@ -802,22 +982,32 @@ private:
 
     // ---- a type's set ------------------------------------------------------------------------------------------------
     // does the type named `type` in package directory `dir` hold every member of `set` (interface `iface`'s)
-    bool implements( const MethodSet& set, NodeId iface, std::string_view argsKey, std::string_view type, std::string_view dir ) const
+    GoProof implements( const MethodSet& set, NodeId iface, std::string_view argsKey, std::string_view type, std::string_view dir ) const
     {
         if( type.empty() )
         {
-            return false;
+            return GoProof::No;
         }
-        key_.assign( std::to_string( iface ) ).append( argsKey ).push_back( '\x1f' );
+        key_.assign( std::to_string( iface ) ).push_back( '\x1f' );   // the id ends here: no type argument can extend it (CR #1030)
+        key_.append( argsKey ).push_back( '\x1f' );
         key_.append( type ).push_back( '\x1f' );
         key_.append( dir );
         if( const auto hit = implMemo_.find( key_ ); hit != implMemo_.end() )
         {
-            return hit->second != 0;
+            return GoProof( hit->second );
         }
         std::string memoKey = key_;
-        const bool  all     = std::ranges::all_of( set.members, [ & ]( const Member& m ) { return holds( type, dir, m ); } );
-        implMemo_.emplace( std::move( memoKey ), char( all ? 1 : 0 ) );
+        GoProof     all     = GoProof::Yes;   // No at the first member it lacks; Unsure when one is held only through a type parameter
+        for( const Member& m : set.members )
+        {
+            const GoProof one = holds( type, dir, m );
+            all = one == GoProof::Yes ? all : one;
+            if( all == GoProof::No )
+            {
+                break;
+            }
+        }
+        implMemo_.emplace( std::move( memoKey ), char( all ) );
         return all;
     }
 
@@ -841,41 +1031,70 @@ private:
     // m's NAME are counted whatever their signature: none, go one deeper; exactly one, its signature decides (a direct method of
     // the same name with another signature shadows every promoted one); more than one, the selector is ambiguous and nothing is
     // promoted. Past kPromoteDepth levels the answer is no (a floor: it only drops an implementor).
-    bool holds( std::string_view type, std::string_view dir, const Member& m ) const
+    GoProof holds( std::string_view type, std::string_view dir, const Member& m ) const
     {
         std::vector<Provider> level{ Provider{ type, std::string( dir ), kNoNode } };
         std::vector<Provider> next;
-        for( std::size_t depth = 0; depth <= kPromoteDepth && !level.empty(); ++depth )
+        for( std::size_t depth = 0; !level.empty(); ++depth )
         {
-            if( const std::optional<bool> verdict = levelVerdict( level, m ) )
+            if( const std::optional<GoProof> verdict = levelVerdict( level, m ) )
             {
                 return *verdict;
+            }
+            if( depth == kPromoteDepth )
+            {
+                break;   // the last level read: its embeds are never asked (CR #1030: that frontier was built and dropped)
             }
             next.clear();
             for( const Provider& p : level )
             {
                 appendEmbedded( p, next );
             }
+            keepTwoOfEach( next );
             level.swap( next );
         }
-        return false;
+        return GoProof::No;
+    }
+    // one level's providers with each distinct one kept at most twice: a provider reached by two paths makes its name ambiguous at
+    // that depth whatever the count past two, so the level stays as long as its distinct providers, not their paths (CR #1030:
+    // four layers of 24 types each embedding the next built 24^4 providers)
+    static void keepTwoOfEach( std::vector<Provider>& level )
+    {
+        std::ranges::stable_sort( level, []( const Provider& a, const Provider& b )
+        {
+            return std::tie( a.iface, a.type, a.dir ) < std::tie( b.iface, b.type, b.dir );
+        } );
+        std::size_t kept = 0;
+        for( std::size_t i = 0; i < level.size(); ++i )
+        {
+            const bool third = kept >= 2 && sameProvider( level[ kept - 1 ], level[ i ] ) && sameProvider( level[ kept - 2 ], level[ i ] );
+            if( !third && kept++ != i )
+            {
+                level[ kept - 1 ] = std::move( level[ i ] );   // never onto itself: a self-moved string may come back empty
+            }
+        }
+        level.resize( kept );
+    }
+    static bool sameProvider( const Provider& a, const Provider& b ) noexcept
+    {
+        return a.iface == b.iface && a.type == b.type && a.dir == b.dir;
     }
 
     // one depth's verdict on `m`: nullopt when no provider at this depth has m's name; else true only for exactly one provider
     // whose signature matches (two or more: an ambiguous selector)
-    std::optional<bool> levelVerdict( const std::vector<Provider>& level, const Member& m ) const
+    std::optional<GoProof> levelVerdict( const std::vector<Provider>& level, const Member& m ) const
     {
         std::size_t providers = 0;
-        bool        verdict   = false;
+        GoProof     verdict   = GoProof::No;
         for( const Provider& p : level )
         {
-            if( const std::optional<bool> v = p.iface != kNoNode ? interfaceProvides( p.iface, m ) : typeProvides( p.type, p.dir, m ) )
+            if( const std::optional<GoProof> v = p.iface != kNoNode ? interfaceProvides( p.iface, m ) : typeProvides( p.type, p.dir, m ) )
             {
                 ++providers;
                 verdict = *v;
             }
         }
-        return providers == 0 ? std::nullopt : std::optional<bool>( providers == 1 && verdict );
+        return providers == 0 ? std::nullopt : std::optional<GoProof>( providers == 1 ? verdict : GoProof::No );
     }
 
     // what provider `p` embeds, one provider per embedded field (an interface embeds nothing further: its set is flat)
@@ -893,7 +1112,7 @@ private:
     }
     // nullopt: the type named `type` in `dir` declares no method of m's name (another package's unexported namesake is another
     // name: namesMember); else whether one of its methods of that name has m's signature
-    std::optional<bool> typeProvides( std::string_view type, std::string_view dir, const Member& m ) const
+    std::optional<GoProof> typeProvides( std::string_view type, std::string_view dir, const Member& m ) const
     {
         if( !namesMember( dir, m ) )
         {
@@ -910,24 +1129,33 @@ private:
         {
             return std::nullopt;
         }
-        return std::ranges::any_of( recvEv_.found, [ & ]( NodeId c ) { return mine( c ) && goSigMatches( sigOf( c ), m.sig ); } );   // sigOf never reads this scratch
+        GoProof best = GoProof::No;   // Yes from any one of them, else Unsure from any one (sigOf never reads this scratch)
+        for( const NodeId c : recvEv_.found )
+        {
+            const GoProof one = mine( c ) ? goSigProof( sigOf( c ), m.sig ) : GoProof::No;
+            best = one == GoProof::Yes || best == GoProof::No ? one : best;
+        }
+        return best;
     }
     // nullopt: embedded interface `iface`'s set holds no member of m's name (an unexported one only as the same declaration); an
     // open set may hold anything, so it is a provider that proves nothing. A member still holding its own type parameter (a struct
     // embedding `Getter[string]` is read by name, without its arguments) proves nothing either.
-    std::optional<bool> interfaceProvides( NodeId iface, const Member& m ) const
+    std::optional<GoProof> interfaceProvides( NodeId iface, const Member& m ) const
     {
         const MethodSet& set = setOf( iface );
         if( !set.closed )
         {
-            return false;
+            return GoProof::No;
         }
-        const auto k = std::ranges::find_if( set.members, [ & ]( const Member& x ) { return x.name == m.name && ( goExported( m.name ) || x.decl == m.decl ); } );
+        const auto k = std::ranges::find_if( set.members, [ & ]( const Member& x )
+        {
+            return x.name == m.name && namesMember( x.decl == kNoNode ? std::string_view{} : recvEv_.types.dirOf( ing_.symbols[ x.decl ].fileId ), m );
+        } );
         if( k == set.members.end() )
         {
             return std::nullopt;
         }
-        return !goSigHasTypeParam( k->sig ) && goSigMatches( k->sig, m.sig );
+        return !goSigHasTypeParam( k->sig ) && goSigMatches( k->sig, m.sig ) ? GoProof::Yes : GoProof::No;
     }
 
     // the one class each embedded field of the type named `type` names; none when another package declares a type of
@@ -1157,7 +1385,8 @@ private:
     mutable HashMap<std::uint32_t, std::vector<NodeId>>    specs_;      // file → its bodiless Go methods (interface specs)
     mutable HashMap<NodeId, GoSig>                         sigs_;       // bodied Go callable → its signature (sigOf)
     mutable HashMap<NodeId, MethodSet>                     sets_;       // interface → its method set
-    mutable HashMap<std::string, char>                     implMemo_;   // "iface\x1fType\x1fdir" → implements
+    mutable HashMap<std::string, char>                     implMemo_;   // "iface\x1fargs\x1fType\x1fdir" → implements (a GoProof)
+    mutable HashMap<std::string, ParamArgs>                argsMemo_;   // "caller\x1froot\x1fiface" → receiverTypeArgs' reading
     mutable std::string                                    key_;
 };
 

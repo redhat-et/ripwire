@@ -29,6 +29,12 @@
 #       StringBox.Get() string is not either (CR #1023: the type parameter was taken as proof)       [FAILs on 1a12b711e]
 #   (F2) --callees=UsePair (Pair[int], two members) is {Pair.First, Full.First}; Half (Put(string)) is not  [FAILs on 1a12b711e]
 #   (F3) a generic caller (UseGetT, Getter[T]) writes no type argument: every callee row is via="name"      [FAILs on 1a12b711e]
+#   (F4) a generic implementor's own type parameter is never proof (CR #1030): --callees=UseValue (Valuer[int]) is
+#        {Valuer.Value, IntBox.Value}; SliceBox[T].Value() []T is not (no T makes []T an int)            [FAILs on 8d478dc8b]
+#   (F5) UseShadow calls Value on an inner `var g Valuer[string]` that shadows the parameter `g Valuer[int]`: the
+#        parameter's int is not that binding's, so no row is proven (every one via="name")             [FAILs on 8d478dc8b]
+#   (F6) UseFetch (Fetcher[int]): GenBox[T].Fetch() T fits only for T = int, and T's constraint and its other methods'
+#        bindings are not read, so no row is proven                                                    [FAILs on 8d478dc8b]
 #   (S1) a package declaring its own `any` (Name() string): --callees=Drive (Runner embeds it) is {Runner.Run, Both.Run};
 #        OnlyRun (no Name) is not                                                                       [FAILs on 1a12b711e]
 #   (S2) control: the predeclared `any` adds nothing: --callees=Start is {Goer.Go, JustGo.Go}
@@ -40,6 +46,8 @@
 #        --callees=UseFlat is {I.Run, FlatBoth.Run}; flata.FlatX (Run and flata's seal only) is not                  [FAILs on 520fc499a]
 #   (U4) --callees=Reseal (sealcall.I's seal) is {I.seal, Real.seal}: sealwrap.Wrapper is a sealcall.I through the promoted
 #        Real, and its own seal() is sealwrap's, another method the call never reaches                        [FAILs on 520fc499a]
+#   (U5) sealembed.I declares seal(), sealembed.J (same package) declares seal() too, and W embeds J and defines Run():
+#        one method name, so --callees=UseSealed is {I.Run, W.Run}                                       [FAILs on 8d478dc8b]
 #   (P) --callees=Advance is {Namer.Step, Promoted.Step, Settled.Step}: Shadowed (its own Label() int hides Base.s
 #       Label() string) and Ambiguous (Label() from two embeds at depth 1) are not; Promoted (one promotion) and Settled
 #       (a direct Label() settles the pair) are the controls                                           [FAILs on 1a12b711e]
@@ -142,6 +150,20 @@ elif [ "$n" -eq 0 ]; then no "(F3) UseGetT judged 0 rows  [head: $h]"
 elif [ "$proven" -eq 0 ]; then ok "(F3) UseGetT (Getter[T] in a generic caller, nothing to substitute): $n rows, all via=\"name\""
 else no "(F3) UseGetT: $proven proven row(s) through an unsubstituted type parameter  [$( grep -o '<s [^>]*>' "$TMP/o" | tr '\n' ' ' )]"; fi
 
+echo "=== (F4-F6) a candidate's own type parameter, and a shadowed receiver, prove nothing (CR #1030) ==="
+callees_is "(F4)" UseValue "pkg/gen2/gen2.go:Valuer.Value" "pkg/gen2/gen2.go:IntBox.Value"
+noproof(){   # noproof ARM SYM WHY — --callees=SYM has rows and none is proven
+    verb callees "$2"
+    local h n proven; h="$( head_of callees )"; n="$( rows | grep -c . )"
+    proven="$( grep -o '<s [^>]*>' "$TMP/o" | grep ' n=' | grep -vc ' via="name"' )"
+    if [ "$rc" -ne 0 ] || [ -z "$h" ]; then no "$1 premise: rc=$rc $( head -c 300 "$TMP/err" )"
+    elif [ "$n" -eq 0 ]; then no "$1 $2 judged 0 rows  [head: $h]"
+    elif [ "$proven" -eq 0 ]; then ok "$1 $2 ($3): $n rows, all via=\"name\""
+    else no "$1 $2: $proven proven row(s) ($3)  [$( grep -o '<s [^>]*>' "$TMP/o" | tr '\n' ' ' )]"; fi
+}
+noproof "(F5)" UseShadow "the receiver is the inner Valuer[string], not the parameter"
+noproof "(F6)" UseFetch "GenBox[T] fits Fetcher[int] only through its own T"
+
 echo "=== (S) an in-tree \`any\` shadows the predeclared one ==="
 callees_is "(S1)" Drive "pkg/shadow/shadow.go:Runner.Run" "pkg/shadow/shadow.go:Both.Run"
 callees_is "(S2)" Start "pkg/preany/preany.go:Goer.Go" "pkg/preany/preany.go:JustGo.Go"
@@ -150,6 +172,7 @@ echo "=== (U) an unexported method name is qualified by its package ==="
 callees_is "(U1)" Seal "pkg/sealapi/sealapi.go:I.Run" "pkg/sealapi/sealapi.go:Real.Run"
 callees_is "(U2)" Serve "pkg/pb/pb.go:GreeterServer.Greet" "pkg/pb/pb.go:UnimplementedGreeterServer.Greet" "pkg/srv/srv.go:server.Greet"
 callees_is "(U3)" UseFlat "pkg/flatc/flatc.go:I.Run" "pkg/flatc/flatc.go:FlatBoth.Run"
+callees_is "(U5)" UseSealed "pkg/sealembed/sealembed.go:I.Run" "pkg/sealembed/sealembed.go:W.Run"
 callees_is "(U4)" Reseal "pkg/sealcall/sealcall.go:I.seal" "pkg/sealcall/sealcall.go:Real.seal"
 
 echo "=== (P) promotion by depth: a direct method shadows, a same-depth pair is ambiguous ==="
