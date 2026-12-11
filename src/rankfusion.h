@@ -24,6 +24,11 @@
 // multiplicative half only, at kFusionDefaultScopePct of a name hit: the class name cannot pick the method, the prose can,
 // and with no additive floor a named class never floods the answer with every member it has.
 //
+// RARITY. A name's evidence falls with the number of FILES that define it: n is scaled by 1 / ( 1 + ( df - 1 ) / kFusionRarityHalfDf ),
+// one at a name a single file defines, a half at five files, an eighth at thirty. Measured on the sprint's train half (the
+// issue-signal table in the sprint notes): a code-shaped token one file defines points at an edited file about 40% of the
+// time, 15% at 2-5 files, under 5% past that. BM25's own IDF is far flatter than that curve, so it is not left to carry it alone.
+//
 // GATE. Only when the routed ranker is subtoken+body AND the task has at least kFusionMinContentWords non-stopword
 // words AND at least one code-like token. A short ordinary query (every in-repo eval row, every routing-eval row) has
 // fewer words than the gate, takes none of this code, and is byte-identical. Pure function of (ing, task): no clock,
@@ -38,6 +43,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +57,7 @@ inline constexpr std::size_t kFusionMinTokenBytes   = 3;     // `os`, `np`, `id`
 inline constexpr std::size_t kFusionDefaultBetaPct  = 50;    // fused prose multiplier at n == 1 is ( 1 + beta )
 inline constexpr std::size_t kFusionDefaultGammaPct = 10;    // name-only floor, as a share of the top prose score
 inline constexpr std::size_t kFusionDefaultScopePct = 50;    // a member of a named scope: this share of beta, no floor
+inline constexpr float       kFusionRarityHalfDf    = 4.f;   // defining files past the first at which a name's evidence halves
 inline constexpr std::size_t kFusionMaxPct          = 400;   // env values past this are OFF, never a clamp-and-guess
 
 struct NameProseFusion
@@ -231,26 +238,62 @@ inline std::uint32_t applyNameProseFusion( const IngestResult& ing, const NamePr
     {
         return 0;   // no token names a symbol, or the prose ranker found nothing to anchor the scale on
     }
+    // which task token each symbol's name / innermost scope spells, and how many files define each token's name. Symbols are in
+    // file order, so one "last file seen" per token counts distinct files; an out-of-order tree over-counts, the cautious side.
+    constexpr std::uint32_t          kNoToken = std::numeric_limits<std::uint32_t>::max();
+    const std::size_t                tokenCount = fusion.lowerTokens.size();
+    std::vector<std::uint32_t>       nameToken( lensRank.size(), kNoToken );
+    std::vector<std::uint32_t>       scopeToken( lensRank.size(), kNoToken );
+    std::vector<std::uint32_t>       definingFiles( tokenCount, 0 );
+    std::vector<std::uint32_t>       lastFile( tokenCount, kNoToken );
+    const auto tokenOf = [ & ]( std::string_view word ) noexcept
+    {
+        for( std::size_t t = 0; t < tokenCount; ++t )
+        {
+            if( rankfusion_detail::equalsLowerAscii( word, fusion.lowerTokens[t] ) )
+            {
+                return std::uint32_t( t );
+            }
+        }
+        return kNoToken;
+    };
+    for( std::size_t i = 0; i < lensRank.size(); ++i )
+    {
+        const Symbol& s = ing.symbols[i];
+        if( const std::uint32_t t = tokenOf( s.name ); t != kNoToken )
+        {
+            nameToken[i] = t;
+            if( lastFile[t] != s.fileId )
+            {
+                lastFile[t] = s.fileId;
+                ++definingFiles[t];
+            }
+        }
+        if( fusion.scope > 0.f && !s.scope.empty() )
+        {
+            scopeToken[i] = tokenOf( scopeLastSegment( s.scope ) );
+        }
+    }
+    const auto rarity = [ & ]( std::uint32_t t ) noexcept
+    {
+        const float df = float( std::max<std::uint32_t>( t == kNoToken ? 1u : definingFiles[t], 1u ) );
+        return 1.f / ( 1.f + ( df - 1.f ) / kFusionRarityHalfDf );
+    };
+
     std::uint32_t touched = 0;
     for( std::size_t i = 0; i < lensRank.size(); ++i )
     {
         if( nameScore[i] > 0.f )
         {
-            const float n = nameScore[i] / nameTop;
+            const float n = ( nameScore[i] / nameTop ) * rarity( nameToken[i] );
             lensRank[i]   = lensRank[i] * ( 1.f + fusion.beta * n ) + fusion.gamma * proseTop * n;
             ++touched;
             continue;
         }
         // a member of a scope the task spells: the multiplicative half only, and only where the prose already scored it
-        const std::string_view leaf = scopeLastSegment( ing.symbols[i].scope );
-        if( !( fusion.scope > 0.f ) || !( lensRank[i] > 0.f ) || leaf.size() < kFusionMinTokenBytes )
+        if( scopeToken[i] != kNoToken && lensRank[i] > 0.f )
         {
-            continue;
-        }
-        const auto namesLeaf = [ & ]( const std::string& lower ) { return rankfusion_detail::equalsLowerAscii( leaf, lower ); };
-        if( std::any_of( fusion.lowerTokens.begin(), fusion.lowerTokens.end(), namesLeaf ) )
-        {
-            lensRank[i] *= 1.f + fusion.beta * fusion.scope;
+            lensRank[i] *= 1.f + fusion.beta * fusion.scope * rarity( scopeToken[i] );
             ++touched;
         }
     }
