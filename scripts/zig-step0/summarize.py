@@ -55,6 +55,19 @@ def norm(text):
     return re.sub(r"\s+", " ", text).strip()[:160]
 
 
+def unescape_path(s):
+    # measure.c writes a backslash, tab, newline and carriage return in a path as \\, \t, \n, \r
+    out, i = [], 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] in "\\tnr":
+            out.append({"\\": "\\", "t": "\t", "n": "\n", "r": "\r"}[s[i + 1]])
+            i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
 def load_tsv(path):
     rows = []
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -68,7 +81,7 @@ def load_tsv(path):
             path_s, nbytes, status, err_b, err_n, miss_n, first_line, flags, span, src_line = parts
             rows.append(
                 {
-                    "path": path_s,
+                    "path": unescape_path(path_s),
                     "bytes": int(nbytes),
                     "status": status,
                     "err_bytes": int(err_b),
@@ -93,8 +106,9 @@ def keyword_files(root):
         files += 1
         try:
             text = p.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
+        except OSError as e:
+            # an unread file would make every count below a silent floor
+            raise SystemExit(f"keyword counts: cannot read {p}: {e}")
         counts.update(set(word_re.findall(text)))
     return files, counts
 
@@ -439,15 +453,26 @@ def main():
 
     # Recommendation. "Parses more" is the issue's rule: more clean files on the
     # pooled set, then fewer ERROR bytes. A tie keeps the tagged pin.
+    # ERROR bytes are compared only when the pins finished the same files: a timeout is left out of a pin's
+    # byte total, so it must not win the tie-break over a pin that parsed that file with errors.
+    def finished_files(pin):
+        return {
+            (run["corpus_id"], r["path"])
+            for run in runs
+            if run["pin_id"] == pin
+            for r in run["rows"]
+            if r["status"] in ("clean", "error")
+        }
+
+    same_finished = len({frozenset(finished_files(pin)) for pin in pins}) == 1
     order = sorted(
         pins,
-        key=lambda pin: (pooled[pin]["clean"], -pooled[pin]["err_bytes"]),
+        key=lambda pin: (pooled[pin]["clean"], -pooled[pin]["err_bytes"] if same_finished else 0),
         reverse=True,
     )
     best, other = order[0], order[1]
-    tied = (
-        pooled[best]["clean"] == pooled[other]["clean"]
-        and pooled[best]["err_bytes"] == pooled[other]["err_bytes"]
+    tied = pooled[best]["clean"] == pooled[other]["clean"] and (
+        not same_finished or pooled[best]["err_bytes"] == pooled[other]["err_bytes"]
     )
     w("## Recommendation")
     w("")
@@ -476,8 +501,10 @@ def main():
     w("The two numbers answer that separately. Clean-file rate is the strict one. ERROR")
     w("bytes are how much of a file the recovery actually lost.")
     w("")
+    # the coverage below is the recommended pin's
+    best_run = {cid: next(r for r in group if r["pin_id"] == best) for cid, group in by_corpus.items()}
     for corpus_id, group in by_corpus.items():
-        run = group[0]
+        run = best_run[corpus_id]
         s = run["stats"]
         damaged = [r for r in run["rows"] if r["err_bytes"] > 0]
         if damaged:
@@ -499,12 +526,13 @@ def main():
             )
         )
     w("")
-    focus = by_corpus["zig-std-0.15.1"][0]["stats"]
+    focus = best_run["zig-std-0.15.1"]["stats"]
     other_err = sum(
-        group[0]["stats"]["err_bytes"] for cid, group in by_corpus.items() if cid != "zig-std-0.15.1"
+        run["stats"]["err_bytes"] for cid, run in best_run.items() if cid != "zig-std-0.15.1"
     )
-    below = [cid for cid, group in by_corpus.items()
-             if group[0]["stats"]["finished"] and group[0]["stats"]["clean"] * 100 < 95 * group[0]["stats"]["finished"]]
+    below = [cid for cid, run in best_run.items()
+             if run["stats"]["finished"] and run["stats"]["clean"] * 100 < 95 * run["stats"]["finished"]]
+    unassessed = [cid for cid, run in best_run.items() if not run["stats"]["finished"]]
     if below == ["zig-std-0.15.1"]:
         w("`zig-std-0.15.1` is the cell under 95% clean. It is not a half-parsed library:")
         w(f"its ERROR bytes are {pct(focus['err_bytes'], focus['file_bytes'], 3)} of that corpus,")
@@ -512,8 +540,10 @@ def main():
         w("in the failure section.")
     elif below:
         w("Cells under 95% clean: " + ", ".join(f"`{cid}`" for cid in below) + ". The shapes are in the failure section.")
-    else:
+    elif not unassessed:
         w("Every cell is at or above 95% clean.")
+    if unassessed:
+        w("No file finished parsing in: " + ", ".join(f"`{cid}`" for cid in unassessed) + "; their clean rate is unknown.")
     w(f"Vendoring can use the recommended pin, `{best}`. This step does not vendor")
     w("it and does not extract symbols; the issue asked for the table first.")
     w("")
