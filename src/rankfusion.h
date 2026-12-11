@@ -43,7 +43,7 @@
 // no RNG, sequential float arithmetic in symbol-id order.
 //
 // KNOB. RIPWIRE_FUSION="<betaPct>,<gammaPct>,<scopePct>" overrides the three constants (the house experiment pattern:
-// filepool.h, siblift.h); "0,0,0" turns the fusion off, which must reproduce the unfused ranking exactly.
+// filepool.h, siblift.h); "0,0,0" turns the name blend off. With RIPWIRE_FUSION_LEAD="0,0" as well, the ranking is the unfused one exactly.
 
 #include "lexical.h"            // lexicalScoresNameExactRanked, splitRouteWords, routeLower, isRouteStopword
 #include "model.h"              // scopeLastSegment — the innermost owner of a Symbol::scope
