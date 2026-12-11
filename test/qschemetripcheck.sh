@@ -34,12 +34,82 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-10, integration/train-072c (assembled: lane/cr12-16 + lane/parked-ours + lane/npos-072 + lane/community-072c on
+#   5e4fb2283): RE-PIN CHECKED ONCE with UPDATE_GOLDEN=1 on the combined tip; the hash did not move (14c7a799aa…73475c68be,
+#   the parked-ours pin). The combined tree carries kParserVer and kIngestParserVerMirror 386 (rich 387): ONE bump above 384
+#   for both the Clojure binding heads (parked-ours) and #596 Smali (community-072c), and kQSnapCacheScheme 54 (npos-072;
+#   the constant itself is not in the hashed text). kCacheVersion unchanged (64). community-072c's own tip re-pin
+#   (dce156dd3, the same 14c7a799 hash) is not taken: its entry is folded into this one.
+# 2026-12-10, lane/parked-ours (cr-fix-072 on Train C, CodeRabbit #1009 #27/#28): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 384 -> 386 (rich 387): a Clojure `clojure.core/let`-style or
+#   `when-first` scope binds its names, so Clojure cx/ccx/nest move at ingest. kCacheVersion (64) and kQSnapCacheScheme (53)
+#   unchanged. (The lane's own 372 -> 374 pin 56a0829085… on d0d7aabfa is not taken.) Hash 14c7a799aa…73475c68be.
+# 2026-12-10, lane/npos-072 (npos-wrap / npos-stored / unsigned-wrap defect shapes, on integration/train-072c 44f8a75dc):
+#   RE-PINNED ONCE with UPDATE_GOLDEN=1; the hash did not move (8fa10eb1d0…452437ed). kQSnapCacheScheme 53 -> 54 (three new
+#   defect-shape facets in the cached site values; the constant itself is not in the hashed text) and none of the manifest
+#   functions changed. kParserVer (384) and kCacheVersion unchanged.
+# 2026-12-09, integration/train-072c (Train C + M5 items 6 and 35, on 8e794ddb2): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the
+#   final tree. Watched text, both moves kept: kParserVer and kIngestParserVerMirror 382 -> 384 (Train C, CR #1023 property
+#   store) and kQSnapCacheScheme 52 -> 53 (BLOCK-HELD Snapshot::blockGroups, c32f69873). The two side pins (e6cd2738… and
+#   82b2d20e…) each describe one move only and are not taken.
+# 2026-12-09, lane/train-c (CodeRabbit #1023, PY-PROPERTY-READ `with ... as o.p` store): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 382 -> 384 (rich 385; above train 072b's rich 383). Nothing else moved.
+# 2026-12-09, train integration/train-072b (23 lanes incl. GO-DISPATCH, PRECR fixes, on main 13b5d56ff): RE-PINNED ONCE with
+#   UPDATE_GOLDEN=1 on the train tip (re-verified after the last src commit); the members' own pins (torch-op-bridge,
+#   resolver-gaps-r, qd-kinds-land-r, minified-lex/-neutral) are not taken.
+#   Watched text: kCacheVersion and kIngestCacheVersionMirror 60 -> 64 (one bump above the lanes' 61-63: leaner-blob row
+#   codec, minified-lex FileHealth, minified-neutral pruned-lex family, py-receivers rows); kParserVer and
+#   kIngestParserVerMirror 372 -> 382 (rich 383; above the lanes' 374-380); the QD-KINDS refactor of computeSnapshot
+#   (refactor only, as its own entries below say). kQSnapCacheScheme unchanged (52). Hash ebce2370e4…eff2aa45.
+# 2026-12-08, lane/torch-op-bridge (TORCH-OP-BRIDGE): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 372 -> 378 (rich 379; TorchOp aliases + the Python torch.ops chain are an extraction change).
+#   Nothing else moved: the same tree with kParserVer set back to 372 matches the train-072 pin 01dcce221b… exactly.
+#   kQSnapCacheScheme and kCacheVersion unchanged.
+# 2026-12-07, lane resolver-gaps-r (lane/resolver-gaps rebased onto integration/train-072 7828c4fa4): RE-PINNED with
+#   UPDATE_GOLDEN=1 on the rebased sources. The rebase kept the train's pin (01dcce221b…), which describes the train's kParserVer
+#   372; this branch carries the two resolver-gaps bumps below (kParserVer and kIngestParserVerMirror 372 -> 376, rich 377).
+#   kCacheVersion (60) and kQSnapCacheScheme (52) are the train's, unchanged. Hash 0bc3019b7d…9401374af.
+# 2026-12-07, lane/qd-kinds-migrate step 4 (QD-KINDS: coupling kind module): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY:
+#   computeSnapshot's coupling record is written by coupling_kind::record (qdkind_coupling.h: the same Facts::coupling value into
+#   Snapshot::coupling). Proof no byte moved: a ripwire tracked-edit qsnap blob from the step-3 binary and from this one differ
+#   in 16 of 5 494 539 bytes, offsets 17-24 (the header's producer identity) and the last 8 (the trailer checksum).
+#   kQSnapCacheScheme unchanged. Hash 1f6141df24…7a240efec5.
+#   QD-KINDS-LAND: rebased onto integration/train-072 7828c4fa4 and re-pinned there; the proof above is the pre-rebase one.
+# 2026-12-06, lane/qd-kinds-migrate step 2 (QD-KINDS H7 + H8): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot
+#   hands addDeadSet the dead-kind evidence from Facts::deadEvidence (DeadEvidence: the same four builders in the same order, now
+#   built once for both sides). Proof no byte moved: this repo's HEAD qsnap blob from the step-1 binary and from this one differ
+#   in 16 of 5 503 487 bytes, the header's producer identity and the trailer checksum. kQSnapCacheScheme unchanged. Hash e9762407e4…a95d83ab2c.
+#   QD-KINDS-LAND: rebased onto integration/train-072 7828c4fa4 and re-pinned there; the proof above is the pre-rebase one.
+# 2026-12-06, lane/qd-kinds-migrate step 1 (QD-KINDS: Facts): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot
+#   reads its facts from quality::Facts (QdPassMemo and TreePasses merged into one object, gathered once per ingest:
+#   recordNeeds | judgeNeeds replaces snapshotWalkWants' shared flag), the same derivations in the same order. Proof no byte
+#   moved: a zulip tracked-edit qsnap blob from the step-0 base and from this binary differ in 16 of 15 971 356 bytes, offsets
+#   17-24 (the header's producer identity) and the last 8 (the trailer checksum). kQSnapCacheScheme unchanged. Hash 9c5ed96649…e2a1a46c16.
+#   QD-KINDS-LAND: rebased onto integration/train-072 7828c4fa4 and re-pinned there; the proof above is the pre-rebase one.
+# 2026-12-08, lane minified-neutral (MINIFIED-NEUTRAL, owner option B): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kCacheVersion
+#   and kIngestCacheVersionMirror 62 -> 63 (the FILE record ends with the pruned-def statistics family: per file, the dropped
+#   minified-line defs' count, weighted length and per-subtoken df, model.h PrunedLexStats). kParserVer and kQSnapCacheScheme
+#   unchanged: no extracted fact and no Snapshot record moves; the rows feed --for's BM25 corpus statistics only.
+# 2026-12-08, lane minified-lex per line: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror
+#   61 -> 62 (the seventh FileHealth u32 now holds minifiedLineBytes); kParserVer and kIngestParserVerMirror 374 -> 376 (rich 377: only a
+#   minified LINE of a code file loses facts, ingest_parsepool.h pruneMinifiedLineFacts). kQSnapCacheScheme unchanged (keyed on the
+#   parser version through the mirrors; blob shape unmoved).
+# 2026-12-07, lane minified-lex: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 60 -> 61
+#   (the FILE record gains FileHealth::nlBytes); kParserVer and kIngestParserVerMirror 372 -> 374 (rich 375: a minified-suspect file
+#   keeps its top-level defs only, ingest_parsepool.h keepTopLevelFactsOnly). kQSnapCacheScheme unchanged: the snapshot is already
+#   keyed on the parser version through the mirrors, and its blob shape did not move.
 # 2026-12-07, train integration/train-072 (train-072-s1 + #1008's train-072-qd + QD-SPEED-2 + QD-READ-POOL + QD-PRECISION on main
 #   de39d3c84): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the train tip. Watched text: kQSnapCacheScheme 49 (S1) -> 50 (perf-shape's
 #   perfShapeBySym) -> 51 (debug-leftover's debugBySym + known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym,
 #   as test/lib/qsnapblob.py walks them) -> 52 (QD-PRECISION: locBySym values leave documentation blocks out); kCacheVersion and
 #   kIngestCacheVersionMirror 59 -> 60 (debug-leftover); kQualityKindNames 16. The members' own pins (older bases) are not taken.
 #   Hash 01dcce221b…dc480bbc36a.
+# 2026-12-06, lane resolver-gaps R2 (PY-RAISE-CTOR): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 374 -> 376 (rich 377): a bare `raise X` / `raise m.X` records the call X() when the file binds X
+#   at module scope. kCacheVersion (59) and kQSnapCacheScheme (47) unchanged. Hash 01391967e2…770ce73.
+# 2026-12-06, lane resolver-gaps R1 (PY-PROPERTY-READ): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 372 -> 374 (rich 375): Python attribute reads record RefRole::Subscript sites named after the attribute.
+#   kCacheVersion (59) and kQSnapCacheScheme (47) unchanged. Hash 56a0829085…c3c3fcc.
 # 2026-12-06, lane/qd-speed-2 (QD-SPEED round 2, serial one-read walk): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY:
 #   codeLocByNode's per-body loop moved into codeLocOfBody + codeLocSeed (the walk and the serial pass share them); computeSnapshot
 #   first asks QdPassMemo::walkFiles to fill its per-file values in one read per file, and addDeadSet takes the register-macro ids

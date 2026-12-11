@@ -65,6 +65,7 @@
 #include "infra/emit.h"          // rw::emitTo — RIPWIRE_STATS's `[mem] cha_walk` line
 #include "memstats.h"            // memstats::enabled — RIPWIRE_STATS gates it
 #include "infra/Diagnostics.h"   // ASSUME — buildScopedRecvDecls' index-range precondition
+#include "docparse.h"            // detail::readWholeFile — goModuleCensus reads each go.mod (and reports it to the warm dependency log)
 #include "extentsuspect.h"       // extent::inSet with kHeadRuleLangs / kExtentClassKinds — class identity's C-family and class-kind tables
 
 #include <algorithm>
@@ -80,6 +81,7 @@
 #include <memory>
 #include <mutex>        // IncludeAdjMemo — one build per ingest, shared across threads
 #include <optional>
+#include <ranges>       // std::views::filter — appendGoPackageEdges
 #include <span>
 #include <string>
 #include <string_view>
@@ -195,8 +197,8 @@ inline std::string lexicalNormalize( std::string_view path )
 // resolve to EXACTLY ONE repo fileId or degrade to kNoFile — NEVER basename-match, NEVER guess. Ambiguous
 // or unresolvable → contributes nothing → the name-based §2a ladder + honest amb= still runs.
 //
-// SOUNDNESS VERDICT (§B.3): Python ✓, TS/JS ✓, Rust ✓ are v1-sound; Go
-// (needs go.mod module-root) and Swift (whole-module, no path) are DEFERRED — their imports stay unresolved.
+// SOUNDNESS VERDICT (§B.3): Python ✓, TS/JS ✓, Rust ✓ are v1-sound; Swift (whole-module, no path) is DEFERRED — its
+// imports stay unresolved. Go (GO-IDENTITY) resolves at PACKAGE grain off its import bindings, not here: appendGoPackageEdges.
 
 // The import dialect a file's imports resolve in, keyed off its extension. C-family covers the quote
 // `#include`; Other (Swift/Java/C#/PHP/Markdown/…) never precise-resolves (deferred / no path in import).
@@ -233,7 +235,7 @@ inline IncludeLang includeLangOf( std::string_view path ) noexcept
         // live in the `---` frontmatter, which is the only part of the file this build parses at all.
         { ".astro", IncludeLang::Ts },
         { ".rs",  IncludeLang::Rust },
-        { ".go",  IncludeLang::Go },       // Go: single-root DEFERRED (kNoFile); cross-root via go.mod `replace` (§3.2)
+        { ".go",  IncludeLang::Go },       // Go: the clause record cross-root via go.mod `replace` (§3.2); per spec: appendGoPackageEdges
         // kParserVer 81 — the four-language import round. Each has a SOUND Step-A below (unique-or-degrade,
         // never a basename fallback); none is deferred, because unlike a Go package path or a C# namespace,
         // each of these four names a FILE by a rule this tool can evaluate without a build system.
@@ -2324,6 +2326,488 @@ inline std::uint32_t resolveGoImport( std::string_view target, const WsIncludeCt
     return ( hit == kNoFile || hit == kNoFile - 1 ) ? kNoFile : hit;
 }
 
+// ── Go module facts: go.mod module paths, local replaces, and each Go file's package import path ─────────────────────────
+// Moved from graph.h (FE-A / FE-B) and receiverevidence.h for GO-IDENTITY: the include adjacency below reads the same package
+// paths the false-edge rules and receiver evidence read, so one census serves all three.
+
+// FE-B: each Go file's package import paths, built by goModuleCensus below — the nearest go.mod's module path plus the
+// directory below it, and the path a LOCAL `replace L => ./D` gives a file under D (L plus the directory below D). A
+// module-alias call proves a candidate by one of these paths EXACTLY. The directory-tail rule is left only for a candidate
+// with no path when no in-tree file carries the import path either (a tree with no module facts for it at all).
+struct GoPackagePaths
+{
+    std::vector<std::string>   nearest;    // fileId → "" when no go.mod with a module line sits at or above the file
+    std::vector<std::string>   replaced;   // fileId → "" when no local replace maps the file's directory
+    HashMap<std::string, char> known;      // every non-empty path in either table
+
+    // file `f`'s entry in `table` ("" when none)
+    static std::string_view pathIn( const std::vector<std::string>& table, std::uint32_t f ) noexcept
+    {
+        return f < table.size() ? std::string_view( table[ f ] ) : std::string_view{};
+    }
+    bool hasPath( std::uint32_t f ) const noexcept
+    {
+        return !pathIn( nearest, f ).empty() || !pathIn( replaced, f ).empty();
+    }
+    // does `path` name file `f`'s package exactly
+    bool names( std::uint32_t f, std::string_view path ) const noexcept
+    {
+        return !path.empty() && ( pathIn( nearest, f ) == path || pathIn( replaced, f ) == path );
+    }
+    void note( std::vector<std::string>& table, std::uint32_t f, std::string path )
+    {
+        EXPECTS( f < table.size(), "goModuleCensus sizes both tables to ing.files" );
+        if( !path.empty() )
+        {
+            known.try_emplace( path, '\0' );
+        }
+        table[ f ] = std::move( path );
+    }
+};
+
+// The module path a go.mod declares (`module example.com/x`), or "" when the file has no module line.
+inline std::string goModulePathOf( std::string_view text )
+{
+    std::size_t at = 0;
+    while( at < text.size() )
+    {
+        std::size_t end = text.find( '\n', at );
+        if( end == std::string_view::npos ) { end = text.size(); }
+        std::string_view line = text.substr( at, end - at );
+        at = end + 1;
+        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) ) { line.remove_prefix( 1 ); }
+        if( !line.starts_with( "module" ) || line.size() < 7 || ( line[ 6 ] != ' ' && line[ 6 ] != '\t' ) ) { continue; }
+        line.remove_prefix( 7 );
+        // The comment goes FIRST: `module x // c` and `module "x" // c` are x. goModToken (resolve.h) then reads the
+        // path as the go.mod grammar spells it — bare, an interpreted string or a raw (backquoted) one — the reader the
+        // replace lines below and resolve.h's replace aliases share, so the three spellings cannot drift apart.
+        return std::string( goModToken( line.substr( 0, line.find( "//" ) ) ) );
+    }
+    return {};
+}
+
+// A go.mod's LOCAL replaces, as ( module path, directory as written ): every `replace X => ./local` (or ../, /) — a
+// module replaced by a local directory is this tree's code under another path (a multi-root workspace's sibling root).
+// Both the one-line form and the lines of a `replace ( … )` block; a version on either side is dropped.
+inline std::vector<std::pair<std::string, std::string>> goLocalReplaces( std::string_view text )
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    for( std::size_t at = 0; at < text.size(); )
+    {
+        std::size_t end = text.find( '\n', at );
+        end = end == std::string_view::npos ? text.size() : end;
+        std::string_view line = text.substr( at, end - at );
+        line = trimWs( line.substr( 0, line.find( "//" ) ) );   // a comment is no directive: `// a => ./b` names nothing
+        at = end + 1;
+        if( line.starts_with( "replace" ) )
+        {
+            line = trimWs( line.substr( 7 ) );
+        }
+        const std::size_t arrow = line.find( "=>" );
+        if( arrow == std::string_view::npos || line.starts_with( "(" ) )
+        {
+            continue;
+        }
+        // either side may be quoted (`"X" => "./x"`, a raw `X`); goModToken also drops a version: `X v1.2.3 => ./x`
+        const std::string_view left   = goModToken( line.substr( 0, arrow ) );
+        const std::string_view target = goModToken( line.substr( arrow + 2 ) );
+        if( !left.empty() && !target.empty() && ( target.front() == '.' || target.front() == '/' ) )
+        {
+            out.emplace_back( left, target );   // goModToken dropped the quotes and a version on each side
+        }
+    }
+    return out;
+}
+
+// The module paths a go.mod puts in the tree: its `module` line, and the left side of every local replace.
+inline std::vector<std::string> goModuleTreePaths( std::string_view text )
+{
+    std::vector<std::string> paths;
+    if( std::string m = goModulePathOf( text ); !m.empty() )
+    {
+        paths.push_back( std::move( m ) );
+    }
+    for( auto& [ module, dir ] : goLocalReplaces( text ) )
+    {
+        paths.push_back( std::move( module ) );
+    }
+    return paths;
+}
+
+// FE-B: root-relative directory `base` joined with a go.mod replace target `rel` (`./third/lib`, `../svc`); nullopt
+// when the target is absolute or climbs above the root (no root-relative file can sit under it).
+inline std::optional<std::string> goJoinRelDir( std::string_view base, std::string_view rel )
+{
+    if( rel.starts_with( '/' ) )
+    {
+        return std::nullopt;
+    }
+    std::vector<std::string_view> parts;
+    for( std::string_view p : { base, rel } )
+    {
+        while( !p.empty() )
+        {
+            const std::size_t slash = p.find( '/' );
+            const std::string_view seg = p.substr( 0, slash );
+            p = slash == std::string_view::npos ? std::string_view{} : p.substr( slash + 1 );
+            if( seg == ".." )
+            {
+                if( parts.empty() )
+                {
+                    return std::nullopt;
+                }
+                parts.pop_back();
+            }
+            else if( !seg.empty() && seg != "." )
+            {
+                parts.push_back( seg );
+            }
+        }
+    }
+    std::string joined;
+    for( std::string_view p : parts )
+    {
+        joined.append( joined.empty() ? 0 : 1, '/' ).append( p );
+    }
+    return joined;
+}
+
+// FE-B: a Go package's import path — its go.mod's module path, then the package directory below the go.mod's directory
+// (`example.com/qm` + `quoted/lib` under `quoted` → `example.com/qm/lib`); "" when the go.mod has no module line.
+inline std::string goPackageImportPath( std::string_view modulePath, std::string_view modDir, std::string_view pkgDir )
+{
+    if( modulePath.empty() )
+    {
+        return {};
+    }
+    std::string_view below = pkgDir.substr( std::min( modDir.size(), pkgDir.size() ) );
+    below.remove_prefix( below.starts_with( '/' ) ? 1 : 0 );
+    std::string path( modulePath );
+    if( !below.empty() )
+    {
+        path.append( 1, '/' ).append( below );
+    }
+    return path;
+}
+
+// The go.mod files goModuleCensus reads, once per disk directory: each one's tree paths (empty: no go.mod there), its
+// own `module` line, and (FE-B) every local replace as ( root-relative replaced directory, module path ).
+// GO-IDENTITY: one local replace of one go.mod: the module path it maps and the root-relative directory it names ("" with
+// inTree false: the directory is outside the root, so this root holds none of the module's files)
+struct GoReplace
+{
+    std::string module;
+    std::string dir;
+    bool        inTree = false;
+};
+
+struct GoModReads
+{
+    HashMap<std::string, std::vector<std::string>>   treePaths;
+    HashMap<std::string, std::string>                moduleLine;
+    HashMap<std::string, std::vector<GoReplace>>     replaces;   // GO-IDENTITY: per go.mod (disk directory), each local replace
+    std::vector<std::pair<std::string, std::string>> replacedDirs;
+
+    // the tree paths of the go.mod in disk directory `disk` (root-relative `modDir`), read on first use
+    const std::vector<std::string>& read( const std::string& disk, std::string_view modDir )
+    {
+        auto [ it, fresh ] = treePaths.try_emplace( disk, std::vector<std::string>{} );
+        if( fresh )
+        {
+            if( const std::optional<std::string> text = docparse::detail::readWholeFile( disk + "/go.mod" ) )
+            {
+                it->second = goModuleTreePaths( *text );
+                moduleLine.try_emplace( disk, goModulePathOf( *text ) );
+                for( auto& [ module, dir ] : goLocalReplaces( *text ) )
+                {
+                    std::optional<std::string> under = goJoinRelDir( modDir, dir );
+                    replaces[ disk ].push_back( GoReplace{ module, under.value_or( std::string{} ), under.has_value() } );
+                    if( under )
+                    {
+                        replacedDirs.emplace_back( std::move( *under ), std::move( module ) );
+                    }
+                }
+            }
+        }
+        return it->second;
+    }
+};
+
+// The Go module census of one ingest (goModuleCensus below): every in-tree go.mod's module path (sorted), which files sit
+// under a go.mod inside the root, and each Go file's package import paths.
+struct GoModuleCensus
+{
+    std::vector<std::string>              modules;
+    std::vector<char>                     underModule;
+    GoPackagePaths                        packages;
+    std::vector<std::vector<GoReplace>>   replaceSets;    // GO-IDENTITY: one go.mod's local replaces, ( module path, directory ) each
+    std::vector<std::uint32_t>            replaceSetOf;   // fileId → its go.mod's replaceSets entry (kNoFile: none)
+
+    // the local replace in file `f`'s OWN go.mod that maps import path `path` (the replaced module or a package below it; the
+    // longest module path when two nest), or null. Each go.mod's replaces are its own: another module's replace of the same
+    // path never answers for this file (CR #1023: the dirs were pooled across modules).
+    const GoReplace* replaceFor( std::uint32_t f, std::string_view path ) const
+    {
+        const std::uint32_t set = f < replaceSetOf.size() ? replaceSetOf[ f ] : kNoFile;
+        const GoReplace*    best = nullptr;
+        const std::span<const GoReplace> replaces = set != kNoFile ? std::span<const GoReplace>( replaceSets[ set ] ) : std::span<const GoReplace>{};
+        for( const GoReplace& r : replaces )
+        {
+            if( pathIsUnder( path, r.module ) && ( best == nullptr || r.module.size() > best->module.size() ) )
+            {
+                best = &r;
+            }
+        }
+        // two replaces of that module to different places (`lib v1.0.0 => ./old`, `lib v1.1.0 => ./new`: the version is dropped, so
+        // which one the build selects is not read): the module is replaced, by neither directory this reads (CR #1030)
+        static const GoReplace kConflicting{};
+        const bool conflicting = best != nullptr && std::ranges::any_of( replaces, [ & ]( const GoReplace& r )
+        {
+            return r.module == best->module && ( r.dir != best->dir || r.inTree != best->inTree );
+        } );
+        return conflicting ? &kConflicting : best;
+    }
+};
+
+// FE-B: record `fileId`'s package import path, its go.mod found in disk directory `disk` (root-relative `modDir`)
+inline void noteGoPackagePath( const IngestResult& ing, GoModuleCensus& census, const GoModReads& reads, const std::string& disk,
+                               std::uint32_t fileId, std::string_view modDir )
+{
+    if( const auto ml = reads.moduleLine.find( disk ); ml != reads.moduleLine.end() )
+    {
+        census.packages.note( census.packages.nearest, fileId, goPackageImportPath( ml->second, modDir, includerDir( rootRelPath( ing, fileId ) ) ) );
+    }
+}
+
+// FE-B: every Go file under a locally replaced directory (the deepest one when replaces nest) gets the replaced module's
+// path plus the directory below it — `replace github.com/up/lib => ./third/lib` makes third/lib/x.go `github.com/up/lib`
+inline void noteGoReplacedPaths( const IngestResult& ing, GoModuleCensus& census, const std::vector<char>& isGoFile,
+                                 const std::vector<std::pair<std::string, std::string>>& replacedDirs )
+{
+    for( std::uint32_t f = 0; f < isGoFile.size() && !replacedDirs.empty(); ++f )
+    {
+        if( isGoFile[ f ] == 0 )
+        {
+            continue;
+        }
+        const std::string_view pkgDir = includerDir( rootRelPath( ing, f ) );
+        const std::pair<std::string, std::string>* best = nullptr;
+        for( const auto& rd : replacedDirs )
+        {
+            if( ( rd.first.empty() || pathIsUnder( pkgDir, rd.first ) ) && ( best == nullptr || rd.first.size() > best->first.size() ) )
+            {
+                best = &rd;
+            }
+        }
+        if( best != nullptr )
+        {
+            census.packages.note( census.packages.replaced, f, goPackageImportPath( best->second, best->first, pkgDir ) );
+        }
+    }
+}
+
+// GO-IDENTITY: file `fileId`'s go.mod (in disk directory `disk`) maps the module paths its local replaces name; one
+// replaceSets entry per go.mod (`setAt`: disk directory → entry)
+inline void noteGoReplaceSet( GoModuleCensus& census, const GoModReads& reads, HashMap<std::string, std::uint32_t>& setAt, const std::string& disk,
+                              std::uint32_t fileId )
+{
+    const auto own = reads.replaces.find( disk );
+    if( own == reads.replaces.end() )
+    {
+        return;
+    }
+    const auto [ at, fresh ] = setAt.try_emplace( disk, std::uint32_t( census.replaceSets.size() ) );
+    if( fresh )
+    {
+        census.replaceSets.push_back( own->second );
+    }
+    census.replaceSetOf[ fileId ] = at->second;
+}
+
+// FE-A's Go module census: for every Go file (by its .go name, so a doc.go of only `package x` and its comment counts too),
+// the go.mod at or above its directory INSIDE the root (read once per directory); every module path found joins `modules`.
+// A file with none above it is unknown (underModule 0). graph.h's false-edge rules keep it (collectGoModules), and
+// GO-IDENTITY's package import edges read its package paths.
+inline GoModuleCensus goModuleCensus( const IngestResult& ing )
+{
+    GoModuleCensus census;
+    census.underModule.assign( ing.files.size(), 0 );
+    census.packages.nearest.assign( ing.files.size(), std::string{} );
+    census.packages.replaced.assign( ing.files.size(), std::string{} );
+    census.replaceSetOf.assign( ing.files.size(), kNoFile );
+    GoModReads                          reads;
+    HashMap<std::string, char>          seenModule;
+    HashMap<std::string, std::uint32_t> replaceSetAt;   // go.mod disk directory → its replaceSets entry
+    std::vector<char>          isGoFile( ing.files.size(), 0 );
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
+    {
+        std::string_view rel = rootRelPath( ing, f );
+        if( includeLangOf( rel ) != IncludeLang::Go )
+        {
+            continue;
+        }
+        isGoFile[ f ] = 1;
+        std::string disk = diskPath( ing, f );
+        // walk up as many directories as the root-relative path has, never above the root
+        while( true )
+        {
+            const std::size_t relCut  = rel.rfind( '/' );
+            const std::size_t diskCut = disk.rfind( '/' );
+            if( diskCut == std::string::npos )
+            {
+                break;
+            }
+            disk.resize( diskCut );
+            const std::string_view          modDir = relCut == std::string_view::npos ? std::string_view{} : rel.substr( 0, relCut );
+            const std::vector<std::string>& paths  = reads.read( disk, modDir );
+            if( !paths.empty() )
+            {
+                census.underModule[ f ] = 1;
+                noteGoPackagePath( ing, census, reads, disk, f, modDir );
+                noteGoReplaceSet( census, reads, replaceSetAt, disk, f );
+                for( const std::string& m : paths )
+                {
+                    if( seenModule.try_emplace( m, '\0' ).second )
+                    {
+                        census.modules.push_back( m );
+                    }
+                }
+                break;
+            }
+            if( relCut == std::string_view::npos )
+            {
+                break;   // the root itself was the last directory read
+            }
+            rel = modDir;
+        }
+    }
+    std::sort( census.modules.begin(), census.modules.end() );         // determinism: discovery order follows file order
+    std::sort( reads.replacedDirs.begin(), reads.replacedDirs.end() );   // ... and so would a tie between two replaces of one dir
+    noteGoReplacedPaths( ing, census, isGoFile, reads.replacedDirs );
+    return census;
+}
+
+// One in-tree Go package: the directory its files sit in, its non-test files in id order, and whether a second directory
+// carries the same import path (then the path names no one package)
+struct GoPackage
+{
+    std::string_view           dir;
+    std::vector<std::uint32_t> files;
+    bool                       twoDirs = false;
+};
+
+// import path → its package, over every non-test Go file the census gave a path (the views point into `census`): its nearest
+// go.mod's path only. A local replace's path is not pooled here: it answers only for an importer whose OWN go.mod writes the
+// replace (GoModuleCensus::replaceFor, CR #1023)
+inline std::pair<std::vector<GoPackage>, HashMap<std::string_view, std::uint32_t>> goPackageIndex( const IngestResult& ing, const GoModuleCensus& census )
+{
+    std::vector<GoPackage>                   packages;
+    HashMap<std::string_view, std::uint32_t> packageOf;
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
+    {
+        const std::string_view rel = rootRelPath( ing, f );
+        for( const std::string_view path : { GoPackagePaths::pathIn( census.packages.nearest, f ) } )
+        {
+            if( path.empty() || rel.ends_with( "_test.go" ) )
+            {
+                continue;
+            }
+            const auto [ it, fresh ] = packageOf.try_emplace( path, std::uint32_t( packages.size() ) );
+            if( fresh )
+            {
+                packages.push_back( GoPackage{ includerDir( rel ), {}, false } );
+            }
+            GoPackage& p = packages[ it->second ];
+            p.twoDirs = p.twoDirs || p.dir != includerDir( rel );
+            if( p.files.empty() || p.files.back() != f )
+            {
+                p.files.push_back( f );
+            }
+        }
+    }
+    return { std::move( packages ), std::move( packageOf ) };
+}
+
+// GO-IDENTITY: root-relative directory → the non-test Go files directly in it, in id order (the views point into `ing`)
+inline HashMap<std::string_view, std::vector<std::uint32_t>> goPackagesByDir( const IngestResult& ing )
+{
+    HashMap<std::string_view, std::vector<std::uint32_t>> byDir;
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
+    {
+        const std::string_view rel = rootRelPath( ing, f );
+        if( includeLangOf( rel ) == IncludeLang::Go && !rel.ends_with( "_test.go" ) )
+        {
+            byDir[ includerDir( rel ) ].push_back( f );
+        }
+    }
+    return byDir;
+}
+
+// The files of import path `path`, which the importer's own go.mod maps through replace `r`: the package in r's directory plus
+// the part of `path` below r's module. None when r names a directory outside the root (a sibling root's is resolveGoImport's).
+inline std::span<const std::uint32_t> replacedPackageFiles( const GoReplace& r, std::string_view path, const HashMap<std::string_view, std::vector<std::uint32_t>>& byDir )
+{
+    if( !r.inTree )
+    {
+        return {};
+    }
+    std::string_view below = path.substr( r.module.size() );
+    below.remove_prefix( below.starts_with( '/' ) ? 1 : 0 );
+    std::string dir = r.dir;
+    if( !below.empty() )
+    {
+        dir.append( dir.empty() ? 0 : 1, '/' ).append( below );
+    }
+    const auto it = byDir.find( std::string_view( dir ) );
+    return it == byDir.end() ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>( it->second );
+}
+
+// GO-IDENTITY G0: a Go import spec names a PACKAGE — the non-test `.go` files of ONE directory — by its import path, which
+// goModuleCensus gives every Go file (the nearest go.mod's module path plus the directory below it, or a local replace's
+// path). Each spec a file writes (its ModuleAlias binding: aliased, dot and plain alike; a blank `_` import binds nothing
+// and draws nothing) draws an edge to every file of the package that path names, when exactly ONE in-tree directory
+// carries the path (two directories: no edge, never a guess). A path no in-tree package carries (`fmt`,
+// `k8s.io/api/core/v1`, an in-module path whose directory holds no Go file) draws none. A path a local replace in the
+// importer's own go.mod maps is that replace's: only the directory it names in the tree answers (a sibling root's is
+// resolveGoImport's, a missing one draws nothing), never a namesake module's. A `_test.go` file is never one of a
+// package's importable files. A pair already drawn (resolveGoImport's sibling-root replace, a second spec of one package)
+// is not drawn again. Package granularity is the honest grain: which file of the package declares the name the importer
+// uses is a symbol question, which the call graph answers.
+inline void appendGoPackageEdges( const IngestResult& ing, std::vector<std::uint32_t>& edgeFrom, std::vector<std::uint32_t>& edgeTo )
+{
+    const auto goSpec = [ & ]( const Binding& b )
+    {
+        return b.kind == LocalBindKind::ModuleAlias && !b.isFromAssignment && b.fileId < ing.files.size() && !b.typeName.empty()
+            && includeLangOf( rootRelPath( ing, b.fileId ) ) == IncludeLang::Go;
+    };
+    if( std::ranges::none_of( ing.bindings, goSpec ) )
+    {
+        return;   // no Go import spec: no go.mod is read
+    }
+    const GoModuleCensus census                    = goModuleCensus( ing );
+    const auto [ packages, packageOf ]             = goPackageIndex( ing, census );
+    const HashMap<std::string_view, std::vector<std::uint32_t>> packageInDir = goPackagesByDir( ing );
+    HashSet<std::uint64_t>                       drawn;
+    for( std::size_t k = 0; k < edgeFrom.size(); ++k )
+    {
+        drawn.insert( hashutil::packPair( edgeFrom[ k ], edgeTo[ k ] ) );
+    }
+    for( const Binding& b : ing.bindings | std::views::filter( goSpec ) )
+    {
+        const std::string_view path  = b.typeName;
+        const GoReplace*       local = census.replaceFor( b.fileId, path );
+        const auto             it    = packageOf.find( path );
+        const std::span<const std::uint32_t> files = local != nullptr ? replacedPackageFiles( *local, path, packageInDir )
+                                                   : it == packageOf.end() || packages[ it->second ].twoDirs
+                                                   ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>( packages[ it->second ].files );
+        for( const std::uint32_t to : files | std::views::filter( [ & ]( std::uint32_t t ) { return t != b.fileId && drawn.insert( hashutil::packPair( b.fileId, t ) ).second; } ) )
+        {
+            edgeFrom.push_back( b.fileId );
+            edgeTo.push_back( to );
+        }
+    }
+}
+
 // ─── kParserVer 81 Step-As: Bash / Ruby / Lua / Elixir ───────────────────────────────────────────────
 //
 // One shared shape, the same one Python and TS already use: build a small FIXED list of candidate
@@ -3352,7 +3836,8 @@ inline std::uint32_t resolveCQuoteAtRoots( const Include& inc, std::string_view 
 //     roots are a second step a caller adds on a miss (resolveCQuoteAtRoots below; the call narrow does not — see the seam).
 //   * C-family angle `<x.h>` (isAngle==true): external without a build system ⇒ kNoFile (never matched).
 //   * Python / TS / Rust / Bash / Ruby / Lua / Elixir: their per-language Step-A above (unique-or-degrade).
-//   * Go / Swift / Other: DEFERRED / no path ⇒ kNoFile (contributes nothing — honest).
+//   * Go: a go.mod `replace` across roots only (§3.2); its package edges come from appendGoPackageEdges instead.
+//   * Swift / Other: DEFERRED / no path ⇒ kNoFile (contributes nothing — honest).
 inline std::uint32_t resolvePreciseInclude( std::string_view includerPath, std::string_view target, bool isAngle,
                                             const HashMap<std::string, std::uint32_t>& fileIndex,
                                             std::string_view crateRootDir = {}, bool hasCrateRoot = false,
@@ -3421,7 +3906,7 @@ inline std::uint32_t resolvePreciseInclude( std::string_view includerPath, std::
         case IncludeLang::Python: return resolvePythonImport( includerPath, target, fileIndex, ws, includerFileId );
         case IncludeLang::Ts:     return resolveTsImport( includerPath, target, fileIndex, ws, includerFileId );
         case IncludeLang::Rust:   return resolveRustImport( includerPath, target, fileIndex, RustSite{ crateRootDir, hasCrateRoot }, ws, includerFileId );
-        case IncludeLang::Go:     return resolveGoImport( target, ws, includerFileId );   // single-root deferred; cross-root via go.mod replace (§3.2)
+        case IncludeLang::Go:     return resolveGoImport( target, ws, includerFileId );   // cross-root via go.mod replace (§3.2); package edges: appendGoPackageEdges
         case IncludeLang::Bash:   return resolveBashSource(  includerPath, target, fileIndex, ws, includerFileId );
         case IncludeLang::Ruby:   return resolveRubyRequire( includerPath, target, fileIndex, ws, includerFileId );
         case IncludeLang::Lua:    return resolveLuaRequire(  includerPath, target, fileIndex, ws, includerFileId );
@@ -4882,6 +5367,41 @@ public:
     // have changed an answer.
     std::uint64_t extendsUnread() const noexcept { return configs_.unreadCount(); }
 
+    // BRIEF-6: does a package.json at or above `importer` declare the package `spec` names as a dependency fetched from outside
+    // the tree (any version spec but `workspace:`, `file:`, `link:` or `portal:`)? Node then loads it from a node_modules
+    // directory, never from a path of this tree — evidence a module-vocabulary segment of the same spelling (a `test/vitest/`
+    // directory beside `import { it } from "vitest"`) cannot outweigh. Asked only after resolve() placed nothing.
+    bool declaresOutsideDependency( std::string_view importer, std::string_view spec )
+    {
+        const std::string_view name = splitPackageSpecifier( spec ).first;
+        if( name.empty() )
+        {
+            return false;
+        }
+        std::string dir( includerDir( importer ) );
+        for( int pi = nearestPackage( dir ); pi >= 0; )
+        {
+            const auto& [ pkgDir, pj ] = scopePackages_[ std::size_t( pi ) ];
+            for( const std::string_view field : { "dependencies", "devDependencies", "peerDependencies", "optionalDependencies" } )
+            {
+                const JsonNode* deps = pj.get( field );
+                const JsonNode* ver  = deps != nullptr ? deps->get( name ) : nullptr;
+                if( ver != nullptr && ver->kind == JsonNode::Kind::Str && !ver->str.starts_with( "workspace:" ) && !ver->str.starts_with( "file:" )
+                    && !ver->str.starts_with( "link:" ) && !ver->str.starts_with( "portal:" ) )
+                {
+                    return true;
+                }
+            }
+            if( pkgDir.empty() )
+            {
+                break;   // the root's own package.json was the last scope
+            }
+            dir = std::string( includerDir( pkgDir ) );
+            pi  = nearestPackage( dir );
+        }
+        return false;
+    }
+
 private:
     struct Member
     {
@@ -5866,6 +6386,17 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
             }
         }
     }
+    // GO-IDENTITY G0: every dependency view reads a Go file's package imports; the call narrow does not (a bare Go call names
+    // its own package, never an imported one, and a qualified one is proven by its import path: FalseEdgeRules)
+    if( !forCallNarrow && !cChainOnly )
+    {
+        const std::size_t goFrom = edgeFrom.size();
+        appendGoPackageEdges( ing, edgeFrom, edgeTo );
+        for( std::size_t k = goFrom; lazyPairsOut != nullptr && k < edgeFrom.size(); ++k )
+        {
+            recordLazyPair( *lazyPairsOut, edgeFrom[ k ], edgeTo[ k ], Include{} );   // a load-time dependency: neither lazy nor deferred
+        }
+    }
     if( extrasOut != nullptr )
     {
         *extrasOut = TsImportExtras{ extrasOut->declarationOnly, tsResolver.resolver ? tsResolver.resolver->extendsUnread() : 0 };
@@ -5901,8 +6432,8 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
 // buildGraph's call-narrow build (forCallNarrow) is a different graph and is not memoized.
 //
 // WHEN IT IS SERVED. Only to the IngestResult it was built from, identified by the data pointer and size of the two arrays
-// a build reads rows from (files, includes). A copy shares the slot pointer (model.h) but has other arrays: it resets the
-// slot and builds its own. Never while the dependency log is armed (infra/depwatch.h): an armed computation records the
+// a build reads rows from (files, includes). A copy shares the slot pointer (model.h) but has other arrays: it takes a slot of
+// its own (includeAdjMemoOf) and builds there, leaving its source's slot as it was. Never while the dependency log is armed (infra/depwatch.h): an armed computation records the
 // config reads its result depends on (tsconfig files), and a served adjacency reads nothing — the build runs as before and
 // the memo is left as it was. Not stored in the warm snapshot: the whole build reads config files the tree key does not pin
 // (the slotreg rule, verbfs_slotreg.h `nowrite=reads`).
@@ -5920,11 +6451,21 @@ struct IncludeAdjMemo
     std::optional<rw::FileAdjacency> cChain;           // the narrowed build (deduped), when it was built alone
 };
 
+// A copied IngestResult shares its source's slot pointer. When that slot is already claimed for OTHER arrays, this ingest takes a slot of
+// its own instead of resetting the shared one (CodeRabbit #1009 #20: two copies asked in turn reset each other's adjacency, and every
+// request rebuilt it). The ingest that claimed the slot keeps it; a re-filled ingest (new arrays) gets a fresh slot, as the reset gave.
+inline bool includeAdjMemoClaimedElsewhere( IncludeAdjMemo& m, const IngestResult& ing )
+{
+    const std::scoped_lock hold( m.guard );
+    return m.filesRows != nullptr
+        && ( m.filesRows != ing.files.data() || m.filesSize != ing.files.size() || m.includesRows != ing.includes.data() || m.includesSize != ing.includes.size() );
+}
+
 inline std::shared_ptr<IncludeAdjMemo> includeAdjMemoOf( const IngestResult& ing )
 {
     static std::mutex      slotGuard;   // the slot is a mutable member: two threads asking about one ingest must not both fill it
     const std::scoped_lock hold( slotGuard );
-    if( !ing.includeAdjMemo )
+    if( !ing.includeAdjMemo || includeAdjMemoClaimedElsewhere( *ing.includeAdjMemo, ing ) )
     {
         ing.includeAdjMemo = std::make_shared<IncludeAdjMemo>();
     }
@@ -6348,6 +6889,12 @@ inline bool assignmentNamesNoClass( const Binding& b, const HashMap<std::string,
 inline constexpr char kLocalNameBound    = 1;   // some binding record names the variable
 inline constexpr char kLocalNameDeclared = 2;   // a declaration record does
 inline constexpr char kLocalNameImport   = 4;   // RULE3-MEMBER-GUARD fix 4: a def-scoped import does (Python `def f(): from a import conv`)
+// does local evidence `e` bind the name some other way than a def-scoped import alone (a parameter, an assignment, a loop target…):
+// then it hides the module's import of the name. 0 (no local binding) hides nothing.
+inline constexpr bool localHidesImport( char e ) noexcept
+{
+    return e != 0 && ( ( e & kLocalNameImport ) == 0 || ( e & kLocalNameDeclared ) != 0 );
+}
 
 inline char localNameEvidence( LocalBindKind kind ) noexcept
 {

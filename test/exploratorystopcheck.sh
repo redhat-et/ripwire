@@ -16,7 +16,8 @@
 #         stop="covered: every file with a function that reaches SYM … (33 files) …".
 #   (E3)  PREMISE ARM — where the clause must NOT print: a function used as a value (value_refs=), an interface method (impls=), a
 #         file selector (--impact=FILE), a cut inside the first hop (60 direct-caller files: covered_d absent), nothing reaches SYM.
-#         FAIL on any stop=, and FAIL when the arm saw no vetoed answer (vacuous).
+#         FAIL on any stop=, and FAIL when the arm saw no vetoed answer (vacuous). The value use is the one exception (VALUE-REF-STOP,
+#         #1027; test/valuerefstopcheck.sh): its stop= names the cut ("cut at a value use: …"), never a coverage claim.
 #   (E4)  --for routed: "What depends on `SYM`, transitively?" routes to --impact -> stop= on the routed root.
 #   (E5)  INVARIANTS I6: a spelled --exploratory-stop=off|on rides the band answer's files_next= and all_next=; unspelled, none.
 #   (E6)  BOTH POSTURES (IMPACT-FULL-NO-STOP, 0.7.1): --legend=full serves the same coverage page as the default posture — the same
@@ -184,7 +185,9 @@ VETO = [
 for label, files, argv in VETO:
     r = fixture("veto-" + re.sub(r"\W", "-", label), files)
     on, off = three(r, argv, "E3 " + label)
-    if "stop=" in root_open(on): no("(E3) %s: stop= printed: %s" % (label, attr(root_open(on), "stop")))
+    if label == "value use" and (attr(root_open(on), "stop") or "").startswith("cut at a value use: val_tgt "):
+        seen["vetoed"] += 1; ok("(E3) value use: no coverage claim; stop= names the cut (VALUE-REF-STOP)")
+    elif "stop=" in root_open(on): no("(E3) %s: stop= printed: %s" % (label, attr(root_open(on), "stop")))
     else:
         seen["vetoed"] += 1; ok("(E3) %s: no stop= (root %s)" % (label, " ".join("%s=%s" % (k, attr(root_open(on), k)) for k in ("value_refs", "impls", "selector", "capped", "reaches") if attr(root_open(on), k) is not None)))
     if label == "cut inside the first hop" and (attr(tag_open(on, "files"), "files_capped") != "1" or attr(root_open(on), "capped") != "1"):

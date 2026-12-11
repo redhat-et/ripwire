@@ -6,6 +6,7 @@
 #error "ingest_crawl.h is a SECTION of src/ingest.cpp's translation unit - include it only from ingest.cpp (see the ingest-family split note there)"
 #endif
 #include "infra/tablelookup.h"   // findByField — the same lookup wrap's agentTarget uses
+#include "infra/tschildren.h"    // ChildCursor — the RAII owner of a tree-sitter cursor
 #include "infra/sortutil.h"      // svLess — string_view order without libstdc++'s length subtraction (#343)
 #include "memguard.h"            // #350: memguard::Watch — the crawl stops when the memory guard says so
 
@@ -31,21 +32,6 @@ namespace
 // fallback for any caller that somehow crawls with a zero ceiling.
 // (kBinarySniffCap moved to ingest.h — see rw::looksBinary there, now shared with grep's aux-file scan.)
 
-// saveCache's balanced lexical-index merge carries odd runs with memcpy. Keep the
-// payload's byte-copy contract explicit while preserving the former pair ordering.
-struct LexPair
-{
-    std::uint64_t hash;
-    std::uint32_t slot;
-
-    friend constexpr bool operator<( const LexPair& lhs, const LexPair& rhs )
-    {
-        return lhs.hash < rhs.hash || ( lhs.hash == rhs.hash && lhs.slot < rhs.slot );
-    }
-};
-
-static_assert( std::is_trivially_copyable_v<LexPair> );
-
 // ---- the extension -> {lang, grammar fn, query file} table (DOD, no per-file switch) ----
 using LangFn = const TSLanguage* (*)( void );
 
@@ -69,7 +55,7 @@ inline constexpr std::string_view kJbuilderExt = ".jbuilder";
 // The extent is EXACT, not headroom: it was 32 with 32 rows, .toml made it 33, .pyi made it 34 and the
 // .yml/.yaml pair made it 36, the .php/.phtml/.lua trio made it 40, the .ex/.exs pair made it 42, the
 // .rst/.adoc/.org/.mdx prose quartet made it 46, .dart made it 47, .kt made it 48, .hxx made it 49,
-// .gd made it 50, .astro made it 51, two later extensions made it 53, Clojure's four made it 57, and .proto makes it 58. Sizing it to the row count makes
+// .gd made it 50, .astro made it 51, two later extensions made it 53, Clojure's four made it 57, .proto makes it 58, and .smali makes it 59. Sizing it to the row count makes
 // `std::array<bool, kLangTable.size()> present` (the grammar-prewarm set,
 // below) exact too, and it turns "added a row and forgot the extent" into a compile error rather than a
 // silent drop.
@@ -101,7 +87,7 @@ inline constexpr std::string_view kJbuilderExt = ".jbuilder";
 // the latter a list item), so those files carry the file-level node alone and serve as ONE whole-file
 // unit. A heading detector per format is a later lane with its own measurement. `.mdx` is markdown with
 // JSX, which the block grammar already reads as html blocks (opaque). Gate: test/textdocscheck.sh.
-constexpr std::array<LangEntry, 58> kLangTable = {{
+constexpr std::array<LangEntry, 59> kLangTable = {{
     { ".cpp",  Lang::Cpp,        &tree_sitter_cpp,        "cpp"        },
     { ".cc",   Lang::Cpp,        &tree_sitter_cpp,        "cpp"        },
     { ".cxx",  Lang::Cpp,        &tree_sitter_cpp,        "cpp"        },
@@ -229,6 +215,9 @@ constexpr std::array<LangEntry, 58> kLangTable = {{
     { ".bb",   Lang::Clojure,    &tree_sitter_clojure,    "clojure"    },
     // Protocol Buffers: message / enum / service / rpc / enum value definitions, no call edges (queries/proto/tags.scm).
     { ".proto", Lang::Proto,     &tree_sitter_proto,      "proto"      },
+    // Smali: one file is one class. The method's indexed name is class + "->" + signature, built at
+    // capture time (ingest_sidecap.h), because the signature node does not repeat the class.
+    { ".smali", Lang::Smali,     &tree_sitter_smali,      "smali"      },
     { ".md",   Lang::Markdown,   &tree_sitter_markdown,   ""           },   // Markdown DOC tier — headings/sections via extractMarkdown()'s custom tree walk; NO tags.scm (query stays "")
     { ".markdown", Lang::Markdown, &tree_sitter_markdown, ""           },   // sibling extension, same walk
     { ".rst",  Lang::Markdown,   &tree_sitter_markdown,   ""           },   // reStructuredText — read by ingest_rest.h, no parse with this grammar
@@ -558,7 +547,7 @@ std::string finalSegment( std::string_view raw )   // allocates a std::string �
 /// Return an owned definition lookup name, preserving config keys and Elixir module names verbatim.
 std::string defNameFromCapture( Lang lang, std::string_view raw )
 {
-    if( lang == Lang::Json || lang == Lang::Toml || lang == Lang::Yaml || lang == Lang::Elixir || lang == Lang::Clojure )
+    if( lang == Lang::Json || lang == Lang::Toml || lang == Lang::Yaml || lang == Lang::Elixir || lang == Lang::Clojure || lang == Lang::Smali )
     {
         return std::string( raw );
     }
@@ -597,6 +586,161 @@ bool isDenylistedName( std::string_view name ) noexcept
 }
 
 // (looksBinary moved to ingest.h as rw::looksBinary — unqualified lookup below still finds it, same namespace.)
+
+// MINIFIED-LEX, per line (owner 12-08: "yes, switch it to per-line"). A line is MINIFIED when it is long, packed CODE: at least
+// kMinifiedMinLineBytes, under kMinifiedWsPerMille whitespace, and — in a code language — still both once its string
+// literals, regex literals and comments are set aside. A base64 table in a string, a long regex, a long comment or an inline source map is data, so its
+// line stays indexed; so does every line that is unsure (precision over recall). Only a CODE language has minified lines: in
+// JSON / YAML / TOML / Markdown the literals are the content, a packed line is data, and its keys stay indexed (the RECALL arm
+// found package.json script keys among the drops a data-file rule made). The parse pool (ingest_parsepool.h
+// pruneMinifiedLineFacts) drops the nested defs that start on a minified line and the references, binds and route uses on
+// it; every other line of the file is indexed.
+using ByteSpans = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+
+inline bool isLiteralOrCommentNode( TSNode n )
+{
+    if( !ts_node_is_named( n ) )
+    {
+        return false;
+    }
+    const std::string_view type = ts_node_type( n );   // a regex literal is data too: openclaw's 2.5 KB route and phrase patterns
+    return type.ends_with( "string" ) || type.ends_with( "string_literal" ) || type.ends_with( "comment" ) || type.ends_with( "regex" )
+        || type.ends_with( "regex_literal" );
+}
+
+inline std::uint32_t asciiWhitespaceIn( std::string_view text ) noexcept
+{
+    std::uint32_t blanks = 0;   // a line's own bytes: no '\n'
+    for( const char c : text )
+    {
+        switch( c )
+        {
+            case ' ': case '\t': case '\r': case '\f': case '\v':
+                ++blanks;
+                break;
+            default:
+                break;
+        }
+    }
+    return blanks;
+}
+
+inline bool packedPerMille( std::uint64_t wsBytes, std::uint64_t judgedBytes ) noexcept
+{
+    return judgedBytes >= kMinifiedMinLineBytes && wsBytes * 1000ull < std::uint64_t( kMinifiedWsPerMille ) * judgedBytes;
+}
+
+// one candidate line: [start, end) without its '\n', its whitespace, and the literal/comment share of both
+struct PackedLine
+{
+    std::uint32_t start = 0, end = 0, ws = 0, literalBytes = 0, literalWs = 0;
+};
+
+// the long, low-whitespace lines: the only ones the literal walk below looks at (most files have none)
+inline std::vector<PackedLine> longPackedLines( std::string_view bytes )
+{
+    std::vector<PackedLine> lines;
+    for( std::size_t start = 0; start < bytes.size(); )
+    {
+        const std::size_t newline = bytes.find( '\n', start );
+        const std::size_t end     = newline == std::string_view::npos ? bytes.size() : newline;
+        if( end - start >= kMinifiedMinLineBytes )
+        {
+            const std::uint32_t ws = asciiWhitespaceIn( bytes.substr( start, end - start ) );
+            if( packedPerMille( ws, end - start ) )
+            {
+                lines.push_back( { std::uint32_t( start ), std::uint32_t( end ), ws } );
+            }
+        }
+        start = end + 1;
+    }
+    return lines;
+}
+
+// adds a literal/comment node's overlap with the candidate lines (ascending, disjoint) to their literal tallies; false ⇒ the
+// node overlaps none of them, so nothing beneath it can either
+inline bool tallyLiteralOverlap( std::vector<PackedLine>& lines, std::string_view bytes, TSNode n, bool literal )
+{
+    const std::uint32_t nodeStart = ts_node_start_byte( n );
+    const std::uint32_t nodeEnd   = ts_node_end_byte( n );
+    auto line = rw::sortutil::upperBound( lines.begin(), lines.end(), nodeStart, std::less<>{}, &PackedLine::end );   // the first line ending past it
+    if( line == lines.end() || line->start >= nodeEnd )
+    {
+        return false;
+    }
+    for( ; literal && line != lines.end() && line->start < nodeEnd; ++line )
+    {
+        const std::uint32_t lo = std::max( nodeStart, line->start );
+        const std::uint32_t hi = std::min( nodeEnd, line->end );
+        line->literalBytes += hi - lo;
+        line->literalWs    += asciiWhitespaceIn( bytes.substr( lo, hi - lo ) );
+    }
+    return true;
+}
+
+// ONE walk of the tree that skips every subtree no candidate line overlaps and stops at each literal or comment
+inline void tallyLiteralBytes( TSNode root, std::string_view bytes, std::vector<PackedLine>& lines )
+{
+    ChildCursor   owner( root );   // RAII: the cursor is freed on every exit, a throwing visit included
+    TSTreeCursor& cursor  = owner.cur;
+    bool          descend = true;
+    const auto    visit   = [ & ]
+    {
+        const TSNode n       = ts_tree_cursor_current_node( &cursor );
+        const bool   literal = isLiteralOrCommentNode( n );
+        return tallyLiteralOverlap( lines, bytes, n, literal ) && !literal;
+    };
+    for( ;; )
+    {
+        if( descend && ts_tree_cursor_goto_first_child( &cursor ) )
+        {
+            descend = visit();
+            continue;
+        }
+        while( !ts_tree_cursor_goto_next_sibling( &cursor ) )
+        {
+            if( !ts_tree_cursor_goto_parent( &cursor ) )
+            {
+                return;
+            }
+        }
+        descend = visit();
+    }
+}
+
+// THE per-line verdict: the file's minified lines, ascending ([start, end) byte spans, newline excluded)
+inline ByteSpans minifiedLineSpans( TSNode root, std::string_view bytes, Lang lang )
+{
+    if( !isCodeLang( lang ) || ts_node_is_null( root ) )   // model.h: a data or doc language has no minified line
+    {
+        return {};
+    }
+    std::vector<PackedLine> lines = longPackedLines( bytes );
+    if( !lines.empty() )
+    {
+        tallyLiteralBytes( root, bytes, lines );
+    }
+    ByteSpans spans;
+    for( const PackedLine& l : lines )
+    {
+        if( packedPerMille( l.ws - l.literalWs, ( l.end - l.start ) - l.literalBytes ) )
+        {
+            spans.emplace_back( l.start, l.end );
+        }
+    }
+    return spans;
+}
+
+// FileHealth::minifiedLineBytes: the bytes on the file's minified lines, saturating (the parse pool sets it beside the health)
+inline std::uint32_t minifiedLineBytesOf( TSNode root, std::string_view bytes, Lang lang )
+{
+    std::uint64_t minifiedBytes = 0;
+    for( const auto& [lineStart, lineEnd] : minifiedLineSpans( root, bytes, lang ) )
+    {
+        minifiedBytes += lineEnd - lineStart;
+    }
+    return std::uint32_t( std::min<std::uint64_t>( minifiedBytes, 0xFFFFFFFFull ) );
+}
 
 // §L1 — PARSE HEALTH, measured on the tree the ingest ALREADY built (no second parse, no second read).
 //

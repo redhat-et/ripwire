@@ -286,13 +286,33 @@ inline std::optional<std::string> readAllOfStream( std::FILE* fp )
     return out;
 }
 
+// `path` opened for reading WITHOUT waiting: O_NONBLOCK, so a FIFO answers at once instead of blocking the open until a writer
+// appears (a FIFO named `go.mod` hung every ingest of its tree, CR #1023: GoModReads reads each go.mod through readWholeFile).
+// The flag changes nothing for a regular file's reads; the caller still asks the descriptor's shape (S_ISREG) before reading.
+// nullptr when it cannot be opened; otherwise the caller owns the stream.
+inline std::FILE* openNonBlockingRead( const std::string& path ) noexcept
+{
+    const int fd = os::open( path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC );
+    if( fd < 0 )
+    {
+        return nullptr;
+    }
+    std::FILE* file = os::fdopen( fd, "rb" );
+    if( file == nullptr )
+    {
+        os::close( fd );   // fdopen did not take the descriptor, so it is still ours to close
+    }
+    return file;
+}
+
 // The whole file, or nullopt when it cannot be opened, sized or read in full. An EMPTY file is an engaged empty
 // string, not a failure — a caller for which empty and unreadable mean the same thing says so with value_or.
 inline std::optional<std::string> readWholeFile( const std::string& path )
 {
     // Owned, so the close runs on every return: `( got == want ) && ( std::fclose( fp ) == 0 )` short-circuited
-    // past it and leaked the FILE on every short read (clang-analyzer-unix.Stream).
-    OwnedFile fp = openOwnedFile( path.c_str(), "rb" );
+    // past it and leaked the FILE on every short read (clang-analyzer-unix.Stream). Opened without waiting, so a FIFO
+    // is refused by the shape check below instead of blocking here.
+    OwnedFile fp( openNonBlockingRead( path ) );
     if( !fp )
     {
         depwatch::note( depwatch::Seam::WholeFile, path, nullptr );
@@ -336,16 +356,10 @@ inline std::optional<std::string> readWholeFile( const std::string& path )
 inline rw::pathguard::NoFollowRead openRegularFileStream( std::string_view what, const std::string& path )
 {
     rw::pathguard::NoFollowRead stream;
-    const int                   fd = os::open( path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC );
-    if( fd < 0 )
-    {
-        return stream;   // absent or unreadable: the caller's own "no such file" reading
-    }
-    stream.file = os::fdopen( fd, "rb" );   // owned from here: NoFollowRead's destructor fcloses it on every return
+    stream.file = openNonBlockingRead( path );   // owned from here: NoFollowRead's destructor fcloses it on every return
     if( stream.file == nullptr )
     {
-        os::close( fd );   // fdopen did not take the descriptor, so it is still ours to close
-        return stream;
+        return stream;   // absent or unreadable: the caller's own "no such file" reading
     }
     stream.opened = true;
     os::stat_t st{};

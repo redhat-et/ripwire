@@ -359,15 +359,18 @@ inline std::string_view path_prepend_scope() { return "for this shell; put the s
 
 // ── process start and path intake ──────────────────────────────────────────────────────────────────────────
 // Inside the program a path is UTF-8 with '/' separators on every platform, so the spelling is fixed where a path
-// ENTERS — argv, the environment, an MCP argument — and nowhere else. Neither call has a POSIX name because POSIX
-// needs neither: argv is already the caller's bytes, stdio does no newline translation, and a path has one
-// separator. Both POSIX bodies are empty; a call compiles to nothing.
+// ENTERS — argv, the environment, an MCP argument — and nowhere else. No call here has a POSIX name because POSIX
+// needs none: argv is already the caller's bytes, stdio does no newline translation, and a path has one
+// separator. Every POSIX body is empty; a call compiles to nothing.
 // init_process: the first statement of main. (Windows: UTF-8 argv from the UTF-16 command line, binary
 //   stdin/stdout/stderr, and HOME/TMPDIR/XDG_CACHE_HOME/CODEX_HOME/CLAUDE_CONFIG_DIR in the program's spelling.)
+// normalize_path_env: one more path-valued environment variable the HOST reads, in the program's spelling; called
+//   right after init_process. (Windows: the same rewrite init_process gives its own list.)
 // normalize_path_arg: one argument the CALLER knows is a path — a positional root, a --cache= value, an MCP `path` —
 //   rewritten in place, never longer. (Windows: '\' becomes '/', Git Bash's "/c/..." becomes "C:/...".) A value that
 //   is not a path (a --grep pattern) must never reach it.
 [[gnu::always_inline]] inline void init_process( int&, char**& ) {}
+[[gnu::always_inline]] inline void normalize_path_env( const char* ) {}
 [[gnu::always_inline]] inline void normalize_path_arg( char* ) {}
 
 // path grammar: the three questions about a PROGRAM path (UTF-8, '/'-separated) whose answer is spelled differently
@@ -743,6 +746,27 @@ struct dirwatch_event
     return p == MAP_FAILED ? nullptr : p;
 }
 [[gnu::always_inline]] inline void vm_unmap( void* p, std::size_t bytes ) noexcept { ::munmap( p, bytes ); }
+// vm_discard: the whole pages inside [begin, end) go back to the OS now. Their bytes are unspecified afterwards, so the caller
+// holds no object there (REF-TRANSIENTS, ingest_model.h emitReferences: the dead tail of an array it empties from the back).
+// macOS maps fresh zero pages over them (MAP_FIXED: phys_footprint drops at once, where MADV_FREE and MADV_DONTNEED leave it,
+// and unlike MADV_FREE_REUSABLE the pages need no MADV_FREE_REUSE when the block is reused, M2 12-08); Linux MADV_DONTNEED;
+// elsewhere nothing. Returns where the released pages begin, or `end` when none was whole or the OS refused: the next call's end.
+inline char* vm_discard( void* begin, void* end ) noexcept
+{
+    static const std::uintptr_t page = std::uintptr_t( ::sysconf( _SC_PAGESIZE ) );
+    const std::uintptr_t        lo   = ( reinterpret_cast<std::uintptr_t>( begin ) + page - 1 ) & ~( page - 1 );
+    const std::uintptr_t        hi   = reinterpret_cast<std::uintptr_t>( end ) & ~( page - 1 );
+    bool                        released = false;
+    if( lo < hi )
+    {
+#if defined( __APPLE__ )
+        released = ::mmap( reinterpret_cast<void*>( lo ), hi - lo, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0 ) != MAP_FAILED;
+#elif defined( __linux__ )
+        released = ::madvise( reinterpret_cast<void*>( lo ), hi - lo, MADV_DONTNEED ) == 0;
+#endif
+    }
+    return released ? reinterpret_cast<char*>( lo ) : static_cast<char*>( end );
+}
 // file_map: the first `bytes` of the open file `fd`, mapped read-only and shared (clean file-backed pages, which the
 // footprint does not count), nullptr when refused or when `bytes` is 0. file_unmap gives the view back. The descriptor
 // may be closed once the view exists. The one caller is the warm snapshot (warmsnap.h openSnapshot): its writers replace
@@ -1346,6 +1370,7 @@ std::string which( std::string_view command );   // PATH is ';'-separated; PATHE
 inline std::string path_prepend_hint( std::string_view dir ) { return oswin::powerShellPathPrependHint( dir ); }
 inline std::string_view path_prepend_scope() { return oswin::kPowerShellPathPrependScope; }
 void init_process( int& argc, char**& argv );
+void normalize_path_env( const char* name );
 void normalize_path_arg( char* text );
 
 // path grammar (see the POSIX branch): pure logic over the program's spelling, inline on every platform
@@ -1432,6 +1457,8 @@ int dirwatch_poll( int watchFd, dirwatch_event* events, int eventCount, const ::
 // vm_map / vm_unmap (see the POSIX branch): VirtualAlloc committed read-write, VirtualFree. No Windows caller yet.
 void* vm_map( std::size_t bytes ) noexcept;
 void  vm_unmap( void* p, std::size_t bytes ) noexcept;
+// vm_discard (see the POSIX branch): releases nothing here and returns `end`, so a caller's array simply stays resident.
+char* vm_discard( void* begin, void* end ) noexcept;
 // file_map / file_unmap (see the POSIX branch): CreateFileMapping PAGE_READONLY + MapViewOfFile FILE_MAP_READ over the
 // descriptor's handle; the mapping object is closed at once (the view keeps it alive). UnmapViewOfFile.
 const char* file_map( int fd, std::size_t bytes ) noexcept;

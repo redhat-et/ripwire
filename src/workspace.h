@@ -23,6 +23,7 @@
 #include "model.h"
 #include "arch.h"      // relForHash — the root-relative strip (same lexical discipline as the caches)
 #include "lexindex.h"  // B0.2: kLexFileSigWords — merging the per-part persisted subtoken stats
+#include "infra/sortutil.h"   // sortUnique — the merged subtoken dictionary
 
 #include <climits>     // PATH_MAX
 #include <cstdio>
@@ -318,6 +319,55 @@ inline MemoryStop mergeMemoryStops( const std::vector<IngestResult>& parts )
     return merged;
 }
 
+// The crawl half of the merge, for one root: its files relabeled `<label>/<rel>` with their disk spellings and root index
+// beside them, and its size-dropped rows relabeled the same way. Also what a warm snapshot load rebuilds from each root's
+// replayed crawl (warmsnap_workspace.h loadWorkspaceModel), whose MODEL section then holds everything else the merge makes.
+inline void appendLabeledCrawl( IngestResult& m, IngestResult& part, const WorkspaceRoot& root, std::uint32_t rootIndex )
+{
+    // labeled + real paths (label applied HERE, never persisted — the per-root cache stays label-free).
+    //
+    // M12 (capture-audit-2026-09-04, lane L9): plain `<label>/<rel>`, not `<label>/./<rel>` — see
+    // labeledWorkspacePath's own header for the full history (the `/./` was §P8's 2026-07-28 fix for a
+    // join property that resolve.h's later R-R change silently broke, restored here by dropping it).
+    //
+    // Costs nothing structurally: every path index is keyed through lexicalNormalize(), which drops `.`
+    // components, so fileIndex/absIndex and the §3.1 cross-root include probes see the SAME keys as
+    // before (§3.1a's disk-shape probe strips the label prefix then normalizes, unaffected by the `./`
+    // either way); git's repo-relative paths still suffix-match at a '/' boundary; `--exclude=<label>/`
+    // still prefix-matches. The one visible change is the spelling a user pastes back — and what the
+    // tool PRINTS is exactly what it now accepts.
+    for( const std::string& f : part.files )
+    {
+        m.files.push_back( labeledWorkspacePath( root.label, root.arg, f ) );
+        m.realPaths.push_back( f );
+        m.fileRoot.push_back( rootIndex );
+    }
+
+    // §P0.5d: size-dropped files concatenate across roots, relabeled EXACTLY like files above so a
+    // --skipped row speaks the same `<label>/<rel>` vocabulary as every other emitted path. Parts
+    // arrive in canonical label order and each part is path-sorted, so the concatenation stays sorted.
+    for( SkippedOversize& sk : part.skippedOversize )
+    {
+        sk.path = labeledWorkspacePath( root.label, root.arg, sk.path );
+        m.skippedOversize.push_back( std::move( sk ) );
+    }
+}
+
+// The root identity tables of a merged workspace, in canonical root order.
+inline void setWorkspaceRootTables( IngestResult& m, const std::vector<WorkspaceRoot>& roots )
+{
+    // root identity tables (consumed by graph.h root-scoping, resolve.h cross-root probes, serialize.h prologue).
+    m.rootLabels.reserve( roots.size() );
+    m.rootPaths.reserve( roots.size() );
+    m.rootReals.reserve( roots.size() );
+    for( const WorkspaceRoot& r : roots )
+    {
+        m.rootLabels.push_back( r.label );
+        m.rootPaths.push_back( r.arg );
+        m.rootReals.push_back( r.real );
+    }
+}
+
 inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roots,
                                            std::vector<IngestResult>&        parts )
 {
@@ -368,20 +418,35 @@ inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roo
             std::size_t totPairs = 0;
             for( const IngestResult& p : parts )
             {
-                totPairs += p.lexTokenHashes.size();
+                totPairs += p.lexTokenIds.size();
             }
             m.hasLexStats = true;
-            m.lexTokenRowOffsets.reserve( totSyms + 1 );   m.lexTokenRowOffsets.push_back( 0 );
-            m.lexDocBodyDl.reserve( totSyms );             m.lexFileSig.reserve( totFiles * kLexFileSigWords );
-            m.lexTokenHashes.reserve( totPairs );          m.lexTokenTfs.reserve( totPairs );
+            // OPENCLAW-SNAP memory: each part's rows hold ids into ITS dictionary; the merged dictionary is their sorted union, and a
+            // part's ids map through it in order (both dictionaries ascend, so every row stays ascending)
             for( const IngestResult& p : parts )
             {
-                const std::uint32_t pairOff = std::uint32_t( m.lexTokenHashes.size() );
+                m.lexTokenDict.insert( m.lexTokenDict.end(), p.lexTokenDict.begin(), p.lexTokenDict.end() );
+            }
+            rw::sortutil::sortUnique( m.lexTokenDict );
+            m.lexTokenRowOffsets.reserve( totSyms + 1 );   m.lexTokenRowOffsets.push_back( 0 );
+            m.lexDocBodyDl.reserve( totSyms );             m.lexFileSig.reserve( totFiles * kLexFileSigWords );
+            m.lexTokenIds.reserve( totPairs );             m.lexTokenTfs.reserve( totPairs );
+            for( const IngestResult& p : parts )
+            {
+                const std::uint32_t pairOff = std::uint32_t( m.lexTokenIds.size() );
                 for( std::size_t rowIndex = 1; rowIndex < p.lexTokenRowOffsets.size(); ++rowIndex )
                 {
                     m.lexTokenRowOffsets.push_back( pairOff + p.lexTokenRowOffsets[ rowIndex ] );
                 }
-                m.lexTokenHashes.insert( m.lexTokenHashes.end(), p.lexTokenHashes.begin(), p.lexTokenHashes.end() );
+                std::vector<std::uint32_t> mergedIdOf( p.lexTokenDict.size() );
+                for( std::size_t k = 0; k < p.lexTokenDict.size(); ++k )
+                {
+                    mergedIdOf[ k ] = std::uint32_t( lexTokenIdOf( m.lexTokenDict, p.lexTokenDict[ k ] ) );   // present: the union holds it
+                }
+                for( const std::uint32_t partId : p.lexTokenIds )
+                {
+                    m.lexTokenIds.push_back( mergedIdOf[ partId ] );
+                }
                 m.lexTokenTfs.insert( m.lexTokenTfs.end(), p.lexTokenTfs.begin(), p.lexTokenTfs.end() );
                 m.lexDocBodyDl.insert( m.lexDocBodyDl.end(), p.lexDocBodyDl.begin(), p.lexDocBodyDl.end() );
                 m.lexFileSig.insert( m.lexFileSig.end(), p.lexFileSig.begin(), p.lexFileSig.end() );
@@ -395,33 +460,7 @@ inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roo
         const std::uint32_t fileOff = std::uint32_t( m.files.size() );
         const std::uint32_t symOff  = std::uint32_t( m.symbols.size() );
 
-        // labeled + real paths (label applied HERE, never persisted — the per-root cache stays label-free).
-        //
-        // M12 (capture-audit-2026-09-04, lane L9): plain `<label>/<rel>`, not `<label>/./<rel>` — see
-        // labeledWorkspacePath's own header for the full history (the `/./` was §P8's 2026-07-28 fix for a
-        // join property that resolve.h's later R-R change silently broke, restored here by dropping it).
-        //
-        // Costs nothing structurally: every path index is keyed through lexicalNormalize(), which drops `.`
-        // components, so fileIndex/absIndex and the §3.1 cross-root include probes see the SAME keys as
-        // before (§3.1a's disk-shape probe strips the label prefix then normalizes, unaffected by the `./`
-        // either way); git's repo-relative paths still suffix-match at a '/' boundary; `--exclude=<label>/`
-        // still prefix-matches. The one visible change is the spelling a user pastes back — and what the
-        // tool PRINTS is exactly what it now accepts.
-        for( const std::string& f : p.files )
-        {
-            m.files.push_back( labeledWorkspacePath( roots[r].label, roots[r].arg, f ) );
-            m.realPaths.push_back( f );
-            m.fileRoot.push_back( std::uint32_t( r ) );
-        }
-
-        // §P0.5d: size-dropped files concatenate across roots, relabeled EXACTLY like files above so a
-        // --skipped row speaks the same `<label>/<rel>` vocabulary as every other emitted path. Parts
-        // arrive in canonical label order and each part is path-sorted, so the concatenation stays sorted.
-        for( SkippedOversize& sk : p.skippedOversize )
-        {
-            sk.path = labeledWorkspacePath( roots[r].label, roots[r].arg, sk.path );
-            m.skippedOversize.push_back( std::move( sk ) );
-        }
+        appendLabeledCrawl( m, p, roots[r], std::uint32_t( r ) );   // files, their disk spellings and roots, the size-dropped rows
 
         mergeCrawlDisclosures( m, p, roots[r] );   // §L1 — see its own header
 
@@ -446,6 +485,11 @@ inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roo
                 m.constructHits.push_back( ch );
             }
             m.constructHitsForFiles = fileOff + p.files.size();
+        }
+        for( PrunedLexStats& pl : p.prunedLex )   // MINIFIED-NEUTRAL: the dropped defs' corpus statistics ride their file's id
+        {
+            pl.fileId += fileOff;
+            m.prunedLex.push_back( std::move( pl ) );
         }
         for( Symbol& s : p.symbols )
         {
@@ -530,16 +574,7 @@ inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roo
         }
     }
 
-    // root identity tables (consumed by graph.h root-scoping, resolve.h cross-root probes, serialize.h prologue).
-    m.rootLabels.reserve( roots.size() );
-    m.rootPaths.reserve( roots.size() );
-    m.rootReals.reserve( roots.size() );
-    for( const WorkspaceRoot& r : roots )
-    {
-        m.rootLabels.push_back( r.label );
-        m.rootPaths.push_back( r.arg );
-        m.rootReals.push_back( r.real );
-    }
+    setWorkspaceRootTables( m, roots );   // root identity tables (graph.h root-scoping, resolve.h cross-root probes, serialize.h prologue)
 
     // macro-edges round: re-run the role="macro" retag over the MERGED corpus (model.h). Each part was
     // retagged at its own ingest() exit, but a #define defined in one root and invoked from another is

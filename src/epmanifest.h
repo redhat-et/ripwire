@@ -549,7 +549,7 @@ inline void parsePackageJsonEntries( std::string_view text, std::vector<EpEntry>
     {
         const std::uint32_t binLine = jsonKeyLine( text, "bin" );
         // npm installs a bin under its name's last segment ("@acme/tool" → tool), and drops a string `bin` of a nameless package
-        const auto command = []( std::string_view n ) { return n.substr( n.rfind( '/' ) == std::string_view::npos ? 0 : n.rfind( '/' ) + 1 ); };
+        const auto command = []( std::string_view n ) { return rw::namesplit::afterLast( n, "/" ); };
         if( bin->kind == tsimport::JsonNode::Kind::Str && !bin->str.empty() && !pkgName.empty() )
         {
             add( "bin", binLine, command( pkgName ), bin->str, binLine );

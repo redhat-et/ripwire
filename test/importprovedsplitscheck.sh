@@ -11,8 +11,8 @@
 #               shadow.ts   a closure inside the importing function: URI.parse()             → a's parse
 #               tslocal/    app.ts as above beside a THIRD, unexported URI in local.ts      → a's file (base: local.ts's, unhedged)
 #               tscascade/  const u = URI.file( 'x' ) (annotated `: URI`); u.toString()      → a's toString (base: no row); URI.file / URI.plain → a's
+#               viabarrel.ts import { URI } from './reexp' (export { URI } from './a/uri')   → a's file (the re-export chain is followed: TS-EXPORT-PINS)
 #     NEGATIVE  neither.ts  no import of URI                                                → still the split of both
-#               viabarrel.ts import { URI } from './reexp' (export { URI } from './a/uri')   → still the split (a re-export is not followed)
 #     (each arm below imports a's URI AND b's as U2, so a pin to a's would show)
 #               shadow.ts   namespace N { const URI: any = U2; URI.file() }                 → still the split (FC3 shadow span; guard off: a's)
 #               tsshadow/   const X = class URI { static go() { URI.file() } }              → still the split (guard off: a's)
@@ -38,8 +38,8 @@
 #               pyalt/      try/except or if/else imports of pa's and pb's Client           → still the split (two modules bind the name)
 #               pyassign/   module-scope `Client = BClient` after the import               → still the split (guard off: pa's)
 #               pyown/      the caller file's own module-level `class Client`             → its own make (guard off: pa's)
-#               pyfn/       from pk.ftimer import Timer, a def there (a class in 2 other files) → unchanged receiver-rule (guard off: mech import)
-#               fn.py       from pc.other import helper; helper()                          → unchanged (a plain import pins only a class)
+#               pyfn/       from pk.ftimer import Timer, a def there (a class in 2 other files) → the same def, now pinned by the import (mech import; PY-IMPORT-PINS)
+#               fn.py       from pc.other import helper; helper()                          → unchanged (a unique name needs no pin)
 #               renamed.py  from pc.other import helper as h; h()                         → the renamed import still pins (mech import)
 #               pylocal/local.py  the class of the caller's own file                       → its own make, unchanged
 # Every negative arm counts the rows it read and fails when it read none (a vacuous arm proves nothing). The "guard off" arms were
@@ -256,11 +256,11 @@ expect tslocal app.ts file 3 "a/uri.ts::file"
 expect tscascade app.ts file 4 "a/uri.ts::file" receiver-rule
 expect tscascade app.ts plain 5 "a/uri.ts::plain" receiver-rule
 expect tscascade app.ts toString 6 "a/uri.ts::toString" receiver-rule
+expect ts viabarrel.ts file 3 "a/uri.ts::file" receiver-rule
 
 echo "── TypeScript: nothing proves one class, or the receiver is not the class ──"
 neg(){ expect "$@"; seen=$(( seen + $( cat "$TMP/rows" ) )); }
 neg ts neither.ts file 4 "a/uri.ts::file b/uri.ts::file" split
-neg ts viabarrel.ts file 3 "a/uri.ts::file b/uri.ts::file" split
 neg ts shadow.ts file 12 "a/uri.ts::file b/uri.ts::file" split
 neg tsshadow classexpr.ts file 5 "a/uri.ts::file b/uri.ts::file" split
 neg tslocal local.ts file 5 "local.ts::file"
@@ -287,12 +287,12 @@ neg pyalt viatry.py make 8 "pa/client.py::Client::make pb/client.py::Client::mak
 neg pyalt viaif.py make 9 "pa/client.py::Client::make pb/client.py::Client::make" split
 neg pyassign assign.py make 8 "pa/client.py::Client::make pb/client.py::Client::make" split
 neg pyown owncls.py make 13 "owncls.py::Client::make" receiver-rule
-neg pyfn pk/fpump.py Timer 5 "pk/ftimer.py::Timer" receiver-rule
+neg pyfn pk/fpump.py Timer 5 "pk/ftimer.py::Timer" import
 neg py fn.py helper 5 "pc/other.py::helper" unique
 neg py renamed.py h 6 "pc/other.py::helper" import
 neg pylocal local.py make 8 "local.py::Client::make"
 
-if [ "$seen" -ge 29 ]; then ok "the negative arms read $seen rows (premise: none vacuous)"; else no "the negative arms read only $seen rows (want >= 29)"; fi
+if [ "$seen" -ge 28 ]; then ok "the negative arms read $seen rows (premise: none vacuous)"; else no "the negative arms read only $seen rows (want >= 28; viabarrel.ts moved to the positive arms)"; fi
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit "$fail"

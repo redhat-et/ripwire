@@ -14,9 +14,14 @@
 #   (h) new-new: both copies are NEW in the head (the base holds an unrelated file) -> block_at= rows, every one
 #       origin="new-symbol" and none gating, exit 0 — the duplication origin rule (cloneGroupIsNew): a block row gates only
 #       when a member existed at the baseline, so new code duplicating itself is printed, never gated. Zero rows seen FAILs.
+#   (i) promoted (BLOCK-HELD, M2 kit 1209 item 6): the base holds a block PAIR of two functions; the head makes one a whole-body
+#       copy of the other -> a whole-body duplication row (no block_at=), gating, exit 2. Its twin (i-ctl) is the same head over a
+#       base with no shared block, which must answer the same row: the block pair at the baseline holds only a block row, never the
+#       whole-body copy made later (before the fix, (i) exited 0 with no row while (i-ctl) gated).
 # Each arm counts what it saw: zero block rows on a positive arm is a FAIL, not a pass.
 #
-# Usage: test/cloneblockcheck.sh [BIN]   (default build/ripwire). Red before the matcher: (a), (b), (c) fail.
+# Usage: test/cloneblockcheck.sh [BIN]   (default build/ripwire). Red before the matcher: (a), (b), (c) fail. Red before
+# BLOCK-HELD (src/quality.h Snapshot::blockGroups): (i) fails.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -214,6 +219,8 @@ run_case minor 'pyparsebig >config.py' 'pyservicebig >service.py'
 run_case idiom 'printf "def fmt_value(a, b):\n    return b\n" >fmt.py; pytable test_first 3 >test_fmt.py' 'pytable test_second 5 >>test_fmt.py'
 run_case held  'pyparse >config.py; pyservice >service.py' 'echo "VERSION = 2" >version.py'
 run_case newnew 'echo "VERSION = 1" >version.py' 'pyparse >config.py; pyservice >service.py'
+run_case promoted 'pyparsebig >config.py; pyservicebig >service.py' 'pyparse >config.py; pyparse | sed "s/^def parse_config/def register_service/" >service.py'
+run_case promotedctl 'pyparsebig >config.py; printf "def register_service(payload):\n    return payload\n" >service.py' 'pyparse >config.py; pyparse | sed "s/^def parse_config/def register_service/" >service.py'
 run_case nested 'pyparse >config.py' '{ echo "def outer(payload, owner):"; echo "    def inner(payload):"; pyblock | sed "s/^/    /"; echo "        return label"; echo "    prefix = owner.strip()"; pyblock; echo "    return inner(payload), prefix, label"; } >outer.py'
 
 seen=0
@@ -242,6 +249,15 @@ n="$( brows newnew | wc -l | tr -d ' ' )"; nn="$( brows newnew | grep -c 'origin
 if answered newnew && [ "$n" -ge 1 ] && [ "$nn" = "$n" ] && ! brows newnew | grep -q 'gating="1"' && [ "$( rc newnew )" = 0 ]; then
     ok "(h) new-new: $n block_at= row(s) seen, all origin=\"new-symbol\", none gating, exit 0"
 else no "(h) new-new: rows=$n new-symbol=$nn rc=$( rc newnew ) (expected >= 1 row, all new-symbol, none gating, exit 0)"; rows newnew; fi
+whole(){ rows "$1" | grep -v 'block_at=' | grep 'members="parse_config | register_service"'; }
+# premise: the base of (i) really held a block pair (its --clones at the base)
+( cd "$TMP/promoted" && git checkout -q HEAD~1 ) && "$BIN" "$TMP/promoted" --clones --legend=compact >"$TMP/promoted.base.clones" 2>/dev/null
+( cd "$TMP/promoted" && git checkout -q - )
+bg="$( tr '<' '\n' <"$TMP/promoted.base.clones" | grep -c '^group type="block"' )"
+if [ "$bg" -lt 1 ]; then no "(i) premise: the base of the promoted arm holds no block group ($bg), so the arm cannot judge the held set"
+elif whole promoted | grep -q 'gating="1"' && [ "$( rc promoted )" = 2 ] && whole promotedctl | grep -q 'gating="1"' && [ "$( rc promotedctl )" = 2 ]; then
+    ok "(i) promoted: a base block pair ($bg block group(s) at the base) does not hold the whole-body copy: gating row, exit 2, as its no-block twin"
+else no "(i) promoted: rc=$( rc promoted ) whole-row=[$( whole promoted )] / twin rc=$( rc promotedctl ) whole-row=[$( whole promotedctl )]"; rows promoted; fi
 [ "$seen" -ge 3 ] || no "premise: saw $seen block_at= rows over the positive arms, expected at least 3"
 
 echo

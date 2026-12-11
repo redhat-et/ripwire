@@ -23,6 +23,9 @@
 #include "defsdecl.h"   // DEFS-DECL-TYPED: decl= / type= on a named-location row (RIPWIRE_DEFS_DECL)
 #include "fortinyshape.h"   // the theta6 edge ranking: a --defs row's by= callers (rankedCrossFileEdges, kSpreadEdgeMax)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
+#include "infra/shquote.h"   // shSingleQuote — NOTFOUND-EXTERNAL: a root in the external retry that is not one plain shell word
+#include <algorithm>
+#include <cctype>
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
 
 // verbs_navigate.h — the navigate family, moved VERBATIM from main.cpp in the 2026-08-29 split:
@@ -169,10 +172,49 @@ inline std::string notFoundGitRoot( const rw::IngestResult& ing, const rw::Confi
     return ing.realPaths.empty() && cfg.roots.size() == 1 ? std::string( cfg.roots[0] ) : std::string();
 }
 
+// NOTFOUND-EXTERNAL: the retry an external miss offers as next= — the same verb over the roots as typed plus HOST_ROOT, the
+// checkout that defines the imported module (a placeholder: nothing here knows where it lives). --path retries both endpoints.
+inline std::string externalRetryOf( const rw::Config& cfg, const rw::NotFoundAnswer& answer, std::string_view spec, std::string_view retryForm )
+{
+    const auto shellWord = []( std::string_view w )
+    {
+        const bool plain = !w.empty() && std::ranges::all_of( w, []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || std::string_view( "_./-+@%:,=~" ).contains( c ); } );
+        return plain ? std::string( w ) : rw::shSingleQuote( std::string( w ) );
+    };
+    std::string retry = "ripwire";
+    for( const std::string_view root : cfg.roots )
+    {
+        retry += " " + shellWord( root );
+    }
+    retry += " HOST_ROOT ";
+    if( answer.tag == "path" && answer.echo.size() == 2 )
+    {
+        return retry + shellWord( "--path=" + answer.echo[ 0 ].second + "," + answer.echo[ 1 ].second );
+    }
+    return retry + shellWord( std::string( retryForm ) + std::string( spec ) );
+}
+
+// NOTFOUND-EXTERNAL: an external miss replaces the shared fault clause (and its spelling near-miss) with the import it found; the
+// degraded-parse note and a budget-capped definition scan still speak, since either makes the miss a floor.
+inline std::string notFoundStderrTail( const rw::IngestResult& ing, const rw::NotFoundNear& near, std::string_view spec, std::string_view retryForm )
+{
+    if( !near.isExternal() )
+    {
+        return rw::selectorFaultClause( ing, spec, retryForm );
+    }
+    rw::LexicalDefHit capped;
+    capped.capped = near.external.defScanCapped;
+    return rw::notFoundExternalClause( near ) + rw::degradedParseClause( ing, spec ) + rw::lexicalDefClause( ing, spec, capped );
+}
+
 inline int refuseNotFoundWithAnswer( const rw::IngestResult& ing, const rw::Config& cfg, rw::NotFoundAnswer answer,
                                      std::string_view prefix, std::string_view spec, std::string_view retryForm )
 {
-    rw::emitTo( stderr, "{}{}{}{}\n", prefix, spec, rw::notFoundRenameClause( answer.near ), rw::selectorFaultClause( ing, spec, retryForm ) );
+    rw::emitTo( stderr, "{}{}{}{}\n", prefix, spec, rw::notFoundRenameClause( answer.near ), notFoundStderrTail( ing, answer.near, spec, retryForm ) );
+    if( answer.near.isExternal() )
+    {
+        answer.externalNext = externalRetryOf( cfg, answer, spec, retryForm );
+    }
     answer.refused = rw::refusedMatchCount( ing, spec );   // js-def-naming fix 1: several definitions fit and none was chosen: refused=N beside found=0
     rw::attachNotFoundText( ing, answer );                  // BX2 FIX 9: callers / uses / impact only; plain text, never calls
     rw::writeNotFoundAnswer( stdout, answer, cfg.json );
@@ -346,7 +388,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         {
             const std::string verb = std::string( wantCallers ? "--callers" : "--callees" );   // one arm, two spellings
             return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ wantCallers ? "callers" : "callees", { { "of", std::string( sym ) } }, {},
-                                                                           rw::notFoundNear( ing, sym, notFoundGitRoot( ing, cfg ) ) },
+                                                                           rw::notFoundNear( ing, sym, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                              "ripwire: " + verb + " symbol not found: ", sym, verb + "=" );   // §B4.2 shared refusal
         }
         const std::vector<NodeId>& result = chRows.rows;
@@ -1274,7 +1316,7 @@ inline std::string useSiteAliasAttrsXml( const rw::IngestResult& ing, const UseS
 inline int refuseUsesFileQualifier( const rw::IngestResult& ing, const rw::Config& cfg, std::string_view sym )
 {
     return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "uses", { { "of", std::string( sym ) } }, {},
-                                                                   rw::notFoundNear( ing, sym, notFoundGitRoot( ing, cfg ) ) },
+                                                                   rw::notFoundNear( ing, sym, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                      "ripwire: --uses symbol not found: ", sym, "--uses=" );
 }
 
@@ -1385,10 +1427,11 @@ std::optional<int> runUses( const MainDispatch& d )
         // made defs wrongly empty for a selector that DID resolve).
         if( defs.empty() && sites.empty() )
         {
-            const rw::NotFoundNear near = rw::notFoundNear( ing, sel.suggestName, notFoundGitRoot( ing, cfg ) );
+            const rw::NotFoundNear near = rw::notFoundNear( ing, sel.suggestName, notFoundGitRoot( ing, cfg ), !cfg.noCache );
             const std::string      msg  = "ripwire: --uses selector matched no indexed definition: " + std::string( sym ) + rw::notFoundRenameClause( near );
-            rw::emitTo( stderr, "{}\n", near.renamed ? msg : withDidYouMean( ing, sel.suggestName, msg ) );
+            rw::emitTo( stderr, "{}\n", near.renamed ? msg : near.isExternal() ? msg + rw::notFoundExternalClause( near ) : withDidYouMean( ing, sel.suggestName, msg ) );
             rw::NotFoundAnswer answer{ "uses", { { "of", std::string( sym ) } }, {}, near };
+            answer.externalNext = near.isExternal() ? externalRetryOf( cfg, answer, sym, "--uses=" ) : std::string();
             rw::attachNotFoundText( ing, answer );   // BX2 FIX 9
             rw::writeNotFoundAnswer( stdout, answer, cfg.json );
             return 1;
@@ -3306,7 +3349,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     if( names.size() == 1 && looks[0].matches.empty() && looks[0].dataDefs == 0 )
     {
         return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "defs", { { "of", std::string( names[0] ) } }, {},
-                                                                       rw::notFoundNear( ing, names[0], notFoundGitRoot( ing, cfg ) ) },
+                                                                       rw::notFoundNear( ing, names[0], notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                          "ripwire: --defs symbol not found: ", names[0], "--defs=" );   // the shared refusal
     }
     const std::size_t offset = names.size() == 1 ? std::size_t( std::max( cfg.pageOffset, 0 ) ) : 0;   // --offset pages one name's rows
@@ -3507,7 +3550,7 @@ std::optional<int> runPathServed( const MainDispatch& d, std::span<const rw::Nod
             const std::string_view missing = srcDefs.empty() ? srcN : dstN;
             return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "path", { { "from", std::string( srcN ) }, { "to", std::string( dstN ) } },
                                                                            srcDefs.empty() && dstDefs.empty() ? "both" : srcDefs.empty() ? "from" : "to",
-                                                                           rw::notFoundNear( ing, missing, notFoundGitRoot( ing, cfg ) ) },
+                                                                           rw::notFoundNear( ing, missing, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                              "ripwire: --path endpoint not found: ", missing, "--path=" );
         }
 
@@ -3671,6 +3714,9 @@ struct ImpactView
     std::size_t                    implBodies    = 0;   // ... and the implementor bodies `seeds` holds for them: impls=
     std::size_t                    rowsEnd       = 0;   // IMPACT-POINTER-TAIL: the end of the window's full <s> rows — runImpact's imRows.end,
                                                         // the one value the legend predicates read too; past it, one <t> row per file
+    rw::ValueRefCut                valueCut {};         // VALUE-REF-STOP (valuerefs.h): of= or a reached function used as a value
+    std::string_view               valueCutName;        // ... its first, as the rows spell it (cut_at_value_ref=)
+    std::string_view               scopeFlags    = {};  // crawlScopeFlags( cfg ): what rows_next= replays so it indexes the same files
 };
 
 
@@ -3755,7 +3801,8 @@ int emitImpactColumnar( const ImpactView& v )
                                  + rw::declinedSiteCutAttrXml( v.dc.cut )                         // ix2-slice: + the <dc> cut, as the XML root
                                  + rw::declinedIfaceAttrXml( v.declinedIface )
                                  + ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
-                                     + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() ) )   // value uses + IX-3 template lookups (rows: the XML form)
+                                     + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
+                                     + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) )   // value uses + IX-3 template lookups (rows: the XML form); VALUE-REF-STOP
                                  + std::string( v.rootAttr )
                                  + pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
                                                    v.pageLimit, v.pageOffset, true )
@@ -3840,7 +3887,8 @@ int emitImpactJson( const ImpactView& v )
     rw::emitTo( stdout, ",\"radius_tested\":{},\"radius_untested\":{}{}{}", v.radius.tested, v.radius.untested,
                  rw::radiusTestTierFields( v.radius.tests, v.testsIgnored, /*json=*/true ) + rw::declinedCallsKeyJson( v.declinedCalls ) + rw::declinedSiteCutKeyJson( v.dc.cut ) + rw::declinedIfaceKeyJson( v.declinedIface ),   // A6; then the XML root's declined_calls=/shown_dc=/dc_next=/declined_iface=
                  ( rw::valueRefsCountKeyJson( v.valueRefs.rows.size() ) + rw::valueRefsDepthKeyJson( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
-                   + rw::patternDispatchKeyJson( v.patternSites.size(), v.valueRefs.patternWideSites.size() ) ) );   // IX-3: the XML root's pattern counts
+                   + rw::patternDispatchKeyJson( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
+                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/true ) ) );   // IX-3: the XML root's pattern counts; VALUE-REF-STOP
     if( v.singleRoot ) { rw::emitTo( stdout, ",\"root\":\"{}\"", jsonStr( v.rootRaw ).c_str() ); }   // R-E
     rw::emitTo( stdout, "{}{}{},\"impact\":[",
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
@@ -3879,14 +3927,15 @@ int emitImpactXml( const ImpactView& v )
                  v.imports.xmlAttrs.c_str(), v.radius.tested, v.radius.untested,
                  ( rw::radiusTestTierFields( v.radius.tests, v.testsIgnored, /*json=*/false ) + rw::declinedCallsAttrXml( v.declinedCalls ) + rw::declinedSiteCutAttrXml( v.dc.cut ) + rw::declinedIfaceAttrXml( v.declinedIface ) ).c_str(),   // tier-3 declines into the radius (+ the <dc> cut)
                  ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
-                   + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero
+                   + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
+                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero; VALUE-REF-STOP
                  std::string( v.rootAttr ).c_str(),
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
                  rw::graphCountFloorAttrXml( v.g ).c_str(), rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs ).c_str(),
                  rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first
                    + rw::nextAttrXml( impactAllNext( v ), "all_next" )   // BAND DC: a windowing root names the complete call
-                   + rw::nextAttrXml( rw::impactptr::rowsNext( v.sym, v.rowsEnd, v.page.end ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the <t> rows, full
+                   + rw::nextAttrXml( rw::impactptr::rowsNext( v.sym, v.rowsEnd, v.page.end, v.scopeFlags ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the <t> rows, full
     rw::emitRaw( stdout, rw::defTableXml( v.ing, v.attrib.groups, v.defListing, v.rootPrefix, rw::DefRows::SoleToo ).c_str() );   // attrib-multidef: the groups, by ix=; IMPACT-SOLE-DEF: the one group too
     rw::emitImpactFileRollupXml( stdout, v.ing, v.fileRollup, v.rootPrefix );   // idea #6: before the symbol window
     const rw::MemberOwners imOwners( v.ing );   // QUALNAME-1: n="Owner.name" on a member row (memberowner.h)
@@ -3921,6 +3970,7 @@ struct ImpactRootReadings
     bool        contract    = false;   // BODILESS-SEED: impls= on the root (contractseed.h)
     std::size_t radiusTests = 0;       // IMPACT-TEST-TIER: radius_tests= on the root (graph.h radiusTiers)
     bool        anyAsserted = false;   // lane asserted-signal: a shown row carries asserted="1" (callhierarchy.h anyAssertedRowIn)
+    rw::ValueRefCut valueCut {};       // VALUE-REF-STOP: cut_at_value_ref= on the root (valuerefs.h valueRefCutBack)
 };
 
 inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing, const rw::Graph& g, const std::vector<rw::NodeId>& reach,
@@ -3970,7 +4020,8 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                    + rw::valueRefsDepthLegendFor( imValueRefs )
                    + rw::patternDispatchLegend( !imValueRefs.patternSites.empty() || !imValueRefs.patternWideSites.empty(), true )   // IX-3: exactly when pattern_dispatch=/pattern_too_wide= rides
                    + std::string( rw::slotJoinLegend( imValueRefs.slotCallers, true, imValueRefs.slotCands ) )   // IX-1: exactly when a <vr> row carries via=slot|slot-name
-                   + std::string( rw::impactRingLegend( imRing, !cfg.columnar ) ) ).c_str(),   // HOP1: exactly when reaches_hedged= / <ring> ride
+                   + std::string( rw::impactRingLegend( imRing, !cfg.columnar ) )   // HOP1: exactly when reaches_hedged= / <ring> ride
+                   + rw::valueRefCutLegend( imRoot.valueCut, rw::exploratorystop::kValueCutImpactReading ) ).c_str(),   // VALUE-REF-STOP
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
 }
 
@@ -4102,7 +4153,7 @@ inline int impactPathOrRefuse( const rw::Config& cfg, const rw::IngestResult& in
         return 1;
     }
     return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "impact", { { "of", std::string( cfg.impactSym ) } }, {},
-                                                                   rw::notFoundNear( ing, cfg.impactSym, notFoundGitRoot( ing, cfg ) ) },
+                                                                   rw::notFoundNear( ing, cfg.impactSym, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
                                      "ripwire: --impact symbol not found: ", cfg.impactSym, "--impact=" );   // §B4.2
 }
 
@@ -4204,6 +4255,11 @@ std::optional<int> runImpact( const MainDispatch& d )
         rw::ImpactRing          imRing      = rw::impactSlotRing( ing, imBackHops, seeds, reach, rw::ImpactRingLens{ &imTestReach, rank } );
         rw::sizeImpactRing( imRing, cfg.pageLimit, imPage.end - imPage.begin, show.size(), cfg.impactSym );   // hub-fold (c): proven rows keep the --limit page
         const std::vector<std::uint32_t>& imPatterns = imValueRefs.patternSites;   // IX-3: beside the radius, never in it
+        // VALUE-REF-STOP (#1027): the radius stops at of= or a reached function used as a value; the first, nearest (d=, then rank)
+        std::vector<NodeId> imCutOrder( seeds.begin(), seeds.end() );
+        imCutOrder.insert( imCutOrder.end(), show.begin(), show.end() );
+        const rw::ValueRefCut imValueCut     = rw::valueRefCutBack( imVri, imCutOrder );
+        const std::string     imValueCutName = rw::valueRefCutName( ing, imValueCut );
         // ix2-slice (IX-4, declinedsites.h): the <dc> rows of exactly the declines declined_calls= counts, cut as --callers cuts;
         // no cand= under any legend (as the MCP twin): --help promises the rows byte-identical across postures (legendcostcheck C)
         const rw::ImpactDeclinedRows imDc = rw::impactDeclinedRows( ing, g, imDeclineTargets, imDeclinedCalls, cfg.pageLimit, cfg.impactSym,
@@ -4220,18 +4276,22 @@ std::optional<int> runImpact( const MainDispatch& d )
         emitImpactLegend( cfg, ing, g, reach, show, imPage, imRows, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
                           imDeclinedCalls, imDeclinedIface, imFiles, imAttr, imListing, imValueRefs, prD, imDc, imRing,
                           ImpactRootReadings{ .contract = imContract.contracts > 0, .radiusTests = imRadius.tests,
-                                              .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imRows.begin, imRows.end ) } );
+                                              .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imRows.begin, imRows.end ),
+                                              .valueCut = imValueCut } );
         // P2.1 + §P8 G1: the rank-ordered listing's 40 is a DEFAULT now, not a ceiling — see the §P10.3 note
         // above runImpact; pageDisclosure emits the ` shown= capped=` bytes this verb used to hand-roll
         // (src/pageview.h, THE TRUNCATION VOCABULARY, rules 1-3). LB-G: the same NAMED constant
         // --callers/--callees use, so the family's default lives in one place instead of three literals.
+        const std::string imScopeFlags = crawlScopeFlags( cfg );   // rows_next= replays the crawl scope (CodeRabbit #1009 #6)
         const ImpactView view{ ing, cfg.impactSym, seeds.size(), imUnprovenDefs, reach.size(), show,
                                imPage,   // the same window the legend predicate above reads — one expression, not two
                                imports, importPage, importLazyPage, prD, imSingleRoot, imRootPrefix, imRootAttr,
                                imSingleRoot ? cfg.roots[0] : std::string_view(), cfg.pageLimit, cfg.pageOffset,
                                &imTestReach, imRadius, cfg.ignoreTests, imDeclinedCalls, imDeclinedIface, g, imDepth, imByDepth, imValueRefs,
                                imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls,
-                               imRows.end };   // IMPACT-POINTER-TAIL: the full rows' end, computed once above
+                               imRows.end,     // IMPACT-POINTER-TAIL: the full rows' end, computed once above
+                               imValueCut, imValueCutName,   // VALUE-REF-STOP
+                               imScopeFlags };
 
         if( cfg.columnar ) { return emitImpactColumnar( view ); }
         if( cfg.json     ) { return emitImpactJson( view ); }
@@ -4408,9 +4468,10 @@ std::optional<int> runAround( const MainDispatch& d )
         const NodeId focus          = resolveFocus( ing, cfg.around, &arUnprovenDefs, &arAnchor );
         if( focus == kNoNode )
         {
-            rw::emitTo( stderr, "{}\n", selectorNotFoundMessage( ing, "ripwire: --around symbol not found: ",
-                                                                   cfg.around, "--around=" ).c_str() );   // §B4.2
-            return 1;
+            // NOTFOUND-EXTERNAL item 3: the not-found answer on stdout too (it printed 0 bytes), beside the same §B4.2 refusal
+            return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "around", { { "of", std::string( cfg.around ) } }, {},
+                                                                           rw::notFoundNear( ing, cfg.around, notFoundGitRoot( ing, cfg ), !cfg.noCache ) },
+                                             "ripwire: --around symbol not found: ", cfg.around, "--around=" );
         }
         const EgoGraph eg = egoGraph( g, focus, cfg.aroundDepth, cfg.aroundFanout );
         std::vector<float> rank( ing.symbols.size(), 0.f );

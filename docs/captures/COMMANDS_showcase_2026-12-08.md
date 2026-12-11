@@ -3572,7 +3572,7 @@ ripwire: warning: --abi read the newest 512 of 739 local branches; 227 older wer
 
 ## `./build/ripwire . --whereis=rankGraphTeleport`
 
-*Which ref's tree defines or mentions SYM — HEAD first, then every local branch. The default renders two pages under the same 60-row cap, the definitions page (kind="def" rows and the kind="text" lines no parse read, the references counted in <refs count= next=>) and the whole list, and serves the definitions page when it shows more definitions, whatever its bytes, else only when it is strictly shorter. Which page a run serves depends on the branches it reads, and the root says which: listing="defs" is the definitions page, no listing= is the whole list. In this capture the branches' copies sit in blobs past the parse guard (<unparsed>), so both pages show HEAD's one definition and the default serves the whole list: that definition, then HEAD's references, its long lines previewed (<t_cut next=> replays them whole).*
+*Which ref's tree defines or mentions SYM — HEAD first, then every local branch. The default renders two pages under the same 60-row cap, the definitions page (kind="def" rows and the kind="text" lines no parse read, the references counted in <refs count= next=>) and the whole list, and serves the definitions page when it shows more definitions, whatever its bytes, else only when it is strictly shorter. Which page a run serves depends on the branches it reads, and the root says which: listing="defs" is the definitions page, no listing= is the whole list. In this capture the definitions page shows more definitions, so the default serves it (listing="defs"): HEAD's definition, then the branches' kind="text" rows, with HEAD's references counted rather than listed; some branch copies sit in blobs past the parse guard (<unparsed>).*
 
 **wall time: 47.72s**
 
@@ -3619,7 +3619,7 @@ ripwire: warning: --whereis left 280 branch blobs unparsed, their rows kind=text
 
 ## `./build/ripwire . --whereis=rankGraphTeleport --whereis-listing=all`
 
-*The whole hit list asked for by name: under the same 60-row cap HEAD's references fill the list before any branch row arrives, so it can show fewer definitions than the definitions page. The default serves this page only when both show the same definitions and the definitions page is not strictly shorter (a tie serves this page); in this capture the default above already served this page, so the two outputs match: HEAD's one definition, then its references.*
+*The whole hit list asked for by name: under the same 60-row cap HEAD's references fill the list before any branch row arrives, so it can show fewer definitions than the definitions page. The default serves this page only when both show the same definitions and the definitions page is not strictly shorter (a tie serves this page); in this capture the default above served the definitions page instead, so the two outputs differ: this page is HEAD's one definition, then its references.*
 
 **wall time: 66.58s**
 
@@ -6904,7 +6904,7 @@ ripwire: --run-timeout=SECONDS modifies --run-trace — pass it too (e.g. ripwir
 *The session legend dictionary the MCP server serves as ripwire://legend-dict/full — one definition per line, headed by its dictv= version; no corpus needed. =roster lists the completeness attributes it defines.*
 
 `````
-ripwire legend dictionary ripwire.dict/v1 dictv=12968f409cfcc9a3 entries=1422
+ripwire legend dictionary ripwire.dict/v1 dictv=6d18756ad2e32c86 entries=1467
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)

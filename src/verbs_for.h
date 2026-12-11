@@ -42,6 +42,7 @@
 #include "forcallerhop.h"   // mf1-nx: a name-exact answer about ONE function carries that function's callers
 #include "subjectanchor.h"  // SUBJECT-ANCHOR: the symbol a descriptive subject names is the anchor, not the words around it
 #include "regindex.h"       // registrar: <reg> rows joining a registry key to its registrations
+#include "forbindhop.h"     // BIND-HOP: <bind> rows naming the other side of a cross-language binding the question names
 #include "epmanifest.h"     // ep-manifest: the manifest entry-point groups that register a shown row
 #include "listedin.h"       // manifest-noncode: the build/package/registry manifest lines that list a shown file (creation tasks)
 #include "answergrade.h"     // ANSWER-GRADE: the report-only set= grade on the callers hop and the definitions blocks, class= on the root
@@ -675,6 +676,7 @@ struct ForLensHeaderParts
     bool             initSlotsPresent = false;   // FOR-SLOTS (forslots.h): a shown initializer row carries slots= (set after the
                                             // <sigs> splice), so its clause defines it
     bool             regPresent = false;         // registrar (regindex.h spliceRegRows): a <reg> row rides in <sigs>
+    bool             bindHopPresent = false;     // BIND-HOP (forbindhop.h spliceBindRows): a <bind> row rides in <sigs>
     bool             slotJoinPresent = false;    // IX1-V2 (forslots.h spliceSlotJoinRows): a shown row carries slot_by= / slot_fields=
     bool             slotNamePresent = false;    // fix1 F-4: a printed slot caller carries the field-name-only mark (`~`)
     bool             ctorHopPresent = false;     // OWNER-CTOR-HOP (forctorhop.h): the r=1 row carries ctor_l= (set after the splice)
@@ -1141,6 +1143,7 @@ inline std::string peerRowClauses( const ForLensHeaderParts& p, bool compact )
     out += presentOnlyClause( p.slotNamePresent, compact, rw::kForCompactSlotNameLegend, rw::kForSlotNameLegend );   // fix1 F-4
     out += presentOnlyClause( p.ctorHopPresent, compact, rw::kForCompactCtorHopLegend, rw::kForCtorHopLegend );
     out += presentOnlyClause( p.regPresent, compact, rw::kForCompactRegLegend, rw::kForRegLegend );   // registrar
+    out += presentOnlyClause( p.bindHopPresent, compact, rw::kForCompactBindHopLegend, rw::kForBindHopLegend );   // BIND-HOP
     out += presentOnlyClause( p.epPresent, compact, rw::kForCompactEpManifestLegend, rw::kForEpManifestLegend );   // ep-manifest
     out += presentOnlyClause( p.listedPresent, compact, rw::kForCompactListedInLegend, rw::kForListedInLegend );   // manifest-noncode
     out += presentOnlyClause( p.filePagePresent, compact, rw::kForCompactFilePageLegend, rw::kForFilePageLegend );   // FOR-FILE-ANCHOR
@@ -5632,6 +5635,17 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
                 headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
             }
         }
+        // ── BIND-HOP (forbindhop.h): <bind> rows — the other side of a cross-language binding the question names — the same
+        // posture, after the ranked rows (no row moves); a tree with no binding edge adds nothing
+        if( autoBundleMode && plan.compact && !cfg.json && cfg.tokenBudget <= 0 && rw::forBindHopOn() && sigsPreRendered
+            && !enrich.surfaceOff && !enrich.hopsCutMarker )
+        {
+            if( rw::spliceBindRows( sigsStr, ing, g, cfg.forTask, flRootArg ) > 0 )
+            {
+                headerParts.bindHopPresent = true;   // the clause rides beside the rows it defines
+                headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
+            }
+        }
         // ── OWNER-CTOR-HOP (forctorhop.h): the r=1 method's owner constructor on its row, the same posture and served-text rule
         if( autoBundleMode && plan.compact && !cfg.json && cfg.tokenBudget <= 0 && rw::forCtorHopOn() && sigsPreRendered
             && !enrich.surfaceOff && !enrich.hopsCutMarker )
@@ -6355,7 +6369,17 @@ inline std::size_t capOrderInto( const MainDispatch& d, std::string& doc, rw::fo
     }
     if( qsOff )
     {
-        ask.reserveBytes = kQsDeferred.size() + std::string_view( " deferred=\"\"" ).size();   // page 1's deferred= naming the block
+        // CodeRabbit #1009 #7: the block moves to page 2 only when page 1 still cuts rows with the reduced reserve. When the block's
+        // bytes were the whole overflow, page 1 holds every row without it and there is no page 2: deferred="qs" would name a page
+        // no next= serves and the block would be lost. Then the block stays on page 1 and the plain cut (full reserve) pages the rows.
+        rw::forpages::PageAsk reduced = first;
+        reduced.reserveBytes          = kQsDeferred.size() + std::string_view( " deferred=\"\"" ).size();   // page 1's deferred= naming the block
+        std::string reprobe           = doc;
+        if( !rw::forpages::pageAnswer( reprobe, reduced ).rowsCut )
+        {
+            return 1;
+        }
+        ask.reserveBytes = reduced.reserveBytes;
         return 2;
     }
     *sites           = rw::qsites::keepAbsentSites( *sites, probe );
@@ -6627,7 +6651,7 @@ inline void forRepriceSubject( std::string& doc, std::size_t added )
 {
     const std::optional<rw::forpages::detail::RootPriceSpan> span = rw::forpages::detail::rootPriceSpan( doc );
     const std::size_t                                        est  = rw::actline::detail::rootEstTokens( doc );
-    const std::size_t                                        held = span ? span->bodyBytes + forFoldBodyBytes( doc ) + span->attrLen + added : 0;
+    const std::size_t                                        held = span ? span->bodyBytes + span->locationBytes + forFoldBodyBytes( doc ) + span->attrLen + added : 0;
     if( !span || est == 0 || held > doc.size() )
     {
         return;

@@ -10,6 +10,8 @@
 
 #include "infra/profileScope.h"
 #include "infra/enumcount.h"   // rw::enumCountIsExact — the compile-time proof beside each k*Count a cache reader validates against
+#include "lang.h"   // Lang, kLangCount — which languages exist (the leaf of the language layer, #892)
+#include "langfacts.h"   // langFacts( l ).<column> — facts about each language; includes lang.h only, never this header
 #include "infra/tablelookup.h"   // rw::findByField — kCallForwarders below
 #include "infra/sortutil.h"  // svLess — JS/TS builtin-member tables below (binary_search, no signed-char wrap)
 #include "smallvec.h"   // rw::SmallVec — THE ONE ALIAS; the per-key span lists and per-file id buckets below
@@ -219,50 +221,6 @@ inline bool isUntestableOwner( SymKind kind ) noexcept
     return kind == SymKind::ModuleScope;
 }
 
-// NOTE: Json sits AFTER Unknown deliberately. serialize.h pins `static_assert( int(Lang::Unknown)==12 )`
-// and sizes contentBytesByLang[13] on it (clamping any lang index >= 13 into the Unknown token-calib
-// bucket — its own designed headroom). Keeping Unknown at 12 lets JSON (a pure-data language with no
-// call graph) land at 13 without disturbing that file. Json is lang-incompatible with everything but
-// itself via langCompatible (graph.h) and emits ZERO references, so it never forms cross-language edges.
-// CSharp is appended AFTER Json for the SAME reason (B6.2): it reuses Json's headroom — index 14 also
-// clamps into the Unknown bucket in serialize.h's contentBytesByLang[13] loop (harmless, additive,
-// zero renumbering of any existing Lang value) — while `bytesPerTokenFor` (a linear scan, not an
-// array index) still picks up its own kTokenCalib entry everywhere else. C is appended AFTER CSharp
-// (L3) for the SAME reason again: index 15 clamps into the identical Unknown-bucket headroom, zero
-// renumbering of Cpp..CSharp. `.h` stays C++-owned (ingest.cpp's kLangTable) — a C header parses
-// acceptably under the C++ grammar and ownership of `.h` between C/C++/ObjC is inherently ambiguous
-// without a project-config signal this tool doesn't have; graph.h's langCompatible bridges Cpp<->C
-// (like the existing Cpp<->ObjC bridge) so a .c definition still resolves against its .h declaration.
-// Toml is appended AFTER C for the SAME reason a FOURTH time: index 16 clamps into the identical
-// Unknown-bucket headroom in serialize.h, zero renumbering of Cpp..C. Like Json it is a pure-data
-// language — lang-incompatible with everything but itself, zero references, zero call edges.
-// Yaml is appended AFTER Toml for the SAME reason a FIFTH time: index 17 clamps into the identical
-// Unknown-bucket headroom in serialize.h, zero renumbering of Cpp..Toml. The third pure-data lane.
-// Php (18) and Lua (19) are appended AFTER Yaml for the SAME reason a SIXTH and SEVENTH time: both
-// clamp into the identical Unknown-bucket headroom in serialize.h, zero renumbering of Cpp..Yaml.
-// UNLIKE Json/Toml/Yaml these two are CODE languages with real call graphs — they are simply the next
-// two free indexes, and APPENDING (never inserting) is what keeps every on-disk cache key stable.
-// Dart (21) is appended AFTER Elixir for the SAME reason an EIGHTH time (test/dartcheck.sh).
-// Kotlin (22) is appended AFTER Dart for a NINTH time: it clamps into the identical Unknown-bucket
-// headroom in serialize.h, zero renumbering of Cpp..Dart. A CODE language with a real call graph,
-// JVM-bridged to Java via graph.h's langCompatible (mirroring the existing Cpp<->ObjC and Cpp<->C
-// bridges) so a mixed Kotlin+Java module (the Android norm) resolves calls across the language
-// boundary instead of dropping every one of them as unresolved.
-// Proto (25, PROTO-INDEX) is appended AFTER Clojure: a Protocol Buffers schema is an interface definition, not code
-// (isCodeLang false): message / enum / service / rpc / enum value definitions, no call sites, lang-incompatible with
-// every language, so a generated Rust or Go name never binds to it as a proven edge (forreexport.h's gen rung links
-// it by name, hedged).
-enum class Lang : std::uint8_t { Cpp, Python, TypeScript, Go, Rust, Swift, ObjC, Markdown, JavaScript, Bash, Java, Ruby, Unknown, Json, CSharp, C, Toml, Yaml, Php, Lua, Elixir, Dart, Kotlin, GDScript, Clojure, Proto };
-// The number of Lang enumerators. MUST stay ( last enumerator + 1 ): any per-language array sized by
-// a LITERAL silently drops the tail when a language is appended, and the drop is invisible because
-// the affected code paths just see a zero. That happened: nonlocalstate.h's filesByLang was a
-// hardcoded 16 while Php(18), Lua(19) and Elixir(20) existed, so --nonlocal-state never disclosed
-// those three as unanalyzed even though kUnanalyzedLangs listed Php and Lua. Size per-language
-// arrays with this, never with a number.
-inline constexpr std::size_t kLangCount = static_cast<std::size_t>( Lang::Proto ) + 1;
-// ...and the cache readers validate every cached Lang byte against it, so a stale kLangCount would also refuse
-// the new language's records. The compile-time proof (infra/enumcount.h) makes the append a build error instead.
-static_assert( enumCountIsExact<Lang, kLangCount>(), "kLangCount must name the LAST Lang enumerator — move it with the append" );
 // The documentation language: a Markdown heading, or a reST/Sphinx title, object directive or label (docparse.h, ingest_rest.h) is
 // Lang::Markdown, and no code grammar mints it. The ONE spelling of "is this a doc unit" (test/langidentity: no per-site compares).
 inline constexpr bool isDocLang( Lang l ) noexcept
@@ -311,6 +269,7 @@ inline constexpr const char* langTag( Lang l ) noexcept
         case Lang::GDScript:   return "gd";
         case Lang::Clojure:    return "clj";
         case Lang::Proto:      return "proto";
+        case Lang::Smali:      return "smali";
         case Lang::Unknown:    return "?";
     }
     return "?";   // a byte past the enum (a corrupt cache value) still reads "?"; a NEW Lang is a -Werror=switch error above
@@ -328,7 +287,7 @@ inline constexpr bool isCodeLang( Lang l ) noexcept
     {
         case Lang::Cpp: case Lang::Python: case Lang::TypeScript: case Lang::Go: case Lang::Rust: case Lang::Swift:
         case Lang::ObjC: case Lang::JavaScript: case Lang::Bash: case Lang::Java: case Lang::Ruby: case Lang::CSharp:
-        case Lang::C: case Lang::Php: case Lang::Lua: case Lang::Elixir: case Lang::Dart: case Lang::Kotlin: case Lang::GDScript: case Lang::Clojure:
+        case Lang::C: case Lang::Php: case Lang::Lua: case Lang::Elixir: case Lang::Dart: case Lang::Kotlin: case Lang::GDScript: case Lang::Clojure: case Lang::Smali:
             return true;
         case Lang::Markdown: case Lang::Json: case Lang::Toml: case Lang::Yaml: case Lang::Proto: case Lang::Unknown:
             return false;
@@ -640,6 +599,24 @@ inline const char* refRoleTag( RefRole r ) noexcept
 {
     return enumTableAt( kRefRoleTagTable, r, "read" );   // a byte past the enum (a corrupt cache byte is VALIDATEd on read)
 }
+
+// RefRole::Subscript carries the IMPLICIT member calls a receiver proof must take up: an element access names its receiver
+// class's subscript operator (Python `__getitem__` / `__setitem__`: ingest_binds.h kSubscriptOperatorMethods), and a Python
+// attribute read names the property getter it may run (PY-PROPERTY-READ, ingest_binds.h propertyReadRef). The operator names
+// tell the two apart exactly: propertyReadRef never records one (isPropertyReadSite below).
+inline constexpr std::string_view kPySubscriptRead  = "__getitem__";
+inline constexpr std::string_view kPySubscriptWrite = "__setitem__";
+// It lives here, not in langfacts.h, because it reads RefRole and the two operator names above: langfacts.h includes only the leaf
+// lang.h (#892), so a fact that needs the data model is a model.h helper over a LangFacts column.
+// RefRole::Subscript is shared: an element access names its class's subscript operator (Python `__getitem__`, Ruby `[]`), and in
+// a language with property getters an attribute read names the getter it may run (PY-PROPERTY-READ). The operator names tell
+// the two apart exactly, since propertyReadRef never records one.
+inline bool isPropertyReadSite( Lang lang, RefRole role, std::string_view name ) noexcept
+{
+    return role == RefRole::Subscript && !langFacts( lang ).propertyGetterDecorators.empty() && name != kPySubscriptRead && name != kPySubscriptWrite;
+}
+static_assert( !langFacts( Lang::Python ).propertyGetterDecorators.empty() && langFacts( Lang::Ruby ).propertyGetterDecorators.empty(),
+               "isPropertyReadSite: a Ruby subscript site (`[]`) must never read as a property read" );
 
 // Reference-as-value round: the grammar family whose value positions src/ingest_valuerefs.h reads, and whose
 // visibility rule src/valuerefs.h resolves under — ONE table both sides index, so the capture and the resolver
@@ -1374,6 +1351,12 @@ struct TangleDetailFacts
 // An unresolved reference (call/usage). Resolved into an edge in the graph stage.
 // The prefix of a C++ call's memberPath that marks an ELEMENT-ACCESS receiver (Reference::memberPath, its C++ reading).
 inline constexpr std::string_view kCppElementMark = "[]";
+// TORCH-OP-BRIDGE: a Python call through a PyTorch custom op — `torch.ops.<ns>.<op>( … )`, or `torch.ops.<ns>.<op>.default( … )`
+// — carries this mark + "<ns>.<op>" as its memberPath (recv FieldOfVar, recvVar "", memberCall false; the chain readers gate on
+// memberCall, the element readers on C/C++). resolveworker.h binds it to the BindKind::TorchOp alias "<ns>::<op>"
+// (ingest_binds.h pythonTorchOpPath writes it).
+inline constexpr std::string_view kTorchOpPathMark = "torch.ops.";
+inline constexpr std::string_view kTorchOpRoot     = kTorchOpPathMark.substr( 0, kTorchOpPathMark.find( '.' ) );   // the chain's root name, `torch`
 
 // A Python queue call's KEYWORD arguments (isQueueCallName), carried on its call reference's composeRel (a call is no compose record and no value-ref slot, so the
 // field is free there): "" none, else "k<count>" and a trailing "o" when any keyword is spelled other than `timeout` / `block` (the two
@@ -1568,6 +1551,10 @@ struct Reference : RefColdFields
     //   (`s.run { }`, `with( x ) { }`); the trailing lambda of a stdlib scope function. graph.h FalseEdgeRules' Kotlin arm drops
     //   the Java-method edge such a call would bind.
     bool          trailingLambda = false;
+    // OPENCLAW-SNAP: a row only the RICH ingest holds (RawRef::valueUse: a value-use site, a blanked macro's type use), which a lean
+    //   ingest drops (ingest_parsepool.h dropRichOnlyFacts). The warm snapshot stores the lean projection in MODEL and these rows in
+    //   MODEL-RICH (warmsnap_model.h), so one snapshot serves both verb classes. Sits in the last alignment pad byte before baseBind.
+    bool          valueUse = false;
     // lane lego-transitive fix 1 (test/legotransitivecheck.sh NS arms), an INHERIT ref only (isInherit): the same-file declaration
     //   the base name binds to by the language's lexical lookup, as 1 + the byte its name starts at (ingest_relations.h
     //   localBaseBinding; 0 = no enclosing scope declares it, 0xFFFFFFFF = a scope too large to read, nothing proven). On an
@@ -1852,6 +1839,8 @@ enum class LocalBindKind : std::uint8_t
                //     whole program for a `export { f as g }` clause, whose target may be declared anywhere in
                //     the file. Re-export (`export { f } from ...`) and default exports record nothing: see
                //     ingest_jsimports.h for why an absent name must degrade rather than refuse.
+               //     TS-EXPORT-PINS: isFromAssignment marks a VALUE declarator (`export const x = a.b`), typeName
+               //     its shape (ingest_jsimports.h jsExportValueShape).
     JsShadow,  // lexical declaration hiding an ES import; spanStart/spanEnd cover the declaring scope.
     ElixirCallable, // var=name/arity, typeName=module, importedName=definition keyword; span is the declaration.
     ElixirDefault,  // var=callable name/arity, importedName=full name/arity, typeName=module; no synthetic symbol.
@@ -2022,8 +2011,9 @@ enum class LocalBindKind : std::uint8_t
     // `export * as ns from './m'` (BARREL-SHORT-KEY) is a NAMESPACE re-export: var = ns, importedName = "*" (a star has var "*").
     // fromSymbol kNoNode, spans {0,0}, sited at the
     // statement. Written by ingest_importcap.h emitCapturedImportBind (the binds channel's Web arm) and read by forreexport.h
-    // ONLY (the --for re-export hop rows): it is never a call edge and no resolver table reads it (every other binding reader
-    // filters by kind). APPENDED (cache u8).
+    // (the --for re-export hop rows) and, since TS-EXPORT-PINS, by graph.h buildJsExportTablesSized: an ES import pin follows a
+    // relative re-export chain (jsExportChainEnd). It is never a call edge itself. isFromAssignment = a type-only re-export.
+    // APPENDED (cache u8).
     ReExport,
     // Lane rust-self-chain (test/receiverevidencecheck.sh RUST-SELF-CHAIN, root rust7): a Rust MEMBER call written on another
     // call's result — each hop after the first of `Router::new().route( a ).layer( b )`, `T::open()?.read()`, `x.get().await.text()`.
@@ -2032,8 +2022,16 @@ enum class LocalBindKind : std::uint8_t
     // same: no span), resultIndex = the call's hop depth (1: the inner call is the chain's ROOT — a path call `T::f()` or a member
     // call on a named receiver, read through its own Reference; k: the inner call is itself the depth k-1 record's call),
     // unwrapDepth = the `?` operators between the two, isFromAssignment = an `.await` applied to the inner result first.
-    // Read by receiverevidence.h ReceiverEvidence::rustChainReceiver ONLY. APPENDED (cache u8).
+    // Read by receiverevidence.h ReceiverEvidence::rustChainReceiver ONLY. APPENDED (cache u8). PY-RETURN-RECEIVERS: a Python member
+    // call written directly on a call's result (`f().m()`) records one too (resultIndex 1, no unwrap, the inner callee's name in
+    // importedName and var EMPTY: Python's name-binding readers take any var as a name the def binds), read by
+    // ReceiverEvidence::narrowPythonCallReceiver ONLY (its key never meets a Rust reference's).
     RecvCall,
+    // PY-OVERLOAD-COLLAPSE (test/pyoverloadcheck.sh): a Python def decorated `@overload` / `@typing.overload` — a typing stub, never a
+    // runtime target: the module or class keeps only the LAST undecorated def of the name. One record at the def's own start
+    // (startByte = Symbol::sigStartByte, the ReturnType join), no var (no name is bound). Read by graph.h pythonCollapsedOverloadStubs ONLY,
+    // which drops a stub from the call candidates when its file and scope also hold the implementation. APPENDED (cache u8).
+    PyOverloadStub,
 };
 // fix round 4: the TypeAlias rows that bind a spelling with no alias target (model.h LocalBindKind::TypeAlias, typeName)
 inline constexpr std::string_view kTypeBindForward  = "forward";
@@ -2041,7 +2039,7 @@ inline constexpr std::string_view kTypeBindShadow   = "shadow";
 inline constexpr std::string_view kTypeBindUnparsed = "unparsed";
 inline constexpr std::string_view kTypeBindUnrecorded = "unrecorded";
 // The number of LocalBindKind enumerators — the bound readBind validates a cached kind byte against (see kSymKindCount).
-inline constexpr std::size_t kLocalBindKindCount = static_cast<std::size_t>( LocalBindKind::RecvCall ) + 1;
+inline constexpr std::size_t kLocalBindKindCount = static_cast<std::size_t>( LocalBindKind::PyOverloadStub ) + 1;
 // FE-B: the kinds only graph.h ReceiverEvidence (and, for the two call-result kinds, its resolve loop) reads (see RecvType above).
 // L6's ImplBlock is in the set for the same reason: its var is the TRAIT / interface being implemented, never a name bound in the
 // enclosing function, so the generic binding readers (localNameSet, the fn-pointer tables, nonlocalstate) must skip it (its two
@@ -2054,11 +2052,13 @@ inline bool isReceiverEvidenceKind( LocalBindKind k ) noexcept
     static_assert( std::uint8_t( LocalBindKind::StaticMember ) - std::uint8_t( LocalBindKind::RecvType ) == 4, "FE-B's five receiver-evidence kinds stay one run" );
     static_assert( std::uint8_t( LocalBindKind::ImplBlock ) - std::uint8_t( LocalBindKind::CallResult ) == 8, "the call-result, in-place, dispatch and impl-block kinds stay one run" );
     return ( k >= LocalBindKind::RecvType && k <= LocalBindKind::StaticMember ) || ( k >= LocalBindKind::CallResult && k <= LocalBindKind::ImplBlock )
-        || k == LocalBindKind::RecvCall;   // lane rust-self-chain: its var is the INNER callee's name, never a local
+        || k == LocalBindKind::RecvCall    // lane rust-self-chain: its var is the INNER callee's name, never a local
+        || k == LocalBindKind::PyOverloadStub;   // PY-OVERLOAD-COLLAPSE: a def's typing mark, no local
 }
 // The language family whose call results take a callee's declared result type (train 29 call-result typing), ONE row read
 // by ingest (which records CallResult / ReturnType / TypeImport) and by graph.h (where the type resolves, and which
-// receiver tables the typed local lands in). None: the language records nothing (JavaScript, Python, …).
+// receiver tables the typed local lands in). None: the language records nothing (JavaScript, …) — except Python (PY-RETURN-RECEIVERS),
+// whose ReturnType / CallResult / RecvCall rows no family table reads: CallResultTypes::pythonResultClass resolves them.
 enum class CallResultFamily : std::uint8_t { None, Go, Rust, Cpp, Jvm, TypeScript };
 inline CallResultFamily callResultFamilyOf( Lang l ) noexcept
 {
@@ -2230,9 +2230,13 @@ static_assert( sizeof( Binding ) == 9 * sizeof( std::uint32_t ), "Binding grew: 
 //                  a bare `x.foo()` never manufactures an FFI edge. (Not itself an alias edge.)
 //   Jni          — decoded in buildGraph from a `Java_pkg_Cls_method` def name (no ingest capture); not
 //                  stored here.
-enum class BindKind : std::uint8_t { Pybind, ExternC, CtypesHandle };
+//   TorchOp      — a PyTorch custom-op registration inside a `TORCH_LIBRARY*( ns, m ) { … }` block:
+//                  `m.def( "op(…) -> …", &target )` / `m.impl( "op", [key,] TORCH_BOX( &target ) )`. aliasName
+//                  is "ns::op" (the library namespace, TORCH_EXTENSION_NAME read as `_C`, then the op name);
+//                  a Python `torch.ops.<ns>.<op>( … )` call names exactly that key. Sound (explicit).
+enum class BindKind : std::uint8_t { Pybind, ExternC, CtypesHandle, TorchOp };
 // The number of BindKind enumerators — the bound readFfi validates a cached kind byte against (see kSymKindCount).
-inline constexpr std::size_t kBindKindCount = static_cast<std::size_t>( BindKind::CtypesHandle ) + 1;
+inline constexpr std::size_t kBindKindCount = static_cast<std::size_t>( BindKind::TorchOp ) + 1;
 static_assert( enumCountIsExact<BindKind, kBindKindCount>(), "kBindKindCount must name the LAST BindKind enumerator — move it with the append" );
 
 struct BindingAlias
@@ -2240,7 +2244,7 @@ struct BindingAlias
     std::uint32_t fileId  = 0;                  // the file the binding declaration lives in (restamped on cache load)
     BindKind      kind    = BindKind::Pybind;
     bool          lowConf = false;              // a name-pattern guess (ExternC/ctypes) → honesty flag on the edge
-    std::string   aliasName;                    // foreign-visible name (pybind "name"); or the ctypes handle var
+    std::string   aliasName;                    // foreign-visible name (pybind "name"; TorchOp "ns::op"); or the ctypes handle var
     std::string   targetName;                   // C/C++ symbol final-segment name (`cpp_fn`, `method`); "" for CtypesHandle
     std::string   targetScope;                  // C/C++ symbol scope (`T` for `&T::method`); "" if none
 };
@@ -2535,6 +2539,8 @@ struct FileHealth
                                       // errBytes above always describe the parse extraction actually read.
     std::uint32_t useBoundsBlanked = 0;   // its Rust layer (src/rustusebounds.h): precise-capturing use<..> bounds
                                           // blanked for the ADOPTED parse; 0 ⇒ the first parse was kept
+    std::uint32_t minifiedLineBytes = 0;   // MINIFIED-LEX: bytes on the file's minified lines (ingest_crawl.h minifiedLineSpans): long,
+                                           // packed code, its string literals and comments set aside. ingest.h hasMinifiedLines / isMinifiedHealth
 
     bool operator==( const FileHealth& ) const noexcept = default;   // the parse pool's "blob already holds this record" test
 };
@@ -2577,6 +2583,21 @@ struct MemoryStop
         byPressure = byPressure || why == DisclosureWhy::CrawlUnderPressure || why == DisclosureWhy::ParseUnderPressure;
     }
     [[nodiscard]] bool isSet() const noexcept { return phase != Phase::None; }
+};
+
+// MINIFIED-NEUTRAL (owner 12-08, option B): the BM25 corpus statistics of the definitions the minified-line prune dropped
+// (ingest_parsepool.h pruneMinifiedLineFacts), one row per file that dropped any. The defs stay out of the index, the graph and
+// every answer; their count, their summed document length and the document frequency of every subtoken they carried still
+// enter --for's statistics (lexical.h tallyPrunedLex), so the ranking is what it was with them indexed.
+struct PrunedLexStats
+{
+    std::uint32_t              fileId     = 0;
+    std::uint32_t              defCount   = 0;   // the dropped defs: each one a document of the BM25 corpus
+    std::uint64_t              dlWeighted = 0;   // their summed document length: name (x3) + doc comment (x2) + body (x1) subtokens
+    std::vector<std::uint64_t> tokenHashes;      // ascending: every subtoken hash any of them carries in its name, doc or body
+    std::vector<std::uint32_t> tokenDfs;         // parallel: how many of them carry it (a document frequency)
+
+    bool operator==( const PrunedLexStats& ) const noexcept = default;
 };
 
 struct RustCrateRoots;   // resolve.h — IngestResult::rustCrateRoots holds one
@@ -2655,10 +2676,14 @@ struct IngestResult
     //    when hasLexStats is false (lean ingest, multi-root merge, stub) the scan path runs unchanged.
     bool                       hasLexStats = false;
     std::vector<std::uint32_t> lexTokenRowOffsets;   // size symbols.size()+1 — CSR row bounds (32-bit ids)
-    std::vector<std::uint64_t> lexTokenHashes;       // sorted ascending within each symbol's row
-    std::vector<std::uint32_t> lexTokenTfs;          // weighted tf, parallel to lexTokenHashes
+    // OPENCLAW-SNAP memory: a row entry is a 4 B index into ONE sorted dictionary of the distinct subtoken hashes, not the 8 B hash
+    // itself (22 M entries on a 66k-file tree: 88 MB less). The dictionary is ascending, so ascending ids are ascending hashes.
+    std::vector<std::uint64_t> lexTokenDict;         // every distinct subtoken hash the rows hold, ascending (lexindex.h lexTokenIdOf)
+    std::vector<std::uint32_t> lexTokenIds;          // per entry: its hash's index in lexTokenDict; ascending within each symbol's row
+    std::vector<std::uint32_t> lexTokenTfs;          // weighted tf, parallel to lexTokenIds
     std::vector<std::uint32_t> lexDocBodyDl;         // size symbols.size() — weighted doc+body token count
     std::vector<std::uint64_t> lexFileSig;           // size files.size()×kLexFileSigWords — B0.1 file Bloom
+    std::vector<PrunedLexStats> prunedLex;           // MINIFIED-NEUTRAL: per file that dropped minified-line defs, ascending fileId
 
     // ── Multi-root workspace identity — ALL EMPTY on a single-root run (the
     //    byte-identity quarantine: every consumer guards on emptiness). Populated ONLY by
@@ -2881,32 +2906,6 @@ inline std::size_t macroBlankedFileCount( const IngestResult& ing ) noexcept
     return std::size_t( std::ranges::count_if( ing.fileHealth, isMacroBlankedHealth ) );
 }
 
-// The macro-edges round's honesty post-pass: a call-SHAPED reference (bare name, no receiver, no explicit
-// qualifier) whose name UNIQUELY names an indexed C-family `#define` (see the uniqueness guard in the
-// function body) is re-tagged RefRole::Macro, so no surface labels such an expansion role="call". Runs
-// over the ASSEMBLED corpus — a per-file parse (and
-// therefore the per-file cache record, which stores role=Call) cannot know another file's #defines — at
-// BOTH ingest exits: the end of ingest() and the end of mergeWorkspaceIngests (a macro defined in one root,
-// invoked from another). Idempotent and deterministic (one ordered pass, membership in a name set built
-// from ing.symbols in id order). Restricted to C-family on BOTH sides: only C-family grammars have
-// `#define`, and a same-named Python/JS call must not inherit a macro tag it cannot mean.
-inline bool macroRefLang( Lang lang ) noexcept
-{
-    switch( lang )
-    {
-        case Lang::Cpp:
-        case Lang::C:
-        case Lang::ObjC:
-        {
-            return true;   // the grammars that have `#define` (ingest.cpp constCaptureNeedsScreamingGate's shape)
-        }
-        default:
-        {
-            return false;
-        }
-    }
-}
-
 // The UNIQUENESS GUARD's evidence (verifier collision refutation, round A5 fix): per C-family symbol
 // name, bit 1 = an indexed macro def carries it, bit 2 = a NON-macro def (a real function, method, class
 // ctor, or a callable var) carries it too. Only a name whose flags are EXACTLY 1 is "uniquely a macro".
@@ -2921,7 +2920,7 @@ inline MacroNameScan scanMacroNames( const IngestResult& ing )
     MacroNameScan scan;
     for( const Symbol& s : ing.symbols )
     {
-        if( macroRefLang( s.lang ) )
+        if( langFacts( s.lang ).preprocessorDefine )
         {
             const char bit = ( s.kind == SymKind::Macro ) ? char( 1 ) : char( 2 );
             scan.flags[ s.name ] = char( scan.flags[ s.name ] | bit );
@@ -2931,6 +2930,15 @@ inline MacroNameScan scanMacroNames( const IngestResult& ing )
     return scan;
 }
 
+// The macro-edges round's honesty post-pass: a call-SHAPED reference (bare name, no receiver, no explicit
+// qualifier) whose name UNIQUELY names an indexed C-family `#define` (see the uniqueness guard in the
+// function body) is re-tagged RefRole::Macro, so no surface labels such an expansion role="call". Runs
+// over the ASSEMBLED corpus — a per-file parse (and
+// therefore the per-file cache record, which stores role=Call) cannot know another file's #defines — at
+// BOTH ingest exits: the end of ingest() and the end of mergeWorkspaceIngests (a macro defined in one root,
+// invoked from another). Idempotent and deterministic (one ordered pass, membership in a name set built
+// from ing.symbols in id order). Restricted to C-family on BOTH sides: only C-family grammars have
+// `#define` (LangFacts::preprocessorDefine), and a same-named Python/JS call must not inherit a macro tag it cannot mean.
 inline void retagMacroCallReferences( IngestResult& ing )
 {
     // UNIQUENESS GUARD (verifier collision refutation, round A5 fix): the retag has NO visibility model —
@@ -2951,7 +2959,7 @@ inline void retagMacroCallReferences( IngestResult& ing )
         {
             continue;
         }
-        if( r.recv != RecvKind::None || !r.qualifier.empty() || !macroRefLang( r.lang ) )
+        if( r.recv != RecvKind::None || !r.qualifier.empty() || !langFacts( r.lang ).preprocessorDefine )
         {
             continue;   // a receiver-qualified or scope-qualified call cannot be a macro invocation
         }
@@ -3175,8 +3183,7 @@ inline void suppressShadowedReferences( IngestResult& ing )
         if( isVar )
         {
             // braced push_back, NOT emplace_back( a, b ): a PARENTHESIZED aggregate initialization needs
-            // P0960, which Clang gained in 20 — CI's Xcode 15.4 toolchain would reject it. Same reason
-            // ingest.cpp's LexPair rows are braced; see the note beside that push_back.
+            // P0960, which Clang gained in 20 — CI's Xcode 15.4 toolchain would reject it.
             ev.varSpans[ key ].push_back( VarSpan{ b.spanStart, b.spanEnd } );
         }
         else

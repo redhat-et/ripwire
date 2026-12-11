@@ -34,6 +34,7 @@
 #include "forpagebudgetswitch.h" // rw::pagebudget::defaultPageBudgetName — the pagebudget= of --version
 #include "forbodiesform.h" // rw::bodyptr::kBodiesInline / kBodiesPointer — --bodies='s closed set (NB1)
 #include "infra/os.h"   // rw::os::normalize_path_arg — path-valued arguments take the program's path spelling at intake
+#include "infra/sizeparse.h"
 #include "rootguard.h"  // rw::noProjectRootReason — #350 layer 1: a run with no root, from a home/system directory
 
 namespace rw
@@ -671,23 +672,7 @@ inline bool parsePosInt( const char* s, int& out ) noexcept
     return true;
 }
 
-// like parsePosInt but 0 is VALID (for --offset=0 = "from the start"). Rejects empty / non-numeric /
-// negative / overflow. Kept separate so --limit / --top-k stay strictly positive (0 = "emit all" trap).
-inline bool parseNonNegInt( const char* s, int& out ) noexcept
-{
-    if( s[0] < '0' || s[0] > '9' )
-    {
-        return false; // reject "-1"/"" (strtol would wrap/accept)
-    }
-    char*      end = nullptr;
-    const long v   = std::strtol( s, &end, 10 );
-    if( end == s || *end != '\0' || v < 0 || v > 1000000000 )
-    {
-        return false;
-    }
-    out = int( v );
-    return true;
-}
+// parseNonNegInt (0 is valid, for --offset=0) lives in infra/sizeparse.h beside its u64 twin parsePosU64.
 
 // §A10.2 — WHY a --limit/--offset value was refused, not just THAT it was. Both flags used to answer every
 // bad value with the same one-liner, and for an out-of-range value that sentence is simply untrue:
@@ -769,71 +754,6 @@ inline void refuseEmptyValue( std::string_view flag, const char* needs, const ch
     rw::emitTo( stderr, "ripwire: {}= is empty — it needs {}, e.g. {}\n", std::string_view( bare.data(), bare.size() ), needs, example );
 }
 
-// parse a NUL-terminated "...=<u64>" value tail with the same reject rules as parsePosInt: empty /
-// non-numeric / signed / zero / overflow (so `--pack-budget-bytes=-1` no longer wraps to 2^64-1 and
-// `=abc` no longer silently becomes 0). First char must be a digit — strtoull would accept "-1" by wrapping.
-inline bool parsePosU64( const char* s, std::size_t& out ) noexcept
-{
-    if( s[0] < '0' || s[0] > '9' )
-    {
-        return false;
-    }
-    char* end = nullptr;
-    errno     = 0;
-    const unsigned long long v = std::strtoull( s, &end, 10 );
-    if( end == s || *end != '\0' || v < 1 || errno == ERANGE )
-    {
-        return false;
-    }
-    out = std::size_t( v );
-    return true;
-}
-
-// parse a "...=<u64>[K|M|G]" BYTE-SIZE value: an optional single-char suffix (case-insensitive, powers of
-// 1024, a trailing "B" tolerated so "10MB" works) scales the number; a bare number is bytes. Same reject
-// rules as parsePosU64 (empty / signed / zero / bad-suffix / overflow). Used by --max-file-size.
-inline bool parseByteSize( const char* s, std::size_t& out ) noexcept
-{
-    if( s[0] < '0' || s[0] > '9' )
-    {
-        return false;
-    }
-    char* end = nullptr;
-    errno     = 0;
-    const unsigned long long v = std::strtoull( s, &end, 10 );
-    if( end == s || v < 1 || errno == ERANGE )
-    {
-        return false;
-    }
-
-    std::size_t mult = 1;
-    if( *end != '\0' )                                        // an optional K/M/G scale suffix
-    {
-        switch( *end )
-        {
-            case 'k': case 'K': mult = 1024ull;                    break;
-            case 'm': case 'M': mult = 1024ull * 1024;             break;
-            case 'g': case 'G': mult = 1024ull * 1024 * 1024;      break;
-            default:            return false;
-        }
-        ++end;
-        if( *end == 'b' || *end == 'B' )
-        {
-            ++end; // tolerate the "B" of KB/MB/GB
-        }
-        if( *end != '\0' )
-        {
-            return false;
-        }
-    }
-    if( v > static_cast<unsigned long long>( SIZE_MAX / mult ) )
-    {
-        return false; // overflow guard
-    }
-    out = std::size_t( v ) * mult;
-    return true;
-}
-
 // #350: the memory guard's limit — parseByteSize's grammar, and never below the 64 MiB floor (memguard::kFloorBytes,
 // restated here because cli.h does not include the guard): `--max-memory=512` meant 512M, and obeying it would stop
 // every run at once. Shared by the flag and by RIPWIRE_MAX_MEMORY (main.cpp), so the two refuse the same values.
@@ -889,7 +809,7 @@ inline constexpr char kHelpHead[] =
         "ripwire — the \"ripgrep of AI context\": parse a codebase, rank symbols by Personalized PageRank,\n"
         "stream a deterministic minified XML map to stdout. Zero runtime deps. Languages: C++, C, ObjC/ObjC++,\n"
         "Metal (MSL, .metal — C++ grammar), CUDA (.cu/.cuh — tree-sitter-cuda, <<<>>> launches are call edges),\n"
-        "Python, TypeScript (.ts/.tsx/.mts/.cts; .astro frontmatter), JavaScript, Java, Ruby, PHP (.php/.phtml), Lua, Elixir (.ex/.exs), Dart (.dart), Kotlin (.kt), Clojure (.clj/.cljs/.cljc/.bb), Bash, Go, Rust, Swift, C#,\n"
+        "Python, TypeScript (.ts/.tsx/.mts/.cts; .astro frontmatter), JavaScript, Java, Ruby, PHP (.php/.phtml), Lua, Elixir (.ex/.exs), Dart (.dart), Kotlin (.kt), Clojure (.clj/.cljs/.cljc/.bb), Smali (.smali), Bash, Go, Rust, Swift, C#,\n"
         "GDScript (.gd — Godot; .tscn/.tres/.gdshader are NOT indexed);\n"
         "JSON, TOML, YAML (config keys); Protocol Buffers (.proto — message/enum/oneof/service/rpc/enum value definitions, no call edges);\n"
         "Markdown (.md/.markdown — headings are section symbols with spans).\n\n"
@@ -1986,11 +1906,11 @@ inline constexpr char kHelpHead[] =
         "                               — pair with --test-gate. Each kind is measured against the baseline (complexity/verbosity/nesting/params/dup/dead/api-surface + error-masking/short-horizon-churn/new-clone-of-reused-helper + placeholder + defect-shape + tangle + coupling at class/file/dir + super-linear, report-only + perf-shape, hints);\n"
         "                               every finding is classified by ORIGIN: a symbol that EXISTED at the baseline and got worse (preexisting-worse=\"N\", no attribute on the row) vs one that exists only\n"
         "                               because the code is NEW (new-symbol=\"N\", origin=\"new-symbol\" on the row). A small numeric delta is additionally sev=\"minor\". EXIT 2 ONLY on a major AND unacked row that is\n"
-        "                               preexisting-worse, defect-shape format-arity (any origin), a new function at the ceiling or a tangled new one, or a coupling facet=\"new-cycle\" row unless every file the change put in the cycle is test code — the gating=\"N\" header count. New-symbol rows are still PRINTED (they are the debt you are adding — read them);\n"
-        "                               new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling (4x the bar: ccx 60 or 240 lines,\n"
+        "                               preexisting-worse, defect-shape format-arity (any origin) or npos-wrap/unsigned-wrap (in a changed function), a new function at the ceiling or a tangled new one, or a coupling facet=\"new-cycle\" row unless every file the change put in the cycle is test code — the gating=\"N\" header count. New-symbol rows are still PRINTED (they are the debt you are adding — read them);\n"
+        "                               new-symbol rows never gate, except defect-shape format-arity/npos-wrap/unsigned-wrap, a new function at the ceiling (4x the bar: ccx 60 or 240 lines,\n"
         "                               not a moved body, not test code, ceiling= on the row) and a new one at tangle 6 or more (not moved, not test code); exit 0 means\n"
         "                               no unacked, in-scope row gated over the kinds the answer ran, not \"clean\": minor rows and the other new-symbol rows still print. Clone kinds classify by member set (new-symbol only if EVERY member is new); short-horizon-churn is preexisting\n"
-        "                               by construction. LIMIT: origin is canonId (path::scope::name) identity; a function RENAMED or MOVED with its body unchanged (whitespace and its own name aside: one body that left its key, matched to one new key) keeps its identity and the move reports nothing (and a file rename git recorded keeps each symbol in it under its own name, twins and changed bodies included), while one whose body also changed reads as new and gates only as a new function does (a defect-shape format-arity row, the ceiling, or tangle 6 or more);\n"
+        "                               by construction. LIMIT: origin is canonId (path::scope::name) identity; a function RENAMED or MOVED with its body unchanged (whitespace and its own name aside: one body that left its key, matched to one new key) keeps its identity and the move reports nothing (and a file rename git recorded keeps each symbol in it under its own name, twins and changed bodies included), while one whose body also changed reads as new and gates only as a new function does (a defect-shape format-arity, npos-wrap or unsigned-wrap row, the ceiling, or tangle 6 or more);\n"
         "                               a function over the ccx or line bar, or one tangle can rate at 6 or more, whose body moved with a small edit (a clone-sketch match to a body that left its key) reads origin=\"moved\" and never gates.\n"
         "                               error-masking = a NEW empty/pass/comment-only handler, or log-only (a broad handler whose body only logs and never names the error) or rethrow-only (the sole\n"
         "                               handler re-throws it unchanged); those two gate only where their precision was measured (Python) and are sev=\"minor\" in every other language.\n"
@@ -2022,10 +1942,15 @@ inline constexpr char kHelpHead[] =
         "                               itself or with the tree's string array of those names; the row carries why=), borrowed-verdict (a Bash\n"
         "                               test script reporting a verdict through `cmd && ok \"…\" || no \"…\"` on ONE line, where the `||` fires when\n"
         "                               the PASS reporter itself returns non-zero, so a failed write of the PASS line prints FAIL for an arm that\n"
-        "                               passed; the wrapped spelling is the same construct and deliberately not a row) and silent-cap (a C++ loop\n"
+        "                               passed; the wrapped spelling is the same construct and deliberately not a row), silent-cap (a C++ loop\n"
         "                               or walk that stops at a constant limit with no flag, count or total beside it and no other function naming\n"
-        "                               the limit; the row carries why=; about six of its rows in ten are real). EVERY SHAPE BUT format-arity is\n"
-        "                               report-only and always sev=\"minor\"; format-arity gates on any origin, as its own clause above says.\n"
+        "                               the limit; the row carries why=; about six of its rows in ten are real), npos-wrap (C++ `x.find( c ) + K` -\n"
+        "                               find, rfind or a find_*_of - with no npos test of that value earlier in the function), npos-stored\n"
+        "                               (`p = x.find( c ); … p + K` with p never compared earlier) and unsigned-wrap (C++ `n-- > 0` / `n-- == 0` on\n"
+        "                               a counter the function declares unsigned); the three rows' p= is the site. EVERY SHAPE BUT format-arity,\n"
+        "                               npos-wrap and unsigned-wrap is report-only and always sev=\"minor\"; format-arity gates on any origin, as\n"
+        "                               its own clause above says; npos-wrap and unsigned-wrap gate in a changed function (one the change added or\n"
+        "                               edited) and are sev=\"minor\" elsewhere: both wraps are defined, but -fsanitize=integer traps them.\n"
         "                               A site is new only when its text occurs more often than in the baseline: a moved one is not.\n"
         "                               api-surface = the public contract a change can break: a C/C++/Objective-C header (and CUDA .cuh), a Metal kernel/vertex/fragment\n"
         "                               function, a Python name with no leading _ (only __all__'s names when a module has one literal list), a TS/JS export (or CommonJS\n"
@@ -2087,7 +2012,7 @@ inline constexpr char kHelpHead[] =
         "                               IT IS A DELTA, NEVER A LEVEL: a unit you edit without changing its size, complexity or parameter count sits in the same bin with the same volume on both sides and contributes NOTHING. Touching bad code is not punished, deliberately, because a gate that punishes it is a gate people route around.\n"
         "                               dmm=\"UNAVAILABLE\" means good+bad was 0 (a rename, a literal edit, a comment reflow): the change is outside what the model measures. That is NEVER to be read as 1.000 or 0.000, and reason= says which case it was. Same token per property.\n"
         "                               VOLUME IS PHYSICAL LINE SPAN (size_metric=\"physical-loc\"), where the reference implementation uses non-comment non-blank lines, so a heavily commented unit crosses the size threshold here earlier. NO THRESHOLD, NO VERDICT, ALWAYS EXIT 0.\n"
-        "    --quality-ack[=REASON]     the ratchet: accept findings at today's size, and one that grows gates again (--ack-only=gating)\n"
+        "    --quality-ack[=REASON]     the ratchet: accept findings at today's size; one that grows gates again (or --ack-only=ID|gating)\n"
         "                               accept the current findings into .ripwire_quality_acks (per-finding ratchet): re-runs suppress them honestly (acked=\"N\") until one WORSENS past its acked size.\n"
         "                               =REASON implies the --quality-delta report it acks; the reason-less spelling needs --quality-delta\n"
         "                               beside it (refused alone). An ack with 0 findings to accept writes nothing and says so.\n"
@@ -2098,7 +2023,7 @@ inline constexpr char kHelpHead[] =
         "                               change silently accepts the rest — how a ratchet turns into a rubber stamp. Prefer\n"
         "                               the facet: --ack-only=contract-change acks the deliberate arity changes WITHOUT the\n"
         "                               never-gating api-surface new-symbol rows; a defect-shape facet (format-arity,\n"
-        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, silent-cap) selects that shape alone:\n"
+        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, silent-cap, npos-wrap, npos-stored, unsigned-wrap) selects that shape alone:\n"
         "                               a token that IS a facet name (one of those, contract-change, new-symbol) matches the facet exactly, never a\n"
         "                               kind or a canonical id that holds it (src/silent-cap.cpp); any other token is a substring. Matching nothing refuses (exit 1) rather\n"
         "                               than falling back to acking everything. Whatever you leave unacked stays visible.\n"
@@ -2879,11 +2804,14 @@ inline constexpr char kHelpTail[] =
         "                               vouch for. <f p= why= bytes=/> per DROPPED file: why=oversize (limit= names the ceiling\n"
         "                               — --max-file-size, or the fixed .json/.yaml config ceilings it does not raise),\n"
         "                               why=excluded (--exclude hit), why=unsupported-ext (ext= has no grammar in this build —\n"
-        "                               the class that hides a whole LANGUAGE). <h p= why= err= err_ratio= ws_freq=/> per\n"
-        "                               INDEXED-but-suspect file, nothing dropped: why=degraded-parse (the parse holds\n"
-        "                               ERROR/MISSING nodes — a parser-state fact, never a syntax verdict) and/or\n"
-        "                               why=minified-suspect (ws_freq under 0.070 over the leading 4KB). <e x= files=/> per\n"
-        "                               unindexed extension — what the map header rolls up as unindexed=. <lang n= files=\n"
+        "                               the class that hides a whole LANGUAGE). <h p= why= err= err_ratio= ws_freq= min_bytes=/>\n"
+        "                               per INDEXED-but-suspect file: why=degraded-parse (the parse holds ERROR/MISSING nodes — a\n"
+        "                               parser-state fact, never a syntax verdict; nothing dropped) and/or why=minified-suspect\n"
+        "                               (min_bytes= bytes sit on minified lines: 1000 B or more of code under 7 % whitespace,\n"
+        "                               string and regex literals and comments aside, code files only; on those lines only, nested\n"
+        "                               definitions and references are not indexed; the file stays listed and searchable).\n"
+        "                               <e x= files=/> per unindexed extension — what the map header rolls up as unindexed=.\n"
+        "                               <lang n= files=\n"
         "                               symbols=/> per LANGUAGE this build DID extract from — the mirror of unindexed= (which\n"
         "                               names what it could NOT read at all); sorted files DESC then name ASC, absent means the\n"
         "                               language contributed nothing, never a printed zero; files= is a floor (a file with zero\n"

@@ -47,6 +47,10 @@
 // selector (its importers are one hop of imports; "which tests to run" needs the importers' importers, and L4 hono-20 / textual-20
 // would stop short), never at K = 0. A by-name row (via="name") is a possible extra, not a missing one: it does not veto a COVERAGE
 // claim. Nothing is dropped: counts_floor= and the gauges stay true of every hop past K.
+// VALUE-REF-STOP (#1027): when of= or a REACHED function is used as a value (the verb's cut_at_value_ref=, valuerefs.h), a caller
+// running it through a table, field or argument is missing from the reach (Go `operations[m](…)` running setlk, which reaches
+// overlap). No coverage claim then: stop= names the cut and continues at --callers on it (impactValueCutClause), unless another
+// gap vetoes the page (kImpactCutVetoAttrs).
 //
 // SWITCHES. Each row reads its own switch (each card ships its own OFF arm). On by default (owner rule: the sealed verdict runs on the
 // lane branch, default ON ships in the same PR). --lookup-stop=off / RIPWIRE_LOOKUP_STOP=0 turns the lookup rows off,
@@ -99,6 +103,12 @@ inline constexpr std::string_view kGrepOwnNext[] = { "--grep=" };
 // defs_listed= (definitions outside the rows), reaches_hedged= (the slot ring beside reaches=), ring_cut=.
 inline constexpr std::string_view kImpactVetoAttrs[] = {
     "declined_calls", "value_refs", "impls", "declined_iface", "pattern_dispatch", "slot_calls", "unproven_defs", "defs_listed",
+    "reaches_hedged", "ring_cut", "selector",
+};
+// VALUE-REF-STOP: the vetoes of the cut page (impactValueCutClause) — every other gap still keeps the page plain; value_refs= (of= is
+// used as a value) is the cut itself, named.
+inline constexpr std::string_view kImpactCutVetoAttrs[] = {
+    "declined_calls", "impls", "declined_iface", "pattern_dispatch", "slot_calls", "unproven_defs", "defs_listed",
     "reaches_hedged", "ring_cut", "selector",
 };
 
@@ -237,6 +247,15 @@ inline std::size_t eraseAttr( std::string& doc, std::size_t begin, std::size_t e
         .append( std::to_string( listed ) ).append( " of " ).append( rw::attrOf( files, "files" ) ).append( kBandSuffix );
 }
 
+// VALUE-REF-STOP (#1027): the impact row's cut page. The verb's cut_at_value_ref=F says the radius stops at F, a function used as a
+// value (of= itself or a reached one): no coverage claim then; the clause names F and the callers verb whose vr rows continue it.
+[[nodiscard]] inline std::string impactValueCutClause( std::string_view open )
+{
+    using namespace rw::exploratorystop;
+    const std::string_view f = rw::attrOf( open, "cut_at_value_ref" );
+    return f.empty() ? std::string() : std::string( kValueCutPrefix ).append( f ).append( kValueCutMid ).append( f ).append( kValueCutSuffix );
+}
+
 }   // namespace detail
 
 // ONE ANSWER CLASS's stop page: the root element it is served under, the clause (empty: not proven whole, no stop page), and the root
@@ -262,6 +281,9 @@ struct StopRule
     // When non-empty, `dropped`'s next= goes only when it starts with one of these (it continues this class's own search); a next=
     // naming another verb stays. Empty: next= in `dropped` goes whatever it names.
     std::span<const std::string_view> ownNext = {};
+    // A walk that stops at a named cut says so in place of `clause` (empty: no cut), under its own vetoes (VALUE-REF-STOP).
+    std::string ( *cutClause )( std::string_view open ) = nullptr;
+    std::span<const std::string_view> cutVetoes = {};
 };
 
 // The lookup classes (S4) and the exploratory ones (EXPLORATORY-STOP).
@@ -270,8 +292,19 @@ inline constexpr StopRule kStopRules[] = {
     { "defs",    &detail::defsClause,    detail::kNextDropped,    detail::kLookupVetoAttrs, &lookupRowsOn, kStopReading },   // where-defined, the defs verb (direct or routed)
     { "grep",    &detail::grepClause,    detail::kNextDropped,    detail::kLookupVetoAttrs, &lookupRowsOn, kStopReading, detail::kGrepOwnNext },   // find-literal, the grep verb (direct or routed)
     { "impact",  &detail::impactClause,  {},                      detail::kImpactVetoAttrs, &exploratoryRowsOn,
-      rw::exploratorystop::kStopReading },   // blast-radius / change-risk, the impact verb (direct or routed)
+      rw::exploratorystop::kStopReading, {}, &detail::impactValueCutClause, detail::kImpactCutVetoAttrs },   // blast-radius / change-risk, the impact verb (direct or routed)
 };
+
+// A rule's stop= text for the answer `body` (from the root element on) with root open tag `open`: the cut page when the rule names a
+// cut and the answer carries one, else the rule's clause; each under its own vetoes. Empty: no stop page.
+[[nodiscard]] inline std::string stopClauseOf( const StopRule& rule, std::string_view body, std::string_view open )
+{
+    if( std::string cut = rule.cutClause != nullptr ? rule.cutClause( open ) : std::string(); !cut.empty() )
+    {
+        return detail::vetoedBy( open, rule.cutVetoes ) ? std::string() : cut;
+    }
+    return detail::vetoedBy( open, rule.vetoes ) ? std::string() : rule.clause( body, open );
+}
 
 // The rule whose root element `doc` (a rendered answer) is served under, else nullptr.
 [[nodiscard]] inline const StopRule* stopRuleOf( std::string_view doc ) noexcept
@@ -291,7 +324,7 @@ inline bool applyStopPage( std::string& doc, const StopSwitches& sw )
     }
     const CompactRootInfo  root   = findCompactRoot( doc );
     const std::string_view open   = std::string_view( doc ).substr( root.openBegin, root.openEnd - root.openBegin );
-    const std::string      clause = detail::vetoedBy( open, rule->vetoes ) ? std::string() : rule->clause( std::string_view( doc ).substr( root.openBegin ), open );
+    const std::string      clause = stopClauseOf( *rule, std::string_view( doc ).substr( root.openBegin ), open );
     if( clause.empty() )
     {
         return false;

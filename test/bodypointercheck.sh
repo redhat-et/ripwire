@@ -168,8 +168,10 @@ def matches(ptr, twin, root=None):
     if twin[3].get(b"scrubbed"): return True   # the twin's text is lossy (invalid UTF-8 or C0 scrubbed): its line count is what can match
     if len(want) == 1:
         return want[0] in got[0]   # a one-line body: the definition's text within its line
-    # the first line may be served without its indent, the last may end before the line does (a `;` or comment after the span)
-    return (got[0] == want[0] or got[0].lstrip() == want[0]) and got[1:-1] == want[1:-1] and got[-1].startswith(want[-1])
+    # the first line may be served from the span's start column (without its indent, or after code on that line: a Lua function in
+    # a table field serves the table constructor, `local handlers = {` read from its `{`), the last may end before the line does (a
+    # `;` or comment after the span)
+    return (got[0] == want[0] or (want[0] != b"" and got[0].endswith(want[0]))) and got[1:-1] == want[1:-1] and got[-1].startswith(want[-1])
 def has_root_attr(doc, k): return (b" " + k + b'="') in doc[:doc.index(b">")] if doc.startswith(b"<ctx") else False
 def est(doc):
     m = re.search(rb' est_tokens="(\d+)"', doc[:doc.index(b">")]) if doc.startswith(b"<ctx") else None

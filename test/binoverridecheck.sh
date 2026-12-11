@@ -75,6 +75,7 @@ EXEMPT = {
     "meterdisclosurecheck.sh":   "runs skills/install.sh's --hook banner and asserts what it discloses about the substitution meter; the subject is banner TEXT, so BIN is bound for interface uniformity and never executed (verified by reading the gate)",
     "benchxmlpathcheck.sh":      "drives bench/*.py readers (run_arb, tgrep-h2h arms, tokenaudit sweep) against a FAKE ripwire script it writes itself, so the ripwire binary under test is never bound or executed -- the file contains neither RIPWIRE_BIN nor $BIN (verified by reading it), so (2b)'s static tell needs no exemption row for it beyond this one, the same shape as skipclassifycheck below (#719)",
     "adaptivecutshapecheck.sh":  "compiles an isolated $CXX probe .cpp; never invokes build/ripwire",
+    "identpartscheck.sh":        "compiles an isolated $CXX probe .cpp against src/foranswerfirst.h (wordParts); never invokes build/ripwire (its header says BIN is ignored)",
     "aiderbytescheck.sh":        "pure-python test of bench/headtohead/r4-2026-08-06/r4_worker.py's aider byte-count wiring; no ripwire binary invocation",
     "argvdiffcheck.sh":          "sanctioned skip fires BEFORE the RIPWIRE_BIN guard, gated on a second env var (RIPWIRE_BASE) neither pargates.py nor regression.sh ever sets; independent of RIPWIRE_BIN/broken-binary state, and already asserted intentional by gateexitcheck.sh arm (D)",
     "nodekindcheck.sh":         "compiles an isolated $CXX harness against src/infra/nodekind.h (plus two mutated copies of that header) and greps the git-tracked walk sections; the subject is a header-inline function and the source that calls it, so no ripwire binary is bound or executed at all",
@@ -248,8 +249,17 @@ try:
 except ( OSError, ValueError, AttributeError ):
     HINT = {}
 toRun.sort( key=lambda g: ( -HINT.get( g, float( "inf" ) ), g ) )
+#    POOL SIZE (2026-12-10): BINOVERRIDE_JOBS, default 2, named like GATEEXIT_JOBS and LEGENDCOV_JOBS. It was a fixed 6:
+#    six sentinel gates at once beside a build ran a 16 GB dev machine out of memory (it rebooted, 12-09). CI passes 6
+#    in .github/workflows/ci.yml, as before. Verdicts do not depend on it.
+try:
+    JOBS = max( 1, int( os.environ.get( "BINOVERRIDE_JOBS" ) or 2 ) )
+except ValueError:
+    JOBS = 2
+    no( "BINOVERRIDE_JOBS=%r is not a whole number (ran with 2 workers)" % os.environ.get( "BINOVERRIDE_JOBS" ) )
+print( "  INFO  (4) %d worker(s) (BINOVERRIDE_JOBS)" % JOBS, flush=True )
 results = {}
-with cf.ThreadPoolExecutor( max_workers=6 ) as ex:
+with cf.ThreadPoolExecutor( max_workers=JOBS ) as ex:
     for g, rc, out in ex.map( run_one, toRun ):
         results[g] = ( rc, out )
 

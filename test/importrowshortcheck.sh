@@ -19,7 +19,11 @@
 #      (lane im1-impact, test/impactfirstwindowcheck.sh): js.impact.xml and js.impact.json.golden only, their importer rows
 #      PERMUTED and nothing else — an importer holding a reached symbol now leads its path tier (declinedsites.h
 #      orderImportersByEvidence), so lib/user.js moves from last to first. Checked: the permuted golden, shortened by this
-#      gate's own rule, equals the new <impact> element, and the permuted JSON golden equals the new --json byte for byte. The comparison is over the WHOLE <impact> element, so a row that moved, a count
+#      gate's own rule, equals the new <impact> element, and the permuted JSON golden equals the new --json byte for byte.
+#      RE-PIN 2026-12-10 (train-072c, a3187b0f0 VALUE-REF-STOP #1027): the three js goldens (xml, json, columnar) gain ONE root
+#      attribute, cut_at_value_ref="build" (JSON "cut_at_value_ref":"build"), after radius_untested= and nothing else: the reached
+#      `build` is stored into module.exports (lib/user.js:12, --callers=build's <vr into="module.exports"/>), so a caller through
+#      it is not in reaches=. The importer rows, their order and every other byte are unchanged. The comparison is over the WHOLE <impact> element, so a row that moved, a count
 #      that moved, or a neighbour that moved are all the same failure.
 #   2. the --json dialect's import_reach array for the same selector, from the binary under test (a different emitter,
 #      which still spells via and lazy on every entry).

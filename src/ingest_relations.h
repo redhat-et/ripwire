@@ -3086,6 +3086,7 @@ struct ExtractShortfall
         RestUnitsCapped,          // a reST file past kMaxRestUnits or kMaxRestDepth: later units stay in the whole-file node
         MacroArgsNestedTooDeep,   // Rust macro arguments nested past kMacroArgNestingDepth: the deeper calls are not captured
         MacroTemplateArgsTooLong,   // a C++ #define body's `<..>` ran past kMacroTemplateArgsMaxBytes: a call behind it is not captured
+        SmaliMethodUnqualified,   // a smali method_definition had no enclosing class identifier: that method is not indexed
     };
     bool isShort = false;
     void disclose( DisclosureWhy ) noexcept   // every reason records the same fact

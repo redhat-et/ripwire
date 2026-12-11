@@ -45,16 +45,16 @@ revived against this residual: it counted line-match attempts BETWEEN engine cal
 answers and still bounded nothing inside one call.)
 
 **Totals are a dated snapshot.** Every total on this page (the table below, the class counts, the
-file count) is the counts snapshot taken 2026-12-07 (`docs/counts.tsv`), so two open changes that each add a
+file count) is the counts snapshot taken 2026-12-09 (`docs/counts.tsv`), so two open changes that each add a
 cap do not both rewrite the same line; the per-file tables are re-read from `src/` on every run.
 `python3 docs/counts_snapshot.py show` prints today's numbers beside these.
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 525 | 183 | 320 | **205** |
+| 532 | 187 | 322 | **210** |
 
 Plus 11 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 525 + 11 is the 536 constants this generator parses out of `src/`.
+are not counted as caps, and 532 + 11 is the 543 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **153 of 525 caps are classified
-(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 372 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **153 of 532 caps are classified
+(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 379 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -547,6 +547,14 @@ Discloses: **none**
 | `kGuardTailRows` | `24` | — | — |
 | `kGuardTailRowsBody` | `12` | — | — |
 
+### `src/forbindhop.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kBindHopRows` | `3` | — | <bind> rows per answer (a spew guard; bind_more= counts the rest) |
+
 ### `src/forbudgetfit.h`
 
 Discloses: **none**
@@ -688,9 +696,10 @@ Discloses: `capped`, `lit_capped`
 | `kForLiteralContextRows` | `2` | — | string sites outside any function served with the lines after them |
 | `kForLiteralFileMaxSegments` | `4` | — | a dotted word of this many segments or more is a key even when its last one is an extension (`envoy.filters.http.lua`) |
 | `kForLiteralMinBareCaps` | `10` | — | — |
+| `kForLiteralOtherHits` | `6` | — | comment/test/doc locations shown as a set, or left to next= |
 | `kForLiteralRankedRows` | `256` | — | source sites ordered for the rows (past it: counted in src=, not ranked) |
 | `kForLiteralRegistrationRows` | `2` | — | shape=dotted: row slots kept for quoted sites outside any function (a registration) whatever the reader count |
-| `kForLiteralSiteRows` | `8` | — | <ls> rows shown (a runaway guard: shown=/src= count, next= lists all) |
+| `kForLiteralSiteRows` | `8` | — | <ls> rows shown (a runaway guard: shown=/src= count, next= offers a grep follow-up) |
 | `kForLiteralTierFiles` | `64` | — | source hit files classified (k=); past it k="?" |
 | `kForRegLineHits` | `8` | — | shape=table: later hits on one line kept to try as a registration argument (the first is the site) |
 | `kForTableByteCap` | `40000` | — | shape=table: all its <lit> elements together, cut on a row boundary (runaway guard: a 16 KB cap loses ld-nushell-07) |
@@ -699,7 +708,7 @@ Discloses: `capped`, `lit_capped`
 | `kForTableRankedRows` | `4096` | — | shape=table: source sites read for a table row and ordered (a registry past the readers in path order must still rank first) |
 | `kForTableReaderFiles` | `16` | — | REG-READER: caller files read for them, by path (past it: readers= is a floor) |
 | `kForTableReaderRows` | `2` | — | REG-READER: <lr> reads of a subscript row's table listed (readers= counts all) |
-| `kForTableRows` | `32` | — | shape=table: <ls> rows per anchor (next= lists all) |
+| `kForTableRows` | `32` | — | shape=table: <ls> rows per anchor (next= offers a grep follow-up) |
 | `kForVerbatimMaxSites` | `3` | — | MSG-VERBATIM: a cue-less whole text with more source sites is no single message |
 
 ### `src/formanifest.h`
@@ -919,6 +928,15 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kGitWalkLogMaxBytes` | `1048576` | — | rotate the slow-walk log to .1 past 1 MiB |
 
+### `src/gomethodset.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kGoTypeParamMax` | `64` | — | a list longer than this is unread (the position byte stays printable) |
+| `kPromoteDepth` | `4` | — | embedded levels a promotion walk reads |
+
 ### `src/graph.h`
 
 Discloses: `files_capped`, `importers_capped`
@@ -929,6 +947,7 @@ Discloses: `files_capped`, `importers_capped`
 | `kImpactFileRollupCap` | `20` | — | — |
 | `kImpactTypeRollupBandMax` | `200` | — | — |
 | `kImportTierRollupDirDepth` | `2` | — | — |
+| `kJsReexportHops` | `4` | — | re-export hops an import pin follows (kPythonReexportHops' bound) |
 | `kMaxAliasDepth` | `8` | INDEXING | — |
 | `kMaxEdges` | `256` | — | total emitted edge cap |
 | `kMaxNodes` | `96` | — | total emitted node cap (§3 size caps) |
@@ -1087,6 +1106,14 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxEditDistance` | `3` | BOUNDARY | same bandwidth as didYouMean()'s symbol-name cutoff |
+
+### `src/ingest_binds.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxLinks` | `5` | — | torch . ops . ns . op . overload |
 
 ### `src/ingest_metrics.h`
 
@@ -1675,6 +1702,7 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxResolveWorkers` | `256` | — | — |
+| `kNameHistTop` | `15` | — | — |
 
 ### `src/search.h`
 
@@ -1933,6 +1961,7 @@ Discloses: `capped`
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kDeadExportedRowsShown` | `100` | — | exported rows printed (shown= capped=1; total= stays whole) |
+| `kQdVerdictContractCap` | `8` | — | a wider change is past the verdict's one-call reach: --edit-check per symbol |
 
 ### `src/warmsnap_model.h`
 

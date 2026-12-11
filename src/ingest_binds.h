@@ -1032,7 +1032,7 @@ struct SubscriptOperatorNames
     std::string_view write;   // `recv[ k ] = v`
 };
 inline constexpr SubscriptOperatorNames kSubscriptOperatorMethods[] = {
-    { Lang::Python, "__getitem__", "__setitem__" },
+    { Lang::Python, kPySubscriptRead, kPySubscriptWrite },   // model.h: isPropertyReadSite reads the same two names
     { Lang::Ruby,   "[]",          "[]=" },
 };
 
@@ -1892,6 +1892,40 @@ inline TSNode calleeAccessParent( TSNode nameNode ) noexcept
     return parent;
 }
 
+// TORCH-OP-BRIDGE (model.h kTorchOpPathMark): a Python call written `torch.ops.<ns>.<op>( … )` or through one overload,
+// `torch.ops.<ns>.<op>.<overload>( … )` (`.default`), answers "torch.ops.<ns>.<op>" — the custom op it dispatches to, which
+// graph.h binds to the C++ `TORCH_LIBRARY` registration of the same (ns, op). `access` is the call's own member access (the
+// callee's `attribute` node). Every other chain answers "": a shorter or longer one, a root that is not the identifier `torch`,
+// a link that is not a plain name (`torch.ops[ ns ]`, `getattr( torch.ops, ns )`).
+inline std::string pythonTorchOpPath( TSNode access, std::string_view src )
+{
+    constexpr std::size_t kMaxLinks = 5;   // torch . ops . ns . op . overload
+    std::array<std::string_view, kMaxLinks> links {};
+    std::size_t count = 0;
+    TSNode node = access;
+    while( kindIs( ts_node_type( node ), "attribute" ) )
+    {
+        const TSNode name = fieldChild( node, NodeField::Attribute );
+        if( count == kMaxLinks || ts_node_is_null( name ) || !kindIs( ts_node_type( name ), "identifier" ) )
+        {
+            return {};
+        }
+        links[ count++ ] = pattern::nodeText( name, src );
+        node = fieldChild( node, NodeField::Object );
+    }
+    if( count == kMaxLinks || ts_node_is_null( node ) || !kindIs( ts_node_type( node ), "identifier" ) || pattern::nodeText( node, src ) != kTorchOpRoot )
+    {
+        return {};
+    }
+    links[ count++ ] = kTorchOpRoot;
+    // links runs callee-first: [ op, ns, ops, torch ] or [ overload, op, ns, ops, torch ]
+    if( ( count != 4 && count != 5 ) || links[ count - 2 ] != "ops" )
+    {
+        return {};
+    }
+    return std::format( "{}{}.{}", kTorchOpPathMark, links[ count - 3 ], links[ count - 4 ] );
+}
+
 // P2-D RECEIVER capture: classify the call-site receiver of `recv.method()` / `recv->method()` so
 // resolve.h can narrow before the ambiguous §2a name spray. `nameNode` is the @name capture (the called
 // identifier). When it is the `.field`/`.attribute` of a member-access node, inspect that node's
@@ -1979,6 +2013,10 @@ inline RecvShape receiverOf( TSNode nameNode, Lang lang, std::string_view src )
         {
             rs.path = cppElementContainer( recvNode, src );   // `m[ k ].empty()`: the container's shape (parser version 165)
         }
+        else if( langFacts( lang ).torchOpCalls )
+        {
+            rs.path = pythonTorchOpPath( parent, src );       // `torch.ops._C.rms_norm()`: the custom op (TORCH-OP-BRIDGE)
+        }
     }
     return rs;
 }
@@ -2054,6 +2092,241 @@ inline std::optional<RawRef> subscriptOperatorRef( TSNode access, TSNode recv, s
     ENSURES( r.recv != RecvKind::None, "a subscript always has a receiver: graph.h's receiver rules read it as a member call" );
     return r;
 }
+
+// ── Property read = getter call (RefRole::Subscript; queries/python/tags.scm @reference.property) ─────────────────────────
+// PY-PROPERTY-READ: reading `recv.p` where recv's class defines `@property def p` (or `@cached_property`) RUNS that getter, so
+// the read is a call of it. The site rides the subscript role because its rule is the subscript's: graph.h takes it up as the
+// call `recv.p()` ONLY where a receiver rule proves the class (subscriptOperatorProven), and resolveworker.h then keeps only
+// the property GETTER among that call's targets (a read never runs the setter, a plain method or a field). Everything else is
+// dropped before any tally. Not a read of the value: a method call's callee (its own @reference.call), an assignment's whole
+// target (the setter runs), a `with ... as` target (the setter too), a `del` (the deleter), a target inside a multiple
+// assignment, an annotation. A compound assignment (`o.p += 1`) runs the getter first and is kept. The operator names keep
+// their own subscript meaning.
+inline std::optional<RawRef> propertyReadRef( TSNode access, TSNode recv, std::uint32_t fileId, Lang lang, std::string_view src )
+{
+    const SubscriptOperatorNames* ops = subscriptOperatorNamesOf( lang );
+    if( langFacts( lang ).propertyGetterDecorators.empty() || ops == nullptr || ts_node_is_null( access ) || ts_node_is_null( recv ) )
+    {
+        return std::nullopt;
+    }
+    const std::string_view name = nodeTextOf( fieldChild( access, NodeField::Attribute ), src );
+    if( name.empty() || name == ops->read || name == ops->write )
+    {
+        return std::nullopt;
+    }
+    const TSNode parent = parentOf( access );
+    if( !ts_node_is_null( parent ) )
+    {
+        const char* pt         = ts_node_type( parent );
+        const bool  callee     = kindIs( pt, "call" ) && ts_node_eq( fieldChild( parent, NodeField::Function ), access );
+        // `with ctx() as o.p:` stores into o.p too: the grammar wraps the whole alias in as_pattern_target (no field to check)
+        const bool  storedInto = ( ( kindIs( pt, "assignment" ) || kindIs( pt, "for_statement" ) || kindIs( pt, "for_in_clause" ) )
+                                   && ts_node_eq( fieldChild( parent, NodeField::Left ), access ) )
+                              || kindIs( pt, "as_pattern_target" );
+        if( callee || storedInto || subscriptOperatorName( access, *ops ).empty() )
+        {
+            return std::nullopt;
+        }
+    }
+    RecvShape rs = classifyReceiver( recv, lang, src, /*allowChain=*/ true );
+    if( rs.kind == RecvKind::None )
+    {
+        return std::nullopt;   // no shape a receiver rule can type: the proof could never take it up
+    }
+    RawRef r;
+    r.fileId    = fileId;
+    r.startByte = ts_node_start_byte( access );
+    r.line      = ts_node_start_point( access ).row + 1;
+    r.lang      = lang;
+    r.role      = RefRole::Subscript;
+    r.name      = name;
+    r.recv      = rs.kind;
+    r.recvVar   = rs.var;
+    r.setFieldName( std::move( rs.field ) );
+    return r;
+}
+
+// PY-PROPERTY-READ (propertyReadRef above): a Python attribute read can run only a property getter, so a read whose
+// name no `@property` / `@cached_property` def in the tree carries can never become an edge — erase it here, before the graph
+// holds it. The getter names come from the decorator value references (lean and rich both capture them). A corpus-wide
+// judgment, so ingest() runs it after saveCache, beside model.h's two shadow post-passes: the cache keeps each file's reads.
+inline void dropReadsOfNoProperty( IngestResult& ing )
+{
+    PROFILE_SCOPE_DESCRIBE( "model/property-reads: keep reads of a property getter's name" );
+    HashSet<std::string> getterNames;
+    bool                 anyRead = false;
+    for( const Reference& r : ing.references )
+    {
+        if( r.role == RefRole::Value && langFacts( r.lang ).isPropertyGetterDecorator( r.fieldName() ) )
+        {
+            getterNames.insert( r.calleeName.str() );
+        }
+        anyRead = anyRead || isPropertyReadSite( r.lang, r.role, r.calleeName.str() );
+    }
+    if( !anyRead )
+    {
+        return;
+    }
+    std::erase_if( ing.references, [ & ]( const Reference& r )
+    {
+        return isPropertyReadSite( r.lang, r.role, r.calleeName.str() ) && !getterNames.contains( r.calleeName.str() );
+    } );
+}
+
+// ── Bare raise = construction (PY-RAISE-CTOR; queries/python/tags.scm @reference.raise) ─────────────────────────────────────
+// `raise X` constructs X exactly as `raise X()` does, so the capture is recorded as that call (an ordinary role-Call reference,
+// read by readReceiverFacts like `X()`). Unlike the call form, the bare form also raises an exception INSTANCE (`raise err`), so
+// the site is kept only where the file binds the raised name at module scope: X by a class definition or an import, the `m` of
+// `raise m.X` by an import (test/raisectorcheck.sh), and no enclosing function rebinds it (a parameter, an assignment, `except E
+// as X`). A builtin (`raise ValueError`) or a name only a function binds records nothing, so no same-named class is guessed.
+
+// Does import statement `stmt` bind `head`: `import a.b` binds `a`, `import a as h` / `from p import a as h` bind `h`,
+// `from p import a` binds `a`. A from-import's module_name binds nothing.
+inline bool pyImportBindsName( TSNode stmt, std::string_view head, std::string_view src )
+{
+    const bool  fromImport = kindIs( ts_node_type( stmt ), "import_from_statement" );
+    bool        bound      = false;
+    ChildCursor cursor( stmt );
+    forEachChild( stmt, cursor.cur, [ & ]( TSNode c )
+    {
+        const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
+        if( field == nullptr || !kindIs( field, "name" ) )
+        {
+            return true;
+        }
+        const bool       aliased = kindIs( ts_node_type( c ), "aliased_import" );
+        std::string_view name    = nodeTextOf( aliased ? fieldChild( c, NodeField::Alias ) : c, src );
+        if( !aliased && !fromImport )
+        {
+            name = name.substr( 0, name.find( '.' ) );
+        }
+        bound = name == head;
+        return !bound;
+    } );
+    return bound;
+}
+
+// Does module-scope statement `stmt` bind `head`: a class definition (decorated or not; only when `classes`), or an import.
+inline bool pyStatementBinds( TSNode stmt, std::string_view head, bool classes, std::string_view src )
+{
+    if( kindIs( ts_node_type( stmt ), "decorated_definition" ) )
+    {
+        stmt = fieldChild( stmt, NodeField::Definition );
+    }
+    if( ts_node_is_null( stmt ) )
+    {
+        return false;
+    }
+    const char* t = ts_node_type( stmt );
+    if( kindIs( t, "class_definition" ) )
+    {
+        return classes && nodeTextOf( fieldChild( stmt, NodeField::Name ), src ) == head;
+    }
+    return ( kindIs( t, "import_statement" ) || kindIs( t, "import_from_statement" ) ) && pyImportBindsName( stmt, head, src );
+}
+
+// The guard containers a module-scope binding may sit in (`try: from a import X`, `if TYPE_CHECKING: ...`): the walk below
+// enters them, never a function or class body.
+inline constexpr std::string_view kPyModuleGuardNodes[] = { "if_statement", "try_statement", "block",         "elif_clause",
+                                                            "else_clause",  "except_clause", "finally_clause" };
+
+// Does `scope` (the module, or a guard container at most three levels down) bind `head` among its statements?
+inline bool pyModuleScopeBinds( TSNode scope, std::string_view head, bool classes, std::string_view src, int guardDepth )
+{
+    bool        bound = false;
+    ChildCursor cursor( scope );
+    forEachChild( scope, cursor.cur, [ & ]( TSNode c )
+    {
+        bound = isOneOf( ts_node_type( c ), kPyModuleGuardNodes ) ? guardDepth < 3 && pyModuleScopeBinds( c, head, classes, src, guardDepth + 1 )
+                                                                  : pyStatementBinds( c, head, classes, src );
+        return !bound;
+    } );
+    return bound;
+}
+
+// The parents that make an identifier a NAME BINDING of its function (a parameter, a `with` / `except` target, a tuple target),
+// and those where only one field binds (an assignment's or a loop's target, a default parameter's or a walrus's name).
+inline constexpr std::string_view kPyBindingParents[]      = { "parameters",         "typed_parameter",          "list_splat_pattern",
+                                                               "dictionary_splat_pattern", "as_pattern_target", "pattern_list",
+                                                               "tuple_pattern",      "list_pattern" };
+inline constexpr std::string_view kPyLeftBindingParents[]  = { "assignment", "augmented_assignment", "for_statement", "for_in_clause" };
+inline constexpr std::string_view kPyNameBindingParents[]  = { "default_parameter", "typed_default_parameter", "named_expression" };
+
+// Is `id` an identifier spelling `head` that binds it in its function? The kind and text tests run first: they reject nearly every node
+// of a function body, and the parent climb they spare is the dearer step.
+inline bool pyBindsNameAt( TSNode id, std::string_view head, std::string_view src ) noexcept
+{
+    if( !kindIs( ts_node_type( id ), "identifier" ) || nodeTextOf( id, src ) != head )
+    {
+        return false;
+    }
+    const TSNode parent = parentOf( id );
+    if( ts_node_is_null( parent ) )
+    {
+        return false;
+    }
+    const char* pt = ts_node_type( parent );
+    return isOneOf( pt, kPyBindingParents ) || ( isOneOf( pt, kPyLeftBindingParents ) && ts_node_eq( fieldChild( parent, NodeField::Left ), id ) )
+        || ( isOneOf( pt, kPyNameBindingParents ) && ts_node_eq( fieldChild( parent, NodeField::Name ), id ) );
+}
+
+// PY-RAISE-CTOR's per-file memo (one per captureTagsFacts pass: TagsFile::pyRaiseMemo). Every bare raise of a function asks the same two
+// questions, whose answers do not depend on where the raise sits: does this function definition bind the raised name (keyed by the
+// function's start byte and the name), and does the module bind it (keyed by the classes flag and the name)? Without the memo a
+// function of N bare raises walked its whole body N times (10 000 raises: 227 s against 0.7.1's 1.4 s).
+struct PyRaiseBindMemo
+{
+    HashMap<std::string, char> functionBinds;
+    HashMap<std::string, char> moduleBinds;
+};
+
+// The answer `compute()` gives for `key`, computed once per key in `memo`.
+template <typename Compute>
+inline bool memoizedAnswer( HashMap<std::string, char>& memo, std::string key, Compute&& compute )
+{
+    const auto [ it, inserted ] = memo.try_emplace( std::move( key ), char( 0 ) );
+    if( inserted )
+    {
+        it->second = compute() ? char( 1 ) : char( 0 );
+    }
+    return it->second != 0;
+}
+
+// Does a function enclosing `node` bind `head` itself (a parameter, an assignment, `except E as head`, a loop target)? Then a
+// `raise head` there raises that local value, whatever the module binds.
+inline bool pyEnclosingFunctionBinds( TSNode node, std::string_view head, std::string_view src, PyRaiseBindMemo& memo )
+{
+    for( TSNode up = parentOf( node ); !ts_node_is_null( up ); up = parentOf( up ) )
+    {
+        if( !kindIs( ts_node_type( up ), "function_definition" ) )
+        {
+            continue;
+        }
+        const auto walk = [ & ] { return anyChildBelow( up, /*maxDepth=*/ -1, /*namedOnly=*/ true, [ & ]( TSNode c ) { return pyBindsNameAt( c, head, src ); } ); };
+        if( memoizedAnswer( memo.functionBinds, std::to_string( ts_node_start_byte( up ) ).append( "#" ).append( head ), walk ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Keep the `raise X` / `raise m.X` capture whose @name is `name` as the call `X()`? The module test runs first: a name the module does
+// not bind (a builtin, an exception instance) needs no function walk at all.
+inline bool pyRaiseNamesModuleBinding( TSNode root, TSNode name, std::string_view src, PyRaiseBindMemo& memo )
+{
+    const TSNode           access = parentOf( name );
+    const bool             dotted = !ts_node_is_null( access ) && kindIs( ts_node_type( access ), "attribute" );
+    const std::string_view head   = nodeTextOf( dotted ? fieldChild( access, NodeField::Object ) : name, src );
+    if( head.empty() )
+    {
+        return false;
+    }
+    const auto moduleBinds = [ & ] { return pyModuleScopeBinds( root, head, /*classes=*/ !dotted, src, 0 ); };
+    return memoizedAnswer( memo.moduleBinds, std::string( dotted ? "m#" : "c#" ).append( head ), moduleBinds )
+        && !pyEnclosingFunctionBinds( name, head, src, memo );
+}
+
 
 // Java method references are not ordinary member-access nodes. The pinned grammar's first named
 // child is the receiver and deliberately uses the SAME `identifier` node for a simple type and a
@@ -4475,6 +4748,10 @@ inline TSNode calleeNameNode( TSNode call )
         {
             fn = fieldChild( fn, NodeField::Property );
         }
+        else if( kindIs( t, "attribute" ) )                                          // Python `x.m` (PY-RETURN-RECEIVERS)
+        {
+            fn = fieldChild( fn, NodeField::Attribute );
+        }
         else if( kindIs( t, "navigation_expression" ) && ts_node_named_child_count( fn ) == 2 )   // Kotlin `X.m`: its suffix
         {
             const TSNode suffix = ts_node_named_child( fn, 1 );
@@ -6111,6 +6388,147 @@ inline void capturePythonInPlaceFacts( BindCtx& cx, TSNode n, const char* t, std
         cx.binds->push_back( RawBind{ .fileId = cx.fileId, .startByte = ts_node_start_byte( body ), .lang = cx.lang, .kind = LocalBindKind::OperatorResult,
                                       .var = rw::InternedText( name ), .typeName = rw::InternedText( result ) } );
     }
+}
+
+// PY-RETURN-RECEIVERS: the ONE class a Python return annotation names, as annotatedClass reads it, after pyOptionalInner (`T | None`,
+// `Optional[ T ]`: T; a union of two classes: none). A string forward reference (`-> "T"`, `-> "m.T"`) is read by the same name;
+// any other string (`-> "T | None"`) names none. `whole`: the qualified spelling (`m.T`), else "".
+inline std::string_view pythonReturnClass( TSNode ret, std::string_view src, std::string_view& whole )
+{
+    whole = {};
+    ret   = pyOptionalInner( ret, src );
+    if( !ts_node_is_null( ret ) && kindIs( ts_node_type( ret ), "type" ) && ts_node_named_child_count( ret ) == 1 )
+    {
+        ret = ts_node_named_child( ret, 0 );
+    }
+    if( ts_node_is_null( ret ) || !kindIs( ts_node_type( ret ), "string" ) )
+    {
+        return annotatedClass( ret, src, &whole );
+    }
+    std::string_view text = nodeTextOf( ret, src );
+    if( text.size() < 3 || ( text.front() != '"' && text.front() != '\'' ) || text.back() != text.front() )
+    {
+        return {};
+    }
+    text = text.substr( 1, text.size() - 2 );
+    const bool dotted = std::ranges::all_of( text, []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' || c == '.'; } );
+    if( !dotted || text.front() == '.' || text.back() == '.' || std::isdigit( static_cast<unsigned char>( text.front() ) ) )
+    {
+        return {};
+    }
+    const std::size_t dot = text.rfind( '.' );
+    whole                 = dot == std::string_view::npos ? std::string_view{} : text;
+    return dot == std::string_view::npos ? text : text.substr( dot + 1 );
+}
+// PY-RETURN-RECEIVERS (model.h LocalBindKind::ReturnType / CallResult / RecvCall, Python rows): what a call's result is, for a member
+// call on it. A def's return annotation records one whole-result ReturnType at the def's own start (`-> Self`: the class the def is
+// written in, isFromAssignment; an `async def`: kAwaitResultBit, since only an awaited call yields it). `x = f( … )` / `x = await
+// f( … )` on one bare name records a CallResult (no span: a Python name is function-wide), and `f( … ).m()` a RecvCall: startByte =
+// the outer call, typeName = m, var = f's name, spanStart = the inner call. graph.h decides what binds.
+inline TSNode pythonAwaitedCall( TSNode value, std::uint8_t& depth )
+{
+    depth = 0;
+    for( int guard = 0; guard < 4 && !ts_node_is_null( value ); ++guard )
+    {
+        const char* vt = ts_node_type( value );
+        if( kindIs( vt, "call" ) )
+        {
+            return value;
+        }
+        if( kindIs( vt, "await" ) && depth == 0 && ts_node_named_child_count( value ) == 1 )
+        {
+            depth = kAwaitResultBit;
+        }
+        else if( !kindIs( vt, "parenthesized_expression" ) || ts_node_named_child_count( value ) != 1 )
+        {
+            return {};
+        }
+        value = ts_node_named_child( value, 0 );
+    }
+    return {};
+}
+// PY-OVERLOAD-COLLAPSE (model.h LocalBindKind::PyOverloadStub): is the function_definition `def` decorated `@overload` or `@<x>.overload`
+// (`typing.overload`, `t.overload`)? Its decorators sit on the enclosing decorated_definition.
+inline bool pythonOverloadStub( TSNode def, std::string_view src )
+{
+    const TSNode up = parentOf( def );
+    if( ts_node_is_null( up ) || !kindIs( ts_node_type( up ), "decorated_definition" ) )
+    {
+        return false;
+    }
+    for( std::uint32_t i = 0, k = ts_node_named_child_count( up ); i < k; ++i )
+    {
+        const TSNode d = ts_node_named_child( up, i );
+        if( !kindIs( ts_node_type( d ), "decorator" ) || ts_node_named_child_count( d ) != 1 )
+        {
+            continue;
+        }
+        const TSNode           e    = ts_node_named_child( d, 0 );
+        const std::string_view name = kindIs( ts_node_type( e ), "attribute" ) ? nodeFieldText( e, NodeField::Attribute, src ) : identifierText( e, src );
+        if( name == "overload" )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+inline void capturePythonCallResultFacts( BindCtx& cx, TSNode n, const char* t, std::uint32_t at )
+{
+    if( kindIs( t, "function_definition" ) )
+    {
+        const TSNode ret = fieldChild( n, NodeField::ReturnType );
+        std::string_view whole;
+        std::string_view cls = ts_node_is_null( ret ) ? std::string_view{} : pythonReturnClass( ret, cx.src, whole );
+        const bool self = cls == "Self" && ( whole.empty() || whole == "typing.Self" || whole == "typing_extensions.Self" );
+        if( self )
+        {
+            const TSNode owner = ancestorOfKind( n, { "class_definition", "function_definition", "lambda" } );
+            cls   = !ts_node_is_null( owner ) && kindIs( ts_node_type( owner ), "class_definition" ) ? nodeFieldText( owner, NodeField::Name, cx.src ) : std::string_view{};
+            whole = {};
+        }
+        const bool async = ts_node_child_count( n ) > 0 && kindIs( ts_node_type( ts_node_child( n, 0 ) ), "async" );
+        pushReturnType( cx, at, kWholeResult, cls, whole, async ? kAwaitResultBit : 0, self );
+        if( pythonOverloadStub( n, cx.src ) )
+        {
+            cx.binds->push_back( RawBind{ .fileId = cx.fileId, .startByte = at, .lang = cx.lang, .kind = LocalBindKind::PyOverloadStub } );
+        }
+        return;
+    }
+    if( kindIs( t, "assignment" ) && ts_node_is_null( fieldChild( n, NodeField::Type ) ) )
+    {
+        const TSNode lhs = fieldChild( n, NodeField::Left );
+        std::uint8_t depth = 0;
+        const TSNode call  = pythonAwaitedCall( fieldChild( n, NodeField::Right ), depth );
+        if( !ts_node_is_null( lhs ) && kindIs( ts_node_type( lhs ), "identifier" ) && !ts_node_is_null( call ) )
+        {
+            pushCallResult( cx, lhs, call, kWholeResult, depth, BindSite{ at, 0u, 0u } );
+        }
+        return;
+    }
+    if( !kindIs( t, "call" ) )
+    {
+        return;
+    }
+    const TSNode fn = fieldChild( n, NodeField::Function );
+    if( ts_node_is_null( fn ) || !kindIs( ts_node_type( fn ), "attribute" ) )
+    {
+        return;
+    }
+    // the inner call written directly (no parentheses, no await): it starts where the outer call does, and the resolve loop reads
+    // the two in that order, inner first — `(await f()).m()` starts before its inner call, so its receiver is never known in time
+    const TSNode inner     = fieldChild( fn, NodeField::Object );
+    const TSNode outerName = fieldChild( fn, NodeField::Attribute );
+    const TSNode innerName = ts_node_is_null( inner ) || !kindIs( ts_node_type( inner ), "call" ) ? TSNode{} : calleeNameNode( inner );
+    if( ts_node_is_null( innerName ) || ts_node_is_null( outerName ) || !kindIs( ts_node_type( outerName ), "identifier" ) )
+    {
+        return;
+    }
+    // the inner callee's name rides importedName, never var: no local is bound, and the Python name-binding readers (a def-scoped
+    // import's poison, the LEGB scope tables) read every record's var as a name the def binds
+    const std::uint32_t innerStart = ts_node_start_byte( inner );
+    cx.binds->push_back( RawBind{ .fileId = cx.fileId, .startByte = at, .lang = cx.lang, .kind = LocalBindKind::RecvCall, .resultIndex = 1,
+                                  .spanStart = innerStart, .spanEnd = innerStart, .importedName = rw::InternedText( nodeTextOf( innerName, cx.src ) ),
+                                  .typeName = rw::InternedText( nodeTextOf( outerName, cx.src ) ) } );
 }
 
 // FE-B (review B4a): Python binds a name for the whole function wherever it assigns it (no block scope), so every
@@ -7774,6 +8192,7 @@ inline void captureReceiverEvidence( BindCtx& cx, TSNode n, const char* t )
             }
         }
         capturePythonInPlaceFacts( cx, n, t, at );
+        capturePythonCallResultFacts( cx, n, t, at );
         capturePythonBindingTombstones( cx, n, t, at );
         return;
     }

@@ -171,3 +171,4 @@
 --delivery	bench/tokenaudit/loop_ledger.py's own flag ("loop_ledger.py --delivery" prints the delivered-vs-used columns), quoted in docs/SUBSTITUTION_METER.md, not a ripwire flag
 --gold	bench/tokenaudit/loop_ledger.py's own flag ("loop_ledger.py --gold FILE" joins a known-item gold set to the delivered rows), quoted in docs/SUBSTITUTION_METER.md, not a ripwire flag
 --include	grep's own flag ("grep -r --include='*.h'"), quoted in the ZSH-LINE workflow line (README.md, changelog.d/zsh-line.md, docs/EVALS.md) as an example of a glob to quote under zsh, not a ripwire flag
+--c	C++ pre-decrement ("c > 0; --c": a 1-based cursor counted down) in the quality-bar drill-down's unsigned-wrap fix, owner-approved text 2026-12-10, not a ripwire flag

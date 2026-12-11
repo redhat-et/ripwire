@@ -1857,6 +1857,27 @@ void normalize_path_arg( char* text )
     oswin::normalizePathArgInPlace( text );
 }
 
+namespace
+{
+// one path-valued variable in the program's spelling. A variable whose spelling is already right is not rewritten,
+// so a child process inherits exactly what this one was given unless the spelling had to change.
+void normalizePathVariable( const wchar_t* name )
+{
+    const std::string before = environmentUtf8( name );
+    if( before.empty() )
+    {
+        return;
+    }
+    const std::string    value           = oswin::normalizedEnvPath( before );   // one path, never a list; "/c" is "C:/"
+    bool                 ok              = false;
+    const std::u16string programSpelling = utf16Of( value, ok );
+    if( value != before && ok )
+    {
+        (void)::_wputenv_s( name, reinterpret_cast<const wchar_t*>( programSpelling.c_str() ) );
+    }
+}
+}   // namespace
+
 void init_process( int& argc, char**& argv )
 {
     static_assert( sizeof( wchar_t ) == sizeof( char16_t ), "the Windows ABI's wchar_t is UTF-16" );
@@ -1900,25 +1921,23 @@ void init_process( int& argc, char**& argv )
         }
     }
 
-    // the path-valued environment the program reads, in its own spelling. A variable whose spelling is already right is
-    // not rewritten, so a child process inherits exactly what this one was given unless the spelling had to change.
+    // the path-valued environment every program reads, in its own spelling. The host adds its own variables with
+    // normalize_path_env right after this call.
     static constexpr const wchar_t* kPathVariables[] = { L"HOME", L"TMPDIR", L"XDG_CACHE_HOME", L"CODEX_HOME", L"CLAUDE_CONFIG_DIR" };
     for( const wchar_t* const name : kPathVariables )
     {
-        std::string value = environmentUtf8( name );
-        if( value.empty() )
-        {
-            continue;
-        }
-        const std::string before = value;
-        oswin::normalizePathArgInPlace( value.data() );
-        bool                 ok = false;
-        const std::u16string programSpelling = utf16Of( value, ok );
-        if( value != before && ok )
-        {
-            (void)::_wputenv_s( name, reinterpret_cast<const wchar_t*>( programSpelling.c_str() ) );
-        }
+        normalizePathVariable( name );
     }
+}
+
+void normalize_path_env( const char* name )
+{
+    std::wstring wideName;
+    for( const char* cursor = name; *cursor != '\0'; ++cursor )
+    {
+        wideName.push_back( static_cast<wchar_t>( static_cast<unsigned char>( *cursor ) ) );   // variable names are ASCII
+    }
+    normalizePathVariable( wideName.c_str() );
 }
 
 // exepath: GetModuleFileNameW, grown past MAX_PATH when the answer did not fit, in the program's spelling.
@@ -2910,6 +2929,7 @@ static std::uint64_t commitCharge( bool peak )
 }
 void* vm_map( std::size_t bytes ) noexcept { return ::VirtualAlloc( nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE ); }
 void  vm_unmap( void* p, std::size_t ) noexcept { ::VirtualFree( p, 0, MEM_RELEASE ); }
+char* vm_discard( void*, void* end ) noexcept { return static_cast<char*>( end ); }
 const char* file_map( int fd, std::size_t bytes ) noexcept
 {
     const HANDLE file = reinterpret_cast<HANDLE>( ::_get_osfhandle( fd ) );

@@ -21,8 +21,12 @@
 #include "warmsnap.h"
 
 #include "scip.h"     // scipwire::Reader::varint
+#include "infra/emit.h"   // rw::emitTo — the RIPWIRE_SNAP_MODEL_PROBE line (modelProbe)
+#include "memstats.h"     // memstats::note — the RIPWIRE_STATS reading after the MODEL-RICH splice (readRich)
 
 #include <numeric>   // std::iota
+#include <ranges>    // std::views::iota + filter: refRowsOf
+#include <span>      // decodeRefRows: the rows it fills, and MODEL-RICH's places
 #include "docparse.h"   // markitdownMayRun: a bridge document's text depends on it
 
 namespace rw::warmsnap
@@ -31,8 +35,9 @@ namespace rw::warmsnap
 #if defined( _LIBCPP_VERSION ) && defined( __LP64__ )
 // Not stored: files / crawlRoot / crawlRootPrefixes / skippedOversize (the TREE section's), reparsedFiles (0: nothing was
 // re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots and includeAdjMemo (derived on first use), and the five
-// multi-root vectors (a multi-root merge does not use the snapshot).
-static_assert( sizeof( IngestResult ) == 1272 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
+// multi-root vectors (MULTIROOT-WARMSNAP: a workspace load rebuilds them, with the labeled files, from each root's replayed crawl
+// and the roots themselves: workspace.h appendLabeledCrawl / setWorkspaceRootTables).
+static_assert( sizeof( IngestResult ) == 1320 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
                "the model changed shape: store and load the new field in writeModel / readModel below, bump warmsnap::kVersion, then re-pin these sizes" );
 #endif
 
@@ -185,20 +190,6 @@ inline std::string_view textAt( const std::vector<std::uint32_t>& ends, std::str
     return blob.substr( from, ends[ i ] - from );
 }
 
-// What the recording run's parse cache line said, replayed on a load so RIPWIRE_CACHE_STATS still describes the run.
-struct BlobFacts
-{
-    // No stat signature of the blob. The snapshot's FILENAME carries the identity of the blob this model was assembled
-    // from (warmsnap.h snapshotPath, ingest_cache.h cacheBlobIdentity), so "is this still the same blob" is not a
-    // question a stored field can be wrong about: a rewritten or replaced blob resolves to a different name, or none.
-    std::uint64_t cachedRecords = 0;
-    std::uint64_t blobEntries   = 0;
-    // One path per bridge-format document (pdf, docx, ...) in the tree: where the doc pass would find a cached extraction
-    // of it. The model is recorded only when markitdown could not run and none of these existed, so every such document
-    // extracted to nothing; it is served only while both are still true (bridgeDocsStillEmpty).
-    std::vector<std::string> bridgeBlobs;
-};
-
 // The blob facts a recorded model carries: what this run's load read, or, on a run that opened with no blob
 // (Session::coldBlob), what the next run's load reads from the blob this run just published: one record per crawled file.
 inline BlobFacts recordedBlobFacts( const Session& s, std::uint64_t recordsRead, std::uint64_t blobEntries, std::size_t files )
@@ -247,7 +238,8 @@ struct RowNameIds
     std::vector<BindNameIds>     bindNames;
     std::vector<std::uint32_t> stored;      // first-use index -> the index the file stores (by use count)
 };
-inline RowNameIds numberNames( Out& o, const IngestResult& ing )
+// `refRows`: the indices of ing.references this section stores, in order (refRowsOf); `binds`: the bindings it stores.
+inline RowNameIds numberNames( Out& o, const IngestResult& ing, std::span<const std::uint32_t> refRows, std::span<const Binding> binds )
 {
     // references + bindings: one name table (ordered by use), two shape tables, two row streams
     NameTable names;
@@ -263,17 +255,17 @@ inline RowNameIds numberNames( Out& o, const IngestResult& ing )
     };
     // pass 1: every row's name indices in first-use numbering (so the use counts exist before a byte is written)
     RowNameIds n;
-    n.refNames.resize( ing.references.size() );
-    n.bindNames.resize( ing.bindings.size() );
-    for( std::size_t i = 0; i < ing.references.size(); ++i )
+    n.refNames.resize( refRows.size() );
+    n.bindNames.resize( binds.size() );
+    for( std::size_t i = 0; i < refRows.size(); ++i )
     {
-        const Reference& r = ing.references[ i ];
+        const Reference& r = ing.references[ refRows[ i ] ];
         n.refNames[ i ] = { name( r.calleeName.str() ), name( r.qualifier.str() ), name( r.recvVar.str() ), name( r.memberRoot.str() ),
                           { name( r.fieldName() ), name( r.composeRel() ), name( r.memberPath() ), name( r.memberCtor() ), name( r.memberVia() ) } };
     }
-    for( std::size_t i = 0; i < ing.bindings.size(); ++i )
+    for( std::size_t i = 0; i < binds.size(); ++i )
     {
-        const Binding& b = ing.bindings[ i ];
+        const Binding& b = binds[ i ];
         n.bindNames[ i ] = { name( b.var.str() ), name( b.importedName.str() ), name( b.typeName.str() ) };
     }
     // the stored numbering: the empty text stays 0, the rest by use count descending (ties in first-use order: deterministic)
@@ -293,20 +285,20 @@ inline RowNameIds numberNames( Out& o, const IngestResult& ing )
     return n;
 }
 
-inline void writeRefRows( Out& o, const IngestResult& ing, const RowNameIds& names )
+inline void writeRefRows( Out& o, const IngestResult& ing, std::span<const std::uint32_t> refRows, const RowNameIds& names )
 {
     HashMap<std::uint64_t, std::uint32_t> shapeIndex;
     std::vector<std::uint64_t>            shapes, chunkAt;
     VarOut                                rows;
     std::uint32_t prevFile = 0, prevStart = 0, prevLine = 0, prevFrom = 0;
-    for( std::size_t i = 0; i < ing.references.size(); ++i )
+    for( std::size_t i = 0; i < refRows.size(); ++i )
     {
         if( i % kRowsPerChunk == 0 )
         {
             chunkAt.push_back( rows.bytes.size() );
             prevFile = prevStart = prevLine = prevFrom = 0;
         }
-        const Reference& r = ing.references[ i ];
+        const Reference& r = ing.references[ refRows[ i ] ];
         const RefNameIds&  n = names.refNames[ i ];
         const std::uint64_t flags = std::uint64_t( ( r.isInherit ? kRefInherit : 0 ) | ( r.isDocLink ? kRefDocLink : 0 ) | ( r.isCompose ? kRefCompose : 0 )
                                   | ( r.argCountKnown ? kRefArgCountKnown : 0 ) | ( r.viaArrow ? kRefViaArrow : 0 ) | ( r.qualifierRootsStd ? kRefQualifierRootsStd : 0 )
@@ -334,7 +326,7 @@ inline void writeRefRows( Out& o, const IngestResult& ing, const RowNameIds& nam
     }
     chunkAt.push_back( rows.bytes.size() );
     o.vec( shapes );
-    writeStream( o, ing.references.size(), chunkAt, rows.bytes );
+    writeStream( o, refRows.size(), chunkAt, rows.bytes );
 }
 
 inline void writeBindRows( Out& o, const IngestResult& ing, const RowNameIds& names )
@@ -372,6 +364,40 @@ inline void writeBindRows( Out& o, const IngestResult& ing, const RowNameIds& na
     writeStream( o, ing.bindings.size(), chunkAt, rows.bytes );
 }
 
+// MINIFIED-NEUTRAL: IngestResult::prunedLex, the dropped minified-line defs' corpus statistics (lexical.h tallyPrunedLex) —
+// one row per file, ascending fileId, each row's hashes strictly ascending (what the cache record and the parse pool produce).
+inline void writePrunedLexRows( Out& o, const std::vector<PrunedLexStats>& rows )
+{
+    o.u64( rows.size() );
+    for( const PrunedLexStats& pl : rows )
+    {
+        o.u32( pl.fileId );
+        o.u32( pl.defCount );
+        o.u64( pl.dlWeighted );
+        o.vec( pl.tokenHashes );
+        o.vec( pl.tokenDfs );
+    }
+}
+
+inline void readPrunedLexRows( In& in, std::vector<PrunedLexStats>& rows, std::size_t fileCount )
+{
+    for( std::size_t i = 0, n = in.count( 32 ); i < n && in.ok; ++i )   // 2×u32 + u64 + two empty arrays' u64 counts
+    {
+        PrunedLexStats pl;
+        pl.fileId     = in.u32();
+        pl.defCount   = in.u32();
+        pl.dlWeighted = in.u64();
+        in.vec( pl.tokenHashes );
+        in.vec( pl.tokenDfs );
+        in.ok = in.ok && VALIDATE( pl.fileId < fileCount && pl.tokenHashes.size() == pl.tokenDfs.size()
+                                   && ( rows.empty() || rows.back().fileId < pl.fileId )
+                                   && std::ranges::adjacent_find( pl.tokenHashes, std::greater_equal<>{} ) == pl.tokenHashes.end()
+                                   && std::ranges::all_of( pl.tokenDfs, [ & ]( std::uint32_t df ) { return df >= 1 && df <= pl.defCount; } ),   // as readPrunedLexFamily
+                                   "warmsnap: a pruned-def statistics row does not fit this model" );
+        rows.push_back( std::move( pl ) );
+    }
+}
+
 // the small families: includes, constant opens, construct hits, FFI aliases, routes, document text, the lexical statistics
 inline void writeSideFamilies( Out& o, const IngestResult& ing )
 {
@@ -388,6 +414,7 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
     o.u64( ing.constructHits.size() );
     for( const ConstructHit& h : ing.constructHits ) { o.u32( h.fileId ); o.u32( h.startByte ); o.u32( h.line ); o.u8( h.tag ); }
     o.u8( ing.constructHitsForFiles == ing.files.size() ? 1 : 0 );
+    writePrunedLexRows( o, ing.prunedLex );
     o.u64( ing.bindingAliases.size() );
     for( const BindingAlias& a : ing.bindingAliases ) { o.u32( a.fileId ); o.u8( std::uint8_t( a.kind ) ); o.u8( a.lowConf ? 1 : 0 ); o.str( a.aliasName ); o.str( a.targetName ); o.str( a.targetScope ); }
     o.u64( ing.routeDefs.size() );
@@ -402,12 +429,17 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
         o.u64( docFiles.size() );
         for( const std::uint32_t fileId : docFiles ) { o.u32( fileId ); o.str( ing.docText.find( fileId )->second ); }
     }
-    o.u8( ing.hasLexStats ? 1 : 0 );
-    o.vec( ing.lexTokenRowOffsets );
-    o.vec( ing.lexTokenHashes );
-    o.vec( ing.lexTokenTfs );
-    o.vec( ing.lexDocBodyDl );
-    o.vec( ing.lexFileSig );
+    // the lexical statistics are rich-only: MODEL-RICH (writeRich)
+}
+
+// OPENCLAW-SNAP: the indices of ing.references whose valueUse is `valueUse`, ascending. MODEL stores the false rows — exactly the
+// rows a lean ingest holds, in its order (the lean facts are a projection of the rich ones: ingest_parsepool.h dropRichOnlyFacts)
+// — and MODEL-RICH the true ones, with these indices as their places in the rich model.
+inline std::vector<std::uint32_t> refRowsOf( const IngestResult& ing, bool valueUse )
+{
+    auto rows = std::views::iota( std::uint32_t( 0 ), std::uint32_t( ing.references.size() ) )
+              | std::views::filter( [ & ]( std::uint32_t i ) noexcept { return ing.references[ i ].valueUse == valueUse; } );
+    return { rows.begin(), rows.end() };
 }
 
 // The MODEL section, into `o` (a streaming Out on a recording run: warmsnap.h recordSection).
@@ -430,11 +462,99 @@ inline void writeModel( Out& o, const IngestResult& ing, const BlobFacts& blob )
     o.vec( ing.entryDeclTypes );   // #452: the Swift @main entry-type ids (model.h IngestResult::entryDeclTypes)
     o.vec( ing.cloneKeys );
 
-    const RowNameIds names = numberNames( o, ing );
-    writeRefRows( o, ing, names );
-    writeBindRows( o, ing, names );
+    {
+        const std::vector<std::uint32_t> leanRows = refRowsOf( ing, false );
+        const RowNameIds names = numberNames( o, ing, leanRows, ing.bindings );
+        writeRefRows( o, ing, leanRows, names );
+        writeBindRows( o, ing, names );
+    }
     writeSideFamilies( o, ing );
     o.u64( 0x454e'444d'4f44'454cull );
+}
+
+// The subtoken CSR's entries as a row stream (OPENCLAW-SNAP: 8 B an entry stored raw, about a third of that here): one row per
+// symbol, each entry its dictionary id as the gap from the entry before it (rows ascend, so after the first every gap is >= 1)
+// and its tf, as varints; chunked like the reference rows so a reader decodes the chunks in parallel. The row offsets stay raw.
+inline void writeLexRows( Out& o, const IngestResult& ing )
+{
+    const std::size_t          symbolCount = ing.lexTokenRowOffsets.empty() ? 0 : ing.lexTokenRowOffsets.size() - 1;
+    VarOut                     rows;
+    std::vector<std::uint64_t> chunkAt;
+    for( std::size_t i = 0; i < symbolCount; ++i )
+    {
+        if( i % kRowsPerChunk == 0 )
+        {
+            chunkAt.push_back( rows.bytes.size() );
+        }
+        std::uint32_t prev = 0;
+        for( std::uint32_t e = ing.lexTokenRowOffsets[ i ]; e < ing.lexTokenRowOffsets[ i + 1 ]; ++e )
+        {
+            rows.v( ing.lexTokenIds[ e ] - prev );
+            rows.v( ing.lexTokenTfs[ e ] );
+            prev = ing.lexTokenIds[ e ];
+        }
+    }
+    chunkAt.push_back( rows.bytes.size() );
+    writeStream( o, symbolCount, chunkAt, rows.bytes );
+}
+
+// writeLexRows, read back into ing.lexTokenIds / lexTokenTfs at the row offsets already read (and held sorted, ending at the
+// entry count). False: a chunk does not decode to its rows, an id leaves the dictionary, or a row does not ascend.
+inline bool readLexRows( const Stream& st, IngestResult& ing )
+{
+    const std::vector<std::uint32_t>& offsets = ing.lexTokenRowOffsets;
+    const std::uint64_t               dictSize = ing.lexTokenDict.size();
+    const std::size_t                 entryCount = offsets.empty() ? 0 : offsets.back();
+    if( offsets.size() != st.rowCount + 1 || entryCount > st.bytes.size() / 2 )   // two varints an entry: no claim past the bytes
+    {
+        return false;
+    }
+    ing.lexTokenIds.resize( entryCount );
+    ing.lexTokenTfs.resize( entryCount );
+    std::atomic<bool> bad{ false };
+    parallelFor( st.chunkAt.size() - 1, [ & ]( std::size_t c )
+    {
+        VarIn             in    = st.chunk( c );
+        const std::size_t first = c * kRowsPerChunk;
+        const std::size_t last  = std::min( first + kRowsPerChunk, st.rowCount );
+        for( std::size_t i = first; i < last && in.ok; ++i )
+        {
+            std::uint64_t id = 0;
+            for( std::uint32_t e = offsets[ i ]; e < offsets[ i + 1 ] && in.ok; ++e )
+            {
+                const std::uint64_t gap = in.v();
+                id += gap;
+                in.ok = in.ok && ( gap != 0 || e == offsets[ i ] ) && id < dictSize;
+                ing.lexTokenIds[ e ] = std::uint32_t( id );
+                ing.lexTokenTfs[ e ] = in.u32();
+            }
+        }
+        if( !in.ok || in.p != in.e )
+        {
+            bad.store( true, std::memory_order_relaxed );
+        }
+    } );
+    return !bad.load();
+}
+
+// The MODEL-RICH section (OPENCLAW-SNAP): what a rich ingest holds beyond the lean MODEL — the value-use references, each with
+// its index in the rich model's reference order, and the lexical statistics CSR. Written by a rich run only; a lean run never
+// reads it, so it is never paged in or verified there.
+inline void writeRich( Out& o, const IngestResult& ing )
+{
+    PROFILE_SCOPE_DESCRIBE( "warmsnap: serialize the model-rich section" );
+    const std::vector<std::uint32_t> richRows = refRowsOf( ing, true );
+    o.u64( ing.references.size() );
+    o.vec( richRows );
+    const RowNameIds names = numberNames( o, ing, richRows, {} );
+    writeRefRows( o, ing, richRows, names );
+    o.u8( ing.hasLexStats ? 1 : 0 );
+    o.vec( ing.lexTokenRowOffsets );
+    o.vec( ing.lexTokenDict );
+    writeLexRows( o, ing );
+    o.vec( ing.lexDocBodyDl );
+    o.vec( ing.lexFileSig );
+    o.u64( 0x454e'4452'4943'4821ull );   // "!HCIRDNE": the end mark
 }
 
 inline bool readSymbolFamily( In& in, std::vector<Symbol>& family, std::size_t fileCount )
@@ -484,19 +604,21 @@ struct RowTables
     std::vector<rw::InternedText>     names;
     std::size_t                       fileCount   = 0;
     std::size_t                       symbolCount = 0;
+    // the name table's texts are interned here, once per section read (TextPool::intern is sharded, so in parallel)
+    RowTables( const std::vector<std::uint32_t>& ends, std::string_view blob, std::size_t files, std::size_t syms )
+        : nameEnds( ends ), nameBlob( blob ), names( ends.size() ), fileCount( files ), symbolCount( syms )
+    {
+        parallelFor( names.size(), [ this ]( std::size_t i ) { names[ i ] = textAt( nameEnds, nameBlob, i ); } );
+    }
     bool symOk( NodeId id ) const noexcept { return id == kNoNode || id < symbolCount; }
 };
 
-// Decode one row stream chunk by chunk, in parallel, straight into the model's rows. False: some row did not decode.
-inline bool readRefRows( const Stream& refStream, const std::vector<std::uint64_t>& refShapes, const RowTables& t, IngestResult& ing )
+// Decode one row stream chunk by chunk, in parallel, straight into the model's rows: row i into refs[ i ], or with `at`
+// (MODEL-RICH) into refs[ at[ i ] ], a slot the caller sized, reset and placed. False: some row did not decode.
+inline bool decodeRefRows( const Stream& refStream, const std::vector<std::uint64_t>& refShapes, const RowTables& t, std::span<Reference> refs,
+                           std::span<const std::uint32_t> at )
 {
     std::atomic<bool> bad{ false };
-    const std::size_t rowCount = refStream.rowCount;
-    if( rowCount > refStream.bytes.size() )   // readStream already held the count to the stream's bytes (a row is at least six): said again at the allocation
-    {
-        return false;
-    }
-    ing.references.resize( rowCount );
     parallelFor( refStream.chunkAt.size() - 1, [ & ]( std::size_t c )
     {
         VarIn         row = refStream.chunk( c );
@@ -509,7 +631,7 @@ inline bool readRefRows( const Stream& refStream, const std::vector<std::uint64_
             const std::uint64_t shape = refShapes[ shapeAt ];
             const std::uint16_t flags = std::uint16_t( shape & 0xffff );
             const std::uint8_t  has   = std::uint8_t( ( shape >> 40 ) & 0xff );
-            Reference& x = ing.references[ i ];
+            Reference& x = refs[ at.empty() ? i : at[ i ] ];
             x.fileId     = prevFile  = row.delta( prevFile );
             x.startByte  = prevStart = row.delta( prevStart );
             x.line       = prevLine  = row.delta( prevLine );
@@ -598,7 +720,16 @@ inline bool readBindRows( const Stream& bindStream, const std::vector<std::uint6
     return !bad.load();
 }
 
-inline bool readRowStreams( In& in, IngestResult& ing, std::size_t fileCount )
+inline bool refShapesKnown( const std::vector<std::uint64_t>& refShapes )
+{
+    return VALIDATE( std::ranges::all_of( refShapes, []( std::uint64_t shape ) noexcept
+                     { return ( ( shape >> 16 ) & 0xff ) < kLangCount && ( ( shape >> 24 ) & 0xff ) < kRefRoleCount && ( ( shape >> 32 ) & 0xff ) < kRecvKindCount && ( shape >> 48 ) == 0; } ),
+                     "warmsnap: a reference shape names a language, role or receiver this build does not know" );
+}
+
+// richSection: the MODEL-RICH section readRich splices in after this one (empty for a lean run); its first field is `total`, the
+// rows the spliced model holds.
+inline bool readRowStreams( In& in, IngestResult& ing, std::size_t fileCount, std::string_view richSection )
 {
     std::vector<std::uint32_t> nameEnds;
     std::string_view           nameBlob;
@@ -618,15 +749,10 @@ inline bool readRowStreams( In& in, IngestResult& ing, std::size_t fileCount )
     {
         return false;
     }
-    RowTables t{ nameEnds, nameBlob, std::vector<rw::InternedText>( nameEnds.size() ), fileCount, ing.symbols.size() };
-    parallelFor( t.names.size(), [ & ]( std::size_t i ) { t.names[ i ] = textAt( nameEnds, nameBlob, i ); } );
-    for( const std::uint64_t shape : refShapes )
+    RowTables t( nameEnds, nameBlob, fileCount, ing.symbols.size() );
+    if( !refShapesKnown( refShapes ) )
     {
-        if( !VALIDATE( ( ( shape >> 16 ) & 0xff ) < kLangCount && ( ( shape >> 24 ) & 0xff ) < kRefRoleCount && ( ( shape >> 32 ) & 0xff ) < kRecvKindCount && ( shape >> 48 ) == 0,
-                       "warmsnap: a reference shape names a language, role or receiver this build does not know" ) )
-        {
-            return false;
-        }
+        return false;
     }
     for( const std::uint64_t shape : bindShapes )
     {
@@ -635,7 +761,21 @@ inline bool readRowStreams( In& in, IngestResult& ing, std::size_t fileCount )
             return false;
         }
     }
-    const bool decoded = readRefRows( refStream, refShapes, t, ing ) && readBindRows( bindStream, bindShapes, t, ing );
+    if( refStream.rowCount > refStream.bytes.size() )   // readStream already held the count to the stream's bytes (a row is at least six): said again at the allocation
+    {
+        return false;
+    }
+    // REF-TRANSIENTS: a rich load splices MODEL-RICH's rows in after these (readRich), so the array is reserved once for both. A
+    // rich row takes at least a byte of its section: a total past that reserves nothing extra, and readRich refuses the section.
+    std::uint64_t richTotal = 0;
+    if( richSection.size() >= sizeof( richTotal ) )
+    {
+        std::memcpy( &richTotal, richSection.data(), sizeof( richTotal ) );
+    }
+    const std::size_t room = richTotal <= refStream.rowCount + richSection.size() ? std::size_t( richTotal ) : 0;
+    ing.references.reserve( std::max( refStream.rowCount, room ) );
+    ing.references.resize( refStream.rowCount );
+    const bool decoded = decodeRefRows( refStream, refShapes, t, ing.references, {} ) && readBindRows( bindStream, bindShapes, t, ing );
     return VALIDATE( decoded, "warmsnap: a reference or binding row stream does not decode to this model" );
 }
 
@@ -664,6 +804,7 @@ inline void readSideFamilies( In& in, IngestResult& ing, std::size_t fileCount )
         ing.constructHits.push_back( h );
     }
     ing.constructHitsForFiles = in.u8() != 0 ? fileCount : SIZE_MAX;
+    readPrunedLexRows( in, ing.prunedLex, fileCount );
     for( std::size_t i = 0, n = in.count( 18 ); i < n && in.ok; ++i )
     {
         BindingAlias a;
@@ -696,16 +837,12 @@ inline void readSideFamilies( In& in, IngestResult& ing, std::size_t fileCount )
         const std::uint32_t fileId = in.u32();
         ing.docText.emplace( fileId, in.str() );
     }
-    ing.hasLexStats = in.u8() != 0;
-    in.vec( ing.lexTokenRowOffsets );
-    in.vec( ing.lexTokenHashes );
-    in.vec( ing.lexTokenTfs );
-    in.vec( ing.lexDocBodyDl );
-    in.vec( ing.lexFileSig );
 }
 
 // Fill `ing` (whose crawl fields replayTree already set) from the section. False: nothing in `ing` may be used.
-inline bool readModel( std::string_view section, IngestResult& ing, BlobFacts& blob )
+// richSection: the MODEL-RICH section readRich will splice in after this one, empty for a lean run (readRowStreams reserves the
+// reference array for the spliced model: REF-TRANSIENTS, one array, never a second).
+inline bool readModel( std::string_view section, std::string_view richSection, IngestResult& ing, BlobFacts& blob )
 {
     PROFILE_SCOPE_DESCRIBE( "warmsnap: load the model section" );
     In in{ section };
@@ -735,7 +872,7 @@ inline bool readModel( std::string_view section, IngestResult& ing, BlobFacts& b
     in.vec( ing.entryDeclTypes );   // #452
     in.vec( ing.cloneKeys );
 
-    if( !readRowStreams( in, ing, fileCount ) )
+    if( !readRowStreams( in, ing, fileCount, richSection ) )
     {
         return false;
     }
@@ -753,11 +890,132 @@ inline bool readModel( std::string_view section, IngestResult& ing, BlobFacts& b
                      && std::ranges::all_of( ing.entryDeclTypes, [ & ]( NodeId id ) noexcept { return id < symbolCount; } )
                      && std::ranges::is_sorted( ing.entryDeclTypes )
                      && std::ranges::all_of( ing.routeUses, [ & ]( const RouteUse& u ) { return symOk( u.fromSymbol ) && u.fileId < fileCount; } )
-                     && std::ranges::all_of( ing.includes, [ & ]( const Include& i ) { return i.fileId < fileCount; } )
-                     && ( !ing.hasLexStats || ( ing.lexTokenRowOffsets.size() == symbolCount + 1 && ing.lexDocBodyDl.size() == symbolCount
-                                                && ing.lexTokenHashes.size() == ing.lexTokenTfs.size() && ing.lexTokenRowOffsets.back() == ing.lexTokenHashes.size()
-                                                && std::ranges::is_sorted( ing.lexTokenRowOffsets ) ) );
+                     && std::ranges::all_of( ing.includes, [ & ]( const Include& i ) { return i.fileId < fileCount; } );
     return VALIDATE( shaped, "warmsnap: the model section does not parse to this crawl's shape" );
+}
+
+// MODEL PROBE (OPENCLAW-SNAP, RIPWIRE_SNAP_MODEL_PROBE=1; a test seam, no answer reads it): the model's reference rows in
+// order, as one digest — site, role, name and value-use flag per row. A rich model spliced from MODEL + MODEL-RICH must hold
+// the rows in the order the build makes (test/snapsharecheck.sh arm (G) compares a built run's line with a loaded run's).
+inline void modelProbe( const IngestResult& ing )
+{
+    if( std::getenv( "RIPWIRE_SNAP_MODEL_PROBE" ) == nullptr )
+    {
+        return;
+    }
+    Out o;
+    for( const Reference& r : ing.references )
+    {
+        o.u32( r.fileId );  o.u32( r.startByte );  o.u32( r.line );  o.u8( std::uint8_t( r.role ) );  o.u8( r.valueUse ? 1 : 0 );
+        o.str( std::string_view( r.calleeName ) );
+    }
+    rw::emitTo( stderr, "ripwire: model-probe refs={} value_use_rows={} order={:016x}\n", ing.references.size(),
+                std::ranges::count_if( ing.references, []( const Reference& r ) noexcept { return r.valueUse; } ), depwatch::digest64( o.bytes ) );
+}
+
+// Splice MODEL-RICH into the lean model readModel just filled: each value-use reference at its index in the rich order, and the
+// lexical statistics. False: the section is not this model's, and the caller must not serve `ing` (it may hold half a splice).
+inline bool readRich( std::string_view section, IngestResult& ing )
+{
+    PROFILE_SCOPE_DESCRIBE( "warmsnap: load the model-rich section (splice)" );
+    In in{ section };
+    const std::uint64_t        total = in.u64();
+    std::vector<std::uint32_t> at;
+    in.vec( at );
+    std::vector<std::uint32_t> nameEnds;
+    std::string_view           nameBlob;
+    std::vector<std::uint64_t> refShapes;
+    Stream                     refStream;
+    if( !in.ok || !VALIDATE( total == ing.references.size() + at.size() && std::ranges::adjacent_find( at, std::greater_equal<>{} ) == at.end()
+                                 && ( at.empty() || at.back() < total ),
+                             "warmsnap: the model-rich section's reference places do not fit the model" )
+        || !readTexts( in, nameEnds, nameBlob ) )
+    {
+        return false;
+    }
+    in.vec( refShapes );
+    if( !readStream( in, refStream ) || !refShapesKnown( refShapes ) || !VALIDATE( !nameEnds.empty() && refStream.rowCount == at.size(), "warmsnap: the model-rich rows do not fit their places" ) )
+    {
+        return false;
+    }
+    const std::size_t symbolCount = ing.symbols.size(), fileCount = ing.files.size();
+    RowTables         t( nameEnds, nameBlob, fileCount, symbolCount );
+    // the splice, in place (REF-TRANSIENTS): readModel reserved `total` rows, so the lean rows move up to their places from the
+    // back — a lean row only ever moves to a higher index, so the walk never overwrites one it has not moved yet — and each rich
+    // slot is reset; then the rich rows decode straight into their slots. No second array of rows is ever alive.
+    std::vector<Reference>& refs = ing.references;
+    std::size_t             lean = refs.size(), next = at.size();
+    refs.resize( std::size_t( total ) );
+    for( std::size_t i = refs.size(); next > 0; )   // once every rich slot is placed, the lean rows below it are in place
+    {
+        --i;
+        if( at[ next - 1 ] == i )
+        {
+            refs[ i ]          = Reference{};
+            refs[ i ].valueUse = true;
+            --next;
+        }
+        else if( --lean != i )
+        {
+            refs[ i ] = std::move( refs[ lean ] );
+        }
+    }
+    if( !VALIDATE( decodeRefRows( refStream, refShapes, t, refs, at ), "warmsnap: a model-rich reference row does not decode to this model" ) )
+    {
+        return false;
+    }
+    memstats::note( "rich-splice" );   // REF-TRANSIENTS: the lifetime peak here holds the splice's own
+    ing.hasLexStats = in.u8() != 0;
+    in.vec( ing.lexTokenRowOffsets );
+    in.vec( ing.lexTokenDict );
+    Stream lexStream;
+    readStream( in, lexStream );
+    in.vec( ing.lexDocBodyDl );
+    in.vec( ing.lexFileSig );
+    const std::uint64_t endMark = in.u64();
+    const bool shaped = in.ok && endMark == 0x454e'4452'4943'4821ull && in.p == in.e
+                     && ( !ing.hasLexStats || ( ing.lexTokenRowOffsets.size() == symbolCount + 1 && ing.lexDocBodyDl.size() == symbolCount
+                                                && lexStream.rowCount == symbolCount && ing.lexTokenRowOffsets.front() == 0
+                                                && std::ranges::is_sorted( ing.lexTokenRowOffsets ) && ing.lexFileSig.size() == fileCount * kLexFileSigWords
+                                                && ing.lexTokenRowOffsets.back() <= lexStream.bytes.size() / 2   // two varints an entry: no claim past the bytes
+                                                && std::ranges::adjacent_find( ing.lexTokenDict, std::greater_equal<>{} ) == ing.lexTokenDict.end() ) )
+                     && ( ing.hasLexStats || lexStream.rowCount == 0 );
+    if( !VALIDATE( shaped, "warmsnap: the model-rich section does not parse to this model's shape" )
+        || !VALIDATE( !ing.hasLexStats || readLexRows( lexStream, ing ), "warmsnap: the model-rich subtoken rows do not decode to this model" ) )
+    {
+        return false;
+    }
+    return true;
+}
+
+// A rich run needs MODEL-RICH beside the model (the value-use references and the lexical statistics): without an intact one
+// for this tree the run builds its model from the blob, as before, and records the section (OPENCLAW-SNAP). Ok for a lean run.
+inline Why richSectionWhy( Session& snap )
+{
+    if( !snap.richView )
+    {
+        return Why::Ok;
+    }
+    if( snap.richSection.empty() )
+    {
+        return Why::NoSection;
+    }
+    return sectionIntact( snap, Sec::Rich ) ? Why::Ok : Why::Checksum;
+}
+
+// OPENCLAW-SNAP: a rich run's own rows (the value-use references, the lexical statistics), beside the MODEL it stored or
+// carries. A lean run has none to store, and one already on disk for this tree is carried as it is.
+inline bool richStoredFor( Session& snap )
+{
+    return !snap.richView || ( snap.fileOk && snap.fileTreeKey == snap.treeKey && !snap.richSection.empty() && sectionIntact( snap, Sec::Rich ) );
+}
+inline void recordWarmRich( Session& snap, const IngestResult& result )
+{
+    if( richStoredFor( snap ) )
+    {
+        return;
+    }
+    recordSection( snap, Sec::Rich, [ & ]( Out& o ) { writeRich( o, result ); } );
 }
 
 }   // namespace rw::warmsnap

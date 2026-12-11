@@ -301,6 +301,7 @@ for _g in \
     abiarchretirecheck \
     abicheck \
     accessshapecheck \
+    ackhintcheck \
     ackonlycheck \
     actkeepcheck \
     actlinecheck \
@@ -355,6 +356,7 @@ for _g in \
     benchxmlpathcheck \
     binoverridecheck \
     blindspotcheck \
+    blobcodeccheck \
     bm25boundcheck \
     bm25check \
     bodiesshowncheck \
@@ -594,6 +596,7 @@ for _g in \
     foranswerfirstcheck \
     forautobodycheck \
     forbasenamedefaultcheck \
+    forbindhopcheck \
     forblowupcheck \
     forbodyfoldcheck \
     forbodyslotcheck \
@@ -667,6 +670,9 @@ for _g in \
     gitreaddeadlinecheck \
     gitspawncheck \
     gitstampcheck \
+    gitwaitcheck \
+    godispatchcheck \
+    goidentitycheck \
     goinstcheck \
     gointerfacecheck \
     gokindcheck \
@@ -717,8 +723,10 @@ for _g in \
     hotspotsincecheck \
     htmlcolorcheck \
     htmlhostcheck \
+    htmlmapcheck \
     htmlrendercheck \
     identitycheck \
+    identpartscheck \
     ifacedispatchcheck \
     ifacepeelcheck \
     impactdepthcheck \
@@ -759,6 +767,7 @@ for _g in \
     knownitemcheck \
     kotlincheck \
     laddergroupscheck \
+    ladderlocalcheck \
     landingcheck \
     langcensuscheck \
     langcheck \
@@ -809,6 +818,7 @@ for _g in \
     lookupwidencheck \
     loopcheck \
     loopconservationcheck \
+    louvainscratchcheck \
     lpincheck \
     lstiercapcheck \
     luacheck \
@@ -883,11 +893,14 @@ for _g in \
     meterdisclosurecheck \
     metriclegendcheck \
     metricscheck \
+    minifiedlexpeakcheck \
+    minifiedneutralcheck \
     modifierguardcheck \
     moduleconstcheck \
     morecontractcheck \
     mrowalkcheck \
     multirootcheck \
+    multirootsnapcheck \
     multiswecheck \
     namedfileinputcheck \
     nameinfocheck \
@@ -916,7 +929,9 @@ for _g in \
     notescheck \
     notesdegradecheck \
     notestalecheck \
+    notfoundexternalcheck \
     notfoundtextcheck \
+    nposwrapcheck \
     nsfiltercheck \
     nulbytecheck \
     numericrefusecheck \
@@ -932,6 +947,7 @@ for _g in \
     oswin32logiccheck \
     outlinecheck \
     outputceilingcheck \
+    outsideimportcheck \
     overbudgetcommentcheck \
     ownerhopcheck \
     ownerscheck \
@@ -987,15 +1003,19 @@ for _g in \
     prnestedcapcheck \
     probecheck \
     propcostcheck \
+    propertyreadcheck \
     protoindexcheck \
     prrefsafecheck \
     prrenamecheck \
     pyaliascallcheck \
     pydispatchgroupcheck \
     pyimportlayoutcheck \
+    pyimportpinscheck \
     pyimportprecisecheck \
     pymodcallsitescheck \
     pymodulealiascheck \
+    pyoverloadcheck \
+    pyreturnrecvcheck \
     pyscopechaincheck \
     pyshapecheck \
     qackconcurrencycheck \
@@ -1029,8 +1049,10 @@ for _g in \
     qdrenameidentitycheck \
     qdspawncheck \
     qdtestdeadcheck \
+    qdtransientcheck \
     qdtype3oncecheck \
     qdunscannedcheck \
+    qdverdictcheck \
     qextractionkeycheck \
     qmetricscheck \
     qoriginoraclecheck \
@@ -1065,6 +1087,7 @@ for _g in \
     queuehopcheck \
     racymtimecheck \
     radixsimdcheck \
+    raisectorcheck \
     rangecomposecheck \
     rankbycheck \
     reachcheck \
@@ -1097,6 +1120,7 @@ for _g in \
     redactfixcheck \
     reexportcheck \
     refdisclosurecheck \
+    reftransientcheck \
     refusaltailcheck \
     refwindowcheck \
     regexbombcheck \
@@ -1177,6 +1201,7 @@ for _g in \
     selectorscopecheck \
     selfcheckcheck \
     selfcontainedcheck \
+    selfhookvetocheck \
     sentencesubjectcheck \
     shadowcheck \
     shallowhistorycheck \
@@ -1219,7 +1244,9 @@ for _g in \
     slotjoincheck \
     slotregcheck \
     slrankcheck \
+    smalicheck \
     snapdeterminismcheck \
+    snapsharecheck \
     spectimingcheck \
     staleackcheck \
     statgatecheck \
@@ -1268,6 +1295,8 @@ for _g in \
     tokenbudgetcheck \
     tomllangcheck \
     toolcallroutecheck \
+    torchopbridgecheck \
+    torchopstopcheck \
     tornreadcheck \
     traceasanlinearcheck \
     tracecheck \
@@ -1277,6 +1306,7 @@ for _g in \
     trackedbuilddircheck \
     treecheck \
     truncvocabcheck \
+    tsexportpinscheck \
     tsimportprecisecheck \
     tsshapecheck \
     type3check \
@@ -1293,6 +1323,7 @@ for _g in \
     usesunarmedcheck \
     usingdeclcheck \
     utf8scrubcheck \
+    valuerefstopcheck \
     vendoredassetcheck \
     vendoredbundlecheck \
     vendorpatchcheck \
