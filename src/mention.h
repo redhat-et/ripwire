@@ -1459,7 +1459,7 @@ inline std::vector<StemTokKey> resolveStemTokKeys( const IngestResult& ing, std:
     {
         byKey.emplace_back( words[w].key, w );
     }
-    std::sort( byKey.begin(), byKey.end() );
+    std::sort( byKey.begin(), byKey.end(), []( const auto& a, const auto& b ) { return rw::sortutil::svLess( a.first, b.first ); } );   // keys are distinct
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
         const std::string_view base = baseNameOf( ing.files[f] );
@@ -1469,8 +1469,8 @@ inline std::vector<StemTokKey> resolveStemTokKeys( const IngestResult& ing, std:
             continue;
         }
         const std::string key = foldStemKey( stem );
-        const auto        it  = std::lower_bound( byKey.begin(), byKey.end(), std::string_view( key ),
-                                                  []( const auto& a, std::string_view b ) { return a.first < b; } );
+        const auto        it  = rw::sortutil::lowerBound( byKey.begin(), byKey.end(), std::string_view( key ),
+                                                          []( const auto& a, std::string_view b ) { return rw::sortutil::svLess( a.first, b ); } );
         if( it == byKey.end() || it->first != key )
         {
             continue;

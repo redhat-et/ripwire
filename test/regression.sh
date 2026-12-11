@@ -1252,6 +1252,7 @@ for _g in \
     stdmembergatecheck \
     stdqualcheck \
     steerluacheck \
+    stemtokcheck \
     straynographcheck \
     strkerncheck \
     structlayoutcheck \
