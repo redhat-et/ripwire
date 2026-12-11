@@ -11,8 +11,8 @@
 // What it does differently from the five rejected lifts (bench/locbench/results/r6_expansion/gate_verdict.txt),
 // in that table's own terms:
 //   seed      the top-ranked files, each weighted by its score relative to #1 (r4/r6 weighted them equally);
-//   edge      resolved CALL edges in both directions, resolved imports, base/derived pairs and the files that
-//             implement one base, COUNTED — r6 walked imports alone and read an edge as present or absent;
+//   edge      resolved CALL edges in both directions, COUNTED — r6 walked imports and read an edge as present or
+//             absent. Imports and base/derived pairs can be weighed in by the override; the built-in weights are 0;
 //   chooser   coupling: the share of a file's cross-file edges that land on the seeds. r4 and r6 picked the
 //             neighbour with the highest lexical score, and r4's post-mortem named that chooser as the fault.
 //             A hub every file imports has a small share and is not pulled;
@@ -21,7 +21,7 @@
 // A file with no positive lexical score is never raised: an edge alone is not evidence the task is about it.
 //
 // RIPWIRE_NO_GRAPH_PULL turns it off (byte-identical to the ranking without this pass).
-// RIPWIRE_GRAPH_PULL="<seeds>,<mul%>,<add%>,<dir%>,<syms>" overrides the constants below for calibration.
+// RIPWIRE_GRAPH_PULL="<seeds>,<mul%>,<add%>,<dir%>,<syms>,<import x10>,<inheritance x10>" overrides the constants below for calibration.
 
 #include "model.h"
 #include "graph.h"
@@ -46,19 +46,20 @@ struct GraphPullParams
     std::uint32_t addPct = 0;     // ... + topScore * addPct% * coupling
     std::uint32_t dirPct = 0;     // coupling a same-directory file gets from a seed with no edge to it, percent
     std::uint32_t syms   = 3;     // symbols per pulled file that are raised, best first (0 = every positive one)
+    std::uint32_t impW10 = 0;     // weight of one resolved import, in tenths of a call edge (0 = imports are not read)
+    std::uint32_t inhW10 = 0;     // weight of one base/derived pair, in tenths of a call edge (0 = inheritance is not read)
 };
 
 inline constexpr std::uint32_t kGraphPullMaxSeeds     = 10;
 inline constexpr std::uint32_t kGraphPullMaxPct       = 1000;
 inline constexpr float         kGraphPullEdgeSmoothing = 2.0f;   // a file with one edge, to a seed, is coupled 1/3 — not 1
-inline constexpr float         kGraphPullImportWeight = 2.0f;    // one resolved import counts as two call edges
 inline constexpr float         kGraphPullSeedCeiling  = 0.98f;   // a pulled file stops this far under the weakest seed
 inline constexpr std::size_t   kGraphPullMaxSiblings  = 32;      // a base with more implementor files than this couples none of them to each other
 
-// "<a>,<b>,<c>,<d>,<e>" — five decimal fields, each capped; nullopt for anything else.
+// Seven decimal fields, comma-separated, each capped; nullopt for anything else.
 inline std::optional<GraphPullParams> graphPullParamsParse( std::string_view s )
 {
-    std::array<std::uint32_t, 5> v {};
+    std::array<std::uint32_t, 7> v {};
     std::size_t                  field = 0;
     bool                         digit = false;
     for( const char ch : s )
@@ -78,7 +79,7 @@ inline std::optional<GraphPullParams> graphPullParamsParse( std::string_view s )
     {
         return std::nullopt;
     }
-    return GraphPullParams{ v[0], v[1], v[2], v[3], v[4] };
+    return GraphPullParams{ v[0], v[1], v[2], v[3], v[4], v[5], v[6] };
 }
 
 // The pass's parameters; nullopt = off. A set-but-rejected override is reported and the pass runs on its constants.
@@ -97,7 +98,7 @@ inline std::optional<GraphPullParams> graphPullParams()
     {
         return p;
     }
-    rw::emitTo( stderr, "ripwire: RIPWIRE_GRAPH_PULL is set but malformed or out of range (want \"<seeds 1-{}>,<mul%>,<add%>,<dir%>,<syms>\", each at most {}) — the built-in values are used\n",
+    rw::emitTo( stderr, "ripwire: RIPWIRE_GRAPH_PULL is set but malformed or out of range (want \"<seeds 1-{}>,<mul%>,<add%>,<dir%>,<syms>,<import weight x10>,<inheritance weight x10>\", each at most {}) — the built-in values are used\n",
                 kGraphPullMaxSeeds, kGraphPullMaxPct );
     return GraphPullParams{};
 }
@@ -136,7 +137,7 @@ inline void addEdge( Coupling& c, const std::vector<float>& seedWeight, std::uin
     c.toSeeds[ toFile ] += w * seedWeight[ fromFile ];
 }
 
-inline Coupling couplingToSeeds( const IngestResult& ing, const Graph& g, const std::vector<float>& seedWeight )
+inline Coupling couplingToSeeds( const IngestResult& ing, const Graph& g, const std::vector<float>& seedWeight, const GraphPullParams& p )
 {
     const std::size_t F = ing.files.size();
     const std::size_t N = ing.symbols.size();
@@ -154,7 +155,8 @@ inline Coupling couplingToSeeds( const IngestResult& ing, const Graph& g, const 
     }
     // Inheritance: a derived type's file and its base's file, at an import's weight; and the files implementing ONE base, to
     // each other, at a call's weight — parallel implementations change together and never call one another.
-    for( std::size_t b = 0; b < g.implementors.size() && b < N; ++b )
+    const float inhW = float( p.inhW10 ) / 10.f;
+    for( std::size_t b = 0; inhW > 0.f && b < g.implementors.size() && b < N; ++b )
     {
         std::vector<std::uint32_t> files;
         for( const NodeId d : g.implementors[b] )
@@ -167,12 +169,16 @@ inline Coupling couplingToSeeds( const IngestResult& ing, const Graph& g, const 
         rw::sortutil::sortUnique( files );
         for( std::size_t i = 0; i < files.size() && ing.symbols[b].fileId < F; ++i )
         {
-            addEdge( c, seedWeight, files[i], ing.symbols[b].fileId, kGraphPullImportWeight );
+            addEdge( c, seedWeight, files[i], ing.symbols[b].fileId, inhW );
             for( std::size_t j = i + 1; j < files.size() && files.size() <= kGraphPullMaxSiblings; ++j )
             {
                 addEdge( c, seedWeight, files[i], files[j], 1.0f );
             }
         }
+    }
+    if( p.impW10 == 0 )
+    {
+        return c;
     }
     const rw::FileAdjacency adj = buildPreciseIncludeAdj( ing );
     for( std::uint32_t f = 0; f < F && f < adj.size(); ++f )
@@ -181,7 +187,7 @@ inline Coupling couplingToSeeds( const IngestResult& ing, const Graph& g, const 
         {
             if( to < F )
             {
-                addEdge( c, seedWeight, f, to, kGraphPullImportWeight );
+                addEdge( c, seedWeight, f, to, float( p.impW10 ) / 10.f );
             }
         }
     }
@@ -249,7 +255,7 @@ inline bool applyGraphPull( const IngestResult& ing, const Graph& g, std::vector
     {
         seedWeight[ byBest[s] ] = fileBest[ byBest[s] ] / topScore;
     }
-    const Coupling c = couplingToSeeds( ing, g, seedWeight );
+    const Coupling c = couplingToSeeds( ing, g, seedWeight, p );
 
     bool moved = false;
     for( std::size_t r = nSeeds; r < byBest.size(); ++r )   // rank order: deterministic, and no raise reads another raise

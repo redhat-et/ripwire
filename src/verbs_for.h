@@ -113,7 +113,7 @@ inline std::string applyGraphPullNoted( const rw::IngestResult& ing, const rw::G
         return {};
     }
     char nb[ 200 ];
-    rw::formatTo( nb, sizeof( nb ), " [graph pull: {} symbol{} in {} file{} raised for call/import edges to the top-ranked files, none above those files]",
+    rw::formatTo( nb, sizeof( nb ), " [graph pull: {} symbol{} in {} file{} raised for call edges to the top-ranked files, none above those files]",
                   info.symbolCount, info.symbolCount == 1 ? "" : "s", info.fileCount, info.fileCount == 1 ? "" : "s" );
     return nb;
 }
@@ -319,7 +319,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
         rw::rowFeaturesStage( rw::RowStage::PathUpstream, lensRank );
     }
 
-    // GRAPH PULL (forgraphpull.h): a file the call/import graph couples to the top-ranked files gets a bounded raise of the
+    // GRAPH PULL (forgraphpull.h): a file the call graph couples to the top-ranked files gets a bounded raise of the
     // lexical score it already has, never above the files that pulled it. Routed path only; RIPWIRE_NO_GRAPH_PULL turns it off.
     if( graphPull )
     {
