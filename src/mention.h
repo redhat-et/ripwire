@@ -1526,7 +1526,9 @@ struct StemTokLift
 };
 
 // the lift itself — see (f) above. max() placement: no score is ever lowered, and no slot is above the #1 file's.
-inline StemTokLift applyStemTokenLift( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank )
+// `pinnedFile[f] != 0`: rules (a)-(e) already lifted a symbol of file f — a pinned file keeps its pin, is never moved again here and is
+// never counted twice (mentioncapcheck B7/B9/B10 read the anchor's file count against mention_files_total=).
+inline StemTokLift applyStemTokenLift( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, const std::vector<std::uint8_t>& pinnedFile )
 {
     StemTokLift        done;
     const StemTokKnobs knobs = stemTokKnobs();
@@ -1555,6 +1557,10 @@ inline StemTokLift applyStemTokenLift( const IngestResult& ing, std::string_view
         }
         for( const std::uint32_t f : k.files )
         {
+            if( f < pinnedFile.size() && pinnedFile[f] != 0 )
+            {
+                continue;
+            }
             const auto it = std::find_if( hits.begin(), hits.end(), [ & ]( const Hit& h ) { return h.file == f; } );
             if( it == hits.end() )
             {
@@ -1910,8 +1916,17 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
 // Apply the mention anchor to `lensRank` (size == ing.symbols.size()). Returns true if anything moved.
 inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, MentionBoostInfo* outInfo = nullptr )
 {
-    const bool                          named = applyNamedMentionBoost( ing, task, lensRank, outInfo );
-    const mention_detail::StemTokLift   stem  = mention_detail::applyStemTokenLift( ing, task, lensRank );   // (f): after the pins, under them
+    const std::vector<float>   before = lensRank;
+    const bool                 named  = applyNamedMentionBoost( ing, task, lensRank, outInfo );
+    std::vector<std::uint8_t>  pinned( ing.files.size(), 0 );
+    for( std::size_t k = 0; named && k < lensRank.size() && k < ing.symbols.size(); ++k )
+    {
+        if( lensRank[k] != before[k] )
+        {
+            pinned[ ing.symbols[k].fileId ] = 1;
+        }
+    }
+    const mention_detail::StemTokLift stem = mention_detail::applyStemTokenLift( ing, task, lensRank, pinned );   // (f): after the pins, under them
     if( outInfo )
     {
         outInfo->fileCount   += stem.files;
