@@ -743,7 +743,7 @@ struct MinifiedPruneFile
 // summed length and per-subtoken document frequency ride the file as one PrunedLexStats row (model.h; lexindex.h
 // FileDefLexStats::prunedStats), so BM25 ranks every kept unit exactly as it did with them indexed. Built here, while the
 // file's bytes are in memory, before the defs go.
-inline void notePrunedDefStats( RawFacts& out, const MinifiedPruneFile& file, const std::vector<std::uint8_t>& dropDef )
+inline void notePrunedDefStats( RawFacts& out, const MinifiedPruneFile& file, const std::vector<std::uint8_t>& dropDef, DecoratorForm form )
 {
     std::vector<FileDefLexStats::PrunedDef> pruned;
     for( std::size_t defIndex = file.firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
@@ -760,14 +760,14 @@ inline void notePrunedDefStats( RawFacts& out, const MinifiedPruneFile& file, co
     }
     FileDefLexStats                       walk;
     HashMap<std::uint64_t, std::uint32_t> scratch;
-    walk.reset( file.bytes );
+    walk.reset( file.bytes, form );
     PrunedLexStats stats = walk.prunedStats( file.bytes, pruned, scratch );
     stats.fileId         = file.fileId;
     out.prunedLex.push_back( std::move( stats ) );
 }
 
 // The file's facts on its minified lines (above): call only when its health holds some (hasMinifiedLines).
-inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file, const ByteSpans& minifiedLines )
+inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file, const ByteSpans& minifiedLines, DecoratorForm form )
 {
     std::vector<std::uint8_t> dropDef = nestedDefFlags( out, file.firstNewDefIndex, file.root );
     for( std::size_t defIndex = file.firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
@@ -783,7 +783,7 @@ inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file
     {
         return;
     }
-    notePrunedDefStats( out, file, dropDef );
+    notePrunedDefStats( out, file, dropDef, form );
     const std::uint32_t fileId  = file.fileId;
     const ByteSpans     dropped = flaggedDefSpans( out.defs, file.firstNewDefIndex, dropDef );
     const auto          deadAt  = [ & ]( std::uint32_t byte ) { return insideSpans( minifiedLines, byte ) || insideSpans( dropped, byte ); };
@@ -806,7 +806,7 @@ inline void pruneMinifiedLinesOf( RawFacts& out, const FileHealth& health, Lang 
     {
         return;
     }
-    pruneMinifiedLineFacts( out, file, minifiedLineSpans( file.root, file.bytes, lang ) );
+    pruneMinifiedLineFacts( out, file, minifiedLineSpans( file.root, file.bytes, lang ), langFacts( lang ).decoratorForm );
 }
 
 inline void runParseWorker( ParsePoolShared& sh, unsigned t )
@@ -842,7 +842,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
     macroWork.captureValueUses = sh.captureValueUses;
     // CLONES-PERSIST: every family keys each new Function/Method body for findClones (rawDefCloneKey) from
     // the same in-memory bytes, so the key rides the cache record and a warm clone pass reads no file to group.
-    const auto finishNewDefs = [ & ]( std::vector<RawDef>& defs, std::size_t firstNewDefIndex, const std::string& fileBytes )
+    const auto finishNewDefs = [ & ]( std::vector<RawDef>& defs, std::size_t firstNewDefIndex, const std::string& fileBytes, Lang lang )
     {
         for( std::size_t defIndex = firstNewDefIndex; defIndex < defs.size(); ++defIndex )
         {
@@ -857,7 +857,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
         {
             return;
         }
-        fileLex.reset( fileBytes );   // MINIFIED-LEX: the file walked once, every def summed from it (lexindex.h FileDefLexStats)
+        fileLex.reset( fileBytes, langFacts( lang ).decoratorForm );   // MINIFIED-LEX: the file walked once, every def summed from it (lexindex.h FileDefLexStats)
         for( std::size_t defIndex = firstNewDefIndex; defIndex < defs.size(); ++defIndex )
         {
             fileLex.build( fileBytes, defs[ defIndex ].startByte, defs[ defIndex ].endByte, lexScratch, defs[ defIndex ].lex );
@@ -899,7 +899,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 notePartialExtract( scan, pending.fileId, tagsShortfall, pending.bytes.size() );
                 pruneMinifiedLinesOf( out, scan.health[ pending.fileId ], pending.le->lang,
                                       { pending.fileId, firstNewDefIndex, root, pending.bytes, sh.files[ pending.fileId ] } );   // MINIFIED-LEX: before the defs' lex stats
-                finishNewDefs( out.defs, firstNewDefIndex, pending.bytes );   // B0.2: bytes still in memory
+                finishNewDefs( out.defs, firstNewDefIndex, pending.bytes, pending.le->lang );   // B0.2: bytes still in memory
                 ts_tree_delete( pending.tree );
                 pending.tree = nullptr;
             }
@@ -1061,7 +1061,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 const std::size_t firstNewDefIndex = out.defs.size();
                 ExtractShortfall  restShort;
                 extractRest( static_cast<std::uint32_t>( fileId ), bytes, stem, restExt, out.defs, out.refs, restShort );
-                finishNewDefs( out.defs, firstNewDefIndex, bytes );
+                finishNewDefs( out.defs, firstNewDefIndex, bytes, le->lang );
                 notePartialExtract( scan, fileId, restShort, bytes.size() );
             }
             else if( isDocLang( le->lang ) )
@@ -1079,7 +1079,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 const std::string stem = fs::path( path ).stem().string();
                 const std::size_t firstNewDefIndex = out.defs.size();
                 extractMarkdown( static_cast<std::uint32_t>( fileId ), bytes, stem, ts_tree_root_node( mdTree.get() ), out.defs, out.refs );
-                finishNewDefs( out.defs, firstNewDefIndex, bytes );   // B0.2: md sections/file nodes get stats too
+                finishNewDefs( out.defs, firstNewDefIndex, bytes, le->lang );   // B0.2: md sections/file nodes get stats too
             }
             else
             {
@@ -1159,7 +1159,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 notePartialExtract( scan, fileId, shortfall, bytes.size() );
                 pruneMinifiedLinesOf( out, scan.health[ fileId ], le->lang,
                                       { static_cast<std::uint32_t>( fileId ), firstNewDefIndex, root, bytes, path } );   // MINIFIED-LEX: before the defs' lex stats
-                finishNewDefs( out.defs, firstNewDefIndex, bytes );   // B0.2: bytes still in memory
+                finishNewDefs( out.defs, firstNewDefIndex, bytes, le->lang );   // B0.2: bytes still in memory
             }
         }
         catch( ... )

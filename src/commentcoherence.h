@@ -223,7 +223,7 @@ inline CommentCoherenceScan computeCommentCoherence( const IngestResult& ing )
         }
 
         const std::string& src = fileBytes[s.fileId];
-        const std::string  doc = docCommentBefore( src, s.sigStartByte );
+        const std::string  doc = docCommentBefore( src, s );   // #1031: read past attribute lines
         if( doc.empty() )
         {
             ++scan.noCommentCount;   // UNAVAILABLE — no comment to measure, never a zero
