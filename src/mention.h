@@ -44,6 +44,7 @@
 #include "langfacts.h"   // langFacts().notCode — FOR-FILE-ANCHOR
 #include "lintrules.h"   // langOfPath — FOR-FILE-ANCHOR: is a bare basename's extension a code language (isCodeExtension)
 #include "infra/namesplit.h"   // isIdentChar — the ONE ASCII identifier-character predicate
+#include "infra/strkern.h"     // lowerFoldAscii — foldStemKey's A-Z fold
 #include "infra/sortutil.h"    // svLess — string_view order without libstdc++'s length subtraction (portablebuildcheck #6)
 #include "docparse.h"   // docparse::detail::readWholeFile — countUnbacktickedDocFiles reads the markdown the index holds
 #include "graph.h"   // R5: applyDocMentionBoost reads g.mentions (the doc->code backtick edges the
@@ -607,25 +608,24 @@ inline void mentionUnkeptFiles( const IngestResult& ing, const RawMention& m, co
     }
 }
 
-// How many DISTINCT files the task's mentions name in total — the kept ones plus the ones the cap refused.
-// Equal to kept.size() when nothing was cut, so `total > kept.size()` is exactly the file-cap verdict
-// and the two can never disagree. The union is only computed on the runs where the list is full, so the
-// common anchored query pays the same one size test it always did.
-inline std::uint32_t mentionFilesNamedTotal( const IngestResult& ing, const std::vector<RawMention>& raw,
-                                             const std::vector<std::uint32_t>& kept, std::span<const std::uint32_t> stemNamed = {} )
+// The DISTINCT files the task's mentions name — the kept ones plus the ones the cap refused, sorted. Its size equals
+// kept.size() when nothing was cut, so `size > kept.size()` is exactly the file-cap verdict and the two can never disagree.
+// The union is only computed on the runs where the list is full, so the common anchored query pays the same one size
+// test it always did. The stem-token lift (f) reads the same set: a file rules (a)-(e) read, kept or refused, is theirs.
+inline std::vector<std::uint32_t> mentionFilesNamed( const IngestResult& ing, const std::vector<RawMention>& raw,
+                                                     const std::vector<std::uint32_t>& kept, std::span<const std::uint32_t> stemNamed = {} )
 {
-    if( kept.size() < kMentionMaxFiles )
-    {
-        return std::uint32_t( kept.size() );
-    }
     std::vector<std::uint32_t> named( kept.begin(), kept.end() );
-    for( const RawMention& m : raw )
+    if( kept.size() >= kMentionMaxFiles )
     {
-        mentionUnkeptFiles( ing, m, kept, named );
+        for( const RawMention& m : raw )
+        {
+            mentionUnkeptFiles( ing, m, kept, named );
+        }
+        named.insert( named.end(), stemNamed.begin(), stemNamed.end() );   // FOR-FILE-ANCHOR: the stem-named files (resolveStemFile)
     }
-    named.insert( named.end(), stemNamed.begin(), stemNamed.end() );   // FOR-FILE-ANCHOR: the stem-named files (resolveStemFile)
     rw::sortutil::sortUnique( named );
-    return std::uint32_t( named.size() );
+    return named;
 }
 
 // extract candidate mentions from the task text: '/'-joined path tokens, dot-joined identifier chains,
@@ -1350,17 +1350,13 @@ inline StemTokKnobs stemTokKnobs()
     return k;
 }
 
+// `v` without its '_' / '-' / ' ' separators, then A-Z folded (strkern.h lowerFoldAscii, the one ASCII folder)
 inline std::string foldStemKey( std::string_view v )
 {
     std::string out;
     out.reserve( v.size() );
-    for( const char c : v )
-    {
-        if( c != '_' && c != '-' && c != ' ' )
-        {
-            out.push_back( ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c );
-        }
-    }
+    std::ranges::copy_if( v, std::back_inserter( out ), []( char c ) noexcept { return c != '_' && c != '-' && c != ' '; } );
+    rw::strkern::lowerFoldAscii( out.data(), out.size() );
     return out;
 }
 
@@ -1526,8 +1522,10 @@ struct StemTokLift
 };
 
 // the lift itself — see (f) above. max() placement: no score is ever lowered, and no slot is above the #1 file's.
-// `pinnedFile[f] != 0`: rules (a)-(e) already lifted a symbol of file f — a pinned file keeps its pin, is never moved again here and is
-// never counted twice (mentioncapcheck B7/B9/B10 read the anchor's file count against mention_files_total=).
+// `pinnedFile[f] != 0`: rules (a)-(e) already read file f — lifted a symbol of it, or named it and were refused by the file cap. A word
+// whose stem names such a file is SPENT: the named reading stands, so the word lifts neither that file (never moved again, never
+// counted twice) nor the other file sharing its stem (`zz/core/widget_io.py` named by path does not also lift `tools/widget_io.py`).
+// mentioncapcheck B7/B9/B10 read the anchor's file count against mention_files_total=.
 inline StemTokLift applyStemTokenLift( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, const std::vector<std::uint8_t>& pinnedFile )
 {
     StemTokLift        done;
@@ -1555,12 +1553,12 @@ inline StemTokLift applyStemTokenLift( const IngestResult& ing, std::string_view
         {
             continue;
         }
+        if( std::any_of( k.files.begin(), k.files.end(), [ & ]( std::uint32_t f ) { return f < pinnedFile.size() && pinnedFile[f] != 0; } ) )
+        {
+            continue;   // spent: rules (a)-(e) already read a file this word names
+        }
         for( const std::uint32_t f : k.files )
         {
-            if( f < pinnedFile.size() && pinnedFile[f] != 0 )
-            {
-                continue;
-            }
             const auto it = std::find_if( hits.begin(), hits.end(), [ & ]( const Hit& h ) { return h.file == f; } );
             if( it == hits.end() )
             {
@@ -1645,8 +1643,10 @@ inline StemTokLift applyStemTokenLift( const IngestResult& ing, std::string_view
 } // namespace mention_detail
 
 // The pins of the mention anchor, rules (a)-(e): what the task text NAMES outright. applyMentionBoost (below) runs this, then the
-// bounded stem-token lift (f).
-inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, MentionBoostInfo* outInfo = nullptr )
+// bounded stem-token lift (f). `outNamedFiles`, when given, receives every file the mentions name, kept or refused by the file cap
+// (mentionFilesNamed); it is left empty on the runs that return before the files are resolved.
+inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, MentionBoostInfo* outInfo = nullptr,
+                                    std::vector<std::uint32_t>* outNamedFiles = nullptr )
 {
     using namespace mention_detail;
     // EXPECTS, not DASSERT (rv-s2 review, 2026-09-19): same shape as gitmine.h's applyCoChangeBoost — every
@@ -1836,7 +1836,12 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
             stemUnkept.push_back( f );
         }
     }
-    const std::uint32_t mentionFilesTotal = mentionFilesNamedTotal( ing, raw, mentionedFiles, stemUnkept );
+    std::vector<std::uint32_t> namedFiles      = mentionFilesNamed( ing, raw, mentionedFiles, stemUnkept );
+    const std::uint32_t        mentionFilesTotal = std::uint32_t( namedFiles.size() );
+    if( outNamedFiles )
+    {
+        *outNamedFiles = std::move( namedFiles );
+    }
     noteCap( outInfo, "mention_files_capped", "mention_files_total",
              mentionFilesTotal > mentionedFiles.size(), mentionFilesTotal );
     // total > kept: the kMentionMaxDirectSymbols cut (the same verdict as `total > cap` on the Scope.name path alone, whose
@@ -1917,8 +1922,13 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
 inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, MentionBoostInfo* outInfo = nullptr )
 {
     const std::vector<float>   before = lensRank;
-    const bool                 named  = applyNamedMentionBoost( ing, task, lensRank, outInfo );
+    std::vector<std::uint32_t> namedFiles;   // what rules (a)-(e) read, kept or refused by the file cap
+    const bool                 named  = applyNamedMentionBoost( ing, task, lensRank, outInfo, &namedFiles );
     std::vector<std::uint8_t>  pinned( ing.files.size(), 0 );
+    for( const std::uint32_t f : namedFiles )
+    {
+        pinned[f] = 1;   // a file the cap refused stays refused: (f) putting it back would make mention_files_capped= a false cut
+    }
     for( std::size_t k = 0; named && k < lensRank.size() && k < ing.symbols.size(); ++k )
     {
         if( lensRank[k] != before[k] )
