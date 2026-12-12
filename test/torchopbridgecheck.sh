@@ -49,6 +49,7 @@ set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # P2 pins a --callers row that carries the e= range: an exported kill switch must not drop it
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 fail=0; seen=0
@@ -72,7 +73,7 @@ else no "P1 --impact=my_norm_kernel misses NormLayer.forward"; fi
 # ── P2 --callers on the C++ def lists the Python wrapper ─────────────────────────────────────────────────────────
 CAL="$( q --callers=my_norm )"
 CPPIX="$( printf '%s' "$CAL" | grep -o '<def ix="[0-9]*" t="fn" p="csrc/k.cu:12"' | grep -o 'ix="[0-9]*"' | grep -o '[0-9]*' )"
-if [ -n "$CPPIX" ] && printf '%s' "$CAL" | grep -q "n=\"my_norm\" p=\"mypkg/_ops.py:4\" of_def=\"$CPPIX\""; then
+if [ -n "$CPPIX" ] && printf '%s' "$CAL" | grep -q "n=\"my_norm\" p=\"mypkg/_ops.py:4\" e=\"5\" of_def=\"$CPPIX\""; then   # CALLER-RANGE: e= its last line (_ops.py 4-5)
     ok "P2 --callers=my_norm lists mypkg/_ops.py:4 my_norm as a caller of the C++ def (of_def=$CPPIX, csrc/k.cu:12)"; seen=$(( seen + 1 ))
 else no "P2 --callers=my_norm: mypkg/_ops.py my_norm is no caller of csrc/k.cu:12"; printf '    %s\n' "$CAL" | tail -c 700; fi
 
