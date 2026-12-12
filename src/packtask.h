@@ -9,9 +9,9 @@
 // (L4). ONE function builds the fixed 5-section budget-shared bundle (routed lens
 // ranking > full bodies > 1-hop callers > field notes > tests_to_run) so the two front doors can never drift
 // in shape — main.cpp's runPackTask() and mcpverbs.h's packTaskText() both call packTaskBundleText() below
-// with their own already-computed LensRanking. The ranking PRIMITIVES (chooseForRanker / lexicalScores /
-// applyMentionBoost / applyCoChangeBoost) are the SAME low-level calls either side makes — only the
-// surrounding CLI-flag vs MCP-env plumbing differs, exactly like the existing `for` CLI/MCP split.
+// with their own already-computed LensRanking. The ranking itself is ONE function both sides call
+// (computeLensRankingFor, declared below and defined in verbs_for.h) — only the request each side fills
+// from its own flags or arguments differs.
 //
 // Included BEFORE mcp.h in main.cpp so mcpverbs.h can reach packTaskBundleText() — this header stays
 // self-contained (its own #includes only) so include ORDER elsewhere in main.cpp never matters to it.
@@ -20,6 +20,7 @@
 #include "graph.h"
 #include "graphlegend.h"   // R-E fix (2026-08-19): rw::rootRelPathsLegend — the ONE root= definition
 #include "lexical.h"       // RouteAnchorDef — the resolved form of the route's own `anchors:` clause
+#include "workspace.h"     // WorkspaceRoot — the co-change prior mines each root of a multi-root run (LensRankRequest)
 #include "compactlegend.h"   // L1 fix round: compactDeliveredBytes — the ceiling ladder at the delivered price
 #include "serialize.h"     // packSignatures / packBodies / escapeXml / kMinBytesPerToken / kBudgetHeadroom
 #include "redact.h"
@@ -47,10 +48,9 @@
 namespace rw
 {
 
-// per-symbol lens rank + the routing/mention/co-change header note fragments — populated identically by the
-// CLI's computeLensRanking() (main.cpp, cfg-flag driven) and the MCP for/explore verbs' own routed ranking
-// (mcpverbs.h, env-var driven): same underlying chooseForRanker/lexicalScores/applyMentionBoost/
-// applyCoChangeBoost calls either side.
+// per-symbol lens rank + the routing/mention/co-change header note fragments — computed by ONE function,
+// computeLensRankingFor (below), for the CLI --for/--pack-task (verbs_for.h computeLensRanking, flag driven) and
+// the MCP for/explore verbs (mcpverbs.h mcpLensRequest, argument driven).
 struct LensRanking
 {
     std::vector<float> rank;
@@ -103,6 +103,31 @@ struct LensRanking
     // and the --for --limit=N file page are computed from the same integers that ranked the head.
     LexTermEvidence             evidence;
 };
+
+// What a caller of computeLensRankingFor asks for: the CLI --for/--pack-task fill it from their flags (verbs_for.h
+// computeLensRanking), the MCP for/explore verbs from their arguments (mcpverbs.h mcpLensRequest). Every routed pass
+// runs on every surface; a field here is a posture the caller is in, never a pass it may skip. MCP-sprint parity
+// (sprint073r2): the MCP verbs ranked through their own copy of the pre-sprint pipeline until this request existed.
+struct LensRankRequest
+{
+    bool                               noRoute          = false;     // --no-route / no_route: plain subtoken+body, no routed pass
+    bool                               noMentionBoost   = false;     // --no-mention-boost
+    bool                               noDocMention     = false;     // --no-doc-mention
+    bool                               anchor           = false;     // --anchor (EXPERIMENTAL lexically-anchored graph expansion)
+    bool                               cochangeBoost    = false;     // --cochange-boost (RIPWIRE_COCHANGE arms it on every surface)
+    bool                               servesBodies     = false;     // the answer prints the anchor's body AND <callers> (subjectanchor.h flip)
+    bool                               compactCandidate = false;     // the COMPACT bundle may serve: its <hops> read the full distribution
+    bool                               mentionRootAttr  = true;      // the answer's root carries mention_anchored= (MCP explore's does not)
+    std::size_t                        pruneTopK        = 0;         // H2 MaxScore bound the caller's consumers allow; 0 = exhaustive
+    bool                               pruneKeepsIfaces = false;     // a pruned pass keeps every interface exact (the bundle's <lego>)
+    std::string_view                   root;                         // the single root the co-change prior mines
+    bool                               multiRoot        = false;     // ...or each root of `ws`
+    const std::vector<WorkspaceRoot>*  ws               = nullptr;
+};
+
+// THE lens ranking (verbs_for.h defines it): the routed ranker, every lift and routed pass, and the header note fragments each one
+// contributes, for `rawTask` under `req`.
+LensRanking computeLensRankingFor( const IngestResult& ing, const Graph& g, std::string_view rawTask, const LensRankRequest& req );
 
 // PACK-TASK-BY-CLASS (see packTaskClassOf / packTaskFoldHead): RIPWIRE_PACK_CLASS=0 is the off switch (byte-identical to before).
 [[nodiscard]] inline bool packClassOn() noexcept
