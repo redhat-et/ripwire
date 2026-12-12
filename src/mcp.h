@@ -701,6 +701,163 @@ inline bool mcpPathInsideRoot( const std::string& canonRoot, const std::string& 
     return canonCandidate.size() > prefix.size() && canonCandidate.compare( 0, prefix.size(), prefix ) == 0;
 }
 
+// The bare-stdio tier's OUT-OF-WORKSPACE edit, said out loud.
+//
+// The bare launch (`ripwire --mcp`, no startup root) serves the assumedRoot tier — the ONE tier the edit pin
+// never enters, because the startup-root pin in dispatchMcpLine arms on `!policy.defaultRoot.empty()` and this
+// launch leaves defaultRoot empty. Before this, an edit verb naming any tree outside the launch cwd was applied
+// with the response carrying NOTHING: no refusal, no disclosure, and a receipt that echoed the out-of-root target
+// as `"root"`, dressing the write as routine. Every truncation and degrade in this codebase is disclosed; an
+// out-of-workspace write was not. This is that disclosure.
+//
+// It is deliberately a DISCLOSURE and not a refusal: the bare tier is the soft tier by design (see
+// McpDispatchPolicy::assumedRoot — "the softest default"), the multi-root `paths` capability is a documented
+// decision (the A11 arm of test/multirootcheck.sh), and a refusal here would remove the cross-tree form of it (a
+// workspace with a member outside the launch directory) from the one tier that still allows it: the startup-root
+// pin refuses such a workspace per member, naming the member (mcpOutOfWorkspaceMember). What is wrong on this tier
+// is the SILENCE, and the silence is what this closes.
+//
+// The sentence names the directory that was written (mcpCanonRoot of the request's `path`), not the request's
+// spelling: `../B`, `A/sub/../../B` and a symlink all read as three different trees to a caller who did not write
+// them, and the receipt is the one place that must say which tree changed.
+//
+// Returns "" when there is nothing to say, else the sentence spliced into the envelope by textResult via
+// mcpEnvelopeNoteField (the _assumed_root / _memory_stop sibling shape, so no caller parses a receipt to find it).
+inline std::string mcpEditOutOfAssumedRootNote( const McpDispatchPolicy& policy, const std::string& path )
+{
+    // Only the bare tier HAS an assumed root, and only there can an out-of-root edit reach a receipt: both
+    // pinned tiers refuse one outright (the remote workspace pin and the startup-root pin in dispatchMcpLine),
+    // so on those tiers this note would be dead code describing something that cannot happen.
+    if( policy.assumedRoot.empty() || !policy.pinnedRoot.empty() || !policy.defaultRoot.empty() || path.empty() )
+    {
+        return {};
+    }
+
+    const std::string remedy = " — the write was applied; start the server on the tree you mean to edit to have it pinned";
+
+    // A `paths` workspace is a SYNTHETIC key (`mcpWorkspaceKey`: "root1\x1froot2\x1f"), never a filesystem
+    // path, so containment is judged per MEMBER root. Judging the key itself would call every multi-root edit
+    // "outside" — the defect the startup-root pin used to have and now avoids by judging per member,
+    // mcpOutOfWorkspaceMember. Disclosing "some of this workspace is outside" is true; claiming
+    // the edit's target is outside when one member contains it would be the same class of lie as the silence.
+    if( const auto wsIt = mcpWorkspaceRegistry().find( path ); wsIt != mcpWorkspaceRegistry().end() )
+    {
+        for( const WorkspaceRoot& root : wsIt->second )
+        {
+            if( !mcpPathInsideRoot( policy.assumedRoot, root.real ) )
+            {
+                return "[out-of-workspace edit: this request names a workspace with a root outside the workspace the "
+                       "server assumed at launch (" + policy.assumedRoot + "): " + root.real + remedy + "]";
+            }
+        }
+
+        return {};   // every member root is inside the assumed workspace — a routine edit, said nothing about
+    }
+
+    if( mcpPathInsideRoot( policy.assumedRoot, path ) )
+    {
+        return {};   // in-root: the common case, and the one the absence half of this lane's gate asserts
+    }
+
+    return "[out-of-workspace edit: " + mcpCanonRoot( path ) + " is outside the workspace this server assumed at launch ("
+           + policy.assumedRoot + ")" + remedy + "]";
+}
+
+// The stdio edit-verb workspace pin's KEY-BLIND blind spot: a `paths` request sets `path` to the synthetic
+// workspace KEY (`mcpWorkspaceKey` in mcpindex.h — member real paths joined by '\x1f'), which is NOT a
+// path, so `mcpPathInsideRoot` judged it as one and the FIRST-SORTED member decided for every other member.
+// A workspace `[R/a, RR/z]` was therefore ADMITTED — and the edit silently rewrote the file in
+// RR/z — whenever the member whose LABEL sorted first happened to be inside. Same lookup-then-iterate shape
+// as mcpExplicitNoRootReason above (and hardenRequestRoot in mcpindex.h): resolve the key, then judge
+// EACH member. Returns the offending member's real path, or "" when every member is inside.
+//
+// `tierRoot` may ITSELF be a key: `ripwire <R1> <R2> --mcp` sets defaultRoot = mcpCanonRoot( key )
+// (mcpStdioPolicy), so comparing members against it as a PATH would refuse everything and turn a working
+// multi-root start into an outage. When the tier root is a registered key, a member is inside when it is
+// one of the roots this server was started on.
+//
+// This function answers "is any MEMBER an outsider", and nothing else. It does NOT admit a workspace: a SUBSET of
+// the startup roots (`paths:[A,B]` on a server started on A, B and C) has no outsider and returns "" here, and
+// mcpStartupRootRefusal then refuses it anyway, because the request's key is not the startup key. That refusal
+// is INTENTIONAL and fails closed: a stdio server started on a workspace serves that workspace, and a different
+// root set, even a smaller one, is a different workspace. Admitting subsets is a behavior change to take
+// deliberately (it needs its own contract), not a fall-through of this member test.
+inline std::string mcpOutOfWorkspaceMember( const std::string& tierRoot, const std::string& requestedKey )
+{
+    const auto tierIt = mcpWorkspaceRegistry().find( tierRoot );
+    const auto reqIt  = mcpWorkspaceRegistry().find( requestedKey );
+    if( reqIt == mcpWorkspaceRegistry().end() )
+    {
+        return {}; // not a workspace key — the caller's plain-path test owns this case
+    }
+    if( tierIt != mcpWorkspaceRegistry().end() )
+    {
+        for( const WorkspaceRoot& req : reqIt->second )
+        {
+            bool pinnedMember = false;
+            for( const WorkspaceRoot& have : tierIt->second )
+            {
+                if( req.real == have.real ) { pinnedMember = true; break; }
+            }
+            if( !pinnedMember )
+            {
+                return req.real;
+            }
+        }
+        return {};
+    }
+    for( const WorkspaceRoot& req : reqIt->second )
+    {
+        if( !mcpPathInsideRoot( tierRoot, req.real ) )
+        {
+            return req.real;
+        }
+    }
+    return {};
+}
+
+// The startup-root tier's edit-verb refusal: "" when `path` may be edited, else the -32602 message. Two steps, in
+// this order. (1) A `paths` workspace is judged per MEMBER (mcpOutOfWorkspaceMember) and the refusal NAMES the
+// offender. (2) Whatever is left is judged as one whole path against the tier root, so a plain outside path keeps
+// the shipped sentence byte for byte (mcprobustcheck pins it), and a `paths` key that is not the startup key (a
+// subset of the startup roots, see mcpOutOfWorkspaceMember) is refused with that same sentence: no member is
+// outside, so naming one would be false.
+inline std::string mcpStartupRootRefusal( const std::string& tierRoot, const std::string& path )
+{
+    const std::string outMember = mcpOutOfWorkspaceMember( tierRoot, path );
+    if( !outMember.empty() )
+    {
+        return "path outside workspace; start the server on that root or pass an absolute "
+               "in-root path — this `paths` request includes a member outside it: " + outMember;
+    }
+    if( !mcpPathInsideRoot( tierRoot, path ) )
+    {
+        return "path outside workspace; start the server on that root or pass an absolute in-root path";
+    }
+    return {};
+}
+
+// The HTTP pinned-workspace refusal's sentence for a `path` that does not canonicalize to the pinned root. The
+// refusal is correct and stays: a listener serves ONE workspace fixed at startup (mcpserver.h §2b), and the
+// catalog's root properties (`pinnedRootHasGit`/`pinnedRootIsGitDir`) are resolved ONCE and fixed for its life, so
+// admitting a different workspace per request would let tools/list describe a tree the call is not executing
+// against. What the sentence must get right is the CONDITION: a `paths` KEY can never canonicalize (the unit
+// separator is not a path), so telling it to "run a second server for the other tree" is wrong when every member
+// sits under this one. A key gets the condition that is actually true; a single path keeps the shipped sentence
+// byte for byte.
+inline std::string mcpPinnedRootRefusal( const std::string& path )
+{
+    if( mcpWorkspaceRegistry().find( path ) != mcpWorkspaceRegistry().end() )
+    {
+        return "path is outside this server's workspace (this listener serves one fixed workspace, pinned at "
+               "startup) — a `paths` workspace is not that workspace; pass the pinned path itself (or omit "
+               "`path`), or use stdio if you need a per-request workspace";
+    }
+    return "path is outside this server's workspace (this listener serves one "
+           "fixed workspace, pinned at startup) — omit `path` to use it, or run a "
+           "second server for the other tree";
+}
+
 // is `name` one of the 3 side-effecting edit verbs? (the remote transport refuses these unless opted in).
 //
 // §H2 — this predicate ALSO gates the pre-dispatch required-field check in dispatchMcpLine, for one reason:
@@ -1493,6 +1650,7 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
             std::string       path    = strArg( "path" );     // may be REBOUND to a workspace key by `paths` below (A11)
             os::normalize_path_arg( path.data() );             // intake: the program's path spelling, once
             std::string       assumedRootNote;                // R2a: non-empty ⇒ path was defaulted to the launch cwd; disclosed by textResult (declared here so the lambda captures it)
+            std::string       outOfWorkspaceNote;             // non-empty ⇒ a bare-tier edit's target is outside the assumed root; disclosed by textResult
             const std::string symbol  = strArg( "symbol" );
             const std::string pattern = strArg( "pattern" );
             const std::string file    = strArg( "file" );
@@ -1769,6 +1927,7 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                      + mcpdetail::jsonEscape( *body ) + "\"}],\"_index\":\"" + mcpdetail::jsonEscape( stamp )
                      + "\"" + mcpReingestField( passesAtEntry ) + mcpFreshFields( passesAtEntry )
                      + mcpEnvelopeNoteField( "_assumed_root", assumedRootNote ) + mcpEnvelopeNoteField( "_memory_stop", memoryStopNote )
+                     + mcpEnvelopeNoteField( "_out_of_workspace", outOfWorkspaceNote )
                      + mcpEnvelopeNoteField( "_memory_peak", memguard::peakNoteOnIncrease() )
                      + mcpEnvelopeNoteField( "_history_cut", cutNote ) + mcpEnvelopeNoteField( "_history_policy", historyNote ) + "}}";
             };
@@ -1859,8 +2018,20 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
 
             // success envelope for an edit verb: the JSON payload as text content + the fresh _index stamp
             // (the index was just invalidated, so indexStamp() rebuilds and reports the NEW post-edit state).
+            //
+            // The out-of-workspace disclosure is decided HERE, gated on `oc.ok`, because its sentence says
+            // "the write was applied" — a refused edit (not found / ambiguous / stale / symlink / concurrent
+            // write) must never carry it, and those are exactly the oc.ok==false outcomes. Set before
+            // textResult because textResult is what splices the note into the envelope.
             const auto editResult = [ & ]( const mcpedit::Outcome& oc )
-            { return oc.ok ? textResult( oc.resultJson ) : errResultMsg( oc.errCode, oc.message ); };
+            {
+                if( oc.ok )
+                {
+                    outOfWorkspaceNote = mcpEditOutOfAssumedRootNote( policy, path );
+                }
+
+                return oc.ok ? textResult( oc.resultJson ) : errResultMsg( oc.errCode, oc.message );
+            };
 
             // The envelope EVERY paged verb shares (grep / impact / whereis): read the window once, refuse a
             // bad one once, and otherwise hand the validated window to the verb. Written as one shape rather
@@ -1947,9 +2118,7 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                 }
                 else if( mcpCanonRoot( path ) != policy.pinnedRoot )
                 {
-                    resp = errResultMsg( -32602, "path is outside this server's workspace (this listener serves one "
-                                                 "fixed workspace, pinned at startup) — omit `path` to use it, or run a "
-                                                 "second server for the other tree" );
+                    resp = errResultMsg( -32602, mcpPinnedRootRefusal( path ) );
                     pathsUsageError = true;   // reuse the skip-flag: no try{}, no getIndex(), no rebuild
                 }
                 // (b) edit verbs refused over the remote transport unless the operator opted in.
@@ -1970,16 +2139,29 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
             // canonicalizes outside the root is refused, but ONLY for the 3 EDIT verbs — read verbs stay
             // unrestricted, matching stdio's existing "a request may name any path" contract (the D4 half:
             // the incident was an edit verb splicing a file into the wrong repo, not a read reaching one).
+            //
+            // This gate covers the STARTUP-ROOT tier only. The tier BELOW it (bare launch → assumedRoot,
+            // mcpStdioPolicy) is deliberately NOT pinned: it is the soft tier by design, and refusing there would
+            // remove the cross-tree `paths` workspace (A11) from the one tier that still allows it. What the bare
+            // tier owes instead is that an out-of-workspace edit is SAID — see mcpEditOutOfAssumedRootNote and its
+            // splice at textResult. So the tier split is: startup root ⇒ refuse (here); bare ⇒ disclose (there);
+            // read verbs ⇒ neither, any tier.
             if( !pathsUsageError && policy.pinnedRoot.empty() && !policy.defaultRoot.empty() )
             {
                 if( path.empty() )
                 {
                     path = policy.defaultRoot;
                 }
-                else if( isMcpEditVerb( name ) && !mcpPathInsideRoot( policy.defaultRoot, path ) )
+                else if( isMcpEditVerb( name ) )
                 {
-                    resp = errResult( -32602, "path outside workspace; start the server on that root or pass an absolute in-root path" );
-                    pathsUsageError = true;   // file stays byte-identical — same refusal contract as every other edit refusal
+                    // Per-member containment for a `paths` key, the whole-path test for anything else (see
+                    // mcpStartupRootRefusal). File stays byte-identical — same refusal contract as every other edit refusal.
+                    const std::string refusal = mcpStartupRootRefusal( policy.defaultRoot, path );
+                    if( !refusal.empty() )
+                    {
+                        resp = errResultMsg( -32602, refusal );
+                        pathsUsageError = true;
+                    }
                 }
             }
 
