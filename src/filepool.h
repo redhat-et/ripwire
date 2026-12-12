@@ -17,6 +17,7 @@
 // down by a competitor's boost".
 
 #include "model.h"
+#include "infra/sortutil.h"   // binarySearch — the named-row lookup
 #include "mention.h"   // kMentionTopGapStep / kMentionMaxSymbolsPerFile — the ONE slot-ladder vocabulary
 #include <algorithm>
 #include <cmath>
@@ -220,7 +221,7 @@ inline void addFilePriorGains( const IngestResult& ing, std::vector<float>& lens
     {
         const std::uint32_t id      = *it;
         const float         own     = lensRank[id] + unit * pooled[ ing.symbols[id].fileId ];
-        const bool          isNamed = std::binary_search( named.begin(), named.end(), NodeId( id ) );
+        const bool          isNamed = rw::sortutil::binarySearch( named.begin(), named.end(), NodeId( id ) );
         lensRank[id]                = isNamed && own <= floor ? std::nextafter( floor, std::numeric_limits<float>::infinity() ) : own;
         floor                       = std::max( floor, lensRank[id] );
     }

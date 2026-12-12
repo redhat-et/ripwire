@@ -20,8 +20,9 @@
 #          Widget.hpp's, stays row 1
 #   A1d [P] the shipped default (the file-evidence prior then weighs each file by its own evidence): the definition lands next to its
 #          declaration (directly above or below it), Dup.hpp stays row 1
-#   A2 [P] Widget.cpp's Widget::count is raised only to its declaration's LEXICAL score (0 -> above 0): the declaration's final slot
-#          comes from the class-member ladder (forinfile.h), which runs later and lifts the header row alone, so it stays above
+#   A2 [P] Widget.cpp's Widget::count is raised from 0 by its declaration's LEXICAL score, and ends ABOVE its declaration: the
+#          class-member ladder (forinfile.h), which runs later, lifts a member that owns a body — the out-of-line definition in the
+#          type's partner file — and never the header declaration (sprint073 round 3; it lifted the header row before that fix)
 #   A3 [P] the --for header carries the "[definition-declaration lift: raised 2 symbols in 1 source file" note; absent off
 #   B1 [G] every row the pass did not raise keeps its relative order and its score
 #   B2 [G] a header with no twin (Lonely.hpp; its definition lives in Evictor.cpp): the definition's score is unchanged
@@ -188,8 +189,8 @@ else
 fi
 # A2 [P]
 sc_off="$( score "$OFF" "$CDEF" )"; sc_on="$( score "$ON" "$CDEF" )"
-if [ "$sc_off" = 0 ] && [ -n "$sc_on" ] && [ "$sc_on" != 0 ] && [ "$( rank "$ON" "$CDEF" )" -gt "$( rank "$ON" "$CDECL" )" ]; then
-    ok "A2 Widget::count definition score $sc_off -> $sc_on (its declaration's lexical evidence), still below its declaration"
+if [ "$sc_off" = 0 ] && [ -n "$sc_on" ] && [ "$sc_on" != 0 ] && [ "$( rank "$ON" "$CDEF" )" -lt "$( rank "$ON" "$CDECL" )" ]; then
+    ok "A2 Widget::count definition score $sc_off -> $sc_on (its declaration's lexical evidence), then above its declaration (the member ladder lifts the bodied row)"
 else
     no "A2 Widget::count definition score off=$sc_off on=$sc_on, rank on=$( rank "$ON" "$CDEF" ), declaration on=$( rank "$ON" "$CDECL" )"
 fi
