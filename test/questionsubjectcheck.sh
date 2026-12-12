@@ -34,7 +34,9 @@
 #        out — counted, FAILS on zero
 #   (C)  CARRY (I6): a spelled --qsubject=off rides every re-ask of the answer — each --page-bytes page's next=, the budget's shed
 #        next= and the routed answer's --no-verb-route next= — each surface counted apart, each FAILS on zero; the OFF arms above compare the flag-spelled
-#        answers with that carried " --qsubject=off" taken out (RIPWIRE_QSUBJECT=0 rides in the environment and adds nothing)
+#        answers with that carried " --qsubject=off" taken out (RIPWIRE_QSUBJECT=0 rides in the environment and adds nothing).
+#        Csyms: the budget-held <syms held="budget" next=> (forfilesyms.h) of a budgeted `Server.HandleRequest` re-asks the answer too, so
+#        the spelled flag rides it (it once carried only the ranking flags); FAILS when no held block is served (the premise)
 #   (R)  REFUSED: --qsubject=maybe and --qsubject=on without --for exit non-zero
 #   (K)  KEPT STATUSES: no call whose exit status (P)/(M) read was killed by a signal (status >= 128); FAILS on zero statuses read
 #   (B)  with BASE_BIN (a binary from before the subject existed) set: the OFF answer equals BASE_BIN's byte for byte, per question
@@ -108,6 +110,7 @@ RIPWIRE_QSUBJECT=report rw "$NEGQ" >"$WORK/neg_on.xml"; echo $? >"$WORK/neg_on.r
 RIPWIRE_QSUBJECT=0 rw "$NEGQ" >"$WORK/neg_off.xml"; echo $? >"$WORK/neg_off.rc"   # status: kept — (N) compares only two served answers
 rc_bad=0; rw 'Where is `Store` defined?' --qsubject=maybe >/dev/null || rc_bad=$?
 rc_nofor=0; ( cd "$FX" && "$BIN" "$FX" --no-cache --qsubject=on >/dev/null 2>&1 ) || rc_nofor=$?
+rw 'Server.HandleRequest' --token-budget=600 --qsubject=off >"$WORK/symsoff.xml"; echo $? >"$WORK/symsoff.rc"   # status: kept — (Csyms) reads only a served answer
 # (K) every kept status (*.rc): a call killed by a signal (status >= 128) is a crash, whatever (P)/(M) make of its bytes
 st(){ cat "$WORK/$1.rc"; }
 killed=""; nrc=0
@@ -231,6 +234,11 @@ print(f"  (N) no-name question: subject={attr(root(neg_on), 'subject')!r}; ON ==
 if rc("neg_on.rc") or rc("neg_off.rc") or not root(neg_on) or not root(neg_off): fails.append(f"N: no served answer to compare (rc {rc('neg_on.rc')}/{rc('neg_off.rc')}, {len(neg_on)}/{len(neg_off)} B)")
 if attr(root(neg_on), "subject") is not None or neg_on != neg_off: fails.append("N: a question naming nothing printed a subject")
 print(f"  (O) switch: --qsubject=off / RIPWIRE_QSUBJECT=0 / RIPWIRE_QSUBJECT=1 --qsubject=off -> off; {seen['O']} OFF answers compared, ON != OFF on {seen['Odiff']}")
+held = re.findall(r'<syms held="budget"[^>]*?next="([^"]*)"', rd("symsoff.xml")) if rc("symsoff.rc") == 0 else []
+print(f"  (Csyms) budget-held <syms> next= under a spelled --qsubject=off: {held!r}")
+if not held: fails.append(f"premise: Csyms served no <syms held=\"budget\"> block (rc {rc('symsoff.rc')})")
+for v in held:
+    if " --qsubject=off" not in v: fails.append(f"C Csyms: <syms held> next={v!r} drops the spelled --qsubject=off")
 print(f"  (R) --qsubject=maybe rc={rc_bad}; --qsubject=on without --for rc={rc_nofor}")
 if rc_bad == 0 or rc_nofor == 0: fails.append("R: a bad --qsubject spec was accepted")
 print(f"  (K) {nrc} kept exit statuses, killed by a signal: {' '.join(killed) or 'none'}")

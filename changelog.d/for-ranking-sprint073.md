@@ -7,7 +7,7 @@ On a prose task (an issue, a bug report, a sentence), `--for` now runs these ext
 - **Text-anchor lifts:** literals, `file:line` and trace frames named in the task lift their symbols.
 - **Graph pull:** symbols the leading rows call can rise.
 - **Ladders:** an in-file ladder and a class-member ladder place a top row's neighbours just below it. The class-member ladder lifts out-of-line definitions only in languages that write them (C++, Objective-C, Go, Rust), and never a header declaration or a constructor.
-- **File-evidence prior:** a bounded file-level term, so a file with several moderate hits is not out-ranked by one sharp hit elsewhere. A symbol the task names exactly (`Type.method`) never sinks below a row it led.
+- **File-evidence prior:** a bounded file-level term, so a file with several moderate hits is not out-ranked by one sharp hit elsewhere. A symbol the task names exactly (`Type.method`, or a bare identifier such as `parse_args()` that is the only symbol of that name) never sinks below a row it led.
 - **Multi-gold:** when the top file holds several close definitions, they lead together.
 - **Row signal and class rows:** a class row that would take a top-10 slot yields it to a function row. The class row stays in the answer just below the top 10.
 
@@ -20,7 +20,7 @@ All of this runs locally and deterministically, with no model. Each pass has an 
 - `RIPWIRE_STEMTOK=0`
 - `RIPWIRE_NO_LITERAL_LIFT=1`, `RIPWIRE_NO_LINE_ANCHOR_LIFT=1`, `RIPWIRE_NO_TRACE_FRAME_LIFT=1`
 
-A name-exact query (`--for=SymbolName`) still takes the name-exact route and is unaffected. The MCP `for` and `explore` verbs rank through the same code (see the MCP entry).
+A name-exact query (`--for=SymbolName`) still takes the name-exact route and is unaffected; the stem-token lift (`RIPWIRE_STEMTOK`) is a prose-route pass too, so `--for=utils.formatDate` never reads `utils` as a file-name word. The MCP `for` and `explore` verbs rank through the same code (see the MCP entry).
 
 **Measured** with LocAgent's scoring convention (gold from `edit_functions`; a hit means min(k, |gold|) gold entries are in the top k). Comparisons are paired, with a 95% CI from a repository-clustered bootstrap.
 

@@ -179,9 +179,11 @@ struct MentionBoostInfo
     std::uint32_t stemTopFileRank = 0;   // the best 1-based file rank the stem lift may place a file at (StemTokKnobs::topSlot + 1)
     std::uint32_t total() const noexcept { return fileCount + symbolCount + stemFileCount + stemSymbolCount; }   // mention_anchored=
     // The symbols the task NAMES exactly — a written Scope.name whose scope and name both match a definition (rule (b)), id
-    // ascending, whether or not the lift had to raise them. Not rule (d)'s identifiers: those resolve a name by its qualifier's
-    // nearest match (`AutoModelForCausalLM.from_pretrained` reads a sibling class's method), a guess no later pass should
-    // defend. Later passes that add to scores read it so they never sink a named symbol below a row it led (filepool.h).
+    // ascending, whether or not the lift had to raise them. Not rule (d)'s resolved identifiers: those resolve a name by its
+    // qualifier's nearest match (`AutoModelForCausalLM.from_pretrained` reads a sibling class's method), a guess no later pass
+    // should defend — except a BARE one spelled as the index's only symbol of that name (`a_start()`): nothing was chosen, and a
+    // filler file of `a_start_variant_N` namesakes must not pool past it (pymodcallsitescheck X8). Later passes that add to
+    // scores read it so they never sink a named symbol below a row it led (filepool.h).
     std::vector<NodeId> namedSymbols;
     // What the caps above took away. Filled even when applyMentionBoost returns FALSE — a task whose only
     // named file fell outside the extraction window lifts nothing at all, and that is precisely the run a
@@ -1233,6 +1235,42 @@ inline std::vector<std::pair<std::uint32_t, NodeId>> filesForNamedIdent( const I
     return bare;
 }
 
+// The one symbol a BARE identifier (no qualifier, or a placeholder one) spells exactly when the index holds no other symbol of that
+// name; kNoNode for a qualified spelling, a namesake or a case-folded match. The task names it: nothing was chosen among namesakes.
+inline NodeId soleExactSymbol( const IngestResult& ing, const NamedIdent& ident, std::span<const std::pair<std::uint32_t, NodeId>> matches )
+{
+    if( matches.size() != 1 || !ident.qualifier.empty() )
+    {
+        return kNoNode;
+    }
+    const NodeId id = matches.front().second;
+    return ing.symbols[id].name == ident.name ? id : kNoNode;
+}
+
+// The symbols the task's bare identifiers spell exactly, each the index's only symbol of that name (soleExactSymbol), id ascending:
+// no resolution at all, so MentionBoostInfo::namedSymbols takes the ones the lift seats beside rule (b)'s.
+inline std::vector<NodeId> soleExactIdents( const IngestResult& ing, const std::vector<NamedIdent>& named )
+{
+    const std::vector<std::pair<std::uint32_t, NodeId>> matches = matchNamedIdents( ing, named );
+    std::vector<NodeId>                                 out;
+    for( std::size_t m = 0; m < matches.size(); )
+    {
+        ASSUME( matches[m].first < named.size() );   // matchNamedIdents pairs an index into `named`
+        std::size_t end = m;
+        while( end < matches.size() && matches[end].first == matches[m].first )
+        {
+            ++end;
+        }
+        if( const NodeId id = soleExactSymbol( ing, named[ matches[m].first ], std::span( matches ).subspan( m, end - m ) ); id != kNoNode )
+        {
+            out.push_back( id );
+        }
+        m = end;
+    }
+    rw::sortutil::sortUnique( out );
+    return out;
+}
+
 // Resolve each identifier, in `named` order, to at most kMentionMaxNameFiles symbols — each named file's best
 // definition by (lensRank desc, id asc) — skipping an ambiguous or unmatched name, then dropping a declaration
 // beside a real definition and test/fixture-tier targets in files the task does not name (`namedFiles`:
@@ -1812,6 +1850,7 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
     noteCap( outInfo, "mention_idents_capped", "mention_idents_total", namedDistinct > named.size(), namedDistinct );
     std::vector<NodeId> namedSymbols;
     resolveNamedIdents( ing, lensRank, named, mentionedFiles, task, namedSymbols );
+    const std::vector<NodeId> soleExact = soleExactIdents( ing, named );   // id ascending
     // A refused identifier symbol is a CUT only when the lift would have moved it: one already scoring at or above the
     // direct slot is served exactly where it is either way, so counting it would announce content the answer shows.
     const float   directSlot  = topScore * ( 1.0f - kMentionTopGapStep );
@@ -1827,6 +1866,10 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
             directSymbols.push_back( id );
             ++identLifts;
             ++directSymbolTotal;
+            if( rw::sortutil::binarySearch( soleExact.begin(), soleExact.end(), id ) )
+            {
+                exactSymbols.push_back( id );   // no nearest-match guess: the task spells the one symbol of that name (namedSymbols)
+            }
         }
         else if( lensRank[id] < directSlot )
         {
@@ -1932,7 +1975,13 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
 }
 
 // Apply the mention anchor to `lensRank` (size == ing.symbols.size()). Returns true if anything moved.
-inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, MentionBoostInfo* outInfo = nullptr )
+// `stemLift` false: rules (a)-(e) only. The caller passes false on the name-exact route: there the task IS a code name, and a
+// qualifier segment that spells a file stem (`utils.formatDate`, `Fmt3.formatDate`) is the qualifier proof's to read
+// (forreexport.h: q_by=file/path/alias, hedged where an `import * as utils` binds the word to another module), never a word's.
+// The lift there served a stem decoy as the answer (set="exact") and suppressed the <shortkey> ladder of an unresolved name
+// (barrelshortkeycheck B3/C2/C11/C12). Its own measurement (LocBench prose, rule (f) above) is a subtoken+body route.
+inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, MentionBoostInfo* outInfo = nullptr,
+                               bool stemLift = true )
 {
     const std::vector<float>   before = lensRank;
     std::vector<std::uint32_t> namedFiles;   // what rules (a)-(e) read, kept or refused by the file cap
@@ -1949,7 +1998,8 @@ inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, s
             pinned[ ing.symbols[k].fileId ] = 1;
         }
     }
-    const mention_detail::StemTokLift stem = mention_detail::applyStemTokenLift( ing, task, lensRank, pinned );   // (f): after the pins, under them
+    const mention_detail::StemTokLift stem = stemLift ? mention_detail::applyStemTokenLift( ing, task, lensRank, pinned )   // (f): after the pins, under them
+                                                      : mention_detail::StemTokLift{};
     if( outInfo )
     {
         outInfo->stemFileCount   = stem.files;
