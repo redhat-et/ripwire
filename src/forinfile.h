@@ -223,6 +223,44 @@ inline bool isMemberPartnerFile( const IngestResult& ing, std::uint32_t typeFile
     return mention_detail::pathStem( a ) == mention_detail::pathStem( b ) || siblift_detail::dirOf( a ) == siblift_detail::dirOf( b );
 }
 
+// The member functions of type row `seed` that may rise below it (see the header): positive-scored, bodied, not the
+// type's constructor/destructor; inside the type's span in its own file, or scoped to the type in its own file or a partner.
+inline void collectTypeMembers( const IngestResult& ing, const std::vector<float>& rank, NodeId seed, std::vector<NodeId>& members )
+{
+    const Symbol&     cls = ing.symbols[seed];
+    const std::size_t N   = ing.symbols.size();
+    members.clear();
+    const auto eligible = [ & ]( const Symbol& s, NodeId m )
+    {
+        return ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && rank[m] > 0.f && isDefinitionNotDeclaration( s ) && !isTypeLifecycle( s, cls );
+    };
+    // symbols[] is dense per file (ids are assigned file by file), so the file's rows are the contiguous run around the seed
+    NodeId first = seed;
+    while( first > 0 && ing.symbols[first - 1].fileId == cls.fileId )
+    {
+        --first;
+    }
+    for( NodeId m = first; m < N && ing.symbols[m].fileId == cls.fileId; ++m )
+    {
+        const Symbol& s      = ing.symbols[m];
+        const bool    inside = s.sigStartByte > cls.sigStartByte && s.sigStartByte < cls.endByte;
+        if( m != seed && eligible( s, m ) && ( inside || ( !s.scope.empty() && s.scope == cls.name ) ) )
+        {
+            members.push_back( m );
+        }
+    }
+    // out-of-line definitions in the type's partner files (same language, same stem or same directory)
+    for( NodeId m = 0; m < N; ++m )
+    {
+        const Symbol& s = ing.symbols[m];
+        if( s.fileId != cls.fileId && s.lang == cls.lang && eligible( s, m ) && scopeLastSegment( s.scope ) == cls.name
+            && isMemberPartnerFile( ing, cls.fileId, s.fileId ) )
+        {
+            members.push_back( m );
+        }
+    }
+}
+
 // Returns how many member rows actually rose.
 inline std::uint32_t applyClassMemberLift( const IngestResult& ing, std::vector<float>& rank, const ClassMemberParams& p )
 {
@@ -252,42 +290,7 @@ inline std::uint32_t applyClassMemberLift( const IngestResult& ing, std::vector<
         {
             continue;
         }
-        members.clear();
-        const auto consider = [ & ]( NodeId m, bool sameFile )
-        {
-            const Symbol& s = ing.symbols[m];
-            if( ( s.kind != SymKind::Function && s.kind != SymKind::Method ) || rank[m] <= 0.f || !isDefinitionNotDeclaration( s ) || isTypeLifecycle( s, cls ) )
-            {
-                return;
-            }
-            const bool inside = sameFile && s.sigStartByte > cls.sigStartByte && s.sigStartByte < cls.endByte;
-            if( inside || ( !s.scope.empty() && s.scope == cls.name ) )
-            {
-                members.push_back( m );
-            }
-        };
-        // symbols[] is dense per file (ids are assigned file by file), so the file's rows are the contiguous run around the seed
-        NodeId first = seed;
-        while( first > 0 && ing.symbols[first - 1].fileId == cls.fileId )
-        {
-            --first;
-        }
-        for( NodeId m = first; m < N && ing.symbols[m].fileId == cls.fileId; ++m )
-        {
-            if( m != seed )
-            {
-                consider( m, true );
-            }
-        }
-        // out-of-line definitions in the type's partner files (same language, same stem or same directory)
-        for( NodeId m = 0; m < N; ++m )
-        {
-            const Symbol& s = ing.symbols[m];
-            if( s.fileId != cls.fileId && s.lang == cls.lang && scopeLastSegment( s.scope ) == cls.name && isMemberPartnerFile( ing, cls.fileId, s.fileId ) )
-            {
-                consider( m, false );
-            }
-        }
+        collectTypeMembers( ing, rank, seed, members );
         const std::size_t take = std::min( p.members, members.size() );
         std::partial_sort( members.begin(), members.begin() + std::ptrdiff_t( take ), members.end(), byScore );
         float slot = rank[seed];
