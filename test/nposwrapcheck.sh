@@ -49,6 +49,9 @@
 #                   assignments, #ifdef arms, aliases made before the guard, goto, Duff's case label, braced loop / lambda /
 #                   local class after the guard, a case label or &n between) and npos-wrap start positions searched in opposite
 #                   directions; one negative with twin keeps `while( c ) ;` and a do-while between guard and decrement cleared.
+#   §3e FIX ROUND 2 positives: a macro loop after an if's `)` or else, or with a body starting `++` / `(`; a braceless body
+#                   behind [[likely]]; aliases through std::ref / std::addressof / an init-capture, `auto& r = ( n )`,
+#                   `T& r = c ? n : m`, `decltype( auto ) r = ( n )`.
 #   §4 ENUMERATIONS — the three facet names in --help (the defect-shape list and the --ack-only list) and in the compact
 #                   legend's defect= row; --ack-only=NAME selects each; the full legend carries each facet's reading.
 #   §5 GATING     — npos-wrap and unsigned-wrap rows in a changed function carry gating="1" whatever their origin and are
@@ -1392,6 +1395,142 @@ int rLoopShapeT( std::size_t n, bool (*busy)() )
     return n-- > 0 ? k : 0;
 }
 EOF
+# §3e FIX ROUND 2 (review2): more macro-loop positions, an attributed braceless body, and aliases spelled through
+# std::ref / std::cref / std::addressof, a parenthesized or ?: initializer, or decltype( auto ). Each must report.
+cat >"$WORK/nw/src/p_smacroif.cpp" <<'EOF'
+#include <cstddef>
+#define REPEAT( k ) for( int i_ = 0; i_ < ( k ); ++i_ )
+int sMacroIf( std::size_t n, bool c )
+{
+    int hits = 0;
+    if( n == 0 )
+        return 0;
+    if( c )
+        REPEAT( 4 ) hits += n-- > 0;
+    return hits;
+}
+EOF
+cat >"$WORK/nw/src/p_smacroelse.cpp" <<'EOF'
+#include <cstddef>
+#define REPEAT( k ) for( int i_ = 0; i_ < ( k ); ++i_ )
+int sMacroElse( std::size_t n, bool c )
+{
+    int hits = 0;
+    if( n == 0 )
+        return 0;
+    if( c )
+        hits = 1;
+    else
+        REPEAT( 4 ) hits += n-- > 0;
+    return hits;
+}
+EOF
+cat >"$WORK/nw/src/p_smacroinc.cpp" <<'EOF'
+#include <cstddef>
+#define REPEAT( k ) for( int i_ = 0; i_ < ( k ); ++i_ )
+int sMacroInc( std::size_t n )
+{
+    int hits = 0;
+    if( n == 0 )
+        return 0;
+    REPEAT( 4 ) ++hits, hits += n-- > 0;
+    return hits;
+}
+EOF
+cat >"$WORK/nw/src/p_smacroparen.cpp" <<'EOF'
+#include <cstddef>
+#define REPEAT( k ) for( int i_ = 0; i_ < ( k ); ++i_ )
+void use( bool );
+int sMacroParen( std::size_t n )
+{
+    if( n == 0 )
+        return 0;
+    REPEAT( 4 ) ( use )( n-- > 0 );
+    return 1;
+}
+EOF
+cat >"$WORK/nw/src/p_sattrbody.cpp" <<'EOF'
+#include <cstddef>
+int sAttrBody( std::size_t n, bool c )
+{
+    int k = 0;
+    if( n == 0 )
+        return 0;
+    while( c )
+        [[likely]] if( c ) k = 1; else k += n-- > 0;
+    return k;
+}
+EOF
+cat >"$WORK/nw/src/p_sstdref.cpp" <<'EOF'
+#include <cstddef>
+#include <functional>
+void zero( std::reference_wrapper<std::size_t> r );
+bool sStdRef( std::size_t n )
+{
+    auto r = std::ref( n );
+    if( n == 0 )
+        return false;
+    zero( r );
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_sdeclauto.cpp" <<'EOF'
+#include <cstddef>
+bool sDeclAuto( std::size_t n )
+{
+    decltype( auto ) r = ( n );
+    if( n == 0 )
+        return false;
+    r = 0;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_sautoparen.cpp" <<'EOF'
+#include <cstddef>
+bool sAutoParen( std::size_t n )
+{
+    auto& r = ( n );
+    if( n == 0 )
+        return false;
+    r = 0;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_sternref.cpp" <<'EOF'
+#include <cstddef>
+bool sTernRef( std::size_t n, std::size_t m, bool c )
+{
+    std::size_t& r = c ? n : m;
+    if( n == 0 )
+        return false;
+    r = 0;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_saddressof.cpp" <<'EOF'
+#include <cstddef>
+#include <memory>
+bool sAddressof( std::size_t n )
+{
+    std::size_t* p = std::addressof( n );
+    if( n == 0 )
+        return false;
+    *p = 0;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_sinitcap.cpp" <<'EOF'
+#include <cstddef>
+#include <functional>
+bool sInitCap( std::size_t n )
+{
+    auto f = [ r = std::ref( n ) ]() { r.get() = 0; };
+    if( n == 0 )
+        return false;
+    f();
+    return n-- > 0;
+}
+EOF
 # §6c: the initializer edit (initedit.cpp keeps its one decrement; initedit2.cpp gains a second one alike)
 cat >"$WORK/nw/src/initedit.cpp" <<'EOF'
 #include <cstddef>
@@ -1485,8 +1624,8 @@ if [ "$NWRAP" -ge 24 ]; then ok "§0 the run printed $NWRAP $WRAP rows (want >= 
 else no "§0 the run printed $NWRAP $WRAP rows, want >= 24 — the scan judged (almost) nothing"; fi
 if [ "$NSTORED" -ge 4 ]; then ok "§0 the run printed $NSTORED $STORED rows (want >= 4: 2 positives + 2 twins)"
 else no "§0 the run printed $NSTORED $STORED rows, want >= 4"; fi
-if [ "$NUWRAP" -ge 47 ]; then ok "§0 the run printed $NUWRAP $UWRAP rows (want >= 47: 33 positives + 13 twins + §6c's twin)"
-else no "§0 the run printed $NUWRAP $UWRAP rows, want >= 47 — the scan judged (almost) nothing"; fi
+if [ "$NUWRAP" -ge 58 ]; then ok "§0 the run printed $NUWRAP $UWRAP rows (want >= 58: 44 positives + 13 twins + §6c's twin)"
+else no "§0 the run printed $NUWRAP $UWRAP rows, want >= 58 — the scan judged (almost) nothing"; fi
 
 # §1
 nw_has "§1 #987's pre-fix line, verbatim, in a new function" "$WRAP" p_987
@@ -1531,6 +1670,17 @@ nw_has "§3d a braced loop body opened after the guard" "$UWRAP" p_rbracedloop
 nw_has "§3d a local class's method opened after the guard (its own n)" "$UWRAP" p_rlocal
 nw_has "§3d &n taken between the guard and the decrement" "$UWRAP" p_raddr
 nw_has "§3d a structured binding auto [ n, m ] between declares another n" "$UWRAP" p_rstructured
+nw_has "§3e a macro loop after an if's )" "$UWRAP" p_smacroif
+nw_has "§3e a macro loop after else" "$UWRAP" p_smacroelse
+nw_has "§3e a macro loop whose body starts with ++" "$UWRAP" p_smacroinc
+nw_has "§3e a macro loop whose body starts with (" "$UWRAP" p_smacroparen
+nw_has "§3e a while body behind [[likely]] holding if / else" "$UWRAP" p_sattrbody
+nw_has "§3e std::ref( n ) taken before the guard" "$UWRAP" p_sstdref
+nw_has "§3e decltype( auto ) r = ( n ) before the guard" "$UWRAP" p_sdeclauto
+nw_has "§3e auto& r = ( n ) before the guard" "$UWRAP" p_sautoparen
+nw_has "§3e T& r = c ? n : m before the guard" "$UWRAP" p_sternref
+nw_has "§3e std::addressof( n ) before the guard" "$UWRAP" p_saddressof
+nw_has "§3e an init-capture r = std::ref( n ) before the guard" "$UWRAP" p_sinitcap
 nw_has "§3d npos-wrap: find( ':', a ) does not clear rfind( ':', a )" "$WRAP" p_rfindrfind
 nw_has "§3d npos-wrap: rfind( ':', a ) does not clear find( ':', a )" "$WRAP" p_rrfindfind
 nw_has "§3d npos-wrap: find_first_of( s, a ) does not clear find_last_of( s, a )" "$WRAP" p_rfirstlast

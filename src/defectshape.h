@@ -7113,19 +7113,61 @@ inline bool runsInPlace( std::string_view src, const std::vector<Tok>& toks, std
     return open < toks.size() && open > from && tokIn( src, toks[open - 1], kOnceHeads );
 }
 
-// Can the counter `name` change through another name in [a, b): its address taken (`&n`), a reference bound to it (`T& r = n`,
-// `auto&& r{ n }`), or a lambda that captures by reference by default (`[&]`, `[ &, x ]`)? A write through that alias, or a
-// call of that lambda, changes the counter where the scan cannot see it.
+// Does the `=` at `eq` end a reference declarator: `T& r =`, `auto&& r =`, or `decltype( auto ) r =` (which binds a reference
+// to a parenthesized name)?
+inline bool referenceDeclaratorAt( std::string_view src, const std::vector<Tok>& toks, std::size_t eq ) noexcept
+{
+    if( eq < 3 || toks[eq - 1].kind != TokKind::Ident )
+    {
+        return false;
+    }
+    const bool ampersand = tokIs( src, toks[eq - 2], "&" ) || tokIs( src, toks[eq - 2], "&&" );
+    const bool decltypeAuto = eq >= 5 && tokIs( src, toks[eq - 2], ")" ) && tokIs( src, toks[eq - 3], "auto" ) && tokIs( src, toks[eq - 4], "(" )
+                              && tokIs( src, toks[eq - 5], "decltype" );
+    return ampersand || decltypeAuto;
+}
+
+// Is the counter's name at `k` bound to a reference? Right after a reference declarator's `=`, `{` or `(` (`T& r = n`,
+// `auto&& r{ n }`); or after a `(`, `?` or `:` in that declaration's initializer (`auto& r = ( n )`, `T& r = c ? n : m`);
+// or as the argument of std::ref / std::cref / std::addressof (`auto r = std::ref( n )`, an init-capture `[ r = std::ref( n ) ]`).
+inline bool referenceBoundAt( std::string_view src, const std::vector<Tok>& toks, std::size_t k ) noexcept
+{
+    static constexpr std::array<std::string_view, 3> kRefMakers  = { "ref", "cref", "addressof" };
+    static constexpr std::array<std::string_view, 3> kInitOpens  = { "(", "?", ":" };
+    static constexpr std::array<std::string_view, 3> kStmtBounds = { ";", "{", "}" };
+    if( k < 3 )
+    {
+        return false;
+    }
+    const bool direct = ( tokIs( src, toks[k - 1], "=" ) || tokIs( src, toks[k - 1], "{" ) || tokIs( src, toks[k - 1], "(" ) ) && toks[k - 2].kind == TokKind::Ident
+                        && ( tokIs( src, toks[k - 3], "&" ) || tokIs( src, toks[k - 3], "&&" ) );
+    if( direct || referenceDeclaratorAt( src, toks, k - 1 ) || ( tokIs( src, toks[k - 1], "(" ) && tokIn( src, toks[k - 2], kRefMakers ) ) )
+    {
+        return true;
+    }
+    if( !tokIn( src, toks[k - 1], kInitOpens ) )
+    {
+        return false;
+    }
+    std::size_t j = k - 1;
+    while( j > 0 && !tokIs( src, toks[j], "=" ) && !tokIn( src, toks[j], kStmtBounds ) )
+    {
+        --j;   // back through this statement to the `=` that starts the initializer
+    }
+    return tokIs( src, toks[j], "=" ) && referenceDeclaratorAt( src, toks, j );
+}
+
+// Can the counter `name` change through another name in [a, b): its address taken (`&n`, std::addressof), a reference bound to
+// it (referenceBoundAt), or a lambda that captures by reference by default (`[&]`, `[ &, x ]`)? A write through that alias, or
+// a call of that lambda, changes the counter where the scan cannot see it.
 inline bool aliasedIn( std::string_view src, const std::vector<Tok>& toks, std::size_t a, std::size_t b, std::string_view name ) noexcept
 {
     for( std::size_t k = a; k < b; ++k )
     {
-        const bool named      = tokIs( src, toks[k], name ) && k >= 3;
+        const bool named      = tokIs( src, toks[k], name ) && k >= 1;
         const bool address    = named && tokIs( src, toks[k - 1], "&" );
-        const bool bound      = named && ( tokIs( src, toks[k - 1], "=" ) || tokIs( src, toks[k - 1], "{" ) || tokIs( src, toks[k - 1], "(" ) )
-                         && toks[k - 2].kind == TokKind::Ident && ( tokIs( src, toks[k - 3], "&" ) || tokIs( src, toks[k - 3], "&&" ) );
         const bool defaultRef = tokIs( src, toks[k], "[" ) && tokAt( src, toks, k + 1, "&" ) && ( tokAt( src, toks, k + 2, "]" ) || tokAt( src, toks, k + 2, "," ) );
-        if( address || bound || defaultRef )
+        if( address || defaultRef || ( named && referenceBoundAt( src, toks, k ) ) )
         {
             return true;
         }
@@ -7176,14 +7218,26 @@ inline bool labelSkipsGuard( std::string_view src, const std::vector<Tok>& toks,
     return false;
 }
 
+// Is the name at `i`, called with the parentheses that close at `close`, a macro standing as a loop head: after `;`, `{`, `}`,
+// `:`, an if's `)`, else or do, not a keyword that takes parentheses, and followed by a statement (a name, `++`, `--`, `::`,
+// `(` or `[[`)?
+inline bool macroLoopAt( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t i, std::size_t close ) noexcept
+{
+    static constexpr std::array<std::string_view, 7> kMacroAfter     = { ";", "{", "}", ":", ")", "else", "do" };
+    static constexpr std::array<std::string_view, 4> kBodyStartPunct = { "++", "--", "::", "(" };
+    static constexpr std::array<std::string_view, 8> kNotLoopHeads   = { "if", "switch", "catch", "return", "decltype", "alignas", "sizeof", "static_assert" };
+    const Tok& next      = toks[close + 1];
+    const bool bodyStart = next.kind == TokKind::Ident || tokIn( src, next, kBodyStartPunct ) || ( tokIs( src, next, "[" ) && tokAt( src, toks, close + 2, "[" ) );
+    return i > from && tokIn( src, toks[i - 1], kMacroAfter ) && !tokIn( src, toks[i], kNotLoopHeads ) && bodyStart;
+}
+
 // The first token of the braceless body of a loop that starts at `i`, or toks.size() when none does: `for( … ) body`,
-// `while( … ) body`, `do body`, or a macro call standing as a statement and followed by one (`REPEAT( 4 ) body`, read as a
-// loop: a macro that expands to a loop head looks like nothing else). `while( c ) ;`, a do-while's `} while( c );` and a
+// `while( … ) body`, `do body`, or a macro call standing as a statement (after `;`, `{`, `}`, `:`, an if's `)`, else or do)
+// and followed by one (`REPEAT( 4 ) body`, the body starting with a name, `++`, `--`, `::`, `(` or `[[`; read as a loop: a
+// macro that expands to a loop head looks like nothing else). `while( c ) ;`, a do-while's `} while( c );` and a
 // braced body (judged as an enclosing block) have none.
 inline std::size_t bracelessLoopBody( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t i ) noexcept
 {
-    static constexpr std::array<std::string_view, 4> kStatementStarts = { ";", "{", "}", ":" };
-    static constexpr std::array<std::string_view, 8> kNotLoopHeads    = { "if", "switch", "catch", "return", "decltype", "alignas", "sizeof", "static_assert" };
     if( tokIs( src, toks[i], "do" ) )
     {
         return tokAt( src, toks, i + 1, "{" ) || i + 1 >= toks.size() ? toks.size() : i + 1;
@@ -7198,20 +7252,28 @@ inline std::size_t bracelessLoopBody( std::string_view src, const std::vector<To
     {
         return tokIs( src, next, "{" ) || tokIs( src, next, ";" ) ? toks.size() : close + 1;
     }
-    const bool macroLoop = i > from && tokIn( src, toks[i - 1], kStatementStarts ) && !tokIn( src, toks[i], kNotLoopHeads ) && next.kind == TokKind::Ident;
-    return macroLoop ? close + 1 : toks.size();
+    return macroLoopAt( src, toks, from, i, close ) ? close + 1 : toks.size();
 }
 
-// Does the braceless loop body starting at `body` reach the token at `site`? A body that is itself a compound statement (if,
-// a loop, switch, try) is taken to reach it (conservative); any other body ends at its own `;`.
+// Does the braceless loop body starting at `body` reach the token at `site`? A leading attribute (`[[likely]]`) is skipped; a
+// body that is then a compound statement (if, a loop, switch, try) is taken to reach it (conservative); any other body ends at
+// its own `;`, or past an `else` that continues it.
 inline bool bodyReaches( std::string_view src, const std::vector<Tok>& toks, std::size_t body, std::size_t site ) noexcept
 {
     static constexpr std::array<std::string_view, 6> kCompound = { "if", "for", "while", "do", "switch", "try" };
-    if( tokIn( src, toks[body], kCompound ) )
+    while( body < site && tokIs( src, toks[body], "[" ) && tokAt( src, toks, body + 1, "[" ) )
+    {
+        body = matchClose( src, toks, body ) + 1;   // past `[[ … ]]`; toks.size() + 1 when unbalanced ends the loop
+    }
+    if( body >= site || tokIn( src, toks[body], kCompound ) )
     {
         return true;
     }
-    const std::size_t end = statementEnd( src, toks, body, toks.size() );
+    std::size_t end = statementEnd( src, toks, body, toks.size() );
+    while( end + 1 < site && tokIs( src, toks[end + 1], "else" ) )
+    {
+        end = end + 2 < toks.size() && tokIn( src, toks[end + 2], kCompound ) ? toks.size() : statementEnd( src, toks, end + 2, toks.size() );
+    }
     return end >= site;   // toks.size() (no end found) reaches it too
 }
 
@@ -7314,7 +7376,8 @@ inline bool guardReaches( std::string_view src, const std::vector<Tok>& toks, co
 // guard in a block that ended before the decrement (a sibling block), a case or default label between the two that a jump from
 // outside the guard reaches, a preprocessor directive or a structured binding of the name between them (guardReaches), and
 // any guard in a function holding a goto. STATED FLOOR: the counter passed by reference to a call between
-// the two (std::swap( n, m ), std::cin >> n) is not read as a write.
+// the two (std::swap( n, m ), std::cin >> n) is not read as a write, and a directive that does not begin its line
+// (`/* c */ #ifdef`) is not seen.
 inline bool zeroGuardedBefore( std::string_view src, const std::vector<Tok>& toks, const WrapFunction& fn, std::size_t k, std::size_t declName ) noexcept
 {
     const std::string_view name = tokText( src, toks[k] );
