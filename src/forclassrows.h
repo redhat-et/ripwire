@@ -27,7 +27,7 @@
 // minChars 0-100000: a task shorter than this is a query, not an issue, and is left alone; default 200). Unset, `0` or
 // malformed: off, and the rank is byte-identical to what it was before this header existed.
 
-#include "forinfile.h"    // isTypeRowKind — the container kinds the class-member ladder already keys on
+#include "forinfile.h"    // kTypeRowKinds — the container kinds the class-member ladder already keys on
 #include "infra/emit.h"   // rw::emitTo / rw::formatTo
 #include "model.h"
 #include <algorithm>
@@ -187,7 +187,7 @@ struct HeadBuilder
         for( std::size_t k = i + 1; k < order.size(); ++k )
         {
             const Symbol& s = ing.symbols[ order[k] ];
-            if( used[k] || s.fileId != cls.fileId || isTypeRowKind( s.kind ) )
+            if( used[k] || s.fileId != cls.fileId || rw::inSet( kTypeRowKinds, s.kind ) )
             {
                 continue;
             }
@@ -243,7 +243,7 @@ struct HeadBuilder
             {
                 continue;
             }
-            if( out.size() < W && isTypeRowKind( ing.symbols[ order[i] ].kind ) && tryYield( i ) )
+            if( out.size() < W && rw::inSet( kTypeRowKinds, ing.symbols[ order[i] ].kind ) && tryYield( i ) )
             {
                 continue;
             }
@@ -285,7 +285,7 @@ inline ClassRowsInfo applyClassRows( const IngestResult& ing, std::vector<float>
     const std::vector<NodeId> order = classrows_detail::rankedRows( rank );
     const std::size_t         W     = std::min( p.window, order.size() );
     const auto                head  = std::span<const NodeId>( order ).first( W );
-    if( std::none_of( head.begin(), head.end(), [ & ]( NodeId n ) { return isTypeRowKind( ing.symbols[n].kind ); } ) )
+    if( std::none_of( head.begin(), head.end(), [ & ]( NodeId n ) { return rw::inSet( kTypeRowKinds, ing.symbols[n].kind ); } ) )
     {
         return {};
     }
