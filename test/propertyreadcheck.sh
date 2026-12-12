@@ -14,7 +14,7 @@
 #     method of that name (`self.size` names a bound method; it runs nothing), never a by-name guess;
 #   * a class-object read (`Cls.p`, `cls.p`) yields the property object and runs nothing;
 #   * not a read: a method call's callee, an assignment's whole target (the setter runs), a `del` (the deleter), a
-#     multiple-assignment target. A compound assignment `o.p += 1` runs the getter first and is kept;
+#     multiple-assignment target, a `with ... as o.p` target. A compound assignment `o.p += 1` runs the getter first and is kept;
 #   * a read whose name no getter in the tree carries is erased at ingest (it can never bind), and --uses lists no
 #     property-read row (the site is a use only as the call it is).
 #
@@ -78,6 +78,10 @@ class Request:
 
     def method_ref(self):
         return self.size
+
+    def with_store(self):
+        with open("x") as self.port:
+            pass
 
 
 class Secure(Request):
@@ -185,6 +189,7 @@ neg(){ # name tag what
 }
 neg write_self   n1 "an assignment's whole target runs the setter, not the getter"
 neg drop_self    n2 "del o.p runs the deleter"
+neg with_store   n8 "with ... as self.p stores into p: the setter runs, not the getter"
 neg method_ref   n3 "a plain method read as a value (self.size) runs nothing"
 neg read_untyped n4 "an untyped receiver, with the Other.port namesake in the tree (no by-name guess)"
 neg read_unknown n5 "a typed receiver whose class has no such attribute"

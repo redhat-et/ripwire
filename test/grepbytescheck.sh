@@ -133,9 +133,10 @@ QUERIES_CAPPED=(stale cache buffer resize DISCLOSE)
 # langOfPath (73 hits on int-071 70bcfa81c, past the headroom: --dump-graph's import role and LEGEND-PRESENT-ALL's per-language
 # map comments both call it, and every new language-aware surface will) was swapped for TokenBudget (20 hits on cd11226a6
 # 2026-10-20, on fa5e6ac75 and on 70bcfa81c: the --token-budget type, which no --grep, language or legend change touches).
+# GrepRawHit crossed the headroom when literal anchors started retaining locations (#936). SpanTierBatch has 11 hits.
 UNCAPPED_HEADROOM=70
 QUERIES_UNCAPPED=(appendCdataSafe truncateUtf8WithEllipsis resolveAtSeed TokenBudget RankedGraph McpPageArgs
-                  AstQuerySpec GrepRawHit lineStarts rankGraphTeleport findByField xmllint)
+                  AstQuerySpec SpanTierBatch lineStarts rankGraphTeleport findByField xmllint)
 
 # ── presence guards (CONTRIBUTING.md §2: a gate that cannot observe what it asserts is green for the
 #    wrong reason) — before trusting a byte count, prove the feature that is supposed to produce it fired ──

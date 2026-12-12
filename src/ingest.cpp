@@ -182,6 +182,7 @@ extern "C"
     const TSLanguage* tree_sitter_gdscript( void );
     const TSLanguage* tree_sitter_clojure( void );
     const TSLanguage* tree_sitter_proto( void );
+    const TSLanguage* tree_sitter_smali( void );
 }
 
 // ── the ingest-family sections (2026-08-29 split; ingest() phases followed 2026-08-30) ──────────────
@@ -211,6 +212,7 @@ extern "C"
 #include "ingest_inert.h"
 #include "ingest_elixir.h"
 #include "ingest_clojure.h"
+#include "ingest_smali.h"       // Smali (#596): the class->signature key and the method body start
 #include "ingest_ruby.h"      // Ruby Rails/DSL capture lane (schema columns, Jbuilder typing, factories, class-side DSL walks) - carved verbatim 2026-10-12
 #include "ingest_importcap.h"
 #include "ingest_valuerefs.h"
@@ -583,6 +585,14 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
         // where THIS process stands (its cwd and $PWD), which the options key no longer names (warmsnap.h optionsKeyOf):
         // the replayed tree's own prefixes were the recording process's, so a cwd-relative selector is resolved afresh
         result.crawlRootPrefixes = selectorRootPrefixes( result.crawlRoot );
+        // the crawl's escaped-root disclosure, replayed: the walk that refused those links is not run, and its one-per-site trace
+        // (a dev build's stderr line) would otherwise depend on whether this call was served (WARMTREE-DISCLOSE-REPLAY). The SAME
+        // site runs on a scratch sink, so the line is byte for byte the crawl's; the replayed count stays the recorded one.
+        if( result.crawlSkips.escapedFiles > 0 )
+        {
+            CrawlSkips scratch;
+            recordRootEscape( scratch, std::string{}, {} );
+        }
     }
     if( !crawlReplayed )
     {

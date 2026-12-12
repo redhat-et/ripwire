@@ -34,6 +34,26 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-10, integration/train-072c (assembled: lane/cr12-16 + lane/parked-ours + lane/npos-072 + lane/community-072c on
+#   5e4fb2283): RE-PIN CHECKED ONCE with UPDATE_GOLDEN=1 on the combined tip; the hash did not move (14c7a799aa…73475c68be,
+#   the parked-ours pin). The combined tree carries kParserVer and kIngestParserVerMirror 386 (rich 387): ONE bump above 384
+#   for both the Clojure binding heads (parked-ours) and #596 Smali (community-072c), and kQSnapCacheScheme 54 (npos-072;
+#   the constant itself is not in the hashed text). kCacheVersion unchanged (64). community-072c's own tip re-pin
+#   (dce156dd3, the same 14c7a799 hash) is not taken: its entry is folded into this one.
+# 2026-12-10, lane/parked-ours (cr-fix-072 on Train C, CodeRabbit #1009 #27/#28): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 384 -> 386 (rich 387): a Clojure `clojure.core/let`-style or
+#   `when-first` scope binds its names, so Clojure cx/ccx/nest move at ingest. kCacheVersion (64) and kQSnapCacheScheme (53)
+#   unchanged. (The lane's own 372 -> 374 pin 56a0829085… on d0d7aabfa is not taken.) Hash 14c7a799aa…73475c68be.
+# 2026-12-10, lane/npos-072 (npos-wrap / npos-stored / unsigned-wrap defect shapes, on integration/train-072c 44f8a75dc):
+#   RE-PINNED ONCE with UPDATE_GOLDEN=1; the hash did not move (8fa10eb1d0…452437ed). kQSnapCacheScheme 53 -> 54 (three new
+#   defect-shape facets in the cached site values; the constant itself is not in the hashed text) and none of the manifest
+#   functions changed. kParserVer (384) and kCacheVersion unchanged.
+# 2026-12-09, integration/train-072c (Train C + M5 items 6 and 35, on 8e794ddb2): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the
+#   final tree. Watched text, both moves kept: kParserVer and kIngestParserVerMirror 382 -> 384 (Train C, CR #1023 property
+#   store) and kQSnapCacheScheme 52 -> 53 (BLOCK-HELD Snapshot::blockGroups, c32f69873). The two side pins (e6cd2738… and
+#   82b2d20e…) each describe one move only and are not taken.
+# 2026-12-09, lane/train-c (CodeRabbit #1023, PY-PROPERTY-READ `with ... as o.p` store): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 382 -> 384 (rich 385; above train 072b's rich 383). Nothing else moved.
 # 2026-12-09, train integration/train-072b (23 lanes incl. GO-DISPATCH, PRECR fixes, on main 13b5d56ff): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1 on the train tip (re-verified after the last src commit); the members' own pins (torch-op-bridge,
 #   resolver-gaps-r, qd-kinds-land-r, minified-lex/-neutral) are not taken.

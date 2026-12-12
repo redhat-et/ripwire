@@ -128,12 +128,16 @@ def mcp_uses(sym, extra=None):
     args = {"path": R, "symbol": sym}; args.update(extra or {})
     req = '{"jsonrpc":"2.0","id":1,"method":"initialize"}\n' + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "uses", "arguments": args}}) + "\n"
     p = subprocess.run([BIN, "--mcp"], input=req.encode(), env=env, capture_output=True, timeout=300)
-    r = json.loads(p.stdout.decode("utf8", "replace").strip().splitlines()[-1])
-    return r["result"]["content"][0]["text"] if "result" in r else ""
+    lines = p.stdout.decode("utf8", "replace").strip().splitlines()
+    r = json.loads(lines[-1]) if lines else {}
+    # CodeRabbit #1009 #13: an error reply (no "result", or isError) is no answer — "" here, which the arm below refuses
+    return r["result"]["content"][0]["text"] if "result" in r and not r["result"].get("isError") else ""
 for sym, extra, argv in (("target", None, ["--uses=target"]), ("Pt.xv", None, ["--uses=Pt.xv"]), ("target", {"limit": 40, "offset": 40}, ["--uses=target", "--limit=40", "--offset=40"]),
                          ("lone", None, ["--uses=lone"])):
-    m, c = raw_attr(root(mcp_uses(sym, extra), "uses"), "next"), raw_attr(root(run(argv), "uses"), "next")
-    if m == c and (m is not None or sym == "lone"):
+    mroot, croot = root(mcp_uses(sym, extra), "uses"), root(run(argv), "uses")
+    m, c = raw_attr(mroot, "next"), raw_attr(croot, "next")
+    if not mroot or not croot: no("(M) MCP uses %s %s: no <uses> answer (MCP %dB, CLI %dB root)" % (sym, extra or "", len(mroot), len(croot)))
+    elif m == c and (m is not None or sym == "lone"):
         seen["mcp"] += 1; ok("(M) MCP uses %s %s: next=%r, as the CLI" % (sym, extra or "", m))
     else: no("(M) MCP uses %s %s: next=%r, CLI next=%r" % (sym, extra or "", m, c))
 for argv in (["--uses=target", "--json"], ["--uses=Pt.xv", "--json"], [GQ, "--json"]):

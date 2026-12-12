@@ -316,6 +316,18 @@ the time. Judge the cost of the tool by the second call, not the first. If the f
 looks wrong, run `ripwire . --doctor`: it checks the binary, the grammars, the cache and the git
 identity of the index, and says which one is at fault.
 
+##### Index cache location and limits
+
+Set `RIPWIRE_CACHE_DIR` to an existing absolute directory to keep index caches in its private
+`ripwire/` subdirectory. An unusable override leaves the automatic cache unavailable for that run.
+With the override unset, ripwire selects the first configured directory from `TMPDIR` and
+`XDG_CACHE_HOME`. When both are unset, it uses the per-user platform temp directory.
+
+The default eviction limits are 2 GiB, 30 days and 4,096 blobs. Use `RIPWIRE_CACHE_MAX_BYTES`
+(bytes or a K/M/G suffix), `RIPWIRE_CACHE_MAX_AGE_DAYS` (whole days) or `RIPWIRE_CACHE_MAX_BLOBS`
+to lower or raise them. Invalid limits are reported on stderr and use the shipped default.
+Run `ripwire . --doctor` to see the selected directory, where it came from and the active limits.
+
 #### 4.2 Use the common commands
 
 | Task | Command |
@@ -619,7 +631,7 @@ The CLI write verbs and the MCP write verbs use the same safety contract:
 
 ### 12. Supported languages and formats
 
-The tool vendors 27 tree-sitter grammars. A table maps a file extension to a grammar and a query
+The tool vendors 28 tree-sitter grammars. A table maps a file extension to a grammar and a query
 file. One query engine runs over every language. A new language requires a vendored grammar, a query
 file, and one row in the extension table.
 
@@ -631,10 +643,11 @@ file, and one row in the extension table.
 | Metal (MSL) | `.metal` | Indexed with the C++ grammar and reported as `lang="cpp"`: one call namespace with the host C++/Objective-C through shared headers. Not linked: a host lookup by string (`newFunctionWithName:`, `makeFunction(name:)`). A `constant` module table is not indexed, and a member call through an address-space-qualified parameter (`thread T& t`) is bound by name only (`via="name"`). |
 | CUDA | `.cu`, `.cuh` | Indexed with the `tree-sitter-cuda` grammar and reported as `lang="cpp"`. `<<<>>>` launch sites (2, 3 and 4 arguments, template kernels) are call edges. A kernel passed to `cudaLaunchKernel` is a read use, not a call edge; a driver-API lookup by string (`cuModuleGetFunction`) is not linked. |
 | Python | `.py` | |
-| TypeScript / JavaScript | `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` | Named imports and default imports resolve. One vendored dependency supplies two of the 27 grammars, `typescript` and `tsx`. `.astro` frontmatter rides this same `Lang` — see its own row below. |
+| TypeScript / JavaScript | `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` | Named imports and default imports resolve. One vendored dependency supplies two of the 28 grammars, `typescript` and `tsx`. `.astro` frontmatter rides this same `Lang` — see its own row below. |
 | Java | `.java` | Qualified `new` calls resolve in a precise tier. |
 | Kotlin | `.kt` | Shares one call graph with Java. A file with string templates past 128 levels is refused and listed by `--skipped`. |
 | Clojure | `.clj`, `.cljs`, `.cljc`, `.bb` | Structural defining forms and direct symbolic list-head calls; quoted/discarded syntax is excluded. Macro expansion and namespace/import resolution are not inferred. |
+| Smali | `.smali` | Class and method names keep the class and the JVM descriptor, including `<init>`. An invoke whose class is not in the tree stays unresolved. Fields, strings, switches, annotations, `.super`, and `.implements` are not symbols. |
 | Ruby | `.rb` | Superclasses, mixins, `autoload`, and constant receivers are read. |
 | PHP | `.php`, `.phtml` | Dynamic dispatch is a stated floor. |
 | Lua | `.lua` | Metatable inheritance produces no inheritance edge. `require` is a function call. A string-literal `require` that names exactly one file in the tree adds a dependency edge. |

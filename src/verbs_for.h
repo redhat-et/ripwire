@@ -6369,7 +6369,17 @@ inline std::size_t capOrderInto( const MainDispatch& d, std::string& doc, rw::fo
     }
     if( qsOff )
     {
-        ask.reserveBytes = kQsDeferred.size() + std::string_view( " deferred=\"\"" ).size();   // page 1's deferred= naming the block
+        // CodeRabbit #1009 #7: the block moves to page 2 only when page 1 still cuts rows with the reduced reserve. When the block's
+        // bytes were the whole overflow, page 1 holds every row without it and there is no page 2: deferred="qs" would name a page
+        // no next= serves and the block would be lost. Then the block stays on page 1 and the plain cut (full reserve) pages the rows.
+        rw::forpages::PageAsk reduced = first;
+        reduced.reserveBytes          = kQsDeferred.size() + std::string_view( " deferred=\"\"" ).size();   // page 1's deferred= naming the block
+        std::string reprobe           = doc;
+        if( !rw::forpages::pageAnswer( reprobe, reduced ).rowsCut )
+        {
+            return 1;
+        }
+        ask.reserveBytes = reduced.reserveBytes;
         return 2;
     }
     *sites           = rw::qsites::keepAbsentSites( *sites, probe );
@@ -6641,7 +6651,7 @@ inline void forRepriceSubject( std::string& doc, std::size_t added )
 {
     const std::optional<rw::forpages::detail::RootPriceSpan> span = rw::forpages::detail::rootPriceSpan( doc );
     const std::size_t                                        est  = rw::actline::detail::rootEstTokens( doc );
-    const std::size_t                                        held = span ? span->bodyBytes + forFoldBodyBytes( doc ) + span->attrLen + added : 0;
+    const std::size_t                                        held = span ? span->bodyBytes + span->locationBytes + forFoldBodyBytes( doc ) + span->attrLen + added : 0;
     if( !span || est == 0 || held > doc.size() )
     {
         return;

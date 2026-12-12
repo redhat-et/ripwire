@@ -7,6 +7,8 @@
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 #include "epmanifest.h"       // D1: collectManifestsAbove — the entry-point targets a setup.cfg / pyproject.toml names (unindexed by the crawl)
 #include "forunused.h"        // forUnusedOn: --dead-code=PATH names the table only when the table is on
+#include "infra/namesplit.h"  // afterLast — an entry-point target's attribute after its last dot
+#include "infra/shquote.h"    // shSingleQuote: the --ack-only hint, paste-safe as printed
 #include "infra/sortutil.h"   // svLess: the explicit byte order the test-only name vetting sorts by (portablebuildcheck #6)
 
 // verbs_quality.h — the quality family, moved VERBATIM from main.cpp in the 2026-08-29 split:
@@ -1510,8 +1512,8 @@ inline constexpr const char* kQdLegendCore =
     "symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only "
     "because the code is NEW carries origin=\"new-symbol\"; (3) MATERIALITY — a small numeric delta is "
     "sev=\"minor\", and minor= counts them. EXIT 2 fires only on a gating row (gating=): unacked, in-scope, major, and "
-    "preexisting-worse or a new-symbol exception — new-symbol rows never gate, except defect-shape format-arity, a new "
-    "function at the ceiling and a tangled new function. Exit 0 is no verdict on new or minor rows: read them. Clone kinds are new-symbol only when EVERY member is new; short-horizon-churn is "
+    "preexisting-worse or a new-symbol exception — new-symbol rows never gate, except defect-shape format-arity/npos-wrap/unsigned-wrap, "
+    "a new function at the ceiling and a tangled new function. Exit 0 is no verdict on new or minor rows: read them. Clone kinds are new-symbol only when EVERY member is new; short-horizon-churn is "
     "preexisting by construction. preexisting-worse= and new-symbol= partition regressions=. stale= is a "
     "FOURTH axis, never gating and never counted in regressions=: rows in the .ripwire_quality_acks ledger "
     "whose target no longer applies. "
@@ -1771,7 +1773,8 @@ inline constexpr const char* kQdDefectShapeLegend =
     "so a crash reads as PASS. A site is new only when its normalized text occurs more often than "
     "at the baseline (repo-wide, per shape), so a moved or renamed one is not; was= and now= count the shape's sites "
     "in the anchor, the innermost definition or, for top-level code, the file (then sym= is the path). "
-    "format-arity gates on any origin: a placeholder/argument mismatch is a defect, not debt. utf8-cut, "
+    "format-arity gates on any origin: a placeholder/argument mismatch is a defect, not debt; npos-wrap and unsigned-wrap "
+    "gate in a changed function. utf8-cut, "
     "dedup-first and vacuous-assert are always sev=\"minor\": report-only by facet, not by size. Python "
     "percent-formatting and f-strings are not checked, nor the C printf family (printf, fprintf, snprintf), nor a format held in a named constant, a macro or a "
     "runtime wrapper, a pack expansion, an argument that may be a macro (a name the file #defines, a function-like "
@@ -1884,6 +1887,39 @@ inline constexpr const char* kQdReusedCloneLegend =
     "new-clone-of-reused-helper is the one row for its clone group: duplication finds the same group, so no duplication "
     "row is printed beside it. sym= is the member list, helper= the reused helper, now= its fan-in (tokens= and at= read as on every "
     "clone row). ";
+
+// Emitted only when a defect-shape npos-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it gates,
+// what clears it, the fix, and the floors.
+inline constexpr const char* kQdNposWrapLegend =
+    "npos-wrap: C++ `x.find( c ) + K` (find, rfind or a find_*_of; K any addend but a literal 0) with no npos test of that value "
+    "earlier in the function. On a miss npos + K wraps to K - 1 (npos + 1 is 0, the start of the text): a Release build silently "
+    "reads it as a position, and -fsanitize=integer "
+    "traps it. GATES in a changed function (one the change added or edited); in a function it did not edit the row is "
+    "sev=\"minor\". p= is the first new site's line. Cleared by any earlier test the scan "
+    "can read: the same call, or a name bound to it, compared with npos (a ?: arm, an if, an early return, a loop condition); "
+    "a find on the same receiver whose literal holds this needle, compared with npos (find( \"::\" ) proves rfind( ':' ); one "
+    "with no start position does not clear a find that has one); or a "
+    "starts_with / ends_with / contains on it with such a literal. Fix: branch on npos (`p == npos ? whole : s.substr( p + 1 )`), "
+    "or ack the row naming the invariant that makes the byte present. Not checked: a guard after the site, a helper or "
+    "invariant that proves the byte, a value parenthesized before the +, `K + x.find( c )`: no row there is no verdict. ";
+
+// Emitted only when a defect-shape npos-stored row is in the document (beside kQdDefectShapeLegend): the shape and why it is
+// report-only.
+inline constexpr const char* kQdNposStoredLegend =
+    "npos-stored: C++ `p = x.find( c ); ... p + K` where nothing compares p (==, !=, <, >, a std::min / std::max clamp) "
+    "earlier in the function and no presence test clears the find. p= is the first new use's line. Report-only: whether a "
+    "test the scan sees dominates the use is not proven, so it is debt to read; npos-wrap is the gating inline form. ";
+
+// Emitted only when a defect-shape unsigned-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it
+// gates, the fix, and the floors.
+inline constexpr const char* kQdUnsignedWrapLegend =
+    "unsigned-wrap: a C++ counter n post-decremented inside its own test against zero (the `> 0` and `== 0` forms) where the "
+    "nearest declaration of n in scope earlier in the function (its parameters included) is unsigned (size_t, size_type, "
+    "unsigned, a uintN_t) and no left operand of && tests n nonzero first. The final test still decrements, so a counter at 0 "
+    "wraps to its type's maximum: a Release build is silent, and -fsanitize=integer traps it. GATES in a changed function, like "
+    "npos-wrap. p= is the first new site's line. Fix: count a 1-based cursor down (test c > 0, then pre-decrement c; index "
+    "c - 1), or ack the row. Not checked: a member, global or auto counter, a post-decrement alone or tested with != 0, a "
+    "pre-decrement, `size() - 1`: no row there is no verdict. ";
 
 // Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
 inline constexpr const char* kQdPlaceholderLegend =
@@ -2226,6 +2262,12 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::BorrowedVerdict ); }, kQdBorrowedVerdictLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::SilentCap ); }, kQdSilentCapLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposWrap ); }, kQdNposWrapLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposStored ); }, kQdNposStoredLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnsignedWrap ); }, kQdUnsignedWrapLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
@@ -2337,7 +2379,7 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
         rw::emitRaw( out, "value-ref-excluded= is a FLOOR, not a finding: symbols this run kept out of the dead-code kind only because a table, "
                              "field, argument or registering decorator holds them as a VALUE (matched by name; it is not a proven call; the callers "
                              "verb lists the sites; @classmethod-style wrappers do not count), "
-                             "the --dead-code verb's own rule. Never gates; absent at zero. " );
+                             "the dead-code verb's own rule. Never gates; absent at zero. " );
     }
 
     // (3) the two identity re-filings, each keyed to the attribute family it defines. The second is
@@ -2841,7 +2883,7 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
     // M12: displaySym, not first->sym raw — the XML/JSON rows both normalize sym's path segment
     // for display (quality::displaySym); this stderr line was the one caller that skipped it,
     // so it named "./src/…::rw::…" beside a row that named the same finding "src/…::rw::…".
-    // a gating row on NEW code is defect-shape format-arity, a new function at the ceiling or a tangled new function (rowGates); the line names
+    // a gating row on NEW code is defect-shape format-arity/npos-wrap/unsigned-wrap, a new function at the ceiling or a tangled new function (rowGates); the line names
     // either part only when there is one, so every run without them keeps its bytes.
     const std::size_t newGating = static_cast<std::size_t>( std::count_if( regs.begin(), regs.end(), []( const quality::Regression& r )
                                                                            { return r.isNewSymbol && quality::rowGates( r ); } ) );
@@ -2872,9 +2914,75 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
     }
     else
     {
-        rw::emitTo( stderr, "ripwire: --quality-delta gating: {} gating finding(s), {} of them defect-shape format-arity on new code; first: {} {}{} (was={} now={})\n",
+        rw::emitTo( stderr, "ripwire: --quality-delta gating: {} gating finding(s), {} of them defect-shape format-arity/npos-wrap/unsigned-wrap on new code; first: {} {}{} (was={} now={})\n",
                       gatingCount, newGating, first->kind.c_str(), quality::displaySym( first->sym, deltaRoot ).c_str(), at.c_str(), was, now );
     }
+}
+
+// ACK-ONLY-DISCOVERY (#1027): a reporter acked 23 rows to accept one, because bare --quality-ack accepts the whole report and the
+// narrowing flag sat in the help. When the gating rows name at most kAckHintIds canonical ids, a second stderr line prints the
+// narrow ack ready to paste: the ids as --ack-only= matches them (the rows' own display spelling, a substring of the stored id).
+// Nothing when nothing gates, when this run is itself an ack, or when an id cannot be one comma-list item (a clone row's member
+// set, an empty id), or when the list would also select a visible row of another symbol (an id is a substring selector: f0
+// also selects f01, so the line would accept more than "only these"). It never acks: the reader still writes the reason.
+bool ackOnlySelects( std::string_view ackOnly, const rw::quality::Regression& r, bool inScope, std::string_view mergedSym );   // defined below
+inline constexpr std::size_t kAckHintIds = 3;
+
+// The hint's id list, paste-safe as printed: bare when every byte is one a POSIX shell reads as plain word text (every
+// common id, so those lines keep their bytes), else single-quoted (a C++ operator() id: the shell reads the parentheses
+// as syntax).
+inline std::string ackHintShellWord( const std::string& list )
+{
+    const bool plain = list.find_first_not_of( "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./:,+=@%-" ) == std::string::npos;
+    return plain ? list : rw::shSingleQuote( list );
+}
+
+// Would `--ack-only=list` also select a visible row of a symbol not in `ids`? The ids are sorted, so each row costs one
+// binary search beside the selector's own match.
+inline bool ackHintSelectsOthers( const std::string& list, const std::vector<std::string>& sortedIds, const std::vector<rw::quality::Regression>& regs,
+                                  const std::string& deltaRoot )
+{
+    return std::ranges::any_of( regs, [ & ]( const rw::quality::Regression& r )
+                                { return !rw::sortutil::binarySearch( sortedIds.begin(), sortedIds.end(), rw::quality::displaySym( r.sym, deltaRoot ) ) && ackOnlySelects( list, r, /*inScope=*/true, {} ); } );
+}
+inline void emitQdAckHintLine( const std::vector<rw::quality::Regression>& regs, const std::string& deltaRoot )
+{
+    std::vector<std::string> ids;
+    for( const rw::quality::Regression& r : regs )
+    {
+        if( !rw::quality::rowGates( r ) )
+        {
+            continue;
+        }
+        std::string id = rw::quality::displaySym( r.sym, deltaRoot );
+        if( id.empty() || id.find_first_of( ", " ) != std::string::npos )
+        {
+            return;
+        }
+        if( std::ranges::find( ids, id ) == ids.end() )
+        {
+            ids.push_back( std::move( id ) );
+        }
+        if( ids.size() > kAckHintIds )
+        {
+            return;
+        }
+    }
+    if( ids.empty() )
+    {
+        return;
+    }
+    std::string list;
+    for( const std::string& id : ids )
+    {
+        list.append( list.empty() ? "" : "," ).append( id );
+    }
+    std::ranges::sort( ids );
+    if( ackHintSelectsOthers( list, ids, regs, deltaRoot ) )
+    {
+        return;
+    }
+    rw::emitTo( stderr, "ripwire: to accept only these, not the whole report: --quality-ack=\"<reason>\" --ack-only={}\n", ackHintShellWord( list ) );
 }
 
 // A present-only JSON string member of a --quality-delta row: `,"name":"value"` when `v` is non-empty, empty otherwise.
@@ -3445,6 +3553,10 @@ void emitQdStderrLines( const QdReport& rep )
     // §A4 (minor): emitted BEFORE the format fork — the line is about the EXIT CODE, which both formats share, so it
     // belongs to neither (under --json the fork used to return first, and a script reading `$?` got no subject).
     emitQdGatingLine( c.basis.regs, rep.counts.gating, c.basis.deltaRoot );
+    if( rep.counts.gating != 0 && !c.cfg.qualityAck && c.cfg.qualityAckReason.empty() )
+    {
+        emitQdAckHintLine( c.basis.regs, c.basis.deltaRoot );   // ACK-ONLY-DISCOVERY (#1027)
+    }
 }
 
 // ── the ROW MODEL: one --quality-delta row's printed facts, decided once for the XML and JSON emitters ─────────────────
@@ -4587,7 +4699,7 @@ inline void dropTestOnlyEntryPoints( const rw::IngestResult& ing, std::vector<rw
                 const std::size_t colon = e.target.find( ':' );
                 if( colon == std::string::npos ) { return false; }
                 const std::string_view attr = std::string_view( e.target ).substr( colon + 1 );
-                return attr.substr( attr.rfind( '.' ) == std::string_view::npos ? 0 : attr.rfind( '.' ) + 1 ) == name;
+                return rw::namesplit::afterLast( attr, "." ) == name;
             } );
         } );
     };

@@ -476,11 +476,21 @@ struct RuleSink
     }
 };
 
+// A language whose symbol names this pack reads: a code language (isCodeLang) whose method keys are identifiers. A Smali method
+// is indexed as `Lcom/example/A;->run()V` (LangFacts classArrowSignatureKeys): the class and the JVM descriptor are part of
+// the key, so word counts, short-name and return-type rules would judge the spelling, not the method (CodeRabbit #1014). The
+// same predicate is the lexical family's coverage precondition (src/ensemble.h countCoverage), so a Smali-only corpus reports
+// the family as not measured rather than quiet.
+inline bool namingLang( Lang l )
+{
+    return isCodeLang( l ) && !langFacts( l ).classArrowSignatureKeys;
+}
+
 // eligibility: the kinds the spec names (functions/methods/vars — params and locals are not indexed,
 // which is exactly what keeps the idiom allow-list roles silent), data/doc languages excluded,
 // prototypes excluded (the definition owns the name), operators/destructors/non-ASCII skipped.
 //
-// The language test is isCodeLang (model.h): a data or doc language carries no identifier this pack has an opinion about, so its silence is out of
+// The language test is namingLang above, built on isCodeLang (model.h): a data or doc language carries no identifier this pack has an opinion about, so its silence is out of
 // scope rather than a clean bill of health, and src/ensemble.h's coverage precondition asks the same function, so the pack and the report that says
 // it ran cannot disagree. It replaced namingEvaluableLang (slice 6d, #490), an `!=` chain over Json, Toml, Yaml, Proto, Markdown and Unknown. The two
 // agree on every enumerator and differ only past the enum: for a corrupt Lang byte the chain said true (evaluate the symbol), isCodeLang says
@@ -491,7 +501,7 @@ inline bool eligibleSymbol( const Symbol& s )
     {
         return false;
     }
-    if( !isCodeLang( s.lang ) )
+    if( !namingLang( s.lang ) )
     {
         return false;
     }

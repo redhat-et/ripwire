@@ -5,15 +5,18 @@
 // Moved down from quality.h 2026-12-02 (WALK-CLOCK-SILENCE) so gitmine.h's slow-walk log can name the same directory without
 // reaching up into quality.h; quality.h re-exports it with a using-declaration, so quality::cacheDirLadder still resolves.
 
+#include <atomic>
 #include <cstdlib>
 #include <string>
 
 #include "infra/os.h"   // rw::os — mkdir/lstat/chmod/getuid/rebased_path
+#include "infra/emit.h"          // rw::emitTo — the relative-override error (#303)
+#include "infra/Diagnostics.h"   // VALIDATE — the override must be absolute (#303)
 
 namespace rw
 {
 
-// S4: shared per-user cache-directory ladder: $TMPDIR/ripwire → $XDG_CACHE_HOME/ripwire →
+// S4: shared per-user cache-directory ladder: $RIPWIRE_CACHE_DIR/ripwire → $TMPDIR/ripwire → $XDG_CACHE_HOME/ripwire →
 // /tmp/ripwire-<uid>, always mode 0700. Keeping our artifacts one level below TMPDIR is a performance
 // boundary as well as a security one: cache hygiene must never enumerate an unbounded shared TMPDIR full of
 // unrelated agent-session files. Returns the dir with NO trailing slash. Deterministic per (user, env).
@@ -40,27 +43,69 @@ namespace rw
 // "temp" in that environment, it is per-user, --doctor's cache-dir row discloses it, and a Windows-only
 // %LOCALAPPDATA%\ripwire rung would break this ladder's one-shape-everywhere rule for an environment Windows itself
 // never produces (it sets TEMP and TMP per user). README's Windows section says where the cache goes.
-inline std::string cacheDirLadder()
+struct CacheDirSource
 {
-    std::string d;
-    const char* tmpDir = std::getenv( "TMPDIR" );
-    if( tmpDir && *tmpDir )
+    const char* label = "fallback";
+    const char* location = "the platform temp directory";
+};
+
+// #303: the rung that names the cache's parent directory: RIPWIRE_CACHE_DIR, TMPDIR, XDG_CACHE_HOME, or none (parent
+// "" = the per-uid fallback). A relative override is not usable (usable=false), so the ladder fails closed; its error
+// prints once per process, however many cache lookups ask (a plain run asks twice, one --for about fifteen times).
+struct CacheDirParent
+{
+    std::string    parent;
+    CacheDirSource source;
+    bool           usable = true;
+};
+
+inline CacheDirParent cacheDirParent()
+{
+    if( const char* overrideDir = std::getenv( "RIPWIRE_CACHE_DIR" ); overrideDir && *overrideDir )
     {
-        d = tmpDir;
-        while( d.size() > 1 && d.back() == '/' )
+        const CacheDirSource source { "override", "RIPWIRE_CACHE_DIR" };
+        if( VALIDATE( os::path_is_absolute( overrideDir ), "RIPWIRE_CACHE_DIR must be absolute" ) )
         {
-            d.pop_back();
+            return { overrideDir, source };
         }
-        d += "/ripwire";
+        static std::atomic<bool> warned { false };
+        if( !warned.exchange( true, std::memory_order_relaxed ) )
+        {
+            rw::emitTo( stderr, "ripwire: RIPWIRE_CACHE_DIR must be an absolute path — got '{}'\n", overrideDir );
+        }
+        return { "", source, false };
     }
-    else if( const char* xdgCache = std::getenv( "XDG_CACHE_HOME" ); xdgCache && *xdgCache )
+    if( const char* tmpDir = std::getenv( "TMPDIR" ); tmpDir && *tmpDir )
     {
-        d = std::string( xdgCache ) + "/ripwire";
+        return { tmpDir, { "tmpdir", "TMPDIR" } };
     }
-    else
+    if( const char* xdgCache = std::getenv( "XDG_CACHE_HOME" ); xdgCache && *xdgCache )
     {
-        d = "/tmp/ripwire-" + std::to_string( static_cast<unsigned long long>( os::getuid() ) );
+        return { xdgCache, { "xdg", "XDG_CACHE_HOME" } };
     }
+    return {};
+}
+
+inline std::string cacheDirLadder( CacheDirSource* source = nullptr )
+{
+    auto [parent, selected, usable] = cacheDirParent();
+    if( source )
+    {
+        *source = selected;
+    }
+    if( !usable )
+    {
+        return os::rebased_path( "/dev/null/ripwire-cache-unavailable" );
+    }
+
+    const bool fallback = parent.empty();
+    while( !parent.empty() && parent.back() == '/' )
+    {
+        parent.pop_back();
+    }
+    const std::string d = fallback
+        ? "/tmp/ripwire-" + std::to_string( static_cast<unsigned long long>( os::getuid() ) )
+        : parent + "/ripwire";
 
     const int mkdirRc = os::mkdir( d.c_str(), 0700 );
     os::stat_t st {};

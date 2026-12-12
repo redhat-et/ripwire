@@ -47,7 +47,7 @@
 # With no BASE (empty, not given) this SKIPS and exits 0: CI has no "previous" binary. regression.sh passes one argument
 # (the binary under test); RIPWIRE_BASE names the reference binary. A BASE that is given but is not an executable file
 # exits 2 (a mistyped build dir must not read as a pass). The static checks (manifest rows, the harness's own
-# self-test arms in test/langidentity/selftest.sh, ratchet) run either way.
+# self-test arms in test/langidentity/selftest.sh, the include-direction arm, ratchet) run either way.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 DIR="$ROOT/test/langidentity"
@@ -113,6 +113,29 @@ manifest_check(){
     [ "$bad" = 0 ] && ok "manifest: $n row(s), all ${#CODE_LANGS[@]} code languages covered, every directory exists"
 }
 
+# -- static arm 1b: the include direction (#892). lang.h (which languages exist) <- langfacts.h (facts about each language) <-
+#    model.h (the data model, which READS facts) <- everything else. A langfacts.h that includes model.h again makes model.h's own
+#    readers of a column (macroRefLang's successor, the next per-language predicate) an include cycle. The arm reads the project
+#    include lines of src/langfacts.h and fails when model.h is among them, or when it reads NO include line at all: a file
+#    that cannot be read (moved, renamed, an include style the pattern no longer matches) must not read as "no violation".
+#    LANGIDENTITY_LANGFACTS names another file for test/langidentity/selftest.sh's red arms; nothing else sets it.
+include_direction_check(){
+    local file="${LANGIDENTITY_LANGFACTS:-$ROOT/src/langfacts.h}" incs n inc
+    [ -f "$file" ] || { no "include direction: $file is missing"; return; }
+    incs="$( sed -n -E 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"]([^>"]+)[>"].*$/\1/p' "$file" )"
+    n="$( printf '%s' "$incs" | grep -c . )"
+    if [ "$n" = 0 ]; then
+        no "include direction: read ZERO include lines from $file (an arm that reads nothing cannot fail; fix the pattern or the file)"
+        return
+    fi
+    while IFS= read -r inc; do
+        case "${inc##*/}" in
+            model.h) no "include direction: $file includes \"$inc\" -- lang.h <- langfacts.h <- model.h; langfacts.h must not include model.h (move what it needs into lang.h)"; return ;;
+        esac
+    done <<< "$incs"
+    ok "include direction: $file reads $n include line(s), none is model.h"
+}
+
 # -- static arm 2: the harness's own arms (stub binaries; seconds). Not inside its own child runs. --
 harness_selftest(){
     [ -n "${LANGIDENTITY_SELFTEST_CHILD:-}" ] && return 0
@@ -130,6 +153,7 @@ if [ -z "$BASE" ]; then
     echo "langidentitycheck: SKIP — no BASE reference binary (BIN=$HEAD)"
     echo "  (run: bash test/langidentitycheck.sh BASE HEAD --langs=<touched languages>, or set RIPWIRE_BASE; the static checks below still run)"
     manifest_check
+    include_direction_check
     harness_selftest
     if [ -x "$HEAD" ]; then
         ratchet_only
@@ -145,6 +169,7 @@ echo "langidentitycheck: BASE=$BASE"
 echo "langidentitycheck: BIN =$HEAD"
 [ -z "$LANGS" ] && [ "$LIST" = 0 ] && echo "langidentitycheck: warning: no --langs, so every manifest corpus runs (~35 min on a laptop); a slice passes --langs=<touched languages>" >&2
 manifest_check
+include_direction_check
 [ "$LIST" = 1 ] || harness_selftest
 
 ARGS=( --base "$BASE" --head "$HEAD" --root "$ROOT" --scratch "$SCRATCH" --manifest "$MANIFEST" --ratchet "$DIR/ratchet.tsv"

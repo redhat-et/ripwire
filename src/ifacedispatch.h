@@ -308,10 +308,10 @@ public:
 
     // The tier's answer for a call named `callee` on a receiver typed `type`: fired = false when T is no dispatch type for
     // the callee or no candidate is in the tree.
-    IfaceDispatchAnswer answer( NodeId type, std::string_view callee ) const
+    IfaceDispatchAnswer answer( NodeId type, std::string_view callee, const Reference& call ) const
     {
         IfaceDispatchAnswer out;
-        if( type == kNoNode || type >= ing_.symbols.size() || methodSetAnswer( type, callee, out ) || !dispatchesThrough( type, callee ) )
+        if( type == kNoNode || type >= ing_.symbols.size() || methodSetAnswer( type, callee, call, out ) || !dispatchesThrough( type, callee ) )
         {
             return out;
         }
@@ -350,9 +350,9 @@ public:
 private:
     // GO-DISPATCH: Go's method-set rule (gomethodset.h) lists the interface's method and every in-tree implementor's, each one
     // an edge: true with `out` answered; false with `out` untouched when the language has no such rule or no closed set answers
-    bool methodSetAnswer( NodeId type, std::string_view callee, IfaceDispatchAnswer& out ) const
+    bool methodSetAnswer( NodeId type, std::string_view callee, const Reference& call, IfaceDispatchAnswer& out ) const
     {
-        if( !langFacts( ing_.symbols[ type ].lang ).methodSetDispatch || !goSets_.dispatch( type, callee, out.cand ) )
+        if( !langFacts( ing_.symbols[ type ].lang ).methodSetDispatch || !goSets_.dispatch( type, callee, call, out.cand ) )
         {
             out.cand.clear();
             return false;

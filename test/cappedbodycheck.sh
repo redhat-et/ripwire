@@ -313,6 +313,20 @@ for pair in a120.cap:budgetEdgeA b121.cap:budgetEdgeB large.cap:budgetLarge; do
     else no "(C13) capped default: ${WHY:-no answer}"; fi
 done
 
+# (C13b) honestcut's own pointer-row rule (CR #1030): a wrapped definition's row (l= at its `template<…>` line, the selector naming
+# the definition line inside l=..e=) serves it; a selector line outside l=..e=, another path or another name does not.
+hc(){ printf '<for><skip n="helper" p="file.cpp" l="%s" e="5" next="--expand=%s"/></for>\n' "$1" "$2" >"$DIR/hc.xml"
+      python3 -I "$ROOT/test/lib/honestcut.py" "$DIR/hc.xml" helper >/dev/null; }
+hcbad=""
+hc 1 file.cpp:2:helper || hcbad="$hcbad wrapped-row-refused"
+hc 2 file.cpp:2:helper || hcbad="$hcbad plain-row-refused"
+hc 1 file.cpp:9:helper && hcbad="$hcbad line-outside-accepted"
+hc 3 file.cpp:2:helper && hcbad="$hcbad line-before-l-accepted"
+hc 1 other.cpp:2:helper && hcbad="$hcbad other-path-accepted"
+hc 1 file.cpp:2:other && hcbad="$hcbad other-name-accepted"
+if [ -z "$hcbad" ]; then ok "(C13b) honestcut: a wrapped definition's pointer row serves it; a line outside l..e, another path or name does not (6 cases)"
+else no "(C13b) honestcut pointer rule:$hcbad"; fi
+
 # ── (C12) well formed ───────────────────────────────────────────────────────────────────────────────────────
 if command -v xmllint >/dev/null 2>&1; then
     for f in a120.for b121.for large.for three.for zero.for a120.pack b121.pack large.pack; do

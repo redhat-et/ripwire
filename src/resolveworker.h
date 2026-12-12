@@ -545,6 +545,16 @@ struct ResolveWorker : ResolveRefs
         }
         return out.size() > before;
     }
+    // TORCH-OP-BRIDGE, MULTI-ROOT: buildFfiAliasTables merges every root's (ns, op) registrations under one key, so two checkouts that
+    // both register `demo::step` would pin each caller to both kernels. Keep the caller's own root's targets when it has any; a root
+    // that registers none (a Python frontend checkout beside a separate csrc root) keeps every root's, as one workspace.
+    void keepSameRootTargetsIfAny( std::vector<NodeId>& targets, std::uint32_t refFileId ) const
+    {
+        if( multiRoot && std::ranges::any_of( targets, [ & ]( NodeId c ) { return sameRoot( c, refFileId ); } ) )
+        {
+            std::erase_if( targets, [ & ]( NodeId c ) { return !sameRoot( c, refFileId ); } );
+        }
+    }
     auto recordDecline( const Reference& r, std::span<const NodeId> declinedCand, DeclinedSiteKind kind )
     {
         EXPECTS( siteIndex < ing.references.size(), "the resolve loop's own reference" );
@@ -1838,7 +1848,7 @@ struct ResolveWorker : ResolveRefs
             const auto macroDef = [ & ]( NodeId c )
             {
                 return symKind[ c ] == SymKind::Macro && langCompatible( symLang[ c ], r.lang )
-                    && ( pathMacro ? recvEv.types.rustRule3Proves( r, c, {} ) : ( ing.symbols[ c ].internalLinkage == 0 || macroRefLang( symLang[ c ] ) || symFileId[ c ] == r.fileId
+                    && ( pathMacro ? recvEv.types.rustRule3Proves( r, c, {} ) : ( ing.symbols[ c ].internalLinkage == 0 || langFacts( symLang[ c ] ).preprocessorDefine || symFileId[ c ] == r.fileId
                          || rustMacroScopeOf( ing, symFileId[ c ], macroScopes ).holds( ing.files[ r.fileId ] )
                          || ( langFacts( r.lang ).rule3NameProof == Rule3NameProof::RustUse && recvEv.types.rustRule3Proves( r, c, ownerIsClass( c ) ) ) ) );
             };
@@ -1980,13 +1990,22 @@ struct ResolveWorker : ResolveRefs
             // Python def, which the name ladder would pick — so the registration's C/C++ targets PIN the site, as a SCIP site is
             // pinned (the ladder is skipped), with the FFI provenance and the pybind fallback's confidence. An (ns, op) no in-tree
             // TORCH_LIBRARY block registers (`torch.ops.aten.add`, another namespace) pins nothing and takes the ladder as before.
-            const bool torchOpPinned = ffiActive && !scipPinned && !torchOpAlias.empty() && torchOpKeyOf( r, bindKey )
-                                    && appendAliasTargets( torchOpAlias, bindKey, r.fromSymbol, tier );
+            // Only the module pins (CodeRabbit #1023): a `torch` the caller or a def enclosing it binds other than by `import torch`
+            // (`def run( torch ):`, `torch = load()`) may be any object, so the call takes the ladder, and the registration is the
+            // FFI fallback the ladder falls to when it finds no def (A4-R5 above): the same hedged edge, never a pin.
+            const bool torchOpCall   = ffiActive && !scipPinned && !torchOpAlias.empty() && torchOpKeyOf( r, bindKey );
+            const bool torchShadowed = torchOpCall && localHidesImport( falseEdges.localEvidenceOf( r, kTorchOpRoot ) );
+            const bool torchOpPinned = torchOpCall && !torchShadowed && appendAliasTargets( torchOpAlias, bindKey, r.fromSymbol, tier );
             if( torchOpPinned )
             {
+                keepSameRootTargetsIfAny( tier, r.fileId );
                 scipPinned    = true;
                 bindingPinned = true;   // amb= honesty mark + prov="binding", like every FFI edge
                 tierConf      = 0.2f;
+            }
+            else if( torchShadowed && bindingTier.empty() && appendAliasTargets( torchOpAlias, bindKey, r.fromSymbol, bindingTier ) )
+            {
+                keepSameRootTargetsIfAny( bindingTier, r.fileId );
             }
 
             // ---- name-based resolution (the fallback ladder below + P2-D narrowing) — SKIPPED when the SCIP overlay pinned this site.
@@ -2116,7 +2135,7 @@ struct ResolveWorker : ResolveRefs
             // binds to the indexed macros of its name, every one: a `macro_rules!` is in scope textually or crate-wide by #[macro_export], which
             // the function-name rules below (FE-A reach, Rule 3's import closure) do not model, so they would drop it for a same-named function.
             bool macroBound = false;
-            if( !scipPinned && !canonical && r.role == RefRole::Macro && it != byName.end() && !macroRefLang( r.lang ) )
+            if( !scipPinned && !canonical && r.role == RefRole::Macro && it != byName.end() && !langFacts( r.lang ).preprocessorDefine )
             {
                 for( NodeId c : it->second )
                 {
@@ -2452,7 +2471,7 @@ struct ResolveWorker : ResolveRefs
                 else if( const ReceiverEvidence::DispatchReceiver recv = recvEv.dispatchReceiverOf( r );
                          recv.type != kNoNode && !( langFacts( r.lang ).contractSignaturesUnindexed && StdMemberGate::tableIndexOf( r ) != StdMemberGate::kNotStd ) )
                 {
-                    IfaceDispatchAnswer ans = ifaceTier.answer( recv.type, r.calleeName );
+                    IfaceDispatchAnswer ans = ifaceTier.answer( recv.type, r.calleeName, r );
                     for( NodeId c : ans.cand )
                     {
                         if( langCompatible( ing.symbols[ c ].lang, r.lang ) && sameRoot( c, r.fileId ) )
@@ -2752,8 +2771,7 @@ struct ResolveWorker : ResolveRefs
                             // a def-scoped import of the name is that scope's binding, read like the file's. A star import proves only a candidate its chain reaches.
                             case Rule3NameProof::PythonImport:
                             {
-                                const char local = falseEdges.localEvidenceOfCaller( r );
-                                if( local != 0 && ( ( local & kLocalNameImport ) == 0 || ( local & kLocalNameDeclared ) != 0 ) )
+                                if( localHidesImport( falseEdges.localEvidenceOfCaller( r ) ) )
                                 {
                                     return false;
                                 }

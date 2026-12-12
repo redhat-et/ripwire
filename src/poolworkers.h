@@ -83,7 +83,8 @@ enum class PoolLine : std::uint8_t
 // RIPWIRE_RESOLVE_MEMORY_MB exists for resolveworkercheck (H).
 inline std::uint64_t poolMemAvailable()
 {
-    if( const EnvNumber asked = readEnvNumber( "RIPWIRE_TEST_MEM_AVAILABLE_MB" ); asked.set && asked.parsed )
+    // a MiB count past UINT64_MAX / kMiB would wrap to a tiny byte count: read the OS instead
+    if( const EnvNumber asked = readEnvNumber( "RIPWIRE_TEST_MEM_AVAILABLE_MB" ); asked.set && asked.parsed && asked.value <= UINT64_MAX / memguard::kMiB )
     {
         return std::uint64_t( asked.value ) * memguard::kMiB;
     }
@@ -95,7 +96,7 @@ inline std::uint64_t poolMemAvailable()
 // a pool's own memory knob as a room: <MiB> exactly, 0 = no cap; a value that is not a whole number is refused with one line
 inline PoolBudget poolBudgetFromKnob( const char* memoryKnob, const EnvNumber& asked )
 {
-    if( !asked.parsed )
+    if( !asked.parsed || asked.value > UINT64_MAX / memguard::kMiB )   // past UINT64_MAX / kMiB the bytes would wrap
     {
         rw::emitTo( stderr, "ripwire: ignoring {}=\"{}\" (not a whole number of MiB) - the pool is not memory-capped\n", memoryKnob, asked.text );
         return {};

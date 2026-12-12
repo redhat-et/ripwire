@@ -531,6 +531,7 @@ inline bool leadsWith( std::string_view line, std::string_view kw )
 // `enum [class|struct] NAME [: UNDERLYING] {` — the fixed underlying type IS the size, and a SCOPED enum
 // without one is `int` by the standard. An UNSCOPED enum without one is implementation-defined, so it is
 // deliberately NOT recorded (resolveFieldType's enum-assumed-4 lane names that guess out loud instead).
+// `line` is the whole head through its `{` or `;` (declarationHead joins a head that spans lines).
 inline void harvestEnumUnderlying( ConstTable& table, std::string_view line )
 {
     std::size_t      k      = 4;
@@ -549,7 +550,9 @@ inline void harvestEnumUnderlying( ConstTable& table, std::string_view line )
     const std::size_t brace = line.find( '{', k );
     if( colon == std::string_view::npos || ( brace != std::string_view::npos && brace < colon ) )
     {
-        if( scoped )
+        // `int` only for a complete head (through its `{` or a declaration's `;`): one that never closes may still name
+        // its type past what was read, so it stays unrecorded
+        if( scoped && ( brace != std::string_view::npos || line.find( ';', k ) != std::string_view::npos ) )
         {
             addConst( table, word, "int" );
         }
@@ -630,6 +633,28 @@ inline void harvestTypedefAlias( ConstTable& table, std::string_view line )
     }
 }
 
+// `line` (a view into the comment-stripped `src`), or, when it opens an enum, that enum's whole head: through its `{` or `;`
+// even when the head spans lines (`enum class E` / `: std::uint8_t { … }`), so harvestEnumUnderlying never reads half a head.
+inline std::string_view declarationHead( std::string_view src, std::string_view line )
+{
+    if( !leadsWith( line, "enum" ) )
+    {
+        return line;
+    }
+    const std::string_view fromLine = src.substr( std::size_t( line.data() - src.data() ) );
+    std::size_t            headEnd  = fromLine.find_first_of( "{;\"'" );
+    while( headEnd != std::string_view::npos && ( fromLine[ headEnd ] == '"' || fromLine[ headEnd ] == '\'' ) )   // a `;` in a literal ends nothing (CR #1030)
+    {
+        std::size_t close = headEnd + 1;
+        while( close < fromLine.size() && fromLine[ close ] != fromLine[ headEnd ] && fromLine[ close ] != '\n' )
+        {
+            close += fromLine[ close ] == '\\' ? 2 : 1;
+        }
+        headEnd = close < fromLine.size() ? fromLine.find_first_of( "{;\"'", close + 1 ) : std::string_view::npos;
+    }
+    return headEnd == std::string_view::npos ? line : fromLine.substr( 0, headEnd + 1 );
+}
+
 // The three TYPE-alias lanes, dispatched by leading keyword so harvestConstants stays one readable loop.
 // Returns true when the line was an alias declaration, so the caller stops looking at it.
 inline bool harvestTypeAlias( ConstTable& table, std::string_view line )
@@ -666,7 +691,7 @@ inline ConstTable harvestConstants( std::string_view src )
         {
             harvestObjectMacro( table, line );
         }
-        else if( !harvestTypeAlias( table, line ) )
+        else if( !harvestTypeAlias( table, declarationHead( src, line ) ) )
         {
             harvestValueConstant( table, line );
         }
@@ -1715,6 +1740,9 @@ struct ModelCtx
     // A type alias defined in ANOTHER file (`using InternedText = InternedTextOf<RefNames>;` in refnames.h, used in
     // model.h): name → the C-family files whose index holds an alias symbol of that name. Built on first use.
     gtl::btree_map<std::string, std::vector<std::uint32_t>> aliasFiles;
+    // …and an ENUM defined in another file (`enum class Lang : std::uint8_t` in lang.h, a field of Reference in model.h): the
+    // index files enums in the typedef/alias/enum bucket (SymKind::Struct), so name → the C-family files holding one of those.
+    gtl::btree_map<std::string, std::vector<std::uint32_t>> typeBucketFiles;
     bool                     aliasFilesBuilt   = false;
     std::vector<std::string> templateParams;    // while sizing an in-repo class template: its parameter names (never sized)
     bool                     allowTemplateHead = false;   // …and its `template <…>` head is not a refusal
@@ -2214,65 +2242,114 @@ inline bool resolveStdType( const TypeScope& scope, std::string_view rest, std::
     return true;
 }
 
-// The C-family files holding an indexed type alias named `name` (built once per run, on first use).
-inline const std::vector<std::uint32_t>* aliasFilesFor( ModelCtx& ctx, std::string_view name )
+// Once per run: name → the C-family files whose index holds an alias of it (aliasFiles), or a SymKind::Struct of it
+// (typeBucketFiles: the typedef/alias/enum bucket, where an enum lives).
+inline void buildTypeNameFiles( ModelCtx& ctx )
+{
+    for( const Symbol& sym : ctx.ing.symbols )
+    {
+        const bool alias = sym.kind == SymKind::Alias;
+        if( ( !alias && sym.kind != SymKind::Struct ) || sym.fileId >= ctx.ing.files.size() || !isCFamilyPath( ctx.ing.files[ sym.fileId ] ) )
+        {
+            continue;
+        }
+        std::vector<std::uint32_t>& files = ( alias ? ctx.aliasFiles : ctx.typeBucketFiles )[ std::string( sym.name ) ];
+        if( std::find( files.begin(), files.end(), sym.fileId ) == files.end() )
+        {
+            files.push_back( sym.fileId );
+        }
+    }
+}
+
+// The C-family files holding an indexed type alias named `name` (built on first use); `typeBucket` asks for the files holding
+// a SymKind::Struct of that name instead.
+inline const std::vector<std::uint32_t>* aliasFilesFor( ModelCtx& ctx, std::string_view name, bool typeBucket = false )
 {
     if( !ctx.aliasFilesBuilt )
     {
         ctx.aliasFilesBuilt = true;
-        for( const Symbol& sym : ctx.ing.symbols )
+        buildTypeNameFiles( ctx );
+    }
+    const auto& byName = typeBucket ? ctx.typeBucketFiles : ctx.aliasFiles;
+    const auto  it     = byName.find( std::string( name ) );
+    return ( it == byName.end() ) ? nullptr : &it->second;
+}
+
+// Every candidate file of one probed name, read in full so the verdict never depends on the order the files come in: whether
+// any agreed, whether one refused (the least refusal note when several did), whether the agreeing sizes differ, and the agreed
+// size with the least spelling (as=). `skipOwnFile`: the alias bucket skips the field's own file, whose alias lane already ran.
+struct CrossFileVerdict
+{
+    bool         agreedAny = false, refused = false, disagree = false;
+    std::string  refusal;
+    ResolvedType agreed;
+};
+
+inline CrossFileVerdict readCrossFileCandidates( const TypeScope& scope, std::string_view probe, std::size_t depth,
+                                                 const std::vector<std::uint32_t>& files, bool skipOwnFile )
+{
+    CrossFileVerdict verdict;
+    for( std::uint32_t fileId : files )
+    {
+        if( skipOwnFile && fileId == scope.fileId )
         {
-            if( sym.kind != SymKind::Alias || sym.fileId >= ctx.ing.files.size() || !isCFamilyPath( ctx.ing.files[ sym.fileId ] ) )
-            {
-                continue;
-            }
-            std::vector<std::uint32_t>& files = ctx.aliasFiles[ std::string( sym.name ) ];
-            if( std::find( files.begin(), files.end(), sym.fileId ) == files.end() )
-            {
-                files.push_back( sym.fileId );
-            }
+            continue;
+        }
+        const TypeScope there{ scope.ctx, fileConsts( scope.ctx, fileId ), fileId };
+        ResolvedType    here;
+        if( !resolveThroughAlias( there, probe, depth, here ) )
+        {
+            verdict.refusal = verdict.refused ? std::min( verdict.refusal, here.note ) : here.note;
+            verdict.refused = true;
+        }
+        else if( !verdict.agreedAny )
+        {
+            verdict.agreed    = here;
+            verdict.agreedAny = true;
+        }
+        else if( here.size.size != verdict.agreed.size.size || here.size.align != verdict.agreed.size.align )
+        {
+            verdict.disagree = true;
+        }
+        else
+        {
+            verdict.agreed.resolved = std::min( verdict.agreed.resolved, here.resolved );
         }
     }
-    const auto it = ctx.aliasFiles.find( std::string( name ) );
-    return ( it == ctx.aliasFiles.end() ) ? nullptr : &it->second;
+    return verdict;
 }
 
 // An alias defined in ANOTHER indexed file: resolved in THAT file's scope (its own constants and aliases), and accepted
-// only when every file defining the name agrees on the size — the same rule the same-file alias lane applies.
+// only when every file defining the name agrees on the size — the same rule the same-file alias lane applies. With no alias
+// of the name anywhere, the typedef/alias/enum bucket's files are read the same way: there the enum harvest (a fixed
+// underlying type, or a scoped enum's `int`) is the entry, and a file whose table has none (a struct the nested lane could
+// not size, an unscoped enum with no fixed type) refuses the whole name rather than letting another file's answer stand —
+// the field's OWN file included (its lanes already failed to size it, so a same-named type elsewhere must not). A refusal
+// outranks a disagreement, and neither depends on file order (readCrossFileCandidates).
 inline bool resolveCrossFileAlias( const TypeScope& scope, std::string_view single, std::size_t depth, ResolvedType& out )
 {
     for( std::string_view probe : { single, lastSegment( single ) } )
     {
-        const std::vector<std::uint32_t>* files = aliasFilesFor( scope.ctx, probe );
+        const std::vector<std::uint32_t>* files      = aliasFilesFor( scope.ctx, probe );
+        const bool                        typeBucket = files == nullptr;
+        if( typeBucket )
+        {
+            files = aliasFilesFor( scope.ctx, probe, true );
+        }
         if( files == nullptr )
         {
             continue;
         }
-        bool         first = true;
-        ResolvedType agreed;
-        for( std::uint32_t fileId : *files )
+        const CrossFileVerdict verdict = readCrossFileCandidates( scope, probe, depth, *files, !typeBucket );
+        if( verdict.refused || verdict.disagree )
         {
-            if( fileId == scope.fileId )
-            {
-                continue;                // the same-file alias lane already had its chance
-            }
-            const TypeScope there{ scope.ctx, fileConsts( scope.ctx, fileId ), fileId };
-            ResolvedType    here;
-            if( !resolveThroughAlias( there, probe, depth, here ) )
-            {
-                if( !here.note.empty() ) { out.note = here.note; }
-                return false;
-            }
-            if( first ) { agreed = here; first = false; }
-            else if( here.size.size != agreed.size.size || here.size.align != agreed.size.align )
-            {
-                out.note = "macro-type-ambiguous";
-                return false;
-            }
+            const std::string note = verdict.refused ? verdict.refusal : std::string( "macro-type-ambiguous" );
+            if( !note.empty() ) { out.note = note; }
+            return false;
         }
-        if( !first )
+        if( verdict.agreedAny )
         {
-            out = agreed;
+            out = verdict.agreed;
             return true;
         }
     }

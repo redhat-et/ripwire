@@ -20,10 +20,13 @@
 //   * Reading a language past the enum (a corrupt cache byte) answers the all-default row, like the other enum-indexed tables.
 //
 // WHAT IS NOT HERE. Hooks (an algorithm that differs over the tree or the graph) and family-owned sparse rows live beside their
-// shared handler (reports/lang-specific-layer.md §2); this header holds only the values. It includes nothing but model.h, so both
-// translation units (ingest.cpp and main.cpp) can read it.
+// shared handler (reports/lang-specific-layer.md §2); this header holds only the values. It includes nothing but lang.h (and
+// infra/enumcount.h), so model.h can include it and read a column itself; both translation units (ingest.cpp and main.cpp) read it
+// through model.h. THE DIRECTION: lang.h <- langfacts.h <- model.h <- everything else. This header must never include model.h
+// (test/langidentitycheck.sh's "include direction" arm fails if it does).
 
-#include "model.h"
+#include "infra/enumcount.h"   // rw::enumTableAt — the enum-indexed table read behind langFacts( l )
+#include "lang.h"
 
 #include <algorithm>
 #include <array>
@@ -284,6 +287,15 @@ struct LangFacts
     /// modules, usually not in the tree. Its grammar names no `body:` field (ingest_sidecap.h reads the *_body child or the `{`), and
     /// the --for not-found ladder links a generated name to these definitions by name only (forreexport.h gen rung).
     bool generatedSchema = false;
+
+    /// Smali: a method is keyed by its whole `Lclass;->name(args)ret` spelling (the enclosing class token, `->`, the signature),
+    /// and an invoke by the same three tokens, so a definition and a call meet on one name that no other class's method of the
+    /// same short name shares (ingest_smali.h smaliQualifiedMethodName / smaliCallKey; a method outside a class is not indexed).
+    bool classArrowSignatureKeys = false;
+
+    /// Smali: a method_definition names no `body:` field; its statements are the named children after its method_signature,
+    /// and the first one is the body start (ingest_smali.h smaliFirstStatement). A method with none stays bodyless.
+    bool statementsAfterSignature = false;
 
     /// C++: defect-shape's whole-tree input is the macro-name set, and a changed C++ file (a .h reads as C++) can only be
     /// judged against the base's whole set. A changed C or Objective-C file does not need it, by today's behaviour
@@ -723,7 +735,7 @@ struct LangFacts
     /// Python (PY-PROPERTY-READ): the decorators that make a def a property GETTER, as a decorator value reference (role Value)
     /// spells its `into=` (ingest_valuerefs.h emitDecorators: "@" + the decorator expression); `@x.setter` / `@x.deleter` are
     /// not getters. A language that has them records an attribute read `recv.p` as a RefRole::Subscript site naming the getter
-    /// it may run (ingest_binds.h propertyReadRef, isPropertyReadSite below). Empty: an attribute read runs no code.
+    /// it may run (ingest_binds.h propertyReadRef, model.h isPropertyReadSite). Empty: an attribute read runs no code.
     std::span<const std::string_view> propertyGetterDecorators = {};
     constexpr bool isPropertyGetterDecorator( std::string_view d ) const noexcept { return std::ranges::contains( propertyGetterDecorators, d ); }
     /// VERBOSITY-DOCSTRINGS: the documentation block form the verbosity kind's code-line count leaves out (DocBlockForm above).
@@ -738,6 +750,8 @@ struct LangFacts
     /// `TORCH_LIBRARY` block registers. ingest_binds.h receiverOf records the op in the call's memberPath (model.h kTorchOpPathMark)
     /// and resolveworker.h torchOpKeyOf reads it back; a language without the column records and reads nothing.
     bool torchOpCalls = false;
+    /// C, C++, Objective-C: the grammar has a C preprocessor `#define`, so a call-shaped name can be a macro expansion (model.h retagMacroCallReferences; not macroReparse's reason).
+    bool preprocessorDefine = false;
 };
 
 /// The Rust prelude's bare-callable items (std::prelude::v1, every edition): the Option and Result variants a call constructs, and
@@ -844,7 +858,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .transitiveIncludes = true, .writtenModule = WrittenModuleRule::SourceChain, .staticLinkage = true,
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .qualifierNamesScope = true,
       .typedInstanceRows = true, .xMacroRows = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::Cpp, .assertionCalls = kCFamilyAssertionCalls,
-      .templateArgumentLists = true, .arityReader = ArityReader::Cpp, .localsCounted = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .constNeedsScreamingGate = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kCppSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .words = kApiMetalEntryWords, .headers = kApiHeaderExts, .wordFiles = kApiMetalFiles, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro },
+      .templateArgumentLists = true, .arityReader = ArityReader::Cpp, .localsCounted = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .constNeedsScreamingGate = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kCppSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .words = kApiMetalEntryWords, .headers = kApiHeaderExts, .wordFiles = kApiMetalFiles, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
     { .lang = Lang::Python, .frameworkEntryHooks = true, .closureReceiverDispatch = true, .externalVetoBeforeRule3 = true, .rule3NameProof = Rule3NameProof::PythonImport, .baseImportEvidence = BaseImportEvidence::PythonImport,
       .instanceReceiver = "self", .underscorePrivacy = true, .leadingDocstring = true,
       .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .tupleParens = true, .armOpeners = ArmOpeners::PythonElif, .singleQuoteStrings = true, .steerDecl = SteerDecl::Python, .defectScan = DefectScan::Python, .assertionCalls = kPythonAssertionCalls, .evCounted = true, .valueUsesArmed = true, .subjectDeclKeywords = kPythonSubjectKeywords, .subjectImportForm = SubjectImportForm::PythonFrom, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::PythonAnnotation, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_", .nameList = "__all__" }, .deprecationWarnInBody = true, .decoratorForm = DecoratorForm::AtSigil, .propertyGetterDecorators = kPythonPropertyGetterDecorators, .returnAnnotatedReceivers = true, .torchOpCalls = true },
@@ -861,7 +875,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::ObjC, .noNestedNamedFunctions = true, .transitiveIncludes = true, .staticLinkage = true, .fileEdges = FileEdges::Resolved,
       .qualifierNamesScope = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily,
-      .lexicalStdQualifier = true, .templateArgumentLists = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kObjCSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro },
+      .lexicalStdQualifier = true, .templateArgumentLists = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kObjCSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
     { .lang = Lang::Markdown, .notCode = true, .linkSections = true, .fileEdges = FileEdges::NotApplicable, .defectScan = DefectScan::Markdown },
     { .lang = Lang::JavaScript, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,
       .writtenBindingUndecided = true, .objectLiteralMembers = true, .containmentOwners = true,
@@ -878,7 +892,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::CSharp, .overloadsWithoutArity = true, .writtenModule = WrittenModuleRule::DirsOnly,
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::CSharp, .assertionCalls = kCSharpAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kCSharpSubjectKeywords, .api = { .mark = ApiMark::Keyword, .words = kApiJvmWords, .privateWords = kApiPrivateWords, .rowsGate = true }, .decoratorForm = DecoratorForm::Bracket },
     { .lang = Lang::C, .typeFirstParameters = true, .noNestedNamedFunctions = true, .memberSeparator = "::", .transitiveIncludes = true, .writtenModule = WrittenModuleRule::SourceChain,
-      .staticLinkage = true, .scopeDecidesBareCalls = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .typedInstanceRows = true, .xMacroRows = true, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::C, .assertionCalls = kCFamilyAssertionCalls, .arityReader = ArityReader::C, .localsCounted = true, .evCounted = true, .macroReparse = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kCSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro },
+      .staticLinkage = true, .scopeDecidesBareCalls = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .typedInstanceRows = true, .xMacroRows = true, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::C, .assertionCalls = kCFamilyAssertionCalls, .arityReader = ArityReader::C, .localsCounted = true, .evCounted = true, .macroReparse = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kCSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
     { .lang = Lang::Toml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Yaml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Php, .memberSeparator = "::", .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true, .subjectDeclKeywords = kPhpSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords }, .decoratorForm = DecoratorForm::HashBracket },
@@ -891,6 +905,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::GDScript, .hashComment = true, .singleQuoteStrings = true, .assertionCalls = kGdAssertionCalls, .subjectDeclKeywords = kGdSubjectKeywords, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::Clojure, .assertionCalls = kClojureAssertionCalls, .api = { .mark = ApiMark::Default, .privateWords = kApiClojurePrivate }, .docBlocks = DocBlockForm::ClojureDocString, .semicolonComments = true },
     { .lang = Lang::Proto, .generatedSchema = true, .fileEdges = FileEdges::NotApplicable },   // a schema: `import "x.proto"` is not read as a file edge yet
+    { .lang = Lang::Smali, .classArrowSignatureKeys = true, .statementsAfterSignature = true, .hashComment = true },
 } };
 
 /// The index of the first row that is not at its own Lang index, or the table size when every row is.
@@ -926,7 +941,7 @@ static_assert( []() constexpr
                                                 l == Lang::CSharp || l == Lang::Swift );
         const bool expectedHashComment = ( l == Lang::Python || l == Lang::Bash || l == Lang::Ruby ||
                                            l == Lang::Elixir || l == Lang::Toml || l == Lang::Yaml ||
-                                           l == Lang::GDScript );
+                                           l == Lang::GDScript || l == Lang::Smali );
 
         const auto& f = kLangFacts[ i ];
         if( f.implicitReceiver != expectedImplicit ) return false;
@@ -974,6 +989,22 @@ static_assert( !langFacts( static_cast<Lang>( 99 ) ).localsCounted && !langFacts
 static_assert( langFacts( Lang::ObjC ).evCounted && !langFacts( Lang::ObjC ).localsCounted,
                "localsCounted and evCounted are two columns: ObjC has the second and not the first (model.h's own fast-follow note)" );
 
+// #892 compile-time assertion: preprocessorDefine is the sixth predicate of slice 6d (macroRefLang, formerly in model.h, which could not read this
+// table until lang.h became the leaf). It must match, for every Lang, the exact set the function held: { Cpp, C, ObjC }. It is NOT macroReparse,
+// whose list is the same today: macroReparse is a parse-repair rule (three grammars derail on a semicolon-less member macro), this one is "the
+// language has `#define`"; a C-family grammar that had one and not the other would split them.
+static_assert( []() constexpr
+{
+    for( std::size_t i = 0; i < kLangCount; ++i )
+    {
+        const Lang l = static_cast<Lang>( i );
+        const bool expectedPreprocessorDefine = ( l == Lang::Cpp || l == Lang::C || l == Lang::ObjC );
+        if( kLangFacts[ i ].preprocessorDefine != expectedPreprocessorDefine ) return false;
+    }
+    return true;
+}(), "#892: preprocessorDefine in kLangFacts must match the exact language set macroRefLang held: Cpp, C, ObjC" );
+static_assert( !langFacts( Lang::Unknown ).preprocessorDefine && !langFacts( static_cast<Lang>( 99 ) ).preprocessorDefine );
+
 /// The inverse of memberNeverReachesFreeFunction (CPP-FREE-VS-MEMBER): an unqualified call binds a free function only when the
 /// caller's translation unit DECLARES it — in the caller's own file or a file it includes, as the body or as a prototype. A
 /// namesake defined in a source file the caller never includes, with no prototype in reach, is not what the call names (graph.h
@@ -1008,16 +1039,6 @@ inline constexpr std::array<Lang, 1> kCallNeverNamesTrait = { Lang::Rust };
 inline constexpr std::array<Lang, 1> kSelectorTypeOnlyByModule = { Lang::Go };
 static_assert( langFacts( Lang::Go ).memberNeverReachesFreeFunction && langFacts( Lang::Go ).moduleCallReachesFunctionsOnly,
                "GO-KIND-VETO is read inside the memberNeverReachesFreeFunction erase, on a call no module alias proved" );
-
-// RefRole::Subscript is shared: an element access names its class's subscript operator (Python `__getitem__`, Ruby `[]`), and in
-// a language with property getters an attribute read names the getter it may run (PY-PROPERTY-READ). The operator names tell
-// the two apart exactly, since propertyReadRef never records one.
-inline bool isPropertyReadSite( Lang lang, RefRole role, std::string_view name ) noexcept
-{
-    return role == RefRole::Subscript && !langFacts( lang ).propertyGetterDecorators.empty() && name != kPySubscriptRead && name != kPySubscriptWrite;
-}
-static_assert( !langFacts( Lang::Python ).propertyGetterDecorators.empty() && langFacts( Lang::Ruby ).propertyGetterDecorators.empty(),
-               "isPropertyReadSite: a Ruby subscript site (`[]`) must never read as a property read" );
 
 // LangFacts::leadingDocstring's line form (hopbody.h bodyStatementLines, quality.h codeLinesInBody, forliteral.h): the triple quote
 // that opens a Python docstring on this trimmed line (after an optional r/u/b/f prefix), a single quote for a
