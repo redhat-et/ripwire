@@ -24,9 +24,9 @@
 // (the rank is then byte-identical to what it was before this header existed). RIPWIRE_MULTIGOLD=0 is off too.
 
 #include "infra/emit.h"
+#include "mention.h"      // parseCappedCsvPair — the shared "<a>,<b>" env grammar
 #include "model.h"
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -47,51 +47,32 @@ struct MultiGoldParams
 inline constexpr std::uint32_t kMultiGoldMaxRows   = 10;
 inline constexpr std::uint32_t kMultiGoldMaxWindow = 200;
 
-// "<rows>,<window>,<closePct>,<minClose>" — all zero (off) for anything malformed or out of range.
+// "<rows>,<window>,<closePct>,<minClose>" — all zero (off) for anything malformed or out of range. Two "<a>,<b>" halves
+// through the shared parser (mention.h parseCappedCsvPair), split at the second comma.
 inline MultiGoldParams multiGoldParamsParse( std::string_view s )
 {
-    std::array<std::uint32_t, 4> v {};
-    std::size_t                  field = 0;
-    bool                         digit = false;
-    for( const char c : s )
-    {
-        if( c == ',' )
-        {
-            if( !digit || ++field >= v.size() )
-            {
-                return {};
-            }
-            digit = false;
-            continue;
-        }
-        if( c < '0' || c > '9' )
-        {
-            return {};
-        }
-        v[field] = v[field] * 10 + std::uint32_t( c - '0' );
-        digit    = true;
-        if( v[field] > 1000 )
-        {
-            return {};
-        }
-    }
-    if( field != 3 || !digit || v[0] < 2 || v[0] > kMultiGoldMaxRows || v[1] < v[0] || v[1] > kMultiGoldMaxWindow || v[2] < 1 || v[2] > 100 || v[3] < 1
-        || v[3] > v[1] )
+    const std::size_t first  = s.find( ',' );
+    const std::size_t second = first == std::string_view::npos ? std::string_view::npos : s.find( ',', first + 1 );
+    if( second == std::string_view::npos )
     {
         return {};
     }
-    return { v[0], v[1], v[2], v[3] };
+    const auto [ rows, window ]      = parseCappedCsvPair( s.substr( 0, second ), kMultiGoldMaxRows, kMultiGoldMaxWindow );
+    const auto [ closePct, minClose ] = parseCappedCsvPair( s.substr( second + 1 ), 100, kMultiGoldMaxWindow );
+    if( rows < 2 || window < rows || closePct < 1 || minClose < 1 || minClose > window )
+    {
+        return {};
+    }
+    return { std::uint32_t( rows ), std::uint32_t( window ), std::uint32_t( closePct ), std::uint32_t( minClose ) };
 }
 
+// Unset or "0": off. Anything else that does not parse is reported (config feedback, every build flavour) and is off.
 inline MultiGoldParams multiGoldParams()
 {
-    const char* env = std::getenv( "RIPWIRE_MULTIGOLD" );
-    if( !env || std::string_view( env ) == "0" )
-    {
-        return {};
-    }
-    const MultiGoldParams p = multiGoldParamsParse( std::string_view( env ) );
-    if( p.rows == 0 )
+    const char* const      env   = std::getenv( "RIPWIRE_MULTIGOLD" );
+    const std::string_view value = env ? std::string_view( env ) : std::string_view( "0" );
+    const MultiGoldParams  p     = value == "0" ? MultiGoldParams{} : multiGoldParamsParse( value );
+    if( p.rows == 0 && value != "0" )
     {
         rw::emitTo( stderr, "ripwire: RIPWIRE_MULTIGOLD is set but malformed or out of range (want \"<rows 2-10>,<window rows-200>,<close% 1-100>,<min close 1-window>\", or 0) — multi-gold concentration OFF\n" );
     }
@@ -104,6 +85,84 @@ struct MultiGoldInfo
     std::uint32_t moved = 0;   // rows placed below the top file's best row
 };
 
+namespace multigold_detail
+{
+// The first `window` positive rows, in the list's own order (score desc, id asc).
+inline std::vector<NodeId> leadingWindow( const std::vector<float>& rank, std::size_t window )
+{
+    std::vector<NodeId> order;
+    for( NodeId i = 0; i < rank.size(); ++i )
+    {
+        if( rank[i] > 0.f )
+        {
+            order.push_back( i );
+        }
+    }
+    const std::size_t w = std::min( window, order.size() );
+    std::partial_sort( order.begin(), order.begin() + std::ptrdiff_t( w ), order.end(),
+                       [ & ]( NodeId a, NodeId b ) { return rank[a] != rank[b] ? rank[a] > rank[b] : a < b; } );
+    order.resize( w );
+    return order;
+}
+
+// How many of the window's rows in file `f` score lexically within closePct% of the window's best lexical score.
+inline std::uint32_t closeCount( const IngestResult& ing, const std::vector<float>& lex, const std::vector<NodeId>& order, std::uint32_t f, std::uint32_t closePct )
+{
+    float bestL = 0.f;
+    for( const NodeId i : order )
+    {
+        bestL = std::max( bestL, lex[i] );
+    }
+    const float   floorL = bestL * float( closePct ) / 100.f;
+    std::uint32_t close  = 0;
+    for( const NodeId i : order )
+    {
+        close += ( bestL > 0.f && ing.symbols[i].fileId == f && lex[i] >= floorL ) ? 1u : 0u;
+    }
+    return close;
+}
+
+inline bool isFunctionRow( const IngestResult& ing, NodeId i ) noexcept
+{
+    const SymKind k = ing.symbols[i].kind;
+    return k != SymKind::Class && k != SymKind::Struct && k != SymKind::Interface;
+}
+
+// Raise each led row to a slot strictly between the head and the best row that is neither (inside the window or past it), in
+// order. Returns how many rose; 0 when the head ties that row (no slot exists strictly between them).
+inline std::uint32_t placeBelowHead( std::vector<float>& rank, NodeId head, const std::vector<NodeId>& lead )
+{
+    std::vector<char> led( rank.size(), 0 );
+    for( const NodeId i : lead )
+    {
+        led[i] = 1;
+    }
+    float below = 0.f;
+    for( NodeId i = 0; i < rank.size(); ++i )
+    {
+        below = ( i != head && !led[i] ) ? std::max( below, rank[i] ) : below;
+    }
+    const float top = rank[head];
+    if( lead.empty() || !( top > below ) )
+    {
+        return 0;
+    }
+    const float   span  = top - below;
+    const float   steps = float( lead.size() + 1 );
+    std::uint32_t moved = 0;
+    for( std::size_t j = 0; j < lead.size(); ++j )
+    {
+        const float slot = top - span * float( j + 1 ) / steps;
+        if( slot > rank[ lead[j] ] )
+        {
+            rank[ lead[j] ] = slot;
+            ++moved;
+        }
+    }
+    return moved;
+}
+} // namespace multigold_detail
+
 // `lex` is the score vector as the routed ranker left it, before any lift pass; `rank` is the final one. Both size N.
 inline MultiGoldInfo applyMultiGold( const IngestResult& ing, const std::vector<float>& lex, std::vector<float>& rank, const MultiGoldParams& p )
 {
@@ -112,92 +171,31 @@ inline MultiGoldInfo applyMultiGold( const IngestResult& ing, const std::vector<
     {
         return {};
     }
-    std::vector<NodeId> order;
-    for( NodeId i = 0; i < N; ++i )
-    {
-        if( rank[i] > 0.f )
-        {
-            order.push_back( i );
-        }
-    }
+    const std::vector<NodeId> order = multigold_detail::leadingWindow( rank, p.window );
     if( order.size() < 2 )
     {
         return {};
     }
-    const auto        byScore = [ & ]( NodeId a, NodeId b ) { return rank[a] != rank[b] ? rank[a] > rank[b] : a < b; };
-    const std::size_t w       = std::min<std::size_t>( p.window, order.size() );
-    std::partial_sort( order.begin(), order.begin() + std::ptrdiff_t( w ), order.end(), byScore );
-    order.resize( w );
-
     const NodeId        head  = order.front();
     const std::uint32_t topF  = ing.symbols[head].fileId;
-    float               bestL = 0.f;
-    for( const NodeId i : order )
-    {
-        bestL = std::max( bestL, lex[i] );
-    }
-    if( !( bestL > 0.f ) )
-    {
-        return {};
-    }
-    const float   floorL = bestL * float( p.closePct ) / 100.f;
-    std::uint32_t close  = 0;
-    for( const NodeId i : order )
-    {
-        if( ing.symbols[i].fileId == topF && lex[i] >= floorL )
-        {
-            ++close;
-        }
-    }
+    const std::uint32_t close = multigold_detail::closeCount( ing, lex, order, topF, p.closePct );
     if( close < p.minClose )
     {
         return {};
     }
-
     // the top file's function rows in list order, at most `rows` counting the head when the head is one of them
-    const auto isFnRow = [ & ]( NodeId i )
-    {
-        const SymKind k = ing.symbols[i].kind;
-        return k != SymKind::Class && k != SymKind::Struct && k != SymKind::Interface;
-    };
+    const std::size_t   headSlots = multigold_detail::isFunctionRow( ing, head ) ? 1 : 0;
     std::vector<NodeId> lead;
-    std::vector<char>   led( N, 0 );
-    const std::size_t   headSlots = isFnRow( head ) ? 1 : 0;
     for( const NodeId i : order )
     {
-        if( i != head && ing.symbols[i].fileId == topF && isFnRow( i ) && lead.size() + headSlots < p.rows )
+        if( i != head && ing.symbols[i].fileId == topF && multigold_detail::isFunctionRow( ing, i ) && lead.size() + headSlots < p.rows )
         {
             lead.push_back( i );
-            led[i] = 1;
         }
-    }
-    // the best score of any row that is neither the head nor led — inside the window or past it
-    float below = 0.f;
-    for( NodeId i = 0; i < N; ++i )
-    {
-        if( i != head && !led[i] )
-        {
-            below = std::max( below, rank[i] );
-        }
-    }
-    const float top = rank[head];
-    if( lead.empty() || !( top > below ) )
-    {
-        return {};   // nothing to lead, or the head ties the next row: no slot exists strictly between them
     }
     MultiGoldInfo info;
-    info.close        = close;
-    const float span  = top - below;
-    const float steps = float( lead.size() + 1 );
-    for( std::size_t j = 0; j < lead.size(); ++j )
-    {
-        const float slot = top - span * float( j + 1 ) / steps;
-        if( slot > rank[ lead[j] ] )
-        {
-            rank[ lead[j] ] = slot;
-            ++info.moved;
-        }
-    }
+    info.moved = multigold_detail::placeBelowHead( rank, head, lead );
+    info.close = info.moved > 0 ? close : 0;
     return info;
 }
 

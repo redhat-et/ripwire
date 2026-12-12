@@ -91,17 +91,19 @@ else no "M2: no multi-gold: note in the fired answer (or one in the unfired answ
 if [ "$( rowFile "$ON" 1 )" = "$( rowFile "$OFF" 1 )" ] && [ "$( fileOrder "$ON" )" = "$( fileOrder "$OFF" )" ]; then ok "M3: row 1 and the file order are unchanged"
 else no "M3: row 1 or the file order moved"; fi
 
-[ "$( on 8,50,70,9 )" = "$OFF" ] && ok "M4: gate not met (min close 9): byte-identical to the pass off" || no "M4: the answer moved with the gate unmet"
+if [ -n "$OFF" ] && [ "$( on 8,50,70,9 )" = "$OFF" ]; then ok "M4: gate not met (min close 9): byte-identical to the pass off"
+else no "M4: the answer moved with the gate unmet (or the answer was empty)"; fi
 
 Z="$( RIPWIRE_MULTIGOLD=0 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=20 --no-cache 2>/dev/null )"
 BADERR="$( RIPWIRE_MULTIGOLD=8,x "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=20 --no-cache 2>&1 >/dev/null )"
 BAD="$( RIPWIRE_MULTIGOLD=8,x "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=20 --no-cache 2>/dev/null )"
-if [ "$Z" = "$OFF" ] && [ "$BAD" = "$OFF" ] && printf '%s' "$BADERR" | grep -q 'RIPWIRE_MULTIGOLD'; then ok "M5: =0 and a malformed value are the pass off; the malformed one is reported"
+if [ -n "$OFF" ] && [ "$Z" = "$OFF" ] && [ "$BAD" = "$OFF" ] && printf '%s' "$BADERR" | grep -q 'RIPWIRE_MULTIGOLD'; then ok "M5: =0 and a malformed value are the pass off; the malformed one is reported"
 else no "M5: =0 or a malformed value moved the answer, or the malformed value was silent"; fi
 
-[ "$( on )" = "$ON" ] && [ "$( RIPWIRE_MULTIGOLD=8,50,70,3 "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )" = "$XON" ] && ok "X1: deterministic" || no "X1: two runs differ"
+if [ -n "$ON" ] && [ "$( on )" = "$ON" ] && [ "$( RIPWIRE_MULTIGOLD=8,50,70,3 "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )" = "$XON" ]; then ok "X1: deterministic"
+else no "X1: two runs differ (or the answer was empty)"; fi
 if command -v xmllint >/dev/null 2>&1; then
-    printf '%s' "$XON" | xmllint --noout - 2>/dev/null && ok "X2: well-formed XML" || no "X2: not well-formed"
+    if [ -n "$XON" ] && printf '%s' "$XON" | xmllint --noout - 2>/dev/null; then ok "X2: well-formed XML"; else no "X2: not well-formed (or empty)"; fi
 fi
 
 [ "$fail" = 0 ] && echo "multigoldcheck: ALL PASS" || echo "multigoldcheck: FAILURES"
