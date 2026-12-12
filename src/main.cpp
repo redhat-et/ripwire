@@ -115,6 +115,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
 #include "siblift.h"               // r4 EXPERIMENT: env-gated same-directory sibling lift (inert by default)
 #include "filepool.h"              // r5 EXPERIMENT: env-gated file-level evidence pooling (inert by default)
 #include "expand.h"                // r6 EXPERIMENT: env-gated structural expansion from top-ranked files (inert by default)
+#include "forgraphpull.h"          // GRAPH PULL: files coupled to the top-ranked files by call edges get a bounded raise
 #include "tracein.h"               // L2: --from-trace=FILE — table-driven stack-trace/sanitizer/compiler frame extraction
 #include "clones.h"
 #include "skillscan.h"

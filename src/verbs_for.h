@@ -107,6 +107,20 @@ inline std::string applySiblingLiftNoted( const rw::IngestResult& ing, std::vect
     return nb;
 }
 
+// The graph pull, and the header note for what it raised ("" when it raised nothing).
+inline std::string applyGraphPullNoted( const rw::IngestResult& ing, const rw::Graph& g, std::vector<float>& lensRank, const rw::GraphPullParams& p )
+{
+    rw::GraphPullInfo info;
+    if( !rw::applyGraphPull( ing, g, lensRank, p, &info ) )
+    {
+        return {};
+    }
+    char nb[ 200 ];
+    rw::formatTo( nb, sizeof( nb ), " [graph pull: {} symbol{} in {} file{} raised for call edges to the top-ranked files, none above those files]",
+                  info.symbolCount, info.symbolCount == 1 ? "" : "s", info.fileCount, info.fileCount == 1 ? "" : "s" );
+    return nb;
+}
+
 inline std::string applyStructuralExpansionNoted( const rw::IngestResult& ing, std::vector<float>& lensRank, std::size_t expSeeds, std::size_t expPer )
 {
     rw::ExpandLiftInfo liftInfo;
@@ -188,7 +202,10 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     // it is a full-distribution consumer like --adaptive and --anchor. Routed path only.
     const rw::InFileLiftParams  inFile   = routeOn ? rw::inFileParams() : rw::InFileLiftParams{};
     const rw::ClassMemberParams clsMembers = routeOn ? rw::classMemberParams() : rw::ClassMemberParams{};
-    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && inFile.files == 0 && clsMembers.seeds == 0 && !fusion.on() )
+    // GRAPH PULL multiplies scores below the head, so it is a full-distribution consumer too (a pruned score is not the symbol's score)
+    const bool        graphPull    = routeOn && rw::graphPullOn();
+    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && inFile.files == 0 && clsMembers.seeds == 0 && !fusion.on()
+        && !graphPull )
     {
         forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
                                    : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
@@ -336,6 +353,17 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
             out.mentionNote += pathFromUpstreamNote( moved );
         }
         rw::rowFeaturesStage( rw::RowStage::PathUpstream, lensRank );
+    }
+
+    // GRAPH PULL (forgraphpull.h): a file the call graph couples to the top-ranked files gets a bounded raise of the
+    // lexical score it already has, never above the files that pulled it. Routed path only; RIPWIRE_NO_GRAPH_PULL turns it off.
+    if( graphPull )
+    {
+        if( const std::optional<GraphPullParams> pull = graphPullParams() )
+        {
+            out.mentionNote += applyGraphPullNoted( ing, g, lensRank, *pull );
+            rw::rowFeaturesStage( rw::RowStage::GraphPull, lensRank );
+        }
     }
 
     // r4 sibling lift (EXPERIMENTAL, pre-registered — bench/locbench/results/r4_siblift/PREREG.md): lift the
