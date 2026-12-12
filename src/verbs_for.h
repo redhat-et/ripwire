@@ -382,7 +382,7 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     if( !req.noRoute && !req.noMentionBoost && !std::getenv( "RIPWIRE_NO_MENTION" ) )
     {
         MentionBoostInfo mentionInfo;
-        const bool       anchored = applyMentionBoost( ing, rankTask, lensRank, &mentionInfo );
+        const bool       anchored = applyMentionBoost( ing, rankTask, lensRank, &mentionInfo, /*stemLift=*/rc.which == LexMode::SubtokenBody );
         namedSymbols              = mentionInfo.namedSymbols;
         if( anchored )
         {
@@ -3128,6 +3128,7 @@ inline rw::HopValueRefs forHopValueRefs( const rw::IngestResult& ing, const std:
     return out;
 }
 inline std::string forGradeNextFlag( const rw::Config& cfg );   // the spelled --answer-grade= a continuation carries (defined below)
+inline std::string forSubjectNextFlag( const rw::Config& cfg );   // the spelled --qsubject= a continuation carries (defined below)
 // the hops cut's continuation (` next="--for=TASK"`) — one spelling for the marker and the partial-cut splice; a spelled
 // --answer-grade= rides it, as on every other continuation (CodeRabbit #968)
 inline std::string forHopsCutNextAttr( const rw::Config& cfg )
@@ -3908,9 +3909,11 @@ inline int appendForFileSyms( const MainDispatch& d, CapturedForAnswer answer )
     const bool        held  = cfg.tokenBudget > 0 || cfg.maxTokens > 0;   // the demote passes' read (shapedForFileSymsAnswer)
     const bool        symsHeld = held || cfg.forHoldBudget > 0;            // the block's: the fitted re-render holds it too (kForHeldBlocks)
     std::string       cut;   // the answer with the head files' tail-row names <syms> prints cut (R-DEDUP: <syms> has priority), "" when none is
+    // the held block's next= re-asks this answer: the spelled report switches ride it as they ride every shed unit's (INVARIANTS I6)
+    const std::string heldFlags = forHeldNextFlags( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );
     std::string       syms  = rw::renderForFileSyms(
         d.ing, d.g, rw::FileSymsArgs{ .task = cfg.forTask, .answer = whole ? std::string_view( wholeCap->bytes ) : std::string_view(), .held = symsHeld,
-                                      .heldFlags = forHeldNextFlags( cfg ), .compactLegend = cfg.legend == "compact", .uncaptured = !whole, .answerOut = &cut,
+                                      .heldFlags = heldFlags, .compactLegend = cfg.legend == "compact", .uncaptured = !whole, .answerOut = &cut,
                                       .cutWhenHeld = !held } );
     const std::string  edited = whole ? shapedForFileSymsAnswer( d, wholeCap->bytes, std::move( cut ), syms, price, held ) : std::string();
     ledgerFollowsEdit( answer.ledger, cap, edited );
