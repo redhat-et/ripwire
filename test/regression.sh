@@ -678,6 +678,7 @@ for _g in \
     goscopecheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
+    graphquerydoccheck \
     graphqueryrefusecheck \
     grepanchorcheck \
     grepandcheck \

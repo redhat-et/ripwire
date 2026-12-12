@@ -11,6 +11,7 @@
 #include "exploratorystopswitch.h" // EXPLORATORY-STOP: exploratoryStopOn — covered_d= on the impact rollup
 #include "impactptrswitch.h"   // IMPACT-POINTER-TAIL: a cut window's rows past the first 10 as one <t> pointer row per file
 #include "impactptrrows.h"     // ... and their renderer, shared with the MCP twin
+#include "symboldoc.h"         // docTextLookup — the doc text --graph-query doc() matches
 #include "crawlscopeflags.h"   // crawlScopeFlags — the --uses / --graph-query next= replay the crawl scope
 #include "typeuse.h"   // L7: --impact of a type seeds its walk from the symbols that name it
 #include "contractseed.h" // BODILESS-SEED: a contract method seeds --impact/--callers/--safe-delete/--path from its implementors' bodies
@@ -74,7 +75,7 @@ inline const char* modScopeRowsLegend( const rw::IngestResult& ing, std::span<co
 inline void emitGraphQueryLegend( const rw::Graph& g, const rw::RankDisclosure& prD, std::string_view pageClauses )
 {
     rw::emitTo( stdout, "<!-- ripwire graph-query: a fixed-operator node-set query over the call graph (sources "
-                 "name/all; filters kind/cx/fanin/file/layer; bounded closure callers/callees; joins and/or/not), "
+                 "name/all; filters kind/cx/fanin/file/layer/doc; bounded closure callers/callees; joins and/or/not), "
                  "ranked by importance + capped at the top-k limit (default 200); narrow the query or raise top-k for more. NOT Datalog. "
                  "{}{}{}-->", pageClauses,
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
@@ -662,6 +663,14 @@ inline std::string graphQueryNext( const rw::Config& cfg, std::size_t end, std::
                           cfg.pageLimit, end );
 }
 
+// The --graph-query evaluator, with doc() served: the comment or docstring of each node it filters (symboldoc.h).
+inline rw::query::Eval graphQueryEval( const rw::IngestResult& ing, const rw::Graph& g, const rw::Config& cfg )
+{
+    rw::query::Eval ev( ing, g, cfg.graphQuery );
+    ev.docOf = rw::docTextLookup( ing, cfg.maxFileBytes );
+    return ev;
+}
+
 std::optional<int> runGraphQuery( const MainDispatch& d )
 {
     using namespace rw;
@@ -673,12 +682,12 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
     const std::string  gqRootPrefix = gqSingleRoot ? rw::sarif::rootPrefixOf( cfg.roots[0] ) : std::string();
 
     // --graph-query=EXPR (ABS-5): composable node-set operators over the call graph — a FIXED, closed set
-    // (sources name()/all; filters kind/cx/fanin/file/layer; bounded transitive-closure callers()/callees(); set
+    // (sources name()/all; filters kind/cx/fanin/file/layer/doc; bounded transitive-closure callers()/callees(); set
     // joins and/or/not). NOT a Datalog engine. Evaluates to a deterministic sorted node-set, serialized like
     // --callers so the agent can compose questions the fixed verbs did not pre-anticipate.
     if( !cfg.graphQuery.empty() )
     {
-        query::Eval         ev( ing, g, cfg.graphQuery );
+        query::Eval         ev = graphQueryEval( ing, g, cfg );
         std::vector<NodeId> result = ev.run();
         if( !ev.ok )
         {
