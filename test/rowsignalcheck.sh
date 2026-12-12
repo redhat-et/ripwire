@@ -17,7 +17,7 @@
 #   B1 [G] the leading 14 candidate ids are the same SET with the pass on and off (a permutation, nothing invented or dropped)
 #   B2 [G] RIPWIRE_ROWSIGNAL with classes=0 is byte-identical to the pass off here (the class row is the only yielder)
 #   C1 [G] a task under 120 characters is byte-identical with the pass on and off
-#   C2 [G] a malformed RIPWIRE_ROWSIGNAL is reported on stderr and runs the built-in values
+#   C2 [G] a malformed RIPWIRE_ROWSIGNAL (a word, a seventh field) is reported on stderr and runs the built-in values
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
 #
 # Usage:  bash test/rowsignalcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/rowsignalcheck.sh
@@ -77,7 +77,9 @@ S_ON="$( "$BIN" "$FIX" --for="$SHORT" --no-cache 2>/dev/null )"; S_OFF="$( RIPWI
 [ "$S_ON" = "$S_OFF" ] && ok "C1 short task byte-identical" || no "C1 short task differs"
 ERR="$( RIPWIRE_ROWSIGNAL=banana "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>&1 >/dev/null )"
 BAD="$( RIPWIRE_ROWSIGNAL=banana cands "$Q" )"
-grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR" && [ "$BAD" = "$ON" ] && ok "C2 malformed knob reported, built-ins used" || no "C2 malformed knob: stderr/ranking wrong"
+ERR7="$( RIPWIRE_ROWSIGNAL=3,3,50,1,0,120,7 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>&1 >/dev/null )"
+grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR" && grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR7" && [ "$BAD" = "$ON" ] \
+    && ok "C2 malformed knob (word, seven fields) reported, built-ins used" || no "C2 malformed knob: stderr/ranking wrong"
 
 A="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"; B="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"
 [ "$A" = "$B" ] && ok "X1 deterministic" || no "X1 two runs differ"

@@ -34,7 +34,8 @@
 #include "model.h"
 #include <algorithm>
 #include <array>
-#include <bit>
+#include <charconv>
+#include <system_error>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -62,26 +63,28 @@ inline constexpr std::uint32_t kRowSignalDeepFile  = 6;     // a function row in
 inline constexpr std::uint32_t kRowSignalMaxWindow = 200;
 inline constexpr std::uint32_t kRowSignalMaxChars  = 100000;
 
-// Six decimal fields, comma-separated, each in range; nullopt for anything else.
+// Six decimal fields, comma-separated, each in range; nullopt for anything else (a field past kRowSignalMaxChars is out of range,
+// never clamped: the caller reports the rejected value and runs the built-in constants).
 inline std::optional<RowSignalParams> rowSignalParamsParse( std::string_view s )
 {
     std::array<std::uint32_t, 6> v {};
-    std::size_t                  field = 0;
-    bool                         digit = false;
-    for( const char ch : s )
+    std::size_t                  got   = 0;
+    bool                         atEnd = false;
+    while( got < v.size() && !atEnd )
     {
-        if( ch == ',' )
+        const std::size_t comma = s.find( ',' );
+        const std::string_view piece = s.substr( 0, comma );
+        const auto [ end, ec ] = std::from_chars( piece.data(), piece.data() + piece.size(), v[got] );
+        if( piece.empty() || ec != std::errc {} || end != piece.data() + piece.size() || v[got] > kRowSignalMaxChars )
         {
-            if( !digit || ++field >= v.size() ) { return std::nullopt; }
-            digit = false;
-            continue;
+            return std::nullopt;
         }
-        if( ch < '0' || ch > '9' ) { return std::nullopt; }
-        v[field] = v[field] * 10 + std::uint32_t( ch - '0' );
-        digit    = true;
-        if( v[field] > kRowSignalMaxChars ) { return std::nullopt; }
+        ++got;
+        atEnd = comma == std::string_view::npos;
+        s.remove_prefix( atEnd ? s.size() : comma + 1 );
     }
-    if( !digit || field + 1 != v.size() || v[0] == 0 || v[1] == 0 || v[2] <= kRowSignalSlots || v[2] > kRowSignalMaxWindow || v[3] > 1 || v[4] > 1 )
+    const bool shapeOk = got == v.size() && atEnd;
+    if( !shapeOk || v[0] == 0 || v[1] == 0 || v[2] <= kRowSignalSlots || v[2] > kRowSignalMaxWindow || v[3] > 1 || v[4] > 1 )
     {
         return std::nullopt;
     }
@@ -124,16 +127,9 @@ enum class RowClass : std::uint8_t
 };
 inline RowClass rowClass( SymKind k ) noexcept
 {
-    switch( k )
-    {
-        case SymKind::Function:
-        case SymKind::Method:
-        case SymKind::Macro:     return RowClass::Callable;
-        case SymKind::Class:
-        case SymKind::Struct:
-        case SymKind::Interface: return RowClass::Container;
-        default:                 return RowClass::Data;
-    }
+    const bool callable  = k == SymKind::Function || k == SymKind::Method || k == SymKind::Macro;
+    const bool container = k == SymKind::Class || k == SymKind::Struct || k == SymKind::Interface;
+    return callable ? RowClass::Callable : container ? RowClass::Container : RowClass::Data;
 }
 // Whether any query word is in the symbol's name field (the lexical pass's own name mask).
 inline bool nameHoldsQueryWord( const LexTermEvidence& ev, NodeId id ) noexcept
