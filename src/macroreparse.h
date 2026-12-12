@@ -464,6 +464,28 @@ inline bool isCandidateName( const Token& t, PrevToken prev, const ScopeFrame& f
         && isFirstOnLine( src, t.start ) && isMacroShapedName( src.substr( t.start, t.end - t.start ) );
 }
 
+// `lx` sits just past an opener (`(` `[` `<`): consume to its balancing closer. The closing token, or nothing when a `;`
+// `{` `}` or the end of the source comes first — or, with a nonzero `onlyLine` (lines are 1-based), when a token leaves it.
+inline std::optional<Token> closeBalanced( Lexer& lx, char opener, char closer, std::uint32_t onlyLine = 0 )
+{
+    std::uint32_t depth = 1;
+    for( Token t = nextToken( lx ); t.kind != TokenKind::End; t = nextToken( lx ) )
+    {
+        const bool isOffLine = onlyLine != 0 && ( t.line != onlyLine || lx.line != onlyLine );
+        if( isOffLine || isPunct( t, ';' ) || isPunct( t, '{' ) || isPunct( t, '}' ) )
+        {
+            return std::nullopt;
+        }
+        depth += isPunct( t, opener ) ? 1u : 0u;
+        depth -= isPunct( t, closer ) ? 1u : 0u;
+        if( depth == 0 )
+        {
+            return t;
+        }
+    }
+    return std::nullopt;
+}
+
 // After the name: `(`, then tokens to the balancing `)` — all on the name's line, with no `;` `{` `}` among them.
 inline std::optional<Token> matchArguments( Lexer& lx, std::uint32_t line )
 {
@@ -471,21 +493,7 @@ inline std::optional<Token> matchArguments( Lexer& lx, std::uint32_t line )
     {
         return std::nullopt;
     }
-    std::uint32_t depth = 1;
-    for( Token t = nextToken( lx ); t.kind != TokenKind::End && t.line == line && lx.line == line; t = nextToken( lx ) )
-    {
-        if( isPunct( t, ';' ) || isPunct( t, '{' ) || isPunct( t, '}' ) )
-        {
-            return std::nullopt;
-        }
-        depth += isPunct( t, '(' ) ? 1u : 0u;
-        depth -= isPunct( t, ')' ) ? 1u : 0u;
-        if( depth == 0 )
-        {
-            return t;
-        }
-    }
-    return std::nullopt;
+    return closeBalanced( lx, '(', ')', line );
 }
 
 // From `pos` to the newline: only horizontal space, then optionally block comments closed on this line and a line comment.
@@ -571,10 +579,9 @@ inline void findMemberMacroInvocations( std::string_view src, std::vector<BlankS
     }
 }
 
-// `out` = `src` with every span's bytes replaced by spaces. Same length, same newlines, so every offset carries over.
-inline void blankInvocations( std::string_view src, std::span<const BlankSpan> spans, std::string& out )
+// Every span's bytes of `text` replaced by spaces, in place. Same length, same newlines, so every offset carries over.
+inline void blankSpansInPlace( std::string& out, std::span<const BlankSpan> spans )
 {
-    out.assign( src.data(), src.size() );
     for( const BlankSpan& span : spans )
     {
         const std::uint32_t end = std::min<std::uint32_t>( span.endByte, std::uint32_t( out.size() ) );
@@ -583,6 +590,13 @@ inline void blankInvocations( std::string_view src, std::span<const BlankSpan> s
             out[ index ] = out[ index ] == '\n' ? '\n' : ' ';
         }
     }
+}
+
+// `out` = `src` with every span's bytes replaced by spaces. Same length, same newlines, so every offset carries over.
+inline void blankInvocations( std::string_view src, std::span<const BlankSpan> spans, std::string& out )
+{
+    out.assign( src.data(), src.size() );
+    blankSpansInPlace( out, spans );
 }
 
 }   // namespace rw::macroreparse

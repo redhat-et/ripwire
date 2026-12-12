@@ -567,6 +567,7 @@ for _g in \
     expandtopk0check \
     expandwindowcheck \
     exploratorystopcheck \
+    exportmacrocheck \
     extentcheck \
     externalvetocheck \
     failuredefaultcheck \

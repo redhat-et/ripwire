@@ -428,7 +428,12 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 386;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 388;          // bump on any grammar/.scm/extraction change
+                                                      // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
+                                                      //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
+                                                      //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —
+                                                      //   on clean first parses too — so the class gets its row, its members their class scope, and each head macro
+                                                      //   a role=Type use on the rich family. kCacheVersion unchanged (64). Caches written by 386 hold the misread.
                                                       // 386 = 2026-12-10, train C: ONE bump above 384 (rich file tag 387) for two causes that landed together:
                                                       //   (a) parked-ours (cr-fix-072, CodeRabbit #1009 #27/#28): a Clojure scope headed `clojure.core/let` (any qualified
                                                       //   binding/function head) or `when-first` binds its names, so a control head it shadows is no decision (ingest_clojure.h
