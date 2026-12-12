@@ -45,6 +45,10 @@
 #                   start positions: find( ':', a ) clears find( ':', a ), not find( ':', b ). (3) unsigned-wrap's scope walk
 #                   skips a lambda head with mutable / noexcept( … ) / an attribute / a trailing `-> T`; the outer unsigned
 #                   parameter past such a lambda still reports.
+#   §3d FIX ROUND 1   positives the floor-1 clearance must not hide (braceless loop bodies incl. a macro loop, compound
+#                   assignments, #ifdef arms, aliases made before the guard, goto, Duff's case label, braced loop / lambda /
+#                   local class after the guard, a case label or &n between) and npos-wrap start positions searched in opposite
+#                   directions; one negative with twin keeps `while( c ) ;` and a do-while between guard and decrement cleared.
 #   §4 ENUMERATIONS — the three facet names in --help (the defect-shape list and the --ack-only list) and in the compact
 #                   legend's defect= row; --ack-only=NAME selects each; the full legend carries each facet's reading.
 #   §5 GATING     — npos-wrap and unsigned-wrap rows in a changed function carry gating="1" whatever their origin and are
@@ -1036,6 +1040,358 @@ std::size_t outerKept( std::size_t n )
     return n-- == 0 ? 1u : 0u;
 }
 EOF
+# ── §3d FIX ROUND 1 (adversarial review of §3c floor 1, fixtures in tmp/orch-1212/npos-review): real wraps the zero-guard
+# clearance must NOT hide. Each is a positive that must report (the 0.7.2 scan reports it; the first floor-1 draft did not):
+# a braceless loop body opened after the guard (for, while, do, else-while, a macro loop REPEAT( k )), a compound assignment
+# between (>>=, %=, &=), a guard or its leave inside an #ifdef arm, an alias made before the guard (&n into a pointer, a
+# reference bound to n, a [&] lambda), a goto in the function (forward and backward), a case label in a nested block of the
+# switch that holds the guard (Duff), a braced loop body / a lambda / a local class opened after the guard, a case label
+# between, &n taken between, a structured binding of the name between, and npos-wrap start positions searched in opposite directions (find vs rfind and back,
+# find_first_of vs find_last_of). The negative n_rloopshape keeps `while( busy() ) ;` and `do { … } while( … );` cleared.
+cat >"$WORK/nw/src/p_rbfor.cpp" <<'EOF'
+#include <cstddef>
+#include <vector>
+int rbFor( const std::vector<int>& v, std::size_t n )
+{
+    if( n == 0 )
+        return -1;
+    for( int e : v )
+        if( n-- == 0 )
+            return e;
+    return -2;
+}
+EOF
+cat >"$WORK/nw/src/p_rbwhile.cpp" <<'EOF'
+#include <cstddef>
+int rbWhile( std::size_t n, bool c )
+{
+    int hits = 0;
+    if( n == 0 )
+        return 0;
+    while( c )
+        if( n-- > 0 )
+            ++hits;
+        else
+            break;
+    return hits;
+}
+EOF
+cat >"$WORK/nw/src/p_rbdo.cpp" <<'EOF'
+#include <cstddef>
+int rbDo( std::size_t n )
+{
+    int hits = 0;
+    if( n == 0 )
+        return 0;
+    do
+        hits += n-- > 0;
+    while( hits < 4 );
+    return hits;
+}
+EOF
+cat >"$WORK/nw/src/p_relsewhile.cpp" <<'EOF'
+#include <cstddef>
+int rElseWhile( std::size_t n, bool c )
+{
+    int k = 0;
+    if( n == 0 )
+        return 0;
+    else
+        while( c )
+            k += n-- > 0;
+    return k;
+}
+EOF
+cat >"$WORK/nw/src/p_rmacro.cpp" <<'EOF'
+#include <cstddef>
+#define REPEAT( k ) for( int i_ = 0; i_ < ( k ); ++i_ )
+int rMacro( std::size_t n )
+{
+    int hits = 0;
+    if( n == 0 )
+        return 0;
+    REPEAT( 4 )
+        hits += n-- > 0;
+    return hits;
+}
+EOF
+cat >"$WORK/nw/src/p_rshift.cpp" <<'EOF'
+#include <cstddef>
+bool rShift( std::size_t n )
+{
+    if( n == 0 )
+        return false;
+    n >>= 1;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rmod.cpp" <<'EOF'
+#include <cstddef>
+bool rMod( std::size_t n, std::size_t m )
+{
+    if( n == 0 )
+        return false;
+    n %= m;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rand.cpp" <<'EOF'
+#include <cstddef>
+bool rAnd( std::size_t n )
+{
+    if( !n )
+        return false;
+    n &= 0xF0;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rifdefguard.cpp" <<'EOF'
+#include <cstddef>
+bool rIfdefGuard( std::size_t n )
+{
+#ifdef CHECKED
+    if( n == 0 )
+        return false;
+#endif
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rifdefbranch.cpp" <<'EOF'
+#include <cstddef>
+void log();
+bool rIfdefBranch( std::size_t n )
+{
+    if( n == 0 )
+#ifdef STRICT
+        return false;
+#else
+        log();
+#endif
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rptr.cpp" <<'EOF'
+#include <cstddef>
+void zero( std::size_t* p );
+bool rPtr( std::size_t n )
+{
+    std::size_t* p = &n;
+    if( n == 0 )
+        return false;
+    zero( p );
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rref.cpp" <<'EOF'
+#include <cstddef>
+bool rRef( std::size_t n )
+{
+    std::size_t& r = n;
+    if( n == 0 )
+        return false;
+    r = 0;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rlamref.cpp" <<'EOF'
+#include <cstddef>
+bool rLamRef( std::size_t n )
+{
+    auto reset = [ & ] { n = 0; };
+    if( n == 0 )
+        return false;
+    reset();
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rgoto.cpp" <<'EOF'
+#include <cstddef>
+bool rGoto( std::size_t n, bool skip )
+{
+    if( skip )
+        goto past;
+    if( n == 0 )
+        return false;
+past:
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rgotoback.cpp" <<'EOF'
+#include <cstddef>
+int rGotoBack( std::size_t n )
+{
+    int k = 0;
+    if( n == 0 )
+        return 0;
+again:
+    if( n-- > 0 )
+    {
+        ++k;
+        goto again;
+    }
+    return k;
+}
+EOF
+cat >"$WORK/nw/src/p_rduff.cpp" <<'EOF'
+#include <cstddef>
+bool rDuff( std::size_t n, int x )
+{
+    switch( x )
+    {
+    case 0:
+        if( n == 0 )
+            return false;
+        {
+        case 1:
+            ;
+        }
+        return n-- > 0;
+    }
+    return true;
+}
+EOF
+cat >"$WORK/nw/src/p_rcase.cpp" <<'EOF'
+#include <cstddef>
+int rCase( std::size_t n, int x )
+{
+    switch( x )
+    {
+    case 1:
+        if( n == 0 )
+            return 0;
+    case 2:
+        return n-- > 0;
+    }
+    return 1;
+}
+EOF
+cat >"$WORK/nw/src/p_rlamafter.cpp" <<'EOF'
+#include <cstddef>
+bool rLamAfter( std::size_t n )
+{
+    if( n == 0 )
+        return false;
+    auto f = [ n ]() mutable { return n-- > 0; };
+    return f() && f();
+}
+EOF
+cat >"$WORK/nw/src/p_rfindrfind.cpp" <<'EOF'
+#include <string>
+std::size_t rFindRfind( const std::string& s, std::size_t a )
+{
+    if( s.find( ':', a ) == std::string::npos )
+        return 0;
+    return s.rfind( ':', a ) + 1;
+}
+EOF
+cat >"$WORK/nw/src/p_rrfindfind.cpp" <<'EOF'
+#include <string>
+std::size_t rRfindFind( const std::string& s, std::size_t a )
+{
+    if( s.rfind( ':', a ) == std::string::npos )
+        return 0;
+    return s.find( ':', a ) + 1;
+}
+EOF
+cat >"$WORK/nw/src/p_rfirstlast.cpp" <<'EOF'
+#include <string>
+std::size_t rFirstLast( const std::string& s, std::size_t a )
+{
+    if( s.find_first_of( ":;", a ) == std::string::npos )
+        return 0;
+    return s.find_last_of( ":;", a ) + 1;
+}
+EOF
+cat >"$WORK/nw/src/p_rbracedloop.cpp" <<'EOF'
+#include <cstddef>
+int rBracedLoop( std::size_t n )
+{
+    int hits = 0;
+    if( n == 0 )
+    {
+        return 0;
+    }
+    for( int i = 0; i < 3; ++i )
+    {
+        hits += n-- > 0;
+    }
+    return hits;
+}
+EOF
+cat >"$WORK/nw/src/p_rlocal.cpp" <<'EOF'
+#include <cstddef>
+bool rLocal( std::size_t n )
+{
+    if( n == 0 )
+    {
+        return false;
+    }
+    struct Step
+    {
+        bool take( std::size_t n ) { return n-- > 0; }
+    };
+    return Step{}.take( n - 1 );
+}
+EOF
+cat >"$WORK/nw/src/p_raddr.cpp" <<'EOF'
+#include <cstddef>
+void zeroIt( std::size_t* p );
+bool rAddr( std::size_t n )
+{
+    if( n == 0 )
+    {
+        return false;
+    }
+    zeroIt( &n );
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_rstructured.cpp" <<'EOF'
+#include <cstddef>
+#include <utility>
+bool rStructured( std::size_t n, std::pair<std::size_t, std::size_t> p )
+{
+    if( n == 0 )
+        return false;
+    {
+        auto [ n, m ] = p;
+        (void)m;
+        return n-- > 0;
+    }
+}
+EOF
+cat >"$WORK/nw/src/n_rloopshape.cpp" <<'EOF'
+#include <cstddef>
+int rLoopShape( std::size_t n, bool (*busy)() )
+{
+    int k = 0;
+    if( n == 0 )
+    {
+        return 0;
+    }
+    while( busy() )
+        ;
+    do
+    {
+        ++k;
+    } while( k < 3 );
+    return n-- > 0 ? k : 0;
+}
+EOF
+cat >"$WORK/nw/src/t_rloopshape.cpp" <<'EOF'
+#include <cstddef>
+int rLoopShapeT( std::size_t n, bool (*busy)() )
+{
+    int k = 0;
+    while( busy() )
+        ;
+    do
+    {
+        ++k;
+    } while( k < 3 );
+    return n-- > 0 ? k : 0;
+}
+EOF
 # §6c: the initializer edit (initedit.cpp keeps its one decrement; initedit2.cpp gains a second one alike)
 cat >"$WORK/nw/src/initedit.cpp" <<'EOF'
 #include <cstddef>
@@ -1125,12 +1481,12 @@ COMPACT_OUT="$QD_OUT"
 NWRAP="$( nw_rows | grep -c "defect=\"$WRAP\"" )"
 NSTORED="$( nw_rows | grep -c "defect=\"$STORED\"" )"
 NUWRAP="$( nw_rows | grep -c "defect=\"$UWRAP\"" )"
-if [ "$NWRAP" -ge 21 ]; then ok "§0 the run printed $NWRAP $WRAP rows (want >= 21: 8 positives + 13 twins)"
-else no "§0 the run printed $NWRAP $WRAP rows, want >= 21 — the scan judged (almost) nothing"; fi
+if [ "$NWRAP" -ge 24 ]; then ok "§0 the run printed $NWRAP $WRAP rows (want >= 24: 11 positives + 13 twins)"
+else no "§0 the run printed $NWRAP $WRAP rows, want >= 24 — the scan judged (almost) nothing"; fi
 if [ "$NSTORED" -ge 4 ]; then ok "§0 the run printed $NSTORED $STORED rows (want >= 4: 2 positives + 2 twins)"
 else no "§0 the run printed $NSTORED $STORED rows, want >= 4"; fi
-if [ "$NUWRAP" -ge 24 ]; then ok "§0 the run printed $NUWRAP $UWRAP rows (want >= 24: 11 positives + 12 twins + §6c's twin)"
-else no "§0 the run printed $NUWRAP $UWRAP rows, want >= 24 — the scan judged (almost) nothing"; fi
+if [ "$NUWRAP" -ge 47 ]; then ok "§0 the run printed $NUWRAP $UWRAP rows (want >= 47: 33 positives + 13 twins + §6c's twin)"
+else no "§0 the run printed $NUWRAP $UWRAP rows, want >= 47 — the scan judged (almost) nothing"; fi
 
 # §1
 nw_has "§1 #987's pre-fix line, verbatim, in a new function" "$WRAP" p_987
@@ -1153,6 +1509,31 @@ nw_has "§3c floor 1: a zero guard before a loop condition (the loop decrements 
 nw_has "§3c floor 1: the zero branch does not leave" "$UWRAP" p_unoleave
 nw_has "§3c floor 2: the guard's start position (a) is not the site's (b)" "$WRAP" p_startpos
 nw_has "§3c floor 3: the outer unsigned parameter stays in scope past a lambda with specifiers" "$UWRAP" p_ulouter
+nw_has "§3d a braceless range-for body opened after the guard" "$UWRAP" p_rbfor
+nw_has "§3d a braceless while body opened after the guard" "$UWRAP" p_rbwhile
+nw_has "§3d a braceless do body opened after the guard" "$UWRAP" p_rbdo
+nw_has "§3d a braceless while under the guard's else" "$UWRAP" p_relsewhile
+nw_has "§3d a macro loop REPEAT( 4 ) with a braceless body (read as a loop)" "$UWRAP" p_rmacro
+nw_has "§3d n >>= 1 between the guard and the decrement" "$UWRAP" p_rshift
+nw_has "§3d n %= m between the guard and the decrement" "$UWRAP" p_rmod
+nw_has "§3d n &= 0xF0 between the guard and the decrement" "$UWRAP" p_rand
+nw_has "§3d the guard only inside an #ifdef arm" "$UWRAP" p_rifdefguard
+nw_has "§3d the guard's leave only inside an #ifdef arm" "$UWRAP" p_rifdefbranch
+nw_has "§3d &n stored in a pointer before the guard, written through after" "$UWRAP" p_rptr
+nw_has "§3d a reference bound to n before the guard, written after" "$UWRAP" p_rref
+nw_has "§3d a [&] lambda defined before the guard, called after" "$UWRAP" p_rlamref
+nw_has "§3d a goto jumps past the guard" "$UWRAP" p_rgoto
+nw_has "§3d a goto loops back to the decrement" "$UWRAP" p_rgotoback
+nw_has "§3d a case label in a nested block of the switch that holds the guard (Duff)" "$UWRAP" p_rduff
+nw_has "§3d a case label between the guard and the decrement" "$UWRAP" p_rcase
+nw_has "§3d a lambda opened after the guard" "$UWRAP" p_rlamafter
+nw_has "§3d a braced loop body opened after the guard" "$UWRAP" p_rbracedloop
+nw_has "§3d a local class's method opened after the guard (its own n)" "$UWRAP" p_rlocal
+nw_has "§3d &n taken between the guard and the decrement" "$UWRAP" p_raddr
+nw_has "§3d a structured binding auto [ n, m ] between declares another n" "$UWRAP" p_rstructured
+nw_has "§3d npos-wrap: find( ':', a ) does not clear rfind( ':', a )" "$WRAP" p_rfindrfind
+nw_has "§3d npos-wrap: rfind( ':', a ) does not clear find( ':', a )" "$WRAP" p_rrfindfind
+nw_has "§3d npos-wrap: find_first_of( s, a ) does not clear find_last_of( s, a )" "$WRAP" p_rfirstlast
 R05F="$( nw_row "$UWRAP" p_05f )"
 if printf '%s' "$R05F" | grep -q 'p="src/p_05f.cpp:7"'; then ok "§1U the row names the site's line (p=src/p_05f.cpp:7)"
 else no "§1U the row does not name the site's line: ${R05F:-<no row>}"; fi
@@ -1191,8 +1572,9 @@ nw_pair n_startpos t_startpos "$WRAP"   "the guard's start position is the site'
 nw_pair n_ulmut    t_ulmut    "$UWRAP"  "a mutable lambda's unsigned parameter is out of scope after its body"
 nw_pair n_ulnoex   t_ulnoex   "$UWRAP"  "a noexcept( true ) [[nodiscard]] lambda's unsigned parameter is out of scope after its body"
 nw_pair n_ulret    t_ulret    "$UWRAP"  "a lambda with a trailing -> T: its unsigned parameter is out of scope after its body"
-if [ "$PAIRS" = 28 ]; then ok "§3 all 28 negatives silent beside a firing twin"
-else no "§3 $PAIRS of 28 negatives silent beside a firing twin (zero means nothing was judged)"; fi
+nw_pair n_rloopshape t_rloopshape "$UWRAP" "while( busy() ) ; and do { … } while( … ); between the guard and the decrement run nothing again"
+if [ "$PAIRS" = 29 ]; then ok "§3 all 29 negatives silent beside a firing twin"
+else no "§3 $PAIRS of 29 negatives silent beside a firing twin (zero means nothing was judged)"; fi
 
 # §5 GATING
 G987="$( nw_row "$WRAP" p_987 )"
