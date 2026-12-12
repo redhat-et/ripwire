@@ -3,7 +3,7 @@
 // forclassrows.h — CLASS ROWS YIELD (sprint073 round 2, 2026-12-11): a CONTAINER row in the head of a routed --for
 // answer gives its slot to a definition the reader can edit, and stays in the answer just below the head.
 //
-// A class / struct / interface row (the container of a type's members, impl blocks included) that ranks in the top
+// A class / struct / interface row (the container of a type's members; keyed on the symbol KIND, never the id) in the top
 // `window` rows says WHERE the code is, not which body changes: on issue-shaped tasks the edit lands in one of its
 // member functions, and every container row in the head is one slot fewer for a function. This pass rebuilds the order
 // of the head, walking the ranked rows once:
@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -98,13 +99,10 @@ inline ClassRowsParams classRowsParamsParse( std::string_view s )
 
 inline ClassRowsParams classRowsParams()
 {
-    const char* env = std::getenv( "RIPWIRE_CLASSROWS" );
-    if( !env || std::string_view( env ) == "0" )
-    {
-        return {};
-    }
-    const ClassRowsParams p = classRowsParamsParse( std::string_view( env ) );
-    if( !p.on() )
+    const char*            env  = std::getenv( "RIPWIRE_CLASSROWS" );
+    const std::string_view knob = env ? std::string_view( env ) : std::string_view( "0" );
+    const ClassRowsParams  p    = knob == "0" ? ClassRowsParams{} : classRowsParamsParse( knob );
+    if( knob != "0" && !p.on() )
     {
         rw::emitTo( stderr, "ripwire: RIPWIRE_CLASSROWS is set but malformed or out of range (want \"<tail|member|after>,<window 1-40>[,<minChars 0-100000>]\", or 0) — class-rows pass OFF\n" );
     }
@@ -120,26 +118,19 @@ struct ClassRowsInfo
 
 namespace classrows_detail
 {
-// is `m` a member function of the container `cls` (same rules as applyClassMemberLift)
+// is `s` a member function of the container `cls` (same rules as applyClassMemberLift)
 inline bool isMemberOf( const Symbol& s, const Symbol& cls ) noexcept
 {
     const bool fn     = s.kind == SymKind::Function || s.kind == SymKind::Method;
     const bool inside = s.sigStartByte > cls.sigStartByte && s.sigStartByte < cls.endByte;
     return fn && s.fileId == cls.fileId && ( inside || ( !s.scope.empty() && s.scope == cls.name ) );
 }
-} // namespace classrows_detail
 
-// Rebuild the head of `rank` (size == ing.symbols.size()). Returns what moved; all zero = the rank is untouched.
-inline ClassRowsInfo applyClassRows( const IngestResult& ing, std::vector<float>& rank, const ClassRowsParams& p )
+// The positive rows in list order (score desc, id asc), the best kClassRowsScan of them.
+inline std::vector<NodeId> rankedRows( const std::vector<float>& rank )
 {
-    ClassRowsInfo     info;
-    const std::size_t N = ing.symbols.size();
-    if( !p.on() || rank.size() != N || N == 0 )
-    {
-        return info;
-    }
     std::vector<NodeId> order;
-    for( NodeId i = 0; i < N; ++i )
+    for( NodeId i = 0; i < rank.size(); ++i )
     {
         if( rank[i] > 0.f ) { order.push_back( i ); }
     }
@@ -147,133 +138,164 @@ inline ClassRowsInfo applyClassRows( const IngestResult& ing, std::vector<float>
     const std::size_t scan    = std::min( kClassRowsScan, order.size() );
     std::partial_sort( order.begin(), order.begin() + std::ptrdiff_t( scan ), order.end(), byScore );
     order.resize( scan );
-    const std::size_t W = std::min( p.window, order.size() );
-    if( W == 0 )
+    return order;
+}
+
+// Walks `order` once and writes the new head order into `out`; see the header comment for the rules.
+struct HeadBuilder
+{
+    const IngestResult&        ing;
+    const std::vector<NodeId>& order;
+    const ClassRowsParams&     p;
+    std::size_t                W;
+    std::vector<char>          used;          // by position in `order`
+    std::vector<char>          fileShown;
+    std::vector<NodeId>        out;
+    std::vector<NodeId>        deferred;      // yielded containers waiting for the head to fill
+    std::size_t                lastTouched = 0;   // every position > lastTouched is still in its own place
+    ClassRowsInfo              info;
+
+    HeadBuilder( const IngestResult& g, const std::vector<NodeId>& o, const ClassRowsParams& pp, std::size_t w )
+        : ing( g ), order( o ), p( pp ), W( w ), used( o.size(), 0 ), fileShown( g.files.size(), 0 )
     {
-        return info;
-    }
-    bool anyContainer = false;
-    for( std::size_t k = 0; k < W; ++k )
-    {
-        anyContainer = anyContainer || isTypeRowKind( ing.symbols[ order[k] ].kind );
-    }
-    if( !anyContainer )
-    {
-        return info;
     }
 
-    std::vector<char>   used( scan, 0 );                      // by position in `order`
-    std::vector<char>   fileShown( ing.files.size(), 0 );
-    std::vector<NodeId> out;
-    std::vector<NodeId> deferred;
-    std::size_t         lastTouched = 0;                      // the rebuilt prefix is order[0 .. lastTouched]
-    const bool          memberOnly  = p.mode != ClassRowsMode::Tail;
-    // the best not-yet-placed replacement for the container at position i: a member first, else (tail) any same-file function
-    const auto replacementFor = [ & ]( std::size_t i ) -> std::size_t
+    void flushIfFull()
     {
-        const Symbol& cls      = ing.symbols[ order[i] ];
-        std::size_t   fallback = scan;
-        for( std::size_t k = i + 1; k < scan; ++k )
+        if( out.size() >= W && !deferred.empty() )
+        {
+            out.insert( out.end(), deferred.begin(), deferred.end() );
+            deferred.clear();
+        }
+    }
+
+    void place( std::size_t k )
+    {
+        used[k] = 1;
+        out.push_back( order[k] );
+        fileShown[ ing.symbols[ order[k] ].fileId ] = 1;
+        lastTouched = std::max( lastTouched, k );
+        flushIfFull();
+    }
+
+    // the best not-yet-placed replacement for the container at position i: a member first, else (tail) any same-file function
+    std::size_t replacementFor( std::size_t i ) const
+    {
+        const Symbol&     cls      = ing.symbols[ order[i] ];
+        const std::size_t none     = order.size();
+        std::size_t       fallback = none;
+        for( std::size_t k = i + 1; k < order.size(); ++k )
         {
             const Symbol& s = ing.symbols[ order[k] ];
             if( used[k] || s.fileId != cls.fileId || isTypeRowKind( s.kind ) )
             {
                 continue;
             }
-            if( classrows_detail::isMemberOf( s, cls ) )
+            if( isMemberOf( s, cls ) )
             {
                 return k;
             }
-            if( !memberOnly && fallback == scan && ( s.kind == SymKind::Function || s.kind == SymKind::Method ) )
+            const bool fn = s.kind == SymKind::Function || s.kind == SymKind::Method;
+            if( p.mode == ClassRowsMode::Tail && fallback == none && fn )
             {
                 fallback = k;
             }
         }
         return fallback;
-    };
-    const auto place = [ & ]( std::size_t k )
+    }
+
+    // the container at position i: yield (true) or keep its slot (false)
+    bool tryYield( std::size_t i )
     {
-        used[k] = 1;
-        out.push_back( order[k] );
-        fileShown[ ing.symbols[ order[k] ].fileId ] = 1;
-        lastTouched = std::max( lastTouched, k );
-        if( out.size() == W && !deferred.empty() )
+        const bool        shown   = fileShown[ ing.symbols[ order[i] ].fileId ] != 0;
+        const bool        freeTail = shown && p.mode == ClassRowsMode::Tail;   // tail: a file already shown needs no stand-in
+        const std::size_t r       = freeTail ? order.size() : replacementFor( i );
+        if( r == order.size() && !freeTail )
         {
-            out.insert( out.end(), deferred.begin(), deferred.end() );
-            deferred.clear();
+            ++info.kept;
+            return false;
         }
-    };
-    for( std::size_t i = 0; i < scan; ++i )
+        used[i]     = 1;
+        lastTouched = std::max( lastTouched, i );
+        ++info.yielded;
+        info.replaced += shown ? 0u : 1u;
+        if( r < order.size() )
+        {
+            place( r );
+        }
+        if( p.mode == ClassRowsMode::After || out.size() >= W )
+        {
+            out.push_back( order[i] );   // directly after its stand-in (after), or the head filled on the stand-in itself
+            flushIfFull();
+        }
+        else
+        {
+            deferred.push_back( order[i] );
+        }
+        return true;
+    }
+
+    void run()
     {
-        if( used[i] )
+        for( std::size_t i = 0; i < order.size(); ++i )
         {
-            continue;
-        }
-        const Symbol& s = ing.symbols[ order[i] ];
-        if( out.size() < W && isTypeRowKind( s.kind ) )
-        {
-            const bool        shown = fileShown[ s.fileId ] != 0;
-            const std::size_t r     = ( shown && p.mode == ClassRowsMode::Tail ) ? scan : replacementFor( i );
-            if( r < scan || ( shown && p.mode == ClassRowsMode::Tail ) )
+            if( used[i] )
             {
-                used[i] = 1;
-                lastTouched = std::max( lastTouched, i );
-                ++info.yielded;
-                info.replaced += shown ? 0u : 1u;
-                if( r < scan )
-                {
-                    place( r );
-                }
-                if( p.mode == ClassRowsMode::After )
-                {
-                    out.push_back( order[i] );   // directly after its member: still in the head, one place down
-                    if( out.size() >= W && !deferred.empty() )
-                    {
-                        out.insert( out.end(), deferred.begin(), deferred.end() );
-                        deferred.clear();
-                    }
-                }
-                else if( out.size() >= W )
-                {
-                    out.push_back( order[i] );   // the head filled on the replacement itself: the container is next
-                }
-                else
-                {
-                    deferred.push_back( order[i] );
-                }
                 continue;
             }
-            ++info.kept;
+            if( out.size() < W && isTypeRowKind( ing.symbols[ order[i] ].kind ) && tryYield( i ) )
+            {
+                continue;
+            }
+            if( out.size() >= W && deferred.empty() && i > lastTouched )
+            {
+                break;   // past the head and past every row pulled up: the rest of the list is unchanged
+            }
+            place( i );
         }
-        if( out.size() >= W && deferred.empty() && i > lastTouched )
-        {
-            break;   // past the head and past every row pulled up: the rest of the list is unchanged
-        }
-        place( i );
+        out.insert( out.end(), deferred.begin(), deferred.end() );
+        deferred.clear();
     }
-    out.insert( out.end(), deferred.begin(), deferred.end() );
-    if( info.yielded == 0 )
-    {
-        return info;
-    }
-    // the rebuilt prefix holds exactly the rows of order[0 .. P-1]; hand their scores out again in the new order,
-    // strictly decreasing so the (score desc, id asc) sort reproduces it
-    const std::size_t  P = out.size();
-    std::vector<float> scores( P );
-    for( std::size_t k = 0; k < P; ++k )
+};
+
+// out is a permutation of order[0 .. out.size()-1]: hand those rows' scores out again in the new order, strictly
+// decreasing so the (score desc, id asc) sort reproduces it.
+inline void reassignScores( std::vector<float>& rank, const std::vector<NodeId>& order, const std::vector<NodeId>& out )
+{
+    std::vector<float> scores( out.size() );
+    for( std::size_t k = 0; k < out.size(); ++k )
     {
         scores[k] = rank[ order[k] ];
     }
-    for( std::size_t k = 0; k < P; ++k )
+    for( std::size_t k = 0; k < out.size(); ++k )
     {
-        float v = scores[k];
-        if( k > 0 && v >= rank[ out[k - 1] ] )
-        {
-            v = std::nextafter( rank[ out[k - 1] ], 0.f );
-        }
-        rank[ out[k] ] = v;
+        const bool tie = k > 0 && scores[k] >= rank[ out[k - 1] ];
+        rank[ out[k] ] = tie ? std::nextafter( rank[ out[k - 1] ], 0.f ) : scores[k];
     }
-    return info;
+}
+} // namespace classrows_detail
+
+// Rebuild the head of `rank` (size == ing.symbols.size()). Returns what moved; all zero = the rank is untouched.
+inline ClassRowsInfo applyClassRows( const IngestResult& ing, std::vector<float>& rank, const ClassRowsParams& p )
+{
+    if( !p.on() || rank.size() != ing.symbols.size() || rank.empty() )
+    {
+        return {};
+    }
+    const std::vector<NodeId> order = classrows_detail::rankedRows( rank );
+    const std::size_t         W     = std::min( p.window, order.size() );
+    const auto                head  = std::span<const NodeId>( order ).first( W );
+    if( std::none_of( head.begin(), head.end(), [ & ]( NodeId n ) { return isTypeRowKind( ing.symbols[n].kind ); } ) )
+    {
+        return {};
+    }
+    classrows_detail::HeadBuilder b( ing, order, p, W );
+    b.run();
+    if( b.info.yielded > 0 )
+    {
+        classrows_detail::reassignScores( rank, order, b.out );
+    }
+    return b.info;
 }
 
 inline std::string classRowsNote( const ClassRowsInfo& info, const ClassRowsParams& p )

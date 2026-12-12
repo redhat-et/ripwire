@@ -196,7 +196,8 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     const bool        compactRoute = routeOn && compactCandidate && rc.which == LexMode::SubtokenBody;
     // NAME-PROSE FUSION (rankfusion.h): off unless the routed ranker is the prose one and the task is long prose spelling code-like
     // tokens. The blend reads every named symbol's prose score, so a fused task scores exhaustively (no MaxScore pruning) below.
-    const NameProseFusion fusion = ( routeOn && rc.which == LexMode::SubtokenBody ) ? nameProseFusionFor( task ) : NameProseFusion{};
+    const bool            proseRoute = routeOn && rc.which == LexMode::SubtokenBody;
+    const NameProseFusion fusion = proseRoute ? nameProseFusionFor( task ) : NameProseFusion{};
 
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
@@ -206,7 +207,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     const rw::ClassMemberParams clsMembers = routeOn ? rw::classMemberParams() : rw::ClassMemberParams{};
     // CLASS ROWS (forclassrows.h): reads replacements far below the head, so a full-distribution consumer. Subtoken+body route,
     // long tasks only; OFF unless RIPWIRE_CLASSROWS parses.
-    const rw::ClassRowsParams   classRowsEnv = ( routeOn && rc.which == LexMode::SubtokenBody ) ? rw::classRowsParams() : rw::ClassRowsParams{};
+    const rw::ClassRowsParams   classRowsEnv = proseRoute ? rw::classRowsParams() : rw::ClassRowsParams{};
     const rw::ClassRowsParams   classRows    = task.size() >= classRowsEnv.minChars ? classRowsEnv : rw::ClassRowsParams{};
     // GRAPH PULL multiplies scores below the head, so it is a full-distribution consumer too (a pruned score is not the symbol's score)
     const bool        graphPull    = routeOn && rw::graphPullOn();
