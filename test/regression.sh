@@ -898,6 +898,7 @@ for _g in \
     moduleconstcheck \
     morecontractcheck \
     mrowalkcheck \
+    multigoldcheck \
     multirootcheck \
     multirootsnapcheck \
     multiswecheck \
