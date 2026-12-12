@@ -19,7 +19,7 @@ Entries for the next release are files under [`changelog.d/`](changelog.d/README
 stays this one paragraph. At release, the step in CONTRIBUTING.md ("Cutting a release") folds the files in
 under the new version's heading.
 
-## [0.7.2] — 2026-12-11
+## [0.7.2] — 2026-12-12
 
 **ripwire 0.7.2 is about large repositories in daily use: more of their true call graph, smaller caches and more warm answers on them, and a quality gate that says whether a change is done.** It draws call edges that were missing or wrong in Go, Python and TypeScript, and from Python into the C++ that PyTorch projects register. On large repositories the parse cache is about a third of its old size (openclaw 974.0 MB to 342.9 MB), and more calls are answered from a warm snapshot: two repositories indexed together, a different PATH or working directory, and every verb sharing one snapshot. A dirty-tree `--quality-delta` opens with one `<verdict>` row (`block`, `warn` or `pass`) and the one follow-up call to make, and the quality gate gains two kinds, `super-linear` and `perf-shape`. The numbers below are per answer or per run. The one session-level measurement in this release is the session-start entry below, a 12-task slice. No release-against-release timing table was re-run for 0.7.2, and the README's comparison tables were measured on 0.7.1.
 
