@@ -23,6 +23,7 @@
 #include "infra/tablelookup.h"   // inSet — the kind tables below
 #include "mention.h"      // parseCappedCsvPair — the shared "<a>,<b>" env grammar
 #include "model.h"
+#include "siblift.h"      // siblift_detail::dirOf — a type's partner files share its directory
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -172,7 +173,11 @@ inline std::uint32_t applyInFileLift( const IngestResult& ing, std::vector<float
 // member the words never touched stays where it was — so the first row, the file order and the set of types shown
 // are all unchanged; only what follows a type row is.
 // A member is a function or method of the same file that lies inside the type's own byte span, or (languages whose
-// methods are written outside the type body) whose scope is the type's name.
+// methods are written outside the type body) whose scope is the type's name — in the type's own file, or in a file of
+// the same language that shares its stem or its directory (C++'s build.h/build.cc and include/X.hpp/src/X.cpp, a Go
+// package's other files), where an out-of-line definition lives. Only a member that owns a body rises: a header
+// declaration is not where the code is. A constructor or destructor (named for the type) never rises: its only
+// lexical evidence is the type's own name, which already placed the type row.
 // RIPWIRE_CLSMEM="<seeds>,<members>" overrides the default; RIPWIRE_CLSMEM=0 turns it off.
 struct ClassMemberParams
 {
@@ -200,6 +205,60 @@ inline ClassMemberParams classMemberParams()
     }
     rw::emitTo( stderr, "ripwire: RIPWIRE_CLSMEM is set but malformed or out of range (want \"<seeds 1-40>,<members 1-8>\", or 0) — class-member lift OFF\n" );
     return {};
+}
+
+// A constructor or destructor: a function named for its type (C++/Java/C# `X`, C++ `~X`).
+inline bool isTypeLifecycle( const Symbol& s, const Symbol& type ) noexcept
+{
+    const std::string_view n = s.name;
+    return n == type.name || ( n.size() == type.name.size() + 1 && n.front() == '~' && n.substr( 1 ) == type.name );
+}
+
+// Where an out-of-line member of a type in file `typeFile` can live: a file sharing its stem (build.h / build.cc,
+// include/X.hpp / src/X.cpp) or its directory (a Go package).
+inline bool isMemberPartnerFile( const IngestResult& ing, std::uint32_t typeFile, std::uint32_t other ) noexcept
+{
+    const std::string_view a = ing.files[typeFile];
+    const std::string_view b = ing.files[other];
+    return mention_detail::pathStem( a ) == mention_detail::pathStem( b ) || siblift_detail::dirOf( a ) == siblift_detail::dirOf( b );
+}
+
+// The member functions of type row `seed` that may rise below it (see the header): positive-scored, bodied, not the
+// type's constructor/destructor; inside the type's span in its own file, or scoped to the type in its own file or a partner.
+inline void collectTypeMembers( const IngestResult& ing, const std::vector<float>& rank, NodeId seed, std::vector<NodeId>& members )
+{
+    const Symbol&     cls = ing.symbols[seed];
+    const std::size_t N   = ing.symbols.size();
+    members.clear();
+    const auto eligible = [ & ]( const Symbol& s, NodeId m )
+    {
+        return ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && rank[m] > 0.f && isDefinitionNotDeclaration( s ) && !isTypeLifecycle( s, cls );
+    };
+    // symbols[] is dense per file (ids are assigned file by file), so the file's rows are the contiguous run around the seed
+    NodeId first = seed;
+    while( first > 0 && ing.symbols[first - 1].fileId == cls.fileId )
+    {
+        --first;
+    }
+    for( NodeId m = first; m < N && ing.symbols[m].fileId == cls.fileId; ++m )
+    {
+        const Symbol& s      = ing.symbols[m];
+        const bool    inside = s.sigStartByte > cls.sigStartByte && s.sigStartByte < cls.endByte;
+        if( m != seed && eligible( s, m ) && ( inside || ( !s.scope.empty() && s.scope == cls.name ) ) )
+        {
+            members.push_back( m );
+        }
+    }
+    // out-of-line definitions in the type's partner files (same language, same stem or same directory)
+    for( NodeId m = 0; m < N; ++m )
+    {
+        const Symbol& s = ing.symbols[m];
+        if( s.fileId != cls.fileId && s.lang == cls.lang && eligible( s, m ) && scopeLastSegment( s.scope ) == cls.name
+            && isMemberPartnerFile( ing, cls.fileId, s.fileId ) )
+        {
+            members.push_back( m );
+        }
+    }
 }
 
 // Returns how many member rows actually rose.
@@ -231,26 +290,7 @@ inline std::uint32_t applyClassMemberLift( const IngestResult& ing, std::vector<
         {
             continue;
         }
-        members.clear();
-        const auto consider = [ & ]( NodeId m )
-        {
-            const Symbol& s = ing.symbols[m];
-            const bool    fn     = s.kind == SymKind::Function || s.kind == SymKind::Method;
-            const bool    inside = s.sigStartByte > cls.sigStartByte && s.sigStartByte < cls.endByte;
-            if( fn && rank[m] > 0.f && ( inside || ( !s.scope.empty() && s.scope == cls.name ) ) )
-            {
-                members.push_back( m );
-            }
-        };
-        // symbols[] is dense per file (ids are assigned file by file), so the file's rows are the contiguous run around the seed
-        for( NodeId m = seed; m-- > 0 && ing.symbols[m].fileId == cls.fileId; )
-        {
-            consider( m );
-        }
-        for( NodeId m = seed + 1; m < N && ing.symbols[m].fileId == cls.fileId; ++m )
-        {
-            consider( m );
-        }
+        collectTypeMembers( ing, rank, seed, members );
         const std::size_t take = std::min( p.members, members.size() );
         std::partial_sort( members.begin(), members.begin() + std::ptrdiff_t( take ), members.end(), byScore );
         float slot = rank[seed];

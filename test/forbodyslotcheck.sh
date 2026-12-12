@@ -692,7 +692,9 @@ for r in cpp rs py ts go deep other; do RIPWIRE_CLSMEM=0 RIPWIRE_NO_FILE_PRIOR=1
 RIPWIRE_CLSMEM=0 RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_STEMTOK=0 RIPWIRE_NO_HEAD_RR=1 rrun common --for="$Q_RUN" >"$TMP/q1.common.so.xml"
 # R3 reads the pick= clause IN the compact legend: since LEGEND-FLAG-BUDGET (12-04) a spelled --legend=compact page over its class
 # cap swaps the legend for the core pointer first, so this run keeps the in-page legend with RIPWIRE_NO_CORE_LEGEND=1
-RIPWIRE_NO_CORE_LEGEND=1 rrun cpp --for="$Q_FORGE" --legend=compact >"$TMP/q1.cpp.c.xml"
+# Isolation (stated reason): R3 checks the legend's pick= wording, so it needs the Q1 premise (the member past the head tier);
+# the class-member lift now raises the out-of-line Forge::Assemble to just below its class, so it is off here as in Q1.
+RIPWIRE_CLSMEM=0 RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_STEMTOK=0 RIPWIRE_NO_CORE_LEGEND=1 rrun cpp --for="$Q_FORGE" --legend=compact >"$TMP/q1.cpp.c.xml"
 if r="$( chk bodiesattr "$TMP/q1.cpp.c.xml" pick member )" && r2="$( chk legend "$TMP/q1.cpp.c.xml" "${R3_STRS[@]}" )"; then
     ok "(D5/R3) pick=member body (C++): the compact legend reads pick= and says what reason=owner does not mean"
 else no "(D5/R3) pick=member body (C++): ${r:-} ${r2:-}"; fi
