@@ -61,6 +61,7 @@
 #include "foraliashop.h"    // XF-ALIAS-HOP: an alias row the task names, followed to what it names
 #include "forfilepage.h"    // FOR-FILE-ANCHOR (#466): the named file's page when the subject IS a file
 #include "forunused.h"      // UNUSED-IN-FILE: the public-def table when the subject asks what is unused in a named file
+#include "forltrfeatures.h" // LTR-FEATURE-DUMP: RIPWIRE_LTR_FEATURES=<dir>/, the learned reranker's feature vector per candidate (dev only)
 #include "forrowfeatures.h" // ROW-FEATURE-DUMP: RIPWIRE_ROW_FEATURES=<path>, the ranker's per-row internals beside the answer's placement (dev only)
 #include "memstats.h"       // FOR-SCAN-ONCE: RIPWIRE_STATS gates the [scan] line (literal asks, corpus reads)
 #include <algorithm>         // std::ranges::find: the ep manifest re-picked from the rows <sigs> emits
@@ -3513,6 +3514,7 @@ struct ForLensPassMode
 {
     std::string_view     forAtStamp;
     rw::ForAnswerLedger* ledger = nullptr; // TOKEN-BUDGET-MONOTONE: what the answer's est_tokens was converged from (runForLensFitted)
+    std::string_view     ltrDir;           // LTR-FEATURE-DUMP: the armed dump directory ("" = not armed; candidates posture only)
 };
 // the verb sections (verbs_navigate.h) come later in this translation unit; the --for block calls their CLI entry points
 std::optional<int> runPath( const MainDispatch& d );
@@ -4218,6 +4220,12 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
 
         if( cfg.candidates )
         {
+            if( !mode.ltrDir.empty() )
+            {
+                const rw::LtrRows rows = rw::ltrFeatureRows( ing, d.g, rw::LtrInputs{ lensRank, rw::rowFeatures(), lr.evidence, rw::isNameExactRouteTag( lr.routeTag ) } );
+                rw::writeLtrFeatures( std::string( mode.ltrDir ), cfg.forTask, cfg.cacheFile, ing, rows, flRootArg );
+                rw::rowFeatures() = rw::RowFeatureRecorder {};
+            }
             // §A4e/§A4f: the export carries the ranking's provenance — which ranker ran, how many mention
             // anchors moved it, and (the signal that used to be XML-comment-only) whether the whole ranking
             // rests on evidence too thin to trust.
@@ -7287,12 +7295,19 @@ std::optional<int> runForLensPosture( const MainDispatch& d, rw::ForAnswerLedger
 {
     const rw::Config& cfg = d.cfg;
     rw::armRowFeatures( forFileSymsWanted( d ) && cfg.pageLimit == 0 && cfg.pageOffset == 0 );   // ROW-FEATURE-DUMP: one getenv when unset
+    // LTR-FEATURE-DUMP (forltrfeatures.h): the candidates export of one root, armed: the stage scores are captured and the ranking scores
+    // exhaustively (the MaxScore pruning is exact for the top-k, so the answer cannot move; the dump reads rows past it)
+    const std::string ltrDir = cfg.candidates && !d.multiRoot && cfg.pageLimit == 0 && cfg.pageOffset == 0 ? rw::ltrFeaturesDir() : std::string();
+    if( !ltrDir.empty() )
+    {
+        rw::armRowFeaturesCapture();
+    }
     rw::LensRanking lr = computeLensRanking( d, cfg.forTask, forCompactPosture( cfg ),
-                                             /*fullDistribution=*/!cfg.candidates );   // deep-tail: the bundle serves the file-grain tail; candidates has no tail and keeps the H2 pruning
+                                             /*fullDistribution=*/!cfg.candidates || !ltrDir.empty() );   // deep-tail: the bundle serves the file-grain tail; candidates has no tail and keeps the H2 pruning
     // the at= stamp (gitstamp.h): one read per run — every payment-mode render below shares it, like the ranking
     const bool        forSingleRoot = d.ing.realPaths.empty() && cfg.roots.size() == 1;
     const std::string forAtStamp    = forSingleRoot ? rw::gitstamp::stampAt( d.root ) : std::string();
-    return runForLensPass( d, std::move( lr ), ForLensPassMode{ .forAtStamp = forAtStamp, .ledger = ledger } );
+    return runForLensPass( d, std::move( lr ), ForLensPassMode{ .forAtStamp = forAtStamp, .ledger = ledger, .ltrDir = ltrDir } );
 }
 
 std::optional<int> runTargetedViews( const MainDispatch& d )

@@ -149,6 +149,14 @@ inline void armRowFeatures( bool captured )
     demote_detail::demoteVerdictSink() = &rec.demotes;
 }
 
+// LTR-FEATURE-DUMP (forltrfeatures.h): capture the stage scores for the candidates export's feature vector. Nothing is written by this
+// file: the bundle writer is never reached from the candidates posture, and the path stays empty.
+inline void armRowFeaturesCapture()
+{
+    RowFeatureRecorder& rec = rowFeatures();
+    rec = RowFeatureRecorder {};
+    rec.armed = true;
+}
 // The score after the lexical pass (the tier multiplier folded in) and that multiplier.
 inline void rowFeaturesLexical( const std::vector<float>& rank, const std::vector<float>& tierMul )
 {

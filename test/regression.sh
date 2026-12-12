@@ -626,6 +626,7 @@ for _g in \
     forkeybodycheck \
     forlenscheck \
     forliteralcheck \
+    forltrfeaturescheck \
     formanifestcheck \
     formatgatecheck \
     formaxtokenscheck \
