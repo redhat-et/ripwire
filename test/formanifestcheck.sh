@@ -56,6 +56,10 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 export RIPWIRE_THETA11=0   # THETA11-FLIP (θ11 question-sites block on by default): (a1)(b1)(b3)(b4) read <manifest_rows> as the last element before the trailing legend / </ctx>; the question-sites block is pinned by test/forqsitescheck.sh
+# sprint073r2 gate triage (isolation): SIGX (forsigx.h, default on) puts its <sigx> block after the LAST row block, so whenever a sigs
+# row past r=10 carries attributes (a ranking fact: the file-evidence prior made cap2's r=11..13 such rows) it follows <manifest_rows>
+# and (a1) reads the block as misplaced. (a1) is about the manifest block, not SIGX (pinned by test/forsigxcheck.sh), so SIGX is off.
+export RIPWIRE_NO_SIGX=1
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "formanifestcheck: BIN=$BIN"
 fail=0
