@@ -1153,6 +1153,7 @@ for _g in \
     routingcheck \
     routingreportcheck \
     rowlinescheck \
+    rowsignalcheck \
     rubyargcheck \
     rubyattrscheck \
     rubybarecallcheck \

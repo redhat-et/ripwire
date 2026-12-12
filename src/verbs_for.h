@@ -8,6 +8,7 @@
 #include "infra/sortutil.h"   // sortUnique
 #include "querytemplate.h" // QUERY-TEMPLATE: a pasted issue's tracker form is cut from the task before it is ranked
 #include "forliteral.h" // MF1-LIT: a task naming a literal gets its byte-exact sites and owner bodies, appended
+#include "forrowsignal.h" // ROW-SIGNAL SLOT SWAP: class/data/weak rows in the top 10 yield to the top files' query-named functions
 #include "forliteralrank.h" // LITERAL-SITE / TRACE-FRAME / LINE-ANCHOR lifts: a quoted message's owner, a pasted frame, a linked line, in the ranking
 #include "forqsites.h"  // θ11 (default on, RIPWIRE_THETA11=0 off): the question's own sites, inside page 1's root
 #include "forpage.h"    // L-W: the --for --limit=N file page, coverage=, the thin rule and the widening next=
@@ -280,8 +281,11 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
 
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
+    // ROW-SIGNAL SLOT SWAP reads the leading `window` rows' true scores (rows 41-50 sit past the pruned top-K), so it scores exhaustively too
+    const std::optional<rw::RowSignalParams> rowSignalEnv = ( routeOn && rc.which == LexMode::SubtokenBody ) ? rw::rowSignalParams() : std::nullopt;
+    const std::optional<rw::RowSignalParams> rowSignal    = rowSignalEnv && task.size() >= rowSignalEnv->minChars ? rowSignalEnv : std::nullopt;
     if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && !passes.needsFullDistribution() && multiGold.rows == 0
-        && !classRows.on() )
+        && !classRows.on() && !rowSignal )
     {
         forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
                                    : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
@@ -550,6 +554,14 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     if( classRows.on() )
     {
         out.mentionNote += rw::classRowsNote( rw::applyClassRows( ing, lensRank, classRows ), classRows );
+    }
+
+    // ROW-SIGNAL SLOT SWAP (forrowsignal.h): top-10 slots held by class/data rows, or by function rows of a weaker file whose name
+    // has no query word, go to the best function rows of the top files whose name has one. Runs LAST: it reads the final order.
+    // Conceptual route, tasks of rowSignal->minChars or more only; RIPWIRE_ROWSIGNAL=0 turns it off.
+    if( rowSignal )
+    {
+        out.mentionNote += rw::rowSignalNote( rw::applyRowSignalSwap( ing, out.evidence, lensRank, *rowSignal ) );
     }
     return out;
 }
