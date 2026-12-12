@@ -26,12 +26,14 @@
 // DISCLOSURE. A page the rewrite changed says so on its root (body_form="pointer") and defines the form in one legend comment before
 // </ctx> (kBodyPointerClause). A page with no <b> is byte-identical to the inline form and says nothing (its skip rows are left as
 // they are: rewriting them alone would only add bytes).
-// est_tokens= is re-priced over the bytes served (forpages.h pricePage).
+// est_tokens= is re-priced over the bytes served (forpages.h pricePage), the held blocks outside it as the answer's own price leaves
+// them (repricePointed).
 // Gate: test/bodypointercheck.sh.
 
 #include "clones.h"            // readCloneSourceFile — a file's bytes by fileId through the one disk-path seam
 #include "foreditverb.h"      // isEditTask — does the --for task read as an edit (the edit-file form's gate)
 #include "foranswerfirst.h"    // rootBody — the root's open-tag end and its </ctx>
+#include "forbudgetfit.h"      // forHeldBlocksBytes — the blocks printed outside est_tokens (<syms> …), left out of the re-price
 #include "forbodiesform.h"     // bodyPointersOn — the switch
 #include "forpages.h"          // detail::pricePage — est_tokens= prices the page as served
 #include "forreadhint.h"       // READ-HINT: readAttr — the act line's Read=, re-derived after the appended ranges
@@ -382,6 +384,16 @@ inline std::optional<std::string> rewritePage( std::string_view view, const answ
     }
     return out;
 }
+// Re-price a rewritten page over its bytes (forpages.h pricePage) in the convention its own price was stated in. A page the pager cut
+// (page= on its root) was priced as delivered, held blocks included (pricePage). The WHOLE answer (--page-bytes=0) was priced by the
+// emitter with the held blocks (forbudgetfit.h kForHeldBlocks: <syms>, <decl_rows> …) outside est_tokens, and a fresh pricePage charged
+// them — MEASURED on bodypointercheck's fold question over src/ (sprint073): 495 B of <syms>, +198 tokens, so the pointer page, 537 B
+// SMALLER than its inline twin, stated 9645 tokens to the twin's 9510 (B12). It keeps them outside.
+inline void repricePointed( std::string& doc )
+{
+    const bool paged = std::string_view( doc ).substr( 0, doc.find( '>' ) ).contains( " page=\"" );   // the root's open tag (values escaped)
+    forpages::detail::pricePage( doc, paged ? 0 : forHeldBlocksBytes( doc ) );
+}
 // The root of a first page a form may rewrite (an answer-first --for answer, not a continuation page); nullopt otherwise.
 [[nodiscard]] inline std::optional<answerfirst::RootBody> firstPageRoot( std::string_view view )
 {
@@ -408,7 +420,7 @@ inline Applied pointBodies( std::string& doc, const IngestResult& ing, std::stri
         return {};   // no body on the page: nothing to point at, so the inline page is served as it is (no e= added, no clause)
     }
     doc.swap( *out );
-    forpages::detail::pricePage( doc );
+    detail::repricePointed( doc );
     return job.applied;
 }
 
@@ -605,7 +617,7 @@ inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::
     }
     detail::refreshActReadHint( *out );
     doc.swap( *out );
-    forpages::detail::pricePage( doc );
+    detail::repricePointed( doc );
     return job.applied;
 }
 
@@ -638,7 +650,7 @@ inline Applied pointBodiesKeepingEdit( std::string& doc, const IngestResult& ing
     if( !ranges.empty() && detail::firstPageRoot( doc ) && detail::appendActRanges( doc, ranges ) )
     {
         detail::refreshActReadHint( doc );
-        forpages::detail::pricePage( doc );
+        detail::repricePointed( doc );
     }
     return applied;
 }
