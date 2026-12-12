@@ -23,9 +23,10 @@
 //   - move anything the words never touched: only positive-score rows take part.
 // The answer says so when it fires (classRowsNote): a reordered answer is never silent.
 //
-// EXPERIMENT, OFF unless RIPWIRE_CLASSROWS="<mode>,<window>[,<minChars>]" parses (mode tail|member|after, window 1-40,
-// minChars 0-100000: a task shorter than this is a query, not an issue, and is left alone; default 200). Unset, `0` or
-// malformed: off, and the rank is byte-identical to what it was before this header existed.
+// ON by default as tail,10 (sprint073 round 3: LocBench all 560 fn@10 +12/-0 measured, file@10 and module@10 unchanged; SFML
+// cppbench unchanged on every file metric). RIPWIRE_CLASSROWS="<mode>,<window>[,<minChars>]" overrides it (mode
+// tail|member|after, window 1-40, minChars 0-100000: a task shorter than this is a query, not an issue, and is left alone;
+// default 200). `0`: off, and the rank is byte-identical to what it was before this header existed; malformed: reported, off.
 
 #include "forinfile.h"    // kTypeRowKinds — the container kinds the class-member ladder already keys on
 #include "infra/emit.h"   // rw::emitTo / rw::formatTo
@@ -56,6 +57,7 @@ inline constexpr std::size_t kClassRowsMaxWindow       = 40;
 inline constexpr std::size_t kClassRowsMaxMinChars     = 100000;
 inline constexpr std::size_t kClassRowsDefaultMinChars = 200;
 inline constexpr std::size_t kClassRowsScan            = 2000;   // replacements come from the best 2000 positive rows
+inline constexpr std::string_view kClassRowsDefault    = "tail,10";   // the default when RIPWIRE_CLASSROWS is unset
 
 // "<mode>,<window>[,<minChars>]" — Off for anything malformed or out of range (never a clamp-and-guess).
 inline ClassRowsParams classRowsParamsParse( std::string_view s )
@@ -100,7 +102,7 @@ inline ClassRowsParams classRowsParamsParse( std::string_view s )
 inline ClassRowsParams classRowsParams()
 {
     const char*            env  = std::getenv( "RIPWIRE_CLASSROWS" );
-    const std::string_view knob = env ? std::string_view( env ) : std::string_view( "0" );
+    const std::string_view knob = env ? std::string_view( env ) : kClassRowsDefault;
     const ClassRowsParams  p    = knob == "0" ? ClassRowsParams{} : classRowsParamsParse( knob );
     if( knob != "0" && !p.on() )
     {

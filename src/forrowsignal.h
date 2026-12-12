@@ -53,7 +53,7 @@ struct RowSignalParams
     std::uint32_t weakFile   = 3;     // a function row in this file rank or lower, with no query word in its name, yields its slot
     std::uint32_t strongFile = 3;     // a function row in this file rank or better, with a query word in its name, may take one
     std::uint32_t window     = 50;    // rows read: the leading `window` by (score desc, id asc); 0 = off
-    std::uint32_t classes    = 0;     // 1 = class / struct / interface rows in the slots yield too (0 at round-2 integration: the class-row move is an owner decision)
+    std::uint32_t classes    = 1;     // 1 = class / struct / interface rows in the slots yield too (round 3: on, beside the class-rows pass; fn@10 +1 over it alone)
     std::uint32_t keepFirst  = 0;     // 1 = a file's best row never yields (the file order stays exactly the ranker's)
     std::uint32_t minChars   = 120;   // shorter tasks are left alone
 };

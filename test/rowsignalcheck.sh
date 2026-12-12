@@ -55,8 +55,8 @@ SHORT="parquet writer append column flush"
 cands(){ "$BIN" "$FIX" --for="$1" --format=candidates --top-k=14 --no-cache 2>/dev/null | grep -o '<cand [^>]*>' | sed 's/.* id="\([^"]*\)".*/\1/'; }
 rankof(){ grep -n -x -F "$2" <<<"$1" | head -1 | cut -d: -f1; }
 
-# The fixture's only yielder is a class row, and the built-in default leaves class rows alone (classes=0, round-2 integration:
-# the class-row move is an owner decision) — so the [P] arms arm the class-row variant explicitly. DEF is the built-in default.
+# The fixture's only yielder is a class row; the [P] arms arm the class-row variant explicitly (classes=1, which is also the
+# built-in default since round 3) so they keep pinning it whatever the default. DEF is the built-in default.
 CLS1="3,3,50,1,0,120"
 ON="$( RIPWIRE_ROWSIGNAL=$CLS1 cands "$Q" )"
 DEF="$( cands "$Q" )"

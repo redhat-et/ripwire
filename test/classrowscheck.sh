@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # classrowscheck.sh — the CLASS-ROWS pass of the routed --for ranking (src/forclassrows.h applyClassRows).
 #
-# THE CONTRACT THIS PINS ([P] arms are RED with the pass off, RIPWIRE_CLASSROWS unset, which is the pre-change behavior;
+# THE CONTRACT THIS PINS ([P] arms are RED with the pass off, RIPWIRE_CLASSROWS=0, which is the pre-pass behavior;
 # [G] arms are negatives that must hold either way):
 #
 #   TRIGGER  RIPWIRE_CLASSROWS="<tail|member|after>,<window>[,<minChars>]" and a routed subtoken+body task at least
@@ -10,14 +10,15 @@
 #            first row is replaced in its slot by a member function of the same file. after: the container sits directly
 #            after its member. The answer's header says so ("[class rows: ...").
 #   NOT      the pass never changes the ORDER OF FILES (first appearance of each file), never drops or adds a row, and does
-#            nothing (byte-identical) when unset, when `0`, when malformed (plus one stderr line), or on a short task.
+#            nothing (byte-identical) when `0`, when malformed (plus one stderr line), or on a short task. Unset is the
+#            built-in default, tail,10 (round 3).
 #
 # Arms (fixture created at runtime in a temp dir):
 #   A1 [P] tail,3:   the class row leaves the top 3 and is at rank 4; its member takes its slot; the note is in the --for header
 #   A2 [P] after,3:  the class row is directly after its member
 #   B1 [G] file order (first appearance per file) identical to the pass off, in every mode
 #   B2 [G] the candidate rows are a permutation of the pass-off rows (nothing dropped or added)
-#   C1 [G] unset == `0` == malformed (byte-identical), and malformed says so on stderr
+#   C1 [G] `0` == malformed (byte-identical), and malformed says so on stderr; unset == tail,10 (the default)
 #   C2 [G] a task shorter than minChars is byte-identical to the pass off
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
 #
@@ -26,7 +27,7 @@
 set -u
 export RIPWIRE_NO_CORE_LEGEND=1
 export RIPWIRE_NO_ROWLINES=1
-unset RIPWIRE_CLASSROWS
+export RIPWIRE_CLASSROWS=0   # every unprefixed run is the pass OFF; C1 checks the unset default explicitly
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
@@ -111,8 +112,10 @@ for m in TAIL AFTER MEMBER; do
 done
 
 # C1 [G]
-u="$( cand "$LONG" )"; z="$( RIPWIRE_CLASSROWS=0 cand "$LONG" )"; bad="$( RIPWIRE_CLASSROWS=sideways,3 cand "$LONG" )"
-if [ "$u" = "$z" ] && [ "$u" = "$bad" ]; then ok "C1 unset == 0 == malformed"; else no "C1 unset/0/malformed differ"; fi
+u="$( unset RIPWIRE_CLASSROWS; cand "$LONG" )"; d="$( RIPWIRE_CLASSROWS=tail,10 cand "$LONG" )"
+z="$( RIPWIRE_CLASSROWS=0 cand "$LONG" )"; bad="$( RIPWIRE_CLASSROWS=sideways,3 cand "$LONG" )"
+if [ "$z" = "$bad" ]; then ok "C1 0 == malformed"; else no "C1 0/malformed differ"; fi
+if [ -n "$u" ] && [ "$u" = "$d" ]; then ok "C1 unset == tail,10 (the built-in default)"; else no "C1 unset is not tail,10"; fi
 RIPWIRE_CLASSROWS=sideways,3 "$BIN" "$FIX" --for="$LONG" --format=candidates >/dev/null 2>"$TMP/err2"
 if grep -q 'RIPWIRE_CLASSROWS is set but malformed' "$TMP/err2"; then ok "C1 malformed knob reported on stderr"; else no "C1 malformed knob not reported"; fi
 # C2 [G]
