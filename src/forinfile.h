@@ -216,6 +216,15 @@ inline bool isTypeLifecycle( const Symbol& s, const Symbol& type ) noexcept
     return n == type.name || ( n.size() == type.name.size() + 1 && n.front() == '~' && n.substr( 1 ) == type.name );
 }
 
+// A type row that can seed the ladder: a class/struct/interface DEFINITION. A bodyless type row (`class Widget;`, a forward
+// declaration) contains nothing: the members of the type it names belong to its definition's row, which lifts them when it is a
+// seed. Seeded, the partner-file rule (same directory, scope == the name) put the definition's in-body methods below a declaration
+// in another header (defoverdeclcheck (g): z_widget.hpp's advance/count under m_more.hpp's `class Widget;`).
+inline bool isContainerTypeRow( const Symbol& s ) noexcept
+{
+    return rw::inSet( kTypeRowKinds, s.kind ) && isDefinitionNotDeclaration( s );
+}
+
 // Where an out-of-line member of a type in file `typeFile` can live: a file sharing its stem (build.h / build.cc,
 // include/X.hpp / src/X.cpp) or its directory (a Go package).
 inline bool isMemberPartnerFile( const IngestResult& ing, std::uint32_t typeFile, std::uint32_t other ) noexcept
@@ -293,11 +302,7 @@ inline std::uint32_t applyClassMemberLift( const IngestResult& ing, std::vector<
     for( const NodeId seed : top )
     {
         const Symbol& cls = ing.symbols[seed];
-        // a bodyless type row (`class Widget;`, a forward declaration) contains nothing: the members of the type it names
-        // belong to its definition's row, which lifts them when it is a seed. Seeded here, the partner-file rule (same
-        // directory, scope == the name) put the definition's in-body methods below a declaration in another header
-        // (defoverdeclcheck (g): z_widget.hpp's advance/count under m_more.hpp's `class Widget;`)
-        if( !rw::inSet( kTypeRowKinds, cls.kind ) || !isDefinitionNotDeclaration( cls ) )
+        if( !isContainerTypeRow( cls ) )
         {
             continue;
         }
