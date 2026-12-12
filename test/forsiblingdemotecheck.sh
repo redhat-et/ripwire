@@ -293,7 +293,9 @@ nl="$( python3 -c 'import sys; print( open( sys.argv[1] ).read().count( "<!-- de
 lc="$( python3 -c 'import sys; t = open( sys.argv[1] ).read(); a = t.find( "<!-- demote:" ) + 4; print( t[a:t.find( "-->", a )] )' "$TMP/on.xml" )"
 if [ "$nl" = 1 ] && [ "${lc#*--}" = "$lc" ]; then ok "(l) one legend comment, no double hyphen inside"; else no "(l) legend comments=$nl"; fi
 
-run "--for=$UTASK" >"$TMP/u.xml"
+# (r) isolation (sprint073r2 gate triage): the class-member lift (forinfile.h, default on) places WidgetConfigSink.widget_config_flush
+# directly below its class (r4), shifting every decoy one rank; (r) pins the demote's rank-10 boundary on named decoys, so the lift is off here.
+RIPWIRE_CLSMEM=0 run "--for=$UTASK" >"$TMP/u.xml"
 python3 "$TMP/names.py" "$TMP/u.xml" >"$TMP/u.names"
 ptr="$( sed -n 's/^ptr //p' "$TMP/u.names" ),"; rws="$( sed -n 's/^rows //p' "$TMP/u.names" ),"
 nu="$( grep -o '<u [^>]*v="unknown"' "$TMP/u.xml" | wc -l | tr -d ' ' )"
