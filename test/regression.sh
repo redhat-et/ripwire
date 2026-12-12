@@ -1146,6 +1146,7 @@ for _g in \
     rootrelcheck \
     rootrelemitcheck \
     rootspellingcheck \
+    rootvendortiercheck \
     roundcderivecheck \
     routecheck \
     routeedgecheck \

@@ -2033,7 +2033,7 @@ int runDefaultMap( const MainDispatch& d )
         // before the map, mirroring how --adaptive on --query surfaces its cut.
         // §P4 tier de-prioritization — same query-independent multiplier as --for's computeLensRanking
         // (filter.h): --query is a ranking lens too. --recall (docs lane) deliberately does NOT take this.
-        const std::vector<float> tierMul = rankTierSymbolMultipliers( ing );
+        const std::vector<float> tierMul = rankTierSymbolMultipliersForTask( ing, /*demoteDocTier=*/false, cfg.query );   // the vendored tier's task-named exemption reads the query
         if( !cfg.noRoute )
         {
             const RouteChoice rc = chooseForRanker( ing, cfg.query );

@@ -24,7 +24,7 @@
 #include "model.h"
 #include "nextverb.h"    // nextFlag — next= pastes into a shell
 #include "docparse.h"    // docparse::detail::readWholeFile
-#include "filter.h"      // isTestPath, isDemoOrGeneratedPath — the tier label on a listed file
+#include "filter.h"      // isTestPath, isDemoOrGeneratedPath, isRootVendoredPath — the tier label on a listed file
 #include "resolve.h"     // trimWs — the one blank-trimmer
 #include "redact.h"      // redactInPlace — the top-level text is file text, redacted like any served body
 #include "infra/tablelookup.h"   // isOneOf — the one "is this word in the table" predicate
@@ -353,6 +353,7 @@ inline std::string_view tierLabelOf( std::string_view rel ) noexcept
     {
         if( rel.starts_with( seg ) || hasDirSegment( rel, seg ) ) { return "vendored"; }
     }
+    if( isRootVendoredPath( rel ) )   { return "vendored"; }   // the ranking's root-vendored tier (filter.h kRootVendoredDirs)
     return {};
 }
 

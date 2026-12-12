@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <span>
 #include <string>
 #include <string_view>
@@ -385,21 +386,49 @@ inline bool isToolOrVendoredPath( std::string_view p ) noexcept
 inline constexpr float kRankTierTestMul = 0.35f;
 inline constexpr float kRankTierDemoMul = 0.35f;
 
-// whether a path is in one of the two down-weighted tier families (demo/generated, test/bench) — the predicate
-// rankTierMultiplierOf prices, read as a bool so no caller compares the float factor to 1.0
+// ROOT-LEVEL VENDORED tier (sprint073 r3). A C/C++ tree commonly carries its third-party libraries as source under one
+// conventional directory at its ROOT; the crawl prunes only vendor/ and third_party/ (ingest.h kCrawlSkipDirs), so these
+// are indexed, and a single-file library recites a whole subsystem's vocabulary in short rows that out-score the project's
+// own code. Measured on an outside C++ commit benchmark: one vendored header sat in the --for top 10 for 52 of 120 tasks.
+// The same calibrated 0.35 as the demo/generated family: down-weighted, never dropped; a file whose stem the task names keeps
+// 1.0 (taskNamesFileStem, below), and the mention anchor (which runs after the tier) still lifts a vendored path or
+// identifier the task names. ROOT-LEVEL ONLY: the first path component, so
+// a package's own `external/` module (`pkg/external/`) is untouched. vendor/ and third_party/ are absent because the crawl
+// prunes them (a row nothing can reach — the same rule kDemoOrGeneratedDirs states). Whole component, ASCII case-insensitive.
+// RIPWIRE_NO_VENDOR_TIER=1 turns it off (byte-identical to the pre-tier answer).
+inline constexpr std::string_view kRootVendoredDirs[] = { "extlibs", "external", "extern", "3rdparty", "thirdparty", "deps" };
+
+// Is the root-relative path's FIRST component one of kRootVendoredDirs (and the tier on)? A root file is never one. The
+// switch is read only for a path that matched, so a tree with no such directory never asks the environment.
+inline bool isRootVendoredPath( std::string_view p ) noexcept
+{
+    const std::size_t slash = p.find( '/' );
+    if( slash == std::string_view::npos )
+    {
+        return false;
+    }
+    const std::string_view first = p.substr( 0, slash );
+    return std::ranges::any_of( kRootVendoredDirs, [ first ]( std::string_view d ) { return first.size() == d.size() && endsWithLowerAscii( first, d ); } )
+        && std::getenv( "RIPWIRE_NO_VENDOR_TIER" ) == nullptr;
+}
+
+// whether a path is in one of the two down-weighted tier families (demo/generated, test/bench) — read as a bool so no
+// caller compares the float factor to 1.0. NOT the root-vendored tier, which rankTierMultiplierOf also prices: this
+// predicate's readers refuse a task-NAMED identifier's lift into the file (mention.h rule (b)), and a library function the
+// task names is what the task means
 inline bool isRankTierDownPath( std::string_view p ) noexcept
 {
     return isDemoOrGeneratedPath( p ) || pathTierOf( p ) == PathTier::TestOrBench;
 }
 
-// tier factor for one path — 1.0 for anything not in the two down-weighted families
+// tier factor for one path — 1.0 for anything not in the two down-weighted families or the root-vendored tier
 inline float rankTierMultiplierOf( std::string_view p ) noexcept
 {
-    if( !isRankTierDownPath( p ) )
+    if( isRankTierDownPath( p ) )
     {
-        return 1.0f;
+        return isDemoOrGeneratedPath( p ) ? kRankTierDemoMul : kRankTierTestMul;
     }
-    return isDemoOrGeneratedPath( p ) ? kRankTierDemoMul : kRankTierTestMul;
+    return isRootVendoredPath( p ) ? kRankTierDemoMul : 1.0f;
 }
 
 // DECLARATION-TWIN tier (lane hrr, train 31; peer-scout P2 as corrected by mine-gortex-codanna §1(d)). A declaration file
@@ -715,26 +744,50 @@ inline std::vector<std::uint32_t> fileRanks( const IngestResult& ing, const std:
     return out;
 }
 
+inline bool taskNamesWord( std::string_view lowerTask, std::string_view word ) noexcept;   // defined with the doc-noise cues below
+
+// The root-vendored tier's TASK-NAMED exemption: a vendored file whose own STEM the task names as a whole word (ASCII
+// case-insensitive, at least kVendoredStemMinBytes) is the library the task means ("update <library> to …"), so that tier
+// does not apply to it — the same "unless the task names the file" rule the doc-noise lift keeps. The stem only, never a
+// directory name: a vendored tree's layout words (src, include, lib) would exempt whole libraries on any task naming a path.
+inline constexpr std::size_t kVendoredStemMinBytes = 3;
+inline bool taskNamesFileStem( std::string_view p, std::string_view lowerTask )
+{
+    const std::size_t      slash = p.rfind( '/' );
+    const std::string_view base  = ( slash == std::string_view::npos ) ? p : p.substr( slash + 1 );
+    const std::string_view stem  = base.substr( 0, base.rfind( '.' ) );
+    return stem.size() >= kVendoredStemMinBytes && taskNamesWord( lowerTask, queryshape::detail::lowerAscii( stem ) );
+}
+
 // tier factors fanned out per def, via each def's file (every entry in (0,1] — shrink-only keeps the
 // MaxScore bound in lexical.h safe, same argument as its Section down-weight).
 // demoteDocTier: the shape-conditional document factor above, folded into the SAME per-file pass rather
 // than a second multiplier vector the callers would have to remember to combine. A SEPARATE entry point
 // rather than a defaulted parameter, exactly as lexicalScoresTiered is separate from lexicalScores: the
 // query-independent contract every existing consumer holds does not change arity, so a caller that never
-// heard of query shapes cannot accidentally acquire an opinion about it.
-inline std::vector<float> rankTierSymbolMultipliersShaped( const IngestResult& ing, bool demoteDocTier )
+// heard of query shapes cannot accidentally acquire an opinion about it. The same argument made the task text a third entry
+// point (this one; rankTierSymbolMultipliersShaped below passes none): the task is read only by the root-vendored tier's
+// task-named exemption (empty: no exemption).
+inline std::vector<float> rankTierSymbolMultipliersForTask( const IngestResult& ing, bool demoteDocTier, std::string_view task )
 {
-    std::vector<float> fileMul = declarationTwinFileMultipliers( ing );
+    std::vector<float> fileMul   = declarationTwinFileMultipliers( ing );
+    const std::string  lowerTask = queryshape::detail::lowerAscii( task );
     for( std::size_t f = 0; f < ing.files.size(); ++f )
     {
+        const std::string_view p       = rootRelPath( ing, std::uint32_t( f ) );
+        float                  pathMul = rankTierMultiplierOf( p );
+        if( !lowerTask.empty() && isRootVendoredPath( p ) && !isRankTierDownPath( p ) && taskNamesFileStem( p, lowerTask ) )
+        {
+            pathMul = 1.0f;   // only the root-vendored tier priced this file: the task names it, so it is not demoted
+        }
         // min(): the declaration-twin tier and the path tiers are one claim about one file, never compounded
-        fileMul[f] = std::min( fileMul[f], rankTierMultiplierOf( rootRelPath( ing, std::uint32_t( f ) ) ) );
+        fileMul[f] = std::min( fileMul[f], pathMul );
         // min(), not assignment or a product: a file already down-weighted for being a deck or a fixture
         // must never be LIFTED by this line, and two independent de-prioritizations are one claim about
         // one file, not a compounding penalty.
         if( demoteDocTier )
         {
-            fileMul[f] = std::min( fileMul[f], shapeDocMultiplierOf( rootRelPath( ing, std::uint32_t( f ) ) ) );
+            fileMul[f] = std::min( fileMul[f], shapeDocMultiplierOf( p ) );
         }
     }
 
@@ -767,8 +820,13 @@ inline std::vector<float> rankTierSymbolMultipliersShaped( const IngestResult& i
     return mul;
 }
 
-// the query-INDEPENDENT contract every pre-shape caller keeps (--query, and any lens that ranks without
-// a query shape to read): same arity as always, byte-identical multipliers.
+// the shaped fold without a task: no vendored file is exempted
+inline std::vector<float> rankTierSymbolMultipliersShaped( const IngestResult& ing, bool demoteDocTier )
+{
+    return rankTierSymbolMultipliersForTask( ing, demoteDocTier, /*task=*/{} );
+}
+
+// the query-INDEPENDENT contract a lens that ranks without a task keeps (the path-gap router): same arity as always.
 inline std::vector<float> rankTierSymbolMultipliers( const IngestResult& ing )
 {
     return rankTierSymbolMultipliersShaped( ing, /*demoteDocTier=*/false );
