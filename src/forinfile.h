@@ -20,11 +20,14 @@
 // what it was before this header existed). The class-member ladder below is the part that is on by default.
 
 #include "infra/emit.h"   // rw::emitTo — a rejected RIPWIRE_INFILE is config feedback, reported in every build flavour
+#include "infra/tablelookup.h"   // inSet — the kind tables below
 #include "mention.h"      // parseCappedCsvPair — the shared "<a>,<b>" env grammar
 #include "model.h"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <format>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -91,10 +94,9 @@ inline InFileLiftParams inFileParams()
 
 // A definition with a body of its own: the kinds an edit lands IN. Data rows (sections, keys, fields, variables)
 // are left where the words put them.
-inline bool inFileLiftKind( SymKind k ) noexcept
-{
-    return k == SymKind::Function || k == SymKind::Method || k == SymKind::Class || k == SymKind::Struct || k == SymKind::Interface;
-}
+inline constexpr std::array<SymKind, 5> kBodiedDefKinds = { SymKind::Function, SymKind::Method, SymKind::Class, SymKind::Struct, SymKind::Interface };
+// the type rows whose member functions the class-member lift places
+inline constexpr std::array<SymKind, 3> kTypeRowKinds   = { SymKind::Class, SymKind::Struct, SymKind::Interface };
 
 // Apply the ladder to `rank` (size == ing.symbols.size()). Returns how many rows actually rose.
 inline std::uint32_t applyInFileLift( const IngestResult& ing, std::vector<float>& rank, const InFileLiftParams& p )
@@ -135,7 +137,7 @@ inline std::uint32_t applyInFileLift( const IngestResult& ing, std::vector<float
     for( NodeId i = 0; i < N; ++i )
     {
         const Symbol& s = ing.symbols[i];
-        if( rank[i] > 0.f && s.fileId < isTopFile.size() && isTopFile[ s.fileId ] && bestOf[ s.fileId ] != i && inFileLiftKind( s.kind ) )
+        if( rank[i] > 0.f && s.fileId < isTopFile.size() && isTopFile[ s.fileId ] && bestOf[ s.fileId ] != i && rw::inSet( kBodiedDefKinds, s.kind ) )
         {
             others[ s.fileId ].push_back( i );
         }
@@ -183,29 +185,21 @@ inline constexpr std::size_t       kClassMemberMaxMembers = 8;
 inline constexpr ClassMemberParams kClassMemberDefault    = { 10, 5 };
 inline constexpr float             kClassMemberStep       = 0.999f;   // slot j = type score * step^(j+1): directly below, in order
 
+// unset = the default; "0" = off; "<seeds>,<members>" in range = those; anything else is reported and the lift is off
 inline ClassMemberParams classMemberParams()
 {
     const char* env = std::getenv( "RIPWIRE_CLSMEM" );
-    if( !env )
+    if( !env || std::string_view( env ) == "0" )
     {
-        return kClassMemberDefault;
-    }
-    if( std::string_view( env ) == "0" )
-    {
-        return {};
+        return env ? ClassMemberParams{} : kClassMemberDefault;
     }
     const auto [ seeds, members ] = parseCappedCsvPair( std::string_view( env ), kClassMemberMaxSeeds, kClassMemberMaxMembers );
-    if( seeds == 0 || members == 0 )
+    if( seeds > 0 && members > 0 )
     {
-        rw::emitTo( stderr, "ripwire: RIPWIRE_CLSMEM is set but malformed or out of range (want \"<seeds 1-40>,<members 1-8>\", or 0) — class-member lift OFF\n" );
-        return {};
+        return { seeds, members };
     }
-    return { seeds, members };
-}
-
-inline bool isTypeRowKind( SymKind k ) noexcept
-{
-    return k == SymKind::Class || k == SymKind::Struct || k == SymKind::Interface;
+    rw::emitTo( stderr, "ripwire: RIPWIRE_CLSMEM is set but malformed or out of range (want \"<seeds 1-40>,<members 1-8>\", or 0) — class-member lift OFF\n" );
+    return {};
 }
 
 // Returns how many member rows actually rose.
@@ -233,7 +227,7 @@ inline std::uint32_t applyClassMemberLift( const IngestResult& ing, std::vector<
     for( const NodeId seed : top )
     {
         const Symbol& cls = ing.symbols[seed];
-        if( !isTypeRowKind( cls.kind ) )
+        if( !rw::inSet( kTypeRowKinds, cls.kind ) )
         {
             continue;
         }
@@ -280,27 +274,17 @@ inline std::uint32_t applyClassMemberLift( const IngestResult& ing, std::vector<
 
 inline std::string classMemberLiftNote( std::uint32_t moved )
 {
-    if( moved == 0 )
-    {
-        return {};
-    }
-    char nb[ 160 ];
-    rw::formatTo( nb, sizeof( nb ), " [class members: {} member function{} of the top-ranked type rows placed directly below their type's row]",
-                  moved, moved == 1 ? "" : "s" );
-    return nb;
+    return moved == 0 ? std::string{}
+                      : std::format( " [class members: {} member function{} of the top-ranked type rows placed directly below their type's row]",
+                                     moved, moved == 1 ? "" : "s" );
 }
 
 // The header note for a lift that moved something ("" otherwise — silence means nothing happened).
 inline std::string inFileLiftNote( std::uint32_t moved )
 {
-    if( moved == 0 )
-    {
-        return {};
-    }
-    char nb[ 160 ];
-    rw::formatTo( nb, sizeof( nb ), " [in-file lift: {} more definition{} of the top-ranked files raised to just below their own file's best row]",
-                  moved, moved == 1 ? "" : "s" );
-    return nb;
+    return moved == 0 ? std::string{}
+                      : std::format( " [in-file lift: {} more definition{} of the top-ranked files raised to just below their own file's best row]",
+                                     moved, moved == 1 ? "" : "s" );
 }
 
 } // namespace rw

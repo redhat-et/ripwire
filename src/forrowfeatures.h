@@ -58,13 +58,14 @@ enum class RowStage : std::uint8_t
     Expand,
     CoChange,
     DocMention,
+    FilePrior,
     Count
 };
 inline constexpr std::array<std::string_view, std::size_t( RowStage::Count )> kRowStageColumns = {
-    "d_anchor", "d_mention", "d_file_subject", "d_path_upstream", "d_graph_pull", "d_siblift", "d_pool", "d_expand", "d_cochange", "d_doc_mention" };
+    "d_anchor", "d_mention", "d_file_subject", "d_path_upstream", "d_graph_pull", "d_siblift", "d_pool", "d_expand", "d_cochange", "d_doc_mention", "d_file_prior" };
 // The source label a lift adds to a row it moved (the RIPWIRE_NO_<NAME> switch that turns it off, where one does).
 inline constexpr std::array<std::string_view, std::size_t( RowStage::Count )> kRowStageSources = {
-    "ANCHOR", "MENTION", "MENTION_FILE", "PATH_UPSTREAM", "GRAPH_PULL", "SIBLIFT", "POOL", "EXPAND", "COCHANGE", "DOC_MENTION" };
+    "ANCHOR", "MENTION", "MENTION_FILE", "PATH_UPSTREAM", "GRAPH_PULL", "SIBLIFT", "POOL", "EXPAND", "COCHANGE", "DOC_MENTION", "FILE_PRIOR" };
 
 inline constexpr std::array<std::string_view, 15> kRowFeatureLeadColumns = { "task", "node", "name", "scope", "file", "line", "kind", "printed", "ans_pos",
                                                                              "ans_tag", "section", "d_pos", "r", "lens_rank", "cand" };

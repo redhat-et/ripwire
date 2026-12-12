@@ -44,7 +44,10 @@
 #include <vector>
 
 #include "filter.h"            // pathTierOf / isTestSymbol
+#include "forinfile.h"          // kBodiedDefKinds — the kinds an edit lands in
+#include "infra/emit.h"        // formatTo
 #include "infra/namesplit.h"   // isIdentChar
+#include "infra/tablelookup.h" // inSet
 #include "model.h"
 #include "search.h"            // grepCollectEach / grepEnrich
 
@@ -447,11 +450,6 @@ inline std::vector<LineAnchor> lineAnchorsOf( std::string_view task )
     return out;
 }
 
-inline bool isLineAnchorKind( SymKind k ) noexcept
-{
-    return k == SymKind::Function || k == SymKind::Method || k == SymKind::Class || k == SymKind::Struct || k == SymKind::Interface;
-}
-
 }   // namespace litrank_detail
 
 // LINE ANCHOR lift: a `path#L120-L140` link fragment or a `path:120` location names LINES; the definitions of that file whose line
@@ -490,7 +488,7 @@ inline std::uint32_t applyLineAnchorLift( const IngestResult& ing, std::string_v
         std::vector<NodeId> touching;
         for( const Symbol& s : ing.symbols )
         {
-            if( s.fileId != f || notLexRanked( s ) || !litrank_detail::isLineAnchorKind( s.kind ) || s.loc == 0 )
+            if( s.fileId != f || notLexRanked( s ) || !rw::inSet( kBodiedDefKinds, s.kind ) || s.loc == 0 )
             {
                 continue;
             }
@@ -652,6 +650,27 @@ inline std::uint32_t applyLiteralSiteLift( const IngestResult& ing, std::string_
         }
     }
     return lifted;
+}
+
+// The three lifts in order (line, frame, literal site) and the note computeLensRanking appends to its mention note: "" when `off` (the
+// unrouted path, or --no-mention-boost) or when nothing moved.
+inline std::string applyTextAnchorLifts( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, bool off )
+{
+    if( off )
+    {
+        return {};
+    }
+    const std::uint32_t lineLifts  = applyLineAnchorLift( ing, task, lensRank );
+    const std::uint32_t frameLifts = applyTraceFrameLift( ing, task, lensRank );
+    const std::uint32_t siteLifts  = applyLiteralSiteLift( ing, task, lensRank );
+    if( lineLifts + frameLifts + siteLifts == 0 )
+    {
+        return {};
+    }
+    char nb[ 240 ];
+    rw::formatTo( nb, sizeof( nb ), " [literal anchor: {} definition{} at a linked line + {} traceback frame{} + {} holding a quoted message, lifted below the top score]",
+                  lineLifts, lineLifts == 1 ? "" : "s", frameLifts, frameLifts == 1 ? "" : "s", siteLifts );
+    return nb;
 }
 
 }   // namespace rw
