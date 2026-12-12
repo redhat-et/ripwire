@@ -7,14 +7,14 @@
 #   TRIGGER  --for text holding a word that, case-folded and with '_' / '-' removed, IS the basename stem of at most two code
 #            files — a bare word (`[GoPlay]`), a CamelCase or snake_case spelling (`CloudFlareStream`, `cloud_flare_stream`)
 #            or two or three adjacent words (`Cloud Flare Stream`).
-#   WHAT     that file's best symbols enter the candidate rows at a bounded FILE-rank slot, below the #1 file — also when
-#            the lexical stage never scored the file.
+#   WHAT     that file's best symbols enter the head of the candidate rows at a bounded FILE-rank slot, below the #1 file —
+#            also when the lexical stage never scored the file.
 #   NOT      a stem three or more code files share; a word whose folded spelling sits in symbol names all over the tree
 #            (`config`); a prose/config file's stem; never the #1 row; nothing at all (byte-identical) when no word qualifies.
 #
 # Arms (fixture created at runtime in a temp dir):
-#   A1 [P] `[GoPlay] broken`            -> a row of extractor/goplay.py (absent with the lift off)
-#   A2 [P] `CloudFlareStream`, `cloud_flare_stream`, `Cloud Flare Stream` -> a row of extractor/cloudflarestream.py
+#   A1 [P] `[GoPlay] broken`            -> extractor/goplay.py's first row moves up into the head
+#   A2 [P] `CloudFlareStream`, `cloud_flare_stream`, `Cloud Flare Stream` -> extractor/cloudflarestream.py likewise
 #   B1 [G] the lifted file never takes row 1 from the file the text is about
 #   C1 [G] a stem shared by three code files (`common`) lifts none: byte-identical to the lift off
 #   C2 [G] a common word (`config`: symbol names in every file) lifts nothing into the top 3
@@ -92,10 +92,15 @@ cands(){ "$BIN" "$FIX" --for="$1" --format=candidates --top-k=20 --no-cache 2>/d
 off(){ RIPWIRE_STEMTOK=0 "$BIN" "$FIX" --for="$1" --format=candidates --top-k=20 --no-cache 2>/dev/null; }
 hasFile(){ printf '%s' "$1" | grep -q "$2"; }
 
+# the export lists unscored symbols too, so presence proves nothing: read the RANK of the file's first row
+firstRow(){ printf '%s' "$1" | grep -o "<cand r=\"[0-9]*\" s=\"[^\"]*\" [^>]*p=\"$2\"" | head -1; }
+rankOfRow(){ printf '%s' "$1" | grep -o 'r="[0-9]*"' | grep -o '[0-9]*'; }
 lifted(){ # $1=label $2=query $3=file
-    ON="$( cands "$2" )"; OFF="$( off "$2" )"
-    if hasFile "$ON" "$3" && ! hasFile "$OFF" "$3"; then ok "$1: $3 enters the rows (absent with the lift off)"
-    else no "$1: expected $3 in the rows only with the lift on"; fi
+    ON="$( firstRow "$( cands "$2" )" "$3" )"; OFF="$( firstRow "$( off "$2" )" "$3" )"
+    rOn="$( rankOfRow "$ON" )"; rOff="$( rankOfRow "$OFF" )"
+    if [ -n "$rOn" ] && [ -n "$rOff" ] && [ "$rOn" -lt "$rOff" ] && [ "$rOn" -le 6 ]; then
+        ok "$1: $3 lifted to row $rOn (row $rOff with the lift off)"
+    else no "$1: expected $3 lifted into the head (on=${rOn:-absent} off=${rOff:-absent})"; fi
 }
 lifted "A1 bare word"      "[GoPlay] download of a broken video fails"                  "extractor/goplay.py"
 lifted "A2 CamelCase"      "CloudFlareStream download of a broken video fails"          "extractor/cloudflarestream.py"
