@@ -45,6 +45,10 @@ set -u
 # core legend is pinned by test/corelegendcheck.sh, so the full legend is switched back on here.
 export RIPWIRE_NO_CORE_LEGEND=1
 export PYTHONDONTWRITEBYTECODE=1
+# sprint073r2 gate triage (isolation): the (C)/(N) coverage premises need a sweep answer that keeps none of U's files_first rows. The
+# file-evidence prior (filepool.h, default on) re-scores these generated fixtures so no budget in the sweep lands there (0 answers);
+# this gate checks the COUNTS against an oracle over whatever ranking it reads, not the ranking, so the prior is off for every run.
+export RIPWIRE_NO_FILE_PRIOR=1
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"

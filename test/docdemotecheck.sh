@@ -105,6 +105,13 @@ PY
 "$BIN" docdemotefix --for="$BUGQ" --no-route --format=candidates --no-cache >"$TMP/noroute.xml" 2>/dev/null
 "$BIN" docdemotefix --for="$BUGQ"     --no-cache >"$TMP/bugfor.xml"    2>/dev/null
 "$BIN" docdemotefix --for="$TRACEQ"   --no-cache >"$TMP/tracefor.xml"  2>/dev/null
+# RE-PIN 2026-12-12 (sprint073r2 gate triage, stale pin; rule 4): docdemotegolden_for.xml 6326 -> 6435 B (est_tokens "2530" -> "2574"),
+# three default-on routed --for passes. (1) The file-evidence prior (src/filepool.h) reorders the DOC rows only: CHANGELOG.md (whose
+# Unreleased entry is the eviction fix) r=8..10 above the bug-report template (r=11, its second row to the tail); r=1..7 (the code rows
+# and notes/paging_design.md) unchanged, docs_after_code= drops (nothing to move), margin_pct 77 -> 91. (2) The stem-token lift (mention.h
+# rule f) anchors src/evictor.py: mention_anchored="2" and its note. (3) The class-member lift (forinfile.h): its note only. No demotion
+# byte moved. Mechanically: the same call under RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_STEMTOK=0 RIPWIRE_CLSMEM=0 is the previous golden byte
+# for byte; (g) and (h) are unchanged.
 # RE-PIN 2026-11-30 (lane READ-NARROW-A, src/forreadnarrowswitch.h; rule 4): docdemotegolden_noroute.xml 9571 -> 9612 B (est_tokens
 # "3392" -> "3408"). The whole diff, read mechanically: est_tokens= and the three SIBLING-DEMOTE pointers gaining their row's range
 # (PageCache.flush_cache l="25" e="29", PageCache.request_page l="16" e="23", PageCache.__init__ l="7" e="10"); under
