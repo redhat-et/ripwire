@@ -64,10 +64,10 @@ When a literal anchor finds a few doc, test or comment hits, it lists their file
 ### Changed — the warm snapshot survives a different PATH or working directory
 
 A run whose PATH differs (a virtualenv `activate`, an agent harness that prepends its own directory) now reuses the
-warm snapshot when the same git runs, and so does the same absolute root run from another directory. Before, each
+warm snapshot when git and markitdown resolve to the same files, and so does the same absolute root run from another directory. Before, each
 variant rebuilt the model and the graph and kept its own copy of the snapshot: on a 66k-file repository a `--callers`
 in such a variant took 33-93 s and left another 308 MB file in the cache directory; it now takes 6-15 s and shares the
-one file. Changing which git runs (another PATH entry, an upgrade in place) still rebuilds, as does a different
+one file. Changing which git or markitdown runs (another PATH entry, an upgrade in place) still rebuilds, as does a different
 spelling of the root (`.` against `repo` against `/abs/repo`), because ripwire prints paths as you typed the root.
 
 ### Fixed — continuation and window fixes from the 0.7.1 review (#1009)
@@ -83,10 +83,11 @@ spelling of the root (`.` against `repo` against `/abs/repo`), because ripwire p
 
 ### Added — `--quality-delta` states a change's dependency additions, removals, downgrades and loosenings
 
-A diff that changes a manifest now gets a `<deps>` section: one `<dep>` per change, with the manifest line
+A diff that changes a manifest now gets a `<deps>` section: one `<dep>` per change (the first 20; `more=` counts the rest), with the manifest line
 (`p=`), the package, its version text before and after, and the table it sits in. It reads package.json,
 Cargo.toml, pyproject.toml (PEP 621 and Poetry), requirements*.txt, go.mod and CMakeLists.txt (`find_package`,
-`FetchContent_Declare` `GIT_TAG`); lockfiles are not read. A downgrade is a range whose lowest admitted version
+`FetchContent_Declare` `GIT_TAG`); lockfiles are not read. A package one manifest declares twice (in `dependencies`
+and `devDependencies`, or in a target-specific Cargo table) is compared at its first declaration only. A downgrade is a range whose lowest admitted version
 fell; a loosen is a floor dropped, or a ceiling raised over the same floor; an upgrade or a tightening prints
 nothing. An add points at what the tree already has: `in_tree=` when the package is this repo's own,
 `declared_in=` when another manifest here already declares it. The section is a statement of fact: never a
@@ -101,7 +102,7 @@ dependency-bot changes.
 - `block`: something gates. The row carries `gating=` and `first=`, the first gating row.
 - `warn` or `pass`: the row folds in the edit check of each changed public signature (`contract_changes=`, `broken_callers=`, at most 8) and the test gate over the same hunks (`tests=`, `untested=`). `next=` is the one follow-up call: the edit check of the first broken contract, else the first test's run command, else `--test-gate`. A partial answer reads `warn`. A contract change the verdict did not check is never `pass`.
 
-Exit codes are unchanged. There is no verdict row on a clean tree, in the range form, in `--json`, on a multi-root run, or when the only change is untracked. One `git diff` of the working tree against HEAD serves both the changed-file mask and the test gate, so the verdict adds one git process. Gate: `test/qdverdictcheck.sh`.
+Exit codes are unchanged. There is no verdict row on a clean tree, in the range form, in `--json`, on a multi-root run, or, when nothing gates, when the only change is untracked (a gating finding in an untracked file still reads `block`). One `git diff` of the working tree against HEAD serves both the changed-file mask and the test gate, so the verdict adds one git process. Gate: `test/qdverdictcheck.sh`.
 
 ### Added — `--from-trace` reads a frameless log or exception line
 
@@ -224,7 +225,7 @@ it yet.
 
 ### Changed — minified code is judged line by line, and only that line's facts are left out
 
-In a code file, a minified line is one with 1,000 B or more of packed code at under 7 % whitespace, after its string literals, regex literals and comments are set aside. A file is no longer judged whole. Only the minified line loses facts: the nested definitions that start on it, and the references, bindings and route uses on it. A top-level definition stays, and every other line of the file is indexed in full. JSON, YAML, TOML, Markdown and Protobuf files are never pruned. `--skipped` lists a file with any minified line, with `min_bytes=`. `--lint` calls a file a shipped bundle when half its bytes are minified.
+In a code file, a minified line is one with 1,000 B or more of packed code at under 7 % whitespace, after its string literals, regex literals and comments are set aside. A file is no longer judged whole. Only the minified line loses facts: the nested definitions that start on it, the references, bindings and route uses on it, and the bindings and route uses inside a dropped definition, on whatever line. A top-level definition stays, references on every other line stay, and every line outside a dropped definition is indexed in full. JSON, YAML, TOML, Markdown and Protobuf files are never pruned. `--skipped` lists a file with any minified line, with `min_bytes=`. `--lint` calls a file a shipped bundle when half its bytes are minified.
 
 The definitions left out still count in `--for`'s ranking statistics, so a bundle does not re-rank the repository. On vllm, `swagger-ui-bundle.js` held 98 % of the indexed definition length (6,757 definitions). Dropping them outright would have moved the average definition length from 4,322 to 92 and pushed `allocate_slots` and `Scheduler.schedule` off page 1. Gates: `test/minifiedlexpeakcheck.sh`, `test/minifiedneutralcheck.sh`.
 
@@ -301,7 +302,7 @@ covered here.
 
 ### Changed — the parse pool sizes itself from free memory; a low --max-memory no longer cuts the parse
 
-The parse pool now runs at most 8 workers and never more than free memory holds, so a busy machine needs no flag; output is byte-identical at any count. A --max-memory below the default now finishes on one worker instead of answering from a partial map. The default limit still stops a runaway.
+The parse pool now runs at most 8 workers and no more than it estimates free memory holds (always at least one; the estimate runs low on a dense table of one-character literals), so a busy machine needs no flag; output is byte-identical at any count. A --max-memory below the default now finishes on one worker instead of answering from a partial map. The default limit still stops a runaway.
 
 ### Fixed — Python: a `with ... as self.p` target is not a getter call
 
