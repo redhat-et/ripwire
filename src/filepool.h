@@ -189,7 +189,13 @@ inline bool applyFilePooling( const IngestResult& ing, std::vector<float>& lensR
 //
 // Scope: the subtoken+body (conceptual / issue-prose) route only. The name-exact route answers "where is
 // THIS symbol" and its #1 must stay the named symbol whatever file it lives in. Language-neutral: reads
-// nothing but scores and file ids. Ranking-side only — no extraction or cache-key change.
+// nothing but scores, file ids and the doc-language bit. Ranking-side only — no extraction or cache-key change.
+// CODE ROWS ONLY: a documentation unit (isDocLang — a Markdown heading, a reST title, directive or label) takes no
+// window slot, adds nothing to a pool, sets neither the norm nor the top score, and gains nothing. A doc page is cut
+// into several units that each repeat the page's words (a Sphinx page's title, its label and its file unit), so
+// pooling them counts one hit several times: 120 one-line .txt pages out-pooled every code file and pushed the code
+// rows of a code question out of the head (restdocscheck H1/H2). With docs out, the code rows' prior is the one the
+// same tree without its docs computes, and doc rows keep the lexical order the doc tiers were written against.
 // RIPWIRE_FILE_PRIOR="<M>,<pct>" overrides the two constants (ablation / tuning); RIPWIRE_NO_FILE_PRIOR=1
 // turns it off (byte-identical to the pre-prior binary).
 inline constexpr std::size_t kFilePriorWindow = 200;   // leading rows that count as evidence; the tail is noise
@@ -242,7 +248,7 @@ inline bool applyFileEvidencePrior( const IngestResult& ing, std::vector<float>&
     std::vector<std::uint32_t> lead;
     for( std::uint32_t i = 0; i < lensRank.size(); ++i )
     {
-        if( lensRank[i] > 0.f )
+        if( lensRank[i] > 0.f && !isDocLang( ing.symbols[i].lang ) )   // code rows only (see the header)
         {
             lead.push_back( i );
         }
