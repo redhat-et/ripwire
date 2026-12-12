@@ -430,7 +430,7 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
 constexpr std::uint32_t kParserVer    = 396;          // bump on any grammar/.scm/extraction change
                                                       // 396 = 2026-12-15, #1031 (rich file tag 397; above main's 388, and 390-394 are held by open PRs): a def's
-                                                      //   persisted doc/body statistics (lexindex.h docCommentStartVia) read the doc comment above its
+                                                      //   persisted doc/body statistics (lexindex.h attributedDocStartVia) read the doc comment above its
                                                       //   attribute and decorator lines (decoratorrun.h), so a Rust `/// doc` above `#[derive]` and a TS doc
                                                       //   above `@Component` are indexed. kCacheVersion unchanged (64): the record shape is the same.
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another

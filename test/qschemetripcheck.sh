@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-15, fix/1031-doc-above-attributes (#1031, rebased on main 3648c0b57): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 388 -> 396 (rich 397; 390-394 are held by open PRs): a def's indexed
+#   doc field reads the comment above its attribute and decorator lines. kCacheVersion (64) and kQSnapCacheScheme unchanged.
+#   Hash @@HASH@@.
 # 2026-12-12, lane sprint073r3/exportmacro (class-head export-macro blank, src/classheadmacro.h; test/exportmacrocheck.sh):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 386 -> 388 (rich 389, a lane
 #   placeholder the landing renumbers) with their history comments; an EXTRACTION change (a `class LIB_API Name {` head is

@@ -53,7 +53,7 @@ inline constexpr std::size_t   lexSigWord( std::uint64_t hash ) noexcept { retur
 // byte after the last '\n' before it, or 0): docCommentStart scans back for it, FileDefLexStats reads it from a line table
 // — the scan is O(line) per def, which on a one-line minified bundle is O(file) per def.
 template<class LineStartFn>
-inline std::size_t commentRunStartVia( const std::string& src, std::size_t defStart, LineStartFn&& lineStartOf ) noexcept
+inline std::size_t docCommentStartVia( const std::string& src, std::size_t defStart, LineStartFn&& lineStartOf ) noexcept
 {
     if( defStart > src.size() )
     {
@@ -86,9 +86,9 @@ inline std::size_t commentRunStartVia( const std::string& src, std::size_t defSt
 // field then runs from that comment to the def, attribute lines included. With no comment there either, the def's own line
 // start: an attribute alone adds nothing to the doc field.
 template<class LineStartFn>
-inline std::size_t docCommentStartVia( const std::string& src, std::size_t defStart, DecoratorForm form, LineStartFn&& lineStartOf ) noexcept
+inline std::size_t attributedDocStartVia( const std::string& src, std::size_t defStart, DecoratorForm form, LineStartFn&& lineStartOf ) noexcept
 {
-    const std::size_t own = commentRunStartVia( src, defStart, lineStartOf );
+    const std::size_t own = docCommentStartVia( src, defStart, lineStartOf );
     if( form == DecoratorForm::None || own < lineStartOf( std::min( defStart, src.size() ) ) )
     {
         return own;
@@ -98,13 +98,13 @@ inline std::size_t docCommentStartVia( const std::string& src, std::size_t defSt
     {
         return own;
     }
-    const std::size_t above = commentRunStartVia( src, top, lineStartOf );
+    const std::size_t above = docCommentStartVia( src, top, lineStartOf );
     return above < top ? above : own;
 }
 
 inline std::size_t docCommentStart( const std::string& src, std::size_t defStart, DecoratorForm form = DecoratorForm::None ) noexcept
 {
-    return docCommentStartVia( src, defStart, form, [ & ]( std::size_t pos ) noexcept
+    return attributedDocStartVia( src, defStart, form, [ & ]( std::size_t pos ) noexcept
     {
         while( pos > 0 && src[pos - 1] != '\n' )
         {
@@ -455,7 +455,7 @@ public:
     {
         const std::size_t bodyStart = std::min<std::size_t>( startByte, src.size() );
         const std::size_t end       = std::min<std::size_t>( endByte, src.size() );
-        const std::size_t docStart  = docCommentStartVia( src, bodyStart, form_, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
+        const std::size_t docStart  = attributedDocStartVia( src, bodyStart, form_, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
         const bool hasDoc  = bodyStart > docStart;
         const bool hasBody = end > bodyStart;
         if( spansOnly_ || !fieldsWalkable( src, docStart, bodyStart, end ) )
@@ -518,7 +518,7 @@ public:
             out.dlWeighted += nameSubtokenHashes( d.name, nameHashes ) * std::uint64_t( kLexWeightName );
             const std::size_t bodyStart = std::min<std::size_t>( d.startByte, src.size() );
             const std::size_t end       = std::min<std::size_t>( d.endByte, src.size() );
-            const std::size_t docStart  = docCommentStartVia( src, bodyStart, form_, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
+            const std::size_t docStart  = attributedDocStartVia( src, bodyStart, form_, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
             if( spansOnly_ || !fieldsWalkable( src, docStart, bodyStart, end ) )
             {
                 buildDefLexStats( src, d.startByte, d.endByte, scratch, spans, form_ );

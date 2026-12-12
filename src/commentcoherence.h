@@ -165,13 +165,19 @@ struct CommentCoherenceScan
     std::vector<CommentCoherenceRow> rows;
     std::uint32_t                    noCommentCount     = 0;  // documented=false symbols — UNAVAILABLE, never scored
     std::uint32_t                    unreadableFileCount = 0; // >0 ⇒ rows is a FLOOR, disclosed on the root
+    std::uint32_t                    decoratorCutCount  = 0;  // #1031: doc lookup stopped at the attribute-scan limit; in neither count
     enum class DisclosureWhy : std::uint8_t
     {
         UnreadableFile,
+        DecoratorScanCut,
     };
-    void disclose( DisclosureWhy ) noexcept   // the DISCLOSE sink: the field the emitter reads
+    void disclose( DisclosureWhy why ) noexcept   // the DISCLOSE sink: the field the emitter reads
     {
-        ++unreadableFileCount;
+        switch( why )
+        {
+            case DisclosureWhy::UnreadableFile:   ++unreadableFileCount; break;
+            case DisclosureWhy::DecoratorScanCut: ++decoratorCutCount;   break;
+        }
     }
 };
 
@@ -223,7 +229,13 @@ inline CommentCoherenceScan computeCommentCoherence( const IngestResult& ing )
         }
 
         const std::string& src = fileBytes[s.fileId];
-        const std::string  doc = docCommentBefore( src, s );   // #1031: read past attribute lines
+        const SymbolDocRead read = symbolDocRead( src, s );   // #1031: read past attribute lines
+        const std::string&  doc  = read.text;
+        if( read.scanCut )
+        {
+            DISCLOSE( scan, CommentCoherenceScan::DisclosureWhy::DecoratorScanCut, "comment-coherence: a function's attribute run is longer than the scan limit — its doc was not looked for, so it is not counted in no_comment=" );
+            continue;
+        }
         if( doc.empty() )
         {
             ++scan.noCommentCount;   // UNAVAILABLE — no comment to measure, never a zero
@@ -330,6 +342,8 @@ inline constexpr const char* kCommentCoherenceLegend =
     "input; this verb never checks staleness and doc-drift never checks content. "
     "documented=functions/methods measured (rows emitted) no_comment=eligible symbols with nothing to measure "
     "unreadable_files=indexed files this pass could not read; their functions are absent, so documented= is a FLOOR "
+    "decorator_cut=functions whose attribute or decorator lines ran past the scan limit (64 lines, or a line over 512 bytes), "
+    "so their doc was not looked for; counted in neither documented= nor no_comment= "
     "shown=rows printed capped=1 when rows were dropped; raise the default cap with limit=N (offset=M pages; a cut listing carries total=/has_more=/next_offset= so a paging loop can continue from it), "
     "which also prints total= has_more= next_offset= offset= limit= -->";
 
@@ -350,6 +364,10 @@ inline int writeCommentCoherenceReport( const IngestResult& ing, int pageLimit, 
     if( scan.unreadableFileCount != 0 )
     {
         rw::emitTo( stdout, " unreadable_files=\"{}\"", scan.unreadableFileCount );
+    }
+    if( scan.decoratorCutCount != 0 )
+    {
+        rw::emitTo( stdout, " decorator_cut=\"{}\"", scan.decoratorCutCount );
     }
     rw::emitTo( stdout, "{}>", rootAttr.c_str() );
 
