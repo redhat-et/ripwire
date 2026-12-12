@@ -8,7 +8,7 @@
 #            definitions whose routed lexical score is within <close%> of the best one among the first <window> rows.
 #   WHAT     the top file's next function rows (list order, type rows skipped, at most <rows> of the file counting its best
 #            row, only rows already inside the window) are placed directly below its best row; the answer note says so.
-#   NOT      row 1 never changes; the file order never changes; a task with one sharp hit in the top file, an unset, "0" or
+#   NOT      a task under RIPWIRE_MULTIGOLD_MINTASK bytes (default 300) is never touched; row 1 never changes; the file order never changes; a task with one sharp hit in the top file, an unset, "0" or
 #            malformed value: byte-identical to the pass off (a malformed value is reported on stderr).
 #
 # Arms (fixture created at runtime in a temp dir):
@@ -17,6 +17,8 @@
 #   M3 [G] row 1 and the order of files by first appearance are unchanged
 #   M4 [G] gate not met (min close above what the file holds): byte-identical to the pass off
 #   M5 [G] RIPWIRE_MULTIGOLD=0 and a malformed value: byte-identical to unset; the malformed one says so on stderr
+#   M6 [G] a task under 300 bytes (the default minimum; the arms above lower it with RIPWIRE_MULTIGOLD_MINTASK=0) is byte-identical
+#          to the pass off
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
 #
 # Usage:  bash test/multigoldcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/multigoldcheck.sh
@@ -73,7 +75,7 @@ PY
 
 Q="config parser mishandles escape sequences in quoted values: parse a quoted config value line and its escape sequence"
 cands(){ "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=20 --no-cache 2>/dev/null; }
-on(){ RIPWIRE_MULTIGOLD="${1:-8,50,70,3}" "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=20 --no-cache 2>/dev/null; }
+on(){ RIPWIRE_MULTIGOLD_MINTASK=0 RIPWIRE_MULTIGOLD="${1:-8,50,70,3}" "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=20 --no-cache 2>/dev/null; }
 rowFile(){ printf '%s' "$1" | grep -o "<cand r=\"$2\" [^>]*" | grep -o ' p="[^"]*"' | head -1; }
 headFiles(){ for r in 1 2 3 4; do rowFile "$1" "$r"; done | sort -u | tr -d '\n'; }
 fileOrder(){ printf '%s' "$1" | grep -o '<cand r="[0-9]*" [^>]*' | grep -o ' p="[^"]*"' | awk '!seen[$0]++' | tr -d '\n'; }
@@ -83,7 +85,7 @@ hOn="$( headFiles "$ON" )"; hOff="$( headFiles "$OFF" )"
 if [ "$hOn" = ' p="conf/parser.py"' ] && [ "$hOff" != ' p="conf/parser.py"' ]; then ok "M1: rows 1-4 are all conf/parser.py with the pass on (off:$hOff)"
 else no "M1: expected rows 1-4 all conf/parser.py on and not off (on:$hOn off:$hOff)"; fi
 
-XON="$( RIPWIRE_MULTIGOLD=8,50,70,3 "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"
+XON="$( RIPWIRE_MULTIGOLD_MINTASK=0 RIPWIRE_MULTIGOLD=8,50,70,3 "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"
 XOFF="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"
 if printf '%s' "$XON" | grep -q 'multi-gold:' && ! printf '%s' "$XOFF" | grep -q 'multi-gold:'; then ok "M2: the answer note names the pass when it fired"
 else no "M2: no multi-gold: note in the fired answer (or one in the unfired answer)"; fi
@@ -100,7 +102,11 @@ BAD="$( RIPWIRE_MULTIGOLD=8,x "$BIN" "$FIX" --for="$Q" --format=candidates --top
 if [ -n "$OFF" ] && [ "$Z" = "$OFF" ] && [ "$BAD" = "$OFF" ] && printf '%s' "$BADERR" | grep -q 'RIPWIRE_MULTIGOLD'; then ok "M5: =0 and a malformed value are the pass off; the malformed one is reported"
 else no "M5: =0 or a malformed value moved the answer, or the malformed value was silent"; fi
 
-if [ -n "$ON" ] && [ "$( on )" = "$ON" ] && [ "$( RIPWIRE_MULTIGOLD=8,50,70,3 "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )" = "$XON" ]; then ok "X1: deterministic"
+SHORT="$( RIPWIRE_MULTIGOLD=8,50,70,3 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=20 --no-cache 2>/dev/null )"
+if [ -n "$OFF" ] && [ "$SHORT" = "$OFF" ] && [ "$ON" != "$OFF" ]; then ok "M6: a task under the default 300-byte minimum is byte-identical to the pass off (the same task fires with RIPWIRE_MULTIGOLD_MINTASK=0)"
+else no "M6: a short task moved with the default minimum, or the minimum-0 run did not fire"; fi
+
+if [ -n "$ON" ] && [ "$( on )" = "$ON" ] && [ "$( RIPWIRE_MULTIGOLD_MINTASK=0 RIPWIRE_MULTIGOLD=8,50,70,3 "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )" = "$XON" ]; then ok "X1: deterministic"
 else no "X1: two runs differ (or the answer was empty)"; fi
 if command -v xmllint >/dev/null 2>&1; then
     if [ -n "$XON" ] && printf '%s' "$XON" | xmllint --noout - 2>/dev/null; then ok "X2: well-formed XML"; else no "X2: not well-formed (or empty)"; fi

@@ -514,7 +514,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     }
     // MULTI-GOLD (formultigold.h): when the top file holds several definitions about as close to the task as anything, its next
     // function rows lead the list directly below its best row. Last, so it reads the fully-resolved order. Routed path only; OFF by default.
-    if( multiGold.rows > 0 )
+    if( multiGold.rows > 0 && rw::multiGoldTaskLongEnough( task ) )
     {
         out.mentionNote += rw::multiGoldNote( rw::applyMultiGold( ing, multiGoldLex, lensRank, multiGold ), multiGold );
     }

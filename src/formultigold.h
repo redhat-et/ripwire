@@ -79,6 +79,23 @@ inline MultiGoldParams multiGoldParams()
     return p;
 }
 
+// A task shorter than this many bytes is left alone even when the pass is on: a few words cannot hit several definitions of one
+// file as evidence of several edits, and a short agent query keeps the answer it always had. RIPWIRE_MULTIGOLD_MINTASK=<bytes>
+// overrides it (0 = no minimum). Every one of the pass's R2-TUNE flips had a task of 762 bytes or more.
+inline constexpr std::size_t kMultiGoldMinTaskBytes = 300;
+
+inline bool multiGoldTaskLongEnough( std::string_view task )
+{
+    const char* const env = std::getenv( "RIPWIRE_MULTIGOLD_MINTASK" );
+    std::size_t       min = kMultiGoldMinTaskBytes;
+    if( env )
+    {
+        const auto [ parsed, ignored ] = parseCappedCsvPair( std::string( env ) + ",0", 100000, 0 );
+        min                            = ( parsed > 0 || std::string_view( env ) == "0" ) ? parsed : kMultiGoldMinTaskBytes;
+    }
+    return task.size() >= min;
+}
+
 struct MultiGoldInfo
 {
     std::uint32_t close = 0;   // close definitions the top file held (0 when the gate was not met)
