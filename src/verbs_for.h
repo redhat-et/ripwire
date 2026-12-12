@@ -140,7 +140,7 @@ struct RoutedRankPasses
     rw::InFileLiftParams                inFile;            // FN-IN-FILE (forinfile.h): the top files' next definitions (off by default)
     rw::ClassMemberParams               clsMembers;        // FN-IN-FILE (forinfile.h): a top type row's member functions
     bool                                graphPull = false; // GRAPH PULL (forgraphpull.h)
-    std::pair<std::size_t, std::size_t> filePrior { 0, 0 };   // FILE-EVIDENCE PRIOR (filepool.h): the prose route, tasks of 120+ bytes; {0,0} = off
+    std::pair<std::size_t, std::size_t> filePrior { 0, 0 };   // FILE-EVIDENCE PRIOR (filepool.h): the prose route; {0,0} = off
 
     bool needsFullDistribution() const noexcept { return inFile.files > 0 || clsMembers.seeds > 0 || fusion.on() || graphPull; }
 };
@@ -155,7 +155,7 @@ inline RoutedRankPasses routedRankPassesFor( bool routeOn, bool proseRoute, std:
     if( proseRoute )
     {
         p.fusion    = rw::nameProseFusionFor( task );
-        p.filePrior = rw::filePriorTaskLongEnough( task ) ? rw::filePriorParams() : std::pair<std::size_t, std::size_t>{ 0, 0 };
+        p.filePrior = rw::filePriorParams();
     }
     p.inFile     = rw::inFileParams();
     p.clsMembers = rw::classMemberParams();

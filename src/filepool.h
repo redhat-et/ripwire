@@ -16,11 +16,9 @@
 // wrong pooled score to "a file appears earlier than it deserves", never "a correct file is pushed
 // down by a competitor's boost".
 
-#include "infra/emit.h"   // rw::emitTo — a rejected RIPWIRE_FILE_PRIOR_MINTASK is config feedback, reported in every build flavour
 #include "model.h"
 #include "mention.h"   // kMentionTopGapStep / kMentionMaxSymbolsPerFile — the ONE slot-ladder vocabulary
 #include <algorithm>
-#include <charconv>
 #include <cstdlib>
 #include <string_view>
 #include <vector>
@@ -191,14 +189,6 @@ inline bool applyFilePooling( const IngestResult& ing, std::vector<float>& lensR
 // nothing but scores and file ids. Ranking-side only — no extraction or cache-key change.
 // RIPWIRE_FILE_PRIOR="<M>,<pct>" overrides the two constants (ablation / tuning); RIPWIRE_NO_FILE_PRIOR=1
 // turns it off (byte-identical to the pre-prior binary).
-//
-// Minimum task length: a task shorter than kFilePriorMinTaskBytes is a query an agent typed, not a pasted issue, and the
-// prior does not run on it (filePriorTaskLongEnough), so a short query keeps the answer it had before the prior existed.
-// Pooling a file's rows is evidence only when the task names several things a file might hold; two or three words do
-// not. RIPWIRE_FILE_PRIOR_MINTASK=<bytes> overrides it (0 = every length); a malformed value is reported and the
-// default holds. Same 120-byte line as the row signal's minChars (forrowsignal.h), measured on the same text: the task after
-// querytemplate's strip (verbs_for.h), so an issue that is mostly checklist boilerplate counts as short. On LocBench's 560
-// issues it changes 26 rankings: file@10 and module@10 unchanged, fn@10 +1 issue net, file@1 -4 issues net (sprint073 round 2).
 inline constexpr std::size_t kFilePriorWindow = 200;   // leading rows that count as evidence; the tail is noise
 inline constexpr std::size_t kFilePriorTopM   = 10;    // rows pooled per file — caps what sheer file size can earn
 inline constexpr std::size_t kFilePriorPct    = 15;    // the bound: max gain as a percentage of the top score
@@ -214,31 +204,6 @@ inline std::pair<std::size_t, std::size_t> filePriorParams()
         return parseCappedCsvPair( std::string_view( env ), kPoolMaxTopK, 100 );   // malformed / out of range = OFF
     }
     return { kFilePriorTopM, kFilePriorPct };
-}
-
-inline constexpr std::size_t kFilePriorMinTaskBytes = 120;
-inline constexpr std::size_t kFilePriorMaxMinTask   = 100000;
-
-inline bool filePriorTaskLongEnough( std::string_view task )
-{
-    const char* const env = std::getenv( "RIPWIRE_FILE_PRIOR_MINTASK" );
-    std::size_t       min = kFilePriorMinTaskBytes;
-    if( env )
-    {
-        const std::string_view v( env );
-        std::size_t            parsed = 0;
-        const auto [ end, ec ]        = std::from_chars( v.data(), v.data() + v.size(), parsed );
-        if( !v.empty() && ec == std::errc{} && end == v.data() + v.size() && parsed <= kFilePriorMaxMinTask )
-        {
-            min = parsed;
-        }
-        else
-        {
-            rw::emitTo( stderr, "ripwire: RIPWIRE_FILE_PRIOR_MINTASK is set but malformed or out of range (want <bytes 0-{}>) — the built-in {} is used\n",
-                        kFilePriorMaxMinTask, kFilePriorMinTaskBytes );
-        }
-    }
-    return task.size() >= min;
 }
 
 // Returns true if any score changed. Deterministic: the pool is summed in (score desc, id asc) order.
