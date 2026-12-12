@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# rowsignalcheck.sh — the ROW-SIGNAL SLOT SWAP on the routed --for lens (src/forrowsignal.h applyRowSignalSwap).
+#
+# THE CONTRACT THIS PINS ([P] arms are RED with the pass off, RIPWIRE_ROWSIGNAL=0, which is the pre-change behavior; [G] arms
+# are negatives that must hold either way):
+#
+#   TRIGGER  a conceptual --for task of 120 characters or more whose top 10 rows hold a class/struct/interface row, a data row,
+#            or a function row of a file ranked 3rd or lower whose name has no query word, while a function row ranked 11th to
+#            50th in one of the top 3 files has a query word in its name.
+#   WHAT     the two trade places: the taker enters the top 10 (below the rows that kept their slots), the yielder moves just
+#            below the slots; the header note says how many slots changed hands.
+#   NOT      a short task (byte-identical); classes=0 leaves class rows alone; the rows in the window are only permuted.
+#
+# Arms (fixture created at runtime in a temp dir):
+#   A1 [P] the class row ParquetWriter leaves the top 10 and write_table (rank 11 off) enters it
+#   A2 [P] the --for header carries the "[row signal: 1 top-10 slot" note
+#   B1 [G] the leading 14 candidate ids are the same SET with the pass on and off (a permutation, nothing invented or dropped)
+#   B2 [G] RIPWIRE_ROWSIGNAL with classes=0 is byte-identical to the pass off here (the class row is the only yielder)
+#   C1 [G] a task under 120 characters is byte-identical with the pass on and off
+#   C2 [G] a malformed RIPWIRE_ROWSIGNAL is reported on stderr and runs the built-in values
+#   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
+#
+# Usage:  bash test/rowsignalcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/rowsignalcheck.sh
+
+set -u
+export RIPWIRE_NO_CORE_LEGEND=1
+export RIPWIRE_NO_ROWLINES=1
+unset RIPWIRE_ROWSIGNAL
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+fail=0
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
+no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
+
+[ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+echo "rowsignalcheck: BIN=$BIN"
+
+FIX="$TMP/fix"
+mkdir -p "$FIX"
+{
+    echo 'class ParquetWriter:'
+    echo '    """Writes a parquet table: columns, appends and the final flush of the parquet writer."""'
+    for m in write_columns append_column flush_writer write_table rewrite_file save_table column_writer parquet_flush \
+             write_parquet_file append_parquet_column writer_close column_append_inplace write_column_group parquet_table_save; do
+        printf '    def %s(self, table, column=None):\n        """Parquet writer step: %s."""\n        return table\n' "$m" "${m//_/ }"
+    done
+    printf '\nPARQUET_WRITER_VERSION = 2\nPARQUET_COLUMN_LIMIT = 64\n'
+} > "$FIX/parquet_writer.py"
+printf 'def read_table(path):\n    """Read a table back."""\n    return path\n' > "$FIX/reader.py"
+
+Q="When the parquet writer saves a multi column table it rewrites the whole parquet file for every column; the append column step should write columns in place and the writer should flush once."
+SHORT="parquet writer append column flush"
+cands(){ "$BIN" "$FIX" --for="$1" --format=candidates --top-k=14 --no-cache 2>/dev/null | grep -o '<cand [^>]*>' | sed 's/.* id="\([^"]*\)".*/\1/'; }
+rankof(){ grep -n -x -F "$2" <<<"$1" | head -1 | cut -d: -f1; }
+
+ON="$( cands "$Q" )"
+OFF="$( RIPWIRE_ROWSIGNAL=0 cands "$Q" )"
+cls="parquet_writer.py::ParquetWriter::ParquetWriter"; wt="parquet_writer.py::ParquetWriter::write_table"
+rc_on="$( rankof "$ON" "$cls" )"; rc_off="$( rankof "$OFF" "$cls" )"; rw_on="$( rankof "$ON" "$wt" )"; rw_off="$( rankof "$OFF" "$wt" )"
+if [ -n "$rc_off" ] && [ "$rc_off" -le 10 ] && [ -n "$rw_off" ] && [ "$rw_off" -gt 10 ] && [ -n "$rc_on" ] && [ "$rc_on" -gt 10 ] && [ -n "$rw_on" ] && [ "$rw_on" -le 10 ]; then
+    ok "A1 class row $rc_off -> $rc_on, write_table $rw_off -> $rw_on"
+else
+    no "A1 class row off=$rc_off on=$rc_on, write_table off=$rw_off on=$rw_on (want class <=10 -> >10, write_table >10 -> <=10)"
+fi
+NOTE_ON="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null | grep -c '\[row signal: 1 top-10 slot' )"
+NOTE_OFF="$( RIPWIRE_ROWSIGNAL=0 "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null | grep -c '\[row signal:' )"
+[ "$NOTE_ON" -ge 1 ] && [ "$NOTE_OFF" -eq 0 ] && ok "A2 note on, absent off" || no "A2 note on=$NOTE_ON off=$NOTE_OFF"
+
+[ "$( sort <<<"$ON" )" = "$( sort <<<"$OFF" )" ] && [ -n "$ON" ] && ok "B1 the window is permuted, not changed" || no "B1 candidate id sets differ"
+NOCLS="$( RIPWIRE_ROWSIGNAL=3,3,50,0,0,120 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>/dev/null )"
+OFFB="$( RIPWIRE_ROWSIGNAL=0 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>/dev/null )"
+[ "$NOCLS" = "$OFFB" ] && ok "B2 classes=0 leaves the class row" || no "B2 classes=0 moved something"
+
+S_ON="$( "$BIN" "$FIX" --for="$SHORT" --no-cache 2>/dev/null )"; S_OFF="$( RIPWIRE_ROWSIGNAL=0 "$BIN" "$FIX" --for="$SHORT" --no-cache 2>/dev/null )"
+[ "$S_ON" = "$S_OFF" ] && ok "C1 short task byte-identical" || no "C1 short task differs"
+ERR="$( RIPWIRE_ROWSIGNAL=banana "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>&1 >/dev/null )"
+BAD="$( RIPWIRE_ROWSIGNAL=banana cands "$Q" )"
+grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR" && [ "$BAD" = "$ON" ] && ok "C2 malformed knob reported, built-ins used" || no "C2 malformed knob: stderr/ranking wrong"
+
+A="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"; B="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"
+[ "$A" = "$B" ] && ok "X1 deterministic" || no "X1 two runs differ"
+if command -v xmllint >/dev/null 2>&1; then
+    xmllint --noout - <<<"$A" 2>/dev/null && ok "X2 well-formed" || no "X2 xmllint rejects the answer"
+fi
+[ "$fail" -eq 0 ] && echo "rowsignalcheck: ALL PASS" || echo "rowsignalcheck: FAIL"
+exit "$fail"
