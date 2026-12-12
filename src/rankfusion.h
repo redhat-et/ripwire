@@ -53,7 +53,7 @@
 #include "lexical.h"            // lexicalScoresNameExactRanked, splitRouteWords, routeLower, isRouteStopword
 #include "model.h"              // scopeLastSegment — the innermost owner of a Symbol::scope
 #include "infra/namesplit.h"    // hasIdentifierShape, isIdentChar, isIdentStart
-#include "infra/strkern.h"      // lowerFoldedEquals
+#include "infra/strkern.h"      // lowerFoldedEquals — the one A-Z fold compare
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -138,12 +138,6 @@ inline std::array<std::size_t, 3> fusionEnvValues( const char* name, std::size_t
     return vals;
 }
 
-// does `name`, lowercased byte by byte, equal the already-lowercase `lower`?
-inline bool equalsLowerAscii( std::string_view name, std::string_view lower ) noexcept
-{
-    return name.size() == lower.size() && rw::strkern::lowerFoldedEquals( name.data(), lower.data(), name.size() );   // strkern.h: the one A-Z fold compare
-}
-
 // is `word` (punctuation at either end ignored, case ignored) an English function word? Only an all-letter word can be one,
 // so `is_valid`, `in()` and `--for` are never dropped.
 inline bool isProseStopword( std::string_view word ) noexcept
@@ -168,7 +162,7 @@ inline bool isProseStopword( std::string_view word ) noexcept
     {
         return false;
     }
-    return std::any_of( std::begin( kStop ), std::end( kStop ), [ & ]( std::string_view stop ) noexcept { return equalsLowerAscii( word, stop ); } );
+    return std::any_of( std::begin( kStop ), std::end( kStop ), [ & ]( std::string_view stop ) noexcept { return rw::strkern::lowerFoldedEquals( word, stop ); } );
 }
 
 // The lead segment of a long task: the text before its first markdown structure marker (a heading, a fence, bold, an HTML
@@ -422,7 +416,7 @@ inline std::uint32_t applyNameProseFusion( const IngestResult& ing, const NamePr
     {
         for( std::size_t t = 0; t < tokenCount; ++t )
         {
-            if( rankfusion_detail::equalsLowerAscii( word, fusion.lowerTokens[t] ) )
+            if( rw::strkern::lowerFoldedEquals( word, fusion.lowerTokens[t] ) )
             {
                 return std::uint32_t( t );
             }
