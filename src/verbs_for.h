@@ -94,6 +94,13 @@ namespace
 // inlined branch-and-format blocks measurably worsened computeLensRanking's own complexity
 // (--quality-delta, 2026-09-10) for no reason the format text itself needs — the branch belongs beside the
 // mechanism it discloses, not beside the other three unrelated boosts it happens to run next to.
+// " [<head> N symbol(s) in M <fileNoun>(s)<tail>]" — the one header-note shape of a lift that raised symbols across files (the sibling
+// lift and the graph pull share it; each caller names its own mechanism in `head` and `tail`).
+inline std::string liftedSymbolsNote( std::string_view head, std::uint32_t symbols, std::uint32_t files, std::string_view fileNoun, std::string_view tail )
+{
+    return std::format( " [{} {} symbol{} in {} {}{}{}]", head, symbols, symbols == 1 ? "" : "s", files, fileNoun, files == 1 ? "" : "s", tail );
+}
+
 inline std::string applySiblingLiftNoted( const rw::IngestResult& ing, std::vector<float>& lensRank, std::size_t sibSeed, std::size_t sibPer )
 {
     rw::SibliftLiftInfo liftInfo;
@@ -101,25 +108,92 @@ inline std::string applySiblingLiftNoted( const rw::IngestResult& ing, std::vect
     {
         return {};
     }
-    char nb[ 180 ];
-    rw::formatTo( nb, sizeof( nb ), " [sibling lift: promoted {} symbol{} in {} same-directory file{} of the top-ranked files (RIPWIRE_SIBLIFT={},{})]",
-                   liftInfo.symbolCount, liftInfo.symbolCount == 1 ? "" : "s",
-                   liftInfo.fileCount, liftInfo.fileCount == 1 ? "" : "s", sibSeed, sibPer );
-    return nb;
+    return liftedSymbolsNote( "sibling lift: promoted", liftInfo.symbolCount, liftInfo.fileCount, "same-directory file",
+                              std::format( " of the top-ranked files (RIPWIRE_SIBLIFT={},{})", sibSeed, sibPer ) );
 }
 
-// The graph pull, and the header note for what it raised ("" when it raised nothing).
-inline std::string applyGraphPullNoted( const rw::IngestResult& ing, const rw::Graph& g, std::vector<float>& lensRank, const rw::GraphPullParams& p )
+// GRAPH PULL (forgraphpull.h): a file the call graph couples to the top-ranked files gets a bounded raise of the lexical score it already
+// has, never above the files that pulled it — and the header note for what it raised ("" when it raised nothing).
+inline std::string applyGraphPullNoted( const rw::IngestResult& ing, const rw::Graph& g, std::vector<float>& lensRank )
 {
-    rw::GraphPullInfo info;
-    if( !rw::applyGraphPull( ing, g, lensRank, p, &info ) )
+    const std::optional<rw::GraphPullParams> pull = rw::graphPullParams();
+    if( !pull )
     {
         return {};
     }
-    char nb[ 200 ];
-    rw::formatTo( nb, sizeof( nb ), " [graph pull: {} symbol{} in {} file{} raised for call edges to the top-ranked files, none above those files]",
-                  info.symbolCount, info.symbolCount == 1 ? "" : "s", info.fileCount, info.fileCount == 1 ? "" : "s" );
-    return nb;
+    rw::GraphPullInfo info;
+    const bool        raised = rw::applyGraphPull( ing, g, lensRank, *pull, &info );
+    rw::rowFeaturesStage( rw::RowStage::GraphPull, lensRank );
+    return raised ? liftedSymbolsNote( "graph pull:", info.symbolCount, info.fileCount, "file",
+                                       " raised for call edges to the top-ranked files, none above those files" )
+                  : std::string{};
+}
+
+// The routed ranking passes a long pasted task can arm (each header names its own knob). Every one but the file prior reads scores
+// below the top-K, so any of them armed makes the lexical pass exhaustive (no H2 MaxScore pruning: a pruned score is not the symbol's).
+struct RoutedRankPasses
+{
+    rw::NameProseFusion                 fusion;            // NAME-PROSE FUSION (rankfusion.h): the prose route, a long task spelling code-like tokens
+    rw::InFileLiftParams                inFile;            // FN-IN-FILE (forinfile.h): the top files' next definitions (off by default)
+    rw::ClassMemberParams               clsMembers;        // FN-IN-FILE (forinfile.h): a top type row's member functions
+    bool                                graphPull = false; // GRAPH PULL (forgraphpull.h)
+    std::pair<std::size_t, std::size_t> filePrior { 0, 0 };   // FILE-EVIDENCE PRIOR (filepool.h): the prose route; {0,0} = off
+
+    bool needsFullDistribution() const noexcept { return inFile.files > 0 || clsMembers.seeds > 0 || fusion.on() || graphPull; }
+};
+
+inline RoutedRankPasses routedRankPassesFor( bool routeOn, bool proseRoute, std::string_view task )
+{
+    RoutedRankPasses p;
+    if( !routeOn )
+    {
+        return p;
+    }
+    if( proseRoute )
+    {
+        p.fusion    = rw::nameProseFusionFor( task );
+        p.filePrior = rw::filePriorParams();
+    }
+    p.inFile     = rw::inFileParams();
+    p.clsMembers = rw::classMemberParams();
+    p.graphPull  = rw::graphPullOn();
+    return p;
+}
+
+// NAME-PROSE FUSION (rankfusion.h) on the scored rank: the two extra views fused by reciprocal rank, then the name evidence blended in.
+// Returns the disclosure note ("" when nothing was fused), which the caller appends beside the mention anchor's own.
+inline std::string applyFusionNoted( const rw::IngestResult& ing, const rw::Graph& g, const rw::NameProseFusion& fusion, const std::vector<float>& tierMul,
+                                     const std::vector<char>* statsOutPtr, std::vector<float>& lensRank )
+{
+    std::uint32_t leadFused = 0;
+    if( fusion.viewsOn() )
+    {
+        const auto viewScores = [ & ]( std::string_view view )
+        {
+            return view.empty() ? std::vector<float>{}
+                                : rw::lexicalScoresTiered( ing, g.outOff, g.outTargets, view, /*pruneTopK=*/0, nullptr, &tierMul, 0, rw::kForBasenameFieldW, {}, nullptr, statsOutPtr );
+        };
+        leadFused = rw::applyViewFusion( lensRank, viewScores( fusion.noStopTask ), viewScores( fusion.lead ), fusion.rrfK, fusion.leadWeight );
+    }
+    const std::uint32_t nameFused = rw::applyNameProseFusion( ing, fusion, &tierMul, lensRank );
+    return ( leadFused > 0 || nameFused > 0 ) ? rw::nameProseFusionNote( leadFused, nameFused ) : std::string{};
+}
+
+// FN-IN-FILE (forinfile.h): a top type row's member functions land directly below it, then each of the top-ranked files raises its next
+// best-matching definitions to a short slot ladder below its own best row. File order is unchanged by construction; a zero-score
+// definition never moves. Returns the two header notes.
+inline std::string applyMemberLaddersNoted( const rw::IngestResult& ing, std::vector<float>& lensRank, const RoutedRankPasses& p )
+{
+    std::string note;
+    if( p.clsMembers.seeds > 0 )
+    {
+        note += rw::classMemberLiftNote( rw::applyClassMemberLift( ing, lensRank, p.clsMembers ) );
+    }
+    if( p.inFile.files > 0 )
+    {
+        note += rw::inFileLiftNote( rw::applyInFileLift( ing, lensRank, p.inFile ) );
+    }
+    return note;
 }
 
 inline std::string applyStructuralExpansionNoted( const rw::IngestResult& ing, std::vector<float>& lensRank, std::size_t expSeeds, std::size_t expPer )
@@ -171,7 +245,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     // reads the task. Empty = the pass did not apply, and `task` is then the caller's own bytes. The SHAPE verdict
     // below still reads rawTask: the checkboxes this pass removes are that classifier's evidence.
     const std::string      templateStripped = querytemplate::stripBoilerplate( rawTask );
-    const std::string_view task             = templateStripped.empty() ? rawTask : std::string_view( templateStripped );
+    const std::string_view task             = querytemplate::taskAfterStrip( templateStripped, rawTask );
 
     // H2 (B0 r2): --for's consumers only read the top-K of this rank, so lexicalScores may skip symbols that
     // provably cannot enter that top-K (exact MaxScore pruning — emitted bytes identical). --adaptive/--anchor
@@ -193,20 +267,12 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     // SUBJECT-ANCHOR: the ranker and the mention anchor read the names alone when the words were dropped from the route
     const std::string_view rankTask = subjectRoute.rankQuery.empty() ? task : std::string_view( subjectRoute.rankQuery );
     const bool        compactRoute = routeOn && compactCandidate && rc.which == LexMode::SubtokenBody;
-    // NAME-PROSE FUSION (rankfusion.h): off unless the routed ranker is the prose one and the task is long prose spelling code-like
-    // tokens. The blend reads every named symbol's prose score, so a fused task scores exhaustively (no MaxScore pruning) below.
-    const NameProseFusion fusion = ( routeOn && rc.which == LexMode::SubtokenBody ) ? nameProseFusionFor( task ) : NameProseFusion{};
+    // the fusion / member-ladder / graph-pull / file-prior passes (RoutedRankPasses): full-distribution consumers like --adaptive and --anchor
+    const RoutedRankPasses passes = routedRankPassesFor( routeOn, rc.which == LexMode::SubtokenBody, task );
 
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
-    // FN-IN-FILE (forinfile.h): the ladder orders a top file's rows by their own scores, most of them outside the top-K, so
-    // it is a full-distribution consumer like --adaptive and --anchor. Routed path only.
-    const rw::InFileLiftParams  inFile   = routeOn ? rw::inFileParams() : rw::InFileLiftParams{};
-    const rw::ClassMemberParams clsMembers = routeOn ? rw::classMemberParams() : rw::ClassMemberParams{};
-    // GRAPH PULL multiplies scores below the head, so it is a full-distribution consumer too (a pruned score is not the symbol's score)
-    const bool        graphPull    = routeOn && rw::graphPullOn();
-    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && inFile.files == 0 && clsMembers.seeds == 0 && !fusion.on()
-        && !graphPull )
+    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && !passes.needsFullDistribution() )
     {
         forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
                                    : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
@@ -298,17 +364,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
 
     // NAME-PROSE FUSION (rankfusion.h): after the R4 capture above (the honesty signal reads the prose evidence alone) and before
     // the mention anchor, whose ceiling is then the fused top score.
-    std::uint32_t leadFused = 0;
-    if( fusion.viewsOn() )
-    {
-        const auto viewScores = [ & ]( std::string_view view )
-        {
-            return view.empty() ? std::vector<float>{}
-                                : lexicalScoresTiered( ing, g.outOff, g.outTargets, view, /*pruneTopK=*/0, nullptr, &tierMul, 0, kForBasenameFieldW, {}, nullptr, statsOutPtr );
-        };
-        leadFused = applyViewFusion( lensRank, viewScores( fusion.noStopTask ), viewScores( fusion.lead ), fusion.rrfK, fusion.leadWeight );
-    }
-    const std::uint32_t nameFused = applyNameProseFusion( ing, fusion, &tierMul, lensRank );
+    const std::string fusionNote = applyFusionNoted( ing, g, passes.fusion, tierMul, statsOutPtr, lensRank );
 
     // --anchor (EXPERIMENTAL): lexically-anchored graph expansion (byte-identical without the flag).
     if( cfg.anchor )
@@ -342,26 +398,10 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         }
         rw::rowFeaturesStage( rw::RowStage::FileSubject, lensRank );
     }
-    if( leadFused > 0 || nameFused > 0 )
-    {
-        out.mentionNote += nameProseFusionNote( leadFused, nameFused );   // disclosed beside the mention anchor's own note
-    }
-    // LITERAL-SITE + TRACE-FRAME lifts (forliteralrank.h): the definition whose body holds a message the task quotes, and the
-    // in-corpus frames of a traceback the task pastes (folded to one line or not), land just below the top score. Routed path only;
-    // inert (no scan, byte-identical) when the task quotes no multi-word literal and pastes no frame.
-    if( !cfg.noRoute && !cfg.noMentionBoost )
-    {
-        const std::uint32_t lineLifts  = applyLineAnchorLift( ing, task, lensRank );
-        const std::uint32_t frameLifts = applyTraceFrameLift( ing, task, lensRank );
-        const std::uint32_t siteLifts  = applyLiteralSiteLift( ing, task, lensRank );
-        if( lineLifts + frameLifts + siteLifts > 0 )
-        {
-            char nb[ 240 ];
-            rw::formatTo( nb, sizeof( nb ), " [literal anchor: {} definition{} at a linked line + {} traceback frame{} + {} holding a quoted message, lifted below the top score]",
-                          lineLifts, lineLifts == 1 ? "" : "s", frameLifts, frameLifts == 1 ? "" : "s", siteLifts );
-            out.mentionNote += nb;
-        }
-    }
+    out.mentionNote += fusionNote;   // disclosed beside the mention anchor's own note
+    // LINE-ANCHOR + TRACE-FRAME + LITERAL-SITE lifts (forliteralrank.h applyTextAnchorLifts). Routed path only; inert (no scan, byte-identical)
+    // when the task links no line, pastes no frame and quotes no multi-word literal.
+    out.mentionNote += applyTextAnchorLifts( ing, task, lensRank, cfg.noRoute || cfg.noMentionBoost );
     // PATH-FROM-UPSTREAM (forgraphverb.h): `path from A to B` — a caller of A never outranks the path's own rows. Routed path only.
     if( !cfg.noRoute )
     {
@@ -372,15 +412,10 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         rw::rowFeaturesStage( rw::RowStage::PathUpstream, lensRank );
     }
 
-    // GRAPH PULL (forgraphpull.h): a file the call graph couples to the top-ranked files gets a bounded raise of the
-    // lexical score it already has, never above the files that pulled it. Routed path only; RIPWIRE_NO_GRAPH_PULL turns it off.
-    if( graphPull )
+    // GRAPH PULL (forgraphpull.h, applyGraphPullNoted). Routed path only; RIPWIRE_NO_GRAPH_PULL turns it off.
+    if( passes.graphPull )
     {
-        if( const std::optional<GraphPullParams> pull = graphPullParams() )
-        {
-            out.mentionNote += applyGraphPullNoted( ing, g, lensRank, *pull );
-            rw::rowFeaturesStage( rw::RowStage::GraphPull, lensRank );
-        }
+        out.mentionNote += applyGraphPullNoted( ing, g, lensRank );
     }
 
     // r4 sibling lift (EXPERIMENTAL, pre-registered — bench/locbench/results/r4_siblift/PREREG.md): lift the
@@ -423,16 +458,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         }
     }
 
-    // FN-IN-FILE (forinfile.h): each of the top-ranked files raises its next best-matching definitions to a short slot
-    // ladder below its own best row. File order is unchanged by construction; a zero-score definition never moves.
-    if( clsMembers.seeds > 0 )
-    {
-        out.mentionNote += rw::classMemberLiftNote( rw::applyClassMemberLift( ing, lensRank, clsMembers ) );
-    }
-    if( inFile.files > 0 )
-    {
-        out.mentionNote += rw::inFileLiftNote( rw::applyInFileLift( ing, lensRank, inFile ) );
-    }
+    out.mentionNote += applyMemberLaddersNoted( ing, lensRank, passes );   // FN-IN-FILE (forinfile.h)
 
     // B3 co-change prior boost (OPT-IN, EXPERIMENTAL): files that historically change WITH the top seeds get a
     // bounded secondary boost. Inert (byte-identical) without usable git history. Routed path only.
@@ -500,14 +526,8 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
 
     // sprint073 file-evidence prior (filepool.h applyFileEvidencePrior): a bounded file-level term added to
     // every leading row, so a file with several moderate hits is not out-ranked by one sharp hit elsewhere.
-    // Runs LAST so it pools the fully-resolved scores. Conceptual (subtoken+body) route only.
-    if( routeOn && rc.which == LexMode::SubtokenBody )
-    {
-        if( const auto [ priorM, priorPct ] = filePriorParams(); priorM > 0 )
-        {
-            applyFileEvidencePrior( ing, lensRank, priorM, priorPct );
-        }
-    }
+    // Runs LAST so it pools the fully-resolved scores. Conceptual (subtoken+body) route only; {0,0} is a no-op.
+    applyFileEvidencePrior( ing, lensRank, passes.filePrior.first, passes.filePrior.second );
     return out;
 }
 

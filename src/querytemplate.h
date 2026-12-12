@@ -29,8 +29,12 @@
 // query is long AND at least one segment was dropped, so a short or marker-free query ranks byte-for-byte
 // as before. It also refuses to return a remainder too short to be a query.
 
+#include "infra/jsonesc.h"   // isJsonWs — the same four whitespace bytes (space, tab, LF, CR)
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,7 +65,8 @@ struct Segment
 namespace detail
 {
 
-inline bool isSpace( char c ) noexcept { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+using rw::isJsonWs;
+inline bool isSpace( char c ) noexcept { return isJsonWs( c ); }
 inline bool isDigit( char c ) noexcept { return c >= '0' && c <= '9'; }
 
 inline bool atTokenStart( std::string_view t, std::size_t i ) noexcept { return i == 0 || isSpace( t[i - 1] ); }
@@ -102,14 +107,11 @@ inline std::size_t spanEnd( std::string_view t, std::size_t i, std::string_view 
     return e == std::string_view::npos ? t.size() : e + close.size();
 }
 
+// the positions that open a whitespace-separated word
 inline std::size_t wordCount( std::string_view s ) noexcept
 {
-    std::size_t words = 0;
-    for( std::size_t i = 0; i < s.size(); ++i )
-    {
-        words += ( !isSpace( s[i] ) && atTokenStart( s, i ) ) ? 1u : 0u;
-    }
-    return words;
+    return std::size_t( std::ranges::count_if( std::views::iota( std::size_t{ 0 }, s.size() ),
+                                               [ s ]( std::size_t i ) noexcept { return !isSpace( s[i] ) && atTokenStart( s, i ); } ) );
 }
 
 // digits '.' digits — `2.3`, the head of `3.10.12`; counted non-overlapping, left to right.
@@ -298,6 +300,12 @@ inline bool markBoilerplate( std::string_view t, std::vector<Segment>& segs )
 }
 
 } // namespace detail
+
+// The task the rankers read: the stripped text when the pass applied (`stripped` non-empty), else the caller's own bytes.
+inline std::string_view taskAfterStrip( const std::string& stripped, std::string_view raw ) noexcept
+{
+    return stripped.empty() ? raw : std::string_view( stripped );
+}
 
 // The query with its template scaffolding removed, or EMPTY when the pass does not apply (short query, no
 // form segment found, or nothing worth keeping) — the caller then ranks its own bytes unchanged.
