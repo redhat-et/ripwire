@@ -26,6 +26,7 @@
 #include "forowner.h"   // the question's owner (owner-hop's found set) and the one owner body of an explanatory question
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
 #include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
+#include "forclassrows.h"   // CLASS ROWS: a container row in the head yields its slot (RIPWIRE_CLASSROWS, off by default)
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
 #include "formembers.h" // member-names: mem= on the shown owner rows of a compact-route answer
 #include "forslots.h"   // FOR-SLOTS: slots= on the shown initializer rows of a compact-route answer
@@ -203,10 +204,14 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     // it is a full-distribution consumer like --adaptive and --anchor. Routed path only.
     const rw::InFileLiftParams  inFile   = routeOn ? rw::inFileParams() : rw::InFileLiftParams{};
     const rw::ClassMemberParams clsMembers = routeOn ? rw::classMemberParams() : rw::ClassMemberParams{};
+    // CLASS ROWS (forclassrows.h): reads replacements far below the head, so a full-distribution consumer. Subtoken+body route,
+    // long tasks only; OFF unless RIPWIRE_CLASSROWS parses.
+    const rw::ClassRowsParams   classRowsEnv = ( routeOn && rc.which == LexMode::SubtokenBody ) ? rw::classRowsParams() : rw::ClassRowsParams{};
+    const rw::ClassRowsParams   classRows    = task.size() >= classRowsEnv.minChars ? classRowsEnv : rw::ClassRowsParams{};
     // GRAPH PULL multiplies scores below the head, so it is a full-distribution consumer too (a pruned score is not the symbol's score)
     const bool        graphPull    = routeOn && rw::graphPullOn();
     if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && inFile.files == 0 && clsMembers.seeds == 0 && !fusion.on()
-        && !graphPull )
+        && !graphPull && !classRows.on() )
     {
         forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
                                    : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
@@ -507,6 +512,12 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         {
             applyFileEvidencePrior( ing, lensRank, priorM, priorPct );
         }
+    }
+    // CLASS ROWS (forclassrows.h): runs LAST, on the final order — a container row in the head yields its slot to a definition
+    // of the same file and stays in the answer just below the head; file order unchanged; disclosed in the note when it fires.
+    if( classRows.on() )
+    {
+        out.mentionNote += rw::classRowsNote( rw::applyClassRows( ing, lensRank, classRows ), classRows );
     }
     return out;
 }

@@ -405,6 +405,7 @@ for _g in \
     churnjoincheck \
     churnjsonstampcheck \
     classbudgetcheck \
+    classrowscheck \
     claudeconfigdircheck \
     clicheck \
     clierrorreplaycheck \
