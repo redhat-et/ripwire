@@ -421,6 +421,7 @@ for _g in \
     cloneoperandcheck \
     clonepersistcheck \
     clonesimcheck \
+    clonesqdfloorcheck \
     clsrecvcheck \
     cochangebacktestcheck \
     cochangeboostcheck \

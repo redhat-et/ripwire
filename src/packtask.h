@@ -2485,7 +2485,7 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     if( !in.cloneMember )
     {
         ownClone.assign( ing.symbols.size(), 0u );
-        for( const CloneGroup& cg : findClones( ing, 40 ) )
+        for( const CloneGroup& cg : findClones( ing, kCloneMarkMinTokens ) )
         {
             for( NodeId m : cg.members )
             {
