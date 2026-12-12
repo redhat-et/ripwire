@@ -38,6 +38,13 @@
 #                   position clears a default-bounds rfind, a default-bounds guard does not clear find( ':', 1 ) (twin);
 #                   `n && n-- > 0` (twin unguarded; `!n &&` is a positive); an unsigned declaration in a block or a for-init
 #                   that ENDED before the decrement (twins decrement inside it).
+#   §3c FLOORS 0.7.3 (the three limits #1030's CR replies stated), each with negatives + twins and near-miss positives:
+#                   (1) unsigned-wrap reads an earlier zero guard that leaves (`if( n == 0 ) { return; }`, `if( !n ) continue;`,
+#                   a block ending in throw); still reported: the counter reassigned between, a guard on another variable, one
+#                   in a sibling block, one before a loop condition, a zero branch that does not leave. (2) npos-wrap compares
+#                   start positions: find( ':', a ) clears find( ':', a ), not find( ':', b ). (3) unsigned-wrap's scope walk
+#                   skips a lambda head with mutable / noexcept( … ) / an attribute / a trailing `-> T`; the outer unsigned
+#                   parameter past such a lambda still reports.
 #   §4 ENUMERATIONS — the three facet names in --help (the defect-shape list and the --ack-only list) and in the compact
 #                   legend's defect= row; --ack-only=NAME selects each; the full legend carries each facet's reading.
 #   §5 GATING     — npos-wrap and unsigned-wrap rows in a changed function carry gating="1" whatever their origin and are
@@ -794,6 +801,241 @@ int forShadowT( int n )
     return n;
 }
 EOF
+# ── §3c FLOORS 0.7.3 (NPOS-SCANNER-FLOORS-073): the three limits #1030's CR replies stated, each closed with arms ──────────────
+# unsigned-wrap, floor 1: an earlier zero guard that LEAVES clears the decrement — a braced `if( n == 0 ) { return; }` (n_uguard),
+# a braceless `if( !n ) continue;` in a loop body (n_unot), `if( 0 == n ) { …; throw …; }` (n_uthrow); each twin drops the guard
+cat >"$WORK/nw/src/n_uguard.cpp" <<'EOF'
+#include <cstddef>
+bool takeOne( std::size_t n )
+{
+    if( n == 0 )
+    {
+        return false;
+    }
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/t_uguard.cpp" <<'EOF'
+#include <cstddef>
+bool takeOneT( std::size_t n )
+{
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/n_unot.cpp" <<'EOF'
+unsigned countOnes( const unsigned* v, unsigned count )
+{
+    unsigned ones = 0;
+    for( unsigned i = 0; i < count; ++i )
+    {
+        unsigned n = v[i];
+        if( !n )
+            continue;
+        if( n-- == 0 )
+        {
+            ++ones;
+        }
+    }
+    return ones;
+}
+EOF
+cat >"$WORK/nw/src/t_unot.cpp" <<'EOF'
+unsigned countOnesT( const unsigned* v, unsigned count )
+{
+    unsigned ones = 0;
+    for( unsigned i = 0; i < count; ++i )
+    {
+        unsigned n = v[i];
+        if( n-- == 0 )
+        {
+            ++ones;
+        }
+    }
+    return ones;
+}
+EOF
+cat >"$WORK/nw/src/n_uthrow.cpp" <<'EOF'
+#include <cstdint>
+#include <stdexcept>
+std::uint32_t lastSlot( std::uint32_t n, int& misses )
+{
+    if( 0 == n )
+    {
+        ++misses;
+        throw std::out_of_range( "empty" );
+    }
+    return n-- == 0 ? 0u : n;
+}
+EOF
+cat >"$WORK/nw/src/t_uthrow.cpp" <<'EOF'
+#include <cstdint>
+#include <stdexcept>
+std::uint32_t lastSlotT( std::uint32_t n, int& misses )
+{
+    return n-- == 0 ? 0u : n;
+}
+EOF
+# unsigned-wrap, floor 1 near-misses that must STILL report: the counter reassigned between guard and decrement, a guard on a
+# different variable, a guard in a sibling block, a guard before a loop condition (the loop decrements again past zero), and a
+# zero branch that does not leave
+cat >"$WORK/nw/src/p_ureassign.cpp" <<'EOF'
+#include <cstddef>
+bool reassigned( std::size_t n, std::size_t m )
+{
+    if( n == 0 )
+    {
+        return false;
+    }
+    n = m;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_uother.cpp" <<'EOF'
+#include <cstddef>
+bool otherGuard( std::size_t n, std::size_t m )
+{
+    if( m == 0 )
+    {
+        return false;
+    }
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_usibling.cpp" <<'EOF'
+#include <cstddef>
+bool siblingGuard( std::size_t n, bool strict )
+{
+    if( strict )
+    {
+        if( n == 0 )
+        {
+            return false;
+        }
+    }
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_uloop.cpp" <<'EOF'
+#include <cstddef>
+std::size_t drainAll( std::size_t n )
+{
+    std::size_t steps = 0;
+    if( n == 0 )
+    {
+        return 0;
+    }
+    while( n-- > 0 )
+    {
+        ++steps;
+    }
+    return steps;
+}
+EOF
+cat >"$WORK/nw/src/p_unoleave.cpp" <<'EOF'
+#include <cstddef>
+bool noLeave( std::size_t n, int& misses )
+{
+    if( n == 0 )
+    {
+        ++misses;
+    }
+    return n-- > 0;
+}
+EOF
+# npos-wrap, floor 2: a guard clears a site with a start position only when the two starts are the same expression. The negative
+# tests find( ':', a ) and adds to find( ':', a ); its twin drops the guard; the near-miss tests find( ':', a ) and adds to
+# find( ':', b ), which must report
+cat >"$WORK/nw/src/n_startpos.cpp" <<'EOF'
+#include <string>
+std::size_t sameStart( const std::string& s, std::size_t a )
+{
+    if( s.find( ':', a ) == std::string::npos )
+    {
+        return 0;
+    }
+    return s.find( ':', a ) + 1;
+}
+EOF
+cat >"$WORK/nw/src/t_startpos.cpp" <<'EOF'
+#include <string>
+std::size_t sameStartT( const std::string& s, std::size_t a )
+{
+    return s.find( ':', a ) + 1;
+}
+EOF
+cat >"$WORK/nw/src/p_startpos.cpp" <<'EOF'
+#include <string>
+std::size_t otherStart( const std::string& s, std::size_t a, std::size_t b )
+{
+    if( s.find( ':', a ) == std::string::npos )
+    {
+        return 0;
+    }
+    return s.find( ':', b ) + 1;
+}
+EOF
+# unsigned-wrap, floor 3: a lambda whose head carries `mutable`, `noexcept( … )` with an attribute, or a trailing `-> T` ended
+# before the decrement, so its unsigned parameter does not name the int counter; each twin decrements inside that lambda. The
+# near-miss keeps the outer unsigned parameter in scope past such a lambda (the skip stops at the lambda's own parameters)
+cat >"$WORK/nw/src/n_ulmut.cpp" <<'EOF'
+int lambdaMutable( int n )
+{
+    auto f = [ & ]( unsigned n ) mutable { return n; };
+    (void)f;
+    return n-- == 0 ? 1 : 0;
+}
+EOF
+cat >"$WORK/nw/src/t_ulmut.cpp" <<'EOF'
+int lambdaMutableT( int n )
+{
+    auto f = [ & ]( unsigned n ) mutable { return n-- == 0; };
+    (void)f;
+    return n;
+}
+EOF
+cat >"$WORK/nw/src/n_ulnoex.cpp" <<'EOF'
+int lambdaNoexcept( int n )
+{
+    auto f = []( unsigned n ) noexcept( true ) [[nodiscard]] { return n; };
+    (void)f;
+    return n-- == 0 ? 1 : 0;
+}
+EOF
+cat >"$WORK/nw/src/t_ulnoex.cpp" <<'EOF'
+int lambdaNoexceptT( int n )
+{
+    auto f = []( unsigned n ) noexcept( true ) [[nodiscard]] { return n-- == 0; };
+    (void)f;
+    return n;
+}
+EOF
+cat >"$WORK/nw/src/n_ulret.cpp" <<'EOF'
+#include <vector>
+int lambdaReturns( int n )
+{
+    auto f = []( unsigned n ) -> std::vector<int>::size_type { return n; };
+    (void)f;
+    return n-- == 0 ? 1 : 0;
+}
+EOF
+cat >"$WORK/nw/src/t_ulret.cpp" <<'EOF'
+#include <vector>
+int lambdaReturnsT( int n )
+{
+    auto f = []( unsigned n ) -> std::vector<int>::size_type { return n-- == 0; };
+    (void)f;
+    return n;
+}
+EOF
+cat >"$WORK/nw/src/p_ulouter.cpp" <<'EOF'
+#include <cstddef>
+std::size_t outerKept( std::size_t n )
+{
+    auto f = [ & ]( int k ) mutable noexcept -> decltype( k ) { return k; };
+    (void)f;
+    return n-- == 0 ? 1u : 0u;
+}
+EOF
 # §6c: the initializer edit (initedit.cpp keeps its one decrement; initedit2.cpp gains a second one alike)
 cat >"$WORK/nw/src/initedit.cpp" <<'EOF'
 #include <cstddef>
@@ -883,12 +1125,12 @@ COMPACT_OUT="$QD_OUT"
 NWRAP="$( nw_rows | grep -c "defect=\"$WRAP\"" )"
 NSTORED="$( nw_rows | grep -c "defect=\"$STORED\"" )"
 NUWRAP="$( nw_rows | grep -c "defect=\"$UWRAP\"" )"
-if [ "$NWRAP" -ge 19 ]; then ok "§0 the run printed $NWRAP $WRAP rows (want >= 19: 7 positives + 12 twins)"
-else no "§0 the run printed $NWRAP $WRAP rows, want >= 19 — the scan judged (almost) nothing"; fi
+if [ "$NWRAP" -ge 21 ]; then ok "§0 the run printed $NWRAP $WRAP rows (want >= 21: 8 positives + 13 twins)"
+else no "§0 the run printed $NWRAP $WRAP rows, want >= 21 — the scan judged (almost) nothing"; fi
 if [ "$NSTORED" -ge 4 ]; then ok "§0 the run printed $NSTORED $STORED rows (want >= 4: 2 positives + 2 twins)"
 else no "§0 the run printed $NSTORED $STORED rows, want >= 4"; fi
-if [ "$NUWRAP" -ge 12 ]; then ok "§0 the run printed $NUWRAP $UWRAP rows (want >= 12: 5 positives + 6 twins + §6c's twin)"
-else no "§0 the run printed $NUWRAP $UWRAP rows, want >= 12 — the scan judged (almost) nothing"; fi
+if [ "$NUWRAP" -ge 24 ]; then ok "§0 the run printed $NUWRAP $UWRAP rows (want >= 24: 11 positives + 12 twins + §6c's twin)"
+else no "§0 the run printed $NUWRAP $UWRAP rows, want >= 24 — the scan judged (almost) nothing"; fi
 
 # §1
 nw_has "§1 #987's pre-fix line, verbatim, in a new function" "$WRAP" p_987
@@ -904,6 +1146,13 @@ nw_has "§1U n-- == 0 on an unsigned parameter" "$UWRAP" p_ueq
 nw_has "§1U unsigned long long, 0u" "$UWRAP" p_ull
 nw_has "§1U added to a function that existed at the baseline" "$UWRAP" keptu
 nw_has "§1U !n && n-- == 0: a test that lets only zero through is no guard" "$UWRAP" p_unot
+nw_has "§3c floor 1: the counter reassigned between the zero guard and the decrement" "$UWRAP" p_ureassign
+nw_has "§3c floor 1: the zero guard tests a different variable" "$UWRAP" p_uother
+nw_has "§3c floor 1: the zero guard sits in a sibling block" "$UWRAP" p_usibling
+nw_has "§3c floor 1: a zero guard before a loop condition (the loop decrements past zero again)" "$UWRAP" p_uloop
+nw_has "§3c floor 1: the zero branch does not leave" "$UWRAP" p_unoleave
+nw_has "§3c floor 2: the guard's start position (a) is not the site's (b)" "$WRAP" p_startpos
+nw_has "§3c floor 3: the outer unsigned parameter stays in scope past a lambda with specifiers" "$UWRAP" p_ulouter
 R05F="$( nw_row "$UWRAP" p_05f )"
 if printf '%s' "$R05F" | grep -q 'p="src/p_05f.cpp:7"'; then ok "§1U the row names the site's line (p=src/p_05f.cpp:7)"
 else no "§1U the row does not name the site's line: ${R05F:-<no row>}"; fi
@@ -935,8 +1184,15 @@ nw_pair n_bounds   t_bounds   "$WRAP"   "a guard with a start position proves th
 nw_pair n_uand     t_uand     "$UWRAP"  "n && keeps zero from the decrement"
 nw_pair n_ublock   t_ublock   "$UWRAP"  "the unsigned declaration's block ended before the decrement"
 nw_pair n_ufor     t_ufor     "$UWRAP"  "the for-init's unsigned counter is out of scope after its loop"
-if [ "$PAIRS" = 21 ]; then ok "§3 all 21 negatives silent beside a firing twin"
-else no "§3 $PAIRS of 21 negatives silent beside a firing twin (zero means nothing was judged)"; fi
+nw_pair n_uguard   t_uguard   "$UWRAP"  "an earlier if( n == 0 ) { return …; } leaves on zero"
+nw_pair n_unot     t_unot     "$UWRAP"  "an earlier braceless if( !n ) continue; in the same loop body"
+nw_pair n_uthrow   t_uthrow   "$UWRAP"  "an earlier if( 0 == n ) block that ends in throw"
+nw_pair n_startpos t_startpos "$WRAP"   "the guard's start position is the site's, token for token"
+nw_pair n_ulmut    t_ulmut    "$UWRAP"  "a mutable lambda's unsigned parameter is out of scope after its body"
+nw_pair n_ulnoex   t_ulnoex   "$UWRAP"  "a noexcept( true ) [[nodiscard]] lambda's unsigned parameter is out of scope after its body"
+nw_pair n_ulret    t_ulret    "$UWRAP"  "a lambda with a trailing -> T: its unsigned parameter is out of scope after its body"
+if [ "$PAIRS" = 28 ]; then ok "§3 all 28 negatives silent beside a firing twin"
+else no "§3 $PAIRS of 28 negatives silent beside a firing twin (zero means nothing was judged)"; fi
 
 # §5 GATING
 G987="$( nw_row "$WRAP" p_987 )"

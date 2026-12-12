@@ -5772,7 +5772,11 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // p + K` untested) and unsigned-wrap (`n-- > 0` / `n-- == 0` on an unsigned counter). A v53 blob holds none of them, so a head scan
 // would read every existing one as added. Facets 10-12 fit the four facet bits: no site value moves, kLegacyFacetMasks is
 // unchanged. Bumped 53 -> 54. kParserVer stays: no extraction change.
-constexpr std::uint32_t kQSnapCacheScheme = 54;
+// v55 (2026-12-12, lane NPOS-SCANNER-FLOORS-073) — no blob shape change; the npos-wrap and unsigned-wrap SITE SETS moved. npos-wrap
+// compares two start positions (find( c, a ) no longer clears find( c, b )), so sites a v54 blob left out are now in; unsigned-wrap
+// reads an earlier `if( n == 0 ) return;` guard and a lambda's specifiers in its scope walk, so sites a v54 blob holds are now
+// out. A v54 blob served here would read the first as added and miss the second's removal. Bumped 54 -> 55.
+constexpr std::uint32_t kQSnapCacheScheme = 55;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,
