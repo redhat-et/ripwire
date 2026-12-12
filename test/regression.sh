@@ -577,6 +577,7 @@ for _g in \
     fieldidcheck \
     fieldnarrowcheck \
     fieldusescheck \
+    filepriormincheck \
     filerootcheck \
     fileselectorrefusecheck \
     filesetcheck \
