@@ -608,6 +608,7 @@ for _g in \
     forctorhopcheck \
     fordeclrowcheck \
     fordecltwincheck \
+    fordefdeclcheck \
     fordemoteallcheck \
     fordisclosurecheck \
     fordispatchhopcheck \

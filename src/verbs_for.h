@@ -27,6 +27,7 @@
 #include "forowner.h"   // the question's owner (owner-hop's found set) and the one owner body of an explanatory question
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
 #include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
+#include "fordefdecl.h" // DEFINITION INHERITS DECLARATION: a C-family definition takes its twin header declaration's score (RIPWIRE_DEFDECL=0 off)
 #include "formultigold.h" // MULTI-GOLD: a top file with several close definitions leads the list with them (RIPWIRE_MULTIGOLD)
 #include "forclassrows.h"   // CLASS ROWS: a container row in the head yields its slot (RIPWIRE_CLASSROWS, off by default)
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
@@ -140,9 +141,10 @@ struct RoutedRankPasses
     rw::InFileLiftParams                inFile;            // FN-IN-FILE (forinfile.h): the top files' next definitions (off by default)
     rw::ClassMemberParams               clsMembers;        // FN-IN-FILE (forinfile.h): a top type row's member functions
     bool                                graphPull = false; // GRAPH PULL (forgraphpull.h)
+    bool                                defDecl   = false; // DEFINITION INHERITS DECLARATION (fordefdecl.h): the prose route
     std::pair<std::size_t, std::size_t> filePrior { 0, 0 };   // FILE-EVIDENCE PRIOR (filepool.h): the prose route; {0,0} = off
 
-    bool needsFullDistribution() const noexcept { return inFile.files > 0 || clsMembers.seeds > 0 || fusion.on() || graphPull; }
+    bool needsFullDistribution() const noexcept { return inFile.files > 0 || clsMembers.seeds > 0 || fusion.on() || graphPull || defDecl; }
 };
 
 inline RoutedRankPasses routedRankPassesFor( bool routeOn, bool proseRoute, std::string_view task )
@@ -156,6 +158,7 @@ inline RoutedRankPasses routedRankPassesFor( bool routeOn, bool proseRoute, std:
     {
         p.fusion    = rw::nameProseFusionFor( task );
         p.filePrior = rw::filePriorParams();
+        p.defDecl   = rw::defDeclOn();
     }
     p.inFile     = rw::inFileParams();
     p.clsMembers = rw::classMemberParams();
@@ -376,6 +379,13 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         out.maxLexicalScore = maxScoreUndoingTier( lensRank, tierMul );
     }
 
+    // DEFINITION INHERITS DECLARATION (fordefdecl.h): after the R4 capture (the honesty signal reads the raw evidence) and before
+    // fusion and the mention anchor — it corrects which half of a C-family declaration/definition pair carries the evidence.
+    const rw::DefDeclInfo defDecl     = passes.defDecl ? rw::applyDefinitionInheritsDeclaration( ing, lensRank, &tierMul ) : rw::DefDeclInfo{};
+    const std::string     defDeclNote = defDecl.symbolCount == 0 ? std::string{}
+                                      : liftedSymbolsNote( "definition-declaration lift: raised", defDecl.symbolCount, defDecl.fileCount, "source file",
+                                                           " to just above the same-name declaration in the twin header (RIPWIRE_DEFDECL=0 turns it off)" );
+
     // NAME-PROSE FUSION (rankfusion.h): after the R4 capture above (the honesty signal reads the prose evidence alone) and before
     // the mention anchor, whose ceiling is then the fused top score.
     const std::string fusionNote = applyFusionNoted( ing, g, passes.fusion, tierMul, statsOutPtr, lensRank );
@@ -412,6 +422,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         }
         rw::rowFeaturesStage( rw::RowStage::FileSubject, lensRank );
     }
+    out.mentionNote += defDeclNote;  // disclosed beside the mention anchor's own note, as fusion's is
     out.mentionNote += fusionNote;   // disclosed beside the mention anchor's own note
     // LINE-ANCHOR + TRACE-FRAME + LITERAL-SITE lifts (forliteralrank.h applyTextAnchorLifts). Routed path only; inert (no scan, byte-identical)
     // when the task links no line, pastes no frame and quotes no multi-word literal.

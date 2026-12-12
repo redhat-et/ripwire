@@ -495,7 +495,11 @@ w(out + "/goiface/src/packer.go", "package packer\n\ntype Packer interface {\n\t
 w(out + "/tsabs/src/printer.ts", 'export abstract class Base {\n  /** print: the html printer prints a document as html */\n  abstract print(doc: string): string;\n}\nexport class Out extends Base {\n  print(d: string): string {\n    return "<p>" + d + "</p>";\n  }\n}\n')
 PY
 python3 "$TMP/gen.py" "$TMP/rt" || { echo "the runtime-root generator failed"; exit 2; }
-rrun(){ local r="$1"; shift; "$BIN" "$TMP/rt/$r" --cache="$TMP/rt.$r.cache" "$@" 2>/dev/null; }   # one cache per runtime root
+# DEFINITION INHERITS DECLARATION (fordefdecl.h; test/fordefdeclcheck.sh owns it): src/forge.cc is src/forge.h's twin, so by default
+# Forge::Assemble's out-of-line body takes its declaration's score and sits in the head tier beside it — the shape the C++
+# member-owner arms (Q1 cpp / common / other, D5/R3 C++) need ABSENT. Those roots run with the lift off; every other root is untouched.
+rrun(){ local r="$1" off=""; shift; case "$r" in cpp|common|other) off="RIPWIRE_DEFDECL=0";; esac
+        env $off "$BIN" "$TMP/rt/$r" --cache="$TMP/rt.$r.cache" "$@" 2>/dev/null; }   # one cache per runtime root
 
 T_D="How does the JWT middleware verify a token?"
 # D8 re-pinned (LP1, rule 4): the premise is "the CLASS Stylesheet outranks its method apply" (so a slot that let a class own
