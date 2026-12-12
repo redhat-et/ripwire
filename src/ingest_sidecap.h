@@ -1776,21 +1776,60 @@ struct MemberMacroReparse
 {
     macroreparse::ScanScratch            scan;
     std::vector<macroreparse::BlankSpan> spans;
+    std::vector<macroreparse::BlankSpan> headSpans;   // class-head macros found (src/classheadmacro.h); blanked in every re-parse
     std::string                          blanked;
-    bool                                 captureValueUses = false;
+    bool                                 isHeadBlankAdopted = false;   // the adopted tree was parsed with headSpans blanked
+    bool                                 captureValueUses   = false;
 };
+
+// THE CLASS-HEAD MACRO BLANK (src/classheadmacro.h; gate test/exportmacrocheck.sh). Runs on EVERY C-family file, clean or
+// not — the `class LIB_API Name {` misreading is usually error-free. Blank the head macros, re-parse, and swap `tree` for
+// the copy's parse unless it holds MORE error bytes than the first (work.isHeadBlankAdopted). The member-macro pass below
+// blanks its invocations on top of the same head macros, adopted or not: a class body the head blank opens can expose a
+// member-macro derailment that only the two blanks together repair. Not counted in FileHealth::macroBlanked: that gauge
+// discloses a REPAIRED derailment, and this is the reading the preprocessor gives.
+inline FileHealth adoptClassHeadMacroReparse( TSParser* parser, std::string_view bytes, TreeGuard& tree, MemberMacroReparse& work, const FileHealth& first )
+{
+    macroreparse::findClassHeadMacros( bytes, work.headSpans );
+    if( work.headSpans.empty() )
+    {
+        return first;
+    }
+    PROFILE_SCOPE_DESCRIBE( "ingest/extractFile: class-head macro re-parse" );
+    macroreparse::blankInvocations( bytes, work.headSpans, work.blanked );
+    TreeGuard second( parseTree( parser, work.blanked ) );
+    if( second.get() == nullptr )
+    {
+        return first;
+    }
+    const FileHealth reparsed = measureFileHealth( ts_tree_root_node( second.get() ), bytes );
+    if( reparsed.errBytes > first.errBytes )
+    {
+        return first;
+    }
+    work.isHeadBlankAdopted = true;
+    tree                    = std::move( second );
+    return reparsed;
+}
 
 // §L1 health of the parse this file's symbols will come from. For a C-family file whose FIRST parse holds error bytes,
 // try the re-parse with its semicolon-less member macro invocations blanked (for a Rust file: its precise-capturing
 // `use<..>` bounds, src/rustusebounds.h, counted in useBoundsBlanked instead), and swap `tree` for it only when
 // macroreparse::adoptsReparse says it holds strictly fewer error bytes. The returned health then describes the ADOPTED
 // tree (errNodes/errBytes measured on it, wsBytes on the original bytes) and carries macroBlanked; otherwise it is the
-// first parse's, byte for byte what measureFileHealth always returned. A clean first parse pays one comparison.
+// first parse's, byte for byte what measureFileHealth always returned. A clean first parse pays one comparison, and a
+// C-family one also the class-head scan (one linear lex, adoptClassHeadMacroReparse) and, only when it names a head, a parse.
 inline FileHealth measureHealthAdoptingMemberMacroReparse( TSParser* parser, Lang lang, std::string_view bytes, TreeGuard& tree, MemberMacroReparse& work )
 {
-    const FileHealth first = measureFileHealth( ts_tree_root_node( tree.get() ), bytes );
+    FileHealth first = measureFileHealth( ts_tree_root_node( tree.get() ), bytes );
     work.spans.clear();
+    work.headSpans.clear();
+    work.isHeadBlankAdopted = false;
     const bool isRust = rustusebounds::isUseBoundsReparseLang( lang );   // the Rust layer (src/rustusebounds.h): use<..> bounds
+    if( !isRust && langFacts( lang ).macroReparse )
+    {
+        first = adoptClassHeadMacroReparse( parser, bytes, tree, work, first );   // the "first" parse from here on
+    }
     if( first.errBytes == 0 || ( !isRust && !langFacts( lang ).macroReparse ) )
     {
         return first;
@@ -1808,7 +1847,8 @@ inline FileHealth measureHealthAdoptingMemberMacroReparse( TSParser* parser, Lan
         return first;
     }
     PROFILE_SCOPE_DESCRIBE( "ingest/extractFile: blank-and-re-parse" );
-    macroreparse::blankInvocations( bytes, work.spans, work.blanked );
+    macroreparse::blankInvocations( bytes, work.headSpans, work.blanked );   // the class-head macros (none outside C-family)
+    macroreparse::blankSpansInPlace( work.blanked, work.spans );
     TreeGuard  second( parseTree( parser, work.blanked ) );
     FileHealth reparsed = second.get() != nullptr ? measureFileHealth( ts_tree_root_node( second.get() ), bytes ) : first;
     if( second.get() == nullptr || !macroreparse::adoptsReparse( first.errBytes, reparsed.errBytes ) )
@@ -1817,7 +1857,8 @@ inline FileHealth measureHealthAdoptingMemberMacroReparse( TSParser* parser, Lan
         return first;
     }
     ( isRust ? reparsed.useBoundsBlanked : reparsed.macroBlanked ) = std::uint32_t( work.spans.size() );
-    tree = std::move( second );
+    work.isHeadBlankAdopted = !work.headSpans.empty();
+    tree                    = std::move( second );
     return reparsed;
 }
 
@@ -1834,7 +1875,7 @@ inline void appendBlankedMacroUses( const MemberMacroReparse& work, Lang lang, s
         return;
     }
     const std::size_t firstRefOfFile = refs.size();   // #72 follow-up: dropPreprocDead's window
-    for( const macroreparse::BlankSpan& span : work.spans )
+    const auto        appendUse      = [ & ]( const macroreparse::BlankSpan& span )
     {
         RawRef use;
         use.fileId    = fileId;
@@ -1845,7 +1886,12 @@ inline void appendBlankedMacroUses( const MemberMacroReparse& work, Lang lang, s
         use.valueUse  = true;   // ONE-PARSE: a rich-family row (dropRichOnlyFacts)
         use.name      = std::string( bytes.substr( span.startByte, span.nameEndByte - span.startByte ) );
         refs.push_back( std::move( use ) );
+    };
+    if( work.isHeadBlankAdopted )
+    {
+        std::ranges::for_each( work.headSpans, appendUse );   // a class-head macro is a use of its name too (classheadmacro.h)
     }
+    std::ranges::for_each( work.spans, appendUse );
     dropPreprocDead( refs, firstRefOfFile, ppDead, refSiteByte );   // #72 follow-up: a macro invoked inside `#if 0` is not invoked
 }
 
