@@ -6461,9 +6461,9 @@ Replayed on the 20 merges before 8861b0d4d (range form, tangle kind only; record
 leaves the function no worse (or acks it).
 
 The first ten each target a failure mode measured in the literature; `placeholder` (added 0.6.7) is an
-honesty check on "done" — a stub or TODO the change added — and never gates. `defect-shape` carries nine
+honesty check on "done" — a stub or TODO the change added — and never gates. `defect-shape` carries eleven
 facets in `defect=` (`format-arity`, `utf8-cut`, `dedup-first`, `vacuous-assert`, `unchecked-status`, `unhandled-arm`,
-`zero-evidence`, `count-drift`, `silent-cap`), shapes this project's own
+`zero-evidence`, `count-drift`, `borrowed-verdict`, `silent-cap`, `status-unread`), shapes this project's own
 code review kept finding; only `format-arity` gates, and on any origin (new-symbol rows never gate, except
 defect-shape format-arity, a new function at the ceiling (QD-ENTRY-CEILING) and a tangled new function (TANGLE-GATE-B)). Measured (2026-10-07): recall 7/8 on the eight review findings it was built
 from; with every site treated as new, 0 format-arity false positives on this tree (1,330 literal-format calls),
@@ -6658,6 +6658,54 @@ output.
 
 The verb reports only what a change made *worse*, against git HEAD. `--quality-ack` records a
 reviewed exception; `--ack-only=KIND` scopes it.
+
+### QD-STATUS-UNREAD (2026-12-11, #876): the `status-unread` facet, measured
+
+`status-unread` (Bash test scripts, always `sev="minor"`, never gates) is the half of vacuous-assert that vacuous-assert cannot see.
+vacuous-assert asks what a run that failed leaves behind (nothing, which an absence arm passes). This asks what a run that printed the
+line the arm wants and then crashed leaves behind: the line, which a presence arm passes. The site is a capture `x=$( cmd )` of a
+command under test whose exit status nothing reads (the exit-status matcher decides, `src/shstatus.h`, held equal to
+`test/lib/exitstatus.py` by `gateexitcheck` H4: no `rc=$?` that is tested, no `||`, no `if` around it, no `set -e`), and a later judgment
+that fails on the empty text and names what must be there: a `grep -q` without `-v`, a `[ "$x" = LITERAL ]`, a `case` with a specific
+accepting arm. The row's `p=` is the judgment's line (the capture is usually the line above it). Not a row: a negative arm (`grep -qv`,
+`[ -z ]`, `!=` a literal, an absence, a `case` whose only passing arm is `*)`), a bare `[ -n ]` (the premise zero-evidence asks for), a
+command the matcher does not call under test (`jq`, `python3 script.py`, `ls`), a judgment that also reads a producer whose status is
+read, an `rc=$?` taken and never compared (the unread-rc shape owns that statement), and a line vacuous-assert or zero-evidence already
+names (one line, one row). A one-line `&& ok || no` over an unread capture is two defects and gets both rows.
+
+**Provenance.** Measured on an Apple M2 Pro (16 GB), binary `0.7.1-dev.8+g633c6927f.dirty` (the lane on main 633c6927f). Two instruments:
+the product, `ripwire . --quality-delta --no-cache`, run on the 1,142 `test/**/*.sh` of main 633c6927f copied into a fresh git repo and
+committed as one change over a one-file seed commit, so every site is new; and a standalone driver that compiles `src/defectshape.h` and
+prints every site (lane tooling, not in this repository). They print the same 2,356 sites. The other Bash facets' sites are
+byte-identical to main's binary on the same files (vacuous-assert 1,038 sites in 406 rows, zero-evidence 11 in 9, borrowed-verdict 32
+in 15; unhandled-arm's 10 rows by the product), so the facet adds rows and moves none.
+
+**Precision.** 2,356 sites in 316 rows over 295 of the 1,142 scripts. Every label below is a read of the capture, the arm and any helper
+function between them; "real" means every claim of the legend holds (the matcher reads the status as unread, the run is the binary
+under test, the arm fails on an empty answer and passes on a partial one). It does not mean the fix is cheap.
+
+| round | rule | sample | real | false | false class |
+| --- | --- | --- | --- | --- | --- |
+| 1 | any command spelled through a variable or a path counts as a run | 60 seeded (876) of 2,470 | 60 | 0 | none found by the sample (it labelled two `python3 "$COVSCRIPT"` sites real); a census of the command each of the 2,470 sites reads then showed 105 (4 %) read `$JQ`, `python3 "$X.py"` or `perl`, tools the test uses and does not test |
+| 2 | only the matcher's kinds (binary, harness, proven wrapper) | 60 seeded (877) of 2,365 | 59 | 1 | a `case` whose only claim is an empty-arm premise beside an absence (`situshapecheck.sh:634`) |
+| 3 | a `case` needs a specific accepting arm | 40 seeded (879) of 2,356, fresh, unused for any rule | 40 | 0 | none |
+
+Shipped at **40 of 40** on the fresh sample and 99 of 99 on the two samples read under the final rule (Wilson 95 % lower bounds 0.91 and
+0.96). The rule changes of rounds 2 and 3 were taken from the rounds before them, so only round 3's sample is held out; the first
+two are shown because they are where the false classes came from. Of the 99, 5 judge an expected refusal's message or an exit the
+run makes 0 or 2 by design (`--quality-delta` gating): the status really is unread, and reading it takes a test for one code, not
+`|| exit 1`, so those rows are real and dearer to fix. The runs the 2,360 judgments behind those sites read are the binary itself (1,121) and proven wrappers of it (1,323: `run`, `rw`, `route`, `mcp_text` and the like).
+
+**Recall.** The three CodeRabbit findings #876 cites (#808 `test/shellnestcheck.sh:82`, #819 `test/cachesplitcheck.sh:126`, #825
+`test/recordfirstcheck.sh:75`, each read at its reviewed commit) are **not found**: 0 of 3, and 0 rows on their fix commits. All three keep
+the run's output in a FILE (`cmd >"$out" 2>"$out.err"`, then a `grep`, `cmp` or `[ -s ]` on the file) and none is an `x=$( cmd )` capture, which is
+the shape the issue specifies and this facet reads. The same defect through a redirected file, a pipe straight into the arm or an
+inline `$( )` in the test is a stated floor, not a verdict; reading a redirected file means following a run through a function
+whose status is its caller's (`run(){ ( cd "$1" && "$BIN" . >"$2" ); }`), which the capture rule does not do. The fixtures in
+`test/defectshapecheck.sh` 4h pin the capture shapes (12 positives, 21 twin-checked negatives, the fix and the ack).
+
+**Cost.** One more judgment walk per Bash judgment. The whole `--quality-delta --no-cache` run over the 1,142 scripts takes a median
+5.7 s against 5.2 s on main's binary (five runs each, alternating: 5.1 to 6.2 s against 4.9 to 5.6 s, so the difference sits inside the spread).
 
 ### error-masking widened: log-only and rethrow-only (0.6.7) — hand-labelled precision, and which shapes gate
 
