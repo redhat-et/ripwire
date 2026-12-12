@@ -105,6 +105,14 @@ PY
 "$BIN" docdemotefix --for="$BUGQ" --no-route --format=candidates --no-cache >"$TMP/noroute.xml" 2>/dev/null
 "$BIN" docdemotefix --for="$BUGQ"     --no-cache >"$TMP/bugfor.xml"    2>/dev/null
 "$BIN" docdemotefix --for="$TRACEQ"   --no-cache >"$TMP/tracefor.xml"  2>/dev/null
+# RE-PIN 2026-12-12 b (sprint073r4 order triage; rule 4): docdemotegolden_for.xml 6435 -> 6609 B (est_tokens "2574" -> "2644"), two
+# changes. (1) The file-evidence prior now pools CODE rows only (src/filepool.h: a doc unit takes no window slot, pool or gain), so
+# the doc-row reorder recorded in the re-pin below is undone: r=8..12 are the bug-report template's two rows, then CHANGELOG.md's
+# (Unreleased at r=10, the other two as demote pointers r=11/12) — the pre-prior doc order; r=1..7 unchanged; margin_pct stays 91.
+# (2) The mention note says only what the answer keeps (5c7429019): "mention anchor: 0 files + 0 symbols named in the task; stem
+# lift: 1 file + 1 symbols ...", the stem lift no longer counted as a named anchor. Mechanically: the same call under
+# RIPWIRE_STEMTOK=0 RIPWIRE_CLSMEM=0 RIPWIRE_NO_FILE_PRIOR=1 is the pre-sprint golden (9ad1e9224^) byte for byte, and under
+# RIPWIRE_STEMTOK=0 RIPWIRE_CLSMEM=0 alone it differs from it in margin_pct= only (77 -> 89: the code rows' prior gain).
 # RE-PIN 2026-12-12 (sprint073r2 gate triage, stale pin; rule 4): docdemotegolden_for.xml 6326 -> 6435 B (est_tokens "2530" -> "2574"),
 # three default-on routed --for passes. (1) The file-evidence prior (src/filepool.h) reorders the DOC rows only: CHANGELOG.md (whose
 # Unreleased entry is the eviction fix) r=8..10 above the bug-report template (r=11, its second row to the tail); r=1..7 (the code rows
