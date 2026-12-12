@@ -11,7 +11,7 @@
 #include "exploratorystopswitch.h" // EXPLORATORY-STOP: exploratoryStopOn — covered_d= on the impact rollup
 #include "impactptrswitch.h"   // IMPACT-POINTER-TAIL: a cut window's rows past the first 10 as one <t> pointer row per file
 #include "impactptrrows.h"     // ... and their renderer, shared with the MCP twin
-#include "symboldoc.h"         // SymbolDocReader — the doc text --graph-query doc() matches
+#include "symboldoc.h"         // docTextLookup — the doc text --graph-query doc() matches
 #include "crawlscopeflags.h"   // crawlScopeFlags — the --uses / --graph-query next= replay the crawl scope
 #include "typeuse.h"   // L7: --impact of a type seeds its walk from the symbols that name it
 #include "contractseed.h" // BODILESS-SEED: a contract method seeds --impact/--callers/--safe-delete/--path from its implementors' bodies
@@ -680,8 +680,7 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
     if( !cfg.graphQuery.empty() )
     {
         query::Eval         ev( ing, g, cfg.graphQuery );
-        SymbolDocReader     docs( ing, cfg.maxFileBytes );
-        ev.docOf = [ &docs ]( NodeId id ) { return docs.of( id ); };   // doc(): the comment or docstring of each node it filters
+        ev.docOf = docTextLookup( ing, cfg.maxFileBytes );   // doc(): the comment or docstring of each node it filters
         std::vector<NodeId> result = ev.run();
         if( !ev.ok )
         {

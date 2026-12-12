@@ -16,9 +16,12 @@
 #include "pathguard.h"         // OwnedFd, readAllFromFd — the non-blocking, regular-file-only read
 #include "infra/depwatch.h"    // each read reported to the warm snapshot's dependency log, as docparse's whole-file reads are
 #include "query.h"             // query::DocLookup — what doc() is handed for one node
+#include "resolve.h"           // trimWs
 
 #include <algorithm>
 #include <climits>
+#include <functional>
+#include <memory>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -31,19 +34,6 @@ namespace symboldocdetail
 {
 
 inline constexpr int kMaxDecoratorLines = 64;   // a decorator run longer than this is not read past (a miss)
-
-inline std::string_view trimmed( std::string_view t ) noexcept
-{
-    while( !t.empty() && ( t.front() == ' ' || t.front() == '\t' ) )
-    {
-        t.remove_prefix( 1 );
-    }
-    while( !t.empty() && ( t.back() == ' ' || t.back() == '\t' || t.back() == '\r' ) )
-    {
-        t.remove_suffix( 1 );
-    }
-    return t;
-}
 
 // Does the trimmed line `t` open an attribute or decorator, in the language's own form?
 inline bool opensDecorator( std::string_view t, DecoratorForm form ) noexcept
@@ -168,7 +158,7 @@ inline bool decoratorRunValid( std::string_view src, const std::vector<std::uint
     RunLexer lex;
     for( std::uint32_t line = first; line < last; ++line )
     {
-        if( lex.atRest() && !opensDecorator( trimmed( lineText( src, starts, line ) ), form ) )
+        if( lex.atRest() && !opensDecorator( trimWs( lineText( src, starts, line ) ), form ) )
         {
             return false;
         }
@@ -201,7 +191,7 @@ inline std::uint32_t decoratorRunStart( std::string_view src, const std::vector<
     for( std::uint32_t line = defLine; line > 0 && defLine - line < std::uint32_t( kMaxDecoratorLines ); )
     {
         --line;
-        if( opensDecorator( trimmed( lineText( src, starts, line ) ), form ) && decoratorRunValid( src, starts, line, defLine, form ) )
+        if( opensDecorator( trimWs( lineText( src, starts, line ) ), form ) && decoratorRunValid( src, starts, line, defLine, form ) )
         {
             top = line;
         }
@@ -376,5 +366,12 @@ private:
     std::uint64_t         m_maxFileBytes;
     std::vector<FileDocs> m_files;
 };
+
+// The doc() lookup --graph-query hands its Eval: one reader shared by every call of the query (std::function must copy).
+inline std::function<query::DocLookup( NodeId )> docTextLookup( const IngestResult& ing, std::uint64_t maxFileBytes )
+{
+    auto reader = std::make_shared<SymbolDocReader>( ing, maxFileBytes );
+    return [ reader ]( NodeId id ) { return reader->of( id ); };
+}
 
 }   // namespace rw
