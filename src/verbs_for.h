@@ -528,6 +528,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     // every leading row, so a file with several moderate hits is not out-ranked by one sharp hit elsewhere.
     // Runs LAST so it pools the fully-resolved scores. Conceptual (subtoken+body) route only; {0,0} is a no-op.
     applyFileEvidencePrior( ing, lensRank, passes.filePrior.first, passes.filePrior.second );
+    rw::rowFeaturesStage( rw::RowStage::FilePrior, lensRank );   // the dump's score = lex + every d_* lift, this one included
     return out;
 }
 
