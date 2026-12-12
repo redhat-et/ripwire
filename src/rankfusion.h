@@ -39,8 +39,9 @@
 // sprint's train half with the frozen binary (sprint notes, Lane 11: row-level RRF of the three answers), not tuned here.
 // RIPWIRE_FUSION_LEAD="<leadChars>,<rrfK>,<leadWeight>" overrides them; "0,0,0" turns the views off.
 //
-// NAME BLEND (experimental, default OFF: RIPWIRE_FUSION defaults to 0,0,0). Everything above this paragraph about the
-// name-exact blend describes what RIPWIRE_FUSION="50,10,50" turns on; it was simulated, never measured in a ripwire run.
+// NAME BLEND (default ON at 50,10,50 since sprint073 round 2). Measured with the built binary on the LocBench R2-TUNE half
+// (n=243, env RIPWIRE_FUSION="50,10,50" vs 0,0,0): file@10 +3/-0, fn@10 +6/-2, module@10 +5/-3, file@1 +15/-6 issues.
+// The value is the one this header proposed before any run, not a grid optimum (a tune80 grid of 4 points showed no better one).
 //
 // GATE. Only when the routed ranker is subtoken+body AND the task has at least kFusionMinContentWords non-stopword
 // words AND at least one code-like token. A short ordinary query (every in-repo eval row, every routing-eval row) has
@@ -68,9 +69,9 @@ namespace rw
 inline constexpr std::size_t kFusionMinContentWords = 40;    // below this the task is a query, not an issue: the router owns it
 inline constexpr std::size_t kFusionMaxTokens       = 32;    // distinct code-like tokens read, in task order
 inline constexpr std::size_t kFusionMinTokenBytes   = 3;     // `os`, `np`, `id` name nothing worth a blend
-inline constexpr std::size_t kFusionDefaultBetaPct  = 0;     // fused prose multiplier at n == 1 is ( 1 + beta )
-inline constexpr std::size_t kFusionDefaultGammaPct = 0;     // name-only floor, as a share of the top prose score
-inline constexpr std::size_t kFusionDefaultScopePct = 0;     // a member of a named scope: this share of beta, no floor
+inline constexpr std::size_t kFusionDefaultBetaPct  = 50;    // fused prose multiplier at n == 1 is ( 1 + beta )
+inline constexpr std::size_t kFusionDefaultGammaPct = 10;    // name-only floor, as a share of the top prose score
+inline constexpr std::size_t kFusionDefaultScopePct = 50;    // a member of a named scope: this share of beta, no floor
 inline constexpr float       kFusionRarityHalfDf    = 4.f;   // defining files past the first at which a name's evidence halves
 inline constexpr std::size_t kFusionMaxPct          = 400;   // env values past this are OFF, never a clamp-and-guess
 inline constexpr std::size_t kFusionLeadChars       = 200;   // the lead segment's cap when no structure marker or sentence ends it sooner
