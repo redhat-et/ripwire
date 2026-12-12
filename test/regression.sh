@@ -856,6 +856,7 @@ for _g in \
     mcphandlecheck \
     mcphandletablecheck \
     mcpincrementalcheck \
+    mcplensparitycheck \
     mcplisttrimcheck \
     mcpmanifestcheck \
     mcponeparsecheck \

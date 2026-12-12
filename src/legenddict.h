@@ -1334,6 +1334,33 @@ inline void dropServedBodyComments( std::string& body, const LegendSession& sess
     }
 }
 
+// A --pack-task ledger (`<!-- ledger: … -->`, a data comment every posture keeps) carries the head tag's readings as bracketed
+// clauses (` [files_first=N: …]`, packtask.h's sigsCutReportLegend). Each clause that is one dictionary entry, whole, is touched,
+// and dropped where the session already holds it — dropServedBodyComments' rule for a whole comment, applied to the one data comment
+// that quotes entries. MCP `explore` reached these readings once it ranked as the CLI --pack-task does (sprint073r2 MCP parity), and
+// a ref session then met the same two definitions in every explore answer (legendrefcheck (C)/(J)).
+inline void dropServedLedgerReadings( std::string& comment, const LegendSession& session, std::vector<std::size_t>& touched )
+{
+    const std::size_t at  = comment.find( "<!-- ledger: " );
+    std::size_t       end = at == std::string::npos ? at : comment.find( " -->", at );
+    for( std::size_t i = at; end != std::string::npos; )
+    {
+        const std::size_t open = comment.find( " [", i );
+        const std::size_t shut = open < end ? comment.find( ']', open ) : std::string::npos;
+        if( shut == std::string::npos || shut > end )
+        {
+            return;
+        }
+        const bool served = servedBodyEntry( std::string_view( comment ).substr( open, shut + 1 - open ), session, touched );   // the entry IS ` [...]`
+        if( served )
+        {
+            comment.erase( open, shut + 1 - open );
+            end -= shut + 1 - open;
+        }
+        i = served ? open : shut + 1;
+    }
+}
+
 } // namespace detail
 
 // Reduce one finished inline answer to the ref posture, in place — see the header. `doc` is the answer as the inline
@@ -1375,6 +1402,7 @@ inline RefOutcome applyRefPosture( std::string& doc, LegendSession& session, std
     {
         head->residual.insert( head->residual.begin(), "<!-- " + core + " -->" );
     }
+    std::ranges::for_each( head->residual, [ & ]( std::string& kept ) { detail::dropServedLedgerReadings( kept, session, head->touched ); } );   // a kept ledger rides the trailer
     detail::RefParts  parts    = detail::assembleRef( view, *shape, *head );
     if( shape->isFor )
     {
@@ -1532,6 +1560,10 @@ inline bool openSessionWith( std::string_view doc, LegendSession& session )
         // the whole-comment entries after the rows went out inline too (a copy: only the touched list is wanted)
         std::string body( doc.substr( shape->root.openEnd ) );
         detail::dropServedBodyComments( body, session, touched );
+    }
+    if( std::string ledger( doc.substr( shape->root.openEnd ) ); ledger.contains( "<!-- ledger: " ) )
+    {
+        detail::dropServedLedgerReadings( ledger, session, touched );   // the ledger's entry readings went out inline too (a copy)
     }
     for( const std::size_t id : touched ) { session.markServed( id ); }   // sent now, inline
     session.refOn = true;

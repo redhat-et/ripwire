@@ -2622,6 +2622,12 @@ inline McpForAssembly assembleMcpFor( const McpForAssemblyInputs& in, std::strin
     {
         rw::spliceClauseAfter( out, rw::kForFileTailWideLegend, rw::kForFileTailFoldedLegend );   // SIZE-2: the CLI twin's clause
     }
+    // r2-LO: a completeness attribute this bundle carries and its own legend never spells (at=, ccx=, next=) gets its compact
+    // reading — BEFORE pricing, so est_tokens= prices the bytes served, and after the sigs budget, so the rows are unchanged. And
+    // before the same_as= clause: that clause NAMES n= ("the earlier row n=N's") without defining it, and read as a spelling it kept
+    // the d n= l= reading out of an answer whose rows carry both (legendcoveragecheck (G), mcp-ts-for-budget-default, once MCP `for`
+    // ranked as the CLI does and served a same_as= row there).
+    closeRosterGaps( out );
     if( sigsStr.contains( " same_as=\"" ) )
     {
         rw::spliceClauseAfter( out, std::string_view(), rw::kForSameAsLegend );   // SIZE-3a: the CLI twin's full-dialect clause (end of the first comment)
@@ -2633,9 +2639,6 @@ inline McpForAssembly assembleMcpFor( const McpForAssemblyInputs& in, std::strin
     // reason the CLI's could disagree with itself. Charged AFTER the sigs budget on purpose: a disclosure's
     // contract is disclosure only, and charging its ~18 bytes against the ranked head would drop a row to pay
     // for the attribute that describes the head — the same exemption mcpConfidenceExemptBytes already makes.
-    // r2-LO: a completeness attribute this bundle carries and its own legend never spells (at=, ccx=, next=) gets its compact
-    // reading — BEFORE pricing, so est_tokens= prices the bytes served, and after the sigs budget, so the rows are unchanged.
-    closeRosterGaps( out );
     mcpSigsCut.continuationRequest = nullptr;   // it pointed at this pass's mcpSigsNext, which ends here
     return McpForAssembly{ std::move( out ), mcpSigsCut, std::move( mcpDocPick ) };
 }
@@ -2737,6 +2740,20 @@ std::optional<std::string> mcpForVerbRoute( const IngestResult& ing, const Graph
 // page. nullopt: not routed — serve forTaskText's file page.
 std::optional<std::string> mcpForVerbContinue( const IngestResult& ing, const Graph& g, const std::string& root, const std::string& task, int offset );
 
+// The MCP for/explore verbs' request for THE lens ranking (packtask.h computeLensRankingFor, the CLI twins' own call): a bare CLI run's
+// posture — no --anchor, no --no-mention-boost/--no-doc-mention (their env switches still apply inside), signatures only (no body
+// flip), the co-change prior armed by RIPWIRE_COCHANGE as on the CLI. `noRoute` is the CLI --no-route; `pruneTopK` the H2 bound the
+// verb's consumers allow (0 = exhaustive), with the lens bundle's interface rows kept exact as the CLI keeps them.
+inline LensRankRequest mcpLensRequest( std::string_view root, bool noRoute, std::size_t pruneTopK )
+{
+    LensRankRequest req;
+    req.noRoute          = noRoute;
+    req.pruneTopK        = pruneTopK;
+    req.pruneKeepsIfaces = true;
+    req.root             = root;
+    return req;
+}
+
 inline std::optional<std::string> forTaskText( const std::string& root, const std::string& task, RedactCounts* redact = nullptr,
                                 std::size_t budgetTokens = 0, bool noRoute = false,
                                 McpPageArgs page = {},   // L-W: limit/offset select the FILE PAGE (forpage.h), the CLI --for --limit twin
@@ -2751,149 +2768,14 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
                                                         : kForPayloadBudgetBytes;
     const McpIndex&          ix        = getIndex( root );
     const IngestResult&      ing       = ix.ing;
-    // Routing is the DEFAULT here, exactly as for the CLI --for: a deterministic confidence-gated
-    // query-shape classifier picks name-exact vs subtoken+body BM25, so an identifier query lands the
-    // symbol (recall@1 ~99% vs ~77% plain) while conceptual queries keep the subtoken+body behavior
-    // (lexical.h chooseForRanker). MCP-only agents get the same optimization the CLI ships.
-    // `noRoute` is the MCP twin of the CLI --no-route (2026-09-10 audit F-R1-07): the router is not asked,
-    // so the ranker is the plain subtoken+body default, and — exactly as verbs_for.h does under the flag —
-    // the query-shape demotion, the mention anchor and the co-change prior are all skipped, because each of
-    // them is part of the routed reading. A default-constructed RouteChoice IS that reading: SubtokenBody,
-    // no reason, no anchors, so there is no route= to disclose and ctxRootOpen omits the attribute, which is
-    // byte-for-byte what the CLI emits under --no-route.
-    const SubjectRoute       subjectRoute = noRoute ? SubjectRoute{} : chooseSubjectRoute( ing, ix.g, task, /*servesBodiesAndCallers=*/false );   // SUBJECT-ANCHOR, the CLI twin's
-    const RouteChoice&       rc        = subjectRoute.route;
-    const std::string_view   rankTask  = subjectRoute.rankQuery.empty() ? task : std::string_view( subjectRoute.rankQuery );
-    // NOT const: LB-A's relevance floor narrows it below, once every boost has landed on lensRank. The
-    // MaxScore pruning bound two stanzas down consumes the PRE-floor value, which is the safe direction —
-    // a bound computed for a larger K can only keep more candidates, never fewer.
+    // THE lens ranking, the CLI --for's own call (verbs_for.h computeLensRankingFor): the router, every lift and every routed pass
+    // of the CLI twin, in its order, with its notes — so this verb can never again rank through a copy of a pipeline a later sprint
+    // grew (sprint073r2 MCP parity; test/mcplensparitycheck.sh). `noRoute` is the MCP twin of the CLI --no-route (2026-09-10 audit
+    // F-R1-07). Exhaustive: this bundle serves the file-grain tail, a full-distribution consumer (the CLI --for's fullDistribution).
+    LensRanking              lr        = computeLensRankingFor( ing, ix.g, task, mcpLensRequest( root, noRoute, /*pruneTopK=*/0 ) );
+    std::vector<float>&      lensRank  = lr.rank;
+    // NOT const: LB-A's relevance floor narrows it below, once every boost has landed on lensRank.
     int                      forTopN   = kForLensDefaultTopN;   // F-03: the ONE cap, shared with the CLI lens (serialize.h)
-    // H2 (B0 r2): the MCP `for` bundle reads only the top-forTopN of this rank plus every interface
-    // (packLego) — same exact MaxScore pruning contract as the CLI --for (byte-identical output).
-    std::vector<char> ifaceExact( ing.symbols.size(), 0 );
-    for( std::size_t i = 0; i < ix.g.implementors.size() && i < ifaceExact.size(); ++i )
-    {
-        if( !ix.g.implementors[i].empty() )
-        {
-            ifaceExact[i] = 1;
-        }
-    }
-    // Query SHAPE + §P4 tier de-prioritization — same classifier, same multiplier, same order (before the
-    // mention anchor) as the CLI --for. This dialect always routes, so the shape is always asked for and
-    // the disclosure always has a route= to ride in.
-    const queryshape::Verdict shape   = queryshape::classify( task );
-    const std::vector<float>  tierMul = rankTierSymbolMultipliersForTask( ing, !noRoute && shape.fires(), task );
-    const std::vector<float>  docNoiseMul = !noRoute ? docNoiseSymbolMultipliers( ing, task ) : std::vector<float>{};   // the CLI twin's lift order
-    // deep-tail: this bundle now serves the file-grain tail, a full-distribution consumer — the H2
-    // MaxScore prune bound is 0 (exhaustive) here for the same reason the CLI --for passes
-    // fullDistribution (a pruned tail would make total= mode-dependent and its order incomplete).
-    // L-W: the term evidence behind the subtoken pass rides out for coverage= and the file page — the CLI
-    // twin's computeLensRanking makes the same two calls (one exhaustive subtoken pass on the identifier route).
-    LexTermEvidence          mcpEvidence;
-    const std::vector<char>  mcpStatsOut    = sphinxTxtStatsExclusion( ing, task );   // the CLI twin's statistics (filter.h)
-    const std::vector<char>* mcpStatsOutPtr = mcpStatsOut.empty() ? nullptr : &mcpStatsOut;
-    std::vector<float> lensRank  = ( rc.which == LexMode::NameExact )
-                                       ? lexicalScoresNameExactRanked( ing, rankTask, &tierMul )
-                                       : lexicalScoresTiered( ing, ix.g.outOff, ix.g.outTargets, task, /*pruneTopK=*/0, &ifaceExact, &tierMul,
-                                                              0, kForBasenameFieldW, {}, &mcpEvidence, mcpStatsOutPtr );
-    if( rc.which == LexMode::NameExact )
-    {
-        lexicalScoresTiered( ing, ix.g.outOff, ix.g.outTargets, rankTask, /*pruneTopK=*/0, nullptr, &tierMul, 0, kForBasenameFieldW, {}, &mcpEvidence, mcpStatsOutPtr );
-    }
-
-    // B8 (query-mention anchoring): same default-on contract as the CLI --for — files / dotted modules /
-    // Scope.symbols literally NAMED in the task text are lifted to just below the top hit (the measured #1
-    // competitor-win bucket; bench/headtohead). Pure string extraction + in-memory matching (no I/O),
-    // inert (byte-identical) when the text names nothing indexed. RIPWIRE_NO_MENTION=1 (the shared
-    // ablation env) disables it here too. Runs BEFORE the co-change prior, same as the CLI.
-    std::string   mentionNote;
-    std::uint32_t mentionAnchored = 0;   // §L10b (wave-2 merge): the CLI twin's lr.anchorLifts — mention_anchored= on the root
-    // The CLI twin's lr.capAttrs: the INDEXING caps that cut this ranking, same names, same order, so the
-    // two surfaces cannot disagree about what was dropped (mention.h CapDisclosure). "" unless one bit.
-    std::string   capAttrs;
-
-    // input blow-up guard disclosure (lexical.h kMaxUniqueQueryTerms/dedupeQueryTerms) — same channel and
-    // same attribute names as the CLI twin (verbs_for.h computeLensRanking), so a capped task reads
-    // identically on both surfaces.
-    std::string termsCapNote;
-    {
-        CapDisclosure termsCap;
-        termsCap.note( "terms_capped", "terms_total", mcpEvidence.termsCapped, mcpEvidence.termsSeenTotal );
-        absorbCapDisclosure( termsCap, termsCapNote, capAttrs );
-    }
-
-    if( !noRoute && !std::getenv( "RIPWIRE_NO_MENTION" ) )
-    {
-        MentionBoostInfo mentionInfo;
-        if( applyMentionBoost( ing, rankTask, lensRank, &mentionInfo ) )
-        {
-            mentionNote     = mentionAnchorNote( mentionInfo, /*filePriorPct=*/0, /*rootAttr=*/true );   // the CLI twin's producer; no file prior runs here
-            mentionAnchored = mentionInfo.total();   // §A4f: the same count the CLI candidates root emits
-        }
-        absorbCapDisclosure( mentionInfo.caps, mentionNote, capAttrs );
-        // FOR-FILE-ANCHOR: the CLI twin's file-subject lift (forfilepage.h), one rule
-        if( const std::uint32_t moved = applyFileSubjectLift( ing, task, lensRank ); moved > 0 )
-        {
-            mentionNote += fileSubjectNote( moved );
-        }
-    }
-    if( !noRoute )   // PATH-FROM-UPSTREAM: the CLI twin's rule (forgraphverb.h)
-    {
-        if( const std::uint32_t moved = applyPathFromUpstreamCut( ing, ix.g, task, lensRank ); moved > 0 )
-        {
-            mentionNote += pathFromUpstreamNote( moved );
-        }
-    }
-
-    // B3 (co-change prior boost) — OPT-IN, EXPERIMENTAL, same contract as CLI --cochange-boost: files that
-    // historically change WITH the top-ranked files promote their best symbols into the lower bundle (never
-    // displacing the seeds). Default OFF — honest numbers in cli.h: held-out multi-file +0.0pp on Python
-    // LocBench at warm p50 +19%; revisit on the C++ history eval. Mined per request (one `git log -500
-    // --name-only` popen; the .git walk-up guard makes non-git roots free) rather than cached on McpIndex:
-    // history moves when HEAD moves, which the mtime/content staleness stamp does not watch. The MCP verb
-    // has no per-call flags — RIPWIRE_COCHANGE=1 (the shared opt-in env) enables it here.
-    // Inert without usable history (depth-1 / non-git ⇒ support threshold unreachable ⇒ byte-identical output).
-    std::string boostNote;
-    if( !noRoute && std::getenv( "RIPWIRE_COCHANGE" ) && hasEnclosingGitRepo( root ) )
-    {
-        CommitWindowCensus coCensus;   // the kCoBoostMaxFilesPerCommit census (gitmine.h)
-        const auto coSets = gitRecentCommitFileSets( root, ing, kCoBoostCommitWindow, kCoBoostMaxFilesPerCommit, UINT32_MAX, &coCensus );
-        CoBoostInfo boostInfo;
-        // NOT guarded by coSets.empty(): applyCoChangeBoost records the commit-cap census BEFORE its own
-        // empty check and then returns false, so calling it unconditionally is what makes the cap honest.
-        // coSets is empty exactly when EVERY commit exceeded kCoBoostMaxFilesPerCommit -- the case where the
-        // cap bit hardest -- and a `!coSets.empty() &&` short-circuit meant coboost_commits_capped was the
-        // one disclosure never emitted at 100% drop. The return value still gates the boost NOTE alone.
-        if( applyCoChangeBoost( ing, coSets, lensRank, &boostInfo, &coCensus ) )
-        {
-            char nb[ 200 ];
-            rw::formatTo( nb, sizeof( nb ), " [cochange boost: promoted {} symbols in {} files that historically change with the top seeds (last {} commits)]",
-                           boostInfo.boostedSymbolCount, boostInfo.boostedFileCount, kCoBoostCommitWindow );
-            boostNote = nb;
-        }
-        absorbCapDisclosure( boostInfo.caps, boostNote, capAttrs );
-    }
-
-    // R5 (doc-mention surfacing) — same default-on, route-agnostic contract as the CLI --for: a doc
-    // that names one of the task's top-resolved symbols in a `backtick` (g.mentions, the same edges the
-    // `mentions` MCP verb reads) is lifted into the bundle, strictly below that symbol's own score.
-    // RIPWIRE_NO_DOC_MENTION=1 disables it here too (the shared ablation env, same as RIPWIRE_NO_MENTION).
-    std::string   docMentionNote;
-    std::uint32_t docMentions = 0;   // §L10b (wave-2 merge): the CLI twin's lr.docMentionCount — doc_mentions= on the root
-    if( !std::getenv( "RIPWIRE_NO_DOC_MENTION" ) )
-    {
-        DocMentionBoostInfo docMentionInfo;
-        if( applyDocMentionBoost( ix.g, lensRank, &docMentionInfo, docNoiseMul ) )
-        {
-            char nb[ 220 ];
-            rw::formatTo( nb, sizeof( nb ), " [doc mentions: {} doc{} discussing {} top-ranked symbol{} surfaced; doc_mentions= on the root repeats the doc count]",
-                           docMentionInfo.docCount, docMentionInfo.docCount == 1 ? "" : "s",
-                           docMentionInfo.anchorCount, docMentionInfo.anchorCount == 1 ? "" : "s" );
-            docMentionNote = nb;
-            docMentions    = docMentionInfo.docCount;
-        }
-        absorbCapDisclosure( docMentionInfo.caps, docMentionNote, capAttrs );
-    }
 
     // LB-A (r10 §5) — THE RELEVANCE FLOOR, the CLI --for's own call (serialize.h relevanceFloorCut): one
     // bundle-composition contract may not have two behaviours. lensRank is final at this point.
@@ -2921,15 +2803,15 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
             return forCandidatePageDoc( ing, lensRank, cut, ForCandidatePageReq{ task, "--for=",
                                         mcpPageRankFlags( noRoute ),
                                         /*pasteHandle=*/true, /*compactLegend=*/true,
-                                        routeNoteOf( rc, shape, noRoute ), mcpRootArg,
+                                        lr.routeNote, mcpRootArg,
                                         redact, gitstamp::stampAt( root ), budgetTokens, page.limit, page.offset } );
         }
-        const ForFilePage filePage = computeForFilePage( ing, lensRank, mcpEvidence );
+        const ForFilePage filePage = computeForFilePage( ing, lensRank, lr.evidence );
         // PR #215 review item 4: this page composed "routed: " + rc.reason by hand and so answered in a spelling
         // row 6 retired everywhere else — a parity break with the CLI page AND with this server's own bundle two
         // functions down. ONE producer (filter.h routeNoteOf), same call as every other site.
-        const std::string pageRootOpen = ctxRootOpen( task, routeNoteOf( rc, shape, noRoute ), mcpRootArg );
-        return renderForFilePageXml( ing, filePage, ForPageRenderParts{ task, pageRootOpen, forCoveragePct( mcpEvidence, topLensId( lensRank ) ),
+        const std::string pageRootOpen = ctxRootOpen( task, lr.routeNote, mcpRootArg );
+        return renderForFilePageXml( ing, filePage, ForPageRenderParts{ task, pageRootOpen, forCoveragePct( lr.evidence, topLensId( lensRank ) ),
                                                                         page.limit, page.offset, mcpRootArg, /*compactLegend=*/false } );
     }
 
@@ -2948,7 +2830,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // question under --no-route) — this call site already had the right FACT (rc.which is SubtokenBody by
     // construction when noRoute defaulted rc, see RouteChoice's own default), just its own bespoke read of
     // it; synthesize the same three-state tag verbs_for.h's routeTag carries so all three read one string.
-    const char* const   mcpRouteTag        = noRoute ? "no-route" : ( rc.which == LexMode::NameExact ? "name-exact" : "subtoken+body" );
+    const char* const   mcpRouteTag        = lr.routeTag;
     const bool          mcpHomonymDecline = isAdaptiveHomonymDecline( isNameExactRouteTag( mcpRouteTag ), mcpForCut, 5 );
     // THE BUNDLE'S RESOLVED SURFACE (top-N by lensRank — the set <sigs> selects), shared by the compose
     // view, the B6.3 route view and (§P3) the <lego> scope filter. Same order the CLI --for uses. Hoisted
@@ -2963,17 +2845,17 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
                [ &lensRank ]( NodeId a, NodeId b ) { return lensRank[a] != lensRank[b] ? lensRank[a] > lensRank[b] : a < b; } );   // id tiebreak → deterministic (most lens scores tie at 0)
     lensSurfaceIds.resize( std::min<std::size_t>( std::size_t( forTopN ), S ) );
     // CONFIDENCE-ANCHOR; ROUTING: the file-gap ground reads this resolved surface in rank order, as the CLI twin does
-    ForConfidence       mcpForConf = deriveForConfidence( mcpForCut, forTopN, mcpHomonymDecline, subjectRoute.anchorNoSource,
+    ForConfidence       mcpForConf = deriveForConfidence( mcpForCut, forTopN, mcpHomonymDecline, lr.anchorNoSource,
                                                           headFileGapPct( lensRank, lensSurfaceIds, ing.symbols ) );
     // FRAME-HIGH-CONFIDENCE, the CLI twin's rule (verbs_for.h): on a name-exact route high needs the anchor at the head of the rows
-    std::string mcpRouteNote = routeNoteOf( rc, shape, noRoute );
+    std::string mcpRouteNote = lr.routeNote;
     // (the head is the row printed as r=1: code above docs moves Markdown rows below the code rows, routeEmittedHead)
     const bool mcpDocsAfterCode = !noRoute && !taskAsksAboutDocs( task ) && !std::getenv( "RIPWIRE_NO_DOCS_AFTER_CODE" )
                                   && docsAfterCodeFitsCeiling( budgetTokens, /*bodyCeiling=*/false );
     if( std::string_view( mcpForConf.level ) == "high" && !lensSurfaceIds.empty() )
     {
         const NodeId emittedHead = routeEmittedHead( ing, lensSurfaceIds, mcpDocsAfterCode );
-        if( !routeAnchorHeadsRows( ing, subjectRoute.anchorKeys, emittedHead ) )
+        if( !routeAnchorHeadsRows( ing, lr.anchorKeys, emittedHead ) )
         {
             mcpForConf = deriveForConfidence( mcpForCut, forTopN, mcpHomonymDecline, /*anchorUnproven=*/true );
             mcpRouteNote += routeAnchorNotHeadClause( ing, emittedHead );
@@ -2982,7 +2864,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // L-W: coverage= joins the pair on this root on a THIN answer only (present-only, the CLI twin's rule in
     // forpage.h) — same clause, same byte exemption (mcpConfidenceExemptBytes reads the sizes below); the same
     // verdict puts the widening page on the r=1 row's next=.
-    const int         mcpCoverage   = forCoveragePct( mcpEvidence, topLensId( lensRank ) );
+    const int         mcpCoverage   = forCoveragePct( lr.evidence, topLensId( lensRank ) );
     const bool        mcpThin       = forAnswerIsThin( mcpCoverage, distinctFilesOf( ing, lensSurfaceIds ) );
     const std::string mcpTopRowNext = mcpThin ? forWidenNext( task ) : std::string();
     if( mcpThin && mcpCoverage >= 0 )
@@ -3046,15 +2928,15 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
         // Gated on the COUNTS, not the note strings — the CLI twin's own change in the cap-disclosure lane:
         // a note can now carry a cap clause on a run that anchored nothing, and a fabricated "0" is what
         // non-negotiable #3 forbids.
-        if( mentionAnchored > 0 )
+        if( lr.anchorLifts > 0 )
         {
-            rootOpenStr.insert( rootOpenStr.size() - 1, " mention_anchored=\"" + std::to_string( mentionAnchored ) + "\"" );
+            rootOpenStr.insert( rootOpenStr.size() - 1, " mention_anchored=\"" + std::to_string( lr.anchorLifts ) + "\"" );
         }
-        if( docMentions > 0 )
+        if( lr.docMentionCount > 0 )
         {
-            rootOpenStr.insert( rootOpenStr.size() - 1, " doc_mentions=\"" + std::to_string( docMentions ) + "\"" );
+            rootOpenStr.insert( rootOpenStr.size() - 1, " doc_mentions=\"" + std::to_string( lr.docMentionCount ) + "\"" );
         }
-        rootOpenStr.insert( rootOpenStr.size() - 1, capAttrs );   // "" unless a cap bit — an empty insert is a no-op
+        rootOpenStr.insert( rootOpenStr.size() - 1, lr.capAttrs );   // "" unless a cap bit — an empty insert is a no-op
         rootOpenStr.insert( rootOpenStr.size() - 1, " bundle=\"sigs\"" );
         if( budgetTokens > 0 )   // M13/H9: the ceiling this bundle was shaped against, named where the CLI names it
         {
@@ -3118,7 +3000,8 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // FOR-TAIL-WIDE, the CLI twin's clause; absent under budget_tokens, where this twin serves the old 40-row walk's tail (below)
     const std::string_view mcpTailWideLegend = budgetTokens == 0 && fileTailWalksPastPage0( ing, lensRank ) ? rw::kForFileTailWideLegend : std::string_view();
     std::string headerStr = rootOpenStr
-                          + "<!-- ripwire lens for \"" + safeTask + "\"" + termsCapNote + mentionNote + boostNote + docMentionNote + floorNote
+                          + "<!-- ripwire lens for \"" + safeTask + "\"" + lr.capNote + lr.mentionNote + lr.boostNote + lr.sibliftNote + lr.expandNote + lr.docMentionNote
+                          + floorNote
                           + std::string( rw::kMcpForBuildingBlocksLegend )
                           + std::string( mcpIdRouteParts.sc )      // row 6: sc= — the CLI twin's exact clause, on the CLI twin's presence rule
                           // …and the route= code, present-only, exactly as the CLI twin appends it (forRouteAttrPresent):
@@ -3223,7 +3106,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
                                                              // the CLI twin's head round-robin verdict (serialize.h forHeadRoundRobinOn)
                                                              rw::forHeadRoundRobinOn( std::strcmp( mcpRouteTag, "subtoken+body" ) == 0,
                                                                                       rw::taskNamesIndexedFile( ing, task ), budgetTokens, /*bodyCeiling=*/false ) ),   // LB-A, e=, docs reorder, head RR
-                                           ix.g.implementors, mcpEvidence, ix.g, mcpSlotOwner };
+                                           ix.g.implementors, lr.evidence, ix.g, mcpSlotOwner };
     // forbudget-soft: ONE assembly (the C3 unpaid/paid passes went with the hard ceiling they priced against)
     McpForAssembly chosen = assembleMcpFor( assemblyIn, headerStr, legoStr, composeStr, legoScoped, legoPreCapCount );
     if( !chosen.doc )
@@ -5404,11 +5287,11 @@ inline std::pair<std::string, std::string> qualityBaselineJson( const std::strin
 
 // `explore`/`pack_task` verb: the MCP twin of --pack-task — ONE call assembling the routed ranking + full
 // bodies + 1-hop callers + field notes + tests_to_run under ONE deterministic byte budget. Computes the lens
-// ranking with the SAME primitives forTaskText (the `for` verb, above) uses — chooseForRanker / lexicalScores
-// / applyMentionBoost / applyCoChangeBoost — then hands the populated LensRanking to packTaskBundleText()
+// ranking with the SAME call --pack-task makes (computeLensRankingFor, via mcpLensRequest — the `for` verb's
+// too), then hands the populated LensRanking to packTaskBundleText()
 // (packtask.h), the SAME assembler --pack-task's CLI handler (main.cpp runPackTask) calls. `budgetTokens` 0
-// ⇒ the shared default (6000). No --anchor/--no-route equivalent over MCP (routing is always-on here, as it
-// is by default on the CLI; --anchor is a CLI-only RIPWIRE_DEV-gated experiment).
+// ⇒ the shared default (6000). No --anchor equivalent over MCP (--anchor is a CLI-only RIPWIRE_DEV-gated
+// experiment); `no_route` is the --no-route twin (PackTaskForm).
 //
 // `partitionCount` is the CLI's --partition=N over MCP — an ARGUMENT on this verb, not a
 // verb of its own, because it changes what `explore` returns (one bundle vs core + N slices) without changing
@@ -5437,92 +5320,13 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
     const IngestResult& ing = ix.ing;
     const Graph&        g   = ix.g;
 
-    LensRanking       lr;
-    // See forTaskText's own note: `noRoute` is the CLI --no-route over MCP, and it skips the shape demotion,
-    // the mention anchor and the co-change prior with the ranker, because all four are the routed reading.
-    const SubjectRoute     subjectRoute = noRoute ? SubjectRoute{} : chooseSubjectRoute( ing, g, task, /*servesBodiesAndCallers=*/false );   // SUBJECT-ANCHOR, the CLI twin's
-    const RouteChoice&     rc           = subjectRoute.route;
-    const std::string_view rankTask     = subjectRoute.rankQuery.empty() ? task : std::string_view( subjectRoute.rankQuery );
-    std::vector<char> ifaceExact( ing.symbols.size(), 0 );
-    for( std::size_t i = 0; i < ix.g.implementors.size() && i < ifaceExact.size(); ++i )
-    {
-        if( !ix.g.implementors[i].empty() )
-        {
-            ifaceExact[i] = 1;
-        }
-    }
-    // Query SHAPE + §P4 tier de-prioritization — same classifier, same multiplier, same order (before the
-    // mention anchor) as CLI --pack-task.
-    const queryshape::Verdict shape   = queryshape::classify( task );
-    const std::vector<float>  tierMul = rankTierSymbolMultipliersForTask( ing, !noRoute && shape.fires(), task );
-    const std::vector<float>  docNoiseMul = !noRoute ? docNoiseSymbolMultipliers( ing, task ) : std::vector<float>{};   // the CLI twin's lift order
-    lr.rank      = ( rc.which == LexMode::NameExact ) ? lexicalScoresNameExactRanked( ing, rankTask, &tierMul )
-                                                       : lexicalScoresTiered( ing, g.outOff, g.outTargets, task, 0, &ifaceExact, &tierMul,
-                                                                              0, kForBasenameFieldW, {}, &lr.evidence );
-    // §L10b + verify-wave2 F6: same trim as the other route= construction sites — neither bracket.
-    lr.routeNote = routeNoteOf( rc, shape, noRoute );   // row 6: the route CODE, ONE producer (filter.h)
-
-    // input blow-up guard disclosure (lexical.h kMaxUniqueQueryTerms/dedupeQueryTerms) — same channel/
-    // attribute names as the other two --for/--pack-task surfaces.
-    {
-        CapDisclosure termsCap;
-        termsCap.note( "terms_capped", "terms_total", lr.evidence.termsCapped, lr.evidence.termsSeenTotal );
-        absorbCapDisclosure( termsCap, lr.capNote, lr.capAttrs, lr.capJson );
-    }
-
-    if( !noRoute && !std::getenv( "RIPWIRE_NO_MENTION" ) )
-    {
-        MentionBoostInfo mentionInfo;
-        if( applyMentionBoost( ing, rankTask, lr.rank, &mentionInfo ) )
-        {
-            lr.mentionNote = mentionAnchorNote( mentionInfo, /*filePriorPct=*/0, /*rootAttr=*/false );   // the CLI twin's producer; no file prior runs here
-        }
-        absorbCapDisclosure( mentionInfo.caps, lr.mentionNote, lr.capAttrs, lr.capJson );
-        // FOR-FILE-ANCHOR: the CLI twin's file-subject lift (computeLensRanking runs it for --pack-task too)
-        if( const std::uint32_t moved = applyFileSubjectLift( ing, task, lr.rank ); moved > 0 )
-        {
-            lr.mentionNote += fileSubjectNote( moved );
-        }
-    }
-    if( !noRoute )   // PATH-FROM-UPSTREAM: the CLI twin's rule (forgraphverb.h)
-    {
-        if( const std::uint32_t moved = applyPathFromUpstreamCut( ing, g, task, lr.rank ); moved > 0 )
-        {
-            lr.mentionNote += pathFromUpstreamNote( moved );
-        }
-    }
-    if( !noRoute && std::getenv( "RIPWIRE_COCHANGE" ) && hasEnclosingGitRepo( root ) )
-    {
-        CommitWindowCensus coCensus;
-        const auto  coSets = gitRecentCommitFileSets( root, ing, kCoBoostCommitWindow, kCoBoostMaxFilesPerCommit, UINT32_MAX, &coCensus );
-        CoBoostInfo boostInfo;
-        // NOT guarded by coSets.empty(): applyCoChangeBoost records the commit-cap census BEFORE its own
-        // empty check and then returns false, so calling it unconditionally is what makes the cap honest.
-        // coSets is empty exactly when EVERY commit exceeded kCoBoostMaxFilesPerCommit -- the case where the
-        // cap bit hardest -- and a `!coSets.empty() &&` short-circuit meant coboost_commits_capped was the
-        // one disclosure never emitted at 100% drop. The return value still gates the boost NOTE alone.
-        if( applyCoChangeBoost( ing, coSets, lr.rank, &boostInfo, &coCensus ) )
-        {
-            char nb[ 200 ];
-            rw::formatTo( nb, sizeof( nb ), " [cochange boost: promoted {} symbols in {} files that historically change with the top seeds (last {} commits)]",
-                           boostInfo.boostedSymbolCount, boostInfo.boostedFileCount, kCoBoostCommitWindow );
-            lr.boostNote = nb;
-        }
-        absorbCapDisclosure( boostInfo.caps, lr.boostNote, lr.capAttrs, lr.capJson );
-    }
-    if( !std::getenv( "RIPWIRE_NO_DOC_MENTION" ) )
-    {
-        DocMentionBoostInfo docMentionInfo;
-        if( applyDocMentionBoost( g, lr.rank, &docMentionInfo, docNoiseMul ) )
-        {
-            char nb[ 160 ];
-            rw::formatTo( nb, sizeof( nb ), " [doc mentions: {} doc{} discussing {} top-ranked symbol{} surfaced]",
-                           docMentionInfo.docCount, docMentionInfo.docCount == 1 ? "" : "s",
-                           docMentionInfo.anchorCount, docMentionInfo.anchorCount == 1 ? "" : "s" );
-            lr.docMentionNote = nb;
-        }
-        absorbCapDisclosure( docMentionInfo.caps, lr.docMentionNote, lr.capAttrs, lr.capJson );
-    }
+    // THE lens ranking, the CLI --pack-task's own call (verbs_for.h computeLensRankingFor) with the CLI's H2 bound: the un-paged bundle
+    // reads only the head (kForLensDefaultTopN, --pack-task's default), a window pages the whole distribution (the CLI's
+    // fullDistribution under --limit/--offset). `noRoute` is the CLI --no-route over MCP.
+    const std::size_t explorePruneK = ( pageLimit > 0 || pageOffset > 0 ) ? 0 : std::size_t( kForLensDefaultTopN );
+    LensRankRequest   req           = mcpLensRequest( root, noRoute, explorePruneK );
+    req.mentionRootAttr             = false;   // explore's root carries no mention_anchored= for the note to point at
+    const LensRanking lr            = computeLensRankingFor( ing, g, task, req );
 
     const std::vector<char>&   impure = sharedOnce( ix.impure, [ & ] { return computeImpure( ing, ix.g ); } );   // MCP-CALL-MEMO: once per index
     std::vector<std::uint32_t> fanIn( ing.symbols.size(), 0 );
