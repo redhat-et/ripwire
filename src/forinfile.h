@@ -178,7 +178,8 @@ inline std::uint32_t applyInFileLift( const IngestResult& ing, std::vector<float
 // package's other files), where an out-of-line definition lives — in a language that writes them (LangFacts::outOfLineMembers;
 // a Python class in a sibling file that shares the name is another class). Only a member that owns a body rises: a header
 // declaration is not where the code is. A constructor or destructor (named for the type) never rises: its only
-// lexical evidence is the type's own name, which already placed the type row.
+// lexical evidence is the type's own name, which already placed the type row. A bodyless type row (a forward declaration)
+// is no container and seeds nothing.
 // RIPWIRE_CLSMEM="<seeds>,<members>" overrides the default; RIPWIRE_CLSMEM=0 turns it off.
 struct ClassMemberParams
 {
@@ -292,7 +293,11 @@ inline std::uint32_t applyClassMemberLift( const IngestResult& ing, std::vector<
     for( const NodeId seed : top )
     {
         const Symbol& cls = ing.symbols[seed];
-        if( !rw::inSet( kTypeRowKinds, cls.kind ) )
+        // a bodyless type row (`class Widget;`, a forward declaration) contains nothing: the members of the type it names
+        // belong to its definition's row, which lifts them when it is a seed. Seeded here, the partner-file rule (same
+        // directory, scope == the name) put the definition's in-body methods below a declaration in another header
+        // (defoverdeclcheck (g): z_widget.hpp's advance/count under m_more.hpp's `class Widget;`)
+        if( !rw::inSet( kTypeRowKinds, cls.kind ) || !isDefinitionNotDeclaration( cls ) )
         {
             continue;
         }
