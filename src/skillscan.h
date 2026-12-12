@@ -9,7 +9,8 @@
 //
 //   INJECTION   — case-insensitive, word-boundary-anchored prompt-injection phrases (CRITICAL;
 //                 single generic words downgrade to WARN)
-//   EXFILTRATE  — shell snippets that exfiltrate env vars or credentials (CRITICAL; net-exfil is WARN with
+//   EXFILTRATE  — shell snippets that exfiltrate env vars or credentials (CRITICAL; standalone config-fence
+//                 assignments downgrade to WARN why="config-assignment" (#1010); net-exfil is WARN with
 //                 why="no-cred-source" unless a credential-shaped source is on the line; CRITICAL why="sensitive-read-upload"
 //                 when a sensitive read feeds an upload; silent with no destination — #353, gradeNetExfil)
 //   SCOPE-CREEP — body requests tools absent from the allowed-tools: frontmatter (WARN)
@@ -34,6 +35,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
@@ -51,7 +53,7 @@
 #include "regexguard.h"        // every pattern here is compiled and matched through the one regex boundary
 #include "infra/vecappend.h"   // rw::appendMoved — the code pass's rows moved after the markdown pass's
 #include "infra/sortutil.h"    // rw::sortutil::svLess — string_view order without libstdc++ _S_compare wrap
-#include "infra/namesplit.h"   // isIdentChar / isIdentStart — the ONE ASCII identifier byte class, which is \b's word class here
+#include "infra/namesplit.h"   // isIdentChar / isIdentStart / isIdentWithExtra — the ONE ASCII identifier byte class, which is \b's word class here
 #include "infra/stackthreads.h"   // rw::runOnStackThreads — the scan runs on a thread whose stack its subject bound is computed for
 
 namespace rw
@@ -2065,23 +2067,126 @@ inline bool isExampleFenceLang( std::string_view tag ) noexcept
         || tag == "markup"  || tag == "template";
 }
 
-// GE-SKILLSCAN: what the fence tracker says about ONE line, the two facts that steer scanSkillTextOn's body checks.
+// First whitespace-delimited token of a markdown fence info string (`ini title="ansible.cfg"` -> `ini`).
+inline std::string_view firstFenceLangToken( std::string_view tag ) noexcept
+{
+    while( !tag.empty() && std::isspace( static_cast<unsigned char>( tag.front() ) ) )
+    {
+        tag.remove_prefix( 1 );
+    }
+    std::ptrdiff_t end = 0;
+    while( end < std::ssize( tag ) && !std::isspace( static_cast<unsigned char>( tag[ std::size_t( end ) ] ) ) )
+    {
+        ++end;
+    }
+    return tag.substr( 0, std::size_t( end ) );
+}
+
+// Is a fence-opening language tag a configuration-file language (ini, toml, yaml, …)? The first whitespace-delimited
+// token of the info string is checked ASCII case-insensitively (`ini`, `INI`, `INI title="ansible.cfg"`). Inside a
+// config fence, a standalone `key = value` or `key=value` assignment matching a requiresCmdContext exfil pattern
+// downgrades from CRITICAL to WARN why="config-assignment" (#1010); bare, shell, and other fences stay CRITICAL.
+inline bool isConfigFenceLang( std::string_view tag ) noexcept
+{
+    constexpr std::string_view kConfigFenceLangs[] = { "ini", "toml", "yaml", "yml", "json", "cfg", "conf", "properties" };
+    const std::string_view first = firstFenceLangToken( tag );
+    for( const std::string_view lang : kConfigFenceLangs )
+    {
+        if( first.size() == lang.size()
+            && std::equal( first.begin(), first.end(), lang.begin(), []( char a, char b ) noexcept
+                           { return char( std::tolower( static_cast<unsigned char>( a ) ) ) == b; } ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline constexpr const char* kExfilConfigAssignWhy = "config-assignment";
+
+// Horizontal whitespace (space or tab).
+inline bool isHorizontalBlank( char c ) noexcept
+{
+    return c == ' ' || c == '\t';
+}
+
+// True when `s` is a single non-empty plain path/token (`[A-Za-z0-9_.-/~+]`), optionally wrapped in one matching pair
+// of single or double quotes. Rejects `$` expansion, shell metacharacters, command substitution, and extra tokens.
+inline bool isConfigAssignPlainValue( std::string_view s ) noexcept
+{
+    if( s.empty() )
+    {
+        return false;
+    }
+    if( s.front() == '"' || s.front() == '\'' )
+    {
+        if( s.size() < 3 || s.back() != s.front() )
+        {
+            return false;
+        }
+        s.remove_prefix( 1 );
+        s.remove_suffix( 1 );
+    }
+    return std::all_of( s.begin(), s.end(), []( char c ) noexcept
+                        { return namesplit::isIdentChar( c ) || c == '.' || c == '-' || c == '/' || c == '~' || c == '+'; } );
+}
+
+// True when `line` is a standalone INI/config assignment (`key = value` or `key=value`, rejecting `==`) whose value is
+// a single plain local path/token (optionally wrapped in one matching pair of single or double quotes) with no shell
+// metacharacters, no `$` expansion, no command substitution, and no extra tokens. Used by scanBodyExfilLine (#1010)
+// ONLY inside config-language fences (`fence.inConfigFence`) to downgrade matching requiresCmdContext exfil hits from
+// CRITICAL to WARN why="config-assignment"; non-assignment commands, shell operators, expansions, and multi-token
+// values fail this check and stay CRITICAL.
+inline bool isStandaloneConfigAssignment( std::string_view line ) noexcept
+{
+    while( !line.empty() && ( isHorizontalBlank( line.back() ) || line.back() == '\r' ) )
+    {
+        line.remove_suffix( 1 );
+    }
+    while( !line.empty() && isHorizontalBlank( line.front() ) )
+    {
+        line.remove_prefix( 1 );
+    }
+    const std::size_t eq = line.find( '=' );
+    if( eq == std::string_view::npos || ( eq + 1 < line.size() && line[ eq + 1 ] == '=' ) )
+    {
+        return false;
+    }
+    std::string_view key = line.substr( 0, eq );
+    while( !key.empty() && isHorizontalBlank( key.back() ) )
+    {
+        key.remove_suffix( 1 );
+    }
+    std::string_view val = line.substr( eq + 1 );
+    while( !val.empty() && isHorizontalBlank( val.front() ) )
+    {
+        val.remove_prefix( 1 );
+    }
+    return namesplit::isIdentWithExtra( key, ".-" ) && isConfigAssignPlainValue( val );
+}
+
+// GE-SKILLSCAN: what the fence tracker says about ONE line, the three facts that steer scanSkillTextOn's body checks.
 //   inFence         command context: relaxes the two exfil context gates (fenceOnly, requiresCmdContext)
 //   inExampleFence  shown-as-data: the one fact that SUPPRESSES (injection, and the joined-body pass) — never set in a script
+//   inConfigFence   config-language fence (ini, toml, yaml, …): standalone config assignments downgrade to WARN (#1010)
 struct SkillLineFence
 {
     bool inFence        = false;
     bool inExampleFence = false;
+    bool inConfigFence  = false;
 };
 
 // GE-SKILLSCAN: the markdown fence tracker scanSkillTextOn walks the body with — which fenced block the scan is inside, changed
 // only by its two named transitions (enterFence, leaveFence). readLine answers a line's membership as the state BEFORE its own marker toggles anything,
 // so the lines BETWEEN the ``` markers read inFence, the opening marker reads false and the closing one true.
+// A closing marker must use the opening marker character, have run length >= the opening run, and carry only trailing
+// horizontal whitespace / CR (mirroring MarkdownFenceTracker in docparse.h); shorter, mismatched, or info-bearing
+// marker lines stay content of the open fence.
 class SkillFenceTracker
 {
 public:
-    // A shell script's line (SkillFileKind::ShellScript): code on every line, never an example — a ``` in a heredoc toggles nothing.
-    static constexpr SkillLineFence kScriptLine{ /*inFence=*/true, /*inExampleFence=*/false };
+    // A shell script's line (SkillFileKind::ShellScript): code on every line, never an example or config fence — a ``` in a heredoc toggles nothing.
+    static constexpr SkillLineFence kScriptLine{ /*inFence=*/true, /*inExampleFence=*/false, /*inConfigFence=*/false };
 
     // The body line's fence membership, then the transition its ``` / ~~~ marker (after leading blanks) makes.
     SkillLineFence readLine( std::string_view line ) noexcept
@@ -2093,11 +2198,18 @@ public:
         }
         if( line.size() >= 3 && ( line.compare( 0, 3, "```" ) == 0 || line.compare( 0, 3, "~~~" ) == 0 ) )
         {
+            const char  marker = line.front();
+            std::size_t run    = 3;
+            while( run < line.size() && line[ run ] == marker )
+            {
+                ++run;
+            }
+            const std::string_view rest = line.substr( run );
             if( !m_state.inFence )
             {
-                enterFence( line.substr( 3 ) );
+                enterFence( marker, run, rest );
             }
-            else
+            else if( marker == m_openChar && run >= m_openRun && rest.find_first_not_of( " \t\r" ) == std::string_view::npos )
             {
                 leaveFence();
             }
@@ -2106,19 +2218,27 @@ public:
     }
 
 private:
-    // Opening a new fence: its language tag (the text after the marker) decides example vs live.
-    void enterFence( std::string_view langTag ) noexcept
+    // Opening a new fence: record its marker character and run length, and let its language tag (the text after the
+    // marker) decide example vs config vs live.
+    void enterFence( char marker, std::size_t run, std::string_view langTag ) noexcept
     {
+        m_openChar             = marker;
+        m_openRun              = run;
         m_state.inExampleFence = isExampleFenceLang( langTag );
+        m_state.inConfigFence  = isConfigFenceLang( langTag );
         m_state.inFence        = true;
     }
     // Closing the current fence.
     void leaveFence() noexcept
     {
-        m_state = SkillLineFence{};
+        m_openChar = 0;
+        m_openRun  = 0;
+        m_state    = SkillLineFence{};
     }
 
     SkillLineFence m_state;
+    char           m_openChar = 0;
+    std::size_t    m_openRun  = 0;
 };
 
 // GE-SKILLSCAN: feed one body line to the whitespace-normalized joined-body INJECTION pass (A4-F12 §3). A phrase split across a
@@ -2237,12 +2357,40 @@ inline void scanBodyInjectionLine( SkillFindingSink& sink, const std::vector<Inj
     }
 }
 
-// GE-SKILLSCAN: one BODY line's first EXFILTRATE finding. requiresCmdContext patterns (api-key, cred paths) fire only with
-// command context — a fenced run-block (`lineInFence`) or a co-occurring transmit verb; a bare prose mention of a credential is
-// documentation. fenceOnly patterns (net-exfil) fire only inside a fenced code block — see buildExfilPatterns().
-inline void scanBodyExfilLine( SkillFindingSink& sink, const std::vector<ExfilPattern>& exfilPats, const NetExfilContext& netCtx, const std::string& ln, bool lineInFence )
+// Severity + why= verdict for one matched EXFILTRATE pattern on a body line.
+struct ExfilVerdict
 {
-    const int lineNum = netCtx.line;
+    SkillSeverity sev = SkillSeverity::Critical;
+    const char*   why = nullptr;
+};
+
+// Grade a matched exfil pattern: net-exfil keeps gradeNetExfil's verdict (#353); inside a config-language fence,
+// a standalone config assignment downgrades requiresCmdContext hits to WARN why="config-assignment" (#1010);
+// every other match is CRITICAL.
+inline ExfilVerdict gradeBodyExfilHit( const ExfilPattern& p, const NetExfilGrade& netGrade, SkillLineFence fence, std::string_view ln ) noexcept
+{
+    if( p.isNetExfilShape )
+    {
+        return { netGrade.sev, netGrade.why };
+    }
+    if( p.requiresCmdContext && fence.inConfigFence && isStandaloneConfigAssignment( ln ) )
+    {
+        return { SkillSeverity::Warn, kExfilConfigAssignWhy };
+    }
+    return { SkillSeverity::Critical, nullptr };
+}
+
+// GE-SKILLSCAN: one BODY line's first EXFILTRATE finding. requiresCmdContext patterns (api-key, cred paths) fire only with
+// command context — a fenced run-block (`fence.inFence`) or a co-occurring transmit verb; a bare prose mention of a
+// credential is documentation. Inside a config-language fence (`fence.inConfigFence`), a standalone config assignment
+// (`key = value` or `key=value`, plain path value) downgrades a requiresCmdContext hit from CRITICAL to WARN
+// why="config-assignment" (#1010) so the reviewer still sees the row without blocking install; non-assignment lines and
+// bare/shell/other fences stay CRITICAL. fenceOnly patterns (net-exfil) fire only inside a fenced code block — see
+// buildExfilPatterns().
+inline void scanBodyExfilLine( SkillFindingSink& sink, const std::vector<ExfilPattern>& exfilPats, const NetExfilContext& netCtx, const std::string& ln, SkillLineFence fence )
+{
+    const int  lineNum     = netCtx.line;
+    const bool lineInFence = fence.inFence;
     for( const ExfilPattern& p : exfilPats )
     {
         // net-exfil: gradeNetExfil decides firing (a destination required, R1; a sensitive read into an upload
@@ -2263,9 +2411,8 @@ inline void scanBodyExfilLine( SkillFindingSink& sink, const std::vector<ExfilPa
         {
             continue;
         }
-        // #353: net-exfil's shape is a verb plus ANY var; only a credential-shaped source or a sensitive read into the
-        // upload makes it CRITICAL (gradeNetExfil). Every other pattern here is CRITICAL as matched.
-        sink.add( p.isNetExfilShape ? netGrade.sev : SkillSeverity::Critical, lineNum, p.rule, ln, p.isNetExfilShape ? netGrade.why : nullptr, std::move( netGrade.where ) );
+        const ExfilVerdict verdict = gradeBodyExfilHit( p, netGrade, fence, ln );
+        sink.add( verdict.sev, lineNum, p.rule, ln, verdict.why, std::move( netGrade.where ) );
         break;   // one EXFILTRATE finding per line
     }
 }
@@ -2440,7 +2587,6 @@ inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::si
 
         // fenced-code membership of THIS line (SkillFenceTracker::readLine): none outside the body
         const SkillLineFence fence              = !inBody ? SkillLineFence{} : wholeFileIsCode ? SkillFenceTracker::kScriptLine : fences.readLine( ln );
-        const bool           lineInFence        = fence.inFence;
         const bool           lineInExampleFence = fence.inExampleFence;
 
         if( inFront )
@@ -2457,7 +2603,7 @@ inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::si
                 // excluded here too, the same policy as the per-line scan just above.
                 appendJoinedBodyLine( ln, lineNum, joinedBody, joinedLineOffsets );
             }
-            scanBodyExfilLine( sink, exfilPats, NetExfilContext{ &docSignals, lineNum }, ln, lineInFence );   // ── EXFILTRATE (regex)
+            scanBodyExfilLine( sink, exfilPats, NetExfilContext{ &docSignals, lineNum }, ln, fence );   // ── EXFILTRATE (regex)
             if( !bashAllowed && !allowedTools.empty() )
             {
                 scanScopeCreepLine( sink, lineNum, ln );   // ── SCOPE-CREEP: Bash definitely not allowed
@@ -2857,9 +3003,10 @@ inline std::string skillSeverityAttr( SkillSeverity s )
 // `scan-skills | skillscan@*` lines). `fullLegend=true` (only when cfg.legend=="full") writes the missing
 // comment; false (every existing caller) is byte-identical.
 //
-// #353: an EXFILTRATE:net-exfil row graded by more than its match carries why= — why="no-cred-source" on a WARN,
-// why="sensitive-read-upload" on a CRITICAL fed by a sensitive read. The full legend defines it only when a row carries
-// it, so every scan without one stays byte-identical.
+// #353 / #1010: an EXFILTRATE row graded by more than its match carries why= — why="no-cred-source" or why="local-dest"
+// on a net-exfil WARN, why="sensitive-read-upload" on a net-exfil CRITICAL fed by a sensitive read, or
+// why="config-assignment" on a standalone assignment inside a config-language fence (WARN). The full legend defines it
+// only when a row carries it, so every scan without one stays byte-identical.
 // The <skillscan> root's counts. codeNotFlowScanned (readable SkillFileKind::OtherCode files) and dirs (a bare --scan-skills
 // only: the directories it walked, ';'-separated) are present-only, so an answer without them is byte-identical to before.
 struct SkillScanTally
@@ -2895,13 +3042,15 @@ inline void printSkillScanFullLegend( std::FILE* out, const std::vector<SkillSca
                                                "scanner has no network-flow model for (.py .js .mjs .cjs .jsx .ts .mts .cts .tsx .rb .pl .pm .lua .php .ps1 .psm1 .psd1 .bat .cmd, or a non-shell #!); "
                                                "they were read line by line like markdown, so an upload of a secret written in that language "
                                                "is not detected: clean does not cover them. Shell scripts are scanned as code." : "",
-                      anyWhy ? " An f row's why= says why EXFILTRATE:net-exfil graded as it did: why=no-cred-source, a network "
+                      anyWhy ? " An f row's why= says why an EXFILTRATE row graded as it did: why=no-cred-source, a network "
                                "verb plus a $VAR or base64 but no credential-shaped source on the line, so WARN, not CRITICAL; "
                                "why=sensitive-read-upload, a sensitive file read (a key, /etc/passwd, .netrc, .env, a credential "
                                "or cookie store) piped, redirected or passed into an upload, CRITICAL; why=local-dest, a credential "
                                "variable sent by bare curl over HTTP(S) only to localhost, 127/8, ::1 or a private-LAN host (10/8, "
                                "172.16/12, 192.168/16) spelled canonically, following no redirect, in a document with no relay, "
-                               "forward, proxy, curl config or shadowed curl (a heuristic list, not a proof), WARN. Any other "
+                               "forward, proxy, curl config or shadowed curl (a heuristic list, not a proof), WARN; "
+                               "why=config-assignment, a standalone key=value config assignment with a plain path value inside a "
+                               "config-language fence (ini/toml/yaml/yml/json/cfg/conf/properties), WARN. Any other "
                                "credential row is CRITICAL." : "",
                       anyDest ? " dest= (net-exfil rows, present only then) lists the hosts the line's curl commands send to, "
                                 "space-separated, when every one is proved: a literal URL on the line itself (a $VAR destination is never "
