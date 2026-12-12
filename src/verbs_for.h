@@ -26,6 +26,7 @@
 #include "forowner.h"   // the question's owner (owner-hop's found set) and the one owner body of an explanatory question
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
 #include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
+#include "formultigold.h" // MULTI-GOLD: a top file with several close definitions leads the list with them (RIPWIRE_MULTIGOLD)
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
 #include "formembers.h" // member-names: mem= on the shown owner rows of a compact-route answer
 #include "forslots.h"   // FOR-SLOTS: slots= on the shown initializer rows of a compact-route answer
@@ -205,8 +206,10 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     const rw::ClassMemberParams clsMembers = routeOn ? rw::classMemberParams() : rw::ClassMemberParams{};
     // GRAPH PULL multiplies scores below the head, so it is a full-distribution consumer too (a pruned score is not the symbol's score)
     const bool        graphPull    = routeOn && rw::graphPullOn();
+    // MULTI-GOLD (formultigold.h) reads every row's lexical score in its window, so it scores exhaustively too. OFF unless the env sets it.
+    const rw::MultiGoldParams multiGold = routeOn ? rw::multiGoldParams() : rw::MultiGoldParams{};
     if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && inFile.files == 0 && clsMembers.seeds == 0 && !fusion.on()
-        && !graphPull )
+        && !graphPull && multiGold.rows == 0 )
     {
         forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
                                    : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
@@ -276,6 +279,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     }
 
     rw::rowFeaturesLexical( lensRank, tierMul );   // ROW-FEATURE-DUMP: inert unless armed
+    const std::vector<float> multiGoldLex = multiGold.rows > 0 ? lensRank : std::vector<float>{};   // MULTI-GOLD's gate reads the routed score
 
     // input blow-up guard disclosure (lexical.h kMaxUniqueQueryTerms/dedupeQueryTerms): a task string with
     // more distinct terms than the cap allows still scores — on the terms it kept — rather than refusing, so
@@ -507,6 +511,12 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         {
             applyFileEvidencePrior( ing, lensRank, priorM, priorPct );
         }
+    }
+    // MULTI-GOLD (formultigold.h): when the top file holds several definitions about as close to the task as anything, its next
+    // function rows lead the list directly below its best row. Last, so it reads the fully-resolved order. Routed path only; OFF by default.
+    if( multiGold.rows > 0 && rw::multiGoldTaskLongEnough( task ) )
+    {
+        out.mentionNote += rw::multiGoldNote( rw::applyMultiGold( ing, multiGoldLex, lensRank, multiGold ), multiGold );
     }
     return out;
 }
