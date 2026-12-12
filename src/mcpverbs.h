@@ -2827,12 +2827,8 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
         MentionBoostInfo mentionInfo;
         if( applyMentionBoost( ing, rankTask, lensRank, &mentionInfo ) )
         {
-            char nb[ 220 ];
-            rw::formatTo( nb, sizeof( nb ), " [mention anchor: {} file{} + {} symbols named in the task, score lifted to within 5% of the top score; "
-                           "mention_anchored= on the root repeats this total]",
-                           mentionInfo.fileCount, mentionInfo.fileCount == 1 ? "" : "s", mentionInfo.symbolCount );
-            mentionNote     = nb;
-            mentionAnchored = mentionInfo.fileCount + mentionInfo.symbolCount;   // §A4f: the same count the CLI candidates root emits
+            mentionNote     = mentionAnchorNote( mentionInfo, /*filePriorPct=*/0, /*rootAttr=*/true );   // the CLI twin's producer; no file prior runs here
+            mentionAnchored = mentionInfo.total();   // §A4f: the same count the CLI candidates root emits
         }
         absorbCapDisclosure( mentionInfo.caps, mentionNote, capAttrs );
         // FOR-FILE-ANCHOR: the CLI twin's file-subject lift (forfilepage.h), one rule
@@ -5479,10 +5475,7 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
         MentionBoostInfo mentionInfo;
         if( applyMentionBoost( ing, rankTask, lr.rank, &mentionInfo ) )
         {
-            char nb[ 160 ];
-            rw::formatTo( nb, sizeof( nb ), " [mention anchor: {} file{} + {} symbols named in the task, score lifted to within 5% of the top score]",
-                           mentionInfo.fileCount, mentionInfo.fileCount == 1 ? "" : "s", mentionInfo.symbolCount );
-            lr.mentionNote = nb;
+            lr.mentionNote = mentionAnchorNote( mentionInfo, /*filePriorPct=*/0, /*rootAttr=*/false );   // the CLI twin's producer; no file prior runs here
         }
         absorbCapDisclosure( mentionInfo.caps, lr.mentionNote, lr.capAttrs, lr.capJson );
         // FOR-FILE-ANCHOR: the CLI twin's file-subject lift (computeLensRanking runs it for --pack-task too)

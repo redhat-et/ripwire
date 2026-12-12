@@ -29,6 +29,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <format>       // mentionAnchorNote
 #include <cstdlib>      // std::getenv — RIPWIRE_STEMTOK (stem-token lift knobs)
 #include <functional>   // std::greater
 #include <iterator>
@@ -177,8 +178,14 @@ inline constexpr float       kMentionTopGapStep        = 0.05f;  // slot i lands
 
 struct MentionBoostInfo
 {
-    std::uint32_t fileCount   = 0;   // matched files that received a boost
-    std::uint32_t symbolCount = 0;   // total symbols lifted (file-derived + direct)
+    std::uint32_t fileCount   = 0;   // rules (a)-(e): files NAMED in the task that received a boost
+    std::uint32_t symbolCount = 0;   // rules (a)-(e): symbols lifted (named-file-derived + direct)
+    // rule (f), the stem-token lift: files a task WORD spells (never named) and the rows it placed. Kept apart from the named
+    // counts because the lift makes a different promise (a bounded file-rank slot, not the 5% ladder) — mentionAnchorNote.
+    std::uint32_t stemFileCount   = 0;
+    std::uint32_t stemSymbolCount = 0;
+    std::uint32_t stemTopFileRank = 0;   // the best 1-based file rank the stem lift may place a file at (StemTokKnobs::topSlot + 1)
+    std::uint32_t total() const noexcept { return fileCount + symbolCount + stemFileCount + stemSymbolCount; }   // mention_anchored=
     // What the caps above took away. Filled even when applyMentionBoost returns FALSE — a task whose only
     // named file fell outside the extraction window lifts nothing at all, and that is precisely the run a
     // caller most needs told about, so the caller reads this whether or not the boost moved a score.
@@ -1519,6 +1526,7 @@ struct StemTokLift
 {
     std::uint32_t files   = 0;
     std::uint32_t symbols = 0;
+    std::uint32_t topRank = 0;   // the knob's best 1-based file rank (topSlot + 1) — what the note says the lift places at
 };
 
 // the lift itself — see (f) above. max() placement: no score is ever lowered, and no slot is above the #1 file's.
@@ -1530,6 +1538,7 @@ inline StemTokLift applyStemTokenLift( const IngestResult& ing, std::string_view
 {
     StemTokLift        done;
     const StemTokKnobs knobs = stemTokKnobs();
+    done.topRank             = knobs.topSlot + 1u;
     if( knobs.gainPct == 0 || task.empty() || ing.files.empty() )
     {
         return done;
@@ -1939,10 +1948,67 @@ inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, s
     const mention_detail::StemTokLift stem = mention_detail::applyStemTokenLift( ing, task, lensRank, pinned );   // (f): after the pins, under them
     if( outInfo )
     {
-        outInfo->fileCount   += stem.files;
-        outInfo->symbolCount += stem.symbols;
+        outInfo->stemFileCount   = stem.files;
+        outInfo->stemSymbolCount = stem.symbols;
+        outInfo->stemTopFileRank = stem.topRank;
     }
     return named || stem.symbols > 0;
+}
+
+// The " [mention anchor: ...]" header note — ONE producer for the CLI --for/--pack-task and the MCP `for`/`pack_task` surfaces,
+// so they cannot word it apart. It states only what the answer satisfies:
+//   * the NAMED reading (rules (a)-(e)): the first named file and the direct symbols land within kMentionTopGapStep (5%) of
+//     the top score; each further named file's slot is a further 5% lower, and the note says so when there is one;
+//   * the STEM lift (rule (f)) in its own clause and counts: a file a task word spells is not "named in the task", and its rows
+//     take a bounded file-rank slot (stemTopFileRank..kStemTokFileWindow or below), with no 5% promise;
+//   * `filePriorPct` > 0: the file-evidence prior (filepool.h applyFileEvidencePrior) runs AFTER the anchor and adds up to that
+//     percentage of the top score to the leading rows, so the placements above hold BEFORE it, and the note says so;
+//   * `rootAttr`: the surface also emits mention_anchored= (MentionBoostInfo::total — named + stem), and the note says which.
+// The ranking is untouched: this is words only. mentionNamedClause / mentionStemClause are its two halves; mentionAnchorNote
+// (below) joins them.
+inline std::string mentionNamedClause( const MentionBoostInfo& info )
+{
+    const int   step   = int( kMentionTopGapStep * 100.0f + 0.5f );
+    std::string clause = std::format( " [mention anchor: {} file{} + {} symbols named in the task", info.fileCount, info.fileCount == 1 ? "" : "s",
+                                      info.symbolCount );
+    if( info.symbolCount > 0 )
+    {
+        clause += std::format( ", score lifted to within {}% of the top score", step );
+    }
+    if( info.symbolCount > 0 && info.fileCount > 1 )
+    {
+        clause += std::format( ", each further named file a further {}% lower", step );
+    }
+    return clause;
+}
+
+inline std::string mentionStemClause( const MentionBoostInfo& info )
+{
+    if( info.stemSymbolCount == 0 )
+    {
+        return {};
+    }
+    return std::format( "; stem lift: {} file{} + {} symbols whose file name a task word spells (not named), placed at file rank {}-{} or below, "
+                        "no 5% promise",
+                        info.stemFileCount, info.stemFileCount == 1 ? "" : "s", info.stemSymbolCount, info.stemTopFileRank,
+                        mention_detail::kStemTokFileWindow );
+}
+
+inline std::string mentionAnchorNote( const MentionBoostInfo& info, std::size_t filePriorPct, bool rootAttr )
+{
+    const bool  both = info.symbolCount > 0 && info.stemSymbolCount > 0;
+    std::string note = mentionNamedClause( info ) + mentionStemClause( info );
+    if( filePriorPct > 0 && ( info.symbolCount > 0 || info.stemSymbolCount > 0 ) )
+    {
+        note += std::format( "; {} before the file-evidence prior, which then adds up to {}% of the top score to each leading row",
+                             both ? "both hold" : "this holds", filePriorPct );
+    }
+    if( rootAttr )
+    {
+        note += both ? "; mention_anchored= on the root repeats the named + stem total" : "; mention_anchored= on the root repeats this total";
+    }
+    note += ']';
+    return note;
 }
 
 // R5 — doc-mention surfacing: reuse g.mentions (the SAME doc<->code backtick edges the `--mentions=SYM`

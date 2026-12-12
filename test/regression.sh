@@ -884,6 +884,7 @@ for _g in \
     memstatscheck \
     mentioncapcheck \
     mentioncheck \
+    mentionnotecheck \
     mentionsverbcheck \
     mergechurncheck \
     mergemaincheck \

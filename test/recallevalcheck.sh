@@ -405,15 +405,32 @@ fi
 #      anchor off (RIPWIRE_NO_MENTION=1) the fixture falls out of the top 50 and this arm is red. It asserted a top-5 RANK
 #      until 2026-09-17, read off the LIVE repo, where unanchored near-ties move with any lane's text: main passed by a 0.7%
 #      score margin and a resolver lane's "virtual"/"dispatch" comments flipped it by 0.013 with no ranking change.
-"$BIN" . --for="fix the virtual dispatch in test/chafix/cha.cpp" --format=candidates --top-k=50 >"$CAND" 2>/dev/null
-TOPSCORE="$( tr '<' '\n' <"$CAND" | grep -E '^cand r="1" ' | sed -n 's/.* s="\([0-9.]*\)".*/\1/p' )"
-FIXSCORE="$( tr '<' '\n' <"$CAND" | grep -E '^cand ' | grep 'p="\(\./\)\?test/chafix/cha\.cpp"' | head -1 | sed -n 's/.* s="\([0-9.]*\)".*/\1/p' )"
-ANCHORED="$( tr '<' '\n' <"$CAND" | grep -E '^candidates ' | sed -n 's/.* anchored="\([0-9]*\)".*/\1/p' )"
+#      Re-pinned 2026-12-12 (sprint073r2/notes): the file-evidence prior runs AFTER the anchor on the prose route and adds up
+#      to 15% of the top score to the leading rows, so the promise is the anchor's own, BEFORE the prior — which is what the
+#      header now says. The score half reads the anchor's own pass (RIPWIRE_NO_FILE_PRIOR=1); the default run must, when its
+#      named row ends under 0.95 x top, carry the header clause that says why (test/mentionnotecheck.sh pins the wording).
+read6b(){ # $1 = candidates file; sets TOPSCORE FIXSCORE ANCHORED
+    TOPSCORE="$( tr '<' '\n' <"$1" | grep -E '^cand r="1" ' | sed -n 's/.* s="\([0-9.]*\)".*/\1/p' )"
+    FIXSCORE="$( tr '<' '\n' <"$1" | grep -E '^cand ' | grep 'p="\(\./\)\?test/chafix/cha\.cpp"' | head -1 | sed -n 's/.* s="\([0-9.]*\)".*/\1/p' )"
+    ANCHORED="$( tr '<' '\n' <"$1" | grep -E '^candidates ' | sed -n 's/.* anchored="\([0-9]*\)".*/\1/p' )"
+}
+Q6B="fix the virtual dispatch in test/chafix/cha.cpp"
+RIPWIRE_NO_FILE_PRIOR=1 "$BIN" . --for="$Q6B" --format=candidates --top-k=50 >"$CAND" 2>/dev/null
+read6b "$CAND"
 if [ -n "$TOPSCORE" ] && [ -n "$FIXSCORE" ] && [ "${ANCHORED:-0}" -gt 0 ] \
     && awk -v f="$FIXSCORE" -v t="$TOPSCORE" 'BEGIN { exit !( f >= 0.95 * t - 0.001 ) }'; then
-    ok "mention anchor survives the penalty: test/chafix/cha.cpp scores $FIXSCORE >= 0.95 x top $TOPSCORE (anchored=$ANCHORED)"
+    ok "mention anchor survives the penalty: test/chafix/cha.cpp scores $FIXSCORE >= 0.95 x top $TOPSCORE before the file prior (anchored=$ANCHORED)"
 else
-    no "mention anchor lost to the tier penalty: test/chafix/cha.cpp score=${FIXSCORE:-absent from the top 50} vs 0.95 x top ${TOPSCORE:-none} (anchored=${ANCHORED:-none})"
+    no "mention anchor lost to the tier penalty: test/chafix/cha.cpp score=${FIXSCORE:-absent from the top 50} vs 0.95 x top ${TOPSCORE:-none} before the file prior (anchored=${ANCHORED:-none})"
+fi
+"$BIN" . --for="$Q6B" --format=candidates --top-k=50 >"$CAND" 2>/dev/null
+read6b "$CAND"
+NOTE6B="$( RIPWIRE_NO_CORE_LEGEND=1 "$BIN" . --for="$Q6B" --legend=full 2>/dev/null | grep -o '\[mention anchor:[^]]*\]' | head -1 )"
+if [ -n "$TOPSCORE" ] && [ -n "$FIXSCORE" ] && { awk -v f="$FIXSCORE" -v t="$TOPSCORE" 'BEGIN { exit !( f >= 0.95 * t - 0.001 ) }' \
+    || printf '%s' "$NOTE6B" | grep -q 'before the file-evidence prior'; }; then
+    ok "mention anchor header is honest on the default run: test/chafix/cha.cpp $FIXSCORE vs top $TOPSCORE, header: ${NOTE6B:-none}"
+else
+    no "mention anchor header promises 5% the default run does not keep: test/chafix/cha.cpp ${FIXSCORE:-absent} vs top ${TOPSCORE:-none}, header: ${NOTE6B:-none}"
 fi
 
 # 6c — name-exact route beats the tier penalty: a fixture symbol queried by its EXACT name is still rank 1

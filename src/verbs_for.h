@@ -394,12 +394,10 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         MentionBoostInfo mentionInfo;
         if( applyMentionBoost( ing, rankTask, lensRank, &mentionInfo ) )
         {
-            char nb[ 220 ];
-            rw::formatTo( nb, sizeof( nb ), " [mention anchor: {} file{} + {} symbols named in the task, score lifted to within 5% of the top score; "
-                           "mention_anchored= on the root repeats this total]",
-                           mentionInfo.fileCount, mentionInfo.fileCount == 1 ? "" : "s", mentionInfo.symbolCount );
-            out.mentionNote  = nb;
-            out.anchorLifts  = mentionInfo.fileCount + mentionInfo.symbolCount;   // §A4f: the count the candidates root emits
+            // the file-evidence prior below runs after this pass and can move these rows: the note says so with its bound
+            const std::size_t priorPct = passes.filePrior.first > 0 ? passes.filePrior.second : 0;
+            out.mentionNote  = mentionAnchorNote( mentionInfo, priorPct, /*rootAttr=*/true );
+            out.anchorLifts  = mentionInfo.total();   // §A4f: the count the candidates root emits — named + stem, as the note says
         }
         rw::rowFeaturesStage( rw::RowStage::Mention, lensRank );
         // Collected whether or not the anchor MOVED anything: a task whose named file fell outside the
@@ -1385,6 +1383,26 @@ inline std::string_view tailCodeFirstLegend( const ForLensHeaderParts& p, bool c
 inline constexpr std::string_view kForCompactLegendHdr =
     "; hdr p= of=: the named file's one same-dir same-stem decl/impl partner, listed first (a lookup)";
 
+// " [mention anchor: 1 file + 2 symbols named in the task, …; stem lift: 1 file + 2 symbols whose …; mention_anchored= …]"
+//   → " [mention anchor: 1 file + 2 symbols; stem lift: 1 file + 2 symbols; mention_anchored=]" (the stem part only when present;
+// mention.h mentionAnchorNote is the producer). An unknown shape passes through verbatim.
+inline std::string compactMentionAnchorNote( std::string_view note )
+{
+    const std::size_t cut = note.find( " named in the task" );
+    if( cut == std::string_view::npos )
+    {
+        return std::string( note );
+    }
+    std::string       out    = std::string( note.substr( 0, cut ) );
+    const std::size_t stemAt = note.find( "; stem lift: ", cut );
+    const std::size_t stemTo = stemAt == std::string_view::npos ? std::string_view::npos : note.find( " whose file name", stemAt );
+    if( stemTo != std::string_view::npos )
+    {
+        out += note.substr( stemAt, stemTo - stemAt );
+    }
+    return out + "; mention_anchored=]";
+}
+
 // The data notes in their compact spelling: the numbers stay, the sentence goes. Unknown shapes pass
 // through VERBATIM — a note this table does not know is never shortened into something it did not say.
 // ONE note (" [...]"); compactForNote below splits a channel that carries several.
@@ -1408,11 +1426,9 @@ inline std::string compactOneForNote( std::string_view note )
         }
         return std::string( note );
     }
-    // " [mention anchor: 1 file + 2 symbols named in the task, …; mention_anchored= …]" → " [mention anchor: 1 file + 2 symbols; mention_anchored=]"
     if( note.starts_with( " [mention anchor: " ) )
     {
-        const std::size_t cut = note.find( " named in the task" );
-        return cut == std::string_view::npos ? std::string( note ) : std::string( note.substr( 0, cut ) ) + "; mention_anchored=]";
+        return compactMentionAnchorNote( note );
     }
     // " [cochange boost: promoted N symbols in M files that historically …]" → " [cochange boost: promoted N symbols in M files]"
     if( note.starts_with( " [cochange boost: promoted " ) )
