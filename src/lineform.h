@@ -28,6 +28,7 @@
 
 #include "infra/jsonesc.h"   // jsonesc::appendUtf8 — a numeric character reference's bytes
 #include "infra/namesplit.h" // namesplit::afterLast / trimTrailing
+#include "infra/sortutil.h"  // sortutil::lowerBound / equalRange — the house ordered search (searchcallcheck)
 #include "forrowlines.h"   // rowsAsElements — a --for page's line-form <sigs>/<tail> back as elements
 #include "model.h"         // IngestResult / Symbol — the definition spans
 #include "sarif.h"         // rootRelativeUri / rootPrefixOf — a span's path as the page prints it
@@ -97,7 +98,7 @@ inline void noteSpans( const IngestResult& ing, const std::vector<std::string_vi
     for( const Symbol& s : ing.symbols )
     {
         if( !mayCarryEndLine( s ) || s.fileId >= shown.size() ) { continue; }   // no trusted span: the record keeps path:L
-        const auto at = std::ranges::lower_bound( t.paths, shown[ s.fileId ].first );
+        const auto at = rw::sortutil::lowerBound( t.paths, shown[ s.fileId ].first );
         t.spans.push_back( { std::uint32_t( at - t.paths.begin() ), s.line, s.endByte, s.name } );
     }
     std::ranges::sort( t.spans, []( const Span& a, const Span& b ) { return a.pathIx != b.pathIx ? a.pathIx < b.pathIx : a.line < b.line; } );
@@ -123,10 +124,10 @@ inline std::uint32_t endLineOf( const Span& s )
 inline std::span<const Span> spansOf( std::string_view path )
 {
     const SpanTable& t  = spanTable();
-    const auto       at = std::ranges::lower_bound( t.paths, path );
+    const auto       at = rw::sortutil::lowerBound( t.paths, path );
     if( at == t.paths.end() || *at != path ) { return {}; }
     const auto ix    = std::uint32_t( at - t.paths.begin() );
-    const auto range = std::ranges::equal_range( t.spans, ix, {}, &Span::pathIx );
+    const auto range = rw::sortutil::equalRange( t.spans, ix, {}, &Span::pathIx );
     return { range.begin(), range.end() };
 }
 
@@ -149,7 +150,7 @@ inline std::uint32_t agreedEnd( std::span<const Span> candidates, std::string_vi
 inline std::uint32_t endOf( std::string_view path, std::uint32_t line, std::string_view name )
 {
     const std::span<const Span> file  = spansOf( path );
-    const auto                  range = std::ranges::equal_range( file, line, {}, &Span::line );
+    const auto                  range = rw::sortutil::equalRange( file, line, {}, &Span::line );
     return agreedEnd( { range.begin(), range.end() }, name );
 }
 
