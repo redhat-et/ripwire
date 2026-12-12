@@ -998,7 +998,11 @@ expand_onerror(){
 expand_onerror
 
 echo "--- (H) --for HOP blocks: the graded false rows were hop <calls>, not only body <calls>"
-hopnotproven js "how does handle report an error" encode append 3
+# Isolation (sprint073r4 gate triage, stated reason): this arm needs `encode` (lib/search.js, the graded false hop) INSIDE the six
+# hop candidates. The file-evidence prior (filepool.h) and the class-member lift (forinfile.h), both default on, raise
+# lib/application.js's Application.onerror (the true error reporter) to r=4 and push encode to r=7, out of the hop window — the
+# answer improved, and the receiver-evidence rule is then never exercised. Both passes are off for this arm only.
+RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_CLSMEM=0 hopnotproven js "how does handle report an error" encode append 3
 hopnotproven js "how does respond report an error on ctx" respond onerror 12
 hopnotproven js "how does pipePayload handle payload end" pipePayload on 4
 hopnotproven js "how does the response go back to the referrer" back get 4
