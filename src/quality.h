@@ -38,7 +38,7 @@
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
 #include "looplang.h"           // the super-linear kind: the generic loop reader (loopfacts.h) and the per-language tables
 #include "silentcap.h"          // the defect-shape facet silent-cap (its cap scan and the tree's two name sets)
-#include "countdrift.h"         // the defect-shape kind's per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, npos-wrap, npos-stored, unsigned-wrap)
+#include "countdrift.h"         // the defect-shape kind's per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, npos-wrap, npos-stored, unsigned-wrap, status-unread)
 #include "arch.h"               // fnv1a64
 #include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives this header and qcoupling.h share
 #include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
@@ -1773,9 +1773,10 @@ inline std::uint64_t defectFileAnchor( std::string_view relPath )
     return pathQualifiedKey( relPath, "<file>", "" );
 }
 
-// A site value's low FOUR bits are its facet (sixteen facets, thirteen used; QD-UNCHECKED-STATUS widened two bits to three at
-// kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42; the tenth, silent-cap, needed
-// no widening and moved no site value, at 43). Every widening moves every site
+// A site value's low FOUR bits are its facet (sixteen facets, fourteen used; QD-UNCHECKED-STATUS widened two bits to three at
+// kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42; the tenth, silent-cap, the
+// twelfth through fourteenth — npos-wrap, npos-stored, unsigned-wrap, status-unread — needed no widening and moved no site
+// value, at 43, 54 and 55). Every widening moves every site
 // value whose hash had the newly claimed bit set, and with it the defectRowKey of every row holding such a site, so each one
 // is a SCHEME: kLegacyFacetMasks below keeps the retired spellings for the ack migration.
 inline constexpr std::uint64_t kDefectFacetMask = 15;
@@ -5815,7 +5816,11 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // compares two start positions (find( c, a ) no longer clears find( c, b )), so sites a v54 blob left out are now in; unsigned-wrap
 // reads an earlier `if( n == 0 ) return;` guard and a lambda's specifiers in its scope walk, so sites a v54 blob holds are now
 // out. A v54 blob served here would read the first as added and miss the second's removal. Bumped 54 -> 55.
-constexpr std::uint32_t kQSnapCacheScheme = 55;
+// v56 (2026-12-12, lane qd-status-unread, #876; rebased 12-16 above NPOS-SCANNER-FLOORS-073's v55) — the defect-shape SITE SET grew again: a fourteenth facet, status-unread,
+// adds sites in Bash test scripts (a capture of a command under test whose exit status nothing reads, then a judgment that
+// demands the text), so a v55 blob holds no status-unread site. Facet 13 fits the four facet bits: no site value moves.
+// Bumped 55 -> 56. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 56;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,
@@ -8322,7 +8327,7 @@ inline bool cloneGroupHeldAcrossRenames( const CloneGroup& cg, const std::vector
 // Every defect-shape site in the tree, anchored on the innermost enclosing definition (byte-span containment,
 // the same rule error-masking counts by) or on the file. Languages: C++ (format-arity, utf8-cut,
 // dedup-first, unchecked-status, unhandled-arm, silent-cap), C (unchecked-status, unhandled-arm), Python (format-arity,
-// unchecked-status, unhandled-arm), Bash (unhandled-arm; vacuous-assert, zero-evidence and borrowed-verdict under a test-script path); count-drift in
+// unchecked-status, unhandled-arm), Bash (unhandled-arm; vacuous-assert, zero-evidence, status-unread and borrowed-verdict under a test-script path); count-drift in
 // Markdown and in C/C++ string literals, against the tree's name arrays (cFamilyDefectTables). Each scanned file also
 // leaves its presence record; a file that does not read leaves the unreadable record instead and contributes
 // no site (a partial read is evidence of nothing, forEachSymbolBody's rule) — the delta then judges no current

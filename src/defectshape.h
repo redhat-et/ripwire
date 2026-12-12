@@ -1,6 +1,6 @@
 #pragma once
 
-// defectshape.h — the scanners behind --quality-delta's defect-shape kind: thirteen shapes of a REAL defect that
+// defectshape.h — the scanners behind --quality-delta's defect-shape kind: fourteen shapes of a REAL defect that
 // review keeps finding by hand and that a deterministic syntactic check finds at write time.
 //
 //   format-arity    C++: a literal std::format / format_to / format_to_n / print / println, fmt::format /
@@ -55,6 +55,13 @@
 //   unsigned-wrap   C++: `n-- > 0` / `n-- == 0` on a counter the function declares unsigned (size_t, unsigned, uintN_t,
 //                   size_type): the final test still decrements, so 0 wraps to the maximum, which -fsanitize=integer
 //                   traps. GATES in a changed function, like npos-wrap.
+//   status-unread   Bash test scripts: a capture `x=$( cmd )` of a command under test whose exit status nothing reads
+//                   (no `rc=$?` that is tested, no `||`, no `if`, no set -e), and a later judgment that reads `$x` POSITIVELY
+//                   (it fails on the empty text and names what must be there: a `grep -q` without -v, a `[ "$x" = LITERAL ]`, a case
+//                   whose accepting arm is a specific pattern; a bare [ -n ], an absence and a premise arm for "" are not it).
+//                   vacuous-assert is the other half of the same dropped status: a crash that prints NOTHING passes an
+//                   absence arm; this one is a crash that prints the expected line and then dies, which passes a presence arm.
+//                   The status verdict is shstatus's (analyze()), not re-derived here.
 //
 // Each scanner returns SITES: a facet, the byte the offending text starts at (the caller anchors it on the
 // innermost enclosing definition, or on the file), and the offending text NORMALIZED (comments dropped,
@@ -108,11 +115,12 @@ enum class Facet : std::uint8_t
     NposWrap        = 10,
     NposStored      = 11,
     UnsignedWrap    = 12,
+    StatusUnread    = 13,
 };
-inline constexpr std::size_t kFacetCount = 13;
+inline constexpr std::size_t kFacetCount = 14;
 inline constexpr std::array<std::string_view, kFacetCount> kFacetNames = { "format-arity", "utf8-cut", "dedup-first", "vacuous-assert", "unchecked-status",
                                                                            "unhandled-arm", "zero-evidence", "count-drift", "borrowed-verdict", "silent-cap",
-                                                                           "npos-wrap", "npos-stored", "unsigned-wrap" };
+                                                                           "npos-wrap", "npos-stored", "unsigned-wrap", "status-unread" };
 
 inline constexpr std::string_view facetName( Facet f ) noexcept
 {
@@ -2143,7 +2151,7 @@ public:
     std::vector<Site> sites() const;
 
 private:
-    // the seven shapes; each appends the start byte of every site it finds
+    // the shapes (status-unread, the eighth, is unnamedJudgmentSites over statusUnread); each appends the start byte of every site it finds
     void vacuousJudgmentSites( std::vector<std::uint32_t>& at ) const;
     void lostReporterSites( std::vector<std::uint32_t>& at ) const;
     void unreadRcSites( std::vector<std::uint32_t>& at ) const;
@@ -2151,6 +2159,8 @@ private:
     void deadFallbackSites( std::vector<std::uint32_t>& at ) const;
     void zeroEvidenceSites( std::vector<std::uint32_t>& at ) const;
     void borrowedVerdictSites( std::vector<std::uint32_t>& at ) const;
+    template <class Pred>
+    void unnamedJudgmentSites( std::vector<std::uint32_t>& at, Pred&& pred ) const;
 
 private:
     std::string_view                              src_;
@@ -3248,6 +3258,7 @@ private:
     {
         const std::vector<std::uint32_t>* s       = nullptr;
         std::vector<std::uint32_t>*       collect = nullptr;   // when set: gather every producer an input reads
+        bool                              content = false;     // status-unread: judge only a CONTENT test (evalContentTest, isInvertedGrepOption, caseNeedsText)
     };
     Tri ofInput( const Prov& p, const Eval& ev, Tri onEmpty ) const
     {
@@ -3331,6 +3342,12 @@ private:
     {
         return it.cmds.size() > 1 ? provStage( it, it.cmds.size() - 2, env, depth + 1, false ) : ( env.hasIn ? env.in : Prov::opaque() );
     }
+    // status-unread reads a grep that demands a line it SELECTS. `grep -qv X` passes on any line that lacks X: the inverted match is no
+    // claim about the run's answer, so the content reading does not judge it.
+    static bool isInvertedGrepOption( std::string_view u )
+    {
+        return u == "--invert-match" || ( u.size() > 1 && u[0] == '-' && u[1] != '-' && u.find( 'v' ) != std::string_view::npos );
+    }
     // grep -q (or grep >/dev/null) passes on found text: an empty input FAILS it; a count (-c) or list (-L) is no verdict
     Tri evalGrep( const sh::Item& it, std::uint32_t c, const sh::Node& n, std::size_t k, const Eval& ev, const Env& env, int depth ) const
     {
@@ -3343,6 +3360,10 @@ private:
                 quiet = true;
             }
             if( u.size() > 1 && u[0] == '-' && u[1] != '-' && ( u.find( 'c' ) != std::string::npos || u.find( 'L' ) != std::string::npos ) )
+            {
+                return Tri::U;
+            }
+            if( ev.content && isInvertedGrepOption( u ) )
             {
                 return Tri::U;
             }
@@ -3384,9 +3405,9 @@ private:
         }
         return evalItem( ( *body )[0][0], ev, callEnv( c, n, k, env, depth, [ & ]() -> Prov { return stdinOfLast( it, env, depth ); } ), depth + 1 );
     }
-    Tri evalTest( const sh::Node& n, std::size_t k, const Eval& ev, const Env& env, int depth ) const
+    // the operand words of a `[ ... ]` / `test ...` command: the closing `]` dropped, a leading `!` returned as true and dropped
+    bool testOperands( const sh::Node& n, std::size_t k, std::vector<const sh::Word*>& ws ) const
     {
-        std::vector<const sh::Word*> ws;
         for( std::size_t a = k + 1; a < n.words.size(); ++a )
         {
             if( !n.words[a].text.empty() )
@@ -3398,12 +3419,46 @@ private:
         {
             ws.pop_back();
         }
-        bool neg = false;
-        if( !ws.empty() && ws.front()->text == "!" )
+        const bool neg = !ws.empty() && ws.front()->text == "!";
+        if( neg )
         {
-            neg = true;
             ws.erase( ws.begin() );
         }
+        return neg;
+    }
+    // status-unread's reading of a test: only `[ "$x" = LITERAL ]` (or != / ==) against a fixed non-empty text is a content test. -n / -s /
+    // -z / a bare word test whether the run printed ANYTHING (a premise, zero-evidence's territory), and two captures compared with each
+    // other (a parity) claim no particular text. With the capture empty the comparison is false for = and true for !=.
+    Tri evalContentTest( const sh::Node& n, std::size_t k, const Eval& ev, const Env& env, int depth ) const
+    {
+        std::vector<const sh::Word*> ws;
+        const bool                   neg = testOperands( n, k, ws );
+        const auto literal = []( const sh::Word& w )   // no expansion of any kind: never the empty string
+        {
+            const std::string u = sh::detail::unq( w.text );
+            return !u.empty() && w.subs.empty() && u.find_first_of( "$`" ) == std::string::npos;
+        };
+        if( ws.size() != 3 || !( ws[1]->text == "=" || ws[1]->text == "==" || ws[1]->text == "!=" ) || literal( *ws[0] ) == literal( *ws[2] ) )
+        {
+            return Tri::U;
+        }
+        const sh::Word& capture = literal( *ws[0] ) ? *ws[2] : *ws[0];
+        const std::uint32_t scope = scope_.size() > 0 ? scopeOfPos( n ) : kNone;
+        if( ofInput( provWord( capture, n.pos, scope, env, depth + 1 ), ev, Tri::T ) != Tri::T )
+        {
+            return Tri::U;
+        }
+        const Tri v = ws[1]->text == "!=" ? Tri::T : Tri::F;
+        return neg ? triNot( v ) : v;
+    }
+    Tri evalTest( const sh::Node& n, std::size_t k, const Eval& ev, const Env& env, int depth ) const
+    {
+        if( ev.content )
+        {
+            return evalContentTest( n, k, ev, env, depth );
+        }
+        std::vector<const sh::Word*> ws;
+        const bool                   neg   = testOperands( n, k, ws );
         const std::uint32_t scope = scope_.size() > 0 ? scopeOfPos( n ) : kNone;
         const auto val = [ & ]( const sh::Word* w ) { return provWord( *w, n.pos, scope, env, depth + 1 ); };
         Tri v = Tri::U;
@@ -4285,6 +4340,84 @@ private:
         }
         return false;
     }
+    // ── status-unread: a positive judgment on a capture whose run's status nothing reads ──────────────────────────────
+    // vacuous-assert asks what a run that FAILED leaves behind (an empty text, which an absence arm passes). This asks the
+    // other half of the same dropped status: a run that printed the line the arm wants and then CRASHED. Its exit status is
+    // read nowhere, so a presence arm (grep -q X, [ "$x" = LITERAL ], a case with a specific accepting arm) passes on the partial text.
+    // The status fact is shstatus's: a verdict of Unchecked on a command under test (isKindRun, the matcher's own kinds: the
+    // binary, a harness, a proven wrapper of one; NOT isRun's wider net, which also takes `"$JQ"` or `python3 "$X/check.py"`,
+    // tools the test merely uses), never re-derived here.
+    //
+    // A `capture` is an assignment `x=$( ... )` (or `local x=$( ... )`): the run is one command inside the $( ) of a host
+    // that is nothing but the assignment. A run read inline (`[ "$( cmd )" = X ]`), through a pipe or through a file it
+    // redirected into is the same defect in another spelling and a stated miss.
+    bool unreadCapture( std::uint32_t run ) const
+    {
+        if( run >= a_.facts.size() || !a_.facts[run].seen || a_.facts[run].cons.v != sh::Verdict::Unchecked )
+        {
+            return false;   // Checked: the status is read; Fn: it is the enclosing function's, so its callers may read it
+        }
+        if( a_.facts[run].cons.how.find( "=$? captured" ) != std::string::npos )
+        {
+            return false;   // `rc=$?` taken and never compared: unreadRcSites names that statement, so one defect gets one row
+        }
+        for( const auto& [ host, call ] : subCalls_ )
+        {
+            if( call != run )
+            {
+                continue;
+            }
+            const sh::Node&   h  = node( host );
+            const std::string cw = h.words.empty() ? std::string() : sh::detail::unq( h.words[0].text );
+            if( h.kind == sh::NodeKind::Simple && ( ( h.words.empty() && !h.assigns.empty() ) || cw == "local" || cw == "declare" || cw == "typeset"
+                                                    || cw == "export" || cw == "readonly" ) )
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    // A case needs text when some arm reached only by a specific pattern accepts (it reports a PASS or nothing: `*x*) ;; *) no`). A `*)`
+    // that passes is an absence (`*bad*) no;; *) ok`) and an arm for "" is a premise ("it printed ANYTHING"): neither claims what the
+    // run printed.
+    bool caseNeedsText( const sh::Node& n ) const
+    {
+        for( std::size_t b = 0; b < n.bodies.size(); ++b )
+        {
+            const bool catchAll = b < n.casePats.size() && std::any_of( n.casePats[b].begin(), n.casePats[b].end(), []( const std::string& pt )
+                                                                        {
+                                                                            const std::string u = sh::detail::unq( pt );
+                                                                            return std::all_of( u.begin(), u.end(), []( char ch ) { return ch == '*'; } );
+                                                                        } );
+            if( !catchAll && repOfList( n.bodies[b] ) != Rep::Fail )
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    // Does judgment `ji` demand text its capture's run printed, with every producer it reads an unread capture?
+    bool statusUnread( std::size_t ji ) const
+    {
+        const Judgment&            j = judgments_[ji];
+        if( j.kind == Judgment::Kind::Case && !caseNeedsText( node( j.node ) ) )
+        {
+            return false;
+        }
+        std::vector<std::uint32_t> leaves;
+        Eval                       col;
+        col.collect = &leaves;
+        (void)outcomes( j, col );
+        rw::sortutil::sortUnique( leaves );
+        if( leaves.empty() || std::any_of( leaves.begin(), leaves.end(), [ & ]( std::uint32_t l ) { return !unreadCapture( l ) || !isKindRun( l ); } ) )
+        {
+            return false;   // a producer that is not a command under test, or whose status is read, or not a capture: not this shape
+        }
+        Eval ev;
+        ev.s       = &leaves;
+        ev.content = true;
+        return outcomes( j, ev ).onlyFail();   // with the capture empty the arm FAILS: so the arm needs text, and partial text passes it
+    }
 };
 
 inline void Script::vacuousJudgmentSites( std::vector<std::uint32_t>& at ) const
@@ -4299,21 +4432,27 @@ inline void Script::vacuousJudgmentSites( std::vector<std::uint32_t>& at ) const
     }
 }
 
-inline void Script::zeroEvidenceSites( std::vector<std::uint32_t>& at ) const
+template <class Pred>
+inline void Script::unnamedJudgmentSites( std::vector<std::uint32_t>& at, Pred&& pred ) const
 {
-    // (5) an arm that passes on a SUCCESSFUL run's empty answer, with no twin that reads the same evidence; a statement the
-    // shapes above already name is theirs
+    // a statement the shapes already in `at` name is theirs: one statement, one shape
     std::vector<std::uint32_t> named = at;
     rw::sortutil::sortUnique( named );
-    const EveryRunEmpty                  mode( everyRunEmpty_ );
-    const std::vector<ZeroEvidenceFacts> facts = zeroEvidenceFacts();
     for( std::size_t ji = 0; ji < judgments_.size(); ++ji )
     {
-        if( !rw::sortutil::binarySearch( named.begin(), named.end(), judgments_[ji].pos ) && zeroEvidence( ji, facts ) )
+        if( !rw::sortutil::binarySearch( named.begin(), named.end(), judgments_[ji].pos ) && pred( ji ) )
         {
             at.push_back( judgments_[ji].pos );
         }
     }
+}
+
+inline void Script::zeroEvidenceSites( std::vector<std::uint32_t>& at ) const
+{
+    // (5) an arm that passes on a SUCCESSFUL run's empty answer, with no twin that reads the same evidence
+    const EveryRunEmpty                  mode( everyRunEmpty_ );
+    const std::vector<ZeroEvidenceFacts> facts = zeroEvidenceFacts();
+    unnamedJudgmentSites( at, [ & ]( std::size_t ji ) { return zeroEvidence( ji, facts ); } );
 }
 
 inline void Script::lostReporterSites( std::vector<std::uint32_t>& at ) const
@@ -4493,6 +4632,20 @@ inline void Script::borrowedVerdictSites( std::vector<std::uint32_t>& at ) const
     }
 }
 
+// Where Script::sites() cuts its list of sites by shape: the first `va` are vacuous-assert's (and its three status shapes), then
+// zero-evidence's up to `ze`, status-unread's up to `su`, and the rest borrowed-verdict's.
+struct SiteCuts
+{
+    std::size_t va = 0;
+    std::size_t ze = 0;
+    std::size_t su = 0;
+};
+inline Facet facetOfSite( const SiteCuts& cuts, std::size_t i )
+{
+    static constexpr std::array<Facet, 4> kByCut = { Facet::VacuousAssert, Facet::ZeroEvidence, Facet::StatusUnread, Facet::BorrowedVerdict };
+    return kByCut[ ( i >= cuts.va ? 1u : 0u ) + ( i >= cuts.ze ? 1u : 0u ) + ( i >= cuts.su ? 1u : 0u ) ];   // how many cuts site i is past
+}
+
 inline std::vector<Site> Script::sites() const
 {
     std::vector<std::uint32_t> at;   // the byte each site's statement starts at, shape by shape
@@ -4504,11 +4657,16 @@ inline std::vector<Site> Script::sites() const
     const std::size_t vaCount = at.size();
     zeroEvidenceSites( at );
     const std::size_t zeCount = at.size();
-    // LAST, so every site set above stays byte-identical. One line, one row (QD-METRIC-FIXES): a chain on a line
-    // a shape above already names is that shape's row only. An arm that cannot fail (zero-evidence) or passes on a
-    // crash (vacuous-assert) is the deeper defect; a borrowed verdict misreports only a failed write of PASS.
+    // status-unread follows zero-evidence and precedes borrowed-verdict, so the sets before it stay byte-identical. One line, one row
+    // (QD-METRIC-FIXES): a chain on a line vacuous-assert or zero-evidence names is that shape's row only. An arm that cannot fail
+    // (zero-evidence) or passes on a crash (vacuous-assert) is the deeper defect, and a presence arm that passes on a crashed run's
+    // partial text (status-unread) yields to them. A borrowed verdict is another defect (it misreports only a failed write of PASS), so a
+    // line holding both gets both rows.
+    unnamedJudgmentSites( at, [ & ]( std::size_t ji ) { return statusUnread( ji ); } );   // (7) a presence arm read off a capture whose run's status nothing reads
+    const std::size_t suCount = at.size();
     borrowedVerdictSites( at );
-    std::vector<std::uint32_t> namedLines;   // the line start of every site above the borrowed-verdict ones
+    const SiteCuts cuts{ vaCount, zeCount, suCount };
+    std::vector<std::uint32_t> namedLines;   // the line start of every vacuous-assert and zero-evidence site
     for( std::size_t i = 0; i < zeCount; ++i )
     {
         namedLines.push_back( shSiteLine( src_, at[i] ).startByte );
@@ -4521,11 +4679,11 @@ inline std::vector<Site> Script::sites() const
         std::string  text = collapseSpaces( l.text );
         if( i >= zeCount && rw::sortutil::binarySearch( namedLines, l.startByte ) )
         {
-            continue;   // a borrowed-verdict chain on a line another facet names
+            continue;   // a status-unread or borrowed-verdict site on a line vacuous-assert or zero-evidence names
         }
         if( !text.empty() )
         {
-            out.push_back( { i < vaCount ? Facet::VacuousAssert : ( i < zeCount ? Facet::ZeroEvidence : Facet::BorrowedVerdict ), l.startByte, std::move( text ) } );
+            out.push_back( { facetOfSite( cuts, i ), l.startByte, std::move( text ) } );
         }
     }
     std::sort( out.begin(), out.end(), siteOrder );   // facet is the third key: std::unique sees only neighbours
