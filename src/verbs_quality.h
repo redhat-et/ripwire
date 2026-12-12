@@ -10,6 +10,7 @@
 #include "infra/namesplit.h"  // afterLast — an entry-point target's attribute after its last dot
 #include "infra/shquote.h"    // shSingleQuote: the --ack-only hint, paste-safe as printed
 #include "infra/sortutil.h"   // svLess: the explicit byte order the test-only name vetting sorts by (portablebuildcheck #6)
+#include "significance.h"     // SIG-0: RIPWIRE_QD_EVIDENCE=dump — the per-row evidence side dump (stderr), no answer change
 
 // verbs_quality.h — the quality family, moved VERBATIM from main.cpp in the 2026-08-29 split:
 // the delta-basis plumbing (noBaselineFatalMessage, loadRefPairDelta, resolveDeltaBasis),
@@ -4249,6 +4250,8 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
         const std::optional<QdDoneVerdict> verdict = qdDoneVerdict( d, report );   // DONE-VERDICT
         emitQualityDeltaXml( report, verdict ? &*verdict : nullptr );
     }
+    // SIG-0: RIPWIRE_QD_EVIDENCE=dump writes the answer's rows with their evidence on stderr, after the answer; off, it returns at once
+    significance::dumpEvidenceWhenAsked( stderr, basis.regs, judgedIndex, refPair ? refs.target().g : d.g, basis.deltaRoot, d.root );
     return report.exitCode();
 }
 
