@@ -88,7 +88,7 @@ def page_rows(xml, verb):
             rows.append((enclosing, a.get('l'), None))
         elif verb == 'impact' and name == 't':
             rows += [(a['p'], item.rpartition(':')[2], None) for item in a.get('sym', '').split(',')]
-        elif verb == 'quality-delta' and name in ('r', 'i') and 'p' not in a:   # a file-scope row: its sym= is the file
+        elif verb == 'quality-delta' and name in ('r', 'i', 'sa') and 'p' not in a:   # a file-scope row (its sym= is the file), a stale ack
             rows.append((a.get('sym') if a.get('at') == 'file' else None, None, None))
         elif name == 'c' and 'p' not in a and verb in ('expand', 'exemplar', 'for'):
             rows.append((None, a.get('l'), None))
@@ -97,12 +97,12 @@ def page_rows(xml, verb):
             mm = re.match(r'(.*):(\d+)$', p)
             if l is None and mm:
                 p, l = mm.group(1), mm.group(2)
-            rows.append((p, l, a.get('e')))
+            rows.append((p, None if l and ',' in l else l, a.get('e')))   # l="66,112,118": several candidates, a lines= fact
     return rows
 
 
 # ── the line grammar
-REC = re.compile(r'^("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|\S+) ([a-z]+(?::[\w-]+)?)((?: [\w.-]+=(?:"(?:[^"\\]|\\.)*"|\S*))*)(?: \| .*)?$')
+REC = re.compile(r'^("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|\S+) ([a-z]+(?::[\w-]+)*)((?: [\w.-]+=(?:"(?:[^"\\]|\\.)*"|\S*))*)(?: \| .*)?$')
 META = re.compile(r'^#[\w-]+(?: .*)?$')
 
 
