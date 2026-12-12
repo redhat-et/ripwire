@@ -464,6 +464,7 @@ for _g in \
     crossrefdegradecheck \
     csharpcheck \
     csharpcondcheck \
+    csrpagerankcheck \
     cudacheck \
     cxparitycheck \
     cyclecutcheck \
