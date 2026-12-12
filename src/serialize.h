@@ -17,7 +17,7 @@
 #include "memberowner.h"   // QUALNAME-1: MemberOwners — the <d> row folds a member's sc= into n="Owner.name"
 #include "graph.h"     // H6/F2: definitionCountOfName — the ONE resolver behind --lego's defs= single-pick disclosure
 #include "langfacts.h"   // #404: langFacts(l).legoContract — which type definitions' --lego <m> contract is read
-#include "decoratorrun.h"   // #1031: decoratorRunStart — docCommentBefore( src, Symbol ) reads past attribute lines
+#include "decoratorrun.h"   // #1031: decoratorRunVia — docCommentBefore( src, Symbol ) reads past attribute lines
 #include "graphlegend.h"   // R-E fix (2026-08-19): rw::rootRelPathsLegend — the ONE root= definition
 #include "lintrules.h"   // §P9.4: langOfPath / dependencyCapableMask — packDeps' dep_files= denominator
 #include "langfacts.h"   // index-alias-const: LangFacts::aliasTargetDefs picks the C++ alias clause over the Go named-type one
@@ -5078,18 +5078,33 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
 // `/// doc` above `#[derive( .. )]`, TypeScript `/** doc */` above `@Component({ .. })` over several lines). The comment
 // directly above wins; else the comment above the run of attributes (decoratorrun.h, in the language's DecoratorForm). Every
 // surface that shows a doc reads it here, so they all show the same one.
+// `scanCut` is true when no doc was found because the attribute scan hit its limit (decoratorrun.h DecoratorRun::cut): the
+// doc may exist above the run, so a caller that counts "no doc" must count this apart and disclose it.
+struct SymbolDocRead
+{
+    std::string text;
+    bool        scanCut = false;
+};
+
+inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
+{
+    SymbolDocRead read{ docCommentBefore( src, s.sigStartByte ) };
+    if( read.text.empty() )
+    {
+        const auto         lineStartOf = [ & ]( std::size_t pos ) noexcept { return lineStartAt( src, pos ); };   // one def: a back-scan, no line table
+        const DecoratorRun run         = decoratorRunVia( src, s.sigStartByte, langFacts( s.lang ).decoratorForm, lineStartOf );
+        if( run.top < lineStartAt( src, s.sigStartByte ) )
+        {
+            read.text = docCommentBefore( src, run.top );
+        }
+        read.scanCut = read.text.empty() && run.cut;
+    }
+    return read;
+}
+
 inline std::string docCommentBefore( const std::string& src, const Symbol& s )
 {
-    std::string doc = docCommentBefore( src, s.sigStartByte );
-    if( doc.empty() )
-    {
-        const std::size_t top = decoratorRunStart( src, s.sigStartByte, langFacts( s.lang ).decoratorForm );
-        if( top < lineStartAt( src, s.sigStartByte ) )
-        {
-            doc = docCommentBefore( src, top );
-        }
-    }
-    return doc;
+    return symbolDocRead( src, s ).text;
 }
 
 // --compress (P2-B): strip block comments /* … */ and line comments // … from a body string, while

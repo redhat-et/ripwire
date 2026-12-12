@@ -9,4 +9,4 @@ between two attributes) to the comment above them. One rule (`src/decoratorrun.h
 `--comment-coherence`, and the `--for` index. In the index, the doc field of such a definition runs
 from the comment to the definition, so the attribute text is in it too. A line with code after the attribute
 (`@Input() caption: string;`) is not an attribute, so a method below a decorated property does not take its doc.
-`kParserVer` 384: a warm cache re-indexes once. Gate: test/doc1031check.sh.
+`kParserVer` 388: a warm cache re-indexes once. Gate: test/doc1031check.sh.
