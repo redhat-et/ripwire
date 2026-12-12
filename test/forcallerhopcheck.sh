@@ -65,6 +65,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 unset RIPWIRE_NO_CALLER_HOP
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # R16c pins a --callers row that carries the e= range: an exported kill switch must not drop it
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "forcallerhopcheck: BIN=$BIN"
 fail=0
@@ -503,7 +504,7 @@ PY
 if [ $? = 0 ]; then
     run "$RGC" --callers=memStore::Put >"$TMP/r16cc"; run "$RGC" --for="duplicate key error" >"$TMP/r16cf"
     # counted, never a bare absence: the proven row (spelled as the verb prints it today), the hedged rows, the hop's saveAll row
-    R16C_N="$( grep -c '<s t="fn" n="saveAll" p="store.go:[0-9]*" sites_at=' "$TMP/r16cc" )"
+    R16C_N="$( grep -c '<s t="fn" n="saveAll" p="store.go:31" e="36" sites_at=' "$TMP/r16cc" )"   # CALLER-RANGE: e= its closing line (the twin is 4 lines shorter)
     R16C_HEDGED="$( grep -c ' via="name"' "$TMP/r16cc" )"
     R16C_HOP="$( grep -c '<s [^>]*n="saveAll"' "$TMP/r16cf" )"
     if [ "$R16C_N" = 1 ] && [ "$R16C_HEDGED" = 0 ] && [ "$R16C_HOP" -ge 1 ] \
