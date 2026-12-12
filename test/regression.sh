@@ -706,8 +706,8 @@ for _g in \
     gpuaffectedcheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
-    graphqueryrefusecheck \
     graphquerydoccheck \
+    graphqueryrefusecheck \
     grepanchorcheck \
     grepandcheck \
     grepbytescheck \
