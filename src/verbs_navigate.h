@@ -75,7 +75,7 @@ inline const char* modScopeRowsLegend( const rw::IngestResult& ing, std::span<co
 inline void emitGraphQueryLegend( const rw::Graph& g, const rw::RankDisclosure& prD, std::string_view pageClauses )
 {
     rw::emitTo( stdout, "<!-- ripwire graph-query: a fixed-operator node-set query over the call graph (sources "
-                 "name/all; filters kind/cx/fanin/file/layer; bounded closure callers/callees; joins and/or/not), "
+                 "name/all; filters kind/cx/fanin/file/layer/doc; bounded closure callers/callees; joins and/or/not), "
                  "ranked by importance + capped at the top-k limit (default 200); narrow the query or raise top-k for more. NOT Datalog. "
                  "{}{}{}-->", pageClauses,
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
@@ -680,7 +680,7 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
     if( !cfg.graphQuery.empty() )
     {
         query::Eval         ev( ing, g, cfg.graphQuery );
-        SymbolDocReader     docs( ing );
+        SymbolDocReader     docs( ing, cfg.maxFileBytes );
         ev.docOf = [ &docs ]( NodeId id ) { return docs.of( id ); };   // doc(): the comment or docstring of each node it filters
         std::vector<NodeId> result = ev.run();
         if( !ev.ok )

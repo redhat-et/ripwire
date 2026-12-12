@@ -677,8 +677,8 @@ for _g in \
     goscopecheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
-    graphqueryrefusecheck \
     graphquerydoccheck \
+    graphqueryrefusecheck \
     grepanchorcheck \
     grepandcheck \
     grepbytescheck \

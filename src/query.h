@@ -47,7 +47,6 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -102,6 +101,14 @@ inline bool isKnownLayerWord( std::string_view w ) noexcept
     }
     return false;
 }
+
+// doc(): one node's doc text ("" when it has none), or why its file cannot serve one — refusal non-empty, and then the query
+// fails naming the file (symboldoc.h SymbolDocReader is the reader).
+struct DocLookup
+{
+    std::string text;
+    std::string refusal;
+};
 
 struct Eval;   // forward — the C3 pushdown helpers below take Eval& only, so the incomplete type is enough here
 
@@ -222,9 +229,9 @@ struct Eval
     // query legitimately selects nothing still returns count="0" — that one is a measurement.
     std::vector<std::string> unresolvedNames;
 
-    // doc(): a node's doc text, "" when it has none, nullopt when its file could not be read. Supplied by the caller, so this
-    // header stays free of the source readers; left empty, doc() refuses by name.
-    std::function<std::optional<std::string>( NodeId )> docOf;
+    // doc(): a node's DocLookup. Supplied by the caller, so this header stays free of the source readers; left empty, doc()
+    // refuses by name.
+    std::function<DocLookup( NodeId )> docOf;
 
     Eval( const IngestResult& ingest, const Graph& graph, std::string_view expr )
         : ing( ingest ), g( graph ), src( expr ) {}
@@ -418,15 +425,15 @@ struct Eval
         std::size_t keptCount = 0;
         for( const NodeId id : set )
         {
-            const std::optional<std::string> doc = docOf( id );
-            if( !doc )
+            const DocLookup doc = docOf( id );
+            if( !doc.refusal.empty() )
             {
-                DISCLOSE( Diagnostics::answerRefused, "the query fails by name (a file doc() must read could not be read); no count is reported",
+                DISCLOSE( Diagnostics::answerRefused, "the query fails by name (a file doc() must read cannot serve it); no count is reported",
                           "query: doc() could not read a file — empty result" );
-                fail( "doc(\"" + re + "\") could not read " + std::string( rootRelPath( ing, ing.symbols[id].fileId ) ) );
+                fail( "doc(\"" + re + "\") cannot read " + std::string( rootRelPath( ing, ing.symbols[id].fileId ) ) + ": " + doc.refusal );
                 return {};
             }
-            const RegexVerdict verdict = doc->empty() ? RegexVerdict::Miss : compiled.regex.search( *doc );
+            const RegexVerdict verdict = doc.text.empty() ? RegexVerdict::Miss : compiled.regex.search( doc.text );
             if( verdict == RegexVerdict::Exhausted )
             {
                 DISCLOSE( Diagnostics::answerRefused, "the query fails by name (the match the engine abandoned); no count is reported",
@@ -628,7 +635,11 @@ struct Eval
                 }
                 else if( op == "doc" )
                 {
-                    result = filterDoc( std::move( set ), quoted() );
+                    const std::string re = quoted();
+                    if( ok && peek() == ')' )   // a whole call, before any file is read; a malformed one fails at expect( ')' ) below
+                    {
+                        result = filterDoc( std::move( set ), re );
+                    }
                 }
                 else
                 {
@@ -724,12 +735,40 @@ inline bool tryParsePredicateOnAll( Eval& e, std::function<std::vector<NodeId>( 
     return true;
 }
 
+// Both arms OP(all,ARG): the predicate that reads files (doc()) runs second, on what the other kept, whichever order they were
+// written in — and( kind(all,cls), doc(all,"RE") ) reads only the classes' files. The intersection is the same either way.
+inline std::vector<NodeId> evalBothOnAll( Eval& e, const std::function<std::vector<NodeId>( std::vector<NodeId> )>& first, bool firstReads,
+                                          const std::function<std::vector<NodeId>( std::vector<NodeId> )>& second, bool secondReads )
+{
+    if( !e.ok )
+    {
+        return {};
+    }
+    return firstReads && !secondReads ? first( second( e.sourceAll() ) ) : second( first( e.sourceAll() ) );
+}
+
+// Is the next arm a doc() call — the one predicate that reads source files? Peeks; the position is left where it was.
+inline bool nextArmReadsFiles( Eval& e )
+{
+    const std::size_t save  = e.pos;
+    const bool        isDoc = e.ident() == "doc";
+    e.pos                   = save;
+    return isDoc;
+}
+
 inline std::vector<NodeId> evalAnd( Eval& e )
 {
     std::function<std::vector<NodeId>( std::vector<NodeId> )> pushdown;
+    std::function<std::vector<NodeId>( std::vector<NodeId> )> second;
+    const bool                                                reads = nextArmReadsFiles( e );
     if( tryParsePredicateOnAll( e, pushdown ) )
     {
         e.expect( ',' );
+        const bool secondReads = nextArmReadsFiles( e );
+        if( tryParsePredicateOnAll( e, second ) )
+        {
+            return evalBothOnAll( e, pushdown, reads, second, secondReads );
+        }
         std::vector<NodeId> other = e.expr();
         return e.ok ? pushdown( std::move( other ) ) : std::vector<NodeId>{};
     }

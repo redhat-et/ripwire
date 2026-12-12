@@ -13,6 +13,10 @@
 #   (6) and( doc( all, .. ), kind( all, cls ) ) gives the same answer as doc( kind( all, cls ), .. )
 #   (7) a regex the guard refuses fails by name, exit 1, no count
 #   (8) deterministic and well-formed
+#   (9) the WHOLE comment is matched: a word past the first 200 bytes still matches (no cut prefix)
+#  (10) a decorator whose arguments hold brackets and // inside strings, and a template literal with a blank line, is read past
+#  (11) not docstrings: an f-string, a literal that starts an expression ("…".join); an escaped quote does not end one
+#  (12) and( kind(all,cls), doc(all,..) ) — doc() written second — gives the same answer; a malformed doc( fails as a parse error
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -85,6 +89,59 @@ if [ -n "$a" ] && [ "$a" = "$b" ]; then ok "(6) and(doc(all,..),kind) = doc(kind
 if [ "$rc" -eq 1 ]; then ok "(7) a refused regex exits 1"; else bad "(7) a refused regex exit $rc (expected 1)"; fi
 grep -q 'doc(' "$T/e" && ok "(7) the refusal names doc()" || bad "(7) the refusal does not name doc(): $( head -c 200 "$T/e" )"
 grep -q 'count=' "$T/o" && bad "(7) a refusal printed a count" || ok "(7) no count on the refusal"
+
+mkdir -p "$T/lib2"
+cat > "$T/lib2/long.rs" <<'EOF2'
+/// This component draws the strip along the top edge of the window and takes care of the window buttons, the
+/// application icon, the menu bar slot, the drag region, the double-click to maximize and the platform-specific
+/// spacing, so that every app gets the same look; it is the breadcrumb host of the shell.
+pub struct ShellTop {
+    depth: u32,
+}
+EOF2
+cat > "$T/lib2/panel.ts" <<'EOF2'
+/**
+ * A collapsible side panel for settings.
+ */
+@Component({
+  selector: 'side-panel',
+  styles: [') not a close', "] nor this"],
+  template: `
+    <div (click)="toggle()">
+
+      // not a comment, a line of the template
+      {{ title }}
+    </div>`,
+})
+export class SidePanel {
+  open = false;
+}
+EOF2
+cat > "$T/lib2/py.py" <<'EOF2'
+def fstring(x):
+    f"""A title bar helper {x}."""
+    return x
+
+def joined(x):
+    "title bar".join(x)
+    return x
+
+def escaped(x):
+    "Says \"hi\" to the title bar"
+    return x
+EOF2
+q2() { "$BIN" "$T/lib2" --graph-query="$1" --no-cache --legend=compact 2>"$T/err2"; }
+has   "(9) a word past the first 200 bytes of the comment matches" 'n="ShellTop"'  "$( q2 'doc(all,"breadcrumb host")' )"
+has   "(10) read past a decorator with brackets in strings and a blank template line" 'n="SidePanel"' "$( q2 'doc(all,"collapsible side panel")' )"
+tb="$( q2 'doc(all,"title bar")' )"
+hasnt "(11) an f-string is not a docstring"                     'n="fstring"' "$tb"
+hasnt "(11) a literal that starts an expression is not a docstring" 'n="joined"' "$tb"
+has   "(11) an escaped quote does not end the docstring"        'n="escaped"' "$tb"
+
+c="$( q 'and(kind(all,cls),doc(all,"title bar|navigation"))' | grep -o ' n="[^"]*"' | sort )"
+if [ -n "$c" ] && [ "$c" = "$b" ]; then ok "(12) and(kind,doc(all,..)) = doc(kind(..),..)"; else bad "(12) the two forms differ: [$c] vs [$b]"; fi
+"$BIN" "$T/lib" --graph-query='doc(all,"title"' --no-cache >"$T/o" 2>"$T/e"; rc=$?
+if [ "$rc" -eq 1 ] && grep -q "expected ')'" "$T/e"; then ok "(12) a malformed doc( fails as a parse error"; else bad "(12) malformed doc(: exit $rc, $( head -c 200 "$T/e" )"; fi
 
 q 'doc(kind(all,cls),"title bar|navigation")' > "$T/a.xml"; q 'doc(kind(all,cls),"title bar|navigation")' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(8) deterministic"; else bad "(8) two runs differ"; fi
