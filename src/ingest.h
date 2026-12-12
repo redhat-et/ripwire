@@ -23,6 +23,7 @@
 #include <cstdlib>       // realpath  — likewise
 #include <cstring>
 #include <mutex>         // AstRegexUndecided — the rare undecided-predicate path records its first site under a lock
+#include <optional>      // warmSnapBlobIdentity: a blob's identity, or "there is no blob"
 #include <span>          // spanTiersOfFiles takes a VIEW of paths — the caller owns the storage
 #include <string_view>
 #include <tuple>         // AstRegexUndecided orders its first site by (fileId, byte, cause, pattern)
@@ -152,16 +153,25 @@ constexpr std::uint32_t kMinifiedWsPerMille    = 70;    // ws_freq < 0.070 ⇒ m
 // frequency, and flagging it would bury the real bundles under noise. Files under this size are never
 // flagged, and the floor is disclosed in the verb's legend.
 constexpr std::size_t   kMinifiedMinBytes      = 256;
+// A MINIFIED LINE (ingest_crawl.h minifiedLineSpans) holds at least this many bytes of packed code, its string literals and
+// comments set aside, under kMinifiedWsPerMille whitespace. Whitespace share alone flags ordinary source whose first 4 KB is
+// import lines (openclaw's 443 KB ChatController.kt at 44 B/line, llm-d's runner.go at 49 B/line, doctest.cpp); a whole-file
+// verdict flagged real code that carries one base64 table (openclaw's test/fixtures/media-playback.ts) and dropped its
+// symbols. Judged per line, only the minified lines lose facts (ingest_parsepool.h pruneMinifiedLineFacts).
+constexpr std::size_t   kMinifiedMinLineBytes  = 1000;
 
-// THE minified-suspect verdict on one file's recorded health: the leading sample's whitespace share under kMinifiedWsPerMille,
-// once the file holds kMinifiedMinBytes. --skipped's why="minified-suspect" (verbs_report.h classifySkipHealth) and --lint's
-// order (verbs_lint.h lintShippedFiles) both read it here, so the two can never disagree about which file is minified.
-// fileBytes == 0 (not measured) is never minified: the size floor is false at 0.
+// --skipped's why="minified-suspect" (verbs_report.h classifySkipHealth): the file holds at least one minified line, so some of
+// its nested defs and references were not indexed. fileBytes == 0 (not measured) never is: the size floor is false at 0.
+inline bool hasMinifiedLines( const FileHealth& h ) noexcept
+{
+    return h.fileBytes >= kMinifiedMinBytes && h.minifiedLineBytes > 0;
+}
+
+// THE minified-FILE verdict: at least half its bytes on minified lines — a bundle, not source with one packed line in it.
+// --lint's order (verbs_lint.h lintShippedFiles) reads it, so a file it calls shipped is one --skipped also rows.
 inline bool isMinifiedHealth( const FileHealth& h ) noexcept
 {
-    const std::size_t   sample   = h.fileBytes < kHealthWsSampleBytes ? h.fileBytes : kHealthWsSampleBytes;
-    const std::uint32_t wsPerMil = sample == 0 ? 1000u : std::uint32_t( ( std::uint64_t( h.wsBytes ) * 1000ull ) / sample );
-    return h.fileBytes >= kMinifiedMinBytes && wsPerMil < kMinifiedWsPerMille;
+    return hasMinifiedLines( h ) && std::uint64_t( h.minifiedLineBytes ) * 2u >= h.fileBytes;
 }
 
 // Extensions that are NOT source or text, so their absence from the index is not a disclosure the reader
@@ -461,6 +471,12 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
                      std::string_view cacheFile = {}, std::size_t maxFileBytes = kDefaultMaxFileBytes,
                      bool captureValueUses = true, std::string_view excludeLabel = {},
                      bool respectGitignore = true, IngestLayout = {} );
+
+// MULTIROOT-WARMSNAP (warmsnap_workspace.h): the warm snapshot's per-root options key, exactly as ingest() keys that root (0 for
+// maxFileBytes means the default, as in ingest()), and the identity of a parse cache blob (nullopt: no readable blob).
+std::uint64_t                warmSnapOptionsKey( std::string_view rootDir, const std::vector<std::string>& excludes, std::size_t maxFileBytes,
+                                                 std::string_view excludeLabel, bool respectGitignore );
+std::optional<std::uint64_t> warmSnapBlobIdentity( const std::string& blobPath );
 
 // M1: ingest() of a tree whose every file is vouched for — a materialized commit tree (all tracked, by construction), or
 // edit-preview's one file that came out of the main index — so a build-output-named directory in it is crawled, not

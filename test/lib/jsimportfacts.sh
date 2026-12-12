@@ -178,11 +178,15 @@ with tempfile.TemporaryDirectory(prefix='rw-jsimport-facts-') as directory:
         "import { bfn } from './barrel.js';\n"
         'export function callBarrel() { return bfn(); }\n')
     check('(D) a barrel re-export keeps the ladder edge', callees(barrel, 'callBarrel'), [('bfn', 'b.js')])
-    # MUTATION CONTROL: rename the import locally. The local spelling is now private to this file, so a
-    # same-name ladder hit would be a coincidence, not a resolution — the fallback must NOT fire.
+    # Rename the import locally: the relative re-export chain (graph.h jsExportChainEnd, TS-EXPORT-PINS) now
+    # proves `bfn` in b.js, so the renamed spelling still resolves — through the chain, not by name.
     (barrel / 'consumer.js').write_text(
         "import { bfn as alias } from './barrel.js';\n"
         'export function callBarrel() { return alias(); }\n')
+    check('(D) a RENAMED import pins through the re-export chain', callees(barrel, 'callBarrel'), [('bfn', 'b.js')])
+    # MUTATION CONTROL: the barrel stops exporting `bfn`. The local spelling is private to this file and the
+    # module lists no such export, so a same-name ladder hit would be a coincidence — the fallback must NOT fire.
+    (barrel / 'barrel.js').write_text("export { bfn as other } from './b.js';\n")
     control('(D) a RENAMED unlisted import refuses instead of guessing', callees(barrel, 'callBarrel'), [])
 
     # ── (E) provenance: an import-resolved edge is not "uniquely-resolved-name-based" ────────────────

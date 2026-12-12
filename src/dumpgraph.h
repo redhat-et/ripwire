@@ -23,8 +23,8 @@
 //   • a node's lang is the crawl's language for the file (crawlLangOfPath), so a .yml reads yaml; "unknown" is a file
 //     the crawl has no language row for.
 //   • languages reads LangFacts::fileEdges for every language with a node: "unmeasured" (Go, Java, Swift…) means the
-//     language's import graph is not measured, so its edges are not a total and a zero is not "no imports". Go's few
-//     edges through an in-tree go.mod replace can still appear; they are a floor, never the whole.
+//     language's import graph is not measured, so its edges are not a total and a zero is not "no imports". Go's edges
+//     (a package import a go.mod in the tree places: resolve.h appendGoPackageEdges) appear; they are a floor, never the whole.
 //   • import edges carry no prov key. Graph::outProv exists on SYMBOL edges only; the call-edge slice adds it there.
 //   • at is gitstamp::stampAt of the crawl root, null off git — never a made-up sha.
 //   • the exit code says whether the document reached stdout: a failed write exits 1 with a stderr line.
@@ -153,10 +153,31 @@ inline std::size_t countNonUtf8Paths( const IngestResult& ing ) noexcept
     return bad;
 }
 
+// The language a file was PARSED as: the extension row (crawlLangOfPath), except an Objective-C `.h` — the crawl reroutes a `.h` whose
+// bytes look Objective-C to the ObjC grammar (ingest_parsepool.h looksObjC) and its symbols carry Lang::ObjC, while the extension row
+// says cpp (CodeRabbit #1009 #19). A file with no symbol keeps the extension row: the reroute leaves no other record.
+inline std::vector<Lang> parsedFileLangs( const IngestResult& ing )
+{
+    std::vector<Lang> langs( ing.files.size() );
+    for( std::size_t id = 0; id < ing.files.size(); ++id )
+    {
+        langs[ id ] = crawlLangOfPath( ing.files[ id ] );
+    }
+    for( const Symbol& s : ing.symbols )
+    {
+        if( s.fileId < langs.size() && s.lang == Lang::ObjC && langs[ s.fileId ] == Lang::Cpp )
+        {
+            langs[ s.fileId ] = Lang::ObjC;
+        }
+    }
+    return langs;
+}
+
 inline void writeNodes( std::FILE* out, const IngestResult& ing, std::vector<char>& langSeen )
 {
+    const std::vector<Lang> langs = parsedFileLangs( ing );
     writeJsonArray( out, "nodes", ing.files.size(), [ & ]( std::size_t id ) {
-        const Lang l = crawlLangOfPath( ing.files[ id ] );
+        const Lang l = langs[ id ];
         langSeen[ static_cast<std::size_t>( l ) ] = 1;
         rw::emitTo( out, "{{\"id\":{},\"path\":\"{}\",\"lang\":\"{}\"}}", id, jsonStr( rootRelPath( ing, static_cast<std::uint32_t>( id ) ) ), langName( l ) );
     } );

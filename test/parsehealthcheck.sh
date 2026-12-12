@@ -95,7 +95,9 @@ EOF
 # NB: ONE `var` declaring a comma list, the way a real minifier emits it — 40 × `var vN=N;` carries 40
 # mandatory spaces and lands at ws_freq 0.092, ABOVE the threshold. That near-miss is the reason arm (0)
 # asserts the whitespace count instead of trusting the generator to look minified.
-{ printf 'function minifiedEntry(){var '; for i in $( seq 1 40 ); do printf 'v%d=%d,' "$i" "$i"; done; printf 'vLast=0;return v1;}'; } > "$TMP/corpus/bundle.js"
+# 160 names (MINIFIED-LEX): one line of 1000 B or more — the minified-suspect rule also needs long lines (ingest.h
+# kMinifiedMinLineBytes), so import-heavy real source with little whitespace stays unflagged.
+{ printf 'function minifiedEntry(){var '; for i in $( seq 1 160 ); do printf 'v%d=%d,' "$i" "$i"; done; printf 'vLast=0;return v1;}'; } > "$TMP/corpus/bundle.js"
 # a file with a genuinely invalid UTF-8 byte (0xFF cannot start any valid sequence) sitting in an
 # otherwise well-formed function — tree-sitter's own error recovery may not flag this as ERROR/MISSING
 # (confirmed empirically on a random-byte .kt file during the Kotlin port's own adversarial testing),
@@ -131,6 +133,10 @@ bundleFreq="$( python3 -c 'import sys;print("%.4f"%(int(sys.argv[1])/int(sys.arg
 python3 -c 'import sys;sys.exit(0 if float(sys.argv[1]) < 0.07 else 1)' "$bundleFreq" \
   && ok "(0) bundle.js whitespace frequency is $bundleFreq (under the 0.07 threshold)" \
   || no "(0) bundle.js whitespace frequency is $bundleFreq — NOT under 0.07, so arm (3) cannot fire"
+bundleLines="$( python3 -c 'import sys;print(open(sys.argv[1],"rb").read(4096).count(b"\n")+1)' "$TMP/corpus/bundle.js" )"
+[ $(( $( head -c 4096 "$TMP/corpus/bundle.js" | wc -c ) / bundleLines )) -ge 1000 ] \
+  && ok "(0) bundle.js leading sample is $bundleLines line(s) of 1000 B or more (the minified-suspect line floor)" \
+  || no "(0) bundle.js leading sample averages under 1000 B per line — arm (3) cannot fire"
 grep -q 'return x +$' "$TMP/corpus/brokencpp.cpp" && ok "(0) brokencpp.cpp really is truncated mid-expression" \
                       || no "(0) brokencpp.cpp is no longer truncated — arm (1) would pass by finding nothing"
 
@@ -242,8 +248,8 @@ fi
 "$BIN" corpus --no-cache > "$TMP/map.xml" 2>/dev/null
 grep -q 'p="brokencpp.cpp"' "$TMP/map.xml" && ok '(4) the degraded file is still in the map' \
                                                   || no '(4) the degraded file VANISHED from the map — this lane must not drop'
-grep -q 'minifiedEntry' "$TMP/map.xml" && ok '(4) the minified bundle still contributes symbols' \
-                                       || no '(4) the minified bundle contributes no symbols — this lane must not drop'
+grep -q 'minifiedEntry' "$TMP/map.xml" && ok '(4) the minified bundle still contributes its top-level symbol' \
+                                       || no '(4) the minified bundle contributes no symbols — a minified file keeps its top-level defs'
 
 # ── (5) counts join the rows ─────────────────────────────────────────────────────────────────────────
 D="$( hattr degraded_parse )"; M="$( hattr minified_suspect )"

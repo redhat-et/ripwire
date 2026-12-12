@@ -381,10 +381,11 @@ fi
 # hedge attribute). Python, TypeScript and Go each. RED on e07f8f33 (train 27): no rf row carries via=/by_name=.
 # Shape per language: 45 files o_NN calling o.arrange() on an untyped/interface receiver (name-only edges, so the window is
 # cut at 40), mixed.* with one proven call and one name-only call, a_proven.* (py/go: a proven call to the free function).
-mkmulti(){ # $1 dir  $2 lang (py|ts|go)  $3 1 = also write the free function's file (two definitions)
-python3 - "$1" "$2" "$3" <<'PY'
+mkmulti(){ # $1 dir  $2 lang (py|ts|go)  $3 1 = also write the free function's file (two definitions)  $4 closed = Go's
+           # Arranger without its out-of-tree fmt.Stringer embed (a CLOSED method set: its calls are proven dispatch)
+python3 - "$1" "$2" "$3" "${4:-open}" <<'PY'
 import os, sys
-d, lang, two = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+d, lang, two, closed = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "closed"
 w = lambda n, t: open( os.path.join( d, n ), "w" ).write( t )
 if lang == "py":
     os.makedirs( os.path.join( d, "pkg" ) ); d = os.path.join( d, "pkg" ); w( "__init__.py", "" )
@@ -404,9 +405,12 @@ elif lang == "ts":
 else:
     w( "go.mod", "module example.com/m\n\ngo 1.21\n" )
     # the interface's method is a definition too, so the single-definition corpus has no interface: its receivers are *Widget
-    w( "widget.go", "package m\n\ntype Widget struct{}\n\nfunc (w *Widget) Arrange(n int) int { return n }\n" )
+    w( "widget.go", "package m\n\ntype Widget struct{}\n\nfunc (w *Widget) Arrange(n int) int { return n }\n\nfunc (w *Widget) String() string { return \"w\" }\n" )
     if two:
-        w( "iface.go", "package m\n\ntype Arranger interface{ Arrange(int) int }\n" )
+        # Arranger embeds fmt.Stringer (outside the tree): its method set is OPEN, so o.Arrange() stays a name-only edge
+        # (GO-DISPATCH); the closed variant drops the embed and the same calls are proven dispatch edges
+        w( "iface.go", "package m\n\ntype Arranger interface{ Arrange(int) int }\n" if closed else
+                       "package m\n\nimport \"fmt\"\n\ntype Arranger interface {\n\tArrange(int) int\n\tfmt.Stringer\n}\n" )
         w( "arr.go", "package m\n\nfunc Arrange(n int) int { return n }\n" )
     for k in range( 45 ): w( "o_%02d.go" % k, "package m\n\nfunc UseO%02d(o %s) int { return o.Arrange(%d) }\n" % ( k, "Arranger" if two else "*Widget", k ) )
     if two:
@@ -483,6 +487,29 @@ for LG in py ts go; do
     }
     rm -rf "$MD" "$SD"
 done
+# multidef go, CLOSED variant (GO-DISPATCH): the same two-definition corpus with Arranger's fmt.Stringer embed removed. Its
+# method set is closed and *Widget implements it, so every o.Arrange() is a proven dispatch edge to Arranger.Arrange and
+# Widget.Arrange: the o_ symbol rows and their rf rows carry no hedge, and the hedge sentence does not ride. Red before the
+# dispatch tier (the rows read via="name", exactly as the open corpus above still does).
+CD="$( mktemp -d )"; mkmulti "$CD" go 1 closed
+C_OUT="$( perl -e 'alarm 30; exec @ARGV' "$BIN" "$CD" --impact=Arrange --no-cache --legend=full 2>/dev/null )"; rcC=$?
+C_ROWS="$( body "$C_OUT" | grep -oE '<s [^>]*p="o_[0-9]+\.go:[0-9]+"[^>]*>' )"
+C_N="$( printf '%s' "$C_ROWS" | grep -c . )"; C_HEDGED="$( printf '%s' "$C_ROWS" | grep -c 'via=' )"
+if [ "$rcC" = 0 ] && [ "$( attr defs "$C_OUT" )" = 3 ] && [ "$C_N" -gt 0 ] && [ "$C_HEDGED" = 0 ] \
+   && ! grep -q 'fmt.Stringer' "$CD/iface.go"; then
+    ok "multidef go closed: $C_N o_ symbol rows judged, every one proven (no via=) through the closed Arranger"
+else
+    no "multidef go closed: rc=$rcC defs=$( attr defs "$C_OUT" ) o_ rows judged=$C_N, hedged=$C_HEDGED (want >0 judged, 0 hedged)"
+fi
+C_RF="$( rfrow "$C_OUT" 'o_00\.go' )"; C_X="$( rfrow "$C_OUT" 'mixed\.go' )"
+{ printf '%s' "$C_RF" | grep -qE '^<rf p="o_00\.go" syms="1" d="1" of_def="1 2"/>$' && printf '%s' "$C_X" | grep -qE 'syms="2" d="1" of_def="1 2 3"/>$' \
+  && ! printf '%s%s' "$C_RF" "$C_X" | grep -qE 'via=|by_name='; } \
+    && ok "multidef go closed: the rf rows are plain proven rows (o_00: interface + Widget defs; mixed: all three): $C_RF $C_X" \
+    || no "multidef go closed: rf rows '$C_RF' '$C_X' (want o_00 of_def=\"1 2\" and mixed of_def=\"1 2 3\", no via=/by_name=)"
+{ [ -n "$C_OUT" ] && ! printf '%s' "$C_OUT" | grep -qF 'rf via="name"'; } \
+    && ok "multidef go closed: no hedged row, so no rf hedge sentence" \
+    || no "multidef go closed: the rf hedge sentence rides with no hedged row (or no answer)"
+rm -rf "$CD"
 
 # ── #9c THE CUT NAMES ITS CALL (cut-fix E, 2026-09-24) ──────────────────────────────────────────────────
 # A cut tier was a DEAD-END cut (answer-completeness §1.3/§5.8): counted, and no call named that serves the rest.

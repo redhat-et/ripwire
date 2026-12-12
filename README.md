@@ -156,7 +156,7 @@ claim cannot quietly drift. The row-by-row ledger is
 </details>
 
 **Languages:** Rust · C++ · Objective-C/C++ · C · Metal · CUDA · Python · Go · Swift · TypeScript ·
-JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — see
+JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Smali · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — see
 [language support and limits](#languages).
 
 **Latest: 0.7.1** — practical for large repositories on small and normal-sized machines: llvm-project (80,576 source files of the 180,650 git tracks) indexes cold in 20.8 s at a 4.6 GB peak, and the first question after the index is about twice as fast; `--for` answers a lookup question with the verb that settles it and says when an answer is complete; page 1 is about half the bytes for a lookup and about a third smaller for an exploratory question; complete answers on 126 of 213 held-out tasks, against 68 for the next tool; `--quality-delta` gains a coupling kind. [Release notes](#release-notes) ·
@@ -302,7 +302,7 @@ agent configuration for 9 agents, cbm for 45 agent surfaces; crg writes its own 
   in about 4 s on envoy and 7 s on vscode; once indexed it is faster still.
 - **Measured the hard way.** Held-out tasks no tool was tuned on, one grader with its rules fixed before any tool ran,
   and every loss printed beside the wins.
-- **Built in the open.** 50 people have contributed; [the changelog](CHANGELOG.md) names each one.
+- **Built in the open.** 52 people have contributed; [the changelog](CHANGELOG.md) names each one.
 
 | You want to know | Ask ripwire | Without it, an agent |
 | --- | --- | --- |
@@ -1016,9 +1016,9 @@ the one place a fix would land. How common each one is, AI era included, is evid
 `--quality-delta`'s 16 kinds each target one measured mode like those (the eleventh, `placeholder`,
 lists the stubs and TODOs a change adds, and never gates; the twelfth, `defect-shape`, catches four
 defect shapes review kept finding by hand —
-new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling and a tangled new function,
-because a format/argument mismatch is a defect, not debt, and a new function at 4x the bar — ccx 60 or 240 lines —
-is how a 1,000-line function starts; the thirteenth, `tangle`, scores a long function's nesting, deep share and
+new-symbol rows never gate, except defect-shape format-arity/npos-wrap/unsigned-wrap, a new function at the ceiling and a tangled
+new function, because a format/argument mismatch or an unsigned wrap that -fsanitize=integer traps is a defect, not debt, and a
+new function at 4x the bar — ccx 60 or 240 lines — is how a 1,000-line function starts; the thirteenth, `tangle`, scores a long function's nesting, deep share and
 steering locals, with length only amplifying them, so a long orchestrator of named steps stays quiet, and gates an
 unacknowledged, non-test function that is new at tangle 6 or more, crossed 6, or grew while over it; a moved body that keeps
 70% clone-sketch similarity to the body it vacated, as each other's unique best match, never gates; one rewritten below that, or
@@ -1166,6 +1166,8 @@ ranking, bodies, callers and tests in one budgeted bundle.
 
 ## Quickstart
 
+For constrained scratch volumes, see [index cache location and limits](docs/REFERENCE_GUIDE.md#index-cache-location-and-limits).
+
 <details>
 <summary><b>Prebuilt binary</b> — macOS on Apple silicon and Linux (arm64 / x86-64, built for <b>RHEL 8+</b>), SHA-256 verified, shipping <b>seventeen agent skills</b> the installer activates for every agent it detects</summary>
 
@@ -1297,6 +1299,17 @@ ripwire . --test-gate                              # before you commit: which te
 
 > **Written for your agent.** By default, every command prints compact XML sized for an AI agent to read, not for a person
 > scanning a terminal. Human-readable output is on the roadmap.
+
+### Cache
+
+ripwire keeps its index on disk: a parse cache and a warm snapshot per repository, in `$TMPDIR/ripwire` (else
+`$XDG_CACHE_HOME/ripwire`, else `/tmp/ripwire-<uid>`). A second run in the same place reuses both; on a 66k-file
+repository that's ~10 s instead of ~1.5-3 minutes. Run it on the same root spelling (`ripwire .` from the repository,
+or always the same absolute path) to keep hitting one snapshot. A multi-root run (`ripwire A B`) keeps one more
+snapshot, of the merged index, for that list of roots in that order; it counts against the same 2 GiB budget. In a
+container, the cache lasts as long as that directory: point `XDG_CACHE_HOME` (with `TMPDIR` unset) or `TMPDIR` at a
+persistent volume to keep it across pods. `ripwire . --doctor` shows the directory and its size;
+`RIPWIRE_CACHE_STATS=1` shows reuse (`reparsed=0`).
 
 <details>
 <summary>CLI or MCP, the <code>-DCMAKE_BUILD_TYPE=Release</code> trap, and the honesty contract in one line</summary>
@@ -1887,9 +1900,9 @@ wrong, and it has. These are the results that say so, all in-tree, all published
 ### In the tests
 
 <details>
-<summary><b>1028 gate scripts</b> (counts snapshot 2026-12-07), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
+<summary><b>1054 gate scripts</b> (counts snapshot 2026-12-09), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
 
-`test/regression.sh` named **1028 gate scripts** at the counts snapshot 2026-12-07 and is the authoritative list; <!-- gatecount -->
+`test/regression.sh` named **1054 gate scripts** at the counts snapshot 2026-12-09 and is the authoritative list; <!-- gatecount -->
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same set in parallel. On top of them sit the
 contracts that do not fit a unit test: two runs byte-identical, warm output identical to cold, output
 that pipes clean through `xmllint --noout`, a sanitizer build with `-fno-sanitize-recover=all`, and a
@@ -1898,7 +1911,7 @@ and requires stdout, stderr and exit code to match on each. The gate count above
 are the dated counts snapshot in `docs/counts.tsv` (`python3 docs/counts_snapshot.py show` prints today's
 numbers beside it), so two open changes that each add a gate or a cap never conflict on a total.
 
-Another gate derives the cap inventory. At the counts snapshot 2026-12-07 the tool had 525 compile-time caps and 11 ranking parameters.
+Another gate derives the cap inventory. At the counts snapshot 2026-12-09 the tool had 532 compile-time caps and 11 ranking parameters.
 [`docs/LIMITS.md`](docs/LIMITS.md) lists each cap, its value, and whether the file discloses a truncation
 when the cap fires, and `python3 docs/limits_build.py --check` proves that list against `src/`.
 [`docs/TUNING.md`](docs/TUNING.md) lists the measured cost of the caps the sweep has measured, and names
@@ -2088,7 +2101,7 @@ are one contributor's corpus away from being measurably better, and we cannot se
 ## Languages
 
 <details>
-<summary><b>27</b> vendored grammars, and what each parser does and does not see — CUDA launch edges, PHP dynamic dispatch, Lua metatables</summary>
+<summary><b>28</b> vendored grammars, and what each parser does and does not see — CUDA launch edges, PHP dynamic dispatch, Lua metatables</summary>
 
 C, C++, Objective-C / Objective-C++, **Metal** (Metal Shading Language, `.metal` — indexed with the
 C++ grammar, since MSL is a C++14 dialect, so a dual-compile header's symbols resolve from both the

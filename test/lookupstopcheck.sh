@@ -8,6 +8,8 @@
 #   (L1)  callers verb, one fixture per language (C, C++, Go, Python, TS, Rust): set="exact" -> stop="exact: every caller of NAME …",
 #         and none of graph_ambiguous= graph_unresolved= graph_unindexed= counts_floor= hop_tested= hop_untested= next= on the root;
 #         the <s> rows are OFF's, byte for byte (page-1 items: 0 lost). Premise: stop pages counted, FAIL on zero.
+#   (L1c) GO-DISPATCH: the closed Go Runner (T.RunIt called through it) is exact and prints stop=; L2's Go interface shape is the
+#         OPEN Runner (it embeds fmt.Stringer), which never stops.
 #   (L2)  PREMISE ARM — where the clause must NOT print: the 25 adversarial callers fixtures #866 grades floor (callbacks, macros,
 #         virtual/interface dispatch, name-keyed lookups, decorators, a re-export, two definitions, 17 callers cut, 0 callers, an
 #         unindexed hit, …) plus a --limit window. Each answer is printed grade-first; FAIL on any stop=, and FAIL when the arm saw no
@@ -124,6 +126,11 @@ def ts_two(name, lib, extra):
     f = {"src/lib.ts": lib, "src/a.ts": "import { %s } from './lib';\n\nexport function useA() {\n  return %s(1);\n}\n" % (name, name),
          "src/b.ts": "import { %s } from './lib';\n\nexport function useB() {\n  return %s(2);\n}\n" % (name, name)}
     f.update(extra); return f
+# GO-DISPATCH: the CLOSED twin of ADV's open Runner: every element of Runner's method set is in the tree and T implements it, so
+# `r.RunIt()` in Through is a proven dispatch edge and the caller set {Direct, Direct2, Through} is exact: a stop page (L1c)
+GO_RUNNER_CLOSED = {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\ntype Runner interface {\n\tRunIt() int\n}\n\ntype T struct{}\n\n"
+     "func (T) RunIt() int {\n\treturn 1\n}\n\nfunc Direct() int {\n\treturn T{}.RunIt()\n}\n\nfunc Direct2() int {\n\tvar t T\n\treturn t.RunIt()\n}\n\nfunc Through(r Runner) int {\n\treturn r.RunIt()\n}\n"}
+
 ADV = [
  ("C callback in a struct initialiser", c_two("adv_exec", {"tab.c": "int adv_exec(int x);\nstruct cmd { int (*exec)(int); };\nstruct cmd tab = { .exec = adv_exec };\n"
      "void reg(int (*f)(int));\nvoid setup(void)\n{\n    reg(adv_exec);\n}\n"}), "adv_exec"),
@@ -133,8 +140,10 @@ ADV = [
      "int D::vrun()\n{\n    return 1;\n}\nint go(Base* b)\n{\n    return b->vrun();\n}\nint go2(D* d)\n{\n    return d->vrun();\n}\n"}, "D::vrun"),
  ("C++ member of a class with an unindexed base", {"w.cpp": "#include <ext/base.h>\nclass W : public ext::Base {\npublic:\n    int hookIt();\n};\nint W::hookIt()\n{\n    return 1;\n}\n"
      "int callA(W& w)\n{\n    return w.hookIt();\n}\nint callB(W& w)\n{\n    return w.hookIt();\n}\n"}, "W::hookIt"),
- ("Go method called through an in-tree interface", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\ntype Runner interface {\n\tRunIt() int\n}\n\ntype T struct{}\n\n"
-     "func (T) RunIt() int {\n\treturn 1\n}\n\nfunc Direct() int {\n\treturn T{}.RunIt()\n}\n\nfunc Direct2() int {\n\tvar t T\n\treturn t.RunIt()\n}\n\nfunc Through(r Runner) int {\n\treturn r.RunIt()\n}\n"}, "T.RunIt"),
+ # GO-DISPATCH: the interface is OPEN (it embeds fmt.Stringer, outside the tree), so `r.RunIt()` stays a by-name match: no stop=.
+ # The CLOSED Runner is a proven dispatch edge, grades exact and prints stop= (L1c below, GO_RUNNER_CLOSED)
+ ("Go method called through an open in-tree interface", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\nimport \"fmt\"\n\ntype Runner interface {\n\tRunIt() int\n\tfmt.Stringer\n}\n\ntype T struct{}\n\n"
+     "func (T) RunIt() int {\n\treturn 1\n}\n\nfunc (T) String() string {\n\treturn \"t\"\n}\n\nfunc Direct() int {\n\treturn T{}.RunIt()\n}\n\nfunc Direct2() int {\n\tvar t T\n\treturn t.RunIt()\n}\n\nfunc Through(r Runner) int {\n\treturn r.RunIt()\n}\n"}, "T.RunIt"),
  ("Go method named String", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\ntype T struct{}\n\nfunc (T) String() string {\n\treturn \"t\"\n}\n\n"
      "func A() string {\n\tvar t T\n\treturn t.String()\n}\n\nfunc B() string {\n\tvar t T\n\treturn t.String()\n}\n"}, "String"),
  ("Rust impl Trait for method", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub trait Shape {\n    fn area_of(&self) -> i32;\n}\n\npub struct Sq;\n\n"
@@ -191,6 +200,17 @@ if attr(root_open(off), "set") == "exact":
     else: no("(L1) 17 callers served whole and exact: no stop page / rows moved")
 if stops == 0: no("(L1) premise: no exact callers stop page seen")
 else: ok("(L1) %d/%d exact callers answers are stop pages, rows unchanged, gauges/floor/hop/next dropped" % (stops, len(POS) + 1))
+# (L1c) GO-DISPATCH positive: the closed Go Runner's 3 callers are all proven (Through by dispatch), so the page is exact and stops
+rc_repo = fixture("go-runner-closed", GO_RUNNER_CLOSED)
+on, off = three(rc_repo, ["--callers=T.RunIt"], "callers go runner closed")
+ro, rf = root_open(on), root_open(off)
+n_c = len([r for r in rows(off, "s") if re.search(r'n="(?:Direct|Direct2|Through)"', r)]) if rows(off, "s") else 0
+st = attr(ro, "stop")
+print("  (L1c) closed Go Runner  OFF set=%s  ON stop=%r  callers judged %d" % (attr(rf, "set"), st, n_c))
+if attr(rf, "set") == "exact" and st == "exact: every caller of T.RunIt in the indexed tree; call lines listed." and n_c == 3 and rows(on, "s") == rows(off, "s"):
+    ok("(L1c) the closed Go Runner: set=exact over 3 judged callers, stop= printed, rows unchanged")
+else:
+    no("(L1c) the closed Go Runner: OFF set=%s, stop=%r, callers judged %d (want exact, the stop clause, 3)" % (attr(rf, "set"), st, n_c))
 
 # ── (L2) premise arm: never on a floor, a cut or a name-only answer ─────────────────────────────────────────────────────────────
 notexact = 0; printed = 0

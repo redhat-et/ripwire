@@ -91,6 +91,8 @@ HOT_FILES = (
     "src/resolveworker.h",        # the graph TU's one section: ResolveWorker::resolveAll, the per-reference resolve loop —
                                   # 31,861 ms of a 62,150 ms cold llvm-project run (51%), measured 2026-11-30. It was inside
                                   # graph.h's buildGraph until the carve, so this row keeps --hot covering the same code
+    "src/selfhookbases.h",        # the graph TU's second section: selfhook_detail::renamedImportBases, run once per buildGraph over every
+                                  # binding and every reference (PY-SELFHOOK-VETO moved it out of the self hook's per-render path)
 )
 
 # ---- the deliberate exclusions --------------------------------------------------------------------
@@ -134,6 +136,8 @@ COLD_INGEST_FILES = (
       "enters it. Stated from the call sites, not from a profile: REVISIT with a measurement if a body-heavy verb's profile shows it." ),
     ( "src/ingest_inert.h",
       "The shared inert-boundary walk currently runs only for Elixir quote captures and context. Like ingest_elixir.h, its remarks cover one grammar, not the general corpus." ),
+    ( "src/ingest_smali.h",
+      "Smali's (#596) name and body readers for captureTagsFacts: per captured definition, but only for .smali files. Same corpus-share argument as ingest_elixir.h above." ),
     # ── per-DIRECTIVE, where every hot ingest section above is per-node or per-file ────────────────────
     ( "src/ingest_importcap.h",
       "the shared @import.path capture vocabulary (issue #358), carrying the C family for now. It is called from ONE place in ingest_sidecap.h and runs once per captured "

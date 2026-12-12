@@ -88,7 +88,8 @@ kForLiteralKeyLead	sink:truncateUtf8WithEllipsis
 kForLiteralMessageContent	none:a shape threshold of the literal test, not a cut (Stage 0 audit)
 kForLiteralMessageTries	pending:B43 SILENT CUT, follow-up card: fired 4 of 140; 0 of 4 changed when lifted
 kForLiteralMessageWords	none:a shape threshold of the literal test, not a cut (Stage 0 audit)
-kForLiteralTierFiles	sink:floor
+kForLiteralOtherHits	sink:hitCount
+kForLiteralTierFiles	sink:floor,anyUnclassified
 kForLiteralWholeBodyLines	sink:cut,shownRowCount
 kForLiteralWholeContent	none:a shape threshold of the literal test, not a cut (Stage 0 audit)
 kForOwnerHopRows	sink:capCut,firstCapCut
@@ -106,7 +107,7 @@ kForSelfHookCandidateRows	pending:B43 SILENT CUT, follow-up card: 0 fires
 kForSelfHookMethodRows	sink:shown,partial
 kForSelfHookSiteRows	sink:skipped
 kForTableAnchors	sink:cutLegend
-kForTableByteCap	sink:cutLegend
+kForTableByteCap	sink:cutLegend,locationFallback
 kForTableElementBytes	sink:cutLegend
 kForTableMaxAnchor	none:a shape threshold of the table test, not a cut (Stage 0 audit)
 kForTableOpenerLines	pending:B43 SILENT CUT (audit unsure), follow-up card: 0 fires
@@ -127,6 +128,7 @@ kGrepHitRefsMax	pending:B43 SILENT CUT, follow-up card: 0 fires in 140 large-rep
 kImportSpecMaxStates	sink:cutDepth
 kJsonEnvelopeDigitsMax	none:a byte reservation for the JSON envelope, not a cut (Stage 0 audit)
 kKeep	none:parse-cache eviction count: a work bound, the bytes are unchanged (Stage 0 audit)
+kKeepMapBelow	none:parse-cache writer memory: a record string table past 4096 entries is freed rather than cleared, so the next clear never sweeps a large bucket array; every string is still written, no row or answer is cut (LEANER-BLOB, format 61)
 kLineStartReach	none:the snap window of a line-start search, not a cut (Stage 0 audit)
 kLintDefaultPayloadBytes	sink:saturatedRules,lintDefaultShown
 kLitHubFanIn	none:a rank threshold, not a cut (Stage 0 audit)
@@ -244,6 +246,11 @@ kEdgeCap	sink:shown
 kSpreadEdgeMax	none:a shape test, not a cut: a named symbol with more cross-file edges than this, a caller among them, gets the full page; under it every edge is listed (shown=total) (THETA6-FINISH)
 kByRows	none:an attribute budget, not a row cut: --defs prints by= (callers) on a name's first 3 rows only; every row is still printed, and each later row keeps in= (its caller count) for --callers (S2-DEFS-SEL)
 kMaxChainSegments	none:a lexical read bound on one ObjC++ call's `::` chain (ingest_names.h objcxxStdQualifierBefore): past 16 segments the chain is not read as std-rooted and the call keeps the unqualified reference it had before #778, so no answer row is cut
+kMaxLinks	none:a shape bound on one Python call's attribute chain (ingest_binds.h pythonTorchOpPath), not a cut: the only chains it reads as a custom op are torch.ops.<ns>.<op> (4 links) and torch.ops.<ns>.<op>.<overload> (5), so a chain past 5 links is no torch.ops call and keeps the plain member-call reference it had before TORCH-OP-BRIDGE; no answer row is cut
+# FFI-FOR-HOP (BIND-HOP, forbindhop.h renderBindRows): the <bind> rows past kBindHopRows are counted on the last shown row as
+# bind_more= (rows.size() - shown), a row's targets past kBindHopTargets as to_more= (targets.size() - listed).
+kBindHopRows	sink:shown
+kBindHopTargets	sink:listed
 kReadHintMargin	none:the margin RIPWIRE_READ_HINT=1 adds around each act range in Read= (offset=L-3, limit=E-L+7): it widens a Read parameter, cuts no row, and the legend clause states it ("3 lines of margin")
 # ORIENT-SKELETON: renderPage's rows past the page cap are not shown; pageHead prints dirs= (all rows) beside shown= (the
 # rows listed), and fileShares writes each row's unlisted files as +N.
@@ -254,3 +261,5 @@ kEntryCap	pending:B43 the skeleton's entry: line lists at most 6 program and pac
 kPackageEntryCap	pending:B43 at most 4 of the entry: line's entries are package entries (__init__.py, index.ts, ...), the rest are not counted (ORIENT-SKELETON follow-up)
 kLookupCapBytes	pending:B43 disclosed elsewhere: a lookup page 1 over the class cap is cut at a row boundary onto page 2 behind the root's next= (forpages.h); the cap is read through classCapBytes, so the lint finds no cap site to tie (CLASS-BUDGET)
 kExploratoryCapBytes	pending:B43 disclosed elsewhere: an exploratory page 1 over the class cap degrades (core legend, bodies) and is cut at a row boundary onto page 2 behind the root's next= and budget_bytes= (forpages.h); the cap is read through classCapBytes, so the lint finds no cap site to tie (EXPLORE-CAP-BUILD)
+kQdVerdictContractCap	pending:DONE-VERDICT the verdict checks the first 8 changed public signatures only (qdBrokenContracts): a wider change reads contract_changes=8 and no attribute says more were skipped; stated in docs/LIMITS.md
+kAckHintIds	none:ACK-ONLY-DISCOVERY stderr hint, not an answer: past 3 gating ids no hint line is printed and the report itself (stdout, the gating line) is unchanged

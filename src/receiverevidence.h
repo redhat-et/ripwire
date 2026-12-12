@@ -23,6 +23,7 @@
 #include "externalnames.h"   // kRustStdReceiverTypes / kRustStdDerefTypes / kRustPreludeTypes (lane std-namesake)
 #include "infra/hashutil.h"     // packPair: the chain tables' ( file, byte ) keys
 #include "infra/idkeyedmap.h"   // IdKeyedCsr: localType's packed ( scope, name ) → facts table (K1a LOCALTYPE-PACK)
+#include "infra/namesplit.h"   // afterLast — a Rust package directory's last component (namesplit:: through resolve.h before)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the operatorResult sort takes (portablebuildcheck #6)
 #include "langfacts.h"   // langFacts(l).overloadsWithoutArity — overloadedAbove's language column
 #include "model.h"
@@ -55,41 +56,6 @@ inline bool receiverHedgeLang( Lang l ) noexcept
             return false;
     }
 }
-
-// FE-B: each Go file's package import paths, built by graph.h collectGoModules — the nearest go.mod's module path plus the
-// directory below it, and the path a LOCAL `replace L => ./D` gives a file under D (L plus the directory below D). A
-// module-alias call proves a candidate by one of these paths EXACTLY. The directory-tail rule is left only for a candidate
-// with no path when no in-tree file carries the import path either (a tree with no module facts for it at all).
-struct GoPackagePaths
-{
-    std::vector<std::string>   nearest;    // fileId → "" when no go.mod with a module line sits at or above the file
-    std::vector<std::string>   replaced;   // fileId → "" when no local replace maps the file's directory
-    HashMap<std::string, char> known;      // every non-empty path in either table
-
-    // file `f`'s entry in `table` ("" when none)
-    static std::string_view pathIn( const std::vector<std::string>& table, std::uint32_t f ) noexcept
-    {
-        return f < table.size() ? std::string_view( table[ f ] ) : std::string_view{};
-    }
-    bool hasPath( std::uint32_t f ) const noexcept
-    {
-        return !pathIn( nearest, f ).empty() || !pathIn( replaced, f ).empty();
-    }
-    // does `path` name file `f`'s package exactly
-    bool names( std::uint32_t f, std::string_view path ) const noexcept
-    {
-        return !path.empty() && ( pathIn( nearest, f ) == path || pathIn( replaced, f ) == path );
-    }
-    void note( std::vector<std::string>& table, std::uint32_t f, std::string path )
-    {
-        EXPECTS( f < table.size(), "collectGoModules sizes both tables to ing.files" );
-        if( !path.empty() )
-        {
-            known.try_emplace( path, '\0' );
-        }
-        table[ f ] = std::move( path );
-    }
-};
 
 // Slice 6c: implicitReceiver, memberNeverReachesFreeFunction, moduleCallReachesFunctionsOnly moved to langFacts(l) in langfacts.h
 
@@ -244,6 +210,8 @@ struct CallResultTypes
         const GoPackagePaths*                                 goPackages      = nullptr;  // graph.h FalseEdgeRules::goPackages
         const HashMap<std::string, NodeId>*                   jsPinnedClasses = nullptr;  // graph.h: "<fileId>#<local>" → the class a TS import pins
         const HashMap<std::string, std::uint32_t>*            jsImportModules = nullptr;  // graph.h (lane L6): "<fileId>#<local>" → the file a TS import's module resolved to
+        const HashMap<std::string, NodeId>*                   pyReturnClasses = nullptr;  // graph.h buildPythonReturnClasses: "<fileId>#T" → the class `-> T` means there
+        const std::vector<std::vector<NodeId>>*               subclasses      = nullptr;  // graph.h: class id → its in-tree subclasses (Graph::implementors)
         const ClassIdentity*                                  classIds        = nullptr;  // graph.h: C-family class identity (resolve.h)
         const rw::FileSetStore*                               fileIncludes    = nullptr;  // graph.h: C-family transitive include set per file (sorted)
         const HashMap<std::string, std::vector<std::string>>* chaUp           = nullptr;  // class name → its direct base names
@@ -270,6 +238,8 @@ struct CallResultTypes
     const GoPackagePaths*&                                goPackages      = tbl.goPackages;
     const HashMap<std::string, NodeId>*&                  jsPinnedClasses = tbl.jsPinnedClasses;
     const HashMap<std::string, std::uint32_t>*&           jsImportModules = tbl.jsImportModules;
+    const HashMap<std::string, NodeId>*&                  pyReturnClasses = tbl.pyReturnClasses;
+    const std::vector<std::vector<NodeId>>*&              subclasses      = tbl.subclasses;
     const ClassIdentity*&                                 classIds        = tbl.classIds;
     const rw::FileSetStore*&                              fileIncludes    = tbl.fileIncludes;
     const HashMap<std::string, std::vector<std::string>>*& chaUp          = tbl.chaUp;
@@ -1032,6 +1002,32 @@ struct CallResultTypes
             witnesses.push_back( method );
         }
     }
+    // GO-IDENTITY E1: does the Go type name `cls` stand for ONE package's type — every in-tree Go class of the name, and every
+    // method of a receiver type of the name that no directory declares (goReceiverWitness), sits in ONE package directory, the
+    // one `home` (a class, or kNoNode for any) sits in. The base walks read an embedded type by NAME ("T::m" in methodsByType
+    // and abstractByType, the cone's names), so only such a name carries the embedded type's identity into them.
+    bool goTypeNameIsOnePackage( std::string_view cls, NodeId home ) const
+    {
+        bool             homed = home != kNoNode;   // a package directory is set (the root's own is "")
+        std::string_view dir   = homed ? dirOf( ing.symbols[ home ].fileId ) : std::string_view{};
+        bool             one   = true;
+        const auto       at    = [ & ]( NodeId c )
+        {
+            const std::string_view d = dirOf( ing.symbols[ c ].fileId );
+            one   = one && ( !homed || d == dir );
+            dir   = homed ? dir : d;
+            homed = true;
+            return false;
+        };
+        NodeId unused = kNoNode;
+        classesNamed( cls, CallResultFamily::Go, at, unused );
+        nameKey.assign( cls );
+        if( const auto it = goReceiverWitness.find( nameKey ); it != goReceiverWitness.end() )
+        {
+            std::ranges::for_each( it->second, at );
+        }
+        return one;
+    }
     // does `id` stand for a declaration-less Go type (goDeclLessType's witness, a method), not a class definition
     bool standsForDeclLessType( NodeId id ) const noexcept { return id < ing.symbols.size() && !classKind( ing.symbols[ id ].kind ) && !isStructOrNamedType( ing.symbols[ id ].kind ); }
     // a declared result type (`rt`, a ReturnType) or a written qualified type naming such a type: its witness, else kNoNode
@@ -1187,7 +1183,7 @@ struct CallResultTypes
             }
             if( const std::string_view pkg = rustPackageDirOf( path ); !pkg.empty() )
             {
-                std::string name( pkg.substr( pkg.rfind( '/' ) == std::string_view::npos ? 0 : pkg.rfind( '/' ) + 1 ) );
+                std::string name( rw::namesplit::afterLast( pkg, "/" ) );
                 std::replace( name.begin(), name.end(), '-', '_' );
                 rust.packageNames.try_emplace( std::move( name ), '\1' );
             }
@@ -2587,8 +2583,24 @@ struct CallResultTypes
             case CallResultFamily::Cpp:        return rt.importedName.empty() ? cppUnqualifiedClass( rt.fileId, rt.startByte, rt.typeName )
                                                     : cppQualifierAliased( rt.fileId, rt.startByte, rt.importedName ) ? kNoNode
                                                                                                                       : cppResultClass( rt.importedName, rt.typeName );
+            case CallResultFamily::None:       return langFacts( lang ).returnAnnotatedReceivers ? pythonResultClass( rt ) : kNoNode;
             default:                           return kNoNode;
         }
+    }
+    // PY-RETURN-RECEIVERS: Python keeps CallResultFamily::None (no family table reads it); its declared result is a bare `-> T` the
+    // callee's file proves (graph.h buildPythonReturnClasses). A qualified `-> m.T` is not read. `-> Self` (isFromAssignment, typeName =
+    // the def's own class) is that class only when the tree never subclasses it: a subclass's call returns the subclass.
+    NodeId pythonResultClass( const Binding& rt ) const
+    {
+        if( pyReturnClasses == nullptr || !rt.importedName.empty() )
+        {
+            return kNoNode;
+        }
+        aliasKey.assign( std::to_string( rt.fileId ) ).append( 1, '#' ).append( rt.typeName );
+        const auto   it  = pyReturnClasses->find( aliasKey );
+        const NodeId cls = it == pyReturnClasses->end() ? kNoNode : it->second;
+        const bool   subclassed = cls != kNoNode && ( subclasses == nullptr || ( cls < subclasses->size() && !( *subclasses )[ cls ].empty() ) );
+        return rt.isFromAssignment && subclassed ? kNoNode : cls;
     }
 
     // lane L6: the class (or interface) a bare type NAME spelled at byte `at` of file `fileId` resolves to in language `lang`'s
@@ -2670,6 +2682,13 @@ struct ReceiverEvidence
         HashMap<std::string, NodeId>                          memberClass;     // rust-receivers: "<class id>#field" → the ONE class its written type resolved to (kNoNode = unknown)
         HashMap<std::string, NodeId>                          memberIface;     // lane L6: "<class id>#field" → the trait a `Box<dyn T>` field dispatches through (kNoNode = disagree)
         HashMap<std::string, std::vector<std::string>>        embeds;          // "Class" → its other bases: Go embedded classes (promotion)
+        HashMap<std::string, std::vector<NodeId>>             embedHome;       // GO-IDENTITY: "Owner\x1fBase" and "Base" → the classes (sorted) a
+                                                                               //   shared-name Go base's embeds name
+        struct GoEmbed { std::string owner; std::string base; NodeId home; std::uint32_t fileId; std::uint32_t at; NodeId ownerId; };
+        std::vector<GoEmbed>                                  goEmbedsPending; // GO-IDENTITY: such embeds, settled once every field is read (settleGoEmbeds)
+        struct GoBase { std::string name; NodeId home; };
+        HashMap<NodeId, std::vector<GoBase>>                  goEmbedsOf;      // GO-IDENTITY (CR #1023): an embedding Go class → its embedded bases, each with
+                                                                               //   the ONE class it names (kNoNode: a one-package name, every class of it)
         HashMap<std::string, RustStdField>                    memberStd;
         HashMap<std::string, std::string>                     nameAlias;       // "<fileId>#local" → the class name it imports
         // ( fromSymbol scope, var ) → its bindings in record order: a CSR behind a packed u64 key (K1a LOCALTYPE-PACK; it was a
@@ -2690,6 +2709,10 @@ struct ReceiverEvidence
                                                                                         //   graph.h tombstones Rule 2's varType entry too
         HashMap<std::string, std::uint32_t>                   callResultDecls;          // "<scope>#var" → its CallResult records (typeCallResult)
         CallResultTypes::Tables                               typeTables;               // the shared half of `types`, below
+        // PY-RETURN-RECEIVERS: the Python RecvCall records (`f().m()`) by the outer call's (file, start), and their inner calls' keys
+        std::vector<std::pair<std::uint64_t, const Binding*>> pyRecvCalls;
+        std::vector<std::uint64_t>                            pyChainInners;
+        const std::vector<char>*                              overloadStubs = nullptr;   // graph.h pythonCollapsedOverloadStubs (PY-OVERLOAD-COLLAPSE)
     };
     const IngestResult&                                   ing;
     const HashMap<std::string, std::vector<std::string>>& chaUp;       // class name → its direct base names (sorted)
@@ -2705,6 +2728,9 @@ struct ReceiverEvidence
     HashMap<std::string, NodeId>&                         memberClass       = tbl.memberClass;
     HashMap<std::string, NodeId>&                         memberIface       = tbl.memberIface;
     HashMap<std::string, std::vector<std::string>>&       embeds            = tbl.embeds;
+    HashMap<std::string, std::vector<NodeId>>&            embedHome         = tbl.embedHome;
+    std::vector<Tables::GoEmbed>&                         goEmbedsPending   = tbl.goEmbedsPending;
+    HashMap<NodeId, std::vector<Tables::GoBase>>&         goEmbedsOf        = tbl.goEmbedsOf;
     HashMap<std::string, RustStdField>&                   memberStd         = tbl.memberStd;
     HashMap<std::string, std::string>&                    nameAlias         = tbl.nameAlias;
     rw::IdKeyedCsr<rw::RefNames, LocalFact>&              localType         = tbl.localType;
@@ -2719,6 +2745,11 @@ struct ReceiverEvidence
     std::vector<std::pair<NodeId, std::string_view>>&     operatorResult    = tbl.operatorResult;
     std::vector<const Binding*>&                          augDropped        = tbl.augDropped;
     HashMap<std::string, std::uint32_t>&                  callResultDecls   = tbl.callResultDecls;
+    std::vector<std::pair<std::uint64_t, const Binding*>>& pyRecvCalls     = tbl.pyRecvCalls;
+    std::vector<std::uint64_t>&                           pyChainInners     = tbl.pyChainInners;
+    const std::vector<char>*&                             overloadStubs     = tbl.overloadStubs;
+    mutable HashMap<std::string, NodeId>                  pyCallValues;          // PY-RETURN-RECEIVERS: "<fileId>#<start>#<callee>" → the class that call returned (this worker's)
+    mutable std::string                                   pyCallKey;
     mutable HashMap<std::string, std::string_view>        rustStdSpineMemo;      // "<fileId>#spine" → the proven final type name ("" unproven)
     mutable HashMap<std::string, char>                    rustStdNamesakeMemo;   // type name → are its in-tree namesakes all std aliases
     mutable HashMap<std::string, char>                    rustStdOwnerMemo;      // owner name → may a std receiver reach its methods
@@ -2730,6 +2761,8 @@ struct ReceiverEvidence
     mutable std::size_t                                   coneAsks = 0, coneBuilds = 0;   // RIPWIRE_STATS `[mem] recv_cone`
     mutable HashMap<std::string, MethodAnswer>            methodAnswers;
     mutable std::string                                   methodKey;
+    mutable std::string                                   homeKey;         // baseHome scratch key
+    mutable NodeId                                        ownerOne = kNoNode;   // levelOwners' one-class answer
     mutable std::size_t                                   methodAsks = 0, methodWalks = 0;   // RIPWIRE_STATS `[mem] recv_method`
     mutable rw::SmallVec<NodeId, 2>                       found;
     mutable HashMap<std::string, char>                    namespaceNames;           // every Namespace record's name and its roots, on first use
@@ -2894,7 +2927,8 @@ struct ReceiverEvidence
         {
             // a BODIED callable only: an interface's or an abstract class's bodyless signature is the contract a call
             // dispatches through, never the body it reaches — that call stays with the ladder (declined_iface= reads it)
-            if( callableKind( s.kind ) && !ownerClass[ s.id ].empty() && receiverHedgeLang( s.lang ) )
+            const bool collapsedStub = overloadStubs != nullptr && !overloadStubs->empty() && ( *overloadStubs )[ s.id ] != 0;   // PY-OVERLOAD-COLLAPSE
+            if( callableKind( s.kind ) && !ownerClass[ s.id ].empty() && receiverHedgeLang( s.lang ) && !collapsedStub )
             {
                 ( s.endByte > s.sigEndByte ? methodsByType : abstractByType )[ typeKey( ownerClass[ s.id ], "::", s.name ) ].push_back( s.id );
                 if( s.endByte <= s.sigEndByte )
@@ -2992,6 +3026,7 @@ struct ReceiverEvidence
             }
         }
         types.finishIndex();
+        indexPythonChains();
         for( const Binding* q : qualified )
         {
             noteQualifiedWritten( *q );
@@ -3004,6 +3039,7 @@ struct ReceiverEvidence
         {
             noteDispatchWritten( *d );
         }
+        settleGoEmbeds();
         sealRustStdFields();
         std::ranges::sort( operatorResult, []( const std::pair<NodeId, std::string_view>& a, const std::pair<NodeId, std::string_view>& b )
                            { return a.first != b.first ? a.first < b.first : sortutil::svLess( a.second, b.second ); } );
@@ -3056,6 +3092,61 @@ struct ReceiverEvidence
         }
         return !cls.empty() && !( one && operatorKeepsClass( cls, id, a.typeName, a.importedName ) );
     }
+    // PY-RETURN-RECEIVERS (ingest_binds.h capturePythonCallResultFacts): every Python RecvCall — a member call written directly on another
+    // call's result, `f().m()` — by its outer call, and the inner calls' keys the resolve loop records a value for
+    void indexPythonChains()
+    {
+        for( const Binding& b : ing.bindings )
+        {
+            if( b.kind == LocalBindKind::RecvCall && b.fromSymbol < ing.symbols.size() && langFacts( ing.symbols[ b.fromSymbol ].lang ).returnAnnotatedReceivers )
+            {
+                pyRecvCalls.emplace_back( chainKey( b.fileId, b.startByte ), &b );
+                pyChainInners.push_back( chainKey( b.fileId, b.spanStart ) );
+            }
+        }
+        std::stable_sort( pyRecvCalls.begin(), pyRecvCalls.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
+        sortutil::sortUnique( pyChainInners );
+    }
+    bool pythonChainsAny() const noexcept { return !pyChainInners.empty(); }
+    // is the call `r` the inner call of some `r( … ).m()`?
+    bool pythonChainInner( const Reference& r ) const
+    {
+        return rw::sortutil::binarySearch( pyChainInners, chainKey( r.fileId, r.startByte ) );   // an empty list finds nothing
+    }
+    const std::string& pythonCallKey( std::uint32_t fileId, std::uint32_t at, std::string_view callee ) const
+    {
+        pyCallKey.assign( std::to_string( fileId ) ).append( 1, '#' ).append( std::to_string( at ) ).append( 1, '#' ).append( callee );
+        return pyCallKey;
+    }
+    // graph.h's resolve loop: the inner call `r` committed ONE evidenced target whose declared result is `cls` (kNoNode: none known)
+    void notePythonCallValue( const Reference& r, NodeId cls ) const
+    {
+        pyCallValues.insert_or_assign( pythonCallKey( r.fileId, r.startByte, r.calleeName ), cls );
+    }
+    // a Python member call written on another call's result (`make().step()`): the class that call's ONE proven callee declares it returns
+    // (`-> Engine`, read when the inner call committed — it starts where the outer call does and is resolved first), and the member found
+    // on it through its bases (methodOf). Two records of one key that disagree, an inner call with no value, no such member: nothing.
+    bool narrowPythonCallReceiver( const Reference& r ) const
+    {
+        const auto [ lo, hi ] = rw::sortutil::equalRange( pyRecvCalls, chainKey( r.fileId, r.startByte ), {}, &std::pair<std::uint64_t, const Binding*>::first );
+        NodeId     cls = kNoNode;
+        for( auto it = lo; it != hi; ++it )
+        {
+            const Binding& rec = *it->second;
+            if( std::string_view( rec.typeName ) != r.calleeName )
+            {
+                continue;
+            }
+            const auto   v     = pyCallValues.find( pythonCallKey( r.fileId, rec.spanStart, rec.importedName ) );
+            const NodeId value = v == pyCallValues.end() ? kNoNode : v->second;
+            if( value == kNoNode || ( cls != kNoNode && value != cls ) )
+            {
+                return false;
+            }
+            cls = value;
+        }
+        return cls != kNoNode && methodOf( ing.symbols[ cls ].name, r.calleeName, false, cls );
+    }
     // (L) the call-result facts one binding feeds: the file's imports (CallResultTypes) and the function's call-initialised
     // bindings of each name (typeCallResult's TS guess rule)
     void noteCallResultFacts( const Binding& b )
@@ -3087,10 +3178,65 @@ struct ReceiverEvidence
             memberTypeClass.emplace( fieldKey, cls );   // the key's first record: an earlier one without a class leaves no entry
         }
         tombstoneInsert( memberType, fieldKey, type );
-        if( b.isFromAssignment && !type.empty() )
+        // GO-IDENTITY E1: an embedded type promotes its methods through the base walks, which read it by NAME. A name that is one
+        // package's type (the package `cls`, a qualified spelling's class, sits in) is a base now; a name other packages share
+        // waits for settleGoEmbeds: `fwksched.Scorer` beside another package's struct Scorer promoted the namesake's Score as a
+        // proven edge (test/goidentitycheck.sh)
+        if( !b.isFromAssignment || type.empty() )
+        {
+            return;
+        }
+        const NodeId ownerId = classLike( from.kind ) ? b.fromSymbol : classAt( from.fileId, from.sigStartByte, from.endByte, b.fromSymbol );
+        if( types.goTypeNameIsOnePackage( type, cls ) )
         {
             addBase( owner, type );
+            noteGoBase( ownerId, type, kNoNode );
+            return;
         }
+        goEmbedsPending.push_back( Tables::GoEmbed{ owner, std::string( type ), cls, b.fileId, b.startByte, ownerId } );
+    }
+    // GO-IDENTITY (CR #1023): Go class `ownerId` embeds `base`, which stands for class `home` (kNoNode: every class of a one-package
+    // name). The walks past depth 1 expand a shared-name class's own embeds from here (forEachHomedBase): `embeds` merges every
+    // namesake's under the one name.
+    void noteGoBase( NodeId ownerId, std::string_view base, NodeId home )
+    {
+        if( ownerId == kNoNode || !langFacts( ing.symbols[ ownerId ].lang ).embedPromotion )
+        {
+            return;
+        }
+        std::vector<Tables::GoBase>& bases = goEmbedsOf[ ownerId ];
+        if( std::ranges::none_of( bases, [ & ]( const Tables::GoBase& g ) { return g.name == base && g.home == home; } ) )
+        {
+            bases.push_back( Tables::GoBase{ std::string( base ), home } );
+        }
+    }
+    // GO-IDENTITY E1: an embedded base whose name other packages share is a base only through the class the embed names (a
+    // qualified spelling's, else the embedder's own package's: Go reads an unqualified type in its own package); the walks then
+    // collect the members of the classes the embeds of that name name, and no namesake's (baseHome, methodOfWalked). An embed no
+    // class answers promotes nothing: the call is left to the other tiers, never proven through a namesake.
+    void settleGoEmbeds()
+    {
+        const auto note = [ & ]( const std::string& key, NodeId home )
+        {
+            std::vector<NodeId>& homes = embedHome[ key ];
+            if( const auto at = rw::sortutil::lowerBound( homes, home ); at == homes.end() || *at != home )
+            {
+                homes.insert( at, home );
+            }
+        };
+        for( Tables::GoEmbed& e : goEmbedsPending )
+        {
+            const NodeId home = e.home != kNoNode ? e.home : types.goResultClass( e.fileId, e.at, {}, e.base );
+            if( home == kNoNode )
+            {
+                continue;
+            }
+            addBase( e.owner, e.base );
+            note( e.owner + '\x1f' + e.base, home );
+            note( e.base, home );
+            noteGoBase( e.ownerId, e.base, home );
+        }
+        goEmbedsPending.clear();
     }
     // a local, parameter or field written `pkg.T` (importedName = the qualified text: the Go, Python and TS captures write it)
     // names a class of THIS tree only when its qualifier passes the language's WrittenQualifierRule: Go — `pkg` imports an
@@ -3900,6 +4046,159 @@ struct ReceiverEvidence
     // Each ask walked the type's base levels (walkBaseLevels: a linear de-duplication per push) and looked every class of
     // every level up by "Class::name" — on llvm-project, where chaUp merges every base of a shared class name (`Impl`,
     // `Base`), the per-call walk was ~9% of the resolve loop at PF2's tip.
+    // GO-IDENTITY: the classes a shared-name embedded base `base` stands for — those the embeds of `base` in a type named `owner`
+    // name, else those every embed of the name names; nullptr: the name alone (a base no embed deferred)
+    const std::vector<NodeId>* baseHomes( std::string_view owner, std::string_view base ) const
+    {
+        homeKey.assign( owner ).push_back( '\x1f' );
+        homeKey.append( base );
+        if( const auto it = embedHome.find( homeKey ); !owner.empty() && it != embedHome.end() )
+        {
+            return &it->second;
+        }
+        homeKey.assign( base );
+        const auto it = embedHome.find( homeKey );
+        return it == embedHome.end() ? nullptr : &it->second;
+    }
+    // GO-IDENTITY (CR #1023): one base of a homed walk level: its name and the classes it stands for (none: every class of the name)
+    struct HomedBase
+    {
+        std::string_view        name;
+        rw::SmallVec<NodeId, 2> homes;
+    };
+    // walkBaseLevels for a walk that reads Go embeds (embedHome): each base carries the classes it stands for, taken from the class
+    // that embeds it. A base with classes (a shared-name Go embed) expands only those classes' own embeds (goEmbedsOf); any other
+    // base expands its name's bases, a shared-name embed among them through the embedder's name (baseHomes). Depth 2 read a shared
+    // name's homes across the whole tree, so `Outer{ a.Mid }`, `a.Mid{ Base }` beside `b.Other{ Base }` promoted b.Base's methods
+    // as a proven edge (test/goidentitycheck.sh (S)). A name seen at a shallower depth is skipped, as there; a name two embedders
+    // reach at one depth keeps the classes of both.
+    template <class Visit>
+    bool walkHomedLevels( std::string_view type, Visit&& visit ) const
+    {
+        std::vector<HomedBase>        level{ HomedBase{ type, {} } };
+        std::vector<HomedBase>        next;
+        std::vector<std::string_view> seen{ type };
+        for( std::size_t depth = 0; depth < kWalkCap && !level.empty(); ++depth )
+        {
+            if( visit( level, depth ) )
+            {
+                return true;
+            }
+            next.clear();
+            const std::size_t shallower = seen.size();
+            for( const HomedBase& at : level )
+            {
+                forEachHomedBase( at, [ & ]( std::string_view b, std::span<const NodeId> homes )
+                {
+                    if( std::find( seen.begin(), seen.begin() + std::ptrdiff_t( shallower ), b ) != seen.begin() + std::ptrdiff_t( shallower ) )
+                    {
+                        return;
+                    }
+                    const auto same = std::ranges::find( next, b, &HomedBase::name );
+                    if( same == next.end() )
+                    {
+                        seen.push_back( b );
+                        next.push_back( HomedBase{ b, rw::SmallVec<NodeId, 2>( homes.begin(), homes.end() ) } );
+                    }
+                    else
+                    {
+                        mergeHomes( same->homes, homes );
+                    }
+                } );
+            }
+            level.swap( next );
+        }
+        return false;
+    }
+    // `into` |= `homes`, either empty meaning every class of the name
+    static void mergeHomes( rw::SmallVec<NodeId, 2>& into, std::span<const NodeId> homes )
+    {
+        if( homes.empty() )
+        {
+            into.clear();
+            return;
+        }
+        for( NodeId h : into.empty() ? std::span<const NodeId>{} : homes )
+        {
+            if( std::ranges::find( into, h ) == into.end() )
+            {
+                into.push_back( h );
+            }
+        }
+    }
+    // base `at`'s own bases into `fn( name, homes )` (homes empty: every class of the name)
+    template <class Fn>
+    void forEachHomedBase( const HomedBase& at, Fn&& fn ) const
+    {
+        const auto byName = [ & ]( std::string_view b )
+        {
+            const std::vector<NodeId>* homes = baseHomes( at.name, b );
+            fn( b, homes == nullptr ? std::span<const NodeId>{} : std::span<const NodeId>( *homes ) );
+        };
+        if( at.homes.empty() )
+        {
+            forEachBase( at.name, byName );
+            return;
+        }
+        if( const auto it = chaUp.find( std::string( at.name ) ); it != chaUp.end() )
+        {
+            for( const std::string& b : it->second ) { byName( b ); }
+        }
+        for( NodeId home : at.homes )
+        {
+            const auto it = goEmbedsOf.find( home );
+            for( const Tables::GoBase& g : it == goEmbedsOf.end() ? std::span<const Tables::GoBase>{} : std::span<const Tables::GoBase>( it->second ) )
+            {
+                fn( g.name, g.home == kNoNode ? std::span<const NodeId>{} : std::span<const NodeId>( &g.home, 1 ) );
+            }
+        }
+    }
+    // the classes whose members a level base contributes: `cls` itself at depth 0; above it the classes the base stands for, else
+    // kNoNode (every class of the name)
+    std::span<const NodeId> levelOwners( std::span<const NodeId> homes, std::size_t depth, NodeId cls ) const
+    {
+        if( depth > 0 && !homes.empty() )
+        {
+            return homes;
+        }
+        ownerOne = depth == 0 ? cls : kNoNode;
+        return { &ownerOne, 1 };
+    }
+    // the base levels of `type` (class `cls`) as `visit( depth, forEachOwned )`, where `forEachOwned( collect )` hands each base's
+    // name and the classes whose members it contributes (levelOwners) to `collect`; true when a visit stopped the walk. embedHome
+    // names Go classes: a walk from a Go class, or an unknown one, carries each base's classes (walkHomedLevels).
+    template <class Visit>
+    bool walkOwnedLevels( std::string_view type, NodeId cls, Visit&& visit ) const
+    {
+        if( !embedHome.empty() && ( cls == kNoNode || langFacts( ing.symbols[ cls ].lang ).embedPromotion ) )
+        {
+            return walkHomedLevels( type, [ & ]( const std::vector<HomedBase>& level, std::size_t depth )
+            {
+                return visit( depth, [ & ]( auto&& collect )
+                {
+                    for( const HomedBase& b : level ) { collect( b.name, levelOwners( std::span<const NodeId>( b.homes.data(), b.homes.size() ), depth, cls ) ); }
+                } );
+            } );
+        }
+        return walkBaseLevels( type, [ & ]( const std::vector<std::string_view>& level, std::size_t depth )
+        {
+            return visit( depth, [ & ]( auto&& collect )
+            {
+                for( std::string_view t : level ) { collect( t, levelOwners( {}, depth, cls ) ); }
+            } );
+        } );
+    }
+    // base `t`'s callables named `name` owned by one of `owners` into `found`; true when it adds none and one of them re-declares
+    // the name without a body (abstractOn; `gated`: some class does)
+    bool collectOwned( std::string_view t, std::string_view name, std::span<const NodeId> owners, bool gated ) const
+    {
+        const std::size_t before = found.size();
+        for( NodeId own : owners )
+        {
+            collectMethods( t, name, own );
+        }
+        return gated && found.size() == before && std::ranges::any_of( owners, [ & ]( NodeId own ) { return abstractOn( t, name, own ); } );
+    }
     bool methodOf( std::string_view type, std::string_view name, bool superOnly, NodeId cls = kNoNode ) const
     {
         EXPECTS( active, "methodOf reads the tables build() fills" );
@@ -3929,18 +4228,13 @@ struct ReceiverEvidence
         bool        redeclared = false;   // a nearer level declared the name WITHOUT a body: the nearest declaration wins, no ancestor body runs
         std::size_t foundDepth = 0;
         const bool  gated      = abstractNames.contains( name );   // no class declares the name bodyless: neither walk below can matter
-        const bool  stopped    = walkBaseLevels( type, [ & ]( const std::vector<std::string_view>& level, std::size_t depth )
+        const bool  stopped    = walkOwnedLevels( type, cls, [ & ]( std::size_t depth, auto&& forEachOwned )
         {
             if( ( superOnly && depth == 0 ) || ( depth > 0 && !basesByName ) )
             {
                 return depth > 0;
             }
-            for( std::string_view t : level )
-            {
-                const std::size_t before = found.size();
-                collectMethods( t, name, depth == 0 ? cls : kNoNode );
-                redeclared = redeclared || ( gated && found.size() == before && abstractOn( t, name, depth == 0 ? cls : kNoNode ) );
-            }
+            forEachOwned( [ & ]( std::string_view t, std::span<const NodeId> owners ) { redeclared = collectOwned( t, name, owners, gated ) || redeclared; } );
             foundDepth = depth;
             return redeclared || !found.empty();
         } );
@@ -4187,7 +4481,7 @@ struct ReceiverEvidence
         const Chain ch = chainOf( r );
         if( !ch.valid )
         {
-            return false;
+            return langFacts( r.lang ).returnAnnotatedReceivers && narrowPythonCallReceiver( r );   // PY-RETURN-RECEIVERS: `make().step()`
         }
         bool isStatic = false, superOnly = false;
         NodeId           cls  = kNoNode;
@@ -4317,7 +4611,7 @@ struct ReceiverEvidence
         for( const Binding& b : ing.bindings )
         {
             const std::string_view var = b.var;
-            if( b.kind == LocalBindKind::RecvCall )   // Rust records it alone (ingest_binds.h captureRustRecvCall)
+            if( b.kind == LocalBindKind::RecvCall )   // Rust's (captureRustRecvCall); a Python row's key holds its .py file, never a Rust reference's
             {
                 chainRecvCalls.push_back( { chainKey( b.fileId, b.startByte ), &b } );
             }

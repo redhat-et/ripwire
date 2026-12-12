@@ -55,6 +55,7 @@ extern "C"
     const TSLanguage* tree_sitter_gdscript( void );
     const TSLanguage* tree_sitter_clojure( void );
     const TSLanguage* tree_sitter_proto( void );
+    const TSLanguage* tree_sitter_smali( void );
 }
 
 // This process's own executable path, realpath'd. The platform's own answer comes first (rw::os::exepath) because
@@ -627,6 +628,7 @@ inline DoctorGrammarProbe doctorProbeGrammars()
         { "gdscript",   &tree_sitter_gdscript,   "gdscript"   },
         { "clojure",    &tree_sitter_clojure,    "clojure"    },
         { "proto",      &tree_sitter_proto,      "proto"      },
+        { "smali",      &tree_sitter_smali,      "smali"      },
         // markdown carries NO tags.scm — ingest extracts sections by a custom tree walk, so the honest
         // probe is the pairing ingest actually uses: set_language + a real parse, not a query compile.
         { nullptr,      &tree_sitter_markdown,   "markdown"   },
@@ -744,15 +746,14 @@ inline DoctorCacheStats doctorCacheStats( const std::string& dir )
     return out;
 }
 
-inline std::string doctorCacheDirHint( bool writable, const std::string& dir, std::vector<char>& esc )
+inline std::string doctorCacheDirHint( bool writable, const std::string& dir, const char* location, std::vector<char>& esc )
 {
     if( writable )
     {
         return "";
     }
     return " hint=\"" + std::string( rw::escapeXml( std::string_view(
-                  "cannot write to " + dir + " (from TMPDIR/XDG_CACHE_HOME/tmp fallback) — fix its "
-                  "permissions, or point TMPDIR/XDG_CACHE_HOME at a directory you can write to" ), esc ) ) + "\"";
+                  "cannot write to " + dir + " (from " + location + ") — use a writable cache directory" ), esc ) ) + "\"";
 }
 
 inline std::string doctorGitHint( bool gitAvailable )
@@ -983,7 +984,8 @@ int runDoctor( const rw::Config& cfg, const char* argv0 )
     // doctorCacheStats/doctorEditLockCount's scans all read the one path the cache actually uses, identically
     // to every other cacheDirLadder() consumer in the tree.
     {
-        const std::string dir   = cacheDirLadder();
+        quality::CacheDirSource source;
+        const std::string dir   = cacheDirLadder( &source );
         const std::string probe = dir + "/.ripwire-doctor-probe-" + std::to_string( rw::os::getpid() );
         bool writable = false;
         // create+remove a real file — the only thing "writable" can honestly mean on either platform; a mode-bit
@@ -1017,8 +1019,13 @@ int runDoctor( const rw::Config& cfg, const char* argv0 )
         // dependent, so it silently stopped scrubbing once the scan cap spliced blobs_floor= mid-row.
         // Declaring the list HERE makes it a fact of the output that test/lib/doctorvolatile.sh reads; no gate
         // keeps a copy. Removing the fields instead is worse: cache size is this check's whole content.
+        // #303: the ladder rung that picked the dir, and the effective hygiene caps (env-settable since #303).
+        attrs += " dir_source=\"" + std::string( source.label ) + "\"";
+        attrs += " cap_bytes=\"" + std::to_string( quality::cacheMaxDirBytes() ) + "\"";
+        attrs += " cap_age_days=\"" + std::to_string( quality::cacheMaxBlobAgeDays() ) + "\"";
+        attrs += " cap_blobs=\"" + std::to_string( quality::cacheMaxBlobCount() ) + "\"";
         attrs += " volatile=\"blobs,blobs_floor,bytes,many,truncated,locks\"";
-        attrs += doctorCacheDirHint( writable, dir, esc );
+        attrs += doctorCacheDirHint( writable, dir, source.location, esc );
         row( "cache-dir", writable, attrs );
     }
 

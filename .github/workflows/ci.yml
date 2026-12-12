@@ -624,6 +624,9 @@ jobs:
         # `skiplist`: a leg may name a committed list of platform-independent gates it does not run. No leg names
         # one since the macOS plain leg (its only user) was dropped 2026-12-02; the hook stays for the next one.
         # --no-alone-retry: pargates' alone retry (default on for --shard) stays off on CI until the owner opts CI in.
+        # BINOVERRIDE_JOBS: binoverridecheck's own pool, 6 on CI as it always was (its default is 2 since 2026-12-10).
+        env:
+          BINOVERRIDE_JOBS: "6"
         run: python3 test/pargates.py . build/ripwire -j 3 --shard ${{ matrix.shard }}/${{ matrix.shards }} --budget-scale ${{ matrix.budget || 4 }} --no-alone-retry ${{ matrix.skiplist && format('--exclude-list {0}', matrix.skiplist) || '' }}
 
       - name: det-gate — 2-run byte-identical diff
@@ -1134,7 +1137,7 @@ jobs:
           ./build/ripwire.exe test/fixture > populate.xml || { echo "ci: the populating crawl itself failed" >&2; exit 1; }
           row="$( bash scripts/ci-windows-doctor-row.sh ./build/ripwire.exe doctor.xml )"
           cat doctor.xml
-          blobs1="$( printf '%s' "$row" | grep -o 'blobs="[0-9]*"' | grep -o '[0-9]*' || true )"
+          blobs1="$( printf '%s' "$row" | grep -o ' blobs="[0-9]*"' | grep -o '[0-9]*' || true )"
           [ -n "$blobs1" ] && [ "$blobs1" -ge 1 ] \
             || { echo "ci: #326 regressed — cache-dir row reports blobs=$blobs1 right after a crawl that just wrote there: $row" >&2; exit 1; }
 
@@ -1153,11 +1156,11 @@ jobs:
           { [ "$reparsed" = 0 ] && [ -n "$reused" ] && [ "$reused" -ge 1 ] && [ "$reused" = "$nfiles" ]; } \
             || { echo "ci: #326 regressed — the warm crawl was not a cache hit: '$stats'" >&2; exit 1; }
           row2="$( bash scripts/ci-windows-doctor-row.sh ./build/ripwire.exe doctor2.xml )"
-          blobs2="$( printf '%s' "$row2" | grep -o 'blobs="[0-9]*"' | grep -o '[0-9]*' || true )"
+          blobs2="$( printf '%s' "$row2" | grep -o ' blobs="[0-9]*"' | grep -o '[0-9]*' || true )"
           ./build/ripwire.exe test/fixture > populate3.xml || { echo "ci: the second warm crawl itself failed" >&2; exit 1; }
           cmp populate.xml populate3.xml || { echo "ci: cold and second-warm crawls of the same tree produced different bytes" >&2; exit 1; }
           row3="$( bash scripts/ci-windows-doctor-row.sh ./build/ripwire.exe doctor3.xml )"
-          blobs3="$( printf '%s' "$row3" | grep -o 'blobs="[0-9]*"' | grep -o '[0-9]*' || true )"
+          blobs3="$( printf '%s' "$row3" | grep -o ' blobs="[0-9]*"' | grep -o '[0-9]*' || true )"
           [ -n "$blobs2" ] && [ -n "$blobs3" ] && [ "$blobs3" -ge "$blobs2" ] && [ "$blobs2" -ge "$blobs1" ] && [ "$blobs3" -le "$((blobs1 + 1))" ] \
             || { echo "ci: #326 regressed — the warm crawls kept adding cache-dir artifacts (blobs= $blobs1 -> $blobs2 -> $blobs3): a duplicate write per run, not a reuse plus one warm snapshot" >&2; exit 1; }
 

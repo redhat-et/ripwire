@@ -21,7 +21,7 @@
 // IS SERVED": the producer's SHA-256 of src/ and queries/, every option, path spelling and RIPWIRE_/GIT_ environment
 // variable, and a digest of every crawled file's path and content hash. A model is a function of those three, or the
 // snapshot itself would serve a wrong model. So a record entry is keyed on
-//     digest64( "slotreg/1", producer identity, optionsKey, treeKey, the five family sizes )
+//     digest64( "slotreg/1", producer identity, optionsKey, the verb class, treeKey, the five family sizes )
 // and holds what these two builds return for that model. A build is a deterministic function of the model and the
 // source (the determinism contract), so an equal key means an equal index. Any other key builds as before.
 //
@@ -153,6 +153,7 @@ inline void noteModel( const IngestResult& ing, const warmsnap::Session& snap )
         o.str( "slotreg/1" );
         o.str( quality::producerIdentity() );
         o.u64( snap.optionsKey );
+        o.u8( snap.richView ? 1 : 0 );   // OPENCLAW-SNAP: the options key no longer names the verb class; the model still differs by it
         o.u64( snap.treeKey );
         for( const std::size_t n : id.sizes )
         {

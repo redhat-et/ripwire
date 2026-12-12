@@ -42,7 +42,10 @@
 # test/stdmembergatefix and test/lpinfix):
 #   (A) the three shapes the rows ask about: a Go interface value (pkg.ConventionalFileName twice, pkg.Package), a Rust
 #       &dyn trait call (preprocessor.run), Ruby test-DSL calls of TaskManager#define_task from three test files —
-#       every site named with its line, every candidate with --legend=full, none by default
+#       every site named with its line, every candidate with --legend=full, none by default. The Go Packager embeds
+#       fmt.Stringer (outside the tree), so its method set is OPEN and the three sites stay declined; (A2) its CLOSED
+#       twin (built in $TMP with the embed removed) resolves the same three sites as proven dispatch edges: the
+#       interface methods plus Deb's and RPM's (8 rows, no <dc>, no via=/prov=; red before GO-DISPATCH)
 #   (B) language neutrality: the 16 ladder languages of test/declinefix (callees and callers form), plus TS (an
 #       interface-typed receiver), C++ (a template parameter receiver) and Python (two declines sharing ONE list keep
 #       two rows); Elixir's lexical refusal is not a decline and gets no row
@@ -86,7 +89,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 # Every arm runs in the Python below; its exit status (1 on any FAIL arm, anything else on a crash) is the accumulator's input.
 python3 - "$BIN" "$ROOT" "$TMP" <<'PY' || no "the arms above did not all pass (or the checker itself failed): python rc != 0"
-import json, os, re, subprocess, sys
+import json, os, re, shutil, subprocess, sys
 import xml.etree.ElementTree as ET
 
 BIN, ROOT, TMP = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -191,6 +194,32 @@ cands = { ( d.get( "n" ), d.get( "l" ) ): set( d.get( "cand", "" ).split() ) for
 say( af.ok and cands.get( ( "Package", "24" ) ) == { "deb/deb.go:15", "rpm/rpm.go:15" }
      and cands.get( ( "ConventionalFileName", "16" ) ) == { "deb/deb.go:11", "rpm/rpm.go:11" }, "[P] a_go_full",
      "--legend=full lists each row's candidates as file:line (Deb and RPM; not the interface's bodyless signature)", af.why() )
+
+# (A2) the CLOSED twin: the same Go corpus with pkgr.Packager's out-of-tree embed (fmt.Stringer) removed. Every element
+# of its method set is now in the tree, Deb and RPM hold both methods with identical signatures, so each of the three
+# sites above is a proven dispatch edge to the interface's method and both implementors (GO-DISPATCH, gomethodset.h).
+GOC = os.path.join( TMP, "goclosed" )
+shutil.copytree( GO, GOC )
+PKC = os.path.join( GOC, "pkgr", "pkgr.go" )
+with open( PKC, encoding = "utf-8" ) as f:
+    open_src = f.read()
+closed_src = open_src.replace( "\tfmt.Stringer\n", "" ).replace( 'import (\n\t"fmt"\n\t"io"\n)\n', 'import "io"\n' )
+say( "\tfmt.Stringer\n" in open_src and "\tfmt.Stringer\n" not in closed_src and '"fmt"' not in closed_src, "[C] a_go_closed_premise",
+     "the open fixture embeds fmt.Stringer in Packager; the twin drops the embed and its import" )
+with open( PKC, "w", encoding = "utf-8" ) as f:
+    f.write( closed_src )
+c = ask( GOC, "callees", "doPackage" )
+WANT_CLOSED = sorted( [ ( "Get", "pkgr/pkgr.go:21" ), ( "WithDefaults", "pkgr/pkgr.go:26" ),
+                        ( "Packager.ConventionalFileName", "pkgr/pkgr.go:14" ), ( "Packager.Package", "pkgr/pkgr.go:15" ),
+                        ( "Deb.ConventionalFileName", "deb/deb.go:11" ), ( "Deb.Package", "deb/deb.go:15" ),
+                        ( "RPM.ConventionalFileName", "rpm/rpm.go:11" ), ( "RPM.Package", "rpm/rpm.go:15" ) ] )
+got_closed = sorted( ( r.get( "n" ), r.get( "p" ) ) for r in c.rows )
+say( c.ok and got_closed == WANT_CLOSED and c.a( "count" ) == "8", "[P] a_go_closed",
+     "closed twin: --callees=doPackage is the 2 resolved calls plus Packager's, Deb's and RPM's ConventionalFileName and Package (count=8)",
+     "judged %d rows: %s; %s" % ( len( got_closed ), got_closed, c.why() ) )
+say( c.ok and len( c.rows ) == 8 and not c.dc and c.a( "declined_calls" ) is None
+     and not any( "via" in r or "prov" in r for r in c.rows ), "[P] a_go_closed_proven",
+     "closed twin: all 8 rows are proven (no via=, no prov=), no <dc> row and no declined_calls=", c.why() )
 
 r = ask( RS, "callees", "preprocess_book" )
 say( r.ok and dc_sites( r, ( "n", "l" ) ) == [ ( "run", "18", "2" ) ], "[P] a_rs",

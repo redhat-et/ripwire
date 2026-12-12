@@ -7,6 +7,8 @@
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 #include "epmanifest.h"       // D1: collectManifestsAbove — the entry-point targets a setup.cfg / pyproject.toml names (unindexed by the crawl)
 #include "forunused.h"        // forUnusedOn: --dead-code=PATH names the table only when the table is on
+#include "infra/namesplit.h"  // afterLast — an entry-point target's attribute after its last dot
+#include "infra/shquote.h"    // shSingleQuote: the --ack-only hint, paste-safe as printed
 #include "infra/sortutil.h"   // svLess: the explicit byte order the test-only name vetting sorts by (portablebuildcheck #6)
 
 // verbs_quality.h — the quality family, moved VERBATIM from main.cpp in the 2026-08-29 split:
@@ -132,10 +134,34 @@ struct RefPairDelta
 
 // #387: what loadRefPairDelta prints and returns when one commit's tree could not be materialized at all — the environment,
 // exit 1, with the sha named. A memory-guard stop is not this: it is a PhaseStop, and the range form falls to the changed
-// files (qd-memory-degrade).
+// files (qd-memory-degrade). QD-TRANSIENT: this partial-clone advice is printed only for that cause, or when the caller did
+// not classify the failure (the changed-files subset); refTreeUnavailable names every other step.
 int refPairUnavailable( const std::string& sha )
 {
     rw::emitTo( stderr, "ripwire: --quality-delta: could not materialize or parse the tree at {} (on a partial clone, its blobs may be absent: ripwire never downloads them; to fetch them yourself, run `git archive {} >/dev/null` in that repository, then rerun)\n", sha.c_str(), sha.c_str() );
+    return 1;
+}
+
+// QD-TRANSIENT: the refusal for a tree loadRefTree could not make, naming the failing step and its exit status. Release
+// compiles DISCLOSE out, so before this every cause read as the partial-clone advice.
+int refTreeUnavailable( const std::string& sha, const rw::quality::MaterializeFailure& failure )
+{
+    using Why = rw::quality::MaterializeFailure::Why;
+    std::string step;
+    switch( failure.why )
+    {
+        case Why::None:
+        case Why::PartialClone:
+            return refPairUnavailable( sha );
+        case Why::IngestedEmpty:
+            rw::emitTo( stderr, "ripwire: --quality-delta: could not materialize the tree at {}: the tree ingested empty\n", sha );
+            return 1;
+        case Why::RevisionUnresolved: step = std::format( "git rev-parse could not resolve {}", sha ); break;
+        case Why::TempDirUnavailable: step = "cannot create the temp dir"; break;
+        case Why::ArchiveFailed:      step = std::format( "git archive exited {}", failure.archiveRc ); break;
+        case Why::ExtractFailed:      step = std::format( "tar extract exited {}", failure.extractRc ); break;
+    }
+    rw::emitTo( stderr, "ripwire: --quality-delta: could not materialize the tree at {}: {} (tried twice; the machine may be out of processes, memory or disk) — rerun when the load drops\n", sha, step );
     return 1;
 }
 
@@ -149,7 +175,7 @@ std::optional<int> recordLoad( rw::quality::RefTreeLoad load, const rw::quality:
     }
     if( load == RefTreeLoad::Unavailable )
     {
-        return refPairUnavailable( sha );
+        return refTreeUnavailable( sha, tree.unavailable );
     }
     stop.stopped = true;
     stop.hard    = load == RefTreeLoad::OverHardLimit;
@@ -1075,11 +1101,6 @@ struct DeltaBasis
     // after the delta is computed and the delta has already been taken against the stale identity.
     gtl::btree_map<std::string, rw::quality::AckRecord> acks;
     rw::quality::IdentityHealing                        healing;
-    std::size_t                                         registerMacroExcluded = 0;   // P2.2: disclosed dead-code exemption count
-    bool                                                rustTestExcluded      = false;   // issue #499: that count holds Rust test functions (legend only)
-    std::size_t                                         declinedCallExcluded  = 0;   // dead-code exemption by a declined call (quality.h isDeadCandidate)
-    std::size_t                                         valueRefExcluded      = 0;   // dead-code exemption: held as a VALUE (valuerefindex.h)
-    std::size_t                                         apiNewSurface         = 0;   // Q-DIAL-4: new PUBLIC symbols this change added — the count that replaced one never-gating row each
     std::size_t acksBadLines = 0;   // 2026-09-06: .ripwire_quality_acks lines skipped as unparseable (disclosed on the root)
     bool        ackHealingSkipped = false;   // qd-memory-degrade: a changed-files answer with a non-empty ledger (also_skipped ack-healing)
     // #228: WHICH basis produced baseSel.snapshot when the marker is one of the git-HEAD family, and WHY when
@@ -1087,18 +1108,15 @@ struct DeltaBasis
     // the ordinary archived comparison every git-HEAD marker has always meant. See quality::HeadBasis.
     const char* headBasis = nullptr;
     bool        treeIsHead = false;   // CHECK-DEFAULTS: the identity basis with no file HEAD lacks, so nothing changed (worktreeUnscannedLangs)
-    // Every CURRENT-tree clone group's (member-set hash, idiom verdict) — computeDelta already had both in
-    // hand, so this is a copy rather than a second clone pass. Consumed ONLY by the legacy-ack backfill
-    // (quality::backfillCloneAckProvenance) on the --quality-ack path; a read-only --quality-delta fills it
-    // and never looks at it, which keeps the two runs' reported findings identical.
-    std::vector<rw::quality::CloneIdiomFact> cloneIdioms;
-    rw::quality::HistoryUnread               historyUnread;   // hwh-fix4 (N1): history a gating kind could not read (unread_history=, exit 6)
-    // QD-IDENTITY-ONCE: pure passes over the judged ingest (d.ing or tree B), reused by the delta and overlap display.
+    // QD-IDENTITY-ONCE: the facts of the judged ingest (d.ing or tree B), gathered once for the delta and overlap display.
     // In the working-tree form the identity-basis and --show-stale snapshots share them too.
-    rw::quality::TreePasses                  passes;
-    // D4 best-since source (working-tree form only: the ref-pair form judges two committed trees and reads no ratchet) and what
-    // computeDelta hands back beside the rows: the QD-CREDIT-ROW improvements and the ratchet's disclosure.
-    rw::quality::DeltaExtras                 extras;
+    rw::quality::Facts                       facts;
+    // What computeDelta hands back beside the rows, one part per kind (QD-KINDS step 3): the dead-code exemption counts, api-new-surface=,
+    // the QD-CREDIT-ROW improvements, the ratchet's and coupling's disclosures, unread_history= (exit 6), and every CURRENT-tree clone
+    // group's (member-set hash, idiom verdict). The idioms are a copy of what computeDelta already had, consumed ONLY by the legacy-ack
+    // backfill (quality::backfillCloneAckProvenance) on the --quality-ack path; a read-only --quality-delta fills them and never looks,
+    // which keeps the two runs' reported findings identical.
+    rw::quality::DeltaNotes                  notes;
     // DEP-DELTA: the dependency facts of the comparison (qddepdelta.h) — a section beside the rows, never a row, never gating
     rw::quality::DepFacts                    deps;
     // the comparison's changed paths, asked of git ONCE: <deps> and unscanned_langs= both read it (worktreeChangedListing /
@@ -1128,12 +1146,12 @@ void refPairBasis( const rw::Config& cfg, const std::string& root, RefPairDelta&
     out.healing = quality::healIdentity( out.baseSel.snapshot, out.acks, refs.target().ing, refs.target().g,
                                          out.deltaRoot, root, cfg.qualityAck, refs.rangeSpan, /*treeWideRescues=*/!refs.degraded );
     // QD-SHRINK-PAIR: the base commit's bodies, read from the REAL repo (both trees here are temp dirs) for the clone rows that need them
-    out.extras.baseBodies = [ root, baseSha = refs.baseSha ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( root, baseSha, relPaths ); };
-    out.regs    = quality::computeDelta( refs.target().ing, refs.target().g, out.baseSel.snapshot,
-                                         out.deltaRoot, cfg.excludes, cfg.maxFileBytes, &out.registerMacroExcluded, &out.apiNewSurface,
-                                         cfg.qualityAck ? &out.cloneIdioms : nullptr, &out.declinedCallExcluded, &out.valueRefExcluded,
-                                         quality::KindScope{ refs.kinds, refs.macroOverride() }, &out.historyUnread, &out.passes, &out.extras );
-    out.rustTestExcluded = out.registerMacroExcluded > 0 && quality::anyRustTestScopeDef( refs.target().ing );
+    quality::DeltaSources sources;
+    sources.baseBodies = [ root, baseSha = refs.baseSha ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( root, baseSha, relPaths ); };
+    auto [ regs, notes ] = quality::computeDelta( refs.target().ing, refs.target().g, out.baseSel.snapshot, out.deltaRoot, cfg.excludes, cfg.maxFileBytes,
+                                                  quality::KindScope{ refs.kinds, refs.macroOverride(), /*cloneIdioms=*/cfg.qualityAck }, sources, &out.facts );
+    out.regs  = std::move( regs );
+    out.notes = std::move( notes );
 }
 
 // Returns an EXIT CODE when there is nothing to compare against (already reported), nullopt when `out` holds
@@ -1193,7 +1211,7 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
         // #228 part 1 — the IDENTITY BASIS (quality.h): when the tracked tree already IS HEAD, the baseline is
         // this tree's own snapshot, so a no-op diff is empty by construction instead of by luck. Falls back to
         // the archived HEAD snapshot on any modified tree, unchanged.
-        quality::HeadBasis basis = quality::computeHeadBasis( root, d.ing, d.g, cfg.rootPath, cfg.maxFileBytes, cfg.excludes, &out.passes );
+        quality::HeadBasis basis = quality::computeHeadBasis( root, d.ing, d.g, cfg.rootPath, cfg.maxFileBytes, cfg.excludes, &out.facts );
         if( !basis.ok )
         {
             // w1 MED: this used to say "no <file>" in BOTH cases — factually false when the file is a STALE
@@ -1240,14 +1258,16 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
     out.acks    = quality::readAckRecords( quality::acksPath( root ), out.acksBadLines );
     out.healing = quality::healIdentity( out.baseSel.snapshot, out.acks, d.ing, d.g,
                                          std::string( cfg.rootPath ), root, cfg.qualityAck );
-    const std::string ratchetRoot( cfg.rootPath );
-    out.extras.bestSince = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::tangleBestSince( ratchetRoot, "HEAD", relPaths ); };
-    out.extras.baseBodies = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( ratchetRoot, "HEAD", relPaths ); };   // QD-SHRINK-PAIR
-    out.regs = quality::computeDelta( d.ing, d.g, out.baseSel.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes, &out.registerMacroExcluded, &out.apiNewSurface,
-                                      &out.cloneIdioms, &out.declinedCallExcluded, &out.valueRefExcluded, quality::KindScope{ refs.kinds }, &out.historyUnread, &out.passes, &out.extras );
-    out.rustTestExcluded = out.registerMacroExcluded > 0 && quality::anyRustTestScopeDef( d.ing );
+    const std::string     ratchetRoot( cfg.rootPath );
+    quality::DeltaSources sources;
+    sources.bestSince  = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::tangleBestSince( ratchetRoot, "HEAD", relPaths ); };
+    sources.baseBodies = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( ratchetRoot, "HEAD", relPaths ); };   // QD-SHRINK-PAIR
+    auto [ regs, notes ] = quality::computeDelta( d.ing, d.g, out.baseSel.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes,
+                                                  quality::KindScope{ refs.kinds, nullptr, /*cloneIdioms=*/true }, sources, &out.facts );
+    out.regs  = std::move( regs );
+    out.notes = std::move( notes );
     // hwh-fix4 (N1): against a pinned sidecar the rename record re-files baseline rows; refused on a partial clone, it is unread history
-    out.historyUnread.renames = out.healing.renames.refusedPartial && out.baseSel.marker == std::string_view( "sidecar" );
+    out.notes.historyUnread.renames = out.healing.renames.refusedPartial && out.baseSel.marker == std::string_view( "sidecar" );
     return std::nullopt;
 }
 
@@ -1492,8 +1512,8 @@ inline constexpr const char* kQdLegendCore =
     "symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only "
     "because the code is NEW carries origin=\"new-symbol\"; (3) MATERIALITY — a small numeric delta is "
     "sev=\"minor\", and minor= counts them. EXIT 2 fires only on a gating row (gating=): unacked, in-scope, major, and "
-    "preexisting-worse or a new-symbol exception — new-symbol rows never gate, except defect-shape format-arity, a new "
-    "function at the ceiling and a tangled new function. Exit 0 is no verdict on new or minor rows: read them. Clone kinds are new-symbol only when EVERY member is new; short-horizon-churn is "
+    "preexisting-worse or a new-symbol exception — new-symbol rows never gate, except defect-shape format-arity/npos-wrap/unsigned-wrap, "
+    "a new function at the ceiling and a tangled new function. Exit 0 is no verdict on new or minor rows: read them. Clone kinds are new-symbol only when EVERY member is new; short-horizon-churn is "
     "preexisting by construction. preexisting-worse= and new-symbol= partition regressions=. stale= is a "
     "FOURTH axis, never gating and never counted in regressions=: rows in the .ripwire_quality_acks ledger "
     "whose target no longer applies. "
@@ -1753,7 +1773,8 @@ inline constexpr const char* kQdDefectShapeLegend =
     "so a crash reads as PASS. A site is new only when its normalized text occurs more often than "
     "at the baseline (repo-wide, per shape), so a moved or renamed one is not; was= and now= count the shape's sites "
     "in the anchor, the innermost definition or, for top-level code, the file (then sym= is the path). "
-    "format-arity gates on any origin: a placeholder/argument mismatch is a defect, not debt. utf8-cut, "
+    "format-arity gates on any origin: a placeholder/argument mismatch is a defect, not debt; npos-wrap and unsigned-wrap "
+    "gate in a changed function. utf8-cut, "
     "dedup-first and vacuous-assert are always sev=\"minor\": report-only by facet, not by size. Python "
     "percent-formatting and f-strings are not checked, nor the C printf family (printf, fprintf, snprintf), nor a format held in a named constant, a macro or a "
     "runtime wrapper, a pack expansion, an argument that may be a macro (a name the file #defines, a function-like "
@@ -1867,6 +1888,39 @@ inline constexpr const char* kQdReusedCloneLegend =
     "row is printed beside it. sym= is the member list, helper= the reused helper, now= its fan-in (tokens= and at= read as on every "
     "clone row). ";
 
+// Emitted only when a defect-shape npos-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it gates,
+// what clears it, the fix, and the floors.
+inline constexpr const char* kQdNposWrapLegend =
+    "npos-wrap: C++ `x.find( c ) + K` (find, rfind or a find_*_of; K any addend but a literal 0) with no npos test of that value "
+    "earlier in the function. On a miss npos + K wraps to K - 1 (npos + 1 is 0, the start of the text): a Release build silently "
+    "reads it as a position, and -fsanitize=integer "
+    "traps it. GATES in a changed function (one the change added or edited); in a function it did not edit the row is "
+    "sev=\"minor\". p= is the first new site's line. Cleared by any earlier test the scan "
+    "can read: the same call, or a name bound to it, compared with npos (a ?: arm, an if, an early return, a loop condition); "
+    "a find on the same receiver whose literal holds this needle, compared with npos (find( \"::\" ) proves rfind( ':' ); one "
+    "with no start position does not clear a find that has one); or a "
+    "starts_with / ends_with / contains on it with such a literal. Fix: branch on npos (`p == npos ? whole : s.substr( p + 1 )`), "
+    "or ack the row naming the invariant that makes the byte present. Not checked: a guard after the site, a helper or "
+    "invariant that proves the byte, a value parenthesized before the +, `K + x.find( c )`: no row there is no verdict. ";
+
+// Emitted only when a defect-shape npos-stored row is in the document (beside kQdDefectShapeLegend): the shape and why it is
+// report-only.
+inline constexpr const char* kQdNposStoredLegend =
+    "npos-stored: C++ `p = x.find( c ); ... p + K` where nothing compares p (==, !=, <, >, a std::min / std::max clamp) "
+    "earlier in the function and no presence test clears the find. p= is the first new use's line. Report-only: whether a "
+    "test the scan sees dominates the use is not proven, so it is debt to read; npos-wrap is the gating inline form. ";
+
+// Emitted only when a defect-shape unsigned-wrap row is in the document (beside kQdDefectShapeLegend): the shape, where it
+// gates, the fix, and the floors.
+inline constexpr const char* kQdUnsignedWrapLegend =
+    "unsigned-wrap: a C++ counter n post-decremented inside its own test against zero (the `> 0` and `== 0` forms) where the "
+    "nearest declaration of n in scope earlier in the function (its parameters included) is unsigned (size_t, size_type, "
+    "unsigned, a uintN_t) and no left operand of && tests n nonzero first. The final test still decrements, so a counter at 0 "
+    "wraps to its type's maximum: a Release build is silent, and -fsanitize=integer traps it. GATES in a changed function, like "
+    "npos-wrap. p= is the first new site's line. Fix: count a 1-based cursor down (test c > 0, then pre-decrement c; index "
+    "c - 1), or ack the row. Not checked: a member, global or auto counter, a post-decrement alone or tested with != 0, a "
+    "pre-decrement, `size() - 1`: no row there is no verdict. ";
+
 // Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
 inline constexpr const char* kQdPlaceholderLegend =
     "placeholder never gates: the finding is the stub or TODO the change added, never something that existed getting "
@@ -1900,29 +1954,6 @@ inline constexpr const char* kQdFailureDefaultLegend =
     "false, 0 or '' around JSON.parse, an fs read, exec/spawn or fetch; a C++ value_or( empty ) on a file read). Report-only in "
     "every language: a caller reads the failure as \"none\". A comment on the handler or the value_or line, a log call, or an "
     "if that tests the read first refuses it. ";
-
-// QD-COUPLING (#845) — emitted only when a coupling row is in the document. Class first: the owner's primary level.
-inline constexpr const char* kQdCouplingLegend =
-    "a coupling row is a change the diff made to the dependency structure. facet=\"coupling-change\": Ca (what depends on it) or "
-    "Ce (what it depends on) rose, or (at=\"class\" only) cbo= or rfc= rose with Ca and Ce unchanged; at= says over what: class (the primary level: distinct other types whose methods call this "
-    "type, or that its methods call, from proven call edges only, for a type that existed at the baseline; cbo= the coupled "
-    "types as one set, rfc= its methods plus the distinct methods they call), file (distinct in-repo files, the deps verb graph), "
-    "dir (distinct directories, the arch verb's numbers, with a= abstractness and d= distance). ca= ce= i= (instability) cbo= rfc= a= d= read baseline..now, was=/now= are Ca+Ce. Report-only (sev=\"minor\"): "
-    "cand=\"1\" marks a move of 3 or more in Ca or Ce, the first gating candidate. facet=\"new-cycle\": an import cycle new at the "
-    "target over imports that run at module load, a file that joined an existing one (joined=), or existing cycles merged into one (merged=N); cycle= lists its files "
-    "(the first 4, comma-separated, then +N), sym= is the first file the change put in it, was= is the largest baseline cycle it grew from and now= its size. "
-    "It GATES unless every file the change put in a cycle is test code (sev=\"minor\" scope=\"test\"). ";
-
-// QD-COUPLING — present-only: rides with the coupling_* attributes on the root.
-inline constexpr const char* kQdCouplingRootLegend =
-    "coupling_base=unread: the baseline carries no coupling record (a quality-baseline sidecar), so no coupling row was judged. "
-    "coupling_deferred_edges=N: N import edges that would close a cycle the baseline did not have were set aside, because each "
-    "is a Python import that does not run at module load (under if TYPE_CHECKING: or in a function body); the deps verb still lists them. "
-    "Beside a coupling row only: coupling_unread_for_lang=: languages of non-test files whose imports this build does not read; "
-    "their files get no coupling row, which means unknown, not unchanged (with no row, it is there when the change touched one "
-    "of those files); coupling_class_unread_for_lang=: languages whose types have no method this build maps to them, "
-    "so at=\"class\" is unknown there; coupling_class_unproven_edges=N: cross-type calls at=\"class\" left out because the "
-    "resolver did not prove the target (by name alone, a split, an inferred implementor). ";
 
 // QD-TANGLE — emitted only when a tangle row is in the document.
 inline constexpr const char* kQdTangleLegend =
@@ -2111,7 +2142,20 @@ struct QualityDeltaLegendParts
     bool                                          apiReportOnly           = false;   // API-SURFACE-LANGS: a row is minor by language
     bool                                          couplingRoot            = false;   // QD-COUPLING: a coupling_* attribute is on the root
     bool                                          anyDeps                 = false;   // DEP-DELTA: the <deps> section is in the document
+    bool                                          verdict                 = false;   // DONE-VERDICT: the <verdict> row leads the rows
 };
+
+// DONE-VERDICT — defined only on an answer that carries the row (a working-tree answer over a changed tree). No double dash
+// (it sits inside the legend comment): flags are named by their words.
+inline constexpr const char* kQdVerdictLegend =
+    "<verdict> is the first row: is this change done? v=\"block\": gating= rows gate (exit 2); first= is the first gating row "
+    "(kind p:line). Fix it, or say in your summary why it stays; run quality-delta again only after editing a gating row's "
+    "symbol, and a row still gating after that one fix round is reported, not chased. v=\"warn\": nothing gates, but "
+    "broken_callers= 1-hop callers of the contract_changes= changed public signatures are flagged incompatible (edit-check's "
+    "arity test), or contract_unchecked= changed public signatures were not checked (past the first 8, or no single definition), or tests= test files (registered shell gates included) reach the change, or the answer is partial (exit 6); "
+    "next= is the one follow-up (the edit check of the first broken contract, else of the first unchecked one, else the first test's run command). "
+    "v=\"pass\": nothing gates, no flagged caller, no test reaches the change as far as the call graph sees (counts are floors): "
+    "done. untested= impacted symbols no test reaches (test-gate's u rows), a floor, never a verdict by itself. ";
 
 // qd-memory-degrade — present-only: each rides only with the attributes it defines. No double dash anywhere in them
 // (they sit inside the legend comment): a flag is named by its words, never by its spelling.
@@ -2218,11 +2262,17 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::BorrowedVerdict ); }, kQdBorrowedVerdictLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::SilentCap ); }, kQdSilentCapLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposWrap ); }, kQdNposWrapLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposStored ); }, kQdNposStoredLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnsignedWrap ); }, kQdUnsignedWrapLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "coupling"; },                          kQdCouplingLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::coupling_kind::kName; },    rw::quality::coupling_kind::kLegend },
 };
 
 // Section (5) of emitQualityDeltaLegend: the row dictionary, and its clone-family half. Called only when the document has a row.
@@ -2329,7 +2379,7 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
         rw::emitRaw( out, "value-ref-excluded= is a FLOOR, not a finding: symbols this run kept out of the dead-code kind only because a table, "
                              "field, argument or registering decorator holds them as a VALUE (matched by name; it is not a proven call; the callers "
                              "verb lists the sites; @classmethod-style wrappers do not count), "
-                             "the --dead-code verb's own rule. Never gates; absent at zero. " );
+                             "the dead-code verb's own rule. Never gates; absent at zero. " );
     }
 
     // (3) the two identity re-filings, each keyed to the attribute family it defines. The second is
@@ -2391,7 +2441,7 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     }
     if( p.couplingRoot )
     {
-        rw::emitRaw( out, kQdCouplingRootLegend );   // QD-COUPLING
+        rw::emitRaw( out, rw::quality::coupling_kind::kRootLegend );   // QD-COUPLING (qdkind_coupling.h)
     }
 
     if( p.scoped )
@@ -2431,6 +2481,10 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
         // idea #11: the collapse, named where its attributes are. No flag spelling (a double dash is illegal in a comment).
         std::fputs( "stale_by_kind= splits stale= by ack kind (kind:N, comma-separated): the stale sa rows are always collapsed to these "
                     "counts (r rows never are), and stale_next= is the call that prints them. ", out );
+    }
+    if( p.verdict )
+    {
+        std::fputs( kQdVerdictLegend, out );
     }
     std::fputs( "-->", out );   // every section constant above ends with its own separating space
 }
@@ -2542,22 +2596,21 @@ DirtyPinVerdict inspectDirtyBaselinePin( const MainDispatch& d, const std::strin
     // statement about the delta, so computing it another way is how the two would come to disagree. #228: on a
     // tree whose tracked files are HEAD this now absorbs nothing, which is what unblocks --quality-baseline on
     // exactly the repositories that needed the escape hatch.
-    quality::TreePasses passes;   // QD-IDENTITY-ONCE: one clone/construct pass for the identity snapshot and the delta below
-    quality::HeadBasis  basis = quality::computeHeadBasis( root, d.ing, d.g, cfg.rootPath, cfg.maxFileBytes, cfg.excludes, &passes );
+    quality::Facts     facts;   // QD-IDENTITY-ONCE: one gather for the identity snapshot and the delta below
+    quality::HeadBasis basis = quality::computeHeadBasis( root, d.ing, d.g, cfg.rootPath, cfg.maxFileBytes, cfg.excludes, &facts );
     if( !basis.ok )
     {
         return verdict;   // no HEAD tree to compare against — nothing can be absorbed, so nothing is claimed
     }
     gtl::btree_map<std::string, quality::AckRecord> acks = quality::readAckRecords( acksFile );
     quality::healIdentity( basis.snapshot, acks, d.ing, d.g, std::string( cfg.rootPath ), root, /*wantContentIds=*/false );
-    quality::DeltaExtras pinExtras;   // QD-SHRINK-PAIR: the delta arm's base-body reading, so a pin refuses over exactly the rows the delta gates
-    const std::string    pinRoot( cfg.rootPath );
-    pinExtras.baseBodies = [ pinRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( pinRoot, "HEAD", relPaths ); };
-    std::vector<quality::Regression> regs =
-        quality::computeDelta( d.ing, d.g, basis.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes, nullptr, nullptr, nullptr, nullptr, nullptr,
-                               quality::KindScope{}, &verdict.historyUnread, &passes, &pinExtras );
+    quality::DeltaSources pinSources;   // QD-SHRINK-PAIR: the delta arm's base-body reading, so a pin refuses over exactly the rows the delta gates
+    const std::string     pinRoot( cfg.rootPath );
+    pinSources.baseBodies = [ pinRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( pinRoot, "HEAD", relPaths ); };
+    auto [ regs, notes ] = quality::computeDelta( d.ing, d.g, basis.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes, quality::KindScope{}, pinSources, &facts );
+    verdict.historyUnread = notes.historyUnread;
     quality::applyAckRatchet( regs, acks );
-    quality::mergeOverlappingCloneRows( regs, passes, d.g, d.ing, cfg.rootPath );
+    quality::mergeOverlappingCloneRows( regs, facts, d.g, d.ing, cfg.rootPath );
 
     for( const quality::Regression& r : regs )
     {
@@ -2808,7 +2861,7 @@ void emitMemoryLines( const KindsDisclosure& kd, const RefPairDelta& refs )
 // The exit code every --quality-delta emitter returns: 2 when a row gates; a changed-files answer with no gating row is 6
 // (a partial answer, never a clean pass — the kinds it skipped could still gate), and so is an answer whose gating history
 // could not be read (hwh-fix4, N1: unread_history= — a refused tree or blame is not "nothing got worse"); otherwise 0.
-// `partial` = refs.degraded || basis.historyUnread.any(): the two ways an answer is short of the whole question.
+// `partial` = refs.degraded || basis.notes.historyUnread.any(): the two ways an answer is short of the whole question.
 int qualityDeltaExit( std::size_t gatingCount, bool partial ) noexcept
 {
     return gatingCount > 0 ? 2 : partial ? 6 : 0;
@@ -2830,7 +2883,7 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
     // M12: displaySym, not first->sym raw — the XML/JSON rows both normalize sym's path segment
     // for display (quality::displaySym); this stderr line was the one caller that skipped it,
     // so it named "./src/…::rw::…" beside a row that named the same finding "src/…::rw::…".
-    // a gating row on NEW code is defect-shape format-arity, a new function at the ceiling or a tangled new function (rowGates); the line names
+    // a gating row on NEW code is defect-shape format-arity/npos-wrap/unsigned-wrap, a new function at the ceiling or a tangled new function (rowGates); the line names
     // either part only when there is one, so every run without them keeps its bytes.
     const std::size_t newGating = static_cast<std::size_t>( std::count_if( regs.begin(), regs.end(), []( const quality::Regression& r )
                                                                            { return r.isNewSymbol && quality::rowGates( r ); } ) );
@@ -2861,9 +2914,75 @@ inline void emitQdGatingLine( const std::vector<rw::quality::Regression>& regs, 
     }
     else
     {
-        rw::emitTo( stderr, "ripwire: --quality-delta gating: {} gating finding(s), {} of them defect-shape format-arity on new code; first: {} {}{} (was={} now={})\n",
+        rw::emitTo( stderr, "ripwire: --quality-delta gating: {} gating finding(s), {} of them defect-shape format-arity/npos-wrap/unsigned-wrap on new code; first: {} {}{} (was={} now={})\n",
                       gatingCount, newGating, first->kind.c_str(), quality::displaySym( first->sym, deltaRoot ).c_str(), at.c_str(), was, now );
     }
+}
+
+// ACK-ONLY-DISCOVERY (#1027): a reporter acked 23 rows to accept one, because bare --quality-ack accepts the whole report and the
+// narrowing flag sat in the help. When the gating rows name at most kAckHintIds canonical ids, a second stderr line prints the
+// narrow ack ready to paste: the ids as --ack-only= matches them (the rows' own display spelling, a substring of the stored id).
+// Nothing when nothing gates, when this run is itself an ack, or when an id cannot be one comma-list item (a clone row's member
+// set, an empty id), or when the list would also select a visible row of another symbol (an id is a substring selector: f0
+// also selects f01, so the line would accept more than "only these"). It never acks: the reader still writes the reason.
+bool ackOnlySelects( std::string_view ackOnly, const rw::quality::Regression& r, bool inScope, std::string_view mergedSym );   // defined below
+inline constexpr std::size_t kAckHintIds = 3;
+
+// The hint's id list, paste-safe as printed: bare when every byte is one a POSIX shell reads as plain word text (every
+// common id, so those lines keep their bytes), else single-quoted (a C++ operator() id: the shell reads the parentheses
+// as syntax).
+inline std::string ackHintShellWord( const std::string& list )
+{
+    const bool plain = list.find_first_not_of( "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./:,+=@%-" ) == std::string::npos;
+    return plain ? list : rw::shSingleQuote( list );
+}
+
+// Would `--ack-only=list` also select a visible row of a symbol not in `ids`? The ids are sorted, so each row costs one
+// binary search beside the selector's own match.
+inline bool ackHintSelectsOthers( const std::string& list, const std::vector<std::string>& sortedIds, const std::vector<rw::quality::Regression>& regs,
+                                  const std::string& deltaRoot )
+{
+    return std::ranges::any_of( regs, [ & ]( const rw::quality::Regression& r )
+                                { return !rw::sortutil::binarySearch( sortedIds.begin(), sortedIds.end(), rw::quality::displaySym( r.sym, deltaRoot ) ) && ackOnlySelects( list, r, /*inScope=*/true, {} ); } );
+}
+inline void emitQdAckHintLine( const std::vector<rw::quality::Regression>& regs, const std::string& deltaRoot )
+{
+    std::vector<std::string> ids;
+    for( const rw::quality::Regression& r : regs )
+    {
+        if( !rw::quality::rowGates( r ) )
+        {
+            continue;
+        }
+        std::string id = rw::quality::displaySym( r.sym, deltaRoot );
+        if( id.empty() || id.find_first_of( ", " ) != std::string::npos )
+        {
+            return;
+        }
+        if( std::ranges::find( ids, id ) == ids.end() )
+        {
+            ids.push_back( std::move( id ) );
+        }
+        if( ids.size() > kAckHintIds )
+        {
+            return;
+        }
+    }
+    if( ids.empty() )
+    {
+        return;
+    }
+    std::string list;
+    for( const std::string& id : ids )
+    {
+        list.append( list.empty() ? "" : "," ).append( id );
+    }
+    std::ranges::sort( ids );
+    if( ackHintSelectsOthers( list, ids, regs, deltaRoot ) )
+    {
+        return;
+    }
+    rw::emitTo( stderr, "ripwire: to accept only these, not the whole report: --quality-ack=\"<reason>\" --ack-only={}\n", ackHintShellWord( list ) );
 }
 
 // A present-only JSON string member of a --quality-delta row: `,"name":"value"` when `v` is non-empty, empty otherwise.
@@ -3134,7 +3253,7 @@ std::vector<char> ackOnlyMergedRows( std::string_view ackOnly, DeltaBasis& basis
     } };
     if( !ackOnly.empty() )
     {
-        rw::quality::mergeOverlappingCloneRows( basis.regs, basis.passes, judgedGraph, judgedIndex, basis.deltaRoot, rw::quality::kAllKinds, &overlap );
+        rw::quality::mergeOverlappingCloneRows( basis.regs, basis.facts, judgedGraph, judgedIndex, basis.deltaRoot, rw::quality::kAllKinds, &overlap );
     }
     return std::move( overlap.rows );
 }
@@ -3161,7 +3280,7 @@ int runQualityAckWrite( const rw::Config& cfg, const rw::quality::Scope& scope, 
     // NOTHING: healing the ledger's provenance is the same class of forward repair the identity
     // remap already performs on every ack, and H10's ackNothingToAccept re-renders and notices.
     // quality::backfillCloneAckProvenance owns the rule, what it refuses to touch, and why.
-    discloseAckBackfill( quality::backfillCloneAckProvenance( basis.acks, basis.cloneIdioms ) );
+    discloseAckBackfill( quality::backfillCloneAckProvenance( basis.acks, basis.notes.cloneIdioms ) );
 
     const std::string* const scopeSpec = scope.active() ? &scope.spec : nullptr;
     QdAckTally               tally{ .findings = basis.regs.size(), .alreadyAcked = part.ackedCount, .narrowed = !ackOnly.empty() };
@@ -3273,7 +3392,7 @@ struct QdRootFields
     QdRootField shellCut;                // CR712-SHSTATUS-DEPTH: shell files whose defect-shape scan the nesting budget cut
     QdRootField unscannedLangs;          // CHECK-DEFAULTS: changed code files' languages defect-shape has no scanner for
     QdRootField apiUnread;               // API-SURFACE-LANGS: languages of changed definitions whose public surface api-surface does not read
-    QdRootField coupling;                // QD-COUPLING: coupling_unread_for_lang= coupling_base= coupling_class_* (quality::couplingRootAttrs)
+    QdRootField coupling;                // QD-COUPLING: coupling_unread_for_lang= coupling_base= coupling_class_* (quality::coupling_kind::rootAttrs)
 };
 
 // The root's tail in one order for both formats. `foldAttrs` (XML only) is the stale fold's stale_by_kind=/stale_next=,
@@ -3309,7 +3428,7 @@ struct QdReport
 
     // The exit code every rendering returns (qualityDeltaExit): r26 — only a PREEXISTING-worse AND major regression gates
     // (== gating=); a changed-files answer, or one whose gating history could not be read, is partial.
-    int exitCode() const noexcept { return qualityDeltaExit( counts.gating, c.refs.degraded || c.basis.historyUnread.any() ); }
+    int exitCode() const noexcept { return qualityDeltaExit( counts.gating, c.refs.degraded || c.basis.notes.historyUnread.any() ); }
 };
 
 // Every root disclosure of `rep`, each decided here once for both formats.
@@ -3323,7 +3442,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     std::vector<char>   esc;
     QdRootFields        f;
     f.stale                 = qdCountField( "stale", rep.staleAcks.size(), !c.refs.degraded );
-    f.registerMacroExcluded = qdCountField( "register-macro-excluded", basis.registerMacroExcluded, deadRan );
+    f.registerMacroExcluded = qdCountField( "register-macro-excluded", basis.notes.dead.registerMacroExcluded, deadRan );
     // R-I: the range form's list was not computed "at" any working-tree state — base_ref= and target_ref= are its anchor, so
     // XML omits at= and JSON says null (never a fake sha); a non-git root is null too.
     const std::string atValue = c.refPair ? std::string() : gitstamp::stampAt( c.root );
@@ -3340,13 +3459,13 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     {
         f.headBasis = { std::string( " head_basis=\"" ) + basis.headBasis + "\"", std::string( ",\"head_basis\":\"" ) + basis.headBasis + "\"" };
     }
-    f.declinedCallExcluded  = qdCountField( "declined-call-excluded", basis.declinedCallExcluded, basis.declinedCallExcluded != 0 );
-    f.valueRefExcluded      = qdCountField( "value-ref-excluded", basis.valueRefExcluded, basis.valueRefExcluded != 0 );
+    f.declinedCallExcluded  = qdCountField( "declined-call-excluded", basis.notes.dead.declinedCallExcluded, basis.notes.dead.declinedCallExcluded != 0 );
+    f.valueRefExcluded      = qdCountField( "value-ref-excluded", basis.notes.dead.valueRefExcluded, basis.notes.dead.valueRefExcluded != 0 );
     f.kinds                 = { rep.kd.xml, rep.kd.json };
-    f.history               = fromPair( quality::historyUnreadDisclosure( basis.historyUnread ) );
-    f.ratchet               = { quality::ratchetAttrsXml( basis.extras, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ),
-                                quality::ratchetAttrsJson( basis.extras ) };
-    f.shellCut              = qdCountField( "shell_cut", basis.extras.shellCut, basis.extras.shellCut != 0 );
+    f.history               = fromPair( quality::historyUnreadDisclosure( basis.notes.historyUnread ) );
+    f.ratchet               = { quality::ratchetAttrsXml( basis.notes.ratchet, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ),
+                                quality::ratchetAttrsJson( basis.notes.ratchet ) };
+    f.shellCut              = qdCountField( "shell_cut", basis.notes.shellCut, basis.notes.shellCut != 0 );
     // CHECK-DEFAULTS (audit U1): read only when defect-shape ran — a selection without it already names it in kinds_skipped=
     if( quality::kindSelected( c.refs.kinds, "defect-shape" ) )
     {
@@ -3357,18 +3476,18 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
             f.unscannedLangs = { " unscanned_langs=\"" + langs + "\"", ",\"unscanned_langs\":\"" + langs + "\"" };
         }
     }
-    if( basis.extras.apiUnread != 0 )
+    if( basis.notes.api.unread != 0 )
     {
-        const std::string langs = publicapi::unreadLangList( basis.extras.apiUnread );
+        const std::string langs = publicapi::unreadLangList( basis.notes.api.unread );
         f.apiUnread = { " api-unread=\"" + langs + "\"", ",\"api-unread\":\"" + langs + "\"" };
     }
-    f.coupling              = fromPair( quality::couplingRootAttrs( basis.extras, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ) );
+    f.coupling              = fromPair( quality::coupling_kind::rootAttrs( basis.notes.coupling, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ) );
     return f;
 }
 
 // COMPUTE — the counts, the <sa> rows and every root disclosure of one answer. Prints nothing: its stderr lines are
 // emitQdStderrLines'. `staleAcks` are the ledger rows the judged tree no longer supports (the caller computes them, since
-// the bare form's snapshot writes the shared tree passes).
+// the bare form's snapshot writes the shared facts).
 QdReport computeQdReport( const QdComparison& c, std::vector<rw::quality::StaleAck> staleAcks, const std::string& baselineFile )
 {
     PROFILE_SCOPE_DESCRIBE( "qd verb: computeQdReport" );
@@ -3412,15 +3531,15 @@ void emitQdStderrLines( const QdReport& rep )
         rw::emitTo( stderr, "ripwire: quality-passes type3_runs={} type3_pairs={}\n", gType3PassRuns.load( std::memory_order_relaxed ),
                     gType3PassPairs.load( std::memory_order_relaxed ) );
         const quality::QdPassRunCounts& runs = quality::qdPassRuns();   // QD-PASS-ONCE cost bound (test/qdpassoncecheck.sh): whole-tree passes this process ran
-        rw::emitTo( stderr, "ripwire: quality-pass-runs keys={} code_loc={} public_api={} body_hash={} defect_sites={} coupling={} macro_ids={}\n",
+        rw::emitTo( stderr, "ripwire: quality-pass-runs keys={} code_loc={} public_api={} body_hash={} defect_sites={} coupling={} macro_ids={} dead_evidence={}\n",
                     runs.keys.load( std::memory_order_relaxed ), runs.codeLoc.load( std::memory_order_relaxed ), runs.publicApi.load( std::memory_order_relaxed ),
                     runs.bodyHash.load( std::memory_order_relaxed ), runs.defectSites.load( std::memory_order_relaxed ), runs.coupling.load( std::memory_order_relaxed ),
-                    runs.macroIds.load( std::memory_order_relaxed ) );
+                    runs.macroIds.load( std::memory_order_relaxed ), runs.deadEvidence.load( std::memory_order_relaxed ) );
         const quality::FileWalkCounts& walk = quality::fileWalkCounts();   // QD-SPEED-2 (test/qdfilewalkcheck.sh): the per-file walks this process ran
         rw::emitTo( stderr, "ripwire: quality-file-walk walks={} files_read={} workers={}\n", walk.walks.load( std::memory_order_relaxed ), walk.filesRead.load( std::memory_order_relaxed ),
                     walk.workers.load( std::memory_order_relaxed ) );
     }
-    if( rep.counts.gating == 0 && c.basis.historyUnread.any() )
+    if( rep.counts.gating == 0 && c.basis.notes.historyUnread.any() )
     {
         rw::emitTo( stderr, "ripwire: --quality-delta: not a clean pass - git history a gating kind needs could not be read ({}; a partial clone "
                             "does not download it), so a gating row may be missing: exit 6\n", rep.root.history.xml.substr( 1 ).c_str() );
@@ -3434,6 +3553,10 @@ void emitQdStderrLines( const QdReport& rep )
     // §A4 (minor): emitted BEFORE the format fork — the line is about the EXIT CODE, which both formats share, so it
     // belongs to neither (under --json the fork used to return first, and a script reading `$?` got no subject).
     emitQdGatingLine( c.basis.regs, rep.counts.gating, c.basis.deltaRoot );
+    if( rep.counts.gating != 0 && !c.cfg.qualityAck && c.cfg.qualityAckReason.empty() )
+    {
+        emitQdAckHintLine( c.basis.regs, c.basis.deltaRoot );   // ACK-ONLY-DISCOVERY (#1027)
+    }
 }
 
 // ── the ROW MODEL: one --quality-delta row's printed facts, decided once for the XML and JSON emitters ─────────────────
@@ -3603,7 +3726,7 @@ void emitQdJsonDocumentHead( std::FILE* out, const QdReport& rep )
     rw::emitTo( out, "{{\"baseline\":\"{}\",\"regressions\":{},\"minor\":{},\"acked\":{}{},"
                  "\"preexisting-worse\":{},\"new-symbol\":{},\"gating\":{}{},\"api-new-surface\":{}{},\"r\":[",
                  jsonStr( basis.baseSel.marker ), basis.regs.size(), rep.counts.minor, c.part.ackedCount, rep.root.stale.json,
-                 rep.counts.preexisting, rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.json, basis.apiNewSurface,
+                 rep.counts.preexisting, rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.json, basis.notes.api.newSurface,
                  qdRootTail( rep.root, QdFormat::Json, {} ) );
     emitQdJsonRows( out, basis.regs, /*gatingAllowed=*/true, basis.deltaRoot );
     rw::emitRaw( out, "]," );
@@ -3645,8 +3768,8 @@ bool qdNothingElseToDisclose( const QdReport& rep )
     const DeltaBasis&   basis = c.basis;
     return !c.refPair && basis.headBasis != nullptr && std::string_view( basis.headBasis ) == "identity" && basis.regs.empty()
         && !c.scope.active() && c.part.foreignAcks.empty() && c.part.ackedCount == 0 && rep.configDiag.total() == 0 && rep.baselineAbsorbed == 0
-        && basis.apiNewSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.extras.shellCut == 0
-        && c.refs.kinds == rw::quality::kAllKinds && rep.root.unscannedLangs.xml.empty() && basis.extras.apiUnread == 0
+        && basis.notes.api.newSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.notes.shellCut == 0
+        && c.refs.kinds == rw::quality::kAllKinds && rep.root.unscannedLangs.xml.empty() && basis.notes.api.unread == 0
         && basis.deps.rows.empty() && basis.deps.unread == 0;
 }
 
@@ -3717,7 +3840,7 @@ void emitQdJsonDocument( std::FILE* out, const QdReport& rep, const QdStaleFold*
         rw::emitRaw( out, fold != nullptr ? "," : "" );
     }
     std::fputs( fold != nullptr ? fold->json.c_str() : "", out );
-    std::fputs( quality::improvedJson( rep.c.basis.extras.improved, rep.c.basis.deltaRoot ).c_str(), out );   // QD-CREDIT-ROW (absent when none)
+    std::fputs( quality::improvedJson( rep.c.basis.notes.improved, rep.c.basis.deltaRoot ).c_str(), out );   // QD-CREDIT-ROW (absent when none)
     std::fputs( quality::depsJson( rep.c.basis.deps ).c_str(), out );   // DEP-DELTA (absent when no manifest dependency changed)
     rw::emitRaw( out, "}" );
 }
@@ -3733,9 +3856,166 @@ void emitQualityDeltaJson( const QdReport& rep )
     emitQdWithStaleFold( fold, [ & ]( std::FILE* out, const QdStaleFold* f, bool ) { emitQdJsonDocument( out, rep, f ); } );
 }
 
+// DONE-VERDICT (owner 12-07): the working-tree answer's first row says whether the change is done — pass, warn or block, and
+// the ONE follow-up. It folds the two calls agents issued after this one in the measured 0.7.1 agent sessions (DONE-VERDICT card):
+// the edit check of each changed public signature (the api-surface contract-change rows) and test-gate's tests to run, both
+// read off the index and graph this answer already holds. The exit code is untouched: 2 still means gating=, nothing else.
+struct QdDoneVerdict
+{
+    std::string_view level;                 // "pass" | "warn" | "block"
+    std::size_t      gating          = 0;
+    std::string      first;                 // block: the first gating row, "kind p:line" (emitQdGatingLine's row)
+    std::size_t      contractChanges = 0;   // contract-change rows whose 1-hop callers were checked
+    std::size_t      brokenCallers   = 0;   // their callers flagged incompatible (editCheckCallers' arity test)
+    std::size_t      contractUnchecked = 0; // contract-change rows past kQdVerdictContractCap or with no single definition: never "pass"
+    std::size_t      tests           = 0;   // test files that reach the change (test-gate's t rows) plus registered shell gates it obligates
+    std::size_t      untested        = 0;   // impacted symbols no test reaches (test-gate's u rows)
+    std::string      next;                  // the one pasteable follow-up, or empty
+};
+
+// The changed public signatures' callers, through the edit-check verb's own walk (editCheckOverloadSet + editCheckCallers):
+// how many contracts were checked, how many of their callers are flagged, and the selector of the first broken one.
+struct QdBrokenContracts
+{
+    std::size_t checked = 0, broken = 0, unchecked = 0;   // unchecked: past the cap, or no single definition the selector names
+    std::string firstSelector, firstUnchecked;
+};
+inline constexpr std::size_t kQdVerdictContractCap = 8;   // a wider change is past the verdict's one-call reach: --edit-check per symbol
+
+QdBrokenContracts qdBrokenContracts( const MainDispatch& d, const std::vector<rw::quality::Regression>& regs )
+{
+    using namespace rw;
+    QdBrokenContracts out;
+    for( const quality::Regression& r : regs )
+    {
+        if( r.kind != "api-surface" || r.facet != "contract-change" )
+        {
+            continue;
+        }
+        const std::size_t         sep      = r.sym.rfind( "::" );
+        const std::string         selector = r.path.empty() ? std::string() : r.path + ":" + ( sep == std::string::npos ? r.sym : r.sym.substr( sep + 2 ) );
+        const auto                unchecked = [ & ]
+        {
+            ++out.unchecked;   // a contract this row cannot vouch for: the verdict is never "pass" over it (contract_unchecked=)
+            if( out.firstUnchecked.empty() ) { out.firstUnchecked = selector; }
+        };
+        if( selector.empty() || out.checked == kQdVerdictContractCap )
+        {
+            unchecked();
+            continue;
+        }
+        const std::vector<NodeId> matches  = resolveAllByNameQualified( d.ing, selector );
+        const auto                atLine   = std::find_if( matches.begin(), matches.end(), [ & ]( NodeId n ) { return d.ing.symbols[ n ].line == r.line; } );
+        if( atLine == matches.end() && matches.size() != 1 )
+        {
+            unchecked();   // the row's definition is not the one a selector names: no caller count is claimed for it
+            continue;
+        }
+        const NodeId              focus     = atLine != matches.end() ? *atLine : matches.front();
+        const std::vector<NodeId> overloads = editCheckOverloadSet( d.ing, d.g, focus );
+        EditCheckCalleeTest       callee( d.ing, d.ing.symbols[ focus ], overloads, d.g.provenSites );
+        const auto [ callerIds, callerIncompatible ] = editCheckCallers( d.ing, d.g, overloads, callee );
+        const std::size_t flagged = static_cast<std::size_t>( std::count_if( callerIds.begin(), callerIds.end(), [ & ]( NodeId c ) { return callerIncompatible[ c ] != 0; } ) );
+        ++out.checked;
+        out.broken += flagged;
+        if( flagged != 0 && out.firstSelector.empty() )
+        {
+            out.firstSelector = selector;
+        }
+    }
+    return out;
+}
+
+// block: the first gating row is the one action, so the folds (and their git child) wait for the fix round.
+QdDoneVerdict qdBlockVerdict( const QdReport& rep )
+{
+    using namespace rw;
+    const std::vector<quality::Regression>& regs = rep.c.basis.regs;
+    const auto firstGating = std::find_if( regs.begin(), regs.end(), []( const quality::Regression& r ) { return quality::rowGates( r ); } );
+    QdDoneVerdict v{ .level = "block", .gating = rep.counts.gating };
+    if( firstGating != regs.end() )
+    {
+        v.first = firstGating->kind + ( firstGating->path.empty() ? std::string() : " " + firstGating->path + ":" + std::to_string( firstGating->line ) );
+    }
+    return v;
+}
+
+// warn or pass, from the edit check of the changed public signatures and test-gate over the same hunks.
+QdDoneVerdict qdFoldedVerdict( const MainDispatch& d, const QdComparison& c, const std::vector<char>& changed, const rw::HunkDiffAll& hunks )
+{
+    using namespace rw;
+    const QdBrokenContracts contracts = qdBrokenContracts( d, c.basis.regs );
+    const TestGateResult    tg        = computeTestGate( d.root, d.ing, d.g, changed, /*narrowByDiff=*/true, &hunks );
+    QdDoneVerdict           v{ .contractChanges = contracts.checked, .brokenCallers = contracts.broken, .contractUnchecked = contracts.unchecked,
+                               .tests    = tg.tests.size() + tg.shellGates.obligations.size(),   // a shell gate is a test file the graph cannot walk
+                               .untested = tg.untested.size() };
+    if( !contracts.firstSelector.empty() )
+    {
+        v.next = nextFlag( "--edit-check=", contracts.firstSelector );
+    }
+    else if( !contracts.firstUnchecked.empty() )
+    {
+        v.next = nextFlag( "--edit-check=", contracts.firstUnchecked );   // the first contract this row did not check
+    }
+    else if( v.tests != 0 )
+    {
+        const std::string run = testGateNextInvocation( d.ing, tg, TestRunnerIndex( d.ing, d.root ) );
+        v.next                = run.starts_with( "--" ) ? std::string( "--test-gate" ) : run;   // no runner: the gate lists them
+    }
+    // a partial answer (unread history, a changed-files index) never reads as done
+    const bool partial = c.refs.degraded || c.basis.notes.historyUnread.any();
+    v.level            = ( v.brokenCallers != 0 || v.contractUnchecked != 0 || v.tests != 0 || partial ) ? "warn" : "pass";
+    return v;
+}
+
+// The verdict, or nullopt where it has nothing to say: the range form, JSON, a multi-root run, a clean tree (it keeps its
+// bytes and its git children: the at= stamp already read it clean), or — when nothing gates — no changed tracked file (an
+// untracked file alone is no tracked change, as test-gate reads it). A gating answer on any dirty tree blocks.
+std::optional<QdDoneVerdict> qdDoneVerdict( const MainDispatch& d, const QdReport& rep )
+{
+    const QdComparison& c = rep.c;
+    if( c.refPair || c.cfg.json || d.multiRoot || rep.root.at.xml.find( "+dirty" ) == std::string::npos )
+    {
+        return std::nullopt;
+    }
+    if( rep.counts.gating != 0 )
+    {
+        return qdBlockVerdict( rep );
+    }
+    // ONE git child for the whole fold: the working tree's hunks vs HEAD name the changed files AND seed test-gate's symbol
+    // change set (qdspawncheck bounds the children; a separate numstat mask would be a second).
+    const rw::HunkDiffAll hunks = rw::gitDiffHunksAllVsHead( d.root );
+    std::vector<char>     changed( d.ing.files.size(), 0 );
+    if( hunks.ok )
+    {
+        rw::forEachBoundGitPath( hunks.byPath, d.ing, UINT32_MAX, [ & ]( std::uint32_t fileId, const auto& ) { changed[ fileId ] = 1; } );
+    }
+    if( std::find( changed.begin(), changed.end(), char( 1 ) ) == changed.end() )
+    {
+        return std::nullopt;   // no git, or no changed indexed file: nothing to fold
+    }
+    return qdFoldedVerdict( d, c, changed, hunks );
+}
+
+// The <verdict> row: v= first, then only the facts its level names (block: gating= first=; else the fold's counts and next=).
+template<class Escape>
+void emitQdDoneVerdictRow( std::FILE* out, const QdDoneVerdict& v, const Escape& ex )
+{
+    if( v.level == "block" )
+    {
+        rw::emitTo( out, "<verdict v=\"block\" gating=\"{}\"{}/>", v.gating, v.first.empty() ? std::string() : " first=\"" + ex( v.first ) + "\"" );
+        return;
+    }
+    const std::string contracts = ( v.contractChanges == 0 ? std::string()
+                                  : std::format( " contract_changes=\"{}\" broken_callers=\"{}\"", v.contractChanges, v.brokenCallers ) )
+                                + ( v.contractUnchecked == 0 ? std::string() : std::format( " contract_unchecked=\"{}\"", v.contractUnchecked ) );
+    rw::emitTo( out, "<verdict v=\"{}\"{} tests=\"{}\" untested=\"{}\"{}/>", v.level, contracts, v.tests, v.untested,
+                v.next.empty() ? std::string() : rw::nextAttrXml( v.next ) );
+}
+
 // The whole XML document over one FILE*: legend, root, rows, improvements, the out-of-scope disclosure and the <sa> rows.
 // `fold` null renders every stale row; otherwise only the foreign-scope rows, with fold->attrs on the root.
-void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* fold )
+void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* fold, const QdDoneVerdict* verdict )
 {
     using namespace rw;
     const QdComparison& c     = rep.c;
@@ -3748,31 +4028,35 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
     // read off one set of values rather than restated as a second condition that could drift from it
     emitQualityDeltaLegend( { .marker = basis.baseSel.marker, .refPair = c.refPair, .identityAttrs = rep.root.identity.xml,
                               .anySaRow = !served.empty(), .anyAcked = c.part.ackedCount > 0,
-                              .anyRegisterMacro = basis.registerMacroExcluded > 0, .anyRegisterMacroWarning = rep.configDiag.total() > 0,
+                              .anyRegisterMacro = basis.notes.dead.registerMacroExcluded > 0, .anyRegisterMacroWarning = rep.configDiag.total() > 0,
                               .rows = basis.regs, .disclosedRows = c.part.outOfScope,
                               .scoped = c.scope.active() || !c.part.foreignAcks.empty(), .anyForeignAck = !c.part.foreignAcks.empty(),
                               .baselineAbsorbed = rep.baselineAbsorbed, .headBasis = basis.headBasis,
-                              .anyDeclinedCallExcluded = basis.declinedCallExcluded > 0, .anyValueRefExcluded = basis.valueRefExcluded > 0,
+                              .anyDeclinedCallExcluded = basis.notes.dead.declinedCallExcluded > 0, .anyValueRefExcluded = basis.notes.dead.valueRefExcluded > 0,
                               .staleCollapsed = fold != nullptr, .kindsSkipped = refs.kinds != quality::kAllKinds, .degraded = refs.degraded,
                               .memoryStopped = !refs.memoryStop.empty(), .memoryPeak = rep.kd.peakOver != 0,
                               .memorySkippedShare = rep.kd.memorySkipped != 0 && refs.selected != quality::kAllKinds,
-                              .historyUnread = basis.historyUnread.any(), .anyRustTestExcluded = basis.rustTestExcluded,
-                              .staleTree = refs.staleTree, .ratchetRead = !basis.extras.ratchetRef.empty(),
-                              .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0,
-                              .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.extras.apiUnread != 0, .apiReportOnly = basis.extras.apiReportOnly, .couplingRoot = !rw::quality::couplingRootAttrs( basis.extras, []( std::string_view s ) { return std::string( s ); } ).first.empty(),
-                              .anyDeps = !basis.deps.rows.empty() || basis.deps.unread > 0 }, out );
+                              .historyUnread = basis.notes.historyUnread.any(), .anyRustTestExcluded = basis.notes.dead.rustTestExcluded,
+                              .staleTree = refs.staleTree, .ratchetRead = !basis.notes.ratchet.ref.empty(),
+                              .anyImproved = !basis.notes.improved.empty(), .shellCut = basis.notes.shellCut > 0,
+                              .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.notes.api.unread != 0, .apiReportOnly = basis.notes.api.reportOnly, .couplingRoot = !rw::quality::coupling_kind::rootAttrs( basis.notes.coupling, []( std::string_view s ) { return std::string( s ); } ).first.empty(),
+                              .anyDeps = !basis.deps.rows.empty() || basis.deps.unread > 0, .verdict = verdict != nullptr }, out );
     // at= anchors this regression list to the commit (+dirty state) it was computed against (QdRootFields::at). R-I: the range
     // form's base_ref= and target_ref= carry FULL shas because a wave measurement gets quoted into handoffs where a 9-char
     // prefix is one collision from unverifiable.
     rw::emitTo( out, "<quality-delta baseline=\"{}\" regressions=\"{}\" minor=\"{}\" acked=\"{}\"{} preexisting-worse=\"{}\" new-symbol=\"{}\" gating=\"{}\"{} api-new-surface=\"{}\"{}>",
                  basis.baseSel.marker, basis.regs.size(), rep.counts.minor, c.part.ackedCount, rep.root.stale.xml, rep.counts.preexisting,
-                 rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.xml, basis.apiNewSurface,
+                 rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.xml, basis.notes.api.newSurface,
                  qdRootTail( rep.root, QdFormat::Xml, fold != nullptr ? std::string_view( fold->attrs ) : std::string_view() ) );
+    if( verdict != nullptr )
+    {
+        emitQdDoneVerdictRow( out, *verdict, ex );   // DONE-VERDICT: the first row
+    }
     for( const quality::Regression& r : basis.regs )
     {
         emitQdXmlRow( out, r, qdRowModel( r, /*gatingAllowed=*/true, basis.deltaRoot ), ex );
     }
-    std::fputs( quality::improvedXml( basis.extras.improved, basis.deltaRoot, ex ).c_str(), out );   // QD-CREDIT-ROW: never a row, never gating
+    std::fputs( quality::improvedXml( basis.notes.improved, basis.deltaRoot, ex ).c_str(), out );   // QD-CREDIT-ROW: never a row, never gating
     std::fputs( quality::depsXml( basis.deps, ex ).c_str(), out );   // DEP-DELTA: never a row, never gating
     if( c.scope.active() )
     {
@@ -3820,13 +4104,13 @@ void emitQdVerdict( std::FILE* out, const QdReport& rep, const QdStaleFold& fold
 // foldPays: shorter by its margin, as written AND as the compact layer delivers it). The whole XML document is one renderer
 // over a FILE*, so emitQdWithStaleFold renders and measures both. The stale rows themselves always fold (owner 12-06), even
 // where that costs bytes (fx, dirty tree, one stale ack: 1512 B folded vs 1481 B full).
-void emitQualityDeltaXml( const QdReport& rep )
+void emitQualityDeltaXml( const QdReport& rep, const QdDoneVerdict* verdict )
 {
     emitQdWithStaleFold( qdStaleFold( rep ),
-                         [ & ]( std::FILE* out, const QdStaleFold* fold, bool verdict )
+                         [ & ]( std::FILE* out, const QdStaleFold* fold, bool identityVerdict )
                          {
-                             if( verdict ) { emitQdVerdict( out, rep, *fold ); }
-                             else { emitQdXmlDocument( out, rep, fold ); }
+                             if( identityVerdict ) { emitQdVerdict( out, rep, *fold ); }
+                             else { emitQdXmlDocument( out, rep, fold, verdict ); }
                          } );
 }
 
@@ -3934,7 +4218,7 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
         part.ackOnlyMerged = ackOnlyMergedRows( cfg.qualityAckOnly, basis, judgedGraph, judgedIndex );
         return runQualityAckWrite( cfg, scope, part, basis, acksFile );
     }
-    quality::mergeOverlappingCloneRows( basis.regs, basis.passes, judgedGraph, judgedIndex, basis.deltaRoot, refs.kinds );
+    quality::mergeOverlappingCloneRows( basis.regs, basis.facts, judgedGraph, judgedIndex, basis.deltaRoot, refs.kinds );
 
     // L2 — stale-ack disclosure (rationale: quality.h's computeStaleAcks). Checked against the CURRENT tree, not the baseline,
     // so it costs one more computeSnapshot; skipped when the ledger is empty. Reported, never gated — the exit code reads the
@@ -3942,11 +4226,11 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     // the working tree there would report acks as stale because of edits that have nothing to do with the comparison.
     // qd-memory-degrade: refPairStaleAcks owns the two range-form departures (a changed-files answer judges none; a kind
     // selection judges its own kinds' acks only). The bare form's snapshot is the working tree's own (d.ing, d.g) and reuses
-    // the clone and construct passes the delta already ran (QD-IDENTITY-ONCE), so it writes basis.passes — here, in view.
+    // the facts the delta already gathered (QD-IDENTITY-ONCE), so it writes basis.facts — here, in view.
     std::vector<quality::StaleAck> staleAcks = basis.acks.empty() ? std::vector<quality::StaleAck>{}
                                              : refPair            ? refPairStaleAcks( basis.acks, refs )
                                                                   : staleAcksOfKinds( basis.acks, refs.selected, [ & ]( const quality::KindScope& ks )
-                                                                                      { return quality::computeSnapshot( d.ing, d.g, cfg.rootPath, nullptr, ks, &basis.passes ); } );
+                                                                                      { return quality::computeSnapshot( d.ing, d.g, cfg.rootPath, nullptr, ks, &basis.facts ); } );
     // DEP-DELTA: the manifests the compared pair touched (the working-tree form: HEAD against the files on disk, untracked included),
     // found in the changed-path listing unscanned_langs= reads too, so the facts start no listing child of their own
     basis.changedPaths = refPair ? quality::rangeChangedPaths( d.root, refs.baseSha, refs.targetSha ) : quality::worktreeChangedListing( d.root, basis.treeIsHead );
@@ -3962,7 +4246,8 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     }
     else
     {
-        emitQualityDeltaXml( report );
+        const std::optional<QdDoneVerdict> verdict = qdDoneVerdict( d, report );   // DONE-VERDICT
+        emitQualityDeltaXml( report, verdict ? &*verdict : nullptr );
     }
     return report.exitCode();
 }
@@ -4414,7 +4699,7 @@ inline void dropTestOnlyEntryPoints( const rw::IngestResult& ing, std::vector<rw
                 const std::size_t colon = e.target.find( ':' );
                 if( colon == std::string::npos ) { return false; }
                 const std::string_view attr = std::string_view( e.target ).substr( colon + 1 );
-                return attr.substr( attr.rfind( '.' ) == std::string_view::npos ? 0 : attr.rfind( '.' ) + 1 ) == name;
+                return rw::namesplit::afterLast( attr, "." ) == name;
             } );
         } );
     };

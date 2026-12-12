@@ -5338,6 +5338,19 @@ inline std::size_t sigRowZeroElidedBytes( const Symbol& s, const SigRowFacts& fa
          + ( ( *facts.fanIn )[ id ] == 0 ? sizeof( " in=\"0\"" ) - 1 : 0u );
 }
 
+// A late --for splice (regindex.h <reg>, forbindhop.h <bind>): rows go just inside the end of a rendered <sigs> block, after the
+// ranked rows, so no ranked row moves. Returns the bytes added (0, and sigs untouched, when the block is not closed by </sigs>).
+inline std::size_t spliceBeforeSigsClose( std::string& sigs, std::string_view rows )
+{
+    constexpr std::string_view kClose = "</sigs>";
+    if( rows.empty() || !sigs.ends_with( kClose ) )
+    {
+        return 0;
+    }
+    sigs.insert( sigs.size() - kClose.size(), rows );
+    return rows.size();
+}
+
 // P7 (terminality round A, lane R, 2026-09-05): a lens row's own file, spelled root-relative exactly as the
 // <f p=> wrapper it replaced was — the ONE spelling both dialects' rows (p= / "p") and the r=1 next= use.
 inline std::string lensRowPath( const IngestResult& ing, std::uint32_t fileId, std::string_view rootArg )

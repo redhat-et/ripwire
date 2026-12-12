@@ -1272,6 +1272,20 @@ EOF
 )"
     verdict "Q1 quality-delta dead kind: the table-held static is value-ref-excluded=1, the truly dead one is still a row" "$res"
 fi
+# Q1x: the full legend's value-ref-excluded= sentence sits inside the answer's <!-- --> comment, where XML forbids `--`;
+# it once named "the --dead-code verb", so every full-legend answer with value-ref-excluded > 0 failed xmllint.
+# Premise: the answer holds value-ref-excluded="1" and the sentence; then the whole answer must be well-formed.
+if ! command -v xmllint >/dev/null 2>&1; then echo "  SKIP  Q1x xml well-formedness of the full legend (xmllint not installed)"
+else
+    QFULL="$( cd "$QD" && "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=full 2>/dev/null )"
+    if ! printf '%s' "$QFULL" | grep -q 'value-ref-excluded="1"' || ! printf '%s' "$QFULL" | grep -q 'value-ref-excluded= is a FLOOR'; then
+        no "Q1x premise: the full-legend answer holds no value-ref-excluded=\"1\" or no value-ref-excluded= legend sentence"
+    elif printf '%s' "$QFULL" | xmllint --noout - 2>/dev/null; then
+        ok "Q1x the full-legend answer with value-ref-excluded=1 is well-formed XML"
+    else
+        no "Q1x the full-legend answer with value-ref-excluded=1 is not well-formed XML: $( printf '%s' "$QFULL" | xmllint --noout - 2>&1 | head -2 )"
+    fi
+fi
 
 # Q2: a registering decorator holds the function; a WRAPPER decorator (@staticmethod, @functools.wraps…) only hands it
 # back to its own name, so it does not exclude the function from the dead kind (qualitycheck's inherited-hook arm).

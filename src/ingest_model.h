@@ -499,18 +499,33 @@ inline void assignSymbols( IngestResult& result, std::vector<RawDef>& rawDefs, b
         result.hasLexStats = true;
         result.lexDocBodyDl.resize( symbolCount );
         result.lexTokenRowOffsets.resize( symbolCount + 1 );
-        result.lexTokenHashes.reserve( pairCount );
+        result.lexTokenIds.resize( pairCount );
         result.lexTokenTfs.reserve( pairCount );
         result.lexFileSig.assign( result.files.size() * kLexFileSigWords, 0 );
+
+        // OPENCLAW-SNAP memory: the distinct hashes once, ascending (each row is sorted and duplicate-free, so a set of them is
+        // the dictionary); every entry then stores its 4 B index, and ascending ids stay ascending hashes
+        {
+            HashSet<std::uint64_t> distinct;
+            distinct.reserve( pairCount / 8 + 1024 );
+            for( const RawDef& d : rawDefs )
+            {
+                for( const std::uint64_t hash : d.lex.tokenHashes )
+                {
+                    distinct.insert( hash );
+                }
+            }
+            result.lexTokenDict.assign( distinct.begin(), distinct.end() );
+            std::ranges::sort( result.lexTokenDict );
+        }
 
         result.lexTokenRowOffsets[ 0 ] = 0;
         for( std::size_t i = 0; i < symbolCount; ++i )
         {
             const RawDefLex& lx = rawDefs[ i ].lex;
             result.lexDocBodyDl[ i ] = lx.dlWeighted;
-            result.lexTokenHashes.insert( result.lexTokenHashes.end(), lx.tokenHashes.begin(), lx.tokenHashes.end() );
             result.lexTokenTfs.insert( result.lexTokenTfs.end(), lx.tokenTfs.begin(), lx.tokenTfs.end() );
-            result.lexTokenRowOffsets[ i + 1 ] = std::uint32_t( result.lexTokenHashes.size() );
+            result.lexTokenRowOffsets[ i + 1 ] = std::uint32_t( result.lexTokenTfs.size() );
 
             const std::uint32_t fileId = rawDefs[ i ].fileId;
             if( fileId < result.files.size() )
@@ -522,6 +537,16 @@ inline void assignSymbols( IngestResult& result, std::vector<RawDef>& rawDefs, b
                 }
             }
         }
+        // each entry's index: one ordered search per entry, rows in parallel (each row writes only its own entries)
+        rw::parallelFor( symbolCount, std::max<unsigned>( std::thread::hardware_concurrency(), 1u ), 256, [ & ]( std::size_t i ) noexcept
+        {
+            const std::vector<std::uint64_t>& hashes = rawDefs[ i ].lex.tokenHashes;
+            std::uint32_t* const              out    = result.lexTokenIds.data() + result.lexTokenRowOffsets[ i ];
+            for( std::size_t k = 0; k < hashes.size(); ++k )
+            {
+                out[ k ] = std::uint32_t( rw::sortutil::lowerBound( result.lexTokenDict.begin(), result.lexTokenDict.end(), hashes[ k ] ) - result.lexTokenDict.begin() );
+            }
+        } );
     }
 }
 
@@ -912,18 +937,57 @@ inline void expandElixirImplementationReferences( IngestResult& result )
     result.references = std::move( merged );
 }
 
+// Put the rows in reverse output order in place: rows[ n - 1 - k ] ends up holding the row refOrder puts at k. Cycle by cycle,
+// one move per row and no second array (REF-TRANSIENTS). refOrder is spent: each slot placed marks itself done there.
+inline void placeRefsReversed( std::vector<RawRef>& rows, std::vector<std::uint32_t>& refOrder )
+{
+    const std::size_t n = rows.size();
+    ASSUME( refOrder.size() == n, "placeRefsReversed: refOrder is orderReferences' permutation of every row" );
+    const auto sourceOf = [ & ]( std::size_t slot ) noexcept -> std::uint32_t& { return refOrder[ n - 1 - slot ]; };
+    for( std::size_t start = 0; start < n; ++start )
+    {
+        if( sourceOf( start ) == start )
+        {
+            continue;   // in place already, or placed by an earlier cycle
+        }
+        RawRef      held = std::move( rows[ start ] );
+        std::size_t slot = start;
+        for( ;; )
+        {
+            const std::size_t from = sourceOf( slot );
+            sourceOf( slot )       = std::uint32_t( slot );
+            if( from == start )
+            {
+                rows[ slot ] = std::move( held );
+                break;
+            }
+            rows[ slot ] = std::move( rows[ from ] );
+            slot         = from;
+        }
+    }
+}
+
+// emitReferences hands the dead tail of rawRefs back to the OS every this many rows (4 MiB of 64 B rows)
+inline constexpr std::size_t kRefDiscardStride = 65536;
+
 // rawRefs is consumed here (never read again) → MOVE its strings and its cold block into each Reference instead of copying.
-inline void emitReferences( IngestResult& result, std::vector<RawRef>& rawRefs, const std::vector<std::uint32_t>& refOrder, const DefSpanIndex& spanIndex )
+// REF-TRANSIENTS: the rows never live twice. They are put in reverse output order in place, then taken from the back: each row
+// leaves rawRefs (pop_back) as its Reference lands in result.references, whose reserved pages are touched only as rows land,
+// and every kRefDiscardStride rows the emptied tail's pages go back to the OS (os::vm_discard). The peak was rawRefs and the
+// references both whole (2 x 64 B a row); now it is one array, plus one batch.
+inline void emitReferences( IngestResult& result, std::vector<RawRef>& rawRefs, std::vector<std::uint32_t>& refOrder, const DefSpanIndex& spanIndex )
 {
     PROFILE_SCOPE_DESCRIBE( "ingest/build-model: emit refs" );
 
-    result.references.resize( rawRefs.size() );
+    placeRefsReversed( rawRefs, refOrder );
+    result.references.reserve( rawRefs.size() );
+    char*       discardEnd   = reinterpret_cast<char*>( rawRefs.data() + rawRefs.capacity() );
+    std::size_t sinceDiscard = 0;
     DefSweep refSweep{ spanIndex.spans, spanIndex.fileSpanStart };
-    std::size_t outRefIndex = 0;
-    for( std::uint32_t idx : refOrder )
+    while( !rawRefs.empty() )
     {
-        RawRef& r = rawRefs[ idx ];
-        Reference& ref = result.references[ outRefIndex++ ];
+        RawRef& r = rawRefs.back();
+        Reference& ref = result.references.emplace_back();
         ref.fileId      = r.fileId;
         ref.line        = r.line;        // ABS-3: 1-based use-site line for --uses p="file:line"
         ref.lang        = r.lang;
@@ -944,6 +1008,7 @@ inline void emitReferences( IngestResult& result, std::vector<RawRef>& rawRefs, 
         ref.memberFactory = r.memberFactory;            // FE-B on #373: memberCtor names a FactoryBot factory
         ref.forwarded   = r.forwarded;                  // lane fcall-forward fix 1: an `f.call/f.apply` site standing for `f( … )`
         ref.trailingLambda = r.trailingLambda;          // #155: a Kotlin call whose lambda trails its argument list (scope-function arm)
+        ref.valueUse    = r.valueUse;                   // OPENCLAW-SNAP: a rich-only row (the snapshot splits it into MODEL-RICH)
         ref.baseBind    = r.baseBind;                   // lane lego-transitive fix 1: an inherit ref's same-file base binding
         ref.litAt       = r.litAt;                      // MEM-R1a: a registrar Value ref's object literal (regindex.h)
         ref.takeColdFrom( r );   // fieldName, composeRel (S5-E), memberPath, memberCtor, memberVia (FE-B): one block, moved whole
@@ -958,7 +1023,14 @@ inline void emitReferences( IngestResult& result, std::vector<RawRef>& rawRefs, 
                                       && ( r.role == RefRole::Call || r.role == RefRole::Macro || r.role == RefRole::Inert );
         ref.fromSymbol  = refTakesModuleScope ? refSweep.find( r.fileId, r.startByte )
                                               : refSweep.findOwnedDef( r.fileId, r.startByte );
+        rawRefs.pop_back();
+        if( ++sinceDiscard == kRefDiscardStride || rawRefs.empty() )
+        {
+            discardEnd   = os::vm_discard( rawRefs.data() + rawRefs.size(), discardEnd );
+            sinceDiscard = 0;
+        }
     }
+    memstats::note( "emit-refs" );   // REF-TRANSIENTS: the lifetime peak here holds the conversion's own
     expandElixirImplementationReferences( result );
 }
 

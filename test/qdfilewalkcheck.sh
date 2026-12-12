@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # qdfilewalkcheck.sh — QD-SPEED-2: --quality-delta's per-file passes run in ONE walk that reads each file once (quality.h
-# QdPassMemo::walkFiles, FileWalk) on a worker pool (src/qdfilewalk.h), and the answer is the separate-pass answer byte for byte.
+# Facts::gather, FileWalk) on a worker pool (src/qdfilewalk.h), and the answer is the separate-pass answer byte for byte.
 #
 # THE CHANGE. Each per-file pass (code lines + move identities, raw-body hashes, defect sites, public surface, the
 # register-macro scan, trailing defaults, similar-argument runs) used to read every file again. The walk reads each file

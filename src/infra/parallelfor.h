@@ -3,7 +3,7 @@
 // parallelfor.h — fn( i ) for every i in [0, n) on a given number of workers: the slot-disjoint loop two callers share.
 //
 //   * warmsnap.h parallelFor — the warm snapshot's stat sweeps and digests (one worker per core, 256 items a claim);
-//   * quality.h QdPassMemo::walkFiles — --quality-delta's one-read file walk (its worker count from qdfilewalk.h).
+//   * quality.h Facts::gather — --quality-delta's one-read file walk (its worker count from qdfilewalk.h).
 //
 // THE RULE for fn: it writes only slot i (and shared atomics) and does not throw — a throw escaping a worker would end
 // the process, so a caller whose work can throw catches it inside fn, into slot i. Indices are claimed `chunk` at a time

@@ -15,3 +15,7 @@ func (Deb) ConventionalFileName(info *pkgr.Info) string {
 func (Deb) Package(info *pkgr.Info, w io.Writer) error {
 	return nil
 }
+
+func (Deb) String() string {
+	return "deb"
+}

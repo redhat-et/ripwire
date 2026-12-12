@@ -14,8 +14,10 @@
 #
 # ARMS (every negative arm counts what it saw and FAILs on zero)
 #   R1  RECORD-FIRST, both orders: map x3 then --for x3, and --for x3 then map x3, each in a fresh cache directory. Call 1
-#       of each verb records (saved=1); call 2 and call 3 are served (model=loaded graph=loaded); the three answers are
-#       cmp-equal to each other and to --no-cache. The verb after the other one re-parses nothing (ONE-PARSE).
+#       of each verb records (saved=1) — except a map after --for: the snapshot --for recorded serves it (one snapshot for
+#       both verb classes, OPENCLAW-SNAP), so its call 1 is served too; call 2 and call 3 are served (model=loaded
+#       graph=loaded); the three answers are cmp-equal to each other and to --no-cache. The verb after the other one
+#       re-parses nothing (ONE-PARSE).
 #   R2  kill switches: RIPWIRE_NO_RECORD_FIRST=1 — a cold call 1 still records (#794), but after an EDIT the parsing
 #       run holds its model and graph back (unsaved_why=reparsed), call 2 is built, call 3 served, answers equal;
 #       RIPWIRE_NO_WARMSNAP=1 — nothing is served, answers equal.
@@ -96,9 +98,9 @@ snaps(){ find "$CD" -type f -name 'ripwire-warmsnap-*.bin' 2>/dev/null; }
 onesnap(){ local n; n="$( snaps | wc -l | tr -d ' ' )"; [ "$n" = 1 ] && snaps || { echo ""; }; }
 
 # hdr FILE CMD [ARG] — the v12 header, read and patched from outside (no format code is shared with the binary):
-#   span I        -> "offset length" of section I (0 TREE, 1 MODEL, 2 GRAPH)
+#   span I        -> "offset length" of section I (0 TREE, 1 MODEL, 2 MODEL-RICH, 3 GRAPH)
 #   flip OFFSET   -> flip one byte at OFFSET, in place
-#   setu32 OFF V  -> write u32 V at OFF, re-stamping the header digest (depwatch::digest64 over the first 128 bytes)
+#   setu32 OFF V  -> write u32 V at OFF, re-stamping the header digest (depwatch::digest64 over the first 152 bytes)
 #   setu64 OFF V  -> the same for a u64
 hdr()
 {
@@ -127,7 +129,7 @@ def digest64( b ):
     return h
 path, cmd = sys.argv[ 1 ], sys.argv[ 2 ]
 b = bytearray( open( path, 'rb' ).read() )
-HEAD = 56 + 3 * 24
+HEAD = 56 + 4 * 24
 if cmd == 'span':
     i = int( sys.argv[ 3 ] ); o, n = struct.unpack_from( '<QQ', b, 56 + 24 * i ); print( o, n ); raise SystemExit( 0 )
 if cmd == 'flip':
@@ -145,6 +147,17 @@ full "$W" "$TMP/map.full"; full "$W" "$TMP/for.full" --for="$FOR"
 
 # ── R1: record-first, both orders ───────────────────────────────────────────────────────────────────
 servedCalls=0
+# call 1 of verb V in order TAG records the snapshot — except a map after --for, which the snapshot --for recorded serves
+# (one snapshot for both verb classes, warmsnap.h kVersion 19)
+callOne()
+{
+    local tag="$1" v="$2" f="$TMP/r1$1.$2.1"
+    if [ "$tag/$v" = b/map ]; then
+        if served "$f"; then ok "R1 ($tag) $v call 1 served from the snapshot --for recorded ($( st "$f" ))"
+        else no "R1 ($tag) $v call 1 after --for was not served: $( st "$f" )"; fi
+    elif has "$f" 'saved=1'; then ok "R1 ($tag) $v call 1 recorded the snapshot ($( st "$f" ))"
+    else no "R1 ($tag) $v call 1 did not record: $( st "$f" )"; fi
+}
 order()
 {
     local tag="$1" first="$2" second="$3"
@@ -152,8 +165,7 @@ order()
     for v in "$first" "$second"; do
         local a=(); [ "$v" = for ] && a=( --for="$FOR" )
         for k in 1 2 3; do run "$W" "$TMP/r1$tag.$v.$k" ${a[@]+"${a[@]}"}; done
-        if has "$TMP/r1$tag.$v.1" 'saved=1'; then ok "R1 ($tag) $v call 1 recorded the snapshot ($( st "$TMP/r1$tag.$v.1" ))"
-        else no "R1 ($tag) $v call 1 did not record: $( st "$TMP/r1$tag.$v.1" )"; fi
+        callOne "$tag" "$v"
         for k in 2 3; do
             if served "$TMP/r1$tag.$v.$k"; then servedCalls=$(( servedCalls + 1 )); ok "R1 ($tag) $v call $k served ($( st "$TMP/r1$tag.$v.$k" ))"
             else no "R1 ($tag) $v call $k was not served: $( st "$TMP/r1$tag.$v.$k" )"; fi
@@ -252,12 +264,12 @@ fi
 
 # ── R4: corruption, one section at a time ───────────────────────────────────────────────────────────
 W4="$TMP/w4"; mkcorpus "$W4"
-names=( TREE MODEL GRAPH ); wants=( 'why=checksum' 'model_why=checksum' 'graph_why=checksum' )
+names=( TREE MODEL GRAPH ); wants=( 'why=checksum' 'model_why=checksum' 'graph_why=checksum' ); spans=( 0 1 3 )   # a map records no MODEL-RICH (snapsharecheck (F) flips that one)
 for i in 0 1 2; do
     use "r4$i"; prime "$W4"
     S="$( onesnap )"
     [ -n "$S" ] || { no "R4 ${names[$i]}: VACUOUS — not exactly one snapshot"; continue; }
-    read -r off len <<<"$( hdr "$S" span $i )"
+    read -r off len <<<"$( hdr "$S" span "${spans[$i]}" )"
     if [ "${len:-0}" -gt 0 ]; then
         hdr "$S" flip $(( off + len / 2 ))
         run "$W4" "$TMP/r4.$i"
@@ -287,7 +299,7 @@ else no "R4 header: VACUOUS — not exactly one snapshot"; fi
 # ── R5: truncation ──────────────────────────────────────────────────────────────────────────────────
 use r5; prime "$W4"; S="$( onesnap )"
 if [ -n "$S" ]; then
-    read -r off len <<<"$( hdr "$S" span 2 )"
+    read -r off len <<<"$( hdr "$S" span 3 )"
     python3 -I -c 'import sys; p = sys.argv[ 1 ]; b = open( p, "rb" ).read(); open( p, "wb" ).write( b[ : int( sys.argv[ 2 ] ) ] )' "$S" $(( off + len / 2 ))
     run "$W4" "$TMP/r5"
     expect "R5 a snapshot cut inside GRAPH is refused whole: why=checksum" "$TMP/r5" 'why=checksum'
@@ -299,7 +311,7 @@ else no "R5: VACUOUS — not exactly one snapshot"; fi
 # The old blob is made immutable (BSD file flags), so saveCache's rename fails and the old blob stays readable: the
 # snapshot is then named after a blob this run did not write. Neither MODEL nor GRAPH built from this run's parse may be
 # filed there: the GRAPH section after the run is empty or byte-identical to the one before it.
-gsec(){ local o n; read -r o n <<<"$( hdr "$1" span 2 )"; python3 -I -c 'import sys, hashlib; f = open( sys.argv[ 1 ], "rb" ); f.seek( int( sys.argv[ 2 ] ) ); print( sys.argv[ 3 ], hashlib.md5( f.read( int( sys.argv[ 3 ] ) ) ).hexdigest() )' "$1" "$o" "$n"; }
+gsec(){ local o n; read -r o n <<<"$( hdr "$1" span 3 )"; python3 -I -c 'import sys, hashlib; f = open( sys.argv[ 1 ], "rb" ); f.seek( int( sys.argv[ 2 ] ) ); print( sys.argv[ 3 ], hashlib.md5( f.read( int( sys.argv[ 3 ] ) ) ).hexdigest() )' "$1" "$o" "$n"; }
 if ! command -v chflags >/dev/null 2>&1; then
     echo "  SKIP  R6: no chflags here (BSD/macOS file flags), so no portable way to make the blob's rename fail"
 else

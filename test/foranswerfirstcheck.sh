@@ -520,6 +520,15 @@ PY_EOF
 # ranges, so this pair is captured with RIPWIRE_READ_NARROW_A=0. On this whole answer (--page-bytes=0: no page, so no ceiling) the
 # ranges add ~270 B ahead of <tail> after the guard decided (tail row 24: 11,784 B planned, 12,052 B decorated); on a paged page 1
 # they go in only within the budget_bytes= it states (readnarrowacheck), so they never push a row the plan delivered off the page.
+# Train 0.7.2 (fix-g1, 12-10): G1 judges the RES promotion with the BODY sections taken back out. promoteGuarded runs two passes:
+# pass 1 (kPromotable) keeps AF2's 24 rows; pass 2 (kPromotableBody) spends the headroom pass 1 left against kGuardTailRowsBody (12)
+# rows (owner ruling 120), so a body promoted behind the <lit> may push rows 13-24 past the stop BY DESIGN. This fixture promotes
+# both (<lit> 1,538 B with its legend, then <fold> 1,647 B). On main it held row 24 by 365 B (11,635 B); Train C's own tree (code
+# unchanged: the base binary emits the same bytes) moved row 24 by +914 B, 908 of it ahead of <tail> -- <sigs> +395 (notestale whereNoteKey,
+# c522e4c1b, now ranks 2nd), a non-empty <lego> +175 (was a post-tail stub), <fold> +338 (its whereNoteKey body) -- so row 24 ended
+# at 12,549 B with the fold in and 10,902 B without it (pass 1's plan: 10,793 B; the 109 B is the act line and late root attributes,
+# which paging does not count). (G1) now asserts row 24 inside the stop with the promoted body bytes subtracted, and (G1b) the body
+# class's own guarantee, row 12, less the act line (as G and paging count it).
 TASK_L="where is RIPWIRE_NO_SHORT_KEY read"
 RIPWIRE_READ_NARROW_A=0 cap "$WORK/l_new.xml" "$TASK_L" $OPTIN $WHOLE
 RIPWIRE_READ_NARROW_A=0 cap "$WORK/l_old.xml" "$TASK_L" $LEGACY
@@ -577,9 +586,20 @@ for lbl, nn, on in (("conceptual", "a_new.xml", "a_old.xml"), ("routed", "b_new.
     moved = [x[0] for x in tn[si + 1:ti] if x[0] in RES and x[0] in names_o and names_o.index(x[0]) > names_o.index("tail")]
     if moved:
         fired = fired or lbl == "literal"
-        say(len(rows) > K and rows[K - 1] <= STOP and te > STOP,
-            "(G1) %-10s moved %s ahead of <tail>: tail has %d rows, row %d ends at %s <= %d, </tail> at %d > %d"
-            % (lbl, ",".join(moved), len(rows), K, rows[K - 1] if len(rows) >= K else "?", STOP, te, STOP))
+        # the body sections pass 2 promoted, each with the lead comments that travel with it (the bytes from the previous section's end)
+        bodies = [(x, tn[j - 1][2] if j else n.find(">", n.find("<ctx")) + 1) for j, x in enumerate(tn) if si < j < ti and x[0] in BODYCLS
+                  and x[0] in names_o and names_o.index(x[0]) > names_o.index("tail")]
+        bb = sum(x[2] - lead for x, lead in bodies)
+        act = sum(x[2] - x[1] for x in tn[:ti] if x[0] == "act")   # no page counts the act line (forpages.h markActLine), nor does G
+        say(len(rows) > K and rows[K - 1] - bb <= STOP and te > STOP,
+            "(G1) %-10s moved %s ahead of <tail>: tail has %d rows, row %d ends at %s - %d B of promoted bodies (%s) <= %d, </tail> at %d > %d"
+            % (lbl, ",".join(moved), len(rows), K, rows[K - 1] if len(rows) >= K else "?", bb, ",".join(x[0] for x, _ in bodies) or "none",
+               STOP, te, STOP))
+        if bodies:
+            KB = 12   # src/foranswerfirst.h kGuardTailRowsBody (G11 pins the constant)
+            say(len(rows) > KB and rows[KB - 1] - act <= STOP,
+                "(G1b) %-10s with %s promoted too, tail row %d (the body class's guarantee) ends at %s - %d B of act line <= %d"
+                % (lbl, ",".join(x[0] for x, _ in bodies), KB, rows[KB - 1] if len(rows) >= KB else "?", act, STOP))
     else:
         print("  INFO  (G) %-10s nothing promoted (tail rows %d, </tail> at %d)" % (lbl, len(rows), te))
     if te <= STOP: say(not moved, "(G2) %-10s </tail> ends inside the stop, so nothing moved" % lbl)

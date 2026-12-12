@@ -81,7 +81,7 @@
 # call no local holds always gets the same answer: the list minus all its locals. REACH-OUTSIDE-MEMO (lane PF3) keeps that
 # list per name and answers such a call with it, after one search of the name's locals by (file, start).
 # RN(K, M): K Python files each nesting `def helper()` in outerK() (which calls it), h.py defining a top-level helper, and use()
-#   calling helper() M times; and a.js, where wrap() and wrap2() nest `function helper()`, wrap() and deep() (in wrap2) call
+#   calling helper() M times (through `from h import *`: no import pins them); and a.js, where wrap() and wrap2() nest `function helper()`, wrap() and deep() (in wrap2) call
 #   it — a local HOLDS those three calls, so they still walk — and use() calls the top-level helper() twice.
 #   `[mem] reach_by_name asks=M+5 kept=M+2`: 7/4 at M=2, 13/10 at M=8 (the per-call walk keeps none: kept=0).
 # Each call still replayed its root's kept levels and probed them (ownedBy per definition per meant class) though the answer
@@ -239,8 +239,10 @@ genrn(){
     printf 'def helper():\n    return 9\n' >"$dir/h.py"
     # and JS, whose calls inside a local's span DO reach the walk (a local holds them): wrap's and deep's helper()
     printf 'function wrap() {\n  function helper() { return 1; }\n  return helper();\n}\nfunction helper() { return 2; }\nfunction use() { helper(); helper(); }\nfunction wrap2() {\n  function helper() { return 3; }\n  function deep() { return helper(); }\n  return deep();\n}\n' >"$dir/a.js"
+    # a STAR import: it binds h's helper at run time, but no import names the def, so PY-IMPORT-PINS (which refuses star imports)
+    # leaves the M calls to the by-name reach this arm counts; a plain `from h import helper` would pin them and drop the M scaling
     {
-        printf 'from h import helper\n\ndef use():\n'
+        printf 'from h import *\n\ndef use():\n'
         for i in $( seq 1 "$m" ); do printf '    helper()\n'; done
     } >"$dir/use.py"
 }
