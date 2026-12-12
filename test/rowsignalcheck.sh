@@ -75,10 +75,10 @@ if [ "$NOTE_ON" -ge 1 ] && [ "$NOTE_OFF" -eq 0 ]; then ok "A2 note on, absent of
 if [ "$( sort <<<"$ON" )" = "$( sort <<<"$OFF" )" ] && [ -n "$ON" ]; then ok "B1 the window is permuted, not changed"; else no "B1 candidate id sets differ"; fi
 NOCLS="$( RIPWIRE_ROWSIGNAL=3,3,50,0,0,120 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>/dev/null )"
 OFFB="$( RIPWIRE_ROWSIGNAL=0 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>/dev/null )"
-if [ "$NOCLS" = "$OFFB" ]; then ok "B2 classes=0 leaves the class row"; else no "B2 classes=0 moved something"; fi
+if [ -n "$NOCLS" ] && [ "$NOCLS" = "$OFFB" ]; then ok "B2 classes=0 leaves the class row"; else no "B2 classes=0 moved something"; fi
 
 S_ON="$( "$BIN" "$FIX" --for="$SHORT" --no-cache 2>/dev/null )"; S_OFF="$( RIPWIRE_ROWSIGNAL=0 "$BIN" "$FIX" --for="$SHORT" --no-cache 2>/dev/null )"
-if [ "$S_ON" = "$S_OFF" ]; then ok "C1 short task byte-identical"; else no "C1 short task differs"; fi
+if [ -n "$S_ON" ] && [ "$S_ON" = "$S_OFF" ]; then ok "C1 short task byte-identical"; else no "C1 short task differs"; fi
 ERR="$( RIPWIRE_ROWSIGNAL=banana "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>&1 >/dev/null )"
 BAD="$( RIPWIRE_ROWSIGNAL=banana cands "$Q" )"
 ERR7="$( RIPWIRE_ROWSIGNAL=3,3,50,1,0,120,7 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>&1 >/dev/null )"
@@ -86,7 +86,7 @@ grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR" && grep -q "RIPWIRE_R
     && ok "C2 malformed knob (word, seven fields) reported, built-ins used" || no "C2 malformed knob: stderr/ranking wrong"
 
 A="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"; B="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"
-if [ "$A" = "$B" ]; then ok "X1 deterministic"; else no "X1 two runs differ"; fi
+if [ -n "$A" ] && [ "$A" = "$B" ]; then ok "X1 deterministic"; else no "X1 two runs differ"; fi
 if command -v xmllint >/dev/null 2>&1; then
     if xmllint --noout - <<<"$A" 2>/dev/null; then ok "X2 well-formed"; else no "X2 xmllint rejects the answer"; fi
 fi
