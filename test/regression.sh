@@ -632,6 +632,7 @@ for _g in \
     forltrrerankcheck \
     formanifestcheck \
     formatgatecheck \
+    formatlinescheck \
     formaxtokenscheck \
     formembernamescheck \
     fornotesbudgetcheck \
