@@ -133,14 +133,6 @@ inline void absorbCapDisclosure( const CapDisclosure& disc, std::string& note, s
     jsonKeys += disc.json;
 }
 
-// The two-dialect form, for the MCP `for` verb: it serves XML text only, so there is no JSON accumulator to
-// keep in step and an empty scratch string would be the fiction that there is.
-inline void absorbCapDisclosure( const CapDisclosure& disc, std::string& note, std::string& xmlAttrs )
-{
-    note     += capDisclosureNote( disc );
-    xmlAttrs += disc.xml;
-}
-
 // Record one cap into a census the caller may not have asked for. Null-tolerant on purpose: `outInfo` is
 // optional on every boost entry point in this file, and without this the three census statements would each
 // be wrapped in a guard of its own, which buries the facts they record inside control flow that says nothing.
