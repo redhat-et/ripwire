@@ -389,10 +389,13 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
 
     // B8 query-mention anchoring: lift a file / dotted module / Scope.symbol the task literally NAMES near the
     // top (inert — byte-identical — when the text names nothing indexed). Routed path only.
+    std::vector<NodeId> namedSymbols;   // the task's directly named symbols: the file-evidence prior below never sinks them
     if( !cfg.noRoute && !cfg.noMentionBoost && !std::getenv( "RIPWIRE_NO_MENTION" ) )
     {
         MentionBoostInfo mentionInfo;
-        if( applyMentionBoost( ing, rankTask, lensRank, &mentionInfo ) )
+        const bool       anchored = applyMentionBoost( ing, rankTask, lensRank, &mentionInfo );
+        namedSymbols              = mentionInfo.namedSymbols;
+        if( anchored )
         {
             // the file-evidence prior below runs after this pass and can move these rows: the note says so with its bound
             const std::size_t priorPct = passes.filePrior.first > 0 ? passes.filePrior.second : 0;
@@ -539,7 +542,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     // sprint073 file-evidence prior (filepool.h applyFileEvidencePrior): a bounded file-level term added to
     // every leading row, so a file with several moderate hits is not out-ranked by one sharp hit elsewhere.
     // Runs LAST so it pools the fully-resolved scores. Conceptual (subtoken+body) route only; {0,0} is a no-op.
-    applyFileEvidencePrior( ing, lensRank, passes.filePrior.first, passes.filePrior.second );
+    applyFileEvidencePrior( ing, lensRank, passes.filePrior.first, passes.filePrior.second, namedSymbols );
     rw::rowFeaturesStage( rw::RowStage::FilePrior, lensRank );   // the dump's score = lex + every d_* lift, this one included
     // MULTI-GOLD (formultigold.h): when the top file holds several definitions about as close to the task as anything, its next
     // function rows lead the list directly below its best row. Last, so it reads the fully-resolved order. Routed path only; ON by default (RIPWIRE_MULTIGOLD=0 turns it off).

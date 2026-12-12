@@ -207,7 +207,11 @@ inline std::pair<std::size_t, std::size_t> filePriorParams()
 }
 
 // Returns true if any score changed. Deterministic: the pool is summed in (score desc, id asc) order.
-inline bool applyFileEvidencePrior( const IngestResult& ing, std::vector<float>& lensRank, std::size_t topM, std::size_t pct )
+// `named` (id ascending): symbols the task names directly (mention.h MentionBoostInfo::namedSymbols). Each one in the window
+// gains the MAXIMUM (pct% of the top score), so the prior never sinks a named symbol below a row it led: "what calls D.step"
+// keeps D.step above Base.step however much Base's file pools (forselfhookcheck K1).
+inline bool applyFileEvidencePrior( const IngestResult& ing, std::vector<float>& lensRank, std::size_t topM, std::size_t pct,
+                                    const std::vector<NodeId>& named = {} )
 {
     if( topM == 0 || pct == 0 || lensRank.size() != ing.symbols.size() )
     {
@@ -250,7 +254,8 @@ inline bool applyFileEvidencePrior( const IngestResult& ing, std::vector<float>&
     const float unit = ( float( pct ) / 100.0f ) * lensRank[ lead[0] ] / norm;
     for( const std::uint32_t id : lead )
     {
-        lensRank[id] += unit * pooled[ ing.symbols[id].fileId ];
+        const bool isNamed = std::binary_search( named.begin(), named.end(), NodeId( id ) );
+        lensRank[id] += unit * ( isNamed ? norm : pooled[ ing.symbols[id].fileId ] );
     }
     return true;
 }

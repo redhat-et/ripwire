@@ -186,6 +186,10 @@ struct MentionBoostInfo
     std::uint32_t stemSymbolCount = 0;
     std::uint32_t stemTopFileRank = 0;   // the best 1-based file rank the stem lift may place a file at (StemTokKnobs::topSlot + 1)
     std::uint32_t total() const noexcept { return fileCount + symbolCount + stemFileCount + stemSymbolCount; }   // mention_anchored=
+    // The symbols the task NAMES directly (a Scope.name or a named identifier, rules (b) and (d)), id ascending — whether or
+    // not the lift had to raise them. Later passes that add to scores read it so they never sink a named symbol below an
+    // unnamed one (filepool.h applyFileEvidencePrior).
+    std::vector<NodeId> namedSymbols;
     // What the caps above took away. Filled even when applyMentionBoost returns FALSE — a task whose only
     // named file fell outside the extraction window lifts nothing at all, and that is precisely the run a
     // caller most needs told about, so the caller reads this whether or not the boost moved a score.
@@ -1872,6 +1876,10 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
     };
 
     rw::sortutil::sortUnique( directSymbols );
+    if( outInfo )
+    {
+        outInfo->namedSymbols = directSymbols;
+    }
     for( const NodeId id : directSymbols )
     {
         lift( id, 0 );
