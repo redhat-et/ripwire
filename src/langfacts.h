@@ -567,6 +567,12 @@ struct LangFacts
     /// a backslash-continued macro is no list of rows.
     bool xMacroRows = false;
 
+    /// C++, Objective-C, Go, Rust: a type's methods are written outside its body, and in another file as often as not (C++'s
+    /// build.h / build.cc, an ObjC @implementation, a Go method beside its package's other files, a Rust `impl X` block), so a
+    /// method scoped to the type in a file sharing its stem or directory is that type's member (forinfile.h collectTypeMembers).
+    /// Elsewhere a same-named class in a sibling file is a different class, and its methods are no member of this one.
+    bool outOfLineMembers = false;
+
     /// TypeScript, JavaScript: a holder's existing rows are the `name?: type` property lines inside the braces of its declaration
     /// (an `interface CompilerOptions { … }`), so exemplarfamily.h's into= rows read them when no macro list and no field defs exist.
     bool bracedPropertyRows = false;
@@ -857,7 +863,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Cpp, .basesAsCaptures = true, .defectShapeNeedsMacroSet = true, .typeFirstParameters = true, .noNestedNamedFunctions = true, .aliasPeelsSmartPointer = true, .writtenStdReceiver = WrittenStdReceiver::CppStdTemplate, .aliasTargetDefs = true, .memberSeparator = "::",
       .transitiveIncludes = true, .writtenModule = WrittenModuleRule::SourceChain, .staticLinkage = true,
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .qualifierNamesScope = true,
-      .typedInstanceRows = true, .xMacroRows = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::Cpp, .assertionCalls = kCFamilyAssertionCalls,
+      .typedInstanceRows = true, .xMacroRows = true, .outOfLineMembers = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::Cpp, .assertionCalls = kCFamilyAssertionCalls,
       .templateArgumentLists = true, .arityReader = ArityReader::Cpp, .localsCounted = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .constNeedsScreamingGate = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kCppSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .words = kApiMetalEntryWords, .headers = kApiHeaderExts, .wordFiles = kApiMetalFiles, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
     { .lang = Lang::Python, .frameworkEntryHooks = true, .closureReceiverDispatch = true, .externalVetoBeforeRule3 = true, .rule3NameProof = Rule3NameProof::PythonImport, .baseImportEvidence = BaseImportEvidence::PythonImport,
       .instanceReceiver = "self", .underscorePrivacy = true, .leadingDocstring = true,
@@ -866,15 +872,15 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .writtenBindingUndecided = true, .namespaceBodies = true, .objectLiteralMembers = true, .containmentOwners = true,
       .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kTsSubjectKeywords, .subjectImportForm = SubjectImportForm::EsNamed, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiExportWords, .privateWords = kApiPrivateWords, .privateNamePrefix = "#", .membersByOwner = true, .declarationFiles = ".d.ts", .rowsGate = true }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::Go, .structuralTyping = true, .methodSetDispatch = true, .embedPromotion = true, .writtenModule = WrittenModuleRule::PackageDir,
-      .memberNeverReachesFreeFunction = true, .moduleCallReachesFunctionsOnly = true, .signatureRows = true,
+      .memberNeverReachesFreeFunction = true, .moduleCallReachesFunctionsOnly = true, .signatureRows = true, .outOfLineMembers = true,
       .testRunnerEntry = TestRunnerEntry::GoTestName, .memberDecl = MemberDecl::NameThenType, .steerDecl = SteerDecl::Go, .assertionCalls = kGoAssertionCalls, .arityReader = ArityReader::Go, .evCounted = true, .legoContract = LegoContract::InterfacesOnly, .subjectDeclKeywords = kGoSubjectKeywords, .parenReceiverSpelling = true, .declTypeSpelling = DeclTypeSpelling::NameThenType, .api = { .mark = ApiMark::CapitalName, .packageDirs = kApiInternalDirs, .packageLine = "package main" } },
     { .lang = Lang::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,
-      .selectorPathKeywords = true, .instanceReceiver = "self", .scopeDecidesBareCalls = true, .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .armOpeners = ArmOpeners::FatArrow,
+      .selectorPathKeywords = true, .instanceReceiver = "self", .scopeDecidesBareCalls = true, .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .outOfLineMembers = true, .armOpeners = ArmOpeners::FatArrow,
       .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .steerDecl = SteerDecl::Rust, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true, .subjectDeclKeywords = kRustSubjectKeywords, .subjectImportForm = SubjectImportForm::RustUse, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords, .packageWords = kApiRustPackage, .packageDirs = kApiRustBinDirs, .programFiles = kApiRustProgramFiles, .libraryTarget = true }, .decoratorForm = DecoratorForm::HashBracket },
     { .lang = Lang::Swift, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::ObjC, .noNestedNamedFunctions = true, .transitiveIncludes = true, .staticLinkage = true, .fileEdges = FileEdges::Resolved,
-      .qualifierNamesScope = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily,
+      .qualifierNamesScope = true, .outOfLineMembers = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily,
       .lexicalStdQualifier = true, .templateArgumentLists = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kObjCSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
     { .lang = Lang::Markdown, .notCode = true, .linkSections = true, .fileEdges = FileEdges::NotApplicable, .defectScan = DefectScan::Markdown },
     { .lang = Lang::JavaScript, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,

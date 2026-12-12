@@ -19,6 +19,8 @@
 #include "model.h"
 #include "mention.h"   // kMentionTopGapStep / kMentionMaxSymbolsPerFile — the ONE slot-ladder vocabulary
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <string_view>
 #include <vector>
@@ -207,9 +209,10 @@ inline std::pair<std::size_t, std::size_t> filePriorParams()
 }
 
 // Returns true if any score changed. Deterministic: the pool is summed in (score desc, id asc) order.
-// `named` (id ascending): symbols the task names directly (mention.h MentionBoostInfo::namedSymbols). Each one in the window
-// gains the MAXIMUM (pct% of the top score), so the prior never sinks a named symbol below a row it led: "what calls D.step"
-// keeps D.step above Base.step however much Base's file pools (forselfhookcheck K1).
+// `named` (id ascending): symbols the task names directly (mention.h MentionBoostInfo::namedSymbols). A named symbol in the
+// window ends just above the best row it led, if its own gain would leave it below one — so the prior never sinks it under a row
+// it led ("what calls D.step" keeps D.step above Base.step however much Base's file pools, forselfhookcheck K1) and never lifts
+// it over a row it trailed. Its gain stays within pct% of the top score: every row it led gained no more.
 inline bool applyFileEvidencePrior( const IngestResult& ing, std::vector<float>& lensRank, std::size_t topM, std::size_t pct,
                                     const std::vector<NodeId>& named = {} )
 {
@@ -252,10 +255,17 @@ inline bool applyFileEvidencePrior( const IngestResult& ing, std::vector<float>&
         return false;
     }
     const float unit = ( float( pct ) / 100.0f ) * lensRank[ lead[0] ] / norm;
-    for( const std::uint32_t id : lead )
+    // bottom-up over the window (score desc, id asc): `floor` is the best final score of any row the current one leads. A named
+    // row ends at least there — just enough to keep every lead it had, never a lead it did not (`builtins.int` in an issue's
+    // pasted output must not jump the class over rows it trailed).
+    float floor = -std::numeric_limits<float>::infinity();
+    for( std::size_t k = lead.size(); k-- > 0; )
     {
-        const bool isNamed = std::binary_search( named.begin(), named.end(), NodeId( id ) );
-        lensRank[id] += unit * ( isNamed ? norm : pooled[ ing.symbols[id].fileId ] );
+        const std::uint32_t id    = lead[k];
+        const float         own   = lensRank[id] + unit * pooled[ ing.symbols[id].fileId ];
+        const bool          isNamed = std::binary_search( named.begin(), named.end(), NodeId( id ) );
+        lensRank[id]              = isNamed && own <= floor ? std::nextafter( floor, std::numeric_limits<float>::infinity() ) : own;
+        floor                     = std::max( floor, lensRank[id] );
     }
     return true;
 }

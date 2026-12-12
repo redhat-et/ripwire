@@ -175,7 +175,8 @@ inline std::uint32_t applyInFileLift( const IngestResult& ing, std::vector<float
 // A member is a function or method of the same file that lies inside the type's own byte span, or (languages whose
 // methods are written outside the type body) whose scope is the type's name — in the type's own file, or in a file of
 // the same language that shares its stem or its directory (C++'s build.h/build.cc and include/X.hpp/src/X.cpp, a Go
-// package's other files), where an out-of-line definition lives. Only a member that owns a body rises: a header
+// package's other files), where an out-of-line definition lives — in a language that writes them (LangFacts::outOfLineMembers;
+// a Python class in a sibling file that shares the name is another class). Only a member that owns a body rises: a header
 // declaration is not where the code is. A constructor or destructor (named for the type) never rises: its only
 // lexical evidence is the type's own name, which already placed the type row.
 // RIPWIRE_CLSMEM="<seeds>,<members>" overrides the default; RIPWIRE_CLSMEM=0 turns it off.
@@ -249,7 +250,12 @@ inline void collectTypeMembers( const IngestResult& ing, const std::vector<float
             members.push_back( m );
         }
     }
-    // out-of-line definitions in the type's partner files (same language, same stem or same directory)
+    // out-of-line definitions in the type's partner files (same language, same stem or same directory) — only where the language
+    // writes methods outside the type body; elsewhere a sibling file's same-named class is another class
+    if( !langFacts( cls.lang ).outOfLineMembers )
+    {
+        return;
+    }
     for( NodeId m = 0; m < N; ++m )
     {
         const Symbol& s = ing.symbols[m];
