@@ -60,8 +60,11 @@ top3(){ tr '<' '\n' < "$1" | grep -E '^cand r="[123]" ' | grep -c "$2"; }
 Q_A="splits modules cleanly"
 # (a) isolates the STEM lever: the noise files' basenames (modules.js, results.js) carry query-A words by construction, so the
 # basename field the code lens now scores by default (lexical.h kForBasenameFieldW, LP1) is pinned off on both sides
-run env RIPWIRE_QSTEM=1 RIPWIRE_BASENAME_W=0 "$BIN" "$REPO" --for="$Q_A" --format=candidates > "$TMP/a_on.xml" 2>/dev/null
-run env RIPWIRE_QSTEM=0 RIPWIRE_BASENAME_W=0 "$BIN" "$REPO" --for="$Q_A" --format=candidates > "$TMP/a_off.xml" 2>/dev/null
+# ISOLATION (sprint073r4): for the same reason the stem-token anchor (src/mention.h rule (f), default on) is pinned off on both
+# sides — it is the other basename lever: the task word "modules" folds to modules.js's stem, so it lifts that noise file's rows
+# (cleanlyKept to r=3) over the target. With it on the fixture measures two basename routes, not the query-stem one.
+run env RIPWIRE_QSTEM=1 RIPWIRE_BASENAME_W=0 RIPWIRE_STEMTOK=0 "$BIN" "$REPO" --for="$Q_A" --format=candidates > "$TMP/a_on.xml" 2>/dev/null
+run env RIPWIRE_QSTEM=0 RIPWIRE_BASENAME_W=0 RIPWIRE_STEMTOK=0 "$BIN" "$REPO" --for="$Q_A" --format=candidates > "$TMP/a_off.xml" 2>/dev/null
 [ "$(top3 "$TMP/a_on.xml" SplitChunksPlugin)" -ge 1 ] \
     && ok "(a) QSTEM=1: 'splits' stem-reaches SplitChunksPlugin into candidates top-3" \
     || no "(a) QSTEM=1: SplitChunksPlugin not in top-3 for '$Q_A'"
@@ -71,8 +74,11 @@ run env RIPWIRE_QSTEM=0 RIPWIRE_BASENAME_W=0 "$BIN" "$REPO" --for="$Q_A" --forma
 
 # ── (b) basename field: the basename is the ONLY route to the file ──────────────────────────────
 Q_B="where are results kept in the cache store"
-run env RIPWIRE_BASENAME_W=3 "$BIN" "$REPO" --for="$Q_B" --format=candidates > "$TMP/b_on.xml" 2>/dev/null
-run env RIPWIRE_BASENAME_W=0 "$BIN" "$REPO" --for="$Q_B" --format=candidates > "$TMP/b_off.xml" 2>/dev/null
+# ISOLATION (sprint073r4): the stem-token anchor (src/mention.h rule (f), default on) reads the adjacent task words "cache store"
+# as cache_store.js's folded stem and lifts put/take with the basename field at 0, so the control would measure that lever, not
+# this one. Both sides run with it off; (c) below keeps both basename routes armed together.
+run env RIPWIRE_BASENAME_W=3 RIPWIRE_STEMTOK=0 "$BIN" "$REPO" --for="$Q_B" --format=candidates > "$TMP/b_on.xml" 2>/dev/null
+run env RIPWIRE_BASENAME_W=0 RIPWIRE_STEMTOK=0 "$BIN" "$REPO" --for="$Q_B" --format=candidates > "$TMP/b_off.xml" 2>/dev/null
 [ "$(top3 "$TMP/b_on.xml" cache_store)" -ge 1 ] \
     && ok "(b) BASENAME_W=3: basename-only concept surfaces top-3" \
     || no "(b) BASENAME_W=3: cache_store.js absent from top-3 for '$Q_B'"

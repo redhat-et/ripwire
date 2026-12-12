@@ -49,6 +49,12 @@ export RIPWIRE_NO_CORE_LEGEND=1
 # one CDATA (lossless; test/rowlinescheck.sh pins it: (L1) decodes the answer back to this element form byte for byte). This gate
 # reads those rows as elements for another rule, so the line form is off here.
 export RIPWIRE_NO_ROWLINES=1
+# ISOLATION (sprint073r4): the file-evidence prior (src/filepool.h, default on, conceptual route) pools cfg.cc's 18 matching rows
+# and lifts every one of them by the same amount, so cfg.h's two documented prototypes fall from r9/r10 past rank 10, where
+# SIBLING-DEMOTE claims them before DECL-TWIN can — (d) then finds no decl-twin pointer and every arm that needs one is vacuous.
+# That is the prior's designed file order, not a dialect disagreement; this gate pins that the two pointer rules read the same in
+# every dialect, so it runs on the fixture's pre-prior order. The CLI, MCP and --json runs all inherit the same switch.
+export RIPWIRE_NO_FILE_PRIOR=1
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
