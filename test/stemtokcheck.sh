@@ -127,9 +127,9 @@ if printf '%s' "$top3" | grep -q 'p="config.py"' && ! printf '%s' "$OFFTOP" | gr
 else ok "C2: a common word does not lift its file into the top 3"; fi
 
 A="$( cands "[GoPlay] download of a broken video fails" )"; B="$( cands "[GoPlay] download of a broken video fails" )"
-[ "$A" = "$B" ] && ok "X1: deterministic" || no "X1: two runs differ"
+if [ "$A" = "$B" ]; then ok "X1: deterministic"; else no "X1: two runs differ"; fi
 if command -v xmllint >/dev/null 2>&1; then
-    printf '%s' "$A" | xmllint --noout - 2>/dev/null && ok "X2: well-formed XML" || no "X2: not well-formed"
+    if printf '%s' "$A" | xmllint --noout - 2>/dev/null; then ok "X2: well-formed XML"; else no "X2: not well-formed"; fi
 fi
 
 [ "$fail" = 0 ] && echo "stemtokcheck: ALL PASS" || echo "stemtokcheck: FAILURES"

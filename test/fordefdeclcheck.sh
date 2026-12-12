@@ -197,7 +197,7 @@ fi
 # A3 [P]
 NOTE_ON="$( "$BIN" "$TMP/cpp" --for="$Q" --no-cache 2>/dev/null | grep -c '\[definition-declaration lift: raised 2 symbols in 1 source file' )"
 NOTE_OFF="$( RIPWIRE_DEFDECL=0 "$BIN" "$TMP/cpp" --for="$Q" --no-cache 2>/dev/null | grep -c '\[definition-declaration lift:' )"
-[ "$NOTE_ON" -ge 1 ] && [ "$NOTE_OFF" -eq 0 ] && ok "A3 note on, absent off" || no "A3 note on=$NOTE_ON off=$NOTE_OFF"
+if [ "$NOTE_ON" -ge 1 ] && [ "$NOTE_OFF" -eq 0 ]; then ok "A3 note on, absent off"; else no "A3 note on=$NOTE_ON off=$NOTE_OFF"; fi
 
 # B1 [G] the rows the pass did not raise: same relative order, same score
 b1(){ # b1 LABEL ON OFF
@@ -225,18 +225,18 @@ done
 # B5 [G] the name-exact route
 NE_ON="$( "$BIN" "$TMP/cpp" --for=rebuildAtlas --no-cache 2>/dev/null )"; NE_OFF="$( RIPWIRE_DEFDECL=0 "$BIN" "$TMP/cpp" --for=rebuildAtlas --no-cache 2>/dev/null )"
 grep -q 'route="name-exact\|name-exact' <<<"$NE_ON" || no "B5 premise: --for=rebuildAtlas did not take the name-exact route"
-[ -n "$NE_ON" ] && [ "$NE_ON" = "$NE_OFF" ] && ok "B5 name-exact route byte-identical" || no "B5 name-exact route differs"
+if [ -n "$NE_ON" ] && [ "$NE_ON" = "$NE_OFF" ]; then ok "B5 name-exact route byte-identical"; else no "B5 name-exact route differs"; fi
 # B6 [G] non-C-family trees
 for tree in ts py; do
     A="$( "$BIN" "$TMP/$tree" --for="$Q" --no-cache 2>/dev/null )"; B="$( RIPWIRE_DEFDECL=0 "$BIN" "$TMP/$tree" --for="$Q" --no-cache 2>/dev/null )"
     C="$( cands "$tree" )"; D="$( cands "$tree" RIPWIRE_DEFDECL=0 )"
-    [ -n "$A" ] && [ "$A" = "$B" ] && [ -n "$C" ] && [ "$C" = "$D" ] && ok "B6 $tree tree byte-identical (bundle and candidates)" || no "B6 $tree tree differs"
+    if [ -n "$A" ] && [ "$A" = "$B" ] && [ -n "$C" ] && [ "$C" = "$D" ]; then ok "B6 $tree tree byte-identical (bundle and candidates)"; else no "B6 $tree tree differs"; fi
 done
 
 A="$( "$BIN" "$TMP/cpp" --for="$Q" --no-cache 2>/dev/null )"; B="$( "$BIN" "$TMP/cpp" --for="$Q" --no-cache 2>/dev/null )"
-[ -n "$A" ] && [ "$A" = "$B" ] && ok "X1 deterministic" || no "X1 two runs differ"
+if [ -n "$A" ] && [ "$A" = "$B" ]; then ok "X1 deterministic"; else no "X1 two runs differ"; fi
 if command -v xmllint >/dev/null 2>&1; then
-    xmllint --noout - <<<"$A" 2>/dev/null && ok "X2 well-formed" || no "X2 xmllint rejects the answer"
+    if xmllint --noout - <<<"$A" 2>/dev/null; then ok "X2 well-formed"; else no "X2 xmllint rejects the answer"; fi
 fi
 [ "$fail" -eq 0 ] && echo "fordefdeclcheck: ALL PASS" || echo "fordefdeclcheck: FAIL"
 exit "$fail"

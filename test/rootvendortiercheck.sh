@@ -93,7 +93,10 @@ cands(){   # $1 out, $2 tree, $3 off(0|1), rest: extra args
   local out="$1" tree="$2" off="$3"; shift 3
   if [ "$off" = 1 ]; then RIPWIRE_NO_VENDOR_TIER=1 "$BIN" "$tree" --no-cache "$@" --format=candidates --top-k=200 >"$out.xml" 2>"$out.err"
   else "$BIN" "$tree" --no-cache "$@" --format=candidates --top-k=200 >"$out.xml" 2>"$out.err"; fi
-  echo "$?" >"$out.rc"
+  local rc=$?
+  echo "$rc" >"$out.rc"
+  # a refused export would read as "no rows": name the refusal instead of letting a presence guard guess at it
+  [ "$rc" -eq 0 ] || no "candidates export of $tree (vendor tier off=$off) exited $rc: $( head -c 200 "$out.err" )"
   tr '>' '\n' <"$out.xml" | grep -o 'r="[0-9]*" s="[0-9.e+-]*" n="[^"]*" id="[^"]*" k="[^"]*" p="[^"]*"' \
     | sed -E 's/r="([0-9]*)" s="([^"]*)" n="([^"]*)" id="[^"]*" k="[^"]*" p="([^"]*)"/\1 \2 \3 \4/' >"$out"
 }
