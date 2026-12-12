@@ -263,3 +263,35 @@ kLookupCapBytes	pending:B43 disclosed elsewhere: a lookup page 1 over the class 
 kExploratoryCapBytes	pending:B43 disclosed elsewhere: an exploratory page 1 over the class cap degrades (core legend, bodies) and is cut at a row boundary onto page 2 behind the root's next= and budget_bytes= (forpages.h); the cap is read through classCapBytes, so the lint finds no cap site to tie (EXPLORE-CAP-BUILD)
 kQdVerdictContractCap	pending:DONE-VERDICT the verdict checks the first 8 changed public signatures only (qdBrokenContracts): a wider change reads contract_changes=8 and no attribute says more were skipped; stated in docs/LIMITS.md
 kAckHintIds	none:ACK-ONLY-DISCOVERY stderr hint, not an answer: past 3 gating ids no hint line is printed and the report itself (stdout, the gating line) is unchanged
+# sprint073 --for ranking passes (2026-12-12), read by hand. None of these passes drops or adds an answer row: each re-scores or
+# permutes the ranked list (the page cut that follows is disclosed by page= pages= withheld_bytes= next=) and each says in a header
+# note when it moved something (classMemberLiftNote, inFileLiftNote, classRowsNote, multiGoldNote, the graph-pull and literal-anchor
+# notes). So the knob range checks and the lift-count bounds are `none`. The three bounds that silently skip part of the TASK's own
+# evidence (anchors, line spans and literal runs past a count) are `pending`: no answer row is cut, but nothing says evidence went unread.
+kClassMemberMaxMembers	none:the range check of the RIPWIRE_CLSMEM members field (1-8): an out-of-range value is reported on stderr and turns the class-member lift off, never clamped; a lift that ran re-scores rows (classMemberLiftNote says so), no row is cut
+kClassMemberMaxSeeds	none:the range check of the RIPWIRE_CLSMEM seeds field (1-40): an out-of-range value is reported on stderr and turns the class-member lift off, never clamped; no row is cut
+kClassRowsMaxWindow	none:the range check of the RIPWIRE_CLASSROWS window (1-40): out of range is reported on stderr and the pass is off; the pass permutes the head (no row dropped or added, forclassrows.h contract) and classRowsNote says so
+kClassRowsScan	none:the candidate scope of the class-rows head permutation: a container whose best member ranks past the best 2000 positive rows finds no replacement and keeps its slot; no row is dropped or added (forclassrows.h contract)
+kGraphPullMaxPct	none:the per-field ceiling of the RIPWIRE_GRAPH_PULL override (each percent field at most 1000): a rejected override is reported on stderr and the built-in values run; no answer row is cut
+kGraphPullMaxSeeds	none:the range check of RIPWIRE_GRAPH_PULL's seeds field (1-10): a rejected override is reported on stderr and the built-in values run; no answer row is cut
+kGraphPullMaxSiblings	none:a coupling-evidence threshold of the graph pull: a base with more than 32 implementor files couples none of them to each other (evidence too broad to mean anything); it changes which file is placed, cuts no row
+kInFileMaxFiles	none:the range check of RIPWIRE_INFILE files (1-20; the stage is off by default): out of range is reported on stderr and the lift is off, never clamped; no row is cut
+kInFileMaxRows	none:the range check of RIPWIRE_INFILE rows (1-8): out of range is reported on stderr and the lift is off, never clamped; no row is cut
+kLineAnchorMaxAnchors	pending:B43 evidence read bound, silent: `path#L..` / `path:N` marks past the 16th in the task are not read and lift nothing; every answer row is still emitted (the lift only re-scores), but no attribute says marks went unread; not audited for fires
+kLineAnchorMaxLifts	none:a lift-count bound: at most 6 definitions are raised by line marks, and the literal-anchor note states how many were; unlifted rows keep their own score, no row is cut
+kLineAnchorMaxPerAnchor	none:a lift-count bound: at most 3 definitions per line mark are raised (the note counts the lifts); the rest keep their own score, no row is cut
+kLineAnchorMaxSpan	pending:B43 evidence read bound, silent: a linked line range longer than 400 lines is read as its first 400, so a definition past them is not lifted; no row is cut, no attribute says the range was shortened; not audited for fires
+kLitRankMaxLifts	none:a lift-count bound: at most 4 definitions are raised by quoted-message runs, and the literal-anchor note states how many were; no row is cut
+kLitRankMaxOwners	none:a shape test, not a cut: a run whose source sites sit in more than 3 definitions is prose, not one message, and lifts nothing (forliteralrank.h header)
+kLitRankMaxPatterns	pending:B43 evidence read bound, silent: quoted runs past the 6 longest (and windows past 6) are not scanned and lift nothing; no row is cut, no attribute says runs went unscanned; not audited for fires
+kLitRankMaxRawHits	none:a shape test, not a cut: a run with more than 64 sites corpus-wide is prose and lifts nothing
+kLitRankMaxSites	none:a shape test, not a cut: a run with more than 6 SOURCE sites is prose and lifts nothing
+kLitRankMaxSpan	none:a shape test of the quote reader: a quoted span longer than 400 bytes is a pasted block, not a message, and is not read as one quote; no row is cut
+kMultiGoldMaxRows	none:the range check of RIPWIRE_MULTIGOLD rows (2-10): a malformed or out-of-range value is reported on stderr and the pass is off; the pass places rows below the top file's best row (a permutation, multiGoldNote says so), no row is cut
+kMultiGoldMaxWindow	none:the range check of RIPWIRE_MULTIGOLD's window and min-close fields (at most 200): a malformed or out-of-range value is reported on stderr and the pass is off; no row is cut
+kRowSignalDeepFile	none:a rank threshold of the row-signal swap, not a cut: a function row in a file ranked this deep or lower may yield its slot; the swap re-hands the window's own scores (no row leaves the window, rowSignalNote says so)
+kRowSignalMaxChars	none:the per-field ceiling of the RIPWIRE_ROWSIGNAL override: a rejected override is reported on stderr and the built-in values run, never clamped; no row is cut
+kRowSignalMaxWindow	none:the range check of RIPWIRE_ROWSIGNAL's window field (11-200): a rejected override is reported on stderr and the built-in values run; no row is cut
+kRowSignalSlots	none:the slot count the row-signal swap reads (the top 10): rows trade places inside the window, scores re-handed in the new order, no row added or dropped; rowSignalNote names the slot count when it fires
+kTraceFrameMaxFrames	pending:B43 evidence read bound, silent: at most 32 frames of each spelling are read from the task, from the TEXT's start; a CPython traceback prints its innermost frame LAST, so on a traceback deeper than 32 frames the innermost ones go unread and are not lifted; no row is cut, no attribute says so; not audited for fires
+kTraceFrameMaxLifts	none:a lift-count bound: at most 3 innermost in-corpus frames are lifted, and the literal-anchor note states how many were; no row is cut
