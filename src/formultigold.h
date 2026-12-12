@@ -66,11 +66,16 @@ inline MultiGoldParams multiGoldParamsParse( std::string_view s )
     return { std::uint32_t( rows ), std::uint32_t( window ), std::uint32_t( closePct ), std::uint32_t( minClose ) };
 }
 
-// Unset or "0": off. Anything else that does not parse is reported (config feedback, every build flavour) and is off.
+// The built-in default, measured on R2-TUNE (243 LocBench issues, round-2 sprint 2026-12-11): fn@10 +8/-0, every file metric
+// unchanged. Turned on at round-2 integration; the 300-byte task floor below keeps short agent queries byte-identical.
+inline constexpr std::string_view kMultiGoldDefault = "8,50,75,3";
+
+// Unset: the built-in default above. "0": off. Anything else that does not parse is reported (config feedback, every build
+// flavour) and is off.
 inline MultiGoldParams multiGoldParams()
 {
     const char* const      env   = std::getenv( "RIPWIRE_MULTIGOLD" );
-    const std::string_view value = env ? std::string_view( env ) : std::string_view( "0" );
+    const std::string_view value = env ? std::string_view( env ) : kMultiGoldDefault;
     const MultiGoldParams  p     = value == "0" ? MultiGoldParams{} : multiGoldParamsParse( value );
     if( p.rows == 0 && value != "0" )
     {

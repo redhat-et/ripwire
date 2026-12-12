@@ -27,6 +27,7 @@
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
 #include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
 #include "formultigold.h" // MULTI-GOLD: a top file with several close definitions leads the list with them (RIPWIRE_MULTIGOLD)
+#include "forclassrows.h"   // CLASS ROWS: a container row in the head yields its slot (RIPWIRE_CLASSROWS, off by default)
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
 #include "formembers.h" // member-names: mem= on the shown owner rows of a compact-route answer
 #include "forslots.h"   // FOR-SLOTS: slots= on the shown initializer rows of a compact-route answer
@@ -196,7 +197,8 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     const bool        compactRoute = routeOn && compactCandidate && rc.which == LexMode::SubtokenBody;
     // NAME-PROSE FUSION (rankfusion.h): off unless the routed ranker is the prose one and the task is long prose spelling code-like
     // tokens. The blend reads every named symbol's prose score, so a fused task scores exhaustively (no MaxScore pruning) below.
-    const NameProseFusion fusion = ( routeOn && rc.which == LexMode::SubtokenBody ) ? nameProseFusionFor( task ) : NameProseFusion{};
+    const bool            proseRoute = routeOn && rc.which == LexMode::SubtokenBody;
+    const NameProseFusion fusion = proseRoute ? nameProseFusionFor( task ) : NameProseFusion{};
 
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
@@ -204,12 +206,16 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     // it is a full-distribution consumer like --adaptive and --anchor. Routed path only.
     const rw::InFileLiftParams  inFile   = routeOn ? rw::inFileParams() : rw::InFileLiftParams{};
     const rw::ClassMemberParams clsMembers = routeOn ? rw::classMemberParams() : rw::ClassMemberParams{};
+    // CLASS ROWS (forclassrows.h): reads replacements far below the head, so a full-distribution consumer. Subtoken+body route,
+    // long tasks only; OFF unless RIPWIRE_CLASSROWS parses.
+    const rw::ClassRowsParams   classRowsEnv = proseRoute ? rw::classRowsParams() : rw::ClassRowsParams{};
+    const rw::ClassRowsParams   classRows    = task.size() >= classRowsEnv.minChars ? classRowsEnv : rw::ClassRowsParams{};
     // GRAPH PULL multiplies scores below the head, so it is a full-distribution consumer too (a pruned score is not the symbol's score)
     const bool        graphPull    = routeOn && rw::graphPullOn();
     // MULTI-GOLD (formultigold.h) reads every row's lexical score in its window, so it scores exhaustively too. OFF unless the env sets it.
     const rw::MultiGoldParams multiGold = routeOn ? rw::multiGoldParams() : rw::MultiGoldParams{};
     if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution && inFile.files == 0 && clsMembers.seeds == 0 && !fusion.on()
-        && !graphPull && multiGold.rows == 0 )
+        && !graphPull && multiGold.rows == 0 && !classRows.on() )
     {
         forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
                                    : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
@@ -513,10 +519,16 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
         }
     }
     // MULTI-GOLD (formultigold.h): when the top file holds several definitions about as close to the task as anything, its next
-    // function rows lead the list directly below its best row. Last, so it reads the fully-resolved order. Routed path only; OFF by default.
+    // function rows lead the list directly below its best row. Last, so it reads the fully-resolved order. Routed path only; ON by default (RIPWIRE_MULTIGOLD=0 turns it off).
     if( multiGold.rows > 0 && rw::multiGoldTaskLongEnough( task ) )
     {
         out.mentionNote += rw::multiGoldNote( rw::applyMultiGold( ing, multiGoldLex, lensRank, multiGold ), multiGold );
+    }
+    // CLASS ROWS (forclassrows.h): runs LAST, on the final order — a container row in the head yields its slot to a definition
+    // of the same file and stays in the answer just below the head; file order unchanged; disclosed in the note when it fires.
+    if( classRows.on() )
+    {
+        out.mentionNote += rw::classRowsNote( rw::applyClassRows( ing, lensRank, classRows ), classRows );
     }
     return out;
 }
