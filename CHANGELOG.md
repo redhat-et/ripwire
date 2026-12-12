@@ -19,6 +19,507 @@ Entries for the next release are files under [`changelog.d/`](changelog.d/README
 stays this one paragraph. At release, the step in CONTRIBUTING.md ("Cutting a release") folds the files in
 under the new version's heading.
 
+## [0.7.2] — 2026-12-12
+
+**ripwire 0.7.2 is about large repositories in daily use: more of their true call graph, smaller caches and more warm answers on them, and a quality gate that says whether a change is done.** It draws call edges that were missing or wrong in Go, Python and TypeScript, and from Python into the C++ that PyTorch projects register. On large repositories the parse cache is about a third of its old size (openclaw 974.0 MB to 342.9 MB), and more calls are answered from a warm snapshot: two repositories indexed together, a different PATH or working directory, and every verb sharing one snapshot. A dirty-tree `--quality-delta` opens with one `<verdict>` row (`block`, `warn` or `pass`) and the one follow-up call to make, and the quality gate gains two kinds, `super-linear` and `perf-shape`. The numbers below are per answer or per run. The one session-level measurement in this release is the session-start entry below, a 12-task slice. No release-against-release timing table was re-run for 0.7.2, and the README's comparison tables were measured on 0.7.1.
+
+Seven pull requests merged on main since 0.7.1 (#1011 to #1030). Four of them are landing trains (#1011, #1018, #1023, #1030), and they carried the lanes behind the entries below and five community pull requests (#969, #994, #532, #596, #495). What a user sees (each entry below states its own measurement and its floors):
+
+- **More of the true call graph.**
+  - Go: a call on an interface-typed receiver reaches the interface's method and every in-tree implementor whose method set matches. An embedded type promotes only the methods of the type the embed names, not a namesake's in another package. Package imports are file edges, a `doc.go` included (llm-d-inference-scheduler: 27,180 import edges, up from 12).
+  - Python: a property read is a call of its getter, and a bare `raise Cls` constructs `Cls`. A method call on a call's result binds through the return annotation (vllm + vllm-omni: about 1.5 k declined calls gain a proven edge, and about 1.05 k split calls bind one target). `@overload` stubs are not call targets. A `torch.ops.<ns>.<op>()` call binds to its C++ `TORCH_LIBRARY` registration.
+  - TypeScript/JavaScript: a call through an ES import of an outside package no longer binds to an in-repo namesake (openclaw: `--callers` on an in-repo `resolve` 636 callers to 93), and import pins follow relative re-export chains.
+  - Smali (`.smali`) is indexed (#596). `--impact` no longer says it covered everything when its walk passes a function stored in a table (#1027).
+- **Large repositories.**
+  - The parse cache uses a compact row encoding, the same for every language: openclaw 974.0 MB to 342.9 MB (-64.8 %), answers byte-identical.
+  - Two roots indexed together (`ripwire A B`) keep one warm snapshot: on vllm-omni beside vllm, a repeated `--callers` went from 10.6-12.2 s to 1.4-1.5 s, and its peak from 1.4 GiB to 540 MiB. A run under a different PATH or from another directory reuses the warm snapshot: on a 66k-file repository, 33-93 s became 6-15 s. One snapshot serves every verb, and a warm Python `--for` no longer rebuilds two whole-corpus import tables.
+  - A minified line in a code file is judged line by line, and only that line's facts are left out. The parse pool sizes itself from free memory. A frameless `--from-trace` paste on llvm-project peaks at 1.87 GiB instead of 2.98 GiB.
+  - `--html` maps every directory, file and symbol of the repository, and every symbol is searchable: all 2.12 M call edges of openclaw fit in 21.6 MB.
+- **Quality-delta (`--quality-delta`).**
+  - On a dirty working tree, the answer opens with `<verdict>`. It folds in the edit check of each changed public signature and the test gate over the same hunks, and names one `next=` call.
+  - `super-linear` is the fifteenth kind (C and C++, report-only), and `perf-shape` the sixteenth (a hint row for a new call to a deprecated in-repo symbol). In a changed C++ function, `npos-wrap` and `unsigned-wrap` gate unsigned arithmetic that wraps. `silent-cap` is report-only, and `debug-leftover` is a placeholder facet. A renamed block copied into a larger function is a clone (`type="block"`).
+  - `<deps>` states a change's dependency additions, removals, downgrades and loosenings, and it never gates. Stale-ack rows fold when there are regressions too, and in `--json`: a 5-commit range answer on this repository went from 25.7 KB to 6.0 KB. When a few symbols gate, the answer prints the narrow `--ack-only` command (#1027).
+  - Fewer rows that say something the code does not do: docstrings are not code lines, a decorated family of thin forwarders does not gate, a re-indent is not a rewrite where whitespace carries no meaning, and a block the baseline shared no longer hides a whole-function copy.
+- **The text an agent reads.**
+  - `--legend=full` no longer lifts the page-1 class cap. The 22 real agent calls that added it had page-1 answers at a median of 19,579 B; re-run, they serve a median of 9,981 B, each byte-identical to the call without the flag.
+  - Claude Code sessions start with less ripwire text: 8 skills listed instead of 16, and the workflow hook leaves out the lines the CLAUDE.md block already says. On a 12-task L4 slice (2 runs each), the cost per solved task was 0.84x of 0.7.1's (90 % CI 0.72-0.95), with the same success (24 of 24). The prompt route hook answers in about 1-2 s instead of timing out, and the router and meter default to the `treatment` arm again.
+  - A `--for` literal anchor lists the file and line of a few doc, test and comment hits (#994). `--legend=last` works on every XML verb. A field note whose target changed since its commit says `stale="1"`. `--merge-scout` reports a contract break between two branches that merge clean. `--from-trace` reads a frameless log or exception line. `RIPWIRE_CACHE_DIR` and three eviction limits configure the cache (#532).
+
+Thanks to @k0d3r1s (literal-hit locations: #994), @LetMeSleep8h (the cache directory and eviction limits: #532), @muayyad-alsadi (Smali, and the Go report behind the narrow ack hint and the `--impact` value-ref stop: #596, #1027), @pt-act (the leaf `lang.h` with the `preprocessorDefine` column, and the tags.scm header refresh: #969, #1022), @csy20 (the tree-sitter-zig pin measurement toward Zig: #495), @WingedGuardian (the cache-location report: #303) and @wgordon17 (the multi-module Go report: #999).
+
+<!-- release-notes-end -->
+
+### Added — Configurable cache directory and eviction limits (#532, thanks @LetMeSleep8h)
+
+Set `RIPWIRE_CACHE_DIR` to an existing absolute directory and the index caches go in its private `ripwire/` subdirectory, for a constrained volume. `RIPWIRE_CACHE_MAX_BYTES` (bytes or a K/M/G suffix), `RIPWIRE_CACHE_MAX_AGE_DAYS` and `RIPWIRE_CACHE_MAX_BLOBS` lower or raise the eviction limits (defaults 2 GiB, 30 days, 4,096 blobs); an invalid limit is reported on stderr and the default is used. `ripwire . --doctor` shows the directory, where it came from and the active limits. It answers the cache-location report (thanks @WingedGuardian, #303).
+
+### Added — Locations for literal hits in docs, tests and comments (#994, thanks @k0d3r1s)
+
+When a literal anchor finds a few doc, test or comment hits, it lists their file paths and line numbers. Larger sets retain the counts and the grep pointer. Add `--grep-in=any` to that command to include all hit tiers. This closes the request in #936.
+
+### Fixed — `--quality-delta` prints the narrow ack when one or a few symbols gate (#1027, thanks @muayyad-alsadi)
+
+`--quality-ack` accepts every finding on screen, so accepting one deliberate change could accept the rest; `--ack-only` narrows it but was easy to miss. When `--quality-delta` exits 2 and its gating findings name at most 3 symbols, it now prints, on stderr after the gating line, the command that accepts only those: `ripwire: to accept only these, not the whole report: --quality-ack="<reason>" --ack-only=<ids>`. The `--quality-ack` help line names `--ack-only` too. Output is unchanged when nothing gates or when more symbols gate. No line is printed when one of those ids would also select another finding on screen (`--ack-only` matches by substring, so `f0` also selects `f01`), and a list holding a shell metacharacter (a C++ `operator()`) is printed in single quotes.
+
+### Changed — the warm snapshot survives a different PATH or working directory
+
+A run whose PATH differs (a virtualenv `activate`, an agent harness that prepends its own directory) now reuses the
+warm snapshot when git and markitdown resolve to the same files, and so does the same absolute root run from another directory. Before, each
+variant rebuilt the model and the graph and kept its own copy of the snapshot: on a 66k-file repository a `--callers`
+in such a variant took 33-93 s and left another 308 MB file in the cache directory; it now takes 6-15 s and shares the
+one file. Changing which git or markitdown runs (another PATH entry, an upgrade in place) still rebuilds, as does a different
+spelling of the root (`.` against `repo` against `/abs/repo`), because ripwire prints paths as you typed the root.
+
+### Fixed — continuation and window fixes from the 0.7.1 review (#1009)
+
+- An exploratory `--for` page 1 no longer says `deferred="qs"` without a page 2. When the question-sites block was the only thing over the page cap, page 1 dropped the block and named a page no `next=` served. The block now stays on page 1 and the rows page instead.
+- `--expand --compress` no longer windows a long body. A block comment that opened before an elided gap and closed inside it made the compressor delete the gap marker and the kept lines after it. The compressed body is served whole, as it was before windowing.
+- A windowed `--expand` body's compact legend no longer also carries the byte-budget `truncated=` reading. The `win=` reading gives the cause.
+- `full_next=` on an `--expand … --offset=K` page keeps `--offset=K`, so it serves only the definitions that page skipped past.
+- `--impact`'s `rows_next=` keeps the crawl-scope flags (`--exclude`, `--ignore-tests`, `--no-ignore`, `--max-file-size`), so a pasted call indexes the same files.
+- `--dump-graph` reports `lang: "objc"` for a `.h` parsed as Objective-C.
+- Clojure metrics: a `clojure.core/let`-style qualified binding form and `when-first` bind their names, so a control macro they shadow is no longer counted as a decision.
+- The MCP `replace_symbol_body` description says it refuses a concurrent write it DETECTS, and names the gap it cannot see.
+
+### Added — `--quality-delta` states a change's dependency additions, removals, downgrades and loosenings
+
+A diff that changes a manifest now gets a `<deps>` section: one `<dep>` per change (the first 20; `more=` counts the rest), with the manifest line
+(`p=`), the package, its version text before and after, and the table it sits in. It reads package.json,
+Cargo.toml, pyproject.toml (PEP 621 and Poetry), requirements*.txt, go.mod and CMakeLists.txt (`find_package`,
+`FetchContent_Declare` `GIT_TAG`); lockfiles are not read. A package one manifest declares twice (in `dependencies`
+and `devDependencies`, or in a target-specific Cargo table) is compared at its first declaration only. A downgrade is a range whose lowest admitted version
+fell; a loosen is a floor dropped, or a ceiling raised over the same floor; an upgrade or a tightening prints
+nothing. An add points at what the tree already has: `in_tree=` when the package is this repo's own,
+`declared_in=` when another manifest here already declares it. The section is a statement of fact: never a
+row, never in `regressions=`, never gating; the exit code is unchanged, and a diff that changes no manifest
+prints the same bytes as before. Checked in the range form on real history: over 46 manifest-changing commits
+of semantic-router and 17 of ripwire's, no printed fact was wrong (each matched a hand-checked reading of its
+diff). Across 350 recorded agent sessions no diff touched a manifest, so the section mostly speaks on human and
+dependency-bot changes.
+
+### Added — `--quality-delta` on a dirty working tree opens with one `<verdict>` row: is the change done
+
+- `block`: something gates. The row carries `gating=` and `first=`, the first gating row.
+- `warn` or `pass`: the row folds in the edit check of each changed public signature (`contract_changes=`, `broken_callers=`, at most 8) and the test gate over the same hunks (`tests=`, `untested=`). `next=` is the one follow-up call: the edit check of the first broken contract, else the first test's run command, else `--test-gate`. A partial answer reads `warn`. A contract change the verdict did not check is never `pass`.
+
+Exit codes are unchanged. There is no verdict row on a clean tree, in the range form, in `--json`, on a multi-root run, or, when nothing gates, when the only change is untracked (a gating finding in an untracked file still reads `block`). One `git diff` of the working tree against HEAD serves both the changed-file mask and the test gate, so the verdict adds one git process. Gate: `test/qdverdictcheck.sh`.
+
+### Added — `--from-trace` reads a frameless log or exception line
+
+A pasted log line (`WARNING:app.sessions:Session data corrupted for abc123`) or the last line of an exception (`ValueError: Invalid OGR layer name given: foo.`) carries no frame, so `--from-trace` (and MCP `from_trace`) refused it. With no frame found, each line is now read as a message: the log prefix is stripped, the message is cut into literal fragments around the filled placeholders, those are searched as literals, and a hit counts only inside a string literal of its line (comments are masked) whose format string (`%s`, `{}`, `%(name)d`, f-string holes as wildcards) renders the whole message (`match="exact"`) or shares fragments of it (`match="fragment"`). Rows are emitting sites, `<site via="log-literal">`, never frames; `tie=` discloses sites the input cannot tell apart, and `frag_capped=`/`scan_unclean=` with `sites_floor="1"` disclose a cut set (no `next=` then). A line nothing renders keeps the old refusal. Inputs with frames are byte-identical. `--run-trace` is unchanged. Gate: `test/tracecheck.sh` (L1)-(L7). Counted on 20 django log/exception lines (expts E10): 0/20 before.
+
+### Fixed — `--from-trace` on a frameless log paste no longer allocates a pattern × file table
+
+A log or exception paste with no stack frames is searched for up to ~960 literal fragments in one read of the corpus. The scan
+kept a separate per-file site list for every pattern, all allocated before the first file was read: about 1.1 GiB of empty
+lists on llvm-project before a single match. Sites are now kept per file, tagged with their pattern, and ranking builds one
+pattern's table at a time. Answers are byte-identical (checked on llvm-project and envoy across `--for`, `--grep` and
+`--from-trace`, including pastes that match). Peak memory for a 64-line paste on a warm index: llvm-project 2.98 → 1.87 GiB,
+envoy 0.44 → 0.26 GiB.
+
+### Fixed — Go: imports reach a package's `doc.go`
+
+Go: importing a package now draws a file edge to each of its files that holds only a package clause (a `doc.go`), in `--deps` and `--dump-graph --role=import`.
+
+### Fixed — Go: a call on an interface-typed receiver reaches the interface's method and every in-tree implementor
+
+Go writes no `implements` clause, so a call on a receiver typed as an in-tree Go interface found no implementor and fell to the name tiers: declined, or split by name across every namesake. The dispatch tier now applies Go's method-set rule. A call reaches the interface's own method and the method of every in-tree type whose method set holds the interface's whole method set with identical signatures (parameter and result types compared as package import path plus name; a type parameter matches any type). Each target is a proven edge. An interface whose method set is open (a type-set term, an embedded interface from outside the tree, a spec ripwire could not read) keeps the name tiers. Gate: `test/godispatchcheck.sh`.
+
+### Added — Go: package imports are file edges
+
+A Go import spec now draws a file edge to every non-test `.go` file of the package it names. ripwire reads the import path from
+the nearest `go.mod` (module path plus the directory below it) and from local `replace => ./dir` lines, in every module of the
+tree. This covers several modules in one checkout, the layout a report described (thanks @wgordon17, #999). When the importing module's own go.mod
+replaces the path, only the replace's directory counts: a replace to a directory outside the checkout draws no edge to an
+in-tree namesake. An import path that two directories could supply draws no edge. Blank imports (`_`) and paths outside the
+tree draw none. `--deps`, `--arch`, `--dump-graph --role=import`
+and the other file-graph views read these edges. The call graph does not change: a Go call is still proven by its import path.
+On llm-d-inference-scheduler: 27,180 import edges, up from 12.
+
+### Fixed — Go: no proven call through an embedded type a namesake shares
+
+A Go struct that embeds a type (`fwksched.Scorer`, or a same-package `Helper`) promotes that type's methods. ripwire read the
+embedded type by its bare name, so when another package also declared a type of that name, a call through the embedding struct
+was an edge to the other package's method: proven when one namesake existed, split across them when several did. On
+llm-d-inference-scheduler, `WeightedScorer` embeds the interface `fwksched.Scorer`, and `ws.Score()` was split across four
+unrelated plugin structs named `Scorer`. An embedded type now promotes only the
+methods of the one type the embed names: the qualified spelling's package, or the embedding struct's own package. This holds
+at every embedding depth: a struct that embeds `a.Mid`, which embeds `a.Base`, no longer reaches another package's `b.Base`.
+A call it does not answer goes to the other tiers (split or name-only, never proven).
+
+### Fixed — `--help-task --deadline-ms`: a cold root starts its index build before the git facts are read
+
+`--help-task --deadline-ms`: on a cold root the indexing child is now forked before the abstention's git facts are read. Before, a hook timeout during a slow `git status` (large trees) killed the call before any index build started, and the next prompt was cold again.
+
+### Fixed — `--help-task --deadline-ms`: an in-time answer no longer waits for the warm snapshot
+
+`--help-task --deadline-ms`: an answer that is ready by the deadline is now relayed as soon as it is written, and no longer waits for the warm snapshot to be finalized (up to ~170 ms measured on vllm-omni after an edit). Before, an answer that was ready in time could still turn into an abstention.
+
+### Changed — `--html` maps the whole repository: every directory, file and symbol, searchable
+
+The `--html` page used to be a sample of the top 200 nodes, so most of a large repository could not be reached, and a symbol outside the sample could not be found. The page now embeds a packed map of every directory, file and symbol (name, kind, `file:line`, cx, tested, rank), the file-to-file dependency weights over every call edge, and call lists by rank, within a page budget of about 30 MB. On openclaw all 2.12 M call edges fit in 21.6 MB. You can search every symbol by name. Clicking a node opens a card whose callers and callees are links, with back and forward, and the card says so when the budget left a symbol's call list out. A focused run (`--query=X`) fills the page with X's call neighbourhood and opens at X. The page now asks git its questions alongside the index, not one by one after it: a warm `--html` on a fixture went from 5 serial git processes to 2 in parallel. Gates: `test/htmlmapcheck.sh`, `test/gitwaitcheck.sh`.
+
+### Changed — the parse cache is about a third of its size
+
+The per-repository parse cache stores its rows in a compact encoding, the same one for every language. On openclaw (66,209 files) the cache blob went from 974.0 MB to 342.9 MB (-64.8 %). Every field reads back exactly, answers are byte-identical, and index and warm wall times and peaks moved within noise. A cache written by an older binary is rebuilt once (see the versions paragraph).
+
+### Changed — `--for … --legend=full` no longer lifts the page-1 class cap
+
+`--legend=full` grows only the legend. A `--for` answer whose full-legend form is over its question class's page-1 cap (7,000 B
+for a lookup, 10,000 B for any other question) is now served the default page, byte for byte: the same rows and bodies, the act
+line, and a `next=` that continues the default answer. An answer whose full-legend form fits the cap is served as before, with
+the whole prose legend. With `RIPWIRE_CLASS_BUDGET=0` nothing changes.
+
+Why: in full agent sessions on 0.7.1 (24 tasks, 48 sessions), 22 of 41 `--for` calls added `--legend=full`, because the
+installed wrap block and route hooks said to add it when a definition is unclear. Those page-1 answers ran at a median of
+19,579 B against 9,986 B for capped ones. Re-run on the same trees, the 22 calls now serve 9,943-9,999 B (median 9,981 B), each
+byte-identical to the call without the flag. On 184 development questions with `--legend=full` added, page 1 falls from a
+median of 18,906 B to 9,982 B (-50.8 % in total); 468 of 474 graded items stay on page 1 and 492 of 494 with the pages that
+`next=` names. The wrap block, the router skill and the route hooks now say to add `--legend=full` only after an answer
+leaves a definition unclear.
+
+This is a per-answer number, not a session saving. The MCP `for` tool takes no `legend` argument, so it is unchanged.
+
+### Fixed — `--legend=last` moves the legend after the rows on every XML verb, not only `--for`
+
+`--legend=last` was accepted on every XML verb but changed no byte outside `--for`: `--pack-task`, `--callers`, `--impact`,
+`--uses`, `--expand`, `--grep`, `--edit-check`, `--quality-delta`, `--affected` and the bare map answered it byte-identical to
+the default. Those answers now carry their one legend comment after the rows (in the epilog when it led the document, before
+the root's close tag when it opened the root), and nothing else moves; an answer with no leading legend to move refuses the
+flag and names `--legend=compact` instead of ignoring it. Default answers are byte-identical. The MCP `legend` argument already
+refused `"last"` (closed set compact|full|ref) and is unchanged. Gate: `test/legendlastcheck.sh`.
+
+### Added — `--merge-scout` reports a contract break between two branches that merge textually clean
+
+`--merge-scout` compared two branches by place: the same symbol changed on both (`conflicts=`), or two symbols in
+one file (`risks=`). A merge can break with neither: branch A adds a required parameter to a function and refits
+the callers it knows, branch B adds a new caller, in a new file, that passes the old argument list. On three
+fixtures built that way (Python, TypeScript, C++) the pair row read `conflicts="0" risks="0"`, while
+`--edit-check` on the merged tree reported `incompatible="1"`.
+
+A pair now carries `contracts="N"` and one `<contract>` row per such call:
+
+```
+<pair a="A" b="B" conflicts="0" risks="0" contracts="1"><contract p="pkg/core.py" id="compute_total" by="A"
+params_was="1" params_now="2" in="invoice_line" site="pkg/invoice.py:4" args="1"/></pair>
+<landing order="A,B" contract_fix="B"/>
+```
+
+`by=` is the arm that moved the parameter count against its own merge base; `in=` and `site=` are the other arm's
+changed symbol and the call inside it; `args=` is what the call passes. A row is a call that is valid on the tree
+it was written on and that `--edit-check`'s arity test proves incompatible with every definition of the name on
+the `by=` arm's tree and every one the site arm itself added (a branch that brings its own same-named function and
+calls that one draws no row). Both directions of every pair are checked. `contract_fix=` on the landing row lists the arms
+that must refit a call site: no landing order removes the break, so the order only changes on a conflict-count
+tie, where the arm that moved the contract now lands first.
+
+What it does not mean. Calls bind by name, so `contracts=` is a floor and a row is evidence to open, not proof;
+`amb_defs=K` says the name has K definition sites the merge would hold. A call at file scope, a call whose
+argument list is not countable, a variadic or defaulted parameter list, a name that keeps any definition admitting
+the call, and a publicness-only change draw no row. `contracts_ok="0"` on a pair says an arm's tree could not be
+re-read, so its count is unknown.
+
+Every answer with no such row is byte-identical to before, legend included, and costs nothing extra: the check
+opens a tree only when some arm changed a parameter count. `--stray-content --plan` and `--plan-lanes` do not run
+it yet.
+
+### Changed — minified code is judged line by line, and only that line's facts are left out
+
+In a code file, a minified line is one with 1,000 B or more of packed code at under 7 % whitespace, after its string literals, regex literals and comments are set aside. A file is no longer judged whole. Only the minified line loses facts: the nested definitions that start on it, the references, bindings and route uses on it, and the bindings and route uses inside a dropped definition, on whatever line. A top-level definition stays, references on every other line stay, and every line outside a dropped definition is indexed in full. JSON, YAML, TOML, Markdown and Protobuf files are never pruned. `--skipped` lists a file with any minified line, with `min_bytes=`. `--lint` calls a file a shipped bundle when half its bytes are minified.
+
+The definitions left out still count in `--for`'s ranking statistics, so a bundle does not re-rank the repository. On vllm, `swagger-ui-bundle.js` held 98 % of the indexed definition length (6,757 definitions). Dropping them outright would have moved the average definition length from 4,322 to 92 and pushed `allocate_slots` and `Scheduler.schedule` off page 1. Gates: `test/minifiedlexpeakcheck.sh`, `test/minifiedneutralcheck.sh`.
+
+### Changed — Multi-root runs are served from a warm snapshot
+
+`ripwire A B …` (a plugin repository beside its host, for example
+vllm-omni and vllm) stored no snapshot: every warm call merged both parse caches and resolved the call graph again.
+It now keeps one snapshot of the merged index, keyed on every root and on the order the roots were typed, and a call
+whose roots have not changed is served from it. An edit in either root rebuilds as before. On vllm-omni with vllm beside it, a repeated `--callers` call went from 10.6-12.2 s to 1.4-1.5 s and its
+peak memory from 1.4 GiB to 540 MiB; the snapshot takes 156 MB on disk (331 MB once a `--for` call adds its extra rows),
+beside the 1.06 GB the two parse caches already use.
+The snapshot counts against the 2 GiB cache budget and is evicted with the first root's cache, least recently used first.
+
+### Added — a renamed block copied into a larger function is a clone (`--clones` type="block", `--quality-delta` block_at=)
+
+Clone detection compared whole function bodies, so a 10-15 line block copied (and renamed) into a different, larger function
+was invisible: neither the exact nor the near pass matched the two bodies. A per-block pass now finds the longest shared
+contiguous run (at least 60 tokens, 8 lines and 3 statements, trimmed to whole lines; assertion tables that differ only in
+literals are skipped). `--clones` lists it as `type="block"` with `share=` (run over the smaller body) and `lines=`, the
+member `p=` at the run's first line; `--quality-delta` reports it as a duplication row with `block_at=` (both line ranges)
+that gates only when the run covers at least half the smaller body, else it is minor. Every existing clone row is unchanged.
+Measured on 50 commit ranges of four repos: no clone row lost, 16 new block rows (4 gating), no exit code changed, wall
++1-3 %. Gate: test/cloneblockcheck.sh.
+
+### Fixed — a note on a bare name no longer reads stale from another definition
+
+A note on a bare name (`--note-add` on `f`, not `a.cpp:f`) no longer says `stale="1"` from a different definition of the same name. When the name is defined in more than one file the note is left unchecked, and the file a name resolves to is recorded against the tree, so an unchanged tree still walks no symbol. Where no warm snapshot proves the tree (MCP verbs, `RIPWIRE_NO_WARMSNAP=1`, a `--max-memory` stop) a bare-name note is unchecked instead of walked on every call. Notes on `file:symbol` and on files are unchanged.
+
+### Added — a field note whose target changed since its commit says so
+
+A provenance-stamped note (`.ripwire_notes`, the five-field shape `--note-add` writes) records the commit it was written at. When the note is surfaced (`--for`, `--expand`, the map, `--notes`, and the MCP `for`, `pack_task`, `from_trace` and `fetch_body` verbs), its target is now compared against that commit: a file target by blob id, a symbol target by whether its current definition still occurs verbatim in the file at that commit. A changed target adds `stale="1" changed_since="<sha7>"` to the `<note>` (`"stale":true,"changed_since":…` in JSON); the note is never dropped. Both attributes are defined in the legend of every answer that carries them, and nowhere else: a note on an unchanged target, a legacy note with no sha, and a note whose commit this clone does not have keep their bytes exactly. Cost: none when no note is stamped; otherwise one read of each target file and, for a verdict not already recorded, one `git cat-file --batch` for the run. The verdict is recorded in the per-user cache keyed by (note sha, target, the file's current blob id), so a warm run over unchanged files starts no extra git child. Gate: `test/notestalecheck.sh`.
+
+### Fixed — a graph verb asked about a name the tree imports from outside answers `external="1"` at once
+
+A graph verb asked about a name with no indexed definition, when the tree imports that name from a module outside the indexed roots, waited on git for a rename probe and then offered a near-miss spelling. An example is vllm-omni, where 624 files run `from vllm.logger import init_logger`. Such a name now answers `external="1"` with `module=` and `imports=`. There is no rename probe and no near-miss, and on the CLI `next=` is the same call with the host repository added as a root. Two further fixes: when no rename candidate exists, or git has said that no indexed file changed, the rename probe starts no git process. And `--around` on a name it cannot find prints the shared not-found answer instead of nothing. Gate: `test/notfoundexternalcheck.sh`.
+
+### Added — `--quality-delta` names C++ unsigned arithmetic that wraps (`defect="npos-wrap"`, `defect="npos-stored"`, `defect="unsigned-wrap"`)
+
+Three defect-shape facets, C++ only. `npos-wrap` names an inline `x.find( c ) + K` — `find`, `rfind` or a `find_*_of`, any addend but a literal `0` — with no npos test of that value earlier in the function: on a miss `npos + K` wraps to `K - 1` (`npos + 1` is 0, the start of the text), which a Release build silently reads as a position. `unsigned-wrap` names `n-- > 0` and `n-- == 0` on a counter whose declaration in scope is unsigned (`size_t`, `size_type`, `unsigned`, a `uintN_t`), unless an `n &&` (or `n > 0 &&`, `n != 0 &&`) test keeps zero from it: the final test still decrements, so 0 wraps to the type's maximum. Both wraps are defined behavior, but `-fsanitize=integer` traps them, and both GATE in a changed function (one the change added or edited). An existing site the change did not touch never gates. `npos-stored` names the stored form, `p = x.find( c ); … p + K` with `p` never compared earlier in the function, and is report-only (`sev="minor"`): the check cannot prove that a test it sees dominates the use. Each row names its site (`p=` is the line).
+
+An npos site is cleared by any earlier test the check can read, in any polarity (an early return, an enclosing `if`, a `?:` arm, a loop condition): the same call (or a name bound to it) compared with npos, a find on the same receiver whose literal needle holds this one's (`find( "::" )` proves `rfind( ':' )`; a find with no start position does not clear one that has one), or a `starts_with` / `ends_with` / `contains` on it with such a literal. Not read: a guard after the site, a helper or invariant that proves the byte is present, `K + x.find( c )`, a member, global or `auto` counter, `n--` alone, `n-- != 0`, and `size() - 1`. No row there is no verdict. Python's `rfind` -1 slice and Rust are not checked.
+
+The quality snapshot scheme moves to 54, so an older snapshot cache is rebuilt once.
+
+### Fixed — a call through an ES import of an outside package no longer binds to an in-repo namesake
+
+`import path from "node:path"; path.resolve( x )` was drawn to every in-repo function named `resolve` (a split, or a
+lone confident `via="name"` caller row), and `import { expect } from "vitest"` bound every `expect( … )` in a test
+suite to the one in-repo `expect` when a directory of the tree was also called `vitest`. Two changes:
+
+- A default or named ES import whose module the import binder proves is outside the tree now vetoes in-repo targets
+  for member calls through it, exactly as `require( "pkg" )` and `import * as ns from "pkg"` already did. The call is
+  counted `external=`.
+- A bare specifier counts as outside when no tsconfig path, workspace package or project config places it in the
+  tree and a `package.json` at or above the importing file declares it as a dependency from a registry or git (any
+  version spec except `workspace:`, `file:`, `link:` or `portal:`). Before, a tree directory or file stem with the same
+  spelling (`test/vitest/`) kept such an import undecided; such an import also vetoes member calls through it
+  (`vi.fn()`).
+- A member call whose method only shares its spelling with a name the file imports from outside (`Panel.render()`
+  beside `import { render } from "@solidjs/web"`) is no longer counted external because of that import; its receiver
+  decides.
+
+Measured on openclaw (TypeScript, 5.65 M call sites, `--pin-census`, base vs head): 660,884 bound call sites and
+320,227 declined, unresolved or undefined sites became `external=`. The bound sites include 646,174 single-target
+edges (593,076 of them vitest `expect( … )` calls onto one object-literal method) and 11,058 split sites carrying
+93,866 edges. The member-call rule moves 2,514 sites out of `external=`: 850 by-name rows and the rest declined. No
+edge was retargeted. A hand check of 50 removed edges and 20 new `external=` sites found no true edge lost. `--callers` on an in-repo `resolve` in scripts/perf/ fell from 636 callers to 93, and on an in-repo
+`existsSync` from 1,942 to 57. vllm is byte-identical (five verbs). On the ripwire repository only the gauges move:
+four `axios.get`/`axios.post` calls in a test fixture (`import axios from 'axios'`) become `external=`.
+
+What it does not do: a bare specifier that no `package.json` above the importer declares, and whose spelling a
+directory or file of the tree shares, stays undecided. Python and Go receivers typed by an outside type are not
+covered here.
+
+### Changed — the parse pool sizes itself from free memory; a low --max-memory no longer cuts the parse
+
+The parse pool now runs at most 8 workers and no more than it estimates free memory holds (always at least one; the estimate runs low on a dense table of one-character literals), so a busy machine needs no flag; output is byte-identical at any count. A --max-memory below the default now finishes on one worker instead of answering from a partial map. The default limit still stops a runaway.
+
+### Fixed — Python: a `with ... as self.p` target is not a getter call
+
+Python: `with ctx() as self.p:` no longer reads as a call of the `p` property's getter in `--callers` / `--callees` / `--impact`. The statement runs the setter.
+
+### Fixed — Python: a method call on a call's result binds through the return annotation; `@overload` stubs are no call targets
+
+- Python: a method call on a call's result now binds through the callee's return annotation. `make().step()` and
+  `eng = make(); eng.step()` reach `Engine.step` when `make` is annotated `-> Engine` (also a string forward
+  reference, `Optional[...]` / `X | None`, an inherited method, `await` on an `async def`, and `-> Self` on a class
+  with no subclass in the tree). Union, TypeVar, Protocol, a reassigned local and an un-awaited coroutine still
+  decline. vllm + vllm-omni: about 1.5 k declined calls gain a proven edge and about 1.05 k split calls bind one
+  target.
+- Python: `@overload` / `@typing.overload` stubs are no longer call targets when the same file and scope also hold the
+  implementation; the call binds the implementation alone. A stub group with no implementation beside it (a stub-only
+  module, an `if TYPE_CHECKING:` block, an implementation in another file) keeps today's answer. `--callers` still
+  lists every definition, stubs included.
+
+### Fixed — `--quality-delta`: a block the baseline shared no longer hides a whole-function copy made later
+
+When two functions already shared a block at the baseline, and the change made one of them a whole copy of the other,
+`--quality-delta` printed no duplication row and exited 0. `--clones` listed the new exact group, and the same head over a
+base without the shared block gated. The baseline kept its block pairs in the same set as whole-body clone groups, and a block
+pair hashes like a whole-body pair of the same two functions, so the old block pair counted as "this clone was already here".
+
+Block pairs now have their own baseline set. A block pair at the baseline still holds the same block row now (an unrelated edit
+stays quiet), but it never holds a whole-body group. Acks of block rows stay live. The qsnap cache scheme goes 52 → 53, so
+cached quality snapshots are rebuilt once. A `.ripwire_quality_baseline` pinned before this keeps its block pairs in its
+`clone` lines and answers as before until it is re-pinned. `test/cloneblockcheck.sh` arm (i) is red before the fix.
+
+### Fixed — `--quality-delta` short-horizon-churn no longer counts a re-indent as a rewrite where whitespace carries no meaning
+
+The kind gates on two or more committed in-window rewrites of the lines a change edits, read from `git blame` on HEAD. A
+plain blame credits a re-indented line to the re-indent commit, so a formatter pass could make a row gate (one real
+rewrite plus a re-indent read as two) or stop one from gating (two real writes hidden behind one re-indent). The blame
+now ignores whitespace (`-w`) for C, C++, Objective-C, Java, C#, Go, Rust, Swift, TypeScript, JavaScript, PHP, Kotlin,
+Dart, Lua, Ruby, Elixir, Clojure, JSON and Protobuf files. Python, GDScript, YAML, Markdown, Bash, TOML and every
+unclassified path (a Makefile, Haskell) keep plain blame, because there a re-indent can move code between blocks. `-w`
+also ignores whitespace inside a line, string literals included. It is the same one git process per hunk. Not changed:
+the per-file window count (`now=`), `--hotspots` churn and `--rank-by=churn` still count a whitespace-only commit.
+Vendored paths (`vendor/`, `third_party/`, `node_modules/`) were never counted, because the crawl does not index them.
+Gate: test/qchurnwhitespacecheck.sh.
+
+### Added — `--quality-delta` placeholder facet `debug-leftover`: a debug print the change added
+
+A facet of the placeholder kind (no new kind). A native ad-hoc print the change ADDED as a code line — Python `print(`, `console.log(`/`debug(`,
+Go `fmt.Println(`, Rust `dbg!(`/`println!(`, Java `System.out.println(`, Kotlin/Swift/Dart/Lua `print(`, C# `Console.WriteLine(`,
+PHP `var_dump(`, Ruby `p`/`pp`/`puts`, Elixir `IO.inspect(`, `NSLog(`, `debugger`; C/C++ `printf`/`std::cerr` only with a
+debug word in the line — is counted in the symbol's placeholder count, and its row carries `facet="debug-leftover"`; like
+every placeholder row it never gates (sev="minor" on a symbol that existed). Not counted: tests, vendored code (`vendor/`, `third_party/`, `node_modules/`), CLI, script, tool,
+example and doc directories, an entry-point file (`main.*`, `__main__`, `manage.py`, `setup.py`), a function whose name says
+it outputs (log, print, dump, report, usage...), a print under a verbosity/debug/quiet switch, a Ruby local named `p`/`pp`
+under an operator, file scope, and Bash. A row needs the placeholder total to grow. Precision on kubernetes history (the only corpus here
+with history), non-vendored fires: 16/16 (Wilson 95% [0.81, 1.00]); the vendored exclusion came from that read (62 of 78
+fires inside vendor/ were the vendored program's output). After arXiv:2610.11041.
+
+Scheme moves: the ingest cache kCacheVersion 59 -> 60 (the construct hits gain the debug-print tag) and the qsnap blob
+kQSnapCacheScheme 50 -> 51 (placeholderBySym now counts the prints; the Snapshot gains debugBySym, that part of the count,
+and its known byte); a `--quality-baseline` sidecar written before the facet carries no `dbgon` line and is compared without
+the prints, so no existing print reads as added. Gate: test/qddebugleftovercheck.sh.
+
+### Added — `--quality-delta` has a sixteenth kind, `perf-shape`: a hint row for a new call to a deprecated in-repo symbol
+
+`perf-shape` reports a shape the change added inside a symbol it wrote. It is a hint: a row in a symbol that existed is
+`sev="minor"`, a row in a new symbol is `origin="new-symbol"`, and neither gates. `rule=` names the shape. The first rule is
+`deprecated-call`: the symbol calls more in-repo names whose definitions are marked deprecated than it did at the baseline.
+The marker is read from the definition's own signature and the attribute, annotation, decorator or doc-comment lines directly
+above it: `[[deprecated]]`, `__attribute__((deprecated))`, `__declspec(deprecated)`, `@Deprecated`, `@deprecated`,
+`#[deprecated]`, `[Obsolete]`, `@available(*, deprecated)`, Go's `// Deprecated:`, and for Python also a
+`warnings.warn(..., DeprecationWarning)` statement at the body's own indentation. `was=`/`now=` count distinct names and
+`why=` lists the names called now.
+
+The row count is a floor. A callee is matched by name, so a name that also has an unmarked definition is skipped. A marker on
+a prototype whose indexed definition is unmarked is not seen. A caller that is itself marked deprecated makes no row. Marking a
+callee deprecated does not flag callers the change did not rewrite.
+
+The baseline snapshot gained one map (the per-symbol counts), so the snapshot cache scheme moved 49 -> 50 and a cached v49
+blob is rebuilt on first use. Every other kind's rows are unchanged. Gate: `test/qdperfshapecheck.sh`.
+
+### Fixed — `--quality-delta` stops counting docstrings as code and stops gating on decorated thin-forwarder families
+
+Two misfires from one agent session (adding a parameter to one `@mcp.tool()` function). First, the verbosity kind counted a
+Python docstring as code, so a row at bar 60 pushed the agent to cut the docstring. Docstrings are now left out like comments:
+Python docstrings (a nested def's too), Ruby `=begin`/`=end`, Lua `--[[ ]]`, Elixir `@moduledoc`/`@doc`/`@typedoc` heredocs,
+Clojure docstrings and `;` comments. The C family's `///`, `//!` and `/** */` already counted as comments, and a test now pins
+22 languages and file types (CUDA and Metal included). Second, six gating duplication rows paired the tool with its sibling
+forwarders. When every member of a group carries a decorator, annotation, attribute or registration macro, its body is one or
+two statements that only pass arguments to functions the repository defines, and no member's callees are a subset of
+another's, the group is reported minor with `why="thin forwarders, different targets"`. The row still prints. Measured on
+50 commit ranges of four repositories (ripwire, fmt, hono, textual) against the previous binary: all 178 clone rows are kept
+unchanged (none lost, none demoted) and exit codes are identical. Only textual has Python verbosity rows: 111 change value, 20
+fall under the bar and leave the report, and gating verbosity rows go from 22 to 18 (7 stop gating and 3 start; each flip
+follows the code-line count once docstrings are left out). On the reproduction fixture (code-review-graph, one parameter added
+to an `@mcp.tool()` function) gating goes from 7 rows to 0. Gate: test/qdprecisioncheck.sh.
+
+### Added — `--quality-delta` has a fifteenth kind, `super-linear`: a loop that repeats work over a container that can grow (report-only)
+
+A loop that scans, erases from or loops over a container that can grow, once on each trip, is reported as a `super-linear` row; `why=` gives the order, N^2 or worse. A generic loop reader runs over one table per language, and C and C++ are on in this release. The rows never gate, and they are listed by a rank key (the byte operation, a tier, a size band and the order) rather than by symbol. `--quality-off=super-linear` (or `super-linear:<lang>`, also `RIPWIRE_QUALITY_OFF`) turns the kind off, and a run with it off gives the answer a build without the kind gave.
+
+Measured on a blind read of the top 30 rows: 9 of 30 were real, which met the bar set before the read; `test/slrankcheck.sh` pins 5 real rows in the top 10 and 10 in the top 30. One rule, a camelCase noun rule, was tuned on the 93 labeled rows, so the ranking is fitted to that set. Gates: `test/loopcheck.sh`, `test/slrankcheck.sh`.
+
+### Fixed — `RIPWIRE_RESOLVE_MEMORY_MB` of 2^44 MiB or more no longer wraps
+
+`RIPWIRE_RESOLVE_MEMORY_MB` set to 2^44 MiB or more no longer wraps to a zero-byte budget, which forced the resolve pool down to one worker. Such a value is now refused like any other invalid value.
+
+### Fixed — Python property reads are getter calls
+
+Reading `obj.p`, where `obj`'s class defines `@property def p`
+(or `@cached_property`), runs that getter. `--callees`, `--callers` and `--impact` now list the getter at the read.
+The edge is made only when a receiver rule proves the class (`self`, a typed parameter, a constructed local, or a
+field the class assigns). Only the getter is bound, never its `@p.setter` twin or a same-named method elsewhere.
+An assignment target, `del o.p` and a plain method read as a value make no edge. Parser version 374, so the first
+run after upgrading re-parses. Gate: `test/propertyreadcheck.sh`.
+(Measured on the L4 corpus: 4 of beets' resolver-gap census items fixed, for example `fix_art`; 30 of 30 sampled
+sites correct; `--callers` page-1 bytes +0.42 % over the 182 sampled symbols, +1.6 % on beets.)
+
+### Fixed — A bare `raise Cls` is a construction call
+
+`raise SomeError` (no parentheses) constructs `SomeError` just as
+`raise SomeError()` does, so `--callers=SomeError` and `--impact` now list the raising function. The site is
+recorded only where the file binds the name at module scope, through a class definition or an import (for
+`raise mod.SomeError`, `mod` must be an import). It is not recorded when an enclosing function rebinds the name
+(a parameter, an assignment, or `except E as name`), so `raise err` with an exception instance makes no edge.
+Parser version 376. Gate: `test/raisectorcheck.sh`.
+(Measured: zulip's 2 resolver-gap census items fixed, `api_jira_webhook` and `api_statuspage_webhook`; the
+30 sampled sites all bind the right class; `--callers` page-1 bytes +2.1 % on zulip, 0 on the other five repos.)
+
+### Changed — the prompt router, the tool-call router and the meter default to `treatment` again
+
+With no `~/.ripwire/meter.conf` and no `RIPWIRE_METER_ARM`, every session is now on the `treatment` arm: the Claude
+Code prompt router and tool-call router inject their route, and the SessionStart primer is sent. Since issue #381 the
+unconfigured default was `arm=auto`, which put about half of all sessions in the control arm with no injected advice.
+`arm=auto` in `~/.ripwire/meter.conf` (or `RIPWIRE_METER_ARM=auto`) keeps the per-session A/B split, and
+`arm=control` is still honoured. The router A/B registration in `docs/EVALS.md` §4 records that its window 2 closes
+at this release.
+
+### Fixed — the Claude Code prompt route hook answers in about 1-2 s, cold or warm, instead of timing out
+
+The prompt route hook has an 8 s limit. It ran out in 20 of 48 sessions of one measured agent study and 72 of 74 of another, because it took 4-11 s cold and 3-7 s warm. About half of that was the shell script around the classifier, which ran about 40 external commands, and the rest was the binary. Three changes:
+
+- The hook now runs a few commands where it ran about 40, and its deadline is 1,500 ms. The text it injects is byte-identical.
+- On macOS, when the `git` on PATH is `/usr/bin/git` (the Xcode shim, 0.3-0.7 s a call), ripwire runs the developer directory's git directly.
+- `--help-task` saves the warm snapshot. A root with no parse cache abstains at once (`cause=cold`) while its index builds in the background.
+
+On 17 repositories (3 cold runs, 1 snapshot miss and 5 warm runs each), the p95 went from 3.4-10.7 s to 0.8-1.8 s cold, and from 3.2-7.3 s to 0.7-2.2 s warm. Gate: `test/helptaskdeadlinecheck.sh`.
+
+### Added — `--quality-delta` names a stop at a constant limit that leaves no trace (`defect="silent-cap"`, report-only)
+
+- A new defect-shape facet for C++, always `sev="minor"`, never gating. The site is found by structure: a counter the function grows (`++n`, `n + 1` passed on, `C.size()` of a list it appends to) against a constant or a fixed array's size, as a loop condition beside another one, a bare `break` / `continue` / `return`, a keep with no else, or `X.substr( a, kMax )`.
+- The row prints only when nothing can tell a reader the limit was reached: the limit is named nowhere else in the function or in another function of the tree outside such a stop, no `static_assert` names it, nothing counts or flags beside the stop, and a returned value is one the function returns elsewhere too. `why=` names the limit.
+- Measured (docs/EVALS.md, SILENT-CAP-2): 12 of 43 CodeRabbit "disclose this cap" seeds found (the earlier prototype found 3); 12 of 20 rows on this tree at e6858bc38 are real (60 %, Wilson 95 % [0.39, 0.78]; 12 of 17, 71 %, when the facet was written). That is below the 80 % a gating facet needs, so the row is a question to answer, and the legend says so.
+- The defect-shape site value gained an extension mark so a ninth facet fits without moving released ack keys: facets 0..6 keep their values, and only count-drift's (new in the previous change) moved. `kQSnapCacheScheme` moves to 42.
+
+### Added — Smali (`.smali`) (thanks @muayyad-alsadi, #596)
+
+A `.smali` file is indexed from a vendored ABI-14 `tree-sitter-smali` grammar (tree-sitter-grammars, `fdfa6a1febc43c7467aa7e937b87b607956f2346`). A class is `Lcom/example/A;`. A method is that class, `->`, and the signature, including `<init>` and `<clinit>`, so a definition and an invoke share one spelling and the existing by-name resolver binds the edge. A second class that defines the same bare signature does not take the edge. An invoke whose class is not in the corpus stays unresolved. `test/smalicheck.sh` is the gate.
+
+The crawl keys on the extension, so apktool's `smali/`, `smali_classes2/`, `smali_classes3/` and any other directory of `.smali` files are indexed. Fields, `const-string`, switches, annotations, `.super` and `.implements` are not captured. There is no import directive that names a file, so Smali stays file-edge unmeasured, the same as Java and Kotlin: the call graph is the structural view. It does not share a language with Java or Kotlin. The naming rules do not judge Smali methods: the indexed key carries the class and the JVM descriptor, not an identifier.
+
+On the grammar's own test corpus, 22 of 22 examples indexed with `degraded_parse=0`. That is the grammar's tests, not a large public sample, and it measures parser completion, not how many invokes bind. A space or a comment around `->` is not part of the name: the key is the class token, `->`, and the signature token. A method's body span starts at the first node after its signature that is not an `.annotation`, `.param` or `.parameter` block, so a method with statements is a definition with a body; an abstract or native method, whose signature is followed only by such metadata or by `.end method`, stays bodyless. `kParserVer` 384 → 386 (one bump for the language, the body span and the joined invoke key; the mirror in `src/quality.h` moves with it); an older cache rebuilds once. The cache format is unchanged.
+
+### Changed — `--quality-delta` folds its stale-ack rows when it has regressions too, and in `--json`
+
+Stale acks (`.ripwire_quality_acks` rows whose finding no longer applies) never gate. Until now, only an answer with no regression folded them into `stale=` + `stale_by_kind=`, with `stale_next=` naming the call that prints them. The fold now also applies to an answer that has regression rows, to `--json` (`"stale_by_kind"` and `"stale_next"` in place of `"sa"`), and to the MCP `quality_delta` tool. Every `<r>` row, its order and the exit code are unchanged. The stale rows now always fold, whatever the saving. `--show-stale` (MCP `show_stale=true`) prints the same document as before, byte for byte. On this repository's own ledger (234 stale acks), a 5-commit range answer drops from 25.7 KB to 6.0 KB and the clean-tree `--json` answer drops from 21 KB to under 1 KB. A repository without stale acks gets byte-identical answers.
+
+### Added — Python `torch.ops.<ns>.<op>()` calls bind to their C++ `TORCH_LIBRARY` registration
+
+A C++ `m.def( "op(...)", &fn )` or `m.impl( "op", …, &fn )` inside a `TORCH_LIBRARY*` block now records the op name. A Python call spelled `torch.ops.<ns>.<op>(...)` or `torch.ops.<ns>.<op>.<overload>(...)` binds to the registered C/C++ definition, marked as a binding (`prov="binding"`), as other language-boundary calls are. A registration that names the function without its namespace leaves out class methods, then prefers the registering file's own definition, then one outside any namespace. When the candidates sit in two scopes, it declines. Gate: `test/torchopbridgecheck.sh`.
+
+### Fixed — TS/JS: import pins follow relative re-export chains
+
+TS/JS: an import now pins through a relative re-export chain (`export { a as b } from`, `export … from`, and a
+single matching `export *` target) for up to 4 hops, and a `const` export whose value is a call result or member
+read no longer name-matches an unrelated function as its callee.
+
+### Added — `RIPWIRE_USES_GROUP=1`: `--uses` writes each file once, consecutive sites in one file share an `<f p=FILE>` group
+
+A flat `--uses` row spelled its file twice, in `p="FILE:LINE"` and again in `in_id="FILE::scope::name"`. With `RIPWIRE_USES_GROUP=1` set, the XML answer (CLI and the MCP `uses` verb) writes a run of consecutive sites in one file as `<f p="FILE"><u role= l="LINE,LINE" in="scope::name"/></f>`: `l=` lists one site per line, and `in=` is `in_id=` less its leading path (`in_id` = `p::in`). The change is lossless and the row order does not move, so `count=`, `shown=`, `total=`, `next_offset=` and every page cut are the ones the flat form had; a run that would not get smaller (one site in a short path, a scope-less enclosing symbol) stays a flat `<u p= in_id=>` row. The legend defines the group only on an answer that carries one. `--format=columnar` is unchanged. Unset, the answer is unchanged, byte for byte: the grouping is opt-in until the gates that read flat rows are moved to the inverse and the bare `in=` inside a group is ruled on.
+
+Measured offline before the change, by re-encoding recorded answers and inverting them byte for byte (120 `--uses` answers: 30 symbols by fan-in and 30 by authority rank on this repository and on django, the legend clause charged to every answer): median whole-answer saving 27.3%, by stratum 3.2% / 24.7% / 39.8% / 41.0%; 30 llvm-project answers, median 39.5%. The low stratum is one-site answers, where nothing groups. Not measured: any agent outcome; `--callers` and `--impact` were measured too and are not changed (median under 8%). `test/usesungroup.py` is the inverse. Gate: `test/usesgroupcheck.sh`.
+
+### Fixed — `--impact` no longer claims full coverage past a function stored in a table (#1027, thanks @muayyad-alsadi)
+
+When `--impact=X` reaches a function that is also used as a value (stored in a map, slice, struct field or function-pointer table, or passed as an argument), a caller that runs it through that value was missing from the radius, yet the answer said `stop="covered: … nothing further to search"`. The Go report: `Tree.Call` runs `setlk` through `operations[m](…)`, and `--impact=overlap` listed neither `Tree.Call` nor its test. The answer now carries `cut_at_value_ref=` (the nearest such function; `value_ref_cuts=` counts them when there are several) and its `stop=` names the cut and continues at `--callers` on that function, whose `vr` rows show where it is stored. `--exercises` carries the same attribute when its walk reaches a symbol that holds, passes or calls through a function value it does not follow. No call edge is added; following such tables is a separate change. Answers with no function value in the walk are unchanged.
+
+### Changed — one warm snapshot serves every verb, and a warm Python `--for` no longer rebuilds import tables
+
+- The verbs that read the full model, `--for` among them, and the verbs that need less used to keep a warm snapshot each, per root. They now share one, and a rich verb adds its extra rows to it the first time it needs them.
+- A warm `--for` that served a Python method rebuilt two whole-corpus import tables to check one kind of base clause, one spelled with a module-scope renamed import. In the repository-study profiles that took 19 % (vllm) to 25 % (vllm-omni) of the main thread. The call graph now records those base edges once, and the warm snapshot stores them.
+- Loading a warm snapshot, and building the model cold, no longer hold the reference rows twice. On a generated Python fixture (759K references, 46 MiB of them) the transient memory fell from 1.06x the reference array to 0.06x warm, and from 1.16x to 0.26x cold.
+
+Answers are byte-identical. Gates: `test/snapsharecheck.sh`, `test/selfhookvetocheck.sh`, `test/reftransientcheck.sh`.
+
+### Changed — shorter session-start text
+
+Claude Code sessions start with less ripwire text. The skill listing shows 8 skills with short descriptions (was 4,436 B
+for 16). The other 8 skills (handoff, router, mcp, graph-query, layers, perf-target, security-scan, reuse-first) stay installed
+and can be invoked by name, but are left out of the listing. When the CLAUDE.md block is present word for word, the workflow
+hook leaves out the 8 lines that repeat it (1,748 -> 1,037 B). The done step now says to run `--quality-delta` once and fix the
+rows that gate. Measured in an L4 slice on 12 multi-file and "how does X work" tasks, 2 runs each: P-llmd per solved task 0.84x
+of 0.7.1 (90 % CI 0.72-0.95), with the same success (24/24). That arm also ran `--quality-delta` in fewer multi-file sessions
+(4 of 12, against 11 of 12 on 0.7.1). The hook therefore sends the done step again. That change is not part of the measurement.
+
+### Changed — the versions this release moves, stated once
+
+What a user sees: the first run of 0.7.2 on a repository re-parses it and rebuilds its warm snapshot once, as a cold index does, and the first `--quality-delta` rebuilds its baseline snapshot once. After that, runs are warm again. Nothing needs to be set or deleted. A scheme number named inside an entry above is the one that change took on its own branch; the numbers below are the ones this release ships.
+
+The legend dictionary: `dictv=` 4194771ee49870b9 (0.7.1, 1,400 entries) → 6d18756ad2e32c86, entries 1,467, 186,356 B (`ripwire --legend-dict=tiers`, the `full` row, read from a build of this release's source). The core tier is unchanged: `have=6458b8da5fccacc6` (13 entries).
+
+The cache keys: `kParserVer` 372 → 386 (rich file tag 387), `kCacheVersion` 59 → 64 and the warm snapshot version 18 → 23, so every parse cache and warm snapshot written by an older binary is refused and rebuilt once; the quality snapshot scheme moves 47 → 54, so a quality snapshot taken by an older binary is not used. The quality churn cache scheme (6) and the other cache schemes do not move.
+
+Train 072 (#1018) moved two of them. `kCacheVersion` 59 → 60: the construct hits carry the debug-print tag (`debug-leftover`). The quality snapshot scheme 47 → 52: 48, the silent-cap sites; 49, the super-linear site records; 50, the perf-shape per-symbol counts; 51, the debug prints in the placeholder counts; 52, docstrings no longer counted as code lines. A `.ripwire_quality_baseline` sidecar pinned before this carries no `dbgon` line and is compared without the prints until it is re-pinned with `--quality-baseline`.
+
+Train 072b (#1023) took one number above every lane's for each key. `kParserVer` 372 → 382 (rich file tag 383; the lanes held 374-380): Python property reads, a bare `raise Cls`, the `torch.ops` bridge, the TS/JS export pins and minified lines. `kCacheVersion` 60 → 64 (the lanes held 61-63): the compact row encoding, the minified-line byte count in the file record, the pruned-definition statistics, and the Python return-type, call-result and `@overload` rows. The warm snapshot 18 → 23 (the lanes held 19-22): one snapshot for every verb, the renamed-import base edges, the minified-line byte count and the pruned-definition statistics.
+
+Train 072c (#1030) moved `kParserVer` twice: 382 → 384 (rich file tag 385), a Python `with … as o.p` target is a store; then 384 → 386 (rich file tag 387), for Clojure qualified binding heads and `when-first`, and Smali (#596). The quality snapshot scheme 52 → 53, the baseline's block pairs in a record of their own (a sidecar pinned before this keeps its block pairs in its `clone` lines until re-pinned), then 53 → 54, the `npos-wrap`, `npos-stored` and `unsigned-wrap` sites. `kCacheVersion` stays 64.
+
 ## [0.7.1] — 2026-12-05
 
 **ripwire 0.7.1 is about answers meant to spare an agent its follow-on calls, a quality gate that sees coupling, and fewer processes and passes per call.** A `--for` lookup question is now answered by the verb that settles it, on the subject the question names; an exact answer says it is complete; page 1 is capped by question class and held under an agent's inline limit. Per answer, that is fewer bytes where the question allows it: a lookup's page 1 is about half the size (-50.8 % on the lookup questions of our 130-question development set, every graded item kept), a question that names one symbol gets about 1-2 KB, and a whole-repo orient question about 4.5 KB instead of about 15 KB. These are per-answer numbers, not session savings: an answer is only part of what an agent reads in a session, and the saving we expect in a session comes mostly from the searches and file reads it no longer makes after a complete answer. We measure that in full sessions after this release. Release against release on llvm-project (Release + LTO + PGO, one machine), a cold index takes 20.8 s instead of 28.9 s (-28 %; -38 % without writing the cache).
