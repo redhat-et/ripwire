@@ -478,8 +478,11 @@ PY_EOF
     printf '%s\n' "$T1N" | grep -q '^    T1:' \
         && ok "H2 (T1n) negative control: T1 fails when one row is deleted from the served answer" \
         || no "H2 (T1n) negative control: one row deleted from the served answer and T1 did not fire: $( printf '%s' "$T1N" | grep -v '^trow ' | tr '\n' ' ' )"
-    # (T2n) the reorder disclosure stripped from the SERVED answer's <sigs> tag (the rows stay reordered)
-    perl -0pe 's#(<sigs\b[^>]*?) (?:docs_after_code|files_first)="[0-9]+"#$1#g' "$TMP/n.out" > "$TMP/n.m4"
+    # (T2n) the reorder disclosure stripped from the SERVED answer's <sigs> tag (the rows stay reordered). EVERY disclosure goes:
+    # a cell can carry both (sprint073: the first reordered cell, task=mid budget=600, serves docs_after_code="1" files_first="2"),
+    # and one s///g pass strips only the first per tag (the next match would have to start at a fresh `<sigs`), so the loop runs
+    # until none is left — with one left, T2 rightly stays green and the control proved nothing
+    perl -0pe '1 while s#(<sigs\b[^>]*?) (?:docs_after_code|files_first)="[0-9]+"#$1#g' "$TMP/n.out" > "$TMP/n.m4"
     T2N="$( python3 "$TWIN" "$TMP/n.m4" "$TMP/n.twin" )"
     printf '%s\n' "$T2N" | grep -q '^    T2:' \
         && ok "H2 (T2n) negative control: T2 fails when the reorder is served without docs_after_code=/files_first=" \
