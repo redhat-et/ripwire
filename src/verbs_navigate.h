@@ -663,6 +663,14 @@ inline std::string graphQueryNext( const rw::Config& cfg, std::size_t end, std::
                           cfg.pageLimit, end );
 }
 
+// The --graph-query evaluator, with doc() served: the comment or docstring of each node it filters (symboldoc.h).
+inline rw::query::Eval graphQueryEval( const rw::IngestResult& ing, const rw::Graph& g, const rw::Config& cfg )
+{
+    rw::query::Eval ev( ing, g, cfg.graphQuery );
+    ev.docOf = rw::docTextLookup( ing, cfg.maxFileBytes );
+    return ev;
+}
+
 std::optional<int> runGraphQuery( const MainDispatch& d )
 {
     using namespace rw;
@@ -674,13 +682,12 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
     const std::string  gqRootPrefix = gqSingleRoot ? rw::sarif::rootPrefixOf( cfg.roots[0] ) : std::string();
 
     // --graph-query=EXPR (ABS-5): composable node-set operators over the call graph — a FIXED, closed set
-    // (sources name()/all; filters kind/cx/fanin/file/layer; bounded transitive-closure callers()/callees(); set
+    // (sources name()/all; filters kind/cx/fanin/file/layer/doc; bounded transitive-closure callers()/callees(); set
     // joins and/or/not). NOT a Datalog engine. Evaluates to a deterministic sorted node-set, serialized like
     // --callers so the agent can compose questions the fixed verbs did not pre-anticipate.
     if( !cfg.graphQuery.empty() )
     {
-        query::Eval         ev( ing, g, cfg.graphQuery );
-        ev.docOf = docTextLookup( ing, cfg.maxFileBytes );   // doc(): the comment or docstring of each node it filters
+        query::Eval         ev = graphQueryEval( ing, g, cfg );
         std::vector<NodeId> result = ev.run();
         if( !ev.ok )
         {
