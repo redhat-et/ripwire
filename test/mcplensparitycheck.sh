@@ -13,7 +13,9 @@
 #   (F) MCP `for`'s <sigs> entries, in r= order, equal the CLI --for answer's (p:l:name per entry);
 #   (T) MCP `for`'s <tail> rows equal the CLI --for answer's;
 #   (P) MCP `for` limit=20 (the file page) serves the CLI --for --limit=20 page's <f> rows;
-#   (E) MCP `explore`'s ranking entries, in r= order, equal the CLI --pack-task's.
+#   (E) MCP `explore`'s ranked <d> rows, in r= order, equal the CLI --pack-task's. The head fold's <t> rows are left out: a file the
+#       CLI bundle's <tail> names is not folded into its <sigs>, and the two answers fit that tail to the budget under different
+#       legend prices (MCP pays for the session legend), so the fold is presentation, not ranking.
 #   premise (S): on src/ each task's CLI ranking differs from the same call with the sprint passes off — the arms
 #       above compare a ranking those passes actually shaped, so a surface that skipped them cannot pass by accident.
 # Presentation passes that read the ranked rows (rows as CDATA lines, SIGX, the same-directory tail order) are off on both
@@ -44,10 +46,13 @@ LONG="When an agent calls the MCP server for a task, the ranked rows it gets bac
 SHORT="rank symbols by pagerank"
 
 # entries.py ELEMENT FILE: the entries of <ELEMENT> as "r p:l:name" in r= order (sigs: <d> rows and <t> demote pointers;
-# tail: <t p= sym=>, document order); files: the file page's <f> rows. exit 3 when the element is absent.
+# tail: <t p= sym=>, document order); files: the file page's <f> rows; sigs-d: the <sigs> <d> rows only. exit 3 when the
+# element is absent.
 cat > "$TMP/entries.py" <<'PY'
 import re, sys
 el, path = sys.argv[ 1 ], sys.argv[ 2 ]
+kinds = "d" if el == "sigs-d" else "d|t"
+el = "sigs" if el == "sigs-d" else el
 s = re.sub( r'<!--.*?-->', '', open( path, encoding = "utf-8", errors = "replace" ).read(), flags = re.S )   # a legend names <sigs> too
 if el == "files":
     rows = re.findall( r'<f ([^>]*)/?>', s )
@@ -59,7 +64,7 @@ if el == "files":
 m = re.search( r'<' + el + r'\b[^>]*>(.*?)</' + el + r'>', s, re.S )
 if not m: sys.exit( 3 )
 out = []
-for i, d in enumerate( re.finditer( r'<(d|t) ([^>]*)>', m.group( 1 ) ) ):
+for i, d in enumerate( re.finditer( r'<(' + kinds + r') ([^>]*)>', m.group( 1 ) ) ):
     a = d.group( 2 )
     g = lambda k: ( re.search( r'\b' + k + r'="([^"]*)"', a ) or [ None, "" ] )[ 1 ]
     r = g( "r" )
@@ -110,7 +115,7 @@ for CORPUS in src test/fixture; do
             ent sigs  "$TMP/${side}_${tag}_for_$kind"  "$TMP/${side}F"
             ent tail  "$TMP/${side}_${tag}_for_$kind"  "$TMP/${side}T"
             ent files "$TMP/${side}_${tag}_page_$kind" "$TMP/${side}P"
-            ent sigs  "$TMP/${side}_${tag}_exp_$kind"  "$TMP/${side}E"
+            ent sigs-d "$TMP/${side}_${tag}_exp_$kind" "$TMP/${side}E"
         done
         same "(F) $CORPUS $kind: MCP for <sigs> in r= order == CLI --for" "$TMP/cF" "$TMP/mF"
         if [ -s "$TMP/cT" ] || [ -s "$TMP/mT" ]; then
@@ -119,7 +124,7 @@ for CORPUS in src test/fixture; do
             no "(T) $CORPUS $kind: neither answer carries a <tail> — the arm measures nothing on the corpus that has one"
         fi
         same "(P) $CORPUS $kind: MCP for limit=20 file page == CLI --for --limit=20" "$TMP/cP" "$TMP/mP"
-        same "(E) $CORPUS $kind: MCP explore ranking in r= order == CLI --pack-task" "$TMP/cE" "$TMP/mE"
+        same "(E) $CORPUS $kind: MCP explore ranked <d> rows in r= order == CLI --pack-task" "$TMP/cE" "$TMP/mE"
     done
 done
 
