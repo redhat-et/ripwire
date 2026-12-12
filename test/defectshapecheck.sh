@@ -19,6 +19,9 @@
 #                    status is dropped — so a crash reads as PASS; and three status shapes: a FAIL reporter
 #                    called inside $( ) (its flag dies with the subshell), an rc=$? no test reads, and a
 #                    `| head || fallback` (the || reads head's status). REPORT-ONLY.
+#   status-unread  — Bash, test-script paths only (§4h): a capture x=$( cmd ) of a command under test whose exit status nothing
+#                    reads, then an arm that fails on the empty text (a grep -q, a [ "$x" = LITERAL ], a case with a *) fail
+#                    arm), so a run that printed the expected line and crashed still passes. REPORT-ONLY.
 # Like every kind, a row fires only on what THIS change introduced, never on pre-existing debt: a site is new
 # when its normalized text occurs more often than among the baseline's sites of that facet (repo-wide), so an untouched,
 # MOVED or RENAMED mismatch gives no row and a swap (one fixed, one added in the same function) still does.
@@ -102,6 +105,9 @@ ds_row_p(){ ds_rows | grep "defect=\"$1\"" | grep " p=\"$2:"; }                 
 # absence on a checked run is a zero-evidence row by design (§4e judges that facet with its own arms). borrowed-verdict:
 # those fixtures report through `… && ok "…" || no "…"` on one line, which is that facet's whole shape, so its row there is
 # a sibling doing its job (test/borrowedverdictcheck.sh judges it with its own arms, positives and mutation twins).
+# status-unread: those fixtures capture a run, read nothing of its status on purpose (that IS vacuous-assert's premise) and
+# often judge a presence arm beside the absence arm, so its row there is a sibling doing its job (§4h judges it with its own
+# arms: positives, twin-checked negatives, the fix and the ack).
 DS_NONE_SKIP=""
 ds_skip(){
     if [ -z "$DS_NONE_SKIP" ]; then cat; return; fi
@@ -1168,7 +1174,7 @@ gating_split "$L" 0
 #   outside a test path, a presence test on a variable derived from the capture, a requirement inside a
 #   { …; } group, and an elif chain. A capture
 #   derived from another capture (TAG="$( printf '%s' "$OUT" | grep -o … )") is followed back to its run.
-DS_NONE_SKIP="zero-evidence borrowed-verdict"   # §4 and §4b: their negatives claim a read status, not a twin, and report on one line (see the harness)
+DS_NONE_SKIP="zero-evidence borrowed-verdict status-unread"   # §4 and §4b: their negatives claim a read status, not a twin, and report on one line; a status-unread row is the presence arm beside the absence they judge (§4h owns it; see the harness)
 fx_init vac
 mkdir -p "$WORK/vac/test" "$WORK/vac/scripts"
 VHDR="$( cat <<'EOF'
@@ -3070,6 +3076,294 @@ post_cap="$( ds_rows | grep 'defect="silent-cap"' | grep -c 'ackStop' )"
 post_fmt="$( ds_rows | grep 'defect="format-arity"' | grep 'ackFmt' | grep -c 'gating="1"' )"
 if [ "$QD_OK" = 1 ] && [ "$post_cap" = 0 ] && [ "$post_fmt" = 1 ] && [ "$QD_RC" = 2 ]; then ok "$L: the silent-cap row is acked; the format-arity row in src/silent-cap.cpp still gates (exit 2)"
 else no "$L: after --ack-only=silent-cap want the silent-cap row gone and the format-arity row gating (rc 2), got $post_cap silent-cap, $post_fmt gating format-arity, rc=$QD_RC"; fi
+
+# ── 4h) STATUS-UNREAD (#876): a presence arm read off a capture whose run's exit status nothing reads ─────────────────
+#   vacuous-assert asks what a run that FAILED leaves behind (nothing, which an absence arm passes). status-unread asks the
+#   other half of the same dropped status: a run that printed the line the arm wants and THEN crashed, which a presence arm
+#   passes. The shape: a capture x=$( cmd ) of a command under test (the exit-status matcher decides, src/shstatus.h), its
+#   status read nowhere in scope (no rc=$? that is tested, no ||, no if around it, no set -e), and a later arm that fails on
+#   the empty text, so it NEEDS text: a grep -q without -v, a [ "$x" = LITERAL ], a case with a *) fail arm. Report-only.
+#   Positives (one script each, so one file-anchored row each): the if/else, the = literal, the case, the one-line
+#   `&& ok || no` (two defects on one line, so two rows: borrowed-verdict keeps its own), a `local` capture in a function (bare and
+#   with an initializer), a capture derived from another capture, a capture through a pipe to a filter, a script-defined
+#   wrapper of the binary, the `|| { no; exit 1; }` spelling of the arm, a here-string, and a capture that discards its
+#   status on purpose (`|| true`: the matcher reads that as unread, and the arm still passes on a crash).
+#   Negatives, each judged only beside the firing twin and counted (zero judged = FAIL): the capture's status read (`|| exit 1`,
+#   rc=$? then a test of rc before AND after the arm, an if around the capture, an && chain, set -e); a negative arm (grep -qv,
+#   [ -z ], a != literal, an absence); an arm that only asks for ANY text ([ -n ], the premise zero-evidence wants); a command
+#   not under test (ls, jq, a python3 script path: isRun's wider net would take the last two, the matcher's kinds do not); a
+#   judgment that also reads a producer whose status IS read; an inline $( ) in the test, a [[ ]] test and a pipe straight
+#   into the arm (stated floors, no row); a statement vacuous-assert already names (one row, not two) and an rc=$? that is
+#   captured and never compared (unread-rc's site: one defect, one row); the same shape outside a test path; and a site the
+#   baseline already had. Then the fix: reading the status quiets the row.
+DS_SAVE="$DS_NONE_SKIP"
+DS_NONE_SKIP="zero-evidence borrowed-verdict status-unread"   # this section judges status-unread by name; the others are its neighbours' rows
+fx_init sur
+mkdir -p "$WORK/sur/test" "$WORK/sur/scripts"
+for f in t_grepq t_eq t_case t_oneline t_local t_localinit t_derived t_pipe t_wrapper t_exitform t_herestr t_ortrue \
+         n_exit n_rc n_rclate n_rcafter n_ifcap n_andchain n_sete n_grepv n_zlit n_neq n_absence n_premise n_ls n_jq n_pyscript n_mixed n_inline \
+         n_dblbracket n_pipearm n_rcunread n_legacy; do
+    printf '%s' "$VHDR" >"$WORK/sur/test/$f.sh"
+done
+printf '%s' "$VHDR" >"$WORK/sur/scripts/t_grepq.sh"
+cat >>"$WORK/sur/test/n_legacy.sh" <<'EOF'
+OLD="$( "$BIN" --old 2>/dev/null )"
+if printf '%s' "$OLD" | grep -q 'fn_old'; then ok "old listed"; else no "old not listed"; fi
+EOF
+fx_commit sur
+cat >>"$WORK/sur/test/t_grepq.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+if printf '%s' "$OUT" | grep -q 'fn_main'; then
+    ok "main listed"
+else
+    no "main not listed"
+fi
+EOF
+cat >>"$WORK/sur/test/t_eq.sh" <<'EOF'
+VER="$( "$BIN" --version 2>/dev/null )"
+if [ "$VER" = "ripwire 1" ]; then ok "version is 1"; else no "version is not 1"; fi
+EOF
+cat >>"$WORK/sur/test/t_case.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+case "$OUT" in
+    *fn_main*) ok "main listed" ;;
+    *)         no "main not listed" ;;
+esac
+EOF
+cat >>"$WORK/sur/test/t_oneline.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+printf '%s' "$OUT" | grep -q 'fn_main' && ok "main listed" || no "main not listed"
+EOF
+cat >>"$WORK/sur/test/t_local.sh" <<'EOF'
+check_list(){
+    local out
+    out="$( "$BIN" --list 2>/dev/null )"
+    printf '%s' "$out" | grep -q 'fn_main' && ok "main listed" || no "main not listed"
+}
+check_list
+EOF
+cat >>"$WORK/sur/test/t_localinit.sh" <<'EOF'
+check_list(){
+    local out="$( "$BIN" --list 2>/dev/null )"
+    if printf '%s' "$out" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+}
+check_list
+EOF
+cat >>"$WORK/sur/test/t_derived.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+TAG="$( printf '%s' "$OUT" | grep -o 'fn_[a-z]*' | head -1 )"
+if [ "$TAG" = "fn_main" ]; then ok "first is main"; else no "first is not main"; fi
+EOF
+cat >>"$WORK/sur/test/t_pipe.sh" <<'EOF'
+FIRST="$( "$BIN" --list 2>/dev/null | head -1 )"
+if printf '%s' "$FIRST" | grep -q 'fn_main'; then ok "main is first"; else no "main is not first"; fi
+EOF
+cat >>"$WORK/sur/test/t_wrapper.sh" <<'EOF'
+run(){ "$BIN" "$@" 2>/dev/null; }
+OUT="$( run --list )"
+if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/sur/test/t_exitform.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+printf '%s' "$OUT" | grep -q 'fn_main' || { no "main not listed"; exit 1; }
+ok "main listed"
+EOF
+cat >>"$WORK/sur/test/t_herestr.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+if grep -q 'fn_main' <<<"$OUT"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/sur/test/t_ortrue.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>&1 || true )"
+if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cp "$WORK/sur/test/t_grepq.sh" "$WORK/sur/scripts/t_grepq.sh"
+cat >>"$WORK/sur/test/n_exit.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )" || { no "the list run failed"; exit 1; }
+if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/sur/test/n_rc.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"; rc=$?
+[ "$rc" = 0 ] || no "the list run exited $rc"
+if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/sur/test/n_rclate.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"; rc=$?
+if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+[ "$rc" = 0 ] || no "the list run exited $rc"
+EOF
+cat >>"$WORK/sur/test/n_rcafter.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+rc=$?
+if [ "$rc" = 0 ] && printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed or the run failed"; fi
+EOF
+cat >>"$WORK/sur/test/n_ifcap.sh" <<'EOF'
+if OUT="$( "$BIN" --list 2>/dev/null )"; then
+    if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+else
+    no "the list run failed"
+fi
+EOF
+cat >>"$WORK/sur/test/n_andchain.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )" && { if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi; }
+EOF
+cat >>"$WORK/sur/test/n_sete.sh" <<'EOF'
+set -e
+OUT="$( "$BIN" --list 2>/dev/null )"
+if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/sur/test/n_grepv.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+if printf '%s' "$OUT" | grep -qv 'fn_main'; then ok "something besides main listed"; else no "only main listed"; fi
+EOF
+cat >>"$WORK/sur/test/n_zlit.sh" <<'EOF'
+OUT="$( "$BIN" --quiet 2>/dev/null )"
+if [ -z "$OUT" ]; then ok "quiet prints nothing"; else no "quiet printed: $OUT"; fi
+EOF
+cat >>"$WORK/sur/test/n_neq.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+if [ "$OUT" != "bad" ]; then ok "not bad"; else no "bad"; fi
+EOF
+cat >>"$WORK/sur/test/n_absence.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+printf '%s' "$OUT" | grep -q 'bad' && no "bad present" || ok "bad absent"
+EOF
+cat >>"$WORK/sur/test/n_premise.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+if [ -n "$OUT" ]; then ok "the list prints"; else no "the list is empty"; fi
+EOF
+cat >>"$WORK/sur/test/n_ls.sh" <<'EOF'
+OUT="$( ls /tmp 2>/dev/null )"
+if printf '%s' "$OUT" | grep -q 'x'; then ok "x listed"; else no "x not listed"; fi
+EOF
+cat >>"$WORK/sur/test/n_jq.sh" <<'EOF'
+JQ="$( command -v jq )" || exit 2
+J="$( printf '{"a":1}' | "$JQ" -r .a )"
+if [ "$J" = "1" ]; then ok "jq reads a"; else no "jq did not read a"; fi
+EOF
+cat >>"$WORK/sur/test/n_pyscript.sh" <<'EOF'
+R="$( python3 "$BIN/../check.py" )"
+if printf '%s' "$R" | grep -q 'PASS'; then ok "checker passes"; else no "checker fails"; fi
+EOF
+cat >>"$WORK/sur/test/n_mixed.sh" <<'EOF'
+A="$( "$BIN" --list 2>/dev/null )" || no "the list run failed"
+B="$( "$BIN" --map 2>/dev/null )"
+if printf '%s%s' "$A" "$B" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/sur/test/n_inline.sh" <<'EOF'
+if [ "$( "$BIN" --version 2>/dev/null )" = "ripwire 1" ]; then ok "version is 1"; else no "version is not 1"; fi
+EOF
+cat >>"$WORK/sur/test/n_dblbracket.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+if [[ "$OUT" == *fn_main* ]]; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/sur/test/n_pipearm.sh" <<'EOF'
+if "$BIN" --list 2>/dev/null | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/sur/test/n_rcunread.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"; rc=$?
+if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/sur/test/n_legacy.sh" <<'EOF'
+echo "an unrelated line after the pre-existing arm"
+EOF
+fx_run sur
+L="status-unread"
+for f in t_grepq t_eq t_case t_oneline t_derived t_pipe t_wrapper t_exitform t_herestr t_ortrue; do
+    ds_has_p "$L" status-unread "test/$f.sh" minor
+done
+# a NEW function holds the capture and the arm (t_local, t_localinit): its row is origin=new-symbol, still report-only
+for f in t_local t_localinit; do
+    ds_has_p "$L" status-unread "test/$f.sh" new-symbol
+done
+supairs=0
+supair(){  # NEG TWIN WHY — the negative prints no status-unread row, and its positive twin's row proves the form was read
+    [ "$QD_OK" = 1 ] || { no "$L: cannot read an absence in $1 off a failed run"; return; }
+    if [ -z "$( ds_row_p status-unread "test/$2.sh" )" ]; then no "$L: $1: the premise twin $2 printed no row, so its absence proves nothing"; return; fi
+    local row; row="$( ds_row_p status-unread "test/$1.sh" )"
+    if [ -z "$row" ]; then ok "$L: no status-unread row in test/$1.sh ($3; twin $2 fires)"; supairs=$(( supairs + 1 )); else no "$L: false positive in test/$1.sh ($3): $row"; fi
+}
+supair n_exit      t_grepq   "the capture's status is read: || exit 1"
+supair n_rc        t_grepq   "rc=\$? tested before the arm"
+supair n_rclate    t_grepq   "rc=\$? tested after the arm: the capture's status is read in scope"
+supair n_rcafter   t_grepq   "rc=\$? on the next line, tested in the arm's own condition"
+supair n_ifcap     t_grepq   "an if around the capture reads its status"
+supair n_andchain  t_grepq   "the arm runs only behind the capture's &&"
+supair n_sete      t_grepq   "set -e: errexit stops the script on the run's failure"
+supair n_grepv     t_grepq   "grep -qv is no claim about the answer (it passes on any line without the pattern)"
+supair n_zlit      t_grepq   "[ -z ] claims emptiness: that is vacuous-assert's reading, not a presence arm"
+supair n_neq       t_eq      "a != literal passes on the empty text"
+supair n_absence   t_grepq   "an absence arm is vacuous-assert's: one row, not two"
+supair n_premise   t_grepq   "[ -n ] asks for ANY text: the premise zero-evidence asks the author to add"
+supair n_ls        t_grepq   "ls is no command under test"
+supair n_jq        t_grepq   "jq reads the answer, it is not under test (isRun's wide net would take \"\$JQ\")"
+supair n_pyscript  t_grepq   "a python3 script path is a tool the test runs, not the binary (isRun's wide net takes it)"
+supair n_mixed     t_grepq   "the arm also reads a producer whose status IS read: not every producer is unread"
+supair n_inline    t_eq      "STATED FLOOR: an inline \$( ) in the test is not an x=\$( ) capture"
+supair n_dblbracket t_grepq  "STATED FLOOR: a [[ ]] test is not read"
+supair n_pipearm   t_grepq   "STATED FLOOR: a pipe straight into the arm is not a capture"
+supair n_rcunread  t_grepq   "rc=\$? captured and never compared is unread-rc's site: one defect, one row"
+supair n_legacy    t_grepq   "a site the baseline already had is not new"
+supairs_want=21
+[ "$supairs" = "$supairs_want" ] && ok "$L: all $supairs negative arms print 0 status-unread rows beside a firing twin" \
+    || no "$L: $supairs of $supairs_want negative arms passed beside a firing twin (want all; zero means nothing was judged)"
+# the neighbours keep what is theirs: the absence stays vacuous-assert's, an unread rc=$? stays the unread-rc shape's
+if [ -n "$( ds_row_p vacuous-assert test/n_absence.sh )" ]; then ok "$L: n_absence keeps its vacuous-assert row"; else no "$L: n_absence should keep its vacuous-assert row (the premise that the statement was va's)"; fi
+if [ -n "$( ds_row_p vacuous-assert test/n_rcunread.sh )" ]; then ok "$L: n_rcunread keeps its vacuous-assert row (the rc=\$? no test reads)"; else no "$L: n_rcunread should keep its vacuous-assert row"; fi
+# a one-line `&& ok || no` over an unread capture is TWO defects (a crash passes the arm; a failed PASS write prints FAIL), so it keeps
+# its borrowed-verdict row beside the status-unread one: the borrowed-verdict site set does not move for this facet
+if [ -n "$( ds_row_p borrowed-verdict test/t_oneline.sh )" ]; then ok "$L: t_oneline keeps its borrowed-verdict row beside its status-unread row"
+else no "$L: t_oneline lost its borrowed-verdict row to status-unread (the facet must not move another facet's sites)"; fi
+# the same shape outside a test path is not read (a build script's capture is not an assertion)
+if [ -z "$( ds_rows | grep ' p="scripts/t_grepq.sh:' )" ]; then ok "$L: no row in scripts/t_grepq.sh (outside a test path)"; else no "$L: a row in scripts/t_grepq.sh: $( ds_rows | grep ' p="scripts/t_grepq.sh:' )"; fi
+# a facet's own count: a row counts its distinct sites (one capture, one arm: one site)
+row="$( ds_row_p status-unread test/t_grepq.sh )"
+if printf '%s' "$row" | grep -q 'was="0"' && printf '%s' "$row" | grep -q 'now="1"'; then ok "$L: t_grepq counts was=0 now=1"; else no "$L: t_grepq should count was=0 now=1: ${row:-<no row>}"; fi
+gating_split "$L" 0
+# the fix quiets the row, and only that row: read the status on one capture
+fx_copy sur sur_fix
+sed -i.bak 's|^OUT="\$( "\$BIN" --list 2>/dev/null )"$|OUT="$( "$BIN" --list 2>/dev/null )" \|\| exit 1|' "$WORK/sur_fix/test/t_grepq.sh" && rm -f "$WORK/sur_fix/test/t_grepq.sh.bak"
+fx_run sur_fix
+if [ "$QD_OK" = 1 ]; then
+    if [ -z "$( ds_row_p status-unread test/t_grepq.sh )" ]; then ok "$L fix: reading the capture's status (|| exit 1) quiets the row"; else no "$L fix: the row stands after the status is read: $( ds_row_p status-unread test/t_grepq.sh )"; fi
+    if [ -n "$( ds_row_p status-unread test/t_eq.sh )" ]; then ok "$L fix: the other scripts' rows are untouched"; else no "$L fix: t_eq lost its row to an edit of t_grepq"; fi
+fi
+# --ack-only=status-unread selects the facet alone: a script with a status-unread arm AND a vacuous-assert arm keeps the second
+fx_init sur_ack
+mkdir -p "$WORK/sur_ack/test"
+printf '%s' "$VHDR" >"$WORK/sur_ack/test/both.sh"
+fx_commit sur_ack
+cat >>"$WORK/sur_ack/test/both.sh" <<'EOF'
+OUT="$( "$BIN" --list 2>/dev/null )"
+if printf '%s' "$OUT" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+ABS="$( "$BIN" --map 2>/dev/null )"
+printf '%s' "$ABS" | grep -q 'bad' && no "bad present" || ok "bad absent"
+EOF
+fx_run sur_ack
+ds_has_p "$L ack premise" status-unread test/both.sh minor
+ds_has_p "$L ack premise" vacuous-assert test/both.sh minor
+( cd "$WORK/sur_ack" && "$BIN" . --quality-delta --no-cache --ack-only=status-unread --quality-ack="the run's status is read by the harness in this fixture" >/dev/null 2>&1 )
+ARC=$?
+if [ "$ARC" = 0 ]; then ok "$L ack: --ack-only=status-unread selects the facet (exit 0)"; else no "$L ack: --ack-only=status-unread exited $ARC"; fi
+fx_run sur_ack
+if [ "$QD_OK" = 1 ]; then
+    if [ -z "$( ds_row_p status-unread test/both.sh )" ]; then ok "$L ack: the acked status-unread row is suppressed"; else no "$L ack: the status-unread row survived its ack"; fi
+    if [ -n "$( ds_row_p vacuous-assert test/both.sh )" ]; then ok "$L ack: the vacuous-assert row on the same script still prints (a facet is part of a finding's identity)"; else no "$L ack: the vacuous-assert row was acked with it"; fi
+fi
+# the facet is named wherever the facets are enumerated: kFacetNames, both --help lists, the compact legend's defect= row, its own legend
+# beside a row, the generated command reference and the two skill pages. One name string, so none can drift unnoticed.
+FACET="status-unread"
+fx_run sur --legend=full
+if printf '%s' "$QD_OUT" | grep -q "$FACET: a Bash test script that captures a command under test"; then ok "$L legend: the full legend defines $FACET beside a row"; else no "$L legend: the full legend has no $FACET definition beside a row"; fi
+fx_run sur --legend=compact
+if printf '%s' "$QD_OUT" | grep -q "unhandled-arm / zero-evidence / count-drift / borrowed-verdict / silent-cap / npos-stored / $FACET"; then ok "$L legend: the compact legend's defect= row names $FACET"; else no "$L legend: the compact legend's defect= row does not name $FACET"; fi
+HELPQ="$( "$BIN" --help=quality-delta 2>&1 )" || no "$L help: --help=quality-delta exited non-zero"
+HELPA="$( "$BIN" --help=ack-only 2>&1 )" || no "$L help: --help=ack-only exited non-zero"
+if printf '%s' "$HELPQ" | grep -q -- "$FACET"; then ok "$L help: --help=quality-delta names $FACET in its shape list"; else no "$L help: --help=quality-delta does not name $FACET"; fi
+if printf '%s' "$HELPA" | grep -q -- "$FACET"; then ok "$L help: --help=ack-only names $FACET among the facets it selects"; else no "$L help: --help=ack-only does not name $FACET"; fi
+for doc in docs/COMMANDS.md skills/ripwire-quality-bar/drill-down.md skills/ripwire-quality-bar/quality-metrics.md; do
+    if grep -q -- "$FACET" "$ROOT/$doc"; then ok "$L docs: $doc names $FACET"; else no "$L docs: $doc does not name $FACET"; fi
+done
+DS_NONE_SKIP="$DS_SAVE"
 
 # ── 5) SURFACES: legend, help, MCP, skill and docs; JSON twin; MCP; the ack identity of a facet ───────────
 #   D2: format-arity is the one exception to "new-symbol rows never gate", and every surface that states the

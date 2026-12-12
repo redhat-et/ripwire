@@ -1823,6 +1823,24 @@ inline constexpr const char* kQdZeroEvidenceLegend =
     "file two runs write in turn (a twin on the first write counts for the second): no row there is no verdict. One line, "
     "one row: when the arm also chains `&& ok ... || no ...`, this row stands for the line and no borrowed-verdict row is added. ";
 
+// Emitted only when a defect-shape status-unread row is in the document (beside kQdDefectShapeLegend): the shape, what it
+// shares with vacuous-assert, the fix, and the floors.
+inline constexpr const char* kQdStatusUnreadLegend =
+    "status-unread: a Bash test script that captures a command under test, x=$( cmd ), reads that command's exit status nowhere "
+    "(no rc=$? that is tested, no ||, no if around it, no set -e), and then judges $x with an arm that NEEDS text: a grep -q "
+    "without -v, a [ \"$x\" = LITERAL ], a case whose passing arm is a specific pattern. A run that prints the expected line and "
+    "then crashes passes that arm: the test reports a binary that died as one that worked. It is vacuous-assert's other half: "
+    "a crash that prints nothing passes an ABSENCE arm, a crash that prints the line passes a PRESENCE arm, and both come "
+    "from the same dropped status. The status verdict is the exit-status matcher's (the one gateexitcheck holds equal to "
+    "test/lib/exitstatus.py). Fix: read it, `x=$( cmd ) || exit 1` or `rc=$?` and a test of rc before the judgment. "
+    "Report-only: the row is a question, since a run meant to fail may be judged on its message alone. Not a row: a "
+    "capture whose status is read, a negative arm (grep -qv, [ -z ], a case whose only passing arm is *) or one for \"\"), a bare [ -n ] "
+    "or [ -s ] (the premise zero-evidence asks for), a command the exit-status matcher does not call under test (jq, a python3 "
+    "script, ls), an arm that also reads a run whose status IS read, an rc=$? taken and never compared (the unread-rc shape owns "
+    "that statement), a statement a vacuous-assert or zero-evidence row already names (one line, one row), a run read inline "
+    "(\"$( cmd )\" in the test), a pipe straight into the arm or a file the run redirected into (the same defect, not read), "
+    "and a [[ ]] test: no row there is no verdict. ";
+
 // Emitted only when a super-linear row is in the document (the fifteenth kind, report-only in stage 1): what multiplies,
 // the order alphabet, call=, and what stage 1 does not read. docs/SUPERLINEAR_IDIOMS.md holds the per-language idioms.
 inline constexpr const char* kQdSuperLinearLegend =
@@ -2268,6 +2286,8 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposStored ); }, kQdNposStoredLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnsignedWrap ); }, kQdUnsignedWrapLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::StatusUnread ); }, kQdStatusUnreadLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
