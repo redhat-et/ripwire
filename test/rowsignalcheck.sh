@@ -55,7 +55,11 @@ SHORT="parquet writer append column flush"
 cands(){ "$BIN" "$FIX" --for="$1" --format=candidates --top-k=14 --no-cache 2>/dev/null | grep -o '<cand [^>]*>' | sed 's/.* id="\([^"]*\)".*/\1/'; }
 rankof(){ grep -n -x -F "$2" <<<"$1" | head -1 | cut -d: -f1; }
 
-ON="$( cands "$Q" )"
+# The fixture's only yielder is a class row, and the built-in default leaves class rows alone (classes=0, round-2 integration:
+# the class-row move is an owner decision) — so the [P] arms arm the class-row variant explicitly. DEF is the built-in default.
+CLS1="3,3,50,1,0,120"
+ON="$( RIPWIRE_ROWSIGNAL=$CLS1 cands "$Q" )"
+DEF="$( cands "$Q" )"
 OFF="$( RIPWIRE_ROWSIGNAL=0 cands "$Q" )"
 cls="parquet_writer.py::ParquetWriter::ParquetWriter"; wt="parquet_writer.py::ParquetWriter::write_table"
 rc_on="$( rankof "$ON" "$cls" )"; rc_off="$( rankof "$OFF" "$cls" )"; rw_on="$( rankof "$ON" "$wt" )"; rw_off="$( rankof "$OFF" "$wt" )"
@@ -64,7 +68,7 @@ if [ -n "$rc_off" ] && [ "$rc_off" -le 10 ] && [ -n "$rw_off" ] && [ "$rw_off" -
 else
     no "A1 class row off=$rc_off on=$rc_on, write_table off=$rw_off on=$rw_on (want class <=10 -> >10, write_table >10 -> <=10)"
 fi
-NOTE_ON="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null | grep -c '\[row signal: 1 top-10 slot' )"
+NOTE_ON="$( RIPWIRE_ROWSIGNAL=$CLS1 "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null | grep -c '\[row signal: 1 top-10 slot' )"
 NOTE_OFF="$( RIPWIRE_ROWSIGNAL=0 "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null | grep -c '\[row signal:' )"
 [ "$NOTE_ON" -ge 1 ] && [ "$NOTE_OFF" -eq 0 ] && ok "A2 note on, absent off" || no "A2 note on=$NOTE_ON off=$NOTE_OFF"
 
@@ -78,7 +82,7 @@ S_ON="$( "$BIN" "$FIX" --for="$SHORT" --no-cache 2>/dev/null )"; S_OFF="$( RIPWI
 ERR="$( RIPWIRE_ROWSIGNAL=banana "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>&1 >/dev/null )"
 BAD="$( RIPWIRE_ROWSIGNAL=banana cands "$Q" )"
 ERR7="$( RIPWIRE_ROWSIGNAL=3,3,50,1,0,120,7 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>&1 >/dev/null )"
-grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR" && grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR7" && [ "$BAD" = "$ON" ] \
+grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR" && grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR7" && [ "$BAD" = "$DEF" ] \
     && ok "C2 malformed knob (word, seven fields) reported, built-ins used" || no "C2 malformed knob: stderr/ranking wrong"
 
 A="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"; B="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"
