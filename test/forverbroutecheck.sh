@@ -622,5 +622,74 @@ for q in 'Where is `compute_total` invoked?' 'What invokes `compute_total`?' 'Ho
     fi
 done
 
+# ── #934 arms (43–45): "If I change FILE, which tests should I run?" routes to --affected=FILE ────────────────────────
+mkdir -p "$DIR/aff/src" "$DIR/aff/tests"
+: >"$DIR/aff/src/__init__.py"
+printf 'def start_timer(ms):\n    return ms + 1\n\ndef stop_timer(ms):\n    return ms - 1\n' >"$DIR/aff/src/timer.py"
+printf 'from src.timer import start_timer\n\ndef test_a():\n    assert start_timer(1) == 2\n' >"$DIR/aff/tests/test_import_a.py"
+printf 'from src.timer import stop_timer\n\ndef test_b():\n    assert stop_timer(2) == 1\n' >"$DIR/aff/tests/test_import_b.py"
+printf 'def test_c():\n    assert start_timer(5) == 6\n' >"$DIR/aff/tests/test_name_c.py"
+printf 'def test_other():\n    assert 1 + 1 == 2\n' >"$DIR/aff/tests/test_unrelated.py"
+
+# (43) [P] three positive affected-tests questions route to --affected=src/timer.py and list the right tests
+aff_routed=0
+aff_i=0
+for q in \
+    'If I change src/timer.py, which tests should I run?' \
+    'I edited `src/timer.py` — which test files cover it?' \
+    'What tests do I need to run if I modify src/timer.py?'
+do
+    aff_i=$(( aff_i + 1 ))
+    if run "aff_p$aff_i" aff --for="$q"; then
+        R="$( rootOpen "$DIR/aff_p$aff_i.out" )"; F="$( firstChild "$DIR/aff_p$aff_i.out" )"
+        if case "$R" in "<affected "*) true ;; *) false ;; esac \
+           && [ "$( attr "$F" kind )" = affected-tests ] \
+           && [ "$( attr "$F" verb )" = "--affected=src/timer.py" ]; then
+            aff_routed=$(( aff_routed + 1 ))
+            ok "(43.$aff_i) [P] affected-tests routes: '$q' → --affected=src/timer.py"
+        else
+            no "(43.$aff_i) [P] expected <affected> + kind=affected-tests for '$q', got root='${R:0:80}' first='${F:0:140}'"
+        fi
+        if grep -q 'tests/test_import_a.py' "$DIR/aff_p$aff_i.out" \
+           && grep -q 'tests/test_import_b.py' "$DIR/aff_p$aff_i.out" \
+           && grep -q 'tests/test_name_c.py' "$DIR/aff_p$aff_i.out" \
+           && ! grep -q 'tests/test_unrelated.py' "$DIR/aff_p$aff_i.out"; then
+            ok "(43.$aff_i) [P] routed page lists the 3 matching tests and excludes test_unrelated.py"
+        else
+            no "(43.$aff_i) [P] routed page test set wrong for '$q': $( cat "$DIR/aff_p$aff_i.out" | head -c 300 )"
+        fi
+    else
+        no "(43.$aff_i) [P] --for='$q' exited non-zero: $( head -c 200 "$DIR/aff_p$aff_i.err" )"
+    fi
+done
+[ "$aff_routed" = 3 ]
+say $? "(43) [P] counted $aff_routed/3 affected-tests routes (non-zero guard)" "(43) [P] expected 3 affected-tests routes, counted $aff_routed"
+
+# (44) [N] --no-verb-route on an affected-tests question is byte-identical to plain paged --for (no <route>)
+Q_AFF='If I change src/timer.py, which tests should I run?'
+if run aff_opt aff --for="$Q_AFF" --no-verb-route && run aff_plain aff --for="$Q_AFF" --page-bytes=12000; then
+    cmp -s "$DIR/aff_opt.out" "$DIR/aff_plain.out" && ! grep -q '<route ' "$DIR/aff_opt.out"
+    say $? "(44) [N] --no-verb-route on affected-tests question == plain --for (byte for byte, no <route>)" "(44) [N] --no-verb-route differs from plain --for"
+else
+    no "(44) [N] --no-verb-route run exited non-zero"
+fi
+
+# (45) [N] negatives that must NOT route to --affected: no test word, no path, unindexed path, quoted literal
+aff_neg_i=0
+for q in \
+    'What does src/timer.py do?' \
+    'Which tests should I run if I change the timer?' \
+    'If I change src/missing.py, which tests should I run?' \
+    'If I change src/timer.py, which tests print "timeout"?'
+do
+    aff_neg_i=$(( aff_neg_i + 1 ))
+    if run "aff_n$aff_neg_i" aff --for="$q" && run "aff_n${aff_neg_i}o" aff --for="$q" --no-verb-route; then
+        cmp -s "$DIR/aff_n$aff_neg_i.out" "$DIR/aff_n${aff_neg_i}o.out" && ! grep -q '<route ' "$DIR/aff_n$aff_neg_i.out"
+        say $? "(45.$aff_neg_i) [N] negative stays on --for byte for byte: '$q'" "(45.$aff_neg_i) [N] negative was routed: '$( firstChild "$DIR/aff_n$aff_neg_i.out" )'"
+    else
+        no "(45.$aff_neg_i) [N] negative run exited non-zero for '$q'"
+    fi
+done
+
 if [ "$fail" = 0 ]; then echo "ALL PASS"; else echo "FAILURES ABOVE"; fi
 exit "$fail"

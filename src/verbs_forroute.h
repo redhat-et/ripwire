@@ -132,9 +132,10 @@ inline RouteRender renderRoutedVerb( const MainDispatch& d, rw::forroute::RouteK
         case rw::forroute::RouteKind::DirectRadius: c.usesSym   = spelling; break;
         case rw::forroute::RouteKind::WhereUsed:    c.usesSym   = spelling; break;
         case rw::forroute::RouteKind::Transitive:   c.impactSym = spelling; break;
-        case rw::forroute::RouteKind::WhereDefined: c.defsSpec  = spelling; break;   // S2: the definitions page
-        case rw::forroute::RouteKind::FindLiteral:  c.grep      = spelling; break;   // S2: the literal scan
-        case rw::forroute::RouteKind::None:         return {};
+        case rw::forroute::RouteKind::WhereDefined:  c.defsSpec      = spelling; break;   // S2: the definitions page
+        case rw::forroute::RouteKind::FindLiteral:   c.grep          = spelling; break;   // S2: the literal scan
+        case rw::forroute::RouteKind::AffectedTests: c.affectedFiles = spelling; break;   // #934: tests reaching a changed file
+        case rw::forroute::RouteKind::None:          return {};
     }
     MainDispatch vd = routeDispatch( d, c );
     vd.gradeSet     = served && d.gradeSet;   // S3 GRADE-REACH: a routed verb's answer that is served carries its set= grade
@@ -142,13 +143,14 @@ inline RouteRender renderRoutedVerb( const MainDispatch& d, rw::forroute::RouteK
     {
         switch( kind )
         {
-            case rw::forroute::RouteKind::WhoCalls:     return runCallHierarchy( vd ).value_or( 1 );
-            case rw::forroute::RouteKind::DirectRadius: return runUses( vd ).value_or( 1 );
-            case rw::forroute::RouteKind::WhereUsed:    return runUses( vd ).value_or( 1 );
-            case rw::forroute::RouteKind::Transitive:   return runImpact( vd ).value_or( 1 );
-            case rw::forroute::RouteKind::WhereDefined: return runDefs( vd ).value_or( 1 );
-            case rw::forroute::RouteKind::FindLiteral:  return runGrep( vd ).value_or( 1 );
-            case rw::forroute::RouteKind::None:         break;
+            case rw::forroute::RouteKind::WhoCalls:      return runCallHierarchy( vd ).value_or( 1 );
+            case rw::forroute::RouteKind::DirectRadius:  return runUses( vd ).value_or( 1 );
+            case rw::forroute::RouteKind::WhereUsed:     return runUses( vd ).value_or( 1 );
+            case rw::forroute::RouteKind::Transitive:    return runImpact( vd ).value_or( 1 );
+            case rw::forroute::RouteKind::WhereDefined:  return runDefs( vd ).value_or( 1 );
+            case rw::forroute::RouteKind::FindLiteral:   return runGrep( vd ).value_or( 1 );
+            case rw::forroute::RouteKind::AffectedTests: return runAffected( vd ).value_or( 1 );
+            case rw::forroute::RouteKind::None:          break;
         }
         return 1;
     } );
@@ -390,26 +392,77 @@ inline bool subjectReachedThroughSelf( const MainDispatch& d, std::string_view s
     return !defs.empty() && !rw::renderForSelfHooks( rw::SelfHookInputs{ d.ing, d.g, {}, d.cfg.forTask }, defs, /*held=*/true ).empty();
 }
 
+// #934: first path-shaped span in `task` that names a file in the current index (root-relative URI).
+// Single pass over `d.ing.files` using a candidate rank map so source-order preference stays O(F + C).
+inline std::string findIndexedFilePath( const MainDispatch& d, std::string_view task )
+{
+    if( d.cfg.roots.empty() )
+    {
+        return {};
+    }
+    const std::vector<std::string> candidates = rw::forroute::extractFilePaths( task );
+    if( candidates.empty() )
+    {
+        return {};
+    }
+    std::unordered_map<std::string_view, std::size_t> rank;
+    rank.reserve( candidates.size() );
+    for( std::size_t i = 0; i < candidates.size(); ++i )
+    {
+        rank.emplace( candidates[ i ], i );
+    }
+    const std::string prefix = rw::sarif::rootPrefixOf( d.cfg.roots[ 0 ] );
+    std::size_t       best   = candidates.size();
+    for( const std::string& file : d.ing.files )
+    {
+        const std::string_view uri = rw::sarif::rootRelativeUri( file, prefix );
+        if( const auto it = rank.find( uri ); it != rank.end() && it->second < best )
+        {
+            best = it->second;
+            if( best == 0 )
+            {
+                break;
+            }
+        }
+    }
+    return best < candidates.size() ? candidates[ best ] : std::string{};
+}
+
+// #934: route "If I change FILE, which tests should I run?" to --affected=FILE when FILE is in the index.
+inline rw::forroute::RouteDecision affectedTestsRouteFor( const MainDispatch& d )
+{
+    if( !rw::forroute::asksAffectedTests( d.cfg.forTask ) )
+    {
+        return {};
+    }
+    std::string path = findIndexedFilePath( d, d.cfg.forTask );
+    return path.empty() ? rw::forroute::RouteDecision{} : rw::forroute::RouteDecision{ rw::forroute::RouteKind::AffectedTests, std::move( path ) };
+}
+
 // THE ROUTE'S DECISION for this run's question: card S2 (--qsubject=on, the default) reads QSUBJECT's subject (questionsubject.h
 // routeSubjectOf, forroute.h decideWithSubject); report and off read rule E, byte for byte as before S2. `subjectRead`:
 // the decision routed on the subject (the routed answer's subject clause says the route read it).
 inline rw::forroute::RouteDecision routeDecisionFor( const MainDispatch& d, bool* subjectRead = nullptr )
 {
+    rw::forroute::RouteDecision rd;
     if( !rw::qsubject::subjectRouteOn( d.cfg.qsubjectSpec ) )
     {
-        return rw::forroute::decide( d.cfg.forTask );
+        rd = rw::forroute::decide( d.cfg.forTask );
     }
-    const rw::forroute::QuestionSubject s  = rw::qsubject::routeSubjectOf( d.ing, d.cfg.forTask );
-    rw::forroute::RouteDecision         rd = rw::forroute::decideWithSubject( d.cfg.forTask, s );
-    if( rw::forroute::isCallGraphKind( rd.kind ) && subjectReachedThroughSelf( d, rd.sym ) )
+    else
     {
-        return rw::forroute::decide( d.cfg.forTask );   // rule E, as before S2: unrouted (the --for page and its <selfhooks>) unless the question backticked it
+        const rw::forroute::QuestionSubject s = rw::qsubject::routeSubjectOf( d.ing, d.cfg.forTask );
+        rd                                    = rw::forroute::decideWithSubject( d.cfg.forTask, s );
+        if( rw::forroute::isCallGraphKind( rd.kind ) && subjectReachedThroughSelf( d, rd.sym ) )
+        {
+            rd = rw::forroute::decide( d.cfg.forTask );   // rule E, as before S2: unrouted (the --for page and its <selfhooks>) unless the question backticked it
+        }
+        else if( subjectRead != nullptr )
+        {
+            *subjectRead = !rd.sym.empty() && ( rd.sym == s.symbol || rd.sym == s.literal );
+        }
     }
-    if( subjectRead != nullptr )
-    {
-        *subjectRead = !rd.sym.empty() && ( rd.sym == s.symbol || rd.sym == s.literal );
-    }
-    return rd;
+    return rd.kind == rw::forroute::RouteKind::None ? affectedTestsRouteFor( d ) : rd;
 }
 
 // The route decided and the verb answered: what runForVerbRoute (CLI) and mcpForVerbRoute (MCP `for`) both assemble from.
@@ -435,9 +488,10 @@ inline std::optional<RoutedAnswer> routeQuestion( const MainDispatch& d )
     }
     ra.spelling = ra.rd.sym;
     ra.verb     = renderRoutedVerb( d, ra.rd.kind, ra.spelling );
-    // P1's spelling fallback is a NAME's (a qualified symbol's last segment); a quoted literal is the text as written, so a zero-hit
-    // literal scan is refused whole — never answered by a scan for its tail ("socket.refused" is not "refused")
-    if( routedVerbRefused( ra.verb ) && ra.rd.kind != rw::forroute::RouteKind::FindLiteral && rw::forroute::lastSegment( ra.rd.sym ) != ra.rd.sym )
+    // P1's spelling fallback is a NAME's (a qualified symbol's last segment); a quoted literal or file path is taken whole,
+    // never answered by its tail ("socket.refused" is not "refused"; "src/a.py" is not "py").
+    if( routedVerbRefused( ra.verb ) && ra.rd.kind != rw::forroute::RouteKind::FindLiteral
+        && ra.rd.kind != rw::forroute::RouteKind::AffectedTests && rw::forroute::lastSegment( ra.rd.sym ) != ra.rd.sym )
     {
         ra.spelling = std::string( rw::forroute::lastSegment( ra.rd.sym ) );
         ra.verb     = renderRoutedVerb( d, ra.rd.kind, ra.spelling );
@@ -725,7 +779,8 @@ inline std::optional<std::string> routedContinuation( const MainDispatch& d, int
     }
     std::string spelling = rd.sym;
     verbOut = renderRoutedVerb( d, rd.kind, spelling );   // d.cfg carries --offset into the verb's own window
-    if( routedVerbRefused( verbOut ) && rd.kind != rw::forroute::RouteKind::FindLiteral && rw::forroute::lastSegment( rd.sym ) != rd.sym )   // a literal: its text whole, as above
+    if( routedVerbRefused( verbOut ) && rd.kind != rw::forroute::RouteKind::FindLiteral
+        && rd.kind != rw::forroute::RouteKind::AffectedTests && rw::forroute::lastSegment( rd.sym ) != rd.sym )   // a literal or file path: whole, as above
     {
         spelling = std::string( rw::forroute::lastSegment( rd.sym ) );
         verbOut  = renderRoutedVerb( d, rd.kind, spelling );

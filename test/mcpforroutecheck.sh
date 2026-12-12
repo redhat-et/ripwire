@@ -228,5 +228,33 @@ say $? "(t4) [P] MCP for: a windowed routed answer's root next= continues it" "(
 [ "$( attr "$( printf '%s' "$MO" | routeOf )" verb )" = "--uses=target_fn --offset=100" ] && [ "$( printf '%s' "$MO" | rows )" = "$( rows <"$DIR/f1cli.out" )" ]
 say $? "(t4) [P] MCP for offset=100: the routed continuation, rows equal the CLI's --for=Q --offset=100" "(t4) [P] MCP offset answer: '$( printf '%s' "$MO" | routeOf )'"
 
+# ── #934 MCP parity (a1–a3): affected-tests routes on MCP `for` and `batch` identically to CLI ────────────────────────
+mkdir -p "$DIR/aff/src" "$DIR/aff/tests"
+: >"$DIR/aff/src/__init__.py"
+printf 'def start_timer(ms):\n    return ms + 1\n\ndef stop_timer(ms):\n    return ms - 1\n' >"$DIR/aff/src/timer.py"
+printf 'from src.timer import start_timer\n\ndef test_a():\n    assert start_timer(1) == 2\n' >"$DIR/aff/tests/test_import_a.py"
+printf 'from src.timer import stop_timer\n\ndef test_b():\n    assert stop_timer(2) == 1\n' >"$DIR/aff/tests/test_import_b.py"
+printf 'def test_c():\n    assert start_timer(5) == 6\n' >"$DIR/aff/tests/test_name_c.py"
+printf 'def test_other():\n    assert 1 + 1 == 2\n' >"$DIR/aff/tests/test_unrelated.py"
+
+pair a1 aff 'If I change src/timer.py, which tests should I run?'        affected-tests 0 0
+pair a2 aff 'I edited `src/timer.py` — which test files cover it?'       affected-tests 0 0
+pair a3 aff 'What tests do I need to run if I modify src/timer.py?'      affected-tests 0 0
+
+# MCP negatives for #934: no test word, no path, unindexed path, quoted literal, no_verb_route
+aff_mcp_neg=0
+for q in \
+    'What does src/timer.py do?' \
+    'Which tests should I run if I change the timer?' \
+    'If I change src/missing.py, which tests should I run?' \
+    'If I change src/timer.py, which tests print "timeout"?'
+do
+    aff_mcp_neg=$(( aff_mcp_neg + 1 ))
+    MN="$( mcpfor "$DIR/aff" "$q" )"
+    case "$MN" in *"<route "*) no "(an$aff_mcp_neg) [N] MCP for routed negative '$q': '$( printf '%s' "$MN" | routeOf )'" ;; *"<ctx"*) ok "(an$aff_mcp_neg) [N] MCP for negative stays on <ctx>: '$q'" ;; *) no "(an$aff_mcp_neg) [N] no answer: '${MN:0:200}'" ;; esac
+done
+MO_AFF="$( mcpfor "$DIR/aff" 'If I change src/timer.py, which tests should I run?' ',"no_verb_route":true' )"
+case "$MO_AFF" in *"<route "*) no "(an5) [N] MCP for no_verb_route=true routed affected-tests" ;; *"<ctx"*) ok "(an5) [N] MCP for no_verb_route=true stays on <ctx>" ;; *) no "(an5) [N] no answer: '${MO_AFF:0:200}'" ;; esac
+
 if [ "$fail" = 0 ]; then echo "ALL PASS"; else echo "FAILURES ABOVE"; fi
 exit "$fail"
