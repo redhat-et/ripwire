@@ -5672,6 +5672,17 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // The rows rendered again at row budget `rowDrop` (round C's refill below, and DEMOTE-ALL-DIALECTS' after it): the render's
         // redaction count replaces the one before, never adds to it; a render whose buffer fails keeps the one before and its readings.
         std::optional<RedactCounts> redactRowsBefore = redactBeforeSigs, redactRowsAfter = redactAfterSigs;   // the latest render's span
+        // What the tail's share is net of: the rows at the cut and the sections before the tail (tailSpentBytes), unless the refill's
+        // rows printed more than that cut was funded at (below).
+        std::size_t tailShareSpent = tailSpentBytes;
+        const auto  renderTailAtShare = [ & ]
+        {
+            const FileTail refilledTail = computeFileTail( ing, lensRank, lr.evidence, shownSigIds, flRootArg, cfg.forTask, false, &termTieRank );
+            tailStr       = renderForFileTailXml( refilledTail, cfg.tokenBudget, bundleBudget, tailShareSpent, &tailShownRows );
+            tailPrinted   = rw::emittedTailPaths( refilledTail, tailShownRows );
+            tailTermNames = rw::fileTailTermNamesShown( refilledTail, tailShownRows );
+            tailModScope  = fileTailNamesModuleScope( refilledTail, tailShownRows );
+        };
         const auto renderRowsAt = [ & ]( std::size_t rowDrop ) -> bool
         {
             const rw::SigsCutReport   firstCut       = forSigsCut;
@@ -5697,11 +5708,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
                 sigsCeilingNote = rw::sigsCutReportLegend( forSigsCut );   // a soft target: no default ceiling, no guard reading
                 // lane 2: a row the refill dropped lands in the tail's rank rows — re-listed against the rows now shown, at
                 // the same share (the share, not the rows, is what the refill priced)
-                const FileTail refilledTail = computeFileTail( ing, lensRank, lr.evidence, shownSigIds, flRootArg, cfg.forTask, false, &termTieRank );
-                tailStr     = renderForFileTailXml( refilledTail, cfg.tokenBudget, bundleBudget, tailSpentBytes, &tailShownRows );
-                tailPrinted = rw::emittedTailPaths( refilledTail, tailShownRows );
-                tailTermNames = rw::fileTailTermNamesShown( refilledTail, tailShownRows );
-                tailModScope  = fileTailNamesModuleScope( refilledTail, tailShownRows );
+                renderTailAtShare();
                 return true;
             }
             forSigsCut         = firstCut;
@@ -5729,9 +5736,16 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             const std::size_t sectionsServed = forHdrXml.size() + legoStr.size() + composeStr.size() + routeStr.size() + graphSection.xml.size()
                                              + autoSection.xml.size() + slot.xml.size() + tailReserve;   // not the --detail bodies (above)
             const std::size_t rowDropFill    = rw::forSoftRowDropFill( bundleBudget, sectionsServed );
-            if( rowDropFill < sigsBudgets.rowDrop )
+            // The refill never goes below the cut, and the cut's rows can PRINT more than the cut was funded at: sigsFundedBytes is
+            // the first render's PRINTED bytes less the ladder's CHARGE for the rows past the cut (pastTargetBytes, in entryCost units:
+            // the elided zero cx=/ccx=/in= count there, SigEntry::elidedBytes), so the rows the refill keeps can outgrow it, and a
+            // tail filled to the funded share then crossed T by the difference — MEASURED on forsoftbudgetcheck (ST) N=2000
+            // --signatures-only over src/ (sprint073): funded 2291 B, the refill's 10 rows printed 2559 B, the tail kept its 1543 B
+            // share, rows + <compose> + tail 4522 B for T = 4248 B. The tail is the last section and fills what the rows SERVED left.
+            if( rowDropFill < sigsBudgets.rowDrop && renderRowsAt( rowDropFill ) && tailSpentBytes - sigsFundedBytes + sigsStr.size() > tailShareSpent )
             {
-                (void)renderRowsAt( rowDropFill );
+                tailShareSpent = tailSpentBytes - sigsFundedBytes + sigsStr.size();
+                renderTailAtShare();
             }
         }
         // DEMOTE-ALL-DIALECTS (fordemoteall.h): under a soft target SIBLING-DEMOTE and DECL-TWIN run here, on <sigs> read with the
