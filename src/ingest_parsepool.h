@@ -737,13 +737,14 @@ struct MinifiedPruneFile
     TSNode             root{};
     const std::string& bytes;
     std::string_view   path;
+    DecoratorForm      form = DecoratorForm::None;   // #1031: the doc above a def's attribute lines is its doc
 };
 
 // MINIFIED-NEUTRAL (owner 12-08, option B): the flagged defs leave the index, but not --for's corpus statistics. Their count,
 // summed length and per-subtoken document frequency ride the file as one PrunedLexStats row (model.h; lexindex.h
 // FileDefLexStats::prunedStats), so BM25 ranks every kept unit exactly as it did with them indexed. Built here, while the
 // file's bytes are in memory, before the defs go.
-inline void notePrunedDefStats( RawFacts& out, const MinifiedPruneFile& file, const std::vector<std::uint8_t>& dropDef, DecoratorForm form )
+inline void notePrunedDefStats( RawFacts& out, const MinifiedPruneFile& file, const std::vector<std::uint8_t>& dropDef )
 {
     std::vector<FileDefLexStats::PrunedDef> pruned;
     for( std::size_t defIndex = file.firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
@@ -760,14 +761,14 @@ inline void notePrunedDefStats( RawFacts& out, const MinifiedPruneFile& file, co
     }
     FileDefLexStats                       walk;
     HashMap<std::uint64_t, std::uint32_t> scratch;
-    walk.reset( file.bytes, form );
+    walk.reset( file.bytes, file.form );
     PrunedLexStats stats = walk.prunedStats( file.bytes, pruned, scratch );
     stats.fileId         = file.fileId;
     out.prunedLex.push_back( std::move( stats ) );
 }
 
 // The file's facts on its minified lines (above): call only when its health holds some (hasMinifiedLines).
-inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file, const ByteSpans& minifiedLines, DecoratorForm form )
+inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file, const ByteSpans& minifiedLines )
 {
     std::vector<std::uint8_t> dropDef = nestedDefFlags( out, file.firstNewDefIndex, file.root );
     for( std::size_t defIndex = file.firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
@@ -783,7 +784,7 @@ inline void pruneMinifiedLineFacts( RawFacts& out, const MinifiedPruneFile& file
     {
         return;
     }
-    notePrunedDefStats( out, file, dropDef, form );
+    notePrunedDefStats( out, file, dropDef );
     const std::uint32_t fileId  = file.fileId;
     const ByteSpans     dropped = flaggedDefSpans( out.defs, file.firstNewDefIndex, dropDef );
     const auto          deadAt  = [ & ]( std::uint32_t byte ) { return insideSpans( minifiedLines, byte ) || insideSpans( dropped, byte ); };
@@ -806,7 +807,9 @@ inline void pruneMinifiedLinesOf( RawFacts& out, const FileHealth& health, Lang 
     {
         return;
     }
-    pruneMinifiedLineFacts( out, file, minifiedLineSpans( file.root, file.bytes, lang ), langFacts( lang ).decoratorForm );
+    MinifiedPruneFile inLang = file;
+    inLang.form              = langFacts( lang ).decoratorForm;
+    pruneMinifiedLineFacts( out, inLang, minifiedLineSpans( file.root, file.bytes, lang ) );
 }
 
 inline void runParseWorker( ParsePoolShared& sh, unsigned t )

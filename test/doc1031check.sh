@@ -11,6 +11,9 @@
 #   (5) no false doc: an attribute under the closing brace of a documented fn, and a TS method under a decorated property,
 #       get no doc from the item above them
 #   (6) deterministic and well-formed
+#   (7) two attributes on one line, an attribute with a trailing comment, and a plain comment between two attributes are
+#       read past (CodeRabbit #1033); a doc comment between attributes still wins (arm 3)
+#   (8) a run longer than the scan limit is disclosed by --comment-coherence as decorator_cut=, not counted in no_comment=
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -79,6 +82,26 @@ pub fn iota() -> u32 {
 pub struct Omicron {
     pub panes: u32,
 }
+
+/// Rho keeps the window layout.
+#[derive(Clone)] #[repr(C)]
+pub struct Rho {
+    pub width: u32,
+}
+
+/// Sigma keeps the window layout.
+#[derive(Clone)] // the derive is needed by the pool
+pub struct Sigma {
+    pub width: u32,
+}
+
+/// Tau keeps the window layout.
+#[derive(Clone)]
+// implementation note
+#[repr(C)]
+pub struct Tau {
+    pub width: u32,
+}
 EOF2
 cat > "$T/lib/zeta.ts" <<'EOF2'
 /** Zeta shows a message to the user. */
@@ -124,6 +147,23 @@ has   "(5) the undocumented struct is listed"            'n="Omicron"'          
 hasnt "(5) an attribute under a closing brace takes no doc from the fn above" 'n="Omicron"[^>]*><doc>'           "$sigs"
 has   "(5) the method under a decorated property is listed" 'n="renderPane"'                                      "$sigs"
 hasnt "(5) a method under a decorated property takes no doc from it"         'n="renderPane"[^>]*><doc>'          "$sigs"
+
+has   "(7) a doc above two attributes on one line"      'n="Rho"[^>]*><doc>Rho keeps the window layout'         "$sigs"
+has   "(7) a doc above an attribute with a trailing comment" 'n="Sigma"[^>]*><doc>Sigma keeps the window layout' "$sigs"
+has   "(7) a plain comment between attributes is read past" 'n="Tau"[^>]*><doc>Tau keeps the window layout'      "$sigs"
+
+mkdir -p "$T/long"
+{
+  echo '/// Upsilon is documented above a long run.'
+  for _ in $( seq 1 70 ); do echo '#[allow(dead_code)]'; done
+  echo 'pub fn upsilon() -> u32 {'
+  echo '    let width = 3;'
+  echo '    width + 1'
+  echo '}'
+} > "$T/long/long.rs"
+cc="$( "$BIN" "$T/long" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
+has   "(8) a run past the scan limit is disclosed"      '<comment_coherence [^>]*decorator_cut="1"'              "$cc"
+has   "(8) and not counted as no comment"               '<comment_coherence [^>]*no_comment="0"'                 "$cc"
 
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi
