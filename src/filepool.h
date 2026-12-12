@@ -227,7 +227,7 @@ inline void addFilePriorGains( const IngestResult& ing, std::vector<float>& lens
 }
 
 // Returns true if any score changed. Deterministic: the pool is summed in (score desc, id asc) order.
-// `named` (id ascending): symbols the task names directly (mention.h MentionBoostInfo::namedSymbols). A named symbol in the
+// `named` (id ascending): symbols the task names exactly (mention.h MentionBoostInfo::namedSymbols). A named symbol in the
 // window ends just above the best row it led, if its own gain would leave it below one — so the prior never sinks it under a row
 // it led ("what calls D.step" keeps D.step above Base.step however much Base's file pools, forselfhookcheck K1) and never lifts
 // it over a row it trailed. Its gain stays within pct% of the top score: every row it led gained no more.

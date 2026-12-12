@@ -186,9 +186,10 @@ struct MentionBoostInfo
     std::uint32_t stemSymbolCount = 0;
     std::uint32_t stemTopFileRank = 0;   // the best 1-based file rank the stem lift may place a file at (StemTokKnobs::topSlot + 1)
     std::uint32_t total() const noexcept { return fileCount + symbolCount + stemFileCount + stemSymbolCount; }   // mention_anchored=
-    // The symbols the task NAMES directly (a Scope.name or a named identifier, rules (b) and (d)), id ascending — whether or
-    // not the lift had to raise them. Later passes that add to scores read it so they never sink a named symbol below an
-    // unnamed one (filepool.h applyFileEvidencePrior).
+    // The symbols the task NAMES exactly — a written Scope.name whose scope and name both match a definition (rule (b)), id
+    // ascending, whether or not the lift had to raise them. Not rule (d)'s identifiers: those resolve a name by its qualifier's
+    // nearest match (`AutoModelForCausalLM.from_pretrained` reads a sibling class's method), a guess no later pass should
+    // defend. Later passes that add to scores read it so they never sink a named symbol below a row it led (filepool.h).
     std::vector<NodeId> namedSymbols;
     // What the caps above took away. Filled even when applyMentionBoost returns FALSE — a task whose only
     // named file fell outside the extraction window lifts nothing at all, and that is precisely the run a
@@ -1708,6 +1709,7 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
     // pass 1 — resolve mentions to files (text order, deduped, capped) and to directly-named symbols.
     std::vector<std::uint32_t> mentionedFiles;                       // <= kMentionMaxFiles, text order
     std::vector<NodeId>        directSymbols;                        // deduped, id asc at the end
+    std::vector<NodeId>        exactSymbols;                         // rule (b)'s share: scope and name both as written
     const std::size_t          fileCount = ing.files.size();
     std::uint32_t              directSymbolTotal = 0;                // Scope.name matches found, cap or no cap
     for( const RawMention& m : raw )
@@ -1777,6 +1779,7 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
             for( std::size_t k = 0; !ambiguous && k < scoped.size() && directSymbols.size() < kMentionMaxDirectSymbols; ++k )
             {
                 directSymbols.push_back( scoped[k] );
+                exactSymbols.push_back( scoped[k] );
                 matchedSymbol = true;
             }
             matchedSymbol = matchedSymbol || ambiguous;
@@ -1878,7 +1881,8 @@ inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view ta
     rw::sortutil::sortUnique( directSymbols );
     if( outInfo )
     {
-        outInfo->namedSymbols = directSymbols;
+        rw::sortutil::sortUnique( exactSymbols );
+        outInfo->namedSymbols = std::move( exactSymbols );
     }
     for( const NodeId id : directSymbols )
     {
