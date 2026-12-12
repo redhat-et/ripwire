@@ -464,6 +464,11 @@ echo "=== (A-PIN) --legend=full is BYTE-IDENTICAL to the pre-L1 default (pinned 
 # definition (...) is never flagged." (was "every one has a FIXED arity that disagrees. A variadic, defaulted or implicit-receiver
 # definition (...) has no fixed arity and is never flagged."), est_tokens= 2572 -> 2605. Checked: a character diff of the new
 # output against the previous pin (at= masked) is that clause and that figure only; the rows are unchanged on this fixture.
+# RE-ANCHORED 2026-12-12 (sprint073r2 gate triage, stale pin: the file-evidence prior, src/filepool.h, default on), for.xml only: the
+# served rows, hops and fold are byte-identical in the same order; only the score order under them moved, so files_first 3 -> 5,
+# docs_after_code="1" and its legend clause drop (nothing to move), margin_pct 62 -> 60, est_tokens 2460 -> 2387. Checked: a
+# character diff against the previous pin is those five edits only, and the SAME binary with RIPWIRE_NO_FILE_PRIOR=1 prints the
+# previous pin byte for byte (at= masked). The pin stays the DEFAULT ranking's. Captured with the arm's own setup. 6354 -> 6172 B.
 PIN_DIR="$ROOT/test/compactlegendfix/pre_l1_full"
 # the one normalisation, in python on BOTH sides so no sed dialect decides it (BSD sed appends a final newline, GNU
 # sed does not): at="…" masked, trailing newlines dropped.
