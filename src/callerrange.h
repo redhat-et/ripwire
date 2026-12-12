@@ -123,17 +123,16 @@ template<class Sites>
     {
         return attrs;
     }
-    DefEndLines          lines( ing );
-    std::vector<NodeId>  seen;   // the enclosing symbols already given their range on this page
+    DefEndLines     lines( ing );
+    HashSet<NodeId> seen;   // the enclosing symbols already given their range on this page (--limit can make the page large)
     attrs.resize( end - begin );
     for( std::size_t i = begin; i < end; ++i )
     {
         const NodeId from = sites[ i ].from;
-        if( from == kNoNode || sites[ i ].in.empty() || std::ranges::find( seen, from ) != seen.end() )
+        if( from == kNoNode || sites[ i ].in.empty() || !seen.insert( from ).second )
         {
             continue;
         }
-        seen.push_back( from );
         attrs[ i - begin ] = useEnclosingRangeAttrXml( ing.symbols[ from ].line, lines.of( from ) );
     }
     return attrs;
