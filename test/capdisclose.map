@@ -295,3 +295,8 @@ kRowSignalMaxWindow	none:the range check of RIPWIRE_ROWSIGNAL's window field (11
 kRowSignalSlots	none:the slot count the row-signal swap reads (the top 10): rows trade places inside the window, scores re-handed in the new order, no row added or dropped; rowSignalNote names the slot count when it fires
 kTraceFrameMaxFrames	pending:B43 evidence read bound, silent: at most 32 frames of each spelling are read from the task, from the TEXT's start; a CPython traceback prints its innermost frame LAST, so on a traceback deeper than 32 frames the innermost ones go unread and are not lifted; no row is cut, no attribute says so; not audited for fires
 kTraceFrameMaxLifts	none:a lift-count bound: at most 3 innermost in-corpus frames are lifted, and the literal-anchor note states how many were; no row is cut
+kLtrSeedRows	none:the top rows whose graph and class neighbours the dev-only feature dump (RIPWIRE_LTR_FEATURES) adds as generated candidates; the reranker generates none (collectExtras off) and reads only the first 5 seeds (hop_top1/hop_top5), so no answer row is cut
+kLtrSeedFiles	none:the top files whose definitions the dev-only feature dump adds as generated candidates; the reranker generates none (collectExtras off): it permutes the existing head, no row added or dropped
+kLtrMaxExtraRows	none:the generated-candidate bound of the dev-only feature dump (RIPWIRE_LTR_FEATURES); the reranker generates none, and the dump's own rows carry gen_* flags per row
+kLtrMaxHops	none:a feature saturation: hop distances past 4 read 5 (the value the model was trained on); no row is cut
+kLtrMaxPath	none:the range check of the RIPWIRE_LTR_FEATURES directory: a longer path is reported on stderr and nothing is written; the answer never reads the dump

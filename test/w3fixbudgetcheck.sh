@@ -338,7 +338,10 @@ else:
     # answer under an explicit budget reorders ITS OWN shown set the same way since 34be00d0f — which is a no-op while its
     # doc rows are already last — so against a reordered default the rows are judged as a SET here, and the rank PREFIX is
     # judged across budgets by the caller: on the display rows for --for, on the score-order twin for --pack-task (twin.py)
-    if refAttrs is not None and 'docs_after_code=' in refAttrs:
+    # files_first= (the head round robin by file, lane HN1) is the same kind of disclosed reorder of the default answer: once the
+    # learned rerank (forltrrerank.h) groups one file's rows at the top, the default round-robins them and the budgeted answer
+    # serves score order, so it too is judged as a SET here (the score-order prefix is the twin's arm)
+    if refAttrs is not None and ( 'docs_after_code=' in refAttrs or 'files_first=' in refAttrs ):
         extra = set( x for _, x in rows ) - set( x for _, x in refRows )
         if extra: bad.append( 'rows the default answer does not serve: %s' % sorted( extra )[ :3 ] )
     elif [ x for _, x in rows ] != [ x for _, x in refRows[ :k ] ]: bad.append( 'rows are not the default answer\'s first %d rows' % k )

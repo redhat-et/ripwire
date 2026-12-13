@@ -268,7 +268,7 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
 
     // LTR-RERANK (forltrrerank.h): the feature vector reads every row's score and term evidence (file pools, file coverage), as the
     // training dump did, so a reranked call scores exhaustively; it also needs the stage scores, captured here when no dump armed them
-    const bool        ltrOn          = rw::ltrRerankApplies( routeOn, rawTask );
+    const bool        ltrOn          = rw::ltrRerankApplies( routeOn, task );   // the template-stripped task, as every ranker reads it
     const bool        ltrOwnsCapture = ltrOn && rw::ltrArmCapture();
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
@@ -566,7 +566,7 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     // LTR-RERANK (forltrrerank.h): runs LAST, on the final order — the model was trained on exactly this order's features.
     if( ltrOn )
     {
-        out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, rawTask, out.evidence, nameExactRoute, lensRank ) );
+        out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, task, out.evidence, nameExactRoute, lensRank ) );
     }
     rw::ltrReleaseCapture( ltrOwnsCapture );
     return out;
@@ -4235,7 +4235,9 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         {
             if( !mode.ltrDir.empty() )
             {
-                const rw::LtrRows rows = rw::ltrFeatureRows( ing, d.g, rw::LtrInputs{ cfg.forTask, lensRank, rw::rowFeatures(), lr.evidence, rw::isNameExactRouteTag( lr.routeTag ) } );
+                const std::string      ltrStripped = querytemplate::stripBoilerplate( cfg.forTask );   // the features read the task the rankers read
+                const rw::LtrRows rows = rw::ltrFeatureRows( ing, d.g, rw::LtrInputs{ querytemplate::taskAfterStrip( ltrStripped, cfg.forTask ), lensRank, rw::rowFeatures(),
+                                                                                      lr.evidence, rw::isNameExactRouteTag( lr.routeTag ) } );
                 rw::writeLtrFeatures( std::string( mode.ltrDir ), cfg.forTask, cfg.cacheFile, ing, rows, flRootArg );
                 rw::rowFeatures() = rw::RowFeatureRecorder {};
             }
