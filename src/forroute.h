@@ -744,21 +744,7 @@ namespace detail
 template <class Word>
 inline void forEachWord( std::string_view lq, Word&& word )
 {
-    std::size_t at = 0;
-    while( at < lq.size() )
-    {
-        if( !isWordAt( lq, at ) )
-        {
-            ++at;
-            continue;
-        }
-        const std::size_t from = at;
-        while( at < lq.size() && isWordAt( lq, at ) )
-        {
-            ++at;
-        }
-        word( lq.substr( from, at - from ), from );
-    }
+    rw::namesplit::forEachRunOf( lq, &isWordAt, word );
 }
 // A source-file name: a '/' in it, or a source extension (lookupgate.h's widening reads the same table).
 [[nodiscard]] inline bool pathShaped( std::string_view token )

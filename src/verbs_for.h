@@ -61,6 +61,7 @@
 #include "foraliashop.h"    // XF-ALIAS-HOP: an alias row the task names, followed to what it names
 #include "forfilepage.h"    // FOR-FILE-ANCHOR (#466): the named file's page when the subject IS a file
 #include "forunused.h"      // UNUSED-IN-FILE: the public-def table when the subject asks what is unused in a named file
+#include "forltrrerank.h" // LTR-RERANK: the learned tree table reorders the ranked head of an issue-sized routed task (RIPWIRE_LTR=0 off)
 #include "forltrfeatures.h" // LTR-FEATURE-DUMP: RIPWIRE_LTR_FEATURES=<dir>/, the learned reranker's feature vector per candidate (dev only)
 #include "forrowfeatures.h" // ROW-FEATURE-DUMP: RIPWIRE_ROW_FEATURES=<path>, the ranker's per-row internals beside the answer's placement (dev only)
 #include "memstats.h"       // FOR-SCAN-ONCE: RIPWIRE_STATS gates the [scan] line (literal asks, corpus reads)
@@ -264,12 +265,16 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     // MULTI-GOLD (formultigold.h) reads every row's lexical score in its window, so it scores exhaustively too.
     const rw::MultiGoldParams multiGold = routeOn ? rw::multiGoldParams() : rw::MultiGoldParams{};
 
+    // LTR-RERANK (forltrrerank.h): the feature vector reads every row's score and term evidence (file pools, file coverage), as the
+    // training dump did, so a reranked call scores exhaustively; it also needs the stage scores, captured here when no dump armed them
+    const bool        ltrOn          = rw::ltrRerankApplies( routeOn, rawTask );
+    const bool        ltrOwnsCapture = ltrOn && rw::ltrArmCapture();
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
     // ROW-SIGNAL SLOT SWAP reads the leading `window` rows' true scores (rows 41-50 sit past the pruned top-K), so it scores exhaustively too
     const std::optional<rw::RowSignalParams> rowSignalEnv = ( routeOn && rc.which == LexMode::SubtokenBody ) ? rw::rowSignalParams() : std::nullopt;
     const std::optional<rw::RowSignalParams> rowSignal    = rowSignalEnv && task.size() >= rowSignalEnv->minChars ? rowSignalEnv : std::nullopt;
-    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal )
+    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn )
     {
         forPruneK = req.pruneTopK;
         if( forPruneK > 0 && req.pruneKeepsIfaces )     // candidates bypasses the lens bundle → no lego set
@@ -556,6 +561,12 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     {
         out.mentionNote += rw::rowSignalNote( rw::applyRowSignalSwap( ing, out.evidence, lensRank, *rowSignal, namedSymbols ) );
     }
+    // LTR-RERANK (forltrrerank.h): runs LAST, on the final order — the model was trained on exactly this order's features.
+    if( ltrOn )
+    {
+        out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, rawTask, out.evidence, rc.which == LexMode::NameExact, lensRank ) );
+    }
+    rw::ltrReleaseCapture( ltrOwnsCapture );
     return out;
 }
 
@@ -4222,7 +4233,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         {
             if( !mode.ltrDir.empty() )
             {
-                const rw::LtrRows rows = rw::ltrFeatureRows( ing, d.g, rw::LtrInputs{ lensRank, rw::rowFeatures(), lr.evidence, rw::isNameExactRouteTag( lr.routeTag ) } );
+                const rw::LtrRows rows = rw::ltrFeatureRows( ing, d.g, rw::LtrInputs{ cfg.forTask, lensRank, rw::rowFeatures(), lr.evidence, rw::isNameExactRouteTag( lr.routeTag ) } );
                 rw::writeLtrFeatures( std::string( mode.ltrDir ), cfg.forTask, cfg.cacheFile, ing, rows, flRootArg );
                 rw::rowFeatures() = rw::RowFeatureRecorder {};
             }

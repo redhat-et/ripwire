@@ -8,11 +8,12 @@
 # class with members, and 40 filler helpers so some rows sit past a small --top-k. ARMS
 #   (u)  byte identity: stdout, stderr and rc of --format=candidates are the same with the variable unset and set, on two tasks and at
 #        --top-k=3 (the dump forces exhaustive scoring; the MaxScore-pruned top-k must not move)
-#   (h)  schema: line 1 is `# ripwire.ltr_features/v1 columns=N features=F`, line 2 the N column names, every row N fields; the task
+#   (h)  schema: line 1 is `# ripwire.ltr_features/v2 columns=N features=F`, line 2 the N column names, every row N fields; the task
 #        column reads the task; the file name is KEY in 16 lowercase hex digits (python recomputes it)
 #   (r)  the rows with gen_ranked=1, ordered by their rank column, are the candidates answer's positive-score rows (same n= and p=,
 #        r= = rank), all of them, at --top-k=200
 #   (g)  wider generation: the graph-only callee (no query word, score 0) has a line with gen_callee=1 and gen_ranked=0
+#   (m)  task mentions: the row a task names as code (`parse_widget_config()`, in widget.py) carries name_exact/name_code/stem_in_task
 #   (d)  determinism: two runs write byte-identical files
 #   (v)  VALIDATE: a value that is not an existing directory ending in '/' writes nothing, says so on stderr, stdout + rc unchanged
 #   (p)  a posture the dump does not read (the plain --for bundle) writes nothing and the bundle is byte-identical
@@ -108,7 +109,7 @@ L = open( sys.argv[1] ).read().split( "\n" )
 assert L[-1] == "", "file must end with a newline"
 L = L[:-1]
 import re
-m = re.fullmatch( r"# ripwire\.ltr_features/v1 columns=(\d+) features=(\d+)", L[0] ); assert m, L[0]
+m = re.fullmatch( r"# ripwire\.ltr_features/v2 columns=(\d+) features=(\d+)", L[0] ); assert m, L[0]
 n = int( m.group( 1 ) ); cols = L[1].split( "\t" ); assert len( cols ) == n, ( len( cols ), n )
 assert len( L ) > 3, "no rows"
 for row in L[2:]:
@@ -140,6 +141,16 @@ c=$( callee "$DG$H.tsv" 0 )
 [ "$c" -ge 1 ] && ok "(g) the zero-score callee is a generated candidate (gen_callee=1, gen_ranked=0)" || no "(g) the zero-score callee is missing ($c lines)"
 c=$( callee "$F" any )
 [ "$c" -ge 1 ] && ok "(g2) the callee carries gen_callee=1 in the default ranking" || no "(g2) the callee has no gen_callee=1 line"
+
+# (m) task mentions: a task writing the identifier and the file name sets name_exact_in_task / name_code_in_task / stem_in_task on that
+#     row, and a row the task does not name reads 0 on name_exact_in_task
+TM='why does parse_widget_config() fail when widget.py reads empty bytes'
+DM="$TMP/dumpm/"; mkdir -p "$DM"
+( cd "$TMP" && RIPWIRE_LTR_FEATURES="$DM" "$BIN" "$TMP/py" --for="$TM" --format=candidates --top-k=200 --no-cache >/dev/null 2>&1 )
+m=$( awk -F'\t' 'NR==2{for(i=1;i<=NF;i++)h[$i]=i}
+    NR>2 && $h["name"]=="parse_widget_config" && $h["name_exact_in_task"]=="1" && $h["name_code_in_task"]=="1" && $h["stem_in_task"]=="1"{y++}
+    NR>2 && $h["name"]=="widget_config_reader" && $h["name_exact_in_task"]=="0"{z++} END{print (y+0)*(z+0)}' "$DM$( hashof "$TM" ).tsv" )
+[ "$m" -ge 1 ] && ok "(m) the named identifier and file set the mention features; an unnamed row reads 0" || no "(m) mention features wrong"
 
 # (d) determinism
 D2="$TMP/dump2/"; mkdir -p "$D2"
