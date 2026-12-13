@@ -17,8 +17,11 @@
 // down by a competitor's boost".
 
 #include "model.h"
+#include "infra/sortutil.h"   // binarySearch — the named-row lookup
 #include "mention.h"   // kMentionTopGapStep / kMentionMaxSymbolsPerFile — the ONE slot-ladder vocabulary
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <string_view>
 #include <vector>
@@ -168,6 +171,117 @@ inline bool applyFilePooling( const IngestResult& ing, std::vector<float>& lensR
         }
     }
     return moved;
+}
+
+// ── sprint073 FILE-EVIDENCE PRIOR (default ON, conceptual route only) ────────────────────────────────────────
+// A file's place in a --for ranking is set by its single best symbol row (a max-pool): one sharp lexical
+// hit outranks a file holding ten moderate ones. This adds a BOUNDED file-level prior to every leading
+// row instead of re-slotting files:
+//
+//   pooled(f) = sum of f's top-M row scores among the leading kFilePriorWindow rows
+//   row      += pct% x topScore x pooled(f) / max_f pooled
+//
+// Why this is not r5 above (rejected): r5 forced whole files onto a slot ladder and moved a file only when
+// the pooled ORDER promoted it. This is additive and smooth — a row can gain at most pct% of the top
+// score, so a row leading by more than that margin is never overtaken, and rows of ONE file keep their
+// relative order exactly (they all gain the same amount). Rows outside the window gain nothing and every
+// row inside gains something, so the window's membership is unchanged; only its internal order moves.
+//
+// Scope: the subtoken+body (conceptual / issue-prose) route only. The name-exact route answers "where is
+// THIS symbol" and its #1 must stay the named symbol whatever file it lives in. Language-neutral: reads
+// nothing but scores, file ids and the doc-language bit. Ranking-side only — no extraction or cache-key change.
+// CODE ROWS ONLY: a documentation unit (isDocLang — a Markdown heading, a reST title, directive or label) takes no
+// window slot, adds nothing to a pool, sets neither the norm nor the top score, and gains nothing. A doc page is cut
+// into several units that each repeat the page's words (a Sphinx page's title, its label and its file unit), so
+// pooling them counts one hit several times: 120 one-line .txt pages out-pooled every code file and pushed the code
+// rows of a code question out of the head (restdocscheck H1/H2). With docs out, the code rows' prior is the one the
+// same tree without its docs computes, and doc rows keep the lexical order the doc tiers were written against.
+// RIPWIRE_FILE_PRIOR="<M>,<pct>" overrides the two constants (ablation / tuning); RIPWIRE_NO_FILE_PRIOR=1
+// turns it off (byte-identical to the pre-prior binary).
+inline constexpr std::size_t kFilePriorWindow = 200;   // leading rows that count as evidence; the tail is noise
+inline constexpr std::size_t kFilePriorTopM   = 10;    // rows pooled per file — caps what sheer file size can earn
+inline constexpr std::size_t kFilePriorPct    = 15;    // the bound: max gain as a percentage of the top score
+
+inline std::pair<std::size_t, std::size_t> filePriorParams()
+{
+    if( std::getenv( "RIPWIRE_NO_FILE_PRIOR" ) )
+    {
+        return { 0, 0 };
+    }
+    if( const char* env = std::getenv( "RIPWIRE_FILE_PRIOR" ) )
+    {
+        return parseCappedCsvPair( std::string_view( env ), kPoolMaxTopK, 100 );   // malformed / out of range = OFF
+    }
+    return { kFilePriorTopM, kFilePriorPct };
+}
+
+// The prior's last step: each window row gains `unit` x its file's pool. Bottom-up over the window (score desc, id asc),
+// `floor` is the best final score of any row the current one leads; a named row ends at least just above it — enough to keep
+// every lead it had, never a lead it did not (`builtins.int` in an issue's pasted output must not jump the class over rows it
+// trailed).
+inline void addFilePriorGains( const IngestResult& ing, std::vector<float>& lensRank, const std::vector<std::uint32_t>& lead,
+                               const std::vector<float>& pooled, float unit, const std::vector<NodeId>& named )
+{
+    float floor = -std::numeric_limits<float>::infinity();
+    for( auto it = lead.rbegin(); it != lead.rend(); ++it )
+    {
+        const std::uint32_t id      = *it;
+        const float         own     = lensRank[id] + unit * pooled[ ing.symbols[id].fileId ];
+        const bool          isNamed = rw::sortutil::binarySearch( named.begin(), named.end(), NodeId( id ) );
+        lensRank[id]                = isNamed && own <= floor ? std::nextafter( floor, std::numeric_limits<float>::infinity() ) : own;
+        floor                       = std::max( floor, lensRank[id] );
+    }
+}
+
+// Returns true if any score changed. Deterministic: the pool is summed in (score desc, id asc) order.
+// `named` (id ascending): symbols the task names exactly (mention.h MentionBoostInfo::namedSymbols). A named symbol in the
+// window ends just above the best row it led, if its own gain would leave it below one — so the prior never sinks it under a row
+// it led ("what calls D.step" keeps D.step above Base.step however much Base's file pools, forselfhookcheck K1) and never lifts
+// it over a row it trailed. Its gain stays within pct% of the top score: every row it led gained no more.
+inline bool applyFileEvidencePrior( const IngestResult& ing, std::vector<float>& lensRank, std::size_t topM, std::size_t pct,
+                                    const std::vector<NodeId>& named = {} )
+{
+    if( topM == 0 || pct == 0 || lensRank.size() != ing.symbols.size() )
+    {
+        return false;
+    }
+    std::vector<std::uint32_t> lead;
+    for( std::uint32_t i = 0; i < lensRank.size(); ++i )
+    {
+        if( lensRank[i] > 0.f && !isDocLang( ing.symbols[i].lang ) )   // code rows only (see the header)
+        {
+            lead.push_back( i );
+        }
+    }
+    if( lead.size() < 2 )
+    {
+        return false;
+    }
+    const std::size_t keep = std::min( kFilePriorWindow, lead.size() );
+    std::partial_sort( lead.begin(), lead.begin() + std::ptrdiff_t( keep ), lead.end(), [ & ]( const std::uint32_t a, const std::uint32_t b )
+                       { return lensRank[a] != lensRank[b] ? lensRank[a] > lensRank[b] : a < b; } );
+    lead.resize( keep );
+
+    std::vector<float>         pooled( ing.files.size(), 0.f );
+    std::vector<std::uint32_t> taken ( ing.files.size(), 0 );
+    float                      norm = 0.f;
+    for( const std::uint32_t id : lead )
+    {
+        const std::uint32_t f = ing.symbols[id].fileId;
+        if( taken[f] < topM )
+        {
+            pooled[f] += lensRank[id];
+            ++taken[f];
+            norm = std::max( norm, pooled[f] );
+        }
+    }
+    if( norm <= 0.f )
+    {
+        return false;
+    }
+    const float unit = ( float( pct ) / 100.0f ) * lensRank[ lead[0] ] / norm;
+    addFilePriorGains( ing, lensRank, lead, pooled, unit, named );
+    return true;
 }
 
 } // namespace rw

@@ -290,6 +290,7 @@ fi
 # retired: phantomdefcheck — the attribute-macro phantom gate (train item S) left the train with its code at 82ed4c8bf ("train: move item S (attribute-macro phantoms) to its own lane"); 994f0021f-based lanes still listed it, so the batch merges declare the retirement here
 # retired: archinitcheck — the --arch-init verb it gated was removed before release (owner 12-03: a repo keeps no rules file, and --quality-delta's coupling kind has no module level)
 # retired: helptopicscheck — the --help=TOPIC pages it gated (lane/workflow-text-diet) were dropped before merge (owner 12-06: no agent called a page in the L4 slice)
+# retired: filepriormincheck — it pinned the file prior's short-task cutoff (RIPWIRE_FILE_PRIOR_MINTASK, f8b03f0be), which b5d50157b reverted (owner 12-12: the cutoff cost file@1 on LocBench 560, recalleval and SFML cppbench, none significant but all one way); the gate went with the code it measured
 # THE ABSORB LIST: one gate per line, in byte (LC_ALL=C) order, ending with the `    ; do` line. Two branches
 # that each add a gate then touch different lines and merge without a conflict; the old single line conflicted
 # on every gate added anywhere. A new gate goes on its own line at its sorted place. test/manifestcheck.sh holds
@@ -405,6 +406,7 @@ for _g in \
     churnjoincheck \
     churnjsonstampcheck \
     classbudgetcheck \
+    classrowscheck \
     claudeconfigdircheck \
     clicheck \
     clierrorreplaycheck \
@@ -566,6 +568,7 @@ for _g in \
     expandtopk0check \
     expandwindowcheck \
     exploratorystopcheck \
+    exportmacrocheck \
     extentcheck \
     externalvetocheck \
     failuredefaultcheck \
@@ -607,6 +610,7 @@ for _g in \
     forctorhopcheck \
     fordeclrowcheck \
     fordecltwincheck \
+    fordefdeclcheck \
     fordemoteallcheck \
     fordisclosurecheck \
     fordispatchhopcheck \
@@ -809,6 +813,7 @@ for _g in \
     lintselectcheck \
     listedincheck \
     listingpagingcheck \
+    literalliftcheck \
     localdeclcheck \
     localitycheck \
     localscountcheck \
@@ -853,6 +858,7 @@ for _g in \
     mcphandlecheck \
     mcphandletablecheck \
     mcpincrementalcheck \
+    mcplensparitycheck \
     mcplisttrimcheck \
     mcpmanifestcheck \
     mcponeparsecheck \
@@ -883,6 +889,7 @@ for _g in \
     memstatscheck \
     mentioncapcheck \
     mentioncheck \
+    mentionnotecheck \
     mentionsverbcheck \
     mergechurncheck \
     mergemaincheck \
@@ -898,6 +905,7 @@ for _g in \
     moduleconstcheck \
     morecontractcheck \
     mrowalkcheck \
+    multigoldcheck \
     multirootcheck \
     multirootsnapcheck \
     multiswecheck \
@@ -1082,6 +1090,7 @@ for _g in \
     querycachereusecheck \
     querycheck \
     queryfilescancheck \
+    querytemplatecheck \
     questionsubjectcheck \
     queuehopcheck \
     racymtimecheck \
@@ -1143,6 +1152,7 @@ for _g in \
     rootrelcheck \
     rootrelemitcheck \
     rootspellingcheck \
+    rootvendortiercheck \
     roundcderivecheck \
     routecheck \
     routeedgecheck \
@@ -1151,6 +1161,7 @@ for _g in \
     routingcheck \
     routingreportcheck \
     rowlinescheck \
+    rowsignalcheck \
     rubyargcheck \
     rubyattrscheck \
     rubybarecallcheck \
@@ -1252,6 +1263,7 @@ for _g in \
     stdmembergatecheck \
     stdqualcheck \
     steerluacheck \
+    stemtokcheck \
     straynographcheck \
     strkerncheck \
     structlayoutcheck \

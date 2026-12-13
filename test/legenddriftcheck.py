@@ -208,8 +208,16 @@ def extract_flag_tokens_from_legend(legend_text):
     # S3 GRADE-REACH: "unproven" joins for the same documented reason. The grep verb's set= reading (src/answergrade.h) defines
     # the OUTPUT ATTRIBUTE as "tier:N (N comment or string hits held back, unproven=N)"; there is no --unproven flag. Added by NAME,
     # per this list's own rule.
+    # sprint073 (2026-12-12): "n" joins for the same documented reason. The --for <d> legend's same_as= reading (src/serialize.h)
+    # names the earlier row by its OUTPUT ATTRIBUTE ("the earlier row n=N's"); there is no --n flag (single-letter flags do not
+    # exist in this CLI). It reached the live arm when the MCP-parity ranking began printing a same_as row on this corpus.
+    # Added by NAME, per this list's own rule.
+    # sprint073 (2026-12-12): "merged" joins for the same documented reason. --quality-delta's cycle kind (src/qdkind_coupling.h,
+    # compactlegend.h's cycle row) defines the OUTPUT ATTRIBUTE as "existing cycles merged into one (merged=N)"; there is no
+    # --merged flag. The live arm only meets it on a corpus with uncommitted changes (a clean tree's --quality-delta prints no
+    # kind dictionary), which is why it surfaced as "flaky". Added by NAME, per this list's own rule.
     placeholder_exclude = {"bodies", "bodyless", "overloads", "files", "hits", "toks", "noedge", "total", "shown", "d", "x", "class",
-                           "fold", "unproven"}
+                           "fold", "unproven", "n", "merged"}
     for match in re.finditer(r'\b([a-z][a-z0-9\-]*)=[NM]\b', legend_text):
         word = match.group(1)
         if word not in placeholder_exclude:

@@ -29,6 +29,9 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <format>       // mentionAnchorNote
+#include <cstdlib>      // std::getenv — RIPWIRE_STEMTOK (stem-token lift knobs)
+#include <functional>   // std::greater
 #include <iterator>
 #include <ranges>
 #include <span>
@@ -42,6 +45,7 @@
 #include "langfacts.h"   // langFacts().notCode — FOR-FILE-ANCHOR
 #include "lintrules.h"   // langOfPath — FOR-FILE-ANCHOR: is a bare basename's extension a code language (isCodeExtension)
 #include "infra/namesplit.h"   // isIdentChar — the ONE ASCII identifier-character predicate
+#include "infra/strkern.h"     // lowerFoldAscii — foldStemKey's A-Z fold
 #include "infra/sortutil.h"    // svLess — string_view order without libstdc++'s length subtraction (portablebuildcheck #6)
 #include "docparse.h"   // docparse::detail::readWholeFile — countUnbacktickedDocFiles reads the markdown the index holds
 #include "graph.h"   // R5: applyDocMentionBoost reads g.mentions (the doc->code backtick edges the
@@ -129,14 +133,6 @@ inline void absorbCapDisclosure( const CapDisclosure& disc, std::string& note, s
     jsonKeys += disc.json;
 }
 
-// The two-dialect form, for the MCP `for` verb: it serves XML text only, so there is no JSON accumulator to
-// keep in step and an empty scratch string would be the fiction that there is.
-inline void absorbCapDisclosure( const CapDisclosure& disc, std::string& note, std::string& xmlAttrs )
-{
-    note     += capDisclosureNote( disc );
-    xmlAttrs += disc.xml;
-}
-
 // Record one cap into a census the caller may not have asked for. Null-tolerant on purpose: `outInfo` is
 // optional on every boost entry point in this file, and without this the three census statements would each
 // be wrapped in a guard of its own, which buries the facts they record inside control flow that says nothing.
@@ -174,8 +170,21 @@ inline constexpr float       kMentionTopGapStep        = 0.05f;  // slot i lands
 
 struct MentionBoostInfo
 {
-    std::uint32_t fileCount   = 0;   // matched files that received a boost
-    std::uint32_t symbolCount = 0;   // total symbols lifted (file-derived + direct)
+    std::uint32_t fileCount   = 0;   // rules (a)-(e): files NAMED in the task that received a boost
+    std::uint32_t symbolCount = 0;   // rules (a)-(e): symbols lifted (named-file-derived + direct)
+    // rule (f), the stem-token lift: files a task WORD spells (never named) and the rows it placed. Kept apart from the named
+    // counts because the lift makes a different promise (a bounded file-rank slot, not the 5% ladder) — mentionAnchorNote.
+    std::uint32_t stemFileCount   = 0;
+    std::uint32_t stemSymbolCount = 0;
+    std::uint32_t stemTopFileRank = 0;   // the best 1-based file rank the stem lift may place a file at (StemTokKnobs::topSlot + 1)
+    std::uint32_t total() const noexcept { return fileCount + symbolCount + stemFileCount + stemSymbolCount; }   // mention_anchored=
+    // The symbols the task NAMES exactly — a written Scope.name whose scope and name both match a definition (rule (b)), id
+    // ascending, whether or not the lift had to raise them. Not rule (d)'s resolved identifiers: those resolve a name by its
+    // qualifier's nearest match (`AutoModelForCausalLM.from_pretrained` reads a sibling class's method), a guess no later pass
+    // should defend — except a BARE one spelled as the index's only symbol of that name (`a_start()`): nothing was chosen, and a
+    // filler file of `a_start_variant_N` namesakes must not pool past it (pymodcallsitescheck X8). Later passes that add to
+    // scores read it so they never sink a named symbol below a row it led (filepool.h).
+    std::vector<NodeId> namedSymbols;
     // What the caps above took away. Filled even when applyMentionBoost returns FALSE — a task whose only
     // named file fell outside the extraction window lifts nothing at all, and that is precisely the run a
     // caller most needs told about, so the caller reads this whether or not the boost moved a score.
@@ -605,25 +614,24 @@ inline void mentionUnkeptFiles( const IngestResult& ing, const RawMention& m, co
     }
 }
 
-// How many DISTINCT files the task's mentions name in total — the kept ones plus the ones the cap refused.
-// Equal to kept.size() when nothing was cut, so `total > kept.size()` is exactly the file-cap verdict
-// and the two can never disagree. The union is only computed on the runs where the list is full, so the
-// common anchored query pays the same one size test it always did.
-inline std::uint32_t mentionFilesNamedTotal( const IngestResult& ing, const std::vector<RawMention>& raw,
-                                             const std::vector<std::uint32_t>& kept, std::span<const std::uint32_t> stemNamed = {} )
+// The DISTINCT files the task's mentions name — the kept ones plus the ones the cap refused, sorted. Its size equals
+// kept.size() when nothing was cut, so `size > kept.size()` is exactly the file-cap verdict and the two can never disagree.
+// The union is only computed on the runs where the list is full, so the common anchored query pays the same one size
+// test it always did. The stem-token lift (f) reads the same set: a file rules (a)-(e) read, kept or refused, is theirs.
+inline std::vector<std::uint32_t> mentionFilesNamed( const IngestResult& ing, const std::vector<RawMention>& raw,
+                                                     const std::vector<std::uint32_t>& kept, std::span<const std::uint32_t> stemNamed = {} )
 {
-    if( kept.size() < kMentionMaxFiles )
-    {
-        return std::uint32_t( kept.size() );
-    }
     std::vector<std::uint32_t> named( kept.begin(), kept.end() );
-    for( const RawMention& m : raw )
+    if( kept.size() >= kMentionMaxFiles )
     {
-        mentionUnkeptFiles( ing, m, kept, named );
+        for( const RawMention& m : raw )
+        {
+            mentionUnkeptFiles( ing, m, kept, named );
+        }
+        named.insert( named.end(), stemNamed.begin(), stemNamed.end() );   // FOR-FILE-ANCHOR: the stem-named files (resolveStemFile)
     }
-    named.insert( named.end(), stemNamed.begin(), stemNamed.end() );   // FOR-FILE-ANCHOR: the stem-named files (resolveStemFile)
     rw::sortutil::sortUnique( named );
-    return std::uint32_t( named.size() );
+    return named;
 }
 
 // extract candidate mentions from the task text: '/'-joined path tokens, dot-joined identifier chains,
@@ -1227,6 +1235,42 @@ inline std::vector<std::pair<std::uint32_t, NodeId>> filesForNamedIdent( const I
     return bare;
 }
 
+// The one symbol a BARE identifier (no qualifier, or a placeholder one) spells exactly when the index holds no other symbol of that
+// name; kNoNode for a qualified spelling, a namesake or a case-folded match. The task names it: nothing was chosen among namesakes.
+inline NodeId soleExactSymbol( const IngestResult& ing, const NamedIdent& ident, std::span<const std::pair<std::uint32_t, NodeId>> matches )
+{
+    if( matches.size() != 1 || !ident.qualifier.empty() )
+    {
+        return kNoNode;
+    }
+    const NodeId id = matches.front().second;
+    return ing.symbols[id].name == ident.name ? id : kNoNode;
+}
+
+// The symbols the task's bare identifiers spell exactly, each the index's only symbol of that name (soleExactSymbol), id ascending:
+// no resolution at all, so MentionBoostInfo::namedSymbols takes the ones the lift seats beside rule (b)'s.
+inline std::vector<NodeId> soleExactIdents( const IngestResult& ing, const std::vector<NamedIdent>& named )
+{
+    const std::vector<std::pair<std::uint32_t, NodeId>> matches = matchNamedIdents( ing, named );
+    std::vector<NodeId>                                 out;
+    for( std::size_t m = 0; m < matches.size(); )
+    {
+        ASSUME( matches[m].first < named.size() );   // matchNamedIdents pairs an index into `named`
+        std::size_t end = m;
+        while( end < matches.size() && matches[end].first == matches[m].first )
+        {
+            ++end;
+        }
+        if( const NodeId id = soleExactSymbol( ing, named[ matches[m].first ], std::span( matches ).subspan( m, end - m ) ); id != kNoNode )
+        {
+            out.push_back( id );
+        }
+        m = end;
+    }
+    rw::sortutil::sortUnique( out );
+    return out;
+}
+
 // Resolve each identifier, in `named` order, to at most kMentionMaxNameFiles symbols — each named file's best
 // definition by (lensRank desc, id asc) — skipping an ambiguous or unmatched name, then dropping a declaration
 // beside a real definition and test/fixture-tier targets in files the task does not name (`namedFiles`:
@@ -1266,10 +1310,387 @@ inline void resolveNamedIdents( const IngestResult& ing, const std::vector<float
     }
 }
 
+// (f) STEM-TOKEN ANCHOR (sprint073/stem-anchor). A task word that IS a code file's basename stem once both are folded —
+// ASCII case dropped, '_' and '-' removed, so `CloudFlareStream`, `cloud_flare_stream` and `cloud-flare-stream` all read
+// `cloudflarestream.py` — is evidence for that file that rule (e) above never sees: (e) wants an interior '-'/'_', the
+// exact case, exactly one file, and no symbol of that name. Measured on the LocBench tuning-train half (n=317): 26
+// instances name the edited file's stem as a whole word and still miss it at file@10, some with the file in no row at all,
+// because a title word like `[GoPlay]` splits into subtokens the corpus finds common.
+// A BOUNDED lift, never the pin (a)-(e) give: a rare-stem word is the edited file in roughly a third of the tasks that
+// carry one, so the file is placed at a FILE-rank slot that its evidence weight picks — never above the #1 file — and the
+// weight is the product of four corpus-or-text facts, no word list:
+//   share  — how many code files carry the folded stem (1 strongest, kStemTokMaxShare the most; more names none)
+//   early  — where the word first stands in the task (a decay over byte offset; no notion of a "title")
+//   length — a longer stem is a likelier name than a likelier word (kStemTokMinBytes the floor)
+//   rarity — in how many OTHER files a symbol name contains the folded word: `config`, `main`, `version` live in
+//            names all over a tree and weigh next to nothing; `goplay` lives in the one file
+// Rows: the file's own best-scored symbols (score desc, id asc — its first definitions when nothing scored), the first at
+// the chosen slot and each next one kStemTokRowGap file slots lower, so one named file does not spend the head of the list.
+// Language-neutral: paths, extensions (isCodeExtension) and symbol names only. Inert (byte-identical) when no task word
+// folds to a rare code-file stem. RIPWIRE_STEMTOK="gain,rows,early,rarity,gram,top" (integers; gain 0 = off) overrides the knobs (StemTokKnobs).
+inline constexpr std::size_t kStemTokMinBytes   = 4;     // folded stem/word length floor
+inline constexpr std::size_t kStemTokMaxBytes   = 64;
+inline constexpr std::size_t kStemTokMaxShare   = 2;     // code files sharing one folded stem
+inline constexpr std::size_t kStemTokMaxWords   = 1024;  // distinct folded task words read (text order)
+inline constexpr std::size_t kStemTokMaxKeys    = 8;     // stem-matching words weighed (text order)
+inline constexpr std::size_t kStemTokMaxFiles   = 3;     // files lifted per task, heaviest first
+inline constexpr std::size_t kStemTokFileWindow = 10;    // the file-rank slots the lift can choose among
+inline constexpr std::size_t kStemTokRowGap     = 3;     // file slots between one file's successive rows
+inline constexpr float       kStemTokMinWeight  = 0.08f; // below this the word is not evidence
+
+struct StemTokKnobs
+{
+    std::uint32_t gainPct     = 100;   // weight multiplier, percent (0 = the lift is off)
+    std::uint32_t rows        = 2;     // rows lifted per file
+    std::uint32_t earlyBytes  = 200;   // early = 1 / (1 + pos/earlyBytes)
+    std::uint32_t rarityFiles = 6;     // rarity = 1 / (1 + otherFiles/rarityFiles)
+    std::uint32_t maxGram     = 3;     // adjacent task words read as one name: 1..3
+    std::uint32_t topSlot     = 1;     // the best file-rank slot (0-based) the heaviest evidence can take; never 0
+};
+
+inline StemTokKnobs stemTokKnobs()
+{
+    StemTokKnobs k;
+    const char*  env = std::getenv( "RIPWIRE_STEMTOK" );
+    if( !env )
+    {
+        return k;
+    }
+    std::uint32_t* const fields[6] = { &k.gainPct, &k.rows, &k.earlyBytes, &k.rarityFiles, &k.maxGram, &k.topSlot };
+    std::size_t          at        = 0;
+    std::uint32_t        v         = 0;
+    bool                 any       = false;
+    for( const char* p = env; ; ++p )
+    {
+        if( *p >= '0' && *p <= '9' && v < 100000u )
+        {
+            v   = v * 10u + std::uint32_t( *p - '0' );
+            any = true;
+            continue;
+        }
+        if( ( *p != ',' && *p != '\0' ) || at >= 6 )
+        {
+            return StemTokKnobs{};   // malformed: the defaults, never a guess
+        }
+        if( any )
+        {
+            *fields[at] = v;
+        }
+        ++at;
+        v   = 0;
+        any = false;
+        if( *p == '\0' )
+        {
+            break;
+        }
+    }
+    k.rows        = std::min<std::uint32_t>( std::max<std::uint32_t>( k.rows, 1u ), std::uint32_t( kMentionMaxSymbolsPerFile ) );
+    k.earlyBytes  = std::max<std::uint32_t>( k.earlyBytes, 1u );
+    k.rarityFiles = std::max<std::uint32_t>( k.rarityFiles, 1u );
+    k.maxGram     = std::clamp<std::uint32_t>( k.maxGram, 1u, 3u );
+    k.topSlot     = std::clamp<std::uint32_t>( k.topSlot, 1u, std::uint32_t( kStemTokFileWindow ) - 1u );
+    return k;
+}
+
+// `v` without its '_' / '-' / ' ' separators, then A-Z folded (strkern.h lowerFoldAscii, the one ASCII folder)
+inline std::string foldStemKey( std::string_view v )
+{
+    std::string out;
+    out.reserve( v.size() );
+    std::ranges::copy_if( v, std::back_inserter( out ), []( char c ) noexcept { return c != '_' && c != '-' && c != ' '; } );
+    rw::strkern::lowerFoldAscii( out.data(), out.size() );
+    return out;
+}
+
+struct StemTokKey
+{
+    std::string                key;          // the folded word
+    std::size_t                pos    = 0;   // byte offset of its first spelling in the task
+    std::uint32_t              shared = 0;   // code files whose folded stem is `key`
+    std::vector<std::uint32_t> files;        // the first kStemTokMaxShare of them, fileId order
+    std::uint32_t              others = 0;   // OTHER files with a symbol whose folded name contains `key`
+};
+
+// the task's words, folded: every run of identifier characters and '-', each '-'-separated piece of a hyphenated run, and
+// every 2 and 3 ADJACENT runs (only spaces between) read as one name — "Benchmark Serving" folds to `benchmarkserving`,
+// the stem of benchmark_serving.*; kStemTokMaxGram = 1 reads single runs only
+inline std::vector<StemTokKey> extractStemTokKeys( std::string_view task, std::size_t maxGram )
+{
+    std::vector<StemTokKey> out;
+    const auto add = [ & ]( std::string_view piece, std::size_t pos )
+    {
+        std::string key = foldStemKey( piece );
+        if( key.size() < kStemTokMinBytes || key.size() > kStemTokMaxBytes || out.size() >= kStemTokMaxWords
+            || std::all_of( key.begin(), key.end(), []( char c ) { return c >= '0' && c <= '9'; } )
+            || std::any_of( out.begin(), out.end(), [ & ]( const StemTokKey& k ) { return k.key == key; } ) )
+        {
+            return;
+        }
+        StemTokKey k;
+        k.key = std::move( key );
+        k.pos = pos;
+        out.push_back( std::move( k ) );
+    };
+    std::size_t starts[3] = { 0, 0, 0 };   // the starts of the current chain of adjacent runs, oldest first
+    std::size_t chain     = 0;             // how many of them are live
+    std::size_t lastEnd   = 0;
+    std::size_t i         = 0;
+    while( i < task.size() )
+    {
+        if( !isIdentChar( task[i] ) )
+        {
+            ++i;
+            continue;
+        }
+        const std::size_t start = i;
+        while( i < task.size() && ( isIdentChar( task[i] ) || task[i] == '-' ) )
+        {
+            ++i;
+        }
+        const std::string_view run = task.substr( start, i - start );
+        add( run, start );
+        if( run.find( '-' ) != std::string_view::npos )
+        {
+            std::size_t p = 0;
+            while( p < run.size() )
+            {
+                const std::size_t q   = run.find( '-', p );
+                const std::size_t end = q == std::string_view::npos ? run.size() : q;
+                add( run.substr( p, end - p ), start + p );
+                p = end + 1;
+            }
+        }
+        const bool adjacent = chain > 0 && start > lastEnd && task.substr( lastEnd, start - lastEnd ).find_first_not_of( ' ' ) == std::string_view::npos;
+        if( !adjacent )
+        {
+            chain = 0;
+        }
+        if( chain == 3 )
+        {
+            starts[0] = starts[1];
+            starts[1] = starts[2];
+            chain     = 2;
+        }
+        starts[chain++] = start;
+        lastEnd         = i;
+        for( std::size_t n = 2; n <= chain && n <= maxGram; ++n )
+        {
+            const std::size_t from = starts[chain - n];
+            add( task.substr( from, i - from ), from );
+        }
+    }
+    return out;
+}
+
+// Keep the words that fold to a rare code-file stem (1..kStemTokMaxShare files), text order, at most kStemTokMaxKeys,
+// and count for each the OTHER files whose symbol names contain it (the corpus's own measure of a common word).
+inline std::vector<StemTokKey> resolveStemTokKeys( const IngestResult& ing, std::string_view task, std::size_t maxGram )
+{
+    std::vector<StemTokKey> words = extractStemTokKeys( task, maxGram );
+    if( words.empty() )
+    {
+        return words;
+    }
+    std::vector<std::pair<std::string_view, std::uint32_t>> byKey;   // sorted (key, index into words)
+    byKey.reserve( words.size() );
+    for( std::uint32_t w = 0; w < words.size(); ++w )
+    {
+        byKey.emplace_back( words[w].key, w );
+    }
+    std::sort( byKey.begin(), byKey.end(), []( const auto& a, const auto& b ) { return rw::sortutil::svLess( a.first, b.first ); } );   // keys are distinct
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        const std::string_view base = baseNameOf( ing.files[f] );
+        const std::string_view stem = stripExt( base );
+        if( stem.size() == base.size() || stem.size() < kStemTokMinBytes || !isCodeExtension( base.substr( stem.size() + 1 ) ) )
+        {
+            continue;
+        }
+        const std::string key = foldStemKey( stem );
+        const auto        it  = rw::sortutil::lowerBound( byKey.begin(), byKey.end(), std::string_view( key ),
+                                                          []( const auto& a, std::string_view b ) { return rw::sortutil::svLess( a.first, b ); } );
+        if( it == byKey.end() || it->first != key )
+        {
+            continue;
+        }
+        StemTokKey& k = words[ it->second ];
+        ++k.shared;
+        if( k.files.size() < kStemTokMaxShare )
+        {
+            k.files.push_back( f );
+        }
+    }
+    std::vector<StemTokKey> kept;
+    for( StemTokKey& k : words )
+    {
+        if( k.shared >= 1 && k.shared <= kStemTokMaxShare && kept.size() < kStemTokMaxKeys )
+        {
+            kept.push_back( std::move( k ) );
+        }
+    }
+    if( kept.empty() )
+    {
+        return kept;
+    }
+    std::vector<std::uint8_t> seen( kept.size() * ing.files.size(), 0 );
+    std::string               folded;
+    for( const Symbol& s : ing.symbols )
+    {
+        if( notLexRanked( s ) || s.name.size() < kStemTokMinBytes )
+        {
+            continue;
+        }
+        folded = foldStemKey( s.name );
+        for( std::size_t k = 0; k < kept.size(); ++k )
+        {
+            std::uint8_t& mark = seen[ k * ing.files.size() + s.fileId ];
+            if( mark == 0 && folded.find( kept[k].key ) != std::string::npos )
+            {
+                mark = 1;
+                if( std::find( kept[k].files.begin(), kept[k].files.end(), s.fileId ) == kept[k].files.end() )
+                {
+                    ++kept[k].others;
+                }
+            }
+        }
+    }
+    return kept;
+}
+
+struct StemTokLift
+{
+    std::uint32_t files   = 0;
+    std::uint32_t symbols = 0;
+    std::uint32_t topRank = 0;   // the knob's best 1-based file rank (topSlot + 1) — what the note says the lift places at
+};
+
+// the lift itself — see (f) above. max() placement: no score is ever lowered, and no slot is above the #1 file's.
+// `pinnedFile[f] != 0`: rules (a)-(e) already read file f — lifted a symbol of it, or named it and were refused by the file cap. A word
+// whose stem names such a file is SPENT: the named reading stands, so the word lifts neither that file (never moved again, never
+// counted twice) nor the other file sharing its stem (`zz/core/widget_io.py` named by path does not also lift `tools/widget_io.py`).
+// mentioncapcheck B7/B9/B10 read the anchor's file count against mention_files_total=.
+inline StemTokLift applyStemTokenLift( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, const std::vector<std::uint8_t>& pinnedFile )
+{
+    StemTokLift        done;
+    const StemTokKnobs knobs = stemTokKnobs();
+    done.topRank             = knobs.topSlot + 1u;
+    if( knobs.gainPct == 0 || task.empty() || ing.files.empty() )
+    {
+        return done;
+    }
+    const std::vector<StemTokKey> keys = resolveStemTokKeys( ing, task, knobs.maxGram );
+    if( keys.empty() )
+    {
+        return done;
+    }
+    // weight per file (a file two words name keeps its heavier reading)
+    struct Hit { std::uint32_t file; float weight; std::size_t pos; };
+    std::vector<Hit> hits;
+    for( const StemTokKey& k : keys )
+    {
+        const float share  = k.shared == 1 ? 1.0f : 0.7f;
+        const float early  = 1.0f / ( 1.0f + float( k.pos ) / float( knobs.earlyBytes ) );
+        const float length = std::min( 1.0f, 0.3f + 0.1f * float( k.key.size() ) );
+        const float rarity = 1.0f / ( 1.0f + float( k.others ) / float( knobs.rarityFiles ) );
+        const float weight = std::min( 1.0f, share * early * length * rarity * float( knobs.gainPct ) / 100.0f );
+        if( weight < kStemTokMinWeight )
+        {
+            continue;
+        }
+        if( std::any_of( k.files.begin(), k.files.end(), [ & ]( std::uint32_t f ) { return f < pinnedFile.size() && pinnedFile[f] != 0; } ) )
+        {
+            continue;   // spent: rules (a)-(e) already read a file this word names
+        }
+        for( const std::uint32_t f : k.files )
+        {
+            const auto it = std::find_if( hits.begin(), hits.end(), [ & ]( const Hit& h ) { return h.file == f; } );
+            if( it == hits.end() )
+            {
+                hits.push_back( { f, weight, k.pos } );
+            }
+            else if( weight > it->weight )
+            {
+                it->weight = weight;
+            }
+        }
+    }
+    if( hits.empty() )
+    {
+        return done;
+    }
+    std::sort( hits.begin(), hits.end(), []( const Hit& a, const Hit& b )
+               { return a.weight != b.weight ? a.weight > b.weight : ( a.pos != b.pos ? a.pos < b.pos : a.file < b.file ); } );
+    if( hits.size() > kStemTokMaxFiles )
+    {
+        hits.resize( kStemTokMaxFiles );
+    }
+
+    // the file-rank ladder as it stands: the best score of each of the top kStemTokFileWindow files, descending
+    std::vector<float> fileBest( ing.files.size(), 0.0f );
+    for( const Symbol& s : ing.symbols )
+    {
+        fileBest[s.fileId] = std::max( fileBest[s.fileId], lensRank[s.id] );
+    }
+    std::vector<float> ladder;
+    for( const float b : fileBest )
+    {
+        if( b > 0.0f )
+        {
+            ladder.push_back( b );
+        }
+    }
+    const std::size_t window = std::min( ladder.size(), kStemTokFileWindow );
+    std::partial_sort( ladder.begin(), ladder.begin() + std::ptrdiff_t( window ), ladder.end(), std::greater<float>() );
+    ladder.resize( window );
+    const auto slotScore = [ & ]( std::size_t slot ) -> float   // the score that lands a file AT file rank `slot` (0-based, >= 1)
+    {
+        if( ladder.empty() )
+        {
+            return 0.5f;
+        }
+        if( slot >= ladder.size() )
+        {
+            return ladder.back() * 0.9f;
+        }
+        return 0.5f * ( ladder[slot - 1] + ladder[slot] );
+    };
+
+    for( const Hit& h : hits )
+    {
+        const std::size_t slot = std::size_t( std::clamp( int( 9.5f - 9.0f * h.weight ), int( knobs.topSlot ), int( kStemTokFileWindow ) - 1 ) );
+        std::vector<std::pair<float, NodeId>> symbols;
+        for( const Symbol& s : ing.symbols )
+        {
+            if( s.fileId == h.file && !notLexRanked( s ) )
+            {
+                symbols.emplace_back( lensRank[s.id], s.id );
+            }
+        }
+        std::sort( symbols.begin(), symbols.end(), []( const auto& a, const auto& b )
+                   { return a.first != b.first ? a.first > b.first : a.second < b.second; } );
+        bool moved = false;
+        for( std::size_t r = 0; r < symbols.size() && r < knobs.rows; ++r )
+        {
+            const float target = slotScore( slot + r * kStemTokRowGap );
+            if( lensRank[ symbols[r].second ] < target )
+            {
+                lensRank[ symbols[r].second ] = target;
+                ++done.symbols;
+                moved = true;
+            }
+        }
+        done.files += moved ? 1u : 0u;
+    }
+    return done;
+}
+
 } // namespace mention_detail
 
-// Apply the mention anchor to `lensRank` (size == ing.symbols.size()). Returns true if anything moved.
-inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, MentionBoostInfo* outInfo = nullptr )
+// The pins of the mention anchor, rules (a)-(e): what the task text NAMES outright. applyMentionBoost (below) runs this, then the
+// bounded stem-token lift (f). `outNamedFiles`, when given, receives every file the mentions name, kept or refused by the file cap
+// (mentionFilesNamed); it is left empty on the runs that return before the files are resolved.
+inline bool applyNamedMentionBoost( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, MentionBoostInfo* outInfo = nullptr,
+                                    std::vector<std::uint32_t>* outNamedFiles = nullptr )
 {
     using namespace mention_detail;
     // EXPECTS, not DASSERT (rv-s2 review, 2026-09-19): same shape as gitmine.h's applyCoChangeBoost — every
@@ -1318,6 +1739,7 @@ inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, s
     // pass 1 — resolve mentions to files (text order, deduped, capped) and to directly-named symbols.
     std::vector<std::uint32_t> mentionedFiles;                       // <= kMentionMaxFiles, text order
     std::vector<NodeId>        directSymbols;                        // deduped, id asc at the end
+    std::vector<NodeId>        exactSymbols;                         // rule (b)'s share: scope and name both as written
     const std::size_t          fileCount = ing.files.size();
     std::uint32_t              directSymbolTotal = 0;                // Scope.name matches found, cap or no cap
     for( const RawMention& m : raw )
@@ -1387,6 +1809,7 @@ inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, s
             for( std::size_t k = 0; !ambiguous && k < scoped.size() && directSymbols.size() < kMentionMaxDirectSymbols; ++k )
             {
                 directSymbols.push_back( scoped[k] );
+                exactSymbols.push_back( scoped[k] );
                 matchedSymbol = true;
             }
             matchedSymbol = matchedSymbol || ambiguous;
@@ -1427,6 +1850,7 @@ inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, s
     noteCap( outInfo, "mention_idents_capped", "mention_idents_total", namedDistinct > named.size(), namedDistinct );
     std::vector<NodeId> namedSymbols;
     resolveNamedIdents( ing, lensRank, named, mentionedFiles, task, namedSymbols );
+    const std::vector<NodeId> soleExact = soleExactIdents( ing, named );   // id ascending
     // A refused identifier symbol is a CUT only when the lift would have moved it: one already scoring at or above the
     // direct slot is served exactly where it is either way, so counting it would announce content the answer shows.
     const float   directSlot  = topScore * ( 1.0f - kMentionTopGapStep );
@@ -1442,6 +1866,10 @@ inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, s
             directSymbols.push_back( id );
             ++identLifts;
             ++directSymbolTotal;
+            if( rw::sortutil::binarySearch( soleExact.begin(), soleExact.end(), id ) )
+            {
+                exactSymbols.push_back( id );   // no nearest-match guess: the task spells the one symbol of that name (namedSymbols)
+            }
         }
         else if( lensRank[id] < directSlot )
         {
@@ -1459,7 +1887,12 @@ inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, s
             stemUnkept.push_back( f );
         }
     }
-    const std::uint32_t mentionFilesTotal = mentionFilesNamedTotal( ing, raw, mentionedFiles, stemUnkept );
+    std::vector<std::uint32_t> namedFiles      = mentionFilesNamed( ing, raw, mentionedFiles, stemUnkept );
+    const std::uint32_t        mentionFilesTotal = std::uint32_t( namedFiles.size() );
+    if( outNamedFiles )
+    {
+        *outNamedFiles = std::move( namedFiles );
+    }
     noteCap( outInfo, "mention_files_capped", "mention_files_total",
              mentionFilesTotal > mentionedFiles.size(), mentionFilesTotal );
     // total > kept: the kMentionMaxDirectSymbols cut (the same verdict as `total > cap` on the Scope.name path alone, whose
@@ -1481,6 +1914,11 @@ inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, s
     };
 
     rw::sortutil::sortUnique( directSymbols );
+    if( outInfo )
+    {
+        rw::sortutil::sortUnique( exactSymbols );
+        outInfo->namedSymbols = std::move( exactSymbols );
+    }
     for( const NodeId id : directSymbols )
     {
         lift( id, 0 );
@@ -1534,6 +1972,97 @@ inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, s
         outInfo->symbolCount = liftedSymbolCount;
     }
     return true;
+}
+
+// Apply the mention anchor to `lensRank` (size == ing.symbols.size()). Returns true if anything moved.
+// `stemLift` false: rules (a)-(e) only. The caller passes false on the name-exact route: there the task IS a code name, and a
+// qualifier segment that spells a file stem (`utils.formatDate`, `Fmt3.formatDate`) is the qualifier proof's to read
+// (forreexport.h: q_by=file/path/alias, hedged where an `import * as utils` binds the word to another module), never a word's.
+// The lift there served a stem decoy as the answer (set="exact") and suppressed the <shortkey> ladder of an unresolved name
+// (barrelshortkeycheck B3/C2/C11/C12). Its own measurement (LocBench prose, rule (f) above) is a subtoken+body route.
+inline bool applyMentionBoost( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, MentionBoostInfo* outInfo = nullptr,
+                               bool stemLift = true )
+{
+    const std::vector<float>   before = lensRank;
+    std::vector<std::uint32_t> namedFiles;   // what rules (a)-(e) read, kept or refused by the file cap
+    const bool                 named  = applyNamedMentionBoost( ing, task, lensRank, outInfo, &namedFiles );
+    std::vector<std::uint8_t>  pinned( ing.files.size(), 0 );
+    for( const std::uint32_t f : namedFiles )
+    {
+        pinned[f] = 1;   // a file the cap refused stays refused: (f) putting it back would make mention_files_capped= a false cut
+    }
+    for( std::size_t k = 0; named && k < lensRank.size() && k < ing.symbols.size(); ++k )
+    {
+        if( lensRank[k] != before[k] )
+        {
+            pinned[ ing.symbols[k].fileId ] = 1;
+        }
+    }
+    const mention_detail::StemTokLift stem = stemLift ? mention_detail::applyStemTokenLift( ing, task, lensRank, pinned )   // (f): after the pins, under them
+                                                      : mention_detail::StemTokLift{};
+    if( outInfo )
+    {
+        outInfo->stemFileCount   = stem.files;
+        outInfo->stemSymbolCount = stem.symbols;
+        outInfo->stemTopFileRank = stem.topRank;
+    }
+    return named || stem.symbols > 0;
+}
+
+// The " [mention anchor: ...]" header note — ONE producer for the CLI --for/--pack-task and the MCP `for`/`pack_task` surfaces,
+// so they cannot word it apart. It states only what the answer satisfies:
+//   * the NAMED reading (rules (a)-(e)): the first named file and the direct symbols land within kMentionTopGapStep (5%) of
+//     the top score; each further named file's slot is a further 5% lower, and the note says so when there is one;
+//   * the STEM lift (rule (f)) in its own clause and counts: a file a task word spells is not "named in the task", and its rows
+//     take a bounded file-rank slot (stemTopFileRank..kStemTokFileWindow or below), with no 5% promise;
+//   * `filePriorPct` > 0: the file-evidence prior (filepool.h applyFileEvidencePrior) runs AFTER the anchor and adds up to that
+//     percentage of the top score to the leading rows, so the placements above hold BEFORE it, and the note says so;
+//   * `rootAttr`: the surface also emits mention_anchored= (MentionBoostInfo::total — named + stem), and the note says which.
+// The ranking is untouched: this is words only. mentionNamedClause / mentionStemClause are its two halves; mentionAnchorNote
+// (below) joins them.
+inline std::string mentionNamedClause( const MentionBoostInfo& info )
+{
+    const int   step   = int( kMentionTopGapStep * 100.0f + 0.5f );
+    std::string clause = std::format( " [mention anchor: {} file{} + {} symbols named in the task", info.fileCount, info.fileCount == 1 ? "" : "s",
+                                      info.symbolCount );
+    if( info.symbolCount > 0 )
+    {
+        clause += std::format( ", score lifted to within {}% of the top score", step );
+    }
+    if( info.symbolCount > 0 && info.fileCount > 1 )
+    {
+        clause += std::format( ", each further named file a further {}% lower", step );
+    }
+    return clause;
+}
+
+inline std::string mentionStemClause( const MentionBoostInfo& info )
+{
+    if( info.stemSymbolCount == 0 )
+    {
+        return {};
+    }
+    return std::format( "; stem lift: {} file{} + {} symbols whose file name a task word spells (not named), placed at file rank {}-{} or below, "
+                        "no 5% promise",
+                        info.stemFileCount, info.stemFileCount == 1 ? "" : "s", info.stemSymbolCount, info.stemTopFileRank,
+                        mention_detail::kStemTokFileWindow );
+}
+
+inline std::string mentionAnchorNote( const MentionBoostInfo& info, std::size_t filePriorPct, bool rootAttr )
+{
+    const bool  both = info.symbolCount > 0 && info.stemSymbolCount > 0;
+    std::string note = mentionNamedClause( info ) + mentionStemClause( info );
+    if( filePriorPct > 0 && ( info.symbolCount > 0 || info.stemSymbolCount > 0 ) )
+    {
+        note += std::format( "; {} before the file-evidence prior, which then adds up to {}% of the top score to each leading row",
+                             both ? "both hold" : "this holds", filePriorPct );
+    }
+    if( rootAttr )
+    {
+        note += both ? "; mention_anchored= on the root repeats the named + stem total" : "; mention_anchored= on the root repeats this total";
+    }
+    note += ']';
+    return note;
 }
 
 // R5 — doc-mention surfacing: reuse g.mentions (the SAME doc<->code backtick edges the `--mentions=SYM`

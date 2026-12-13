@@ -222,7 +222,13 @@ m_more.hpp::Sprocket::Sprocket
 m_more.hpp::Widget::Widget
 a_headers.hpp::Widget::Widget
 a_headers.hpp::Gadget::Gadget'
-got="$( cands "$CQ" 5 | awk '{print $2}' )"
+# ISOLATION (sprint073r4): the file-evidence prior (src/filepool.h, default on, conceptual route only) pools a_headers.hpp's three
+# matching declarations and lifts its `class Widget;` (r=3) over m_more.hpp's (r=4) — a FILE-level reorder by a later pass, not
+# the def-over-decl rule leaking (RIPWIRE_DEFDECL=0 moves nothing here). This arm pins that the rule stays off this route, so it
+# reads the order with the prior off. (Measured with the prior on: Sprocket, Sprocket, a_headers Widget, m_more Widget, Gadget.)
+# The class-member ladder (src/forinfile.h) used to put z_widget.hpp's advance/count under a bodyless `class Widget;` here; a
+# forward declaration now seeds no members, so that pass needs no pin.
+got="$( RIPWIRE_NO_FILE_PRIOR=1 cands "$CQ" 5 | awk '{print $2}' )"
 if [ "$got" = "$want" ]; then
     ok "C13 analogue: a query that asks for forward declarations still gets all five, in the pre-rule order"
 else

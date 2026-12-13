@@ -24,6 +24,10 @@ set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 unset RIPWIRE_BASENAME_W RIPWIRE_PATHTOK_W RIPWIRE_QSTEM
+# The stem-token anchor (mention.h rule f, pinned by test/stemtokcheck.sh) is a SECOND reader of the file basename: `restorer` and
+# `cache store` spell restorer.go / cache_store.js's stems, so with it on the RIPWIRE_BASENAME_W=0 controls (B2/B4/B6) no longer
+# isolate the BM25F field. Off for the whole gate, so every arm here measures the field alone.
+export RIPWIRE_STEMTOK=0
 export RIPWIRE_NO_ROWLINES=1
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"

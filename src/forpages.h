@@ -443,13 +443,14 @@ struct RootPriceSpan
 // Scaling the whole answer's number by the bytes kept was tried first and UNDER-read: formaxtokenscheck (B) priced a
 // --detail=30 page at 4,587 tokens where the scaled number said 4,016, because the bytes a page drops are not the
 // answer's average mix. The page charges blocks that the whole answer leaves unpriced (<lit>, <graph_verb> …).
-// The added literal location rows and their inline legend stay outside the token price (#936).
-inline void pricePage( std::string& page )
+// The added literal location rows and their inline legend stay outside the token price (#936). `outsideBytes`: further bytes the
+// page's price leaves out (forbodyptr.h: the held blocks a whole answer prints outside est_tokens); 0 = every other caller, unchanged.
+inline void pricePage( std::string& page, std::size_t outsideBytes = 0 )
 {
     const std::optional<RootPriceSpan> s = rootPriceSpan( page );
     if( !s ) { return; }
     // priced afresh, the attribute's own bytes included by the fixpoint
-    page.replace( s->at, s->attrLen, pricedRootAttrTokens( page.size() - s->attrLen - s->bodyBytes - s->locationBytes, kBytesPerTokenDefault,
+    page.replace( s->at, s->attrLen, pricedRootAttrTokens( page.size() - s->attrLen - s->bodyBytes - s->locationBytes - outsideBytes, kBytesPerTokenDefault,
                                                            s->bodyBytes > 0 ? tokensForEmittedBytes( s->bodyBytes, kBytesPerTokenBody ) : 0, nullptr ) );
 }
 } // namespace detail

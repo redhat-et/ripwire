@@ -22,12 +22,15 @@
 #   (xb) MCP budget_tokens=1300: pointers present, r = 1..K, K >= its twin's rows, and a rank both MCP and the CLI (--token-budget=1300)
 #        show is a pointer in both or a row in both
 #   (xf) a failed MCP refill render keeps the render before it whole (CodeRabbit 4543325946): RIPWIRE_TEST_MCP_ROWS_RENDER_FAIL=1 fails
-#        every re-render (round C's refill, the demote refill) at budget_tokens=1300, so the answer ships its first render; its readings
+#        every re-render (round C's refill, the demote refill) at budget_tokens=1100, so the answer ships its first render; its readings
 #        must be that render's: (xf1) dropped_positive= is the <sigs> tag's total= - shown= (every fixture row scores > 0; premise,
 #        checked: the same identity holds in the no-seam answer), (xf2) the variants <sigs> does not show are listed in order by the tail
 #        (it excludes the rows the block shows, no more): variants 01..K in <sigs> + tail, no gap. Premise, counted: the seam answer
 #        shows fewer rows than the no-seam answer (a refill was tried and failed) and its tail lists >= 1 variant; FAILS on zero.
 #        Red before: dropped_positive 4 against 26 - 19 = 7, and the tail skipped variants 10..12 the failed render had shown.
+#        RE-PINNED 1300 -> 1100 (sprint073r2 MCP parity): MCP `for` now ranks as the CLI --for does (the member ladders and multi-gold
+#        run), and at 1300 its answer shows all 16 variants — none is left for the tail, so the premise counted zero. At 1100 the
+#        seam answer shows 15 rows against the no-seam twin's 16 and the tail lists 3 variants (the pre-parity binary: 16 vs 19).
 #   (k8) TERM-HIT (K8, B26-FIX; MCP only since TOKEN-BUDGET-MONOTONE, (k8c) for the CLI): under a budget, a row a question term hits (K4's taskNames; an identifier token of the row's name, sc=
 #        or printed signature) stays whole. TASK_K8 names zorbQuux, the parameter of variants 05..16: under --token-budget=2000 and MCP
 #        budget_tokens=2000 every hit variant past <d> rank 10 is a <d> row (>= 1 such, counted); (k8n) premise: the variants no term
@@ -46,6 +49,12 @@ export RIPWIRE_NO_CORE_LEGEND=1
 # one CDATA (lossless; test/rowlinescheck.sh pins it: (L1) decodes the answer back to this element form byte for byte). This gate
 # reads those rows as elements for another rule, so the line form is off here.
 export RIPWIRE_NO_ROWLINES=1
+# ISOLATION (sprint073r4): the file-evidence prior (src/filepool.h, default on, conceptual route) pools cfg.cc's 18 matching rows
+# and lifts every one of them by the same amount, so cfg.h's two documented prototypes fall from r9/r10 past rank 10, where
+# SIBLING-DEMOTE claims them before DECL-TWIN can — (d) then finds no decl-twin pointer and every arm that needs one is vacuous.
+# That is the prior's designed file order, not a dialect disagreement; this gate pins that the two pointer rules read the same in
+# every dialect, so it runs on the fixture's pre-prior order. The CLI, MCP and --json runs all inherit the same switch.
+export RIPWIRE_NO_FILE_PRIOR=1
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -234,7 +243,8 @@ if echo "$xb" | grep -q ':demote' && [ "$( echo "$xb" | awk '{ print $2 }' )" -g
 else no "(xb) MCP budget_tokens=1300: [$xb] twin rows $xbo, disagreeing ranks: $agree"; fi
 
 # (xf) a failed MCP refill render: the shipped block's readings are its own (CodeRabbit 4543325946)
-mcp "$TMP/xf.xml" 1300 env RIPWIRE_TEST_MCP_ROWS_RENDER_FAIL=1
+mcp "$TMP/xf.xml" 1100 env RIPWIRE_TEST_MCP_ROWS_RENDER_FAIL=1
+mcp "$TMP/xfn.xml" 1100 env   # the no-seam twin at the same budget
 readings(){ python3 - "$1" <<'PY'
 import re, sys
 s = open( sys.argv[1] ).read()
@@ -251,7 +261,7 @@ gap = "nogap" if allv and allv == list( range( 1, len( allv ) + 1 ) ) else "gap:
 print( a.get( "shown", "?" ), a.get( "total", "?" ), dp.group( 1 ) if dp else "-", len( tailed ), gap )
 PY
 }
-xf="$( readings "$TMP/xf.xml" )"; xn="$( readings "$TMP/xb.xml" )"
+xf="$( readings "$TMP/xf.xml" )"; xn="$( readings "$TMP/xfn.xml" )"
 read -r xfs xft xfd xftl xfg <<<"$xf"; read -r xns xnt xnd _ _ <<<"$xn"
 if [ "$xf" = none ] || [ "$xn" = none ]; then no "(xf) an MCP answer holds no <sigs> tag (seam [$xf], no seam [$xn])"
 elif [ "$xnd" != "$(( xnt - xns ))" ]; then no "(xf) premise: the no-seam answer's dropped_positive=$xnd is not total - shown = $(( xnt - xns )) (the identity this arm reads does not hold here)"

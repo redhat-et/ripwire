@@ -45,16 +45,16 @@ revived against this residual: it counted line-match attempts BETWEEN engine cal
 answers and still bounded nothing inside one call.)
 
 **Totals are a dated snapshot.** Every total on this page (the table below, the class counts, the
-file count) is the counts snapshot taken 2026-12-11 (`docs/counts.tsv`), so two open changes that each add a
+file count) is the counts snapshot taken 2026-12-13 (`docs/counts.tsv`), so two open changes that each add a
 cap do not both rewrite the same line; the per-file tables are re-read from `src/` on every run.
 `python3 docs/counts_snapshot.py show` prints today's numbers beside these.
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 534 | 187 | 323 | **211** |
+| 569 | 196 | 327 | **242** |
 
-Plus 11 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 534 + 11 is the 545 constants this generator parses out of `src/`.
+Plus 15 ranking and apportionment parameters, in their own table below: they are not caps, they
+are not counted as caps, and 569 + 15 is the 584 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **153 of 534 caps are classified
-(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 381 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **153 of 569 caps are classified
+(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 416 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -105,7 +105,7 @@ measurement that chose it; listing them beside truncation caps invites tuning th
 
 The **anchor** column is read from each constant's own trailing comment. **unsourced** means the
 comment cites no measurement — the value came from somewhere, but not from anything a reader can
-check. All 11 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
+check. All 15 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
 the widest measured blast radius of any constant in this tree (14 invocations across 9 verbs, per
 `docs/TUNING.md`) and its entire stated provenance is the parenthetical `(aider's)`. Sourcing them
 means editing `src/`; a cited anchor that `docs/EVALS.md` does not contain makes this generator
@@ -115,14 +115,18 @@ refuse to write, so the column cannot be satisfied by pointing at nothing.
 | --- | --- | --- | --- | --- |
 | `kBudgetHeadroom` | `0.90` | `src/serialize.h` | **unsourced** | — |
 | `kCeilingFirstEntryTolerance` | `1.15` | `src/serialize.h` | **unsourced** | — |
+| `kClassRowsDefaultMinChars` | `200` | `src/forclassrows.h` | **unsourced** | — |
+| `kClassRowsMaxMinChars` | `100000` | `src/forclassrows.h` | **unsourced** | — |
 | `kCommonNameDefThreshold` | `5` | `src/graph.h` | **unsourced** | >5 defs of the same name ⇒ common (aider's) |
 | `kCoreBudgetShare` | `0.34` | `src/partition.h` | **unsourced** | — |
 | `kExemplarCcxCeilFactor` | `4` | `src/exemplar.h` | **unsourced** | — |
+| `kFilePriorTopM` | `10` | `src/filepool.h` | **unsourced** | rows pooled per file — caps what sheer file size can earn |
 | `kForDocTopShareTenths` | `6` | `src/fordocbody.h` | **unsourced** | a file's top-ranked section that does not fit is an excerpt of up to this many tenths of the file's share |
 | `kGeneratedMaxProseShare` | `0.15` | `src/docparse.h` | **unsourced** | of the document's bytes that are its own prose |
 | `kGitWalkLogThresholdSeconds` | `30` | `src/gitmine.h` | **unsourced** | the slow-walk log's threshold (not a cut) |
 | `kNewSymbolCeilingMul` | `4` | `src/quality.h` | **unsourced** | — |
 | `kSpecificMinLen` | `8` | `src/graph.h` | **unsourced** | ≥8 chars …  (aider's) |
+| `kStemTokMaxShare` | `2` | `src/mention.h` | **unsourced** | code files sharing one folded stem |
 | `kZoneDistanceThreshold` | `0.5` | `src/arch.h` | **unsourced** | \|A+I-1\| past this → classify into pain/useless |
 
 ## Caps, by file
@@ -213,6 +217,14 @@ Discloses: `capped`, `closures_capped`, `via_macro_capped`
 | --- | --- | --- | --- |
 | `kClosureRows` | `8` | — | rows per block; count= is the closure's distinct callees, capped="1" past it |
 | `kMacroSeeThroughFiles` | `16` | — | — |
+
+### `src/classheadmacro.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxClassHeadItems` | `8` | — | — |
 
 ### `src/cli.h`
 
@@ -574,6 +586,15 @@ Discloses: `capped`, `d2_capped`
 | `kForRankedHopHeadRows` | `3` | BOUNDARY | r=1..3: the emitted head the seed is read from |
 | `kForRankedHopMaxCallers` | `3` | BOUNDARY | the narrow-funnel bar: a wider fan-in is the callers verb's page, not a chain |
 
+### `src/forclassrows.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kClassRowsMaxWindow` | `40` | — | — |
+| `kClassRowsScan` | `2000` | — | replacements come from the best 2000 positive rows |
+
 ### `src/forctorhop.h`
 
 Discloses: **none**
@@ -655,6 +676,16 @@ Discloses: **none**
 | `kForBodyFoldBudgetBytes` | `4000` | — | — |
 | `kForBodyFoldRows` | `3` | — | — |
 
+### `src/forgraphpull.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kGraphPullMaxPct` | `1000` | — | — |
+| `kGraphPullMaxSeeds` | `10` | — | — |
+| `kGraphPullMaxSiblings` | `32` | — | a base with more implementor files than this couples none of them to each other |
+
 ### `src/forgraphverb.h`
 
 Discloses: `path_from_capped`
@@ -672,6 +703,17 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kImportSpecDepth` | `12` | — | statements one walk follows from the entry |
 | `kImportSpecMaxStates` | `256` | — | (file, name) states one walk visits; past it the walk says capped="1" |
+
+### `src/forinfile.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kClassMemberMaxMembers` | `8` | — | — |
+| `kClassMemberMaxSeeds` | `40` | — | — |
+| `kInFileMaxFiles` | `20` | — | env values outside the ranges mean OFF, never a clamp-and-guess |
+| `kInFileMaxRows` | `8` | — | — |
 
 ### `src/forkeybody.h`
 
@@ -711,6 +753,25 @@ Discloses: `capped`, `lit_capped`
 | `kForTableRows` | `32` | — | shape=table: <ls> rows per anchor (next= offers a grep follow-up) |
 | `kForVerbatimMaxSites` | `3` | — | MSG-VERBATIM: a cue-less whole text with more source sites is no single message |
 
+### `src/forliteralrank.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kLineAnchorMaxAnchors` | `16` | — | `path#L..` / `path:N` marks read from the text |
+| `kLineAnchorMaxLifts` | `6` | — | definitions all marks together may lift |
+| `kLineAnchorMaxPerAnchor` | `3` | — | definitions one mark may lift (a range can touch several functions) |
+| `kLineAnchorMaxSpan` | `400` | — | a longer range is read as its first lines |
+| `kLitRankMaxLifts` | `4` | — | definitions all runs together may lift |
+| `kLitRankMaxOwners` | `3` | — | definitions one run may lift |
+| `kLitRankMaxPatterns` | `6` | — | whole runs scanned, longest first; and as many of their one-word-shorter windows |
+| `kLitRankMaxRawHits` | `64` | — | a run with more sites corpus-wide (any tier) is prose |
+| `kLitRankMaxSites` | `6` | — | ...and so is one with more SOURCE sites than this |
+| `kLitRankMaxSpan` | `400` | — | a quoted span longer than this is a pasted block, read run by run all the same, but its close is not looked for further |
+| `kTraceFrameMaxFrames` | `32` | — | frames read from the text |
+| `kTraceFrameMaxLifts` | `3` | — | innermost in-corpus frames lifted |
+
 ### `src/formanifest.h`
 
 Discloses: `capped`
@@ -729,6 +790,15 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kForMemberNameCap` | `8` | — | — |
+
+### `src/formultigold.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMultiGoldMaxRows` | `10` | — | — |
+| `kMultiGoldMaxWindow` | `200` | — | — |
 
 ### `src/foronesidereach.h`
 
@@ -806,6 +876,15 @@ Discloses: **none**
 | `kRowFeaturesBeyondRows` | `20` | — | ranked candidates past the cut, listed so a near miss has a line |
 | `kRowFeaturesMaxHops` | `4` | — | graph distance is walked this far (undirected); further reads -1 |
 | `kRowFeaturesMaxPath` | `4096` | — | — |
+
+### `src/forrowsignal.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kRowSignalMaxChars` | `100000` | — | — |
+| `kRowSignalMaxWindow` | `200` | — | — |
 
 ### `src/forselfhook.h`
 
@@ -1342,7 +1421,7 @@ Discloses: **none**
 
 ### `src/mcpverbs.h`
 
-Discloses: `capped`, `blast_radius_capped`, `calledBy_capped`, `coboost_commits_capped`, `forgotten_capped`, `hits_capped`, `siblings_capped`, `terms_capped`, `unindexed_candidates_capped`
+Discloses: `capped`, `blast_radius_capped`, `calledBy_capped`, `forgotten_capped`, `hits_capped`, `siblings_capped`, `unindexed_candidates_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
@@ -1368,6 +1447,10 @@ Discloses: `doc_mentions_capped`, `mention_files_capped`, `mention_idents_capped
 | `kMentionMaxRawTokens` | `16` | INDEXING | extraction cap: first N candidate mention tokens, text order |
 | `kMentionMaxSymbolsPerFile` | `3` | INDEXING | per mentioned file: its top symbols by (lens score desc, id asc) |
 | `kNamesakeMaxFiles` | `12` | — | the same flood bound as subjectanchor.h kSubjectMaxDefs |
+| `kStemTokMaxBytes` | `64` | — | — |
+| `kStemTokMaxFiles` | `3` | — | files lifted per task, heaviest first |
+| `kStemTokMaxKeys` | `8` | — | stem-matching words weighed (text order) |
+| `kStemTokMaxWords` | `1024` | — | distinct folded task words read (text order) |
 
 ### `src/model.h`
 
@@ -1604,6 +1687,25 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxQueryNesting` | `256` | BOUNDARY | — |
+
+### `src/querytemplate.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kLen` | `5` | — | — |
+| `kMaxItemWords` | `32` | — | a task-list item is a sentence; past this it has run into the body |
+| `kMaxLabelWords` | `16` | — | a heading segment longer than this carries section prose |
+
+### `src/rankfusion.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kFusionMaxPct` | `400` | — | env values past this are OFF, never a clamp-and-guess |
+| `kFusionMaxTokens` | `32` | — | distinct code-like tokens read, in task order |
 
 ### `src/readability.h`
 
