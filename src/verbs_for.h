@@ -309,12 +309,13 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     std::vector<float>& lensRank = out.rank;
     const std::vector<char>  statsOut    = sphinxTxtStatsExclusion( ing, task );   // Sphinx .txt pages out of a code question's statistics
     const std::vector<char>* statsOutPtr = statsOut.empty() ? nullptr : &statsOut;
+    const bool nameExactRoute = rc.which == LexMode::NameExact;
     if( routeOn )
     {
-        lensRank      = ( rc.which == LexMode::NameExact ) ? lexicalScoresNameExactRanked( ing, rankTask, &tierMul )
+        lensRank      = nameExactRoute ? lexicalScoresNameExactRanked( ing, rankTask, &tierMul )
                                                            : lexicalScoresTiered( ing, g.outOff, g.outTargets, task, forPruneK, ifaceExactPtr, &tierMul,
                                                                                   0, kForBasenameFieldW, {}, &out.evidence, statsOutPtr );   // L-W: the term evidence rides out
-        if( rc.which == LexMode::NameExact )
+        if( nameExactRoute )
         {
             // L-W: the name-exact ranker scores WHOLE names, so the subtoken evidence coverage= and the file page
             // read comes from one exhaustive subtoken pass whose scores are discarded — pure lookups over the
@@ -565,7 +566,7 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     // LTR-RERANK (forltrrerank.h): runs LAST, on the final order — the model was trained on exactly this order's features.
     if( ltrOn )
     {
-        out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, rawTask, out.evidence, rc.which == LexMode::NameExact, lensRank ) );
+        out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, rawTask, out.evidence, nameExactRoute, lensRank ) );
     }
     rw::ltrReleaseCapture( ltrOwnsCapture );
     return out;
