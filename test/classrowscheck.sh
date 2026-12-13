@@ -24,6 +24,8 @@
 #          tail,3: at or above its pass-off rank, and no "[class rows:" note (PR #1038 review S1)
 #   T1 [G] a TIE across the head boundary (review S2, fixture fx5: three files of identical-score helpers): the yielded container
 #          lands at rank window+1 exactly, not below the tied rows past the head, and the file order is the pass-off order
+#   D1 [G] a container whose file holds only bodyless member DECLARATIONS (a C++ class in a header) has no stand-in: it keeps its
+#          slot under tail,3, and no "[class rows:" note (CodeRabbit forclassrows.h:192)
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
 #
 # Usage:  bash test/classrowscheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/classrowscheck.sh
@@ -158,6 +160,24 @@ else
 fi
 if [ "$tpOn" = 11 ]; then ok "T1 a yielded container lands just below the head (rank 11) across a tie"; else no "T1 the yielded container is at rank '${tpOn:-absent}', not 11 — the tied rows past the head sorted above it"; fi
 if [ -n "$tFilesOff" ] && [ "$tFilesOn" = "$tFilesOff" ]; then ok "T1 file order unchanged across the tie"; else no "T1 file order changed: off [$( echo $tFilesOff )] on [$( echo $tFilesOn )]"; fi
+
+# D1 [G] — a declaration is no replacement (RIPWIRE_ROWSIGNAL=0 isolates this pass)
+DFX="$TMP/decl"; mkdir -p "$DFX/gfx"
+printf '// Widget: the glyph atlas widget; rebuilds the atlas texture and uploads glyphs.\nclass Widget {\npublic:\n    // Rebuild the glyph atlas texture when the font cache grows.\n    void rebuildAtlas();\n    // Upload new glyphs into the atlas texture.\n    void uploadGlyphs();\n};\n' > "$DFX/gfx/widget.hpp"
+printf '// Draw text with the glyph atlas texture.\nvoid drawText(int x) { (void)x; }\n// Measure text width from glyph metrics.\nint measureText(int x) { return x; }\n' > "$DFX/gfx/draw.cpp"
+DT="The glyph atlas Widget rebuilds the whole atlas texture whenever the font cache grows, and every new glyph triggers a full texture upload instead of a sub rectangle update, so drawing text stalls when many new glyphs appear at once."
+dcand(){ RIPWIRE_ROWSIGNAL=0 "$BIN" "$DFX" --no-cache --for="$DT" --format=candidates --top-k=10 2>/dev/null | ids; }
+dOff="$( dcand )"; dOn="$( RIPWIRE_CLASSROWS=tail,3 dcand )"
+dcls='gfx/widget.hpp::Widget::Widget'
+dpOff="$( pos "$dOff" "$dcls" )"; dpOn="$( pos "$dOn" "$dcls" )"
+dNote="$( RIPWIRE_ROWSIGNAL=0 RIPWIRE_CLASSROWS=tail,3 "$BIN" "$DFX" --no-cache --for="$DT" 2>/dev/null | grep -c '\[class rows: ' )"
+dDecl="$( printf '%s\n' "$dOff" | grep -c '^gfx/widget.hpp::Widget::' )"
+if [ "${dpOff:-99}" -le 3 ] && [ "$dDecl" -ge 2 ]; then
+    echo "  (fixture: pass off, the class row is at rank $dpOff; $(( dDecl - 1 )) member declaration row(s) rank)"
+else
+    no "D1 fixture precondition: class row off at '${dpOff:-absent}' (want <=3) with member declaration rows ranked ($(( dDecl - 1 )))"
+fi
+if [ -n "$dpOn" ] && [ "$dpOn" = "$dpOff" ] && [ "$dNote" -eq 0 ]; then ok "D1 no declaration stands in for the container: rank $dpOff off, $dpOn on, no note"; else no "D1 a declaration replaced the container: rank '${dpOff:-absent}' off, '${dpOn:-absent}' on, notes=$dNote (want same rank, 0)"; fi
 
 # X1 / X2 [G]
 a="$( RIPWIRE_CLASSROWS=tail,3 "$BIN" "$FIX" --for="$LONG" 2>/dev/null )"; b="$( RIPWIRE_CLASSROWS=tail,3 "$BIN" "$FIX" --for="$LONG" 2>/dev/null )"

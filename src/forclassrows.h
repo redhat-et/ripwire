@@ -9,8 +9,8 @@
 // of the head, walking the ranked rows once:
 //   - a container row in the head whose file has already appeared above it leaves the head (the file is still shown);
 //   - a container row that is its FILE'S FIRST row is replaced by a definition of the same file from lower down — its
-//     best-ranked member function (a function/method inside its byte span, or scoped to its name) first, else (mode
-//     `tail` only) the file's best-ranked other function — so the file's first appearance keeps its place;
+//     best-ranked member function (a function/method definition, never a bodyless declaration, inside its byte span or
+//     scoped to its name) first, else (mode `tail` only) the file's best-ranked other function definition — so the file's first appearance keeps its place;
 //   - a container with no such replacement keeps its slot, and so does a container whose symbol the task NAMES (mention.h
 //     namedSymbols: a written Scope.name, or a bare identifier — backticked or not — that is the index's only symbol of that name).
 // Where the container goes: mode `tail` and `member` put every yielded container directly below the head (rank
@@ -123,10 +123,10 @@ struct ClassRowsInfo
 
 namespace classrows_detail
 {
-// is `s` a member function of the container `cls` (same rules as applyClassMemberLift)
+// is `s` a member function of the container `cls` (same rules as applyClassMemberLift: a definition, never a bodyless declaration)
 inline bool isMemberOf( const Symbol& s, const Symbol& cls ) noexcept
 {
-    const bool fn     = s.kind == SymKind::Function || s.kind == SymKind::Method;
+    const bool fn     = ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && isDefinitionNotDeclaration( s );
     const bool inside = s.sigStartByte > cls.sigStartByte && s.sigStartByte < cls.endByte;
     return fn && s.fileId == cls.fileId && ( inside || ( !s.scope.empty() && s.scope == cls.name ) );
 }
@@ -201,7 +201,7 @@ struct HeadBuilder
             {
                 return k;
             }
-            const bool fn = s.kind == SymKind::Function || s.kind == SymKind::Method;
+            const bool fn = ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && isDefinitionNotDeclaration( s );
             if( p.mode == ClassRowsMode::Tail && fallback == none && fn )
             {
                 fallback = k;
