@@ -13,6 +13,11 @@
 #        the arm FAILs when nothing moved (the fixture must exercise the table)
 #   (n)  the bundle says so: the default --for answer on the long task carries the "learned rerank" note; RIPWIRE_LTR=0 does not
 #   (d)  determinism: two default runs are byte-identical
+#   (t)  a TIE across the head boundary (70 identical definitions, one score): the reranker fires and the top 50 hold the same rows as
+#        with RIPWIRE_LTR=0 — lowering tied head scores to keep the new order strict must not let tied rows past the head in
+#        (PR #1042 review)
+#   (v)  VALIDATE: a malformed RIPWIRE_LTR (`off`) says so on stderr and turns the reranker off: the answer is byte-identical to
+#        RIPWIRE_LTR=0 on a task where the default reranks (PR #1042 review)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -121,6 +126,26 @@ else no "(n) bundle note missing or present when off"; fi
 # (d) determinism
 run "$TMP/d" UNSET "$TMP/py" --for="$LONG" --format=candidates --top-k=200 --no-cache
 same "$TMP/d" "$TMP/on" && ok "(d) two default runs are byte-identical" || no "(d) nondeterministic"
+
+# (t) a tie across the head boundary keeps the head's membership
+TFX="$TMP/tie"; mkdir -p "$TFX/pkg"
+for i in $( seq -w 0 69 ); do printf 'def parse_config(path):\n    """Parse the config file at path."""\n    return path\n' > "$TFX/pkg/mod_$i.py"; done
+TT="The parse_config helper fails to parse the config file when the path contains spaces; every call to parse_config returns the raw path instead of the parsed config values, so the loader keeps the unparsed config and later steps crash reading keys from it."
+tset(){ "$BIN" "$TFX" --no-cache --for="$TT" --format=candidates --top-k=50 2>/dev/null | grep -o ' p="[^"]*"' | sort; }
+tOff="$( RIPWIRE_LTR=0 tset )"; tOn="$( unset RIPWIRE_LTR; tset )"
+tFired="$( unset RIPWIRE_LTR; "$BIN" "$TFX" --no-cache --for="$TT" 2>/dev/null | grep -c '\[learned rerank: ' )"
+tTied="$( RIPWIRE_LTR=0 "$BIN" "$TFX" --no-cache --for="$TT" --format=candidates --top-k=51 2>/dev/null | grep -o '<cand r="\(1\|50\|51\)" s="[^"]*"' | sed 's/.* s=//' | sort -u | wc -l | tr -d ' ' )"
+if [ "$tTied" != 1 ] || [ "$tFired" -lt 1 ]; then no "(t) fixture precondition: ranks 1, 50 and 51 tie ($tTied distinct scores, want 1) and the reranker fires ($tFired)"
+elif [ "$( printf '%s\n' "$tOn" | grep -c . )" = 50 ] && [ "$tOn" = "$tOff" ]; then ok "(t) a tie across the head boundary: the reranked top 50 are the same rows as with RIPWIRE_LTR=0"
+else no "(t) tied rows past the head entered it: $( comm -13 <( printf '%s\n' "$tOff" ) <( printf '%s\n' "$tOn" ) | wc -l | tr -d ' ' ) of the top 50 are new"; fi
+
+# (v) a malformed value is reported and means off
+vZero="$( RIPWIRE_LTR=0 "$BIN" "$TFX" --no-cache --for="$TT" --format=candidates --top-k=50 2>/dev/null )"
+vOff="$( RIPWIRE_LTR=off "$BIN" "$TFX" --no-cache --for="$TT" --format=candidates --top-k=50 2>"$TMP/v.err" )"
+vDef="$( unset RIPWIRE_LTR; "$BIN" "$TFX" --no-cache --for="$TT" --format=candidates --top-k=50 2>/dev/null )"
+if [ "$vDef" = "$vZero" ]; then no "(v) precondition: the default run must rerank this task (it equals RIPWIRE_LTR=0)"
+elif [ "$vOff" = "$vZero" ] && grep -q 'RIPWIRE_LTR is set but malformed' "$TMP/v.err"; then ok "(v) RIPWIRE_LTR=off: notice on stderr, answer identical to RIPWIRE_LTR=0"
+else no "(v) RIPWIRE_LTR=off did not turn the reranker off with a notice"; fi
 
 [ "$fail" = 0 ] && echo "forltrrerankcheck: PASS" || echo "forltrrerankcheck: FAIL"
 exit "$fail"

@@ -766,7 +766,8 @@ inline void writeLtrFeatures( const std::string& dir, std::string_view task, std
     key += cut == std::string_view::npos ? cacheFile : cacheFile.substr( cut + 1 );
     const std::string path = dir + std::format( "{:016x}.tsv", hashutil::fnv1a64( key ) );
     OwnedFile fh( std::fopen( path.c_str(), "wb" ) );
-    if( !fh || std::fwrite( text.data(), 1, text.size(), fh.file ) != text.size() )
+    const bool wrote = fh && std::fwrite( text.data(), 1, text.size(), fh.file ) == text.size();
+    if( !( fh.close() && wrote ) )   // fclose flushes: a buffered write can still fail there (EFBIG, ENOSPC), so its result counts too
     {
         DISCLOSE( Diagnostics::answerUnchanged, "the dump is a side file; the answer never reads it", "RIPWIRE_LTR_FEATURES: write failed" );
         ltr_detail::notice( "the dump file could not be written" );

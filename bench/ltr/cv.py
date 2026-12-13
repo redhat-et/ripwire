@@ -4,7 +4,7 @@
 # rows when --gen) and every other row keeps its original order below it. Writes per-instance reranked tops so compare-style paired
 # bootstrap can run against the base.
 #   cv.py <data.npz> <out-prefix> [--R 300] [--gen] [--trees 200] [--depth 5] [--lr 0.1] [--min-leaf 50] [--trunc 30]
-#                                   [--gains 0,1,3] [--folds 5] [--drop f1,f2] [--final <model.json>]
+#                                   [--gains 0,1,3] [--folds 5] [--drop f1,f2]   (the shipped model: train_final.py)
 import argparse, hashlib, json, os, sys, time
 import numpy as np
 sys.path.insert( 0, os.path.dirname( os.path.abspath( __file__ ) ) )
@@ -19,7 +19,6 @@ ap.add_argument( "--lr", type=float, default=0.1 ); ap.add_argument( "--min-leaf
 ap.add_argument( "--l2", type=float, default=1.0 ); ap.add_argument( "--trunc", type=int, default=30 )
 ap.add_argument( "--gains", default="0,1,3" ); ap.add_argument( "--folds", type=int, default=5 )
 ap.add_argument( "--drop", default="" ); ap.add_argument( "--ff", type=float, default=1.0 )
-ap.add_argument( "--final", default="" )
 ap.add_argument( "--init", default="" )
 ap.add_argument( "--min-chars", type=int, default=0 )   # tasks shorter than this are neither trained on nor reranked (C++ applies the same cut)            # residual learning: start every row at init_w * feature (e.g. rank_log:-2)
 a = ap.parse_args()
