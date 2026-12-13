@@ -16,7 +16,9 @@
 //
 // The text is cut into segments at four inline markers (inline, because callers routinely collapse the
 // query's newlines to spaces, so "at a line start" is not something this pass may rely on):
-//   <!-- … -->        a comment                    → dropped (unterminated: to the end of the text)
+//   <!-- … -->        a comment                    → dropped only when `-->` closes it and the opener is outside an
+//                                                    inline `code` run; an unterminated or backticked `<!--` is prose
+//                                                    ("HTML comments <!-- inside a script block…") and drops nothing
 //   - [ ] / - [x]     a task-list item             → dropped, up to the next marker
 //   # … ######        a heading, opening a section → dropped only when it is a bare label whose whole
 //                                                    section was dropped (a checklist's own heading)
@@ -105,6 +107,17 @@ inline std::size_t spanEnd( std::string_view t, std::size_t i, std::string_view 
 {
     const std::size_t e = t.find( close, i + open.size() );
     return e == std::string_view::npos ? t.size() : e + close.size();
+}
+
+// A run of one or two backticks at `i` (an inline `code` delimiter; three or more open a fence) → its length, else 0.
+inline std::size_t inlineTickRunAt( std::string_view t, std::size_t i ) noexcept
+{
+    std::size_t n = 0;
+    while( i + n < t.size() && t[i + n] == '`' )
+    {
+        ++n;
+    }
+    return n <= 2 ? n : 0;
 }
 
 // the positions that open a whitespace-separated word
@@ -215,16 +228,25 @@ inline std::vector<Segment> segment( std::string_view t )
         kind  = next;
         start = end;
     };
+    bool inlineCode = false;   // inside an inline `code` run: a `<!--` there is quoted markup, never a comment
     for( std::size_t i = 0; i < t.size(); )
     {
-        const bool fence   = t.substr( i, 3 ) == "```";
-        const bool comment = !fence && t.substr( i, 4 ) == "<!--";
+        const bool fence = t.substr( i, 3 ) == "```";
+        if( const std::size_t ticks = fence ? 0 : inlineTickRunAt( t, i ); ticks > 0 )
+        {
+            inlineCode = !inlineCode;
+            i += ticks;
+            continue;
+        }
+        // a comment only when `-->` closes it: an unterminated opener is prose and must not swallow the rest of the task
+        const bool comment = !fence && !inlineCode && t.substr( i, 4 ) == "<!--" && t.find( "-->", i + 4 ) != std::string_view::npos;
         if( fence || comment )
         {
             const std::size_t end = fence ? spanEnd( t, i, "```", "```" ) : spanEnd( t, i, "<!--", "-->" );
             cut( i, fence ? SegKind::Fence : SegKind::Comment );
             cut( end, SegKind::Text );
-            i = end;
+            i          = end;
+            inlineCode = false;   // a code span never runs across a fence or a comment
             continue;
         }
         const std::size_t box  = checkboxAt( t, i );

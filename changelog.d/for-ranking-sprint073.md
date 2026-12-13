@@ -35,3 +35,5 @@ A name-exact query (`--for=SymbolName`) still takes the name-exact route and is 
 The Loc-Bench numbers are optimistic: every pass was tuned on Loc-Bench. The fresh set is the number to quote.
 
 **What this does not mean:** it is not a comparison with embedding retrievers. That measurement is still in progress, and none is claimed here.
+
+- Query cleanup strips an HTML comment only when `-->` closes it and it sits outside inline backticks; an unclosed `<!--` in prose no longer drops the rest of the task.

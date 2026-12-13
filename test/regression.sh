@@ -1089,6 +1089,7 @@ for _g in \
     querycachereusecheck \
     querycheck \
     queryfilescancheck \
+    querytemplatecheck \
     questionsubjectcheck \
     queuehopcheck \
     racymtimecheck \
