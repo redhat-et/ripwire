@@ -257,7 +257,7 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     // the fusion / member-ladder / graph-pull / file-prior passes (RoutedRankPasses): full-distribution consumers like --adaptive and --anchor
     const RoutedRankPasses passes = routedRankPassesFor( routeOn, rc.which == LexMode::SubtokenBody, task );
     // CLASS ROWS (forclassrows.h): reads replacements far below the head, so a full-distribution consumer. Subtoken+body route,
-    // long tasks only; OFF unless RIPWIRE_CLASSROWS parses.
+    // long tasks only; ON by default (tail,10), RIPWIRE_CLASSROWS=0 turns it off.
     const rw::ClassRowsParams classRowsEnv = ( routeOn && rc.which == LexMode::SubtokenBody ) ? rw::classRowsParams() : rw::ClassRowsParams{};
     const rw::ClassRowsParams classRows    = task.size() >= classRowsEnv.minChars ? classRowsEnv : rw::ClassRowsParams{};
     // MULTI-GOLD (formultigold.h) reads every row's lexical score in its window, so it scores exhaustively too.

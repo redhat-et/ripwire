@@ -20,8 +20,8 @@
 //   - reorder the top file's own rows: they keep the list's order.
 //
 // SIMULATED on the stored R2-TUNE base rows (243 issues, fn@10, reorder of the top 50): window 50, close 75%, min 3,
-// rows 8 → +7/-0. EXPERIMENT, OFF unless RIPWIRE_MULTIGOLD="<rows>,<window>,<closePct>,<minClose>" parses in range
-// (the rank is then byte-identical to what it was before this header existed). RIPWIRE_MULTIGOLD=0 is off too.
+// rows 8 → +7/-0. ON by default as kMultiGoldDefault (below); RIPWIRE_MULTIGOLD="<rows>,<window>,<closePct>,<minClose>"
+// overrides it, and RIPWIRE_MULTIGOLD=0 turns it off (the rank is then byte-identical to what it was before this header existed).
 
 #include "infra/emit.h"
 #include "mention.h"      // parseCappedCsvPair — the shared "<a>,<b>" env grammar
