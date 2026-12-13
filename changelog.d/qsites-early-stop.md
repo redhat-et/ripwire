@@ -1,0 +1,3 @@
+### Changed — `--for` stops reading files for a common question word once it is past 150 lines
+
+A `--for` answer's question-sites block (θ11) counts every line where each question word occurs, then drops a word with more than 150 lines. Counting a common word such as `sessions` or `table` meant reading nearly every file: on openclaw (66,209 files), a warm `--for` opened 49,158 of them. The scan now stops counting a word once it passes 150 lines, and once every word in the question has, it reads no more files. The answer is byte-identical. On openclaw the same call opens 1,716 files, and its warm wall time falls from about 3.1 s to about 2.6 s, or from 11.2 s to 2.6 s when the files are not in the OS cache. Gate: `test/qsitescapcheck.sh`.

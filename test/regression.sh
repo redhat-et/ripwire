@@ -1066,6 +1066,7 @@ for _g in \
     qrevtokencheck \
     qrowlocatorcheck \
     qschemetripcheck \
+    qsitescapcheck \
     qsnapcachecheck \
     qsnapprefetchcheck \
     qsnapproducercheck \

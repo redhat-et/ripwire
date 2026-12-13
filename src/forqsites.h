@@ -355,6 +355,7 @@ struct TokenSites
     const Token*                                       tok   = nullptr;
     std::vector<std::pair<std::string, std::uint32_t>> sites;
     bool                                               codeName = false;   // a plain word the index uses as a name (rule 3)
+    bool                                               overCap  = false;   // the index scan stopped past kMaxSitesPerTok lines (EARLY-STOP)
     bool                                               floor    = false;   // a file it may occur in went unread: n= is a floor (rule 6)
 
     enum class DisclosureWhy : std::uint8_t
@@ -394,6 +395,11 @@ namespace detail
 // one past the cap (the token is then skipped).
 inline void indexedSites( const IngestResult& ing, const GrepCollection& found, std::string_view rootPrefix, TokenSites& ts )
 {
+    if( found.saturated )
+    {
+        ts.overCap = true;   // more than kMaxSitesPerTok lines: rule 3 drops it, whatever else the scan or the aux pass finds
+        return;
+    }
     if( !found.cleanScan() )
     {
         DISCLOSE( ts, TokenSites::DisclosureWhy::IndexScanIncomplete, "qsites: the index scan stopped at its budget or skipped an unreadable file; n= is a floor" );
@@ -508,6 +514,14 @@ struct ScanPlan
     return plan;
 }
 // The same plan split as GrepScanBatch expects it: substring patterns, then word-bounded ones.
+// EARLY-STOP (search.h grepCollectEach `lineCaps`): a whole-word token needs only whether it holds more than kMaxSitesPerTok lines — past
+// that rule 3 drops it — so its scan stops there; a substring token (an option, a qualified name) is shared with the literal block's
+// uncapped scans and keeps its full collection. The batch expectation and the ask must give the same cap (it is part of the key).
+[[nodiscard]] inline std::uint32_t wordLineCap( bool wholeWord ) noexcept
+{
+    return wholeWord ? std::uint32_t( kMaxSitesPerTok ) : 0;
+}
+
 [[nodiscard]] inline std::pair<std::vector<std::string>, std::vector<std::string>> batchExpectations( std::string_view task )
 {
     std::pair<std::vector<std::string>, std::vector<std::string>> out;
@@ -531,11 +545,16 @@ struct ScanPlan
         std::vector<GrepCollection> out;
         for( std::size_t k = 0; k < plan.patterns.size(); ++k )
         {
-            out.push_back( batch->collect( plan.patterns[k], kGrepScanStackBytes, plan.wordBounded[k] != 0 ) );
+            out.push_back( batch->collect( plan.patterns[k], kGrepScanStackBytes, plan.wordBounded[k] != 0, wordLineCap( plan.wordBounded[k] != 0 ) ) );
         }
         return out;
     }
-    return grepCollectEach( ing, plan.patterns, /*regex=*/false, /*noPrefilter=*/false, kGrepScanStackBytes, plan.wordBounded );
+    std::vector<std::uint32_t> caps;
+    for( const char w : plan.wordBounded )
+    {
+        caps.push_back( wordLineCap( w != 0 ) );
+    }
+    return grepCollectEach( ing, plan.patterns, /*regex=*/false, /*noPrefilter=*/false, kGrepScanStackBytes, plan.wordBounded, caps );
 }
 
 // Rule 2: every token's sites — the index's scan, then one pass over the unindexed text files.
@@ -573,7 +592,7 @@ struct ScanPlan
     }
     for( TokenSites& t : out )   // rule 3: only a plain word past the rarity cap and within the name cap asks the index
     {
-        t.codeName = !t.tok->shaped && t.sites.size() > kRareWordSites && t.sites.size() <= kMaxSitesPerTok && indexNamesWord( ing, t.tok->text );
+        t.codeName = !t.overCap && !t.tok->shaped && t.sites.size() > kRareWordSites && t.sites.size() <= kMaxSitesPerTok && indexNamesWord( ing, t.tok->text );
     }
     return out;
 }
@@ -613,7 +632,7 @@ struct ScanPlan
 // ones the sealed NL4 / NL5-large runs measured (they printed one per line).
 [[nodiscard]] inline std::string formatLines( std::vector<TokenSites> sites, std::size_t budget = kBlockBytes )
 {
-    std::erase_if( sites, []( const TokenSites& t ) { return t.sites.empty() || t.sites.size() > siteCap( t ); } );
+    std::erase_if( sites, []( const TokenSites& t ) { return t.overCap || t.sites.empty() || t.sites.size() > siteCap( t ); } );
     std::stable_sort( sites.begin(), sites.end(), []( const TokenSites& a, const TokenSites& b )
                       { return std::tuple( !a.tok->shaped, a.sites.size(), a.order ) < std::tuple( !b.tok->shaped, b.sites.size(), b.order ); } );
     std::string       out;
