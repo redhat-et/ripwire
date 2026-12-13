@@ -392,21 +392,40 @@ inline std::uint32_t readDigits( std::string_view s, std::size_t& p ) noexcept
     return n == 0 ? 0u : v;
 }
 
+// The path token left of a line mark: identifier bytes and `/\.-:@+%~`. A walk that reaches the previous mark it measured stops
+// there (that mark's own start is already known; a mark at or right of the current one is never reached), so a colon-dense run
+// (`x:1x:1x:1…`, a log or minified-JSON paste) is walked once in all, not once per colon: linear, and the same path as the plain walk.
+struct PathLeftWalk
+{
+    std::string_view task;
+    std::size_t      prevMark  = std::string_view::npos;
+    std::size_t      prevStart = 0;
+
+    std::string_view operator()( std::size_t mark )
+    {
+        std::size_t b = mark;
+        while( b > 0 && ( isIdentChar( task[b - 1] ) || std::string_view( "/\\.-:@+%~" ).find( task[b - 1] ) != std::string_view::npos ) )
+        {
+            if( b - 1 == prevMark )
+            {
+                b = prevStart;   // task[prevMark] is in the path class too: the walk would go on exactly as it did from there
+                break;
+            }
+            --b;
+        }
+        prevMark  = mark;
+        prevStart = b;
+        return task.substr( b, mark - b );
+    }
+};
+
 // `<path>#L<a>`, `<path>#L<a>-L<b>`, `<path>#L<a>-<b>` (a forge link's line fragment, with or without the URL in front) and
 // `<path>:<a>` (a compiler's or a grep's spelling), in text order. The path is the token left of the mark; which indexed file it
 // names is decided by frameFileOf, so a URL's host, repository and ref segments in front of the path cost nothing.
 inline std::vector<LineAnchor> lineAnchorsOf( std::string_view task )
 {
     std::vector<LineAnchor> out;
-    const auto pathLeftOf = [ & ]( std::size_t mark )
-    {
-        std::size_t b = mark;
-        while( b > 0 && ( isIdentChar( task[b - 1] ) || std::string_view( "/\\.-:@+%~" ).find( task[b - 1] ) != std::string_view::npos ) )
-        {
-            --b;
-        }
-        return task.substr( b, mark - b );
-    };
+    PathLeftWalk            pathLeftOf{ task };
     for( std::size_t at = task.find( "#L" ); at != std::string_view::npos && out.size() < kLineAnchorMaxAnchors; at = task.find( "#L", at + 1 ) )
     {
         std::size_t         p     = at + 2;
