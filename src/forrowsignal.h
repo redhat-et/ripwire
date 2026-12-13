@@ -25,7 +25,8 @@
 //   - reorder the slots it keeps: the new top slots keep the ranker's order among themselves, takers last;
 //   - drop a file from the window: a yielding row moves just below the slots, ahead of every row that stayed below them.
 // A yielding row that was its file's best row can move that file's first appearance below the slots (keepFirst = 1 forbids
-// it, and a taker carrying its file past another file's first appearance, so the file order is then exactly the ranker's). A row whose symbol the task names (mention.h namedSymbols) never yields.
+// it, and a taker carrying its file past another file's first appearance, so the file order is then exactly the ranker's). A function or class row whose symbol the task names (mention.h namedSymbols) never yields; a named data row (a variable,
+// constant or field the task describes) still may, since the edit lands in a function.
 // Routed conceptual route only; tasks shorter than `minChars` are untouched.
 //
 // RIPWIRE_ROWSIGNAL=0 turns it off (byte-identical to the ranking without this pass).
@@ -180,7 +181,7 @@ inline bool nameHoldsQueryWord( const LexTermEvidence& ev, NodeId id ) noexcept
 } // namespace rowsignal_detail
 
 // The swap. Returns how many slots changed hands (0: the rank is untouched). `named` (id ascending): the symbols the task names
-// (mention.h MentionBoostInfo::namedSymbols) — such a row never yields its slot.
+// (mention.h MentionBoostInfo::namedSymbols) — such a row never yields its slot unless it is a data row.
 inline RowSignalInfo applyRowSignalSwap( const IngestResult& ing, const LexTermEvidence& ev, std::vector<float>& rank, const RowSignalParams& p,
                                          std::span<const NodeId> named = {} )
 {
@@ -221,11 +222,11 @@ inline RowSignalInfo applyRowSignalSwap( const IngestResult& ing, const LexTermE
     }
     const auto yields = [&]( std::size_t k )
     {
-        if( ( p.keepFirst != 0 && fileFirst[k] != 0 ) || rw::sortutil::binarySearch( named.begin(), named.end(), top[k] ) )
-        {
-            return false;   // the file's best row under keepFirst, or a row the task names
-        }
         const RowClass c = rowClass( ing.symbols[top[k]].kind );
+        if( ( p.keepFirst != 0 && fileFirst[k] != 0 ) || ( c != RowClass::Data && rw::sortutil::binarySearch( named.begin(), named.end(), top[k] ) ) )
+        {
+            return false;   // the file's best row under keepFirst, or a function / class row the task names
+        }
         if( c != RowClass::Callable )
         {
             return c == RowClass::Data || p.classes != 0;

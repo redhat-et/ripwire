@@ -20,6 +20,9 @@
 #   C2 [G] a malformed RIPWIRE_ROWSIGNAL (a word, a seventh field) is reported on stderr and runs the built-in values
 #   N1 [G] a class row the task NAMES (backticked `ParquetWriter`, the index's only symbol of that name) never yields: at or above
 #          its pass-off rank, no "[row signal:" note (PR #1038 review S1; RIPWIRE_CLASSROWS=0 isolates this pass)
+#   N2 [G] a DATA row the task names (backticked `PARQUET_COLUMN_LIMIT`, the only symbol of that name) still yields to a function
+#          taker: in the top 10 off, past it on (classes=0, so it is the only yielder; ga-black-12: the task named the constant
+#          STANDALONE_COMMENT and the grammar symbol async_stmt, and the edit landed in the function is_stub_suite)
 #   K1 [G] keepFirst=1: a taker whose file first appears past the slots may not jump another file's first row; the file order
 #          equals the pass-off order (CodeRabbit forrowsignal.h:200; premise: without keepFirst the same fixture does swap)
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
@@ -98,6 +101,17 @@ if [ -n "$npOff" ] && [ "$npOff" -le 10 ] && [ -n "$npOn" ] && [ "$npOn" -le "$n
     ok "N1 a task-named class row keeps its slot: rank $npOff off, $npOn on, no row-signal note"
 else
     no "N1 a task-named class row yielded: rank '${npOff:-absent}' off (want <=10), '${npOn:-absent}' on (want <= off), notes=$nNote (want 0)"
+fi
+
+QD="${Q/for every column;/for every column past \`PARQUET_COLUMN_LIMIT\`;}"
+[ "$QD" != "$Q" ] || no "N2 fixture: the named-data task was not built"
+lim="PARQUET_COLUMN_LIMIT"
+dOff="$( RIPWIRE_CLASSROWS=0 RIPWIRE_ROWSIGNAL=0 cands "$QD" )"; dOn="$( RIPWIRE_CLASSROWS=0 RIPWIRE_ROWSIGNAL=3,3,50,0,0,120 cands "$QD" )"
+dpOff="$( rankof "$dOff" "$lim" )"; dpOn="$( rankof "$dOn" "$lim" )"
+if [ -n "$dpOff" ] && [ "$dpOff" -le 10 ] && [ -n "$dpOn" ] && [ "$dpOn" -gt 10 ] && [ "$( sort <<<"$dOn" )" = "$( sort <<<"$dOff" )" ]; then
+    ok "N2 a task-named data row still yields to a function taker: rank $dpOff off, $dpOn on"
+else
+    no "N2 a task-named data row: rank '${dpOff:-absent}' off (want <=10), '${dpOn:-absent}' on (want >10, window permuted)"
 fi
 
 KFX="$TMP/keep"; mkdir -p "$KFX"
