@@ -17,7 +17,7 @@ No third-party learner, no embedder, nothing at runtime but the table. `RIPWIRE_
 | `lcurve.py`, `lcurve_agg.py` | learning curve: test metrics vs number of training instances by model size (lookup table / 30 shallow trees / 300-tree ensemble), seeded repo-grouped CV; `--train-data` trains on another set's repos and tests on this one's held-out repos; `--train-both` trains on both sets (the shipped recipe's CV) |
 | `model.json`, `DATA_LOCK.json` | the shipped model and the hashes of every input it was trained from |
 
-Reproduce (paths as on the M5; the evaluator is sprint073/fresh/eval):
+Reproduce (`eval.py` is the LocBench evaluation harness, which is not part of this repository):
 
 ```bash
 EVAL_JOBS=5 RIPWIRE_LTR=0 RIPWIRE_LTR_FEATURES=$PWD/dump/ python3 eval.py build/ripwire all_ids.txt runs/lb560 ltr   # dump + base scores

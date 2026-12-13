@@ -1,7 +1,7 @@
 {
   "dataset": "Loc-Bench V1 test, 560 rows (czlll/Loc-Bench_V1) + the ripwire tune set, 2070 rows over 123 repos (instance-disjoint from the frozen fresh 253; its repos are all Loc-Bench repos); the frozen fresh 253 set was NOT used",
   "rows_json_sha256": "5bbcea4bff11396f38f8aca3e64d697a8ea1da2bc54d705da7f6e34886804c97",
-  "ids": "all 560 (sprint073/round3/locbench/all_ids.txt)",
+  "ids": "all 560 Loc-Bench V1 test instance ids",
   "dump_binary": "ripwire 0.7.2-dev+g046dfedcf with RIPWIRE_LTR_FEATURES (schema ripwire.ltr_features/v2), RIPWIRE_LTR unset (no reranker in that build)",
   "dump_files": 560,
   "dump_files_digest": "0af7427c5b46c3cd67c915890bca608114e49f72d40911dcb7d65eb6f7656c30",

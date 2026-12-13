@@ -5,7 +5,7 @@
 # be scored offline without re-running the harness. score_sidecar() scores a harness sidecar record and must agree with compare.py.
 import json, os
 
-ROWS = os.environ.get( "COMPARE_ROWS", "/Users/qgames/m5-work/locbench-full560-2612/datasets/rows_czlll__Loc-Bench_V1_test_560.json" )
+ROWS = os.environ.get( "COMPARE_ROWS", "rows_czlll__Loc-Bench_V1_test_560.json" )   # the Loc-Bench V1 rows json; COMPARE_ROWS names its path
 _row_by = None
 def row_by():
     global _row_by
