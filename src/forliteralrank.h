@@ -37,6 +37,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <numeric>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,6 +48,7 @@
 #include "forinfile.h"          // kBodiedDefKinds — the kinds an edit lands in
 #include "infra/emit.h"        // formatTo
 #include "infra/namesplit.h"   // isIdentChar
+#include "infra/sortutil.h"    // svLess — dropRepeatedRuns' text order
 #include "infra/tablelookup.h" // inSet
 #include "model.h"
 #include "search.h"            // grepCollectEach / grepEnrich
@@ -91,7 +93,7 @@ inline void wordRunsOf( std::string_view span, std::vector<std::string>& out )
     std::size_t words = 0;
     const auto flush = [ & ]()
     {
-        if( words >= kLitRankMinWords && run.size() >= kLitRankMinBytes && std::ranges::find( out, run ) == out.end() )
+        if( words >= kLitRankMinWords && run.size() >= kLitRankMinBytes )   // duplicates go once, after collection (dropRepeatedRuns)
         {
             out.push_back( run );
         }
@@ -142,6 +144,30 @@ inline void wordRunsOf( std::string_view span, std::vector<std::string>& out )
     flush();
 }
 
+// Each distinct run once, at its first appearance, the order otherwise unchanged. Sort-based, O(n log n) in the runs: a large
+// task (an MCP paste) can quote thousands of spans, and a scan of every earlier run per run was quadratic before the
+// kLitRankMaxPatterns cut that follows.
+inline void dropRepeatedRuns( std::vector<std::string>& runs )
+{
+    std::vector<std::size_t> byText( runs.size() );
+    std::iota( byText.begin(), byText.end(), std::size_t{ 0 } );
+    std::ranges::stable_sort( byText, [ & ]( std::size_t a, std::size_t b ) { return rw::sortutil::svLess( runs[a], runs[b] ); } );
+    std::vector<char> repeat( runs.size(), 0 );
+    for( std::size_t k = 1; k < byText.size(); ++k )
+    {
+        repeat[ byText[k] ] = runs[ byText[k] ] == runs[ byText[k - 1] ] ? 1 : 0;
+    }
+    std::size_t kept = 0;
+    for( std::size_t k = 0; k < runs.size(); ++k )
+    {
+        if( repeat[k] == 0 )
+        {
+            runs[kept++] = std::move( runs[k] );
+        }
+    }
+    runs.resize( kept );
+}
+
 // The task's literal spans: "double-quoted", `backticked` (a run of backticks opens and closes), and the text after a cue.
 inline std::vector<std::string> literalRunsOf( std::string_view task )
 {
@@ -180,6 +206,7 @@ inline std::vector<std::string> literalRunsOf( std::string_view task )
             wordRunsOf( task.substr( at + cue.size(), kLitRankCueBytes ), runs );
         }
     }
+    dropRepeatedRuns( runs );
     // longest first (the most specific message), text order within a length: a stable sort keeps appearance order
     const auto longestFirst = []( const std::string& a, const std::string& b ) { return a.size() > b.size(); };
     std::ranges::stable_sort( runs, longestFirst );
