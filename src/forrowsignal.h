@@ -25,12 +25,14 @@
 //   - reorder the slots it keeps: the new top slots keep the ranker's order among themselves, takers last;
 //   - drop a file from the window: a yielding row moves just below the slots, ahead of every row that stayed below them.
 // A yielding row that was its file's best row can move that file's first appearance below the slots (keepFirst = 1 forbids
-// it, and the file order is then exactly the ranker's). Routed conceptual route only; tasks shorter than `minChars` are untouched.
+// it, and the file order is then exactly the ranker's). A row whose symbol the task names (mention.h namedSymbols) never yields.
+// Routed conceptual route only; tasks shorter than `minChars` are untouched.
 //
 // RIPWIRE_ROWSIGNAL=0 turns it off (byte-identical to the ranking without this pass).
 // RIPWIRE_ROWSIGNAL="<weakFile>,<strongFile>,<window>,<classes 0-1>,<keepFirst 0-1>,<minChars>" overrides the constants below.
 
 #include "infra/emit.h"   // rw::emitTo — a rejected RIPWIRE_ROWSIGNAL is config feedback, reported in every build flavour
+#include "infra/sortutil.h" // binarySearch — the named-row test
 #include "lexical.h"      // LexTermEvidence: the per-symbol name-field query-term mask
 #include "model.h"
 #include <algorithm>
@@ -41,6 +43,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -176,8 +179,10 @@ inline bool nameHoldsQueryWord( const LexTermEvidence& ev, NodeId id ) noexcept
 }
 } // namespace rowsignal_detail
 
-// The swap. Returns how many slots changed hands (0: the rank is untouched).
-inline RowSignalInfo applyRowSignalSwap( const IngestResult& ing, const LexTermEvidence& ev, std::vector<float>& rank, const RowSignalParams& p )
+// The swap. Returns how many slots changed hands (0: the rank is untouched). `named` (id ascending): the symbols the task names
+// (mention.h MentionBoostInfo::namedSymbols) — such a row never yields its slot.
+inline RowSignalInfo applyRowSignalSwap( const IngestResult& ing, const LexTermEvidence& ev, std::vector<float>& rank, const RowSignalParams& p,
+                                         std::span<const NodeId> named = {} )
 {
     using namespace rowsignal_detail;
     RowSignalInfo info;
@@ -216,9 +221,9 @@ inline RowSignalInfo applyRowSignalSwap( const IngestResult& ing, const LexTermE
     }
     const auto yields = [&]( std::size_t k )
     {
-        if( p.keepFirst != 0 && fileFirst[k] != 0 )
+        if( ( p.keepFirst != 0 && fileFirst[k] != 0 ) || rw::sortutil::binarySearch( named.begin(), named.end(), top[k] ) )
         {
-            return false;
+            return false;   // the file's best row under keepFirst, or a row the task names
         }
         const RowClass c = rowClass( ing.symbols[top[k]].kind );
         if( c != RowClass::Callable )

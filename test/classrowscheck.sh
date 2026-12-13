@@ -20,6 +20,8 @@
 #   B2 [G] the candidate rows are a permutation of the pass-off rows (nothing dropped or added)
 #   C1 [G] `0` == malformed (byte-identical), and malformed says so on stderr; unset == tail,10 (the default)
 #   C2 [G] a task shorter than minChars is byte-identical to the pass off
+#   N1 [G] a container the task NAMES (backticked `ShoppingCart`, the index's only symbol of that name) keeps its slot under
+#          tail,3: at or above its pass-off rank, and no "[class rows:" note (PR #1038 review S1)
 #   T1 [G] a TIE across the head boundary (review S2, fixture fx5: three files of identical-score helpers): the yielded container
 #          lands at rank window+1 exactly, not below the tied rows past the head, and the file order is the pass-off order
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
@@ -122,6 +124,18 @@ RIPWIRE_CLASSROWS=sideways,3 "$BIN" "$FIX" --for="$LONG" --format=candidates >/d
 if grep -q 'RIPWIRE_CLASSROWS is set but malformed' "$TMP/err2"; then ok "C1 malformed knob reported on stderr"; else no "C1 malformed knob not reported"; fi
 # C2 [G]
 if [ "$( cand "$SHORT" )" = "$( RIPWIRE_CLASSROWS=tail,3 cand "$SHORT" )" ]; then ok "C2 short task byte-identical"; else no "C2 short task changed under the pass"; fi
+
+# N1 [G] — the task names the container: it never yields (RIPWIRE_ROWSIGNAL=0 isolates this pass)
+NAMED="${LONG/The shopping cart total/The \`ShoppingCart\` total}"
+[ "$NAMED" != "$LONG" ] || no "N1 fixture: the named task was not built"
+nOff="$( RIPWIRE_ROWSIGNAL=0 cand "$NAMED" | ids )"; nOn="$( RIPWIRE_ROWSIGNAL=0 RIPWIRE_CLASSROWS=tail,3 cand "$NAMED" | ids )"
+npOff="$( pos "$nOff" "$cls" )"; npOn="$( pos "$nOn" "$cls" )"
+nNote="$( RIPWIRE_ROWSIGNAL=0 RIPWIRE_CLASSROWS=tail,3 "$BIN" "$FIX" --for="$NAMED" 2>/dev/null | grep -c '\[class rows: ' )"
+if [ -n "$npOff" ] && [ "$npOff" -le 3 ] && [ -n "$npOn" ] && [ "$npOn" -le "$npOff" ] && [ "$nNote" -eq 0 ]; then
+    ok "N1 a task-named container keeps its slot: rank $npOff off, $npOn on, no class-rows note"
+else
+    no "N1 a task-named container moved: rank '${npOff:-absent}' off (want <=3), '${npOn:-absent}' on (want <= off), notes=$nNote (want 0)"
+fi
 
 # T1 [G] — ties across the head boundary (fx5 shape)
 TFX="$TMP/tie"; mkdir -p "$TFX/pkg"

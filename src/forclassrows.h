@@ -11,7 +11,8 @@
 //   - a container row that is its FILE'S FIRST row is replaced by a definition of the same file from lower down — its
 //     best-ranked member function (a function/method inside its byte span, or scoped to its name) first, else (mode
 //     `tail` only) the file's best-ranked other function — so the file's first appearance keeps its place;
-//   - a container with no such replacement keeps its slot.
+//   - a container with no such replacement keeps its slot, and so does a container whose symbol the task NAMES (mention.h
+//     namedSymbols: a written Scope.name, or a bare identifier — backticked or not — that is the index's only symbol of that name).
 // Where the container goes: mode `tail` and `member` put every yielded container directly below the head (rank
 // window+1, window+2, … in their own order), so it is still in the answer; mode `after` puts it directly after the row
 // that replaced it (it stays in the head, one place down). Mode `member` and `after` yield only to a member function.
@@ -152,6 +153,7 @@ struct HeadBuilder
     const std::vector<NodeId>& order;
     const ClassRowsParams&     p;
     std::size_t                W;
+    std::span<const NodeId>    named;         // id ascending: rows the task names never yield (set by applyClassRows)
     std::vector<char>          used;          // by position in `order`
     std::vector<char>          fileShown;
     std::vector<NodeId>        out;
@@ -211,6 +213,11 @@ struct HeadBuilder
     // the container at position i: yield (true) or keep its slot (false)
     bool tryYield( std::size_t i )
     {
+        if( rw::sortutil::binarySearch( named.begin(), named.end(), order[i] ) )
+        {
+            ++info.kept;   // the task names it: it is the answer's subject, not a pointer to one
+            return false;
+        }
         const bool        shown   = fileShown[ ing.symbols[ order[i] ].fileId ] != 0;
         const bool        freeTail = shown && p.mode == ClassRowsMode::Tail;   // tail: a file already shown needs no stand-in
         const std::size_t r       = freeTail ? order.size() : replacementFor( i );
@@ -285,8 +292,9 @@ inline void reassignScores( std::vector<float>& rank, const std::vector<NodeId>&
 }
 } // namespace classrows_detail
 
-// Rebuild the head of `rank` (size == ing.symbols.size()). Returns what moved; all zero = the rank is untouched.
-inline ClassRowsInfo applyClassRows( const IngestResult& ing, std::vector<float>& rank, const ClassRowsParams& p )
+// Rebuild the head of `rank` (size == ing.symbols.size()). Returns what moved; all zero = the rank is untouched. `named` (id
+// ascending): the symbols the task names (mention.h MentionBoostInfo::namedSymbols) — a named container keeps its slot.
+inline ClassRowsInfo applyClassRows( const IngestResult& ing, std::vector<float>& rank, const ClassRowsParams& p, std::span<const NodeId> named = {} )
 {
     if( !p.on() || rank.size() != ing.symbols.size() || rank.empty() )
     {
@@ -300,6 +308,7 @@ inline ClassRowsInfo applyClassRows( const IngestResult& ing, std::vector<float>
         return {};
     }
     classrows_detail::HeadBuilder b( ing, order, p, W );
+    b.named = named;
     b.run();
     if( b.info.yielded > 0 )
     {

@@ -378,7 +378,7 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
 
     // B8 query-mention anchoring: lift a file / dotted module / Scope.symbol the task literally NAMES near the
     // top (inert — byte-identical — when the text names nothing indexed). Routed path only.
-    std::vector<NodeId> namedSymbols;   // the task's directly named symbols: the file-evidence prior below never sinks them
+    std::vector<NodeId> namedSymbols;   // the task's directly named symbols: the file-evidence prior below never sinks them, class rows / row signal never yield them
     if( !req.noRoute && !req.noMentionBoost && !std::getenv( "RIPWIRE_NO_MENTION" ) )
     {
         MentionBoostInfo mentionInfo;
@@ -545,7 +545,7 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     // of the same file and stays in the answer just below the head; file order unchanged; disclosed in the note when it fires.
     if( classRows.on() )
     {
-        out.mentionNote += rw::classRowsNote( rw::applyClassRows( ing, lensRank, classRows ), classRows );
+        out.mentionNote += rw::classRowsNote( rw::applyClassRows( ing, lensRank, classRows, namedSymbols ), classRows );
     }
 
     // ROW-SIGNAL SLOT SWAP (forrowsignal.h): top-10 slots held by class/data rows, or by function rows of a weaker file whose name
@@ -553,7 +553,7 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     // Conceptual route, tasks of rowSignal->minChars or more only; RIPWIRE_ROWSIGNAL=0 turns it off.
     if( rowSignal )
     {
-        out.mentionNote += rw::rowSignalNote( rw::applyRowSignalSwap( ing, out.evidence, lensRank, *rowSignal ) );
+        out.mentionNote += rw::rowSignalNote( rw::applyRowSignalSwap( ing, out.evidence, lensRank, *rowSignal, namedSymbols ) );
     }
     return out;
 }

@@ -18,6 +18,8 @@
 #   B2 [G] RIPWIRE_ROWSIGNAL with classes=0 is byte-identical to the pass off here (the class row is the only yielder)
 #   C1 [G] a task under 120 characters is byte-identical with the pass on and off
 #   C2 [G] a malformed RIPWIRE_ROWSIGNAL (a word, a seventh field) is reported on stderr and runs the built-in values
+#   N1 [G] a class row the task NAMES (backticked `ParquetWriter`, the index's only symbol of that name) never yields: at or above
+#          its pass-off rank, no "[row signal:" note (PR #1038 review S1; RIPWIRE_CLASSROWS=0 isolates this pass)
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
 #
 # Usage:  bash test/rowsignalcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/rowsignalcheck.sh
@@ -84,6 +86,17 @@ BAD="$( RIPWIRE_ROWSIGNAL=banana cands "$Q" )"
 ERR7="$( RIPWIRE_ROWSIGNAL=3,3,50,1,0,120,7 "$BIN" "$FIX" --for="$Q" --format=candidates --top-k=14 --no-cache 2>&1 >/dev/null )"
 grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR" && grep -q "RIPWIRE_ROWSIGNAL is set but malformed" <<<"$ERR7" && [ "$BAD" = "$DEF" ] \
     && ok "C2 malformed knob (word, seven fields) reported, built-ins used" || no "C2 malformed knob: stderr/ranking wrong"
+
+QN="${Q/When the parquet writer saves/When the \`ParquetWriter\` saves}"
+[ "$QN" != "$Q" ] || no "N1 fixture: the named task was not built"
+nOff="$( RIPWIRE_CLASSROWS=0 RIPWIRE_ROWSIGNAL=0 cands "$QN" )"; nOn="$( RIPWIRE_CLASSROWS=0 RIPWIRE_ROWSIGNAL=$CLS1 cands "$QN" )"
+npOff="$( rankof "$nOff" "$cls" )"; npOn="$( rankof "$nOn" "$cls" )"
+nNote="$( RIPWIRE_CLASSROWS=0 RIPWIRE_ROWSIGNAL=$CLS1 "$BIN" "$FIX" --for="$QN" --no-cache 2>/dev/null | grep -c '\[row signal:' )"
+if [ -n "$npOff" ] && [ "$npOff" -le 10 ] && [ -n "$npOn" ] && [ "$npOn" -le "$npOff" ] && [ "$nNote" -eq 0 ]; then
+    ok "N1 a task-named class row keeps its slot: rank $npOff off, $npOn on, no row-signal note"
+else
+    no "N1 a task-named class row yielded: rank '${npOff:-absent}' off (want <=10), '${npOn:-absent}' on (want <= off), notes=$nNote (want 0)"
+fi
 
 A="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"; B="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"
 if [ -n "$A" ] && [ "$A" = "$B" ]; then ok "X1 deterministic"; else no "X1 two runs differ"; fi
