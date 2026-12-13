@@ -25,7 +25,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "forltrfeaturescheck: BIN=$BIN"
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
@@ -103,7 +103,7 @@ done
 H="$( hashof "$TASK" )"; F="$D$H.tsv"
 # (h) schema
 if [ -s "$F" ]; then
-    python3 - "$F" "$TASK" <<'PY' && ok "(h) schema header, column count on every row, task column" || no "(h) schema"
+    if python3 - "$F" "$TASK" <<'PY'
 import sys
 L = open( sys.argv[1] ).read().split( "\n" )
 assert L[-1] == "", "file must end with a newline"
@@ -116,10 +116,11 @@ for row in L[2:]:
     f = row.split( "\t" ); assert len( f ) == n, ( len( f ), n, row[:80] )
     assert f[cols.index( "task" )] == sys.argv[2]
 PY
+    then ok "(h) schema header, column count on every row, task column"; else no "(h) schema"; fi
 else no "(h) no dump file at $F (ls: $(ls "$D" | head -3))"; fi
 
 # (r) the ranked rows are the answer's rows
-python3 - "$F" "$TMP/u1.a.out" <<'PY' && ok "(r) gen_ranked rows by rank = the candidates answer's rows" || no "(r) ranked rows disagree with the answer"
+if python3 - "$F" "$TMP/u1.a.out" <<'PY'
 import sys, xml.etree.ElementTree as ET
 L = open( sys.argv[1] ).read().split( "\n" )[1:-1]
 cols = L[0].split( "\t" ); rows = [ dict( zip( cols, r.split( "\t" ) ) ) for r in L[1:] ]
@@ -131,6 +132,7 @@ assert len( ranked ) >= len( ans ), ( len( ranked ), len( ans ) )
 for a, r in zip( ans, ranked ):
     assert ( a.get( "n" ), a.get( "p" ), a.get( "r" ) ) == ( r["name"], r["path"], r["rank"] ), ( a.attrib, r["name"], r["path"], r["rank"] )
 PY
+then ok "(r) gen_ranked rows by rank = the candidates answer's rows"; else no "(r) ranked rows disagree with the answer"; fi
 
 # (g) wider generation reaches the callee in a file with no query word: with GRAPH PULL off it has no score (gen_ranked=0) and is still a
 #     candidate through the call edge (gen_callee=1); (g2) with the default ranking it carries gen_callee=1 whatever its score
@@ -138,9 +140,9 @@ callee(){ awk -F'\t' -v want="$2" 'NR==2{for(i=1;i<=NF;i++)h[$i]=i} NR>2 && $h["
 DG="$TMP/dumpg/"; mkdir -p "$DG"
 ( cd "$TMP" && RIPWIRE_NO_GRAPH_PULL=1 RIPWIRE_LTR_FEATURES="$DG" "$BIN" "$TMP/py" --for="$TASK" --format=candidates --top-k=200 --no-cache >/dev/null 2>&1 )
 c=$( callee "$DG$H.tsv" 0 )
-[ "$c" -ge 1 ] && ok "(g) the zero-score callee is a generated candidate (gen_callee=1, gen_ranked=0)" || no "(g) the zero-score callee is missing ($c lines)"
+if [ "$c" -ge 1 ]; then ok "(g) the zero-score callee is a generated candidate (gen_callee=1, gen_ranked=0)"; else no "(g) the zero-score callee is missing ($c lines)"; fi
 c=$( callee "$F" any )
-[ "$c" -ge 1 ] && ok "(g2) the callee carries gen_callee=1 in the default ranking" || no "(g2) the callee has no gen_callee=1 line"
+if [ "$c" -ge 1 ]; then ok "(g2) the callee carries gen_callee=1 in the default ranking"; else no "(g2) the callee has no gen_callee=1 line"; fi
 
 # (m) task mentions: a task writing the identifier and the file name sets name_exact_in_task / name_code_in_task / stem_in_task on that
 #     row, and a row the task does not name reads 0 on name_exact_in_task
@@ -150,12 +152,12 @@ DM="$TMP/dumpm/"; mkdir -p "$DM"
 m=$( awk -F'\t' 'NR==2{for(i=1;i<=NF;i++)h[$i]=i}
     NR>2 && $h["name"]=="parse_widget_config" && $h["name_exact_in_task"]=="1" && $h["name_code_in_task"]=="1" && $h["stem_in_task"]=="1"{y++}
     NR>2 && $h["name"]=="widget_config_reader" && $h["name_exact_in_task"]=="0"{z++} END{print (y+0)*(z+0)}' "$DM$( hashof "$TM" ).tsv" )
-[ "$m" -ge 1 ] && ok "(m) the named identifier and file set the mention features; an unnamed row reads 0" || no "(m) mention features wrong"
+if [ "$m" -ge 1 ]; then ok "(m) the named identifier and file set the mention features; an unnamed row reads 0"; else no "(m) mention features wrong"; fi
 
 # (d) determinism
 D2="$TMP/dump2/"; mkdir -p "$D2"
 run "$TMP/d" "$D2" "$TMP/py" --for="$TASK" --format=candidates --top-k=200 --no-cache
-cmp -s "$F" "$D2$H.tsv" && ok "(d) two runs write byte-identical dumps" || no "(d) the dump differs between runs"
+if cmp -s "$F" "$D2$H.tsv"; then ok "(d) two runs write byte-identical dumps"; else no "(d) the dump differs between runs"; fi
 
 # (v) VALIDATE: not a directory / no trailing slash / missing directory
 nv=0
@@ -164,7 +166,7 @@ for bad in "$TMP/dump" "$TMP/nope/" ""; do
     if cmp -s "$TMP/v.out" "$TMP/u1.a.out" && cmp -s "$TMP/v.rc" "$TMP/u1.a.rc" && grep -q "RIPWIRE_LTR_FEATURES" "$TMP/v.err"; then nv=$(( nv + 1 )); else no "(v) bad value '$bad': answer moved or no notice"; fi
 done
 [ ! -e "$TMP/nope" ] || no "(v) the dump created a directory it was not given"
-[ "$nv" -eq 3 ] && ok "(v) three unusable values: notice on stderr, nothing written, answer unchanged" || no "(v) only $nv of 3 unusable values handled"
+if [ "$nv" -eq 3 ]; then ok "(v) three unusable values: notice on stderr, nothing written, answer unchanged"; else no "(v) only $nv of 3 unusable values handled"; fi
 
 # (p) the plain bundle posture is not read
 D3="$TMP/dump3/"; mkdir -p "$D3"

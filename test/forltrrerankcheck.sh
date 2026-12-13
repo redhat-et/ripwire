@@ -25,7 +25,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "forltrrerankcheck: BIN=$BIN"
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
@@ -55,12 +55,13 @@ run(){ # run <outprefix> <ltr-value-or-UNSET> args...
     local pre="$1" val="$2"; shift 2
     if [ "$val" = UNSET ]; then ( cd "$TMP" && env -u RIPWIRE_LTR "$BIN" "$@" >"$pre.out" 2>"$pre.err"; echo $? >"$pre.rc" )
     else ( cd "$TMP" && RIPWIRE_LTR="$val" "$BIN" "$@" >"$pre.out" 2>"$pre.err"; echo $? >"$pre.rc" ); fi
+    [ "$( cat "$pre.rc" )" = 0 ] || no "ripwire exited $( cat "$pre.rc" ) (RIPWIRE_LTR=$val): $*"
 }
 same(){ cmp -s "$1.out" "$2.out" && cmp -s "$1.err" "$2.err" && cmp -s "$1.rc" "$2.rc"; }
 
 # (g) the table is the committed model
-python3 "$ROOT/bench/ltr/gen_header.py" "$ROOT/bench/ltr/model.json" "$TMP/gen.h" >/dev/null 2>&1 && cmp -s "$TMP/gen.h" "$ROOT/src/ltrmodel_gen.h" \
-    && ok "(g) src/ltrmodel_gen.h = gen_header.py(bench/ltr/model.json)" || no "(g) src/ltrmodel_gen.h is not the committed model's table"
+if python3 "$ROOT/bench/ltr/gen_header.py" "$ROOT/bench/ltr/model.json" "$TMP/gen.h" >/dev/null 2>&1 && cmp -s "$TMP/gen.h" "$ROOT/src/ltrmodel_gen.h"
+    then ok "(g) src/ltrmodel_gen.h = gen_header.py(bench/ltr/model.json)"; else no "(g) src/ltrmodel_gen.h is not the committed model's table"; fi
 
 # (s) short tasks untouched
 n=0
@@ -112,7 +113,8 @@ print( "PARITY", "ok" if on[:n] == want else "BAD %s vs %s" % ( on[:n][:5], want
 print( "SAMESET", "ok" if sorted( off[:n] ) == sorted( on[:n] ) else "BAD" )
 print( "TAIL", "ok" if off[n:] == on[n:] else "BAD" )
 PY
-grep -q "^PARITY ok" "$TMP/pk.txt" && ok "(p) C++ head order = python's fixed-point ensemble on the dumped features ($( grep HEAD "$TMP/pk.txt" ))" || { no "(p) parity"; cat "$TMP/pk.txt"; }
+if grep -q "^PARITY ok" "$TMP/pk.txt"; then ok "(p) C++ head order = python's fixed-point ensemble on the dumped features ($( grep HEAD "$TMP/pk.txt" ))"
+else no "(p) parity"; cat "$TMP/pk.txt"; fi
 moved=$( awk '/^HEAD/{print $4}' "$TMP/pk.txt" )
 if grep -q "^SAMESET ok" "$TMP/pk.txt" && grep -q "^TAIL ok" "$TMP/pk.txt" && [ "${moved:-0}" -gt 0 ]; then ok "(k) the head moved only among itself ($moved rows moved; the tail kept its order)"
 else no "(k) head-only movement (moved=${moved:-?})"; cat "$TMP/pk.txt"; fi
@@ -125,7 +127,7 @@ else no "(n) bundle note missing or present when off"; fi
 
 # (d) determinism
 run "$TMP/d" UNSET "$TMP/py" --for="$LONG" --format=candidates --top-k=200 --no-cache
-same "$TMP/d" "$TMP/on" && ok "(d) two default runs are byte-identical" || no "(d) nondeterministic"
+if same "$TMP/d" "$TMP/on"; then ok "(d) two default runs are byte-identical"; else no "(d) nondeterministic"; fi
 
 # (t) a tie across the head boundary keeps the head's membership
 TFX="$TMP/tie"; mkdir -p "$TFX/pkg"
