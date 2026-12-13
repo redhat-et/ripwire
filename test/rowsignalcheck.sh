@@ -20,6 +20,8 @@
 #   C2 [G] a malformed RIPWIRE_ROWSIGNAL (a word, a seventh field) is reported on stderr and runs the built-in values
 #   N1 [G] a class row the task NAMES (backticked `ParquetWriter`, the index's only symbol of that name) never yields: at or above
 #          its pass-off rank, no "[row signal:" note (PR #1038 review S1; RIPWIRE_CLASSROWS=0 isolates this pass)
+#   K1 [G] keepFirst=1: a taker whose file first appears past the slots may not jump another file's first row; the file order
+#          equals the pass-off order (CodeRabbit forrowsignal.h:200; premise: without keepFirst the same fixture does swap)
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
 #
 # Usage:  bash test/rowsignalcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/rowsignalcheck.sh
@@ -97,6 +99,16 @@ if [ -n "$npOff" ] && [ "$npOff" -le 10 ] && [ -n "$npOn" ] && [ "$npOn" -le "$n
 else
     no "N1 a task-named class row yielded: rank '${npOff:-absent}' off (want <=10), '${npOn:-absent}' on (want <= off), notes=$nNote (want 0)"
 fi
+
+KFX="$TMP/keep"; mkdir -p "$KFX"
+for n in 1 2 3 4 5 6 7 8 9 10; do printf 'def alpha_%s(x):\n    """Writer flush of buffered rows when the stream closes early; the final flush writes data before exit."""\n    return x\n\n' "$n"; done > "$KFX/a_mod.py"
+printf 'def beta_one(x):\n    """Writer buffered rows when the stream closes."""\n    return x\n' > "$KFX/b_mod.py"
+printf 'def flush_gamma(x):\n    """Rows."""\n    return x\n' > "$KFX/c_mod.py"
+KQ="The writer flush drops buffered rows when the stream closes early, so the final flush loses data; buffered rows must be written before the stream closes and the writer exits cleanly."
+kfiles(){ RIPWIRE_CLASSROWS=0 RIPWIRE_ROWSIGNAL=$1 "$BIN" "$KFX" --for="$KQ" --format=candidates --top-k=14 --no-cache 2>/dev/null | grep -o '<cand [^>]*>' | sed 's/.* p="\([^"]*\)".*/\1/' | awk '!seen[$0]++' | tr '\n' ' '; }
+kOff="$( kfiles 0 )"; kNoKeep="$( kfiles 1,3,50,1,0,120 )"; kKeep="$( kfiles 1,3,50,1,1,120 )"
+if [ -n "$kOff" ] && [ "$kNoKeep" != "$kOff" ]; then ok "K1 premise: without keepFirst the taker reorders files ([$kOff] -> [$kNoKeep])"; else no "K1 premise: the fixture's taker does not reorder files without keepFirst ([$kOff] vs [$kNoKeep]) — the arm proves nothing"; fi
+if [ -n "$kKeep" ] && [ "$kKeep" = "$kOff" ]; then ok "K1 keepFirst=1 keeps the pass-off file order [$kKeep]"; else no "K1 keepFirst=1 changed the file order: [$kOff] -> [$kKeep]"; fi
 
 A="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"; B="$( "$BIN" "$FIX" --for="$Q" --no-cache 2>/dev/null )"
 if [ -n "$A" ] && [ "$A" = "$B" ]; then ok "X1 deterministic"; else no "X1 two runs differ"; fi

@@ -25,7 +25,7 @@
 //   - reorder the slots it keeps: the new top slots keep the ranker's order among themselves, takers last;
 //   - drop a file from the window: a yielding row moves just below the slots, ahead of every row that stayed below them.
 // A yielding row that was its file's best row can move that file's first appearance below the slots (keepFirst = 1 forbids
-// it, and the file order is then exactly the ranker's). A row whose symbol the task names (mention.h namedSymbols) never yields.
+// it, and a taker carrying its file past another file's first appearance, so the file order is then exactly the ranker's). A row whose symbol the task names (mention.h namedSymbols) never yields.
 // Routed conceptual route only; tasks shorter than `minChars` are untouched.
 //
 // RIPWIRE_ROWSIGNAL=0 turns it off (byte-identical to the ranking without this pass).
@@ -232,9 +232,13 @@ inline RowSignalInfo applyRowSignalSwap( const IngestResult& ing, const LexTermE
         }
         return fileRank[k] >= kRowSignalDeepFile || ( fileRank[k] >= p.weakFile && !nameHoldsQueryWord( ev, top[k] ) );
     };
+    // keepFirst: a taker whose file first appears past the slots moves that file's first appearance into them, so it may take one
+    // only when no other file first appears between the slots and it (file rank at most one past the slots' last file)
+    const std::uint32_t slotFiles = *std::max_element( fileRank.begin(), fileRank.begin() + kRowSignalSlots );
     const auto takes = [&]( std::size_t k )
     {
-        return rowClass( ing.symbols[top[k]].kind ) == RowClass::Callable && fileRank[k] <= p.strongFile && nameHoldsQueryWord( ev, top[k] );
+        const bool keepsFileOrder = p.keepFirst == 0 || fileRank[k] <= slotFiles + 1;
+        return keepsFileOrder && rowClass( ing.symbols[top[k]].kind ) == RowClass::Callable && fileRank[k] <= p.strongFile && nameHoldsQueryWord( ev, top[k] );
     };
     std::vector<std::size_t> yielders, takers;
     for( std::size_t k = 0; k < kRowSignalSlots; ++k )
