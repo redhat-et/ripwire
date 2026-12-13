@@ -87,12 +87,14 @@ PY2
 cand2(){ "$BIN" "$FIX2" --no-cache --for="$1" --format=candidates --top-k=10 2>/dev/null; }
 page2(){ "$BIN" "$FIX2" --no-cache --for="$1" 2>/dev/null; }
 skipNote='quoted messages not lifted, the scan missed a file'
-on="$( cand2 "$T1" )"; off="$( RIPWIRE_NO_LITERAL_LIFT=1 cand2 "$T1" )"
+on="$( cand2 "$T1" )"; off="$( RIPWIRE_NO_LITERAL_LIFT=1 cand2 "$T1" )"; pg0="$( page2 "$T1" )"; prc=$?
 n="$( printf '%s' "$on" | ids | grep -c . )"; s1="$( printf '%s' "$on" | scoreOf "$gold" )"; s0="$( printf '%s' "$off" | scoreOf "$gold" )"
-if [ "$n" -gt 0 ] && [ -n "$s1" ] && [ -n "$s0" ] && awk -v a="$s1" -v b="$s0" 'BEGIN{ exit !( a > b ) }' && ! page2 "$T1" | grep -qF "$skipNote"; then
-    ok "U0 two readable raisers: $gold s=$s1 with the lift, s=$s0 without, no skip note ($n rows)"
+# The note's absence counts only on a page that was served: rc 0 and non-empty, or a broken page would pass as "no note".
+if [ "$n" -gt 0 ] && [ -n "$s1" ] && [ -n "$s0" ] && awk -v a="$s1" -v b="$s0" 'BEGIN{ exit !( a > b ) }' \
+   && [ "$prc" -eq 0 ] && [ -n "$pg0" ] && ! printf '%s' "$pg0" | grep -qF "$skipNote"; then
+    ok "U0 two readable raisers: $gold s=$s1 with the lift, s=$s0 without, no skip note on a ${#pg0}-byte page ($n rows)"
 else
-    no "U0 two readable raisers: $gold s='${s1:-absent}' with the lift, s='${s0:-absent}' without, or a skip note on a clean scan ($n rows)"
+    no "U0 two readable raisers: $gold s='${s1:-absent}' with the lift, s='${s0:-absent}' without; page rc=$prc ${#pg0} B, skip note $( printf '%s' "$pg0" | grep -cF "$skipNote" ) ($n rows)"
 fi
 chmod 000 "$FIX2/pkg/pool.py"
 if [ -r "$FIX2/pkg/pool.py" ]; then
