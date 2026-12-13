@@ -138,7 +138,8 @@ inline std::uint32_t applyInFileLift( const IngestResult& ing, std::vector<float
     for( NodeId i = 0; i < N; ++i )
     {
         const Symbol& s = ing.symbols[i];
-        if( rank[i] > 0.f && s.fileId < isTopFile.size() && isTopFile[ s.fileId ] && bestOf[ s.fileId ] != i && rw::inSet( kBodiedDefKinds, s.kind ) )
+        if( rank[i] > 0.f && s.fileId < isTopFile.size() && isTopFile[ s.fileId ] && bestOf[ s.fileId ] != i && rw::inSet( kBodiedDefKinds, s.kind )
+            && isDefinitionNotDeclaration( s ) )   // a prototype is no editable definition
         {
             others[ s.fileId ].push_back( i );
         }
