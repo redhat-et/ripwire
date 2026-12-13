@@ -813,6 +813,7 @@ for _g in \
     lintselectcheck \
     listedincheck \
     listingpagingcheck \
+    literalliftcheck \
     localdeclcheck \
     localitycheck \
     localscountcheck \

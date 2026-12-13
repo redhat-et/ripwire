@@ -6,7 +6,8 @@
 #          task: its words rank nothing (A1), and the answer equals the one for the task without the comment (A2).
 #   KEEP   an UNTERMINATED `<!--` is prose ("HTML comments <!-- inside a script block …"): the words after it still rank (B1,
 #          PR #1038 review B1 / fixture fx4: the opener used to delete the rest of the task). A `<!-- … -->` written inside an
-#          inline `code` run is quoted markup, not a comment: its words still rank (C1). The text after the list's FINAL
+#          inline `code` run is quoted markup, not a comment: its words still rank (C1), also after a lone ` inside a
+#          ``double-backtick`` run, which only a matching run closes (C2). The text after the list's FINAL
 #          checkbox item ("- [x] I searched existing issues. The parser crashes …") is the issue body, not the item (D1, D2).
 #   Every arm first proves its premise — that the words in question decide the rank — and FAILS on zero rows.
 #
@@ -102,6 +103,12 @@ nK="$( printf '%s' "$kIds" | grep -c . )"
 kw="$( rankOf "$kwIds" "$gold" )"; kg="$( rankOf "$kgIds" "$gold" )"
 if [ -n "$kw" ] && [ "$kw" -lt "${kg:-99}" ]; then ok "C0 premise: the backticked words decide the rank ($gold r=$kw with them, r='${kg:-absent}' without)"; else no "C0 premise: the backticked words do not move $gold (r='${kw:-absent}' with, '${kg:-absent}' without) — the arm proves nothing"; fi
 if [ "$nK" -gt 0 ] && [ "$kIds" = "$kwIds" ]; then ok "C1 a backticked <!-- … --> keeps its words: the answer equals the same words without the markers ($gold r='$( rankOf "$kIds" "$gold" )' of $nK rows)"; else no "C1 a backticked <!-- … --> was stripped: $gold at r='$( rankOf "$kIds" "$gold" )' of $nK rows (r=$kw with the bare words)"; fi
+# C2: a ``double-backtick`` span holding a lone ` before the comment — only a two-backtick run closes it (PR #1038 review)
+C2='The page cleaner mishandles markup like ``a ` <!-- tokenizer drops event handler attributes in script blocks -->`` when it is pasted into a post; the preview looks right but the saved post is different from what was typed into the editor box.'
+C2W='The page cleaner mishandles markup like ``a ` tokenizer drops event handler attributes in script blocks`` when it is pasted into a post; the preview looks right but the saved post is different from what was typed into the editor box.'
+k2Ids="$( cand "$C2" | ids )"; k2wIds="$( cand "$C2W" | ids )"
+nK2="$( printf '%s' "$k2Ids" | grep -c . )"
+if [ "$nK2" -gt 0 ] && [ "$k2Ids" = "$k2wIds" ] && [ "$( rankOf "$k2Ids" "$gold" )" = "$( rankOf "$k2wIds" "$gold" )" ]; then ok "C2 a lone backtick inside a \`\`code\`\` span does not close it: the <!-- … --> there keeps its words ($gold r='$( rankOf "$k2Ids" "$gold" )' of $nK2 rows)"; else no "C2 a lone backtick closed the \`\`code\`\` span and the quoted comment was stripped: $gold at r='$( rankOf "$k2Ids" "$gold" )' of $nK2 rows (r='$( rankOf "$k2wIds" "$gold" )' with the bare words)"; fi
 
 # ---- D: the text after the list's FINAL checkbox item is the issue, not the item (CodeRabbit querytemplate.h:190) -------
 DT='The rendering of saved posts went wrong for several of our users this week after they upgraded, and the reports all came from the same issue template with its checklist of ticked boxes filled in by the reporter.'

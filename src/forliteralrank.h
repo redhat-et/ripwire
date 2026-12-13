@@ -162,7 +162,11 @@ inline void dropRepeatedRuns( std::vector<std::string>& runs )
     {
         if( repeat[k] == 0 )
         {
-            runs[kept++] = std::move( runs[k] );
+            if( kept != k )   // a self-move leaves the string valid but unspecified: libc++ and libstdc++ both empty it, and an
+            {                 // empty pattern matches at every offset (PR #1038 review: every run before the first repeat went blank)
+                runs[kept] = std::move( runs[k] );
+            }
+            ++kept;
         }
     }
     runs.resize( kept );
@@ -446,6 +450,33 @@ struct PathLeftWalk
     }
 };
 
+// The last `.` and the last `/` or `\` left of a cursor that only moves right: whether a path token holds both is then a
+// comparison, not a rescan of the token. The colon marks of a dense run (`x:1x:1…`) walk ever-longer path prefixes; re-finding
+// the two bytes in each was quadratic (PR #1038 review). Every byte is read once in all.
+struct PathMarksSeen
+{
+    std::string_view task;
+    std::size_t      cursor  = 0;
+    std::size_t      lastDot = std::string_view::npos;
+    std::size_t      lastSep = std::string_view::npos;
+
+    void advanceTo( std::size_t at ) noexcept
+    {
+        for( ; cursor < at; ++cursor )
+        {
+            const char c = task[cursor];
+            lastDot      = c == '.' ? cursor : lastDot;
+            lastSep      = c == '/' || c == '\\' ? cursor : lastSep;
+        }
+    }
+
+    // both bytes lie at or right of `start` (and left of the cursor)
+    bool bothFrom( std::size_t start ) const noexcept
+    {
+        return lastDot != std::string_view::npos && lastSep != std::string_view::npos && lastDot >= start && lastSep >= start;
+    }
+};
+
 // `<path>#L<a>`, `<path>#L<a>-L<b>`, `<path>#L<a>-<b>` (a forge link's line fragment, with or without the URL in front) and
 // `<path>:<a>` (a compiler's or a grep's spelling), in text order. The path is the token left of the mark; which indexed file it
 // names is decided by frameFileOf, so a URL's host, repository and ref segments in front of the path cost nothing.
@@ -479,8 +510,10 @@ inline std::vector<LineAnchor> lineAnchorsOf( std::string_view task )
             out.push_back( { path, first, std::min( last, first + kLineAnchorMaxSpan ) } );
         }
     }
+    PathMarksSeen marks{ task };
     for( std::size_t at = task.find( ':' ); at != std::string_view::npos && out.size() < kLineAnchorMaxAnchors; at = task.find( ':', at + 1 ) )
     {
+        marks.advanceTo( at );
         std::size_t         p     = at + 1;
         const std::uint32_t first = readDigits( task, p );
         if( first == 0 || at == 0 || !isIdentChar( task[at - 1] ) )
@@ -488,7 +521,7 @@ inline std::vector<LineAnchor> lineAnchorsOf( std::string_view task )
             continue;
         }
         const std::string_view path = pathLeftOf( at );
-        if( path.find( '.' ) != std::string_view::npos && path.find_first_of( "/\\" ) != std::string_view::npos )
+        if( marks.bothFrom( at - path.size() ) )
         {
             out.push_back( { path, first, first } );
         }

@@ -238,11 +238,43 @@ inline std::size_t checkboxItemEnd( std::string_view t, std::size_t begin, std::
     return next == SegKind::Checkbox ? itemEnd( t, begin, end ) : finalItemEnd( t, begin, end );
 }
 
+// The inline `code` state after a backtick run of `ticks`: outside a span (0) the run opens one; inside, only a run of the
+// opening length closes it, and any other run is text (``a ` b`` keeps its lone backtick).
+inline std::size_t nextOpenTicks( std::size_t openTicks, std::size_t ticks ) noexcept
+{
+    if( openTicks == 0 )
+    {
+        return ticks;
+    }
+    return ticks == openTicks ? 0 : openTicks;
+}
+
+// The first `-->` at or after a position, remembered across calls: a search from `p` that found `c` answers every later start up
+// to `c`, and one that found none answers every later start. Each `<!--` of a task asks with a growing start, so unclosed openers
+// no longer each rescan the same tail (PR #1038 review: openers × query length).
+struct CloserCache
+{
+    std::string_view t;
+    std::size_t      from   = std::string_view::npos;
+    std::size_t      closer = std::string_view::npos;
+
+    std::size_t after( std::size_t start ) noexcept
+    {
+        if( from != std::string_view::npos && start >= from && ( closer == std::string_view::npos || start <= closer ) )
+        {
+            return closer;
+        }
+        from   = start;
+        closer = t.find( "-->", start );
+        return closer;
+    }
+};
+
 // A comment opens at `i`: `<!--` that a later `-->` closes, outside an inline `code` run. An unterminated opener is prose
 // ("HTML comments <!-- inside a script block …") and must not swallow the rest of the task; a backticked one is quoted markup.
-inline bool commentAt( std::string_view t, std::size_t i, bool inlineCode ) noexcept
+inline bool commentAt( std::string_view t, std::size_t i, bool inlineCode, CloserCache& closers ) noexcept
 {
-    return !inlineCode && t.substr( i, 4 ) == "<!--" && t.find( "-->", i + 4 ) != std::string_view::npos;
+    return !inlineCode && t.substr( i, 4 ) == "<!--" && closers.after( i + 4 ) != std::string_view::npos;
 }
 
 inline std::vector<Segment> segment( std::string_view t )
@@ -266,24 +298,27 @@ inline std::vector<Segment> segment( std::string_view t )
         kind  = next;
         start = end;
     };
-    bool inlineCode = false;   // inside an inline `code` run: a `<!--` there is quoted markup, never a comment
+    // The backtick run that opened the inline `code` span the cursor is in, 0 outside one: a `<!--` inside is quoted markup, never
+    // a comment. Only a run of the same length closes it, so ``a ` b`` keeps its lone backtick as text (PR #1038 review).
+    std::size_t openTicks = 0;
+    CloserCache closers{ t };
     for( std::size_t i = 0; i < t.size(); )
     {
         const bool fence = t.substr( i, 3 ) == "```";
         if( const std::size_t ticks = fence ? 0 : inlineTickRunAt( t, i ); ticks > 0 )
         {
-            inlineCode = !inlineCode;
+            openTicks = nextOpenTicks( openTicks, ticks );
             i += ticks;
             continue;
         }
-        const bool comment = !fence && commentAt( t, i, inlineCode );
+        const bool comment = !fence && commentAt( t, i, openTicks != 0, closers );
         if( fence || comment )
         {
             const std::size_t end = fence ? spanEnd( t, i, "```", "```" ) : spanEnd( t, i, "<!--", "-->" );
             cut( i, fence ? SegKind::Fence : SegKind::Comment );
             cut( end, SegKind::Text );
-            i          = end;
-            inlineCode = false;   // a code span never runs across a fence or a comment
+            i         = end;
+            openTicks = 0;   // a code span never runs across a fence or a comment
             continue;
         }
         const std::size_t box  = checkboxAt( t, i );
