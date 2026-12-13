@@ -690,6 +690,39 @@ inline bool ownerBefore( const IngestResult& ing, NodeId a, NodeId b )
 }
 }   // namespace litrank_detail
 
+namespace litrank_detail
+{
+// One clean run's owners: the source definitions holding its hits, in content-key order (ownerBefore). Empty when the run is prose — more
+// than kLitRankMaxOwners owners or kLitRankMaxSites source sites — or no source definition holds it.
+inline std::vector<NodeId> literalOwnersOf( const IngestResult& ing, const GrepCollection& c )
+{
+    std::vector<NodeId> owners;
+    std::size_t         sourceSites = 0;
+    for( const GrepHit& h : grepEnrich( ing, std::span<const GrepRawHit>( c.raw ) ) )
+    {
+        if( pathTierOf( rootRelPath( ing, h.fileId ) ) != PathTier::Source )
+        {
+            continue;
+        }
+        ++sourceSites;
+        if( h.enclosingId == kNoNode || h.enclosingId >= ing.symbols.size() || notLexRanked( ing.symbols[h.enclosingId] ) || isTestSymbol( ing, h.enclosingId ) )
+        {
+            continue;
+        }
+        if( std::ranges::find( owners, h.enclosingId ) == owners.end() )
+        {
+            owners.push_back( h.enclosingId );
+        }
+    }
+    if( owners.size() > kLitRankMaxOwners || sourceSites > kLitRankMaxSites )
+    {
+        return {};
+    }
+    std::ranges::sort( owners, [ & ]( NodeId a, NodeId b ) { return ownerBefore( ing, a, b ); } );
+    return owners;
+}
+}   // namespace litrank_detail
+
 // LITERAL SITE lift.
 inline LiteralSiteLiftResult applyLiteralSiteLift( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank )
 {
@@ -703,7 +736,7 @@ inline LiteralSiteLiftResult applyLiteralSiteLift( const IngestResult& ing, std:
         return {};
     }
     const std::vector<GrepCollection> found = grepCollectEach( ing, std::span<const std::string>( runs ), /*regex=*/false, /*noPrefilter=*/false );
-    const float         top = litrank_detail::topScoreOf( lensRank );
+    const float           top = litrank_detail::topScoreOf( lensRank );
     std::vector<NodeId>   taken;
     LiteralSiteLiftResult result;
     for( std::size_t r = 0; r < found.size() && taken.size() < kLitRankMaxLifts; ++r )
@@ -722,31 +755,7 @@ inline LiteralSiteLiftResult applyLiteralSiteLift( const IngestResult& ing, std:
         {
             continue;
         }
-        const std::vector<GrepHit> hits = grepEnrich( ing, std::span<const GrepRawHit>( c.raw ) );
-        std::vector<NodeId> owners;
-        std::size_t         sourceSites = 0;
-        for( const GrepHit& h : hits )
-        {
-            if( pathTierOf( rootRelPath( ing, h.fileId ) ) != PathTier::Source )
-            {
-                continue;
-            }
-            ++sourceSites;
-            if( h.enclosingId == kNoNode || h.enclosingId >= ing.symbols.size() || notLexRanked( ing.symbols[h.enclosingId] ) || isTestSymbol( ing, h.enclosingId ) )
-            {
-                continue;
-            }
-            if( std::ranges::find( owners, h.enclosingId ) == owners.end() )
-            {
-                owners.push_back( h.enclosingId );
-            }
-        }
-        if( owners.empty() || owners.size() > kLitRankMaxOwners || sourceSites > kLitRankMaxSites )
-        {
-            continue;
-        }
-        std::ranges::sort( owners, [ & ]( NodeId a, NodeId b ) { return litrank_detail::ownerBefore( ing, a, b ); } );
-        for( const NodeId id : owners )
+        for( const NodeId id : litrank_detail::literalOwnersOf( ing, c ) )
         {
             if( taken.size() >= kLitRankMaxLifts )
             {
