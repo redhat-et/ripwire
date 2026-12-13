@@ -236,10 +236,11 @@ inline DefDeclInfo applyDefinitionInheritsDeclaration( const IngestResult& ing, 
                 }
             }
         }
-        const float donor = scoped > 0.f ? scoped : any;
-        if( donor > lensRank[ id ] )
+        const float donor  = scoped > 0.f ? scoped : any;
+        const float placed = std::nextafter( donor, std::numeric_limits<float>::infinity() );   // directly above, a tie included
+        if( donor > 0.f && placed > lensRank[ id ] )
         {
-            lensRank[ id ] = std::nextafter( donor, std::numeric_limits<float>::infinity() );
+            lensRank[ id ] = placed;
             ++out.symbolCount;
             if( raisedFile[ s.fileId ] == 0 )
             {
