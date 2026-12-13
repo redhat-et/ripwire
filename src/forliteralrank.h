@@ -29,7 +29,11 @@
 //   * INERT WITHOUT A LITERAL OR A FRAME — no qualifying run and no frame: no scan, lensRank untouched, byte-identical.
 //   * BOUNDED — at most kLitRankMaxPatterns runs and as many windows scanned (one corpus pass); kLineAnchorMaxLifts + kTraceFrameMaxLifts +
 //     kLitRankMaxLifts lifts.
-//   * DETERMINISTIC — runs in (bytes desc, text order); owners in the scan's own tier-then-path order; no hashing.
+//   * DETERMINISTIC — runs in (bytes desc, text order); a run's owners in content-key order (graph.h symbolContentKey: path, line, name,
+//     byte range; the id last), never the scan's hit order; no hashing.
+//   * COMPLETE SCANS ONLY — a run whose scan is not clean (search.h GrepCollection::cleanScan: an unreadable file, a failed worker, the hit
+//     budget) lifts nothing: a partial hit list can pass the owner and site limits the complete one fails. An unreadable file or a failed
+//     worker is disclosed in the note (siteSkippedIncomplete); a budget cut is the too-many-hits case, prose, and needs no reason.
 //   * RIPWIRE_NO_LITERAL_LIFT=1 / RIPWIRE_NO_TRACE_FRAME_LIFT=1 turn each off (the ablation switches).
 // Reads file bytes through the grep verb's own reader (ranking-side: nothing here changes extraction or the cache key).
 
@@ -41,6 +45,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -663,53 +668,94 @@ inline std::uint32_t applyTraceFrameLift( const IngestResult& ing, std::string_v
     return lifted;
 }
 
-// LITERAL SITE lift. Returns the definitions lifted.
-inline std::uint32_t applyLiteralSiteLift( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank )
+// What applyLiteralSiteLift did: the definitions it lifted, and whether it skipped a run because the scan read only part of the corpus (an
+// unreadable file or a failed worker) — the reason the note carries, since a skipped run leaves the ranking as RIPWIRE_NO_LITERAL_LIFT would.
+// A flag, not a count: every run and window shares the one corpus pass, so one unreadable file leaves them all short alike.
+struct LiteralSiteLiftResult
+{
+    std::uint32_t lifted            = 0;
+    bool          skippedIncomplete = false;
+};
+
+namespace litrank_detail
+{
+// symbolContentKey's order (graph.h contentKeyBefore, restated here so this header need not pull in graph.h): path, line, name, then the
+// byte range, the id only for two symbols the key cannot tell apart.
+inline bool ownerBefore( const IngestResult& ing, NodeId a, NodeId b )
+{
+    const Symbol& x = ing.symbols[ a ];
+    const Symbol& y = ing.symbols[ b ];
+    return std::tuple( std::string_view( ing.files[ x.fileId ] ), x.line, std::string_view( x.name ), x.sigStartByte, x.endByte, a )
+           < std::tuple( std::string_view( ing.files[ y.fileId ] ), y.line, std::string_view( y.name ), y.sigStartByte, y.endByte, b );
+}
+}   // namespace litrank_detail
+
+namespace litrank_detail
+{
+// One clean run's owners: the source definitions holding its hits, in content-key order (ownerBefore). Empty when the run is prose — more
+// than kLitRankMaxOwners owners or kLitRankMaxSites source sites — or no source definition holds it.
+inline std::vector<NodeId> literalOwnersOf( const IngestResult& ing, const GrepCollection& c )
+{
+    std::vector<NodeId> owners;
+    std::size_t         sourceSites = 0;
+    for( const GrepHit& h : grepEnrich( ing, std::span<const GrepRawHit>( c.raw ) ) )
+    {
+        if( pathTierOf( rootRelPath( ing, h.fileId ) ) != PathTier::Source )
+        {
+            continue;
+        }
+        ++sourceSites;
+        if( h.enclosingId == kNoNode || h.enclosingId >= ing.symbols.size() || notLexRanked( ing.symbols[h.enclosingId] ) || isTestSymbol( ing, h.enclosingId ) )
+        {
+            continue;
+        }
+        if( std::ranges::find( owners, h.enclosingId ) == owners.end() )
+        {
+            owners.push_back( h.enclosingId );
+        }
+    }
+    if( owners.size() > kLitRankMaxOwners || sourceSites > kLitRankMaxSites )
+    {
+        return {};
+    }
+    std::ranges::sort( owners, [ & ]( NodeId a, NodeId b ) { return ownerBefore( ing, a, b ); } );
+    return owners;
+}
+}   // namespace litrank_detail
+
+// LITERAL SITE lift.
+inline LiteralSiteLiftResult applyLiteralSiteLift( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank )
 {
     if( std::getenv( "RIPWIRE_NO_LITERAL_LIFT" ) || lensRank.size() != ing.symbols.size() )
     {
-        return 0;
+        return {};
     }
     const std::vector<std::string> runs = litrank_detail::literalRunsOf( task );
     if( runs.empty() )
     {
-        return 0;
+        return {};
     }
     const std::vector<GrepCollection> found = grepCollectEach( ing, std::span<const std::string>( runs ), /*regex=*/false, /*noPrefilter=*/false );
-    const float         top = litrank_detail::topScoreOf( lensRank );
-    std::vector<NodeId> taken;
-    std::uint32_t       lifted = 0;
+    const float           top = litrank_detail::topScoreOf( lensRank );
+    std::vector<NodeId>   taken;
+    LiteralSiteLiftResult result;
     for( std::size_t r = 0; r < found.size() && taken.size() < kLitRankMaxLifts; ++r )
     {
         const GrepCollection& c = found[r];
-        if( c.raw.empty() || c.raw.size() > kLitRankMaxRawHits || c.isBudgetReached || c.degraded )
+        if( c.raw.size() > kLitRankMaxRawHits || c.isBudgetReached )
+        {
+            continue;   // prose, not one message: lifts nothing whatever the rest of the corpus holds
+        }
+        if( !c.cleanScan() )
+        {
+            result.skippedIncomplete = true;   // an unreadable file or a failed worker: the hits are a floor, the owner and site limits unprovable
+            continue;
+        }
+        if( c.raw.empty() )
         {
             continue;
         }
-        const std::vector<GrepHit> hits = grepEnrich( ing, std::span<const GrepRawHit>( c.raw ) );
-        std::vector<NodeId> owners;
-        std::size_t         sourceSites = 0;
-        for( const GrepHit& h : hits )
-        {
-            if( pathTierOf( rootRelPath( ing, h.fileId ) ) != PathTier::Source )
-            {
-                continue;
-            }
-            ++sourceSites;
-            if( h.enclosingId == kNoNode || h.enclosingId >= ing.symbols.size() || notLexRanked( ing.symbols[h.enclosingId] ) || isTestSymbol( ing, h.enclosingId ) )
-            {
-                continue;
-            }
-            if( std::ranges::find( owners, h.enclosingId ) == owners.end() )
-            {
-                owners.push_back( h.enclosingId );
-            }
-        }
-        if( owners.empty() || owners.size() > kLitRankMaxOwners || sourceSites > kLitRankMaxSites )
-        {
-            continue;
-        }
-        for( const NodeId id : owners )
+        for( const NodeId id : litrank_detail::literalOwnersOf( ing, c ) )
         {
             if( taken.size() >= kLitRankMaxLifts )
             {
@@ -724,15 +770,16 @@ inline std::uint32_t applyLiteralSiteLift( const IngestResult& ing, std::string_
             if( lensRank[id] < target )
             {
                 lensRank[id] = target;
-                ++lifted;
+                ++result.lifted;
             }
         }
     }
-    return lifted;
+    return result;
 }
 
 // The three lifts in order (line, frame, literal site) and the note computeLensRanking appends to its mention note: "" when `off` (the
-// unrouted path, or --no-mention-boost) or when nothing moved.
+// unrouted path, or --no-mention-boost) or when nothing moved and every literal scan read the whole corpus. A literal scan that missed a
+// file adds its own bracket: the lift was skipped, and the reader is told why.
 inline std::string applyTextAnchorLifts( const IngestResult& ing, std::string_view task, std::vector<float>& lensRank, bool off )
 {
     if( off )
@@ -741,15 +788,20 @@ inline std::string applyTextAnchorLifts( const IngestResult& ing, std::string_vi
     }
     const std::uint32_t lineLifts  = applyLineAnchorLift( ing, task, lensRank );
     const std::uint32_t frameLifts = applyTraceFrameLift( ing, task, lensRank );
-    const std::uint32_t siteLifts  = applyLiteralSiteLift( ing, task, lensRank );
-    if( lineLifts + frameLifts + siteLifts == 0 )
+    const auto [ siteLifts, siteSkippedIncomplete ] = applyLiteralSiteLift( ing, task, lensRank );
+    std::string note;
+    if( lineLifts + frameLifts + siteLifts != 0 )
     {
-        return {};
+        char nb[ 240 ];
+        rw::formatTo( nb, sizeof( nb ), " [literal anchor: {} definition{} at a linked line + {} traceback frame{} + {} holding a quoted message, lifted below the top score]",
+                      lineLifts, lineLifts == 1 ? "" : "s", frameLifts, frameLifts == 1 ? "" : "s", siteLifts );
+        note += nb;
     }
-    char nb[ 240 ];
-    rw::formatTo( nb, sizeof( nb ), " [literal anchor: {} definition{} at a linked line + {} traceback frame{} + {} holding a quoted message, lifted below the top score]",
-                  lineLifts, lineLifts == 1 ? "" : "s", frameLifts, frameLifts == 1 ? "" : "s", siteLifts );
-    return nb;
+    if( siteSkippedIncomplete )
+    {
+        note += " [literal anchor: quoted messages not lifted, the scan missed a file]";
+    }
+    return note;
 }
 
 }   // namespace rw

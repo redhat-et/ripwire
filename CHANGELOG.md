@@ -21,10 +21,13 @@ under the new version's heading.
 
 ## [0.7.2] — 2026-12-12
 
-**ripwire 0.7.2 is about large repositories in daily use: more of their true call graph, smaller caches and more warm answers on them, and a quality gate that says whether a change is done.** It draws call edges that were missing or wrong in Go, Python and TypeScript, and from Python into the C++ that PyTorch projects register. On large repositories the parse cache is about a third of its old size (openclaw 974.0 MB to 342.9 MB), and more calls are answered from a warm snapshot: two repositories indexed together, a different PATH or working directory, and every verb sharing one snapshot. A dirty-tree `--quality-delta` opens with one `<verdict>` row (`block`, `warn` or `pass`) and the one follow-up call to make, and the quality gate gains two kinds, `super-linear` and `perf-shape`. The numbers below are per answer or per run. The one session-level measurement in this release is the session-start entry below, a 12-task slice. No release-against-release timing table was re-run for 0.7.2, and the README's comparison tables were measured on 0.7.1.
+**ripwire 0.7.2 is much faster on large repositories at the calls that used to rebuild.** On openclaw (66k files), a `--callers` right after a `--for` now reuses the warm snapshot instead of rebuilding it: 5.8 s of CPU instead of 34.4 s (-83 %), peak 1,134 MiB instead of 1,808 MiB. A `--for` under a different PATH is a hit too: 12.6 s instead of 41.6 s (-70 %). `--html` (28.8 s to 4.6 s), `--communities` (26.0 s to 3.9 s) and `--plan-lanes` (61.5 s to 15.0 s) fall by 76-85 %. On vllm, a `--callers` right after a `--for` takes 0.7 s instead of 7.8 s, and a cold `--for` peaks at 1,002 MiB instead of 2,034 MiB. With vllm-omni indexed beside vllm, a repeated `--callers` takes 1.4-1.5 s of wall time instead of 10.6-12.2 s. A warm call that already had its snapshot (a repeated `--for` or graph verb) costs about what it did on 0.7.1. Times are CPU medians (user+sys) from one 0.7.1-against-0.7.2 run on an M2 Mac, taken before the `--for` ranking work below landed; that work leaves graph-verb answers byte-identical.
 
-Seven pull requests merged on main since 0.7.1 (#1011 to #1030). Four of them are landing trains (#1011, #1018, #1023, #1030), and they carried the lanes behind the entries below and five community pull requests (#969, #994, #532, #596, #495). What a user sees (each entry below states its own measurement and its floors):
+0.7.2 also brings better `--for` ranking on prose tasks, more of the true call graph, a parse cache about a third of its old size (openclaw 974.0 MB to 342.9 MB), and a quality gate that says whether a change is done. It draws call edges that were missing or wrong in Go, Python and TypeScript, and from Python into the C++ that PyTorch projects register. A dirty-tree `--quality-delta` opens with one `<verdict>` row (`block`, `warn` or `pass`) and the one follow-up call to make, and the quality gate gains two kinds, `super-linear` and `perf-shape`. The numbers below are per answer or per run. The one session-level measurement in this release is the session-start entry below, a 12-task slice. The README's comparison tables were measured on 0.7.1.
 
+Nine pull requests merged on main since 0.7.1 (#1011 to #1038). Five of them are landing trains (#1011, #1018, #1023, #1030, #1038), and they carried the lanes behind the entries below and five community pull requests (#969, #994, #532, #596, #495). What a user sees (each entry below states its own measurement and its floors):
+
+- **Better `--for` ranking on prose tasks.** On an issue, bug report or sentence, `--for` now pools a file's evidence, lifts the literals, `file:line` and trace frames the task names, pulls in what the leading rows call, and places a top row's class members and C++ definition beside it — all locally, with no model. On 253 fresh issues from 128 repositories it was never tuned on, file@1 rose from 47.0 % to 54.2 %, file@10 from 76.7 % to 81.0 % and fn@10 from 39.5 % to 45.1 % over 0.7.1 (paired, repository-clustered 95 % CIs above zero). MCP `for` and `explore` now rank the same way. A class declared with an export macro (`class LIB_API Name`) is indexed as `Name`.
 - **More of the true call graph.**
   - Go: a call on an interface-typed receiver reaches the interface's method and every in-tree implementor whose method set matches. An embedded type promotes only the methods of the type the embed names, not a namesake's in another package. Package imports are file edges, a `doc.go` included (llm-d-inference-scheduler: 27,180 import edges, up from 12).
   - Python: a property read is a call of its getter, and a bare `raise Cls` constructs `Cls`. A method call on a call's result binds through the return annotation (vllm + vllm-omni: about 1.5 k declined calls gain a proven edge, and about 1.05 k split calls bind one target). `@overload` stubs are not call targets. A `torch.ops.<ns>.<op>()` call binds to its C++ `TORCH_LIBRARY` registration.
@@ -48,6 +51,144 @@ Seven pull requests merged on main since 0.7.1 (#1011 to #1030). Four of them ar
 Thanks to @k0d3r1s (literal-hit locations: #994), @LetMeSleep8h (the cache directory and eviction limits: #532), @muayyad-alsadi (Smali, and the Go report behind the narrow ack hint and the `--impact` value-ref stop: #596, #1027), @pt-act (the leaf `lang.h` with the `preprocessorDefine` column, and the tags.scm header refresh: #969, #1022), @csy20 (the tree-sitter-zig pin measurement toward Zig: #495), @WingedGuardian (the cache-location report: #303) and @wgordon17 (the multi-module Go report: #999).
 
 <!-- release-notes-end -->
+
+### Changed — in C/C++, `--for` ranks a function's definition beside its header declaration
+
+A task's words often match a C++ function's header declaration (`Widget.hpp`) much better than its definition (`Widget.cpp`). The header has the doc comment and the parameter names; the source has the code you have to change. On a prose task, a bodied function or method in a source file is now raised to just above the same-name declaration in its twin header. It never rises above any row that already outscored that declaration, and the header row keeps its own score.
+
+**Which source is the twin:** it has the same stem as the header (`.h .hpp .hh .hxx .cuh` with `.c .cc .cpp .cxx .c++ .cu .m .mm`) and shares the longest trailing directory run with it. Ties go to no twin, and test files never take part.
+
+When anything rises, the header says so: `[definition-declaration lift: raised N symbols in M source files …]`. `RIPWIRE_DEFDECL=0` turns it off; with the switch set, output is byte-identical to the previous build on 30 of 30 SFML queries.
+
+**Measured on SFML** (120 mined fix commits), against the build before this change:
+
+| Metric | Before | After | Won / lost |
+|---|---|---|---|
+| file@1 | 16 | 22 | +6 / −0 |
+| file@10 | 41 | 48 | +7 / −0 |
+
+On Loc-Bench (Python, 560 issues) no file metric changes. Gate: `test/fordefdeclcheck.sh`.
+
+### Fixed — a C/C++ class declared with an export macro (`class LIB_API Name { … };`) is indexed as `Name`, with its members
+
+Libraries mark exported types with a macro between the class key and the name (`class Q_CORE_EXPORT QObject`,
+`struct FOO_EXPORT Bar`, `class LLVM_LIBRARY_VISIBILITY X`). Without the macro's definition tree-sitter-cpp (and
+tree-sitter-c for `struct`) read the macro as the class name and the rest as a function definition: the class had no
+row, a nested one was named after the macro, and every member declared inside came out as a free `fn` scoped to the
+namespace. Every C-family file now has those head macros (an ALL-CAPS identifier, or several, before the real name,
+the head ending at `{` or a base clause, the body declaring members) blanked to spaces for a re-parse that keeps every
+offset; the second parse is kept unless it holds more error bytes. Forward declarations, `struct stat st;`,
+brace-initialised variables and functions returning an elaborated type are not touched. `--uses=MACRO` lists each head
+site as a `type` use. Gate: `test/exportmacrocheck.sh`. Parser version 388 (extraction identity; cache format unchanged).
+
+### Changed — `--for` ranks prose tasks better: file and function hits up on fresh issues it was never tuned on
+
+On a prose task (an issue, a bug report, a sentence), `--for` now runs these extra ranking passes after its lexical scoring:
+
+- **Query cleanup:** issue boilerplate is stripped from the query.
+- **Name-prose fusion:** name and prose evidence are combined.
+- **Text-anchor lifts:** literals, `file:line` and trace frames named in the task lift their symbols.
+- **Graph pull:** symbols the leading rows call can rise.
+- **Ladders:** an in-file ladder and a class-member ladder place a top row's neighbours just below it. The class-member ladder lifts out-of-line definitions only in languages that write them (C++, Objective-C, Go, Rust), and never a header declaration or a constructor.
+- **File-evidence prior:** a bounded file-level term, so a file with several moderate hits is not out-ranked by one sharp hit elsewhere. A symbol the task names exactly (`Type.method`, or a bare identifier such as `parse_args()` that is the only symbol of that name) never sinks below a row it led.
+- **Multi-gold:** when the top file holds several close definitions, they lead together.
+- **Row signal and class rows:** a class row that would take a top-10 slot yields it to a function row. The class row stays in the answer just below the top 10.
+
+All of this runs locally and deterministically, with no model. Each pass has an off-switch:
+
+- `RIPWIRE_NO_FILE_PRIOR=1`
+- `RIPWIRE_NO_GRAPH_PULL=1`
+- `RIPWIRE_INFILE=0`, `RIPWIRE_CLSMEM=0`
+- `RIPWIRE_MULTIGOLD=0`, `RIPWIRE_ROWSIGNAL=0`, `RIPWIRE_CLASSROWS=0`
+- `RIPWIRE_STEMTOK=0`
+- `RIPWIRE_NO_LITERAL_LIFT=1`, `RIPWIRE_NO_LINE_ANCHOR_LIFT=1`, `RIPWIRE_NO_TRACE_FRAME_LIFT=1`
+
+A name-exact query (`--for=SymbolName`) still takes the name-exact route and is unaffected; the stem-token lift (`RIPWIRE_STEMTOK`) is a prose-route pass too, so `--for=utils.formatDate` never reads `utils` as a file-name word. The MCP `for` and `explore` verbs rank through the same code (see the MCP entry).
+
+**Measured** with LocAgent's scoring convention (gold from `edit_functions`; a hit means min(k, |gold|) gold entries are in the top k). Comparisons are paired, with a 95% CI from a repository-clustered bootstrap.
+
+| Set | Metric | 0.7.1 | This release | Difference [95% CI] |
+|---|---|---|---|---|
+| Fresh: 253 issues from 128 repositories, mined after the tuning was frozen | file@10 | 76.7% | 81.0% | +4.4 points [+0.8, +7.9] |
+| | fn@10 | 39.5% | 45.1% | +5.5 points [+0.4, +10.8] |
+| Loc-Bench V1 (560 issues) | file@10 | 72.9% | 81.3% | |
+| | fn@10 | 33.4% | 48.8% | |
+| SFML, 120 mined fix commits, strict file@10 | file@10 | not compared | 50 hits | +10 / −1 issues vs the round-2 build |
+
+The Loc-Bench numbers are optimistic: every pass was tuned on Loc-Bench. The fresh set is the number to quote.
+
+**What this does not mean:** it is not a comparison with embedding retrievers. That measurement is still in progress, and none is claimed here.
+
+- Query cleanup strips an HTML comment only when `-->` closes it and it sits outside inline backticks; an unclosed `<!--` in prose no longer drops the rest of the task.
+- `file:line` anchor scanning is linear on colon-dense tasks (a 120 KB log-like task: 4.2 s to 0.3 s).
+- When class rows or row signal reorder the top rows, rows tied with the last reordered row stay below it, so a moved class row lands just below the top 10 and file order is unchanged.
+- Row signal and class rows never move a class the task names (a backticked `Truncator` that is the only symbol of that name, or a written `Type.method`) out of its top-10 slot.
+
+### Fixed — a quoted message in a `--for` task lifts the function that raises it again
+
+When a `--for` task quotes an error message ("connection could not initialize the worker pool"), the function holding that string is lifted toward the top of the answer. A dedup step added in this cycle moved each kept message onto itself, which leaves the string empty, so the lift never fired. Each kept message now keeps its text. Three smaller fixes come from the same review:
+
+- A ``` ``double-backtick`` ``` code span is closed only by a matching two-backtick run, so a lone backtick inside it no longer ends the span. Before the fix, a `<!-- … -->` quoted after that backtick was stripped as a template comment.
+- A task with many unclosed `<!--` openers no longer rescans its tail once per opener.
+- A colon-dense task (`x:1x:1…`) no longer rescans the growing path prefix once per colon when it looks for `path:line` marks.
+- A quoted message is lifted only when its scan read every file. If one matching file was unreadable, the partial hit list could pass the owner limit that the complete list fails. Now the lift is skipped and the answer says why (`quoted messages not lifted, the scan missed a file`). A message's owners now take their lift slots in path-then-line order, not in the order the scan returned them.
+
+Gates: `test/literalliftcheck.sh` (new), `test/querytemplatecheck.sh` (C2).
+
+### Fixed — MCP `for` and `explore` rank the same way the CLI does
+
+The MCP `for` and `explore` verbs used their own copy of the old ranking pipeline. They skipped the query-template strip,
+name-prose fusion, the text-anchor lifts, graph pull, the member ladders, the file-evidence prior, multi-gold and row signal.
+`explore` also ran with the routing posture off inside the bundle. So an agent asking over MCP got a different ranking than
+`--for` / `--pack-task` gave for the same task. Both surfaces now call one ranking function (`computeLensRankingFor`). For the
+same task, the MCP rows, tail and file page now equal the CLI's (test/mcplensparitycheck.sh, on a long task and a short one).
+CLI output is byte-identical. The warm MCP `for` call on this repo did not get slower (about 290 ms against 300-350 ms before).
+In a ref-posture session, the head readings an `explore` ledger quotes (`files_first=`, `docs_after_code=`) are now sent once,
+not on every answer.
+
+### Fixed — the `--for` mention-anchor header no longer promises "within 5% of the top score" where the answer does not keep it
+
+The `[mention anchor: …]` header used to say, on every anchored run, that N files and M symbols were "named in the task, score lifted to within 5% of the top score". That was wrong in three ways, and the header now says what is true instead. The ranking does not change: `--format=candidates` output is byte-identical to the previous build, and so is `mention_anchored=`.
+
+- **More than one named file.** Only the first named file lands within 5% of the top score. Each further named file lands another 5% lower. When the task names two or more files, the header now says so.
+- **The file-evidence prior.** On the prose route this pass runs after the anchor and adds up to 15% of the top score to the leading rows. A named row could therefore end below 0.95 × top. On those runs the header now says the placement holds *before* the prior, and gives the prior's bound (the bound the run actually used).
+- **The stem lift.** A task word that spells a file's name lifts that file even though the task never names it. That lift used to be counted as "named in the task". It now has its own clause, for example `stem lift: 1 file + 2 symbols whose file name a task word spells (not named), placed at file rank 2-10 or below, no 5% promise`. The named counts no longer include it. `mention_anchored=` still totals both kinds of lift, and the header says so.
+
+The compact legend keeps the two counts apart: `[mention anchor: N files + M symbols; stem lift: K files + L symbols; mention_anchored=]`. The MCP `for` and `pack_task` verbs build the header with the same code. Gate: `test/mentionnotecheck.sh`.
+
+### Changed — files under a root-level vendored directory rank below the project's own
+
+Files under a top-level `extlibs/`, `external/`, `extern/`, `3rdparty/`, `thirdparty/` or `deps/` directory now score ×0.35 in `--for`, `--query` and the MCP `for`/`pack_task` verbs. This uses the same factor as the demo/generated tier. The page view labels them `tier="vendored"`. `vendor/` and `third_party/` are not in the list because the crawl already skips them.
+
+**What is exempt:**
+
+- A vendored file whose stem the task names as a whole word keeps its full score. "Update miniaudio to the latest version" still finds `miniaudio.h`.
+- A path or identifier the task names is still lifted by the mention anchor.
+
+`RIPWIRE_NO_VENDOR_TIER=1` turns the tier off; the output is then byte-identical to the previous build.
+
+**Measured** against the build before this change:
+
+| Benchmark | Metric | Before | After | Won / lost |
+|---|---|---|---|---|
+| SFML (120 mined fix commits) | file@10 | 41 | 43 | +2 / −0 |
+| | file@1 | 16 | 17 | +1 / −0 |
+| Loc-Bench (560 issues) | every metric | | unchanged | 0 / 0 |
+
+Gate: `test/rootvendortiercheck.sh`.
+
+### Fixed — a `--token-budget` answer's tail no longer spends bytes its rows already took; the whole pointer page stops pricing `<syms>`
+
+Two pricing errors that a ranking change made visible:
+
+- **The soft target's `<tail>`.** The rows past a soft target's cut are refilled from what the trailing sections leave, and never fall below the cut. The tail's share was computed from the cut's *charged* bytes. That charge counts the zero `cx=`/`ccx=`/`in=` attributes the lean rows do not print, so the rows the refill kept could print more than the share assumed. The tail then still filled its full share. On this repository's `src/`, `--for="rank symbols by pagerank" --signatures-only --token-budget=2000` served rows, `<compose>` and tail totalling 4,522 B against a 4,248 B target. The tail now fills only what the rows it is served beside left: 10 rows, as before, with a shorter tail.
+- **`--bodies=pointer --page-bytes=0`.** Re-pricing the rewritten whole answer charged its `<syms>` block, which the answer prints outside `est_tokens`. On the same tree the pointer page was 537 B smaller than its inline twin but stated 9,645 tokens against the twin's 9,510. The whole answer now leaves the held blocks out, as its inline form does: 9,450 tokens against the twin's 9,512, measured after this change (the root's `at=` stamp moves the twin by two). Pages the pager cut are priced as before.
+
+Neither change moves a ranked row.
+
+### Fixed — a budget-held `<syms>` block's `next=` keeps the report switches you spelled
+
+Under `--token-budget`, `--for` holds its `<syms>` block back as `<syms held="budget" next="…"/>`. That `next=` re-asks the answer, but it carried only the ranking flags. A spelled `--qsubject=`, `--answer-grade=` or `--skeleton=` was dropped, so the follow-up call answered under the environment's setting instead of yours. It now carries them, like every other shed unit's `next=` (the `<tail>` and `<bodies>` continuations already did). Nothing changes when none of these flags is spelled. Gate: `test/questionsubjectcheck.sh` (Csyms).
 
 ### Added — Configurable cache directory and eviction limits (#532, thanks @LetMeSleep8h)
 
