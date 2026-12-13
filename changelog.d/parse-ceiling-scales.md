@@ -1,0 +1,3 @@
+### Changed — the cold parse uses more cores on a large machine
+
+0.7.2 capped the parse pool at 8 workers on every machine, so an 18-core machine parsed a large repository on 8 threads even with memory to spare, and its cold index got slower than 0.7.1's. The cap is now two thirds of the cores, and never below 8: 8 on a 10-core machine, 12 on an 18-core one. On openclaw (66,209 files) on an 18-core M5, the fastest cold `--for` of three went from 44.9 s to 37.0 s, with the same CPU time and the same peak memory. The memory term still cuts the count when the machine has less room, and `RIPWIRE_PARSE_THREADS` still asks for fewer. Gate: `test/memguardcheck.sh` (P5).

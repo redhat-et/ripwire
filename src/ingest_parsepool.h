@@ -1250,9 +1250,30 @@ inline constexpr std::uint64_t kParseWorkerFixedBytes = 1024ull * 1024ull;
 //     10        12.1 / 326              15.5 / 292       6.7 / 100       6.8 / 314
 //
 // 4 -> 8 still buys 10-43% of the wall on every corpus for 0-16% more peak; 8 -> 10 buys nothing on any of them (the
-// fastest run is slower or equal) and costs +17% (cpython), +36% (ccxt) and +19% (ripwire) at the pool join. The same
-// rule resolve's ceiling uses lands on the same number: 8. RIPWIRE_PARSE_THREADS still asks for fewer.
-inline constexpr std::size_t kParseWorkerDiminishing = 8;
+// fastest run is slower or equal) and costs +17% (cpython), +36% (ccxt) and +19% (ripwire) at the pool join.
+//
+// A FIXED 8 was the wrong shape on a bigger machine (measured 12-13 on an 18-core M5, 48 GiB, openclaw 66,209 files, cold
+// --for, one measurement build with the ceiling lifted and RIPWIRE_PARSE_THREADS picking N, 3 runs per cell with the order
+// rotated; the machine LOADED, load average 20-55, so the fastest of the three is the trusted column). Every 0.7.2 cold run
+// there said `n=8 cap=ceiling` with 8-12 GiB of room, and 0.7.1's one-per-core parse beat it. wall s (fastest / all) / overall
+// peak MiB / user s:
+//
+//     workers   wall fastest   wall, the three          peak            user
+//     8         44.9           56.5  58.2  44.9         2663 2655 2685  ~225
+//     12        37.0           37.3  44.6  37.0         2730 2384 2707  ~225
+//     18        35.2           41.4  44.2  35.2         2872 2862 2875  ~225
+//
+// 8 -> 12 buys 18% of the fastest wall (about a quarter of the typical one) for the same CPU and the same peak; 12 -> 18 buys
+// 2 s more for +8% peak (the growth lands in the graph phase, after the pool joined: allocator caches, not parse trees). So
+// the ceiling is two thirds of the cores, and never under the 8 the M2 sweep measured: 8 on that 10-core M2 (two thirds is
+// 6), 12 on the 18-core M5. RIPWIRE_PARSE_THREADS still asks for fewer.
+inline constexpr std::size_t kParseWorkerCeilingFloor = 8;
+
+inline std::size_t parseWorkerCeiling() noexcept
+{
+    const std::size_t cores = std::max( std::thread::hardware_concurrency(), 1u );
+    return std::max( kParseWorkerCeilingFloor, cores * 2 / 3 );
+}
 
 struct ParsePoolSizing
 {
@@ -1278,7 +1299,7 @@ inline ParsePoolSizing parsePoolSizing( std::span<const std::uintmax_t> parsedFi
     ParsePoolSizing sizing;
     sizing.inUse     = memguard::measuredFootprint();
     sizing.room      = rw::poolBudget( rw::PoolLine::Parse );
-    sizing.choice    = rw::choosePoolWorkers( rw::poolWorkersFromEnv( "RIPWIRE_PARSE_THREADS", kMaxParseWorkers ), nfiles, kParseWorkerDiminishing, sizing.room, costOf );
+    sizing.choice    = rw::choosePoolWorkers( rw::poolWorkersFromEnv( "RIPWIRE_PARSE_THREADS", kMaxParseWorkers ), nfiles, parseWorkerCeiling(), sizing.room, costOf );
     sizing.cost      = costOf( sizing.choice.workers );
     sizing.oneWorker = costOf( 1 );
     return sizing;
@@ -1299,7 +1320,7 @@ inline void sayParsePoolSizing( const ParsePoolSizing& sizing )
     {
         rw::emitTo( stderr, "[mem] pool name=parse n={} cap={} room_mib={} cost_mib={} one_worker_mib={} ceiling={}\n", sizing.choice.workers, sizing.choice.cap,
                     sizing.room.capped ? std::to_string( sizing.room.bytes / memguard::kMiB ) : std::string( "none" ), sizing.cost / memguard::kMiB,
-                    sizing.oneWorker / memguard::kMiB, kParseWorkerDiminishing );
+                    sizing.oneWorker / memguard::kMiB, parseWorkerCeiling() );
     }
 }
 
