@@ -1,3 +1,0 @@
-### Fixed — a budget-held `<syms>` block's `next=` keeps the report switches you spelled
-
-Under `--token-budget`, `--for` holds its `<syms>` block back as `<syms held="budget" next="…"/>`. That `next=` re-asks the answer, but it carried only the ranking flags. A spelled `--qsubject=`, `--answer-grade=` or `--skeleton=` was dropped, so the follow-up call answered under the environment's setting instead of yours. It now carries them, like every other shed unit's `next=` (the `<tail>` and `<bodies>` continuations already did). Nothing changes when none of these flags is spelled. Gate: `test/questionsubjectcheck.sh` (Csyms).
