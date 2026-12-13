@@ -115,56 +115,11 @@ inline double valueOf( const std::vector<float>& v, NodeId id ) noexcept
     return id < v.size() ? double( v[id] ) : 0.0;
 }
 
-// Undirected breadth-first hop distances from `seeds`, at most kLtrMaxHops (kLtrMaxHops + 1: not reached). FIFO over unit hops, so a
-// node's first distance is its least; O(nodes + edges) at worst.
-inline std::vector<std::uint8_t> hopsFrom( const Graph& g, std::size_t n, const std::vector<NodeId>& seeds )
-{
-    std::vector<std::uint8_t> dist( n, std::uint8_t( kLtrMaxHops + 1 ) );
-    std::deque<NodeId> queue;
-    for( const NodeId s : seeds )
-    {
-        if( s < n && dist[s] != 0 )
-        {
-            dist[s] = 0;
-            queue.push_back( s );
-        }
-    }
-    while( !queue.empty() )
-    {
-        const NodeId u = queue.front();
-        queue.pop_front();
-        if( dist[u] >= kLtrMaxHops )
-        {
-            continue;
-        }
-        const auto reach = [&]( NodeId v )
-        {
-            if( v < n && dist[v] > dist[u] + 1 )
-            {
-                dist[v] = std::uint8_t( dist[u] + 1 );
-                queue.push_back( v );
-            }
-        };
-        demote_detail::forNeighbours( g, u, /*forward=*/true, /*provenOnly=*/false, reach );
-        demote_detail::forNeighbours( g, u, /*forward=*/false, /*provenOnly=*/false, reach );
-    }
-    return dist;
-}
+// Hop distances: rowfeat_detail::hopDistances (forrowfeatures.h), the same undirected walk to the same depth.
+static_assert( kLtrMaxHops == kRowFeaturesMaxHops, "hop_* features read rowfeat_detail::hopDistances at kLtrMaxHops" );
 
-inline std::string_view dirOf( std::string_view path ) noexcept
-{
-    const std::size_t cut = path.rfind( '/' );
-    return cut == std::string_view::npos ? std::string_view() : path.substr( 0, cut );
-}
-
-inline bool isFnKind( SymKind k ) noexcept
-{
-    return k == SymKind::Function || k == SymKind::Method || k == SymKind::FuncType || k == SymKind::Macro;
-}
-inline bool isClassKind( SymKind k ) noexcept
-{
-    return k == SymKind::Class || k == SymKind::Struct || k == SymKind::Interface || k == SymKind::NamedType;
-}
+inline constexpr std::array<SymKind, 4> kLtrFnKinds = { SymKind::Function, SymKind::Method, SymKind::FuncType, SymKind::Macro };
+inline constexpr std::array<SymKind, 4> kLtrClassKinds = { SymKind::Class, SymKind::Struct, SymKind::Interface, SymKind::NamedType };
 
 // The task's identifier tokens: maximal [A-Za-z0-9_] runs of 3+ bytes, as written and lowercased, each sorted and unique; `code` holds
 // the code-shaped ones (an underscore, an interior capital, or a '(' right after).
@@ -583,7 +538,7 @@ inline void graphFeatures( const RowContext& x, const RowView& v, FeatureCursor&
     const bool sameFile = top != nullptr && top->fileId == v.s.fileId;
     o.flag( sameFile );
     o.flag( sameFile && !v.s.scope.empty() && v.s.scope == top->scope );
-    o.flag( top != nullptr && dirOf( v.relPath ) == x.t1Dir );
+    o.flag( top != nullptr && includerDir( v.relPath ) == x.t1Dir );
 }
 
 // file_rank_log … file_rank1
@@ -609,9 +564,11 @@ inline void structureFeatures( const RowContext& x, const RowView& v, FeatureCur
     o.put( log1pf( s.loc ) );
     o.put( log1pf( s.cx ) );
     o.put( log1pf( s.endByte > s.sigEndByte ? double( s.endByte - s.sigEndByte ) : 0.0 ) );
-    o.flag( isFnKind( s.kind ) );
-    o.flag( isClassKind( s.kind ) );
-    o.flag( !isFnKind( s.kind ) && !isClassKind( s.kind ) );
+    const bool fn = std::ranges::contains( kLtrFnKinds, s.kind );
+    const bool cls = std::ranges::contains( kLtrClassKinds, s.kind );
+    o.flag( fn );
+    o.flag( cls );
+    o.flag( !fn && !cls );
     o.flag( isTestPath( v.relPath ) );
     o.flag( isDocLang( s.lang ) );
     o.put( float( std::ranges::count( v.relPath, '/' ) ) );
@@ -647,7 +604,7 @@ inline void mentionFeatures( const RowContext& x, const RowView& v, FeatureCurso
     o.flag( scopeLast.size() >= 3 && hasToken( tt.exact, scopeLast ) );
     o.flag( stem.size() >= 3 && hasToken( tt.lower, stem ) );
     bool dirHit = false;
-    for( std::string_view rest = dirOf( v.relPath ); !rest.empty(); )
+    for( std::string_view rest = includerDir( v.relPath ); !rest.empty(); )
     {
         const std::size_t cut = rest.find( '/' );
         const std::string_view seg = rest.substr( 0, cut );
@@ -694,8 +651,8 @@ inline LtrRows ltrFeatureRows( const IngestResult& ing, const Graph& g, const Lt
     const std::vector<NodeId>& seeds = cand.seeds;
     const std::vector<NodeId> top1( seeds.begin(), seeds.begin() + std::ptrdiff_t( std::min<std::size_t>( 1, seeds.size() ) ) );
     const std::vector<NodeId> top5( seeds.begin(), seeds.begin() + std::ptrdiff_t( std::min<std::size_t>( 5, seeds.size() ) ) );
-    RowContext x { .ing = ing, .in = in, .ro = ro, .fa = fa, .cand = cand, .h1 = hopsFrom( g, S, top1 ), .h5 = hopsFrom( g, S, top5 ),
-                   .hl = hopsFrom( g, S, liftedRows( in.rec ) ), .nameHash = {}, .nameCount = {}, .q = queryIdf( in.evidence, in.rec.lex ),
+    RowContext x { .ing = ing, .in = in, .ro = ro, .fa = fa, .cand = cand, .h1 = rowfeat_detail::hopDistances( g, S, top1 ), .h5 = rowfeat_detail::hopDistances( g, S, top5 ),
+                   .hl = rowfeat_detail::hopDistances( g, S, liftedRows( in.rec ) ), .nameHash = {}, .nameCount = {}, .q = queryIdf( in.evidence, in.rec.lex ),
                    .tt = taskTokens( in.task ), .fm = fileMasks( ing, in.evidence, out.ids, in.evidence.maskWords ),
                    .t1 = seeds.empty() ? kNoNode : seeds[0], .t1Dir = {}, .inRows = g.inEdges.rowOffsets(), .inRowCount = g.inEdges.rows(),
                    .outOff = g.outOff };
@@ -705,7 +662,7 @@ inline LtrRows ltrFeatureRows( const IngestResult& ing, const Graph& g, const Lt
         x.nameHash.push_back( hashutil::fnv1a64( ing.symbols[id].name ) );
     }
     x.nameCount = nameCounts( ing, x.nameHash );
-    x.t1Dir = x.t1 == kNoNode ? std::string_view() : dirOf( rootRelPath( ing, ing.symbols[x.t1].fileId ) );
+    x.t1Dir = x.t1 == kNoNode ? std::string_view() : includerDir( rootRelPath( ing, ing.symbols[x.t1].fileId ) );
 
     out.gen.reserve( out.ids.size() );
     out.rank.reserve( out.ids.size() );

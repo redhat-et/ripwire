@@ -260,7 +260,8 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     const RoutedRankPasses passes = routedRankPassesFor( routeOn, rc.which == LexMode::SubtokenBody, task );
     // CLASS ROWS (forclassrows.h): reads replacements far below the head, so a full-distribution consumer. Subtoken+body route,
     // long tasks only; ON by default (tail,10), RIPWIRE_CLASSROWS=0 turns it off.
-    const rw::ClassRowsParams classRowsEnv = ( routeOn && rc.which == LexMode::SubtokenBody ) ? rw::classRowsParams() : rw::ClassRowsParams{};
+    const bool subtokenRoute = routeOn && rc.which == LexMode::SubtokenBody;   // the routed prose ranker: class rows and row signal read it
+    const rw::ClassRowsParams classRowsEnv = subtokenRoute ? rw::classRowsParams() : rw::ClassRowsParams{};
     const rw::ClassRowsParams classRows    = task.size() >= classRowsEnv.minChars ? classRowsEnv : rw::ClassRowsParams{};
     // MULTI-GOLD (formultigold.h) reads every row's lexical score in its window, so it scores exhaustively too.
     const rw::MultiGoldParams multiGold = routeOn ? rw::multiGoldParams() : rw::MultiGoldParams{};
@@ -272,7 +273,7 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
     // ROW-SIGNAL SLOT SWAP reads the leading `window` rows' true scores (rows 41-50 sit past the pruned top-K), so it scores exhaustively too
-    const std::optional<rw::RowSignalParams> rowSignalEnv = ( routeOn && rc.which == LexMode::SubtokenBody ) ? rw::rowSignalParams() : std::nullopt;
+    const std::optional<rw::RowSignalParams> rowSignalEnv = subtokenRoute ? rw::rowSignalParams() : std::nullopt;
     const std::optional<rw::RowSignalParams> rowSignal    = rowSignalEnv && task.size() >= rowSignalEnv->minChars ? rowSignalEnv : std::nullopt;
     if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn )
     {
