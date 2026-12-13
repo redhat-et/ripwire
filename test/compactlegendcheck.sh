@@ -476,6 +476,10 @@ echo "=== (A-PIN) --legend=full is BYTE-IDENTICAL to the pre-L1 default (pinned 
 # the new score order (shown 2 -> 1, noedge 4 -> 5: the diagonal hop drops), est_tokens 2387 -> 2477. Checked: the SAME binary
 # with RIPWIRE_DEFDECL=0 prints the previous pin byte for byte (at= masked). The pin stays the DEFAULT ranking's. Captured with
 # the arm's own setup (same git fixture, HOME, warm cache, RIPWIRE_THETA11=0). 6172 -> 6398 B.
+# RE-ANCHORED 2026-12-12 (sprint073r4 order lane merged after the bookkeeping re-pin above: the file-evidence prior no longer
+# pools doc units, src/filepool.h d8344d20b), for.xml only: margin_pct 59 -> 72 and nothing else -- a character diff against
+# the previous pin is that one value (doc units no longer take the prior's gain, so the top code row's lead over the runner-up
+# widens). The pin stays the DEFAULT ranking's. Captured with the arm's own setup. 6398 -> 6398 B.
 PIN_DIR="$ROOT/test/compactlegendfix/pre_l1_full"
 # the one normalisation, in python on BOTH sides so no sed dialect decides it (BSD sed appends a final newline, GNU
 # sed does not): at="…" masked, trailing newlines dropped.
