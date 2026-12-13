@@ -6,7 +6,8 @@
 #          task: its words rank nothing (A1), and the answer equals the one for the task without the comment (A2).
 #   KEEP   an UNTERMINATED `<!--` is prose ("HTML comments <!-- inside a script block …"): the words after it still rank (B1,
 #          PR #1038 review B1 / fixture fx4: the opener used to delete the rest of the task). A `<!-- … -->` written inside an
-#          inline `code` run is quoted markup, not a comment: its words still rank (C1).
+#          inline `code` run is quoted markup, not a comment: its words still rank (C1). The text after the list's FINAL
+#          checkbox item ("- [x] I searched existing issues. The parser crashes …") is the issue body, not the item (D1, D2).
 #   Every arm first proves its premise — that the words in question decide the rank — and FAILS on zero rows.
 #
 # Usage:  bash test/querytemplatecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/querytemplatecheck.sh
@@ -56,6 +57,12 @@ def update_release_notes_page(page):
     return page
 PY
 
+cat > "$FIX/pkg/parser.py" <<'PY'
+def parse_value(raw):
+    """Parse one raw value; empty input must not crash the parser."""
+    return raw
+PY
+
 ids(){ grep -o '<cand r="[0-9]*" [^>]* id="[^"]*"' | sed -E 's/.* id="([^"]*)"$/\1/'; }
 cand(){ "$BIN" "$FIX" --no-cache --for="$1" --format=candidates --top-k=10 2>/dev/null; }
 rankOf(){ printf '%s\n' "$1" | grep -nxF "$2" | head -1 | cut -d: -f1; }
@@ -95,6 +102,20 @@ nK="$( printf '%s' "$kIds" | grep -c . )"
 kw="$( rankOf "$kwIds" "$gold" )"; kg="$( rankOf "$kgIds" "$gold" )"
 if [ -n "$kw" ] && [ "$kw" -lt "${kg:-99}" ]; then ok "C0 premise: the backticked words decide the rank ($gold r=$kw with them, r='${kg:-absent}' without)"; else no "C0 premise: the backticked words do not move $gold (r='${kw:-absent}' with, '${kg:-absent}' without) — the arm proves nothing"; fi
 if [ "$nK" -gt 0 ] && [ "$kIds" = "$kwIds" ]; then ok "C1 a backticked <!-- … --> keeps its words: the answer equals the same words without the markers ($gold r='$( rankOf "$kIds" "$gold" )' of $nK rows)"; else no "C1 a backticked <!-- … --> was stripped: $gold at r='$( rankOf "$kIds" "$gold" )' of $nK rows (r=$kw with the bare words)"; fi
+
+# ---- D: the text after the list's FINAL checkbox item is the issue, not the item (CodeRabbit querytemplate.h:190) -------
+DT='The rendering of saved posts went wrong for several of our users this week after they upgraded, and the reports all came from the same issue template with its checklist of ticked boxes filled in by the reporter.'
+D="$DT - [x] I searched existing issues. The parser crashes in parse_value() on empty input."
+dIds="$( cand "$D" | ids )"; dgIds="$( cand "$DT - [x] I searched existing issues." | ids )"
+nD="$( printf '%s' "$dIds" | grep -c . )"
+dg="$( rankOf "$dgIds" parse_value )"; dr="$( rankOf "$dIds" parse_value )"
+if [ "${dg:-99}" != 1 ]; then ok "D0 premise: without the body after the final item parse_value is not r=1 (r='${dg:-absent}')"; else no "D0 premise: parse_value is r=1 without the body — the arm proves nothing"; fi
+if [ "$nD" -gt 0 ] && [ "$dr" = 1 ]; then ok "D1 the body after a completed final checkbox item is kept: parse_value r=1 of $nD rows"; else no "D1 the body after the final checkbox item was dropped: parse_value at r='${dr:-absent}' of $nD rows"; fi
+DN="$DT
+- [x] I searched existing issues
+The parser crashes in parse_value() on empty input."
+dnr="$( rankOf "$( cand "$DN" | ids )" parse_value )"
+if [ "$dnr" = 1 ]; then ok "D2 with its newline kept, the final item ends at its line end: parse_value r=1"; else no "D2 the line after the final checkbox item was dropped: parse_value at r='${dnr:-absent}'"; fi
 
 # ---- X: determinism ---------------------------------------------------------------------------------------------------
 x1="$( cand "$B" )"; x2="$( cand "$B" )"

@@ -177,10 +177,14 @@ inline bool isVersionDump( std::string_view s ) noexcept
     return versions >= kMinVersionTokens && keyTokenCount( s ) >= versions && versions * kWordsPerVersion >= wordCount( s );
 }
 
-// Where the task-list item opened at `begin` really ends, given that the next marker is at `end`. The caller's
-// newlines are usually gone, so the LAST item of a list has no line end and would otherwise swallow the issue
-// body that follows it: an item longer than kMaxItemWords stops at its first sentence end, or at that many words.
-inline std::size_t itemEnd( std::string_view t, std::size_t begin, std::size_t end ) noexcept
+// One pass over a task-list item's text, opened at `begin`, up to the next marker at `end`: where its first sentence ends
+// (0: none after its first two words) and where its kMaxItemWords-th word stops it (`end`: it has no more words than that).
+struct ItemScan
+{
+    std::size_t sentenceEnd = 0;
+    std::size_t capEnd      = 0;
+};
+inline ItemScan scanItem( std::string_view t, std::size_t begin, std::size_t end ) noexcept
 {
     std::size_t words = 0, sentenceEnd = 0, capEnd = end;
     for( std::size_t i = begin; i < end; ++i )
@@ -200,10 +204,31 @@ inline std::size_t itemEnd( std::string_view t, std::size_t begin, std::size_t e
             sentenceEnd = i;
         }
     }
+    return { sentenceEnd, capEnd };
+}
+
+// Where the task-list item opened at `begin` really ends, given that the next marker is at `end`. The caller's
+// newlines are usually gone, so the LAST item of a list has no line end and would otherwise swallow the issue
+// body that follows it: an item longer than kMaxItemWords stops at its first sentence end, or at that many words.
+inline std::size_t itemEnd( std::string_view t, std::size_t begin, std::size_t end ) noexcept
+{
+    const auto [ sentenceEnd, capEnd ] = scanItem( t, begin, end );
     if( capEnd == end )
     {
         return end;
     }
+    return sentenceEnd != 0 ? sentenceEnd : capEnd;
+}
+
+// The list's FINAL item (no checkbox follows it) stops at its line end when the newline survived, else at its first sentence
+// end whatever its length: a short body after it ("- [x] I searched. The parser crashes …") is the issue, not the item.
+inline std::size_t finalItemEnd( std::string_view t, std::size_t begin, std::size_t end ) noexcept
+{
+    if( const std::size_t nl = t.substr( begin, end - begin ).find( '\n' ); nl != std::string_view::npos )
+    {
+        return begin + nl;
+    }
+    const auto [ sentenceEnd, capEnd ] = scanItem( t, begin, end );
     return sentenceEnd != 0 ? sentenceEnd : capEnd;
 }
 
@@ -214,7 +239,8 @@ inline std::vector<Segment> segment( std::string_view t )
     std::size_t          start = 0;
     const auto cut = [&]( std::size_t end, SegKind next )
     {
-        const std::size_t item = kind == SegKind::Checkbox ? itemEnd( t, start, end ) : end;
+        const bool        box  = kind == SegKind::Checkbox;
+        const std::size_t item = !box ? end : next == SegKind::Checkbox ? itemEnd( t, start, end ) : finalItemEnd( t, start, end );
         if( item < end )
         {
             segs.push_back( { SegKind::Checkbox, start, item, false } );
