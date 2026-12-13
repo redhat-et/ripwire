@@ -14,14 +14,21 @@ ap.add_argument( "--lr", type=float, default=0.03 ); ap.add_argument( "--min-lea
 ap.add_argument( "--trunc", type=int, default=30 ); ap.add_argument( "--gains", default="0,1,3" ); ap.add_argument( "--init", default="rank_log:-2" )
 ap.add_argument( "--note", default="" )
 ap.add_argument( "--min-chars", type=int, default=0 )
+ap.add_argument( "--extra-data", default="" ); ap.add_argument( "--extra-rows", default="" )   # a second .npz (same schema) + its rows json
 a = ap.parse_args()
 
 D = np.load( a.data )
 X, y, qid, rank, gen = D["X"], D["y"].astype( np.int64 ), D["qid"], D["rank"], D["gen"]
 names = [ str( n ) for n in D["feat_names"] ]
-inset = ( ( gen & 1 ) == 1 ) & ( rank <= a.R )
 import lbscore
 meta = json.loads( str( D["meta"] ) )
+if a.extra_data:
+    D2 = np.load( a.extra_data ); assert [ str( n ) for n in D2["feat_names"] ] == names
+    X = np.concatenate( [ X, D2["X"] ] ); y = np.concatenate( [ y, D2["y"].astype( np.int64 ) ] ); qid = np.concatenate( [ qid, D2["qid"] + len( meta ) ] )
+    rank = np.concatenate( [ rank, D2["rank"] ] ); gen = np.concatenate( [ gen, D2["gen"] ] )
+    meta = meta + json.loads( str( D2["meta"] ) )
+    lbscore.row_by(); lbscore._row_by.update( { r["instance_id"]: r for r in json.load( open( a.extra_rows ) ) } )
+inset = ( ( gen & 1 ) == 1 ) & ( rank <= a.R )
 qlen = np.array( [ len( " ".join( lbscore.row_by()[m["iid"]].get( "problem_statement", "" ).split() )[:1200] ) for m in meta ] )
 inset &= ( qlen >= a.min_chars )[qid]
 init_f, init_w = None, 0.0
@@ -32,6 +39,7 @@ m = LambdaMART( n_trees=a.trees, max_depth=a.depth, lr=a.lr, min_leaf=a.min_leaf
 # the residual init is a linear term in one feature: fold it into the table as a leading "tree" is not possible, so it rides as
 # (init_feature, init_weight) in params and the C++ side adds it in the same fixed point (gen_header.py)
 sha = hashlib.sha256( open( a.data, "rb" ).read() ).hexdigest()
+if a.extra_data: sha = sha + "+" + hashlib.sha256( open( a.extra_data, "rb" ).read() ).hexdigest()
 out = dict( feature_names=names, params=dict( R=a.R, trees=a.trees, depth=a.depth, lr=a.lr, min_leaf=a.min_leaf, l2=a.l2, trunc=a.trunc, gains=a.gains,
                                                init=a.init, min_chars=a.min_chars, init_feature=init_f, init_weight=init_w ),
             trees=[ dict( feature=t.feature, threshold=t.threshold, left=t.left, right=t.right, leaf=t.leaf ) for t in m.trees ],

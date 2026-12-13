@@ -1,5 +1,5 @@
 {
-  "dataset": "Loc-Bench V1 test, 560 rows (czlll/Loc-Bench_V1); the frozen fresh 253 set was NOT used",
+  "dataset": "Loc-Bench V1 test, 560 rows (czlll/Loc-Bench_V1) + the ripwire tune set, 2070 rows over 123 repos (instance-disjoint from the frozen fresh 253; its repos are all Loc-Bench repos); the frozen fresh 253 set was NOT used",
   "rows_json_sha256": "5bbcea4bff11396f38f8aca3e64d697a8ea1da2bc54d705da7f6e34886804c97",
   "ids": "all 560 (sprint073/round3/locbench/all_ids.txt)",
   "dump_binary": "ripwire 0.7.2-dev+g046dfedcf with RIPWIRE_LTR_FEATURES (schema ripwire.ltr_features/v2), RIPWIRE_LTR unset (no reranker in that build)",
@@ -7,7 +7,12 @@
   "dump_files_digest": "0af7427c5b46c3cd67c915890bca608114e49f72d40911dcb7d65eb6f7656c30",
   "eval_sidecar_sha256": "4e5b4cc49fdc7e36800a956279d85ee8dd0ac8f59db33ced0bac86c6b2252e2a",
   "npz_sha256": "0fda1d8dc66f213e6f00431a23b8b2ad4ffbd132ddb45f7977d82da80402f9a9",
-  "model_json_sha256": "53d89e55e71339b603f51b7566862234b75587263743179616592a98e4b5ccbe",
-  "train_cmd": "train_final.py lb560_v2.npz model.json --R 50 --trees 300 --depth 3 --lr 0.03 --init rank_log:-2 --min-chars 200",
-  "cv_cmd": "cv.py lb560_v2.npz m_H --R 50 --trees 300 --lr 0.03 --depth 3 --init rank_log:-2 --min-chars 200  (5-fold, folds = sha256(\"ltr-cv\\0\"+repo) mod 5)"
+  "model_json_sha256": "dab4b18d64fc042fe8269cd8a059c2f1e3c6d90a06992ab196bf6e3f973469b8",
+  "train_cmd": "train_final.py lb560_v2.npz model.json --R 50 --trees 300 --depth 3 --lr 0.03 --init rank_log:-2 --min-chars 200 --extra-data tune_v2.npz --extra-rows rows_ripwire_tune_v073_2070.json  (2550 queries of 200+ bytes, 127474 rows)",
+  "cv_cmd": "cv.py lb560_v2.npz m_H --R 50 --trees 300 --lr 0.03 --depth 3 --init rank_log:-2 --min-chars 200  (5-fold, folds = sha256(\"ltr-cv\\0\"+repo) mod 5)",
+  "tune_rows_json_sha256": "7ac989b0ebdea25cb8b97366f43f5440c03b880062b41624bc1108b6cda3a81c",
+  "tune_dump_files": 2070,
+  "tune_npz_sha256": "905643f20a4ff0c8529e5b374c1faad4c0e157d616633000d0b304803af74eaa",
+  "cv_cmd_v2": "lcurve.py lb560_v2.npz b_seed<s>.json --seed <s> --sizes 0 --models large --train-data tune_v2.npz --train-rows <tune rows> --train-both  (s=1..5; folds = sha256(\"ltr-cv-s<s>\\0\"+repo) mod 5 over BOTH sets; scored on Loc-Bench held-out repos only)",
+  "previous_model": "v1: Loc-Bench 560 only, model.json sha256 53d89e55e71339b603f51b7566862234b75587263743179616592a98e4b5ccbe (commit 32989e4b8)"
 }

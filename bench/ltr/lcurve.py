@@ -23,6 +23,7 @@ ap.add_argument( "--sizes", default="50,100,200,400,0" )
 ap.add_argument( "--models", default="table4,table5,shallow2,shallow3,large" )
 ap.add_argument( "--train-data", default="" ); ap.add_argument( "--train-rows", default="" )   # train ONLY on this set (its repos in the
                                                                                                    # training folds); test on <data>'s held-out repos
+ap.add_argument( "--train-both", action="store_true" )   # with --train-data: train on BOTH sets' training-fold repos (the shipped v2 recipe)
 ap.add_argument( "--R", type=int, default=50 ); ap.add_argument( "--min-chars", type=int, default=200 )
 a = ap.parse_args()
 
@@ -128,7 +129,7 @@ for N in [ int( v ) for v in a.sizes.split( "," ) ]:
     for model in a.models.split( "," ):
         pred = np.zeros( len( y ) ); info = []; ntrain = []
         for k in range( 5 ):
-            pool = np.nonzero( ( qfold != k ) & eligible & ( src == ( 1 if a.train_data else 0 ) ) )[0]
+            pool = np.nonzero( ( qfold != k ) & eligible & ( ( src >= 0 ) if a.train_both else ( src == ( 1 if a.train_data else 0 ) ) ) )[0]
             pick = pool if N == 0 or N >= len( pool ) else np.sort( np.random.default_rng( [ a.seed, N, k ] ).choice( pool, N, replace=False ) )
             ntrain.append( len( pick ) )
             tr = np.nonzero( np.isin( qid, pick ) & inset )[0]

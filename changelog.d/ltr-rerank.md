@@ -16,15 +16,18 @@ When rows move, the answer says so in its mention note (`[learned rerank: reorde
 No LLM or embedder is involved at any stage. The model was trained offline with a hand-rolled LambdaMART (`bench/ltr/`, data
 hashes in `DATA_LOCK.json`).
 
-**Measured** against the build without it, paired, repository-clustered 95% bootstrap:
+**Measured** against the build without it, paired, repository-clustered 95% bootstrap. The shipped model (v2) is trained on
+Loc-Bench 560 plus a 2,070-instance tune set from the same repositories; its estimate is 5-fold repository-held-out CV averaged over
+5 seeded partitions, scored on Loc-Bench only. The frozen fresh 253 set was run once, on the first model (v1, Loc-Bench 560 only), and
+cannot be reused for v2.
 
 | Benchmark | Metric | Before | After | Delta [CI] |
 |---|---|---|---|---|
-| Loc-Bench 560, 5-fold repo-held-out CV | file@1 | 51.3 | 56.6 | +5.4 [+2.5, +8.2] |
-| | fn@5 | 37.3 | 40.9 | +3.6 [+1.1, +6.2] |
-| | file@10 | 81.3 | 82.1 | +0.9 [−0.7, +2.5] |
-| | fn@10 | 48.8 | 48.8 | +0.0 [−2.0, +1.7] |
-| Fresh 253 (frozen, run once) | file@1 | 51.8 | 56.9 | +5.1 [+1.2, +9.0] |
+| Loc-Bench 560, repo-held-out CV, v2 (shipped) | file@1 | 51.3 | 58.5 | +7.3 [+4.4, +10.2] |
+| | fn@5 | 37.3 | 43.0 | +5.6 [+2.6, +8.5] |
+| | file@10 | 81.3 | 83.6 | +2.4 [+1.0, +4.1] |
+| | fn@10 | 48.8 | 51.3 | +2.5 [+0.7, +4.3] |
+| Fresh 253 (frozen, run once), v1 | file@1 | 51.8 | 56.9 | +5.1 [+1.2, +9.0] |
 | | fn@5 | 36.0 | 41.9 | +5.9 [+2.0, +9.9] |
 | | file@10 | 81.0 | 81.4 | +0.4 [−0.8, +1.6] |
 | | fn@10 | 45.1 | 48.6 | +3.6 [+0.0, +7.1] |

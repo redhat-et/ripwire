@@ -12,9 +12,9 @@ No third-party learner, no embedder, nothing at runtime but the table. `RIPWIRE_
 | `cv.py` | 5-fold repository-grouped CV, scored with `lbscore.py` (= the sprint evaluator's compare.py convention) |
 | `paired.py` | repository-clustered paired bootstrap of a CV run (B=2000, seed 20261210) |
 | `headroom.py` | candidate recall of ALL gold functions / files at depth, with and without generated rows |
-| `train_final.py` | train on all rows → `model.json` (self-checks the JSON round trip) |
+| `train_final.py` | train on all rows (`--extra-data` adds a second set) → `model.json` (self-checks the JSON round trip) |
 | `gen_header.py` | `model.json` → `src/ltrmodel_gen.h` (float32 threshold bit patterns, int32 fixed-point leaves, int64 sum) |
-| `lcurve.py`, `lcurve_agg.py` | learning curve: test metrics vs number of training instances by model size (lookup table / 30 shallow trees / 300-tree ensemble), seeded repo-grouped CV; `--train-data` trains on another set's repos and tests on this one's held-out repos |
+| `lcurve.py`, `lcurve_agg.py` | learning curve: test metrics vs number of training instances by model size (lookup table / 30 shallow trees / 300-tree ensemble), seeded repo-grouped CV; `--train-data` trains on another set's repos and tests on this one's held-out repos; `--train-both` trains on both sets (the shipped recipe's CV) |
 | `model.json`, `DATA_LOCK.json` | the shipped model and the hashes of every input it was trained from |
 
 Reproduce (paths as on the M5; the evaluator is sprint073/fresh/eval):
@@ -22,7 +22,9 @@ Reproduce (paths as on the M5; the evaluator is sprint073/fresh/eval):
 ```bash
 EVAL_JOBS=5 RIPWIRE_LTR=0 RIPWIRE_LTR_FEATURES=$PWD/dump/ python3 eval.py build/ripwire all_ids.txt runs/lb560 ltr   # dump + base scores
 python3 bench/ltr/build_dataset.py dump runs/lb560 all_ids.txt lb560.npz
-python3 bench/ltr/train_final.py lb560.npz bench/ltr/model.json --R 50 --trees 300 --depth 3 --lr 0.03 --init rank_log:-2 --min-chars 200
+python3 bench/ltr/build_dataset.py dump_tune runs/tune tune_ids.txt tune.npz        # the same dump on the 2070-row tune set (COMPARE_ROWS=<tune rows>)
+python3 bench/ltr/train_final.py lb560.npz bench/ltr/model.json --R 50 --trees 300 --depth 3 --lr 0.03 --init rank_log:-2 --min-chars 200 \
+    --extra-data tune.npz --extra-rows rows_ripwire_tune_v073_2070.json
 python3 bench/ltr/gen_header.py bench/ltr/model.json src/ltrmodel_gen.h
 ```
 
