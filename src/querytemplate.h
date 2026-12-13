@@ -232,6 +232,19 @@ inline std::size_t finalItemEnd( std::string_view t, std::size_t begin, std::siz
     return sentenceEnd != 0 ? sentenceEnd : capEnd;
 }
 
+// Where a task-list item opened at `begin` ends, given the next marker at `end` and that marker's kind.
+inline std::size_t checkboxItemEnd( std::string_view t, std::size_t begin, std::size_t end, SegKind next ) noexcept
+{
+    return next == SegKind::Checkbox ? itemEnd( t, begin, end ) : finalItemEnd( t, begin, end );
+}
+
+// A comment opens at `i`: `<!--` that a later `-->` closes, outside an inline `code` run. An unterminated opener is prose
+// ("HTML comments <!-- inside a script block …") and must not swallow the rest of the task; a backticked one is quoted markup.
+inline bool commentAt( std::string_view t, std::size_t i, bool inlineCode ) noexcept
+{
+    return !inlineCode && t.substr( i, 4 ) == "<!--" && t.find( "-->", i + 4 ) != std::string_view::npos;
+}
+
 inline std::vector<Segment> segment( std::string_view t )
 {
     std::vector<Segment> segs;
@@ -239,8 +252,7 @@ inline std::vector<Segment> segment( std::string_view t )
     std::size_t          start = 0;
     const auto cut = [&]( std::size_t end, SegKind next )
     {
-        const bool        box  = kind == SegKind::Checkbox;
-        const std::size_t item = !box ? end : next == SegKind::Checkbox ? itemEnd( t, start, end ) : finalItemEnd( t, start, end );
+        const std::size_t item = kind == SegKind::Checkbox ? checkboxItemEnd( t, start, end, next ) : end;
         if( item < end )
         {
             segs.push_back( { SegKind::Checkbox, start, item, false } );
@@ -264,8 +276,7 @@ inline std::vector<Segment> segment( std::string_view t )
             i += ticks;
             continue;
         }
-        // a comment only when `-->` closes it: an unterminated opener is prose and must not swallow the rest of the task
-        const bool comment = !fence && !inlineCode && t.substr( i, 4 ) == "<!--" && t.find( "-->", i + 4 ) != std::string_view::npos;
+        const bool comment = !fence && commentAt( t, i, inlineCode );
         if( fence || comment )
         {
             const std::size_t end = fence ? spanEnd( t, i, "```", "```" ) : spanEnd( t, i, "<!--", "-->" );
