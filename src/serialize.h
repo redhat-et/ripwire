@@ -94,6 +94,10 @@ inline bool xmlScrubIsLossy( std::string_view s ) noexcept
             return true; // xmlSafeByte -> ' '
         }
         if( c < 0x80 ) { ++i; continue; }
+        if( jsonesc::xmlNoncharLen( d, i, n ) > 0 )
+        {
+            return true; // U+FFFE / U+FFFF -> '?' (not an XML Char)
+        }
         const int len = jsonesc::utf8SeqLen( d, i, n );
         if( len == 0 )
         {
@@ -212,6 +216,7 @@ inline std::string_view escapeXml( std::string_view s, std::vector<char>& out )
             case '\r': put( xmlControlCharRef( c ) );  ++i; break;   // M2: verbatim round-trip, no literal control byte
             default:
                 if( static_cast<unsigned char>( c ) < 0x80 ) { out.push_back( xmlSafeByte( c ) ); ++i; }
+                else if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 ) { out.push_back( '?' ); i += nc; }   // U+FFFE/U+FFFF: not an XML Char
                 else if( const int len = utf8SeqLen( d, i, n ); len == 0 ) { out.push_back( '?' ); ++i; }   // scrub invalid UTF-8
                 else
                 {
@@ -321,6 +326,7 @@ inline std::string xmlCommentText( std::string_view raw )
         if( c == '-' && !out.empty() && out.back() == '-' )                      // rule 1 — collapse the run, don't drop content
         { ++i;  continue; }
         if( c < 0x80 ) { out += d[i];  ++i;  continue; }
+        if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 ) { out += '?';  i += nc;  continue; }   // rule 3: U+FFFE/U+FFFF
         if( const int len = utf8SeqLen( d, i, n ); len == 0 ) { out += '?';  ++i; }   // rule 3
         else { out.append( d + i, std::size_t( len ) );  i += std::size_t( len ); }
     }
@@ -439,6 +445,7 @@ inline void appendCdataSafe( std::string_view body, std::string& safe )
         { safe += "]]]]><![CDATA[>";  i += 3;  continue; }
         const unsigned char c = static_cast<unsigned char>( d[i] );
         if( c < 0x80 ) { safe += xmlSafeByte( d[i] ); ++i; }
+        else if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 ) { safe += '?'; i += nc; }   // U+FFFE/U+FFFF: not an XML Char
         else if( const int len = utf8SeqLen( d, i, n ); len == 0 ) { safe += '?'; ++i; }   // scrub invalid UTF-8
         else { safe.append( d + i, std::size_t( len ) ); i += std::size_t( len ); }
     }

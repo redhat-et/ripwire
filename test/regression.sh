@@ -1364,6 +1364,7 @@ for _g in \
     writetargetcheck \
     writtenspellingcheck \
     xfaliashopcheck \
+    xmlnoncharcheck \
     xmlwellformed \
     yamllangcheck \
     zonecheck \
