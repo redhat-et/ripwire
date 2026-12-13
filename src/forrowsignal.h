@@ -17,7 +17,8 @@
 //     ranks kRowSignalDeepFile or lower;
 // a row ranked past the slots TAKES a slot when it is a function / method / macro in a file ranked `strongFile` or better whose
 // name holds at least one query word. The lowest-ranked m yielders trade places with the best-ranked m takers (m = the smaller
-// count): the window's own scores are handed out again in the new order, so no score leaves the window and nothing outside it moves.
+// count): the window's own scores are handed out again in the new order, so no score leaves the window and nothing outside it moves
+// (a row past the window tied with its last row is lowered by the smallest float step, so it stays past it: lowerRowsTiedWithPrefix).
 //
 // What it cannot do, by construction:
 //   - invent a row: both sides are rows the ranker already scored into the window;
@@ -110,6 +111,37 @@ inline std::optional<RowSignalParams> rowSignalParams()
     rw::emitTo( stderr, "ripwire: RIPWIRE_ROWSIGNAL is set but malformed or out of range (want \"0\" or \"<weakFile 1+>,<strongFile 1+>,<window {}-{}>,<classes 0-1>,<keepFirst 0-1>,<minChars>\") — the built-in values are used\n",
                 kRowSignalSlots + 1, kRowSignalMaxWindow );
     return RowSignalParams {};
+}
+
+// After a pass hands a rebuilt prefix of the list strictly decreasing scores ending at `floor`, a row OUTSIDE that prefix that
+// still scores >= floor (a tie with the prefix's last rows, or one a nextafter step passed) would sort above the rebuilt rows.
+// Each such row, in list order (score desc, id asc), is lowered one nextafter step below the row before it, so the rebuilt
+// prefix keeps its place and the rows past it keep their own order. `placed[i]` != 0 marks the prefix. Rows not tied with
+// it keep their scores; nothing turns zero or negative unless the prefix floor itself was the smallest positive float.
+inline void lowerRowsTiedWithPrefix( std::vector<float>& rank, std::vector<char> placed, float floor )
+{
+    for( ;; )
+    {
+        std::vector<NodeId> tied;
+        for( NodeId i = 0; i < rank.size(); ++i )
+        {
+            if( placed[i] == 0 && rank[i] > 0.0f && rank[i] >= floor )
+            {
+                tied.push_back( i );
+            }
+        }
+        if( tied.empty() )
+        {
+            return;
+        }
+        std::sort( tied.begin(), tied.end(), [ & ]( NodeId a, NodeId b ) { return rank[a] != rank[b] ? rank[a] > rank[b] : a < b; } );
+        for( const NodeId i : tied )
+        {
+            floor   = std::nextafter( floor, 0.0f );
+            rank[i] = floor;
+            placed[i] = 1;
+        }
+    }
 }
 
 struct RowSignalInfo
@@ -248,13 +280,16 @@ inline RowSignalInfo applyRowSignalSwap( const IngestResult& ing, const LexTermE
     {
         scores[k] = rank[top[k]];
     }
-    float prev = 0.0f;
+    float             prev = 0.0f;
+    std::vector<char> placed( rank.size(), 0 );
     for( std::size_t k = 0; k < w; ++k )
     {
         const float v  = k == 0 ? scores[0] : std::min( scores[k], std::nextafter( prev, 0.0f ) );
         rank[order[k]] = v;
+        placed[order[k]] = 1;
         prev           = v;
     }
+    lowerRowsTiedWithPrefix( rank, std::move( placed ), prev );   // a row past the window tied with its last row stays past it
     info.swapped = std::uint32_t( m );
     return info;
 }

@@ -19,7 +19,8 @@
 // What it cannot do, by construction:
 //   - reorder FILES: every file's first row keeps its position relative to every other file's first row;
 //   - drop a row or add one: the head is a permutation of the rows that were already there, and every score is one the
-//     list already held (the head's own scores, reassigned in the new order) — rows below the rebuilt prefix keep theirs;
+//     list already held (the head's own scores, reassigned in the new order) — rows below the rebuilt prefix keep theirs,
+//     except that one tied with the prefix's last row is lowered by the smallest float step so it stays below it;
 //   - move anything the words never touched: only positive-score rows take part.
 // The answer says so when it fires (classRowsNote): a reordered answer is never silent.
 //
@@ -29,6 +30,7 @@
 // default 200). `0`: off, and the rank is byte-identical to what it was before this header existed; malformed: reported, off.
 
 #include "forinfile.h"    // kTypeRowKinds — the container kinds the class-member ladder already keys on
+#include "forrowsignal.h" // lowerRowsTiedWithPrefix — the shared tie step after a prefix rebuild
 #include "infra/emit.h"   // rw::emitTo / rw::formatTo
 #include "model.h"
 #include <algorithm>
@@ -261,7 +263,7 @@ struct HeadBuilder
 };
 
 // out is a permutation of order[0 .. out.size()-1]: hand those rows' scores out again in the new order, strictly
-// decreasing so the (score desc, id asc) sort reproduces it.
+// decreasing so the (score desc, id asc) sort reproduces it; a row past the prefix tied with its last row stays past it.
 inline void reassignScores( std::vector<float>& rank, const std::vector<NodeId>& order, const std::vector<NodeId>& out )
 {
     std::vector<float> scores( out.size() );
@@ -269,10 +271,16 @@ inline void reassignScores( std::vector<float>& rank, const std::vector<NodeId>&
     {
         scores[k] = rank[ order[k] ];
     }
+    std::vector<char> placed( rank.size(), 0 );
     for( std::size_t k = 0; k < out.size(); ++k )
     {
         const bool tie = k > 0 && scores[k] >= rank[ out[k - 1] ];
         rank[ out[k] ] = tie ? std::nextafter( rank[ out[k - 1] ], 0.f ) : scores[k];
+        placed[ out[k] ] = 1;
+    }
+    if( !out.empty() )
+    {
+        lowerRowsTiedWithPrefix( rank, std::move( placed ), rank[ out.back() ] );
     }
 }
 } // namespace classrows_detail

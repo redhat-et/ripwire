@@ -20,6 +20,8 @@
 #   B2 [G] the candidate rows are a permutation of the pass-off rows (nothing dropped or added)
 #   C1 [G] `0` == malformed (byte-identical), and malformed says so on stderr; unset == tail,10 (the default)
 #   C2 [G] a task shorter than minChars is byte-identical to the pass off
+#   T1 [G] a TIE across the head boundary (review S2, fixture fx5: three files of identical-score helpers): the yielded container
+#          lands at rank window+1 exactly, not below the tied rows past the head, and the file order is the pass-off order
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
 #
 # Usage:  bash test/classrowscheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/classrowscheck.sh
@@ -120,6 +122,28 @@ RIPWIRE_CLASSROWS=sideways,3 "$BIN" "$FIX" --for="$LONG" --format=candidates >/d
 if grep -q 'RIPWIRE_CLASSROWS is set but malformed' "$TMP/err2"; then ok "C1 malformed knob reported on stderr"; else no "C1 malformed knob not reported"; fi
 # C2 [G]
 if [ "$( cand "$SHORT" )" = "$( RIPWIRE_CLASSROWS=tail,3 cand "$SHORT" )" ]; then ok "C2 short task byte-identical"; else no "C2 short task changed under the pass"; fi
+
+# T1 [G] — ties across the head boundary (fx5 shape)
+TFX="$TMP/tie"; mkdir -p "$TFX/pkg"
+printf 'class Truncator:\n    """Truncate a string to a number of characters or words."""\n    def words(self, num, html=False):\n        """Truncate the text to num words, keeping html tags balanced."""\n        return self._truncate_html(num, html)\n    def chars(self, num):\n        """Truncate to num characters."""\n        return num\n' > "$TFX/pkg/text.py"
+for f in a b c; do
+    for n in 1 2 3 4; do printf 'def escape_entities_%s(text):\n    """Escape html entities in the text output string when words break."""\n    return text\n\n' "$n"; done > "$TFX/pkg/${f}_esc.py"
+done
+TT="The Truncator class mangles HTML entities when the text is truncated to a number of words; truncating html text with entities should keep the entities intact and never break them in the middle of the output string."
+tcand(){ RIPWIRE_ROWSIGNAL=0 "$BIN" "$TFX" --no-cache --for="$TT" --format=candidates --top-k=16 2>/dev/null | grep -o '<cand [^>]*>' | sed -E 's/.* id="([^"]*)".* p="([^"]*)".*/\2|\1/'; }
+tOff="$( tcand )"; tOn="$( RIPWIRE_CLASSROWS=tail,10 tcand )"
+tcls='pkg/text.py|pkg/text.py::Truncator::Truncator'
+tpOff="$( pos "$tOff" "$tcls" )"; tpOn="$( pos "$tOn" "$tcls" )"
+tFilesOff="$( printf '%s\n' "$tOff" | cut -d'|' -f1 | awk '!seen[$0]++' )"; tFilesOn="$( printf '%s\n' "$tOn" | cut -d'|' -f1 | awk '!seen[$0]++' )"
+tOffRaw="$( RIPWIRE_ROWSIGNAL=0 "$BIN" "$TFX" --no-cache --for="$TT" --format=candidates --top-k=16 2>/dev/null )"
+s10="$( printf '%s' "$tOffRaw" | grep -o '<cand r="10" s="[^"]*"' | sed 's/.* s=//' )"; s11="$( printf '%s' "$tOffRaw" | grep -o '<cand r="11" s="[^"]*"' | sed 's/.* s=//' )"
+if [ "${tpOff:-99}" -le 10 ] && [ "$( printf '%s\n' "$tOn" | grep -c . )" -ge 12 ] && [ -n "$s10" ] && [ "$s10" = "$s11" ]; then
+    echo "  (fixture: pass off, the class row is at rank $tpOff of $( printf '%s\n' "$tOn" | grep -c . ) rows; ranks 10 and 11 tie at s=$s10)"
+else
+    no "T1 fixture precondition: class row off at '${tpOff:-absent}' (want <=10) with 12+ rows, ranks 10/11 tied (s=${s10:-none}/${s11:-none})"
+fi
+if [ "$tpOn" = 11 ]; then ok "T1 a yielded container lands just below the head (rank 11) across a tie"; else no "T1 the yielded container is at rank '${tpOn:-absent}', not 11 — the tied rows past the head sorted above it"; fi
+if [ -n "$tFilesOff" ] && [ "$tFilesOn" = "$tFilesOff" ]; then ok "T1 file order unchanged across the tie"; else no "T1 file order changed: off [$( echo $tFilesOff )] on [$( echo $tFilesOn )]"; fi
 
 # X1 / X2 [G]
 a="$( RIPWIRE_CLASSROWS=tail,3 "$BIN" "$FIX" --for="$LONG" 2>/dev/null )"; b="$( RIPWIRE_CLASSROWS=tail,3 "$BIN" "$FIX" --for="$LONG" 2>/dev/null )"

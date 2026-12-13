@@ -38,3 +38,4 @@ The Loc-Bench numbers are optimistic: every pass was tuned on Loc-Bench. The fre
 
 - Query cleanup strips an HTML comment only when `-->` closes it and it sits outside inline backticks; an unclosed `<!--` in prose no longer drops the rest of the task.
 - `file:line` anchor scanning is linear on colon-dense tasks (a 120 KB log-like task: 4.2 s to 0.3 s).
+- When class rows or row signal reorder the top rows, rows tied with the last reordered row stay below it, so a moved class row lands just below the top 10 and file order is unchanged.
