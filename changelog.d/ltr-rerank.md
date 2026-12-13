@@ -32,6 +32,8 @@ cannot be reused for v2.
 | | file@10 | 81.0 | 81.4 | +0.4 [−0.8, +1.6] |
 | | fn@10 | 45.1 | 48.6 | +3.6 [+0.0, +7.1] |
 
-Trained on Python issues only; the effect on other languages is not yet measured.
+Trained on Python issues only. On the C++ SFML commit-message set (120 instances, 21 long enough to be reranked) strict file@5 and
+file@10 are unchanged, file@1 and file@3 gain one and two instances, and the gold file moved on 6 instances (5 up, 1 down within the
+top 10). That is too few instances to call an improvement; other languages are not yet measured.
 
 Gates: `test/forltrfeaturescheck.sh` (the `RIPWIRE_LTR_FEATURES=<dir>/` feature dump) and `test/forltrrerankcheck.sh`.

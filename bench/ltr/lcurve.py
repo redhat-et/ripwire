@@ -140,7 +140,7 @@ for N in [ int( v ) for v in a.sizes.split( "," ) ]:
             cand[meta[qi]["iid"]] = score_q( qi, pred if eligible[qi] else None )
         res = { k: 100.0 * sum( cand[i][k] for i in cand ) / QT for k in METS }
         out["runs"].append( dict( N=N, ntrain=ntrain, model=model, metrics=res, info=info,
-                                  per={ i: { k: cand[i][k] for k in ( "file@10", "fn@10", "file@1", "fn@5" ) } for i in cand } ) )
+                                  per={ i: { k: cand[i][k] for k in METS } for i in cand } ) )
         print( f"# seed {a.seed} N={N or 'all'} ({min( ntrain )}-{max( ntrain )}) {model}: " + " ".join( f"{k} {res[k] - out['base'][k]:+.2f}" for k in METS )
                + f"  {time.time() - t0:.0f}s", file=sys.stderr, flush=True )
         json.dump( out, open( a.out, "w" ) )
