@@ -129,6 +129,7 @@ When a `--for` task quotes an error message ("connection could not initialize th
 - A ``` ``double-backtick`` ``` code span is closed only by a matching two-backtick run, so a lone backtick inside it no longer ends the span. Before the fix, a `<!-- … -->` quoted after that backtick was stripped as a template comment.
 - A task with many unclosed `<!--` openers no longer rescans its tail once per opener.
 - A colon-dense task (`x:1x:1…`) no longer rescans the growing path prefix once per colon when it looks for `path:line` marks.
+- A quoted message is lifted only when its scan read every file. If one matching file was unreadable, the partial hit list could pass the owner limit that the complete list fails. Now the lift is skipped and the answer says why (`quoted messages not lifted, the scan missed a file`). A message's owners now take their lift slots in path-then-line order, not in the order the scan returned them.
 
 Gates: `test/literalliftcheck.sh` (new), `test/querytemplatecheck.sh` (C2).
 
