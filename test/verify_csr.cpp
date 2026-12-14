@@ -144,6 +144,11 @@ TEST_CASE( "CSR structural properties and adjacency round-trip" )
     }
 }
 
+namespace
+{
+void checkGraphInvariants( const rw::Graph& graph, std::size_t nodeCount );
+}
+
 TEST_CASE( "G1: production buildGraph stores caller to callee as target-row source-column" )
 {
     rw::IngestResult ingest;
@@ -185,6 +190,7 @@ TEST_CASE( "G1: production buildGraph stores caller to callee as target-row sour
     CHECK( graph.outTargets[ 0 ] == 1 );
     REQUIRE( graph.outVals.size() == 1 );
     CHECK( graph.outVals[ 0 ] == 1.0f );
+    checkGraphInvariants( graph, 2 );
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -401,7 +407,7 @@ TEST_CASE( "C6: applyInto on 3x10 float matrix matches exact integer sums" )
     {
         vectorX[ nodeIndex ] = float( nodeIndex );
     }
-    std::vector<float> vectorY( 3, 0.0f );
+    std::vector<float> vectorY( 3, 7.0f );
     csr.applyInto( vectorX.data(), vectorY.data() );
 
     CHECK( vectorY[ 0 ] == 180.0f );
@@ -472,6 +478,10 @@ void checkGraphInvariants( const rw::Graph& graph, std::size_t nodeCount )
         const std::uint32_t end = graph.outOff[ fromNode + 1 ];
         for( std::uint32_t edgeIndex = start; edgeIndex < end; ++edgeIndex )
         {
+            if( edgeIndex > start )
+            {
+                CHECK( graph.outTargets[ edgeIndex ] >= graph.outTargets[ edgeIndex - 1 ] );
+            }
             outTriples.push_back( { fromNode, graph.outTargets[ edgeIndex ], graph.outVals[ edgeIndex ] } );
         }
     }
@@ -809,9 +819,20 @@ TEST_CASE( "G9: unresolvable callee name produces no edge" )
     checkGraphInvariants( graph, 1 );
 }
 
-TEST_CASE( "G10: graph invariant helper passes across all standard fixtures" )
+TEST_CASE( "G11: outgoing row is ascending when references arrive in descending order" )
 {
-    // G10 is directly verified across G0 through G9 via checkGraphInvariants()
-    CHECK( true );
+    rw::IngestResult ingest;
+    ingest.files.emplace_back( "g11.cpp" );
+    ingest.symbols.push_back( makeSymbol( 0, "alpha" ) );
+    ingest.symbols.push_back( makeSymbol( 1, "bravo" ) );
+    ingest.symbols.push_back( makeSymbol( 2, "charlie" ) );
+    ingest.references.push_back( makeReference( 0, "charlie" ) );
+    ingest.references.push_back( makeReference( 0, "bravo" ) );
+
+    const rw::Graph graph = rw::buildGraph( ingest );
+    REQUIRE( graph.outTargets.size() == 2 );
+    CHECK( graph.outTargets[ 0 ] == 1 );
+    CHECK( graph.outTargets[ 1 ] == 2 );
+    checkGraphInvariants( graph, 3 );
 }
 

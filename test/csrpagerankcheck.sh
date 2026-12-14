@@ -27,9 +27,9 @@ WORK="$( mktemp -d )"; trap 'gate_bounded_reap; rm -rf "$WORK"' EXIT; gate_bound
 ARCH="$( uname -m )"
 fail=0
 
-MIN_CSR_CASES=15
+MIN_CSR_CASES=18
 MIN_CSR_ASSERTS=40
-MIN_PR_CASES=25
+MIN_PR_CASES=27
 MIN_PR_ASSERTS=80
 
 echo "csrpagerankcheck: CXX=$CXX arch=$ARCH targets=ripwire_test_csr,ripwire_test_pagerank"
@@ -59,58 +59,63 @@ read_counts()   # $1 = log; sets CASES, CASES_PASS, ASSERTS, ASSERTS_FAIL
     : "${CASES:=0}" "${CASES_PASS:=0}" "${ASSERTS:=0}" "${ASSERTS_FAIL:=0}"
 }
 
+ASAN_CMAKE_FLAG="-DRIPWIRE_ASAN=ON"
+ASAN_LABEL="under G1 sanitizers"
 if ! ripwire_asan_probe "$CXX" "$WORK"; then
-    echo "csrpagerankcheck: SKIP arm 1 — $RIPWIRE_ASAN_PROBE_WHY"
+    echo "  SKIP  arm 1 sanitizers — $RIPWIRE_ASAN_PROBE_WHY (running unsanitized)"
+    ASAN_CMAKE_FLAG=""
+    ASAN_LABEL="unsanitized"
+fi
+
+if ! cmake -S "$ROOT" -B "$WORK/cmb" -DRIPWIRE_TESTS=ON $ASAN_CMAKE_FLAG \
+        -DFETCHCONTENT_FULLY_DISCONNECTED=ON > "$WORK/cfg.log" 2>&1; then
+    echo "  FAIL  cmake configure (-DRIPWIRE_TESTS=ON $ASAN_CMAKE_FLAG) failed"
+    tail -20 "$WORK/cfg.log" | sed 's/^/    /'
+    fail=1
+elif ! cmake --build "$WORK/cmb" --target ripwire_test_csr ripwire_test_pagerank -j 2 > "$WORK/build.log" 2>&1; then
+    echo "  FAIL  targets failed to build ($ASAN_LABEL)"
+    tail -30 "$WORK/build.log" | sed 's/^/    /'
+    fail=1
 else
-    if ! cmake -S "$ROOT" -B "$WORK/cmb" -DRIPWIRE_TESTS=ON -DRIPWIRE_ASAN=ON \
-            -DFETCHCONTENT_FULLY_DISCONNECTED=ON > "$WORK/cfg.log" 2>&1; then
-        echo "  FAIL  cmake configure (-DRIPWIRE_TESTS=ON -DRIPWIRE_ASAN=ON) failed"
-        tail -20 "$WORK/cfg.log" | sed 's/^/    /'
-        fail=1
-    elif ! cmake --build "$WORK/cmb" --target ripwire_test_csr ripwire_test_pagerank -j 2 > "$WORK/build.log" 2>&1; then
-        echo "  FAIL  targets failed to build under G1 sanitizers"
-        tail -30 "$WORK/build.log" | sed 's/^/    /'
-        fail=1
-    else
+    if [ -n "$ASAN_CMAKE_FLAG" ]; then
         if [ "$( uname -s )" = "Darwin" ]; then
             ASAN_OPTS="detect_leaks=0:halt_on_error=1:abort_on_error=1"
         else
             ASAN_OPTS="detect_leaks=1:halt_on_error=1:abort_on_error=1"
         fi
-        
-        # Run ripwire_test_csr
-        ASAN_OPTIONS="$ASAN_OPTS" UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
-            LSAN_OPTIONS="suppressions=$ROOT/lsan_suppressions.txt" RIPWIRE_ROOT="$ROOT" \
-            "$WORK/cmb/ripwire_test_csr" > "$WORK/out_csr.log" 2>&1
-        rc_csr=$?
-        read_counts "$WORK/out_csr.log"
-        if [ "$rc_csr" -ne 0 ] || [ "${ASSERTS_FAIL:-1}" != "0" ]; then
-            echo "  FAIL  ripwire_test_csr failed under sanitizers (exit $rc_csr, $ASSERTS_FAIL failed):"
-            grep -B 2 -A 6 'ERROR\|FAILED' "$WORK/out_csr.log" | sed 's/^/    /' | head -40
-            fail=1
-        elif [ "$ASSERTS" -lt "$MIN_CSR_ASSERTS" ] || [ "$CASES" -lt "$MIN_CSR_CASES" ]; then
-            echo "  FAIL  ripwire_test_csr ran $CASES cases / $ASSERTS assertions; below floor $MIN_CSR_CASES / $MIN_CSR_ASSERTS"
-            fail=1
-        else
-            printf '  PASS  ripwire_test_csr: %s test cases / %s assertions green under G1 sanitizers\n' "$CASES" "$ASSERTS"
-        fi
+        export ASAN_OPTIONS="$ASAN_OPTS"
+        export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
+        export LSAN_OPTIONS="suppressions=$ROOT/lsan_suppressions.txt"
+    fi
 
-        # Run ripwire_test_pagerank
-        ASAN_OPTIONS="$ASAN_OPTS" UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
-            LSAN_OPTIONS="suppressions=$ROOT/lsan_suppressions.txt" RIPWIRE_ROOT="$ROOT" \
-            "$WORK/cmb/ripwire_test_pagerank" > "$WORK/out_pr.log" 2>&1
-        rc_pr=$?
-        read_counts "$WORK/out_pr.log"
-        if [ "$rc_pr" -ne 0 ] || [ "${ASSERTS_FAIL:-1}" != "0" ]; then
-            echo "  FAIL  ripwire_test_pagerank failed under sanitizers (exit $rc_pr, $ASSERTS_FAIL failed):"
-            grep -B 2 -A 6 'ERROR\|FAILED' "$WORK/out_pr.log" | sed 's/^/    /' | head -40
-            fail=1
-        elif [ "$ASSERTS" -lt "$MIN_PR_ASSERTS" ] || [ "$CASES" -lt "$MIN_PR_CASES" ]; then
-            echo "  FAIL  ripwire_test_pagerank ran $CASES cases / $ASSERTS assertions; below floor $MIN_PR_CASES / $MIN_PR_ASSERTS"
-            fail=1
-        else
-            printf '  PASS  ripwire_test_pagerank: %s test cases / %s assertions green under G1 sanitizers\n' "$CASES" "$ASSERTS"
-        fi
+    # Run ripwire_test_csr
+    RIPWIRE_ROOT="$ROOT" "$WORK/cmb/ripwire_test_csr" > "$WORK/out_csr.log" 2>&1
+    rc_csr=$?
+    read_counts "$WORK/out_csr.log"
+    if [ "$rc_csr" -ne 0 ] || [ "${ASSERTS_FAIL:-1}" != "0" ]; then
+        echo "  FAIL  ripwire_test_csr failed ($ASAN_LABEL, exit $rc_csr, $ASSERTS_FAIL failed):"
+        grep -B 2 -A 6 'ERROR\|FAILED' "$WORK/out_csr.log" | sed 's/^/    /' | head -40
+        fail=1
+    elif [ "$ASSERTS" -lt "$MIN_CSR_ASSERTS" ] || [ "$CASES" -lt "$MIN_CSR_CASES" ]; then
+        echo "  FAIL  ripwire_test_csr ran $CASES cases / $ASSERTS assertions; below floor $MIN_CSR_CASES / $MIN_CSR_ASSERTS"
+        fail=1
+    else
+        printf '  PASS  ripwire_test_csr: %s test cases / %s assertions green (%s)\n' "$CASES" "$ASSERTS" "$ASAN_LABEL"
+    fi
+
+    # Run ripwire_test_pagerank
+    RIPWIRE_ROOT="$ROOT" "$WORK/cmb/ripwire_test_pagerank" > "$WORK/out_pr.log" 2>&1
+    rc_pr=$?
+    read_counts "$WORK/out_pr.log"
+    if [ "$rc_pr" -ne 0 ] || [ "${ASSERTS_FAIL:-1}" != "0" ]; then
+        echo "  FAIL  ripwire_test_pagerank failed ($ASAN_LABEL, exit $rc_pr, $ASSERTS_FAIL failed):"
+        grep -B 2 -A 6 'ERROR\|FAILED' "$WORK/out_pr.log" | sed 's/^/    /' | head -40
+        fail=1
+    elif [ "$ASSERTS" -lt "$MIN_PR_ASSERTS" ] || [ "$CASES" -lt "$MIN_PR_CASES" ]; then
+        echo "  FAIL  ripwire_test_pagerank ran $CASES cases / $ASSERTS assertions; below floor $MIN_PR_CASES / $MIN_PR_ASSERTS"
+        fail=1
+    else
+        printf '  PASS  ripwire_test_pagerank: %s test cases / %s assertions green (%s)\n' "$CASES" "$ASSERTS" "$ASAN_LABEL"
     fi
 fi
 
@@ -150,10 +155,13 @@ elif ! "$CXX" $CXXSTD -I"$WORK/mut_m1/infra" -I"$ROOT/third_party" -I"$WORK/mut_
 else
     "$WORK/pr_m1" -tc="*K1:*,*K3:*,*K12:*" > "$WORK/out_m1.log" 2>&1 || true
     read_counts "$WORK/out_m1.log"
-    if [ "${ASSERTS_FAIL:-0}" -gt 0 ]; then
-        echo "  PASS  arm 3: mutation M1 went red as expected ($ASSERTS_FAIL assertions failed)"
+    if [ "${ASSERTS_FAIL:-0}" -gt 0 ] && \
+       grep -q 'TEST CASE:.*K1:' "$WORK/out_m1.log" && \
+       grep -q 'TEST CASE:.*K3:' "$WORK/out_m1.log" && \
+       grep -q 'TEST CASE:.*K12:' "$WORK/out_m1.log"; then
+        echo "  PASS  arm 3: mutation M1 went red as expected on K1, K3, K12 ($ASSERTS_FAIL assertions failed)"
     else
-        echo "  FAIL  arm 3: mutation M1 stayed green (expected K1, K3, K12 failures)"
+        echo "  FAIL  arm 3: mutation M1 stayed green or missed expected K1, K3, K12 failures"
         fail=1
     fi
 fi
@@ -172,10 +180,12 @@ elif ! "$CXX" $CXXSTD -I"$WORK/mut_m2/infra" -I"$ROOT/third_party" -I"$WORK/mut_
 else
     "$WORK/pr_m2" -tc="*K3:*,*K6:*" > "$WORK/out_m2.log" 2>&1 || true
     read_counts "$WORK/out_m2.log"
-    if [ "${ASSERTS_FAIL:-0}" -gt 0 ]; then
-        echo "  PASS  arm 3: mutation M2 went red as expected ($ASSERTS_FAIL assertions failed)"
+    if [ "${ASSERTS_FAIL:-0}" -gt 0 ] && \
+       grep -q 'TEST CASE:.*K3:' "$WORK/out_m2.log" && \
+       grep -q 'TEST CASE:.*K6:' "$WORK/out_m2.log"; then
+        echo "  PASS  arm 3: mutation M2 went red as expected on K3, K6 ($ASSERTS_FAIL assertions failed)"
     else
-        echo "  FAIL  arm 3: mutation M2 stayed green (expected K3, K6 failures)"
+        echo "  FAIL  arm 3: mutation M2 stayed green or missed expected K3, K6 failures"
         fail=1
     fi
 fi
@@ -194,12 +204,17 @@ elif ! "$CXX" $CXXSTD -I"$WORK/mut_m3/infra" -I"$ROOT/third_party" -I"$WORK/mut_
 else
     "$WORK/csr_m3" -tc="*C5:*" > "$WORK/out_m3.log" 2>&1 || true
     read_counts "$WORK/out_m3.log"
-    if [ "${ASSERTS_FAIL:-0}" -gt 0 ]; then
-        echo "  PASS  arm 3: mutation M3 went red as expected ($ASSERTS_FAIL assertions failed)"
+    if [ "${ASSERTS_FAIL:-0}" -gt 0 ] && grep -q 'TEST CASE:.*C5' "$WORK/out_m3.log"; then
+        echo "  PASS  arm 3: mutation M3 went red as expected on C5j ($ASSERTS_FAIL assertions failed)"
     else
-        echo "  FAIL  arm 3: mutation M3 stayed green (expected C5j failure)"
+        echo "  FAIL  arm 3: mutation M3 stayed green or missed expected C5j failure"
         fail=1
     fi
 fi
 
+if [ "$fail" = 0 ]; then
+    echo "csrpagerankcheck: PASS"
+else
+    echo "csrpagerankcheck: FAILURES ABOVE"
+fi
 exit "$fail"

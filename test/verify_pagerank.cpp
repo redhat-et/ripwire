@@ -3,6 +3,7 @@
 
 #include "pagerank.h"
 #include "graph.h"
+#include "infra/sortutil.h"
 
 #include <algorithm>
 #include <array>
@@ -778,6 +779,12 @@ TEST_CASE( "K16: pre-filled NaN buffers verify clean writes and input constness"
 
     CHECK( std::memcmp( rankNan1.data(), rankNan2.data(), 3 * sizeof( double ) ) == 0 );
     CHECK( std::memcmp( rankNan1.data(), rankBase.data(), 3 * sizeof( double ) ) == 0 );
+
+    CHECK( std::equal( csr.rowOffsets(), csr.rowOffsets() + 4, rowOffsets.begin() ) );
+    CHECK( std::equal( csr.colIndices(), csr.colIndices() + 2, columnIndices.begin() ) );
+    CHECK( std::equal( csr.values(), csr.values() + 2, values.begin() ) );
+    CHECK( weightedOutDegree == std::array<double, 3>{ 4.0, 0.0, 0.0 } );
+    CHECK( teleport == std::array<double, 3>{ 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0 } );
 }
 
 TEST_CASE( "K17: defaults for PageRankConfig and PageRankRun" )
@@ -815,7 +822,7 @@ TEST_CASE( "B2: biasPrior size mismatch returns prior bit for bit" )
 {
     rw::Graph graph;
     graph.priorWeight = { 1.0f, 1.0f, 1.0f };
-    const std::vector<float> prior{ 0.25f, 0.25f, 0.25f, 0.25f };
+    const std::vector<float> prior{ 0.1f, 0.2f, 0.3f, 0.4f };
     const std::vector<float> biased = rw::biasPrior( graph, prior );
 
     REQUIRE( biased.size() == 4 );
@@ -826,11 +833,25 @@ TEST_CASE( "B3: biasPrior non-positive sum returns prior bit for bit" )
 {
     rw::Graph graph;
     graph.priorWeight = { 0.0f, 0.0f };
-    const std::vector<float> prior{ 0.5f, 0.5f };
+    const std::vector<float> prior{ 0.7f, 0.3f };
     const std::vector<float> biased = rw::biasPrior( graph, prior );
 
     REQUIRE( biased.size() == 2 );
     CHECK( std::memcmp( biased.data(), prior.data(), 2 * sizeof( float ) ) == 0 );
+}
+
+TEST_CASE( "B4: biasPrior with uniform weights returns nonuniform caller prior" )
+{
+    rw::Graph graph;
+    graph.priorWeight = { 1.0f, 1.0f, 1.0f, 1.0f };
+    const std::vector<float> prior{ 0.5f, 0.25f, 0.125f, 0.125f };
+    const std::vector<float> biased = rw::biasPrior( graph, prior );
+
+    REQUIRE( biased.size() == 4 );
+    CHECK( biased[ 0 ] == prior[ 0 ] );
+    CHECK( biased[ 1 ] == prior[ 1 ] );
+    CHECK( biased[ 2 ] == prior[ 2 ] );
+    CHECK( biased[ 3 ] == prior[ 3 ] );
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -870,10 +891,12 @@ TEST_CASE( "R2: takeRank sets isPageRank true and transfers rank vector" )
     graph.wOutDeg = { 1.0, 0.0 };
     graph.priorWeight = { 1.0f, 1.0f };
 
+    const rw::RankedGraph ranked = rw::rankGraphTeleport( graph, { 0.5f, 0.5f } );
     rw::RankDisclosure disclosure;
-    const std::vector<float> rank = rw::takeRank( rw::rankGraphTeleport( graph, { 0.5f, 0.5f } ), disclosure );
+    const std::vector<float> rank = rw::takeRank( ranked, disclosure );
 
     CHECK( rank.size() == 2 );
+    CHECK( rank == ranked.rank );
     CHECK( disclosure.iterationCount == 17 );
     CHECK( disclosure.hasConverged );
     CHECK( disclosure.isPageRank );
@@ -890,7 +913,7 @@ TEST_CASE( "R3: rankGraphTeleport with asymmetric prior weights biases teleport 
     graph.priorWeight = { 3.0f, 1.0f };
 
     const rw::RankedGraph ranked = rw::rankGraphTeleport( graph, { 0.5f, 0.5f } );
-    CHECK( ranked.iterationCount == 17 );
+    CHECK( ranked.iterationCount == 32 );
     CHECK( ranked.hasConverged );
 
     // Teleport { 0.5, 0.5 } with weights { 3, 1 } becomes { 0.75, 0.25 }
@@ -930,15 +953,32 @@ TEST_CASE( "R5: rankGraph on star graph preserves ordering {3, 0, 1, 2} across 3
 
         std::vector<std::uint32_t> order( 4 );
         std::iota( order.begin(), order.end(), 0u );
-        std::sort( order.begin(), order.end(), [ &ranked ]( std::uint32_t a, std::uint32_t b )
+        std::sort( order.begin(), order.end(), [ &ranked ]( std::uint32_t a, std::uint32_t b ) noexcept
                    {
-                       if( ranked.rank[ a ] != ranked.rank[ b ] )
-                       {
-                           return ranked.rank[ a ] > ranked.rank[ b ];
-                       }
-                       return a < b;
+                       return sortutil::lessByScoreDescId( ranked.rank, a, b );
                    } );
         CHECK( std::equal( order.begin(), order.end(), expectedOrder.begin() ) );
     }
+}
+
+TEST_CASE( "R6: rankGraphTeleport uses a nonuniform caller teleport" )
+{
+    rw::Graph graph;
+    const std::array<std::uint32_t, 3> rowOffsets{ 0, 0, 1 };
+    const std::array<std::uint32_t, 1> columnIndices{ 0 };
+    const std::array<float, 1> values{ 1.0f };
+    graph.inEdges = buildCsr( 2, rowOffsets, columnIndices, values );
+    graph.wOutDeg = { 1.0, 0.0 };
+    graph.priorWeight = { 1.0f, 1.0f };
+
+    const rw::RankedGraph ranked = rw::rankGraphTeleport( graph, { 0.75f, 0.25f } );
+
+    std::vector<double> kernelRank( 2, 0.0 );
+    const rw::PageRankConfig shippedConfig{ .alpha = kShippedAlpha, .tolerance = 1e-6, .maxIterationCount = 100 };
+    rw::pageRankDouble( graph.inEdges, graph.wOutDeg, { 0.75, 0.25 }, kernelRank, shippedConfig );
+
+    REQUIRE( ranked.rank.size() == 2 );
+    CHECK( ranked.rank[ 0 ] == float( kernelRank[ 0 ] ) );
+    CHECK( ranked.rank[ 1 ] == float( kernelRank[ 1 ] ) );
 }
 
