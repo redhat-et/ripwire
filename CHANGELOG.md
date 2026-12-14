@@ -19,13 +19,13 @@ Entries for the next release are files under [`changelog.d/`](changelog.d/README
 stays this one paragraph. At release, the step in CONTRIBUTING.md ("Cutting a release") folds the files in
 under the new version's heading.
 
-## [0.7.2] — 2026-12-12
+## [0.7.2] — 2026-12-14
 
 **ripwire 0.7.2 is much faster on large repositories at the calls that used to rebuild.** On openclaw (66k files), a `--callers` right after a `--for` now reuses the warm snapshot instead of rebuilding it: 5.8 s of CPU instead of 34.4 s (-83 %), peak 1,134 MiB instead of 1,808 MiB. A `--for` under a different PATH is a hit too: 12.6 s instead of 41.6 s (-70 %). `--html` (28.8 s to 4.6 s), `--communities` (26.0 s to 3.9 s) and `--plan-lanes` (61.5 s to 15.0 s) fall by 76-85 %. On vllm, a `--callers` right after a `--for` takes 0.7 s instead of 7.8 s, and a cold `--for` peaks at 1,002 MiB instead of 2,034 MiB. With vllm-omni indexed beside vllm, a repeated `--callers` takes 1.4-1.5 s of wall time instead of 10.6-12.2 s. A warm call that already had its snapshot (a repeated `--for` or graph verb) costs about what it did on 0.7.1. Times are CPU medians (user+sys) from one 0.7.1-against-0.7.2 run on an M2 Mac, taken before the `--for` ranking work below landed; that work leaves graph-verb answers byte-identical.
 
 0.7.2 also brings better `--for` ranking on prose tasks, more of the true call graph, a parse cache about a third of its old size (openclaw 974.0 MB to 343.7 MB), and a quality gate that says whether a change is done. It draws call edges that were missing or wrong in Go, Python and TypeScript, and from Python into the C++ that PyTorch projects register. A dirty-tree `--quality-delta` opens with one `<verdict>` row (`block`, `warn` or `pass`) and the one follow-up call to make, and the quality gate gains two kinds, `super-linear` and `perf-shape`. The numbers below are per answer or per run. The one session-level measurement in this release is the session-start entry below, a 12-task slice. The README's comparison tables were measured on 0.7.1.
 
-Nine pull requests merged on main since 0.7.1 (#1011 to #1038). Five of them are landing trains (#1011, #1018, #1023, #1030, #1038), and they carried the lanes behind the entries below and five community pull requests (#969, #994, #532, #596, #495). What a user sees (each entry below states its own measurement and its floors):
+Fifteen pull requests merged on main since 0.7.1 (#1011 to #1045). Five of them are landing trains (#1011, #1018, #1023, #1030, #1038), and they carried the lanes behind the entries below and five community pull requests (#969, #994, #532, #596, #495). What a user sees (each entry below states its own measurement and its floors):
 
 - **Better `--for` ranking on prose tasks.** On an issue, bug report or sentence, `--for` now pools a file's evidence, lifts the literals, `file:line` and trace frames the task names, pulls in what the leading rows call, and places a top row's class members and C++ definition beside it — all locally, with no model. On 253 fresh issues from 128 repositories it was never tuned on, file@1 rose from 47.0 % to 54.2 %, file@10 from 76.7 % to 81.0 % and fn@10 from 39.5 % to 45.1 % over 0.7.1 (paired, repository-clustered 95 % CIs above zero). MCP `for` and `explore` now rank the same way. A class declared with an export macro (`class LIB_API Name`) is indexed as `Name`. On an issue-sized task a small learned reranker then reorders the top 50 rows: on a second fresh set of 300 issues from 165 repositories outside Loc-Bench, run once, fn@5 rose from 33.7 % to 41.7 % and file@10 from 80.0 % to 83.0 % (paired, repository-clustered 95 % CIs above zero; `RIPWIRE_LTR=0` turns it off).
 - **More of the true call graph.**
@@ -34,6 +34,7 @@ Nine pull requests merged on main since 0.7.1 (#1011 to #1038). Five of them are
   - TypeScript/JavaScript: a call through an ES import of an outside package no longer binds to an in-repo namesake (openclaw: `--callers` on an in-repo `resolve` 636 callers to 93), and import pins follow relative re-export chains.
   - Smali (`.smali`) is indexed (#596). `--impact` no longer says it covered everything when its walk passes a function stored in a table (#1027).
 - **Large repositories.**
+  - A plain-language `--for` on a large repository reads far fewer files: on openclaw about 1,700 instead of 42,000–49,000, with identical answers and the warm answer 25–31 % faster on an M2. A cold index uses up to two thirds of the cores: 12 on an 18-core M5, where a cold openclaw `--for` went from 44.9 s to 37.0 s.
   - The parse cache uses a compact row encoding, the same for every language: openclaw 974.0 MB to 343.7 MB (-64.7 %), answers byte-identical.
   - Two roots indexed together (`ripwire A B`) keep one warm snapshot: on vllm-omni beside vllm, a repeated `--callers` went from 10.6-12.2 s to 1.4-1.5 s, and its peak from 1.4 GiB to 540 MiB. A run under a different PATH or from another directory reuses the warm snapshot: on a 66k-file repository, 33-93 s became 6-15 s. One snapshot serves every verb, and a warm Python `--for` no longer rebuilds two whole-corpus import tables.
   - A minified line in a code file is judged line by line, and only that line's facts are left out. The parse pool sizes itself from free memory. A frameless `--from-trace` paste on llvm-project peaks at 1.87 GiB instead of 2.98 GiB.
@@ -51,6 +52,14 @@ Nine pull requests merged on main since 0.7.1 (#1011 to #1038). Five of them are
 Thanks to @k0d3r1s (literal-hit locations: #994), @LetMeSleep8h (the cache directory and eviction limits: #532), @muayyad-alsadi (Smali, and the Go report behind the narrow ack hint and the `--impact` value-ref stop: #596, #1027), @pt-act (the leaf `lang.h` with the `preprocessorDefine` column, and the tags.scm header refresh: #969, #1022), @csy20 (the tree-sitter-zig pin measurement toward Zig: #495), @WingedGuardian (the cache-location report: #303) and @wgordon17 (the multi-module Go report: #999).
 
 <!-- release-notes-end -->
+
+### Changed — the cold parse uses more cores on a large machine
+
+0.7.2 capped the parse pool at 8 workers on every machine, so an 18-core machine parsed a large repository on 8 threads even with memory to spare, and its cold index got slower than 0.7.1's. The cap is now two thirds of the cores, never below 8 and never above 256: 8 on a 10-core machine, 12 on an 18-core one. On openclaw (66,209 files) on an 18-core M5, the fastest cold `--for` of three went from 44.9 s to 37.0 s, with the same CPU time and the same peak memory. The memory term still cuts the count when the machine has less room, and `RIPWIRE_PARSE_THREADS` still asks for fewer. Gate: `test/memguardcheck.sh` (P5).
+
+### Changed — `--for` stops reading files for a common question word once it is past 150 lines
+
+A `--for` answer's question-sites block (θ11) counts every line where each question word occurs, then drops a word with more than 150 lines. Counting a common word such as `sessions` or `table` meant reading nearly every file: on openclaw (66,209 files), a warm `--for` opened 49,158 of them. The scan now stops counting a word once it passes 150 lines, and once every word in the question has, it reads no more files. The answer is byte-identical, with one exception: a question word with 4 million or more matches is now dropped, like a word on more than 150 lines (before, the block could list the lines its first 4 million matches fell on, with a floor count). On openclaw the same call opens 1,716 files, and its warm wall time falls from about 3.1 s to about 2.6 s, or from 11.2 s to 2.6 s when the files are not in the OS cache. Gate: `test/qsitescapcheck.sh`.
 
 ### Changed — in C/C++, `--for` ranks a function's definition beside its header declaration
 
@@ -160,7 +169,7 @@ frozen fresh 253 set was run once on the first model (v1, Loc-Bench 560 only) an
 | | fn@5 | 37.3 | 43.0 | +5.6 [+2.6, +8.5] |
 | | file@10 | 81.3 | 83.6 | +2.4 [+1.0, +4.1] |
 | | fn@10 | 48.8 | 51.3 | +2.5 [+0.7, +4.3] |
-| Fresh 253 (frozen, run once), v1 | file@1 | 51.8 | 56.9 | +5.1 [+1.2, +9.0] |
+| Fresh 253 (frozen, run once), v1, against an earlier main | file@1 | 51.8 | 56.9 | +5.1 [+1.2, +9.0] |
 | | fn@5 | 36.0 | 41.9 | +5.9 [+2.0, +9.9] |
 | | file@10 | 81.0 | 81.4 | +0.4 [−0.8, +1.6] |
 | | fn@10 | 45.1 | 48.6 | +3.6 [+0.0, +7.1] |
