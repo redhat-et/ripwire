@@ -300,18 +300,29 @@ local = pat.findall(open(localPath, encoding='utf-8').read())
 main  = pat.findall(open(mainPath, encoding='utf-8').read())
 mainReleases = [h for h in main if '[Unreleased]' not in h]
 
+# The newest release heading on origin/main may still be untagged, and its date then moves to the day
+# it is tagged: that one heading is pinned by its version (`## [0.7.2]`) and its date may change.
+# Every older heading is pinned byte for byte, so a dropped, reordered or renamed release still fails.
+verPat = re.compile(r'^## \[[^\]]*\]')
+def pinKey(h, newest):
+    m = verPat.match(h)
+    return m.group(0) if newest and m else h
+newestMain = mainReleases[0] if mainReleases else None
+mainKeys = [pinKey(h, h == newestMain) for h in mainReleases]
+localKeys = [pinKey(h, newestMain is not None and pinKey(h, True) == pinKey(newestMain, True)) for h in local]
+
 ok = True
-missing = [h for h in mainReleases if h not in local]
+missing = [h for h, k in zip(mainReleases, mainKeys) if k not in localKeys]
 for h in missing:
     print("  FAIL  CHANGELOG heading missing (present on origin/main): %s" % h)
     ok = False
 
 # subsequence order: each pinned heading, in turn, must be found no earlier than the previous one.
 idx = 0
-for h in mainReleases:
+for h, k in zip(mainReleases, mainKeys):
     if h in missing:
         continue
-    found = local.index(h, idx) if h in local[idx:] else -1
+    found = localKeys.index(k, idx) if k in localKeys[idx:] else -1
     if found == -1:
         print("  FAIL  CHANGELOG heading out of order: %s" % h)
         ok = False
