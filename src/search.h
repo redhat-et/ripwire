@@ -1389,6 +1389,10 @@ struct GrepCollection
     // honest-lex: one row per LINE. occ[i] = how many occurrences row i stands for (grepFoldLines); EMPTY when every row
     // stands for one, so an answer with no line holding the pattern twice carries nothing.
     std::vector<std::uint32_t> occ;
+    // EARLY-STOP: the caller gave this pattern a line cap (grepCollectEach `lineCaps`) and the scan found MORE lines than it, so it
+    // stopped reading for this pattern; `raw` is then EMPTY — the hits it had were whichever files the workers reached first, never
+    // an answer — and the only fact the collection states is "more than the cap", which is a pure function of the corpus.
+    bool saturated = false;
 
     // The scan-side completeness conditions, stated ONCE for both emitters (the CLI XML root and the MCP
     // JSON payload) so the condition cannot fork between them — each emitter ANDs in only its own arms
@@ -1576,6 +1580,75 @@ inline std::vector<GrepCollection> rankEachPattern( const IngestResult& ing, std
     return out;
 }
 
+// EARLY-STOP's shared state for one grepCollectEach scan: the distinct lines found so far per capped pattern (every worker adds its
+// file's), and which patterns are still live — a pattern is live until its count passes its cap. Workers read it once per file.
+// FAULT INJECTION (non-NDEBUG): RIPWIRE_FAULT_SCAN_UNCAPPED=1 ignores every cap, so each pattern is read in every file, as before
+// EARLY-STOP — the twin test/qsitescapcheck.sh compares the answer against.
+class GrepLineCaps
+{
+public:
+    explicit GrepLineCaps( std::span<const std::uint32_t> caps )
+        : caps_( caps ), on_( !uncappedByFault() && std::ranges::any_of( caps, []( std::uint32_t c ) { return c != 0; } ) ),
+          lines_( on_ ? caps.size() : 0 )
+    {
+    }
+
+    bool on() const noexcept { return on_; }
+
+    // a worker's per-file view: `live` (sized one per pattern when on(), else empty) gets each pattern's flag; false when none is live
+    bool refresh( std::vector<char>& live ) const noexcept
+    {
+        bool any = !on_;
+        for( std::size_t k = 0; on_ && k < caps_.size(); ++k )
+        {
+            live[ k ] = char( isLive( k ) );
+            any       = any || live[ k ] != 0;
+        }
+        return any;
+    }
+
+    // one pattern's sites in one file (line-ascending): their distinct lines count toward its cap
+    void count( std::size_t k, std::span<const GrepMatchSite> sites ) noexcept
+    {
+        if( !on_ || caps_[ k ] == 0 || sites.empty() )
+        {
+            return;
+        }
+        std::uint32_t lines = 0, lastLine = UINT32_MAX;
+        for( const GrepMatchSite& site : sites )
+        {
+            lines += site.line != lastLine ? 1 : 0;
+            lastLine = site.line;
+        }
+        lines_[ k ].fetch_add( lines, std::memory_order_relaxed );
+    }
+
+    // after the workers joined: a pattern past its cap gives up its hits (whichever files came first) and says only `saturated`
+    void settle( std::vector<GrepCollection>& out ) const
+    {
+        for( std::size_t k = 0; on_ && k < out.size(); ++k )
+        {
+            if( !isLive( k ) )
+            {
+                out[ k ]           = GrepCollection{};
+                out[ k ].saturated = true;
+            }
+        }
+    }
+
+private:
+    static bool uncappedByFault() noexcept
+    {
+        struct UncappedTag;
+        return rw::faultSwitchOnOnce<UncappedTag>( "RIPWIRE_FAULT_SCAN_UNCAPPED" );
+    }
+    bool isLive( std::size_t k ) const noexcept { return caps_[ k ] == 0 || lines_[ k ].load( std::memory_order_relaxed ) <= caps_[ k ]; }
+
+    std::span<const std::uint32_t>          caps_;
+    bool                                    on_;
+    std::vector<std::atomic<std::uint32_t>> lines_;
+};
+
 // FOR-SCAN-ONCE: the scan of one or more patterns over the indexed files. Every file is READ ONCE and searched for each pattern in
 // turn, so K literal patterns cost one read of the corpus instead of K (reports/ml-stage0-1113 § FOR-SCAN-ONCE: the read is about 0.6
 // of a scan). result[k] is byte for byte what a scan of pats[k] alone collects: each pattern has its own sites, its own budget and its
@@ -1584,11 +1657,19 @@ inline std::vector<GrepCollection> rankEachPattern( const IngestResult& ing, std
 // `stackBytes` is the size the scan threads ask for; only a gate's fault switch or a caller testing the degrade passes less.
 // `wordBounded` (empty = none): wordBounded[k] != 0 makes literal pattern k WORD-BOUNDED — of its sites the scan keeps those no identifier
 // byte flanks (darkflags::wholeWordAt), tested on the bytes already read, so a whole-word scan costs no second read of a file.
+// EARLY-STOP (`lineCaps`, one per pattern, 0 = none): a caller that only needs to know whether a pattern occurs on MORE than N lines
+// (θ11's question words: a word past 150 lines is dropped, forqsites.h rule 3) gives N. The scan counts the distinct lines it found for
+// that pattern; past N the pattern stops being scanned, stops keeping a file the sieve would otherwise skip, and comes back
+// `saturated` with no hits. When every pattern is capped and past its cap, no further file is read. Sound: a file holding a live
+// pattern is never skipped (the sieve's filters have no false negatives), so a pattern saturates exactly when its true line count
+// passes its cap, whatever order the workers take the files in; every pattern that does not saturate gets its full collection.
 inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std::span<const std::string> pats, bool regex, bool noPrefilter,
-                                                    std::size_t stackBytes = kGrepScanStackBytes, std::span<const char> wordBounded = {} )
+                                                    std::size_t stackBytes = kGrepScanStackBytes, std::span<const char> wordBounded = {},
+                                                    std::span<const std::uint32_t> lineCaps = {} )
 {
     EXPECTS( !regex || pats.size() == 1, "a --regex scan is one pattern" );
     EXPECTS( wordBounded.empty() || ( !regex && wordBounded.size() == pats.size() ), "a word-bounded flag per literal pattern" );
+    EXPECTS( lineCaps.empty() || ( !regex && lineCaps.size() == pats.size() ), "a line cap per literal pattern" );
     const std::uint32_t fileCount   = std::uint32_t( ing.files.size() );
     const std::size_t   budgetCount = kGrepCollectionBudget;
     if( fileCount == 0 || pats.empty() )
@@ -1613,6 +1694,8 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
     // and whose stat signature still matches, is not read; every other file is, as before. Null everywhere else.
     const std::unique_ptr<verbfs::GrepSieve> sieve = verbfs::seams().grepSieve != nullptr ? verbfs::seams().grepSieve( ing, pats, regex, noPrefilter ) : nullptr;
 
+    GrepLineCaps caps( lineCaps );   // EARLY-STOP: off (every pattern live) unless a caller capped one
+
     // ── pass 1: parallel scan, one worker per hardware thread, one file at a time, every pattern per file ────
     // [f]: file f's sites for every pattern, each tagged with its pattern, in pattern order (written by exactly one worker). One slot per
     // FILE, not per (pattern, file): a frameless --from-trace paste searches up to ~960 patterns, and a patterns x files table of empty
@@ -1636,16 +1719,21 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
             return;
         }
         std::vector<GrepMatchSite> scratch;   // this worker's per-(pattern, file) buffer, reused
+        std::vector<char>          live( caps.on() ? pats.size() : 0, 1 );   // EARLY-STOP: the patterns still scanned (empty: all)
         try
         {
             for( std::uint32_t f = nextFileId.fetch_add( 1 ); f < fileCount; f = nextFileId.fetch_add( 1 ) )
             {
+                if( !caps.refresh( live ) )
+                {
+                    break;   // every pattern is past its cap: no file left can change an answer
+                }
                 // unreadable file ⇒ degrade to empty bytes and keep going (what the index build did too:
                 // it left an empty `contents` entry rather than dropping the file from the corpus) — but
                 // COUNT it (T1): a scan that skipped a file's bytes may not claim completeness.
-                if( sieve != nullptr && sieve->skip( f ) )
+                if( sieve != nullptr && sieve->skip( f, live ) )
                 {
-                    continue;   // no pattern can occur in it: the full scan would collect no site here
+                    continue;   // no live pattern can occur in it: the full scan would collect no site here that is kept
                 }
                 std::optional<std::string> fileBytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
                 if( !fileBytes )
@@ -1663,6 +1751,10 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
                 }
                 for( std::size_t k = 0; k < pats.size(); ++k )
                 {
+                    if( !live.empty() && live[ k ] == 0 )
+                    {
+                        continue;   // past its cap: its answer is settled, its sites here would be dropped
+                    }
                     scratch.clear();   // one pattern's sites in this file, as its own [k][f] slot would hold them
                     const auto [ isAbandoned, linesSkipped ] = grepScanText( text, pats[k], regex ? &reLocal.regex : nullptr, budgetCount, scratch, linePolicy,
                                                                              !wordBounded.empty() && wordBounded[k] != 0 );
@@ -1670,6 +1762,7 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
                     {
                         perFileSites[f].push_back( { std::uint32_t( k ), site } );
                     }
+                    caps.count( k, scratch );
                     if( isAbandoned )
                     {
                         perFileAbandoned[f] = 1;
@@ -1711,7 +1804,9 @@ inline std::vector<GrepCollection> grepCollectEach( const IngestResult& ing, std
     // ── pass 2, per pattern ───────────────────────────────────────────────────────────────────────────
     const GrepPassOneFacts facts{ unreadableCount.load( std::memory_order_relaxed ), workerDegraded.load( std::memory_order_relaxed ),
                                   engineLineBytesMax.load( std::memory_order_relaxed ), regex ? scanStackBytes : 0 };
-    return rankEachPattern( ing, pats.size(), perFileSites, perFileAbandoned, perFileSkipped, facts );
+    std::vector<GrepCollection> out = rankEachPattern( ing, pats.size(), perFileSites, perFileAbandoned, perFileSkipped, facts );
+    caps.settle( out );
+    return out;
 }
 
 // FOR-SCAN-ONCE: the literal patterns one block of an answer may scan, read in ONE pass over the corpus. 50 % of --for calls made two
@@ -1738,13 +1833,15 @@ public:
     GrepScanBatch( const GrepScanBatch& )            = delete;
     GrepScanBatch& operator=( const GrepScanBatch& ) = delete;
 
-    // word-bounded scans (grepCollectEach `wordBounded`) expected too: FOR θ11's question tokens share the batch's one read
-    void expectWords( std::vector<std::string> expected ) { expectKeys( std::move( expected ), true ); }
+    // word-bounded scans (grepCollectEach `wordBounded`) expected too: FOR θ11's question tokens share the batch's one read. `lineCap`
+    // (grepCollectEach EARLY-STOP, 0 = none): the asker needs only "more than lineCap lines", and must ask with the same cap.
+    void expectWords( std::vector<std::string> expected, std::uint32_t lineCap = 0 ) { expectKeys( std::move( expected ), true, lineCap ); }
 
     // the RIPWIRE_STATS counts: literal scans asked, corpus reads made, expectations read but never asked (their search was the cost)
     std::size_t asks() const noexcept { return asks_; }
     std::size_t reads() const noexcept { return reads_; }
     std::size_t unasked() const noexcept { return unasked_; }
+    std::size_t saturated() const noexcept { return saturated_; }   // collections read here that stopped past their line cap (EARLY-STOP)
 
     // the batch open on this thread for `ing`, or null. FAULT INJECTION (non-NDEBUG): RIPWIRE_FAULT_SCAN_UNBATCHED=1 serves no scan from a
     // batch, so every ask reads the corpus alone, as before the batch — the twin test/scanoncecheck.sh compares the answer against
@@ -1759,10 +1856,10 @@ public:
     }
 
     // the literal scan of `pat` (`word`: word-bounded): a held collection (no read), or one read for it and every pending expectation
-    GrepCollection collect( const std::string& pat, std::size_t stackBytes, bool word = false )
+    GrepCollection collect( const std::string& pat, std::size_t stackBytes, bool word = false, std::uint32_t lineCap = 0 )
     {
         ++asks_;
-        const ScanKey key{ pat, word };
+        const ScanKey key{ pat, word, lineCap };
         const auto held = std::find_if( held_.begin(), held_.end(), [ & ]( const HeldScan& e ) { return e.key == key; } );
         if( held != held_.end() )
         {
@@ -1770,14 +1867,16 @@ public:
             held->asked = true;
             return keepOrHandOver( held );
         }
-        std::vector<std::string> todo{ pat };
-        std::vector<char>        todoWord{ char( word ) };
+        std::vector<std::string>   todo{ pat };
+        std::vector<char>          todoWord{ char( word ) };
+        std::vector<std::uint32_t> todoCap{ lineCap };
         for( ScanKey& p : pending_ )
         {
             if( !( p == key ) )
             {
                 todo.push_back( std::move( p.pattern ) );
                 todoWord.push_back( char( p.word ) );
+                todoCap.push_back( p.lineCap );
             }
         }
         pending_.clear();
@@ -1786,13 +1885,16 @@ public:
             known_.push_back( key );
         }
         const bool anyWord = std::find( todoWord.begin(), todoWord.end(), char( 1 ) ) != todoWord.end();   // none: the scan it always was
+        const bool anyCap  = std::ranges::any_of( todoCap, []( std::uint32_t c ) { return c != 0; } );
         std::vector<GrepCollection> got = grepCollectEach( ing_, todo, /*regex=*/false, /*noPrefilter=*/false, stackBytes,
-                                                           anyWord ? std::span<const char>( todoWord ) : std::span<const char>() );
+                                                           anyWord ? std::span<const char>( todoWord ) : std::span<const char>(),
+                                                           anyCap ? std::span<const std::uint32_t>( todoCap ) : std::span<const std::uint32_t>() );
         ++reads_;
         unasked_ += todo.size() - 1;
+        saturated_ += std::size_t( std::ranges::count_if( got, []( const GrepCollection& c ) { return c.saturated; } ) );
         for( std::size_t k = 1; k < todo.size(); ++k )
         {
-            held_.push_back( HeldScan{ ScanKey{ std::move( todo[k] ), todoWord[k] != 0 }, std::move( got[k] ), false } );
+            held_.push_back( HeldScan{ ScanKey{ std::move( todo[k] ), todoWord[k] != 0, todoCap[k] }, std::move( got[k] ), false } );
         }
         held_.push_back( HeldScan{ key, std::move( got[0] ), true } );
         return keepOrHandOver( held_.end() - 1 );
@@ -1804,8 +1906,9 @@ private:
     // second read of the corpus costs time.
     struct ScanKey
     {
-        std::string pattern;
-        bool        word = false;   // word-bounded (grepCollectEach `wordBounded`)
+        std::string   pattern;
+        bool          word    = false;   // word-bounded (grepCollectEach `wordBounded`)
+        std::uint32_t lineCap = 0;       // EARLY-STOP: a capped collection answers only an asker with the same cap
         bool operator==( const ScanKey& ) const = default;
     };
     struct HeldScan
@@ -1828,12 +1931,12 @@ private:
     }
 
     // an expectation already scanned, held or pending is not added twice (an empty one is never scanned: no caller asks for it)
-    void expect( std::vector<std::string> expected ) { expectKeys( std::move( expected ), false ); }
-    void expectKeys( std::vector<std::string> expected, bool word )
+    void expect( std::vector<std::string> expected ) { expectKeys( std::move( expected ), false, 0 ); }
+    void expectKeys( std::vector<std::string> expected, bool word, std::uint32_t lineCap )
     {
         for( std::string& p : expected )
         {
-            ScanKey key{ std::move( p ), word };
+            ScanKey key{ std::move( p ), word, lineCap };
             if( !key.pattern.empty() && std::find( known_.begin(), known_.end(), key ) == known_.end() )
             {
                 known_.push_back( key );
@@ -1848,7 +1951,7 @@ private:
     std::vector<ScanKey>                                known_;     // every pattern expected or asked so far
     std::vector<ScanKey>                                pending_;   // expected, not read yet
     std::vector<HeldScan>                               held_;      // read: expected and not asked yet, or asked and small
-    std::size_t                                         asks_ = 0, reads_ = 0, unasked_ = 0;
+    std::size_t                                         asks_ = 0, reads_ = 0, unasked_ = 0, saturated_ = 0;
 };
 
 // The literal or --regex scan of `pat` over every indexed file, in TIER-then-path order (grepCollectEach, one pattern). A literal scan
