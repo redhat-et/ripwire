@@ -19,7 +19,7 @@ Entries for the next release are files under [`changelog.d/`](changelog.d/README
 stays this one paragraph. At release, the step in CONTRIBUTING.md ("Cutting a release") folds the files in
 under the new version's heading.
 
-## [0.7.2] — 2026-12-14
+## [0.7.2] — 2026-12-12
 
 **ripwire 0.7.2 is much faster on large repositories at the calls that used to rebuild.** On openclaw (66k files), a `--callers` right after a `--for` now reuses the warm snapshot instead of rebuilding it: 5.8 s of CPU instead of 34.4 s (-83 %), peak 1,134 MiB instead of 1,808 MiB. A `--for` under a different PATH is a hit too: 12.6 s instead of 41.6 s (-70 %). `--html` (28.8 s to 4.6 s), `--communities` (26.0 s to 3.9 s) and `--plan-lanes` (61.5 s to 15.0 s) fall by 76-85 %. On vllm, a `--callers` right after a `--for` takes 0.7 s instead of 7.8 s, and a cold `--for` peaks at 1,002 MiB instead of 2,034 MiB. With vllm-omni indexed beside vllm, a repeated `--callers` takes 1.4-1.5 s of wall time instead of 10.6-12.2 s. A warm call that already had its snapshot (a repeated `--for` or graph verb) costs about what it did on 0.7.1. Times are CPU medians (user+sys) from one 0.7.1-against-0.7.2 run on an M2 Mac, taken before the `--for` ranking work below landed; that work leaves graph-verb answers byte-identical.
 
