@@ -2528,6 +2528,7 @@ inline TagsMatch readTagsMatch( const TagsFile& file, TagsSinks& sinks, TSQuery*
         {
             m.keywordHead = true;   // a predicate-only capture: roleOf ignores it, the definition keyword is its pattern's #any-of?
         }
+        m.implementor = capSv == "implementor" ? cap.node : m.implementor;   // slice 4d: a neutral auxiliary capture (roleOf ignores it)
 
         SymKind k = SymKind::Other;
         switch( roleOf( capSv, k ) )
@@ -2559,12 +2560,6 @@ inline TagsMatch readTagsMatch( const TagsFile& file, TagsSinks& sinks, TSQuery*
             break;
 
             case CapRole::Ignore:
-            {
-                if( capSv == "implementor" )
-                {
-                    m.implementor = cap.node;   // slice 4d: a neutral auxiliary capture, read by specialReferenceFate's base arm
-                }
-            }
             break;
 
             case CapRole::Import:
@@ -3478,6 +3473,24 @@ inline bool isUnboundRaiseCapture( const TagsFile& file, const TagsMatch& m )
     return m.refCap == "reference.raise" && !pyRaiseNamesModuleBinding( file.root, m.name.node, file.src, file.pyRaiseMemo );
 }
 
+// #446: a @reference.base capture is a base-clause type on the class-def path — queries/<lang>/tags.scm names the clause's
+// type node, so the capture IS the language gate. The clause's parent is the class node (emitBaseRef's `self`), the same
+// pairing the captureBases walk passed; C++ is the first language on this capture.
+// Slice 4d (#489): a match that also carries @implementor is an implementation written as a SIBLING of its type (Rust
+// `impl Trait for Type`): @name is the trait and @implementor the implementing type. The capture's presence selects that
+// reading, so no Lang:: test is spent here; the reader is Rust's (ingest_relations.h emitCapturedRustImplBase), which takes
+// the language from this call site and EXPECTS Rust, the capture's only emitter today. A second language with sibling
+// implementations adds its own reader and dispatch here.
+inline void emitCapturedBase( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m )
+{
+    if( !ts_node_is_null( m.implementor ) )
+    {
+        emitCapturedRustImplBase( m.name.node, m.implementor, file.fileId, file.le.lang, file.src, sinks.refs );
+        return;
+    }
+    emitBaseRef( m.name.node, file.fileId, file.le.lang, file.src, sinks.refs, parentOf( m.roleNode ) );
+}
+
 // The reference captures that are not a plain use-site, each ending the match: an element access names its receiver class's
 // subscript operator, a Ruby mixin and a base-clause type are base edges (Emitted); a C++ cast keyword, an intrinsic JSX tag and a
 // using-DIRECTIVE are no reference at all (Drop). Keep: a plain use-site.
@@ -3529,23 +3542,10 @@ inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks,
         emitCapturedRubyMixinBase( m.roleNode, m.name.node, file.fileId, lang, file.src, sinks.refs );
         return CaptureFate::Emitted;
     }
-    // #446: a @reference.base capture is a base-clause type on the class-def path —
-    // queries/<lang>/tags.scm names the clause's type node, so the capture IS the language
-    // gate. The clause's parent is the class node (emitBaseRef's `self`), the same pairing
-    // the captureBases walk passed; C++ is the first language on this capture.
-    // Slice 4d (#489): a match that also carries @implementor is an implementation written as a SIBLING of its type
-    // (Rust `impl Trait for Type`): @name is the trait and @implementor the implementing type. The capture's presence
-    // selects that reading, so no Lang:: test is spent here; the reader is Rust's (ingest_relations.h
-    // emitCapturedRustImplBase), which takes the language from this call site and EXPECTS Rust, the capture's only
-    // emitter today. A second language with sibling implementations adds its own reader and dispatch here.
+    // #446 / slice 4d: a base relation read from a capture (emitCapturedBase).
     if( m.refCap == "reference.base" )
     {
-        if( !ts_node_is_null( m.implementor ) )
-        {
-            emitCapturedRustImplBase( m.name.node, m.implementor, file.fileId, lang, file.src, sinks.refs );
-            return CaptureFate::Emitted;
-        }
-        emitBaseRef( m.name.node, file.fileId, lang, file.src, sinks.refs, parentOf( m.roleNode ) );
+        emitCapturedBase( file, sinks, m );
         return CaptureFate::Emitted;
     }
     return CaptureFate::Keep;
