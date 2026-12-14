@@ -355,7 +355,7 @@ struct TokenSites
     const Token*                                       tok   = nullptr;
     std::vector<std::pair<std::string, std::uint32_t>> sites;
     bool                                               codeName = false;   // a plain word the index uses as a name (rule 3)
-    bool                                               overCap  = false;   // the index scan stopped past kMaxSitesPerTok lines (EARLY-STOP)
+    bool                                               overCap  = false;   // dropped by rule 3 on the scan alone (indexedSites says when)
     bool                                               floor    = false;   // a file it may occur in went unread: n= is a floor (rule 6)
 
     enum class DisclosureWhy : std::uint8_t
@@ -393,11 +393,18 @@ namespace detail
 {
 // The indexed files' sites of one token (the scan already kept only whole-word ones for a word-bounded token), one per line; stops
 // one past the cap (the token is then skipped).
+// A whole-word token is dropped outright (`overCap`) when its scan saturated (EARLY-STOP: more than kMaxSitesPerTok lines) OR reached
+// the collection budget (kGrepCollectionBudget occurrences). The budget one keeps the capped scan's answer equal to the uncapped
+// scan's: the cap counts lines over EVERY occurrence, the budget keeps only a rank-order prefix of them, so a word packed densely
+// into its first files could pass the cap while its budget prefix holds 20 lines. Dropped on either bit, both scans agree: a
+// saturated word has more than the cap's lines, so the uncapped scan either counts them or reaches the budget; one that did not
+// saturate was read in every file, so its collection, budget bit included, is the uncapped one. A word with that many occurrences
+// is not a lead. A substring token's scan is uncapped (shared with the literal block): its budget only makes n= a floor.
 inline void indexedSites( const IngestResult& ing, const GrepCollection& found, std::string_view rootPrefix, TokenSites& ts )
 {
-    if( found.saturated )
+    if( found.saturated || ( ts.tok->wholeWord && found.isBudgetReached ) )
     {
-        ts.overCap = true;   // more than kMaxSitesPerTok lines: rule 3 drops it, whatever else the scan or the aux pass finds
+        ts.overCap = true;   // rule 3 drops it, whatever else the scan or the aux pass finds
         return;
     }
     if( !found.cleanScan() )
