@@ -87,6 +87,15 @@ export RIPWIRE_GIT_WALK_COMMITS="${RIPWIRE_GIT_WALK_COMMITS:-200000}"
 #
 # Why the cap line above stays: a cap BELOW the history silently empties `churn=`, measured at 5,000 on this repo, and the
 # guard below is what stops that going unnoticed. It guards a hazard; it never fixed the flake.
+#
+# AND THE CLOCK CUT CANNOT BE REPRODUCED LOCALLY, SO NO LOCAL CHECK CAN CONFIRM THIS CHANGE. The seconds budget is an
+# integer and 0 already means no limit, so the smallest value that could cut, 1, does not -- and this repository's ~10 K
+# commits walk in under a second on a dev machine anyway, so no local run ever discloses the cut. Two byte-identical
+# local runs are therefore CONSISTENT WITH this fix and equally consistent with its absence; they are not evidence
+# either way. The evidence is a CI pair disclosing `history_unread=1 ... after the newest N commits` at DIFFERING N,
+# with the commit cap already in force. (The env plumbing alone IS checkable locally: RIPWIRE_GIT_WALK_COMMITS=100 does
+# disclose a cut, and both budgets are read by the same gitWalkBudgetValue.) Two sessions in a row drew the wrong
+# conclusion from a passing local or single-run check here; the defect only exists under load.
 export RIPWIRE_GIT_WALK_SECONDS="${RIPWIRE_GIT_WALK_SECONDS:-0}"
 if _xplat_commits="$( git rev-list --count HEAD 2>/dev/null )" && [ -n "$_xplat_commits" ]; then
     if [ "$RIPWIRE_GIT_WALK_COMMITS" -le "$_xplat_commits" ]; then
