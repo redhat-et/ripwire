@@ -428,7 +428,13 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 388;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 394;          // bump on any grammar/.scm/extraction change
+                                                      // 394 = 2026-12-14, slice 4d (#489; PLACEHOLDER above 388 — 390-393 are held by in-flight work,
+                                                      //   maintainers set the final number at merge; rich file tag 395): Rust `impl Trait for Type` is read
+                                                      //   through a queries/rust/tags.scm @reference.base capture with @implementor (ingest_relations.h
+                                                      //   emitCapturedRustImplBase) instead of the side-stream visitor rustImplVisitNode, which is deleted.
+                                                      //   The inherit reference's fields are byte-identical; the extraction path moved, so the number does.
+                                                      //   kCacheVersion unchanged (64).
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
                                                       //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
                                                       //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —
