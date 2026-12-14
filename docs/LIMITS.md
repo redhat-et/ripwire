@@ -1279,7 +1279,7 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
-| `kSideDepthStd` | `256` | INDEXING | FFI / routes / bindings — their own guard |
+| `kSideDepthStd` | `256` | INDEXING | FFI / routes / bindings / type aliases — their own guard |
 | `kSideDepthUses` | `512` | INDEXING | value-uses — twice the others, as it always was |
 
 ### `src/ingest_valuerefs.h`
