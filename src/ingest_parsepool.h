@@ -1267,12 +1267,22 @@ inline constexpr std::uint64_t kParseWorkerFixedBytes = 1024ull * 1024ull;
 // 2 s more for +8% peak (the growth lands in the graph phase, after the pool joined: allocator caches, not parse trees). So
 // the ceiling is two thirds of the cores, and never under the 8 the M2 sweep measured: 8 on that 10-core M2 (two thirds is
 // 6), 12 on the 18-core M5. RIPWIRE_PARSE_THREADS still asks for fewer.
+//
+// And never over kMaxParseWorkers, the most the knob may ask for: the memory projection (parsePoolSizing's costOf) sums the
+// sizes parsedFirstBytes collects, at most kMaxParseWorkers + 1 of them (the bound and choosePoolWorkers' one-worker
+// lookahead). A ceiling past that on a many-core host (341 on 512 cores) would size workers the projection never charged.
 inline constexpr std::size_t kParseWorkerCeilingFloor = 8;
+
+constexpr std::size_t parseWorkerCeilingFor( std::size_t cores ) noexcept
+{
+    return std::clamp( cores * 2 / 3, kParseWorkerCeilingFloor, std::size_t( kMaxParseWorkers ) );
+}
+static_assert( parseWorkerCeilingFor( 1 ) == 8 && parseWorkerCeilingFor( 10 ) == 8 && parseWorkerCeilingFor( 18 ) == 12, "the M2 and M5 ceilings" );
+static_assert( parseWorkerCeilingFor( 384 ) == 256 && parseWorkerCeilingFor( 512 ) == kMaxParseWorkers, "a many-core ceiling stops at the knob's maximum" );
 
 inline std::size_t parseWorkerCeiling() noexcept
 {
-    const std::size_t cores = std::max( std::thread::hardware_concurrency(), 1u );
-    return std::max( kParseWorkerCeilingFloor, cores * 2 / 3 );
+    return parseWorkerCeilingFor( std::max( std::thread::hardware_concurrency(), 1u ) );
 }
 
 struct ParsePoolSizing
