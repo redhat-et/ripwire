@@ -1243,6 +1243,7 @@ Discloses: **none**
 | `kCapPerThread` | `256` | — | — |
 | `kMaxParseWorkers` | `256` | — | — |
 | `kMaxPendingParsedFiles` | `4` | — | — |
+| `kParseWorkerCeilingFloor` | `8` | — | — |
 
 ### `src/ingest_relations.h`
 
