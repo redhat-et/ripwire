@@ -1330,8 +1330,9 @@ inline PathBridge pathBridge( const IngestResult& ing, const Graph& g, std::span
     // Known limit: within one layer a symbol is claimed by the FIRST chain to meet it (composable seeds sort first, but a mixed chain at a
     // shallower BFS depth still wins), so a composable chain through that symbol may lose its third crossing: a bridge is lost, never a wrong one.
     // a chain may not route THROUGH a de-prioritized symbol — a test, bench, demo or generated file, a minified bundle, or (since
-    // train 31's head round-robin lane) a .d.ts / .pyi declaration twin whose package ships its implementation (filter.h's rank
-    // tiers: any multiplier below 1) — only start or end at one: the runtime path a reader asks for runs through the code itself
+    // train 31's head round-robin lane) a .d.ts / .pyi declaration twin whose package ships its implementation, or (sprint073 r3) a
+    // file under a root-level vendored directory (filter.h's rank tiers: any multiplier below 1) — only start or end at one: the
+    // runtime path a reader asks for runs through the code itself
     const std::vector<float>   tierMul = rankTierSymbolMultipliers( ing );
     const auto                 routable = [ & ]( NodeId v ) { return isDst[v] != 0 || tierMul[v] >= 1.f; };
     for( const NodeId t : dstDefs )

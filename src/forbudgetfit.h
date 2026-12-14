@@ -1032,6 +1032,22 @@ inline std::size_t forHeldBlocksPrice( std::string_view answer )
     const std::vector<budgetfit_detail::Child> top = rootAt == std::string_view::npos ? std::vector<budgetfit_detail::Child>{} : budgetfit_detail::childrenOf( answer, rootAt, close );
     return close == std::string_view::npos ? 0 : budgetfit_detail::heldBlocksPrice( answer, top );
 }
+// The BYTES of those held blocks, each with its legend (heldLegendAt): printed outside est_tokens, so a page re-priced from its own
+// bytes leaves them out as the answer's price does (forbodyptr.h: the whole answer's <syms> was charged ~200 tokens it never paid,
+// bodypointercheck (B12)). 0 when no root closes.
+inline std::size_t forHeldBlocksBytes( std::string_view answer )
+{
+    const std::size_t rootAt = answer.find( "<ctx " );
+    std::size_t       close  = std::string_view::npos;
+    const std::vector<budgetfit_detail::Child> top = rootAt == std::string_view::npos ? std::vector<budgetfit_detail::Child>{} : budgetfit_detail::childrenOf( answer, rootAt, close );
+    std::size_t bytes = 0;
+    for( const budgetfit_detail::Child& c : top )
+    {
+        const bool held = std::find( std::begin( kForHeldBlocks ), std::end( kForHeldBlocks ), c.name ) != std::end( kForHeldBlocks );
+        bytes += held && close != std::string_view::npos ? c.end - budgetfit_detail::heldLegendAt( answer, c ) : 0;
+    }
+    return bytes;
+}
 
 // What fitting U to a budget came to: the answer to print, or the call for the re-render that holds kForHeldBlocks.
 struct ForBudgetFitResult

@@ -115,6 +115,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
 #include "siblift.h"               // r4 EXPERIMENT: env-gated same-directory sibling lift (inert by default)
 #include "filepool.h"              // r5 EXPERIMENT: env-gated file-level evidence pooling (inert by default)
 #include "expand.h"                // r6 EXPERIMENT: env-gated structural expansion from top-ranked files (inert by default)
+#include "forgraphpull.h"          // GRAPH PULL: files coupled to the top-ranked files by call edges get a bounded raise
 #include "tracein.h"               // L2: --from-trace=FILE — table-driven stack-trace/sanitizer/compiler frame extraction
 #include "clones.h"
 #include "skillscan.h"
@@ -2032,7 +2033,7 @@ int runDefaultMap( const MainDispatch& d )
         // before the map, mirroring how --adaptive on --query surfaces its cut.
         // §P4 tier de-prioritization — same query-independent multiplier as --for's computeLensRanking
         // (filter.h): --query is a ranking lens too. --recall (docs lane) deliberately does NOT take this.
-        const std::vector<float> tierMul = rankTierSymbolMultipliers( ing );
+        const std::vector<float> tierMul = rankTierSymbolMultipliersForTask( ing, /*demoteDocTier=*/false, cfg.query );   // the vendored tier's task-named exemption reads the query
         if( !cfg.noRoute )
         {
             const RouteChoice rc = chooseForRanker( ing, cfg.query );

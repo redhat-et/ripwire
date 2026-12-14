@@ -6,7 +6,10 @@
 #include "outputceiling.h"   // CL1: kOutputCeilingChars — the --page-bytes=0 size line; X2 3a: inlineCapBytes
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "infra/sortutil.h"   // sortUnique
+#include "querytemplate.h" // QUERY-TEMPLATE: a pasted issue's tracker form is cut from the task before it is ranked
 #include "forliteral.h" // MF1-LIT: a task naming a literal gets its byte-exact sites and owner bodies, appended
+#include "forrowsignal.h" // ROW-SIGNAL SLOT SWAP: class/data/weak rows in the top 10 yield to the top files' query-named functions
+#include "forliteralrank.h" // LITERAL-SITE / TRACE-FRAME / LINE-ANCHOR lifts: a quoted message's owner, a pasted frame, a linked line, in the ranking
 #include "forqsites.h"  // θ11 (default on, RIPWIRE_THETA11=0 off): the question's own sites, inside page 1's root
 #include "forpage.h"    // L-W: the --for --limit=N file page, coverage=, the thin rule and the widening next=
 #include "foranswerfirst.h" // ITEM R: a finished --for answer serves its ANSWER first (a permutation)
@@ -23,6 +26,10 @@
 #include "forbudgetfit.h" // TOKEN-BUDGET-MONOTONE: a budget sheds the unbudgeted answer, it never re-decides its posture
 #include "forowner.h"   // the question's owner (owner-hop's found set) and the one owner body of an explanatory question
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
+#include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
+#include "fordefdecl.h" // DEFINITION INHERITS DECLARATION: a C-family definition takes its twin header declaration's score (RIPWIRE_DEFDECL=0 off)
+#include "formultigold.h" // MULTI-GOLD: a top file with several close definitions leads the list with them (RIPWIRE_MULTIGOLD)
+#include "forclassrows.h"   // CLASS ROWS: a container row in the head yields its slot (RIPWIRE_CLASSROWS, off by default)
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
 #include "formembers.h" // member-names: mem= on the shown owner rows of a compact-route answer
 #include "forslots.h"   // FOR-SLOTS: slots= on the shown initializer rows of a compact-route answer
@@ -41,6 +48,7 @@
 #include "forselfhook.h"      // lane self-hook: a served Python override names where its base classes reach it through self
 #include "forcallerhop.h"   // mf1-nx: a name-exact answer about ONE function carries that function's callers
 #include "subjectanchor.h"  // SUBJECT-ANCHOR: the symbol a descriptive subject names is the anchor, not the words around it
+#include "rankfusion.h"     // NAME-PROSE FUSION: a long task's code-like tokens, name-exact scored and blended into the prose score
 #include "regindex.h"       // registrar: <reg> rows joining a registry key to its registrations
 #include "forbindhop.h"     // BIND-HOP: <bind> rows naming the other side of a cross-language binding the question names
 #include "epmanifest.h"     // ep-manifest: the manifest entry-point groups that register a shown row
@@ -53,6 +61,8 @@
 #include "foraliashop.h"    // XF-ALIAS-HOP: an alias row the task names, followed to what it names
 #include "forfilepage.h"    // FOR-FILE-ANCHOR (#466): the named file's page when the subject IS a file
 #include "forunused.h"      // UNUSED-IN-FILE: the public-def table when the subject asks what is unused in a named file
+#include "forltrrerank.h" // LTR-RERANK: the learned tree table reorders the ranked head of an issue-sized routed task (RIPWIRE_LTR=0 off)
+#include "forltrfeatures.h" // LTR-FEATURE-DUMP: RIPWIRE_LTR_FEATURES=<dir>/, the learned reranker's feature vector per candidate (dev only)
 #include "forrowfeatures.h" // ROW-FEATURE-DUMP: RIPWIRE_ROW_FEATURES=<path>, the ranker's per-row internals beside the answer's placement (dev only)
 #include "memstats.h"       // FOR-SCAN-ONCE: RIPWIRE_STATS gates the [scan] line (literal asks, corpus reads)
 #include <algorithm>         // std::ranges::find: the ep manifest re-picked from the rows <sigs> emits
@@ -90,6 +100,13 @@ namespace
 // inlined branch-and-format blocks measurably worsened computeLensRanking's own complexity
 // (--quality-delta, 2026-09-10) for no reason the format text itself needs — the branch belongs beside the
 // mechanism it discloses, not beside the other three unrelated boosts it happens to run next to.
+// " [<head> N symbol(s) in M <fileNoun>(s)<tail>]" — the one header-note shape of a lift that raised symbols across files (the sibling
+// lift and the graph pull share it; each caller names its own mechanism in `head` and `tail`).
+inline std::string liftedSymbolsNote( std::string_view head, std::uint32_t symbols, std::uint32_t files, std::string_view fileNoun, std::string_view tail )
+{
+    return std::format( " [{} {} symbol{} in {} {}{}{}]", head, symbols, symbols == 1 ? "" : "s", files, fileNoun, files == 1 ? "" : "s", tail );
+}
+
 inline std::string applySiblingLiftNoted( const rw::IngestResult& ing, std::vector<float>& lensRank, std::size_t sibSeed, std::size_t sibPer )
 {
     rw::SibliftLiftInfo liftInfo;
@@ -97,11 +114,94 @@ inline std::string applySiblingLiftNoted( const rw::IngestResult& ing, std::vect
     {
         return {};
     }
-    char nb[ 180 ];
-    rw::formatTo( nb, sizeof( nb ), " [sibling lift: promoted {} symbol{} in {} same-directory file{} of the top-ranked files (RIPWIRE_SIBLIFT={},{})]",
-                   liftInfo.symbolCount, liftInfo.symbolCount == 1 ? "" : "s",
-                   liftInfo.fileCount, liftInfo.fileCount == 1 ? "" : "s", sibSeed, sibPer );
-    return nb;
+    return liftedSymbolsNote( "sibling lift: promoted", liftInfo.symbolCount, liftInfo.fileCount, "same-directory file",
+                              std::format( " of the top-ranked files (RIPWIRE_SIBLIFT={},{})", sibSeed, sibPer ) );
+}
+
+// GRAPH PULL (forgraphpull.h): a file the call graph couples to the top-ranked files gets a bounded raise of the lexical score it already
+// has, never above the files that pulled it — and the header note for what it raised ("" when it raised nothing).
+inline std::string applyGraphPullNoted( const rw::IngestResult& ing, const rw::Graph& g, std::vector<float>& lensRank )
+{
+    const std::optional<rw::GraphPullParams> pull = rw::graphPullParams();
+    if( !pull )
+    {
+        return {};
+    }
+    rw::GraphPullInfo info;
+    const bool        raised = rw::applyGraphPull( ing, g, lensRank, *pull, &info );
+    rw::rowFeaturesStage( rw::RowStage::GraphPull, lensRank );
+    return raised ? liftedSymbolsNote( "graph pull:", info.symbolCount, info.fileCount, "file",
+                                       " raised for call edges to the top-ranked files, none above those files" )
+                  : std::string{};
+}
+
+// The routed ranking passes a long pasted task can arm (each header names its own knob). Every one but the file prior reads scores
+// below the top-K, so any of them armed makes the lexical pass exhaustive (no H2 MaxScore pruning: a pruned score is not the symbol's).
+struct RoutedRankPasses
+{
+    rw::NameProseFusion                 fusion;            // NAME-PROSE FUSION (rankfusion.h): the prose route, a long task spelling code-like tokens
+    rw::InFileLiftParams                inFile;            // FN-IN-FILE (forinfile.h): the top files' next definitions (off by default)
+    rw::ClassMemberParams               clsMembers;        // FN-IN-FILE (forinfile.h): a top type row's member functions
+    bool                                graphPull = false; // GRAPH PULL (forgraphpull.h)
+    bool                                defDecl   = false; // DEFINITION INHERITS DECLARATION (fordefdecl.h): the prose route
+    std::pair<std::size_t, std::size_t> filePrior { 0, 0 };   // FILE-EVIDENCE PRIOR (filepool.h): the prose route; {0,0} = off
+
+    bool needsFullDistribution() const noexcept { return inFile.files > 0 || clsMembers.seeds > 0 || fusion.on() || graphPull || defDecl; }
+};
+
+inline RoutedRankPasses routedRankPassesFor( bool routeOn, bool proseRoute, std::string_view task )
+{
+    RoutedRankPasses p;
+    if( !routeOn )
+    {
+        return p;
+    }
+    if( proseRoute )
+    {
+        p.fusion    = rw::nameProseFusionFor( task );
+        p.filePrior = rw::filePriorParams();
+        p.defDecl   = rw::defDeclOn();
+    }
+    p.inFile     = rw::inFileParams();
+    p.clsMembers = rw::classMemberParams();
+    p.graphPull  = rw::graphPullOn();
+    return p;
+}
+
+// NAME-PROSE FUSION (rankfusion.h) on the scored rank: the two extra views fused by reciprocal rank, then the name evidence blended in.
+// Returns the disclosure note ("" when nothing was fused), which the caller appends beside the mention anchor's own.
+inline std::string applyFusionNoted( const rw::IngestResult& ing, const rw::Graph& g, const rw::NameProseFusion& fusion, const std::vector<float>& tierMul,
+                                     const std::vector<char>* statsOutPtr, std::vector<float>& lensRank )
+{
+    std::uint32_t leadFused = 0;
+    if( fusion.viewsOn() )
+    {
+        const auto viewScores = [ & ]( std::string_view view )
+        {
+            return view.empty() ? std::vector<float>{}
+                                : rw::lexicalScoresTiered( ing, g.outOff, g.outTargets, view, /*pruneTopK=*/0, nullptr, &tierMul, 0, rw::kForBasenameFieldW, {}, nullptr, statsOutPtr );
+        };
+        leadFused = rw::applyViewFusion( lensRank, viewScores( fusion.noStopTask ), viewScores( fusion.lead ), fusion.rrfK, fusion.leadWeight );
+    }
+    const std::uint32_t nameFused = rw::applyNameProseFusion( ing, fusion, &tierMul, lensRank );
+    return ( leadFused > 0 || nameFused > 0 ) ? rw::nameProseFusionNote( leadFused, nameFused ) : std::string{};
+}
+
+// FN-IN-FILE (forinfile.h): a top type row's member functions land directly below it, then each of the top-ranked files raises its next
+// best-matching definitions to a short slot ladder below its own best row. File order is unchanged by construction; a zero-score
+// definition never moves. Returns the two header notes.
+inline std::string applyMemberLaddersNoted( const rw::IngestResult& ing, std::vector<float>& lensRank, const RoutedRankPasses& p )
+{
+    std::string note;
+    if( p.clsMembers.seeds > 0 )
+    {
+        note += rw::classMemberLiftNote( rw::applyClassMemberLift( ing, lensRank, p.clsMembers ) );
+    }
+    if( p.inFile.files > 0 )
+    {
+        note += rw::inFileLiftNote( rw::applyInFileLift( ing, lensRank, p.inFile ) );
+    }
+    return note;
 }
 
 inline std::string applyStructuralExpansionNoted( const rw::IngestResult& ing, std::vector<float>& lensRank, std::size_t expSeeds, std::size_t expPer )
@@ -118,10 +218,13 @@ inline std::string applyStructuralExpansionNoted( const rw::IngestResult& ing, s
     return nb;
 }
 
-// Compute the lens rank for `task` exactly as the --for path does (all existing boosts: routing, --anchor,
-// the B8 mention anchor, the B3 opt-in co-change prior). Pure function of (d, task): reads d.cfg for the same
-// flags --for reads, so both callers get identical rankings for the same query + flags.
-// `compactCandidate` — the caller is --for in a posture that may serve the COMPACT bundle, whose <hops>
+}   // namespace — reopened below, after rw::computeLensRankingFor
+
+// THE lens ranking (declared in packtask.h): the routed ranker, every lift and routed pass, and the header note fragments each one
+// contributes. ONE implementation for every surface — the CLI --for/--pack-task/--plan-lanes reach it through computeLensRanking
+// (below, which fills `req` from the flags), the MCP for/explore verbs through mcpverbs.h mcpLensRequest — so the MCP verbs can never
+// again rank through a copy of a pipeline a later sprint grew (sprint073r2 MCP parity; gate test/mcplensparitycheck.sh).
+// `req.compactCandidate` — the caller is --for in a posture that may serve the COMPACT bundle, whose <hops>
 // section ORDERS a cut callee listing by this very rank vector. That makes it a FULL-DISTRIBUTION
 // consumer, like --adaptive and --anchor: a callee is not necessarily in the bundle's own top-K, so a
 // MaxScore-pruned score for it is not merely approximate, it is whatever the pruning left behind — and
@@ -130,23 +233,16 @@ inline std::string applyStructuralExpansionNoted( const rw::IngestResult& ing, s
 // which is the gate doing its job: pruning is contracted to be BYTE-NEUTRAL, not nearly so. Measured
 // cost of giving it up on this route: none detectable — 384.7 vs 378.2 ms on django, 283.2 vs 269.8 ms
 // on webpack, 159.3 vs 159.0 ms on this repo, exhaustive at or inside the noise of pruned every time.
-rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task, bool compactCandidate = false,
-                                    bool fullDistribution = false )   // deep-tail: the file-grain tail reads the WHOLE
-                                                                      //   positive-score distribution (its total= is a
-                                                                      //   real count, and its order runs far past the
-                                                                      //   head), so the --for bundle path forces
-                                                                      //   exhaustive scoring — the --adaptive/--anchor
-                                                                      //   rule, for the same reason. Callers with no
-                                                                      //   tail (pack-task, candidates) keep the H2
-                                                                      //   MaxScore pruning.
+rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph& g, std::string_view rawTask, const LensRankRequest& req )
 {
     using namespace rw;
-    const Config&                     cfg       = d.cfg;
-    const IngestResult&               ing       = d.ing;
-    const Graph&                      g         = d.g;
-    const std::string&                root      = d.root;
-    const bool                        multiRoot = d.multiRoot;
-    const std::vector<WorkspaceRoot>& ws        = d.ws;
+
+    // QUERY-TEMPLATE (querytemplate.h): a long pasted issue ranks on its problem text, not on its tracker form — the
+    // ticked checklist, the reporter-instruction comments and the version dump are cut before any ranker or anchor
+    // reads the task. Empty = the pass did not apply, and `task` is then the caller's own bytes. The SHAPE verdict
+    // below still reads rawTask: the checkboxes this pass removes are that classifier's evidence.
+    const std::string      templateStripped = querytemplate::stripBoilerplate( rawTask );
+    const std::string_view task             = querytemplate::taskAfterStrip( templateStripped, rawTask );
 
     // H2 (B0 r2): --for's consumers only read the top-K of this rank, so lexicalScores may skip symbols that
     // provably cannot enter that top-K (exact MaxScore pruning — emitted bytes identical). --adaptive/--anchor
@@ -154,28 +250,35 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     // The route decides the ranker AND (with compactCandidate) whether pruning may run at all, so it is
     // chosen ONCE here and reused below rather than classified twice — chooseForRanker is pure over
     // (ing, task), so hoisting it is byte-neutral by construction.
-    const bool        routeOn      = !cfg.noRoute;
-    // A flip trades the ranked map for the anchor's body AND its <callers>; test that the call prints both, not a list of flags.
-    // The auto-bodies bundle (autoBundleMode below), unpaged and at its own byte budgets, is the one posture that serves them:
-    // --signatures-only, --detail=N (bodies, no callers hop), --json, --format=columnar|candidates, the --limit/--offset file page and
-    // an explicit --token-budget or --pack-budget-bytes (a ceiling the single-anchor allowance never sees) each print one without the
-    // other, or may cut the body (subjectanchor.h flipServesBodyAndCallers)
-    const bool        servesBodies = cfg.detail == 0 && !cfg.signaturesOnly && !cfg.json && !cfg.columnar && !cfg.candidates && cfg.tokenBudget == 0
-                                     && cfg.pageLimit == 0 && cfg.pageOffset == 0 && cfg.packBudgetBytes == rw::Config{}.packBudgetBytes
-                                     && rw::forCallerHopOn();
-    SubjectRoute      subjectRoute = routeOn ? chooseSubjectRoute( ing, g, task, servesBodies ) : SubjectRoute{};
+    const bool        routeOn      = !req.noRoute;
+    SubjectRoute      subjectRoute = routeOn ? chooseSubjectRoute( ing, g, task, req.servesBodies ) : SubjectRoute{};
     const RouteChoice& rc          = subjectRoute.route;
     // SUBJECT-ANCHOR: the ranker and the mention anchor read the names alone when the words were dropped from the route
     const std::string_view rankTask = subjectRoute.rankQuery.empty() ? task : std::string_view( subjectRoute.rankQuery );
-    const bool        compactRoute = routeOn && compactCandidate && rc.which == LexMode::SubtokenBody;
+    const bool        compactRoute = routeOn && req.compactCandidate && rc.which == LexMode::SubtokenBody;
+    // the fusion / member-ladder / graph-pull / file-prior passes (RoutedRankPasses): full-distribution consumers like --adaptive and --anchor
+    const RoutedRankPasses passes = routedRankPassesFor( routeOn, rc.which == LexMode::SubtokenBody, task );
+    // CLASS ROWS (forclassrows.h): reads replacements far below the head, so a full-distribution consumer. Subtoken+body route,
+    // long tasks only; ON by default (tail,10), RIPWIRE_CLASSROWS=0 turns it off.
+    const bool subtokenRoute = routeOn && rc.which == LexMode::SubtokenBody;   // the routed prose ranker: class rows and row signal read it
+    const rw::ClassRowsParams classRowsEnv = subtokenRoute ? rw::classRowsParams() : rw::ClassRowsParams{};
+    const rw::ClassRowsParams classRows    = task.size() >= classRowsEnv.minChars ? classRowsEnv : rw::ClassRowsParams{};
+    // MULTI-GOLD (formultigold.h) reads every row's lexical score in its window, so it scores exhaustively too.
+    const rw::MultiGoldParams multiGold = routeOn ? rw::multiGoldParams() : rw::MultiGoldParams{};
 
+    // LTR-RERANK (forltrrerank.h): the feature vector reads every row's score and term evidence (file pools, file coverage), as the
+    // training dump did, so a reranked call scores exhaustively; it also needs the stage scores, captured here when no dump armed them
+    const bool        ltrOn          = rw::ltrRerankApplies( routeOn, task );   // the template-stripped task, as every ranker reads it
+    const bool        ltrOwnsCapture = ltrOn && rw::ltrArmCapture();
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
-    if( !cfg.adaptive && !cfg.anchor && !compactRoute && !fullDistribution )
+    // ROW-SIGNAL SLOT SWAP reads the leading `window` rows' true scores (rows 41-50 sit past the pruned top-K), so it scores exhaustively too
+    const std::optional<rw::RowSignalParams> rowSignalEnv = subtokenRoute ? rw::rowSignalParams() : std::nullopt;
+    const std::optional<rw::RowSignalParams> rowSignal    = rowSignalEnv && task.size() >= rowSignalEnv->minChars ? rowSignalEnv : std::nullopt;
+    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn )
     {
-        forPruneK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
-                                   : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
-        if( forPruneK > 0 && !cfg.candidates )     // candidates bypasses the lens bundle → no lego set
+        forPruneK = req.pruneTopK;
+        if( forPruneK > 0 && req.pruneKeepsIfaces )     // candidates bypasses the lens bundle → no lego set
         {
             ifaceExact.assign( ing.symbols.size(), 0 );
             for( std::size_t i = 0; i < g.implementors.size() && i < ifaceExact.size(); ++i )
@@ -192,12 +295,12 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     // Query SHAPE (queryshape.h): a pasted trace / sanitizer report / compiler diagnostic, or a pasted
     // issue-template form. ROUTED PATH ONLY — route= is the one place this can be disclosed, so under
     // --no-route the classifier is not even asked and the ranking is byte-identical to what it always was.
-    const queryshape::Verdict shape = routeOn ? queryshape::classify( task ) : queryshape::Verdict{};
+    const queryshape::Verdict shape = routeOn ? queryshape::classify( rawTask ) : queryshape::Verdict{};
 
     // §P4 tier de-prioritization (filter.h): fixtures / present/ decks / generated captures score down,
     // folded INTO BM25 scoring (pruning-bound-safe) and BEFORE the B8 mention anchor — a fixture the task
     // literally NAMES is still lifted near the top. Plus, when a shape fired, the document tier.
-    const std::vector<float> tierMul = rankTierSymbolMultipliersShaped( ing, shape.fires() );
+    const std::vector<float> tierMul = rankTierSymbolMultipliersForTask( ing, shape.fires(), task );   // task: a vendored file it names keeps 1.0
     // Change logs and translations go LAST in the doc-mention lift below (filter.h docNoiseSymbolMultipliers), unless
     // the task asks about what those files hold. BM25 is untouched. Routed path only, like the shape.
     const std::vector<float> docNoiseMul = routeOn ? docNoiseSymbolMultipliers( ing, task ) : std::vector<float>{};
@@ -206,12 +309,13 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     std::vector<float>& lensRank = out.rank;
     const std::vector<char>  statsOut    = sphinxTxtStatsExclusion( ing, task );   // Sphinx .txt pages out of a code question's statistics
     const std::vector<char>* statsOutPtr = statsOut.empty() ? nullptr : &statsOut;
+    const bool nameExactRoute = rc.which == LexMode::NameExact;
     if( routeOn )
     {
-        lensRank      = ( rc.which == LexMode::NameExact ) ? lexicalScoresNameExactRanked( ing, rankTask, &tierMul )
+        lensRank      = nameExactRoute ? lexicalScoresNameExactRanked( ing, rankTask, &tierMul )
                                                            : lexicalScoresTiered( ing, g.outOff, g.outTargets, task, forPruneK, ifaceExactPtr, &tierMul,
                                                                                   0, kForBasenameFieldW, {}, &out.evidence, statsOutPtr );   // L-W: the term evidence rides out
-        if( rc.which == LexMode::NameExact )
+        if( nameExactRoute )
         {
             // L-W: the name-exact ranker scores WHOLE names, so the subtoken evidence coverage= and the file page
             // read comes from one exhaustive subtoken pass whose scores are discarded — pure lookups over the
@@ -241,6 +345,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     }
 
     rw::rowFeaturesLexical( lensRank, tierMul );   // ROW-FEATURE-DUMP: inert unless armed
+    const std::vector<float> multiGoldLex = multiGold.rows > 0 ? lensRank : std::vector<float>{};   // MULTI-GOLD's gate reads the routed score
 
     // input blow-up guard disclosure (lexical.h kMaxUniqueQueryTerms/dedupeQueryTerms): a task string with
     // more distinct terms than the cap allows still scores — on the terms it kept — rather than refusing, so
@@ -261,8 +366,19 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
         out.maxLexicalScore = maxScoreUndoingTier( lensRank, tierMul );
     }
 
+    // DEFINITION INHERITS DECLARATION (fordefdecl.h): after the R4 capture (the honesty signal reads the raw evidence) and before
+    // fusion and the mention anchor — it corrects which half of a C-family declaration/definition pair carries the evidence.
+    const rw::DefDeclInfo defDecl     = passes.defDecl ? rw::applyDefinitionInheritsDeclaration( ing, lensRank, &tierMul ) : rw::DefDeclInfo{};
+    const std::string     defDeclNote = defDecl.symbolCount == 0 ? std::string{}
+                                      : liftedSymbolsNote( "definition-declaration lift: raised", defDecl.symbolCount, defDecl.fileCount, "source file",
+                                                           " to just above the same-name declaration in the twin header (RIPWIRE_DEFDECL=0 turns it off)" );
+
+    // NAME-PROSE FUSION (rankfusion.h): after the R4 capture above (the honesty signal reads the prose evidence alone) and before
+    // the mention anchor, whose ceiling is then the fused top score.
+    const std::string fusionNote = applyFusionNoted( ing, g, passes.fusion, tierMul, statsOutPtr, lensRank );
+
     // --anchor (EXPERIMENTAL): lexically-anchored graph expansion (byte-identical without the flag).
-    if( cfg.anchor )
+    if( req.anchor )
     {
         lensRank = anchoredLexicalRank( g, lensRank );
     }
@@ -270,17 +386,18 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
 
     // B8 query-mention anchoring: lift a file / dotted module / Scope.symbol the task literally NAMES near the
     // top (inert — byte-identical — when the text names nothing indexed). Routed path only.
-    if( !cfg.noRoute && !cfg.noMentionBoost && !std::getenv( "RIPWIRE_NO_MENTION" ) )
+    std::vector<NodeId> namedSymbols;   // the task's directly named symbols: the file-evidence prior below never sinks them, class rows / row signal never yield them
+    if( !req.noRoute && !req.noMentionBoost && !std::getenv( "RIPWIRE_NO_MENTION" ) )
     {
         MentionBoostInfo mentionInfo;
-        if( applyMentionBoost( ing, rankTask, lensRank, &mentionInfo ) )
+        const bool       anchored = applyMentionBoost( ing, rankTask, lensRank, &mentionInfo, /*stemLift=*/rc.which == LexMode::SubtokenBody );
+        namedSymbols              = mentionInfo.namedSymbols;
+        if( anchored )
         {
-            char nb[ 220 ];
-            rw::formatTo( nb, sizeof( nb ), " [mention anchor: {} file{} + {} symbols named in the task, score lifted to within 5% of the top score; "
-                           "mention_anchored= on the root repeats this total]",
-                           mentionInfo.fileCount, mentionInfo.fileCount == 1 ? "" : "s", mentionInfo.symbolCount );
-            out.mentionNote  = nb;
-            out.anchorLifts  = mentionInfo.fileCount + mentionInfo.symbolCount;   // §A4f: the count the candidates root emits
+            // the file-evidence prior below runs after this pass and can move these rows: the note says so with its bound
+            const std::size_t priorPct = passes.filePrior.first > 0 ? passes.filePrior.second : 0;
+            out.mentionNote  = mentionAnchorNote( mentionInfo, priorPct, req.mentionRootAttr );
+            out.anchorLifts  = mentionInfo.total();   // §A4f: the count the candidates root emits — named + stem, as the note says
         }
         rw::rowFeaturesStage( rw::RowStage::Mention, lensRank );
         // Collected whether or not the anchor MOVED anything: a task whose named file fell outside the
@@ -293,8 +410,13 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
         }
         rw::rowFeaturesStage( rw::RowStage::FileSubject, lensRank );
     }
+    out.mentionNote += defDeclNote;  // disclosed beside the mention anchor's own note, as fusion's is
+    out.mentionNote += fusionNote;   // disclosed beside the mention anchor's own note
+    // LINE-ANCHOR + TRACE-FRAME + LITERAL-SITE lifts (forliteralrank.h applyTextAnchorLifts). Routed path only; inert (no scan, byte-identical)
+    // when the task links no line, pastes no frame and quotes no multi-word literal.
+    out.mentionNote += applyTextAnchorLifts( ing, task, lensRank, req.noRoute || req.noMentionBoost );
     // PATH-FROM-UPSTREAM (forgraphverb.h): `path from A to B` — a caller of A never outranks the path's own rows. Routed path only.
-    if( !cfg.noRoute )
+    if( !req.noRoute )
     {
         if( const std::uint32_t moved = applyPathFromUpstreamCut( ing, g, task, lensRank ); moved > 0 )
         {
@@ -303,10 +425,16 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
         rw::rowFeaturesStage( rw::RowStage::PathUpstream, lensRank );
     }
 
+    // GRAPH PULL (forgraphpull.h, applyGraphPullNoted). Routed path only; RIPWIRE_NO_GRAPH_PULL turns it off.
+    if( passes.graphPull )
+    {
+        out.mentionNote += applyGraphPullNoted( ing, g, lensRank );
+    }
+
     // r4 sibling lift (EXPERIMENTAL, pre-registered — bench/locbench/results/r4_siblift/PREREG.md): lift the
     // strongest query-relevant same-directory siblings of the top-ranked files into the slot ladder. INERT
     // (byte-identical) unless RIPWIRE_SIBLIFT="<seed>,<sib>" parses in range. Routed path only.
-    if( !cfg.noRoute )
+    if( !req.noRoute )
     {
         if( const auto [ sibSeed, sibPer ] = sibliftParams(); sibSeed > 0 )
         {
@@ -320,7 +448,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     // their single best symbol, so a file with five moderate hits can outrank one with a single sharp
     // one. Chooses no neighbour, which is the axis siblift failed on. INERT (byte-identical) unless
     // RIPWIRE_POOL="<K>,<blend*100>" parses in range. Routed path only.
-    if( !cfg.noRoute )
+    if( !req.noRoute )
     {
         if( const auto [ poolK, poolBlend ] = filePoolParams(); poolK > 0 )
         {
@@ -334,7 +462,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     // the top-ranked files. siblift had this seed with a same-directory edge; anchorhop had this edge
     // seeded from mention anchors; both were rejected. This is the untried diagonal, and the first
     // candidate that adds evidence the QUERY did not supply. INERT unless RIPWIRE_EXPAND="<S>,<N>".
-    if( !cfg.noRoute )
+    if( !req.noRoute )
     {
         if( const auto [ expSeeds, expPer ] = expandParams(); expSeeds > 0 )
         {
@@ -343,15 +471,18 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
         }
     }
 
+    out.mentionNote += applyMemberLaddersNoted( ing, lensRank, passes );   // FN-IN-FILE (forinfile.h)
+
     // B3 co-change prior boost (OPT-IN, EXPERIMENTAL): files that historically change WITH the top seeds get a
     // bounded secondary boost. Inert (byte-identical) without usable git history. Routed path only.
-    if( !cfg.noRoute && ( cfg.cochangeBoost || std::getenv( "RIPWIRE_COCHANGE" ) ) )
+    if( !req.noRoute && ( req.cochangeBoost || std::getenv( "RIPWIRE_COCHANGE" ) ) )
     {
         PROFILE_SCOPE_DESCRIBE( "main: co-change prior boost (mine + apply)" );
         std::vector<std::vector<std::uint32_t>> coSets;
         CommitWindowCensus coCensus;   // the kCoBoostMaxFilesPerCommit census (gitmine.h)
-        if( multiRoot )
+        if( req.multiRoot && req.ws != nullptr )
         {
+            const std::vector<WorkspaceRoot>& ws = *req.ws;
             for( std::uint32_t r = 0; r < ws.size(); ++r )
             {
                 if( !hasEnclosingGitRepo( ws[r].arg ) )
@@ -365,7 +496,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
                 }
             }
         }
-        else if( hasEnclosingGitRepo( root ) )
+        else if( const std::string root( req.root ); !req.multiRoot && hasEnclosingGitRepo( root ) )
         {
             coSets = gitRecentCommitFileSets( root, ing, kCoBoostCommitWindow, kCoBoostMaxFilesPerCommit, UINT32_MAX, &coCensus );
         }
@@ -391,7 +522,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
     // reuses g.mentions (the same doc<->code backtick edges `--mentions=SYM` already exposes) to lift docs
     // that discuss the query's top-resolved symbols, strictly below those symbols' own scores. Runs LAST
     // (after route/anchor/query-mention/co-change) so it reads the fully-resolved rank.
-    if( !cfg.noDocMention && !std::getenv( "RIPWIRE_NO_DOC_MENTION" ) )
+    if( !req.noDocMention && !std::getenv( "RIPWIRE_NO_DOC_MENTION" ) )
     {
         DocMentionBoostInfo docMentionInfo;
         if( applyDocMentionBoost( g, lensRank, &docMentionInfo, docNoiseMul ) )
@@ -406,7 +537,83 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view task
         absorbCapDisclosure( docMentionInfo.caps, out.capNote, out.capAttrs, out.capJson );
         rw::rowFeaturesStage( rw::RowStage::DocMention, lensRank );
     }
+
+    // sprint073 file-evidence prior (filepool.h applyFileEvidencePrior): a bounded file-level term added to
+    // every leading row, so a file with several moderate hits is not out-ranked by one sharp hit elsewhere.
+    // Runs LAST so it pools the fully-resolved scores. Conceptual (subtoken+body) route only; {0,0} is a no-op.
+    applyFileEvidencePrior( ing, lensRank, passes.filePrior.first, passes.filePrior.second, namedSymbols );
+    rw::rowFeaturesStage( rw::RowStage::FilePrior, lensRank );   // the dump's score = lex + every d_* lift, this one included
+    // MULTI-GOLD (formultigold.h): when the top file holds several definitions about as close to the task as anything, its next
+    // function rows lead the list directly below its best row. Last, so it reads the fully-resolved order. Routed path only; ON by default (RIPWIRE_MULTIGOLD=0 turns it off).
+    if( multiGold.rows > 0 && rw::multiGoldTaskLongEnough( task ) )
+    {
+        out.mentionNote += rw::multiGoldNote( rw::applyMultiGold( ing, multiGoldLex, lensRank, multiGold ), multiGold );
+    }
+    // CLASS ROWS (forclassrows.h): runs LAST, on the final order — a container row in the head yields its slot to a definition
+    // of the same file and stays in the answer just below the head; file order unchanged; disclosed in the note when it fires.
+    if( classRows.on() )
+    {
+        out.mentionNote += rw::classRowsNote( rw::applyClassRows( ing, lensRank, classRows, namedSymbols ), classRows );
+    }
+
+    // ROW-SIGNAL SLOT SWAP (forrowsignal.h): top-10 slots held by class/data rows, or by function rows of a weaker file whose name
+    // has no query word, go to the best function rows of the top files whose name has one. Runs LAST: it reads the final order.
+    // Conceptual route, tasks of rowSignal->minChars or more only; RIPWIRE_ROWSIGNAL=0 turns it off.
+    if( rowSignal )
+    {
+        out.mentionNote += rw::rowSignalNote( rw::applyRowSignalSwap( ing, out.evidence, lensRank, *rowSignal, namedSymbols ) );
+    }
+    // LTR-RERANK (forltrrerank.h): runs LAST, on the final order — the model was trained on exactly this order's features.
+    if( ltrOn )
+    {
+        out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, task, out.evidence, nameExactRoute, lensRank ) );
+    }
+    rw::ltrReleaseCapture( ltrOwnsCapture );
     return out;
+}
+
+namespace
+{
+
+// The CLI's request for the lens ranking: computeLensRankingFor under the flags --for reads. Pure function of (d, task), so every CLI
+// caller (--for, --pack-task, --plan-lanes) gets the same ranking for the same query + flags.
+rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawTask, bool compactCandidate = false,
+                                    bool fullDistribution = false )   // deep-tail: the file-grain tail reads the WHOLE
+                                                                      //   positive-score distribution (its total= is a
+                                                                      //   real count, and its order runs far past the
+                                                                      //   head), so the --for bundle path forces
+                                                                      //   exhaustive scoring — the --adaptive/--anchor
+                                                                      //   rule, for the same reason. Callers with no
+                                                                      //   tail (pack-task, candidates) keep the H2
+                                                                      //   MaxScore pruning.
+{
+    const rw::Config& cfg = d.cfg;
+    rw::LensRankRequest req;
+    req.noRoute        = cfg.noRoute;
+    req.noMentionBoost = cfg.noMentionBoost;
+    req.noDocMention   = cfg.noDocMention;
+    req.anchor         = cfg.anchor;
+    req.cochangeBoost  = cfg.cochangeBoost;
+    // A flip trades the ranked map for the anchor's body AND its <callers>; test that the call prints both, not a list of flags.
+    // The auto-bodies bundle (autoBundleMode below), unpaged and at its own byte budgets, is the one posture that serves them:
+    // --signatures-only, --detail=N (bodies, no callers hop), --json, --format=columnar|candidates, the --limit/--offset file page and
+    // an explicit --token-budget or --pack-budget-bytes (a ceiling the single-anchor allowance never sees) each print one without the
+    // other, or may cut the body (subjectanchor.h flipServesBodyAndCallers)
+    req.servesBodies     = cfg.detail == 0 && !cfg.signaturesOnly && !cfg.json && !cfg.columnar && !cfg.candidates && cfg.tokenBudget == 0
+                           && cfg.pageLimit == 0 && cfg.pageOffset == 0 && cfg.packBudgetBytes == rw::Config{}.packBudgetBytes
+                           && rw::forCallerHopOn();
+    req.compactCandidate = compactCandidate;
+    // H2: --adaptive/--anchor/a tail are full-distribution consumers; candidates prunes at its own --top-k and builds no lego set
+    if( !cfg.adaptive && !cfg.anchor && !fullDistribution )
+    {
+        req.pruneTopK = cfg.candidates ? ( cfg.topK > 0 ? std::size_t( cfg.topK ) : 0 )
+                                       : std::size_t( cfg.packTopN > 0 ? cfg.packTopN : 40 );
+    }
+    req.pruneKeepsIfaces = !cfg.candidates;
+    req.root             = d.root;
+    req.multiRoot        = d.multiRoot;
+    req.ws               = &d.ws;
+    return rw::computeLensRankingFor( d.ing, d.g, rawTask, req );
 }
 
 // §P8/§P12.2 — --adaptive used to silently no-op under --format=candidates: both candidates dispatch sites
@@ -1228,6 +1435,26 @@ inline std::string_view tailCodeFirstLegend( const ForLensHeaderParts& p, bool c
 inline constexpr std::string_view kForCompactLegendHdr =
     "; hdr p= of=: the named file's one same-dir same-stem decl/impl partner, listed first (a lookup)";
 
+// " [mention anchor: 1 file + 2 symbols named in the task, …; stem lift: 1 file + 2 symbols whose …; mention_anchored= …]"
+//   → " [mention anchor: 1 file + 2 symbols; stem lift: 1 file + 2 symbols; mention_anchored=]" (the stem part only when present;
+// mention.h mentionAnchorNote is the producer). An unknown shape passes through verbatim.
+inline std::string compactMentionAnchorNote( std::string_view note )
+{
+    const std::size_t cut = note.find( " named in the task" );
+    if( cut == std::string_view::npos )
+    {
+        return std::string( note );
+    }
+    std::string       out    = std::string( note.substr( 0, cut ) );
+    const std::size_t stemAt = note.find( "; stem lift: ", cut );
+    const std::size_t stemTo = stemAt == std::string_view::npos ? std::string_view::npos : note.find( " whose file name", stemAt );
+    if( stemTo != std::string_view::npos )
+    {
+        out += note.substr( stemAt, stemTo - stemAt );
+    }
+    return out + "; mention_anchored=]";
+}
+
 // The data notes in their compact spelling: the numbers stay, the sentence goes. Unknown shapes pass
 // through VERBATIM — a note this table does not know is never shortened into something it did not say.
 // ONE note (" [...]"); compactForNote below splits a channel that carries several.
@@ -1251,11 +1478,9 @@ inline std::string compactOneForNote( std::string_view note )
         }
         return std::string( note );
     }
-    // " [mention anchor: 1 file + 2 symbols named in the task, …; mention_anchored= …]" → " [mention anchor: 1 file + 2 symbols; mention_anchored=]"
     if( note.starts_with( " [mention anchor: " ) )
     {
-        const std::size_t cut = note.find( " named in the task" );
-        return cut == std::string_view::npos ? std::string( note ) : std::string( note.substr( 0, cut ) ) + "; mention_anchored=]";
+        return compactMentionAnchorNote( note );
     }
     // " [cochange boost: promoted N symbols in M files that historically …]" → " [cochange boost: promoted N symbols in M files]"
     if( note.starts_with( " [cochange boost: promoted " ) )
@@ -2917,6 +3142,7 @@ inline rw::HopValueRefs forHopValueRefs( const rw::IngestResult& ing, const std:
     return out;
 }
 inline std::string forGradeNextFlag( const rw::Config& cfg );   // the spelled --answer-grade= a continuation carries (defined below)
+inline std::string forSubjectNextFlag( const rw::Config& cfg );   // the spelled --qsubject= a continuation carries (defined below)
 // the hops cut's continuation (` next="--for=TASK"`) — one spelling for the marker and the partial-cut splice; a spelled
 // --answer-grade= rides it, as on every other continuation (CodeRabbit #968)
 inline std::string forHopsCutNextAttr( const rw::Config& cfg )
@@ -3301,6 +3527,7 @@ struct ForLensPassMode
 {
     std::string_view     forAtStamp;
     rw::ForAnswerLedger* ledger = nullptr; // TOKEN-BUDGET-MONOTONE: what the answer's est_tokens was converged from (runForLensFitted)
+    std::string_view     ltrDir;           // LTR-FEATURE-DUMP: the armed dump directory ("" = not armed; candidates posture only)
 };
 // the verb sections (verbs_navigate.h) come later in this translation unit; the --for block calls their CLI entry points
 std::optional<int> runPath( const MainDispatch& d );
@@ -3697,9 +3924,11 @@ inline int appendForFileSyms( const MainDispatch& d, CapturedForAnswer answer )
     const bool        held  = cfg.tokenBudget > 0 || cfg.maxTokens > 0;   // the demote passes' read (shapedForFileSymsAnswer)
     const bool        symsHeld = held || cfg.forHoldBudget > 0;            // the block's: the fitted re-render holds it too (kForHeldBlocks)
     std::string       cut;   // the answer with the head files' tail-row names <syms> prints cut (R-DEDUP: <syms> has priority), "" when none is
+    // the held block's next= re-asks this answer: the spelled report switches ride it as they ride every shed unit's (INVARIANTS I6)
+    const std::string heldFlags = forHeldNextFlags( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );
     std::string       syms  = rw::renderForFileSyms(
         d.ing, d.g, rw::FileSymsArgs{ .task = cfg.forTask, .answer = whole ? std::string_view( wholeCap->bytes ) : std::string_view(), .held = symsHeld,
-                                      .heldFlags = forHeldNextFlags( cfg ), .compactLegend = cfg.legend == "compact", .uncaptured = !whole, .answerOut = &cut,
+                                      .heldFlags = heldFlags, .compactLegend = cfg.legend == "compact", .uncaptured = !whole, .answerOut = &cut,
                                       .cutWhenHeld = !held } );
     const std::string  edited = whole ? shapedForFileSymsAnswer( d, wholeCap->bytes, std::move( cut ), syms, price, held ) : std::string();
     ledgerFollowsEdit( answer.ledger, cap, edited );
@@ -4004,6 +4233,14 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
 
         if( cfg.candidates )
         {
+            if( !mode.ltrDir.empty() )
+            {
+                const std::string      ltrStripped = querytemplate::stripBoilerplate( cfg.forTask );   // the features read the task the rankers read
+                const rw::LtrRows rows = rw::ltrFeatureRows( ing, d.g, rw::LtrInputs{ querytemplate::taskAfterStrip( ltrStripped, cfg.forTask ), lensRank, rw::rowFeatures(),
+                                                                                      lr.evidence, rw::isNameExactRouteTag( lr.routeTag ) } );
+                rw::writeLtrFeatures( std::string( mode.ltrDir ), cfg.forTask, cfg.cacheFile, ing, rows, flRootArg );
+                rw::rowFeatures() = rw::RowFeatureRecorder {};
+            }
             // §A4e/§A4f: the export carries the ranking's provenance — which ranker ran, how many mention
             // anchors moved it, and (the signal that used to be XML-comment-only) whether the whole ranking
             // rests on evidence too thin to trust.
@@ -5461,6 +5698,17 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // The rows rendered again at row budget `rowDrop` (round C's refill below, and DEMOTE-ALL-DIALECTS' after it): the render's
         // redaction count replaces the one before, never adds to it; a render whose buffer fails keeps the one before and its readings.
         std::optional<RedactCounts> redactRowsBefore = redactBeforeSigs, redactRowsAfter = redactAfterSigs;   // the latest render's span
+        // What the tail's share is net of: the rows at the cut and the sections before the tail (tailSpentBytes), unless the refill's
+        // rows printed more than that cut was funded at (below).
+        std::size_t tailShareSpent = tailSpentBytes;
+        const auto  renderTailAtShare = [ & ]
+        {
+            const FileTail refilledTail = computeFileTail( ing, lensRank, lr.evidence, shownSigIds, flRootArg, cfg.forTask, false, &termTieRank );
+            tailStr       = renderForFileTailXml( refilledTail, cfg.tokenBudget, bundleBudget, tailShareSpent, &tailShownRows );
+            tailPrinted   = rw::emittedTailPaths( refilledTail, tailShownRows );
+            tailTermNames = rw::fileTailTermNamesShown( refilledTail, tailShownRows );
+            tailModScope  = fileTailNamesModuleScope( refilledTail, tailShownRows );
+        };
         const auto renderRowsAt = [ & ]( std::size_t rowDrop ) -> bool
         {
             const rw::SigsCutReport   firstCut       = forSigsCut;
@@ -5486,11 +5734,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
                 sigsCeilingNote = rw::sigsCutReportLegend( forSigsCut );   // a soft target: no default ceiling, no guard reading
                 // lane 2: a row the refill dropped lands in the tail's rank rows — re-listed against the rows now shown, at
                 // the same share (the share, not the rows, is what the refill priced)
-                const FileTail refilledTail = computeFileTail( ing, lensRank, lr.evidence, shownSigIds, flRootArg, cfg.forTask, false, &termTieRank );
-                tailStr     = renderForFileTailXml( refilledTail, cfg.tokenBudget, bundleBudget, tailSpentBytes, &tailShownRows );
-                tailPrinted = rw::emittedTailPaths( refilledTail, tailShownRows );
-                tailTermNames = rw::fileTailTermNamesShown( refilledTail, tailShownRows );
-                tailModScope  = fileTailNamesModuleScope( refilledTail, tailShownRows );
+                renderTailAtShare();
                 return true;
             }
             forSigsCut         = firstCut;
@@ -5518,9 +5762,16 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             const std::size_t sectionsServed = forHdrXml.size() + legoStr.size() + composeStr.size() + routeStr.size() + graphSection.xml.size()
                                              + autoSection.xml.size() + slot.xml.size() + tailReserve;   // not the --detail bodies (above)
             const std::size_t rowDropFill    = rw::forSoftRowDropFill( bundleBudget, sectionsServed );
-            if( rowDropFill < sigsBudgets.rowDrop )
+            // The refill never goes below the cut, and the cut's rows can PRINT more than the cut was funded at: sigsFundedBytes is
+            // the first render's PRINTED bytes less the ladder's CHARGE for the rows past the cut (pastTargetBytes, in entryCost units:
+            // the elided zero cx=/ccx=/in= count there, SigEntry::elidedBytes), so the rows the refill keeps can outgrow it, and a
+            // tail filled to the funded share then crossed T by the difference — MEASURED on forsoftbudgetcheck (ST) N=2000
+            // --signatures-only over src/ (sprint073): funded 2291 B, the refill's 10 rows printed 2559 B, the tail kept its 1543 B
+            // share, rows + <compose> + tail 4522 B for T = 4248 B. The tail is the last section and fills what the rows SERVED left.
+            if( rowDropFill < sigsBudgets.rowDrop && renderRowsAt( rowDropFill ) && tailSpentBytes - sigsFundedBytes + sigsStr.size() > tailShareSpent )
             {
-                (void)renderRowsAt( rowDropFill );
+                tailShareSpent = tailSpentBytes - sigsFundedBytes + sigsStr.size();
+                renderTailAtShare();
             }
         }
         // DEMOTE-ALL-DIALECTS (fordemoteall.h): under a soft target SIBLING-DEMOTE and DECL-TWIN run here, on <sigs> read with the
@@ -7059,12 +7310,19 @@ std::optional<int> runForLensPosture( const MainDispatch& d, rw::ForAnswerLedger
 {
     const rw::Config& cfg = d.cfg;
     rw::armRowFeatures( forFileSymsWanted( d ) && cfg.pageLimit == 0 && cfg.pageOffset == 0 );   // ROW-FEATURE-DUMP: one getenv when unset
+    // LTR-FEATURE-DUMP (forltrfeatures.h): the candidates export of one root, armed: the stage scores are captured and the ranking scores
+    // exhaustively (the MaxScore pruning is exact for the top-k, so the answer cannot move; the dump reads rows past it)
+    const std::string ltrDir = cfg.candidates && !d.multiRoot && cfg.pageLimit == 0 && cfg.pageOffset == 0 ? rw::ltrFeaturesDir() : std::string();
+    if( !ltrDir.empty() )
+    {
+        rw::armRowFeaturesCapture();
+    }
     rw::LensRanking lr = computeLensRanking( d, cfg.forTask, forCompactPosture( cfg ),
-                                             /*fullDistribution=*/!cfg.candidates );   // deep-tail: the bundle serves the file-grain tail; candidates has no tail and keeps the H2 pruning
+                                             /*fullDistribution=*/!cfg.candidates || !ltrDir.empty() );   // deep-tail: the bundle serves the file-grain tail; candidates has no tail and keeps the H2 pruning
     // the at= stamp (gitstamp.h): one read per run — every payment-mode render below shares it, like the ranking
     const bool        forSingleRoot = d.ing.realPaths.empty() && cfg.roots.size() == 1;
     const std::string forAtStamp    = forSingleRoot ? rw::gitstamp::stampAt( d.root ) : std::string();
-    return runForLensPass( d, std::move( lr ), ForLensPassMode{ .forAtStamp = forAtStamp, .ledger = ledger } );
+    return runForLensPass( d, std::move( lr ), ForLensPassMode{ .forAtStamp = forAtStamp, .ledger = ledger, .ltrDir = ltrDir } );
 }
 
 std::optional<int> runTargetedViews( const MainDispatch& d )

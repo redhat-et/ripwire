@@ -386,7 +386,13 @@ if ran_ok "$f" "(C)"; then
 fi
 
 # ── (C/scoped) the canonical next= keeps a method apart from a same-named free function in its file (item 16) ─────────
-f="$TMP/scope.xml"; run scope "$f" "--for=How does notify tell listeners of a change?"
+# Isolation (sprint073r4 gate triage, stated reason): the arm pins how the FIRST CUT owner's next= is spelled, so its premise is the
+# score order that cuts Bus.notify. The file-evidence prior (filepool.h, default on) pools app/bus.py's rows (three notify owners among them) above
+# app/util.py:listeners, and the class-member lift (forinfile.h, default on) raises Bus.notify below class Bus; together they seat
+# all three notify owners and cut listeners, a unique free function whose FILE:NAME next= is already exact — the spelling rule is
+# then never reached. Both passes are off for this one run (their own gates own them); the pasted next= and FILE:NAME runs below
+# are --callees answers, which neither pass touches.
+f="$TMP/scope.xml"; RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_CLSMEM=0 run scope "$f" "--for=How does notify tell listeners of a change?"
 if ran_ok "$f" "(C/scoped)"; then
     HJ "$f" "$TMP/scope.json" "(C/scoped)"
     got="$( J "(d['hops'].get('qword_cut'), d['hops'].get('next'))" <"$TMP/scope.json" )"

@@ -92,6 +92,29 @@ inline bool containsWordBoundedBy( std::string_view text, std::string_view word,
     return false;
 }
 
+// The ONE "every maximal run of bytes `inRun( text, i )` accepts" walk, left to right: onRun( run, from ). forroute.h's forEachWord
+// (UTF-8-aware \w), shstatus.h's boundedIdents (\w bytes) and the LTR task tokens (identifier bytes) all walk it; the predicate stays
+// each caller's own (it takes the position, so a multi-byte reading can look back to its lead byte).
+template<class InRun, class OnRun>
+inline void forEachRunOf( std::string_view text, InRun inRun, OnRun&& onRun )
+{
+    std::size_t i = 0;
+    while( i < text.size() )
+    {
+        if( !inRun( text, i ) )
+        {
+            ++i;
+            continue;
+        }
+        const std::size_t from = i;
+        while( i < text.size() && inRun( text, i ) )
+        {
+            ++i;
+        }
+        onRun( text.substr( from, i - from ), from );
+    }
+}
+
 // the head of `f` before its trailing BALANCED `open…close` group, or `f` unchanged when there is no such
 // group or stripping it would eat the name itself. ONE scan for both delimiter pairs (call signatures and
 // template arguments), so the two strippers below can never drift apart. Guards, in order: nothing to strip

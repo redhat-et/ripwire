@@ -1828,26 +1828,14 @@ inline void vrefs( std::string_view s, std::vector<std::string>& out )
 // \b([A-Za-z_][A-Za-z0-9_]*)\b  findall
 inline void boundedIdents( std::string_view s, std::vector<std::string>& out )
 {
-    std::size_t i = 0;
-    while( i < s.size() )
-    {
-        if( !isWordChar( s[i] ) )
-        {
-            ++i;
-            continue;
-        }
-        std::size_t j = i;
-        while( j < s.size() && isWordChar( s[j] ) )
-        {
-            ++j;
-        }
-        const std::string_view run = s.substr( i, j - i );
-        if( isIdentStart( run[0] ) && std::all_of( run.begin(), run.end(), isIdentChar ) )
-        {
-            out.emplace_back( run );
-        }
-        i = j;
-    }
+    rw::namesplit::forEachRunOf( s, []( std::string_view t, std::size_t i ) { return isWordChar( t[i] ); },
+                                 [ & ]( std::string_view run, std::size_t )
+                                 {
+                                     if( rw::namesplit::isIdentifier( run ) )
+                                     {
+                                         out.emplace_back( run );
+                                     }
+                                 } );
 }
 // after a '.', [A-Za-z0-9_]+ then "?\s*\) : the suffix, or empty
 inline std::string_view rcSuffixClose( std::string_view s, std::size_t dot, std::size_t& endOut ) noexcept

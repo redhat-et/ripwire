@@ -3104,7 +3104,8 @@ inline constexpr RowKindComment kRowKindComments[] =
         }
         const std::string_view ownPath = printedAttrOf( tag, "p" );
         std::string_view       path    = ownPath.empty() ? filePath : ownPath;
-        path = path.substr( 0, path.find( ':', path.rfind( '/' ) + 1 ) );   // a row's p= may carry :line
+        const std::size_t slash = path.rfind( '/' );
+        path = path.substr( 0, path.find( ':', slash == std::string_view::npos ? 0 : slash + 1 ) );   // a row's p= may carry :line
         return path.empty() || langFacts( langOfPath( path ) ).aliasTargetDefs == k.aliasTargetLang;
     } );
 }

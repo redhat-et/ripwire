@@ -52,18 +52,20 @@ enum class RowStage : std::uint8_t
     Mention,
     FileSubject,
     PathUpstream,
+    GraphPull,
     SibLift,
     Pool,
     Expand,
     CoChange,
     DocMention,
+    FilePrior,
     Count
 };
 inline constexpr std::array<std::string_view, std::size_t( RowStage::Count )> kRowStageColumns = {
-    "d_anchor", "d_mention", "d_file_subject", "d_path_upstream", "d_siblift", "d_pool", "d_expand", "d_cochange", "d_doc_mention" };
+    "d_anchor", "d_mention", "d_file_subject", "d_path_upstream", "d_graph_pull", "d_siblift", "d_pool", "d_expand", "d_cochange", "d_doc_mention", "d_file_prior" };
 // The source label a lift adds to a row it moved (the RIPWIRE_NO_<NAME> switch that turns it off, where one does).
 inline constexpr std::array<std::string_view, std::size_t( RowStage::Count )> kRowStageSources = {
-    "ANCHOR", "MENTION", "MENTION_FILE", "PATH_UPSTREAM", "SIBLIFT", "POOL", "EXPAND", "COCHANGE", "DOC_MENTION" };
+    "ANCHOR", "MENTION", "MENTION_FILE", "PATH_UPSTREAM", "GRAPH_PULL", "SIBLIFT", "POOL", "EXPAND", "COCHANGE", "DOC_MENTION", "FILE_PRIOR" };
 
 inline constexpr std::array<std::string_view, 15> kRowFeatureLeadColumns = { "task", "node", "name", "scope", "file", "line", "kind", "printed", "ans_pos",
                                                                              "ans_tag", "section", "d_pos", "r", "lens_rank", "cand" };
@@ -147,6 +149,14 @@ inline void armRowFeatures( bool captured )
     demote_detail::demoteVerdictSink() = &rec.demotes;
 }
 
+// LTR-FEATURE-DUMP (forltrfeatures.h): capture the stage scores for the candidates export's feature vector. Nothing is written by this
+// file: the bundle writer is never reached from the candidates posture, and the path stays empty.
+inline void armRowFeaturesCapture()
+{
+    RowFeatureRecorder& rec = rowFeatures();
+    rec = RowFeatureRecorder {};
+    rec.armed = true;
+}
 // The score after the lexical pass (the tier multiplier folded in) and that multiplier.
 inline void rowFeaturesLexical( const std::vector<float>& rank, const std::vector<float>& tierMul )
 {

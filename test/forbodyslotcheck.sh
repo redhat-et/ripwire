@@ -67,9 +67,13 @@
 #   N3 [P] two equal owners in two files: ONE body, the better-ranked one (p= and l= of the r1 row)
 #   N4 [P] two same-named methods of two classes in ONE file: ONE body, the r1 row's (entity identity, checklist 16)
 #   N5 [G] a struct named by the question is never the body; every <b t=> is fn/method
-#   E1 [P] --token-budget=5000: the body rides; rows a rank prefix of the default rows, >= 4, no over_ceiling (re-anchored
+#   E1 [P] --token-budget=5400: the body rides; rows a rank prefix of the default rows, >= 4, no over_ceiling (re-anchored
 #          from 3000 in Phase B: the reserve-first share the rows at the cut leave holds the 2.7 KB jwt body from N=4800 on
-#          this fixture; below it the slot is skipped and disclosed — E2, E3)
+#          this fixture; below it the slot is skipped and disclosed — E2, E3). STALE PIN re-anchored 5000 -> 5400 (sprint073r2
+#          gate triage): the file-evidence prior (filepool.h, default on) swaps which 40 rows ride (signing/verifying in, negotiate
+#          out), so the body-bearing answer grew 4797 -> 4906 est tokens and the first N whose budget keeps the body moved from
+#          4950 to 5100 (measured in steps of 50 on b5d50157b, prior off / on). 5000 sat 50 tokens above the old edge; 5400 holds
+#          the body with both. The shed order and the slot are unchanged.
 #   E2 [P] --token-budget=400: bodies=0 reason=budget; the skipped slot discloses itself on <bodies … next=--expand=…jwt.ts:…>
 #   E2b [P] the same skip under a directory whose name holds a space: next= is quoted (nextFlag) and splits to one argument
 #   E3 [G/P] N sweep: rows monotone + rank prefix + <= slot-off; body bytes monotone; [P] at 1000000 body == default body
@@ -495,7 +499,11 @@ w(out + "/goiface/src/packer.go", "package packer\n\ntype Packer interface {\n\t
 w(out + "/tsabs/src/printer.ts", 'export abstract class Base {\n  /** print: the html printer prints a document as html */\n  abstract print(doc: string): string;\n}\nexport class Out extends Base {\n  print(d: string): string {\n    return "<p>" + d + "</p>";\n  }\n}\n')
 PY
 python3 "$TMP/gen.py" "$TMP/rt" || { echo "the runtime-root generator failed"; exit 2; }
-rrun(){ local r="$1"; shift; "$BIN" "$TMP/rt/$r" --cache="$TMP/rt.$r.cache" "$@" 2>/dev/null; }   # one cache per runtime root
+# DEFINITION INHERITS DECLARATION (fordefdecl.h; test/fordefdeclcheck.sh owns it): src/forge.cc is src/forge.h's twin, so by default
+# Forge::Assemble's out-of-line body takes its declaration's score and sits in the head tier beside it — the shape the C++
+# member-owner arms (Q1 cpp / common / other, D5/R3 C++) need ABSENT. Those roots run with the lift off; every other root is untouched.
+rrun(){ local r="$1" off=""; shift; case "$r" in cpp|common|other) off="RIPWIRE_DEFDECL=0";; esac
+        env $off "$BIN" "$TMP/rt/$r" --cache="$TMP/rt.$r.cache" "$@" 2>/dev/null; }   # one cache per runtime root
 
 T_D="How does the JWT middleware verify a token?"
 # D8 re-pinned (LP1, rule 4): the premise is "the CLASS Stylesheet outranks its method apply" (so a slot that let a class own
@@ -674,20 +682,29 @@ ok "(N5) every <b t=> on the fixture answers is fn/method (FAIL lines above othe
 # ── EP / DS / Q1: the runtime roots (each premise read off this binary's own answer, never assumed) ─────────────
 Q_FORGE="How does the forge assemble a kiln job: scheduling glaze batches, tracking firing queues and recording kiln results?"
 Q_RUN="How does the forge run a kiln job: scheduling glaze batches, tracking firing queues and recording kiln results?"
-for r in cpp rs py ts go deep other; do rrun "$r" --for="$Q_FORGE" >"$TMP/q1.$r.xml"; done
-rrun common --for="$Q_RUN" >"$TMP/q1.common.xml"
+# Q1 isolation (sprint073r2 gate triage): every Q1 premise is a member DEFINED PAST the head tier. The class-member lift (forinfile.h,
+# default on) places that very member directly below its class (rs/py/ts/go: r2), and the file-evidence prior (filepool.h, default on)
+# pools the 45-helper fillers file above forge.cc so Run / Assemble leave the 40 rows (common/other: r0), and the stem-token lift
+# (mention.h rule f) reads "forge" as forge.rs's stem and raises its rows (rs: member r5). Q1 pins the body slot's member-owner rule,
+# not those passes (stemtokcheck and the forinfile / filepool gates own them), so all three are off for every Q1 run and its twin.
+for r in cpp rs py ts go deep other; do RIPWIRE_CLSMEM=0 RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_STEMTOK=0 rrun "$r" --for="$Q_FORGE" >"$TMP/q1.$r.xml"; done
+RIPWIRE_CLSMEM=0 RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_STEMTOK=0 rrun common --for="$Q_RUN" >"$TMP/q1.common.xml"
 # Q1 premises re-anchored (lane hrr, train 31; rule 4): each premise is a SCORE rank (the class in the head tier 1..24, the
 # member past it), which the head round-robin may display elsewhere (a distinct file's best row moves into r=1..8). The
 # premises read the RIPWIRE_NO_HEAD_RR=1 twin of the same answer; every body / no-body assertion still reads the answer as served.
-for r in cpp rs py ts go deep other; do RIPWIRE_NO_HEAD_RR=1 rrun "$r" --for="$Q_FORGE" >"$TMP/q1.$r.so.xml"; done
-RIPWIRE_NO_HEAD_RR=1 rrun common --for="$Q_RUN" >"$TMP/q1.common.so.xml"
+for r in cpp rs py ts go deep other; do RIPWIRE_CLSMEM=0 RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_STEMTOK=0 RIPWIRE_NO_HEAD_RR=1 rrun "$r" --for="$Q_FORGE" >"$TMP/q1.$r.so.xml"; done
+RIPWIRE_CLSMEM=0 RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_STEMTOK=0 RIPWIRE_NO_HEAD_RR=1 rrun common --for="$Q_RUN" >"$TMP/q1.common.so.xml"
 # R3 reads the pick= clause IN the compact legend: since LEGEND-FLAG-BUDGET (12-04) a spelled --legend=compact page over its class
 # cap swaps the legend for the core pointer first, so this run keeps the in-page legend with RIPWIRE_NO_CORE_LEGEND=1
-RIPWIRE_NO_CORE_LEGEND=1 rrun cpp --for="$Q_FORGE" --legend=compact >"$TMP/q1.cpp.c.xml"
+# Isolation (stated reason): R3 checks the legend's pick= wording, so it needs the Q1 premise (the member past the head tier);
+# the class-member lift now raises the out-of-line Forge::Assemble to just below its class, so it is off here as in Q1.
+RIPWIRE_CLSMEM=0 RIPWIRE_NO_FILE_PRIOR=1 RIPWIRE_STEMTOK=0 RIPWIRE_NO_CORE_LEGEND=1 rrun cpp --for="$Q_FORGE" --legend=compact >"$TMP/q1.cpp.c.xml"
 if r="$( chk bodiesattr "$TMP/q1.cpp.c.xml" pick member )" && r2="$( chk legend "$TMP/q1.cpp.c.xml" "${R3_STRS[@]}" )"; then
     ok "(D5/R3) pick=member body (C++): the compact legend reads pick= and says what reason=owner does not mean"
 else no "(D5/R3) pick=member body (C++): ${r:-} ${r2:-}"; fi
-rrun name --for="How does refresh repaint the screen?" >"$TMP/ep.name.xml"
+# EP1 isolation (sprint073r2 gate triage): the class-member lift (forinfile.h, default on) places Screen.refresh directly below class
+# Screen (r3 -> r2); the arm pins the namesake rule at its measured ranks, not the lift, so the lift is off for this one run.
+RIPWIRE_CLSMEM=0 rrun name --for="How does refresh repaint the screen?" >"$TMP/ep.name.xml"
 rrun self --for="How does normalize flatten the tree?" >"$TMP/ep.self.xml"
 rrun tsover --for="How does format render the value?" >"$TMP/ds.tsover.xml"
 rrun cppvirt --for="How does the pool dispatch an edge?" >"$TMP/ds.cppvirt.xml"
@@ -783,14 +800,14 @@ else
 fi
 
 # ── E: explicit targets (reserve-sections-first) ───────────────────────────────────────────────────────────
-run --for="$T_D" --token-budget=5000 >"$TMP/e5000.xml"
-if r="$( chk body "$TMP/e5000.xml" jwt src/middleware/jwt/jwt.ts "getCookie" )"; then ok "(E1) --token-budget=5000: $r"; else no "(E1) --token-budget=5000: $r"; fi
+run --for="$T_D" --token-budget=5400 >"$TMP/e5400.xml"
+if r="$( chk body "$TMP/e5400.xml" jwt src/middleware/jwt/jwt.ts "getCookie" )"; then ok "(E1) --token-budget=5400: $r"; else no "(E1) --token-budget=5400: $r"; fi
 # E1-E3 order-prefix clauses (lane hrr, train 31; rule 4): each runs UNCHANGED as a RIPWIRE_NO_HEAD_RR=1 twin (against d.so.xml);
 # with the reorder on, "h" asserts the rows are a SET prefix of the default (score ranks 1..K: no gap, no repeat on next=)
-RIPWIRE_NO_HEAD_RR=1 run --for="$T_D" --token-budget=5000 >"$TMP/e5000.so.xml"
-if r="$( chk prefix "$TMP/e5000.so.xml" "$TMP/d.so.xml" )"; then ok "(E1) [RIPWIRE_NO_HEAD_RR=1 twin] --token-budget=5000: $r"; else no "(E1) [RIPWIRE_NO_HEAD_RR=1 twin] --token-budget=5000: $r"; fi
-if r="$( chk setprefix "$TMP/e5000.xml" "$TMP/d.xml" "$TMP/d.so.xml" )"; then ok "(E1h) head round-robin on, --token-budget=5000: $r"; else no "(E1h) head round-robin on, --token-budget=5000: $r"; fi
-if r="$( chk over "$TMP/e5000.xml" )"; then ok "(E1) --token-budget=5000: no over_ceiling"; else no "(E1) $r"; fi
+RIPWIRE_NO_HEAD_RR=1 run --for="$T_D" --token-budget=5400 >"$TMP/e5400.so.xml"
+if r="$( chk prefix "$TMP/e5400.so.xml" "$TMP/d.so.xml" )"; then ok "(E1) [RIPWIRE_NO_HEAD_RR=1 twin] --token-budget=5400: $r"; else no "(E1) [RIPWIRE_NO_HEAD_RR=1 twin] --token-budget=5400: $r"; fi
+if r="$( chk setprefix "$TMP/e5400.xml" "$TMP/d.xml" "$TMP/d.so.xml" )"; then ok "(E1h) head round-robin on, --token-budget=5400: $r"; else no "(E1h) head round-robin on, --token-budget=5400: $r"; fi
+if r="$( chk over "$TMP/e5400.xml" )"; then ok "(E1) --token-budget=5400: no over_ceiling"; else no "(E1) $r"; fi
 run --for="$T_D" --token-budget=400 >"$TMP/e400.xml"
 if r="$( chk rootattr "$TMP/e400.xml" bodies 0 )" && r2="$( chk rootattr "$TMP/e400.xml" reason budget )"; then ok "(E2) --token-budget=400: bodies=0 reason=budget"; else no "(E2) --token-budget=400: ${r:-} ${r2:-}"; fi
 # TOKEN-BUDGET-MONOTONE: the shed slot's next= is the call without the budget (it serves the body)

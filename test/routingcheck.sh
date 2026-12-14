@@ -33,6 +33,12 @@ unset RIPWIRE_ROUTING RIPWIRE_BODIES_EDIT RIPWIRE_BODY_POINTERS
 # This gate pins the routing defaults, not the cap (classbudgetcheck owns that): read the uncapped pages, as forbodyslotcheck does;
 # (C) holds the capped defaults to the honest-cut contract.
 export RIPWIRE_EXPLORATORY_CAP=0
+# ISOLATION (sprint073r4): GAP's ground is a property of this tree's lexical scores — lexical.h's best row 23.97, verbs_for.h's
+# 18.57, a 22 % file gap. The file-evidence prior (src/filepool.h, default on, conceptual route) adds a file-level term to every
+# leading row, and verbs_for.h pools more matching rows than lexical.h (+3.6 against +3.3), so the gap reads 18 % and the answer
+# is honestly low: the prior's own belief is that the second file is closer. That is a ranking pass moving the fixture across the
+# 20 % line, not the routing switch; this gate pins the switch and its clause, so every run reads the pre-prior scores.
+export RIPWIRE_NO_FILE_PRIOR=1
 exec python3 - "$BIN" "$PARENT" <<'PY'
 import json, os, re, subprocess, sys
 BIN, PARENT = sys.argv[1], sys.argv[2]

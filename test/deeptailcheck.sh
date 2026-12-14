@@ -313,8 +313,12 @@ for j in a b c d e; do printf 'def widget_frobnicate_five_%s():\n    """widget f
 for j in a b; do printf 'def widget_frobnicate_two_%s():\n    """widget frobnicate helper"""\n    return 1\n' "$j"; done > "$FEW/f2.py"
 printf 'def widget_frobnicate_one():\n    """widget frobnicate helper"""\n    return 1\n' > "$FEW/f1.py"
 printf 'def widget_frobnicate_head():\n    """widget frobnicate helper widget frobnicate helper"""\n    return 1\n' > "$FEW/f0.py"
-"$BIN" "$FEW" --no-cache --for="$Q" --pack-top-n=1 2>/dev/null > "$TMP/few.xml"
-"$BIN" "$FEW" --no-cache --for="$Q" --limit=40 2>/dev/null > "$TMP/few_page.xml"
+# ISOLATION (sprint073r4): the fixture makes f0.py the head by its doubled docstring, so the 1-, 2- and 5-symbol files are all
+# tail rows. The file-evidence prior (src/filepool.h, default on) pools f5.py's five equal hits past f0.py's one sharper hit and
+# puts f5.py in the head — the prior's designed order, which leaves no 5-symbol file in the tail to read. This arm pins tail-sym
+# naming, not head choice, so both calls run with the prior off; tail-sym itself reads no prior state.
+RIPWIRE_NO_FILE_PRIOR=1 "$BIN" "$FEW" --no-cache --for="$Q" --pack-top-n=1 2>/dev/null > "$TMP/few.xml"
+RIPWIRE_NO_FILE_PRIOR=1 "$BIN" "$FEW" --no-cache --for="$Q" --limit=40 2>/dev/null > "$TMP/few_page.xml"
 FS="$( python3 "$TMP/tail.py" "$TMP/few.xml" ranksym "$TMP/few_page.xml" | sort | tr '\n' '|' )"
 FHEAD="$( grep -o '<d [^>]*p="[^"]*"' "$TMP/few.xml" | grep -o 'p="[^"]*"' | sort -u | tr '\n' ' ' )"
 python3 - "$FS" <<'PY' > "$TMP/few.verdict"

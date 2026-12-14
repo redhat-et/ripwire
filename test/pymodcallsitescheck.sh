@@ -310,7 +310,11 @@ print(";".join(bad) or "ok")' "$note" "$want" "$forbid" )
     if [ "$got" = ok ]; then echo "PASS $id"; else echo "FAIL $id: $got"; fail=1; fi
 }
 forrow X1.pathfrom  1 alpha_entry,beta_step,gamma_handle run_alpha_entry_main,alpha_entry_handle_twice 'path from alpha_entry to the gamma handle'
-forrow X2.twin      0 alpha_entry,alpha_entry_handle_twice,run_alpha_entry_main beta_step 'alpha_entry and the gamma handle'
+# X2.twin isolation (sprint073r4 gate triage, stated reason): the twin pins that WITHOUT `path from ... to` the upstream callers keep
+# their PLAIN rank at --pack-top-n=3. The file-evidence prior (filepool.h, default on) pools pkg/core.py's three rows and seats
+# gamma_handle (a word of the task) third, above run_alpha_entry_main — a ranking change, not the cut this lane owns — so the prior
+# is off for the twin. X1 keeps the default: the cut must hold with every pass on.
+RIPWIRE_NO_FILE_PRIOR=1 forrow X2.twin      0 alpha_entry,alpha_entry_handle_twice,run_alpha_entry_main beta_step 'alpha_entry and the gamma handle'
 forrow X3.unparsed  0 gamma_handle '' 'path from nothing_named_this to the gamma handle'
 # X5-X10 (rv-py-mod2 MF6, S7): a 6-hop chain a_start -> c1..c4 -> c5_step -> b_end where c5_step and b_end call back to a_start, two
 # upstream callers, 24 filler defs named like the endpoints, at --pack-top-n=6. A's whole forward reach keeps c5_step (X6, 5 hops out)

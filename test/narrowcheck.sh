@@ -877,10 +877,12 @@ int prototypes()
 }
 EOF
 # a class body the grammar misreads as a FUNCTION body (an export macro before the class name): its member declarations
-# arrive as body-local declarators too, and their trailing `const` / `override` is what keeps them.
+# arrive as body-local declarators too, and their trailing `const` / `override` is what keeps them. The macro is spelled
+# in LOWER case on purpose: an ALL-CAPS one is blanked for a re-parse now (src/classheadmacro.h, test/exportmacrocheck.sh)
+# and the class reads correctly, so only a spelling that scanner leaves alone still produces the misread this control needs.
 cat >"$XFIX/app/misparse.h" <<'EOF'
-#define API_MACRO
-class API_MACRO Stream : public Other
+#define api_macro
+class api_macro Stream : public Other
 {
 public:
     int count( Widget ) const;

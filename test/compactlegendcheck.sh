@@ -464,6 +464,22 @@ echo "=== (A-PIN) --legend=full is BYTE-IDENTICAL to the pre-L1 default (pinned 
 # definition (...) is never flagged." (was "every one has a FIXED arity that disagrees. A variadic, defaulted or implicit-receiver
 # definition (...) has no fixed arity and is never flagged."), est_tokens= 2572 -> 2605. Checked: a character diff of the new
 # output against the previous pin (at= masked) is that clause and that figure only; the rows are unchanged on this fixture.
+# RE-ANCHORED 2026-12-12 (sprint073r2 gate triage, stale pin: the file-evidence prior, src/filepool.h, default on), for.xml only: the
+# served rows, hops and fold are byte-identical in the same order; only the score order under them moved, so files_first 3 -> 5,
+# docs_after_code="1" and its legend clause drop (nothing to move), margin_pct 62 -> 60, est_tokens 2460 -> 2387. Checked: a
+# character diff against the previous pin is those five edits only, and the SAME binary with RIPWIRE_NO_FILE_PRIOR=1 prints the
+# previous pin byte for byte (at= masked). The pin stays the DEFAULT ranking's. Captured with the arm's own setup. 6354 -> 6172 B.
+# RE-ANCHORED 2026-12-12 (sprint073 bookkeeping triage, stale pin: the definition-declaration lift, src/fordefdecl.h, default on),
+# for.xml only: geometry.cpp:distance (the body) now scores above its geometry.h declaration. The served <sigs> rows are byte-
+# identical in the same order; the header gains the lift's note ("[definition-declaration lift: raised 1 symbol in 1 source
+# file ...]"), docs_after_code="1" and its legend clause return, files_first 5 -> 6, margin_pct 60 -> 59, and the hops follow
+# the new score order (shown 2 -> 1, noedge 4 -> 5: the diagonal hop drops), est_tokens 2387 -> 2477. Checked: the SAME binary
+# with RIPWIRE_DEFDECL=0 prints the previous pin byte for byte (at= masked). The pin stays the DEFAULT ranking's. Captured with
+# the arm's own setup (same git fixture, HOME, warm cache, RIPWIRE_THETA11=0). 6172 -> 6398 B.
+# RE-ANCHORED 2026-12-12 (sprint073r4 order lane merged after the bookkeeping re-pin above: the file-evidence prior no longer
+# pools doc units, src/filepool.h d8344d20b), for.xml only: margin_pct 59 -> 72 and nothing else -- a character diff against
+# the previous pin is that one value (doc units no longer take the prior's gain, so the top code row's lead over the runner-up
+# widens). The pin stays the DEFAULT ranking's. Captured with the arm's own setup. 6398 -> 6398 B.
 PIN_DIR="$ROOT/test/compactlegendfix/pre_l1_full"
 # the one normalisation, in python on BOTH sides so no sed dialect decides it (BSD sed appends a final newline, GNU
 # sed does not): at="…" masked, trailing newlines dropped.

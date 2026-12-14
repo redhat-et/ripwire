@@ -338,7 +338,10 @@ else:
     # answer under an explicit budget reorders ITS OWN shown set the same way since 34be00d0f — which is a no-op while its
     # doc rows are already last — so against a reordered default the rows are judged as a SET here, and the rank PREFIX is
     # judged across budgets by the caller: on the display rows for --for, on the score-order twin for --pack-task (twin.py)
-    if refAttrs is not None and 'docs_after_code=' in refAttrs:
+    # files_first= (the head round robin by file, lane HN1) is the same kind of disclosed reorder of the default answer: once the
+    # learned rerank (forltrrerank.h) groups one file's rows at the top, the default round-robins them and the budgeted answer
+    # serves score order, so it too is judged as a SET here (the score-order prefix is the twin's arm)
+    if refAttrs is not None and ( 'docs_after_code=' in refAttrs or 'files_first=' in refAttrs ):
         extra = set( x for _, x in rows ) - set( x for _, x in refRows )
         if extra: bad.append( 'rows the default answer does not serve: %s' % sorted( extra )[ :3 ] )
     elif [ x for _, x in rows ] != [ x for _, x in refRows[ :k ] ]: bad.append( 'rows are not the default answer\'s first %d rows' % k )
@@ -478,8 +481,11 @@ PY_EOF
     printf '%s\n' "$T1N" | grep -q '^    T1:' \
         && ok "H2 (T1n) negative control: T1 fails when one row is deleted from the served answer" \
         || no "H2 (T1n) negative control: one row deleted from the served answer and T1 did not fire: $( printf '%s' "$T1N" | grep -v '^trow ' | tr '\n' ' ' )"
-    # (T2n) the reorder disclosure stripped from the SERVED answer's <sigs> tag (the rows stay reordered)
-    perl -0pe 's#(<sigs\b[^>]*?) (?:docs_after_code|files_first)="[0-9]+"#$1#g' "$TMP/n.out" > "$TMP/n.m4"
+    # (T2n) the reorder disclosure stripped from the SERVED answer's <sigs> tag (the rows stay reordered). EVERY disclosure goes:
+    # a cell can carry both (sprint073: the first reordered cell, task=mid budget=600, serves docs_after_code="1" files_first="2"),
+    # and one s///g pass strips only the first per tag (the next match would have to start at a fresh `<sigs`), so the loop runs
+    # until none is left — with one left, T2 rightly stays green and the control proved nothing
+    perl -0pe '1 while s#(<sigs\b[^>]*?) (?:docs_after_code|files_first)="[0-9]+"#$1#g' "$TMP/n.out" > "$TMP/n.m4"
     T2N="$( python3 "$TWIN" "$TMP/n.m4" "$TMP/n.twin" )"
     printf '%s\n' "$T2N" | grep -q '^    T2:' \
         && ok "H2 (T2n) negative control: T2 fails when the reorder is served without docs_after_code=/files_first=" \
