@@ -46,7 +46,7 @@ Nine pull requests merged on main since 0.7.1 (#1011 to #1038). Five of them are
 - **The text an agent reads.**
   - `--legend=full` no longer lifts the page-1 class cap. The 22 real agent calls that added it had page-1 answers at a median of 19,579 B; re-run, they serve a median of 9,981 B, each byte-identical to the call without the flag.
   - Claude Code sessions start with less ripwire text: 8 skills listed instead of 16, and the workflow hook leaves out the lines the CLAUDE.md block already says. On a 12-task L4 slice (2 runs each), the cost per solved task was 0.84x of 0.7.1's (90 % CI 0.72-0.95), with the same success (24 of 24). The prompt route hook answers in about 1-2 s instead of timing out, and the router and meter default to the `treatment` arm again.
-  - A `--for` literal anchor lists the file and line of a few doc, test and comment hits (#994). `--legend=last` works on every XML verb. A field note whose target changed since its commit says `stale="1"`. `--merge-scout` reports a contract break between two branches that merge clean. `--from-trace` reads a frameless log or exception line. `RIPWIRE_CACHE_DIR` and three eviction limits configure the cache (#532).
+  - A `--for` literal anchor lists the file and line of a few doc, test and comment hits (#994). `--legend=last` works on every XML verb. A field note whose target changed since its commit says `stale="1"`. `--merge-scout` reports a contract break between two branches that merge clean. `--from-trace` reads a frameless log or exception line. `RIPWIRE_CACHE_DIR` and three eviction limits configure the cache (#532). Source text holding U+FFFE or U+FFFF no longer makes an answer that a strict XML parser rejects.
 
 Thanks to @k0d3r1s (literal-hit locations: #994), @LetMeSleep8h (the cache directory and eviction limits: #532), @muayyad-alsadi (Smali, and the Go report behind the narrow ack hint and the `--impact` value-ref stop: #596, #1027), @pt-act (the leaf `lang.h` with the `preprocessorDefine` column, and the tags.scm header refresh: #969, #1022), @csy20 (the tree-sitter-zig pin measurement toward Zig: #495), @WingedGuardian (the cache-location report: #303) and @wgordon17 (the multi-module Go report: #999).
 
@@ -176,6 +176,10 @@ Files under a top-level `extlibs/`, `external/`, `extern/`, `3rdparty/`, `thirdp
 | Loc-Bench (560 issues) | every metric | | unchanged | 0 / 0 |
 
 Gate: `test/rootvendortiercheck.sh`.
+
+### Fixed — source text holding U+FFFE or U+FFFF no longer breaks the XML answer
+
+Both code points are valid UTF-8 but are not legal XML characters, even as a character reference. A signature such as `until: str = "<U+FFFF>"` was copied into `--for`, `--format=candidates`, `--pack-task` and `--expand` verbatim, so a strict XML parser rejected the whole answer. Every XML scrub now replaces the sequence with `?`, the same substitution invalid UTF-8 already gets, and a body that lost bytes says so with `scrubbed="1"`. The JSON dialect still carries the character faithfully. Found by a held-out LocBench-style run, where one repository's answer failed to parse. Gate: `test/xmlnoncharcheck.sh`.
 
 ### Fixed — a `--token-budget` answer's tail no longer spends bytes its rows already took; the whole pointer page stops pricing `<syms>`
 

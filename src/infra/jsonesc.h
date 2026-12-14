@@ -52,6 +52,16 @@ namespace rw
 namespace jsonesc
 {
 
+// 3 when s[i] starts U+FFFE or U+FFFF (EF BF BE / EF BF BF), else 0. Both are WELL-FORMED UTF-8 (utf8SeqLen accepts them, and
+// JSON carries them faithfully) but neither is an XML 1.0 Char, not even as a character reference: every XML scrub
+// (serialize.h escapeXml / appendCdataSafe / xmlScrubIsLossy, nextverb.h) replaces the whole sequence with one '?', the same
+// substitution invalid UTF-8 gets (test/xmlnoncharcheck.sh). Checked BEFORE utf8SeqLen at each of those sites.
+inline std::size_t xmlNoncharLen( const char* s, std::size_t i, std::size_t n ) noexcept
+{
+    return ( i + 2 < n && static_cast<unsigned char>( s[i] ) == 0xEF && static_cast<unsigned char>( s[i + 1] ) == 0xBF
+             && ( static_cast<unsigned char>( s[i + 2] ) & 0xFEu ) == 0xBEu ) ? 3u : 0u;
+}
+
 // Length (1-4) of the well-formed UTF-8 sequence starting at s[i], or 0 when the bytes are NOT
 // valid UTF-8 (bad continuation, overlong encoding, surrogate half, or truncated at end-of-buffer).
 // Pure, allocation-free, locale-independent — the single source of truth both validating escapers
