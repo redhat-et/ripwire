@@ -8222,7 +8222,9 @@ inline void pushImplBlock( BindCtx& cx, TSNode n, std::string_view written, std:
 }
 
 // Rust (langfacts.h traitImplBlocks): `impl T for X { … }` — its methods are X's methods for T, never inherent ones; the names are
-// the ones ingest_relations.h rustImplVisitNode gives the inherit reference. A trait under a mock attribute: the mock it writes.
+// the ones ingest_relations.h emitCapturedRustImplBase gives the inherit reference (queries/rust/tags.scm @reference.base with
+// @implementor, slice 4d); this record is the binds visitor's own (depth bound kSideDepthStd), written independently of that
+// reference. A trait under a mock attribute: the mock it writes.
 inline void rustImplBlockOf( BindCtx& cx, TSNode n, const char* t )
 {
     if( kindIs( t, "trait_item" ) )

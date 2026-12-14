@@ -1541,7 +1541,7 @@ struct Reference : RefColdFields
     //   StdMemberGate receiver exception (stdReceiverOf); chainOf reads memberPath only beside memberCall. A C/C++ type alias
     //   record and a composeRel "elem" field record carry the std container's whole written text here (ingest_relations.h
     //   stdElementContainerText). Rust (lane L6): an `impl Trait for T` inherit ref carries the trait's path as written when it is
-    //   qualified (`render::Renderer`, generic arguments dropped), "" for a bare trait name (ingest_relations.h rustImplVisitNode).
+    //   qualified (`render::Renderer`, generic arguments dropped), "" for a bare trait name (ingest_relations.h emitCapturedRustImplBase).
     // memberPath() and memberCtor() (RefColdFields) hold the two texts above.
     // FE-B on #373: a Ruby receiver the code BUILDS (`User.new`, a finder, a FactoryBot build, a let or local holding one)
     //   carries its type here, out of band: memberCtor = the class's constant as written (or the factory name when

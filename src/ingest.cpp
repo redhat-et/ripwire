@@ -94,8 +94,9 @@ namespace fs = std::filesystem;
 //    TMPDIR=$(mktemp -d) ./build_probe/ripwire <corpus> >/dev/null      # TMPDIR forces a cold parse
 namespace fuseprobe
 {
-enum PassId : int { kInc = 0, kFfi = 1, kRoutes = 2, kRustImpls = 3, kBinds = 4, kUses = 5, kPassCount = 6 };
-inline const char* const kPassName[] = { "captureIncludes", "captureFfi", "captureRoutes", "captureRustImpls", "captureBindings", "captureUses" };
+// Rust's `impl … for` visitor (captureRustImpls) left the stream in slice 4d (#489): queries/rust/tags.scm reads it now.
+enum PassId : int { kInc = 0, kFfi = 1, kRoutes = 2, kBinds = 3, kUses = 4, kPassCount = 5 };
+inline const char* const kPassName[] = { "captureIncludes", "captureFfi", "captureRoutes", "captureBindings", "captureUses" };
 static_assert( std::size( kPassName ) == kPassCount, "kPassName is indexed by PassId — one name per pass" );
 
 inline thread_local std::uint64_t tlNodes[ kPassCount ] = {};   // visitor calls, this thread, cumulative

@@ -4,8 +4,8 @@
 #endif
 
 // ingest_relations.h — cross-symbol relation capture, moved VERBATIM from ingest.cpp in the
-// 2026-08-29 split: base-clause type references (isBaseTypeNode/emitBaseRef/captureBases with the
-// Rust impl walk), function-like #define body call edges (the macro-edges round), field/composition
+// 2026-08-29 split: base-clause type references (isBaseTypeNode/emitBaseRef/captureBases, and since slice 4d
+// the reader of Rust's `impl Trait for Type` capture, emitCapturedRustImplBase), function-like #define body call edges (the macro-edges round), field/composition
 // capture (captureFields), and the import/include layer — importName and the per-language
 // specifier readers (PHP use, JS module loads, preproc include/import; C# using moved to ingest_importcap.h in #358), the
 // import-container tables by language, directiveTargetOf and captureIncludes. Everything that turns
@@ -1168,7 +1168,9 @@ inline void wrappedBase( TSNode wn, std::uint32_t fileId, Lang lang, std::string
 //               a bare interface (`class Foo : Baz`, no call) hits DIRECT instead — user_type sits right
 //               under delegation_specifier with no constructor_invocation wrapper.
 // So after matching a clause we scan its children for type nodes AND recurse one level into any wrapper
-// child, collecting type nodes at both depths (Rust is a separate pass — impl Trait for T is a sibling).
+// child, collecting type nodes at both depths. Rust's `impl Trait for T` is a SIBLING of T, not a clause of it, so it
+// does not come through here: queries/rust/tags.scm captures it as @reference.base with @implementor (slice 4d, #489),
+// read by emitCapturedRustImplBase below through the same emitBaseRef.
 void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::string_view src, std::vector<RawRef>& refs )
 {
     PROFILE_SCOPE_DESCRIBE( "ingest/relations: base classes of one class" );
@@ -1226,62 +1228,47 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
     } );
 }
 
-// Rust inheritance capture (separate pass — different shape). `impl Trait for T { … }` is a top-level
-// `impl_item` SIBLING of `struct T;`, NOT a child of the struct node, so the class-node walk above cannot
-// see it. We scan every impl_item for one carrying BOTH a `trait:` field (the interface) and a `type:`
-// field (the implementor), then emit an inherit RawRef whose name = the trait's final segment and whose
-// DERIVED type name is stashed in `qualifier` — because the impl block lives OUTSIDE the struct's def
-// span, byte-span attribution cannot bind fromSymbol = T; buildGraph resolves `qualifier` by name instead.
-// `impl T { … }` (inherent, no trait) is skipped. Descends so `impl`s nested in `mod {}` are still seen.
+// Rust `impl Trait for Type` (family 4, slice 4d, #489): the base relation a queries/rust/tags.scm @reference.base match
+// names, read here when the match also carries the @implementor capture (ingest_sidecap.h specialReferenceFate). The impl
+// is a SIBLING of `struct Type;`, not a child of it, so the inherit reference cannot name its derived type by byte span
+// the way a class's own base clause does: emitBaseRef mints the trait's reference (name = the trait's final segment, at
+// the trait's start), and the derived type's final segment rides `qualifier`, which buildGraph resolves by name. A
+// qualified trait (`render::Renderer`) also keeps its path as written, generic arguments dropped and whitespace removed,
+// in memberPath (model.h; graph.h provenBasesOf reads it like a written type at the impl); a bare trait keeps "".
+// Both spans must be non-empty, as they had to be for the visitor this replaced: a zero-width MISSING `type:` (or trait)
+// emits nothing. emitBaseRef's `lang != Ruby && != Rust` guard keeps baseBind / memberRoot empty for this reference.
 //
-// This pass no longer owns a walk: it is one visitor on the shared pre-order stream (see
-// streamSideCaptures below), which is why the body is a per-node step and not a loop. It had no depth cap
-// of its own, so its visitor arms at kSideDepthUnbounded and the shared stream reproduces that exactly.
-struct RustImplCtx
+// This is RUST's reader. @implementor is a language-neutral capture name and the consumer arm reaches it with no Lang::
+// test, so the language arrives from the call site and is asserted here: Rust is the only emitter of @implementor today.
+// A second language whose implementations are siblings of the type adds its own reader and a per-language dispatch at
+// the consumer arm rather than reusing this one, whose spelling (`::` paths, `<` generic arguments) is Rust's.
+inline void emitCapturedRustImplBase( TSNode traitNode, TSNode typeNode, std::uint32_t fileId, Lang lang, std::string_view src,
+                                      std::vector<RawRef>& refs )
 {
-    std::uint32_t         fileId = 0;
-    std::string_view      src;
-    std::vector<RawRef>*  refs = nullptr;
-};
-
-void rustImplVisitNode( RustImplCtx& cx, TSNode node, const char* t )
-{
-    FUSEPROBE_BUMP( kRustImpls );
-    if( !kindIs( t, "impl_item" ) )
+    EXPECTS( lang == Lang::Rust );   // the only emitter of @implementor; see the note above
+    const std::uint32_t da = ts_node_start_byte( typeNode ), db = ts_node_end_byte( typeNode );
+    if( da >= db || db > src.size() )
     {
         return;
     }
-    const TSNode traitNode = fieldChild( node, NodeField::Trait );
-    const TSNode typeNode  = fieldChild( node, NodeField::Type );
-    if( ts_node_is_null( traitNode ) || ts_node_is_null( typeNode ) )
+    const std::size_t before = refs.size();
+    emitBaseRef( traitNode, fileId, lang, src, refs );   // refuses an empty or out-of-range trait span itself
+    if( refs.size() == before )
     {
         return;
     }
-    const std::string_view src = cx.src;
-    const uint32_t ta = ts_node_start_byte( traitNode ), tb = ts_node_end_byte( traitNode );
-    const uint32_t da = ts_node_start_byte( typeNode ),  db = ts_node_end_byte( typeNode );
-    if( ta < tb && tb <= src.size() && da < db && db <= src.size() )
+    RawRef& r   = refs.back();
+    r.qualifier = finalSegment( src.substr( da, db - da ) );   // the DERIVED type name (Car/Bike) — resolved by name in buildGraph
+    // lane L6: the trait's path as written when qualified (`render::Renderer`; generic arguments dropped), which graph.h's
+    // base evidence resolves like a written type at the impl (provenBasesOf); "" for a bare trait name (model.h memberPath)
+    const std::uint32_t    ta      = ts_node_start_byte( traitNode ), tb = ts_node_end_byte( traitNode );
+    const std::string_view written = src.substr( ta, tb - ta );
+    const std::string_view path    = written.substr( 0, std::min( written.find( '<' ), written.size() ) );
+    if( path.find( "::" ) != std::string_view::npos )
     {
-        RawRef r;
-        r.fileId    = cx.fileId;
-        r.startByte = ta;                       // inside the impl header (file-scope; fromSymbol resolves via qualifier)
-        r.line      = ts_node_start_point( traitNode ).row + 1;
-        r.lang      = Lang::Rust;
-        r.isInherit = true;
-        r.role      = RefRole::Extends;
-        r.name      = finalSegment( src.substr( ta, tb - ta ) );   // the TRAIT (base) name
-        r.qualifier = finalSegment( src.substr( da, db - da ) );   // the DERIVED type name (Car/Bike) — resolved by name in buildGraph
-        // lane L6: the trait's path as written when qualified (`render::Renderer`; generic arguments dropped), which graph.h's
-        // base evidence resolves like a written type at the impl (provenBasesOf); "" for a bare trait name (model.h memberPath)
-        const std::string_view written = src.substr( ta, tb - ta );
-        const std::string_view path    = written.substr( 0, std::min( written.find( '<' ), written.size() ) );
-        if( path.find( "::" ) != std::string_view::npos )
-        {
-            std::string spelled( path );
-            std::erase_if( spelled, []( char ch ) { return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'; } );
-            r.setMemberPath( spelled );
-        }
-        cx.refs->push_back( std::move( r ) );
+        std::string spelled( path );
+        std::erase_if( spelled, []( char ch ) { return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'; } );
+        r.setMemberPath( spelled );
     }
 }
 
