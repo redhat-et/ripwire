@@ -2190,7 +2190,9 @@ struct SkillFenceMarker
 // so the lines BETWEEN the ``` markers read inFence, the opening marker reads false and the closing one true.
 // A closing marker must use the opening marker character, have run length >= the opening run, and carry only trailing
 // horizontal whitespace / CR (mirroring MarkdownFenceTracker in docparse.h); shorter, mismatched, or info-bearing
-// marker lines stay content of the open fence.
+// marker lines stay content of the open fence. One exception: inside an EXAMPLE fence (which suppresses injection), a
+// same-character marker at least as long as the opener closes it even with text after it (```bash after ```text), so
+// a would-be closer cannot keep the lines below it suppressed; they are scanned as if the example fence had ended there.
 class SkillFenceTracker
 {
 public:
@@ -2217,7 +2219,8 @@ public:
             {
                 enterFence( marker );
             }
-            else if( marker.ch == m_openChar && marker.run >= m_openRun && marker.info.find_first_not_of( " \t\r" ) == std::string_view::npos )
+            else if( marker.ch == m_openChar && marker.run >= m_openRun
+                     && ( m_state.inExampleFence || marker.info.find_first_not_of( " \t\r" ) == std::string_view::npos ) )
             {
                 leaveFence();
             }
