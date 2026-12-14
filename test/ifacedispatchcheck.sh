@@ -445,6 +445,30 @@ a = ask( B1RS, "callees", "via_dup" )
 say( rows_are( a, [ ( "go", "src/dup.rs:15", "impl" ) ] ), "[P] m_rs_impl_block",
      "z.go() on &dyn Step: `impl Step for Z`'s go (dup.rs:15) via=\"impl\"; Z's inherent go (dup.rs:9) is no candidate", a.why() )
 
+# ── (M2) #489 (slice 4d): the ImplBlock records of `impl Trait for Type` stay byte-identical when the inherit reference moves
+# to tags.scm captures (test/chafix489, green on main before the fold). ImplBlock comes from the binds visitor
+# (ingest_binds.h rustImplBlockOf), so every trait impl block is a candidate — including `impl<T> Plain for Vec<T>`,
+# `impl Plain for &RefType` and `impl Plain for dyn Other`, which list no implementor — while the inherent `impl Lone`
+# and the macro-written impls never are.
+print( "=== (M2) #489: trait impl blocks are the dispatch candidates, inherent namesakes are not ===" )
+C489 = os.path.join( ROOT, "test", "chafix489" )
+C489_LIB = os.path.join( C489, "src", "lib.rs" )
+a = ask( C489, "callees", "run_plain", "--legend=full" )
+want_act = { "src/lib.rs:" + line_of( C489_LIB, "fn act(&self) -> u32 {", k ) for k in ( 1, 2, 3, 4, 5, 6, 8, 9 ) }   # 7th is Lone's, 10th the macro's
+lone_act = "src/lib.rs:" + line_of( C489_LIB, "fn act(&self) -> u32 {", 7 )
+say( a.ok and cand_set( a, "act", line_of( C489_LIB, "p.act()" ) ) == want_act and len( want_act ) == 8 and lone_act not in want_act
+     and one_dc( a, "act", line_of( C489_LIB, "p.act()" ), "8" ), "[C] m2_rs_impl_blocks",
+     "p.act() on &dyn Plain: cands are the 8 trait impl blocks' act (plain, generic, Vec<T>, &RefType, dyn Other, nested, local), never Lone's (%s)" % lone_act,
+     "want %s; %s" % ( sorted( want_act ), a.why() ) )
+a = ask( C489, "callees", "run_greet", "--legend=full" )
+gl = line_of( C489_LIB, "x.greet() + x.tag()" )
+want_greet = { "src/lib.rs:" + line_of( C489_LIB, "fn greet(&self) -> u32 {", k ) for k in ( 1, 2 ) }   # Greeter's default, Beta's override
+want_tag = { "src/lib.rs:" + line_of( C489_LIB, "fn tag(&self) -> u32 {", k ) for k in ( 1, 2 ) }       # Alpha's, Beta's; the 3rd is Lone's
+say( a.ok and cand_set( a, "greet", gl ) == want_greet and cand_set( a, "tag", gl ) == want_tag
+     and one_dc( a, "greet", gl, "2" ) and one_dc( a, "tag", gl, "2" ), "[C] m2_rs_default",
+     "x.greet() on &dyn Greeter: Greeter's default and Beta's override; x.tag(): Alpha's and Beta's, never inherent Lone::tag",
+     "greet %s tag %s; %s" % ( sorted( want_greet ), sorted( want_tag ), a.why() ) )
+
 # ── (L) legend ─────────────────────────────────────────────────────────────────────────────────────────────────────
 print( "=== (L) legend ===" )
 a = ask( TS, "callees", "dispatch" )

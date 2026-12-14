@@ -354,6 +354,26 @@ RUNNER="$( run "$UF" --callers=src/impls.rs:Runner::run --no-cache )"
 [ "$( cnt "$RUNNER" )" = 0 ] && ok "§10 Runner::run (a namesake implementing no trait) has no caller" \
     || no "§10 Runner::run gained a by-name caller: $RUNNER"
 
+# ── §11 #489 (slice 4d): a QUALIFIED trait in `impl other::Cross for Alpha` keeps its path (test/chafix489, its own tree) ──
+# The inherit reference of `impl Trait for Type` carries the trait's path as written when qualified (model.h memberPath) and
+# the impl block records it too (ImplBlock importedName). test/chafix489 holds two traits named Cross (src/other.rs and
+# src/decoy.rs). A call on `&dyn other::Cross` lists only other::Cross's implementors' cross — Alpha's (lib.rs:75, written
+# `impl other::Cross`), Beta's (lib.rs:79, `use other::Cross; impl Cross`) and Remote's (other.rs:10) — never Decoyed's; a
+# call on `&dyn decoy::Cross` is Decoyed's one impl, proven. Literals read off the fixture; green on main before the fold.
+C489="test/chafix489"
+CROSS="$( run "$C489" --callees=run_cross --no-cache --legend=full )"
+printf '%s' "$CROSS" | grep -q '<dc n="cross" l="159" cands="3" via="declined" gate="iface" cand="src/lib.rs:75 src/lib.rs:79 src/other.rs:10"/>' \
+    && ok "§11 &dyn other::Cross: cands are Alpha's (qualified impl), Beta's (use) and Remote's cross, not decoy.rs's namesake" \
+    || no "§11 &dyn other::Cross candidates moved: $( printf '%s' "$CROSS" | grep -o '<dc n="cross"[^>]*>' )"
+DECOY="$( run "$C489" --callees=run_decoy --no-cache )"
+[ "$( printf '%s\n' "$DECOY" | grep -oE '<s [^>]*>' | grep -v 't= n=' )" = '<s t="method" n="Decoyed::cross" p="src/decoy.rs:9" via="impl"/>' ] \
+    && ok "§11 &dyn decoy::Cross: Decoyed's cross, the one implementor, via=\"impl\"" \
+    || no "§11 &dyn decoy::Cross rows moved: $( printf '%s\n' "$DECOY" | grep -oE '<s [^>]*>|<dc [^>]*>' | tr '\n' ' ' )"
+XU="$( run "$C489" --uses=Cross --no-cache | grep -oE 'role="extends" p="[^"]*"' | sed 's/.* p="//; s/"$//' | tr '\n' ' ' )"
+[ "$XU" = "src/decoy.rs:8 src/lib.rs:74 src/lib.rs:78 src/other.rs:9 " ] \
+    && ok "§11 Cross extends sites: decoy.rs:8, lib.rs:74 (other::Cross), lib.rs:78 (use), other.rs:9" \
+    || no "§11 Cross extends sites are [$XU], want [src/decoy.rs:8 src/lib.rs:74 src/lib.rs:78 src/other.rs:9 ]"
+
 # ── §9 hygiene: determinism, warm==cold, well-formed XML ───────────────────────────────────────────────
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 run "$FIX" --no-cache >"$TMP/d1"; run "$FIX" --no-cache >"$TMP/d2"
