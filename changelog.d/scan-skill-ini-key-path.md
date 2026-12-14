@@ -1,4 +1,4 @@
-### Fixed — `--scan-skill` downgrades standalone config-fence key-path assignments to WARN (#1010)
+### Fixed — `--scan-skill` downgrades standalone config-fence key-path assignments to WARN (#1010, #1021, thanks @four1er)
 
 For skill authors and users vetting skills with `--scan-skill` / `--scan-skills` (or installing through `wrap`), a
 standalone configuration assignment (`key = value` or `key=value`) naming a local SSH or AWS path such as
