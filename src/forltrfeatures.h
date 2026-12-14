@@ -153,7 +153,7 @@ inline TaskTokens taskTokens( std::string_view task )
 }
 inline bool hasToken( const std::vector<std::string>& v, std::string_view tok )
 {
-    return std::ranges::binary_search( v, tok, std::less<> {} );
+    return rw::sortutil::binarySearch( v, tok, std::less<> {} );
 }
 
 // The whole corpus in (score desc, id asc) order, each row's 1-based place in it, and the top score (1 when none is positive).
@@ -276,7 +276,7 @@ inline void addScopeSiblings( const IngestResult& ing, Candidates& c )
     for( const Symbol& sym : ing.symbols )
     {
         const std::pair<std::uint32_t, std::string_view> key( sym.fileId, std::string_view( sym.scope ) );
-        if( !sym.scope.empty() && std::ranges::binary_search( scopes, key ) )
+        if( !sym.scope.empty() && rw::sortutil::binarySearch( scopes, key ) )
         {
             c.add( sym.id, kLtrGenScope );
         }
@@ -289,7 +289,7 @@ inline void addTopFileDefs( const IngestResult& ing, const FileAgg& fa, Candidat
     std::ranges::sort( topFiles );
     for( const Symbol& sym : ing.symbols )
     {
-        if( std::ranges::binary_search( topFiles, sym.fileId ) )
+        if( rw::sortutil::binarySearch( topFiles, sym.fileId ) )
         {
             c.add( sym.id, kLtrGenFile );
         }
@@ -354,7 +354,7 @@ inline std::vector<NameCount> nameCounts( const IngestResult& ing, const std::ve
     for( const Symbol& sym : ing.symbols )
     {
         const std::uint64_t h = hashutil::fnv1a64( sym.name );
-        const auto it = std::ranges::lower_bound( counts, h, {}, &NameCount::first );
+        const auto it = rw::sortutil::lowerBound( counts, h, {}, &NameCount::first );
         if( it != counts.end() && it->first == h )
         {
             ++it->second;
@@ -412,7 +412,7 @@ inline FileMasks fileMasks( const IngestResult& ing, const LexTermEvidence& ev, 
     }
     for( const Symbol& sym : ing.symbols )
     {
-        const auto it = std::ranges::lower_bound( m.files, sym.fileId );
+        const auto it = rw::sortutil::lowerBound( m.files, sym.fileId );
         if( it == m.files.end() || *it != sym.fileId || sym.id >= ev.symbolCount || ev.anyMask.size() < ( std::size_t( sym.id ) + 1 ) * W )
         {
             continue;
@@ -574,7 +574,7 @@ inline void structureFeatures( const RowContext& x, const RowView& v, FeatureCur
     o.put( float( std::ranges::count( v.relPath, '/' ) ) );
     o.put( float( s.name.size() ) );
     const std::uint64_t h = x.nameHash[v.r];
-    const auto nc = std::ranges::lower_bound( x.nameCount, h, {}, &NameCount::first );
+    const auto nc = rw::sortutil::lowerBound( x.nameCount, h, {}, &NameCount::first );
     o.put( log1pf( nc != x.nameCount.end() && nc->first == h ? nc->second : 1u ) );
 }
 
@@ -622,7 +622,7 @@ inline void fileCoverageFeature( const RowContext& x, const RowView& v, FeatureC
     double cov = 0.0;
     if( W > 0 )
     {
-        const std::size_t fi = std::size_t( std::ranges::lower_bound( x.fm.files, v.s.fileId ) - x.fm.files.begin() );
+        const std::size_t fi = std::size_t( rw::sortutil::lowerBound( x.fm.files, v.s.fileId ) - x.fm.files.begin() );
         for( std::size_t u = 0; u < x.q.T; ++u )
         {
             const bool inPath = !ev.terms[u].empty() && v.path.contains( ev.terms[u] );
