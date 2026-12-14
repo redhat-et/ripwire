@@ -57,11 +57,8 @@ inline bool isIdentWithExtra( std::string_view s, std::string_view extraChars, b
     {
         return false;
     }
-    return std::all_of( s.begin() + 1, s.end(), [ extraChars, allowNonAscii ]( char c ) noexcept
-                        {
-                            return isIdentChar( c ) || ( allowNonAscii && static_cast<unsigned char>( c ) >= 0x80 )
-                                || extraChars.find( c ) != std::string_view::npos;
-                        } );
+    return std::all_of( s.begin() + 1, s.end(), [extraChars, allowNonAscii]( char c ) noexcept
+                        { return isIdentChar( c ) || ( allowNonAscii && static_cast<unsigned char>( c ) >= 0x80 ) || extraChars.find( c ) != std::string_view::npos; } );
 }
 
 // The ONE "is this word spelled like an identifier" test: an interior underscore (snake_case, SCREAMING_CASE —
