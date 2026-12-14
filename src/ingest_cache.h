@@ -428,7 +428,14 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 388;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 398;          // bump on any grammar/.scm/extraction change
+                                                      // 398 = 2026-12-14, train 073a: ONE bump above main's 388 (rich file tag 399; 390-397 are held by other open PRs) for two
+                                                      //   extraction changes that land together: (a) #1019 / #730, @shivam512262 (the PR's 373): a JS/TS/TSX `const f = function* () {}`
+                                                      //   or `async function* () {}` under a variable declarator is a definition (`generator_function` in the three tags.scm
+                                                      //   declarator alternations and ingest_relations.h kFnLiteralBinding.literals; test/genexprcheck.sh). (b) #1024 / #873,
+                                                      //   @thebrownhuman (the PR's 376, rich 377): the QD-TANGLE steering walk reads Kotlin (langfacts.h SteerDecl::Kotlin),
+                                                      //   so a Kotlin function's steer= moves (test/steerkotlincheck.sh). kCacheVersion unchanged (64). Caches written by 388
+                                                      //   hold neither.
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
                                                       //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
                                                       //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —
