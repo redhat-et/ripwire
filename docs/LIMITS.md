@@ -772,6 +772,19 @@ Discloses: **none**
 | `kTraceFrameMaxFrames` | `32` | — | frames read from the text |
 | `kTraceFrameMaxLifts` | `3` | — | innermost in-corpus frames lifted |
 
+### `src/forltrfeatures.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kLtrMaxExtraRows` | `2000` | — | generated (non-head) rows, in seed order, at most |
+| `kLtrMaxHops` | `4` | — | hop distances are walked this far; further reads kLtrMaxHops + 1 |
+| `kLtrMaxPath` | `4096` | — | — |
+| `kLtrRankedRows` | `1000` | — | the ranked head: rows of positive final score, best first |
+| `kLtrSeedFiles` | `10` | — | every definition of this many top files is a candidate |
+| `kLtrSeedRows` | `20` | — | graph / class neighbours are generated from this many top rows |
+
 ### `src/formanifest.h`
 
 Discloses: `capped`
@@ -1363,6 +1376,14 @@ Discloses: `capped`, `files_capped`, `manifests_capped`
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kListedShownFiles` | `16` | — | distinct shown files whose ancestors are read |
+
+### `src/ltrmodel_gen.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kLtrRerankRows` | `50` | — | the ranked head the model was trained to reorder |
 
 ### `src/main.cpp`
 

@@ -26,6 +26,8 @@
 #          lands at rank window+1 exactly, not below the tied rows past the head, and the file order is the pass-off order
 #   D1 [G] a container whose file holds only bodyless member DECLARATIONS (a C++ class in a header) has no stand-in: it keeps its
 #          slot under tail,3, and no "[class rows:" note (CodeRabbit forclassrows.h:192)
+#   L1 [G] with the learned reranker ON (it runs after this pass): the pass still runs and says so, and the reranker only
+#          reorders — the candidate rows are a permutation of the reranker-off rows, nothing dropped or added
 #   X1 [G] determinism   X2 [G] xmllint well-formed (when xmllint exists)
 #
 # Usage:  bash test/classrowscheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/classrowscheck.sh
@@ -34,6 +36,8 @@ set -u
 export RIPWIRE_NO_CORE_LEGEND=1
 export RIPWIRE_NO_ROWLINES=1
 export RIPWIRE_CLASSROWS=0   # every unprefixed run is the pass OFF; C1 checks the unset default explicitly
+export RIPWIRE_LTR=0         # the learned reranker (forltrrerank.h) runs AFTER this pass and reorders the head it placed;
+                             # every arm pins this pass's own placement, L1 checks the two compose (reorder only)
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
@@ -178,6 +182,13 @@ else
     no "D1 fixture precondition: class row off at '${dpOff:-absent}' (want <=3) with member declaration rows ranked ($(( dDecl - 1 )))"
 fi
 if [ -n "$dpOn" ] && [ "$dpOn" = "$dpOff" ] && [ "$dNote" -eq 0 ]; then ok "D1 no declaration stands in for the container: rank $dpOff off, $dpOn on, no note"; else no "D1 a declaration replaced the container: rank '${dpOff:-absent}' off, '${dpOn:-absent}' on, notes=$dNote (want same rank, 0)"; fi
+
+# L1 [G] — composition with the learned reranker (unset RIPWIRE_LTR = its default, on for an issue-sized routed task)
+lOff="$( RIPWIRE_CLASSROWS=tail,3 cand "$LONG" | ids | sort )"; lOn="$( unset RIPWIRE_LTR; RIPWIRE_CLASSROWS=tail,3 cand "$LONG" | ids | sort )"
+lHdr="$( unset RIPWIRE_LTR; RIPWIRE_CLASSROWS=tail,3 "$BIN" "$FIX" --for="$LONG" 2>/dev/null )"
+lNote="$( printf '%s' "$lHdr" | grep -c '\[class rows: ' )"; lLtr="$( printf '%s' "$lHdr" | grep -c '\[learned rerank: ' )"
+if [ "$lLtr" -ge 1 ] && [ -n "$lOff" ] && [ "$lOn" = "$lOff" ] && [ "$lNote" -ge 1 ]; then ok "L1 reranker on (it fired): the class-rows pass still runs (note kept) and the rows are a permutation"
+else no "L1 reranker on: fired=$lLtr, class-rows notes=$lNote, rows equal as a set: $( [ "$lOn" = "$lOff" ] && echo yes || echo no )"; fi
 
 # X1 / X2 [G]
 a="$( RIPWIRE_CLASSROWS=tail,3 "$BIN" "$FIX" --for="$LONG" 2>/dev/null )"; b="$( RIPWIRE_CLASSROWS=tail,3 "$BIN" "$FIX" --for="$LONG" 2>/dev/null )"

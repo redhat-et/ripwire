@@ -61,6 +61,8 @@
 #include "foraliashop.h"    // XF-ALIAS-HOP: an alias row the task names, followed to what it names
 #include "forfilepage.h"    // FOR-FILE-ANCHOR (#466): the named file's page when the subject IS a file
 #include "forunused.h"      // UNUSED-IN-FILE: the public-def table when the subject asks what is unused in a named file
+#include "forltrrerank.h" // LTR-RERANK: the learned tree table reorders the ranked head of an issue-sized routed task (RIPWIRE_LTR=0 off)
+#include "forltrfeatures.h" // LTR-FEATURE-DUMP: RIPWIRE_LTR_FEATURES=<dir>/, the learned reranker's feature vector per candidate (dev only)
 #include "forrowfeatures.h" // ROW-FEATURE-DUMP: RIPWIRE_ROW_FEATURES=<path>, the ranker's per-row internals beside the answer's placement (dev only)
 #include "memstats.h"       // FOR-SCAN-ONCE: RIPWIRE_STATS gates the [scan] line (literal asks, corpus reads)
 #include <algorithm>         // std::ranges::find: the ep manifest re-picked from the rows <sigs> emits
@@ -258,17 +260,22 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     const RoutedRankPasses passes = routedRankPassesFor( routeOn, rc.which == LexMode::SubtokenBody, task );
     // CLASS ROWS (forclassrows.h): reads replacements far below the head, so a full-distribution consumer. Subtoken+body route,
     // long tasks only; ON by default (tail,10), RIPWIRE_CLASSROWS=0 turns it off.
-    const rw::ClassRowsParams classRowsEnv = ( routeOn && rc.which == LexMode::SubtokenBody ) ? rw::classRowsParams() : rw::ClassRowsParams{};
+    const bool subtokenRoute = routeOn && rc.which == LexMode::SubtokenBody;   // the routed prose ranker: class rows and row signal read it
+    const rw::ClassRowsParams classRowsEnv = subtokenRoute ? rw::classRowsParams() : rw::ClassRowsParams{};
     const rw::ClassRowsParams classRows    = task.size() >= classRowsEnv.minChars ? classRowsEnv : rw::ClassRowsParams{};
     // MULTI-GOLD (formultigold.h) reads every row's lexical score in its window, so it scores exhaustively too.
     const rw::MultiGoldParams multiGold = routeOn ? rw::multiGoldParams() : rw::MultiGoldParams{};
 
+    // LTR-RERANK (forltrrerank.h): the feature vector reads every row's score and term evidence (file pools, file coverage), as the
+    // training dump did, so a reranked call scores exhaustively; it also needs the stage scores, captured here when no dump armed them
+    const bool        ltrOn          = rw::ltrRerankApplies( routeOn, task );   // the template-stripped task, as every ranker reads it
+    const bool        ltrOwnsCapture = ltrOn && rw::ltrArmCapture();
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
     // ROW-SIGNAL SLOT SWAP reads the leading `window` rows' true scores (rows 41-50 sit past the pruned top-K), so it scores exhaustively too
-    const std::optional<rw::RowSignalParams> rowSignalEnv = ( routeOn && rc.which == LexMode::SubtokenBody ) ? rw::rowSignalParams() : std::nullopt;
+    const std::optional<rw::RowSignalParams> rowSignalEnv = subtokenRoute ? rw::rowSignalParams() : std::nullopt;
     const std::optional<rw::RowSignalParams> rowSignal    = rowSignalEnv && task.size() >= rowSignalEnv->minChars ? rowSignalEnv : std::nullopt;
-    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal )
+    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn )
     {
         forPruneK = req.pruneTopK;
         if( forPruneK > 0 && req.pruneKeepsIfaces )     // candidates bypasses the lens bundle → no lego set
@@ -302,12 +309,13 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     std::vector<float>& lensRank = out.rank;
     const std::vector<char>  statsOut    = sphinxTxtStatsExclusion( ing, task );   // Sphinx .txt pages out of a code question's statistics
     const std::vector<char>* statsOutPtr = statsOut.empty() ? nullptr : &statsOut;
+    const bool nameExactRoute = rc.which == LexMode::NameExact;
     if( routeOn )
     {
-        lensRank      = ( rc.which == LexMode::NameExact ) ? lexicalScoresNameExactRanked( ing, rankTask, &tierMul )
+        lensRank      = nameExactRoute ? lexicalScoresNameExactRanked( ing, rankTask, &tierMul )
                                                            : lexicalScoresTiered( ing, g.outOff, g.outTargets, task, forPruneK, ifaceExactPtr, &tierMul,
                                                                                   0, kForBasenameFieldW, {}, &out.evidence, statsOutPtr );   // L-W: the term evidence rides out
-        if( rc.which == LexMode::NameExact )
+        if( nameExactRoute )
         {
             // L-W: the name-exact ranker scores WHOLE names, so the subtoken evidence coverage= and the file page
             // read comes from one exhaustive subtoken pass whose scores are discarded — pure lookups over the
@@ -555,6 +563,12 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     {
         out.mentionNote += rw::rowSignalNote( rw::applyRowSignalSwap( ing, out.evidence, lensRank, *rowSignal, namedSymbols ) );
     }
+    // LTR-RERANK (forltrrerank.h): runs LAST, on the final order — the model was trained on exactly this order's features.
+    if( ltrOn )
+    {
+        out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, task, out.evidence, nameExactRoute, lensRank ) );
+    }
+    rw::ltrReleaseCapture( ltrOwnsCapture );
     return out;
 }
 
@@ -3513,6 +3527,7 @@ struct ForLensPassMode
 {
     std::string_view     forAtStamp;
     rw::ForAnswerLedger* ledger = nullptr; // TOKEN-BUDGET-MONOTONE: what the answer's est_tokens was converged from (runForLensFitted)
+    std::string_view     ltrDir;           // LTR-FEATURE-DUMP: the armed dump directory ("" = not armed; candidates posture only)
 };
 // the verb sections (verbs_navigate.h) come later in this translation unit; the --for block calls their CLI entry points
 std::optional<int> runPath( const MainDispatch& d );
@@ -4218,6 +4233,14 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
 
         if( cfg.candidates )
         {
+            if( !mode.ltrDir.empty() )
+            {
+                const std::string      ltrStripped = querytemplate::stripBoilerplate( cfg.forTask );   // the features read the task the rankers read
+                const rw::LtrRows rows = rw::ltrFeatureRows( ing, d.g, rw::LtrInputs{ querytemplate::taskAfterStrip( ltrStripped, cfg.forTask ), lensRank, rw::rowFeatures(),
+                                                                                      lr.evidence, rw::isNameExactRouteTag( lr.routeTag ) } );
+                rw::writeLtrFeatures( std::string( mode.ltrDir ), cfg.forTask, cfg.cacheFile, ing, rows, flRootArg );
+                rw::rowFeatures() = rw::RowFeatureRecorder {};
+            }
             // §A4e/§A4f: the export carries the ranking's provenance — which ranker ran, how many mention
             // anchors moved it, and (the signal that used to be XML-comment-only) whether the whole ranking
             // rests on evidence too thin to trust.
@@ -7287,12 +7310,19 @@ std::optional<int> runForLensPosture( const MainDispatch& d, rw::ForAnswerLedger
 {
     const rw::Config& cfg = d.cfg;
     rw::armRowFeatures( forFileSymsWanted( d ) && cfg.pageLimit == 0 && cfg.pageOffset == 0 );   // ROW-FEATURE-DUMP: one getenv when unset
+    // LTR-FEATURE-DUMP (forltrfeatures.h): the candidates export of one root, armed: the stage scores are captured and the ranking scores
+    // exhaustively (the MaxScore pruning is exact for the top-k, so the answer cannot move; the dump reads rows past it)
+    const std::string ltrDir = cfg.candidates && !d.multiRoot && cfg.pageLimit == 0 && cfg.pageOffset == 0 ? rw::ltrFeaturesDir() : std::string();
+    if( !ltrDir.empty() )
+    {
+        rw::armRowFeaturesCapture();
+    }
     rw::LensRanking lr = computeLensRanking( d, cfg.forTask, forCompactPosture( cfg ),
-                                             /*fullDistribution=*/!cfg.candidates );   // deep-tail: the bundle serves the file-grain tail; candidates has no tail and keeps the H2 pruning
+                                             /*fullDistribution=*/!cfg.candidates || !ltrDir.empty() );   // deep-tail: the bundle serves the file-grain tail; candidates has no tail and keeps the H2 pruning
     // the at= stamp (gitstamp.h): one read per run — every payment-mode render below shares it, like the ranking
     const bool        forSingleRoot = d.ing.realPaths.empty() && cfg.roots.size() == 1;
     const std::string forAtStamp    = forSingleRoot ? rw::gitstamp::stampAt( d.root ) : std::string();
-    return runForLensPass( d, std::move( lr ), ForLensPassMode{ .forAtStamp = forAtStamp, .ledger = ledger } );
+    return runForLensPass( d, std::move( lr ), ForLensPassMode{ .forAtStamp = forAtStamp, .ledger = ledger, .ltrDir = ltrDir } );
 }
 
 std::optional<int> runTargetedViews( const MainDispatch& d )

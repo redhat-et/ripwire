@@ -27,7 +27,7 @@ under the new version's heading.
 
 Nine pull requests merged on main since 0.7.1 (#1011 to #1038). Five of them are landing trains (#1011, #1018, #1023, #1030, #1038), and they carried the lanes behind the entries below and five community pull requests (#969, #994, #532, #596, #495). What a user sees (each entry below states its own measurement and its floors):
 
-- **Better `--for` ranking on prose tasks.** On an issue, bug report or sentence, `--for` now pools a file's evidence, lifts the literals, `file:line` and trace frames the task names, pulls in what the leading rows call, and places a top row's class members and C++ definition beside it — all locally, with no model. On 253 fresh issues from 128 repositories it was never tuned on, file@1 rose from 47.0 % to 54.2 %, file@10 from 76.7 % to 81.0 % and fn@10 from 39.5 % to 45.1 % over 0.7.1 (paired, repository-clustered 95 % CIs above zero). MCP `for` and `explore` now rank the same way. A class declared with an export macro (`class LIB_API Name`) is indexed as `Name`.
+- **Better `--for` ranking on prose tasks.** On an issue, bug report or sentence, `--for` now pools a file's evidence, lifts the literals, `file:line` and trace frames the task names, pulls in what the leading rows call, and places a top row's class members and C++ definition beside it — all locally, with no model. On 253 fresh issues from 128 repositories it was never tuned on, file@1 rose from 47.0 % to 54.2 %, file@10 from 76.7 % to 81.0 % and fn@10 from 39.5 % to 45.1 % over 0.7.1 (paired, repository-clustered 95 % CIs above zero). MCP `for` and `explore` now rank the same way. A class declared with an export macro (`class LIB_API Name`) is indexed as `Name`. On an issue-sized task a small learned reranker then reorders the top 50 rows: on a second fresh set of 300 issues from 165 repositories outside Loc-Bench, run once, fn@5 rose from 33.7 % to 41.7 % and file@10 from 80.0 % to 83.0 % (paired, repository-clustered 95 % CIs above zero; `RIPWIRE_LTR=0` turns it off).
 - **More of the true call graph.**
   - Go: a call on an interface-typed receiver reaches the interface's method and every in-tree implementor whose method set matches. An embedded type promotes only the methods of the type the embed names, not a namesake's in another package. Package imports are file edges, a `doc.go` included (llm-d-inference-scheduler: 27,180 import edges, up from 12).
   - Python: a property read is a call of its getter, and a bare `raise Cls` constructs `Cls`. A method call on a call's result binds through the return annotation (vllm + vllm-omni: about 1.5 k declined calls gain a proven edge, and about 1.05 k split calls bind one target). `@overload` stubs are not call targets. A `torch.ops.<ns>.<op>()` call binds to its C++ `TORCH_LIBRARY` registration.
@@ -123,6 +123,53 @@ The Loc-Bench numbers are optimistic: every pass was tuned on Loc-Bench. The fre
 - `file:line` anchor scanning is linear on colon-dense tasks (a 120 KB log-like task: 4.2 s to 0.3 s).
 - When class rows or row signal reorder the top rows, rows tied with the last reordered row stay below it, so a moved class row lands just below the top 10 and file order is unchanged.
 - Row signal and class rows never move a class the task names (a backticked `Truncator` that is the only symbol of that name, or a written `Type.method`) out of its top-10 slot.
+
+### Added — a learned reranker reorders the top 50 rows of issue-sized `--for` tasks
+
+On the routed `--for` path, a task of 200 bytes or more (an issue, not a symbol name) has the top 50 rows of its ranking reordered by
+a small tree ensemble. The ensemble is 300 trees of depth 3, compiled into `src/ltrmodel_gen.h`: about 37 KB of constant tables, read
+in fixed point, deterministic, with no allocation inside the walk. It reads 65 language-neutral features of each row:
+- the score and each ranking pass's lift
+- query-term evidence in the name, body and path
+- graph distance to the top rows
+- the file's rank and score
+- size and complexity
+- whether the task literally names the symbol, scope, file stem or directory
+
+When rows move, the answer says so in its mention note (`[learned rerank: reordered N of the top 50 rows …]`).
+`RIPWIRE_LTR=0` turns it off; output is then byte-identical to the build without it.
+
+No LLM or embedder is involved at any stage. The model was trained offline with a hand-rolled LambdaMART (`bench/ltr/`, data
+hashes in `DATA_LOCK.json`).
+
+**Measured** against the build without it, paired, repository-clustered 95% bootstrap. The shipped model (v2) is trained on
+Loc-Bench 560 plus a 2,070-instance tune set from the same repositories, so its Loc-Bench numbers below are cross-validation, not a
+held-out score. The held-out claim is **fresh2**: 300 issues from 165 Python repositories outside Loc-Bench, the tune set and fresh 253,
+frozen before the model was scored on it and run once (one more issue was excluded from both arms for the XML bug fixed below). The
+frozen fresh 253 set was run once on the first model (v1, Loc-Bench 560 only) and cannot be reused for v2.
+
+| Benchmark | Metric | Before | After | Delta [CI] |
+|---|---|---|---|---|
+| **fresh2 (frozen, run once), v2 (shipped)** | fn@5 | 33.7 | 41.7 | **+8.0 [+4.4, +11.6]** (28 won / 4 lost) |
+| | file@1 | 57.3 | 63.0 | +5.7 [+2.0, +9.5] |
+| | file@5 | 67.7 | 74.3 | +6.7 [+3.7, +9.9] |
+| | file@10 | 80.0 | 83.0 | +3.0 [+1.3, +5.0] (9 / 0) |
+| | fn@10 | 46.7 | 48.3 | +1.7 [−1.3, +4.7] |
+| | module@10 | 62.7 | 64.0 | +1.3 [−1.3, +4.0] |
+| Loc-Bench 560, repo-held-out CV, v2 (shipped) | file@1 | 51.3 | 58.5 | +7.3 [+4.4, +10.2] |
+| | fn@5 | 37.3 | 43.0 | +5.6 [+2.6, +8.5] |
+| | file@10 | 81.3 | 83.6 | +2.4 [+1.0, +4.1] |
+| | fn@10 | 48.8 | 51.3 | +2.5 [+0.7, +4.3] |
+| Fresh 253 (frozen, run once), v1 | file@1 | 51.8 | 56.9 | +5.1 [+1.2, +9.0] |
+| | fn@5 | 36.0 | 41.9 | +5.9 [+2.0, +9.9] |
+| | file@10 | 81.0 | 81.4 | +0.4 [−0.8, +1.6] |
+| | fn@10 | 45.1 | 48.6 | +3.6 [+0.0, +7.1] |
+
+Trained on Python issues only. On the C++ SFML commit-message set (120 instances, 21 long enough to be reranked) strict file@5 and
+file@10 are unchanged, file@1 and file@3 gain one and two instances, and the gold file moved on 6 instances (5 up, 1 down within the
+top 10). That is too few instances to call an improvement; other languages are not yet measured.
+
+Gates: `test/forltrfeaturescheck.sh` (the `RIPWIRE_LTR_FEATURES=<dir>/` feature dump) and `test/forltrrerankcheck.sh`.
 
 ### Fixed — a quoted message in a `--for` task lifts the function that raises it again
 
