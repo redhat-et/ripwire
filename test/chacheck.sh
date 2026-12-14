@@ -247,7 +247,7 @@ r489 --uses=Plain "$TMP/ruses_plain"
 D=$( grep -o 'role="extends" p="src/lib.rs:[0-9]*"' "$TMP/ruses_plain" | sed 's/.*://; s/"//' | tr '\n' ' ' )
 [ "$D" = "34 40 46 52 58 64 111 120 " ] && ok "Rust impl capture: Plain's extends sites are exactly lines 34 40 46 52 58 64 111 120 (none for inherent or macro impls)" \
     || no "Rust impl capture: Plain's extends sites are [$D], want [34 40 46 52 58 64 111 120 ]"
-# KNOWN GAP (follow-up to #489, to be filed with the PR): `impl Plain for &RefType` keeps its extends site (:58) above, but
+# KNOWN GAP (#1048): `impl Plain for &RefType` keeps its extends site (:58) above, but
 # the implementor is recorded as the text `&RefType`, which names no type, so RefType is not listed. Fixing it changes
 # implementor lists, which slice 4d may not do. When this arm fails the gap has moved: flip it, never delete it.
 grep -q '<impl n="RefType"' "$TMP/rlego_plain" && no "KNOWN GAP moved: impl Plain for &RefType now lists RefType — flip this arm" \
