@@ -443,7 +443,7 @@ inline int runMcpHttp( const McpHttpConfig& cfg )
     {
         rw::emitTo( stderr,
             "ripwire: REFUSING to bind {}:{} — a non-loopback MCP listener requires a shared bearer token.\n"
-            "         Set one with --mcp-token=SECRET or the RIPWIRE_MCP_TOKEN env var, and put ripwire behind\n"
+            "         Set one with the RIPWIRE_MCP_TOKEN env var (or --mcp-token=SECRET), and put ripwire behind\n"
             "         your own reverse proxy for TLS + real auth (the token is a tripwire, not a security boundary).\n",
             host.c_str(), port );
         return 1;
@@ -454,7 +454,7 @@ inline int runMcpHttp( const McpHttpConfig& cfg )
     {
         rw::emitRaw( stderr,
             "ripwire: REFUSING to start — --allow-remote-edits enables remote file WRITES and therefore requires\n"
-            "         a shared bearer token (--mcp-token=SECRET or RIPWIRE_MCP_TOKEN), even on loopback.\n" );
+            "         a shared bearer token (RIPWIRE_MCP_TOKEN or --mcp-token=SECRET), even on loopback.\n" );
         return 1;
     }
 
