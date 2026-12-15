@@ -776,6 +776,7 @@ for _g in \
     jsxcallcheck \
     knownitemcheck \
     kotlincheck \
+    ktaliascallcheck \
     laddergroupscheck \
     ladderlocalcheck \
     landingcheck \

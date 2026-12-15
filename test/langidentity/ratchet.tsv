@@ -63,7 +63,7 @@
 #   langFacts( l ).preprocessorDefine and left no `== Lang::` compare behind. Measured per file with the built binaries (base binary on the
 #   bee2097ba tree, lane binary on the lane tree): 311 before, 311 after, every per-file row the counter counts identical (the new
 #   `static_assert` adds one `== Lang::` line, a lambda with no `in=`, that the counter does not count; same pattern as #903). The ceiling does not move.
-ceiling	307
+ceiling	306
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h

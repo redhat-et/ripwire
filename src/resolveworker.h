@@ -319,6 +319,7 @@ struct ResolveRefs
     // ── the per-language binding tables ─────────────────────────────────────────────────────────────
     const JsImportTables&                                jsImports;
     const PythonImportPins&                              pyImportPins;
+    const RenamedImportPins&                             renamedPins;
     const PythonLexicalScopes&                           pyScopes;
     const FnPtrBindTables&                               fnBinds;
     bool                                                 fnBindActive;
@@ -2182,7 +2183,7 @@ struct ResolveWorker : ResolveRefs
             // class or function other files define too (IMPORT-PROVED-SPLITS, PY-IMPORT-PINS: `Timer( .. )` binds the imported Timer, not
             // every Timer), at module scope or inside the caller's own def.
             if( !scipPinned && !canonical && !narrowed && ( !pyImportPins.empty() || !extVeto.scopedMemberImport.empty() ) && r.role == RefRole::Call && r.recv == RecvKind::None
-                && r.qualifier.empty() && !r.memberCall && r.lang == Lang::Python )
+                && r.qualifier.empty() && !r.memberCall && langFacts( r.lang ).renamedImport == RenamedImport::Python )
             {
                 if( const NodeId pin = pythonRenamedImportPin( ing, pyImportPins, extVeto, externalVeto, byName, r, r.calleeName ); pin != kNoNode )
                 {
@@ -2190,6 +2191,16 @@ struct ResolveWorker : ResolveRefs
                     narrowed     = true;
                     importPinned = true;
                 }
+            }
+            // RENAMED-IMPORT-PIN (#487): `import a.build as make; make()` — the twin for a renamed import whose path names a container the
+            // tree declares (renamedImportPin says when it decides). A local or parameter of the alias in the caller binds the call first.
+            if( !scipPinned && !canonical && !narrowed && !renamedPins.empty() && r.role == RefRole::Call && r.recv == RecvKind::None
+                && r.qualifier.empty() && !r.memberCall && langFacts( r.lang ).renamedImport == RenamedImport::DeclaredContainer
+                && langFacts( r.lang ).renamedImportCallee && !recvEv.isLocalName( r.fromSymbol, r.calleeName ) && !externalVeto.hasLocal( r, r.calleeName )
+                && renamedImportPin( ing, renamedPins, recvEv.types, byName, r, cand ) )
+            {
+                narrowed     = true;
+                importPinned = true;
             }
             // PY-CLASS-SPRAY: a bare Python call binds what the first binding scope of its chain (LEGB) binds by def / class (pythonScopePinAt)
             if( !scipPinned && !canonical && !narrowed )

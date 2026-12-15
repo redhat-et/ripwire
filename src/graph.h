@@ -10127,6 +10127,93 @@ inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImpor
     return mf == v.memberImportFile.end() ? kNoNode : pythonImportEndpoint( ing, v, byName, mf->second, member, key );
 }
 
+// RENAMED-IMPORT-PIN (#487): what renamedImportPin reads, for the languages whose renamed import names a declared container
+// (LangFacts::renamedImport == DeclaredContainer). `byAlias`: "<fileId>#alias" → the container and member a TypeImport row with
+// var != typeName names (Kotlin `import a.build as make`: "a" and "build"); two rows that give one alias different targets leave
+// an empty member (poisoned: no decision).
+struct RenamedImportPins
+{
+    struct Target
+    {
+        std::string container;
+        std::string member;
+    };
+    HashMap<std::string, Target> byAlias;
+    [[nodiscard]] bool           empty() const noexcept { return byAlias.empty(); }
+};
+
+// One pass over the TypeImport rows: only a rename (var != typeName) whose path has a container (`a.build`, not `build`), in a
+// language whose renamed import names a declared container. A plain or `as`-itself import keeps the ladder.
+inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
+{
+    RenamedImportPins out;
+    std::string       key;
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind != LocalBindKind::TypeImport || b.var.empty() || b.var == "*" || b.var == b.typeName || b.fileId >= ing.files.size()
+            || langFacts( langOfPath( ing.files[ b.fileId ] ) ).renamedImport != RenamedImport::DeclaredContainer )
+        {
+            continue;
+        }
+        const std::string_view path = b.importedName;
+        const std::size_t      dot  = path.rfind( '.' );
+        if( dot == std::string_view::npos || dot == 0 || path.substr( dot + 1 ) != std::string_view( b.typeName ) )
+        {
+            continue;
+        }
+        RenamedImportPins::Target target{ .container = std::string( path.substr( 0, dot ) ), .member = std::string( b.typeName ) };
+        const auto [ it, fresh ] = out.byAlias.try_emplace( fileNameKey( key, b.fileId, b.var ), target );
+        if( !fresh && ( it->second.container != target.container || it->second.member != target.member ) )
+        {
+            it->second.member.clear();   // two imports of one alias disagree: no decision
+        }
+    }
+    return out;
+}
+
+// RENAMED-IMPORT-PIN (#487): the definitions a bare call `make()` reaches through `import a.build as make`, appended to `out` (all of
+// them, so overloads stay); false when it does not decide and the ladder runs as before. It keeps the top-level definitions named by
+// the import's member whose file declares the import's container (CallResultTypes::packageFiles: a Kotlin `package`). It refuses
+// when the container is not declared in the tree (an outside import: never an in-tree namesake), when the container declares no
+// top-level definition of that name, when two imports of the alias disagree, and when the file defines the alias itself. A local
+// or parameter of the alias in the caller is the caller's to test (the resolve worker reads its local-name tables first).
+inline bool renamedImportPin( const IngestResult& ing, const RenamedImportPins& pins, const CallResultTypes& types,
+                              const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const Reference& r, std::vector<NodeId>& out )
+{
+    std::string key;
+    const auto  found = pins.byAlias.find( fileNameKey( key, r.fileId, r.calleeName ) );
+    if( found == pins.byAlias.end() || found->second.member.empty() )
+    {
+        return false;
+    }
+    if( const auto own = byName.find( std::string( r.calleeName ) ); own != byName.end() )
+    {
+        for( const NodeId c : own->second )
+        {
+            if( ing.symbols[ c ].fileId == r.fileId )
+            {
+                return false;   // the file defines the alias itself: its own definition, not the import
+            }
+        }
+    }
+    const auto declared = types.packageFiles.find( found->second.container );
+    const auto members  = byName.find( found->second.member );
+    if( declared == types.packageFiles.end() || members == byName.end() )
+    {
+        return false;
+    }
+    const std::size_t before = out.size();
+    for( const NodeId c : members->second )
+    {
+        const Symbol& s = ing.symbols[ c ];
+        if( s.scope.empty() && std::find( declared->second.begin(), declared->second.end(), s.fileId ) != declared->second.end() )
+        {
+            out.push_back( c );
+        }
+    }
+    return out.size() > before;
+}
+
 // tier 2, JS/TS: a bare name an ES named import pins, or a CommonJS `const { Node } = require('./a')` (a ModuleAlias, not
 // an ES import) whose relative specifier names the candidate's module — the test a `Node.m()` member call is proven by
 // (receiverevidence.h moduleRootNames). A qualified `ns.Base` is not read (a namespace import binds no table here).
@@ -11873,6 +11960,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // census row with no target.
     const ExternalVeto externalVeto{ ing, canonByName, fieldNarrow.localNameSet, extVeto };
     const PythonImportPins pyImportPins = buildPythonImportPins( ing, extVeto.pythonMultiFileDefs );   // PY-IMPORT-ALIAS-CALL (pythonRenamedImportPin)
+    const RenamedImportPins renamedPins = buildRenamedImportPins( ing );   // RENAMED-IMPORT-PIN (#487: renamedImportPin)
     g.renamedImportBases = selfhook_detail::renamedImportBases( ing, extVeto, pyImportPins );   // PY-SELFHOOK-VETO: the self hook's bases, from these same tables
     const PythonLexicalScopes  pyScopes         = buildPythonLexicalScopes( ing, byName );   // PY-CLASS-SPRAY (pythonLexicalScopePin)
     // The builtin-method name gate (BuiltinMethodGate above): decides, in Rule 3's place, the calls whose name is a
@@ -12424,7 +12512,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             .specializationsWithBases = specializationsWithBases, .usingReexports = usingReexports,
             .implementorsOpen = implementorsOpen, .callResultAt = callResultAt, .returnTypesAt = returnTypesAt,
             .externalVeto = wExternalVeto, .extVeto = extVeto, .builtinGate = wBuiltinGate, .falseEdges = wFalseEdges,
-            .jsImports = jsImports, .pyImportPins = pyImportPins, .pyScopes = pyScopes, .fnBinds = fnBinds,
+            .jsImports = jsImports, .pyImportPins = pyImportPins, .renamedPins = renamedPins, .pyScopes = pyScopes, .fnBinds = fnBinds,
             .fnBindActive = fnBindActive, .pybindAlias = ffi.pybind, .externCAlias = ffi.externC, .torchOpAlias = ffi.torchOp,
             .ctypesHandle = ffi.ctypesHandle, .ffiActive = ffiActive,
             .mdLinks = mdLinks, .anyMarkdownLink = anyMarkdownLink,
