@@ -692,10 +692,56 @@ inline std::uint32_t macroSkipBlanks( std::string_view src, std::uint32_t at, st
     return at;
 }
 
+// One byte of a launch configuration: track the ( [ nesting; false at a statement byte (`;` `{` `}`) or an unbalanced `)`/`]`,
+// where no configuration this lexer can read is still open.
+inline bool macroLaunchGroupStep( char c, std::uint32_t& groups ) noexcept
+{
+    if( c == ';' || c == '{' || c == '}' || ( ( c == ')' || c == ']' ) && groups == 0 ) )
+    {
+        return false;
+    }
+    groups += ( c == '(' || c == '[' ) ? 1u : 0u;
+    groups -= ( c == ')' || c == ']' ) ? 1u : 0u;
+    return true;
+}
+
+// lane G6 (GPU audit HIGH-3, its macro leg): a CUDA launch `k<<<grid, block, smem, stream>>>( … )` in a macro body —
+// llama.cpp ggml-cuda's `\`-continued LAUNCH_* macros (allreduce.cu `ggml_cuda_ar_kernel<T_dst, T_wire><<<…>>>(`) — puts
+// its execution configuration between the name (or its template argument list) and the call's `(`, so the body read no
+// call there and the kernel had no caller at all. Returns the byte past the closing `>>>` and its blanks, or `at` itself
+// when no `<<<` opens at `at`: a body that never spells `<<<` reads exactly as before. A configuration is a few short
+// expressions, so the scan stops undecided at a statement byte (`;` `{` `}`) or an unbalanced `)`/`]`, and keeps
+// kMacroTemplateArgsMaxBytes' bound; a scan the bound stops is disclosed the same way, since the launch behind it is lost.
+inline std::uint32_t macroLaunchConfigEnd( std::string_view src, std::uint32_t at, std::uint32_t vb, ExtractShortfall& shortfall )
+{
+    if( at + 6 > vb || src.substr( at, 3 ) != "<<<" )
+    {
+        return at;
+    }
+    const std::uint32_t stop   = std::min( vb, at + kMacroTemplateArgsMaxBytes );
+    std::uint32_t       groups = 0;   // open ( and [ — a `>` inside one is an operand
+    for( std::uint32_t k = at + 3; k + 2 < stop; ++k )
+    {
+        if( groups == 0 && src.substr( k, 3 ) == ">>>" )
+        {
+            return macroSkipBlanks( src, k + 3, vb );
+        }
+        if( !macroLaunchGroupStep( src[k], groups ) )
+        {
+            return at;
+        }
+    }
+    if( stop < vb )   // the bound, not the body's end, stopped the scan: the configuration may still close
+    {
+        discloseMacroTemplateArgsCap( shortfall );
+    }
+    return at;
+}
+
 // where the byte that decides whether identifier `word` (ending at `wordEnd`) is call-shaped sits: past the blanks, and for
 // C++ past an explicit template argument list. `name<..>(` (lane gskip-1) counts only written flush against the name, as every
 // C++ style spells a template-id and none spells a comparison; macroTemplateArgsEnd judges the list itself. C has no templates
-// (LangFacts::templateArgumentLists).
+// (LangFacts::templateArgumentLists). Then past a CUDA launch configuration (macroLaunchConfigEnd).
 inline std::uint32_t macroCallParenAt( std::string_view src, std::uint32_t wordEnd, std::uint32_t vb, Lang lang, std::string_view word,
                                        ExtractShortfall& shortfall )
 {
@@ -703,10 +749,10 @@ inline std::uint32_t macroCallParenAt( std::string_view src, std::uint32_t wordE
     {
         if( const std::uint32_t past = macroTemplateArgsEnd( src, wordEnd, vb, shortfall ); past != 0 )
         {
-            return macroSkipBlanks( src, past, vb );
+            return macroLaunchConfigEnd( src, macroSkipBlanks( src, past, vb ), vb, shortfall );
         }
     }
-    return macroSkipBlanks( src, wordEnd, vb );
+    return macroLaunchConfigEnd( src, macroSkipBlanks( src, wordEnd, vb ), vb, shortfall );
 }
 
 // the `value:` (preproc_arg) child of a preproc_function_def / preproc_def; null node if absent.

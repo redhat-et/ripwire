@@ -688,6 +688,7 @@ for _g in \
     gointerfacecheck \
     gokindcheck \
     goscopecheck \
+    gpuaffectedcheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
     graphqueryrefusecheck \
