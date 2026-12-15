@@ -447,6 +447,11 @@ constexpr std::uint32_t kParserVer    = 436;          // bump on any grammar/.sc
                                                       //   @thebrownhuman (the PR's 376, rich 377): the QD-TANGLE steering walk reads Kotlin (langfacts.h SteerDecl::Kotlin),
                                                       //   so a Kotlin function's steer= moves (test/steerkotlincheck.sh). kCacheVersion unchanged (64). Caches written by 388
                                                       //   hold neither.
+                                                      // 390 = 2026-12-15, lane rs-macro-items (PLACEHOLDER above 388/rich 389; the landing renumbers if another lane
+                                                      //   lands first; rich file tag 391): RS-MACRO-ITEMS — a Rust macro invoked at item position with braces
+                                                      //   (`cfg_coop! { fn poll_proceed … }`) has its body read as items (src/ingest_rustmacroargs.h ITEMS): its fns,
+                                                      //   types, impls' methods and consts become definitions and the calls inside them get their caller. kCacheVersion
+                                                      //   unchanged (64). Caches written by 388 hold no definition from a macro body.
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
                                                       //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
                                                       //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —
