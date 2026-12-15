@@ -42,7 +42,9 @@ verb still requires its own `path`. A `paths` workspace is judged per member: th
 outside, and a subset of a multi-root start's roots is refused too (a server serves the workspace it started on).
 
 **Bare stdio server, edit outside the launch directory:** with no startup root there is no pin, so the edit is applied
-and the answer carries `_out_of_workspace`, a sentence naming the directory that was written (the canonical path, not
-the spelling you passed), the workspace the server assumed at launch, and the remedy (start the server on the tree you
-mean to edit). Read it as "the write happened, in that tree". It appears only when the write landed, never on a refused
-edit, and never for an edit inside the launch directory.
+and the answer carries `_out_of_workspace`. For a `path` request it is a sentence naming the directory that was
+written (the canonical path, not the spelling you passed), the workspace the server assumed at launch, and the remedy
+(start the server on the tree you mean to edit). Read it as "the write happened, in that tree". For a `paths` workspace
+it names a member root outside the launch directory, not the file written: `paths:[A/sub,B]` on a server launched in `A`
+carries the note naming `B` even when the edit lands in `A/sub`. It appears only when the write landed, never on a
+refused edit, and never when the `path` (or every `paths` member) is inside the launch directory.
