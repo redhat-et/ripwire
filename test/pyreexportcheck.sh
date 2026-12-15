@@ -6,7 +6,9 @@
 # (the one module file `from m import f [as g]` names) is the target's file. Star imports are not read (v1).
 #
 # Fixture test/pyreexportfix:
-#   mylib/__init__.py + mylib/templating.py   re-export of render_template (the issue's reproduction)
+#   mylib/__init__.py + mylib/templating.py   re-export of render_template (the issue's reproduction); the package ALSO defines a module
+#                       `def __getattr__` as click/__init__.py does (PEP 562: consulted only for a name the module does not bind), so
+#                       the arms on mylib below are the __getattr__-tolerant path of the hop loop (issue #1050)
 #   app/views.py        import mylib ; mylib.render_template(..) in index() and about()   -> MUST be callers
 #   app/direct.py       from mylib.templating import render_template ; home()             -> caller (already was)
 #   app/plain_views.py  import plain ; plain.render_template(..)   plain/ re-exports nothing -> MUST stay out
@@ -16,6 +18,17 @@
 #                       app/twin_views.py twin.render_twin(..)    name bound to two files (kNoFile) -> MUST stay out
 #   selfdef/__init__.py imports render_own from .impl, then defs its own render_own
 #                       app/own_views.py selfdef.render_own(..)   the package rebinds the name   -> MUST stay out
+#   renamed/__init__.py `from .impl import other as f`; renamed/impl.py defines other AND its own f
+#                       app/renamed_views.py renamed.f(..)   the package exports `other` under the name f,
+#                       not impl's f (a renamed hop is no plain from-import)             -> MUST stay out of impl.f
+#   lazy/__init__.py   `def __getattr__` PROVIDES render_lazy (a def-local `from .impl import render_lazy`, no module binding of it)
+#                       app/lazy_views.py lazy.render_lazy(..)   __getattr__ answers an UNBOUND name   -> MUST stay out
+#   gawrite/__init__.py `from .impl import render_gw` + `def __getattr__` + a `globals()["render_gw"] = other_gw` write
+#                       app/gawrite_views.py gawrite.render_gw(..)   the globals() marker still refuses   -> MUST stay out
+#   chain/__init__ -> chain/_api -> chain/_impl, each `from ._x import render_chain` (a two-hop re-export)
+#                       app/chain_views.py chain.render_chain(..)                          -> MUST be a caller
+#   chain2: __init__ `from ._api import g`, _api `from ._impl import h as g` (the SECOND hop renames), _impl defines g and h
+#                       app/chain2_views.py chain2.g(..)                                   -> MUST stay out of _impl.g
 #
 # Every arm reads the answer's own rows: a run that fails, prints no schema, or finds no definition of the queried name
 # (defs="0") fails the arm instead of passing it vacuously. Usage: bash test/pyreexportcheck.sh [BIN]
@@ -71,6 +84,19 @@ neg() {   # $1 target  $2 caller  $3 label
 neg twin/primary.py:render_twin   uses_twin "re-export bound to two files (primary)"
 neg twin/fallback.py:render_twin  uses_twin "re-export bound to two files (fallback)"
 neg selfdef/impl.py:render_own    uses_own  "package defines the name itself"
+
+# the renamed re-export: the package binds f to impl's `other`, so `renamed.f()` is not a call of impl.f
+neg renamed/impl.py:f             uses_renamed "renamed re-export (from .impl import other as f)"
+# the two-hop chain (pkg/__init__ -> pkg/_api -> pkg/_impl): every hop is a plain from-import, so the call reaches _impl
+if ask chain/_impl.py:render_chain; then
+    if [ "$count" = 1 ]; then ok "chain/_impl.py:render_chain: count=1"; else no "chain/_impl.py:render_chain: count=$count, want 1"; fi
+    want uses_chain "two-hop re-export"
+fi
+neg chain2/_impl.py:g             uses_chain2 "two-hop chain whose second hop renames (from ._impl import h as g)"
+# PEP 562: __getattr__ answers only a name the module does NOT bind. lazy provides render_lazy that way (no binding): refused.
+# gawrite binds render_gw by a from-import but also carries a globals() write that may rebind it: the tolerance covers __getattr__ only.
+neg lazy/impl.py:render_lazy      uses_lazy    "__getattr__ provides the name dynamically (unbound at module scope)"
+neg gawrite/impl.py:render_gw     uses_gawrite "bound name, __getattr__ AND a globals() write"
 
 # warm cache == cold == --no-cache, byte for byte
 "$BIN" "$FIX" --callers=render_template --no-cache --legend=compact >"$T/nc" 2>/dev/null
