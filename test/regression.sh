@@ -1032,6 +1032,7 @@ for _g in \
     prcontextcheck \
     prconvergecheck \
     precedencecheck \
+    precisionledgercheck \
     prefixbudgetcheck \
     preludevetocheck \
     preproccondcheck \
