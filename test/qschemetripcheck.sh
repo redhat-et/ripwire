@@ -57,6 +57,10 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   placeholder the landing renumbers) with their history comments; an EXTRACTION change (Rust items inside an item-position
 #   brace macro become definitions), mirrored in the same diff. kCacheVersion (64) and kQSnapCacheScheme unchanged; no
 #   manifest function moved. Hash 5161a8ea76…beadfb66f8.
+# 2026-12-15, lane lostfix-gpu-073 (ports of #1002 G6 macro-body CUDA launch, #1007 G2 CUDA headers, #1007 Metal mask):
+#   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 388 -> 390 (rich 391, a lane
+#   placeholder the landing renumbers; FN-VALUE-073 may take the same number, so the train re-pins once) with their history
+#   comments; an EXTRACTION change, mirrored in the same diff. kCacheVersion and kQSnapCacheScheme unchanged. Hash 5161a8ea76…beadfb66f8.
 # 2026-12-12, lane sprint073r3/exportmacro (class-head export-macro blank, src/classheadmacro.h; test/exportmacrocheck.sh):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 386 -> 388 (rich 389, a lane
 #   placeholder the landing renumbers) with their history comments; an EXTRACTION change (a `class LIB_API Name {` head is

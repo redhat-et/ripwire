@@ -452,6 +452,13 @@ constexpr std::uint32_t kParserVer    = 436;          // bump on any grammar/.sc
                                                       //   (`cfg_coop! { fn poll_proceed … }`) has its body read as items (src/ingest_rustmacroargs.h ITEMS): its fns,
                                                       //   types, impls' methods and consts become definitions and the calls inside them get their caller. kCacheVersion
                                                       //   unchanged (64). Caches written by 388 hold no definition from a macro body.
+                                                      // 390 = 2026-12-15, lane lostfix-gpu-073 (PLACEHOLDER above 388; the landing train renumbers, and
+                                                      //   FN-VALUE-073 may hold the same number; rich file tag 391): ONE bump for three GPU extraction ports —
+                                                      //   (a) #1002 G6: a CUDA launch `k<<<cfg>>>( … )` inside a #define body is a call of `k` from the macro
+                                                      //   (ingest_relations.h macroLaunchConfigEnd); (b) #1007 G2: a .h/.hpp/.hh/.hxx whose live code carries a
+                                                      //   CUDA marker parses under tree_sitter_cuda (ingest_crawl.h rerouteByContent); (c) #1007 metal-parse: a
+                                                      //   Metal source's error-bearing first parse is re-parsed with MSL qualifiers masked (src/metalmask.h).
+                                                      //   kCacheVersion unchanged. Caches written by 388 hold the old extraction.
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
                                                       //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
                                                       //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —
