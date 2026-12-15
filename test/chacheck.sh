@@ -181,5 +181,42 @@ NB=$( grep -o 'role="extends"' "$TMP/jauses_base" | wc -l | tr -d ' ' )
 [ "$NB" = 3 ] && ok "Java annotated base: 3 JABase extends sites, one per class (the annotated pattern does not double the plain one)" \
     || no "Java annotated base: $NB JABase extends sites, want 3"
 
+# ── 9) #446 round 3 (#1054): Python class bases read as @reference.base captures (LangFacts::basesAsCaptures turns
+# the captureBases walk off for Python). A port with no intended output change: every row below is what main's walk
+# gives on test/chafix446/python. A bare, a dotted (pkg.mod.PDeep) and a subscripted base (Generic[T]) are bases; a
+# keyword argument (metaclass=PMeta), a call (namedtuple(...)) and a splat (*bases) name nothing. A nested class, a
+# class inside a function and a comment between two bases keep their edges; PBase is imported from another file.
+FIXP="$ROOT/test/chafix446/python"
+prun(){ "$BIN" "$FIXP" --no-cache "$1" 2>/dev/null >"$2" || no "Python base capture: ripwire $1 exited non-zero"; }
+extendsAt(){ grep -o "role=\"extends\" p=\"$2:[0-9]*\"" "$1" | sed 's/.*://; s/"//' | tr '\n' ' '; }
+prun --lego=PBase "$TMP/plego_base"
+D=$( directOf "$TMP/plego_base" )
+[ "$D" = "PA PC PD PG PLocal PNested " ] && ok "Python base capture: PBase's direct implementors are bare, subscript-beside, keyword-beside, commented, nested and function-local" \
+    || no "Python base capture: PBase's direct implementors are [$D], want [PA PC PD PG PLocal PNested ]"
+prun --lego=PDeep "$TMP/plego_deep"
+D=$( directOf "$TMP/plego_deep" )
+[ "$D" = "PB PG " ] && ok "Python base capture: dotted base pkg.mod.PDeep edges PB and PG" \
+    || no "Python base capture: PDeep's direct implementors are [$D], want [PB PG ]"
+prun --lego=PMeta "$TMP/plego_meta"
+D=$( directOf "$TMP/plego_meta" )
+[ -z "$D" ] && ok "Python base capture: metaclass=PMeta is no base" \
+    || no "Python base capture: PMeta has implementors [$D], want none"
+prun --uses=PBase "$TMP/puses_base"
+D=$( extendsAt "$TMP/puses_base" pshapes.py )
+[ "$D" = "11 19 23 36 43 48 " ] && ok "Python base capture: one PBase extends site per class (lines 11 19 23 36 43 48)" \
+    || no "Python base capture: PBase extends sites at lines [$D], want [11 19 23 36 43 48 ]"
+prun --uses=Generic "$TMP/puses_generic"
+prun --uses=T "$TMP/puses_t"
+D="$( extendsAt "$TMP/puses_generic" pshapes.py )|$( extendsAt "$TMP/puses_t" pshapes.py )"
+[ "$D" = "19 |" ] && ok "Python base capture: Generic[T] names Generic (line 19), never the type argument T" \
+    || no "Python base capture: Generic|T extends sites are [$D], want [19 |]"
+N=0
+for n in namedtuple collections bases PMeta; do
+    prun --uses=$n "$TMP/puses_$n"
+    N=$(( N + $( grep -c 'role="extends"' "$TMP/puses_$n" || true ) ))
+done
+[ "$N" = 0 ] && ok "Python base capture: a call, its receiver, a splat and a keyword value are no extends sites" \
+    || no "Python base capture: $N extends sites from namedtuple/collections/bases/PMeta, want 0"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

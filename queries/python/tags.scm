@@ -121,3 +121,18 @@
       attribute: (identifier))
     arguments: (argument_list
       . (string)))) @route.def
+
+; #446 round 3 (Python): class bases as @reference.base captures. LangFacts::basesAsCaptures turns the
+; captureBases walk off for Python, so these patterns take what the walk took from `superclasses:`: a bare
+; identifier, a dotted attribute (one base, named by its last attribute; the qualifier rides on the ref) and
+; the value of a subscript (`Generic[T]` names Generic, never the type argument). A keyword argument
+; (`metaclass=M`), a call (`namedtuple(...)`) and a splat (`*bases`) name nothing, so no pattern takes them.
+; @reference.base sits on the argument list, so its parent is the class (emitBaseRef's `self`).
+(class_definition
+  superclasses: (argument_list
+    [ (identifier) (attribute) ] @name) @reference.base)
+
+(class_definition
+  superclasses: (argument_list
+    (subscript
+      value: [ (identifier) (attribute) ] @name)) @reference.base)
