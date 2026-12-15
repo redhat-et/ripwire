@@ -445,6 +445,9 @@ constexpr std::uint32_t kParserVer    = 462;          // bump on any grammar/.sc
                                                       //   `import` / `export` URI is an @import.path capture (queries/dart/tags.scm, DepDialect::Dart), so a
                                                       //   Dart file's Include records move. kCacheVersion unchanged (65). Caches written by 458 hold none.
                                                       // 460 = 2026-12-24, Swift steering locals (#873, rich 461): cached Swift steer and tangle scores change.
+                                                      // 450 = 2026-12-22, #1055 (PLACEHOLDER above main's 448; the landing renumbers; rich file tag 451): TypeScript
+                                                      //   and JavaScript class bases are @reference.base captures (queries/{typescript,tsx,javascript}/tags.scm,
+                                                      //   LangFacts::basesAsCaptures); expressionBase is gone. kCacheVersion unchanged (65).
                                                       // 458 = 2026-12-21, #873 Dart, @thebrownhuman (PLACEHOLDER above main's 448, #1055's 450,
                                                       //   #873 Swift's 452 and #551's 456; the landing renumbers; rich file tag 459): the QD-TANGLE
                                                       //   steering walk reads Dart (tanglelang.h SteerDecl::Dart), so a Dart function's steer= moves

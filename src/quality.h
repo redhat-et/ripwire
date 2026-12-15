@@ -3964,6 +3964,8 @@ constexpr std::uint32_t kIngestParserVerMirror    = 462;  // MUST equal ingest.c
                                                           // 462 = 2026-12-27, lane ruby-example-group-self (a placeholder; rich 463): RSpec example-group spans, mixins and handed blocks, see the kParserVer note.
                                                           // 460 = 2026-12-25, #551 landing (#1095 rebased; its placeholder 456; rich 461): Dart import / export URIs are @import.path captures.
                                                           // 460 = 2026-12-24, Swift steering locals (#873, rich 461): cached Swift steer and tangle scores change.
+                                                          // 450 = 2026-12-22, #1055 (placeholder above 448; rich 451): TS/JS class bases read as
+                                                          //   @reference.base captures.
                                                           // 458 = 2026-12-21, #873 Dart (placeholder, rich 459): the steering walk reads Dart.
                                                           // 448 = 2026-12-20, community train 073c, the combined train's one landing number (rich 449): #1049 / #489 slice 4d (@pfalor; the PR's
                                                           //   400): Rust `impl Trait for Type` read through a tags.scm @reference.base capture; the side-stream visitor is deleted.

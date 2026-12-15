@@ -260,3 +260,29 @@
     property: (property_identifier))
   arguments: (arguments
     . (string))) @route.def
+
+; #446 round 4 (JavaScript): class bases as @reference.base captures. LangFacts::basesAsCaptures turns the
+; captureBases walk off for JavaScript. class_heritage holds the base expression directly: an identifier or a
+; member_expression (`ns.Base`, one base named by its last segment) is a base, and so is either one inside
+; parentheses (`extends (Base)`). A call (`extends mixin(Base)`) or any other computed expression names
+; nothing. A class declaration and a NAMED class expression are definitions; an anonymous one is not, so it
+; does not match. @reference.base sits on class_heritage, so its parent is the class (emitBaseRef's `self`).
+(class_declaration
+  (class_heritage
+    [ (identifier) (member_expression) ] @name) @reference.base)
+
+(class_declaration
+  (class_heritage
+    (parenthesized_expression
+      [ (identifier) (member_expression) ] @name)) @reference.base)
+
+(class
+  name: (identifier)
+  (class_heritage
+    [ (identifier) (member_expression) ] @name) @reference.base)
+
+(class
+  name: (identifier)
+  (class_heritage
+    (parenthesized_expression
+      [ (identifier) (member_expression) ] @name)) @reference.base)
