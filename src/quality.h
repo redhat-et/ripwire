@@ -3970,6 +3970,8 @@ constexpr std::uint32_t kIngestParserVerMirror    = 440;  // MUST equal ingest.c
                                                           //   class bases read as @reference.base captures (queries/python/tags.scm).
                                                           // 398 = 2026-12-14, train 073a: ONE bump above 388 (rich 399) for #1019 JS/TS/TSX generator function expressions
                                                           //   (@shivam512262, the PR's 373) and #1024 Kotlin steering locals (@thebrownhuman, the PR's 376).
+                                                          // 390 = 2026-12-15, lane rs-macro-items (placeholder above 388; rich 391): Rust items read
+                                                          //   from an item-position brace macro body (src/ingest_rustmacroargs.h ITEMS).
                                                           // 388 = 2026-12-12, lane exportmacro (placeholder above 386; rich 389): class-head export
                                                           //   macros blanked for a re-parse (src/classheadmacro.h).
                                                           // 386 = 2026-12-10, train C: ONE bump above 384 (rich 387) for Clojure qualified / when-first binding heads

@@ -87,6 +87,11 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   for #1019 (JS/TS/TSX generator function expressions, the PR's 373 and pin 72d0b7c92e…) and #1024 (Kotlin steering
 #   locals, the PR's 376 and pin 0bc3019b7d…); the members' own pins and log entries are folded into this one. kCacheVersion
 #   (64) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 847de6d7b9…2b270b2b4581.
+# 2026-12-15, lane rs-macro-items (RS-MACRO-ITEMS, src/ingest_rustmacroargs.h ITEMS; test/rustmacroitemscheck.sh):
+#   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 388 -> 390 (rich 391, a lane
+#   placeholder the landing renumbers) with their history comments; an EXTRACTION change (Rust items inside an item-position
+#   brace macro become definitions), mirrored in the same diff. kCacheVersion (64) and kQSnapCacheScheme unchanged; no
+#   manifest function moved. Hash 5161a8ea76…beadfb66f8.
 # 2026-12-12, lane sprint073r3/exportmacro (class-head export-macro blank, src/classheadmacro.h; test/exportmacrocheck.sh):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 386 -> 388 (rich 389, a lane
 #   placeholder the landing renumbers) with their history comments; an EXTRACTION change (a `class LIB_API Name {` head is

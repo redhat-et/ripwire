@@ -1224,6 +1224,7 @@ for _g in \
     rustglobscalecheck \
     rustimportprecisecheck \
     rustmacrocallcheck \
+    rustmacroitemscheck \
     rustmacropathcheck \
     rustqualcheck \
     rustrootscheck \
