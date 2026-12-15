@@ -49,7 +49,7 @@ namespace rw::lintcatalog
 // The catalog's language vocabulary is exactly the token set --lint-rules' own `language:` field
 // already accepts (lintrules.h::langFromToken) — one language spelling for the whole lint subsystem,
 // so a catalog row's lang= list is round-trippable straight into a user rule's language: field.
-inline constexpr std::array<Lang, 21> kCatalogLangs = { {
+inline constexpr std::array<Lang, 22> kCatalogLangs = { {
     Lang::Cpp, Lang::C, Lang::ObjC, Lang::Python, Lang::TypeScript, Lang::JavaScript,
     Lang::Go, Lang::Rust, Lang::Swift, Lang::Java, Lang::CSharp, Lang::Ruby, Lang::Bash,
     // Php/Lua/Elixir/Dart/Kotlin join the vocabulary, but ONLY the language-agnostic naming family
@@ -58,7 +58,7 @@ inline constexpr std::array<Lang, 21> kCatalogLangs = { {
     // by this append. What the entries buy is the round-trip — `language: php` in a user AST rule now
     // resolves, and a catalog row that claims to cover php/lua/dart/kotlin is backed by langOfPath
     // knowing .php/.lua/.dart/.kt (lintrules.h).
-    Lang::Php, Lang::Lua, Lang::Elixir, Lang::Dart, Lang::Kotlin, Lang::GDScript, Lang::Clojure, Lang::Smali,
+    Lang::Php, Lang::Lua, Lang::Elixir, Lang::Dart, Lang::Kotlin, Lang::GDScript, Lang::Clojure, Lang::Smali, Lang::Zig,
 } };
 
 // Lang→bitmask itself is rw::langBit (src/clones.h) — reused, not redefined.
@@ -154,11 +154,13 @@ inline constexpr std::array<LintCatalogRow, 39> kLintCatalog = { {
       "internal consecutive underscores, or a C-family reserved __x/_X form [Butler]", kAllCatalogLangs, "v0.2.2" },
     { "naming-case", "info", "naming", "snake_case and camelCase mixed inside one name [Butler]",
       kAllCatalogLangs, "v0.2.2" },
+    // Zig excluded from naming-predicate / naming-setter until returnTypeFromSignature parses Zig return types,
+    // so --lint reports them under inert= rather than as unmeasured zeros.
     { "naming-predicate", "info", "naming",
       "an is/has/can/should/was-prefixed name whose KNOWN return type is not bool-like [LAPD A2]",
-      kAllCatalogLangs, "v0.2.2" },
+      kAllCatalogLangs & ~langBit( Lang::Zig ), "v0.2.2" },
     { "naming-setter", "info", "naming", "a set-prefixed name whose KNOWN return type is not void-like [LAPD A3]",
-      kAllCatalogLangs, "v0.2.2" },
+      kAllCatalogLangs & ~langBit( Lang::Zig ), "v0.2.2" },
     { "naming-confusable", "info", "naming",
       "a co-visible pair within edit distance <=2, reordered tokens, or a bare/digit-suffixed twin [Namesake]",
       kAllCatalogLangs, "v0.2.2" },

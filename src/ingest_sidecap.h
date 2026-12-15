@@ -1528,6 +1528,7 @@ inline constexpr ExtractFamily kExtractFamilyByLang[] = {
     ExtractFamily::Scripting,        // Clojure
     ExtractFamily::DocsData,         // Proto
     ExtractFamily::JvmDotNet,        // Smali — Dalvik bytecode, the same family as Java and Kotlin
+    ExtractFamily::GoRustSwiftDart,  // Zig
 };
 static_assert( std::size( kExtractFamilyByLang ) == kLangCount, "one profile family row per Lang, in enumerator order" );
 static_assert( kExtractFamilyByLang[ std::size_t( Lang::Kotlin ) ] == ExtractFamily::JvmDotNet && kExtractFamilyByLang[ std::size_t( Lang::C ) ] == ExtractFamily::CFamily,
@@ -2784,6 +2785,43 @@ inline DeclaratorClimb climbDeclaratorToDefinition( TSNode roleNode, bool bodyle
 //
 // Proto (PROTO-INDEX): the grammar names no `body:` field. A message's or enum's body is its *_body child; a service's, an rpc's
 // option block's and a oneof's body starts at its `{` token (an rpc ending in `;` has none).
+// Value-bound containers (`const T = struct|enum|union|opaque|error { ... };`) and positional-block
+// `test_declaration` nodes (LangFacts::valueBoundContainers, Zig): returns the block or the bound container's
+// `{` via cursor walks so comments inside the declaration stay O(children). Bodyless `extern fn` returns null.
+inline TSNode valueBoundContainerBody( TSNode defNode )
+{
+    const char* kind = ts_node_type( defNode );
+    if( kindIs( kind, "test_declaration" ) )
+    {
+        return firstChildOfKind( defNode, /*namedOnly=*/true, { "block" } );
+    }
+    if( !kindIs( kind, "variable_declaration" ) )
+    {
+        return {};
+    }
+    bool        seenAssign = false;
+    TSNode      container {};
+    ChildCursor cursor( defNode );
+    forEachChild( defNode, cursor.cur, [ & ]( TSNode c )
+    {
+        const char* ck = ts_node_type( c );
+        if( !seenAssign )
+        {
+            seenAssign = kindIs( ck, "=" );
+            return true;
+        }
+        if( kindIs( ck, "struct_declaration" ) || kindIs( ck, "enum_declaration" )
+            || kindIs( ck, "union_declaration" ) || kindIs( ck, "opaque_declaration" )
+            || kindIs( ck, "error_set_declaration" ) )
+        {
+            container = c;
+            return false;
+        }
+        return true;
+    } );
+    return ts_node_is_null( container ) ? TSNode{} : firstChildOfKind( container, /*namedOnly=*/false, { "{" } );
+}
+
 inline TSNode positionalBodyOf( Lang lang, TSNode defNode )
 {
     TSNode body {};
@@ -2801,6 +2839,10 @@ inline TSNode positionalBodyOf( Lang lang, TSNode defNode )
     if( ts_node_is_null( body ) && langFacts( lang ).statementsAfterSignature )
     {
         body = smaliFirstStatement( defNode );
+    }
+    if( ts_node_is_null( body ) && langFacts( lang ).valueBoundContainers )
+    {
+        body = valueBoundContainerBody( defNode );
     }
     return body;
 }
@@ -3033,6 +3075,23 @@ inline IndexedName elixirIndexedName( const TagsFile& file, const TagsMatch& m, 
     return IndexedName{ generatedModule ? std::move( module ) : defNameFromCapture( Lang::Elixir, id.name.text ), kind };
 }
 
+// Prefixed test declaration name (Zig: `test "title"`, `test decl`, anonymous `test {}`): `"test <title>"` / `"test <ident>"` /
+// `"test"` so a declaration-bound or string-titled test never collides with the function of the same name.
+inline IndexedName prefixedTestName( const TagsFile& file, const DefIdentity& id )
+{
+    const char* nameKind = ts_node_type( id.name.node );
+    if( kindIs( nameKind, "string" ) )
+    {
+        const std::string_view title = testMacroTitleOf( id.name.node, file.src );
+        return IndexedName{ title.empty() ? std::string( "test" ) : "test " + std::string( title ), id.kind };
+    }
+    if( kindIs( nameKind, "identifier" ) )
+    {
+        return IndexedName{ "test " + std::string( id.name.text ), id.kind };
+    }
+    return IndexedName{ std::string( "test" ), id.kind };
+}
+
 // The definition's index name and kind: the identity's name (LB-E: a test title is a display string — see testMacroTitleOf), the
 // file's stem for the module's own CommonJS export function (lane js-def-naming, ingest_names.h isCjsModuleExportsItself; Drop when
 // there is no stem to name it by, as before), Elixir's own (elixirIndexedName).
@@ -3057,6 +3116,10 @@ inline IndexedName indexedNameOf( const TagsFile& file, const TagsMatch& m, cons
     if( m.defCap == "definition.cjsexport" && isCjsModuleExportsItself( id.name.node, file.src ) )
     {
         return file.fileStem.empty() ? IndexedName{ .fate = CaptureFate::Drop } : IndexedName{ std::string( file.fileStem ), id.kind };
+    }
+    if( langFacts( file.le.lang ).prefixedTestDecl && kindIs( ts_node_type( code.defNode ), "test_declaration" ) )
+    {
+        return prefixedTestName( file, id );
     }
     return IndexedName{ code.testMacroBlock ? std::string( id.name.text ) : defNameFromCapture( file.le.lang, id.name.text ), id.kind };
 }
@@ -3448,16 +3511,22 @@ inline void readReceiverFacts( const TagsFile& file, const TagsMatch& m, RawRef&
     }
 }
 
-// A reference's index name: the capture's final segment (`a.b.c` binds by `c`), or, where the language keys members by their
-// whole class->signature spelling (LangFacts classArrowSignatureKeys, Smali), that key — the raw capture when it cannot be read.
+// A reference's index name: the capture's final segment (`a.b.c` binds by `c`), verbatim where escaped identifiers can
+// embed `.`/`<` (LangFacts verbatimIdentifierCaptures, Zig), or the whole class->signature spelling (LangFacts
+// classArrowSignatureKeys, Smali — falling back to the raw capture when it cannot be read).
 inline std::string referenceNameOf( const TagsFile& file, const TagsMatch& m )
 {
-    if( !langFacts( file.le.lang ).classArrowSignatureKeys )
+    const LangFacts& lf = langFacts( file.le.lang );
+    if( lf.classArrowSignatureKeys )
     {
-        return finalSegment( m.name.text );
+        std::string key = smaliCallKey( m.name.node, file.src );
+        return key.empty() ? std::string( m.name.text ) : key;
     }
-    std::string key = smaliCallKey( m.name.node, file.src );
-    return key.empty() ? std::string( m.name.text ) : key;
+    if( lf.verbatimIdentifierCaptures )
+    {
+        return std::string( m.name.text );
+    }
+    return finalSegment( m.name.text );
 }
 
 // The reference arm (TagsCapture::Full only): a use-site's role, name, qualifier and receiver facts into one RawRef.

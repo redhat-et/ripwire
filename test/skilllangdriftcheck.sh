@@ -35,7 +35,7 @@
 #   (B) the DRIFT arm — the real tree has no UNSUP and no CLOSED violation (and the scanner exited 0)
 #   (C) RED FIXTURE — the pre-fix router paragraph, verbatim, trips both UNSUP (PHP, Kotlin) and CLOSED
 #   (G) RECALL — eleven further wordings are each RED (none was caught by the first version of this gate)
-#   (D) TWIN — a fake doc naming truly unsupported languages (Haskell, OCaml, Scala, Zig) as unsupported, and closed
+#   (D) TWIN — a fake doc naming truly unsupported languages (Haskell, OCaml, Scala, Erlang) as unsupported, and closed
 #       lists that do name every --help language, all PASS: the checker is not just rejecting every language claim
 #   (H) FALSE-POSITIVE TWINS — ordinary prose passes; per-feature sentences pass with the marker and are RED without it
 #   (E) the unsupported names the router uses today really are absent from --help
@@ -92,7 +92,7 @@ if mode == "crawl":
                   "Php": ["PHP"], "Lua": ["Lua"], "Elixir": ["Elixir"], "Dart": ["Dart"], "Kotlin": ["Kotlin"],
                   "Clojure": ["Clojure"], "Bash": ["Bash"], "Go": ["Go"], "Rust": ["Rust"], "Swift": ["Swift"],
                   "CSharp": ["C#"], "GDScript": ["GDScript"], "Json": ["JSON"], "Toml": ["TOML"], "Yaml": ["YAML"],
-                  "Markdown": ["Markdown"], "Proto": ["Protocol Buffers"], "Smali": ["Smali"]}
+                  "Markdown": ["Markdown"], "Proto": ["Protocol Buffers"], "Smali": ["Smali"], "Zig": ["Zig"]}
     src = open(files[0], encoding="utf-8", errors="replace").read()
     langs = sorted(set(re.findall(r"\{\s*(?:\"[^\"]*\"|k\w+)\s*,\s*Lang::(\w+)\s*,", src)))
     if len(langs) < 20:
@@ -257,13 +257,13 @@ red stale-after-full  CLOSED Kotlin   "ripwire parses $all. Of those, it parses 
 [ "$g" = "$gn" ] && ok "(G) $g further wordings are RED: is-not-supported, no-X-support, does-not-yet, won't-index, Unsupported:, lowercase, supports-only, only-these, and-nothing-more, and a closed list judged on itself"
 
 # ── (D) TWIN: truthful claims pass ──────────────────────────────────────────────────────────────────────────
-{ printf 'ripwire does not parse Haskell, OCaml, Scala or Zig. A repo in another language (Haskell, OCaml, Scala, Zig)\n'
+{ printf 'ripwire does not parse Haskell, OCaml, Scala or Erlang. A repo in another language (Haskell, OCaml, Scala, Erlang)\n'
   printf 'gets an empty map with unindexed= naming the extensions; these are unsupported languages.\n\n'
   printf 'ripwire parses **%s** and nothing else.\n\n' "$all"
   printf 'ripwire supports only these languages: %s.\n' "$all"; } >"$T/twin.md"
 python3 -I "$T/check.py" "$T/help.txt" scan "$T/twin.md" >"$T/twin.out"
 if [ ! -s "$T/twin.out" ] && grep -q 'nothing else' "$T/twin.md" && grep -q 'Haskell' "$T/twin.md"; then
-    ok "(D) twin: a fake doc calling Haskell/OCaml/Scala/Zig unsupported, and closed lists naming all $nn languages, pass"
+    ok "(D) twin: a fake doc calling Haskell/OCaml/Scala/Erlang unsupported, and closed lists naming all $nn languages, pass"
 else no "(D) twin doc was flagged (or the fixture lost its claims)"; sed 's/^/        /' "$T/twin.out"; fi
 
 # ── (H) FALSE-POSITIVE TWINS: ordinary prose passes ─────────────────────────────────────────────────────────
@@ -287,8 +287,8 @@ done
 [ "$h" = "$hn" ] && ok "(H) $h false-positive twins: 3 prose sentences pass as written; 6 per-feature sentences pass with the marker and are RED without it"
 
 # ── (E) the names the router now uses as 'unsupported' really are absent ────────────────────────────────────
-bad=""; for x in Haskell OCaml Scala Zig; do grep -qxF "$x" "$T/names.txt" && bad="$bad $x"; done
-[ -z "$bad" ] && ok "(E) Haskell, OCaml, Scala and Zig are absent from the --help Languages line" \
+bad=""; for x in Haskell OCaml Scala Erlang; do grep -qxF "$x" "$T/names.txt" && bad="$bad $x"; done
+[ -z "$bad" ] && ok "(E) Haskell, OCaml, Scala and Erlang are absent from the --help Languages line" \
               || no "(E) --help now lists:$bad — the router's 'wrong tool' examples need a new unsupported language"
 
 [ "$fail" = 0 ] && { echo "skilllangdriftcheck: PASS"; exit 0; }
