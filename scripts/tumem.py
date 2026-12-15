@@ -116,6 +116,7 @@ def parse_max_rss_kib( text ):
 
 def compile_measured( entry, extra, workdir, tag ):
     """Run one compile under /usr/bin/time. Returns (rc, max_rss_kib, wall_s, stderr_path)."""
+    workdir = os.path.abspath( workdir )   # the compile runs in entry["dir"], so a relative path would resolve there
     os.makedirs( workdir, exist_ok = True )
     timefile = os.path.join( workdir, tag + ".time" )
     errfile = os.path.join( workdir, tag + ".stderr" )
