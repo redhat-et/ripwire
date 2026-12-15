@@ -431,7 +431,10 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 448;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 450;          // bump on any grammar/.scm/extraction change
+                                                      // 450 = 2026-12-22, #1055 (PLACEHOLDER above main's 448; the landing renumbers; rich file tag 451): TypeScript
+                                                      //   and JavaScript class bases are @reference.base captures (queries/{typescript,tsx,javascript}/tags.scm,
+                                                      //   LangFacts::basesAsCaptures); expressionBase is gone. kCacheVersion unchanged (65).
                                                       // 448 = 2026-12-20, community train 073c, the combined 0.7.3 train's ONE landing number (main's 438 -> 448;
                                                       //   members in landing order: Zig 440, Train E 442, tangle 444, community 073c, #1078 446;
                                                       //   rich file tag 449) for #1049 / #489 slice 4d, @pfalor (the PR's 400, a placeholder above the 398 of its day): Rust

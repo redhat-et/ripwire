@@ -291,5 +291,44 @@ else
     no "Rust impl capture: MISSING-type impl — control read=$( grep -c 'role="extends"' "$TMP/rmiss_nope" ), extends rows for 'for'=$( grep -o 'role="extends"' "$TMP/rmiss_for" | wc -l | tr -d ' ' )"
 fi
 
+# ── 11) #446 round 4 (#1055): TypeScript and JavaScript class bases read as @reference.base captures. Every row but the
+# last is what main's walk gives on test/chafix446/{ts,js}: `extends` an identifier or ns.Base, `implements` a plain,
+# generic or qualified type, a comment between two `implements` types, an abstract class, a `.d.ts` class and a .tsx
+# class. A call base (Mixin(Base)) and an anonymous class expression name nothing. KNOWN GAP, kept: an interface's
+# `extends` (TsIface extends TsI, TsJ<string>) is read by neither the walk nor the capture; a separate claim flips it.
+FIXT="$ROOT/test/chafix446/ts"; FIXE="$ROOT/test/chafix446/js"
+trun(){ "$BIN" "$1" --no-cache "$2" 2>/dev/null >"$3" || no "TS/JS base capture: ripwire $2 exited non-zero"; }
+trun "$FIXT" --lego=TsBase "$TMP/tlego_base"
+D=$( directOf "$TMP/tlego_base" )
+[ "$D" = "TsA TsAbs TsB TsC TsDecl TsxComp " ] && ok "TS base capture: TsBase's direct implementors are plain, ns., generic-extends, abstract, .d.ts and .tsx classes" \
+    || no "TS base capture: TsBase's direct implementors are [$D], want [TsA TsAbs TsB TsC TsDecl TsxComp ]"
+trun "$FIXT" --lego=TsI "$TMP/tlego_i"; trun "$FIXT" --lego=TsJ "$TMP/tlego_j"
+D="$( directOf "$TMP/tlego_i" )|$( directOf "$TMP/tlego_j" )"
+[ "$D" = "TsAbs TsC TsD TsG |TsC TsG " ] && ok "TS base capture: implements reads plain, generic and ns.-qualified types, also past a comment" \
+    || no "TS base capture: TsI|TsJ direct implementors are [$D], want [TsAbs TsC TsD TsG |TsC TsG ]"
+trun "$FIXT" --uses=TsBase "$TMP/tuses_base"
+NB=$( grep -o 'role="extends"' "$TMP/tuses_base" | wc -l | tr -d ' ' ); NK=$( grep -c 'role="extends" p="shapes.ts:1[68]"' "$TMP/tuses_base" || true )
+[ "$NB" = 6 ] && [ "$NK" = 0 ] && ok "TS base capture: 6 TsBase extends sites, none from Mixin(TsBase) (:16) or the anonymous class (:18)" \
+    || no "TS base capture: $NB TsBase extends sites (want 6), $NK at :16/:18 (want 0)"
+trun "$FIXT" --uses=TsI "$TMP/tuses_i"
+NG=$( grep -c 'role="extends" p="shapes.ts:22"' "$TMP/tuses_i" || true )
+[ "$NG" = 0 ] && ok "TS base capture: KNOWN GAP kept: interface TsIface extends TsI is not read (:22)" \
+    || no "TS base capture: interface extends now read at :22 ($NG); that is a separate claim, not this port"
+trun "$FIXE" --lego=JsBase "$TMP/elego_base"
+D=$( directOf "$TMP/elego_base" )
+[ "$D" = "JsA JsB JsNamedExpr JsParen " ] && ok "JS base capture: JsBase's direct implementors are plain, ns., named class expression and parenthesized" \
+    || no "JS base capture: JsBase's direct implementors are [$D], want [JsA JsB JsNamedExpr JsParen ]"
+trun "$FIXE" --uses=JsBase "$TMP/euses_base"
+NB=$( grep -o 'role="extends"' "$TMP/euses_base" | wc -l | tr -d ' ' ); NK=$( grep -c 'role="extends" p="shapes.js:1[02]"' "$TMP/euses_base" || true )
+[ "$NB" = 4 ] && [ "$NK" = 0 ] && ok "JS base capture: 4 JsBase extends sites, none from mixin(JsBase) (:10) or the anonymous class (:12)" \
+    || no "JS base capture: $NB JsBase extends sites (want 4), $NK at :10/:12 (want 0)"
+# The one intended change: main's walk went one level into `extends bases[0]` (a subscript) and minted the array `bases`
+# as a base. A computed base names nothing, like a call; red on main by exactly this row. With that row gone `bases` has
+# no indexed use left, so --uses exits non-zero here and says so on stderr; any other failure must not pass as zero rows.
+RC=0; "$BIN" "$FIXE" --no-cache --uses=bases >"$TMP/euses_bases" 2>"$TMP/euses_bases.err" || RC=$?
+NS=$( grep -c 'role="extends"' "$TMP/euses_bases" || true )
+[ "$RC" != 0 ] && grep -q "matched no indexed definition" "$TMP/euses_bases.err" && [ "$NS" = 0 ] && ok "JS base capture: extends bases[0] names nothing (main minted the array bases)" \
+    || no "JS base capture: extends bases[0] minted $NS extends site(s) for bases, want 0 (exit $RC, want the no-definition error)"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
