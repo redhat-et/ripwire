@@ -197,6 +197,8 @@ struct ScanStats
     std::uint32_t held      = 0;   // a T3 (parameter-only) site: computed, not printed
     std::uint32_t notLexed  = 0;   // a file the language's lexer cannot read yet (the mode is a stub)
     std::uint32_t unbalanced = 0;  // a function whose braces did not balance
+    std::uint64_t reads     = 0;   // tokens the reader looked at (every accessor call and local-declaration step): the
+                                   // kind's work as a count, read by test/loopcheck.sh (E) through the qscan seam (quality.h)
 };
 
 // ═══ REGION: lexing — Brace (L-TS fills regex + template; L-RS fills lifetime, raw string, nested comment) ═════════════
@@ -291,6 +293,7 @@ public:
             scanFunction( sp, out, stats );
             lastEnd = std::max<std::size_t>( lastEnd, sp.end );
         }
+        stats.reads += reads_;   // the constructor's passes (brackets, cost index, fields) included
     }
 
 private:
@@ -311,6 +314,7 @@ private:
     std::vector<int>             inLoop_;            // per body token (from fOpen_): the innermost loop whose body holds it, -1 none
     std::vector<detail::Decl>    params_;
     std::vector<Loop>            loops_;
+    mutable std::uint64_t        reads_ = 0;         // the reader's work so far (ScanStats::reads), bumped by the accessors
 
     static constexpr std::size_t npos = static_cast<std::size_t>( -1 );
     // The token n places before k, or npos when k < n: the accessors below read npos as "no token", so a look-behind at the
@@ -318,12 +322,14 @@ private:
     static constexpr std::size_t before( std::size_t k, std::size_t n = 1 ) noexcept { return k >= n ? k - n : npos; }
 
     // ── tokens ──
-    std::string_view text( std::size_t k ) const noexcept { return k < toks_.size() ? tokText( src_, toks_[k] ) : std::string_view{}; }
-    bool is( std::size_t k, std::string_view s ) const noexcept { return defectshape::detail::tokAt( src_, toks_, k, s ); }
-    bool isIdent( std::size_t k ) const noexcept { return k < toks_.size() && toks_[k].kind == TokKind::Ident; }
+    // Every read below bumps reads_: a scaling gate compares counts, which are exact on any host, where CPU time on a shared
+    // runner read 6-9x for a 4x step of linear work (LOOPCHECK-E-FLAKE). A plain member, not an atomic: one reader, one thread.
+    std::string_view text( std::size_t k ) const noexcept { ++reads_; return k < toks_.size() ? tokText( src_, toks_[k] ) : std::string_view{}; }
+    bool is( std::size_t k, std::string_view s ) const noexcept { ++reads_; return defectshape::detail::tokAt( src_, toks_, k, s ); }
+    bool isIdent( std::size_t k ) const noexcept { ++reads_; return k < toks_.size() && toks_[k].kind == TokKind::Ident; }
     bool isOpen( std::size_t k ) const noexcept { return defectshape::detail::opensBracket( text( k ) ); }
     bool isClose( std::size_t k ) const noexcept { return defectshape::detail::closesBracket( text( k ) ); }
-    std::size_t partner( std::size_t k ) const noexcept { return k < match_.size() ? match_[k] : npos; }
+    std::size_t partner( std::size_t k ) const noexcept { ++reads_; return k < match_.size() ? match_[k] : npos; }
 
     void matchBrackets()
     {
@@ -601,6 +607,7 @@ private:
         const detail::Decl* best = nullptr;
         for( const std::uint32_t i : it->second )
         {
+            ++reads_;
             if( decls_[i].at >= at )
             {
                 break;
