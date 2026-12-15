@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # mcptokencheck.sh — the gate for the --mcp-token argv-exposure warning (audit finding #7, Low).
 #
-# `--mcp-token=SECRET` puts the shared bearer in argv, where any local user can read it out of the process
+# `--mcp-token=SECRET` puts the shared bearer in argv, where other local users can usually read it out of the process
 # list for the life of the server. The safer channel (RIPWIRE_MCP_TOKEN) already existed; nothing steered
 # operators to it. The remediation is a ONE-LINE stderr warning at HTTP startup when the token came from
 # argv — not a refusal (the argv form keeps working) and not a change to authentication.
@@ -88,6 +88,18 @@ if start_server "$TMP/a.out" "$TMP/a.err" -- --mcp-token="$SECRET"; then
     else
         no "(a) expected exactly 1 warning line, got ${warnCount:-0}: $( head -c 300 "$TMP/a.err" )"
     fi
+    # Wording the review fixed: "other local users can usually read it" (true on Windows and on Linux with
+    # hidepid, where "any local user" is not), and no proxy aside — a proxy's auth cannot stand in for the
+    # token, so the sentence must only say where to put it.
+    warnLine="$( grep -E "$WARN_RE" "$TMP/a.err" 2>/dev/null | head -1 )"
+    case "$warnLine" in
+        *"where other local users can usually read it"*) ok "(a) the warning says other local users can usually read it" ;;
+        *) no "(a) the warning does not say 'where other local users can usually read it': $warnLine" ;;
+    esac
+    case "$warnLine" in
+        *[Pp]roxy*) no "(a) the warning mentions a proxy, which reads as a stand-in for the token: $warnLine" ;;
+        *)          ok "(a) the warning does not offer a proxy as a substitute for the token" ;;
+    esac
     if grep -qF "$SECRET" "$TMP/a.err" "$TMP/a.out" 2>/dev/null; then
         no "(a) the secret appears in stderr/stdout — the warning leaked the token"
     else

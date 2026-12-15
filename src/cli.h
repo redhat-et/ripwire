@@ -3847,7 +3847,7 @@ inline constexpr const char* kGrepDupMessage = "--grep given twice; did you mean
 inline constexpr ViewFlag kViewFlags[] =
 {
     // server + self-eval inputs
-    { "--mcp-token=",   &Config::mcpToken        , EmptyValue::Refuse, "a shared bearer token",                  "--mcp-token=$RIPWIRE_MCP_TOKEN" },
+    { "--mcp-token=",   &Config::mcpToken        , EmptyValue::Refuse, "a shared bearer token (prefer the RIPWIRE_MCP_TOKEN env var)", "--mcp-token=SECRET" },
     { "--mcp-tools=",   &Config::mcpTools        , EmptyValue::Refuse, "tool names and/or a profile (core, no-edit, full)", "--mcp-tools=core" },
     { "--agent=",      &Config::agent           , EmptyValue::Refuse, "codex",                                 "--agent=codex" },   // also accepts claude — see validateAgent
     { "--eval-mined=",  &Config::evalMined       , EmptyValue::Refuse, "a minedpair.jsonl file path",            "--eval-mined=bench/minedpair.jsonl" },
