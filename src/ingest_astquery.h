@@ -972,7 +972,7 @@ struct AstQueryWalk
 };
 
 inline void astQueryOneFile( const AstQueryWalk& walk, std::size_t fileId, TSParser* parser, TSQueryCursor* cur, std::string& readBuf,
-                             std::vector<std::vector<AstMatch>>& fileRows )
+                             MemberMacroReparse& metalWork, std::vector<std::vector<AstMatch>>& fileRows )
 {
     // #157: stay consistent with ingest's own refusal — a file the nesting guard refused
     // before ingest ever extracted a fact from it must not be handed to THIS parse either,
@@ -1046,6 +1046,7 @@ inline void astQueryOneFile( const AstQueryWalk& walk, std::size_t fileId, TSPar
     {
         return;
     }
+    adoptMetalMaskReparse( parser, *le, bytes, tree, metalWork );   // a Metal source: the tree the index kept (src/metalmask.h)
     const TSNode root = ts_tree_root_node( tree );
     const std::vector<std::uint32_t> nlOffsets = buildNewlineOffsets( bytes );   // one pass, then binary-search per capture
 
@@ -1315,6 +1316,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
             {
                 return;
             }
+            MemberMacroReparse metalWork;   // per-worker scratch for the Metal layer's re-parse
             TSQueryCursor* cur = ts_query_cursor_new();
             std::string    readBuf;   // worker-local scratch, reused across files unless the read is retained below
             for( ;; )
@@ -1336,7 +1338,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
                 const std::size_t fileId = walkOrder[slot];
                 try
                 {
-                    astQueryOneFile( walk, fileId, pg.p, cur, readBuf, tHits[t] );
+                    astQueryOneFile( walk, fileId, pg.p, cur, readBuf, metalWork, tHits[t] );
                 }
                 catch( ... ) { /* per-file degrade — never abort the pass */ }
             }
@@ -2279,7 +2281,7 @@ inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, 
     }
     if( ts_node_has_error( ts_tree_root_node( tree.get() ) ) )   // a clean parse has no error bytes: the re-parse never adopts
     {
-        (void)measureHealthAdoptingMemberMacroReparse( parser, le.lang, bytes, tree, macroWork.member );   // may adopt it, as the worker does
+        (void)measureHealthAdoptingMemberMacroReparse( parser, le, bytes, tree, macroWork.member );   // may adopt it, as the worker does
     }
     const TSNode                        root   = ts_tree_root_node( tree.get() );
     const std::vector<PreprocDeadRange> ppDead = preprocDeadRangesFor( le, root, bytes );
