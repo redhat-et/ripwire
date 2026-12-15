@@ -14,6 +14,10 @@
 #   (7) two attributes on one line, an attribute with a trailing comment, and a plain comment between two attributes are
 #       read past (CodeRabbit #1033); a doc comment between attributes still wins (arm 3)
 #   (8) a run longer than the scan limit is disclosed by --comment-coherence as decorator_cut=, not counted in no_comment=
+#   (9) C++, C#, Java and Kotlin, whose docs were never lost, show the docs they showed before: LangFacts::attributesAboveDef
+#       is off there, so the run is not read at all; Dart and an exported JavaScript class, which did lose them, show them
+#   (10) C and C++: a comment above a bare SOME_MACRO(x) line is not the doc of the definition below that line
+#   (11) the attribute lines are not doc text: --for finds no type by a word only its attribute spells, doc above or not
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -164,6 +168,112 @@ mkdir -p "$T/long"
 cc="$( "$BIN" "$T/long" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
 has   "(8) a run past the scan limit is disclosed"      '<comment_coherence [^>]*decorator_cut="1"'              "$cc"
 has   "(8) and not counted as no comment"               '<comment_coherence [^>]*no_comment="0"'                 "$cc"
+
+mkdir -p "$T/langs"
+cat > "$T/langs/a.cpp" <<'EOF2'
+/// Doc of cppPlain.
+int cppPlain( int b )
+{
+    return b;
+}
+
+/// Doc of cppNodiscard.
+[[nodiscard]]
+int cppNodiscard( int b )
+{
+    return b;
+}
+
+// Section note about the macros.
+SOME_MACRO(x)
+int cppAfterMacro( int b )
+{
+    return b;
+}
+EOF2
+cat > "$T/langs/b.c" <<'EOF2'
+/* Doc of cPlain. */
+int cPlain( int b )
+{
+    return b;
+}
+
+/* Section note about the macros. */
+SOME_MACRO(x)
+#define C_AFTER_MACRO( b ) ( ( b ) + 1 )
+EOF2
+cat > "$T/langs/c.cs" <<'EOF2'
+/// <summary>Doc of CsClass.</summary>
+[Serializable]
+public class CsClass {
+    /// <summary>Doc of CsMethod.</summary>
+    [HttpGet]
+    [Route("x")]
+    public int CsMethod( int a ) {
+        return a;
+    }
+}
+EOF2
+cat > "$T/langs/JClass.java" <<'EOF2'
+/** Doc of JClass. */
+@Entity
+@Table(name = "x")
+public class JClass {
+    /** Doc of jMethod. */
+    @Override
+    public int jMethod( int a ) {
+        return a;
+    }
+}
+EOF2
+cat > "$T/langs/d.kt" <<'EOF2'
+/** Doc of kTop. */
+@Composable
+fun kTop( a: Int ): Int {
+    return a
+}
+EOF2
+cat > "$T/langs/e.dart" <<'EOF2'
+class DClass {
+  /// Doc of dMethod.
+  @override
+  int dMethod( int a ) {
+    return a;
+  }
+}
+EOF2
+cat > "$T/langs/f.js" <<'EOF2'
+/** Doc of JsClass. */
+@customElement("x")
+export class JsClass {
+  a = 1;
+}
+EOF2
+langs="$( "$BIN" "$T/langs" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' )"
+for n in cppPlain cppNodiscard cPlain CsClass CsMethod JClass jMethod kTop dMethod JsClass; do
+  has "(9) $n shows its doc" "n=\"$n\"[^>]*><doc>[^/]*Doc of $n" "$langs"
+done
+for n in cppAfterMacro C_AFTER_MACRO; do
+  has   "(10) $n is listed"                                        "n=\"$n\""             "$langs"
+  hasnt "(10) $n takes no doc from above the bare macro line"       "n=\"$n\"[^>]*><doc>" "$langs"
+done
+
+mkdir -p "$T/attr"
+cat > "$T/attr/attr.rs" <<'EOF2'
+/// Phi keeps the window layout.
+#[derive(Quokka, Wombat)]
+pub struct Phi {
+    pub width: u32,
+}
+
+#[derive(Quokka, Wombat)]
+pub struct Chi {
+    pub width: u32,
+}
+EOF2
+rows() { "$BIN" "$T/attr" --for="$1" --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' | grep -E '^<d [^>]*n="(Phi|Chi)"'; }
+has   "(11) the doc words find the type"                '<d [^>]*n="Phi"'            "$( rows 'window layout' )"
+hasnt "(11) an attribute word finds neither type"       '<d [^>]*n="(Phi|Chi)"'      "$( rows 'quokka wombat' )"
 
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi

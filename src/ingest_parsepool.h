@@ -808,7 +808,7 @@ inline void pruneMinifiedLinesOf( RawFacts& out, const FileHealth& health, Lang 
         return;
     }
     MinifiedPruneFile inLang = file;
-    inLang.form              = langFacts( lang ).decoratorForm;
+    inLang.form              = docAttributeForm( lang );
     pruneMinifiedLineFacts( out, inLang, minifiedLineSpans( file.root, file.bytes, lang ) );
 }
 
@@ -860,7 +860,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
         {
             return;
         }
-        fileLex.reset( fileBytes, langFacts( lang ).decoratorForm );   // MINIFIED-LEX: the file walked once, every def summed from it (lexindex.h FileDefLexStats)
+        fileLex.reset( fileBytes, docAttributeForm( lang ) );   // MINIFIED-LEX: the file walked once, every def summed from it (lexindex.h FileDefLexStats)
         for( std::size_t defIndex = firstNewDefIndex; defIndex < defs.size(); ++defIndex )
         {
             fileLex.build( fileBytes, defs[ defIndex ].startByte, defs[ defIndex ].endByte, lexScratch, defs[ defIndex ].lex );

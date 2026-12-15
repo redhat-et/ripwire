@@ -16,7 +16,7 @@
 #include "infra/hashutil.h"   // fnv1aMultiply — the same sanitizer-clean modulo-2^64 FNV family as the cache hashes
 #include "infra/sortutil.h"  // findSorted — lexTokenIdOf, the house ordered search
 #include "infra/strkern.h"   // classMasks — THE byte-parallel character-class kernel the walk below is built on
-#include "decoratorrun.h"     // #1031: decoratorRunStartVia — the doc above a def's attribute and decorator lines
+#include "decoratorrun.h"     // #1031: decoratorRunVia — the doc above a def's attribute and decorator lines
 
 #include <algorithm>
 #include <atomic>
@@ -80,31 +80,35 @@ inline std::size_t docCommentStartVia( const std::string& src, std::size_t defSt
     return ls;
 }
 
-// The byte where a def's doc comment begins, so [docCommentStart, endByte) covers doc-comment + signature + body — the text
-// we index so a query matches intent + behavior, not just the name. #1031: with no comment directly above the def, the
-// comment above its attribute and decorator lines (decoratorrun.h, in the language's DecoratorForm) is its doc, and the doc
-// field then runs from that comment to the def, attribute lines included. With no comment there either, the def's own line
-// start: an attribute alone adds nothing to the doc field.
-template<class LineStartFn>
-inline std::size_t attributedDocStartVia( const std::string& src, std::size_t defStart, DecoratorForm form, LineStartFn&& lineStartOf ) noexcept
+// A def's doc field: [start, bodyStart), the comment directly above the def or, with none, its own line's start; and the LEAD
+// [leadStart, leadEnd), the comment above its attribute and decorator lines (#1031; decoratorrun.h, in the language's
+// docAttributeForm), read only when no comment is directly above. The attribute lines between the two are in neither, so
+// `#[derive(Clone)]` gives a type no `clone` term, with or without a doc above it. No lead: leadStart == leadEnd.
+struct DocField
 {
-    const std::size_t own = docCommentStartVia( src, defStart, lineStartOf );
-    if( form == DecoratorForm::None || own < lineStartOf( std::min( defStart, src.size() ) ) )
+    std::size_t start     = 0;
+    std::size_t leadStart = 0;
+    std::size_t leadEnd   = 0;
+
+    bool hasLead() const noexcept { return leadEnd > leadStart; }
+};
+
+template<class LineStartFn>
+inline DocField docFieldVia( const std::string& src, std::size_t defStart, DecoratorForm form, LineStartFn&& lineStartOf ) noexcept
+{
+    DocField field{ .start = docCommentStartVia( src, defStart, lineStartOf ) };
+    if( form == DecoratorForm::None || field.start < lineStartOf( std::min( defStart, src.size() ) ) )
     {
-        return own;
+        return field;
     }
-    const std::size_t top = decoratorRunStartVia( src, defStart, form, lineStartOf );
-    if( top >= own )
-    {
-        return own;
-    }
-    const std::size_t above = docCommentStartVia( src, top, lineStartOf );
-    return above < top ? above : own;
+    field.leadEnd   = decoratorRunVia( src, defStart, form, lineStartOf ).top;
+    field.leadStart = field.leadEnd < field.start ? docCommentStartVia( src, field.leadEnd, lineStartOf ) : field.leadEnd;
+    return field;
 }
 
-inline std::size_t docCommentStart( const std::string& src, std::size_t defStart, DecoratorForm form = DecoratorForm::None ) noexcept
+inline std::size_t docCommentStart( const std::string& src, std::size_t defStart ) noexcept
 {
-    return attributedDocStartVia( src, defStart, form, [ & ]( std::size_t pos ) noexcept
+    return docCommentStartVia( src, defStart, [ & ]( std::size_t pos ) noexcept
     {
         while( pos > 0 && src[pos - 1] != '\n' )
         {
@@ -344,7 +348,7 @@ inline void buildDefLexStats( const std::string& src, std::uint32_t startByte, s
     const std::string_view sv        = src;
     const std::size_t      bodyStart = std::min<std::size_t>( startByte, src.size() );
     const std::size_t      end       = std::min<std::size_t>( endByte, src.size() );
-    const std::size_t      docStart  = docCommentStart( src, bodyStart, form );
+    const DocField         doc       = docFieldVia( src, bodyStart, form, LineStartScan{ src } );
 
     // one field through the fused state machine — the exact scanField accounting (≥2-byte drop BEFORE
     // the weight is added, weighted dl accumulated per field), each byte touched once (walk + hash fused)
@@ -359,9 +363,13 @@ inline void buildDefLexStats( const std::string& src, std::uint32_t startByte, s
             scratch[ tokenHash ] += w; } );
         out.dlWeighted += fieldTokenWt;
     };
-    if( bodyStart > docStart )
+    if( doc.hasLead() )
     {
-        scanFieldStats( sv.substr( docStart, bodyStart - docStart ), std::uint32_t( kLexWeightDoc ) );
+        scanFieldStats( sv.substr( doc.leadStart, doc.leadEnd - doc.leadStart ), std::uint32_t( kLexWeightDoc ) );
+    }
+    if( bodyStart > doc.start )
+    {
+        scanFieldStats( sv.substr( doc.start, bodyStart - doc.start ), std::uint32_t( kLexWeightDoc ) );
     }
     if( end > bodyStart )
     {
@@ -455,7 +463,8 @@ public:
     {
         const std::size_t bodyStart = std::min<std::size_t>( startByte, src.size() );
         const std::size_t end       = std::min<std::size_t>( endByte, src.size() );
-        const std::size_t docStart  = attributedDocStartVia( src, bodyStart, form_, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
+        const DocField    doc       = docFieldVia( src, bodyStart, form_, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
+        const std::size_t docStart  = doc.start;
         const bool hasDoc  = bodyStart > docStart;
         const bool hasBody = end > bodyStart;
         if( spansOnly_ || !fieldsWalkable( src, docStart, bodyStart, end ) )
@@ -467,6 +476,10 @@ public:
         ++served_;
         out.dlWeighted = 0;
         touched_.clear();
+        if( doc.hasLead() )   // whole lines: no token crosses either edge
+        {
+            addField( doc.leadStart, doc.leadEnd, std::uint32_t( kLexWeightDoc ), out );
+        }
         if( hasDoc )
         {
             addField( docStart, bodyStart, std::uint32_t( kLexWeightDoc ), out );
@@ -518,15 +531,17 @@ public:
             out.dlWeighted += nameSubtokenHashes( d.name, nameHashes ) * std::uint64_t( kLexWeightName );
             const std::size_t bodyStart = std::min<std::size_t>( d.startByte, src.size() );
             const std::size_t end       = std::min<std::size_t>( d.endByte, src.size() );
-            const std::size_t docStart  = attributedDocStartVia( src, bodyStart, form_, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
-            if( spansOnly_ || !fieldsWalkable( src, docStart, bodyStart, end ) )
+            const DocField    doc       = docFieldVia( src, bodyStart, form_, [ & ]( std::size_t pos ) noexcept { return lineStartAt( pos ); } );
+            if( spansOnly_ || !fieldsWalkable( src, doc.start, bodyStart, end ) )
             {
                 buildDefLexStats( src, d.startByte, d.endByte, scratch, spans, form_ );
                 out.dlWeighted += spans.dlWeighted;
                 countUnion( spans.tokenHashes, nameHashes, extraDf );
                 continue;
             }
-            const auto [lo, hi, dl] = walkedFields( docStart, bodyStart, end );
+            // a lead is not adjacent to the other fields, so its tokens count as the name's do: an occurrence outside [lo, hi)
+            out.dlWeighted += addSubtokenHashes( std::string_view( src ).substr( doc.leadStart, doc.leadEnd - doc.leadStart ), nameHashes ) * std::uint64_t( kLexWeightDoc );
+            const auto [lo, hi, dl] = walkedFields( doc.start, bodyStart, end );
             out.dlWeighted += dl;
             intervals.emplace_back( lo, hi );
             for( const std::uint64_t hash : nameHashes )
@@ -641,14 +656,21 @@ private:
     static std::uint64_t nameSubtokenHashes( std::string_view name, std::vector<std::uint64_t>& hashes )
     {
         hashes.clear();
-        forEachLexSubtokenHashed( name, [ & ]( std::size_t tokStartByte, std::size_t tokEndByte, std::uint64_t tokenHash )
+        return addSubtokenHashes( name, hashes );
+    }
+
+    // the same for one more text: its hashes merged into `hashes`, which stays distinct and ascending
+    static std::uint64_t addSubtokenHashes( std::string_view text, std::vector<std::uint64_t>& hashes )
+    {
+        const std::size_t before = hashes.size();
+        forEachLexSubtokenHashed( text, [ & ]( std::size_t tokStartByte, std::size_t tokEndByte, std::uint64_t tokenHash )
         {
             if( tokEndByte - tokStartByte >= 2 )
             {
                 hashes.push_back( tokenHash );
             }
         } );
-        const std::uint64_t subtokens = hashes.size();
+        const std::uint64_t subtokens = hashes.size() - before;
         std::sort( hashes.begin(), hashes.end() );
         hashes.erase( std::unique( hashes.begin(), hashes.end() ), hashes.end() );
         return subtokens;
