@@ -308,6 +308,32 @@ def armnest():
     return "int armnest( int op, int x )\n{\n    int total = 0;\n" + arms + outside + tail + "    return total;\n}\n"
 
 
+def write_kotlin(d):
+    # the Kotlin steer shapes (steerkotlincheck.sh)
+    write(d, "steerfar.kt", kt_steer("steerfar", 12))
+    write(d, "steernear.kt", kt_steer("steernear", 0))
+    write(d, "steerval.kt", kt_steerval())
+    write(d, "steercursor.kt", kt_steercursor())
+    write(d, "steercomment.kt", kt_steercomment())
+    write(d, "steerscope.kt", kt_steerscope())
+    write(d, "steerscopeif.kt", kt_steerscopeif())
+    write(d, "steerscopein.kt", kt_steerscopein())
+    write(d, "steerdestructure.kt", kt_steerinner("steerdestructure", "    run {\n        val (seen, n) = Pair(xs.size > 3, xs.size)\n"))
+    write(d, "steerforpair.kt", kt_steerinner("steerforpair", "    for ((seen, n) in xs.map { (it == 3) to it }) {\n"))
+    write(d, "steernested.kt", kt_steerinner("steernested", "    run {\n"))
+    write(d, "steermember.kt", kt_steermember())
+    write(d, "steerlambdaparam.kt", kt_steerinner("steerlambdaparam", "    listOf(false).forEach { seen ->\n"))
+    write(d, "steerlambdapair.kt", kt_steerinner("steerlambdapair", "    xs.map { (it == 3) to it }.forEach { (seen, n) ->\n"))
+    write(d, "steerlambdaitem.kt", kt_steerinner("steerlambdaitem", "    listOf(false).forEach { item ->\n"))
+    write(d, "steercatch.kt", kt_steerinner("steercatch", "    try {\n        total += 1\n    } catch (seen: Exception) {\n"))
+    write(d, "steerwhenbind.kt", kt_steerwhenbind())
+    write(d, "steerwhensubject.kt", kt_steerafter("steerwhensubject", "    when (val seen = xs.isEmpty()) {\n        else -> total += 1\n    }\n"))
+    write(d, "steerdowhile.kt", kt_steerafter("steerdowhile", "    do {\n        seen = false\n    } while (seen)\n"))
+    write(d, "steerdowhilefar.kt", kt_steerafter("steerdowhilefar", "    do {\n        total += 1\n    } while (seen)\n"))
+    write(d, "steernamedarg.kt", kt_steerafter("steernamedarg", "    if (accept(seen = false)) {\n        total += 1\n    }\n"))
+    write(d, "steerargread.kt", kt_steerafter("steerargread", "    if (accept(seen)) {\n        total += 1\n    }\n"))
+
+
 def main():
     stage, d = sys.argv[1], sys.argv[2]
     os.makedirs(os.path.join(d, "src"), exist_ok=True)
@@ -320,28 +346,7 @@ def main():
         write(d, "steerscope.lua", lua_steerscope())
         return
     if stage == "kotlin":
-        write(d, "steerfar.kt", kt_steer("steerfar", 12))
-        write(d, "steernear.kt", kt_steer("steernear", 0))
-        write(d, "steerval.kt", kt_steerval())
-        write(d, "steercursor.kt", kt_steercursor())
-        write(d, "steercomment.kt", kt_steercomment())
-        write(d, "steerscope.kt", kt_steerscope())
-        write(d, "steerscopeif.kt", kt_steerscopeif())
-        write(d, "steerscopein.kt", kt_steerscopein())
-        write(d, "steerdestructure.kt", kt_steerinner("steerdestructure", "    run {\n        val (seen, n) = Pair(xs.size > 3, xs.size)\n"))
-        write(d, "steerforpair.kt", kt_steerinner("steerforpair", "    for ((seen, n) in xs.map { (it == 3) to it }) {\n"))
-        write(d, "steernested.kt", kt_steerinner("steernested", "    run {\n"))
-        write(d, "steermember.kt", kt_steermember())
-        write(d, "steerlambdaparam.kt", kt_steerinner("steerlambdaparam", "    listOf(false).forEach { seen ->\n"))
-        write(d, "steerlambdapair.kt", kt_steerinner("steerlambdapair", "    xs.map { (it == 3) to it }.forEach { (seen, n) ->\n"))
-        write(d, "steerlambdaitem.kt", kt_steerinner("steerlambdaitem", "    listOf(false).forEach { item ->\n"))
-        write(d, "steercatch.kt", kt_steerinner("steercatch", "    try {\n        total += 1\n    } catch (seen: Exception) {\n"))
-        write(d, "steerwhenbind.kt", kt_steerwhenbind())
-        write(d, "steerwhensubject.kt", kt_steerafter("steerwhensubject", "    when (val seen = xs.isEmpty()) {\n        else -> total += 1\n    }\n"))
-        write(d, "steerdowhile.kt", kt_steerafter("steerdowhile", "    do {\n        seen = false\n    } while (seen)\n"))
-        write(d, "steerdowhilefar.kt", kt_steerafter("steerdowhilefar", "    do {\n        total += 1\n    } while (seen)\n"))
-        write(d, "steernamedarg.kt", kt_steerafter("steernamedarg", "    if (accept(seen = false)) {\n        total += 1\n    }\n"))
-        write(d, "steerargread.kt", kt_steerafter("steerargread", "    if (accept(seen)) {\n        total += 1\n    }\n"))
+        write_kotlin(d)
         return
     hdr = "#include <vector>\n"
     extra = {"v1": 0, "wip": -35, "c2": 3, "wt": 6}[stage]
