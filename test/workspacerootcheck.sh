@@ -81,7 +81,8 @@ EXPECTED_ROWS=20   # 7 arms x 2 decision rows (W1 W2 W3 W4 W5 W6 W7) + W8's 6
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
 
-TMP="$( mktemp -d )"
+# canonical spelling: the server names canonical paths, and a symlinked TMPDIR (GNU mktemp keeps its spelling) would not match
+TMP="$( cd "$( mktemp -d )" && pwd -P )" || exit 2
 trap 'rm -rf "$TMP"' EXIT
 
 INIT='{"jsonrpc":"2.0","id":1,"method":"initialize"}'

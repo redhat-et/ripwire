@@ -47,7 +47,8 @@ fails=0
 ok(){ printf '  PASS  %s\n' "$1" || { fails=$(( fails + 1 )); printf '  FAIL  could not write the PASS line for: %s\n' "$1"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$1"; fails=$(( fails + 1 )); }
 
-TMP="$( mktemp -d )"
+# canonical spelling: the server names canonical paths, and a symlinked TMPDIR (GNU mktemp keeps its spelling) would not match
+TMP="$( cd "$( mktemp -d )" && pwd -P )" || exit 2
 trap 'rm -rf "$TMP"' EXIT
 
 # ── fixture: A is the launch cwd, B a SIBLING tree (outside A), C a second sibling for the `paths` arm ─────
