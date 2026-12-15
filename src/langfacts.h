@@ -84,6 +84,17 @@ enum class BaseImportEvidence : std::uint8_t
     JvmImport,      // `import org.ext.Base` / `extends org.ext.Base` of a package the tree does not declare
 };
 
+/// How a bare call written through a RENAMED import (`import a.f as g; g()`) is pinned to what it imports (graph.h, #487). None: the
+/// language has no rename the resolver reads. Python: `from m import f as g`, read by pythonRenamedImportPin from the Import records.
+/// DeclaredContainer: the import's path names a container the tree declares (a Kotlin `package`), and renamedImportPin keeps the
+/// definitions of the member that container declares, read from the TypeImport records (`import a.build as make`).
+enum class RenamedImport : std::uint8_t
+{
+    None,
+    Python,
+    DeclaredContainer,
+};
+
 /// Lane arch-honest: can this language's files carry a file→file edge in this build? Resolved: a directive resolves to an indexed
 /// file (resolve.h includeLangOf has a Step-A), so an absent edge means none was written. Unmeasured: the language has code, and no
 /// sound string→file rule (a Go package path, a Java/Kotlin/C#/PHP namespace, a Swift whole-module import) or no import capture at
@@ -453,6 +464,12 @@ struct LangFacts
 
     /// The import facts that can prove a base clause names an outside type (BaseImportEvidence; graph.h baseBoundOutsideTree).
     BaseImportEvidence baseImportEvidence = BaseImportEvidence::None;
+
+    /// A bare call through a renamed import is pinned to the imported member (RenamedImport; graph.h renamedImportPin, #487).
+    RenamedImport renamedImport = RenamedImport::None;
+
+    /// The renamed import names the CALLEE itself (`import a.build as make; make()`), not a receiver's type. Kotlin.
+    bool renamedImportCallee = false;
 
     /// C, C++, Objective-C: a file sees every file its #includes reach, transitively (a header's own #include is in force in
     /// the includer), so the by-name hedge's import rule (pathgaps.h NamesakeRule, K5 rule 2b) follows the include closure;
@@ -867,7 +884,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .qualifierNamesScope = true,
       .typedInstanceRows = true, .xMacroRows = true, .outOfLineMembers = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::Cpp, .assertionCalls = kCFamilyAssertionCalls,
       .templateArgumentLists = true, .arityReader = ArityReader::Cpp, .localsCounted = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .constNeedsScreamingGate = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kCppSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .words = kApiMetalEntryWords, .headers = kApiHeaderExts, .wordFiles = kApiMetalFiles, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro, .preprocessorDefine = true },
-    { .lang = Lang::Python, .basesAsCaptures = true, .frameworkEntryHooks = true, .closureReceiverDispatch = true, .externalVetoBeforeRule3 = true, .rule3NameProof = Rule3NameProof::PythonImport, .baseImportEvidence = BaseImportEvidence::PythonImport,
+    { .lang = Lang::Python, .basesAsCaptures = true, .frameworkEntryHooks = true, .closureReceiverDispatch = true, .externalVetoBeforeRule3 = true, .rule3NameProof = Rule3NameProof::PythonImport, .baseImportEvidence = BaseImportEvidence::PythonImport, .renamedImport = RenamedImport::Python,
       .instanceReceiver = "self", .underscorePrivacy = true, .leadingDocstring = true,
       .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .tupleParens = true, .armOpeners = ArmOpeners::PythonElif, .singleQuoteStrings = true, .steerDecl = SteerDecl::Python, .defectScan = DefectScan::Python, .assertionCalls = kPythonAssertionCalls, .evCounted = true, .valueUsesArmed = true, .subjectDeclKeywords = kPythonSubjectKeywords, .subjectImportForm = SubjectImportForm::PythonFrom, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::PythonAnnotation, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_", .nameList = "__all__" }, .deprecationWarnInBody = true, .decoratorForm = DecoratorForm::AtSigil, .propertyGetterDecorators = kPythonPropertyGetterDecorators, .returnAnnotatedReceivers = true, .torchOpCalls = true },
     { .lang = Lang::TypeScript, .overloadSignatures = true, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,
@@ -908,7 +925,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Elixir, .hasInertQuoteRegions = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .assertionCalls = kElixirAssertionCalls, .subjectDeclKeywords = kElixirSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateWords = kApiElixirPrivate }, .docBlocks = DocBlockForm::ElixirDocAttribute },
     { .lang = Lang::Dart, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .singleQuoteStrings = true, .subjectDeclKeywords = kDartSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::Kotlin, .samFromJavaLambdas = true, .trailingLambdaScopeFns = true, .interfaceReadsAsClass = true, .anonymousImplementors = true, .overloadsWithoutArity = true,
-      .baseImportEvidence = BaseImportEvidence::JvmImport, .writtenModule = WrittenModuleRule::DirsOnly,
+      .baseImportEvidence = BaseImportEvidence::JvmImport, .renamedImport = RenamedImport::DeclaredContainer, .renamedImportCallee = true, .writtenModule = WrittenModuleRule::DirsOnly,
       .implicitReceiver = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .edgeFamily = Lang::Java, .steerDecl = SteerDecl::Kotlin, .assertionCalls = kKotlinAssertionCalls, .subjectDeclKeywords = kKotlinSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords, .packageWords = kApiInternalWords, .packageDirs = kApiInternalDirs }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::GDScript, .hashComment = true, .singleQuoteStrings = true, .assertionCalls = kGdAssertionCalls, .subjectDeclKeywords = kGdSubjectKeywords, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::Clojure, .assertionCalls = kClojureAssertionCalls, .api = { .mark = ApiMark::Default, .privateWords = kApiClojurePrivate }, .docBlocks = DocBlockForm::ClojureDocString, .semicolonComments = true },

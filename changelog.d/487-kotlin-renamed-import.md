@@ -1,0 +1,3 @@
+### Fixed — a Kotlin call through a renamed import reaches the imported function (#487, thanks @thebrownhuman)
+
+`import a.build as make` then `make()` used to keep only its local spelling, so the call was split over any unrelated `make` in the tree and `a.build` had no caller. The call now binds the definitions of `build` that package `a` declares, overloads included, as a proven edge. It stays undecided when the package is outside the tree, when package `a` declares no `build`, when two imports give the alias different targets, or when the file, a local or a parameter binds the name itself. A plain `import a.build` keeps today's edge. The pin is shared (`renamedImportPin`, read through the new `LangFacts::renamedImport` column), so PHP and C# renames can reuse it.
