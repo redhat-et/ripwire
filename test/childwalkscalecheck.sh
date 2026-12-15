@@ -595,6 +595,47 @@ print( next( ( s.get("cx") for s in ET.parse( sys.stdin ).iter( "s" ) if s.get( 
     if [ "$got" = "$want" ]; then ok "(B41) premise: $corpus bc cx=$got"; else no "(B41) premise: $corpus bc cx=$got, expected $want"; fi
 done
 
+# #166 Zig STEP 1 — valueBoundContainerBody (ingest_sidecap.h) and zigEnclosingScopeOf (ingest_names.h):
+# both walk a Zig variable_declaration / container / test_declaration child list via ChildCursor. A 16 000-comment
+# flood inside the declaration vs the identical flood after it isolates those walks from the parser.
+python3 - "$TMP" <<'PY'
+import os, sys
+flood = "".join( f"// pad {i}\n" for i in range( 16000 ) )
+on_src = (
+    "pub const Big =\n" + flood + "struct {\n"
+    "    x: i32,\n"
+    "    pub fn m(self: @This()) i32 { return self.x; }\n"
+    "};\n"
+    "test \"flood\"\n" + flood + "{\n"
+    "    _ = 1;\n"
+    "}\n"
+)
+off_src = (
+    "pub const Big = struct {\n"
+    "    x: i32,\n"
+    "    pub fn m(self: @This()) i32 { return self.x; }\n"
+    "};\n"
+    "test \"flood\" {\n"
+    "    _ = 1;\n"
+    "}\n" + flood + flood
+)
+for name, src in ( ( "zigbody", on_src ), ( "zigbody_off", off_src ) ):
+    d = os.path.join( sys.argv[1], name ); os.makedirs( d, exist_ok=True )
+    with open( os.path.join( d, "big.zig" ), "w" ) as f:
+        f.write( src )
+PY
+b_zb_off="$( usercpu "$TMP/zigbody_off" perl -e 'alarm shift; exec @ARGV' 60 "$BIN" --top-k=100000 )"
+b_zb_on="$(  usercpu "$TMP/zigbody"     perl -e 'alarm shift; exec @ARGV' 60 "$BIN" --top-k=100000 )"
+arm "(B42) valueBoundContainerBody+zigEnclosingScopeOf" "$b_zb_off" "$b_zb_on" 8 0.30 "a Zig variable_declaration and test_declaration each 16000 comments wide vs the identical 32000 comments after them"
+zb_syms="$( perl -e 'alarm shift; exec @ARGV' 60 "$BIN" "$TMP/zigbody" --no-cache --top-k=100000 2>/dev/null | python3 -c 'import sys, xml.etree.ElementTree as ET
+syms = sorted((s.get("n"), s.get("t"), s.get("sc", "")) for s in ET.parse(sys.stdin).iter("s"))
+print(" ".join(f"{n}:{t}:{sc}" for n, t, sc in syms))' 2>/dev/null )"
+if [ "$zb_syms" = "Big:struct: m:method:Big test flood:fn:" ]; then
+    ok "(B42) premise: zigbody extracted Big, scoped Big.m, and test flood ($zb_syms)"
+else
+    no "(B42) premise: zigbody symbols unexpected: [$zb_syms]"
+fi
+
 # ── (C) byte-identical against a reference binary ────────────────────────────────────────────────────
 echo
 echo "=== (C) byte-identical output vs RIPWIRE_REF_BIN ==="

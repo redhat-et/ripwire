@@ -1377,6 +1377,7 @@ for _g in \
     xmlnoncharcheck \
     xmlwellformed \
     yamllangcheck \
+    zigcheck \
     zonecheck \
     zoneconsistencycheck \
     zoomcheck \

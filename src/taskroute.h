@@ -639,7 +639,7 @@ inline constexpr std::string_view kCodeExtensions[] = {
     // crawl itself admits it (src/ingest_crawl.h's kLangTable) — a task description naming a .hxx FILE:LINE
     // seed used to be recognized nowhere even though the file it names now indexes fine.
     ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".hxx", ".c", ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs",
-    ".java", ".rb", ".rake", ".jbuilder", ".swift", ".cs", ".m", ".mm", ".cu", ".cuh", ".metal", ".kt", ".smali",
+    ".java", ".rb", ".rake", ".jbuilder", ".swift", ".cs", ".m", ".mm", ".cu", ".cuh", ".metal", ".kt", ".smali", ".zig",
 };
 
 inline bool looksLikeFileToken( std::string_view token ) noexcept
@@ -1022,6 +1022,19 @@ inline std::optional<RouteChoice> instrumentedTaskChoice( std::string_view task,
 // --uses=SYM (writer-attribution wording), --slice=SYM[:VAR] (data-flow wording) — extracted out of
 // directTaskChoice the same way instrumentedTaskChoice is above it, so the central ladder stays readable
 // as intents grow.
+// Route a named FILE:LINE seed to --slice=@FILE:LINE where --slice serves the extension, or to --at=FILE:LINE
+// for Zig (which has no slice family yet so recommending --slice would fail).
+inline std::string atLineCommand( const std::string& root, std::string_view fileLine )
+{
+    const std::size_t      colon = fileLine.rfind( ':' );
+    const std::string_view path  = colon == std::string_view::npos ? fileLine : fileLine.substr( 0, colon );
+    if( path.ends_with( ".zig" ) )
+    {
+        return commandWithValue( root, "--at=", fileLine );
+    }
+    return commandWithValue( root, "--slice=", "@" + std::string( fileLine ) );
+}
+
 inline std::optional<RouteChoice> flowTaskChoice( std::string_view task, std::string_view lower,
                                                   const std::string& root, const std::vector<std::string>& symbols )
 {
@@ -1031,7 +1044,7 @@ inline std::optional<RouteChoice> flowTaskChoice( std::string_view task, std::st
     if( !fileLine.empty() )
     {
         return RouteChoice{ "at-line", "ripwire-navigate", "a file:line location named in the task",
-                            commandWithValue( root, "--slice=", "@" + fileLine ), 100, 84 };
+                            atLineCommand( root, fileLine ), 100, 84 };
     }
     // who-writes: "who writes/sets/modifies/assigns SYM" needs exactly one resolved symbol, the same
     // discipline edit-contract uses. --uses=SYM is the closest shipped surface (every resolvable

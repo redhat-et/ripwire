@@ -115,6 +115,7 @@ inline constexpr LangTokenRow kLangTokenRows[] = {
     { "clojure",    Lang::Clojure    },
     { "clj",        Lang::Clojure    },
     { "smali",      Lang::Smali      },
+    { "zig",        Lang::Zig        },
 };
 
 /// Parse a supported language token; assign out only on success and otherwise return false.
@@ -176,6 +177,7 @@ inline constexpr LintExtRow kLintExtRows[] = {
     { ".gd", Lang::GDScript },
     { ".clj", Lang::Clojure }, { ".cljs", Lang::Clojure }, { ".cljc", Lang::Clojure }, { ".bb", Lang::Clojure },
     { ".smali", Lang::Smali },
+    { ".zig", Lang::Zig },
 };
 
 /// Classify a path by its supported extension, returning Unknown when no extension matches.

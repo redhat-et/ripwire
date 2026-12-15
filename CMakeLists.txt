@@ -318,7 +318,8 @@ set(_ripwire_query_names
   toml
   tsx
   typescript
-  yaml)
+  yaml
+  zig)
 set(_ripwire_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(_ripwire_embedded_queries "${_ripwire_generated_dir}/embedded_queries.h")
 file(MAKE_DIRECTORY "${_ripwire_generated_dir}")
@@ -595,6 +596,11 @@ add_ts_grammar(proto https://github.com/coder3101/tree-sitter-proto.git 6c878d18
 # (queries/smali/tags.scm); fields, strings, switches and .super/.implements are not symbols.
 add_ts_grammar(smali https://github.com/tree-sitter-grammars/tree-sitter-smali.git fdfa6a1febc43c7467aa7e937b87b607956f2346)  # ABI 14
 
+# Zig (.zig): tree-sitter-grammars/tree-sitter-zig at 6479aa13 (ABI 15, inside [13, 15] for core v0.26.9,
+# MIT, no external scanner, not patched). STEP 0 (#495) measured 2,175/2,293 clean files (94.85%) and
+# 0.041% ERROR bytes across Zig std 0.14.1/0.15.1 and Ghostty 1.2.3/1.3.1.
+add_ts_grammar(zig https://github.com/tree-sitter-grammars/tree-sitter-zig.git 6479aa13f32f701c383083d8b28360ebd682fb7d)  # ABI 15
+
 # PHP (.php): the official tree-sitter org grammar. Like TypeScript this repo hosts TWO sub-grammars
 # in subdirectories — `php/` (the full one: HTML text interleaved with `<?php … ?>` blocks) and
 # `php_only/` (no surrounding text). ONLY `php/` is vendored and built: a real .php file in a real
@@ -703,6 +709,7 @@ set(RIPWIRE_TS_OBJECTS
   $<TARGET_OBJECTS:ts_clojure>
   $<TARGET_OBJECTS:ts_proto>
   $<TARGET_OBJECTS:ts_smali>
+  $<TARGET_OBJECTS:ts_zig>
   $<TARGET_OBJECTS:ts_elixir>
   $<TARGET_OBJECTS:ts_php>
   $<TARGET_OBJECTS:ts_toml>
@@ -1005,7 +1012,7 @@ endif()
 set(RIPWIRE_GRAMMAR_TARGETS
   ts_cpp ts_python ts_go ts_rust ts_tsts ts_tstsx ts_swift ts_objc
   ts_javascript ts_bash ts_java ts_ruby ts_json ts_toml ts_yaml ts_csharp ts_c ts_cuda ts_markdown
-  ts_php ts_lua ts_elixir ts_dart ts_kotlin ts_gdscript ts_clojure ts_proto ts_smali)
+  ts_php ts_lua ts_elixir ts_dart ts_kotlin ts_gdscript ts_clojure ts_proto ts_smali ts_zig)
 set(RIPWIRE_RUNTIME_COMPILE_TARGETS ripwire_probe ripwire tree-sitter ${RIPWIRE_GRAMMAR_TARGETS})
 set(RIPWIRE_RUNTIME_LINK_TARGETS ripwire_probe ripwire)
 # The C++ subset of the compile list — the only targets that include a C++ standard library at all, and so
@@ -1610,6 +1617,7 @@ if(RIPWIRE_FUZZ)
   add_ripwire_fuzzer(clojure    tree_sitter_clojure    clojure)
   add_ripwire_fuzzer(proto      tree_sitter_proto      proto)
   add_ripwire_fuzzer(smali      tree_sitter_smali      smali)
+  add_ripwire_fuzzer(zig        tree_sitter_zig        zig)
   add_custom_target(ripwire_fuzzers DEPENDS ${RIPWIRE_FUZZ_TARGETS})
 
   # ---- reader fuzzers: ripwire's OWN parsers of bytes it did not create (test/fuzz/readers/) ----

@@ -1,0 +1,7 @@
+### Added — Zig (`.zig`)
+
+A `.zig` file is indexed from a vendored ABI-15 `tree-sitter-zig` grammar (`tree-sitter-grammars/tree-sitter-zig` at `6479aa13f32f701c383083d8b28360ebd682fb7d`, MIT, no external scanner). Functions (including `pub`, `export`, `extern`, `inline`, and `comptime` forms), container methods scoped to their enclosing `const`-bound `struct`/`enum`/`union`/`opaque`, `const`-bound container and error-set definitions (exact spans across value-bound `variable_declaration` nodes), and `test` declarations (`test "title"`, `test decl`, and anonymous `test {}` prefixed as `"test ..."` with `testScope` wired so tested subjects mark `tested`) are extracted. `test/zigcheck.sh` is the gate.
+
+Documented floor: only bare `f()` calls (including `try f()` and `f() catch ...`) are captured and resolved via the existing by-name ladder; qualified calls (`fs.openFile()`, `Type.f()`, `value.method()`) and `@import("...")` file edges are uncaptured and pinned at zero (`DepDialect::None`, `no_file_edges="zig"`). Builtins (`@intCast`, `@import`), anonymous containers, comptime reflection/code generation, and `.zon` manifests are not indexed.
+
+On the pooled STEP 0 corpus (`6479aa13`, Zig std 0.14.1/0.15.1 and Ghostty 1.2.3/1.3.1 — 2,293 files, 44,679,821 bytes), 2,175 of 2,293 files parsed with zero `ERROR`/`MISSING` nodes (94.85%) and 18,247 bytes sat inside `ERROR` nodes (0.041%). `kParserVer` moves `398` → `400` (rich file tag `401`; `kIngestParserVerMirror` in `src/quality.h` moves to `400`); an older cache rebuilds once. `kCacheVersion` stays `64`.

@@ -1858,10 +1858,40 @@ inline std::string protoEnclosingScopeOf( TSNode nameNode, std::string_view src 
     return {};
 }
 
+// Zig: the enclosing named container (struct / enum / union / opaque bound by a variable_declaration) of a
+// definition. Not folded into shared kScopeOwners because container nodes carry no `name:` field (the name is
+// the enclosing variable_declaration's identifier) and `struct_declaration` / `variable_declaration` are node
+// kinds in C# and JavaScript too. An unnamed container (such as `return struct { ... }` in a type constructor)
+// stops the walk and returns "" rather than leaking an outer container's name onto its methods.
+inline std::string zigEnclosingScopeOf( TSNode nameNode, std::string_view src )
+{
+    for( TSNode p = parentOf( nameNode ); !ts_node_is_null( p ); p = parentOf( p ) )
+    {
+        const char* t = ts_node_type( p );
+        if( !kindIs( t, "struct_declaration" ) && !kindIs( t, "enum_declaration" )
+            && !kindIs( t, "union_declaration" ) && !kindIs( t, "opaque_declaration" ) )
+        {
+            continue;
+        }
+        const TSNode decl = parentOf( p );
+        if( ts_node_is_null( decl ) || !kindIs( ts_node_type( decl ), "variable_declaration" ) )
+        {
+            return {};
+        }
+        const TSNode nm = firstChildOfKind( decl, /*namedOnly=*/true, { "identifier" } );
+        if( ts_node_is_null( nm ) || ts_node_eq( nm, nameNode ) )
+        {
+            return {};
+        }
+        return std::string( nodeTextOf( nm, src ) );
+    }
+    return {};
+}
+
 // Which walker gives a definition its scope at capture (ingest_sidecap.h captureTagsFacts), one row per language. None =
 // the language has no row here: C++ (an out-of-line qualifier comes first, then this walker), Ruby, Elixir and the JS/TS
 // built-in prototype methods keep their own arms there; every other language records no scope.
-enum class DefScopeWalker : std::uint8_t { None, Shared, Rust, Kotlin, Proto };
+enum class DefScopeWalker : std::uint8_t { None, Shared, Rust, Kotlin, Proto, Zig };
 inline constexpr std::array<DefScopeWalker, kLangCount> kDefScopeWalkerOfLang = []
 {
     std::array<DefScopeWalker, kLangCount> table {};   // value-initialised: every language None unless routed below
@@ -1873,6 +1903,7 @@ inline constexpr std::array<DefScopeWalker, kLangCount> kDefScopeWalkerOfLang = 
     // name-only match is exactly the false-candidate risk that bridge's own comment names.
     table[ static_cast<std::size_t>( Lang::Kotlin ) ] = DefScopeWalker::Kotlin;
     table[ static_cast<std::size_t>( Lang::Proto ) ]  = DefScopeWalker::Proto;    // a nested message's, enum value's or rpc's owner
+    table[ static_cast<std::size_t>( Lang::Zig ) ]    = DefScopeWalker::Zig;      // methods and nested types inside const-bound containers
     return table;
 }();
 
@@ -1885,6 +1916,7 @@ inline std::string defScopeOf( Lang lang, TSNode nameNode, std::string_view src 
     case DefScopeWalker::Rust:   return rustEnclosingScopeOf( nameNode, src, /*includeModules=*/true );
     case DefScopeWalker::Kotlin: return kotlinEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::Proto:  return protoEnclosingScopeOf( nameNode, src );
+    case DefScopeWalker::Zig:    return zigEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::None:   break;
     }
     return {};
@@ -2414,10 +2446,11 @@ inline bool csharpInFileTestScope( TSNode defNode, std::string_view src ) noexce
 // The one entry point: is this def (or an enclosing scope of it) test code by an IN-FILE convention?
 // A language with no modeled convention returns false and keeps path-only classification — a zero
 // here means "no in-file convention found", never "this is production" (filter.h::isTestSymbol ORs
-// the path signal back in). One flat dispatch, one walk per language: the four rules have genuinely
+// the path signal back in). One flat dispatch, one walk per language: the rules have genuinely
 // different SHAPES (Rust reads preceding siblings, Python must answer the enclosing-class question
-// before the name question, JS/TS reads a callee, C# reads child attribute lists), so folding them
-// into a single loop bought a nested language test on every ancestor and nothing else.
+// before the name question, JS/TS reads a callee, C# reads child attribute lists, Zig tests are
+// `test_declaration` nodes), so folding them into a single loop bought a nested language test on
+// every ancestor and nothing else.
 inline bool inFileTestScope( TSNode defNode, std::string_view src, Lang lang ) noexcept
 {
     if( ts_node_is_null( defNode ) )
@@ -2431,6 +2464,7 @@ inline bool inFileTestScope( TSNode defNode, std::string_view src, Lang lang ) n
         case Lang::TypeScript:
         case Lang::JavaScript: return jsInFileTestScope( defNode, src );
         case Lang::CSharp:     return csharpInFileTestScope( defNode, src );
+        case Lang::Zig:        return anySelfOrAncestor( defNode, []( TSNode n ) noexcept { return kindIs( ts_node_type( n ), "test_declaration" ); } );
         default:               return false;
     }
 }
