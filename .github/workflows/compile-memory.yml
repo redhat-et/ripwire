@@ -11,16 +11,16 @@ name: Compile memory
 #   rss     configure Release with -DRIPWIRE_LTO=OFF (the issue's configuration: with LTO the optimizer's memory moves
 #           to the link step and the per-TU number stops meaning what it says), then compile every C++ TU of the
 #           ripwire target ONE AT A TIME under /usr/bin/time -v. Writes a table to the job summary and a TSV
-#           artifact, and compares each TU with the budget in .github/compile-memory-budget.txt.
+#           artifact.
 #   inline  compile src/main.cpp with the same flags plus -g and the compiler's inline remarks
 #           (-fopt-info-inline-optimized for GCC, -Rpass=inline + its optimization record for clang) and publish the
 #           sorted list of project functions (defined in a src/ header) that were inlined at least once:
 #           function, header, compiler, count, line. Union the two compilers' TSVs on (function, header).
 #   Both live in scripts/tumem.py; run it locally with the same arguments.
 #
-# REPORT-ONLY. A TU over budget prints OVER BUDGET and the job stays green until main.cpp is split. To enforce, set
-# RIPWIRE_TU_MEM_ENFORCE to "1" below. A compile that FAILS (or finds no TUs) is red either way: a missing
-# measurement is never a pass.
+# NUMBERS ONLY. There is no per-TU memory budget (owner, 2026-12-15: modern machines make one unhelpful); the goal is a
+# faster parallel build, and these numbers show what each TU costs. A compile that FAILS (or finds no TUs) is red: a
+# missing measurement is never a pass.
 #
 # WHEN. workflow_dispatch and a daily schedule, never per pull request beyond edits to this file and its script:
 # the GCC legs compile main.cpp at 10+ GiB, which takes tens of minutes, so this stays off ci.yml's critical path.
@@ -36,7 +36,6 @@ on:
   pull_request:
     paths:
       - .github/workflows/compile-memory.yml
-      - .github/compile-memory-budget.txt
       - scripts/tumem.py
 
 permissions:
@@ -57,8 +56,6 @@ jobs:
       matrix:
         cc: [gcc-13, clang]
         mode: [rss, inline]
-    env:
-      RIPWIRE_TU_MEM_ENFORCE: "0"   # "1" = a TU over .github/compile-memory-budget.txt fails the job
     steps:
       - uses: actions/checkout@v4
         with:

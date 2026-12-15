@@ -5,9 +5,8 @@ Issue #1040: src/main.cpp grew to need 8+ GiB to compile with GCC 13 (v0.6.10 pe
 the headers it includes are almost all inline code. Two numbers are needed to fix and then hold that:
 
   measure   compile every C++ TU of one CMake target, ONE AT A TIME, under /usr/bin/time, and record each
-            TU's maximum resident set size. Prints a table, writes a TSV, and compares every TU with the
-            budget in .github/compile-memory-budget.txt. REPORT-ONLY by default: a TU over budget prints
-            OVER BUDGET and the exit status stays 0. --enforce (or RIPWIRE_TU_MEM_ENFORCE=1) makes it exit 1.
+            TU's maximum resident set size. Prints a table and writes a TSV. It reports numbers only: there
+            is no per-TU budget, and the exit status is 1 only when a compile fails.
   inline    compile ONE TU with the target's own flags plus the compiler's inlining record, and list the
             project functions (defined in a src/ header) that were inlined at least once:
             function, header, compiler, count, line. That list is the keep-list for the #1040 split: a
@@ -28,7 +27,7 @@ or template arguments) so the GCC and clang lists union on (function, header). L
 neither source locates is counted in the summary: each list is a floor.
 
 Usage:
-    python3 scripts/tumem.py measure --build build --target ripwire --tsv out/tumem.tsv [--summary FILE] [--enforce]
+    python3 scripts/tumem.py measure --build build --target ripwire --tsv out/tumem.tsv [--summary FILE]
     python3 scripts/tumem.py inline  --build build --target ripwire --tu src/main.cpp --outdir out [--summary FILE]
 """
 
@@ -45,25 +44,12 @@ import sys
 import time
 
 ROOT = os.path.realpath( os.path.join( os.path.dirname( os.path.abspath( __file__ ) ), ".." ) )
-DEFAULT_BUDGET_FILE = os.path.join( ROOT, ".github", "compile-memory-budget.txt" )
 TIME_BIN = "/usr/bin/time"
 
 
 def die( msg ):
     print( "tumem: " + msg, file = sys.stderr )
     sys.exit( 1 )
-
-
-def read_budget_mib( path ):
-    """The first line that is not blank and not a # comment is the budget, in MiB (an integer)."""
-    with open( path ) as fh:
-        for raw in fh:
-            text = raw.split( "#", 1 )[ 0 ].strip()
-            if text:
-                if not text.isdigit() or int( text ) <= 0:
-                    die( "%s: budget must be a positive integer number of MiB, got %r" % ( path, text ) )
-                return int( text )
-    die( "%s: no budget number found" % path )
 
 
 def target_entries( build, target ):
@@ -168,11 +154,9 @@ def append_summary( path, text ):
 
 
 # ---------------------------------------------------------------- measure
-def tu_status( rc, mib, budget, ram ):
+def tu_status( rc, mib, ram ):
     if rc != 0 or mib is None:
         status = "FAILED rc=%d" % rc
-    elif mib > budget:
-        status = "OVER BUDGET"
     else:
         status = "ok"
     # A compile that filled the machine's RAM was capped by it (the rest went to swap): the number is a floor.
@@ -181,7 +165,7 @@ def tu_status( rc, mib, budget, ram ):
     return status
 
 
-def measure_all( entries, extra, workdir, budget, ram ):
+def measure_all( entries, extra, workdir, ram ):
     """Compile each TU in turn. Returns (rows, failed): rows = (label, rss_kib, mib, wall, status), largest first."""
     rows, failed = [], []
     for e in entries:
@@ -189,7 +173,7 @@ def measure_all( entries, extra, workdir, budget, ram ):
         print( "tumem: compiling %s ..." % label, flush = True )
         rc, rss, wall, errfile = compile_measured( e, extra, workdir, re.sub( r"[^A-Za-z0-9_.-]", "_", label ) )
         mib = rss // 1024 if rss is not None else None
-        status = tu_status( rc, mib, budget, ram )
+        status = tu_status( rc, mib, ram )
         if status.startswith( "FAILED" ):
             failed.append( ( label, rc, errfile ) )
         rows.append( ( label, rss, mib, wall, status ) )
@@ -198,26 +182,23 @@ def measure_all( entries, extra, workdir, budget, ram ):
     return rows, failed
 
 
-def write_measure_tsv( path, rows, budget, cxx ):
+def write_measure_tsv( path, rows, cxx ):
     os.makedirs( os.path.dirname( os.path.abspath( path ) ), exist_ok = True )
     with open( path, "w" ) as fh:
-        fh.write( "tu\tmax_rss_kib\tmax_rss_mib\twall_s\tbudget_mib\tstatus\tcompiler\n" )
+        fh.write( "tu\tmax_rss_kib\tmax_rss_mib\twall_s\tstatus\tcompiler\n" )
         for label, rss, mib, wall, status in rows:
-            fh.write( "%s\t%s\t%s\t%.1f\t%d\t%s\t%s\n" % ( label, "" if rss is None else rss, "" if mib is None else mib,
-                                                       wall, budget, status, cxx ) )
+            fh.write( "%s\t%s\t%s\t%.1f\t%s\t%s\n" % ( label, "" if rss is None else rss, "" if mib is None else mib,
+                                                   wall, status, cxx ) )
 
 
-def measure_markdown( rows, over, cxx, target, budget, budget_label, enforce, ram ):
+def measure_markdown( rows, cxx, target, ram ):
     md = [ "### Compile memory per translation unit (%s)\n\n" % cxx,
-           "Target `%s`, one TU at a time. Budget: %d MiB per TU (`%s`). " % ( target, budget, budget_label ),
-           "Mode: %s.%s\n\n" % ( "enforcing" if enforce else "report-only (a TU over budget does not fail this job)",
-                                 " Runner RAM: %d MiB." % ram if ram else "" ),
+           "Target `%s`, one TU at a time. Numbers only: no TU fails this job for its size.%s\n\n"
+           % ( target, " Runner RAM: %d MiB." % ram if ram else "" ),
            "| TU | peak RSS (MiB) | wall (s) | status |\n|---|---:|---:|---|\n" ]
     for label, _, mib, wall, status in rows:
         md.append( "| `%s` | %s | %.0f | %s |\n" % ( label, "-" if mib is None else mib, wall, status ) )
     md.append( "\n" )
-    if over:
-        md.append( "**OVER BUDGET:** %s\n\n" % ", ".join( "`%s` (%d MiB)" % ( r[ 0 ], r[ 2 ] ) for r in over ) )
     return "".join( md )
 
 
@@ -231,18 +212,13 @@ def measure_entries( a ):
 
 
 def cmd_measure( a ):
-    budget = read_budget_mib( a.budget_file )
-    realBudget = os.path.realpath( a.budget_file )
-    budget_label = os.path.relpath( realBudget, ROOT ) if realBudget.startswith( ROOT + os.sep ) else a.budget_file
-    enforce = a.enforce or os.environ.get( "RIPWIRE_TU_MEM_ENFORCE", "0" ) == "1"
     entries = measure_entries( a )
     cxx = compiler_version( entries[ 0 ][ "args" ] )
     ram = mem_total_mib()
     extra = shlex.split( a.extra_flags ) if a.extra_flags else []
-    rows, failed = measure_all( entries, extra, os.path.join( a.build, "tumem" ), budget, ram )
-    write_measure_tsv( a.tsv, rows, budget, cxx )
-    over = [ r for r in rows if r[ 4 ].startswith( "OVER BUDGET" ) ]
-    text = measure_markdown( rows, over, cxx, a.target, budget, budget_label, enforce, ram )
+    rows, failed = measure_all( entries, extra, os.path.join( a.build, "tumem" ), ram )
+    write_measure_tsv( a.tsv, rows, cxx )
+    text = measure_markdown( rows, cxx, a.target, ram )
     print( text )
     append_summary( a.summary, text )
 
@@ -251,11 +227,7 @@ def cmd_measure( a ):
         with open( errfile, errors = "replace" ) as fh:
             sys.stderr.write( "".join( fh.readlines()[ -20: ] ) )
     if failed:
-        return 1   # a missing measurement is never a pass, report-only or not
-    if over:
-        print( "tumem: OVER BUDGET (%d MiB): %s" % ( budget, ", ".join( r[ 0 ] for r in over ) ) )
-        if enforce:
-            return 1
+        return 1   # a missing measurement is never a pass
     return 0
 
 
@@ -599,13 +571,11 @@ def cmd_inline( a ):
 def main():
     p = argparse.ArgumentParser( description = __doc__.split( "\n" )[ 0 ] )
     sub = p.add_subparsers( dest = "cmd", required = True )
-    m = sub.add_parser( "measure", help = "peak RSS of every TU of a target, against the budget" )
+    m = sub.add_parser( "measure", help = "peak RSS and wall time of every TU of a target" )
     m.add_argument( "--build", required = True )
     m.add_argument( "--target", default = "ripwire" )
     m.add_argument( "--tsv", required = True )
-    m.add_argument( "--budget-file", default = DEFAULT_BUDGET_FILE )
     m.add_argument( "--summary", default = os.environ.get( "GITHUB_STEP_SUMMARY" ) )
-    m.add_argument( "--enforce", action = "store_true", help = "exit 1 when a TU is over budget (default: report only)" )
     m.add_argument( "--extra-flags", default = "", help = "appended to every compile (local toolchain workarounds)" )
     m.add_argument( "--only", default = "", help = "regex: measure only the TUs whose name matches (local dry runs)" )
     i = sub.add_parser( "inline", help = "project functions the compiler inlined in one TU" )
