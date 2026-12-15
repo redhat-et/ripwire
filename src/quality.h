@@ -3972,6 +3972,8 @@ constexpr std::uint32_t kIngestParserVerMirror    = 440;  // MUST equal ingest.c
                                                           //   (@shivam512262, the PR's 373) and #1024 Kotlin steering locals (@thebrownhuman, the PR's 376).
                                                           // 390 = 2026-12-15, lane rs-macro-items (placeholder above 388; rich 391): Rust items read
                                                           //   from an item-position brace macro body (src/ingest_rustmacroargs.h ITEMS).
+                                                          // 390 = 2026-12-15, lane lostfix-gpu-073 (placeholder above 388; rich 391): CUDA launch in a macro
+                                                          //   body (#1002 G6), CUDA-marked C++ headers on tree_sitter_cuda (#1007 G2), Metal qualifier mask (#1007).
                                                           // 388 = 2026-12-12, lane exportmacro (placeholder above 386; rich 389): class-head export
                                                           //   macros blanked for a re-parse (src/classheadmacro.h).
                                                           // 386 = 2026-12-10, train C: ONE bump above 384 (rich 387) for Clojure qualified / when-first binding heads
