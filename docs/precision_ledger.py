@@ -94,21 +94,29 @@ def meets_bar(r):
             and num(r, 'wrong') <= n * BAR_WRONG)
 
 
+def share_column(r, n):
+    """The bound column: the acted-on share for a replay row (it cannot tell minor from wrong), else the (V+M) bound."""
+    if not n:
+        return '-'
+    if r['source'] == 'replay':
+        return 'acted-on %.2f (low %.2f)' % (num(r, 'valuable') / n, wilson(num(r, 'valuable'), n)[0])
+    return '%.2f' % wilson(num(r, 'valuable') + num(r, 'minor'), n)[0]
+
+
+def table_line(r):
+    n = num(r, 'labelled')
+    wrong_share = ('%.2f' % (num(r, 'wrong') / n)) if n and r['source'] != 'replay' else '-'
+    return '| `%s` | %s | %s | %s | %s@%s | %d | %s / %s / %s | %s | %s | %s / %s | %s | %s |' % (
+        r['kind'], r['facet'] or '-', r['lang'], r['source'], r['corpus'], r['sha'][:9], n, r['valuable'] or '-',
+        r['minor'] or '-', r['wrong'] or '-', share_column(r, n), wrong_share, r['caught'] or '-', r['missed'] or '-',
+        'yes' if meets_bar(r) else 'no', r['status'])
+
+
 def table(rows):
     out = ['| kind | facet | lang | source | corpus | labelled | valuable / minor / wrong | (V+M) 95 % low, or the replay acted-on share | wrong share '
            '| recall caught / missed | meets bar | ships as |',
            '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
-    for r in sorted(rows, key=lambda r: (r['kind'], r['facet'], r['lang'], r['source'], r['corpus'])):
-        n = num(r, 'labelled')
-        if r['source'] == 'replay':  # replay cannot tell minor from wrong: show the acted-on share instead
-            lb = 'acted-on %.2f (low %.2f)' % (num(r, 'valuable') / n, wilson(num(r, 'valuable'), n)[0]) if n else '-'
-        else:
-            lb = '%.2f' % wilson(num(r, 'valuable') + num(r, 'minor'), n)[0] if n else '-'
-        ws = ('%.2f' % (num(r, 'wrong') / n)) if n and r['source'] != 'replay' else '-'
-        rec = '%s / %s' % (r['caught'] or '-', r['missed'] or '-')
-        out.append('| `%s` | %s | %s | %s | %s@%s | %d | %s / %s / %s | %s | %s | %s | %s | %s |' % (
-            r['kind'], r['facet'] or '-', r['lang'], r['source'], r['corpus'], r['sha'][:9], n, r['valuable'] or '-',
-            r['minor'] or '-', r['wrong'] or '-', lb, ws, rec, 'yes' if meets_bar(r) else 'no', r['status']))
+    out += [table_line(r) for r in sorted(rows, key=lambda r: (r['kind'], r['facet'], r['lang'], r['source'], r['corpus']))]
     return '\n'.join(out) + '\n'
 
 
@@ -124,27 +132,30 @@ def shipped_status(kind, lang, root=ROOT):
     return names.get(m.group(1), 'unknown:%s' % m.group(1)) if m else 'unread:%s' % path
 
 
-def check(root=ROOT):
-    rows, bad = read_ledger(os.path.join(root, 'docs', 'precision_ledger.tsv'))
-    cells = {}
-    for r in rows:
-        cells.setdefault((r['kind'], r['facet'], r['lang']), []).append(r)
-    for (kind, facet, lang), rs in sorted(cells.items()):
-        name = '%s/%s/%s' % (kind, facet or '-', lang)
-        if any(r['status'] == 'gate' for r in rs) and not any(meets_bar(r) for r in rs):
-            bad.append('%s: status gate, but no blind row meets the bar (n >= %d, (V+M) low >= %.1f, wrong <= 1/6): '
-                       'promote only on a blind label pass' % (name, BAR_N, BAR_LB))
-        if any(r['status'] in ('gate', 'gate-unproven') for r in rs):
-            for r in rs:
-                if r['source'] == 'blind' and num(r, 'labelled') >= BAR_N and not meets_bar(r):
-                    bad.append('line %d %s: gates, but its blind row misses the bar: demote it' % (r['line'], name))
-        ship = shipped_status(kind, lang, root)
-        for r in rs:
-            if ship is not None and r['status'] != ship:
-                bad.append('line %d %s/%s/%s: ledger status %s, the tree ships %s (%s)' % (
-                    r['line'], kind, facet or '-', lang, r['status'], ship, BINDINGS[(kind, lang)][0]))
-    want = table(rows)
-    blocks = 0
+def bar_problems(name, rs):
+    """A cell's rows against the bar: a `gate` needs a blind row that meets it; a gating cell with a blind row
+    (n >= BAR_N) under it must demote."""
+    out = []
+    if any(r['status'] == 'gate' for r in rs) and not any(meets_bar(r) for r in rs):
+        out.append('%s: status gate, but no blind row meets the bar (n >= %d, (V+M) low >= %.1f, wrong <= 1/6): '
+                   'promote only on a blind label pass' % (name, BAR_N, BAR_LB))
+    if any(r['status'] in ('gate', 'gate-unproven') for r in rs):
+        out += ['line %d %s: gates, but its blind row misses the bar: demote it' % (r['line'], name)
+                for r in rs if r['source'] == 'blind' and num(r, 'labelled') >= BAR_N and not meets_bar(r)]
+    return out
+
+
+def binding_problems(kind, lang, rs, root):
+    ship = shipped_status(kind, lang, root)
+    if ship is None:
+        return []
+    return ['line %d %s/%s/%s: ledger status %s, the tree ships %s (%s)' % (
+        r['line'], kind, r['facet'] or '-', lang, r['status'], ship, BINDINGS[(kind, lang)][0]) for r in rs if r['status'] != ship]
+
+
+def block_problems(want, root):
+    """(findings, blocks seen) for the generated blocks in BLOCK_FILES."""
+    out, blocks = [], 0
     for rel in BLOCK_FILES:
         p = os.path.join(root, rel)
         if not os.path.exists(p):
@@ -152,7 +163,20 @@ def check(root=ROOT):
         for m in BLOCK.finditer(open(p, encoding='utf-8').read()):
             blocks += 1
             if m.group(2) != want:
-                bad.append('%s: the generated precision-ledger block differs from `python3 docs/precision_ledger.py`' % rel)
+                out.append('%s: the generated precision-ledger block differs from `python3 docs/precision_ledger.py`' % rel)
+    return out, blocks
+
+
+def check(root=ROOT):
+    rows, bad = read_ledger(os.path.join(root, 'docs', 'precision_ledger.tsv'))
+    cells = {}
+    for r in rows:
+        cells.setdefault((r['kind'], r['facet'], r['lang']), []).append(r)
+    for (kind, facet, lang), rs in sorted(cells.items()):
+        bad += bar_problems('%s/%s/%s' % (kind, facet or '-', lang), rs)
+        bad += binding_problems(kind, lang, rs, root)
+    found, blocks = block_problems(table(rows), root)
+    bad += found
     return rows, bad, blocks
 
 
