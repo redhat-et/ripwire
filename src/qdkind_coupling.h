@@ -28,7 +28,47 @@ struct Notes
     std::uint32_t classNameEdges   = 0;       // cross-type edges left out of at="class" (coupling_class_unproven_edges=)
     bool          baseUnread       = false;   // the baseline carries no coupling record (a sidecar): coupling_base="unread"
     std::uint32_t deferredEdges    = 0;       // #995: cycle-closing edges new-cycle set aside as type-only or deferred (coupling_deferred_edges=)
+    // COUPLING-NARROW-A (owner 12-15): the findings folded into counts instead of rows (judge's `listEvery` false)
+    std::uint32_t changes          = 0;       // coupling-change findings (coupling_changes=)
+    std::uint32_t candidates       = 0;       //   of them cand="1" (coupling_cand=)
+    std::uint32_t cyclesFolded     = 0;       // new-cycle findings that are not a fresh cycle across two areas (coupling_cycles_joined=)
 };
+
+// COUPLING-NARROW-A: whether a finding prints as a row when the kind runs beside others. Only a fresh cycle across two areas
+// (qcoupling.h cycleSpansAreas) does; every coupling-change finding and every other cycle is a count. Owner 12-15: 0 of 998
+// replayed coupling-change rows were acted on, and the 8 standing cycles a blind labeller read were all idiomatic, one area each.
+inline bool printsBesideOtherKinds( const CouplingFinding& f ) noexcept
+{
+    return f.facet == kCouplingNewCycle && f.fresh && f.spansAreas;
+}
+
+// COUPLING-NARROW-A: a finding that prints no row, into the three counts of `into`.
+inline void countFolded( const CouplingFinding& f, Notes& into ) noexcept
+{
+    const bool change = f.facet == kCouplingChange;
+    into.changes += change ? 1u : 0u;
+    into.candidates += change && f.candidate ? 1u : 0u;
+    into.cyclesFolded += change ? 0u : 1u;
+}
+
+// A finding as the engine's row (sym= the unit, was=/now= its numbers, the finding's attrs as the tail).
+inline Regression rowOf( CouplingFinding&& f )
+{
+    Regression r;
+    r.kind        = std::string( kName );
+    r.sym         = std::move( f.unit );
+    r.path        = std::move( f.path );
+    r.line        = f.line;
+    r.was         = f.was;
+    r.now         = f.now;
+    r.key         = f.key;
+    r.isMinor     = f.reportOnly;
+    r.facet       = std::string( f.facet );
+    r.isNewSymbol = f.isNew;
+    r.unitRank    = f.rank;
+    r.attrs       = std::move( f.attrs );
+    return r;
+}
 
 // Record: the snapshot's part — the tree's coupling facts (Facts::coupling, gathered once per ingest).
 inline void record( const IngestResult& ing, Facts& facts, Snapshot& part )
@@ -38,29 +78,24 @@ inline void record( const IngestResult& ing, Facts& facts, Snapshot& part )
 
 // Judge: the target's coupling facts against the baseline's, as rows: sym= is the unit (type, file, directory, or for new-cycle the
 // first file the change put in the cycle), was=/now= are Ca+Ce (new-cycle: the cycle's size), the tail is the finding's attrs.
-// A test-scope new cycle is sev="minor"; `gates` says the rest. The disclosures land in `notes` (the verb's root attributes).
-inline void judge( const IngestResult& ing, const Snapshot& base, Facts& facts, std::vector<Regression>& rows, Notes& notes )
+// Every row is sev="minor" (report-only). With `listEvery` (coupling the only kind selected: --quality-kinds=coupling) every
+// finding is a row; otherwise only printsBesideOtherKinds' are, and the rest are counted into `notes` (COUPLING-NARROW-A).
+// The disclosures land in `notes` (the verb's root attributes).
+inline void judge( const IngestResult& ing, const Snapshot& base, Facts& facts, std::vector<Regression>& rows, Notes& notes, bool listEvery )
 {
     PROFILE_SCOPE_DESCRIBE( "qd delta: coupling_kind::judge" );
     const CouplingSnap& now = facts.coupling( ing );   // QD-PASS-ONCE
     std::size_t   rowCount      = 0;
     std::uint32_t deferredEdges = 0;
+    Notes         folded;   // only its three COUPLING-NARROW-A counts are written
     for( CouplingFinding& f : couplingFindings( base.coupling, now, base.renamedFrom, &deferredEdges ) )
     {
-        Regression r;
-        r.kind        = std::string( kName );
-        r.sym         = std::move( f.unit );
-        r.path        = std::move( f.path );
-        r.line        = f.line;
-        r.was         = f.was;
-        r.now         = f.now;
-        r.key         = f.key;
-        r.isMinor     = f.reportOnly;
-        r.facet       = std::string( f.facet );
-        r.isNewSymbol = f.isNew;
-        r.unitRank    = f.rank;
-        r.attrs       = std::move( f.attrs );
-        rows.push_back( std::move( r ) );
+        if( !listEvery && !printsBesideOtherKinds( f ) )
+        {
+            countFolded( f, folded );
+            continue;
+        }
+        rows.push_back( rowOf( std::move( f ) ) );
         ++rowCount;
     }
     notes.unreadLangs      = now.unreadLangs;
@@ -70,12 +105,16 @@ inline void judge( const IngestResult& ing, const Snapshot& base, Facts& facts, 
     notes.classUnreadLangs = now.classUnreadLangs;
     notes.classNameEdges   = now.classNameEdges;
     notes.deferredEdges    = deferredEdges;
+    notes.changes          = folded.changes;
+    notes.candidates       = folded.candidates;
+    notes.cyclesFolded     = folded.cyclesFolded;
 }
 
-// The gate (#845 ruling): a new cycle gates outside test scope (a test-scope one is sev="minor"); coupling-change never.
-inline bool gates( const Regression& r ) noexcept
+// The gate: none (owner 12-15, COUPLING-NARROW-A: the narrowed new-cycle row is untested at PR time, so it ships report-only;
+// coupling-change never gated). #845 had gated a new cycle outside test scope.
+inline bool gates( const Regression& ) noexcept
 {
-    return !r.isMinor && r.facet == kCouplingNewCycle;
+    return false;
 }
 
 // The root disclosures, present-only, as { XML, JSON }. Always: a baseline with no coupling record
@@ -104,6 +143,19 @@ inline std::pair<std::string, std::string> rootAttrs( const Notes& x, Escape&& e
     if( x.deferredEdges != 0 )   // #995: with or without a row — the row it would have been is the point
     {
         add( "coupling_deferred_edges", std::to_string( x.deferredEdges ) );
+    }
+    // COUPLING-NARROW-A: the folded findings, present-only, with or without a row
+    if( x.changes != 0 )
+    {
+        add( "coupling_changes", std::to_string( x.changes ) );
+    }
+    if( x.candidates != 0 )
+    {
+        add( "coupling_cand", std::to_string( x.candidates ) );
+    }
+    if( x.cyclesFolded != 0 )
+    {
+        add( "coupling_cycles_joined", std::to_string( x.cyclesFolded ) );
     }
     if( !x.rows )
     {

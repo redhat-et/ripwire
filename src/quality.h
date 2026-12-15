@@ -3970,6 +3970,8 @@ constexpr std::uint32_t kIngestParserVerMirror    = 436;  // MUST equal ingest.c
                                                           //   body (#1002 G6), CUDA-marked C++ headers on tree_sitter_cuda (#1007 G2), Metal qualifier mask (#1007).
                                                           // 396 = 2026-12-15, lane go-receiver-params-073 (placeholder; rich 397; #889's 356 ported): a Go method's
                                                           //   params= skips its receiver list (ingest_metrics.h countParams).
+                                                          // 392 = 2026-12-15, lane coupling-narrow-a (placeholder above 388; rich 393): TS/JS
+                                                          //   `import type` / `export type … from` read as Include::isDeferred.
                                                           // 388 = 2026-12-12, lane exportmacro (placeholder above 386; rich 389): class-head export
                                                           //   macros blanked for a re-parse (src/classheadmacro.h).
                                                           // 386 = 2026-12-10, train C: ONE bump above 384 (rich 387) for Clojure qualified / when-first binding heads
@@ -16590,7 +16592,7 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     }
     if( kindSelected( scope.kinds, coupling_kind::kName ) )
     {
-        coupling_kind::judge( ing, base, facts, regs, notes.coupling );   // the fourteenth kind (qdkind_coupling.h)
+        coupling_kind::judge( ing, base, facts, regs, notes.coupling, scope.kinds == kindBit( coupling_kind::kName ) );   // the fourteenth kind (qdkind_coupling.h); alone: every finding a row
     }
     if( kindSelected( scope.kinds, "super-linear" ) )
     {
