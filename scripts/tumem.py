@@ -137,24 +137,26 @@ def compiler_family( args ):
     if "clang" in exe:
         return "clang"
     if re.search( r"(^|-)(g\+\+|gcc|c\+\+)(-\d+)?$", exe ):
-        out = subprocess.run( [ args[ 0 ], "--version" ], capture_output = True, text = True ).stdout
-        return "clang" if "clang" in out.lower() else "gcc"
+        return "clang" if "clang" in compiler_version( args ).lower() else "gcc"
     die( "cannot tell the compiler family of %r" % args[ 0 ] )
 
 
 def compiler_version( args ):
-    out = subprocess.run( [ args[ 0 ], "--version" ], capture_output = True, text = True ).stdout
-    return out.splitlines()[ 0 ].strip() if out else args[ 0 ]
+    """The first line of `<compiler> --version`; a compiler that cannot say is a broken build tree."""
+    res = subprocess.run( [ args[ 0 ], "--version" ], capture_output = True, text = True )
+    if res.returncode != 0 or not res.stdout.strip():
+        die( "%s --version failed (rc=%d)" % ( args[ 0 ], res.returncode ) )
+    return res.stdout.splitlines()[ 0 ].strip()
 
 
 def mem_total_mib():
-    try:
-        with open( "/proc/meminfo" ) as fh:
-            for line in fh:
-                if line.startswith( "MemTotal:" ):
-                    return int( line.split()[ 1 ] ) // 1024
-    except OSError:
-        pass
+    """The machine's RAM from /proc/meminfo, or None off Linux (the summary then omits the RAM note)."""
+    if not os.path.isfile( "/proc/meminfo" ):
+        return None
+    with open( "/proc/meminfo" ) as fh:
+        for line in fh:
+            if line.startswith( "MemTotal:" ):
+                return int( line.split()[ 1 ] ) // 1024
     return None
 
 
@@ -165,60 +167,81 @@ def append_summary( path, text ):
 
 
 # ---------------------------------------------------------------- measure
-def cmd_measure( a ):
-    budget = read_budget_mib( a.budget_file )
-    budget_label = os.path.relpath( os.path.realpath( a.budget_file ), ROOT ) if os.path.realpath( a.budget_file ).startswith( ROOT + os.sep ) \
-        else a.budget_file
-    enforce = a.enforce or os.environ.get( "RIPWIRE_TU_MEM_ENFORCE", "0" ) == "1"
-    entries = target_entries( a.build, a.target )
-    if a.only:
-        entries = [ e for e in entries if re.search( a.only, tu_label( e[ "file" ] ) ) ]
-        if not entries:
-            die( "--only %r matches no TU of target %r" % ( a.only, a.target ) )
-    extra = shlex.split( a.extra_flags ) if a.extra_flags else []
-    cxx = compiler_version( entries[ 0 ][ "args" ] )
-    ram = mem_total_mib()
-    workdir = os.path.join( a.build, "tumem" )
-    rows = []
-    failed = []
+def tu_status( rc, mib, budget, ram ):
+    if rc != 0 or mib is None:
+        status = "FAILED rc=%d" % rc
+    elif mib > budget:
+        status = "OVER BUDGET"
+    else:
+        status = "ok"
+    # A compile that filled the machine's RAM was capped by it (the rest went to swap): the number is a floor.
+    if mib is not None and ram and mib >= ram * 0.9:
+        status += " (at RAM limit: a lower bound)"
+    return status
+
+
+def measure_all( entries, extra, workdir, budget, ram ):
+    """Compile each TU in turn. Returns (rows, failed): rows = (label, rss_kib, mib, wall, status), largest first."""
+    rows, failed = [], []
     for e in entries:
         label = tu_label( e[ "file" ] )
         print( "tumem: compiling %s ..." % label, flush = True )
         rc, rss, wall, errfile = compile_measured( e, extra, workdir, re.sub( r"[^A-Za-z0-9_.-]", "_", label ) )
         mib = rss // 1024 if rss is not None else None
-        if rc != 0 or mib is None:
-            status = "FAILED rc=%d" % rc
+        status = tu_status( rc, mib, budget, ram )
+        if status.startswith( "FAILED" ):
             failed.append( ( label, rc, errfile ) )
-        elif mib > budget:
-            status = "OVER BUDGET"
-        else:
-            status = "ok"
-        # A compile that filled the machine's RAM was capped by it (the rest went to swap): the number is a floor.
-        if mib is not None and ram and mib >= ram * 0.9:
-            status += " (at RAM limit: a lower bound)"
         rows.append( ( label, rss, mib, wall, status ) )
         print( "tumem: %s max_rss=%s MiB wall=%.0f s %s" % ( label, mib, wall, status ), flush = True )
-
     rows.sort( key = lambda r: -( r[ 1 ] or 0 ) )
-    os.makedirs( os.path.dirname( os.path.abspath( a.tsv ) ), exist_ok = True )
-    with open( a.tsv, "w" ) as fh:
+    return rows, failed
+
+
+def write_measure_tsv( path, rows, budget, cxx ):
+    os.makedirs( os.path.dirname( os.path.abspath( path ) ), exist_ok = True )
+    with open( path, "w" ) as fh:
         fh.write( "tu\tmax_rss_kib\tmax_rss_mib\twall_s\tbudget_mib\tstatus\tcompiler\n" )
         for label, rss, mib, wall, status in rows:
-            fh.write( "%s\t%s\t%s\t%.1f\t%d\t%s\t%s\n" % ( label, rss if rss is not None else "", mib if mib is not None else "",
+            fh.write( "%s\t%s\t%s\t%.1f\t%d\t%s\t%s\n" % ( label, "" if rss is None else rss, "" if mib is None else mib,
                                                        wall, budget, status, cxx ) )
 
-    over = [ r for r in rows if r[ 4 ].startswith( "OVER BUDGET" ) ]
+
+def measure_markdown( rows, over, cxx, target, budget, budget_label, enforce, ram ):
     md = [ "### Compile memory per translation unit (%s)\n\n" % cxx,
-           "Target `%s`, one TU at a time. Budget: %d MiB per TU (`%s`). " % ( a.target, budget, budget_label ),
+           "Target `%s`, one TU at a time. Budget: %d MiB per TU (`%s`). " % ( target, budget, budget_label ),
            "Mode: %s.%s\n\n" % ( "enforcing" if enforce else "report-only (a TU over budget does not fail this job)",
                                  " Runner RAM: %d MiB." % ram if ram else "" ),
            "| TU | peak RSS (MiB) | wall (s) | status |\n|---|---:|---:|---|\n" ]
-    for label, rss, mib, wall, status in rows:
-        md.append( "| `%s` | %s | %.0f | %s |\n" % ( label, mib if mib is not None else "-", wall, status ) )
+    for label, _, mib, wall, status in rows:
+        md.append( "| `%s` | %s | %.0f | %s |\n" % ( label, "-" if mib is None else mib, wall, status ) )
     md.append( "\n" )
     if over:
         md.append( "**OVER BUDGET:** %s\n\n" % ", ".join( "`%s` (%d MiB)" % ( r[ 0 ], r[ 2 ] ) for r in over ) )
-    text = "".join( md )
+    return "".join( md )
+
+
+def measure_entries( a ):
+    entries = target_entries( a.build, a.target )
+    if a.only:
+        entries = [ e for e in entries if re.search( a.only, tu_label( e[ "file" ] ) ) ]
+        if not entries:
+            die( "--only %r matches no TU of target %r" % ( a.only, a.target ) )
+    return entries
+
+
+def cmd_measure( a ):
+    budget = read_budget_mib( a.budget_file )
+    realBudget = os.path.realpath( a.budget_file )
+    budget_label = os.path.relpath( realBudget, ROOT ) if realBudget.startswith( ROOT + os.sep ) else a.budget_file
+    enforce = a.enforce or os.environ.get( "RIPWIRE_TU_MEM_ENFORCE", "0" ) == "1"
+    entries = measure_entries( a )
+    cxx = compiler_version( entries[ 0 ][ "args" ] )
+    ram = mem_total_mib()
+    extra = shlex.split( a.extra_flags ) if a.extra_flags else []
+    rows, failed = measure_all( entries, extra, os.path.join( a.build, "tumem" ), budget, ram )
+    write_measure_tsv( a.tsv, rows, budget, cxx )
+    over = [ r for r in rows if r[ 4 ].startswith( "OVER BUDGET" ) ]
+    text = measure_markdown( rows, over, cxx, a.target, budget, budget_label, enforce, ram )
     print( text )
     append_summary( a.summary, text )
 
@@ -264,8 +287,8 @@ YAML_FILE = re.compile( r"File:\s*(?:'((?:[^']|'')*)'|([^,}]+))" )
 YAML_LINE = re.compile( r"Line:\s*(\d+)" )
 
 
-def clang_inline_records( path, resolve_dir, objpath ):
-    """Yield (callee_name, callee_file, callee_line) for every !Passed inline remark in a clang .opt.yaml.
+class ClangYamlReader:
+    """Line reader for clang's .opt.yaml: collects the callees of !Passed inline remarks and every argument DebugLoc.
 
     Shape (machine-written; a flow mapping may wrap onto continuation lines when the path is long):
         --- !Passed
@@ -279,6 +302,56 @@ def clang_inline_records( path, resolve_dir, objpath ):
           - String:          ''' inlined into '''
           - Caller:          _ZN2rw3barEv
             DebugLoc:        { File: 'src/y.h', Line: 40, Column: 0 }
+    """
+
+    def __init__( self ):
+        self.inlines = []      # mangled callee names of !Passed inline remarks, one per inline
+        self.locs = {}         # mangled name -> (file, line), from any Callee/Caller argument that carries one
+        self.kind = self.passName = None
+        self.argName = None    # the Callee/Caller argument a following DebugLoc belongs to
+        self.pending = ""      # a DebugLoc flow mapping whose closing brace has not been read yet
+
+    def take_loc( self, text ):
+        fm = YAML_FILE.search( text )
+        lm = YAML_LINE.search( text )
+        if fm and self.argName and self.argName not in self.locs:
+            f = fm.group( 1 ).replace( "''", "'" ) if fm.group( 1 ) is not None else fm.group( 2 ).strip()
+            self.locs[ self.argName ] = ( f, int( lm.group( 1 ) ) if lm else 0 )
+        self.argName = None
+
+    def feed( self, line ):
+        if self.pending:
+            self.pending += " " + line.strip()
+            if "}" in line:
+                self.take_loc( self.pending )
+                self.pending = ""
+            return
+        m = YAML_START.match( line )
+        if m:
+            self.kind, self.passName, self.argName = m.group( 1 ), None, None
+        elif line.startswith( "Pass:" ):
+            self.passName = line.split( ":", 1 )[ 1 ].strip()
+        else:
+            self.feed_arg( line )
+
+    def feed_arg( self, line ):
+        s = line.strip()
+        if s.startswith( ( "- Callee:", "- Caller:" ) ):
+            self.argName = s.split( ":", 1 )[ 1 ].strip().strip( "'" )
+            if s.startswith( "- Callee:" ) and self.kind == "Passed" and self.passName == "inline":
+                self.inlines.append( self.argName )
+        elif self.argName and s.startswith( "DebugLoc:" ) and line.startswith( " " ):
+            value = s.split( ":", 1 )[ 1 ]
+            if "}" in value:
+                self.take_loc( value )
+            else:
+                self.pending = value
+        elif s.startswith( "- " ) or not line.startswith( " " ):
+            self.argName = None
+
+
+def clang_inline_records( path, resolve_dir, objpath ):
+    """Yield (callee_name, callee_file, callee_line) for every !Passed inline remark in a clang .opt.yaml.
 
     A Callee's DebugLoc is its definition (its DISubprogram). LLVM drops it when the inline deletes the callee
     (the last call of a linkonce function: its body and !dbg go before the remark is written), so a callee
@@ -286,56 +359,16 @@ def clang_inline_records( path, resolve_dir, objpath ):
     (the compile adds -g: the abstract DW_TAG_subprogram of an inlined function survives its deletion). What is
     still unresolved is yielded with an empty file and counted by the caller, never silently dropped.
     """
-    inlines = []          # mangled callee names of !Passed inline remarks, one per inline
-    locs = {}             # mangled name -> (file, line), from any Callee/Caller argument that carries one
-    kind = passName = None
-    argName = None        # the name of the Callee/Caller argument a following DebugLoc belongs to
-    pending = ""
-
-    def take_loc( text ):
-        fm = YAML_FILE.search( text )
-        lm = YAML_LINE.search( text )
-        if fm and argName and argName not in locs:
-            f = fm.group( 1 ).replace( "''", "'" ) if fm.group( 1 ) is not None else fm.group( 2 ).strip()
-            locs[ argName ] = ( f, int( lm.group( 1 ) ) if lm else 0 )
-
+    reader = ClangYamlReader()
     with open( path, errors = "replace" ) as fh:
         for raw in fh:
-            line = raw.rstrip( "\n" )
-            if pending:
-                pending += " " + line.strip()
-                if "}" in line:
-                    take_loc( pending )
-                    pending, argName = "", None
-                continue
-            m = YAML_START.match( line )
-            if m:
-                kind, passName, argName = m.group( 1 ), None, None
-                continue
-            if line.startswith( "Pass:" ):
-                passName = line.split( ":", 1 )[ 1 ].strip()
-                continue
-            s = line.strip()
-            if s.startswith( "- Callee:" ) or s.startswith( "- Caller:" ):
-                argName = s.split( ":", 1 )[ 1 ].strip().strip( "'" )
-                if s.startswith( "- Callee:" ) and kind == "Passed" and passName == "inline":
-                    inlines.append( argName )
-                continue
-            if argName and s.startswith( "DebugLoc:" ) and line.startswith( " " ):
-                value = s.split( ":", 1 )[ 1 ]
-                if "}" in value:
-                    take_loc( value )
-                    argName = None
-                else:
-                    pending = value
-                continue
-            if s.startswith( "- " ) or not line.startswith( " " ):
-                argName = None
-    if any( c not in locs for c in inlines ):
+            reader.feed( raw.rstrip( "\n" ) )
+    locs = reader.locs
+    if any( c not in locs for c in reader.inlines ):
         for name, loc in dwarf_scan( objpath ).items():
             locs.setdefault( name, loc )
-    demangled = demangle_no_params( inlines )
-    for c in inlines:
+    demangled = demangle_no_params( reader.inlines )
+    for c in reader.inlines:
         f, ln = locs.get( c, ( "", 0 ) )
         if f and not os.path.isabs( f ):
             f = os.path.join( resolve_dir, f )
@@ -394,8 +427,11 @@ def demangle_no_params( names ):
     filt = shutil.which( "c++filt" )
     if not filt or not names:
         return {}
-    out = subprocess.run( [ filt, "-p" ], input = "\n".join( names ) + "\n", capture_output = True, text = True ).stdout
-    return dict( zip( names, out.splitlines() ) )
+    res = subprocess.run( [ filt, "-p" ], input = "\n".join( names ) + "\n", capture_output = True, text = True )
+    lines = res.stdout.splitlines()
+    if res.returncode != 0 or len( lines ) != len( names ):
+        die( "c++filt -p failed (rc=%d, %d of %d names)" % ( res.returncode, len( lines ), len( names ) ) )
+    return dict( zip( names, lines ) )
 
 
 OPERATOR = re.compile( r"operator\s*(\(\)|\[\]|<=>|<<=|>>=|<<|>>|<=|>=|->\*|->|<|>|[^\s(<]+)" )
@@ -431,6 +467,19 @@ def normalize_name( text ):
 GCC_REMARK = re.compile( r"optimized:\s+Inlin(?:ing|ed) (.+?)/\d+ into " )
 
 
+def dwarf_names_by_key( objpath ):
+    """normalized name -> { decl_file: min decl_line } over every linkage name in the object's DWARF."""
+    byName = {}
+    locs = dwarf_scan( objpath )
+    names = demangle_no_params( locs )
+    for mangled, ( f, ln ) in locs.items():
+        key = normalize_name( names.get( mangled, mangled ) )
+        if key:
+            files = byName.setdefault( key, {} )
+            files[ f ] = min( ln, files.get( f, ln ) )
+    return byName
+
+
 def gcc_inline_records( textfile, objpath, resolve_dir ):
     """GCC: yield (callee_name, callee_file, callee_line) per inline remark in -fopt-info-inline-optimized output.
 
@@ -441,33 +490,59 @@ def gcc_inline_records( textfile, objpath, resolve_dir ):
     decl_file, demangled and normalized the same way. A name defined in several files yields one row per file
     (conservative for a keep-list; overloads in one file count once); a name with none is yielded with an empty file.
     """
-    byName = {}
-    locs = dwarf_scan( objpath )
-    names = demangle_no_params( locs )
-    for mangled, loc in locs.items():
-        key = normalize_name( names.get( mangled, mangled ) )
-        if key:
-            byName.setdefault( key, set() ).add( loc )
+    byName = dwarf_names_by_key( objpath )
     with open( textfile, errors = "replace" ) as fh:
         for line in fh:
             m = GCC_REMARK.search( line )
             if not m:
                 continue
             key = normalize_name( m.group( 1 ) )
-            if key is None:
-                yield None, "", 0
+            files = byName.get( key ) if key else None
+            if not files:
+                yield key, "", 0   # key None = a lambda; otherwise unresolved
                 continue
-            found = byName.get( key )
-            if not found:
-                yield key, "", 0
-                continue
-            byFile = {}
-            for f, ln in found:
-                byFile[ f ] = min( ln, byFile.get( f, ln ) )
-            for f, ln in sorted( byFile.items() ):
-                if f and not os.path.isabs( f ):
-                    f = os.path.join( resolve_dir, f )
-                yield key, f, ln
+            for f, ln in sorted( files.items() ):
+                yield key, f if os.path.isabs( f ) else os.path.join( resolve_dir, f ), ln
+
+
+def inline_flags( family, outdir, base ):
+    """The flags the inline compile adds, and the file the remarks land in. -g lets the object's DWARF locate a
+    callee (see gcc_inline_records / clang_inline_records); -g does not change code generation."""
+    if family == "gcc":
+        out = os.path.join( outdir, "%s.gcc.opt-info-inline.txt" % base )
+        return [ "-g", "-fopt-info-inline-optimized=" + out ], out
+    out = os.path.join( outdir, "%s.clang.opt.yaml" % base )
+    return [ "-g", "-Rpass=inline", "-fsave-optimization-record",
+             "-foptimization-record-file=" + out, "-foptimization-record-passes=inline" ], out
+
+
+def tally_inlines( it ):
+    """One row per source function (normalized name, defining header): every instantiation and every call site it was
+    inlined into counted together. The normalized name is the same for both compilers, so two TSVs union on it.
+    Returns (counts, total, unresolved, lambdas); counts = { (name, header): (count, first line) }."""
+    counts = {}
+    total = unresolved = lambdas = 0
+    for name, f, ln in it:
+        total += 1
+        if name is None:
+            lambdas += 1
+            continue
+        if not f:
+            unresolved += 1
+            continue
+        hdr = is_project_header( f )
+        if hdr is not None:
+            c, firstLine = counts.get( ( name, hdr ), ( 0, ln ) )
+            counts[ ( name, hdr ) ] = ( c + 1, min( firstLine, ln ) )
+    return counts, total, unresolved, lambdas
+
+
+def write_inline_tsv( path, counts, family ):
+    rows = sorted( ( name, hdr, c, ln ) for ( name, hdr ), ( c, ln ) in counts.items() )
+    with open( path, "w" ) as fh:
+        fh.write( "function\theader\tcompiler\tcount\tline\n" )
+        for name, hdr, c, ln in rows:
+            fh.write( "%s\t%s\t%s\t%d\t%d\n" % ( name, hdr, family, c, ln ) )
 
 
 def cmd_inline( a ):
@@ -481,16 +556,8 @@ def cmd_inline( a ):
     outdir = os.path.abspath( a.outdir )
     os.makedirs( outdir, exist_ok = True )
     base = os.path.basename( a.tu )
-    extra = shlex.split( a.extra_flags ) if a.extra_flags else []
-    if family == "gcc":
-        textfile = os.path.join( outdir, "%s.gcc.opt-info-inline.txt" % base )
-        # -g: the object's DWARF locates each remark's callee (see gcc_inline_records). -g does not change codegen.
-        extra += [ "-g", "-fopt-info-inline-optimized=" + textfile ]
-    else:
-        record = os.path.join( outdir, "%s.clang.opt.yaml" % base )
-        # -g: the object's DWARF locates callees the record cannot (see clang_inline_records).
-        extra += [ "-g", "-Rpass=inline", "-fsave-optimization-record",
-                   "-foptimization-record-file=" + record, "-foptimization-record-passes=inline" ]
+    flags, remarks = inline_flags( family, outdir, base )
+    extra = ( shlex.split( a.extra_flags ) if a.extra_flags else [] ) + flags
     objpath = os.path.join( entry[ "dir" ], entry[ "obj" ] )
     print( "tumem: compiling %s with the %s inlining record ..." % ( a.tu, family ), flush = True )
     rc, rss, wall, errfile = compile_measured( entry, extra, outdir, base + "." + family + ".inline" )
@@ -498,44 +565,22 @@ def cmd_inline( a ):
         with open( errfile, errors = "replace" ) as fh:
             sys.stderr.write( "".join( fh.readlines()[ -20: ] ) )
         die( "compile of %s failed (rc=%d)" % ( a.tu, rc ) )
-
+    if not os.path.isfile( remarks ):
+        die( "%s wrote no inline remarks at %s" % ( family, remarks ) )
     if family == "gcc":
-        it = gcc_inline_records( textfile, objpath, entry[ "dir" ] )
+        it = gcc_inline_records( remarks, objpath, entry[ "dir" ] )
         source = "inline remarks (-fopt-info-inline-optimized)"
     else:
-        if not os.path.isfile( record ):
-            die( "clang wrote no optimization record at %s" % record )
-        it = clang_inline_records( record, entry[ "dir" ], objpath )
+        it = clang_inline_records( remarks, entry[ "dir" ], objpath )
         source = "inline remarks (-Rpass=inline, from its optimization record)"
 
-    # One row per source function (normalized name, defining header): every instantiation and every call site it was
-    # inlined into counted together. The normalized name is the same for both compilers, so two TSVs union on it.
-    counts = {}
-    total = unresolved = lambdas = 0
-    for name, f, ln in it:
-        total += 1
-        if name is None:
-            lambdas += 1
-            continue
-        if not f:
-            unresolved += 1
-            continue
-        hdr = is_project_header( f )
-        if hdr is None:
-            continue
-        c, firstLine = counts.get( ( name, hdr ), ( 0, ln ) )
-        counts[ ( name, hdr ) ] = ( c + 1, min( firstLine, ln ) )
+    counts, total, unresolved, lambdas = tally_inlines( it )
     # Premise check: a compile that inlined nothing at all means the record was not read, never "nothing to keep".
     if total == 0:
         die( "%s: zero %s; the flags or the parser are wrong" % ( family, source ) )
-
     tsv = os.path.join( outdir, "inline-%s-%s.tsv" % ( family, base ) )
-    rows = sorted( ( name, hdr, c, ln ) for ( name, hdr ), ( c, ln ) in counts.items() )
-    with open( tsv, "w" ) as fh:
-        fh.write( "function\theader\tcompiler\tcount\tline\n" )
-        for name, hdr, c, ln in rows:
-            fh.write( "%s\t%s\t%s\t%d\t%d\n" % ( name, hdr, family, c, ln ) )
-    headers = sorted( { hdr for ( _, hdr ) in counts } )
+    write_inline_tsv( tsv, counts, family )
+    headers = { hdr for ( _, hdr ) in counts }
     text = ( "### Inlined project functions: `%s` (%s)\n\n" % ( a.tu, cxx ) +
              "%d %s; %d distinct functions defined in %d `src/` headers were inlined at least once "
              "(`%s`; count = %s per function). Peak RSS of this compile (with -g and the inline report on): %s MiB, %.0f s.\n\n"
