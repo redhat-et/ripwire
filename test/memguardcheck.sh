@@ -1449,6 +1449,20 @@ else
     no "(P4) rc=$rc header: $hdr stderr: $( grep '^ripwire:' "$TMP/p4.err" | head -c 200 )"
 fi
 
+# (P5) the diminishing-returns ceiling scales with the machine: min( 256, max( 8, two thirds of the cores ) )
+#      (ingest_parsepool.h parseWorkerCeilingFor; its static_asserts pin 10, 18 and 512 cores). A fixed 8 held an 18-core
+#      M5 to 8 parse workers on openclaw's cold index with 8-12 GiB of room (n=8 cap=ceiling): 0.7.1's one-per-core parse was faster. The stats line's ceiling= is the value the pool was sized under.
+cores="$( getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1 )"
+want_ceiling=$(( cores * 2 / 3 )); [ "$want_ceiling" -lt 8 ] && want_ceiling=8
+[ "$want_ceiling" -gt 256 ] && want_ceiling=256
+RIPWIRE_STATS=1 "$BIN" "$FX" --no-cache >/dev/null 2>"$TMP/p5.err"
+got_ceiling="$( sed -n 's/^\[mem\] pool name=parse .* ceiling=\([0-9]*\).*/\1/p' "$TMP/p5.err" | head -1 )"
+if [ -n "$got_ceiling" ] && [ "$got_ceiling" = "$want_ceiling" ]; then
+    ok "(P5) the parse ceiling is min( 256, max( 8, 2/3 of $cores cores ) ) = $got_ceiling"
+else
+    no "(P5) the parse ceiling: want min( 256, max( 8, 2/3 of $cores cores ) ) = $want_ceiling, the stats line says '${got_ceiling:-<no ceiling=>}'"
+fi
+
 echo "=== (C) a default run is byte-identical to the guard made huge ==="
 for tree in "$FX" "$ROOT/test/fixture"; do
     "$BIN" "$tree" --no-cache >"$TMP/c_def.out" 2>&1

@@ -631,7 +631,7 @@ public:
         }
     }
 
-    bool skip( std::uint32_t f ) noexcept override
+    bool skip( std::uint32_t f, std::span<const char> live ) noexcept override
     {
         if( off_ != nullptr || f >= entryOf_.size() || entryOf_[ f ] == UINT32_MAX )
         {
@@ -646,9 +646,9 @@ public:
         if( fault_ == nullptr || std::string_view( fault_ ) != "skipall" )
         {
             const std::uint64_t* words = record_->words.data() + record_->wordAt[ e ];
-            for( const std::vector<TrigramProbe>& probes : probes_ )
+            for( std::size_t k = 0; k < probes_.size(); ++k )
             {
-                if( filterMayHold( words, bits, probes ) )
+                if( ( live.empty() || live[ k ] != 0 ) && filterMayHold( words, bits, probes_[ k ] ) )
                 {
                     return false;   // this pattern may have a site here: the file is read
                 }
