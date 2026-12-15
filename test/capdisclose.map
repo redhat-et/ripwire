@@ -16,6 +16,7 @@ kAnswerPageBytesDefault	none:the default page stop the answer-first ORDER rules 
 kBlockBytes	legend
 kImportSpecDepth	sink:atDepthCap
 kMaxSitesPerTok	legend
+kPrefixBytes	none:a sniff window, not an answer cut: a header miss whose CUDA marker is past the first 8 KiB is UNDECIDED, so the prewarm compiles every grammar rerouteByContent may pick and the parse worker sniffs the whole file (ingest_prewarm.h sniffMissedHeader; cudacheck G2 cached-run arm)
 kRareWordSites	legend
 kReaderCallerReaders	sink:readersMore
 kAliasHopChains	sink:cut,shown

@@ -451,12 +451,9 @@ inline void fillAbsentConstructHits( ParsePoolShared& sh, const HitFile& file, s
     {
         return;
     }
-    if( !bytesLoaded && le->ext == ".h" && looksObjC( bytes ) )
+    if( !bytesLoaded )
     {
-        if( const LangEntry* objcLe = lookupLang( ".m" ) )
-        {
-            le = objcLe;
-        }
+        le = rerouteByContent( le, bytes );   // ObjC .h / CUDA C++-spelled header (ingest_crawl.h)
     }
     markMissDirty( sh );   // the record is rewritten with its hits (RIPWIRE_CACHE_STATS reparsed= counts this file)
     sh.scan.constructsKnown[ fileId ] = 1;
@@ -965,13 +962,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 {
                     continue;
                 }
-                if( le->ext == ".h" && looksObjC( bytes ) )
-                {
-                    if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                    {
-                        le = objcLe;
-                    }
-                }
+                le = rerouteByContent( le, bytes );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
                 if( sh.needsCacheHash )
                 {
                     h = contentHash64( bytes );
@@ -1033,13 +1024,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                     noteFactlessMiss( sh, fileId, false );
                     continue;
                 }
-                if( le->ext == ".h" && looksObjC( bytes ) )
-                {
-                    if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                    {
-                        le = objcLe;
-                    }
-                }
+                le = rerouteByContent( le, bytes );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
             }
 
             // hostile/degenerate nesting guard — MUST run BEFORE the parse (that is the whole point). #157:
@@ -1412,15 +1397,11 @@ inline std::size_t parseLateMisses( const ParsePoolShared& pool, std::vector<con
         candidates[ fileId ]     = nullptr;
         hits[ fileId ]           = nullptr;
         pool.scan.hash[ fileId ] = 0;
-        if( const LangEntry* le = pool.scan.lang[ fileId ] )
+        for( const LangEntry* candidate : rerouteCandidates( pool.scan.lang[ fileId ] ) )
         {
-            grammars.push_back( le );
-            if( le->ext == ".h" )
+            if( candidate != nullptr )
             {
-                if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                {
-                    grammars.push_back( objcLe );   // the worker's content sniff may reroute the header
-                }
+                grammars.push_back( candidate );   // its own row, and every row the worker's content sniff may reroute it to
             }
         }
     }
