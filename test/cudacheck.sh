@@ -301,6 +301,14 @@ mkdir -p "$TMP/hprobe"; cp "$HF/plainDecoy.hpp" "$TMP/hprobe/plainDecoy.cuh"
 grep -q 'n="hd_rawUsage"' "$TMP/hprobe.map" && ! grep -q 'n="__host__"' "$TMP/hprobe.map" \
     && ok "G2 decoy is not vacuous: the same bytes as a .cuh (CUDA grammar) lose the __host__ probe" \
     || { no "G2 decoy probe does not discriminate the grammars any more — choose another probe"; head -c 600 "$TMP/hprobe.map"; echo; }
+# The disclosure: the reroute is invisible in the map (the file keeps Lang::Cpp), so RIPWIRE_STATS names it — two parsed
+# headers here (copyKernel.h, launchInHeader.hpp; the decoy stays C++) — and says nothing on a tree with no CUDA header.
+RIPWIRE_STATS=1 "$BIN" "$HF" --no-cache 2>"$TMP/hstats" >/dev/null
+mkdir -p "$TMP/hplain"; cp "$HF/plainDecoy.hpp" "$TMP/hplain/"
+RIPWIRE_STATS=1 "$BIN" "$TMP/hplain" --no-cache 2>"$TMP/hstats0" >/dev/null
+grep -q 'stats cuda-header-reroute parsed=2 ' "$TMP/hstats" && ! grep -q 'cuda-header-reroute' "$TMP/hstats0" \
+    && ok "G2 disclosure: RIPWIRE_STATS reports cuda-header-reroute parsed=2 on the fixture and no line on the decoy alone" \
+    || { no "G2 disclosure: the cuda-header-reroute stats line is missing, miscounted, or printed for a non-CUDA tree"; grep cuda "$TMP/hstats" "$TMP/hstats0"; }
 # The prewarm half: on a CACHED run the query set is decided from the miss set before any worker parses. A header NEW
 # to the cache, larger than the prewarm's 8 KiB sniff prefix, with its only marker past it, must still find the CUDA
 # query compiled (else compiledQueryFor answers nullptr and the whole file degrades to extract-partial).
