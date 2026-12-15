@@ -18,6 +18,7 @@ kCloneCoChangeAttrMaxBytes	none:a byte PRICE (the widest cochange= attribute, pr
 kHotspotSiblingTopK	none:the definition of each sibling ranking's head (the legend's top-10 hr= rows), not a cut: every file of that head is listed, on the page or as an <s by= hr=> row
 kImportSpecDepth	sink:atDepthCap
 kMaxSitesPerTok	legend
+kPrefixBytes	none:a sniff window, not an answer cut: a header miss whose CUDA marker is past the first 8 KiB is UNDECIDED, so the prewarm compiles every grammar rerouteByContent may pick and the parse worker sniffs the whole file (ingest_prewarm.h sniffMissedHeader; cudacheck G2 cached-run arm)
 kRareWordSites	legend
 kReaderCallerReaders	sink:readersMore
 kAliasHopChains	sink:cut,shown

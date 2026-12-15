@@ -287,6 +287,10 @@ struct QueryPrewarm
     std::condition_variable       cv;
 };
 
+// PrewarmMissSlots::cudaHeaderMiss values (0 = not CUDA).
+inline constexpr char kCudaHeaderSniffed = 1;
+inline constexpr char kCudaHeaderUnknown = 2;
+
 // One bool per kLangTable row: the grammars a prewarm step marks as needed.
 using LangRowSet = std::array<bool, kLangTable.size()>;
 
@@ -296,12 +300,38 @@ inline std::size_t langRowOf( const LangEntry* le ) noexcept
     return static_cast<std::size_t>( le - kLangTable.data() );
 }
 
+// Per-index results of the miss-detection pass. Every hash worker writes ONLY file fi's slots (and scan's); nothing is
+// push_back'd from a worker, so the grammar set reduced from these serially is independent of thread scheduling.
+struct PrewarmMissSlots
+{
+    std::vector<char> isMiss;                // 1 ⇒ this file's grammar is needed (cache miss/new)
+    std::vector<char> isObjCHeaderMiss;      // 1 ⇒ missed .h should reroute to ObjC grammar
+    std::vector<char> isUnknownHeaderMiss;   // 1 ⇒ missed .h could not be sniffed; compile fallback
+    std::vector<char> cudaHeaderMiss;        // G2, a missed C++-spelled header: 0 ⇒ not CUDA, kCudaHeaderSniffed ⇒ reroutes to
+                                             // the CUDA grammar, kCudaHeaderUnknown ⇒ not decidable here (compile both)
+
+    explicit PrewarmMissSlots( std::size_t nfiles )
+        : isMiss( nfiles, 0 ), isObjCHeaderMiss( nfiles, 0 ), isUnknownHeaderMiss( nfiles, 0 ), cudaHeaderMiss( nfiles, 0 ) {}
+};
+
+// G2: mark the CUDA row for a missed header the prewarm sniffed CUDA, or could not decide (cudaHeaderMiss). True ⇒ the header
+// parses under CUDA alone, so its crawled row is not needed for it.
+inline bool markCudaHeaderRow( LangRowSet& rows, char cudaMiss ) noexcept
+{
+    const LangEntry* cudaLe = cudaMiss != 0 ? lookupLang( ".cuh" ) : nullptr;
+    if( cudaLe == nullptr )
+    {
+        return false;
+    }
+    rows[ langRowOf( cudaLe ) ] = true;
+    return cudaMiss == kCudaHeaderSniffed;
+}
+
 // The rows whose construct tables this ingest's parse will use: each parsed file's row (no cache, a miss, or the ObjC row of
 // a missed .h that sniffs ObjC), and a hit whose record lacks its hits (the pool parses it for them alone). A .h hit that
 // sniffs ObjC there, or a hit whose record fails late, compiles its table in the worker as before, unmeasured: the
 // projection then counts those bytes as growth, the cautious side.
-inline LangRowSet constructRowsNeeded( const CacheRecords& cache, const IngestFileScan& scan, const std::vector<char>& isMiss,
-                                       const std::vector<char>& isObjCHeaderMiss )
+inline LangRowSet constructRowsNeeded( const CacheRecords& cache, const IngestFileScan& scan, const PrewarmMissSlots& slots )
 {
     LangRowSet rows {};
     const LangEntry* objcLe = lookupLang( ".m" );
@@ -313,27 +343,31 @@ inline LangRowSet constructRowsNeeded( const CacheRecords& cache, const IngestFi
             continue;
         }
         const CachedRecordHead* head = cache.empty() ? nullptr : cache.headOf( fi );
-        if( !cache.empty() && !isMiss[ fi ] && ( head == nullptr || !head->constructsAbsent ) )
+        if( !cache.empty() && !slots.isMiss[ fi ] && ( head == nullptr || !head->constructsAbsent ) )
         {
             continue;   // a hit that carries its hits (or a file no worker parses): no table
         }
-        if( isObjCHeaderMiss[ fi ] && objcLe != nullptr )
+        if( slots.isObjCHeaderMiss[ fi ] && objcLe != nullptr )
         {
             le = objcLe;
+        }
+        if( markCudaHeaderRow( rows, slots.cudaHeaderMiss[ fi ] ) )
+        {
+            continue;   // parses under CUDA alone
         }
         rows[ langRowOf( le ) ] = true;
     }
     return rows;
 }
 
-// With no cache every code file is a parse miss: mark each one's grammar, and ObjC's beside every header's, so a header
-// that reroutes after the parse pool's content sniff never blocks on an uncompiled query.
+// With no cache every code file is a parse miss: mark each one's grammar, ObjC's beside every `.h`'s and CUDA's beside every
+// C++-spelled header's (G2), so a header that reroutes after the parse pool's content sniff never meets an uncompiled query
+// (compiledQueryFor only READS the cache; a missing query degrades the whole file to extract-partial).
 inline LangRowSet markNoCacheGrammars( const IngestFileScan& scan, std::size_t nfiles )
 {
     PROFILE_SCOPE_DESCRIBE( "ingest/compile-queries: mark no-cache grammars" );
 
-    LangRowSet       present {};
-    const LangEntry* objcLe = lookupLang( ".m" );
+    LangRowSet present {};
     for( std::size_t fi = 0; fi < nfiles; ++fi )
     {
         const LangEntry* le = scan.lang[ fi ];
@@ -341,25 +375,17 @@ inline LangRowSet markNoCacheGrammars( const IngestFileScan& scan, std::size_t n
         {
             continue;   // doc extensions / markdown — no grammar needed
         }
-        present[ langRowOf( le ) ] = true;
-        if( le->ext == ".h" && objcLe != nullptr )
+        for( const LangEntry* candidate : rerouteCandidates( le ) )
         {
-            present[ langRowOf( objcLe ) ] = true;
+            if( candidate != nullptr )
+            {
+                present[ langRowOf( candidate ) ] = true;
+            }
         }
     }
     return present;
 }
 
-// Per-index results of the miss-detection pass. Every hash worker writes ONLY file fi's slots (and scan's); nothing is
-// push_back'd from a worker, so the grammar set reduced from these serially is independent of thread scheduling.
-struct PrewarmMissSlots
-{
-    std::vector<char> isMiss;                // 1 ⇒ this file's grammar is needed (cache miss/new)
-    std::vector<char> isObjCHeaderMiss;      // 1 ⇒ missed .h should reroute to ObjC grammar
-    std::vector<char> isUnknownHeaderMiss;   // 1 ⇒ missed .h could not be sniffed; compile fallback
-
-    explicit PrewarmMissSlots( std::size_t nfiles ) : isMiss( nfiles, 0 ), isObjCHeaderMiss( nfiles, 0 ), isUnknownHeaderMiss( nfiles, 0 ) {}
-};
 
 // What the miss-detection pass shares across its hash workers: read-only inputs, and the per-index slots each worker
 // writes for its own files only. Built only when the cache holds records.
@@ -449,27 +475,49 @@ inline CachedRecordVerdict probeCachedRecord( const PrewarmMissPass& pass, std::
     return record.hash == h ? CachedRecordVerdict::kept : CachedRecordVerdict::changed;
 }
 
-// A missed .h: does its content look Objective-C (the parse pool then re-routes it to the ObjC grammar)? `fullBytes` is
-// the whole file when the probe read it; otherwise its first 8 KiB are read here. A header that cannot be read at all is
-// marked unknown: the reduction then compiles ObjC as well as its own grammar.
+// A missed header: does its content look Objective-C (a `.h` only) or CUDA (any C++-spelled header — G2), i.e. will the
+// parse pool's rerouteByContent send it to another grammar? `fullBytes` is the whole file when the probe read it; otherwise
+// its first 8 KiB are read here. A `.h` that cannot be read at all is marked unknown: the reduction then compiles ObjC as
+// well as its own grammar. CUDA is decided exactly when the bytes in hand are the whole file (looksCuda scans all of it); a
+// prefix can prove CUDA (a live marker in the prefix is live in the file) but not its absence, so a truncated prefix with
+// no marker — or an unreadable header — is kCudaHeaderUnknown and compiles both.
 inline void sniffMissedHeader( const PrewarmMissPass& pass, std::size_t fi, const std::string* fullBytes, std::string& headerPrefix )
 {
-    std::string_view headerBytes;
+    constexpr std::size_t kPrefixBytes = 8192;
+    std::string_view      headerBytes;
+    bool                  wholeFile = false;
+    bool                  readOk    = true;
     if( fullBytes != nullptr )
     {
         headerBytes = *fullBytes;
+        wholeFile   = true;
     }
-    else if( readFilePrefix( pass.files[ fi ], headerPrefix, 8192 ) )
+    else if( readFilePrefix( pass.files[ fi ], headerPrefix, kPrefixBytes ) )
     {
         headerBytes = headerPrefix;
+        wholeFile   = headerPrefix.size() < kPrefixBytes;
     }
     else
     {
+        readOk = false;
+    }
+    const bool isDotH = pass.scan.lang[ fi ]->ext == ".h";
+    if( isDotH && !readOk )
+    {
         pass.slots.isUnknownHeaderMiss[ fi ] = 1;
     }
-    if( !headerBytes.empty() && looksObjC( headerBytes ) )
+    if( isDotH && !headerBytes.empty() && looksObjC( headerBytes ) )
     {
         pass.slots.isObjCHeaderMiss[ fi ] = 1;
+        return;   // rerouteByContent tries ObjC first: an ObjC header is never also CUDA
+    }
+    if( readOk && looksCuda( headerBytes ) )
+    {
+        pass.slots.cudaHeaderMiss[ fi ] = kCudaHeaderSniffed;
+    }
+    else if( !readOk || !wholeFile )
+    {
+        pass.slots.cudaHeaderMiss[ fi ] = kCudaHeaderUnknown;
     }
 }
 
@@ -502,7 +550,7 @@ inline void detectFileCacheMiss( const PrewarmMissPass& pass, std::size_t fi, Pr
     {
         return;   // markdown: hash prefill only — no grammar to compile, no miss to mark
     }
-    if( le->ext == ".h" )
+    if( isCudaSniffHeaderExt( le->ext ) )   // every `.h` (ObjC + CUDA sniff) and every other C++-spelled header (CUDA sniff)
     {
         sniffMissedHeader( pass, fi, hasFullBytes ? &buffers.bytes : nullptr, buffers.headerPrefix );
     }
@@ -554,6 +602,27 @@ inline void runPrewarmHashPool( const PrewarmMissPass& pass )
 // The serial grammar-mark reduction over the pass's per-index slots (order-independent: a pure boolean OR). A missed .h
 // marks ObjC when it sniffed ObjC, else its own grammar — plus ObjC, once, when any header could not be sniffed at all
 // (the conservative fallback).
+// One missed file's rows (reduceMissedGrammars' loop body): CUDA's when it sniffed CUDA (alone) or could not be decided
+// (beside its own), ObjC's instead of its own for a `.h` that sniffed ObjC, else its own. True ⇒ a `.h` that could not be
+// sniffed at all, which the caller answers with the conservative ObjC fallback.
+inline bool markMissedFileRows( LangRowSet& present, const LangEntry& le, const PrewarmMissSlots& slots, std::size_t fi, const LangEntry* objcLe )
+{
+    if( markCudaHeaderRow( present, slots.cudaHeaderMiss[ fi ] ) )
+    {
+        return false;   // parses under CUDA alone
+    }
+    if( le.ext == ".h" && slots.isObjCHeaderMiss[ fi ] )
+    {
+        if( objcLe != nullptr )
+        {
+            present[ langRowOf( objcLe ) ] = true;
+        }
+        return false;
+    }
+    present[ langRowOf( &le ) ] = true;
+    return le.ext == ".h" && slots.isUnknownHeaderMiss[ fi ] != 0;
+}
+
 inline LangRowSet reduceMissedGrammars( const IngestFileScan& scan, const PrewarmMissSlots& slots )
 {
     PROFILE_SCOPE_DESCRIBE( "ingest/compile-queries: reduce grammar set" );
@@ -568,24 +637,8 @@ inline LangRowSet reduceMissedGrammars( const IngestFileScan& scan, const Prewar
         {
             continue;   // le == nullptr is defensive: isMiss is only set for grammar-bearing files
         }
-        if( le->ext != ".h" )
-        {
-            present[ langRowOf( le ) ] = true;
-            continue;
-        }
-        if( slots.isObjCHeaderMiss[ fi ] )
-        {
-            if( objcLe != nullptr )
-            {
-                present[ langRowOf( objcLe ) ] = true;
-            }
-            continue;
-        }
-        present[ langRowOf( le ) ] = true;
-        if( slots.isUnknownHeaderMiss[ fi ] )
-        {
-            anyUnknownHeaderMiss = true;
-        }
+        const bool unknownHeader = markMissedFileRows( present, *le, slots, fi, objcLe );
+        anyUnknownHeaderMiss     = anyUnknownHeaderMiss || unknownHeader;
     }
     if( anyUnknownHeaderMiss && objcLe != nullptr )
     {
@@ -706,7 +759,8 @@ inline void launchQueryCompiles( QueryPrewarm& prewarm )
 // The grammar set must be a SUPERSET of every grammar any worker will touch:
 //   - a cache miss → grammar guaranteed needed → mark it
 //   - a cache hit (hash-match) → worker skips parse → grammar NOT needed (safe to omit)
-//   - a .h miss that looks Objective-C → marks objc instead of cpp (same looksObjC re-route as parse pool)
+//   - a .h miss that looks Objective-C → marks objc instead of cpp (same rerouteByContent re-route as parse pool)
+//   - a C++-spelled header miss that looks CUDA → marks cuda instead of cpp; undecidable from an 8 KiB prefix → both (G2)
 //   - an unreadable .h miss → conservatively marks both cpp and objc, matching the old safety fallback
 // The 204bb02 constraint holds: compiledQueryCache() is populated single-threaded after the async compile join, and
 // workers wait on prewarm.ready before reading it.
@@ -725,7 +779,7 @@ inline void prewarmTagsQueries( const std::vector<std::string>& files, const Cac
     // (the hash pool has joined), so the footprint they add is theirs alone.
     if( scan.wantConstructHits )
     {
-        warmConstructTables( constructRowsNeeded( cache, scan, missSlots.isMiss, missSlots.isObjCHeaderMiss ) );
+        warmConstructTables( constructRowsNeeded( cache, scan, missSlots ) );
     }
     launchQueryCompiles( prewarm );
 }
