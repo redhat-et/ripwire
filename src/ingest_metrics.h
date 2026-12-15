@@ -1480,15 +1480,11 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
 inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src );     // the reads of one condition, below
 // Kotlin wraps no statement in a `_statement` node (an assignment or a call stands bare in its list), and its declaration's own
 // variable_declaration is no second step: a statement is a member of a `statements` list, or the one statement of a braceless
-// body (`if (a) n = 3`) (#873). A comment (an extra) and a jump label (`outer@`) stand in that list too, and are no step.
-inline bool steer_isKotlinStatement( TSNode n, const char* t ) noexcept
+// body (`if (a) n = 3`) (#873). A comment (an extra) and a jump label (`outer@`) stand in that list too, and are no step: the
+// caller passes a null parent for an extra.
+inline bool steer_isKotlinStatement( TSNode p, const char* t ) noexcept
 {
-    if( ts_node_is_extra( n ) || kindIs( t, "label" ) )
-    {
-        return false;
-    }
-    const TSNode p = parentOf( n );
-    if( ts_node_is_null( p ) )
+    if( ts_node_is_null( p ) || kindIs( t, "label" ) )
     {
         return false;
     }
@@ -1502,7 +1498,11 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     {
         return;
     }
-    if( langFacts( lang ).steerDecl == SteerDecl::Kotlin ? steer_isKotlinStatement( n, t ) : steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
+    // ts_node_parent descends from the root, scanning each ancestor's children: only Kotlin asks, and never for an extra, so a
+    // node 16000 comments wide stays linear (childwalkscalecheck B35)
+    const bool   kotlin = langFacts( lang ).steerDecl == SteerDecl::Kotlin;
+    const TSNode p      = kotlin && !ts_node_is_extra( n ) ? parentOf( n ) : TSNode{};
+    if( kotlin ? steer_isKotlinStatement( p, t ) : steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
     {
         ++acc.stmt;
     }
@@ -1522,7 +1522,6 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     }
     // Kotlin's `do { … } while (c)` reads `c` after its body: the walk reaches the condition after the body's writes
     // (steer_kotlinCondition leaves the do-while out of the pre-body read)
-    const TSNode p = parentOf( n );
     if( acc.anyRewritten && !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "do_while_statement" ) && !kindIs( t, "control_structure_body" ) )
     {
         steer_readCondition( acc, n, src );

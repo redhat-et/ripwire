@@ -149,7 +149,7 @@ run(){
     args=( "$@" )
     rm -rf "$TMP/cache"; mkdir -p "$TMP/cache"
     ( cd "$TMP/$tree" && env TMPDIR="$TMP/cache" RIPWIRE_HOME="$TMP/home" RIPWIRE_STATS=1 ${envs[@]+"${envs[@]}"} "$BIN" . ${args[@]+"${args[@]}"} >"$TMP/$label.out" 2>"$TMP/$label.err" )
-    local blob; blob="$( find "$TMP/cache" -name 'ripwire-*-c*p*.bin' -type f | head -1 )"
+    local blob; blob="$( find "$TMP/cache" -name 'ripwire-????????????????-c*p*.bin' -type f | head -1 )"
     rm -f "$TMP/$label.bin"; [ -n "$blob" ] && cp "$blob" "$TMP/$label.bin"
     return 0
 }
