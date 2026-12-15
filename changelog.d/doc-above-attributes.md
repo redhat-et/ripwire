@@ -9,7 +9,8 @@ definition: Rust, TypeScript, JavaScript and Dart (`LangFacts::attributesAboveDe
 output does not change. Every surface reads it: the `<doc>` on `--for` and signature rows, LSP hover, `--comment-coherence`,
 and the `--for` index. The index takes the comment only: the attribute text is not doc text, so `#[derive(Clone)]` does not
 make a type match "clone". What an attribute line is has one classifier, `src/decoratorrun.h`, which the thin-forwarder rule
-of `--quality-delta` now reads too; there, a C# `[HttpGet] // note` line is now a marker. A line with code after the
-attribute (`@Input() caption: string;`) is a property, so a method below it does not take its doc. `--comment-coherence`
+of `--quality-delta` now reads too; there, a C# `[HttpGet] // note` line is now a marker. An attribute over several
+lines is read as code: a blank line in it, or a bracket in a string, a template string or a comment, does not end it. A
+line with code after the attribute (`@Input() caption: string;`) is a property, so a method below it does not take its doc. `--comment-coherence`
 counts a function whose attribute lines pass the scan limit (64 lines, 512 bytes a line) in `decorator_cut=`, not
 `no_comment=`. `kParserVer` 396: a warm cache re-indexes once. Gate: test/doc1031check.sh.
