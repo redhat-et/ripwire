@@ -772,6 +772,83 @@ case "$LI2" in *'intent="locate-implementation"'*'--for='*) ok "S1 paraphrase (w
 LI0="$( route 'where is the nearest coffee shop' )"
 case "$LI0" in *'intent="locate-implementation"'*) no "'where is' alone (no 'implemented') minted locate-implementation: $LI0";; *) ok "'where is' alone never mints locate-implementation without 'implemented'";; esac
 
+# ── HELPTASK-SYMBOL-IMPACT-073 (#1027 item 3): symbol-grain change-impact and callers wording ────────────
+# Every wording below abstained with score="0" on v0.7.2 (cce3d9a68) although resolved_symbols="1": the
+# change-impact card fired only when the task named one indexed FILE. Change-impact wording plus exactly one
+# resolved symbol now routes to --impact=SYM (the transitive blast radius); `who calls SYM` routes to
+# --callers=SYM. Each positive row asserts the intent, the verb AND the symbol, then runs the routed verb
+# against the fixture (exit 0, a non-empty answer). Each negative row asserts the symbol-grain verbs stay
+# out: two symbols, none, a file-grain wording (the file card keeps first refusal) and an unrelated wording.
+# Rows: intent|verb|symbol|task (no '|' inside a task).
+SG_POS=( 'symbol-impact|--impact=|targetSymbol|is it safe to change targetSymbol?'
+         'symbol-impact|--impact=|gammaNode|what breaks if I change gammaNode'
+         'symbol-impact|--impact=|betaNode|what is the blast radius of betaNode'
+         'symbol-impact|--impact=|computeBudget|is it safe to rename computeBudget'
+         'symbol-impact|--impact=|drainPending|what depends on drainPending'
+         'symbol-callers|--callers=|flushPending|who calls flushPending'
+         'symbol-callers|--callers=|widgetInit|find the callers of widgetInit'
+         'symbol-callers|--callers=|alphaNode|what calls alphaNode?' )
+sg_seen=0; sg_pass=0
+for _row in "${SG_POS[@]}"; do
+    IFS='|' read -r _intent _verb _sym _task <<<"$_row"
+    sg_seen=$(( sg_seen + 1 ))
+    _out="$( route "$_task" )"
+    case "$_out" in *'resolved_symbols="1"'*) : ;; *) no "SG premise: '$_task' should resolve exactly one symbol";; esac
+    case "$_out" in
+        *'status="recommend"'*"intent=\"$_intent\""*"$_verb"*"$_sym"*)
+            sg_pass=$(( sg_pass + 1 )); ok "SG: '$_task' -> $_intent $_verb$_sym" ;;
+        *) no "SG: '$_task' should recommend $_intent $_verb$_sym: $( printf '%s' "$_out" | grep -oE '<task-route [^>]*>|<run>[^<]*' | tr '\n' ' ' )" ;;
+    esac
+    # the routed command is one this binary ANSWERS on the fixture, not merely one it parses
+    "$BIN" "$REPO" --no-cache "$_verb$_sym" >"$TMP/sg.out" 2>"$TMP/sg.err"; _st=$?
+    { [ "$_st" -eq 0 ] && [ -s "$TMP/sg.out" ]; } \
+        && ok "SG: the routed $_verb$_sym answers on the fixture (exit 0)" \
+        || no "SG: the routed $_verb$_sym did not answer (exit $_st): $( head -c 160 "$TMP/sg.err" )"
+done
+[ "$sg_seen" -gt 0 ] && [ "$sg_pass" -eq "$sg_seen" ] \
+    && ok "SG: $sg_pass/$sg_seen symbol-grain wordings route to their verb and symbol" \
+    || no "SG: $sg_pass/$sg_seen symbol-grain wordings routed (every one must; zero rows seen proves nothing)"
+
+# Rows: reason|resolved_symbols the premise needs|task. None may name a symbol-grain intent, and each row first
+# proves its premise (the symbol count it claims), so a fixture rename cannot turn a negative into a blind pass.
+SG_NEG=( 'two symbols|2|is it safe to change alphaNode and betaNode'
+         'two symbols|2|who calls alphaNode or betaNode'
+         'no symbol|0|is it safe to change the retry loop'
+         'no symbol|0|who calls the retry loop'
+         'unrelated wording, one symbol|1|tell me a story about targetSymbol'
+         'unrelated wording, one symbol|1|show me targetSymbol' )
+sg_nseen=0; sg_npass=0
+for _row in "${SG_NEG[@]}"; do
+    IFS='|' read -r _why _nsym _task <<<"$_row"
+    sg_nseen=$(( sg_nseen + 1 ))
+    _out="$( route "$_task" )"
+    case "$_out" in *"resolved_symbols=\"$_nsym\""*) : ;;
+        *) no "SG-neg premise ($_why): '$_task' should resolve $_nsym symbol(s): $( printf '%s' "$_out" | grep -oE '<facts [^>]*>' )"; continue ;; esac
+    case "$_out" in
+        *'intent="symbol-impact"'*|*'intent="symbol-callers"'*|*'--impact='*|*'--callers='*)
+            no "SG-neg ($_why): '$_task' minted a symbol-grain route: $( printf '%s' "$_out" | grep -oE '<run>[^<]*' )" ;;
+        *) sg_npass=$(( sg_npass + 1 )); ok "SG-neg ($_why): '$_task' names no symbol-grain verb" ;;
+    esac
+done
+[ "$sg_nseen" -gt 0 ] && [ "$sg_npass" -eq "$sg_nseen" ] \
+    && ok "SG-neg: $sg_npass/$sg_nseen negatives stay off --impact/--callers" \
+    || no "SG-neg: $sg_npass/$sg_nseen negatives held (zero rows seen proves nothing)"
+# The unrelated one-symbol wordings above must ABSTAIN outright, not merely route elsewhere: the card may
+# not turn a bare mention into any recommendation.
+SGU="$( route 'tell me a story about targetSymbol' )"
+case "$SGU" in *'status="abstain"'*) ok "SG-neg: an unrelated wording naming one symbol still abstains";;
+    *) no "SG-neg: 'tell me a story about targetSymbol' should abstain: $SGU";; esac
+# File grain keeps first refusal: a task naming one indexed file AND that file's one symbol still routes
+# --situ=FILE exactly as before the symbol card existed.
+SGF="$( route 'what breaks if I change walManagerFlush in db/wal_manager.cc' )"
+case "$SGF" in *'status="recommend"'*'intent="change-impact"'*'--situ='*'db/wal_manager.cc'*) ok "SG-file: file plus symbol still routes the file card (--situ=F)";;
+    *) no "SG-file: file-grain change-impact should keep --situ=F: $SGF";; esac
+# The safe-to cues are shared with the file card on purpose: `is it safe to change F` about one indexed FILE is the
+# file-grain change-impact question, so it routes --situ=F (abstained with score 0 on v0.7.2).
+SGS="$( route 'is it safe to change cache/lru_cache.cc?' )"
+case "$SGS" in *'status="recommend"'*'intent="change-impact"'*'--situ='*'cache/lru_cache.cc'*) ok "SG-file: 'is it safe to change F' routes the file card (--situ=F)";;
+    *) no "SG-file: 'is it safe to change cache/lru_cache.cc' should route --situ=F: $SGS";; esac
+
 # ── PARAPHRASE ARM (Amendment 1 §E, wording frozen at pre-registration) — every prompt below is written
 # OUTSIDE derive_questions_window.py's four generation templates on purpose: this arm measures
 # generalisation, not template lookup. Pass condition, pre-registered: recommend-with-the-registered-verb

@@ -1480,23 +1480,53 @@ inline std::optional<RouteChoice> testCoverageTaskChoice( const RouteContext& ct
 // `if I change F, what else has to change (with it)` / `what breaks if I edit F` / `blast radius of F` /
 // `what depends on F` — one indexed file plus change-impact wording routes to --situ=F. --situ is a PROSE
 // verb; like every card here (classify's comment) its command spells no legend posture.
+// Symbol grain (#1027 item 3): the same wording about one exact indexed SYMBOL, and no indexed file, routes to
+// --impact=SYM, the transitive blast radius. Until then `is it safe to change X` / `blast radius of X` abstained
+// with score 0 although resolved_symbols=1. The file reading keeps first refusal (a task naming F and one of F's
+// symbols still routes --situ=F), and two or more symbols, or none, abstain here as before. The symbols were
+// already resolved by classify, so the symbol reading costs no index work; the wording floor still runs first.
 inline std::optional<RouteChoice> changeImpactTaskChoice( const RouteContext& ctx )
 {
     const int impactScore = phraseScore( ctx.lower, { { "what else has to change", 9 }, { "what breaks if", 9 },
                                                       { "blast radius", 7 }, { "what depends on", 7 },
                                                       { "need to update alongside", 8 }, { "update alongside", 6 },
+                                                      { "safe to change", 8 }, { "safe to rename", 8 }, { "safe to modify", 8 },
                                                       { "if i change", 4 }, { "if i edit", 4 }, { "if i modify", 4 } } );
     if( impactScore < 7 )
     {
         return std::nullopt;
     }
     const std::string file = firstIndexedCodeFile( ctx.task, ctx.root, ctx.ing );
-    if( file.empty() )
+    if( !file.empty() )
+    {
+        return RouteChoice{ "change-impact", "ripwire-change-check", "change-impact wording plus one indexed file",
+                            commandWithValue( ctx.root, "--situ=", file ), 100, 63 };
+    }
+    if( ctx.symbols.size() != 1 )
     {
         return std::nullopt;
     }
-    return RouteChoice{ "change-impact", "ripwire-change-check", "change-impact wording plus one indexed file",
-                        commandWithValue( ctx.root, "--situ=", file ), 100, 63 };
+    return RouteChoice{ "symbol-impact", "ripwire-navigate", "change-impact wording plus one exact indexed symbol (transitive blast radius)",
+                        commandWithValue( ctx.root, "--impact=", ctx.symbols[0] ), 100, 63 };
+}
+
+// `who calls SYM` / `callers of SYM` / `what calls SYM` — one exact indexed symbol plus callers wording routes to
+// --callers=SYM (#1027 item 3; abstained with score 0 before). The symbol count is checked first: it is already
+// resolved, so a task without exactly one symbol leaves here before any wording is scored.
+inline std::optional<RouteChoice> symbolCallersTaskChoice( const RouteContext& ctx )
+{
+    if( ctx.symbols.size() != 1 )
+    {
+        return std::nullopt;
+    }
+    const int callersScore = phraseScore( ctx.lower, { { "who calls", 9 }, { "callers of", 9 }, { "what calls", 8 },
+                                                       { "which functions call", 8 }, { "who invokes", 8 } } );
+    if( callersScore < 8 )
+    {
+        return std::nullopt;
+    }
+    return RouteChoice{ "symbol-callers", "ripwire-navigate", "callers wording plus one exact indexed symbol",
+                        commandWithValue( ctx.root, "--callers=", ctx.symbols[0] ), 100, 62 };
 }
 
 // `how does A reach B` / `call chain from A into B` / `how is A used by B` — two files the task itself
@@ -1578,11 +1608,12 @@ inline std::optional<RouteChoice> locateImplementationTaskChoice( std::string_vi
 // screenRegexPattern's unrelated three-step chain (regexguard.h) at 71 duplicated tokens; two functions
 // implementing the same idiom with different names still clone-match on shape. locate-implementation is
 // NOT in this table: it runs after the whole catalog tier (see its own comment), so it stays a separate
-// call in directTaskChoice.
+// call in directTaskChoice. The symbol-grain readings (#1027 item 3) ride the same table: change-impact's own
+// symbol fallback (--impact=SYM), and symbol-callers LAST, so every file-keyed reading keeps first refusal.
 inline std::optional<RouteChoice> roundOneL4Choice( const RouteContext& ctx )
 {
     using Card = std::optional<RouteChoice> ( * )( const RouteContext& );
-    static constexpr Card kCards[] = { testCoverageTaskChoice, changeImpactTaskChoice, reachTaskChoice };
+    static constexpr Card kCards[] = { testCoverageTaskChoice, changeImpactTaskChoice, reachTaskChoice, symbolCallersTaskChoice };
     for( const Card card : kCards )
     {
         if( std::optional<RouteChoice> choice = card( ctx ) )
