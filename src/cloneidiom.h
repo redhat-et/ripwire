@@ -154,7 +154,7 @@
 #include "docparse.h"  // docparse::detail::readWholeFile — the canonical whole-file byte read (never re-rolled)
 #include "langfacts.h" // LangFacts::decoratorForm / leadingDocstring — the forwarder family's registry marker and docstring
 #include "lintrules.h" // lintdetail::trim — the one line trim
-#include "infra/namesplit.h"  // namesplit::isIdentStart — a decorator's name byte
+#include "decoratorrun.h"     // decoratorrun::decoratorShape — THE classifier of an attribute or decorator line
 #include "model.h"
 
 #include <algorithm>
@@ -1496,27 +1496,12 @@ inline std::vector<std::uint64_t> thinForwarderCallees( std::vector<IdiomTok> t,
     return statements == 0 ? std::vector<std::uint64_t>() : callees;
 }
 
-// Whether trimmed line `t` is a registry marker of `form` (D).
+// Whether trimmed line `t` is a registry marker of `form` (D): decoratorrun.h's classifier, code after the marker allowed (the
+// definition's own head line may hold both) except in C#, where `[X]` must be alone — `[Key] int id;` marks a field, not what follows.
 inline bool isDecoratorLine( std::string_view t, DecoratorForm form ) noexcept
 {
-    const bool opensCode = !t.empty() && !t.ends_with( ";" ) && !t.ends_with( "{" ) && !t.ends_with( "}" );
-    switch( form )
-    {
-        case DecoratorForm::AtSigil:     return t.size() > 1 && t[0] == '@' && namesplit::isIdentStart( t[1] );
-        case DecoratorForm::HashBracket: return t.starts_with( "#[" );
-        case DecoratorForm::Bracket:     return t.size() > 2 && t[0] == '[' && namesplit::isIdentStart( t[1] ) && t.ends_with( "]" );
-        case DecoratorForm::CapsMacro:
-        {
-            std::size_t k = 0;
-            while( k < t.size() && ( ( t[k] >= 'A' && t[k] <= 'Z' ) || ( t[k] >= '0' && t[k] <= '9' ) || t[k] == '_' ) )
-            {
-                ++k;
-            }
-            return opensCode && k >= 3 && t[0] >= 'A' && t[0] <= 'Z' && ( k == t.size() || t[k] == '(' );
-        }
-        case DecoratorForm::None:        return false;
-    }
-    return false;
+    const decoratorrun::LineShape shape = decoratorrun::decoratorShape( t, form );
+    return form == DecoratorForm::Bracket ? shape == decoratorrun::LineShape::Whole : shape != decoratorrun::LineShape::NotDecorator;
 }
 
 constexpr std::size_t kDecoratorLookbackLines = 16;   // comment and blank lines a marker may sit above

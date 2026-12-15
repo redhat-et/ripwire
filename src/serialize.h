@@ -5076,7 +5076,7 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
 
 // #1031: the doc comment of a definition, read past the attribute and decorator lines between it and the definition (Rust
 // `/// doc` above `#[derive( .. )]`, TypeScript `/** doc */` above `@Component({ .. })` over several lines). The comment
-// directly above wins; else the comment above the run of attributes (decoratorrun.h, in the language's DecoratorForm). Every
+// directly above wins; else the comment above the run of attributes (decoratorrun.h, in the language's docAttributeForm). Every
 // surface that shows a doc reads it here, so they all show the same one.
 // `scanCut` is true when no doc was found because the attribute scan hit its limit (decoratorrun.h DecoratorRun::cut): the
 // doc may exist above the run, so a caller that counts "no doc" must count this apart and disclose it.
@@ -5091,8 +5091,7 @@ inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
     SymbolDocRead read{ docCommentBefore( src, s.sigStartByte ) };
     if( read.text.empty() )
     {
-        const auto         lineStartOf = [ & ]( std::size_t pos ) noexcept { return lineStartAt( src, pos ); };   // one def: a back-scan, no line table
-        const DecoratorRun run         = decoratorRunVia( src, s.sigStartByte, langFacts( s.lang ).decoratorForm, lineStartOf );
+        const DecoratorRun run = decoratorRunVia( src, s.sigStartByte, docAttributeForm( s.lang ), LineStartScan{ src } );
         if( run.top < lineStartAt( src, s.sigStartByte ) )
         {
             read.text = docCommentBefore( src, run.top );
