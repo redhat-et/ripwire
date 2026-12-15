@@ -264,6 +264,28 @@ def kt_steerinner(name, opener):
                  "    if (seen) {\n        total += 1\n    }\n    }\n")
 
 
+def kt_steerafter(name, test):
+    # steerfar's rewritten flag, then 12 statements, then `test`
+    return kt_fn(f"{name}(xs: List<Int>)", "    var seen = false\n",
+                 "    for (x in xs) {\n        if (x == 3) {\n            seen = true\n        }\n    }\n", 12, test)
+
+
+def kt_steermember():
+    # a never-written outer `val seen`, then a local class whose own `seen` member its init rewrites, 12 statements, the test
+    return kt_fn("steermember(xs: List<Int>)", "    val seen = xs.isEmpty()\n",
+                 "    class Holder {\n        var seen = false\n        init {\n            seen = true\n        }\n    }\n", 12,
+                 "    if (seen) {\n        total += 1\n    }\n")
+
+
+def kt_steerwhenbind():
+    # steerfar's rewritten flag, then `when (val seen = …)` whose `else` arm holds the 12 statements and the test: the subject's
+    # binding hides the outer flag
+    return kt_fn("steerwhenbind(xs: List<Int>)", "    var seen = false\n",
+                 "    for (x in xs) {\n        if (x == 3) {\n            seen = true\n        }\n    }\n"
+                 "    when (val seen = xs.isEmpty()) {\n        else -> {\n", 12,
+                 "    if (seen) {\n        total += 1\n    }\n        }\n    }\n")
+
+
 def armnest():
     arms = ""
     for k in range(6):
@@ -309,6 +331,17 @@ def main():
         write(d, "steerdestructure.kt", kt_steerinner("steerdestructure", "    run {\n        val (seen, n) = Pair(xs.size > 3, xs.size)\n"))
         write(d, "steerforpair.kt", kt_steerinner("steerforpair", "    for ((seen, n) in xs.map { (it == 3) to it }) {\n"))
         write(d, "steernested.kt", kt_steerinner("steernested", "    run {\n"))
+        write(d, "steermember.kt", kt_steermember())
+        write(d, "steerlambdaparam.kt", kt_steerinner("steerlambdaparam", "    listOf(false).forEach { seen ->\n"))
+        write(d, "steerlambdapair.kt", kt_steerinner("steerlambdapair", "    xs.map { (it == 3) to it }.forEach { (seen, n) ->\n"))
+        write(d, "steerlambdaitem.kt", kt_steerinner("steerlambdaitem", "    listOf(false).forEach { item ->\n"))
+        write(d, "steercatch.kt", kt_steerinner("steercatch", "    try {\n        total += 1\n    } catch (seen: Exception) {\n"))
+        write(d, "steerwhenbind.kt", kt_steerwhenbind())
+        write(d, "steerwhensubject.kt", kt_steerafter("steerwhensubject", "    when (val seen = xs.isEmpty()) {\n        else -> total += 1\n    }\n"))
+        write(d, "steerdowhile.kt", kt_steerafter("steerdowhile", "    do {\n        seen = false\n    } while (seen)\n"))
+        write(d, "steerdowhilefar.kt", kt_steerafter("steerdowhilefar", "    do {\n        total += 1\n    } while (seen)\n"))
+        write(d, "steernamedarg.kt", kt_steerafter("steernamedarg", "    if (accept(seen = false)) {\n        total += 1\n    }\n"))
+        write(d, "steerargread.kt", kt_steerafter("steerargread", "    if (accept(seen)) {\n        total += 1\n    }\n"))
         return
     hdr = "#include <vector>\n"
     extra = {"v1": 0, "wip": -35, "c2": 3, "wt": 6}[stage]

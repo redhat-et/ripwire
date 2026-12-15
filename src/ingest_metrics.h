@@ -815,7 +815,7 @@ inline CcAccum::SteerSlot* steer_find( CcAccum& acc, std::string_view name, std:
 
 // The end byte of the block a declaration lives in: the nearest enclosing block or for-loop (a for-head name lives in the loop).
 // Python scopes by function, so its slots never close. Kotlin's braces hold a `statements` list and no block node: the list is
-// the block (a `run { … }` lambda's local closes with it).
+// the block (a `run { … }` lambda's local closes with it), and a local class or object's member closes with its class_body.
 inline std::uint32_t steer_scopeEndOf( TSNode n, Lang lang ) noexcept
 {
     const SteerDecl shape = langFacts( lang ).steerDecl;
@@ -826,7 +826,7 @@ inline std::uint32_t steer_scopeEndOf( TSNode n, Lang lang ) noexcept
     for( TSNode p = parentOf( n ); !ts_node_is_null( p ); p = parentOf( p ) )
     {
         const char* pt = ts_node_type( p );
-        if( tangleKindOf( pt ) == TangleKind::Block || std::strncmp( pt, "for", 3 ) == 0 || ( shape == SteerDecl::Kotlin && kindIs( pt, "statements" ) ) )
+        if( tangleKindOf( pt ) == TangleKind::Block || std::strncmp( pt, "for", 3 ) == 0 || ( shape == SteerDecl::Kotlin && ( kindIs( pt, "statements" ) || kindIs( pt, "class_body" ) ) ) )
         {
             return ts_node_end_byte( p );
         }
@@ -1048,17 +1048,27 @@ inline void steer_kotlinDeclaration( CcAccum& acc, TSNode n, Lang lang, std::str
                                     || ( !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral ) );
     steer_declare( acc, ts_node_named_child( decl, 0 ), prim, src, steer_scopeEndOf( n, lang ) );
 }
-// Kotlin names that only hide an outer local, never a slot: a `for (a in …)` head's, and each name of a destructuring
-// `val (a, b) = …` or `for ((a, b) in …)` (a multi_variable_declaration). A property's own single name is steer_kotlinDeclaration's;
-// a lambda's destructured parameter is not read.
+// Kotlin names that only hide an outer local, never a slot: a `for (a in …)` head's, each name of a destructuring
+// `val (a, b) = …` or `for ((a, b) in …)` (a multi_variable_declaration), a lambda's parameter (`{ a -> … }`, `{ (a, b) -> … }`),
+// which lives in the lambda, and a `when (val a = …)` subject's binding, which lives in the when. A property's own single name
+// is steer_kotlinDeclaration's; a catch parameter is steer_noteDeclaration's.
 inline void steer_kotlinShadow( CcAccum& acc, TSNode n, Lang lang, std::string_view src )
 {
     const TSNode p     = parentOf( n );
     const bool   multi = !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "multi_variable_declaration" );
     const TSNode owner = multi ? parentOf( p ) : p;
-    if( !ts_node_is_null( owner ) && ( kindIs( ts_node_type( owner ), "for_statement" ) || ( multi && kindIs( ts_node_type( owner ), "property_declaration" ) ) ) )
+    if( ts_node_is_null( owner ) )
+    {
+        return;
+    }
+    const char* ot = ts_node_type( owner );
+    if( kindIs( ot, "for_statement" ) || ( multi && kindIs( ot, "property_declaration" ) ) )
     {
         steer_declare( acc, ts_node_named_child( n, 0 ), false, src, steer_scopeEndOf( n, lang ) );
+    }
+    else if( const TSNode scope = parentOf( owner ); ( kindIs( ot, "lambda_parameters" ) || kindIs( ot, "when_subject" ) ) && !ts_node_is_null( scope ) )
+    {
+        steer_declare( acc, ts_node_named_child( n, 0 ), false, src, ts_node_end_byte( scope ) );   // the lambda_literal / when_expression
     }
 }
 
@@ -1157,6 +1167,11 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
     if( shape == SteerDecl::Kotlin && kindIs( t, "variable_declaration" ) )
     {
         steer_kotlinShadow( acc, n, lang, src );
+        return true;
+    }
+    if( shape == SteerDecl::Kotlin && kindIs( t, "catch_block" ) )   // `catch (e: E) { … }`: the parameter hides an outer local in the block
+    {
+        steer_declare( acc, firstChildOfType( n, "simple_identifier" ), false, src, ts_node_end_byte( n ) );
         return true;
     }
     return false;
@@ -1462,6 +1477,7 @@ inline CrossQuiet cross_quietOf( bool blocksOn, bool frameQuiet, TSNode n, const
 }
 
 inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view src );   // a branch's condition reads, below
+inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src );     // the reads of one condition, below
 // Kotlin wraps no statement in a `_statement` node (an assignment or a call stands bare in its list), and its declaration's own
 // variable_declaration is no second step: a statement is a member of a `statements` list, or the one statement of a braceless
 // body (`if (a) n = 3`) (#873). A comment (an extra) and a jump label (`outer@`) stand in that list too, and are no step.
@@ -1504,6 +1520,13 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     {
         steer_noteCondition( acc, n, src );   // Lua's elseif is a sibling arm, not a nested if, and carries its own condition (#873)
     }
+    // Kotlin's `do { … } while (c)` reads `c` after its body: the walk reaches the condition after the body's writes
+    // (steer_kotlinCondition leaves the do-while out of the pre-body read)
+    const TSNode p = parentOf( n );
+    if( acc.anyRewritten && !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "do_while_statement" ) && !kindIs( t, "control_structure_body" ) )
+    {
+        steer_readCondition( acc, n, src );
+    }
 }
 
 // A branch's condition: every identifier it reads (a member's own name and a callee's name are not reads of a local). The
@@ -1531,8 +1554,9 @@ inline bool steer_isOrderComparison( TSNode c, const char* t, std::string_view s
     }
     return false;
 }
-// Kotlin's `while (c)` and `do { } while (c)` hold the condition as a plain child beside the control_structure_body, and `when (s)`
-// its subject in a when_subject: the first named child that is neither (only Kotlin has control_structure_body and when_subject).
+// Kotlin's `while (c)` holds the condition as a plain child beside the control_structure_body, and `when (s)` its subject in a
+// when_subject: the first named child that is neither (only Kotlin has control_structure_body and when_subject). A
+// `do { } while (c)` reads its condition after the body, from steer_noteNode.
 inline TSNode steer_kotlinCondition( TSNode branch ) noexcept
 {
     const char* t = ts_node_type( branch );
@@ -1540,7 +1564,7 @@ inline TSNode steer_kotlinCondition( TSNode branch ) noexcept
     {
         return firstChildOfType( branch, "when_subject" );
     }
-    if( !kindIs( t, "while_statement" ) && !kindIs( t, "do_while_statement" ) )
+    if( !kindIs( t, "while_statement" ) )
     {
         return TSNode{};
     }
@@ -1568,12 +1592,15 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
     }
     if( ts_node_is_null( cond ) )
     {
-        cond = steer_kotlinCondition( branch );   // Kotlin while / do-while / when: no field (#873)
+        cond = steer_kotlinCondition( branch );   // Kotlin while / when: no field (#873)
     }
-    if( ts_node_is_null( cond ) )
+    if( !ts_node_is_null( cond ) )
     {
-        return;
+        steer_readCondition( acc, cond, src );
     }
+}
+inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src )
+{
     TSNode stack[ 64 ];
     std::size_t depth = 0;
     stack[ depth++ ] = cond;
@@ -1598,6 +1625,10 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
         if( steer_isOrderComparison( c, t, src ) )
         {
             continue;   // a bound, not a decision (steer_isOrderComparison)
+        }
+        if( kindIs( t, "variable_declaration" ) && kindIs( ts_node_type( parentOf( c ) ), "when_subject" ) )
+        {
+            continue;   // Kotlin `when (val a = …)`: the binding's name is no read (its value is the when_subject's next child)
         }
         // a member access reads its OBJECT only (Python `self.done`, Java `this.done`, C# `x.Done`); a call's callee is no local; a
         // subscript reads its container only (the index is a position)
@@ -1631,6 +1662,10 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
                  || kindIs( t, "lambda_literal" ) )
         {
             continue;
+        }
+        else if( kindIs( t, "value_argument" ) && !ts_node_is_null( firstChildOfType( c, "=" ) ) )
+        {
+            only = ts_node_named_child( c, ts_node_named_child_count( c ) - 1u );   // Kotlin `f(a = v)`: the label is no read, `v` is
         }
         if( !ts_node_is_null( only ) )
         {

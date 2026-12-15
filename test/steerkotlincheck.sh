@@ -18,7 +18,18 @@
 #        `seen` hides the outer one, no steer=.
 #   (s8) FOR PAIR: the same with `for ((seen, n) in …)`: no steer=.
 #   (s9) NESTED: the same `run { }` with no new `seen`: the outer flag is read, steer="1" (s7's and s8's control).
-# s3-s9 read their premise (over 50 lines) from the same --metrics row; a row with no loc= is a premise FAIL.
+#   (s10) MEMBER: a never-written outer `val seen`, then a local `class Holder { var seen = false; init { seen = true } }` and the
+#        test 12 statements later: the member's slot closes with the class body, no steer=.
+#   (s11) LAMBDA PARAM: steerfar's flag, then `listOf(false).forEach { seen -> … }` holding the 12 statements and the test: the
+#        parameter hides the outer flag, no steer=. (s11b) the same with a destructured `{ (seen, n) -> … }`: no steer=.
+#        (s11c) the same with an `item` parameter: the outer flag is read, steer="1" (their control).
+#   (s12) CATCH: the same inside `catch (seen: Exception) { … }`: the catch parameter hides the outer flag, no steer=.
+#   (s13) WHEN BINDING: the same inside the `else` arm of `when (val seen = …)`: the subject's binding hides the flag, no steer=.
+#   (s14) WHEN SUBJECT: `when (val seen = xs.isEmpty())` 12 statements after the write: the binding's name is no read, no steer=.
+#   (s15) DO-WHILE: `do { seen = false } while (seen)` 12 statements after the write: the condition is read after the body's
+#        write, no steer=. (s15b) the same body writing `total` only: steer="1" (its control).
+#   (s16) NAMED ARG: `if (accept(seen = false))`: an argument label is no read, no steer=. (s16b) `if (accept(seen))`: steer="1".
+# s3-s16 read their premise (over 50 lines) from the same --metrics row; a row with no loc= is a premise FAIL.
 # Red on main (4ae6a2b7): s1, s4c, s9 (Kotlin had no steer declaration shape, so no steer= at all). s7 and s8 were red
 # while a destructured name made no slot.
 # Usage: test/steerkotlincheck.sh [BIN]
@@ -63,6 +74,17 @@ check s6 steercomment "" "comments and a label are no step"
 check s7 steerdestructure "" "a destructured name hides the outer flag"
 check s8 steerforpair "" "a destructured for head hides the outer flag"
 check s9 steernested 1 "the outer flag read in a nested scope"
+check s10 steermember "" "a local class's member closes with its body"
+check s11 steerlambdaparam "" "a lambda parameter hides the outer flag"
+check s11b steerlambdapair "" "a destructured lambda parameter hides the outer flag"
+check s11c steerlambdaitem 1 "an unrelated lambda parameter leaves the outer flag visible"
+check s12 steercatch "" "a catch parameter hides the outer flag"
+check s13 steerwhenbind "" "a when subject's binding hides the outer flag"
+check s14 steerwhensubject "" "a when subject's binding name is no read"
+check s15 steerdowhile "" "a do-while condition is read after its body"
+check s15b steerdowhilefar 1 "a do-while body that leaves the flag alone"
+check s16 steernamedarg "" "a named argument's label is no read"
+check s16b steerargread 1 "an argument value is a read"
 
 if [ "$fail" = 0 ]; then echo "steerkotlincheck: PASS"; else echo "steerkotlincheck: FAIL"; fi
 exit "$fail"
