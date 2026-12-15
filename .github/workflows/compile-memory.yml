@@ -1,0 +1,116 @@
+name: Compile memory
+
+# Peak compile memory per translation unit, and which project functions the compilers inline (issue #1040).
+#
+# WHY. src/main.cpp includes ~136 headers that are almost all inline code, so it compiles as one unity TU: GCC 13
+# needed more than 8 GiB for it at v0.7.1, where v0.6.10 peaked at 3.7 GiB. A machine without AVX2 (where the
+# prebuilt binaries cannot run) has to build from source and often has modest RAM. This workflow records the number
+# so a regression shows before a release, and produces the inline list the split of main.cpp is planned from.
+#
+# WHAT RUNS. One job, four legs = {gcc-13, clang} x {rss, inline}, each on its own runner:
+#   rss     configure Release with -DRIPWIRE_LTO=OFF (the issue's configuration: with LTO the optimizer's memory moves
+#           to the link step and the per-TU number stops meaning what it says), then compile every C++ TU of the
+#           ripwire target ONE AT A TIME under /usr/bin/time -v. Writes a table to the job summary and a TSV
+#           artifact, and compares each TU with the budget in .github/compile-memory-budget.txt.
+#   inline  compile src/main.cpp with the same flags plus -g and the compiler's inline remarks
+#           (-fopt-info-inline-optimized for GCC, -Rpass=inline + its optimization record for clang) and publish the
+#           sorted list of project functions (defined in a src/ header) that were inlined at least once:
+#           function, header, compiler, count, line. Union the two compilers' TSVs on (function, header).
+#   Both live in scripts/tumem.py; run it locally with the same arguments.
+#
+# REPORT-ONLY. A TU over budget prints OVER BUDGET and the job stays green until main.cpp is split. To enforce, set
+# RIPWIRE_TU_MEM_ENFORCE to "1" below. A compile that FAILS (or finds no TUs) is red either way: a missing
+# measurement is never a pass.
+#
+# WHEN. workflow_dispatch and a daily schedule, never per pull request beyond edits to this file and its script:
+# the GCC legs compile main.cpp at 10+ GiB, which takes tens of minutes, so this stays off ci.yml's critical path.
+# The legs grow swap to 16 GiB so the GCC compile finishes on a 16 GiB runner instead of being killed; a TU whose
+# peak reaches the runner's RAM is marked "at RAM limit: a lower bound", since resident memory cannot exceed RAM.
+#
+# Security conventions follow ci.yml: no secret beyond the automatic read-only GITHUB_TOKEN, nothing pushed.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "29 6 * * *"   # 06:29 UTC daily, apart from ci.yml (05:41) and nightly.yml (07:17)
+  pull_request:
+    paths:
+      - .github/workflows/compile-memory.yml
+      - .github/compile-memory-budget.txt
+      - scripts/tumem.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compile-memory-${{ github.ref }}
+  # A pull request's superseded run is cancelled; a dispatch or scheduled run keeps its verdict.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tu-memory:
+    name: tu-memory (${{ matrix.cc }}, ${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc-13, clang]
+        mode: [rss, inline]
+    env:
+      RIPWIRE_TU_MEM_ENFORCE: "0"   # "1" = a TU over .github/compile-memory-budget.txt fails the job
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # no step in this job pushes or fetches with the token
+
+      - name: Install tooling
+        run: |
+          # Same apt hygiene as ci.yml: ubuntu-archive packages only, every third-party source removed first.
+          ls /etc/apt/sources.list.d/ || true
+          sudo find /etc/apt/sources.list.d -type f \( -name '*.list' -o -name '*.sources' \) \
+               ! -name 'ubuntu*' -print -delete || true
+          sudo apt-get update
+          # time = /usr/bin/time -v; llvm = llvm-dwarfdump (inline legs); clang for the clang legs.
+          sudo apt-get install -y --no-install-recommends time llvm clang binutils
+
+      - name: Grow swap to 16 GiB
+        run: |
+          free -m
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile
+          sudo fallocate -l 16G /mnt/rw-swapfile
+          sudo chmod 600 /mnt/rw-swapfile
+          sudo mkswap /mnt/rw-swapfile
+          sudo swapon /mnt/rw-swapfile
+          free -m
+
+      - name: Configure (Release, LTO off, compile_commands.json)
+        env:
+          CC:  ${{ matrix.cc == 'clang' && 'clang'   || 'gcc-13' }}
+          CXX: ${{ matrix.cc == 'clang' && 'clang++' || 'g++-13' }}
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRIPWIRE_LTO=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          grep -h 'CMAKE_CXX_COMPILER_ID\|CMAKE_CXX_COMPILER_VERSION' build/CMakeFiles/*/CMakeCXXCompiler.cmake
+          # The generated headers and source_identity.cpp the TUs include; nothing else is built.
+          cmake --build build --target ripwire_version_stamp ripwire_source_identity
+
+      - name: Peak RSS per TU
+        if: matrix.mode == 'rss'
+        run: python3 scripts/tumem.py measure --build build --target ripwire --tsv "out/tumem-${{ matrix.cc }}.tsv"
+
+      - name: Inlined project functions (src/main.cpp)
+        if: matrix.mode == 'inline'
+        run: |
+          python3 scripts/tumem.py inline --build build --target ripwire --tu src/main.cpp --outdir out
+          # The raw remark text and record are large; keep them compressed beside the TSV.
+          gzip -9 out/*.txt out/*.yaml out/*.stderr 2>/dev/null || true
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compile-memory-${{ matrix.cc }}-${{ matrix.mode }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 30

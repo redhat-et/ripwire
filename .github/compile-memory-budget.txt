@@ -1,0 +1,6 @@
+# Peak resident memory budget, in MiB, for compiling ONE translation unit of the ripwire target with the
+# Release flags (GCC 13 and clang, -DRIPWIRE_LTO=OFF). Read by scripts/tumem.py measure and the
+# compile-memory workflow. 3584 MiB = 3.5 GiB, about where v0.6.10's src/main.cpp peaked with GCC 13 (issue #1040).
+# The check is report-only until main.cpp is split: flip RIPWIRE_TU_MEM_ENFORCE to "1" in
+# .github/workflows/compile-memory.yml to make a TU over this number fail the job.
+3584
