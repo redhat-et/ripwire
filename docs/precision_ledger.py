@@ -95,12 +95,15 @@ def meets_bar(r):
 
 
 def table(rows):
-    out = ['| kind | facet | lang | source | corpus | labelled | valuable / minor / wrong | (V+M) 95 % low | wrong share '
+    out = ['| kind | facet | lang | source | corpus | labelled | valuable / minor / wrong | (V+M) 95 % low, or the replay acted-on share | wrong share '
            '| recall caught / missed | meets bar | ships as |',
            '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
     for r in sorted(rows, key=lambda r: (r['kind'], r['facet'], r['lang'], r['source'], r['corpus'])):
         n = num(r, 'labelled')
-        lb = '%.2f' % wilson(num(r, 'valuable') + num(r, 'minor'), n)[0] if n else '-'
+        if r['source'] == 'replay':  # replay cannot tell minor from wrong: show the acted-on share instead
+            lb = 'acted-on %.2f (low %.2f)' % (num(r, 'valuable') / n, wilson(num(r, 'valuable'), n)[0]) if n else '-'
+        else:
+            lb = '%.2f' % wilson(num(r, 'valuable') + num(r, 'minor'), n)[0] if n else '-'
         ws = ('%.2f' % (num(r, 'wrong') / n)) if n and r['source'] != 'replay' else '-'
         rec = '%s / %s' % (r['caught'] or '-', r['missed'] or '-')
         out.append('| `%s` | %s | %s | %s | %s@%s | %d | %s / %s / %s | %s | %s | %s | %s | %s |' % (
