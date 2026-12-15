@@ -18,6 +18,11 @@
 #       is off there, so the run is not read at all; Dart and an exported JavaScript class, which did lose them, show them
 #   (10) C and C++: a comment above a bare SOME_MACRO(x) line is not the doc of the definition below that line
 #   (11) the attribute lines are not doc text: --for finds no type by a word only its attribute spells, doc above or not
+#   (12) an attribute is read as code: a blank line in it, a bracket in a string, a template string or a comment, and a note
+#        after its last line do not hide the doc above it
+#   (13) and a longer look up takes no doc from another item: a blank line outside the brackets ends the run, a call that
+#        ends in `)` is no attribute, nor is a decorated property initialized over several lines
+#   (14) a long call above a def is code, so the limit hides no doc there: it counts in no_comment=, not decorator_cut=
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -275,10 +280,115 @@ rows() { "$BIN" "$T/attr" --for="$1" --no-cache --legend=compact 2>"$T/err" | se
 has   "(11) the doc words find the type"                '<d [^>]*n="Phi"'            "$( rows 'window layout' )"
 hasnt "(11) an attribute word finds neither type"       '<d [^>]*n="(Phi|Chi)"'      "$( rows 'quokka wombat' )"
 
+mkdir -p "$T/lexed"
+cat > "$T/lexed/a.rs" <<'EOF2'
+/// Doc of BlankInside.
+#[derive(
+    Clone,
+
+    Debug,
+)]
+pub struct BlankInside { pub a: u32 }
+
+/// Doc of CloseInString.
+#[cfg(feature = "a)b")]
+pub struct CloseInString { pub a: u32 }
+
+/// Doc of OpenInString.
+#[doc = "see [x"]
+pub struct OpenInString { pub a: u32 }
+
+/// Doc of NoteAfterLast.
+#[derive(
+    Clone, // a note with a bracket (
+)] // note
+pub struct NoteAfterLast { pub a: u32 }
+
+/// Doc of CharAndLifetime.
+#[rule(
+    '(', '\\'', &'a str,
+)]
+pub struct CharAndLifetime { pub a: u32 }
+
+/// Not the doc of BlankOutside.
+
+#[derive(Clone)]
+pub struct BlankOutside { pub a: u32 }
+EOF2
+cat > "$T/lexed/b.ts" <<'EOF2'
+/** Doc of BlankStyles. */
+@Component({
+  selector: 'app-card',
+  styles: [`
+    .card { color: red; }
+
+    @media (max-width: 10px) {
+      .title { color: blue; }
+    }
+  `],
+})
+export class BlankStyles { a = 1; }
+
+/** Doc of Smiley. */
+@Component({
+  selector: 'app-smile',
+  template: '<p>Hello :)</p>',
+})
+export class Smiley { a = 1; }
+
+/** Doc of Template. */
+@Component({
+  template: `
+    <p>1) don't link //here</p>
+  `,
+})
+export class Template { a = 1; }
+
+/** Not the doc of afterCall. */
+register({
+  a: 1,
+
+})
+function afterCall() { return 1; }
+
+export class Holder {
+  /** Not the doc of afterProperty. */
+  @Output() change = make(
+    1,
+  )
+  afterProperty() { return 1; }
+}
+EOF2
+lexed="$( "$BIN" "$T/lexed" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' )"
+for n in BlankInside CloseInString OpenInString NoteAfterLast CharAndLifetime BlankStyles Smiley Template; do
+  has "(12) $n shows its doc" "n=\"$n\"[^>]*><doc>Doc of $n" "$lexed"
+done
+for n in BlankOutside afterCall afterProperty; do
+  has   "(13) $n is listed"                          "n=\"([^\"]*\\.)?$n\""             "$lexed"
+  hasnt "(13) $n takes no doc from the item above"   "n=\"([^\"]*\\.)?$n\"[^>]*><doc>" "$lexed"
+done
+
+mkdir -p "$T/call"
+{
+  for i in $( seq 1 70 ); do echo "const before$i = $i;"; done
+  echo 'register({'
+  for i in $( seq 1 30 ); do echo "  key$i: [$i],"; done
+  echo '})'
+  echo 'function afterCallInLongFile() {'
+  echo '  const width = 3;'
+  echo '  return width + 1;'
+  echo '}'
+} > "$T/call/call.ts"
+cl="$( "$BIN" "$T/call" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
+has   "(14) a def under a call counts as no comment"  '<comment_coherence [^>]*no_comment="1"'   "$cl"
+hasnt "(14) and not as a cut scan"                    '<comment_coherence [^>]*decorator_cut='   "$cl"
+
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi
 if command -v xmllint >/dev/null 2>&1; then
   if xmllint --noout "$T/a.xml" 2>/dev/null; then ok "(6) well-formed"; else bad "(6) xmllint rejects the output"; fi
+else
+  echo "  SKIP (6) no xmllint on this host: well-formedness not checked"
 fi
 
 if [ "$fails" -eq 0 ]; then echo "doc1031check: PASS"; else echo "doc1031check: FAIL ($fails)"; exit 1; fi
