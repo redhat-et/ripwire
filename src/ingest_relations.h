@@ -1192,10 +1192,10 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
 // Both spans must be non-empty, as they had to be for the visitor this replaced: a zero-width MISSING `type:` (or trait)
 // emits nothing. emitBaseRef's `lang != Ruby && != Rust` guard keeps baseBind / memberRoot empty for this reference.
 //
-// This is RUST's reader. @implementor is a language-neutral capture name and the consumer arm reaches it with no Lang::
-// test, so the language arrives from the call site and is asserted here: Rust is the only emitter of @implementor today.
-// A second language whose implementations are siblings of the type adds its own reader and a per-language dispatch at
-// the consumer arm rather than reusing this one, whose spelling (`::` paths, `<` generic arguments) is Rust's.
+// Rust is the only emitter of @implementor today. The capture name is language-neutral and the consumer arm reaches it
+// with no Lang:: test, so the language arrives from the call site and is asserted here. Only the member separator (already
+// LangFacts::memberSeparator) and the `<` generic opener are Rust's, so a language-neutral emitCapturedImplBase could let
+// another sibling-implementation form (Swift `extension Type: Protocol`) reuse this path; that is a follow-up.
 inline void emitCapturedRustImplBase( TSNode traitNode, TSNode typeNode, std::uint32_t fileId, Lang lang, std::string_view src,
                                       std::vector<RawRef>& refs )
 {
