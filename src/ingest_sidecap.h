@@ -1918,10 +1918,10 @@ inline void appendBlankedMacroUses( const MemberMacroReparse& work, Lang lang, s
 // fused frame is one TSNode + one depth, the same shape (and the same 40 bytes) as each pass's old frame.
 //
 // EMISSION ORDER. Every fused pass appends to its OWN output vector, so within a vector the order is that
-// pass's own node order — byte-identical to running the passes back to back. `refs` is the one vector two
-// fused passes could share (Rust impls and value-uses), and they are disjoint by language (Rust vs
-// C++/ObjC/Python), so at most one is ever armed; sideArmsAreOrderSafe pins that invariant. Visitors are
-// still invoked in the ORIGINAL pass order at each node, so the reading order matches the old call order.
+// pass's own node order — byte-identical to running the passes back to back. Value-uses is the one visitor
+// that writes `refs` during the walk (type aliases collect apart and join after it; Rust's `impl … for`
+// inherit references left the stream for queries/rust/tags.scm in slice 4d, #489). Visitors are still
+// invoked in the ORIGINAL pass order at each node, so the reading order matches the old call order.
 // depth is 32-bit, not the 16-bit each pass used to carry: same 40 bytes after padding either way, and a
 // tree deeper than 65535 can no longer WRAP the counter back under a cap and re-enable a visitor that
 // should have stopped. Unreachable on a <= 1 MB file, but the old shape was the fragile one.
@@ -1932,9 +1932,8 @@ struct SideFrame
 };
 static_assert( sizeof( SideFrame ) == sizeof( TSNode ) + 8, "the fused frame must not outgrow one node + a depth" );
 
-constexpr std::uint32_t kSideDepthStd       = 256;           // FFI / routes / bindings — their own guard
-constexpr std::uint32_t kSideDepthUses      = 512;           // value-uses — twice the others, as it always was
-constexpr std::uint32_t kSideDepthUnbounded = 0xFFFFFFFFu;   // Rust impls — that pass never had a cap
+constexpr std::uint32_t kSideDepthStd  = 256;   // FFI / routes / bindings / type aliases — their own guard
+constexpr std::uint32_t kSideDepthUses = 512;   // value-uses — twice the others, as it always was
 
 // The armed set for one file. A pass whose context pointer is null is not armed and costs one predictable
 // branch per node; that is what keeps a file-level gate from turning into an always-on walk.
@@ -1942,29 +1941,19 @@ struct SideArms
 {
     FfiCtx*      ffi   = nullptr;
     RouteCtx*    route = nullptr;
-    RustImplCtx* rust  = nullptr;
     BindCtx*     bind  = nullptr;
     UseCtx*      uses  = nullptr;
     TypeAliasCtx* alias = nullptr;   // C/C++/ObjC typedef / using → target class (writes its own vector, not refs)
 };
 
-// see EMISSION ORDER above: the two passes that write `refs` must never be armed together.
-inline bool sideArmsAreOrderSafe( const SideArms& arms ) noexcept
-{
-    return arms.rust == nullptr || arms.uses == nullptr;
-}
-
 void streamSideCaptures( TSNode root, const SideArms& arms )
 {
-    DASSERT( sideArmsAreOrderSafe( arms ) );   // an internal ordering invariant: checked, not promised
-
     std::uint32_t deepest = 0;
     if( arms.ffi   != nullptr ) { deepest = std::max( deepest, kSideDepthStd ); }
     if( arms.route != nullptr ) { deepest = std::max( deepest, kSideDepthStd ); }
     if( arms.bind  != nullptr ) { deepest = std::max( deepest, kSideDepthStd ); }
     if( arms.uses  != nullptr ) { deepest = std::max( deepest, kSideDepthUses ); }
     if( arms.alias != nullptr ) { deepest = std::max( deepest, kSideDepthStd ); }
-    if( arms.rust  != nullptr ) { deepest = kSideDepthUnbounded; }
     if( deepest == 0 )
     {
         return;   // nothing armed — do not touch the tree at all
@@ -1993,10 +1982,9 @@ void streamSideCaptures( TSNode root, const SideArms& arms )
         const TSNode n = frame.node;
         const char*  t = ts_node_type( n );
 
-        // original pass order: FFI, routes, Rust impls, bindings, value-uses; type aliases (2026-09-17) last.
+        // original pass order: FFI, routes, bindings, value-uses; type aliases (2026-09-17) last.
         if( arms.ffi   != nullptr && frame.depth <= kSideDepthStd )  { ffiVisitNode   ( *arms.ffi,   n, t ); }
         if( arms.route != nullptr && frame.depth <= kSideDepthStd )  { routesVisitNode( *arms.route, n, t ); }
-        if( arms.rust  != nullptr )                                  { rustImplVisitNode( *arms.rust, n, t ); }
         if( arms.bind  != nullptr && frame.depth <= kSideDepthStd )  { bindsVisitNode ( *arms.bind,  n, t ); }
         if( arms.uses  != nullptr && frame.depth <= kSideDepthUses ) { usesVisitNode  ( *arms.uses,  n, t ); }
         if( arms.alias != nullptr && frame.depth <= kSideDepthStd )  { captureTypeAlias( *arms.alias, n, t ); }
@@ -2060,10 +2048,6 @@ void captureSideFacts( const LangEntry& le, std::uint32_t fileId, std::string_vi
         // detectors gated on a file-level framework signal; inert on a framework-free / non-JS/Python file.
         RouteCtx routeCtx = makeRouteCtx( fileId, le.lang, src, routeDefs, routeUses );
 
-        // Rust IS-A: `impl Trait for T` is a top-level impl_item (sibling of the struct), unreachable from the
-        // struct's def-walk. Derived type name rides `qualifier` (name-resolved in buildGraph).
-        RustImplCtx rustCtx { fileId, src, &refs };
-
         // P2-D Rule 2: local var→type bindings (`Foo x;`), for receiver-variable narrowing. C++/ObjC/Python/TS
         // (the languages whose receiver shape `receiverOf` captures as a recvVar) — others have no consumer yet.
         // Java contributes declaration-name vetoes only, for issue #74's ambiguous Identifier::method receiver.
@@ -2092,10 +2076,6 @@ void captureSideFacts( const LangEntry& le, std::uint32_t fileId, std::string_vi
         if( routeCtx.py || routeCtx.js )
         {
             arms.route = &routeCtx;
-        }
-        if( le.lang == Lang::Rust )
-        {
-            arms.rust = &rustCtx;
         }
         // FE-B: JavaScript and Go (and, review B3, C#, Kotlin and Swift; train 29, Rust) join for the receiver-evidence records
         // alone (captureReceiverEvidence); every other branch of the pass gates its own language, so their record streams gain
@@ -2307,6 +2287,8 @@ struct TagsMatch
     DefNameFacts     name {};     // the @name identifier as captured: its node, text, start byte and 0-based row
     bool             keywordHead = false;   // #355: the pattern carried @_keyword, a head its tags.scm predicates accepted — Elixir's
                                             // def heads: queries/elixir/tags.scm is its only pattern, so the capture IS the language gate
+    TSNode           implementor {};        // slice 4d (#489): the @implementor capture — the implementing type of a @reference.base
+                                            // that is a sibling `impl Trait for Type` (queries/rust/tags.scm, its only emitter); null otherwise
 
     bool hasRole() const noexcept { return isDef || isRef; }
     bool hasName() const noexcept { return !ts_node_is_null( name.node ); }
@@ -2392,6 +2374,7 @@ inline TagsMatch readTagsMatch( const TagsFile& file, TagsSinks& sinks, TSQuery*
         {
             m.keywordHead = true;   // a predicate-only capture: roleOf ignores it, the definition keyword is its pattern's #any-of?
         }
+        m.implementor = capSv == "implementor" ? cap.node : m.implementor;   // slice 4d: a neutral auxiliary capture (roleOf ignores it)
 
         SymKind k = SymKind::Other;
         switch( roleOf( capSv, k ) )
@@ -3270,6 +3253,24 @@ inline bool isUnboundRaiseCapture( const TagsFile& file, const TagsMatch& m )
     return m.refCap == "reference.raise" && !pyRaiseNamesModuleBinding( file.root, m.name.node, file.src, file.pyRaiseMemo );
 }
 
+// #446: a @reference.base capture is a base-clause type on the class-def path — queries/<lang>/tags.scm names the clause's
+// type node, so the capture IS the language gate. The clause's parent is the class node (emitBaseRef's `self`), the same
+// pairing the captureBases walk passed; C++ is the first language on this capture.
+// Slice 4d (#489): a match that also carries @implementor is an implementation written as a SIBLING of its type (Rust
+// `impl Trait for Type`): @name is the trait and @implementor the implementing type. The capture's presence selects that
+// reading, so no Lang:: test is spent here; the reader is Rust's (ingest_relations.h emitCapturedRustImplBase), which takes
+// the language from this call site and EXPECTS Rust, the capture's only emitter today. A second language with sibling
+// implementations adds its own reader and dispatch here.
+inline void emitCapturedBase( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m )
+{
+    if( !ts_node_is_null( m.implementor ) )
+    {
+        emitCapturedRustImplBase( m.name.node, m.implementor, file.fileId, file.le.lang, file.src, sinks.refs );
+        return;
+    }
+    emitBaseRef( m.name.node, file.fileId, file.le.lang, file.src, sinks.refs, parentOf( m.roleNode ) );
+}
+
 // The reference captures that are not a plain use-site, each ending the match: an element access names its receiver class's
 // subscript operator, a Ruby mixin and a base-clause type are base edges (Emitted); a C++ cast keyword, an intrinsic JSX tag and a
 // using-DIRECTIVE are no reference at all (Drop). Keep: a plain use-site.
@@ -3320,13 +3321,10 @@ inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks,
         emitCapturedRubyMixinBase( m.roleNode, m.name.node, file.fileId, lang, file.src, sinks.refs );
         return CaptureFate::Emitted;
     }
-    // #446: a @reference.base capture is a base-clause type on the class-def path —
-    // queries/<lang>/tags.scm names the clause's type node, so the capture IS the language
-    // gate. The clause's parent is the class node (emitBaseRef's `self`), the same pairing
-    // the captureBases walk passed; C++ is the first language on this capture.
+    // #446 / slice 4d: a base relation read from a capture (emitCapturedBase).
     if( m.refCap == "reference.base" )
     {
-        emitBaseRef( m.name.node, file.fileId, lang, file.src, sinks.refs, parentOf( m.roleNode ) );
+        emitCapturedBase( file, sinks, m );
         return CaptureFate::Emitted;
     }
     return CaptureFate::Keep;

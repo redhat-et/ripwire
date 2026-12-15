@@ -1136,8 +1136,8 @@ inline std::string rustQualifierOf( TSNode nameNode, std::string_view src )
 
     std::string qualifier = rustPathSegment( nodeTextOf( fieldChild( parent, NodeField::Path ), src ) );
     // `Self::helper()` — resolve `Self` to the ENCLOSING impl/trait type at EXTRACTION time, so the ref keys
-    // the same canonical entry the def side wrote (`Widget::helper`). Precedent: captureRustImpls already
-    // reads an impl header's `type:` for inherit refs. Falls back to bare-name when there is no impl above.
+    // the same canonical entry the def side wrote (`Widget::helper`). Precedent: the Rust inherit ref already
+    // reads an impl header's `type:` (queries/rust/tags.scm @implementor). Falls back to bare-name when there is no impl above.
     if( qualifier == "Self" )
     {
         qualifier = rustEnclosingScopeOf( nameNode, src, /*includeModules=*/false );
