@@ -17,9 +17,15 @@
 #       run's --json document over the fixtures, all kinds, is byte-identical to the base binary's.
 #   (D) red on base: P5 is the pre-#868 text of src/quality.h defectSitesOf and has a row; L13 is its fixed twin and has
 #       none. With RIPWIRE_BASE_BIN the base binary prints no super-linear row on the fixtures.
-#   (E) scaling: four generated inputs at S and 4S (S sibling loops; nesting 16 vs 64; S functions; one line of S tokens):
-#       the kind's own cost (ON minus OFF; instructions retired where /usr/bin/time -l reports a nonzero count, else CPU
-#       time; the minimum of interleaved rounds) at 4S is <= 6x its cost at S, a ratio over 6x re-measured before it fails.
+#   (E) scaling: four generated inputs at S and 4S (S sibling loops; nesting 16 vs 64; S functions; one line of S tokens).
+#       (E) count: the loop reader's own work as a COUNT (loop_reads= on the test-only qscan line, every token it looked at)
+#       at 4S is <= 5x the count at S (linear work reads 4.00x; a quadratic 16x; nesting, quadratic in the depth by design,
+#       <= 17x). Exact and identical on every host, so this is the strict verdict. Premise: the line is there and the count
+#       at S is nonzero.
+#       (E) time: the kind's whole cost (ON minus OFF; instructions retired where /usr/bin/time -l reports a nonzero count,
+#       else CPU time; the minimum of interleaved rounds) at 4S is <= 6x its cost at S in instructions, <= 12x in CPU time,
+#       a ratio over the bound re-measured before it fails. CPU time on a shared runner read 6-9x for this linear work
+#       (LOOPCHECK-E-FLAKE), so there it is the backstop for gross growth outside the reader, not the strict verdict.
 #       A cost at S under the noise floor re-measures one size up (S=4S, 4S=16S; not nesting) and is then judged against
 #       the floor. Premise: the warm runs exit 0 and the looping shapes print rows at S; a measured run that cannot finish
 #       after retries and a size up FAILs as no cost measured. Each repo runs once before it is measured, so no arm pays a
@@ -178,8 +184,11 @@ PY
 clock=cpu
 if [ "${LOOPCHECK_CLOCK:-}" != cpu ] && [ "$( /usr/bin/time -l true 2>&1 | awk '/instructions retired/ { print $1 }' )" -gt 0 ] 2>/dev/null; then clock=instructions; fi
 # scale CLOCK SMALLREPO BIGREPO LAST -> one verdict line: ok|bad|floor|nocost TEXT
+# The bound is 6x in instructions and 12x in CPU time: on CI the CPU-time ratio of this kind's linear work (4.0x in
+# instructions and in loop_reads) read 6.08x, 7.39x and 8.38x (LOOPCHECK-E-FLAKE; the S cost under-measured on a shared
+# runner), so a 6x CPU bound failed unrelated PRs. The strict verdict is the (E) count arm; this one catches gross growth.
 # The kind's cost at a size is ON minus OFF. Each of the four runs (S ON, S OFF, 4S ON, 4S OFF) is repeated in interleaved
-# rounds and the MINIMUM kept (noise only adds work: a contended core, a cold cache); a ratio over 6x is re-measured with as
+# rounds and the MINIMUM kept (noise only adds work: a contended core, a cold cache); a ratio over the bound is re-measured with as
 # many rounds again before it reads bad, so one slow round cannot fail the arm and a real quadratic (16x) still does.
 # A kind cost at S under the floor (CPU: 40 ms or 5 % of the run; instructions: 5 % of the run; either way at least the
 # host's own spread at S, median minus minimum of the ON and of the OFF samples, added) is noise, so a ratio over
@@ -255,7 +264,8 @@ def judge():
     text = "%.2f %s S=%d/%d 4S=%d/%d (ON/OFF, min of %%d)" % (ratio, unit, on_s, off_s, on_b, off_b)
     return ks < floor, ratio, text, floor
 under, ratio, text, floor = judge()
-if ratio > 6:   # confirm before failing: as many rounds again, minima pooled
+limit = 6 if clock == "instructions" else 12
+if ratio > limit:   # confirm before failing: as many rounds again, minima pooled
     reps += rounds(reps)
     under, ratio, text, floor = judge()
 text = text % reps
@@ -265,37 +275,64 @@ if under and not last:
     print("floor " + text); sys.exit(0)
 if under:
     text += ", the kind's cost at S under the %d floor: 4S judged against the floor" % floor
-print(("ok " if ratio <= 6 else "bad ") + text)
+print(("ok " if ratio <= limit else "bad ") + text + ", bound %dx" % limit)
 PY
 }
+# warm DIR OUT: a repo's first run, with the count arm's counter on. A non-zero exit is retried twice, as scale() retries
+# its measured runs (a loaded host showed one silent exit 1 here), and each retry is named with the run's last stderr line.
+warm()
+{
+    local t
+    for t in 1 2 3; do
+        RIPWIRE_TEST_QUALITY_SCAN_COUNTERS=1 qd "$1" "$2" --quality-kinds=super-linear
+        [ "$( cat "$2.rc" )" = 0 ] && return 0
+        [ "$t" -lt 3 ] && echo "INFO (E) the warm run in ${1##*/} exited $( cat "$2.rc" ) (attempt $t: $( grep -v '^ *$' "$2.err" | tail -1 | cut -c1-200 )); retrying"
+    done
+    return 0   # status: the caller reads $2.rc (the premise check names a run that never finished)
+}
+reads_of() { sed -n 's/.*ripwire: qscan .* loop_reads=\([0-9][0-9]*\).*/\1/p' "$1" | tail -1; }   # the count arm's counter, '' when absent
 # nesting does not go a size up: its cost is quadratic in the DEPTH by design (each loop reads its enclosing loops; 64 -> 256
 # measured 9.5x in instructions), and a 256-deep nest is no real input. At 16 vs 64 it is judged against the floor.
-for spec in siblings:400:1 nesting:16:0 functions:400:1 oneline:20000:1; do
-    shape=${spec%%:*}; s=${spec#*:}; s=${s%%:*}; up=${spec##*:}; big=$(( s * 4 ))
+# SHAPE:S:UP:CMAX — CMAX bounds the count arm: 5x for the linear shapes (each reads exactly 4.00x), 17x for nesting, whose
+# reads are quadratic in the depth by design (13.2x at 16 -> 64; a cubic would read 64x).
+for spec in siblings:400:1:5 nesting:16:0:17 functions:400:1:5 oneline:20000:1:5; do
+    shape=${spec%%:*}; rest=${spec#*:}; s=${rest%%:*}; rest=${rest#*:}; up=${rest%%:*}; cmax=${rest#*:}; big=$(( s * 4 ))
     for n in "$s" "$big"; do
         gen "$shape" "$n" "$TMP/scale_${shape}_$n/x"; mkrepo "$TMP/scale_${shape}_r$n" "$TMP/scale_${shape}_$n/x"
     done
-    qd "$TMP/scale_${shape}_r$s" "$TMP/scale_${shape}.xml" --quality-kinds=super-linear
+    warm "$TMP/scale_${shape}_r$s" "$TMP/scale_${shape}.xml"
     # warm the 4S repo too: the first run in a fresh repo pays one-time git work (measured 4.9e9 vs 0.5e9 instructions on the
-    # same 1600-loop input), which would be charged to whichever arm ran first
-    qd "$TMP/scale_${shape}_r$big" "$TMP/scale_${shape}_b.xml" --quality-kinds=super-linear
+    # same 1600-loop input), which would be charged to whichever arm ran first. Both warm runs carry the count arm's counter.
+    warm "$TMP/scale_${shape}_r$big" "$TMP/scale_${shape}_b.xml"
     n_scale=$( rows "$TMP/scale_${shape}.xml" | grep -c . )
     case "$shape" in oneline) want_rows=0 ;; *) want_rows=1 ;; esac
     if [ "$( cat "$TMP/scale_${shape}.xml.rc" )" != 0 ] || [ "$( cat "$TMP/scale_${shape}_b.xml.rc" )" != 0 ] || { [ "$want_rows" = 1 ] && [ "$n_scale" = 0 ]; }; then
         no "(E) scaling $shape S=$s: both inputs must run (rc S $( cat "$TMP/scale_${shape}.xml.rc" ), 4S $( cat "$TMP/scale_${shape}_b.xml.rc" )) and, for this shape, print rows ($n_scale): a premise for the cost ratio"
+    fi
+    # (E) count: the reader's work at 4S over S, from the two warm runs (no extra run); exact, so no rounds and no floor
+    c_s=$( reads_of "$TMP/scale_${shape}.xml.err" ); c_b=$( reads_of "$TMP/scale_${shape}_b.xml.err" )
+    if [ -z "$c_s" ] || [ -z "$c_b" ] || [ "$c_s" = 0 ]; then
+        no "(E) count $shape S=$s: no loop_reads= at S ('$c_s') or 4S ('$c_b') under RIPWIRE_TEST_QUALITY_SCAN_COUNTERS=1: a premise for the count ratio"
+    else
+        c_ratio=$( awk -v a="$c_s" -v b="$c_b" 'BEGIN { printf "%.2f", b / a }' )
+        if awk -v a="$c_s" -v b="$c_b" -v m="$cmax" 'BEGIN { exit !( b <= m * a ) }'; then
+            ok "(E) count $shape S=$s vs 4S=$big: the loop reader's reads grow ${c_ratio}x ($c_s -> $c_b), <= ${cmax}x"
+        else
+            no "(E) count $shape S=$s vs 4S=$big: the loop reader's reads grow ${c_ratio}x ($c_s -> $c_b), > ${cmax}x"
+        fi
     fi
     verdict=$( scale "$clock" "$TMP/scale_${shape}_r$s" "$TMP/scale_${shape}_r$big" $(( 1 - up )) )
     if [ "$up" = 1 ] && { [ "${verdict%% *}" = floor ] || [ "${verdict%% *}" = nocost ]; }; then   # one size up: S becomes the warmed 4S repo
         echo "     (E) $shape S=$s: ${verdict}; re-measuring at S=$big vs 4S=$(( big * 4 ))"
         s=$big; big=$(( s * 4 ))
         gen "$shape" "$big" "$TMP/scale_${shape}_$big/x"; mkrepo "$TMP/scale_${shape}_r$big" "$TMP/scale_${shape}_$big/x"
-        qd "$TMP/scale_${shape}_r$big" "$TMP/scale_${shape}_c.xml" --quality-kinds=super-linear
+        warm "$TMP/scale_${shape}_r$big" "$TMP/scale_${shape}_c.xml"
         verdict=$( scale "$clock" "$TMP/scale_${shape}_r$s" "$TMP/scale_${shape}_r$big" 1 )
     fi
     case "$verdict" in
-        ok*)     ok "(E) scaling $shape S=$s vs 4S=$big: the kind's cost grows ${verdict#ok }, <= 6x" ;;
-        nocost*) no "(E) scaling $shape S=$s vs 4S=$big: no cost measured ${verdict#nocost }: a premise for the cost ratio" ;;
-        *)       no "(E) scaling $shape S=$s vs 4S=$big: the kind's cost grows ${verdict#bad }, > 6x" ;;
+        ok*)     ok "(E) time $shape S=$s vs 4S=$big: the kind's cost grows ${verdict#ok }" ;;
+        nocost*) no "(E) time $shape S=$s vs 4S=$big: no cost measured ${verdict#nocost }: a premise for the cost ratio" ;;
+        *)       no "(E) time $shape S=$s vs 4S=$big: the kind's cost grows ${verdict#bad }: over the bound" ;;
     esac
 done
 

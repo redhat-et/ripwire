@@ -127,6 +127,7 @@ struct QualityScanCounters
     std::atomic<std::uint64_t> healFilledCmp   { 0 };   // row 10: already-filled target anchors compared per rename alias
     std::atomic<std::uint64_t> nearMoveCmp     { 0 };   // row 4 (measured, NOT changed): candidate x vacated sketch compares
     std::atomic<std::uint64_t> shrinkLcsCells  { 0 };   // row 6 (measured, NOT changed): LCS DP cells over the shrink-rule pairs
+    std::atomic<std::uint64_t> loopReads       { 0 };   // the super-linear kind: tokens its loop reader looked at (loopfacts ScanStats::reads)
 };
 
 inline QualityScanCounters& qualityScanCounters() noexcept
@@ -153,11 +154,12 @@ struct QualityScanCounterReporter
         const QualityScanCounters& c = qualityScanCounters();
         rw::emitTo( stderr,
                     "ripwire: qscan defect_line_bytes={} defect_owner_defs={} rust_drop_defs={} defect_credit_cmp={}"
-                    " similar_row_cmp={} heal_filled_cmp={} near_move_cmp={} shrink_lcs_cells={}\n",
+                    " similar_row_cmp={} heal_filled_cmp={} near_move_cmp={} shrink_lcs_cells={} loop_reads={}\n",
                     c.defectLineBytes.load( std::memory_order_relaxed ), c.defectOwnerDefs.load( std::memory_order_relaxed ),
                     c.rustDropDefs.load( std::memory_order_relaxed ), c.defectCreditCmp.load( std::memory_order_relaxed ),
                     c.similarRowCmp.load( std::memory_order_relaxed ), c.healFilledCmp.load( std::memory_order_relaxed ),
-                    c.nearMoveCmp.load( std::memory_order_relaxed ), c.shrinkLcsCells.load( std::memory_order_relaxed ) );
+                    c.nearMoveCmp.load( std::memory_order_relaxed ), c.shrinkLcsCells.load( std::memory_order_relaxed ),
+                    c.loopReads.load( std::memory_order_relaxed ) );
     }
 };
 
@@ -8719,6 +8721,7 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
         }
         loopfacts::ScanStats              stats;
         const std::vector<loopfacts::LoopSite> sites = loopfacts::scanFile( *table, src, fnSpans, stats );
+        qscanAdd( qualityScanCounters().loopReads, stats.reads );
         std::vector<std::uint32_t>        lineHeads;   // one table per file: a site's line is a binary search, not a count from byte 0
         for( const loopfacts::LoopSite& st : sites )
         {
