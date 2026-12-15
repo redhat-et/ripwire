@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
-# qdcouplingcheck.sh — #845 QD-COUPLING: the fourteenth --quality-delta kind, `coupling`, with facet="new-cycle" (gates outside
-# test scope) and facet="coupling-change" at="class|file|dir" (report-only; cand="1" at |dCa| or |dCe| >= 3).
+# qdcouplingcheck.sh — #845 QD-COUPLING: the fourteenth --quality-delta kind, `coupling`, with facet="new-cycle" and
+# facet="coupling-change" at="class|file|dir" (cand="1" at |dCa| or |dCe| >= 3). COUPLING-NARROW-A (owner 12-15): every coupling
+# row is report-only (none gates); beside other kinds only a FRESH new cycle that spans two areas (two of its files in
+# directories neither of which holds the other) prints, and every other finding is a root count — coupling_changes=,
+# coupling_cand=, coupling_cycles_joined=. --quality-kinds=coupling (the kind alone) lists every finding as a row, so the
+# arms that test what a coupling-change row says run that way (qdk).
 #
 # Every arm is a two-commit range, `--quality-delta=HEAD~1..HEAD --no-cache`, in its own mktemp repo (pt-act's #845 lesson: a
 # fixed scan path is one cache key and can measure one tree twice; each arm's path is unique and the cache is off):
-#   (A) a new cycle outside test scope: src/x.h -> src/y.h at the base, y.h now includes x.h -> one new-cycle row, gating="1",
-#       exit 2.
-#   (B) a new cycle inside test scope: test/p.h <-> test/q.h -> a new-cycle row, sev="minor" scope="test", gating 0, exit 0.
+#   (A) a new cycle inside ONE directory: src/x.h -> src/y.h at the base, y.h now includes x.h -> no row, the root says
+#       coupling_cycles_joined="1", exit 0; (A3) the kind alone lists it as a new-cycle row (the premise that (A) saw a cycle).
+#   (A2) a new cycle across two areas: src/ui/x.h <-> src/db/y.h -> one new-cycle row, sev="minor", gating 0, exit 0 (red on
+#       main: gating="1", exit 2). (A4) a Rust child module and its parent (src/a.rs <-> src/a/b.rs, one branch of the tree)
+#       -> no row, counted.
+#   (B) a new cycle across two areas inside test scope: test/a/p.h <-> test/b/q.h -> a new-cycle row, sev="minor" scope="test",
+#       gating 0, exit 0.
 #   (C) an existing cycle untouched: src/m.h <-> src/n.h at both commits, an unrelated file edited -> no coupling row. Premise
 #       (C2): --deps at the head counts the cyclic files (cyclic_files= >= 1), so (C) saw a cycle and stayed quiet; zero cycles FAILS.
-#   (D) a file joins an existing cycle: m <-> n at the base, o.h now sits between them -> one new-cycle row with joined="src/o.h".
+#   (D) a file joins an existing cycle: m <-> n at the base, o.h now sits between them -> no row, coupling_cycles_joined="1";
+#       the kind alone lists one new-cycle row with joined="src/o.h".
 #   (E) a Ca jump of 3 at file and dir level: three files in three directories newly include lib/hub.h -> at="file"
 #       (lib/hub.h ca 0..3 cand="1") and at="dir" (lib ca 0..3 cand="1"). Report-only: gating 0, exit 0. Zero rows at any
 #       level FAILS. A .ripwire_arch_rules in the fixture is ignored (owner 12-03: no file to keep): no at="module" row.
+#       (E0) the same range with every kind: no coupling row; coupling_changes= equals the kind-alone coupling-change row count
+#       and coupling_cand= its cand="1" count (zero rows in the listing FAILS).
 #   (F) a file move: lib/u.h -> core/u.h (git mv), its includer's path updated -> an at="dir" row for core, and NO at="file" row
 #       for core/u.h: the rename record keeps the file the same unit, so its edges did not change.
 #   (G) a Go-only repo: a Go import added -> coupling_unread_for_lang="go" on the root and zero coupling rows (never zeros).
@@ -59,26 +70,50 @@ echo "qdcouplingcheck: BIN=$BIN"
 put(){ mkdir -p "$( dirname "$1" )"; printf '%b' "$2" > "$1"; }
 commit(){ git add -A >/dev/null && git -c user.name=t -c user.email=t@t commit -qm "$1"; }
 qd(){
-    local rc=0
-    ( cd "$1" || exit 99; TMPDIR="$1.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact > qd.out 2> qd.err ) || rc=$?
-    printf '%s\n' "$rc" > "$1/qd.rc"
+    local rc=0 d="$1"; shift
+    ( cd "$d" || exit 99; TMPDIR="$d.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact "$@" > qd.out 2> qd.err ) || rc=$?
+    printf '%s\n' "$rc" > "$d/qd.rc"
 }
+qdk(){ qd "$1" --quality-kinds=coupling; }   # the kind alone: every coupling finding is a row
+rootAttr(){ grep -o '<quality-delta [^>]*>' "$1/qd.out" | head -1 | grep -o " $2=\"[0-9]*\"" | grep -o '[0-9]*'; }
 gating(){ grep -o '<quality-delta [^>]*>' "$1/qd.out" | head -1 | grep -o ' gating="[0-9]*"' | grep -o '[0-9]*'; }
 rows(){ sed 's/<r /\n<r /g' "$1/qd.out" | grep '^<r kind="coupling"' | sed 's/\/>.*$//'; }
 count(){ rows "$1" | grep -cE -- "$2"; }
 newRepo(){ local r="$TMP/$1"; mkdir -p "$r" "$r.tmp"; ( cd "$r" && git init -q . ); printf '%s' "$r"; }
 rc(){ cat "$1/qd.rc"; }
 
-# ── (A) a new cycle outside test scope ──────────────────────────────────────────────────────────────────
+# ── (A) a new cycle inside one directory: counted, not a row ──────────────────────────────────────────────
 R="$( newRepo a )"; ( cd "$R" && put src/x.h '#include "y.h"\nint x();\n' && put src/y.h 'int y();\n' && commit base \
     && put src/y.h '#include "x.h"\nint y();\n' && commit head ); qd "$R"
-nA="$( count "$R" 'facet="new-cycle"[^>]*cycle="src/x.h, src/y.h"[^>]*' )"; gA="$( rows "$R" | grep 'facet="new-cycle"' | grep -c 'gating="1"' )"
-if [ "$nA" = 1 ] && [ "$gA" = 1 ] && [ "$( rc "$R" )" = 2 ]; then ok "(A) a new src/ cycle is one new-cycle row that gates (exit 2)"
-else no "(A) new-cycle rows=$nA gating rows=$gA rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
+nA="$( rows "$R" | grep -c . )"; jA="$( rootAttr "$R" coupling_cycles_joined )"
+if [ "$nA" = 0 ] && [ "$jA" = 1 ] && [ "$( rc "$R" )" = 0 ] && grep -q '<quality-delta ' "$R/qd.out"; then ok "(A) a new cycle inside src/: no coupling row, coupling_cycles_joined=\"1\", exit 0"
+else no "(A) coupling rows=$nA coupling_cycles_joined=${jA:-none} rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
+qdk "$R"; nA3="$( count "$R" 'facet="new-cycle"[^>]*cycle="src/x.h, src/y.h"' )"
+if [ "$nA3" = 1 ] && [ "$( rc "$R" )" = 0 ]; then ok "(A3) premise: the kind alone lists that cycle as a new-cycle row (report-only, exit 0)"
+else no "(A3) kind-alone new-cycle rows=$nA3 rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
+
+# ── (A2) a new cycle across two areas: the one row printed beside other kinds, report-only ──────────────────
+R="$( newRepo a2 )"; ( cd "$R" && put src/ui/x.h '#include "../db/y.h"\nint x();\n' && put src/db/y.h 'int y();\n' && commit base \
+    && put src/db/y.h '#include "../ui/x.h"\nint y();\n' && commit head ); qd "$R"
+nA2="$( count "$R" 'facet="new-cycle"[^>]*cycle="src/db/y.h, src/ui/x.h"' )"; mA2="$( rows "$R" | grep 'facet="new-cycle"' | grep -c 'sev="minor"' )"
+gA2="$( rows "$R" | grep -c 'gating="1"' )"; oA2="$( rows "$R" | grep -vc 'facet="new-cycle"' )"
+if [ "$nA2" = 1 ] && [ "$mA2" = 1 ] && [ "$gA2" = 0 ] && [ "$oA2" = 0 ] && [ "$( gating "$R" )" = 0 ] && [ "$( rc "$R" )" = 0 ]
+then ok "(A2) a new cycle across src/ui and src/db: one new-cycle row, sev=\"minor\", gating 0, exit 0; no other coupling row"
+else no "(A2) new-cycle rows=$nA2 minor=$mA2 gating rows=$gA2 other rows=$oA2 gating=$( gating "$R" ) rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
+
+# ── (A4) a Rust child module and its parent: one branch of the tree, counted ─────────────────────────────────
+R="$( newRepo a4 )"; ( cd "$R" && put Cargo.toml '[package]\nname = "c"\nversion = "0.1.0"\n' && put src/lib.rs 'pub mod a;\n' \
+    && put src/a.rs 'pub mod b;\npub use self::b::Leaf;\npub fn top() -> u32 { 1 }\n' && put src/a/b.rs 'pub struct Leaf;\n' && commit base \
+    && put src/a/b.rs 'use super::top;\npub struct Leaf;\npub fn up() -> u32 { top() }\n' && commit head ); qd "$R"
+nA4="$( rows "$R" | grep -c 'facet="new-cycle"' )"; jA4="$( rootAttr "$R" coupling_cycles_joined )"
+qdk "$R"; pA4="$( count "$R" 'facet="new-cycle"[^>]*cycle="src/a.rs, src/a/b.rs"' )"
+if [ "$pA4" = 1 ]; then ok "(A4) premise: the kind alone lists the src/a.rs <-> src/a/b.rs cycle"; else no "(A4) premise: kind-alone parent/child cycle rows=$pA4: $( rows "$R" | head -4 )"; fi
+if [ "$pA4" = 1 ] && [ "$nA4" = 0 ] && [ "$jA4" = 1 ]; then ok "(A4) a Rust parent/child module cycle: no row beside other kinds, coupling_cycles_joined=\"1\""
+else no "(A4) parent/child new-cycle rows=$nA4 coupling_cycles_joined=${jA4:-none}"; fi
 
 # ── (B) a new cycle inside test scope ───────────────────────────────────────────────────────────────────
-R="$( newRepo b )"; ( cd "$R" && put test/p.h '#include "q.h"\nint p();\n' && put test/q.h 'int q();\n' && put src/k.c 'int k() { return 1; }\n' \
-    && commit base && put test/q.h '#include "p.h"\nint q();\n' && commit head ); qd "$R"
+R="$( newRepo b )"; ( cd "$R" && put test/a/p.h '#include "../b/q.h"\nint p();\n' && put test/b/q.h 'int q();\n' && put src/k.c 'int k() { return 1; }\n' \
+    && commit base && put test/b/q.h '#include "../a/p.h"\nint q();\n' && commit head ); qd "$R"
 nB="$( count "$R" 'facet="new-cycle"[^>]*sev="minor"|sev="minor"[^>]*facet="new-cycle"' )"; sB="$( count "$R" 'scope="test"' )"
 if [ "$nB" = 1 ] && [ "$sB" = 1 ] && [ "$( gating "$R" )" = 0 ] && [ "$( rc "$R" )" = 0 ]; then ok "(B) a new test/ cycle is reported sev=\"minor\" scope=\"test\" and does not gate"
 else no "(B) minor new-cycle rows=$nB scope rows=$sB gating=$( gating "$R" ) rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
@@ -96,9 +131,12 @@ else no "(C) coupling rows=$nC rc=$( rc "$R" ) answered=$( grep -c '<quality-del
 # ── (D) a file joins an existing cycle ──────────────────────────────────────────────────────────────────
 R="$( newRepo d )"; ( cd "$R" && put src/m.h '#include "n.h"\nint m();\n' && put src/n.h '#include "m.h"\nint n();\n' && put src/o.h 'int o();\n' \
     && commit base && put src/o.h '#include "m.h"\nint o();\n' && put src/n.h '#include "m.h"\n#include "o.h"\nint n();\n' && commit head ); qd "$R"
-nD="$( count "$R" 'facet="new-cycle"[^>]*joined="src/o.h"' )"
-if [ "$nD" = 1 ] && [ "$( rc "$R" )" = 2 ]; then ok "(D) a file joining an existing cycle is a new-cycle row with joined=\"src/o.h\" that gates"
-else no "(D) joined rows=$nD rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
+nD0="$( rows "$R" | grep -c . )"; jD="$( rootAttr "$R" coupling_cycles_joined )"; rD="$( rc "$R" )"
+qdk "$R"; nD="$( count "$R" 'facet="new-cycle"[^>]*joined="src/o.h"' )"
+if [ "$nD" = 1 ] && [ "$( rc "$R" )" = 0 ]; then ok "(D) the kind alone lists a file joining an existing cycle: one new-cycle row, joined=\"src/o.h\", report-only"
+else no "(D) kind-alone joined rows=$nD rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
+if [ "$nD" = 1 ] && [ "$nD0" = 0 ] && [ "$jD" = 1 ] && [ "$rD" = 0 ]; then ok "(D) beside other kinds: no row, coupling_cycles_joined=\"1\", exit 0"
+else no "(D) every kind: coupling rows=$nD0 coupling_cycles_joined=${jD:-none} rc=$rD"; fi
 
 # ── (E) a Ca jump of 3 at file, dir and module level ────────────────────────────────────────────────────
 mkE(){
@@ -107,7 +145,7 @@ mkE(){
         && put app1/a.c 'int a() { return 1; }\n' && put app2/b.c 'int b() { return 2; }\n' && put app3/c.c 'int c() { return 3; }\n' && commit base \
         && put app1/a.c '#include "../lib/hub.h"\nint a() { return hub(); }\n' && put app2/b.c '#include "../lib/hub.h"\nint b() { return hub(); }\n' \
         && put app3/c.c '#include "../lib/hub.h"\nint c() { return hub(); }\n' && commit head )
-    qd "$R"; printf '%s' "$R"
+    qdk "$R"; printf '%s' "$R"
 }
 R="$( mkE e )"
 fE="$( count "$R" 'sym="lib/hub.h"[^>]*at="file" ca="0[.][.]3"[^>]*cand="1"' )"
@@ -120,11 +158,17 @@ else no "(E) module rows=$mE coupling_modules mentions=$modE: $( rows "$R" | hea
 cE="$( count "$R" 'facet="coupling-change"' )"; majE="$( rows "$R" | grep 'facet="coupling-change"' | grep -vc 'sev="minor"' )"
 if [ "$cE" -ge 3 ] && [ "$majE" = 0 ] && [ "$( gating "$R" )" = 0 ] && [ "$( rc "$R" )" = 0 ]; then ok "(E) coupling-change is report-only: $cE rows, all sev=\"minor\", gating=0, exit 0"
 else no "(E) coupling-change rows=$cE non-minor=$majE gating=$( gating "$R" ) rc=$( rc "$R" )"; fi
+# (E0) every kind: the coupling-change findings are the root count, not rows
+kandE="$( count "$R" 'facet="coupling-change"[^>]*cand="1"' )"
+qd "$R"; n0="$( rows "$R" | grep -c . )"; chE="$( rootAttr "$R" coupling_changes )"; caE="$( rootAttr "$R" coupling_cand )"
+if [ "$cE" -ge 3 ] && [ "$n0" = 0 ] && [ "$chE" = "$cE" ] && [ "$caE" = "$kandE" ] && [ "$( rc "$R" )" = 0 ]
+then ok "(E0) every kind: no coupling row; coupling_changes=\"$chE\" and coupling_cand=\"$caE\" equal the kind-alone listing ($cE rows, $kandE cand)"
+else no "(E0) every kind: coupling rows=$n0 coupling_changes=${chE:-none} (listing $cE) coupling_cand=${caE:-none} (listing $kandE) rc=$( rc "$R" )"; fi
 
 # ── (F) a file move changes the dir rollup, not the file's edges ────────────────────────────────────────
 R="$( newRepo f )"; ( cd "$R" && put lib/u.h 'int u();\nint u2();\nint u3();\n' && put app/main.c '#include "../lib/u.h"\nint main() { return u(); }\n' \
     && put core/k.c 'int k() { return 1; }\n' && commit base && git mv lib/u.h core/u.h \
-    && put app/main.c '#include "../core/u.h"\nint main() { return u(); }\n' && commit head ); qd "$R"
+    && put app/main.c '#include "../core/u.h"\nint main() { return u(); }\n' && commit head ); qdk "$R"
 dF="$( count "$R" 'sym="core"[^>]*at="dir"' )"; fF="$( count "$R" 'sym="core/u.h"[^>]*at="file"' )"
 if [ "$dF" = 1 ] && [ "$fF" = 0 ]; then ok "(F) a moved file moves the dir rollup (core) and is no new at=\"file\" row"
 else no "(F) core dir rows=$dF core/u.h file rows=$fF: $( rows "$R" | head -6 )"; fi
@@ -148,7 +192,7 @@ R="$( mkCG g2 )"; ( cd "$R" && put app/m.c '#include "../lib/u.h"\nint m() { ret
 uG2="$( grep -c 'coupling_unread_for_lang=' "$R/qd.out" )"; nG2="$( rows "$R" | grep -c . )"; qG2="$( isQd "$R" )"
 if [ "$qG2" = 1 ] && [ "$uG2" = 0 ] && [ "$nG2" = 0 ]; then ok "(G2) a C body edit beside an untouched Go file: no coupling row, no coupling_unread_for_lang"
 else no "(G2) answers=$qG2 unread disclosures=$uG2 coupling rows=$nG2 (want 1 0 0): $( head -c 400 "$R/qd.out" )"; fi
-R="$( mkCG g3 )"; ( cd "$R" && put app/n.c '#include "../lib/u.h"\nint n() { return u(); }\n' && commit head ); qd "$R"
+R="$( mkCG g3 )"; ( cd "$R" && put app/n.c '#include "../lib/u.h"\nint n() { return u(); }\n' && commit head ); qdk "$R"
 uG3="$( grep -c 'coupling_unread_for_lang="go"' "$R/qd.out" )"; nG3="$( count "$R" 'sym="lib/u.h"[^>]*at="file"' )"
 if [ "$nG3" = 1 ] && [ "$uG3" = 1 ]; then ok "(G3) a coupling row (lib/u.h ca 1..2) carries coupling_unread_for_lang=\"go\" beside it"
 else no "(G3) lib/u.h file rows=$nG3 unread disclosures=$uG3 (want 1 1): $( rows "$R" | head -4 )"; fi
@@ -158,7 +202,7 @@ if [ "$qG4" = 1 ] && [ "$uG4" = 1 ] && [ "$nG4" = 0 ]; then ok "(G4) only a Go f
 else no "(G4) answers=$qG4 unread disclosures=$uG4 coupling rows=$nG4 (want 1 1 0): $( head -c 400 "$R/qd.out" )"; fi
 
 # ── (H) determinism ─────────────────────────────────────────────────────────────────────────────────────
-R="$( mkE h )"; cp "$R/qd.out" "$TMP/h.first"; qd "$R"
+R="$( mkE h )"; cp "$R/qd.out" "$TMP/h.first"; qdk "$R"
 if [ -s "$TMP/h.first" ] && cmp -s "$TMP/h.first" "$R/qd.out"; then ok "(H) (E) run twice is byte-identical"
 else no "(H) the two runs differ or are empty: $( diff "$TMP/h.first" "$R/qd.out" | head -5 )"; fi
 
@@ -170,7 +214,7 @@ R="$( newRepo icpp )"; ( cd "$R" && put src/store.h 'class Store { public: int g
     && put src/store.cpp '#include "store.h"\nint Store::get( int k ) { return k; }\n' \
     && put src/cache.h 'class Cache { public: int look( int k ); };\n' && put src/cache.cpp '#include "cache.h"\nint Cache::look( int k ) { return k; }\n' \
     && commit base && put src/cache.h '#include "store.h"\nclass Cache { public: int look( int k ); Store store; };\n' \
-    && put src/cache.cpp '#include "cache.h"\nint Cache::look( int k ) { return store.get( k ); }\n' && commit head ); qd "$R"
+    && put src/cache.cpp '#include "cache.h"\nint Cache::look( int k ) { return store.get( k ); }\n' && commit head ); qdk "$R"
 nI="$( classRow "$R" Cache 'ce="0[.][.]1"[^>]*cbo="0[.][.]1"' )"
 if [ "$nI" = 1 ] && [ "$( rc "$R" )" = 0 ]; then ok "(I) C++ out-of-line: Cache at=\"class\" ce 0..1 cbo 0..1, report-only"
 else no "(I) C++ Cache class rows=$nI rc=$( rc "$R" ): $( rows "$R" | head -6 )"; fi
@@ -178,14 +222,14 @@ else no "(I) C++ Cache class rows=$nI rc=$( rc "$R" ): $( rows "$R" | head -6 )"
 # (I) Python
 R="$( newRepo ipy )"; ( cd "$R" && put app/m.py 'class Store:\n    def get(self, k):\n        return k\n\n\nclass Cache:\n    def look(self, k):\n        return k\n' \
     && commit base && put app/m.py 'class Store:\n    def get(self, k):\n        return k\n\n\nclass Cache:\n    def __init__(self):\n        self.store = Store()\n\n    def look(self, k):\n        return self.store.get(k)\n' \
-    && commit head ); qd "$R"
+    && commit head ); qdk "$R"
 nI="$( classRow "$R" Cache 'ce="0[.][.]1"[^>]*cbo="0[.][.]1"' )"
 if [ "$nI" = 1 ]; then ok "(I) Python: Cache at=\"class\" ce 0..1 cbo 0..1"; else no "(I) Python Cache class rows=$nI: $( rows "$R" | head -6 )"; fi
 
 # (I) TypeScript (methods carry no scope: the owner is the type whose span holds them)
 R="$( newRepo its )"; ( cd "$R" && put app/m.ts 'export class Store {\n  get(k: string): string { return k; }\n}\nexport class Cache {\n  look(k: string): string { return k; }\n}\n' \
     && commit base && put app/m.ts 'export class Store {\n  get(k: string): string { return k; }\n}\nexport class Cache {\n  private store: Store = new Store();\n  look(k: string): string { return this.store.get(k); }\n}\n' \
-    && commit head ); qd "$R"
+    && commit head ); qdk "$R"
 nI="$( classRow "$R" Cache 'ce="0[.][.]1"[^>]*cbo="0[.][.]1"' )"
 if [ "$nI" = 1 ]; then ok "(I) TypeScript: Cache at=\"class\" ce 0..1 cbo 0..1"; else no "(I) TypeScript Cache class rows=$nI: $( rows "$R" | head -6 )"; fi
 
@@ -193,20 +237,20 @@ if [ "$nI" = 1 ]; then ok "(I) TypeScript: Cache at=\"class\" ce 0..1 cbo 0..1";
 R="$( newRepo irs )"; ( cd "$R" && put Cargo.toml '[package]\nname = "c"\nversion = "0.1.0"\n' \
     && put src/lib.rs 'pub struct Store {}\nimpl Store { pub fn get(&self, k: u32) -> u32 { k } }\npub struct Cache { pub n: u32 }\nimpl Cache { pub fn look(&self, k: u32) -> u32 { k } }\n' \
     && commit base && put src/lib.rs 'pub struct Store {}\nimpl Store { pub fn get(&self, k: u32) -> u32 { k } }\npub struct Cache { store: Store }\nimpl Cache { pub fn look(&self, k: u32) -> u32 { self.store.get(k) } }\n' \
-    && commit head ); qd "$R"
+    && commit head ); qdk "$R"
 nI="$( classRow "$R" Cache 'ce="0[.][.]1"[^>]*cbo="0[.][.]1"' )"
 if [ "$nI" = 1 ]; then ok "(I) Rust: Cache at=\"class\" ce 0..1 cbo 0..1"; else no "(I) Rust Cache class rows=$nI: $( rows "$R" | head -6 )"; fi
 
 # (J) a second type starts calling Store
 R="$( newRepo j )"; ( cd "$R" && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass Cache { public: Store s; int look( int k ) { return s.get( k ); } };\nclass Report { public: int show( int k ) { return k; } };\n' \
     && commit base && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass Cache { public: Store s; int look( int k ) { return s.get( k ); } };\nclass Report { public: Store s; int show( int k ) { return s.get( k ); } };\n' \
-    && commit head ); qd "$R"
+    && commit head ); qdk "$R"
 nJ="$( classRow "$R" Store 'ca="1[.][.]2"' )"
 if [ "$nJ" = 1 ]; then ok "(J) Report starts calling Store: Store at=\"class\" ca 1..2"; else no "(J) Store ca rows=$nJ: $( rows "$R" | head -6 )"; fi
 
 # (K) a new type: no row of its own; the existing type it calls has one
 R="$( newRepo k )"; ( cd "$R" && put src/s.h 'class Store { public: int get( int k ) { return k; } };\n' && commit base \
-    && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass Fresh { public: Store s; int use( int k ) { return s.get( k ); } };\n' && commit head ); qd "$R"
+    && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass Fresh { public: Store s; int use( int k ) { return s.get( k ); } };\n' && commit head ); qdk "$R"
 pK="$( classRow "$R" Store 'ca="0[.][.]1"' )"; nK="$( count "$R" 'sym="Fresh"[^>]*at="class"' )"
 if [ "$pK" = 1 ]; then ok "(K) premise: the existing callee Store has its row (ca 0..1)"; else no "(K) premise: Store rows=$pK: $( rows "$R" | head -6 )"; fi
 if [ "$pK" = 1 ] && [ "$nK" = 0 ]; then ok "(K) the new type Fresh has no class row"; else no "(K) Fresh class rows=$nK (premise rows=$pK)"; fi
@@ -214,7 +258,7 @@ if [ "$pK" = 1 ] && [ "$nK" = 0 ]; then ok "(K) the new type Fresh has no class 
 # (L) a by-name call does not count, and is disclosed
 R="$( newRepo l )"; ( cd "$R" && put app/m.py 'class Gear:\n    def frob(self):\n        return 1\n\n\nclass Runner:\n    def run(self, x):\n        return 0\n\n\nclass Owner:\n    def go(self):\n        return 0\n' \
     && commit base && put app/m.py 'class Gear:\n    def frob(self):\n        return 1\n\n\nclass Runner:\n    def run(self, x):\n        return x.frob()\n\n\nclass Owner:\n    def __init__(self):\n        self.g = Gear()\n\n    def go(self):\n        return self.g.frob()\n' \
-    && commit head ); qd "$R"
+    && commit head ); qdk "$R"
 pL="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --callees=run --no-cache 2>/dev/null | grep -c 'n="Gear.frob"[^>]*via="name"' )"   # status: the (L) premise needs the edge
 nL="$( count "$R" 'sym="Runner"[^>]*at="class"' )"; oL="$( classRow "$R" Owner 'ce="0[.][.]1"' )"; dL="$( grep -c 'coupling_class_unproven_edges="1"' "$R/qd.out" )"
 if [ "$pL" -ge 1 ]; then ok "(L) premise: Runner.run -> Gear.frob is a via=\"name\" edge"; else no "(L) premise: no via=\"name\" edge seen (count=$pL)"; fi
@@ -226,7 +270,7 @@ mkM(){
     local R; R="$( newRepo "$1" )"
     ( cd "$R" && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass A { public: int f( int k ) { return k; } };\nclass B { public: int f( int k ) { return k; } };\nclass C { public: int f( int k ) { return k; } };\n' \
         && commit base && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass A { public: Store s; int f( int k ) { return s.get( k ); } };\nclass B { public: Store s; int f( int k ) { return s.get( k ); } };\nclass C { public: Store s; int f( int k ) { return s.get( k ); } };\n' \
-        && commit head ); qd "$R"; printf '%s' "$R"
+        && commit head ); qdk "$R"; printf '%s' "$R"
 }
 R="$( mkM m )"
 nM="$( classRow "$R" Store 'ca="0[.][.]3"[^>]*cand="1"' )"
@@ -235,9 +279,9 @@ firstAt="$( rows "$R" | grep 'facet="coupling-change"' | head -1 | grep -o 'at="
 if [ "$firstAt" = 'at="class"' ]; then ok "(M) class rows lead the coupling-change rows"; else no "(M) the first coupling-change row is $firstAt"; fi
 
 # (N) determinism + legend coverage
-cp "$R/qd.out" "$TMP/m.first"; qd "$R"
+cp "$R/qd.out" "$TMP/m.first"; qdk "$R"
 if [ "$nM" = 1 ] && cmp -s "$TMP/m.first" "$R/qd.out"; then ok "(N) (M) run twice is byte-identical, class row included"; else no "(N) the two runs differ or carry no class row (rows=$nM): $( diff "$TMP/m.first" "$R/qd.out" | head -4 )"; fi
-( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=full > "$TMP/n.full" 2>/dev/null )   # status: (N) needs both legend sentences
+( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --quality-kinds=coupling --legend=full > "$TMP/n.full" 2>/dev/null )   # status: (N) needs both legend sentences
 full="$( grep -o '<!--.*-->' "$TMP/n.full" | tr -d '\n' )"
 nF="$( printf '%s' "$full" | grep -c 'cbo= the coupled' )"; nR="$( printf '%s' "$full" | grep -c 'rfc= its methods' )"; nC="$( grep -c 'cbo=/rfc=' "$R/qd.out" )"
 if [ "$nF" = 1 ] && [ "$nR" = 1 ] && [ "$nC" = 1 ]; then ok "(N) cbo= and rfc= are defined in the full and the compact legend"; else no "(N) full cbo=$nF rfc=$nR compact=$nC"; fi
@@ -258,7 +302,7 @@ mkP(){
     local R; R="$( newRepo "$1" )"
     ( cd "$R" && { [ "$2" = with ] && put .ripwire_arch_rules 'layer core = lib/\nlayr ui = app/\n' || true; } && put lib/hub.h 'int hub();\n' \
         && put app/a.c 'int a() { return 1; }\n' && commit base && put app/a.c '#include "../lib/hub.h"\nint a() { return hub(); }\n' && commit head )
-    qd "$R"; printf '%s' "$R"
+    qdk "$R"; printf '%s' "$R"
 }
 P1="$( mkP p1 with )"; P2="$( mkP p2 without )"
 nP="$( rows "$P1" | grep -c . )"
@@ -328,23 +372,25 @@ R="$( newRepo s )"
 forgedRefused S "$R" class-id-forge class_id_separator_dropped=1 "the HEAD blob's first class id lost its separator"
 
 # (T) --scope=src/ keeps a new src/ cycle in scope (COUPLING-SCOPE-PATH): a file-unit row carries its file as the path --scope
-#     matches. Red before: path="" sent the gating new-cycle row out of every scope (exit 0, scoped-out-gating="1"). The rows
-#     print no p= (sym= is the file; there is no line). Premise: the unscoped run of the same range has the gating row; zero FAILS.
-R="$( newRepo t )"; ( cd "$R" && put src/x.h '#include "y.h"\nint x();\n' && put src/y.h 'int y();\n' && put lib/z.h 'int z();\n' && commit base \
-    && put src/y.h '#include "x.h"\nint y();\n' && commit head )
-qd "$R"; tPre="$( rows "$R" | grep 'facet="new-cycle"' | grep -c 'gating="1"' )"
-if [ "$tPre" = 1 ]; then ok "(T) premise: unscoped, the new src/ cycle is one gating row"
-else no "(T) premise: unscoped gating new-cycle rows=$tPre — the scope arm would be vacuous"; fi
-( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --scope=src/ --no-cache --legend=compact > qd.out 2> qd.err ); tRc=$?
-tIn="$( rows "$R" | grep 'facet="new-cycle"' | grep -c 'gating="1"' )"
-tFile="$( count "$R" 'at="file"' )"; tLoc="$( rows "$R" | grep -c ' p=' )"
-if [ "$tPre" = 1 ] && [ "$tIn" = 1 ] && [ "$tRc" = 2 ] && [ "$tFile" = 2 ] && [ "$tLoc" = 0 ] && ! grep -q 'scoped-out-gating="[1-9]' "$R/qd.out"
-then ok "(T) --scope=src/ keeps the new cycle and both file rows in scope; it gates (exit 2); no p= on a file-unit row"
-else no "(T) scoped: gating new-cycle=$tIn rc=$tRc file rows=$tFile p= rows=$tLoc scoped-out-gating=$( grep -o 'scoped-out-gating="[0-9]*"' "$R/qd.out" )"; fi
-( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --scope=lib/ --no-cache --legend=compact > qd.out 2> qd.err ); tRc=$?
-if [ "$tPre" = 1 ] && [ "$tRc" = 0 ] && grep -q 'scoped-out-gating="1"' "$R/qd.out"
-then ok "(T) --scope=lib/ still scopes the src/ cycle out (exit 0, scoped-out-gating=\"1\")"
-else no "(T) --scope=lib/: rc=$tRc $( grep -o 'scoped-out[^ ]*' "$R/qd.out" | tr '\n' ' ' )"; fi
+#     matches. Red before: path="" sent the new-cycle row out of every scope. The rows print no p= (sym= is the file; there is
+#     no line). COUPLING-NARROW-A: the cycle spans src/a and src/b so it prints beside other kinds, and it is report-only.
+#     Premise: the unscoped run of the same range has the row; zero FAILS.
+R="$( newRepo t )"; ( cd "$R" && put src/a/x.h '#include "../b/y.h"\nint x();\n' && put src/b/y.h 'int y();\n' && put lib/z.h 'int z();\n' && commit base \
+    && put src/b/y.h '#include "../a/x.h"\nint y();\n' && commit head )
+qd "$R"; tPre="$( rows "$R" | grep -c 'facet="new-cycle"' )"
+if [ "$tPre" = 1 ]; then ok "(T) premise: unscoped, the new src/ cycle is one row"
+else no "(T) premise: unscoped new-cycle rows=$tPre — the scope arm would be vacuous"; fi
+qd "$R" --scope=src/; tRc="$( rc "$R" )"; tIn="$( rows "$R" | grep -c 'facet="new-cycle"' )"
+if [ "$tPre" = 1 ] && [ "$tIn" = 1 ] && [ "$tRc" = 0 ] && ! grep -q 'scoped-out="[1-9]' "$R/qd.out"
+then ok "(T) --scope=src/ keeps the new cycle in scope (report-only, exit 0)"
+else no "(T) scoped: new-cycle rows=$tIn rc=$tRc $( grep -o 'scoped-out[^ ]*' "$R/qd.out" | tr '\n' ' ' )"; fi
+qd "$R" --quality-kinds=coupling --scope=src/; tFile="$( count "$R" 'at="file"' )"; tLoc="$( rows "$R" | grep -c ' p=' )"
+if [ "$tFile" = 2 ] && [ "$tLoc" = 0 ]; then ok "(T) the kind alone, --scope=src/: both file rows in scope; no p= on a file-unit row"
+else no "(T) kind-alone scoped: file rows=$tFile p= rows=$tLoc"; fi
+qd "$R" --scope=lib/; tRc="$( rc "$R" )"
+if [ "$tPre" = 1 ] && [ "$tRc" = 0 ] && grep -q 'scoped-out="1"' "$R/qd.out" && sed 's/<out-of-scope.*$//' "$R/qd.out" | grep -q '<quality-delta ' && [ "$( sed 's/<out-of-scope.*$//' "$R/qd.out" | sed 's/<r /\n<r /g' | grep -c '^<r kind="coupling"' )" = 0 ]
+then ok "(T) --scope=lib/ still scopes the src/ cycle out (exit 0, scoped-out=\"1\")"
+else no "(T) --scope=lib/: rc=$tRc rows=$( rows "$R" | grep -c . ) $( grep -o 'scoped-out[^ ]*' "$R/qd.out" | tr '\n' ' ' )"; fi
 
 if [ "$fail" = 0 ]; then echo "qdcouplingcheck: ALL PASS"; exit 0; fi
 echo "qdcouplingcheck: SOME FAILED"; exit 1

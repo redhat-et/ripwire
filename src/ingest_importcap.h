@@ -521,8 +521,13 @@ void emitCapturedImport( TSNode pathNode, std::uint32_t fileId, Lang lang, std::
         r.name      = name;
         refs.push_back( std::move( r ) );
     }
+    // Include::isDeferred: a Python import that does not run at module load (#995), or (COUPLING-NARROW-A, kParserVer 392) a TS
+    // `import type … from` / `export type … from` — the statement's own `type` keyword — which the compiler erases.
+    const DepDialect dialect  = dependencyDialect( lang );
+    const bool       deferred = ( dialect == DepDialect::Python && reach.depth > 0 && pythonImportDeferred( directive, src ) )
+                             || ( dialect == DepDialect::Web && hasDirectTypeToken( directive ) );
     includes.push_back( { fileId, spec.isAngle, spec.lazyInClosure && reach.insideFn, false, ts_node_start_byte( directive ), false, spec.text,
-                          dependencyDialect( lang ) == DepDialect::Python && reach.depth > 0 && pythonImportDeferred( directive, src ) } );
+                          deferred } );
 }
 
 }   // namespace

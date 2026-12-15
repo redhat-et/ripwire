@@ -1735,9 +1735,10 @@ struct Include
                                     //   buildGraph's fileIncludes skips these; every other consumer keeps them.
     std::string   target;           // raw include path ("foo.h", <vector>), module name, or (isSymbolic)
                                     //   the constant AS WRITTEN (`Base`, `::App::User`, `ActiveRecord::Base`)
-    bool          isDeferred = false; // #995 (kCacheVersion 59): Python only — true ⇒ the import does not run when its module
+    bool          isDeferred = false; // #995 (kCacheVersion 59): Python — true ⇒ the import does not run when its module
                                     //   loads: it sits under an `if TYPE_CHECKING:` / `if typing.TYPE_CHECKING:` arm (type-only)
-                                    //   or inside a function or method body (deferred). The standard way to break an import
+                                    //   or inside a function or method body (deferred). TS/JS (kParserVer 392, COUPLING-NARROW-A):
+                                    //   an `import type … from` / `export type … from` statement, which the compiler erases. The standard way to break an import
                                     //   cycle at runtime, so --quality-delta's new-cycle facet leaves an edge whose EVERY
                                     //   directive is deferred out of its cycles (qcoupling.h CouplingSnap::deferred). Every
                                     //   dependency view (--deps, --arch, navigation, co-change) keeps the edge. A class body

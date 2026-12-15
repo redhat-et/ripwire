@@ -478,6 +478,11 @@ constexpr std::uint32_t kParserVer    = 440;          // bump on any grammar/.sc
                                                       //   the def's `receiver` field), so a v388 blob holds every Go method's parameter count one list too early. No record
                                                       //   shape change; kCacheVersion unchanged (64). Gate: test/goreceiverparamscheck.sh.
                                                       // --- history: 388 ---
+                                                      // 392 = 2026-12-15, lane coupling-narrow-a-073 (PLACEHOLDER above 388; the landing train renumbers, and
+                                                      //   FN-VALUE-073 / LOSTFIX-GPU-073 hold 390; rich file tag 393): a TS/JS `import type … from` /
+                                                      //   `export type … from` statement is Include::isDeferred (ingest_importcap.h emitCapturedImport), so
+                                                      //   --quality-delta's new-cycle leaves a type-only edge out of its cycles. kCacheVersion unchanged.
+                                                      //   Caches written by 388 hold the TS type-only imports as load-time.
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
                                                       //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
                                                       //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —

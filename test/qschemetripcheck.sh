@@ -100,6 +100,11 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. kParserVer and kIngestParserVerMirror 388 -> 396 (PLACEHOLDER, rich 397; the landing
 #   renumbers): a Go method's params= skips its receiver list (ingest_metrics.h countParams). kCacheVersion (64) and
 #   kQSnapCacheScheme unchanged. Hash c8603fc164…5dfdf50f7.
+# 2026-12-15, lane coupling-narrow-a-073 (COUPLING-NARROW-A: a TS/JS `import type` / `export type … from` statement is
+#   Include::isDeferred, ingest_importcap.h): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 388 -> 392 (rich 393, a lane placeholder the landing renumbers; FN-VALUE-073 / LOSTFIX-GPU-073 hold
+#   390) with their history comments; an EXTRACTION change mirrored in the same diff. kCacheVersion (64) and
+#   kQSnapCacheScheme unchanged; no manifest function moved. Hash ebba8e51b6…ad21223a.
 # 2026-12-12, lane sprint073r3/exportmacro (class-head export-macro blank, src/classheadmacro.h; test/exportmacrocheck.sh):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 386 -> 388 (rich 389, a lane
 #   placeholder the landing renumbers) with their history comments; an EXTRACTION change (a `class LIB_API Name {` head is
