@@ -3047,15 +3047,34 @@ inline bool cc_isParamList( const char* t ) noexcept
            || kindIs( t, "formal_parameter_list" )   // Dart (NOT TS/JS's formal_parameters)
            || kindIs( t, "function_value_parameters" );   // Kotlin `fun f(a: Int, b: String)` — counted by `parameter` kind, see countParams
 }
+// The formal parameters among one parameter list's direct children `kids` (of list kind `listKind`): every named child
+// but a comment. Kotlin's function_value_parameters counts `parameter` children ONLY: a parameter's own modifiers
+// (`vararg`) and its default-value expression are SIBLINGS of the `parameter` node in this grammar, not nested inside it,
+// so the generic "every named child" rule reads 3 real params as 5 (verified on a real parse before this rule was written).
+// Saturates at the uint16 maximum: a generated list may hold more children, and the count must never wrap.
+inline std::uint16_t countListParams( const std::vector<TSNode>& kids, const char* listKind ) noexcept
+{
+    const bool    kotlinList = kindIs( listKind, "function_value_parameters" );
+    std::uint32_t count      = 0;
+    for( const TSNode c : kids )
+    {
+        const char* ct = ts_node_type( c );
+        const bool  counted = ts_node_is_named( c ) && ( kotlinList ? kindIs( ct, "parameter" ) : !kindIs( ct, "comment" ) );
+        count += counted ? 1u : 0u;   // '(', ')', ',' are unnamed; a comment inside the list is no parameter
+    }
+    return std::uint16_t( std::min<std::uint32_t>( count, std::numeric_limits<std::uint16_t>::max() ) );
+}
 // a named parameter node (skip `self`/`this`-only? no — count as written, deterministic). Anonymous separators
 // (',', '(', ')') are unnamed → excluded by ts_node_is_named.
 // GO-RECEIVER-PARAMS: a Go method_declaration holds TWO parameter_lists, the `receiver` field `(b *Box)` first and the
 // `parameters` field second; the receiver is not an argument a call passes, so the def's own `receiver` field is skipped
-// and the search goes on to the real list. Only a def node with a `receiver` FIELD has one (Go's method_declaration);
-// every other grammar's first list is unchanged. Gate: test/goreceiverparamscheck.sh.
+// and the search goes on to the real list. The grammar's own field decides, no language branch: of the vendored grammars
+// only Go's method_declaration and Kotlin's extension function_declaration carry a `receiver` field on a def, and Kotlin's
+// holds a type, no list, so its count is unchanged. A def with no receiver field gets a null node, which no visited node
+// equals (ts_node_eq compares tree and id). Gate: test/goreceiverparamscheck.sh.
 inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept — allocates (see cc_walk)
 {
-    const TSNode receiver = fieldChild( defNode, NodeField::Receiver );   // null for every def but a Go method
+    const TSNode receiver = fieldChild( defNode, NodeField::Receiver );   // null for every def but a Go method / Kotlin extension
     // bounded pre-order search for the FIRST parameter list inside the def; then count its named children.
     struct PF { TSNode n; std::uint16_t depth; };
     std::vector<PF> stack;
@@ -3070,45 +3089,15 @@ inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept —
         stack.pop_back();
         // re-derivation bound (2026-09-10): tripped 97 times over 15,926 symbols but deepest found param list was depth 6;
         // raising to 64/256 yielded identical 12,785 params, proving bound is inert (measured C++/mixed, not at scale)
-        if( f.depth > 12 )
+        if( f.depth > 12 || ts_node_eq( f.n, receiver ) )
         {
-            continue; // params live near the signature; bound the search
-        }
-        if( !ts_node_is_null( receiver ) && ts_node_eq( f.n, receiver ) )
-        {
-            continue; // the method receiver is not a parameter: skip it and its subtree
+            continue; // params live near the signature (bound the search); a method receiver is no parameter (skip its subtree)
         }
         const char* t = ts_node_type( f.n );
         collectChildren( f.n, cursor.cur, kids );           // one collection serves both arms below
         if( f.n.id != defNode.id && cc_isParamList( t ) )   // don't treat the def node itself as a param list
         {
-            // Kotlin's function_value_parameters counts `parameter` children ONLY: a parameter's own
-            // modifiers (`vararg`) and its default-value expression are SIBLINGS of the `parameter` node in
-            // this grammar, not nested inside it, so the generic "every named child" rule reads 3 real
-            // params as 5 (verified on a real parse before this branch was written).
-            const bool kotlinList = kindIs( t, "function_value_parameters" );
-            std::uint32_t count = 0;   // a list may hold more children than the uint16 result: saturate below, never wrap
-            for( const TSNode c : kids )
-            {
-                if( !ts_node_is_named( c ) )
-                {
-                    continue; // skip '(', ')', ',' separators
-                }
-                const char* ct = ts_node_type( c );
-                if( kotlinList )
-                {
-                    if( !kindIs( ct, "parameter" ) )   // Kotlin: only `parameter` counts — its modifiers
-                    {                                   // and default value are siblings, not nested
-                        continue;
-                    }
-                }
-                else if( kindIs( ct, "comment" ) )
-                {
-                    continue; // a comment inside the list is not a parameter
-                }
-                ++count;
-            }
-            return std::uint16_t( std::min<std::uint32_t>( count, std::numeric_limits<std::uint16_t>::max() ) );
+            return countListParams( kids, t );
         }
         for( std::size_t i = kids.size(); i > 0; --i )
         {
