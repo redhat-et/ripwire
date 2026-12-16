@@ -51,7 +51,7 @@ CO_RECUR=1
 co_recur
 co_str() { : "${CO_STR:?}"; }
 handler=co_str
-"$handler"
+: "$handler"
 CO_STR=1
 co_str
 co_prefix() { : "${CO_PREFIX:?}"; }
