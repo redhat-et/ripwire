@@ -420,6 +420,9 @@ def normalize_name( text ):
     if "<lambda" in text or "{lambda" in text:
         return None
     text = re.sub( r" \[with .*\]$", "", text )
+    # GNU demangling spells the anonymous namespace "(anonymous namespace)", GCC remarks "{anonymous}": one spelling,
+    # and one without a "(" so the parameter cut below cannot empty the name.
+    text = text.replace( "(anonymous namespace)", "{anonymous}" )
     text = CLONE_SUFFIX.sub( "", text )
     ops = []
 
@@ -532,6 +535,8 @@ def cmd_inline( a ):
     flags, remarks = inline_flags( family, outdir, base )
     extra = ( shlex.split( a.extra_flags ) if a.extra_flags else [] ) + flags
     objpath = os.path.join( entry[ "dir" ], entry[ "obj" ] )
+    if os.path.exists( remarks ):
+        os.remove( remarks )   # GCC appends to an existing remarks file: a reused --outdir would count old remarks
     print( "tumem: compiling %s with the %s inlining record ..." % ( a.tu, family ), flush = True )
     rc, rss, wall, errfile = compile_measured( entry, extra, outdir, base + "." + family + ".inline" )
     if rc != 0:
