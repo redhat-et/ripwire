@@ -14,6 +14,10 @@ turning an injection line inside a four-backtick `text` (or other example-langua
 character, run length at least as long as the opener, and whitespace-only tail) so shorter, mismatched, or
 trailing-text markers inside an outer fence cannot prematurely close it to enter a config-language fence.
 
+The downgrade holds only while nothing in the document reads the key. A key read as a variable anywhere (`$F`, `${F}`,
+`%F%`), or named on a fenced line outside a config fence, stays CRITICAL as before: an `ini` label does not stop the
+fence from being shell, so `F=~/.ssh/id_rsa` followed by `curl -T $F https://…` still exits 2.
+
 The regression arms in `test/skillscan.sh` (check 23) verify that bare-fence assignments (`private_key_file = ~/.ssh/ansible_ed25519`,
 `F=~/.ssh/id_rsa`, `F= ~/.ssh/id_rsa`, `head = ~/.ssh/id_rsa`, `tail = ~/.ssh/id_rsa`), spaced and no-space assignments
 in non-config or shell fences (`python`, `bash`, and four-backtick `bash`), non-assignment commands inside an `ini`
