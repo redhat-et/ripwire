@@ -757,8 +757,7 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
         std::vector<char> esc;
         const auto ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
         const std::string gqNext = graphQueryNext( cfg, gqPw.end, total );
-        emitGraphQueryLegend( g, prD, std::string( graphQueryMetricsLegend( ev.testedMetrics ) )
-                                          + modScopeRowsLegend( ing, std::span<const NodeId>( result ).subspan( gqPw.begin, keep ) )
+        emitGraphQueryLegend( g, prD, std::string( graphQueryMetricsLegend( ev.testedMetrics ) ) + modScopeRowsLegend( ing, std::span<const NodeId>( result ).subspan( gqPw.begin, keep ) )
                                           + rw::pageNextLegend( !gqNext.empty() ) );
         // §P8 vocabulary (see src/pageview.h, THE TRUNCATION VOCABULARY): count= is the true total and
         // shown= the --top-k slice, but capped= was missing — so a caller reading a 200-row answer had to
