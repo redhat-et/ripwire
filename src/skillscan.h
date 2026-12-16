@@ -2521,13 +2521,13 @@ inline void appendVariableReads( std::string_view line, std::vector<std::string_
 {
     for( std::size_t at = line.find_first_of( "$%" ); at != std::string_view::npos; at = line.find_first_of( "$%", at + 1 ) )
     {
-        const std::size_t start = line[ at ] == '$' && at + 1 < line.size() && line[ at + 1 ] == '{' ? at + 2 : at + 1;
-        std::size_t       end   = start;
-        while( end < line.size() && namesplit::isIdentChar( line[ end ] ) )
+        const std::size_t start = line[at] == '$' && at + 1 < line.size() && line[at + 1] == '{' ? at + 2 : at + 1;
+        std::size_t end = start;
+        while( end < line.size() && namesplit::isIdentChar( line[end] ) )
         {
             ++end;
         }
-        if( end > start && ( line[ at ] == '$' || ( end < line.size() && line[ end ] == '%' ) ) )
+        if( end > start && ( line[at] == '$' || ( end < line.size() && line[end] == '%' ) ) )
         {
             reads.push_back( line.substr( start, end - start ) );
         }
@@ -2537,13 +2537,13 @@ inline void appendVariableReads( std::string_view line, std::vector<std::string_
 // Every word a command line names: each identifier run, and each run that also holds `.` and `-` (a dotted config key).
 inline void appendCommandWords( std::string_view line, std::vector<std::string_view>& reads )
 {
-    for( const std::string_view extra : { std::string_view{}, std::string_view{ ".-" } } )
+    for( const std::string_view extra : { std::string_view {}, std::string_view { ".-" } } )
     {
         std::size_t at = 0;
         while( at < line.size() )
         {
             std::size_t end = at;
-            while( end < line.size() && ( namesplit::isIdentChar( line[ end ] ) || extra.find( line[ end ] ) != std::string_view::npos ) )
+            while( end < line.size() && ( namesplit::isIdentChar( line[end] ) || extra.find( line[end] ) != std::string_view::npos ) )
             {
                 ++end;
             }
@@ -2562,7 +2562,7 @@ inline void appendCommandWords( std::string_view line, std::vector<std::string_v
 inline std::vector<std::string_view> collectConfigKeyReads( const std::vector<std::string>& lines, int bodyStart )
 {
     std::vector<std::string_view> reads;
-    SkillFenceTracker             fences;
+    SkillFenceTracker fences;
     for( int i = 0; i < int( lines.size() ); ++i )
     {
         appendVariableReads( lines[i], reads );
@@ -2584,7 +2584,8 @@ inline std::vector<std::string_view> collectConfigKeyReads( const std::vector<st
 // Markdown only: a shell script's lines are never in a config fence. O(document) once, and only when such a row exists.
 inline void withholdReadConfigAssignments( std::vector<SkillFinding>& findings, const std::vector<std::string>& lines, int bodyStart )
 {
-    const auto downgraded = []( const SkillFinding& f ) noexcept { return f.why == kExfilConfigAssignWhy; };
+    const auto downgraded = []( const SkillFinding& f ) noexcept
+    { return f.why == kExfilConfigAssignWhy; };
     if( std::none_of( findings.begin(), findings.end(), downgraded ) )
     {
         return;
@@ -2592,7 +2593,7 @@ inline void withholdReadConfigAssignments( std::vector<SkillFinding>& findings, 
     const std::vector<std::string_view> reads = collectConfigKeyReads( lines, bodyStart );
     for( SkillFinding& f : findings )
     {
-        if( downgraded( f ) && sortutil::binarySearch( reads.begin(), reads.end(), configAssignmentKey( lines[ std::size_t( f.line - 1 ) ] ), sortutil::svLess ) )
+        if( downgraded( f ) && sortutil::binarySearch( reads.begin(), reads.end(), configAssignmentKey( lines[std::size_t( f.line - 1 )] ), sortutil::svLess ) )
         {
             f.sev = SkillSeverity::Critical;
             f.why = nullptr;
@@ -2600,7 +2601,7 @@ inline void withholdReadConfigAssignments( std::vector<SkillFinding>& findings, 
     }
 }
 
-}   // namespace detail
+} // namespace detail
 
 inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::size_t stackBytes, bool wholeFileIsCode = false )
 {
@@ -2803,7 +2804,7 @@ inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::si
     // The per-line pass and the joined-body pass can both find the SAME instance (e.g. a phrase that sits
     // entirely on one line is found per-line, then found again — same line, same rule — in the joined
     // buffer); collapse those to a single finding so output stays deterministic and non-redundant.
-    withholdReadConfigAssignments( findings, lines, frontmatterEnd );   // #1010: a config key the document reads stays CRITICAL
+    withholdReadConfigAssignments( findings, lines, frontmatterEnd ); // #1010: a config key the document reads stays CRITICAL
     dedupeFindingsKeepWorst( findings );
 
     return findings;
