@@ -10171,42 +10171,65 @@ inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
     return out;
 }
 
+// RENAMED-IMPORT-PIN (#487): does a definition other than the import take the bare call `make()` first? Kotlin binds a call written
+// without a receiver to a local declaration, then to each implicit receiver's members and the extensions in scope, and only then to an
+// explicitly imported top-level function. So the import loses to a definition in the caller's own file; to any member of a class or
+// object in the language family (an inherited member, or the receiver of `with( x ) { }`, `apply { }` or an extension function, none of
+// which a fact here ties to the call); and to a top-level definition of the caller's own package (an extension on an implicit receiver
+// reads here as a plain function). A function-local definition in another file is visible nowhere else and does not count.
+inline bool aliasBoundBeforeImport( const IngestResult& ing, const CallResultTypes& types, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName,
+                                    const Reference& r )
+{
+    const auto own = byName.find( std::string( r.calleeName ) );
+    if( own == byName.end() )
+    {
+        return false;
+    }
+    const auto packageOf = [ & ]( std::uint32_t f ) { return f < types.filePackage.size() ? types.filePackage[ f ] : std::string_view{}; };
+    for( const NodeId c : own->second )
+    {
+        const Symbol& s = ing.symbols[ c ];
+        if( s.fileId == r.fileId )
+        {
+            return true;   // the file defines the alias itself: its own definition, not the import
+        }
+        if( langCompatible( s.lang, r.lang ) && s.fnLocal == 0 && ( !s.scope.empty() || packageOf( s.fileId ) == packageOf( r.fileId ) ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // RENAMED-IMPORT-PIN (#487): the definitions a bare call `make()` reaches through `import a.build as make`, appended to `out` (all of
-// them, so overloads stay); false when it does not decide and the ladder runs as before. It keeps the top-level definitions named by
-// the import's member whose file declares the import's container (CallResultTypes::packageFiles: a Kotlin `package`). It refuses
-// when the container is not declared in the tree (an outside import: never an in-tree namesake), when the container declares no
-// top-level definition of that name, when two imports of the alias disagree, and when the file defines the alias itself. A local
-// or parameter of the alias in the caller is the caller's to test (the resolve worker reads its local-name tables first).
+// them, so overloads stay); false when it does not decide and the ladder runs as before. It keeps the top-level, not function-local
+// definitions named by the import's member whose file declares the import's container (CallResultTypes::filePackage: a Kotlin
+// `package`) in the caller's workspace root (`sameRoot`). It refuses when the container is not declared in the tree (an outside
+// import: never an in-tree namesake), when no such definition is left, when two imports of the alias disagree, and when another
+// definition takes the call first (aliasBoundBeforeImport). A local or parameter of the alias in the caller is the caller's to test
+// (the resolve worker reads its local-name tables first); a call written on a receiver (`t.make()`) never comes here (memberCall).
+template <class SameRoot>
 inline bool renamedImportPin( const IngestResult& ing, const RenamedImportPins& pins, const CallResultTypes& types,
-                              const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const Reference& r, std::vector<NodeId>& out )
+                              const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const Reference& r, const SameRoot& sameRoot,
+                              std::vector<NodeId>& out )
 {
     std::string key;
     const auto  found = pins.byAlias.find( fileNameKey( key, r.fileId, r.calleeName ) );
-    if( found == pins.byAlias.end() || found->second.member.empty() )
+    if( found == pins.byAlias.end() || found->second.member.empty() || aliasBoundBeforeImport( ing, types, byName, r ) )
     {
         return false;
     }
-    if( const auto own = byName.find( std::string( r.calleeName ) ); own != byName.end() )
-    {
-        for( const NodeId c : own->second )
-        {
-            if( ing.symbols[ c ].fileId == r.fileId )
-            {
-                return false;   // the file defines the alias itself: its own definition, not the import
-            }
-        }
-    }
-    const auto declared = types.packageFiles.find( found->second.container );
-    const auto members  = byName.find( found->second.member );
-    if( declared == types.packageFiles.end() || members == byName.end() )
+    const auto members = byName.find( found->second.member );
+    if( members == byName.end() )
     {
         return false;
     }
-    const std::size_t before = out.size();
+    const std::string_view container = found->second.container;
+    const std::size_t      before    = out.size();
     for( const NodeId c : members->second )
     {
         const Symbol& s = ing.symbols[ c ];
-        if( s.scope.empty() && std::find( declared->second.begin(), declared->second.end(), s.fileId ) != declared->second.end() )
+        if( s.scope.empty() && s.fnLocal == 0 && s.fileId < types.filePackage.size() && types.filePackage[ s.fileId ] == container && sameRoot( c ) )
         {
             out.push_back( c );
         }

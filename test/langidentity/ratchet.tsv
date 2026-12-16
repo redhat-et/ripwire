@@ -65,7 +65,9 @@
 #   `static_assert` adds one `== Lang::` line, a lambda with no `in=`, that the counter does not count; same pattern as #903). The ceiling does not move.
 # 307 -> 306 (#1054): expressionBase's `lang == Lang::Python` arm left with the walk; Python's bases are @reference.base
 #   captures now (queries/python/tags.scm). Measured with the lane binary by langidentitycheck.
-ceiling	306
+# 306 -> 305 (#1059, landed with #1060): the Python renamed-import pin's `r.lang == Lang::Python` gate in resolveworker.h became the
+#   LangFacts::renamedImport column. Measured with the landing binary by langidentitycheck (305).
+ceiling	305
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h
