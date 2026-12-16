@@ -2251,10 +2251,19 @@ struct BlobDefsSlot
     }
 };
 
+// One blob worker's re-parse scratch: the member-macro re-parse's, and the Rust macro re-read's (ingest_rustmacroargs.h).
+struct BlobMacroWork
+{
+    MemberMacroReparse member;
+    MacroArgScratch    args;
+};
+
 // The worker's non-markdown extraction over one blob, in its order: the .astro frontmatter restriction, the parse, the
-// member-macro re-parse when the first parse holds errors, the `#if 0` ranges, the definitions-only tags pass. False when
-// the slot is already final (a template-only .astro, or a degrade it discloses).
-inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, TSParser* parser, TSQueryCursor* cursor, MemberMacroReparse& macroWork,
+// member-macro re-parse when the first parse holds errors, the `#if 0` ranges, the definitions-only tags pass, and for a
+// language with `name!` macros the full tags pass and the macro re-read the worker runs (RS-MACRO-ITEMS: a Rust item written in
+// an item-position macro body is a definition on HEAD, so it is one in every ref's blob). False when the slot is already final
+// (a template-only .astro, or a degrade it discloses).
+inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, TSParser* parser, TSQueryCursor* cursor, BlobMacroWork& macroWork,
                                    std::vector<RawDef>& defs, BlobDefinitions& slot, std::string_view fileStem, TagsCapture mode )
 {
     IncludedRangeGuard     rangeGuard;
@@ -2277,7 +2286,7 @@ inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, 
     }
     if( ts_node_has_error( ts_tree_root_node( tree.get() ) ) )   // a clean parse has no error bytes: the re-parse never adopts
     {
-        (void)measureHealthAdoptingMemberMacroReparse( parser, le.lang, bytes, tree, macroWork );   // may adopt it, as the worker does
+        (void)measureHealthAdoptingMemberMacroReparse( parser, le.lang, bytes, tree, macroWork.member );   // may adopt it, as the worker does
     }
     const TSNode                        root   = ts_tree_root_node( tree.get() );
     const std::vector<PreprocDeadRange> ppDead = preprocDeadRangesFor( le, root, bytes );
@@ -2285,7 +2294,12 @@ inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, 
     std::vector<RawBind>                binds;
     std::vector<Include>                incs;
     ExtractShortfall                    shortfall;
-    captureTagsFacts( cursor, le, 0, bytes, root, defs, refs, binds, incs, ppDead, shortfall, mode, fileStem );
+    const bool                          macroItems = langFacts( le.lang ).bangMacros;   // the re-read finds its invocations among the references
+    captureTagsFacts( cursor, le, 0, bytes, root, defs, refs, binds, incs, ppDead, shortfall, macroItems ? TagsCapture::Full : mode, fileStem );
+    if( macroItems )
+    {
+        rereadMacroArguments( macroWork.args, cursor, { le, 0, bytes, root, std::span<const RawDef>( defs ) }, { refs, defs }, shortfall );
+    }
     if( shortfall.isShort )
     {
         DISCLOSE( ( BlobDefsSlot{ slot } ), BlobDefsSlot::DisclosureWhy::ExtractPartial, "whereis: the tags pass over a blob was partial — its rows confirm no definition" );
@@ -2298,7 +2312,7 @@ inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, 
 // the definitions HEAD's index would make SYMBOLS of. `scan` is a one-slot scan the nesting refusal records into (its
 // --skipped bookkeeping has no reader here: the slot's Unread status is this blob's disclosure). Null when the slot is
 // already final (no grammar, unread, a degrade it discloses, a template-only .astro); else the language the blob read as.
-inline const LangEntry* rawDefsOfOneBlob( const BlobText& blob, TSParser* parser, TSQueryCursor* cursor, MemberMacroReparse& macroWork,
+inline const LangEntry* rawDefsOfOneBlob( const BlobText& blob, TSParser* parser, TSQueryCursor* cursor, BlobMacroWork& macroWork,
                                           IngestFileScan& scan, BlobDefinitions& slot, TagsCapture mode, std::vector<RawDef>& defs )
 {
     const std::string ext = lowerExtensionOf( blob.path );
@@ -2358,7 +2372,7 @@ inline const LangEntry* rawDefsOfOneBlob( const BlobText& blob, TSParser* parser
 }
 
 inline void definitionLinesOfOneBlob( const BlobText& blob, std::string_view name, TSParser* parser, TSQueryCursor* cursor,
-                                      MemberMacroReparse& macroWork, IngestFileScan& scan, BlobDefinitions& slot )
+                                      BlobMacroWork& macroWork, IngestFileScan& scan, BlobDefinitions& slot )
 {
     std::vector<RawDef> defs;
     if( rawDefsOfOneBlob( blob, parser, cursor, macroWork, scan, slot, TagsCapture::DefinitionsOnly, defs ) == nullptr )
@@ -2431,7 +2445,7 @@ inline void blobPoolWorker( std::span<const BlobText> blobs, std::span<const std
         }
         return;
     }
-    MemberMacroReparse macroWork;
+    BlobMacroWork      macroWork;
     IngestFileScan     scan = makeFileScan( std::vector<std::string>{ std::string() } );
     for( std::size_t s = nextSlot.fetch_add( 1, std::memory_order_relaxed ); s < blobs.size(); s = nextSlot.fetch_add( 1, std::memory_order_relaxed ) )
     {
@@ -2481,7 +2495,7 @@ inline std::vector<BlobDefinitions> runBlobPool( std::span<const BlobText> blobs
 
 std::vector<BlobDefinitions> definitionLinesInBlobs( std::span<const BlobText> blobs, std::string_view name )
 {
-    return runBlobPool( blobs, [ & ]( std::uint32_t at, TSParser* parser, TSQueryCursor* cursor, MemberMacroReparse& macroWork, IngestFileScan& scan, BlobDefinitions& slot )
+    return runBlobPool( blobs, [ & ]( std::uint32_t at, TSParser* parser, TSQueryCursor* cursor, BlobMacroWork& macroWork, IngestFileScan& scan, BlobDefinitions& slot )
                         { definitionLinesOfOneBlob( blobs[ at ], name, parser, cursor, macroWork, scan, slot ); } );
 }
 
@@ -2489,7 +2503,7 @@ std::vector<BlobDefinitions> definitionLinesInBlobs( std::span<const BlobText> b
 std::vector<BlobTangleDefs> tangleInputsInBlobs( std::span<const BlobText> blobs )
 {
     std::vector<BlobTangleDefs>        out( blobs.size() );
-    const std::vector<BlobDefinitions> status = runBlobPool( blobs, [ & ]( std::uint32_t at, TSParser* parser, TSQueryCursor* cursor, MemberMacroReparse& macroWork,
+    const std::vector<BlobDefinitions> status = runBlobPool( blobs, [ & ]( std::uint32_t at, TSParser* parser, TSQueryCursor* cursor, BlobMacroWork& macroWork,
                                                                            IngestFileScan& scan, BlobDefinitions& slot )
     {
         std::vector<RawDef> defs;

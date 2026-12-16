@@ -48,10 +48,27 @@
 // holds no error and no missing token, the tags pass over it keeps its DEFINITIONS too, not only its calls, so the functions,
 // types, impls and constants written there are symbols and the calls inside them have a caller. A definition with no owner
 // inside the fragment takes the invocation's place: the enclosing `mod`'s or impl type's scope, and a `fn` written straight
-// into an `impl` or `trait` body through the macro is that type's method. The same holds for a macro nested in the items, and
-// for the `{ … }` arms rule (4) tries in such an invocation (`cfg_if! { if #[cfg( unix )] { … } else { … } }`). A body that is
-// not items (a DSL, a `static ref`) falls back to rules (1)-(4) unchanged and defines nothing. A `macro_rules!` definition is
-// never an invocation, so its transcriber's items (`$name` templates) define nothing and make no edge.
+// into an `impl` or `trait` body through the macro is that type's method; one written into a `mod` body is a `fn` of that module
+// (the tags query names a `fn` written straight into a `mod` body a method: the macro's reading is the one Rust means). The same
+// holds for a macro nested in the items, and for the `{ … }` groups rule (4) tries in such an invocation
+// (`cfg_if! { if #[cfg( unix )] { … } else { … } }`, `cfg_metrics_variant! { stable: { … }, unstable: { … } }`), except a
+// function's body (a group after a `fn` in its piece: a DSL's `fn f() -> u32 { … }`), which is read by rules (1)-(4) alone. An arm body (the tokens after a top-level `=>`, as in
+// `router! { GET "/u" => { fn list() { … } } }`) is an expression, never items: it is read by rules (1)-(4) alone. A body that is
+// not items (a DSL, a `static ref`) falls back to rules (1)-(4) unchanged and defines nothing, so where the items parse fails
+// the rows are byte-for-byte what they were before ITEMS. Where it succeeds the fragment's relation rows (an `impl Trait for T`
+// base, a field's type) are kept with its definitions, as they are for the same items written outside a macro. A
+// `macro_rules!` definition is never an invocation, so its transcriber's items (`$name` templates) define nothing and make no
+// edge.
+//
+// CFG TWINS ARE ONE DEFINITION (test/rustmacroitemscheck.sh T arms). Rust refuses two items of one name in one scope unless a
+// `cfg` keeps all but one out of every build, and that is exactly the `cfg_x! { fn f … }` / `cfg_not_x! { fn f … }` pair (or a
+// `#[cfg( x )] fn f` beside `cfg_not_x! { fn f }`, or a `cfg_if!`'s two arms). A definition a macro body writes under the name,
+// scope and kind of one this file already defines (outside a macro, or in an earlier macro body) is that definition's twin: it
+// is not added, so a call to the name stays the one resolved edge it was, never a two-way split. The first one in the file
+// stands for both; the twin's calls are kept and belong to the file, as every call in a macro body did before ITEMS. Stated
+// cost: two impls of one type in one file each writing a same-named method through macros (`impl Display` and `impl Debug`,
+// each `fmt`) keep the first `fmt` only, which is no fewer than before ITEMS. Two plain `#[cfg]` twins written outside any
+// macro are untouched: they are two definitions in the index as before.
 //
 // HONESTY. A re-read reference is an ordinary Call or Macro reference: the resolver proves it, declines it or binds it
 // by name exactly as it would outside a macro. No binding or import is taken from a fragment, and no definition outside
@@ -59,7 +76,8 @@
 // do anything with its tokens, which is why rule (2) demands a whole clean parse before a single call is believed. An item
 // read from a macro body is indexed as written: whether the macro emits it (a `cfg_*!` gate's feature, say) is not decided.
 //
-// COST. Only a token tree that holds a `(` is parsed (no call can be written without one). The fragment parse reads
+// COST. Only a token tree that holds a `(` is parsed by rules (1)-(4) (no call can be written without one); an item-position
+// `{ … }` body up to kMacroItemsMaxBytes is parsed as items whatever it holds. The fragment parse reads
 // the source bytes in place through an included range: no copy of the file is made. A parse whose every branch holds
 // an error is cancelled (macroArgParseIsHopeless), so tokens that are not Rust are not error-recovered. Nesting past kMacroArgNestingDepth
 // is not followed and the file is disclosed extract-partial.
@@ -72,6 +90,11 @@ namespace
 // How deep a re-read follows macro invocations inside macro arguments, and `{ … }` groups inside a rejected token tree.
 // Each level parses a strict sub-range of the one above it, so the work on a file is at most this many times its bytes.
 constexpr std::uint32_t kMacroArgNestingDepth = 16;
+
+// ITEMS: the largest macro body (bytes between its braces) read as items. A body that is almost items but not quite (a DSL
+// whose last line is not Rust) parses to its end before it fails, and rules (1)-(4) then parse it again; above this size the
+// body takes rules (1)-(4) alone, as it did before ITEMS (its items stay unindexed, its calls are read as before).
+constexpr std::uint32_t kMacroItemsMaxBytes = 256u * 1024u;
 
 enum class MacroArgPolicy : std::uint8_t
 {
@@ -525,7 +548,8 @@ inline bool rereadMacroArgSpan( MacroArgPass& pass, const MacroArgSpan& span, Ma
 // parse holds no error and no missing token (its definitions are in pass.itemDefs, its calls in pass.refs).
 inline bool rereadMacroItems( MacroArgPass& pass, const MacroArgSpan& group, std::uint32_t depth )
 {
-    if( group.endByte < group.startByte + 3u || group.endPoint.column == 0 )   // `{}`: no items; a closing brace always ends past column 0
+    if( group.endByte < group.startByte + 3u || group.endPoint.column == 0   // `{}`: no items; a closing brace always ends past column 0
+     || group.endByte - group.startByte - 2u > kMacroItemsMaxBytes )
     {
         return false;
     }
@@ -587,14 +611,60 @@ inline bool isMacroArgBlockGroup( TSNode node, std::string_view src ) noexcept
     return kindIs( ts_node_type( node ), "token_tree" ) && src[ ts_node_start_byte( node ) ] == '{';
 }
 
-// The `{ … }` groups among the direct children [first, stop) of a rejected token tree, each tried as a block.
-inline void rereadMacroArgBlocks( MacroArgPass& pass, std::span<const TSNode> children, std::size_t first, std::size_t stop, std::uint32_t depth )
+// ITEMS: while a group that is not at item position is re-read (an arm body, a DSL's function body), the invocation's item place
+// is set aside.
+class MacroItemsOffScope
 {
-    for( std::size_t index = first; index < stop; ++index )
+public:
+    explicit MacroItemsOffScope( MacroArgPass& pass ) noexcept : pass_( pass ), items_( pass.items ) { pass.items = nullptr; }
+    ~MacroItemsOffScope() { pass_.items = items_; }
+    MacroItemsOffScope( const MacroItemsOffScope& )            = delete;
+    MacroItemsOffScope& operator=( const MacroItemsOffScope& ) = delete;
+
+private:
+    MacroArgPass&         pass_;
+    const MacroItemPlace* items_;
+};
+
+// ITEMS: a rule-(4) `{ … }` group is a function's body, not items, when a `fn` stands between it and the previous `{ … }` group
+// of its piece (a DSL's `fn f0( x: u32 ) -> u32 { … }`). Every other group may hold items: `cfg_if!`'s `#[cfg( unix )] { … }`,
+// a labelled variant's `stable: { … }`, an `impl<> Waiter { … }` a generator macro rewrites.
+inline bool isMacroFnBodyGroupAt( std::span<const TSNode> piece, std::size_t index, std::string_view src ) noexcept
+{
+    for( std::size_t at = index; at > 0; --at )
     {
-        if( isMacroArgBlockGroup( children[ index ], pass.src ) )
+        const TSNode before = piece[ at - 1 ];
+        if( isMacroArgBlockGroup( before, src ) )
         {
-            rereadMacroArgGroup( pass, children[ index ], depth );
+            return false;
+        }
+        if( nodeTextOf( before, src ) == "fn" )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The `{ … }` groups among one piece of a rejected token tree's direct children, each tried as a block. A group that opens a piece
+// right after a top-level `=>` (`afterArrow`) is an arm body, and one after a `fn` (isMacroFnBodyGroupAt) a function's body:
+// neither is read as items.
+inline void rereadMacroArgBlocks( MacroArgPass& pass, std::span<const TSNode> piece, std::uint32_t depth, bool afterArrow )
+{
+    for( std::size_t index = 0; index < piece.size(); ++index )
+    {
+        if( !isMacroArgBlockGroup( piece[ index ], pass.src ) )
+        {
+            continue;
+        }
+        if( pass.items != nullptr && ( ( afterArrow && index == 0 ) || isMacroFnBodyGroupAt( piece, index, pass.src ) ) )
+        {
+            const MacroItemsOffScope body( pass );
+            rereadMacroArgGroup( pass, piece[ index ], depth );
+        }
+        else
+        {
+            rereadMacroArgGroup( pass, piece[ index ], depth );
         }
     }
 }
@@ -607,12 +677,13 @@ inline void rereadMacroArm( MacroArgPass& pass, std::span<const TSNode> children
     {
         return;
     }
+    const MacroItemsOffScope armBody( pass );
     const MacroArgSpan span{ ts_node_start_byte( children[ first ] ), ts_node_start_byte( children[ stop ] ), ts_node_start_point( children[ first ] ),
                              ts_node_start_point( children[ stop ] ) };
     const bool holdsCall = pass.src.substr( span.startByte, span.endByte - span.startByte ).find( '(' ) != std::string_view::npos;
     if( holdsCall && !rereadMacroArgSpan( pass, span, MacroArgShape::Expression, depth ) )
     {
-        rereadMacroArgBlocks( pass, children, first, stop, depth );
+        rereadMacroArgBlocks( pass, children.subspan( first, stop - first ), depth, false );
     }
 }
 
@@ -642,7 +713,7 @@ inline void rereadRejectedMacroArgGroup( MacroArgPass& pass, TSNode tokenTree, s
         }
         else
         {
-            rereadMacroArgBlocks( pass, children, pieceFirst, index, depth );
+            rereadMacroArgBlocks( pass, std::span<const TSNode>( children ).subspan( pieceFirst, index - pieceFirst ), depth, isAfterArrow );
         }
         pieceFirst   = index + 1;
         isAfterArrow = isArrow;
@@ -751,6 +822,39 @@ struct MacroArgRows
     std::vector<RawDef>& defs;
 };
 
+// CFG TWINS (header): what makes two definitions one item of the file — the name, the owner scope, the enclosing function (a
+// function-local item) and the kind, where a `fn` and a method are one kind (the tags query and the macro read may name the same
+// `fn` differently: a `mod` body's).
+inline std::string macroItemTwinKey( const RawDef& def )
+{
+    const bool  callable = def.kind == SymKind::Function || def.kind == SymKind::Method;
+    std::string key      = std::to_string( callable ? -1 : int( def.kind ) );
+    key += '\x1f';
+    key += std::to_string( def.fnScopeStart );
+    key += '\x1f';
+    key += def.scope;
+    key += '\x1f';
+    key += def.name;
+    return key;
+}
+
+// CFG TWINS: drop each macro-body definition `fileDefs` (the file's own tags rows) or an earlier macro-body definition already
+// defines.
+inline void dropMacroItemTwins( std::span<const RawDef> fileDefs, std::vector<RawDef>& itemDefs )
+{
+    if( itemDefs.empty() )
+    {
+        return;
+    }
+    HashSet<std::string> defined;
+    defined.reserve( fileDefs.size() + itemDefs.size() );
+    for( const RawDef& def : fileDefs )
+    {
+        defined.insert( macroItemTwinKey( def ) );
+    }
+    std::erase_if( itemDefs, [ & ]( const RawDef& def ) { return !defined.insert( macroItemTwinKey( def ) ).second; } );
+}
+
 /// RUST-MACRO-ARGS, right after one file's tags pass: append the calls written inside the arguments of the macro
 /// invocations that pass recorded, and (ITEMS) the definitions written in an item-position macro body to `rows.defs`. Its rows are
 /// the trailing rows of `rows.refs` that carry this file's id. A language without `name!` macros costs one test; a file without
@@ -782,6 +886,7 @@ inline void rereadMacroArguments( MacroArgScratch& work, TSQueryCursor* cursor, 
             rereadMacroInvocation( pass, invocation, site.policy, 0 );
         } );
     }
+    dropMacroItemTwins( file.defs, itemDefs );
     rows.defs.insert( rows.defs.end(), std::make_move_iterator( itemDefs.begin() ), std::make_move_iterator( itemDefs.end() ) );
 }
 
