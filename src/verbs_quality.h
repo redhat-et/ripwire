@@ -3166,6 +3166,7 @@ QdPartition applyScopeAndAcks( const rw::quality::Scope& scope, DeltaBasis& basi
     // than the whole tree's (partitionByScope owns the rest of the rule).
     out.scopedOutGating = partitionByScope( scope, regs, out.outOfScope, acks );
     out.ackedCount      = quality::applyAckRatchet( regs, acks );
+    quality::coupling_kind::foldCounts( regs, &out.outOfScope, basis.notes.coupling );   // COUPLING-NARROW-A: counts after scope + acks
     return out;
 }
 
