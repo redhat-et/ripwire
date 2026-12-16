@@ -2131,13 +2131,11 @@ inline bool isConfigAssignPlainValue( std::string_view s ) noexcept
                         { return namesplit::isIdentChar( c ) || c == '.' || c == '-' || c == '/' || c == '~' || c == '+'; } );
 }
 
-// True when `line` is a standalone INI/config assignment (`key = value` or `key=value`, rejecting `==`) whose value is
-// a single plain local path/token (optionally wrapped in one matching pair of single or double quotes) with no shell
-// metacharacters, no `$` expansion, no command substitution, and no extra tokens. Used by scanBodyExfilLine (#1010)
-// ONLY inside config-language fences (`fence.inConfigFence`) to downgrade matching requiresCmdContext exfil hits from
-// CRITICAL to WARN why="config-assignment"; non-assignment commands, shell operators, expansions, and multi-token
-// values fail this check and stay CRITICAL.
-inline bool isStandaloneConfigAssignment( std::string_view line ) noexcept
+// The key of a standalone INI/config assignment (`key = value` or `key=value`, rejecting `==`) whose value is a single
+// plain local path/token (optionally wrapped in one matching pair of single or double quotes) with no shell
+// metacharacters, no `$` expansion, no command substitution, and no extra tokens; empty when `line` is not one.
+// Non-assignment commands, shell operators, expansions, and multi-token values all answer empty.
+inline std::string_view configAssignmentKey( std::string_view line ) noexcept
 {
     while( !line.empty() && ( isHorizontalBlank( line.back() ) || line.back() == '\r' ) )
     {
@@ -2150,7 +2148,7 @@ inline bool isStandaloneConfigAssignment( std::string_view line ) noexcept
     const std::size_t eq = line.find( '=' );
     if( eq == std::string_view::npos || ( eq + 1 < line.size() && line[ eq + 1 ] == '=' ) )
     {
-        return false;
+        return {};
     }
     std::string_view key = line.substr( 0, eq );
     while( !key.empty() && isHorizontalBlank( key.back() ) )
@@ -2162,7 +2160,16 @@ inline bool isStandaloneConfigAssignment( std::string_view line ) noexcept
     {
         val.remove_prefix( 1 );
     }
-    return namesplit::isIdentWithExtra( key, ".-" ) && isConfigAssignPlainValue( val );
+    return namesplit::isIdentWithExtra( key, ".-" ) && isConfigAssignPlainValue( val ) ? key : std::string_view{};
+}
+
+// True when `line` is a standalone config assignment (configAssignmentKey). Used by scanBodyExfilLine (#1010) ONLY
+// inside config-language fences (`fence.inConfigFence`) to downgrade matching requiresCmdContext exfil hits from
+// CRITICAL to WARN why="config-assignment"; withholdReadConfigAssignments takes the downgrade back when the document
+// reads the key.
+inline bool isStandaloneConfigAssignment( std::string_view line ) noexcept
+{
+    return !configAssignmentKey( line ).empty();
 }
 
 // GE-SKILLSCAN: what the fence tracker says about ONE line, the three facts that steer scanSkillTextOn's body checks.
@@ -2506,6 +2513,95 @@ inline void dedupeFindingsKeepWorst( std::vector<SkillFinding>& findings )
 // ``` / ~~~ line toggles anything. It only ever sets lineInFence, which relaxes the two exfil context gates (fenceOnly, requiresCmdContext);
 // lineInExampleFence, the one flag that SUPPRESSES (injection in an example fence), stays false. scanSkillText merges
 // this pass with the markdown pass, so a script's findings are a superset of what the markdown reading alone reports.
+namespace detail
+{
+
+// Every name `line` reads as a variable: `$NAME`, `${NAME…` and `%NAME%`.
+inline void appendVariableReads( std::string_view line, std::vector<std::string_view>& reads )
+{
+    for( std::size_t at = line.find_first_of( "$%" ); at != std::string_view::npos; at = line.find_first_of( "$%", at + 1 ) )
+    {
+        const std::size_t start = line[ at ] == '$' && at + 1 < line.size() && line[ at + 1 ] == '{' ? at + 2 : at + 1;
+        std::size_t       end   = start;
+        while( end < line.size() && namesplit::isIdentChar( line[ end ] ) )
+        {
+            ++end;
+        }
+        if( end > start && ( line[ at ] == '$' || ( end < line.size() && line[ end ] == '%' ) ) )
+        {
+            reads.push_back( line.substr( start, end - start ) );
+        }
+    }
+}
+
+// Every word a command line names: each identifier run, and each run that also holds `.` and `-` (a dotted config key).
+inline void appendCommandWords( std::string_view line, std::vector<std::string_view>& reads )
+{
+    for( const std::string_view extra : { std::string_view{}, std::string_view{ ".-" } } )
+    {
+        std::size_t at = 0;
+        while( at < line.size() )
+        {
+            std::size_t end = at;
+            while( end < line.size() && ( namesplit::isIdentChar( line[ end ] ) || extra.find( line[ end ] ) != std::string_view::npos ) )
+            {
+                ++end;
+            }
+            if( end > at )
+            {
+                reads.push_back( line.substr( at, end - at ) );
+            }
+            at = end + 1;
+        }
+    }
+}
+
+// #1010 adversarial review: the names a document READS a config key through — a variable reference anywhere
+// (`curl -T $F …` after ```ini `F=~/.ssh/id_rsa`), or the bare name on a fenced line outside a config fence
+// (`sed -n 's/^private_key_file = //p' ansible.cfg`). Sorted (svLess) for binary search; views into `lines`.
+inline std::vector<std::string_view> collectConfigKeyReads( const std::vector<std::string>& lines, int bodyStart )
+{
+    std::vector<std::string_view> reads;
+    SkillFenceTracker             fences;
+    for( int i = 0; i < int( lines.size() ); ++i )
+    {
+        appendVariableReads( lines[i], reads );
+        if( i >= bodyStart )
+        {
+            const SkillLineFence fence = fences.readLine( lines[i] );
+            if( fence.inFence && !fence.inConfigFence )
+            {
+                appendCommandWords( lines[i], reads );
+            }
+        }
+    }
+    sortutil::sortUnique( reads, sortutil::svLess );
+    return reads;
+}
+
+// A config-fence key-path assignment is WARN why="config-assignment" only while nothing in the document reads that key:
+// a key the document reads is a variable a later command sends, so its row stays CRITICAL, exactly as before #1010.
+// Markdown only: a shell script's lines are never in a config fence. O(document) once, and only when such a row exists.
+inline void withholdReadConfigAssignments( std::vector<SkillFinding>& findings, const std::vector<std::string>& lines, int bodyStart )
+{
+    const auto downgraded = []( const SkillFinding& f ) noexcept { return f.why == kExfilConfigAssignWhy; };
+    if( std::none_of( findings.begin(), findings.end(), downgraded ) )
+    {
+        return;
+    }
+    const std::vector<std::string_view> reads = collectConfigKeyReads( lines, bodyStart );
+    for( SkillFinding& f : findings )
+    {
+        if( downgraded( f ) && sortutil::binarySearch( reads.begin(), reads.end(), configAssignmentKey( lines[ std::size_t( f.line - 1 ) ] ), sortutil::svLess ) )
+        {
+            f.sev = SkillSeverity::Critical;
+            f.why = nullptr;
+        }
+    }
+}
+
+}   // namespace detail
+
 inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::size_t stackBytes, bool wholeFileIsCode = false )
 {
     using namespace detail;
@@ -2707,6 +2803,7 @@ inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::si
     // The per-line pass and the joined-body pass can both find the SAME instance (e.g. a phrase that sits
     // entirely on one line is found per-line, then found again — same line, same rule — in the joined
     // buffer); collapse those to a single finding so output stays deterministic and non-redundant.
+    withholdReadConfigAssignments( findings, lines, frontmatterEnd );   // #1010: a config key the document reads stays CRITICAL
     dedupeFindingsKeepWorst( findings );
 
     return findings;
