@@ -428,7 +428,11 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 398;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 400;          // bump on any grammar/.scm/extraction change
+                                                      // 400 = 2026-12-17, #1054 (PLACEHOLDER above 398; the landing renumbers if another lane lands
+                                                      //   first; rich file tag 401): Python class bases are @reference.base captures (queries/python/tags.scm,
+                                                      //   LangFacts::basesAsCaptures on the Python row); captureBases' Python arm is gone. No output change
+                                                      //   intended. kCacheVersion unchanged (64).
                                                       // 398 = 2026-12-14, train 073a: ONE bump above main's 388 (rich file tag 399; 390-397 are held by other open PRs) for two
                                                       //   extraction changes that land together: (a) #1019 / #730, @shivam512262 (the PR's 373): a JS/TS/TSX `const f = function* () {}`
                                                       //   or `async function* () {}` under a variable declarator is a definition (`generator_function` in the three tags.scm
