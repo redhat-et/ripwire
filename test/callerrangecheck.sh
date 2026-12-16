@@ -32,7 +32,7 @@ command -v xmllint >/dev/null 2>&1 || { echo "callerrangecheck: xmllint required
 WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "callerrangecheck: BIN=$BIN"
 cd "$ROOT" || exit 2
-unset RIPWIRE_NO_CALLER_RANGE
+unset RIPWIRE_NO_CALLER_RANGE RIPWIRE_USES_GROUP   # flat rows: grouping (in= for in_id=, merged sites) is usesgroupcheck.sh's
 
 mkdir -p "$WORK/fx"
 python3 - "$WORK/fx" "$WORK/truth.json" <<'PY'

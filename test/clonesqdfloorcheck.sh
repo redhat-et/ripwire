@@ -108,7 +108,7 @@ for s in halfOf splitTwo; do
     "$BIN" "$d" --defs="$s" 2>/dev/null | grep -q "$s" && seen=$(( seen + 1 ))
 done
 if [ "$seen" = 2 ]; then ok "(c) premise: --defs sees both tiny symbols ($seen/2)"; else no "(c) premise: --defs saw $seen/2 tiny symbols"; fi
-if grep -q '<r kind="duplication"' "$TMP/tiny.qd" || [ "$trc" = 2 ]; then no "(c) qd flags a below-floor pair (exit $trc)"
+if grep -q '<r kind="duplication"' "$TMP/tiny.qd" || [ "$trc" != 0 ]; then no "(c) qd flags a below-floor pair or did not answer (exit $trc)"
 else ok "(c) qd silent below the floor (exit $trc)"; fi
 tg="$( attr "$TMP/tiny.cl" clones groups )"
 if [ "${tg:-x}" = 0 ]; then ok "(c) --clones silent below the floor (groups=0)"; else no "(c) --clones groups=\"${tg:-?}\" below the floor"; fi
