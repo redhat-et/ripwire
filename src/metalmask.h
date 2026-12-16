@@ -36,11 +36,17 @@
 //              `{` (`FOR_UNROLL (short i = 0; i < n; ++i) {`): a macro that IS a `for`. Written as `for` + spaces:
 //              blanking the name leaves a header no grammar reads, and blanking the header loses the references in it.
 //
-// WHICH FILE IS A METAL SOURCE. `.metal` always. A `.h` only on evidence in its own bytes (never its path): one of the
-// kMetalMarkers spellings, or at least kMinQualifierEvidence address-space qualifiers written next to `const` or a
-// builtin scalar type (`device const`, `constant float`) or trailing a parameter list (`) thread {`) — a header of Metal helper functions carries no include and
-// no attribute, only those (llama.cpp's kernels/dequantize.h: 193 of them, zero markers). A C++ header is refused by
-// that test; one that passed it by accident still has to parse with strictly fewer error bytes to change anything.
+// WHICH FILE IS A METAL SOURCE. `.metal` always. A `.h` only on METAL-ONLY evidence in its own bytes (never its path): one
+// of the kMetalMarkers spellings (`<metal_stdlib>`, `using namespace metal`, `[[kernel]]`, `[[buffer(`, …). Address-space
+// words alone are no evidence (review e1 G2): `constant`, `thread` and `device` are ordinary C++ names too (an OpenCL-style
+// header with `constant int kA = 1;` and a `struct thread` was masked, and `thread worker(…)` lost its type use). The
+// cost is a header of Metal helpers with no include and no attribute (llama.cpp kernels/dequantize.h): it keeps its first
+// parse (metalcheck M4 pins that gap).
+//
+// NO CALL IS LOST TO A MASK. The file-level rule (strictly fewer error bytes) is not enough on its own: a mask can make its
+// own region worse while the file improves. ingest_sidecap.h parseMaskedKeepingMetalRegions drops the Metal spans on the
+// lines of any error region the first parse did not have (metalcheck M9), and isSpecifierMacro refuses the cv-qualifier
+// shape that produced one (`ACC_TYPE const x = f();`).
 
 #include "infra/tablelookup.h"   // rw::isOneOf — membership in a small constexpr table
 #include "langfacts.h"            // kApiMetalEntryWords / kApiMetalFiles — the ONE list of Metal stage words and source extensions
@@ -76,12 +82,10 @@ struct MaskSpan
 struct MetalMask
 {
     std::vector<MaskSpan> spans;
-    std::uint32_t         qualifierEvidence = 0;   // address-space qualifiers next to `const` or a builtin scalar type, or trailing a parameter list
 };
 
 inline constexpr std::string_view kMetalExt             = kApiMetalFiles[0];   // `.metal`: the API-surface row's own scope (langfacts.h)
 inline constexpr std::string_view kHeaderExt            = ".h";
-inline constexpr std::uint32_t    kMinQualifierEvidence = 2;
 inline constexpr std::string_view kForKeyword           = "for";
 inline constexpr std::string_view kInlineKeyword        = "inline";
 inline constexpr std::size_t      kMinSpecifierMacroLength = kInlineKeyword.size();   // `inline` is written over it; also never a template parameter
@@ -91,12 +95,29 @@ inline constexpr const auto&                     kStageQualifiers = kApiMetalEnt
 inline constexpr std::array<std::string_view, 7> kAddressSpaces   = { "device", "constant", "threadgroup", "thread", "threadgroup_imageblock", "ray_data",
                                                                        "object_data" };
 inline constexpr std::array<std::string_view, 6> kDeclQualifiers  = { "const", "static", "volatile", "constexpr", "inline", "typedef" };
-inline constexpr std::array<std::string_view, 16> kScalarTypes    = { "const", "char",   "uchar",  "short",   "ushort",   "int",      "uint",     "long",
-                                                                       "float", "half",   "bool",   "void",    "int32_t",  "uint32_t", "uint8_t",  "int64_t" };
+inline constexpr std::array<std::string_view, 2>  kCvQualifiers   = { "const", "volatile" };   // after a type macro: the macro IS the type
+
+// Does `at` sit after a `//` on its own line? A marker named in a line comment is prose about Metal, not Metal.
+inline bool isInLineComment( std::string_view bytes, std::size_t at ) noexcept
+{
+    const std::string_view before  = bytes.substr( 0, at );
+    const std::size_t      comment = before.rfind( "//" );   // the nearest // before the marker
+    return comment != std::string_view::npos && before.find( '\n', comment ) == std::string_view::npos;   // and no line break since
+}
 
 inline bool hasMetalMarker( std::string_view bytes ) noexcept
 {
-    return std::any_of( kMetalMarkers.begin(), kMetalMarkers.end(), [ & ]( std::string_view marker ) { return bytes.find( marker ) != std::string_view::npos; } );
+    return std::any_of( kMetalMarkers.begin(), kMetalMarkers.end(), [ & ]( std::string_view marker )
+                        {
+                            for( std::size_t at = bytes.find( marker ); at != std::string_view::npos; at = bytes.find( marker, at + 1 ) )
+                            {
+                                if( !isInLineComment( bytes, at ) )
+                                {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        } );
 }
 
 // What the scanner remembers of the token before the cursor.
@@ -243,9 +264,10 @@ inline bool isSpecifierMacro( std::string_view word, const PrevToken& prev, cons
     {
         return false;
     }
-    if( next.kind != macroreparse::TokenKind::Ident || wordOf( afterNext.src, next ) == "for" )
+    const std::string_view nextWord = wordOf( afterNext.src, next );
+    if( next.kind != macroreparse::TokenKind::Ident || nextWord == "for" || isOneOf( nextWord, kCvQualifiers ) )
     {
-        return false;
+        return false;   // `ACC_TYPE const x = f();`: a type macro and its cv-qualifier, not a specifier (review e1 G1)
     }
     const macroreparse::Token second = macroreparse::nextToken( afterNext );
     if( second.kind == macroreparse::TokenKind::Ident || macroreparse::isPunct( second, '<' ) || macroreparse::startsWith( afterNext.src, second.start, "::" ) )
@@ -256,8 +278,7 @@ inline bool isSpecifierMacro( std::string_view word, const PrevToken& prev, cons
 }
 
 // One identifier token: the span it earns (endByte 0 = none).
-inline MaskSpan classifyWord( const macroreparse::Lexer& after, const macroreparse::Token& t, std::string_view word, const PrevToken& prev,
-                              std::uint32_t& qualifierEvidence )
+inline MaskSpan classifyWord( const macroreparse::Lexer& after, const macroreparse::Token& t, std::string_view word, const PrevToken& prev )
 {
     macroreparse::Lexer             look = after;
     const macroreparse::Token next     = macroreparse::nextToken( look );
@@ -268,9 +289,6 @@ inline MaskSpan classifyWord( const macroreparse::Lexer& after, const macrorepar
         {
             return {};
         }
-        const bool isBesideConst = prev.kind == macroreparse::TokenKind::Ident && prev.word == "const";
-        const bool isEvidence    = nextWord.empty() ? trailsParameterList( prev, next ) : ( isBesideConst || isOneOf( nextWord, kScalarTypes ) );
-        qualifierEvidence += isEvidence ? 1u : 0u;
         return { t.start, t.end, MaskWrite::Blank };
     }
     if( isOneOf( word, kStageQualifiers ) )
@@ -297,11 +315,10 @@ inline MaskSpan classifyWord( const macroreparse::Lexer& after, const macrorepar
     return headerEnd != 0 ? MaskSpan{ t.start, t.end, MaskWrite::For } : MaskSpan{};
 }
 
-/// Every span of `src` the mask would write, in source order, plus the evidence a header is judged by.
+/// Every span of `src` the mask would write, in source order.
 inline void findMetalMask( std::string_view src, MetalMask& out )
 {
     out.spans.clear();
-    out.qualifierEvidence = 0;
     macroreparse::Lexer lx{ src };
     PrevToken           prev;
     for( macroreparse::Token t = macroreparse::nextToken( lx ); t.kind != macroreparse::TokenKind::End; t = macroreparse::nextToken( lx ) )
@@ -317,7 +334,7 @@ inline void findMetalMask( std::string_view src, MetalMask& out )
         }
         else if( !word.empty() )
         {
-            span = classifyWord( lx, t, word, prev, out.qualifierEvidence );
+            span = classifyWord( lx, t, word, prev );
         }
         if( span.endByte != 0 )
         {
@@ -340,7 +357,7 @@ inline bool isMetalSource( std::string_view ext, std::string_view bytes, const M
     {
         return true;
     }
-    return ext == kHeaderExt && !mask.spans.empty() && ( mask.qualifierEvidence >= kMinQualifierEvidence || hasMetalMarker( bytes ) );
+    return ext == kHeaderExt && !mask.spans.empty() && hasMetalMarker( bytes );   // Metal-ONLY evidence (see the head note)
 }
 
 /// Write `spans` into `copy` (the same-length re-parse copy of the source): spaces, with the span's keyword over its

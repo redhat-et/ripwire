@@ -1832,6 +1832,111 @@ inline void findMetalLayerSpans( const LangEntry& le, std::string_view bytes, Me
     }
 }
 
+// THE METAL REGION RULE (review e1 G1). The adoption rule below compares error bytes over the WHOLE file, so a copy can be
+// kept in which one Metal span made its own region worse: `ACC_TYPE const scale = helper(2.0f);` masked to
+// `inline const scale = …` is an ERROR the first parse never had, and the call inside it is lost while the file improves.
+// A Metal span may therefore never open a NEW error region — an ERROR/MISSING range of the masked parse that no error range
+// of the first parse covers. The Metal spans on the lines of such a region are dropped and the copy re-parsed (at most
+// kMetalRegionPasses times); spans still beside a new region after that are all dropped. Files with no Metal span parse
+// exactly once, as before.
+struct ErrorRange
+{
+    std::uint32_t startByte = 0;
+    std::uint32_t endByte   = 0;   // == startByte for a MISSING node
+};
+inline constexpr int kMetalRegionPasses = 2;
+
+// The top-most ERROR and MISSING ranges of a parse (measureFileHealth's walk, keeping the ranges instead of a sum).
+inline std::vector<ErrorRange> topErrorRanges( TSNode root )
+{
+    std::vector<ErrorRange> out;
+    if( !ts_node_has_error( root ) )
+    {
+        return out;
+    }
+    std::vector<TSNode> stack{ root };
+    ChildCursor         cursor( root );
+    while( !stack.empty() )
+    {
+        const TSNode n = stack.back();
+        stack.pop_back();
+        if( ts_node_is_error( n ) || ts_node_is_missing( n ) )
+        {
+            out.push_back( { ts_node_start_byte( n ), ts_node_end_byte( n ) } );
+            continue;
+        }
+        forEachChild( n, cursor.cur, [ &stack ]( TSNode c )
+        {
+            if( ts_node_has_error( c ) || ts_node_is_missing( c ) )
+            {
+                stack.push_back( c );
+            }
+            return true;
+        } );
+    }
+    return out;
+}
+
+inline bool isCoveredByFirstErrors( const ErrorRange& r, std::span<const ErrorRange> firstErrors ) noexcept
+{
+    return std::ranges::any_of( firstErrors, [ & ]( const ErrorRange& f ) { return f.startByte <= r.startByte && r.endByte <= f.endByte; } );
+}
+
+// Drop the Metal spans that start on a line of a NEW error region of `masked`; returns how many were dropped.
+inline std::size_t dropMetalSpansBesideNewErrors( std::string_view bytes, std::span<const ErrorRange> firstErrors, TSNode masked,
+                                                  std::vector<metalmask::MaskSpan>& spans )
+{
+    const std::size_t before = spans.size();
+    for( const ErrorRange& r : topErrorRanges( masked ) )
+    {
+        if( isCoveredByFirstErrors( r, firstErrors ) )
+        {
+            continue;
+        }
+        const std::size_t   lineBreakBefore = r.startByte == 0 ? std::string_view::npos : bytes.rfind( '\n', r.startByte - 1 );
+        const std::uint32_t lineStart       = lineBreakBefore == std::string_view::npos ? 0u : std::uint32_t( lineBreakBefore + 1 );
+        const std::size_t   lineBreakAfter  = bytes.find( '\n', r.endByte );
+        const std::uint32_t lineEnd         = lineBreakAfter == std::string_view::npos ? std::uint32_t( bytes.size() ) : std::uint32_t( lineBreakAfter );
+        std::erase_if( spans, [ & ]( const metalmask::MaskSpan& span ) { return span.startByte >= lineStart && span.startByte <= lineEnd; } );
+    }
+    return before - spans.size();
+}
+
+// The re-parse under the Metal region rule: the class-head macros, the member-macro spans and the Metal spans masked in one
+// same-length copy and parsed. A Metal span beside an error region the first parse did not have is dropped and the copy
+// re-parsed, at most kMetalRegionPasses times, then every Metal span goes. Null when no span is left to re-parse with.
+inline TreeGuard parseMaskedKeepingMetalRegions( TSParser* parser, std::string_view bytes, TSNode firstRoot, MemberMacroReparse& work )
+{
+    std::vector<ErrorRange> firstErrors;   // the first parse's error regions, read once a Metal span is in play
+    for( int pass = 0;; ++pass )
+    {
+        macroreparse::blankInvocations( bytes, work.headSpans, work.blanked );   // the class-head macros (none outside C-family)
+        macroreparse::blankSpansInPlace( work.blanked, work.spans );
+        metalmask::applyMask( work.metal.spans, work.blanked );   // the Metal layer's spans, in the same copy
+        TreeGuard second( parseTree( parser, work.blanked ) );
+        if( second.get() == nullptr || work.metal.spans.empty() )
+        {
+            return second;
+        }
+        if( pass == 0 )
+        {
+            firstErrors = topErrorRanges( firstRoot );
+        }
+        if( dropMetalSpansBesideNewErrors( bytes, firstErrors, ts_tree_root_node( second.get() ), work.metal.spans ) == 0 )
+        {
+            return second;   // no new error region beside a Metal span
+        }
+        if( pass + 1 >= kMetalRegionPasses )
+        {
+            work.metal.spans.clear();   // still beside a new region: no Metal span at all
+        }
+        if( work.spans.empty() && work.metal.spans.empty() )
+        {
+            return TreeGuard( nullptr );
+        }
+    }
+}
+
 // §L1 health of the parse this file's symbols will come from. For a C-family file whose FIRST parse holds error bytes,
 // try the re-parse with its semicolon-less member macro invocations blanked (for a Rust file: its precise-capturing
 // `use<..>` bounds, src/rustusebounds.h, counted in useBoundsBlanked instead), and swap `tree` for it only when
@@ -1870,10 +1975,7 @@ inline FileHealth measureHealthAdoptingMemberMacroReparse( TSParser* parser, con
         return first;
     }
     PROFILE_SCOPE_DESCRIBE( "ingest/extractFile: blank-and-re-parse" );
-    macroreparse::blankInvocations( bytes, work.headSpans, work.blanked );   // the class-head macros (none outside C-family)
-    macroreparse::blankSpansInPlace( work.blanked, work.spans );
-    metalmask::applyMask( work.metal.spans, work.blanked );   // the Metal layer's spans, in the same copy
-    TreeGuard  second( parseTree( parser, work.blanked ) );
+    TreeGuard  second = parseMaskedKeepingMetalRegions( parser, bytes, ts_tree_root_node( tree.get() ), work );
     FileHealth reparsed = second.get() != nullptr ? measureFileHealth( ts_tree_root_node( second.get() ), bytes ) : first;
     if( second.get() == nullptr || !macroreparse::adoptsReparse( first.errBytes, reparsed.errBytes ) )
     {

@@ -188,16 +188,21 @@ fi
 #            macro's header (mm_loop_bound), which blanking the header would have lost
 #       (M3) KNOWN-GAP (fails on the improvement): an explicit-instantiation line (both spellings) parses clean but is
 #            not a use site of the template it instantiates — the extractor records no use for that declarator, in C++ too
-#       (M4) a .h with no Metal include and no attribute is a Metal source on its qualifiers alone
+#       (M4) a .h is a Metal source only on Metal-ONLY evidence (marked.h: `using namespace metal`); KNOWN-GAP: helpers.h,
+#            qualifiers alone with no include or attribute, keeps its first parse (review e1 G2: `constant`/`thread` words
+#            are C++ identifiers too, so they are no evidence)
 #       (M5) CONTROL: a C++ header using device/thread/kernel/vertex/fragment as ordinary names keeps its first parse
 #       (M6) definitions unchanged: every definition is present, bodies are verbatim, no MSL keyword became a symbol
 #       (M7) cold == cold, warm == cold
 #       (M8) references RECOVERED (zero before): a type behind `thread`, the typedef an explicit instantiation names
+#       (M9) review e1 G1: no mask may lose a call the first parse had (region.metal: `MM_ACC_TYPE const scale = f(…)`)
+#       (M10) review e1 G2: control/shared.h (C++ `struct thread`, two `constant int/float` lines, first parse erroneous)
+#            keeps its first parse and `thread worker(…)` stays a use of the type
 MF="$ROOT/test/metalmaskfix"
 "$BIN" "$MF" --no-cache --skipped --legend=compact >"$TMP/mskip" 2>/dev/null
-for f in stage.metal address.metal instantiate.metal pragma.metal loop.metal specifier.metal helpers.h; do
+for f in stage.metal address.metal instantiate.metal pragma.metal loop.metal specifier.metal marked.h; do
     row="$( grep -o "<h p=\"$f\"[^>]*>" "$TMP/mskip" )"
-    case "$f" in helpers.h) arm="M4";; *) arm="M1";; esac
+    case "$f" in marked.h) arm="M4";; *) arm="M1";; esac
     if printf '%s' "$row" | grep -q 'macro_blanked="[1-9]' && ! printf '%s' "$row" | grep -q 'degraded-parse'; then
         ok "($arm) $f parses clean once its Metal constructs are masked"
     else
@@ -225,6 +230,12 @@ if [ "$miss" = " mm_inst_typed:16 mm_inst_typed:17 mm_inst_attr:26 mm_inst_attr:
     ok "(M3) KNOWN-GAP METAL-INSTANTIATION-USE: the four explicit-instantiation lines parse clean (M1) but are not use sites, pinned as it stands"
 else
     no "(M3) the explicit-instantiation use sites changed (still missing:${miss:- none}): if they are now listed the gap closed: update this arm"
+fi
+row="$( grep -o '<h p="helpers\.h"[^>]*>' "$TMP/mskip" )"
+if printf '%s' "$row" | grep -q 'why="degraded-parse"' && ! printf '%s' "$row" | grep -q 'macro_blanked'; then
+    ok "(M4) KNOWN-GAP METAL-HEADER-NO-MARKER: helpers.h (qualifiers only, no Metal-only evidence) keeps its first parse"
+else
+    no "(M4) helpers.h was masked without Metal-only evidence, or lost its row: ${row:-no <h> row}"
 fi
 row="$( grep -o '<h p="control/host\.h"[^>]*>' "$TMP/mskip" )"
 if printf '%s' "$row" | grep -q 'why="degraded-parse" err="1"' && ! printf '%s' "$row" | grep -q 'macro_blanked'; then
@@ -257,9 +268,26 @@ if grep -q 'address\.metal:30"' "$TMP/mup" && grep -q 'instantiate\.metal:16"' "
 else
     no "(M8) a reference inside a former ERROR region is not recorded"; grep -o '<uses [^>]*>' "$TMP/mup" "$TMP/mui"
 fi
+# (M9) the region rule: both call lines of mm_region_kernel stay, and the macro keeps its type use on line 7
+"$BIN" "$MF" --no-cache --callers=mm_region_helper --legend=compact >"$TMP/mrg" 2>/dev/null
+"$BIN" "$MF" --no-cache --uses=MM_ACC_TYPE --legend=compact >"$TMP/mru" 2>/dev/null
+if grep -q 'n="mm_region_kernel" p="region\.metal:5" sites_at="6 7"' "$TMP/mrg" && grep -q 'region\.metal:7"' "$TMP/mru"; then
+    ok "(M9) no call lost to a mask: mm_region_kernel calls mm_region_helper at 6 and 7, MM_ACC_TYPE used at 7"
+else
+    no "(M9) a mask lost a call or a type use the first parse had"; grep -o '<s [^>]*mm_region_kernel[^>]*>' "$TMP/mrg"; grep -o 'region\.metal:[0-9]*' "$TMP/mru" | sort -u
+fi
+# (M10) premise: shared.h's first parse holds an error (degraded-parse), so the mask WAS tried; it must be refused
+row="$( grep -o '<h p="control/shared\.h"[^>]*>' "$TMP/mskip" )"
+"$BIN" "$MF" --no-cache --uses=thread --legend=compact >"$TMP/mut2" 2>/dev/null
+if printf '%s' "$row" | grep -q 'why="degraded-parse" err="[1-9]' && ! printf '%s' "$row" | grep -q 'macro_blanked' \
+   && grep -q 'control/shared\.h:13"' "$TMP/mut2"; then
+    ok "(M10) control/shared.h (no Metal-only evidence, erroneous first parse) is not masked; thread worker(…) stays a type use"
+else
+    no "(M10) control/shared.h was masked or lost its thread use: ${row:-no <h> row}"
+fi
 "$BIN" "$MF" --no-cache >"$TMP/mmap2" 2>/dev/null
 "$BIN" "$MF" >"$TMP/mw1" 2>/dev/null; "$BIN" "$MF" >"$TMP/mw2" 2>/dev/null
-if cmp -s "$TMP/mmap" "$TMP/mmap2" && cmp -s "$TMP/mmap" "$TMP/mw2"; then ok "(M7) cold == cold and warm == cold on the mask fixture"; else no "(M7) the mask fixture is not deterministic or its warm read differs"; fi
+if [ -s "$TMP/mmap" ] && grep -q 'n="mm_scale"' "$TMP/mmap" && cmp -s "$TMP/mmap" "$TMP/mmap2" && cmp -s "$TMP/mmap" "$TMP/mw2"; then ok "(M7) cold == cold and warm == cold on the mask fixture"; else no "(M7) the mask fixture is not deterministic or its warm read differs"; fi
 
 [ $fail -eq 0 ] && echo "metalcheck: ALL PASS" || echo "metalcheck: FAILURES"
 exit $fail
