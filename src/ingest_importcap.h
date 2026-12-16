@@ -386,11 +386,18 @@ inline bool pythonImportBindOf( TSNode namesNode, TSNode aliasNode, std::string_
 }
 
 // TS-EXPORT-PINS: `node` has a `type` keyword child — `export type { a } from` (the statement) or `export { type a } from` (the specifier).
+// COUPLING-NARROW-A: the grammar (tree-sitter-typescript 0.23) has no `export type * [as ns] from` (TS 5.0) and recovers it as an
+// ERROR child holding the lone `type` keyword, so that child counts too.
 inline bool hasDirectTypeToken( TSNode node )
 {
     for( std::uint32_t i = 0; !ts_node_is_null( node ) && i < ts_node_child_count( node ); ++i )
     {
-        if( kindIs( ts_node_type( ts_node_child( node, i ) ), "type" ) ) { return true; }
+        const TSNode child = ts_node_child( node, i );
+        if( kindIs( ts_node_type( child ), "type" )
+            || ( ts_node_is_error( child ) && ts_node_child_count( child ) == 1 && kindIs( ts_node_type( ts_node_child( child, 0 ) ), "type" ) ) )
+        {
+            return true;
+        }
     }
     return false;
 }

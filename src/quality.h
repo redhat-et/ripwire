@@ -11186,6 +11186,10 @@ struct Regression
     // SL-RANK — a kind's own listing order, 1-based (super-linear rows by order::rankLess, then path and line); 0 = the
     // kind lists by sym, as every other kind does. The final sort reads it between kind and sym.
     std::uint32_t listOrder = 0;
+    // COUPLING-NARROW-A: a finding the kind COUNTS instead of printing (coupling_kind::printsBesideOtherKinds false, the kind run
+    // beside others). It rides the scope partition and the ack ratchet like any row, then coupling_kind::foldCounts turns the
+    // in-scope, unacked ones into the root counts and drops the rest, so a count never covers a finding the rows would not show.
+    bool countOnly = false;
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,

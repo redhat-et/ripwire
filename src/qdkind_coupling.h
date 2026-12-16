@@ -31,24 +31,39 @@ struct Notes
     // COUPLING-NARROW-A (owner 12-15): the findings folded into counts instead of rows (judge's `listEvery` false)
     std::uint32_t changes          = 0;       // coupling-change findings (coupling_changes=)
     std::uint32_t candidates       = 0;       //   of them cand="1" (coupling_cand=)
-    std::uint32_t cyclesFolded     = 0;       // new-cycle findings that are not a fresh cycle across two areas (coupling_cycles_joined=)
+    std::uint32_t cyclesFolded     = 0;       // new-cycle findings that do not newly cross two areas (coupling_cycles_joined=)
 };
 
-// COUPLING-NARROW-A: whether a finding prints as a row when the kind runs beside others. Only a fresh cycle across two areas
-// (qcoupling.h cycleSpansAreas) does; every coupling-change finding and every other cycle is a count. Owner 12-15: 0 of 998
+// COUPLING-NARROW-A: whether a finding prints as a row when the kind runs beside others. Only a cycle that crosses two areas now
+// and did not at the baseline (qcoupling.h crossesNewly: fresh, or a join or merge that made two areas cyclic) does; every coupling-change finding and every other cycle is a count. Owner 12-15: 0 of 998
 // replayed coupling-change rows were acted on, and the 8 standing cycles a blind labeller read were all idiomatic, one area each.
 inline bool printsBesideOtherKinds( const CouplingFinding& f ) noexcept
 {
-    return f.facet == kCouplingNewCycle && f.fresh && f.spansAreas;
+    return f.facet == kCouplingNewCycle && f.crossesNewly;
 }
 
-// COUPLING-NARROW-A: a finding that prints no row, into the three counts of `into`.
-inline void countFolded( const CouplingFinding& f, Notes& into ) noexcept
+// COUPLING-NARROW-A (fix round 1, M3): the count-only coupling rows (Regression::countOnly) out of `inScope` into the three counts
+// of `notes`, and out of `outOfScope` (when given) uncounted. Run AFTER the scope partition and the ack ratchet, so an acked or
+// out-of-scope finding is in no count, the way it is in no row. Every surface that renders a delta calls it before it counts rows.
+inline void foldCounts( std::vector<Regression>& inScope, std::vector<Regression>* outOfScope, Notes& notes )
 {
-    const bool change = f.facet == kCouplingChange;
-    into.changes += change ? 1u : 0u;
-    into.candidates += change && f.candidate ? 1u : 0u;
-    into.cyclesFolded += change ? 0u : 1u;
+    const auto countOnly = []( const Regression& r ) { return r.countOnly && r.kind == kName; };
+    for( const Regression& r : inScope )
+    {
+        if( countOnly( r ) )
+        {
+            const bool change = r.facet == kCouplingChange;
+            const bool cand   = std::ranges::any_of( r.attrs, []( const auto& a ) { return a.first == "cand"; } );
+            notes.changes += change ? 1u : 0u;
+            notes.candidates += change && cand ? 1u : 0u;
+            notes.cyclesFolded += change ? 0u : 1u;
+        }
+    }
+    std::erase_if( inScope, countOnly );
+    if( outOfScope != nullptr )
+    {
+        std::erase_if( *outOfScope, countOnly );
+    }
 }
 
 // A finding as the engine's row (sym= the unit, was=/now= its numbers, the finding's attrs as the tail).
@@ -87,16 +102,12 @@ inline void judge( const IngestResult& ing, const Snapshot& base, Facts& facts, 
     const CouplingSnap& now = facts.coupling( ing );   // QD-PASS-ONCE
     std::size_t   rowCount      = 0;
     std::uint32_t deferredEdges = 0;
-    Notes         folded;   // only its three COUPLING-NARROW-A counts are written
     for( CouplingFinding& f : couplingFindings( base.coupling, now, base.renamedFrom, &deferredEdges ) )
     {
-        if( !listEvery && !printsBesideOtherKinds( f ) )
-        {
-            countFolded( f, folded );
-            continue;
-        }
+        const bool countOnly = !listEvery && !printsBesideOtherKinds( f );
+        rowCount += countOnly ? 0u : 1u;
         rows.push_back( rowOf( std::move( f ) ) );
-        ++rowCount;
+        rows.back().countOnly = countOnly;   // counted by foldCounts after the scope partition and the ack ratchet
     }
     notes.unreadLangs      = now.unreadLangs;
     notes.baseUnread       = !base.coupling.known;
@@ -105,9 +116,6 @@ inline void judge( const IngestResult& ing, const Snapshot& base, Facts& facts, 
     notes.classUnreadLangs = now.classUnreadLangs;
     notes.classNameEdges   = now.classNameEdges;
     notes.deferredEdges    = deferredEdges;
-    notes.changes          = folded.changes;
-    notes.candidates       = folded.candidates;
-    notes.cyclesFolded     = folded.cyclesFolded;
 }
 
 // The gate: none (owner 12-15, COUPLING-NARROW-A: the narrowed new-cycle row is untested at PR time, so it ships report-only;
@@ -132,6 +140,11 @@ inline std::pair<std::string, std::string> rootAttrs( const Notes& x, Escape&& e
         out.first += " " + std::string( name ) + "=\"" + std::string( esc( value ) ) + "\"";
         out.second += ",\"" + std::string( name ) + "\":\"" + rw::jsonesc::escapeMcp( value ) + "\"";
     };
+    const auto addCount = [ & ]( std::string_view name, std::uint32_t n )   // a count: a JSON number, as gating= and acked= are
+    {
+        out.first += " " + std::string( name ) + "=\"" + std::to_string( n ) + "\"";
+        out.second += ",\"" + std::string( name ) + "\":" + std::to_string( n );
+    };
     if( const std::uint32_t langs = x.unreadLangs | x.unreadTouched; langs != 0 && ( x.rows || x.unreadTouched != 0 ) )
     {
         add( "coupling_unread_for_lang", noFileEdgeLangTags( langs ) );   // | touched: a language the change removed every file of
@@ -147,15 +160,15 @@ inline std::pair<std::string, std::string> rootAttrs( const Notes& x, Escape&& e
     // COUPLING-NARROW-A: the folded findings, present-only, with or without a row
     if( x.changes != 0 )
     {
-        add( "coupling_changes", std::to_string( x.changes ) );
+        addCount( "coupling_changes", x.changes );
     }
     if( x.candidates != 0 )
     {
-        add( "coupling_cand", std::to_string( x.candidates ) );
+        addCount( "coupling_cand", x.candidates );
     }
     if( x.cyclesFolded != 0 )
     {
-        add( "coupling_cycles_joined", std::to_string( x.cyclesFolded ) );
+        addCount( "coupling_cycles_joined", x.cyclesFolded );
     }
     if( !x.rows )
     {

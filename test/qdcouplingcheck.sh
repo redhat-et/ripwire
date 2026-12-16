@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # qdcouplingcheck.sh — #845 QD-COUPLING: the fourteenth --quality-delta kind, `coupling`, with facet="new-cycle" and
 # facet="coupling-change" at="class|file|dir" (cand="1" at |dCa| or |dCe| >= 3). COUPLING-NARROW-A (owner 12-15): every coupling
-# row is report-only (none gates); beside other kinds only a FRESH new cycle that spans two areas (two of its files in
-# directories neither of which holds the other) prints, and every other finding is a root count — coupling_changes=,
-# coupling_cand=, coupling_cycles_joined=. --quality-kinds=coupling (the kind alone) lists every finding as a row, so the
-# arms that test what a coupling-change row says run that way (qdk).
+# row is report-only (none gates); beside other kinds only a new cycle that NEWLY spans two areas (two of its files in
+# directories neither of which holds the other; the repo root is an area of its own) prints — a fresh cycle, or a join or merge
+# whose baseline cycles stayed in one area — and every other finding is a root count — coupling_changes=, coupling_cand=,
+# coupling_cycles_joined=. The counts cover only what the rows would: in scope (--scope) and not acked. --quality-kinds=coupling
+# (the kind alone) lists every finding as a row, so the arms that test what a coupling-change row says run that way (qdk).
 #
 # Every arm is a two-commit range, `--quality-delta=HEAD~1..HEAD --no-cache`, in its own mktemp repo (pt-act's #845 lesson: a
 # fixed scan path is one cache key and can measure one tree twice; each arm's path is unique and the cache is off):
@@ -53,6 +54,13 @@
 #       (forged the same way), is refused likewise, never formatted as an abstractness above 1 (CR #995 round 3).
 #   (S) a HEAD blob whose first class id lost its "path\x1fname" separator is refused likewise (a rename re-spelling took
 #       substr( npos ): out_of_range, terminate). Premise for (R)/(S): the forge printed its one-record line; zero FAILS.
+#
+# fix round 1 (review e3), each red on the round-0 lane binary:
+#   (U) a file of another area joins a one-area cycle -> one row joined=; (X) the same fixture under --scope=lib/ -> no count.
+#   (V) two one-area cycles merge across areas -> one row merged="2"; (V2) a cycle that already crossed areas grows -> folded.
+#   (W) a repo-root file in a cycle with src/ui/ -> one row. (Y) acked findings are in acked= and in no count.
+#   (Z) Ruby: two files that each reopen Rake::Task are not coupled through it; a non-definer still edges to both, and
+#       --callers keeps the bare call into the other reopening.
 #
 #   RIPWIRE_BIN=build/ripwire bash test/qdcouplingcheck.sh   # red on a pre-#845 binary: no coupling rows at all
 set -u
@@ -391,6 +399,79 @@ qd "$R" --scope=lib/; tRc="$( rc "$R" )"
 if [ "$tPre" = 1 ] && [ "$tRc" = 0 ] && grep -q 'scoped-out="1"' "$R/qd.out" && sed 's/<out-of-scope.*$//' "$R/qd.out" | grep -q '<quality-delta ' && [ "$( sed 's/<out-of-scope.*$//' "$R/qd.out" | sed 's/<r /\n<r /g' | grep -c '^<r kind="coupling"' )" = 0 ]
 then ok "(T) --scope=lib/ still scopes the src/ cycle out (exit 0, scoped-out=\"1\")"
 else no "(T) --scope=lib/: rc=$tRc rows=$( rows "$R" | grep -c . ) $( grep -o 'scoped-out[^ ]*' "$R/qd.out" | tr '\n' ' ' )"; fi
+
+# ── fix round 1 (review e3): a cycle that NEWLY crosses two areas prints, not only a fresh one ─────────────────────────────────
+# (U) a file of another area JOINS a one-area cycle: src/ui/a.h <-> src/ui/b.h at the base, src/db/c.h now sits in it -> one
+#     new-cycle row joined="src/db/c.h", report-only (red before fix round 1: folded into the count).
+R="$( newRepo u )"; ( cd "$R" && put src/ui/a.h '#include "b.h"\n' && put src/ui/b.h '#include "a.h"\n' && put src/db/c.h 'int c();\n' \
+    && put lib/z.h 'int z();\n' && commit base && put src/db/c.h '#include "../ui/a.h"\nint c();\n' \
+    && put src/ui/b.h '#include "a.h"\n#include "../db/c.h"\n' && commit head ); qd "$R"
+nU="$( count "$R" 'facet="new-cycle"[^>]*joined="src/db/c.h"' )"
+if [ "$nU" = 1 ] && [ "$( gating "$R" )" = 0 ] && [ "$( rc "$R" )" = 0 ] && [ -z "$( rootAttr "$R" coupling_cycles_joined )" ]
+then ok "(U) a join that makes two areas cyclic prints one new-cycle row (joined=), report-only, nothing folded"
+else no "(U) join across areas: rows=$nU gating=$( gating "$R" ) rc=$( rc "$R" ) folded=$( rootAttr "$R" coupling_cycles_joined ): $( rows "$R" | head -3 )"; fi
+# (X) the root counts respect --scope (review M3): under --scope=lib/ every src/ finding is out of scope, so no count names one,
+#     and scoped-out= counts the one printed row only. Premise: unscoped, the counts are there (coupling_changes > 0).
+xPre="$( rootAttr "$R" coupling_changes )"
+qd "$R" --scope=lib/
+if [ "${xPre:-0}" -gt 0 ] && [ -z "$( rootAttr "$R" coupling_changes )" ] && [ -z "$( rootAttr "$R" coupling_cand )" ] \
+    && [ -z "$( rootAttr "$R" coupling_cycles_joined )" ] && grep -q 'scoped-out="1"' "$R/qd.out"
+then ok "(X) --scope=lib/: no coupling count covers an out-of-scope finding (unscoped coupling_changes=$xPre), scoped-out=\"1\""
+else no "(X) --scope=lib/: unscoped changes=${xPre:-none}; scoped changes=$( rootAttr "$R" coupling_changes ) cand=$( rootAttr "$R" coupling_cand ) folded=$( rootAttr "$R" coupling_cycles_joined ) $( grep -o 'scoped-out="[0-9]*"' "$R/qd.out" )"; fi
+# (V) two one-area cycles MERGE into one across areas: ui a<->b and db c<->d at the base, b now includes c and d includes a ->
+#     one new-cycle row merged="2" (red before fix round 1).
+R="$( newRepo v )"; ( cd "$R" && put src/ui/a.h '#include "b.h"\n' && put src/ui/b.h '#include "a.h"\n' && put src/db/c.h '#include "d.h"\n' \
+    && put src/db/d.h '#include "c.h"\n' && commit base && put src/ui/b.h '#include "a.h"\n#include "../db/c.h"\n' \
+    && put src/db/d.h '#include "c.h"\n#include "../ui/a.h"\n' && commit head ); qd "$R"
+nV="$( count "$R" 'facet="new-cycle"[^>]*merged="2"' )"
+if [ "$nV" = 1 ] && [ "$( rc "$R" )" = 0 ]; then ok "(V) a merge of two one-area cycles across areas prints one new-cycle row (merged=\"2\"), report-only"
+else no "(V) merge across areas: rows=$nV rc=$( rc "$R" ): $( rows "$R" | head -3 )"; fi
+# (V2) a cycle that ALREADY crossed areas at the base and grows stays folded: ui a <-> db c at the base, src/ui/b.h joins it.
+R="$( newRepo v2 )"; ( cd "$R" && put src/ui/a.h '#include "../db/c.h"\n' && put src/db/c.h '#include "../ui/a.h"\n' && put src/ui/b.h 'int b();\n' \
+    && commit base && put src/ui/b.h '#include "a.h"\nint b();\n' && put src/db/c.h '#include "../ui/a.h"\n#include "../ui/b.h"\n' && commit head ); qd "$R"
+nV2="$( rows "$R" | grep -c . )"; jV2="$( rootAttr "$R" coupling_cycles_joined )"
+qdk "$R"; pV2="$( count "$R" 'facet="new-cycle"[^>]*joined="src/ui/b.h"' )"
+if [ "$pV2" = 1 ] && [ "$nV2" = 0 ] && [ "$jV2" = 1 ]; then ok "(V2) a cycle that already crossed areas and grows: no row, coupling_cycles_joined=\"1\" (premise: the kind alone lists the join)"
+else no "(V2) grown cross-area cycle: kind-alone join rows=$pV2 rows=$nV2 folded=${jV2:-none}"; fi
+# (W) a repo-ROOT file is an area of its own (review L3): index.ts <-> src/ui/y.ts -> one new-cycle row (red before: the root
+#     held every directory, so the cycle read as one area and folded).
+R="$( newRepo w )"; ( cd "$R" && put index.ts 'import { y } from "./src/ui/y";\nexport function x() { return y(); }\n' \
+    && put src/ui/y.ts 'export function y() { return 1; }\n' && commit base \
+    && put src/ui/y.ts 'import { x } from "../../index";\nexport function y() { return 1; }\nexport function z() { return x(); }\n' && commit head ); qd "$R"
+nW="$( count "$R" 'facet="new-cycle"' )"
+if [ "$nW" = 1 ] && [ "$( rc "$R" )" = 0 ]; then ok "(W) a cycle between a repo-root file and src/ui/ prints one new-cycle row"
+else no "(W) root-file cycle: rows=$nW rc=$( rc "$R" ) folded=$( rootAttr "$R" coupling_cycles_joined ): $( rows "$R" | head -3 )"; fi
+# (Y) acked findings are in no count (review M3): a one-area cycle src/ui/a.h <-> b.h, its three coupling findings acked -> beside
+#     other kinds acked="3" and no coupling count (red before: acked="0" and the acked cycle counted). Premise: unacked, it is counted.
+R="$( newRepo y )"; ( cd "$R" && put src/ui/a.h '#include "b.h"\n' && put src/ui/b.h 'int b();\n' && commit base \
+    && put src/ui/b.h '#include "a.h"\nint b();\n' && commit head ); qd "$R"; yPre="$( rootAttr "$R" coupling_cycles_joined )"
+# The ledger a binary that printed every coupling finding as a row wrote for exactly this fixture (review e3 fx/ack): the new
+# cycle and the two file-level coupling changes. A folded finding is no row, so --quality-ack cannot write it today.
+put "$R/.ripwire_quality_acks" 'ack coupling 3ea2a4bd57779f4d 2 now=2 was=0 facet=new-cycle p=src/ui/a.h:0 test\nack coupling 77b00e70dd9d677d 2 now=2 was=1 facet=coupling-change p=src/ui/a.h:0 test\nack coupling 803e4970e26e31b0 2 now=2 was=1 facet=coupling-change p=src/ui/b.h:0 test\n'
+yAcks="$( grep -c '^ack coupling ' "$R/.ripwire_quality_acks" 2>/dev/null )"; qd "$R"
+yAcked="$( rootAttr "$R" acked )"
+if [ "$yPre" = 1 ] && [ "${yAcks:-0}" -ge 1 ] && [ "$yAcked" = "$yAcks" ] && [ -z "$( rootAttr "$R" coupling_cycles_joined )" ] && [ -z "$( rootAttr "$R" coupling_changes )" ]
+then ok "(Y) acked coupling findings are in acked=$yAcked and in no coupling count (unacked: coupling_cycles_joined=$yPre)"
+else no "(Y) acks=${yAcks:-0} acked=${yAcked:-none} unacked folded=${yPre:-none} acked folded=$( rootAttr "$R" coupling_cycles_joined ) changes=$( rootAttr "$R" coupling_changes )"; fi
+
+# (Z) Ruby (review M2, resolve.h multiplicity): two engines each REOPEN Rake::Task with a body and subclass it. A file names the
+#     constant it defines itself, so neither edges to the other: no new-cycle row even with the kind alone (red before: a cycle
+#     across engines/billing and engines/shipping). Controls: a file that does NOT define Rake::Task still edges to BOTH definers
+#     (--impact lists engines/app/lib/use.rb, and only it), and a bare call in MultiTask still reaches the method the OTHER
+#     reopening defines (--callers=run lists MultiTask#go: the call narrow keeps every definer).
+R="$( newRepo z )"; ( cd "$R" && put engines/billing/lib/task.rb 'module Rake\n  class Task\n    def invoke\n    end\n  end\nend\n' \
+    && put engines/app/lib/use.rb 'class Use < Rake::Task\nend\n' && commit base \
+    && put engines/billing/lib/task.rb 'module Rake\n  class Task\n    def invoke\n    end\n  end\n  class MultiTask < Task\n    def go\n      run\n    end\n  end\nend\n' \
+    && put engines/shipping/lib/task.rb 'module Rake\n  class Task\n    def run\n    end\n  end\n  class FileTask < Task\n  end\nend\n' && commit head ); qdk "$R"
+nZ="$( count "$R" 'facet="new-cycle"' )"
+zImp="$( "$BIN" "$R" --impact=engines/shipping/lib/task.rb:Task --no-cache 2>/dev/null | sed 's/<!--[^>]*-->//g' | grep -oE '<f p="[^"]*"' | tr '\n' ' ' )"
+zCall="$( "$BIN" "$R" --callers=run --no-cache 2>/dev/null | grep -c 'go' )"
+if [ "$nZ" = 0 ] && grep -q '<quality-delta ' "$R/qd.out"; then ok "(Z) two Ruby files that each reopen Rake::Task and subclass it: no cycle between them (kind alone)"
+else no "(Z) Ruby reopen pair: new-cycle rows=$nZ: $( rows "$R" | head -3 )"; fi
+if [ "$zImp" = '<f p="engines/app/lib/use.rb" ' ]; then ok "(Z) control: a non-definer still edges to the other reopening; the definer does not"
+else no "(Z) --impact importers of engines/shipping/lib/task.rb:Task: ${zImp:-<none>}"; fi
+if [ "${zCall:-0}" -ge 1 ]; then ok "(Z) control: --callers=run still lists MultiTask#go (the call narrow keeps every definer)"
+else no "(Z) --callers=run lost MultiTask#go: $( "$BIN" "$R" --callers=run --no-cache 2>/dev/null | head -c 400 )"; fi
 
 if [ "$fail" = 0 ]; then echo "qdcouplingcheck: ALL PASS"; exit 0; fi
 echo "qdcouplingcheck: SOME FAILED"; exit 1

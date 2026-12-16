@@ -13,11 +13,12 @@
 #   (T3) inside a function body -> no new-cycle row, coupling_deferred_edges="1";
 #   (T4) a TypeScript `import type { A } from` back-import (COUPLING-NARROW-A, kParserVer 392: the compiler erases it) -> no
 #        new-cycle row, coupling_deferred_edges="1". #995 had kept it as a control (hono); the owner's 12-15 narrowing sets it aside;
-#   (T5) a TypeScript `export type { A } from` back-edge -> likewise;
+#   (T5) a TypeScript `export type { A } from` back-edge -> likewise; (T6) `export type * from` and (T7) `export type * as NS from`
+#        -> likewise; (T8) a back-import inside a `.d.ts` declaration file (types only) -> likewise;
 #   (C1) control: at module level -> one new-cycle row, report-only (sev="minor", gating 0, exit 0), no coupling_deferred_edges;
 #   (C2) control: `try: import … / except ImportError:` at module level -> a new-cycle row;
 #   (C3) control: a TypeScript VALUE import back-edge (`import { A } from`) -> a new-cycle row; (C3b) `import { type A } from`
-#        (a type-only specifier, not statement) stays a load-time edge -> a new-cycle row;
+#        (a type-only specifier, not statement) stays a load-time edge -> a new-cycle row; (C3c) a value `export * from` -> a row;
 #   (C4) control: BOTH a TYPE_CHECKING import and a module-level import of the same file -> a new-cycle row;
 #   (C5) control: an import in a CLASS body (it runs at import time) -> a new-cycle row;
 #   (C6) control: the `else:` arm of `if TYPE_CHECKING:` runs -> a new-cycle row.
@@ -111,6 +112,19 @@ R="$( mkTs t4 'import type { A } from "../x/a";\nexport class B { a?: A; }\n' )"
 setAside T4 "$R" "a TypeScript import type back-import"
 R="$( mkTs t5 'export type { A } from "../x/a";\nexport class B { }\n' )"
 setAside T5 "$R" "a TypeScript export type ... from back-edge"
+# fix round 1 (review e3 L1/L2): `export type * from` and `export type * as NS from` (TS 5.0; the grammar recovers the `type` as an
+# ERROR child) are erased like (T5); an import inside a DECLARATION file (.d.ts, types only) closes no cycle either.
+R="$( mkTs t6 'export type * from "../x/a";\nexport class B { }\n' )"
+setAside T6 "$R" "a TypeScript export type * from back-edge"
+R="$( mkTs t7 'export type * as NS from "../x/a";\nexport class B { }\n' )"
+setAside T7 "$R" "a TypeScript export type * as NS from back-edge"
+R="$( newRepo t8 )"
+( cd "$R" && put src/x/a.ts 'import { B } from "../y/b";\nexport class A { b(): B { return new B(); } }\n' \
+    && put src/y/b.d.ts 'export declare class B { }\n' && commit base \
+    && put src/y/b.d.ts 'import { A } from "../x/a";\nexport declare class B { a?: A; }\n' && commit head ); qd "$R"
+setAside T8 "$R" "a back-import inside a .d.ts declaration file"
+R="$( mkTs c3c 'export * from "../x/a";\nexport class B { }\n' )"
+control C3c "$R" "a TypeScript value export * from back-edge"
 R="$( mkTs c3 'import { A } from "../x/a";\nexport class B { a(): A { return new A(); } }\n' )"
 control C3 "$R" "a TypeScript value back-import"
 R="$( mkTs c3b 'import { type A } from "../x/a";\nexport class B { a?: A; }\n' )"
