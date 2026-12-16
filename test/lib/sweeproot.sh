@@ -14,15 +14,14 @@
 # test/lib/clean-env.sh (in a subshell, so the caller's environment is untouched): an exported GIT_DIR must not choose the
 # repository it counts or clones.
 SWEEPROOT_LIB="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-sweepRoot()
+# frozenRoot ROOT DEST builds the stand-in described above whatever the branch count and prints DEST (ROOT if it cannot be built). A gate that
+# runs a sweep verb TWICE and compares the answers uses it: in a shared clone that parallel lanes commit to, the branches move
+# between the two runs and the answers differ for a reason the comparison is not about (legendhavecheck (C1), 2026-12-15).
+# DEST's refs are its own, so nothing outside the gate can move them.
+frozenRoot()
 (
     . "$SWEEPROOT_LIB/clean-env.sh"
     root="$1" dest="$2"
-    heads="$( git -C "$root" for-each-ref refs/heads --format='%(refname)' 2>/dev/null | wc -l | tr -d ' ' )"
-    if [ "${heads:-0}" -le 512 ]; then
-        printf '%s' "$root"
-        return 0
-    fi
     sha="$( git -C "$root" rev-parse --verify -q HEAD )" || { printf '%s' "$root"; return 0; }
     if git clone -q --shared --no-checkout "$root" "$dest" >/dev/null 2>&1 \
         && git -C "$dest" checkout -q --detach "$sha" >/dev/null 2>&1 \
@@ -32,4 +31,16 @@ sweepRoot()
         return 0
     fi
     printf '%s' "$root"
+)
+
+sweepRoot()
+(
+    . "$SWEEPROOT_LIB/clean-env.sh"
+    root="$1" dest="$2"
+    heads="$( git -C "$root" for-each-ref refs/heads --format='%(refname)' 2>/dev/null | wc -l | tr -d ' ' )"
+    if [ "${heads:-0}" -le 512 ]; then
+        printf '%s' "$root"
+        return 0
+    fi
+    frozenRoot "$root" "$dest"
 )
