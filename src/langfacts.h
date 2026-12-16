@@ -741,7 +741,7 @@ struct LangFacts
     /// the blank (test/macroreparsefix holds one fixture per grammar). Read in ingest_sidecap.h measureHealthAdoptingMemberMacroReparse.
     bool macroReparse = false;
 
-    /// C++ only: Metal Shading Language rides this row (.metal, and a .h whose own bytes show Metal qualifiers), and the grammar has no
+    /// C++ only: Metal Shading Language rides this row (.metal, and a .h whose own bytes name Metal), and the grammar has no
     /// keyword for MSL's stage qualifiers, address spaces or specifier/loop macros, so the same re-parse masks them (src/metalmask.h,
     /// which owns the words and the evidence rule). Read in ingest_sidecap.h findMetalLayerSpans; false = no Metal layer.
     bool metalMask = false;
