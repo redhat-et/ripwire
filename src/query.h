@@ -203,6 +203,9 @@ inline std::size_t skipQuerySpaces( std::string_view s, std::size_t pos ) noexce
 
 // One-pass recursive-descent parse-and-evaluate. The operator set is small and each node-set is
 // materialized eagerly — the graphs ripwire handles fit comfortably in memory.
+// Eval::testedMetrics: which metric filters the query ran, so its rows carry in= (fanin()), cx= (cx()) and ccx= (ccx()) only then.
+inline constexpr std::uint8_t kQueryTestsFanin = 1, kQueryTestsCx = 2, kQueryTestsCcx = 4;
+
 struct Eval
 {
     const IngestResult& ing;
@@ -330,25 +333,31 @@ struct Eval
         return set;
     }
 
-    // cx(), ccx() and fanin(): keep the nodes whose value( id ) is >= n; a negative n keeps every node
+    // cx(), ccx() and fanin(): keep the nodes whose value( id ) is >= n; a negative n keeps every node. The threshold stays 64-bit:
+    // narrowed to the metric's 32 bits, ccx(all,4294967296) wrapped to 0 and kept every node instead of none.
     template<typename ValueOf>
     static std::vector<NodeId> keepAtLeast( std::vector<NodeId> set, long n, ValueOf valueOf )
     {
-        const std::uint32_t thresh = n < 0 ? 0 : static_cast<std::uint32_t>( n );
-        set.erase( std::remove_if( set.begin(), set.end(), [ & ]( NodeId id ) { return valueOf( id ) < thresh; } ), set.end() );
+        const std::uint64_t thresh = n < 0 ? 0u : static_cast<std::uint64_t>( n );
+        set.erase( std::remove_if( set.begin(), set.end(), [ & ]( NodeId id ) { return std::uint64_t( valueOf( id ) ) < thresh; } ), set.end() );
         return set;
     }
 
     // the per-symbol metric cx() / ccx() reads: Symbol::cx cyclomatic, Symbol::ccx cognitive
     static std::uint32_t Symbol::*complexityField( std::string_view op ) { return op == "ccx" ? &Symbol::ccx : &Symbol::cx; }
 
+    // The metrics a filter of this query tested (QueryMetric bits): a row carries just those, since --metrics prints the full set.
+    std::uint8_t testedMetrics = 0;
+
     std::vector<NodeId> filterComplexity( std::vector<NodeId> set, long n, std::uint32_t Symbol::*metric )
     {
+        testedMetrics |= metric == &Symbol::ccx ? kQueryTestsCcx : kQueryTestsCx;
         return keepAtLeast( std::move( set ), n, [ & ]( NodeId id ) { return ing.symbols[id].*metric; } );
     }
 
     std::vector<NodeId> filterFanin( std::vector<NodeId> set, long n )
     {
+        testedMetrics |= kQueryTestsFanin;
         const auto* ro = g.inEdges.rowOffsets();
         return keepAtLeast( std::move( set ), n, [ ro ]( NodeId id ) { return ro[id + 1] - ro[id]; } );
     }

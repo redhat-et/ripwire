@@ -1232,7 +1232,7 @@ inline constexpr char kHelpHead[] =
         "                               bounded closure callers|callees(SET[,depth]); joins and|or|not.  e.g. and(callers(name(\"foo\"),2),kind(all,fn));\n"
         "                               cx(SET,N) keeps cyclomatic complexity >= N; ccx(SET,N) keeps cognitive complexity >= N (nesting-weighted,\n"
         "                               SonarSource-style; 0 on a non-function), e.g. ccx(kind(all,fn),15) for the functions over Sonar's bar;\n"
-        "                               each row carries in= (callers, what fanin() counts) and loc=; a fn/method row adds cx= ccx= nest= params=;\n"
+        "                               a row carries the metric a filter tested: in= (callers) for fanin(); on a fn/method, cx= and ccx=;\n"
         "                               file() regex example: file(\"src/.*\\\\.cpp\") (or in bash, use single quotes: file('src/.*\\.cpp'))\n"
         "                               layer(SET,NAME) keeps the architecture layer NAME (game|infra|render|math|audio|ai|test) — the SAME\n"
         "                               built-in directory-name taxonomy the map prints as layer= on a file node, so the two cannot disagree.\n"

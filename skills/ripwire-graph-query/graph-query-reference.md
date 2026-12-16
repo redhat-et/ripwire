@@ -48,8 +48,8 @@ Datalog: no user rules, no unbounded recursion.
 | join | `and(A, B)` / `or(A, B)` | intersection / union |
 | join | `not(A, B)` | difference (A minus B) |
 
-Every row carries `in=` (callers, what `fanin()` counts) and `loc=`; a function or method row adds `cx=`, `ccx=`,
-`nest=` and `params=`, so a result can be sorted by any of them without a second call.
+A row carries the metric a filter tested: `in=` (callers) for `fanin()`, and on a function or method row `cx=` for `cx()`
+and `ccx=` for `ccx()`, so a result can be sorted by the number it was cut on. `--metrics` prints the full set.
 
 ## Verified examples (single-quote the whole expression for the shell)
 

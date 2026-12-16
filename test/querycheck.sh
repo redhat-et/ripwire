@@ -55,15 +55,33 @@ if { is 'ccx(name("hot"),4)' 1 && is 'ccx(name("hot"),5)' 0 && is 'cx(name("hot"
 else
     no "ccx filter wrong"
 fi
-# #1027: rows carry the metrics the filters test — hot() reads in=2 (its two callers) cx=3 ccx=4; Gadget (a class) carries
-# in= but no cx=/ccx=/nest=/params=, which only the complexity walk of a function or method measures.
-hotrow="$( q 'name("hot")' | grep -oE '<s [^>]*n="hot"[^>]*>' )"
-gadrow="$( q 'kind(all,cls)' | grep -oE '<s [^>]*n="Gadget"[^>]*>' )"
-if { printf '%s' "$hotrow" | grep -qE ' in="2" loc="1" cx="3" ccx="4" nest="[0-9]+" params="0"/>$' \
-     && printf '%s' "$gadrow" | grep -qE ' in="[0-9]+"' && ! printf '%s' "$gadrow" | grep -qE ' (cx|ccx|nest|params)='; }; then
-    ok "row metrics: hot() in=2 loc=1 cx=3 ccx=4 nest= params=0; class Gadget has in= and no fn-only metrics"
+# #1027 (lean rows): a row carries ONLY the metric a filter tested — in= for fanin(), cx= for cx(), ccx= for ccx(), in --metrics'
+# order (in, cx, ccx) — and cx=/ccx= on a fn/method row only, so class Gadget never carries a 0 it cannot have. A query with
+# none of these filters prints the bare row, and its legend has no metric clause: plain queries keep their bytes.
+hotrow(){ q "$1" | grep -oE '<s [^>]* n="hot"[^>]*>'; }
+gadrow="$( q 'and(kind(all,cls),ccx(all,0))' | grep -oE '<s [^>]* n="Gadget"[^>]*>' )"
+gadin="$( q 'fanin(kind(all,cls),0)' | grep -oE '<s [^>]* n="Gadget"[^>]*>' )"
+if { hotrow 'name("hot")' | grep -qE ' p="[^"]*:[0-9]+"/>$' \
+     && hotrow 'ccx(name("hot"),4)' | grep -qE ' p="[^"]*:[0-9]+" ccx="4"/>$' \
+     && hotrow 'cx(name("hot"),3)' | grep -qE ' p="[^"]*:[0-9]+" cx="3"/>$' \
+     && hotrow 'fanin(name("hot"),2)' | grep -qE ' p="[^"]*:[0-9]+" in="2"/>$' \
+     && hotrow 'and(fanin(all,1),ccx(cx(name("hot"),1),1))' | grep -qE ' in="2" cx="3" ccx="4"/>$' \
+     && printf '%s' "$gadrow" | grep -qE ' p="[^"]*:[0-9]+"/>$' && printf '%s' "$gadin" | grep -qE ' in="[0-9]+"/>$'; }; then
+    ok "lean row metrics: bare row on name(); ccx(hot)→ccx=4 only, cx→cx=3, fanin→in=2, all three in in/cx/ccx order; Gadget no ccx="
 else
-    no "row metrics wrong: hot=[$hotrow] Gadget=[$gadrow]"
+    no "lean row metrics wrong: plain=[$(hotrow 'name("hot")')] ccx=[$(hotrow 'ccx(name("hot"),4)')] all=[$(hotrow 'and(fanin(all,1),ccx(cx(name("hot"),1),1))')] Gadget=[$gadrow]"
+fi
+lgPlain="$( q 'name("hot")' | grep -c 'A row carries the metric' )"; lgCcx="$( q 'ccx(name("hot"),4)' | grep -c 'A row carries the metric' )"
+if [ "$lgPlain" = 0 ] && [ "$lgCcx" = 1 ]; then ok "metric legend clause rides only a query that tested a metric (plain 0, ccx() 1)"
+else no "metric legend clause: plain=$lgPlain (want 0) ccx()=$lgCcx (want 1)"; fi
+# A threshold past 32 bits keeps NOTHING (a 64-bit compare): narrowed, 4294967296 wrapped to 0 and kept every node. Both the
+# plain path and and()'s pushdown, for cx() ccx() fanin(). The premise arm: the same queries at a threshold of 0 keep all 9.
+big=4294967296
+if { is "ccx(all,$big)" 0 && is "cx(all,$big)" 0 && is "fanin(all,$big)" 0 && is "and(kind(all,fn),ccx(all,$big))" 0 \
+     && is 'ccx(all,0)' 9 && is 'and(or(all,all),cx(all,0))' 9; }; then
+    ok "threshold 2^32 keeps nothing (cx/ccx/fanin, plain + pushdown); threshold 0 keeps all 9"
+else
+    no "threshold past 32 bits wrapped$(is "ccx(all,$big)" 0)$(is "and(kind(all,fn),ccx(all,$big))" 0)"
 fi
 if { is 'fanin(name("hot"),2)' 1 && is 'fanin(name("hot"),3)' 0; }; then ok "filter fanin>=2: hot() has exactly 2 callers"; else no "fanin filter wrong"; fi
 if is 'file(all,"chain")' 4; then ok "filter file~chain: 4 nodes (d1..d4)"; else no "file filter should be 4"; fi
