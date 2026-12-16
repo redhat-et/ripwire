@@ -24,7 +24,7 @@
 #        ends in `)` is no attribute, nor is a decorated property initialized over several lines
 #   (14) a long call above a def is code, so the limit hides no doc there: it counts in no_comment=, not decorator_cut=
 #   (15) CodeRabbit round 2: nested Rust block comments, Rust raw strings, `@$name`, Dart `@A<T>()`, a code line between block
-#        comments, and a line of 20000 decorators (a loop, not a recursion)
+#        comments, and --clones over a line of 200000 decorators (a loop, not a recursion: no stack overflow)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -438,16 +438,26 @@ EOF2
   echo '    pub width: u32,'
   echo '}'
 } > "$T/cr2/many.rs"
-printf '@a %.0s' $( seq 1 20000 ) > "$T/cr2/many.ts"; printf '\nexport class ManyDecos {\n  width = 1;\n}\n' >> "$T/cr2/many.ts"
-cr2="$( "$BIN" "$T/cr2" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" )"; cr2rc=$?
-cr2="$( sed 's/<d /\n<d /g' <<<"$cr2" )"
-if [ "$cr2rc" -eq 0 ]; then ok "(15) a line of 20000 decorators: exit 0"; else bad "(15) exit $cr2rc on a line of 20000 decorators"; fi
+cr2="$( "$BIN" "$T/cr2" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' )"
 for n in NestedCfg RawDoc RawHash DollarHost GenericNote ManyAttrs; do
   has "(15) $n shows its doc" "n=\"([^\"]*\\.)?$n\"[^>]*><doc>Doc of $n" "$cr2"
 done
 has   "(15) the def under a code-holding comment line is listed"   'n="quota_reader"'            "$cr2"
 hasnt "(15) and takes no doc from the item above that line"        'n="quota_reader"[^>]*><doc>' "$cr2"
 has   "(15) the code-holding line's own item keeps its doc"        'n="LIMIT"[^>]*><doc>The quota setting' "$cr2"
+# Two cloned functions, each under a line of 200000 decorators: --clones reads each member's decorator line (cloneidiom.h
+# decoratedDefinition, no length cap). Read recursively, two frames an attribute, that overflowed the stack (exit 139 on the
+# PR's first form); read in a loop it finds the one clone group main finds.
+mkdir -p "$T/deep"
+for f in a b; do
+  { yes '@a' | head -n 200000 | tr '\n' ' '; echo
+    echo "export function fn_$f(v: number, w: string): number {"
+    for i in $( seq 1 25 ); do echo "  const v$i = (v + $i) * 3 - Math.floor(v / $(( i + 1 ))) + w.length;"; done
+    echo '  return v25;'; echo '}'; } > "$T/deep/deep_$f.ts"
+done
+deep="$( "$BIN" "$T/deep" --clones --no-cache 2>"$T/err" )"; deeprc=$?
+if [ "$deeprc" -eq 0 ]; then ok "(15) --clones over a line of 200000 decorators: exit 0"; else bad "(15) --clones exit $deeprc over a line of 200000 decorators"; fi
+has   "(15) and it finds the clone pair under those lines"          '<clones [^>]* groups="1"'   "$deep"
 
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi
