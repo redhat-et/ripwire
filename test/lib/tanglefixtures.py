@@ -2,7 +2,7 @@
 """tanglefixtures.py STAGE DIR — write the tanglecheck.sh fixture tree for one history stage.
 
 STAGE: v1 (the tagged release), wip then c2 (two commits of a side branch merged --no-ff after it), wt (the working tree the gate
-judges). lua: the four steer shapes below in Lua, alone (steerluacheck.sh, #873).
+judges). lua: the four steer shapes below in Lua, alone (steerluacheck.sh, #873). kotlin: the same in Kotlin (steerkotlincheck.sh).
 Each function lives in its own file so a row's p= names it alone. Shapes (C++):
   tangled   — new in wt: a depth-6 region, a steering flag set inside it and read 60 statements later (a row).
   sequential — new in wt: 150 flat statements (score 0, no row).
@@ -162,13 +162,17 @@ def steerscope():
             + after + "    return total;\n}\n")
 
 
-# The steer shapes in Lua (#873, steerluacheck.sh): the same bodies, `local` for the declarations and `t[i]` for the index.
-def lua_fn(sig, decls, loop, gap, test):
-    # 30 statements, the loop that writes, `gap` statements, the test, 30 more
+# A steer body for a language whose statements need no terminator: its head (signature and declarations), then 30 statements,
+# the loop that writes, `gap` statements, the test, 30 more, then its tail.
+def steer_body(head, loop, gap, test, tail):
     def pad(op, n):
         return "".join(f"    total = total {op} {k}\n" for k in range(n))
-    return (f"local function {sig}\n    local total = 0\n{decls}" + pad("+", 30) + loop + pad("* 2 +", gap) + test
-            + pad("-", 30) + "    return total\nend\n")
+    return head + pad("+", 30) + loop + pad("* 2 +", gap) + test + pad("-", 30) + tail
+
+
+# The steer shapes in Lua (#873, steerluacheck.sh): the same bodies, `local` for the declarations and `t[i]` for the index.
+def lua_fn(sig, decls, loop, gap, test):
+    return steer_body(f"local function {sig}\n    local total = 0\n{decls}", loop, gap, test, "    return total\nend\n")
 
 
 def lua_steer(name, gap):
@@ -200,6 +204,88 @@ def lua_steerscope():
                   "    for a = 0, 10 do\n        if a == 5 then\n            break\n        end\n        total = total + a\n    end\n")
 
 
+# The steer shapes in Kotlin (#873, steerkotlincheck.sh): the same bodies, `var` for the declarations and `xs[i]` for the index.
+def kt_fn(sig, decls, loop, gap, test):
+    return steer_body(f"fun {sig}: Int {{\n    var total = 0\n{decls}", loop, gap, test, "    return total\n}\n")
+
+
+def kt_steer(name, gap):
+    return kt_fn(f"{name}(xs: List<Int>)", "    var seen = false\n",
+                 "    for (x in xs) {\n        if (x == 3) {\n            seen = true\n        }\n    }\n", gap,
+                 "    if (seen) {\n        total += 1\n    }\n")
+
+
+def kt_steerval():
+    # steerfar with the flag a `val` the loop never writes: a val cannot be rewritten, so it never steers
+    return (kt_steer("steerval", 12).replace("    var seen = false\n", "    val seen = false\n")
+            .replace("            seen = true\n", "            total += 1\n"))
+
+
+def kt_steercomment():
+    # steerfar's flag tested 4 statements after its loop, with 12 comment lines and a jump label between: neither is a step
+    comments = "".join(f"    // note {k}\n" if k % 2 == 0 else f"    /* note {k} */\n" for k in range(12))
+    return kt_fn("steercomment(xs: List<Int>)", "    var seen = false\n",
+                 "    for (x in xs) {\n        if (x == 3) {\n            seen = true\n        }\n    }\n", 4,
+                 comments + "    checked@\n    if (seen) {\n        total += 1\n    }\n")
+
+
+def kt_steercursor():
+    return kt_fn("steercursor(xs: List<Int>, limit: Int)", "    var pos = 0\n",
+                 "    for (x in xs) {\n        if (x == 3) {\n            pos += 2\n        }\n    }\n", 12,
+                 "    if (pos < limit && xs[pos] == 3) {\n        total += 1\n    }\n")
+
+
+def kt_steerscope():
+    return kt_fn("steerscope(xs: List<Int>)", "",
+                 "    run {\n        var a = 0\n        for (x in xs) {\n            if (x == 3) {\n                a += 1\n"
+                 "            }\n        }\n        total += a\n    }\n", 12,
+                 "    for (a in 0..10) {\n        if (a == 5) {\n            break\n        }\n        total += a\n    }\n")
+
+
+KT_SCOPE_RUN = ("    run {\n        var a = 0\n        for (x in xs) {\n            if (x == 3) {\n                a += 1\n"
+                "            }\n        }\n")
+KT_SCOPE_TEST = "    if (a == 5) {\n        total += 1\n    }\n"
+
+
+def kt_steerscopeif():
+    # steerscope's twin with no for head: the closed lambda's `a` read by a plain `if`, 12 statements later, is out of scope
+    return kt_fn("steerscopeif(xs: List<Int>)", "", KT_SCOPE_RUN + "        total += a\n    }\n", 12, KT_SCOPE_TEST)
+
+
+def kt_steerscopein():
+    # the same read inside the `run { … }`, before it closes: in scope, so it steers
+    return kt_fn("steerscopein(xs: List<Int>)", "", KT_SCOPE_RUN, 12, KT_SCOPE_TEST + "    }\n")
+
+
+def kt_steerinner(name, opener):
+    # steerfar's rewritten flag, then `opener` opens a scope holding the 12 statements and the test (it may name a new `seen`)
+    return kt_fn(f"{name}(xs: List<Int>)", "    var seen = false\n",
+                 "    for (x in xs) {\n        if (x == 3) {\n            seen = true\n        }\n    }\n" + opener, 12,
+                 "    if (seen) {\n        total += 1\n    }\n    }\n")
+
+
+def kt_steerafter(name, test):
+    # steerfar's rewritten flag, then 12 statements, then `test`
+    return kt_fn(f"{name}(xs: List<Int>)", "    var seen = false\n",
+                 "    for (x in xs) {\n        if (x == 3) {\n            seen = true\n        }\n    }\n", 12, test)
+
+
+def kt_steermember():
+    # a never-written outer `val seen`, then a local class whose own `seen` member its init rewrites, 12 statements, the test
+    return kt_fn("steermember(xs: List<Int>)", "    val seen = xs.isEmpty()\n",
+                 "    class Holder {\n        var seen = false\n        init {\n            seen = true\n        }\n    }\n", 12,
+                 "    if (seen) {\n        total += 1\n    }\n")
+
+
+def kt_steerwhenbind():
+    # steerfar's rewritten flag, then `when (val seen = …)` whose `else` arm holds the 12 statements and the test: the subject's
+    # binding hides the outer flag
+    return kt_fn("steerwhenbind(xs: List<Int>)", "    var seen = false\n",
+                 "    for (x in xs) {\n        if (x == 3) {\n            seen = true\n        }\n    }\n"
+                 "    when (val seen = xs.isEmpty()) {\n        else -> {\n", 12,
+                 "    if (seen) {\n        total += 1\n    }\n        }\n    }\n")
+
+
 def armnest():
     arms = ""
     for k in range(6):
@@ -222,6 +308,32 @@ def armnest():
     return "int armnest( int op, int x )\n{\n    int total = 0;\n" + arms + outside + tail + "    return total;\n}\n"
 
 
+def write_kotlin(d):
+    # the Kotlin steer shapes (steerkotlincheck.sh)
+    write(d, "steerfar.kt", kt_steer("steerfar", 12))
+    write(d, "steernear.kt", kt_steer("steernear", 0))
+    write(d, "steerval.kt", kt_steerval())
+    write(d, "steercursor.kt", kt_steercursor())
+    write(d, "steercomment.kt", kt_steercomment())
+    write(d, "steerscope.kt", kt_steerscope())
+    write(d, "steerscopeif.kt", kt_steerscopeif())
+    write(d, "steerscopein.kt", kt_steerscopein())
+    write(d, "steerdestructure.kt", kt_steerinner("steerdestructure", "    run {\n        val (seen, n) = Pair(xs.size > 3, xs.size)\n"))
+    write(d, "steerforpair.kt", kt_steerinner("steerforpair", "    for ((seen, n) in xs.map { (it == 3) to it }) {\n"))
+    write(d, "steernested.kt", kt_steerinner("steernested", "    run {\n"))
+    write(d, "steermember.kt", kt_steermember())
+    write(d, "steerlambdaparam.kt", kt_steerinner("steerlambdaparam", "    listOf(false).forEach { seen ->\n"))
+    write(d, "steerlambdapair.kt", kt_steerinner("steerlambdapair", "    xs.map { (it == 3) to it }.forEach { (seen, n) ->\n"))
+    write(d, "steerlambdaitem.kt", kt_steerinner("steerlambdaitem", "    listOf(false).forEach { item ->\n"))
+    write(d, "steercatch.kt", kt_steerinner("steercatch", "    try {\n        total += 1\n    } catch (seen: Exception) {\n"))
+    write(d, "steerwhenbind.kt", kt_steerwhenbind())
+    write(d, "steerwhensubject.kt", kt_steerafter("steerwhensubject", "    when (val seen = xs.isEmpty()) {\n        else -> total += 1\n    }\n"))
+    write(d, "steerdowhile.kt", kt_steerafter("steerdowhile", "    do {\n        seen = false\n    } while (seen)\n"))
+    write(d, "steerdowhilefar.kt", kt_steerafter("steerdowhilefar", "    do {\n        total += 1\n    } while (seen)\n"))
+    write(d, "steernamedarg.kt", kt_steerafter("steernamedarg", "    if (accept(seen = false)) {\n        total += 1\n    }\n"))
+    write(d, "steerargread.kt", kt_steerafter("steerargread", "    if (accept(seen)) {\n        total += 1\n    }\n"))
+
+
 def main():
     stage, d = sys.argv[1], sys.argv[2]
     os.makedirs(os.path.join(d, "src"), exist_ok=True)
@@ -232,6 +344,9 @@ def main():
         write(d, "steerelseif.lua", lua_steerelseif())
         write(d, "steercursor.lua", lua_steercursor())
         write(d, "steerscope.lua", lua_steerscope())
+        return
+    if stage == "kotlin":
+        write_kotlin(d)
         return
     hdr = "#include <vector>\n"
     extra = {"v1": 0, "wip": -35, "c2": 3, "wt": 6}[stage]

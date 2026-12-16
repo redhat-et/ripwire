@@ -340,6 +340,7 @@ for _g in \
     aritycheck \
     artifactcheck \
     assertedcheck \
+    assumedrooteditdisclosurecheck \
     astqueryregexcheck \
     astrocheck \
     atcheck \
@@ -665,6 +666,7 @@ for _g in \
     gdscriptcheck \
     gendocsmergecheck \
     genericskipcheck \
+    genexprcheck \
     genrecallcheck \
     gitchildoptscheck \
     gitenvhermeticcheck \
@@ -1265,6 +1267,7 @@ for _g in \
     statgatecheck \
     stdmembergatecheck \
     stdqualcheck \
+    steerkotlincheck \
     steerluacheck \
     stemtokcheck \
     straynographcheck \
@@ -1361,6 +1364,7 @@ for _g in \
     withgraphcheck \
     withprofilecheck \
     workflowhookcheck \
+    workspacerootcheck \
     worktreeleakcheck \
     wrapperprefixcheck \
     wrapverbscheck \
