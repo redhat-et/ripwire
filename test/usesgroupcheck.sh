@@ -24,6 +24,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # A and P pin rows that carry the --uses in_at= range: an exported kill switch must not drop it
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"          # allow a repo-relative RIPWIRE_BIN
 UNGROUP="$ROOT/test/usesungroup.py"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
@@ -152,10 +153,13 @@ done
 if [ "$grouped_any" = 1 ]; then ok "B bytes: at least one answer groups and is strictly smaller"; else no "B bytes: no answer carries an <f p=> group — the grouped form is not being written"; fi
 
 # ── A pinned: the exact rows of --uses=helper — a group with joined lines, a group per file, and the flat short-path row ──
+# CALLER-RANGE: in_at= (the enclosing function's name line to its last line, read off the fixture above) rides the FIRST
+# row of each in_id on the page and is part of the row's tail, so the grouper keeps that first site on its own row and
+# joins only the later ones (l="7" with in_at=, then l="8,10").
 run --uses=helper | sed 's/<!--.*-->//' | grep -o '<f p=.*</f>\|<u [^>]*/>' | tr -d '\n' | sed -E 's/<def [^>]*>//g' >"$TMP/pin.got"
-want_a='<f p="src/deep/dir/alpha.cpp"><u role="call" l="7,8,10" in="ns::runA"/><u role="call" l="15" in="ns::runB"/></f>'
-want_b='<f p="src/deep/dir/beta.cpp"><u role="call" l="6,7" in="ns::runC"/></f>'
-want_c='<u role="call" p="a.c:4" in_id="top"/>'
+want_a='<f p="src/deep/dir/alpha.cpp"><u role="call" l="7" in="ns::runA" in_at="5-11"/><u role="call" l="8,10" in="ns::runA"/><u role="call" l="15" in="ns::runB" in_at="12-16"/></f>'
+want_b='<f p="src/deep/dir/beta.cpp"><u role="call" l="6" in="ns::runC" in_at="4-8"/><u role="call" l="7" in="ns::runC"/></f>'
+want_c='<u role="call" p="a.c:4" in_id="top" in_at="2-5"/>'
 for want in "$want_a" "$want_b" "$want_c"; do
     if grep -qF -- "$want" "$TMP/pin.got"; then ok "A pinned: $want"; else no "A pinned: missing $want"; fi
 done
@@ -203,7 +207,7 @@ done
 # ── P present-only: --uses=top has one site, in a.c, scope-less: no group, so no clause ───────────────
 for posture in compact full; do
     run --uses=top --legend="$posture" >"$TMP/top.xml"
-    if ! grep -q '<u role="call" p="a.c:8" in_id="top2"/>' "$TMP/top.xml"; then no "P present: premise — --uses=top ($posture) has no flat a.c:8 row"
+    if ! grep -q '<u role="call" p="a.c:8" in_id="top2" in_at="6-9"/>' "$TMP/top.xml"; then no "P present: premise — --uses=top ($posture) has no flat a.c:8 row"
     elif grep -q '<f p="[^"]*">' "$TMP/top.xml"; then no "P present: premise — --uses=top ($posture) grouped a lone short-path site"
     elif grep -o '<!--.*-->' "$TMP/top.xml" | grep -qF -- '<f p=file>'; then no "P present: --legend=$posture defines <f p=file> on an answer with no group"
     else ok "P present: --legend=$posture carries no grouping clause on an answer with no group"; fi

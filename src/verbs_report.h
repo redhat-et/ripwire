@@ -1202,9 +1202,9 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
     std::vector<char>  clnRootEsc;
     const std::string  clnRootAttr   = clnSingleRoot ? ( " root=\"" + std::string( escapeXml( cfg.roots[0], clnRootEsc ) ) + "\"" ) : std::string();
 
-    const std::vector<CloneGroup> cg  = findClones( ing, 40 );
+    const std::vector<CloneGroup> cg  = findClones( ing, kCloneExactMinTokens );   // the floor qd's duplication kind gates at
     Type3Stats                    t3Stats;   // pairCapHit: the Type-3 pair cap fired, so counts_floor= / type3_capped= ride
-    const std::vector<CloneGroup> cg3 = findClonesType3( ing, 40, &t3Stats );   // gapped near-misses (excludes exact = Type-1/2)
+    const std::vector<CloneGroup> cg3 = findClonesType3( ing, kCloneGappedListMinTokens, &t3Stats );   // gapped near-misses (excludes exact = Type-1/2)
     bool                          blockCapped = false;
     const std::vector<CloneGroup> cgb = findClonesBlock( ing, cg3, &blockCapped );   // NEARCLONE-BLOCK: shared blocks (excludes cg3's pairs)
     const int                     cap = cfg.packTopN > 0 ? cfg.packTopN : 40;

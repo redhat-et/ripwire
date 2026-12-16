@@ -164,7 +164,7 @@ struct QualityScanCounterReporter
 inline QualityScanCounterReporter g_qualityScanCounterReporter;
 
 inline const char*        kBaselineFile  = ".ripwire_quality_baseline";
-constexpr std::uint32_t   kMinCloneTokens = 18;     // matches the --clones default (so both verbs see the same clones)
+constexpr std::uint32_t   kMinCloneTokens = std::uint32_t( kCloneExactMinTokens );   // clones.h: the one exact floor --clones lists at too
 constexpr std::uint32_t   kCcxBar         = 15;     // P8 (L7): situ.h spells this as kTestGateCcxBarMirror (test-gate root ccx_bar=) — the static_assert below the constants keeps them equal     // SonarSource cognitive-complexity bar — a regression must end up OVER this
 
 // WHAT A BAR IS (lane metric-labels, 2026-11-26; docs/METHODOLOGY.md §9.3). kCcxBar, kLocBar, kNestBar and kParamBar are
@@ -5774,7 +5774,11 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // p + K` untested) and unsigned-wrap (`n-- > 0` / `n-- == 0` on an unsigned counter). A v53 blob holds none of them, so a head scan
 // would read every existing one as added. Facets 10-12 fit the four facet bits: no site value moves, kLegacyFacetMasks is
 // unchanged. Bumped 53 -> 54. kParserVer stays: no extraction change.
-constexpr std::uint32_t kQSnapCacheScheme = 54;
+// v55 (2026-12-12, lane NPOS-SCANNER-FLOORS-073) — no blob shape change; the npos-wrap and unsigned-wrap SITE SETS moved. npos-wrap
+// compares two start positions (find( c, a ) no longer clears find( c, b )), so sites a v54 blob left out are now in; unsigned-wrap
+// reads an earlier `if( n == 0 ) return;` guard and a lambda's specifiers in its scope walk, so sites a v54 blob holds are now
+// out. A v54 blob served here would read the first as added and miss the second's removal. Bumped 54 -> 55.
+constexpr std::uint32_t kQSnapCacheScheme = 55;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,

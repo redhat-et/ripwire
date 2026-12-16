@@ -13899,7 +13899,9 @@ was reported against `lanes::findClaimByKey` at 33 normalized tokens — one sib
 verb's contract. `--clones` lists none of the four: it runs at a 40-token floor (`src/verbs_report.h`) where the
 delta verb runs at `kMinCloneTokens = 18` (`src/quality.h`, whose comment still says the two match). A whole-repo
 view of a family the delta verb sees one member at a time is a clone-lens question; it is recorded here, not
-built.
+built. [Since CLONES-QD-FLOOR (0.7.3): both verbs read one exact-clone floor, `src/clones.h` `kCloneExactMinTokens
+= 18`, so `--clones` now lists exact (Type-1/2) groups from 18 tokens; its gapped (Type-3) listing keeps 40
+(`kCloneGappedListMinTokens`).]
 
 ## `est_tokens` against a real tokenizer, and the loop the per-call number cannot see (2026-09-09)
 

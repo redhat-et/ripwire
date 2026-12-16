@@ -20,6 +20,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 FIX="$ROOT/test/queryfix"
 fail=0
@@ -42,14 +43,14 @@ cnt(){ printf '%s' "$1" | grep -oE 'count="[0-9]+"' | grep -oE '[0-9]+'; }
 #    directly rather than a "queryfix/" suffix that used to tolerate an absolute-or-./-relative FIX path) ──
 OUT_HOT="$( c hot )"
 { [ "$( cnt "$OUT_HOT" )" = 2 ] \
-    && printf '%s' "$OUT_HOT" | grep -qE '<s t="fn" n="caller_a" p="src/util\.cpp:3" sites_at="3"/>' \
-    && printf '%s' "$OUT_HOT" | grep -qE '<s t="fn" n="caller_b" p="src/util\.cpp:4" sites_at="4"/>'; } \
-    && ok "--callers=hot: exactly caller_a (util.cpp:3) + caller_b (util.cpp:4), count=2, each with its call site (CALLSITE-AT)" \
+    && printf '%s' "$OUT_HOT" | grep -qE '<s t="fn" n="caller_a" p="src/util\.cpp:3" e="3" sites_at="3"/>' \
+    && printf '%s' "$OUT_HOT" | grep -qE '<s t="fn" n="caller_b" p="src/util\.cpp:4" e="4" sites_at="4"/>'; } \
+    && ok "--callers=hot: exactly caller_a (util.cpp:3) + caller_b (util.cpp:4), count=2, each with its call site (CALLSITE-AT) and its one-line extent e= (CALLER-RANGE)" \
     || no "--callers=hot: wrong callers/lines — got: $OUT_HOT"
 
 # ── #2: --callers=d3 lists exactly its one known caller (d2), correct file:line ─────────────────────────
 OUT_D3="$( c d3 )"
-{ [ "$( cnt "$OUT_D3" )" = 1 ] && printf '%s' "$OUT_D3" | grep -qE '<s t="fn" n="d2" p="src/chain\.cpp:3" sites_at="3"/>'; } \
+{ [ "$( cnt "$OUT_D3" )" = 1 ] && printf '%s' "$OUT_D3" | grep -qE '<s t="fn" n="d2" p="src/chain\.cpp:3" e="3" sites_at="3"/>'; } \
     && ok "--callers=d3: exactly d2 (chain.cpp:3), count=1" \
     || no "--callers=d3: wrong caller/line — got: $OUT_D3"
 

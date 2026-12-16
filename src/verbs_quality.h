@@ -1897,8 +1897,9 @@ inline constexpr const char* kQdNposWrapLegend =
     "traps it. GATES in a changed function (one the change added or edited); in a function it did not edit the row is "
     "sev=\"minor\". p= is the first new site's line. Cleared by any earlier test the scan "
     "can read: the same call, or a name bound to it, compared with npos (a ?: arm, an if, an early return, a loop condition); "
-    "a find on the same receiver whose literal holds this needle, compared with npos (find( \"::\" ) proves rfind( ':' ); one "
-    "with no start position does not clear a find that has one); or a "
+    "a find on the same receiver whose literal holds this needle, compared with npos (find( \"::\" ) proves rfind( ':' ); a find "
+    "that has a start position is cleared only by one with the same start, token for token, searching the same way: not by "
+    "one with no start, another start, or the other direction, rfind for find); or a "
     "starts_with / ends_with / contains on it with such a literal. Fix: branch on npos (`p == npos ? whole : s.substr( p + 1 )`), "
     "or ack the row naming the invariant that makes the byte present. Not checked: a guard after the site, a helper or "
     "invariant that proves the byte, a value parenthesized before the +, `K + x.find( c )`: no row there is no verdict. ";
@@ -1915,11 +1916,16 @@ inline constexpr const char* kQdNposStoredLegend =
 inline constexpr const char* kQdUnsignedWrapLegend =
     "unsigned-wrap: a C++ counter n post-decremented inside its own test against zero (the `> 0` and `== 0` forms) where the "
     "nearest declaration of n in scope earlier in the function (its parameters included) is unsigned (size_t, size_type, "
-    "unsigned, a uintN_t) and no left operand of && tests n nonzero first. The final test still decrements, so a counter at 0 "
+    "unsigned, a uintN_t) and nothing rules a zero n out first: no left operand of && tests n nonzero, and no earlier "
+    "`if( n == 0 )` / `if( !n )` in the same or an enclosing block leaves on zero (return, continue, break, throw, co_return) "
+    "with n unwritten and unaliased (no &n or std::addressof, no reference or std::ref to it, no [&] lambda) and the "
+    "decrement running once past it (not in a loop, lambda or local class opened after it, no case label, #if arm or "
+    "structured binding of n between, no goto in the function). The final test still decrements, so a counter at 0 "
     "wraps to its type's maximum: a Release build is silent, and -fsanitize=integer traps it. GATES in a changed function, like "
     "npos-wrap. p= is the first new site's line. Fix: count a 1-based cursor down (test c > 0, then pre-decrement c; index "
     "c - 1), or ack the row. Not checked: a member, global or auto counter, a post-decrement alone or tested with != 0, a "
-    "pre-decrement, `size() - 1`: no row there is no verdict. ";
+    "pre-decrement, `size() - 1`, n passed by reference to a call between the guard and the decrement (std::swap, >>), a "
+    "preprocessor directive that does not begin its line (`/* c */ #ifdef`): no row there is no verdict. ";
 
 // Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
 inline constexpr const char* kQdPlaceholderLegend =

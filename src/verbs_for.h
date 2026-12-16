@@ -4751,9 +4751,9 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         {
             forChurn.assign( ing.files.size(), 0u );
         }
-        // clone membership: 1 if the symbol is in any duplicate-clone group (same threshold as --clones default).
+        // clone membership: 1 if the symbol is in any duplicate-clone group at the mark floor (clones.h kCloneMarkMinTokens).
         std::vector<std::uint8_t> forClone( ing.symbols.size(), 0u );
-        for( const CloneGroup& cg : findClones( ing, 40 ) )
+        for( const CloneGroup& cg : findClones( ing, kCloneMarkMinTokens ) )
         {
             for( NodeId m : cg.members )
             {

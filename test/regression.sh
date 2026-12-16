@@ -383,6 +383,7 @@ for _g in \
     cachereservecheck \
     cachesplitcheck \
     calleerowfilecheck \
+    callerrangecheck \
     callerscheck \
     callformcheck \
     callsrankordercheck \
@@ -421,6 +422,7 @@ for _g in \
     cloneoperandcheck \
     clonepersistcheck \
     clonesimcheck \
+    clonesqdfloorcheck \
     clsrecvcheck \
     cochangebacktestcheck \
     cochangeboostcheck \
@@ -631,6 +633,7 @@ for _g in \
     forltrrerankcheck \
     formanifestcheck \
     formatgatecheck \
+    formatlinescheck \
     formaxtokenscheck \
     formembernamescheck \
     fornotesbudgetcheck \

@@ -92,6 +92,9 @@ struct Config
                                                            // rerankers — one <cand r= s= n= id= k= p= l=><sig>…</sig></cand> row
                                                            // per --for/--query result (NO lens extras, NO doc bodies). Composes
                                                            // with --top-k. Still XML (G4). Default (unset) leaves output unchanged.
+    bool             formatLines     = false;              // --format=lines (lane FORMAT-LINES, lineform.h): the finished page of a row verb
+                                                           // re-encoded as one line per result (LOC SYM ROLE [k=v] [| TEXT]) for scripts.
+                                                           // A pass over the page's bytes: the page itself never changes.
     bool             json            = false;              // --json (L2): the SAME content as the XML, machine-parseable, for the
                                                            // CORE verbs ONLY (default map, --for, --pack-task, --callers/--callees/
                                                            // --impact, --quality-delta, --test-gate). Keys mirror the XML attr names
@@ -2904,7 +2907,7 @@ inline constexpr char kHelpTail[] =
         "                               a doctor/batch/server run), under multi-root, beside a --top-k of any value (the map it\n"
         "                               sizes is the stub), and beside --json. COMPOSES with --limit/--offset, which page the\n"
         "                               scoped block, and with the byte budgets, which shape the document that is emitted.\n"
-        "    --format=xml|columnar|rows   choose the output shape for the flat list verbs\n"
+        "    --format=xml|columnar|rows|lines   choose the output shape for the flat list verbs\n"
         "                               output shape for the FLAT list verbs (--callers/--callees/--uses/--impact):\n"
         "                               xml (default, byte-identical) or columnar (a <paths> table + parallel arrays: fields=\n"
         "                               path,name,line,kind on --callers/--callees/--impact, path,line,role,in_id on --uses —\n"
@@ -2914,6 +2917,25 @@ inline constexpr char kHelpTail[] =
         "                               for columnar. Any OTHER verb refuses (exit 1) — it has no row list to re-encode. Map is\n"
         "                               unaffected. More than 16 declined call sites (<dc>) ride as ONE <dcols> block of the same\n"
         "                               parallel arrays (path indexes <paths>); 16 or fewer stay rows.\n"
+        "                               lines — one record per result, for scripts and agents that read with grep/awk/split rather than an XML parser, on\n"
+        "                                 the ten row verbs: --for, --callers/--callees, --defs, --impact, --uses, --grep, --exemplar, --quality-delta,\n"
+        "                                 --test-gate, --expand.\n"
+        "                                 The default page is produced first and re-encoded, so the rows, their order, the paging and the exit code are the\n"
+        "                                 page's. Grammar:\n"
+        "                                   #VERB k=v …                      the answer's facts (has_more, next_offset, stop, page, pages, totals …)\n"
+        "                                   #SECTION k=v …                   a section's own facts, when it has any\n"
+        "                                   LOC SYM ROLE [k=v …] [| TEXT]    one per result row; TEXT is the first line of the signature, hit or body\n"
+        "                                   <TAB>text                        the rest of that row's text\n"
+        "                                   #also NAME ARGV                  a section's own follow-up call\n"
+        "                                   #next ARGV                       the page's next=, always last (it keeps --format=lines)\n"
+        "                                 LOC is path:L-E, or path:L when neither the page nor the index knows the end, or path for a file row. A token\n"
+        "                                 holding a space, tab, quote or newline is double-quoted with \\\" \\\\ \\n \\t escapes. ROLE names what the row is:\n"
+        "                                 caller callee def reach file importer use:ROLE hit declined exemplar body reg:KIND imp:KIND stale:KIND untested\n"
+        "                                 test skip hop sym. A row with no location of its own (a stale ack the tree no longer names) has LOC -. A row whose\n"
+        "                                 name resolves to several definitions keeps them as lines=L1,L2,… and LOC path.\n"
+        "                                 --impact's folded rows 11-40 are unfolded, one reach record per name. A median ~0.5x the page's bytes. Refused\n"
+        "                                 (exit 1) beside --json, --format=columnar|candidates, an asked --legend=, --rows=elements, a server mode, and on any\n"
+        "                                 other verb.\n"
         "    --format=candidates        (with --for/--query) a flat top-K export for an external reranker\n"
         "                               (with --for/--query) a FLAT top-K export for an EXTERNAL reranker: one\n"
         "                               <cand r= s= n= id= k= p= l=><sig>..</sig></cand> row per result — identity + score +\n"
@@ -4471,6 +4493,54 @@ inline void validateColumnarVerb( Config& c ) noexcept
     c.ok = false;
 }
 
+// FORMAT-LINES — --format=lines re-encodes the finished page of the ten row verbs (lineform.h). Any other verb, another output
+// shape beside it, an asked legend posture (the form serves no legend) or --rows=elements (the form reads rows, not their XML
+// spelling) refuses with exit 1 rather than being accepted and ignored — the §A5b rule columnar's guard above keeps.
+inline bool formatLinesVerb( const Config& c ) noexcept
+{
+    const std::string_view named[] = { c.forTask, c.callers, c.callees, c.defsSpec, c.impactSym, c.usesSym, c.grep, c.exemplar };
+    return c.qualityDelta || c.testGate || !c.expand.empty() || std::ranges::any_of( named, []( std::string_view v ) { return !v.empty(); } );
+}
+
+inline std::string_view formatLinesConflict( const Config& c ) noexcept
+{
+    if( c.json ) { return "--json"; }
+    if( c.columnar ) { return "--format=columnar"; }
+    if( c.candidates ) { return "--format=candidates"; }
+    if( !c.legendDefaulted && !c.legend.empty() ) { return "--legend="; }
+    if( c.rowsSpec == "elements" ) { return "--rows=elements"; }
+    if( c.mcp || c.lsp || !c.listen.empty() ) { return "a server mode (--mcp/--lsp/--listen)"; }
+    return {};
+}
+
+// The one refusal of a run the line form cannot serve: no row verb asked (validateFormatLines), or another flag answers first
+// (main.cpp formatLinesAnswererServed — dispatch precedence, which this file cannot see).
+inline void refuseFormatLinesVerb() noexcept
+{
+    rw::emitRaw( stderr, "ripwire: --format=lines re-encodes the row verbs only — supported: --for, --callers/--callees, --defs, --impact, "
+                         "--uses, --grep, --exemplar, --quality-delta, --test-gate, --expand (e.g. ripwire <dir> --callers=SYM --format=lines)\n" );
+}
+
+inline void validateFormatLines( Config& c ) noexcept
+{
+    if( !c.formatLines )
+    {
+        return;
+    }
+    if( const std::string_view other = formatLinesConflict( c ); !other.empty() )
+    {
+        rw::emitTo( stderr, "ripwire: --format=lines and {} are two output shapes for one answer — pass one, not both "
+                            "(e.g. ripwire <dir> --callers=SYM --format=lines)\n", other );
+        c.ok = false;
+        return;
+    }
+    if( !formatLinesVerb( c ) )
+    {
+        refuseFormatLinesVerb();
+        c.ok = false;
+    }
+}
+
 // §B9 (capture-audit-4, 2026-07-30) — --top-k / --max-tokens on the report/paging family: the exact mirror
 // of validatePagingHonored above, same family (honorsPaging IS that family — reused directly rather than
 // re-deriving a second list that could drift out of sync with it, the trap-ledger #6 lesson from the ruling
@@ -5625,6 +5695,7 @@ inline void validateModifierGuards( Config& c ) noexcept
     validateLspShaping( c );         // the server transport refuses the shaping knobs outright — see its header
 
     validateLegendModifier( c );
+    validateFormatLines( c );        // FORMAT-LINES: after the posture, which tells an asked legend from the default one
     validatePageBytes( c );          // AF1: after the posture, which decides whether the answer is answer-first at all
     applyExpandCeiling( c );         // CL1: a bare --expand's body budget keeps the whole answer under the output ceiling
     validateForClosedModifiers( c ); // FMT2 --rows= is lines|elements, NB1 --bodies= is inline|pointer; each with --for only
@@ -6708,9 +6779,13 @@ inline Config parseArgs( int argc, char** argv ) noexcept
                 {
                     c.candidates = true; // R6: flat top-K export for external rerankers
                 }
+                else if( v == "lines" )
+                {
+                    c.formatLines = true; // FORMAT-LINES: one line per result, a pass over the finished page (lineform.h)
+                }
                 else
                 {
-                    rw::emitTo( stderr, "ripwire: --format: unknown value '{}' (supported: xml|columnar|rows|candidates)\n", std::string_view( v.data(), v.size() ) );
+                    rw::emitTo( stderr, "ripwire: --format: unknown value '{}' (supported: xml|columnar|rows|candidates|lines)\n", std::string_view( v.data(), v.size() ) );
                     c.ok = false;
                     return c;
                 }
