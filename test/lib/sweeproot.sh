@@ -17,13 +17,16 @@ SWEEPROOT_LIB="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 # frozenRoot ROOT DEST builds the stand-in described above whatever the branch count and prints DEST (ROOT if it cannot be built). A gate that
 # runs a sweep verb TWICE and compares the answers uses it: in a shared clone that parallel lanes commit to, the branches move
 # between the two runs and the answers differ for a reason the comparison is not about (legendhavecheck (C1), 2026-12-15).
-# DEST's refs are its own, so nothing outside the gate can move them.
+# DEST's refs are its own, so nothing outside the gate can move them. Optional PATTERNs make the checkout sparse (non-cone
+# gitignore patterns): the sweep verbs read HEAD from the files on disk (a clone with no checkout answers on-head="0" hits="0"),
+# but a gate rarely needs the 250 MB of third_party/deps to read a legend.
 frozenRoot()
 (
     . "$SWEEPROOT_LIB/clean-env.sh"
-    root="$1" dest="$2"
+    root="$1" dest="$2"; shift 2
     sha="$( git -C "$root" rev-parse --verify -q HEAD )" || { printf '%s' "$root"; return 0; }
     if git clone -q --shared --no-checkout "$root" "$dest" >/dev/null 2>&1 \
+        && { [ "$#" -eq 0 ] || git -C "$dest" sparse-checkout set --no-cone "$@" >/dev/null 2>&1; } \
         && git -C "$dest" checkout -q --detach "$sha" >/dev/null 2>&1 \
         && git -C "$dest" for-each-ref refs/heads --format='delete %(refname)' | git -C "$dest" update-ref --stdin >/dev/null 2>&1
     then
