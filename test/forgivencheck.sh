@@ -152,6 +152,18 @@ def load(source):
         chunks.append(decode_payload(part))
     return b"".join(chunks)
 EOF
+# ... and a typing stub beside it (numpy's _function_base_impl.pyi shape): `pkg/loader.py` is a path substring of `pkg/loader.pyi`
+cat > "$FX/pkg/loader.pyi" <<'EOF'
+from typing import overload
+
+@overload
+def load(source: str) -> bytes: ...
+@overload
+def load(source: bytes) -> bytes: ...
+@overload
+def load(source: int) -> bytes: ...
+def load(source: object) -> bytes: ...
+EOF
 TASK="the cache evicts entries too early when capacity is reached and the eviction hook fires twice"
 SITE="pkg/cache.py::LruCache::put"
 CC="--cache=$TMP/cache"

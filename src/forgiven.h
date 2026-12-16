@@ -111,14 +111,29 @@ inline void addSelector( const IngestResult& ing, std::string_view sel, GivenSit
     }
     if( found.size() > kGivenMaxDefsPerSelector )
     {
-        const std::optional<NodeId> one = longestInOneFile( ing, found );
+        // The resolver widens a file-qualified name past the named file (a path-substring sibling such as numpy's
+        // _function_base_impl.pyi beside the .py, declarations to definitions); a site is the file the caller NAMED.
+        std::string_view file, name;
+        splitQualifiedSpec( sel, file, name );
+        std::vector<NodeId> named = found;   // root-relative (`numpy/lib/x.py`, the form --for prints) first, then the cwd spelling
+        std::erase_if( named, [&]( NodeId id ) { return rootRelPath( ing, ing.symbols[id].fileId ) != file; } );
+        if( named.empty() )
+        {
+            named = file.empty() ? found : preferExactFile( ing, file, found );
+        }
+        const std::optional<NodeId> one   = longestInOneFile( ing, named );
         if( !one )
         {
             out.ambiguous.push_back( std::string( sel ) + " (" + std::to_string( found.size() ) + " definitions)" );
             return;
         }
-        out.oneFile.push_back( "'" + std::string( sel ) + "' has " + std::to_string( found.size() ) + " definitions in one file, the longest (line "
-                               + std::to_string( ing.symbols[*one].line ) + ") used" );
+        std::string said = "'" + std::string( sel ) + "' has " + std::to_string( named.size() ) + " definitions in one file, the longest (line "
+                           + std::to_string( ing.symbols[*one].line ) + ") used";
+        if( named.size() < found.size() )
+        {
+            said += "; " + std::to_string( found.size() - named.size() ) + " more in other files not used";
+        }
+        out.oneFile.push_back( std::move( said ) );
         found = { *one };
     }
     ++out.selectors;
