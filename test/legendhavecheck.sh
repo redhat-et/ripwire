@@ -20,7 +20,15 @@ fail=0
 pass() { printf '  PASS  %s\n' "$1"; }
 bad()  { printf '  FAIL  %s\n' "$1"; fail=1; }
 
-WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
+# WORK holds (C0)'s clone of HEAD. The EXIT trap removes it on exit, error and TERM/INT/HUP; a SIGKILL leaves it behind, so a
+# run first removes every earlier run's directory whose PID (in its name) is no longer alive.
+LH_TMP="${TMPDIR:-/tmp}"; LH_TMP="${LH_TMP%/}"
+for d in "$LH_TMP"/legendhavecheck.*.*; do
+    p="${d##*/legendhavecheck.}"; p="${p%%.*}"
+    case "$p" in ''|*[!0-9]*) continue ;; esac
+    [ -d "$d" ] && ! kill -0 "$p" 2>/dev/null && rm -rf "$d"
+done
+WORK=$(mktemp -d "$LH_TMP/legendhavecheck.$$.XXXXXX"); trap 'rm -rf "$WORK"' EXIT
 
 # (A0) OBTAIN THE DICTIONARY, THEN NAME IT. This gate used to cut the dictionary to its first line and pass the
 # version it found there: 78 B read, the rest asserted -- the unbacked claim the flag exists to prevent, taught by
@@ -74,10 +82,31 @@ fi
 # comparison is not about (2026-12-15: "body differs and the p= multiset differs too" on --whereis=main, in a clone of
 # 1,076 branches; a fresh CI clone has none). So --whereis is asked of a private clone of HEAD whose refs only this gate
 # holds (test/lib/sweeproot.sh frozenRoot). The other verbs read no ref and stay on this checkout.
+# SPARSE: --whereis reads HEAD from the files on disk, so the clone needs a checkout, but not of third_party/deps,
+# docs/captures or bench (84 MB instead of 390 MB; --whereis=main still fills its 60-row page).
+# BRANCHES: a clone with no branch would leave the posture unchecked on branch rows (ref= tip= date=), so (C0) adds two
+# FIXED ones -- commits on HEAD with a fixed identity and date -- that hold zqLhBranchOnly, a name HEAD holds only in this
+# file. --whereis=zqLhBranchOnly then answers HEAD's text rows AND both branches' rows.
 . "$( cd "$( dirname "$0" )/.." && pwd )/test/lib/sweeproot.sh"
-FROZEN="$( frozenRoot . "$WORK/frozen" )"
-if [ "$FROZEN" = "$WORK/frozen" ]; then pass "(C0) --whereis is compared on a private clone of HEAD ($( git -C "$FROZEN" for-each-ref refs/heads | wc -l | tr -d ' ' ) local branches), not on refs other work can move"
-else bad "(C0) no private clone of HEAD could be built, so --whereis would read this checkout's moving refs"; fi
+FROZEN="$( frozenRoot . "$WORK/frozen" '/*' '!/third_party/' '!/docs/captures/' '!/bench/' )"
+lhBranch()
+{
+    local name="$1" path="$2" text="$3" blob tree commit idx="$WORK/lhbranch.idx"
+    blob="$( printf '%b' "$text" | git -C "$FROZEN" hash-object -w --stdin )" || return 1
+    rm -f "$idx"
+    GIT_INDEX_FILE="$idx" git -C "$FROZEN" read-tree HEAD || return 1
+    GIT_INDEX_FILE="$idx" git -C "$FROZEN" update-index --add --cacheinfo "100644,$blob,$path" || return 1
+    tree="$( GIT_INDEX_FILE="$idx" git -C "$FROZEN" write-tree )" || return 1
+    commit="$( GIT_AUTHOR_NAME=legendhavecheck GIT_AUTHOR_EMAIL=lh@example.invalid GIT_AUTHOR_DATE=2026-01-01T00:00:00Z \
+               GIT_COMMITTER_NAME=legendhavecheck GIT_COMMITTER_EMAIL=lh@example.invalid GIT_COMMITTER_DATE=2026-01-01T00:00:00Z \
+               git -C "$FROZEN" commit-tree "$tree" -p HEAD -m "$name" )" || return 1
+    git -C "$FROZEN" update-ref "refs/heads/$name" "$commit"
+}
+if [ "$FROZEN" = "$WORK/frozen" ] \
+    && lhBranch lh-branch-def  lhfix/branch_def.py    'def main():\n    return 0\n\ndef zqLhBranchOnly():\n    return main()\n' \
+    && lhBranch lh-branch-text lhfix/branch_notes.txt 'zqLhBranchOnly and main are named here as text only.\n'
+then pass "(C0) --whereis is compared on a private sparse clone of HEAD with $( git -C "$FROZEN" for-each-ref refs/heads | wc -l | tr -d ' ' ) fixed branches, not on refs other work can move"
+else bad "(C0) no private clone of HEAD with its fixed branches could be built, so --whereis would read this checkout's moving refs"; fi
 
 # (C) the posture applies, and is LOSSLESS: body identical, every root attribute still present
 python3 - "$BIN" "$DV" "$WORK" "$FROZEN" <<'PY'
@@ -91,12 +120,34 @@ ROOT = re.compile(r"\s*<([A-Za-z_][A-Za-z0-9_-]*)\b[^>]*>")
 # compared as a multiset so a duplicated attribute cannot hide either.
 ATTR = re.compile(r'([A-Za-z_][A-Za-z0-9_-]*)="([^"]*)"')
 
-def row_paths(x):
-    """Every p= path in the body, flattened across grouped rows, as a multiset."""
-    out = []
-    for m in re.finditer(r'\bp="([^"]*)"', x or ""):
-        out += [q for q in m.group(1).split(",") if q]
-    return sorted(out)
+ELEM = re.compile(r"<([A-Za-z_][A-Za-z0-9_-]*)\b([^>]*?)/?>")
+
+def same_rows(before, after):
+    """'' when `after` is `before` with its grouped `<g n= p="a,b,c" ...>` rows expanded and NOTHING else changed, else why not.
+    Every element that is not a <g> must be in `after` with the same tag and the same name=value multiset; each <g> stands
+    for one row per path carrying the group's other attributes (the expanded rows take their siblings' tag, so only their
+    attributes are compared); and the text between tags must be identical. Paths alone are not enough: a row whose l=, t=
+    or ref= changed keeps its path (review M4, 2026-12-15)."""
+    def elems(x):
+        return [(m.group(1), tuple(sorted(ATTR.findall(m.group(2))))) for m in ELEM.finditer(x or "")]
+    kept, expanded = [], []
+    for tag, attrs in elems(before):
+        if tag != "g":
+            kept.append((tag, attrs))
+            continue
+        rest = [kv for kv in attrs if kv[0] not in ("n", "p")]
+        paths = [q for q in dict(attrs).get("p", "").split(",") if q]
+        expanded += [tuple(sorted(rest + [("p", q)])) for q in paths]
+    left = elems(after)
+    for row in kept:
+        if row not in left:
+            return "row <%s %s> changed or lost" % (row[0], " ".join('%s="%s"' % kv for kv in row[1])[:120])
+        left.remove(row)
+    if sorted(attrs for _, attrs in left) != sorted(expanded):
+        return "the expanded rows do not carry exactly the grouped rows' attributes"
+    if re.sub(r"<[^>]*>", "", before or "") != re.sub(r"<[^>]*>", "", after or ""):
+        return "the text between tags changed"
+    return ""
 
 def parts(x):
     x = CMT.sub("", x)
@@ -115,7 +166,8 @@ def pairs(*texts):
 
 VERBS = ["--callers=main", "--callees=main", "--impact=main", "--whereis=main",
          "--path=main,main", "--dead-code", "--affected=README.md", "--lego=Iface"]
-SWEEP = {"--whereis=main"}   # asked of FROZEN: see (C0)
+VERBS.insert(4, "--whereis=zqLhBranchOnly")
+SWEEP = {"--whereis=main", "--whereis=zqLhBranchOnly"}   # asked of FROZEN: see (C0)
 
 def judge(v, a, b, rca, rcb):
     """(C-skip / C1) verdict on one verb's plain answer `a` and --legend-have= answer `b`: ("ok"|"skip"|"lossy", line)."""
@@ -141,20 +193,22 @@ def judge(v, a, b, rca, rcb):
     missing += [kv for kv in pairs(ab.group(0) if ab else "") if kv[0] not in ("legend", "have", "dict", "dictv")]
     if ba == body_b and not missing:
         return "ok", "  PASS  (C1) %-22s LOSSLESS: body byte-identical, every root attribute kept ON THE ROOT with its value" % v
-    if not missing and row_paths(ba) == row_paths(body_b):
+    grouped = re.search(r"<g\b", ba) is not None
+    regroup = same_rows(ba, body_b) if grouped else "the plain body has no <g> row, so it must be byte-identical"
+    if not missing and not regroup:
         # GROUPING. The ref posture UNGROUPS compact `<g n= p="a,b,c">` rows, because a ref reader is not
         # carrying the grouping clause -- so the body legitimately differs and gets LONGER, not shorter.
         # Measured 2026-11-16 on a 68-path --affected answer: 2,881 B -> 2,950 B, four <g> rows -> three, and
-        # the p= multiset identical. Content-preserving, so it passes -- but only against the multiset, never
-        # against "it differs, so it must be grouping".
-        return "ok", ("  PASS  (C1) %-22s LOSSLESS: grouped rows expanded (%d B -> %d B), p= multiset identical"
+        # the p= multiset identical. Taken ONLY when the plain body has a <g> row, and then every row must keep its
+        # tag and every name=value (same_rows) -- never "it differs, so it must be grouping".
+        return "ok", ("  PASS  (C1) %-22s LOSSLESS: grouped rows expanded (%d B -> %d B), every row's attributes identical"
                       % (v, len(ba), len(body_b)))
-    why = "body differs and the p= multiset differs too" if ba != body_b else (
+    why = ("body differs: " + regroup) if ba != body_b else (
         "name=value pairs LOST: " + ", ".join("%s=%s" % kv for kv in missing[:4]))
     return "lossy", "  FAIL  (C1) %-22s %s" % (v, why)
 
 ok = lossy = skipped = 0
-held_whereis = None
+held = {}
 for v in VERBS:
     root = FROZEN if v in SWEEP else "."
     ra_ = subprocess.run([BIN, root, v], capture_output=True, text=True)
@@ -163,25 +217,44 @@ for v in VERBS:
     print(line)
     ok, skipped, lossy = ok + (kind == "ok"), skipped + (kind == "skip"), lossy + (kind == "lossy")
     if v in SWEEP:
-        held_whereis = (ra_, rb_, kind)
+        held[v] = (ra_, rb_, kind)
 
-# (C1x) CONTROL: moving --whereis to a frozen clone must not blunt (C1). The real --whereis pair, with ONE hit row planted
-# out of the --legend-have= answer -- a posture that really changed the body -- must be judged LOSSY, and the arm must have
-# had a reduced answer to plant into (a whereis that never took the posture would make this control vacuous).
-if held_whereis and held_whereis[2] == "ok":
-    ra_, rb_, _ = held_whereis
-    planted = re.sub(r"<hit\b[^>]*/>", "", rb_.stdout, count=1)
-    pk, pline = judge("--whereis=main", ra_.stdout, planted, ra_.returncode, rb_.returncode)
-    if planted != rb_.stdout and pk == "lossy":
-        print("  PASS  (C1x) a --whereis answer with one hit row planted out is judged lossy: %s" % pline.strip()[6:])
-    else:
+# (C1x) CONTROLS: (C1) must still FAIL when the posture really changes the body. Each plant edits the real --legend-have=
+# answer and must be judged LOSSY: a hit row dropped, a changed l=, a changed t=, and a dropped ref= -- the last three keep
+# every path, which is what a path-only comparison missed (review M4). The arm must also have had a reduced answer with a
+# branch row to plant into: a --whereis that never took the posture, or showed no branch, would make these vacuous.
+HIT = r"<hit\b[^>]*/>"
+PLANTS = [("one hit row dropped", lambda x: re.sub(HIT, "", x, count=1)),
+          ("a hit's l= changed",  lambda x: re.sub(r'(<hit\b[^>]*\bl=")(\d+)"', lambda m: m.group(1) + str(int(m.group(2)) + 1) + '"', x, count=1)),
+          ("a hit's t= changed",  lambda x: re.sub(r'(<hit\b[^>]*\bt=")', r"\1planted ", x, count=1)),
+          ("a branch hit's ref= dropped", lambda x: re.sub(r'(<hit\b[^>]*?) ref="(?!HEAD")[^"]*"', r"\1", x, count=1))]
+for v in sorted(SWEEP):
+    ra_, rb_, kind = held.get(v, (None, None, "missing"))
+    branchRow = rb_ is not None and re.search(r'<hit\b[^>]* ref="(?!HEAD")[^"]*"[^>]* tip="', rb_.stdout)
+    if kind == "lossy":
+        print("  FAIL  (C1x) %s: not run, (C1) already judged the real pair lossy" % v)   # counted once, by (C1)
+        continue
+    if kind != "ok":
         lossy += 1
-        print("  FAIL  (C1x) a --whereis answer with one hit row planted out was NOT judged lossy (%s)" % pk)
-elif held_whereis and held_whereis[2] == "lossy":
-    print("  FAIL  (C1x) not run: (C1) already judged the real --whereis pair lossy")   # counted once, by (C1)
-else:
-    lossy += 1
-    print("  FAIL  (C1x) --whereis did not take the ref posture on the frozen clone, so (C1) proved nothing for it")
+        print("  FAIL  (C1x) %s did not take the ref posture on the frozen clone, so (C1) proved nothing for it" % v)
+        continue
+    if v == "--whereis=zqLhBranchOnly" and not branchRow:
+        lossy += 1
+        print("  FAIL  (C1x) %s shows no branch row (ref= tip=), so the posture is unchecked on branch rows" % v)
+    for what, plant in PLANTS:
+        planted = plant(rb_.stdout)
+        if planted == rb_.stdout:
+            if what.startswith("a branch") and v != "--whereis=zqLhBranchOnly":
+                continue   # --whereis=main's 60-row page is HEAD's; the branch rows are zqLhBranchOnly's
+            lossy += 1
+            print("  FAIL  (C1x) %s: the plant '%s' found nothing to change -- a vacuous control" % (v, what))
+            continue
+        pk, pline = judge(v, ra_.stdout, planted, ra_.returncode, rb_.returncode)
+        if pk == "lossy":
+            print("  PASS  (C1x) %s with %s is judged lossy: %s" % (v, what, pline.strip()[6:][:140]))
+        else:
+            lossy += 1
+            print("  FAIL  (C1x) %s with %s was NOT judged lossy (%s)" % (v, what, pk))
 if ok == 0:
     print("  FAIL  (C2) no verb took the ref posture -- the handshake saved nothing, so C1 proved nothing")
     sys.exit(1)
@@ -192,10 +265,13 @@ if ok == 0:
 G_BEFORE = '<x><g n="3" p="a/one.ts,b/two.ts,c/three.ts" hops="3"/><t p="d/four.ts"/></x>'
 G_AFTER  = '<x><t p="a/one.ts" hops="3"/><t p="b/two.ts" hops="3"/><t p="c/three.ts" hops="3"/><t p="d/four.ts"/></x>'
 G_LOSSY  = '<x><t p="a/one.ts" hops="3"/><t p="b/two.ts" hops="3"/><t p="d/four.ts"/></x>'
-if row_paths(G_BEFORE) == row_paths(G_AFTER) and row_paths(G_BEFORE) != row_paths(G_LOSSY):
-    print("  PASS  (C3) the grouping-aware comparison accepts an expansion AND rejects a dropped row")
+G_VALUE  = '<x><t p="a/one.ts" hops="3"/><t p="b/two.ts" hops="4"/><t p="c/three.ts" hops="3"/><t p="d/four.ts"/></x>'
+G_KEPT   = '<x><t p="a/one.ts" hops="3"/><t p="b/two.ts" hops="3"/><t p="c/three.ts" hops="3"/><t p="d/four.ts" l="9"/></x>'
+if not same_rows(G_BEFORE, G_AFTER) and all(same_rows(G_BEFORE, g) for g in (G_LOSSY, G_VALUE, G_KEPT)):
+    print("  PASS  (C3) the grouping-aware comparison accepts an expansion AND rejects a dropped row, a changed value in an "
+          "expanded row, and a changed attribute on an ungrouped row")
 else:
-    print("  FAIL  (C3) the grouping-aware comparison does not distinguish an expansion from a dropped row")
+    print("  FAIL  (C3) the grouping-aware comparison does not tell an expansion from a dropped row or a changed value")
     lossy += 1
 if any(re.search(r"<g\b", subprocess.run([BIN, FROZEN if v in SWEEP else ".", v], capture_output=True, text=True).stdout or "")
        for v in VERBS):
