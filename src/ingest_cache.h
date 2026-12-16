@@ -428,7 +428,11 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 388;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 396;          // bump on any grammar/.scm/extraction change
+                                                      // 396 = 2026-12-15, #1031 (rich file tag 397; above main's 388, and 390-394 are held by open PRs): a def's
+                                                      //   persisted doc/body statistics (lexindex.h docFieldVia) read the doc comment above its
+                                                      //   attribute and decorator lines (decoratorrun.h), so a Rust `/// doc` above `#[derive]` and a TS doc
+                                                      //   above `@Component` are indexed. kCacheVersion unchanged (64): the record shape is the same.
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
                                                       //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
                                                       //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —
