@@ -18,6 +18,7 @@
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
 #include "usesgroup.h" // USES-FILEGROUP: UseRowGrouper — the file-grouped <u> rows of --uses, shared with the MCP uses verb
 #include "selectorrecover.h"   // X2 3b: impactPathSelect, receiverSpelling, fileDefNames — a resolvable selector is answered
+#include "callerrange.h"   // CALLER-RANGE: a --callers row's e= and a --uses row's in_at=, the enclosing function's lines
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
 #include "infra/envnumber.h"   // readEnvNumber: the RIPWIRE_DEFS_ENRICH=0 kill switch
 #include "defsdecl.h"   // DEFS-DECL-TYPED: decl= / type= on a named-location row (RIPWIRE_DEFS_DECL)
@@ -459,6 +460,8 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         const rw::RowCallSites chSites = !wantCallers ? rw::RowCallSites{}
                                        : ( chBand.rowBytes > 0 && pw.begin == 0 && chPage.size() == result.size() ) ? std::move( chBand.sites )   // C2: the band's pass
                                                                                                                        : rw::rowCallSites( ing, matches, chPage, rw::VrRender{ chSingleRoot, chRootPrefix }, g );
+        // CALLER-RANGE (callerrange.h): each caller row's last line, before the legend that defines e= only when a row carries it
+        const std::vector<std::uint32_t> chEnds = rw::callerEndLines( ing, chPage, wantCallers && rw::callerRangeOn() && !cfg.columnar && !cfg.json );
         // attrib-multidef (defattrib.h): the definition table this page lists (every group up to the cap, else the ones its rows
         // name) and whether a row on it is a split arm of a one-group answer (Q1) — computed once for every dialect below.
         const rw::OneHopAttribution& chAttr = chRows.attr;
@@ -543,7 +546,8 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                            + rw::memberOwnerLegendFor( chOwnerRows ) ).c_str(),   // QUALNAME-1: likewise, exactly when a shown row names its owner
                          ( std::string( rw::modScopeLegend( chHasModScope ) )   // #60: likewise, exactly when a t="modscope" row is
                            + std::string( chGrade.empty() ? std::string_view() : rw::answergrade::kCallersSetLegend )   // S3 GRADE-REACH: exactly when set= rides
-                           + rw::callSitesAtLegend( chSites.any, chSites.anyCut, rw::kCallSitesPerRowCap ) ).c_str(),   // CALLSITE-AT: likewise for sites_at=/sites_total=
+                           + rw::callSitesAtLegend( chSites.any, chSites.anyCut, rw::kCallSitesPerRowCap )   // CALLSITE-AT: likewise for sites_at=/sites_total=
+                           + std::string( rw::callerEndLegend( chEnds ) ) ).c_str(),   // CALLER-RANGE: likewise for e=
                          ( rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ) + rw::valueRefsLegend( !chRows.valueRefs.rows.empty(), wantCallers )
                            + rw::valueRefsDepthLegendFor( chRows.valueRefs )   // exactly when the root carries the depth disclosure
                            + rw::patternDispatchLegend( !chRows.valueRefs.patternSites.empty() || !chRows.valueRefs.patternWideSites.empty(), wantCallers )
@@ -622,7 +626,8 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
             const std::string_view  rp = chSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ s.fileId ], chRootPrefix ) : std::string_view( ing.files[ s.fileId ] );
             // A6: tested="1" only (never a literal 0) — the same absence-meaningful convention tested=
             // already follows everywhere else (serialize.h/verbs_for.h), so an untested row costs 0 bytes.
-            rw::emitTo( stdout, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"{}{}{}{}{}{}/>", symTag( s.kind ), ex( rw::qualifiedMemberName( chOwners, s ) ).c_str(), ex( rp ).c_str(), s.line,
+            rw::emitTo( stdout, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"{}{}{}{}{}{}{}/>", symTag( s.kind ), ex( rw::qualifiedMemberName( chOwners, s ) ).c_str(), ex( rp ).c_str(), s.line,
+                         rw::callerEndAttrXmlAt( chEnds, i - pw.begin ),   // CALLER-RANGE: e= beside the start line p= carries
                          macroRoleAttr( s.kind ), rw::radiusTierRowAttrXml( ing, chTested.testReach, result[i] ),   // TIER-FOLLOWUP: tested="1" | test="1" | nothing
                          chAttr.viaMacro( i ) != kNoNode ? rw::viaMacroAttrXml( ing, chAttr.viaMacro( i ) )   // BX1 FIX 2: a see-through row
                          : std::string( viaEdgeAttr( chAttr.nameOnly( i ), oneHopRowIsLink( g, matches, result[ i ], wantCallers ) ) )
@@ -1464,6 +1469,8 @@ std::optional<int> runUses( const MainDispatch& d )
         const std::size_t pageRows = upw.end - upw.begin;
         const bool        usDiscloseCap = pageRows < sites.size();
         const std::string usNext = usesNext( cfg, sym, upw.end, sites.size() );
+        // CALLER-RANGE (callerrange.h): each enclosing symbol's lines on its first row of the page, before the legend that defines in_at= and the rows that carry it
+        const std::vector<std::string> usInAt = rw::useEnclosingRangeAttrs( ing, sites, upw.begin, upw.end, rw::callerRangeOn() && !cfg.columnar );
         // USES-FILEGROUP (usesgroup.h): a run of consecutive sites in one file is written once under <f p=>; the row order,
         // and so the page cut above, is the flat form's own. Built before the
         // legend, which defines the group only on an answer that carries one; the columnar form writes none.
@@ -1480,7 +1487,8 @@ std::optional<int> runUses( const MainDispatch& d )
             // Inside an <f> the grouped row's in= is the enclosing scope::name again (the --grep sense); its id is p::in.
             const std::string path = ex( rp );
             const std::string in   = ex( u.in );
-            const std::string tail = useSiteAliasAttrsXml( ing, u, ex )
+            const std::string tail = std::string( rw::useEnclosingRangeAttrAt( usInAt, siteIndex - upw.begin ) )   // CALLER-RANGE: in_at= beside in_id=
+                                   + useSiteAliasAttrsXml( ing, u, ex )
                                    + ( u.viaMacro != kNoNode ? rw::viaMacroAttrXml( ing, u.viaMacro ) : std::string() );   // BX1 FIX 2
             grouper.add( rw::UseRowFields{ refRoleTag( u.role ), path, u.line, in, tail } );
         }
@@ -1508,6 +1516,7 @@ std::optional<int> runUses( const MainDispatch& d )
                        + rw::memberDeclScanLegend( usDeclCapped )   // exactly when the root carries decl_scan=
                        + usDefs.legend   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides
                        + rw::usesFileGroupLegend( grouper.grouped() )   // USES-FILEGROUP: exactly when an <f p=> group rides
+                       + std::string( rw::useEnclosingRangeLegend( usInAt ) )   // CALLER-RANGE: exactly when a row carries in_at=
                        + rw::pageNextLegend( !usNext.empty() ) ).c_str(),   // USES-GQ-NEXT
                      rw::capLegendClause( rw::computePageDisclosure( pageRows, sites.size(), upw.end,
                                                                     cfg.pageLimit, cfg.pageOffset, usDiscloseCap ).active ),

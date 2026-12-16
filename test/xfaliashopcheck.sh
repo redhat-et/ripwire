@@ -127,7 +127,7 @@ if run "$C" "$TMP/u1" --uses=IColumn; then
   if grep -qE 'via="alias" alias="Shared"' "$TMP/u1"; then ok "[RED] uses target: Shared (template argument)"; else no "[RED] uses target: Shared site missing"; fi
   if grep -qE 'via_alias="[1-9]' "$TMP/u1"; then ok "[RED] uses target: via_alias= on the root"; else no "[RED] uses target: via_alias= missing"; fi
   if has "$TMP/u1" 'via="alias" alias=A'; then ok "[RED] uses target: legend defines via=alias"; else no "[RED] uses target: legend clause missing"; fi
-  if grep -qE '<u role="type" p="src/use.cpp:5" in_id="src/use.cpp::DB::fill"/>' "$TMP/u1"; then ok "uses target: the direct row keeps its bytes"; else no "uses target: the direct fill row changed"; fi
+  if grep -qE '<u role="type" p="src/use.cpp:5" in_id="src/use.cpp::DB::fill"( in_at="[0-9]+-[0-9]+")?/>' "$TMP/u1"; then ok "uses target: the direct row keeps its bytes"; else no "uses target: the direct fill row changed"; fi
   if grep -qE 'alias="External"|alias="LoopA"' "$TMP/u1"; then no "uses target: an alias that does not reach IColumn was listed"; else ok "uses target: External / LoopA not listed (twin of the rows above)"; fi
 fi
 # 8. ablation twin: RIPWIRE_NO_ALIAS_HOP restores the base answer
@@ -191,16 +191,16 @@ namespace N2 { void n2fn() {} }
 void useD1(D1 d) { (void)d; }
 EOF2
 if run "$Q" "$TMP/q1" --uses=Foo; then
-  if grep -qE '<u role="type" p="src/u.cpp:3" in_id="src/u.cpp::A::useA2" via="alias" alias="Ptr"/>' "$TMP/q1"; then ok "namesake: A::useA2 is a proven use of Foo (positive twin)"; else no "namesake: A::useA2 missing or hedged"; fi
-  if grep -qE 'in_id="src/u.cpp::B::useB2" via="alias" alias="Ptr"/>' "$TMP/q1"; then no "[RED] namesake: B::useB2 (B::Ptr names Bar) counted as a use of Foo"; else ok "[RED] namesake: B::useB2 is not a proven use of Foo"; fi
-  if grep -qE 'in_id="src/u.cpp::B::useB2" via="alias" alias="Ptr" hedge="name"/>' "$TMP/q1"; then ok "[RED] namesake: B::useB2 listed hedge=name"; else no "[RED] namesake: no hedged B::useB2 row"; fi
+  if grep -qE '<u role="type" p="src/u.cpp:3" in_id="src/u.cpp::A::useA2"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr"/>' "$TMP/q1"; then ok "namesake: A::useA2 is a proven use of Foo (positive twin)"; else no "namesake: A::useA2 missing or hedged"; fi
+  if grep -qE 'in_id="src/u.cpp::B::useB2"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr"/>' "$TMP/q1"; then no "[RED] namesake: B::useB2 (B::Ptr names Bar) counted as a use of Foo"; else ok "[RED] namesake: B::useB2 is not a proven use of Foo"; fi
+  if grep -qE 'in_id="src/u.cpp::B::useB2"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr" hedge="name"/>' "$TMP/q1"; then ok "[RED] namesake: B::useB2 listed hedge=name"; else no "[RED] namesake: no hedged B::useB2 row"; fi
   if grep -qE '<uses [^>]*count="3"[^>]* alias_hedged="1"' "$TMP/q1"; then ok "[RED] namesake: count= leaves the hedged row out, alias_hedged=1"; else no "[RED] namesake: count=/alias_hedged= wrong"; fi
   if grep -qE '<uses [^>]* alias_depth_capped="1"' "$TMP/q1"; then ok "[RED] depth cap: alias_depth_capped=1 on the uses root (D6..D1)"; else no "[RED] depth cap: no alias_depth_capped on the root"; fi
   if grep -qE 'hedge="name"[^ ]*: the (alias )?site' "$TMP/q1"; then ok "[RED] namesake: hedge= is legend-defined"; else no "[RED] namesake: hedge= legend clause missing"; fi
 fi
 if run "$Q" "$TMP/q2" --uses=Bar; then
-  if grep -qE 'in_id="src/u.cpp::B::useB2" via="alias" alias="Ptr"/>' "$TMP/q2"; then ok "namesake: B::useB2 is a proven use of Bar (positive twin)"; else no "namesake: B::useB2 missing under Bar"; fi
-  if grep -qE 'in_id="src/u.cpp::A::useA2" via="alias" alias="Ptr"/>' "$TMP/q2"; then no "[RED] namesake: A::useA2 counted as a use of Bar"; else ok "[RED] namesake: A::useA2 is not a proven use of Bar"; fi
+  if grep -qE 'in_id="src/u.cpp::B::useB2"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr"/>' "$TMP/q2"; then ok "namesake: B::useB2 is a proven use of Bar (positive twin)"; else no "namesake: B::useB2 missing under Bar"; fi
+  if grep -qE 'in_id="src/u.cpp::A::useA2"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr"/>' "$TMP/q2"; then no "[RED] namesake: A::useA2 counted as a use of Bar"; else ok "[RED] namesake: A::useA2 is not a proven use of Bar"; fi
   if has "$TMP/q2" 'alias_depth_capped'; then no "depth cap: alias_depth_capped printed without a cut"; else ok "depth cap: no alias_depth_capped without a cut (twin)"; fi
 fi
 # 14. a class qualifier: a class's scope is its own name, so the namespace is read off the braces
@@ -350,13 +350,13 @@ if run "$X" "$TMP/x8" --for=ManyP; then
 fi
 # 24. --uses walks one hop per round: a 5-hop alias is cut and disclosed whatever the declaration order; exactly 4 hops is no cut
 if run "$X" "$TMP/x9" --uses=Gy; then
-  if grep -qE 'in_id="[^"]*useQ5" via="alias"' "$TMP/x9"; then no "[RED] round boundary: Q5 (5 hops) listed"; else ok "[RED] round boundary: Q5 (5 hops) not listed (CR 4476868668)"; fi
+  if grep -qE 'in_id="[^"]*useQ5"( in_at="[0-9]+-[0-9]+")? via="alias"' "$TMP/x9"; then no "[RED] round boundary: Q5 (5 hops) listed"; else ok "[RED] round boundary: Q5 (5 hops) not listed (CR 4476868668)"; fi
   if grep -qE '<uses [^>]* alias_depth_capped="1"' "$TMP/x9"; then ok "[RED] round boundary: alias_depth_capped=1 for Q5"; else no "[RED] round boundary: no alias_depth_capped"; fi
-  if grep -qE 'in_id="[^"]*useQ4" via="alias" alias="Q4"/>' "$TMP/x9"; then ok "round boundary: Q4 (4 hops) listed (twin)"; else no "round boundary: Q4 missing"; fi
+  if grep -qE 'in_id="[^"]*useQ4"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Q4"/>' "$TMP/x9"; then ok "round boundary: Q4 (4 hops) listed (twin)"; else no "round boundary: Q4 missing"; fi
 fi
 if run "$X" "$TMP/x10" --uses=Hx; then
   if has "$TMP/x10" 'alias_depth_capped'; then no "[RED] exact 4 hops: alias_depth_capped with nothing left (CR 4476868673)"; else ok "[RED] exact 4 hops: no alias_depth_capped"; fi
-  if grep -qE 'in_id="[^"]*useH1" via="alias" alias="H1"/>' "$TMP/x10"; then ok "exact 4 hops: H1 listed (twin)"; else no "exact 4 hops: H1 missing"; fi
+  if grep -qE 'in_id="[^"]*useH1"( in_at="[0-9]+-[0-9]+")? via="alias" alias="H1"/>' "$TMP/x10"; then ok "exact 4 hops: H1 listed (twin)"; else no "exact 4 hops: H1 missing"; fi
 fi
 # 25. the full legend's alias_sites_held clause rides only on the columnar form (CR 4476868678); compact count= excludes hedged rows (CR 4476868685)
 if run "$X" "$TMP/x11" --uses=Foo --legend=full && run "$X" "$TMP/x12" --uses=Foo --legend=full --format=columnar; then
@@ -366,18 +366,18 @@ fi
 if run "$X" "$TMP/x13" --uses=Foo; then
   if has "$TMP/x13" 'count=N: use-site rows in all'; then no "[RED] compact count= says all rows although hedge=name rows are left out"; else ok "[RED] compact count= reading leaves the hedged rows out"; fi
   # 26. a site whose own chain is unknown is hedged when the alias name has namesakes (CR 4476868752)
-  if grep -qE 'in_id="src/unbal.h::A::useU" via="alias" alias="Ptr" hedge="name"/>' "$TMP/x13"; then ok "[RED] unknown site chain: useU hedged"; else no "[RED] unknown site chain: useU proven"; fi
+  if grep -qE 'in_id="src/unbal.h::A::useU"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr" hedge="name"/>' "$TMP/x13"; then ok "[RED] unknown site chain: useU hedged"; else no "[RED] unknown site chain: useU proven"; fi
   # 27. an alias declared after the site cannot be the one in scope there (CR 4476868782)
-  if grep -qE 'in_id="src/u.cpp::Deep::early" via="alias" alias="Ptr"/>' "$TMP/x13"; then no "[RED] later alias: Deep::early proven through the later Deep::Ptr"; else ok "[RED] later alias: Deep::early not a proven use of Foo"; fi
-  if grep -qE 'in_id="src/u.cpp::Deep::late" via="alias" alias="Ptr"/>' "$TMP/x13"; then ok "later alias: Deep::late (after the alias) proven (twin)"; else no "later alias: Deep::late missing"; fi
-  if grep -qE 'in_id="src/u.cpp::A::useA2" via="alias" alias="Ptr"/>' "$TMP/x13"; then ok "known site chain: useA2 proven (twin)"; else no "known site chain: useA2 missing"; fi
+  if grep -qE 'in_id="src/u.cpp::Deep::early"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr"/>' "$TMP/x13"; then no "[RED] later alias: Deep::early proven through the later Deep::Ptr"; else ok "[RED] later alias: Deep::early not a proven use of Foo"; fi
+  if grep -qE 'in_id="src/u.cpp::Deep::late"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr"/>' "$TMP/x13"; then ok "later alias: Deep::late (after the alias) proven (twin)"; else no "later alias: Deep::late missing"; fi
+  if grep -qE 'in_id="src/u.cpp::A::useA2"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr"/>' "$TMP/x13"; then ok "known site chain: useA2 proven (twin)"; else no "known site chain: useA2 missing"; fi
 fi
 if run "$X" "$TMP/x14" --uses=Bar; then
-  if grep -qE 'in_id="src/u.cpp::Deep::early" via="alias" alias="Ptr"/>' "$TMP/x14"; then ok "[RED] later alias: Deep::early is a proven use of Bar (B::Ptr in scope)"; else no "[RED] later alias: Deep::early not under Bar"; fi
+  if grep -qE 'in_id="src/u.cpp::Deep::early"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr"/>' "$TMP/x14"; then ok "[RED] later alias: Deep::early is a proven use of Bar (B::Ptr in scope)"; else no "[RED] later alias: Deep::early not under Bar"; fi
 fi
 # 28. a file-qualified selector lists the alias sites its definitions reach (CR 4476868792)
 if run "$X" "$TMP/x15" --uses=src/a.h:Foo; then
-  if grep -qE 'in_id="src/u.cpp::A::useA2" via="alias" alias="Ptr"/>' "$TMP/x15" && grep -qE '<uses [^>]*via_alias="[1-9]' "$TMP/x15"; then ok "[RED] file-qualified: alias sites listed, via_alias="; else no "[RED] file-qualified: alias sites dropped silently"; fi
+  if grep -qE 'in_id="src/u.cpp::A::useA2"( in_at="[0-9]+-[0-9]+")? via="alias" alias="Ptr"/>' "$TMP/x15" && grep -qE '<uses [^>]*via_alias="[1-9]' "$TMP/x15"; then ok "[RED] file-qualified: alias sites listed, via_alias="; else no "[RED] file-qualified: alias sites dropped silently"; fi
 fi
 # 29. a credential-shaped literal in an alias declaration is redacted in the block, and in --defs to= (CR 4476868695)
 K="$TMP/key"; mkdir -p "$K/src"

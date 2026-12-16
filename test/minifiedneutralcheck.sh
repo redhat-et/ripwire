@@ -87,7 +87,7 @@ run(){
         "$BIN" . --for="$QUERY" >"$TMP/$label.out" 2>"$TMP/$label.err" )
     return 0
 }
-blobOf(){ find "$TMP/$1" -name 'ripwire-*-c*p*.bin' -type f | head -1; }
+blobOf(){ find "$TMP/$1" -name 'ripwire-????????????????-c*p*.bin' -type f | head -1; }
 field(){ grep -E "$1" "$2" | head -1 | grep -oE "(^| )$3=[0-9.]+" | head -1 | cut -d= -f2; }
 # The rows outside the bundle, two ways (columns by header name). `rows`: every scored row (printed or not) as name, scope, file,
 # line and lexical score, sorted — the BM25 numbers. `ranks`: each printed row's place among the printed rows outside the

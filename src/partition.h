@@ -515,7 +515,7 @@ inline std::string packTaskPartitionText( const IngestResult& ing, const Graph& 
     // the Q3 clone lens is a pure function of `ing` and costs a full clone pass — hoist it out of the N+1
     // assembler calls so a 16-way fan-out pays for it ONCE (the assembler computes its own when unset).
     std::vector<std::uint8_t> cloneMember( ing.symbols.size(), 0u );
-    for( const CloneGroup& cg : findClones( ing, 40 ) )
+    for( const CloneGroup& cg : findClones( ing, kCloneMarkMinTokens ) )
     {
         for( NodeId m : cg.members )
         {

@@ -267,6 +267,7 @@ fmprobe(){ # $1 = --format value → the verb that value is defined for
     case "$1" in
         candidates)    printf '%s' "--query=leaf" ;;
         columnar|rows) printf '%s' "--callers=leaf" ;;
+        lines)         printf '%s' "--callers=leaf" ;;   # one of the ten row verbs (src/lineform.h)
         *)             printf '%s' "--top-k=2" ;;
     esac
 }

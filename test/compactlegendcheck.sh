@@ -70,6 +70,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 unset RIPWIRE_NO_BODY_FOLD RIPWIRE_NO_HEAD_RR   # lane hrr: the head reorder is ON unless a twin sets it
 export RIPWIRE_TESTLIB="$ROOT/test/lib"   # softbudget.py: the soft-target readers, shared helpers (CHECKLIST 32)
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "compactlegendcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "compactlegendcheck: no ripwire binary at $BIN — build first"; exit 2; }
@@ -480,6 +481,11 @@ echo "=== (A-PIN) --legend=full is BYTE-IDENTICAL to the pre-L1 default (pinned 
 # pools doc units, src/filepool.h d8344d20b), for.xml only: margin_pct 59 -> 72 and nothing else -- a character diff against
 # the previous pin is that one value (doc units no longer take the prior's gain, so the top code row's lead over the runner-up
 # widens). The pin stays the DEFAULT ranking's. Captured with the arm's own setup. 6398 -> 6398 B.
+# RE-ANCHORED BY HAND 2026-12-01 (lane caller-range, CALLER-RANGE, by design), callers.xml only: its two <s> rows gain e=, the
+# caller's last line (perimeter p="geometry.cpp:11" e="19", diagonal p="sub/consumer.cpp:8" e="11"), and the full legend gains
+# the present-only e= clause (callerrange.h kCallerEndLegend) after the sites_at= clause, 4174 -> 4296 B. Checked mechanically:
+# removing the two e= attributes and that one clause gives the previous pin byte for byte; the new pin equals the head output
+# (at= masked). The six other pins are unchanged.
 PIN_DIR="$ROOT/test/compactlegendfix/pre_l1_full"
 # the one normalisation, in python on BOTH sides so no sed dialect decides it (BSD sed appends a final newline, GNU
 # sed does not): at="…" masked, trailing newlines dropped.

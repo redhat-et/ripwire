@@ -4751,9 +4751,9 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         {
             forChurn.assign( ing.files.size(), 0u );
         }
-        // clone membership: 1 if the symbol is in any duplicate-clone group (same threshold as --clones default).
+        // clone membership: 1 if the symbol is in any duplicate-clone group at the mark floor (clones.h kCloneMarkMinTokens).
         std::vector<std::uint8_t> forClone( ing.symbols.size(), 0u );
-        for( const CloneGroup& cg : findClones( ing, 40 ) )
+        for( const CloneGroup& cg : findClones( ing, kCloneMarkMinTokens ) )
         {
             for( NodeId m : cg.members )
             {
@@ -6141,7 +6141,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         std::vector<std::string> forExpected = literalAnchorBlockOn( d ) ? rw::forLiteralScanPlan( ing, cfg.forTask ) : std::vector<std::string>{};
         forExpected.insert( forExpected.end(), std::make_move_iterator( qsSubstr.begin() ), std::make_move_iterator( qsSubstr.end() ) );
         std::optional<rw::GrepScanBatch> forScans( std::in_place, ing, std::move( forExpected ) );
-        forScans->expectWords( std::move( qsWords ) );
+        forScans->expectWords( std::move( qsWords ), rw::qsites::wordLineCap( true ) );
         // SHORT-KEY-FOR (forreexport.h): a name-exact route that served no signature row gets the fallback ladder, and so does a task read
         // as words whose one code-shaped name resolved to no definition (SHORT-KEY-SENTENCE: from="sentence"); "" otherwise. Its own
         // byte allowance, outside est_tokens: no auto-served body pays for it. XML only, like the block above.
@@ -6176,7 +6176,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         }
         if( rw::memstats::enabled() )
         {
-            rw::emitTo( stderr, "[scan] for literal_asks={} corpus_reads={} expected_unasked={}\n", forScans->asks(), forScans->reads(), forScans->unasked() );
+            rw::emitTo( stderr, "[scan] for literal_asks={} corpus_reads={} expected_unasked={} saturated={}\n", forScans->asks(), forScans->reads(),
+                        forScans->unasked(), forScans->saturated() );
         }
         forScans.reset();
         if( peerManifestRegime )   // STRING-IMPORT (fordottedstring.h): after the ordinary answer, outside est_tokens; "" unless a dotted string names a shown row

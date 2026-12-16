@@ -24,6 +24,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
@@ -395,7 +396,7 @@ IM="$( "$BIN" "$TMP/issue60prod" --no-cache --impact=setPhase 2>/dev/null )"
     || no "(8b) --callers=setPhase count=\"$( attr count "$CA" )\", expected 2"
 [ "$( attr reaches "$IM" )" = 2 ] && ok "(8b) --impact=setPhase reaches=\"2\" (the pre-#60 binary reports 1)" \
     || no "(8b) --impact=setPhase reaches=\"$( attr reaches "$IM" )\", expected 2"
-printf '%s' "$CA" | grep -q '<s t="fn" n="boot" p="src/index.ts:3" sites_at="4"/>' \
+printf '%s' "$CA" | grep -q '<s t="fn" n="boot" p="src/index.ts:3" e="5" sites_at="4"/>' \
     && ok "(8b) the named-function caller row is unchanged — no existing edge moved" \
     || no "(8b) the boot row changed shape: $CA"
 printf '%s' "$CA" | grep -q '<s t="modscope" n="&lt;file-scope&gt;" p="src/index.ts:1" sites_at="7"/>' \

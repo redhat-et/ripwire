@@ -340,6 +340,7 @@ for _g in \
     aritycheck \
     artifactcheck \
     assertedcheck \
+    assumedrooteditdisclosurecheck \
     astqueryregexcheck \
     astrocheck \
     atcheck \
@@ -382,6 +383,7 @@ for _g in \
     cachereservecheck \
     cachesplitcheck \
     calleerowfilecheck \
+    callerrangecheck \
     callerscheck \
     callformcheck \
     callsrankordercheck \
@@ -420,6 +422,7 @@ for _g in \
     cloneoperandcheck \
     clonepersistcheck \
     clonesimcheck \
+    clonesqdfloorcheck \
     clsrecvcheck \
     cochangebacktestcheck \
     cochangeboostcheck \
@@ -630,6 +633,7 @@ for _g in \
     forltrrerankcheck \
     formanifestcheck \
     formatgatecheck \
+    formatlinescheck \
     formaxtokenscheck \
     formembernamescheck \
     fornotesbudgetcheck \
@@ -665,6 +669,7 @@ for _g in \
     gdscriptcheck \
     gendocsmergecheck \
     genericskipcheck \
+    genexprcheck \
     genrecallcheck \
     gitchildoptscheck \
     gitenvhermeticcheck \
@@ -1068,6 +1073,7 @@ for _g in \
     qrevtokencheck \
     qrowlocatorcheck \
     qschemetripcheck \
+    qsitescapcheck \
     qsnapcachecheck \
     qsnapprefetchcheck \
     qsnapproducercheck \
@@ -1264,6 +1270,7 @@ for _g in \
     statgatecheck \
     stdmembergatecheck \
     stdqualcheck \
+    steerkotlincheck \
     steerluacheck \
     stemtokcheck \
     straynographcheck \
@@ -1360,6 +1367,7 @@ for _g in \
     withgraphcheck \
     withprofilecheck \
     workflowhookcheck \
+    workspacerootcheck \
     worktreeleakcheck \
     wrapperprefixcheck \
     wrapverbscheck \

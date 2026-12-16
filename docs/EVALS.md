@@ -21,7 +21,7 @@ section, and it is not an afterthought.
 | **Co-change / known-item evals** | `--eval`, `--eval-retrieval` (see `bench/ANSWERQUALITY.md`) | Whether the tool surfaces the other files a real historical commit touched; and known-item retrieval across four rankers. |
 | **Ensemble calibration harness** | `bench/ensemblecal/` | Whether `--ensemble`'s four evidence families are actually orthogonal, how often each fires, how stable each is across commits — and the preset ladder derived from that (§9). |
 | **Differential argv harness** | `test/argvdiffcheck.sh` | That a refactor changed *nothing observable*: two binaries, every argv vector, stdout + stderr + exit code byte-identical. |
-| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 1071 gate scripts (counts snapshot 2026-12-13) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
+| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 1075 gate scripts (counts snapshot 2026-12-14) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
 | **`--quality-delta`** | `src/quality.h` | Ten measured code-quality failure modes, reported only where a change made them worse. |
 
 ### The labeling protocol (why the held-out eval is allowed to disagree with the ranker)
@@ -6134,7 +6134,7 @@ copy here would be exactly the dialect divergence that gate exists to catch. Com
 tags, wrap, stable-order defaults), seven individually invoked standalone gates (`g1freshcheck`,
 `skillscan`, `htmlexport`, `compresscheck`, `handoffcheck`, `releaseinstallcheck`,
 `taskroutecheck`), and a single loop
-(**1071 gate scripts** at the counts snapshot 2026-12-13; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
+(**1075 gate scripts** at the counts snapshot 2026-12-14; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
 
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same scripts in parallel so a full
 verification fits in one sitting. It does not modify `regression.sh`.
@@ -7478,7 +7478,7 @@ Listed because the reason is more useful than the silence.
   shipped**. See `bench/locbench/anchorhop_calib.json`. The mention anchor's reproducible numbers are
   the ablations in §4.
 - **A single round gate-count.** Two in-tree numbers disagree (`test/pargates.py`'s docstring says
-  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 1071 at the counts snapshot 2026-12-13. The <!-- gatecount -->
+  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 1075 at the counts snapshot 2026-12-14. The <!-- gatecount -->
   loop is the authority; the stale docstrings are a known drift. Since 2026-09-10 the number is not
   written by hand anywhere, and since 2026-11-02 it is the dated counts snapshot `docs/counts.tsv`
   (so two open changes that each add a gate never conflict on it): `docs/gatecount_build.py` rewrites
@@ -13899,7 +13899,9 @@ was reported against `lanes::findClaimByKey` at 33 normalized tokens — one sib
 verb's contract. `--clones` lists none of the four: it runs at a 40-token floor (`src/verbs_report.h`) where the
 delta verb runs at `kMinCloneTokens = 18` (`src/quality.h`, whose comment still says the two match). A whole-repo
 view of a family the delta verb sees one member at a time is a clone-lens question; it is recorded here, not
-built.
+built. [Since CLONES-QD-FLOOR (0.7.3): both verbs read one exact-clone floor, `src/clones.h` `kCloneExactMinTokens
+= 18`, so `--clones` now lists exact (Type-1/2) groups from 18 tokens; its gapped (Type-3) listing keeps 40
+(`kCloneGappedListMinTokens`).]
 
 ## `est_tokens` against a real tokenizer, and the loop the per-call number cannot see (2026-09-09)
 

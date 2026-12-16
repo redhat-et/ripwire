@@ -731,7 +731,7 @@ TSNode preprocValueNode( TSNode defineNode ) noexcept
 struct FnLiteralBindingTable
 {
     std::array<Lang, 4>             langs;        // grammars whose tags.scm captures `name = <function literal>` as a def (TSX parses as TypeScript)
-    std::array<std::string_view, 4> literals;     // node kinds that ARE a function literal — each owns its params and a `body:` field
+    std::array<std::string_view, 5> literals;     // node kinds that ARE a function literal — each owns its params and a `body:` field
     std::array<NodeField, 2>        valueFields;  // fields that carry the bound value: JS/TS declarator/pair/field `value:`, JS/Python assignment `right:`
     std::array<std::string_view, 1> valueLists;   // positional value lists — Lua `a = v`: the list's FIRST `value:` is the bound value (tags.scm anchors it)
     std::array<std::string_view, 3> wrappers;     // cast/paren wrappers between binding and literal: `((x) => …) as T` / `satisfies T`
@@ -739,7 +739,7 @@ struct FnLiteralBindingTable
 };
 inline constexpr FnLiteralBindingTable kFnLiteralBinding = {
     { Lang::JavaScript, Lang::TypeScript, Lang::Lua, Lang::Python },
-    { "arrow_function", "function_expression", "function_definition", "lambda" },
+    { "arrow_function", "function_expression", "generator_function", "function_definition", "lambda" },
     { NodeField::Value, NodeField::Right },
     { "expression_list" },
     { "parenthesized_expression", "as_expression", "satisfies_expression" },

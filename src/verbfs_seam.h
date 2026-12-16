@@ -35,7 +35,8 @@ class GrepSieve
 {
 public:
     virtual ~GrepSieve() = default;
-    virtual bool skip( std::uint32_t fileId ) noexcept = 0;
+    // `live`: the patterns that still count (grepCollectEach EARLY-STOP), one flag per pattern; empty = every pattern
+    virtual bool skip( std::uint32_t fileId, std::span<const char> live ) noexcept = 0;
     virtual void noteRead( std::uint32_t fileId, const std::optional<std::string>& bytes ) noexcept = 0;
     virtual void finish() noexcept = 0;
 };

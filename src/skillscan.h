@@ -2508,8 +2508,9 @@ inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::si
             break;
         }
         // `end` is a space here and end > begin + kSkillJoinedOverlapBytes, so the search finds one at or before `end`, past
-        // `begin`: every window starts later than the one before it.
-        begin = joinedBody.find( ' ', end - kSkillJoinedOverlapBytes ) + 1;
+        // `begin`: every window starts later than the one before it. The clamp to `end` states that bound, so a miss (npos)
+        // could never wrap the next start to 0.
+        begin = std::min( joinedBody.find( ' ', end - kSkillJoinedOverlapBytes ), end ) + 1;
     }
     for( const InjectionPattern& p : injPats )
     {
