@@ -1434,6 +1434,34 @@ foreach(_t IN LISTS RIPWIRE_OWNED_CXX_TARGETS)
   target_compile_options(${_t} PRIVATE ${RIPWIRE_COMPILE_TIME_FENCE_FLAGS})
 endforeach()
 
+# ---- GCC compile memory: collect the compiler's own garbage sooner (#1040) ----
+# GCC frees its internal heap only at a garbage collection, and by default it lets the heap grow by ggc-min-expand percent
+# (up to 100, scaled from host RAM) past a ggc-min-heapsize floor (up to 128 MiB) before collecting. src/main.cpp is one
+# large TU, so that slack is gigabytes: compile-memory.yml run 49805227486 (gcc-13, Release, no LTO, one TU at a time),
+# peak RSS / wall —
+#     main.cpp    default 10,156 MiB / 594 s   expand=30 heapsize=65536  7,106 MiB / 499 s   expand=10 heapsize=16384  5,837 MiB / 712 s
+#     ingest.cpp  default  4,224 MiB           expand=30 heapsize=65536  3,112 MiB           expand=10 heapsize=16384  2,655 MiB
+# (expand=0 heapsize=4096 ran past 2.5 h.) The default is the 30/65536 pair: it fits an 8 GiB cap and was FASTER than
+# GCC's own default there. RIPWIRE_GCC_LOW_MEMORY trades wall time for the 10/16384 pair, for tighter caps.
+# The params change only when GCC collects, never what it generates: main.cpp's object is byte-identical with and
+# without them (2026-12-16, gcc 16.2 Release on macOS arm64: the same SHA-256 for GCC's default, 30/65536 and 10/16384;
+# gcc 13/14 there cannot parse the macOS 26 SDK). So they are not in the build key above, and Clang, AppleClang and MSVC
+# builds are untouched — GNU only. OUR C++ TARGETS ONLY: the C grammar objects keep GCC's defaults, since the two largest
+# parser.c files (kotlin 33 MB, csharp 30 MB) peak at 398 and 356 MiB under gcc-13 -O2.
+option(RIPWIRE_GCC_LOW_MEMORY "GCC only: collect compiler garbage more often (main.cpp peak ~5.8 GiB instead of ~7.1 GiB, slower build)" OFF)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  if(RIPWIRE_GCC_LOW_MEMORY)
+    set(_ripwire_ggc_flags --param=ggc-min-expand=10 --param=ggc-min-heapsize=16384)
+  else()
+    set(_ripwire_ggc_flags --param=ggc-min-expand=30 --param=ggc-min-heapsize=65536)
+  endif()
+  foreach(_t IN LISTS RIPWIRE_OWNED_CXX_TARGETS)
+    target_compile_options(${_t} PRIVATE ${_ripwire_ggc_flags})
+  endforeach()
+elseif(RIPWIRE_GCC_LOW_MEMORY)
+  message(STATUS "RIPWIRE_GCC_LOW_MEMORY has no effect with ${CMAKE_CXX_COMPILER_ID}: it tunes GCC's garbage collector only")
+endif()
+
 # ---- G-race ThreadSanitizer build (the qsnap-prefetch worker vs the request loop) ----
 # A SEPARATE target/dir from ASan (TSan and ASan are mutually exclusive). Vets the one concurrent path in the
 # server: the detached HEAD-snapshot prefetch thread against a request-thread ingest, serialized by
