@@ -3391,14 +3391,19 @@ inline std::pair<std::uint32_t, std::uint32_t> resolveRubyConstant( const RubyCo
     return result;
 }
 
-// COUPLING-NARROW-A (fix round 1): whether the file naming a constant is itself one of its definers (the run [off, off+cnt) of
-// ix.files, sorted). Such a file depends on its own definition, so the DEPENDENCY graph draws no edge to the constant's other
-// definers: two engines that each reopen Rake::Task and subclass it are not coupled through it. The call narrow (forCallNarrow)
-// keeps every definer, so this is false there: a bare call inside such a class may land on a method another reopening defines.
-inline bool rubyNamesOwnConstant( const RubyConstantIndex& ix, std::uint32_t off, std::uint32_t cnt, std::uint32_t fileId, bool forCallNarrow )
+// COUPLING-NARROW-A (fix round 1): the definer run (resolveRubyConstant's (offset, count) into ix.files) a symbolic Ruby
+// directive edges to — EMPTY when the file naming the constant is itself one of its definers. Such a file depends on its own
+// definition, so the DEPENDENCY graph draws no edge to the constant's other definers: two engines that each reopen Rake::Task
+// and subclass it are not coupled through it. The call narrow (forCallNarrow) keeps every definer: a bare call inside such a
+// class may land on a method another reopening defines.
+inline std::pair<std::uint32_t, std::uint32_t> rubyDefinersToEdge( const RubyConstantIndex&                                         ix,
+                                                                   HashMap<std::string, std::pair<std::uint32_t, std::uint32_t>>& memo,
+                                                                   const Include& inc, bool forCallNarrow )
 {
-    const auto definers = std::span<const std::uint32_t>( ix.files ).subspan( off, cnt );
-    return !forCallNarrow && rw::sortutil::binarySearch( definers.begin(), definers.end(), fileId );
+    const auto [ off, cnt ] = resolveRubyConstant( ix, memo, inc.fileId, inc.byte, inc.target );
+    const auto definers     = std::span<const std::uint32_t>( ix.files ).subspan( off, cnt );
+    const bool ownConstant  = !forCallNarrow && rw::sortutil::binarySearch( definers.begin(), definers.end(), inc.fileId );
+    return ownConstant ? std::pair<std::uint32_t, std::uint32_t>{ 0u, 0u } : std::pair{ off, cnt };
 }
 
 // ─── Ruby base SCOPING (test/rubyinheritcheck.sh floor (c)) ────────────────────────────────────────────────
@@ -6311,12 +6316,9 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
                 continue;   // a dependency, not import evidence — see the parameter note above
             }
             // A Ruby constant: index + lexical rule, and an edge to EVERY definer (multiplicity — see the
-            // RubyConstantIndex note). Self-includes are dropped exactly as on the path branch below.
-            const auto [ off, cnt ] = resolveRubyConstant( rubyConsts, rubyMemo, inc.fileId, inc.byte, inc.target );
-            if( rubyNamesOwnConstant( rubyConsts, off, cnt, inc.fileId, forCallNarrow ) )
-            {
-                continue;
-            }
+            // RubyConstantIndex note), none from a definer itself (rubyDefinersToEdge). Self-includes are dropped
+            // exactly as on the path branch below.
+            const auto [ off, cnt ] = rubyDefinersToEdge( rubyConsts, rubyMemo, inc, forCallNarrow );
             for( std::uint32_t k = 0; k < cnt; ++k )
             {
                 const std::uint32_t to = rubyConsts.files[ off + k ];
