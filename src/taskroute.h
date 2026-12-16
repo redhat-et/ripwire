@@ -1502,7 +1502,7 @@ inline std::optional<RouteChoice> changeImpactTaskChoice( const RouteContext& ct
         return RouteChoice{ "change-impact", "ripwire-change-check", "change-impact wording plus one indexed file",
                             commandWithValue( ctx.root, "--situ=", file ), 100, 63 };
     }
-    if( ctx.symbols.size() != 1 )
+    if( ctx.symbols.size() != 1 || ctx.symbols[0].starts_with( '@' ) )   // a leading @ is the @FILE:LINE seed: --impact=@x binds nothing
     {
         return std::nullopt;
     }
@@ -1515,7 +1515,7 @@ inline std::optional<RouteChoice> changeImpactTaskChoice( const RouteContext& ct
 // resolved, so a task without exactly one symbol leaves here before any wording is scored.
 inline std::optional<RouteChoice> symbolCallersTaskChoice( const RouteContext& ctx )
 {
-    if( ctx.symbols.size() != 1 )
+    if( ctx.symbols.size() != 1 || ctx.symbols[0].starts_with( '@' ) )   // an Elixir @attribute: --callers=@x is the line seed
     {
         return std::nullopt;
     }

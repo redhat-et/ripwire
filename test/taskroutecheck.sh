@@ -848,6 +848,31 @@ case "$SGF" in *'status="recommend"'*'intent="change-impact"'*'--situ='*'db/wal_
 SGS="$( route 'is it safe to change cache/lru_cache.cc?' )"
 case "$SGS" in *'status="recommend"'*'intent="change-impact"'*'--situ='*'cache/lru_cache.cc'*) ok "SG-file: 'is it safe to change F' routes the file card (--situ=F)";;
     *) no "SG-file: 'is it safe to change cache/lru_cache.cc' should route --situ=F: $SGS";; esac
+# CR #1057 (src/taskroute.h symbol cards): an Elixir module attribute indexes WITH its leading '@' (`@my_var`), and a
+# selector starting with '@' is the @FILE:LINE line seed, so --impact=@my_var / --callers=@my_var bind nothing (exit 1).
+# The two symbol-grain cards abstain on such a name; the premise row proves the name resolved and the routed verb refuses.
+mkdir -p "$TMP/ex/lib"
+cat >"$TMP/ex/lib/cfg.ex" <<'SRC'
+defmodule Cfg do
+  @my_var 42
+
+  def value do
+    @my_var + 1
+  end
+end
+SRC
+sg_at=0
+for _task in 'what breaks if I change @my_var' 'who calls @my_var'; do
+    _out="$( "$BIN" "$TMP/ex" --no-cache --help-task="$_task" 2>/dev/null )"
+    case "$_out" in *'resolved_symbols="1"'*) : ;; *) no "SG-at premise: '$_task' should resolve the one attribute"; continue ;; esac
+    case "$_out" in
+        *'--impact='*'@my_var'*|*'--callers='*'@my_var'*) no "SG-at: '$_task' routes a selector that cannot bind: $( printf '%s' "$_out" | grep -oE '<run>[^<]*' )" ;;
+        *) sg_at=$(( sg_at + 1 )); ok "SG-at: '$_task' recommends no --impact/--callers of a leading-@ name" ;;
+    esac
+done
+"$BIN" "$TMP/ex" --no-cache --impact=@my_var >/dev/null 2>&1 && no "SG-at premise: --impact=@my_var now binds — the abstention may be lifted" \
+    || ok "SG-at premise: --impact=@my_var refuses (the line-seed grammar owns a leading @)"
+[ "$sg_at" = 2 ] || no "SG-at: $sg_at/2 leading-@ wordings stayed off the symbol cards"
 
 # ── PARAPHRASE ARM (Amendment 1 §E, wording frozen at pre-registration) — every prompt below is written
 # OUTSIDE derive_questions_window.py's four generation templates on purpose: this arm measures
