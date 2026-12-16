@@ -3437,8 +3437,8 @@ inline void recordSubmoduleBind( const IngestResult& ing, const Binding& b, std:
 // `globals()` / `setattr` write. Anything else records kNoFile: the call is declined and counted, never picked.
 inline bool pythonStarMayBind( const ExternalVetoTables& v, std::uint32_t f, std::string_view name, std::uint32_t fromByte = 0 );
 
-// the member-import hops a Python re-export chain follows (a package re-exporting a re-export): pythonReexportChain and pythonModuleReexports
-inline constexpr int kPythonReexportHops = 4;
+// pythonReexportChain and pythonModuleReexports both stop at kPythonReexportHops
+inline constexpr int kPythonReexportHops = 4;   // member-import hops provenBasesOf follows (a package re-exporting a re-export)
 inline bool pythonFileBindsOnlyByImport( const ExternalVetoTables& v, std::uint32_t f, std::string_view name );
 inline bool pythonFileBindsOnlyByImportImpl( const ExternalVetoTables& v, std::uint32_t f, std::string_view name, bool getattrTolerant );
 inline std::uint32_t pythonImportFileOf( const HashMap<std::string, std::uint32_t>& table, std::uint32_t f, std::string_view name, std::string& key );
