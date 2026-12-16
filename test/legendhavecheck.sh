@@ -69,10 +69,20 @@ else
     bad "(B4) the empty-value refusal differs under --json"
 fi
 
+# (C0) --whereis reads every LOCAL branch of the repository it runs in. In a shared clone that parallel lanes commit to,
+# the branches move between (C1)'s plain run and its --legend-have= run, and the two bodies differ for a reason the
+# comparison is not about (2026-12-15: "body differs and the p= multiset differs too" on --whereis=main, in a clone of
+# 1,076 branches; a fresh CI clone has none). So --whereis is asked of a private clone of HEAD whose refs only this gate
+# holds (test/lib/sweeproot.sh frozenRoot). The other verbs read no ref and stay on this checkout.
+. "$( cd "$( dirname "$0" )/.." && pwd )/test/lib/sweeproot.sh"
+FROZEN="$( frozenRoot . "$WORK/frozen" )"
+if [ "$FROZEN" = "$WORK/frozen" ]; then pass "(C0) --whereis is compared on a private clone of HEAD ($( git -C "$FROZEN" for-each-ref refs/heads | wc -l | tr -d ' ' ) local branches), not on refs other work can move"
+else bad "(C0) no private clone of HEAD could be built, so --whereis would read this checkout's moving refs"; fi
+
 # (C) the posture applies, and is LOSSLESS: body identical, every root attribute still present
-python3 - "$BIN" "$DV" "$WORK" <<'PY'
+python3 - "$BIN" "$DV" "$WORK" "$FROZEN" <<'PY'
 import re, subprocess, sys
-BIN, DV, WORK = sys.argv[1], sys.argv[2], sys.argv[3]
+BIN, DV, WORK, FROZEN = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 CMT = re.compile(r"<!--.*?-->", re.S)
 AB  = re.compile(r"<about\b[^>]*/>")
 ROOT = re.compile(r"\s*<([A-Za-z_][A-Za-z0-9_-]*)\b[^>]*>")
@@ -105,25 +115,20 @@ def pairs(*texts):
 
 VERBS = ["--callers=main", "--callees=main", "--impact=main", "--whereis=main",
          "--path=main,main", "--dead-code", "--affected=README.md", "--lego=Iface"]
-ok = lossy = skipped = 0
-for v in VERBS:
-    ra_ = subprocess.run([BIN, ".", v], capture_output=True, text=True)
-    rb_ = subprocess.run([BIN, ".", v, "--legend-have=" + DV], capture_output=True, text=True)
-    a, b = ra_.stdout, rb_.stdout
+SWEEP = {"--whereis=main"}   # asked of FROZEN: see (C0)
+
+def judge(v, a, b, rca, rcb):
+    """(C-skip / C1) verdict on one verb's plain answer `a` and --legend-have= answer `b`: ("ok"|"skip"|"lossy", line)."""
     pa, pb = parts(a), parts(b)
     if not pa or not pb or 'legend="ref"' not in b:
         # UNREDUCED is only acceptable if the answer really was served unchanged. Without this, a verb that
         # returned empty stdout or a DIFFERENT inline answer would pass as "skipped" -- the non-vacuity arm
         # below only stops EVERY verb from skipping, not one of them from hiding a changed answer.
-        if a == b and ra_.returncode == rb_.returncode:
-            skipped += 1
-            print("  PASS  (C-skip) %-22s not reduced by this dictionary, and served byte-identical (rc=%d)"
-                  % (v, rb_.returncode))
-        else:
-            lossy += 1
-            print("  FAIL  (C-skip) %-22s not reduced, but the answer CHANGED (%d B -> %d B, rc %d -> %d)"
-                  % (v, len(a), len(b), ra_.returncode, rb_.returncode))
-        continue
+        if a == b and rca == rcb:
+            return "skip", ("  PASS  (C-skip) %-22s not reduced by this dictionary, and served byte-identical (rc=%d)"
+                            % (v, rcb))
+        return "lossy", ("  FAIL  (C-skip) %-22s not reduced, but the answer CHANGED (%d B -> %d B, rc %d -> %d)"
+                         % (v, len(a), len(b), rca, rcb))
     ra, ba = pa
     rb, bb = pb
     ab = AB.search(bb)
@@ -135,22 +140,48 @@ for v in VERBS:
     missing = [kv for kv in want if have.count(kv) < want.count(kv)]
     missing += [kv for kv in pairs(ab.group(0) if ab else "") if kv[0] not in ("legend", "have", "dict", "dictv")]
     if ba == body_b and not missing:
-        ok += 1
-        print("  PASS  (C1) %-22s LOSSLESS: body byte-identical, every root attribute kept ON THE ROOT with its value" % v)
-    elif not missing and row_paths(ba) == row_paths(body_b):
+        return "ok", "  PASS  (C1) %-22s LOSSLESS: body byte-identical, every root attribute kept ON THE ROOT with its value" % v
+    if not missing and row_paths(ba) == row_paths(body_b):
         # GROUPING. The ref posture UNGROUPS compact `<g n= p="a,b,c">` rows, because a ref reader is not
         # carrying the grouping clause -- so the body legitimately differs and gets LONGER, not shorter.
         # Measured 2026-11-16 on a 68-path --affected answer: 2,881 B -> 2,950 B, four <g> rows -> three, and
         # the p= multiset identical. Content-preserving, so it passes -- but only against the multiset, never
         # against "it differs, so it must be grouping".
-        ok += 1
-        print("  PASS  (C1) %-22s LOSSLESS: grouped rows expanded (%d B -> %d B), p= multiset identical"
-              % (v, len(ba), len(body_b)))
+        return "ok", ("  PASS  (C1) %-22s LOSSLESS: grouped rows expanded (%d B -> %d B), p= multiset identical"
+                      % (v, len(ba), len(body_b)))
+    why = "body differs and the p= multiset differs too" if ba != body_b else (
+        "name=value pairs LOST: " + ", ".join("%s=%s" % kv for kv in missing[:4]))
+    return "lossy", "  FAIL  (C1) %-22s %s" % (v, why)
+
+ok = lossy = skipped = 0
+held_whereis = None
+for v in VERBS:
+    root = FROZEN if v in SWEEP else "."
+    ra_ = subprocess.run([BIN, root, v], capture_output=True, text=True)
+    rb_ = subprocess.run([BIN, root, v, "--legend-have=" + DV], capture_output=True, text=True)
+    kind, line = judge(v, ra_.stdout, rb_.stdout, ra_.returncode, rb_.returncode)
+    print(line)
+    ok, skipped, lossy = ok + (kind == "ok"), skipped + (kind == "skip"), lossy + (kind == "lossy")
+    if v in SWEEP:
+        held_whereis = (ra_, rb_, kind)
+
+# (C1x) CONTROL: moving --whereis to a frozen clone must not blunt (C1). The real --whereis pair, with ONE hit row planted
+# out of the --legend-have= answer -- a posture that really changed the body -- must be judged LOSSY, and the arm must have
+# had a reduced answer to plant into (a whereis that never took the posture would make this control vacuous).
+if held_whereis and held_whereis[2] == "ok":
+    ra_, rb_, _ = held_whereis
+    planted = re.sub(r"<hit\b[^>]*/>", "", rb_.stdout, count=1)
+    pk, pline = judge("--whereis=main", ra_.stdout, planted, ra_.returncode, rb_.returncode)
+    if planted != rb_.stdout and pk == "lossy":
+        print("  PASS  (C1x) a --whereis answer with one hit row planted out is judged lossy: %s" % pline.strip()[6:])
     else:
         lossy += 1
-        why = "body differs and the p= multiset differs too" if ba != body_b else (
-            "name=value pairs LOST: " + ", ".join("%s=%s" % kv for kv in missing[:4]))
-        print("  FAIL  (C1) %-22s %s" % (v, why))
+        print("  FAIL  (C1x) a --whereis answer with one hit row planted out was NOT judged lossy (%s)" % pk)
+elif held_whereis and held_whereis[2] == "lossy":
+    print("  FAIL  (C1x) not run: (C1) already judged the real --whereis pair lossy")   # counted once, by (C1)
+else:
+    lossy += 1
+    print("  FAIL  (C1x) --whereis did not take the ref posture on the frozen clone, so (C1) proved nothing for it")
 if ok == 0:
     print("  FAIL  (C2) no verb took the ref posture -- the handshake saved nothing, so C1 proved nothing")
     sys.exit(1)
@@ -166,7 +197,7 @@ if row_paths(G_BEFORE) == row_paths(G_AFTER) and row_paths(G_BEFORE) != row_path
 else:
     print("  FAIL  (C3) the grouping-aware comparison does not distinguish an expansion from a dropped row")
     lossy += 1
-if any(re.search(r"<g\b", subprocess.run([BIN, ".", v], capture_output=True, text=True).stdout or "")
+if any(re.search(r"<g\b", subprocess.run([BIN, FROZEN if v in SWEEP else ".", v], capture_output=True, text=True).stdout or "")
        for v in VERBS):
     print("  PASS  (C3b) a verb here does emit <g>, so the grouping tier is live, not only synthetic")
 else:
@@ -299,9 +330,9 @@ printf 'export function setPhase(p: string): void { console.log(p) }\nexport fun
 printf "import { setPhase, boot } from './lifecycle'\nsetPhase('starting')\nboot()\n" >"$MODFIX/src/index.ts"
 "$BIN" . --callers=main --legend-have= >/dev/null 2>"$WORK/teach.err"
 "$BIN" --help=all >"$WORK/help.txt" 2>/dev/null
-python3 - "$BIN" "$WORK" "$ROOT" "$MODFIX" "$DICT" <<'PY'
+python3 - "$BIN" "$WORK" "$ROOT" "$MODFIX" "$DICT" "$FROZEN" <<'PY'
 import os, re, subprocess, sys
-BIN, WORK, ROOT, MODFIX, DICT = sys.argv[1:6]
+BIN, WORK, ROOT, MODFIX, DICT, FROZEN = sys.argv[1:7]
 fail = 0
 def say(ok, arm, msg):
     global fail
@@ -354,16 +385,17 @@ def residue(answer, purposes, entries, used=None):
 purposes, entries = parse(held)
 DV = re.search(r"dictv=([0-9a-f]{16})", held.split("\n", 1)[0]).group(1)
 CELLS = [(MODFIX, v) for v in ("--callers=setPhase", "--impact=setPhase", "--uses=setPhase", "--around=setPhase", "--callees=boot")]
-CELLS += [(".", v) for v in ("--callers=main", "--callees=main", "--impact=main", "--whereis=main", "--dead-code")]
+CELLS += [(".", v) for v in ("--callers=main", "--callees=main", "--impact=main", "--dead-code")]
+CELLS += [(FROZEN, "--whereis=main")]   # (C0): --whereis reads every local branch, so its two runs share the frozen clone
 ELIXIR = os.path.join(ROOT, "test", "elixirfix")
 CELLS += [(ELIXIR, "--callees=quoted")]
 NAME, READING = "&lt;file-scope&gt;", "<file-scope> (t=modscope): "
 reduced, kept, used, bad_rows, scoped = [], [], set(), [], 0
 for root, verb in CELLS:
-    extra = ["--no-cache"] if root != "." else []
+    extra = ["--no-cache"] if root not in (".", FROZEN) else []
     compact = out([BIN, root, verb, "--legend=compact"] + extra)
     have    = out([BIN, root, verb, "--legend-have=" + DV] + extra)
-    label   = "%s %s" % ({MODFIX: "fixture", ELIXIR: "elixirfix"}.get(root, "repo"), verb)
+    label   = "%s %s" % ({MODFIX: "fixture", ELIXIR: "elixirfix", FROZEN: "repo@HEAD"}.get(root, "repo"), verb)
     legend  = LEGEND.search(compact)
     if 'legend="ref"' not in have:
         kept.append((label, legend is not None and legend.group(0) in have))
