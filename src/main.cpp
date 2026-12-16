@@ -5195,6 +5195,26 @@ struct DeclWrapStatsLine
     }
 };
 
+// FORMAT-LINES: validateFormatLines (cli.h) accepts a run naming one of the ten row verbs, but dispatch decides which flag
+// ANSWERS: --batch answers ahead of every verb, and a precedence row above a row verb (--index-out, --help-task, --hotspots
+// beside --callers) wins. Such a run is refused before it starts, exit 1, rather than encoded off a page the form cannot read.
+static bool formatLinesAnswererServed( const rw::Config& cfg )
+{
+    static constexpr std::string_view kServed[] = { "--for", "--callers", "--callees", "--defs", "--impact", "--uses", "--grep",
+                                                    "--exemplar", "--quality-delta", "--test-gate" };
+    if( !cfg.formatLines )
+    {
+        return true;
+    }
+    const char* const winner = cfg.batchFile.empty() ? scanReportVerbPrecedence( cfg ).winner : "--batch";
+    if( winner == nullptr || std::ranges::find( kServed, std::string_view( winner ) ) != std::end( kServed ) )
+    {
+        return true;   // null: only --expand, which no precedence row names, asked
+    }
+    rw::refuseFormatLinesVerb();
+    return false;
+}
+
 int main( int argc, char** argv )
 {
     using namespace rw;
@@ -5213,7 +5233,7 @@ int main( int argc, char** argv )
     }
 
     const Config cfg = parseArgs( argc, argv );
-    if( !cfg.ok )
+    if( !cfg.ok || !formatLinesAnswererServed( cfg ) )
     {
         return 1;
     }

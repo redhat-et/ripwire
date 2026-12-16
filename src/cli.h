@@ -4513,6 +4513,14 @@ inline std::string_view formatLinesConflict( const Config& c ) noexcept
     return {};
 }
 
+// The one refusal of a run the line form cannot serve: no row verb asked (validateFormatLines), or another flag answers first
+// (main.cpp formatLinesAnswererServed — dispatch precedence, which this file cannot see).
+inline void refuseFormatLinesVerb() noexcept
+{
+    rw::emitRaw( stderr, "ripwire: --format=lines re-encodes the row verbs only — supported: --for, --callers/--callees, --defs, --impact, "
+                         "--uses, --grep, --exemplar, --quality-delta, --test-gate, --expand (e.g. ripwire <dir> --callers=SYM --format=lines)\n" );
+}
+
 inline void validateFormatLines( Config& c ) noexcept
 {
     if( !c.formatLines )
@@ -4528,8 +4536,7 @@ inline void validateFormatLines( Config& c ) noexcept
     }
     if( !formatLinesVerb( c ) )
     {
-        rw::emitRaw( stderr, "ripwire: --format=lines re-encodes the row verbs only — supported: --for, --callers/--callees, --defs, --impact, "
-                             "--uses, --grep, --exemplar, --quality-delta, --test-gate, --expand (e.g. ripwire <dir> --callers=SYM --format=lines)\n" );
+        refuseFormatLinesVerb();
         c.ok = false;
     }
 }

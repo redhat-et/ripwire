@@ -325,8 +325,8 @@ private:
 // ── THE WRITER.
 // The attributes no record or # line carries: the schema and root, the resolver gauges, pricing and route decoration, the row
 // decoration a script reads from the page or --json (cx/churn/amp/sc/doc), and the ones a record spells in LOC/SYM/TEXT instead.
-inline constexpr std::array<std::string_view, 33> kDropped{ "schema", "root", "graph_ambiguous", "graph_unresolved", "graph_unindexed",
-    "counts_floor", "pr_iters", "est_tokens", "budget_bytes", "bundle", "route", "margin_pct", "body_form", "reason", "topk_default",
+inline constexpr std::array<std::string_view, 32> kDropped{ "schema", "root", "graph_ambiguous", "graph_unresolved", "graph_unindexed",
+    "pr_iters", "est_tokens", "budget_bytes", "bundle", "route", "margin_pct", "body_form", "reason", "topk_default",
     "mode", "rseq", "p", "l", "e", "n", "sym", "in_id", "sig", "cx", "churn", "amp", "sc", "sel", "lang", "pure", "ix", "parse_degraded" };
 inline constexpr std::array<std::string_view, 3> kRootRowFacts{ "in", "ccx", "tested" };   // an exemplar root's own row facts
 
@@ -350,13 +350,18 @@ inline void appendToken( std::string& out, std::string_view v )
 inline bool isNextAttr( std::string_view k ) { return k == "next" || k.ends_with( "_next" ); }
 
 // The verbs --format=lines serves, as their flags start an ARGV.
-inline constexpr std::array<std::string_view, 11> kLineVerbs{ "--for=", "--callers=", "--callees=", "--defs=", "--impact=", "--uses=",
-    "--grep=", "--exemplar=", "--quality-delta", "--test-gate", "--expand=" };
+inline constexpr std::array<std::string_view, 12> kLineVerbs{ "--for=", "--callers=", "--callees=", "--defs=", "--impact=", "--uses=",
+    "--grep=", "--regex=", "--exemplar=", "--quality-delta", "--test-gate", "--expand=" };
 
-// A follow-up ARGV that keeps the form: a columnar ask becomes a lines ask; a verb the form serves gains --format=lines.
+// A follow-up ARGV that keeps the form: a columnar ask becomes a lines ask; a verb the form serves gains --format=lines and loses
+// any --legend= the page spelled (a cut grep page's next= asks --legend=compact; the form serves no legend and refuses one).
 inline std::string lineArgv( std::string_view argv )
 {
-    std::string           out( argv );
+    std::string out( argv );
+    for( std::size_t at = out.find( " --legend=" ); at != std::string::npos; at = out.find( " --legend=", at ) )
+    {
+        out.erase( at, std::min( out.find( ' ', at + 1 ), out.size() ) - at );
+    }
     constexpr std::string_view kColumnar = " --format=columnar";
     if( const std::size_t at = out.find( kColumnar ); at != std::string::npos ) { return out.replace( at, kColumnar.size(), " --format=lines" ); }
     const bool served = std::ranges::any_of( kLineVerbs, [ & ]( std::string_view v ) { return argv.starts_with( v ); } );
@@ -371,6 +376,13 @@ inline std::uint32_t lineNumber( std::string_view v ) noexcept
     return ec == std::errc() && end == v.data() + v.size() ? n : 0;
 }
 
+// A --for file-page row (`<f p= n="26" sym="a,b,c"/>`): n= is its symbol COUNT and sym= its names, where elsewhere n= is a name.
+inline bool symbolCount( const Node& n )
+{
+    const std::string* const count = n.attr( "n" );
+    return count != nullptr && n.attr( "sym" ) != nullptr && !count->empty() && std::ranges::all_of( *count, []( char c ) { return c >= '0' && c <= '9'; } );
+}
+
 // The leaf of a scoped id (`file::scope::name` → name).
 inline std::string_view leafOf( std::string_view id ) { return namesplit::afterLast( id, "::" ); }
 
@@ -380,7 +392,7 @@ inline std::string verbOf( const Node& root )
     const std::string* const schema = root.attr( "schema" );
     if( schema == nullptr || !schema->starts_with( "ripwire." ) ) { return root.name; }
     const std::string_view s( *schema );
-    return std::string( s.substr( 8, s.find( '/' ) - 8 ) );
+    return std::string( s.substr( 8, std::min( s.find( '/' ), s.size() ) - 8 ) );
 }
 
 struct RoleRule
@@ -564,6 +576,7 @@ private:
 
     bool keepFact( const Node& n, std::string_view k, std::string_view v, Facts facts ) const
     {
+        if( k == "n" && symbolCount( n ) ) { return true; }   // a --for file row's n= counts its symbols; its names are SYM
         const bool rootRowFact = std::ranges::find( kRootRowFacts, k ) != kRootRowFacts.end();
         if( facts == Facts::RootOfRow && rootRowFact ) { return false; }       // on the exemplar record instead
         if( facts == Facts::Row && n.name == verb_ ) { return rootRowFact; }   // the exemplar record: its row facts only
@@ -625,6 +638,7 @@ private:
     {
         const std::string* const at = n.attr( "at" );
         if( n.attr( "p" ) == nullptr && at != nullptr && *at == "file" ) { return "-"; }   // its sym= is its LOC
+        if( symbolCount( n ) ) { return *n.attr( "sym" ); }                                // a --for file row: sym= names, n= counts
         for( const std::string_view k : { "n", "sym", "in_id", "in" } )
         {
             if( k == "in" && n.name != "hit" && n.name != "dc" ) { continue; }

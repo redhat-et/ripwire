@@ -11,6 +11,9 @@ Every arm counts what it saw and fails on zero.
   (F4) paging: a --for answer paged at 3000 B, followed by its '#next' lines to the end (each keeps --format=lines), serves the
        records one --page-bytes=0 run serves, none twice on a page
   (F5) deterministic: two runs byte-identical
+  (F6) continuations keep the form: a cut --grep / --regex page's '#next' (which spells --legend=compact) answers in lines
+  (F7) a --for file page (`<f n=COUNT sym=NAMES>`): SYM is the names, the count is the fact n=
+  (F3) also refuses a served flag that does not answer: --for beside --batch, --callers beside --hotspots (which wins dispatch)
 """
 import html
 import os
@@ -18,6 +21,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 
 BIN = os.path.abspath(sys.argv[1])
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -191,9 +195,10 @@ def arm_verbs():
         no(f'(F2) saw {checked} records, {inside} spans: nothing to check')
 
 
-def arm_refusals():
+def arm_refusals(batch):
     arms = (['--callers=topLevelBlocks', '--json'], ['--callers=topLevelBlocks', '--format=columnar'],
-            ['--callers=topLevelBlocks', '--legend=full'], ['--for=x', '--rows=elements'], ['--hotspots'])
+            ['--callers=topLevelBlocks', '--legend=full'], ['--for=x', '--rows=elements'], ['--hotspots'],
+            ['--for=x', '--batch=' + batch], ['--callers=topLevelBlocks', '--hotspots'])
     refused = 0
     for args in arms:
         rc, out = run(args + ['--format=lines'])
@@ -224,6 +229,9 @@ def arm_paging():
         if argv and '--format=lines' not in argv:
             no(f'(F4) #next dropped --format=lines: {nxt[0]}')
             return
+    if argv:
+        no(f'(F4) the #next chain did not end within {pages} pages: {" ".join(argv)}')
+        return
     _, whole = run([task, '--page-bytes=0', '--format=lines'])
     if pages < 2:
         no(f'(F4) the answer did not page at 3000 B ({pages} page): nothing to follow')
@@ -241,11 +249,44 @@ def arm_determinism():
         no('(F5) two runs differ (or are empty)')
 
 
+def arm_continuations():
+    followed = 0
+    for first in (['--grep=topLevelBlocks', '--limit=2'], ['--regex=topLevel[B]locks', '--limit=2']):
+        _, text = run(first + ['--format=lines'])
+        nxt = [ln for ln in text.split('\n') if ln.startswith('#next ')]
+        if not nxt or '--offset=' not in nxt[0]:
+            no(f'(F6) premise: {" ".join(first)} printed no paging #next: {nxt[:1]}')
+            continue
+        rc, out = run(shlex.split(nxt[0][6:]))
+        if rc == 0 and out.startswith('#grep') and parse_lines(out)[1]:
+            followed += 1
+        else:
+            no(f'(F6) {nxt[0]} answered rc={rc}, not lines: {out[:80]!r}')
+    if followed == 2:
+        ok('(F6) a cut --grep and a cut --regex page: each #next answers in lines')
+
+
+def arm_file_page():
+    rc, text = run(['--for=line form encoder', '--limit=3', '--format=lines'])
+    recs = parse_lines(text)[1]
+    good = [r for r in recs if not r['sym'].isdigit() and re.search(r' n=\d+', r['line'])]
+    if recs and len(good) == len(recs):
+        ok(f'(F7) {len(recs)} --for file-page records: SYM the names, n= the count')
+    else:
+        no(f'(F7) rc={rc}: {len(good)}/{len(recs)} file-page records name their symbols and keep n=: {recs[:1]}')
+
+
 def main():
     arm_verbs()
-    arm_refusals()
+    with tempfile.TemporaryDirectory() as tmp:
+        batch = os.path.join(tmp, 'batch.txt')
+        with open(batch, 'w') as fh:
+            fh.write('callers:topLevelBlocks\n')
+        arm_refusals(batch)
     arm_paging()
     arm_determinism()
+    arm_continuations()
+    arm_file_page()
     sys.exit(1 if FAILS else 0)
 
 
