@@ -46,8 +46,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rw
@@ -69,6 +71,7 @@ struct GivenSites
     std::uint32_t            selectors = 0;   // selectors that resolved (one selector may resolve to several definitions)
     std::vector<std::string> unresolved;      // selectors that resolve to no definition
     std::vector<std::string> ambiguous;       // "selector (N definitions)"
+    std::vector<std::string> oneFile;         // "selector: N definitions in one file, the longest (line L) used" — overloads, registrations
     std::uint32_t            dropped = 0;     // selectors past kGivenMaxSites
 };
 
@@ -84,9 +87,23 @@ struct GivenInfo
 namespace given_detail
 {
 // One trimmed, non-empty selector: resolved through the --callers/--edit-check resolver (graph.h), or recorded as not used.
+// Every definition in ONE file (typing.overload stubs + the implementation, singledispatch registrations, C++ overloads): the
+// selector named that function exactly, so it is one site — the longest definition (the implementation; lowest id on a tie). The
+// other definitions are rows like any other: same file, same name words, so the rerank places them itself.
+inline std::optional<NodeId> longestInOneFile( const IngestResult& ing, const std::vector<NodeId>& found )
+{
+    const std::uint32_t file = ing.symbols[ found.front() ].fileId;
+    if( !std::ranges::all_of( found, [&]( NodeId id ) { return ing.symbols[id].fileId == file; } ) )
+    {
+        return std::nullopt;
+    }
+    return *std::ranges::max_element( found, {}, [&]( NodeId id ) { return std::pair{ ing.symbols[id].loc, NodeId( kNoNode - id ) }; } );
+}
+
 inline void addSelector( const IngestResult& ing, std::string_view sel, GivenSites& out )
 {
-    const std::vector<NodeId> found = resolveAllByNameQualified( ing, sel );
+    std::vector<NodeId> found = resolveAllByNameQualified( ing, sel );
+    std::erase_if( found, [&]( NodeId id ) { return id >= ing.symbols.size(); } );
     if( found.empty() )
     {
         out.unresolved.emplace_back( sel );
@@ -94,13 +111,20 @@ inline void addSelector( const IngestResult& ing, std::string_view sel, GivenSit
     }
     if( found.size() > kGivenMaxDefsPerSelector )
     {
-        out.ambiguous.push_back( std::string( sel ) + " (" + std::to_string( found.size() ) + " definitions)" );
-        return;
+        const std::optional<NodeId> one = longestInOneFile( ing, found );
+        if( !one )
+        {
+            out.ambiguous.push_back( std::string( sel ) + " (" + std::to_string( found.size() ) + " definitions)" );
+            return;
+        }
+        out.oneFile.push_back( "'" + std::string( sel ) + "' has " + std::to_string( found.size() ) + " definitions in one file, the longest (line "
+                               + std::to_string( ing.symbols[*one].line ) + ") used" );
+        found = { *one };
     }
     ++out.selectors;
     for( const NodeId id : found )
     {
-        if( id < ing.symbols.size() && std::ranges::find( out.ids, id ) == out.ids.end() )
+        if( std::ranges::find( out.ids, id ) == out.ids.end() )
         {
             out.ids.push_back( id );
         }
@@ -467,6 +491,10 @@ inline std::string givenNote( const GivenInfo& info, const IngestResult& ing )
         note += "); the next " + std::to_string( info.placed ) + " are the best of " + std::to_string( info.pool ) + " function rows of "
                 + std::to_string( info.files ) + " top files, reranked around them by body words, call edges, same class, line distance and the --for order";
         note += info.bodyWords ? "]" : " (this index carries no body words: that term scored 0)]";
+    }
+    for( const std::string& o : s.oneFile )
+    {
+        note += " [given: " + xmlCommentText( o ) + "]";
     }
     for( const std::string& u : s.unresolved )
     {

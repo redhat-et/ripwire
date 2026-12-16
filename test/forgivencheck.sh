@@ -121,6 +121,37 @@ def capacity_reached(size, capacity):
 def reset_counters(counter):
     counter.clear()
 EOF
+# (E): one name, six definitions, ONE file — five typing.overload stubs and the implementation (the implementation is line 24)
+cat > "$FX/pkg/loader.py" <<'EOF'
+from typing import overload
+
+
+@overload
+def load(source: str) -> bytes: ...
+@overload
+def load(source: bytes) -> bytes: ...
+@overload
+def load(source: int) -> bytes: ...
+@overload
+def load(source: float) -> bytes: ...
+@overload
+def load(source: list) -> bytes: ...
+
+
+def decode_payload(raw):
+    return bytes(raw)
+
+
+def open_stream(source):
+    return iter([source])
+
+
+def load(source):
+    chunks = []
+    for part in open_stream(source):
+        chunks.append(decode_payload(part))
+    return b"".join(chunks)
+EOF
 TASK="the cache evicts entries too early when capacity is reached and the eviction hook fires twice"
 SITE="pkg/cache.py::LruCache::put"
 CC="--cache=$TMP/cache"
@@ -187,6 +218,19 @@ else no "(C1) an unresolved SYM moved the ranking: $( diff "$TMP/plain.ids" "$TM
 if grep -q "NoSuchSymbolAnywhere" "$TMP/unres_bundle.xml" && grep -q "no definition" "$TMP/unres_bundle.xml"; then
     ok "(C2) the answer names the unresolved SYM: $( grep -o 'given: [^]]*' "$TMP/unres_bundle.xml" | head -1 | cut -c1-120 )"
 else no "(C2) the unresolved SYM is not disclosed in the answer"; fi
+
+# ── (E) every definition in the ONE file the selector names (overload stubs + implementation) is one site, not an ambiguity ──
+# Measured red before the fix: 8 of 2,504 study queries (langgraph RunsClient::stream, numpy percentile, ...) spelled file:name or
+# path::Class::method exactly and were refused as "too ambiguous - spell it path::Name", the spelling they already used.
+cand --given="pkg/loader.py:load" > "$TMP/ovl.xml"
+first="$( grep -o '<cand r="1" [^>]*>' "$TMP/ovl.xml" )"
+if printf '%s' "$first" | grep -q 'n="load"' && printf '%s' "$first" | grep -q 'p="pkg/loader.py"' && printf '%s' "$first" | grep -q 'l="24"'; then
+    ok "(E1) six definitions of load in one file: the implementation (the longest, line 24) leads"
+else no "(E1) row 1 is not the implementation of load at pkg/loader.py:24: ${first:-no row 1}"; fi
+"$BIN" "$FX" --for="$TASK" --given="pkg/loader.py:load" "$CC" > "$TMP/ovl_bundle.xml" 2>/dev/null
+if grep -q "given: 1 site" "$TMP/ovl_bundle.xml" && grep -q "6 definitions in one file" "$TMP/ovl_bundle.xml" && ! grep -q "too ambiguous" "$TMP/ovl_bundle.xml"; then
+    ok "(E2) the answer says which of the 6 definitions it used: $( grep -o 'given: [^]]*one file[^]]*' "$TMP/ovl_bundle.xml" | head -1 | cut -c1-120 )"
+else no "(E2) no '6 definitions in one file' disclosure (or still refused): $( grep -o 'given: [^]]*' "$TMP/ovl_bundle.xml" | tr '\n' ' ' | cut -c1-200 )"; fi
 
 # ── (D) determinism ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 cand --given="$SITE" > "$TMP/given2.xml"
