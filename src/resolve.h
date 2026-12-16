@@ -3399,7 +3399,7 @@ inline std::pair<std::uint32_t, std::uint32_t> resolveRubyConstant( const RubyCo
 inline bool rubyNamesOwnConstant( const RubyConstantIndex& ix, std::uint32_t off, std::uint32_t cnt, std::uint32_t fileId, bool forCallNarrow )
 {
     const auto definers = std::span<const std::uint32_t>( ix.files ).subspan( off, cnt );
-    return !forCallNarrow && std::binary_search( definers.begin(), definers.end(), fileId );
+    return !forCallNarrow && rw::sortutil::binarySearch( definers.begin(), definers.end(), fileId );
 }
 
 // ─── Ruby base SCOPING (test/rubyinheritcheck.sh floor (c)) ────────────────────────────────────────────────
