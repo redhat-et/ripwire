@@ -31,7 +31,7 @@ struct Notes
     // COUPLING-NARROW-A (owner 12-15): the findings folded into counts instead of rows (judge's `listEvery` false)
     std::uint32_t changes          = 0;       // coupling-change findings (coupling_changes=)
     std::uint32_t candidates       = 0;       //   of them cand="1" (coupling_cand=)
-    std::uint32_t cyclesFolded     = 0;       // new-cycle findings that do not newly cross two areas (coupling_cycles_joined=)
+    std::uint32_t cyclesFolded     = 0;       // new-cycle findings that do not newly cross two areas (coupling_cycles_folded=)
 };
 
 // COUPLING-NARROW-A: whether a finding prints as a row when the kind runs beside others. Only a cycle that crosses two areas now
@@ -168,7 +168,7 @@ inline std::pair<std::string, std::string> rootAttrs( const Notes& x, Escape&& e
     }
     if( x.cyclesFolded != 0 )
     {
-        addCount( "coupling_cycles_joined", x.cyclesFolded );
+        addCount( "coupling_cycles_folded", x.cyclesFolded );
     }
     if( !x.rows )
     {
@@ -188,15 +188,17 @@ inline std::pair<std::string, std::string> rootAttrs( const Notes& x, Escape&& e
 // Emitted only when a coupling row is in the document. Class first: the owner's primary level.
 inline constexpr const char* kLegend =
     "a coupling row is a change the diff made to the dependency structure. Beside other kinds one case prints, facet=\"new-cycle\": "
-    "an import cycle new at the target, none of whose files sat in a cycle before, between two areas of the tree (two of its files in "
-    "directories neither of which holds the other), over imports that run at module load. The rest are root counts; the coupling kind "
+    "an import cycle at the target that crosses two areas of the tree (two of its files in directories neither of which holds the "
+    "other; a file at the repo root is an area of its own) where no baseline cycle it grew from did: a new cycle, or a file or "
+    "cycle that joined one-area cycles. Over imports that run at module load. The rest are root counts; the coupling kind "
     "alone (quality-kinds=coupling) lists them all as rows. facet=\"coupling-change\": Ca (what depends on it) or "
     "Ce (what it depends on) rose, or (at=\"class\" only) cbo= or rfc= rose with Ca and Ce unchanged; at= says over what: class (the primary level: distinct other types whose methods call this "
     "type, or that its methods call, from proven call edges only, for a type that existed at the baseline; cbo= the coupled "
     "types as one set, rfc= its methods plus the distinct methods they call), file (distinct in-repo files, the deps verb graph), "
     "dir (distinct directories, the arch verb's numbers, with a= abstractness and d= distance). ca= ce= i= (instability) cbo= rfc= a= d= read baseline..now, was=/now= are Ca+Ce. Report-only (sev=\"minor\"): "
-    "cand=\"1\" marks a move of 3 or more in Ca or Ce. facet=\"new-cycle\" also lists, with the kind alone, a file that joined an "
-    "existing cycle (joined=), existing cycles merged into one (merged=N) and a new cycle inside one area; cycle= lists its files "
+    "cand=\"1\" marks a move of 3 or more in Ca or Ce. facet=\"new-cycle\" also lists, with the kind alone, a cycle that stays "
+    "inside one area or already crossed areas at the baseline; joined= the files the change put in an existing cycle, merged=N "
+    "the existing cycles it merged into one; cycle= lists its files "
     "(the first 4, comma-separated, then +N), sym= is the first file the change put in it, was= is the largest baseline cycle it grew from and now= its size; "
     "scope=\"test\" when every file the change put in it is test code. Every coupling row is report-only (sev=\"minor\"): none gates. ";
 
@@ -205,11 +207,11 @@ inline constexpr const char* kRootLegend =
     "coupling_base=unread: the baseline carries no coupling record (a quality-baseline sidecar), so no coupling row was judged. "
     "coupling_deferred_edges=N: N import edges that would close a cycle the baseline did not have were set aside, because each "
     "is an import that does not run at module load (Python under if TYPE_CHECKING: or in a function body, a TypeScript import type or "
-    "export type statement); the deps verb still lists them. "
+    "export type statement, an import in a .d.ts declaration file); the deps verb still lists them. "
     "coupling_changes=N: N units (a class, a file or a directory) whose incoming or outgoing dependencies rose in this change; "
-    "coupling_cand=M of them moved by 3 or more. coupling_cycles_joined=K: K import cycles this change made or grew that print no row "
-    "(a file joined a cycle that already existed, cycles merged, or a new cycle stays inside one area). These are counts, not "
-    "findings: nothing to fix; the coupling kind alone (quality-kinds=coupling) lists them. "
+    "coupling_cand=M of them moved by 3 or more. coupling_cycles_folded=K: K import cycles this change made or grew that print no row "
+    "(the cycle stays inside one area, or it already crossed areas at the baseline). These are counts, not findings: nothing "
+    "to fix; the coupling kind alone (quality-kinds=coupling) lists them. Like the rows, they cover only what is in scope and not acked. "
     "Beside a coupling row only: coupling_unread_for_lang=: languages of non-test files whose imports this build does not read; "
     "their files get no coupling row, which means unknown, not unchanged (with no row, it is there when the change touched one "
     "of those files); coupling_class_unread_for_lang=: languages whose types have no method this build maps to them, "

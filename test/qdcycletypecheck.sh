@@ -23,7 +23,7 @@
 #   (C5) control: an import in a CLASS body (it runs at import time) -> a new-cycle row;
 #   (C6) control: the `else:` arm of `if TYPE_CHECKING:` runs -> a new-cycle row.
 #   (S1) the (C1) back-import with both files in ONE directory (pkg/a.py, pkg/b.py) -> no row; the root counts it:
-#        coupling_cycles_joined="1" (premise: the same edge across two areas is (C1)'s row).
+#        coupling_cycles_folded="1" (premise: the same edge across two areas is (C1)'s row).
 #   (P) premise: --deps at the head of (T1) still lists the deferred edge as a cycle (cyclic_files= >= 2): the edge is read,
 #       only the cycle judgment sets it aside. Zero FAILS.
 # Every count is premise-checked: an arm whose answer has no <quality-delta root FAILS (a crash is never a pass).
@@ -53,7 +53,7 @@ answered(){ grep -c '<quality-delta ' "$1/qd.out" 2>/dev/null; }
 cycles(){ sed 's/<r /\n<r /g' "$1/qd.out" | grep '^<r kind="coupling"' | grep -c 'facet="new-cycle"'; }
 minorCycles(){ sed 's/<r /\n<r /g' "$1/qd.out" | grep '^<r kind="coupling"' | grep 'facet="new-cycle"' | grep -c 'sev="minor"'; }
 gatingCycles(){ sed 's/<r /\n<r /g' "$1/qd.out" | grep '^<r kind="coupling"' | grep 'facet="new-cycle"' | grep -c 'gating="1"'; }
-folded(){ grep -o '<quality-delta [^>]*>' "$1/qd.out" | head -1 | grep -o 'coupling_cycles_joined="[0-9]*"' | grep -o '[0-9]*'; }
+folded(){ grep -o '<quality-delta [^>]*>' "$1/qd.out" | head -1 | grep -o 'coupling_cycles_folded="[0-9]*"' | grep -o '[0-9]*'; }
 deferred(){ grep -o '<quality-delta [^>]*>' "$1/qd.out" | head -1 | grep -o 'coupling_deferred_edges="[0-9]*"' | grep -o '[0-9]*'; }
 
 # The Python fixture: base x/a -> y/b at module level (two areas); head adds b's import of a, spelled $2 (`pkg.a` in $2 is
@@ -143,7 +143,7 @@ control C6 "$R" "a back-import in the else: arm of if TYPE_CHECKING:"
 R="$( newRepo s1 )"; ( cd "$R" && put pkg/__init__.py '' && put pkg/a.py 'from pkg.b import B\n\n\nclass A:\n    def run(self):\n        return B()\n' \
     && put pkg/b.py 'class B:\n    pass\n' && commit base && put pkg/b.py 'from pkg.a import A\n\n\nclass B:\n    def peer(self):\n        return A()\n' && commit head ); qd "$R"
 if [ "$( answered "$R" )" = 1 ] && [ "$( cycles "$R" )" = 0 ] && [ "$( folded "$R" )" = 1 ] && [ "$( cat "$R/qd.rc" )" = 0 ]; then
-    ok "(S1) a new cycle inside one directory: no row, coupling_cycles_joined=\"1\", exit 0"
+    ok "(S1) a new cycle inside one directory: no row, coupling_cycles_folded=\"1\", exit 0"
 else no "(S1) one-directory cycle: answered=$( answered "$R" ) rows=$( cycles "$R" ) folded=$( folded "$R" ) rc=$( cat "$R/qd.rc" ): $( head -c 600 "$R/qd.out" )"; fi
 
 # ── (P) the deferred edge is still a dependency: --deps lists the cycle ──────────────────────────────────
