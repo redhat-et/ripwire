@@ -307,6 +307,10 @@ inline LineShape decoratorShape( std::string_view t, DecoratorForm form ) noexce
 // A line that opens with block comments and then holds code: `/* before */ const LIMIT: u32 = 1;`.
 inline bool codeAfterComments( std::string_view t, DecoratorForm form ) noexcept
 {
+    if( !t.starts_with( "/*" ) )
+    {
+        return false;   // `*/` or ` * text`: the end or the inside of a block comment, not code
+    }
     while( t.starts_with( "/*" ) )
     {
         const std::size_t past = pastBlockComment( t, 0, form );
