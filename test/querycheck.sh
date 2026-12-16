@@ -71,9 +71,14 @@ if { hotrow 'name("hot")' | grep -qE ' p="[^"]*:[0-9]+"/>$' \
 else
     no "lean row metrics wrong: plain=[$(hotrow 'name("hot")')] ccx=[$(hotrow 'ccx(name("hot"),4)')] all=[$(hotrow 'and(fanin(all,1),ccx(cx(name("hot"),1),1))')] Gadget=[$gadrow]"
 fi
-lgPlain="$( q 'name("hot")' | grep -c 'A row carries the metric' )"; lgCcx="$( q 'ccx(name("hot"),4)' | grep -c 'A row carries the metric' )"
-if [ "$lgPlain" = 0 ] && [ "$lgCcx" = 1 ]; then ok "metric legend clause rides only a query that tested a metric (plain 0, ccx() 1)"
-else no "metric legend clause: plain=$lgPlain (want 0) ccx()=$lgCcx (want 1)"; fi
+# The full legend's clause rides only a query that tested a metric; the default (compact) legend defines each attribute it shows.
+qf(){ perl -e 'alarm 15; exec @ARGV' "$BIN" "$FIX" --graph-query="$1" --no-cache --legend=full 2>/dev/null; }
+lgPlain="$( qf 'name("hot")' | grep -c 'A row carries the metric' )"; lgCcx="$( qf 'ccx(name("hot"),4)' | grep -c 'A row carries the metric' )"
+cmCcx="$( q 'ccx(name("hot"),4)' | head -1 | grep -c 's ccx=: cognitive' )"; cmCx="$( q 'cx(name("hot"),3)' | head -1 | grep -c 's cx=: cyclomatic' )"
+cmIn="$( q 'fanin(name("hot"),2)' | head -1 | grep -c 's in=: callers' )"; cmPlain="$( q 'name("hot")' | head -1 | grep -cE 's (in|cx|ccx)=: ' )"
+if [ "$lgPlain" = 0 ] && [ "$lgCcx" = 1 ] && [ "$cmCcx$cmCx$cmIn" = 111 ] && [ "$cmPlain" = 0 ]; then
+    ok "metric legend: full clause only on a metric query (plain 0, ccx() 1); compact defines ccx=/cx=/in= where shown, none on a plain query"
+else no "metric legend: full plain=$lgPlain ccx=$lgCcx (want 0 1); compact ccx/cx/in=$cmCcx$cmCx$cmIn (want 111) plain=$cmPlain (want 0)"; fi
 # A threshold past 32 bits keeps NOTHING (a 64-bit compare): narrowed, 4294967296 wrapped to 0 and kept every node. Both the
 # plain path and and()'s pushdown, for cx() ccx() fanin(). The premise arm: the same queries at a threshold of 0 keep all 9.
 big=4294967296

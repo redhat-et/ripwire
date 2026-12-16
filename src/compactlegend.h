@@ -1862,7 +1862,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // graph-query: src/verbs_navigate.h (the <query> root)
     { "expr", "expr=: the expression as given; count=: symbols it matched (rows page by shown=/total=)", false, "query", MapHeaderRead::No, {}, "graph-query" },   // also defines count=
     // #1027: the row metrics (verbs_navigate.h graphQueryRowMetrics), each only when a filter tested it; cx=/ccx= on fn/method rows only
-    { "in", "s in= cx= ccx=: the metric each filter tested: callers (fanin()); fn/method only: cyclomatic (cx()), cognitive (ccx()) complexity", true, "s", MapHeaderRead::No, {}, "graph-query" },
+    { "in", "s in=: callers, on a query that ran fanin()", true, "s", MapHeaderRead::No, {}, "graph-query" },
+    { "cx", "s cx=: cyclomatic complexity, on a fn/method row of a query that ran cx()", true, "s", MapHeaderRead::No, {}, "graph-query" },
+    { "ccx", "s ccx=: cognitive complexity, on a fn/method row of a query that ran ccx()", true, "s", MapHeaderRead::No, {}, "graph-query" },
     // match: src/verbs_lint.h
     { "auto_captured", "auto_captured=1: the query bound no @capture, so @m was appended to its single top-level pattern", false, "match", MapHeaderRead::No, {}, "match" },
     { "of_files", "of_files=: indexed files in all (eligible_files= of them are in the query's languages)", false, "match", MapHeaderRead::No, {}, "match" },
