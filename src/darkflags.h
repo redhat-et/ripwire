@@ -1345,6 +1345,7 @@ struct ShellCallGraph
     std::vector<FunctionDef> defs;                 // per function, in the order the bodies open
     std::string_view         headName;             // the head just seen: the name its `{` defines
     std::vector<Call>        calls;                // command words that look like a function name, in scan order
+    std::vector<Call>        dynamicCalls;         // command words the scan cannot name (`"$1"`, `$cmd`, `eval`): any function
     bool                     hasUntrackedBody = false;   // a body that is not a `{ … }` group (`f() if … fi`, `f() ( … )`):
                                                          // its writes look top-level, so the rule cannot trust them
 };
@@ -1637,9 +1638,13 @@ inline void shellHeadOrCall( std::string_view line, std::size_t at, const ShellW
     {
         st.callGraph.headName = w.word.substr( 0, w.word.find( "()" ) );
     }
-    else if( !st.isFunctionName && shellIsPlainName( w.word ) )
+    else if( !st.isFunctionName && shellIsPlainName( w.word ) && w.word != "eval" )
     {
         st.callGraph.calls.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
+    }
+    else if( !st.isFunctionName && ( w.word == "eval" || w.word.find_first_of( "$`" ) != std::string_view::npos ) )
+    {
+        st.callGraph.dynamicCalls.push_back( ShellCallGraph::Call{ w.word, lineNo, std::uint32_t( at ), st.function() } );
     }
 }
 
@@ -2695,6 +2700,196 @@ inline std::vector<ShellCallSpan> shellCallSpans( const ShellScan& shell, const 
     return span;
 }
 
+// Review of #1026: a command word the scan cannot name (`"$1"`, `$cmd`, `eval …`) may run any function, so each one
+// is a call of every followed function. One at the top level widens every span to its position; one inside a function
+// body widens every span to that function's span, and when that function is not provable no function is.
+inline void shellWidenForDynamicCalls( const ShellScan& shell, std::vector<ShellCallSpan>& span )
+{
+    if( shell.callGraph.dynamicCalls.empty() )
+    {
+        return;
+    }
+    ShellCallSpan reach;
+    for( const ShellCallGraph::Call& c : shell.callGraph.dynamicCalls )
+    {
+        const bool isTopLevel = c.function == ShellScan::kNoFunction;
+        if( !isTopLevel && span[ c.function ].state != 2 )
+        {
+            reach.state = 3;
+            break;
+        }
+        reach.first = std::min( reach.first, isTopLevel ? std::pair{ c.line, c.col } : span[ c.function ].first );
+        reach.last  = std::max( reach.last, isTopLevel ? std::pair{ c.line, c.col } : span[ c.function ].last );
+    }
+    for( ShellCallSpan& s : span )
+    {
+        s.state = s.state == 2 && reach.state == 3 ? 3 : s.state;
+        s.first = std::min( s.first, reach.first );
+        s.last  = std::max( s.last, reach.last );
+    }
+}
+
+// The top-level shadowing writes of one file (#1015), by (name, shape, effect). Each carries the furthest scope end of
+// its name's writes in effect so far (the one write whose scope reaches furthest is the one that can cover a span) and
+// the effect of its group's first write (where a later `unset` starts to matter, ShellClears).
+struct ShellCovers
+{
+    using Pos = std::pair<std::uint32_t, std::uint32_t>;
+    struct Cover { std::string_view name; bool isElement; Pos effect; Pos end; Pos groupFirst; };
+
+    static bool less( const Cover& a, const Cover& b )
+    {
+        const std::strong_ordering c = sortutil::svCompare( a.name, b.name );
+        return c != 0 ? c < 0 : std::tie( a.isElement, a.effect, a.end ) < std::tie( b.isElement, b.effect, b.end );
+    }
+
+    // The last write of (name, shape) that takes effect at or before `at`, or nullptr.
+    const Cover* coverOf( std::string_view name, bool isElement, Pos at ) const
+    {
+        const Cover key{ name, isElement, at, { UINT32_MAX, UINT32_MAX }, {} };
+        const auto  it = rw::sortutil::upperBound( covers.begin(), covers.end(), key, less );
+        if( it == covers.begin() || std::prev( it )->name != name || std::prev( it )->isElement != isElement )
+        {
+            return nullptr;
+        }
+        return &*std::prev( it );
+    }
+
+    std::vector<Cover> covers;
+};
+
+inline ShellCovers shellTopLevelCovers( const ShellScan& shell, const std::vector<FileHarvest::Read>& shadowing )
+{
+    std::vector<std::size_t>      writeOrder( shadowing.size() );
+    std::vector<ShellCovers::Pos> writeAt( shadowing.size() );
+    for( std::size_t k = 0; k < shadowing.size(); ++k ) { writeOrder[k] = k; }
+    std::sort( writeOrder.begin(), writeOrder.end(), [ & ]( std::size_t a, std::size_t b )
+    {
+        return std::tie( shadowing[a].line, shadowing[a].stmtCol, a ) < std::tie( shadowing[b].line, shadowing[b].stmtCol, b );
+    } );
+    for( std::size_t k = 0; k < writeOrder.size(); ++k ) { writeAt[k] = { shadowing[ writeOrder[k] ].line, shadowing[ writeOrder[k] ].stmtCol }; }
+    const std::vector<std::uint32_t> writeIn = shellInnermostFunctions( shell, writeAt );
+    ShellCovers out;
+    for( std::size_t k = 0; k < writeOrder.size(); ++k )
+    {
+        const FileHarvest::Read& w = shadowing[ writeOrder[k] ];
+        if( writeIn[k] == ShellScan::kNoFunction )
+        {
+            out.covers.push_back( ShellCovers::Cover{ w.name, w.isElement, { w.effLine, w.col }, { w.scopeLine, w.scopeCol }, { w.effLine, w.col } } );
+        }
+    }
+    std::sort( out.covers.begin(), out.covers.end(), ShellCovers::less );
+    for( std::size_t k = 1; k < out.covers.size(); ++k )
+    {
+        ShellCovers::Cover& c = out.covers[k];
+        if( c.name == out.covers[k - 1].name && c.isElement == out.covers[k - 1].isElement )
+        {
+            c.end        = std::max( c.end, out.covers[k - 1].end );
+            c.groupFirst = out.covers[k - 1].groupFirst;
+        }
+    }
+    return out;
+}
+
+// Review of #1026 (the `X=1; unset X; f` probe): an `unset X` or an empty `X=` ends the write that set X, so a call
+// after it reads an unset (or empty) X. Lexical, like shellFollowedFunctions: the operands of every `unset` word and
+// every `NAME=` whose value is empty, outside a full-line comment. A match inside a string only keeps a read. A clear
+// inside a function body may run at any call of that function, so it ends every write of its name.
+struct ShellClears
+{
+    using Pos = std::pair<std::uint32_t, std::uint32_t>;
+
+    // Does a clear of `name` fall at or after `from` and before `to`, or inside any function body?
+    bool endsBefore( std::string_view name, Pos from, Pos to ) const
+    {
+        if( rw::sortutil::binarySearch( inFunction.begin(), inFunction.end(), name, sortutil::svLess ) )
+        {
+            return true;
+        }
+        const auto it = rw::sortutil::lowerBound( topLevel.begin(), topLevel.end(), std::pair{ name, from }, []( const auto& a, const auto& b )
+        {
+            const std::strong_ordering c = sortutil::svCompare( a.first, b.first );
+            return c != 0 ? c < 0 : a.second < b.second;
+        } );
+        return it != topLevel.end() && it->first == name && it->second < to;
+    }
+
+    std::vector<std::pair<std::string_view, Pos>> topLevel;     // sorted by (name, position)
+    std::vector<std::string_view>                 inFunction;   // sorted names
+};
+
+// The empty-value test of `NAME=` at `eq` (the `=`): nothing, `""` or `''` before the word ends.
+inline bool shellIsEmptyValue( std::string_view line, std::size_t eq ) noexcept
+{
+    std::size_t v = eq + 1;
+    if( v + 1 < line.size() && ( line[v] == '"' || line[v] == '\'' ) && line[ v + 1 ] == line[v] )
+    {
+        v += 2;
+    }
+    return v >= line.size() || std::isspace( static_cast<unsigned char>( line[v] ) ) || std::string_view( ";&|)" ).find( line[v] ) != std::string_view::npos;
+}
+
+// Does a name start at `i`: an identifier's first byte, at the line's start or after a blank, an operator or a quote?
+inline bool shellIsNameStart( std::string_view line, std::size_t i ) noexcept
+{
+    const bool isWordStart = i == 0 || std::isspace( static_cast<unsigned char>( line[ i - 1 ] ) ) || std::string_view( ";&|(\"'" ).find( line[ i - 1 ] ) != std::string_view::npos;
+    return isWordStart && ( std::isalpha( static_cast<unsigned char>( line[i] ) ) || line[i] == '_' );
+}
+
+// The clears on one line, in order: each `unset` operand (options skipped, quotes and a `[i]` subscript stripped to the
+// name) and each word-start `NAME=` with an empty value.
+inline void shellLineClears( std::string_view line, std::uint32_t lineNo, std::vector<std::pair<std::string_view, ShellClears::Pos>>& out )
+{
+    bool isUnsetArgs = false;
+    for( std::size_t i = 0; i < line.size(); )
+    {
+        isUnsetArgs = isUnsetArgs && std::string_view( ";&|#" ).find( line[i] ) == std::string_view::npos;
+        if( !shellIsNameStart( line, i ) )
+        {
+            ++i;
+            continue;
+        }
+        std::size_t j = i;
+        while( j < line.size() && identByte( static_cast<unsigned char>( line[j] ) ) ) { ++j; }
+        const std::string_view word = line.substr( i, j - i );
+        if( isUnsetArgs || ( j < line.size() && line[j] == '=' && shellIsEmptyValue( line, j ) ) )
+        {
+            out.emplace_back( word, ShellClears::Pos{ lineNo, std::uint32_t( i ) } );
+        }
+        isUnsetArgs = isUnsetArgs || word == "unset";
+        i = j;
+    }
+}
+
+inline ShellClears shellClearsOf( std::string_view bytes, const ShellScan& shell )
+{
+    std::vector<std::pair<std::string_view, ShellClears::Pos>> all;
+    forEachLine( bytes, [ & ]( std::string_view line, std::uint32_t lineNo )
+    {
+        const std::size_t first = line.find_first_not_of( " \t" );
+        if( first == std::string_view::npos || line[first] != '#' )
+        {
+            shellLineClears( line, lineNo, all );
+        }
+    } );
+    std::vector<ShellClears::Pos> at( all.size() );
+    for( std::size_t k = 0; k < all.size(); ++k ) { at[k] = all[k].second; }
+    const std::vector<std::uint32_t> in = shellInnermostFunctions( shell, at );
+    ShellClears out;
+    for( std::size_t k = 0; k < all.size(); ++k )
+    {
+        if( in[k] == ShellScan::kNoFunction ) { out.topLevel.push_back( all[k] ); }
+        else                                  { out.inFunction.push_back( all[k].first ); }
+    }
+    std::sort( out.topLevel.begin(), out.topLevel.end(), []( const auto& a, const auto& b )
+    {
+        const std::strong_ordering c = sortutil::svCompare( a.first, b.first );
+        return c != 0 ? c < 0 : a.second < b.second;
+    } );
+    std::sort( out.inFunction.begin(), out.inFunction.end(), sortutil::svLess );
+    return out;
+}
+
 // #1015 (reported by jflowers): a read inside a function body is shadowed when every way the file runs that function
 // comes after a top-level write still in effect there. The rule stays lexical and file local: it follows only
 // functions shellFollowedFunctions admits, takes each one's call span from shellCallSpans, and drops a read when ONE
@@ -2740,52 +2935,14 @@ inline void shellDropCalledAfterReads( std::string_view bytes, const ShellScan& 
     }
     for( std::size_t f = 0; f < n; ++f ) { edgeFrom[f + 1] = edgeFrom[f] + callCount[f]; }
     const std::vector<std::uint8_t>  isFollowed = shellFollowedFunctions( bytes, shell, byName, callCount );
-    const std::vector<ShellCallSpan> span       = shellCallSpans( shell, isFollowed, edgeFrom, edgeCall );
-
-    // The top-level shadowing writes, by (name, shape, effect), each carrying the furthest scope end of its name's
-    // writes in effect so far: the one write whose scope reaches furthest is the one that can cover a span.
-    std::vector<std::size_t> writeOrder( shadowing.size() );
-    std::vector<Pos>         writeAt( shadowing.size() );
-    for( std::size_t k = 0; k < shadowing.size(); ++k ) { writeOrder[k] = k; }
-    std::sort( writeOrder.begin(), writeOrder.end(), [ & ]( std::size_t a, std::size_t b )
-    {
-        return std::tie( shadowing[a].line, shadowing[a].stmtCol, a ) < std::tie( shadowing[b].line, shadowing[b].stmtCol, b );
-    } );
-    for( std::size_t k = 0; k < writeOrder.size(); ++k ) { writeAt[k] = { shadowing[ writeOrder[k] ].line, shadowing[ writeOrder[k] ].stmtCol }; }
-    const std::vector<std::uint32_t> writeIn = shellInnermostFunctions( shell, writeAt );
-    struct Cover { std::string_view name; bool isElement; Pos effect; Pos end; };
-    std::vector<Cover> covers;
-    for( std::size_t k = 0; k < writeOrder.size(); ++k )
-    {
-        const FileHarvest::Read& w = shadowing[ writeOrder[k] ];
-        if( writeIn[k] == ShellScan::kNoFunction )
-        {
-            covers.push_back( Cover{ w.name, w.isElement, { w.effLine, w.col }, { w.scopeLine, w.scopeCol } } );
-        }
-    }
-    const auto coverLess = []( const Cover& a, const Cover& b )
-    {
-        const std::strong_ordering c = sortutil::svCompare( a.name, b.name );
-        return c != 0 ? c < 0 : std::tie( a.isElement, a.effect, a.end ) < std::tie( b.isElement, b.effect, b.end );
-    };
-    std::sort( covers.begin(), covers.end(), coverLess );
-    for( std::size_t k = 1; k < covers.size(); ++k )
-    {
-        if( covers[k].name == covers[k - 1].name && covers[k].isElement == covers[k - 1].isElement )
-        {
-            covers[k].end = std::max( covers[k].end, covers[k - 1].end );
-        }
-    }
+    std::vector<ShellCallSpan>       span       = shellCallSpans( shell, isFollowed, edgeFrom, edgeCall );
+    shellWidenForDynamicCalls( shell, span );
+    const ShellCovers covers = shellTopLevelCovers( shell, shadowing );
+    const ShellClears clears = shellClearsOf( bytes, shell );
     const auto isCovered = [ & ]( std::string_view name, bool isElement, const ShellCallSpan& s )
     {
-        const Cover key{ name, isElement, s.first, { UINT32_MAX, UINT32_MAX } };
-        const auto  it = rw::sortutil::upperBound( covers.begin(), covers.end(), key, coverLess );
-        if( it == covers.begin() )
-        {
-            return false;
-        }
-        const Cover& c = *std::prev( it );
-        return c.name == name && c.isElement == isElement && s.last < c.end;
+        const ShellCovers::Cover* c = covers.coverOf( name, isElement, s.first );
+        return c != nullptr && s.last < c->end && !clears.endsBefore( name, c->groupFirst, s.last );
     };
 
     std::vector<std::size_t> reads;
