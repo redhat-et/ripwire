@@ -23,6 +23,8 @@
 #   (13) and a longer look up takes no doc from another item: a blank line outside the brackets ends the run, a call that
 #        ends in `)` is no attribute, nor is a decorated property initialized over several lines
 #   (14) a long call above a def is code, so the limit hides no doc there: it counts in no_comment=, not decorator_cut=
+#   (15) CodeRabbit round 2: nested Rust block comments, Rust raw strings, `@$name`, Dart `@A<T>()`, a code line between block
+#        comments, and a line of 20000 decorators (a loop, not a recursion)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -382,6 +384,70 @@ mkdir -p "$T/call"
 cl="$( "$BIN" "$T/call" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
 has   "(14) a def under a call counts as no comment"  '<comment_coherence [^>]*no_comment="1"'   "$cl"
 hasnt "(14) and not as a cut scan"                    '<comment_coherence [^>]*decorator_cut='   "$cl"
+
+# (15) CodeRabbit #1033, round 2. Read past, doc shown: a nested Rust block comment inside an attribute, a Rust raw string
+# ending in a backslash, a `$`-led TS decorator name, a Dart annotation with type arguments. No doc taken from another item:
+# a line holding code between two block comments ends the run (its comment is that item's). Many attributes on one line
+# are read in a loop, not a recursion: a long line of them does not exhaust the stack.
+mkdir -p "$T/cr2"
+cat > "$T/cr2/cr2.rs" <<'EOF2'
+/// Doc of NestedCfg.
+#[cfg(any(/* outer /* inner */ ) */ unix))]
+pub struct NestedCfg {
+    pub width: u32,
+}
+
+/// Doc of RawDoc.
+#[doc = r"C:\"]
+pub struct RawDoc {
+    pub width: u32,
+}
+
+/// Doc of RawHash.
+#[doc = r#"a "quoted" ) word"#]
+pub struct RawHash {
+    pub width: u32,
+}
+
+/// The quota setting.
+#[allow(dead_code)]
+/* before */ const LIMIT: u32 = 1; /* after */
+#[inline]
+pub fn quota_reader() -> u32 {
+    LIMIT
+}
+EOF2
+cat > "$T/cr2/cr2.ts" <<'EOF2'
+/** Doc of DollarHost. */
+@$memo()
+export class DollarHost {
+  width = 1;
+}
+EOF2
+cat > "$T/cr2/cr2.dart" <<'EOF2'
+/// Doc of GenericNote.
+@Annotation<String>()
+class GenericNote {
+  int width = 1;
+}
+EOF2
+{
+  echo '/// Doc of ManyAttrs.'
+  printf '#[a] %.0s' $( seq 1 100 ); echo
+  echo 'pub struct ManyAttrs {'
+  echo '    pub width: u32,'
+  echo '}'
+} > "$T/cr2/many.rs"
+printf '@a %.0s' $( seq 1 20000 ) > "$T/cr2/many.ts"; printf '\nexport class ManyDecos {\n  width = 1;\n}\n' >> "$T/cr2/many.ts"
+cr2="$( "$BIN" "$T/cr2" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" )"; cr2rc=$?
+cr2="$( sed 's/<d /\n<d /g' <<<"$cr2" )"
+if [ "$cr2rc" -eq 0 ]; then ok "(15) a line of 20000 decorators: exit 0"; else bad "(15) exit $cr2rc on a line of 20000 decorators"; fi
+for n in NestedCfg RawDoc RawHash DollarHost GenericNote ManyAttrs; do
+  has "(15) $n shows its doc" "n=\"([^\"]*\\.)?$n\"[^>]*><doc>Doc of $n" "$cr2"
+done
+has   "(15) the def under a code-holding comment line is listed"   'n="quota_reader"'            "$cr2"
+hasnt "(15) and takes no doc from the item above that line"        'n="quota_reader"[^>]*><doc>' "$cr2"
+has   "(15) the code-holding line's own item keeps its doc"        'n="LIMIT"[^>]*><doc>The quota setting' "$cr2"
 
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi
