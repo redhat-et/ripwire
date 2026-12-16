@@ -18,7 +18,11 @@
 #       pre-fix binary (all read 1).
 #   (B) near-miss negatives (unchanged): a plain func 3, an interface method 2, a func literal bound to a package var is a
 #       var row with no params=, a Python method 3 (self as written), a C++ method 2, a Kotlin extension function 2 (the
-#       one other grammar whose def node carries a `receiver` field: a type, no list).
+#       one other grammar whose def node carries a `receiver` field: a type, no list), and a Kotlin FUNCTION-TYPE receiver
+#       `fun ((Int, Int) -> Int).twice(a: Int)` 1, the one receiver that holds a list of its own. B6/B7 are 2/1 on main and here;
+#       they turn red if the receiver skip leaks into Kotlin (a "count the list after the receiver's" rewrite reads both 0) or
+#       if the receiver stops being skipped once its function_type_parameters reads as a list (twice reads 2). Both mutants
+#       were planted and seen red (lane go-receiver-params-073, review-e2 G2).
 #   (C) the cache round-trips the counts: a warm run equals the --no-cache run byte for byte.
 #   (D) --edit-check on a git copy of the fixture with a parameter added to PointerTwo reports status="contract-change",
 #       params_was=2 params_now=3. Pre-fix both sides read the receiver list (1 and 1), so the change read "unchanged".
@@ -79,7 +83,8 @@ want var    Handler    - x "B3 func literal bound to a var"
 want fn     bump       3 x "B4 Python method (self as written)"
 want method read       2 x "B5 C++ method"
 want fn     shout      2 x "B6 Kotlin extension function (its receiver field holds a type, no list)"
-if [ "$seen" -eq 6 ]; then ok "B premise: 6 of 6 negative rows seen"; else no "B premise: saw $seen of 6 negative rows"; fi
+want fn     twice      1 x "B7 Kotlin function-type receiver ((Int, Int) -> Int): the receiver's own list is not the def's"
+if [ "$seen" -eq 7 ]; then ok "B premise: 7 of 7 negative rows seen"; else no "B premise: saw $seen of 7 negative rows"; fi
 
 echo "(C) cache round-trip"
 if [ -s "$TMP/w2" ] && cmp -s "$TMP/cold" "$TMP/w2" && cmp -s "$TMP/w1" "$TMP/w2"; then ok "C warm --metrics == --no-cache ($( wc -c <"$TMP/w2" | tr -d ' ' ) B)"
