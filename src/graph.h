@@ -3442,6 +3442,7 @@ inline constexpr int kPythonReexportHops = 4;   // member-import hops provenBase
 inline bool pythonFileBindsOnlyByImport( const ExternalVetoTables& v, std::uint32_t f, std::string_view name );
 inline bool pythonFileBindsOnlyByImportImpl( const ExternalVetoTables& v, std::uint32_t f, std::string_view name, bool getattrTolerant );
 inline std::uint32_t pythonImportFileOf( const HashMap<std::string, std::uint32_t>& table, std::uint32_t f, std::string_view name, std::string& key );
+inline bool pythonSubmoduleAttrProven( const ExternalVetoTables& v, std::uint32_t sub, std::string_view f, std::string& key );
 
 // "<id>#name" into the caller's reused buffer — the key the Phase-5 and FE-A tables are spelled in (no allocation).
 inline const std::string& fileNameKey( std::string& key, std::uint32_t id, std::string_view name )
@@ -3450,6 +3451,14 @@ inline const std::string& fileNameKey( std::string& key, std::uint32_t id, std::
     Narrower::appendUint( key, id );
     key.append( 1, '#' ).append( name );
     return key;
+}
+
+// Is file f's from-import of `name` under an `if` / `try` / `with` / loop at module scope (the `?:name` mark, kPythonCondImportPrefix)? It
+// may not run, and then a module `__getattr__` answers `name` (#1050 review).
+inline bool pythonImportMayNotRun( const ExternalVetoTables& v, std::uint32_t f, std::string_view name )
+{
+    std::string key;
+    return v.pythonModuleRebind.contains( fileNameKey( key, f, std::string{ kPythonCondImportPrefix }.append( name ) ) );
 }
 
 // issue #935: `import pkg; pkg.f()` where pkg's module file RE-EXPORTS f (`from .sub import f`) calls the def in `sub`, not in pkg. True when
@@ -3471,7 +3480,7 @@ inline bool pythonModuleReexports( const ExternalVetoTables& v, std::uint32_t pk
         pkg = pythonImportFileOf( v.memberImportFile, pkg, name, key );
         if( pkg == target )
         {
-            return true;
+            return pythonSubmoduleAttrProven( v, target, name, key );   // the endpoint binds `name` by its one unconditional def
         }
     }
     return false;
@@ -9441,8 +9450,9 @@ inline bool pythonStarMayBind( const ExternalVetoTables& v, std::uint32_t f, std
 // there, so the row is withheld, never shown and never a bridge.
 // `getattrTolerant` (the re-export path, pythonModuleReexports, only): a module `def __getattr__` (kPythonDynamicBind) does not refuse the
 // file. PEP 562 consults `__getattr__` only for an attribute the module does NOT bind, and every other clause of this test has just proved
-// `name` bound by its one from-import, so `pkg.name` never reaches it. The `globals()` / `setattr` marker (kPythonDynamicWrite) still
-// refuses: that write may rebind a bound name. The class-base chain (pythonReexportChain, pythonImportedBases) keeps the strict form.
+// `name` bound by its one from-import, so `pkg.name` never reaches it, unless that import may not run (pythonImportMayNotRun). The
+// `globals()` / `setattr` marker (kPythonDynamicWrite) still refuses: that write may rebind a bound name. The class-base chain
+// (pythonReexportChain, pythonImportedBases) keeps the strict form.
 inline bool pythonFileBindsOnlyByImportImpl( const ExternalVetoTables& v, std::uint32_t f, std::string_view name, bool getattrTolerant )
 {
     const std::vector<PythonNameBind>* binds = pythonModuleBindsOf( v, f, name );
@@ -9455,7 +9465,7 @@ inline bool pythonFileBindsOnlyByImportImpl( const ExternalVetoTables& v, std::u
         && std::ranges::any_of( *binds, []( const PythonNameBind& b ) { return b.scope == kNoNode && b.isImport && !b.moduleForm && b.member.empty(); } )
         && !v.pythonModuleRebind.contains( fileNameKey( key, f, name ) )
         && !v.pythonModuleRebind.contains( fileNameKey( key, f, kPythonDynamicWrite ) )
-        && ( getattrTolerant || !v.pythonModuleRebind.contains( fileNameKey( key, f, kPythonDynamicBind ) ) )
+        && ( !v.pythonModuleRebind.contains( fileNameKey( key, f, kPythonDynamicBind ) ) || ( getattrTolerant && !pythonImportMayNotRun( v, f, name ) ) )
         && !pythonStarMayBind( v, f, name );
 }
 

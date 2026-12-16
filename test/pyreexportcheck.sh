@@ -25,6 +25,10 @@
 #                       app/lazy_views.py lazy.render_lazy(..)   __getattr__ answers an UNBOUND name   -> MUST stay out
 #   gawrite/__init__.py `from .impl import render_gw` + `def __getattr__` + a `globals()["render_gw"] = other_gw` write
 #                       app/gawrite_views.py gawrite.render_gw(..)   the globals() marker still refuses   -> MUST stay out
+#   epbound/__init__.py `from .impl import render_ep`; epbound/impl.py defs render_ep, then `render_ep = other_ep`
+#                       app/epbound_views.py epbound.render_ep(..)   the endpoint rebinds the name     -> MUST stay out
+#   condga/__init__.py `if False: from .impl import render_cg` + `def __getattr__` (returns print)
+#                       app/condga_views.py condga.render_cg(..)   a conditional hop: __getattr__ may answer -> MUST stay out
 #   chain/__init__ -> chain/_api -> chain/_impl, each `from ._x import render_chain` (a two-hop re-export)
 #                       app/chain_views.py chain.render_chain(..)                          -> MUST be a caller
 #   chain2: __init__ `from ._api import g`, _api `from ._impl import h as g` (the SECOND hop renames), _impl defines g and h
@@ -97,15 +101,26 @@ neg chain2/_impl.py:g             uses_chain2 "two-hop chain whose second hop re
 # gawrite binds render_gw by a from-import but also carries a globals() write that may rebind it: the tolerance covers __getattr__ only.
 neg lazy/impl.py:render_lazy      uses_lazy    "__getattr__ provides the name dynamically (unbound at module scope)"
 neg gawrite/impl.py:render_gw     uses_gawrite "bound name, __getattr__ AND a globals() write"
+# #1050 CodeRabbit review: the endpoint must bind the name only by its one unconditional def, and a conditional hop is no
+# binding __getattr__ cannot reach
+neg epbound/impl.py:render_ep     uses_epbound "the endpoint rebinds the name after its def (render_ep = other_ep)"
+neg condga/impl.py:render_cg      uses_condga  "conditional hop (if False: from .impl import ...) in a package with __getattr__"
 
 # warm cache == cold == --no-cache, byte for byte
-"$BIN" "$FIX" --callers=render_template --no-cache --legend=compact >"$T/nc" 2>/dev/null
-"$BIN" "$FIX" --callers=render_template --cache="$T/c.bin" --legend=compact >"$T/cold" 2>/dev/null
-"$BIN" "$FIX" --callers=render_template --cache="$T/c.bin" --legend=compact >"$T/warm" 2>/dev/null
+# every run must exit 0: a run that fails after writing the same bytes must not pass the comparisons
+runok() {   # runok LABEL OUT ARGS...: run the binary on the fixture into OUT; a nonzero exit fails the arm
+    local label="$1" out="$2"; shift 2
+    "$BIN" "$FIX" "$@" >"$out" 2>/dev/null
+    local rc=$?
+    if [ "$rc" -ne 0 ]; then no "$label exited $rc"; fi
+}
+runok "--callers --no-cache" "$T/nc" --callers=render_template --no-cache --legend=compact
+runok "--callers cold cache" "$T/cold" --callers=render_template --cache="$T/c.bin" --legend=compact
+runok "--callers warm cache" "$T/warm" --callers=render_template --cache="$T/c.bin" --legend=compact
 [ -s "$T/nc" ] || no "no-cache answer is empty"
 if cmp -s "$T/nc" "$T/cold" && cmp -s "$T/cold" "$T/warm"; then ok "warm == cold == --no-cache"; else no "cache answers differ"; fi
-"$BIN" "$FIX" --no-cache >"$T/d1" 2>/dev/null
-"$BIN" "$FIX" --no-cache >"$T/d2" 2>/dev/null
+runok "map run 1" "$T/d1" --no-cache
+runok "map run 2" "$T/d2" --no-cache
 if cmp -s "$T/d1" "$T/d2" && [ -s "$T/d1" ]; then ok "deterministic (two --no-cache maps identical)"; else no "map is empty or non-deterministic"; fi
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "SOME CHECKS FAILED"; exit 1; fi
