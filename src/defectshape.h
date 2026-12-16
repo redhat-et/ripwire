@@ -7376,6 +7376,14 @@ inline bool guardReaches( std::string_view src, const std::vector<Tok>& toks, co
         && !structuredBindingIn( src, toks, g + 1, site, tokText( src, toks[site] ) );
 }
 
+// Can no guard speak for the counter at `k` (declared at `declName`): a goto in the function, a counter declared as a reference
+// (a caller's alias of it may write it), or an alias of it made since its declaration (aliasedIn)?
+inline bool guardUnreadable( std::string_view src, const std::vector<Tok>& toks, const WrapFunction& fn, std::size_t k, std::size_t declName ) noexcept
+{
+    const bool reference = declName > fn.from && ( tokIs( src, toks[declName - 1], "&" ) || tokIs( src, toks[declName - 1], "&&" ) );
+    return fn.hasGoto || reference || aliasedIn( src, toks, declName + 1, k, tokText( src, toks[k] ) );
+}
+
 // Is the counter at `k` (declared at `declName`) proven nonzero by an earlier zero guard (zeroGuardAt) in the same function, at
 // the decrement's block or one enclosing it, after the declaration, with no write to the counter (lastWriteBefore) between the
 // guard and the decrement and no alias of it (aliasedIn) made since its declaration? The decrement must run once per pass over
@@ -7388,8 +7396,7 @@ inline bool guardReaches( std::string_view src, const std::vector<Tok>& toks, co
 inline bool zeroGuardedBefore( std::string_view src, const std::vector<Tok>& toks, const WrapFunction& fn, std::size_t k, std::size_t declName ) noexcept
 {
     const std::string_view name = tokText( src, toks[k] );
-    const bool reference = declName > fn.from && ( tokIs( src, toks[declName - 1], "&" ) || tokIs( src, toks[declName - 1], "&&" ) );
-    if( fn.hasGoto || reference || aliasedIn( src, toks, declName + 1, k, name ) )
+    if( guardUnreadable( src, toks, fn, k, declName ) )
     {
         return false;
     }
