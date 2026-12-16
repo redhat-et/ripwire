@@ -3180,6 +3180,32 @@ inline HashMap<std::string, char> pythonBaseClauseNames( const IngestResult& ing
     return names;
 }
 
+// Issue #935: the called name of every `x.f()` whose receiver x a Python file binds by `import x` (a module), added to `names`
+inline void addPythonModuleCalleeNames( const IngestResult& ing, HashMap<std::string, char>& names )
+{
+    HashMap<std::string, char> moduleVars;   // "<fileId>#x" for each `import x` of a Python file
+    std::string                key;
+    const auto                 keyOf = [ &key ]( std::uint32_t fileId, std::string_view var ) -> const std::string&
+    {
+        key.clear();  Narrower::appendUint( key, fileId );  key.push_back( '#' );  key.append( var );
+        return key;
+    };
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind == LocalBindKind::Import && b.importedName == "module" && !b.var.empty() && b.fileId < ing.files.size() && isPythonSourcePath( rootRelPath( ing, b.fileId ) ) )
+        {
+            moduleVars.try_emplace( keyOf( b.fileId, b.var ), '\0' );
+        }
+    }
+    for( const Reference& r : ing.references )
+    {
+        if( r.role == RefRole::Call && r.recv == RecvKind::NamedVar && !r.recvVar.empty() && r.fileId < ing.files.size() && moduleVars.contains( keyOf( r.fileId, r.recvVar ) ) )
+        {
+            names.try_emplace( r.calleeName, '\0' );
+        }
+    }
+}
+
 // the names a base clause is LOOKED UP under in another file, beyond the clause's first name: a qualified clause's own name (`q.Base`:
 // Base, what a re-export chain hops by) and the member an aliased import of a first name renames (`from pkg.x import a as q`: a, the name
 // pkg's __init__ may bind). pythonReexportChain and pythonImportedBases read the bindings of exactly these (a renamed hop, a package
@@ -3208,27 +3234,7 @@ inline void addPythonLookupNames( const IngestResult& ing, HashMap<std::string, 
             names.try_emplace( std::string( member ), '\0' );
         }
     }
-    HashMap<std::string, char> moduleVars;   // "<fileId>#x" for each `import x` of a Python file
-    std::string                key;
-    const auto                 keyOf = [ &key ]( std::uint32_t fileId, std::string_view var ) -> const std::string&
-    {
-        key.clear();  Narrower::appendUint( key, fileId );  key.push_back( '#' );  key.append( var );
-        return key;
-    };
-    for( const Binding& b : ing.bindings )
-    {
-        if( b.kind == LocalBindKind::Import && b.importedName == "module" && !b.var.empty() && b.fileId < ing.files.size() && isPythonSourcePath( rootRelPath( ing, b.fileId ) ) )
-        {
-            moduleVars.try_emplace( keyOf( b.fileId, b.var ), '\0' );
-        }
-    }
-    for( const Reference& r : ing.references )
-    {
-        if( r.role == RefRole::Call && r.recv == RecvKind::NamedVar && !r.recvVar.empty() && r.fileId < ing.files.size() && moduleVars.contains( keyOf( r.fileId, r.recvVar ) ) )
-        {
-            names.try_emplace( r.calleeName, '\0' );
-        }
-    }
+    addPythonModuleCalleeNames( ing, names );
 }
 
 // IMPORT-PROVED-SPLITS / PY-IMPORT-PINS: the name of every plain `from m import C` in a Python file whose C names Python classes or functions in two or more files
