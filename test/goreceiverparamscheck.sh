@@ -13,10 +13,12 @@
 #
 # ARMS (fixture test/goreceiverfix; the expected value is written beside each def)
 #   (A) positive, one per Go method shape: value receiver 2, pointer receiver 2, generic receiver `(s *Set[T])` 3,
-#       unnamed receiver `(Celsius)` 0, a method whose body holds a func literal 0. No shape takes exactly 1 parameter, so
-#       every A arm is red on the pre-fix binary (all read 1).
+#       unnamed receiver `(Celsius)` 0, a method whose body holds a func literal 0, unnamed pointer receiver `(*Box)` 2,
+#       a two-type-parameter receiver `(l *List[K, V])` 4. No shape takes exactly 1 parameter, so every A arm is red on the
+#       pre-fix binary (all read 1).
 #   (B) near-miss negatives (unchanged): a plain func 3, an interface method 2, a func literal bound to a package var is a
-#       var row with no params=, a Python method 3 (self as written), a C++ method 2.
+#       var row with no params=, a Python method 3 (self as written), a C++ method 2, a Kotlin extension function 2 (the
+#       one other grammar whose def node carries a `receiver` field: a type, no list).
 #   (C) the cache round-trips the counts: a warm run equals the --no-cache run byte for byte.
 #   (D) --edit-check on a git copy of the fixture with a parameter added to PointerTwo reports status="contract-change",
 #       params_was=2 params_now=3. Pre-fix both sides read the receiver list (1 and 1), so the change read "unchanged".
@@ -65,7 +67,9 @@ want method PointerTwo   2 x "A2 pointer receiver"
 want method GenericThree 3 x "A3 generic receiver (s *Set[T])"
 want method UnnamedZero  0 x "A4 unnamed receiver (Celsius)"
 want method LiteralZero  0 x "A5 func literal in the body"
-if [ "$seen" -eq 5 ]; then ok "A premise: 5 of 5 method rows seen"; else no "A premise: saw $seen of 5 method rows"; fi
+want method UnnamedPtrTwo 2 x "A6 unnamed pointer receiver (*Box)"
+want method PairFour     4 x "A7 generic receiver with two type parameters (l *List[K, V])"
+if [ "$seen" -eq 7 ]; then ok "A premise: 7 of 7 method rows seen"; else no "A premise: saw $seen of 7 method rows"; fi
 
 echo "(B) negatives that keep their count"
 seen=0
@@ -74,7 +78,8 @@ want method Speak      2 x "B2 interface method (no receiver list)"
 want var    Handler    - x "B3 func literal bound to a var"
 want fn     bump       3 x "B4 Python method (self as written)"
 want method read       2 x "B5 C++ method"
-if [ "$seen" -eq 5 ]; then ok "B premise: 5 of 5 negative rows seen"; else no "B premise: saw $seen of 5 negative rows"; fi
+want fn     shout      2 x "B6 Kotlin extension function (its receiver field holds a type, no list)"
+if [ "$seen" -eq 6 ]; then ok "B premise: 6 of 6 negative rows seen"; else no "B premise: saw $seen of 6 negative rows"; fi
 
 echo "(C) cache round-trip"
 if [ -s "$TMP/w2" ] && cmp -s "$TMP/cold" "$TMP/w2" && cmp -s "$TMP/w1" "$TMP/w2"; then ok "C warm --metrics == --no-cache ($( wc -c <"$TMP/w2" | tr -d ' ' ) B)"

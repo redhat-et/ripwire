@@ -25,6 +25,12 @@ func (b Box) LiteralZero() int { // params 0: the func literal in the body is no
 	return f(b.n, 1)
 }
 
+type List[K comparable, V any] struct{ m map[K]V }
+
+func (*Box) UnnamedPtrTwo(a int, c int) int { return a + c } // params 2: unnamed pointer receiver (*Box)
+
+func (l *List[K, V]) PairFour(k K, v V, n int, m int) bool { return n+m > 0 } // params 4: two type parameters in the receiver
+
 func PlainThree(a int, b int, c string) int { return a + b + len(c) } // params 3: a plain func
 
 var Handler = func(x int, y string) int { return x + len(y) } // a func literal bound to a var: a var row, no params=
