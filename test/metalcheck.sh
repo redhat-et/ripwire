@@ -269,9 +269,10 @@ else
     no "(M8) a reference inside a former ERROR region is not recorded"; grep -o '<uses [^>]*>' "$TMP/mup" "$TMP/mui"
 fi
 # (M9) the region rule: both call lines of mm_region_kernel stay, and the macro keeps its type use on line 7
+#      (a caller row may carry attributes between p= and sites_at=, e.g. the caller's end line e= since #1057's caller range)
 "$BIN" "$MF" --no-cache --callers=mm_region_helper --legend=compact >"$TMP/mrg" 2>/dev/null
 "$BIN" "$MF" --no-cache --uses=MM_ACC_TYPE --legend=compact >"$TMP/mru" 2>/dev/null
-if grep -q 'n="mm_region_kernel" p="region\.metal:5" sites_at="6 7"' "$TMP/mrg" && grep -q 'region\.metal:7"' "$TMP/mru"; then
+if grep -q 'n="mm_region_kernel" p="region\.metal:5"[^>]* sites_at="6 7"' "$TMP/mrg" && grep -q 'region\.metal:7"' "$TMP/mru"; then
     ok "(M9) no call lost to a mask: mm_region_kernel calls mm_region_helper at 6 and 7, MM_ACC_TYPE used at 7"
 else
     no "(M9) a mask lost a call or a type use the first parse had"; grep -o '<s [^>]*mm_region_kernel[^>]*>' "$TMP/mrg"; grep -o 'region\.metal:[0-9]*' "$TMP/mru" | sort -u
