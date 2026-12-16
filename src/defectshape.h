@@ -6531,7 +6531,8 @@ inline bool searchesBackward( const MemberCall& m ) noexcept
 // and the two search the same way: find( ':', a ) proves nothing past b, so it does not clear find( ':', b ), and a byte found
 // at or after a (find) need not lie at or before a, so it does not clear rfind( ':', a ) (nor find_first_of find_last_of, or
 // back). A `g` with a start still clears a default-bounds `c`: a byte found past any start is in the text. A `g` with a count
-// (three arguments) searched only a prefix of its literal, so it clears nothing.
+// (three arguments) searched only a prefix of its literal, so it clears nothing. A bounded REVERSE search (rfind( "ab", 0 )) proves
+// only that its match STARTS at or before the bound: it clears rfind( 'a', 0 ) (the needle's first byte), not rfind( 'b', 0 ).
 inline bool guardCovers( const MemberCall& g, const MemberCall& c )
 {
     if( g.text == c.text )
@@ -6547,6 +6548,10 @@ inline bool guardCovers( const MemberCall& g, const MemberCall& c )
     if( gSet || c.member.ends_with( "not_of" ) )
     {
         return gSet && cSet && g.needle == c.needle && g.member.ends_with( "not_of" ) == c.member.ends_with( "not_of" );
+    }
+    if( c.args > 1 && searchesBackward( c ) )
+    {
+        return cSet ? c.needle.find( g.needle.front() ) != std::string::npos : g.needle.starts_with( c.needle );
     }
     return cSet ? g.needle.find_first_of( c.needle ) != std::string::npos : g.needle.find( c.needle ) != std::string::npos;
 }
@@ -6681,10 +6686,10 @@ inline bool nposGuardedBefore( const std::vector<NposGuard>& guards, const Membe
 
 // The last write to the name at `use` before it, in [from, use): its token, or toks.size() when the name is never
 // written there (a parameter, a member). A write is `name =` / any compound assignment (arithmetic, bitwise, shift) /
-// `++name` / `name++`.
+// `++name` / `name++` (and_eq / or_eq / xor_eq as spelled); a bare parenthesized `( name ) =` assigns too.
 inline std::size_t lastWriteBefore( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t use ) noexcept
 {
-    static constexpr std::array<std::string_view, 13> kWrites = { "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--" };
+    static constexpr std::array<std::string_view, 16> kWrites = { "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "and_eq", "or_eq", "xor_eq", "++", "--" };
     const std::string_view name = tokText( src, toks[use] );
     for( std::size_t cursor = use; cursor > from; --cursor )   // a 1-based cursor: `k-- > from` wraps when from is 0
     {
@@ -6695,7 +6700,10 @@ inline std::size_t lastWriteBefore( std::string_view src, const std::vector<Tok>
         }
         const bool after  = std::ranges::find( kWrites, tokText( src, toks[k + 1] ) ) != kWrites.end();
         const bool before = k > from && ( tokIs( src, toks[k - 1], "++" ) || tokIs( src, toks[k - 1], "--" ) );
-        if( after || before )
+        const bool parenthesized = k > from + 1 && tokIs( src, toks[k - 1], "(" ) && toks[k - 2].kind != TokKind::Ident && !tokIs( src, toks[k - 2], ")" )
+                                && !tokIs( src, toks[k - 2], "]" ) && k + 2 < toks.size() && tokIs( src, toks[k + 1], ")" )
+                                && std::ranges::find( kWrites.begin(), kWrites.end() - 2, tokText( src, toks[k + 2] ) ) != kWrites.end() - 2;
+        if( after || before || parenthesized )
         {
             return k;
         }
@@ -6736,8 +6744,12 @@ inline void nposStoredSites( std::string_view src, const std::vector<Tok>& toks,
         {
             continue;
         }
-        const std::size_t w  = lastWriteBefore( src, toks, from, u );
-        const auto        it = std::ranges::find( binds, w, &NposBinding::nameAt );
+        std::size_t w = lastWriteBefore( src, toks, from, u );
+        while( w + 1 < toks.size() && ( tokIs( src, toks[w + 1], "|=" ) || tokIs( src, toks[w + 1], "or_eq" ) ) )
+        {
+            w = lastWriteBefore( src, toks, from, w );   // npos | x is npos: an or-write keeps the sentinel the binding stored
+        }
+        const auto it = std::ranges::find( binds, w, &NposBinding::nameAt );
         if( it == binds.end() || std::ranges::contains( reported, w ) || nameTestedBefore( src, toks, from, u ) || nposGuardedBefore( guards, *it->call, it->call->start ) )
         {
             continue;
@@ -7085,9 +7097,14 @@ inline std::size_t leavingBranchEnd( std::string_view src, const std::vector<Tok
 inline bool zeroGuardAt( std::string_view src, const std::vector<Tok>& toks, std::size_t g, std::size_t site, std::string_view name ) noexcept
 {
     static constexpr std::array<std::string_view, 4> kStatementStarts = { ";", "{", "}", ":" };
+    static constexpr std::array<std::string_view, 3> kBodyHeads       = { ")", "else", "do" };
     if( g == 0 || !tokIs( src, toks[g], "if" ) || !tokIn( src, toks[g - 1], kStatementStarts ) || !tokAt( src, toks, g + 1, "(" ) )
     {
         return false;
+    }
+    if( g >= 3 && tokIs( src, toks[g - 1], ":" ) && toks[g - 2].kind == TokKind::Ident && tokIn( src, toks[g - 3], kBodyHeads ) )
+    {
+        return false;   // `if( c ) label: if( !n ) …`: the labeled guard is the outer statement's braceless body, skipped when c is false
     }
     const std::size_t close = matchClose( src, toks, g + 1 );
     return close < site && zeroTestOf( src, toks, g + 2, close, name ) && leavingBranchEnd( src, toks, close + 1, site ) < site;
@@ -7157,7 +7174,7 @@ inline bool referenceBoundAt( std::string_view src, const std::vector<Tok>& toks
     return tokIs( src, toks[j], "=" ) && referenceDeclaratorAt( src, toks, j );
 }
 
-// Can the counter `name` change through another name in [a, b): its address taken (`&n`, std::addressof), a reference bound to
+// Can the counter `name` change through another name in [a, b): its address taken (`&n`, `&( n )`, std::addressof), a reference bound to
 // it (referenceBoundAt), or a lambda that captures by reference by default (`[&]`, `[ &, x ]`)? A write through that alias, or
 // a call of that lambda, changes the counter where the scan cannot see it.
 inline bool aliasedIn( std::string_view src, const std::vector<Tok>& toks, std::size_t a, std::size_t b, std::string_view name ) noexcept
@@ -7165,7 +7182,7 @@ inline bool aliasedIn( std::string_view src, const std::vector<Tok>& toks, std::
     for( std::size_t k = a; k < b; ++k )
     {
         const bool named      = tokIs( src, toks[k], name ) && k >= 1;
-        const bool address    = named && tokIs( src, toks[k - 1], "&" );
+        const bool address    = named && ( tokIs( src, toks[k - 1], "&" ) || ( k >= 2 && tokIs( src, toks[k - 1], "(" ) && tokIs( src, toks[k - 2], "&" ) && tokAt( src, toks, k + 1, ")" ) ) );
         const bool defaultRef = tokIs( src, toks[k], "[" ) && tokAt( src, toks, k + 1, "&" ) && ( tokAt( src, toks, k + 2, "]" ) || tokAt( src, toks, k + 2, "," ) );
         if( address || defaultRef || ( named && referenceBoundAt( src, toks, k ) ) )
         {
@@ -7303,9 +7320,10 @@ struct GuardPath
             --parens;
             return;
         }
-        if( tokIs( src, t, "(" ) )   // a `(` that encloses the decrement: a loop's condition runs again
-        {
-            rerun = rerun || ( i > from && ( tokIs( src, toks[i - 1], "while" ) || tokIs( src, toks[i - 1], "for" ) ) );
+        if( tokIs( src, t, "(" ) )   // a `(` that encloses the decrement: a loop's condition runs again, and so may a macro's
+        {                            // argument (an all-caps name: `LOOP( n-- > 0 )` may expand to a loop head or name it twice)
+            const bool macroArg = i > from && toks[i - 1].kind == TokKind::Ident && isAllCapsIdent( tokText( src, toks[i - 1] ) );
+            rerun = rerun || ( i > from && ( tokIs( src, toks[i - 1], "while" ) || tokIs( src, toks[i - 1], "for" ) || macroArg ) );
             return;
         }
         const std::size_t body = parens == 0 ? bracelessLoopBody( src, toks, from, i ) : toks.size();
@@ -7338,34 +7356,23 @@ inline bool structuredBindingIn( std::string_view src, const std::vector<Tok>& t
 
 // One outermost function as the unsigned-wrap scan reads it: its tokens [from, to), and whether a goto stands anywhere in it
 // (a jump can bypass any guard, so none is read).
+// `directives`: the '#' byte of each directive lexCpp dropped (CppPreproc::directives, ascending), so the guard proof and the
+// lexer agree on which lines were directives (a form-feed-indented `#endif`, one after a comment).
 struct WrapFunction
 {
-    std::size_t from    = 0;
-    std::size_t to      = 0;
-    bool        hasGoto = false;
+    std::size_t                       from       = 0;
+    std::size_t                       to         = 0;
+    bool                              hasGoto    = false;
+    const std::vector<std::uint32_t>* directives = nullptr;
 };
-
-// Does a preprocessor directive start a line in src[a, b)? lexCpp drops directive lines, so the tokens around one look
-// adjacent; this reads the raw bytes: a line whose first non-blank byte is '#'.
-inline bool directiveBetween( std::string_view src, std::size_t a, std::size_t b ) noexcept
-{
-    for( std::size_t nl = src.find( '\n', a ); nl != std::string_view::npos && nl < b; nl = src.find( '\n', nl + 1 ) )
-    {
-        const std::size_t first = src.find_first_not_of( " \t", nl + 1 );
-        if( first != std::string_view::npos && first < b && src[first] == '#' )
-        {
-            return true;
-        }
-    }
-    return false;
-}
 
 // Does the zero guard at `g` still speak for the decrement at `site` of the same name? Not when a preprocessor directive lies
 // between them (an #ifdef arm may hold the guard or its leave alone), a case or default label between them is reached by a
 // jump from outside the guard (labelSkipsGuard), or a structured binding between them names another variable alike.
 inline bool guardReaches( std::string_view src, const std::vector<Tok>& toks, const WrapFunction& fn, std::size_t g, std::size_t site ) noexcept
 {
-    return !directiveBetween( src, toks[g].begin, toks[site].begin ) && !labelSkipsGuard( src, toks, fn.from, g, site )
+    const bool directive = fn.directives == nullptr || callHoldsDirective( *fn.directives, toks[g].begin, toks[site].begin );   // none recorded: read none
+    return !directive && !labelSkipsGuard( src, toks, fn.from, g, site )
         && !structuredBindingIn( src, toks, g + 1, site, tokText( src, toks[site] ) );
 }
 
@@ -7375,13 +7382,14 @@ inline bool guardReaches( std::string_view src, const std::vector<Tok>& toks, co
 // the guard (GuardPath): not inside a loop's condition or body, a lambda or a local class opened after the guard. Never read: a
 // guard in a block that ended before the decrement (a sibling block), a case or default label between the two that a jump from
 // outside the guard reaches, a preprocessor directive or a structured binding of the name between them (guardReaches), and
-// any guard in a function holding a goto. STATED FLOOR: the counter passed by reference to a call between
-// the two (std::swap( n, m ), std::cin >> n) is not read as a write, and a directive that does not begin its line
-// (`/* c */ #ifdef`) is not seen.
+// any guard in a function holding a goto, or for a counter declared as a reference (`unsigned& n`: a caller's alias of it may
+// be written between the two). STATED FLOOR: the counter passed by reference to a call between the two (std::swap( n, m ),
+// std::cin >> n) is not read as a write.
 inline bool zeroGuardedBefore( std::string_view src, const std::vector<Tok>& toks, const WrapFunction& fn, std::size_t k, std::size_t declName ) noexcept
 {
     const std::string_view name = tokText( src, toks[k] );
-    if( fn.hasGoto || aliasedIn( src, toks, declName + 1, k, name ) )
+    const bool reference = declName > fn.from && ( tokIs( src, toks[declName - 1], "&" ) || tokIs( src, toks[declName - 1], "&&" ) );
+    if( fn.hasGoto || reference || aliasedIn( src, toks, declName + 1, k, name ) )
     {
         return false;
     }
@@ -7439,7 +7447,7 @@ inline void scanUnsignedWrapFunction( std::string_view src, const std::vector<To
 }
 
 // npos-wrap, npos-stored and unsigned-wrap over every outermost function of a file.
-inline void scanWrapShapesFile( std::string_view src, const std::vector<Tok>& toks, const std::vector<Span>& fnSpans, std::vector<Site>& out )
+inline void scanWrapShapesFile( std::string_view src, const std::vector<Tok>& toks, const CppPreproc& pp, const std::vector<Span>& fnSpans, std::vector<Site>& out )
 {
     for( const Span& sp : outermostSpans( fnSpans ) )
     {
@@ -7449,7 +7457,7 @@ inline void scanWrapShapesFile( std::string_view src, const std::vector<Tok>& to
             scanNposWrapFunction( src, toks, from, to, out );
             const auto isGoto = [ & ]( const Tok& t ) { return tokIs( src, t, "goto" ); };
             const bool hasGoto = std::any_of( toks.begin() + static_cast<std::ptrdiff_t>( from ), toks.begin() + static_cast<std::ptrdiff_t>( to ), isGoto );
-            scanUnsignedWrapFunction( src, toks, { from, to, hasGoto }, out );
+            scanUnsignedWrapFunction( src, toks, { from, to, hasGoto, &pp.directives }, out );
         }
     }
 }
@@ -7496,7 +7504,7 @@ inline std::vector<Site> scanCFamily( std::string_view src, const std::vector<Sp
     }
     if( cppShapes )
     {
-        scanWrapShapesFile( src, toks, fnSpans, out );
+        scanWrapShapesFile( src, toks, pp, fnSpans, out );
     }
     std::sort( out.begin(), out.end(), siteOrder );   // facet is the third key: std::unique sees only neighbours
     out.erase( std::unique( out.begin(), out.end(), []( const Site& a, const Site& b ) { return a.facet == b.facet && a.startByte == b.startByte && a.text == b.text; } ),

@@ -52,6 +52,9 @@
 #   §3e FIX ROUND 2 positives: a macro loop after an if's `)` or else, or with a body starting `++` / `(`; a braceless body
 #                   behind [[likely]]; aliases through std::ref / std::addressof / an init-capture, `auto& r = ( n )`,
 #                   `T& r = c ? n : m`, `decltype( auto ) r = ( n )`.
+#   §3f CR ROUND (#1057) positives: a bounded rfind guard whose needle holds the site's past offset 0, a decrement in a loop
+#                   macro's argument, a reference counter, and_eq, `( n ) =`, `&( n )`, a labeled guard under an outer if, a
+#                   form-feed #endif, an npos-stored binding through `|=`; one negative with twin: rfind( "ab", 0 ) clears rfind( 'a', 0 ).
 #   §4 ENUMERATIONS — the three facet names in --help (the defect-shape list and the --ack-only list) and in the compact
 #                   legend's defect= row; --ack-only=NAME selects each; the full legend carries each facet's reading.
 #   §5 GATING     — npos-wrap and unsigned-wrap rows in a changed function carry gating="1" whatever their origin and are
@@ -1613,6 +1616,114 @@ std::string_view viaLocal7( std::string_view v )
 }
 EOF
 
+# §3f CR ROUND (#1057): positives the floor clearances must not hide — a bounded rfind guard whose needle holds the site's
+# needle past offset 0, a decrement inside a loop macro's argument, a reference counter (a caller's alias may write it), the
+# alternative token and_eq, a parenthesized write `( n ) =`, an address taken as &( n ), a guard that is a labeled statement's
+# body under an outer if, a form-feed-indented #endif between, and an npos-stored binding carried through `|=` (npos | x is npos).
+# One negative with its twin: a bounded rfind guard whose needle STARTS with the site's needle still clears it.
+cat >"$WORK/nw/src/p_rbackab.cpp" <<'EOF'
+#include <string>
+std::size_t backAb( const std::string& s )
+{
+    if( s.rfind( "ab", 0 ) == std::string::npos )
+    {
+        return 0;
+    }
+    return s.rfind( 'b', 0 ) + 1;
+}
+EOF
+cat >"$WORK/nw/src/n_rbackprefix.cpp" <<'EOF'
+#include <string>
+std::size_t backPrefix( const std::string& s )
+{
+    if( s.rfind( "ab", 0 ) == std::string::npos )
+    {
+        return 0;
+    }
+    return s.rfind( 'a', 0 ) + 1;
+}
+EOF
+cat >"$WORK/nw/src/t_rbackprefix.cpp" <<'EOF'
+#include <string>
+std::size_t backPrefixT( const std::string& s )
+{
+    return s.rfind( 'a', 0 ) + 1;
+}
+EOF
+cat >"$WORK/nw/src/p_fmacrocond.cpp" <<'EOF'
+#include <cstddef>
+#define LOOP( test ) while( test )
+int fMacroCond( std::size_t n )
+{
+    int k = 0;
+    if( !n )
+        return 0;
+    LOOP( n-- > 0 ) { ++k; }
+    return k;
+}
+EOF
+cat >"$WORK/nw/src/p_frefalias.cpp" <<'EOF'
+bool fRefAlias( unsigned& n, unsigned& m )
+{
+    if( !n )
+        return false;
+    m = 0;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_fandeq.cpp" <<'EOF'
+#include <cstddef>
+bool fAndEq( std::size_t n )
+{
+    if( !n )
+        return false;
+    n and_eq 0u;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_fparenwrite.cpp" <<'EOF'
+#include <cstddef>
+bool fParenWrite( std::size_t n )
+{
+    if( !n )
+        return false;
+    ( n ) = 0;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_faddrparen.cpp" <<'EOF'
+#include <cstddef>
+bool fAddrParen( std::size_t n )
+{
+    std::size_t* p = &( n );
+    if( !n )
+        return false;
+    *p = 0;
+    return n-- > 0;
+}
+EOF
+cat >"$WORK/nw/src/p_flabel.cpp" <<'EOF'
+#include <cstddef>
+bool fLabel( std::size_t n, bool c )
+{
+    if( c )
+    skipped:
+        if( !n )
+            return false;
+    return n-- > 0;
+}
+EOF
+printf '#include <cstddef>\nbool fFormFeed( std::size_t n )\n{\n#if FLAG\n    if( n == 0 )\n    {\n        return false;\n    }\n\f#endif\n    return n-- > 0;\n}\n' >"$WORK/nw/src/p_fformfeed.cpp"
+cat >"$WORK/nw/src/p_fstoredor.cpp" <<'EOF'
+#include <string>
+std::size_t fStoredOr( const std::string& s )
+{
+    auto p = s.find( ':' );
+    p |= 1u;
+    return p + 1;
+}
+EOF
+
 nw_run nw --legend=compact
 COMPACT_OUT="$QD_OUT"
 
@@ -1684,6 +1795,15 @@ nw_has "§3e an init-capture r = std::ref( n ) before the guard" "$UWRAP" p_sini
 nw_has "§3d npos-wrap: find( ':', a ) does not clear rfind( ':', a )" "$WRAP" p_rfindrfind
 nw_has "§3d npos-wrap: rfind( ':', a ) does not clear find( ':', a )" "$WRAP" p_rrfindfind
 nw_has "§3d npos-wrap: find_first_of( s, a ) does not clear find_last_of( s, a )" "$WRAP" p_rfirstlast
+nw_has "§3f npos-wrap: rfind( \"ab\", 0 ) does not clear rfind( 'b', 0 ) (its b may lie past 0)" "$WRAP" p_rbackab
+nw_has "§3f a decrement inside a loop macro's argument LOOP( n-- > 0 )" "$UWRAP" p_fmacrocond
+nw_has "§3f a reference counter written through a caller's alias" "$UWRAP" p_frefalias
+nw_has "§3f n and_eq 0u between the guard and the decrement" "$UWRAP" p_fandeq
+nw_has "§3f ( n ) = 0 between the guard and the decrement" "$UWRAP" p_fparenwrite
+nw_has "§3f &( n ) stored in a pointer before the guard, written through after" "$UWRAP" p_faddrparen
+nw_has "§3f the guard is a labeled statement's body under an outer if" "$UWRAP" p_flabel
+nw_has "§3f a form-feed-indented #endif between the guard and the decrement" "$UWRAP" p_fformfeed
+nw_has "§3f npos-stored: the find binding carried through p |= 1u" "$STORED" p_fstoredor
 R05F="$( nw_row "$UWRAP" p_05f )"
 if printf '%s' "$R05F" | grep -q 'p="src/p_05f.cpp:7"'; then ok "§1U the row names the site's line (p=src/p_05f.cpp:7)"
 else no "§1U the row does not name the site's line: ${R05F:-<no row>}"; fi
@@ -1723,8 +1843,9 @@ nw_pair n_ulmut    t_ulmut    "$UWRAP"  "a mutable lambda's unsigned parameter i
 nw_pair n_ulnoex   t_ulnoex   "$UWRAP"  "a noexcept( true ) [[nodiscard]] lambda's unsigned parameter is out of scope after its body"
 nw_pair n_ulret    t_ulret    "$UWRAP"  "a lambda with a trailing -> T: its unsigned parameter is out of scope after its body"
 nw_pair n_rloopshape t_rloopshape "$UWRAP" "while( busy() ) ; and do { … } while( … ); between the guard and the decrement run nothing again"
-if [ "$PAIRS" = 29 ]; then ok "§3 all 29 negatives silent beside a firing twin"
-else no "§3 $PAIRS of 29 negatives silent beside a firing twin (zero means nothing was judged)"; fi
+nw_pair n_rbackprefix t_rbackprefix "$WRAP" "rfind( \"ab\", 0 ) proves rfind( 'a', 0 ): the a starts the match, at or before 0"
+if [ "$PAIRS" = 30 ]; then ok "§3 all 30 negatives silent beside a firing twin"
+else no "§3 $PAIRS of 30 negatives silent beside a firing twin (zero means nothing was judged)"; fi
 
 # §5 GATING
 G987="$( nw_row "$WRAP" p_987 )"
