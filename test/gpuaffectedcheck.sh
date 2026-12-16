@@ -43,7 +43,7 @@ lacks(){ [ -s "$2" ] && ! grep -q -- "$1" "$2"; }   # a decoy verdict needs a do
 attr(){ sed -n "s/.*<$1 [^>]*$2=\"\([^\"]*\)\".*/\1/p" | head -1; }   # attr ROOTTAG NAME < doc
 
 # ── A) a launch inside a `\`-continued macro body is a call (HIGH-3 macro leg) ───────────────────────────────────────
-for k in scale_kernel tscale_kernel; do
+for k in scale_kernel tscale_kernel brace_kernel; do   # brace_kernel: review e1 G3, a `dim3{…}` configuration
     n="$( rw --callers="$k" --legend=compact | attr callers count )"
     if [ "${n:-0}" -ge 1 ] 2>/dev/null; then ok "A: --callers=$k count=$n (macro-body <<<>>> launch read)"
     else no "A: --callers=$k count=${n:-?} — a launch inside a macro body produced no caller"; fi

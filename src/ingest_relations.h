@@ -692,16 +692,18 @@ inline std::uint32_t macroSkipBlanks( std::string_view src, std::uint32_t at, st
     return at;
 }
 
-// One byte of a launch configuration: track the ( [ nesting; false at a statement byte (`;` `{` `}`) or an unbalanced `)`/`]`,
-// where no configuration this lexer can read is still open.
+// One byte of a launch configuration: track the ( [ { nesting — a configuration may brace-initialise (`dim3{1, 1}`, review e1
+// G3); false at a statement byte (`;`) or an unbalanced `)`/`]`/`}`, where no configuration this lexer can read is still open.
 inline bool macroLaunchGroupStep( char c, std::uint32_t& groups ) noexcept
 {
-    if( c == ';' || c == '{' || c == '}' || ( ( c == ')' || c == ']' ) && groups == 0 ) )
+    const bool opens  = c == '(' || c == '[' || c == '{';
+    const bool closes = c == ')' || c == ']' || c == '}';
+    if( c == ';' || ( closes && groups == 0 ) )
     {
         return false;
     }
-    groups += ( c == '(' || c == '[' ) ? 1u : 0u;
-    groups -= ( c == ')' || c == ']' ) ? 1u : 0u;
+    groups += opens ? 1u : 0u;
+    groups -= closes ? 1u : 0u;
     return true;
 }
 
@@ -710,7 +712,7 @@ inline bool macroLaunchGroupStep( char c, std::uint32_t& groups ) noexcept
 // its execution configuration between the name (or its template argument list) and the call's `(`, so the body read no
 // call there and the kernel had no caller at all. Returns the byte past the closing `>>>` and its blanks, or `at` itself
 // when no `<<<` opens at `at`: a body that never spells `<<<` reads exactly as before. A configuration is a few short
-// expressions, so the scan stops undecided at a statement byte (`;` `{` `}`) or an unbalanced `)`/`]`, and keeps
+// expressions, so the scan stops undecided at a statement byte (`;`) or an unbalanced `)`/`]`/`}`, and keeps
 // kMacroTemplateArgsMaxBytes' bound; a scan the bound stops is disclosed the same way, since the launch behind it is lost.
 inline std::uint32_t macroLaunchConfigEnd( std::string_view src, std::uint32_t at, std::uint32_t vb, ExtractShortfall& shortfall )
 {
