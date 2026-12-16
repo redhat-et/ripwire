@@ -19,6 +19,7 @@ kHotspotSiblingTopK	none:the definition of each sibling ranking's head (the lege
 kImportSpecDepth	sink:atDepthCap
 kMaxSitesPerTok	legend
 kPrefixBytes	none:a sniff window, not an answer cut: a header miss whose CUDA marker is past the first 8 KiB is UNDECIDED, so the prewarm compiles every grammar rerouteByContent may pick and the parse worker sniffs the whole file (ingest_prewarm.h sniffMissedHeader; cudacheck G2 cached-run arm)
+kMetalRegionPasses	none:a bound on the Metal region rule's re-parses (ingest_sidecap.h, review e1 G1), not an answer cut: past 2 passes EVERY Metal span is dropped, so the file keeps its first parse (plus any member-macro re-parse) there, exactly as before the mask; that parse's error bytes are what --skipped already reports as why="degraded-parse" err=; no row the first parse had is lost
 kRareWordSites	legend
 kReaderCallerReaders	sink:readersMore
 kAliasHopChains	sink:cut,shown
