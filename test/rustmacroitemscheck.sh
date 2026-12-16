@@ -6,8 +6,15 @@
 #           (scoped to its impl type), a fn inside a nested macro, a const, a fn in a macro inside an `impl` body (a method of that
 #           impl) and inside a `mod` body (scoped to the module).
 #   E arms  edges: the calls inside those items belong to them (--callees), and calls to them have callers (--callers).
+#   K arms  kinds: a fn a macro writes into an `impl` body is a method, one it writes into a `mod` body a fn.
+#   T arms  cfg twins are one definition: a plain `#[cfg]` fn beside its `cfg_not_*!` twin, two macro twins, a cfg_if's two arms and a
+#           labelled variant macro's two arms each keep ONE definition, and the caller's edge stays resolved (no `~s` split label).
+#   W arm   --whereis over a second branch: the same unchanged line is kind="def" on HEAD and on the branch (the history-blob path
+#           runs the same macro re-read as the index).
 #   N arms  negatives, each with a premise that FAILs on zero: a `macro_rules!` transcriber's items are not definitions and make no
-#           edge; a DSL body that is not Rust items defines nothing.
+#           edge; a DSL body that reads as items up to its last line defines nothing (premise: the same macro over clean items
+#           defines its fn); a `=>` arm body defines nothing (premise: its call is read); a macro inside a fn body defines nothing
+#           (premise: its call belongs to the host).
 # usage: bash test/rustmacroitemscheck.sh [BIN]   (BIN falls back to RIPWIRE_BIN, then build/ripwire)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -42,6 +49,28 @@ for m in re.finditer(r"<[a-z]+ [^>]*>",doc):
     if nm and p and p.group(1)==path and nm.group(1)==name: n+=1
 print(n)' "$1" "$2"
 }
+# matches REGEX: how many times the answer on stdin matches REGEX; -1 on a failed run
+matches() {
+    python3 -I -c '
+import re,sys
+doc=sys.stdin.read()
+print(-1 if doc=="FAILED-RUN" else len(re.findall(sys.argv[1],doc)))' "$1"
+}
+# verdict ID WHAT N OP: PASS when N is >= 1 (ge1) or exactly 0 (eq0); a failed run (-1) FAILs both
+verdict() {
+    local id=$1 what=$2 n=$3 op=$4 good=no
+    case "$op:$n" in
+        ge1:-1|eq0:-1|ge1:0) ;;
+        ge1:*) good=yes ;;
+        eq0:0) good=yes ;;
+    esac
+    if [ "$good" = yes ]; then echo "PASS $id ($what: $n)"
+    else echo "FAIL $id $what: $n, want $op"; fail=1; fi
+}
+# has ID VERB SYM REGEX OP: the answer to --VERB=SYM matches REGEX (ge1) or never (eq0)
+has() {
+    verdict "$1" "--$2=$3 ~ /$4/" "$( ask "$2" "$3" | matches "$4" )" "$5"
+}
 # want ID VERB SYM NAME PATH OP: the answer to --VERB=SYM holds a row NAME at PATH (OP=ge1) or none (OP=eq0)
 want() {
     local id=$1 verb=$2 sym=$3 name=$4 path=$5 op=$6 n good=no
@@ -57,6 +86,7 @@ want() {
 }
 L=src/lib.rs
 G=src/neg.rs
+W=src/twins.rs
 # ---- D: definitions
 want D1.fn        defs poll_proceed        poll_proceed            $L ge1
 want D2.struct    defs Budget              Budget                  $L ge1
@@ -74,10 +104,41 @@ want E5.callers   callers register_waker   poll_proceed            $L ge1
 want E6.implbody  callers poll_proceed     Engine::spin            $L ge1
 want E7.caller    callers Engine::spin     driver                  $L ge1
 want E8.modbody   callees inner::deep_item budget_helper           $L ge1
-# ---- N: a macro_rules! transcriber and a DSL body define nothing (premise: the same file is indexed and its callee is found)
+# ---- K: the kind a macro body's fn takes is its place's (an impl body's method, a mod body's fn)
+has  K1.implbody  defs spin                '<d n="Engine::spin" t="method"'        ge1
+has  K2.modbody   defs deep_item           '<d n="inner::deep_item" t="fn"'        ge1
+# ---- T: cfg twins are one definition and the caller's edge stays resolved
+for twin in plain_twin both_twin arm_twin label_twin; do
+    want "T.$twin.caller"  callers "$twin"   twin_driver             $W ge1
+    has  "T.$twin.onedef"  callers "$twin"   '<callers [^>]*defs="1"'                   ge1
+    has  "T.$twin.nosplit" callers "$twin"   'of_def="[^"]*~'                           eq0
+done
+# ---- W: --whereis labels the same unchanged macro-body def line kind="def" on HEAD and on another branch
+if command -v git >/dev/null 2>&1; then
+    H="$T/hist"
+    mkdir -p "$H"
+    cp -R "$HERE/rustmacroitemsfix/." "$H/"
+    ( cd "$H" && git init -q . && git config user.email g@e && git config user.name g && git add -A && git commit -qm base \
+        && git checkout -q -b other && printf '// touched on the branch\n' >> src/lib.rs && git add -A && git commit -qm other \
+        && git checkout -q - ) >/dev/null 2>&1
+    wh=$( cd "$H" && "$BIN" "$H" --whereis=poll_proceed --no-cache --legend=compact </dev/null 2>/dev/null )
+    [ -n "$wh" ] && printf '%s' "$wh" | grep -q 'schema=' || wh=FAILED-RUN
+    verdict W0.premise "--whereis=poll_proceed: hits on the branch" "$( printf '%s' "$wh" | matches '<hit ref="other"' )" ge1
+    verdict W1.headdef "--whereis=poll_proceed: HEAD def at l=23" "$( printf '%s' "$wh" | matches '<hit ref="HEAD"[^>]* l="23" kind="def"' )" ge1
+    verdict W2.refdef  "--whereis=poll_proceed: branch def at l=23" "$( printf '%s' "$wh" | matches '<hit ref="other"[^>]* l="23" kind="def"' )" ge1
+else
+    echo "FAIL W git is required for the --whereis arm"; fail=1
+fi
+# ---- N: a macro_rules! transcriber, a DSL body, an arm body and a fn-body macro define nothing (each premise FAILs on zero)
 want N0.premise   callers template_callee  neg_driver              $G ge1
 want N1.template  defs template_fn         template_fn             $G eq0
 want N2.template  callers template_callee  template_fn             $G eq0
+want N3.premise   defs ghost_ok            ghost_ok                $G ge1
 want N3.dsl       defs ghost_dsl           ghost_dsl               $G eq0
+has  N4.premise   callers load_all         'n="&lt;file-scope&gt;"'                    ge1
+want N4.armbody   defs list_users          list_users              $G eq0
+want N4.armtype   defs Payload             Payload                 $G eq0
+want N5.premise   callers inner_call       host                    $G ge1
+want N5.fnbody    defs not_item_pos        not_item_pos            $G eq0
 if [ "$fail" = 0 ]; then echo "rustmacroitemscheck: PASS"; else echo "rustmacroitemscheck: FAIL"; fi
 exit "$fail"

@@ -8,7 +8,12 @@ macro_rules! cfg_rt {
     ($($item:item)*) => { $( #[cfg(feature = "rt")] $item )* }
 }
 
+macro_rules! cfg_not_feat {
+    ($($item:item)*) => { $( #[cfg(not(feature = "feat"))] $item )* }
+}
+
 pub mod neg;
+pub mod twins;
 
 pub struct Engine;
 
