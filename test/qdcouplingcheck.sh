@@ -4,13 +4,13 @@
 # row is report-only (none gates); beside other kinds only a new cycle that NEWLY spans two areas (two of its files in
 # directories neither of which holds the other; the repo root is an area of its own) prints — a fresh cycle, or a join or merge
 # whose baseline cycles stayed in one area — and every other finding is a root count — coupling_changes=, coupling_cand=,
-# coupling_cycles_joined=. The counts cover only what the rows would: in scope (--scope) and not acked. --quality-kinds=coupling
+# coupling_cycles_folded=. The counts cover only what the rows would: in scope (--scope) and not acked. --quality-kinds=coupling
 # (the kind alone) lists every finding as a row, so the arms that test what a coupling-change row says run that way (qdk).
 #
 # Every arm is a two-commit range, `--quality-delta=HEAD~1..HEAD --no-cache`, in its own mktemp repo (pt-act's #845 lesson: a
 # fixed scan path is one cache key and can measure one tree twice; each arm's path is unique and the cache is off):
 #   (A) a new cycle inside ONE directory: src/x.h -> src/y.h at the base, y.h now includes x.h -> no row, the root says
-#       coupling_cycles_joined="1", exit 0; (A3) the kind alone lists it as a new-cycle row (the premise that (A) saw a cycle).
+#       coupling_cycles_folded="1", exit 0; (A3) the kind alone lists it as a new-cycle row (the premise that (A) saw a cycle).
 #   (A2) a new cycle across two areas: src/ui/x.h <-> src/db/y.h -> one new-cycle row, sev="minor", gating 0, exit 0 (red on
 #       main: gating="1", exit 2). (A4) a Rust child module and its parent (src/a.rs <-> src/a/b.rs, one branch of the tree)
 #       -> no row, counted.
@@ -18,7 +18,7 @@
 #       gating 0, exit 0.
 #   (C) an existing cycle untouched: src/m.h <-> src/n.h at both commits, an unrelated file edited -> no coupling row. Premise
 #       (C2): --deps at the head counts the cyclic files (cyclic_files= >= 1), so (C) saw a cycle and stayed quiet; zero cycles FAILS.
-#   (D) a file joins an existing cycle: m <-> n at the base, o.h now sits between them -> no row, coupling_cycles_joined="1";
+#   (D) a file joins an existing cycle: m <-> n at the base, o.h now sits between them -> no row, coupling_cycles_folded="1";
 #       the kind alone lists one new-cycle row with joined="src/o.h".
 #   (E) a Ca jump of 3 at file and dir level: three files in three directories newly include lib/hub.h -> at="file"
 #       (lib/hub.h ca 0..3 cand="1") and at="dir" (lib ca 0..3 cand="1"). Report-only: gating 0, exit 0. Zero rows at any
@@ -93,9 +93,9 @@ rc(){ cat "$1/qd.rc"; }
 # ── (A) a new cycle inside one directory: counted, not a row ──────────────────────────────────────────────
 R="$( newRepo a )"; ( cd "$R" && put src/x.h '#include "y.h"\nint x();\n' && put src/y.h 'int y();\n' && commit base \
     && put src/y.h '#include "x.h"\nint y();\n' && commit head ); qd "$R"
-nA="$( rows "$R" | grep -c . )"; jA="$( rootAttr "$R" coupling_cycles_joined )"
-if [ "$nA" = 0 ] && [ "$jA" = 1 ] && [ "$( rc "$R" )" = 0 ] && grep -q '<quality-delta ' "$R/qd.out"; then ok "(A) a new cycle inside src/: no coupling row, coupling_cycles_joined=\"1\", exit 0"
-else no "(A) coupling rows=$nA coupling_cycles_joined=${jA:-none} rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
+nA="$( rows "$R" | grep -c . )"; jA="$( rootAttr "$R" coupling_cycles_folded )"
+if [ "$nA" = 0 ] && [ "$jA" = 1 ] && [ "$( rc "$R" )" = 0 ] && grep -q '<quality-delta ' "$R/qd.out"; then ok "(A) a new cycle inside src/: no coupling row, coupling_cycles_folded=\"1\", exit 0"
+else no "(A) coupling rows=$nA coupling_cycles_folded=${jA:-none} rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
 qdk "$R"; nA3="$( count "$R" 'facet="new-cycle"[^>]*cycle="src/x.h, src/y.h"' )"
 if [ "$nA3" = 1 ] && [ "$( rc "$R" )" = 0 ]; then ok "(A3) premise: the kind alone lists that cycle as a new-cycle row (report-only, exit 0)"
 else no "(A3) kind-alone new-cycle rows=$nA3 rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
@@ -113,11 +113,11 @@ else no "(A2) new-cycle rows=$nA2 minor=$mA2 gating rows=$gA2 other rows=$oA2 ga
 R="$( newRepo a4 )"; ( cd "$R" && put Cargo.toml '[package]\nname = "c"\nversion = "0.1.0"\n' && put src/lib.rs 'pub mod a;\n' \
     && put src/a.rs 'pub mod b;\npub use self::b::Leaf;\npub fn top() -> u32 { 1 }\n' && put src/a/b.rs 'pub struct Leaf;\n' && commit base \
     && put src/a/b.rs 'use super::top;\npub struct Leaf;\npub fn up() -> u32 { top() }\n' && commit head ); qd "$R"
-nA4="$( rows "$R" | grep -c 'facet="new-cycle"' )"; jA4="$( rootAttr "$R" coupling_cycles_joined )"
+nA4="$( rows "$R" | grep -c 'facet="new-cycle"' )"; jA4="$( rootAttr "$R" coupling_cycles_folded )"
 qdk "$R"; pA4="$( count "$R" 'facet="new-cycle"[^>]*cycle="src/a.rs, src/a/b.rs"' )"
 if [ "$pA4" = 1 ]; then ok "(A4) premise: the kind alone lists the src/a.rs <-> src/a/b.rs cycle"; else no "(A4) premise: kind-alone parent/child cycle rows=$pA4: $( rows "$R" | head -4 )"; fi
-if [ "$pA4" = 1 ] && [ "$nA4" = 0 ] && [ "$jA4" = 1 ]; then ok "(A4) a Rust parent/child module cycle: no row beside other kinds, coupling_cycles_joined=\"1\""
-else no "(A4) parent/child new-cycle rows=$nA4 coupling_cycles_joined=${jA4:-none}"; fi
+if [ "$pA4" = 1 ] && [ "$nA4" = 0 ] && [ "$jA4" = 1 ]; then ok "(A4) a Rust parent/child module cycle: no row beside other kinds, coupling_cycles_folded=\"1\""
+else no "(A4) parent/child new-cycle rows=$nA4 coupling_cycles_folded=${jA4:-none}"; fi
 
 # ── (B) a new cycle inside test scope ───────────────────────────────────────────────────────────────────
 R="$( newRepo b )"; ( cd "$R" && put test/a/p.h '#include "../b/q.h"\nint p();\n' && put test/b/q.h 'int q();\n' && put src/k.c 'int k() { return 1; }\n' \
@@ -139,12 +139,12 @@ else no "(C) coupling rows=$nC rc=$( rc "$R" ) answered=$( grep -c '<quality-del
 # ── (D) a file joins an existing cycle ──────────────────────────────────────────────────────────────────
 R="$( newRepo d )"; ( cd "$R" && put src/m.h '#include "n.h"\nint m();\n' && put src/n.h '#include "m.h"\nint n();\n' && put src/o.h 'int o();\n' \
     && commit base && put src/o.h '#include "m.h"\nint o();\n' && put src/n.h '#include "m.h"\n#include "o.h"\nint n();\n' && commit head ); qd "$R"
-nD0="$( rows "$R" | grep -c . )"; jD="$( rootAttr "$R" coupling_cycles_joined )"; rD="$( rc "$R" )"
+nD0="$( rows "$R" | grep -c . )"; jD="$( rootAttr "$R" coupling_cycles_folded )"; rD="$( rc "$R" )"
 qdk "$R"; nD="$( count "$R" 'facet="new-cycle"[^>]*joined="src/o.h"' )"
 if [ "$nD" = 1 ] && [ "$( rc "$R" )" = 0 ]; then ok "(D) the kind alone lists a file joining an existing cycle: one new-cycle row, joined=\"src/o.h\", report-only"
 else no "(D) kind-alone joined rows=$nD rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
-if [ "$nD" = 1 ] && [ "$nD0" = 0 ] && [ "$jD" = 1 ] && [ "$rD" = 0 ]; then ok "(D) beside other kinds: no row, coupling_cycles_joined=\"1\", exit 0"
-else no "(D) every kind: coupling rows=$nD0 coupling_cycles_joined=${jD:-none} rc=$rD"; fi
+if [ "$nD" = 1 ] && [ "$nD0" = 0 ] && [ "$jD" = 1 ] && [ "$rD" = 0 ]; then ok "(D) beside other kinds: no row, coupling_cycles_folded=\"1\", exit 0"
+else no "(D) every kind: coupling rows=$nD0 coupling_cycles_folded=${jD:-none} rc=$rD"; fi
 
 # ── (E) a Ca jump of 3 at file, dir and module level ────────────────────────────────────────────────────
 mkE(){
@@ -407,17 +407,17 @@ R="$( newRepo u )"; ( cd "$R" && put src/ui/a.h '#include "b.h"\n' && put src/ui
     && put lib/z.h 'int z();\n' && commit base && put src/db/c.h '#include "../ui/a.h"\nint c();\n' \
     && put src/ui/b.h '#include "a.h"\n#include "../db/c.h"\n' && commit head ); qd "$R"
 nU="$( count "$R" 'facet="new-cycle"[^>]*joined="src/db/c.h"' )"
-if [ "$nU" = 1 ] && [ "$( gating "$R" )" = 0 ] && [ "$( rc "$R" )" = 0 ] && [ -z "$( rootAttr "$R" coupling_cycles_joined )" ]
+if [ "$nU" = 1 ] && [ "$( gating "$R" )" = 0 ] && [ "$( rc "$R" )" = 0 ] && [ -z "$( rootAttr "$R" coupling_cycles_folded )" ]
 then ok "(U) a join that makes two areas cyclic prints one new-cycle row (joined=), report-only, nothing folded"
-else no "(U) join across areas: rows=$nU gating=$( gating "$R" ) rc=$( rc "$R" ) folded=$( rootAttr "$R" coupling_cycles_joined ): $( rows "$R" | head -3 )"; fi
+else no "(U) join across areas: rows=$nU gating=$( gating "$R" ) rc=$( rc "$R" ) folded=$( rootAttr "$R" coupling_cycles_folded ): $( rows "$R" | head -3 )"; fi
 # (X) the root counts respect --scope (review M3): under --scope=lib/ every src/ finding is out of scope, so no count names one,
 #     and scoped-out= counts the one printed row only. Premise: unscoped, the counts are there (coupling_changes > 0).
 xPre="$( rootAttr "$R" coupling_changes )"
 qd "$R" --scope=lib/
 if [ "${xPre:-0}" -gt 0 ] && [ -z "$( rootAttr "$R" coupling_changes )" ] && [ -z "$( rootAttr "$R" coupling_cand )" ] \
-    && [ -z "$( rootAttr "$R" coupling_cycles_joined )" ] && grep -q 'scoped-out="1"' "$R/qd.out"
+    && [ -z "$( rootAttr "$R" coupling_cycles_folded )" ] && grep -q 'scoped-out="1"' "$R/qd.out"
 then ok "(X) --scope=lib/: no coupling count covers an out-of-scope finding (unscoped coupling_changes=$xPre), scoped-out=\"1\""
-else no "(X) --scope=lib/: unscoped changes=${xPre:-none}; scoped changes=$( rootAttr "$R" coupling_changes ) cand=$( rootAttr "$R" coupling_cand ) folded=$( rootAttr "$R" coupling_cycles_joined ) $( grep -o 'scoped-out="[0-9]*"' "$R/qd.out" )"; fi
+else no "(X) --scope=lib/: unscoped changes=${xPre:-none}; scoped changes=$( rootAttr "$R" coupling_changes ) cand=$( rootAttr "$R" coupling_cand ) folded=$( rootAttr "$R" coupling_cycles_folded ) $( grep -o 'scoped-out="[0-9]*"' "$R/qd.out" )"; fi
 # (V) two one-area cycles MERGE into one across areas: ui a<->b and db c<->d at the base, b now includes c and d includes a ->
 #     one new-cycle row merged="2" (red before fix round 1).
 R="$( newRepo v )"; ( cd "$R" && put src/ui/a.h '#include "b.h"\n' && put src/ui/b.h '#include "a.h"\n' && put src/db/c.h '#include "d.h"\n' \
@@ -429,9 +429,9 @@ else no "(V) merge across areas: rows=$nV rc=$( rc "$R" ): $( rows "$R" | head -
 # (V2) a cycle that ALREADY crossed areas at the base and grows stays folded: ui a <-> db c at the base, src/ui/b.h joins it.
 R="$( newRepo v2 )"; ( cd "$R" && put src/ui/a.h '#include "../db/c.h"\n' && put src/db/c.h '#include "../ui/a.h"\n' && put src/ui/b.h 'int b();\n' \
     && commit base && put src/ui/b.h '#include "a.h"\nint b();\n' && put src/db/c.h '#include "../ui/a.h"\n#include "../ui/b.h"\n' && commit head ); qd "$R"
-nV2="$( rows "$R" | grep -c . )"; jV2="$( rootAttr "$R" coupling_cycles_joined )"
+nV2="$( rows "$R" | grep -c . )"; jV2="$( rootAttr "$R" coupling_cycles_folded )"
 qdk "$R"; pV2="$( count "$R" 'facet="new-cycle"[^>]*joined="src/ui/b.h"' )"
-if [ "$pV2" = 1 ] && [ "$nV2" = 0 ] && [ "$jV2" = 1 ]; then ok "(V2) a cycle that already crossed areas and grows: no row, coupling_cycles_joined=\"1\" (premise: the kind alone lists the join)"
+if [ "$pV2" = 1 ] && [ "$nV2" = 0 ] && [ "$jV2" = 1 ]; then ok "(V2) a cycle that already crossed areas and grows: no row, coupling_cycles_folded=\"1\" (premise: the kind alone lists the join)"
 else no "(V2) grown cross-area cycle: kind-alone join rows=$pV2 rows=$nV2 folded=${jV2:-none}"; fi
 # (W) a repo-ROOT file is an area of its own (review L3): index.ts <-> src/ui/y.ts -> one new-cycle row (red before: the root
 #     held every directory, so the cycle read as one area and folded).
@@ -440,19 +440,19 @@ R="$( newRepo w )"; ( cd "$R" && put index.ts 'import { y } from "./src/ui/y";\n
     && put src/ui/y.ts 'import { x } from "../../index";\nexport function y() { return 1; }\nexport function z() { return x(); }\n' && commit head ); qd "$R"
 nW="$( count "$R" 'facet="new-cycle"' )"
 if [ "$nW" = 1 ] && [ "$( rc "$R" )" = 0 ]; then ok "(W) a cycle between a repo-root file and src/ui/ prints one new-cycle row"
-else no "(W) root-file cycle: rows=$nW rc=$( rc "$R" ) folded=$( rootAttr "$R" coupling_cycles_joined ): $( rows "$R" | head -3 )"; fi
+else no "(W) root-file cycle: rows=$nW rc=$( rc "$R" ) folded=$( rootAttr "$R" coupling_cycles_folded ): $( rows "$R" | head -3 )"; fi
 # (Y) acked findings are in no count (review M3): a one-area cycle src/ui/a.h <-> b.h, its three coupling findings acked -> beside
 #     other kinds acked="3" and no coupling count (red before: acked="0" and the acked cycle counted). Premise: unacked, it is counted.
 R="$( newRepo y )"; ( cd "$R" && put src/ui/a.h '#include "b.h"\n' && put src/ui/b.h 'int b();\n' && commit base \
-    && put src/ui/b.h '#include "a.h"\nint b();\n' && commit head ); qd "$R"; yPre="$( rootAttr "$R" coupling_cycles_joined )"
+    && put src/ui/b.h '#include "a.h"\nint b();\n' && commit head ); qd "$R"; yPre="$( rootAttr "$R" coupling_cycles_folded )"
 # The ledger a binary that printed every coupling finding as a row wrote for exactly this fixture (review e3 fx/ack): the new
 # cycle and the two file-level coupling changes. A folded finding is no row, so --quality-ack cannot write it today.
 put "$R/.ripwire_quality_acks" 'ack coupling 3ea2a4bd57779f4d 2 now=2 was=0 facet=new-cycle p=src/ui/a.h:0 test\nack coupling 77b00e70dd9d677d 2 now=2 was=1 facet=coupling-change p=src/ui/a.h:0 test\nack coupling 803e4970e26e31b0 2 now=2 was=1 facet=coupling-change p=src/ui/b.h:0 test\n'
 yAcks="$( grep -c '^ack coupling ' "$R/.ripwire_quality_acks" 2>/dev/null )"; qd "$R"
 yAcked="$( rootAttr "$R" acked )"
-if [ "$yPre" = 1 ] && [ "${yAcks:-0}" -ge 1 ] && [ "$yAcked" = "$yAcks" ] && [ -z "$( rootAttr "$R" coupling_cycles_joined )" ] && [ -z "$( rootAttr "$R" coupling_changes )" ]
-then ok "(Y) acked coupling findings are in acked=$yAcked and in no coupling count (unacked: coupling_cycles_joined=$yPre)"
-else no "(Y) acks=${yAcks:-0} acked=${yAcked:-none} unacked folded=${yPre:-none} acked folded=$( rootAttr "$R" coupling_cycles_joined ) changes=$( rootAttr "$R" coupling_changes )"; fi
+if [ "$yPre" = 1 ] && [ "${yAcks:-0}" -ge 1 ] && [ "$yAcked" = "$yAcks" ] && [ -z "$( rootAttr "$R" coupling_cycles_folded )" ] && [ -z "$( rootAttr "$R" coupling_changes )" ]
+then ok "(Y) acked coupling findings are in acked=$yAcked and in no coupling count (unacked: coupling_cycles_folded=$yPre)"
+else no "(Y) acks=${yAcks:-0} acked=${yAcked:-none} unacked folded=${yPre:-none} acked folded=$( rootAttr "$R" coupling_cycles_folded ) changes=$( rootAttr "$R" coupling_changes )"; fi
 
 # (Z) Ruby (review M2, resolve.h multiplicity): two engines each REOPEN Rake::Task with a body and subclass it. A file names the
 #     constant it defines itself, so neither edges to the other: no new-cycle row even with the kind alone (red before: a cycle
