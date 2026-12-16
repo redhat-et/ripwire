@@ -754,6 +754,7 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
     retargetRustMacroAliases( result );   // RUST-MACRO-PATH: `define_rejection!` through `use … as define_rejection;` names the macro
 
     result.includes = std::move( raw.incs );   // physical dependencies (#include / import), for --deps
+    classifyRustTestFiles( result, raw.rustFixtureReads );
     result.constOpens = std::move( raw.constOpens );   // parser version 82: Ruby class/module opens → resolve.h's constant index
     result.prunedLex = std::move( raw.prunedLex );     // MINIFIED-NEUTRAL: the dropped minified-line defs' corpus statistics (lexical.h)
     // QD-CONSTRUCTS-AT-INGEST: the --quality-delta construct hits of every file the pool parsed or read from its record.

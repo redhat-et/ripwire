@@ -37,7 +37,7 @@ namespace rw::warmsnap
 // re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots and includeAdjMemo (derived on first use), and the five
 // multi-root vectors (MULTIROOT-WARMSNAP: a workspace load rebuilds them, with the labeled files, from each root's replayed crawl
 // and the roots themselves: workspace.h appendLabeledCrawl / setWorkspaceRootTables).
-static_assert( sizeof( IngestResult ) == 1320 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
+static_assert( sizeof( IngestResult ) == 1368 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
                "the model changed shape: store and load the new field in writeModel / readModel below, bump warmsnap::kVersion, then re-pin these sizes" );
 #endif
 
@@ -406,7 +406,7 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
     {
         o.u32( i.fileId );
         o.u32( i.byte );
-        o.u8( std::uint8_t( ( i.isAngle ? 1 : 0 ) | ( i.isLazy ? 2 : 0 ) | ( i.isSymbolic ? 4 : 0 ) | ( i.isValueUse ? 8 : 0 ) | ( std::uint8_t( i.isDeferred ) << 4 ) ) );
+        o.u8( std::uint8_t( ( i.isAngle ? 1 : 0 ) | ( i.isLazy ? 2 : 0 ) | ( i.isSymbolic ? 4 : 0 ) | ( i.isValueUse ? 8 : 0 ) | ( std::uint8_t( i.isDeferred ) << 4 ) | ( std::uint8_t( i.rustTestMount ) << 5 ) ) );
         o.str( i.target );
     }
     o.u64( ing.constOpens.size() );
@@ -429,6 +429,8 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
         o.u64( docFiles.size() );
         for( const std::uint32_t fileId : docFiles ) { o.u32( fileId ); o.str( ing.docText.find( fileId )->second ); }
     }
+    o.vec( ing.rustTestFiles );
+    o.vec( ing.rustTestInputReaders );
     // the lexical statistics are rich-only: MODEL-RICH (writeRich)
 }
 
@@ -779,17 +781,23 @@ inline bool readRowStreams( In& in, IngestResult& ing, std::size_t fileCount, st
     return VALIDATE( decoded, "warmsnap: a reference or binding row stream does not decode to this model" );
 }
 
+inline Include readModelInclude( In& in )
+{
+    Include inc;
+    inc.fileId = in.u32();
+    inc.byte   = in.u32();
+    const std::uint8_t flags = in.u8();
+    inc.isAngle = ( flags & 1 ) != 0;     inc.isLazy = ( flags & 2 ) != 0;        inc.isSymbolic = ( flags & 4 ) != 0;
+    inc.isValueUse = ( flags & 8 ) != 0;  inc.isDeferred = ( flags & 16 ) != 0;   inc.rustTestMount = ( flags & 32 ) != 0;
+    inc.target = in.str();
+    return inc;
+}
+
 inline void readSideFamilies( In& in, IngestResult& ing, std::size_t fileCount )
 {
     for( std::size_t i = 0, n = in.count( 13 ); i < n && in.ok; ++i )
     {
-        Include inc;
-        inc.fileId = in.u32();
-        inc.byte   = in.u32();
-        const std::uint8_t flags = in.u8();
-        inc.isAngle = ( flags & 1 ) != 0;  inc.isLazy = ( flags & 2 ) != 0;  inc.isSymbolic = ( flags & 4 ) != 0;  inc.isValueUse = ( flags & 8 ) != 0;  inc.isDeferred = ( flags & 16 ) != 0;
-        inc.target  = in.str();
-        ing.includes.push_back( std::move( inc ) );
+        ing.includes.push_back( readModelInclude( in ) );
     }
     for( std::size_t i = 0, n = in.count( 17 ); i < n && in.ok; ++i )
     {
@@ -837,6 +845,22 @@ inline void readSideFamilies( In& in, IngestResult& ing, std::size_t fileCount )
         const std::uint32_t fileId = in.u32();
         ing.docText.emplace( fileId, in.str() );
     }
+    in.vec( ing.rustTestFiles );
+    in.vec( ing.rustTestInputReaders );
+}
+
+inline bool validRustTestFiles( const IngestResult& ing, std::size_t fileCount )
+{
+    const auto& roles = ing.rustTestFiles;
+    if( !roles.empty() && ( roles.size() != fileCount
+        || !std::ranges::all_of( roles, []( RustTestFileRole role ) { return role <= RustTestFileRole::Input; } ) ) )
+    {
+        return false;
+    }
+    return std::ranges::all_of( ing.rustTestInputReaders, [&]( const RustTestInputReader& row )
+    {
+        return row.inputFileId < roles.size() && row.readerFileId < fileCount && roles[row.inputFileId] == RustTestFileRole::Input;
+    } );
 }
 
 // Fill `ing` (whose crawl fields replayTree already set) from the section. False: nothing in `ing` may be used.
@@ -890,7 +914,8 @@ inline bool readModel( std::string_view section, std::string_view richSection, I
                      && std::ranges::all_of( ing.entryDeclTypes, [ & ]( NodeId id ) noexcept { return id < symbolCount; } )
                      && std::ranges::is_sorted( ing.entryDeclTypes )
                      && std::ranges::all_of( ing.routeUses, [ & ]( const RouteUse& u ) { return symOk( u.fromSymbol ) && u.fileId < fileCount; } )
-                     && std::ranges::all_of( ing.includes, [ & ]( const Include& i ) { return i.fileId < fileCount; } );
+                     && std::ranges::all_of( ing.includes, [ & ]( const Include& i ) { return i.fileId < fileCount; } )
+                     && validRustTestFiles( ing, fileCount );
     return VALIDATE( shaped, "warmsnap: the model section does not parse to this crawl's shape" );
 }
 

@@ -146,10 +146,12 @@ MUTDIR="$TMP/mutations"; mkdir -p "$MUTDIR"
 # ── the byte-level mutation table (python — mirrors loadCache's exact layout; deterministic, no RNG
 #    seed used for anything that affects correctness-relevant bytes; the one "garbage payload" mutation
 #    uses a FIXED xorshift-style deterministic byte pattern, not a random seed) ─────────────────────────
-python3 - "$GOOD" "$MUTDIR" <<'PYEOF'
+python3 - "$GOOD" "$MUTDIR" "$ROOT/test/lib" <<'PYEOF'
 import struct, sys
 
-good_path, outdir = sys.argv[1], sys.argv[2]
+good_path, outdir, libdir = sys.argv[1:]
+sys.path.insert(0, libdir)
+import cacheblob
 with open(good_path, "rb") as f:
     good = bytearray(f.read())
 
@@ -212,7 +214,8 @@ size_off  = hash_off + 8
 mtime_off = size_off + 8
 ctime_off = mtime_off + 8
 hd_off    = ctime_off + 8 + 28   # past ctimeNs and the seven FileHealth u32s (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes — v62 minifiedLineBytes): the v49 HEAD's family counts (defs first)
-nd_off    = hd_off + 9 * 4       # past the nine head family counts (v51): the BODY's LEAN def-record count (readFileRecord's first count)
+first_len = struct.unpack_from("<I", good, TABLE_OFF + 24)[0]
+nd_off    = cacheblob.read_record(good, HDR, first_len).at["defs"]
 
 mutations = {}
 
@@ -271,7 +274,7 @@ mutations["huge_def_count_recomputed_checksum"] = mut_huge_defcount
 # record[0] refused). The head's counts are what the warm planner reserves from; the body's are what readFileRecord
 # reserves from; the two must agree and each must fit the record's own bytes. Mutants (a)-(d) are the review's.
 def head_count(slot):
-    return hd_off + 4 * slot          # defs refs incs binds ffis routeDefs routeUses constOpens constructs (v51)
+    return hd_off + 4 * slot          # defs refs incs binds ffis routeDefs routeUses constOpens constructs rustFixtureReads
 def mut_huge_head_defcount(b):        # the planner's headCountsFit: reserve() never sees it
     p = bytearray(b[:payload_len]); struct.pack_into("<I", p, head_count(0), 0xFFFFFFF0); return with_recomputed_trailer(p)
 mutations["huge_head_def_count_recomputed_checksum"] = mut_huge_head_defcount
@@ -288,7 +291,7 @@ def mut_head_refcount_off_by_one(b):  # the same lie in another family (refs): h
     p = bytearray(b[:payload_len]); v = struct.unpack_from("<I", p, head_count(1))[0]; struct.pack_into("<I", p, head_count(1), v + 1); return with_recomputed_trailer(p)
 mutations["head_ref_count_plus_one_recomputed_checksum"] = mut_head_refcount_off_by_one
 def mut_head_zeroed(b):               # the head says factless while the body has rows
-    p = bytearray(b[:payload_len]); struct.pack_into("<9I", p, hd_off, 0, 0, 0, 0, 0, 0, 0, 0, 0); return with_recomputed_trailer(p)
+    p = bytearray(b[:payload_len]); struct.pack_into("<10I", p, hd_off, *([0] * 10)); return with_recomputed_trailer(p)
 mutations["head_counts_zeroed_recomputed_checksum"] = mut_head_zeroed
 
 def mut_overflow_size(b):

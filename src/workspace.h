@@ -461,6 +461,16 @@ inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roo
         const std::uint32_t symOff  = std::uint32_t( m.symbols.size() );
 
         appendLabeledCrawl( m, p, roots[r], std::uint32_t( r ) );   // files, their disk spellings and roots, the size-dropped rows
+        if( !p.rustTestFiles.empty() || !m.rustTestFiles.empty() )
+        {
+            m.rustTestFiles.resize( fileOff, RustTestFileRole::Ordinary );
+            m.rustTestFiles.insert( m.rustTestFiles.end(), p.rustTestFiles.begin(), p.rustTestFiles.end() );
+            m.rustTestFiles.resize( m.files.size(), RustTestFileRole::Ordinary );
+        }
+        for( const RustTestInputReader& reader : p.rustTestInputReaders )
+        {
+            m.rustTestInputReaders.push_back( { fileOff + reader.inputFileId, fileOff + reader.readerFileId } );
+        }
 
         mergeCrawlDisclosures( m, p, roots[r] );   // §L1 — see its own header
 

@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-14, #810 rebased onto upstream main 25268eee: RE-PINNED with UPDATE_GOLDEN=1 for kCacheVersion 64 -> 65
+#   and kParserVer 388 -> 390 (and both mirrors). The compact row codec now carries Rust test mounts and fixture reads.
+#   kQSnapCacheScheme stays 54 because the key already includes the extraction identity. Hash 1200bb3f5c…55d15bc2.
 # 2026-12-12, lane sprint073r3/exportmacro (class-head export-macro blank, src/classheadmacro.h; test/exportmacrocheck.sh):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 386 -> 388 (rich 389, a lane
 #   placeholder the landing renumbers) with their history comments; an EXTRACTION change (a `class LIB_API Name {` head is

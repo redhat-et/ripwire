@@ -1733,8 +1733,15 @@ struct Include
                                     //   cycle at runtime, so --quality-delta's new-cycle facet leaves an edge whose EVERY
                                     //   directive is deferred out of its cycles (qcoupling.h CouplingSnap::deferred). Every
                                     //   dependency view (--deps, --arch, navigation, co-change) keeps the edge. A class body
-                                    //   runs at import time, so a class-body import is not deferred. Last, so the positional
-                                    //   initialisers above it keep their meaning.
+                                    //   runs at import time, so a class-body import is not deferred.
+    bool          rustTestMount = false;   // a Rust mod: declaration inside test scope
+};
+
+struct RawRustFixtureRead
+{
+    std::uint32_t fileId;
+    bool testScope;
+    std::string path;   // relative to CARGO_MANIFEST_DIR
 };
 
 // A Ruby class/module OPEN (parser version 82): `class X < Y … end` / `module M … end`, one record per open, with
@@ -2603,9 +2610,18 @@ struct PrunedLexStats
 struct RustCrateRoots;   // resolve.h — IngestResult::rustCrateRoots holds one
 struct IncludeAdjMemo;   // resolve.h — IngestResult::includeAdjMemo holds one
 
+enum class RustTestFileRole : std::uint8_t { Ordinary, Test, Input };
+struct RustTestInputReader
+{
+    std::uint32_t inputFileId, readerFileId;
+};
+
 struct IngestResult
 {
     std::vector<std::string> files;
+    // Whole-file Rust ownership is independent of the name and of any single extracted symbol.
+    std::vector<RustTestFileRole> rustTestFiles;
+    std::vector<RustTestInputReader> rustTestInputReaders;
 
     // §P0.4/§P0.5d: the otherwise-indexable files the crawl DROPPED for exceeding a per-file size
     // ceiling (--max-file-size / kDefaultMaxFileBytes, OR the .json lane's fixed kMaxJsonConfigBytes — §B13.1;
