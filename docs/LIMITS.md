@@ -676,6 +676,17 @@ Discloses: **none**
 | `kForBodyFoldBudgetBytes` | `4000` | — | — |
 | `kForBodyFoldRows` | `3` | — | — |
 
+### `src/forgiven.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kGivenHeadRows` | `20` | — | reranked function rows placed under the sites (the study graded @5/@10) |
+| `kGivenMaxDefsPerSelector` | `4` | — | a selector naming more definitions than this is too ambiguous to use |
+| `kGivenMaxSites` | `8` | — | selectors read from one --given list |
+| `kGivenTopFiles` | `10` | — | the study's pool: the top 10 files of the answer... |
+
 ### `src/forgraphpull.h`
 
 Discloses: **none**

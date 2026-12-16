@@ -116,7 +116,9 @@ check( all( t.get( "description", "" ).strip() for t in tools ), "(1) every tool
 # qd-superlinear S1 (2026-11-30): +14 B, every byte attributed — quality_delta counts 14 kinds and names the fourteenth
 #   (", super-linear"): measured 40,170 B at base af1ffa1be -> 40,184 B, schemas unchanged at 20,464 B, the 33 first sentences
 #   unchanged. Ceiling = measured + 30 B, the same margin.
-CEILING = 40214
+# fn074/for-given (2026-12-15): +103 B, every byte attributed — `for` gains the `given` string (the CLI --given= twin): measured
+#   40,138 -> 40,241 B (the same manifest with the one property removed), descriptions unchanged. Ceiling = measured + 30 B.
+CEILING = 40271
 manifest = len( json.dumps( { "tools": tools }, separators = ( ",", ":" ) ) )
 print( "  INFO  manifest %d B (ensure_ascii metric), wire line %d B, descriptions %d B"
        % ( manifest, len( first.encode( "utf-8" ) ), sum( len( t[ "description" ].encode( "utf-8" ) ) for t in tools ) ) )

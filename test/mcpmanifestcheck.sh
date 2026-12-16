@@ -367,7 +367,11 @@ tools = json.loads( line )[ "result" ][ "tools" ]
 #   (-13), connect 'never clamped' beside 'refused' (-15), replace_symbol_body 'is detected' (-12). Headroom: 193 B.
 # train-072-s1 (2026-12-06), CEILING UNMOVED: +14 B — quality_delta counts 15 kinds and names the fifteenth (", super-linear",
 #   lane qd-superlinear S1, whose own branch raised its ceiling to 40,214 for the same 14 B). Fits the 193 B headroom.
-CEILING = 40176
+# fn074/for-given (2026-12-15): +103 B, every byte attributed — `for` gains the `given` string (the CLI --given= twin: the
+#   confirmed sites the answer reranks around, forgiven.h): measured 40,138 B on origin/main 3648c0b57's manifest (the same
+#   binary with the one property removed) -> 40,241 B, descriptions unchanged, the 33 first sentences unchanged. The 38 B of
+#   headroom this line inherits does not hold 103 B. Ceiling = measured + 30 B, the same margin.
+CEILING = 40271
 manifest = len( json.dumps( { "tools": tools }, separators = ( ",", ":" ) ) )
 descBytes   = sum( len( t[ "description" ] ) for t in tools )
 schemaBytes = sum( len( json.dumps( t[ "inputSchema" ], separators = ( ",", ":" ) ) ) for t in tools )
