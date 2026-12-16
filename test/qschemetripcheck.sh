@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-16, fix/1031-doc-above-attributes (#1031, rebased on main 5d9781e62): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 398 -> 402 (rich 403; above main's 398 and #1049's placeholder 400; the
+#   PR's 396 before the rebase): a def's indexed doc field reads the comment above its attribute and decorator lines.
+#   kCacheVersion (64) and kQSnapCacheScheme unchanged. Hash 791d1c7d82…c2c19fc7e.
 # 2026-12-14, integration/train-073a (#1025 + #1019 + #1024 on main 0531c7431): RE-PINNED ONCE with UPDATE_GOLDEN=1.
 #   Watched text: kParserVer and kIngestParserVerMirror 388 -> 398 (rich 399; 390-397 are held by other open PRs), ONE bump
 #   for #1019 (JS/TS/TSX generator function expressions, the PR's 373 and pin 72d0b7c92e…) and #1024 (Kotlin steering
