@@ -48,14 +48,20 @@ concurrency:
 
 jobs:
   tu-memory:
-    name: tu-memory (${{ matrix.cc }}, ${{ matrix.mode }})
+    name: tu-memory (${{ matrix.cc }}, ${{ matrix.mode }}, ggc ${{ matrix.ggc.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        cc: [gcc-13, clang]
-        mode: [rss, inline]
+        cc: [gcc-13]
+        mode: [rss]
+        # EXPERIMENT (#1040, not for main): GCC garbage-collector settings vs peak RSS of the two big TUs.
+        ggc:
+          - { name: default,   flags: "" }
+          - { name: e30-h64M,  flags: "--param=ggc-min-expand=30 --param=ggc-min-heapsize=65536" }
+          - { name: e10-h16M,  flags: "--param=ggc-min-expand=10 --param=ggc-min-heapsize=16384" }
+          - { name: e0-h4M,    flags: "--param=ggc-min-expand=0 --param=ggc-min-heapsize=4096" }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -94,7 +100,7 @@ jobs:
 
       - name: Peak RSS per TU
         if: matrix.mode == 'rss'
-        run: python3 scripts/tumem.py measure --build build --target ripwire --tsv "out/tumem-${{ matrix.cc }}.tsv"
+        run: python3 scripts/tumem.py measure --build build --target ripwire --only '(main|ingest)\.cpp$' --extra-flags "${{ matrix.ggc.flags }}" --tsv "out/tumem-${{ matrix.cc }}-${{ matrix.ggc.name }}.tsv"
 
       - name: Inlined project functions (src/main.cpp)
         if: matrix.mode == 'inline'
@@ -107,7 +113,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: compile-memory-${{ matrix.cc }}-${{ matrix.mode }}
+          name: compile-memory-${{ matrix.cc }}-${{ matrix.mode }}-${{ matrix.ggc.name }}
           path: out/
           if-no-files-found: warn
           retention-days: 30
