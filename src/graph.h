@@ -3180,11 +3180,39 @@ inline HashMap<std::string, char> pythonBaseClauseNames( const IngestResult& ing
     return names;
 }
 
+// Issue #935: the called name of every `x.f()` whose receiver x a Python file binds by `import x` (a module), added to `names`
+inline void addPythonModuleCalleeNames( const IngestResult& ing, HashMap<std::string, char>& names )
+{
+    HashMap<std::string, char> moduleVars;   // "<fileId>#x" for each `import x` of a Python file
+    std::string                key;
+    const auto                 keyOf = [ &key ]( std::uint32_t fileId, std::string_view var ) -> const std::string&
+    {
+        key.clear();  Narrower::appendUint( key, fileId );  key.push_back( '#' );  key.append( var );
+        return key;
+    };
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind == LocalBindKind::Import && b.importedName == "module" && !b.var.empty() && b.fileId < ing.files.size() && isPythonSourcePath( rootRelPath( ing, b.fileId ) ) )
+        {
+            moduleVars.try_emplace( keyOf( b.fileId, b.var ), '\0' );
+        }
+    }
+    for( const Reference& r : ing.references )
+    {
+        if( r.role == RefRole::Call && r.recv == RecvKind::NamedVar && !r.recvVar.empty() && r.fileId < ing.files.size() && moduleVars.contains( keyOf( r.fileId, r.recvVar ) ) )
+        {
+            names.try_emplace( r.calleeName, '\0' );
+        }
+    }
+}
+
 // the names a base clause is LOOKED UP under in another file, beyond the clause's first name: a qualified clause's own name (`q.Base`:
 // Base, what a re-export chain hops by) and the member an aliased import of a first name renames (`from pkg.x import a as q`: a, the name
 // pkg's __init__ may bind). pythonReexportChain and pythonImportedBases read the bindings of exactly these (a renamed hop, a package
 // that binds the submodule's name). PY-IMPORT-ALIAS-CALL adds the member of EVERY renamed
 // member import (`from m import f as g`: f), whose bindings in m pythonRenamedImportPin reads (pythonEndpointBindsOnlyByClass).
+// Issue #935 adds the called name of every `x.f()` whose receiver x a Python file binds by `import x` (a module): pythonModuleReexports asks
+// the package's own bindings of f, pythonFileBindsOnlyByImport, at every hop of a re-export.
 inline void addPythonLookupNames( const IngestResult& ing, HashMap<std::string, char>& names )
 {
     for( const Reference& r : ing.references )
@@ -3206,6 +3234,7 @@ inline void addPythonLookupNames( const IngestResult& ing, HashMap<std::string, 
             names.try_emplace( std::string( member ), '\0' );
         }
     }
+    addPythonModuleCalleeNames( ing, names );
 }
 
 // IMPORT-PROVED-SPLITS / PY-IMPORT-PINS: the name of every plain `from m import C` in a Python file whose C names Python classes or functions in two or more files
@@ -3408,6 +3437,13 @@ inline void recordSubmoduleBind( const IngestResult& ing, const Binding& b, std:
 // `globals()` / `setattr` write. Anything else records kNoFile: the call is declined and counted, never picked.
 inline bool pythonStarMayBind( const ExternalVetoTables& v, std::uint32_t f, std::string_view name, std::uint32_t fromByte = 0 );
 
+// pythonReexportChain and pythonModuleReexports both stop at kPythonReexportHops
+inline constexpr int kPythonReexportHops = 4;   // member-import hops provenBasesOf follows (a package re-exporting a re-export)
+inline bool pythonFileBindsOnlyByImport( const ExternalVetoTables& v, std::uint32_t f, std::string_view name );
+inline bool pythonFileBindsOnlyByImportImpl( const ExternalVetoTables& v, std::uint32_t f, std::string_view name, bool getattrTolerant );
+inline std::uint32_t pythonImportFileOf( const HashMap<std::string, std::uint32_t>& table, std::uint32_t f, std::string_view name, std::string& key );
+inline bool pythonSubmoduleAttrProven( const ExternalVetoTables& v, std::uint32_t sub, std::string_view f, std::string& key );
+
 // "<id>#name" into the caller's reused buffer — the key the Phase-5 and FE-A tables are spelled in (no allocation).
 inline const std::string& fileNameKey( std::string& key, std::uint32_t id, std::string_view name )
 {
@@ -3415,6 +3451,39 @@ inline const std::string& fileNameKey( std::string& key, std::uint32_t id, std::
     Narrower::appendUint( key, id );
     key.append( 1, '#' ).append( name );
     return key;
+}
+
+// Is file f's from-import of `name` under an `if` / `try` / `with` / loop at module scope (the `?:name` mark, kPythonCondImportPrefix)? It
+// may not run, and then a module `__getattr__` answers `name` (#1050 review).
+inline bool pythonImportMayNotRun( const ExternalVetoTables& v, std::uint32_t f, std::string_view name )
+{
+    std::string key;
+    return v.pythonModuleRebind.contains( fileNameKey( key, f, std::string{ kPythonCondImportPrefix }.append( name ) ) );
+}
+
+// issue #935: `import pkg; pkg.f()` where pkg's module file RE-EXPORTS f (`from .sub import f`) calls the def in `sub`, not in pkg. True when
+// following the plain from-imports of `name` from `pkg` (a package re-exporting a re-export: `pkg/__init__` -> `pkg/_api` -> `pkg/_impl`, at
+// most kPythonReexportHops of them, the bound the class-base chain pythonReexportChain keeps) reaches `target`'s file. Every hop passes the
+// chain's own per-hop test, pythonFileBindsOnlyByImport (in its `__getattr__`-tolerant form: PEP 562 calls a module `__getattr__` only for a
+// name the module does not bind, and this name is bound by its one from-import): the name has ONE module-scope binding there, a from-import
+// that keeps the member's own name (`from .impl import other as f` exports `other`, so it is no hop, and memberImportFile, keyed by the bound
+// name, would name impl), no later rebind of any form, no `globals()` / `setattr` write, and no star import that could bind it. A file that fails the test, or is unknown
+// (no nameBinds row: addPythonLookupNames lists the called names), ends the chain and withholds. `key` is the caller's reused buffer.
+inline bool pythonModuleReexports( const ExternalVetoTables& v, std::uint32_t pkg, std::string_view name, std::uint32_t target, std::string& key )
+{
+    for( int hop = 0; hop < kPythonReexportHops && pkg != kNoFile && target != kNoFile; ++hop )
+    {
+        if( !pythonFileBindsOnlyByImportImpl( v, pkg, name, true ) )
+        {
+            return false;
+        }
+        pkg = pythonImportFileOf( v.memberImportFile, pkg, name, key );
+        if( pkg == target )
+        {
+            return pythonSubmoduleAttrProven( v, target, name, key );   // the endpoint binds `name` by its one unconditional def
+        }
+    }
+    return false;
 }
 
 // does package `sb.pkg`'s own namespace (may) bind the member x a from-import of its submodule `file` names? A def, class, assignment or
@@ -5011,8 +5080,9 @@ struct BuiltinMethodGate
         key.clear();  Narrower::appendUint( key, r.fileId );  key.push_back( '#' );  key.append( r.recvVar );
         if( const auto mit = vetoTables.importBindFile.find( key ); mit != vetoTables.importBindFile.end() )
         {
-            // `import m [as x]`: the bound name IS a module (importedName == "module"); trust its file when it has one
-            return ( mit->second == kNoFile || mit->second == target.fileId || r.recv == RecvKind::FieldOfVar ) ? Verdict::Admit : Verdict::Impossible;
+            // `import m [as x]`: the bound name IS a module (importedName == "module"); trust its file when it has one, or when m re-exports the name from the target's file (#935)
+            return ( mit->second == kNoFile || mit->second == target.fileId || r.recv == RecvKind::FieldOfVar
+                     || pythonModuleReexports( vetoTables, mit->second, r.calleeName, target.fileId, key ) ) ? Verdict::Admit : Verdict::Impossible;
         }
         // `from pkg import m`: m is a module when the target lives in m.py or m/__init__.py; otherwise m is a member
         // (an instance, a function, a class) and its `.get` is not the target's free function.
@@ -9378,7 +9448,12 @@ inline bool pythonStarMayBind( const ExternalVetoTables& v, std::uint32_t f, std
 // assignment, for/with/except target, walrus, def or class of the name, a `global` anywhere: pythonModuleRebind), no star import that could
 // bind it, and no dynamic namespace marker (pythonDynamicNamespace). Anything else, and anything unknown (no nameBinds row), is false: the chain stops
 // there, so the row is withheld, never shown and never a bridge.
-inline bool pythonFileBindsOnlyByImport( const ExternalVetoTables& v, std::uint32_t f, std::string_view name )
+// `getattrTolerant` (the re-export path, pythonModuleReexports, only): a module `def __getattr__` (kPythonDynamicBind) does not refuse the
+// file. PEP 562 consults `__getattr__` only for an attribute the module does NOT bind, and every other clause of this test has just proved
+// `name` bound by its one from-import, so `pkg.name` never reaches it, unless that import may not run (pythonImportMayNotRun). The
+// `globals()` / `setattr` marker (kPythonDynamicWrite) still refuses: that write may rebind a bound name. The class-base chain
+// (pythonReexportChain, pythonImportedBases) keeps the strict form.
+inline bool pythonFileBindsOnlyByImportImpl( const ExternalVetoTables& v, std::uint32_t f, std::string_view name, bool getattrTolerant )
 {
     const std::vector<PythonNameBind>* binds = pythonModuleBindsOf( v, f, name );
     if( binds == nullptr )
@@ -9388,8 +9463,15 @@ inline bool pythonFileBindsOnlyByImport( const ExternalVetoTables& v, std::uint3
     std::string key;
     return std::ranges::count_if( *binds, []( const PythonNameBind& b ) { return b.scope == kNoNode; } ) == 1
         && std::ranges::any_of( *binds, []( const PythonNameBind& b ) { return b.scope == kNoNode && b.isImport && !b.moduleForm && b.member.empty(); } )
-        && !v.pythonModuleRebind.contains( fileNameKey( key, f, name ) ) && !pythonDynamicNamespace( v.pythonModuleRebind, key, f )
+        && !v.pythonModuleRebind.contains( fileNameKey( key, f, name ) )
+        && !v.pythonModuleRebind.contains( fileNameKey( key, f, kPythonDynamicWrite ) )
+        && ( !v.pythonModuleRebind.contains( fileNameKey( key, f, kPythonDynamicBind ) ) || ( getattrTolerant && !pythonImportMayNotRun( v, f, name ) ) )
         && !pythonStarMayBind( v, f, name );
+}
+
+inline bool pythonFileBindsOnlyByImport( const ExternalVetoTables& v, std::uint32_t f, std::string_view name )
+{
+    return pythonFileBindsOnlyByImportImpl( v, f, name, false );
 }
 
 // Is the class (or, for pythonRenamedImportPin, the def) `name` a re-export chain finds in Python file `f` the name's binding there? Only when `name` has exactly ONE module-scope
@@ -9424,8 +9506,6 @@ inline bool pythonSubmoduleAttrProven( const ExternalVetoTables& v, std::uint32_
     const bool star = sub < v.pythonScopes.starTargets.size() && !v.pythonScopes.starTargets[ sub ].empty();   // `from _c import *` may rebind f
     return !star && !marked( kPythonDynamicWrite, {} ) && !marked( kPythonCondDefPrefix, f ) && pythonEndpointBindsOnlyByClass( v, sub, f );
 }
-
-inline constexpr int kPythonReexportHops = 4;   // member-import hops provenBasesOf follows (a package re-exporting a re-export)
 
 // a Python `from m import N` names m's file `f`; when m defines no candidate it may RE-EXPORT the name (a package
 // __init__.py's `from pkg._mod import N`): follow those member imports of `link`, a few hops, until a file defines one

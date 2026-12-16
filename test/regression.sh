@@ -1029,6 +1029,7 @@ for _g in \
     pymodcallsitescheck \
     pymodulealiascheck \
     pyoverloadcheck \
+    pyreexportcheck \
     pyreturnrecvcheck \
     pyscopechaincheck \
     pyshapecheck \
