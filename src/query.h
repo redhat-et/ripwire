@@ -14,6 +14,8 @@
 //            | all                       every symbol  (parens optional: `all` or `all()`)
 //   FILTER  := kind( EXPR , KIND )       keep nodes of KIND  (fn|method|cls|struct|iface|var|sec|macro|modscope|type|alias|functype)
 //            | cx(   EXPR , INT )         keep nodes with cyclomatic complexity >= INT
+//            | ccx(  EXPR , INT )         keep nodes with cognitive complexity >= INT (SonarSource-style, nesting-weighted;
+//                                         the ccx= that --metrics prints, 0 on a non-function)
 //            | fanin(EXPR , INT )         keep nodes with in-degree (caller count) >= INT
 //            | file( EXPR , "RE" )        keep nodes whose ROOT-RELATIVE file path (the p= the verb prints) matches the
 //                                         ECMAScript regex RE
@@ -43,9 +45,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace rw
@@ -105,7 +110,7 @@ struct Eval;   // forward — the C3 pushdown helpers below take Eval& only, so 
 // rather than members: Eval's own body length is a tracked verbosity floor (--quality-delta), and this
 // pushdown logic is a self-contained addition that belongs beside Eval, not padding it. EXACT algebraic
 // identity, not a heuristic: X ∩ { n∈all : P(n) } ≡ { n∈X : P(n) } — same sorted-unique vector either way,
-// because filterKind/Cx/Fanin/File erase from a sorted-unique input without reordering it. A kind|cx|fanin|
+// because filterKind/Complexity/Fanin/File erase from a sorted-unique input without reordering it. A kind|cx|ccx|fanin|
 // file filter applied to the literal `all` source sweeps every indexed node (file()'s regex sweep is the
 // expensive one) before and()'s intersection narrows it back down — pointless when the OTHER arm is small.
 // Peeks the shape "OP(all,ARG)" at the current parse position; on a match, CONSUMES it (leaves `e.pos` just
@@ -201,6 +206,9 @@ inline std::size_t skipQuerySpaces( std::string_view s, std::size_t pos ) noexce
 
 // One-pass recursive-descent parse-and-evaluate. The operator set is small and each node-set is
 // materialized eagerly — the graphs ripwire handles fit comfortably in memory.
+// Eval::testedMetrics: which metric filters the query ran, so its rows carry in= (fanin()), cx= (cx()) and ccx= (ccx()) only then.
+inline constexpr std::uint8_t kQueryTestsFanin = 1, kQueryTestsCx = 2, kQueryTestsCcx = 4;
+
 struct Eval
 {
     const IngestResult& ing;
@@ -245,7 +253,7 @@ struct Eval
         }
         ok = false;
         err = std::move( m );
-        err += "\n  grammar: and|or|not(...) sources name(\"X\")|all filters kind|cx|fanin|file|layer closure "
+        err += "\n  grammar: and|or|not(...) sources name(\"X\")|all filters kind|cx|ccx|fanin|file|layer closure "
                "callers|callees(SET[,depth])\n"
                "  e.g. and(callers(name(\"foo\"),2),kind(all,fn))";
     }
@@ -281,7 +289,9 @@ struct Eval
         return out;
     }
 
-    long integer()
+    // A threshold is a fixed 64-bit integer on every platform: a `long` is 32 bits on native Windows, where an 18-digit literal
+    // overflowed the accumulation (signed-overflow UB) before keepAtLeast's 64-bit compare ever saw it.
+    std::int64_t integer()
     {
         skipWs();
         const std::size_t start = pos;
@@ -290,8 +300,8 @@ struct Eval
             ++pos;
         }
         if( pos == start ) { fail( "expected an integer" ); return 0; }
-        if( pos - start > 18 ) { fail( "integer too large" ); return 0; }   // 18 digits fits a long; more is signed-overflow UB
-        long v = 0;
+        if( pos - start > 18 ) { fail( "integer too large" ); return 0; }   // 18 digits fits an int64_t; more is signed-overflow UB
+        std::int64_t v = 0;
         for( std::size_t k = start; k < pos; ++k )
         {
             v = v * 10 + ( src[k] - '0' );
@@ -328,19 +338,33 @@ struct Eval
         return set;
     }
 
-    std::vector<NodeId> filterCx( std::vector<NodeId> set, long n )
+    // cx(), ccx() and fanin(): keep the nodes whose value( id ) is >= n; a negative n keeps every node. The threshold stays 64-bit:
+    // narrowed to the metric's 32 bits, ccx(all,4294967296) wrapped to 0 and kept every node instead of none.
+    template<typename ValueOf>
+    static std::vector<NodeId> keepAtLeast( std::vector<NodeId> set, std::int64_t n, ValueOf valueOf )
     {
-        const std::uint32_t thresh = n < 0 ? 0 : static_cast<std::uint32_t>( n );
-        set.erase( std::remove_if( set.begin(), set.end(), [ & ]( NodeId id ) { return ing.symbols[id].cx < thresh; } ), set.end() );
+        const std::uint64_t thresh = n < 0 ? 0u : static_cast<std::uint64_t>( n );
+        set.erase( std::remove_if( set.begin(), set.end(), [ & ]( NodeId id ) { return std::uint64_t( valueOf( id ) ) < thresh; } ), set.end() );
         return set;
     }
 
-    std::vector<NodeId> filterFanin( std::vector<NodeId> set, long n )
+    // the per-symbol metric cx() / ccx() reads: Symbol::cx cyclomatic, Symbol::ccx cognitive
+    static std::uint32_t Symbol::*complexityField( std::string_view op ) { return op == "ccx" ? &Symbol::ccx : &Symbol::cx; }
+
+    // The metrics a filter of this query tested (QueryMetric bits): a row carries just those, since --metrics prints the full set.
+    std::uint8_t testedMetrics = 0;
+
+    std::vector<NodeId> filterComplexity( std::vector<NodeId> set, std::int64_t n, std::uint32_t Symbol::*metric )
     {
-        const std::uint32_t thresh = n < 0 ? 0 : static_cast<std::uint32_t>( n );
-        const auto*         ro     = g.inEdges.rowOffsets();
-        set.erase( std::remove_if( set.begin(), set.end(), [ & ]( NodeId id ) { return ( ro[id + 1] - ro[id] ) < thresh; } ), set.end() );
-        return set;
+        testedMetrics |= metric == &Symbol::ccx ? kQueryTestsCcx : kQueryTestsCx;
+        return keepAtLeast( std::move( set ), n, [ & ]( NodeId id ) { return ing.symbols[id].*metric; } );
+    }
+
+    std::vector<NodeId> filterFanin( std::vector<NodeId> set, std::int64_t n )
+    {
+        testedMetrics |= kQueryTestsFanin;
+        const auto* ro = g.inEdges.rowOffsets();
+        return keepAtLeast( std::move( set ), n, [ ro ]( NodeId id ) { return ro[id + 1] - ro[id]; } );
     }
 
     // The regex is compiled ONCE per file() and decided ONCE per distinct FILE (every symbol of a file shares its
@@ -533,7 +557,7 @@ struct Eval
         {
             result = sourceName( quoted() );
         }
-        else if( op == "kind" || op == "cx" || op == "fanin" || op == "file" || op == "layer" || op == "callers" || op == "callees" )
+        else if( op == "kind" || op == "cx" || op == "ccx" || op == "fanin" || op == "file" || op == "layer" || op == "callers" || op == "callees" )
         {
             std::vector<NodeId> set = expr();                         // first arg is always a SET
             if( op == "callers" || op == "callees" )
@@ -558,9 +582,9 @@ struct Eval
                     }
                     result = filterKind( std::move( set ), k );
                 }
-                else if( op == "cx" )
+                else if( op == "cx" || op == "ccx" )
                 {
-                    result = filterCx( std::move( set ), integer() );
+                    result = filterComplexity( std::move( set ), integer(), complexityField( op ) );
                 }
                 else if( op == "fanin" )
                 {
@@ -613,6 +637,8 @@ struct Eval
         return ok ? r : std::vector<NodeId>{};
     }
 };
+// The threshold parser is 64-bit on every platform (a `long` is 32 bits on native Windows): 18 digits must never overflow it.
+static_assert( std::is_same_v<decltype( std::declval<Eval&>().integer() ), std::int64_t> );
 
 // C3 — definitions for the two forward-declared pushdown helpers (see the doc comments above `struct Eval`).
 inline bool tryParsePredicateOnAll( Eval& e, std::function<std::vector<NodeId>( std::vector<NodeId> )>& apply )
@@ -623,7 +649,7 @@ inline bool tryParsePredicateOnAll( Eval& e, std::function<std::vector<NodeId>( 
     auto giveUp = [ & ]() { e.pos = save; e.ok = wasOk; e.err = savedErr; return false; };
 
     const std::string opName = e.ident();
-    const bool isFilterOp = opName == "kind" || opName == "cx" || opName == "fanin" || opName == "file";
+    const bool isFilterOp = opName == "kind" || opName == "cx" || opName == "ccx" || opName == "fanin" || opName == "file";
     if( !isFilterOp || !e.accept( '(' ) || e.ident() != "all" || !e.accept( ',' ) )
     {
         return giveUp();
@@ -635,15 +661,15 @@ inline bool tryParsePredicateOnAll( Eval& e, std::function<std::vector<NodeId>( 
         if( !kindOfWord( e.ident(), k ) ) { return giveUp(); }
         apply = [ &e, k ]( std::vector<NodeId> s ) { return e.filterKind( std::move( s ), k ); };
     }
-    else if( opName == "cx" )
+    else if( opName == "cx" || opName == "ccx" )
     {
-        const long n = e.integer();
+        const std::int64_t n = e.integer();
         if( !e.ok ) { return giveUp(); }
-        apply = [ &e, n ]( std::vector<NodeId> s ) { return e.filterCx( std::move( s ), n ); };
+        apply = [ &e, n, metric = Eval::complexityField( opName ) ]( std::vector<NodeId> s ) { return e.filterComplexity( std::move( s ), n, metric ); };
     }
     else if( opName == "fanin" )
     {
-        const long n = e.integer();
+        const std::int64_t n = e.integer();
         if( !e.ok ) { return giveUp(); }
         apply = [ &e, n ]( std::vector<NodeId> s ) { return e.filterFanin( std::move( s ), n ); };
     }

@@ -27,6 +27,7 @@
 #include "infra/shquote.h"   // shSingleQuote — NOTFOUND-EXTERNAL: a root in the external retry that is not one plain shell word
 #include <algorithm>
 #include <cctype>
+#include <format>            // std::format — graphQueryRowMetrics composes the row's metric attributes
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
 
 // verbs_navigate.h — the navigate family, moved VERBATIM from main.cpp in the 2026-08-29 split:
@@ -75,7 +76,7 @@ inline const char* modScopeRowsLegend( const rw::IngestResult& ing, std::span<co
 inline void emitGraphQueryLegend( const rw::Graph& g, const rw::RankDisclosure& prD, std::string_view pageClauses )
 {
     rw::emitTo( stdout, "<!-- ripwire graph-query: a fixed-operator node-set query over the call graph (sources "
-                 "name/all; filters kind/cx/fanin/file/layer; bounded closure callers/callees; joins and/or/not), "
+                 "name/all; filters kind/cx/ccx/fanin/file/layer; bounded closure callers/callees; joins and/or/not), "
                  "ranked by importance + capped at the top-k limit (default 200); narrow the query or raise top-k for more. NOT Datalog. "
                  "{}{}{}-->", pageClauses,
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
@@ -667,6 +668,39 @@ inline std::string graphQueryNext( const rw::Config& cfg, std::size_t end, std::
                           cfg.pageLimit, end );
 }
 
+// #1027: the reading of the row metrics, owed only by a query that tested one (pageClauses' trailing-space form), so a query with
+// no cx()/ccx()/fanin() filter keeps its rows and this clause off (its full legend still names ccx among the filters, +4 B).
+inline const char* graphQueryMetricsLegend( std::uint8_t tested ) noexcept
+{
+    return tested != 0 ? "A query that ran fanin() prints in= (callers) on every row; cx() or ccx() prints cx= or ccx= on every fn/method row. " : "";
+}
+
+// #1027: a --graph-query row's metrics, only those the query's filters tested (Eval::testedMetrics), so a result can be sorted by
+// the number it was cut on and a plain query pays no bytes for them: in= for fanin() (the same in-edge row it counts), cx= for
+// cx(), ccx= for ccx(). Named and ordered as rowMetricsAttrs writes them for --metrics, which stays the place for the full set.
+// cx=/ccx= ride a function or method row only, the kinds the complexity walk measures, so a class never carries a 0 it cannot have.
+inline std::string graphQueryRowMetrics( const rw::Graph& g, rw::NodeId id, const rw::Symbol& s, std::uint8_t tested )
+{
+    std::string attrs;
+    if( tested & rw::query::kQueryTestsFanin )
+    {
+        const auto* ro = g.inEdges.rowOffsets();
+        attrs += std::format( " in=\"{}\"", ro[id + 1] - ro[id] );
+    }
+    if( s.kind == rw::SymKind::Function || s.kind == rw::SymKind::Method )
+    {
+        if( tested & rw::query::kQueryTestsCx )
+        {
+            attrs += std::format( " cx=\"{}\"", s.cx );
+        }
+        if( tested & rw::query::kQueryTestsCcx )
+        {
+            attrs += std::format( " ccx=\"{}\"", s.ccx );
+        }
+    }
+    return attrs;
+}
+
 std::optional<int> runGraphQuery( const MainDispatch& d )
 {
     using namespace rw;
@@ -723,7 +757,7 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
         std::vector<char> esc;
         const auto ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
         const std::string gqNext = graphQueryNext( cfg, gqPw.end, total );
-        emitGraphQueryLegend( g, prD, std::string( modScopeRowsLegend( ing, std::span<const NodeId>( result ).subspan( gqPw.begin, keep ) ) )
+        emitGraphQueryLegend( g, prD, std::string( graphQueryMetricsLegend( ev.testedMetrics ) ) + modScopeRowsLegend( ing, std::span<const NodeId>( result ).subspan( gqPw.begin, keep ) )
                                           + rw::pageNextLegend( !gqNext.empty() ) );
         // §P8 vocabulary (see src/pageview.h, THE TRUNCATION VOCABULARY): count= is the true total and
         // shown= the --top-k slice, but capped= was missing — so a caller reading a 200-row answer had to
@@ -741,8 +775,8 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
             const NodeId            c  = result[ ri ];
             const Symbol&           s  = ing.symbols[c];
             const std::string_view  rp = gqSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ s.fileId ], gqRootPrefix ) : std::string_view( ing.files[ s.fileId ] );
-            rw::emitTo( stdout, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"/>",
-                         symTag( s.kind ), ex( s.name ).c_str(), ex( rp ).c_str(), s.line );
+            rw::emitTo( stdout, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"{}/>",
+                         symTag( s.kind ), ex( s.name ).c_str(), ex( rp ).c_str(), s.line, graphQueryRowMetrics( g, c, s, ev.testedMetrics ) );
         }
         rw::emitTo( stdout, "</query>" );
         return 0;

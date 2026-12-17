@@ -1861,6 +1861,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "run", "t run=: the command that runs that test (run_unknown=1: none derivable)", true, "t", MapHeaderRead::No, {}, "handoff" },
     // graph-query: src/verbs_navigate.h (the <query> root)
     { "expr", "expr=: the expression as given; count=: symbols it matched (rows page by shown=/total=)", false, "query", MapHeaderRead::No, {}, "graph-query" },   // also defines count=
+    // #1027: the row metrics (verbs_navigate.h graphQueryRowMetrics), each only when a filter tested it; cx=/ccx= on fn/method rows only
+    { "in", "s in=: callers (fanin() queries)", true, "s", MapHeaderRead::No, {}, "graph-query" },
+    { "cx", "s cx=: cyclomatic complexity (fn/method)", true, "s", MapHeaderRead::No, {}, "graph-query" },
+    { "ccx", "s ccx=: cognitive complexity (fn/method)", true, "s", MapHeaderRead::No, {}, "graph-query" },
     // match: src/verbs_lint.h
     { "auto_captured", "auto_captured=1: the query bound no @capture, so @m was appended to its single top-level pattern", false, "match", MapHeaderRead::No, {}, "match" },
     { "of_files", "of_files=: indexed files in all (eligible_files= of them are in the query's languages)", false, "match", MapHeaderRead::No, {}, "match" },
