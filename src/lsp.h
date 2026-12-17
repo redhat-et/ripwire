@@ -897,8 +897,15 @@ inline void lspAppendHoverDefs( std::string& md, const rw::IngestResult& ing, co
         }
         if( d.ok && s.sigStartByte < d.bytes.size() )
         {
-            const std::string doc = rw::docCommentBefore( d.bytes, s );   // #1031: read past attribute lines
-            if( !doc.empty() ) md += "\n" + doc + "\n";
+            const rw::SymbolDocRead doc = rw::symbolDocRead( d.bytes, s );   // #1031: read past attribute lines
+            if( !doc.text.empty() )
+            {
+                md += "\n" + doc.text + "\n";
+            }
+            else if( doc.scanCut )
+            {
+                md += "\n*No doc read: the attribute run above is longer than the scan limit, so a doc above it was not looked for.*\n";
+            }
         }
     }
 }

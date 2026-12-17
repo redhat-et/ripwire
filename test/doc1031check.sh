@@ -26,7 +26,7 @@
 #   (15) CodeRabbit round 2: nested Rust block comments, Rust raw strings, `@$name`, Dart `@A<T>()`, a code line between block
 #        comments, and --clones over a line of 200000 decorators (a loop, not a recursion: no stack overflow)
 #   (16) CodeRabbit #1062: `@(expr)`, blanks before a decorator's arguments, code after a `*/` (a Rust nested close is not), an
-#        oversized attribute line is a cut scan
+#        oversized attribute line is a cut scan, and a cut scan reaches --pack-signatures, --for, --for json and the LSP hover
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -464,7 +464,8 @@ has   "(15) and it finds the clone pair under those lines"          '<clones [^>
 # (16) CodeRabbit #1062, round 3. `@(expr)` is a TypeScript decorator; blanks may separate a decorator's name (or Dart type
 # arguments) from its argument list; a line that closes a block comment and then holds code is code (its comment is that
 # item's), while a standalone `*/` and a Rust nested comment's inner close are not; an oversized attribute line directly above
-# a def is a cut scan (decorator_cut=), an oversized code line is not. Premise: every row the arms look for must be listed.
+# a def is a cut scan (decorator_cut=), an oversized code line is not; a scan cut reaches the surfaces that print docs as
+# docs_dropped= (a shown row whose doc was not printed). Premise: every row the arms look for must be listed.
 mkdir -p "$T/cr3"
 cat > "$T/cr3/cr3.ts" <<'EOF3'
 /** Doc of ParenDec. */
@@ -531,6 +532,31 @@ has   "(16) an oversized attribute line above a def is a cut scan"         '<com
 has   "(16) and not counted as no comment"                                 '<comment_coherence [^>]*no_comment="0"'   "$ba"
 has   "(16) an oversized code line above a def still counts as no comment" '<comment_coherence [^>]*no_comment="1"'   "$bc"
 hasnt "(16) and not as a cut scan"                                         '<comment_coherence [^>]*decorator_cut='   "$bc"
+
+# the 70-attribute fixture of arm (8): its doc was not looked for, and every surface that prints docs says so
+ps="$( "$BIN" "$T/long" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" )"
+fx="$( "$BIN" "$T/long" --for='upsilon width' --no-cache --legend=compact 2>"$T/err" )"
+fj="$( "$BIN" "$T/long" --for='upsilon width' --json --no-cache 2>"$T/err" )"
+has   "(16) premise: --pack-signatures lists upsilon"                  'n="upsilon"'                 "$ps"
+has   "(16) --pack-signatures discloses the scan cut as docs_dropped=" '<sigs[^>]* docs_dropped="1"' "$ps"
+has   "(16) premise: --for lists upsilon"                              'n="upsilon"'                 "$fx"
+has   "(16) --for discloses the scan cut as docs_dropped="             '<sigs[^>]* docs_dropped="1"' "$fx"
+has   "(16) premise: --for json lists upsilon"                         '"upsilon"'                   "$fj"
+has   "(16) --for json discloses the scan cut as docs_dropped"         '"docs_dropped":1'            "$fj"
+# LSP hover: the same scan cut is said in the hover text, not left as a def without a doc
+msg(){ printf 'Content-Length: %d\r\n\r\n%s' "${#1}" "$1"; }
+uriLong="file://$T/long/long.rs"
+{
+  msg "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":\"file://$T/long\",\"capabilities\":{}}}"
+  msg "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}"
+  msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"$uriLong\",\"languageId\":\"rust\",\"version\":1,\"text\":\"\"}}}"
+  msg "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"$uriLong\"},\"position\":{\"line\":71,\"character\":8}}}"
+  msg "{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"shutdown\"}"
+  msg "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"
+} > "$T/dialog"
+hov="$( cd "$T/long" && "$BIN" --lsp < "$T/dialog" 2>"$T/err" )"
+has   "(16) premise: the hover answers for upsilon"         '"id":5,"result":\{[^}]*upsilon'   "$hov"
+has   "(16) the hover says the attribute run was not read past" 'attribute run above is longer than the scan limit' "$hov"
 
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi
