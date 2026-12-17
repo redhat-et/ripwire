@@ -101,7 +101,12 @@ inline DocField docFieldVia( const std::string& src, std::size_t defStart, Decor
     {
         return field;
     }
-    field.leadEnd   = decoratorRunVia( src, defStart, form, lineStartOf ).top;
+    const DecoratorRun run = decoratorRunVia( src, defStart, form, lineStartOf );
+    if( run.cut )
+    {
+        return field;   // the scan stopped inside the run: the comment above its `top` may sit between attributes, not above them
+    }
+    field.leadEnd   = run.top;
     field.leadStart = field.leadEnd < field.start ? docCommentStartVia( src, field.leadEnd, lineStartOf ) : field.leadEnd;
     return field;
 }

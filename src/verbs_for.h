@@ -5285,7 +5285,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             ? " budget_bytes=\"" + std::to_string( rw::kForPayloadBudgetBytes ) + "\""
             : std::string();
         // cut-fix lane A: the <sigs> tag's two cut readings (docs_dropped=, shrunk-not-dropped) ride the same splice, present
-        // only when the tag carries the case (serialize.h sigsCutLegendNotes), so the reserve below already covers them.
+        // only when the tag carries the case (serialize.h sigsCutLegendNotesOf), so the reserve below already covers them.
         // forbudget-soft: on an answer whose ranked head ran PAST the target (past_target=), the number shaped row text and
         // removed no row — its reading says "target" there; elsewhere the payload fit it and the ceiling reading stays true
         std::string       sigsCeilingNote   = ( forDefaultCeiling ? std::string( forSigsCut.pastTarget > 0 ? rw::kForBudgetBytesTargetNote : rw::kForBudgetBytesNote )

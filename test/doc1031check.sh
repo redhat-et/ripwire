@@ -27,6 +27,9 @@
 #        comments, and --clones over a line of 200000 decorators (a loop, not a recursion: no stack overflow)
 #   (16) CodeRabbit #1062: `@(expr)`, blanks before a decorator's arguments, code after a `*/` (a Rust nested close is not), an
 #        oversized attribute line is a cut scan, and a cut scan reaches --pack-signatures, --for, --for json and the LSP hover
+#   (17) CodeRabbit #1068: a raw string's brackets settle nothing (the cut is still said), an ordinary block comment over
+#        several lines between attributes is read past, a cut scan takes no comment from inside the run, a code line ending
+#        in `*/` is no doc, code after a Rust nested comment's outer close is code, and --from-trace says why docs_dropped=
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -557,6 +560,78 @@ uriLong="file://$T/long/long.rs"
 hov="$( cd "$T/long" && "$BIN" --lsp < "$T/dialog" 2>"$T/err" )"
 has   "(16) premise: the hover answers for upsilon"         '"id":5,"result":\{[^}]*upsilon'   "$hov"
 has   "(16) the hover says the attribute run was not read past" 'attribute run above is longer than the scan limit' "$hov"
+
+# (17) CodeRabbit #1068. A raw string over several lines may hold brackets: they are no evidence the lines above are code, so
+# a limit reached inside it is still a cut scan. A block comment over several lines between two attributes is read past
+# like a one-line one (a doc comment there still wins, arm 3). A cut scan reads no comment from inside the run. A code
+# line that ends in `*/` is that code's, not the doc of the item below the attributes. In Rust, code after the outer
+# close of a nested comment is code. --from-trace says docs_dropped= also counts a doc that was not looked for.
+mkdir -p "$T/cr4raw" "$T/cr4cut" "$T/cr4"
+{
+  echo '/// Doc of raw_paren.'
+  echo '#[custom(r#"'
+  for i in $( seq 1 62 ); do echo "payload line $i"; done
+  echo 'payload ((( line'
+  echo '"#)]'
+  echo 'pub fn raw_paren() -> u32 {'
+  echo '    let width = 3;'
+  echo '    width + 1'
+  echo '}'
+} > "$T/cr4raw/raw.rs"
+{
+  echo '/// Doc of cut_inner.'
+  echo '#[derive(Clone)]'
+  echo '// innernote between the attributes'
+  for _ in $( seq 1 64 ); do echo '#[allow(dead_code)]'; done
+  echo 'pub fn cut_inner() -> u32 {'
+  echo '    let width = 3;'
+  echo '    width + 1'
+  echo '}'
+} > "$T/cr4cut/cut.rs"
+cat > "$T/cr4/cr4.rs" <<'EOF4'
+/// Doc of MultiNote.
+#[derive(Clone)]
+/* explanation
+ * continued
+ */
+#[repr(C)]
+pub struct MultiNote {
+    pub width: u32,
+}
+
+const BELONGS: u8 = 1; /* belongs to BELONGS */
+#[derive(Clone)]
+pub struct AfterCodeComment {
+    pub width: u32,
+}
+
+/* Alpha docs /* inner
+ */ still outer */ const NESTED_X: u32 = 1;
+#[inline]
+pub fn after_nested_code() -> u32 {
+    NESTED_X
+}
+EOF4
+rw4="$( "$BIN" "$T/cr4raw" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
+has   "(17) premise: the raw-string fixture is scanned"                           '<comment_coherence '                       "$rw4"
+has   "(17) a limit inside a raw string holding brackets is a cut scan"           '<comment_coherence [^>]*decorator_cut="1"' "$rw4"
+has   "(17) and not counted as no comment"                                        '<comment_coherence [^>]*no_comment="0"'   "$rw4"
+cu4="$( "$BIN" "$T/cr4cut" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' )"
+cc4="$( "$BIN" "$T/cr4cut" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
+has   "(17) premise: cut_inner is listed"                                         'n="cut_inner"'                             "$cu4"
+hasnt "(17) a cut scan takes no comment from inside the run as the doc"           'n="cut_inner"[^>]*><doc>'                  "$cu4"
+has   "(17) and says the scan was cut (docs_dropped=)"                            '<sigs[^>]* docs_dropped="1"'               "$cu4"
+has   "(17) --comment-coherence counts it as a cut scan"                          '<comment_coherence [^>]*decorator_cut="1"' "$cc4"
+c4="$( "$BIN" "$T/cr4" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' )"
+for n in MultiNote AfterCodeComment after_nested_code; do
+  has "(17) premise: $n is listed" "n=\"$n\"" "$c4"
+done
+has   "(17) a block comment over several lines between attributes is read past"  'n="MultiNote"[^>]*><doc>Doc of MultiNote' "$c4"
+hasnt "(17) a code line ending in a block comment is no doc"                      'n="AfterCodeComment"[^>]*><doc>'           "$c4"
+hasnt "(17) code after a nested comment's outer close ends the run"               'n="after_nested_code"[^>]*><doc>'          "$c4"
+mf4="$( printf 'thread main panicked at src/x\n  at upsilon (long.rs:72)\n' > "$T/trace.txt"; "$BIN" "$T/long" --from-trace="$T/trace.txt" --no-cache --legend=compact 2>"$T/err" )"
+has   "(17) premise: --from-trace lists upsilon with docs_dropped="               '<sigs[^>]* docs_dropped="1"'               "$mf4"
+has   "(17) --from-trace says docs_dropped= also counts a doc not looked for"     'docs_dropped also counts rows whose attribute run' "$mf4"
 
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi

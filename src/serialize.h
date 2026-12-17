@@ -5105,7 +5105,11 @@ inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
     if( read.text.empty() )
     {
         const DecoratorRun run = decoratorRunVia( src, s.sigStartByte, docAttributeForm( s.lang ), LineStartScan{ src } );
-        if( run.top < lineStartAt( src, s.sigStartByte ) )
+        // a cut scan did not reach the run's boundary, so the comment above `top` may sit between attributes; and the line
+        // above a finished run is its doc only when it starts as a comment: `const X: u8 = 1; /* c */` is X's line, not a doc
+        const std::size_t above        = run.top > 0 ? lineStartAt( src, run.top - 1 ) : run.top;
+        const bool        commentAbove = run.top > 0 && decoratorrun::startsComment( lintdetail::trim( std::string_view( src ).substr( above, run.top - 1 - above ) ) );
+        if( !run.cut && commentAbove && run.top < lineStartAt( src, s.sigStartByte ) )
         {
             read.text = docCommentBefore( src, run.top );
         }
@@ -6566,14 +6570,16 @@ inline std::string sigsCutReportLegend( const SigsCutReport& cut )
     }
     return notes;
 }
-// the same clauses from the four numbers a caller without a continuation holds (--from-trace, --pack-task)
-inline std::string sigsCutLegendNotes( bool isCapped, std::size_t shown, std::size_t total, std::size_t docsDropped )
+// the same clauses from the five numbers of `from` a caller without a continuation reads (--from-trace): the rows and their
+// cap, docs_dropped=, and the attribute-scan clause (docs_dropped= also counts a doc not looked for, #1031)
+inline std::string sigsCutLegendNotesOf( const SigsCutReport& from )
 {
     SigsCutReport cut;
-    cut.isCapped    = isCapped;
-    cut.shown       = shown;
-    cut.total       = total;
-    cut.docsDropped = docsDropped;
+    cut.isCapped    = from.isCapped;
+    cut.shown       = from.shown;
+    cut.total       = from.total;
+    cut.docsDropped = from.docsDropped;
+    cut.docsScanCut = from.docsScanCut;
     return sigsCutReportLegend( cut );
 }
 // The <sigs> open tag: `<sigs>` untrimmed; ` shown= total= capped="1"` when rows were cut or shrunk; ` docs_dropped=`

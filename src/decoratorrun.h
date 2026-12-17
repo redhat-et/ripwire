@@ -181,11 +181,13 @@ inline constexpr int bracketStep( char c ) noexcept
 }
 
 // One line's code, read on its own: its opening brackets minus its closing ones, and its last byte, strings and comments
-// left out. A quote that does not close on the line is read as code: the line may end a string that opened above it.
+// left out. A quote that does not close on the line is read as code: the line may end a string that opened above it, and
+// then `unclosed` says the line's brackets may be a string's bytes.
 struct LineCode
 {
-    int  balance = 0;
-    char last    = '\0';
+    int  balance  = 0;
+    char last     = '\0';
+    bool unclosed = false;
 };
 inline LineCode lineCodeOf( std::string_view t, DecoratorForm form ) noexcept
 {
@@ -199,6 +201,7 @@ inline LineCode lineCodeOf( std::string_view t, DecoratorForm form ) noexcept
             at        = past;
             continue;
         }
+        code.unclosed = code.unclosed || past == std::string_view::npos;
         code.balance += bracketStep( t[ at ] );
         code.last     = t[ at ] == ' ' || t[ at ] == '\t' ? code.last : t[ at ];
         ++at;
@@ -331,7 +334,9 @@ inline LineShape decoratorShape( std::string_view t, DecoratorForm form ) noexce
 
 // A line that starts with `*/`, closing a block comment opened above, and then holds code: ` */ const X: u32 = 1;`. A bare `*/`
 // (the end of the doc above) holds none. In Rust, whose block comments nest, the `*/` may close an inner comment only: a later
-// `*/` outside any comment on the line closes the outer one, so the text before it is still comment, and so is the line.
+// `*/` outside any comment on the line closes the outer one, so the text before it is still comment, and code after the
+// last such close is code (` */ still outer */ const X: u32 = 1;`). The line alone does not say how deep the comment was:
+// reading text after a close as code may miss a doc, never take one from another item.
 inline bool codeAfterCommentClose( std::string_view t, DecoratorForm form ) noexcept
 {
     const bool nests = form == DecoratorForm::HashBracket;
@@ -340,7 +345,9 @@ inline bool codeAfterCommentClose( std::string_view t, DecoratorForm form ) noex
     {
         if( nests && t.substr( at ).starts_with( "*/" ) )
         {
-            return false;   // the outer comment closes here: what came before was inside it
+            code  = false;   // an outer comment closes here: what came before was inside it
+            at   += 2;
+            continue;
         }
         const std::size_t past = pastQuoted( t, at, form );
         if( past == std::string_view::npos )
@@ -411,6 +418,48 @@ inline bool isPlainCommentLine( std::string_view t, DecoratorForm form ) noexcep
     }
 }
 
+// The line that opens the block comment over several lines whose last line, `close` (trimmed, ending in `*/`), starts at
+// `closeLs`, when that comment is an ordinary one: a `/*` (not `/**` or `/*!`) at the start of its line whose comment ends
+// exactly where `close` does, so every line between is inside it. npos when the opener is a doc comment or not found. Each
+// line read counts against `guard`; when the limit comes first, the start of the line not read, with `guard` at the limit.
+template<class LineStartFn>
+inline std::size_t plainBlockCommentOpen( const std::string& src, std::size_t closeLs, std::string_view close, DecoratorForm form,
+                                          LineStartFn&& lineStartOf, int& guard ) noexcept
+{
+    const std::size_t closeEnd = static_cast<std::size_t>( close.data() + close.size() - src.data() );
+    for( std::size_t cur = closeLs; cur > 0; )
+    {
+        if( ++guard >= kMaxDecoratorLines )
+        {
+            return cur;
+        }
+        const std::size_t      ls = lineStartOf( cur - 1 );
+        const std::string_view t  = lintdetail::trim( std::string_view( src ).substr( ls, cur - 1 - ls ) );
+        const std::size_t      at = static_cast<std::size_t>( t.data() - src.data() );
+        if( t.starts_with( "/*" ) && pastBlockComment( std::string_view( src ).substr( at, closeEnd - at ), 0, form ) == closeEnd - at )
+        {
+            return t.starts_with( "/**" ) || t.starts_with( "/*!" ) ? std::string_view::npos : ls;
+        }
+        cur = ls;
+    }
+    return std::string_view::npos;
+}
+
+// Where the scan goes on above the comment line `t` (at `ls`) between two attributes: `ls` for an ordinary comment whole on
+// its line (`// note`, `/* note */`), the opener's line for an ordinary block comment over several lines whose last line `t`
+// is; npos when `t` is no such comment, so the run stops there.
+template<class LineStartFn>
+inline std::size_t plainCommentAbove( const std::string& src, std::size_t ls, std::string_view t, DecoratorForm form,
+                                      LineStartFn&& lineStartOf, int& guard ) noexcept
+{
+    if( isPlainCommentLine( t, form ) )
+    {
+        return ls;
+    }
+    const bool closesBlock = t.starts_with( '*' ) && t.ends_with( "*/" ) && !codeAfterComments( t, form );
+    return closesBlock ? plainBlockCommentOpen( src, ls, t, form, lineStartOf, guard ) : std::string_view::npos;
+}
+
 }   // namespace decoratorrun
 
 // The run of attribute and decorator lines directly above the line holding `defStart`. `top` is the run's first line start;
@@ -429,6 +478,8 @@ struct OpenGroup
     std::size_t end     = 0;       // 0: no attribute is being searched
     int         balance = 0;       // of the lines read since, each on its own (lineCodeOf)
     bool        isCode  = false;   // the brackets balanced at a line that opens no attribute: a call or a body, most likely
+    bool        unsure  = false;   // a line read holds a quote that does not close on it: the balance may count a string's
+                                   //   brackets (a raw string over several lines), so it settles nothing
 
     bool isOpen() const noexcept { return end != 0; }
 };
@@ -444,8 +495,10 @@ inline bool opensGroup( const std::string& src, std::size_t lineStart, std::stri
     {
         return true;
     }
-    group.balance += lineCodeOf( t, form ).balance;
-    group.isCode   = group.isCode || group.balance >= 0;
+    const LineCode code = lineCodeOf( t, form );
+    group.balance += code.balance;
+    group.unsure   = group.unsure || code.unclosed;
+    group.isCode   = group.isCode || ( !group.unsure && group.balance >= 0 );
     return false;
 }
 
@@ -471,8 +524,7 @@ inline DecoratorRun decoratorRunVia( const std::string& src, std::size_t defStar
         if( le - ls > kMaxDecoratorLineBytes )
         {
             // an oversized line that starts an attribute, directly above the def, may hide the doc above it too; a code line not
-            const std::string_view head = lintdetail::trim( std::string_view( src ).substr( ls, kMaxDecoratorLineBytes ) );
-            run.cut = mayHideDoc() || ( !group.isOpen() && startsAttribute( head, form ) );
+            run.cut = mayHideDoc() || ( !group.isOpen() && startsAttribute( lintdetail::trim( std::string_view( src ).substr( ls, kMaxDecoratorLineBytes ) ), form ) );
             return run;
         }
         const std::string_view t = lintdetail::trim( std::string_view( src ).substr( ls, le - ls ) );
@@ -486,9 +538,11 @@ inline DecoratorRun decoratorRunVia( const std::string& src, std::size_t defStar
             cur = ls;
             continue;
         }
-        if( isPlainCommentLine( t, form ) && run.top < own )
+        // `// note` or a `/* .. */` over several lines between two attributes: read past it; `top` moves only with the next attribute
+        const std::size_t note = run.top < own ? plainCommentAbove( src, ls, t, form, lineStartOf, guard ) : std::string_view::npos;
+        if( note != std::string_view::npos )
         {
-            cur = ls;   // `// note` between two attributes: read past it; `top` moves only with the next attribute
+            cur = note;   // a block comment's lines counted against the limit as they were read: at it, the loop ends below
             continue;
         }
         if( startsComment( t ) && codeAfterComments( t, form ) )
@@ -510,10 +564,10 @@ inline DecoratorRun decoratorRunVia( const std::string& src, std::size_t defStar
         {
             return run;   // code, not the last line of an attribute
         }
-        group = { .end = cur, .balance = code.balance };
+        group = { .end = cur, .balance = code.balance, .unsure = code.unclosed };
         cur   = ls;
     }
-    run.cut = guard == kMaxDecoratorLines && cur > 0 && mayHideDoc();   // the line budget ran out with lines still above
+    run.cut = guard >= kMaxDecoratorLines && cur > 0 && mayHideDoc();   // the line budget ran out with lines still above
     return run;
 }
 
