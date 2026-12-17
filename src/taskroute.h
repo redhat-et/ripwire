@@ -1016,12 +1016,6 @@ inline std::optional<RouteChoice> instrumentedTaskChoice( std::string_view task,
     return std::nullopt;
 }
 
-// High-confidence additions that need more than the generic phrase scorer, kept out of classify so the
-// central routing ladder stays readable as instrumented intents grow.
-// The three "where did this value come from" surfaces — --slice=@FILE:LINE (a named location),
-// --uses=SYM (writer-attribution wording), --slice=SYM[:VAR] (data-flow wording) — extracted out of
-// directTaskChoice the same way instrumentedTaskChoice is above it, so the central ladder stays readable
-// as intents grow.
 // Route a named FILE:LINE seed to --slice=@FILE:LINE where --slice serves the extension, or to --at=FILE:LINE
 // for Zig (which has no slice family yet so recommending --slice would fail).
 inline std::string atLineCommand( const std::string& root, std::string_view fileLine )
@@ -1035,6 +1029,12 @@ inline std::string atLineCommand( const std::string& root, std::string_view file
     return commandWithValue( root, "--slice=", "@" + std::string( fileLine ) );
 }
 
+// High-confidence additions that need more than the generic phrase scorer, kept out of classify so the
+// central routing ladder stays readable as instrumented intents grow.
+// The three "where did this value come from" surfaces — --slice=@FILE:LINE (a named location),
+// --uses=SYM (writer-attribution wording), --slice=SYM[:VAR] (data-flow wording) — extracted out of
+// directTaskChoice the same way instrumentedTaskChoice is above it, so the central ladder stays readable
+// as intents grow.
 inline std::optional<RouteChoice> flowTaskChoice( std::string_view task, std::string_view lower,
                                                   const std::string& root, const std::vector<std::string>& symbols )
 {
