@@ -25,6 +25,8 @@
 #   (14) a long call above a def is code, so the limit hides no doc there: it counts in no_comment=, not decorator_cut=
 #   (15) CodeRabbit round 2: nested Rust block comments, Rust raw strings, `@$name`, Dart `@A<T>()`, a code line between block
 #        comments, and --clones over a line of 200000 decorators (a loop, not a recursion: no stack overflow)
+#   (16) CodeRabbit #1062: `@(expr)`, blanks before a decorator's arguments, code after a `*/` (a Rust nested close is not), an
+#        oversized attribute line is a cut scan
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -458,6 +460,77 @@ done
 deep="$( "$BIN" "$T/deep" --clones --no-cache 2>"$T/err" )"; deeprc=$?
 if [ "$deeprc" -eq 0 ]; then ok "(15) --clones over a line of 200000 decorators: exit 0"; else bad "(15) --clones exit $deeprc over a line of 200000 decorators"; fi
 has   "(15) and it finds the clone pair under those lines"          '<clones [^>]* groups="1"'   "$deep"
+
+# (16) CodeRabbit #1062, round 3. `@(expr)` is a TypeScript decorator; blanks may separate a decorator's name (or Dart type
+# arguments) from its argument list; a line that closes a block comment and then holds code is code (its comment is that
+# item's), while a standalone `*/` and a Rust nested comment's inner close are not; an oversized attribute line directly above
+# a def is a cut scan (decorator_cut=), an oversized code line is not. Premise: every row the arms look for must be listed.
+mkdir -p "$T/cr3"
+cat > "$T/cr3/cr3.ts" <<'EOF3'
+/** Doc of ParenDec. */
+@(memo)
+export class ParenDec {
+  width = 1;
+}
+
+/** Doc of SpacedDec. */
+@Component ({ selector: 'x' })
+export class SpacedDec {
+  width = 1;
+}
+
+export class SpacedHolder {
+  /** Not the doc of afterSpacedProperty. */
+  @Input () caption: string;
+  afterSpacedProperty() { return 1; }
+}
+EOF3
+cat > "$T/cr3/cr3.dart" <<'EOF3'
+class SpacedHost {
+  /// Doc of spacedGeneric.
+  @Annotation<String> ('x')
+  int spacedGeneric( int a ) {
+    return a;
+  }
+}
+EOF3
+cat > "$T/cr3/cr3.rs" <<'EOF3'
+/* Documentation for CLOSE_X
+ */ const CLOSE_X: u32 = 1;
+#[inline]
+pub fn close_target() -> u32 {
+    CLOSE_X
+}
+
+/* outer note /* inner
+ */ still the outer note */
+#[inline]
+pub fn nested_close_target() -> u32 {
+    2
+}
+EOF3
+cr3="$( "$BIN" "$T/cr3" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' )"
+for n in ParenDec SpacedDec spacedGeneric; do
+  has "(16) $n shows its doc" "n=\"([^\"]*\\.)?$n\"[^>]*><doc>Doc of $n" "$cr3"
+done
+for n in afterSpacedProperty close_target nested_close_target; do
+  has "(16) $n is listed" "n=\"([^\"]*\\.)?$n\"" "$cr3"
+done
+hasnt "(16) a decorated property with a spaced argument list gives no doc to the method below" 'n="([^"]*\.)?afterSpacedProperty"[^>]*><doc>' "$cr3"
+hasnt "(16) code after a block-comment close ends the run: no doc from CLOSE_X"                   'n="close_target"[^>]*><doc>'                     "$cr3"
+has   "(16) a nested comment's inner close is still comment: the outer comment is read"          'n="nested_close_target"[^>]*><doc>[^<]*still the outer note' "$cr3"
+
+wide="$( printf 'w%.0s' $( seq 1 600 ) )"
+mkdir -p "$T/bigattr" "$T/bigcode"
+printf '/// Doc of big_attr.\n#[doc = "%s"]\npub fn big_attr() -> u32 {\n    let width = 3;\n    width + 1\n}\n' "$wide" > "$T/bigattr/a.rs"
+printf '/// Doc of the wide constant.\nconst WIDE: &str = "%s";\npub fn big_code() -> u32 {\n    let width = 3;\n    width + 1\n}\n' "$wide" > "$T/bigcode/a.rs"
+ba="$( "$BIN" "$T/bigattr" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
+bc="$( "$BIN" "$T/bigcode" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
+has   "(16) premise: the oversized-attribute fixture is scanned"          '<comment_coherence '                       "$ba"
+has   "(16) an oversized attribute line above a def is a cut scan"         '<comment_coherence [^>]*decorator_cut="1"' "$ba"
+has   "(16) and not counted as no comment"                                 '<comment_coherence [^>]*no_comment="0"'   "$ba"
+has   "(16) an oversized code line above a def still counts as no comment" '<comment_coherence [^>]*no_comment="1"'   "$bc"
+hasnt "(16) and not as a cut scan"                                         '<comment_coherence [^>]*decorator_cut='   "$bc"
 
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi

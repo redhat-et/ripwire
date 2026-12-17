@@ -18,7 +18,7 @@
 // doc, so the run stops below it.
 
 #include "langfacts.h"         // DecoratorForm
-#include "lintrules.h"         // lintdetail::trim — the one line trim
+#include "lintrules.h"         // lintdetail::trim, indentOf — the one line trim and blank run
 #include "infra/namesplit.h"   // namesplit::isIdentStart — an attribute name's first byte
 
 #include <algorithm>
@@ -206,8 +206,14 @@ inline LineCode lineCodeOf( std::string_view t, DecoratorForm form ) noexcept
     return code;
 }
 
-// `@Annotation<T>( .. )` (Dart, TypeScript): the byte past a type-argument list at `at` when an argument list follows it, so the
-// bracket group starts there; `at` otherwise.
+// The first byte at or past `at` that is no blank: TypeScript and Dart allow blanks between a decorator's name and its arguments.
+inline std::size_t pastBlanks( std::string_view t, std::size_t at ) noexcept
+{
+    return at + lintdetail::indentOf( t.substr( at ) );
+}
+
+// `@Annotation<T>( .. )` (Dart, TypeScript; `@Annotation<T> ( .. )` too): the byte where the argument list opens when one follows
+// a type-argument list at `at`, so the bracket group starts there; `at` otherwise.
 inline std::size_t pastTypeArguments( std::string_view t, std::size_t at ) noexcept
 {
     int depth = 0;
@@ -216,7 +222,8 @@ inline std::size_t pastTypeArguments( std::string_view t, std::size_t at ) noexc
         depth += t[ k ] == '<' ? 1 : ( t[ k ] == '>' ? -1 : 0 );
         if( depth <= 0 )
         {
-            return depth == 0 && k > at && k + 1 < t.size() && t[ k + 1 ] == '(' ? k + 1 : at;
+            const std::size_t open = pastBlanks( t, k + 1 );
+            return depth == 0 && k > at && open < t.size() && t[ open ] == '(' ? open : at;
         }
     }
     return at;
@@ -233,6 +240,10 @@ inline std::size_t decoratorNameEnd( std::string_view t, DecoratorForm form ) no
     {
         case DecoratorForm::AtSigil:
         {
+            if( t.size() > 1 && t[ 0 ] == '@' && t[ 1 ] == '(' )
+            {
+                return 1;   // TypeScript `@(expr)`: a parenthesized decorator expression, its bracket group at once
+            }
             at = t.size() > 1 && t[ 0 ] == '@' && ( namesplit::isIdentStart( t[ 1 ] ) || t[ 1 ] == '$' ) ? 2 : 0;
             while( at != 0 && at < t.size() && isPathByte( t[ at ] ) )
             {
@@ -257,6 +268,18 @@ inline std::size_t decoratorNameEnd( std::string_view t, DecoratorForm form ) no
     return 0;
 }
 
+// A C#-style `[Name`: the Bracket form's attribute, which has no name before its bracket.
+inline bool opensBracketAttribute( std::string_view t, DecoratorForm form ) noexcept
+{
+    return form == DecoratorForm::Bracket && t.size() > 2 && t[ 0 ] == '[' && namesplit::isIdentStart( t[ 1 ] );
+}
+
+// Whether the trimmed text `t` starts an attribute of `form`.
+inline bool startsAttribute( std::string_view t, DecoratorForm form ) noexcept
+{
+    return opensBracketAttribute( t, form ) || decoratorNameEnd( t, form ) != 0;
+}
+
 // The shape of the trimmed text `t` in the language's own attribute form: one line, or the lines from the one that opens an
 // attribute down to the definition. Whole then says every byte of it is an attribute or a comment.
 // One attribute after another is a loop, not a recursion: a line of many attributes costs no stack.
@@ -264,14 +287,16 @@ inline LineShape decoratorShape( std::string_view t, DecoratorForm form ) noexce
 {
     for( bool first = true;; first = false )
     {
-        const bool  isBracket = form == DecoratorForm::Bracket && t.size() > 2 && t[ 0 ] == '[' && namesplit::isIdentStart( t[ 1 ] );
+        const bool  isBracket = opensBracketAttribute( t, form );
         std::size_t at        = decoratorNameEnd( t, form );
         if( at == 0 && !isBracket )
         {
             return first ? LineShape::NotDecorator : LineShape::Leads;   // after an attribute, text that is no attribute is code
         }
-        if( at < t.size() && ( t[ at ] == '(' || t[ at ] == '[' ) )   // else a bare name: `@property`, `@Injectable @Other`, `@override int x()`
+        const std::size_t open = pastBlanks( t, at );   // `@dec ()` is `@dec()`
+        if( open < t.size() && ( t[ open ] == '(' || t[ open ] == '[' ) )   // else a bare name: `@property`, `@Injectable @Other`, `@override int x()`
         {
+            at = open;
             int  depth  = 0;
             bool closed = false;
             for( ; at < t.size() && !closed; ++at )
@@ -304,12 +329,47 @@ inline LineShape decoratorShape( std::string_view t, DecoratorForm form ) noexce
     }
 }
 
-// A line that opens with block comments and then holds code: `/* before */ const LIMIT: u32 = 1;`.
+// A line that starts with `*/`, closing a block comment opened above, and then holds code: ` */ const X: u32 = 1;`. A bare `*/`
+// (the end of the doc above) holds none. In Rust, whose block comments nest, the `*/` may close an inner comment only: a later
+// `*/` outside any comment on the line closes the outer one, so the text before it is still comment, and so is the line.
+inline bool codeAfterCommentClose( std::string_view t, DecoratorForm form ) noexcept
+{
+    const bool nests = form == DecoratorForm::HashBracket;
+    bool       code  = false;
+    for( std::size_t at = 2; at < t.size(); )
+    {
+        if( nests && t.substr( at ).starts_with( "*/" ) )
+        {
+            return false;   // the outer comment closes here: what came before was inside it
+        }
+        const std::size_t past = pastQuoted( t, at, form );
+        if( past == std::string_view::npos )
+        {
+            return code || t[ at ] != '/';   // a comment that runs on below is no code; a string that does is
+        }
+        if( past != at )
+        {
+            code = code || t[ at ] != '/';   // a string is code, a comment is not
+            at   = past;
+            continue;
+        }
+        code = code || ( t[ at ] != ' ' && t[ at ] != '\t' && t[ at ] != '\r' );
+        ++at;
+    }
+    return code;
+}
+
+// A line that opens with block comments and then holds code: `/* before */ const LIMIT: u32 = 1;`, or that closes one and then
+// holds code (codeAfterCommentClose).
 inline bool codeAfterComments( std::string_view t, DecoratorForm form ) noexcept
 {
+    if( t.starts_with( "*/" ) )
+    {
+        return codeAfterCommentClose( t, form );
+    }
     if( !t.starts_with( "/*" ) )
     {
-        return false;   // `*/` or ` * text`: the end or the inside of a block comment, not code
+        return false;   // ` * text`: the inside of a block comment, not code
     }
     while( t.starts_with( "/*" ) )
     {
@@ -410,7 +470,9 @@ inline DecoratorRun decoratorRunVia( const std::string& src, std::size_t defStar
         const std::size_t ls = lineStartOf( le );
         if( le - ls > kMaxDecoratorLineBytes )
         {
-            run.cut = mayHideDoc();
+            // an oversized line that starts an attribute, directly above the def, may hide the doc above it too; a code line not
+            const std::string_view head = lintdetail::trim( std::string_view( src ).substr( ls, kMaxDecoratorLineBytes ) );
+            run.cut = mayHideDoc() || ( !group.isOpen() && startsAttribute( head, form ) );
             return run;
         }
         const std::string_view t = lintdetail::trim( std::string_view( src ).substr( ls, le - ls ) );
