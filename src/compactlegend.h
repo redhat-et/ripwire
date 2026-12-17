@@ -2127,6 +2127,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // comparison are different claims, so the attribute is present-only and its ABSENCE is the archived tree.
     { "head_basis", "head_basis=identity: the floor is this tree's own snapshot; archived-index-hidden: refused, a tracked path is skip-worktree/assume-unchanged; absent: the archived HEAD tree", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "base_ref", "base_ref=/target_ref=: the two resolved full shas a range compared (committed trees; at= omitted)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },   // also defines target_ref=
+    { "worktree_base", "worktree_base=: the A.. form: the full sha of A, which the working tree (uncommitted edits included) was compared against", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "churn", "churn=unavailable: range form; short-horizon-churn cannot be measured, so its silence is not no churn", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "stale_tree", "stale_tree=1: the working tree is not target_ref's tree (uncommitted edits or HEAD elsewhere): this answers for target_ref, not the files on disk; never gating", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     // from-trace: src/tracelocus.h (frame and skipped rows)

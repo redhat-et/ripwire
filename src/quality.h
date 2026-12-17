@@ -6756,7 +6756,8 @@ public:
 // 31 phantom regressions against zero. The spellings:
 //   ""        the working tree against HEAD   (each verb's bare default)
 //   "REV"     REV against its FIRST PARENT    (the per-commit form)
-//   "A..B"    B against A                     (an explicit range; an EMPTY side means HEAD)
+//   "A..B"    B against A                     (an explicit range; an empty LEFT side means HEAD)
+//   "A.."     the WORKING TREE against A      (#1064: uncommitted edits included, the way the bare form reads them)
 // `A...B` (symmetric difference) is REFUSED rather than quietly read as `A..B`: for a TREE comparison the two
 // spellings mean different things, and guessing which was meant is the substitution this tool does not ship.
 // Every token resolves through gitResolveCommitSha — which requires a bare object NAME — before it reaches
@@ -6792,6 +6793,28 @@ inline std::string noParentReason( const std::string& root, const std::string& s
     return "that commit has no parent — a root commit has no earlier tree to be a delta against";
 }
 
+// `A..` — a range whose LEFT side is given and whose right side is empty: its target is the working tree (#1064). A bare `..` is
+// HEAD..HEAD, as before; `..B` is HEAD..B.
+inline bool refSpecTargetsWorkingTree( std::string_view spec ) noexcept
+{
+    return spec.size() > 2 && spec.ends_with( ".." ) && spec.find( ".." ) == spec.size() - 2;
+}
+
+// `A..`: the working tree against A, or BadRev naming A when it does not resolve.
+inline RefSpec resolveWorktreeRefSpec( const std::string& root, std::string_view spec )
+{
+    RefSpec r;
+    const std::string baseRef = std::string( spec.substr( 0, spec.size() - 2 ) );
+    r.targetIsWorkingTree     = true;
+    r.baseSha                 = gitResolveCommitSha( root, baseRef );
+    if( r.baseSha.empty() )
+    {
+        r.status   = RefSpecStatus::BadRev;
+        r.badToken = baseRef;
+    }
+    return r;
+}
+
 inline RefSpec resolveRefSpec( const std::string& root, std::string_view spec )
 {
     RefSpec r;
@@ -6820,6 +6843,11 @@ inline RefSpec resolveRefSpec( const std::string& root, std::string_view spec )
         r.status   = RefSpecStatus::BadRange;
         r.badToken = std::string( spec );
         return r;
+    }
+
+    if( refSpecTargetsWorkingTree( spec ) )
+    {
+        return resolveWorktreeRefSpec( root, spec );
     }
 
     if( const std::size_t sep = spec.find( ".." ); sep != std::string_view::npos )

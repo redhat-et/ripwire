@@ -984,22 +984,11 @@ inline bool rangeTreeIsStale( const std::string& root, const std::string& target
     return headTree != targetTree || !rw::quality::gitOneLine( root, "status --porcelain --ignore-submodules=dirty 2>/dev/null" ).empty();
 }
 
-// Resolve the spec and materialize both sides. Returns an EXIT CODE on any refusal or environment failure
-// (already reported on stderr), or nullopt when `out` is ready to compare. Splitting user error from
-// environment failure is the same line --dmm's handler draws: a revision that does not resolve is a typo the
-// caller can fix, everything else is the machine.
-//
-// qd-memory-degrade — THE LADDER. Full trees first, exactly as before, so a run that fits is the run it always was. A
-// memory-guard stop in either commit's full tree (a soft crawl/parse stop or the hard line), or a projection after the
-// base phase that says the target phase will not fit, releases what was loaded and answers from both commits' changed
-// files instead (loadChangedFiles); exit 5 only when those do not fit or cannot stand in for the trees.
-std::optional<int> loadRefPairDelta( const std::string& root, std::string_view spec, const rw::Config& cfg, RefPairDelta& out )
+// The range forms' refusals: a revision that does not resolve is a typo the caller can fix, everything else is the machine (the
+// line --dmm's handler draws). Exit 1 with its stderr line, or nullopt when `ref` resolved.
+std::optional<int> refSpecRefusal( const std::string& root, std::string_view spec, const rw::quality::RefSpec& ref )
 {
     using namespace rw;
-
-    // QD-BASE-CHILD: the child takes the two commits its parent resolved, and asks git nothing to find them again
-    const BaseChildRole    role = baseChildRole();
-    const quality::RefSpec ref  = role.child ? quality::RefSpec{ quality::RefSpecStatus::Ok, role.baseSha, role.targetSha } : quality::resolveRefSpec( root, spec );
     switch( ref.status )
     {
         case quality::RefSpecStatus::BadRev:
@@ -1027,9 +1016,33 @@ std::optional<int> loadRefPairDelta( const std::string& root, std::string_view s
         case quality::RefSpecStatus::Ok:
             break;
     }
-    // resolveRefSpec only reports Ok for the working-tree form on an EMPTY spec, which the flag table refuses
-    // before it reaches here; the guard is belt-and-braces so a future grammar change cannot silently compare
-    // a materialized tree against a working tree whose keys are spelled against a different root.
+    return std::nullopt;
+}
+
+// Resolve the spec and materialize both sides. Returns an EXIT CODE on any refusal or environment failure
+// (already reported on stderr), or nullopt when `out` is ready to compare. Splitting user error from
+// environment failure is the same line --dmm's handler draws: a revision that does not resolve is a typo the
+// caller can fix, everything else is the machine.
+//
+// qd-memory-degrade — THE LADDER. Full trees first, exactly as before, so a run that fits is the run it always was. A
+// memory-guard stop in either commit's full tree (a soft crawl/parse stop or the hard line), or a projection after the
+// base phase that says the target phase will not fit, releases what was loaded and answers from both commits' changed
+// files instead (loadChangedFiles); exit 5 only when those do not fit or cannot stand in for the trees.
+std::optional<int> loadRefPairDelta( const std::string& root, std::string_view spec, const rw::Config& cfg, RefPairDelta& out )
+{
+    using namespace rw;
+
+    // QD-BASE-CHILD: the child takes the two commits its parent resolved, and asks git nothing to find them again
+    const BaseChildRole    role = baseChildRole();
+    const quality::RefSpec ref  = role.child ? quality::RefSpec{ quality::RefSpecStatus::Ok, role.baseSha, role.targetSha } : quality::resolveRefSpec( root, spec );
+    if( const std::optional<int> refused = refSpecRefusal( root, spec, ref ) )
+    {
+        return refused;
+    }
+    // resolveRefSpec reports Ok for a working-tree target only on an EMPTY spec, which the flag table refuses, or on A..,
+    // which resolveDeltaBasis sends to the working-tree floor (worktreeRangeBasis) before this; the guard is belt-and-braces so
+    // a future grammar change cannot silently compare a materialized tree against a working tree whose keys are spelled
+    // against a different root.
     if( ref.targetIsWorkingTree || ref.baseSha.empty() || ref.targetSha.empty() )
     {
         rw::emitRaw( stderr, "ripwire: --quality-delta needs TWO commits (A..B); use the bare --quality-delta for the working tree\n" );
@@ -1154,6 +1167,66 @@ void refPairBasis( const rw::Config& cfg, const std::string& root, RefPairDelta&
     out.notes = std::move( notes );
 }
 
+// The WORKING-TREE floors' comparison, once out.baseSel holds the floor: the judged tree is the working tree (d.ing, d.g),
+// `floorRef` the commit the floor was taken at (HEAD, or A in the A.. form) and `renameSpan` the range its rename record
+// is read over ("" = the uncommitted renames plus the window, as the bare form always read it).
+void worktreeDelta( const MainDispatch& d, const RefPairDelta& refs, DeltaBasis& out, const std::string& floorRef, const std::string& renameSpan )
+{
+    using namespace rw;
+    const Config&      cfg  = d.cfg;
+    const std::string& root = d.root;
+    // R1 IDENTITY — heal both sidecars into the current tree's identity BEFORE the delta is taken against
+    // them. One root here: the judged tree and the git record are the same directory in this form.
+    out.acks    = quality::readAckRecords( quality::acksPath( root ), out.acksBadLines );
+    out.healing = quality::healIdentity( out.baseSel.snapshot, out.acks, d.ing, d.g,
+                                         std::string( cfg.rootPath ), root, cfg.qualityAck, renameSpan );
+    const std::string     ratchetRoot( cfg.rootPath );
+    quality::DeltaSources sources;
+    sources.bestSince  = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::tangleBestSince( ratchetRoot, "HEAD", relPaths ); };
+    sources.baseBodies = [ ratchetRoot, floorRef ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( ratchetRoot, floorRef, relPaths ); };   // QD-SHRINK-PAIR
+    auto [ regs, notes ] = quality::computeDelta( d.ing, d.g, out.baseSel.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes,
+                                                  quality::KindScope{ refs.kinds, nullptr, /*cloneIdioms=*/true }, sources, &out.facts );
+    out.regs  = std::move( regs );
+    out.notes = std::move( notes );
+    // hwh-fix4 (N1): against a pinned sidecar the rename record re-files baseline rows; refused on a partial clone, it is unread history
+    out.notes.historyUnread.renames = out.healing.renames.refusedPartial && out.baseSel.marker == std::string_view( "sidecar" );
+}
+
+// #1064 — --quality-delta=A..: the WORKING TREE against commit A, uncommitted edits included, so a multi-commit branch is
+// checked before its next commit instead of commit → check → amend. The floor is A's snapshot, scored exactly as the range
+// form scores its base (scoreBaseCommit: the qbase cache, else an in-process build); the judged side is the working tree the
+// bare form judges. No sidecar is read, written or deleted. Its rename record is the committed range A..HEAD (a rename still
+// uncommitted is followed by body content alone). A memory stop in A's tree refuses (exit 5): this form has no changed-files
+// answer to fall back to.
+std::optional<int> worktreeRangeBasis( const MainDispatch& d, RefPairDelta& refs, DeltaBasis& out )
+{
+    using namespace rw;
+    const Config&          cfg = d.cfg;
+    const quality::RefSpec ref = quality::resolveRefSpec( d.root, cfg.qualityDeltaRange );
+    if( const std::optional<int> refused = refSpecRefusal( d.root, cfg.qualityDeltaRange, ref ) )
+    {
+        return refused;
+    }
+    refs.baseSha = ref.baseSha;
+    refs.kinds   = refs.selected;
+    if( const std::optional<int> failed = scoreBaseCommit( d.root, ref.baseSha, cfg, refs ) )
+    {
+        return failed;
+    }
+    if( refs.stop.stopped )
+    {
+        return refPairStopRefusal( refs.stop, refs, "the A.. form reads the base commit whole" );
+    }
+    out.baseSel.snapshot = std::move( refs.baseSnapshot );
+    out.baseSel.marker   = "worktree-range";
+    out.deltaRoot        = std::string( cfg.rootPath );
+    // Its own name, not base_ref=/target_ref=: those say two COMMITTED trees with at= omitted, and this answer has at=.
+    refs.attrs     = " worktree_base=\"" + ref.baseSha + "\"";
+    refs.jsonAttrs = ",\"worktree_base\":\"" + ref.baseSha + "\"";
+    worktreeDelta( d, refs, out, ref.baseSha, ref.baseSha + "..HEAD" );
+    return std::nullopt;
+}
+
 // Returns an EXIT CODE when there is nothing to compare against (already reported), nullopt when `out` holds
 // a usable comparison. `refs` is the CALLER's because it owns the materialized trees' teardown, and those
 // trees must outlive every read of `out.regs`.
@@ -1165,6 +1238,11 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
     const Config&       cfg  = d.cfg;
     const std::string&  root = d.root;
 
+    // ── #1064: A.. — the working tree against commit A ─────────────────────────────────────────────────
+    if( quality::refSpecTargetsWorkingTree( cfg.qualityDeltaRange ) )
+    {
+        return worktreeRangeBasis( d, refs, out );
+    }
     // ── the REF-PAIR floor: two COMMITTED trees, neither of them the working tree ─────────────────────────
     if( !cfg.qualityDeltaRange.empty() )
     {
@@ -1253,21 +1331,7 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
                           baselineFile.c_str() );
         }
     }
-    // R1 IDENTITY — heal both sidecars into the current tree's identity BEFORE the delta is taken against
-    // them. One root here: the judged tree and the git record are the same directory in this form.
-    out.acks    = quality::readAckRecords( quality::acksPath( root ), out.acksBadLines );
-    out.healing = quality::healIdentity( out.baseSel.snapshot, out.acks, d.ing, d.g,
-                                         std::string( cfg.rootPath ), root, cfg.qualityAck );
-    const std::string     ratchetRoot( cfg.rootPath );
-    quality::DeltaSources sources;
-    sources.bestSince  = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::tangleBestSince( ratchetRoot, "HEAD", relPaths ); };
-    sources.baseBodies = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( ratchetRoot, "HEAD", relPaths ); };   // QD-SHRINK-PAIR
-    auto [ regs, notes ] = quality::computeDelta( d.ing, d.g, out.baseSel.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes,
-                                                  quality::KindScope{ refs.kinds, nullptr, /*cloneIdioms=*/true }, sources, &out.facts );
-    out.regs  = std::move( regs );
-    out.notes = std::move( notes );
-    // hwh-fix4 (N1): against a pinned sidecar the rename record re-files baseline rows; refused on a partial clone, it is unread history
-    out.notes.historyUnread.renames = out.healing.renames.refusedPartial && out.baseSel.marker == std::string_view( "sidecar" );
+    worktreeDelta( d, refs, out, "HEAD", {} );
     return std::nullopt;
 }
 
@@ -1275,11 +1339,13 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
 // in the verb because reading git is the verb's job and quality::Scope is a pure value; and it runs BEFORE
 // refuseUnusableScope, so the expanded set is what the "names nothing indexed" test sees.
 //
-// THREE refusals, all of the same shape and for the same reason — under a scope, a silent zero reads as
+// FOUR refusals, all of the same shape and for the same reason — under a scope, a silent zero reads as
 // "you're clean", which is the most dangerous sentence this verb can say.
-std::optional<int> expandScopeDiff( rw::quality::Scope& scope, bool refPair, const rw::IngestResult& judged,
+std::optional<int> expandScopeDiff( rw::quality::Scope& scope, std::string_view range, const rw::IngestResult& judged,
                                     const std::string& root, std::string_view deltaRoot, std::size_t& diffFileCount )
 {
+    const bool worktreeRange = rw::quality::refSpecTargetsWorkingTree( range );   // #1064: A.. judges the working tree against A
+    const bool refPair       = !range.empty() && !worktreeRange;
     if( !rw::quality::scopeUsesDiffToken( scope ) || !rw::quality::scopeSpecIsSpellable( scope.spec ) )
     {
         return std::nullopt;   // not our token, or a spec refuseUnusableScope is about to refuse anyway
@@ -1291,6 +1357,13 @@ std::optional<int> expandScopeDiff( rw::quality::Scope& scope, bool refPair, con
         // than the one being judged.
         rw::emitRaw( stderr, "ripwire: --scope=diff scopes to the WORKING TREE's changes, but --quality-delta=A..B compares two COMMITTED trees —\n"
                               "  spell the scope as paths there (e.g. --scope=src/quality.h), or drop the range to measure the working tree\n" );
+        return 1;
+    }
+    if( worktreeRange )
+    {
+        // #1064: the token is the changes against HEAD, and A.. compares against A — the commits between would fall out of scope.
+        rw::emitRaw( stderr, "ripwire: --scope=diff scopes to the working tree's changes against HEAD, but --quality-delta=A.. compares against A —\n"
+                              "  spell the scope as paths there (e.g. --scope=src/quality.h)\n" );
         return 1;
     }
     std::vector<char> changed( judged.files.size(), 0 );
@@ -1660,6 +1733,10 @@ inline constexpr const char* kQdBaseRefPair =
     "that one kind, short-horizon-churn, cannot be measured at all in that form: it needs git "
     "history at the tree being judged, and both trees are materialized OUT of the repo into temp dirs. Its "
     "silence in such a report is not evidence that nothing churned. ";
+// #1064 — the A.. form: the working tree against a named commit.
+inline constexpr const char* kQdBaseWorktreeRange =
+    "baseline=\"worktree-range\" means the verb was given A.. (a range with no right side): the WORKING TREE, uncommitted edits "
+    "included, was compared against commit A, whose full sha is worktree_base=. No sidecar was read, written or deleted. ";
 // D3 QD-STALE-HEADER — emitted ONLY when stale_tree= is on the root (a range answer whose target is not the tree on disk).
 inline constexpr const char* kQdStaleTreeLegend =
     "stale_tree=\"1\" means the working tree is NOT target_ref's tree: it has uncommitted edits or untracked files, or HEAD "
@@ -2338,6 +2415,7 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     // the git-HEAD sentence — what every non-sidecar, non-ref-pair marker degrades to.
     if     ( p.marker == "sidecar"                          ) { std::fputs( kQdBaseSidecar,     out ); }
     else if( p.marker == "ref-pair"                         ) { std::fputs( kQdBaseRefPair,     out ); }
+    else if( p.marker == "worktree-range"                   ) { std::fputs( kQdBaseWorktreeRange, out ); }
     else if( p.marker == "git-HEAD (stale sidecar removed)" ) { std::fputs( kQdBaseHeadRemoved, out ); }
     else if( p.marker == "git-HEAD (stale sidecar ignored)" ) { std::fputs( kQdBaseHeadIgnored, out ); }
     else if( p.marker == "git-HEAD (sidecar unreadable)"     ) { std::fputs( kQdBaseHeadUnreadable, out ); }
@@ -3794,7 +3872,9 @@ std::optional<QdStaleFold> qdStaleFold( const QdReport& rep )
     // A range replay names the two commits this answer compared (CR721), not the symbolic range: HEAD~1..HEAD followed after
     // HEAD moved would compare another pair. It carries the --quality-kinds selector too, so the replay lists the stale acks
     // of the kinds this answer counted and no others, in either form.
-    std::string replay = c.refPair ? "--quality-delta=" + c.refs.baseSha + ".." + c.refs.targetSha : std::string( "--quality-delta" );
+    std::string replay = c.refPair                         ? "--quality-delta=" + c.refs.baseSha + ".." + c.refs.targetSha
+                       : !c.cfg.qualityDeltaRange.empty() ? "--quality-delta=" + c.refs.baseSha + ".."   // #1064: the A.. form, A resolved
+                                                          : std::string( "--quality-delta" );
     if( !c.cfg.qualityKinds.empty() )
     {
         replay += " " + rw::nextFlag( "--quality-kinds=", c.cfg.qualityKinds );
@@ -4203,13 +4283,14 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     {
         return refused;
     }
-    const bool          refPair     = !cfg.qualityDeltaRange.empty();
-    const IngestResult& judgedIndex = refPair ? refs.target().ing : d.ing;   // the JUDGED tree's index: tree B in the range form
+    const bool          worktreeRange = quality::refSpecTargetsWorkingTree( cfg.qualityDeltaRange );   // #1064: A.. judges the working tree
+    const bool          refPair       = !cfg.qualityDeltaRange.empty() && !worktreeRange;
+    const IngestResult& judgedIndex   = refPair ? refs.target().ing : d.ing;   // the JUDGED tree's index: tree B in the range form
 
     // ── P1 SCOPE — the OWNERSHIP partition for a working tree with several writers in it ─────────────
     quality::Scope scope         = quality::parseScope( cfg.qualityScope );
     std::size_t    diffFileCount = 0;   // P1.2: 0 = the reserved diff token was not used
-    if( const std::optional<int> refused = expandScopeDiff( scope, refPair, judgedIndex, d.root, basis.deltaRoot, diffFileCount ) )
+    if( const std::optional<int> refused = expandScopeDiff( scope, cfg.qualityDeltaRange, judgedIndex, d.root, basis.deltaRoot, diffFileCount ) )
     {
         return refused;
     }
@@ -4239,9 +4320,11 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
                                                                                       { return quality::computeSnapshot( d.ing, d.g, cfg.rootPath, nullptr, ks, &basis.facts ); } );
     // DEP-DELTA: the manifests the compared pair touched (the working-tree form: HEAD against the files on disk, untracked included),
     // found in the changed-path listing unscanned_langs= reads too, so the facts start no listing child of their own
-    basis.changedPaths = refPair ? quality::rangeChangedPaths( d.root, refs.baseSha, refs.targetSha ) : quality::worktreeChangedListing( d.root, basis.treeIsHead );
+    basis.changedPaths = refPair         ? quality::rangeChangedPaths( d.root, refs.baseSha, refs.targetSha )
+                       : worktreeRange ? crossref::worktreeChangedPaths( d.root, refs.baseSha )   // #1064: the files on disk against A
+                                       : quality::worktreeChangedListing( d.root, basis.treeIsHead );
     basis.deps         = refPair ? quality::dependencyDelta( d.root, basis.changedPaths, refs.baseSha, refs.targetSha, judgedIndex )
-                                 : quality::dependencyDelta( d.root, basis.changedPaths, quality::gitHeadSha( d.root ), {}, judgedIndex );
+                                 : quality::dependencyDelta( d.root, basis.changedPaths, worktreeRange ? refs.baseSha : quality::gitHeadSha( d.root ), {}, judgedIndex );
     const QdComparison comparison{ .cfg = cfg, .root = d.root, .refs = refs, .basis = basis, .scope = scope, .part = part,
                                    .judgedIndex = judgedIndex, .refPair = refPair, .diffFileCount = diffFileCount };
     const QdReport     report = computeQdReport( comparison, std::move( staleAcks ), baselineFile );
@@ -4267,7 +4350,8 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
 std::optional<int> runQualityDeltaRangeBeforeIngest( const rw::Config& cfg, const char* dispatchWinner, const std::string& root,
                                                       const std::vector<rw::WorkspaceRoot>& ws )
 {
-    if( cfg.qualityDeltaRange.empty() || !cfg.pinCensus.empty() || dispatchWinner == nullptr || std::string_view( dispatchWinner ) != "--quality-delta" )
+    if( cfg.qualityDeltaRange.empty() || rw::quality::refSpecTargetsWorkingTree( cfg.qualityDeltaRange ) || !cfg.pinCensus.empty() || dispatchWinner == nullptr
+        || std::string_view( dispatchWinner ) != "--quality-delta" )   // #1064: A.. judges the working tree, so it needs that ingest
     {
         baseChildArgv() = nullptr;   // QD-BASE-CHILD: main() offered its argv for this route only; any other route scores in-process
         return std::nullopt;
