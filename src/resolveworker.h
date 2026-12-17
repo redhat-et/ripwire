@@ -319,6 +319,7 @@ struct ResolveRefs
     // ── the per-language binding tables ─────────────────────────────────────────────────────────────
     const JsImportTables&                                jsImports;
     const PythonImportPins&                              pyImportPins;
+    const RenamedImportPins&                             renamedPins;
     const PythonLexicalScopes&                           pyScopes;
     const FnPtrBindTables&                               fnBinds;
     bool                                                 fnBindActive;
@@ -2166,6 +2167,7 @@ struct ResolveWorker : ResolveRefs
             //             unless the import renamed the binding, in which case the local spelling is private
             //             to this file and any same-name ladder hit is a coincidence.
             bool importPinned = false;   // an ES named import or a Python renamed import decided the site: prov="import"
+            bool overloadSetPinned = false;   // RENAMED-IMPORT-PIN (#487): the import named a whole overload set, which locality must not cut
             // FC3 (T1 class 14): a call through a name WRITTEN in this scope (`Eng = Foo; new Eng()`) is undecided — no edge
             // (unresolved=), like a shadowed import below (jsCallThroughWrittenBinding).
             if( !scipPinned && !jsImports.rebinds.empty() && langFacts( r.lang ).writtenBindingUndecided && jsCallThroughWrittenBinding( jsImports, r ) )
@@ -2182,7 +2184,7 @@ struct ResolveWorker : ResolveRefs
             // class or function other files define too (IMPORT-PROVED-SPLITS, PY-IMPORT-PINS: `Timer( .. )` binds the imported Timer, not
             // every Timer), at module scope or inside the caller's own def.
             if( !scipPinned && !canonical && !narrowed && ( !pyImportPins.empty() || !extVeto.scopedMemberImport.empty() ) && r.role == RefRole::Call && r.recv == RecvKind::None
-                && r.qualifier.empty() && !r.memberCall && r.lang == Lang::Python )
+                && r.qualifier.empty() && !r.memberCall && langFacts( r.lang ).renamedImport == RenamedImport::Python )
             {
                 if( const NodeId pin = pythonRenamedImportPin( ing, pyImportPins, extVeto, externalVeto, byName, r, r.calleeName ); pin != kNoNode )
                 {
@@ -2190,6 +2192,17 @@ struct ResolveWorker : ResolveRefs
                     narrowed     = true;
                     importPinned = true;
                 }
+            }
+            // RENAMED-IMPORT-PIN (#487): `import a.build as make; make()` — the twin for a renamed import whose path names a container the
+            // tree declares (renamedImportPin says when it decides). A local or parameter of the alias in the caller binds the call first.
+            if( !scipPinned && !canonical && !narrowed && !renamedPins.empty() && r.role == RefRole::Call && r.recv == RecvKind::None
+                && r.qualifier.empty() && !r.memberCall && langFacts( r.lang ).renamedImport == RenamedImport::DeclaredContainer
+                && langFacts( r.lang ).renamedImportCallee && !recvEv.isLocalName( r.fromSymbol, r.calleeName ) && !externalVeto.hasLocal( r, r.calleeName )
+                && renamedImportPin( ing, renamedPins, recvEv.types, byName, r, [ & ]( NodeId c ) { return sameRoot( c, r.fileId ); }, cand ) )
+            {
+                narrowed          = true;
+                importPinned      = true;
+                overloadSetPinned = true;
             }
             // PY-CLASS-SPRAY: a bare Python call binds what the first binding scope of its chain (LEGB) binds by def / class (pythonScopePinAt)
             if( !scipPinned && !canonical && !narrowed )
@@ -3220,6 +3233,16 @@ struct ResolveWorker : ResolveRefs
                         }
                     }
                 }
+                else if( overloadSetPinned && cand.size() > 1 )
+                {
+                    // RENAMED-IMPORT-PIN (#487): the import named the whole overload set (renamedImportPin), so where the caller sits
+                    // decides none of it: the same-file and same-directory tiers below would keep only the nearer overloads.
+                    const std::uint32_t rdir    = fileDir[ r.fileId ];
+                    const bool          anyFile = std::ranges::any_of( cand, [ & ]( NodeId c ) { return symFileId[ c ] == r.fileId; } );
+                    const bool          anyDir  = std::ranges::any_of( cand, [ & ]( NodeId c ) { return fileDir[ symFileId[ c ] ] == rdir; } );
+                    tier     = cand;
+                    tierConf = anyFile ? 1.0f : anyDir ? 0.5f : 0.2f;
+                }
                 else
                 {
                     if( candMemo != nullptr && candMemo->sortedByFile )
@@ -3402,7 +3425,7 @@ struct ResolveWorker : ResolveRefs
             // Issue #74: a proven `Type::method` receiver is excluded on the same ground — the type receiver
             // names the target outright, so the caller's own scope is anti-evidence. Two same-named classes both
             // declaring the member is a genuine split (the shape Rule 2c also keeps whole), not a locality race.
-            if( !scipPinned && !bindingPinned && r.lang != Lang::Elixir && tier.size() > 1 && !ing.symbols[ r.fromSymbol ].scope.empty()
+            if( !scipPinned && !bindingPinned && !overloadSetPinned && r.lang != Lang::Elixir && tier.size() > 1 && !ing.symbols[ r.fromSymbol ].scope.empty()
              && r.recv != RecvKind::FieldOfThis && r.recv != RecvKind::FieldOfVar && r.recv != RecvKind::SuperObj && !identityClaim
              && !methodSetAll   // GO-DISPATCH: every implementor runs for some receiver, the caller's neighbour no likelier than another
              && !isJsTsLitRecv( r.recv ) && r.recv != RecvKind::JavaTypeCandidate && !nameOnly   // FE-B: a name-only call keeps every candidate
