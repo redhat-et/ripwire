@@ -1714,7 +1714,7 @@ inline std::string_view finalTypeSegment( TSNode typeNode, std::string_view src 
 // Slice 9a: the enclosing-scope walker as ROWS. A row names a scope-owner node kind, how the owner's name is read, and
 // which definitions under it the owner scopes. The kinds are grammar spellings, and a kind another grammar also spells
 // would silently scope that grammar too; so only the grammars whose owner kinds collide with no other routed grammar sit
-// here (C++, Python, Go — see kDefScopeWalkerOfLang). Rust, Kotlin and Ruby keep their own walkers for the reasons in
+// here (C++, Python, Go — see LangFacts::defScopeWalker). Rust, Kotlin and Ruby keep their own walkers for the reasons in
 // the notes above each (Kotlin's and Ruby's kinds collide with Java/Swift/TS/JS; Rust's impl/trait/mod reading differs).
 enum class ScopeNameRead : std::uint8_t
 {
@@ -1858,28 +1858,10 @@ inline std::string protoEnclosingScopeOf( TSNode nameNode, std::string_view src 
     return {};
 }
 
-// Which walker gives a definition its scope at capture (ingest_sidecap.h captureTagsFacts), one row per language. None =
-// the language has no row here: C++ (an out-of-line qualifier comes first, then this walker), Ruby, Elixir and the JS/TS
-// built-in prototype methods keep their own arms there; every other language records no scope.
-enum class DefScopeWalker : std::uint8_t { None, Shared, Rust, Kotlin, Proto };
-inline constexpr std::array<DefScopeWalker, kLangCount> kDefScopeWalkerOfLang = []
-{
-    std::array<DefScopeWalker, kLangCount> table {};   // value-initialised: every language None unless routed below
-    table[ static_cast<std::size_t>( Lang::Python ) ] = DefScopeWalker::Shared;   // P2-D Rule 1: `self.m()` narrows to Class::m
-    table[ static_cast<std::size_t>( Lang::Go ) ]     = DefScopeWalker::Shared;   // a method's receiver type, an interface's members
-    table[ static_cast<std::size_t>( Lang::Rust ) ]   = DefScopeWalker::Rust;     // H4: `impl Widget { fn new() }` → "Widget"
-    // Kotlin: enclosing class/object/companion object → the same Rule-1 narrowing; ALSO what keeps two classes'
-    // same-named methods from colliding under the Kotlin<->Java langCompatible bridge (graph.h) — an unqualified
-    // name-only match is exactly the false-candidate risk that bridge's own comment names.
-    table[ static_cast<std::size_t>( Lang::Kotlin ) ] = DefScopeWalker::Kotlin;
-    table[ static_cast<std::size_t>( Lang::Proto ) ]  = DefScopeWalker::Proto;    // a nested message's, enum value's or rpc's owner
-    return table;
-}();
-
 // The scope the language's walker gives the definition named by `nameNode`; "" for a language with no row.
 inline std::string defScopeOf( Lang lang, TSNode nameNode, std::string_view src )
 {
-    switch( enumTableAt( kDefScopeWalkerOfLang, lang, DefScopeWalker::None ) )
+    switch( langFacts( lang ).defScopeWalker )
     {
     case DefScopeWalker::Shared: return enclosingScopeOf( nameNode, src );
     case DefScopeWalker::Rust:   return rustEnclosingScopeOf( nameNode, src, /*includeModules=*/true );

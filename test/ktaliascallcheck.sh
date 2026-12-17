@@ -29,6 +29,11 @@
 #                   with( b ) { make() }                         receiver's member take the call before the import
 #     roots         rootA imports a.build as make; only rootB    name resolution never crosses workspace roots, so rootRun
 #                   declares package a                           reaches nothing there (one root holding both files: it does)
+#     java/         import a.jbuild as mk ; mk()  (a/J.java:      a Java method is never a package-level function: Java records no
+#                   `class J { int jbuild() }`)                  definition scope, so its empty scope proves nothing (control:
+#                                                                a Kotlin top-level a.kbuild in the same package pins)
+#     conflict/     import a.build as make + import d.make       another explicit import binds the alias: no pin, ordinary
+#                   (or + import d.make as make)                 resolution reaches d.make (control: the alias alone pins)
 #   UNCHANGED (pinned at today's split edge over every build: plain imports stay on the ladder)
 #     CPlain.kt     import a.build ; build()
 #     CSame.kt      import a.build as build ; build()            alias equals the name
@@ -119,6 +124,45 @@ if rowsIn "$RT" rootRun "$RT/rootA" "$RT/rootB"; then
     if grep -q 'A.kt:' "$TMP/rootRun"; then no "rootRun reaches a.build in another workspace root"; show rootRun
     else ok "rootRun does not reach a.build across workspace roots"; fi
 fi
+
+# ── 6. (#1063 CR) a Java method never satisfies the package-level pin: Java records no definition scope, so its methods' empty
+#       Symbol::scope proves nothing, and Java has no package-level function. The control (a Kotlin top-level fun in the same
+#       package, same tree) must pin, or the Java arm proves nothing ──
+JV="$TMP/java"; mkdir -p "$JV/a"
+printf 'package a;\n\npublic class J {\n    int jbuild() { return 1; }\n}\n' >"$JV/a/J.java"
+printf 'package a\n\nfun kbuild() = 2\n' >"$JV/a/KA.kt"
+printf 'package kj\n\nimport a.jbuild as mk\n\nfun javaRun() = mk()\n' >"$JV/KJ.kt"
+printf 'package kk\n\nimport a.kbuild as mk2\n\nfun kotlinRun() = mk2()\n' >"$JV/KK.kt"
+if rowsIn "$JV" kotlinRun; then
+    if grep -q 'p="a/KA.kt:3"' "$TMP/kotlinRun" && [ "$( wc -l <"$TMP/kotlinRun" )" -eq 1 ] && ! grep -q 'prov="split"\|via=' "$TMP/kotlinRun"; then
+        ok "control: kotlinRun binds the Kotlin top-level a.kbuild (a/KA.kt:3), proven"
+    else no "control: kotlinRun does not bind a/KA.kt:3 alone, so the Java arm below cannot tell"; show kotlinRun; fi
+fi
+if rowsIn "$JV" javaRun; then
+    if grep -q 'J.java:' "$TMP/javaRun"; then no "javaRun binds the Java instance method J.jbuild as a package-level function"; show javaRun
+    else ok "javaRun does not bind the Java instance method J.jbuild (no package-level evidence)"; fi
+fi
+
+# ── 7. (#1063 CR) another explicit import of the alias name declines the pin: `import d.make` or `import d.make as make` beside
+#       `import a.build as make` leaves the call to ordinary resolution (Kotlin may pick d.make). Control: the alias with no other
+#       binding, in the same tree, still pins ──
+CF="$TMP/conflict"; mkdir -p "$CF"
+cp "$FIX/A.kt" "$CF/A.kt"
+printf 'package d\n\nfun make() = 7\n' >"$CF/D2.kt"
+printf 'package c1\n\nimport a.build as make\nimport d.make\n\nfun conflictRun() = make()\n' >"$CF/C1.kt"
+printf 'package c2\n\nimport d.make as make\nimport a.build as make\n\nfun conflictAsRun() = make()\n' >"$CF/C2.kt"
+printf 'package c3\n\nimport a.build as make\n\nfun keepRun() = make()\n' >"$CF/C3.kt"
+if rowsIn "$CF" keepRun; then
+    if grep -q 'p="A.kt:3"' "$TMP/keepRun" && grep -q 'p="A.kt:5"' "$TMP/keepRun" && [ "$( wc -l <"$TMP/keepRun" )" -eq 2 ] && ! grep -q 'prov="split"\|via=' "$TMP/keepRun"; then
+        ok "control: keepRun (no other binding of make) binds a.build's overloads A.kt:3 and A.kt:5, proven"
+    else no "control: keepRun does not pin a.build, so the conflict arms below cannot tell"; show keepRun; fi
+fi
+for f in conflictRun conflictAsRun; do
+    rowsIn "$CF" "$f" || continue
+    if grep -q 'p="A.kt:' "$TMP/$f"; then no "$f is pinned to a.build although another import binds make"; show "$f"
+    elif grep -q 'p="D2.kt:3"' "$TMP/$f"; then ok "$f declines the pin and ordinary resolution reaches d.make (D2.kt:3)"
+    else no "$f: expected ordinary resolution to reach D2.kt:3"; show "$f"; fi
+done
 
 [ "$fail" -eq 0 ] && echo "ktaliascallcheck: PASS" || echo "ktaliascallcheck: FAIL"
 exit "$fail"

@@ -10130,7 +10130,8 @@ inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImpor
 // RENAMED-IMPORT-PIN (#487): what renamedImportPin reads, for the languages whose renamed import names a declared container
 // (LangFacts::renamedImport == DeclaredContainer). `byAlias`: "<fileId>#alias" → the container and member a TypeImport row with
 // var != typeName names (Kotlin `import a.build as make`: "a" and "build"); two rows that give one alias different targets leave
-// an empty member (poisoned: no decision).
+// an empty member (poisoned: no decision), and so does any other explicit import that binds the alias name (`import d.make`,
+// `import x.make as make`): Kotlin's overload resolution may pick that one, so the rename alone decides nothing.
 struct RenamedImportPins
 {
     struct Target
@@ -10143,22 +10144,25 @@ struct RenamedImportPins
 };
 
 // One pass over the TypeImport rows: only a rename (var != typeName) whose path has a container (`a.build`, not `build`), in a
-// language whose renamed import names a declared container. A plain or `as`-itself import keeps the ladder.
+// language whose renamed import names a declared container. A plain or `as`-itself import keeps the ladder, and poisons a rename
+// to the name it binds.
 inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
 {
-    RenamedImportPins out;
-    std::string       key;
+    RenamedImportPins     out;
+    HashSet<std::string>  otherBinding;   // "<fileId>#name" bound by an explicit import that is not a pinnable rename
+    std::string           key;
     for( const Binding& b : ing.bindings )
     {
-        if( b.kind != LocalBindKind::TypeImport || b.var.empty() || b.var == "*" || b.var == b.typeName || b.fileId >= ing.files.size()
+        if( b.kind != LocalBindKind::TypeImport || b.var.empty() || b.var == "*" || b.fileId >= ing.files.size()
             || langFacts( langOfPath( ing.files[ b.fileId ] ) ).renamedImport != RenamedImport::DeclaredContainer )
         {
             continue;
         }
         const std::string_view path = b.importedName;
         const std::size_t      dot  = path.rfind( '.' );
-        if( dot == std::string_view::npos || dot == 0 || path.substr( dot + 1 ) != std::string_view( b.typeName ) )
+        if( b.var == b.typeName || dot == std::string_view::npos || dot == 0 || path.substr( dot + 1 ) != std::string_view( b.typeName ) )
         {
+            otherBinding.insert( fileNameKey( key, b.fileId, b.var ) );
             continue;
         }
         RenamedImportPins::Target target{ .container = std::string( path.substr( 0, dot ) ), .member = std::string( b.typeName ) };
@@ -10166,6 +10170,13 @@ inline RenamedImportPins buildRenamedImportPins( const IngestResult& ing )
         if( !fresh && ( it->second.container != target.container || it->second.member != target.member ) )
         {
             it->second.member.clear();   // two imports of one alias disagree: no decision
+        }
+    }
+    for( auto& [ alias, target ] : out.byAlias )
+    {
+        if( otherBinding.contains( alias ) )
+        {
+            target.member.clear();   // another explicit import binds the alias too: no decision
         }
     }
     return out;
@@ -10204,7 +10215,8 @@ inline bool aliasBoundBeforeImport( const IngestResult& ing, const CallResultTyp
 // RENAMED-IMPORT-PIN (#487): the definitions a bare call `make()` reaches through `import a.build as make`, appended to `out` (all of
 // them, so overloads stay); false when it does not decide and the ladder runs as before. It keeps the top-level, not function-local
 // definitions named by the import's member whose file declares the import's container (CallResultTypes::filePackage: a Kotlin
-// `package`) in the caller's workspace root (`sameRoot`). It refuses when the container is not declared in the tree (an outside
+// `package`) in the caller's workspace root (`sameRoot`). Top-level is proven only where the language records scopes
+// (LangFacts::defScopeWalker): a Java method's scope is empty too, and Java has no package-level function to import. It refuses when the container is not declared in the tree (an outside
 // import: never an in-tree namesake), when no such definition is left, when two imports of the alias disagree, and when another
 // definition takes the call first (aliasBoundBeforeImport). A local or parameter of the alias in the caller is the caller's to test
 // (the resolve worker reads its local-name tables first); a call written on a receiver (`t.make()`) never comes here (memberCall).
@@ -10229,7 +10241,8 @@ inline bool renamedImportPin( const IngestResult& ing, const RenamedImportPins& 
     for( const NodeId c : members->second )
     {
         const Symbol& s = ing.symbols[ c ];
-        if( s.scope.empty() && s.fnLocal == 0 && s.fileId < types.filePackage.size() && types.filePackage[ s.fileId ] == container && sameRoot( c ) )
+        if( s.scope.empty() && langFacts( s.lang ).defScopeWalker != DefScopeWalker::None && s.fnLocal == 0 && s.fileId < types.filePackage.size()
+            && types.filePackage[ s.fileId ] == container && sameRoot( c ) )
         {
             out.push_back( c );
         }

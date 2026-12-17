@@ -3107,8 +3107,8 @@ inline DefScope definitionScopeOf( const TagsFile& file, const TagsMatch& m, con
         std::string qualifier = qualifierOfDefinition( id.name.node, file.src );
         return DefScope{ qualifier.empty() ? enclosingScopeOf( id.name.node, file.src ) : std::move( qualifier ), cppDefinitionRootsStd( id.name.node, file.src ) };
     }
-    if( enumTableAt( kDefScopeWalkerOfLang, lang, DefScopeWalker::None ) != DefScopeWalker::None )
-    { // Python, Go, Rust, Kotlin: the language's row in ingest_names.h kDefScopeWalkerOfLang
+    if( langFacts( lang ).defScopeWalker != DefScopeWalker::None )
+    { // Python, Go, Rust, Kotlin, Proto: LangFacts::defScopeWalker
         return DefScope{ defScopeOf( lang, id.name.node, file.src ) };
     }
     if( lang == Lang::Elixir )
