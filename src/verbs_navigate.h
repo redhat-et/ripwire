@@ -669,10 +669,10 @@ inline std::string graphQueryNext( const rw::Config& cfg, std::size_t end, std::
 }
 
 // #1027: the reading of the row metrics, owed only by a query that tested one (pageClauses' trailing-space form), so a query with
-// no cx()/ccx()/fanin() filter keeps its legend byte for byte.
+// no cx()/ccx()/fanin() filter keeps its rows and this clause off (its full legend still names ccx among the filters, +4 B).
 inline const char* graphQueryMetricsLegend( std::uint8_t tested ) noexcept
 {
-    return tested != 0 ? "A row carries the metric each filter tested: in= callers for fanin(); on a fn/method, cx= for cx() and ccx= for ccx(). " : "";
+    return tested != 0 ? "A query that ran fanin() prints in= (callers) on every row; cx() or ccx() prints cx= or ccx= on every fn/method row. " : "";
 }
 
 // #1027: a --graph-query row's metrics, only those the query's filters tested (Eval::testedMetrics), so a result can be sorted by

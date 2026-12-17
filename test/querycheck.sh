@@ -73,9 +73,9 @@ else
 fi
 # The full legend's clause rides only a query that tested a metric; the default (compact) legend defines each attribute it shows.
 qf(){ perl -e 'alarm 15; exec @ARGV' "$BIN" "$FIX" --graph-query="$1" --no-cache --legend=full 2>/dev/null; }
-lgPlain="$( qf 'name("hot")' | grep -c 'A row carries the metric' )"; lgCcx="$( qf 'ccx(name("hot"),4)' | grep -c 'A row carries the metric' )"
-cmCcx="$( q 'ccx(name("hot"),4)' | head -1 | grep -c 's ccx=: cognitive' )"; cmCx="$( q 'cx(name("hot"),3)' | head -1 | grep -c 's cx=: cyclomatic' )"
-cmIn="$( q 'fanin(name("hot"),2)' | head -1 | grep -c 's in=: callers' )"; cmPlain="$( q 'name("hot")' | head -1 | grep -cE 's (in|cx|ccx)=: ' )"
+lgPlain="$( qf 'name("hot")' | grep -c 'A query that ran fanin() prints' )"; lgCcx="$( qf 'ccx(name("hot"),4)' | grep -c 'A query that ran fanin() prints' )"
+cmCcx="$( q 'ccx(name("hot"),4)' | head -1 | grep -c 's ccx=: cognitive complexity (fn/method)' )"; cmCx="$( q 'cx(name("hot"),3)' | head -1 | grep -c 's cx=: cyclomatic complexity (fn/method)' )"
+cmIn="$( q 'fanin(name("hot"),2)' | head -1 | grep -c 's in=: callers (fanin() queries)' )"; cmPlain="$( q 'name("hot")' | head -1 | grep -cE 's (in|cx|ccx)=: ' )"
 if [ "$lgPlain" = 0 ] && [ "$lgCcx" = 1 ] && [ "$cmCcx$cmCx$cmIn" = 111 ] && [ "$cmPlain" = 0 ]; then
     ok "metric legend: full clause only on a metric query (plain 0, ccx() 1); compact defines ccx=/cx=/in= where shown, none on a plain query"
 else no "metric legend: full plain=$lgPlain ccx=$lgCcx (want 0 1); compact ccx/cx/in=$cmCcx$cmCx$cmIn (want 111) plain=$cmPlain (want 0)"; fi
