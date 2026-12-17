@@ -5499,10 +5499,10 @@ inline bool batchPagedVerbAsked( const Config& c ) noexcept
 [[nodiscard]] inline const char* rowPagedWholeConflict( const Config& c, std::size_t bytes ) noexcept
 {
     return c.clones ? wholeOnlyRefusal( bytes, c.pageLimit > 0,
-                                        "takes 0 only beside --clones (the whole answer): --clones pages by clone groups — follow the root's next= (--offset=K), or --limit=N",
+                                        "beside --clones: only --page-bytes=0 (the whole answer) is accepted — --clones pages by clone groups; follow the root's next= (--offset=K), or size it with --limit=N",
                                         "=0 (the whole answer) does not combine with --limit=N, --clones' own page size — pass one" )
                     : wholeOnlyRefusal( bytes, c.pageLimit > 0,
-                                        "takes 0 only beside --grep (the whole answer): --grep pages by matches — follow the root's next= (--offset=K), or --limit=N",
+                                        "beside --grep: only --page-bytes=0 (the whole answer) is accepted — --grep pages by matches; follow the root's next= (--offset=K), or size it with --limit=N",
                                         "=0 (the whole answer) does not combine with --limit=N, --grep's own page size — pass one" );
 }
 
@@ -5512,12 +5512,12 @@ inline bool batchPagedVerbAsked( const Config& c ) noexcept
     if( batchPagedVerbAsked( c ) )   // CL1 (batchpage.h): N == 0 alone, and not beside --offset=K, one page of the batch
     {
         return wholeOnlyRefusal( bytes, c.pageOffset > 0,
-                                 "takes 0 only beside --batch (the whole answer): --batch pages by whole <q> sub-answers — follow the root's next= (--offset=K)",
+                                 "beside --batch: only --page-bytes=0 (the whole answer) is accepted — --batch pages by whole <q> sub-answers; follow the root's next= (--offset=K)",
                                  "=0 (the whole answer) does not combine with --offset=K, one page of the batch — pass one" );
     }
     if( lintPagedVerbAsked( c ) )
     {
-        if( bytes != 0 )         { return "takes 0 only beside --lint (the whole answer): --lint pages by findings — follow the root's next= (--offset=K), or --limit=N"; }
+        if( bytes != 0 )         { return "beside --lint: only --page-bytes=0 (the whole answer) is accepted — --lint pages by findings; follow the root's next= (--offset=K), or size it with --limit=N"; }
         if( c.sarif )            { return "=0 does not combine with --sarif, which is never paged"; }
         if( c.pageLimit > 0 )    { return "=0 (the whole answer) does not combine with --limit=N, --lint's own page size — pass one"; }
         return nullptr;
@@ -5526,7 +5526,7 @@ inline bool batchPagedVerbAsked( const Config& c ) noexcept
     {
         return rowPagedWholeConflict( c, bytes );
     }
-    if( bytes != 0 )             { return "takes 0 only beside --expand (the whole answer): --expand pages by body lines — follow a body's next= or unserved_next=, or --pack-budget-bytes=N"; }
+    if( bytes != 0 )             { return "beside --expand: only --page-bytes=0 (the whole answer) is accepted — --expand pages by body lines; follow a body's next= or unserved_next=, or size it with --pack-budget-bytes=N"; }
     if( c.packBudgetExplicit )   { return "=0 (the whole answer) does not combine with --pack-budget-bytes=N, --expand's own size — pass one"; }
     return nullptr;
 }
@@ -5561,7 +5561,10 @@ inline void validatePageBytes( Config& c ) noexcept
     const char* why     = ownUnit ? wholeOnlyConflict( c, bytes ) : pageBytesConflict( c );
     if( why != nullptr )
     {
-        rw::emitTo( stderr, "ripwire: --page-bytes{}{}\n", why[0] == '=' ? "" : " ", why );
+        // #1064: a refused VALUE beside a verb that pages by its own unit names the value given, so "beside --expand" never
+        // reads as "--expand is missing"
+        const std::string_view given = ownUnit && bytes != 0 ? c.pageBytesSpec : std::string_view();
+        rw::emitTo( stderr, "ripwire: --page-bytes{}{}{}{}\n", given.empty() ? "" : "=", given, why[0] == '=' ? "" : " ", why );
         c.ok = false;
         return;
     }
