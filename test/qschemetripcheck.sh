@@ -38,7 +38,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 408 -> 434 (rich 435; the PR's 400, a placeholder
 #   above main's 398 then) with their history comments; an EXTRACTION change (.zig files indexed via Lang::Zig,
 #   queries/zig/tags.scm, vendored tree-sitter-zig 6479aa13). kCacheVersion (64) and kQSnapCacheScheme unchanged;
-#   no manifest function moved. Hash PENDING.
+#   no manifest function moved. Hash 2a76179baa…a97f8b428.
 # 2026-12-16, lane/community-1060-073 (#1060 @thebrownhuman, Python class bases as @reference.base captures, on main 939ac80fb):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 398 -> 408 (rich 409; the PR's 390, a
 #   placeholder above the 400-406 held by #1049, #1033, Train E and swift-params; the landing renumbers) with their history comments.
