@@ -53,6 +53,7 @@
 #include "graph.h"           // resolveAllByNameQualified / edgeIndex
 #include "infra/namesplit.h" // isIdentChar
 #include "infra/sortutil.h"  // equalRange / binarySearch — the house ordered search (searchcallcheck)
+#include "infra/tablelookup.h" // inSet — kGapTableLangs membership
 #include "ingest.h"          // spanTiersOfFiles / spanTierAt / kDefaultMaxFileBytes
 #include "mapinventory.h"    // isInventoryCodeSymbol
 #include "model.h"
@@ -583,10 +584,6 @@ inline bool implicitGo( const Symbol& s )
 // The languages the C8 gap table has a row for (implicitCallKind's switch below). In every other language an implicit or uncaptured
 // call kind goes unseen, so no caller set there is exact, and the callers verb says so even where C1 leaves it ungraded (rankedLanguageFloor).
 inline constexpr std::array<Lang, 8> kGapTableLangs{ Lang::Cpp, Lang::C, Lang::ObjC, Lang::Python, Lang::TypeScript, Lang::JavaScript, Lang::Rust, Lang::Go };
-inline bool gapTableCovers( Lang lang ) noexcept
-{
-    return std::ranges::find( kGapTableLangs, lang ) != kGapTableLangs.end();
-}
 
 // C8: an implicit-call kind. Operators and destructors in any language; a language the gap table has no row for is never exact.
 inline bool implicitCallKind( const IngestResult& ing, const Symbol& s, std::string_view text )
@@ -596,7 +593,7 @@ inline bool implicitCallKind( const IngestResult& ing, const Symbol& s, std::str
     {
         return true;
     }
-    if( !gapTableCovers( s.lang ) )
+    if( !inSet( kGapTableLangs, s.lang ) )
     {
         return true;
     }
@@ -1796,7 +1793,7 @@ inline Grade rankedLanguageFloor( const IngestResult& ing, std::span<const NodeI
 {
     Grade      gr;
     const auto callable  = [ & ]( NodeId id ) { return ReceiverEvidence::callableKind( ing.symbols[id].kind ); };
-    const auto uncovered = [ & ]( NodeId id ) { return !gapTableCovers( ing.symbols[id].lang ); };
+    const auto uncovered = [ & ]( NodeId id ) { return !inSet( kGapTableLangs, ing.symbols[id].lang ); };
     if( matches.empty() || !std::ranges::all_of( matches, callable ) || !std::ranges::any_of( matches, uncovered ) )
     {
         return gr;
