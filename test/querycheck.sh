@@ -88,6 +88,15 @@ if { is "ccx(all,$big)" 0 && is "cx(all,$big)" 0 && is "fanin(all,$big)" 0 && is
 else
     no "threshold past 32 bits wrapped$(is "ccx(all,$big)" 0)$(is "and(kind(all,fn),ccx(all,$big))" 0)"
 fi
+# The threshold parses in 64 bits on every platform (a `long` is 32 bits on native Windows, where 18 digits overflowed the
+# accumulation): 10 and 18 digits keep nothing and exit 0 on the plain and pushdown paths; 19 digits is refused (exit 1).
+d10=9999999999; d18=999999999999999999
+if { is "ccx(all,$d10)" 0 && is "fanin(all,$d18)" 0 && is "and(kind(all,fn),cx(all,$d18))" 0 \
+     && [ "$( ec "ccx(all,$d18)" )" = 0 ] && [ "$( ec "ccx(all,${d18}9)" )" = 1 ] && is 'ccx(all,0)' 9; }; then
+    ok "threshold 10/18 digits keeps nothing, exit 0 (plain + pushdown); 19 digits refused exit 1; threshold 0 keeps all 9"
+else
+    no "64-bit threshold parse wrong: ccx d18 exit=$( ec "ccx(all,$d18)" ) (want 0), 19 digits exit=$( ec "ccx(all,${d18}9)" ) (want 1)"
+fi
 if { is 'fanin(name("hot"),2)' 1 && is 'fanin(name("hot"),3)' 0; }; then ok "filter fanin>=2: hot() has exactly 2 callers"; else no "fanin filter wrong"; fi
 if is 'file(all,"chain")' 4; then ok "filter file~chain: 4 nodes (d1..d4)"; else no "file filter should be 4"; fi
 

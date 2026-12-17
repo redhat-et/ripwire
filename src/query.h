@@ -45,9 +45,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace rw
@@ -286,7 +289,9 @@ struct Eval
         return out;
     }
 
-    long integer()
+    // A threshold is a fixed 64-bit integer on every platform: a `long` is 32 bits on native Windows, where an 18-digit literal
+    // overflowed the accumulation (signed-overflow UB) before keepAtLeast's 64-bit compare ever saw it.
+    std::int64_t integer()
     {
         skipWs();
         const std::size_t start = pos;
@@ -295,8 +300,8 @@ struct Eval
             ++pos;
         }
         if( pos == start ) { fail( "expected an integer" ); return 0; }
-        if( pos - start > 18 ) { fail( "integer too large" ); return 0; }   // 18 digits fits a long; more is signed-overflow UB
-        long v = 0;
+        if( pos - start > 18 ) { fail( "integer too large" ); return 0; }   // 18 digits fits an int64_t; more is signed-overflow UB
+        std::int64_t v = 0;
         for( std::size_t k = start; k < pos; ++k )
         {
             v = v * 10 + ( src[k] - '0' );
@@ -336,7 +341,7 @@ struct Eval
     // cx(), ccx() and fanin(): keep the nodes whose value( id ) is >= n; a negative n keeps every node. The threshold stays 64-bit:
     // narrowed to the metric's 32 bits, ccx(all,4294967296) wrapped to 0 and kept every node instead of none.
     template<typename ValueOf>
-    static std::vector<NodeId> keepAtLeast( std::vector<NodeId> set, long n, ValueOf valueOf )
+    static std::vector<NodeId> keepAtLeast( std::vector<NodeId> set, std::int64_t n, ValueOf valueOf )
     {
         const std::uint64_t thresh = n < 0 ? 0u : static_cast<std::uint64_t>( n );
         set.erase( std::remove_if( set.begin(), set.end(), [ & ]( NodeId id ) { return std::uint64_t( valueOf( id ) ) < thresh; } ), set.end() );
@@ -349,13 +354,13 @@ struct Eval
     // The metrics a filter of this query tested (QueryMetric bits): a row carries just those, since --metrics prints the full set.
     std::uint8_t testedMetrics = 0;
 
-    std::vector<NodeId> filterComplexity( std::vector<NodeId> set, long n, std::uint32_t Symbol::*metric )
+    std::vector<NodeId> filterComplexity( std::vector<NodeId> set, std::int64_t n, std::uint32_t Symbol::*metric )
     {
         testedMetrics |= metric == &Symbol::ccx ? kQueryTestsCcx : kQueryTestsCx;
         return keepAtLeast( std::move( set ), n, [ & ]( NodeId id ) { return ing.symbols[id].*metric; } );
     }
 
-    std::vector<NodeId> filterFanin( std::vector<NodeId> set, long n )
+    std::vector<NodeId> filterFanin( std::vector<NodeId> set, std::int64_t n )
     {
         testedMetrics |= kQueryTestsFanin;
         const auto* ro = g.inEdges.rowOffsets();
@@ -632,6 +637,8 @@ struct Eval
         return ok ? r : std::vector<NodeId>{};
     }
 };
+// The threshold parser is 64-bit on every platform (a `long` is 32 bits on native Windows): 18 digits must never overflow it.
+static_assert( std::is_same_v<decltype( std::declval<Eval&>().integer() ), std::int64_t> );
 
 // C3 — definitions for the two forward-declared pushdown helpers (see the doc comments above `struct Eval`).
 inline bool tryParsePredicateOnAll( Eval& e, std::function<std::vector<NodeId>( std::vector<NodeId> )>& apply )
@@ -656,13 +663,13 @@ inline bool tryParsePredicateOnAll( Eval& e, std::function<std::vector<NodeId>( 
     }
     else if( opName == "cx" || opName == "ccx" )
     {
-        const long n = e.integer();
+        const std::int64_t n = e.integer();
         if( !e.ok ) { return giveUp(); }
         apply = [ &e, n, metric = Eval::complexityField( opName ) ]( std::vector<NodeId> s ) { return e.filterComplexity( std::move( s ), n, metric ); };
     }
     else if( opName == "fanin" )
     {
-        const long n = e.integer();
+        const std::int64_t n = e.integer();
         if( !e.ok ) { return giveUp(); }
         apply = [ &e, n ]( std::vector<NodeId> s ) { return e.filterFanin( std::move( s ), n ); };
     }
