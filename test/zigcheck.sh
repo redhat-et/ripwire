@@ -186,6 +186,11 @@ untouched = only([s for s in metrics.iter("s") if s.get("n") == "untouched"], "u
 assert untouched.get("tested") != "1", untouched.attrib
 print("  PASS  string-named, declaration-bound and anonymous tests set testScope and mark subjects tested")
 
+# Zig spells its short-circuit joins as words: `a and b or a` is two decisions, exactly as `a && b || a` is in C.
+joins = {s.get("n"): s.get("cx") for s in metrics.iter("s") if s.get("n") in ("wordJoins", "noJoins")}
+assert joins == {"wordJoins": "4", "noJoins": "2"}, f"Zig and/or must count in cx like &&/||: {joins}"
+print("  PASS  Zig `and`/`or` joins count in cyclomatic complexity (wordJoins cx=4 beside the join-free control's 2)")
+
 # Live-parse health assertions:
 # - degraded.zig (`const Empty = struct {}`) is recorded by tree-sitter-zig as a zero-width cost identifier
 #   (neither ERROR nor MISSING), so measureFileHealth reports errNodes=0 while afterEmpty still extracts.
