@@ -363,6 +363,33 @@ else
     no "--help-task Zig file:line routing failed"
 fi
 
+# Multi-definition floor (#1058 review): twins.zig defines twinPut in two containers and calls it only as l.twinPut() /
+# r.twinPut(), which STEP 1 does not capture. The zero is a language floor, so the answer must say so exactly as a
+# one-definition zero does (set="floor" with why= naming zero and lang). Control: a Python twin pair, whose language the
+# caller grade has a gap-table row for, still carries no set= (ungraded under C1), byte-for-byte as before.
+"$BIN" "$FIX" --no-cache --callers=twinPut >"$TMP/twins.xml" 2>"$TMP/twins.err"
+PYTWIN="$TMP/pytwin"
+mkdir -p "$PYTWIN" || exit 2
+printf 'class Left:\n    def twin_put(self):\n        return 1\n\n\nclass Right:\n    def twin_put(self):\n        return 2\n' >"$PYTWIN/twins.py"
+"$BIN" "$PYTWIN" --no-cache --callers=twin_put >"$TMP/pytwins.xml" 2>"$TMP/pytwins.err"
+if python3 - "$TMP/twins.xml" "$TMP/pytwins.xml" <<'PY'
+import sys
+from xml.etree import ElementTree as ET
+
+zig = ET.parse(sys.argv[1]).getroot()
+assert zig.tag == "callers" and zig.get("defs") == "2" and zig.get("count") == "0", zig.attrib
+why = set((zig.get("why") or "").split(","))
+assert zig.get("set") == "floor" and {"zero", "lang"} <= why, f"multi-definition Zig zero must disclose its floor: {zig.attrib}"
+py = ET.parse(sys.argv[2]).getroot()
+assert py.tag == "callers" and py.get("defs") == "2" and py.get("count") == "0", py.attrib
+assert py.get("set") is None and py.get("why") is None, f"a gap-table language's multi-definition answer stays ungraded: {py.attrib}"
+PY
+then
+    ok "a two-definition Zig zero says set=floor why=zero,lang; the Python twin control stays ungraded"
+else
+    no "multi-definition floor disclosure: $( head -c 400 "$TMP/twins.xml" ) / $( head -c 300 "$TMP/pytwins.xml" )"
+fi
+
 PATH="$( cd "$( dirname "$BIN" )" && pwd ):$PATH" "$BIN" "$FIX" --doctor >"$TMP/doctor.xml" 2>/dev/null
 if python3 - "$TMP/doctor.xml" <<'PY'
 import sys
