@@ -3182,6 +3182,11 @@ inline std::string grepPatternMeta( std::string_view pat )
     return out;
 }
 
+// #1064: the one-line hint a ZERO-hit literal answer carries when its pattern reads as regex syntax (grepPatternMeta non-empty),
+// on the CLI root (hint=) and the MCP twin ("hint"). Such a zero is not a finding: the stop page's "a further search finds
+// nothing more" is withheld beside it (lookupstop.h grepClause).
+inline constexpr std::string_view kGrepMetaZeroHint = "0 hits as a literal; did you mean --regex?";
+
 // The regex a regex-shaped literal most plausibly meant, for next=: the pattern itself, except that GNU grep's basic
 // alternation `a\|b` (and no bare `|`) becomes `a|b`. "" when the regex verb would refuse it, so next= never names a
 // call the parser rejects.

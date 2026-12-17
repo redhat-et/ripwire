@@ -181,7 +181,8 @@ inline std::size_t eraseAttr( std::string& doc, std::size_t begin, std::size_t e
 }
 [[nodiscard]] inline std::string grepClause( std::string_view /*body*/, std::string_view open )
 {
-    return rw::attrOf( open, "set" ) == "exact" && rw::attrOf( open, "complete" ) == "1" ? std::string( kGrepStop ) : std::string();
+    // #1064: a regex-shaped literal that matched nothing (hint=) is no finding, so it is never told to stop searching
+    return rw::attrOf( open, "set" ) == "exact" && rw::attrOf( open, "complete" ) == "1" && rw::attrOf( open, "hint" ).empty() ? std::string( kGrepStop ) : std::string();
 }
 
 // The open tag of the first `<name ` element in `body`, else empty.

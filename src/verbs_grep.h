@@ -502,6 +502,16 @@ std::string grepMetaAttr( const rw::Config& cfg, std::string_view pat, std::vect
     return rw::textFieldOrEmpty( "pattern_meta", cfg.grepRegex ? std::string_view() : rw::escapeXml( rw::grepPatternMeta( pat ), esc ), /*json=*/false );
 }
 
+// #1064: a LITERAL answer whose pattern reads as regex syntax matched nothing, in the index or off it: the root says hint=.
+bool grepMetaZeroHint( const rw::Config& cfg, std::string_view pat, std::size_t hitCount, const rw::GrepAuxCollection& aux )
+{
+    return !cfg.grepRegex && hitCount == 0 && aux.hits.empty() && !rw::grepPatternMeta( pat ).empty();
+}
+
+// #1064: the full-legend clause for hint=, present only on the answer that carries it (grepMetaZeroHint).
+inline constexpr std::string_view kGrepMetaZeroHintClause =
+    "hint= (a zero-hit literal beside pattern_meta= only) says that in one line, and the answer carries no stop=. ";
+
 // The present-only legend clauses for honest-lex's two attributes (full legend; the compact one leans on the dict).
 // GREP-WHY: the full-legend clause for literal_hits=, present only on the answer that carries it (emitGrepReport).
 inline constexpr std::string_view kGrepLiteralHitsClause =
@@ -1141,6 +1151,7 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     PROFILE_SCOPE_DESCRIBE( "grep/4: window + enrich + emit" );
 
     const std::size_t          hitCount = found.raw.size();
+    const bool                 metaZeroHint = grepMetaZeroHint( cfg, pat, hitCount, aux );   // #1064: hint= on the root, its clause in the legend
     // files= counts the whole COLLECTED set, never the printed page — it is a property of the search, so it
     // must read the same on every page of a walk (it used to be counted over the window's rows).
     std::uint32_t prev = UINT32_MAX;  int filesMatched = 0;
@@ -1394,14 +1405,16 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
                  "{}{}{} -->", encCut.keptFloor ? kGrepEncFloorClause : "", anyCarrierAttr ? kGrepCarrierClause : "", anyCarrierAt ? kGrepCarrierAtClause : "",
                  pageCarriers.skippedAttrs.empty() ? "" : kGrepCarrierSkipClause,
                  encCut.cutRows > 0 ? kGrepEncCutClause : "",   // GREP-SLIM: after the next= sentence (its trailing space), before the page clause
-                 grepHonestLexClause( !grepMetaAttr( cfg, pat, esc ).empty(), !found.occ.empty() ) + std::string( literalZero ? kGrepLiteralHitsClause : std::string_view() ),
+                 grepHonestLexClause( !grepMetaAttr( cfg, pat, esc ).empty(), !found.occ.empty() )
+                     + std::string( metaZeroHint ? kGrepMetaZeroHintClause : std::string_view() ) + std::string( literalZero ? kGrepLiteralHitsClause : std::string_view() ),
                  rw::kPageRaiseCapClause );
     }
     emitGrepHandleLegend( cfg.grepHandles );
     // G3: terms=/scope=/suppressed= — only when AND/NOT was actually given, so a plain --grep answer
     // stays byte-identical to before G3 landed (the "purely additive" rule every ripwire flag follows).
     const std::string termsAttr = grepTermsAttrs( pat, grepTerms, grepScopeVal, termsSuppressed, esc ) + grepMetaAttr( cfg, pat, esc )
-                                + ( literalZero ? " literal_hits=\"0\"" : "" );   // GREP-WHY: this is the regex reading of a zero-hit literal
+                                + ( literalZero ? " literal_hits=\"0\"" : "" )   // GREP-WHY: this is the regex reading of a zero-hit literal
+                                + rw::textFieldOrEmpty( "hint", metaZeroHint ? rw::kGrepMetaZeroHint : std::string_view(), /*json=*/false );
     // G4 (2026-08-15 harvest, report-ugrep §F6): corpus_excluded=/corpus_oversize= — so hits="0" can
     // distinguish "not in this repo" from "in a file the crawl never scanned" (an --exclude= match, or a
     // file past --max-file-size). Absent when zero, matching skippedOversize's own "absent means nothing
