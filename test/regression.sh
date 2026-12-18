@@ -1069,6 +1069,7 @@ for _g in \
     qdtype3oncecheck \
     qdunscannedcheck \
     qdverdictcheck \
+    qdworktreerangecheck \
     qextractionkeycheck \
     qmetricscheck \
     qoriginoraclecheck \

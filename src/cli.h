@@ -1989,9 +1989,11 @@ inline constexpr char kHelpHead[] =
         // R-I: the WAVE-level form. Its own row rather than a bracket on the one above, because the floor it
         // compares against is a different KIND of thing (a commit, not a sidecar or the working tree) and the
         // row above spends eight lines on sidecar staleness that this form never touches.
-        "    --quality-delta=REV|A..B   the same 15-kind report between two committed trees — a whole branch at once\n"
+        "    --quality-delta=REV|A..B   the same 15-kind report between two commits — a whole branch at once (=A..: the working tree vs A)\n"
         "                               the same 15-kind report between two COMMITTED TREES instead of the working tree vs a baseline — the WAVE-level measurement (=A..B = tree B against tree A;\n"
-        "                               =REV = that commit against its FIRST PARENT; an EMPTY side of the range means HEAD). Same grammar --dmm= takes, and A...B is REFUSED rather than read as A..B.\n"
+        "                               =REV = that commit against its FIRST PARENT; an empty LEFT side of the range means HEAD). Same grammar --dmm= takes, and A...B is REFUSED rather than read as A..B.\n"
+        "                               A range with no right side (=A..) is the WORKING TREE against commit A, uncommitted edits included: check a multi-commit branch before\n"
+        "                               its next commit (baseline=\"worktree-range\", worktree_base= the full sha of A, at= present, --scope=diff refused), and --dmm reads that form the same way.\n"
         "                               Use it to measure a whole integration branch at once (--quality-delta=<merge-base>..<head>): per-lane checks each compare against their own baseline and cannot\n"
         "                               see a regression the WAVE introduced. Identical output contract to the bare form — same kinds, gating=\"N\", exit 2, and the same .ripwire_quality_acks ratchet\n"
         "                               (acks are keyed root-relative, so a ledger recorded from working-tree runs applies unchanged). base_ref= and target_ref= disclose the two RESOLVED shas.\n"
@@ -2017,7 +2019,7 @@ inline constexpr char kHelpHead[] =
         "                               prints no super-linear row; its acks are not judged stale. Any other name is refused (exit 1). RIPWIRE_QUALITY_OFF\n"
         "                               takes the same list (the MCP quality_delta tool; there an unknown name is ignored).\n"
         "    --dmm[=REV|A..B]           score a change as ONE number in [0,1], so quality trends across commits\n"
-        "                               the DELTA MAINTAINABILITY MODEL scalar: ONE comparable number in [0,1] for a change, so quality becomes TRENDABLE across commits instead of a per-kind list (di Biase, Rastogi, Bruntink and van Deursen, TechDebt 2019; thresholds and arithmetic from PyDriller's deltamaintainability reference implementation). Bare = the WORKING TREE vs git HEAD (what --quality-delta compares); =REV = that commit vs its FIRST PARENT (the per-commit scalar); =A..B = tree B vs tree A.\n"
+        "                               the DELTA MAINTAINABILITY MODEL scalar: ONE comparable number in [0,1] for a change, so quality becomes TRENDABLE across commits instead of a per-kind list (di Biase, Rastogi, Bruntink and van Deursen, TechDebt 2019; thresholds and arithmetic from PyDriller's deltamaintainability reference implementation). Bare = the WORKING TREE vs git HEAD (what --quality-delta compares); =REV = that commit vs its FIRST PARENT (the per-commit scalar); =A..B = tree B vs tree A; the WORKING TREE vs tree A (=A..).\n"
         "                               A UNIT is a function/method definition with a body; its VOLUME is its line span. Per property a unit is LOW risk iff size: loc<=15, complexity: cyclomatic<=5, interfacing: params<=2. good = low-risk volume ADDED plus high-risk volume REMOVED; bad = low-risk REMOVED plus high-risk ADDED; dmm = good/(good+bad). So DELETING a god function scores 1.000 and GROWING one scores 0.000.\n"
         "                               The three sub-scores (size/complexity/interfacing) are emitted alongside the combined one because they are separately actionable; the combined one POOLS them (summed good over summed good+bad) and is labelled combine=\"pooled\", since the paper publishes the three separately and no aggregate.\n"
         "                               IT IS A DELTA, NEVER A LEVEL: a unit you edit without changing its size, complexity or parameter count sits in the same bin with the same volume on both sides and contributes NOTHING. Touching bad code is not punished, deliberately, because a gate that punishes it is a gate people route around.\n"
@@ -5499,10 +5501,10 @@ inline bool batchPagedVerbAsked( const Config& c ) noexcept
 [[nodiscard]] inline const char* rowPagedWholeConflict( const Config& c, std::size_t bytes ) noexcept
 {
     return c.clones ? wholeOnlyRefusal( bytes, c.pageLimit > 0,
-                                        "takes 0 only beside --clones (the whole answer): --clones pages by clone groups — follow the root's next= (--offset=K), or --limit=N",
+                                        "beside --clones: only --page-bytes=0 (the whole answer) is accepted — --clones pages by clone groups; follow the root's next= (--offset=K), or size it with --limit=N",
                                         "=0 (the whole answer) does not combine with --limit=N, --clones' own page size — pass one" )
                     : wholeOnlyRefusal( bytes, c.pageLimit > 0,
-                                        "takes 0 only beside --grep (the whole answer): --grep pages by matches — follow the root's next= (--offset=K), or --limit=N",
+                                        "beside --grep: only --page-bytes=0 (the whole answer) is accepted — --grep pages by matches; follow the root's next= (--offset=K), or size it with --limit=N",
                                         "=0 (the whole answer) does not combine with --limit=N, --grep's own page size — pass one" );
 }
 
@@ -5512,12 +5514,12 @@ inline bool batchPagedVerbAsked( const Config& c ) noexcept
     if( batchPagedVerbAsked( c ) )   // CL1 (batchpage.h): N == 0 alone, and not beside --offset=K, one page of the batch
     {
         return wholeOnlyRefusal( bytes, c.pageOffset > 0,
-                                 "takes 0 only beside --batch (the whole answer): --batch pages by whole <q> sub-answers — follow the root's next= (--offset=K)",
+                                 "beside --batch: only --page-bytes=0 (the whole answer) is accepted — --batch pages by whole <q> sub-answers; follow the root's next= (--offset=K)",
                                  "=0 (the whole answer) does not combine with --offset=K, one page of the batch — pass one" );
     }
     if( lintPagedVerbAsked( c ) )
     {
-        if( bytes != 0 )         { return "takes 0 only beside --lint (the whole answer): --lint pages by findings — follow the root's next= (--offset=K), or --limit=N"; }
+        if( bytes != 0 )         { return "beside --lint: only --page-bytes=0 (the whole answer) is accepted — --lint pages by findings; follow the root's next= (--offset=K), or size it with --limit=N"; }
         if( c.sarif )            { return "=0 does not combine with --sarif, which is never paged"; }
         if( c.pageLimit > 0 )    { return "=0 (the whole answer) does not combine with --limit=N, --lint's own page size — pass one"; }
         return nullptr;
@@ -5526,7 +5528,7 @@ inline bool batchPagedVerbAsked( const Config& c ) noexcept
     {
         return rowPagedWholeConflict( c, bytes );
     }
-    if( bytes != 0 )             { return "takes 0 only beside --expand (the whole answer): --expand pages by body lines — follow a body's next= or unserved_next=, or --pack-budget-bytes=N"; }
+    if( bytes != 0 )             { return "beside --expand: only --page-bytes=0 (the whole answer) is accepted — --expand pages by body lines; follow a body's next= or unserved_next=, or size it with --pack-budget-bytes=N"; }
     if( c.packBudgetExplicit )   { return "=0 (the whole answer) does not combine with --pack-budget-bytes=N, --expand's own size — pass one"; }
     return nullptr;
 }
@@ -5561,7 +5563,10 @@ inline void validatePageBytes( Config& c ) noexcept
     const char* why     = ownUnit ? wholeOnlyConflict( c, bytes ) : pageBytesConflict( c );
     if( why != nullptr )
     {
-        rw::emitTo( stderr, "ripwire: --page-bytes{}{}\n", why[0] == '=' ? "" : " ", why );
+        // #1064: a refused VALUE beside a verb that pages by its own unit names the value given, so "beside --expand" never
+        // reads as "--expand is missing"
+        const std::string_view given = ownUnit && bytes != 0 ? c.pageBytesSpec : std::string_view();
+        rw::emitTo( stderr, "ripwire: --page-bytes{}{}{}{}\n", given.empty() ? "" : "=", given, why[0] == '=' ? "" : " ", why );
         c.ok = false;
         return;
     }

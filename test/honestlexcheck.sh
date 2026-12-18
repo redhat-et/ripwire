@@ -15,6 +15,7 @@
 # The lexical path is forced with --exclude=hlxfix/ (the index then knows no def of these names), the documented way
 # to reach it on a clean tree (a dirty file keeps the index labels).
 #
+# #1064 hint= arms (B37-B41, M4-M5): see their own header below.
 # RED-FIRST: recorded against base 004b4c6ba — every (A) arm that asserts a ref on a marker/comment/string line,
 # the #define-object arm, head_defs, and every (B) arm but the plain-literal negatives FAIL there.
 #
@@ -233,6 +234,25 @@ if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B36 a subscript after a 
 if g --grep='hlxa' --legend=compact | grep -q 'of the literal reading only'; then ok "B33 the compact grep legend ties complete= to the literal reading"; else no "B33 compact grep legend lacks the literal-reading clause"; fi
 if ( cd "$R" && "$BIN" "$R" --legend-dict 2>/dev/null ) | grep 'pattern_meta=:' | grep -q 'literal reading only'; then ok "B34 the pattern_meta dict entry ties complete=/hits= to the literal reading"; else no "B34 dict entry lacks the clause"; fi
 
+# #1064 (field report): a regex-shaped literal that matched NOTHING answered hits="0" with stop="complete: every occurrence…" — an agent
+# read the stop and quit, or retried twice. Now the root says hint= in one line and carries no stop=; a hit, or a plain literal, is
+# unchanged. RED-FIRST: B37 and B40-B41 and M4 FAIL on base 24e1fcbc8.
+o="$( g --grep='hlxa\.c' | root )"
+if printf '%s' "$o" | grep -qF 'hint="0 hits as a literal; did you mean --regex?"' && ! printf '%s' "$o" | grep -q ' stop='; then
+    ok "B37 a zero-hit regex-shaped literal → hint=, and no stop="; else no "B37 $o"; fi
+o="$( g --grep='hlxp|hlxr' | root )"
+if printf '%s' "$o" | grep -q ' hint='; then no "B38 a regex-shaped literal WITH hits carries hint=: $o"; else ok "B38 a regex-shaped literal with hits carries no hint="; fi
+o="$( g --grep='hlxnomatch1064' | root )"
+if printf '%s' "$o" | grep -q ' hint='; then no "B39 a plain zero-hit literal carries hint=: $o"
+elif printf '%s' "$o" | grep -q ' stop="complete'; then ok "B39 a plain zero-hit literal: no hint=, keeps its stop="
+else no "B39 premise: a plain zero-hit literal lost its stop=: $o"; fi
+if g --grep='hlxa\.c' --legend=full | grep -q 'hint= (a zero-hit literal'; then ok "B40 the full legend defines hint= when it rides"; else no "B40 hint= clause missing from the full legend"; fi
+o="$( g --grep='hlxp|hlxr' --legend=full )"
+if ! printf '%s' "$o" | grep -q 'pattern_meta= (present only'; then no "B40b premise: the full legend on hlxp|hlxr carries no honest-lex clause at all"
+elif printf '%s' "$o" | grep -q 'hint= (a zero-hit literal'; then no "B40b the hint= clause rides without the attribute"
+else ok "B40b the hint= clause is present-only (the honest-lex clause rides, the hint= one does not)"; fi
+if g --grep='hlxa\.c' --legend=compact | grep -q 'hint=: on a zero-hit literal'; then ok "B41 the compact legend defines hint="; else no "B41 compact legend lacks hint="; fi
+
 o="$( g --grep='hlxp|hlxr' --legend=full )"   # status: the answer root/legend text is the verdict; a refusal prints none and the arm FAILs
 if printf '%s' "$o" | grep -q 'pattern_meta= (present only'; then ok "B15 the full legend defines pattern_meta= when it rides"; else no "B15 legend clause missing"; fi
 o="$( g --grep='hlxa|hlxb' --legend=full )"   # status: the answer root/legend text is the verdict; a refusal prints none and the arm FAILs
@@ -267,6 +287,15 @@ else no "M2 MCP: $( printf '%s' "$j" | head -c 400 )"; fi
 if printf '%s' "$j" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(1 if "pattern_meta" in d else 0)'; then
     ok "M3 MCP grep: a plain literal carries no pattern_meta"
 else no "M3 plain literal has pattern_meta"; fi
+
+j="$( mcp 'hlxa\\.c' )"
+if printf '%s' "$j" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("hint")=="0 hits as a literal; did you mean --regex?" and not d.get("hits") else 1)'; then
+    ok "M4 MCP grep: a zero-hit regex-shaped literal carries \"hint\" (CLI parity)"
+else no "M4 MCP: $( printf '%s' "$j" | head -c 300 )"; fi
+j="$( mcp 'hlxp|hlxr' )"
+if printf '%s' "$j" | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(1 if "hint" in d else 0)'; then
+    ok "M5 MCP grep: a regex-shaped literal with hits carries no \"hint\""
+else no "M5 MCP hint with hits: $( printf '%s' "$j" | head -c 300 )"; fi
 
 [ "$fail" -eq 0 ] && echo "honestlexcheck: ALL PASS" || echo "honestlexcheck: FAILURES"
 exit "$fail"
