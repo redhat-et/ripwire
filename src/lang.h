@@ -59,13 +59,15 @@ namespace rw
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
 enum class Lang : std::uint8_t { Cpp, Python, TypeScript, Go, Rust, Swift, ObjC, Markdown, JavaScript, Bash, Java, Ruby, Unknown, Json, CSharp, C, Toml, Yaml, Php, Lua, Elixir, Dart, Kotlin, GDScript, Clojure, Proto, Smali, Zig, SystemVerilog };
 inline constexpr Lang kLastLang = Lang::SystemVerilog;
-// The optional grammars this build compiled in, as --version and --doctor name them ("" in a default build, which prints
+// The optional grammars this build compiled in, as --version and --doctor print them (both "" in a default build, which prints
 // nothing extra: its output is byte-identical to a build without the option).
-inline constexpr const char* kOptionalGrammars = "systemverilog";
+inline constexpr const char* kOptionalGrammarsVersionToken = ", grammars+=systemverilog";
+inline constexpr const char* kOptionalGrammarsDoctorAttr   = " optional=\"systemverilog\"";
 #else
 enum class Lang : std::uint8_t { Cpp, Python, TypeScript, Go, Rust, Swift, ObjC, Markdown, JavaScript, Bash, Java, Ruby, Unknown, Json, CSharp, C, Toml, Yaml, Php, Lua, Elixir, Dart, Kotlin, GDScript, Clojure, Proto, Smali, Zig };
 inline constexpr Lang kLastLang = Lang::Zig;
-inline constexpr const char* kOptionalGrammars = "";
+inline constexpr const char* kOptionalGrammarsVersionToken = "";
+inline constexpr const char* kOptionalGrammarsDoctorAttr   = "";
 #endif
 // The number of Lang enumerators. MUST stay ( last enumerator + 1 ): any per-language array sized by
 // a LITERAL silently drops the tail when a language is appended, and the drop is invisible because

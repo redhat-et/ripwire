@@ -1911,6 +1911,19 @@ inline TSNode svScopeOwnerName( TSNode p )
     return ts_node_is_null( header ) ? TSNode{} : fieldChild( header, NodeField::Name );
 }
 
+// SystemVerilog: the class name of an out-of-body method (`function void Base::m();`: a class_scope beside the name in its
+// function / task body declaration `head`), or null for any other head.
+inline TSNode svOutOfBodyClassName( TSNode head )
+{
+    if( ts_node_is_null( head ) || !( kindIs( ts_node_type( head ), "function_body_declaration" ) || kindIs( ts_node_type( head ), "task_body_declaration" ) ) )
+    {
+        return TSNode{};
+    }
+    const TSNode classScope = firstChildOfKind( head, /*namedOnly=*/true, { "class_scope" } );
+    const TSNode classType  = ts_node_is_null( classScope ) ? TSNode{} : firstChildOfKind( classScope, /*namedOnly=*/true, { "class_type" } );
+    return ts_node_is_null( classType ) ? TSNode{} : firstChildOfKind( classType, /*namedOnly=*/true, { "simple_identifier" } );
+}
+
 // SystemVerilog: a definition's scope. An out-of-body method (`function void Base::m(); … endfunction`, a class_scope beside
 // the name) belongs to its class; every other definition to the innermost enclosing class, package, module, interface,
 // program, interface class or checker (`my_pkg::add1`, `Base::run`, a task inside a module). The owner's own name is walked
@@ -1923,15 +1936,9 @@ inline std::string svEnclosingScopeOf( TSNode nameNode, std::string_view src )
         return ( a <= b && b <= src.size() ) ? std::string( src.substr( a, b - a ) ) : std::string{};
     };
     const TSNode body = parentOf( nameNode );
-    if( !ts_node_is_null( body ) && ( kindIs( ts_node_type( body ), "function_body_declaration" ) || kindIs( ts_node_type( body ), "task_body_declaration" ) ) )
+    if( const TSNode className = svOutOfBodyClassName( body ); !ts_node_is_null( className ) )
     {
-        const TSNode classScope = firstChildOfKind( body, /*namedOnly=*/true, { "class_scope" } );
-        const TSNode classType  = ts_node_is_null( classScope ) ? TSNode{} : firstChildOfKind( classScope, /*namedOnly=*/true, { "class_type" } );
-        const TSNode className  = ts_node_is_null( classType ) ? TSNode{} : firstChildOfKind( classType, /*namedOnly=*/true, { "simple_identifier" } );
-        if( !ts_node_is_null( className ) )
-        {
-            return textOf( className );
-        }
+        return textOf( className );
     }
     for( TSNode p = body; !ts_node_is_null( p ); p = parentOf( p ) )
     {

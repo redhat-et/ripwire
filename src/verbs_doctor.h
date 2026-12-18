@@ -976,10 +976,7 @@ int runDoctor( const rw::Config& cfg, const char* argv0 )
     const DoctorGrammarProbe gp = doctorProbeGrammars();
     {
         std::string grammarAttrs = "loaded=\"" + std::to_string( gp.loaded ) + "\" expected=\"" + std::to_string( gp.expected ) + "\"";
-        if( *rw::kOptionalGrammars )
-        {
-            grammarAttrs += std::string( " optional=\"" ) + rw::kOptionalGrammars + "\"";   // opt-in grammars compiled in (absent by default)
-        }
+        grammarAttrs += rw::kOptionalGrammarsDoctorAttr;   // opt-in grammars compiled in (lang.h; "" in a default build)
         grammarAttrs += doctorGrammarsHint( gp.loaded, gp.expected, gp.failedLabels, esc );
         row( "grammars", gp.loaded == gp.expected, grammarAttrs );
     }

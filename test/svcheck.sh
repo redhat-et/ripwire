@@ -52,8 +52,8 @@ grammars_row="$( grep -o '<c n="grammars"[^>]*>' "$TMP/doctor.xml" | head -1 )"
 
 "$BIN" "$FIX" --no-cache >"$TMP/map.xml" 2>"$TMP/map.err"
 map_rc=$?
-[ "$map_rc" -eq 0 ] && ok "map exits 0" || no "map exited $map_rc: $( cat "$TMP/map.err" )"
-[ -s "$TMP/map.err" ] && no "map: unexpected stderr: $( cat "$TMP/map.err" )" || ok "map: clean stderr"
+if [ "$map_rc" -eq 0 ]; then ok "map exits 0"; else no "map exited $map_rc: $( cat "$TMP/map.err" )"; fi
+if [ -s "$TMP/map.err" ]; then no "map: unexpected stderr: $( cat "$TMP/map.err" )"; else ok "map: clean stderr"; fi
 "$BIN" "$FIX" --no-cache --skipped >"$TMP/skipped.xml" 2>"$TMP/skipped.err" || no "--skipped failed: $( cat "$TMP/skipped.err" )"
 
 # ── OFF: a default build is unchanged and discloses the files it does not read ───────────────────────────
@@ -194,8 +194,11 @@ else
     no "determinism or cold/warm cache mismatch"
 fi
 if command -v xmllint >/dev/null 2>&1; then
-    xmllint --noout "$TMP/map.xml" "$TMP/defs.xml" "$TMP/deps.xml" "$TMP/skipped.xml" "$TMP/callers_add1.xml" \
-        && ok "xmllint --noout clean on map, defs, deps, skipped, callers" || no "xmllint --noout failed"
+    if xmllint --noout "$TMP/map.xml" "$TMP/defs.xml" "$TMP/deps.xml" "$TMP/skipped.xml" "$TMP/callers_add1.xml"; then
+        ok "xmllint --noout clean on map, defs, deps, skipped, callers"
+    else
+        no "xmllint --noout failed"
+    fi
 else
     no "xmllint not found"
 fi
