@@ -6634,13 +6634,12 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
             // pagebudget= (SIZE-PAGE, forpagebudgetswitch.h) names whether a --for page 1 is cut to its page budget in THIS environment.
             // classbudget= (CLASS-BUDGET, forpagebudgetswitch.h) names whether page 1 is capped by its question's class in THIS environment.
-            // grammars+= (optional grammars, lang.h kOptionalGrammars) names the opt-in grammars this binary compiled in, and is
-            // absent from a default build's line.
-            const std::string optionalGrammars = *rw::kOptionalGrammars ? std::string( ", grammars+=" ) + rw::kOptionalGrammars : std::string();
+            // grammars+= (lang.h kOptionalGrammarsVersionToken) names the opt-in grammars this binary compiled in, and is absent from
+            // a default build's line.
             rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, classbudget={}{}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
                         kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
                         rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(), rw::pagebudget::defaultClassBudgetName(),
-                        optionalGrammars, rw::actline::defaultActName(),
+                        rw::kOptionalGrammarsVersionToken, rw::actline::defaultActName(),
                         rw::rowlines::defaultRowsName(), kRipwireGitStamp );
             std::exit( 0 );
         }
