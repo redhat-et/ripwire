@@ -89,8 +89,19 @@ inline NoiseTierSwitch noiseTierSwitch() noexcept
     {
         return {};
     }
+    // exact comma-separated names (CodeRabbit #1071: `nodocs` read as docs, `vendor` as nothing); "0" or "" turns every tier off
+    NoiseTierSwitch         sw { false, false, false };
     const std::string_view v( env );
-    return { v.contains( "amalgam" ), v.contains( "vendored" ), v.contains( "docs" ) };
+    for( std::size_t at = 0; at <= v.size(); )
+    {
+        const std::size_t      comma = std::min( v.find( ',', at ), v.size() );
+        const std::string_view name  = v.substr( at, comma - at );
+        at                           = comma + 1;
+        sw.amalgam                   = sw.amalgam || name == "amalgam";
+        sw.vendored                  = sw.vendored || name == "vendored";
+        sw.docs                      = sw.docs || name == "docs";
+    }
+    return sw;
 }
 
 struct NoiseTiers

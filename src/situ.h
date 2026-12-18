@@ -1484,7 +1484,7 @@ inline std::vector<NodeId> situLikelyAnchors( const IngestResult& ing, const Sym
 
 
 inline constexpr std::string_view kSituLikelyWhyKey =
-    "        why: call=a call edge with via · hop2=a shared caller or callee · class=same class · near=same file, within 50 lines · "
+    "        why: call=a call edge with via · hop2=two hops through one shared neighbour · class=same class · near=same file, within 50 lines · "
     "text=similar body words · task=the task's rank alone\n";
 
 template <typename PathRelFn>
@@ -1501,7 +1501,7 @@ inline void writeSituLikely( std::FILE* out, const IngestResult& ing, const Grap
     const LikelyInfo  li      = likelyPartners( ing, g, taskRank, anchors );
     const std::string shown   = li.total > li.rows.size() ? " shown=\"" + std::to_string( li.rows.size() ) + "\"" : std::string();
     const std::string dropped = li.dropped > 0 ? " anchors_dropped=\"" + std::to_string( li.dropped ) + "\"" : std::string();
-    rw::emitTo( out, "  [4] likely to change too — the functions --for ranks for --task around {} edited function(s) ({}){}{}{}:\n", li.anchors, li.total,
+    rw::emitTo( out, "  [4] likely to change too — the functions --for ranks for --task around {} edited function(s) ({}, a floor: each anchor's head is bounded){}{}{}:\n", li.anchors, li.total,
                 shown, dropped, li.bodyWords ? "" : " body_words=\"0\"" );
     for( const LikelyRow& r : li.rows )
     {

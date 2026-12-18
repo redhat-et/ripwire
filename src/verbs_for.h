@@ -2731,6 +2731,7 @@ inline std::string forRankShapingFlags( const rw::Config& cfg )
     f += cfg.noMentionBoost ? " --no-mention-boost" : "";
     f += cfg.cochangeBoost  ? " --cochange-boost"   : "";
     f += cfg.noDocMention   ? " --no-doc-mention"   : "";
+    f += cfg.givenSpec.empty() ? std::string() : " " + rw::nextFlag( "--given=", cfg.givenSpec );   // the sites reorder the list too
     return f;
 }
 
@@ -3545,6 +3546,7 @@ inline std::string forPageRankFlagArgv( const rw::Config& cfg )
     if( cfg.noMentionBoost )  { s += " --no-mention-boost"; }
     if( cfg.noDocMention )    { s += " --no-doc-mention"; }
     if( cfg.cochangeBoost )   { s += " --cochange-boost"; }
+    if( !cfg.givenSpec.empty() ) { s += " " + rw::nextFlag( "--given=", cfg.givenSpec ); }   // CodeRabbit #1071: the sites reorder the list
     return s;
 }
 

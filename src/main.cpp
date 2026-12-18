@@ -5206,6 +5206,11 @@ static int answerExplainModel( int argc, char** argv )
         return -1;
     }
     rw::emitRaw( stdout, explainModelXml( want ).c_str() );
+    if( std::fflush( stdout ) != 0 || std::ferror( stdout ) != 0 )   // CodeRabbit #1071: a failed write (e.g. > /dev/full) is not success
+    {
+        rw::emitRaw( stderr, "ripwire: --explain-model: could not write the table to stdout\n" );
+        return 1;
+    }
     return 0;
 }
 

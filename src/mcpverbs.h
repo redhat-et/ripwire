@@ -1768,7 +1768,7 @@ inline std::string situationLikelyJson( const std::string& root, const IngestRes
     out += "]";
     if( li.total > li.rows.size() )
     {
-        out += ",\"likely_total\":" + std::to_string( li.total );
+        out += ",\"likely_total\":" + std::to_string( li.total ) + ",\"likely_total_floor\":true";   // each anchor's ranked head is bounded
     }
     if( li.dropped > 0 )
     {
@@ -2696,9 +2696,10 @@ inline McpForAssembly assembleMcpFor( const McpForAssemblyInputs& in, std::strin
 // #362 review round 4, follow-up (quality bar): the twins' B2 rank-flags fragment, named once -
 // the inline conditional appeared in both twins' page calls and the second read pushed
 // packTaskText past its complexity bar.
-inline std::string_view mcpPageRankFlags( bool noRoute )
+// CodeRabbit #1071: `given` reorders the ranking, so a continuation that drops it pages a different list (page 1's lead again).
+inline std::string mcpPageRankFlags( bool noRoute, std::string_view given )
 {
-    return noRoute ? std::string_view( " --no-route" ) : std::string_view();
+    return std::string( noRoute ? " --no-route" : "" ) + ( given.empty() ? std::string() : " " + nextFlag( "--given=", given ) );
 }
 
 // defined below; forTaskText's FOR-ROUTE-DECLINED block calls them (the path_between / connect twins)
@@ -2876,7 +2877,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
             // emitted in-doc (schema= present) so the ref posture reduces it like any other spec-keyed
             // answer — the outer layer sees AlreadyCompact and passes it through.
             return forCandidatePageDoc( ing, lensRank, cut, ForCandidatePageReq{ task, "--for=",
-                                        mcpPageRankFlags( noRoute ),
+                                        mcpPageRankFlags( noRoute, given ),
                                         /*pasteHandle=*/true, /*compactLegend=*/true,
                                         lr.routeNote, mcpRootArg,
                                         redact, gitstamp::stampAt( root ), budgetTokens, page.limit, page.offset } );
@@ -3242,7 +3243,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
         {
             // budget_tokens is a request the block must obey (S2): the verb does not run, the tag names it (held="budget", verb= is the call)
             out.insert( out.size() - 6, graphSubjectOpenXml( *gsa, GraphSubjectOpen{ .held = true } ) );
-            insertFileSyms( out, ing, ix.g, FileSymsArgs { .task = task, .held = budgetTokens > 0, .heldFlags = mcpPageRankFlags( noRoute ) }, &answerPrice );
+            insertFileSyms( out, ing, ix.g, FileSymsArgs { .task = task, .held = budgetTokens > 0, .heldFlags = mcpPageRankFlags( noRoute, given ) }, &answerPrice );
             insertActLineMcp( std::size_t( budgetTokens ) );   // BR1b: as below
             rw::rowlines::encodeRows( out, rows, rw::rowlines::SectionComments::AsLines );   // MR1: last, as on the CLI (below)
             (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );   // θ11: as below
@@ -3273,7 +3274,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
             out.insert( out.size() - 6, graphSubjectOpenXml( *gsa, opts ) + verb + std::string( kGraphSubjectCloseXml ) );
         }
     }
-    insertFileSyms( out, ing, ix.g, FileSymsArgs { .task = task, .held = budgetTokens > 0, .heldFlags = mcpPageRankFlags( noRoute ) }, &answerPrice );
+    insertFileSyms( out, ing, ix.g, FileSymsArgs { .task = task, .held = budgetTokens > 0, .heldFlags = mcpPageRankFlags( noRoute, given ) }, &answerPrice );
     // MR1 (owner ruling 168): ROWLINES + RANKSEQ (forrowlines.h), the CLI --for's row form — LAST, on the finished bundle, so every
     // stage above (the cut, the price, the blocks spliced before </ctx>) read rows as elements exactly as before; est_tokens= stays
     // the element form's price (an upper bound), and the two clauses go last before </ctx>. The legend session (legenddict.h) holds
@@ -5446,7 +5447,7 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
             // #362 review round 4 (B1/B2): one list across all five page paths — the same pasteable
             // next= as the CLI pages, no_route echoed so the pasted continuation re-ranks identically.
             return forCandidatePageDoc( ing, lr.rank, cut, ForCandidatePageReq{ task, "--pack-task=",
-                                        mcpPageRankFlags( noRoute ),
+                                        mcpPageRankFlags( noRoute, form.given ),
                                         /*pasteHandle=*/true, /*compactLegend=*/true,
                                         lr.routeNote, mcpRootArg,
                                         redact, gitstamp::stampAt( root ), budgetTokens, pageLimit, pageOffset } );

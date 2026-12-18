@@ -22,15 +22,16 @@ inline std::string explainModelXml( std::string_view table )
     if( table == "ltr" )
     {
         return renderLearnedTreesXml( LearnedTreesInfo { .table        = "ltr",
-                                                         .schema       = "bench/ltr/pooled/model_pooled.json",   // the compiled default since 2026-12-18 (bench/ltr/model.json before)
+                                                         .schema       = kLtrModelSchema,   // the runtime table format RIPWIRE_LTR_MODEL loads
                                                          .digest       = ltrmodel::kLtrModelDigest,
-                                                         .trainingNote = "recorded in the header comment of src/ltrmodel_gen.h (bench/ltr/gen_header.py)",
+                                                         .trainingNote = "trained from bench/ltr/pooled/model_pooled.json (the compiled default since 2026-12-18); recorded in "
+                                                                         "the header comment of src/ltrmodel_gen.h (bench/ltr/gen_header.py)",
                                                          .names        = kLtrFeatureNames,
                                                          .meanings     = {},
                                                          .extraAttrs   = std::format( " head_rows=\"{}\"", ltrmodel::kLtrRerankRows ),
                                                          .extraLegend  = "head_rows= the leading rows the rerank reorders among themselves",
                                                          .offSwitch    = "RIPWIRE_LTR=0",
-                                                         .swapSwitch   = "" },
+                                                         .swapSwitch   = "RIPWIRE_LTR_MODEL" },
                                       learnedTreesFrom( std::uint32_t( ltrmodel::kLtrLeafShift ), ltrmodel::kLtrInitFeature, ltrmodel::kLtrInitWeightFixed,
                                                         ltrmodel::kLtrRoot, ltrmodel::kLtrFeature, ltrmodel::kLtrThreshold, ltrmodel::kLtrLeft,
                                                         ltrmodel::kLtrRight, ltrmodel::kLtrLeaf ) );   // the LTR arrays, widened, values unchanged

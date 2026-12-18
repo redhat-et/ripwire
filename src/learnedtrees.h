@@ -86,10 +86,19 @@ struct LearnedTreesBounds
     std::uint32_t    maxDepth = 0;   // a tree reaches its leaves within this many steps
 };
 
-// Every tree reaches its leaves within b.maxDepth steps, through children that exist, testing features below b.featMax.
+// Every tree reaches its leaves within b.maxDepth steps, through children that exist, testing features below b.featMax. Each node
+// belongs to one path (a forest, not a DAG): a table whose nodes are shared would make this walk, and prediction's own, expand
+// every path through them (4096 roots over one 16-node chain is half a billion visits). Every leaf is small enough that the
+// sum over b.maxTrees of them stays below 2^52: no int64 overflow, and exact as a double where a score is held as one (CodeRabbit #1071).
+inline bool learnedLeavesSummable( const LearnedTrees& m, const LearnedTreesBounds& b )
+{
+    const std::int64_t leafMax = ( std::int64_t( 1 ) << 52 ) / std::int64_t( std::max( b.maxTrees, 1u ) );
+    return std::ranges::none_of( m.leaf, [&]( std::int64_t x ) { return x < -leafMax || x > leafMax; } );
+}
 inline bool learnedTreesWellFormed( const LearnedTrees& m, const LearnedTreesBounds& b )
 {
-    const std::size_t nodes = m.feature.size();
+    const std::size_t         nodes = m.feature.size();
+    std::vector<std::uint8_t> visited( nodes, 0 );
     for( const std::int32_t r : m.root )
     {
         std::vector<std::pair<std::int32_t, std::uint32_t>> stack { { r, 0u } };
@@ -105,10 +114,11 @@ inline bool learnedTreesWellFormed( const LearnedTrees& m, const LearnedTreesBou
                 }
                 continue;
             }
-            if( std::size_t( k ) >= nodes || depth >= b.maxDepth || m.feature[std::size_t( k )] >= b.featMax )
+            if( std::size_t( k ) >= nodes || depth >= b.maxDepth || m.feature[std::size_t( k )] >= b.featMax || visited[std::size_t( k )] != 0 )
             {
                 return false;
             }
+            visited[std::size_t( k )] = 1;
             stack.push_back( { m.left[std::size_t( k )], depth + 1 } );
             stack.push_back( { m.right[std::size_t( k )], depth + 1 } );
         }
@@ -188,7 +198,7 @@ inline std::optional<LearnedTrees> parseLearnedTrees( std::string_view text, con
     }
     LearnedTrees m { .leafShift = std::uint32_t( ( *v )[1] ), .initFeature = std::uint32_t( ( *v )[2] ), .initWeight = ( *v )[3], .root = {}, .feature = {},
                      .threshold = {}, .left = {}, .right = {}, .leaf = {} };
-    return learnedtreesdetail::fillTreeNodes( *v, m ) && learnedTreesWellFormed( m, b ) ? std::optional<LearnedTrees>( std::move( m ) ) : std::nullopt;
+    return learnedtreesdetail::fillTreeNodes( *v, m ) && learnedLeavesSummable( m, b ) && learnedTreesWellFormed( m, b ) ? std::optional<LearnedTrees>( std::move( m ) ) : std::nullopt;
 }
 
 // A run-time table named by an environment variable (RIPWIRE_STAGE2_MODEL, RIPWIRE_LTR_MODEL): set=false when it is unset or empty. A

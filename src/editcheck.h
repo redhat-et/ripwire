@@ -1528,8 +1528,9 @@ inline void editCheckPriceRoot( std::string& doc )
 // so a task-less answer is the document it always was, byte for byte: the legend clause, the root's likely= (and likely_total= when the
 // list was cut), and one <lk> row each, then the price is taken again through THE ONE pricing step above.
 inline constexpr std::string_view kEditCheckLikelyLegend =
-    "likely=N: the functions --for ranks for --task around sym= (likely to change too), one <lk n= p= why=> row each; likely_total= "
-    "counts them when more were ranked than shown. why= is the relation to sym=: call (a call edge), hop2 (a shared caller or callee), "
+    "likely=N: the functions the for lens ranks for the task around sym= (likely to change too), one <lk n= p= why=> row each; likely_total= "
+    "counts them when more were ranked than shown, a floor (each anchor's ranked head is bounded). why= is the relation to sym=: call (a call "
+    "edge), hop2 (two hops through one shared neighbour, either direction), "
     "class (same class), near (same file, within 50 lines), text (similar body words), or task (the task's rank alone). ";
 
 inline void editCheckSpliceLikely( std::string& doc, const IngestResult& ing, const std::string& root, const LikelyInfo& li )

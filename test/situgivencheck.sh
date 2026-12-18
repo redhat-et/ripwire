@@ -141,7 +141,7 @@ else no "(E0) --edit-check without --task carries likely partners (or is empty)"
 python3 - "$TMP/e1.xml" > "$TMP/e1.chk" <<'PY'
 import sys, re, xml.etree.ElementTree as ET
 doc = open( sys.argv[1], encoding="utf-8" ).read()
-try: root = ET.fromstring( doc[ doc.index( "-->" ) + 3: ] if doc.startswith( "<!--" ) else doc )
+try: root = ET.fromstring( doc )   # the whole document, legend comment included: what a consumer parses
 except Exception as e: print( "XMLERR", e ); sys.exit( 0 )
 legend = doc[ : doc.index( "-->" ) ] if doc.startswith( "<!--" ) else ""
 rows = root.findall( "lk" )

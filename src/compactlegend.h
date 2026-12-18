@@ -1609,8 +1609,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // edit-check: src/editcheck.h
     { "callers", "callers=N: callers of sym= (the c rows' total; a floor)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // LIKELY TO CHANGE TOO (forgiven.h likelyPartners): rides only an --edit-check --task / MCP edit_check{task} answer
-    { "likely", "likely=N: functions --for ranks for --task around sym= (likely to change too), one <lk n= p= why=> row each; likely_total= when more "
-                "ranked; why=: call (call edge), hop2 (shared caller/callee), class, near (same file, 50 lines), text (body words), task (rank alone)",
+    { "likely", "likely=N: functions the for lens ranks for the task around sym= (likely to change too), one <lk n= p= why=> row each; likely_total= "
+                "when more ranked (a floor); why=: call (call edge), hop2 (two hops via one neighbour), class, near (same file, 50 lines), text (body "
+                "words), task (rank alone)",
       false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // ensemble: src/ensemble.h
     { "families", "families=N: evidence families joined; ranked=N: symbols at least one fired on; window=: the git span the historical family read", false, "ensemble", MapHeaderRead::No, {}, "ensemble" },

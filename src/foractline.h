@@ -164,6 +164,18 @@ inline void repriceAdded( std::string& doc, std::size_t added )
 // group directly after the first row block, so between them). `maxEstTokens` > 0 (a CLI budget's limit, MCP budget_tokens): write it
 // only if the answer's est_tokens= stays within it. `ledger`: the render's priced ledger (CLI; MCP `for`: what priceForTaskRoot converged), re-priced through and kept current. Returns whether
 // it wrote it.
+namespace detail
+{
+// The ledger's markup bytes before the act line (0 without a ledger), and their restore when the line is taken back out.
+inline std::size_t ledgerMarkup( const ForAnswerLedger* ledger ) noexcept { return ledger != nullptr ? ledger->markupBytes : 0; }
+inline void        restoreLedgerMarkup( ForAnswerLedger* ledger, std::size_t markupBytes ) noexcept
+{
+    if( ledger != nullptr )
+    {
+        ledger->markupBytes = markupBytes;
+    }
+}
+} // namespace detail
 inline bool insertActLine( std::string& doc, std::size_t maxEstTokens = 0, ForAnswerLedger* ledger = nullptr )
 {
     const std::string_view view = doc;
@@ -184,6 +196,7 @@ inline bool insertActLine( std::string& doc, std::size_t maxEstTokens = 0, ForAn
     doc.insert( lineAt, "<act read=\"" + *value + "\"" + readAttr + "/>" );   // the later position first, so clauseAt still holds
     doc.insert( clauseAt, readAttr.empty() ? std::string( kActClause ) : std::string( kActClause ).append( readhint::kReadHintClause ) );
     const std::size_t added = doc.size() - before;
+    const std::size_t markupWas = detail::ledgerMarkup( ledger );   // restored with `was` when the line does not fit
     if( ledger != nullptr && ledger->priced )
     {
         // the render's own converged ledger (the house reprice, as SIGX and KB1 use it), and the ledger FOLLOWS: every later stage
@@ -201,6 +214,7 @@ inline bool insertActLine( std::string& doc, std::size_t maxEstTokens = 0, ForAn
     if( maxEstTokens > 0 && detail::rootEstTokens( doc ) + forHeldBlocksPrice( doc ) > maxEstTokens )
     {
         doc.swap( was );   // over the budget with it: the answer is served as it was shaped
+        detail::restoreLedgerMarkup( ledger, markupWas );   // the ledger prices the XML it describes, not the discarded line
         return false;
     }
     return true;

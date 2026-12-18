@@ -496,7 +496,10 @@ inline void stage2DumpGraph( const IngestResult& ing, const Graph& g, const std:
         {
             const Symbol& s      = ing.symbols[i];
             const std::uint32_t out = i + 1 < g.outOff.size() ? g.outOff[i + 1] - g.outOff[i] : 0u;
-            rw::emitTo( f.file, "N\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", i, rootRelPath( ing, s.fileId ), s.line, symTag( s.kind ), s.name, inDeg[i], out, place[i] );
+            std::string pathField, nameField;   // a tab or newline in a path or name must not split the row (the feature dump's rule)
+            rw::appendTsvField( pathField, rootRelPath( ing, s.fileId ) );
+            rw::appendTsvField( nameField, s.name );
+            rw::emitTo( f.file, "N\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", i, pathField, s.line, symTag( s.kind ), nameField, inDeg[i], out, place[i] );
         }
     }
     rw::emitRaw( f.file, edges.c_str() );

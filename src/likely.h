@@ -26,7 +26,7 @@ inline constexpr float       kLikelyTextShare  = 0.5f;   // why=text: the row's 
 enum : std::uint8_t
 {
     kLikelyCall  = 1,    // a call edge either way
-    kLikelyHop2  = 2,    // no edge, a shared caller or callee
+    kLikelyHop2  = 2,    // no edge, two hops through one shared neighbour (either direction)
     kLikelyClass = 4,    // same file, same enclosing class
     kLikelyNear  = 8,    // same file, within kGivenLineScale lines
     kLikelyText  = 16,   // body words: at least kLikelyTextShare of the best similarity in the pool

@@ -12,7 +12,7 @@
 #   M2 the dump reproduces the compiled table, bench/stage2/model_pooled_title.txt (the 31-column default since 2026-12-18): sha, counts, leaf shift, start, and every tree's nodes (feature, threshold BITS) and
 #      leaves (exact integers) in preorder, parsed back from the XML
 #   M3 every feature: names in order, splits = the table's node count per feature, unused="1" exactly when 0 (decl_def_elsewhere), a meaning
-#   M4 --explain-model=ltr: well-formed, trees_schema names bench/ltr/pooled/model_pooled.json, 650 trees (the pooled first pass), 65 features, its sha; bogus and two different tables refuse with exit 1
+#   M4 --explain-model=ltr: well-formed, trees_schema names ripwire.ltr_trees/v1 (the runtime format; swap= names RIPWIRE_LTR_MODEL), 650 trees (the pooled first pass), 65 features, its sha; bogus and two different tables refuse with exit 1
 #   M5 legend coverage: every attribute and element of either dump is defined in its own legend comment
 #   R0 fixture precondition: --for on the task carries the stage 2 note
 #   R1 --for --explain-rank: one <stage2_explain ran="1">, last before </ctx>; removing it gives the default answer byte for byte
@@ -163,7 +163,7 @@ fi
 "$BIN" --explain-model=ltr --explain-model=stage2 >/dev/null 2>&1; drc=$?
 "$BIN" --explain-model=ltr --explain-model=ltr >"$TMP/l2.xml" 2>/dev/null; src=$?
 LSHA="$( grep -o 'kLtrModelDigest = "[0-9a-f]*"' "$ROOT/src/ltrmodel_gen.h" | grep -o '[0-9a-f]\{16\}' )"
-if [ "$lrc" = 0 ] && wf "$TMP/l.xml" && grep -q '^<model schema="ripwire.explain_model/v1" table="ltr" trees_schema="bench/ltr/pooled/model_pooled.json" sha="'"$LSHA"'" trees="650" [^>]* features="65"' "$TMP/l.xml" \
+if [ "$lrc" = 0 ] && wf "$TMP/l.xml" && grep -q '^<model schema="ripwire.explain_model/v1" table="ltr" trees_schema="ripwire.ltr_trees/v1" sha="'"$LSHA"'" trees="650" [^>]* features="65"' "$TMP/l.xml" \
    && [ "$brc" = 1 ] && grep -q "stage2" "$TMP/bog.err" && [ "$drc" = 1 ] && [ "$src" = 0 ] && cmp -s "$TMP/l.xml" "$TMP/l2.xml"; then
     ok "M4 =ltr well-formed (650 trees, 65 features, sha $LSHA); =bogus and two tables refuse (exit 1); the same table twice is one answer"
 else no "M4 ltr rc=$lrc bogus rc=$brc two-tables rc=$drc same-twice rc=$src: $( head -c 300 "$TMP/l.xml" )"; fi
@@ -294,12 +294,12 @@ PY
 python3 "$TMP/r23.py" "$TMP/fx3.xml" "$TMP/feat.tsv" "$MODEL" default >"$TMP/r2.out" 2>&1
 python3 "$TMP/r23.py" "$TMP/fxall.xml" "$TMP/featall.tsv" "$MODEL" all >>"$TMP/r2.out" 2>&1
 for arm in R2 R3; do
-    grep "^$arm " "$TMP/r2.out" | while IFS= read -r line; do
+    while IFS= read -r line; do   # process substitution, not a pipe: no's fail=1 must reach this shell
         case "$line" in
             "$arm ok"*) ok "$arm ${line#"$arm ok"}" ;;
             *) no "$line" ;;
         esac
-    done
+    done < <( grep "^$arm " "$TMP/r2.out" )
     [ "$( grep -c "^$arm " "$TMP/r2.out" )" = 2 ] || no "$arm did not run on both listings: $( head -c 600 "$TMP/r2.out" )"
 done
 
@@ -414,10 +414,10 @@ for n, ( t, x ) in enumerate( calls, 1 ):
     if ex.replace( m[0], "", 1 ) != plain:
         bad.append( "%s: removing the block does not give the answer without explain_rank" % t )
     if not ex.endswith( m[0] + "</ctx>" ): bad.append( "%s: block is not last before </ctx>" % t )
-print( "ok" if not bad else "; ".join( bad ) )
 req = json.dumps( { "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": { "name": "for", "arguments": { "path": corpus, "task": task, "explain_rank": "every" } } } )
 p = subprocess.run( [ binp, "--mcp" ], input = req + "\n", capture_output = True, text = True )
 if '"error"' not in p.stdout or "explain_rank" not in p.stdout: bad.append( "explain_rank=\"every\" is not refused: " + p.stdout[:200] )
+print( "ok" if not bad else "; ".join( bad ) )   # after the refusal check, so a value accepted outside head|all fails R7
 if len( sys.argv ) > 4: open( sys.argv[4], "w", encoding = "utf-8" ).write( by.get( 2, "" ) )
 PY
 r7="$( python3 "$TMP/mcp.py" "$BIN" "$FIX" "$TMP/task.txt" "$TMP/mcpfor.xml" )"

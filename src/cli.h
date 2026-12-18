@@ -6174,6 +6174,8 @@ inline void validateLensModifiers( Config& c ) noexcept
     const bool given = !c.givenSpec.empty();
     refuseWhen( c, given && c.forTask.empty() && !c.packTaskFlag,
                 "ripwire: --given modifies --for=TASK or --pack-task=TASK — pass one (e.g. ripwire <dir> --for=\"task\" --given=parseArgs)\n" );
+    refuseWhen( c, given && c.givenSpec.find_first_not_of( ", \t" ) == std::string_view::npos,
+                "ripwire: --given= names no symbol (only commas or blanks) — pass one (e.g. --given=parseArgs)\n" );
     refuseWhen( c, given && c.packTaskFlag && c.partitionCount > 0,
                 "ripwire: --given with --pack-task --partition=N is refused: N+1 slices have no one ranking to put the site in front of\n" );
 

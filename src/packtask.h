@@ -173,8 +173,14 @@ inline const std::string& withStage2Explain( const std::string& body, std::strin
 // --explain-rank on an answer no lens ranking produced: a --for routed to a verb (its <route from="for" verb=> names it; that value is
 // already escaped and is copied verbatim), or any other answer the ranking never reached. The block still says so (never omitted).
 inline constexpr std::string_view kStage2RoutedOpen = "<route from=\"for\" ";
+// The answer's markup ahead of its first CDATA body: a source body that quotes `<route from="for"` is text, not routing state.
+inline std::string_view stage2RouteScope( std::string_view doc )
+{
+    return doc.substr( 0, doc.find( "<![CDATA[" ) );
+}
 inline std::string stage2ExplainUnranked( std::string_view doc )
 {
+    doc                         = stage2RouteScope( doc );
     const std::size_t      at   = doc.find( kStage2RoutedOpen );
     const std::string_view verb = at == std::string_view::npos ? std::string_view() : printedAttrOf( doc.substr( at, doc.find( '>', at ) - at ), "verb" );
     return verb.empty() ? stage2ExplainSkipped( "no lens ranking ran for this answer" )
@@ -184,7 +190,7 @@ inline std::string stage2ExplainUnranked( std::string_view doc )
 // The block an answer that asked for one carries: the lens ranking's, unless the answer is a routed verb's or no ranking filled it.
 inline std::string stage2ExplainFinal( std::string_view doc, std::string_view block )
 {
-    return block.empty() || doc.find( kStage2RoutedOpen ) != std::string_view::npos ? stage2ExplainUnranked( doc ) : std::string( block );
+    return block.empty() || stage2RouteScope( doc ).find( kStage2RoutedOpen ) != std::string_view::npos ? stage2ExplainUnranked( doc ) : std::string( block );
 }
 
 // The CLI's --explain-rank for this process's one answer: main.cpp arms `asked`, computeLensRanking (verbs_for.h) fills `block`, and

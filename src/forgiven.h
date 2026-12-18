@@ -15,7 +15,7 @@
 //
 //   forPrior   1 / log2( 2 + k's place in the plain --for order )          — what the task already knows
 //   body       idf-weighted cosine of the two definitions' subtoken sets (name + doc + body, the persisted lexical rows), idf over the pool
-//   edge       a call edge either way between g and k; twoHop: no edge, but a shared caller or callee
+//   edge       a call edge either way between g and k; twoHop: no edge, but two hops through one shared neighbour (either direction)
 //   sameClass  same file and the same innermost enclosing class
 //   lineProx   same file: 1 / ( 1 + |line(g) − line(k)| / 50 ); another file: 0
 //
@@ -560,6 +560,7 @@ inline LikelyInfo likelyPartners( const IngestResult& ing, const Graph& g, const
     LikelyInfo info;
     info.bodyWords = ing.hasLexStats;
     std::erase_if( anchors, [ & ]( NodeId a ) { return a >= ing.symbols.size(); } );
+    const std::vector<NodeId> edited = anchors;   // every edited function stays out of the list, not only the ones that score
     if( anchors.size() > kGivenMaxSites )
     {
         info.dropped = std::uint32_t( anchors.size() - kGivenMaxSites );   // disclosed: anchors_dropped=
@@ -581,7 +582,7 @@ inline LikelyInfo likelyPartners( const IngestResult& ing, const Graph& g, const
     std::vector<NodeId> seen;
     for( std::uint32_t j = 0; j < anchors.size(); ++j )
     {
-        const std::vector<std::pair<NodeId, std::uint8_t>> head = anchorHead( ing, g, rank, po, anchors[j], anchors );
+        const std::vector<std::pair<NodeId, std::uint8_t>> head = anchorHead( ing, g, rank, po, anchors[j], edited );
         for( std::uint32_t place = 0; place < head.size(); ++place )
         {
             const auto [ id, why ] = head[place];
