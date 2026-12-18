@@ -431,7 +431,21 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 440;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 442;          // bump on any grammar/.scm/extraction change
+                                                      // 442 = 2026-12-18, integration/train-073e: ONE bump above main's 436 (#1068; rich file tag 443; 438/439 Verilog and
+                                                      //   440/441 ZIG-LEXICAL-BIND are held) for the extraction changes of four members that land together, each lane's
+                                                      //   placeholder folded here: (a) RS-MACRO-ITEMS (the lane's 390): a Rust macro invoked at item position with braces
+                                                      //   (`cfg_coop! { fn poll_proceed … }`) has its body read as items (src/ingest_rustmacroargs.h ITEMS); its fns, types,
+                                                      //   impls' methods and consts become definitions and the calls inside them get their caller (test/rustmacroitemscheck.sh).
+                                                      //   (b) LOSTFIX-GPU (the lane's 390): #1002 G6 a CUDA launch `k<<<cfg>>>( … )` inside a #define body is a call of `k`
+                                                      //   (ingest_relations.h macroLaunchConfigEnd); #1007 G2 a .h/.hpp/.hh/.hxx whose live code carries a CUDA marker parses
+                                                      //   under tree_sitter_cuda (ingest_crawl.h rerouteByContent); #1007 a Metal source's error-bearing first parse is re-parsed
+                                                      //   with MSL qualifiers masked, a .h only on Metal-only evidence (src/metalmask.h; test/cudacheck.sh, test/metalcheck.sh).
+                                                      //   (c) GO-RECEIVER-PARAMS (the lane's 396; #889's 356 ported): a Go method's params= no longer counts its receiver list
+                                                      //   (ingest_metrics.h countParams; test/goreceiverparamscheck.sh). (d) COUPLING-NARROW-A (the lane's 392): a TS/JS
+                                                      //   `import type … from` / `export type … from` statement is Include::isDeferred (ingest_importcap.h emitCapturedImport),
+                                                      //   so --quality-delta's new-cycle leaves a type-only edge out of its cycles (test/qdcycletypecheck.sh). kCacheVersion
+                                                      //   unchanged (64). Caches written by 436 hold none of the four.
                                                       // 440 = 2026-12-18, ZIG-LEXICAL-BIND (CR 4970999385 on #1070; above main's 436, 438-439 held by Verilog;
                                                       //   rich file tag 441): a Zig `@"name"` whose quotes are needless is keyed `name` at the definition
                                                       //   and the reference (ingest_crawl.h bareIdentifierKey). kCacheVersion unchanged (64).
@@ -460,29 +474,6 @@ constexpr std::uint32_t kParserVer    = 440;          // bump on any grammar/.sc
                                                       //   @thebrownhuman (the PR's 376, rich 377): the QD-TANGLE steering walk reads Kotlin (langfacts.h SteerDecl::Kotlin),
                                                       //   so a Kotlin function's steer= moves (test/steerkotlincheck.sh). kCacheVersion unchanged (64). Caches written by 388
                                                       //   hold neither.
-                                                      // 390 = 2026-12-15, lane rs-macro-items (PLACEHOLDER above 388/rich 389; the landing renumbers if another lane
-                                                      //   lands first; rich file tag 391): RS-MACRO-ITEMS — a Rust macro invoked at item position with braces
-                                                      //   (`cfg_coop! { fn poll_proceed … }`) has its body read as items (src/ingest_rustmacroargs.h ITEMS): its fns,
-                                                      //   types, impls' methods and consts become definitions and the calls inside them get their caller. kCacheVersion
-                                                      //   unchanged (64). Caches written by 388 hold no definition from a macro body.
-                                                      // 390 = 2026-12-15, lane lostfix-gpu-073 (PLACEHOLDER above 388; the landing train renumbers, and
-                                                      //   FN-VALUE-073 may hold the same number; rich file tag 391): ONE bump for three GPU extraction ports —
-                                                      //   (a) #1002 G6: a CUDA launch `k<<<cfg>>>( … )` inside a #define body is a call of `k` from the macro
-                                                      //   (ingest_relations.h macroLaunchConfigEnd); (b) #1007 G2: a .h/.hpp/.hh/.hxx whose live code carries a
-                                                      //   CUDA marker parses under tree_sitter_cuda (ingest_crawl.h rerouteByContent); (c) #1007 metal-parse: a
-                                                      //   Metal source's error-bearing first parse is re-parsed with MSL qualifiers masked (src/metalmask.h).
-                                                      //   kCacheVersion unchanged. Caches written by 388 hold the old extraction.
-                                                      // 396 = 2026-12-15 (lane go-receiver-params-073, port of #889 b196504f6 which held 356; PLACEHOLDER above main's 388
-                                                      //   (rich 389) and the open reservations 390 fn-value-073, 392 #166, 394 #489, 398 train-073a; the landing renumbers;
-                                                      //   rich file tag 397): a Go method's params= no longer counts its RECEIVER list (ingest_metrics.h countParams skips
-                                                      //   the def's `receiver` field), so a v388 blob holds every Go method's parameter count one list too early. No record
-                                                      //   shape change; kCacheVersion unchanged (64). Gate: test/goreceiverparamscheck.sh.
-                                                      // --- history: 388 ---
-                                                      // 392 = 2026-12-15, lane coupling-narrow-a-073 (PLACEHOLDER above 388; the landing train renumbers, and
-                                                      //   FN-VALUE-073 / LOSTFIX-GPU-073 hold 390; rich file tag 393): a TS/JS `import type … from` /
-                                                      //   `export type … from` statement is Include::isDeferred (ingest_importcap.h emitCapturedImport), so
-                                                      //   --quality-delta's new-cycle leaves a type-only edge out of its cycles. kCacheVersion unchanged.
-                                                      //   Caches written by 388 hold the TS type-only imports as load-time.
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
                                                       //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
                                                       //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —
