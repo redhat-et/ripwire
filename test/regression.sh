@@ -1442,7 +1442,11 @@ for _g in \
     fi
     if [ "$_tw_armed" = 1 ] && treeSnap "$ROOT" "$TMP/tw.after"; then
         _tw_new="$( treeNew "$TMP/tw.before" "$TMP/tw.after" )"
-        [ -z "$_tw_new" ] || no "absorb gate ($_g.sh left the checkout changed: $( printf '%s' "$_tw_new" | tr '\n' ';' ) — a gate writes only under its own mktemp)"
+        if [ -n "$_tw_new" ] && [ "${UPDATE_GOLDEN:-0}" = "1" ]; then   # an asked-for re-pin writes its golden/pin: reported, not failed
+            printf '  INFO  absorb gate %s.sh changed the checkout under UPDATE_GOLDEN=1: %s\n' "$_g" "$( printf '%s' "$_tw_new" | tr '\n' ';' )"
+        elif [ -n "$_tw_new" ]; then
+            no "absorb gate ($_g.sh left the checkout changed: $( printf '%s' "$_tw_new" | tr '\n' ';' ) — a gate writes only under its own mktemp)"
+        fi
     fi
 done
 

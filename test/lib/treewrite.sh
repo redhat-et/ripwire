@@ -20,7 +20,7 @@ treeSnap()
     local rc
     git --no-optional-locks -C "$1" status --porcelain --untracked-files=all >"$2.raw" 2>/dev/null
     rc=$?
-    LC_ALL=C sort "$2.raw" >"$2"
+    LC_ALL=C sort "$2.raw" >"$2" || rc=1   # an unwritten snapshot is no snapshot: disarmed, never "clean"
     rm -f "$2.raw"
     return $rc
 }

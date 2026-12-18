@@ -332,7 +332,8 @@ def sigsRows( t ):
 def judge( U, A, B ):
     root = re.search( r"<ctx [^>]*>", A ); root = root.group( 0 ) if root else ""
     if 'over_ceiling="1"' in root:                return "over_ceiling on a soft target"
-    if re.search( r'\bbudget_tokens="%d"' % B, root ): return ""            # disclosed: the soft path's own arms judge it
+    t = re.search( r'\bbudget_tokens="(\d+)"', root )
+    if t: return "" if int( t.group( 1 ) ) == B else "budget_tokens=%s, not the asked %d" % ( t.group( 1 ), B )   # disclosed: the soft path's own arms judge it
     ur, ar = sigsRows( U ), sigsRows( A )
     if not ur:                                    return "premise: U's <sigs> rows could not be read"
     if ar != ur:                                  return "no budget_tokens=, yet the <sigs> rows are not U's (%d of %d, first difference at %s)" % ( len( ar ), len( ur ), next( ( k for k, ( x, y ) in enumerate( zip( ar, ur ) ) if x != y ), min( len( ar ), len( ur ) ) ) )

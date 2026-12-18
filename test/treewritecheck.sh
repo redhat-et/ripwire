@@ -15,6 +15,7 @@
 # Usage: test/treewritecheck.sh [BIN]   ($1 is the binary by house convention; this gate does not run it)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"   # inherited GIT_DIR / GIT_WORK_TREE must not redirect the fixture repository
 LIB="$ROOT/test/lib/treewrite.sh"
 REG="$ROOT/test/regression.sh"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
