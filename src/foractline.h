@@ -51,7 +51,7 @@
 #include <vector>
 
 #include "foractlineswitch.h" // actLineOn — the switch (cli.h's --version reads the same header)
-#include "forbudgetfit.h"     // ForAnswerLedger — the render's priced ledger the line re-prices through and keeps current
+#include "forbudgetfit.h"     // ForAnswerLedger, forHeldBlocksPrice — the render's priced ledger the line re-prices through and keeps current
 #include "foranswerfirst.h"   // rootBody / topLevelBlocks — the one CDATA-safe scanner of a --for answer's blocks
 #include "forpages.h"         // detail::rootPriceSpan — the one reader of where a document's price sits (pricePage's)
 #include "forreadhint.h"      // READ-HINT: readAttr / kReadHintClause — the same ranges as Read parameters (RIPWIRE_READ_HINT=1)
@@ -195,7 +195,10 @@ inline bool insertActLine( std::string& doc, std::size_t maxEstTokens = 0, ForAn
     {
         detail::repriceAdded( doc, added );
     }
-    if( maxEstTokens > 0 && detail::rootEstTokens( doc ) > maxEstTokens )
+    // the price a budget holds is est_tokens= plus the blocks printed outside it (forbudgetfit.h fitsWhole's own sum, as SIGX's
+    // compactSigsWithin, READ-NARROW-A's tokenCeiling, the grade and the subject charge it): est_tokens= alone let the line take a
+    // budget 93 tokens over at --token-budget=8000 with <syms> held outside it, naming no target (budgetpolicycheck (D), 2026-12-18)
+    if( maxEstTokens > 0 && detail::rootEstTokens( doc ) + forHeldBlocksPrice( doc ) > maxEstTokens )
     {
         doc.swap( was );   // over the budget with it: the answer is served as it was shaped
         return false;

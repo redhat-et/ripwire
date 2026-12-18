@@ -132,6 +132,17 @@ template<class WriteElement> inline void emitJoined( std::FILE* stream, std::siz
 // two readings was meant. Pass a fixed buffer as rw::cstr( buf ), never bare.
 inline const char* cstr( const char* p ) noexcept { return p; }
 
+// One field of a tab-separated research dump: a tab, newline or carriage return inside the value becomes a space, so a row always has its
+// header's column count. A symbol name can hold any of them (an AsciiDoc section titled by a code block). Used by the learned rankers'
+// feature dumps.
+inline void appendTsvField( std::string& out, std::string_view v )
+{
+    for( const char ch : v )
+    {
+        out += ( ch == '\t' || ch == '\n' || ch == '\r' ) ? ' ' : ch;
+    }
+}
+
 // ── formatTo — snprintf's SHAPE, kept ────────────────────────────────────────────────────────────────
 // std::snprintf's other half of this tree renders into a CALLER-OWNED char buffer rather than a stream,
 // so emitTo is the wrong tool for it: routing those sites through std::format and a std::string would

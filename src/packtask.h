@@ -34,9 +34,11 @@
 #include "nextverb.h"      // PB1: nextFlag / nextAttrXml — a dropped candidate's next=--expand
 #include "mention.h"       // PB1: taskNamesIndexedFile — the head round robin's verdict, as --for takes it
 #include "situ.h"          // <partners>: mergeSeedPartners — --situ's own merge of co-change partners across seeds
+#include "learnedtrees.h"  // stage2ExplainSkipped — --explain-rank's block on an answer no lens ranking produced
 #include "forroute.h"      // PACK-TASK-BY-CLASS: rule E's backtick reader + kindOf/asksPath, the name class's detector
 
 #include <algorithm>
+#include <span>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>       // std::numeric_limits — the mask-width static_assert: an index shifted into a mask must fit it
@@ -61,6 +63,8 @@ struct LensRanking
                                                     // actually promoted a symbol.
     std::string        expandNote;                 // r6 EXPERIMENT (expand.h) — "" unless RIPWIRE_EXPAND
                                                     // actually promoted a symbol.
+    std::string        stage2Explain;              // --explain-rank: the <stage2_explain> block (forstage2learn.h), spliced before
+                                                    // the answer's </ctx>; "" unless the request asked for it
     std::string        docMentionNote;             // R5: doc<->code mention-edge surfacing (see mention.h
                                                     // applyDocMentionBoost) — "" unless a resolved symbol's
                                                     // g.mentions docs actually got lifted.
@@ -87,6 +91,10 @@ struct LensRanking
     std::uint32_t      anchorLifts = 0;            // §B8 mention-anchor lifts folded into `rank` (0 = the anchor moved nothing)
     const char*        docTierTag  = nullptr;      // the query-SHAPE document demotion, machine form (filter.h
                                                     // shapeDocTierTag); nullptr = no shape fired, nothing demoted
+    // NOISE-TIERS (fornoisetier.h): the per-file detection (NoiseKind; empty = none) and the machine form of what it lowered
+    // ("amalgam:2,vendored:31"; empty = nothing). The candidates export carries both: a noise= column per row, noise_tiers= on the root.
+    std::vector<std::uint8_t> noiseKindOfFile;
+    std::string        noiseTierTag;
     // The route's own anchors, RESOLVED to definitions (lexical.h RouteAnchorDef) — the machine form of the
     // `anchors:` clause routeNote already carries as prose. Non-empty on the name-exact route only, and only
     // for words that named something. The T3 auto-body allowance reads it so the bundle serves the anchor's
@@ -115,11 +123,15 @@ struct LensRankRequest
     bool                               noDocMention     = false;     // --no-doc-mention
     bool                               anchor           = false;     // --anchor (EXPERIMENTAL lexically-anchored graph expansion)
     bool                               cochangeBoost    = false;     // --cochange-boost (RIPWIRE_COCHANGE arms it on every surface)
+    bool                               explainRank      = false;     // --explain-rank / explain_rank: fill LensRanking::stage2Explain
+    bool                               explainAll       = false;     // ...listing every scored row (=all), not the head and its crossers
+    std::string_view                   explainAllHow;                // how the asking surface spells `all` (the block's why= names it)
     bool                               servesBodies     = false;     // the answer prints the anchor's body AND <callers> (subjectanchor.h flip)
     bool                               compactCandidate = false;     // the COMPACT bundle may serve: its <hops> read the full distribution
     bool                               mentionRootAttr  = true;      // the answer's root carries mention_anchored= (MCP explore's does not)
     std::size_t                        pruneTopK        = 0;         // H2 MaxScore bound the caller's consumers allow; 0 = exhaustive
     bool                               pruneKeepsIfaces = false;     // a pruned pass keeps every interface exact (the bundle's <lego>)
+    std::string_view                   given;                        // --given= / MCP given: confirmed sites to rerank around ("" = off)
     std::string_view                   root;                         // the single root the co-change prior mines
     bool                               multiRoot        = false;     // ...or each root of `ws`
     const std::vector<WorkspaceRoot>*  ws               = nullptr;
@@ -127,7 +139,74 @@ struct LensRankRequest
 
 // THE lens ranking (verbs_for.h defines it): the routed ranker, every lift and routed pass, and the header note fragments each one
 // contributes, for `rawTask` under `req`.
-LensRanking computeLensRankingFor( const IngestResult& ing, const Graph& g, std::string_view rawTask, const LensRankRequest& req );
+LensRanking computeLensRankingFor( const IngestResult& ing, const Graph& g, std::string_view typedTask, const LensRankRequest& req );
+
+// --explain-rank / explain_rank: the ranking's <stage2_explain> block (LensRanking::stage2Explain), spliced in front of the document's
+// closing root tag (</ctx>, or a routed verb's own root) AFTER every layer that rewrites an answer (the --for pager and legend placement,
+// the compact dialect and its est_tokens settle, the MCP ref posture): the block is a read-back of the ranking, not part of the answer,
+// so nothing prices, pages or folds it. A no-op for "" or for a document that does not end in a closing tag.
+inline void spliceStage2Explain( std::string& doc, std::string_view block )
+{
+    const std::size_t last = doc.find_last_not_of( " \t\r\n" );
+    const std::size_t at   = last == std::string::npos ? std::string::npos : doc.rfind( "</", last );
+    if( !block.empty() && at != std::string::npos && doc[last] == '>' && doc.find( '>', at ) == last )
+    {
+        doc.insert( at, block );
+    }
+}
+
+// `body` with the block spliced in: `body` itself when there is no block, else `scratch` (copied from `body` unless it already is it).
+inline const std::string& withStage2Explain( const std::string& body, std::string& scratch, std::string_view block )
+{
+    if( block.empty() )
+    {
+        return body;
+    }
+    if( &body != &scratch )
+    {
+        scratch = body;
+    }
+    spliceStage2Explain( scratch, block );
+    return scratch;
+}
+
+// --explain-rank on an answer no lens ranking produced: a --for routed to a verb (its <route from="for" verb=> names it; that value is
+// already escaped and is copied verbatim), or any other answer the ranking never reached. The block still says so (never omitted).
+inline constexpr std::string_view kStage2RoutedOpen = "<route from=\"for\" ";
+inline std::string stage2ExplainUnranked( std::string_view doc )
+{
+    const std::size_t      at   = doc.find( kStage2RoutedOpen );
+    const std::string_view verb = at == std::string_view::npos ? std::string_view() : printedAttrOf( doc.substr( at, doc.find( '>', at ) - at ), "verb" );
+    return verb.empty() ? stage2ExplainSkipped( "no lens ranking ran for this answer" )
+                        : stage2ExplainSkippedXml( std::format( "routed to {}: no lens ranking ran (the for answer itself is one no-verb-route away)", verb ) );
+}
+
+// The block an answer that asked for one carries: the lens ranking's, unless the answer is a routed verb's or no ranking filled it.
+inline std::string stage2ExplainFinal( std::string_view doc, std::string_view block )
+{
+    return block.empty() || doc.find( kStage2RoutedOpen ) != std::string_view::npos ? stage2ExplainUnranked( doc ) : std::string( block );
+}
+
+// The CLI's --explain-rank for this process's one answer: main.cpp arms `asked`, computeLensRanking (verbs_for.h) fills `block`, and
+// emitCapturedDoc splices the final block (forstage2learn.h stage2ExplainFinal: a routed or unranked answer says so) into the finished
+// answer. One CLI run writes one answer; the MCP server never reads it (its handlers splice their own).
+struct CliStage2Explain
+{
+    bool        asked = false;
+    std::string block;
+};
+inline CliStage2Explain& cliStage2Explain()
+{
+    static CliStage2Explain state;
+    return state;
+}
+
+// An MCP verb's explain_rank: where the ranking's block goes (null = not asked) and whether it lists every scored row.
+struct Stage2ExplainAsk
+{
+    std::string* out = nullptr;
+    bool         all = false;
+};
 
 // PACK-TASK-BY-CLASS (see packTaskClassOf / packTaskFoldHead): RIPWIRE_PACK_CLASS=0 is the off switch (byte-identical to before).
 [[nodiscard]] inline bool packClassOn() noexcept
@@ -248,7 +327,45 @@ struct PackTaskHeaderParts
     std::string_view pathFromNote;     // PATH-FROM-UPSTREAM's clause (forgraphverb.h), its OWN data comment after the legend: the compact
                                         // dialect strips the legend comment, and rows it moved must stay disclosed there (S9, rv-py-mod2)
     std::string_view legendBody;       // PACK-TASK-BY-CLASS: the legend body this bundle's shape needs ("" = kPackTaskBundleLegendBody)
+    std::string_view reorderNote;      // the learned rerank's and stage 2's clauses (forltrrerank.h ltrRerankNote, forstage2learn.h stage2Note),
+                                        // their OWN data comment after pathFromNote for pathFromNote's reason: each reorders this bundle's
+                                        // ranking, and the reader must see that it did and the switch that turns it off
 };
+
+// The openers of the two learned reorders' notes (forltrrerank.h ltrRerankNote, forstage2learn.h stage2Note); test/packreordercheck.sh
+// fails if either wording moves without this.
+inline constexpr std::string_view kPackLtrRerankOpener = " [learned rerank: ";
+inline constexpr std::string_view kPackStage2Opener    = " [stage 2: ";
+
+// One " [<opener>…]" clause lifted out of a ranking note, and the note without it; a note with no such clause comes back whole.
+struct LiftedNoteClause
+{
+    std::string rest;
+    std::string clause;
+};
+inline LiftedNoteClause liftNoteClause( std::string note, std::string_view opener )
+{
+    const std::size_t at  = note.find( opener );
+    const std::size_t end = at == std::string::npos ? std::string::npos : note.find( ']', at );
+    if( end == std::string::npos )
+    {
+        return { std::move( note ), {} };
+    }
+    std::string clause = note.substr( at, end + 1 - at );
+    note.erase( at, end + 1 - at );
+    return { std::move( note ), std::move( clause ) };
+}
+
+// A pack-task data note as its own comment, present only when it has text (pathFromNote, reorderNote).
+inline void appendPackDataNote( std::string& h, std::string_view note )
+{
+    if( !note.empty() )
+    {
+        h += "<!--";
+        h.append( note );
+        h += " -->";
+    }
+}
 
 // P10 (L7): the bundle legend's BODY, one constant, spliced by the standalone header (packTaskHeaderText) and
 // stated ONCE by the partitioned document's outer legend (partition.h) — inner bundles carry no legend of their
@@ -392,10 +509,8 @@ inline std::string packTaskHeaderText( const PackTaskHeaderParts& p, bool withRo
     h.append( p.report );
     h.append( extraNotes );
     h += " -->";
-    if( !p.pathFromNote.empty() )
-    {
-        h += "<!--";  h.append( p.pathFromNote );  h += " -->";
-    }
+    appendPackDataNote( h, p.pathFromNote );
+    appendPackDataNote( h, p.reorderNote );
     // R-E fix (2026-08-19): root= landed on this bundle's <ctx> with nothing defining it (legendcoverage
     // arm (A), "pack-task | ctx@root"). The shared clause, emitted exactly when the attribute is.
     h += rootRelPathsLegend( !p.rootArg.empty() );
@@ -582,6 +697,9 @@ struct PackTaskRenderFaults
     }
 };
 
+// GIVEN (forgiven.h, which defines it: that header is included after this one and after mcpverbs.h): the resolved --given sites.
+inline std::vector<NodeId> givenSiteIds( const IngestResult& ing, std::string_view spec );
+
 struct PackTaskInputs
 {
     std::size_t                        budgetTokens         = 0;       // 0 = kPackTaskDefaultTokens
@@ -660,6 +778,11 @@ struct PackTaskInputs
     // PB1: KB1's key body for this task (forkeybody.h keyBodyFor), resolved by the caller — the first bodied source definition
     // the question's backtick spans (or its rule-E2 symbol) place. kNoNode: none placed, the top positive-score head serves.
     NodeId                             keyBody = kNoNode;
+
+    // GIVEN (--pack-task --given / MCP explore `given`): the confirmed sites. The ranking already leads with them (the lens ran the
+    // --given rerank); the bundle's one full body goes to the best row that is NOT a site (the agent has read the site), the sites
+    // are counted on <bodies given_sites=N>, and the head keeps the --given order (no round-robin). Empty: the bundle without it.
+    std::vector<NodeId>                givenSites;
 };
 
 // R2: the anchors' 1-hop neighbors, EITHER direction (g.inEdges = symbols that CALL an anchor; g.outOff/
@@ -1663,8 +1786,9 @@ inline std::string packTaskExpandSelector( const IngestResult& ing, NodeId id, s
 // kPackTaskBodyCandidates. Module-scope owners STAY in the set — they have no body by construction, so they can
 // never be `shown`, but `total=` counts them and `bodyless=` says how many of total= they are (#60's contract,
 // gated by xmlwellformed #60 and subjectanchorcheck F10). Only the SERVED body has to be a bodied symbol.
+// `skip`: rows never a candidate — the --given sites, which the agent has already read.
 inline std::vector<NodeId> packTaskBodyCandidates( const IngestResult& ing, const std::vector<NodeId>& order, const std::vector<float>& rank,
-                                                   NodeId keyId )
+                                                   NodeId keyId, std::span<const NodeId> skip = {} )
 {
     std::vector<NodeId> out;
     if( keyId != kNoNode )
@@ -1678,7 +1802,7 @@ inline std::vector<NodeId> packTaskBodyCandidates( const IngestResult& ing, cons
         {
             break;
         }
-        if( id != keyId )
+        if( id != keyId && std::ranges::find( skip, id ) == skip.end() )
         {
             out.push_back( id );
         }
@@ -1736,6 +1860,7 @@ struct PackBodiesTag
     bool        servedCut   = false;   // the served body was emitted but TRUNCATED — a cut, and it must say so
     std::size_t bodyless    = 0;       // of candidates=: no body by construction (a module-scope owner)
     bool        compress    = false;   // the per-bundle compression disclosure must survive the rewrite
+    std::size_t givenSites  = 0;       // given_sites= : the --given sites, left out of the candidates (absent at zero)
 };
 // `served` is read back by the caller because the degrade path below changes the answer: a shape this cannot lift the served
 // body out of loses that body, and a `shown="1"` over a section with no body in it is a WRONG ANSWER, not a cosmetic one.
@@ -1773,9 +1898,15 @@ inline std::string restatePackTaskBodies( std::string_view bodiesXml, PackBodies
     // would also wedge a new attribute between capped= and bodyless=, which is the exact pair #60's own arm
     // (test/xmlwellformed.sh) and subjectanchorcheck F10 read as the bodyless verdict — so the cheapest honest spelling is
     // the one that adds no attribute at all. bodyless= stays the last count on this tag.
-    char open[ 176 ];
-    rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}>", t.served, t.servedTotal,
-                  t.served < t.servedTotal || t.servedCut ? 1 : 0, rw::cstr( bodylessAttr ), t.compress ? " compress=\"1\"" : "" );
+    char givenAttr[ 40 ] = { 0 };
+    if( t.givenSites > 0 )
+    {
+        rw::formatTo( givenAttr, sizeof( givenAttr ), " given_sites=\"{}\"", t.givenSites );   // GIVEN, absent at zero
+    }
+    char open[ 216 ];
+    rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}{}>", t.served, t.servedTotal,
+                  t.served < t.servedTotal || t.servedCut ? 1 : 0, rw::cstr( bodylessAttr ), t.compress ? " compress=\"1\"" : "",
+                  rw::cstr( givenAttr ) );
     if( bodiesXml.empty() || tag.end == std::string::npos || !closesRight )
     {
         return std::string( open ) + std::string( keyPointer ) + std::string( pointers ) + "</bodies>";
@@ -1941,6 +2072,10 @@ inline void packTaskJsonTail( std::string& j, const PackTaskJsonParts& p )
     // consumer reading the JSON sees a capped section where the XML says none: before this it read the 6-candidate
     // set against an XML total= of 1, and packtaskmonotoncheck's fill-floor arm (which reads the JSON) called a
     // bundle "capped" that nothing had cut. The candidates not served are bodies_next[], the <bn> rows' own twin.
+    if( !p.in.givenSites.empty() )
+    {
+        j += ",\"given_sites\":" + std::to_string( p.in.givenSites.size() );   // GIVEN: the XML's <bodies given_sites=>
+    }
     { char b[ 112 ];  rw::formatTo( b, sizeof( b ), ",\"bodies_total\":{},\"bodies_kept\":{},\"bodies_candidates\":{},\"bodies\":",
                                     p.keyId != kNoNode ? 1 : 0, p.emittedBodies.kept.size(), p.bodiesTotal  );  j += b; }
     const PackTaskRendered bodiesJson = packTaskRender<PackTaskRenderFaults::DisclosureWhy::BodiesRenderFailed>( [ & ]( std::FILE* m ) { packBodiesJson( m, p.ing, p.emittedBodies, p.in.rootArg ); },
@@ -2415,6 +2550,29 @@ inline constexpr std::string_view kPackPartnersLegend =
 inline constexpr std::string_view kPackPartnersNoneLegend =
     " partners_none= why no partners block: no_git (no repository), no_history (no commit in the window touched an indexed "
     "file), shallow (a depth-limited clone with none), multi_root (no single root), no_seed (nothing ranked). ";
+// GIVEN: the lens's [given: ...] clauses (forgiven.h givenNote: which sites lead, unresolved / ambiguous / one-file selectors, dropped
+// ones), copied into the ledger: the compact legend replaces the header comment the mention notes ride, and an unresolved selector
+// must still be named. Pass the SCRUBBED note (xmlCommentText): givenNote scrubs the names, but its own prose says "--for", and a "--"
+// in the ledger makes the comment malformed, so the compact layer drops the whole ledger. Nothing without --given.
+inline void appendGivenLedger( std::string& report, std::string_view mentionNote )
+{
+    for( std::size_t at = mentionNote.find( "[given: " ); at != std::string_view::npos; at = mentionNote.find( "[given: ", at + 1 ) )
+    {
+        const std::size_t end = mentionNote.find( ']', at );
+        if( end == std::string_view::npos )
+        {
+            break;
+        }
+        report += " | ";
+        report += mentionNote.substr( at + 1, end - at - 1 );
+    }
+}
+
+// GIVEN's reading, present only on a bundle that carries given_sites= (no "--": it rides an XML comment).
+inline constexpr std::string_view kPackTaskGivenLegend =
+    " bodies given_sites=N: the N given sites lead the ranking and are not served as a body or pointer (already read); the body"
+    " served is the best other row, and the head keeps the given order. ";   // trailing space: the ledger after it opens " budget="
+
 inline std::string_view packTaskPartnersLegend( const PackPartners& pp )
 {
     return pp.mined ? kPackPartnersLegend : pp.none.empty() ? std::string_view() : kPackPartnersNoneLegend;
@@ -2457,8 +2615,11 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
         order[i] = i;
     }
     sortutil::radixSortByScoreDescId( order, rank );
-    const NodeId              keyId   = packTaskKeyBody( ing, in.keyBody, rank, packTaskBodyCandidates( ing, order, rank, kNoNode ) );
-    const std::vector<NodeId> bodyIds = packTaskBodyCandidates( ing, order, rank, keyId );
+    // GIVEN: with sites the key body is the best non-site row of the --given order (the task's own key body would be a guess the
+    // confirmed site already outranks); without them, KB1's as before.
+    const NodeId              keyId   = packTaskKeyBody( ing, in.givenSites.empty() ? in.keyBody : kNoNode, rank,
+                                                         packTaskBodyCandidates( ing, order, rank, kNoNode, in.givenSites ) );
+    const std::vector<NodeId> bodyIds = packTaskBodyCandidates( ing, order, rank, keyId, in.givenSites );
 
     // PB1: the <callers> section is the key body's own 1-hop CALLERS — its wiring sites. Its callees already ride the body's
     // <calls> listing, and the other candidates' neighbourhoods went with their bodies (each is a next= pointer now).
@@ -2506,13 +2667,14 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // L1 (density audit 2026-08-08): no scrubbed routeNote here any more — the comment used to echo the
     // route= attribute's text verbatim-but-scrubbed (~230-260 duplicated B per routed call). route= is the
     // one copy (test/routeoncecheck.sh pins it).
-    // PATH-FROM-UPSTREAM's clause leaves the prose note for its own data comment (PackTaskHeaderParts::pathFromNote)
-    const std::size_t pathFromAt     = lr.mentionNote.find( " [path from: " );
-    const std::size_t pathFromEnd    = pathFromAt == std::string::npos ? std::string::npos : lr.mentionNote.find( ']', pathFromAt );
-    const std::size_t pathFromLen    = pathFromEnd == std::string::npos ? 0 : pathFromEnd + 1 - pathFromAt;
-    const std::string pathFromNote   = pathFromLen == 0 ? std::string() : xmlCommentText( std::string_view( lr.mentionNote ).substr( pathFromAt, pathFromLen ) );
-    const std::string mentionNote    = xmlCommentText( pathFromLen == 0 ? lr.mentionNote
-                                                                        : std::string( lr.mentionNote ).erase( pathFromAt, pathFromLen ) );
+    // PATH-FROM-UPSTREAM's clause leaves the prose note for its own data comment (PackTaskHeaderParts::pathFromNote), and so do the
+    // two learned reorders' clauses (PackTaskHeaderParts::reorderNote): the compact dialect strips the legend comment they rode in
+    auto [ noPathFrom, pathFromClause ] = liftNoteClause( lr.mentionNote, " [path from: " );
+    auto [ noLtr, ltrClause ]           = liftNoteClause( std::move( noPathFrom ), kPackLtrRerankOpener );
+    auto [ restNote, stage2Clause ]     = liftNoteClause( std::move( noLtr ), kPackStage2Opener );
+    const std::string pathFromNote   = pathFromClause.empty() ? std::string() : xmlCommentText( pathFromClause );
+    const std::string reorderNote    = ltrClause.empty() && stage2Clause.empty() ? std::string() : xmlCommentText( ltrClause + stage2Clause );
+    const std::string mentionNote    = xmlCommentText( restNote );
     const std::string boostNote      = xmlCommentText( lr.boostNote );
     const std::string sibliftNote    = xmlCommentText( lr.sibliftNote );
     const std::string expandNote     = xmlCommentText( lr.expandNote );
@@ -2534,7 +2696,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // header's own user-length parts. 0 for every caller that splices nothing.
     const std::size_t headerFloor = kPackTaskHeaderReserve + rootOpenStr.size() + taskNote.size()
                                   + mentionNote.size() + boostNote.size() + sibliftNote.size() + expandNote.size() + docMentionNote.size()
-                                  + ( pathFromNote.empty() ? 0 : pathFromNote.size() + 8 ) + in.trailingSectionBytes;
+                                  + ( pathFromNote.empty() ? 0 : pathFromNote.size() + 8 ) + ( reorderNote.empty() ? 0 : reorderNote.size() + 8 )
+                                  + in.trailingSectionBytes;
     std::size_t       remaining   = bundleBudget > headerFloor ? bundleBudget - headerFloor : 1;
 
     // F1 — the kPackTaskQuota*Pct shares above, applied to `quotaBase` (see their own comment for why). `carry`
@@ -2573,7 +2736,11 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // 0, not budgetTokens, because the DEFAULT's verdicts are the ones both paths must share and the default has no
     // caller budget to read. The byte budget still cuts the section; these predicates only decide whether the head
     // spends bytes on e=, the docs reorder and the round robin, and that decision is the same bundle either way.
-    const SigLensRules  headRules  = packTaskHeadRules( ing, task, lr, 0u );
+    // GIVEN: no head round-robin with sites — their partners sit mostly in the site's own file, and distinct-files-first would undo
+    // exactly the order --given measured (the --for twin's verdict, verbs_for.h).
+    const SigLensRules  headRules  = in.givenSites.empty() ? packTaskHeadRules( ing, task, lr, 0u )
+                                                           : SigLensRules( std::uint8_t( packTaskHeadRules( ing, task, lr, 0u ) )
+                                                                           & ~std::uint8_t( SigLensRules::HeadRoundRobin ) );
     PackHead head = renderPackHead( ing, rank, PackHeadInputs{ rankTopN, rowDropBudget, headRules, task, &in, &forClone } );
     const std::string& sigsStr    = head.sigsStr;   // a reference: the head's reflow lap below may widen it
     const bool         sigsCapped = head.capped;     // the FIRST lap's verdict — what the section shares were charged by
@@ -2777,7 +2944,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
                                          .servedCut   = std::any_of( emittedBodies.kept.begin(), emittedBodies.kept.end(),
                                                                      []( const EmittedBody& e ) { return e.isTruncated; } ),
                                          .bodyless    = countBodylessCandidates( ing, bodyIds ),
-                                         .compress    = in.compress };
+                                         .compress    = in.compress,
+                                         .givenSites  = in.givenSites.size() };
             bodiesStr  = restatePackTaskBodies( bodies.text, bodiesTag, keyPointer, pointers, renderFaults );
             bodiesKept = bodiesTag.served;
             if( keptBefore > 0 && bodiesKept == 0 )
@@ -3010,6 +3178,7 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
         droppedPositiveAttr += std::string( notes::kNotesDegradedAttr );
         report += " | ";  report += notes::kNotesDegradedReading;
     }
+    appendGivenLedger( report, mentionNote );   // GIVEN: the selector notes, in a comment every legend posture keeps (scrubbed: a selector is the caller's text)
 
     // The clause is now BUILT (the root-relative sentence is conditional, so the seam composes a string
     // rather than handing back one of two constants), and PackTaskHeaderParts holds VIEWS — so it is owned
@@ -3017,10 +3186,11 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // returned temporary is a dangling read the moment the full expression ends, and it showed as exactly
     // that: packtaskcheck's bundle was both malformed and non-deterministic (two runs, two sha256s).
     const std::string runClauseStr = rw::runHintClauseIfRows( tests.kept, rw::runsAreRootRelative( ing, in.rootArg ) )   // the ONE gate: the section's own kept count
-                                   + std::string( packTaskPartnersLegend( partners.data ) );                               // rows-gated the same way
+                                   + std::string( packTaskPartnersLegend( partners.data ) )                                // rows-gated the same way
+                                   + std::string( in.givenSites.empty() ? std::string_view() : kPackTaskGivenLegend );   // present-only
     const PackTaskHeaderParts headerParts{ task, rootOpenStr, taskNote, mentionNote, boostNote,
                                             docMentionNote, sibliftNote, expandNote, report, droppedPositiveAttr, in.rootArg,
-                                            runClauseStr, /*softBudget=*/in.softTarget && !in.innerBundle, pathFromNote, legendBody };
+                                            runClauseStr, /*softBudget=*/in.softTarget && !in.innerBundle, pathFromNote, legendBody, reorderNote };
     const auto buildHeader = [ & ]( bool withRouteAttr, bool withTaskEcho, std::string_view extraNotes )
     {
         if( in.innerBundle )   // P10 (L7): a partition slice — the outer <ctx-partitions> legend speaks once for all of them
@@ -3031,10 +3201,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
             {
                 h += "<!-- slice ";  h.append( report );  h.append( extraNotes );  h += " -->";   // data only (the budget ledger + ceiling notes; dropped_positive= is on the root, M1)
             }
-            if( !pathFromNote.empty() )
-            {
-                h += "<!--";  h.append( pathFromNote );  h += " -->";
-            }
+            appendPackDataNote( h, pathFromNote );
+            appendPackDataNote( h, reorderNote );
             return h;
         }
         return packTaskHeaderText( headerParts, withRouteAttr, withTaskEcho, extraNotes );

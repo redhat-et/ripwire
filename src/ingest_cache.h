@@ -174,7 +174,10 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE bump above every lane number (the lanes held 61-63), for:
+constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the FILE record's eighth FileHealth u32 (after minifiedLineBytes) holds
+                                                      //     copyrightHolder (ingest_crawl.h copyrightHolderOf; fornoisetier.h's vendored tier reads it).
+                                                      //     A blob of format 64 is refused and rebuilt from source.
+                                                      // 64: train 072b — ONE bump above every lane number (the lanes held 61-63), for:
                                                       //     leaner-blob: the COMPACT ROW CODEC (see the note above RowCursor): every family's rows carry
                                                       //       varint/zigzag-delta numbers, one presence mask and string-table indices, and the record gains its
                                                       //       string table after the subtoken dictionary. openclaw (66k files) 974.0 MB -> 342.9 MB (-64.8 %); every field exact.
@@ -3659,6 +3662,7 @@ inline bool readRecordHead( ByteR& r, std::string_view& relOut, CachedRecordHead
     head.health.macroBlanked     = r.u32();  // v20: member-macro re-parse — rides the record so the disclosure survives a warm run
     head.health.useBoundsBlanked = r.u32();  // v44: its Rust layer (use<..> bounds blanked) — same reason
     head.health.minifiedLineBytes = r.u32();  // v62: bytes on minified lines (ingest_crawl.h minifiedLineSpans; v61 held newlines)
+    head.health.copyrightHolder   = r.u32();  // v65: the leading comment's copyright holder hash (ingest_crawl.h copyrightHolderOf)
     FileFactCounts& c = head.counts;         // v49: the eight family counts, in the body's family order
     c.defs       = r.u32();
     c.refs       = r.u32();
@@ -4095,11 +4099,12 @@ inline CacheRecords loadCache( const std::string& path, std::string_view rootDir
     out.entryOf.assign( crawledFiles.size(), CacheRecords::kNoCacheEntry );
     out.head.resize( crawledFiles.size() );
 
-    // The head is the record's first bytes: its key (u32 length + bytes) then 4 u64 + 16 u32 (7 health fields — v61's
-    // seventh, minifiedLineBytes since v62 — and the 9 family counts readRecordHead reads, v51's construct count the ninth).
+    // The head is the record's first bytes: its key (u32 length + bytes) then 4 u64 + 17 u32 (8 health fields — v61's
+    // seventh, minifiedLineBytes since v62, the eighth copyrightHolder since v65 — and the 9 family counts readRecordHead
+    // reads, v51's construct count the ninth).
     // One prefix read covers every key up to 412 bytes; a longer key takes a second read of exactly what the head needs
     // (test/statgatecheck.sh (f)).
-    constexpr std::size_t kHeadFixedBytes = 4 + 4 * 8 + 16 * 4;
+    constexpr std::size_t kHeadFixedBytes = 4 + 4 * 8 + 17 * 4;
     constexpr std::size_t kHeadProbeBytes = 512;
     std::string headBuf;
     {
@@ -4714,6 +4719,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                 w.u32( fh.macroBlanked );   // v20: the member-macro re-parse's per-file count (0 ⇒ the first parse was kept)
                 w.u32( fh.useBoundsBlanked );   // v44: the Rust precise-capture re-parse's per-file count (0 ⇒ first parse kept)
                 w.u32( fh.minifiedLineBytes );  // v62: bytes on minified lines (MINIFIED-LEX per line)
+                w.u32( fh.copyrightHolder );    // v65: the leading comment's copyright holder hash (NOISE-TIERS)
             }
             // v49: the head copy of the eight family counts (readRecordHead), in the body's family order
             for( const std::size_t familyCount : { std::size_t( ix.defIndex[f].size() ), ix.refIndex[f].size(), std::size_t( ix.incIndex[f].size() ),

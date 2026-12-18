@@ -1,0 +1,31 @@
+{
+  "dataset": "the ripwire tune set: 2070 Loc-Bench-style rows over 123 repos (instance-disjoint from fresh 253, fresh2 and fresh3; its repos are Loc-Bench repos)",
+  "rows_json_sha256": "7ac989b0ebdea25cb8b97366f43f5440c03b880062b41624bc1108b6cda3a81c",
+  "dump_binary": "ripwire 0.7.2-dev.1+g2c715bc06.dirty (dev build; the forstage2learn.h feature code of this branch, uncommitted) with RIPWIRE_STAGE2=1 RIPWIRE_STAGE2_FEATURES (schema ripwire.stage2_features/v1)",
+  "dump_files": 1990,
+  "dump_files_digest": "b4f3089abe8f122b3562da2798289f9a55ef2c0f2146a05e46753d1c166902e3",
+  "dump_files_digest_rule": "sha256 over the dump files in sorted name order of: basename, a NUL byte, then the raw 32-byte sha256 of the file",
+  "missing_from_dump": "80 instances: a task below stage 2's size gate or with no body-bearing candidates writes no dump",
+  "ext_json_sha256": "9f587adfcf091cd06d75cf3fe4349912688d6585cf90b6d655b60d5ad97c3212",
+  "ext_json_role": "the same run's deep rows; each dump row's canonical name is matched by (path, line)",
+  "labels": "1 when path:qual(canon) is a strict gold function (bench/ltr/lbscore.py gold_of / qual), else 0; 1990 instances, 523031 rows, 3361 positives, 1704 instances with a positive",
+  "folds": "sha256(\"fn073-cv\\0\" + repo) % 5",
+  "train_cmd": "train.py s2feat_tune tune_s2v3_on_ext.json rows_czlll__Loc-Bench_V1_test_2070.json s2models --trees=100 --depth=3 --minleaf=50 --lr=0.1",
+  "learner": "bench/ltr/lambdamart.py LambdaMART(n_trees=100, max_depth=3, lr=0.1, min_leaf=50, gains=(0,1), trunc=30)",
+  "models_sha256": {
+    "fold_0.txt": "92b9898edc59368bd2fd890495f6f6a8ef466709695326df2b6384dd490fdb55",
+    "fold_1.txt": "06947e721b10eb4e7c877b70b36b838dfb96aa7fd66860e7bce4b20ab9f337d6",
+    "fold_2.txt": "11d46ebe52493a8a7921e80812d8f0ac0d32dad5f0a1eb5b24326670f8d85a38",
+    "fold_3.txt": "45422555014631bd16081332502a9b66c6edfa6fc8c012fcfad0546ac514dac2",
+    "fold_4.txt": "6c9397ab9c6e7ecd7133a822ae6b55144733590a38212c31501475dd71064bb3",
+    "all.txt": "68c6757e03bb12618c92d0d2341936fed70fa61e354f870aaa80bf0451c63735"
+  },
+  "fixed_point_check": "at most 0 of the top 20 places differ between the C++ fixed-point walk and numpy float predict, in any instance",
+  "reproduced": {
+    "binary": "ripwire 0.7.2-dev.7+g6131c90ed (clean; the committed leafName fix) with RIPWIRE_STAGE2=1 RIPWIRE_STAGE2_FEATURES, 3 workers",
+    "date": "2026-12-16",
+    "result": "dumps byte-identical 1990/1990; models byte-identical 6/6",
+    "dumps": "the re-dump's 1990 files equal the locked dumps file for file (0 differ, 0 missing on either side), so dump_files_digest is unchanged",
+    "models": "train_cmd on the re-dump reproduces models_sha256 for fold_0..fold_4 and all.txt; bench/stage2/model.txt is all.txt; fixed point vs float: 0 of the top-20 places differ"
+  }
+}

@@ -303,6 +303,48 @@ if est is None or not ceils:
 print( "%d %d %d" % ( est, min( ceils ), over ) )
 PY_EOF
 }
+# bandjudge.py U A B — "OK" when the budgeted answer A is honest about U: it names budget_tokens=B (a disclosed target, judged by the
+# soft-path arms), or it names none and keeps every <sigs> row of U in U's order within B (only decorations dropped: see THE BAND below)
+cat >"$TMP/bandjudge.py" <<'PY_EOF'
+import re, sys
+sys.path.insert( 0, sys.argv[ 1 ] )
+from softbudget import whole_price
+def sigsRows( t ):
+    # a <sigs> row's identity in either form the answer prints it: a <d>/<t> element's (p, n), or a row line's path and the name after
+    # its optional l-e range (READ-NARROW-A's decoration, which a budget may drop): the order is the answer's own
+    i = t.find( "<sigs " ); j = t.find( "</sigs>", i )
+    body = t[ i:j ] if i >= 0 and j > i else ""
+    out = []
+    for m in re.finditer( r'<(?:d|t) ([^>]*?)/?>|^([^<\s][^\n]*)$', body, re.M ):
+        if m.group( 1 ) is not None:
+            a = dict( re.findall( r'([\w:-]+)="([^"]*)"', m.group( 1 ) ) )
+            out.append( ( a.get( "p", "" ), a.get( "n", "" ) ) )
+        else:
+            # `path:l-e name …` or `path l-e name …` (the range is READ-NARROW-A's when spaced), or `path name …`; a row with a doc is an
+            # element on one side and a line on the other, so both reduce to (path, name)
+            w = m.group( 2 ).replace( "]]>", "" ).split()
+            if len( w ) >= 2:
+                c = re.fullmatch( r"(.+?):\d+(?:-\d+)?", w[ 0 ] )
+                path, rest = ( c.group( 1 ), w[ 1: ] ) if c else ( w[ 0 ], w[ 1: ] )
+                rest = rest[ 1: ] if len( rest ) >= 2 and re.fullmatch( r"\d+(-\d+)?", rest[ 0 ] ) else rest
+                out.append( ( path, rest[ 0 ] ) )
+    return out
+def judge( U, A, B ):
+    root = re.search( r"<ctx [^>]*>", A ); root = root.group( 0 ) if root else ""
+    if 'over_ceiling="1"' in root:                return "over_ceiling on a soft target"
+    if re.search( r'\bbudget_tokens="%d"' % B, root ): return ""            # disclosed: the soft path's own arms judge it
+    ur, ar = sigsRows( U ), sigsRows( A )
+    if not ur:                                    return "premise: U's <sigs> rows could not be read"
+    if ar != ur:                                  return "no budget_tokens=, yet the <sigs> rows are not U's (%d of %d, first difference at %s)" % ( len( ar ), len( ur ), next( ( k for k, ( x, y ) in enumerate( zip( ar, ur ) ) if x != y ), min( len( ar ), len( ur ) ) ) )
+    return ""
+lib, uPath, aPath, B = sys.argv[ 1 ], sys.argv[ 2 ], sys.argv[ 3 ], int( sys.argv[ 4 ] )
+U, A = open( uPath, encoding = "utf-8", errors = "replace" ).read(), open( aPath, encoding = "utf-8", errors = "replace" ).read()
+why = judge( U, A, B )
+if not why and 'budget_tokens=' not in ( re.search( r"<ctx [^>]*>", A ) or [ "" ] )[ 0 ]:
+    w = whole_price( aPath )
+    why = "" if w is not None and w <= B else "no budget_tokens=, yet the answer prices %s over %d" % ( w, B )
+print( why or "OK" )
+PY_EOF
 label_probe() {   # label_probe LABEL ARGS...   (LABEL starting "soft:" = a soft-target lens, see root_nums)
     local label="$1"; shift
     local mode=""
@@ -312,18 +354,26 @@ label_probe() {   # label_probe LABEL ARGS...   (LABEL starting "soft:" = a soft
     if [ "$nums" = "NOBUDGET" ] && [ "$1" != "${1#--for=}" ]; then
         # TOKEN-BUDGET-MONOTONE (rule 4, 2026-11-14): a --for budget the answer fits returns the unbudgeted answer byte for byte,
         # naming no budget_tokens= (nothing was shed, so there is no target to name and nothing to label) — the family law holds
-        # vacuously there; what is checked is that identity, and that no over_ceiling= rides it
+        # vacuously there; what is checked is that identity, and that no over_ceiling= rides it.
+        # THE REFERENCE IS U, the UNPAGED unbudgeted answer (--page-bytes=0), never the default paged one: a budget is served unpaged
+        # and shed (forPagingApplies, AF1-fix), so U is what a fitting budget reproduces — budgetmonotonecheck (a) holds the same
+        # identity. This arm compared with the PAGED default until 2026-12-18, so it went red on any tree whose U fit the probe while
+        # its page 1 differed (integration-1218: U 8,138 tokens, page 1 4,614); the fit was never what was wrong. Under U's whole
+        # price but above the raw render's (THE BAND, below), the honest answer names no target yet is not U byte for byte: decorations
+        # added only while they fit are missing. That is accepted only with every <sigs> row of U kept in order within the budget.
         local a; local unb=(); local want=""
         for a in "$@"; do case "$a" in --token-budget=*) want="${a#--token-budget=}";; *) unb+=( "$a" );; esac; done
-        "$BIN" . "${unb[@]}" >"$TMP/lab.unb" 2>/dev/null || no "(D) $label: the unbudgeted run exited $?"
+        "$BIN" . "${unb[@]}" --page-bytes=0 >"$TMP/lab.unb" 2>/dev/null || no "(D) $label: the unbudgeted (U, --page-bytes=0) run exited $?"
         # byte identity alone is no proof nothing had to be shed (CodeRabbit #665: a run that ignored the budget passed): the
         # unbudgeted answer's whole price (est_tokens plus the held blocks and their legends) must fit the budget asked for
         local whole; whole="$( python3 -c 'import sys; sys.path.insert( 0, sys.argv[ 1 ] ); from softbudget import whole_price; p = whole_price( sys.argv[ 2 ] ); print( "" if p is None else p )' "$ROOT/test/lib" "$TMP/lab.unb" )"
         if cmp -s "$TMP/lab.out" "$TMP/lab.unb" && ! grep -q 'over_ceiling="1"' <( head -c 4096 "$TMP/lab.out" ) \
            && [ -n "$whole" ] && [ -n "$want" ] && [ "$whole" -le "$want" ]; then
-            ok "(D) $label: the answer fits (whole price $whole <= $want) — the unbudgeted answer byte for byte, no ceiling named, no over_ceiling"
+            ok "(D) $label: the answer fits (U's whole price $whole <= $want) — U byte for byte, no ceiling named, no over_ceiling"
+        elif [ -n "$want" ] && [ "$( python3 "$TMP/bandjudge.py" "$ROOT/test/lib" "$TMP/lab.unb" "$TMP/lab.out" "$want" )" = OK ]; then
+            ok "(D) $label: inside the band under U's whole price ${whole:-?} — no target named, every <sigs> row of U kept in order within $want (decorations only)"
         else
-            no "(D) $label: no budget_tokens= on the root, yet the answer is not the unbudgeted one, carries over_ceiling, or prices ${whole:-?} over ${want:-?}"
+            no "(D) $label: no budget_tokens= on the root, yet the answer is not U (the unpaged unbudgeted answer), carries over_ceiling, or U prices ${whole:-?} over ${want:-?}"
         fi
         return
     fi
@@ -356,6 +406,56 @@ label_probe() {   # label_probe LABEL ARGS...   (LABEL starting "soft:" = a soft
 label_probe "soft:--for --token-budget=600"                  '--for=pagerank power iteration' --token-budget=600
 label_probe "soft:--for --token-budget=1600"                 '--for=pagerank power iteration' --token-budget=1600
 label_probe "soft:--for --token-budget=8000"                 '--for=pagerank power iteration' --token-budget=8000
+# B DERIVED FROM U, so both sides of U's whole price are probed on every tree: the fixed 600/1600/8000 above land on whichever side
+# this tree's answer happens to fall (8000 shed on main's tree and fit on integration-1218's).
+#   B = U's whole price: U byte for byte, no budget_tokens= — the fit path, asserted to be the one taken (TOKEN-BUDGET-MONOTONE,
+#       src/forbudgetfit.h; budgetmonotonecheck (a) holds the same identity).
+#   THE BAND, [the raw render's price, U's whole price): the fit prices the RAW render, and the decorations U carries on top — the act
+#       line (BR1b), SIGX's <sigx> envelope, READ-NARROW-A's pointer ranges, the subject — are added after it only while they still fit
+#       (readnarrowacheck (B): "the OFF page plus as many ranges as fit"; barrelshortkeycheck D6: decorations never displace content).
+#       So a budget in the band returns U less some decorations, naming no budget_tokens=. That is honest ONLY because no content
+#       went: the arm asserts either a disclosed target, or every <sigs> row of U kept, in U's order, within B. B inside the band is
+#       derived as the whole price of U with SIGX off (RIPWIRE_NO_SIGX=1: the act line kept, the envelope not), which is above the raw
+#       price and under U's whole price whenever SIGX adds bytes — the premise, checked. A mutation control drops one row from that
+#       answer and the judge must refuse it.
+"$BIN" . '--for=pagerank power iteration' --page-bytes=0 >"$TMP/U.out" 2>/dev/null
+RIPWIRE_NO_SIGX=1 "$BIN" . '--for=pagerank power iteration' --page-bytes=0 >"$TMP/Unosigx.out" 2>/dev/null
+wp(){ python3 -c 'import sys; sys.path.insert( 0, sys.argv[ 1 ] ); from softbudget import whole_price; p = whole_price( sys.argv[ 2 ] ); print( "" if p is None else p )' "$ROOT/test/lib" "$1"; }
+uWhole="$( wp "$TMP/U.out" )"; bBand="$( wp "$TMP/Unosigx.out" )"
+if [ -z "$uWhole" ] || [ -z "$bBand" ]; then
+    no "(D) premise: U's whole price ($uWhole) or its SIGX-off price ($bBand) could not be read — the derived probes did not run"
+else
+    "$BIN" . '--for=pagerank power iteration' --token-budget="$uWhole" >"$TMP/Ufit.out" 2>/dev/null
+    if grep -q 'budget_tokens=' <( head -c 4096 "$TMP/Ufit.out" ); then
+        no "(D) premise: --token-budget=$uWhole (U's own whole price) named budget_tokens= — the fit path was not taken"
+    else
+        ok "(D) premise: --token-budget=$uWhole (U's own whole price) takes the fit path (no budget_tokens=)"
+    fi
+    label_probe "soft:--for --token-budget=U (derived: $uWhole)" '--for=pagerank power iteration' --token-budget="$uWhole"
+    if [ "$bBand" -ge "$uWhole" ]; then
+        no "(D) band premise: U with SIGX off prices $bBand, not under U's $uWhole — no derived B inside the band"
+    else
+        "$BIN" . '--for=pagerank power iteration' --token-budget="$bBand" >"$TMP/band.out" 2>/dev/null
+        v="$( python3 "$TMP/bandjudge.py" "$ROOT/test/lib" "$TMP/U.out" "$TMP/band.out" "$bBand" )"
+        if [ "$v" = OK ]; then
+            ok "(D) band --token-budget=$bBand (U with SIGX off; U's whole price $uWhole): a disclosed target, or U's every <sigs> row in U's order within B — no content cut silently"
+        else
+            no "(D) band --token-budget=$bBand (U's whole price $uWhole): $v"
+        fi
+        # mutation control: the same answer with its LAST <sigs> row line removed, still naming no budget_tokens=, must be refused
+        python3 - "$TMP/band.out" "$TMP/band.cut" <<'PY_EOF'
+import re, sys
+t = open( sys.argv[ 1 ], encoding = "utf-8", errors = "replace" ).read()
+t = re.sub( r' budget_tokens="\d+"', "", t, count = 1 )
+i = t.find( "<sigs " ); j = t.find( "]]>", i )
+k = t.rfind( "\n", i, j )
+open( sys.argv[ 2 ], "w", encoding = "utf-8" ).write( t[ :k ] + t[ j: ] if k > i else t )
+PY_EOF
+        v="$( python3 "$TMP/bandjudge.py" "$ROOT/test/lib" "$TMP/U.out" "$TMP/band.cut" "$bBand" )"
+        if [ "$v" != OK ]; then ok "(D) band mutation control: a silently cut row is refused ($v)"
+        else no "(D) band mutation control: an answer with a <sigs> row removed and no budget_tokens= passed the band judge — it cannot go red"; fi
+    fi
+fi
 label_probe "soft:--pack-task --token-budget=600"            '--pack-task=pagerank power iteration' --token-budget=600
 label_probe "soft:--pack-task --token-budget=8000"           '--pack-task=pagerank power iteration' --token-budget=8000
 label_probe "soft:--from-trace --token-budget=200"           "--from-trace=$TMP/trace.txt" --token-budget=200

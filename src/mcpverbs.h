@@ -1739,7 +1739,45 @@ inline std::string declDefAndWindowJson( const SituationFacts& facts, PathRelFn 
 // and has always served EVERY row. An absent limit therefore still serves every row — this adds relief for
 // a caller who wants less, never a new cut — and the two arrays are the only ones windowed: tests_to_run and
 // hotspot_alert are the answer, exactly as in the CLI twin.
-inline std::string situationDiffJson( const std::string& root, const std::string& diffOrEmpty, McpPageArgs page = {} )
+// LIKELY TO CHANGE TOO (`task`, the CLI --situ --task twin): the "likely" array — the functions the task's --for order ranks around the
+// changed functions (forgiven.h likelyPartners), with likely_total when more were ranked than shown; without a located function edit,
+// "likely":[] and a likely_note saying why. Absent without `task`, so a task-less answer is the bytes it always was.
+inline LensRankRequest mcpLensRequest( std::string_view root, bool noRoute, std::size_t pruneTopK );   // defined below
+
+inline std::string situationLikelyJson( const std::string& root, const IngestResult& ing, const Graph& g, const std::vector<NodeId>& anchors,
+                                        const std::string& task )
+{
+    if( anchors.empty() )
+    {
+        return ",\"likely\":[],\"likely_note\":\"no function-level edit to anchor on (every changed file is kept whole: no hunk evidence, or a "
+               "files/diff list); name one with edit_check symbol + task\"";
+    }
+    const LikelyInfo   li         = likelyPartners( ing, g, computeLensRankingFor( ing, g, task, mcpLensRequest( root, false, 0 ) ).rank, anchors );
+    const bool         singleRoot = ing.realPaths.empty();
+    const std::string  rootPrefix = singleRoot ? sarif::rootPrefixOf( root ) : std::string();
+    std::string        out        = ",\"likely\":[";
+    for( std::size_t k = 0; k < li.rows.size(); ++k )
+    {
+        const Symbol&          s  = ing.symbols[ li.rows[k].id ];
+        const std::string_view fp = singleRoot ? sarif::rootRelativeUri( ing.files[ s.fileId ], rootPrefix ) : std::string_view( ing.files[ s.fileId ] );
+        out += k ? "," : "";
+        out += "{\"symbol\":\"" + mcpdetail::jsonEscape( likelyQualName( s ) ) + "\",\"file\":\"" + mcpdetail::jsonEscape( std::string( fp ) )
+               + "\",\"line\":" + std::to_string( s.line ) + ",\"via\":\"" + mcpdetail::jsonEscape( ing.symbols[ li.rows[k].via ].name )
+               + "\",\"why\":\"" + likelyWhyText( li.rows[k].why ) + "\"}";
+    }
+    out += "]";
+    if( li.total > li.rows.size() )
+    {
+        out += ",\"likely_total\":" + std::to_string( li.total );
+    }
+    if( li.dropped > 0 )
+    {
+        out += ",\"likely_anchors_dropped\":" + std::to_string( li.dropped );
+    }
+    return out;
+}
+
+inline std::string situationDiffJson( const std::string& root, const std::string& diffOrEmpty, McpPageArgs page = {}, const std::string& task = {} )
 {
     const McpIndex&     ix  = getIndex( root );
     const IngestResult& ing = ix.ing;
@@ -1982,6 +2020,10 @@ inline std::string situationDiffJson( const std::string& root, const std::string
     // same key name writeTestGateReportJson uses, so this is a disclosure the dialects already shared — never
     // a second number.
     out += ",\"script_gates_unmodelled\":" + std::to_string( scriptGatesUnmodelledCount( ing ) );
+    if( !task.empty() )
+    {
+        out += situationLikelyJson( root, ing, ix.g, facts.likelyAnchors, task );
+    }
 
     // clean working tree (git diff HEAD returned 0 files) — append a note so callers can distinguish this
     // valid-but-empty result from a populated one, mirroring how the CLI --situ says "0 changed files".
@@ -2752,6 +2794,8 @@ std::optional<std::string> mcpForVerbContinue( const IngestResult& ing, const Gr
 // posture — no --anchor, no --no-mention-boost/--no-doc-mention (their env switches still apply inside), signatures only (no body
 // flip), the co-change prior armed by RIPWIRE_COCHANGE as on the CLI. `noRoute` is the CLI --no-route; `pruneTopK` the H2 bound the
 // verb's consumers allow (0 = exhaustive), with the lens bundle's interface rows kept exact as the CLI keeps them.
+inline constexpr std::string_view kMcpExplainAllHow = "explain_rank=\"all\"";   // the block's why= names this spelling of `all`
+
 inline LensRankRequest mcpLensRequest( std::string_view root, bool noRoute, std::size_t pruneTopK )
 {
     LensRankRequest req;
@@ -2762,15 +2806,29 @@ inline LensRankRequest mcpLensRequest( std::string_view root, bool noRoute, std:
     return req;
 }
 
-inline std::optional<std::string> forTaskText( const std::string& root, const std::string& task, RedactCounts* redact = nullptr,
-                                std::size_t budgetTokens = 0, bool noRoute = false,
-                                McpPageArgs page = {},   // L-W: limit/offset select the FILE PAGE (forpage.h), the CLI --for --limit twin
-                                const std::string& sections = std::string(),   // L2 (round-1 lever B1): the CLI --sections=
-                                                        // twin — "" (the default) collapses <lego>/<compose> to a counted
-                                                        // stub; "lego", "compose" or "lego,compose" opts back into the
-                                                        // pre-stub render (mcp.h validates the closed set before this call)
-                                std::string_view rows = {} )   // MR1: the CLI --rows= twin ("" = RIPWIRE_NO_ROWLINES decides)
+// The `for` verb's form options in ONE struct (the PackTaskForm rule below: forTaskText's parameter list was the quality gate's finding,
+// 8 -> 10 when explain_rank and given met at integration-1218). Aggregate-init order is the declaration order.
+struct ForTaskForm
 {
+    bool             noRoute = false;   // the CLI --no-route twin
+    McpPageArgs      page;              // L-W: limit/offset select the FILE PAGE (forpage.h), the CLI --for --limit twin
+    std::string      sections;          // L2 (round-1 lever B1): the CLI --sections= twin — "" (the default) collapses <lego>/<compose>
+                                        // to a counted stub; "lego", "compose" or "lego,compose" opts back into the pre-stub render
+                                        // (mcp.h validates the closed set before this call)
+    std::string_view rows;              // MR1: the CLI --rows= twin ("" = RIPWIRE_NO_ROWLINES decides)
+    Stage2ExplainAsk explain;           // explain_rank: where the ranking's <stage2_explain> block goes
+    std::string_view given;             // GIVEN: the CLI --given= twin ("" = no sites)
+};
+
+inline std::optional<std::string> forTaskText( const std::string& root, const std::string& task, RedactCounts* redact = nullptr,
+                                std::size_t budgetTokens = 0, const ForTaskForm& form = {} )
+{
+    const bool               noRoute  = form.noRoute;
+    const McpPageArgs        page     = form.page;
+    const std::string&       sections = form.sections;
+    const std::string_view   rows     = form.rows;
+    const Stage2ExplainAsk&  explain  = form.explain;
+    const std::string_view   given    = form.given;
     rw::readnarrow::resetRangeLog();   // READ-NARROW-A (forreadnarrow.h): this call's pointer ranges only
     const std::size_t forBudgetBytes = budgetTokens > 0 ? budgetBytesForTokens( budgetTokens )
                                                         : kForPayloadBudgetBytes;
@@ -2780,7 +2838,16 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // of the CLI twin, in its order, with its notes — so this verb can never again rank through a copy of a pipeline a later sprint
     // grew (sprint073r2 MCP parity; test/mcplensparitycheck.sh). `noRoute` is the MCP twin of the CLI --no-route (2026-09-10 audit
     // F-R1-07). Exhaustive: this bundle serves the file-grain tail, a full-distribution consumer (the CLI --for's fullDistribution).
-    LensRanking              lr        = computeLensRankingFor( ing, ix.g, task, mcpLensRequest( root, noRoute, /*pruneTopK=*/0 ) );
+    LensRankRequest          forReq    = mcpLensRequest( root, noRoute, /*pruneTopK=*/0 );
+    forReq.given                       = given;   // GIVEN (forgiven.h): the `for` verb's sites, the CLI --given= twin
+    forReq.explainRank                 = explain.out != nullptr;
+    forReq.explainAll                  = explain.all;
+    forReq.explainAllHow               = kMcpExplainAllHow;
+    LensRanking              lr        = computeLensRankingFor( ing, ix.g, task, forReq );
+    if( explain.out != nullptr )
+    {
+        *explain.out = lr.stage2Explain;   // the caller splices it before </ctx> on whichever page this call serves
+    }
     std::vector<float>&      lensRank  = lr.rank;
     // NOT const: LB-A's relevance floor narrows it below, once every boost has landed on lensRank.
     int                      forTopN   = kForLensDefaultTopN;   // F-03: the ONE cap, shared with the CLI lens (serialize.h)
@@ -3113,7 +3180,8 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
                                                              rw::endLinesFitCeiling( budgetTokens, /*bodyCeiling=*/false ),
                                                              // the CLI twin's head round-robin verdict (serialize.h forHeadRoundRobinOn)
                                                              rw::forHeadRoundRobinOn( std::strcmp( mcpRouteTag, "subtoken+body" ) == 0,
-                                                                                      rw::taskNamesIndexedFile( ing, task ), budgetTokens, /*bodyCeiling=*/false ) ),   // LB-A, e=, docs reorder, head RR
+                                                                                      rw::taskNamesIndexedFile( ing, task ), budgetTokens, /*bodyCeiling=*/false )
+                                                                 && givenSiteIds( ing, given ).empty() ),   // LB-A, e=, docs reorder, head RR (never with sites)
                                            ix.g.implementors, lr.evidence, ix.g, mcpSlotOwner };
     // forbudget-soft: ONE assembly (the C3 unpaid/paid passes went with the hard ceiling they priced against)
     McpForAssembly chosen = assembleMcpFor( assemblyIn, headerStr, legoStr, composeStr, legoScoped, legoPreCapCount );
@@ -3262,8 +3330,8 @@ inline std::optional<std::string> mcpRoutedFor( const McpForRouteAsk& a, RedactC
     // MR1: each carried-page render counts its redactions from the tally as it stood before it; only the render carried keeps them
     const std::optional<RedactCounts> before = redactPtr != nullptr ? std::optional<RedactCounts>( *redactPtr ) : std::nullopt;
     const McpRoutedPages pages{
-        .whole  = [ & ] { return forTaskText( a.path, a.task, redactPtr, 0, a.noRoute, McpPageArgs{}, a.sections, a.rows ); },
-        .files  = [ & ]( int limit ) { return forTaskText( a.path, a.task, redactPtr, 0, a.noRoute, McpPageArgs{ limit, 0 }, a.sections ); },
+        .whole  = [ & ] { return forTaskText( a.path, a.task, redactPtr, 0, ForTaskForm{ .noRoute = a.noRoute, .sections = a.sections, .rows = a.rows } ); },
+        .files  = [ & ]( int limit ) { return forTaskText( a.path, a.task, redactPtr, 0, ForTaskForm{ .noRoute = a.noRoute, .page = McpPageArgs{ limit, 0 }, .sections = a.sections } ); },
         .settle = [ & ]( bool keep )
         {
             if( !keep && before )
@@ -5319,6 +5387,8 @@ struct PackTaskForm
     std::uint32_t partitionCount = 0;   // --partition=N over MCP (0 = one un-split bundle)
     bool          noRoute        = false;   // the CLI --no-route twin
     McpPageArgs   page;                     // limit/offset: the candidate page under a budget, the file page without
+    Stage2ExplainAsk explain;               // explain_rank: where the ranking's <stage2_explain> block goes
+    std::string_view given;                 // GIVEN: the CLI --given= twin ("" = no sites)
 };
 
 inline std::string packTaskText( const std::string& root, const std::string& task, std::size_t budgetTokens,
@@ -5337,8 +5407,16 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
     // fullDistribution under --limit/--offset). `noRoute` is the CLI --no-route over MCP.
     const std::size_t explorePruneK = ( pageLimit > 0 || pageOffset > 0 ) ? 0 : std::size_t( kForLensDefaultTopN );
     LensRankRequest   req           = mcpLensRequest( root, noRoute, explorePruneK );
+    req.given                       = form.given;   // GIVEN: the CLI --pack-task --given twin
     req.mentionRootAttr             = false;   // explore's root carries no mention_anchored= for the note to point at
+    req.explainRank                 = form.explain.out != nullptr;
+    req.explainAll                  = form.explain.all;
+    req.explainAllHow               = kMcpExplainAllHow;
     const LensRanking lr            = computeLensRankingFor( ing, g, task, req );
+    if( form.explain.out != nullptr )
+    {
+        *form.explain.out = lr.stage2Explain;   // the caller splices it before </ctx>
+    }
 
     const std::vector<char>&   impure = sharedOnce( ix.impure, [ & ] { return computeImpure( ing, ix.g ); } );   // MCP-CALL-MEMO: once per index
     std::vector<std::uint32_t> fanIn( ing.symbols.size(), 0 );
@@ -5391,6 +5469,7 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
     // CLI twin (main.cpp runPackTask) sets the identical field so the two dialects cannot diverge.
     in.rootArg = ing.realPaths.empty() ? std::string_view( root ) : std::string_view();
     in.keyBody = keybody::keyBodyFor( ing, task, in.rootArg );   // PB1: KB1's key body, the CLI twin's same call
+    in.givenSites = givenSiteIds( ing, form.given );              // GIVEN: the CLI twin's same call
     if( partitionCount >= packpartition::kMinPartitions && partitionCount <= packpartition::kMaxPartitions )
     {
         return packpartition::packTaskPartitionText( ing, g, task, lr, in, partitionCount );
@@ -5463,8 +5542,14 @@ struct EditCheckReply { std::string payload; std::string refusal; };
 // one answer, which is exactly the M13 defect that named a cap living at its call site. Absent ⇒ {0,0} ⇒
 // the verb's own default window, identical to a bare `ripwire <dir> --edit-check=SYM`.
 inline EditCheckReply editCheckText( const std::string& root, const std::string& symbol, const std::string& newBody = {},
-                                     McpPageArgs pg = {} )
+                                     McpPageArgs pg = {},
+                                     const std::string& task = {} )   // LIKELY TO CHANGE TOO: the CLI --edit-check --task twin
 {
+    if( !task.empty() && !newBody.empty() )
+    {
+        return EditCheckReply{ {}, "task with new_body is refused: the preview answers about the spliced bytes, the likely-to-change-too "
+                                   "list about the tree on disk — call edit_check with task after the edit lands" };
+    }
     IngestResult ing;   // Phase-M: serialize the ingest vs the qsnap-prefetch worker (§2b), same as computeQualityDelta
     {
         std::lock_guard<std::mutex> ingestLk( rw::quality::headSnapshotIngestMutex() );
@@ -5508,11 +5593,17 @@ inline EditCheckReply editCheckText( const std::string& root, const std::string&
         return preview.ok ? EditCheckReply{ preview.xml, {} } : EditCheckReply{ {}, preview.message };
     }
 
-    return EditCheckReply{ editCheckBundleText( ing, g, root, kDefaultMaxFileBytes, {}, groups[0].focusNode,
-                                                 /*ni=*/nullptr, /*preview=*/false,
-                                                 // lane lean2b (card #9): the CLI's verdict-only fold — a clean contract at HEAD with nothing
-                                                 // flagged answers the verdict + rows_next= (the MCP call, limit=N, that lists the callers), callers= kept
-                                                 EditCheckPage{ pg.limit, pg.offset, /*verdictOnly=*/true, symbol, /*mcpSpelling=*/true }, unprovenDefs ), {} };
+    std::string doc = editCheckBundleText( ing, g, root, kDefaultMaxFileBytes, {}, groups[0].focusNode,
+                                           /*ni=*/nullptr, /*preview=*/false,
+                                           // lane lean2b (card #9): the CLI's verdict-only fold — a clean contract at HEAD with nothing
+                                           // flagged answers the verdict + rows_next= (the MCP call, limit=N, that lists the callers), callers= kept
+                                           EditCheckPage{ pg.limit, pg.offset, /*verdictOnly=*/true, symbol, /*mcpSpelling=*/true }, unprovenDefs );
+    if( !task.empty() )
+    {
+        editCheckSpliceLikely( doc, ing, root,
+                               likelyPartners( ing, g, computeLensRankingFor( ing, g, task, mcpLensRequest( root, false, 0 ) ).rank, { groups[0].focusNode } ) );
+    }
+    return EditCheckReply{ doc, {} };
 }
 
 // ─── `slice` verb (lane/tc-sliceat): the ARISE def-use slice over MCP, mirroring the CLI --slice ────────
@@ -6515,7 +6606,7 @@ inline BatchSub runBatchSub( const std::string& root, const std::string& obj, in
                                                              redactPtr );
         if( !forAnswer )
         {
-            forAnswer = forTaskText( root, task, redactPtr, 0, false, pageParse.page );   // L-W: the batch arm pages the file page too
+            forAnswer = forTaskText( root, task, redactPtr, 0, ForTaskForm{ .page = pageParse.page } );   // L-W: the batch arm pages the file page too
         }
         if( !forAnswer )
         {

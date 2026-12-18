@@ -54,7 +54,7 @@
 #   # offline smoke gate — see test/multiswecheck.sh
 #
 # Deterministic given (dataset.lock, ripwire binary): no LLM, no RNG, frozen instance order.
-import argparse, hashlib, json, os, pathlib, re, statistics, sys, time, urllib.request, urllib.error
+import argparse, hashlib, json, os, pathlib, statistics, sys, time, urllib.request, urllib.error
 
 HERE = pathlib.Path( __file__ ).resolve().parent
 LOCBENCH_DIR = HERE.parent / "locbench"
@@ -68,6 +68,8 @@ sys.path.insert( 0, str( LOCBENCH_DIR ) )
 import run_locbench as lb   # noqa: E402
 sys.path.insert( 0, str( CPPBENCH_DIR ) )
 import run_cppbench as cb   # noqa: E402  (cb.lb is the same run_locbench module, re-imported harmlessly)
+sys.path.insert( 0, str( pathlib.Path( __file__ ).resolve().parent.parent / "learned" ) )
+import benchkit   # noqa: E402  (diff_blocks: the fix-patch parser, shared with bench/learned/multilang/mine_multiswe.py)
 
 DATASET_ID = "ByteDance-Seed/Multi-SWE-bench"
 HF_API = f"https://huggingface.co/api/datasets/{DATASET_ID}"
@@ -118,23 +120,11 @@ def download_raw( lang, raw_dir, offline, verbose ):
     return paths, revision
 
 # ── mining: filter raw rows -> canonical instances ───────────────────────────────────────────────
-DIFF_HDR_RE = re.compile( r'^diff --git a/(.+) b/(.+)$' )
-
 def parse_fix_patch_blocks( fix_patch ):
-    # one block per `diff --git` hunk group; 'added' = the file did not exist at base (new file mode),
-    # 'hunk_ctx' = git's own @@ ... @@ function-context strings (reuse cb.FUNC_CTX_RE, same regex
-    # bench/cppbench already uses for the identical purpose on the identical diff format).
-    blocks, cur = [], None
-    for line in fix_patch.splitlines():
-        m = DIFF_HDR_RE.match( line )
-        if m:
-            cur = dict( old=m.group( 1 ), new=m.group( 2 ), added=False, hunk_ctx=[] )
-            blocks.append( cur ); continue
-        if cur is None: continue
-        if line.startswith( "new file mode" ): cur["added"] = True
-        m2 = cb.FUNC_CTX_RE.match( line )
-        if m2: cur["hunk_ctx"].append( m2.group( 1 ) )
-    return blocks
+    # one block per `diff --git` hunk group (bench/learned/benchkit.py diff_blocks, the parser mine_multiswe.py shares); 'added' = the
+    # file did not exist at base (new file mode), 'hunk_ctx' = git's own @@ ... @@ function-context strings (reuse cb.FUNC_CTX_RE, same
+    # regex bench/cppbench already uses for the identical purpose on the identical diff format).
+    return benchkit.diff_blocks( fix_patch, cb.FUNC_CTX_RE )
 
 def gold_from_fix_patch( fix_patch, lang ):
     blocks = parse_fix_patch_blocks( fix_patch )

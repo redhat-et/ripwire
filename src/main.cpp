@@ -60,6 +60,7 @@
 #include "slicediff.h"            // card A4: --slice=SYM:VAR --since=REV — the def-use slice as a DEPENDENCE diff
 #include "mcp.h"
 #include "batchpage.h"             // CL1: the CLI --batch pages by whole <q> sub-answers under the output ceiling (cliBatchPage)
+#include "explainmodel.h"          // --explain-model: a compiled learned table, printed whole
 #include "legendseen.h"            // LS1: --legend-seen=FILE and --legend-dict=seen (the per-definition handshake)
 #include "compactlegend.h"         // P1 (L7): the --legend=compact dialect layer for every XML verb (runWithCompactLegend)
 #include "mcpserver.h"             // the optional remote MCP transport (--listen), picked below
@@ -4748,8 +4749,12 @@ static void applyCliDictPosture( const rw::Config& cfg, std::string& doc )
 // no answer written when stdout cannot take it (`> /dev/full`, a closed pipe): dispatch already returned 0 having written
 // only into the capture, so the failure is invisible to the caller. A missing answer reported as success is the one
 // outcome this tool must never produce, so the replay decides the exit code.
-static int emitCapturedDoc( const std::string& doc, int rc )
+static int emitCapturedDoc( const std::string& finished, int rc )
 {
+    // --explain-rank: the ranking's read-back goes in last, after every layer that rewrites the answer (packtask.h spliceStage2Explain)
+    std::string        withExplain;
+    const std::string  block = rw::cliStage2Explain().asked ? rw::stage2ExplainFinal( finished, rw::cliStage2Explain().block ) : std::string();
+    const std::string& doc   = rw::withStage2Explain( finished, withExplain, block );
     const bool written = std::fwrite( doc.data(), 1, doc.size(), stdout ) == doc.size();
     const bool flushed = std::fflush( stdout ) == 0;
     if( written && flushed && std::ferror( stdout ) == 0 )
@@ -4977,7 +4982,9 @@ static int runWithCompactLegend( const rw::Config& cfg, char** argv )
 {
     EXPECTS( !cfg.legendDefaulted || cfg.legend == rw::kDefaultLegendPosture, "a defaulted posture is the registered default" );
     const OwnCapture own = ownCaptureOf( cfg, argv );
-    if( !compactCaptures( cfg, argv ) && !own.any() )
+    // --explain-rank takes the capture too, alone if nothing else does: its block is spliced into the finished answer (emitCapturedDoc)
+    rw::cliStage2Explain().asked = cfg.explainRank;   // the block is never omitted: emitCapturedDoc says when no ranking filled it
+    if( !compactCaptures( cfg, argv ) && !own.any() && !cfg.explainRank )
     {
         return dispatchMain( cfg, argv );
     }
@@ -5016,6 +5023,10 @@ static int runWithCompactLegend( const rw::Config& cfg, char** argv )
     if( own.any() )
     {
         return finishOwnCapture( cfg, own, doc, rc );
+    }
+    if( !compactCaptures( cfg, argv ) )
+    {
+        return emitCapturedDoc( doc, rc );   // --explain-rank alone: the answer as written, the block spliced on the way out
     }
     return finishCompactCapture( cfg, doc, rc );   // the ref stage runs INSIDE it, after the compact dialect
 }
@@ -5160,6 +5171,44 @@ static int answerLegendDict( int argc, char** argv )
     return -1;
 }
 
+// --explain-model[=stage2|ltr]: a learned table compiled into this binary, printed whole (explainmodel.h). Like --legend-dict, answered
+// wherever it stands and nothing else runs; every occurrence is read before anything is printed, and two different tables are refused.
+// Returns the exit code, or -1 when no --explain-model was asked.
+static int answerExplainModel( int argc, char** argv )
+{
+    using namespace rw;
+    std::string_view want;
+    bool             asked = false, differ = false;
+    for( int i = 1; i < argc; ++i )
+    {
+        const std::string_view a = argv[ i ];
+        if( a != "--explain-model" && !a.starts_with( "--explain-model=" ) )
+        {
+            continue;
+        }
+        const std::string_view v = a == "--explain-model" ? kExplainModelTables[0] : a.substr( 16 );
+        if( !VALIDATE( std::ranges::contains( kExplainModelTables, v ), "--explain-model= names a learned table compiled into the binary" ) )
+        {
+            rw::emitTo( stderr, "ripwire: --explain-model= takes stage2 (the default) or ltr — got '{}'\n", v );
+            return 1;
+        }
+        differ = differ || ( asked && want != v );
+        want   = v;
+        asked  = true;
+    }
+    if( differ )
+    {
+        rw::emitRaw( stderr, "ripwire: --explain-model prints one table — pass stage2 or ltr, not both\n" );
+        return 1;
+    }
+    if( !asked )
+    {
+        return -1;
+    }
+    rw::emitRaw( stdout, explainModelXml( want ).c_str() );
+    return 0;
+}
+
 static int finishMainRun( const rw::Config& cfg, char** argv );
 
 // CodeRabbit #1018 [28]: a deadline child's --help-task keeps its warm snapshot here instead of finishing it before the
@@ -5230,6 +5279,10 @@ int main( int argc, char** argv )
     if( const int dictRc = answerLegendDict( argc, argv ); dictRc >= 0 )
     {
         return dictRc;
+    }
+    if( const int modelRc = answerExplainModel( argc, argv ); modelRc >= 0 )
+    {
+        return modelRc;
     }
 
     const Config cfg = parseArgs( argc, argv );

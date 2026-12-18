@@ -6,9 +6,12 @@
 // separate bits rather than one bool: "absent" and "present but malformed" are different answers, and only the caller
 // knows which of them is an error.
 
+#include <array>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>   // std::getenv
+#include <optional>
 #include <string_view>
 
 namespace rw
@@ -35,5 +38,33 @@ inline EnvNumber readEnvNumber( const char* name ) noexcept
     const auto [ end, ec ] = std::from_chars( n.text.data(), n.text.data() + n.text.size(), n.value );
     n.parsed = !n.text.empty() && ec == std::errc() && end == n.text.data() + n.text.size();
     return n;
+}
+
+// A knob value of exactly N comma-separated whole decimal numbers, each at most `maxEach`; nullopt for anything else (an empty
+// field, a sign, a field past maxEach, fewer or more than N fields). Every other bound on a field is the caller's.
+template<std::size_t N>
+inline std::optional<std::array<std::uint32_t, N>> parseDecimalFields( std::string_view s, std::uint32_t maxEach ) noexcept
+{
+    std::array<std::uint32_t, N> v {};
+    std::size_t                  got   = 0;
+    bool                         atEnd = false;
+    while( got < N && !atEnd )
+    {
+        const std::size_t      comma = s.find( ',' );
+        const std::string_view piece = s.substr( 0, comma );
+        const auto [ end, ec ]       = std::from_chars( piece.data(), piece.data() + piece.size(), v[got] );
+        if( piece.empty() || ec != std::errc {} || end != piece.data() + piece.size() || v[got] > maxEach )
+        {
+            return std::nullopt;
+        }
+        ++got;
+        atEnd = comma == std::string_view::npos;
+        s.remove_prefix( atEnd ? s.size() : comma + 1 );
+    }
+    if( got != N || !atEnd )
+    {
+        return std::nullopt;
+    }
+    return v;
 }
 } // namespace rw

@@ -215,7 +215,7 @@ inline std::size_t defGroupTsImplementation( const IngestResult& ing, std::span<
 }
 
 // The fold target of every match (its own index when it declares no other listed match), by the two rules above.
-inline std::vector<std::size_t> defGroupTargets( const IngestResult& ing, std::span<const NodeId> matches )
+inline std::vector<std::size_t> defGroupTargets( const IngestResult& ing, std::span<const NodeId> matches, EditCheckSources& sources )
 {
     std::vector<std::size_t> target( matches.size() );
     bool                     anyCDecl = false;
@@ -238,7 +238,7 @@ inline std::vector<std::size_t> defGroupTargets( const IngestResult& ing, std::s
             gk.keys.emplace_back( ing.symbols[ matches[i] ].fileId, std::to_string( i ) );
             gk.members.push_back( { matches[i] } );
         }
-        target = editCheckDeclFoldTargets( ing, gk );
+        target = editCheckDeclFoldTargets( ing, gk, sources );
     }
     if( anyTsDecl )
     {
@@ -262,7 +262,7 @@ inline std::vector<std::size_t> defGroupTargets( const IngestResult& ing, std::s
 // separate function and stays a group of its own; an Unproven one may be the same function, so it is listed only when a row
 // actually ties to it — otherwise every template class's out-of-line member (`template <class T> void Box<T>::grow()`, an
 // unknown chain) and every local forward declaration would grow a table about a tie nobody can prove either way.
-inline std::vector<char> defGroupUntied( const IngestResult& ing, std::span<const NodeId> matches, const DefGroups& groups );
+inline std::vector<char> defGroupUntied( const IngestResult& ing, std::span<const NodeId> matches, const DefGroups& groups, EditCheckSources& sources );
 
 // Q2: `base` is the template base of `spec` — spec spells base<…> (the parser's scope labels: sc="Box" vs sc="Box<int>").
 inline bool defScopeIsTemplateBaseOf( std::string_view base, std::string_view spec ) noexcept
@@ -286,7 +286,8 @@ inline DefGroups defGroupsOf( const IngestResult& ing, std::span<const NodeId> m
         }
         return out;
     }
-    const std::vector<std::size_t> target = defGroupTargets( ing, matches );
+    EditCheckSources               sources( ing, EditCheckSpliced{} );   // one read and one scope index per file, for both passes below
+    const std::vector<std::size_t> target = defGroupTargets( ing, matches, sources );
     std::vector<std::uint32_t>     groupOfKept( matches.size(), UINT32_MAX );
     for( std::size_t i = 0; i < matches.size(); ++i )   // the resolver's match order: group ix follows the first member
     {
@@ -315,13 +316,13 @@ inline DefGroups defGroupsOf( const IngestResult& ing, std::span<const NodeId> m
             out.primaryOfSpec[a] = ( b != a && p.name == q.name && langCompatible( p.lang, q.lang ) && defScopeIsTemplateBaseOf( p.scope, q.scope ) ) ? 1 : 0;
         }
     }
-    out.untied = defGroupUntied( ing, matches, out );
+    out.untied = defGroupUntied( ing, matches, out, sources );
     ENSURES( out.ofMatch.size() == matches.size() && out.member.size() == matches.size() && out.rep.size() <= matches.size()
              && out.untied.size() == out.rep.size() );
     return out;
 }
 
-inline std::vector<char> defGroupUntied( const IngestResult& ing, std::span<const NodeId> matches, const DefGroups& groups )
+inline std::vector<char> defGroupUntied( const IngestResult& ing, std::span<const NodeId> matches, const DefGroups& groups, EditCheckSources& sources )
 {
     std::vector<char> untied( groups.size(), 0 );
     std::vector<char> declOnly( groups.size(), 1 );
@@ -334,7 +335,6 @@ inline std::vector<char> defGroupUntied( const IngestResult& ing, std::span<cons
     {
         return untied;
     }
-    EditCheckSources                                  sources( ing, EditCheckSpliced{} );
     std::vector<std::optional<EditCheckSignature>> defSigs( matches.size() );   // by match position: each one's signature, read once
     for( std::size_t i = 0; i < matches.size(); ++i )
     {

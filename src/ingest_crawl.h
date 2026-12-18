@@ -748,6 +748,100 @@ inline std::uint32_t minifiedLineBytesOf( TSNode root, std::string_view bytes, L
     return std::uint32_t( std::min<std::uint64_t>( minifiedBytes, 0xFFFFFFFFull ) );
 }
 
+// FileHealth::copyrightHolder (NOISE-TIERS, fornoisetier.h): WHO the file's leading comment says holds its copyright, as a hash of
+// the holder's first two words (lowercase ASCII letters; "the", "by" and the "(c)" sign skipped), 0 when the first
+// kCopyrightScanBytes carry no such line. Only a COMMENT line counts — one inside a /* */ or <!-- --> block, or one opening with a
+// line-comment marker (//, #, --, ;) — and only when, after the markers, it STARTS with "copyright" (or "(c) copyright"): "the above
+// copyright notice" in a licence body is not a holder line. "Copyright (c) IBM Corporation, 2000" and "Copyright 2005, Google Inc."
+// read as "ibm corporation" and "google inc". The rule is language-neutral: it reads bytes, not a grammar.
+inline constexpr std::size_t kCopyrightScanBytes = 2048;
+namespace copyright_detail
+{
+inline char lowerAscii( char c ) noexcept { return ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c; }
+inline bool startsWithCi( std::string_view s, std::string_view lowerWord ) noexcept
+{
+    return s.size() >= lowerWord.size() && std::ranges::equal( s.substr( 0, lowerWord.size() ), lowerWord, []( char a, char b ) { return lowerAscii( a ) == b; } );
+}
+// One line of the leading region: is it a COMMENT line (inside a /* */ or <!-- --> block, or opening with //, #, -- or ;)? `inBlock`
+// carries the block state to the next line. Returns the text after "copyright" when the comment line, its markers and an
+// optional "(c)" stripped, starts with it; empty otherwise.
+inline std::string_view holderTextOfLine( std::string_view line, bool& inBlock ) noexcept
+{
+    line = line.substr( std::min( line.size(), line.find_first_not_of( " \t\r" ) ) );   // leading blanks off
+    bool comment = inBlock || line.starts_with( "//" ) || line.starts_with( "#" ) || line.starts_with( "--" ) || line.starts_with( ";" );
+    if( line.starts_with( "/*" ) || line.starts_with( "<!--" ) )
+    {
+        comment = inBlock = true;
+    }
+    if( line.contains( "*/" ) || line.contains( "-->" ) )
+    {
+        inBlock = false;
+    }
+    const std::size_t words = line.find_first_not_of( "/*#-;!< \t" );
+    line = comment && words != std::string_view::npos ? line.substr( words ) : std::string_view();
+    if( startsWithCi( line, "(c)" ) )
+    {
+        line = line.substr( std::min( line.size(), line.find_first_not_of( " \t\r", 3 ) ) );
+    }
+    return startsWithCi( line, "copyright" ) ? line.substr( 9 ) : std::string_view();
+}
+// The holder's first two words, lowercase ASCII letters ("the", "by", "copyright" and the "(c)" sign skipped), as an FNV-1a hash;
+// 0 when the text names no one ("Copyright 2005").
+inline std::uint32_t holderHashOf( std::string_view text ) noexcept
+{
+    const auto isAlpha = []( char c ) noexcept { return lowerAscii( c ) >= 'a' && lowerAscii( c ) <= 'z'; };
+    std::string holder;
+    int         words = 0;
+    for( std::size_t i = 0; i < text.size() && words < 2; )
+    {
+        std::size_t j = i;
+        while( j < text.size() && isAlpha( text[j] ) )
+        {
+            ++j;
+        }
+        std::string word;
+        for( const char c : text.substr( i, j - i ) )
+        {
+            word.push_back( lowerAscii( c ) );
+        }
+        const bool parenC = word == "c" && i > 0 && text[i - 1] == '(';
+        if( !word.empty() && !parenC && word != "the" && word != "by" && word != "copyright" )
+        {
+            holder += ( words++ == 0 ? "" : " " ) + word;
+        }
+        i = std::max( j, i + 1 );
+    }
+    // FNV-1a 32 (the value is stored in the cache's FileHealth record, so it must not change). The product is taken in 64 bits
+    // and truncated explicitly: a wrapping uint32 multiply is fatal under G1's `integer` sanitizer group (rc=134 on the first
+    // copyright header the asan crawl meets), and a 32 x 24-bit product cannot overflow 64 bits.
+    std::uint32_t h = 2166136261u;
+    for( const char c : holder )
+    {
+        const std::uint64_t product = std::uint64_t( h ^ hashutil::toByte( c ) ) * 16777619ull;
+        h = static_cast<std::uint32_t>( product & 0xffffffffull );
+    }
+    return words == 0 ? 0u : ( h == 0 ? 1u : h );
+}
+}   // namespace copyright_detail
+
+inline std::uint32_t copyrightHolderOf( std::string_view bytes ) noexcept
+{
+    const std::string_view head = bytes.substr( 0, std::min( bytes.size(), kCopyrightScanBytes ) );
+    bool inBlock = false;
+    for( std::size_t start = 0; start < head.size(); )
+    {
+        const std::size_t nl  = head.find( '\n', start );
+        const std::size_t end = nl == std::string_view::npos ? head.size() : nl;
+        const std::string_view text = copyright_detail::holderTextOfLine( head.substr( start, end - start ), inBlock );
+        start = end + 1;
+        if( const std::uint32_t h = copyright_detail::holderHashOf( text ); h != 0 )
+        {
+            return h;
+        }
+    }
+    return 0;
+}
+
 // §L1 — PARSE HEALTH, measured on the tree the ingest ALREADY built (no second parse, no second read).
 //
 // What it answers: of the files that ARE in the index, which ones did the parser only partly understand,

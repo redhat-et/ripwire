@@ -1,5 +1,6 @@
 #pragma once
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
+#include "likely.h"       // likelyPartners — [4] likely to change too (--situ --task)
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 
 
@@ -1465,6 +1466,55 @@ inline void writeSituChangedRows( std::FILE* out, const SituChangeContext& cx, c
 // separates them — how many commits the window actually contained.
 // `bulkSkipped`: the window's commits the 30-file cut left out. A window whose every commit was bulk mined 0 sets, and that zero is
 // the cut's, not missing history, so the line says which.
+// [4] LIKELY TO CHANGE TOO (--situ --task=GOAL): the anchors are the changed FUNCTIONS the diff's hunks located — a file kept whole
+// (no hunk evidence, or a --situ=FILES list, which is never narrowed) names no function edit, so it contributes none.
+inline std::vector<NodeId> situLikelyAnchors( const IngestResult& ing, const SymbolChangeSet& scs )
+{
+    std::vector<NodeId> anchors;
+    for( const NodeId i : scs.changedSyms )
+    {
+        const Symbol& s = ing.symbols[i];
+        if( ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && !rw::sortutil::binarySearch( scs.wholeFiles, s.fileId ) )
+        {
+            anchors.push_back( i );
+        }
+    }
+    return anchors;
+}
+
+
+inline constexpr std::string_view kSituLikelyWhyKey =
+    "        why: call=a call edge with via · hop2=a shared caller or callee · class=same class · near=same file, within 50 lines · "
+    "text=similar body words · task=the task's rank alone\n";
+
+template <typename PathRelFn>
+inline void writeSituLikely( std::FILE* out, const IngestResult& ing, const Graph& g, const SymbolChangeSet& scs, const std::vector<float>& taskRank,
+                             PathRelFn pathRel )
+{
+    const std::vector<NodeId> anchors = situLikelyAnchors( ing, scs );
+    if( anchors.empty() )
+    {
+        rw::emitRaw( out, "  [4] likely to change too — no function-level edit to anchor on (every changed file is kept whole: no hunk "
+                          "evidence, or a --situ=FILES list); name one with --edit-check=SYM --task=GOAL\n" );
+        return;
+    }
+    const LikelyInfo  li      = likelyPartners( ing, g, taskRank, anchors );
+    const std::string shown   = li.total > li.rows.size() ? " shown=\"" + std::to_string( li.rows.size() ) + "\"" : std::string();
+    const std::string dropped = li.dropped > 0 ? " anchors_dropped=\"" + std::to_string( li.dropped ) + "\"" : std::string();
+    rw::emitTo( out, "  [4] likely to change too — the functions --for ranks for --task around {} edited function(s) ({}){}{}{}:\n", li.anchors, li.total,
+                shown, dropped, li.bodyWords ? "" : " body_words=\"0\"" );
+    for( const LikelyRow& r : li.rows )
+    {
+        const Symbol& s = ing.symbols[ r.id ];
+        rw::emitTo( out, "        {}:{}  (line {}, via={}, why={})\n", pathRel( s.fileId ), likelyQualName( s ), s.line, ing.symbols[ r.via ].name,
+                    likelyWhyText( r.why ) );
+    }
+    if( !li.rows.empty() )
+    {
+        rw::emitTo( out, "{}", kSituLikelyWhyKey );
+    }
+}
+
 inline void writeSituEmptyCochangeLine( std::FILE* out, std::size_t coCommits, std::uint32_t bulkSkipped = 0 )
 {
     if( coCommits == 0 && bulkSkipped > 0 )
@@ -1484,7 +1534,8 @@ inline void writeSituEmptyCochangeLine( std::FILE* out, std::size_t coCommits, s
 inline void writeSituation( std::FILE* out, const std::string& root, const IngestResult& ing, const Graph& g,
                             const std::vector<char>& changedFile,
                             std::uint32_t onlyRoot = UINT32_MAX,   // multi-root §5: co-change mined within that root only
-                            SituPageArgs page = {} )   // C1 F-10: sections [1] and [3] page; section [2] is the answer and never does
+                            SituPageArgs page = {},    // C1 F-10: sections [1] and [3] page; section [2] is the answer and never does
+                            const std::vector<float>& taskRank = {} )   // --task's final --for order: section [4], absent when empty
 {
     const std::uint32_t F = std::uint32_t( ing.files.size() );
 
@@ -1754,6 +1805,10 @@ inline void writeSituation( std::FILE* out, const std::string& root, const Inges
         rw::emitTo( out, "        {}  (co-edited in {:.0f}% of commits, together={}{}{})\n", std::string_view( rp.data(), rp.size() ), partners[i].deg * 100.0,
                       partners[i].together, merged.tail ? ", why=" : "", merged.tail ? coWhyName( partners[i].why ) : std::string_view() );
     }
+    if( !taskRank.empty() )
+    {
+        writeSituLikely( out, ing, g, scs, taskRank, situPathRel );
+    }
     // P3 (L7): the one follow-up — the gate that turns [2] into an exit code (4 while tests or the untested blast
     // radius are non-empty), on the same tree.
     rw::emitRaw( out, "  next: --test-gate\n" );
@@ -1805,6 +1860,7 @@ struct SituationFacts
     std::size_t                                   filesNarrowed      = 0;
     std::size_t                                   filesFileGranular  = 0;
     bool                                          hunkEvidence       = false;   // the whole-tree hunk spawn succeeded
+    std::vector<NodeId>                           likelyAnchors;    // [4] LIKELY TO CHANGE TOO: the changed functions the hunks located (situLikelyAnchors)
 };
 
 inline SituationFacts computeSituationFacts( const std::string& root, const IngestResult& ing, const Graph& g,
@@ -1828,6 +1884,7 @@ inline SituationFacts computeSituationFacts( const std::string& root, const Inge
     const SymbolChangeSet scs = computeSymbolChangeSet( root, ing, changedFile, UINT32_MAX, narrowByDiff );
     changedSyms               = scs.changedSyms;
     facts.changedSymbolCount  = scs.changedSyms.size();
+    facts.likelyAnchors       = situLikelyAnchors( ing, scs );
     facts.fileSymbolCount     = scs.fileSymbols;
     facts.hunksTotal          = scs.hunksTotal;
     facts.hunksLocated        = scs.hunksLocated;

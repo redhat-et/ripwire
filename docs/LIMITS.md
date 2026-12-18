@@ -51,10 +51,10 @@ cap do not both rewrite the same line; the per-file tables are re-read from `src
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 577 | 198 | 327 | **250** |
+| 602 | 206 | 327 | **275** |
 
-Plus 15 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 577 + 15 is the 592 constants this generator parses out of `src/`.
+Plus 17 ranking and apportionment parameters, in their own table below: they are not caps, they
+are not counted as caps, and 602 + 17 is the 619 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **153 of 577 caps are classified
-(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 424 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **153 of 602 caps are classified
+(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 449 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -105,7 +105,7 @@ measurement that chose it; listing them beside truncation caps invites tuning th
 
 The **anchor** column is read from each constant's own trailing comment. **unsourced** means the
 comment cites no measurement — the value came from somewhere, but not from anything a reader can
-check. All 15 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
+check. All 17 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
 the widest measured blast radius of any constant in this tree (14 invocations across 9 verbs, per
 `docs/TUNING.md`) and its entire stated provenance is the parenthetical `(aider's)`. Sourcing them
 means editing `src/`; a cited anchor that `docs/EVALS.md` does not contain makes this generator
@@ -126,6 +126,8 @@ refuse to write, so the column cannot be satisfied by pointing at nothing.
 | `kGitWalkLogThresholdSeconds` | `30` | `src/gitmine.h` | **unsourced** | the slow-walk log's threshold (not a cut) |
 | `kNewSymbolCeilingMul` | `4` | `src/quality.h` | **unsourced** | — |
 | `kSpecificMinLen` | `8` | `src/graph.h` | **unsourced** | ≥8 chars …  (aider's) |
+| `kStage2MaxWeightX10` | `1000` | `src/forstage2.h` | **unsourced** | — |
+| `kStage2ShareMinRows` | `4` | `src/forstage2learn.h` | **unsourced** | in-file share needs a file of 4+ bodies |
 | `kStemTokMaxShare` | `2` | `src/mention.h` | **unsourced** | code files sharing one folded stem |
 | `kZoneDistanceThreshold` | `0.5` | `src/arch.h` | **unsourced** | \|A+I-1\| past this → classify into pain/useless |
 
@@ -676,6 +678,17 @@ Discloses: **none**
 | `kForBodyFoldBudgetBytes` | `4000` | — | — |
 | `kForBodyFoldRows` | `3` | — | — |
 
+### `src/forgiven.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kGivenHeadRows` | `20` | — | reranked function rows placed under the sites (the study graded @5/@10) |
+| `kGivenMaxDefsPerSelector` | `4` | — | a selector naming more definitions than this is too ambiguous to use |
+| `kGivenMaxSites` | `8` | — | selectors read from one --given list |
+| `kGivenTopFiles` | `10` | — | the study's pool: the top 10 files of the answer... |
+
 ### `src/forgraphpull.h`
 
 Discloses: **none**
@@ -785,6 +798,17 @@ Discloses: **none**
 | `kLtrSeedFiles` | `10` | — | every definition of this many top files is a candidate |
 | `kLtrSeedRows` | `20` | — | graph / class neighbours are generated from this many top rows |
 
+### `src/forltrrerank.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kLtrMaxLeafShift` | `30` | — | — |
+| `kLtrMaxRerankRows` | `200` | — | RIPWIRE_LTR_ROWS's range: the rows the feature dump trains on |
+| `kLtrMaxTreeDepth` | `16` | — | — |
+| `kLtrMaxTrees` | `4096` | — | a RIPWIRE_LTR_MODEL table's bounds (the compiled one is far inside them) |
+
 ### `src/formanifest.h`
 
 Discloses: `capped`
@@ -812,6 +836,20 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kMultiGoldMaxRows` | `10` | — | — |
 | `kMultiGoldMaxWindow` | `200` | — | — |
+
+### `src/fornoisetier.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kAmalgamMaxKeyFiles` | `8` | — | a key in more files than this is a common name, not a copy |
+| `kAmalgamPartMaxPct` | `50` | — | a restated file is a PART only when it holds at most this % of the |
+| `kDocsTierMaxCoverPct` | `90` | — | ... except docs: a component library ships one demo per component, often |
+| `kNoiseTierMaxCoverPct` | `50` | — | a tier covering this % of code files or more is inert ... |
+| `kVendoredMaxDefPct` | `50` | — | a vendored root holds under this % of the tree's bodied definitions: a |
+| `kVendoredMaxHostRefPct` | `10` | — | a vendored root's references to names only the HOST defines stay under |
+| `kVendoredSpreadMinFiles` | `2` | — | a holder signing this many code files outside its main top-level |
 
 ### `src/foronesidereach.h`
 
@@ -937,6 +975,26 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kForSlotByCap` | `4` | — | — |
 | `kForSlotCap` | `16` | — | — |
+
+### `src/forstage2.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kStage2MaxHeadRows` | `200` | — | — |
+| `kStage2StatFiles` | `10` | — | idf / avgdl over the functions of this many leading files |
+
+### `src/forstage2learn.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kStage2CallerRows` | `5` | — | caller terms read the 5 best-covering callers |
+| `kStage2MaxLeafShift` | `30` | — | — |
+| `kStage2MaxTreeDepth` | `16` | — | — |
+| `kStage2MaxTrees` | `4096` | — | — |
 
 ### `src/fortailterms.h`
 
@@ -1345,6 +1403,14 @@ Discloses: **none**
 | `kMaxLen` | `64` | — | — |
 | `kMaxShown` | `4` | OUTPUT | — |
 | `kMaxUniqueQueryTerms` | `1024` | INDEXING | — |
+
+### `src/likely.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kLikelyRowsShown` | `8` | — | rows a likely-to-change-too list shows (the rest are counted, likely_total=) |
 
 ### `src/limitwarn.h`
 
@@ -1943,6 +2009,23 @@ Discloses: `diff_capped`
 | --- | --- | --- | --- |
 | `kMaxDiffRows` | `2000` | — | — |
 | `kMaxRenameHops` | `8` | — | — |
+
+### `src/stage2model_gen.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kStage2HeadRowsTrained` | `20` | — | the neighbourhood the training dumps were taken with |
+| `kStage2TopFilesTrained` | `5` | — | — |
+
+### `src/stage2title.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kTitleCandidateRows` | `200` | — | ifm_screen.compact: the first 200 first-pass rows, plus the block |
 
 ### `src/subjectanchor.h`
 

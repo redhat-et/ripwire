@@ -1,0 +1,166 @@
+{
+ "binaries": {
+  "given": {
+   "path": "ripwire_dump",
+   "sha256": "a89749682bb44bf64c080f501ac32788e67967053aad22291108809015b825e1",
+   "version": "ripwire 0.7.2-dev.5+gad8edca7a.dirty (dev, AppleClang 21.0.0.21000101, emit=std::print, qsites=on, tiny=on, pagebudget=on, classbudget=on, act=on, rows=lines, built_from=ad8edca7a+dirty)"
+  },
+  "stage2_ltr": {
+   "path": "stage2_829",
+   "sha256": "c2f08690f10b6bad667415993cda987a0d8c76ad6cda34ec320bb62ce031023b",
+   "version": "ripwire 0.7.2-dev.16+g829ac8c7b (dev, AppleClang 21.0.0.21000101, emit=std::print, qsites=on, tiny=on, pagebudget=on, classbudget=on, act=on, rows=lines, built_from=829ac8c7b)"
+  }
+ },
+ "candidates": 2046,
+ "date": "2026-12-17",
+ "defs_window": {
+  "all": 0,
+  "note": "--defs rows read for gold: 'all' (--limit) or '16' (the default window, before 2bb9f04f9); w16_gold_differs counts 'all' issues whose gold the 16-row window would have changed",
+  "w16": 608,
+  "w16_gold_differs": 0,
+  "w16_gold_differs_skipped": 0
+ },
+ "download_bytes": 3458457600,
+ "dump_status": {
+  "ok": 608,
+  "skip:> 20 edited functions": 11,
+  "skip:no edited function": 47,
+  "skip:patch does not apply": 4
+ },
+ "dumped": 670,
+ "exclude_sha256": "78a9ad10efab7aa49aa561ba9d31df3eb4eabafb042f471f954636a5de5582fc",
+ "fetch_status": {
+  "ok": 670,
+  "skip:diff fetch": 3,
+  "skip:doc/config only": 182,
+  "skip:empty diff": 1,
+  "skip:no modified non-test file of the language": 43
+ },
+ "fetched": 899,
+ "file_facts": {
+  "at": {
+   "repos": 59,
+   "sha256": "d5b9e384489e5e4b9431ef185d48fc7b7c94f700960a56721cb6bd25a5aaa579"
+  },
+  "at_unrecorded": 0,
+  "columns": [
+   "path",
+   "lang",
+   "bytes",
+   "n_defs",
+   "n_fn",
+   "n_defs_name_elsewhere",
+   "top_dir",
+   "dir_key"
+  ],
+  "digest": {
+   "digest": "8948bb056013d4c8d59a2624cf3b45e01357529f1e9beb438db802724b6198ce",
+   "files": 59
+  },
+  "dir": "facts/<owner>__<name>.tsv.gz",
+  "method": "ml_dump.write_facts: one row per file of ripwire's deep candidates list (every indexed file with >= 1 symbol row; a file the index holds with no symbol has no row): its language by extension, size on disk at this checkout, definition rows (every candidate row: fn, method, cls, data, ...), fn/method rows, how many of its definition rows have a NAME also defined in another file, the first path component, and the directory (the package key: a Go package, a Java package path, a Rust/C module directory)",
+  "repos_without": {
+   "repos": 0,
+   "sorted_lower_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ "given": {
+  "anchored_queries": 320,
+  "errors": 0,
+  "feature_files": 320,
+  "multi_key_issues": 328
+ },
+ "hashes": {
+  "dump_json": {
+   "digest": "43933956977a92ffd0c72a7bfa1f20c2f5b8eff8772a2ae214647314650ccc19",
+   "files": 670
+  },
+  "given": {
+   "digest": "1e666d39d4196a620f655dd811b7440bd33f68f8d2fe4730b5e5872e4124ab1e",
+   "files": 320
+  },
+  "ltr_q1200": {
+   "digest": "a452fc75ec2487e691e732bf6017ed64280ad95816e428af87de810aa7ab5cab",
+   "files": 608
+  },
+  "ltr_qfull": {
+   "digest": "bbee8e7555b9288daa9ba9a17684c7db7bf7beac890c497a94f9a9d2d21df6a0",
+   "files": 608
+  },
+  "pairs_jsonl_sha256": "0ebc0c7ae2e216294713baf6836da09fe9ed124b5e069e21bed667fa82dea27e",
+  "rows_file_sha256": "988eb6730040ee4f22642f7998e63cee67033ad01a39921f61a1fb496729031f",
+  "s2_q1200": {
+   "digest": "40cc659574f8ab07ca9944bd2e803b8f0e834efcdb0e911f37dbf4e70f53d0b4",
+   "files": 594
+  },
+  "s2_qfull": {
+   "digest": "02bc272bef66ea8ee9dcc7dc8e4f44d4e771c7111a54a6d3a38780711f6d9fd6",
+   "files": 594
+  }
+ },
+ "lang": "go",
+ "repo_search": {
+  "date": "2026-12-16",
+  "dropped": {
+   "held-out repo": 3,
+   "held-out repo name (fork/rename)": 9,
+   "issues disabled": 6,
+   "list/tutorial/course words": 7,
+   "size > 250000 KB": 71,
+   "template or mirror": 1
+  },
+  "kept": 403,
+  "query": "language:\"Go\" stars:>=300 pushed:>=2026-09-01 archived:false fork:false",
+  "seen": 500
+ },
+ "repos_scanned": 64,
+ "repos_with_cands": 60,
+ "rules": {
+  "gold": "spangold.py: changed base lines -> outermost fn/method span of ripwire's own index; tests and added files excluded",
+  "issue_min_chars": 100,
+  "max_changed_files": 30,
+  "max_edited_functions": 20,
+  "per_repo_cap": "ml_fetch --per-repo (12)",
+  "queries": "q1200 = whitespace-collapsed title+\\n+body cut to 1,200 chars (training canon); qfull = the whole collapsed issue"
+ },
+ "schema": "ripwire.ml_data_lock/v1",
+ "splits": {
+  "devA": {
+   "ids_sha256": "d6bba036024fa442bc2d26a20355c6265a62699ac9132a703d5a99c93727197b",
+   "issues": 86,
+   "repos": 8
+  },
+  "devB": {
+   "ids_sha256": "916ab837628f1e0647663e63494463a36c0fa19bb4d45d99d86262bf5ed5bf39",
+   "issues": 182,
+   "repos": 18
+  },
+  "rule": "repo-disjoint: sha256(salt NUL lower(repo)) as a whole integer % 10 -> 0..5 tune, 6..7 devA, 8..9 devB",
+  "salt": "ripwire-ml-v1",
+  "tune": {
+   "ids_sha256": "39dfd3fe005a1ebffb2bfbe7692fdefe58a3d6b9466c784419e78bec60fd8835",
+   "issues": 340,
+   "repos": 33
+  }
+ },
+ "usable": {
+  "base_from": {
+   "base": 608
+  },
+  "gold_functions": 1733,
+  "issue_200plus_pct": 97.7,
+  "issue_chars_median": 1543.5,
+  "issue_over_1200_pct": 60.7,
+  "issues": 608,
+  "median_gold": 2.0,
+  "multi_file_pct": 37.5,
+  "multi_function_issues": 328,
+  "multi_function_pct": 53.9,
+  "multi_key_pct": 53.9,
+  "per_repo_max": 12,
+  "python_pair_repo_overlap": 0,
+  "python_pair_repo_overlap_issues": 0,
+  "repos": 59,
+  "repos_sorted_lower_sha256": "1710dccadb6a7a35d83f827998ce4446de3754d0205b95cdefc183135630b194"
+ }
+}

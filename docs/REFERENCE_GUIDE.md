@@ -354,7 +354,7 @@ Run `ripwire . --doctor` to see the selected directory, where it came from and t
 
 ### 5. Command families
 
-The `--help` output groups 211 long flags advertised in `--help` into seven families. The `--help=`
+The `--help` output groups 214 long flags advertised in `--help` into seven families. The `--help=`
 column below is the argument that prints one family: `ripwire --help=navigate`. `ripwire
 --help=--FLAG` prints one flag's full text — the caveats, the units, what it refuses and why.
 `ripwire --help=all` is the whole catalog, about 46,000 tokens.

@@ -32,7 +32,8 @@
 // RIPWIRE_ROWSIGNAL=0 turns it off (byte-identical to the ranking without this pass).
 // RIPWIRE_ROWSIGNAL="<weakFile>,<strongFile>,<window>,<classes 0-1>,<keepFirst 0-1>,<minChars>" overrides the constants below.
 
-#include "infra/emit.h"   // rw::emitTo — a rejected RIPWIRE_ROWSIGNAL is config feedback, reported in every build flavour
+#include "infra/emit.h"
+#include "infra/envnumber.h" // parseDecimalFields: the comma-separated knob   // rw::emitTo — a rejected RIPWIRE_ROWSIGNAL is config feedback, reported in every build flavour
 #include "infra/sortutil.h" // binarySearch — the named-row test
 #include "lexical.h"      // LexTermEvidence: the per-symbol name-field query-term mask
 #include "model.h"
@@ -72,24 +73,13 @@ inline constexpr std::uint32_t kRowSignalMaxChars  = 100000;
 // never clamped: the caller reports the rejected value and runs the built-in constants).
 inline std::optional<RowSignalParams> rowSignalParamsParse( std::string_view s )
 {
-    std::array<std::uint32_t, 6> v {};
-    std::size_t                  got   = 0;
-    bool                         atEnd = false;
-    while( got < v.size() && !atEnd )
+    const std::optional<std::array<std::uint32_t, 6>> f = parseDecimalFields<6>( s, kRowSignalMaxChars );
+    if( !f )
     {
-        const std::size_t comma = s.find( ',' );
-        const std::string_view piece = s.substr( 0, comma );
-        const auto [ end, ec ] = std::from_chars( piece.data(), piece.data() + piece.size(), v[got] );
-        if( piece.empty() || ec != std::errc {} || end != piece.data() + piece.size() || v[got] > kRowSignalMaxChars )
-        {
-            return std::nullopt;
-        }
-        ++got;
-        atEnd = comma == std::string_view::npos;
-        s.remove_prefix( atEnd ? s.size() : comma + 1 );
+        return std::nullopt;
     }
-    const bool shapeOk = got == v.size() && atEnd;
-    if( !shapeOk || v[0] == 0 || v[1] == 0 || v[2] <= kRowSignalSlots || v[2] > kRowSignalMaxWindow || v[3] > 1 || v[4] > 1 )
+    const std::array<std::uint32_t, 6>& v = *f;
+    if( v[0] == 0 || v[1] == 0 || v[2] <= kRowSignalSlots || v[2] > kRowSignalMaxWindow || v[3] > 1 || v[4] > 1 )
     {
         return std::nullopt;
     }

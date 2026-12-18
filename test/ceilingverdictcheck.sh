@@ -71,6 +71,11 @@ export RIPWIRE_NO_CORE_LEGEND=1
 # one CDATA (lossless; test/rowlinescheck.sh pins it: (L1) decodes the answer back to this element form byte for byte). This gate
 # reads those rows as elements for another rule, so the line form is off here.
 export RIPWIRE_NO_ROWLINES=1
+# STAGE 2 (src/forstage2.h, on by default for a routed task of 200+ bytes) reads the task's whole identifiers as body terms and name
+# signals, so the PLAIN twin's ceiling_over is a different term from the forged over_ceiling there (the subtoken ranker reads both as
+# the same two words): on src/ it moved one row of 30 between the twins for that reason alone (with RIPWIRE_STAGE2=0 they rank alike).
+# This gate pins the verdict, not the ranking; it needs the two tasks to rank alike, so stage 2 is held off here.
+export RIPWIRE_STAGE2=0
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"          # allow a repo-relative binary

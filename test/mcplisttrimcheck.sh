@@ -116,7 +116,22 @@ check( all( t.get( "description", "" ).strip() for t in tools ), "(1) every tool
 # qd-superlinear S1 (2026-11-30): +14 B, every byte attributed — quality_delta counts 14 kinds and names the fourteenth
 #   (", super-linear"): measured 40,170 B at base af1ffa1be -> 40,184 B, schemas unchanged at 20,464 B, the 33 first sentences
 #   unchanged. Ceiling = measured + 30 B, the same margin.
-CEILING = 40214
+# explain-rank (2026-12-16): +212 B, every byte attributed — `for` and `explore` (pack_task its alias) gain the `explain_rank`
+#   boolean (the CLI --explain-rank twin: the learned stage-2 pass's per-row read-back): measured 40,138 B at base 782513c39 ->
+#   40,350 B, schemas 20,464 -> 20,676 B, descriptions and the 33 first sentences unchanged. Ceiling = measured + 30 B.
+# explain-rank=all (2026-12-16): +4 B, every byte attributed — `explain_rank` turns from a boolean into the closed set head|all
+#   (the CLI --explain-rank[=all] twin): its two schema stanzas drop "type":"boolean" for a string whose description names both
+#   values; measured 40,350 B at 939ca7f10 -> 40,354 B, descriptions and the 33 first sentences unchanged. Ceiling = measured + 30 B.
+# fn074/for-given (2026-12-15): +103 B, every byte attributed — `for` gains the `given` string (the CLI --given= twin): measured
+#   40,138 -> 40,241 B (the same manifest with the one property removed), descriptions unchanged. Ceiling = measured + 30 B.
+# fn074/situ-given (2026-12-16): +222 B, every byte attributed — situational_awareness (+115) and edit_check (+107) gain an optional
+#   `task` string (the CLI --situ / --edit-check --task twins): measured 40,241 -> 40,463 B, descriptions unchanged. Ceiling = measured + 30 B.
+# fn074/pack-given (2026-12-16): +103 B, every byte attributed — explore gains the `given` string (the CLI --pack-task --given twin):
+#   measured 40,463 -> 40,566 B, descriptions unchanged. Ceiling = measured + 30 B.
+# integration-1218 (2026-12-18): the two lines above meet. Both were measured from 40,138 B; the merged manifest is 40,802 B =
+#   40,138 + 216 (explain_rank, main) + 448 (given on for/explore, task on situational_awareness/edit_check, fn074): every byte
+#   attributed, descriptions unchanged. Ceiling = measured + 30 B.
+CEILING = 40832
 manifest = len( json.dumps( { "tools": tools }, separators = ( ",", ":" ) ) )
 print( "  INFO  manifest %d B (ensure_ascii metric), wire line %d B, descriptions %d B"
        % ( manifest, len( first.encode( "utf-8" ) ), sum( len( t[ "description" ].encode( "utf-8" ) ) for t in tools ) ) )

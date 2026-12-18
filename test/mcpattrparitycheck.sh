@@ -104,17 +104,58 @@ int Box::size() { return 0; }
 void Box::fill( int ) {}
 int client() { Box b; b.fill( 1 ); return b.size() + helper_add( 1, 2 ); }
 EOF
-echo "mcpattrparitycheck: BIN=$BIN  CORPUS=$ROOT  REFFIX=$SFIX  MARKERFIX=$MFIX  ANFIX=$AFX"
+# The --for ROW twin's fixture (see "for rows" below): three documented functions with branches and callers. The MCP answer
+# writes a row as a <d> element only when it carries a doc, so on the repo itself the compared rows were whichever documented
+# symbols happened to rank — HEAD's top window held none with cx= and the arm went red with no contract changed (2026-12-18).
+FFX="$( mktemp -d )"; MFIX_CLEANUP="$MFIX_CLEANUP $FFX"
+cat > "$FFX/rank.cpp" <<'EOF'
+// Run the power iteration until the residual falls below tolerance; returns the iteration count.
+int powerIterate( double* rank, const double* weight, int n, double tolerance )
+{
+    int iterations = 0;
+    for( double residual = 1.0; residual > tolerance && iterations < 100; ++iterations )
+    {
+        residual = 0.0;
+        for( int i = 0; i < n; ++i )
+        {
+            const double next = weight[ i ] > 0.0 ? rank[ i ] * weight[ i ] : rank[ i ];
+            residual += next > rank[ i ] ? next - rank[ i ] : rank[ i ] - next;
+            rank[ i ] = next;
+        }
+    }
+    return iterations;
+}
+
+// Normalise the rank vector so it sums to one; a zero vector is left as is.
+void normaliseRank( double* rank, int n )
+{
+    double sum = 0.0;
+    for( int i = 0; i < n; ++i ) { sum += rank[ i ]; }
+    if( sum <= 0.0 ) { return; }
+    for( int i = 0; i < n; ++i ) { rank[ i ] /= sum; }
+}
+
+// The pagerank driver: power iteration, then normalisation.
+int pagerank( double* rank, const double* weight, int n )
+{
+    const int it = powerIterate( rank, weight, n, 1e-9 );
+    normaliseRank( rank, n );
+    return it;
+}
+
+int main() { double r[ 2 ] = { 1, 1 }; const double w[ 2 ] = { 0.5, 0.5 }; return pagerank( r, w, 2 ); }
+EOF
+echo "mcpattrparitycheck: BIN=$BIN  CORPUS=$ROOT  REFFIX=$SFIX  MARKERFIX=$MFIX  ANFIX=$AFX  FORFIX=$FFX"
 
 # The SELECTOR arms ask whereis on this checkout; past its 512-branch refusal (a long-lived dev clone or its linked worktree)
 # they ask test/lib/sweeproot.sh's stand-in with CI's ref shape instead.
 . "$ROOT/test/lib/sweeproot.sh"
 SWEEPTMP="$( mktemp -d )"; MFIX_CLEANUP="$MFIX_CLEANUP $SWEEPTMP"   # cleaned by the trap above
 SWEEP="$( sweepRoot "$ROOT" "$SWEEPTMP/sweep" )"
-python3 - "$BIN" "$ROOT" "$SFIX" "$MFIX" "$AFX" "$SWEEP" <<'PY'
+python3 - "$BIN" "$ROOT" "$SFIX" "$MFIX" "$AFX" "$SWEEP" "$FFX" <<'PY'
 import json, os, re, subprocess, sys
 
-BIN, ROOT, SFIX, MFIX, AFX, SWEEP = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+BIN, ROOT, SFIX, MFIX, AFX, SWEEP, FFX = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]
 
 fails = 0
 def check( cond, msg ):
@@ -344,7 +385,7 @@ if forMcp.startswith( "__ERROR__" ):
 else:
     report( "for root", xmlRootAttrs( forXml, "ctx" ) or set(), xmlRootAttrs( forMcp, "ctx" ) or set(),
             declaredLens( forMcp ) )
-    report( "for rows", xmlRowAttrs( forXml, "d" ), xmlRowAttrs( forMcp, "d" ), declaredLens( forMcp ) )
+    # "for rows" is compared on the FFX fixture below, not here: see FFX's comment in the shell part
     # HISTORY-UNREAD-LEGEND: the same pair with the CLI's git walk CUT, forced (RIPWIRE_GIT_WALK_COMMITS=1; the budget is in the
     # walk cache's key, so no other run is served this prefix). Unforced, history_unread rides the CLI root only on a runner slow
     # enough to hit the 20 s clock, and this arm flaked red there (#688). Premise first: the cut root must carry it (else vacuous).
@@ -353,6 +394,18 @@ else:
     forCutRoot = xmlRootAttrs( forCutXml, "ctx" ) or set()
     check( "history_unread" in forCutRoot, "for root, walk cut at 1 commit: premise: the CLI root carries history_unread (got %s)" % ",".join( sorted( forCutRoot ) ) )
     report( "for root, walk cut at 1 commit", forCutRoot, xmlRootAttrs( forMcp, "ctx" ) or set(), declaredLens( forMcp ) )
+
+# for rows — the <d> signature rows, on the FFX fixture. The rule is unchanged: every attribute the CLI rows carry survives in the
+# MCP rows or is declared in lens=. The fixture only guarantees the compared rows have something to compare (premise first).
+forFxXml = cliAt( FFX, [ "--for=pagerank power iteration", "--signatures-only" ] )
+forFxMcp = mcp( "for", { "path": FFX, "task": "pagerank power iteration" } )
+if forFxMcp.startswith( "__ERROR__" ):
+    check( False, "for rows probe: " + forFxMcp[ :120 ] )
+else:
+    forFxCli = xmlRowAttrs( forFxXml, "d" )
+    check( { "cx", "ccx", "in" } <= forFxCli and xmlRowAttrs( forFxMcp, "d" ),
+           "for rows fixture: premise: the CLI rows carry cx, ccx and in, and the MCP answer has <d> rows (CLI: %s)" % ",".join( sorted( forFxCli ) ) )
+    report( "for rows", forFxCli, xmlRowAttrs( forFxMcp, "d" ), declaredLens( forFxMcp ) )
 
 # analyze — the default CLI map's <s> rows vs MCP analyze's. This is the pair whose drop is DELIBERATE:
 # --stable omits the globally volatile k= so an unedited prefix stays byte-identical, and MCP serves the

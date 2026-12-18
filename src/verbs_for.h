@@ -28,6 +28,8 @@
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
 #include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
 #include "fordefdecl.h" // DEFINITION INHERITS DECLARATION: a C-family definition takes its twin header declaration's score (RIPWIRE_DEFDECL=0 off)
+#include "forgiven.h"     // GIVEN-SITE RERANK: --given=SYM / MCP `given` — the confirmed sites lead, their co-edit rows follow
+#include "fornoisetier.h" // NOISE-TIERS: amalgamated copies, nested vendored trees, docs/demo code x0.35 (RIPWIRE_NOISE_TIERS)
 #include "formultigold.h" // MULTI-GOLD: a top file with several close definitions leads the list with them (RIPWIRE_MULTIGOLD)
 #include "forclassrows.h"   // CLASS ROWS: a container row in the head yields its slot (RIPWIRE_CLASSROWS, off by default)
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
@@ -62,6 +64,7 @@
 #include "forfilepage.h"    // FOR-FILE-ANCHOR (#466): the named file's page when the subject IS a file
 #include "forunused.h"      // UNUSED-IN-FILE: the public-def table when the subject asks what is unused in a named file
 #include "forltrrerank.h" // LTR-RERANK: the learned tree table reorders the ranked head of an issue-sized routed task (RIPWIRE_LTR=0 off)
+#include "forstage2learn.h" // STAGE-2: re-sorts the head plus the top files' functions by the task's terms in their bodies (on by default; RIPWIRE_STAGE2=0 turns it off)
 #include "forltrfeatures.h" // LTR-FEATURE-DUMP: RIPWIRE_LTR_FEATURES=<dir>/, the learned reranker's feature vector per candidate (dev only)
 #include "forrowfeatures.h" // ROW-FEATURE-DUMP: RIPWIRE_ROW_FEATURES=<path>, the ranker's per-row internals beside the answer's placement (dev only)
 #include "memstats.h"       // FOR-SCAN-ONCE: RIPWIRE_STATS gates the [scan] line (literal asks, corpus reads)
@@ -218,6 +221,67 @@ inline std::string applyStructuralExpansionNoted( const rw::IngestResult& ing, s
     return nb;
 }
 
+// The learned passes that run LAST on the final order — the LTR rerank, stage 2 (or the reason its read-back did not run), then the
+// confirmed-site rerank — with the header notes each one adds. Lifted out of computeLensRankingFor (integration-1218: stage 2 and --given
+// met there and pushed its complexity past main's); the passes and their order are the inline ones, unchanged.
+struct LearnedPassInputs
+{
+    std::string_view                       task;            // the template-stripped task every ranker reads
+    std::string_view                       titleText;       // the task with its title break intact (stage 2's title_cover)
+    const rw::LtrTable&                    ltrTable;
+    const std::optional<rw::Stage2Params>& stage2Env;
+    bool                                   ltrWanted;
+    bool                                   ltrOn;
+    bool                                   stage2On;
+    bool                                   routeOn;
+    bool                                   nameExactRoute;
+};
+
+inline void applyLearnedPassesNoted( const rw::IngestResult& ing, const rw::Graph& g, const rw::LensRankRequest& req, const LearnedPassInputs& in,
+                                     rw::LensRanking& out )
+{
+    const std::string_view                 task           = in.task;
+    const std::string_view                 titleText      = in.titleText;
+    const rw::LtrTable&                    ltrTable       = in.ltrTable;
+    const std::optional<rw::Stage2Params>& stage2Env      = in.stage2Env;
+    const bool                             ltrWanted      = in.ltrWanted;
+    const bool                             ltrOn          = in.ltrOn;
+    const bool                             stage2On       = in.stage2On;
+    const bool                             routeOn        = in.routeOn;
+    const bool                             nameExactRoute = in.nameExactRoute;
+    std::vector<float>&                    lensRank       = out.rank;
+    // LTR-RERANK (forltrrerank.h): runs LAST, on the final order — the model was trained on exactly this order's features.
+    if( ltrOn )
+    {
+        out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, task, out.evidence, nameExactRoute, ltrTable, lensRank ), ltrTable );
+    }
+    else if( ltrWanted )
+    {
+        out.mentionNote += rw::ltrRerankNote( 0, ltrTable );   // an unusable RIPWIRE_LTR_MODEL: the pass did not run, and the note says why
+    }
+    // STAGE-2 (forstage2.h): after every other pass, on the final order — the head and the top files' functions re-sorted by the task's
+    // terms in their bodies by a compiled learned table, local statistics. On by default, RIPWIRE_STAGE2=0 off (forstage2.h: when it fires).
+    if( stage2On )
+    {
+        out.mentionNote += rw::stage2Note( rw::applyStage2( ing, g, task, titleText, *stage2Env, lensRank, req.explainRank ? &out.stage2Explain : nullptr,
+                                                           rw::Stage2ExplainList { req.explainAll, req.explainAllHow } ), *stage2Env );
+    }
+    else if( req.explainRank )
+    {
+        out.stage2Explain = rw::stage2ExplainSkipped( !routeOn ? std::string( "the ranking was not routed (no_route): the pass runs on the routed ranking only" )
+                                                      : !stage2Env.has_value()
+                                                          ? std::string( "RIPWIRE_STAGE2 is 0 (or malformed): the pass is off" )
+                                                          : std::format( "the task is under {} characters, shorter than the issue-sized text the pass reads",
+                                                                         rw::kStage2MinTaskChars ) );
+    }
+    // GIVEN-SITE RERANK (forgiven.h): runs LAST, after the model — its --for prior is this final order. Inert without sites; a
+    // selector that resolves to nothing is named in the note and leaves the order alone.
+    if( !req.given.empty() )
+    {
+        out.mentionNote += rw::givenNote( rw::applyGivenRerank( ing, g, lensRank, rw::resolveGivenSites( ing, req.given ) ), ing );
+    }
+}
+
 }   // namespace — reopened below, after rw::computeLensRankingFor
 
 // THE lens ranking (declared in packtask.h): the routed ranker, every lift and routed pass, and the header note fragments each one
@@ -233,9 +297,16 @@ inline std::string applyStructuralExpansionNoted( const rw::IngestResult& ing, s
 // which is the gate doing its job: pruning is contracted to be BYTE-NEUTRAL, not nearly so. Measured
 // cost of giving it up on this route: none detectable — 384.7 vs 378.2 ms on django, 283.2 vs 269.8 ms
 // on webpack, 159.3 vs 159.0 ms on this repo, exhaustive at or inside the noise of pruned every time.
-rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph& g, std::string_view rawTask, const LensRankRequest& req )
+rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph& g, std::string_view typedTask, const LensRankRequest& req )
 {
     using namespace rw;
+
+    // TITLE (stage2title.h, docs/COMMANDS.md --for): the task's first newline ends its title, and every ranker reads the task with that
+    // newline as a space: it is folded here, on the ranking's own copy. The task itself is never rewritten (the answer echoes it as passed,
+    // its continuations re-spell it: stage2titlecheck E). Only stage 2's title_cover column reads `titleText`, the task as typed.
+    const std::string_view titleText  = typedTask;
+    const std::string      foldedTask = stage2title::rankText( typedTask );
+    const std::string_view rawTask    = foldedTask;
 
     // QUERY-TEMPLATE (querytemplate.h): a long pasted issue ranks on its problem text, not on its tracker form — the
     // ticked checklist, the reporter-instruction comments and the version dump are cut before any ranker or anchor
@@ -268,14 +339,21 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
 
     // LTR-RERANK (forltrrerank.h): the feature vector reads every row's score and term evidence (file pools, file coverage), as the
     // training dump did, so a reranked call scores exhaustively; it also needs the stage scores, captured here when no dump armed them
-    const bool        ltrOn          = rw::ltrRerankApplies( routeOn, task );   // the template-stripped task, as every ranker reads it
-    const bool        ltrOwnsCapture = ltrOn && rw::ltrArmCapture();
+    const bool         ltrWanted      = rw::ltrRerankApplies( routeOn, task );   // the template-stripped task, as every ranker reads it
+    const rw::LtrTable ltrTable       = ltrWanted ? rw::ltrTable() : rw::LtrTable {};   // RIPWIRE_LTR_MODEL; unusable = off, and the note says so
+    const bool         ltrOn          = ltrWanted && ltrTable.scorer != rw::LtrScorer::FileUnusable;
+    const bool         ltrOwnsCapture = ltrOn && rw::ltrArmCapture();
+    // STAGE-2 (forstage2.h): reads every row's place in the final order, so a call it applies to scores exhaustively too
+    const std::optional<rw::Stage2Params> stage2Env = routeOn ? rw::stage2Params() : std::nullopt;
+    const bool                            stage2On  = rw::stage2Applies( routeOn, task, stage2Env );
     std::size_t       forPruneK = 0;
     std::vector<char> ifaceExact;
     // ROW-SIGNAL SLOT SWAP reads the leading `window` rows' true scores (rows 41-50 sit past the pruned top-K), so it scores exhaustively too
     const std::optional<rw::RowSignalParams> rowSignalEnv = subtokenRoute ? rw::rowSignalParams() : std::nullopt;
     const std::optional<rw::RowSignalParams> rowSignal    = rowSignalEnv && task.size() >= rowSignalEnv->minChars ? rowSignalEnv : std::nullopt;
-    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn )
+    // GIVEN (forgiven.h) reads every row's place in the plain order (its --for prior) and lifts rows from anywhere in the top files,
+    // so a call with sites scores exhaustively too
+    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn && !stage2On && req.given.empty() )
     {
         forPruneK = req.pruneTopK;
         if( forPruneK > 0 && req.pruneKeepsIfaces )     // candidates bypasses the lens bundle → no lego set
@@ -300,7 +378,11 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     // §P4 tier de-prioritization (filter.h): fixtures / present/ decks / generated captures score down,
     // folded INTO BM25 scoring (pruning-bound-safe) and BEFORE the B8 mention anchor — a fixture the task
     // literally NAMES is still lifted near the top. Plus, when a shape fired, the document tier.
-    const std::vector<float> tierMul = rankTierSymbolMultipliersForTask( ing, shape.fires(), task );   // task: a vendored file it names keeps 1.0
+    std::vector<float> tierMul = rankTierSymbolMultipliersForTask( ing, shape.fires(), task );   // task: a vendored file it names keeps 1.0
+    // NOISE-TIERS (fornoisetier.h): amalgamated copies, nested vendored trees and docs/demo code, x0.35 into the same vector. Routed
+    // path only, like the shape: route= is where the counts are said (noiseTierNote, appended below).
+    NoiseTiers noise = routeOn ? classifyNoiseTiers( ing, task ) : NoiseTiers{};
+    applyNoiseTiers( ing, noise, tierMul );
     // Change logs and translations go LAST in the doc-mention lift below (filter.h docNoiseSymbolMultipliers), unless
     // the task asks about what those files hold. BM25 is untouched. Routed path only, like the shape.
     const std::vector<float> docNoiseMul = routeOn ? docNoiseSymbolMultipliers( ing, task ) : std::vector<float>{};
@@ -333,6 +415,9 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
         // same commit — the quote is the real end of the value and was all along.
         out.routeNote  = routeNoteOf( rc, shape, /*noRoute=*/false );   // row 6: the code itself, no "routed: " prose prefix — ONE producer (filter.h)
         out.docTierTag = shapeDocTierTag( shape );   // §A4f: the machine form of the same fact, for --format=candidates
+        out.routeNote += noiseTierNote( noise );      // NOISE-TIERS: what the noise tiers lowered, counted per tier
+        out.noiseTierTag    = noiseTierTag( noise );
+        out.noiseKindOfFile = std::move( noise.kindOfFile );
         out.routeTag   = ( rc.which == LexMode::NameExact ) ? "name-exact" : "subtoken+body";   // §A4f: the machine form of the same fact
         out.anchorNoSource = subjectRoute.anchorNoSource;   // CONFIDENCE-ANCHOR
         out.anchorKeys = std::move( subjectRoute.anchorKeys ); // FRAME-HIGH-CONFIDENCE
@@ -563,11 +648,8 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     {
         out.mentionNote += rw::rowSignalNote( rw::applyRowSignalSwap( ing, out.evidence, lensRank, *rowSignal, namedSymbols ) );
     }
-    // LTR-RERANK (forltrrerank.h): runs LAST, on the final order — the model was trained on exactly this order's features.
-    if( ltrOn )
-    {
-        out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, task, out.evidence, nameExactRoute, lensRank ) );
-    }
+    applyLearnedPassesNoted( ing, g, req, LearnedPassInputs { task, titleText, ltrTable, stage2Env, ltrWanted, ltrOn, stage2On, routeOn, nameExactRoute },
+                             out );
     rw::ltrReleaseCapture( ltrOwnsCapture );
     return out;
 }
@@ -594,6 +676,9 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     req.noDocMention   = cfg.noDocMention;
     req.anchor         = cfg.anchor;
     req.cochangeBoost  = cfg.cochangeBoost;
+    req.explainRank    = cfg.explainRank;
+    req.explainAll     = cfg.explainRankSpec == "all";
+    req.explainAllHow  = "--explain-rank=all";
     // A flip trades the ranked map for the anchor's body AND its <callers>; test that the call prints both, not a list of flags.
     // The auto-bodies bundle (autoBundleMode below), unpaged and at its own byte budgets, is the one posture that serves them:
     // --signatures-only, --detail=N (bodies, no callers hop), --json, --format=columnar|candidates, the --limit/--offset file page and
@@ -601,8 +686,9 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     // other, or may cut the body (subjectanchor.h flipServesBodyAndCallers)
     req.servesBodies     = cfg.detail == 0 && !cfg.signaturesOnly && !cfg.json && !cfg.columnar && !cfg.candidates && cfg.tokenBudget == 0
                            && cfg.pageLimit == 0 && cfg.pageOffset == 0 && cfg.packBudgetBytes == rw::Config{}.packBudgetBytes
-                           && rw::forCallerHopOn();
+                           && rw::forCallerHopOn() && cfg.givenSpec.empty();   // with sites the answer is the reranked list
     req.compactCandidate = compactCandidate;
+    req.given            = cfg.givenSpec;
     // H2: --adaptive/--anchor/a tail are full-distribution consumers; candidates prunes at its own --top-k and builds no lego set
     if( !cfg.adaptive && !cfg.anchor && !fullDistribution )
     {
@@ -613,7 +699,12 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     req.root             = d.root;
     req.multiRoot        = d.multiRoot;
     req.ws               = &d.ws;
-    return rw::computeLensRankingFor( d.ing, d.g, rawTask, req );
+    rw::LensRanking lr = rw::computeLensRankingFor( d.ing, d.g, rawTask, req );
+    if( cfg.explainRank )
+    {
+        rw::cliStage2Explain().block = lr.stage2Explain;   // --explain-rank: main.cpp's emitCapturedDoc splices it into the finished answer
+    }
+    return lr;
 }
 
 // §P8/§P12.2 — --adaptive used to silently no-op under --format=candidates: both candidates dispatch sites
@@ -4245,7 +4336,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             // anchors moved it, and (the signal that used to be XML-comment-only) whether the whole ranking
             // rests on evidence too thin to trust.
             emitCandidates( stdout, ing, lensRank, cfg.topK, cfg.adaptive, /*scanFullDistribution=*/true,
-                            CandidateProvenance{ lr.routeTag, lr.anchorLifts, forWeak, lr.docTierTag }, redactPtr, flRootArg );
+                            CandidateProvenance{ lr.routeTag, lr.anchorLifts, forWeak, lr.docTierTag, &lr.noiseKindOfFile, lr.noiseTierTag }, redactPtr, flRootArg );
             reportRedactions( stderr, redactCounts );    // W3-N1: <sig> is now a redacting seam — this export must disclose its own tally
             return 0;
         }
@@ -4526,8 +4617,10 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // indexed file. Only the shown <sigs> rows reorder: the fold and the hops keep walking lensSurfaceIds in score order —
         // measured on the rank-gates 44 rows (lane hrr report): hops and fold that followed the reordered head lost two graded
         // ✓ rows (their strongest rows' callees and bodies left the hop window); in score order they lose none.
+        // GIVEN: never with resolved sites — the rows after them are the order --given measured, mostly the site's own file.
         const bool forHeadRR = rw::forHeadRoundRobinOn( conceptualRoute, rw::taskNamesIndexedFile( ing, cfg.forTask ),
-                                                        cfg.tokenBudget > 0 ? std::size_t( cfg.tokenBudget ) : 0u, forBodyCeiling );
+                                                        cfg.tokenBudget > 0 ? std::size_t( cfg.tokenBudget ) : 0u, forBodyCeiling )
+                               && rw::givenSiteIds( ing, cfg.givenSpec ).empty();
 
         // H1 (B0 r2): the bundle is emitted under a GLOBAL payload budget (serialize.h kForPayloadBudgetBytes; an
         // EXPLICIT --token-budget=N overrides it at the same conservative byte rate the --max-tokens fitter uses).
@@ -7596,6 +7689,7 @@ std::optional<int> runPackTask( const MainDispatch& d )
     // R-E (2026-08-17 harvest): same single-root condition every other verb's root= uses (sarif.h).
     in.rootArg = ( ing.realPaths.empty() && cfg.roots.size() == 1 ) ? cfg.roots[0] : std::string_view();
     in.keyBody = rw::keybody::keyBodyFor( ing, task, in.rootArg );   // PB1: KB1's key body, the MCP twin's same call
+    in.givenSites = rw::givenSiteIds( ing, cfg.givenSpec );           // GIVEN: the lens already ranked around them
 
     // ── THE BUDGETED-BUNDLE CANDIDATE PAGE (paging PoC, issue #294): --pack-task under --token-budget
     // with an explicit window pages its ranked candidates, mirroring --for (the shared inline). The cliff

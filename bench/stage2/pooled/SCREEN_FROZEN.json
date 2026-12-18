@@ -1,0 +1,10 @@
+{
+  "frozen": "2026-12-17, before the one dev-B look",
+  "table": "train_pool.py OUT --trees=350 --extra=nest,twin (depth 3, lr 0.1, min leaf 50, gains (0,1), trunc 30; each language's queries weighted equally, Python x1); cut at 175 trees by the dev-A macro objective",
+  "table_sha256": "40a34b5f291b5c59b31aff029881e68a47e570ccf6f3a945a2ad316035e69dd7",
+  "columns": ["nested", "n_inner", "twin_files", "twin_otherdir", "twin_bigger", "decl_def_elsewhere", "file_twin_share", "file_twin_files"],
+  "reference": "bench/stage2/model.txt (the shipped Python-trained table), sha256 68c6757e03bb12618c92d0d2341936fed70fa61e354f870aaa80bf0451c63735",
+  "screen": "screen.py devB,devA REF CAND:nest,twin — every mined language's dev-B and Python's dev-A (the brief's screen; Python dev-A also chose the tree count)",
+  "decision_rule": "per language: a significant regression (95% CI upper bound < 0) of the candidate vs the shipped table on fn@5 or fn@10 (headline) or fn@1 / file@10 (guards) blocks the default; the pooled nine-language dev-B row is the headline",
+  "not_chosen": { "per-family tables": "dev-A macro +3.76 vs pooled +4.74", "family one-hot": "no dev-A gain (nest+fam +4.37 vs nest +4.52)", "depth 4": "+4.42", "lr 0.05": "+4.70", "python weight 0.5 / 2": "+4.59 / +4.78" }
+}

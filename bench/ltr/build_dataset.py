@@ -3,14 +3,22 @@
 # Loc-Bench gold into one .npz: X (rows x F float32), y (graded: 2 gold function, 1 other row of a gold file, 0 else), qid (row ->
 # instance index), plus per-row identity (path, name, canon, rank, gen) for offline scoring, and per-instance primary files / basename
 # counts from the SAME run's sidecar.
-#   build_dataset.py <dump-dir> <eval-prefix> <ids-file> <out.npz> [rows.json]
-import json, os, sys
+#   build_dataset.py <dump-dir> <eval-prefix> <ids-file> <out.npz> [rows.json] [--query-chars=N]
+# --query-chars must match the harness's --query-chars (EVAL_QUERY_CHARS) of the dump run: the dump file is keyed by the exact task
+# text. Default 1200 (the harness default, and the v2 model's queries); the full issue is --query-chars=1000000. A dump file may be
+# gzipped (<key>.tsv.gz).
+import gzip, json, os, sys
 import numpy as np
 sys.path.insert( 0, os.path.dirname( os.path.abspath( __file__ ) ) )
 import lbscore
 
-dump, prefix, ids_file, out = sys.argv[1:5]
-if len( sys.argv ) > 5: lbscore.ROWS = sys.argv[5]
+QCHARS = 1200
+argv = []
+for v in sys.argv[1:]:
+    if v.startswith( "--query-chars=" ): QCHARS = int( v.split( "=", 1 )[1] )
+    else: argv.append( v )
+dump, prefix, ids_file, out = argv[0:4]
+if len( argv ) > 4: lbscore.ROWS = argv[4]
 rows = lbscore.row_by()
 ids = [ l.strip() for l in open( ids_file ) if l.strip() ]
 side = json.load( open( prefix + "_sidecar.json" ) )
@@ -27,10 +35,11 @@ feat_names = None
 missing = []
 for qi, iid in enumerate( ids ):
     r = rows[iid]
-    query = " ".join( r.get( "problem_statement", "" ).split() )[:1200]
+    query = " ".join( r.get( "problem_statement", "" ).split() )[:QCHARS]
     f = os.path.join( dump, fnv( query + "\0" + iid.replace( "/", "__" ) + ".rich.ripwirecache" ) + ".tsv" )
+    if not os.path.exists( f ) and os.path.exists( f + ".gz" ): f = f + ".gz"
     if not os.path.exists( f ) or iid not in side: missing.append( iid ); continue
-    L = open( f, encoding="utf-8" ).read().split( "\n" )
+    L = ( gzip.open( f, "rt", encoding="utf-8" ) if f.endswith( ".gz" ) else open( f, encoding="utf-8" ) ).read().split( "\n" )
     hdr = L[1].split( "\t" )
     nid = hdr.index( "gen" ) + 1
     if feat_names is None: feat_names = hdr[nid:]

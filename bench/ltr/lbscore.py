@@ -3,7 +3,9 @@
 # edit_functions only; file@k from the per-primary-gold-file rank of first appearance in the top-200 rows; fn@k / module@k from the
 # top-50 rows, qualified by canon; hit = min(k, |gold|) gold in top-k). The only change: the rows are passed in, so a reranked list can
 # be scored offline without re-running the harness. score_sidecar() scores a harness sidecar record and must agree with compare.py.
-import json, os
+import json, os, sys
+sys.path.insert( 0, os.path.join( os.path.dirname( os.path.abspath( __file__ ) ), "..", "learned" ) )
+from benchkit import gold_lists   # bench/learned/benchkit.py: compare.py's gold canon, one copy
 
 ROWS = os.environ.get( "COMPARE_ROWS", "rows_czlll__Loc-Bench_V1_test_560.json" )   # the Loc-Bench V1 rows json; COMPARE_ROWS names its path
 _row_by = None
@@ -22,16 +24,7 @@ def la_hit( pred, gold, k ):
     return sum( g in top for g in gold ) == min( k, len( gold ) )
 
 def gold_of( iid ):
-    ef = [ e for e in row_by()[iid]["edit_functions"] if ":" in e ]
-    gfile, gmod, gfn = [], [], []
-    for e in ef:
-        f, q = e.split( ":", 1 )
-        if f not in gfile: gfile.append( f )
-        m = f + ":" + q.split( "." )[0]
-        if m not in gmod: gmod.append( m )
-        q2 = q[: -len( ".__init__" )] if q.endswith( ".__init__" ) else q
-        if f + ":" + q2 not in gfn: gfn.append( f + ":" + q2 )
-    return gfile, gmod, gfn
+    return gold_lists( row_by()[iid]["edit_functions"] )
 
 def file_ranks( paths, primary, basename_unique ):
     # first-appearance order of paths in the top-200 rows; basename fallback only when the basename is unique in the universe

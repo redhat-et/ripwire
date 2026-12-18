@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # paired.py — compare.py's repository-clustered paired percentile bootstrap (B=2000, seed 20261210) over a cv.py output's per-instance
 # base vs cand verdicts (or two lbscore-style dicts).   paired.py <cv.json> [rows.json]
-import json, os, random, sys
+import json, os, sys
 sys.path.insert( 0, os.path.dirname( os.path.abspath( __file__ ) ) )
 import lbscore
+from benchkit import cluster_boot   # on sys.path through lbscore: bench/learned/benchkit.py
 if len( sys.argv ) > 2: lbscore.ROWS = sys.argv[2]
 d = json.load( open( sys.argv[1] ) )
 B, C = d["base"], d["cand"]
@@ -13,12 +14,7 @@ for i in use: by_repo.setdefault( lbscore.row_by()[i]["repo"], [] ).append( i )
 repos = sorted( by_repo )
 def rate( S, items, m ): return 100.0 * sum( S[i][m] for i in items ) / len( items )
 def ci( m, nboot=2000, seed=20261210 ):
-    rnd = random.Random( seed ); vals = []
-    for _ in range( nboot ):
-        pick = [ x for _ in repos for x in by_repo[repos[rnd.randrange( len( repos ) )]] ]
-        vals.append( rate( C, pick, m ) - rate( B, pick, m ) )
-    vals.sort()
-    return vals[int( 0.025 * len( vals ) )], vals[int( 0.975 * len( vals ) ) - 1]
+    return cluster_boot( by_repo, lambda pick: rate( C, pick, m ) - rate( B, pick, m ), nboot, seed )
 print( f"n={len( use )} instances, {len( repos )} repos   {sys.argv[1]}" )
 print( "| metric | base | reranked | delta (pp) | 95% paired repo-clustered CI | flips +/- |" )
 print( "|---|---|---|---|---|---|" )

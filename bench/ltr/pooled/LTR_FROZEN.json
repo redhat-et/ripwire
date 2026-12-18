@@ -1,0 +1,12 @@
+{
+  "schema": "ripwire.ltr_frozen/v1",
+  "frozen": "2026-12-17, before any dev-B read",
+  "candidate": { "table": "POOL_WORK/ltr/models/p_R50.json (committed as bench/ltr/pooled/model_pooled.json, the same bytes)", "sha256": "87ae5642bcd1719e42a6796bcb7068d0002bd63c1ee842bca4b8cd390acd3cd5",
+                 "recipe": "ltr_train.py --R=50 --trees=800 --patience=200 (tune of the nine mined languages + Python's research tune set; language-equal weights; depth 3, min_leaf 50, lr 0.03, gains 0/1/3, trunc 30, start rank_log x -2)",
+                 "trees": 650 },
+  "reference": { "table": "bench/ltr/model.json", "note": "the shipped Python-only table" },
+  "chosen_on": "dev-A: objective +4.11 (shipped +2.17); nine languages fn@10 +4.25 [+2.95, +5.61], block +4.60 [+3.42, +5.94] over the pass off; Python round 2 dev-A fn@10 +3.95 [-0.71, +8.70] over off, +5.26 [+1.27, +9.22] over shipped",
+  "rejected": { "R=100": "fn@10 +0.35 [-0.78, +1.59], block -0.71 vs R=50", "R=200": "objective +3.42; 100 gold out of the top 10 for 55 in",
+                "admission cascades": "3-5 % gold admitted at every setting", "Python round 2 in tune": "nine languages block -0.71 [-1.41, +0.00], round-2 dev-A fn@10 -0.66" },
+  "devb_look": "one run: ltr_screen.py devB ../model.json <candidate> over the nine mined languages and Python round 2's dev-B (py2b)"
+}

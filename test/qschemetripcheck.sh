@@ -34,15 +34,24 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-18, claude/integration-1218-land (main 370e9c61f, with Zig, merged into integration-1218): RE-PINNED ONCE with
+#   UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 65 (noise tiers, this branch) with kParserVer
+#   and kIngestParserVerMirror 434 (Zig, main). Nothing else moved. Hash f4a0452117…a150a2c02d.
 # 2026-12-17, lane/zig-1058-073 (#1058 @csy20, Zig STEP 1 for #166, rebased onto main 24e1fcbc8): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 408 -> 434 (rich 435; the PR's 400, a placeholder
 #   above main's 398 then) with their history comments; an EXTRACTION change (.zig files indexed via Lang::Zig,
 #   queries/zig/tags.scm, vendored tree-sitter-zig 6479aa13). kCacheVersion (64) and kQSnapCacheScheme unchanged;
 #   no manifest function moved. Hash 2a76179baa…a97f8b428.
+# 2026-12-18, claude/integration-1218 (noise tiers merged onto main ca1a2b426 + the pooled first pass): RE-PINNED ONCE with
+#   UPDATE_GOLDEN=1. Watched text: both entries below meet. kCacheVersion and kIngestCacheVersionMirror 65 (noise tiers) with
+#   kParserVer and kIngestParserVerMirror 408 (#1060). Nothing else moved. Hash 352ce10dce…556b1033900.
 # 2026-12-16, lane/community-1060-073 (#1060 @thebrownhuman, Python class bases as @reference.base captures, on main 939ac80fb):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 398 -> 408 (rich 409; the PR's 390, a
 #   placeholder above the 400-406 held by #1049, #1033, Train E and swift-params; the landing renumbers) with their history comments.
 #   kCacheVersion (64) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 8f8c5e8787…c9897b14316.
+# 2026-12-16, noise tiers (src/fornoisetier.h; FileHealth::copyrightHolder): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text:
+#   kCacheVersion and kIngestCacheVersionMirror 64 -> 65 (the FILE record's eighth FileHealth u32, copyrightHolder). kParserVer
+#   and kQSnapCacheScheme unchanged; no manifest function moved. Hash 38cd344a08…b27b782.
 # 2026-12-14, integration/train-073a (#1025 + #1019 + #1024 on main 0531c7431): RE-PINNED ONCE with UPDATE_GOLDEN=1.
 #   Watched text: kParserVer and kIngestParserVerMirror 388 -> 398 (rich 399; 390-397 are held by other open PRs), ONE bump
 #   for #1019 (JS/TS/TSX generator function expressions, the PR's 373 and pin 72d0b7c92e…) and #1024 (Kotlin steering
