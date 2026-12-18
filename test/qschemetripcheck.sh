@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-18, lane/tangle-dispatch-data-073 (on integration/train-073e 0ac7b5a5e): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched
+#   text: kParserVer and kIngestParserVerMirror 442 -> 444 (rich 445) with their history comments: the tangle walk's steer
+#   condition fix (lane 0) and lane 1's switch / match arms and Lua statement clock. kCacheVersion (64) and kQSnapCacheScheme
+#   unchanged; no manifest function moved. Hash ce3c541237…3ceab6fed8d4.
 # 2026-12-18, integration/train-073e (on main e2f4614af): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 436 -> 442 (rich 443; 438-441 held by Verilog and ZIG-LEXICAL-BIND), ONE bump for rs-macro-items
 #   (the lane's 390, pin 5161a8ea76…), lostfix-gpu (390, pin 5161a8ea76…), go-receiver-params (396, pin c8603fc164…) and

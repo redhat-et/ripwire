@@ -431,7 +431,16 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 442;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 444;          // bump on any grammar/.scm/extraction change
+                                                      // 444 = 2026-12-18, lane/tangle-dispatch-data-073 (rich file tag 445; above Train E's 442/443), ONE
+                                                      //   bump for two cached-fact changes of the QD-TANGLE walk: (a) lane 0's steer condition fix (CodeRabbit
+                                                      //   on #1052; its placeholder 400 was never taken on this base): steer_readCondition keeps every pending
+                                                      //   node of a branch condition, so a flag tested ahead of 64 more `&&` / `and` operands, or passed first
+                                                      //   to a 65+ argument call, now steers; (b) lane 1 (TANGLE-DISPATCH-DATA): the tangle rows read switch /
+                                                      //   match / when / case arms in Python, Go, Kotlin, Swift, Dart, PHP `match`, GDScript, Ruby and Bash
+                                                      //   (deepDispatch, the block facts and cross move there) and Lua's statement clock counts each member of
+                                                      //   a block (steer= appears on Lua functions whose steps are bare calls). Pinned with kTangleLangRowsHash
+                                                      //   below. kCacheVersion unchanged (64).
                                                       // 442 = 2026-12-18, integration/train-073e: ONE bump above main's 436 (#1068; rich file tag 443; 438/439 Verilog and
                                                       //   440/441 ZIG-LEXICAL-BIND are held) for the extraction changes of four members that land together, each lane's
                                                       //   placeholder folded here: (a) RS-MACRO-ITEMS (the lane's 390): a Rust macro invoked at item position with braces
@@ -2242,7 +2251,7 @@ static_assert( quality::kBuildParserVerMirror == kBuildParserVer, "quality.h's k
 // deepDispatch, the block facts and cross for cached files of that language. kTangleLangRowsHash folds every row's kinds and
 // shape facts, so any such edit fails here until the pin moves — in the commit that bumps kParserVer. What this cannot see is
 // a change to the WALK that reads the rows (ingest_metrics.h): that needs its bump by hand, as every extraction change does.
-static_assert( kTangleLangRowsHash == 0x263350af4e94ea9aull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );
+static_assert( kTangleLangRowsHash == 0x92b496a76e7dc20dull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );
 
 // A1 (team-index artifact): architecture/ABI tag for the cache-blob header. The blob is NATIVE-ENDIAN —
 // ByteW/ByteR memcpy raw ints (see ByteW below), no portable varint/LE re-encoding — so it is only safely

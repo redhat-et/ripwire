@@ -56,7 +56,7 @@ EXPECT = """
 Cpp         g g g g  g g g
 C           g g g g  g g g
 ObjC        g g g g  g g g
-Python      g g g 1  g g g
+Python      g g g g  g g g
 TypeScript  g g g g  g g g
 JavaScript  g g g g  g g g
 Go          g g g 1  g g g

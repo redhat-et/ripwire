@@ -131,6 +131,8 @@ inline constexpr std::string_view kPhpSwitches[]    = { "switch_statement", "mat
 inline constexpr std::string_view kDartSwitches[]   = { "switch_statement", "switch_expression" };
 inline constexpr std::string_view kKotlinSteps[]    = { "statements", "control_structure_body" };
 inline constexpr std::string_view kKotlinScopes[]   = { "statements", "class_body" };
+inline constexpr std::string_view kPyMatches[]      = { "match_statement" };   // its `body` block holds the arms
+inline constexpr std::string_view kPyCases[]        = { "case_clause" };
 inline constexpr std::string_view kZigIfs[]         = { "if_statement", "if_expression" };
 inline constexpr std::string_view kZigSwitches[]    = { "switch_expression" };
 inline constexpr std::string_view kZigArms[]        = { "switch_case" };
@@ -148,7 +150,7 @@ inline constexpr std::array<TangleLang, kLangCount> kTangleLangs = { {
     { .lang = Lang::Cpp, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kCompound, .ifs = tanglekinds::kIfStatement, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kSwitchStatement, .arms = tanglekinds::kCaseStatement, .steerDecl = SteerDecl::CFamily },
     { .lang = Lang::Python, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement, .elseIfs = tanglekinds::kElifClause,
-      .elses = tanglekinds::kElseClause, .steerDecl = SteerDecl::Python },
+      .elses = tanglekinds::kElseClause, .switches = tanglekinds::kPyMatches, .arms = tanglekinds::kPyCases, .steerDecl = SteerDecl::Python },
     { .lang = Lang::TypeScript, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kStatementBlock, .ifs = tanglekinds::kIfStatement, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kSwitchStatement, .arms = tanglekinds::kJsArms, .steerDecl = SteerDecl::JsLexical },
     { .lang = Lang::Go, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement, .steerDecl = SteerDecl::Go },
