@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-18, integration/train-073e (on main e2f4614af): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 436 -> 442 (rich 443; 438-441 held by Verilog and ZIG-LEXICAL-BIND), ONE bump for rs-macro-items
+#   (the lane's 390, pin 5161a8ea76…), lostfix-gpu (390, pin 5161a8ea76…), go-receiver-params (396, pin c8603fc164…) and
+#   coupling-narrow-a (392, pin ebba8e51b6…); the members' own pins and log entries are folded into this one. kCacheVersion
+#   (64) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 3f64c9f373…dc13357b0de.
 # 2026-12-17, lane/community-1033-073r (#1031 / #1033 @muayyad-alsadi, rebased on main 370e9c61f): RE-PINNED ONCE with UPDATE_GOLDEN=1.
 #   Watched text: kParserVer and kIngestParserVerMirror 434 -> 436 (rich 437; landing number above Zig's 434; the PR's 396, then 402 at its 12-16 rebase): a def's
 #   indexed doc field reads the comment above its attribute and decorator lines. kCacheVersion (64) and kQSnapCacheScheme
@@ -52,24 +57,6 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   for #1019 (JS/TS/TSX generator function expressions, the PR's 373 and pin 72d0b7c92e…) and #1024 (Kotlin steering
 #   locals, the PR's 376 and pin 0bc3019b7d…); the members' own pins and log entries are folded into this one. kCacheVersion
 #   (64) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 847de6d7b9…2b270b2b4581.
-# 2026-12-15, lane rs-macro-items (RS-MACRO-ITEMS, src/ingest_rustmacroargs.h ITEMS; test/rustmacroitemscheck.sh):
-#   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 388 -> 390 (rich 391, a lane
-#   placeholder the landing renumbers) with their history comments; an EXTRACTION change (Rust items inside an item-position
-#   brace macro become definitions), mirrored in the same diff. kCacheVersion (64) and kQSnapCacheScheme unchanged; no
-#   manifest function moved. Hash 5161a8ea76…beadfb66f8.
-# 2026-12-15, lane lostfix-gpu-073 (ports of #1002 G6 macro-body CUDA launch, #1007 G2 CUDA headers, #1007 Metal mask):
-#   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 388 -> 390 (rich 391, a lane
-#   placeholder the landing renumbers; FN-VALUE-073 may take the same number, so the train re-pins once) with their history
-#   comments; an EXTRACTION change, mirrored in the same diff. kCacheVersion and kQSnapCacheScheme unchanged. Hash 5161a8ea76…beadfb66f8.
-# 2026-12-15, lane go-receiver-params-073 (on main 3648c0b57; port of #889's 940152b05, which re-pinned at 356 on 74471daed):
-#   RE-PINNED ONCE with UPDATE_GOLDEN=1. kParserVer and kIngestParserVerMirror 388 -> 396 (PLACEHOLDER, rich 397; the landing
-#   renumbers): a Go method's params= skips its receiver list (ingest_metrics.h countParams). kCacheVersion (64) and
-#   kQSnapCacheScheme unchanged. Hash c8603fc164…5dfdf50f7.
-# 2026-12-15, lane coupling-narrow-a-073 (COUPLING-NARROW-A: a TS/JS `import type` / `export type … from` statement is
-#   Include::isDeferred, ingest_importcap.h): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
-#   kIngestParserVerMirror 388 -> 392 (rich 393, a lane placeholder the landing renumbers; FN-VALUE-073 / LOSTFIX-GPU-073 hold
-#   390) with their history comments; an EXTRACTION change mirrored in the same diff. kCacheVersion (64) and
-#   kQSnapCacheScheme unchanged; no manifest function moved. Hash ebba8e51b6…ad21223a.
 # 2026-12-12, lane sprint073r3/exportmacro (class-head export-macro blank, src/classheadmacro.h; test/exportmacrocheck.sh):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 386 -> 388 (rich 389, a lane
 #   placeholder the landing renumbers) with their history comments; an EXTRACTION change (a `class LIB_API Name {` head is
