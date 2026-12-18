@@ -1989,7 +1989,7 @@ inline constexpr char kHelpHead[] =
         // R-I: the WAVE-level form. Its own row rather than a bracket on the one above, because the floor it
         // compares against is a different KIND of thing (a commit, not a sidecar or the working tree) and the
         // row above spends eight lines on sidecar staleness that this form never touches.
-        "    --quality-delta=REV|A..B   the same 15-kind report between two committed trees — a whole branch at once (the working tree vs A: =A..)\n"
+        "    --quality-delta=REV|A..B   the same 15-kind report between two commits — a whole branch at once (=A..: the working tree vs A)\n"
         "                               the same 15-kind report between two COMMITTED TREES instead of the working tree vs a baseline — the WAVE-level measurement (=A..B = tree B against tree A;\n"
         "                               =REV = that commit against its FIRST PARENT; an empty LEFT side of the range means HEAD). Same grammar --dmm= takes, and A...B is REFUSED rather than read as A..B.\n"
         "                               A range with no right side (=A..) is the WORKING TREE against commit A, uncommitted edits included: check a multi-commit branch before\n"
