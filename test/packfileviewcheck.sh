@@ -82,6 +82,11 @@ w( f"{t}/d/src/widgets.py", conc.replace( "    return validate_widget_config(par
                                           "    cfg = validate_widget_config(parse_widget_config(path))\n    settings = {}\n" + huge + "\n    return settings" )
                                  .replace( "        return json.load(fh)", "        cfg = json.load(fh)\n    settings = {}\n" + huge + "\n    return settings" ) + filler )
 w( f"{t}/d/src/pages.py", other )
+mid = "\n".join( f"    settings['k{i}'] = cfg.get('k{i}', {i})" for i in range( 150 ) )
+w( f"{t}/e/src/widgets.py", conc.replace( "    return validate_widget_config(parse_widget_config(path))",
+                                          "    cfg = validate_widget_config(parse_widget_config(path))\n    settings = {}\n" + mid + "\n    return settings" )
+                                 .replace( "        return json.load(fh)", "        cfg = json.load(fh)\n    settings = {}\n" + mid + "\n    return settings" ) )
+w( f"{t}/e/src/pages.py", other )
 w( f"{t}/c/src/parse.py", 'def parse_widget_config(path):\n    """Parse the widget config file."""\n    return open(path).read()\n' )
 w( f"{t}/c/src/check.py", 'def validate_widget_config(cfg):\n    """Validate a widget config."""\n    return cfg\n' )
 w( f"{t}/c/src/load.py", 'def load_widget_config(path):\n    """Load the widget config."""\n    return path\n' )
@@ -101,6 +106,8 @@ RIPWIRE_PACK_FILE_VIEW=1 run d --token-budget=1800 > "$TMP/d_on"
 RIPWIRE_PACK_FILE_VIEW=0 run a --given=src/widgets.py:parse_widget_config > "$TMP/g_off"
 RIPWIRE_PACK_FILE_VIEW=1 run a --given=src/widgets.py:parse_widget_config > "$TMP/g_on"
 RIPWIRE_PACK_FILE_VIEW=1 run c          > "$TMP/c_on"
+RIPWIRE_PACK_FILE_VIEW=0 run e --token-budget=16000 > "$TMP/e_off"
+run e --token-budget=16000 > "$TMP/e_on"
 
 python3 - "$TMP" <<'PY'
 import re, sys
@@ -186,6 +193,19 @@ ok( "<fv " not in c_on and c_on == c_off, "(C) a spread head: no <fv>, byte-iden
 # (D)
 ok( rd( "a_unset" ) == rd( "a_on" ), "(D) unset is byte-identical to RIPWIRE_PACK_FILE_VIEW=1 (default on)" )
 ok( "<fv " not in rd( "a_off" ) and "<b t=" in rd( "a_off" ), "(D) =0 opts out: the one-key-body bundle, no <fv>" )
+# (H) the key body is LINE-CAPPED (kCappedBodyLines): its <b> is cut, and the view serves the key's whole lines with the rest
+e_on, e_off = rd( "e_on" ), rd( "e_off" )
+src_e = rd( "e/src/widgets.py" )
+ok( re.search( r'<bodies shown="1" total="1" capped="1" file_view="1">', e_on ) is not None, "(H) a line-capped key: <bodies capped=\"1\" file_view=\"1\"> (the cut stays disclosed)" )
+ok( "<fv p=" not in e_off and "capped=\"1\"" in e_off, "(H) knob off: the capped key body alone, no view" )
+mh = re.search( r'<fv (p="[^>]*)>(.*?)</fv>', e_on, re.S )
+if mh:
+    vs = [ ( int( l ), int( e ), body ) for l, e, body in re.findall( r'<v l="(\d+)" e="(\d+)"><!\[CDATA\[(.*?)\]\]></v>', mh.group( 2 ), re.S ) ]
+    ok( 'whole="1"' in mh.group( 1 ) and "<kb " not in mh.group( 2 ) and len( vs ) == 1 and vs[0][0] == 1 and vs[0][1] == len( srclines( src_e ) )
+        and vs[0][2] == span( src_e, 1, len( srclines( src_e ) ) ), "(H) the view is the whole file verbatim, key lines included, no <kb> mark" )
+else:
+    ok( False, "(H) a line-capped key in a concentrated file still gets its view" )
+ok( wf( e_on ), "(H) well-formed XML" )
 # (E)
 ok( b == rd( "b_on2" ), "(E) deterministic: two runs of (B) are byte-identical" )
 sys.exit( fail )

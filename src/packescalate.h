@@ -127,6 +127,7 @@ struct ViewRequest
     std::size_t                    budgetBytes = 0;
     std::string_view               pathAttr;
     RedactCounts*                  redact = nullptr;
+    bool                           keyCapped = false;   // the caller's key <b> was line-capped: the view serves the key's whole lines too
 };
 
 struct FileView
@@ -191,7 +192,13 @@ inline ViewChoice chooseViewSpans( const ViewRequest& r, std::span<const std::ui
     ViewChoice            out;
     std::vector<LineSpan>& chosen = out.spans;
     chosen.push_back( key );
-    std::size_t           used = 0;
+    // a capped key's whole lines are a run of this view, charged like any other; an uncut key is the caller's <b>, free here
+    std::size_t           used = r.keyCapped ? key.byteEnd - key.byteBegin + 96 + r.pathAttr.size() + r.ing.symbols[ key.id ].name.size() : 0;
+    if( used > budget )
+    {
+        out.spans.clear();
+        return out;
+    }
     const auto tryTake = [ & ]( NodeId id ) -> void
     {
         LineSpan sp = symbolLines( r.ing.symbols[ id ], lineStarts, srcSize );
@@ -265,9 +272,16 @@ inline FileView wholeFileView( const ViewRequest& r, const std::string& src, std
             served += ( served.empty() ? "" : "," ) + lineRange( l, e );
         }
     };
-    piece( 1, key.first - 1, 0, key.byteBegin );
-    inner += keyMark( key );
-    piece( key.last + 1, nLines, key.byteEnd, src.size() );
+    if( r.keyCapped )
+    {
+        piece( 1, nLines, 0, src.size() );   // the key's <b> was cut: its whole lines are served here, with the rest
+    }
+    else
+    {
+        piece( 1, key.first - 1, 0, key.byteBegin );
+        inner += keyMark( key );
+        piece( key.last + 1, nLines, key.byteEnd, src.size() );
+    }
     v.whole = true;
     v.xml   = viewOpen( r, served, nLines ) + " whole=\"1\"";
     appendBodyFidelityAttrs( v.xml, scrubbed, redacted );
@@ -301,7 +315,7 @@ inline FileView partialFileView( const ViewRequest& r, const std::string& src, s
         inner += s.first > next ? gap( next, s.first - 1 ) : std::string();
         next = s.last + 1;
         v.servedSyms.push_back( s.id );
-        if( s.id == key.id )
+        if( s.id == key.id && !r.keyCapped )
         {
             inner += keyMark( key );
             continue;
@@ -313,7 +327,7 @@ inline FileView partialFileView( const ViewRequest& r, const std::string& src, s
         served += ( served.empty() ? "" : "," ) + lineRange( s.first, s.last );
     }
     inner += next <= starts.size() ? gap( next, std::uint32_t( starts.size() ) ) : std::string();
-    v.xml = viewOpen( r, served, std::uint32_t( starts.size() ) ) + " whole=\"0\" shown_syms=\"" + std::to_string( spans.size() - 1 )
+    v.xml = viewOpen( r, served, std::uint32_t( starts.size() ) ) + " whole=\"0\" shown_syms=\"" + std::to_string( spans.size() - ( r.keyCapped ? 0 : 1 ) )
           + "\" syms_total=\"" + std::to_string( choice.considered.size() ) + "\" syms_capped=\"" + ( capped ? "1" : "0" ) + "\"";
     appendBodyFidelityAttrs( v.xml, scrubbed, redacted );
     v.xml += ">" + inner + "</fv>";
@@ -333,7 +347,7 @@ inline FileView renderFileView( const ViewRequest& r )
     }
     const std::span<const std::uint32_t> starts = r.texts.lineStarts( r.conc.fileId );   // filetext.h: no entry past a final newline
     const LineSpan    key  = keySpan( r, starts, src->size() );
-    const std::size_t rest = src->size() - ( key.byteEnd - key.byteBegin );
+    const std::size_t rest = r.keyCapped ? src->size() : src->size() - ( key.byteEnd - key.byteBegin );
     if( key.first == 0 || rest == 0 )
     {
         return {};
@@ -343,7 +357,8 @@ inline FileView renderFileView( const ViewRequest& r )
         return wholeFileView( r, *src, starts );
     }
     ViewChoice choice = chooseViewSpans( r, starts, src->size(), r.budgetBytes - kViewWrapBytes );
-    return choice.spans.size() < kMinViewSymbols ? FileView{} : partialFileView( r, *src, starts, std::move( choice ) );
+    // a capped key alone is worth a view (its whole lines); an uncut key alone is the caller's <b> again
+    return choice.spans.size() < ( r.keyCapped ? 1 : kMinViewSymbols ) ? FileView{} : partialFileView( r, *src, starts, std::move( choice ) );
 }
 
 }   // namespace rw::packescalate
