@@ -589,9 +589,30 @@ inline bool dispatch_opensOrLinks( const TangleLang& tl, bool on, TSNode n, cons
     return kind == TangleKind::Switch && dispatch_switchArms( tl, n ) >= kDispatchMinArms;
 }
 
-// The state a child of `parent` is pushed with. `link`: `parent` opened or continues a dispatch (dispatch_opensOrLinks), so its
-// consequence and its final else block are arms, a switch's body holds the arms, and the rest is the construct's structure.
-// Outside a dispatch (every walk that does not score tangle) it is None.
+// The state a child of `parent` is pushed with when `parent` opened or continues a dispatch (dispatch_opensOrLinks): its
+// consequence and its final else block are arms; a switch's arms are its own children (a row with armsAreOwnChildren) or sit in
+// its body (the child that is the body is SwitchBody); the rest (a condition, the subject, a keyword) is the construct's structure.
+inline ChainState dispatch_linkState( const TangleLang& tl, TSNode parent, TangleKind kind, TSNode child )
+{
+    if( ts_node_eq( child, fieldChild( parent, tl.armField ) )
+        || ( kind == TangleKind::Block && ts_node_eq( child, fieldChild( parent, NodeField::Alternative ) ) ) )
+    {
+        return dispatch_armState( child );
+    }
+    if( tl.kindOf( ts_node_type( parent ) ) != TangleKind::Switch )
+    {
+        return ChainState::Structure;
+    }
+    if( tl.armsAreOwnChildren )
+    {
+        return kind == TangleKind::CaseArm ? dispatch_armState( child ) : ChainState::Structure;   // the subject, the keyword, an else arm
+    }
+    return ts_node_eq( child, fieldChild( parent, NodeField::Body ) ) ? ChainState::SwitchBody : ChainState::Structure;
+}
+
+// The state a child of `parent` is pushed with. `link`: `parent` opened or continues a dispatch (dispatch_linkState above).
+// Inside one, a switch body's arms and an else / elif clause's body are arms, and an arm's children stay in it. Outside a
+// dispatch (every walk that does not score tangle) it is None.
 inline ChainState dispatch_childState( const TangleLang& tl, TSNode parent, ChainState parentState, bool link, TSNode child )
 {
     if( !link && parentState == ChainState::None )
@@ -601,20 +622,7 @@ inline ChainState dispatch_childState( const TangleLang& tl, TSNode parent, Chai
     const TangleKind kind = ts_node_is_named( child ) ? tl.kindOf( ts_node_type( child ) ) : TangleKind::Other;   // a keyword token is no kind
     if( link )
     {
-        if( ts_node_eq( child, fieldChild( parent, tl.armField ) )
-            || ( kind == TangleKind::Block && ts_node_eq( child, fieldChild( parent, NodeField::Alternative ) ) ) )
-        {
-            return dispatch_armState( child );
-        }
-        if( tl.armsAreOwnChildren && tl.kindOf( ts_node_type( parent ) ) == TangleKind::Switch )
-        {
-            return kind == TangleKind::CaseArm ? dispatch_armState( child ) : ChainState::Structure;   // the subject, the keyword, an else arm
-        }
-        if( tl.kindOf( ts_node_type( parent ) ) == TangleKind::Switch && ts_node_eq( child, fieldChild( parent, NodeField::Body ) ) )
-        {
-            return ChainState::SwitchBody;
-        }
-        return ChainState::Structure;
+        return dispatch_linkState( tl, parent, kind, child );
     }
     switch( parentState )
     {

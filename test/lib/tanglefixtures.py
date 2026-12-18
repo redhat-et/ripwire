@@ -181,9 +181,14 @@ def lua_steer(name, gap):
                   "    if seen then\n        total = total + 1\n    end\n")
 
 
+def lua_steer_gap(name, line, n):
+    """steernear's body with n lines `line.format(k)` between the write and the test."""
+    return lua_steer(name, 0).replace("    if seen then", "".join("    " + line.format(k) + "\n" for k in range(n)) + "    if seen then")
+
+
 def lua_steerlocals():
-    # steer() with six `local` declarations as the gap: six statements, too near (a `local v = 1` is one, not its inner assignment too)
-    return lua_steer("steerlocals", 0).replace("    if seen then", "".join(f"    local v{k} = {k}\n" for k in range(6)) + "    if seen then")
+    # six `local` declarations as the gap: six statements, too near (a `local v = 1` is one, not its inner assignment too)
+    return lua_steer_gap("steerlocals", "local v{0} = {0}", 6)
 
 
 def lua_steerelseif():
@@ -192,14 +197,14 @@ def lua_steerelseif():
 
 
 def lua_steercalls():
-    # steernear's body with twelve bare call statements between the write and the test: Lua wraps no call in a statement node, so
-    # each is a step only through the row's statement clock (a member of a block): twelve steps, far, steer=1
-    return lua_steer("steercalls", 0).replace("    if seen then", "".join(f"    print({k})\n" for k in range(12)) + "    if seen then")
+    # twelve bare call statements as the gap: Lua wraps no call in a statement node, so each is a step only through the row's
+    # statement clock (a member of a block): twelve steps, far, steer=1
+    return lua_steer_gap("steercalls", "print({0})", 12)
 
 
 def lua_steercomments():
-    # steernear's body with twelve comment lines between the write and the test: a comment is no step, so still near, no steer=
-    return lua_steer("steercomments", 0).replace("    if seen then", "".join(f"    -- note {k}\n" for k in range(12)) + "    if seen then")
+    # twelve comment lines as the gap: a comment is no step, so still near, no steer=
+    return lua_steer_gap("steercomments", "-- note {0}", 12)
 
 
 def lua_steercursor():
