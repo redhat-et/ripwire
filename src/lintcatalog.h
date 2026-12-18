@@ -96,6 +96,7 @@ struct LintCatalogRow
     std::string_view rationale;   // one line, no trailing period
     std::uint32_t     langMask;   // bitmask over kCatalogLangs — which grammars can ever satisfy this rule's query/scan
     std::string_view since;       // the ripwire release the rule first shipped in (git archaeology on the literal, not a guess)
+    std::uint32_t     unreadMask = 0;   // languages the rule speaks to but cannot read yet (outside langMask): a corpus zero is not theirs
 };
 // langMask holds one bit per Lang (clones.h langBit), and corpusLangMask builds a mask of the same type at runtime.
 static_assert( kLangCount <= std::numeric_limits<decltype( LintCatalogRow::langMask )>::digits,
@@ -155,12 +156,13 @@ inline constexpr std::array<LintCatalogRow, 39> kLintCatalog = { {
     { "naming-case", "info", "naming", "snake_case and camelCase mixed inside one name [Butler]",
       kAllCatalogLangs, "v0.2.2" },
     // Zig excluded from naming-predicate / naming-setter until returnTypeFromSignature parses Zig return types,
-    // so --lint reports them under inert= rather than as unmeasured zeros.
+    // so --lint reports them under inert= rather than as unmeasured zeros; in a corpus that also holds a language
+    // they read, unreadMask names Zig on the <zero_rules> row (ran_unread_for_lang=) beside their ran= zero.
     { "naming-predicate", "info", "naming",
       "an is/has/can/should/was-prefixed name whose KNOWN return type is not bool-like [LAPD A2]",
-      kAllCatalogLangs & ~langBit( Lang::Zig ), "v0.2.2" },
+      kAllCatalogLangs & ~langBit( Lang::Zig ), "v0.2.2", langBit( Lang::Zig ) },
     { "naming-setter", "info", "naming", "a set-prefixed name whose KNOWN return type is not void-like [LAPD A3]",
-      kAllCatalogLangs & ~langBit( Lang::Zig ), "v0.2.2" },
+      kAllCatalogLangs & ~langBit( Lang::Zig ), "v0.2.2", langBit( Lang::Zig ) },
     { "naming-confusable", "info", "naming",
       "a co-visible pair within edit distance <=2, reordered tokens, or a bare/digit-suffixed twin [Namesake]",
       kAllCatalogLangs, "v0.2.2" },

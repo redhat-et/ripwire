@@ -2357,7 +2357,7 @@ void emitLintLegends( const rw::Config& cfg, bool findingsFloored, bool nestRefu
 struct ZeroRuleFold
 {
     std::size_t n = 0;
-    std::string ran, inert;
+    std::string ran, inert, unread;   // unread: rule:lang pairs — a ran= zero that a language here was never read for
     void add( std::string_view name, bool applicable )
     {
         std::string& to = applicable ? ran : inert;
@@ -2374,11 +2374,24 @@ struct ZeroRuleFold
         }
         return count == 0;
     }
+    // a ran= zero whose catalog row cannot read some language this corpus holds (LintCatalogRow::unreadMask): one rule:lang pair each
+    void noteUnread( std::string_view name, std::uint32_t unreadHere )
+    {
+        for( rw::Lang l : rw::lintcatalog::kCatalogLangs )
+        {
+            if( ( unreadHere & rw::langBit( l ) ) != 0 )
+            {
+                unread += unread.empty() ? "" : ",";
+                unread.append( name ).append( ":" ).append( rw::langTag( l ) );
+            }
+        }
+    }
     void emit() const
     {
         if( n > 0 )
         {
-            lintPrintOut( "<zero_rules n=\"{}\"{}{}/>", n, ran.empty() ? std::string() : " ran=\"" + ran + "\"", inert.empty() ? std::string() : " inert=\"" + inert + "\"" );
+            lintPrintOut( "<zero_rules n=\"{}\"{}{}{}/>", n, ran.empty() ? std::string() : " ran=\"" + ran + "\"", inert.empty() ? std::string() : " inert=\"" + inert + "\"",
+                          unread.empty() ? std::string() : " ran_unread_for_lang=\"" + unread + "\"" );
         }
     }
 };
@@ -2426,6 +2439,10 @@ void emitLintRuleTally( const rw::Config& cfg, const LintAnswerView& view, const
             const bool applicable = catRow == nullptr || ( catRow->langMask & corpusLangs ) != 0;
             if( zeros.foldIfZero( rn, rt.count, applicable ) )
             {
+                if( applicable && catRow != nullptr )
+                {
+                    zeros.noteUnread( rn, catRow->unreadMask & corpusLangs );
+                }
                 continue;
             }
             printLintRuleTallyRow( rn, nullptr, rt.count, rt.shown, ruleFloored( run.saturatedRules, rn, false ), applicable );

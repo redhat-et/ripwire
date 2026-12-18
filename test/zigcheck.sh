@@ -344,6 +344,61 @@ else
     no "--lint reported naming-predicate or naming-setter as measured zero on Zig"
 fi
 
+# Sibling-container bare call (#1070 review): `helper()` inside A.run binds to A.helper only, never to B.helper, with B's
+# namesake in the same file (nearer the call) and in another file.
+SIB="$TMP/sib"
+mkdir -p "$SIB" || exit 2
+printf 'const A = struct {\n    fn helper() i32 {\n        return 1;\n    }\n    fn run() i32 {\n        return helper();\n    }\n};\nconst B = struct {\n    fn helper() i32 {\n        return 2;\n    }\n};\n' >"$SIB/s.zig"
+printf 'pub const C = struct {\n    fn helper() i32 {\n        return 3;\n    }\n};\n' >"$SIB/t.zig"
+"$BIN" "$SIB" --no-cache --callees=run >"$TMP/sib_callees.xml" 2>/dev/null
+"$BIN" "$SIB" --no-cache --callers=helper >"$TMP/sib_callers.xml" 2>/dev/null
+if python3 - "$TMP/sib_callees.xml" "$TMP/sib_callers.xml" <<'PY'
+import sys
+from xml.etree import ElementTree as ET
+
+ce = ET.parse(sys.argv[1]).getroot()
+assert [(s.get("n"), s.get("p")) for s in ce.iter("s")] == [("A.helper", "s.zig:2")], ce.attrib
+cr = ET.parse(sys.argv[2]).getroot()
+defs = {d.get("ix"): d.get("sc") for d in cr.iter("def")}
+rows = [(s.get("n"), s.get("of_def")) for s in cr.iter("s")]
+assert len(rows) == 1 and rows[0][0] == "A.run" and defs[rows[0][1]] == "A", (rows, defs)
+PY
+then
+    ok "bare helper() in A.run binds A.helper only; B.helper and C.helper have no caller A.run"
+else
+    no "sibling-container bare call: $( grep -o '<callees.*' "$TMP/sib_callees.xml" )"
+fi
+
+# Mixed corpus (#1070 review): Python makes naming-predicate / naming-setter applicable, so their zero sits under ran=; Zig
+# was still never read, and <zero_rules> must say so per rule (ran_unread_for_lang=rule:zig). Control: the Python-only twin
+# carries no such attribute, and a rule that reads Zig (naming-short) is never named there.
+MIXLINT="$TMP/mixlint"
+mkdir -p "$MIXLINT/py" || exit 2
+printf 'def is_ready():\n    return True\n' >"$MIXLINT/a.py"
+printf 'fn isReady() u32 {\n    return 1;\n}\n' >"$MIXLINT/b.zig"
+printf 'def is_ready():\n    return True\n' >"$MIXLINT/py/a.py"
+"$BIN" "$MIXLINT" --no-cache --lint >"$TMP/mixlint.xml" 2>/dev/null
+"$BIN" "$MIXLINT/py" --no-cache --lint >"$TMP/pylint.xml" 2>/dev/null
+if python3 - "$TMP/mixlint.xml" "$TMP/pylint.xml" <<'PY'
+import sys
+from xml.etree import ElementTree as ET
+
+zr = ET.parse(sys.argv[1]).getroot().find("zero_rules")
+assert zr is not None, "missing <zero_rules> row in mixed --lint output"
+ran = set(filter(None, (zr.get("ran") or "").split(",")))
+unread = (zr.get("ran_unread_for_lang") or "").split(",")
+for rule in ("naming-predicate", "naming-setter"):
+    assert rule in ran, (rule, ran)
+assert unread == ["naming-predicate:zig", "naming-setter:zig"], f"mixed Python+Zig zero must name Zig unread: {zr.attrib}"
+py = ET.parse(sys.argv[2]).getroot().find("zero_rules")
+assert py is not None and py.get("ran_unread_for_lang") is None, f"Python-only control grew the attribute: {py.attrib}"
+PY
+then
+    ok "--lint on Python+Zig names naming-predicate:zig and naming-setter:zig as unread beside their ran= zero; Python-only stays bare"
+else
+    no "--lint mixed Python+Zig zero hid unread Zig: $( grep -o '<zero_rules[^>]*>' "$TMP/mixlint.xml" )"
+fi
+
 # --help-task at-line routing: Zig FILE:LINE routes to --at (supported) instead of --slice (unsupported).
 "$BIN" "$FIX" --no-cache --help-task="inspect core.zig:2" >"$TMP/route.xml" 2>/dev/null
 "$BIN" "$FIX" --no-cache --at=core.zig:2 >"$TMP/at.xml" 2>/dev/null
