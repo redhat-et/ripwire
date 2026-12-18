@@ -13,9 +13,11 @@ from pool_data import qual
 HEAD = 20
 METRICS = ( "file@10", "fn@1", "fn@5", "fn@10", "complete@10" )
 
-def load_trees( p ):
+def load_trees( p, schema="ripwire.stage2_trees/v1", start=False ):
+    """a tree table; start=True also returns its start (IF, IW: every row begins at llround( X[IF] * IW )), which stage-2 tables never set
+    (bench/stage2/pooled/topfile.py's chooser tables do)"""
     L = open( p ).read().split( "\n" )
-    assert L[0] == "ripwire.stage2_trees/v1"
+    assert L[0] == schema, ( p, L[0] )
     F, S, IF, IW, T, N, NL = map( int, L[1].split() )
     roots = list( map( int, L[2].split() ) )
     nodes = [ list( map( int, L[3 + k].split() ) ) for k in range( N ) ]
@@ -23,8 +25,8 @@ def load_trees( p ):
     feat = np.array( [ n[0] for n in nodes ], dtype=np.int64 )
     thr = np.array( [ struct.unpack( "<f", struct.pack( "<I", n[1] ) )[0] for n in nodes ], dtype=np.float32 )
     left = np.array( [ n[2] for n in nodes ], dtype=np.int64 ); right = np.array( [ n[3] for n in nodes ], dtype=np.int64 )
-    assert IW == 0
-    return dict( F=F, feat=feat, thr=thr, left=left, right=right, leaves=leaves, roots=roots )
+    assert IW == 0 or start
+    return dict( F=F, feat=feat, thr=thr, left=left, right=right, leaves=leaves, roots=roots, **( dict( S=S, IF=IF, IW=IW ) if start else {} ) )
 
 def predict_table( t, X ):
     out = np.zeros( len( X ), dtype=np.int64 )

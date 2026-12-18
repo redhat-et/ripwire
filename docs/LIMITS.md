@@ -51,10 +51,10 @@ cap do not both rewrite the same line; the per-file tables are re-read from `src
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 608 | 210 | 331 | **277** |
+| 611 | 212 | 331 | **280** |
 
 Plus 17 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 608 + 17 is the 625 constants this generator parses out of `src/`.
+are not counted as caps, and 611 + 17 is the 628 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **153 of 608 caps are classified
-(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 455 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **153 of 611 caps are classified
+(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 458 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -996,6 +996,15 @@ Discloses: **none**
 | `kStage2MaxTreeDepth` | `16` | — | — |
 | `kStage2MaxTrees` | `4096` | — | — |
 
+### `src/forstage2topfile.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kTopFileCountRows` | `20` | — | n20: a file's rows among the first 20 |
+| `kTopFileRows` | `5` | — | the candidates come from the first kTopFileRows sorted rows |
+
 ### `src/fortailterms.h`
 
 Discloses: **none**
@@ -1013,6 +1022,14 @@ Discloses: `d2_capped`
 | `kEdgeCap` | `4` | — | — |
 | `kSpreadEdgeMax` | `6` | — | — |
 | `kTinyRows` | `8` | — | ranked rows listed (and searched for the named symbol): ~8 x 45 B of lines |
+
+### `src/fortracepin.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kTracePinMaxK` | `8` | — | — |
 
 ### `src/forunused.h`
 

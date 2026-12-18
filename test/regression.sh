@@ -669,6 +669,8 @@ for _g in \
     forstage2check \
     fortailfoldcheck \
     fortailwidecheck \
+    fortaskinputcheck \
+    fortracepincheck \
     forunusedcheck \
     forverbroutecheck \
     forwidencheck \
@@ -1292,6 +1294,7 @@ for _g in \
     snapsharecheck \
     spectimingcheck \
     stage2titlecheck \
+    stage2topfilecheck \
     staleackcheck \
     statgatecheck \
     stdmembergatecheck \

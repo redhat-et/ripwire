@@ -29,6 +29,7 @@
 #include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
 #include "fordefdecl.h" // DEFINITION INHERITS DECLARATION: a C-family definition takes its twin header declaration's score (RIPWIRE_DEFDECL=0 off)
 #include "forgiven.h"     // GIVEN-SITE RERANK: --given=SYM / MCP `given` — the confirmed sites lead, their co-edit rows follow
+#include "fortracepin.h"  // TRACE PIN (opt-in RIPWIRE_FOR_TRACE=K): a pasted trace's --from-trace suspects lead the final order
 #include "fornoisetier.h" // NOISE-TIERS: amalgamated copies, nested vendored trees, docs/demo code x0.35 (RIPWIRE_NOISE_TIERS)
 #include "formultigold.h" // MULTI-GOLD: a top file with several close definitions leads the list with them (RIPWIRE_MULTIGOLD)
 #include "forclassrows.h"   // CLASS ROWS: a container row in the head yields its slot (RIPWIRE_CLASSROWS, off by default)
@@ -273,6 +274,14 @@ inline void applyLearnedPassesNoted( const rw::IngestResult& ing, const rw::Grap
                                                           ? std::string( "RIPWIRE_STAGE2 is 0 (or malformed): the pass is off" )
                                                           : std::format( "the task is under {} characters, shorter than the issue-sized text the pass reads",
                                                                          rw::kStage2MinTaskChars ) );
+    }
+    // TRACE PIN (fortracepin.h, opt-in): a task carrying a trace has up to K of its --from-trace suspects lead the final order, innermost
+    // first. After the model, before --given (a confirmed site still leads). Reads the task as typed: a frame is a line.
+    if( const std::uint32_t traceK = rw::tracePinK(); traceK != 0 )
+    {
+        const rw::TracePinInfo pin = rw::applyTracePin( ing, g, titleText, traceK, lensRank );
+        out.tracePinned            = pin.pinned;
+        out.mentionNote += rw::tracePinNote( pin, traceK );
     }
     // GIVEN-SITE RERANK (forgiven.h): runs LAST, after the model — its --for prior is this final order. Inert without sites; a
     // selector that resolves to nothing is named in the note and leaves the order alone.
@@ -4581,6 +4590,10 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         if( lr.docMentionCount > 0 )
         {
             mentionDocAttrsStr += " doc_mentions=\"" + std::to_string( lr.docMentionCount ) + "\"";
+        }
+        if( lr.tracePinned > 0 )   // TRACE PIN (opt-in): present only when the pin moved rows; its note defines it
+        {
+            mentionDocAttrsStr += " trace_pin=\"" + std::to_string( lr.tracePinned ) + "\"";
         }
         // The INDEXING caps do NOT join this string — they are spliced onto the root after the sigs ladder,
         // where budget_bytes= goes and for its reason (see there).

@@ -1353,6 +1353,37 @@ Gates:
   the title: `title\nbody` and the one-line task order the candidates differently. With the column live, a task's first line can move
   stage 2's rows, so `--help`'s `--for` paragraph says "with stage 2 off" where it used to say every ranker.
 
+## Opt-in: the top-slot file chooser (lane 8, 2026-12-18; NOT a default)
+
+`RIPWIRE_STAGE2_TOPFILE=bench/stage2/topfile_rows.txt` turns on a pass after stage 2's re-sort (`src/forstage2topfile.h`; Python
+reference `bench/stage2/pooled/topfile.py`; gate `test/stage2topfilecheck.sh`). Each distinct file among stage 2's first 5 rows is a
+candidate, represented by its first row there. A second tree table (29 columns: the representative's position and stage-2 score gap,
+its file's second-best gap, the file's best `body_rel` / `cover_rel` / `title_cover` / `name_in_task` over the neighbourhood, its row
+count and two ranks, and 14 of the representative's own stage-2 columns) picks one, and its representative moves to slot 0. The first five
+rows stay the same set, so fn@5, fn@10 and file@10 cannot move. Unset, nothing changes (the gate's O arm).
+
+**Why.** Lane 1 found the integration branch's fn@1 losses ride on the gold FILE losing the first slot. On dev-A (re-dump `r50h20`,
+HEAD's title table) 43% of HEAD's fn@1 misses have a gold function in the block but a non-gold file on top; 95% of those top rows are
+plain source (not tests, `__init__`, docs or vendored), and they win on their pre-stage place (`neglogplace`, `filerank`). A perfect
+choice among the first five rows' files would add +5.7 to +17.2 fn@1 per language.
+
+**Training.** Tune only. The candidates need stage-2 scores the chooser will meet at run time, and HEAD's table is in-sample on tune, so
+each tune instance is scored by a title-recipe table (31 columns, 325 trees) fit without its repository's fold (`fn073-cv` rule, 5 folds).
+LambdaMART over the candidates (label: the moved answer's fn@1), start `neglogpos` x 1, depth 3, lr 0.05, min leaf 100, queries weighted
+by rows (`langw=rows`); 1,200 trees. The weighting, the start and the tree count were chosen on dev-A, so dev-A is not held out.
+
+**dev-A, against HEAD (paired, repo-clustered, B = 2000):**
+
+| | fn@1 | file@1 |
+|---|---|---|
+| macro (10 languages) | +0.53 [−0.98, +2.11] | +0.36 [−1.27, +1.91] |
+| Python (1,633) | **+1.16 [+0.44, +1.92]** (41 won / 22 lost) | **+1.22 [+0.23, +2.22]** |
+| nine mined languages | none significant either way; Rust −1.6, Java +2.4 | |
+
+The pre-registered bar (macro fn@1 CI above 0) is **not met**, so it is not a default. Two stage-2 COLUMN variants of the same file
+aggregates (all 7, or the two ranks; `pool_feats.py` `fagg`) refit with the title recipe gave macro fn@1 −0.26 and +0.11, with file@10
+−0.17 / −0.35 (CIs wholly below 0): a row-wise table does not use them for the top slot. Details: lane 8's note (outside the repo).
+
 ## Not in this package
 
 - **Bulk data.** No dumps, `.npz`, run outputs, rows files, pair records, issue text, patches or clones are included. They are
