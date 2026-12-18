@@ -30,6 +30,8 @@
 #   (17) CodeRabbit #1068: a raw string's brackets settle nothing (the cut is still said), an ordinary block comment over
 #        several lines between attributes is read past, a cut scan takes no comment from inside the run, a code line ending
 #        in `*/` is no doc, code after a Rust nested comment's outer close is code, and --from-trace says why docs_dropped=
+#   (18) CodeRabbit #1068 round 3: an oversized line inside a block comment between attributes is a cut scan, a block
+#        comment whose closing line does not start with `*` is read past, and a raw string closed by `"b"#` keeps the cut
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -632,6 +634,57 @@ hasnt "(17) code after a nested comment's outer close ends the run"             
 mf4="$( printf 'thread main panicked at src/x\n  at upsilon (long.rs:72)\n' > "$T/trace.txt"; "$BIN" "$T/long" --from-trace="$T/trace.txt" --no-cache --legend=compact 2>"$T/err" )"
 has   "(17) premise: --from-trace lists upsilon with docs_dropped="               '<sigs[^>]* docs_dropped="1"'               "$mf4"
 has   "(17) --from-trace says docs_dropped= also counts a doc not looked for"     'docs_dropped also counts rows whose attribute run' "$mf4"
+
+# (18) CodeRabbit #1068 round 3. The byte limit holds inside a block comment between attributes too: a line over it ends the
+# scan as a cut, as it does outside one. A block comment whose closing line is `   continued */` (no leading `*`) is read past
+# like one whose closing line is ` */`; a one-line `/** doc */` between attributes is still a doc. A raw string's closing line
+# `a "b"#)]` pairs its quotes on the line, but the `"#` closes the raw string: its brackets settle nothing either.
+mkdir -p "$T/cr5wide" "$T/cr5raw" "$T/cr5"
+printf '/// Doc of wide_note.\n#[inline]\n/* explanation\n%s\n */\n#[must_use]\npub fn wide_note() -> u32 {\n    let width = 3;\n    width + 1\n}\n' "$wide" > "$T/cr5wide/w.rs"
+{
+  echo '/// Doc of raw_quoted.'
+  echo '#[custom(r#"'
+  for i in $( seq 1 62 ); do echo "payload line $i"; done
+  echo 'payload ((( line'
+  echo 'a "b"#)]'
+  echo 'pub fn raw_quoted() -> u32 {'
+  echo '    let width = 3;'
+  echo '    width + 1'
+  echo '}'
+} > "$T/cr5raw/raw.rs"
+{
+  echo '/// Doc of ClosingNote.'
+  echo '#[derive(Clone)]'
+  echo '/* explanation'
+  echo '   continued */'
+  echo '#[repr(C)]'
+  echo 'pub struct ClosingNote {'
+  echo '    pub width: u32,'
+  echo '}'
+} > "$T/cr5/cr5.rs"
+{
+  for i in $( seq 1 70 ); do echo "// filler line $i"; done
+  echo ''
+  echo '#[derive(Clone)]'
+  echo '/** Doc of LateDoc. */'
+  echo '#[repr(C)]'
+  echo 'pub struct LateDoc {'
+  echo '    pub width: u32,'
+  echo '}'
+} > "$T/cr5/late.rs"
+cw5="$( "$BIN" "$T/cr5wide" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
+has   "(18) premise: the wide-comment fixture is scanned"                         '<comment_coherence '                       "$cw5"
+has   "(18) an oversized line inside a block comment between attributes is a cut" '<comment_coherence [^>]*decorator_cut="1"' "$cw5"
+rw5="$( "$BIN" "$T/cr5raw" --comment-coherence --no-cache --legend=compact 2>"$T/err" )"
+has   "(18) premise: the quoted raw-string fixture is scanned"                    '<comment_coherence '                       "$rw5"
+has   "(18) a raw string closed by \"b\"# with brackets inside is a cut scan"     '<comment_coherence [^>]*decorator_cut="1"' "$rw5"
+has   "(18) and not counted as no comment"                                        '<comment_coherence [^>]*no_comment="0"'   "$rw5"
+c5="$( "$BIN" "$T/cr5" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' )"
+for n in ClosingNote LateDoc; do
+  has "(18) premise: $n is listed" "n=\"$n\"" "$c5"
+done
+has   "(18) a block comment whose closing line has no leading * is read past"    'n="ClosingNote"[^>]*><doc>Doc of ClosingNote' "$c5"
+has   "(18) a one-line /** doc */ between attributes is still the doc"            'n="LateDoc"[^>]*><doc>Doc of LateDoc'         "$c5"
 
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi

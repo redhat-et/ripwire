@@ -182,7 +182,8 @@ inline constexpr int bracketStep( char c ) noexcept
 
 // One line's code, read on its own: its opening brackets minus its closing ones, and its last byte, strings and comments
 // left out. A quote that does not close on the line is read as code: the line may end a string that opened above it, and
-// then `unclosed` says the line's brackets may be a string's bytes.
+// then `unclosed` says the line's brackets may be a string's bytes. So does a Rust string followed by `#` (`a "b"#)]`): its
+// closing `"#` ends a raw string opened above, whose first `"` was a byte of the raw string.
 struct LineCode
 {
     int  balance  = 0;
@@ -197,7 +198,8 @@ inline LineCode lineCodeOf( std::string_view t, DecoratorForm form ) noexcept
         const std::size_t past = pastQuoted( t, at, form );
         if( past != at && past != std::string_view::npos )
         {
-            code.last = t[ at ] == '/' ? code.last : t[ at ];
+            code.unclosed = code.unclosed || ( form == DecoratorForm::HashBracket && t[ at ] == '"' && past < t.size() && t[ past ] == '#' );
+            code.last     = t[ at ] == '/' ? code.last : t[ at ];
             at        = past;
             continue;
         }
@@ -421,7 +423,8 @@ inline bool isPlainCommentLine( std::string_view t, DecoratorForm form ) noexcep
 // The line that opens the block comment over several lines whose last line, `close` (trimmed, ending in `*/`), starts at
 // `closeLs`, when that comment is an ordinary one: a `/*` (not `/**` or `/*!`) at the start of its line whose comment ends
 // exactly where `close` does, so every line between is inside it. npos when the opener is a doc comment or not found. Each
-// line read counts against `guard`; when the limit comes first, the start of the line not read, with `guard` at the limit.
+// line read counts against `guard`; when the limit comes first, or a line is longer than kMaxDecoratorLineBytes, the start of
+// the line not read, with `guard` at the limit.
 template<class LineStartFn>
 inline std::size_t plainBlockCommentOpen( const std::string& src, std::size_t closeLs, std::string_view close, DecoratorForm form,
                                           LineStartFn&& lineStartOf, int& guard ) noexcept
@@ -433,7 +436,12 @@ inline std::size_t plainBlockCommentOpen( const std::string& src, std::size_t cl
         {
             return cur;
         }
-        const std::size_t      ls = lineStartOf( cur - 1 );
+        const std::size_t ls = lineStartOf( cur - 1 );
+        if( cur - 1 - ls > kMaxDecoratorLineBytes )
+        {
+            guard = kMaxDecoratorLines;   // a minified line is never scanned, inside a comment or not
+            return cur;
+        }
         const std::string_view t  = lintdetail::trim( std::string_view( src ).substr( ls, cur - 1 - ls ) );
         const std::size_t      at = static_cast<std::size_t>( t.data() - src.data() );
         if( t.starts_with( "/*" ) && pastBlockComment( std::string_view( src ).substr( at, closeEnd - at ), 0, form ) == closeEnd - at )
@@ -447,7 +455,8 @@ inline std::size_t plainBlockCommentOpen( const std::string& src, std::size_t cl
 
 // Where the scan goes on above the comment line `t` (at `ls`) between two attributes: `ls` for an ordinary comment whole on
 // its line (`// note`, `/* note */`), the opener's line for an ordinary block comment over several lines whose last line `t`
-// is; npos when `t` is no such comment, so the run stops there.
+// is (` */`, `   continued */`: no `/*` on it, so its `*/` closes a comment opened above); npos when `t` is no such comment,
+// so the run stops there.
 template<class LineStartFn>
 inline std::size_t plainCommentAbove( const std::string& src, std::size_t ls, std::string_view t, DecoratorForm form,
                                       LineStartFn&& lineStartOf, int& guard ) noexcept
@@ -456,7 +465,8 @@ inline std::size_t plainCommentAbove( const std::string& src, std::size_t ls, st
     {
         return ls;
     }
-    const bool closesBlock = t.starts_with( '*' ) && t.ends_with( "*/" ) && !codeAfterComments( t, form );
+    const bool closesBlock = ( t.starts_with( '*' ) || t.find( "/*" ) == std::string_view::npos ) && t.ends_with( "*/" )
+                             && !codeAfterComments( t, form );
     return closesBlock ? plainBlockCommentOpen( src, ls, t, form, lineStartOf, guard ) : std::string_view::npos;
 }
 
