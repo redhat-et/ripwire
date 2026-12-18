@@ -553,13 +553,19 @@ inline std::uint32_t dispatch_ifChainArms( const TangleLang& tl, TSNode n )
     return arms;
 }
 
+// Is `c` a case arm of its switch? Named nodes only: Ruby's kinds are bare words, and inside a `case` node the keyword token is
+// also typed `case`, inside a `when` node `when` — an anonymous token is never an arm or a construct.
+inline bool dispatch_isArm( const TangleLang& tl, TSNode c ) noexcept
+{
+    return ts_node_is_named( c ) && tl.kindOf( ts_node_type( c ) ) == TangleKind::CaseArm;
+}
 inline std::uint32_t dispatch_switchArms( const TangleLang& tl, TSNode n )
 {
     const TSNode  body = fieldChild( n, NodeField::Body );
     const TSNode  box  = ts_node_is_null( body ) ? n : body;
     std::uint32_t arms = 0;
     ChildCursor   cursor( box );
-    forEachChild( box, cursor.cur, [ & ]( TSNode c ) { arms += tl.kindOf( ts_node_type( c ) ) == TangleKind::CaseArm ? 1u : 0u; return true; } );
+    forEachChild( box, cursor.cur, [ & ]( TSNode c ) { arms += dispatch_isArm( tl, c ) ? 1u : 0u; return true; } );
     return arms;
 }
 
@@ -592,7 +598,7 @@ inline ChainState dispatch_childState( const TangleLang& tl, TSNode parent, Chai
     {
         return ChainState::None;
     }
-    const TangleKind kind = tl.kindOf( ts_node_type( child ) );
+    const TangleKind kind = ts_node_is_named( child ) ? tl.kindOf( ts_node_type( child ) ) : TangleKind::Other;   // a keyword token is no kind
     if( link )
     {
         if( ts_node_eq( child, fieldChild( parent, tl.armField ) )
@@ -2462,7 +2468,7 @@ inline void tangleBlocks_switchArms( CcAccum& acc, const TangleLang& tl, TSNode 
     ChildCursor  cursor( box );
     forEachChild( box, cursor.cur, [ & ]( TSNode c )
     {
-        if( tl.kindOf( ts_node_type( c ) ) == TangleKind::CaseArm )
+        if( dispatch_isArm( tl, c ) )
         {
             tangleBlocks_push( acc, first ? n : c, c );
             first = false;
