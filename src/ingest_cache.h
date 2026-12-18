@@ -428,7 +428,10 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 436;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 440;          // bump on any grammar/.scm/extraction change
+                                                      // 440 = 2026-12-18, ZIG-LEXICAL-BIND (CR 4970999385 on #1070; above main's 436, 438-439 held by Verilog;
+                                                      //   rich file tag 441): a Zig `@"name"` whose quotes are needless is keyed `name` at the definition
+                                                      //   and the reference (ingest_crawl.h bareIdentifierKey). kCacheVersion unchanged (64).
                                                       // 436 = 2026-12-17, #1031 / #1033, @muayyad-alsadi (rich file tag 437; landing number above main's 434; the PR's
                                                       //   396, then 402 at its 12-16 rebase): a def's persisted doc/body statistics (lexindex.h docFieldVia) read the doc comment above its
                                                       //   attribute and decorator lines (decoratorrun.h), so a Rust `/// doc` above `#[derive]` and a TS doc

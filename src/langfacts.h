@@ -226,6 +226,9 @@ struct AssertionCall
     }
 };
 
+/// How a language quotes an identifier that its plain spelling cannot carry (LangFacts::quotedIdentifiers). ZigAt: `@"..."`.
+enum class QuotedIdentifier : std::uint8_t { None, ZigAt };
+
 /// #404: which type definitions' --lego method contract (<m>) is read off the method symbols inside the type's own body
 /// (serialize.h legoMethodContractSound). None keeps the rows suppressed and the named verb says so (caveat=).
 enum class LegoContract : std::uint8_t
@@ -343,6 +346,18 @@ struct LangFacts
     /// token; keep captured definition and reference names verbatim rather than splitting via finalSegment
     /// (ingest_crawl.h defNameFromCapture, ingest_sidecap.h referenceNameOf).
     bool verbatimIdentifierCaptures = false;
+
+    /// Zig: `@"name"` and `name` are one identifier when `name` needs no quoting (a plain identifier that is no keyword and no
+    /// primitive type), so a definition and a reference written either way are keyed by the bare spelling (ingest_crawl.h
+    /// bareIdentifierKey). A name that needs the quotes (`@"a.b"`, `@"x<y"`, `@"type"`, `@"u8"`) stays verbatim.
+    QuotedIdentifier quotedIdentifiers = QuotedIdentifier::None;
+
+    /// Zig: a bare call names the nearest enclosing scope's definition (the function or container around the call, then the one
+    /// around that, then the file's top level), never a sibling container's; another file's declaration is reached only through
+    /// `@import` and a qualified name, or through an alias, parameter or local the file writes (`const assert = std.debug.assert;`,
+    /// which the index does not record: then the by-name ladder decides as before). FE-A narrows the bare call so (graph.h
+    /// FalseEdgeRules::lexicalDecide); nothing in reach and no such declaration is unresolved=, never a guess.
+    bool lexicalBareCalls = false;
 
     /// C++: defect-shape's whole-tree input is the macro-name set, and a changed C++ file (a .h reads as C++) can only be
     /// judged against the base's whole set. A changed C or Objective-C file does not need it, by today's behaviour
@@ -844,6 +859,7 @@ inline constexpr std::array<std::string_view, 1> kApiExportWords     = { "export
 inline constexpr std::array<std::string_view, 3> kApiJsExportWords   = { "export", "exports.", "module.exports." };
 inline constexpr std::array<std::string_view, 1> kApiPrivateWords    = { "private" };     // TS, JS, Java, C#, Kotlin
 inline constexpr std::array<std::string_view, 1> kApiRustWords       = { "pub" };
+inline constexpr std::array<std::string_view, 2> kApiZigWords        = { "pub", "export" };   // `export fn`: C-ABI surface
 inline constexpr std::array<std::string_view, 1> kApiRustPackage     = { "pub(" };        // pub(crate), pub(super), pub(self), pub(in path)
 inline constexpr std::array<std::string_view, 2> kApiJvmWords        = { "public", "protected" };   // Java, C#: a subclass outside may call protected
 inline constexpr std::array<std::string_view, 1> kApiInternalWords   = { "internal" };    // Kotlin (a module), Swift (the default, spelled)
@@ -857,6 +873,19 @@ inline constexpr std::array<std::string_view, 1> kApiRubyPublic       = { "publi
 inline constexpr std::array<std::string_view, 1> kApiLuaPrivate       = { "local" };
 inline constexpr std::array<std::string_view, 3> kApiElixirPrivate    = { "defp", "defmacrop", "defguardp" };
 inline constexpr std::array<std::string_view, 1> kApiClojurePrivate   = { "(defn-" };      // the head is the form's opening `(defn-`
+
+/// Zig (QuotedIdentifier::ZigAt): the names `@"..."` keeps quoted, as one sorted list: the keywords (async, await and
+/// usingnamespace, keywords before 0.15, included) and the primitive values and types; `i<N>` / `u<N>` integer types are read by
+/// shape (ingest_crawl.h bareIdentifierKey).
+inline constexpr std::array<std::string_view, 79> kZigReservedIdentifiers = {
+    "_", "addrspace", "align", "allowzero", "and", "anyerror", "anyframe", "anyopaque", "anytype", "asm", "async", "await",
+    "bool", "break", "c_char", "c_int", "c_long", "c_longdouble", "c_longlong", "c_short", "c_uint", "c_ulong", "c_ulonglong",
+    "c_ushort", "callconv", "catch", "comptime", "comptime_float", "comptime_int", "const", "continue", "defer", "else", "enum",
+    "errdefer", "error", "export", "extern", "f128", "f16", "f32", "f64", "f80", "false", "fn", "for", "if", "inline", "isize",
+    "linksection", "noalias", "noinline", "noreturn", "nosuspend", "null", "opaque", "or", "orelse", "packed", "pub", "resume",
+    "return", "struct", "suspend", "switch", "test", "threadlocal", "true", "try", "type", "undefined", "union", "unreachable",
+    "usingnamespace", "usize", "var", "void", "volatile", "while"
+};
 
 // ASSERTED vocabularies (LangFacts::assertionCalls), one per framework family. A name is matched only on a call a TEST symbol's own
 // body makes (graph.h assertingTestSymbols), so a production function of the same name is never read as an assertion.
@@ -975,7 +1004,8 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Proto, .defScopeWalker = DefScopeWalker::Proto, .generatedSchema = true, .fileEdges = FileEdges::NotApplicable },   // a schema: `import "x.proto"` is not read as a file edge yet
     { .lang = Lang::Smali, .classArrowSignatureKeys = true, .statementsAfterSignature = true, .hashComment = true },
     { .lang = Lang::Zig, .defScopeWalker = DefScopeWalker::Zig, .valueBoundContainers = true, .prefixedTestDecl = true, .verbatimIdentifierCaptures = true,
-      .testRunnerEntry = TestRunnerEntry::ZigTestDecl, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords } },
+      .quotedIdentifiers = QuotedIdentifier::ZigAt, .lexicalBareCalls = true,
+      .testRunnerEntry = TestRunnerEntry::ZigTestDecl, .api = { .mark = ApiMark::Keyword, .words = kApiZigWords } },
 } };
 
 /// The index of the first row that is not at its own Lang index, or the table size when every row is.
