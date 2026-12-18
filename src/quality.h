@@ -5,6 +5,7 @@
 #include "infra/vecappend.h"  // rw::appendMoved — the per-file lists of the walk and the cap scan merged in file order
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
 #include "langfacts.h"
+#include "tanglelang.h"         // tangleLang(l).gate / .minorWhy: whether a gating tangle row gates in a language, and why not
 #include "infra/sizeparse.h"
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 
@@ -15423,6 +15424,27 @@ inline bool tangleCauseGates( TangleCause cause, bool moved ) noexcept
     return ( cause == TangleCause::New || cause == TangleCause::Crossed || cause == TangleCause::Grew ) && !moved;
 }
 
+// A row's gate after its language's TangleLang::gate (tanglelang.h; owner 12-15): a row the cause would gate, in a Minor language, is reported
+// minor with the reason as a why= tail — the walk does not yet tell flat dispatch and independent pockets from tangle there.
+struct TangleGateCall
+{
+    bool        gates = false;
+    std::string minorWhy;   // "" unless the language demoted a gating row
+};
+inline TangleGateCall tangleGateOf( TangleCause cause, bool moved, Lang lang )
+{
+    if( !tangleCauseGates( cause, moved ) )
+    {
+        return {};
+    }
+    const TangleLang& row = tangleLang( lang );
+    if( row.gate != TangleGate::Minor )
+    {
+        return { true, {} };
+    }
+    return { false, std::string( "; minor: tangle does not gate for lang=" ) + langTag( lang ) + " yet, " + std::string( row.minorWhy ) };
+}
+
 // QD-CREDIT-ROW for tangle (STAGE0 2.5): over the bar at the baseline, an input fell by the rise rule (tangleRise read backwards) and none rose, and the score is lower.
 inline bool tangleCredited( const TangleInputs& was, const TangleInputs& now ) noexcept
 {
@@ -15992,10 +16014,10 @@ inline void appendTangleRows( std::vector<Regression>& regs, const IngestResult&
             continue;   // already over the bar and nothing rose: the change did not make it so
         }
         const bool              moved  = isNew && origin.isMoved( best.at );
-        const bool              gates  = tangleCauseGates( cause, moved );
+        const TangleGateCall    gate   = tangleGateOf( cause, moved, ing.symbols[ best.at ].lang );
         const TangleDetailFacts detail = detailOf.of( ing.symbols[ best.at ] );
-        Regression r{ "tangle", g.canonId[ best.at ], isNew ? 0u : was10, now10, key, /*isMinor=*/!gates, {}, isNew, moved };
-        r.why    = tangleWhy( was, now, isNew );
+        Regression r{ "tangle", g.canonId[ best.at ], isNew ? 0u : was10, now10, key, /*isMinor=*/!gate.gates, {}, isNew, moved };
+        r.why    = tangleWhy( was, now, isNew ) + gate.minorWhy;
         r.fix    = tangleFix( cause == TangleCause::Grew ? tangleGrowth( was, now ) : rise, isNew, now, detail );
         r.locals = tangleLocals( detail );
         rowOfKey[ key ] = regs.size();

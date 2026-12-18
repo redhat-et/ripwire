@@ -471,7 +471,7 @@ constexpr std::uint32_t kParserVer    = 442;          // bump on any grammar/.sc
                                                       //   extraction changes that land together: (a) #1019 / #730, @shivam512262 (the PR's 373): a JS/TS/TSX `const f = function* () {}`
                                                       //   or `async function* () {}` under a variable declarator is a definition (`generator_function` in the three tags.scm
                                                       //   declarator alternations and ingest_relations.h kFnLiteralBinding.literals; test/genexprcheck.sh). (b) #1024 / #873,
-                                                      //   @thebrownhuman (the PR's 376, rich 377): the QD-TANGLE steering walk reads Kotlin (langfacts.h SteerDecl::Kotlin),
+                                                      //   @thebrownhuman (the PR's 376, rich 377): the QD-TANGLE steering walk reads Kotlin (tanglelang.h SteerDecl::Kotlin),
                                                       //   so a Kotlin function's steer= moves (test/steerkotlincheck.sh). kCacheVersion unchanged (64). Caches written by 388
                                                       //   hold neither.
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
@@ -2238,6 +2238,11 @@ static_assert( kParserVer < quality::kSvIdentityStride, "kParserVer reached the 
 inline constexpr std::uint32_t kBuildParserVer = kParserVer;
 #endif
 static_assert( quality::kBuildParserVerMirror == kBuildParserVer, "quality.h's kBuildParserVerMirror must equal kBuildParserVer" );
+// THE TANGLE ROWS, pinned beside kParserVer. A tanglelang.h row that lists a new kind (or changes a shape fact) changes steer,
+// deepDispatch, the block facts and cross for cached files of that language. kTangleLangRowsHash folds every row's kinds and
+// shape facts, so any such edit fails here until the pin moves — in the commit that bumps kParserVer. What this cannot see is
+// a change to the WALK that reads the rows (ingest_metrics.h): that needs its bump by hand, as every extraction change does.
+static_assert( kTangleLangRowsHash == 0x263350af4e94ea9aull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );
 
 // A1 (team-index artifact): architecture/ABI tag for the cache-blob header. The blob is NATIVE-ENDIAN —
 // ByteW/ByteR memcpy raw ints (see ByteW below), no portable varint/LE re-encoding — so it is only safely

@@ -1327,6 +1327,7 @@ for _g in \
     tailsymtermscheck \
     tanglecapcheck \
     tanglecheck \
+    tanglelangcheck \
     taskechocheck \
     tempfilesymlinkcheck \
     termmargincheck \
