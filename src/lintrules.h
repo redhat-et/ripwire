@@ -116,6 +116,10 @@ inline constexpr LangTokenRow kLangTokenRows[] = {
     { "clj",        Lang::Clojure    },
     { "smali",      Lang::Smali      },
     { "zig",        Lang::Zig        },
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    { "systemverilog", Lang::SystemVerilog },
+    { "verilog",    Lang::SystemVerilog },
+#endif
 };
 
 /// Parse a supported language token; assign out only on success and otherwise return false.
@@ -178,6 +182,9 @@ inline constexpr LintExtRow kLintExtRows[] = {
     { ".clj", Lang::Clojure }, { ".cljs", Lang::Clojure }, { ".cljc", Lang::Clojure }, { ".bb", Lang::Clojure },
     { ".smali", Lang::Smali },
     { ".zig", Lang::Zig },
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    { ".sv", Lang::SystemVerilog }, { ".svh", Lang::SystemVerilog }, { ".v", Lang::SystemVerilog }, { ".vh", Lang::SystemVerilog },
+#endif
 };
 
 /// Classify a path by its supported extension, returning Unknown when no extension matches.

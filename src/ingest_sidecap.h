@@ -1529,6 +1529,9 @@ inline constexpr ExtractFamily kExtractFamilyByLang[] = {
     ExtractFamily::DocsData,         // Proto
     ExtractFamily::JvmDotNet,        // Smali — Dalvik bytecode, the same family as Java and Kotlin
     ExtractFamily::GoRustSwiftDart,  // Zig
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    ExtractFamily::CFamily,          // SystemVerilog (optional grammar) — C-like syntax, in the C-family bucket
+#endif
 };
 static_assert( std::size( kExtractFamilyByLang ) == kLangCount, "one profile family row per Lang, in enumerator order" );
 static_assert( kExtractFamilyByLang[ std::size_t( Lang::Kotlin ) ] == ExtractFamily::JvmDotNet && kExtractFamilyByLang[ std::size_t( Lang::C ) ] == ExtractFamily::CFamily,
@@ -2843,6 +2846,10 @@ inline TSNode positionalBodyOf( Lang lang, TSNode defNode )
     if( ts_node_is_null( body ) && langFacts( lang ).valueBoundContainers )
     {
         body = valueBoundContainerBody( defNode );
+    }
+    if( ts_node_is_null( body ) && langFacts( lang ).itemsAfterHeader )
+    {
+        body = svBodyStart( defNode );   // SystemVerilog: no body field and no braces
     }
     return body;
 }

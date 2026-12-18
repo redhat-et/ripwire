@@ -57,6 +57,9 @@ extern "C"
     const TSLanguage* tree_sitter_proto( void );
     const TSLanguage* tree_sitter_smali( void );
     const TSLanguage* tree_sitter_zig( void );
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    const TSLanguage* tree_sitter_systemverilog( void );
+#endif
 }
 
 // This process's own executable path, realpath'd. The platform's own answer comes first (rw::os::exepath) because
@@ -631,6 +634,9 @@ inline DoctorGrammarProbe doctorProbeGrammars()
         { "proto",      &tree_sitter_proto,      "proto"      },
         { "smali",      &tree_sitter_smali,      "smali"      },
         { "zig",        &tree_sitter_zig,        "zig"        },
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+        { "systemverilog", &tree_sitter_systemverilog, "systemverilog" },   // optional grammar (RIPWIRE_GRAMMAR_SYSTEMVERILOG=ON)
+#endif
         // markdown carries NO tags.scm — ingest extracts sections by a custom tree walk, so the honest
         // probe is the pairing ingest actually uses: set_language + a real parse, not a query compile.
         { nullptr,      &tree_sitter_markdown,   "markdown"   },
@@ -970,6 +976,10 @@ int runDoctor( const rw::Config& cfg, const char* argv0 )
     const DoctorGrammarProbe gp = doctorProbeGrammars();
     {
         std::string grammarAttrs = "loaded=\"" + std::to_string( gp.loaded ) + "\" expected=\"" + std::to_string( gp.expected ) + "\"";
+        if( *rw::kOptionalGrammars )
+        {
+            grammarAttrs += std::string( " optional=\"" ) + rw::kOptionalGrammars + "\"";   // opt-in grammars compiled in (absent by default)
+        }
         grammarAttrs += doctorGrammarsHint( gp.loaded, gp.expected, gp.failedLabels, esc );
         row( "grammars", gp.loaded == gp.expected, grammarAttrs );
     }
