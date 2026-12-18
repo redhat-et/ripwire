@@ -157,7 +157,8 @@ claim cannot quietly drift. The row-by-row ledger is
 
 **Languages:** Rust · C++ · Objective-C/C++ · C · Metal · CUDA · Python · Go · Swift · TypeScript ·
 JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Smali · Zig · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — see
-[language support and limits](#languages).
+[language support and limits](#languages). SystemVerilog/Verilog is available in an
+[opt-in source build](INSTALL.md#optional-grammars); the default binaries do not include it.
 
 **Latest: 0.7.2** — more of the true call graph in Go, Python and TypeScript, and from Python into the C++ that PyTorch projects register; on large repositories a parse cache about a third of its old size (openclaw 974 MB to 343 MB) and more answers from a warm snapshot; `--quality-delta` says whether a change is done and gains the `super-linear` and `perf-shape` kinds. The comparison tables below were measured on 0.7.1. [Release notes](#release-notes) ·
 [the presentation](present/ripwire-showcase.pdf) · [the changelog](CHANGELOG.md) — with thanks to the
@@ -2126,6 +2127,19 @@ the DOC tier: every heading, ATX or setext, is a section symbol whose span runs 
 same-or-higher heading, so `--for` ranks the section, `--expand` serves the section body, `--recall`
 answers section-granular, and links/`backtick` mentions are doc→doc and doc→code edges).
 All grammars are vendored; [THIRD_PARTY.md](THIRD_PARTY.md) owns their inventory and provenance.
+
+**SystemVerilog/Verilog** (`.sv`/`.svh`/`.v`/`.vh`) is an **opt-in** grammar, compiled only when you build with
+`-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON` ([how](INSTALL.md#optional-grammars)), because its generated parser is 62 MB of
+source, about twice the largest default grammar. It uses Gonzalo M. Larumbe's
+[tree-sitter-systemverilog](https://github.com/gmlarumbe/tree-sitter-systemverilog) v0.5.0 (IEEE 1800-2023; Verilog-2005
+parses as a subset). Modules, interfaces, programs, packages, classes, interface classes, functions and tasks are
+symbols, scoped to their package, class or module (`my_pkg::add1`, `Base::run`, and an out-of-body `function Base::m` is
+`Base`'s). Function and task calls, `pkg::f()` and `obj.m()` calls, and module, interface and program instantiations are
+call edges, bound by name. Stated floors: `import pkg::*;` and `` `include `` are not file edges (`no_file_edges="sv"`), a
+caller set is never exact (`set="floor" why="lang"`), and constructors (`new`), extern prototypes, `extends` bases, DPI,
+macros, parameters, nets, typedefs and system tasks are not symbols or edges. A default build leaves these files unindexed
+and says so (`unindexed="sv:N"`, `--skipped` `why="unsupported-ext"`); `ripwire --version` prints
+`grammars+=systemverilog` when the grammar is compiled in.
 
 Want another language? The pipeline is language-agnostic past the parse: a new language is a
 vendored tree-sitter grammar, its query file, and entries in the declarative

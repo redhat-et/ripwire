@@ -67,6 +67,19 @@ cmake -S . -B build && cmake --build build -j
 On x86-64 the default build targets x86-64-v3 as well, so on an older CPU add `-DRIPWIRE_NATIVE=ON` to the
 first command to build for that machine's own CPU, or use `./install.sh` below, which does so.
 
+### Optional grammars
+
+SystemVerilog/Verilog (`.sv`, `.svh`, `.v`, `.vh`) is not in the default build or the prebuilt binaries. Its generated
+parser is 62 MB of C (measured: about 1.2 GB peak memory and under 5 s to compile with clang, and +23 MB on the binary).
+To include it, add the option to the configure step:
+
+```bash
+cmake -S . -B build -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON && cmake --build build -j
+./build/ripwire --version    # ... grammars+=systemverilog ...
+```
+
+A build with the option keeps its caches apart from a default build's, so the two can share a cache directory.
+
 To put a source build on your `PATH`, run `./install.sh` from the checkout. It builds a Release binary tuned
 for this machine's CPU in `build-install/` and installs it under `RIPWIRE_INSTALL_PREFIX`, or under
 `brew --prefix` when Homebrew is present, or else under `~/.local`. Like the prebuilt installer, it stages
