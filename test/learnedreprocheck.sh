@@ -388,7 +388,9 @@ side( T + "/B.json", [ ( "go:1", "go", "r1", m( True, True ) ), ( "go:2", "go", 
 EOF3
 out="$( cd "$ROOT/bench/stage2/pooled" && python3 xconfig.py "$TMP/A.json:t.txt" "$TMP/B.json:t.txt" 2>&1 )"; rc=$?
 rev="$( cd "$ROOT/bench/stage2/pooled" && python3 xconfig.py "$TMP/B.json:t.txt" "$TMP/A.json:t.txt" 2>&1 )"
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^# .* 4 paired instances (5 / 4)$' \
+if ! python3 -c 'import numpy' 2>/dev/null; then
+    printf '  SKIP  (x) xconfig.py needs numpy, which this python3 lacks (CI runners); not run here\n'
+elif [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^# .* 4 paired instances (5 / 4)$' \
     && printf '%s\n' "$out" | grep -qF '| macro | 25.00 | 75.00 | +50.00 [+50.00, +50.00] |' \
     && printf '%s\n' "$rev" | grep -qF '| macro | 75.00 | 25.00 | -50.00 [-50.00, -50.00] |'; then
     ok "(x) xconfig.py: the hand-computed absolute macro (+50.00) on 4 paired fixture instances, and its negation swapped"
