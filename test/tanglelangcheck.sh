@@ -9,13 +9,14 @@
 # pair, the same shape in every language), added in one commit over a base commit and judged with
 # --quality-delta=HEAD~1..HEAD --quality-kinds=tangle.
 #   (p)  PREMISE: in --metrics every language's `tangled` scores tangle= at or over the bar 6 (counted; FAILS on a zero or short count).
-#   (m1) MINOR: in the Minor languages (Go Swift Kotlin Dart Php Ruby Bash GDScript Elixir Clojure Lua) the `tangled` row
+#   (m1) MINOR: in the Minor languages (src/tanglelang.h: the rows with gate Minor) the `tangled` row
 #        prints, sev="minor", no gating="1", and why= carries "minor: tangle does not gate for lang=<tag> yet, <the row's reason>".
 #   (m2) EVERY ROW MINOR: no tangle row in that repo gates (the audit's dispatch / pockets false rows included), the header says
 #        gating="0", and the answer exits 0. Counts the rows it saw and FAILS on fewer than one positive per Minor language.
-#   (g1) GATING CONTROLS: in a repo of C++, Python and Go fixtures the C++ and Python `tangled` rows gate (gating="1", no "minor:"
-#        reason), the Go row is minor with its reason, and the answer exits 2 naming as many tangled new functions as rows gate.
-#   (j)  --json (all kinds: --json takes no --quality-kinds) carries the same: the Go tangled row "sev":"minor" with the reason, the
+#   (g1) GATING CONTROLS: in a repo of C++, Python, Go and Swift fixtures the C++, Python and Go `tangled` rows gate (gating="1",
+#        no "minor:" reason), the Swift row is minor with its reason, and the answer exits 2 naming as many tangled new functions as
+#        rows gate. Go returned to Gates in lane 1 (TANGLE-DISPATCH-DATA): red on the lane's previous commit (Go minor).
+#   (j)  --json (all kinds: --json takes no --quality-kinds) carries the same: the Swift tangled row "sev":"minor" with the reason, the
 #        C++ one "gating":true.
 #   (x)  THE MATRIX (test/lib/tanglelangmatrix.py): every language x seven arms over the same fixtures — the tangled positive
 #        (P, and PS: its why= names the steering and the crossing local), the three negatives with their premise (N1 dispatchIf,
@@ -138,31 +139,31 @@ else
     no "(m2) rows=$total gating rows=$gating header=${hdr:-none} exit=$rc (want >= $nlang rows, 0 gating, exit 0)"; sed -n 1,3p "$TMP/qd.err"
 fi
 
-# ── gating controls: C++ and Python gate; Go (Minor) beside them does not ──────────────────────────────────────────────────────────
+# ── gating controls: C++, Python and Go gate; Swift (Minor) beside them does not ───────────────────────────────────────────────────────
 C="$TMP/ctl"
-mkrepo "$C" Cpp Python Go || { echo "fixture repo failed"; exit 2; }
+mkrepo "$C" Cpp Python Go Swift || { echo "fixture repo failed"; exit 2; }
 "$BIN" "$C" --metrics --top-k=10000000 --no-cache >"$TMP/cm.xml" 2>/dev/null
 "$BIN" "$C" --quality-delta=HEAD~1..HEAD --quality-kinds=tangle --no-cache >"$TMP/cqd.xml" 2>"$TMP/cqd.err"; crc=$?
 "$BIN" "$C" --quality-delta=HEAD~1..HEAD --no-cache --json >"$TMP/cqd.json" 2>/dev/null   # --json takes no --quality-kinds
 rows "$TMP/cqd.xml" >"$TMP/crows.tsv"
-seen=$( premise "$TMP/cm.xml" Cpp Python Go )
-[ "$seen" = "3" ] && ok "(p) premise: tangled at or over the bar in --metrics in C++, Python and Go" \
-                  || no "(p) premise: tangled at or over the bar in only ${seen:-0} of C++, Python, Go"
+seen=$( premise "$TMP/cm.xml" Cpp Python Go Swift )
+[ "$seen" = "4" ] && ok "(p) premise: tangled at or over the bar in --metrics in C++, Python, Go and Swift" \
+                  || no "(p) premise: tangled at or over the bar in only ${seen:-0} of C++, Python, Go, Swift"
 gated=0
-for L in Cpp Python; do
+for L in Cpp Python Go; do
     line=$( awk -F'\t' -v d="$L" '$1 == d && $2 == "tangled"' "$TMP/crows.tsv" )
     IFS=$'\t' read -r _ _ gat sev why <<<"$line"
     if [ -n "$line" ] && [ "$gat" = "1" ] && [ "$sev" != "minor" ] && [ "${why#*minor:}" = "$why" ]; then gated=$(( gated + 1 ))
     else no "(g1) $L tangled row: gating=${gat:-none} sev=${sev:-none} why=\"${why:-}\""; fi
 done
-line=$( awk -F'\t' '$1 == "Go" && $2 == "tangled"' "$TMP/crows.tsv" )
+line=$( awk -F'\t' '$1 == "Swift" && $2 == "tangled"' "$TMP/crows.tsv" )
 IFS=$'\t' read -r _ _ ggat gsev gwhy <<<"$line"
 ngate=$( awk -F'\t' '$3 == "1"' "$TMP/crows.tsv" | wc -l | tr -d ' ' )
-if [ "$gated" = "2" ] && [ -n "$line" ] && [ "$ggat" != "1" ] && [ "$gsev" = "minor" ] && [ "$crc" = "2" ] && [ "$ngate" -ge 2 ] \
+if [ "$gated" = "3" ] && [ -n "$line" ] && [ "$ggat" != "1" ] && [ "$gsev" = "minor" ] && [ "$crc" = "2" ] && [ "$ngate" -ge 3 ] \
    && grep -q "$ngate of them a tangled new function" "$TMP/cqd.err"; then
-    ok "(g1) C++ and Python tangled rows gate, the Go row is minor (why=\"$gwhy\"), exit $crc: $( head -1 "$TMP/cqd.err" | cut -c1-110 )"
+    ok "(g1) C++, Python and Go tangled rows gate, the Swift row is minor (why=\"$gwhy\"), exit $crc: $( head -1 "$TMP/cqd.err" | cut -c1-110 )"
 else
-    no "(g1) gating C++/Python=$gated of 2, Go gating=${ggat:-none} sev=${gsev:-none}, exit $crc"; sed -n 1,2p "$TMP/cqd.err"
+    no "(g1) gating C++/Python/Go=$gated of 3, Swift gating=${ggat:-none} sev=${gsev:-none}, exit $crc"; sed -n 1,2p "$TMP/cqd.err"
 fi
 
 if python3 -I - "$TMP/cqd.json" <<'PY'
@@ -178,16 +179,16 @@ def walk(o):
         for v in o:
             yield from walk(v)
 rs = [r for r in walk(doc) if str(r.get("sym", "")).split("::")[-1] == "tangled"]
-go = [r for r in rs if str(r.get("p", "")).startswith("Go/")]
+go = [r for r in rs if str(r.get("p", "")).startswith("Swift/")]
 cpp = [r for r in rs if str(r.get("p", "")).startswith("Cpp/")]
-ok = len(go) == 1 and go[0].get("sev") == "minor" and "lang=go yet" in go[0].get("why", "") and not go[0].get("gating") \
+ok = len(go) == 1 and go[0].get("sev") == "minor" and "lang=swift yet" in go[0].get("why", "") and not go[0].get("gating") \
      and len(cpp) == 1 and go[0] is not cpp[0] and cpp[0].get("gating") is True
 if not ok:
     print("go:", go, "cpp:", cpp, file=sys.stderr)
 sys.exit(0 if ok else 1)
 PY
 then
-    ok "(j) --json: the Go tangled row is sev minor with its reason, the C++ one gates"
+    ok "(j) --json: the Swift tangled row is sev minor with its reason, the C++ one gates"
 else
     no "(j) --json disagrees with the XML rows"
 fi

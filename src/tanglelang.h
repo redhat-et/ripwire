@@ -165,7 +165,7 @@ inline constexpr std::array<TangleLang, kLangCount> kTangleLangs = { {
       .elses = tanglekinds::kElseClause, .switches = tanglekinds::kPyMatches, .arms = tanglekinds::kPyCases, .steerDecl = SteerDecl::Python },
     { .lang = Lang::TypeScript, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kStatementBlock, .ifs = tanglekinds::kIfStatement, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kSwitchStatement, .arms = tanglekinds::kJsArms, .steerDecl = SteerDecl::JsLexical },
-    { .lang = Lang::Go, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement,
+    { .lang = Lang::Go, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement,
       .switches = tanglekinds::kGoSwitches, .arms = tanglekinds::kGoArms, .armsAreOwnChildren = true, .steerDecl = SteerDecl::Go },
     { .lang = Lang::Rust, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfExpression, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kRustSwitches, .arms = tanglekinds::kRustArms, .steerDecl = SteerDecl::Rust },
