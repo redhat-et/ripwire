@@ -292,7 +292,8 @@ inline std::string_view cc_boolOp( TSNode n, std::string_view src ) noexcept
 //
 // Two spelling families, and the Lang gate is what keeps the second from touching any other grammar:
 //   * `&&` / `||` — symbolic joins in the binary-expression nodes visited by cc_walk.
-//   * `and`/`or` — Lua, PHP and Elixir; `xor` — PHP only. `or` is also two bytes, so the Lang test,
+//   * `and`/`or` — Lua, PHP, Elixir, GDScript, Ruby and Zig (#1058: tree-sitter-zig's binary_expression
+//     carries them as its operator); `xor` — PHP only. `or` is also two bytes, so the Lang test,
 //     not the length test, keeps a grammar's non-boolean spelling from accidentally scoring.
 // Python is deliberately absent from both: its `and`/`or` parse to a `boolean_operator` NODE, which
 // isDecisionType already names, so counting it here too would double it.
@@ -303,7 +304,7 @@ inline bool cc_isBooleanJoin( TSNode n, std::string_view src, Lang lang ) noexce
 {
     const std::string_view o        = cc_operatorText( n, src );
     const bool             wordLang = ( lang == Lang::Lua || lang == Lang::Php || lang == Lang::Elixir
-                                       || lang == Lang::GDScript || lang == Lang::Ruby );
+                                       || lang == Lang::GDScript || lang == Lang::Ruby || lang == Lang::Zig );
     return    o == "&&" || o == "||" || o == "??" || o == "?:"
            || ( wordLang && ( o == "and" || o == "or" ) )
            || ( lang == Lang::Php && o == "xor" );

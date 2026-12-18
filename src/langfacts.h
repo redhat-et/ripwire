@@ -96,6 +96,7 @@ enum class DefScopeWalker : std::uint8_t
     Rust,     // H4: `impl Widget { fn new() }` → "Widget"
     Kotlin,   // enclosing class/object/companion object; also keeps two classes' same-named methods apart under the Kotlin<->Java bridge
     Proto,    // a nested message's, enum value's or rpc's owner
+    Zig,      // methods and nested types inside const-bound struct/enum/union/opaque containers (zigEnclosingScopeOf)
 };
 
 /// How a bare call written through a RENAMED import (`import a.f as g; g()`) is pinned to what it imports (graph.h, #487). None: the
@@ -154,8 +155,9 @@ enum class ImplementorEdges : std::uint8_t
 enum class Rule3NameProof : std::uint8_t { None, RustUse, PythonImport };
 
 /// How the language's own test runner finds the tests it calls (LangFacts::testRunnerEntry; quality.h testRunnerInvokedSymbol): no rule,
-/// Go's `go test` naming (Test*/Benchmark*/Example*/Fuzz* in a `_test.go` file), Rust's test attribute (the in-file testScope bit).
-enum class TestRunnerEntry : std::uint8_t { None, GoTestName, RustTestAttr };
+/// Go's `go test` naming (Test*/Benchmark*/Example*/Fuzz* in a `_test.go` file), Rust's test attribute (the in-file testScope bit),
+/// or Zig's `test` declarations (`testScope` + `"test"` / `"test ..."` Function).
+enum class TestRunnerEntry : std::uint8_t { None, GoTestName, RustTestAttr, ZigTestDecl };
 
 /// How a member variable is declared, read lexically where the index extracts no field (LangFacts::memberDecl; fielduses.h
 /// memberDeclShaped): the name first, then `:` / `=` / `;` (TS, Rust, Swift, Kotlin …); Go's name then its type; or the
@@ -326,6 +328,21 @@ struct LangFacts
     /// Smali: a method_definition names no `body:` field; its statements are the named children after its method_signature,
     /// and the first one is the body start (ingest_smali.h smaliFirstStatement). A method with none stays bodyless.
     bool statementsAfterSignature = false;
+
+    /// Value-bound containers (`const T = struct|enum|union|opaque|error { ... };`) and test declarations whose
+    /// `block` is a positional child rather than a `body:` field (ingest_sidecap.h valueBoundContainerBody): the
+    /// body starts at the block or the bound container's `{`, while a bodyless `extern fn` stays bodyless.
+    bool valueBoundContainers = false;
+
+    /// A `test_declaration` formats its indexed name under the `test ` prefix (string titles strip quotes,
+    /// identifier-bound tests keep their name without colliding with the tested declaration, and anonymous or
+    /// empty-titled tests index as `"test"`; ingest_sidecap.h indexedNameOf).
+    bool prefixedTestDecl = false;
+
+    /// Escaped identifier syntax (Zig `@"a.b"`, `@"x<y"`) can embed `.`, `::`, or `<` inside a single identifier
+    /// token; keep captured definition and reference names verbatim rather than splitting via finalSegment
+    /// (ingest_crawl.h defNameFromCapture, ingest_sidecap.h referenceNameOf).
+    bool verbatimIdentifierCaptures = false;
 
     /// C++: defect-shape's whole-tree input is the macro-name set, and a changed C++ file (a .h reads as C++) can only be
     /// judged against the base's whole set. A changed C or Objective-C file does not need it, by today's behaviour
@@ -951,6 +968,8 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Clojure, .assertionCalls = kClojureAssertionCalls, .api = { .mark = ApiMark::Default, .privateWords = kApiClojurePrivate }, .docBlocks = DocBlockForm::ClojureDocString, .semicolonComments = true },
     { .lang = Lang::Proto, .defScopeWalker = DefScopeWalker::Proto, .generatedSchema = true, .fileEdges = FileEdges::NotApplicable },   // a schema: `import "x.proto"` is not read as a file edge yet
     { .lang = Lang::Smali, .classArrowSignatureKeys = true, .statementsAfterSignature = true, .hashComment = true },
+    { .lang = Lang::Zig, .defScopeWalker = DefScopeWalker::Zig, .valueBoundContainers = true, .prefixedTestDecl = true, .verbatimIdentifierCaptures = true,
+      .testRunnerEntry = TestRunnerEntry::ZigTestDecl, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords } },
 } };
 
 /// The index of the first row that is not at its own Lang index, or the table size when every row is.

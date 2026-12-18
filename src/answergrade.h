@@ -20,6 +20,7 @@
 //
 // THE RULES (callers; the first failing family is the reason, every failing cheap family is listed):
 //   C1 ranked  forCallerHopTargets on the verb's own resolution of of= is empty, or by="rank"
+//              (the callers verb: when one of those functions is in a language with no C8 gap-table row, a floor why=lang instead)
 //   C2 defs:K  a non-declaration definition of the leaf name anywhere in the tree is outside the target group
 //   C3 zero / cut  total=0 (never exact: that would be a dead-code claim), or shown < total
 //   C4 by-name:N  N first-hop rows (hidden ones too) reach the function by name only
@@ -52,6 +53,7 @@
 #include "graph.h"           // resolveAllByNameQualified / edgeIndex
 #include "infra/namesplit.h" // isIdentChar
 #include "infra/sortutil.h"  // equalRange / binarySearch — the house ordered search (searchcallcheck)
+#include "infra/tablelookup.h" // inSet — kGapTableLangs membership
 #include "ingest.h"          // spanTiersOfFiles / spanTierAt / kDefaultMaxFileBytes
 #include "mapinventory.h"    // isInventoryCodeSymbol
 #include "model.h"
@@ -203,8 +205,9 @@ inline constexpr std::string_view kWhoCallsLegend =
     "; class=who-calls: the question reads as who calls X (a cue rule over its words) and the callers block bound one function. "
     "answer=callers grade=: that block and its set=";
 inline constexpr std::string_view kCompactWhoCallsLegend = "; class=who-calls: a who-calls-X question (cue rule) whose callers block bound one function. answer=callers grade= that block's set=";
-// The verbs' clauses (S3 GRADE-REACH), each a sentence of the verb's own legend: present only when its set= rides. A verb answer
-// that is not one function (callers) or binds no definition (defs) carries no set= at all, so no "ranked" reading is defined here.
+// The verbs' clauses (S3 GRADE-REACH), each a sentence of the verb's own legend: present only when its set= rides. A callers answer
+// that is not one function carries no set= unless a language floor applies (set=floor why=lang, rankedLanguageFloor), and a defs answer
+// that binds no definition carries none, so no "ranked" reading is defined here.
 inline constexpr std::string_view kCallersSetLegend =
     "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside "
     "calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven. ";
@@ -578,11 +581,19 @@ inline bool implicitGo( const Symbol& s )
     const bool method = s.kind == SymKind::Method || !s.scope.empty();
     return method && ( std::ranges::find( kIface, n ) != std::end( kIface ) || n.starts_with( "Marshal" ) || n.starts_with( "Unmarshal" ) );
 }
+// The languages the C8 gap table has a row for (implicitCallKind's switch below). In every other language an implicit or uncaptured
+// call kind goes unseen, so no caller set there is exact, and the callers verb says so even where C1 leaves it ungraded (rankedLanguageFloor).
+inline constexpr std::array<Lang, 8> kGapTableLangs{ Lang::Cpp, Lang::C, Lang::ObjC, Lang::Python, Lang::TypeScript, Lang::JavaScript, Lang::Rust, Lang::Go };
+
 // C8: an implicit-call kind. Operators and destructors in any language; a language the gap table has no row for is never exact.
 inline bool implicitCallKind( const IngestResult& ing, const Symbol& s, std::string_view text )
 {
     const std::string_view n = s.name;
     if( n.empty() || n.starts_with( "operator" ) || n.starts_with( '~' ) )
+    {
+        return true;
+    }
+    if( !inSet( kGapTableLangs, s.lang ) )
     {
         return true;
     }
@@ -1286,6 +1297,20 @@ inline DefinitionFacts definitionFacts( const IngestResult& ing, std::span<const
     return out;
 }
 
+// C3 from the served window: a zero is never exact (that would be a dead-code claim), a window short of its total is cut.
+inline void windowFamilies( Grade& gr, CallerWindow window )
+{
+    const auto [ shown, total ] = window;
+    if( total == 0 )
+    {
+        gr.add( "zero" );
+    }
+    else if( shown < total )
+    {
+        gr.add( "cut" );
+    }
+}
+
 // The families that read no source beyond the definitions (C2 C3 C4 C7 C8 hook). The closure runs only when all of them hold.
 inline void cheapFamilies( Grade& gr, const IngestResult& ing, const Graph& g, CallerWindow window, std::span<const NodeId> targets,
                            std::span<const NodeId> first, bool selfHook )
@@ -1295,15 +1320,7 @@ inline void cheapFamilies( Grade& gr, const IngestResult& ing, const Graph& g, C
     {
         gr.add( "defs", outside );   // C2: the definitions outside the target group, each an unproven site
     }
-    const auto [ shown, total ] = window;
-    if( total == 0 )
-    {
-        gr.add( "zero" );   // C3: never exact, that would be a dead-code claim
-    }
-    else if( shown < total )
-    {
-        gr.add( "cut" );
-    }
+    windowFamilies( gr, window );
     if( const std::size_t n = byNameFirstHop( g, first, targets ); n > 0 )
     {
         gr.add( "by-name", n );
@@ -1765,13 +1782,41 @@ inline Grade gradeCallerSet( const IngestResult& ing, const Graph& g, std::span<
     return gr;
 }
 
+namespace detail
+{
+// C1 leaves a selector that names several functions ungraded (no set=). When one of them is in a language the gap table has no row
+// for, the answer is a floor whatever C1 says: set="floor" why=lang, with zero / cut from the served window, the words a one-function
+// answer in that language carries (a Zig `--callers=getOrPut` over four definitions and 62 qualified call sites said count="0" and
+// nothing else, #1058 review). A selector naming a non-callable symbol, or functions in gap-table languages only, stays ungraded:
+// those answers are byte-identical to before.
+inline Grade rankedLanguageFloor( const IngestResult& ing, std::span<const NodeId> matches, CallerWindow window )
+{
+    Grade      gr;
+    const auto callable  = [ & ]( NodeId id ) { return ReceiverEvidence::callableKind( ing.symbols[id].kind ); };
+    const auto uncovered = [ & ]( NodeId id ) { return !inSet( kGapTableLangs, ing.symbols[id].lang ); };
+    if( matches.empty() || !std::ranges::all_of( matches, callable ) || !std::ranges::any_of( matches, uncovered ) )
+    {
+        return gr;
+    }
+    gr.set = SetGrade::Floor;
+    windowFamilies( gr, window );
+    gr.add( "lang" );
+    return gr;
+}
+}   // namespace detail
+
 // The callers verb's root attributes (S3 GRADE-REACH): gradeCallerSet over the verb's own resolution `matches` and served `window`,
-// spelled by gradeAttrs; "" when the selector is not one function (C1: ranked, so ungraded). One call for both surfaces: the CLI
+// spelled by gradeAttrs; "" when the selector is not one function (C1: ranked, so ungraded) and no language floor applies
+// (rankedLanguageFloor). One call for both surfaces: the CLI
 // --callers root (verbs_navigate.h chCallerSetGrade) and its MCP twin find_referencing_symbols (mcpverbs.h symbolQueryJson, as gradeKeysJson).
 inline std::string callerSetFields( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym, CallerWindow window,
                                     std::string_view rootDir )
 {
-    const Grade gr = gradeCallerSet( ing, g, matches, sym, window, /*selfHook=*/false, rootDir );
+    Grade gr = gradeCallerSet( ing, g, matches, sym, window, /*selfHook=*/false, rootDir );
+    if( gr.set == SetGrade::Ranked )
+    {
+        gr = detail::rankedLanguageFloor( ing, matches, window );
+    }
     return gr.set == SetGrade::Ranked ? std::string() : gradeAttrs( gr );
 }
 

@@ -428,7 +428,10 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 408;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 434;          // bump on any grammar/.scm/extraction change
+                                                      // 434 = 2026-12-17, Zig STEP 1 (#1058 / #166, @csy20; the PR's 400, a placeholder renumbered at the
+                                                      //   landing above main's 408 and the held values to 430; rich file tag 435): .zig files are indexed
+                                                      //   (Lang::Zig, queries/zig/tags.scm, vendored tree-sitter-zig at 6479aa13). kCacheVersion unchanged (64).
                                                       // 408 = 2026-12-16, #1060 / #446 round 3, @thebrownhuman (the PR's 390; PLACEHOLDER above main's 398: 400 #1049,
                                                       //   402 #1033, 404 Train E, 406 swift-params are held; the landing renumbers; rich file tag 409): Python class
                                                       //   bases are @reference.base captures (queries/python/tags.scm, LangFacts::basesAsCaptures on the Python row);

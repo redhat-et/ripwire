@@ -1,0 +1,23 @@
+pub const Seed = struct {
+    hp: i32,
+
+    pub fn take(self: *Seed, n: i32) void {
+        self.hp -= n;
+        log();
+    }
+};
+
+const SeedError = error{ Empty, Overflow };
+
+fn log() void {}
+
+pub fn run(x: i32) SeedError!i32 {
+    if (x < 0) return SeedError.Empty;
+    var s = Seed{ .hp = x };
+    s.take(1);
+    return s.hp;
+}
+
+test "seed runs" {
+    _ = try run(3);
+}

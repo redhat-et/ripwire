@@ -2222,6 +2222,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "inert_rules", "inert_rules=N: rules none of whose languages this corpus holds; zero_rules inert= names them (applicable=0: count=0 is structural, never a clean bill)", false, "lint", MapHeaderRead::No, {}, "lint" },   // also defines applicable=
     // LT1 (verbs_lint.h ZeroRuleFold): the rules that found nothing, one row instead of a count="0" row each.
     { "n", "zero_rules n= ran= inert=: the n rules that found nothing; ran= matched none here, inert= no language here", true, "zero_rules", MapHeaderRead::No, {}, "lint" },
+    { "ran_unread_for_lang", "zero_rules ran_unread_for_lang=rule:lang,...: a ran= rule that never read that language here; its zero is not measured there", true, "zero_rules", MapHeaderRead::No, {}, "lint" },
     // LT1 (verbs_lint.h rankLintRowsByImportance): the <f> rows' order, read only where a finding row is printed.
     { "rule", "f rows run most important first: authored, then tool/vendored/generated/minified files; error, warn, info; source, then tests; PageRank place; path:line", true, "f", MapHeaderRead::No, {}, "lint" },
     { "unavailable", "unavailable=/unavailable_why=: families that could not be measured here, and why; s unavail=: those for that row (absent from fired= is then no evidence)", false, "ensemble", MapHeaderRead::No, {}, "ensemble" },
