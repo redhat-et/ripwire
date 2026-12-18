@@ -24,6 +24,11 @@
       A block closes the locals declared in it: scopeFar (a second `count` declared, used and closed inside the first pocket)
       still scores the OUTER count's crossing, tangle=2.0, in every language of SCOPED.
 
+  tanglelangmatrix.py variants METRICS.xml QD.xml
+      Dispatch shapes beyond a language's first switch (tanglelangfixtures.py VARIANTS: Go's type switch and select, Ruby's
+      case / in): dispatchSwitch's six short arms under that construct score 0 and print no row. Premise per function: nest>=4
+      and deep>0. Counts the functions it judged and FAILS when one is missing.
+
   tanglelangmatrix.py table REPO_ROOT
       Every node kind a src/tanglelang.h row lists is a symbol of that language's vendored grammar
       (third_party/deps/<grammar>/src/parser.c ts_symbol_names): a misspelt or borrowed kind reads nothing, silently.
@@ -59,18 +64,18 @@ ObjC        g g g g  g g g
 Python      g g g g  g g g
 TypeScript  g g g g  g g g
 JavaScript  g g g g  g g g
-Go          g g g 1  g g g
+Go          g g g g  g g g
 Rust        g g g g  g g g
 Java        g g g g  g g g
 CSharp      g g g g  g g g
 Lua         g g g -  g g g
-Kotlin      g 4 2 1  4 g 4
-Swift       g 4 2 1  4 4 4
-Dart        g 6 g 1  6 6 6
+Kotlin      g 4 2 g  4 g 4
+Swift       g 4 2 g  4 4 4
+Dart        g 6 g g  6 6 6
 Php         g 5 2 g  5 5 5
-Ruby        g 5 2 1  5 5 5
+Ruby        g 5 2 g  5 5 5
 Bash        g 7 2 2p 7 7 7
-GDScript    g 6 2 1  6 6 6
+GDScript    g 6 2 g  6 6 6
 Elixir      g - 8 8  8 - -
 Clojure     g - 8 8  8 - -
 Zig         g 9 2 g  9 9 9
@@ -202,6 +207,32 @@ def matrix(metrics_path, qd_path):
         print(f"  PASS  (x) matrix: {judged} cells judged in {len(expect)} languages: {tally['green']} green, {tally['xfail']} expected-red ({by_step}), "
               f"{tally['na']} not applicable; Smali reads no nesting ({len(smali)} symbols)")
         print(f"        no false row (N1 N2 N3 X all green): {' '.join(clean)}")
+    return 1 if fails else 0
+
+
+VARIANT_FNS = ("dispatchTypeSwitch", "dispatchSelect", "dispatchCaseIn")   # tanglelangfixtures.py VARIANTS
+
+
+def variants(metrics_path, qd_path):
+    fns, rows = metrics_of(metrics_path).get("Variants", {}), rows_of(qd_path)
+    fails, green = [], 0
+    for name in VARIANT_FNS:
+        a = fns.get(name)
+        if a is None:
+            fails.append(f"{name}: not in --metrics")
+            continue
+        row = ("Variants", name) in rows
+        seen = f'nest={a.get("nest", "0")} deep={a.get("deep", "0")} tangle={a.get("tangle", "0")} row={"yes" if row else "no"}'
+        if not (num(a, "nest") >= 4 and num(a, "deep") > 0):
+            fails.append(f"{name}: PREMISE (nest>=4, deep>0) fails: {seen}")
+        elif num(a, "tangle") != 0.0 or row:
+            fails.append(f"{name}: want tangle 0 and no row, saw {seen}")
+        else:
+            green += 1
+    for f in fails:
+        print("  FAIL  (v) " + f)
+    if not fails:
+        print(f"  PASS  (v) variants: {green} of {len(VARIANT_FNS)} dispatch shapes (Go type switch, Go select, Ruby case/in) score 0, no row")
     return 1 if fails else 0
 
 
@@ -391,6 +422,8 @@ if __name__ == "__main__":
         sys.exit(drift(sys.argv[2]))
     if len(sys.argv) == 4 and sys.argv[1] == "matrix":
         sys.exit(matrix(sys.argv[2], sys.argv[3]))
+    if len(sys.argv) == 4 and sys.argv[1] == "variants":
+        sys.exit(variants(sys.argv[2], sys.argv[3]))
     if len(sys.argv) == 3 and sys.argv[1] == "scope":
         sys.exit(scope(sys.argv[2]))
     if len(sys.argv) == 3 and sys.argv[1] == "wide":

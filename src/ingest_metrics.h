@@ -606,6 +606,10 @@ inline ChainState dispatch_childState( const TangleLang& tl, TSNode parent, Chai
         {
             return dispatch_armState( child );
         }
+        if( tl.armsAreOwnChildren && tl.kindOf( ts_node_type( parent ) ) == TangleKind::Switch )
+        {
+            return kind == TangleKind::CaseArm ? dispatch_armState( child ) : ChainState::Structure;   // the subject, the keyword, an else arm
+        }
         if( tl.kindOf( ts_node_type( parent ) ) == TangleKind::Switch && ts_node_eq( child, fieldChild( parent, NodeField::Body ) ) )
         {
             return ChainState::SwitchBody;

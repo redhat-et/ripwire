@@ -22,6 +22,8 @@
 #        N2 dispatchSwitch: nest>=4 and deep>0 really measured; N3 pockets: deep>0), the steer pair (S) and the cross pair (X).
 #        A cell is green, not applicable, or EXPECTED-RED with the number of the coverage-plan step that closes it. An expected-red
 #        cell that turns green FAILS until its mark is flipped, so each step proves its own flips. Counts the cells it judged.
+#   (v)  VARIANTS: dispatchSwitch's arms under Go's type switch and select and Ruby's case / in score 0 with no row (premise:
+#        nest>=4 and deep>0). Red before lane 1 (no Go or Ruby switch kind was listed).
 #   (s)  SCOPE: a local declared inside an inner block closes with that block, in each language whose blocks scope: a later
 #        write and read of the same name are the outer local's, which still crosses blocks (tangle=2.0 through the cap).
 #   (w)  WIDE CONDITION: an `if` on a call of 70 arguments reads every one of them: the flag as argument 1 steers (steer=1), as it
@@ -196,6 +198,7 @@ mkrepo "$A" || { echo "fixture repo failed"; exit 2; }
 "$BIN" "$A" --metrics --top-k=10000000 --no-cache >"$TMP/am.xml" 2>/dev/null
 "$BIN" "$A" --quality-delta=HEAD~1..HEAD --quality-kinds=tangle --no-cache >"$TMP/aqd.xml" 2>/dev/null
 python3 -I "$ROOT/test/lib/tanglelangmatrix.py" matrix "$TMP/am.xml" "$TMP/aqd.xml" || fail=1
+python3 -I "$ROOT/test/lib/tanglelangmatrix.py" variants "$TMP/am.xml" "$TMP/aqd.xml" || fail=1
 python3 -I "$ROOT/test/lib/tanglelangmatrix.py" scope "$TMP/am.xml" || fail=1
 python3 -I "$ROOT/test/lib/tanglelangmatrix.py" wide "$TMP/am.xml" || fail=1
 python3 -I "$ROOT/test/lib/tanglelangmatrix.py" table "$ROOT" || fail=1

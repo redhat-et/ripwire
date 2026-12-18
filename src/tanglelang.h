@@ -92,7 +92,7 @@ struct TangleLang
     TangleKinds   stepParents;   // the statement clock: a named child of one of these is a step. Empty: the `_statement` suffix rule
     TangleKinds   scopeEnds;     // beside `blocks`, the kinds whose end closes a local declared inside
     NodeField     armField = NodeField::Consequence;   // the if's field that holds its own arm
-    bool          armsAreOwnChildren = false;          // a switch's arms are its own children, no body field (no row says so yet)
+    bool          armsAreOwnChildren = false;          // a switch's arms are its own children, no body field holds them (Go, Kotlin, Swift, Ruby, Bash)
     SteerDecl     steerDecl = SteerDecl::None;
 
     /// The role of kind `t` in this language.
@@ -131,6 +131,18 @@ inline constexpr std::string_view kPhpSwitches[]    = { "switch_statement", "mat
 inline constexpr std::string_view kDartSwitches[]   = { "switch_statement", "switch_expression" };
 inline constexpr std::string_view kKotlinSteps[]    = { "statements", "control_structure_body" };
 inline constexpr std::string_view kKotlinScopes[]   = { "statements", "class_body" };
+inline constexpr std::string_view kGoSwitches[]     = { "expression_switch_statement", "type_switch_statement", "select_statement" };
+inline constexpr std::string_view kGoArms[]         = { "expression_case", "type_case", "default_case", "communication_case" };
+inline constexpr std::string_view kKotlinWhens[]    = { "when_expression" };
+inline constexpr std::string_view kKotlinArms[]     = { "when_entry" };
+inline constexpr std::string_view kSwiftArms[]      = { "switch_entry" };
+inline constexpr std::string_view kRubySwitches[]   = { "case", "case_match" };   // bare words: the dispatch walk reads named nodes only
+inline constexpr std::string_view kRubyArms[]       = { "when", "in_clause" };
+inline constexpr std::string_view kBashArms[]       = { "case_item" };
+inline constexpr std::string_view kDartArms[]       = { "switch_statement_case", "switch_statement_default", "switch_expression_case" };
+inline constexpr std::string_view kGdMatches[]      = { "match_statement" };   // its `body` (match_body) holds the arms
+inline constexpr std::string_view kGdArms[]         = { "pattern_section" };
+inline constexpr std::string_view kPhpArms[]        = { "case_statement", "match_conditional_expression", "match_default_expression" };
 inline constexpr std::string_view kPyMatches[]      = { "match_statement" };   // its `body` block holds the arms
 inline constexpr std::string_view kPyCases[]        = { "case_clause" };
 inline constexpr std::string_view kZigIfs[]         = { "if_statement", "if_expression" };
@@ -153,20 +165,23 @@ inline constexpr std::array<TangleLang, kLangCount> kTangleLangs = { {
       .elses = tanglekinds::kElseClause, .switches = tanglekinds::kPyMatches, .arms = tanglekinds::kPyCases, .steerDecl = SteerDecl::Python },
     { .lang = Lang::TypeScript, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kStatementBlock, .ifs = tanglekinds::kIfStatement, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kSwitchStatement, .arms = tanglekinds::kJsArms, .steerDecl = SteerDecl::JsLexical },
-    { .lang = Lang::Go, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement, .steerDecl = SteerDecl::Go },
+    { .lang = Lang::Go, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement,
+      .switches = tanglekinds::kGoSwitches, .arms = tanglekinds::kGoArms, .armsAreOwnChildren = true, .steerDecl = SteerDecl::Go },
     { .lang = Lang::Rust, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfExpression, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kRustSwitches, .arms = tanglekinds::kRustArms, .steerDecl = SteerDecl::Rust },
-    { .lang = Lang::Swift, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfStatement, .switches = tanglekinds::kSwitchStatement },
+    { .lang = Lang::Swift, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfStatement, .switches = tanglekinds::kSwitchStatement,
+      .arms = tanglekinds::kSwiftArms, .armsAreOwnChildren = true },
     { .lang = Lang::ObjC, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kCompound, .ifs = tanglekinds::kIfStatement, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kSwitchStatement, .arms = tanglekinds::kCaseStatement, .steerDecl = SteerDecl::CFamily },
     { .lang = Lang::Markdown, .status = TangleStatus::Off, .gate = TangleGate::NotApplicable },
     { .lang = Lang::JavaScript, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kStatementBlock, .ifs = tanglekinds::kIfStatement, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kSwitchStatement, .arms = tanglekinds::kJsArms, .steerDecl = SteerDecl::JsLexical },
     { .lang = Lang::Bash, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kCompound, .ifs = tanglekinds::kIfStatement, .elseIfs = tanglekinds::kElifClause,
-      .elses = tanglekinds::kElseClause, .switches = tanglekinds::kCaseStatement },
+      .elses = tanglekinds::kElseClause, .switches = tanglekinds::kCaseStatement, .arms = tanglekinds::kBashArms, .armsAreOwnChildren = true },
     { .lang = Lang::Java, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement,
       .switches = tanglekinds::kJavaSwitches, .arms = tanglekinds::kJavaArms, .steerDecl = SteerDecl::Java },
-    { .lang = Lang::Ruby, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock },
+    { .lang = Lang::Ruby, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .switches = tanglekinds::kRubySwitches,
+      .arms = tanglekinds::kRubyArms, .armsAreOwnChildren = true },
     { .lang = Lang::Unknown, .status = TangleStatus::Off, .gate = TangleGate::NotApplicable },
     { .lang = Lang::Json, .status = TangleStatus::Off, .gate = TangleGate::NotApplicable },
     { .lang = Lang::CSharp, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement,
@@ -176,14 +191,17 @@ inline constexpr std::array<TangleLang, kLangCount> kTangleLangs = { {
     { .lang = Lang::Toml, .status = TangleStatus::Off, .gate = TangleGate::NotApplicable },
     { .lang = Lang::Yaml, .status = TangleStatus::Off, .gate = TangleGate::NotApplicable },
     { .lang = Lang::Php, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kCompound, .ifs = tanglekinds::kIfStatement, .elses = tanglekinds::kElseClause,
-      .switches = tanglekinds::kPhpSwitches, .arms = tanglekinds::kCaseStatement },
+      .switches = tanglekinds::kPhpSwitches, .arms = tanglekinds::kPhpArms },
     { .lang = Lang::Lua, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement,
       .stepParents = tanglekinds::kBlock, .steerDecl = SteerDecl::Lua },
     { .lang = Lang::Elixir, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock },
-    { .lang = Lang::Dart, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement, .switches = tanglekinds::kDartSwitches },
-    { .lang = Lang::Kotlin, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfExpression, .stepParents = tanglekinds::kKotlinSteps,
-      .scopeEnds = tanglekinds::kKotlinScopes, .steerDecl = SteerDecl::Kotlin },
-    { .lang = Lang::GDScript, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfStatement, .elseIfs = tanglekinds::kElifClause, .elses = tanglekinds::kElseClause },
+    { .lang = Lang::Dart, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement, .switches = tanglekinds::kDartSwitches,
+      .arms = tanglekinds::kDartArms },
+    { .lang = Lang::Kotlin, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfExpression, .switches = tanglekinds::kKotlinWhens,
+      .arms = tanglekinds::kKotlinArms, .stepParents = tanglekinds::kKotlinSteps,
+      .scopeEnds = tanglekinds::kKotlinScopes, .armsAreOwnChildren = true, .steerDecl = SteerDecl::Kotlin },
+    { .lang = Lang::GDScript, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfStatement, .elseIfs = tanglekinds::kElifClause, .elses = tanglekinds::kElseClause,
+      .switches = tanglekinds::kGdMatches, .arms = tanglekinds::kGdArms },
     { .lang = Lang::Clojure, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch },
     { .lang = Lang::Proto, .status = TangleStatus::Off, .gate = TangleGate::NotApplicable },
     { .lang = Lang::Smali, .status = TangleStatus::Off, .gate = TangleGate::NotApplicable },

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tanglelangfixtures.py OUTDIR [LANG ...] — one equivalent tangle fixture set per language (test/tanglelangcheck.sh; the 12-15
-tangle coverage audit's generator). With LANG names, only those languages (the directory names below: Cpp, Go, Php, ...; Smali too).
+tangle coverage audit's generator). With LANG names, only those languages (the directory names below: Cpp, Go, Php, ...; Smali and Variants too).
 
 Eight functions per language, the same logical shape everywhere (one statement per line):
   tangled        — POSITIVE: flag/count declared, flag rewritten, 12 step calls, then ONE top-level loop whose body nests
@@ -862,6 +862,47 @@ LANGS = {
     "Zig": Zig(),
 }
 
+# Dispatch shapes beyond each language's first switch (test/tanglelangcheck.sh arm (v)): dispatchSwitch's six arms under another
+# construct the row lists. Written to Variants/ (a directory the matrix does not read); judged by `tanglelangmatrix.py variants`.
+class GoTypeSwitch(Go):
+    def switch_head(self, s):
+        return f"switch v := any({s}).(type) {{"
+
+    def case_head(self, k):
+        return f"case T{k}:"
+
+
+class GoSelect(Go):
+    def switch_head(self, s):
+        return "select {"
+
+    def case_head(self, k):
+        return f"case <-ch{k}:"
+
+
+class RubyCaseIn(Ruby):
+    def op(self, op, emit, d, stack):
+        if op[0] == "case":
+            emit(f"in {op[1]}"); d[0] += 1; return
+        super().op(op, emit, d, stack)
+
+
+VARIANTS = {   # file: (language, function name)
+    "go_typeswitch.go": (GoTypeSwitch(), "dispatchTypeSwitch"),
+    "go_select.go": (GoSelect(), "dispatchSelect"),
+    "rb_casein.rb": (RubyCaseIn(), "dispatchCaseIn"),
+}
+
+
+def write_variants(out):
+    d = os.path.join(out, "Variants")
+    os.makedirs(d, exist_ok=True)
+    for name, (L, fn) in VARIANTS.items():
+        ops = [(op[0], fn) if op[0] == "fn" else op for op in ir_dispatch_switch()]
+        with open(os.path.join(d, name), "w") as f:
+            f.write(L.header + L.render(ops) + L.footer)
+
+
 SMALI = """.class public LT;
 .super Ljava/lang/Object;
 
@@ -876,7 +917,7 @@ SMALI = """.class public LT;
 def main():
     out = sys.argv[1]
     only = set(sys.argv[2:])
-    unknown = only - set(LANGS) - {"Smali"}
+    unknown = only - set(LANGS) - {"Smali", "Variants"}
     if unknown:
         sys.exit("tanglelangfixtures.py: unknown language(s): " + ", ".join(sorted(unknown)))
     for name, L in LANGS.items():
@@ -893,6 +934,8 @@ def main():
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, f"t.{L.ext}"), "w") as f:
             f.write(L.header + body + L.footer)
+    if not only or "Variants" in only:
+        write_variants(out)
     if only and "Smali" not in only:
         return
     d = os.path.join(out, "Smali")
