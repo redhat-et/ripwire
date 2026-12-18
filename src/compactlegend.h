@@ -1699,6 +1699,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "agent", "agent=: the agent named by the agent flag; its live-integration c rows follow the built-in checks", false, "doctor", MapHeaderRead::No, {}, "doctor" },
     { "copied", "copied=1: the PATH binary is a byte-identical copy of this one, an ok copied install", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "loaded", "loaded=/expected=: grammars whose tags query compiled / grammars compiled in; a shortfall fails the row", true, "c", MapHeaderRead::No, {}, "doctor" },   // also defines expected=
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    // Only an opt-in-grammar build prints optional= (lang.h kOptionalGrammarsDoctorAttr), so only it carries the row: a default
+    // build's legend stays byte-identical.
+    { "optional", "optional=: opt-in grammars this build compiled in, counted in expected=; a default build has none", true, "c", MapHeaderRead::No, {}, "doctor" },
+#endif
     { "dir", "dir=: the per-user cache directory scanned (RIPWIRE_CACHE_DIR, TMPDIR, XDG_CACHE_HOME, then platform temp); unwritable fails the row", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "dir_source", "dir_source=: the cache directory source (override, tmpdir, xdg or fallback)", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "cap_bytes", "cap_bytes=N: the cache eviction budget in bytes", true, "c", MapHeaderRead::No, {}, "doctor" },
