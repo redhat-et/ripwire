@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-17, lane/community-1033-073r (#1031 / #1033 @muayyad-alsadi, rebased on main 370e9c61f): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 434 -> 436 (rich 437; landing number above Zig's 434; the PR's 396, then 402 at its 12-16 rebase): a def's
+#   indexed doc field reads the comment above its attribute and decorator lines. kCacheVersion (64) and kQSnapCacheScheme
+#   unchanged. Hash 27c9ff63bb…966c577a5f.
 # 2026-12-17, lane/zig-1058-073 (#1058 @csy20, Zig STEP 1 for #166, rebased onto main 24e1fcbc8): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 408 -> 434 (rich 435; the PR's 400, a placeholder
 #   above main's 398 then) with their history comments; an EXTRACTION change (.zig files indexed via Lang::Zig,
