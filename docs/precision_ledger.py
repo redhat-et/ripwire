@@ -48,7 +48,7 @@ LANG_CODES = {'Cpp': 'cpp', 'Python': 'py', 'TypeScript': 'ts', 'Go': 'go', 'Rus
               'ObjC': 'objc', 'Markdown': 'md', 'JavaScript': 'js', 'Bash': 'sh', 'Java': 'java', 'Ruby': 'rb',
               'Unknown': None, 'Json': 'json', 'CSharp': 'cs', 'C': 'c', 'Toml': 'toml', 'Yaml': 'yml', 'Php': 'php',
               'Lua': 'lua', 'Elixir': 'ex', 'Dart': 'dart', 'Kotlin': 'kt', 'GDScript': 'gd', 'Clojure': 'clj',
-              'Proto': 'proto', 'Smali': 'smali'}
+              'Proto': 'proto', 'Smali': 'smali', 'Zig': 'zig'}
 DATA_LANGS = {'md', 'json', 'toml', 'proto'}
 ANY_LANG = {'any', 'none'}          # a lang-free row: a churn row, or a class / directory coupling row
 
