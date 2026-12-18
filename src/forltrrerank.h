@@ -119,7 +119,7 @@ inline LtrTable ltrTable()
     }
     else if( rows.set )
     {
-        rw::emitTo( stderr, "ripwire: RIPWIRE_LTR_ROWS is {:?}, not a whole number of head rows in 1-{} — learned rerank OFF\n", rows.text, kLtrMaxRerankRows );
+        rw::emitTo( stderr, "ripwire: RIPWIRE_LTR_ROWS is \"{}\", not a whole number of head rows in 1-{} — learned rerank OFF\n", rows.text, kLtrMaxRerankRows );
         DISCLOSE( t, LtrTable::DisclosureWhy::RowsUnusable, "RIPWIRE_LTR_ROWS: out of range or malformed; the learned rerank is off and the note names it" );
     }
     return t;
