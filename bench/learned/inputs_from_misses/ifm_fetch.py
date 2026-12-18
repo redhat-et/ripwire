@@ -23,7 +23,7 @@ def main():
             t0 = time.time(); lb = s.startswith( "lb_" )
             try:
                 d = os.path.join( local, i["repo"].replace( "/", "__" ) ) if lb else fetch_repo( work, i["repo"], i["base_commit"] )
-                texts = { p: git( d, "show", f"{i['base_commit']}:{p}", check=False ).decode( "utf-8", "replace" )[:400000] for p in dict.fromkeys( k[0] for k in i["key"] ) }
+                texts = { p: git( d, "show", f"{i['base_commit']}:{p}" ).decode( "utf-8", "replace" )[:400000] for p in dict.fromkeys( k[0] for k in i["key"] ) }   # checked: a failed read is an .err, not an empty body
                 with gzip.open( out + ".tmp", "wt" ) as fh: json.dump( texts, fh )
                 os.replace( out + ".tmp", out ); print( f"{s} {n} {i['iid']} ok {len( texts )} files {time.time() - t0:.1f}s", flush=True )
             except Exception as e:

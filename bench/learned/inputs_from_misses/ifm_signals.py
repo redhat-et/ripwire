@@ -23,7 +23,7 @@ WORD = re.compile( r"[A-Za-z0-9_]+" )
 CAMEL = re.compile( r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+" )
 BREAK = re.compile( r"\n|[.,;:!?)\]}\"]\s|\s[(\[{\"]" )
 COMMENT = re.compile( r"<!--.*?-->", re.S )
-UNCHECKED = re.compile( r"^\s*[-*]\s*\[\s\].*$", re.M )
+UNCHECKED = re.compile( r"^[^\S\n]*[-*][^\S\n]*\[[^\S\n]\].*$", re.M )   # line-local, as src/stage2title.h isUntickedBox
 URL = re.compile( r"https?://\S+" )
 LOGLINE = re.compile( r"^\s*(at |File \"|Traceback|Caused by|\d{4}-\d\d-\d\d|\d\d:\d\d:\d\d|\[\d|#\d+\s|[A-Za-z_.]+(Error|Exception)\b|[\w./\\-]+:\d+|[{}\[\]\"|>])" )
 PLAT = { "windows": "win", "win32": "win", "win64": "win", "msvc": "win", "mingw": "win", "winapi": "win", "win": "win",

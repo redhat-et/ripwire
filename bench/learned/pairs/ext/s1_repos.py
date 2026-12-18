@@ -97,7 +97,7 @@ def pypi_map( out_dir, pkgs ):
             with wl:
                 fh.write( json.dumps( r ) + "\n" ); fh.flush(); have[r["pkg"]] = r; n[0] += 1
                 if n[0] % 500 == 0:
-                    C.wait_disk(); C.log( f"# pypi {n[0]}/{len( todo )}" )
+                    C.wait_disk( out_dir ); C.log( f"# pypi {n[0]}/{len( todo )}" )
     return have
 
 REPO_FIELDS = "nameWithOwner isFork isArchived languages(first:10, orderBy:{field:SIZE, direction:DESC}) { totalSize edges { size node { name } } }"
@@ -147,7 +147,7 @@ def eval_repos():
 def main():
     o, a = C.opts( sys.argv[1:] )
     out_dir = a[0]; os.makedirs( out_dir, exist_ok=True ); top = int( o.get( "top", "11000" ) )
-    C.wait_disk()
+    C.wait_disk( out_dir )   # the filesystem this job writes to, not the one holding the scripts
     pkgs = top_packages( out_dir, top )
     C.log( f"# top packages: {len( pkgs )}" )
     pm = pypi_map( out_dir, pkgs )

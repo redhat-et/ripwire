@@ -23,8 +23,10 @@ MIN_FREE_GIB = 14.0
 FNK = { "fn", "method" }
 os.makedirs( OUT, exist_ok=True )
 
-def free_gib():
-    return shutil.disk_usage( "/" ).free / 2**30
+def free_gib():   # the filesystem that receives checkouts and indexes (WORK, or its nearest existing parent), not "/"
+    p = os.path.abspath( WORK )
+    while not os.path.exists( p ) and os.path.dirname( p ) != p: p = os.path.dirname( p )
+    return shutil.disk_usage( p ).free / 2**30
 def sh( args, cwd=None, env=None, timeout=3600 ):
     return subprocess.run( args, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout )
 def du_bytes( p ):
@@ -181,7 +183,7 @@ def ensure_checkout( org, repo, sha, wdir ):
 
 def do_instance( inst, wdir, tmp ):
     iid = inst["instance_id"]
-    env0 = dict( os.environ, TMPDIR=tmp + "/" )
+    env0 = { k: v for k, v in os.environ.items() if not k.startswith( "RIPWIRE_" ) }; env0["TMPDIR"] = tmp + "/"   # no inherited ranking override: each arm sets its own
     envA = dict( env0, RIPWIRE_LTR="0", RIPWIRE_STAGE2="0" ); envB = dict( env0, RIPWIRE_STAGE2="0" ); envC = dict( env0 )
     for k in ( "RIPWIRE_LTR", "RIPWIRE_STAGE2", "RIPWIRE_GIVEN_LEARNED", "RIPWIRE_STAGE2_MODEL", "RIPWIRE_GIVEN_FEATURES" ): envC.pop( k, None )
     envC2 = dict( envC )

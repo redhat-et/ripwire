@@ -20,7 +20,7 @@ REPOS = os.path.join( LP.DEV, "frozen", "repos", "" )
 BIN, IDS, OUT = os.path.abspath( sys.argv[1] ), sys.argv[2], sys.argv[3].rstrip( "/" ) + "/"
 JOBS = min( 3, int( sys.argv[4] ) if len( sys.argv ) > 4 else 3 )
 MIN_FREE_GB = float( os.environ.get( "EVAL_MIN_FREE_GB", "12" ) )
-SCR = H + "_scratch/"
+SCR = H + f"_scratch/{os.getpid()}/"   # per invocation: two dumps never share (or remove) each other's clones
 FEAT = OUT + "feat/"
 os.makedirs( FEAT, exist_ok=True ); os.makedirs( SCR, exist_ok=True )
 row_by = { r["instance_id"]: r for r in json.load( open( ROWS ) ) }
@@ -96,6 +96,7 @@ def do_repo( job ):
                         anchors=[], wall=dict( index=tidx, plain=tw ) )
             for n, ( a, kinds ) in enumerate( anchors( iid, P ).items() ):
                 ff = FEAT + iid.replace( "/", "__" ) + f"__{n}.tsv"
+                if os.path.exists( ff ): os.unlink( ff )   # an interrupted attempt's dump must not be credited to this call
                 env = dict( base_env, RIPWIRE_GIVEN_FEATURES=ff )
                 rg, tg = run_for( dst, blob, q, env, given=sel_of( *a ), topk="60" )
                 res["anchors"].append( dict( path=a[0], canon=a[1], sel=sel_of( *a ), kinds=kinds, feat=os.path.basename( ff ) if os.path.exists( ff ) else None,
@@ -115,18 +116,27 @@ order = sorted( by_repo, key=lambda r: ( -len( by_repo[r] ), r ) ); t0 = time.ti
 print( f"# {len( ids )} instances (>= 2 gold fns), {len( order )} repos, {JOBS} workers, free {free_gb():.1f} GiB, bin {BIN}", file=sys.stderr, flush=True )
 Qr = queue.Queue()
 for r in order: Qr.put( r )
-fails = []; lock = threading.Lock()
+fails = []; repo_fails = []; lock = threading.Lock()
 def worker( w ):
     while True:
         try: r = Qr.get_nowait()
         except queue.Empty: return
-        repo, done, err = do_repo( ( r, by_repo[r], w ) )
+        try:
+            repo, done, err = do_repo( ( r, by_repo[r], w ) )
+        except Exception as e:                # e.g. a checkout timeout before the per-instance try: the repo did not finish
+            repo, done, err = r, -1, f"worker raised {e!r}"[:600]
         print( f"# [{repo}] {done} done {'FAIL ' + err[:300] if err else ''} ({time.time() - t0:.0f}s)", file=sys.stderr, flush=True )
         if err:
             with lock: fails.append( ( repo, err ) )
+            if done < 0:
+                with lock: repo_fails.append( repo )
 th = [ threading.Thread( target=worker, args=( w, ) ) for w in range( JOBS ) ]
 for t in th: t.start()
 for t in th: t.join()
 shutil.rmtree( SCR, ignore_errors=True )
+try: os.rmdir( H + "_scratch" )
+except OSError: pass
 print( f"# finished in {time.time() - t0:.0f}s; {len( fails )} repos with failures", file=sys.stderr )
 for r, e in fails: print( f"#   {r}: {e[:600]}", file=sys.stderr )
+if repo_fails:   # a repo that never finished (clone failure, a raised worker): the dump is partial; completed instance files stay for a retry
+    sys.exit( f"given_dump_run.py: {len( repo_fails )} repo(s) did not finish; rerun to resume" )

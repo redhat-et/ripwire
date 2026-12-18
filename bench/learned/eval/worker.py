@@ -56,9 +56,13 @@ CARRY = not os.environ.get( "EVAL_NO_CARRY" )
 def head12( path ):
     with open( path, "rb" ) as fh: return fh.read( 12 )
 
+SAVE_SKIPPED = [ 0 ]   # blobs the disk guard did not save (each may be dropped from the work dir before the next save)
 def save_indexes():
     if not INDEX_SAVE: return
-    if LP.free_bytes( INDEX_SAVE ) < float( os.environ.get( "EVAL_SAVE_MIN_FREE_GB", "9.5" ) ) * 2**30: return   # disk guard: stop growing the saved set
+    if LP.free_bytes( INDEX_SAVE ) < float( os.environ.get( "EVAL_SAVE_MIN_FREE_GB", "9.5" ) ) * 2**30:   # disk guard: stop growing the saved set
+        n = sum( 1 for _ in ( work / "indexes" ).glob( "*.rich.ripwirecache" ) )
+        if n: SAVE_SKIPPED[0] += n; print( f"# save skipped by the disk guard: {n} blob(s) not saved to {INDEX_SAVE}", file=sys.stderr )
+        return
     os.makedirs( INDEX_SAVE, exist_ok=True )
     for f in ( work / "indexes" ).glob( "*.rich.ripwirecache" ):
         tmp = os.path.join( INDEX_SAVE, f".{f.name}.{os.getpid()}.tmp" )
@@ -125,8 +129,19 @@ S2FEAT = os.environ.get( "EVAL_S2FEAT" )   # records only: a directory; each ins
 S2MODELS = json.load( open( os.environ["EVAL_S2MODELS"] ) ) if os.environ.get( "EVAL_S2MODELS" ) else None
 # a GLOBAL RIPWIRE_STAGE2_MODEL (one table for every instance) is captured here and restored after each call; it used to be
 # popped after the first call, so every later call silently ran the hand blend (12-16: runs/lb_q*_learn were hand-blend runs)
-S2GLOBAL = os.environ.get( "RIPWIRE_STAGE2_MODEL" )
+# (S2ENV0 below). The caller's own RIPWIRE_STAGE2_DUMP / RIPWIRE_STAGE2_FEATURES are restored the same way: popping them would drop
+# them for every later call, e.g. the scoring --for after the harness's universe --query.
+S2ENV0 = { k: os.environ.get( k ) for k in ( "RIPWIRE_STAGE2_DUMP", "RIPWIRE_STAGE2_FEATURES", "RIPWIRE_STAGE2_MODEL" ) }
+def _restore_s2env():
+    for k, v in S2ENV0.items():
+        if v is None: os.environ.pop( k, None )
+        else: os.environ[k] = v
 def run_ctx( repo_path, flags, timeout=600 ):
+    try:
+        return _run_ctx_rec( repo_path, flags, timeout )
+    finally:
+        _restore_s2env()
+def _run_ctx_rec( repo_path, flags, timeout ):
     isfor = any( f.startswith( "--for=" ) for f in flags ) and SC.CUR["id"]
     if S2DUMP and isfor:
         os.environ["RIPWIRE_STAGE2_DUMP"] = os.path.join( S2DUMP, SC.CUR["id"].replace( "/", "__" ) + ".tsv" )
@@ -135,13 +150,19 @@ def run_ctx( repo_path, flags, timeout=600 ):
     if S2MODELS is not None and isfor and SC.CUR["id"] in S2MODELS:   # an instance with no dump never reached stage 2: no model
         os.environ["RIPWIRE_STAGE2_MODEL"] = S2MODELS[SC.CUR["id"]]
     out = _run_ctx( repo_path, flags, timeout )
-    os.environ.pop( "RIPWIRE_STAGE2_DUMP", None )
+    os.environ.pop( "RIPWIRE_STAGE2_DUMP", None )       # the deep call below writes no dump (the model stays active for it)
     os.environ.pop( "RIPWIRE_STAGE2_FEATURES", None )
     if any( f.startswith( "--for=" ) for f in flags ) and "--format=candidates" in flags and "--top-k=200" in flags and SC.CUR["id"]:
         iid = SC.CUR["id"]
         deep_flags = [ ( "--top-k=1000000000" if f == "--top-k=200" else f ) for f in flags ]
         xml, wall, rc = _run_ctx( repo_path, deep_flags, timeout )
-        root = ET.fromstring( xml )
+        try:
+            root = ET.fromstring( xml ) if rc == 0 else None
+        except ET.ParseError:
+            root = None
+        if root is None:   # the deep record failed: no ext entry for this instance (never an empty ranking); the scored result stands
+            print( f"# DEEP RECORD FAIL {iid}: rc={rc}; no ext entry written", file=sys.stderr )
+            return out
         base = os.path.realpath( repo_path ); rows = []
         for c in root.findall( "cand" ):
             raw = c.attrib.get( "p", "" )
@@ -157,8 +178,6 @@ def run_ctx( repo_path, flags, timeout=600 ):
         keepf = set( top_files ) | { R.norm_path( g[0] ) for g in gold }
         keep = [ [ i, r["path"], r["name"], r["canon"], r["k"], r["s"], r["l"] ] for i, r in enumerate( rows ) if i < 300 or r["path"] in keepf ]
         EXT[iid] = dict( attrs=dict( root.attrib ), n=len( rows ), gold_deep_ranks=granks, rows=keep, deep_wall=round( wall, 4 ) )
-    if S2GLOBAL is not None: os.environ["RIPWIRE_STAGE2_MODEL"] = S2GLOBAL
-    else: os.environ.pop( "RIPWIRE_STAGE2_MODEL", None )
     return out
 R.run_ctx = run_ctx
 
@@ -177,7 +196,7 @@ if os.environ.get( "EVAL_INDEX_ONLY" ):
         if rc != 0 or not blob.exists(): raise SystemExit( f"{r['instance_id']}: INDEX FAIL rc={rc}" )
         n += 1
     save_indexes()
-    json.dump( dict( indexed=n ), open( out_json, "w" ) ); json.dump( {}, open( side_json, "w" ) )
+    json.dump( dict( indexed=n, save_skipped=SAVE_SKIPPED[0] ), open( out_json, "w" ) ); json.dump( {}, open( side_json, "w" ) )
     sys.exit( 0 )
 
 sys.argv = [ "run_locbench.py", "--n", os.environ.get( "EVAL_N", "560" ), "--arms", "for", "--work-dir", str( work ), "--json-out", out_json, "--verbose" ]

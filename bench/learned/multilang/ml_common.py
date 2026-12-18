@@ -97,13 +97,15 @@ def title_rule( binary ):
         return False
     return r.returncode == 0 and "THE FIRST LINE IS THE TITLE" in r.stdout
 
-def query_of( ps, chars ):
+def query_of( ps, chars, titled=None ):
     """run_locbench.py's query, then the first CHARS characters. With TITLED (a binary with the title rule): the first line (the title)
     and the rest, each whitespace-collapsed, joined by one newline; the binary reads that newline as a space (docs/COMMANDS.md --for),
-    so every ranker sees the one-line query and only stage 2's title_cover reads the title. Otherwise the one-line query."""
+    so every ranker sees the one-line query and only stage 2's title_cover reads the title. Otherwise the one-line query.
+    titled: override TITLED for a second binary with a different rule."""
     title, _, body = ps.partition( "\n" )
     title, body = " ".join( title.split() ), " ".join( body.split() )
-    return ( title + "\n" + body if TITLED and title and body else " ".join( ps.split() ) )[:chars]
+    t = TITLED if titled is None else titled
+    return ( title + "\n" + body if t and title and body else " ".join( ps.split() ) )[:chars]
 
 def lang_dir( lang ):
     d = os.path.join( ROOT, lang ); os.makedirs( d, exist_ok=True ); return d
@@ -111,6 +113,21 @@ def lang_dir( lang ):
 def sha_file( p ):
     with open( p, "rb" ) as fh:
         return hashlib.file_digest( fh, "sha256" ).hexdigest()
+
+def heal_tail( p ):
+    """drop an interrupted last record (no closing newline) so the next append starts on a line of its own; call before appending"""
+    if not os.path.exists( p ): return
+    with open( p, "rb+" ) as fh:
+        size = fh.seek( 0, os.SEEK_END )
+        if size == 0: return
+        fh.seek( size - 1 )
+        if fh.read( 1 ) == b"\n": return
+        back = min( size, 1 << 20 )
+        while True:                                   # find the last newline, reading backwards in growing windows
+            fh.seek( size - back ); nl = fh.read( back ).rfind( b"\n" )
+            if nl >= 0 or back == size: break
+            back = min( size, back * 2 )
+        fh.truncate( size - back + nl + 1 if nl >= 0 else 0 )
 
 def jsonl( p ):
     if not os.path.exists( p ): return []

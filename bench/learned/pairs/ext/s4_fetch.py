@@ -41,16 +41,7 @@ def blobs( repo, rev, paths ):
 
 def matches( src, hl, side ):
     # side "old": ' ' and '-' lines must equal src at the -a positions; side "new": ' ' and '+' lines at the +c positions
-    lines = src.split( "\n" ); pos = 0
-    for line in hl:
-        m = GOLD.HUNK.match( line )
-        if m:
-            pos = int( m.group( 1 if side == "old" else 3 ) ) - 1; continue
-        if line.startswith( "\\" ) or line.startswith( "+" if side == "old" else "-" ): continue
-        body = line[1:] if line[:1] in ( " ", "-", "+" ) else line
-        if pos >= len( lines ) or lines[pos].rstrip( "\r" ) != body.rstrip( "\r" ): return False
-        pos += 1
-    return True
+    return GOLD.side_matches( src, hl, side )
 
 def reverse_hunks( hl ):
     out = []

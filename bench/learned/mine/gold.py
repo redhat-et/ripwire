@@ -10,19 +10,37 @@ HUNK = re.compile( r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@' )
 
 def split_patch( patch ):
     # -> {path: (old_path, new_path, [hunk lines...])} for modified/added/deleted files
-    out, cur = {}, None
+    # Header state is tracked apart from the new path: a deleted file (+++ /dev/null) keeps its removed lines, and once a hunk has
+    # started a `--- ` line is removed content (e.g. a removed `-- option` line), not a file header; `diff --git` ends the file.
+    out, cur, have_new, in_hunk = {}, None, False, False
     for line in patch.splitlines():
         if line.startswith( "diff --git " ):
-            cur = None; continue
-        if line.startswith( "--- " ):
+            cur = None; have_new = in_hunk = False; continue
+        if line.startswith( "--- " ) and not in_hunk:
             old = line[4:].strip(); old = None if old == "/dev/null" else re.sub( r'^a/', "", old )
-            cur = [ old, None, [] ]; continue
-        if line.startswith( "+++ " ) and cur is not None and cur[1] is None:
+            cur = [ old, None, [] ]; have_new = False; continue
+        if line.startswith( "+++ " ) and cur is not None and not have_new:
             new = line[4:].strip(); new = None if new == "/dev/null" else re.sub( r'^b/', "", new )
-            cur[1] = new; out[new or cur[0]] = cur; continue
-        if cur is not None and cur[1] is not None or ( cur is not None and line.startswith( "@@" ) ):
+            cur[1] = new; have_new = True; out[new or cur[0]] = cur; continue
+        if cur is not None and have_new:
+            if line.startswith( "@@" ): in_hunk = True
             cur[2].append( line )
     return out
+
+def side_matches( src, hunk_lines, side="old" ):
+    # side "old": every ' ' and '-' line equals SRC at its -a position (the base the diff was taken against);
+    # side "new": every ' ' and '+' line at its +c position. One implementation for mine.applies, s4_fetch and fetch_pairs.
+    lines = ( src or "" ).split( "\n" ); pos = 0
+    for line in hunk_lines:
+        m = HUNK.match( line )
+        if m: pos = int( m.group( 1 if side == "old" else 3 ) ) - 1; continue
+        if line.startswith( "\\" ) or line.startswith( "+" if side == "old" else "-" ): continue
+        body = line[1:] if line[:1] in ( " ", "-", "+" ) else line
+        if pos < 0 or pos >= len( lines ) or lines[pos].rstrip( "\r" ) != body.rstrip( "\r" ): return False
+        pos += 1
+    return True
+
+def old_side_matches( src, hunk_lines ): return side_matches( src, hunk_lines, "old" )
 
 def touched_old_lines( hunk_lines, mode ):
     # old-file line numbers that are removed, plus insertion points (the old line BEFORE which '+' lines go)

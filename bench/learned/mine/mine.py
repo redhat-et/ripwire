@@ -141,15 +141,7 @@ def applies( d, base, patch ):
     for path, ( oldp, newp, hl ) in GOLD.split_patch( patch ).items():
         if not oldp: continue
         src = show( d, base, oldp )
-        if src is None: return False
-        old = src.split( "\n" ); pos = 0
-        for line in hl:
-            m = GOLD.HUNK.match( line )
-            if m: pos = int( m.group( 1 ) ) - 1; continue
-            if line.startswith( "+" ) or line.startswith( "\\" ): continue
-            body = line[1:] if line[:1] in ( " ", "-" ) else line
-            if pos >= len( old ) or old[pos].rstrip( "\r" ) != body.rstrip( "\r" ): return False
-            pos += 1
+        if src is None or not GOLD.side_matches( src, hl, "old" ): return False
     return True
 
 def code_patch( diff ):

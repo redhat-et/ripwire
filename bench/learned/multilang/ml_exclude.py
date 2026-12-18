@@ -30,6 +30,8 @@ def main():
                 b = os.path.basename( e["path"] )
                 if b.endswith( "_dataset.jsonl" ):
                     org, _, name = b[: -len( "_dataset.jsonl" )].partition( "__" ); rs.add( f"{org}/{name}".lower() )
+        if not rs:   # a missing or wrong directory must not write a union without Multi-SWE-bench: the previous files stay
+            raise SystemExit( f"ml_exclude.py: --multiswe={o['multiswe']} yields no repositories (no tree_*.json with *_dataset.jsonl paths)" )
         union |= rs; src["multi-swe-bench"] = dict( kind="hf trees, revision 56ff018c04a38e27ada1e9d0a6d5839a51f88f0d", repos=len( rs ) )
     if o.get( "names-dir" ):
         rs = { "*/" + d.lower() for d in os.listdir( o["names-dir"] ) if os.path.isdir( os.path.join( o["names-dir"], d ) ) }

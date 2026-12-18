@@ -49,5 +49,8 @@ if __name__ == "__main__":
         assert os.environ.get( "IFM_DEVB_READ" ) == "1", "the dev-B read needs IFM_DEVB_READ=1"
         T = frozen( md ); D.EXT_CUT = 3000
         I = [ SC.compact( i ) for i in D.load( [ "lb_devB" ], "devB", out=os.environ["IFM_REDUMP_DEVB"] ) ]
+        if len( I ) < 1400:   # INPUTS_FROM_MISSES.md section 9: the read runs on at least 1,400 successful dumps; below that it is "not run"
+            json.dump( dict( n=len( I ), res="not run: fewer than 1,400 successful dev-B dumps" ), open( sys.argv[3], "w" ), indent=1 )
+            sys.exit( f"dev-B read NOT RUN: {len( I )} successful dumps < 1,400 (the registered threshold)" )
         I = [ i for i in I if i["ngold"] ]
         json.dump( dict( n=len( I ), res=replay( I, T, "Loc-Bench dev-B, the pre-registered read" ) ), open( sys.argv[3], "w" ), indent=1 )

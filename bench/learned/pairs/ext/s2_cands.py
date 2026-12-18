@@ -80,7 +80,7 @@ def main():
     t0 = time.time(); tot_kept = 0; failed = []
     queue = [ ( r, 1 ) for r in todo ]
     for n, ( repo, attempt ) in enumerate( queue, 1 ):
-        C.wait_disk()
+        C.wait_disk( out_dir )
         kept, scanned, pages, note = scan_repo( repo, max_pages )
         if note.startswith( "search failed" ):
             if attempt == 1: queue.append( ( repo, 2 ) )       # one more try at the end of this run
@@ -94,6 +94,8 @@ def main():
         C.log( f"# [{n}/{len( queue )}] {repo}: scanned {scanned} in {pages} pages, kept {len( kept )} {note}; run total {tot_kept}; "
                f"gql calls {C.GQL_CALLS[0]}; {time.time() - t0:.0f}s" )
     C.log( f"# done: {len( todo )} repos, kept {tot_kept}, gql calls {C.GQL_CALLS[0]}; still failing after 2 tries: {len( failed )} {failed[:20]}" )
+    if failed:   # unfinished scans: a nonzero exit keeps run_ext.sh from caching this stage as done; the next run retries only these
+        sys.exit( 2 )
 
 if __name__ == "__main__":
     main()

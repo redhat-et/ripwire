@@ -64,6 +64,7 @@ def main():
     for c in M.jsonl( os.path.join( d, "cands.jsonl" ) ):
         if c["repo"] in good: by.setdefault( c["repo"], {} )[str( c["pr"] )] = c
     out = os.path.join( d, "pairs.jsonl" )
+    M.heal_tail( out )   # an interrupted last record must not glue onto the next append
     prev = M.jsonl( out )
     done = { ( r["repo"], str( r["pr"] ) ) for r in prev }
     nok = {}

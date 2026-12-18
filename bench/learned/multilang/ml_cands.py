@@ -22,16 +22,17 @@ def main():
     keep_repos = int( o.get( "keep-repos", "60" ) ); min_cands = int( o.get( "min-cands", "6" ) ); max_pages = int( o.get( "max-pages", "4" ) )
     repos = [ r["repo"] for r in json.load( open( os.path.join( d, "repos.json" ) ) )["repos"] ]
     donef = os.path.join( d, "repos_done.jsonl" )
+    M.heal_tail( donef ); M.heal_tail( os.path.join( d, "cands.jsonl" ) )   # an interrupted last record must not glue onto the next append
     done = { r["repo"]: r for r in M.jsonl( donef ) }
     good = sum( 1 for r in done.values() if r["n"] >= min_cands )
     C.log( f"# {lang}: {len( repos )} repos listed, {len( done )} scanned, {good} with >= {min_cands} candidates" )
-    t0 = time.time()
+    t0 = time.time(); failed = []
     for repo in repos:
         if good >= keep_repos: break
         if repo in done: continue
         kept, scanned, pages, note = S2.scan_repo( repo, max_pages )
         if note.startswith( "search failed" ):
-            C.log( f"# {repo}: {note}; skipped this run" ); continue
+            C.log( f"# {repo}: {note}; skipped this run" ); failed.append( repo ); continue
         short = sum( 1 for c in kept if len( M.problem_statement( c["issues"][0]["title"], c["issues"][0]["body"] ).strip() ) < MIN_ISSUE )
         kept = [ c for c in kept if len( M.problem_statement( c["issues"][0]["title"], c["issues"][0]["body"] ).strip() ) >= MIN_ISSUE ]
         with open( os.path.join( d, "cands.jsonl" ), "a" ) as fh:
@@ -43,6 +44,9 @@ def main():
         C.log( f"# {lang} {repo}: scanned {scanned} in {pages} pages, kept {len( kept )} (short issue {short}) {note}; "
                f"good repos {good}/{keep_repos}; gql {C.GQL_CALLS[0]}; {time.time() - t0:.0f}s" )
     C.log( f"# {lang} done: {len( done )} repos scanned, {good} with >= {min_cands} candidates" )
+    if failed and good < keep_repos:   # unfinished: a nonzero exit keeps ml_run.sh from caching this stage as done
+        C.log( f"# {lang}: {len( failed )} repo search(es) failed and the target of {keep_repos} good repos is not met; rerun to retry" )
+        sys.exit( 2 )
 
 if __name__ == "__main__":
     main()

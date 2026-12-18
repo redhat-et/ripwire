@@ -13,8 +13,12 @@ import ifm_signals as S
 CAND_ROWS = 200   # ifm_screen.compact: the first 200 first-pass rows, plus the block rows
 
 def scope_of( path, name, cid ):
-    """the scope the binary's Symbol holds, read back from a printed canonical id `path::scope::name` ('' for a bare id)"""
-    return cid[len( path ) + 2 : len( cid ) - len( name ) - 2] if cid.startswith( path + "::" ) and cid.endswith( "::" + name ) else ""
+    """the scope the binary's Symbol holds, read back from a printed canonical id `path::scope::name` ('' for a bare id). An id that
+    names ANOTHER file (a duplicate definition: same scope and name elsewhere) still carries the scope between its path and name."""
+    if cid.startswith( path + "::" ) and cid.endswith( "::" + name ): return cid[len( path ) + 2 : len( cid ) - len( name ) - 2]
+    if not cid.endswith( "::" + name ): return ""
+    inner = cid[: len( cid ) - len( name ) - 2]
+    return inner.split( "::", 1 )[1] if "::" in inner else ""
 
 def bag( path, scope, name ):
     q = name if not scope else scope + "." + name

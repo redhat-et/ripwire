@@ -53,10 +53,18 @@ N = len( rows )
 json.dump( rows, open( os.path.join( FROZEN, "ds", "rows_dev_mined.json" ), "w" ) )
 # the harness's fetch_rows() reads its offline cache as rows_czlll__Loc-Bench_V1_test_<EVAL_N>.json: alias the same file under that name
 alias = os.path.join( FROZEN, "ds", f"rows_czlll__Loc-Bench_V1_test_{N}.json" )
-if not os.path.lexists( alias ): os.symlink( "rows_dev_mined.json", alias )
+def link( target, pth ):
+    """make pth a symlink to target: a stale generated link (e.g. LEARNED_REPOS changed since the last build) is replaced; anything
+    that is not a symlink is refused rather than trusted"""
+    if os.path.islink( pth ):
+        if os.readlink( pth ) == target: return
+        os.unlink( pth )
+    elif os.path.lexists( pth ):
+        raise SystemExit( f"build_rows.py: {pth} exists and is not a symlink to {target}; move it away and rerun" )
+    os.symlink( target, pth )
+link( "rows_dev_mined.json", alias )
 for name, target in ( ( "datasets", "ds" ), ( "repos", REPOS_SRC ) ):
-    pth = os.path.join( FROZEN, name )
-    if not os.path.lexists( pth ): os.symlink( target, pth )
+    link( target, os.path.join( FROZEN, name ) )
 out = {}
 for h in "AB":
     allh = [ i for i in ids if half( i ) == h ]

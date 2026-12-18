@@ -27,7 +27,8 @@ def main():
     for page in range( 1, pages + 1 ):
         txt = C.rest( [ "-X", "GET", "search/repositories", "-f", f"q={q}", "-f", "sort=stars", "-f", "order=desc", "-f", "per_page=100", "-f", f"page={page}" ] )
         time.sleep( 2.5 )                                   # search API: 30 requests / minute
-        if txt is None: C.log( f"# {lang}: search page {page} failed" ); break
+        if txt is None:                                     # never commit a failed or partial search: the previous snapshot stays
+            C.log( f"# {lang}: search page {page} failed; repos.json not written" ); sys.exit( 2 )
         items = json.loads( txt ).get( "items" ) or []
         for it in items:
             repo = it["full_name"]

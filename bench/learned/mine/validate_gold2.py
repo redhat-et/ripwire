@@ -24,4 +24,6 @@ for r in rows:
 for k in sorted( res ): print( k, res[k] )
 best = max( V, key=lambda k: res[k] ); print( "BEST", best )
 for m in mism[best][:30]: print( " ", m )
-json.dump( mism, open( "/private/tmp/claude-501/s/800261756877/scratchpad/gold_mism.json", "w" ) )
+out = sys.argv[1] if len( sys.argv ) > 1 else os.path.join( LP.ROOT, "gold_mism.json" )   # validate_gold2.py [MISMATCH_OUT.json]
+os.makedirs( os.path.dirname( os.path.abspath( out ) ), exist_ok=True )
+json.dump( mism, open( out, "w" ) ); print( "mismatches written to", out )

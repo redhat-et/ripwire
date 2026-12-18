@@ -31,6 +31,7 @@ sh = SG.sh
 
 TOPK_DEEP = "1000000000"
 MAX_GOLD = 20
+GTITLED = False   # the --given binary's title rule (main() probes it; M.TITLED is the --bin binary's)
 
 def free_gib(): return shutil.disk_usage( "/" ).free / 2**30
 def du_bytes( p ):
@@ -254,6 +255,7 @@ def do_pair( pr, wdir, tmp, feat, S2BIN, GBIN ):
     res.update( gold=[ list( g ) for g in gold ], gold_spans=[ list( g ) for g in spans ], edit_functions=gold_keys,
                 gold_files=sorted( { g[0] for g in gold } ), changed_files=sorted( ch ), gold_stat=gstat, n_gold=len( spans ), n_gold_keys=len( gold_keys ),
                 gold_defs_window="all" )         # absent on dumps written before --defs ran with --limit (they read the 16-row default)
+    if gstat.get( "defs_lookup_failed" ): return dict( res, status=f"skip:--defs lookup failed for {gstat['defs_lookup_failed']} selector(s)" )   # gold would be incomplete
     if not spans: return dict( res, status="skip:no edited function" )
     if len( spans ) > MAX_GOLD: return dict( res, status=f"skip:> {MAX_GOLD} edited functions" )
     envA = dict( env0, RIPWIRE_LTR="0", RIPWIRE_STAGE2="0" ); envB = dict( env0, RIPWIRE_STAGE2="0" ); envC = dict( env0 )
@@ -280,7 +282,8 @@ def do_pair( pr, wdir, tmp, feat, S2BIN, GBIN ):
                           wall=dict( A=round( wA, 3 ), B=round( wB, 3 ), C=round( wC, 3 ), D=round( wD, 3 ) ) )
     res["runs"] = runs
     if len( gold_keys ) >= 2:
-        res["given"] = do_given( wdir, tmp, feat, GBIN, iid, qf, set( gold_keys ), res["gold_files"], env0 )
+        qg = qf if GTITLED == M.TITLED else M.query_of( ps, 10**9, titled=GTITLED )   # the --given binary's own title rule
+        res["given"] = do_given( wdir, tmp, feat, GBIN, iid, qg, set( gold_keys ), res["gold_files"], env0 )
     if os.path.exists( blob ): os.unlink( blob )
     return dict( res, status="ok" )
 
@@ -314,8 +317,10 @@ def claim( lang, repo, cd=None ):
     cd = cd or os.path.join( M.ROOT, "work", "claims" ); os.makedirs( cd, exist_ok=True )
     f = os.path.join( cd, f"{lang}__{repo.replace( '/', '__' )}" )
     for _ in range( 2 ):
+        tmpf = f"{f}.{os.getpid()}.tmp"                  # the pid is written first, then linked in place: a claim is never seen empty
+        with open( tmpf, "w" ) as fh: fh.write( str( os.getpid() ) )
         try:
-            fd = os.open( f, os.O_CREAT | os.O_EXCL | os.O_WRONLY ); os.write( fd, str( os.getpid() ).encode() ); os.close( fd ); return True
+            os.link( tmpf, f ); return True
         except FileExistsError:
             try: pid = int( open( f ).read().strip() or 0 )
             except ( OSError, ValueError ): pid = 0
@@ -323,15 +328,22 @@ def claim( lang, repo, cd=None ):
             if pid <= 0: pid = 2**31     # an empty or garbled claim is stale (kill( 0 ) would signal our own group)
             try:
                 os.kill( pid, 0 ); return False            # alive: another worker has it
-            except ( ProcessLookupError, PermissionError, OverflowError, ValueError ):
+            except PermissionError:
+                return False                               # alive under another user: not ours to take
+            except ( ProcessLookupError, OverflowError, ValueError ):
                 try: os.unlink( f )                        # stale: retry once
                 except FileNotFoundError: pass
+        finally:
+            try: os.unlink( tmpf )
+            except FileNotFoundError: pass
     return False
 
 def main():
     wi, nw = int( sys.argv[1] ), int( sys.argv[2] )
     o, _ = M.C.opts( sys.argv[3:] )
     langs = o["langs"].split( "," ); S2BIN, GBIN = os.path.abspath( o["bin"] ), os.path.abspath( o["given-bin"] )
+    global GTITLED
+    M.TITLED, GTITLED = M.title_rule( S2BIN ), M.title_rule( GBIN )   # title + newline + body only for a binary that states the rule
     max_dl = float( o.get( "max-dl-gb", "58" ) ) * 1e9; pause, stop = float( o.get( "pause-gib", "14" ) ), float( o.get( "stop-gib", "12" ) )
     WORK = os.path.join( M.ROOT, "work", f"w{wi}" ); os.makedirs( WORK, exist_ok=True )
     logf = open( os.path.join( M.ROOT, "logs", f"dump_w{wi}.log" ), "a" )
@@ -350,6 +362,7 @@ def main():
     dl = json.load( open( dlf ) ) if os.path.exists( dlf ) else {}
     peakf = os.path.join( M.ROOT, "work", f"disk_w{wi}.json" )
     peak = json.load( open( peakf ) ) if os.path.exists( peakf ) else dict( min_free_gib=1e9, max_work_bytes=0 )
+    say( f"title rule: --bin {M.TITLED}, --given-bin {GTITLED}" )
     say( f"worker {wi}/{nw}: {len( mine )} repos, {sum( len( j[2] ) for j in mine )} pairs; free {free_gib():.1f} GiB" )
     for lang, repo, prs in mine:
         d = M.lang_dir( lang ); feat = os.path.join( d, "feat" )
@@ -363,12 +376,12 @@ def main():
         for pr in todo:
             while True:
                 fg = free_gib()
-                if fg < stop: say( f"STOP: {fg:.1f} GiB free < {stop}" ); shutil.rmtree( wdir, ignore_errors=True ); return
+                if fg < stop: say( f"STOP: {fg:.1f} GiB free < {stop}" ); shutil.rmtree( wdir, ignore_errors=True ); clear_dir( tmp ); return
                 if fg >= pause: break
                 say( f"PAUSE: {fg:.1f} GiB free < {pause}" ); time.sleep( 120 )
             tot = sum( sum( json.load( open( f ) ).values() ) for f in glob.glob( os.path.join( M.ROOT, "work", "download_w*.json" ) ) if f != dlf ) + sum( dl.values() )
             if tot > max_dl:
-                say( f"STOP: checkout downloads {tot / 1e9:.2f} GB > {max_dl / 1e9:.0f} GB" ); shutil.rmtree( wdir, ignore_errors=True ); return
+                say( f"STOP: checkout downloads {tot / 1e9:.2f} GB > {max_dl / 1e9:.0f} GB" ); shutil.rmtree( wdir, ignore_errors=True ); clear_dir( tmp ); return
             t0 = time.time()
             try:
                 res = do_pair( pr, wdir, tmp, feat, S2BIN, GBIN )
@@ -379,6 +392,7 @@ def main():
             wb = du_bytes( WORK ); fg = free_gib()
             peak["min_free_gib"] = min( peak["min_free_gib"], round( fg, 2 ) ); peak["max_work_bytes"] = max( peak["max_work_bytes"], wb )
             dump_atomic( peak, peakf )
+            clear_dir( tmp )                               # per-pair scratch (index blobs on a skip or failure, TMPDIR caches) never outlives its pair
             res["wall_total"] = round( time.time() - t0, 1 )
             out = os.path.join( d, "dump", pr["iid"] + ".json" )
             if not res["status"].startswith( "fail" ):
@@ -386,9 +400,14 @@ def main():
             say( f"{lang} {pr['iid']}: {res['status'][:120]} gold={res.get( 'n_gold' )} given={'given' in res} {res['wall_total']}s "
                  f"dl={res.get( 'download_bytes', 0 ) / 2**20:.1f}MiB work={wb / 2**20:.0f}MiB free={fg:.1f}GiB tot_dl={( tot + res.get( 'download_bytes', 0 ) ) / 1e9:.2f}GB" )
         shutil.rmtree( wdir, ignore_errors=True )
-        for f in os.listdir( tmp ):
-            p = os.path.join( tmp, f ); shutil.rmtree( p, ignore_errors=True ) if os.path.isdir( p ) else os.unlink( p )
+        clear_dir( tmp )
     say( "worker done" )
+
+def clear_dir( d ):
+    """empty a scratch directory (keep the directory)"""
+    if not os.path.isdir( d ): return
+    for f in os.listdir( d ):
+        p = os.path.join( d, f ); shutil.rmtree( p, ignore_errors=True ) if os.path.isdir( p ) else os.unlink( p )
 
 if __name__ == "__main__":
     main()

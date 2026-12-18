@@ -8,9 +8,16 @@ rows = json.load( open( rows_f ) ); pos = { r["instance_id"]: n for n, r in enum
 merged, side, ext, inst, excluded = None, {}, {}, [], []
 for g in sorted( glob.glob( os.path.join( scratch, "g*" ) ) ):
     ids = [ l.strip() for l in open( os.path.join( g, "ids.txt" ) ) if l.strip() ]
-    if not os.path.exists( os.path.join( g, "out.json" ) ): excluded += ids; continue
-    run = json.load( open( os.path.join( g, "out.json" ) ) ); side.update( json.load( open( os.path.join( g, "side.json" ) ) ) )
-    ext.update( json.load( open( os.path.join( g, "side.json.ext.json" ) ) ) ); inst += run["instances"]
+    # accepted = the worker exited 0 (the rc file eval.py writes; scratch dirs from before it existed fall back to out.json) and every
+    # artifact loads; a group the evaluator rejected, or one with a missing/torn sidecar, is excluded instead of aborting the merge
+    rcf = os.path.join( g, "rc" )
+    if os.path.exists( rcf ) and open( rcf ).read().strip() != "0": excluded += ids; continue
+    try:
+        run = json.load( open( os.path.join( g, "out.json" ) ) ); sd = json.load( open( os.path.join( g, "side.json" ) ) )
+        ex = json.load( open( os.path.join( g, "side.json.ext.json" ) ) )
+    except ( OSError, ValueError ):
+        excluded += ids; continue
+    side.update( sd ); ext.update( ex ); inst += run["instances"]
     if merged is None: merged = { k: v for k, v in run.items() if k != "instances" }
     else:
         merged["n_scored"] += run["n_scored"]

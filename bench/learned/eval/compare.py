@@ -16,13 +16,18 @@ HERE = os.path.dirname( os.path.abspath( __file__ ) )
 ROWS = os.environ.get( "COMPARE_ROWS", LP.LOCBENCH_ROWS )
 if len( sys.argv ) < 3: raise SystemExit( "usage: compare.sh <baseline-prefix> <candidate-prefix> [ids-file]" )
 ids_file = sys.argv[3] if len( sys.argv ) > 3 else os.path.join( HERE, "train_ids.txt" )
+if not os.path.exists( ids_file ):
+    raise SystemExit( f"compare.py: no ids file {ids_file} (train_ids.txt is not shipped in this tree): pass the ids file as the third argument" )
 # COMPARE_TUNE_IDS / COMPARE_TUNE_LABEL (round 2, 2026-12-11): name the CURRENT tuning set and its label. Unset = round 1
-# (tuning set = train_ids.txt, label TRAIN) — byte-identical output to before.
+# (tuning set = train_ids.txt, label TRAIN) — byte-identical output to before. Unset and no train_ids.txt here: no tuning-set label.
 tune_file = os.environ.get( "COMPARE_TUNE_IDS", os.path.join( HERE, "train_ids.txt" ) )
 tune_label = os.environ.get( "COMPARE_TUNE_LABEL", "TRAIN" )
-train = { l.strip() for l in open( tune_file ) if l.strip() }
 ids = [ l.strip() for l in open( ids_file ) if l.strip() ]
-label = tune_label if set( ids ) <= train else "NOT-%s-ONLY (contains ids outside %s)" % ( tune_label, os.path.basename( tune_file ) )
+if "COMPARE_TUNE_IDS" in os.environ or os.path.exists( tune_file ):
+    train = { l.strip() for l in open( tune_file ) if l.strip() }
+    label = tune_label if set( ids ) <= train else "NOT-%s-ONLY (contains ids outside %s)" % ( tune_label, os.path.basename( tune_file ) )
+else:
+    label = "ids of %s (no tuning-set file to label against)" % os.path.basename( ids_file )
 row_by = { r["instance_id"]: r for r in json.load( open( ROWS ) ) }
 
 def load( prefix ):
@@ -91,6 +96,8 @@ print( "|---|---|---|---|---|---|---|" )
 for m in ( "file@10", "fn@10", "module@10", "multi-file all@10", "file@1", "file@5", "fn@5", "multi-file any@10",
            "harness-strict file@10", "harness func Acc@10 (all gold)" ):
     ( rb, n ), ( rc, _ ) = rate( B, use, m ), rate( C, use, m )
+    if rb is None or rc is None:   # no instance in this metric's denominator (e.g. no multi-file issue): nothing to bootstrap
+        print( f"| {m} | 0 | n/a | n/a | n/a | n/a | n/a |" ); continue
     lo, hi = paired_ci( m )
     up = sum( 1 for i in use if B[i][m] is False and C[i][m] is True ); dn = sum( 1 for i in use if B[i][m] is True and C[i][m] is False )
     print( f"| {m} | {n} | {rb:.1f}% | {rc:.1f}% | {rc-rb:+.2f} | [{lo:+.2f}, {hi:+.2f}] | +{up}/-{dn} |" )

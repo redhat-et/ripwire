@@ -69,9 +69,9 @@ def parse_defs( xml, repo, path, window=None ):
 def defs_spans( binp, repo, blob, path, names, env=None ):
     """--defs=<path:name> (16 selectors per call, --limit wide enough that no row is cut): every definition row of those names IN this
     file, as (start, end, name); rows without e= (ripwire's extent_suspect / unknown extent) come back as (start, None, name).
-    -> (rows, rows the default 16-row window would have kept). Without --limit a name binding >16 definitions (a header prototype tied
+    -> (rows, rows the default 16-row window would have kept, selectors whose lookup failed even one by one). Without --limit a name binding >16 definitions (a header prototype tied
     to every amalgamation copy, 17+ same-file overloads or String() methods) loses the rows past 16, this file's own among them."""
-    out, w16 = set(), set()
+    out, w16, failed = set(), set(), []
     names = sorted( set( names ) )
     def one( sel ):
         r = sh( [ binp, repo, "--defs=" + sel, f"--cache={blob}", "--def-sigs=off", "--limit=100000" ], env=env )
@@ -80,8 +80,9 @@ def defs_spans( binp, repo, blob, path, names, env=None ):
     for i in range( 0, len( names ), 16 ):
         chunk = names[i:i + 16]
         if one( ",".join( f"{path}:{n}" for n in chunk ) ): continue
-        for n in chunk: one( f"{path}:{n}" )    # one by one, so one unparseable selector does not lose the batch
-    return out, w16
+        for n in chunk:                         # one by one, so one unparseable selector does not lose the batch
+            if not one( f"{path}:{n}" ): failed.append( n )
+    return out, w16, failed
 
 def gold_functions( binp, repo, blob, rows, gold_files, ch, env=None ):
     """rows: [(path, id, kind, line, name)] of a full candidates list; ch: changed_lines() of a diff against the checked-out base.
@@ -102,7 +103,8 @@ def gold_functions( binp, repo, blob, rows, gold_files, ch, env=None ):
         last = max( list( c["removed"] ) + [ a for _, a in c["ins"] ] )
         cands = [ x for x in by_file[p] if x[0] <= last ]
         stat["names_pruned_below_last_change"] += len( { n for l, n, _ in by_file[p] } - { n for _, n, _ in cands } )
-        defs, defs16 = defs_spans( binp, repo, blob, p, [ n for _, n, _ in cands ], env ) if cands else ( set(), set() )
+        defs, defs16, failed = defs_spans( binp, repo, blob, p, [ n for _, n, _ in cands ], env ) if cands else ( set(), set(), [] )
+        if failed: stat["defs_lookup_failed"] += len( failed )   # the gold may miss these names' spans: the caller must not accept it
         stat["w16_rows_cut"] += len( defs - defs16 )
         hit, st_ = _outer_hits( defs, cands, c )
         stat.update( st_ )

@@ -40,7 +40,7 @@ import atexit, signal
 SLOT_DIR = LP.SLOTS; os.makedirs( SLOT_DIR, exist_ok=True )   # the machine-wide cap, shared by every eval.py run that names the same EVAL_SLOT_DIR
 MAX_RUNS = int( os.environ.get( "EVAL_SLOTS", "4" ) )
 MIN_FREE_GB = float( os.environ.get( "EVAL_MIN_FREE_GB", "8" ) )
-def free_gb_now(): return shutil.disk_usage( CLONES ).free / 2**30
+def free_gb_now(): return LP.free_bytes( CLONES ) / 2**30   # nearest existing parent: a fresh data root has no clones/ yet
 # Priority WITHIN the cap (never a 5th run): a run started with EVAL_PRIORITY=1 (Lane 0's shared reference) registers
 # its pid in slots/priority; while that pid is alive and still queued, other queued runs leave freed slots to it.
 PRIO_FILE = os.path.join( SLOT_DIR, "priority" )
@@ -142,11 +142,13 @@ def run_group( k ):
     p = subprocess.run( [ sys.executable, os.path.join( HERE, "worker.py" ), idf, os.path.join( wd, "work" ),
                           os.path.join( wd, "out.json" ), os.path.join( wd, "side.json" ) ], env=env, capture_output=True, text=True )
     open( os.path.join( wd, "stderr.log" ), "w" ).write( p.stderr ); open( os.path.join( wd, "stdout.log" ), "w" ).write( p.stdout )
+    open( os.path.join( wd, "rc" ), "w" ).write( f"{p.returncode}\n" )   # merge_groups.py recovers only groups whose worker exited 0
     ok = p.returncode == 0 and os.path.exists( os.path.join( wd, "out.json" ) )
     res = None
     if ok:
         res = ( json.load( open( os.path.join( wd, "out.json" ) ) ), json.load( open( os.path.join( wd, "side.json" ) ) ) )
-        EXTALL.update( json.load( open( os.path.join( wd, "side.json.ext.json" ) ) ) )
+        if not os.environ.get( "EVAL_INDEX_ONLY" ):   # an index-only worker writes no scoring extension
+            EXTALL.update( json.load( open( os.path.join( wd, "side.json.ext.json" ) ) ) )
         if not os.environ.get( "EVAL_KEEP" ):
             shutil.rmtree( os.path.join( wd, "work" ), ignore_errors=True ); shutil.rmtree( tmp, ignore_errors=True )
     print( f"# [{k+1}/{len( order )}] {repo[0]}#{repo[1]} n={len( groups[repo] )} {'ok' if ok else 'FAIL rc=' + str( p.returncode )} {time.time()-t0:.1f}s", file=sys.stderr )
@@ -165,8 +167,11 @@ if fails:
     raise SystemExit( f"eval FAILED: {len( fails )} repo group(s) failed; nothing written; logs kept under {scratch}" )
 
 if os.environ.get( "EVAL_INDEX_ONLY" ):
+    skipped = sum( r[2][0].get( "save_skipped", 0 ) for r in results )
     print( f"# index-only: {sum( r[2][0]['indexed'] for r in results )} of {len( ids )} blobs brought to this binary's format in {time.time()-t0:.0f}s"
            f" → {os.environ.get( 'EVAL_SAVE_INDEX_DIR', '(not saved: EVAL_SAVE_INDEX_DIR unset)' )}; no query, no scoring, no result files", file=sys.stderr )
+    if skipped:
+        print( f"# index-only: {skipped} save(s) SKIPPED by the EVAL_SAVE_MIN_FREE_GB disk guard: the saved set is incomplete", file=sys.stderr ); sys.exit( 3 )
     sys.exit( 0 )
 
 merged, side = None, {}

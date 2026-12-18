@@ -257,7 +257,8 @@ MINE_PLAN = {   # the commands that built each set, in order; {D} = the data roo
               "python3 -I {L}/mine/freeze_tune.py" ],
     "pairs_first": [ "python3 -I {L}/pairs/fetch_pairs.py select {D}/sel.json",
                      "python3 -I {L}/pairs/fetch_pairs.py fetch {D}/sel.json {D}/pairs.jsonl --jobs=2" ],
-    "dev": [ "python3 -I {L}/dev/build_rows.py", "python3 -I {L}/dev/fetch_bases.py" ],
+    "dev": [ "python3 -I {L}/dev/build_rows.py", "python3 -I {L}/dev/fetch_bases.py",
+             "python3 -I {L}/dev/build_rows.py" ],   # again: the evaluable-id lists must see the base commits the fetch just added
     "pairs_ext": [ "bash {L}/pairs/ext/run_ext.sh", "python3 -I {L}/pairs/f1_filter.py" ],
 }
 
@@ -368,7 +369,7 @@ def dump( a, extra ):
     report( f"{a.table} dump digest", d, lock.get( "dump_files_digest" ) if a.table == "stage2" else None )
     if a.table == "ltr" and a.npz:
         run( [ PY, os.path.join( REPO, "bench", "ltr", "build_dataset.py" ), a.featdir, a.out, a.ids, a.npz ] + ( [ a.rows ] if a.rows else [] )
-             + [ f"--query-chars={a.query_chars or 1200}" ] )
+             + [ f"--query-chars={int( a.query_chars or os.environ.get( 'EVAL_QUERY_CHARS' ) or 1200 )}" ] )   # the length the dump used (worker.py reads the same env)
         report( "ltr npz", sha_file( a.npz ), None )
         print( f"  (the locked npz files: Loc-Bench {lock.get( 'npz_sha256' )}, tune {lock.get( 'tune_npz_sha256' )})" )
 

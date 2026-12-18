@@ -26,13 +26,24 @@ def issues_of( c ):
     except Exception:
         return []
 
+def require_heldout():
+    # an absent held-out set would let its PRs into the selection
+    if not any( os.path.basename( os.path.dirname( os.path.dirname( p ) ) ).startswith( "fresh" ) for p in EVAL_ROWS ):
+        raise SystemExit( f"fetch_pairs.py: no held-out fresh*/dataset/*.json under {LP.HELDOUT}: cannot exclude the evaluated PRs" )
+
+def base_matches( sp, read_old ):
+    # every .py hunk's context and removed lines equal the fetched base
+    return all( GOLD.old_side_matches( read_old( oldp ), hl ) for path, ( oldp, newp, hl ) in sp.items() if oldp and path.endswith( ".py" ) )
+
 def eval_prs():
+    # every evaluated set must be readable: an unreadable input would let its PRs into the selection
+    require_heldout()
     out = set()
     for p in EVAL_ROWS:
         try:
             d = json.load( open( p ) )
-        except Exception:
-            continue
+        except Exception as e:
+            raise SystemExit( f"fetch_pairs.py: cannot read evaluated set {p}: {e}" )
         rows = d if isinstance( d, list ) else ( d.get( "rows" ) or [] if isinstance( d, dict ) else [] )
         for r in rows:
             if isinstance( r, dict ) and "pr_number" in r and "repo" in r:
@@ -100,7 +111,12 @@ def one( s ):
         return old[p]
     news = {}
     try:
-        for path, ( oldp, newp, hl ) in GOLD.split_patch( patch ).items():
+        sp = GOLD.split_patch( patch )
+        # baseRefOid can differ from the merge base the diff was taken against: the hunks must match the base, or gold would be
+        # read off the wrong lines (s4_fetch.py's guard; this fetcher has no head-reverse fallback, so it skips)
+        if not base_matches( sp, read_old ):
+            return dict( s, status="skip:patch mismatch" )
+        for path, ( oldp, newp, hl ) in sp.items():
             if newp and newp.endswith( ".py" ):
                 news[newp] = GOLD.apply_hunks( ( read_old( oldp ) or "" ) if oldp else "", hl )
         ef, af, bad = GOLD.gold_by_compare( patch, read_old, news.get, how="nocomment", deco=False, deleted=True )

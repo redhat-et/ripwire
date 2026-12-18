@@ -39,7 +39,7 @@ def main():
             d = os.path.join( local, m["repo"].replace( "/", "__" ) ) if local else fetch_repo( work, m["repo"], m["base_commit"] )
             texts = {}
             for p in dict.fromkeys( paths ):
-                t = git( d, "show", f"{m['base_commit']}:{p}", check=False ).decode( "utf-8", "replace" )
+                t = git( d, "show", f"{m['base_commit']}:{p}" ).decode( "utf-8", "replace" )   # a failed read raises: never cached as empty source
                 texts[p] = t
                 fp = os.path.join( fdir, p ); os.makedirs( os.path.dirname( fp ), exist_ok=True ); open( fp, "w" ).write( t )
         except Exception as e:

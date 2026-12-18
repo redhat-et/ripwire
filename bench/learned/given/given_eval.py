@@ -66,7 +66,8 @@ def report( Q, I, names, orders, title ):
     S["for_order"] = { q.iid: pscore( q, for_keys( q ) ) for q in P }
     L += [ f"Protocol: n = {len( P )} P queries, {len( set( q.repo for q in P ) )} repos", "",
            "| arm | pair recall@10 | complete@10 | Δ complete@10 vs cfor [95% CI] | won/lost |", "|---|---|---|---|---|" ]
-    for a in [ "for_order" ] + list( orders ):
+    if not ids: L.append( "| (no P query in this dump: no P rows) | | | | |" )
+    for a in ( [ "for_order" ] + list( orders ) ) if ids else []:
         rec = 100.0 * sum( S[a][i]["rec"] for i in ids ) / len( ids )
         b, c, dd, lo, hi, w, l = TR_delta( S["cfor"], S[a], ids, "comp" )
         L.append( f"| {a} | {rec:.1f} | {c:.1f} | {dd:+.1f} [{lo:+.1f}, {hi:+.1f}] | {w}/{l} |" )
@@ -126,6 +127,7 @@ def main():
         ok, bad, ex, multi = check( Q, names, fl )
         print( f"{'table ' + sys.argv[3] if fl else 'C_for'} replay vs the binary's head: {ok} of {ok + bad} queries agree row for row (first 20) with the site at row 1; disagree {bad}; {multi} queries have 2+ sites" )
         for e in ex: print( "  ", e )
+        if bad: sys.exit( 1 )
         return
     if mode == "cv":
         cfg = json.loads( sys.argv[2] ); dd = sys.argv[3] if len( sys.argv ) > 3 else H + "/dumpA"
