@@ -538,7 +538,7 @@ inline std::string bareIdentifierKey( QuotedIdentifier form, std::string_view ra
     const std::string_view name    = raw.substr( 2, raw.size() - 3 );
     const bool             intType = name.size() > 1 && ( name.front() == 'i' || name.front() == 'u' )
                                      && std::ranges::all_of( name.substr( 1 ), []( char c ) noexcept { return c >= '0' && c <= '9'; } );
-    if( !namesplit::isIdentifier( name ) || intType || std::ranges::binary_search( kZigReservedIdentifiers, name ) )
+    if( !namesplit::isIdentifier( name ) || intType || rw::sortutil::binarySearch( kZigReservedIdentifiers, name, rw::sortutil::svLess ) )
     {
         return std::string( raw );
     }

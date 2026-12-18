@@ -464,18 +464,18 @@ printf 'const aliased = @import("b.zig").B.aliased;\nfn aliasCaller() void {\n  
 "$BIN" "$LEX/three" --no-cache --callees=crossCaller >"$TMP/lex_cross.xml" 2>/dev/null
 "$BIN" "$LEX/three" --no-cache --callees=aliasCaller >"$TMP/lex_alias.xml" 2>/dev/null
 for arm in \
-    "L1 CR layout: A.run -> A.helper only|lex_run|A.helper@m.zig:2" \
+    "L1 CR layout: A.run -> A.helper only|lex_run|A.helper m.zig:2" \
     "L1 a container without helper reaches no sibling's B.helper|lex_lone|" \
-    "L2 a top-level caller binds the top-level helper, never split with B.helper|lex_caller|helper@m.zig:1" \
-    "L2 B.inner binds its own container's B.helper over the top-level one|lex_inner|B.helper@m.zig:3" \
+    "L2 a top-level caller binds the top-level helper, never split with B.helper|lex_caller|helper m.zig:1" \
+    "L2 B.inner binds its own container's B.helper over the top-level one|lex_inner|B.helper m.zig:3" \
     "L3 a bare call never binds another file's B.helper|lex_cross|" \
-    "L3 control: a file-level alias (const aliased = ...B.aliased) keeps its edge|lex_alias|B.aliased@b.zig:3"; do
+    "L3 control: a file-level alias (const aliased = ...B.aliased) keeps its edge|lex_alias|B.aliased b.zig:3"; do
     label="${arm%%|*}"; rest="${arm#*|}"; file="${rest%%|*}"; want="${rest#*|}"
     got="$( python3 - "$TMP/$file.xml" <<'PY'
 import sys
 from xml.etree import ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
-print(",".join(f'{s.get("n")}@{s.get("p")}' for s in root.iter("s")))
+print(",".join(f'{s.get("n")} {s.get("p")}' for s in root.iter("s")))
 PY
 )"
     if [ "$got" = "$want" ]; then
@@ -495,8 +495,8 @@ printf 'fn @"foo"() void {}\nfn bar() void {}\npub fn @"type"() void {}\nfn @"u8
 if python3 - "$TMP/qid.xml" "$TMP/qid_defs.xml" <<'PY'
 import sys
 from xml.etree import ElementTree as ET
-got = sorted(f'{s.get("n")}@{s.get("p")}' for s in ET.parse(sys.argv[1]).getroot().iter("s"))
-assert got == ['@"type"@q.zig:3', '@"u8"@q.zig:4', 'bar@q.zig:2', 'foo@q.zig:1'], got
+got = sorted(f'{s.get("n")} {s.get("p")}' for s in ET.parse(sys.argv[1]).getroot().iter("s"))
+assert got == ['@"type" q.zig:3', '@"u8" q.zig:4', 'bar q.zig:2', 'foo q.zig:1'], got
 defs = sorted(d.get("n") for d in ET.parse(sys.argv[2]).getroot().iter("d"))
 assert defs == ["bar", "foo"], defs
 PY
