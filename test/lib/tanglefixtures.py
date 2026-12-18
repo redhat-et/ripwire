@@ -207,6 +207,14 @@ def lua_steercomments():
     return lua_steer_gap("steercomments", "-- note {0}", 12)
 
 
+def lua_steerelseifgap():
+    # a six-arm if / elseif chain as the gap, one assignment per arm: the `if`, its five `elseif` clauses and the six assignments
+    # are twelve steps, far, steer=1 -- an elseif link counts as one step, as C's linked `else if` and Kotlin's else-if do
+    chain = "    if total == 0 then\n        total = 1\n" + "".join(
+        f"    elseif total == {k} then\n        total = {k + 1}\n" for k in range(1, 6)) + "    end\n"
+    return lua_steer("steerelseifgap", 0).replace("    if seen then", chain + "    if seen then")
+
+
 def lua_steercursor():
     return lua_fn("steercursor(xs, limit)", "    local pos = 1\n",
                   "    for _, x in ipairs(xs) do\n        if x == 3 then\n            pos = pos + 2\n        end\n    end\n", 12,
@@ -362,6 +370,7 @@ def main():
         write(d, "steerscope.lua", lua_steerscope())
         write(d, "steercalls.lua", lua_steercalls())
         write(d, "steercomments.lua", lua_steercomments())
+        write(d, "steerelseifgap.lua", lua_steerelseifgap())
         return
     if stage == "kotlin":
         write_kotlin(d)

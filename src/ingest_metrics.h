@@ -732,13 +732,16 @@ inline void cc_noteDepth( TSNode n, std::uint32_t nesting, std::uint32_t childNe
 // know is no slot (fewer steering locals, never a wrong one).
 inline constexpr std::uint32_t kSteerStmts = 10;   // the distance, in statements, that makes a read "far" from its write
 
+inline bool steer_isStatementKind( const char* t ) noexcept   // a `_statement` kind that is no C-family block
+{
+    return std::string_view( t ).ends_with( "_statement" ) && std::string_view( t ) != "_statement" && !kindIs( t, "compound_statement" );
+}
+
 inline bool steer_isStatement( const char* t ) noexcept
 {
-    const std::size_t n = std::strlen( t );
-    constexpr std::string_view kStmt = "_statement";
-    if( n > kStmt.size() && std::string_view( t + n - kStmt.size(), kStmt.size() ) == kStmt )
+    if( std::string_view( t ).ends_with( "_statement" ) )
     {
-        return !kindIs( t, "compound_statement" );   // a C-family block is a container, not a step
+        return steer_isStatementKind( t );   // a C-family block is a container, not a step
     }
     return kindIs( t, "declaration" ) || kindIs( t, "lexical_declaration" ) || kindIs( t, "variable_declaration" )
         || kindIs( t, "local_variable_declaration" ) || kindIs( t, "short_var_declaration" ) || kindIs( t, "let_declaration" );
@@ -1480,14 +1483,20 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
 // its list, and its declaration's own variable_declaration is no second step): a statement is a named child of one of the row's
 // stepParents — a member of a `statements` list, or the one statement of a braceless body (`if (a) n = 3`) (#873) — that is
 // not itself such a container. A comment (an extra) and a jump label (`outer@`) stand in that list too, and are no step: the
-// caller passes a null parent for an extra.
-inline bool steer_isStepChild( const TangleLang& tl, TSNode p, const char* t ) noexcept
+// caller passes a null parent for an extra. A `_statement` outside every step parent is a step too: Lua's elseif_statement and
+// else_statement are children of their if_statement, not of a block, and each link of an elseif chain is one step, as C's
+// `else if` is; a declaration's own assignment_statement is not.
+inline bool steer_isStepChild( const TangleLang& tl, TSNode n, TSNode p, const char* t ) noexcept
 {
     if( ts_node_is_null( p ) || kindIs( t, "label" ) )
     {
         return false;
     }
-    return tangleKindIn( tl.stepParents, std::string_view( ts_node_type( p ) ) ) && !tangleKindIn( tl.stepParents, std::string_view( t ) );
+    if( tangleKindIn( tl.stepParents, std::string_view( ts_node_type( p ) ) ) )
+    {
+        return !tangleKindIn( tl.stepParents, std::string_view( t ) );
+    }
+    return steer_isStatementKind( t ) && !steer_isDeclarationsAssignment( n, t );
 }
 // Per named node, before the walk dispatches on it: the statement clock, then a declaration or a write (steering walks only).
 inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
@@ -1501,7 +1510,7 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     const TangleLang& tl      = tangleLang( lang );
     const bool        byChild = !tl.stepParents.empty();
     const TSNode      p       = byChild && !ts_node_is_extra( n ) ? parentOf( n ) : TSNode{};
-    if( byChild ? steer_isStepChild( tl, p, t ) : steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
+    if( byChild ? steer_isStepChild( tl, n, p, t ) : steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
     {
         ++acc.stmt;
     }
