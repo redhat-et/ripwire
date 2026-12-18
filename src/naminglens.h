@@ -206,12 +206,12 @@ inline bool ncWidthSuffix( std::string_view name ) noexcept
 }
 
 // A Python protocol dunder (`__init__`, `__exit__`, `__eq__`): its name is fixed by the language, not chosen, so two of
-// them that read alike (`__init__` ~ `__exit__`) are never a confusable pair the author could rename (#1064). Python only:
-// elsewhere `__cache__` / `__cached__` are names the author chose, and the pair stays a finding.
+// them that read alike (`__init__` ~ `__exit__`) are never a confusable pair the author could rename (#1064). Python only
+// (LangFacts protocolDunderNames): elsewhere `__cache__` / `__cached__` are names the author chose, and the pair stays a finding.
 inline bool ncProtocolDunder( const Symbol& s ) noexcept
 {
     const std::string_view name = s.name;
-    return s.lang == Lang::Python && name.size() > 4 && name.starts_with( "__" ) && name.ends_with( "__" ) && name[ 2 ] != '_';
+    return langFacts( s.lang ).protocolDunderNames && name.size() > 4 && name.starts_with( "__" ) && name.ends_with( "__" ) && name[ 2 ] != '_';
 }
 
 // ---- return-type recovery from the SIGNATURE bytes (the index stores a symbol's signature span but
