@@ -8,6 +8,7 @@
 #include "infra/tablelookup.h"   // findByField — the same lookup wrap's agentTarget uses
 #include "infra/tschildren.h"    // ChildCursor — the RAII owner of a tree-sitter cursor
 #include "infra/sortutil.h"      // svLess — string_view order without libstdc++'s length subtraction (#343)
+#include "infra/namesplit.h"     // namesplit::isIdentifier — bareIdentifierKey's plain-identifier test
 #include "memguard.h"            // #350: memguard::Watch — the crawl stops when the memory guard says so
 
 // ingest_crawl.h — crawl + parse setup, moved VERBATIM from ingest.cpp in the 2026-08-29 split: the
@@ -547,12 +548,10 @@ inline std::string bareIdentifierKey( QuotedIdentifier form, std::string_view ra
     {
         return std::string( raw );
     }
-    const std::string_view name  = raw.substr( 2, raw.size() - 3 );
-    const auto             alpha = []( char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '_'; };
-    const auto             digit = []( char c ) noexcept { return c >= '0' && c <= '9'; };
-    const bool plain   = alpha( name.front() ) && std::ranges::all_of( name, [ & ]( char c ) noexcept { return alpha( c ) || digit( c ); } );
-    const bool intType = name.size() > 1 && ( name.front() == 'i' || name.front() == 'u' ) && std::ranges::all_of( name.substr( 1 ), digit );
-    if( !plain || intType || std::ranges::binary_search( kZigReservedIdentifiers, name ) )
+    const std::string_view name    = raw.substr( 2, raw.size() - 3 );
+    const bool             intType = name.size() > 1 && ( name.front() == 'i' || name.front() == 'u' )
+                                     && std::ranges::all_of( name.substr( 1 ), []( char c ) noexcept { return c >= '0' && c <= '9'; } );
+    if( !namesplit::isIdentifier( name ) || intType || std::ranges::binary_search( kZigReservedIdentifiers, name ) )
     {
         return std::string( raw );
     }

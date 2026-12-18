@@ -144,6 +144,25 @@ inline bool isSuperRoot( const Reference& r, std::string_view root ) noexcept
 
 // The innermost function/method of `id`'s file whose span strictly holds `id`'s span; kNoNode when none. `byFile` is
 // fileId → that file's functions/methods sorted by sigStartByte. Shared by ReceiverEvidence and graph.h FalseEdgeRules.
+// the innermost symbol of `sorted` (one file's symbols, by sigStartByte) whose span holds [start, end), never `self`; kNoNode when none
+inline NodeId innermostSpanHolding( const IngestResult& ing, std::span<const NodeId> sorted, std::uint32_t start, std::uint32_t end, NodeId self = kNoNode )
+{
+    NodeId best = kNoNode;
+    for( NodeId c : sorted )
+    {
+        const Symbol& cs = ing.symbols[ c ];
+        if( cs.sigStartByte > start )
+        {
+            break;
+        }
+        if( cs.id != self && cs.endByte >= end )
+        {
+            best = c;   // later starts are more inner
+        }
+    }
+    return best;
+}
+
 inline NodeId innermostEnclosingFn( const IngestResult& ing, const std::vector<std::vector<NodeId>>& byFile, NodeId id )
 {
     const Symbol& inner = ing.symbols[ id ];
@@ -2890,24 +2909,7 @@ struct ReceiverEvidence
     // the innermost class-like symbol of `fileId` whose span holds [start, end) (never `self`); kNoNode when none
     NodeId classAt( std::uint32_t fileId, std::uint32_t start, std::uint32_t end, NodeId self = kNoNode ) const
     {
-        NodeId best = kNoNode;
-        if( fileId >= classesByFile.size() )
-        {
-            return best;
-        }
-        for( NodeId c : classesByFile[ fileId ] )
-        {
-            const Symbol& cs = ing.symbols[ c ];
-            if( cs.sigStartByte > start )
-            {
-                break;
-            }
-            if( cs.id != self && cs.endByte >= end )
-            {
-                best = c;   // later starts are more inner
-            }
-        }
-        return best;
+        return fileId < classesByFile.size() ? innermostSpanHolding( ing, classesByFile[ fileId ], start, end, self ) : kNoNode;
     }
     void addBase( const std::string& owner, std::string_view base )
     {
