@@ -7497,7 +7497,7 @@ struct LexicalBareCalls
     {
         if( r.fileId >= scopesByFile.size() || scopesByFile[ r.fileId ].empty() )
         {
-            return FalseEdgeVerdict::Keep;   // no such file, or one whose declarations could not be read (collectLexicalScopes)
+            return FalseEdgeVerdict::Keep;   // no scope recorded for the file (none defined, or its text unread: collectLexicalScopes)
         }
         // a candidate's level: in the call's file at a level that holds the call, else nullopt
         const auto levelOf = [ & ]( const Symbol& s ) -> std::optional<std::int64_t>
