@@ -537,6 +537,28 @@ std::string finalSegment( std::string_view raw )   // allocates a std::string â†
     return std::string( raw );
 }
 
+/// The key of an identifier the language may also spell quoted (LangFacts::quotedIdentifiers): Zig's `@"name"` is `name` when the
+/// quotes are needless â€” `name` is a plain identifier ([A-Za-z_][A-Za-z0-9_]*) and neither a keyword, a primitive
+/// (kZigReservedIdentifiers) nor an `i<N>` / `u<N>` integer type. Any other spelling is returned verbatim, so a definition and a
+/// reference meet on one key whichever way each is written (CR 4970999385).
+inline std::string bareIdentifierKey( QuotedIdentifier form, std::string_view raw )
+{
+    if( form != QuotedIdentifier::ZigAt || raw.size() < 4 || !raw.starts_with( "@\"" ) || !raw.ends_with( '"' ) )
+    {
+        return std::string( raw );
+    }
+    const std::string_view name  = raw.substr( 2, raw.size() - 3 );
+    const auto             alpha = []( char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '_'; };
+    const auto             digit = []( char c ) noexcept { return c >= '0' && c <= '9'; };
+    const bool plain   = alpha( name.front() ) && std::ranges::all_of( name, [ & ]( char c ) noexcept { return alpha( c ) || digit( c ); } );
+    const bool intType = name.size() > 1 && ( name.front() == 'i' || name.front() == 'u' ) && std::ranges::all_of( name.substr( 1 ), digit );
+    if( !plain || intType || std::ranges::binary_search( kZigReservedIdentifiers, name ) )
+    {
+        return std::string( raw );
+    }
+    return std::string( name );
+}
+
 // ---- the DEF-name policy: which captured names get finalSegment's scope split, and which are whole ----
 // Most code languages want the split â€” `ns::f` / `pkg.F` must key on the bare `f` that byName resolves.
 // The DATA-CONFIG languages want the opposite, because there a `.` is part of the NAME and not a scope
@@ -562,9 +584,9 @@ std::string finalSegment( std::string_view raw )   // allocates a std::string â†
 /// Return an owned definition lookup name, preserving config keys and Elixir module names verbatim.
 std::string defNameFromCapture( Lang lang, std::string_view raw )
 {
-    if( langFacts( lang ).verbatimIdentifierCaptures )
+    if( const LangFacts& lf = langFacts( lang ); lf.verbatimIdentifierCaptures )
     {
-        return std::string( raw );
+        return bareIdentifierKey( lf.quotedIdentifiers, raw );
     }
     if( lang == Lang::Json || lang == Lang::Toml || lang == Lang::Yaml || lang == Lang::Elixir || lang == Lang::Clojure || lang == Lang::Smali )
     {

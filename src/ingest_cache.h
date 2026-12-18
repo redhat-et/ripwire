@@ -431,7 +431,10 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 438;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 440;          // bump on any grammar/.scm/extraction change
+                                                      // 440 = 2026-12-18, ZIG-LEXICAL-BIND (CR 4970999385 on #1070; above main's 436, 438-439 held by Verilog;
+                                                      //   rich file tag 441): a Zig `@"name"` whose quotes are needless is keyed `name` at the definition
+                                                      //   and the reference (ingest_crawl.h bareIdentifierKey). kCacheVersion unchanged (64).
                                                       // 438 = 2026-12-19, #1072 quality-context-1219 merging #1071 (rich file tag 439): BOTH sides had taken 436 for different
                                                       //   extraction changes (lane3's clone key below, and #1031's doc reading from main), so the merge takes one number above both.
                                                       // 436 = 2026-12-18, lane3 quality-b (the lane's 410, renumbered above main's 434 Zig at the quality-context-1219 landing; rich file tag 437): the

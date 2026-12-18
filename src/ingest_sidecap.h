@@ -3532,7 +3532,7 @@ inline std::string referenceNameOf( const TagsFile& file, const TagsMatch& m )
     }
     if( lf.verbatimIdentifierCaptures )
     {
-        return std::string( m.name.text );
+        return bareIdentifierKey( lf.quotedIdentifiers, m.name.text );
     }
     return finalSegment( m.name.text );
 }
