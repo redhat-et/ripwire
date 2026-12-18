@@ -1287,6 +1287,7 @@ for _g in \
     subscriptopcheck \
     substrfiltercheck \
     subtokencheck \
+    svcheck \
     svectorcheck \
     swiftcheck \
     swiftmemberscheck \

@@ -764,11 +764,16 @@ jobs:
 
       # CC/CXX point straight at the toolset's binaries rather than `source .../enable`, because every `run:`
       # step is its own shell — a sourced environment would not survive to the next step.
+      # The plain flavour also compiles the OPTIONAL SystemVerilog grammar (RIPWIRE_GRAMMAR_SYSTEMVERILOG, default OFF
+      # everywhere else): this is the one leg that builds it, so the grammar and its code paths are compiled on every full
+      # run and test/svcheck.sh's ON arm runs against them below. This leg runs no gate suite, so a build with an extra
+      # language costs it nothing else; the grammar TU is measured at 1.2 GB peak RSS and under 5 s with clang (#1040).
+      # Release stays OFF, like every other leg, whose regression suite runs svcheck's OFF arm (the disclosure).
       - name: Configure (portable — no RIPWIRE_NATIVE; empty build type = the plain flavour)
         env:
           CC:  /opt/rh/gcc-toolset-${{ env.TOOLSET }}/root/usr/bin/gcc
           CXX: /opt/rh/gcc-toolset-${{ env.TOOLSET }}/root/usr/bin/g++
-        run: cmake -S . -B build ${{ matrix.flavor == 'Release' && '-DCMAKE_BUILD_TYPE=Release' || '' }}
+        run: cmake -S . -B build ${{ matrix.flavor == 'Release' && '-DCMAKE_BUILD_TYPE=Release' || '-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON' }}
 
       - name: Build
         run: cmake --build build -j
@@ -789,6 +794,10 @@ jobs:
 
       - name: G4 — xmllint --noout
         run: ./build/ripwire test/fixture --no-cache | xmllint --noout -
+
+      - name: Optional SystemVerilog grammar — svcheck ON arm (plain flavour only)
+        if: matrix.flavor == 'plain'
+        run: SVCHECK_EXPECT=on bash test/svcheck.sh build/ripwire
 
   asan:
     needs: plan
