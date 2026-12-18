@@ -103,7 +103,7 @@ PY
 # ── the Minor languages ─────────────────────────────────────────────────────────────────────────────────────────────────────
 R="$TMP/minor"
 mkrepo "$R" $MINOR_LANGS || { echo "fixture repo failed"; exit 2; }
-"$BIN" "$R" --metrics --page-bytes=0 --no-cache >"$TMP/m.xml" 2>/dev/null
+"$BIN" "$R" --metrics --top-k=10000000 --no-cache >"$TMP/m.xml" 2>/dev/null
 "$BIN" "$R" --quality-delta=HEAD~1..HEAD --quality-kinds=tangle --no-cache >"$TMP/qd.xml" 2>"$TMP/qd.err"; rc=$?
 rows "$TMP/qd.xml" >"$TMP/rows.tsv"
 nlang=$( set -- $MINOR_LANGS; echo $# )
@@ -139,7 +139,7 @@ fi
 # ── gating controls: C++ and Python gate; Go (Minor) beside them does not ──────────────────────────────────────────────────────────
 C="$TMP/ctl"
 mkrepo "$C" Cpp Python Go || { echo "fixture repo failed"; exit 2; }
-"$BIN" "$C" --metrics --page-bytes=0 --no-cache >"$TMP/cm.xml" 2>/dev/null
+"$BIN" "$C" --metrics --top-k=10000000 --no-cache >"$TMP/cm.xml" 2>/dev/null
 "$BIN" "$C" --quality-delta=HEAD~1..HEAD --quality-kinds=tangle --no-cache >"$TMP/cqd.xml" 2>"$TMP/cqd.err"; crc=$?
 "$BIN" "$C" --quality-delta=HEAD~1..HEAD --no-cache --json >"$TMP/cqd.json" 2>/dev/null   # --json takes no --quality-kinds
 rows "$TMP/cqd.xml" >"$TMP/crows.tsv"
@@ -193,7 +193,7 @@ fi
 # ── the matrix: every language, every arm; then the rows against the grammars ──────────────────────────────────────────────────────
 A="$TMP/all"
 mkrepo "$A" || { echo "fixture repo failed"; exit 2; }
-"$BIN" "$A" --metrics --page-bytes=0 --no-cache >"$TMP/am.xml" 2>/dev/null
+"$BIN" "$A" --metrics --top-k=10000000 --no-cache >"$TMP/am.xml" 2>/dev/null
 "$BIN" "$A" --quality-delta=HEAD~1..HEAD --quality-kinds=tangle --no-cache >"$TMP/aqd.xml" 2>/dev/null
 python3 -I "$ROOT/test/lib/tanglelangmatrix.py" matrix "$TMP/am.xml" "$TMP/aqd.xml" || fail=1
 python3 -I "$ROOT/test/lib/tanglelangmatrix.py" scope "$TMP/am.xml" || fail=1
