@@ -20,3 +20,7 @@ reads another table at run time (dev); `RIPWIRE_STAGE2_MODEL=hand` scores by the
 against; a table file that cannot be used is reported on stderr, the hand blend runs, and the note says so. Gate:
 `test/forstage2check.sh` (the header regenerates byte-identically from the committed table; default vs off; off vs the
 previous binary when `RIPWIRE_STAGE2_BASE` names one; determinism).
+
+Later in the same release the compiled table was replaced: `src/stage2model_gen.h` is now generated from
+`bench/stage2/model_pooled_title.txt`, a 31-feature table (the 22 + 8 structure columns + `title_cover`) locked by
+`bench/ltr/pooled/TITLE_LOCK.json`. The measurements above are of the earlier 22-feature `bench/stage2/model.txt` table.

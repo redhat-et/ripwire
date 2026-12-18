@@ -6,7 +6,7 @@ it off or swap it. Each feature follows, with what it measures, how many nodes t
 node tests is labelled `unused="1"` (stage 2's `error_type`). Then comes every tree as nested `<if f= le=>`/`<else>`, each leaf
 with its exact fixed-point integer. Like `--legend-dict`, it is answered wherever it stands and nothing else runs.
 
-`--explain-rank` (with `--for` or `--pack-task`, or MCP `explain_rank=true` on `for`, `explore` and `pack_task`) appends a
+`--explain-rank` (with `--for` or `--pack-task`, or MCP `explain_rank="head"` or `explain_rank="all"` on `for`, `explore` and `pack_task`) appends a
 `<stage2_explain>` block before `</ctx>`. Each row the learned stage-2 pass scored is listed, in its order after the pass, with:
 - its exact score, in decimal and as the integer the pass sorted by;
 - its place before and after the pass;
@@ -17,7 +17,7 @@ block's legend says so. When no learned pass ran, the block says so in `ran="0"`
 the hand blend, a task under 200 characters, or `--no-route`. Without the flag every answer is byte-identical. The block is
 outside `est_tokens`.
 
-MCP `tools/list` grows by 212 B, from 40,138 to 40,350, for the `explain_rank` boolean on `for` and `explore`.
+MCP `tools/list` grows by 212 B, from 40,138 to 40,350, for the `explain_rank` option (`head` or `all`) on `for` and `explore`.
 
 The read-back, `src/learnedtrees.h`, is generic over the `ripwire.*_trees/v1` shape: another learned table reuses it with only its
 own feature names. Gate: `test/explainmodelcheck.sh`. It checks four things:

@@ -28,7 +28,7 @@ allowed-tools: Bash, Read
 A `--for` answer comes answer-first in ~12 KB pages; stop once the answer is in hand, else its `next=` (`--page-bytes=N:K`) is the next page.
 
 **Read a row and confirmed it is one of the places to change? Ask again with it:** `ripwire <dir> --for="<same task>"
---given=FILE:SYM` (`--pack-task` takes `--given` too). The site leads and the functions that change with it follow,
+--given=FILE:SYM` (`--pack-task` takes `--given` too). The site leads and the functions likely to change with it follow (candidates to read, not confirmed sites),
 so ranks 2-10 come from what you confirmed instead of from the words alone. Confirm before you pass it: a guessed
 site reranks around the wrong place.
 

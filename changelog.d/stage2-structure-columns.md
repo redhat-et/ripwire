@@ -11,7 +11,9 @@ A `ripwire.stage2_trees/v1` table now declares F from 22 to 30 and reads the fir
 range and any node on a feature past F.
 
 `RIPWIRE_STAGE2_FEATURES` writes schema `ripwire.stage2_features/v2` (the 22 columns, then the 8). `--explain-model` lists the
-compiled table's own F names.
+compiled table's own F names. Later in the same release a 31st column, `title_cover`, was added: the dump is now
+`ripwire.stage2_features/v3`, the loader accepts F from 22 to 31, and the compiled table reads all 31 (see
+`changelog.d/stage2-learned-default-on.md`).
 
 The compiled table is unchanged: it reads 22 columns, and the default and `RIPWIRE_STAGE2=0` answers are byte-identical to the
 previous binary (102 of 102 outputs over 17 repositories × {default, stage 2 off} × {bundle, candidates, explain-rank}). No
