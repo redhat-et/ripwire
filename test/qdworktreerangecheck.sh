@@ -14,7 +14,14 @@
 #   (c) --json BASE.. carries "worktree_base"; --legend=full defines baseline="worktree-range"; compact defines worktree_base=.
 #   (d) --dmm=BASE.. scores the working tree (target="working-tree").
 #   (e) refusals: an unknown BASE.. names the token (exit 1); --scope=diff beside BASE.. is refused (exit 1).
+#   (f) CR #1069: on a clean tree --quality-delta=HEAD.. --ignore-tests reports nothing (exit 0): its floor drops the tests the
+#       judged working tree dropped, so a function called only from a test is not "newly dead".
+#   (g) CR #1069: --dmm=HEAD.. --ignore-tests and the bare --dmm --ignore-tests on a clean tree move no volume (the base side
+#       drops the test units too), available="0".
+#   (h) CR #1069: the done verdict of BASE.. covers the commits after BASE: a tested function changed in a commit after BASE
+#       and an uncommitted edit to an untested one gives tests="1", not pass with tests="0".
 # RED-FIRST: (a1-a3), (c), (d) and (e2) FAIL on base 24e1fcbc8 (BASE.. was BASE..HEAD there); (p), (a4), (b) and (e1) pass on both.
+# (f), both (g) arms and (h) FAIL on ca85839c5 (the floor and the dmm base kept the tests; the verdict diffed against HEAD).
 #
 # Usage: test/qdworktreerangecheck.sh [BIN]
 set -u
@@ -94,5 +101,33 @@ qd --quality-delta=no_such_ref_1064.. >/dev/null; rc=$?
 if [ "$rc" -eq 1 ] && grep -q "'no_such_ref_1064' does not resolve" "$TMP/err"; then ok "(e1) an unknown BASE.. names the token (exit 1)"; else no "(e1) rc=$rc: $(cat "$TMP/err")"; fi
 qd --quality-delta="$BASE.." --scope=diff >/dev/null; rc=$?
 if [ "$rc" -eq 1 ] && grep -q -- "--scope=diff scopes to the working tree's changes against HEAD" "$TMP/err"; then ok "(e2) --scope=diff beside BASE.. is refused (exit 1)"; else no "(e2) rc=$rc: $(cat "$TMP/err")"; fi
+
+# (f)-(h): a second repo — helper() is called only from a test; beta() is untested and called from pkg/other.py's main block
+R2="$TMP/repo2"; mkdir -p "$R2/pkg" "$R2/tests"
+printf 'def helper(x):\n    return x + 1\n' >"$R2/pkg/core.py"
+printf 'def beta(y):\n    return y * 2\n\n\nif __name__ == "__main__":\n    print(beta(3))\n' >"$R2/pkg/other.py"
+printf 'from pkg.core import helper\n\n\ndef test_helper():\n    assert helper(1) == 2\n' >"$R2/tests/test_core.py"
+( cd "$R2" || exit 1; git init -q && "${G[@]}" add . && "${G[@]}" commit -qm base ) || { no "fixture: repo2 base commit"; exit 1; }
+BASE2="$( git -C "$R2" rev-parse HEAD )"
+qd2(){ "$BIN" "$R2" --no-cache "$@" 2>"$TMP/err"; }
+
+# (f) the A.. floor under --ignore-tests
+o="$( qd2 --quality-delta=HEAD.. --ignore-tests --legend=compact )"; rc=$?
+if printf '%s' "$o" | grep -q 'baseline="worktree-range"' && printf '%s' "$o" | grep -q 'regressions="0"' && [ "$rc" -eq 0 ]; then
+    ok "(f) clean tree, HEAD.. --ignore-tests: no regression, exit 0 (the floor drops the tests too)"
+else no "(f) rc=$rc: $o"; fi
+
+# (g) the dmm base under --ignore-tests
+for spec in "--dmm=HEAD.." "--dmm"; do
+    o="$( qd2 "$spec" --ignore-tests )"
+    if printf '%s' "$o" | grep -q 'available="0"' && printf '%s' "$o" | grep -q 'bad="0"'; then ok "(g) clean tree, $spec --ignore-tests: no volume moved"; else no "(g) $spec --ignore-tests: $o"; fi
+done
+
+# (h) the done verdict reads the commits after BASE
+sed 's/return x + 1/return x + 1  # tuned/' "$R2/pkg/core.py" >"$TMP/core.py" && cp "$TMP/core.py" "$R2/pkg/core.py"
+"${G[@]}" -C "$R2" commit -qam "touch helper" || { no "fixture: repo2 second commit"; exit 1; }
+sed 's/return y \* 2/return y * 3/' "$R2/pkg/other.py" >"$TMP/other.py" && cp "$TMP/other.py" "$R2/pkg/other.py"
+o="$( qd2 --quality-delta="$BASE2.." --legend=compact )"
+if printf '%s' "$o" | grep -q '<verdict v="warn" tests="1"'; then ok "(h) BASE.. verdict: the tested function committed after BASE is in its change set (tests=\"1\")"; else no "(h) verdict: $( printf '%s' "$o" | grep -o '<verdict[^>]*>' )"; fi
 
 exit "$fail"

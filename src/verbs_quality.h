@@ -262,6 +262,13 @@ struct BaseCacheKey
     std::string repoHex, exclHex, path;
     bool        use() const noexcept { return !path.empty(); }
 };
+// #1064 CR: the A.. form under --ignore-tests scores its floor commit without tests, as main() reads the working tree it is
+// compared with. Every other floor is read whole, as before.
+bool floorDropsTests( const rw::Config& cfg ) noexcept
+{
+    return cfg.ignoreTests && rw::quality::refSpecTargetsWorkingTree( cfg.qualityDeltaRange );
+}
+
 BaseCacheKey baseCacheKey( const std::string& root, const std::string& sha, const rw::Config& cfg, rw::quality::KindMask selected )
 {
     using namespace rw;
@@ -272,7 +279,7 @@ BaseCacheKey baseCacheKey( const std::string& root, const std::string& sha, cons
     BaseCacheKey key;
     key.repoHex = quality::cacheRootKeyHex( root );
     // the qsnap key (excludes, maxFileBytes, scheme, producer identity) plus the selected kinds: a base Snapshot holds only those
-    key.exclHex = quality::qsnapExclHex( cfg.excludes, cfg.maxFileBytes ) + "k" + std::to_string( selected );
+    key.exclHex = quality::qsnapExclHex( cfg.excludes, cfg.maxFileBytes ) + "k" + std::to_string( selected ) + ( floorDropsTests( cfg ) ? "t" : "" );
     key.path    = quality::qbaseCachePath( key.repoHex, key.exclHex, sha );
     return key;
 }
@@ -284,7 +291,7 @@ std::optional<int> loadGuardedTree( const std::string& root, const std::string& 
                                     rw::quality::TmpTreeGuard& guard, rw::quality::RefTree& tree, PhaseStop& stop, std::uint64_t* ingestPeak )
 {
     using namespace rw;
-    const quality::RefTreeLoad load = quality::loadRefTree( root, sha, cfg.excludes, cfg.maxFileBytes, tag, guard, tree );
+    const quality::RefTreeLoad load = quality::loadRefTree( root, sha, cfg.excludes, cfg.maxFileBytes, tag, guard, tree, floorDropsTests( cfg ) );
     if( ingestPeak != nullptr )
     {
         *ingestPeak = os::mem_footprint_peak();
@@ -4068,9 +4075,11 @@ std::optional<QdDoneVerdict> qdDoneVerdict( const MainDispatch& d, const QdRepor
     {
         return qdBlockVerdict( rep );
     }
-    // ONE git child for the whole fold: the working tree's hunks vs HEAD name the changed files AND seed test-gate's symbol
-    // change set (qdspawncheck bounds the children; a separate numstat mask would be a second).
-    const rw::HunkDiffAll hunks = rw::gitDiffHunksAllVsHead( d.root );
+    // ONE git child for the whole fold: the working tree's hunks vs the floor commit name the changed files AND seed test-gate's
+    // symbol change set (qdspawncheck bounds the children; a separate numstat mask would be a second). The floor is HEAD, or A
+    // in the A.. form (#1064 CR): its verdict covers the commits after A, not only the uncommitted edits.
+    const bool            worktreeRange = rw::quality::refSpecTargetsWorkingTree( c.cfg.qualityDeltaRange );
+    const rw::HunkDiffAll hunks         = rw::gitDiffHunksAllVsHead( d.root, worktreeRange ? std::string_view( c.refs.baseSha ) : std::string_view( "HEAD" ) );
     std::vector<char>     changed( d.ing.files.size(), 0 );
     if( hunks.ok )
     {
@@ -4387,7 +4396,7 @@ std::optional<int> runDmm( const MainDispatch& d )
         return std::nullopt;
     }
 
-    const dmm::Result r = dmm::computeDmm( d.root, cfg.dmmRange, d.ing, cfg.excludes, cfg.maxFileBytes );
+    const dmm::Result r = dmm::computeDmm( d.root, cfg.dmmRange, d.ing, cfg.excludes, cfg.maxFileBytes, cfg.ignoreTests );
     if( r.status == dmm::Status::BadRev )
     {
         rw::emitTo( stderr, "ripwire: --dmm: '{}' does not resolve to a commit in {}{}\n", r.badToken.c_str(), d.root.c_str(),

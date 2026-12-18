@@ -7204,8 +7204,12 @@ struct RefTree
 // detection — which re-reads file BYTES rather than trusting the in-memory index — then scored tree B's
 // bodies against tree B, inflating the duplication kind from 5 findings to 66. The two sides are named
 // separately here so the collision cannot be reintroduced by a caller that forgets.
+//
+// `dropTests`: the tree is the FLOOR of a judged tree read under --ignore-tests (the A.. form), so its test symbols and test
+// files' references go before the graph, exactly as main() drops them from the working tree; otherwise a function called only
+// from a test is live in the floor and dead in the judged tree.
 inline RefTreeLoad loadRefTree( const std::string& repoRoot, const std::string& sha, const std::vector<std::string>& excludes,
-                                std::size_t maxFileBytes, const char* tag, TmpTreeGuard& guard, RefTree& out )
+                                std::size_t maxFileBytes, const char* tag, TmpTreeGuard& guard, RefTree& out, bool dropTests = false )
 {
     ASSUME( tag != nullptr && *tag != '\0' );
     MaterializeResult made = materializeCommitTreeRetried( repoRoot, sha, tag );
@@ -7244,6 +7248,10 @@ inline RefTreeLoad loadRefTree( const std::string& repoRoot, const std::string& 
     if( memguard::overHardLimit() )
     {
         return RefTreeLoad::OverHardLimit;
+    }
+    if( dropTests )
+    {
+        applyIgnoreTests( out.ing );
     }
     try
     {
