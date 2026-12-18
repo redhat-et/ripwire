@@ -2322,6 +2322,7 @@ void emitLintLegends( const rw::Config& cfg, bool findingsFloored, bool nestRefu
                 "The rules that found nothing print no rule row: ONE <zero_rules> row after the counted rows names them all — n= how many, "
                 "ran= those that ran on a language this corpus holds and matched nothing (a measured zero), inert= those none of whose "
                 "languages are here (applicable=\"0\": structural, never a clean bill); every selected rule is named once, on its row or there. "
+                "ran_unread_for_lang=rule:lang,... names a ran= rule that never read that language here: its zero is not measured there. "
                 "<f> rows run most important first: files nobody here authors (a tool, vendored or generated path, a minified file, a "
                 "bundle) last; then rule severity, error before warn before info; then source files before test, bench and fixture files; "
                 "then the file's place in the map's PageRank order; then path and line. page-bytes=0 prints every row in one answer. -->" );
