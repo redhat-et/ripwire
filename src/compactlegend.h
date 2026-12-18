@@ -2122,7 +2122,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // Q7 (src/density.h, spliced in serialize.h): fn/method rows with a body, --metrics only
     { "dens", "s dens=O/D/L/W: density lens, never a gate: per code line (bracket/separator-only lines aside) O operators, D decisions (cx-1), L literal-bearing share; W longest line, chars", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "dens_unread", "s dens_unread=1: the row's file could not be read again, so it carries no dens=", true, "s", MapHeaderRead::No, {}, "metrics" },
-    { "steer", "steer=N: primitive locals rewritten, then read in a branch condition 10+ statements later; absent at 0", true, "s", MapHeaderRead::No, {}, "metrics" },
+    { "steer", "steer=N: primitive locals rewritten, then read in a branch condition 10+ statements later; absent at 0; read in C, C++, ObjC, Python, TS, JS, Go, Rust, Java, C# and Lua; elsewhere steer= is not measured and the tangle score is nesting and deep share, uncapped", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "tangle", "tangle=S: quality-delta's tangle score, (nest past 3 + deep%/5 + steer/100 lines) x log2(loc/50), capped at its worst top-level block's S + 2 per local crossing blocks; bar 6", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "tangle_raw", "tangle_raw=S: tangle before that cap; only when the cap lowered a score at or over the bar", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "ev", "ev=/ev_why=: essential complexity (2+: jumps block extract-method; absent: 1) / the jumps behind it, tag:count", true, "s", MapHeaderRead::No, {}, "metrics" },   // also defines ev_why=

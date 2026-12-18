@@ -2055,7 +2055,10 @@ inline constexpr const char* kQdTangleLegend =
     "new, crossed the bar, its score grew against the baseline while over the bar (the ratchet: a tenth counts), or an input rose "
     "(nesting +1, deep lines +5, a new steering local); why= names the inputs that changed, fix= the "
     "shape the rise calls for with its lines, locals= the steering locals: a primitive local written again after its "
-    "declaration and read by a branch condition 10 or more statements after that write. ";
+    "declaration and read by a branch condition 10 or more statements after that write. "
+    "In Swift, Kotlin, Dart, PHP, Ruby, Bash, GDScript, Elixir, Clojure, Lua and Zig a tangle row that would gate is sev=\"minor\" "
+    "instead and never exits 2 (why= ends \"minor: tangle does not gate for lang=... yet\"): there a flat switch or else-if "
+    "dispatch and independent top-level loops can still rate over the bar. ";
 
 // D4 — present when the ratchet read its reference point (ratchet_ref= on the root). A ratchet= facet needs that read, so this one
 // sentence defines both.

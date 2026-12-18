@@ -150,9 +150,10 @@ inline constexpr std::string_view kZigSwitches[]    = { "switch_expression" };
 inline constexpr std::string_view kZigArms[]        = { "switch_case" };
 }   // namespace tanglekinds
 
-/// Why a Minor language does not gate yet. One reason today; a language whose dispatch is read and whose remaining gap is the
-/// block cap or the steering locals gets its own.
+/// Why a Minor language does not gate yet: its flat switch or else-if dispatch is not read (kTangleMinorDispatch), or it is, and
+/// what is left is the block cap and the steering locals, so independent top-level loops still rate as one tangle (kTangleMinorPockets).
 inline constexpr std::string_view kTangleMinorDispatch = "flat dispatch is not told apart there";
+inline constexpr std::string_view kTangleMinorPockets  = "independent top-level loops are not told apart there";
 
 // ═══ THE ROWS (one per Lang, in enum order) ═════════════════════════════════════════════════════════════════════════════════
 // Every kind below is the one the walk read in that language before the rows existed (the old global list, cut to each grammar's
@@ -195,7 +196,7 @@ inline constexpr std::array<TangleLang, kLangCount> kTangleLangs = { {
     { .lang = Lang::Lua, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement,
       .stepParents = tanglekinds::kBlock, .steerDecl = SteerDecl::Lua },
     { .lang = Lang::Elixir, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock },
-    { .lang = Lang::Dart, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement, .switches = tanglekinds::kDartSwitches,
+    { .lang = Lang::Dart, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorPockets, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement, .switches = tanglekinds::kDartSwitches,
       .arms = tanglekinds::kDartArms },
     { .lang = Lang::Kotlin, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfExpression, .switches = tanglekinds::kKotlinWhens,
       .arms = tanglekinds::kKotlinArms, .stepParents = tanglekinds::kKotlinSteps,
