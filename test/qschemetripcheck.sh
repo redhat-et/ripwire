@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-18, lane/verilog-step1-073 (optional SystemVerilog grammar, RIPWIRE_GRAMMAR_SYSTEMVERILOG, rebased onto main 370e9c61f
+#   after Zig): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: new kBuildParserVer (ingest_cache.h) and kBuildParserVerMirror
+#   (quality.h), = kParserVer (434) in a default build and 438 in an ON build (rich 439 unused; 436/437 are #1068's), now carried
+#   by the cache header, auto-cache tail, qsnap and warm-snapshot keys. kParserVer, kIngestParserVerMirror (434), kCacheVersion (64)
+#   and kQSnapCacheScheme unchanged; no manifest function moved. Hash 2e1c5c59bf…cde7824f0cb2.
 # 2026-12-17, lane/zig-1058-073 (#1058 @csy20, Zig STEP 1 for #166, rebased onto main 24e1fcbc8): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 408 -> 434 (rich 435; the PR's 400, a placeholder
 #   above main's 398 then) with their history comments; an EXTRACTION change (.zig files indexed via Lang::Zig,
