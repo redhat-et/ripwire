@@ -352,4 +352,33 @@ print(f"PASS dunder arm: {len(names)} names indexed, no dunder pair flagged, the
 PY
 if [ $? -eq 0 ]; then ok "naming-confusable: two protocol dunders are not a confusable pair"; else no "naming-confusable dunder arm (see FAIL line above)"; fi
 
+# ── DUNDER PAIRS ARE PYTHON'S ONLY (#1064 CR): outside Python a `__x__` name is the author's choice, so a near pair still fires.
+# RED-FIRST: on ca85839c5 the exemption ignored the language and "__receive_buffer__ ~ __receive_buffed__" was silent here.
+JSD="$TMP/dunderjs"
+mkdir -p "$JSD"
+cat >"$JSD/res.js" <<'JS'
+class Resource {
+  __receive_buffer__(amount) { return amount; }
+  __receive_buffed__(amount) { return amount + 1; }
+}
+module.exports = { Resource };
+JS
+"$BIN" "$JSD" --no-cache >"$TMP/dunderjs.map" 2>/dev/null          # status: the map is the verdict; a refusal indexes nothing and the arm below FAILs
+"$BIN" "$JSD" --lint --no-cache >"$TMP/dunderjs.lint" 2>/dev/null  # status: the lint document is the verdict; a refusal fails the parse below
+python3 - "$TMP/dunderjs.map" "$TMP/dunderjs.lint" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+names = [ "__receive_buffer__", "__receive_buffed__" ]
+indexed = { node.get("n") for node in ET.parse(sys.argv[1]).getroot().iter("s") }
+missing = [ n for n in names if n not in indexed ]
+if missing:
+    raise SystemExit(f"FAIL js dunder arm: planted names not indexed: {missing}")
+rows = [ node.text or "" for node in ET.parse(sys.argv[2]).getroot().findall("f") if node.get("rule") == "naming-confusable" ]
+if not any(r.startswith("__receive_buffer__ ~ __receive_buffed__") for r in rows):
+    raise SystemExit(f"FAIL naming-confusable is silent on a JavaScript __x__ pair the author chose: {rows}")
+print(f"PASS js dunder arm: {len(names)} names indexed, the JavaScript pair fires ({len(rows)} row(s))")
+PY
+if [ $? -eq 0 ]; then ok "naming-confusable: the dunder exemption is Python's only"; else no "naming-confusable js dunder arm (see FAIL line above)"; fi
+
 exit "$fail"
