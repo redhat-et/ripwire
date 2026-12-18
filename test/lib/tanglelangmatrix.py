@@ -63,7 +63,7 @@ Go          g g g 1  g g g
 Rust        g g g g  g g g
 Java        g g g g  g g g
 CSharp      g g g g  g g g
-Lua         g 3 g -  g 3 g
+Lua         g g g -  g g g
 Kotlin      g 4 2 1  4 g 4
 Swift       g 4 2 1  4 4 4
 Dart        g 6 g 1  6 6 6

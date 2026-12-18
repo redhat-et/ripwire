@@ -191,6 +191,17 @@ def lua_steerelseif():
     return lua_steer("steerelseif", 12).replace("    if seen then", "    if total == 0 then\n        total = 1\n    elseif seen then")
 
 
+def lua_steercalls():
+    # steernear's body with twelve bare call statements between the write and the test: Lua wraps no call in a statement node, so
+    # each is a step only through the row's statement clock (a member of a block): twelve steps, far, steer=1
+    return lua_steer("steercalls", 0).replace("    if seen then", "".join(f"    print({k})\n" for k in range(12)) + "    if seen then")
+
+
+def lua_steercomments():
+    # steernear's body with twelve comment lines between the write and the test: a comment is no step, so still near, no steer=
+    return lua_steer("steercomments", 0).replace("    if seen then", "".join(f"    -- note {k}\n" for k in range(12)) + "    if seen then")
+
+
 def lua_steercursor():
     return lua_fn("steercursor(xs, limit)", "    local pos = 1\n",
                   "    for _, x in ipairs(xs) do\n        if x == 3 then\n            pos = pos + 2\n        end\n    end\n", 12,
@@ -344,6 +355,8 @@ def main():
         write(d, "steerelseif.lua", lua_steerelseif())
         write(d, "steercursor.lua", lua_steercursor())
         write(d, "steerscope.lua", lua_steerscope())
+        write(d, "steercalls.lua", lua_steercalls())
+        write(d, "steercomments.lua", lua_steercomments())
         return
     if stage == "kotlin":
         write_kotlin(d)
