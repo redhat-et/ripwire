@@ -35,9 +35,17 @@ feat_names = None
 missing = []
 for qi, iid in enumerate( ids ):
     r = rows[iid]
-    query = " ".join( r.get( "problem_statement", "" ).split() )[:QCHARS]
-    f = os.path.join( dump, fnv( query + "\0" + iid.replace( "/", "__" ) + ".rich.ripwirecache" ) + ".tsv" )
-    if not os.path.exists( f ) and os.path.exists( f + ".gz" ): f = f + ".gz"
+    ps = r.get( "problem_statement", "" )
+    query = " ".join( ps.split() )[:QCHARS]            # the TSV task column: the binary writes the task with its newline as a space
+    title, _, body = ps.partition( "\n" )
+    title, body = " ".join( title.split() ), " ".join( body.split() )
+    titled = ( title + "\n" + body )[:QCHARS] if title and body else query   # run_locbench.py's query for a title-rule binary
+    f = None
+    for k in ( titled, query ):                         # the dump file is keyed by the exact task bytes: try the titled key, then the legacy one
+        g = os.path.join( dump, fnv( k + "\0" + iid.replace( "/", "__" ) + ".rich.ripwirecache" ) + ".tsv" )
+        if not os.path.exists( g ) and os.path.exists( g + ".gz" ): g = g + ".gz"
+        if os.path.exists( g ): f = g; break
+    if f is None: f = g
     if not os.path.exists( f ) or iid not in side: missing.append( iid ); continue
     L = ( gzip.open( f, "rt", encoding="utf-8" ) if f.endswith( ".gz" ) else open( f, encoding="utf-8" ) ).read().split( "\n" )
     hdr = L[1].split( "\t" )

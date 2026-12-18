@@ -24,9 +24,11 @@ for cfg in RDD.HEAD_OF:
             e = json.load( gzip.open( os.path.join( OUT, i["set"], i["iid"].replace( "/", "__" ) + ".json.gz" ) ) )
             c = e.get( "check", {} ).get( cfg )
             if c is None: tally["no-check"] += 1; continue
-            want = [ ( x[0], x[2] ) for x in c["s2_shipped"] ]
+            # (path, symbol id, line): the binary's id is the ext rows' canon (a base row's third field), so same-line symbols (Ruby x / x=)
+            # that swap or repeat differ here; a block row placed from outside the base carries only its short name and differs too
+            want = [ ( x[0], x[1], x[2] ) for x in c["s2_shipped"] ]
             sc = predict_table( T, i["X"][:, : T["F"]] ) if i["X"] is not None else None
-            got = [ ( r[0], r[3] ) for r in place( i, sc, PI )[: len( want )] ]
+            got = [ ( r[0], r[2], r[3] ) for r in place( i, sc, PI )[: len( want )] ]
             tally["parity" if got == want else "DIFF"] += 1
             tally["null=off" if c["null_is_off"] else "NULL!=OFF"] += 1
             tally["feat same" if c["feat_same"] else "FEAT DIFF"] += 1
@@ -34,6 +36,8 @@ for cfg in RDD.HEAD_OF:
                 k = next( n for n, ( a, b ) in enumerate( zip( got, want ) ) if a != b ) if any( a != b for a, b in zip( got, want ) ) else min( len( got ), len( want ) )
                 print( f"  DIFF {cfg} {i['set']} {i['iid']}: first difference at row {k}: replay {got[k:k + 2]} binary {want[k:k + 2]}" )
     bad = sum( v for k, v in tally.items() if k.isupper() or k.startswith( "NULL" ) or k.startswith( "FEAT" ) )
+    if tally["parity"] + tally["DIFF"] == 0:
+        print( f"  {cfg}: no checked pair (a --check=1 re-dump is needed): nothing compared, so this config cannot pass" ); bad += 1
     fail += bad
     print( f"{cfg}: {dict( tally )}" )
 print( "redump_parity: PASS" if fail == 0 else f"redump_parity: FAIL ({fail})" )

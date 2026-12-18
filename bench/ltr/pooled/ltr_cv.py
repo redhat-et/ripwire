@@ -24,8 +24,9 @@ K = 5
 fold_of = lambda repo: int( hashlib.sha256( f"ripwire-ml-cv\0python/{repo}".encode() ).hexdigest(), 16 ) % K
 PYI = ltr_data.load( "python" )["inst"]
 NAMES = ltr_data.load( "python" )["names"]
-MINED = [ i for l in ltr_data.LANGS for i in ltr_data.load( l )["inst"] if i["split"] == "tune" ]
-PY2 = [ i for i in ltr_data.load( "py2" )["inst"] if i["split"] == "tune" ]
+WANT = { v[2] for v in VARS }                # load an extra set only when a requested variant trains on it
+MINED = [ i for l in ltr_data.LANGS for i in ltr_data.load( l )["inst"] if i["split"] == "tune" ] if WANT - { "python" } else []
+PY2 = [ i for i in ltr_data.load( "py2" )["inst"] if i["split"] == "tune" ] if "pooled+py2" in WANT else []
 EXTRA = { "python": [], "pooled": MINED, "pooled+py2": MINED + PY2 }
 INIT = NAMES.index( "rank_log" )
 

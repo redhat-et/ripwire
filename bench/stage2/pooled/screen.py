@@ -18,6 +18,8 @@ SPLITS = ARGS[0].split( "," )
 TABLES = []
 for a in ARGS[1:]:
     p, _, ex = a.partition( ":" )
+    if any( t[0] == p for t in TABLES ):   # results are keyed by the table path: the same table under two extras specs would share one entry
+        sys.exit( f"screen.py: {p} is given twice; results are keyed by path, so copy the table to a second path to compare two extras specs" )
     TABLES.append( ( p, load_trees( p ), pool_feats.expand( ex ) ) )
 USE = OPT.get( "langs", ",".join( LANGS + ( "python", ) ) ).split( "," )
 res = { t[0]: {} for t in TABLES }; off = {}; repo = {}; split_of = {}; lang_of = {}
@@ -27,7 +29,10 @@ if OPT.get( "redump" ):   # OUT:CFG — read bench/ltr/pooled/redump.py's output
     import redump_data
 for lang in USE:
     if OPT.get( "redump" ): R = redump_data.load( lang, OPT["redump"].rsplit( ":", 1 )[1], OPT["redump"].rsplit( ":", 1 )[0] )
-    else: R = load_py( "dev" ) if lang == "python" else load_lang( lang )
+    elif lang == "python":   # Python's research tune set and its dev set (devA / devB) are separate loads: read each one a split asks for
+        parts = [ load_py( w ) for w in ( [ "dev" ] if set( SPLITS ) - { "tune" } else [] ) + ( [ "tune" ] if "tune" in SPLITS else [] ) ]
+        R = dict( names=parts[0]["names"], inst=[ i for P in parts for i in P["inst"] ] )
+    else: R = load_lang( lang )
     PI = R["names"].index( "place" )
     for inst in R["inst"]:
         if inst["split"] not in SPLITS: continue

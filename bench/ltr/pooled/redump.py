@@ -113,13 +113,15 @@ def config_env( env0, o, ltr, s2 ):
     if s2: env["RIPWIRE_STAGE2"] = s2
     return env
 
-def do_pair( s, pair, wdir, tmp, out, o ):
+def do_pair( s, pair, wdir, tmp, out, o, acct=None ):
+    """acct (a dict, optional) receives download_bytes as soon as the checkout returns, so a later failure still charges it"""
     res = dict( iid=pair["iid"], set=s, repo=pair["repo"], base_commit=pair["base"] )
     q = pair["query"]
     if pair.get( "q_chars" ) is not None and len( q ) != pair["q_chars"]:
         return dict( res, status=f"skip:query length {len( q )} != the dump's {pair['q_chars']}" )
     ok, dl, err = place( s, pair, wdir )
     res["download_bytes"] = dl
+    if acct is not None: acct["download_bytes"] = dl
     if not ok: return dict( res, status="skip:checkout " + err )
     env0 = { k: v for k, v in os.environ.items() if not k.startswith( "RIPWIRE_" ) }; env0["TMPDIR"] = tmp + "/"
     ib = os.path.join( tmp, pair["iid"].replace( "/", "__" ) ); blob = ib + ".rich.ripwirecache"
@@ -200,17 +202,18 @@ def main():
             tot = sum( sum( json.load( open( f ) ).values() ) for f in glob.glob( os.path.join( workroot, "download_w*.json" ) ) if f != dlf ) + sum( dl.values() )
             if tot > max_dl:
                 say( f"STOP: checkout downloads {tot / 1e9:.2f} GB > {max_dl / 1e9:.0f} GB" ); shutil.rmtree( wdir, ignore_errors=True ); return
-            done += 1; t0 = time.time()
+            done += 1; t0 = time.time(); acct = {}
             try:
-                res = do_pair( s, pair, wdir, tmp, out, o )
+                res = do_pair( s, pair, wdir, tmp, out, o, acct )
             except Exception as e:
-                res = dict( iid=pair["iid"], set=s, repo=repo, status=f"fail:{e!r}"[:500] )
-            dl[pair["iid"]] = res.get( "download_bytes", 0 ) or 0; D.dump_atomic( dl, dlf )
+                res = dict( iid=pair["iid"], set=s, repo=repo, status=f"fail:{e!r}"[:500], download_bytes=acct.get( "download_bytes", 0 ) )
+            got = res.get( "download_bytes", 0 ) or 0
+            dl[pair["iid"]] = dl.get( pair["iid"], 0 ) + got; D.dump_atomic( dl, dlf )   # cumulative: a failed pair is fetched again on resume
             res["wall_total"] = round( time.time() - t0, 1 )
             if not res["status"].startswith( "fail" ):
                 D.dump_atomic( res, stem[pair["iid"]] ); D.gzip_file( stem[pair["iid"]] )
             wb = 0 if s.startswith( "lb_" ) else D.du_bytes( work )
-            say( f"{s} {pair['iid']}: {res['status'][:100]} {res['wall_total']}s dl={dl[pair['iid']] / 2**20:.0f}MiB tot_dl={( tot + dl[pair['iid']] ) / 1e9:.2f}GB "
+            say( f"{s} {pair['iid']}: {res['status'][:100]} {res['wall_total']}s dl={got / 2**20:.0f}MiB tot_dl={( tot + got ) / 1e9:.2f}GB "
                  f"work={'clone' if s.startswith( 'lb_' ) else f'{wb / 2**20:.0f}MiB'} free={D.free_gib():.1f}GiB" )
             for f in os.listdir( tmp ):
                 p = os.path.join( tmp, f ); shutil.rmtree( p, ignore_errors=True ) if os.path.isdir( p ) else os.unlink( p )

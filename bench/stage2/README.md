@@ -17,15 +17,16 @@ comes from `bench/ltr/lbscore.py`.
 |---|---|
 | `train.py` | Joins per-instance feature dumps with gold and trains 5 repository-grouped out-of-fold models plus one on every fold. Writes `models.json` (instance → its out-of-fold model) and checks that the C++ walk (fixed point) ranks every instance exactly as numpy's float predict does. |
 | `lcurve.py` | Learning curve: trains on 25/50/75/100% of each training fold (3 seeds below 100%) and scores the held-out fold. |
-| `model.txt` | The shipped table: `all.txt` of the locked training run (sha256 in `DATA_LOCK.json`, `models_sha256`). |
-| `gen_header.py` | `model.txt` → `src/stage2model_gen.h` (validates the table as the binary's loader does; the integers are copied unchanged). `test/forstage2check.sh` arm A regenerates it and compares byte for byte. |
+| `model_pooled_title.txt` | The shipped table since 2026-12-18: 31 columns, locked by `bench/ltr/pooled/TITLE_LOCK.json` (see Status). |
+| `model.txt` | The earlier shipped table, now opt-in: `all.txt` of the locked training run (sha256 in `DATA_LOCK.json`, `models_sha256`). |
+| `gen_header.py` | a table → `src/stage2model_gen.h` (validates the table as the binary's loader does; the integers are copied unchanged). `test/forstage2check.sh` arm A regenerates it and compares byte for byte. |
 | `DATA_LOCK.json` | Hashes of every input and of the models trained from them. |
 
 ## The features
 
-There are 30 numbers per candidate row, in `kStage2FeatNames` order (`src/forstage2learn.h`). The binary writes them itself:
-`RIPWIRE_STAGE2_FEATURES=<file>` produces a schema `ripwire.stage2_features/v2` TSV with columns `id path line kind name` and
-then the 30 signals. Training reads that file, so training and serving compute the same numbers.
+There are 31 numbers per candidate row, in `kStage2FeatNames` order (`src/forstage2learn.h`). The binary writes them itself:
+`RIPWIRE_STAGE2_FEATURES=<file>` produces a schema `ripwire.stage2_features/v3` TSV with columns `id path line kind name` and
+then the 31 signals (`v2` had the first 30). Training reads that file, so training and serving compute the same numbers.
 
 The first 22 are the signals the shipped table was trained on (`ripwire.stage2_features/v1` had only these). The last 8 are the
 structure columns, which read only the neighbourhood's own rows:
@@ -36,20 +37,22 @@ structure columns, which read only the neighbourhood's own rows:
 - `decl_def_elsewhere`: a small C/C++ header row whose name a non-header C-family file defines with a larger body.
 - `file_twin_share`, `file_twin_files`: the share of the file's rows that have a twin; the number of other files they point to.
 
-A table declares how many columns it reads (F, 22 to 30), and it reads the first F. `--explain-model` lists the first F names.
+The 31st, `title_cover`, reads the task's first line (its title) against a row's name and qualifier words (`src/stage2title.h`).
+
+A table declares how many columns it reads (F, 22 to 31), and it reads the first F. `--explain-model` lists the first F names.
 
 ## The model file
 
 ```text
 ripwire.stage2_trees/v1
-F S IF IW T N L          feature count (22..30), leaf shift, start feature + fixed-point weight, trees, nodes, leaves
+F S IF IW T N L          feature count (22..31), leaf shift, start feature + fixed-point weight, trees, nodes, leaves
 T roots                  a root < 0 is leaf -1-root
 N × (feature thrbits left right)   go left when f[feature] <= the float32 whose bit pattern is thrbits; a child < 0 is leaf -1-child
 L leaves                 int64 fixed point (value × 2^S)
 ```
 
 A row's score is the start term plus the sum of one leaf per tree, in int64, in tree order. The loader rejects a wrong
-schema, a feature count outside 22..30, a node on a feature past F, an out-of-range count, a child past the node table and a tree deeper than 16
+schema, a feature count outside 22..31, a node on a feature past F, an out-of-range count, a child past the node table and a tree deeper than 16
 (`test/forstage2check.sh`, arms L1–L6).
 
 ## Reproduce
@@ -181,7 +184,7 @@ Against stage 2 off, the only significant loss is Go fn@10 (−2.75 [−5.14, �
 its repository), against the shipped table: fn@1 +1.92 [+0.98, +2.79], fn@5 +1.49 [+0.90, +2.10], fn@10 +1.44 [+0.84, +2.01]. No
 language regresses significantly. The largest gains are JS fn@10 +5.23 and TS +2.44; C fn@10 is −0.74 [−2.49, +0.94].
 
-**Why it is not the default.** C fn@1 and Go fn@10 regress significantly on the one dev-B look, so the compiled table stays
+**Why it was not the default (historical: superseded on 2026-12-18 by `model_pooled_title.txt`, see Status).** C fn@1 and Go fn@10 regress significantly on the one dev-B look, so the compiled table stays
 `model.txt`. Cross-validation does not show either regression, but dev-B is the held-out reading and it has now been spent. To
 try the pooled table:
 

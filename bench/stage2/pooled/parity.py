@@ -17,10 +17,13 @@ tot = { c: [ 0, 0, 0 ] for c in NEW }
 for repo in REPOS:
     with tempfile.TemporaryDirectory() as td:
         env = { k: v for k, v in os.environ.items() if not k.startswith( "RIPWIRE_" ) }
-        subprocess.run( [ BIN, repo, f"--for={TASK}", "--no-cache" ], env=dict( env, RIPWIRE_STAGE2_FEATURES=td + "/s2.tsv" ), capture_output=True )
+        r1 = subprocess.run( [ BIN, repo, f"--for={TASK}", "--no-cache" ], env=dict( env, RIPWIRE_STAGE2_FEATURES=td + "/s2.tsv" ), capture_output=True, text=True )
         os.makedirs( td + "/ltr" )
-        subprocess.run( [ BIN, repo, f"--for={TASK}", "--no-cache", "--top-k=200", "--format=candidates" ],
-                        env=dict( env, RIPWIRE_LTR="0", RIPWIRE_STAGE2="0", RIPWIRE_LTR_FEATURES=td + "/ltr/" ), capture_output=True )
+        r2 = subprocess.run( [ BIN, repo, f"--for={TASK}", "--no-cache", "--top-k=200", "--format=candidates" ],
+                             env=dict( env, RIPWIRE_LTR="0", RIPWIRE_STAGE2="0", RIPWIRE_LTR_FEATURES=td + "/ltr/" ), capture_output=True, text=True )
+        bad_run = next( ( ( w, r ) for w, r in ( ( "stage-2 run", r1 ), ( "span run", r2 ) ) if r.returncode != 0 ), None )
+        if bad_run:   # an empty span map would drop every fn-bearing file from the nested / n_inner comparison and still read "equal"
+            print( f"{repo}: {bad_run[0]} failed rc={bad_run[1].returncode}: {bad_run[1].stderr.strip()[-300:]}" ); continue
         if not os.path.exists( td + "/s2.tsv" ): print( f"{repo}: no stage-2 dump" ); continue
         names, X, key, kind = read_feat( td + "/s2.tsv" )
         span = {}

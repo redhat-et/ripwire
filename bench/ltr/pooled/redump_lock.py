@@ -27,6 +27,8 @@ def inputs( out, bindir, side=None ):
     for s in sets_of( out ):
         e = { "pairs": PL.digest( glob.glob( os.path.join( out, s, "*.json.gz" ) ) ), "rows": PL.sha( RDD.rows_path( s ) ) }
         for c in CFGS: e["feat_" + c] = PL.digest( glob.glob( os.path.join( out, s, "feat", c, "*.tsv.gz" ) ) )
+        if not ( s.startswith( "lb_" ) or s.startswith( "py2_" ) or "_r2_" in s ):   # redump_data.split_of: a mined set's split membership
+            for sp in ( "tune", "devA" ): e[f"split_{sp}"] = PL.sha( os.path.join( RDD.source_dir( s ), f"{sp}_ids.txt" ) )
         res["sets"][s] = e
     return res
 

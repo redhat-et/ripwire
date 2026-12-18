@@ -61,12 +61,14 @@ def notes( attrs ):
     """the reorder clauses of a candidates answer's header (which table ran, how many rows it moved)"""
     return { k: v for k, v in attrs.items() if "rerank" in v or "stage 2" in v or "stage-2" in v } if attrs else {}
 
-def do_pair( pr, dump, wdir, tmp, o ):
+def do_pair( pr, dump, wdir, tmp, o, acct=None ):
+    """acct (a dict, optional) receives download_bytes as soon as the fetch returns, so a later failure still charges it"""
     res = dict( iid=pr["iid"], lang=dump["lang"], repo=pr["repo"], base_commit=dump["base_commit"] )
     ps = M.problem_statement( pr["title"], pr["body"] ); q = M.query_of( ps, 10**9 )
     if len( q ) != dump.get( "q_chars" ): return dict( res, status=f"skip:query length {len( q )} != the dump's {dump.get( 'q_chars' )}" )
     ok, dl, err = D.fetch( wdir, dump["base_commit"], 1 )
     res["download_bytes"] = dl
+    if acct is not None: acct["download_bytes"] = dl
     if not ok or not D.checkout( wdir, "FETCH_HEAD" ): return dict( res, status="skip:fetch " + err[-150:] )
     env0 = { k: v for k, v in os.environ.items() if not k.startswith( "RIPWIRE_" ) }; env0["TMPDIR"] = tmp + "/"
     ib = os.path.join( tmp, pr["iid"] ); blob = ib + ".rich.ripwirecache"
@@ -88,6 +90,7 @@ def do_pair( pr, dump, wdir, tmp, o ):
 def main():
     wi, nw = int( sys.argv[1] ), int( sys.argv[2] )
     o = run_opts( sys.argv[3:] )
+    M.TITLED = M.title_rule( o["bin"] )   # title + newline + body only for a binary that reads the newline as a space (as redump.py)
     stop, max_dl = float( o.get( "stop-gib", "12" ) ), float( o.get( "max-dl-gb", "40" ) ) * 1e9
     max_tot = float( o.get( "max-total-dl-gb", "inf" ) ) * 1e9; prior = ledger_total( o.get( "prior-dl" ) )
     dlf = os.path.join( o["out"], "work", f"download_w{wi}.json" )
@@ -123,18 +126,19 @@ def main():
             if fg < stop or dl_tot > max_dl or tot > max_tot:
                 say( f"STOP: {fg:.1f} GiB free (floor {stop}), {dl_tot / 1e9:.2f} GB downloaded (cap {max_dl / 1e9:.0f}), "
                      f"{tot / 1e9:.2f} GB in all with the prior ledgers (cap {max_tot / 1e9:.2f})" ); shutil.rmtree( wdir, ignore_errors=True ); return
-            t0 = time.time()
+            t0 = time.time(); acct = {}
             try:
-                res = do_pair( pr, dump, wdir, tmp, o )
+                res = do_pair( pr, dump, wdir, tmp, o, acct )
             except Exception as e:
-                res = dict( iid=pr["iid"], lang=lang, repo=repo, status=f"fail:{e!r}"[:500] )
-            dl_tot += res.get( "download_bytes", 0 ) or 0
-            dl[pr["iid"]] = res.get( "download_bytes", 0 ) or 0; D.dump_atomic( dl, dlf )
+                res = dict( iid=pr["iid"], lang=lang, repo=repo, status=f"fail:{e!r}"[:500], download_bytes=acct.get( "download_bytes", 0 ) )
+            got = res.get( "download_bytes", 0 ) or 0
+            dl_tot += got
+            dl[pr["iid"]] = dl.get( pr["iid"], 0 ) + got; D.dump_atomic( dl, dlf )   # cumulative: a failed pair is fetched again on resume
             res["wall_total"] = round( time.time() - t0, 1 )
             if not res["status"].startswith( "fail" ):
                 D.dump_atomic( res, os.path.join( o["out"], lang, pr["iid"] + ".json" ) )
             say( f"{lang} {pr['iid']}: {res['status'][:100]} {res['wall_total']}s dl={( res.get( 'download_bytes' ) or 0 ) / 2**20:.0f}MiB "
-                 f"tot_dl={( tot + dl[pr['iid']] ) / 1e9:.2f}GB work={D.du_bytes( work ) / 2**20:.0f}MiB free={fg:.1f}GiB" )
+                 f"tot_dl={( tot + got ) / 1e9:.2f}GB work={D.du_bytes( work ) / 2**20:.0f}MiB free={fg:.1f}GiB" )
             for f in os.listdir( tmp ):
                 p = os.path.join( tmp, f ); shutil.rmtree( p, ignore_errors=True ) if os.path.isdir( p ) else os.unlink( p )
         shutil.rmtree( wdir, ignore_errors=True )

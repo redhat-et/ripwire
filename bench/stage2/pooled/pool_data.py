@@ -9,7 +9,7 @@
 #   key      [(path, line, name)] per X row; kind  the dump's kind tag per X row; task  the issue text (problem_statement);  y  int8 labels per X row (1 = a gold function, matched by path:qual OR (path, line) of a
 #            gold span: Java ids are bare names, so overloads share one id and only (path, line) tells them apart)
 # Cached per (set, query) as a pickle under POOL_WORK (float32 only, ~1 GB in all). Nothing here trains or scores.
-import os, sys, json, glob, gzip, pickle, collections
+import os, sys, json, glob, gzip, pickle, tempfile, collections
 import numpy as np
 
 sys.path.insert( 0, os.path.join( os.path.dirname( os.path.abspath( __file__ ) ), "..", "..", "learned" ) )
@@ -52,6 +52,18 @@ def label( key, canon_of, gfn, spans ):
     g = set( gfn )
     return np.array( [ 1 if ( p + ":" + qual( p, n, canon_of.get( ( p, l ), n ) ) in g or ( p, l ) in spans ) else 0 for p, l, n in key ], dtype=np.int8 )
 
+def publish( res, cache ):
+    """pickle res to cache through a temp file unique to this writer (two fits loading the same set at once each publish whole), removed
+    if the write fails"""
+    d = os.path.dirname( cache ); os.makedirs( d, exist_ok=True )
+    fd, tmp = tempfile.mkstemp( dir=d, prefix=os.path.basename( cache ) + ".", suffix=".tmp" )
+    try:
+        with os.fdopen( fd, "wb" ) as fh: pickle.dump( res, fh, protocol=4 )
+        os.replace( tmp, cache )
+    except BaseException:
+        if os.path.exists( tmp ): os.unlink( tmp )
+        raise
+
 def load_lang( lang, q="qfull" ):
     cache = os.path.join( WORK, f"inst_{lang}_{q}.pkl" )
     if os.path.exists( cache ): return pickle.load( open( cache, "rb" ) )
@@ -89,8 +101,7 @@ def load_lang( lang, q="qfull" ):
         out.append( dict( iid=iid, lang=lang, repo=d["repo"], split=split[iid], base=base, C=C, gfn=gfn, gfile=gfile, X=X, key=key, y=y,
                           kind=kind, task=rows[iid].get( "problem_statement", "" ) ) )
     res = dict( names=names, inst=out, miss=dict( miss ) )
-    os.makedirs( WORK, exist_ok=True )
-    pickle.dump( res, open( cache + ".tmp", "wb" ), protocol=4 ); os.replace( cache + ".tmp", cache )
+    publish( res, cache )
     return res
 
 def load_py( which ):
@@ -125,8 +136,7 @@ def load_py( which ):
         out.append( dict( iid=iid, lang="python", repo=rows[iid]["repo"], split=split[iid], base=base, C=None, gfn=gfn, gfile=gfile, X=X,
                           key=key, y=y, kind=kind, task=rows[iid].get( "problem_statement", "" ) ) )
     res = dict( names=names, inst=out, miss=dict( miss ) )
-    os.makedirs( WORK, exist_ok=True )
-    pickle.dump( res, open( cache + ".tmp", "wb" ), protocol=4 ); os.replace( cache + ".tmp", cache )
+    publish( res, cache )
     return res
 
 if __name__ == "__main__":

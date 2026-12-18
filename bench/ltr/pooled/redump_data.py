@@ -13,8 +13,8 @@
 #   spans  (path, line) -> last line for pool_feats' nested / n_inner. mined and round 2: the source pair's own LTR dump (pool_spans.py's
 #          rule; the LTR candidate pool is the same rows under any first-pass table); Loc-Bench: Python's ast at the base commit over the
 #          block's .py files (read-only `git cat-file` on the frozen clone pool), recomputed because a new order brings new files
-# Cached per (out, cfg, lang) in POOL_WORK/redump/.
-import os, sys, json, gzip, glob, pickle, collections
+# Cached per (out, cfg, lang) in POOL_WORK/redump/, keyed by the full output path and a fingerprint of its record files (name, size).
+import os, sys, json, gzip, glob, pickle, hashlib, collections
 HERE = os.path.dirname( os.path.abspath( __file__ ) )
 sys.path.insert( 0, os.path.join( HERE, "..", "..", "stage2", "pooled" ) )
 import pool_data as PD
@@ -57,8 +57,16 @@ def trim_base( inst ):
         inst["base"] = [ inst["base"][n] for n in keep ]; inst["base_names"] = [ inst["base_names"][n] for n in keep ]
     return inst
 
+def fingerprint( lang, cfg, out ):
+    """the cache identity: the full output path and every record and feature file this load reads (name, size)"""
+    h = hashlib.sha256( f"{os.path.abspath( os.path.normpath( out ) )}\0{cfg}\0{lang}".encode() )
+    for s in LANG_SETS[lang]:
+        for f in sorted( glob.glob( os.path.join( out, s, "*.json.gz" ) ) + glob.glob( os.path.join( out, s, "feat", cfg, "*.tsv.gz" ) ) ):
+            h.update( f"\0{os.path.relpath( f, out )}\0{os.path.getsize( f )}".encode() )
+    return h.hexdigest()[:16]
+
 def load( lang, cfg, out ):
-    cache = os.path.join( PD.WORK, "redump", f"{os.path.basename( os.path.normpath( out ) )}_{cfg}_{lang}.pkl" )
+    cache = os.path.join( PD.WORK, "redump", f"{os.path.basename( os.path.normpath( out ) )}_{cfg}_{lang}_{fingerprint( lang, cfg, out )}.pkl" )
     if os.path.exists( cache ): return pickle.load( open( cache, "rb" ) )
     inst, names, miss = [], None, collections.Counter()
     for s in LANG_SETS[lang]:
@@ -93,8 +101,7 @@ def load( lang, cfg, out ):
             trim_base( inst[-1] )
         for g in git.values(): g.close()
     res = dict( names=names, inst=inst, miss=dict( miss ) )
-    os.makedirs( os.path.dirname( cache ), exist_ok=True )
-    pickle.dump( res, open( cache + ".tmp", "wb" ), protocol=4 ); os.replace( cache + ".tmp", cache )
+    PD.publish( res, cache )   # a temp file unique to this writer: two fits can load the same set at once
     return res
 
 if __name__ == "__main__":

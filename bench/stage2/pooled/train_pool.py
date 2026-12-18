@@ -31,6 +31,7 @@ USE = OPT.get( "family", OPT.get( "langs", ",".join( ( "python", ) + LANGS ) ) )
 FRAC, SEED, FF = float( OPT.get( "frac", 1.0 ) ), OPT.get( "seed", "0" ), float( OPT.get( "ff", 1.0 ) )
 DUMP_AT = [ int( v ) for v in OPT.get( "dump-at", "" ).split( "," ) if v ]
 PATIENCE = int( OPT.get( "patience", 0 ) )
+if EVERY < 1 or NT < EVERY: sys.exit( f"train_pool.py: --trees={NT} is under --every={EVERY}: no dev-A checkpoint would run, so no tree count could be chosen" )
 T0 = time.time()
 
 REDUMP = OPT.get( "redump" )   # OUT:CFG — read bench/ltr/pooled/redump.py's output for config CFG instead of the mining dumps
@@ -41,7 +42,7 @@ if REDUMP:
 def load( lang ):
     if REDUMP:
         out, cfg = REDUMP.rsplit( ":", 1 ); return ( redump_data.load( lang, cfg, out ), ) * 2
-    return ( load_py( "tune" ), load_py( "dev" ) ) if lang == "python" else ( load_lang( lang ), ) * 2
+    return ( load_py( "tune" ), load_py( "dev" ) ) if lang == "python" else ( load_lang( lang, OPT.get( "q", "qfull" ) ), ) * 2
 
 # A training query's answer rows are never read: the fit takes its matrix and labels. Dropped as each language loads, they are most of a
 # re-dump's memory (Loc-Bench keeps every ext row as base). The trees are the same either way.
@@ -122,7 +123,10 @@ m.trees = m.trees[: best["trees"]]
 pool_fit.write_table( m, len( names ), OUT )
 # importance: split count and total gain proxy (sum over splits of |leaf spread| is not kept by lambdamart.py, so count splits)
 splits = collections.Counter( names[f] for tr in m.trees for f in tr.feature )
-json.dump( dict( opts=dict( trees=NT, depth=DEPTH, minleaf=MINLEAF, lr=LR, pyw=PYW, langw=LANGW, extra=EXTRA, langs=USE, frac=FRAC, seed=SEED, ff=FF, patience=PATIENCE, fitted=len( full ) ), names=names,
+json.dump( dict( opts=dict( trees=NT, depth=DEPTH, minleaf=MINLEAF, lr=LR, pyw=PYW, langw=LANGW, extra=EXTRA, langs=USE, frac=FRAC, seed=SEED, ff=FF, patience=PATIENCE, fitted=len( full ),
+                           every=EVERY, q=OPT.get( "q", "qfull" ),
+                           # the re-dump's config and its OUT directory's name only (a full path would carry a local home directory)
+                           redump=( os.path.basename( os.path.normpath( REDUMP.rsplit( ":", 1 )[0] ) ) + ":" + REDUMP.rsplit( ":", 1 )[1] ) if REDUMP else None ), names=names,
                  chosen=best["trees"], best=best, curve=curve, splits=dict( splits.most_common() ), train_queries=dict( nq ) ),
            open( os.path.splitext( OUT )[0] + ".json", "w" ), indent=1 )
 print( f"# chosen {best['trees']} trees (obj {best['obj']:+.3f}); splits: " + ", ".join( f"{n} {c}" for n, c in splits.most_common( 12 ) )

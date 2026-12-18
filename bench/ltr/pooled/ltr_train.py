@@ -22,6 +22,7 @@ OUT = ARGS[0]
 R = int( OPT.get( "R", 50 ) )
 NT, DEPTH, MINLEAF, LR = int( OPT.get( "trees", 600 ) ), int( OPT.get( "depth", 3 ) ), int( OPT.get( "minleaf", 50 ) ), float( OPT.get( "lr", 0.03 ) )
 EVERY, PATIENCE = int( OPT.get( "every", 25 ) ), int( OPT.get( "patience", 0 ) )
+if EVERY < 1 or NT < EVERY: sys.exit( f"ltr_train.py: --trees={NT} is under --every={EVERY}: no dev-A checkpoint would run, so no tree count could be chosen" )
 PYW, LANGW = float( OPT.get( "pyw", 1.0 ) ), OPT.get( "langw", "equal" )
 USE = OPT.get( "langs", ",".join( ( "python", ) + ltr_data.LANGS ) ).split( "," )
 T0 = time.time()

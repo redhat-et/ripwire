@@ -35,7 +35,8 @@ def load_pair( pa, pb ):
               gen=np.concatenate( [ A["gen"], B["gen"] ] ), path=np.concatenate( [ A["path"], B["path"] ] ),
               name=np.concatenate( [ A["name"], B["name"] ] ), canon=np.concatenate( [ A["canon"], B["canon"] ] ),
               names=names, meta=ma + mb, src=np.r_[np.zeros( len( ma ), np.int8 ), np.ones( len( mb ), np.int8 )] )
-    qlen = np.array( [ len( " ".join( lbscore.row_by()[m["iid"]].get( "problem_statement", "" ).split() ) ) for m in D["meta"] ] )
+    # UTF-8 bytes, as the runtime gate counts them (ltrRerankApplies: task.size() >= kLtrMinTaskChars)
+    qlen = np.array( [ len( " ".join( lbscore.row_by()[m["iid"]].get( "problem_statement", "" ).split() ).encode( "utf-8" ) ) for m in D["meta"] ] )
     D["eligible"] = qlen >= a.min_chars
     D["inset"] = ( ( D["gen"] & 1 ) == 1 ) & ( D["rank"] <= a.R ) & D["eligible"][D["qid"]]
     D["qfold"] = np.array( [ hashlib.sha256( ( f"ltr-cv-s{a.seed}\0" + m["repo"] ).encode() ).digest()[0] % 5 for m in D["meta"] ] )

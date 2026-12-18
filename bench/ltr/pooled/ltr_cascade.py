@@ -26,9 +26,9 @@ USE = OPT.get( "langs", ",".join( ltr_data.LANGS ) ).split( "," )
 UNIT = float( 1 << 20 )
 
 def ids_of( inst, rows, n=10 ):
-    """the first n distinct ids of a row sequence, with the row that first carries each"""
+    """the first n distinct ids of a row sequence's first 50 rows (ltr_eval.metrics' fn list), with the row that first carries each"""
     out = {}
-    for r in rows:
+    for r in rows[:50]:
         if inst["mid"][r] not in out: out[inst["mid"][r]] = int( r )
         if len( out ) == n: break
     return out
@@ -127,6 +127,9 @@ def diag():
                 rows["same file as the base top row"] += inst["path"][r] == top_path
                 rows[f"lang {lang}"] += 1
             rows["lost gold"] += len( gone )
+    if not lost:
+        print( "no gold function left the deep table's top 10: nothing to compare" )
+        return
     D, L = np.array( disp, dtype=np.float64 ), np.array( lost, dtype=np.float64 )
     print( "| count | n |\n|---|---|\n" + "\n".join( f"| {k} | {v} |" for k, v in rows.items() ) )
     print( "\n| DEEP score part | lost gold (mean) | displacer (mean) |\n|---|---|---|" )

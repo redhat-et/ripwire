@@ -10,7 +10,7 @@
 #               block          every gold function in stage 2's neighbourhood: the first 20 rows, or any row of the first 5 distinct files
 #                              (bench/stage2/pooled/ceiling.py's block, here after the first pass instead of before stage 2)
 # A gold function found nowhere in the pool counts as missed by every metric; one past the 200 kept rows keeps its pool position.
-import os, sys, json, struct
+import os, sys, json, struct, math
 import numpy as np
 sys.path.insert( 0, os.path.join( os.path.dirname( os.path.abspath( __file__ ) ), "..", "..", "stage2", "pooled" ) )
 from pool_eval import la_hit
@@ -38,11 +38,16 @@ def load_model( p ):
                  feat=np.array( feat, dtype=np.int64 ), thr=np.array( thr, dtype=np.float32 ), left=np.array( left, dtype=np.int64 ),
                  right=np.array( right, dtype=np.int64 ), leaf=np.array( leaf, dtype=np.int64 ), roots=roots, n_trees=len( m["trees"] ) )
 
+def llround( x ):
+    """std::llround: to nearest, ties away from zero (Python's round is ties-to-even); x - floor( x ) is exact for a double"""
+    f = math.floor( x ); d = x - f
+    return int( f ) + ( 1 if d > 0.5 or ( d == 0.5 and x > 0 ) else 0 )
+
 def predict( M, X ):
     """int64 scores of the rows X, as the binary's ltrPredict computes them"""
     out = np.zeros( len( X ), dtype=np.int64 )
     if M["init_feature"] is not None:
-        out += np.array( [ int( round( float( np.float64( v ) * M["init_fixed"] ) ) ) for v in X[:, M["init_feature"]] ], dtype=np.int64 )
+        out += np.array( [ llround( float( np.float64( v ) * M["init_fixed"] ) ) for v in X[:, M["init_feature"]] ], dtype=np.int64 )
     for r in M["roots"]:
         k = np.full( len( X ), r, dtype=np.int64 )
         while ( k >= 0 ).any():
