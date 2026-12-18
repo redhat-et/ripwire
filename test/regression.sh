@@ -421,11 +421,13 @@ for _g in \
     clonebandcheck \
     cloneblockcheck \
     clonecachecheck \
+    clonecochangecheck \
     clonededupcheck \
     cloneidiomcheck \
     clonelexcheck \
     cloneoperandcheck \
     clonepersistcheck \
+    clonerobustcheck \
     clonesimcheck \
     clonesqdfloorcheck \
     clsrecvcheck \
@@ -502,6 +504,7 @@ for _g in \
     defslookupcheck \
     degradedhintcheck \
     demoterefillcheck \
+    densitycheck \
     dependencypincheck \
     deplangscheck \
     depsnographcheck \
@@ -739,6 +742,7 @@ for _g in \
     hopcontextcheck \
     hopvaluerefscheck \
     hostilecheck \
+    hotspotsiblingcheck \
     hotspotsincecheck \
     htmlcolorcheck \
     htmlhostcheck \
@@ -857,6 +861,7 @@ for _g in \
     maxfilesizecheck \
     mcpattrparitycheck \
     mcpaudit4hardencheck \
+    mcpbodydedupcheck \
     mcpclidiffcheck \
     mcpcodexmetacheck \
     mcpcontractcheck \
@@ -979,6 +984,7 @@ for _g in \
     ownerscheck \
     packcallersharecheck \
     packclasscheck \
+    packfileviewcheck \
     packgivencheck \
     packkeybodycheck \
     packlocatecheck \
@@ -1055,6 +1061,7 @@ for _g in \
     qchurncheck \
     qchurnmemocheck \
     qchurnwhitespacecheck \
+    qdassertladdercheck \
     qdclonepaircheck \
     qdconstructscheck \
     qdcouplingcheck \
@@ -1070,6 +1077,7 @@ for _g in \
     qdkindcountcheck \
     qdmetricfixcheck \
     qdmonstercheck \
+    qdnamesakecheck \
     qdpassoncecheck \
     qdperfshapecheck \
     qdprecisioncheck \

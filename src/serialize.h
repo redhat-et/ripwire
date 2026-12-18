@@ -22,6 +22,7 @@
 #include "langfacts.h"   // index-alias-const: LangFacts::aliasTargetDefs picks the C++ alias clause over the Go named-type one
 #include "resolve.h"     // S6-C: canonicalId() — the `id=` canonical symbol string (shared with the resolver)
 #include "redact.h"      // deterministic secret redaction of emitted body content (opt-out --no-redact)
+#include "density.h"      // computeDensity / densityAttr — --metrics' dens= lens
 #include "docparse.h"     // docparse::detail::readWholeFile — --pack-top-n reads each served file through the one whole-file reader
 #include "infra/sortutil.h"    // numeric-key radix helpers for rank/file score order
 #include "infra/jsonesc.h"     // F9: jsonesc::utf8SeqLen — the canonical UTF-8-sequence-length core (was duplicated here)
@@ -2879,6 +2880,8 @@ inline constexpr const char* kMetricsLegend =
     "exactly 1; floor per ev_floor — noreturn calls/macro-hidden exits unseen; not counted: &&/||, Rust ? "
     "and yield/await/defer, hence Bash carries no ev) ev_why=which-jumps-raised-it tag:count "
     "cbo=coupling lcom4=cohesion "
+    "dens=O/D/L/W a density lens, never a gate: per code line (a line with a token beyond ( ) [ ] { } , ;) O operators, "
+    "D decisions (cx-1), L the share bearing a literal; W the longest line in characters (dens_unread=1: the file could not be re-read) "
     "amp=change-amplification tested=1 role=hub(fan-in 8+; uses spells role "
     "call|macro|read|write|import|extends). Absence is PER-KEY: N/A for params/nest/locals/cbo/lcom4/amp "
     "(wrong kind, or a language the metric is not counted for); a MEASURED value for loc/tested/ppalt/humps/deep "
@@ -3703,6 +3706,7 @@ struct MapRowSources
     const std::vector<std::uint32_t>* lcom4;
     const std::vector<std::uint32_t>* amp;
     const std::vector<TangleBlockFacts>* tangleBlocks;   // IngestResult::tangleBlocks: the tangle= score's block cap
+    const DensityTable*               density = nullptr;   // --metrics: dens= for the printed rows (density.h)
 };
 
 // ── the XML map's legend, as its ordered clause groups ───────────────────────────────────────────────────────────────
@@ -4396,6 +4400,10 @@ inline void writeMapSymbolRow( XmlWriter& w, const IngestResult& ing, const Over
         w.write( "\"" );
     }
     w.write( rowEssentialComplexityAttrs( s, src.metrics ) );
+    if( src.metrics && src.density )
+    {
+        w.write( densityAttr( *src.density, s, id, /*json=*/false ) );   // Q7: dens= / dens_unread=, absent on an unmeasured row
+    }
     w.write( ">" );
     writeMapCalleeRows( w, ing, src.outOff[ id ], src.outOff[ id + 1 ], src.outTargets, src.outProv, src.outNameOnly, esc, scratch );
     w.write( "</s>" );
@@ -4657,9 +4665,11 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
     // neither --metrics decoration nor an appended payload, which is how one number came to stand for five documents. So:
     // measure, decide, then write (the order --recall's emitRecallBudgeted and the --for lens's pre-rendered sigs block
     // already impose on themselves).
+    const DensityTable  density = metrics ? computeDensity( ing, plan.kept() ) : DensityTable{};   // only the printed rows' files are read
     const MapRowSources rowSources{ .rank = rank, .outOff = outOff, .outTargets = outTargets, .outProv = outProv, .outNameOnly = outNameOnly,
                                     .ambOut = ambOut, .locPinOut = locPinOut, .bind = bind, .emitOrder = plan.emitOrder, .metrics = metrics,
-                                    .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks };
+                                    .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks,
+                                    .density = &density };
     std::vector<std::uint32_t> hedgedScratch;   // FE-B: writeMapCalleeRows' reused buffer
     const auto writeChildren = [ & ]( XmlWriter& w )
     {
@@ -6696,6 +6706,26 @@ inline SectionOpenTag findSectionOpenTag( std::string_view xml, std::string_view
         return t;   // something other than a comment or the element we restate — refuse
     }
     return t;
+}
+
+// Does `element`'s open tag (findSectionOpenTag: leading comments skipped) carry ` attr=<quoted>`? Read off the tag alone, so a match
+// inside the element's own content (a served body's CDATA) never counts. False when the element is not there.
+inline bool sectionOpenTagHas( std::string_view xml, std::string_view element, std::string_view attr, std::string_view quoted ) noexcept
+{
+    const SectionOpenTag tag = findSectionOpenTag( xml, element );
+    if( tag.start == std::string::npos )
+    {
+        return false;
+    }
+    const std::string_view open = xml.substr( tag.start, tag.end - tag.start );
+    for( std::size_t at = open.find( attr ); at != std::string_view::npos; at = open.find( attr, at + 1 ) )
+    {
+        if( open[ at - 1 ] == ' ' && open.substr( at + attr.size() ).starts_with( '=' ) && open.substr( at + attr.size() + 1 ).starts_with( quoted ) )
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 
@@ -12616,6 +12646,10 @@ inline void writeJsonMapRow( JsonWriter& w, const IngestResult& ing, const Overl
     {
         const std::uint32_t outDegree = src.outOff[ id + 1 ] - src.outOff[ id ];
         writeJsonQMetrics( w, JsonQMetrics{ s, id, outDegree, src.fanIn, src.cbo, src.tested, src.lcom4, src.amp, src.tangleBlocks } );
+        if( src.density )
+        {
+            w.write( densityAttr( *src.density, s, id, /*json=*/true ) );   // Q7: the JSON sibling of the XML dens= (same omission rule)
+        }
     }
     w.write( ",\"c\":[" );
     writeJsonCalleeObjects( w, ing, src.outOff[ id ], src.outOff[ id + 1 ], src.outTargets, src.outProv, src.outNameOnly, esc );
@@ -12733,9 +12767,11 @@ inline std::size_t serializeJson( std::FILE* out, const IngestResult& ing, const
 
     // The "r" array, as ONE renderer both paths call — serialize()'s writeChildren, for the same reason: a buffer that opened and
     // then lost a write has already spent the rows, so the fallback must be able to write them again.
+    const DensityTable  density = metrics ? computeDensity( ing, plan.kept() ) : DensityTable{};   // only the printed rows' files are read
     const MapRowSources rowSources{ .rank = rank, .outOff = outOff, .outTargets = outTargets, .outProv = outProv, .outNameOnly = outNameOnly,
                                     .ambOut = ambOut, .locPinOut = locPinOut, .bind = bind, .emitOrder = plan.emitOrder, .metrics = metrics,
-                                    .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks };
+                                    .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks,
+                                    .density = &density };
     const auto writeRows = [ & ]( JsonWriter& w )
     {
         for( std::size_t i = 0; i < plan.groups.fileOrder.size(); ++i )

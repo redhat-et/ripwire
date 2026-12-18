@@ -431,7 +431,12 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 434;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 436;          // bump on any grammar/.scm/extraction change
+                                                      // 436 = 2026-12-18, lane3 quality-b (the lane's 410, renumbered above main's 434 Zig at the quality-context-1219 landing; rich file tag 437): the
+                                                      //   Function/Method clone key (cloneBodyKey) reads the body's language. A union keyword the language does not
+                                                      //   reserve normalizes to $I (clones.h kCloneReservedRows: a Python `match`, a C++ `ref`, a Go `self`), and a
+                                                      //   `\` ending a line is layout, not a token (test/clonerobustcheck.sh). Caches written by 434 hold the old keys.
+                                                      //   kCacheVersion unchanged (65).
                                                       // 434 = 2026-12-17, Zig STEP 1 (#1058 / #166, @csy20; the PR's 400, a placeholder renumbered at the
                                                       //   landing above main's 408 and the held values to 430; rich file tag 435): .zig files are indexed
                                                       //   (Lang::Zig, queries/zig/tags.scm, vendored tree-sitter-zig at 6479aa13). kCacheVersion unchanged (64).

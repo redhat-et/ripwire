@@ -5312,6 +5312,8 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
         out += rw::quality::staleAcksJsonArray( oc.staleAcks );   // L2 — "sa":[...], same taxonomy the CLI's <sa kind= key= why=/> rows carry
     }
     out += rw::quality::improvedJson( oc.notes.improved, root );   // QD-CREDIT-ROW (the CLI's own renderer; absent when none)
+    out += rw::quality::sectionJsonOf( oc.notes.namesakes );   // Q4 (the CLI's own renderer; absent when no new function was judged)
+    out += rw::quality::sectionJsonOf( oc.notes.asserts );   // Q3 (the CLI's own renderer; absent when no test was judged)
     out += rw::quality::depsJson( oc.deps );   // DEP-DELTA (the CLI's own renderer; absent when no manifest dependency changed)
     out += "}";
     return { std::move( out ), std::string() };

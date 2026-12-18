@@ -3,22 +3,22 @@
 # re-takes it from the tree; `check` compares it with the tree. A feature PR leaves it alone, which is what keeps
 # two open PRs that each add a gate or a cap from conflicting on a total.
 taken	2026-12-18
-gates.scripts	1097
+gates.scripts	1105
 limits.boundary	46
-limits.caps	602
-limits.constants	619
-limits.disclosing	327
-limits.files	206
+limits.caps	608
+limits.constants	625
+limits.disclosing	331
+limits.files	210
 limits.indexing	56
 limits.output	51
 limits.parameters	17
-limits.silent	275
+limits.silent	277
 tuning.constexpr_live	12
-tuning.declarations	464
+tuning.declarations	470
 tuning.duplicated	`kRowCap`
 tuning.gone	1
 tuning.gone_shown	`kSituTestRowsShown`
-tuning.names	463
+tuning.names	469
 tuning.tunable_live	111
-tuning.unswept	340
-tuning.unswept_shown	`kActRows`, `kAliasHopDepth`, `kAliasPeelDepth`, `kAliasTargetCap`, `kAmalgamMaxKeyFiles`, `kAmalgamPartMaxPct`, +334 more
+tuning.unswept	346
+tuning.unswept_shown	`kActRows`, `kAliasHopDepth`, `kAliasPeelDepth`, `kAliasTargetCap`, `kAmalgamMaxKeyFiles`, `kAmalgamPartMaxPct`, +340 more

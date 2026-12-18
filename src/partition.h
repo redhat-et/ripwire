@@ -333,24 +333,6 @@ struct OverlapStats
     std::uint32_t unionCount = 0;      // distinct ids named by any partition bundle
 };
 
-inline std::size_t sortedIntersectionSize( const std::vector<NodeId>& a, const std::vector<NodeId>& b )
-{
-    std::size_t n = 0, i = 0, j = 0;
-    while( i < a.size() && j < b.size() )
-    {
-        if( a[i] == b[j] )      { ++n;  ++i;  ++j; }
-        else if( a[i] < b[j] )
-        {
-            ++i;
-        }
-        else
-        {
-            ++j;
-        }
-    }
-    return n;
-}
-
 inline OverlapStats measureOverlap( const std::vector<std::vector<NodeId>>& surfaces, const std::vector<NodeId>& coreSurface )
 {
     OverlapStats out;
@@ -362,7 +344,7 @@ inline OverlapStats measureOverlap( const std::vector<std::vector<NodeId>>& surf
     {
         for( std::size_t j = i + 1; j < surfaces.size(); ++j )
         {
-            const std::size_t inter = sortedIntersectionSize( surfaces[i], surfaces[j] );
+            const std::size_t inter = rw::sortutil::sortedIntersectSize( surfaces[i], surfaces[j] );
             const std::size_t uni   = surfaces[i].size() + surfaces[j].size() - inter;
             const double      jac   = uni == 0 ? 0.0 : double( inter ) / double( uni );
             sum += jac;  ++pairCount;
@@ -401,7 +383,7 @@ inline OverlapStats measureOverlap( const std::vector<std::vector<NodeId>>& surf
     unionIds.erase( std::unique( unionIds.begin(), unionIds.end() ), unionIds.end() );
     if( !coreSurface.empty() )
     {
-        out.coreLeak = double( sortedIntersectionSize( coreSurface, unionIds ) ) / double( coreSurface.size() );
+        out.coreLeak = double( rw::sortutil::sortedIntersectSize( coreSurface, unionIds ) ) / double( coreSurface.size() );
     }
     return out;
 }

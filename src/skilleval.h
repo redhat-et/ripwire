@@ -458,19 +458,12 @@ inline std::vector<double> bm25Arm( const BagStats& st, const std::vector<std::s
 }
 
 // candidate ranking: score desc, index asc (candidates are name-sorted, so ties break alphabetically).
-// Mirrors eval.h's rankFiles but stays DOUBLE-precision on purpose: routing scores are accumulated in
-// double, and rounding them through rankFiles' float would merge near-ties and change top-1 — a
-// measurement harness must not let a reuse nicety perturb the measurement.
+// Stays DOUBLE-precision on purpose: routing scores are accumulated in double, and rounding them through
+// rankFiles' float would merge near-ties and change top-1. rankcorr::orderDesc is a template, so the shared
+// comparator runs on the doubles themselves — the reuse costs no precision.
 inline std::vector<std::uint32_t> rankCandidates( const std::vector<double>& score )
 {
-    std::vector<std::uint32_t> order( score.size() );
-    for( std::uint32_t c = 0; c < score.size(); ++c )
-    {
-        order[c] = c;
-    }
-    std::sort( order.begin(), order.end(), [ & ]( std::uint32_t a, std::uint32_t b )
-               { return score[a] != score[b] ? score[a] > score[b] : a < b; } );
-    return order;
+    return rankcorr::orderDesc( score );
 }
 
 // ── per-row outcome + per-arm accumulation ──────────────────────────────────────────────────────────────

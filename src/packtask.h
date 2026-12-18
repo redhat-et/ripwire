@@ -35,12 +35,15 @@
 #include "mention.h"       // PB1: taskNamesIndexedFile — the head round robin's verdict, as --for takes it
 #include "situ.h"          // <partners>: mergeSeedPartners — --situ's own merge of co-change partners across seeds
 #include "learnedtrees.h"  // stage2ExplainSkipped — --explain-rank's block on an answer no lens ranking produced
+#include "packescalate.h"  // R11: the bodies section as the key body's FILE when the head concentrates there
 #include "forroute.h"      // PACK-TASK-BY-CLASS: rule E's backtick reader + kindOf/asksPath, the name class's detector
 
 #include <algorithm>
 #include <span>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>     // std::back_inserter — R11's unserved pointer list
+#include <optional>     // R11: packTaskFileViewRest
 #include <limits>       // std::numeric_limits — the mask-width static_assert: an index shifted into a mask must fit it
 #include <cstdint>
 #include <string>
@@ -1839,6 +1842,45 @@ inline std::string packTaskBodyPointers( const IngestResult& ing, const std::vec
     return out;
 }
 
+// R11 (packescalate.h): after the key body, the REST of its file when the head concentrates there — every other line when they fit
+// `budget`, else whole symbols chosen by relevance per token with every elided run marked. Returns the <fv> element followed by the
+// <bn> pointer rows of every other candidate (the key body's own row is the caller's), or nullopt to keep today's
+// section byte for byte: the knob is off, the head is not concentrated, a --given site is in that file, nothing else fits, or the
+// answer is one the view does not speak for (the JSON twin re-serializes packBodies' record; --compress serves compressed bodies;
+// a partition slice).
+struct PackFileViewAsk
+{
+    const std::vector<float>&  rank;
+    const std::vector<NodeId>& bodyIds;
+    NodeId                     keyId    = kNoNode;
+    std::size_t                budget   = 0;
+    bool                       jsonTwin = false;
+};
+
+template<class EscFn>
+inline std::optional<std::string> packTaskFileViewRest( const IngestResult& ing, const PackFileViewAsk& ask, const PackTaskInputs& in, EscFn&& ex )
+{
+    const bool eligible = packescalate::fileViewOn() && !ask.jsonTwin && !in.compress && !in.innerBundle && ask.keyId != kNoNode
+                       && !ask.bodyIds.empty() && ask.bodyIds.front() == ask.keyId;
+    const packescalate::Concentration conc = eligible ? packescalate::findConcentration( ing, ask.bodyIds ) : packescalate::Concentration{};
+    // a --given site in that file: the agent has read it, and the view would serve the site again (GIVEN: never a body or pointer)
+    const bool siteInFile = conc.isSet() && std::ranges::any_of( in.givenSites, [ & ]( NodeId id ) { return ing.symbols[ id ].fileId == conc.fileId; } );
+    if( !conc.isSet() || siteInFile )
+    {
+        return std::nullopt;
+    }
+    FileTextCache                 texts( ing );
+    const std::string             pathAttr = ex( lensRowPath( ing, conc.fileId, in.rootArg ) );
+    const packescalate::FileView view = packescalate::renderFileView( { ing, texts, conc, ask.rank, ask.bodyIds, ask.budget, pathAttr, in.redact } );
+    if( view.xml.empty() )
+    {
+        return std::nullopt;
+    }
+    // every other candidate keeps its <bn> row, served in the view or not: the omission list is the one the JSON twin (which never
+    // takes a view) states, so the two dialects agree (test/bodydialectcheck.sh §H5)
+    return view.xml + packTaskBodyPointers( ing, std::vector<NodeId>( ask.bodyIds.begin() + 1, ask.bodyIds.end() ), ex, in.rootArg );
+}
+
 // packBodies' own `<bodies …>` tag describes the one id it was handed; this restates it over the true candidate set and puts the
 // pointers inside. Everything before the tag (packBodies' legend comments) is kept verbatim; compress="1" survives the rewrite.
 // `shown` is taken BY REFERENCE because the degrade path below changes the answer: a shape this cannot lift the served body out
@@ -1867,6 +1909,7 @@ struct PackBodiesTag
     std::size_t bodyless    = 0;       // of candidates=: no body by construction (a module-scope owner)
     bool        compress    = false;   // the per-bundle compression disclosure must survive the rewrite
     std::size_t givenSites  = 0;       // given_sites= : the --given sites, left out of the candidates (absent at zero)
+    bool        fileView    = false;   // file_view="1" : R11's <fv> rides after the key body (absent when false)
 };
 // `served` is read back by the caller because the degrade path below changes the answer: a shape this cannot lift the served
 // body out of loses that body, and a `shown="1"` over a section with no body in it is a WRONG ANSWER, not a cosmetic one.
@@ -1910,9 +1953,9 @@ inline std::string restatePackTaskBodies( std::string_view bodiesXml, PackBodies
         rw::formatTo( givenAttr, sizeof( givenAttr ), " given_sites=\"{}\"", t.givenSites );   // GIVEN, absent at zero
     }
     char open[ 216 ];
-    rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}{}>", t.served, t.servedTotal,
+    rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}{}{}>", t.served, t.servedTotal,
                   t.served < t.servedTotal || t.servedCut ? 1 : 0, rw::cstr( bodylessAttr ), t.compress ? " compress=\"1\"" : "",
-                  rw::cstr( givenAttr ) );
+                  rw::cstr( givenAttr ), t.fileView ? " file_view=\"1\"" : "" );
     if( bodiesXml.empty() || tag.end == std::string::npos || !closesRight )
     {
         return std::string( open ) + std::string( keyPointer ) + std::string( pointers ) + "</bodies>";
@@ -1927,6 +1970,32 @@ inline std::string restatePackTaskBodies( std::string_view bodiesXml, PackBodies
     out += pointers;
     out += "</bodies>";
     return out;
+}
+
+// R11: the key body was served whole and the head concentrates in its file: restate the bodies section with the rest of that file
+// after the key body, in what the budget leaves after this section (ask.budget is the bundle's remaining pool; the tail's reserve is
+// held apart, as for every section). False, and `bodiesStr` untouched, when the view does not fire.
+struct PackBodiesRestate
+{
+    std::string_view      bodiesXml;    // packBodies' rendering of the key body
+    PackBodiesTag         tag;          // the tag it was restated with (served=1, uncut: the only body a view may ride after)
+    std::string_view      keyPointer;
+    PackTaskRenderFaults& faults;
+};
+
+template<class EscFn>
+inline bool packTaskSpliceFileView( std::string& bodiesStr, const IngestResult& ing, PackBodiesRestate re, PackFileViewAsk ask, const PackTaskInputs& in, EscFn&& ex )
+{
+    const std::size_t spent = bodiesStr.size() + kPackTaskWrapReserve;
+    ask.budget              = ask.budget > spent ? ask.budget - spent : 0;
+    const std::optional<std::string> rest = re.tag.served == 1 && !re.tag.servedCut ? packTaskFileViewRest( ing, ask, in, ex ) : std::nullopt;
+    if( !rest.has_value() )
+    {
+        return false;
+    }
+    re.tag.fileView = true;
+    bodiesStr       = restatePackTaskBodies( re.bodiesXml, re.tag, re.keyPointer, *rest, re.faults );
+    return re.tag.served == 1;
 }
 
 // ── PB1: the file-grain tail, filled LAST to the bundle's ceiling ─────────────────────────────────────────────────────────
@@ -2579,6 +2648,13 @@ inline constexpr std::string_view kPackTaskGivenLegend =
     " bodies given_sites=N: the N given sites lead the ranking and are not served as a body or pointer (already read); the body"
     " served is the best other row, and the head keeps the given order. ";   // trailing space: the ledger after it opens " budget="
 
+// R11: the file view's reading, present-only (rides the ledger clauses exactly when <fv> is in the bundle).
+inline constexpr std::string_view kPackTaskFileViewLegend =
+    " bodies file_view=1: after the key body, <fv p= lines=RANGES/N conc=H/K whole=> serves the rest of its FILE (H of the top K body"
+    " candidates are in it), the key body's lines marked <kb l= e=/>: whole=1 every other line verbatim as <v l= e=> runs; whole=0 whole"
+    " symbols (head rows first, then relevance per token) as <b lines=FIRST-LAST> runs, each elided run a <gap l= e=/>, shown_syms= of"
+    " syms_total= served (syms_capped=1: one neither served nor inside a run); never a partial line. ";
+
 inline std::string_view packTaskPartnersLegend( const PackPartners& pp )
 {
     return pp.mined ? kPackPartnersLegend : pp.none.empty() ? std::string_view() : kPackPartnersNoneLegend;
@@ -2954,6 +3030,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
                                          .givenSites  = in.givenSites.size() };
             bodiesStr  = restatePackTaskBodies( bodies.text, bodiesTag, keyPointer, pointers, renderFaults );
             bodiesKept = bodiesTag.served;
+            packTaskSpliceFileView( bodiesStr, ing, { bodies.text, bodiesTag, keyPointer, renderFaults }, { rank, bodyIds, keyId, remaining, jsonOut != nullptr },
+                                    in, ex );
             if( keptBefore > 0 && bodiesKept == 0 )
             {
                 emittedBodies = EmittedBodies{};   // the XML dropped it, so the JSON twin must not claim it either
@@ -2976,6 +3054,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     }
     // §W2-K: bodyIds (the candidate SET) never depends on budgetTokens, so the same monotoneRoll treatment applies here too.
     // "capped" here is the same BUDGET verdict the tag prints, not shown != total: the pointer rows are by design.
+    // R11's reading rides exactly when the section's own open tag says file_view="1" (present-only; never a match inside a CDATA body)
+    const std::string_view fileViewLegend = sectionOpenTagHas( bodiesStr, "<bodies", "file_view", "\"1\"" ) ? kPackTaskFileViewLegend : std::string_view();
     const MonotoneRoll bodiesRoll = monotoneRoll( keyId != kNoNode && bodiesKept == 0, bodiesBudget, bodiesStr.size() );
     remaining = remaining > bodiesRoll.charge ? remaining - bodiesRoll.charge : 0;
 
@@ -3193,7 +3273,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // that: packtaskcheck's bundle was both malformed and non-deterministic (two runs, two sha256s).
     const std::string runClauseStr = rw::runHintClauseIfRows( tests.kept, rw::runsAreRootRelative( ing, in.rootArg ) )   // the ONE gate: the section's own kept count
                                    + std::string( packTaskPartnersLegend( partners.data ) )                                // rows-gated the same way
-                                   + std::string( in.givenSites.empty() ? std::string_view() : kPackTaskGivenLegend );   // present-only
+                                   + std::string( in.givenSites.empty() ? std::string_view() : kPackTaskGivenLegend )    // present-only
+                                   + std::string( fileViewLegend );          // R11, present-only
     const PackTaskHeaderParts headerParts{ task, rootOpenStr, taskNote, mentionNote, boostNote,
                                             docMentionNote, sibliftNote, expandNote, report, droppedPositiveAttr, in.rootArg,
                                             runClauseStr, /*softBudget=*/in.softTarget && !in.innerBundle, pathFromNote, legendBody, reorderNote };

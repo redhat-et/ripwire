@@ -103,9 +103,13 @@ demoted()
 }
 demoted 7037e7e03 siteLess          keyLess
 demoted e4bd12b94 errorMaskHitGates sameFamily
-demoted 00cb4ac60 isHandlerShaped   declinedCallMayReach
-demoted 00cb4ac60 isHandlerShaped   isServed  'kind="new-clone-of-reused-helper"'
-onerow  00cb4ac60 isHandlerShaped   isServed
+# 00cb4ac60 re-derived 2026-12-18 (per-language clone keywords, test/clonerobustcheck.sh): receiverevidence.h's callerIsStatic is
+# `return from < staticMember.size() && staticMember[ from ] != 0;` and `from` is a Python keyword the union kept verbatim in C++.
+# Now $I, it is an EXACT twin of isHandlerShaped and defattrib.h's viaImpl, so the commit's row is that exact group's reuse row.
+# The near-miss pairs the arms named before (| declinedCallMayReach, | isServed) are pre-existing at the baseline: the Type-3 pass
+# compares one representative per exact stream, the first in file order (viaImpl), and viaImpl's pairs are older than the fix.
+demoted 00cb4ac60 isHandlerShaped   callerIsStatic  'kind="new-clone-of-reused-helper"'
+onerow  00cb4ac60 isHandlerShaped   callerIsStatic
 demoted 1d604ab41 shipsViewFlag     varSpansCover
 demoted bae4d12f6 containsAny       namesEvents
 
@@ -157,7 +161,7 @@ $COMMITS
 EOF
 
 # ── (D) premise count ─────────────────────────────────────────────────────────────────────────────────
-NAMED="siteLess keyLess errorMaskHitGates sameFamily isHandlerShaped declinedCallMayReach isServed shipsViewFlag varSpansCover containsAny namesEvents recallBytesForTokens ceilingAllowanceBytes qualifiedName callerHopSelector isKeyFileToken isCQuoteRootProbe isBareTsSpecifier"
+NAMED="siteLess keyLess errorMaskHitGates sameFamily isHandlerShaped viaImpl callerIsStatic shipsViewFlag varSpansCover containsAny namesEvents recallBytesForTokens ceilingAllowanceBytes qualifiedName callerHopSelector isKeyFileToken isCQuoteRootProbe isBareTsSpecifier"
 while read -r c _; do rows "$c"; done <<EOF >"$TMP/all.rows"
 $COMMITS
 EOF
