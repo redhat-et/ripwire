@@ -296,20 +296,16 @@ inline TopFileCandidates stage2TopFileCandidates( const TopFileInputs& in, std::
 // nothing else changes.
 inline void stage2TopFileDump( const IngestResult& ing, std::span<const NodeId> sorted, const TopFileCandidates& c, std::span<const std::int64_t> score )
 {
-    const char* path = stage2DumpPath( "RIPWIRE_STAGE2_TOPFILE_FEATURES" );
-    if( path == nullptr )
-    {
-        return;
-    }
-    std::string text = stage2DumpHeader( "ripwire.stage2_topfile_features/v1", "id\tpath\tline\tkind\tname\tj", kTopFileColNames ) + "\tscore\n";
-    for( std::size_t k = 0; k < c.pos.size(); ++k )
-    {
-        stage2DumpSymbol( text, ing, sorted[c.pos[k]] );
-        std::format_to( std::back_inserter( text ), "\t{}", c.pos[k] );
-        stage2DumpCells( text, std::span( c.cols ).subspan( k * kTopFileColumns, kTopFileColumns ) );
-        text += k < score.size() ? std::format( "\t{}\n", score[k] ) : std::string( "\t\n" );
-    }
-    stage2WriteDump( path, text, "RIPWIRE_STAGE2_TOPFILE_FEATURES", "candidate" );
+    stage2DumpRows( "RIPWIRE_STAGE2_TOPFILE_FEATURES", "candidate",
+                    [] { return stage2DumpHeader( "ripwire.stage2_topfile_features/v1", "id\tpath\tline\tkind\tname\tj", kTopFileColNames ) + "\tscore\n"; },
+                    c.pos.size(),
+                    [&]( std::string& text, std::size_t k )
+                    {
+                        stage2DumpSymbol( text, ing, sorted[c.pos[k]] );
+                        std::format_to( std::back_inserter( text ), "\t{}", c.pos[k] );
+                        stage2DumpCells( text, std::span( c.cols ).subspan( k * kTopFileColumns, kTopFileColumns ) );
+                        text += k < score.size() ? std::format( "\t{}\n", score[k] ) : std::string( "\t\n" );
+                    } );
 }
 
 // The pass: moves the chosen candidate's representative to the front of `sorted`. Returns its former position (0 = nothing moved).

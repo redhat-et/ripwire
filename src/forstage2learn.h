@@ -964,25 +964,38 @@ inline void stage2WriteDump( const char* path, const std::string& text, std::str
     rw::emitRaw( f.file, text.c_str() );
 }
 
+// One RIPWIRE_STAGE2_*FEATURES dump: nothing, and no text built, when `var` is unset or empty; else `head()` (the schema line and column
+// header, its newline included) then `rows` lines, each appended by `row( text, k )`, written to the file `var` names (stage2WriteDump
+// reports a failure).
+template <class MakeHead, class AppendRow>
+inline void stage2DumpRows( const char* var, std::string_view what, MakeHead&& head, std::size_t rows, AppendRow&& row )
+{
+    const char* path = stage2DumpPath( var );
+    if( path == nullptr )
+    {
+        return;
+    }
+    std::string text = head();
+    for( std::size_t k = 0; k < rows; ++k )
+    {
+        row( text, k );
+    }
+    stage2WriteDump( path, text, var, what );
+}
+
 // RIPWIRE_STAGE2_FEATURES=<file> (an offline-research hook, inert when unset): the neighbourhood's feature rows as tab-separated text —
 // a `# ripwire.stage2_features/v3` line (v2: the structure columns after the first 22; v3: title_cover, the 31st), a header line, then one row per neighbourhood row: symbol id, root-relative path, line, kind tag,
 // name (a tab or newline in the path or name written as a space: rw::appendTsvField), then the kStage2FeatCount features. A file that
 // cannot be written is reported on stderr and nothing else changes.
 inline void stage2DumpFeatures( const IngestResult& ing, const Stage2Set& set, const std::vector<float>& x )
 {
-    const char* path = stage2DumpPath( "RIPWIRE_STAGE2_FEATURES" );
-    if( path == nullptr )
-    {
-        return;
-    }
-    std::string text = stage2DumpHeader( "ripwire.stage2_features/v3", "id\tpath\tline\tkind\tname", kStage2FeatNames ) + "\n";
-    for( std::size_t r = 0; r < set.ids.size(); ++r )
-    {
-        stage2DumpSymbol( text, ing, set.ids[r] );
-        stage2DumpCells( text, std::span( x ).subspan( r * kStage2FeatCount, kStage2FeatCount ) );
-        text += '\n';
-    }
-    stage2WriteDump( path, text, "RIPWIRE_STAGE2_FEATURES", "feature" );
+    stage2DumpRows( "RIPWIRE_STAGE2_FEATURES", "feature",
+                    [] { return stage2DumpHeader( "ripwire.stage2_features/v3", "id\tpath\tline\tkind\tname", kStage2FeatNames ) + "\n"; }, set.ids.size(), [&]( std::string& text, std::size_t r )
+                    {
+                        stage2DumpSymbol( text, ing, set.ids[r] );
+                        stage2DumpCells( text, std::span( x ).subspan( r * kStage2FeatCount, kStage2FeatCount ) );
+                        text += '\n';
+                    } );
 }
 
 // A regression-tree ensemble (learnedtrees.h LearnedTrees). A node is (feature, threshold): go left when the feature is <= the float32
