@@ -1973,21 +1973,20 @@ inline TSNode svBodyStart( TSNode defNode )
     {
         return TSNode{};
     }
-    TSNode       body {};
-    TSTreeCursor cur    = ts_tree_cursor_new( owner );
-    bool         marked = false;
-    for( bool more = ts_tree_cursor_goto_first_child( &cur ); more; more = ts_tree_cursor_goto_next_sibling( &cur ) )
+    TSNode      body {};
+    bool        marked = false;
+    ChildCursor cursor( owner );
+    forEachChild( owner, cursor.cur, [ & ]( TSNode child )
     {
-        const TSNode child = ts_tree_cursor_current_node( &cur );
         if( marked )
         {
             body = child;
-            break;
+            return false;
         }
         const char* t = ts_node_type( child );
         marked = kindIs( t, ";" ) || isOneOf( t, kSvHeaderKinds );
-    }
-    ts_tree_cursor_delete( &cur );
+        return true;
+    } );
     return body;
 }
 

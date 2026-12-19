@@ -96,9 +96,18 @@ int main()
 CPP
 if "${CXX:-c++}" -std=c++17 -I"$generatedDir" "$TMP/query-model.cpp" -o "$TMP/query-model-bin" \
     && "$TMP/query-model-bin" > "$TMP/queries.tsv" \
-    && python3 - "$ROOT/queries" "$TMP/queries.tsv" <<'PYQUERIES'
-import pathlib, sys
+    && python3 - "$ROOT/queries" "$TMP/queries.tsv" "$ROOT/CMakeLists.txt" "$ROOT/test/lib" "$BIN" <<'PYQUERIES'
+import pathlib, re, sys
 expected = {p.parent.name: p.read_bytes() for p in pathlib.Path(sys.argv[1]).glob('*/tags.scm')}
+# An OPTIONAL grammar's query (CMakeLists.txt: `list(APPEND _ripwire_query_names X)` inside `if(RIPWIRE_GRAMMAR_...)`) is
+# embedded only in a build that compiled the grammar, which names it on --version (test/lib/optgrammar.py). It is
+# expected exactly then: absent from a default build, present (and byte-identical) in an ON build.
+sys.path.insert(0, sys.argv[4]); import optgrammar
+optional = set(re.findall(r'list\(APPEND _ripwire_query_names (\w+)\)', pathlib.Path(sys.argv[3]).read_text()))
+assert optional <= expected.keys(), f'optional query names with no committed queries/<name>/tags.scm: {optional - expected.keys()}'
+compiled = set(optgrammar.optional_grammars(sys.argv[5]))
+for name in optional - compiled:
+    del expected[name]
 rows = [line.split('\t') for line in pathlib.Path(sys.argv[2]).read_text().splitlines()]
 actual = {name: bytes.fromhex(source) for name, source in rows}
 assert len(actual) == len(rows), 'duplicate embedded query names'
