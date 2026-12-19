@@ -18,6 +18,7 @@
 # usage: bash test/rustmacroitemscheck.sh [BIN]   (BIN falls back to RIPWIRE_BIN, then build/ripwire)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/lib/clean-env.sh"   # arm T builds a throwaway git repo: no inherited GIT_DIR/agent homes
 BIN=${1:-${RIPWIRE_BIN:-$HERE/../build/ripwire}}
 case "$BIN" in /*) ;; *) BIN=$PWD/$BIN ;; esac
 echo "rustmacroitemscheck: BIN=$BIN"
