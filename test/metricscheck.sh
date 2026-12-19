@@ -256,5 +256,32 @@ IBRK="$( efrow indexBreak )"; EBRK="$( efrow enhancedBreak )"
     && [ "$( attr "$EBRK" nest )" = "$( attr "$IBRK" nest )" ] && [ "$( attr "$EBRK" ev )" = "$( attr "$IBRK" ev )" ] \
     && ok "enhanced-for: enhancedBreak matches indexBreak on cx, ccx, nest, ev" \
     || no "enhanced-for: enhancedBreak != indexBreak (indexBreak=$IBRK enhancedBreak=$EBRK)"
+# --- Go grouped parameters (issue 937) ---
+# Go neighbours share a type: `func Grouped(a, b int)` is TWO parameters in ONE parameter_declaration, and
+# countParams counted declarations, so params= read 1 (Mixed read 2 for 3). The count is the declaration's
+# name identifiers, at least one per declaration: Split (the same two parameters written apart) is the
+# control that already read 2, Unnamed (no names at all) and the variadics pin the at-least-one floor.
+GO="$TMP/goparams"; mkdir -p "$GO"
+printf 'module example.com/m\n\ngo 1.21\n' >"$GO/go.mod"
+cat >"$GO/lib.go" <<'EOF'
+package main
+
+func Grouped(a, b int) int { return a + b }
+func Split(a int, b int) int { return a + b }
+func Mixed(a, b int, c string) int { return a + b + len(c) }
+func Unnamed(int, string) int { return 0 }
+func Variadic(xs ...int) int { return len(xs) }
+func VariadicMixed(a int, xs ...int) int { return a + len(xs) }
+EOF
+GOMAP="$( cd "$GO" && "$BIN" . --no-cache --metrics 2>/dev/null )"
+gorow(){ printf '%s' "$GOMAP" | sed 's/<s /\n<s /g' | grep -E "^<s t=\"fn\" n=\"$1\" " | head -1; }
+goparams(){ # name want
+    local line; line="$( gorow "$1" )"
+    if [ -n "$line" ] && printf '%s' "$line" | grep -q " params=\"$2\""; then ok "go-params: $1 params=$2"
+    else no "go-params: $1 expected params=$2 — got: ${line:-<no row>}"; fi
+}
+goparams Grouped 2; goparams Split 2; goparams Mixed 3
+goparams Unnamed 2; goparams Variadic 1; goparams VariadicMixed 2
+
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit "$fail"

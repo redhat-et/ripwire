@@ -25,9 +25,10 @@
 //   * Rust — no defaults or overloads; a first `self` / `&self` / `&mut self` / `self: T` entry is the RECEIVER: a method
 //            call `x.m( a )` omits it, a path call `T::m( &x, a )` writes it. A function without one is never reached by
 //            a method call.
-//   * Go   — no defaults or overloads; `a, b int` is two parameters in one declaration (the cross-check below counts
-//            declarations); `xs ...T` is variadic; a METHOD (`func ( r *T ) M( … )`) may also be called through a method
-//            expression `T.M( r, … )`, one argument more.
+//   * Go   — no defaults or overloads; `a, b int` is two parameters in one declaration, and the indexed count counts
+//            names (#937), so the split entries cross-check it directly; `xs ...T` is variadic; a METHOD
+//            (`func ( r *T ) M( … )`) may also be called through a method expression `T.M( r, … )`, one
+//            argument more.
 // NEVER A GUESS: a list the reader cannot hold to the indexed parameter count (Symbol::params), a list that does not close,
 // a macro standing where parameters belong (`f( ARGS )`), an unreadable file, or a signature past kEditCheckSigCap is
 // UNREAD — the answer discloses it (arity_unknown=) and the definition stays a wildcard, so no caller is flagged against a
@@ -234,16 +235,12 @@ inline bool goNamedEntry( std::string_view e ) noexcept
     return i > 0 && i < e.size() && ( e[i] == ' ' || e[i] == '\t' || e[i] == '\n' || e[i] == '\r' ) && !keyword;
 }
 
-// Go counts DECLARATIONS for params: in a named list a bare-name entry (`a` of `a, b int`) shares the next entry's type.
-inline std::uint32_t goDeclarations( const std::vector<std::string_view>& entries ) noexcept
+// Go's indexed params counts NAMES (#937): `a, b int` splits to two entries (`a`, `b int`) for its two
+// parameters, an unnamed `int, string` to two entries for two, and `xs ...T` to one — so the split
+// entry count IS the name count the cross-check below holds the list to.
+inline std::uint32_t goNames( const std::vector<std::string_view>& entries ) noexcept
 {
-    const bool named = std::any_of( entries.begin(), entries.end(), goNamedEntry );
-    std::uint32_t decls = 0;
-    for( const std::string_view e : entries )
-    {
-        decls += ( named && isIdentifier( e ) ) ? 0u : 1u;
-    }
-    return decls;
+    return std::uint32_t( entries.size() );
 }
 
 // Go: is the text before the name `func (` — a receiver list, i.e. a method? `recvOpen` gets that list's '('.
@@ -407,7 +404,7 @@ inline EditCheckArity goArity( const ArityInput& in )
     std::size_t                          recvOpen = 0;
     const bool                           method   = goMethod( in.text, in.open, recvOpen );
     const ParamEntries                   recv     = method ? splitEntries( in.text, recvOpen ) : ParamEntries{};
-    const std::uint32_t                  checked  = method ? ( recv.ok ? goDeclarations( recv.entries ) : 0u ) : goDeclarations( e );
+    const std::uint32_t                  checked  = method ? ( recv.ok ? goNames( recv.entries ) : 0u ) : goNames( e );
     const std::uint32_t                  variadic = variadicEntries( e );
     if( in.list.defaulted > 0 || checked != in.sym.params || variadic > 1 )
     {

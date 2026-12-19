@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-19, fix/go-grouped-params-937 (#937, rebased onto main 73e68ea): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 436 -> 438 (rich 439; the PR's 436 collided with
+#   #1031 at the rebase) with their history comments; an EXTRACTION change (Go grouped parameters count
+#   names, not declarations: `a, b int` is params=2). kCacheVersion (64) and kQSnapCacheScheme unchanged;
+#   no manifest function moved. Hash aaf3342715…77a01776.
 # 2026-12-19, claude/localization-round-1218 (#1071) merging main e2f4614af (#1068 / #1031): RE-PINNED ONCE with UPDATE_GOLDEN=1.
 #   Watched text: kCacheVersion and kIngestCacheVersionMirror 65 (noise tiers, this branch) with kParserVer and
 #   kIngestParserVerMirror 436 (#1031, main) and its history comment. Nothing else moved. Hash d0421b6ec8…5d7190c0a8.

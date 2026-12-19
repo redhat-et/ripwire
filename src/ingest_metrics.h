@@ -3097,6 +3097,22 @@ inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept —
                 {
                     continue; // a comment inside the list is not a parameter
                 }
+                if( kindIs( ct, "parameter_declaration" ) || kindIs( ct, "variadic_parameter_declaration" ) )
+                {
+                    // Go neighbours share a type: `a, b int` is ONE parameter_declaration carrying TWO
+                    // name identifiers, and counting declarations read it as one parameter (#937). Count
+                    // the declaration's direct `identifier` children, at least one: an unnamed Go
+                    // parameter (`func(int, string)`, each declaration holding only its type) and a
+                    // variadic (`xs ...int`) each count one. No Lang:: test: of the grammars spelling
+                    // parameter_declaration (C, C++, CUDA, Go, ObjC) only Go puts more than one direct
+                    // identifier in one — a C-family declaration's name is its sole direct identifier
+                    // (or nested in a declarator), so every other language counts exactly as before.
+                    std::uint32_t names = 0;
+                    forEachChild( c, cursor.cur, [ &names ]( TSNode child )
+                    { names += kindIs( ts_node_type( child ), "identifier" ) ? 1u : 0u; return true; } );
+                    count += std::max<std::uint32_t>( names, 1u );
+                    continue;
+                }
                 ++count;
             }
             return std::uint16_t( std::min<std::uint32_t>( count, std::numeric_limits<std::uint16_t>::max() ) );

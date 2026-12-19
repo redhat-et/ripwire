@@ -431,7 +431,11 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 436;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 438;          // bump on any grammar/.scm/extraction change
+                                                      // 438 = 2026-12-19, #937 (above main's 436; rich file tag 439; the PR's 436 collided with
+                                                      //   #1031 at the rebase): Go grouped parameters count names, not declarations (`a, b int` is
+                                                      //   params=2), in countParams (src/ingest_metrics.h); --edit-check's Go cross-check counts
+                                                      //   names to match. kCacheVersion unchanged (64). Caches written by 436 hold the undercount.
                                                       // 436 = 2026-12-17, #1031 / #1033, @muayyad-alsadi (rich file tag 437; landing number above main's 434; the PR's
                                                       //   396, then 402 at its 12-16 rebase): a def's persisted doc/body statistics (lexindex.h docFieldVia) read the doc comment above its
                                                       //   attribute and decorator lines (decoratorrun.h), so a Rust `/// doc` above `#[derive]` and a TS doc
