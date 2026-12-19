@@ -32,6 +32,8 @@
 #        in `*/` is no doc, code after a Rust nested comment's outer close is code, and --from-trace says why docs_dropped=
 #   (18) CodeRabbit #1068 round 3: an oversized line inside a block comment between attributes is a cut scan, a block
 #        comment whose closing line does not start with `*` is read past, and a raw string closed by `"b"#` keeps the cut
+#   (19) CodeRabbit #1068 round 4: a `*`-led code line above a decorator (a generator method `*previous() { .. }`) is code,
+#        so the doc above it is not given to the decorated method below; a `/** .. */` doc ending ` */` above one still is
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -285,9 +287,13 @@ pub struct Chi {
     pub width: u32,
 }
 EOF2
-rows() { "$BIN" "$T/attr" --for="$1" --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' | grep -E '^<d [^>]*n="(Phi|Chi)"'; }
-has   "(11) the doc words find the type"                '<d [^>]*n="Phi"'            "$( rows 'window layout' )"
-hasnt "(11) an attribute word finds neither type"       '<d [^>]*n="(Phi|Chi)"'      "$( rows 'quokka wombat' )"
+# the search's exit status is kept: a failed run (empty output) must not pass the negative arm; a completed one with no rows does
+rows() { "$BIN" "$T/attr" --for="$1" --no-cache --legend=compact >"$T/rows.out" 2>"$T/err"; echo "$?" >"$T/rows.rc"; sed 's/<d /\n<d /g' "$T/rows.out" | grep -E '^<d [^>]*n="(Phi|Chi)"'; }
+rowsRan() { if [ "$( cat "$T/rows.rc" )" = 0 ]; then ok "(11) premise: the '$1' search completed"; else bad "(11) the '$1' search failed (exit $( cat "$T/rows.rc" ))"; fi; }
+r11="$( rows 'window layout' )"; rowsRan 'window layout'
+has   "(11) the doc words find the type"                '<d [^>]*n="Phi"'            "$r11"
+r11="$( rows 'quokka wombat' )"; rowsRan 'quokka wombat'
+hasnt "(11) an attribute word finds neither type"       '<d [^>]*n="(Phi|Chi)"'      "$r11"
 
 mkdir -p "$T/lexed"
 cat > "$T/lexed/a.rs" <<'EOF2'
@@ -685,6 +691,34 @@ for n in ClosingNote LateDoc; do
 done
 has   "(18) a block comment whose closing line has no leading * is read past"    'n="ClosingNote"[^>]*><doc>Doc of ClosingNote' "$c5"
 has   "(18) a one-line /** doc */ between attributes is still the doc"            'n="LateDoc"[^>]*><doc>Doc of LateDoc'         "$c5"
+
+# (19) CodeRabbit #1068 round 4. A line that starts with `*` above a decorator is the end of a doc comment only when a `/*`
+# above it closes exactly at its `*/`. A TypeScript generator method `*previous() { yield 1; }` is code: the doc above it is
+# previous's, and the method under `@memo` below it has none. A `/** .. */` over several lines above `@memo` is still its doc.
+mkdir -p "$T/cr6"
+cat > "$T/cr6/walker.ts" <<'EOF6'
+export class Walker {
+  /** Source method documentation. */
+  *previous() { yield 1; }
+  @memo
+  next() { return 2; }
+}
+
+export class Stepper {
+  /**
+   * Doc of advance.
+   */
+  @memo
+  advance() { return 3; }
+}
+EOF6
+c6="$( "$BIN" "$T/cr6" --pack-signatures --top-k=200 --no-cache --legend=compact 2>"$T/err" | sed 's/<d /\n<d /g' )"
+for n in Walker.previous Walker.next Stepper.advance; do
+  has "(19) premise: $n is listed" "n=\"$n\"" "$c6"
+done
+has   "(19) the generator method keeps its own doc"                         'n="Walker.previous"[^>]*><doc>Source method documentation' "$c6"
+hasnt "(19) a generator method line above a decorator is code: next has no doc" 'n="Walker.next"[^>]*><doc>'                          "$c6"
+has   "(19) a /** .. */ doc over several lines above a decorator is still read" 'n="Stepper.advance"[^>]*><doc>Doc of advance'       "$c6"
 
 q 'message user' > "$T/a.xml"; q 'message user' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(6) deterministic"; else bad "(6) two runs differ"; fi

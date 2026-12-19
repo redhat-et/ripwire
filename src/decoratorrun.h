@@ -424,10 +424,10 @@ inline bool isPlainCommentLine( std::string_view t, DecoratorForm form ) noexcep
 // `closeLs`, when that comment is an ordinary one: a `/*` (not `/**` or `/*!`) at the start of its line whose comment ends
 // exactly where `close` does, so every line between is inside it. npos when the opener is a doc comment or not found. Each
 // line read counts against `guard`; when the limit comes first, or a line is longer than kMaxDecoratorLineBytes, the start of
-// the line not read, with `guard` at the limit.
+// the line not read, with `guard` at the limit. `docToo`: a doc comment's opener (`/**`, `/*!`) is returned too.
 template<class LineStartFn>
 inline std::size_t plainBlockCommentOpen( const std::string& src, std::size_t closeLs, std::string_view close, DecoratorForm form,
-                                          LineStartFn&& lineStartOf, int& guard ) noexcept
+                                          LineStartFn&& lineStartOf, int& guard, bool docToo = false ) noexcept
 {
     const std::size_t closeEnd = static_cast<std::size_t>( close.data() + close.size() - src.data() );
     for( std::size_t cur = closeLs; cur > 0; )
@@ -446,7 +446,7 @@ inline std::size_t plainBlockCommentOpen( const std::string& src, std::size_t cl
         const std::size_t      at = static_cast<std::size_t>( t.data() - src.data() );
         if( t.starts_with( "/*" ) && pastBlockComment( std::string_view( src ).substr( at, closeEnd - at ), 0, form ) == closeEnd - at )
         {
-            return t.starts_with( "/**" ) || t.starts_with( "/*!" ) ? std::string_view::npos : ls;
+            return !docToo && ( t.starts_with( "/**" ) || t.starts_with( "/*!" ) ) ? std::string_view::npos : ls;
         }
         cur = ls;
     }
@@ -468,6 +468,17 @@ inline std::size_t plainCommentAbove( const std::string& src, std::size_t ls, st
     const bool closesBlock = ( t.starts_with( '*' ) || t.find( "/*" ) == std::string_view::npos ) && t.ends_with( "*/" )
                              && !codeAfterComments( t, form );
     return closesBlock ? plainBlockCommentOpen( src, ls, t, form, lineStartOf, guard ) : std::string_view::npos;
+}
+
+// A line `t` (at `ls`) that starts with `*` is code unless it ends in `*/` and a `/*` above it (doc or not) closes exactly
+// there: `*previous() { yield 1; }` (a generator method) is code, so the doc above it is that method's; ` */` ends a doc.
+// A comment whose opener is past the line limit is read as one (the doc readers stop at their own limits).
+template<class LineStartFn>
+inline bool starLineIsCode( const std::string& src, std::size_t ls, std::string_view t, DecoratorForm form, LineStartFn&& lineStartOf,
+                            int guard ) noexcept
+{
+    return t.starts_with( '*' )
+           && ( !t.ends_with( "*/" ) || plainBlockCommentOpen( src, ls, t, form, lineStartOf, guard, /*docToo=*/true ) == std::string_view::npos );
 }
 
 }   // namespace decoratorrun
@@ -555,9 +566,9 @@ inline DecoratorRun decoratorRunVia( const std::string& src, std::size_t defStar
             cur = note;   // a block comment's lines counted against the limit as they were read: at it, the loop ends below
             continue;
         }
-        if( startsComment( t ) && codeAfterComments( t, form ) )
+        if( startsComment( t ) && ( codeAfterComments( t, form ) || starLineIsCode( src, ls, t, form, lineStartOf, guard ) ) )
         {
-            return DecoratorRun{ .top = own };   // `/* a */ const X = 1;` above the run: the comment is X's, so the run has no doc above it
+            return DecoratorRun{ .top = own };   // `/* a */ const X = 1;` or `*gen() {}` above the run: the comment above is X's, so the run has no doc above it
         }
         if( t.empty() || startsComment( t ) )
         {
