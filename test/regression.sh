@@ -1235,6 +1235,7 @@ for _g in \
     shrinkpaircheck \
     sibliftcheck \
     sidecarsymlinkcheck \
+    sigcheck \
     sigredactcheck \
     sincecheck \
     sincecochangecheck \
