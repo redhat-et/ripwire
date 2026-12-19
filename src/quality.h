@@ -4403,11 +4403,18 @@ constexpr std::uint32_t kIngestParserVerMirror    = 434;  // MUST equal ingest.c
                                                           // orchestrator's merge missed it too, qschemetripcheck/qextractionkeycheck
                                                           // caught it post-merge (fixed on main; W2b hit the same drift in its
                                                           // worktree independently). Mirror in the SAME diff, every time.
+// The extraction identity THIS build writes and accepts (ingest_cache.h kBuildParserVer, which static_asserts the two equal):
+// the mirror above in a default build, 438 in one with the optional SystemVerilog grammar (RIPWIRE_HAVE_SYSTEMVERILOG).
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+inline constexpr std::uint32_t kBuildParserVerMirror = 438;
+#else
+inline constexpr std::uint32_t kBuildParserVerMirror = kIngestParserVerMirror;
+#endif
 
 // The extraction-identity tag folded into every sha-keyed filename key below. One string, one place.
 inline std::string extractionIdentityTag()
 {
-    return "x" + std::to_string( kIngestCacheVersionMirror ) + "." + std::to_string( kIngestParserVerMirror );
+    return "x" + std::to_string( kIngestCacheVersionMirror ) + "." + std::to_string( kBuildParserVerMirror );
 }
 
 // ─── the PRODUCER IDENTITY — which build computed a cached Snapshot ─────────────────────────────────────
@@ -4589,7 +4596,7 @@ static_assert( std::size( kRootBlobShapes ) == static_cast<std::size_t>( RootBlo
 // Everything after the root key, build tag included: `-c<format>p<parser>.bin`, `-c<format>p<parser>.cache`.
 inline std::string rootBlobTail( const RootBlobShape& shape )
 {
-    return std::format( "-c{}p{}{}", kIngestCacheVersionMirror, kIngestParserVerMirror, shape.ext );
+    return std::format( "-c{}p{}{}", kIngestCacheVersionMirror, kBuildParserVerMirror, shape.ext );
 }
 
 // The builder for every root-keyed family. They sat in different translation units and each open-coded the same
@@ -6002,7 +6009,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     buf.append( kQSnapMagic, 4 );
     qsnapPut( buf, kQSnapCacheScheme );
     qsnapPut( buf, kIngestCacheVersionMirror );
-    qsnapPut( buf, kIngestParserVerMirror );
+    qsnapPut( buf, kBuildParserVerMirror );
     qsnapPut( buf, producerIdentityHash() );
     qsnapPut( buf, fnv1a64( headSha ) );
 
@@ -6098,7 +6105,7 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
     {
         return false;
     }
-    if( !qsnapGet( p, end, blobParserVer ) || blobParserVer != kIngestParserVerMirror )
+    if( !qsnapGet( p, end, blobParserVer ) || blobParserVer != kBuildParserVerMirror )
     {
         return false;
     }

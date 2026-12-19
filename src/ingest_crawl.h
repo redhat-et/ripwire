@@ -55,7 +55,7 @@ inline constexpr std::string_view kJbuilderExt = ".jbuilder";
 // The extent is EXACT, not headroom: it was 32 with 32 rows, .toml made it 33, .pyi made it 34 and the
 // .yml/.yaml pair made it 36, the .php/.phtml/.lua trio made it 40, the .ex/.exs pair made it 42, the
 // .rst/.adoc/.org/.mdx prose quartet made it 46, .dart made it 47, .kt made it 48, .hxx made it 49,
-// .gd made it 50, .astro made it 51, two later extensions made it 53, Clojure's four made it 57, .proto makes it 58, .smali makes it 59, and .zig makes it 60. Sizing it to the row count makes
+// .gd made it 50, .astro made it 51, two later extensions made it 53, Clojure's four made it 57, .proto makes it 58, .smali makes it 59, and .zig makes it 60 (64 in a build with the optional SystemVerilog grammar: .sv/.svh/.v/.vh). Sizing it to the row count makes
 // `std::array<bool, kLangTable.size()> present` (the grammar-prewarm set,
 // below) exact too, and it turns "added a row and forgot the extent" into a compile error rather than a
 // silent drop.
@@ -87,7 +87,11 @@ inline constexpr std::string_view kJbuilderExt = ".jbuilder";
 // the latter a list item), so those files carry the file-level node alone and serve as ONE whole-file
 // unit. A heading detector per format is a later lane with its own measurement. `.mdx` is markdown with
 // JSX, which the block grammar already reads as html blocks (opaque). Gate: test/textdocscheck.sh.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+constexpr std::array<LangEntry, 64> kLangTable = {{
+#else
 constexpr std::array<LangEntry, 60> kLangTable = {{
+#endif
     { ".cpp",  Lang::Cpp,        &tree_sitter_cpp,        "cpp"        },
     { ".cc",   Lang::Cpp,        &tree_sitter_cpp,        "cpp"        },
     { ".cxx",  Lang::Cpp,        &tree_sitter_cpp,        "cpp"        },
@@ -220,6 +224,15 @@ constexpr std::array<LangEntry, 60> kLangTable = {{
     { ".smali", Lang::Smali,     &tree_sitter_smali,      "smali"      },
     // Zig: .zig source files only (.zon deferred). @import file edges and qualified calls stay deferred in STEP 1.
     { ".zig",  Lang::Zig,        &tree_sitter_zig,        "zig"        },
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    // SystemVerilog/Verilog (optional grammar, -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON): modules, interfaces, packages, programs,
+    // classes, functions and tasks; tf calls, method calls and module instantiations (queries/systemverilog/tags.scm).
+    // `import pkg::*;` and `include are not file edges in STEP 1.
+    { ".sv",   Lang::SystemVerilog, &tree_sitter_systemverilog, "systemverilog" },
+    { ".svh",  Lang::SystemVerilog, &tree_sitter_systemverilog, "systemverilog" },
+    { ".v",    Lang::SystemVerilog, &tree_sitter_systemverilog, "systemverilog" },
+    { ".vh",   Lang::SystemVerilog, &tree_sitter_systemverilog, "systemverilog" },
+#endif
     { ".md",   Lang::Markdown,   &tree_sitter_markdown,   ""           },   // Markdown DOC tier — headings/sections via extractMarkdown()'s custom tree walk; NO tags.scm (query stays "")
     { ".markdown", Lang::Markdown, &tree_sitter_markdown, ""           },   // sibling extension, same walk
     { ".rst",  Lang::Markdown,   &tree_sitter_markdown,   ""           },   // reStructuredText — read by ingest_rest.h, no parse with this grammar

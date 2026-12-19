@@ -35,6 +35,9 @@ namespace
 inline constexpr const char* kLangName[] = {
     "cpp", "py", "ts", "go", "rust", "swift", "objc", "md", "js", "sh", "java", "rb", "?", "json", "cs", "c", "toml", "yaml",
     "php", "lua", "ex", "dart", "kt", "gd", "clj", "proto", "smali", "zig",
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    "sv",
+#endif
 };
 
 static_assert( std::size( kLangName ) == rw::kLangCount,

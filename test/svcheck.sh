@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# svcheck.sh — SystemVerilog/Verilog STEP 1 gate (the OPTIONAL grammar, -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON).
+#
+# Two arms, chosen by SVCHECK_EXPECT (default: auto, read off the binary's --version):
+#   on   the binary must carry the grammar (--version grammars+=systemverilog, --doctor optional=), and
+#        test/svfix/ (.sv/.svh/.v/.vh) must index: definitions with scopes and spans, tf / method calls and
+#        module instantiations as edges, parse health in --skipped, determinism, warm == cold, xmllint.
+#        Red on a default build: it has no such grammar.
+#   off  a default build: no grammars+= token, no optional= on --doctor, and the same fixture is
+#        UNINDEXED with the existing disclosure — the map's unindexed="sv:..,v:..,vh:..,svh:.." and
+#        --skipped why="unsupported-ext" rows, no symbol from any of those files.
+# auto runs `on` when the binary names the grammar and `off` otherwise. The CI leg that builds the option
+# ON calls SVCHECK_EXPECT=on, so a broken ON build can never fall back to the OFF arm there.
+#
+# Disclosed STEP 1 floors (pinned below so they never become silent): `import pkg::*;` and `include are
+# not file edges (DepDialect::None: --deps says no_file_edges="sv"); a caller set in this language is
+# never exact (--callers set="floor" why=lang); class constructors (`new`), extern prototypes, `extends`
+# bases, DPI, macros, parameters, nets and system tasks are not symbols or edges.
+#
+# Usage:
+#   bash test/svcheck.sh [BIN]
+#   SVCHECK_EXPECT=on bash test/svcheck.sh build-sv/ripwire
+set -u
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"
+BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+FIX_SRC="$ROOT/test/svfix"
+fail=0
+
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
+no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
+
+[ -x "$BIN" ] || { echo "svcheck: missing ripwire binary: $BIN"; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "svcheck: python3 required"; exit 2; }
+[ -d "$FIX_SRC" ] || { echo "svcheck: missing fixture directory: $FIX_SRC"; exit 2; }
+
+TMP="$( mktemp -d )"
+trap 'rm -rf "$TMP"' EXIT
+FIX="$TMP/fix"
+cp -R "$FIX_SRC" "$FIX"
+
+VERSION="$( "$BIN" --version 2>&1 )"
+EXPECT="${SVCHECK_EXPECT:-auto}"
+if [ "$EXPECT" = auto ]; then
+    case "$VERSION" in *"grammars+=systemverilog"*) EXPECT=on ;; *) EXPECT=off ;; esac
+fi
+echo "svcheck: BIN=$BIN  arm=$EXPECT  FIX=$FIX_SRC"
+
+"$BIN" --doctor >"$TMP/doctor.xml" 2>/dev/null
+grammars_row="$( grep -o '<c n="grammars"[^>]*>' "$TMP/doctor.xml" | head -1 )"
+
+"$BIN" "$FIX" --no-cache >"$TMP/map.xml" 2>"$TMP/map.err"
+map_rc=$?
+if [ "$map_rc" -eq 0 ]; then ok "map exits 0"; else no "map exited $map_rc: $( cat "$TMP/map.err" )"; fi
+if [ -s "$TMP/map.err" ]; then no "map: unexpected stderr: $( cat "$TMP/map.err" )"; else ok "map: clean stderr"; fi
+"$BIN" "$FIX" --no-cache --skipped >"$TMP/skipped.xml" 2>"$TMP/skipped.err" || no "--skipped failed: $( cat "$TMP/skipped.err" )"
+
+# ── OFF: a default build is unchanged and discloses the files it does not read ───────────────────────────
+if [ "$EXPECT" = off ]; then
+    case "$VERSION" in *"grammars+="*) no "--version names an optional grammar on a default build: $VERSION" ;; *) ok "--version names no optional grammar" ;; esac
+    case "$grammars_row" in
+        *optional=*) no "--doctor grammars row carries optional= on a default build: $grammars_row" ;;
+        *'ok="1"'*)  ok "--doctor grammars row: all loaded, no optional=" ;;
+        *)           no "--doctor grammars row missing or not ok: $grammars_row" ;;
+    esac
+    if python3 - "$TMP" <<'PY'
+import sys
+from pathlib import Path
+from xml.etree import ElementTree as ET
+tmp = Path(sys.argv[1])
+head = (tmp / "map.xml").read_text()
+want = {"sv": 5, "v": 1, "vh": 1, "svh": 1}
+attr = head.split('unindexed="', 1)[1].split('"', 1)[0] if 'unindexed="' in head else ""
+got = dict(kv.split(":") for kv in attr.split(",") if kv)
+for ext, n in want.items():
+    assert got.get(ext) == str(n), f"unindexed= lacks {ext}:{n}: {attr!r}"
+root = ET.parse(tmp / "map.xml").getroot()
+paths = [f.get("p") for f in root.iter("f")]
+assert not paths, f"an SV file was indexed by a default build: {paths}"
+sk = ET.parse(tmp / "skipped.xml").getroot().find("skipped")
+rows = {f.get("p"): (f.get("why"), f.get("ext")) for f in sk.iter("f")}
+for p in ("pkg.sv", "top.sv", "bus_if.sv", "prog.sv", "degraded.sv", "legacy.v", "defs.vh", "sub.svh"):
+    assert p in rows and rows[p][0] == "unsupported-ext", (p, rows.get(p))
+assert sk.get("unsupported_ext") == "8", sk.attrib
+assert all(l.get("n") != "sv" for l in sk.iter("lang")), "a default build reports an sv language census"
+print("  PASS  OFF: .sv/.svh/.v/.vh unindexed and disclosed (map unindexed=, --skipped unsupported-ext x8), no SV symbol")
+PY
+    then :; else fail=1; fi
+    [ "$fail" = 0 ] && printf 'ALL PASS\n' || printf 'FAILURES ABOVE\n'
+    exit "$fail"
+fi
+
+# ── ON: the grammar is compiled in, and test/svfix indexes ───────────────────────────────────────────────
+case "$VERSION" in *"grammars+=systemverilog"*) ok "--version names grammars+=systemverilog" ;; *) no "--version lacks grammars+=systemverilog (a default build?): $VERSION" ;; esac
+case "$grammars_row" in
+    *'ok="1"'*'optional="systemverilog"'*) ok "--doctor grammars row: all loaded, optional=\"systemverilog\" (its tags.scm compiles)" ;;
+    *) no "--doctor grammars row: $grammars_row" ;;
+esac
+
+"$BIN" "$FIX" --no-cache --defs=leaf,top,legacy_top,ext_m,Base,my_pkg,parity,reset_q,after_broken \
+    >"$TMP/defs.xml" 2>"$TMP/defs.err" || no "--defs failed: $( cat "$TMP/defs.err" )"
+for sym in add1 leaf twice parity poke; do
+    "$BIN" "$FIX" --no-cache "--callers=$sym" >"$TMP/callers_$sym.xml" 2>"$TMP/callers_$sym.err" || no "--callers=$sym failed: $( cat "$TMP/callers_$sym.err" )"
+done
+"$BIN" "$FIX" --no-cache --callees=top >"$TMP/callees_top.xml" 2>"$TMP/callees_top.err" || no "--callees=top failed"
+"$BIN" "$FIX" --no-cache --deps >"$TMP/deps.xml" 2>"$TMP/deps.err" || no "--deps failed: $( cat "$TMP/deps.err" )"
+"$BIN" "$FIX" --no-cache --for="which module instantiates leaf" >"$TMP/for.xml" 2>"$TMP/for.err" || no "--for failed"
+
+if python3 - "$TMP" "$FIX" <<'PY'
+import sys
+from pathlib import Path
+from xml.etree import ElementTree as ET
+tmp, fix = map(Path, sys.argv[1:])
+def xml(name):
+    return ET.parse(tmp / (name + ".xml")).getroot()
+def line_of(path, text):
+    lines = (fix / path).read_text().splitlines()
+    return next(i for i, l in enumerate(lines, 1) if l.strip().startswith(text))
+
+# (1) registration: every extension, every construct, with its scope and kind
+syms = {(f.get("p"), s.get("n"), s.get("sc", ""), s.get("t")) for f in xml("map").iter("f") for s in f.iter("s")}
+want = {
+    ("pkg.sv", "my_pkg", "", "other"), ("pkg.sv", "add1", "my_pkg", "fn"), ("pkg.sv", "Runner", "my_pkg", "iface"),
+    ("pkg.sv", "Base", "my_pkg", "cls"), ("pkg.sv", "run", "Base", "fn"), ("pkg.sv", "ext_m", "Base", "fn"),
+    ("top.sv", "leaf", "", "cls"), ("top.sv", "poke", "leaf", "fn"), ("top.sv", "top", "", "cls"),
+    ("bus_if.sv", "bus_if", "", "cls"), ("bus_if.sv", "is_idle", "bus_if", "fn"), ("prog.sv", "prog", "", "cls"),
+    ("legacy.v", "legacy_top", "", "cls"), ("legacy.v", "parity", "legacy_top", "fn"), ("legacy.v", "reset_q", "legacy_top", "fn"),
+    ("defs.vh", "twice", "", "fn"), ("sub.svh", "Sub", "", "cls"), ("sub.svh", "scaled", "Sub", "fn"),
+    ("degraded.sv", "after_broken", "", "cls"),
+}
+missing = want - syms
+assert not missing, f"missing symbols: {sorted(missing)}"
+names = {n for _, n, _, _ in syms}
+for decoy in ("new", "SV_WIDTH", "$display", "$finish", "nib_t", "W", "req", "m", "u_leaf", "u2", "obj"):
+    assert decoy not in names, f"{decoy} must not be a symbol (constructor, macro, system task, typedef, parameter, net, modport, instance)"
+print(f"  PASS  {len(want)} definitions over .sv/.svh/.v/.vh with scopes (my_pkg::add1, Base::run, out-of-body Base::ext_m, leaf::poke); 11 decoys absent")
+
+# (2) spans: the whole construct, and a body (not decl_only)
+defs = {d.get("n").split("::")[-1]: d for d in xml("defs").iter("d")}
+for name, path, start, end in (("leaf", "top.sv", "module leaf", "endmodule"), ("top", "top.sv", "module top", "endmodule"),
+                               ("legacy_top", "legacy.v", "module legacy_top", "endmodule"), ("ext_m", "pkg.sv", "function void Base::ext_m", "endfunction"),
+                               ("Base", "pkg.sv", "class Base", "endclass"), ("my_pkg", "pkg.sv", "package my_pkg", "endpackage"),
+                               ("parity", "legacy.v", "function parity", "endfunction"), ("reset_q", "legacy.v", "task reset_q", "endtask"),
+                               ("after_broken", "degraded.sv", "module after_broken", "endmodule")):
+    d = defs[name]
+    s = line_of(path, start)
+    lines = (fix / path).read_text().splitlines()
+    e = next(i for i, l in enumerate(lines, 1) if i > s and l.strip().startswith(end))
+    assert d.get("p") == f"{path}:{s}" and d.get("e") == str(e), (name, d.attrib, s, e)
+    assert d.get("lang") == "sv", d.attrib
+    assert d.get("decl_only") is None, f"{name} read as bodyless: {d.attrib}"
+assert defs["ext_m"].get("n") == "Base::ext_m", defs["ext_m"].attrib
+print("  PASS  spans run header..end keyword, lang=sv, bodies present (9 constructs incl. non-ANSI and post-error)")
+
+# (3) edges: instantiation, tf call, package-scoped call, method call, header function
+def callers(sym):
+    root = xml("callers_" + sym)
+    root = root if root.tag == "callers" else root.find("callers")
+    return root, {s.get("n") for s in root.iter("s")}
+r, c = callers("leaf");   assert c == {"top", "legacy_top"}, ("leaf", c)
+r, c = callers("add1");   assert c == {"leaf", "Base::run", "Base::ext_m"}, ("add1", c)
+assert r.get("set") == "floor" and "lang" in (r.get("why") or ""), f"SV caller set must be a floor why=lang: {r.attrib}"
+r, c = callers("twice");  assert c == {"Sub::scaled"}, ("twice", c)
+r, c = callers("parity"); assert c == {"legacy_top"}, ("parity", c)
+r, c = callers("poke");   assert c == {"top"}, ("poke", c)   # u_leaf.poke(): a hierarchical call binds by its last name
+callees = {x.get("n") for x in xml("callees_top").iter("s")}
+assert {"leaf", "bus_if", "Base::run", "Base::ext_m", "leaf::poke"} <= callees, callees
+print("  PASS  edges: instantiation (leaf <- top, legacy_top), tf/pkg::/method calls, .vh function; callers set=floor why=lang")
+
+# (4) floors: no file edges; parse health
+deps = (tmp / "deps.xml").read_text()
+assert 'no_file_edges="sv"' in deps, "--deps must disclose no_file_edges=\"sv\" (import/include not read)"
+sk = xml("skipped").find("skipped")
+health = {h.get("p"): h.get("why") for h in sk.iter("h")}
+assert health.get("degraded.sv") == "degraded-parse", health
+assert sk.get("unsupported_ext") == "0", sk.attrib
+lang = {l.get("n"): l.attrib for l in sk.iter("lang")}
+assert lang.get("sv", {}).get("files") == "8", lang
+print("  PASS  floors: --deps no_file_edges=\"sv\"; --skipped degraded.sv degraded-parse, 0 unsupported, lang sv files=8")
+
+forx = (tmp / "for.xml").read_text()
+assert "leaf" in forx and "top.sv" in forx, "--for names leaf's file"
+print("  PASS  --for answers over SV symbols")
+PY
+then :; else fail=1; fi
+
+"$BIN" "$FIX" --no-cache >"$TMP/again.xml" 2>/dev/null
+"$BIN" "$FIX" --cache="$TMP/cache" >"$TMP/cold.xml" 2>/dev/null
+"$BIN" "$FIX" --cache="$TMP/cache" >"$TMP/warm.xml" 2>/dev/null
+if [ -s "$TMP/map.xml" ] && cmp -s "$TMP/map.xml" "$TMP/again.xml" && cmp -s "$TMP/map.xml" "$TMP/cold.xml" && cmp -s "$TMP/cold.xml" "$TMP/warm.xml"; then
+    ok "determinism and warm == cold cache agreement"
+else
+    no "determinism or cold/warm cache mismatch"
+fi
+if command -v xmllint >/dev/null 2>&1; then
+    if xmllint --noout "$TMP/map.xml" "$TMP/defs.xml" "$TMP/deps.xml" "$TMP/skipped.xml" "$TMP/callers_add1.xml"; then
+        ok "xmllint --noout clean on map, defs, deps, skipped, callers"
+    else
+        no "xmllint --noout failed"
+    fi
+else
+    no "xmllint not found"
+fi
+
+[ "$fail" = 0 ] && printf 'ALL PASS\n' || printf 'FAILURES ABOVE\n'
+exit "$fail"
