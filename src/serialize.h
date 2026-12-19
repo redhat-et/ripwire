@@ -17,6 +17,7 @@
 #include "memberowner.h"   // QUALNAME-1: MemberOwners — the <d> row folds a member's sc= into n="Owner.name"
 #include "graph.h"     // H6/F2: definitionCountOfName — the ONE resolver behind --lego's defs= single-pick disclosure
 #include "langfacts.h"   // #404: langFacts(l).legoContract — which type definitions' --lego <m> contract is read
+#include "decoratorrun.h"   // #1031: decoratorRunVia — docCommentBefore( src, Symbol ) reads past attribute lines
 #include "graphlegend.h"   // R-E fix (2026-08-19): rw::rootRelPathsLegend — the ONE root= definition
 #include "lintrules.h"   // §P9.4: langOfPath / dependencyCapableMask — packDeps' dep_files= denominator
 #include "langfacts.h"   // index-alias-const: LangFacts::aliasTargetDefs picks the C++ alias clause over the Go named-type one
@@ -967,6 +968,9 @@ inline constexpr std::size_t kForTailSigBytes        = 160;
 // No "--" in either: they ride inside an XML comment (G4).
 inline constexpr std::string_view kForDocsDroppedNote =
     " [docs_dropped=N: N shown rows have a doc comment not printed (r>24 always, r5..24 if capped)]";
+// #1031: a row whose attribute run is longer than decoratorrun.h's scan limit had its doc not looked for; docs_dropped= counts it.
+inline constexpr std::string_view kForDocScanCutNote =
+    " [docs_dropped also counts rows whose attribute run is longer than the scan limit: a doc above it was not looked for]";
 inline constexpr std::string_view kForSigsShrunkNote =
     " [sigs capped=1 with shown=total: rows shrunk, none dropped]";
 static_assert( kForDocExcerptRankCount == 24 && kForDocFullRankCount == 12,
@@ -5092,6 +5096,50 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
     return doc.substr( b0, b1 - b0 );
 }
 
+// #1031: the doc comment of a definition, read past the attribute and decorator lines between it and the definition (Rust
+// `/// doc` above `#[derive( .. )]`, TypeScript `/** doc */` above `@Component({ .. })` over several lines). The comment
+// directly above wins; else the comment above the run of attributes (decoratorrun.h, in the language's docAttributeForm). Every
+// surface that shows a doc reads it here, so they all show the same one.
+// `scanCut` is true when no doc was found because the attribute scan hit its limit (decoratorrun.h DecoratorRun::cut): the
+// doc may exist above the run, so a caller that counts "no doc" must count this apart and disclose it.
+// It is the DISCLOSE sink of that cut: every surface that prints a doc reads it here and says so (docs_dropped=, the hover).
+struct SymbolDocRead
+{
+    std::string text;
+    bool        scanCut = false;
+
+    enum class DisclosureWhy : std::uint8_t
+    {
+        AttributeScanCut,
+    };
+    void disclose( DisclosureWhy ) noexcept
+    {
+        scanCut = true;
+    }
+};
+
+inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
+{
+    SymbolDocRead read{ docCommentBefore( src, s.sigStartByte ) };
+    if( read.text.empty() )
+    {
+        const DecoratorRun run = decoratorRunVia( src, s.sigStartByte, docAttributeForm( s.lang ), LineStartScan{ src } );
+        // a cut scan did not reach the run's boundary, so the comment above `top` may sit between attributes; and the line
+        // above a finished run is its doc only when it starts as a comment: `const X: u8 = 1; /* c */` is X's line, not a doc
+        const std::size_t above        = run.top > 0 ? lineStartAt( src, run.top - 1 ) : run.top;
+        const bool        commentAbove = run.top > 0 && decoratorrun::startsComment( lintdetail::trim( std::string_view( src ).substr( above, run.top - 1 - above ) ) );
+        if( !run.cut && commentAbove && run.top < lineStartAt( src, s.sigStartByte ) )
+        {
+            read.text = docCommentBefore( src, run.top );
+        }
+        if( read.text.empty() && run.cut )
+        {
+            DISCLOSE( read, SymbolDocRead::DisclosureWhy::AttributeScanCut, "symbolDocRead: the attribute run above a definition is longer than the scan limit — a doc above it was not looked for" );
+        }
+    }
+    return read;
+}
+
 // --compress (P2-B): strip block comments /* … */ and line comments // … from a body string, while
 // preserving comment-like text that appears INSIDE string or char literals.  Also collapses runs of
 // 3+ blank (whitespace-only) lines down to a single blank line, and drops leading-whitespace-only lines
@@ -6247,6 +6295,7 @@ struct SigsCutReport
     std::size_t shown       = 0;
     std::size_t total       = 0;
     std::size_t docsDropped = 0;
+    std::size_t docsScanCut = 0;       // of docsDropped: rows whose attribute scan stopped before a doc (#1031; kForDocScanCutNote)
     bool        isCapped    = false;
     std::size_t docsAfterCode = 0;     // reorderDocsAfterCode's moved count: docs_after_code= (0 ⇒ absent)
     std::vector<std::uint32_t> docsAfterCodeRanks;   // OUT: the r= those moved doc rows are shown with, ascending (the --for budget
@@ -6365,7 +6414,7 @@ inline SigsTrimPlan planSigsTrim( const std::vector<EntryT>& entries, std::size_
 {
     SigsTrimPlan plan;
     plan.docsDroppable = std::size_t( std::count_if( entries.begin(), entries.end(),
-                                                     []( const EntryT& e ) { return e.hadDoc && e.globalRank > 4; } ) );
+                                                     []( const EntryT& e ) { return e.hadDoc && ( e.globalRank > 4 || e.docScanCut ); } ) );
     const std::size_t markerBytes = markerFixed + 2 * sigsDecimalDigits( totalRows );
     const std::size_t docsReserve = plan.docsDroppable > 0 ? docsKeyFixed + sigsDecimalDigits( plan.docsDroppable ) : 0u;
     const std::size_t reserve     = markerBytes + docsReserve;
@@ -6467,9 +6516,10 @@ inline SigsCutReport sigsCutReportOf( const std::vector<EntryT>& entries, std::s
     {
         cut.shown       += e.dropped ? 0u : 1u;
         cut.docsDropped += ( !e.dropped && e.hadDoc && e.doc.empty() ) ? 1u : 0u;
+        cut.docsScanCut += ( !e.dropped && e.docScanCut ) ? 1u : 0u;
         cut.lastShownRank = e.dropped ? cut.lastShownRank : std::max<std::size_t>( cut.lastShownRank, e.globalRank );
     }
-    ASSUME( cut.docsDropped <= plan.docsDroppable );   // the reservation is an upper bound (the floor keeps its doc)
+    ASSUME( cut.docsDropped <= plan.docsDroppable );   // the reservation is an upper bound (the floor keeps its doc, unless its scan was cut)
     ENSURES( cut.shown <= cut.total );
     return cut;
 }
@@ -6525,6 +6575,10 @@ inline std::string sigsCutReportLegend( const SigsCutReport& cut )
     {
         notes += kForDocsDroppedNote;
     }
+    if( cut.docsScanCut > 0 )
+    {
+        notes += kForDocScanCutNote;
+    }
     if( cut.docsAfterCode > 0 )   // the docs reorder's reading (reorderDocsAfterCode; the --for and MCP `for` splices)
     {
         notes += kForDocsAfterCodeNote;
@@ -6535,14 +6589,16 @@ inline std::string sigsCutReportLegend( const SigsCutReport& cut )
     }
     return notes;
 }
-// the same clauses from the four numbers a caller without a continuation holds (--from-trace, --pack-task)
-inline std::string sigsCutLegendNotes( bool isCapped, std::size_t shown, std::size_t total, std::size_t docsDropped )
+// the same clauses from the five numbers of `from` a caller without a continuation reads (--from-trace): the rows and their
+// cap, docs_dropped=, and the attribute-scan clause (docs_dropped= also counts a doc not looked for, #1031)
+inline std::string sigsCutLegendNotesOf( const SigsCutReport& from )
 {
     SigsCutReport cut;
-    cut.isCapped    = isCapped;
-    cut.shown       = shown;
-    cut.total       = total;
-    cut.docsDropped = docsDropped;
+    cut.isCapped    = from.isCapped;
+    cut.shown       = from.shown;
+    cut.total       = from.total;
+    cut.docsDropped = from.docsDropped;
+    cut.docsScanCut = from.docsScanCut;
     return sigsCutReportLegend( cut );
 }
 // The <sigs> open tag: `<sigs>` untrimmed; ` shown= total= capped="1"` when rows were cut or shrunk; ` docs_dropped=`
@@ -6912,6 +6968,7 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
             bool          positive   = false;   // A2: rank[id] > 0 at collection time (the disclosure's own definition of "positive")
             bool          hadDoc     = false;   // the source HAS a doc comment here (before the rank tiers) — docs_dropped= counts
                                                 //   the shown rows where this is true and `doc` is empty at emission
+            bool          docScanCut = false;   // #1031: the attribute scan stopped before a doc (SymbolDocRead::scanCut); hadDoc too
             std::uint32_t endLine    = 0;       // e= (defEndLine), 0 = not printed; spliced at emission, OUTSIDE `head` and so
                                                 //   outside every byte the gate and the ladder charge (writeSigHeadWithEnd)
             std::uint32_t displayRank = 0;      // the r= this row is SHOWN with: globalRank, unless reorderDocsAfterCode moved it
@@ -7029,9 +7086,10 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
                 const SigRowFacts rowFacts{ metrics, fanIn, qbuf, pure, globalRank, topRowNext, spelling.elideZeroMetrics, &sigOwners };
                 std::string head = sigRowHead( ing, id, rowFacts, esc, rootArg );   // d1: rank fact (ladder path)
 
-                std::string doc = docCommentBefore( src, a );
+                SymbolDocRead docRead = symbolDocRead( src, s );
+                std::string   doc     = std::move( docRead.text );
                 redactInPlace( doc, redact );
-                const bool hadDoc = !doc.empty();
+                const bool hadDoc = !doc.empty() || docRead.scanCut;   // a cut scan: a doc may be above, not printed (docs_dropped=)
                 if( globalRank > kForDocExcerptRankCount )
                 {
                     doc.clear();   // the rank tier — disclosed as docs_dropped= on the tag, never silent
@@ -7051,6 +7109,7 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
                 e.notes      = renderNoteChildren( noteIndex, symbolNoteTarget( noteIndex, ing, s ), esc );   // L3/D5 key + W3-N2 pre-render
                 e.positive   = rank[id] > 0.0f;   // A2: this symbol's own score, at collection time
                 e.hadDoc     = hadDoc;
+                e.docScanCut = docRead.scanCut;
                 e.endLine    = hasSigLensRule( lensRules, SigLensRules::EndLine ) ? defEndLine( s, lineBreaks, src.size() ) : 0u;
                 e.displayRank = globalRank;
                 e.id          = id;
@@ -7278,6 +7337,7 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
     blockOf.reserve( keep );
     srcOf.reserve( keep );
     std::size_t shownRows = 0, visitedRows = 0;
+    std::size_t docsScanCut = 0;   // shown rows whose attribute scan stopped before a doc (#1031): docs_dropped= on the tag
     for( std::size_t k = 0; k < keep; ++k )
     {
         if( used >= budgetBytes )
@@ -7399,7 +7459,9 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
             // identity (n=/id=) + descriptive facts (cx=complexity, ccx=cognitive, in=reuse-count, Q3 lens, pure)
             // d1: rank 0 = non-lens serving — r= (and P7's p=) absent by contract.
             std::string row = sigRowHead( ing, id, SigRowFacts{ metrics, fanIn, qbuf, pure, /*rank=*/0u, {}, false, &sigOwners }, esc, rootArg );
-            std::string doc = docCommentBefore( src, a );   // L2: the human-written intent, if any
+            SymbolDocRead docRead = symbolDocRead( src, s );   // L2: the human-written intent, if any
+            std::string   doc     = std::move( docRead.text );
+            docsScanCut += docRead.scanCut ? 1u : 0u;
             redactInPlace( doc, redact );                    // a doc-comment body can hold a pasted secret
             if( !doc.empty() ) { row += "<doc>";  row += escapeXml( doc, esc );  row += "</doc>";  used += doc.size() + 12; }
             row += escapeXml( sig, esc );
@@ -7423,12 +7485,20 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
     if( shownRows < totalRows )
     {
         char open[ 96 ];
-        rw::formatTo( open, sizeof( open ), "<sigs shown=\"{}\" total=\"{}\" capped=\"1\">", shownRows, totalRows );
+        rw::formatTo( open, sizeof( open ), "<sigs shown=\"{}\" total=\"{}\" capped=\"1\"", shownRows, totalRows );
         w.write( open );
     }
     else
     {
-        w.write( "<sigs>" );
+        w.write( "<sigs" );
+    }
+    if( docsScanCut > 0 )
+    {
+        w.write( " docs_dropped=\"" + std::to_string( docsScanCut ) + "\"><!--" + std::string( kForDocScanCutNote ) + " -->" );   // the clause defines it here
+    }
+    else
+    {
+        w.write( ">" );
     }
     // extent honesty: the reading rides whenever the corpus holds a flagged definition — a superset of what these
     // rows can carry (defining an absent attribute costs bytes, never truth).
@@ -12886,6 +12956,7 @@ struct JsonSigEntry
     bool          dropped    = false;
     bool          positive   = false;   // A2: rank[id] > 0 at collection time — the XML sibling's own field
     bool          hadDoc     = false;   // the source has a doc comment here (before the rank tiers) — the XML sibling's field
+    bool          docScanCut = false;   // the XML sibling's field (#1031)
     std::uint32_t endLine    = 0;       // "e" (defEndLine), 0 = no key; spliced at emission, outside `head` and every charged
                                         //   byte (the XML sibling's SigEntry::endLine, same exemption)
     std::uint32_t displayRank = 0;      // the XML sibling's fields for the docs reorder: the "r" this row is shown with,
@@ -13167,9 +13238,10 @@ inline std::size_t collectJsonSigEntries( const IngestResult& ing, const std::ve
             }
             const bool pureSig = pureFromSig( sig, s.lang ) && !( lens.impure && id < lens.impure->size() && (*lens.impure)[id] );
 
-            std::string doc = docCommentBefore( src, a );
+            SymbolDocRead docRead = symbolDocRead( src, s );
+            std::string   doc     = std::move( docRead.text );
             redactInPlace( doc, redact );                   // §B0: same seam, same order as the XML sibling (:1586)
-            const bool hadDoc = !doc.empty();
+            const bool hadDoc = !doc.empty() || docRead.scanCut;   // the XML sibling's reading of a cut scan
             if( lens.rankAdaptivePayload )
             {
                 if( globalRank > kForDocExcerptRankCount )
@@ -13191,6 +13263,7 @@ inline std::size_t collectJsonSigEntries( const IngestResult& ing, const std::ve
             e.noteCount  = appendJsonNoteArray( e.notes, lens.noteIndex, symbolNoteTarget( lens.noteIndex, ing, s ) );   // §B1.3
             e.positive   = rank && (*rank)[id] > 0.0f;   // A2: the XML sibling's own field, same definition
             e.hadDoc     = hadDoc;
+            e.docScanCut = docRead.scanCut;
             e.endLine    = lens.endLines ? defEndLine( s, lineBreaks, src.size() ) : 0u;
             e.displayRank = globalRank;
             e.id          = id;

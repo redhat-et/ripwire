@@ -127,7 +127,7 @@ import ast, json, os, sys
 d, ev, ltr = sys.argv[1:4]
 sys.path.insert( 0, ltr ); import lbscore
 lbscore.ROWS = os.path.join( d, "rows.json" )
-# compare.py's score() calls bench/learned/benchkit.py gold_lists by name (its own import), so the extracted functions get it too; the gold
+# score() in compare.py calls bench/learned/benchkit.py gold_lists by name (its own import), so the extracted functions get it too; the gold
 # canon is then one copy for both scorers, and this arm still compares everything score() builds from it
 ns = { "row_by": { r["instance_id"]: r for r in json.load( open( os.path.join( d, "rows.json" ) ) ) }, "gold_lists": lbscore.gold_lists }
 for node in ast.parse( open( os.path.join( ev, "compare.py" ) ).read() ).body:
@@ -388,7 +388,9 @@ side( T + "/B.json", [ ( "go:1", "go", "r1", m( True, True ) ), ( "go:2", "go", 
 EOF3
 out="$( cd "$ROOT/bench/stage2/pooled" && python3 xconfig.py "$TMP/A.json:t.txt" "$TMP/B.json:t.txt" 2>&1 )"; rc=$?
 rev="$( cd "$ROOT/bench/stage2/pooled" && python3 xconfig.py "$TMP/B.json:t.txt" "$TMP/A.json:t.txt" 2>&1 )"
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^# .* 4 paired instances (5 / 4)$' \
+if ! python3 -c 'import numpy' 2>/dev/null; then
+    printf '  SKIP  (x) xconfig.py needs numpy, which this python3 lacks (CI runners); not run here\n'
+elif [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^# .* 4 paired instances (5 / 4)$' \
     && printf '%s\n' "$out" | grep -qF '| macro | 25.00 | 75.00 | +50.00 [+50.00, +50.00] |' \
     && printf '%s\n' "$rev" | grep -qF '| macro | 75.00 | 25.00 | -50.00 [-50.00, -50.00] |'; then
     ok "(x) xconfig.py: the hand-computed absolute macro (+50.00) on 4 paired fixture instances, and its negation swapped"

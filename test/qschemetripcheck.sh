@@ -34,12 +34,22 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-19, claude/quality-context-1219 (#1072) merging #1071 366170ae9: RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text:
+#   kParserVer and kIngestParserVerMirror 436 -> 438 (rich 439): both sides held 436 for different extraction changes (lane3's
+#   clone key, #1031's doc reading), so the merge takes one above both; kCacheVersion 65 unchanged. Hash e95349b317…9a7a45d629.
 # 2026-12-18, claude/quality-context-1219 (lane3's clone-key change landed above main's Zig): RE-PINNED ONCE with UPDATE_GOLDEN=1.
 #   Watched text: kParserVer and kIngestParserVerMirror 434 -> 436 (rich 437; lane3's placeholder 410 renumbered) with their
 #   history comments. kCacheVersion (65) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 4f6b8b382cc6.
+# 2026-12-19, claude/localization-round-1218 (#1071) merging main e2f4614af (#1068 / #1031): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kCacheVersion and kIngestCacheVersionMirror 65 (noise tiers, this branch) with kParserVer and
+#   kIngestParserVerMirror 436 (#1031, main) and its history comment. Nothing else moved. Hash d0421b6ec8…5d7190c0a8.
 # 2026-12-18, claude/integration-1218-land (main 370e9c61f, with Zig, merged into integration-1218): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 65 (noise tiers, this branch) with kParserVer
 #   and kIngestParserVerMirror 434 (Zig, main). Nothing else moved. Hash f4a0452117…a150a2c02d.
+# 2026-12-17, lane/community-1033-073r (#1031 / #1033 @muayyad-alsadi, rebased on main 370e9c61f): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 434 -> 436 (rich 437; landing number above Zig's 434; the PR's 396, then 402 at its 12-16 rebase): a def's
+#   indexed doc field reads the comment above its attribute and decorator lines. kCacheVersion (64) and kQSnapCacheScheme
+#   unchanged. Hash 27c9ff63bb…966c577a5f.
 # 2026-12-17, lane/zig-1058-073 (#1058 @csy20, Zig STEP 1 for #166, rebased onto main 24e1fcbc8): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 408 -> 434 (rich 435; the PR's 400, a placeholder
 #   above main's 398 then) with their history comments; an EXTRACTION change (.zig files indexed via Lang::Zig,
