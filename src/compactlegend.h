@@ -1461,6 +1461,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // pack-task <tail p_only=>: the name class's tail (src/packtask.h), every row p= only
     { "p_only", "tail p_only=N: rows printed p= only, their sym=/tsym= shed (class=name)", true, "tail", MapHeaderRead::No, {}, "pack-task" },
     { "renames", "partners renames=N: exact moves followed, not co-change", true, "partners", MapHeaderRead::No, {}, "pack-task" },
+    // pack-task <bodies given_sites=>: src/packtask.h (GIVEN: --pack-task --given, MCP explore `given`)
+    { "given_sites", "bodies given_sites=N: the N given sites lead the ranking and are not served as a body or pointer (already read); the body served is the best other row, and the head keeps the given order", true, "bodies", MapHeaderRead::No, {}, "pack-task" },
     { "partners_none", "partners_none=: why no <partners>: no_git, no_history (no window commit touched an indexed file), shallow, multi_root, no_seed", false, {}, MapHeaderRead::No, {}, "pack-task" },
     // pr-context: src/prcontext.h (prAnchorAttr, prDirectionAttr, root tail format, per-file impact/cochange/owners, no-ref-work)
     { "anchor", "anchor=merge-base: diffed from merge base(base, HEAD); ref-tip-two-dot = no merge base, two-dot view", false, "pr-context", MapHeaderRead::No, {}, "pr-context" },
@@ -1606,6 +1608,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "drift", "drift=/dated=: anchors that no longer hold / anchors skipped as dated (unverifiable by date)", false, "doc-drift", MapHeaderRead::No, {}, "doc-drift" },
     // edit-check: src/editcheck.h
     { "callers", "callers=N: callers of sym= (the c rows' total; a floor)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    // LIKELY TO CHANGE TOO (forgiven.h likelyPartners): rides only an --edit-check --task / MCP edit_check{task} answer
+    { "likely", "likely=N: functions the for lens ranks for the task around sym= (likely to change too), one <lk n= p= why=> row each; likely_total= "
+                "when more ranked (a floor); why=: call (call edge), hop2 (two hops via one neighbour), class, near (same file, 50 lines), text (body "
+                "words), task (rank alone)",
+      false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // ensemble: src/ensemble.h
     { "families", "families=N: evidence families joined; ranked=N: symbols at least one fired on; window=: the git span the historical family read", false, "ensemble", MapHeaderRead::No, {}, "ensemble" },
     // exercises: src/verbs_change.h runExercises

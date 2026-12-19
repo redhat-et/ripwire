@@ -1,0 +1,133 @@
+n	instance	set	lang	band	gold_place	n_gold	tags	reason
+0	saghul__txiki.js-872	c	c	near	11	5	LIFECYCLE	every function that creates/tears down the lws client context (init/connect/load/FreeRuntime); issue names the library (lws) and "requests" = client, winners are the server file
+1	mangowm__mango-1206	c	c	deep	80	1	MORPH	name `keybinding` is a morphological variant of the issue's key noun "keybind"; body comment paraphrases the title ("passing them on to the client"); tokens never match exactly (keybind/keybinding, pass/passed, bind/bound)
+2	arkime__arkime-2756	c	c	near	13	4	ARTIFACT	gold id `UNUSED` is a mis-named smb_classify (macro parameter); the real function IS at place 10
+3	libffi__libffi-994	c	c	deep	144	1	LOGNOISE+PLATFORM	title has i128/aarch64/darwin; a pasted `make check` log makes build.sh functions win; gold: name int128~i128, path src/aarch64, body `#ifndef __APPLE__` = darwin
+4	apache__age-2344	c	c	near	16	2	LIFECYCLE	end_cypher_merge is the begin/exec/end sibling of gold exec_cypher_merge (same file, same suffix); winners are parser transform_* rows
+5	geany__geany-3891	c	c	deep	158	10	CALLSITES	title bar bug: gold are the callers of ui_set_window_title (found at 8) and readers of main_status.opening_session_files; issue words are in the callee, not the callers
+6	libfuse__libfuse-1521	c	c	near	12	5	DECLDUP	header prototypes (5 of top 10) hold slots; gold are definitions in the .c; cuse_lowlevel_main is the remaining user of the ops struct
+7	cmusphinx__pocketsphinx-303	c	c	deep	84	12	UNDETERMINED	config-dump log, MIPS fixed-point bug; no reader could pick ptm_mgau_codebook_norm from the text
+8	zmkfirmware__zmk-2729	c	c	near	10	6	NAMEDFILE	issue names input_processor_temp_layer.c and says "not thread-safe": every function of that file touching data->state is gold; other-file rows hold places 4, 6, 8
+9	ossec__ossec-hids-2337	c	c	deep	181	3	CONFIGKEY+PLATFORM	`<location>` XML tag in issue = string literal "location" in Read_Localfile; wildcard~glob; windows = `#ifndef WIN32` guard in body
+10	microsoft__ebpf-for-windows-5623	c	c	near	16	4	LIFECYCLE	create_filter_context is the create/cleanup antonym twin of gold _cleanup_filter_context (place 1), same file and stem
+11	the-tcpdump-group__libpcap-741	c	c	deep	94	6	LIFECYCLE	pcap_cleanup_linux is the activate/cleanup antonym twin of gold pcap_activate_linux (place 6); fix adds a resource (eventfd) opened in one and closed in the other
+12	KDAB__hotspot-518	cpp	cpp	near	19	11	FEATURESPREAD	UI feature over view+model+page; gold DisassemblyModel::data is the model's generic override: the CLASS name carries the issue noun ("Disassembly"), the method name is generic; body has the column enum the issue asks about
+13	f3d-app__f3d-3417	cpp	cpp	deep	61	15	NAMEPHRASE+VENDORED	gold name RenderSceneHierarchy holds the issue's adjacent phrase "scene hierarchy"; winners match "scene" alone (scene::add, f3d_scene_add) and #1 is vendored external/imgui
+14	hluk__CopyQ-3625	cpp_r2_tune	cpp	near	27	5	GRANULARITY	gold is the class row GlobalShortcutsPortal (in-class method bodies); two of its methods are already in the top 10
+15	hsutter__cppfront-483	cpp_r2_tune	cpp	deep	136	2	SYNTAXWORD	issue shows `x[y,z]` indexing; gold parser.postfix_expression handles lexeme::LeftBracket: punctuation in the issue's snippet names a grammar rule
+16	typesense__typesense-3155	cpp	cpp	near	22	4	LOGNOISE+ENTRYPOINT	"event reporting API request hangs": gold post_create_event is the HTTP handler (req, res) for it; a pasted JSON schema makes rule/search functions win
+17	cemu-project__Cemu-1246	cpp	cpp	deep	82	8	TEMPLATENOISE+MORPH	issue-template HTML comment (log file, backtrace, title...) ranks TitleList rows; gold body says "Emulated Portal"/emulate_skylander_portal vs issue "portal emulation"
+18	versatica__mediasoup-2108	cpp	cpp	near	31	5	OVERRIDETWIN	PlainTransport::GetPacketOverhead is the same-name override of two gold rows already in the top 10; issue spells it "Plain/PipeTransport"
+19	capnproto__capnproto-1441	cpp	cpp	deep	72	1	SCOPEPHRASE+MORPH	title says "tree indexes"; gold is TreeIndex::erase, a 3-line delegator: the enclosing CLASS name is the title phrase (plural differs), Impl::erase with the same leaf name is at place 3
+20	brndnmtthws__conky-2409	cpp	cpp	near	11	9	GUARD	build fails "with options disabled" (ARGB, DOUBLE_BUFFER, IMLIB2, XFT...): gold bodies carry `#if defined(BUILD_XDBE)`-style guards for those options
+21	0xShug0__audio.cpp-1663	cpp_r2_tune	cpp	deep	115	2	DISPATCHTABLE	implementation ggml_sycl_cpy found at 0; second gold is the supports_op capability switch with a `case GGML_OP_CPY`: adding support means the registry too
+22	openscad__openscad-7251	cpp	cpp	near	11	7	ERRLOG	pasted run log; gold logs "CGAL error in CGALUtils::createPolyhedronFromPolySet"; siblings create*FromPolySet
+23	TheAlgorithms__C-Plus-Plus-1342	cpp_r2_tune	cpp	deep	95	5	NAMEDFILE	issue names list_array.cpp (and its URL path): every function of that file is gold, yet linked_list.cpp rows hold places 1-4, 6
+24	cairoshell__cairoshell-890	csharp	csharp	near	35	3	GRANULARITY+OPTIONWIRING	"an option to show the system tray": gold is the class row SettingsUI (the settings window); its method is already at place 3
+25	BCUninstaller__Bulk-Crap-Uninstaller-662	csharp	csharp	deep	183	1	OPTIONWIRING+VENDORED	"add an option in the right-click context menu": gold is MainWindow.Designer.cs InitializeComponent (menu wiring); winners are the in-repo library source/ObjectListView
+26	0x7c13__Notepads-634	csharp	csharp	near	17	6	COLLATERAL	TryFindNextAndReplace is a caller edited because a sibling's signature changed; not predictable from the issue
+27	isaac-btw__AmericasLauncher-1006	csharp	csharp	deep	96	2	IDENTWRITER	issue backticks the config field `OneClickCnfConsole`; gold SetCnfConsole is the function that ASSIGNS it; winners only share prose words (console, launch, settings)
+28	intro-skipper__intro-skipper-771	csharp	csharp	near	14	10	ENUMSPREAD	new analysis mode requested: gold are all functions taking/switching on the AnalysisMode enum; the analyzers that match "black frame" win
+29	LibationOrg__Libation-1672	csharp	csharp	deep	65	3	UNDETERMINED	"app shuts down" on Linux, log attached; gold Program.Main; nothing in the text points there
+30	louthy__language-ext-762	csharp	csharp	near	14	9	NAMEPHRASE+NONCORE	"Add BiBind to Free" code-gen: gold MakeBindFunction in FreeGenerator.cs (file stem = the issue's subject); 7 of the top 10 are Samples/ interpreters
+31	ErsatzTV__legacy-2264	csharp	csharp	deep	66	2	UNDETERMINED	remote-stream framerate bug with pasted JSON; gold is a YAML playout history handler
+32	MahApps__MahApps.Metro-4636	csharp	csharp	near	10	4	LIFECYCLE	ClearWindowEvents is the Set/Clear antonym twin of gold SetWindowEvents (place 4) and unsubscribes the very handler ranked in the top 10
+33	LagrangeDev__Lagrange.Core-679	csharp	csharp	deep	90	1	SEQMATCH	issue backticks the API `get_group_honor_info`; gold lives in GetGroupHonorInfoOperation.cs (all four subtokens, in order); the winner HandleOperation is in GetGroupListOperation.cs (two)
+34	EasyNetQ__EasyNetQ-1304	csharp	csharp	near	35	5	DECLTWIN	interface declaration IAdvancedBus.Connect of gold RabbitAdvancedBus.Connect (place 0): a signature change edits both
+35	Sergio0694__ComputeSharp-721	csharp	csharp	deep	131	4	UNDETERMINED	new attribute requirement; gold is the source generator's Initialize pipeline
+36	fluxcd__flux2-5831	go	go	near	21	1	OPTIONWIRING+BODYBUG	global --namespace default: gold is cmd/flux/main.go init() where root flags are registered; its stage-2 body score is 0.0 (sizebucket 1) although the body has namespace/kubeconfig: Go has one init() per file
+37	containerd__containerd-13910	go	go	deep	61	2	ROLE	the shim WRITES the new protobuf result (pkg/shim run); the issue's "cannot parse" makes the reader side (parseStartResponse, readBootstrapParams) win
+38	stakater__Reloader-430	go	go	near	13	9	SATURATION	9 gold functions, 7 already in the top 10; getNamespaceLabelSelector (name holds the issue's namespaceSelector subtokens) is at 13
+39	opencontainers__runc-5560	go	go	deep	56	1	UNDETERMINED	issue proposes early validation; the fix instead edited mountError.Error
+40	reviewdog__reviewdog-1697	go	go	near	17	1	SCOPEPHRASE	title "GitHub Pull Request diff API ... diff too large": gold is PullRequest.Diff, the title phrase as Class.method; winners are other methods of the same file
+41	air-verse__air-822	go	go	deep	178	1	MORPH	title "sending signals concurrently": gold sendSignalToProcessTree; send/sending, signal/signals never match exactly
+42	spf13__cobra-1813	go	go	near	12	3	FLAGDEF	issue names flags --help/--version; gold InitDefaultVersionFlag DEFINES the flag (Lookup("version")); completion functions win
+43	apache__answer-685	go	go	deep	104	10	KINDFLOOD	all ten places are `var` rows of reason.go (TagNotFound...); gold are repo/service functions; stage 2 did not run
+44	charmbracelet__bubbletea-1134	go	go	near	26	4	COLLATERAL+NONCORE	Program.Kill is a 2-line collateral edit; three examples/ Update methods hold places 3, 5, 6
+45	lima-vm__lima-5959	go	go	deep	71	1	SEQMATCH+PLATFORM	issue: process `lima-guestagent daemon ...` on Linux guests; gold daemonAction lives at cmd/lima-guestagent/daemon_linux.go (program, subcommand, platform suffix all in the path)
+46	drakkan__sftpgo-200	go	go	near	34	9	UNDETERMINED	open question about custom hooks; gold BaseTransfer.Close among 9 scattered functions
+47	amir20__dozzle-5531	go	go	deep	68	8	MORPH+FEATURESPREAD	title "container actions ... image updates": gold handler.containerUpdate in actions.go; update/updates differ; TS composables win
+48	nageoffer__ragent-56	java_r2_tune	java	near	11	2	LOOSENAME+NONENGLISH	Chinese issue writes "cutoffid" (lower-case, concatenated) and cites lines 144-150 of the named file; gold resolveCutoffId: the camelCase name never matches the concatenated word
+49	AntennaPod__AntennaPod-8945	java_r2_tune	java	deep	115	1	UNDETERMINED	"sleep timer vibrate inconsistent": vibrate() is at place 0; the fix edited a 3-line setter updateRemainingTime in the same class
+50	apache__gravitino-15702	java_r2_tune	java	near	18	9	SATURATION+SEQMATCH	9 gold, 5 in the top 10; recordTermRevision lives in GlossaryTermRevisions (issue backticks glossary_term_revision_head)
+51	iflytek__skillhub-857	java_r2_tune	java	deep	65	4	COMPONENT	"add device-flow login to the CLI; server already implements it": gold loginCommand in the CLI's commands/login.ts; the server's DeviceAuthService rows win
+52	networknt__light-4j-2542	java	java	near	13	17	SATURATION	17 gold functions
+53	alibaba__arthas-3274	java	java	deep	128	1	NONENGLISH	Chinese issue about the `thread` command's ID column being cut; gold ViewRenderUtil.drawThreadInfo builds that table (literals "ID","NAME","STATE")
+54	JSQLParser__JSqlParser-2581	java	java	near	25	4	SIGTYPE	"table variables not supported": gold is the visitor overload visit(Table table, ...): the parameter TYPE carries the issue noun, the name `visit` is generic
+55	termux__termux-app-5395	java	java	deep	132	1	UNDETERMINED	PrtScr key swallowed: gold KeyHandler.getCode (keycode switch); TerminalView key handlers win and are equally plausible
+56	Tencent__spring-cloud-tencent-1742	java	java	near	10	17	SATURATION+NONENGLISH	17 gold functions, Chinese issue
+57	h2database__h2database-4585	java	java	deep	75	11	UNDETERMINED	BNF/help grammar issue; gold FileStore.serializeToBuffer is an unrelated change bundled in the PR
+58	querydsl__querydsl-2673	java	java	near	11	11	SATURATION	11 gold; missed gold is the method literally named `$` (issue writes Alias.$): a punctuation name no tokenizer keeps
+59	react-native-share__react-native-share-933	java_r2_tune	java	deep	55	1	PLATFORM	"can't share on Android; iOS works": gold is under android/ (ShareIntent.open); five of the top ten are ios/*.m methods
+60	hackjutsu__Lepton-491	js	js	near	44	5	TWINSET	query-param auth deprecated: gold are the sibling API functions that all carry `qs: { access_token: token }` (getSingleGist, ...): a repeated idiom across one-word-different names
+61	parallax__jsPDF-3018	js	js	deep	94	1	UNDETERMINED+NONCORE	font-name-with-spaces bug; gold winAnsiEncodingFunction; winners include build/pdf.js, build/pdf.worker.js bundles and types/ tests
+62	elasticsearch-dump__elasticsearch-dump-424	js	js	near	13	1	LOOSENAME+LOGNOISE	`--delete` not happening: gold is prototype.del (del~delete, body 'DELETE'); a pasted progress log supplies most query terms
+63	affaan-m__ECC-3748	js	js	deep	88	1	UNDETERMINED	Windows hook failure from inline `node -e`; gold getInlineWslConversion shares only "inline" with the text
+64	usebruno__bruno-8924	js	js	near	11	5	MINPAIR	executeQuickJsVm is the sync twin of gold executeQuickJsVmAsync (place 3): same file, names differ by one subtoken
+65	jsx-eslint__eslint-plugin-react-3840	js	js	deep	65	8	UNDETERMINED	"TS types are broken": gold are rule create() methods across many files
+66	ersinkoc__phonebox-1727	js	js	near	28	7	GRANULARITY	gold is the partial-class row ControlDeck; its Listen method is at place 2
+67	ajaxorg__ace-5202	js	js	deep	73	6	SEQMATCH	issue backticks the event `showGutterTooltip`; gold is showTooltip in mouse/default_gutter_handler.js: file stem + name together spell the identifier
+68	sindresorhus__np-677	js	js	near	31	2	UNDETERMINED	missing `--access public`: second gold handleNpmError is collateral
+69	GoogleChrome__workbox-2911	js	js	deep	161	7	UNDETERMINED	"'onSync' property type must be object": gold is the gulp task that generates the JSON schema
+70	beefproject__beef-2806	js	js	near	28	4	COMPONENT	websocket callbacks "hard coded in the WebSocket code": gold is the client's websocket.js alive; the server's websocket.rb rows win
+71	Anarios__return-youtube-dislike-451	js	js	deep	51	8	TWINCOPY+COMPONENT	gold createRateBar (src/bar.js) has a same-named copy in the UserScript bundle at place 0; the template field says "Extension", not "Userscript"
+72	globalize__globalize-420	ruby_r2_tune	ruby	near	14	4	MINPAIR	read_fallbacks is one word away from gold read_locale (place 8) and set_fallbacks (place 1)
+73	basecamp__kamal-1497	ruby_r2_tune	ruby	deep	87	10	UNDETERMINED	open suggestion (maintenance mode); 10 scattered gold
+74	feedjira__feedjira-358	ruby	ruby	near	14	1	LOOSEBODY	"strip whitespace": gold parse (feed_utilities.rb) has `xml.lstrip` and the preprocess hook; a same-named parse in feed.rb is at place 4; strip/lstrip never match as tokens
+75	github__secure_headers-568	ruby	ruby	deep	114	2	MINPAIR	default_config is one word away from gold `default` (place 0) in the same class
+76	jaimeiniesta__metainspector-582	ruby_r2_tune	ruby	near	33	3	UNDETERMINED	errors not wrapped: gold ImageDownloader.fetch is a second fetch path with the same gap; nothing in the text names it
+77	rails__propshaft-85	ruby	ruby	deep	140	1	QUALIFIER+LOOSENAME	issue: assets resolve "dynamically and statically"; gold is resolver/static.rb Static.parsed_manifest: dir and class are the issue's words up to a suffix (resolve/resolver, statically/static)
+78	varvet__pundit-529	ruby	ruby	near	10	5	SATURATION	5 gold, 4 in the top 10, the fifth at place 10; a non-gold same-named `policy` holds place 1
+79	coorasse__cancancan-923	ruby	ruby	deep	86	2	VOCAB	"nested resource ... conditional cannot rule": gold parent_child_conditions (nested = parent/child)
+80	ruby-grape__grape-swagger-447	ruby_r2_tune	ruby	near	15	2	CALLSITES	"version as tag": gold method_object is the caller that passes options[:version] to gold tag_object (place 4)
+81	stimulusreflex__stimulus_reflex-399	ruby_r2_tune	ruby	deep	172	3	UNDETERMINED	rendering bug; the fix added a config option (Configuration.initialize)
+82	hanakai-rb__rom-542	ruby_r2_tune	ruby	near	12	2	UNDETERMINED	combine bug; gold is a 3-line predicate decorate? in the right file
+83	pay-rails__pay-474	ruby_r2_tune	ruby	deep	79	1	QUALIFIER	"`trial_period_days` doesn't work with the fake processor": gold is fake_processor/billable.rb subscribe; same-named subscribe in braintree/ and stripe/ hold places 0-1: the directory is the issue's phrase
+84	zerx-lab__FluxDown-1157	rust	rust	near	16	1	NONENGLISH+GUARD	Chinese issue on BT/eD2K default listen port; gold init_default_config carries #[cfg(feature = "bt")] / "ed2k" guards
+85	sinelaw__fresh-3614	rust	rust	deep	62	3	UNDETERMINED	"update fails"; gold real_main
+86	feschber__lan-mouse-162	rust_r2_tune	rust	near	25	5	KINDFLOOD	short issue, no stage-2 block; three `cls` rows in the top 10; gold release_capture in libei.rs
+87	parcel-bundler__parcel-9306	rust	rust	deep	143	4	UNDETERMINED+TEMPLATENOISE	"build breaks swiper" under an HTML-comment template; gold match_worker_type
+88	xingkongliang__skills-manager-460	rust_r2_tune	rust	near	12	5	CALLSITES	issue names sync_engine::remove_target() and says five other callers bypass the preflight: gold are those callers (it also cites commands/tools.rs:<line>)
+89	LaurentMazare__tch-rs-422	rust	rust	deep	103	2	FIELDUSERS	bias made optional: gold Linear::forward (2 lines) uses the changed field self.bs; partner of gold `linear` (place 0)
+90	mfontanini__presenterm-678	rust	rust	near	11	6	DISPATCHTABLE	new movement commands: gold apply_command is the central `match command` dispatcher; keybinding gold rows are at 6-7
+91	kucherenko__jscpd-1371	rust_r2_tune	rust	deep	124	7	UNDETERMINED	SARIF uri base; gold scan_options in main.rs among 7
+92	dtolnay__cxx-1764	rust	rust	near	49	6	CALLSITES	aliasing UB in String::c_str: gold String::end is a sibling that calls gold data() (place 4) with the same const_cast
+93	cachix__devenv-3334	rust_r2_tune	rust	deep	63	3	QUALIFIER	"TUI wrongly enabled ... kitty keyboard query": gold InlineTerminal.resume lives in crate devenv-tui; the cited devenv/src/main.rs:560 function (place 0) is NOT gold
+94	pkgxdev__pkgx-1115	rust	rust	near	15	2	LOOSENAME	SSL_CERT_FILE "environment variable" doubled: gold mix_runtime in env.rs (env/environment); its body shares no exact token with the issue (body 0.0)
+95	reacherhq__check-if-email-exists-1337	rust_r2_tune	rust	deep	92	2	UNDETERMINED	"500 socket hang up" for one address; gold is_antispam_mx
+96	nuxt__nuxt-37468	ts	ts	near	11	6	UNDETERMINED	nested .server.vue pages; gold module setup; the issue's path:line citations point at code that works
+97	umijs__qiankun-2811	ts	ts	deep	87	3	NONENGLISH	Chinese issue; gold getOverwrittenAppendChildOrInsertBefore
+98	ionic-team__capacitor-8535	ts	ts	near	12	11	SATURATION+PLATFORM	11 gold, 3 in the top 5; issue ticks "[x] Android" only, yet two iOS .swift rows hold places 6 and 9; gold calcSafeAreaInsets is a sibling in SystemBars.java
+99	pascalorg__editor-608	ts	ts	deep	189	10	COLLATERAL	batch walls per material; gold WallSystems is a 6-line wrapper component among 10 gold
+100	conwnet__github1s-524	ts	ts	near	10	11	SATURATION	endpoint migration; 11 sibling fetchers in one file, 7 in the top 10
+101	foambubble__foam-1409	ts	ts	deep	71	2	UNDETERMINED	"No file system handle registered"; gold createMatcherAndDataStore shares nothing with the report
+102	lerna__lerna-4308	ts	ts	near	18	1	UNDETERMINED	"./" prefix in workspaces: gold createProjectGraphWithPackages; resolvePackage of the same file is at 10
+103	RealKai42__qwerty-learner-1163	ts	ts	deep	111	2	NONENGLISH+KINDFLOOD	Chinese one-line issue; head is var/iface/sec rows, no block
+104	fosrl__pangolin-3119	ts	ts	near	10	3	TWINSET	gold queryUniqueFilterAttributes in queryAccessAuditLog.ts is the same-named twin of the gold at place 9 in queryRequestAuditLog.ts
+105	eclipse-theia__theia-18393	ts	ts	deep	113	6	COLLATERAL	set value in Watch: gold selectedVariable getter in the file of the two top gold
+106	portainer__portainer-11774	ts	ts	near	11	7	SATURATION	title wording/padding in two log views; all rows in ActivityLogsView/, gold FilterBar at 11
+107	resend__react-email-3948	ts	ts	deep	120	1	UNDETERMINED	tailwind classes dropped; gold setupTailwind 120; winners are the css/ pipeline the issue describes
+108	DigitalSlideArchive__HistomicsTK-1045	py2_tune	python	near	29	4	COLLATERAL	"abstract NucleiDetection": 3 gold in the top 3; gold detect_tile_nuclei is one more function of the named file, five non-gold siblings of that file outrank it
+109	SREGym__SREGym-1214	py2_tune	python	deep	53	3	QUALIFIER+LOOSENAME	issue id `network_policy_block`: gold is the oracle in oracles/network_policy_oracle.py, whose file stem shares the leading "network_policy" with the id; winners are other problems' inject_fault
+110	Anyesh__wardrowbe-308	py2_tune	python	near	14	6	COLLATERAL	worn filter; gold bulk_delete_outfits in the file of the gold at place 1
+111	Lightning-AI__lightning-thunder-2359	py2_tune	python	deep	72	4	UNDETERMINED+LOGNOISE	pasted traceback through thunder/__init__.py; gold populate_object_ctx_for_dtensor_spec is not on it
+112	Mithil467__mitype-128	py2_tune	python	near	11	3	COLLATERAL	space not counted; gold App.__init__ beside gold test_end (place 4)
+113	KimGLee__Cambium-113	py2_tune	python	deep	170	3	QUALIFIER+LOOSENAME	"the Markdown link/graph and MOC scanners" walk with os.walk: gold find_mocs in check_moc.py (MOC/mocs); gold check_links._main is at 2
+114	Mirascope__mirascope-2948	py2_tune	python	near	10	8	SATURATION	8 gold; RetryStreamResponse.__init__ at 10
+115	JuliaPy__pyjulia-252	py2_tune	python	deep	65	3	UNDETERMINED	redirect julia STDOUT; gold JuliaModuleLoader.load_module
+116	Open-Finance-Lab__AgenticTrading-650	py2_tune	python	near	13	14	CALLSITES+SATURATION	14 gold; gold _submit_for is one of the "three production callers" of the named submit_decisions (place 1)
+117	Project-MONAI__MONAILabel-814	py2_tune	python	deep	66	6	QUALIFIER+LOOSENAME	"Pathology - improve inference, run pre/post on GPU": gold sample-apps/pathology/lib/infers/*.py pre_transforms/post_transforms; dir "pathology" exact, "infers"/"pre_"/"post_" by prefix; winners are the core train/infer tasks
+118	Dispatcharr__Dispatcharr-93	py2_tune	python	near	16	2	MINPAIR	gold from_stream is the name-prefix twin of gold from_stream_bulk (place 0)
+119	NewFuture__DDNS-514	py2_tune	python	deep	54	2	NONENGLISH+OPTIONWIRING	Chinese "add namesilo API": gold cli load_config holds the provider choices
+120	ITSpecialist111__ai_automation_suggester-200	py2_tune	python	near	11	8	SATURATION+OPTIONWIRING	add a provider like OpenRouter: 8 gold; model_catalog get_model_capabilities at 11
+121	Lyellr88__marm-memory-204	py2_tune	python	deep	74	4	CODEQUOTE	issue quotes `from codebase_memory_mcp import _cli` / `_cli._bin_path(_cli._version())`: gold _log_first_run_download holds the same two lines
+122	GoogleCloudPlatform__gsutil-936	py2_tune	python	near	16	5	UNDETERMINED+LOGNOISE	encoding error under a pasted traceback; gold ConfigCommand._WriteBotoConfigFile
+123	AlexxIT__SonoffLAN-1808	py2_tune	python	deep	68	1	IDENT+TEMPLATENOISE	"non-string hw_version to the device registry" under an HTML-comment template and a log; gold XEntity.__init__ builds the device info
+124	ANative-Lab__EvoAgentX-88	py2_tune	python	near	33	4	COLLATERAL	Azure support in litellm: 3 gold in the top 3; gold infer_litellm_company_from_model in model_utils.py
+125	SakanaAI__ShinkaEvolve-148	py2_tune	python	deep	75	9	SATURATION	azure endpoint suffix; 6 gold hold the top 6; gold _model_env_access_issues at 75
+126	CERT-Polska__karton-146	py2_tune	python	near	11	10	SATURATION	scaling thread; 10 gold, 4 in the top 5
+127	Sallyn0225__eidolon-sc-130	py2_tune	python	deep	51	17	NONENGLISH+SATURATION	Chinese feature request, 17 gold
+128	AISBench__benchmark-664	py2_tune	python	near	15	14	NONENGLISH+SATURATION	Chinese request naming "prefix cache" and "mrcr"; 14 gold
+129	Ar9av__obsidian-wiki-218	py2_tune	python	deep	56	7	APIUSE	"bare read_text() lacks encoding=": every gold is a function calling read_text()/write_text() bare; gold configure_sync in sync.py
+130	Cyberdrop-DL__cyberdrop-dl-1820	py2_tune	python	near	11	3	MINPAIR	"Invalid Content Type": gold _get_content is the name-prefix twin of gold _get_content_type (place 2)
+131	Bingeljell__image-to-3dlab-248	py2_tune	python	deep	80	9	COLLATERAL	"stand it up" step for single props; gold stepBody is the UI step renderer

@@ -550,6 +550,52 @@ int markAll()
 }
 ''')
 
+fx('cpp','Q9','?','callee-whole-scan','src/defattrib.h defGroupUntied x src/editcheckdecl.h editCheckSignatureOf at 1da6c315b: a fresh whole-file lex per (declaration, definition) pair; the scan is the callee loop, so stage 2 decides (fixed twin L30)', '''
+// Q9 (src/defattrib.h defGroupUntied + src/editcheckdecl.h editCheckSignatureOf at 1da6c315b, reduced): every
+// (declaration, definition) pair reads the declaration's scope chain, and each read runs a FRESH lexer over the whole file
+// (the chain at one offset needs the whole file's brace balance). Cost: pairs x file bytes; 107 copies of mongoose.c made
+// one warm --defs call 235 s. The scan is the CALLEE's own loop (scopeChainAt), so stage 1 sees a call in a nested loop and
+// nothing costed: stage 2's callee summary decides. Not flagged by the kind at 1da6c315b (its row there named the defSigs
+// find_if, a cheap id search, not this). Reported, not scored. The fixed twin is L30.
+struct FileText
+{
+    std::string body;
+};
+struct Decl
+{
+    unsigned    file   = 0;
+    std::size_t nameAt = 0;
+};
+// the brace lexer's chainAt: walks the WHOLE text, because the final balance decides whether any answer stands
+int scopeChainAt( const std::string& text, std::size_t offset )
+{
+    int depth    = 0;
+    int atOffset = -1;
+    for( std::size_t i = 0; i < text.size(); ++i )
+    {
+        if( i == offset )
+        {
+            atOffset = depth;
+        }
+        depth += text[i] == '{' ? 1 : ( text[i] == '}' ? -1 : 0 );
+    }
+    return depth == 0 ? atOffset : -1;
+}
+std::vector<char> untiedDecls( const std::vector<FileText>& files, const std::vector<Decl>& decls, const std::vector<int>& defChains )
+{
+    std::vector<char> untied( decls.size(), 0 );
+    for( std::size_t i = 0; i < decls.size(); ++i )
+    {
+        for( std::size_t j = 0; j < defChains.size() && !untied[i]; ++j )
+        {
+            const int declChain = scopeChainAt( files[ decls[i].file ].body, decls[i].nameAt );   // SITE
+            untied[i]           = declChain < 0 || declChain != defChains[j] ? 1 : 0;
+        }
+    }
+    return untied;
+}
+''')
+
 # ---------------------------------------------------------------- C++ look-alikes
 fx('cpp','L1','-','carried-start','src/crossref.h:2722 count( begin + counted, begin + pos ): the start is carried', '''
 // L1 a count whose start is carried from the last trip: linear in total (src/crossref.h:2722 at 9c53d4283, reduced).
@@ -1275,6 +1321,71 @@ std::vector<std::string> firstSeen()
         }
     }
     return seen;
+}
+''')
+fx('cpp','L30','-','scope-index','the 0d180e0f6 fix of Q9: each file\'s scope changes indexed once, a binary search per pair (the fixed twin)', '''
+// L30 the fix of Q9 (0d180e0f6, src/editcheckdecl.h EditCheckSources::scopes): each file's brace changes are indexed ONCE
+// (EditCheckScopeIndex: ascending change offsets and the depth after each), and a pair reads its chain with a binary
+// search. Cost: files x bytes + pairs x log. No row.
+struct FileText
+{
+    std::string body;
+};
+struct Decl
+{
+    unsigned    file   = 0;
+    std::size_t nameAt = 0;
+};
+struct ScopeIndex
+{
+    std::vector<std::size_t> changeAt;
+    std::vector<int>         depthAfter;
+    bool                     ok = false;
+};
+ScopeIndex scopeIndexOf( const std::string& text )
+{
+    ScopeIndex index;
+    int        depth = 0;
+    for( std::size_t i = 0; i < text.size(); ++i )
+    {
+        if( text[i] == '{' || text[i] == '}' )
+        {
+            depth += text[i] == '{' ? 1 : -1;
+            index.changeAt.push_back( i );
+            index.depthAfter.push_back( depth );
+        }
+    }
+    index.ok = depth == 0;
+    return index;
+}
+int chainAt( const ScopeIndex& index, std::size_t offset )
+{
+    if( !index.ok )
+    {
+        return -1;
+    }
+    const auto        at     = std::lower_bound( index.changeAt.begin(), index.changeAt.end(), offset );
+    const std::size_t before = std::size_t( at - index.changeAt.begin() );
+    return before == 0 ? 0 : index.depthAfter[ before - 1 ];
+}
+std::vector<char> untiedDecls( const std::vector<FileText>& files, const std::vector<Decl>& decls, const std::vector<int>& defChains )
+{
+    std::vector<ScopeIndex> scopes;
+    scopes.reserve( files.size() );
+    for( const FileText& f : files )
+    {
+        scopes.push_back( scopeIndexOf( f.body ) );
+    }
+    std::vector<char> untied( decls.size(), 0 );
+    for( std::size_t i = 0; i < decls.size(); ++i )
+    {
+        for( std::size_t j = 0; j < defChains.size() && !untied[i]; ++j )
+        {
+            const int declChain = chainAt( scopes[ decls[i].file ], decls[i].nameAt );   // SITE
+            untied[i]           = declChain < 0 || declChain != defChains[j] ? 1 : 0;
+        }
+    }
+    return untied;
 }
 ''')
 # ---------------------------------------------------------------- C

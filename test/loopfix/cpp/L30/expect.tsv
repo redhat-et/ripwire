@@ -1,0 +1,2 @@
+order	class	note
+-	scope-index	the 0d180e0f6 fix of Q9: each file's scope changes indexed once, a binary search per pair (the fixed twin)

@@ -10,6 +10,7 @@
 #include "infra/Diagnostics.h"   // EXPECTS/ENSURES — the window and index invariants
 #include "infra/sortutil.h"      // svLess: the method-name list slot_join::memberCalls binary-searches
 #include "infra/idkeyedmap.h"    // IdKeyedMap: the narrow base's ( owner, interned name ) tables, no text per key
+#include "infra/workcount.h"     // noteWork: one lookup + the entries it examined
 #include "verbfs_slotreg_seam.h"   // SLOTREG: a served index answers the includers adjacency from its record (src/verbfs_slotreg.h)
 #include "model.h"
 
@@ -44,8 +45,7 @@ struct VriBySymbolStats
                                targetsAsks{ 0 }, targetsSteps{ 0 };
     static void note( std::atomic<std::uint64_t>& asks, std::atomic<std::uint64_t>& steps, std::uint64_t examined ) noexcept
     {
-        asks.fetch_add( 1, std::memory_order_relaxed );
-        steps.fetch_add( examined, std::memory_order_relaxed );
+        noteWork( asks, steps, examined );   // infra/workcount.h: the step cppscopechain.h's brace-lex counter takes too
     }
 };
 inline VriBySymbolStats g_vriBySymbolStats;

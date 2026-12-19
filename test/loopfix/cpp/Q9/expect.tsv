@@ -1,0 +1,2 @@
+order	class	note
+?	callee-whole-scan	src/defattrib.h defGroupUntied x src/editcheckdecl.h editCheckSignatureOf at 1da6c315b: a fresh whole-file lex per (declaration, definition) pair; the scan is the callee loop, so stage 2 decides (fixed twin L30)

@@ -3,6 +3,7 @@
 #error "verbs_report.h is a SECTION of src/main.cpp's translation unit - include it only from main.cpp (see the verb-family split note there)"
 #endif
 
+#include "infra/firedlist.h"   // firedList — healthWhyList's why=, shared with likely.h
 #include "infra/emit.h" // rw::emitTo / rw::formatTo — THE emitter and its buffer-shaped sibling
 #include <format>            // arch-honest: the present-only <metrics> attributes and the --report clause
 #include <optional>
@@ -2541,16 +2542,7 @@ std::string healthWhyList( const SkipHealthFinding& hr )
                                                                          { hr.extentSuspectSyms > 0, "extent-suspect" },
                                                                          { hr.macroBlanked > 0, "macro-blanked" },
                                                                          { hr.useBoundsBlanked > 0, "use-bounds-blanked" } } };
-    std::string why;
-    for( const auto& [ isFired, token ] : reasons )
-    {
-        if( isFired )
-        {
-            why += why.empty() ? "" : ",";
-            why += token;
-        }
-    }
-    return why;
+    return rw::firedList( reasons );
 }
 
 // The root's absent-at-zero health counts, in their fixed order: extent_suspect_files= (h rows carrying

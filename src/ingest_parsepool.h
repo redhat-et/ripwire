@@ -1123,6 +1123,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 // §L1 — before `bytes` can be moved below. May swap `tree` for the member-macro re-parse (macroreparse.h).
                 scan.health[ fileId ] = measureHealthAdoptingMemberMacroReparse( pg.p, le->lang, bytes, tree, macroWork );
                 scan.health[ fileId ].minifiedLineBytes = minifiedLineBytesOf( ts_tree_root_node( tree.get() ), bytes, le->lang );   // MINIFIED-LEX
+                scan.health[ fileId ].copyrightHolder   = copyrightHolderOf( bytes );   // NOISE-TIERS: the leading comment's holder (fornoisetier.h)
                 const TSNode root = ts_tree_root_node( tree.get() );
                 // #72 follow-up: ONE preprocdead.h walk per file, shared by both capture drivers. It must
                 // be taken from the ADOPTED tree (the member-macro re-parse may have swapped it just

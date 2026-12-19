@@ -5320,6 +5320,14 @@ std::optional<int> runEditCheck( const MainDispatch& d )
                                                   // posture (L1: the legend dial never moves the payload); --limit lists the rows
                                                   EditCheckPage{ cfg.pageLimit, cfg.pageOffset, /*verdictOnly=*/true, cfg.editCheckSym },
                                                   ecUnprovenDefs, d.notesDegraded );   // L3 follow-up (CodeRabbit 4053600616)
+    if( !cfg.laneTask.empty() )
+    {
+        // LIKELY TO CHANGE TOO (forgiven.h): the --task's final --for order, SYM the one anchor — spliced after the contract part
+        std::string withLikely = xml;
+        editCheckSpliceLikely( withLikely, ing, d.root, likelyPartners( ing, d.g, computeLensRanking( d, cfg.laneTask ).rank, { focus } ) );
+        std::fwrite( withLikely.data(), 1, withLikely.size(), stdout );
+        return 0;
+    }
     std::fwrite( xml.data(), 1, xml.size(), stdout );
     return 0;
 }

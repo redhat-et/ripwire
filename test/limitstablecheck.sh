@@ -92,6 +92,33 @@ else
     fi
 fi
 
+# ── (N) a render into a scratch --out writes nothing else in the tree ───────────────────────────────
+# WHY (2026-12-18). The generator rewrote README.md's cap-inventory sentence on every run that was neither --check nor --root, so
+# (A) and (G) above — which only render into this gate's mktemp — rewrote README.md whenever it lagged the counts snapshot: a gate
+# mutating a tracked file (seen as a stray ` M README.md` after a lone run; test/regression.sh now catches that per gate, gate
+# treewritecheck). README follows the COMMITTED document only. Proved on a copy of the generator in a synthetic tree WITHOUT --root
+# (its ROOT is then its own parent directory, so the README it would rewrite is the copy's), with a README that lags on purpose.
+mkdir -p "$TMP/nw/src" "$TMP/nw/docs"
+cp "$GEN" "$TMP/nw/docs/limits_build.py"
+printf 'inline constexpr std::size_t kSynthRowCap = 7;\n' > "$TMP/nw/src/synth.h"
+printf 'At the counts snapshot 2026-01-01 the tool had 99 compile-time caps and 99 ranking parameters.\n' > "$TMP/nw/README.md"
+cp "$TMP/nw/README.md" "$TMP/nw.readme"
+python3 "$TMP/nw/docs/limits_build.py" --out "$TMP/nw.scratch.md" >/dev/null 2>&1
+if [ ! -s "$TMP/nw.scratch.md" ]; then
+    no "(N) premise: the synthetic render into a scratch --out wrote nothing — the arm proves nothing"
+elif cmp -s "$TMP/nw/README.md" "$TMP/nw.readme"; then
+    ok "(N) a render into a scratch --out leaves README.md as it was (a lagging sentence included)"
+else
+    no "(N) a render into a scratch --out REWROTE README.md: $( cat "$TMP/nw/README.md" )"
+fi
+# control: the committed render (default --out) still settles README's sentence, so the arm above can see a write when one happens
+python3 "$TMP/nw/docs/limits_build.py" >/dev/null 2>&1
+if [ -s "$TMP/nw/docs/LIMITS.md" ] && ! cmp -s "$TMP/nw/README.md" "$TMP/nw.readme"; then
+    ok "(N) control: the committed render rewrites the lagging README sentence (merge_main.sh relies on it)"
+else
+    no "(N) control: the committed render did not rewrite the lagging README sentence — (N) cannot tell a write from none"
+fi
+
 # ── (I) pinned by what a cap IS, never by the line it sits on — (B) under mutation, on the real tree ──
 # WHY. docs/LIMITS.md used to carry each cap's LINE, so an edit that only added or removed lines ABOVE a
 # cap — a rewritten comment, a deleted helper — turned (B) red while no claim in the document had

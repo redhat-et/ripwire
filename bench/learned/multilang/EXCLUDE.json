@@ -1,0 +1,63 @@
+{
+ "entries": 587,
+ "file": "exclude_repos.txt (data root, not committed: it holds the sealed sets' names); one lower-case owner/name per line, '*/name' for a name-only entry; sha256 is of that file",
+ "multi_swe_bench": {
+  "repos": 39,
+  "repos_sorted_lower_sha256": "9a1c544aefd3ea49a8b49474af389bc77e017ec223e654735d269ff15b9972a8",
+  "revision": "56ff018c04a38e27ada1e9d0a6d5839a51f88f0d"
+ },
+ "names": 579,
+ "python_union": 500,
+ "python_union_sorted_sha256": "20af6d40db4f96eb0ba7d3de7843775a56b7b4ca67005912c3b1b4f3d10c5e17",
+ "rule": "f1_filter.py's rule: the repo itself, or the same repo NAME under any owner (forks and renames)",
+ "sealed_by_name": {
+  "names": 48,
+  "note": "the README's sealed multi-file set, known by bare repo name; excluded by name (any owner)"
+ },
+ "sha256": "78a9ad10efab7aa49aa561ba9d31df3eb4eabafb042f471f954636a5de5582fc",
+ "sources": {
+  "exclude_repos_public.txt": {
+   "kind": "list",
+   "repos": 331,
+   "sha256": "211d8d5a9e155b532f856e5452986055bf5d548da32549e8ceb927b1ef7f135f"
+  },
+  "multi-swe-bench": {
+   "kind": "hf trees, revision 56ff018c04a38e27ada1e9d0a6d5839a51f88f0d",
+   "repos": 39
+  },
+  "rows_czlll__Loc-Bench_V1_test_253.json#09b6d3342945": {
+   "kind": "rows",
+   "repos": 128,
+   "sha256": "09b6d33429457540efcab47a2694fa924b4c519032da103db2cd74ab29973ccf"
+  },
+  "rows_czlll__Loc-Bench_V1_test_300.json#18e2ab677b4f": {
+   "kind": "rows",
+   "repos": 169,
+   "sha256": "18e2ab677b4fffc4bda556e484eeaf0e8c24f94d0c389d6b46b131c187ab1e6a"
+  },
+  "rows_czlll__Loc-Bench_V1_test_301.json#a04d0fd4472a": {
+   "kind": "rows",
+   "repos": 166,
+   "sha256": "a04d0fd4472afe1a39260efaca83d30022b16dbda417bca6e97994749cd0902a"
+  },
+  "rows_czlll__Loc-Bench_V1_test_560.json#5bbcea4bff11": {
+   "kind": "rows",
+   "repos": 165,
+   "sha256": "5bbcea4bff11396f38f8aca3e64d697a8ea1da2bc54d705da7f6e34886804c97"
+  },
+  "rows_dev_mined.json#63143b54a620": {
+   "kind": "rows",
+   "repos": 124,
+   "sha256": "63143b54a620b0c167b913c45a3e2342110583f8c7b839e936f3185cc4bb3c90"
+  },
+  "rows_ripwire_tune_v073_2070.json#7ac989b0ebde": {
+   "kind": "rows",
+   "repos": 123,
+   "sha256": "7ac989b0ebdea25cb8b97366f43f5440c03b880062b41624bc1108b6cda3a81c"
+  },
+  "sealed set by bare name": {
+   "kind": "names",
+   "repos": 48
+  }
+ }
+}

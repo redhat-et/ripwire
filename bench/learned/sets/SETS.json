@@ -1,0 +1,87 @@
+{
+ "dev": {
+  "devA": 1482,
+  "devA_eval": 1482,
+  "devB": 1513,
+  "devB_eval": 1509,
+  "eval_ids_sha256": "3d990eb7ad0304837965f9cc8a04d3be3210bab082faea0e2291c6df39bab0e2",
+  "file": "dev.tsv",
+  "n": 2995,
+  "repos": 124,
+  "rows_sha256": "63143b54a620b0c167b913c45a3e2342110583f8c7b839e936f3185cc4bb3c90",
+  "tsv_sha256": "cfb444c79ad0a00c080c84af8953c6381b5ef82877387ce54fd26a2b207e4d0d"
+ },
+ "exclude_repos": {
+  "file": "exclude_repos_public.txt",
+  "fresh3_only": 169,
+  "public": 331,
+  "public_sha256": "211d8d5a9e155b532f856e5452986055bf5d548da32549e8ceb927b1ef7f135f",
+  "rule": "f1_filter.py: a mined pair is excluded when its repo (lower-case) is in the union, or its repo NAME (after the owner) is the name of a repo in the union (forks and renames)",
+  "union": 500,
+  "union_sorted_sha256": "20af6d40db4f96eb0ba7d3de7843775a56b7b4ca67005912c3b1b4f3d10c5e17"
+ },
+ "fresh2": {
+  "file": "fresh2.tsv",
+  "n": 301,
+  "repos": 166,
+  "rows_sha256": "a04d0fd4472afe1a39260efaca83d30022b16dbda417bca6e97994749cd0902a",
+  "status": "spent",
+  "tsv_sha256": "eb5f15471936ca30a1297f7a6f0d59da2c63df997ff02228da0f588585d38592"
+ },
+ "fresh253": {
+  "file": "fresh253.tsv",
+  "n": 253,
+  "repos": 128,
+  "rows_sha256": "09b6d33429457540efcab47a2694fa924b4c519032da103db2cd74ab29973ccf",
+  "status": "spent",
+  "tsv_sha256": "c3b8f264587e2a9e885284c2a7c7c88078d3bbfca503359fcd5fb33d864c3165"
+ },
+ "fresh3": {
+  "commitment_rule": "sha256 of the sorted items joined as '<item>\\n' each (ids as written; repos lower-cased)",
+  "ids_sorted_sha256": "525968f24dd73745e8efd0d5554c6b3661b7c4d8580a3cd2034e9fdab2f6b667",
+  "n": 300,
+  "repos": 169,
+  "repos_sorted_lower_sha256": "982c56fed8c9a0306cfb0771faf83baaab70c309aaf8e1e447a274083e0a7997",
+  "rows_sha256": "18e2ab677b4fffc4bda556e484eeaf0e8c24f94d0c389d6b46b131c187ab1e6a",
+  "status": "SEALED: reserved for one final claim; ids and repos are not committed"
+ },
+ "locbench560": {
+  "config": "default",
+  "dataset": "czlll/Loc-Bench_V1",
+  "n": 560,
+  "note": "public; fetched 2026-12-10 through the datasets-server rows API (bench/locbench/run_locbench.py fetch_rows); the dataset's last commit (2025-04-27) predates the fetch, so that revision is the one the rows came from",
+  "repos": 165,
+  "revision": "c44cf3b74e07ca642cec841b471a9939907c12a7",
+  "rows_sha256": "5bbcea4bff11396f38f8aca3e64d697a8ea1da2bc54d705da7f6e34886804c97",
+  "split": "test"
+ },
+ "pairs_ext": {
+  "file": "pairs_ext.tsv",
+  "ft_kept": 35420,
+  "listed": 40898,
+  "ok": 40898,
+  "source_sha256": "a90cbd2b3d2f13035df2febf7d996091fc1b3402fe3cd7b41e4e115ad1632723",
+  "tsv_sha256": "6adf96c9ddeaa428a02843181f84b667ea4643f38c315d4a71ed1f30a792c70a",
+  "withheld_fresh3_repo": 0
+ },
+ "pairs_filtered": {
+  "n": 35420,
+  "source_sha256": "38336d94045200bc53e216336e6b50081ad9e6ddd7dd6e6358c2d63316be480c"
+ },
+ "pairs_first": {
+  "file": "pairs_first.tsv",
+  "ft_kept": 0,
+  "listed": 2997,
+  "ok": 2997,
+  "source_sha256": "48170d84bb571de88bb5b66d376a09caff398b1ea27e3e9fe20fc3636189a0bb",
+  "tsv_sha256": "0034c960c641fd56ec1988e8c8593ece4140114aec3963700b7d5a3110c32671",
+  "withheld_fresh3_repo": 0
+ },
+ "tune": {
+  "file": "tune.tsv",
+  "n": 2070,
+  "repos": 123,
+  "rows_sha256": "7ac989b0ebdea25cb8b97366f43f5440c03b880062b41624bc1108b6cda3a81c",
+  "tsv_sha256": "cc7a26797c06fb3c86a403419ae84daa1ab2232186aa269bf10ed70ccef119e0"
+ }
+}

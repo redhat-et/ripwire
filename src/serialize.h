@@ -292,12 +292,16 @@ inline const char* multiRootTableLegend( bool multiRoot ) noexcept
 // `git grep -c 'xmlCommentText(' -- src/` (excluding this definition) and FAILS if it disagrees with the
 // count on the CALL-SITES line below, so the next divergence is a red gate rather than a stale sentence.
 //
-//   CALL-SITES: 18
-//     main.cpp     --for task echo · --exemplar request note · --query route note
-//                  · --run-trace command echo (runTraceLegendComment)                   (4)
+//   CALL-SITES: 23
+//     main.cpp     --query route note                                                    (1)
 //                  · the history-signal verbs' policy sentence (discloseHistoryPolicy)  (1)
+//     verbs_for.h  --for task echo · --exemplar request note (moved out of main.cpp)     (2)
+//     verbs_change.h --run-trace command echo (runTraceLegendComment)                    (1)
+//     forgiven.h   the --given note: a site's name · the narrowed-to-one-file sentence  (4)
+//                  · an unresolved selector · an ambiguous selector (fn074/for-given)
 //     packtask.h   task · mention · co-change-boost · doc-mention notes                 (4)
 //                  · path-from upstream-callers note (PATH-FROM-UPSTREAM)                (1)
+//                  · the learned rerank's and stage 2's reorder note (reorderNote)        (1)
 //                  · siblift · expand lift notes (2026-09-10 lift disclosure)             (2)
 //     mcpverbs.h   for/pack-task task · exemplar request note                           (2)
 //     tracelocus.h --from-trace src note · the frameless log-line answer's src note       (2)
@@ -312,6 +316,11 @@ inline const char* multiRootTableLegend( bool multiRoot ) noexcept
 // the wave-3 merge, and the mechanism worked as designed: this line still read 13, (S4) went red naming the
 // true figure, and the fix was one line. That is the whole point — the count is now load-bearing rather
 // than decorative.
+// 2026-12-16 (fn074/pack-given): 18 -> 22. The line had drifted: --for's task echo and --exemplar's note moved to
+// verbs_for.h, --run-trace's echo to verbs_change.h, and fn074/for-given added forgiven.h's four selector scrubs without
+// moving it. (S4) named the true figure; the enumeration above is re-derived, not edited by difference.
+// 2026-12-18 (claude/integration-1218): 22 -> 23. The merge brought packtask.h's learned-rerank / stage-2 reorder note (already in
+// the list above, from the pooled-retrain line) together with fn074's four forgiven.h scrubs; the enumeration was right, the number one short.
 inline std::string xmlCommentText( std::string_view raw )
 {
     std::string out;
@@ -7504,6 +7513,8 @@ struct CandidateProvenance
     std::uint32_t anchored = 0;         // §B8 mention-anchor lifts folded into this rank (0 is a real, emitted value)
     bool          weak     = false;     // §P5: the top raw lexical score is below the confidence threshold
     const char*   docTier  = nullptr;   // the QUERY-SHAPE document demotion (filter.h shapeDocTierTag); nullptr ⇒ absent
+    const std::vector<std::uint8_t>* noiseKindOfFile = nullptr;   // NOISE-TIERS (fornoisetier.h NoiseKind per file); null/empty ⇒ no noise= column
+    std::string_view noiseTiers;        // NOISE-TIERS: "amalgam:2,vendored:31" — what the tiers lowered; empty ⇒ noise_tiers= absent
 };
 
 // The root element's opening tag. §A4f — what each attribute means, once:
@@ -7531,6 +7542,7 @@ inline std::string candidatesRootTag( std::size_t keep, std::size_t corpusCount,
         tag += " weak=\"1\"";
     }
     if( prov.docTier ) { tag += " doc_tier=\"";  tag += prov.docTier;  tag += "\""; }
+    if( !prov.noiseTiers.empty() ) { tag += " noise_tiers=\"";  tag += prov.noiseTiers;  tag += "\""; }
     return tag + ">";
 }
 
@@ -7552,6 +7564,25 @@ inline const std::string* extractedTextOfUnit( const IngestResult& ing, const Sy
 inline std::size_t servedBodyStart( const IngestResult& ing, const Symbol& s, std::string_view src, bool srcIsDocUnit )
 {
     return srcIsDocUnit ? std::size_t( s.sigStartByte ) : declStartByte( ing, s, src );
+}
+
+// NOISE-TIERS (fornoisetier.h): the export's feature column. Its definition rides only where the tree has a detection, so every
+// other export is byte-identical; a row carries noise= only when its file was detected.
+inline void writeNoiseColumnLegend( XmlWriter& w, const CandidateProvenance& prov )
+{
+    if( prov.noiseKindOfFile != nullptr && !prov.noiseKindOfFile->empty() )
+    {
+        w.write( "<!-- noise=amalgam|vendored|docs on a row: its file is an amalgamated copy, a nested vendored tree or docs/demo code "
+                 "(fornoisetier.h), scored x0.35 unless the task names it; noise_tiers= on the root counts, per tier, the files it lowered. -->" );
+    }
+}
+inline void writeNoiseColumn( XmlWriter& w, const CandidateProvenance& prov, std::uint32_t fileId )
+{
+    static constexpr const char* kNoiseTags[4] = { "", "amalgam", "vendored", "docs" };
+    if( prov.noiseKindOfFile != nullptr && fileId < prov.noiseKindOfFile->size() && ( *prov.noiseKindOfFile )[fileId] != 0 )
+    {
+        w.write( " noise=\"" );  w.write( kNoiseTags[( *prov.noiseKindOfFile )[fileId] & 3u] );  w.write( "\"" );
+    }
 }
 
 inline void packCandidates( std::FILE* out, const IngestResult& ing, const std::vector<float>& rank, int cap,
@@ -7621,6 +7652,7 @@ inline void packCandidates( std::FILE* out, const IngestResult& ing, const std::
              "score is below the confidence bar, so these rows rest on thin textual evidence; doc_tier= names "
              "the query SHAPE (a pasted trace, a pasted bug-report form) that scored documents down for this "
              "run, absent when none did. -->" );
+    writeNoiseColumnLegend( w, prov );
     w.write( candidatesRootTag( keep, S, prov ) );
     for( std::size_t r = 0; r < keep; ++r )
     {
@@ -7640,8 +7672,10 @@ inline void packCandidates( std::FILE* out, const IngestResult& ing, const std::
         w.write( "\" id=\"" );  w.write( escapeXml( canon, esc ) );
         w.write( "\" k=\"" );   w.write( symTag( s.kind ) );
         w.write( "\" p=\"" );   w.write( escapeXml( pathRel( s.fileId ), esc ) );   // R-R
-        char lb[ 24 ];  rw::formatTo( lb, sizeof( lb ), "\" l=\"{}\">", s.line );
+        char lb[ 24 ];  rw::formatTo( lb, sizeof( lb ), "\" l=\"{}\"", s.line );
         w.write( lb );
+        writeNoiseColumn( w, prov, s.fileId );
+        w.write( ">" );
         w.write( "<sig>" );  w.write( escapeXml( sig, esc ) );  w.write( "</sig></cand>" );
     }
     w.write( "</candidates>" );
