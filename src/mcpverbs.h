@@ -3012,6 +3012,10 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
         {
             rootOpenStr.insert( rootOpenStr.size() - 1, " doc_mentions=\"" + std::to_string( lr.docMentionCount ) + "\"" );
         }
+        if( lr.tracePinned > 0 )   // TRACE PIN (opt-in): the CLI twin's trace_pin=, after doc_mentions=
+        {
+            rootOpenStr.insert( rootOpenStr.size() - 1, " trace_pin=\"" + std::to_string( lr.tracePinned ) + "\"" );
+        }
         rootOpenStr.insert( rootOpenStr.size() - 1, lr.capAttrs );   // "" unless a cap bit — an empty insert is a no-op
         rootOpenStr.insert( rootOpenStr.size() - 1, " bundle=\"sigs\"" );
         if( budgetTokens > 0 )   // M13/H9: the ceiling this bundle was shaped against, named where the CLI names it

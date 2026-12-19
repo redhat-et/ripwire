@@ -914,43 +914,88 @@ inline std::vector<float> stage2Features( const Stage2Inputs& in, const Stage2Se
     return x;
 }
 
+// The research dumps' shared shape (RIPWIRE_STAGE2_FEATURES here, RIPWIRE_STAGE2_TOPFILE_FEATURES in forstage2topfile.h): a `# <schema>`
+// line, then the header `lead` and one tab-separated column per name (no newline: the caller ends it).
+inline std::string stage2DumpHeader( std::string_view schema, std::string_view lead, std::span<const std::string_view> names )
+{
+    std::string text = std::format( "# {}\n{}", schema, lead );
+    for( const std::string_view n : names )
+    {
+        std::format_to( std::back_inserter( text ), "\t{}", n );
+    }
+    return text;
+}
+
+// The dump file `var` names, or null when it is unset or empty (the dump is off).
+inline const char* stage2DumpPath( const char* var )
+{
+    const char* path = std::getenv( var );
+    return path == nullptr || *path == '\0' ? nullptr : path;
+}
+
+// A dump row's leading cells: symbol id, root-relative path, line, kind tag, name (a tab or newline written as a space: rw::appendTsvField).
+inline void stage2DumpSymbol( std::string& text, const IngestResult& ing, NodeId id )
+{
+    const Symbol& s = ing.symbols[id];
+    std::format_to( std::back_inserter( text ), "{}\t", id );
+    rw::appendTsvField( text, rootRelPath( ing, s.fileId ) );
+    std::format_to( std::back_inserter( text ), "\t{}\t{}\t", s.line, symTag( s.kind ) );
+    rw::appendTsvField( text, s.name );
+}
+
+// One tab-led cell per value.
+inline void stage2DumpCells( std::string& text, std::span<const float> v )
+{
+    for( const float f : v )
+    {
+        std::format_to( std::back_inserter( text ), "\t{}", f );
+    }
+}
+
+// Writes `text` to `path`, or reports on stderr that `var`'s dump was not written; nothing else changes either way.
+inline void stage2WriteDump( const char* path, const std::string& text, std::string_view var, std::string_view what )
+{
+    rw::OwnedFile f( std::fopen( path, "w" ) );
+    if( !f )
+    {
+        rw::emitTo( stderr, "ripwire: {}: cannot write {} — no {} dump\n", var, path, what );
+        return;
+    }
+    rw::emitRaw( f.file, text.c_str() );
+}
+
+// One RIPWIRE_STAGE2_*FEATURES dump: nothing, and no text built, when `var` is unset or empty; else `head()` (the schema line and column
+// header, its newline included) then `rows` lines, each appended by `row( text, k )`, written to the file `var` names (stage2WriteDump
+// reports a failure).
+template <class MakeHead, class AppendRow>
+inline void stage2DumpRows( const char* var, std::string_view what, MakeHead&& head, std::size_t rows, AppendRow&& row )
+{
+    const char* path = stage2DumpPath( var );
+    if( path == nullptr )
+    {
+        return;
+    }
+    std::string text = head();
+    for( std::size_t k = 0; k < rows; ++k )
+    {
+        row( text, k );
+    }
+    stage2WriteDump( path, text, var, what );
+}
+
 // RIPWIRE_STAGE2_FEATURES=<file> (an offline-research hook, inert when unset): the neighbourhood's feature rows as tab-separated text —
 // a `# ripwire.stage2_features/v3` line (v2: the structure columns after the first 22; v3: title_cover, the 31st), a header line, then one row per neighbourhood row: symbol id, root-relative path, line, kind tag,
 // name (a tab or newline in the path or name written as a space: rw::appendTsvField), then the kStage2FeatCount features. A file that
 // cannot be written is reported on stderr and nothing else changes.
 inline void stage2DumpFeatures( const IngestResult& ing, const Stage2Set& set, const std::vector<float>& x )
 {
-    const char* path = std::getenv( "RIPWIRE_STAGE2_FEATURES" );
-    if( path == nullptr || *path == '\0' )
-    {
-        return;
-    }
-    std::string text = "# ripwire.stage2_features/v3\nid\tpath\tline\tkind\tname";
-    for( const std::string_view n : kStage2FeatNames )
-    {
-        std::format_to( std::back_inserter( text ), "\t{}", n );
-    }
-    text += '\n';
-    for( std::size_t r = 0; r < set.ids.size(); ++r )
-    {
-        const Symbol& s = ing.symbols[set.ids[r]];
-        std::format_to( std::back_inserter( text ), "{}\t", set.ids[r] );
-        rw::appendTsvField( text, rootRelPath( ing, s.fileId ) );
-        std::format_to( std::back_inserter( text ), "\t{}\t{}\t", s.line, symTag( s.kind ) );
-        rw::appendTsvField( text, s.name );
-        for( std::size_t c = 0; c < kStage2FeatCount; ++c )
-        {
-            std::format_to( std::back_inserter( text ), "\t{}", x[r * kStage2FeatCount + c] );
-        }
-        text += '\n';
-    }
-    rw::OwnedFile f( std::fopen( path, "w" ) );
-    if( !f )
-    {
-        rw::emitTo( stderr, "ripwire: RIPWIRE_STAGE2_FEATURES: cannot write {} — no feature dump\n", path );
-        return;
-    }
-    rw::emitRaw( f.file, text.c_str() );
+    stage2DumpRows( "RIPWIRE_STAGE2_FEATURES", "feature",
+                    [] { return stage2DumpHeader( "ripwire.stage2_features/v3", "id\tpath\tline\tkind\tname", kStage2FeatNames ) + "\n"; }, set.ids.size(), [&]( std::string& text, std::size_t r )
+                    {
+                        stage2DumpSymbol( text, ing, set.ids[r] );
+                        stage2DumpCells( text, std::span( x ).subspan( r * kStage2FeatCount, kStage2FeatCount ) );
+                        text += '\n';
+                    } );
 }
 
 // A regression-tree ensemble (learnedtrees.h LearnedTrees). A node is (feature, threshold): go left when the feature is <= the float32
@@ -1080,11 +1125,14 @@ inline std::vector<NodeId> stage2Lead( const std::vector<NodeId>& sorted, const 
     return lead;
 }
 
-// What stage 2 did: how many rows changed place, and which scorer ordered them.
+// What stage 2 did: how many rows changed place, and which scorer ordered them; the top-slot chooser's move (the former position of the
+// row it put first, 0 = none) and whether its RIPWIRE_STAGE2_TOPFILE table was unusable.
 struct Stage2Outcome
 {
-    std::uint32_t moved  = 0;
-    Stage2Scorer  scorer = Stage2Scorer::Compiled;
+    std::uint32_t moved           = 0;
+    Stage2Scorer  scorer          = Stage2Scorer::Compiled;
+    std::uint32_t topFileFrom     = 0;
+    bool          topFileUnusable = false;
 };
 
 // Each id's place in `order` (its 0-based row).
@@ -1267,6 +1315,11 @@ inline void stage2ExplainAfter( std::string* explain, const Stage2ExplainIn& in 
                                                                       : "the RIPWIRE_STAGE2_MODEL table is unusable: the hand blend ordered the rows, no learned table" );
 }
 
+} // namespace rw
+#include "forstage2topfile.h" // the opt-in top-slot file chooser (RIPWIRE_STAGE2_TOPFILE): reads the feature enum above
+namespace rw
+{
+
 // Re-sort the neighbourhood of `rank`. `explain` (--explain-rank; null otherwise) receives the stage2_explain block.
 inline Stage2Outcome applyStage2( const IngestResult& ing, const Graph& g, std::string_view task, std::string_view titleText, const Stage2Params& p,
                                   std::vector<float>& rank,
@@ -1292,14 +1345,17 @@ inline Stage2Outcome applyStage2( const IngestResult& ing, const Graph& g, std::
         return stage2Skipped( explain, "no body of the leading rows names a task term" );
     }
     const std::vector<std::uint32_t> place = stage2Places( order, rank.size() );
-    const Stage2Table                table = stage2Table();
-    const bool                       wantX = table.trees.has_value() || std::getenv( "RIPWIRE_STAGE2_FEATURES" ) != nullptr;
+    const Stage2Table                table   = stage2Table();
+    const Stage2TopFile              topFile = stage2TopFileTable();
+    const bool                       topOn   = table.trees.has_value() && ( topFile.trees.has_value() || std::getenv( "RIPWIRE_STAGE2_TOPFILE_FEATURES" ) != nullptr );
+    const bool                       wantX   = table.trees.has_value() || std::getenv( "RIPWIRE_STAGE2_FEATURES" ) != nullptr;
     const std::vector<float>         x     = wantX ? stage2Features( Stage2Inputs { ing, g, task, q, corpus.vocab, corpus.bodies, order, place, titleText }, set, best ) : std::vector<float>();
     stage2DumpFeatures( ing, set, x );
     const std::vector<double> s = stage2Scores( table.trees, x, set, place, best, p );
-    const std::vector<NodeId> setOrder = explain != nullptr ? set.ids : std::vector<NodeId>();   // the feature rows' order, kept for the read-back
+    const std::vector<NodeId> setOrder = explain != nullptr || topOn ? set.ids : std::vector<NodeId>();   // the feature rows' order (read-back, chooser)
     std::ranges::sort( set.ids, [&]( NodeId a, NodeId b ) { return s[a] != s[b] ? s[a] > s[b] : place[a] < place[b]; } );
-    const Stage2Outcome out { stage2Promote( rank, order, set.ids, place, p.headRows ), table.scorer };
+    const std::uint32_t lifted = topOn ? stage2TopFileApply( topFile, TopFileInputs { ing, setOrder, x, s, table.trees->leafShift }, set.ids ) : 0u;
+    const Stage2Outcome out { stage2Promote( rank, order, set.ids, place, p.headRows ), table.scorer, lifted, topFile.unusable };
     if( explain != nullptr )
     {
         stage2ExplainAfter( explain, Stage2ExplainIn { ing, table.trees, table.scorer, setOrder, x, s, place, stage2Places( rankFiles( rank ), rank.size() ), out.moved, p, list } );
@@ -1325,9 +1381,18 @@ inline std::string_view stage2ScorerPhrase( Stage2Scorer s ) noexcept
 
 inline std::string stage2Note( const Stage2Outcome& o, const Stage2Params& p )
 {
-    return o.moved == 0 ? std::string()
-                        : std::format( " [stage 2: {} rows changed place when the top {} rows were re-picked from them and every function of the top {} files by "
-                                       "{} (RIPWIRE_STAGE2=0 turns it off)]",
-                                       o.moved, p.headRows, p.topFiles, stage2ScorerPhrase( o.scorer ) );
+    std::string note = o.moved == 0 ? std::string()
+                                    : std::format( " [stage 2: {} rows changed place when the top {} rows were re-picked from them and every function of the top {} files by "
+                                                   "{} (RIPWIRE_STAGE2=0 turns it off)]",
+                                                   o.moved, p.headRows, p.topFiles, stage2ScorerPhrase( o.scorer ) );
+    if( o.topFileFrom > 0 )
+    {
+        note += std::format( " [stage 2 top slot: the file chooser read from RIPWIRE_STAGE2_TOPFILE moved row {} of stage 2's order to the top]", o.topFileFrom + 1 );
+    }
+    if( o.topFileUnusable )
+    {
+        note += " [stage 2 top slot: the RIPWIRE_STAGE2_TOPFILE table is unusable, so no file chooser ran]";
+    }
+    return note;
 }
 } // namespace rw

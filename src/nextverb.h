@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 
+#include "fortaskinput.h"  // taskinput::echoSpelling — a --for=@FILE task's follow-ups spell @FILE
 #include "infra/jsonesc.h"   // utf8SeqLen — the one UTF-8 validator (escapeXml's scrub rule, mirrored here)
 
 namespace rw
@@ -131,6 +132,11 @@ inline std::string nextFieldJson( std::string_view invocation, std::string_view 
 // pastes into a terminal or an argv array verbatim (the gate splits it with shlex)
 inline std::string nextFlag( std::string_view flag, std::string_view value )
 {
+    // --for=@FILE (fortaskinput.h): a follow-up re-reads the file, never re-spells its bytes
+    if( flag == "--for=" )
+    {
+        value = taskinput::echoSpelling( value );
+    }
     // `~` IS SPECIAL ONLY WORD-INITIALLY, and "the word" is the whole argv element — not the part after `=`.
     // Tilde expansion is defined for a word whose FIRST character is `~` (plus the `~user` form); anywhere
     // else in the word it is an ordinary character. Treating every `~` as special quoted `HEAD~1` — the

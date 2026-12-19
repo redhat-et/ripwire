@@ -92,6 +92,7 @@ struct LensRanking
     // into, so it needs the tag and the count themselves.
     const char*        routeTag    = "no-route";   // "name-exact" | "subtoken+body" | "no-route" (--no-route)
     std::uint32_t      anchorLifts = 0;            // §B8 mention-anchor lifts folded into `rank` (0 = the anchor moved nothing)
+    std::uint32_t      tracePinned = 0;            // TRACE PIN (fortracepin.h, opt-in): suspects pinned at the head; the root's trace_pin= (0 = absent)
     const char*        docTierTag  = nullptr;      // the query-SHAPE document demotion, machine form (filter.h
                                                     // shapeDocTierTag); nullptr = no shape fired, nothing demoted
     // NOISE-TIERS (fornoisetier.h): the per-file detection (NoiseKind; empty = none) and the machine form of what it lowered
