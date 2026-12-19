@@ -10,9 +10,9 @@
 ;   - type declarations: class / interface / trait / enum → def nodes (the containers)
 ;   - function + method declarations → the def nodes calls resolve TO
 ;   - calls: bare `f()`, `$o->m()`, `$o?->m()`, `A::m()`, and `new C()` → the call references (edges)
-;   - `use Foo\Bar;` → captured separately by ingest.cpp::captureIncludes (NOT here — matches how every
+;   - `use Foo\Bar;` → captured separately by ingest_relations.h::captureIncludes (NOT here — matches how every
 ;     other language's imports are handled; tags.scm never captures imports directly)
-;   - `class C extends B implements I` → captured separately by ingest.cpp::captureBases (base_clause /
+;   - `class C extends B implements I` → captured separately by ingest_relations.h::captureBases (base_clause /
 ;     class_interface_clause), which is what feeds --uses role="extends" and --lego
 ;
 ; Deliberately NOT captured (noise, matching C#/Java/Ruby): properties, local/global variables,
