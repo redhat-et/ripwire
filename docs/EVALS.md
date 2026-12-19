@@ -6671,7 +6671,9 @@ accepting arm. The row's `p=` is the judgment's line (the capture is usually the
 `[ -z ]`, `!=` a literal, an absence, a `case` whose only passing arm is `*)`), a bare `[ -n ]` (the premise zero-evidence asks for), a
 command the matcher does not call under test (`jq`, `python3 script.py`, `ls`), a judgment that also reads a producer whose status is
 read, an `rc=$?` taken and never compared (the unread-rc shape owns that statement), and a line vacuous-assert or zero-evidence already
-names (one line, one row). A one-line `&& ok || no` over an unread capture is two defects and gets both rows.
+names (one line, one row), and a grep that matches every line (`^`, `$`, `.*`) after a `printf '%s\n'` or an `echo` of the capture, because the
+newline that grep matches is the producer's, not the capture's (the added-line rule, below). A one-line `&& ok || no` over an unread capture is two
+defects and gets both rows.
 
 **Provenance.** Measured on an Apple M2 Pro (16 GB), binary `0.7.1-dev.8+g633c6927f.dirty` (the lane on main 633c6927f). Two instruments:
 the product, `ripwire . --quality-delta --no-cache`, run on the 1,142 `test/**/*.sh` of main 633c6927f copied into a fresh git repo and
@@ -6702,7 +6704,39 @@ the run's output in a FILE (`cmd >"$out" 2>"$out.err"`, then a `grep`, `cmp` or 
 the shape the issue specifies and this facet reads. The same defect through a redirected file, a pipe straight into the arm or an
 inline `$( )` in the test is a stated floor, not a verdict; reading a redirected file means following a run through a function
 whose status is its caller's (`run(){ ( cd "$1" && "$BIN" . >"$2" ); }`), which the capture rule does not do. The fixtures in
-`test/defectshapecheck.sh` 4h pin the capture shapes (12 positives, 21 twin-checked negatives, the fix and the ack).
+`test/defectshapecheck.sh` 4h pin the capture shapes (28 positives, 37 twin-checked negatives, the fix and the ack).
+
+**Added-line rule (2026-12-19, #1036 review round 2).** CodeRabbit's finding on `printf '%s\n' "$OUT" | grep -q '^'`: the row fired on a judgment
+that passes when `$OUT` is empty, because `printf '%s\n'` prints a newline of its own and `^` matches the empty line. The provenance now carries
+`addsLine` (a text with at least one line the captures do not make): set by `printf` with `%s\n` / `%s\n\n` and by `echo` without `-n`, kept
+through `cat` and `head` / `tail` with a plain positive count, cleared by `$( )` (it strips the newline), by `&&` / `||` (the producer may not
+run) and by any other filter. A `grep` / `egrep` reading that pipe with one pattern of `^ $ ^$ '' .* ^.* .*$ ^.*$` (options `q E G i s H h n o a`,
+`-e PATTERN`) is read as unknown, the way `-v` and `-c` are: no row. `printf '%s'`, `echo -n` and `%b` add no line and keep their row for `^`;
+so do `-F`, `-x`, `-w`, `-P`, a literal (`fn_main`, `.`, `\^`), `tail -n +2`, `sed 1d` and a `$( )` copy of the printf.
+`printf -- FMT` is now read as `printf FMT` (it was opaque: no row for either arm) and `%b` joins `%s` as a producer that adds no text.
+
+*Re-run, same method as round 1:* a git repo seeded with one file, then the 1,148 `test/**/*.sh` of this tree (the #1036 head `a475e98c7` plus
+the 4h fixtures) copied in uncommitted so every site is new; `ripwire . --quality-delta --no-cache` with the pre-change binary
+(`0.7.1-dev.10+ga475e98c7`) and with the changed one (`...ga475e98c7.dirty`), Apple M2 Pro. Both print **2,374 status-unread sites in 319 rows over
+296 scripts, and the two whole documents are byte-identical (`cmp`)**: 0 rows lost, 0 rows gained. No script in the tree judges a capture
+with a match-every-line grep after `printf '%s\n'` / `echo`, and none uses `printf -- "%s\n"` or `printf "%b"` as a producer (a grep of the
+corpus; the `printf -- '---...'` lines write files and judge nothing), so the rule changes no number here. What it changes is pinned by the 27
+new 4h arms: on the pre-change binary 12 of the 13 new negatives print a row (the twelfth, `printf -- "%s\n"` with `^`, has no firing twin there) and 3 of
+the 14 new positives print none; on the changed one all 37 negatives are silent beside a firing twin and all 28 positives fire. Precision of the 319, stated the zero-evidence way: 0 confirmed false.
+Round 1's five undetermined rows were read in context and each is real by the legend's definition (capture's status unread, arm passes on partial
+text): `editpreviewcheck.sh:177` (the `preview` wrapper's run, the guard reads the first capture), `qchurnwhitespacecheck.sh:109` (the binary sits in
+`row()`'s pipe, whose status is `head`'s), `pagingsweepcheck.sh:664` (an if / else around two captures, neither reads the status),
+`kotlincheck.sh:479` (the binary sits in a pipe to `grep -o`; the `|| no` after the group reads the arm's status, not the capture's) and
+`mcptoolprunecheck.sh:313`, the weakest: a python hop turns any parseable JSON line into `QUIET`, so the arm passes on `{}` as well as on a
+crashed run's partial answer. The 281 rows round 1 screened by regex only were not opened one by one.
+
+*Floors of the rule (each keeps today's row, which over-reports where the producer's line really is there):* a pattern
+outside the eight spellings (`'^[^x]*$'`, `'x*'`, `'\(\)'` also match every line); `-ePATTERN` glued, `--regexp=`, `-qe^`; a here-string
+(`grep -q '^' <<<"$x"` adds a newline as well; the rule reads `printf` and `echo` only); `sort`, `uniq`, `rev` and `tee` between the producer and
+the grep (they keep the line, the rule does not carry it); a file the line was written to. Floors that give no row (unchanged): `printf` formats
+other than `%s`, `%s\n`, `%s\n\n`, `%b` (`%b\n`, `"%s %s\n"`), a literal argument beside the capture (`printf '%s\n' "$x" y`), `echo -en` / `-E`,
+and `case "$(echo "$x")" in` / `case "$(printf ...)" in` (an inline capture in the case subject is not an `x=$( )` capture). The cost of the one
+extra check per grep was not re-measured.
 
 **Cost.** One more judgment walk per Bash judgment. The whole `--quality-delta --no-cache` run over the 1,142 scripts takes a median
 5.7 s against 5.2 s on main's binary (five runs each, alternating: 5.1 to 6.2 s against 4.9 to 5.6 s, so the difference sits inside the spread).

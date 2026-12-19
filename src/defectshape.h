@@ -61,6 +61,10 @@
 //                   whose accepting arm is a specific pattern; a bare [ -n ], an absence and a premise arm for "" are not it).
 //                   vacuous-assert is the other half of the same dropped status: a crash that prints NOTHING passes an
 //                   absence arm; this one is a crash that prints the expected line and then dies, which passes a presence arm.
+//                   The line the producer itself adds is not that content: a match-any-line grep (`^`, `$`, `^$`, `''`,
+//                   `.*` and its anchored spellings, options that keep the meaning) after `printf '%s\n' "$x"` or `echo "$x"`
+//                   passes on an empty capture, so it is no row (CodeRabbit #1036; the added-line rule, EVALS
+//                   QD-STATUS-UNREAD).
 //                   The status verdict is shstatus's (analyze()), not re-derived here.
 //
 // Each scanner returns SITES: a facet, the byte the offending text starts at (the caller anchors it on the
@@ -2014,12 +2018,14 @@ inline Tri triOr( Tri a, Tri b ) noexcept
 // (`unknown` false), some producer feeds it, and every producer is in S.
 struct Prov
 {
-    bool                       unknown = false;
+    bool                       unknown  = false;
+    bool                       addsLine = false;   // the text holds at least one line the captures do not make: printf '%s\n' "$x" is "\n" for an empty $x (a $( ) strips it)
     std::vector<std::uint32_t> leaves;
 
     void add( const Prov& o )
     {
-        unknown = unknown || o.unknown;
+        unknown  = unknown || o.unknown;
+        addsLine = addsLine || o.addsLine;   // texts joined end to end: a line in either part is a line of the whole
         leaves.insert( leaves.end(), o.leaves.begin(), o.leaves.end() );
     }
     static Prov opaque()
@@ -2135,6 +2141,144 @@ inline bool isStdoutRedir( const sh::Redir& r )
         return true;
     }
     return r.op == ">&" && ( r.fd == -1 || r.fd == 1 ) && r.target != "1";
+}
+
+// ── status-unread: the line a text producer adds, and what a pipe stage or a grep does with it ────────────────────────────────
+// echo's leading -n / -e / -ne (-n takes its newline away); returns the first word that is an argument.
+inline std::size_t echoOptions( const sh::Node& n, std::size_t a, bool& addsLine )
+{
+    addsLine = true;
+    for( ; a < n.words.size() && ( n.words[a].text == "-n" || n.words[a].text == "-e" || n.words[a].text == "-ne" ); ++a )
+    {
+        addsLine = addsLine && n.words[a].text == "-e";
+    }
+    return a;
+}
+// printf's format at word `a` (a leading `--` skipped): false when it is not one of the four the model reads, so the text is opaque. %s and
+// %b add no text of their own; a trailing \n adds the line.
+inline bool printfFormat( const sh::Node& n, std::size_t& a, bool& addsLine )
+{
+    if( a < n.words.size() && sh::detail::unq( n.words[a].text ) == "--" )
+    {
+        ++a;
+    }
+    if( a >= n.words.size() )
+    {
+        return true;   // `printf` alone prints nothing
+    }
+    const std::string fmt = sh::detail::unq( n.words[a].text );
+    if( fmt != "%s" && fmt != "%s\\n" && fmt != "%s\\n\\n" && fmt != "%b" )
+    {
+        return false;
+    }
+    addsLine = fmt.ends_with( "\\n" );
+    ++a;
+    return true;
+}
+inline bool positiveCount( std::string_view s )   // digits only, not all zeros
+{
+    return !s.empty() && s.size() <= 9 && std::all_of( s.begin(), s.end(), []( char ch ) { return ch >= '0' && ch <= '9'; } )
+        && std::any_of( s.begin(), s.end(), []( char ch ) { return ch != '0'; } );
+}
+// Does the filter hand on a line of a text that has one? cat does; head / tail do for the default count or a plain positive one (-1, -n 2, -n2).
+// Every other filter (sed, awk, tr, cut, sort, uniq, grep, ...) may drop the line or empty the text: a floor, the row stays as it was.
+inline bool keepsALine( std::string_view w, const std::vector<const sh::Word*>& operands )
+{
+    if( w == "cat" )
+    {
+        return true;
+    }
+    if( w != "head" && w != "tail" )
+    {
+        return false;
+    }
+    std::vector<std::string> u;
+    for( const sh::Word* o : operands )
+    {
+        u.push_back( sh::detail::unq( o->text ) );
+    }
+    if( u.empty() )
+    {
+        return true;
+    }
+    if( u.size() == 2 && u[0] == "-n" )
+    {
+        return positiveCount( u[1] );
+    }
+    return u.size() == 1 && u[0].size() > 1 && u[0][0] == '-' && positiveCount( std::string_view( u[0] ).substr( u[0][1] == 'n' ? 2 : 1 ) );
+}
+// A grep option word: 0 leaves a pattern's meaning alone, 1 is -e (the pattern is the next word), 3 is `--` (every word after it is an operand),
+// -1 changes the meaning (-F -x -w -P -z -f) or is not read.
+inline int grepOption( std::string_view u )
+{
+    if( u == "--" )
+    {
+        return 3;
+    }
+    static constexpr std::string_view kLong[] = { "--quiet", "--silent", "--extended-regexp", "--basic-regexp", "--ignore-case", "--no-messages" };
+    if( u[1] == '-' )
+    {
+        return std::ranges::contains( kLong, u ) ? 0 : -1;
+    }
+    for( std::size_t i = 1; i < u.size(); ++i )
+    {
+        if( u[i] == 'e' )
+        {
+            return i + 1 == u.size() ? 1 : -1;
+        }
+        if( std::string_view( "qEGisHhnoa" ).find( u[i] ) == std::string_view::npos )
+        {
+            return -1;
+        }
+    }
+    return 0;
+}
+// The ONE pattern word of a grep's operands, or null: a second operand is a file (grep does not read the pipe), a second -e or an option that
+// changes what a pattern means is not read, and a word with a substitution is not a fixed text.
+inline const sh::Word* grepPattern( const std::vector<const sh::Word*>& operands )
+{
+    const sh::Word* pattern = nullptr;
+    bool            endOpts = false;
+    for( std::size_t i = 0; i < operands.size(); ++i )
+    {
+        const std::string u   = sh::detail::unq( operands[i]->text );
+        const int         opt = ( endOpts || u.size() < 2 || u[0] != '-' ) ? 2 : grepOption( u );   // 2: an operand
+        if( opt == 3 )
+        {
+            endOpts = true;
+            continue;
+        }
+        if( opt == 0 )
+        {
+            continue;
+        }
+        if( opt == 1 )
+        {
+            ++i;   // -e: the pattern is the next word
+        }
+        if( opt < 0 || pattern != nullptr || i >= operands.size() || !operands[i]->subs.empty() )
+        {
+            return nullptr;
+        }
+        pattern = operands[i];
+    }
+    return pattern;
+}
+// The pattern as written matches the empty line: ^ $ ^$ '' .* ^.* .*$ ^.*$ (the same in BRE and ERE). An unquoted * is a glob, and a quote or
+// an escape inside the word is not read.
+inline bool isAnyLinePattern( std::string_view p )
+{
+    static constexpr std::string_view kAnyLine[] = { "", "^", "$", "^$", ".*", "^.*", ".*$", "^.*$" };
+    const bool quoted = p.size() >= 2 && ( p.front() == '"' || p.front() == '\'' ) && p.back() == p.front();
+    if( quoted )
+    {
+        p = p.substr( 1, p.size() - 2 );
+    }
+    if( p.find_first_of( "\"'\\`" ) != std::string_view::npos || ( !quoted && p.contains( '*' ) ) )
+    {
+        return false;
+    }
+    return std::ranges::contains( kAnyLine, p );
 }
 
 class Script
@@ -2778,7 +2922,9 @@ private:
         if( w.subs.size() == 1 && ( ( x.starts_with( "$(" ) && x.ends_with( ")" ) && x.size() == w.subs[0].inner.size() + 3 )
                                     || ( x.starts_with( "`" ) && x.ends_with( "`" ) && x.size() == w.subs[0].inner.size() + 2 ) ) )
         {
-            return provList( w.subs[0].list, env, depth + 1 );
+            Prov p = provList( w.subs[0].list, env, depth + 1 );
+            p.addsLine = false;   // $( ) strips every trailing newline: $( printf '%s\n' "" ) is the empty text
+            return p;
         }
         if( ( x.size() == 2 && x[0] == '$' && x[1] >= '1' && x[1] <= '9' ) || ( x.size() == 4 && x.starts_with( "${" ) && x[2] >= '1' && x[2] <= '9' && x[3] == '}' ) )
         {
@@ -2865,11 +3011,14 @@ private:
         }
         for( const sh::AndOr& ao : t_.lists[list] )
         {
-            for( const sh::Item& it : ao )
+            for( std::size_t i = 0; i < ao.size(); ++i )
             {
+                const sh::Item& it = ao[i];
                 if( !it.cmds.empty() )
                 {
-                    out.add( provStage( it, it.cmds.size() - 1, env, depth + 1, false ) );
+                    Prov p = provStage( it, it.cmds.size() - 1, env, depth + 1, false );
+                    p.addsLine = p.addsLine && i == 0;   // right of && / ||: it may not run, so its line is not certain
+                    out.add( p );
                 }
             }
         }
@@ -2988,26 +3137,7 @@ private:
         }
         if( w == "echo" || w == "printf" )
         {
-            Prov        p;
-            std::size_t a = k + 1;
-            while( w == "echo" && a < n.words.size() && ( n.words[a].text == "-n" || n.words[a].text == "-e" || n.words[a].text == "-ne" ) )
-            {
-                ++a;
-            }
-            if( w == "printf" && a < n.words.size() )
-            {
-                const std::string fmt = sh::detail::unq( n.words[a].text );
-                if( fmt != "%s" && fmt != "%s\\n" && fmt != "%s\\n\\n" )
-                {
-                    return Prov::opaque();
-                }
-                ++a;
-            }
-            for( ; a < n.words.size(); ++a )
-            {
-                p.add( provWord( n.words[a], n.pos, scope_[c], env, depth + 1 ) );
-            }
-            return p;
+            return provText( c, w == "echo", env, depth );
         }
         return provFilter( c, n, k, w, stdinOf, env, depth );
     }
@@ -3140,9 +3270,50 @@ private:
         }
         if( !sawInput )
         {
-            p.add( stdinOf() );
+            p.add( carryLine( stdinOf(), w, n, k ) );
         }
         return p;
+    }
+    // what echo / printf print: their arguments, and the newline of their own (addsLine) that is a line even when every argument is empty
+    Prov provText( std::uint32_t c, bool isEcho, const Env& env, int depth ) const
+    {
+        const sh::Node& n        = node( c );
+        std::size_t     a        = cmdIdx( n ) + 1;
+        bool            addsLine = false;
+        if( isEcho )
+        {
+            a = echoOptions( n, a, addsLine );
+        }
+        else if( !printfFormat( n, a, addsLine ) )
+        {
+            return Prov::opaque();
+        }
+        Prov p;
+        for( ; a < n.words.size(); ++a )
+        {
+            p.add( provWord( n.words[a], n.pos, scope_[c], env, depth + 1 ) );
+        }
+        p.addsLine = p.addsLine || addsLine;
+        return p;
+    }
+    // the words of a command after `from`, less the empty ones (a redirect target's substitutions) and the fd glued before a redirect (2>)
+    static std::vector<const sh::Word*> plainWords( const sh::Node& n, std::size_t from )
+    {
+        std::vector<const sh::Word*> out;
+        for( std::size_t a = from; a < n.words.size(); ++a )
+        {
+            if( !n.words[a].text.empty() && !isFdWord( n, n.words[a].text ) )
+            {
+                out.push_back( &n.words[a] );
+            }
+        }
+        return out;
+    }
+    // the text a filter reads from its stdin: the added line of the producer survives only a filter that keeps a line
+    static Prov carryLine( Prov in, const std::string& w, const sh::Node& n, std::size_t k )
+    {
+        in.addsLine = in.addsLine && keepsALine( w, plainWords( n, k + 1 ) );
+        return in;
     }
     // The text a FILE holds at `pos`: its last writer before it, in this scope or at the top level, or a call of a
     // function whose writer's target, with $1.. bound to the call's arguments, spells this file.
@@ -3372,7 +3543,26 @@ private:
         {
             return Tri::U;
         }
+        if( claimsNoText( it, ev, env, depth ) )
+        {
+            return Tri::U;
+        }
         return ofInput( provFilter( c, n, k, "grep", [ & ]() -> Prov { return stdinOfLast( it, env, depth ); }, env, depth + 1 ), ev, Tri::F );
+    }
+    // status-unread: a grep that matches EVERY line (^, $, .*) on a text whose producer adds a line of its own claims nothing about what the
+    // capture printed: printf '%s\n' "" | grep -q '^' passes. Judged unknown, as -v and -c are, so no row. Not a regex-emptiness matcher:
+    // only the eight spellings of isAnyLinePattern, the one pattern, on the pipe, with options that leave a pattern's meaning alone.
+    bool claimsNoText( const sh::Item& it, const Eval& ev, const Env& env, int depth ) const
+    {
+        const sh::Node&   n = node( it.cmds.back() );
+        const std::size_t k = cmdIdx( n );
+        if( !ev.content || sh::detail::unq( n.words[k].text ) == "fgrep" )   // fgrep is -F: ^ is a literal caret
+        {
+            return false;
+        }
+        const bool fromPipe = std::none_of( n.fredirs.begin(), n.fredirs.end(), []( const sh::Redir& r ) { return r.op == "<" || r.op == "<<<"; } );
+        const sh::Word* pattern = fromPipe ? grepPattern( plainWords( n, k + 1 ) ) : nullptr;
+        return pattern != nullptr && isAnyLinePattern( pattern->text ) && stdinOfLast( it, env, depth ).addsLine;
     }
     // cmp / diff of two files: true when both are empty under the failure set
     Tri evalCmp( std::uint32_t c, const sh::Node& n, std::size_t k, const Eval& ev, const Env& env, int depth ) const
