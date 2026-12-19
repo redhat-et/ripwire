@@ -80,6 +80,13 @@ cmake -S . -B build -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON && cmake --build build -j
 
 A build with the option keeps its caches apart from a default build's, so the two can share a cache directory.
 
+`./install.sh` configures its own `build-install/` tree without the option. To install a binary with it, configure
+that tree once with the option first; CMake keeps it cached, so `./install.sh` then builds and installs with it:
+
+```bash
+cmake -S . -B build-install -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON && ./install.sh
+```
+
 To put a source build on your `PATH`, run `./install.sh` from the checkout. It builds a Release binary tuned
 for this machine's CPU in `build-install/` and installs it under `RIPWIRE_INSTALL_PREFIX`, or under
 `brew --prefix` when Homebrew is present, or else under `~/.local`. Like the prebuilt installer, it stages
