@@ -19,6 +19,7 @@
 #include "graph.h"
 #include "gitmine.h"
 #include "lexical.h"   // subtokens()
+#include "rankcorr.h"  // rankcorr::orderDesc — rankFiles delegates to the one descending index ranking
 #include "arch.h"      // rw::fnv1a64 — the path-free sample key; never a second copy of the hash
 #include "infra/jsonesc.h"   // W2-M0: rw::jsonStringEnd — the canonical escape-aware JSON string walk
 
@@ -52,17 +53,10 @@ inline float recallAtK( const std::vector<std::uint32_t>& ranked, const std::vec
     return float( hit ) / float( goldTotal );
 }
 
-// rank file ids by score descending, id-tiebroken (deterministic)
+// rank file ids by score descending, id-tiebroken (deterministic) — rankcorr.h's one descending index ranking
 inline std::vector<std::uint32_t> rankFiles( const std::vector<float>& score )
 {
-    std::vector<std::uint32_t> order( score.size() );
-    for( std::uint32_t f = 0; f < score.size(); ++f )
-    {
-        order[f] = f;
-    }
-    std::sort( order.begin(), order.end(),
-               [ & ]( std::uint32_t a, std::uint32_t b ) { return score[a] != score[b] ? score[a] > score[b] : a < b; } );
-    return order;
+    return rankcorr::orderDesc( score );
 }
 
 struct EvalAcc { double r5 = 0, r10 = 0, r20 = 0; };

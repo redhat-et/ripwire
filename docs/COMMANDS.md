@@ -346,7 +346,7 @@ $ ./build/ripwire . --for="rerank the answer around a site the agent already con
 ... [98 more line(s); run it to see the whole thing]
 ```
 
-**Shaped by:** `--for`
+**Shaped by:** `--for`, `--pack-task`
 
 ### `--no-route`
 
@@ -1742,7 +1742,7 @@ $ ./build/ripwire . --expand=collapseBlankLineRuns --top-k=0 --compress
 ... [23 more line(s); run it to see the whole thing]
 ```
 
-**Shaped by:** `--for`
+**Shaped by:** `--for`, `--pack-task`
 
 **Caveats (stated by the binary):**
 
@@ -1916,7 +1916,7 @@ $ ./build/ripwire . --dump-graph --role=call
 
 **Answers:** rank files by complexity times recent git churn — where maintenance hurts complexity x recent git churn (maintenance pain);
 
-each row's top= is the worst function's BARE name, top_ccx= its cognitive complexity, top_l= its source line (build an --expand selector from p=/top_l=/top=, not from top= alone — it no longer carries a :line suffix) A function whose extent failed a containment check is LEFT OUT of ccx=/score=/top= and counted: extent_suspect_syms= on its row, unranked_extent_suspect= for a file with none left
+each row's top= is the worst function's BARE name, top_ccx= its cognitive complexity, top_l= its source line (build an --expand selector from p=/top_l=/top=, not from top= alone — it no longer carries a :line suffix) A function whose extent failed a containment check is LEFT OUT of ccx=/score=/top= and counted: extent_suspect_syms= on its row, unranked_extent_suspect= for a file with none left SIBLINGS: the same ranked files ordered by churn alone and by size alone (fn_loc=, the lines of the functions ccx= sums): churn_rk=/loc_rk= per row, <s> rows for a sibling's top 10 off the page, and churn_rho=/loc_rho= = Spearman's rho of score= with each (near 1: score= mostly restates it). over_bar= counts functions at the fixed ccx_bar= (the quality-delta bar). Read complexity as change risk. bench/hotspots/selfval.py scores all of them against later history
 
 **Try it**
 
@@ -4312,7 +4312,7 @@ $ ./build/ripwire . --notes
 
 **Answers:** the whole orientation dance in ONE call, under ONE shared budget the budget-shared task bundle: ONE call assembling, under ONE deterministic budget (default 6K tokens;
 
---token-budget overrides), the whole orientation dance in FIXED order — (1) --for's own 40-row ranked head (its order, its rules; rows past the first ten are pointer rows), (2) ONE full body, the key one — the symbol the task names, else the top-ranked; every other candidate is a <b next=--expand=...> pointer, (3) that body's 1-hop caller signatures, (4) field notes, (5) tests_to_run, (6) --for's file-grain tail, filled LAST with everything the sections above leave, in FIXED order ranking>body>callers>notes>tests>tail. Each section holds a FIXED, up-front proportional quota of the budget (rank45/body20/caller8/note2/test5/tail20, percent); an under-spent section's leftover quota ROLLS FORWARD to the next section, so a small budget still zeroes a section eventually but never past its own fair share. Each section truncates rank-adaptively and the header reports EVERY truncation (no silent caps). A tiny budget degrades to ranking-only WITH the truncation note. Refuses loudly without a task string.
+--token-budget overrides), the whole orientation dance in FIXED order — (1) --for's own 40-row ranked head (its order, its rules; rows past the first ten are pointer rows), (2) ONE full body, the key one — the symbol the task names, else the top-ranked; every other candidate is a <b next=--expand=...> pointer, (3) that body's 1-hop caller signatures, (4) field notes, (5) tests_to_run, (6) --for's file-grain tail, filled LAST with everything the sections above leave, in FIXED order ranking>body>callers>notes>tests>tail. Each section holds a FIXED, up-front proportional quota of the budget (rank45/body20/caller8/note2/test5/tail20, percent); an under-spent section's leftover quota ROLLS FORWARD to the next section, so a small budget still zeroes a section eventually but never past its own fair share. Each section truncates rank-adaptively and the header reports EVERY truncation (no silent caps). A tiny budget degrades to ranking-only WITH the truncation note. Refuses loudly without a task string. FILE VIEW (on by default; RIPWIRE_PACK_FILE_VIEW=0 opts out): when 3 of the top 5 body candidates sit in the key body's file, (2) becomes that FILE: verbatim when it fits, else whole symbols (key body first, then relevance per token) as whole-line <b lines=> runs, each elided stretch a <gap l= e=/>, never a partial line — <bodies file_view="1"><fv conc=>. Not with --json/--compress, nor when the key body does not fit or a --given site is in the file.
 
 **Try it**
 
@@ -5093,7 +5093,7 @@ _The session legend dictionary the MCP server serves as ripwire://legend-dict/fu
 
 ```
 $ ./build/ripwire . --legend-dict
-ripwire legend dictionary ripwire.dict/v1 dictv=6a30b294b856b3bf entries=1478
+ripwire legend dictionary ripwire.dict/v1 dictv=0cb17d2274e1f075 entries=1494
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)
@@ -5173,7 +5173,7 @@ $ ./build/ripwire . --hotspots --json
 (empty)
 ```
 
-**Shaped by:** `--max-tokens`, `--token-budget`, `--for`, `--dump-graph`, `--flags`, `--in`, `--format`, `--legend`
+**Shaped by:** `--max-tokens`, `--token-budget`, `--for`, `--dump-graph`, `--flags`, `--pack-task`, `--in`, `--format`
 
 **Caveats (stated by the binary):**
 

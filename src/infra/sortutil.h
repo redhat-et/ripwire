@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform.h"
+#include "Diagnostics.h"   // ASSUME — sortedIntersectSize's sortedness precondition
 #include "radixSort.h"
 
 #include <algorithm>
@@ -62,6 +63,38 @@ inline void sortUnique( Container& values, Less less = {} )
 {
     std::sort( values.begin(), values.end(), less );
     values.erase( std::unique( values.begin(), values.end() ), values.end() );
+}
+
+// |a ∩ b| over two SORTED sequences, compared by operator< only. Duplicates are consumed pairwise, so this is a MULTISET
+// intersection over a sequence with repeats (crossref's line lane: a line repeated twice on one side and once on the other
+// counts once) and a plain set intersection over unique ones (crossref's sketches, --partition's surfaces, qdnamesake's
+// subtoken and callee sets).
+template< class T >
+inline std::size_t sortedIntersectSize( const std::vector<T>& a, const std::vector<T>& b )
+{
+    // SORTEDNESS is this whole family's precondition — an unsorted input does not fail loudly, it silently
+    // under-counts the intersection and quietly shifts a verdict. Free in release (__builtin_assume).
+    ASSUME( std::is_sorted( a.begin(), a.end() ) );
+    ASSUME( std::is_sorted( b.begin(), b.end() ) );
+    std::size_t hit = 0, i = 0, j = 0;
+    while( i < a.size() && j < b.size() )
+    {
+        if( a[i] < b[j] )
+        {
+            ++i;
+        }
+        else if( b[j] < a[i] )
+        {
+            ++j;
+        }
+        else
+        {
+            ++hit;
+            ++i;
+            ++j;
+        }
+    }
+    return hit;
 }
 
 // ── ORDERED SEARCH: the house lower/upper bound, equal range and membership test ───────────────────────────────────

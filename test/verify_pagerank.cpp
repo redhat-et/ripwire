@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include "pagerank.h"
+#include "rankcorr.h"   // rw::rankcorr::orderDesc — topOrder
 
 #include <algorithm>
 #include <array>
@@ -41,15 +42,8 @@ bool isProbabilityVector( std::span<const double> rank )
 
 std::vector<std::uint32_t> topOrder( std::span<const double> rank )
 {
-    std::vector<std::uint32_t> order( rank.size() );
-    std::iota( order.begin(), order.end(), 0u );
-    std::sort( order.begin(), order.end(), [ rank ]( std::uint32_t a, std::uint32_t b )
-               {
-        if( rank[ a ] != rank[ b ] ) {
-            return rank[ a ] > rank[ b ];
-}
-        return a < b; } );
-    return order;
+    // rank descending, index ascending on ties: the one descending index ranking (src/rankcorr.h)
+    return rw::rankcorr::orderDesc( rank );
 }
 
 }

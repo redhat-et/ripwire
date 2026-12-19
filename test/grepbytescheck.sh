@@ -134,9 +134,11 @@ QUERIES_CAPPED=(stale cache buffer resize DISCLOSE)
 # map comments both call it, and every new language-aware surface will) was swapped for TokenBudget (20 hits on cd11226a6
 # 2026-10-20, on fa5e6ac75 and on 70bcfa81c: the --token-budget type, which no --grep, language or legend change touches).
 # GrepRawHit crossed the headroom when literal anchors started retaining locations (#936). SpanTierBatch has 11 hits.
+# lineStarts (78 hits on integration-1219 6b5be95b8, past the headroom: every file-text reader walks line starts, and R11's
+# file view added more) was swapped for kSpanTierCount (8 hits: the SpanTier count constant and its static_assert users).
 UNCAPPED_HEADROOM=70
 QUERIES_UNCAPPED=(appendCdataSafe truncateUtf8WithEllipsis resolveAtSeed TokenBudget RankedGraph McpPageArgs
-                  AstQuerySpec SpanTierBatch lineStarts rankGraphTeleport findByField xmllint)
+                  AstQuerySpec SpanTierBatch kSpanTierCount rankGraphTeleport findByField xmllint)
 
 # ── presence guards (CONTRIBUTING.md §2: a gate that cannot observe what it asserts is green for the
 #    wrong reason) — before trusting a byte count, prove the feature that is supposed to produce it fired ──

@@ -2074,6 +2074,30 @@ inline constexpr const char* kQdImprovedLegend =
     "at least the kind's minor delta (tangle: an input fell by its rise step and none rose); kind= sym= was= now= p= read as on a row, n= is the "
     "count and more= the entries past the first 20 (in path and line order). ";
 
+// Q3 ASSERTION-STRENGTH LADDER — emitted only when the <asserts> section is in the document.
+inline constexpr const char* kQdAssertsLegend =
+    "asserts grades the new test functions, and the existing ones this change rewrote, by their strongest assertion. It is never a row, "
+    "never counted in regressions= and never gating: no link between a grade and a test's power to catch a fault is established. strong= "
+    "a value is compared (assertEqual, assert_eq, testify Equal, assert a == b, if got != want then t.Errorf); weak= truthiness or presence "
+    "only (assertTrue, assertIsNotNone, NotNil, assert x, is None, len(x) > 0, err != nil); mock_only= only a mock's calls are checked "
+    "(assert_called_with, verify, AssertExpectations); trivial= both sides are literals; none= no assertion the framework table knows. "
+    "judged= counts the tests graded, each grade its share of them; base_below= is the share below strong of base_n= untouched tests (at "
+    "most 256, in key order; a dash when none). Each ta is a judged test below strong: p= n= grade=, via= the assertion that set the grade, "
+    "changed=1 an existing test (else a new one); more= the rows past the first 20. A test is a function or method in a test file or "
+    "scope named test or Test, or with a test attribute above it; JS and TS it() blocks are anonymous and not graded, and Bash test "
+    "scripts carry vacuous-assert instead. ";
+
+// Q4 NEAR-NAMESAKE — emitted only when the <namesakes> section is in the document.
+inline constexpr const char* kQdNamesakesLegend =
+    "namesakes lists NEW functions named after an existing function in a file this change added no function to. It is never a row, never "
+    "counted in regressions= and never gating: a name match is report-only until a per-language ledger of judged matches exists. Each nn "
+    "is one new function, p= n=, and its closest existing namesake, of= of_p=: name-subtoken Jaccard sim= of 0.5 or more at the same "
+    "parameter count arity=; callee_sim= is the Jaccard of the two callee sets (high: a second implementation of one role; 0: likely a "
+    "homonym). chance= is the share of existing functions of the same language and size band (log2 of lines) that have such a namesake in "
+    "another file, measured on chance_n= of them (at most 256, in key order); expected= sums chance= over the banded= new functions whose band "
+    "had a sample, so n= well above expected= is more name reuse than size alone predicts. new_fns= counts the new functions judged (two or "
+    "more name subtokens; tests and fixtures excluded), pool= the existing functions compared, more= the rows past the first 20. ";
+
 // QD-MONSTER-GROWTH — emitted only when a monster="1" row is in the document.
 inline constexpr const char* kQdMonsterLegend =
     "monster=\"1\" marks a complexity row on a function over 5x the ccx bar (was= 75 or more) that grew by now= minus was= "
@@ -2226,6 +2250,8 @@ struct QualityDeltaLegendParts
     bool                                          staleTree               = false;   // D3 QD-STALE-HEADER: stale_tree= is on the root
     bool                                          ratchetRead             = false;   // D4: ratchet_ref= is on the root
     bool                                          anyImproved             = false;   // QD-CREDIT-ROW: the <improved> section is in the document
+    bool                                          anyNamesakes            = false;   // Q4: the <namesakes> section is in the document
+    bool                                          anyAsserts              = false;   // Q3: the <asserts> section is in the document
     bool                                          shellCut                = false;   // CR712-SHSTATUS-DEPTH: shell_cut= is on the root
     bool                                          unscannedLangs          = false;   // CHECK-DEFAULTS: unscanned_langs= is on the root
     bool                                          apiUnread               = false;   // API-SURFACE-LANGS: api-unread= is on the root
@@ -2509,6 +2535,14 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     if( p.anyImproved )
     {
         rw::emitRaw( out, kQdImprovedLegend );   // QD-CREDIT-ROW
+    }
+    if( p.anyNamesakes )
+    {
+        rw::emitRaw( out, kQdNamesakesLegend );   // Q4
+    }
+    if( p.anyAsserts )
+    {
+        rw::emitRaw( out, kQdAssertsLegend );   // Q3
     }
     if( p.anyDeps )
     {
@@ -3934,6 +3968,8 @@ void emitQdJsonDocument( std::FILE* out, const QdReport& rep, const QdStaleFold*
     }
     std::fputs( fold != nullptr ? fold->json.c_str() : "", out );
     std::fputs( quality::improvedJson( rep.c.basis.notes.improved, rep.c.basis.deltaRoot ).c_str(), out );   // QD-CREDIT-ROW (absent when none)
+    std::fputs( quality::sectionJsonOf( rep.c.basis.notes.namesakes ).c_str(), out );   // Q4 (absent when no new function was judged)
+    std::fputs( quality::sectionJsonOf( rep.c.basis.notes.asserts ).c_str(), out );   // Q3 (absent when no test was judged)
     std::fputs( quality::depsJson( rep.c.basis.deps ).c_str(), out );   // DEP-DELTA (absent when no manifest dependency changed)
     rw::emitRaw( out, "}" );
 }
@@ -4133,7 +4169,7 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
                               .memorySkippedShare = rep.kd.memorySkipped != 0 && refs.selected != quality::kAllKinds,
                               .historyUnread = basis.notes.historyUnread.any(), .anyRustTestExcluded = basis.notes.dead.rustTestExcluded,
                               .staleTree = refs.staleTree, .ratchetRead = !basis.notes.ratchet.ref.empty(),
-                              .anyImproved = !basis.notes.improved.empty(), .shellCut = basis.notes.shellCut > 0,
+                              .anyImproved = !basis.notes.improved.empty(), .anyNamesakes = quality::sectionShown( basis.notes.namesakes ), .anyAsserts = quality::sectionShown( basis.notes.asserts ), .shellCut = basis.notes.shellCut > 0,
                               .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.notes.api.unread != 0, .apiReportOnly = basis.notes.api.reportOnly, .couplingRoot = !rw::quality::coupling_kind::rootAttrs( basis.notes.coupling, []( std::string_view s ) { return std::string( s ); } ).first.empty(),
                               .anyDeps = !basis.deps.rows.empty() || basis.deps.unread > 0, .verdict = verdict != nullptr }, out );
     // at= anchors this regression list to the commit (+dirty state) it was computed against (QdRootFields::at). R-I: the range
@@ -4152,6 +4188,8 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
         emitQdXmlRow( out, r, qdRowModel( r, /*gatingAllowed=*/true, basis.deltaRoot ), ex );
     }
     std::fputs( quality::improvedXml( basis.notes.improved, basis.deltaRoot, ex ).c_str(), out );   // QD-CREDIT-ROW: never a row, never gating
+    std::fputs( quality::sectionXmlOf( basis.notes.namesakes, ex ).c_str(), out );   // Q4 near-namesake: never a row, never gating
+    std::fputs( quality::sectionXmlOf( basis.notes.asserts, ex ).c_str(), out );   // Q3 assertion-strength ladder: never a row, never gating
     std::fputs( quality::depsXml( basis.deps, ex ).c_str(), out );   // DEP-DELTA: never a row, never gating
     if( c.scope.active() )
     {

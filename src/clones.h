@@ -173,6 +173,28 @@ inline bool usesSingleQuoteStrings( Lang lang ) noexcept { return langInMask( kS
 // (--clones) or keep it verbatim (--readability) — which is the whole reason the two are separable.
 enum class CodeTokenKind : std::uint8_t { Identifier, Keyword, Number, String, Punctuation };
 
+// The layout bytes at span[i], which the scanner skips: 1 for an ASCII space byte (the "C" locale's isspace, the only locale ripwire
+// runs in, without a libc call per byte), 2 or 3 for a `\\` ending its line (LF or CRLF), which is a line continuation in Python,
+// shell, Ruby and the C preprocessor's splice, so wrapping a line with it leaves a stream unchanged (clonerobustcheck py/reformat);
+// 0 when span[i] starts a token. A `\\` inside a literal never gets here: the literal's own branch consumes it.
+inline std::size_t codeLayoutLen( std::string_view span, std::size_t i ) noexcept
+{
+    const unsigned char c = static_cast<unsigned char>( span[i] );
+    if( c == ' ' || ( c >= '\t' && c <= '\r' ) )
+    {
+        return 1;
+    }
+    if( c != '\\' )
+    {
+        return 0;
+    }
+    if( span.substr( i + 1, 1 ) == "\n" )
+    {
+        return 2;
+    }
+    return span.substr( i + 1, 2 ) == "\r\n" ? 3 : 0;
+}
+
 // ══ THE ONE CODE SCANNER ══════════════════════════════════════════════════════════════════════════════
 // Bytes [a,b) → every token, as a VERBATIM slice of `src` plus its kind; whitespace and `//`, `/* */` (and,
 // with stripHashComments, `#`-to-EOL) comments dropped. Every token-stream consumer in the tree is a
@@ -235,10 +257,9 @@ inline void scanCodeTokens( const std::string& src, std::size_t a, std::size_t b
     const bool        munchMultiByteOperators = options.munchMultiByteOperators;
     const std::size_t n = std::min<std::size_t>( b, src.size() );
     std::size_t       i = std::min<std::size_t>( a, n );
-    // ASCII byte classes, spelled out: the "C" locale's isalnum/isspace/isdigit/isalpha, the only locale ripwire runs in, without a
-    // libc call per byte.
+    // ASCII byte classes, spelled out: the "C" locale's isalnum/isdigit/isalpha, the only locale ripwire runs in, without a libc call
+    // per byte (isspace: codeLayoutLen).
     const auto        idc   = []( unsigned char c ) noexcept { return namesplit::isIdentChar( char( c ) ); };
-    const auto        space = []( unsigned char c ) noexcept { return c == ' ' || ( c >= '\t' && c <= '\r' ); };
     const std::string_view span( src.data(), n );   // the scan never looks past n
     // a `"`-style string: from the opening quote to the next unescaped close (or the end of the span), one String token;
     // with tripleQuoteStrings, an opening `"""` runs to the next unescaped `"""`
@@ -268,9 +289,9 @@ inline void scanCodeTokens( const std::string& src, std::size_t a, std::size_t b
     while( i < n )
     {
         const unsigned char c = static_cast<unsigned char>( src[i] );   // explicit: a raw char >=0x80 implicitly converting is the UBSan sign-change class (CI round 4 artifact)
-        if( space( c ) )
+        if( const std::size_t layout = codeLayoutLen( span, i ); layout != 0 )
         {
-            ++i;
+            i += layout;
             continue;
         }
         if( options.slashComments && c == '/' && i + 1 < n && src[i + 1] == '/' )
@@ -363,10 +384,128 @@ inline constexpr std::string_view kCloneNormalForms[] = { "$I", "", "$N", "$S", 
 static_assert( std::size( kCloneNormalForms ) == std::size_t( CodeTokenKind::Punctuation ) + 1,
                "kCloneNormalForms must carry exactly one row per CodeTokenKind, in declaration order" );
 
+// THE CLONE NORMALIZATION'S KEYWORDS ARE PER LANGUAGE. cloneIsKeyword is the union over every language, so a name one language
+// reserves stayed verbatim in a body where it is an ordinary identifier: a Python local `match`, a C++ local `ref`, a Go local
+// `self`. A rename onto or off such a name changed the normalized stream, so a pure rename lost its Type-2 pair, and in C++ and Go
+// (86 tokens, clonerobustcheck kwrename) the pair was not found at all. Each row below lists what `lang` reserves; a union word
+// missing from a listed language's row normalizes to $I there. Only union words are consulted: a word the union lacks is already
+// $I, so no row can ADD a keyword. Contextual words kept verbatim where they shape a body (C++ override/final, TS `as`, C# LINQ
+// words); `self` stays a Python keyword by convention. A language with no row (Bash, PHP with its `$name` variables, Lua, Dart,
+// Elixir, the config formats) keeps the union exactly as before.
+struct CloneReservedRow
+{
+    Lang             lang;
+    std::string_view words;   // space-separated
+};
+inline constexpr std::string_view kCloneCppReserved =
+    "alignas alignof and and_eq asm auto bitand bitor bool break case catch char class compl concept const consteval constexpr constinit "
+    "const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern "
+    "false final float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq override "
+    "private protected public register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct "
+    "switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while "
+    "xor xor_eq";
+inline constexpr CloneReservedRow kCloneReservedRows[] = {
+    { Lang::Cpp, kCloneCppReserved },
+    { Lang::ObjC, kCloneCppReserved },   // Objective-C++ shares the file kind; `self` and for-in's `in` below
+    { Lang::ObjC, "self in" },
+    { Lang::C, "alignas alignof auto bool break case char const constexpr continue default do double else enum extern false float for "
+               "goto if inline int long nullptr register restrict return short signed sizeof static static_assert struct switch "
+               "thread_local true typedef typeof union unsigned void volatile while" },
+    { Lang::Python, "False None True and as assert async await break class continue def del elif else except finally for from global "
+                    "if import in is lambda nonlocal not or pass raise return self try while with yield" },
+    { Lang::JavaScript, "async await break case catch class const continue debugger default delete do else enum export extends false "
+                        "finally for function if implements import in instanceof interface let new null package private protected "
+                        "public return static super switch this throw true try typeof var void while with yield" },
+    { Lang::TypeScript, "abstract any as async await boolean break case catch class const constructor continue debugger declare default "
+                        "delete do else enum export extends false finally for function if implements import in instanceof interface "
+                        "is keyof let namespace never new null number override package private protected public readonly return "
+                        "satisfies static string super switch this throw true try typeof unknown var void while with yield" },
+    { Lang::Go, "break case chan const continue default defer else fallthrough false for func go goto if import interface map nil "
+                "package range return select struct switch true type var" },
+    { Lang::Rust, "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut "
+                  "pub ref return self static struct super trait true type union unsafe use where while" },
+    { Lang::Swift, "Any as associatedtype async await break case catch class continue default defer deinit do else enum extension "
+                   "fallthrough false fileprivate final for func guard if import in init inout internal is let mutating nil open "
+                   "operator override private protocol public repeat rethrows return self static struct subscript super switch throw "
+                   "throws true try typealias var where while" },
+    { Lang::Java, "abstract assert boolean break byte case catch char class const continue default do double else enum extends false "
+                  "final finally float for goto if implements import instanceof int interface long native new null package private "
+                  "protected public return short static strictfp super switch synchronized this throw throws transient true try var "
+                  "void volatile while yield" },
+    { Lang::CSharp, "abstract as async await base bool break byte case catch char checked class const continue decimal default "
+                    "delegate do double dynamic else enum event explicit extern false finally fixed float for foreach from goto if "
+                    "implicit in init int interface internal is let lock long namespace new null object operator out override params "
+                    "private protected public readonly record ref return sbyte sealed select short sizeof stackalloc static string "
+                    "struct switch this throw true try typeof uint ulong unchecked unsafe ushort using var virtual void volatile where "
+                    "while with yield" },
+    { Lang::Ruby, "BEGIN END alias and begin break case class def defined do else elsif end ensure false for if in module next nil not "
+                  "or redo rescue retry return self super then true undef unless until when while yield" },
+    { Lang::Kotlin, "as break catch class const continue do else enum external false final finally for fun if import in init inline "
+                    "interface internal is null object open operator out override package private protected public return super "
+                    "this throw true try typealias typeof val var when where while" },
+};
+
+// The languages kCloneReservedRows lists, as a langBit mask: any other language keeps the union.
+inline constexpr std::uint32_t kCloneReservedListedMask = []
+{
+    std::uint32_t mask = 0;
+    for( const CloneReservedRow& row : kCloneReservedRows )
+    {
+        mask |= langBit( row.lang );
+    }
+    return mask;
+}();
+
+// Does `lang` reserve the union keyword `w`? Called only for a token the scanner tagged Keyword (a union word).
+inline bool cloneKeywordReservedIn( std::string_view w, Lang lang ) noexcept
+{
+    if( !langInMask( kCloneReservedListedMask, lang ) )
+    {
+        return true;   // no row: the union, as before
+    }
+    // union word → the langBit mask of the listed languages reserving it; built once, a pure membership table (order-free)
+    static const HashMap<std::string_view, std::uint32_t> reservedBy = []
+    {
+        HashMap<std::string_view, std::uint32_t> m;
+        for( const CloneReservedRow& row : kCloneReservedRows )
+        {
+            for( std::size_t at = 0; at < row.words.size(); )
+            {
+                const std::size_t      end  = std::min( row.words.find( ' ', at ), row.words.size() );
+                const std::string_view word = row.words.substr( at, end - at );
+                if( cloneIsKeyword( word ) )
+                {
+                    m[ word ] |= langBit( row.lang );
+                }
+                at = end + 1;
+            }
+        }
+        return m;
+    }();
+    const auto it = reservedBy.find( w );
+    return it != reservedBy.end() && langInMask( it->second, lang );
+}
+
+// The scanner's `kind` for `token` as the clone normalization reads it in a body of `lang`: a union keyword `lang` does not reserve
+// is an identifier there (kCloneReservedRows). Every clone consumer passes its kind through this before cloneNormalizedForm.
+inline CodeTokenKind cloneKindIn( std::string_view token, CodeTokenKind kind, Lang lang ) noexcept
+{
+    return kind == CodeTokenKind::Keyword && !cloneKeywordReservedIn( token, lang ) ? CodeTokenKind::Identifier : kind;
+}
+
 inline std::string_view cloneNormalizedForm( std::string_view token, CodeTokenKind kind ) noexcept
 {
     const std::string_view form = kCloneNormalForms[ std::size_t( kind ) ];
     return form.empty() ? token : form;
+}
+
+// THE clone normalization of bytes [a,b) of a `lang` body: each token's normalized form, in source order (comments per `lang`'s
+// rule, keywords per its row). normalizeSpan, cloneBodyKey and normalizeTokens are its three collectors, so they cannot disagree.
+template<typename Emit>
+inline void forEachCloneToken( const std::string& src, std::uint32_t a, std::uint32_t b, Lang lang, Emit&& emit )
+{
+    scanCodeTokens( src, a, b, usesHashLineComments( lang ), false,
+                    [ & ]( std::string_view token, CodeTokenKind kind ) { emit( cloneNormalizedForm( token, cloneKindIn( token, kind, lang ) ) ); } );
 }
 
 // normalize bytes [a,b) → a token stream; identifiers→$I, numbers→$N, strings/chars→$S, // and /* */
@@ -375,17 +514,17 @@ inline std::string_view cloneNormalizedForm( std::string_view token, CodeTokenKi
 // too (A4-F2 — otherwise an apostrophe in a `# don't …` comment opened a bogus char literal). Strings/chars are
 // consumed by the branches above `#`, so a `#` inside a literal is never mistaken for a comment.
 inline std::string normalizeSpan( const std::string& src, std::uint32_t a, std::uint32_t b, std::uint32_t& tokenCount,
-                                  bool stripHashComments = false )
+                                  Lang lang = Lang::Unknown )
 {
     std::string out;
     tokenCount = 0;
-    scanCodeTokens( src, a, b, stripHashComments, false,
-                    [ & ]( std::string_view token, CodeTokenKind kind )
-                    {
-                        out += cloneNormalizedForm( token, kind );
-                        out += ' ';
-                        ++tokenCount;
-                    } );
+    forEachCloneToken( src, a, b, lang,
+                       [ & ]( std::string_view form )
+                       {
+                           out += form;
+                           out += ' ';
+                           ++tokenCount;
+                       } );
     return out;
 }
 
@@ -405,20 +544,20 @@ inline std::uint32_t cloneKeyTokens( std::uint64_t key ) noexcept
     return std::uint32_t( key & kCloneKeyTokenMask );
 }
 
-inline std::uint64_t cloneBodyKey( const std::string& src, std::uint32_t a, std::uint32_t b, bool stripHashComments )
+inline std::uint64_t cloneBodyKey( const std::string& src, std::uint32_t a, std::uint32_t b, Lang lang )
 {
     std::uint64_t hash   = hashutil::kFnv1aOffset64;
     std::uint64_t tokens = 0;
-    scanCodeTokens( src, a, b, stripHashComments, false,
-                    [ & ]( std::string_view token, CodeTokenKind kind )
-                    {
-                        for( const char c : cloneNormalizedForm( token, kind ) )
-                        {
-                            hash = hashutil::fnv1aAbsorb( hash, c );
-                        }
-                        hash = hashutil::fnv1aAbsorb( hash, ' ' );
-                        ++tokens;
-                    } );
+    forEachCloneToken( src, a, b, lang,
+                       [ & ]( std::string_view form )
+                       {
+                           for( const char c : form )
+                           {
+                               hash = hashutil::fnv1aAbsorb( hash, c );
+                           }
+                           hash = hashutil::fnv1aAbsorb( hash, ' ' );
+                           ++tokens;
+                       } );
     const std::uint64_t tokenField = tokens < kCloneKeyTokenMask ? tokens : kCloneKeyTokenMask;   // saturates: findClones re-counts on verify
     return ( hash & ~kCloneKeyTokenMask ) | ( std::uint64_t( 1 ) << 63 ) | tokenField;
 }
@@ -462,14 +601,10 @@ inline bool readCloneSourceFile( const IngestResult& ing, std::uint32_t fileId, 
 // numbers→$N, strings→$S, comments dropped, keywords/operators/punctuation verbatim). The Type-3 pass needs the
 // token SEQUENCE (for LCS / k-gram fingerprints), not the joined string. tokenCount == out.size() by construction.
 inline std::vector<std::string> normalizeTokens( const std::string& src, std::uint32_t a, std::uint32_t b,
-                                                 bool stripHashComments = false )
+                                                 Lang lang = Lang::Unknown )
 {
     std::vector<std::string> out;
-    scanCodeTokens( src, a, b, stripHashComments, false,
-                    [ & ]( std::string_view token, CodeTokenKind kind )
-                    {
-                        out.emplace_back( cloneNormalizedForm( token, kind ) );
-                    } );
+    forEachCloneToken( src, a, b, lang, [ & ]( std::string_view form ) { out.emplace_back( form ); } );
     return out;
 }
 
@@ -545,7 +680,7 @@ inline std::vector<KeyRow> keyBodies( const IngestResult& ing, int minTokens )
                     continue;
                 }
                 const Symbol& s = ing.symbols[id];
-                key             = cloneBodyKey( bytes, s.sigEndByte, s.endByte, usesHashLineComments( s.lang ) );
+                key             = cloneBodyKey( bytes, s.sigEndByte, s.endByte, s.lang );
             }
             // A saturated token field is a floor, not a count: keep the body for the verify step, which re-counts.
             const std::uint32_t keyTokens = cloneKeyTokens( key );
@@ -601,7 +736,7 @@ inline void normalizeShared( const IngestResult& ing, int minTokens, std::vector
         }
         if( fileOk )
         {
-            v.norm = normalizeSpan( bytes, s.sigEndByte, s.endByte, v.tokens, usesHashLineComments( s.lang ) );
+            v.norm = normalizeSpan( bytes, s.sigEndByte, s.endByte, v.tokens, s.lang );
             v.read = int( v.tokens ) >= minTokens;
         }
     }
@@ -659,7 +794,7 @@ inline void sortGroups( const IngestResult& ing, std::vector<CloneGroup>& groups
 }
 // VERB-FS: a digest of EVERY input the pass takes from the model — the threshold; whether the stored keys line up with the symbols;
 // for each file holding a candidate body its id, the path a read opens and the path sortGroups orders by; for each candidate its
-// id, line, body span, comment rule and stored key. With the files it read unchanged (their signatures, checked by the record),
+// id, line, body span, language (its comment rule and keyword row) and stored key. With the files it read unchanged (their signatures, checked by the record),
 // an equal digest is the same computation on the same inputs. The candidates are keyBodies' own (cloneCandidates).
 inline std::uint64_t cloneInputDigest( const IngestResult& ing, int minTokens )
 {
@@ -682,7 +817,7 @@ inline std::uint64_t cloneInputDigest( const IngestResult& ing, int minTokens )
             const Symbol& s = ing.symbols[id];
             absorb( hashutil::packPair( id, s.line ) );
             absorb( hashutil::packPair( s.sigEndByte, s.endByte ) );
-            absorb( usesHashLineComments( s.lang ) ? 1u : 0u );
+            absorb( std::uint64_t( s.lang ) );   // the comment rule AND the per-language keyword rows (kCloneReservedRows)
             absorb( keysFit ? ing.cloneKeys[id] : kCloneKeyNone );
         }
     }
@@ -1558,8 +1693,7 @@ inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing,
         for( NodeId id : byFile[f] )
         {
             const Symbol&            s    = ing.symbols[id];
-            const bool               hash = usesHashLineComments( s.lang );
-            std::vector<std::string> raw  = normalizeTokens( bytes, s.sigEndByte, s.endByte, hash );
+            std::vector<std::string> raw = normalizeTokens( bytes, s.sigEndByte, s.endByte, s.lang );
             if( int( raw.size() ) < minTokens )
             {
                 continue;
@@ -1698,7 +1832,7 @@ inline CloneMeasure measureCloneGroup( const CloneGroup& cg, const IngestResult&
             return {};
         }
         std::vector<std::uint32_t>& out = streams.emplace_back();
-        for( const std::string& t : normalizeTokens( bytes, s.sigEndByte, s.endByte, usesHashLineComments( s.lang ) ) )
+        for( const std::string& t : normalizeTokens( bytes, s.sigEndByte, s.endByte, s.lang ) )
         {
             out.push_back( ids.emplace( t, std::uint32_t( ids.size() ) ).first->second );
         }

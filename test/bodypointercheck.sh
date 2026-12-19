@@ -157,8 +157,15 @@ def src_lines(p, l, e, root=None):
 def matches(ptr, twin, root=None):
     """the pointer's l..e are the body text of its twin row (a skip twin: same l=)"""
     a = ptr[3]
-    if twin[3].get(b"p") != a.get(b"p") or twin[3].get(b"n") != a.get(b"n") or not a.get(b"l"): return False
-    if not a.get(b"e"): return a[b"p"].rsplit(b".", 1)[-1].lower() in DOC_EXT   # e= absent only where ER1 prints none: not a code file
+    # an unnamed row (a doc row) is unnamed either way: the inline <b> leaves n= out, the pointer row spells n=""
+    if twin[3].get(b"p") != a.get(b"p") or (twin[3].get(b"n") or b"") != (a.get(b"n") or b"") or not a.get(b"l"): return False
+    if not a.get(b"e"):
+        # e= absent only where ER1 prints none: not a code file, or an extent_suspect twin (src/callerrange.h: no end is printed
+        # where the extent is not known); l= may still only move up to the declaration. Sampled from 2026-12-19 when #1072's
+        # test/clonerobustfix shifted every-6th onto test/extentfix (head.c makePoint, extent_suspect="head") and test/forcompletefix.
+        if twin[3].get(b"extent_suspect"):
+            return int(a[b"l"]) <= int(twin[3].get(b"l", b"0"))
+        return a[b"p"].rsplit(b".", 1)[-1].lower() in DOC_EXT
     l, e = int(a[b"l"]), int(a[b"e"])
     if twin[2] == b"skip": return l <= int(twin[3].get(b"l", b"0")) and e >= int(twin[3].get(b"l", b"0"))   # l= may move up to the declaration
     got = src_lines(a[b"p"], l, e, root)
