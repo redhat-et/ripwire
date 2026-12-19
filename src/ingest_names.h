@@ -150,7 +150,7 @@ inline bool usingDeclarationIsDirective( TSNode n ) noexcept
 inline bool instantiationIsBindDirective( TSNode n ) noexcept
 {
     const TSNode p = ts_node_is_null( n ) ? TSNode{} : ts_node_parent( n );
-    return !ts_node_is_null( p ) && std::strcmp( ts_node_type( p ), "bind_directive" ) == 0;
+    return !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "bind_directive" );
 }
 
 // Start index of `text`'s trailing C++ OPERATOR NAME (`operator>`, `operator<<`, `operator()`, `operator bool`),
