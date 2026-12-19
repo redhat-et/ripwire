@@ -1838,8 +1838,9 @@ inline constexpr const char* kQdStatusUnreadLegend =
     "or [ -s ] (the premise zero-evidence asks for), a command the exit-status matcher does not call under test (jq, a python3 "
     "script, ls), an arm that also reads a run whose status IS read, an rc=$? taken and never compared (the unread-rc shape owns "
     "that statement), a statement a vacuous-assert or zero-evidence row already names (one line, one row), a run read inline "
-    "(\"$( cmd )\" in the test), a pipe straight into the arm or a file the run redirected into (the same defect, not read), "
-    "and a [[ ]] test: no row there is no verdict. ";
+    "(\"$( cmd )\" in the test), a pipe straight into the arm, and a [[ ]] test: no row there is no verdict. The run may instead "
+    "write a FILE the arm reads, `cmd >\"$out\"` then `grep -q X \"$out\"` or `cmp \"$out\" GOLDEN` (also through a function whose "
+    "writer takes the file as an argument): the same status rule, and a `>>` append is not read. ";
 
 // Emitted only when a super-linear row is in the document (the fifteenth kind, report-only in stage 1): what multiplies,
 // the order alphabet, call=, and what stage 1 does not read. docs/SUPERLINEAR_IDIOMS.md holds the per-language idioms.

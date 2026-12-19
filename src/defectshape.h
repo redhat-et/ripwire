@@ -65,6 +65,10 @@
 //                   `.*` and its anchored spellings, options that keep the meaning) after `printf '%s\n' "$x"` or `echo "$x"`
 //                   passes on an empty capture, so it is no row (CodeRabbit #1036; the added-line rule, EVALS
 //                   QD-STATUS-UNREAD).
+//                   The run may write a FILE the judgment reads instead (`"$BIN" … >"$out"`, then `grep -q X "$out"`, `cmp "$out" GOLDEN`,
+//                   also through a function whose writer takes the file as an argument): the walk follows the file to its writer, and a
+//                   writer whose status is Unchecked is the leaf. The producer's added line composes through the file. A `>>` append
+//                   is a floor (EVALS QD-STATUS-UNREAD, the file-evidence rule).
 //                   The status verdict is shstatus's (analyze()), not re-derived here.
 //
 // Each scanner returns SITES: a facet, the byte the offending text starts at (the caller anchors it on the
@@ -2074,6 +2078,7 @@ struct Writer
     std::uint32_t node  = kNone;  // the writing command (Simple or compound)
     const sh::Item* item  = nullptr;   // its pipeline, when it is a stage of one
     std::size_t     stage = 0;
+    bool            append = false;    // `>>`: the file holds more than this writer's text
 };
 
 struct Judgment
@@ -2233,9 +2238,20 @@ inline int grepOption( std::string_view u )
     }
     return 0;
 }
+// An operand taken as a FILE of a grep whose pattern is already read, when the caller asks for files (status-unread's file evidence).
+inline bool takesAsFile( std::vector<const sh::Word*>* files, int opt, const sh::Word* pattern, const sh::Word* operand )
+{
+    if( files == nullptr || opt != 2 || pattern == nullptr )
+    {
+        return false;
+    }
+    files->push_back( operand );
+    return true;
+}
 // The ONE pattern word of a grep's operands, or null: a second operand is a file (grep does not read the pipe), a second -e or an option that
-// changes what a pattern means is not read, and a word with a substitution is not a fixed text.
-inline const sh::Word* grepPattern( const std::vector<const sh::Word*>& operands )
+// changes what a pattern means is not read, and a word with a substitution is not a fixed text. With `files`, the operands after the pattern
+// are handed back instead of making the answer null (a grep that reads files, status-unread's file evidence).
+inline const sh::Word* grepPattern( const std::vector<const sh::Word*>& operands, std::vector<const sh::Word*>* files = nullptr )
 {
     const sh::Word* pattern = nullptr;
     bool            endOpts = false;
@@ -2255,6 +2271,10 @@ inline const sh::Word* grepPattern( const std::vector<const sh::Word*>& operands
         if( opt == 1 )
         {
             ++i;   // -e: the pattern is the next word
+        }
+        if( takesAsFile( files, opt, pattern, operands[i] ) )
+        {
+            continue;   // the pattern is taken: this operand is a file
         }
         if( opt < 0 || pattern != nullptr || i >= operands.size() || !operands[i]->subs.empty() )
         {
@@ -2324,6 +2344,8 @@ private:
     std::vector<std::uint32_t>                    andOrScope_;
     mutable bool                                  inReachCheck_ = false;    // provVar's reach check does not nest
     mutable bool                                  everyRunEmpty_ = false;   // zero-evidence: a run whose status is read may still print nothing
+    mutable bool                                  fileEvidence_  = false;   // status-unread: provFile stands a function's Fn writer for its call, reads a `>>` as opaque, and records its leaves
+    mutable std::vector<std::uint32_t>            fileLeaves_;              // the runs a file's text was read from while fileEvidence_ is set (a file route, not a capture)
 
     const sh::Node& node( std::uint32_t n ) const
     {
@@ -2468,7 +2490,7 @@ private:
             if( isStdoutRedir( r ) && !r.target.empty() && r.target != "/dev/null" && r.target[0] != '&'
                 && !std::all_of( r.target.begin(), r.target.end(), []( char ch ) { return ch >= '0' && ch <= '9'; } ) )
             {
-                writers_.push_back( { normTarget( r.target ), scope, n.pos, c, item, stage } );
+                writers_.push_back( { normTarget( r.target ), scope, n.pos, c, item, stage, r.op == ">>" || r.op == "&>>" } );
             }
         }
         switch( n.kind )
@@ -3143,6 +3165,9 @@ private:
     }
     // A run inside function F whose status IS F's (the matcher's Fn verdict) fails silently only when the CALL's status
     // is dropped too: out="$( run_hook … )"; rc=$? then a test of rc reports it. The call stands in for that run.
+    // status-unread's file evidence (fileEvidence_) widens the stand-in: a function whose run sends its stdout to a file is never a proven
+    // wrapper (proveRunWrappers), so its call is no run, and the inner Fn leaf would stay, which unreadCapture refuses; there the call
+    // stands for any run the matcher calls under test, and the call's own status decides (`run … || exit 1` makes the text unknown).
     Prov throughCall( std::uint32_t call, std::uint32_t f, Prov p ) const
     {
         if( call >= a_.facts.size() || !a_.facts[call].seen )
@@ -3160,7 +3185,7 @@ private:
             {
                 p.unknown = true;   // reported at the call: never silently empty
             }
-            else if( isRun( call ) )
+            else if( isRun( call ) || ( fileEvidence_ && isKindRun( l ) ) )   // a file's writer function is no wrapper (see provFile): its call is no run
             {
                 l = call;
             }
@@ -3195,6 +3220,7 @@ private:
         bool        inlineProg = false;
         bool        hasE       = false;
         std::vector<const sh::Word*> operands;
+        std::vector<const sh::Word*> options;   // the option words and their values, for what a head / tail / cat does with the line of a FILE
         for( std::size_t a = k + 1; a < n.words.size(); ++a )
         {
             const std::string& tx = n.words[a].text;
@@ -3205,6 +3231,7 @@ private:
             const std::string u = sh::detail::unq( tx );
             if( u.size() > 1 && u[0] == '-' && u != "--" )
             {
+                options.push_back( &n.words[a] );
                 if( w == "grep" && u.find( 'c' ) != std::string::npos && u[1] != '-' )
                 {
                     return Prov::opaque();   // a count of an empty text is "0", not empty
@@ -3222,6 +3249,10 @@ private:
                 if( u.size() == 2 && spec->valueOpts.find( u[1] ) != std::string_view::npos )
                 {
                     ++a;
+                    if( a < n.words.size() )
+                    {
+                        options.push_back( &n.words[a] );
+                    }
                 }
                 continue;
             }
@@ -3242,6 +3273,13 @@ private:
         std::size_t from = ( spec->skipFirst != 0 && !hasE && !operands.empty() ) ? 1 : 0;
         Prov        p;
         bool        sawInput = false;
+        // a FILE's text keeps the line its writer added only through a filter that hands a line on (cat; head / tail for a plain positive count)
+        const auto fileText = [ & ]( const std::string& target )
+        {
+            Prov f      = provFile( target, n.pos, scope_[c], env, depth + 1 );
+            f.addsLine  = f.addsLine && keepsALine( w, options );
+            return f;
+        };
         if( w != "tr" && !( w == "python3" || w == "python" ) )
         {
             for( std::size_t o = from; o < operands.size(); ++o )
@@ -3251,7 +3289,7 @@ private:
                 {
                     continue;
                 }
-                p.add( provFile( normTarget( operands[o]->text ), n.pos, scope_[c], env, depth + 1 ) );
+                p.add( fileText( normTarget( operands[o]->text ) ) );
                 sawInput = true;
             }
         }
@@ -3264,7 +3302,7 @@ private:
             }
             else if( r.op == "<" )
             {
-                p.add( provFile( normTarget( r.target ), n.pos, scope_[c], env, depth + 1 ) );
+                p.add( fileText( normTarget( r.target ) ) );
                 sawInput = true;
             }
         }
@@ -3386,6 +3424,10 @@ private:
         {
             return Prov::opaque();
         }
+        if( fileEvidence_ && best->append )
+        {
+            return Prov::opaque();   // `>>`: the file also holds what every writer before this one put in it (a stated floor, no row)
+        }
         Env use = env;
         if( callNode != kNone )
         {
@@ -3393,15 +3435,32 @@ private:
             use               = callEnv( callNode, n, cmdIdx( n ), env, depth, [] { return Prov::opaque(); } );
         }
         const sh::Node& wn = node( best->node );
+        Prov            text;
         if( wn.kind == sh::NodeKind::Subshell || wn.kind == sh::NodeKind::Group )
         {
-            return wn.bodies.empty() ? Prov::opaque() : provList( wn.bodies[0], use, depth + 1 );
+            // `( cd d && "$BIN" ) >"$out"`, `{ "$BIN"; } >"$out"`: the matcher's verdicts are for the commands INSIDE, not the compound's status, which
+            // `|| exit`, an `if`, or `rc=$?` after the redirect reads (a compound that sits in a condition would print a row for a read status).
+            // A stated floor in file-evidence mode: no row. The redirect on the command inside the subshell is the shape that is read.
+            text = ( wn.bodies.empty() || fileEvidence_ ) ? Prov::opaque() : provList( wn.bodies[0], use, depth + 1 );
         }
-        if( best->item == nullptr )
+        else if( best->item == nullptr )
         {
-            return Prov::opaque();
+            text = Prov::opaque();
         }
-        return provStage( *best->item, best->stage, use, depth + 1, true );
+        else
+        {
+            text = provStage( *best->item, best->stage, use, depth + 1, true );
+            text.addsLine = text.addsLine && best->item->op == sh::Link::None;   // right of && / ||: it may not run, so its line is not certain
+        }
+        if( fileEvidence_ )
+        {
+            if( callNode != kNone )
+            {
+                text = throughCall( callNode, best->scope, std::move( text ) );   // an Fn writer stands for its CALL, as for a capture
+            }
+            fileLeaves_.insert( fileLeaves_.end(), text.leaves.begin(), text.leaves.end() );
+        }
+        return text;
     }
     static std::string bindArgs( const std::string& pattern, const std::vector<std::string>& args )
     {
@@ -3551,20 +3610,46 @@ private:
     }
     // status-unread: a grep that matches EVERY line (^, $, .*) on a text whose producer adds a line of its own claims nothing about what the
     // capture printed: printf '%s\n' "" | grep -q '^' passes. Judged unknown, as -v and -c are, so no row. Not a regex-emptiness matcher:
-    // only the eight spellings of isAnyLinePattern, the one pattern, on the pipe, with options that leave a pattern's meaning alone.
+    // only the eight spellings of isAnyLinePattern, the one pattern, with options that leave a pattern's meaning alone. The text it reads is the
+    // pipe's, or a FILE's (`printf '%s\n' "$x" >"$out"; grep -q '^' "$out"`: the producer's newline is in the file), by operand or by `<`.
     bool claimsNoText( const sh::Item& it, const Eval& ev, const Env& env, int depth ) const
     {
-        const sh::Node&   n = node( it.cmds.back() );
-        const std::size_t k = cmdIdx( n );
+        const std::uint32_t c = it.cmds.back();
+        const sh::Node&     n = node( c );
+        const std::size_t   k = cmdIdx( n );
         if( !ev.content || sh::detail::unq( n.words[k].text ) == "fgrep" )   // fgrep is -F: ^ is a literal caret
         {
             return false;
         }
-        const bool fromPipe = std::none_of( n.fredirs.begin(), n.fredirs.end(), []( const sh::Redir& r ) { return r.op == "<" || r.op == "<<<"; } );
-        const sh::Word* pattern = fromPipe ? grepPattern( plainWords( n, k + 1 ) ) : nullptr;
-        return pattern != nullptr && isAnyLinePattern( pattern->text ) && stdinOfLast( it, env, depth ).addsLine;
+        if( std::any_of( n.fredirs.begin(), n.fredirs.end(), []( const sh::Redir& r ) { return r.op == "<<<"; } ) )
+        {
+            return false;   // a here-string: a floor, as before
+        }
+        std::vector<const sh::Word*> files;
+        const sh::Word*              pattern = grepPattern( plainWords( n, k + 1 ), &files );
+        if( pattern == nullptr || !isAnyLinePattern( pattern->text ) )
+        {
+            return false;
+        }
+        Prov in;
+        if( !files.empty() )
+        {
+            for( const sh::Word* f : files )
+            {
+                in.add( provFile( normTarget( f->text ), n.pos, scope_[c], env, depth + 1 ) );
+            }
+        }
+        else if( const auto r = std::find_if( n.fredirs.begin(), n.fredirs.end(), []( const sh::Redir& x ) { return x.op == "<"; } ); r != n.fredirs.end() )
+        {
+            in = provFile( normTarget( r->target ), n.pos, scope_[c], env, depth + 1 );
+        }
+        else
+        {
+            in = stdinOfLast( it, env, depth );
+        }
+        return in.addsLine;
     }
-    // cmp / diff of two files: true when both are empty under the failure set
+    // cmp / diff of two files: true when both are empty under the failure set. status-unread (ev.content) judges the other half: see cmpContent.
     Tri evalCmp( std::uint32_t c, const sh::Node& n, std::size_t k, const Eval& ev, const Env& env, int depth ) const
     {
         std::vector<Prov> files;
@@ -3581,9 +3666,29 @@ private:
         {
             return Tri::U;
         }
+        if( ev.content )
+        {
+            return cmpContent( n, files, ev );
+        }
         const Tri a = ofInput( files[0], ev, Tri::T );
         const Tri b = ofInput( files[1], ev, Tri::T );
         return ( a == Tri::T && b == Tri::T ) ? Tri::T : Tri::U;
+    }
+    // status-unread's reading of a cmp / diff of two files: one file empty under the set and the other not is a comparison that FAILS (a run that
+    // printed nothing differs from its golden), and that is the presence arm; both empty is the parity vacuous-assert names, and /dev/null on
+    // either side is a claim of emptiness, not judged. The file that is not empty under the set is taken to hold text: a golden with no writer in
+    // the script, or one a run whose status is read wrote. A golden that is itself empty is a stated floor (the row prints where none is right).
+    Tri cmpContent( const sh::Node& n, const std::vector<Prov>& files, const Eval& ev ) const
+    {
+        const bool e0 = ev.s != nullptr && files[0].emptyUnder( *ev.s );
+        const bool e1 = ev.s != nullptr && files[1].emptyUnder( *ev.s );
+        (void)ofInput( files[0], ev, Tri::T );   // gathers the producers an input reads
+        (void)ofInput( files[1], ev, Tri::T );
+        if( std::any_of( n.words.begin(), n.words.end(), []( const sh::Word& w ) { return sh::detail::unq( w.text ) == "/dev/null"; } ) )
+        {
+            return Tri::U;
+        }
+        return e0 && e1 ? Tri::T : ( e0 != e1 ? Tri::F : Tri::U );
     }
     // a helper whose body is one pipeline (has(){ grep -qF -- "$2" <<<"$1"; }): judged with $1.. bound here
     Tri evalHelperCall( const sh::Item& it, std::uint32_t c, const sh::Node& n, std::size_t k, const std::string& w, const Eval& ev, const Env& env, int depth ) const
@@ -3993,6 +4098,26 @@ private:
     {
         std::vector<std::string> files;   // a file one of its runs wrote, by stdout or stderr
         std::vector<std::string> vars;    // a variable a capture set, read whole by the judgment or derived from those files
+    };
+    class FileEvidenceMode   // status-unread's provenance mode: provFile records the runs a file's text came from, and reads a `>>` as opaque
+    {
+    public:
+        FileEvidenceMode( bool& flag, std::vector<std::uint32_t>& leaves ) : flag_( flag ), leaves_( leaves )
+        {
+            flag_ = true;
+            leaves_.clear();
+        }
+        ~FileEvidenceMode()
+        {
+            flag_ = false;
+            leaves_.clear();
+        }
+        FileEvidenceMode( const FileEvidenceMode& )            = delete;
+        FileEvidenceMode& operator=( const FileEvidenceMode& ) = delete;
+
+    private:
+        bool&                       flag_;
+        std::vector<std::uint32_t>& leaves_;
     };
     class EveryRunEmpty   // the provenance walk's mode switch, for one scope
     {
@@ -4541,15 +4666,18 @@ private:
     // A `capture` is an assignment `x=$( ... )` (or `local x=$( ... )`): the run is one command inside the $( ) of a host
     // that is nothing but the assignment. A run read inline (`[ "$( cmd )" = X ]`), through a pipe or through a file it
     // redirected into is the same defect in another spelling and a stated miss.
+    // The run's status is dropped: the matcher says Unchecked (Checked: the status is read; Fn: it is the enclosing function's, so its callers
+    // may read it), and an `rc=$?` taken and never compared is unread-rc's site (one defect, one row).
+    bool statusDropped( std::uint32_t run ) const
+    {
+        return run < a_.facts.size() && a_.facts[run].seen && a_.facts[run].cons.v == sh::Verdict::Unchecked
+            && a_.facts[run].cons.how.find( "=$? captured" ) == std::string::npos;
+    }
     bool unreadCapture( std::uint32_t run ) const
     {
-        if( run >= a_.facts.size() || !a_.facts[run].seen || a_.facts[run].cons.v != sh::Verdict::Unchecked )
+        if( !statusDropped( run ) )
         {
-            return false;   // Checked: the status is read; Fn: it is the enclosing function's, so its callers may read it
-        }
-        if( a_.facts[run].cons.how.find( "=$? captured" ) != std::string::npos )
-        {
-            return false;   // `rc=$?` taken and never compared: unreadRcSites names that statement, so one defect gets one row
+            return false;
         }
         for( const auto& [ host, call ] : subCalls_ )
         {
@@ -4566,6 +4694,28 @@ private:
             }
         }
         return false;
+    }
+    // A run whose stdout went to a FILE a judgment reads (the walk reached it through provFile): the same dropped status, and the leaf is a command
+    // under test or the CALL of a function that stands for one (throughCall: the run was the function's last command, so its status is the call's).
+    // A run put in the background (`… >"$out" &`) is not read: its status is `wait`'s, which the matcher does not follow to the run.
+    bool unreadFileWrite( std::uint32_t run ) const
+    {
+        return statusDropped( run ) && !backgrounded( run ) && ( isKindRun( run ) || ( node( run ).kind == sh::NodeKind::Simple && funcNode( cmdWord( run ) ) != kNone ) );
+    }
+    // The statement the command starts ends its last physical line (a `\` continues a line) in a lone `&`: not `&&`, not the `>&` of a redirect.
+    bool backgrounded( std::uint32_t c ) const
+    {
+        std::size_t end = node( c ).pos;
+        while( end < src_.size() && !( src_[end] == '\n' && ( end == 0 || src_[end - 1] != '\\' ) ) )
+        {
+            ++end;
+        }
+        std::string_view line = src_.substr( 0, end );
+        while( !line.empty() && ( line.back() == ' ' || line.back() == '\t' || line.back() == '\r' ) )
+        {
+            line.remove_suffix( 1 );
+        }
+        return line.size() > 1 && line.back() == '&' && line[line.size() - 2] != '&' && line[line.size() - 2] != '>';
     }
     // A case needs text when some arm reached only by a specific pattern accepts (it reports a PASS or nothing: `*x*) ;; *) no`). A `*)`
     // that passes is an absence (`*bad*) no;; *) ok`) and an arm for "" is a premise ("it printed ANYTHING"): neither claims what the
@@ -4587,6 +4737,7 @@ private:
         return false;
     }
     // Does judgment `ji` demand text its capture's run printed, with every producer it reads an unread capture?
+    // The producer is also a run whose stdout went to a FILE the arm reads (file evidence, see the mode below).
     bool statusUnread( std::size_t ji ) const
     {
         const Judgment&            j = judgments_[ji];
@@ -4594,12 +4745,18 @@ private:
         {
             return false;
         }
+        const FileEvidenceMode     mode( fileEvidence_, fileLeaves_ );
         std::vector<std::uint32_t> leaves;
         Eval                       col;
         col.collect = &leaves;
         (void)outcomes( j, col );
         rw::sortutil::sortUnique( leaves );
-        if( leaves.empty() || std::any_of( leaves.begin(), leaves.end(), [ & ]( std::uint32_t l ) { return !unreadCapture( l ) || !isKindRun( l ); } ) )
+        // a leaf is an unread capture of a command under test, or a run (a call standing for one) the walk reached through the file it wrote
+        const auto readsNothing = [ & ]( std::uint32_t l )
+        {
+            return ( unreadCapture( l ) && isKindRun( l ) ) || ( std::find( fileLeaves_.begin(), fileLeaves_.end(), l ) != fileLeaves_.end() && unreadFileWrite( l ) );
+        };
+        if( leaves.empty() || !std::all_of( leaves.begin(), leaves.end(), readsNothing ) )
         {
             return false;   // a producer that is not a command under test, or whose status is read, or not a capture: not this shape
         }
