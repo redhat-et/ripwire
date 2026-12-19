@@ -297,6 +297,11 @@ s=s.replace("func Sum(a, b int) int","func Sum(a, b, c int) int").replace("func 
 s=s.replace("func (t *T) Get(k string) int","func (t *T) Get(k string, d int) int"); open(p,"w").write(s)
 EOF
 expect "Go R (grouped a, b int)" "$G" "lib.go:Sum" "guseSum" "" base-misses
+# #937: the indexed count counts NAMES, so Sum(a, b int) -> Sum(a, b, c int) reads params_was=2 params_now=3
+# (counting declarations read 1 -> 1, and the arity cross-check had to count declarations to match it).
+out="$( ec "$BIN" "$G" "lib.go:Sum" )"
+if [ "$( attr "$out" params_was )" = 2 ] && [ "$( attr "$out" params_now )" = 3 ]; then ok "Go R (#937): grouped params_was=2 params_now=3"
+else no "Go R (#937): params_was='$( attr "$out" params_was )' params_now='$( attr "$out" params_now )', want 2 and 3"; fi
 expect "Go R (method)" "$G" "lib.go:Get" "guseGet" "" base-misses
 expect "Go D (variadic tail)" "$G" "lib.go:Join" "" "guseJoin"
 out="$( ec "$BIN" "$G" Sum )"

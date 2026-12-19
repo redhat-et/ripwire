@@ -3111,7 +3111,12 @@ inline std::uint32_t svTfPortCount( TSNode bodyDecl ) noexcept
 // (`vararg`) and its default-value expression are SIBLINGS of the `parameter` node in this grammar, not nested inside it,
 // so the generic "every named child" rule reads 3 real params as 5 (verified on a real parse before this rule was written).
 // Saturates at the uint16 maximum: a generated list may hold more children, and the count must never wrap.
-inline std::uint16_t countListParams( const std::vector<TSNode>& kids, const char* listKind ) noexcept
+// Go neighbours share a type: `a, b int` is ONE parameter_declaration carrying TWO name identifiers, and counting
+// declarations read it as one parameter (#937). Such a declaration counts its direct `identifier` children, at least one:
+// an unnamed Go parameter (`func(int, string)`, each declaration holding only its type) and a variadic (`xs ...int`) each
+// count one. No Lang:: test: of the grammars spelling parameter_declaration (C, C++, CUDA, Go, ObjC) only Go puts more
+// than one direct identifier in one, so every other language counts exactly as before. `cur` walks those children.
+inline std::uint16_t countListParams( const std::vector<TSNode>& kids, const char* listKind, TSTreeCursor& cur )   // A4-F25: NOT noexcept (forEachChild)
 {
     const bool    kotlinList = kindIs( listKind, "function_value_parameters" );
     std::uint32_t count      = 0;
@@ -3119,6 +3124,14 @@ inline std::uint16_t countListParams( const std::vector<TSNode>& kids, const cha
     {
         const char* ct = ts_node_type( c );
         const bool  counted = ts_node_is_named( c ) && ( kotlinList ? kindIs( ct, "parameter" ) : !kindIs( ct, "comment" ) );
+        if( counted && ( kindIs( ct, "parameter_declaration" ) || kindIs( ct, "variadic_parameter_declaration" ) ) )
+        {
+            std::uint32_t names = 0;
+            forEachChild( c, cur, [ &names ]( TSNode child )
+            { names += kindIs( ts_node_type( child ), "identifier" ) ? 1u : 0u; return true; } );
+            count += std::max<std::uint32_t>( names, 1u );
+            continue;
+        }
         count += counted ? 1u : 0u;   // '(', ')', ',' are unnamed; a comment inside the list is no parameter
     }
     return std::uint16_t( std::min<std::uint32_t>( count, std::numeric_limits<std::uint16_t>::max() ) );
@@ -3160,7 +3173,7 @@ inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept —
         collectChildren( f.n, cursor.cur, kids );           // one collection serves both arms below
         if( f.n.id != defNode.id && cc_isParamList( t ) )   // don't treat the def node itself as a param list
         {
-            return countListParams( kids, t );
+            return countListParams( kids, t, cursor.cur );
         }
         for( std::size_t i = kids.size(); i > 0; --i )
         {
