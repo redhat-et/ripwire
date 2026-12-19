@@ -33,7 +33,10 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "stage2topfilecheck: python3 is required (the reference is topfile.py)"; exit 1; }
-python3 -c 'import numpy' 2>/dev/null || { echo "stage2topfilecheck: python3 needs numpy (the reference is topfile.py)"; exit 1; }
+# topfile.py (the reference behind D, P and S) needs numpy, which the CI runners' python3 lacks; those three arms SKIP there, by
+# name, and every arm that reads only the binary still runs (learnedreprocheck (x) does the same). A local run with numpy runs all.
+HAVE_NP=1
+python3 -c 'import numpy' 2>/dev/null || HAVE_NP=0
 echo "stage2topfilecheck: BIN=$BIN"
 
 F="$TMP/fx"
@@ -105,29 +108,33 @@ ans "$TMP/dump" RIPWIRE_STAGE2_FEATURES="$TMP/s2.tsv" RIPWIRE_STAGE2_TOPFILE_FEA
 ans "$TMP/sel" RIPWIRE_STAGE2_TOPFILE="$TFTABLE" RIPWIRE_STAGE2_FEATURES="$TMP/s2s.tsv" RIPWIRE_STAGE2_TOPFILE_FEATURES="$TMP/tfs.tsv" \
     || no "the binary failed with the opt-in table"
 
-# D: the dump's columns
-cols="$( grep -v '^#' "$TMP/tf.tsv" 2>/dev/null | head -1 | cut -f7-35 | tr '\t' ',' )"
-want="$( cd "$ROOT/bench/stage2/pooled" && python3 -c 'import topfile; print( ",".join( topfile.CN ) )' )"
-if [ -n "$cols" ] && [ "$cols" = "$want" ]; then ok "D  the candidate dump names topfile.py's 29 columns in order"; else no "D  dump columns [$cols] != [$want]"; fi
+if [ "$HAVE_NP" = 1 ]; then
+    # D: the dump's columns
+    cols="$( grep -v '^#' "$TMP/tf.tsv" 2>/dev/null | head -1 | cut -f7-35 | tr '\t' ',' )"
+    want="$( cd "$ROOT/bench/stage2/pooled" && python3 -c 'import topfile; print( ",".join( topfile.CN ) )' )"
+    if [ -n "$cols" ] && [ "$cols" = "$want" ]; then ok "D  the candidate dump names topfile.py's 29 columns in order"; else no "D  dump columns [$cols] != [$want]"; fi
 
-# P / S: parity with the reference
-out="$( cd "$ROOT/bench/stage2/pooled" && python3 "$REF" gate "$TMP/s2.tsv" "$TMP/tf.tsv" "$S2TABLE" 2>&1 )"
-rc=$?
-if [ "$rc" -eq 0 ]; then ok "P  every candidate equals topfile.py ($( printf '%s\n' "$out" | tail -1 ))"; else no "P  $( printf '%s\n' "$out" | head -4 | tr '\n' ' ' )"; fi
-out="$( cd "$ROOT/bench/stage2/pooled" && python3 "$REF" gate "$TMP/s2s.tsv" "$TMP/tfs.tsv" "$S2TABLE" "$TFTABLE" 2>&1 )"
-rc=$?
-pick="$( printf '%s\n' "$out" | tail -1 | sed -n 's/.*picks position \([0-9]*\).*/\1/p' )"
-if [ "$rc" -eq 0 ] && [ -n "$pick" ]; then
-    # the answer's first row is the reference's chosen representative: row `pick` of the pass-off order
-    want1="$( sed -n "$(( pick + 1 ))p" "$TMP/off.rows" )"
-    got1="$( head -1 "$TMP/sel.rows" )"
-    if [ "$want1" = "$got1" ]; then
-        ok "S  scores equal topfile.py's int64 prediction and the answer leads with its pick (position $pick: $got1)"
+    # P / S: parity with the reference
+    out="$( cd "$ROOT/bench/stage2/pooled" && python3 "$REF" gate "$TMP/s2.tsv" "$TMP/tf.tsv" "$S2TABLE" 2>&1 )"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then ok "P  every candidate equals topfile.py ($( printf '%s\n' "$out" | tail -1 ))"; else no "P  $( printf '%s\n' "$out" | head -4 | tr '\n' ' ' )"; fi
+    out="$( cd "$ROOT/bench/stage2/pooled" && python3 "$REF" gate "$TMP/s2s.tsv" "$TMP/tfs.tsv" "$S2TABLE" "$TFTABLE" 2>&1 )"
+    rc=$?
+    pick="$( printf '%s\n' "$out" | tail -1 | sed -n 's/.*picks position \([0-9]*\).*/\1/p' )"
+    if [ "$rc" -eq 0 ] && [ -n "$pick" ]; then
+        # the answer's first row is the reference's chosen representative: row `pick` of the pass-off order
+        want1="$( sed -n "$(( pick + 1 ))p" "$TMP/off.rows" )"
+        got1="$( head -1 "$TMP/sel.rows" )"
+        if [ "$want1" = "$got1" ]; then
+            ok "S  scores equal topfile.py's int64 prediction and the answer leads with its pick (position $pick: $got1)"
+        else
+            no "S  the answer leads with $got1, the reference picks position $pick ($want1)"
+        fi
     else
-        no "S  the answer leads with $got1, the reference picks position $pick ($want1)"
+        no "S  $( printf '%s\n' "$out" | head -4 | tr '\n' ' ' )"
     fi
 else
-    no "S  $( printf '%s\n' "$out" | head -4 | tr '\n' ' ' )"
+    printf '  SKIP  D/P/S: python3 has no numpy, which topfile.py (the reference) needs; the dump columns, parity and scores were not compared\n'
 fi
 
 # V: not vacuous

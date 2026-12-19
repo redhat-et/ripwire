@@ -29,6 +29,7 @@
 
 #include "infra/Diagnostics.h"
 #include "infra/emit.h"
+#include "infra/ownedfile.h"
 
 namespace rw::taskinput
 {
@@ -95,16 +96,21 @@ inline Outcome resolve( std::string_view& forTask, const char* stdinClaimedBy )
     else
     {
         const std::string path( forTask.substr( 1 ) );
-        std::FILE*        f = std::fopen( path.c_str(), "rb" );
-        if( !VALIDATE( f != nullptr, "--for=@FILE: the named file opens" ) )
+        const rw::OwnedFile f = rw::openOwnedFile( path.c_str(), "rb" );
+        if( !VALIDATE( f.file != nullptr, "--for=@FILE: the named file opens" ) )
         {
             DISCLOSE( Diagnostics::answerRefused, "--for=@FILE exits 1 and names the file it cannot open" );
             rw::emitTo( stderr, "ripwire: --for=@{}: cannot open '{}' (a --for value that begins with @ and holds no whitespace names a file)\n",
                         path, path );
             return Outcome::Refused;
         }
-        readAll( f, s.text );
-        std::fclose( f );
+        readAll( f.file, s.text );
+        if( !VALIDATE( std::ferror( f.file ) == 0, "--for=@FILE: the named file reads to its end" ) )
+        {
+            DISCLOSE( Diagnostics::answerRefused, "--for=@FILE exits 1 when the read fails part-way, rather than ranking a truncated task" );
+            rw::emitTo( stderr, "ripwire: --for=@{}: the read of '{}' failed part-way\n", path, path );
+            return Outcome::Refused;
+        }
         s.fileSpelling = forTask;   // argv storage: lives for the process
     }
     // trailing newlines dropped, as "$(cat FILE)" drops them (only newlines; an all-newline text becomes empty)
