@@ -66,7 +66,7 @@
 ; CJS export assignment — `module.exports.NAME = fn` / `exports.NAME = fn` mints a function ON the
 ; export object (47 webpack/lib sites, 0 extracted before this round). Structurally these patterns
 ; capture EVERY `a.b = fn` / `a.b.c = fn`; the object-text scoping (exports / module.exports) lives
-; in ingest.cpp (isCjsExportTarget) because tags-pass predicates did not run before #355 — see the SCREAMING_SNAKE
+; in ingest_names.h (isCjsExportTarget) because tags-pass predicates did not run before #355 — see the SCREAMING_SNAKE
 ; precedent above. `!name`-scoped to ANONYMOUS values: a named function expression already defines
 ; its inner name, and capturing both would double the row.
 (assignment_expression
@@ -87,7 +87,7 @@
 ; carries 332 sites of; the 163 with ANONYMOUS values were invisible (the rest rode a named inner
 ; function expression, hence the same `!name` scope). The inner `object:` is unconstrained so any
 ; qualifier depth matches (`net.exports.Socket.prototype.x`); the `.prototype.` text test is the
-; ingest.cpp gate (isPrototypeMemberTarget) — instance-slot assignments (`sock.onclose = fn`,
+; ingest_names.h gate (isPrototypeMemberTarget) — instance-slot assignments (`sock.onclose = fn`,
 ; `this.state.h = fn`) share the shape and must stay out.
 (assignment_expression
   left: (member_expression

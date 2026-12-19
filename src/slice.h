@@ -488,7 +488,7 @@ inline bool sliceIsField( TSNode p, NodeField field, TSNode n ) noexcept
 }
 
 // n lies WITHIN the field child's byte span — the containment arm, for pattern-shaped fields (Rust
-// `mut x`, Python tuples). ingest.cpp's spanContains is .cpp-private, so the range compare lives inline
+// `mut x`, Python tuples). ingest_sidecap.h's spanContains is TU-private, so the range compare lives inline
 // here rather than growing an export for two comparisons.
 inline bool sliceInField( TSNode p, NodeField field, TSNode n ) noexcept
 {

@@ -6286,7 +6286,7 @@ inline std::optional<std::string> readQSnapBlob( const std::string& path )
 
 // ─── Phase-M concurrency seam ───────────────────────────────────────────────────────────────────────
 //
-// ingest() writes PROCESS-GLOBAL caches (ingest.cpp: compiledQueryCache / queryFor's static table) that are
+// ingest() writes PROCESS-GLOBAL caches (ingest_crawl.h: compiledQueryCache / queryFor's static table) that are
 // single-writer BY DESIGN — populated single-threaded, then read lock-free by the parse pool. The long-lived
 // MCP server's Phase-M qsnap PREFETCH worker is the first source of a CONCURRENT ingest: a background
 // HEAD-snapshot warm that can overlap a request thread's own ingest (a getIndex rebuild, or a lazy

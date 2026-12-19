@@ -83,8 +83,8 @@ namespace mcpdetail
     // nanosecond mtime out of a filled stat_t, saturating past 2262 (infra/statclock.h) where the plain product
     // overflowed. os::st_mtim reads the sub-second field under whichever name the platform gives it (st_mtimespec
     // on Darwin/BSD, st_mtim on Linux, a whole-second fallback elsewhere), so no platform switch is needed here.
-    // Same arithmetic as ingest.cpp's statSizeTimes; kept local rather than shared because that one lives in a
-    // .cpp and hoisting it would move ingest internals into a header for two call sites.
+    // Same arithmetic as ingest_crawl.h's statSizeTimes; kept local rather than shared because that section
+    // header is includable only from the ingest TU, and pulling it in for two call sites is not worth the coupling.
     inline long long mtimeNsOf( const os::stat_t& st ) noexcept
     {
         return saturatingNanoseconds( os::st_mtim( st ) );
@@ -125,7 +125,7 @@ namespace mcpdetail
     }
 
     // ALL directories under root (root itself included) → their mtimes, pruning the same noise/vendor/build
-    // subtrees the ingest crawl prunes (mirrors kSkipDirs in ingest.cpp collectSources — keep in sync).
+    // subtrees the ingest crawl prunes (mirrors kCrawlSkipDirs, applied by ingest_crawl.h collectSources — keep in sync).
     // This is the staleness watch-list: tracking every dir (not just parents of INGESTED files) means adding
     // the first source file to a previously file-less directory is detected — creating the file bumps its
     // own dir's mtime, and creating a brand-new subdir bumps its (already-tracked) parent's mtime, so every
