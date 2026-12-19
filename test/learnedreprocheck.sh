@@ -127,7 +127,7 @@ import ast, json, os, sys
 d, ev, ltr = sys.argv[1:4]
 sys.path.insert( 0, ltr ); import lbscore
 lbscore.ROWS = os.path.join( d, "rows.json" )
-# compare.py's score() calls bench/learned/benchkit.py gold_lists by name (its own import), so the extracted functions get it too; the gold
+# score() in compare.py calls bench/learned/benchkit.py gold_lists by name (its own import), so the extracted functions get it too; the gold
 # canon is then one copy for both scorers, and this arm still compares everything score() builds from it
 ns = { "row_by": { r["instance_id"]: r for r in json.load( open( os.path.join( d, "rows.json" ) ) ) }, "gold_lists": lbscore.gold_lists }
 for node in ast.parse( open( os.path.join( ev, "compare.py" ) ).read() ).body:
