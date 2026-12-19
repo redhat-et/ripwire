@@ -1805,6 +1805,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "documented", "documented=N: functions with a doc comment, measured (the rows); a FLOOR when unreadable_files= shows", false, "comment_coherence", MapHeaderRead::No, {}, "comment-coherence" },
     { "no_comment", "no_comment=N: eligible symbols with no measurable comment; UNAVAILABLE, never scored as zero", false, "comment_coherence", MapHeaderRead::No, {}, "comment-coherence" },
     { "unreadable_files", "unreadable_files=N: indexed files this pass could not read; their functions are absent", false, "comment_coherence", MapHeaderRead::No, {}, "comment-coherence" },
+    { "decorator_cut", "decorator_cut=N: functions whose attribute run passed the scan limit; doc not looked for, in no count", false, "comment_coherence", MapHeaderRead::No, {}, "comment-coherence" },
     { "words", "words=/restate=: comment word count (c_coeff= denominator, stopwords kept) / words matching a name word", true, "fn", MapHeaderRead::No, {}, "comment-coherence" },   // also defines restate=
     { "c_terms", "c_terms=/i_terms=/shared=: comment term set / identifiers the body uses / overlap; cic= shared over union", true, "fn", MapHeaderRead::No, {}, "comment-coherence" },   // also defines i_terms= shared=
     // help-task: src/main.cpp runHelpTask (+ src/taskroute.h classifyRoutes)
