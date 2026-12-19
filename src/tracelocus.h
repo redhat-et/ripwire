@@ -1499,7 +1499,7 @@ inline FromTraceResult fromTraceBundleText( const IngestResult& ing, const Graph
             // verbatim, as a comment right after the block they define: this lens's header is priced before the section
             // renders, so the reading rides the section (the delivered-document ladder below charges it). Absent when the
             // tag carries neither case.
-            if( const std::string cutNotes = sigsCutLegendNotes( sigsCut.isCapped, sigsCut.shown, sigsCut.total, sigsCut.docsDropped );
+            if( const std::string cutNotes = sigsCutLegendNotesOf( sigsCut );
                 !cutNotes.empty() )
             {
                 rw::emitTo( m, "<!--{} -->", cutNotes );

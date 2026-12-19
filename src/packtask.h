@@ -2962,7 +2962,7 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
                 + ( tailCapped ? ( tailNextDropped ? " (capped; next= dropped: the task echo did not fit the bytes left)" : " (capped; next= on the tail)" ) : "" );
     }
     report += packTaskClassLedger( cls );
-    // cut-fix lane A: the <sigs> tag's cut readings, the --for twin's clauses verbatim (serialize.h sigsCutLegendNotes),
+    // cut-fix lane A: the <sigs> tag's cut readings, the --for twin's clauses verbatim (serialize.h sigsCutLegendNotesOf),
     // present only when the tag carries the case; absorbed by kPackTaskHeaderReserve like the ledger around them.
     report += rw::sigsCutReportLegend( head.cut );   // PB1: every reading the --for head's tag can carry (files_first=, docs_after_code=, next=…)
     // A2 (survey card, 2026-09-03) — the pack-task twin of --for's dropped_positive= root fact: how many

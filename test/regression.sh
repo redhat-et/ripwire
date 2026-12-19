@@ -509,6 +509,7 @@ for _g in \
     dispatchordercheck \
     dispatchownercachecheck \
     dmmcheck \
+    doc1031check \
     docanchorcheck \
     docdemotecheck \
     docdemotefpcheck \
