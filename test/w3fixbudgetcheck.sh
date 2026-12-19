@@ -527,6 +527,17 @@ done
 # --pack-task only, deliberately. It is M1's subject: it charged the attribute and not the echo. --for was
 # MEASURED to charge its whole header exactly (a +1800 B header buys a -1765 B sigs trim at --token-budget=4000),
 # so there is no undercharge there to detect, and its ceiling behaviour is what arm 3 covers.
+# The payload is the CONTENT after the header: every <!-- … --> is left out. The disclosure notes after the header say which
+# passes ran ("[learned rerank: …]", "[stage 2: …]"), and those are per task: on this fixture stage 2 runs for the 900-char task
+# and not for "shape the bundle", so counting them compared ~330 B of notes against content. Measured 2026-12-19 on #1071:
+# with them counted, Linux failed budget=1200 (1418 -> 1495 B) while macOS passed (1745 -> 1495), the only difference being the
+# temp root's length in the header (26 vs 73 chars) moving the section quotas; content alone is 1259 -> 1016 (Linux) and
+# 1390 -> 1016 (macOS), smaller on both, which is the property this arm asks about.
+pay(){ python3 -c "
+import re, sys
+d = open( sys.argv[1], 'rb' ).read()
+i = d.find( b'-->' )
+print( len( re.sub( rb'<!--.*?-->', b'', d[ i + 3: ] if i >= 0 else d, flags=re.S ) ) )" "$1"; }
 for V in pack-task; do
     SEEN=0
     BAD=0
@@ -538,10 +549,10 @@ for V in pack-task; do
         # BINDING = the short task's own header already discloses a cut. Without that, this budget proves
         # nothing: an uncapped bundle has no payload to repay the header's growth from.
         hdr "$TMP/p.s" | grep -qE 'ranking: capped|kept [0-9]+ of|omitted \(budget\)' || continue
-        PS=$(( $( wc -c < "$TMP/p.s" | tr -d ' ' ) - $( hdr "$TMP/p.s" | wc -c | tr -d ' ' ) ))
-        PL=$(( $( wc -c < "$TMP/p.l" | tr -d ' ' ) - $( hdr "$TMP/p.l" | wc -c | tr -d ' ' ) ))
+        PS="$( pay "$TMP/p.s" )"
+        PL="$( pay "$TMP/p.l" )"
         SEEN=$(( SEEN + 1 ))
-        [ "$PL" -le "$PS" ] || { BAD=$(( BAD + 1 )); echo "    --$V budget=$B: payload GREW with the task ($PS -> $PL B)"; }
+        [ "$PL" -le "$PS" ] || { BAD=$(( BAD + 1 )); echo "    --$V budget=$B: content after the header GREW with the task ($PS -> $PL B, notes left out)"; }
     done
     if [ "$SEEN" = "0" ]; then
         no "--$V: no binding budget found in 1200..2000 — the charge arm proved nothing (fixture drifted)"

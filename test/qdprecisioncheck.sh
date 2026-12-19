@@ -236,6 +236,25 @@ javarepo()
     jctl nodes edges >"$R/src/GraphController.java"; commit "$R" base || return 1
     jctl nodes edges flows >"$R/src/GraphController.java"; commit "$R" head
 }
+# csrepo <name>: C# [HttpGet] controller methods, a note after each attribute (#1031: decoratorrun.h's classifier reads past it)
+csctl()
+{
+    local k
+    printf 'public class GraphController {\n    GraphService service;\n\n'
+    for k in "$@"; do
+        printf '    [HttpGet("/%s")] // served to agents\n    public string %sRoute(string query, int limit, string kind, string root) {\n' "$k" "$k"
+        printf '        return service.%s(query, limit, kind, root, "standard");\n    }\n\n' "$k"
+    done
+    printf '}\n'
+}
+csrepo()
+{
+    local R="$TMP/$1" k
+    mkgit "$R" && mkdir -p "$R/src" || return 1
+    { printf 'public class GraphService {\n'; for k in nodes edges flows; do printf '    public string %s(string query, int limit, string kind, string root, string detail) { return query + limit + kind + root + detail; }\n' "$k"; done; printf '}\n'; } >"$R/src/GraphService.cs"
+    csctl nodes edges >"$R/src/GraphController.cs"; commit "$R" base || return 1
+    csctl nodes edges flows >"$R/src/GraphController.cs"; commit "$R" head
+}
 # cpprepo <name>: Unreal-style UFUNCTION forwarders into an in-repo implementation
 cctl()
 {
@@ -289,6 +308,8 @@ javarepo wp_java || { echo "git fixture setup failed"; exit 2; }
 fwdminor "(WP) Java @GetMapping controller methods" "$( dup wp_java )"
 cpprepo wp_cpp || { echo "git fixture setup failed"; exit 2; }
 fwdminor "(WP) C++ UFUNCTION() registration-macro forwarders" "$( dup wp_cpp )"
+csrepo wp_cs || { echo "git fixture setup failed"; exit 2; }
+fwdminor "(WP) C# [HttpGet] controller methods, a note after the attribute" "$( dup wp_cs )"
 
 echo "── (WN) negatives: still gating"
 pyrepo wn1 dec query_graph,query_graph,query_graph || { echo "git fixture setup failed"; exit 2; }
@@ -316,7 +337,7 @@ case "$FULL1" in
 esac
 
 echo "── (C) premise count"
-want=$(( $( echo $VLANGS | wc -w ) + 1 + 1 + 5 + 6 ))
+want=$(( $( echo $VLANGS | wc -w ) + 1 + 1 + 6 + 6 ))
 if [ "$seen" -eq "$want" ]; then ok "(C) all $want arms found their rows"; else no "(C) $seen of $want arms found their rows"; fi
 
 echo

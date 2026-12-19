@@ -332,6 +332,15 @@ Discloses: `dc_capped`
 | `kDeclinedSiteCandCap` | `8` | — | cand= entries per row on --legend=full; cand_more= counts the rest |
 | `kDeclinedSiteCap` | `16` | — | <dc> rows per answer by default; --limit=N raises it (dc_next= does) |
 
+### `src/decoratorrun.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxDecoratorLineBytes` | `512` | — | a longer line ends the run: a minified line is never scanned |
+| `kMaxDecoratorLines` | `64` | — | a decorator longer than this is not read past |
+
 ### `src/defattrib.h`
 
 Discloses: **none**
