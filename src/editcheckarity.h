@@ -37,7 +37,7 @@
 // past the count ingest took (a Go `f( g() )` with a multi-value g, a C/C++ ALL-CAPS macro argument) and some overload takes
 // more arguments than it passes: it is then not flagged.
 // RESIDUAL, stated: Go's indexed params counts a method's RECEIVER list (ingest_metrics.h countParams takes the first
-// parameter list), so a Go method's list is cross-checked on its receiver alone.
+// parameter list outside any type-parameter list), so a Go method's list is cross-checked on its receiver alone.
 
 #include "model.h"
 #include "langfacts.h"          // langFacts(l).arityReader: which reader below a language takes
