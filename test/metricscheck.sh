@@ -272,9 +272,14 @@ func Mixed(a, b int, c string) int { return a + b + len(c) }
 func Unnamed(int, string) int { return 0 }
 func Variadic(xs ...int) int { return len(xs) }
 func VariadicMixed(a int, xs ...int) int { return a + len(xs) }
+func GenericPlain[T any](a, b int) int { return a + b }
+func GenericConstrained[T interface{ M(a, b int) int }](x int) int { return x }
+func GenericGrouped[T interface{ M(a, b int) int }](x, y, z int) int { return x + y + z }
+type S struct{}
+func (s S) Method(a, b int) int { return a + b }
 EOF
 GOMAP="$( cd "$GO" && "$BIN" . --no-cache --metrics 2>/dev/null )"
-gorow(){ printf '%s' "$GOMAP" | sed 's/<s /\n<s /g' | grep -E "^<s t=\"fn\" n=\"$1\" " | head -1; }
+gorow(){ printf '%s' "$GOMAP" | sed 's/<s /\n<s /g' | grep -E "^<s t=\"(fn|method)\" n=\"$1\" " | head -1; }
 goparams(){ # name want
     local line; line="$( gorow "$1" )"
     if [ -n "$line" ] && printf '%s' "$line" | grep -q " params=\"$2\""; then ok "go-params: $1 params=$2"
@@ -282,6 +287,30 @@ goparams(){ # name want
 }
 goparams Grouped 2; goparams Split 2; goparams Mixed 3
 goparams Unnamed 2; goparams Variadic 1; goparams VariadicMixed 2
+# A generic constraint's method list is not the function's own: the pre-order search reached
+# M(a, b int) inside the type_parameter_list first and read GenericConstrained as params=2 for 1
+# (GenericGrouped as 2 for 3). GenericPlain is the control with no constraint list to trip on, and
+# Method pins the receiver policy: a Go method's indexed count still reads its receiver list.
+goparams GenericPlain 2; goparams GenericConstrained 1; goparams GenericGrouped 3
+goparams Method 1
+# The same pre-order trap in the other grammars spelling the container type_parameters: a TS constraint
+# holding a function type and a Rust Fn bound each read params=2 for 1 before the skip.
+GEN="$TMP/genparams"; mkdir -p "$GEN"
+cat >"$GEN/a.ts" <<'EOF'
+export function tsPick<T extends (a: number, b: number) => number>(x: number): number { return x; }
+export function tsPlain<T>(a: number, b: number): number { return a + b; }
+EOF
+cat >"$GEN/a.rs" <<'EOF'
+pub fn rs_pick<T: Fn(i32, i32) -> i32>(x: i32) -> i32 { x }
+pub fn rs_plain<T>(a: i32, b: i32) -> i32 { a + b }
+EOF
+GENMAP="$( cd "$GEN" && "$BIN" . --no-cache --metrics 2>/dev/null )"
+genparams(){ # name want
+    local line; line="$( printf '%s' "$GENMAP" | sed 's/<s /\n<s /g' | grep -E "^<s t=\"(fn|method)\" n=\"$1\" " | head -1 )"
+    if [ -n "$line" ] && printf '%s' "$line" | grep -q " params=\"$2\""; then ok "gen-params: $1 params=$2"
+    else no "gen-params: $1 expected params=$2 — got: ${line:-<no row>}"; fi
+}
+genparams tsPick 1; genparams tsPlain 2; genparams rs_pick 1; genparams rs_plain 2
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit "$fail"
