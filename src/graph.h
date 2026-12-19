@@ -1995,10 +1995,17 @@ private:
 };
 
 // The decl/def collapse FAMILY of a language (collapseDeclarationsOfName below): a definition evicts a declaration only
-// inside its own family. Kotlin is 1, Ruby is 2, and every other language shares 0.
-inline constexpr std::size_t kCollapseFamilies = 3u;
+// inside its own family. Kotlin is 1, Ruby is 2, SystemVerilog is 3 (only a build with the optional grammar has that
+// language; family 3 is then simply never used), and every other language shares 0.
+inline constexpr std::size_t kCollapseFamilies = 4u;
 inline std::size_t collapseFamilyOf( Lang lang ) noexcept
 {
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    if( lang == Lang::SystemVerilog )
+    {
+        return 3u;
+    }
+#endif
     return lang == Lang::Kotlin ? 1u : lang == Lang::Ruby ? 2u : 0u;
 }
 
@@ -2023,6 +2030,9 @@ inline std::size_t collapseFamilyOf( Lang lang ) noexcept
 //     a same-named C declaration — a C extension's header — and the C call read unresolved. In its own family a Ruby
 //     symbol evicts nothing and is never evicted. A tree without a .rb file collapses byte-identically.
 //     Gate: test/rubybarecallcheck.sh ("Ruby has no declarations").
+//     SystemVerilog (optional grammar) likewise: its function or task body is never another language's prototype body, and
+//     in the shared family a bodied SV `function int step` evicted a C `int step( int );` and the C call lost its only
+//     target (CodeRabbit #1075). Gate: test/svcheck.sh (ON arm, "a C prototype survives a same-named SV function").
 // One pass marks which keys hold a definition and one keeps — O(K) per name, where the per-root version it replaces
 // rescanned the name's ids once per declaration. `ids` keeps its order, and is untouched when nothing is evicted.
 inline void collapseDeclarationsOfName( const IngestResult& ing, bool multiRoot, rw::SmallVec<NodeId, 2>& ids )

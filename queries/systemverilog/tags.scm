@@ -13,7 +13,8 @@
 ; languages.
 ;
 ; NOT captured, a disclosed STEP 1 floor: class constructors (`function new()`, no name node), extern prototypes
-; (`extern function`, `pure virtual`), DPI imports/exports, checker/UDP/primitive instantiations, `bind`, parameters, nets,
+; (`extern function`, `pure virtual`), DPI imports/exports, checker/UDP/primitive instantiations, `bind` (its instantiation
+; matches the patterns below but is dropped at capture: ingest_names.h instantiationIsBindDirective), parameters, nets,
 ; variables, typedefs, enum members, covergroups, properties/sequences, generate-block labels, system tasks ($display), and
 ; macros (`define/`MACRO). `import pkg::*;` and `include are not file edges (DepDialect::None), so coupling verbs say
 ; no_file_edges=. Escaped identifiers (\a+b ) are not captured.

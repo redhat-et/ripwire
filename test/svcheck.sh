@@ -185,6 +185,40 @@ print("  PASS  --for answers over SV symbols")
 PY
 then :; else fail=1; fi
 
+# (5) CodeRabbit #1075, each arm red on the build before its fix (temp fixtures, so test/svfix's counts stay put):
+#   (5a) a bodied SV `function int step` must not evict a same-named C prototype: the C call keeps its only target
+#        (graph.h collapseFamilyOf gives SystemVerilog its own family);
+#   (5b) `bind target monitor mon();` instantiates monitor inside `target`, so the module holding the directive gains no
+#        edge to `monitor` (ingest_names.h instantiationIsBindDirective) — while an ordinary instantiation still does;
+#   (5c) a nested out-of-body method `function void Outer::Inner::m()` is Inner's, like the in-class one (the LAST class
+#        segment, ingest_names.h svOutOfBodyClassName), and `pkg::Cls::n` stays Cls's.
+CR="$TMP/cr"; mkdir -p "$CR/c" "$CR/rtl"
+printf 'int step( int x );\n' >"$CR/c/api.h"
+printf '#include "api.h"\nint drive( int y ) { return step( y ) + 1; }\n' >"$CR/c/main.c"
+printf 'module m_step;\n  function int step( int x );\n    return x + 1;\n  endfunction\nendmodule\n' >"$CR/rtl/step.sv"
+printf 'module monitor; endmodule\nmodule target; endmodule\nmodule binder;\n  bind target monitor mon();\nendmodule\nmodule plain;\n  monitor u_mon();\nendmodule\n' >"$CR/rtl/bind.sv"
+printf 'package pkg;\n  class Cls;\n    extern function void n();\n  endclass\nendpackage\nclass Outer;\n  class Inner;\n    extern function void m();\n  endclass\nendclass\nfunction void Outer::Inner::m();\nendfunction\nfunction void pkg::Cls::n();\nendfunction\n' >"$CR/rtl/nested.sv"
+"$BIN" "$CR" --no-cache --callees=drive >"$TMP/cr_callees.xml" 2>/dev/null
+"$BIN" "$CR" --no-cache --callers=monitor >"$TMP/cr_callers.xml" 2>/dev/null
+"$BIN" "$CR" --no-cache >"$TMP/cr_map.xml" 2>/dev/null
+python3 - "$TMP" <<'PY' || fail=1
+import sys, xml.etree.ElementTree as ET
+t = sys.argv[1]
+def ok(m): print("  PASS  " + m)
+def no(m): print("  FAIL  " + m); global bad; bad = 1
+bad = 0
+callees = ET.parse(f"{t}/cr_callees.xml").getroot()
+names = {s.get("n") for s in callees.iter("s")}
+(ok if "step" in names else no)(f"(5a) the C call drive -> step keeps its C prototype target beside a same-named SV function (callees: {sorted(n for n in names if n)})")
+callers = ET.parse(f"{t}/cr_callers.xml").getroot()
+cs = {s.get("n") for s in callers.iter("s") if s.get("n")}
+(ok if "plain" in cs and "binder" not in cs else no)(f"(5b) --callers=monitor names the ordinary instantiation (plain) and not the bind directive's module (binder): {sorted(cs)}")
+mp = ET.parse(f"{t}/cr_map.xml").getroot()
+sc = {(s.get("n"), s.get("sc") or "") for s in mp.iter("s") if s.get("n") in ("m", "n")}
+(ok if ("m", "Inner") in sc and ("n", "Cls") in sc else no)(f"(5c) out-of-body methods take the LAST class segment: Outer::Inner::m -> Inner, pkg::Cls::n -> Cls: {sorted(sc)}")
+sys.exit(bad)
+PY
+
 "$BIN" "$FIX" --no-cache >"$TMP/again.xml" 2>/dev/null
 "$BIN" "$FIX" --cache="$TMP/cache" >"$TMP/cold.xml" 2>/dev/null
 "$BIN" "$FIX" --cache="$TMP/cache" >"$TMP/warm.xml" 2>/dev/null

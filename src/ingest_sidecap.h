@@ -3374,7 +3374,8 @@ inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks,
     // instance; the rest go on to the plain reference arm below as the call `X()`.
     if( ( lang == Lang::Cpp && isCppCastKeyword( m.name.text ) )
         || ( ( lang == Lang::TypeScript || lang == Lang::JavaScript ) && isJsxIntrinsicTagIdentifier( m.roleNode, m.name.node, m.name.text ) )
-        || ( m.refCap == "reference.import" && usingDeclarationIsDirective( m.roleNode ) ) || isUnboundRaiseCapture( file, m ) )
+        || ( m.refCap == "reference.import" && usingDeclarationIsDirective( m.roleNode ) ) || isUnboundRaiseCapture( file, m )
+        || ( m.refCap == "reference.call" && instantiationIsBindDirective( m.roleNode ) ) )
     {
         return CaptureFate::Drop;
     }

@@ -142,6 +142,17 @@ inline bool usingDeclarationIsDirective( TSNode n ) noexcept
     return !ts_node_is_null( firstChildOfType( n, "namespace" ) ) || !ts_node_is_null( firstChildOfType( n, "enum" ) );
 }
 
+// SystemVerilog `bind target_scope monitor inst( ... );` (CodeRabbit #1075): the bind directive instantiates `monitor`
+// INSIDE `target_scope`, not inside the module whose text holds the directive, so the generic instantiation capture
+// would hand the directive's enclosing module a call edge it does not have. TRUE when the captured instantiation node's
+// parent is a `bind_directive`; the edge is a stated STEP 1 floor (queries/systemverilog/tags.scm). Only the
+// SystemVerilog grammar has that node kind, so no language test is needed.
+inline bool instantiationIsBindDirective( TSNode n ) noexcept
+{
+    const TSNode p = ts_node_is_null( n ) ? TSNode{} : ts_node_parent( n );
+    return !ts_node_is_null( p ) && std::strcmp( ts_node_type( p ), "bind_directive" ) == 0;
+}
+
 // Start index of `text`'s trailing C++ OPERATOR NAME (`operator>`, `operator<<`, `operator()`, `operator bool`),
 // or npos when the name is a plain identifier. This must be consulted BEFORE any angle-depth scanning.
 //
@@ -1912,7 +1923,9 @@ inline TSNode svScopeOwnerName( TSNode p )
 }
 
 // SystemVerilog: the class name of an out-of-body method (`function void Base::m();`: a class_scope beside the name in its
-// function / task body declaration `head`), or null for any other head.
+// function / task body declaration `head`), or null for any other head. The grammar lays a qualified scope out FLAT, every
+// segment a direct simple_identifier child of class_type (`Outer::Inner::m` -> Outer, Inner; `pkg::Cls::m` -> pkg, Cls), so
+// the class that owns the method is the LAST one: the same scope an in-class method of Inner (or Cls) is given.
 inline TSNode svOutOfBodyClassName( TSNode head )
 {
     if( ts_node_is_null( head ) || !( kindIs( ts_node_type( head ), "function_body_declaration" ) || kindIs( ts_node_type( head ), "task_body_declaration" ) ) )
@@ -1921,7 +1934,20 @@ inline TSNode svOutOfBodyClassName( TSNode head )
     }
     const TSNode classScope = firstChildOfKind( head, /*namedOnly=*/true, { "class_scope" } );
     const TSNode classType  = ts_node_is_null( classScope ) ? TSNode{} : firstChildOfKind( classScope, /*namedOnly=*/true, { "class_type" } );
-    return ts_node_is_null( classType ) ? TSNode{} : firstChildOfKind( classType, /*namedOnly=*/true, { "simple_identifier" } );
+    TSNode       last {};
+    if( !ts_node_is_null( classType ) )
+    {
+        ChildCursor cursor( classType );
+        forEachChild( classType, cursor.cur, [ & ]( TSNode child )
+        {
+            if( kindIs( ts_node_type( child ), "simple_identifier" ) )
+            {
+                last = child;
+            }
+            return true;
+        } );
+    }
+    return last;
 }
 
 // SystemVerilog: a definition's scope. An out-of-body method (`function void Base::m(); … endfunction`, a class_scope beside
