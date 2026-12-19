@@ -6699,11 +6699,10 @@ run makes 0 or 2 by design (`--quality-delta` gating): the status really is unre
 `|| exit 1`, so those rows are real and dearer to fix. The runs the 2,360 judgments behind those sites read are the binary itself (1,121) and proven wrappers of it (1,323: `run`, `rw`, `route`, `mcp_text` and the like).
 
 **Recall.** The three CodeRabbit findings #876 cites (#808 `test/shellnestcheck.sh:82`, #819 `test/cachesplitcheck.sh:126`, #825
-`test/recordfirstcheck.sh:75`, each read at its reviewed commit) are **not found**: 0 of 3, and 0 rows on their fix commits. All three keep
+`test/recordfirstcheck.sh:75`, each read at its reviewed commit) were **not found** by the capture rule: 0 of 3, and 0 rows on their fix commits. All three keep
 the run's output in a FILE (`cmd >"$out" 2>"$out.err"`, then a `grep`, `cmp` or `[ -s ]` on the file) and none is an `x=$( cmd )` capture, which is
-the shape the issue specifies and this facet reads. The same defect through a redirected file, a pipe straight into the arm or an
-inline `$( )` in the test is a stated floor, not a verdict; reading a redirected file means following a run through a function
-whose status is its caller's (`run(){ ( cd "$1" && "$BIN" . >"$2" ); }`), which the capture rule does not do. The fixtures in
+the shape the issue specifies and this facet reads. A pipe straight into the arm and an inline `$( )` run in the test are stated floors, not a
+verdict. The file form is read since 2026-12-19 (File evidence, below, which also says what it finds of these three). The fixtures in
 `test/defectshapecheck.sh` 4h pin the capture shapes (28 positives, 37 twin-checked negatives, the fix and the ack).
 
 **Added-line rule (2026-12-19, #1036 review round 2).** CodeRabbit's finding on `printf '%s\n' "$OUT" | grep -q '^'`: the row fired on a judgment
@@ -6733,10 +6732,97 @@ crashed run's partial answer. The 281 rows round 1 screened by regex only were n
 *Floors of the rule (each keeps today's row, which over-reports where the producer's line really is there):* a pattern
 outside the eight spellings (`'^[^x]*$'`, `'x*'`, `'\(\)'` also match every line); `-ePATTERN` glued, `--regexp=`, `-qe^`; a here-string
 (`grep -q '^' <<<"$x"` adds a newline as well; the rule reads `printf` and `echo` only); `sort`, `uniq`, `rev` and `tee` between the producer and
-the grep (they keep the line, the rule does not carry it); a file the line was written to. Floors that give no row (unchanged): `printf` formats
+the grep (they keep the line, the rule does not carry it); a file the line was written to (carried since the file-evidence rule, below). Floors that give no row (unchanged): `printf` formats
 other than `%s`, `%s\n`, `%s\n\n`, `%b` (`%b\n`, `"%s %s\n"`), a literal argument beside the capture (`printf '%s\n' "$x" y`), `echo -en` / `-E`,
 and `case "$(echo "$x")" in` / `case "$(printf ...)" in` (an inline capture in the case subject is not an `x=$( )` capture). The cost of the one
 extra check per grep was not re-measured.
+
+**File evidence (2026-12-19, #1036 follow-up, item 5).** #1036's own body: the three CodeRabbit cases use file redirection, "0 of 3 are found". The
+shape: a test sends the run's stdout to a FILE (`"$BIN" … >"$out" 2>"$out.err"`, or through a function whose writer targets the file), reads
+the run's status nowhere, and a later judgment reads the FILE for text (`grep -q LITERAL "$out"`, `cmp` / `diff` against a golden, a `case` or `[ = ]`
+over `$( cat "$out" )`). Two things stopped the walk, both in `src/defectshape.h`:
+
+1. **The leaf test.** `provFile` already followed a file to its last writer, so the arm's text did reach the run. `statusUnread` then refused the
+   leaf: it had to pass `unreadCapture`, which wants the run to be a command inside the `$( )` of an assignment-only host. A redirected run is no such
+   host, so every file route died at the leaf. Decision: extend the walk, not judge the site. While `statusUnread` runs, `provFile` records the leaves
+   it returns (`fileLeaves_`), and a recorded leaf passes when its status is dropped (`statusDropped`: the matcher says Unchecked, and not an `rc=$?`
+   taken and never compared, unread-rc's site) and it is a command under test or a call standing for one. The capture route and its leaf test are
+   untouched, so every pre-existing row keeps its test.
+2. **The `Fn` verdict.** In `run(){ ( cd "$1" && "$BIN" . >"$2" ); }` the run is the function's last command, so the matcher says `Fn` (its status
+   is `run`'s). The capture rule already stands such a run for its CALL (`throughCall`), but only when the call is itself a run, and a function whose
+   run sends stdout to a file is never a proven wrapper (`proveRunWrappers` skips a redirected run), so the call is no run and the inner `Fn` leaf
+   stayed, which `unreadCapture` refuses. In file-evidence mode `throughCall` stands any run the matcher calls under test for its call, and the
+   call's own status decides: `run … || exit 1` makes the text unknown (no row); an Unchecked call is the leaf (row); a call that is the last command
+   of an outer function is `Fn` again (floor, no row). Pinned both ways.
+
+**Compose ruling.** The added line goes through the file: `printf '%s\n' "$x" >"$out"` puts the producer's newline in the file, so
+`grep -q '^' "$out"` (or `<"$out"`, `cat "$out" | grep -q '^'`) claims nothing about `$x`, the same vacuous class as round 2: no row. It is carried
+by the walk (`addsLine` of the writer's text), kept through `cat` and a plain-count `head` / `tail`, dropped by `sed`, `tail -n +2`, `sort` and
+the rest, and zeroed when the writer is right of `&&` / `||` (it may not run). The match-any-line grep now also reads a FILE operand (`grepPattern`
+hands back the operands after the pattern) and a `<` redirect. On the pre-change binary the compose arms print a row on 6 of 6 spellings
+(`^`, `^` through `<`, `echo`, `.*`, `-e '^'`, `printf --`): that is the same false positive as round 2, through a file. A real claim keeps its row
+(a literal, `-F`, `-x`, `printf '%s'`, `echo -n`, `sed 1d`, `tail -n +2`).
+
+**cmp / diff against a golden.** In status-unread's reading one file empty under the failure set and the other not is a comparison that FAILS, which
+is the presence arm; both empty is the parity vacuous-assert names (no row from this facet), and `/dev/null` on either side is a claim of emptiness
+(not judged). The other file is taken to hold text: a golden with no writer in the script, or the file of a run whose status is read. A golden that
+is itself empty is a floor (the row prints where none is right). The same reading covers a determinism `cmp` of two runs: the second run's crash
+after the same bytes passes it, which is real by the legend and the weakest class in the sample below.
+
+**Floors (each pinned silent beside a firing twin, so today's rows and silences stay):** a `>>` append (the file holds more than the last
+writer's text); a redirect on a COMPOUND, `( cd d && "$BIN" ) >"$out"` or `{ …; } >"$out"` (the matcher's verdicts are the commands inside, so a
+`|| exit`, an `if` or an `rc=$?` after the redirect read as unread: an earlier draft of the rule printed a row for `editroundtripcheck.sh:282`, which is
+exactly that shape and is silent now; the redirect on the command INSIDE the subshell is followed); a run put in the background, `… >"$out" &` (its
+status is `wait`'s, which the matcher does not follow: an earlier draft printed `evictioncheck.sh:180`, silent now); a copy (`cp "$out" "$warm"` is no writer); a helper that compares its own
+parameters (`same(){ cmp -s "$1" "$2"; }`, #825's shape); the stderr file (`2>"$out.err"`); a writer in a function called from another function;
+a target spelled through a different loop variable than its writer's (#808's shape). An inline `$( "$BIN" … )` run and a pipe straight from the
+run into the arm keep the capture rule, unchanged. A text derived from the file, `x="$( cat "$out" )"`, `sed … "$out" >"$out.head"`, an inline
+`[ "$( cat "$out" )" = LIT ]`, `cat "$out" | grep -q`, reaches the same writer and fires (a `case "$( cat "$out" )" in` does not: the case subject is
+not read, a floor of the capture rule too).
+
+*Floors that print a row where none is right (not pinned, found by probe, 2026-12-19; the third by the PM's probe after hand-back).* Three shapes. (1) A `cmp` / `diff` against a golden that the script
+itself writes EMPTY (`: >"$gold"`, `printf '' >"$gold"`, a `touch "$gold"`): the arm then asserts the run printed nothing, which is no claim about text a
+crash could fake, and the rule takes any golden it cannot show empty to hold text (a `Prov` carries no literal text, so a known-empty writer is not told
+from a heredoc one). The row prints; the pre-change binary printed none. Fixing it means a known-empty notion in `Prov`: left. (2) `case $? in 0) ;; *) no … ;;
+esac` straight after the run: the exit-status matcher does not read a `case $?`, so the run counts as unread. This is the matcher's floor, not this rule's:
+the capture form `x="$( cmd )"; case $? in …` prints the same row on the pre-change binary. (3) A backgrounded run whose `&` a trailing comment hides
+(`cmd >"$out" & # note`): the statement-end scan reads the line's last word, the comment's, misses the marker, and the row prints — the background
+silence floor above does not hold there. The fix is a lexer-aware statement end: left.
+
+*Red first.* `test/defectshapecheck.sh` §4h2 models the three cases' shapes (`cr_a_grep`: the redirect and a literal grep; `cr_b_cmp`: the redirect and a
+`cmp` against a golden; `cr_c_fn`: the function writer) and 25 more positives and 39 negatives. On the pre-change binary (`0.7.1-dev.11+g3311f949a`,
+saved as `printf-fileev-pre-binary`): **0 of the 3 case shapes print a row**, 21 of the 28 positives print none (the other 7 reach the run through a
+capture that the printf wrote to a file), and 6 of the 6 compose negatives print the false row; only 2 of the 39 negative pairs have a firing twin
+there. On the changed binary: 28 of 28 positives fire, 39 of 39 negatives are silent beside a firing twin, the fix (`|| exit 1` on the write) quiets
+the row and only that row, and the whole gate passes (712 checks).
+
+*What the real reviewed commits show.* The three cases were also run as they were at their reviewed commits (`91380ed43^`, `166cf5580^`,
+`91d0c5241^`; each script alone in a fresh repo, `--quality-delta --no-cache`, both binaries). The pre-change binary prints no status-unread row on any of the three.
+The changed binary prints one: #819, `test/cachesplitcheck.sh:129`, the `[ -s "$TMP/cold" ] && cmp -s "$TMP/cold" "$TMP/warm"` arm. It is the cold side
+of that comparison (`( cd "$W" && "$BIN" . --no-cache … >"$TMP/cold" … )`, status unread); the reviewed line 126 is the warm side, reached through
+`cp "$TMP/o" "$TMP/warm"`, which is a floor. **#808 and #825 are still not found.** #808's arm reads `"$TMP/l-$form.xml"` where the writer wrote
+`"$TMP/l-full.xml"` (a loop variable), and the run's status is kept as `lrc=$?` for a message, which unread-rc owns. #825's judgments sit in helpers
+over their own parameters and read the stderr file. So: 3 of 3 case SHAPES now fire, 1 of 3 reviewed scripts has a row.
+
+*Re-run, same method as round 1:* a git repo seeded with one file, the 1,148 `test/**/*.sh` of this tree copied in uncommitted, `ripwire . --quality-delta
+--no-cache`, the pre-change binary and the changed one (`0.7.1-dev.11+g3311f949a.dirty`), Intel Core i5-8257U, each binary run twice (both byte-stable).
+Pre-change: **2,374 sites in 319 rows**, the number round 2 left. Changed: **3,820 sites in 564 rows**: +1,446 sites, +245 rows, 0 rows lost, 0 rows
+with fewer sites, 84 rows that gained sites (a row is identified by its `sym=`, the script; keyed by `p=` alone 31 rows look lost, because their first
+site moved to an earlier new one). Every other row of the two documents (vacuous-assert 1,043 sites in 406 rows, zero-evidence 11 in 9, borrowed-verdict 32 in 15, unhandled-arm 10, and the rest) is
+byte-identical, so the file rule adds status-unread sites and moves none. The jump is the file form being the common spelling in this suite
+(`"$BIN" … >"$TMP/x"` then a `grep -q`), not a loosened test.
+
+*Precision.* One seeded sample of 40 rows (seed 1219), drawn from the 245 new rows by `sym=` (the first site of a row, read at its judgment line and its
+writer line; the unit is a row, not a site), read on the final rule: **40 of 40**, Wilson 95 % lower bound 0.91. "Real" is the legend's: the matcher
+reads the run's status as unread, the file is that run's stdout (or text derived from it), and the arm needs text a crashed run's partial output
+satisfies. Not checked row by row: that the matcher itself is right about a status read through a helper, and that a second run's `cmp` against the first
+is worth a fix (the legend already says a run meant to fail may be judged on its message alone). Ten of the 40 rows are such `cmp`s of two runs'
+outputs (warm against cold, run against rerun), the weakest class; one is a `cmp` against a golden, and the other 29 judge a literal in the file or a
+text derived from it. The floors above were first taken from false rows an earlier draft of the rule printed; those samples are not re-derivable
+and their counts are not claimed.
+
+*Cost.* The whole run over the 1,148 scripts: median 4.71 s (4.43 to 4.91) against 4.61 s (4.43 to 4.77) before, five alternating runs each: inside the
+spread. `kQSnapCacheScheme` stays 55: the facet is unreleased, so no v55 blob holding a pre-fix site set can exist.
 
 **Cost.** One more judgment walk per Bash judgment. The whole `--quality-delta --no-cache` run over the 1,142 scripts takes a median
 5.7 s against 5.2 s on main's binary (five runs each, alternating: 5.1 to 6.2 s against 4.9 to 5.6 s, so the difference sits inside the spread).

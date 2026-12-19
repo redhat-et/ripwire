@@ -19,9 +19,10 @@
 #                    status is dropped — so a crash reads as PASS; and three status shapes: a FAIL reporter
 #                    called inside $( ) (its flag dies with the subshell), an rc=$? no test reads, and a
 #                    `| head || fallback` (the || reads head's status). REPORT-ONLY.
-#   status-unread  — Bash, test-script paths only (§4h): a capture x=$( cmd ) of a command under test whose exit status nothing
+#   status-unread  — Bash, test-script paths only (§4h, §4h2): a capture x=$( cmd ) of a command under test whose exit status nothing
 #                    reads, then an arm that fails on the empty text (a grep -q, a [ "$x" = LITERAL ], a case with a *) fail
-#                    arm), so a run that printed the expected line and crashed still passes. REPORT-ONLY.
+#                    arm), so a run that printed the expected line and crashed still passes. Also the file form (§4h2):
+#                    cmd >"$out" then grep -q X "$out" / cmp "$out" GOLDEN. REPORT-ONLY.
 # Like every kind, a row fires only on what THIS change introduced, never on pre-existing debt: a site is new
 # when its normalized text occurs more often than among the baseline's sites of that facet (repo-wide), so an untouched,
 # MOVED or RENAMED mismatch gives no row and a swap (one fixed, one added in the same function) still does.
@@ -3527,6 +3528,507 @@ if printf '%s' "$HELPA" | grep -q -- "$FACET"; then ok "$L help: --help=ack-only
 for doc in docs/COMMANDS.md skills/ripwire-quality-bar/drill-down.md skills/ripwire-quality-bar/quality-metrics.md; do
     if grep -q -- "$FACET" "$ROOT/$doc"; then ok "$L docs: $doc names $FACET"; else no "$L docs: $doc does not name $FACET"; fi
 done
+DS_NONE_SKIP="$DS_SAVE"
+
+# ── 4h2) STATUS-UNREAD, FILE EVIDENCE (#1036 follow-up, item 5): the run writes a FILE, a later arm reads the FILE ─────
+#   #1036 found 0 of the three CodeRabbit cases it cites (#808, #819, #825): all three send the run's output to a FILE
+#   (`"$BIN" ... >"$out" 2>"$out.err"`), never read the run's exit status, and then judge the file positively (a grep -q on it,
+#   a cmp / diff against a golden file), so a run that wrote the expected text and crashed still passes. The cr_* scripts
+#   below model those three SHAPES (the redirect + a literal grep, the redirect + a cmp, a function that writes the file for
+#   its caller). Red first: on the binary before this rule none of the cr_* positives has a row.
+#   The provenance walk always followed a file to its writer (provFile). Two things stopped it: the LEAF test (a leaf had to be
+#   the host of a `x=$( )` capture, which a redirected run is not) and the Fn verdict (a run that is the LAST command of a
+#   function has the FUNCTION's status, so the matcher says Fn, and `run(){ ( cd "$1" && "$BIN" . >"$2" ); }` is never a
+#   proven wrapper: its stdout goes to the file, so the call was not a run). The rule: a file's writer is a leaf when the
+#   matcher says its status is Unchecked; an Fn writer stands for its CALL at the call site (the capture rule's throughCall),
+#   and the call must be Unchecked, so `run … || exit 1` and a call that is itself the last command of a function are silent.
+#   The added line COMPOSES: `printf '%s\n' "$x" >"$out"` puts the newline in the file, so `grep -q '^' "$out"` claims nothing
+#   about the capture (the same vacuous class as round 2), and a cat / head / tail keeps that line while a sed / sort does not.
+#   Floors (silent, pinned): a `>>` append (the text is more than the last writer's), an inline `$( "$BIN" … )` run read
+#   without a file (the old rule), a redirect on a COMPOUND (`( cd d && "$BIN" ) >"$out"`, `{ …; } >"$out"`: the matcher's
+#   verdicts are the inside commands', so a `|| exit` or an `rc=$?` after the redirect would read as unread; the redirect
+#   on the command inside the subshell is followed), a copy (`cp "$out" "$warm"` is no writer), a helper that compares its
+#   own parameters (`same(){ cmp -s "$1" "$2"; }`), the stderr file, a run in the background (`… >"$out" &`: its status is
+#   `wait`'s, which the matcher does not follow), a golden that is itself empty (cmp / diff assume a golden holds text), a
+#   writer in a function called from another function (its status is the outer function's). A text
+#   DERIVED from the file (`x="$( cat "$out" )"`, `sed … "$out" >"$out.head"`, an inline `[ "$( cat "$out" )" = LIT ]`)
+#   reaches the same writer, so it fires.
+DS_SAVE="$DS_NONE_SKIP"
+DS_NONE_SKIP="zero-evidence borrowed-verdict status-unread vacuous-assert"
+fx_init suf
+mkdir -p "$WORK/suf/test"
+for f in cr_a_grep cr_b_cmp cr_c_fn \
+         t_f_diff t_f_fn_arg t_f_fn_scoped t_f_oneline t_f_case t_f_redirin t_f_pipecat t_f_stderr t_f_both t_f_inner_subshell t_f_pipe t_f_catcap \
+         t_f_inline_cat t_f_herestr_cap t_f_derived \
+         t_f_caret_run t_f_pf_lit t_f_pf_nonl t_f_echon t_f_pf_fixed t_f_pf_x t_f_pf_sed t_f_pf_tailplus t_f_pf_redirin t_f_pf_fn \
+         n_f_pf_caret n_f_pf_caret_in n_f_echo_caret n_f_pf_head n_f_case_inline n_f_pf_cat n_f_pf_dotstar n_f_pf_e n_f_pf_dd \
+         n_f_exit n_f_rc n_f_if n_f_sete n_f_andchain n_f_grepv n_f_absence n_f_premise n_f_ls n_f_jq n_f_append n_f_cmp_pair n_f_cmp_exit n_f_cmp_null \
+         n_f_cp_copy n_f_helper_param n_f_stderr_file n_f_group_redirect n_f_subshell_redirect n_f_subshell_rc n_f_inner_or n_f_inner_if n_f_bg_wait \
+         n_f_fn_exit n_f_fn_outer n_f_fn_status n_f_inline_run n_f_pipearm n_f_unread_rc n_f_legacy; do
+    printf '%s' "$VHDR" >"$WORK/suf/test/$f.sh"
+done
+cat >>"$WORK/suf/test/n_f_legacy.sh" <<'EOF'
+"$BIN" --old >"$out"
+if grep -q 'fn_old' "$out"; then ok "old listed"; else no "old not listed"; fi
+EOF
+fx_commit suf
+# the three CodeRabbit shapes: a redirect and a literal grep; a redirect and a cmp against a golden; a function that writes the file
+cat >>"$WORK/suf/test/cr_a_grep.sh" <<'EOF'
+D="${TMPDIR:-/tmp}/cr"
+out="$D/list.out"
+"$BIN" --list >"$out" 2>"$out.err"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/cr_b_cmp.sh" <<'EOF'
+D="${TMPDIR:-/tmp}/cr"
+out="$D/list.out"
+GOLD="$D/golden/list.txt"
+"$BIN" --list >"$out" 2>"$out.err"
+if cmp -s "$out" "$GOLD"; then ok "matches the golden"; else no "differs from the golden"; fi
+EOF
+cat >>"$WORK/suf/test/cr_c_fn.sh" <<'EOF'
+D="${TMPDIR:-/tmp}/cr"
+out="$D/list.out"
+run(){ ( cd "$1" && "$BIN" . >"$2" ); }
+run "$D/proj" "$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+# the other spellings of the same judgment and of the same write
+cat >>"$WORK/suf/test/t_f_diff.sh" <<'EOF'
+out="$TMPDIR/list.out"
+GOLD="$TMPDIR/golden/list.txt"
+"$BIN" --list >"$out"
+diff "$out" "$GOLD" >/dev/null && ok "matches the golden" || no "differs from the golden"
+EOF
+cat >>"$WORK/suf/test/t_f_fn_arg.sh" <<'EOF'
+out="$TMPDIR/list.out"
+emit(){ "$BIN" --list >"$1" 2>/dev/null; }
+emit "$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_fn_scoped.sh" <<'EOF'
+check_list(){
+    local out="$TMPDIR/list.out"
+    run(){ ( cd "$1" && "$BIN" . >"$2" ); }
+    run "$TMPDIR/proj" "$out"
+    if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+}
+check_list
+EOF
+cat >>"$WORK/suf/test/t_f_oneline.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+grep -q 'fn_main' "$out" && ok "main listed" || no "main not listed"
+EOF
+cat >>"$WORK/suf/test/t_f_case.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+x="$( cat "$out" )"
+case "$x" in
+    *fn_main*) ok "main listed" ;;
+    *)         no "main not listed" ;;
+esac
+EOF
+cat >>"$WORK/suf/test/n_f_case_inline.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+case "$( cat "$out" )" in
+    *fn_main*) ok "main listed" ;;
+    *)         no "main not listed" ;;
+esac
+EOF
+cat >>"$WORK/suf/test/t_f_redirin.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+if grep -q 'fn_main' <"$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_pipecat.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+if cat "$out" | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_stderr.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out" 2>&1
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_both.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list &>"$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_group_redirect.sh" <<'EOF'
+out="$TMPDIR/list.out"
+{ "$BIN" --list; } >"$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_subshell_redirect.sh" <<'EOF'
+out="$TMPDIR/list.out"
+( cd "$TMPDIR/proj" && "$BIN" . ) >"$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_subshell_rc.sh" <<'EOF'
+out="$TMPDIR/list.out"
+( cd "$TMPDIR/proj" && "$BIN" . ) >"$out" 2>"$out.err"; rc=$?
+{ [ "$rc" = 0 ] && grep -q 'fn_main' "$out"; } && ok "main listed" || no "main not listed or the run failed"
+EOF
+cat >>"$WORK/suf/test/n_f_bg_wait.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out" 2>"$out.err" &
+pid=$!
+wait "$pid"; rc=$?
+if [ "$rc" -eq 0 ]; then ok "the run exited 0"; else no "the run exited $rc"; fi
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_inner_subshell.sh" <<'EOF'
+out="$TMPDIR/list.out"
+( cd "$TMPDIR/proj" && "$BIN" . >"$out" )
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_inner_or.sh" <<'EOF'
+out="$TMPDIR/list.out"
+( cd "$TMPDIR/proj" && "$BIN" . >"$out" ) || exit 1
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_inner_if.sh" <<'EOF'
+out="$TMPDIR/list.out"
+if ( cd "$TMPDIR/proj" && "$BIN" . >"$out" ); then
+    if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+fi
+EOF
+cat >>"$WORK/suf/test/t_f_pipe.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list | head -5 >"$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_catcap.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+x="$( cat "$out" )"
+if [ "$x" = "fn_main" ]; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_inline_cat.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+if [ "$( cat "$out" )" = "fn_main" ]; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_herestr_cap.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+x="$( cat "$out" )"
+if grep -q 'fn_main' <<<"$x"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_derived.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+sed -n '1,3p' "$out" >"$out.head"
+if grep -q 'fn_main' "$out.head"; then ok "main listed"; else no "main not listed"; fi
+EOF
+# the added line composes: a file the producer's own newline is IN
+cat >>"$WORK/suf/test/t_f_caret_run.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+if grep -q '^' "$out"; then ok "something listed"; else no "nothing listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_pf_lit.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_pf_nonl.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s' "$x" >"$out"
+if grep -q '^' "$out"; then ok "something listed"; else no "nothing listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_echon.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+echo -n "$x" >"$out"
+if grep -q '^' "$out"; then ok "something listed"; else no "nothing listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_pf_fixed.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if grep -qF '^' "$out"; then ok "a caret listed"; else no "no caret listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_pf_x.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if grep -qx '^' "$out"; then ok "an empty line listed"; else no "no empty line listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_pf_sed.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if sed 1d "$out" | grep -q '^'; then ok "a second line listed"; else no "no second line listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_pf_tailplus.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if tail -n +2 "$out" | grep -q '^'; then ok "a second line listed"; else no "no second line listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_pf_head.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if head "$out" | grep -q '^'; then ok "something listed"; else no "nothing listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_pf_redirin.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if grep -q 'fn_main' <"$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_pf_fn.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+emit(){ [ -n "$1" ] && printf '%s\n' "$1" >"$2"; }
+emit "$x" "$out"
+if grep -q '^' "$out"; then ok "something listed"; else no "nothing listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_pf_caret.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if grep -q '^' "$out"; then ok "output"; else no "missing"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_pf_caret_in.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if grep -q '^' <"$out"; then ok "output"; else no "missing"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_echo_caret.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+echo "$x" >"$out"
+if grep -q "^" "$out"; then ok "output"; else no "missing"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_pf_cat.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if cat "$out" | grep -q '^'; then ok "output"; else no "missing"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_pf_dotstar.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if grep -q '.*' "$out"; then ok "output"; else no "missing"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_pf_e.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf '%s\n' "$x" >"$out"
+if grep -q -e '^' "$out"; then ok "output"; else no "missing"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_pf_dd.sh" <<'EOF'
+x="$( "$BIN" --list 2>/dev/null )"
+out="$TMPDIR/list.out"
+printf -- "%s\n" "$x" >"$out"
+if grep -q "^" "$out"; then ok "output"; else no "missing"; fi
+EOF
+# the run's status IS read, or the arm is no claim about the text, or the producer is not under test
+cat >>"$WORK/suf/test/n_f_exit.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out" || exit 1
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_rc.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"; rc=$?
+[ "$rc" = 0 ] || no "the list run exited $rc"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_if.sh" <<'EOF'
+out="$TMPDIR/list.out"
+if "$BIN" --list >"$out"; then
+    if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+else
+    no "the list run failed"
+fi
+EOF
+cat >>"$WORK/suf/test/n_f_sete.sh" <<'EOF'
+set -e
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_andchain.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out" && { if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi; }
+EOF
+cat >>"$WORK/suf/test/n_f_grepv.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+if grep -qv 'fn_main' "$out"; then ok "something besides main listed"; else no "only main listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_absence.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+grep -q 'bad' "$out" && no "bad present" || ok "bad absent"
+EOF
+cat >>"$WORK/suf/test/n_f_premise.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+if [ -s "$out" ]; then ok "the list prints"; else no "the list is empty"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_ls.sh" <<'EOF'
+out="$TMPDIR/list.out"
+ls /tmp >"$out"
+if grep -q 'x' "$out"; then ok "x listed"; else no "x not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_jq.sh" <<'EOF'
+out="$TMPDIR/a.out"
+JQ="$( command -v jq )" || exit 2
+"$JQ" -r .a "$TMPDIR/in.json" >"$out"
+if grep -q '1' "$out"; then ok "jq reads a"; else no "jq did not read a"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_append.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --map >"$out"
+"$BIN" --list >>"$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_cmp_pair.sh" <<'EOF'
+a="$TMPDIR/a.out"
+b="$TMPDIR/b.out"
+"$BIN" --list >"$a"
+"$BIN" --list >"$b"
+if cmp -s "$a" "$b"; then ok "the two runs agree"; else no "the two runs differ"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_cmp_exit.sh" <<'EOF'
+out="$TMPDIR/list.out"
+GOLD="$TMPDIR/golden/list.txt"
+"$BIN" --list >"$out" || exit 1
+if cmp -s "$out" "$GOLD"; then ok "matches the golden"; else no "differs from the golden"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_cp_copy.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"
+cp "$out" "$TMPDIR/warm"
+if grep -q 'fn_main' "$TMPDIR/warm"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_helper_param.sh" <<'EOF'
+out="$TMPDIR/list.out"
+GOLD="$TMPDIR/golden/list.txt"
+same(){ cmp -s "$1" "$2"; }
+"$BIN" --list >"$out"
+if same "$out" "$GOLD"; then ok "matches the golden"; else no "differs from the golden"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_stderr_file.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out" 2>"$out.err"
+if grep -q 'warning' "$out.err"; then ok "a warning printed"; else no "no warning printed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_cmp_null.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --quiet >"$out"
+if cmp -s "$out" /dev/null; then ok "quiet prints nothing"; else no "quiet printed something"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_fn_exit.sh" <<'EOF'
+out="$TMPDIR/list.out"
+run(){ ( cd "$1" && "$BIN" . >"$2" ); }
+run "$TMPDIR/proj" "$out" || exit 1
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_fn_outer.sh" <<'EOF'
+out="$TMPDIR/list.out"
+run(){ ( cd "$1" && "$BIN" . >"$2" ); }
+build_list(){ run "$TMPDIR/proj" "$out"; }
+build_list
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_fn_status.sh" <<'EOF'
+out="$TMPDIR/list.out"
+run(){ ( cd "$1" && "$BIN" . >"$2" ) || return 1; }
+run "$TMPDIR/proj" "$out"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_inline_run.sh" <<'EOF'
+if [ "$( "$BIN" --list 2>/dev/null )" = "fn_main" ]; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_pipearm.sh" <<'EOF'
+if "$BIN" --list 2>/dev/null | grep -q 'fn_main'; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_unread_rc.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"; rc=$?
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_legacy.sh" <<'EOF'
+echo "an unrelated line after the pre-existing arm"
+EOF
+fx_run suf
+L="status-unread file evidence"
+for f in cr_a_grep cr_b_cmp cr_c_fn; do
+    ds_has_p "$L (CodeRabbit shape $f)" status-unread "test/$f.sh" minor
+done
+for f in t_f_diff t_f_fn_arg t_f_oneline t_f_case t_f_redirin t_f_pipecat t_f_stderr t_f_both t_f_inner_subshell t_f_pipe t_f_catcap t_f_inline_cat t_f_herestr_cap t_f_derived; do
+    ds_has_p "$L" status-unread "test/$f.sh" minor
+done
+ds_has_p "$L" status-unread test/t_f_fn_scoped.sh new-symbol    # a NEW function holds the write and the arm
+ds_has_p "$L" status-unread test/t_f_pf_fn.sh minor
+for f in t_f_caret_run t_f_pf_lit t_f_pf_nonl t_f_echon t_f_pf_fixed t_f_pf_x t_f_pf_sed t_f_pf_tailplus t_f_pf_redirin; do
+    ds_has_p "$L (the added line composes: a claim that is real keeps its row)" status-unread "test/$f.sh" minor
+done
+supairs=0
+supair n_f_pf_caret    t_f_pf_lit    "printf '%s\\n' \"\$x\" >\"\$out\" then grep -q '^' \"\$out\": the newline is IN the file, so an empty capture passes it"
+supair n_f_pf_caret_in t_f_pf_lit    "the same through grep -q '^' <\"\$out\""
+supair n_f_echo_caret  t_f_pf_lit    "echo \"\$x\" >\"\$out\": echo's own newline is the line"
+supair n_f_pf_head     t_f_pf_lit    "head \"\$out\" | grep -q '^': head keeps the added line (the default count)"
+supair n_f_case_inline t_f_case      "STATED FLOOR: case \"\$( cat \"\$out\" )\" in: the subject's substitution is not read (the capture rule's floor)"
+supair n_f_pf_cat      t_f_pf_lit    "cat \"\$out\" | grep -q '^': cat keeps the added line"
+supair n_f_pf_dotstar  t_f_pf_lit    "grep -q '.*' \"\$out\" is a match-any-line spelling"
+supair n_f_pf_e        t_f_pf_lit    "grep -q -e '^' \"\$out\" is regex semantics, the same match-any-line"
+supair n_f_pf_dd       t_f_pf_lit    "printf -- \"%s\\n\" is the added line too"
+supair n_f_exit        cr_a_grep     "the write's status is read: || exit 1"
+supair n_f_rc          cr_a_grep     "rc=\$? tested after the write"
+supair n_f_if          cr_a_grep     "an if around the write reads its status"
+supair n_f_sete        cr_a_grep     "set -e: errexit stops the script on the run's failure"
+supair n_f_andchain    cr_a_grep     "the arm runs only behind the write's &&"
+supair n_f_grepv       cr_a_grep     "grep -qv \"\$out\" is no claim about the answer"
+supair n_f_absence     cr_a_grep     "an absence arm is vacuous-assert's"
+supair n_f_premise     cr_a_grep     "[ -s \"\$out\" ] asks for ANY text: the premise zero-evidence asks the author to add"
+supair n_f_ls          cr_a_grep     "ls is no command under test"
+supair n_f_jq          cr_a_grep     "jq reads an input, it is not under test (isRun's wide net would take \"\$JQ\")"
+supair n_f_append      cr_a_grep     "FLOOR: a >> append: the file holds more than the last writer's text"
+supair n_f_cmp_pair    cr_b_cmp      "two runs' files compared to each other: both empty on a crash is parity, vacuous-assert's reading"
+supair n_f_cmp_exit    cr_b_cmp      "the write's status is read: || exit 1, then a cmp"
+supair n_f_cmp_null    cr_b_cmp      "cmp -s \"\$out\" /dev/null claims emptiness: not a presence arm"
+supair n_f_cp_copy     cr_a_grep     "STATED FLOOR: a copy (cp \"\$out\" \"\$warm\") is no writer, so the text read off the copy is not followed (#819's warm side)"
+supair n_f_helper_param cr_b_cmp     "STATED FLOOR: a helper that compares its own parameters (same(){ cmp -s \"\$1\" \"\$2\"; }) is not bound to the call's files (#825's shape)"
+supair n_f_stderr_file cr_a_grep     "STATED FLOOR: a text read off the stderr file (2>\"\$out.err\") is not followed: only a stdout writer is one"
+supair n_f_group_redirect cr_a_grep  "STATED FLOOR: { …; } >\"\$out\": the matcher's verdicts are the inside commands', not the compound's status"
+supair n_f_subshell_redirect cr_a_grep "STATED FLOOR: ( cd d && \"\$BIN\" ) >\"\$out\", the same"
+supair n_f_subshell_rc cr_a_grep     "( … ) >\"\$out\"; rc=\$? tested in the arm: the compound's status is read (the same floor, and the false positive it prevents)"
+supair n_f_inner_or    t_f_inner_subshell "( cd d && \"\$BIN\" . >\"\$out\" ) || exit 1: the subshell's status is read"
+supair n_f_bg_wait     cr_a_grep     "FLOOR: a run in the background (… >\"\$out\" &) whose status is read by wait \"\$pid\"; rc=\$? (the matcher does not follow wait)"
+supair n_f_inner_if    t_f_inner_subshell "if ( cd d && \"\$BIN\" . >\"\$out\" ); then: the subshell's status is read"
+supair n_f_fn_exit     cr_c_fn       "the function call's status is read: run … || exit 1"
+supair n_f_fn_outer    cr_c_fn       "FLOOR: the writer function is called from another function (its status is the outer one's)"
+supair n_f_fn_status   cr_c_fn       "the function reads the write's status itself: ( … >\"\$2\" ) || return 1"
+supair n_f_inline_run  cr_a_grep     "STATED FLOOR: an inline \$( \"\$BIN\" … ) in the test keeps the old rule (no file)"
+supair n_f_pipearm     cr_a_grep     "STATED FLOOR: a pipe straight into the arm (no file) keeps the old rule"
+supair n_f_unread_rc   cr_a_grep     "rc=\$? captured and never compared is unread-rc's site: one defect, one row"
+supair n_f_legacy      cr_a_grep     "a site the baseline already had is not new"
+supairs_want=39
+[ "$supairs" = "$supairs_want" ] && ok "$L: all $supairs negative arms print 0 status-unread rows beside a firing twin" \
+    || no "$L: $supairs of $supairs_want negative arms passed beside a firing twin (want all; zero means nothing was judged)"
+gating_split "$L" 0
+# the fix: read the write's status on one script, and only that row goes
+fx_copy suf suf_fix
+sed -i.bak 's|^"\$BIN" --list >"\$out" 2>"\$out.err"$|"$BIN" --list >"$out" 2>"$out.err" \|\| exit 1|' "$WORK/suf_fix/test/cr_a_grep.sh" && rm -f "$WORK/suf_fix/test/cr_a_grep.sh.bak"
+fx_run suf_fix
+if [ "$QD_OK" = 1 ]; then
+    if [ -z "$( ds_row_p status-unread test/cr_a_grep.sh )" ]; then ok "$L fix: reading the write's status (|| exit 1) quiets the row"; else no "$L fix: the row stands after the status is read: $( ds_row_p status-unread test/cr_a_grep.sh )"; fi
+    if [ -n "$( ds_row_p status-unread test/cr_b_cmp.sh )" ]; then ok "$L fix: the other scripts' rows are untouched"; else no "$L fix: cr_b_cmp lost its row to an edit of cr_a_grep"; fi
+fi
 DS_NONE_SKIP="$DS_SAVE"
 
 # ── 5) SURFACES: legend, help, MCP, skill and docs; JSON twin; MCP; the ack identity of a facet ───────────
