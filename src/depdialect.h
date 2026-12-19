@@ -74,6 +74,7 @@ inline DepDialect dependencyDialect( Lang lang ) noexcept
         case Lang::Elixir:                              return DepDialect::Elixir;
         case Lang::Clojure:                             // no namespace/import extraction yet
         case Lang::Smali:                               // no import syntax
+        case Lang::Zig:                                 // @import file edges deferred to STEP 5
         case Lang::Dart:                                // not dependency-capable (the DART paragraph above)
         case Lang::GDScript:                            // not dependency-capable (the same paragraph)
         case Lang::Json: case Lang::Toml: case Lang::Yaml: case Lang::Proto: case Lang::Markdown: case Lang::Unknown:

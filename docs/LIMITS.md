@@ -45,7 +45,7 @@ revived against this residual: it counted line-match attempts BETWEEN engine cal
 answers and still bounded nothing inside one call.)
 
 **Totals are a dated snapshot.** Every total on this page (the table below, the class counts, the
-file count) is the counts snapshot taken 2026-12-14 (`docs/counts.tsv`), so two open changes that each add a
+file count) is the counts snapshot taken 2026-12-18 (`docs/counts.tsv`), so two open changes that each add a
 cap do not both rewrite the same line; the per-file tables are re-read from `src/` on every run.
 `python3 docs/counts_snapshot.py show` prints today's numbers beside these.
 
@@ -329,6 +329,15 @@ Discloses: `dc_capped`
 | --- | --- | --- | --- |
 | `kDeclinedSiteCandCap` | `8` | — | cand= entries per row on --legend=full; cand_more= counts the rest |
 | `kDeclinedSiteCap` | `16` | — | <dc> rows per answer by default; --limit=N raises it (dc_next= does) |
+
+### `src/decoratorrun.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxDecoratorLineBytes` | `512` | — | a longer line ends the run: a minified line is never scanned |
+| `kMaxDecoratorLines` | `64` | — | a decorator longer than this is not read past |
 
 ### `src/defattrib.h`
 

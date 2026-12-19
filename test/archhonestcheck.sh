@@ -87,6 +87,8 @@ mkfix(){ # lang dir
            put "$d/b/b.gd" 'class_name CB\nfunc g():\n\treturn 1\n' ;;
     clj)   put "$d/a/a.clj" '(ns a (:require [b]))\n(defn f [] (b/g))\n'
            put "$d/b/b.clj" '(ns b)\n(defn g [] 1)\n' ;;
+    zig)   put "$d/a/a.zig" 'const b = @import("../b/b.zig");\npub const A = struct {\n    pub fn f() i32 { return b.g(); }\n};\n'
+           put "$d/b/b.zig" 'pub const B = struct {\n    pub fn g() i32 { return 1; }\n};\n' ;;
     py)    put "$d/a/a.py" 'from b.b import B\n\nclass A:\n    def f(self):\n        return B().g()\n'
            put "$d/b/b.py" 'class B:\n    def g(self):\n        return 1\n'
            put "$d/a/__init__.py" ''; put "$d/b/__init__.py" '' ;;
@@ -115,7 +117,7 @@ mkfix(){ # lang dir
     esac
 }
 
-NOEDGE="go java kt cs php swift dart gd clj"
+NOEDGE="go java kt cs php swift dart gd clj zig"
 EDGED="py ts js cpp c rs sh rb lua ex objc"
 
 # ── (A) one fixture per no-edge language ──────────────────────────────────────────────────────────────────
@@ -166,7 +168,7 @@ for labels,dialect in re.findall(r'((?:case Lang::\w+:\s*)+)return DepDialect::(
     if dialect!='None': capable|=set(re.findall(r'Lang::(\w+)',labels))
 table=facts[facts.index('kLangFacts = { {'):]
 rows=re.findall(r'\{ \.lang = Lang::(\w+)(.*?) \},\n',table,re.S)
-assert len(rows)==26 and len(capable)==17,(len(rows),len(capable))
+assert len(rows)==27 and len(capable)==17,(len(rows),len(capable))
 for lang,rest in rows:
     m=re.search(r'\.fileEdges = FileEdges::(\w+)',rest); v=m[1] if m else 'Unmeasured'
     assert not (lang in capable and v=='NotApplicable'),lang

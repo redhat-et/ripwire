@@ -318,7 +318,8 @@ set(_ripwire_query_names
   toml
   tsx
   typescript
-  yaml)
+  yaml
+  zig)
 set(_ripwire_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(_ripwire_embedded_queries "${_ripwire_generated_dir}/embedded_queries.h")
 file(MAKE_DIRECTORY "${_ripwire_generated_dir}")
@@ -595,6 +596,11 @@ add_ts_grammar(proto https://github.com/coder3101/tree-sitter-proto.git 6c878d18
 # (queries/smali/tags.scm); fields, strings, switches and .super/.implements are not symbols.
 add_ts_grammar(smali https://github.com/tree-sitter-grammars/tree-sitter-smali.git fdfa6a1febc43c7467aa7e937b87b607956f2346)  # ABI 14
 
+# Zig (.zig): tree-sitter-grammars/tree-sitter-zig at 6479aa13 (ABI 15, inside [13, 15] for core v0.26.9,
+# MIT, no external scanner, not patched). STEP 0 (#495) measured 2,175/2,293 clean files (94.85%) and
+# 0.041% ERROR bytes across Zig std 0.14.1/0.15.1 and Ghostty 1.2.3/1.3.1.
+add_ts_grammar(zig https://github.com/tree-sitter-grammars/tree-sitter-zig.git 6479aa13f32f701c383083d8b28360ebd682fb7d)  # ABI 15
+
 # PHP (.php): the official tree-sitter org grammar. Like TypeScript this repo hosts TWO sub-grammars
 # in subdirectories — `php/` (the full one: HTML text interleaved with `<?php … ?>` blocks) and
 # `php_only/` (no surrounding text). ONLY `php/` is vendored and built: a real .php file in a real
@@ -703,6 +709,7 @@ set(RIPWIRE_TS_OBJECTS
   $<TARGET_OBJECTS:ts_clojure>
   $<TARGET_OBJECTS:ts_proto>
   $<TARGET_OBJECTS:ts_smali>
+  $<TARGET_OBJECTS:ts_zig>
   $<TARGET_OBJECTS:ts_elixir>
   $<TARGET_OBJECTS:ts_php>
   $<TARGET_OBJECTS:ts_toml>
@@ -1005,7 +1012,7 @@ endif()
 set(RIPWIRE_GRAMMAR_TARGETS
   ts_cpp ts_python ts_go ts_rust ts_tsts ts_tstsx ts_swift ts_objc
   ts_javascript ts_bash ts_java ts_ruby ts_json ts_toml ts_yaml ts_csharp ts_c ts_cuda ts_markdown
-  ts_php ts_lua ts_elixir ts_dart ts_kotlin ts_gdscript ts_clojure ts_proto ts_smali)
+  ts_php ts_lua ts_elixir ts_dart ts_kotlin ts_gdscript ts_clojure ts_proto ts_smali ts_zig)
 set(RIPWIRE_RUNTIME_COMPILE_TARGETS ripwire_probe ripwire tree-sitter ${RIPWIRE_GRAMMAR_TARGETS})
 set(RIPWIRE_RUNTIME_LINK_TARGETS ripwire_probe ripwire)
 # The C++ subset of the compile list — the only targets that include a C++ standard library at all, and so
@@ -1434,6 +1441,34 @@ foreach(_t IN LISTS RIPWIRE_OWNED_CXX_TARGETS)
   target_compile_options(${_t} PRIVATE ${RIPWIRE_COMPILE_TIME_FENCE_FLAGS})
 endforeach()
 
+# ---- GCC compile memory: collect the compiler's own garbage sooner (#1040) ----
+# GCC frees its internal heap only at a garbage collection, and by default it lets the heap grow by ggc-min-expand percent
+# (up to 100, scaled from host RAM) past a ggc-min-heapsize floor (up to 128 MiB) before collecting. src/main.cpp is one
+# large TU, so that slack is gigabytes: compile-memory.yml run 49805227486 (gcc-13, Release, no LTO, one TU at a time),
+# peak RSS / wall —
+#     main.cpp    default 10,156 MiB / 594 s   expand=30 heapsize=65536  7,106 MiB / 499 s   expand=10 heapsize=16384  5,837 MiB / 712 s
+#     ingest.cpp  default  4,224 MiB           expand=30 heapsize=65536  3,112 MiB           expand=10 heapsize=16384  2,655 MiB
+# (expand=0 heapsize=4096 ran past 2.5 h.) The default is the 30/65536 pair: it fits an 8 GiB cap and was FASTER than
+# GCC's own default there. RIPWIRE_GCC_LOW_MEMORY trades wall time for the 10/16384 pair, for tighter caps.
+# The params change only when GCC collects, never what it generates: main.cpp's object is byte-identical with and
+# without them (2026-12-16, gcc 16.2 Release on macOS arm64: the same SHA-256 for GCC's default, 30/65536 and 10/16384;
+# gcc 13/14 there cannot parse the macOS 26 SDK). So they are not in the build key above, and Clang, AppleClang and MSVC
+# builds are untouched — GNU only. OUR C++ TARGETS ONLY: the C grammar objects keep GCC's defaults, since the two largest
+# parser.c files (kotlin 33 MB, csharp 30 MB) peak at 398 and 356 MiB under gcc-13 -O2.
+option(RIPWIRE_GCC_LOW_MEMORY "GCC only: collect compiler garbage more often (main.cpp peak ~5.8 GiB instead of ~7.1 GiB, slower build)" OFF)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  if(RIPWIRE_GCC_LOW_MEMORY)
+    set(_ripwire_ggc_flags --param=ggc-min-expand=10 --param=ggc-min-heapsize=16384)
+  else()
+    set(_ripwire_ggc_flags --param=ggc-min-expand=30 --param=ggc-min-heapsize=65536)
+  endif()
+  foreach(_t IN LISTS RIPWIRE_OWNED_CXX_TARGETS)
+    target_compile_options(${_t} PRIVATE ${_ripwire_ggc_flags})
+  endforeach()
+elseif(RIPWIRE_GCC_LOW_MEMORY)
+  message(STATUS "RIPWIRE_GCC_LOW_MEMORY has no effect with ${CMAKE_CXX_COMPILER_ID}: it tunes GCC's garbage collector only")
+endif()
+
 # ---- G-race ThreadSanitizer build (the qsnap-prefetch worker vs the request loop) ----
 # A SEPARATE target/dir from ASan (TSan and ASan are mutually exclusive). Vets the one concurrent path in the
 # server: the detached HEAD-snapshot prefetch thread against a request-thread ingest, serialized by
@@ -1610,6 +1645,7 @@ if(RIPWIRE_FUZZ)
   add_ripwire_fuzzer(clojure    tree_sitter_clojure    clojure)
   add_ripwire_fuzzer(proto      tree_sitter_proto      proto)
   add_ripwire_fuzzer(smali      tree_sitter_smali      smali)
+  add_ripwire_fuzzer(zig        tree_sitter_zig        zig)
   add_custom_target(ripwire_fuzzers DEPENDS ${RIPWIRE_FUZZ_TARGETS})
 
   # ---- reader fuzzers: ripwire's OWN parsers of bytes it did not create (test/fuzz/readers/) ----

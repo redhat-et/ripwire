@@ -116,14 +116,21 @@ leg is the canary, and `-Werror=dangling-reference` plus `portablebuildcheck` #7
 spot: a reference-returning callee that takes the temporary as an argument (`for( v : std::get<0>( makeTup() ) )`) is held
 only by the gcc-14 leg's `-Werror=dangling-reference`.
 
-**Memory, not cores, sizes `-j`.** `src/main.cpp` is one very large translation unit (since the
-2026-08-29 split its verb families live in `src/verbs_*.h` sections included into that one TU — the
-compile cost is unchanged, only the editing surface moved; `src/ingest.cpp` got the same treatment
-the same day, its families in `src/ingest_*.h` sections). Compiling it
-at `-O2` needs roughly **3 GB of RAM per parallel job under gcc**; clang does the same file inside
-2 GB. A machine with fewer gigabytes than `3 × jobs` does not fail with a diagnostic — it meets the
-OOM killer, and you get a `cc1plus … killed` line with no explanation. On an 8 GB box, use `-j2`
-with gcc, or use clang.
+**Building with GCC under a memory cap.** `src/main.cpp` is one very large translation unit (its verb families are
+`src/verbs_*.h` sections included into it; `src/ingest.cpp` likewise with `src/ingest_*.h`), so its peak sets the RAM a
+GCC build needs. Under GCC the build passes `--param=ggc-min-expand=30 --param=ggc-min-heapsize=65536` to ripwire's own
+C++ files, so GCC collects its own garbage sooner; `-DRIPWIRE_GCC_LOW_MEMORY=ON` collects sooner still, for a slower
+build. Neither changes the generated code, and Clang, AppleClang and MSVC builds are untouched. Measured by
+`.github/workflows/compile-memory.yml` run 49805227486 (gcc-13, Release, LTO off, one file at a time):
+
+| GCC setting | `main.cpp` peak / time | `ingest.cpp` peak |
+| --- | --- | --- |
+| GCC's own default (before) | 10,156 MiB / 594 s | 4,224 MiB |
+| ripwire's default | 7,106 MiB / 499 s | 3,112 MiB |
+| `-DRIPWIRE_GCC_LOW_MEMORY=ON` | 5,837 MiB / 712 s | 2,655 MiB |
+
+`-j` multiplies the per-file peak: every parallel job can be at its peak at once. Past the machine's RAM the build does
+not fail with a diagnostic, it meets the OOM killer (`cc1plus … killed`). Under an 8 GiB cap build with `-j1`.
 
 **Suite prerequisites.** Beyond a compiler and CMake, the gates shell out to `xmllint`
 (`libxml2-utils`), `ripgrep`, `bc`, `jq`, `curl`, `python3` and `git`. Two further conditions are

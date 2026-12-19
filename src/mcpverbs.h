@@ -1501,6 +1501,8 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
                     // after pattern like the CLI's attribute order (mcpclidiffcheck.sh's LENS2 fact-parity).
                     + ( singleRootJ ? ( "\",\"root\":\"" + mcpdetail::jsonEscape( root ) + "\"" ) : "\"" )
                     + textFieldOrEmpty( "pattern_meta", mcpdetail::jsonEscape( grepPatternMeta( pattern ) ), /*json=*/true )   // honest-lex
+                    + textFieldOrEmpty( "hint", !grepPatternMeta( pattern ).empty() && collected.raw.empty() && aux.hits.empty() ? kGrepMetaZeroHint : std::string_view(),
+                                        /*json=*/true )   // #1064: the CLI hint= twin
                     + ",\"files\":" + std::to_string( filesMatched )
                     + ( isPaging ? std::string{} : ( ",\"total\":" + std::to_string( collected.raw.size() ) ) )
                     + pageDisclosure( pagebuf, sizeof( pagebuf ), rowCount, collected.raw.size(), grepPage.end,

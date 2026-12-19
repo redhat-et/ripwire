@@ -1350,6 +1350,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "ref", "hit ref=: first code site (not a comment/string) naming the hit's callerless enclosing def (where it is registered; one site)", true, "hit", MapHeaderRead::No, {}, "grep" },
     { "tier_budget", "tier_budget=: files|bytes cap hit after tier_parsed= of tier_files= hit files; tier counts floors, every row served", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "pattern_meta", "pattern_meta=: regex-shaped pieces of this LITERAL pattern, matched as text; complete=1 and hits= speak of that literal reading only (a zero may mean a regex was meant); next= is then the regex verb on it", false, "grep", MapHeaderRead::No, {}, "grep" },
+    { "hint", "hint=: on a zero-hit literal with pattern_meta=: the zero may only mean a regex was meant (no stop=)", false, "grep", MapHeaderRead::No, {}, "grep" },
     // GREP-WHY (verbs_grep.h emitGrepReport): present only on the regex reading of a literal alternation that matched nothing.
     { "literal_hits", "literal_hits=0: the pattern as a LITERAL matched nothing and holds a bare | between words, so this is its regex reading (pattern= ran as a regex; never complete=)", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_files_scanned", "unindexed_files_scanned=N: off-index text files also scanned; outside complete=", false, "grep", MapHeaderRead::No, {}, "grep" },
@@ -1797,6 +1798,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "documented", "documented=N: functions with a doc comment, measured (the rows); a FLOOR when unreadable_files= shows", false, "comment_coherence", MapHeaderRead::No, {}, "comment-coherence" },
     { "no_comment", "no_comment=N: eligible symbols with no measurable comment; UNAVAILABLE, never scored as zero", false, "comment_coherence", MapHeaderRead::No, {}, "comment-coherence" },
     { "unreadable_files", "unreadable_files=N: indexed files this pass could not read; their functions are absent", false, "comment_coherence", MapHeaderRead::No, {}, "comment-coherence" },
+    { "decorator_cut", "decorator_cut=N: functions whose attribute run passed the scan limit; doc not looked for, in no count", false, "comment_coherence", MapHeaderRead::No, {}, "comment-coherence" },
     { "words", "words=/restate=: comment word count (c_coeff= denominator, stopwords kept) / words matching a name word", true, "fn", MapHeaderRead::No, {}, "comment-coherence" },   // also defines restate=
     { "c_terms", "c_terms=/i_terms=/shared=: comment term set / identifiers the body uses / overlap; cic= shared over union", true, "fn", MapHeaderRead::No, {}, "comment-coherence" },   // also defines i_terms= shared=
     // help-task: src/main.cpp runHelpTask (+ src/taskroute.h classifyRoutes)
@@ -1861,6 +1863,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "run", "t run=: the command that runs that test (run_unknown=1: none derivable)", true, "t", MapHeaderRead::No, {}, "handoff" },
     // graph-query: src/verbs_navigate.h (the <query> root)
     { "expr", "expr=: the expression as given; count=: symbols it matched (rows page by shown=/total=)", false, "query", MapHeaderRead::No, {}, "graph-query" },   // also defines count=
+    // #1027: the row metrics (verbs_navigate.h graphQueryRowMetrics), each only when a filter tested it; cx=/ccx= on fn/method rows only
+    { "in", "s in=: callers (fanin() queries)", true, "s", MapHeaderRead::No, {}, "graph-query" },
+    { "cx", "s cx=: cyclomatic complexity (fn/method)", true, "s", MapHeaderRead::No, {}, "graph-query" },
+    { "ccx", "s ccx=: cognitive complexity (fn/method)", true, "s", MapHeaderRead::No, {}, "graph-query" },
     // match: src/verbs_lint.h
     { "auto_captured", "auto_captured=1: the query bound no @capture, so @m was appended to its single top-level pattern", false, "match", MapHeaderRead::No, {}, "match" },
     { "of_files", "of_files=: indexed files in all (eligible_files= of them are in the query's languages)", false, "match", MapHeaderRead::No, {}, "match" },
@@ -2122,6 +2128,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // comparison are different claims, so the attribute is present-only and its ABSENCE is the archived tree.
     { "head_basis", "head_basis=identity: the floor is this tree's own snapshot; archived-index-hidden: refused, a tracked path is skip-worktree/assume-unchanged; absent: the archived HEAD tree", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "base_ref", "base_ref=/target_ref=: the two resolved full shas a range compared (committed trees; at= omitted)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },   // also defines target_ref=
+    { "worktree_base", "worktree_base=: the A.. form: the full sha of A, which the working tree (uncommitted edits included) was compared against", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "churn", "churn=unavailable: range form; short-horizon-churn cannot be measured, so its silence is not no churn", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "stale_tree", "stale_tree=1: the working tree is not target_ref's tree (uncommitted edits or HEAD elsewhere): this answers for target_ref, not the files on disk; never gating", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     // from-trace: src/tracelocus.h (frame and skipped rows)
@@ -2216,6 +2223,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "inert_rules", "inert_rules=N: rules none of whose languages this corpus holds; zero_rules inert= names them (applicable=0: count=0 is structural, never a clean bill)", false, "lint", MapHeaderRead::No, {}, "lint" },   // also defines applicable=
     // LT1 (verbs_lint.h ZeroRuleFold): the rules that found nothing, one row instead of a count="0" row each.
     { "n", "zero_rules n= ran= inert=: the n rules that found nothing; ran= matched none here, inert= no language here", true, "zero_rules", MapHeaderRead::No, {}, "lint" },
+    { "ran_unread_for_lang", "zero_rules ran_unread_for_lang=rule:lang,...: a ran= rule that never read that language here; its zero is not measured there", true, "zero_rules", MapHeaderRead::No, {}, "lint" },
     // LT1 (verbs_lint.h rankLintRowsByImportance): the <f> rows' order, read only where a finding row is printed.
     { "rule", "f rows run most important first: authored, then tool/vendored/generated/minified files; error, warn, info; source, then tests; PageRank place; path:line", true, "f", MapHeaderRead::No, {}, "lint" },
     { "unavailable", "unavailable=/unavailable_why=: families that could not be measured here, and why; s unavail=: those for that row (absent from fired= is then no evidence)", false, "ensemble", MapHeaderRead::No, {}, "ensemble" },

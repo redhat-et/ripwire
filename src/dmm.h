@@ -62,6 +62,7 @@
 #include "gitstamp.h"           // stampAt — the at="<sha>[+dirty]" anchor (M10: --dmm read git and carried no anchor)
 #include "ingest.h"             // ingest — the second side is a real parse of a materialized tree
 #include "serialize.h"          // escapeXml
+#include "filter.h"             // applyIgnoreTests — the base side drops what --ignore-tests dropped from the working tree
 #include "infra/Diagnostics.h"  // DISCLOSE — every failure here degrades to UNAVAILABLE, never aborts
 
 #include <cstdint>
@@ -311,8 +312,11 @@ inline bool ingestCommitTree( const std::string& root, const std::string& sha, c
 // rule is how the two --quality-delta floors once drifted into disagreeing by 31 findings. This function
 // keeps only the mapping from that shared verdict onto this verb's own Status vocabulary, so the wording of
 // every message and the exit behaviour are byte-identical to before the extraction.
+// `ignoreTests`: the working tree was read under --ignore-tests (main.cpp applyIgnoreTests), so a base scored against it drops
+// the same test units first; otherwise an unchanged test function reads as removed volume (#1064 CR). Two committed trees
+// are both read whole, as before.
 inline Result computeDmm( const std::string& root, std::string_view spec, const IngestResult& workingIng,
-                          const std::vector<std::string>& excludes, std::size_t maxFileBytes )
+                          const std::vector<std::string>& excludes, std::size_t maxFileBytes, bool ignoreTests )
 {
     Result r;
     r.atStamp = gitstamp::stampAt( root );   // M10: the tool's own anchor (HEAD+dirty) — independent of base/target, which name the COMPARED revisions, not when the comparison ran
@@ -348,6 +352,10 @@ inline Result computeDmm( const std::string& root, std::string_view spec, const 
     {
         DISCLOSE( r, Result::DisclosureWhy::BaseTreeUnavailable, "dmm: the base commit's tree could not be materialized or parsed" );
         return r;
+    }
+    if( r.targetIsWorkingTree && ignoreTests )
+    {
+        applyIgnoreTests( baseIng );
     }
     r.base = profileOf( baseIng );
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # querycheck.sh — gate for ABS-5: composable graph-query operators (--graph-query=EXPR). A FIXED, CLOSED
-# operator set (NOT a Datalog engine): sources name()/all; filters kind/cx/fanin/file; bounded transitive-
+# operator set (NOT a Datalog engine): sources name()/all; filters kind/cx/ccx/fanin/file; bounded transitive-
 # closure callers/callees(SET[,depth]); 2-relation joins and/or/not. Each evaluates to a deterministic,
 # sorted node-set.
 #
@@ -48,6 +48,55 @@ if is 'callees(name("d1"),3)' 3; then ok "closure: callees(d1,3) → d2,d3,d4 (3
 # ── filters (node predicates) ─────────────────────────────────────────────────────────────────────────
 if { is 'kind(all,fn)' 8 && is 'kind(all,cls)' 1; }; then ok "filter kind: 8 fn + 1 cls (Gadget)"; else no "kind filter counts wrong"; fi
 if { is 'cx(name("hot"),3)' 1 && is 'cx(name("d4"),3)' 0; }; then ok "filter cx>=3: catches complex hot(), not trivial d4()"; else no "cx filter wrong"; fi
+# ccx is cognitive complexity, not cx: hot()'s for (+1) and the if nested in it (+2) and its else (+1) make ccx=4, where its
+# cyclomatic cx is 3 — so ccx(hot,4) keeps it and cx(hot,4) drops it. d4() has no control flow: ccx=0.
+if { is 'ccx(name("hot"),4)' 1 && is 'ccx(name("hot"),5)' 0 && is 'cx(name("hot"),4)' 0 && is 'ccx(name("d4"),1)' 0; }; then
+    ok "filter ccx>=4: hot() has cognitive complexity 4 (cyclomatic 3), trivial d4() has 0"
+else
+    no "ccx filter wrong"
+fi
+# #1027 (lean rows): a row carries ONLY the metric a filter tested — in= for fanin(), cx= for cx(), ccx= for ccx(), in --metrics'
+# order (in, cx, ccx) — and cx=/ccx= on a fn/method row only, so class Gadget never carries a 0 it cannot have. A query with
+# none of these filters prints the bare row, and its legend has no metric clause: plain queries keep their bytes.
+hotrow(){ q "$1" | grep -oE '<s [^>]* n="hot"[^>]*>'; }
+gadrow="$( q 'and(kind(all,cls),ccx(all,0))' | grep -oE '<s [^>]* n="Gadget"[^>]*>' )"
+gadin="$( q 'fanin(kind(all,cls),0)' | grep -oE '<s [^>]* n="Gadget"[^>]*>' )"
+if { hotrow 'name("hot")' | grep -qE ' p="[^"]*:[0-9]+"/>$' \
+     && hotrow 'ccx(name("hot"),4)' | grep -qE ' p="[^"]*:[0-9]+" ccx="4"/>$' \
+     && hotrow 'cx(name("hot"),3)' | grep -qE ' p="[^"]*:[0-9]+" cx="3"/>$' \
+     && hotrow 'fanin(name("hot"),2)' | grep -qE ' p="[^"]*:[0-9]+" in="2"/>$' \
+     && hotrow 'and(fanin(all,1),ccx(cx(name("hot"),1),1))' | grep -qE ' in="2" cx="3" ccx="4"/>$' \
+     && printf '%s' "$gadrow" | grep -qE ' p="[^"]*:[0-9]+"/>$' && printf '%s' "$gadin" | grep -qE ' in="[0-9]+"/>$'; }; then
+    ok "lean row metrics: bare row on name(); ccx(hot)→ccx=4 only, cx→cx=3, fanin→in=2, all three in in/cx/ccx order; Gadget no ccx="
+else
+    no "lean row metrics wrong: plain=[$(hotrow 'name("hot")')] ccx=[$(hotrow 'ccx(name("hot"),4)')] all=[$(hotrow 'and(fanin(all,1),ccx(cx(name("hot"),1),1))')] Gadget=[$gadrow]"
+fi
+# The full legend's clause rides only a query that tested a metric; the default (compact) legend defines each attribute it shows.
+qf(){ perl -e 'alarm 15; exec @ARGV' "$BIN" "$FIX" --graph-query="$1" --no-cache --legend=full 2>/dev/null; }
+lgPlain="$( qf 'name("hot")' | grep -c 'A query that ran fanin() prints' )"; lgCcx="$( qf 'ccx(name("hot"),4)' | grep -c 'A query that ran fanin() prints' )"
+cmCcx="$( q 'ccx(name("hot"),4)' | head -1 | grep -c 's ccx=: cognitive complexity (fn/method)' )"; cmCx="$( q 'cx(name("hot"),3)' | head -1 | grep -c 's cx=: cyclomatic complexity (fn/method)' )"
+cmIn="$( q 'fanin(name("hot"),2)' | head -1 | grep -c 's in=: callers (fanin() queries)' )"; cmPlain="$( q 'name("hot")' | head -1 | grep -cE 's (in|cx|ccx)=: ' )"
+if [ "$lgPlain" = 0 ] && [ "$lgCcx" = 1 ] && [ "$cmCcx$cmCx$cmIn" = 111 ] && [ "$cmPlain" = 0 ]; then
+    ok "metric legend: full clause only on a metric query (plain 0, ccx() 1); compact defines ccx=/cx=/in= where shown, none on a plain query"
+else no "metric legend: full plain=$lgPlain ccx=$lgCcx (want 0 1); compact ccx/cx/in=$cmCcx$cmCx$cmIn (want 111) plain=$cmPlain (want 0)"; fi
+# A threshold past 32 bits keeps NOTHING (a 64-bit compare): narrowed, 4294967296 wrapped to 0 and kept every node. Both the
+# plain path and and()'s pushdown, for cx() ccx() fanin(). The premise arm: the same queries at a threshold of 0 keep all 9.
+big=4294967296
+if { is "ccx(all,$big)" 0 && is "cx(all,$big)" 0 && is "fanin(all,$big)" 0 && is "and(kind(all,fn),ccx(all,$big))" 0 \
+     && is 'ccx(all,0)' 9 && is 'and(or(all,all),cx(all,0))' 9; }; then
+    ok "threshold 2^32 keeps nothing (cx/ccx/fanin, plain + pushdown); threshold 0 keeps all 9"
+else
+    no "threshold past 32 bits wrapped$(is "ccx(all,$big)" 0)$(is "and(kind(all,fn),ccx(all,$big))" 0)"
+fi
+# The threshold parses in 64 bits on every platform (a `long` is 32 bits on native Windows, where 18 digits overflowed the
+# accumulation): 10 and 18 digits keep nothing and exit 0 on the plain and pushdown paths; 19 digits is refused (exit 1).
+d10=9999999999; d18=999999999999999999
+if { is "ccx(all,$d10)" 0 && is "fanin(all,$d18)" 0 && is "and(kind(all,fn),cx(all,$d18))" 0 \
+     && [ "$( ec "ccx(all,$d18)" )" = 0 ] && [ "$( ec "ccx(all,${d18}9)" )" = 1 ] && is 'ccx(all,0)' 9; }; then
+    ok "threshold 10/18 digits keeps nothing, exit 0 (plain + pushdown); 19 digits refused exit 1; threshold 0 keeps all 9"
+else
+    no "64-bit threshold parse wrong: ccx d18 exit=$( ec "ccx(all,$d18)" ) (want 0), 19 digits exit=$( ec "ccx(all,${d18}9)" ) (want 1)"
+fi
 if { is 'fanin(name("hot"),2)' 1 && is 'fanin(name("hot"),3)' 0; }; then ok "filter fanin>=2: hot() has exactly 2 callers"; else no "fanin filter wrong"; fi
 if is 'file(all,"chain")' 4; then ok "filter file~chain: 4 nodes (d1..d4)"; else no "file filter should be 4"; fi
 
@@ -70,6 +119,10 @@ REF2="$( q 'and(file(or(all,all),"chain"),callers(name("d4"),3))' | norm )"   # 
 { [ -n "$PD1" ] && [ "$PD1" = "$PD2" ] && [ "$PD1" = "$REF1" ] && [ "$PD1" = "$REF2" ]; } \
     && ok "pushdown equivalence: file(all,…) mixed with a node-set, both and()-arg orders, byte-identical to an unpushed control" \
     || no "pushdown equivalence broke: PD1/PD2/REF1/REF2 differ (file())"
+PD4="$( q 'and(ccx(all,1),file(all,"util"))'          | norm )"           # ccx(all,…) as the FIRST arg
+REF4="$( q 'and(ccx(or(all,all),1),file(all,"util"))' | norm )"
+{ [ -n "$PD4" ] && [ "$PD4" = "$REF4" ]; } && ok "pushdown equivalence: ccx(all,…) as and()'s first arg matches its unpushed control" \
+    || no "ccx(all,…) pushdown differs from its unpushed control"
 PD3="$( q 'and(kind(all,fn),callers(name("d4"),3))'          | norm )"        # predicate(all,…) as the FIRST arg
 REF3="$( q 'and(kind(or(all,all),fn),callers(name("d4"),3))' | norm )"
 [ "$PD3" = "$REF3" ] && ok "pushdown equivalence: kind(all,…) as and()'s first arg matches its unpushed control" \

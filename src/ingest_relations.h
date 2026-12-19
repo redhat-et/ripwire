@@ -1045,26 +1045,15 @@ void captureMacroBodyCalls( TSNode defineNode, std::uint32_t fileId, Lang lang, 
 
 // lane lego-transitive fix 1: a base clause child that is an EXPRESSION, read whole — true when it was one (emitted or
 // deliberately not). The one-level descent captureBases does for a wrapper read each identifier INSIDE an expression as
-// a base of its own: Python's `Outer.Changed` minted `Outer` and `Changed`, `Generic[Key]` minted the type argument `Key`,
-// `metaclass=ABCMeta` the keyword `metaclass` and its value; JavaScript's `extends ns.Base` minted `ns`, `extends
-// mixin( B )` minted `mixin`. Now a dotted base is ONE base named by its last attribute (the qualifier rides on the ref
-// for graph.h), a subscript's base is its value (type arguments are not bases), and a keyword argument, a call or a splat
-// is a computed base this tool cannot name. Every Python child is an expression (its bases have no wrapper).
+// a base of its own: JavaScript's `extends ns.Base` minted `ns`, `extends mixin( B )` minted `mixin`. Now a dotted base
+// is ONE base named by its last attribute (the qualifier rides on the ref for graph.h), and a call is a computed base
+// this tool cannot name. Python's bases used the same rules here; they are @reference.base captures now
+// (queries/python/tags.scm, #446 round 3), so the walk no longer sees a Python class.
 inline bool expressionBase( TSNode bn, const char* bt, std::uint32_t fileId, Lang lang, std::string_view src, std::vector<RawRef>& refs, TSNode classNode )
 {
     if( lang == Lang::Ruby )
     {
         return true;   // Ruby has no wrapper: anything but a constant in its `superclass` clause is computed (see captureBases)
-    }
-    if( lang == Lang::Python )
-    {
-        const TSNode named = kindIs( bt, "subscript" ) ? fieldChild( bn, NodeField::Value ) : bn;
-        const char*  nt    = ts_node_is_null( named ) ? "" : ts_node_type( named );
-        if( kindIs( nt, "attribute" ) || kindIs( nt, "identifier" ) )
-        {
-            emitBaseRef( named, fileId, lang, src, refs, classNode );
-        }
-        return true;
     }
     if( lang != Lang::JavaScript && lang != Lang::TypeScript )
     {
@@ -1093,7 +1082,7 @@ inline void wrappedBase( TSNode wn, std::uint32_t fileId, Lang lang, std::string
 
 // Capture base classes for the inheritance/Lego view: walk a class node's base clause and emit an
 // inherit RawRef per base (derived → base). startByte sits inside the class header, so the enclosing
-// attribution assigns fromSymbol = the derived class. Explicit-syntax langs: C++/TS/JS/Java/Python/Swift/
+// attribution assigns fromSymbol = the derived class. Explicit-syntax langs: C++/TS/JS/Java/Swift/
 // C#/PHP/Kotlin/Ruby. Ruby reuses the `superclass` clause name Java's extends clause already has, and
 // names its base with (constant)/(scope_resolution) — see isBaseTypeNodeIn. A Ruby MIXIN
 // (`include M` / `extend M` / `prepend M`) is a call in the class BODY, not a clause, so it is captured where
@@ -1104,7 +1093,7 @@ inline void wrappedBase( TSNode wn, std::uint32_t fileId, Lang lang, std::string
 // The base type can sit at one of two depths under the class node (measured against the vendored grammars):
 //   DIRECT  — a type node is an immediate child of the clause:
 //               C++ base_class_clause → type_identifier ; Swift inheritance_specifier → user_type ;
-//               Java superclass → type_identifier ; Python superclasses/argument_list → identifier ;
+//               Java superclass → type_identifier ;
 //               C# base_list → identifier/generic_name/qualified_name (`class Foo : Base, IBar`) ;
 //               PHP base_clause / class_interface_clause → name/qualified_name/relative_name. PHP is the
 //               only language here whose EXTENDS and IMPLEMENTS clauses are two distinct node kinds that
@@ -1135,8 +1124,6 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
         const char* ct = ts_node_type( clause );
         const bool   isClause =    kindIs( ct, "base_class_clause" )     // C++    : public Base
                                 || kindIs( ct, "class_heritage" )        // TS/JS  extends / implements (wraps clauses)
-                                || kindIs( ct, "superclasses" )          // Python class X(Base):   (field)
-                                || kindIs( ct, "argument_list" )         // Python bases
                                 || kindIs( ct, "superclass" )            // Java   extends Base
                                 || kindIs( ct, "super_interfaces" )      // Java   implements I, J   (wraps type_list)
                                 || kindIs( ct, "inheritance_specifier" ) // Swift  : Protocol
@@ -1161,7 +1148,7 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
             // Ruby has no wrapper: its `superclass` clause holds ONE expression, and anything but a constant is
             // COMPUTED (`class Dynamic < Struct.new( :a )`). Descending into that (call) lands on its receiver
             // `Struct` and minted an edge to it — the receiver is not the base (test/rubyinheritcheck.sh floor (a)).
-            // Python's and JavaScript's base EXPRESSIONS are read whole the same way (expressionBase).
+            // JavaScript's base EXPRESSIONS are read whole the same way (expressionBase).
             if( expressionBase( bn, bt, fileId, lang, src, refs, classNode ) )
             {
                 return true;

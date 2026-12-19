@@ -205,6 +205,15 @@ inline bool ncWidthSuffix( std::string_view name ) noexcept
     return isOneOf( name.substr( base.size() ), { "8", "16", "32", "64", "128", "256", "512" } );
 }
 
+// A Python protocol dunder (`__init__`, `__exit__`, `__eq__`): its name is fixed by the language, not chosen, so two of
+// them that read alike (`__init__` ~ `__exit__`) are never a confusable pair the author could rename (#1064). Python only
+// (LangFacts protocolDunderNames): elsewhere `__cache__` / `__cached__` are names the author chose, and the pair stays a finding.
+inline bool ncProtocolDunder( const Symbol& s ) noexcept
+{
+    const std::string_view name = s.name;
+    return langFacts( s.lang ).protocolDunderNames && name.size() > 4 && name.starts_with( "__" ) && name.ends_with( "__" ) && name[ 2 ] != '_';
+}
+
 // ---- return-type recovery from the SIGNATURE bytes (the index stores a symbol's signature span but
 // no parsed return type). Per language family; anything not confidently parseable stays UNKNOWN, and an
 // unknown fact keeps naming-predicate / naming-setter silent. ----
@@ -1036,9 +1045,9 @@ PROFILE_SCOPE_DESCRIBE( "naminglens: checkScopeGroups (series + confusable)" );
                 bool                   firstHasDigits = false, secondHasDigits = false;
                 const std::string_view firstBase  = digitSuffixBase( first.name, firstHasDigits );
                 const std::string_view secondBase = digitSuffixBase( second.name, secondHasDigits );
-                if( firstHasDigits && secondHasDigits && firstBase == secondBase )
+                if( ( firstHasDigits && secondHasDigits && firstBase == secondBase ) || ( ncProtocolDunder( first ) && ncProtocolDunder( second ) ) )
                 {
-                    continue;   // a number series — naming-series owns that family
+                    continue;   // a number series (naming-series owns that family), or two Python protocol dunders
                 }
                 const char* reason = nullptr;
                 if( ( firstHasDigits != secondHasDigits )

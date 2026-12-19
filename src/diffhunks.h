@@ -84,12 +84,13 @@ inline bool parseHunkHeaderLine( const char* buf, DiffHunk& out )
 // exec it; see quality.h's churn-lens note, where that mistake was first measured: 8 gating rows silently
 // went AMBIENT). -c diff.algorithm=myers pins hunk BOUNDARIES against a configured histogram/patience
 // algorithm, same reason as the churn lens.
-inline std::string gitDiffHunksCmd( const std::string& root, const std::string& quotedPathspec )
+// `baseRev`: the commit the working tree is diffed against — HEAD, or a resolved sha (#1064: --quality-delta=A.., quoted).
+inline std::string gitDiffHunksCmd( const std::string& root, const std::string& quotedPathspec, std::string_view baseRev = "HEAD" )
 {
     return gitCmd( " -c core.quotepath=false -c diff.algorithm=myers -C " ) + shSingleQuote( root )
          + " diff --no-ext-diff --no-textconv --ignore-submodules=dirty --unified=0 --no-color"
          + ( quotedPathspec.empty() ? " --src-prefix=a/ --dst-prefix=b/" : "" )   // whole-tree only: the per-path form is pinned byte-for-byte by qchurnmemocheck
-         + " HEAD" + quotedPathspec + " 2>/dev/null";
+         + " " + ( baseRev == "HEAD" ? std::string( "HEAD" ) : shSingleQuote( std::string( baseRev ) ) ) + quotedPathspec + " 2>/dev/null";
 }
 
 // The run-scoped hunk memo (P3, r27 — moved with its primitive). `git diff --unified=0 HEAD -- <path>` is a
@@ -175,10 +176,11 @@ struct HunkDiffAll
     bool ok = false;
 };
 
-inline HunkDiffAll gitDiffHunksAllVsHead( const std::string& root )
+// The whole working tree against `baseRev` (default HEAD; a resolved sha for --quality-delta=A..'s done verdict).
+inline HunkDiffAll gitDiffHunksAllVsHead( const std::string& root, std::string_view baseRev = "HEAD" )
 {
     HunkDiffAll out;
-    const std::string cmd = gitDiffHunksCmd( root, {} );
+    const std::string cmd = gitDiffHunksCmd( root, {}, baseRev );
     std::FILE* pipe = os::popen( cmd.c_str(), "r" );
     // No DISCLOSE( msg ) here on purpose: `ok=false` IS the sink — it is what the caller reads, and situ.h's
     // change_set: line surfaces it as evidence=0 (a sink-less trace ships nothing under NDEBUG and spends

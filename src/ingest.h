@@ -54,7 +54,7 @@ constexpr std::size_t kDefaultMaxFileBytes = 4u * 1024u * 1024u;   // 4 MB (was 
 // data files). Generous on purpose: every real-world config file observed is far below it.
 constexpr std::size_t kMaxJsonConfigBytes = 256u * 1024u;          // 256 KB
 
-// JSON-lane nesting ceiling (companion to kMaxJsonConfigBytes; see jsonNestsTooDeep in ingest.cpp): real
+// JSON-lane nesting ceiling (companion to kMaxJsonConfigBytes; see jsonNestsTooDeep in ingest_crawl.h): real
 // config nests a handful of levels; hundreds means a parser-torture fixture or generated data whose
 // tree-sitter error recovery goes superlinear. 512 is orders of magnitude above any config observed.
 constexpr std::uint32_t kMaxJsonNestDepth = 512u;
@@ -89,7 +89,7 @@ constexpr std::uint32_t kMaxJsonNestDepth = 512u;
 // Counted in skipped_oversize= exactly like the JSON drop (test/yamllangcheck.sh pins both sides).
 constexpr std::size_t kMaxYamlConfigBytes = 512u * 1024u;          // 512 KB — deliberately NOT kMaxJsonConfigBytes
 
-// YAML-lane nesting ceiling (companion to kMaxYamlConfigBytes; see yamlNestsTooDeep in ingest.cpp) — and
+// YAML-lane nesting ceiling (companion to kMaxYamlConfigBytes; see yamlNestsTooDeep in ingest_crawl.h) — and
 // unlike JSON's, this one is MEMORY-SAFETY load-bearing, not merely a superlinear-parse guard.
 // tree-sitter-yaml's external scanner serialize() writes 4 bytes per open block indent level behind a loop
 // guard that only proves 1 byte fits (`size < TREE_SITTER_SERIALIZATION_BUFFER_SIZE`, then two int16
@@ -105,7 +105,7 @@ constexpr std::size_t kMaxYamlConfigBytes = 512u * 1024u;          // 512 KB —
 // (each block level wraps ~4 AST nodes: block_node → block_mapping → pair → flow_node).
 constexpr std::uint32_t kMaxYamlNestDepth = 64u;
 
-// Markdown-lane nesting ceiling (companion prescan: mdNestsTooDeep in ingest.cpp) — MEMORY-SAFETY
+// Markdown-lane nesting ceiling (companion prescan: mdNestsTooDeep in ingest_crawl.h) — MEMORY-SAFETY
 // load-bearing, the yaml posture on a WORSE upstream defect. tree-sitter-markdown's external scanner
 // serialize() memcpys open_blocks.size * sizeof(Block) bytes after a 5-byte header with NO bounds
 // check at all against the 1024-byte serialization buffer: the write goes out of bounds at 255 open
@@ -568,7 +568,7 @@ enum class AstWalk : std::uint8_t
     // excluded (label targets are ambiguous), and any jump-target sibling (labeled_statement /
     // case_statement) after the terminator stops the scan. Every finding carries tag "unreachable-code";
     // the group's rows come back sorted (file path, startByte) like any other group's. Implementation:
-    // ur_walkTree in ingest.cpp, next to the rest of the rule's helpers.
+    // ur_walkTree in ingest_astquery.h, next to the rest of the rule's helpers.
     //
     // This is a WALK and not a spec table because the rule is an ORDERED scan of a block's statement
     // siblings — "the first non-comment statement after an unconditional exit" — which no tree-sitter
@@ -611,7 +611,7 @@ inline constexpr std::string_view kShapeDebugPrint  = "debug-print";   // the de
 namespace pattern { struct PatternProgramSet; struct GrammarRow; }
 
 // Every grammar the pattern surface serves, one row per distinct grammar OBJECT, in kLangTable order.
-// Built in ingest.cpp rather than in pattern.h because the extension-to-grammar mapping is ingest's
+// Built in ingest_astquery.h rather than in pattern.h because the extension-to-grammar mapping is ingest's
 // fact, and a second copy of it is exactly the drift CONTRIBUTING's declarative-table rule prevents.
 std::vector<pattern::GrammarRow> supportedPatternGrammars();
 

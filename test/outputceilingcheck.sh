@@ -324,6 +324,16 @@ flipped = gpages[-2].replace('has_more="1"', 'has_more="0"', 1) if len(gpages) >
 say(len(gpages) > 1 and not window_agrees(flipped), "(G11) [M] mutation: a page whose has_more= is flipped to 0 while next= pages on IS caught")
 rc, _, err = run(BIN, GREPW, ["--grep=needle_marker", "--page-bytes=6000"])
 say(rc != 0 and "--grep pages by matches" in err, "(G8) [P] --page-bytes=N>0 beside --grep refuses, naming its unit (exit %d)" % rc)
+# #1064 (field report): "--page-bytes takes 0 only beside --expand" was read as "--expand is missing" by a caller that HAD passed
+# --expand. The refusal now names the value given and says only =0 is accepted there. RED-FIRST: all three FAIL on base 24e1fcbc8.
+say("--page-bytes=6000 beside --grep: only --page-bytes=0 (the whole answer) is accepted" in err,
+    "(G8b) [P] the --grep refusal names the value given and the one value accepted: %r" % err.strip())
+rc, _, err = run(BIN, BIG, ["--expand=giant_body", "--page-bytes=60000"])
+say(rc != 0 and "--page-bytes=60000 beside --expand: only --page-bytes=0 (the whole answer) is accepted" in err and "--pack-budget-bytes=N" in err,
+    "(G8c) [P] the --expand refusal names the value given, the one value accepted and its own size flag (exit %d): %r" % (rc, err.strip()))
+rc, _, err = run(BIN, BIG, ["--lint", "--page-bytes=500"])
+say(rc != 0 and "--page-bytes=500 beside --lint: only --page-bytes=0 (the whole answer) is accepted" in err,
+    "(G8d) [P] the --lint refusal names the value given and the one value accepted (exit %d): %r" % (rc, err.strip()))
 
 # ── (K) --clones: clone groups, paged under the ceiling (PG1) ───────────────────────────────────────────────────────
 # clonew/  45 distinct function shapes x 8 copies, each copy in its own deep path: 45 groups of 8 members, ~1 KB a row, so the

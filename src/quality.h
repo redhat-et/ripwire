@@ -1178,6 +1178,8 @@ inline bool testRunnerInvokedSymbol( const Symbol& s, std::string_view p ) noexc
     {
         case TestRunnerEntry::GoTestName:   return s.kind == SymKind::Function && p.ends_with( "_test.go" ) && goTestEntryName( s.name );
         case TestRunnerEntry::RustTestAttr: return s.testScope != 0;
+        case TestRunnerEntry::ZigTestDecl:  return s.testScope != 0 && s.kind == SymKind::Function
+                                                   && ( s.name == "test" || s.name.starts_with( "test " ) );
         case TestRunnerEntry::None:         return false;
     }
     return false;
@@ -3952,7 +3954,12 @@ inline std::string cacheRootKeyHex( const std::string& root )
 // not include this header; it relies on ingest.cpp including quality.h (line 13) before ingest_cache.h, and a reorder
 // that broke that fails the build on the undeclared name rather than passing.
 constexpr std::uint32_t kIngestCacheVersionMirror   = 64;   // MUST equal ingest.cpp's kCacheVersion (gated); 64 = train 072b (leaner-blob compact row codec + minified-lex FileHealth minifiedLineBytes + minified-neutral pruned-def statistics family + py-receivers Python ReturnType / CallResult / RecvCall / PyOverloadStub rows), 60 = lane qd-debug-leftover (construct-hit debug-print tag), 59 = #995 (include record isDeferred u8), 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
-constexpr std::uint32_t kIngestParserVerMirror    = 398;  // MUST equal ingest.cpp's kParserVer   (gated)
+constexpr std::uint32_t kIngestParserVerMirror    = 436;  // MUST equal ingest.cpp's kParserVer   (gated)
+                                                          // 436 = 2026-12-17, #1031 / #1033 (@muayyad-alsadi; rich 437): the doc above attribute lines is indexed.
+                                                          // 434 = 2026-12-17, Zig STEP 1 (#1058 / #166, @csy20; the PR's 400; rich 435):
+                                                          //   Zig indexed (Lang::Zig, queries/zig/tags.scm, vendored tree-sitter-zig 6479aa13).
+                                                          // 408 = 2026-12-16, #1060 (@thebrownhuman; placeholder above 398 and the held 400-406; rich 409): Python
+                                                          //   class bases read as @reference.base captures (queries/python/tags.scm).
                                                           // 398 = 2026-12-14, train 073a: ONE bump above 388 (rich 399) for #1019 JS/TS/TSX generator function expressions
                                                           //   (@shivam512262, the PR's 373) and #1024 Kotlin steering locals (@thebrownhuman, the PR's 376).
                                                           // 388 = 2026-12-12, lane exportmacro (placeholder above 386; rich 389): class-head export
@@ -6279,7 +6286,7 @@ inline std::optional<std::string> readQSnapBlob( const std::string& path )
 
 // ─── Phase-M concurrency seam ───────────────────────────────────────────────────────────────────────
 //
-// ingest() writes PROCESS-GLOBAL caches (ingest.cpp: compiledQueryCache / queryFor's static table) that are
+// ingest() writes PROCESS-GLOBAL caches (ingest_crawl.h: compiledQueryCache / queryFor's static table) that are
 // single-writer BY DESIGN — populated single-threaded, then read lock-free by the parse pool. The long-lived
 // MCP server's Phase-M qsnap PREFETCH worker is the first source of a CONCURRENT ingest: a background
 // HEAD-snapshot warm that can overlap a request thread's own ingest (a getIndex rebuild, or a lazy
@@ -6754,7 +6761,8 @@ public:
 // 31 phantom regressions against zero. The spellings:
 //   ""        the working tree against HEAD   (each verb's bare default)
 //   "REV"     REV against its FIRST PARENT    (the per-commit form)
-//   "A..B"    B against A                     (an explicit range; an EMPTY side means HEAD)
+//   "A..B"    B against A                     (an explicit range; an empty LEFT side means HEAD)
+//   "A.."     the WORKING TREE against A      (#1064: uncommitted edits included, the way the bare form reads them)
 // `A...B` (symmetric difference) is REFUSED rather than quietly read as `A..B`: for a TREE comparison the two
 // spellings mean different things, and guessing which was meant is the substitution this tool does not ship.
 // Every token resolves through gitResolveCommitSha — which requires a bare object NAME — before it reaches
@@ -6790,6 +6798,28 @@ inline std::string noParentReason( const std::string& root, const std::string& s
     return "that commit has no parent — a root commit has no earlier tree to be a delta against";
 }
 
+// `A..` — a range whose LEFT side is given and whose right side is empty: its target is the working tree (#1064). A bare `..` is
+// HEAD..HEAD, as before; `..B` is HEAD..B.
+inline bool refSpecTargetsWorkingTree( std::string_view spec ) noexcept
+{
+    return spec.size() > 2 && spec.ends_with( ".." ) && spec.find( ".." ) == spec.size() - 2;
+}
+
+// `A..`: the working tree against A, or BadRev naming A when it does not resolve.
+inline RefSpec resolveWorktreeRefSpec( const std::string& root, std::string_view spec )
+{
+    RefSpec r;
+    const std::string baseRef = std::string( spec.substr( 0, spec.size() - 2 ) );
+    r.targetIsWorkingTree     = true;
+    r.baseSha                 = gitResolveCommitSha( root, baseRef );
+    if( r.baseSha.empty() )
+    {
+        r.status   = RefSpecStatus::BadRev;
+        r.badToken = baseRef;
+    }
+    return r;
+}
+
 inline RefSpec resolveRefSpec( const std::string& root, std::string_view spec )
 {
     RefSpec r;
@@ -6818,6 +6848,11 @@ inline RefSpec resolveRefSpec( const std::string& root, std::string_view spec )
         r.status   = RefSpecStatus::BadRange;
         r.badToken = std::string( spec );
         return r;
+    }
+
+    if( refSpecTargetsWorkingTree( spec ) )
+    {
+        return resolveWorktreeRefSpec( root, spec );
     }
 
     if( const std::size_t sep = spec.find( ".." ); sep != std::string_view::npos )
@@ -7174,8 +7209,12 @@ struct RefTree
 // detection — which re-reads file BYTES rather than trusting the in-memory index — then scored tree B's
 // bodies against tree B, inflating the duplication kind from 5 findings to 66. The two sides are named
 // separately here so the collision cannot be reintroduced by a caller that forgets.
+//
+// `dropTests`: the tree is the FLOOR of a judged tree read under --ignore-tests (the A.. form), so its test symbols and test
+// files' references go before the graph, exactly as main() drops them from the working tree; otherwise a function called only
+// from a test is live in the floor and dead in the judged tree.
 inline RefTreeLoad loadRefTree( const std::string& repoRoot, const std::string& sha, const std::vector<std::string>& excludes,
-                                std::size_t maxFileBytes, const char* tag, TmpTreeGuard& guard, RefTree& out )
+                                std::size_t maxFileBytes, const char* tag, TmpTreeGuard& guard, RefTree& out, bool dropTests = false )
 {
     ASSUME( tag != nullptr && *tag != '\0' );
     MaterializeResult made = materializeCommitTreeRetried( repoRoot, sha, tag );
@@ -7214,6 +7253,10 @@ inline RefTreeLoad loadRefTree( const std::string& repoRoot, const std::string& 
     if( memguard::overHardLimit() )
     {
         return RefTreeLoad::OverHardLimit;
+    }
+    if( dropTests )
+    {
+        applyIgnoreTests( out.ing );
     }
     try
     {
@@ -10749,6 +10792,7 @@ inline bool blameIgnoresWhitespace( std::string_view relPath ) noexcept
         case Lang::Clojure:
         case Lang::Json:
         case Lang::Proto:
+        case Lang::Zig:
             return true;
         default:
             return false;   // indentation-significant, whitespace-sensitive or unclassified: a re-indent is a rewrite

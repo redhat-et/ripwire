@@ -99,7 +99,7 @@
 ; so the `name:` field IS the final segment at EVERY depth and ONE pattern covers all of them. The
 ; turbofish-on-a-TYPE spelling `Vec::<u32>::new()` is also this node kind
 ; (`scoped_identifier(path: generic_type, name: identifier)`, verified by --match), so it needs no
-; second pattern. ingest.cpp mints the ref's `qualifier` from the `path:` sibling (see rustPathQualifier).
+; second pattern. ingest_sidecap.h mints the ref's `qualifier` from the `path:` sibling (rustQualifierOf, ingest_names.h).
 (call_expression
     function: (scoped_identifier
         name: (identifier) @name)) @reference.call

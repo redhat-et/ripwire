@@ -115,6 +115,7 @@ inline constexpr LangTokenRow kLangTokenRows[] = {
     { "clojure",    Lang::Clojure    },
     { "clj",        Lang::Clojure    },
     { "smali",      Lang::Smali      },
+    { "zig",        Lang::Zig        },
 };
 
 /// Parse a supported language token; assign out only on success and otherwise return false.
@@ -176,6 +177,7 @@ inline constexpr LintExtRow kLintExtRows[] = {
     { ".gd", Lang::GDScript },
     { ".clj", Lang::Clojure }, { ".cljs", Lang::Clojure }, { ".cljc", Lang::Clojure }, { ".bb", Lang::Clojure },
     { ".smali", Lang::Smali },
+    { ".zig", Lang::Zig },
 };
 
 /// Classify a path by its supported extension, returning Unknown when no extension matches.
@@ -208,7 +210,7 @@ inline Lang langOfPath( std::string_view path ) noexcept
 // propagation_cost N dilutes both toward 0 for no structural reason (measured on this repo: 385 of 760
 // files are .sh/.md, nccd=0.27 "horizontal" over all files vs ~1.1-1.25 "vertical" over the 233 C-family
 // files alone — the denominator was making the verdict, not the arithmetic). Derived empirically from
-// ingest.cpp's captureIncludes(): every language dependencyDialect maps to a dialect has a node-type branch there (Cpp/C/ObjC's
+// ingest_relations.h's captureIncludes(): every language dependencyDialect maps to a dialect has a node-type branch there (Cpp/C/ObjC's
 // preproc_include/#import, Python/TS/JS's import_statement(_from), Rust's use_declaration/mod_item,
 // Go/Swift/Java's import_declaration — Java shares that node-type SPELLING with Go/Swift so it is
 // captured too, even though only best-effort resolved — and C#'s using_directive (captured via @import.path since #358); PHP's

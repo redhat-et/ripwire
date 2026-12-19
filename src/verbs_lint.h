@@ -2322,6 +2322,7 @@ void emitLintLegends( const rw::Config& cfg, bool findingsFloored, bool nestRefu
                 "The rules that found nothing print no rule row: ONE <zero_rules> row after the counted rows names them all — n= how many, "
                 "ran= those that ran on a language this corpus holds and matched nothing (a measured zero), inert= those none of whose "
                 "languages are here (applicable=\"0\": structural, never a clean bill); every selected rule is named once, on its row or there. "
+                "ran_unread_for_lang=rule:lang,... names a ran= rule that never read that language here: its zero is not measured there. "
                 "<f> rows run most important first: files nobody here authors (a tool, vendored or generated path, a minified file, a "
                 "bundle) last; then rule severity, error before warn before info; then source files before test, bench and fixture files; "
                 "then the file's place in the map's PageRank order; then path and line. page-bytes=0 prints every row in one answer. -->" );
@@ -2357,7 +2358,7 @@ void emitLintLegends( const rw::Config& cfg, bool findingsFloored, bool nestRefu
 struct ZeroRuleFold
 {
     std::size_t n = 0;
-    std::string ran, inert;
+    std::string ran, inert, unread;   // unread: rule:lang pairs — a ran= zero that a language here was never read for
     void add( std::string_view name, bool applicable )
     {
         std::string& to = applicable ? ran : inert;
@@ -2374,11 +2375,24 @@ struct ZeroRuleFold
         }
         return count == 0;
     }
+    // a ran= zero whose catalog row cannot read some language this corpus holds (LintCatalogRow::unreadMask): one rule:lang pair each
+    void noteUnread( std::string_view name, std::uint32_t unreadHere )
+    {
+        for( rw::Lang l : rw::lintcatalog::kCatalogLangs )
+        {
+            if( ( unreadHere & rw::langBit( l ) ) != 0 )
+            {
+                unread += unread.empty() ? "" : ",";
+                unread.append( name ).append( ":" ).append( rw::langTag( l ) );
+            }
+        }
+    }
     void emit() const
     {
         if( n > 0 )
         {
-            lintPrintOut( "<zero_rules n=\"{}\"{}{}/>", n, ran.empty() ? std::string() : " ran=\"" + ran + "\"", inert.empty() ? std::string() : " inert=\"" + inert + "\"" );
+            lintPrintOut( "<zero_rules n=\"{}\"{}{}{}/>", n, ran.empty() ? std::string() : " ran=\"" + ran + "\"", inert.empty() ? std::string() : " inert=\"" + inert + "\"",
+                          unread.empty() ? std::string() : " ran_unread_for_lang=\"" + unread + "\"" );
         }
     }
 };
@@ -2426,6 +2440,10 @@ void emitLintRuleTally( const rw::Config& cfg, const LintAnswerView& view, const
             const bool applicable = catRow == nullptr || ( catRow->langMask & corpusLangs ) != 0;
             if( zeros.foldIfZero( rn, rt.count, applicable ) )
             {
+                if( applicable && catRow != nullptr )
+                {
+                    zeros.noteUnread( rn, catRow->unreadMask & corpusLangs );
+                }
                 continue;
             }
             printLintRuleTallyRow( rn, nullptr, rt.count, rt.shown, ruleFloored( run.saturatedRules, rn, false ), applicable );

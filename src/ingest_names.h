@@ -682,9 +682,9 @@ inline std::string qualifierOfDefinition( TSNode nameNode, std::string_view src 
 //
 // `ts_node_parent( nameNode )` reaches that OUTERMOST node directly for a CALL (queries/cpp/tags.scm's call
 // pattern captures @name at the call's own `function:` field, one hop from the outermost identifier — see
-// its "QUALIFIED CALLS AT ANY DEPTH" comment). It does NOT for a 3+-segment OUT-OF-LINE DEFINITION: ingest.cpp
+// its "QUALIFIED CALLS AT ANY DEPTH" comment). It does NOT for a 3+-segment OUT-OF-LINE DEFINITION: ingest_names.h
 // re-seats a definition's @name to the INNERMOST link of the chain (queries/cpp/tags.scm's own comment on the
-// method pattern: "ingest.cpp descends it to the innermost name:" — cppDefNameReseat), so `std::detail::f`'s
+// method pattern: "ingest_names.h descends it to the innermost name:" — cppDefNameReseat), so `std::detail::f`'s
 // nameNode there is `f` and its immediate parent is only the INNER `detail::f` node, not the outer
 // `std::detail::f` one. Found by review (redhat-et/ripwire #150, adversarial pass 2026-09-23): the prior
 // version of this function trusted `ts_node_parent` alone and read "detail" as the root, wrongly refusing a
@@ -1714,7 +1714,7 @@ inline std::string_view finalTypeSegment( TSNode typeNode, std::string_view src 
 // Slice 9a: the enclosing-scope walker as ROWS. A row names a scope-owner node kind, how the owner's name is read, and
 // which definitions under it the owner scopes. The kinds are grammar spellings, and a kind another grammar also spells
 // would silently scope that grammar too; so only the grammars whose owner kinds collide with no other routed grammar sit
-// here (C++, Python, Go — see kDefScopeWalkerOfLang). Rust, Kotlin and Ruby keep their own walkers for the reasons in
+// here (C++, Python, Go — see LangFacts::defScopeWalker). Rust, Kotlin and Ruby keep their own walkers for the reasons in
 // the notes above each (Kotlin's and Ruby's kinds collide with Java/Swift/TS/JS; Rust's impl/trait/mod reading differs).
 enum class ScopeNameRead : std::uint8_t
 {
@@ -1858,33 +1858,46 @@ inline std::string protoEnclosingScopeOf( TSNode nameNode, std::string_view src 
     return {};
 }
 
-// Which walker gives a definition its scope at capture (ingest_sidecap.h captureTagsFacts), one row per language. None =
-// the language has no row here: C++ (an out-of-line qualifier comes first, then this walker), Ruby, Elixir and the JS/TS
-// built-in prototype methods keep their own arms there; every other language records no scope.
-enum class DefScopeWalker : std::uint8_t { None, Shared, Rust, Kotlin, Proto };
-inline constexpr std::array<DefScopeWalker, kLangCount> kDefScopeWalkerOfLang = []
+// Zig: the enclosing named container (struct / enum / union / opaque bound by a variable_declaration) of a
+// definition. Not folded into shared kScopeOwners because container nodes carry no `name:` field (the name is
+// the enclosing variable_declaration's identifier) and `struct_declaration` / `variable_declaration` are node
+// kinds in C# and JavaScript too. An unnamed container (such as `return struct { ... }` in a type constructor)
+// stops the walk and returns "" rather than leaking an outer container's name onto its methods.
+inline std::string zigEnclosingScopeOf( TSNode nameNode, std::string_view src )
 {
-    std::array<DefScopeWalker, kLangCount> table {};   // value-initialised: every language None unless routed below
-    table[ static_cast<std::size_t>( Lang::Python ) ] = DefScopeWalker::Shared;   // P2-D Rule 1: `self.m()` narrows to Class::m
-    table[ static_cast<std::size_t>( Lang::Go ) ]     = DefScopeWalker::Shared;   // a method's receiver type, an interface's members
-    table[ static_cast<std::size_t>( Lang::Rust ) ]   = DefScopeWalker::Rust;     // H4: `impl Widget { fn new() }` → "Widget"
-    // Kotlin: enclosing class/object/companion object → the same Rule-1 narrowing; ALSO what keeps two classes'
-    // same-named methods from colliding under the Kotlin<->Java langCompatible bridge (graph.h) — an unqualified
-    // name-only match is exactly the false-candidate risk that bridge's own comment names.
-    table[ static_cast<std::size_t>( Lang::Kotlin ) ] = DefScopeWalker::Kotlin;
-    table[ static_cast<std::size_t>( Lang::Proto ) ]  = DefScopeWalker::Proto;    // a nested message's, enum value's or rpc's owner
-    return table;
-}();
+    for( TSNode p = parentOf( nameNode ); !ts_node_is_null( p ); p = parentOf( p ) )
+    {
+        const char* t = ts_node_type( p );
+        if( !kindIs( t, "struct_declaration" ) && !kindIs( t, "enum_declaration" )
+            && !kindIs( t, "union_declaration" ) && !kindIs( t, "opaque_declaration" ) )
+        {
+            continue;
+        }
+        const TSNode decl = parentOf( p );
+        if( ts_node_is_null( decl ) || !kindIs( ts_node_type( decl ), "variable_declaration" ) )
+        {
+            return {};
+        }
+        const TSNode nm = firstChildOfKind( decl, /*namedOnly=*/true, { "identifier" } );
+        if( ts_node_is_null( nm ) || ts_node_eq( nm, nameNode ) )
+        {
+            return {};
+        }
+        return std::string( nodeTextOf( nm, src ) );
+    }
+    return {};
+}
 
 // The scope the language's walker gives the definition named by `nameNode`; "" for a language with no row.
 inline std::string defScopeOf( Lang lang, TSNode nameNode, std::string_view src )
 {
-    switch( enumTableAt( kDefScopeWalkerOfLang, lang, DefScopeWalker::None ) )
+    switch( langFacts( lang ).defScopeWalker )
     {
     case DefScopeWalker::Shared: return enclosingScopeOf( nameNode, src );
     case DefScopeWalker::Rust:   return rustEnclosingScopeOf( nameNode, src, /*includeModules=*/true );
     case DefScopeWalker::Kotlin: return kotlinEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::Proto:  return protoEnclosingScopeOf( nameNode, src );
+    case DefScopeWalker::Zig:    return zigEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::None:   break;
     }
     return {};
@@ -2414,10 +2427,11 @@ inline bool csharpInFileTestScope( TSNode defNode, std::string_view src ) noexce
 // The one entry point: is this def (or an enclosing scope of it) test code by an IN-FILE convention?
 // A language with no modeled convention returns false and keeps path-only classification — a zero
 // here means "no in-file convention found", never "this is production" (filter.h::isTestSymbol ORs
-// the path signal back in). One flat dispatch, one walk per language: the four rules have genuinely
+// the path signal back in). One flat dispatch, one walk per language: the rules have genuinely
 // different SHAPES (Rust reads preceding siblings, Python must answer the enclosing-class question
-// before the name question, JS/TS reads a callee, C# reads child attribute lists), so folding them
-// into a single loop bought a nested language test on every ancestor and nothing else.
+// before the name question, JS/TS reads a callee, C# reads child attribute lists, Zig tests are
+// `test_declaration` nodes), so folding them into a single loop bought a nested language test on
+// every ancestor and nothing else.
 inline bool inFileTestScope( TSNode defNode, std::string_view src, Lang lang ) noexcept
 {
     if( ts_node_is_null( defNode ) )
@@ -2431,6 +2445,7 @@ inline bool inFileTestScope( TSNode defNode, std::string_view src, Lang lang ) n
         case Lang::TypeScript:
         case Lang::JavaScript: return jsInFileTestScope( defNode, src );
         case Lang::CSharp:     return csharpInFileTestScope( defNode, src );
+        case Lang::Zig:        return anySelfOrAncestor( defNode, []( TSNode n ) noexcept { return kindIs( ts_node_type( n ), "test_declaration" ); } );
         default:               return false;
     }
 }

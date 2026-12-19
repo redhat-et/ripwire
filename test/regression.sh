@@ -509,6 +509,7 @@ for _g in \
     dispatchordercheck \
     dispatchownercachecheck \
     dmmcheck \
+    doc1031check \
     docanchorcheck \
     docdemotecheck \
     docdemotefpcheck \
@@ -776,6 +777,7 @@ for _g in \
     jsxcallcheck \
     knownitemcheck \
     kotlincheck \
+    ktaliascallcheck \
     laddergroupscheck \
     ladderlocalcheck \
     landingcheck \
@@ -1029,6 +1031,7 @@ for _g in \
     pymodcallsitescheck \
     pymodulealiascheck \
     pyoverloadcheck \
+    pyreexportcheck \
     pyreturnrecvcheck \
     pyscopechaincheck \
     pyshapecheck \
@@ -1067,6 +1070,7 @@ for _g in \
     qdtype3oncecheck \
     qdunscannedcheck \
     qdverdictcheck \
+    qdworktreerangecheck \
     qextractionkeycheck \
     qmetricscheck \
     qoriginoraclecheck \
@@ -1377,6 +1381,7 @@ for _g in \
     xmlnoncharcheck \
     xmlwellformed \
     yamllangcheck \
+    zigcheck \
     zonecheck \
     zoneconsistencycheck \
     zoomcheck \
