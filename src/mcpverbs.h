@@ -2752,9 +2752,10 @@ std::optional<std::string> mcpForVerbContinue( const IngestResult& ing, const Gr
 // posture — no --anchor, no --no-mention-boost/--no-doc-mention (their env switches still apply inside), signatures only (no body
 // flip), the co-change prior armed by RIPWIRE_COCHANGE as on the CLI. `noRoute` is the CLI --no-route; `pruneTopK` the H2 bound the
 // verb's consumers allow (0 = exhaustive), with the lens bundle's interface rows kept exact as the CLI keeps them.
-inline LensRankRequest mcpLensRequest( std::string_view root, bool noRoute, std::size_t pruneTopK )
+inline LensRankRequest mcpLensRequest( std::string_view root, bool noRoute, std::size_t pruneTopK, std::string_view given = {} )
 {
     LensRankRequest req;
+    req.given            = given;   // GIVEN (forgiven.h): the `for` verb's sites, the CLI --given= twin
     req.noRoute          = noRoute;
     req.pruneTopK        = pruneTopK;
     req.pruneKeepsIfaces = true;
@@ -2769,7 +2770,8 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
                                                         // twin — "" (the default) collapses <lego>/<compose> to a counted
                                                         // stub; "lego", "compose" or "lego,compose" opts back into the
                                                         // pre-stub render (mcp.h validates the closed set before this call)
-                                std::string_view rows = {} )   // MR1: the CLI --rows= twin ("" = RIPWIRE_NO_ROWLINES decides)
+                                std::string_view rows = {},    // MR1: the CLI --rows= twin ("" = RIPWIRE_NO_ROWLINES decides)
+                                std::string_view given = {} )  // GIVEN: the CLI --given= twin ("" = no sites)
 {
     rw::readnarrow::resetRangeLog();   // READ-NARROW-A (forreadnarrow.h): this call's pointer ranges only
     const std::size_t forBudgetBytes = budgetTokens > 0 ? budgetBytesForTokens( budgetTokens )
@@ -2780,7 +2782,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // of the CLI twin, in its order, with its notes — so this verb can never again rank through a copy of a pipeline a later sprint
     // grew (sprint073r2 MCP parity; test/mcplensparitycheck.sh). `noRoute` is the MCP twin of the CLI --no-route (2026-09-10 audit
     // F-R1-07). Exhaustive: this bundle serves the file-grain tail, a full-distribution consumer (the CLI --for's fullDistribution).
-    LensRanking              lr        = computeLensRankingFor( ing, ix.g, task, mcpLensRequest( root, noRoute, /*pruneTopK=*/0 ) );
+    LensRanking              lr        = computeLensRankingFor( ing, ix.g, task, mcpLensRequest( root, noRoute, /*pruneTopK=*/0, given ) );
     std::vector<float>&      lensRank  = lr.rank;
     // NOT const: LB-A's relevance floor narrows it below, once every boost has landed on lensRank.
     int                      forTopN   = kForLensDefaultTopN;   // F-03: the ONE cap, shared with the CLI lens (serialize.h)

@@ -288,6 +288,11 @@ kLitRankMaxPatterns	pending:B43 evidence read bound, silent: quoted runs past th
 kLitRankMaxRawHits	none:a shape test, not a cut: a run with more than 64 sites corpus-wide is prose and lifts nothing
 kLitRankMaxSites	none:a shape test, not a cut: a run with more than 6 SOURCE sites is prose and lifts nothing
 kLitRankMaxSpan	none:a shape test of the quote reader: a quoted span longer than 400 bytes is a pasted block, not a message, and is not read as one quote; no row is cut
+kGivenTopFiles	none:the scope of the --given pool (forgiven.h): functions outside the top files keep their plain place, no row is cut; givenNote states the pool ("the best of N function rows of K top files")
+kGivenFileWindow	none:the leading rows the --given pool reads its top files from (forgiven.h); a permutation, every row still emitted once (forgivencheck B4)
+kGivenHeadRows	none:how many reranked rows --given places under the sites (forgiven.h): every other row keeps its plain order below them, none dropped (forgivencheck B4); givenNote states the count ("the next N")
+kGivenMaxSites	sink:dropped
+kGivenMaxDefsPerSelector	sink:ambiguous
 kMultiGoldMaxRows	none:the range check of RIPWIRE_MULTIGOLD rows (2-10): a malformed or out-of-range value is reported on stderr and the pass is off; the pass places rows below the top file's best row (a permutation, multiGoldNote says so), no row is cut
 kMultiGoldMaxWindow	none:the range check of RIPWIRE_MULTIGOLD's window and min-close fields (at most 200): a malformed or out-of-range value is reported on stderr and the pass is off; no row is cut
 kRowSignalDeepFile	none:a rank threshold of the row-signal swap, not a cut: a function row in a file ranked this deep or lower may yield its slot; the swap re-hands the window's own scores (no row leaves the window, rowSignalNote says so)

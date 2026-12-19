@@ -81,7 +81,7 @@ inline constexpr int kRoutedFitTries = 12;
 inline bool forVerbRouteApplies( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
-    return !cfg.forTask.empty() && !cfg.noVerbRoute && !d.multiRoot && cfg.roots.size() == 1 && cfg.pageBytesSpec.empty() && cfg.tokenBudget == 0
+    return !cfg.forTask.empty() && !cfg.noVerbRoute && cfg.givenSpec.empty() && !d.multiRoot   // --given: the reranked list is the answer && cfg.roots.size() == 1 && cfg.pageBytesSpec.empty() && cfg.tokenBudget == 0
         && cfg.maxTokens == 0 && cfg.legendDefaulted && forPagingApplies( cfg ) && forUnbudgetedCall( cfg ) == rw::nextFlag( "--for=", cfg.forTask );
 }
 

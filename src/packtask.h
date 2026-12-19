@@ -120,6 +120,7 @@ struct LensRankRequest
     bool                               mentionRootAttr  = true;      // the answer's root carries mention_anchored= (MCP explore's does not)
     std::size_t                        pruneTopK        = 0;         // H2 MaxScore bound the caller's consumers allow; 0 = exhaustive
     bool                               pruneKeepsIfaces = false;     // a pruned pass keeps every interface exact (the bundle's <lego>)
+    std::string_view                   given;                        // --given= / MCP given: confirmed sites to rerank around ("" = off)
     std::string_view                   root;                         // the single root the co-change prior mines
     bool                               multiRoot        = false;     // ...or each root of `ws`
     const std::vector<WorkspaceRoot>*  ws               = nullptr;

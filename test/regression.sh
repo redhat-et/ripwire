@@ -624,6 +624,7 @@ for _g in \
     forexemplarcheck \
     forfileanchorcheck \
     forfilesymscheck \
+    forgivencheck \
     forhdrshapecheck \
     forheadrrcheck \
     forinitslotscheck \

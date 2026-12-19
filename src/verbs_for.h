@@ -28,6 +28,7 @@
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
 #include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
 #include "fordefdecl.h" // DEFINITION INHERITS DECLARATION: a C-family definition takes its twin header declaration's score (RIPWIRE_DEFDECL=0 off)
+#include "forgiven.h"     // GIVEN-SITE RERANK: --given=SYM / MCP `given` — the confirmed sites lead, their co-edit rows follow
 #include "formultigold.h" // MULTI-GOLD: a top file with several close definitions leads the list with them (RIPWIRE_MULTIGOLD)
 #include "forclassrows.h"   // CLASS ROWS: a container row in the head yields its slot (RIPWIRE_CLASSROWS, off by default)
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
@@ -275,7 +276,9 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     // ROW-SIGNAL SLOT SWAP reads the leading `window` rows' true scores (rows 41-50 sit past the pruned top-K), so it scores exhaustively too
     const std::optional<rw::RowSignalParams> rowSignalEnv = subtokenRoute ? rw::rowSignalParams() : std::nullopt;
     const std::optional<rw::RowSignalParams> rowSignal    = rowSignalEnv && task.size() >= rowSignalEnv->minChars ? rowSignalEnv : std::nullopt;
-    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn )
+    // GIVEN (forgiven.h) reads every row's place in the plain order (its --for prior) and lifts rows from anywhere in the top files,
+    // so a call with sites scores exhaustively too
+    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn && req.given.empty() )
     {
         forPruneK = req.pruneTopK;
         if( forPruneK > 0 && req.pruneKeepsIfaces )     // candidates bypasses the lens bundle → no lego set
@@ -568,6 +571,12 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     {
         out.mentionNote += rw::ltrRerankNote( rw::applyLtrRerank( ing, g, task, out.evidence, nameExactRoute, lensRank ) );
     }
+    // GIVEN-SITE RERANK (forgiven.h): runs LAST, after the model — its --for prior is this final order. Inert without sites; a
+    // selector that resolves to nothing is named in the note and leaves the order alone.
+    if( !req.given.empty() )
+    {
+        out.mentionNote += rw::givenNote( rw::applyGivenRerank( ing, g, lensRank, rw::resolveGivenSites( ing, req.given ) ), ing );
+    }
     rw::ltrReleaseCapture( ltrOwnsCapture );
     return out;
 }
@@ -601,8 +610,9 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
     // other, or may cut the body (subjectanchor.h flipServesBodyAndCallers)
     req.servesBodies     = cfg.detail == 0 && !cfg.signaturesOnly && !cfg.json && !cfg.columnar && !cfg.candidates && cfg.tokenBudget == 0
                            && cfg.pageLimit == 0 && cfg.pageOffset == 0 && cfg.packBudgetBytes == rw::Config{}.packBudgetBytes
-                           && rw::forCallerHopOn();
+                           && rw::forCallerHopOn() && cfg.givenSpec.empty();   // with sites the answer is the reranked list
     req.compactCandidate = compactCandidate;
+    req.given            = cfg.givenSpec;
     // H2: --adaptive/--anchor/a tail are full-distribution consumers; candidates prunes at its own --top-k and builds no lego set
     if( !cfg.adaptive && !cfg.anchor && !fullDistribution )
     {

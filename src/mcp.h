@@ -1674,6 +1674,10 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
             // RIPWIRE_NO_ROWLINES; absent leaves it to the variable. Present-but-empty refuses, as `sections` does (F9/F11).
             const std::string rowsArg       = strArg( "rows" );
             const bool        rowsIsPresent = mcpdetail::findRawValue( args, "rows" ).isPresent;
+            // GIVEN (forgiven.h): `for`'s confirmed sites, the CLI --given= twin — a selector or a comma list. Present-but-empty refuses,
+            // as the CLI's EmptyValue::Refuse does: an empty list must not read as "no sites".
+            const std::string givenArg       = strArg( "given" );
+            const bool        givenIsPresent = mcpdetail::findRawValue( args, "given" ).isPresent;
             const std::string files   = strArg( "files" );    // N11: schema-typed STRING (comma-separated paths), never an array
             const std::string diff    = strArg( "diff" );     // H5: same class as `files` — an array here answered about the wrong tree
             const std::string newBody = strArg( "new_body" ); // replace_symbol_body
@@ -2244,6 +2248,11 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                 resp = errResultMsg( -32602, mcprefuse::badValueRefusal( "legend", legendArg ) );
                 pathsUsageError = true;
             }
+            if( !pathsUsageError && givenIsPresent && givenArg.find_first_not_of( " \t," ) == std::string::npos )
+            {
+                resp = errResultMsg( -32602, mcprefuse::badValueRefusal( "given", givenArg ) );
+                pathsUsageError = true;
+            }
             // MR1: `rows` is a CLOSED set (lines, elements) — the CLI's cli.h validateRows, the same refusal `legend` speaks above
             if( !pathsUsageError && rowsIsPresent && rowsArg != rw::rowlines::kRowsLines && rowsArg != rw::rowlines::kRowsElements )
             {
@@ -2639,7 +2648,8 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                     // mcpPageArgs every paging twin uses; a budget beside a page is refused, as the CLI refuses
                     // --token-budget beside --limit — the page has no byte ceiling to shape against.
                     // RT2 MCP parity: the CLI's routed answer on the call shapes the CLI routes (mcpRoutedFor)
-                    const std::optional<std::string> routed = mcpRoutedFor( { .path = path, .task = task, .sections = sections, .args = args, .noRoute = noRoute,
+                    // GIVEN: with sites the reranked list is the answer, as the CLI's forVerbRouteApplies declines the route under --given
+                    const std::optional<std::string> routed = !givenArg.empty() ? std::nullopt : mcpRoutedFor( { .path = path, .task = task, .sections = sections, .args = args, .noRoute = noRoute,
                                                                               .noVerbRoute = noVerbRoute, .budgetPresent = budgetArg.isPresent, .rows = rowsArg }, redactPtr );
                     resp = routed ? textResult( *routed ) : pagedResult( [ & ]( McpPageArgs pg )
                     {
@@ -2649,7 +2659,8 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                         const std::optional<std::string> answer = forTaskText( path, task, redactPtr,
                                                                                 budgetArg.isPresent ? std::size_t( budgetArg.value ) : 0, noRoute, pg,
                                                                                 sections,     // L2: "" (default) = stub; the validated closed set otherwise
-                                                                                rowsArg );    // MR1: the row form ("" = RIPWIRE_NO_ROWLINES decides)
+                                                                                rowsArg,      // MR1: the row form ("" = RIPWIRE_NO_ROWLINES decides)
+                                                                                givenArg );   // GIVEN: the confirmed sites ("" = none)
                         if( !answer )
                         {
                             return errResult( -32603, "internal error: the for answer buffer lost bytes — no answer served" );
