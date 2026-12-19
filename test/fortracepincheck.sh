@@ -29,7 +29,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
@@ -99,21 +99,45 @@ else no "P0 premise: pass off already has r=1='$r1off' (the fixture no longer se
 # (B) K=3
 run 3 --for="$TRACE_TASK" --format=candidates --top-k=20 >"$TMP/on3.c"
 r1="$( rowname 1 "$TMP/on3.c" )"; r2="$( rowname 2 "$TMP/on3.c" )"
-[ "$r1" = "encode_payload" ] && ok "B K=3: r=1 is the innermost frame (encode_payload)" || no "B K=3: r=1='$r1', want encode_payload"
-[ "$r2" = "handle_request" ] && ok "B K=3: r=2 is the next frame (handle_request)" || no "B K=3: r=2='$r2', want handle_request"
+if [ "$r1" = "encode_payload" ]; then
+    ok "B K=3: r=1 is the innermost frame (encode_payload)"
+else
+    no "B K=3: r=1='$r1', want encode_payload"
+fi
+if [ "$r2" = "handle_request" ]; then
+    ok "B K=3: r=2 is the next frame (handle_request)"
+else
+    no "B K=3: r=2='$r2', want handle_request"
+fi
 run 3 --for="$TRACE_TASK" >"$TMP/on3.x"
 if grep -q 'trace anchor: 2 of 2 in-corpus frame suspects' "$TMP/on3.x"; then ok "B K=3: the header note discloses the pin (2 of 2)"
 else no "B K=3: no 'trace anchor: 2 of 2 …' disclosure in the default answer"; fi
 root="$( grep -o '^<ctx [^>]*>' "$TMP/on3.x" | head -1 )"
 case "$root" in *' trace_pin="2"'*) ok "B the root carries trace_pin=\"2\"" ;; *) no "B the root has no trace_pin=\"2\"" ;; esac
-grep -q 'trace_pin= on the root repeats the pinned count' "$TMP/on3.x" && ok "B the answer's own note defines trace_pin=" || no "B trace_pin= is emitted without its definition"
+if grep -q 'trace_pin= on the root repeats the pinned count' "$TMP/on3.x"; then
+    ok "B the answer's own note defines trace_pin="
+else
+    no "B trace_pin= is emitted without its definition"
+fi
 
 # (K) K=1
 run 1 --for="$TRACE_TASK" --format=candidates --top-k=20 >"$TMP/on1.c"
-[ "$( rowname 1 "$TMP/on1.c" )" = "encode_payload" ] && ok "K K=1: r=1 innermost" || no "K K=1: r=1='$( rowname 1 "$TMP/on1.c" )'"
+if [ "$( rowname 1 "$TMP/on1.c" )" = "encode_payload" ]; then
+    ok "K K=1: r=1 innermost"
+else
+    no "K K=1: r=1='$( rowname 1 "$TMP/on1.c" )'"
+fi
 run 1 --for="$TRACE_TASK" >"$TMP/on1.x"
-grep -q 'trace anchor: 1 of 2 in-corpus frame suspects' "$TMP/on1.x" && ok "K K=1: the note says 1 of 2" || no "K K=1: no 'trace anchor: 1 of 2' note"
-grep -o '^<ctx [^>]*>' "$TMP/on1.x" | grep -q ' trace_pin="1"' && ok "K K=1: trace_pin=\"1\"" || no "K K=1: no trace_pin=\"1\" on the root"
+if grep -q 'trace anchor: 1 of 2 in-corpus frame suspects' "$TMP/on1.x"; then
+    ok "K K=1: the note says 1 of 2"
+else
+    no "K K=1: no 'trace anchor: 1 of 2' note"
+fi
+if grep -o '^<ctx [^>]*>' "$TMP/on1.x" | grep -q ' trace_pin="1"'; then
+    ok "K K=1: trace_pin=\"1\""
+else
+    no "K K=1: no trace_pin=\"1\" on the root"
+fi
 
 # (C) off: no disclosure
 run - --for="$TRACE_TASK" >"$TMP/off.x"
@@ -123,30 +147,58 @@ grep -q 'trace anchor\|trace_pin=' "$TMP/off.x" && no "C pass off still disclose
 for args in "" "--format=candidates --top-k=50" "--json" "--legend=compact" "--legend=full"; do
     # shellcheck disable=SC2086
     run - --for="$PLAIN_TASK" $args >"$TMP/n.off"; run 3 --for="$PLAIN_TASK" $args >"$TMP/n.on"
-    cmp -s "$TMP/n.off" "$TMP/n.on" && ok "N non-trace byte-identical [${args:-default}]" || no "N non-trace answer moved [${args:-default}]"
+    if cmp -s "$TMP/n.off" "$TMP/n.on"; then
+        ok "N non-trace byte-identical [${args:-default}]"
+    else
+        no "N non-trace answer moved [${args:-default}]"
+    fi
 done
 run - --pack-task="$PLAIN_TASK" >"$TMP/p.off"; run 3 --pack-task="$PLAIN_TASK" >"$TMP/p.on"
-cmp -s "$TMP/p.off" "$TMP/p.on" && ok "N non-trace byte-identical [--pack-task]" || no "N non-trace --pack-task moved"
+if cmp -s "$TMP/p.off" "$TMP/p.on"; then
+    ok "N non-trace byte-identical [--pack-task]"
+else
+    no "N non-trace --pack-task moved"
+fi
 
 # (S) one generic path:line mention is not a trace
 run - --for="$SINGLE_TASK" >"$TMP/s.off"; run 3 --for="$SINGLE_TASK" >"$TMP/s.on"
-cmp -s "$TMP/s.off" "$TMP/s.on" && ok "S a single path:line mention is not a trace (byte-identical)" || no "S a single path:line mention moved the answer"
+if cmp -s "$TMP/s.off" "$TMP/s.on"; then
+    ok "S a single path:line mention is not a trace (byte-identical)"
+else
+    no "S a single path:line mention moved the answer"
+fi
 
 # (M) malformed values are off
 for v in "" 0 9 x 3x; do
     run "$v" --for="$TRACE_TASK" --format=candidates --top-k=20 >"$TMP/m.c"
-    cmp -s "$TMP/off.c" "$TMP/m.c" && ok "M RIPWIRE_FOR_TRACE='$v' is off" || no "M RIPWIRE_FOR_TRACE='$v' moved the answer"
+    if cmp -s "$TMP/off.c" "$TMP/m.c"; then
+        ok "M RIPWIRE_FOR_TRACE='$v' is off"
+    else
+        no "M RIPWIRE_FOR_TRACE='$v' moved the answer"
+    fi
 done
 
 # (D) deterministic
 run 3 --for="$TRACE_TASK" >"$TMP/d2.x"
-cmp -s "$TMP/on3.x" "$TMP/d2.x" && ok "D pass on: two runs byte-identical" || no "D pass on: two runs differ"
+if cmp -s "$TMP/on3.x" "$TMP/d2.x"; then
+    ok "D pass on: two runs byte-identical"
+else
+    no "D pass on: two runs differ"
+fi
 
 # (W) well-formed
 if command -v xmllint >/dev/null 2>&1; then
-    xmllint --noout "$TMP/on3.x" 2>/dev/null && ok "W pass-on default answer is well-formed" || no "W pass-on default answer is not well-formed"
+    if xmllint --noout "$TMP/on3.x" 2>/dev/null; then
+        ok "W pass-on default answer is well-formed"
+    else
+        no "W pass-on default answer is not well-formed"
+    fi
     run 3 --for="$TRACE_TASK" --legend=full >"$TMP/w.x"
-    xmllint --noout "$TMP/w.x" 2>/dev/null && ok "W pass-on full-legend answer is well-formed" || no "W pass-on full-legend answer is not well-formed"
+    if xmllint --noout "$TMP/w.x" 2>/dev/null; then
+        ok "W pass-on full-legend answer is well-formed"
+    else
+        no "W pass-on full-legend answer is not well-formed"
+    fi
 else
     echo "  SKIP  W (no xmllint)"
 fi
