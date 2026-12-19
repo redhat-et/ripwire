@@ -1855,6 +1855,7 @@ struct PackFileViewAsk
     NodeId                     keyId    = kNoNode;
     std::size_t                budget   = 0;
     bool                       jsonTwin = false;
+    bool                       keyCapped = false;   // the key <b> was line-capped (kCappedBodyLines): the view serves its whole lines
 };
 
 template<class EscFn>
@@ -1871,7 +1872,7 @@ inline std::optional<std::string> packTaskFileViewRest( const IngestResult& ing,
     }
     FileTextCache                 texts( ing );
     const std::string             pathAttr = ex( lensRowPath( ing, conc.fileId, in.rootArg ) );
-    const packescalate::FileView view = packescalate::renderFileView( { ing, texts, conc, ask.rank, ask.bodyIds, ask.budget, pathAttr, in.redact } );
+    const packescalate::FileView view = packescalate::renderFileView( { ing, texts, conc, ask.rank, ask.bodyIds, ask.budget, pathAttr, in.redact, ask.keyCapped } );
     if( view.xml.empty() )
     {
         return std::nullopt;
@@ -1978,7 +1979,7 @@ inline std::string restatePackTaskBodies( std::string_view bodiesXml, PackBodies
 struct PackBodiesRestate
 {
     std::string_view      bodiesXml;    // packBodies' rendering of the key body
-    PackBodiesTag         tag;          // the tag it was restated with (served=1, uncut: the only body a view may ride after)
+    PackBodiesTag         tag;          // the tag it was restated with (served=1; a line-capped key makes the view serve its whole lines)
     std::string_view      keyPointer;
     PackTaskRenderFaults& faults;
 };
@@ -1988,7 +1989,8 @@ inline bool packTaskSpliceFileView( std::string& bodiesStr, const IngestResult& 
 {
     const std::size_t spent = bodiesStr.size() + kPackTaskWrapReserve;
     ask.budget              = ask.budget > spent ? ask.budget - spent : 0;
-    const std::optional<std::string> rest = re.tag.served == 1 && !re.tag.servedCut ? packTaskFileViewRest( ing, ask, in, ex ) : std::nullopt;
+    ask.keyCapped                         = re.tag.servedCut;
+    const std::optional<std::string> rest = re.tag.served == 1 ? packTaskFileViewRest( ing, ask, in, ex ) : std::nullopt;
     if( !rest.has_value() )
     {
         return false;
