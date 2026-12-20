@@ -6780,14 +6780,17 @@ run into the arm keep the capture rule, unchanged. A text derived from the file,
 `[ "$( cat "$out" )" = LIT ]`, `cat "$out" | grep -q`, reaches the same writer and fires (a `case "$( cat "$out" )" in` does not: the case subject is
 not read, a floor of the capture rule too).
 
-*Floors that print a row where none is right (not pinned, found by probe, 2026-12-19; the third by the PM's probe after hand-back).* Three shapes. (1) A `cmp` / `diff` against a golden that the script
+*Floors that print a row where none is right (not pinned, found by probe, 2026-12-19; the third by the review of train 073c).* Three shapes. (1) A `cmp` / `diff` against a golden that the script
 itself writes EMPTY (`: >"$gold"`, `printf '' >"$gold"`, a `touch "$gold"`): the arm then asserts the run printed nothing, which is no claim about text a
 crash could fake, and the rule takes any golden it cannot show empty to hold text (a `Prov` carries no literal text, so a known-empty writer is not told
 from a heredoc one). The row prints; the pre-change binary printed none. Fixing it means a known-empty notion in `Prov`: left. (2) `case $? in 0) ;; *) no … ;;
 esac` straight after the run: the exit-status matcher does not read a `case $?`, so the run counts as unread. This is the matcher's floor, not this rule's:
-the capture form `x="$( cmd )"; case $? in …` prints the same row on the pre-change binary. (3) A backgrounded run whose `&` a trailing comment hides
-(`cmd >"$out" & # note`): the statement-end scan reads the line's last word, the comment's, misses the marker, and the row prints — the background
-silence floor above does not hold there. The fix is a lexer-aware statement end: left.
+the capture form `x="$( cmd )"; case $? in …` prints the same row on the pre-change binary; so does a `trap '…' ERR` that reports the failure.
+(3) A pipeline status read through `PIPESTATUS`: `"$BIN" … | sort >"$out"; rc=${PIPESTATUS[0]}` then a test of `rc` prints the row, because the
+matcher does not read `PIPESTATUS`. The capture form cannot spell it (a `$( )` keeps its own `PIPESTATUS`), so this one is new with the file rule;
+no script of this tree has the shape. A backgrounded run is read off the parser's `&` (the review of train 073c): `… >"$out" & pid=$!`,
+`… & wait $! || no …` and `… & # note` are silent, and a foreground run on a line a later statement or a comment ends with `&` keeps its row
+(before, the scan read the line's last byte and got all four wrong; §4h2 pins them).
 
 *Red first.* `test/defectshapecheck.sh` §4h2 models the three cases' shapes (`cr_a_grep`: the redirect and a literal grep; `cr_b_cmp`: the redirect and a
 `cmp` against a golden; `cr_c_fn`: the function writer) and 25 more positives and 39 negatives. On the pre-change binary (`0.7.1-dev.11+g3311f949a`,
