@@ -3548,8 +3548,9 @@ DS_NONE_SKIP="$DS_SAVE"
 #   without a file (the old rule), a redirect on a COMPOUND (`( cd d && "$BIN" ) >"$out"`, `{ …; } >"$out"`: the matcher's
 #   verdicts are the inside commands', so a `|| exit` or an `rc=$?` after the redirect would read as unread; the redirect
 #   on the command inside the subshell is followed), a copy (`cp "$out" "$warm"` is no writer), a helper that compares its
-#   own parameters (`same(){ cmp -s "$1" "$2"; }`), the stderr file, a run in the background (`… >"$out" &`: its status is
-#   `wait`'s, which the matcher does not follow), a golden that is itself empty (cmp / diff assume a golden holds text), a
+#   own parameters (`same(){ cmp -s "$1" "$2"; }`), the stderr file, a run in the background (`… >"$out" &`, also with a
+#   statement or a comment after the `&` on its line: the parser's `&`, not the line's last byte; its status is `wait`'s, which
+#   the matcher does not follow), a golden that is itself empty (cmp / diff assume a golden holds text), a
 #   writer in a function called from another function (its status is the outer function's). A text
 #   DERIVED from the file (`x="$( cat "$out" )"`, `sed … "$out" >"$out.head"`, an inline `[ "$( cat "$out" )" = LIT ]`)
 #   reaches the same writer, so it fires.
@@ -3564,7 +3565,8 @@ for f in cr_a_grep cr_b_cmp cr_c_fn \
          n_f_pf_caret n_f_pf_caret_in n_f_echo_caret n_f_pf_head n_f_case_inline n_f_pf_cat n_f_pf_dotstar n_f_pf_e n_f_pf_dd \
          n_f_exit n_f_rc n_f_if n_f_sete n_f_andchain n_f_grepv n_f_absence n_f_premise n_f_ls n_f_jq n_f_append n_f_cmp_pair n_f_cmp_exit n_f_cmp_null \
          n_f_cp_copy n_f_helper_param n_f_stderr_file n_f_group_redirect n_f_subshell_redirect n_f_subshell_rc n_f_inner_or n_f_inner_if n_f_bg_wait \
-         n_f_fn_exit n_f_fn_outer n_f_fn_status n_f_inline_run n_f_pipearm n_f_unread_rc n_f_legacy; do
+         n_f_fn_exit n_f_fn_outer n_f_fn_status n_f_inline_run n_f_pipearm n_f_unread_rc n_f_legacy \
+         n_f_bg_pid n_f_bg_wait_or n_f_bg_comment t_f_fg_then_bg t_f_fg_comment_amp; do
     printf '%s' "$VHDR" >"$WORK/suf/test/$f.sh"
 done
 cat >>"$WORK/suf/test/n_f_legacy.sh" <<'EOF'
@@ -3964,12 +3966,42 @@ EOF
 cat >>"$WORK/suf/test/n_f_legacy.sh" <<'EOF'
 echo "an unrelated line after the pre-existing arm"
 EOF
+# the background floor is the PARSER's `&`, not the line's last character: a statement after the `&` on the same line, a comment
+# after it, and (the positives) a foreground run on a line that a LATER statement, or a comment, ends with `&`
+cat >>"$WORK/suf/test/n_f_bg_pid.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out" 2>"$out.err" & pid=$!
+wait "$pid" || no "the list run failed"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_bg_wait_or.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out" & wait $! || no "the list run failed"
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/n_f_bg_comment.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out" & # in the background
+wait
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_fg_then_bg.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"; sleep 0 &
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
+cat >>"$WORK/suf/test/t_f_fg_comment_amp.sh" <<'EOF'
+out="$TMPDIR/list.out"
+"$BIN" --list >"$out"   # list, then grep &
+if grep -q 'fn_main' "$out"; then ok "main listed"; else no "main not listed"; fi
+EOF
 fx_run suf
 L="status-unread file evidence"
 for f in cr_a_grep cr_b_cmp cr_c_fn; do
     ds_has_p "$L (CodeRabbit shape $f)" status-unread "test/$f.sh" minor
 done
-for f in t_f_diff t_f_fn_arg t_f_oneline t_f_case t_f_redirin t_f_pipecat t_f_stderr t_f_both t_f_inner_subshell t_f_pipe t_f_catcap t_f_inline_cat t_f_herestr_cap t_f_derived; do
+for f in t_f_diff t_f_fn_arg t_f_oneline t_f_case t_f_redirin t_f_pipecat t_f_stderr t_f_both t_f_inner_subshell t_f_pipe t_f_catcap t_f_inline_cat t_f_herestr_cap t_f_derived \
+         t_f_fg_then_bg t_f_fg_comment_amp; do
     ds_has_p "$L" status-unread "test/$f.sh" minor
 done
 ds_has_p "$L" status-unread test/t_f_fn_scoped.sh new-symbol    # a NEW function holds the write and the arm
@@ -4017,7 +4049,10 @@ supair n_f_inline_run  cr_a_grep     "STATED FLOOR: an inline \$( \"\$BIN\" … 
 supair n_f_pipearm     cr_a_grep     "STATED FLOOR: a pipe straight into the arm (no file) keeps the old rule"
 supair n_f_unread_rc   cr_a_grep     "rc=\$? captured and never compared is unread-rc's site: one defect, one row"
 supair n_f_legacy      cr_a_grep     "a site the baseline already had is not new"
-supairs_want=39
+supair n_f_bg_pid      cr_a_grep     "FLOOR: a run in the background though a statement follows its & on the line (… >\"\$out\" & pid=\$!)"
+supair n_f_bg_wait_or  cr_a_grep     "FLOOR: the same with wait's status read on the line (… >\"\$out\" & wait \$! || no)"
+supair n_f_bg_comment  cr_a_grep     "FLOOR: a comment after the & does not hide it (… >\"\$out\" & # note)"
+supairs_want=42
 [ "$supairs" = "$supairs_want" ] && ok "$L: all $supairs negative arms print 0 status-unread rows beside a firing twin" \
     || no "$L: $supairs of $supairs_want negative arms passed beside a firing twin (want all; zero means nothing was judged)"
 gating_split "$L" 0

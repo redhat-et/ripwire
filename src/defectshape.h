@@ -2307,6 +2307,7 @@ public:
     Script( std::string_view src, const sh::Tree& t, const sh::Analysis& a ) : src_( src ), t_( t ), a_( a )
     {
         scope_.assign( t.nodes.size(), kNone );
+        bg_.assign( t.nodes.size(), 0 );
         visit( t.top, kNone, {} );
         classifyReporters();
         proveRunWrappers();
@@ -2331,6 +2332,8 @@ private:
     const sh::Tree&                               t_;
     const sh::Analysis&                           a_;
     std::vector<std::uint32_t>                    scope_;      // per node: the enclosing function node, kNone at top level
+    std::vector<char>                             bg_;         // per node: 1 when an and-or list run with a lone `&` holds it (status-unread's background floor)
+    int                                           bgDepth_ = 0;   // the walk is inside that many backgrounded lists
     std::vector<std::pair<std::string, std::uint32_t>> funcs_;  // name -> Func node (the last definition)
     std::vector<std::pair<std::string, Rep>>      reporters_;
     std::vector<std::string>                      flagReporters_;   // FAIL reporters that set a failure flag
@@ -2392,6 +2395,8 @@ private:
         for( std::size_t k = 0; k < l.size(); ++k )
         {
             const sh::AndOr& ao = l[k];
+            const bool       bg = !ao.empty() && ao.back().bg;   // `… &`: every command of the list, compound bodies too, runs in the background
+            bgDepth_ += bg ? 1 : 0;
             andOrs_.push_back( &ao );
             andOrScope_.push_back( scope );
             if( ao.size() > 1 )
@@ -2405,6 +2410,7 @@ private:
                     visitCmd( it.cmds[j], scope, reach, &it, j, &it != &ao.front() );
                 }
             }
+            bgDepth_ -= bg ? 1 : 0;
         }
     }
     std::uint32_t posOf( const sh::AndOr& ao ) const
@@ -2484,6 +2490,7 @@ private:
     void visitCmd( std::uint32_t c, std::uint32_t scope, const std::vector<Judgment::Reach>& reach, const sh::Item* item, std::size_t stage, bool cond )
     {
         scope_[c]         = scope;
+        bg_[c]            = bgDepth_ > 0 ? 1 : 0;
         const sh::Node& n = node( c );
         for( const sh::Redir& r : n.fredirs )
         {
@@ -4702,20 +4709,11 @@ private:
     {
         return statusDropped( run ) && !backgrounded( run ) && ( isKindRun( run ) || ( node( run ).kind == sh::NodeKind::Simple && funcNode( cmdWord( run ) ) != kNone ) );
     }
-    // The statement the command starts ends its last physical line (a `\` continues a line) in a lone `&`: not `&&`, not the `>&` of a redirect.
+    // The command runs in the background: the parser marks the and-or list a lone `&` ends (not `&&`, not a redirect's `>&`, not a
+    // comment's word), and the walk carries the mark into every command of that list, a compound's body included.
     bool backgrounded( std::uint32_t c ) const
     {
-        std::size_t end = node( c ).pos;
-        while( end < src_.size() && !( src_[end] == '\n' && ( end == 0 || src_[end - 1] != '\\' ) ) )
-        {
-            ++end;
-        }
-        std::string_view line = src_.substr( 0, end );
-        while( !line.empty() && ( line.back() == ' ' || line.back() == '\t' || line.back() == '\r' ) )
-        {
-            line.remove_suffix( 1 );
-        }
-        return line.size() > 1 && line.back() == '&' && line[line.size() - 2] != '&' && line[line.size() - 2] != '>';
+        return c < bg_.size() && bg_[c] != 0;
     }
     // A case needs text when some arm reached only by a specific pattern accepts (it reports a PASS or nothing: `*x*) ;; *) no`). A `*)`
     // that passes is an absence (`*bad*) no;; *) ok`) and an arm for "" is a premise ("it printed ANYTHING"): neither claims what the

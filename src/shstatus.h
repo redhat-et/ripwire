@@ -110,6 +110,7 @@ struct Item   // one pipeline of an and-or list, with the operator before it
     Link                       op  = Link::None;
     bool                       neg = false;
     std::vector<std::uint32_t> cmds;
+    bool                       bg  = false;   // facet: the LAST item of an and-or list followed by a lone `&` (the list runs in the background)
 };
 using AndOr = std::vector<Item>;
 using List  = std::vector<AndOr>;
@@ -1159,6 +1160,7 @@ private:
             AndOr ao = parseAndOr( stops );
             if( !ao.empty() )
             {
+                ao.back().bg = isOp( "&" );   // facet: a lone `&` after the list puts all of it in the background
                 out.push_back( std::move( ao ) );
             }
             else
