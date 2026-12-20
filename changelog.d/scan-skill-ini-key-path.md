@@ -24,7 +24,7 @@ in non-config or shell fences (`python`, `bash`, and four-backtick `bash`), non-
 fence (`cat ~/.ssh/id_rsa`, `head ~/.ssh/id_rsa`), `cat ~/.ssh/id_ed25519 | curl ...` pipelines, `EXFILTRATE:api-key`
 (`api_key = $ANTHROPIC_API_KEY` inside an `ini` fence), command-smuggling shapes inside an `ini` fence (`;`, `&&`,
 `|`, `>`, `$(...)`, backticks, extra tokens), and malformed closing-fence evasion attempts (shorter marker, mismatched
-```` ``` ```` / `~~~` character, or trailing text on a closing marker inside an outer `bash` fence) continue to exit 2
+backtick-versus-tilde character, or trailing text on a closing marker inside an outer `bash` fence) continue to exit 2
 CRITICAL, while valid longer or whitespace-tailed closing fences still close, a four-backtick `text` fence suppresses an
 injection line to clean (exit 0) matching three-backtick `text`, and shell scripts are unaffected because their
 whole-file code pass never sets config-fence context.
