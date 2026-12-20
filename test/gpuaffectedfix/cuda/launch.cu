@@ -16,6 +16,18 @@ __global__ void brace_kernel( float* x )
     x[0] = 2;
 }
 
+// launched only through a configuration whose string literal holds a `(` (review 1080: literals are opaque to the scan)
+__global__ void lit_kernel( float* x )
+{
+    x[0] = 5;
+}
+
+// launched only through a configuration whose lambda body holds a `;` (review 1080: a nested `;` is no statement stop)
+__global__ void lambda_kernel( float* x )
+{
+    x[0] = 6;
+}
+
 // launched nowhere: a caller-less entry point, so --affected on this file discloses it
 __global__ void orphan_kernel( float* x )
 {
@@ -31,7 +43,13 @@ void launch_all( float* d, cudaStream_t s )
     tscale_kernel<T><<<1, 32>>>( reinterpret_cast<T*>( d ) )
 #define LAUNCH_BRACE() \
     brace_kernel<<<dim3{ 1, 1 }, 32>>>( d )
+#define LAUNCH_LIT() \
+    lit_kernel<<<sizeof( "(" ), 32>>>( d )
+#define LAUNCH_LAMBDA() \
+    lambda_kernel<<<( [] { return 1; }() ), 32>>>( d )
     LAUNCH_SCALE( 2.0f );
     LAUNCH_T( float );
     LAUNCH_BRACE();
+    LAUNCH_LIT();
+    LAUNCH_LAMBDA();
 }

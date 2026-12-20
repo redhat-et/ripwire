@@ -43,7 +43,8 @@ lacks(){ [ -s "$2" ] && ! grep -q -- "$1" "$2"; }   # a decoy verdict needs a do
 attr(){ sed -n "s/.*<$1 [^>]*$2=\"\([^\"]*\)\".*/\1/p" | head -1; }   # attr ROOTTAG NAME < doc
 
 # ── A) a launch inside a `\`-continued macro body is a call (HIGH-3 macro leg) ───────────────────────────────────────
-for k in scale_kernel tscale_kernel brace_kernel; do   # brace_kernel: review e1 G3, a `dim3{…}` configuration
+for k in scale_kernel tscale_kernel brace_kernel lit_kernel lambda_kernel; do   # brace_kernel: review e1 G3, a `dim3{…}` configuration;
+    # lit_kernel / lambda_kernel: review 1080, a `(` in a string literal and a `;` in a lambda body inside the configuration
     n="$( rw --callers="$k" --legend=compact | attr callers count )"
     if [ "${n:-0}" -ge 1 ] 2>/dev/null; then ok "A: --callers=$k count=$n (macro-body <<<>>> launch read)"
     else no "A: --callers=$k count=${n:-?} — a launch inside a macro body produced no caller"; fi
@@ -52,7 +53,7 @@ n="$( rw --callers=orphan_kernel --legend=compact | attr callers count )"
 check "A: --callers=orphan_kernel count=0 (decoy: launched nowhere)" "A: orphan_kernel count=${n:-?}, want 0" [ "${n:-x}" = "0" ]
 
 # ── B) --affected on a kernel file discloses the caller-less entry points (HIGH-4) ───────────────────────────────────
-for spec in kernels/blur.metal:1 kernels/softk.h:1 cuda/launch.cu:1; do
+for spec in kernels/blur.metal:1 kernels/softk.h:1 cuda/launch.cu:1 cuda/multiline.cu:1; do   # multiline.cu: review 1080, `__global__` on the line above the name
     f="${spec%%:*}"; want="${spec##*:}"
     rw --affected="$f" >"$TMP/af"
     nb="$( attr affected name_bound <"$TMP/af" )"
@@ -65,6 +66,10 @@ done
 rw --affected=host/dispatch.cpp >"$TMP/host"
 check "B: --affected=host/dispatch.cpp carries no name_bound (decoy not counted)" \
       "B: --affected=host/dispatch.cpp carries name_bound or answered nothing (decoy kernel_unused counted?)" lacks 'name_bound' "$TMP/host"
+# decoy (review 1080): `__global__` only inside a comment in a caller-less host helper's head is no qualifier
+rw --affected=cuda/commentword.cu >"$TMP/cw"
+check "B: --affected=cuda/commentword.cu carries no name_bound (a commented-out qualifier)" \
+      "B: --affected=cuda/commentword.cu carries name_bound or answered nothing (comment text read as a qualifier?)" lacks 'name_bound' "$TMP/cw"
 t="$( attr affected tests <"$TMP/host" )"
 check "B: host twin tests=$t (the walk the kernel cannot have)" "B: host twin tests=${t:-?}, want >= 1" [ "${t:-0}" -ge 1 ]
 

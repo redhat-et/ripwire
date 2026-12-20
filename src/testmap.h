@@ -2516,11 +2516,32 @@ inline bool gpuEntryWord( std::string_view head, std::size_t at, std::size_t end
     return word == "__global__" || ( ( metalFile || attribute ) && std::ranges::contains( kApiMetalEntryWords, word ) );
 }
 
+// The definition's head from its first byte to its name: headBeforeName starts on the name's line, which misses a qualifier
+// written on a line above it (`__global__\nvoid k()`, `static __global__ void\nk()`); the definition starts at the qualifier.
+inline std::string_view gpuDeclHead( const Symbol& sym, std::string_view src ) noexcept
+{
+    const std::string_view nameLine = publicapi::headBeforeName( sym, src );
+    const std::size_t      stop     = std::size_t( nameLine.data() - src.data() ) + nameLine.size();
+    if( nameLine.data() == nullptr || sym.sigStartByte >= stop )
+    {
+        return nameLine;
+    }
+    const std::string_view whole = src.substr( sym.sigStartByte, stop - sym.sigStartByte );
+    const std::size_t      brace = whole.find_last_of( "{};" );   // the same cut as headBeforeName's: no earlier statement's words
+    return brace == std::string_view::npos ? whole : whole.substr( brace + 1 );
+}
+
 inline bool gpuEntryHead( std::string_view head, bool metalFile ) noexcept
 {
     int depth = 0;   // a word inside `( … )` is an argument (`__launch_bounds__( … )`), never a qualifier
     for( std::size_t at = 0; at < head.size(); )
     {
+        if( head.compare( at, 2, "/*" ) == 0 || head.compare( at, 2, "//" ) == 0 )   // a word in a comment is prose: `void /* __global__ */ f()`
+        {
+            const std::size_t close = head[ at + 1 ] == '*' ? head.find( "*/", at + 2 ) : head.find( '\n', at + 2 );
+            at = close == std::string_view::npos ? head.size() : close + ( head[ at + 1 ] == '*' ? 2 : 1 );
+            continue;
+        }
         if( !namesplit::isIdentChar( head[at] ) )
         {
             depth += head[at] == '(' ? 1 : head[at] == ')' ? -1 : 0;
@@ -2585,7 +2606,7 @@ inline NameBoundSeeds nameBoundEntrySeeds( const IngestResult& ing, const Graph&
             continue;
         }
         const bool metalFile = std::ranges::any_of( api.wordFiles, [ & ]( std::string_view x ) { return ing.files[sym.fileId].ends_with( x ); } );
-        out.count += gpuEntryHead( publicapi::headBeforeName( sym, *text ), metalFile ) ? 1 : 0;
+        out.count += gpuEntryHead( gpuDeclHead( sym, *text ), metalFile ) ? 1 : 0;
     }
     return out;
 }

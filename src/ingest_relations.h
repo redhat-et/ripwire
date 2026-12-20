@@ -693,12 +693,13 @@ inline std::uint32_t macroSkipBlanks( std::string_view src, std::uint32_t at, st
 }
 
 // One byte of a launch configuration: track the ( [ { nesting — a configuration may brace-initialise (`dim3{1, 1}`, review e1
-// G3); false at a statement byte (`;`) or an unbalanced `)`/`]`/`}`, where no configuration this lexer can read is still open.
+// G3); false at a statement byte (`;`) outside every group or an unbalanced `)`/`]`/`}`, where no configuration this lexer can
+// read is still open. A `;` inside a group is the group's own (a lambda body, `([]{ return 1; }())`).
 inline bool macroLaunchGroupStep( char c, std::uint32_t& groups ) noexcept
 {
     const bool opens  = c == '(' || c == '[' || c == '{';
     const bool closes = c == ')' || c == ']' || c == '}';
-    if( c == ';' || ( closes && groups == 0 ) )
+    if( ( c == ';' && groups == 0 ) || ( closes && groups == 0 ) )
     {
         return false;
     }
@@ -712,7 +713,8 @@ inline bool macroLaunchGroupStep( char c, std::uint32_t& groups ) noexcept
 // its execution configuration between the name (or its template argument list) and the call's `(`, so the body read no
 // call there and the kernel had no caller at all. Returns the byte past the closing `>>>` and its blanks, or `at` itself
 // when no `<<<` opens at `at`: a body that never spells `<<<` reads exactly as before. A configuration is a few short
-// expressions, so the scan stops undecided at a statement byte (`;`) or an unbalanced `)`/`]`/`}`, and keeps
+// expressions, so the scan skips literals and comments (macroArgOpaqueEnd), stops undecided at a statement byte (`;`) outside
+// every group or an unbalanced `)`/`]`/`}`, and keeps
 // kMacroTemplateArgsMaxBytes' bound; a scan the bound stops is disclosed the same way, since the launch behind it is lost.
 inline std::uint32_t macroLaunchConfigEnd( std::string_view src, std::uint32_t at, std::uint32_t vb, ExtractShortfall& shortfall )
 {
@@ -727,6 +729,15 @@ inline std::uint32_t macroLaunchConfigEnd( std::string_view src, std::uint32_t a
         if( groups == 0 && src.substr( k, 3 ) == ">>>" )
         {
             return macroSkipBlanks( src, k + 3, vb );
+        }
+        if( const std::uint32_t past = macroArgOpaqueEnd( src, at, k, stop ); past != k )   // a literal or comment: opaque (`sizeof( "(" )`)
+        {
+            if( past == 0 )
+            {
+                return at;
+            }
+            k = past - 1;
+            continue;
         }
         if( !macroLaunchGroupStep( src[k], groups ) )
         {
