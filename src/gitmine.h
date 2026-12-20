@@ -1094,10 +1094,26 @@ inline std::chrono::steady_clock::time_point gitBudgetDeadline( std::uint64_t se
 inline std::chrono::steady_clock::time_point gitWalkDeadline() noexcept { return gitBudgetDeadline( gitWalkMaxSeconds() ); }   // the history walk only
 inline std::chrono::steady_clock::time_point gitReadDeadline() noexcept { return gitBudgetDeadline( gitReadMaxSeconds() ); }   // prcontext.h's two diff reads only
 
+// A cut read's pclose. The pipe closes now and git dies at its next write, but a git that is not writing would hold pclose's wait
+// for as long as it stays silent, which is what a deadline exists to end. So the wait goes to a thread of its own; git is not killed
+// (popen holds no pid), it ends at its next write or when ripwire exits. The one shape for every reader that cuts a stream.
+inline void pcloseInBackground( std::FILE* pipe ) noexcept
+{
+    try
+    {
+        std::thread( [ pipe ]() noexcept { os::pclose( pipe ); } ).detach();
+    }
+    catch( const std::system_error& )
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "the cut read is disclosed by its caller; only one pipe stays open until the process ends",
+                  "gitmine: no thread for a cut read's pclose — the pipe is left to the process's exit" );
+    }
+}
+
 // A git read that keeps a deadline. gitCommandLines blocks in fread, so a git that stopped writing, or one that is still working out
 // what to say, holds the caller for as long as it likes. This reads the descriptor with poll (os::pipeReadSome) and, at the deadline,
-// drops what it has: `timedOut`, and `lines` is a PREFIX no caller may serve as an answer. pclose goes to a thread of its own then, for
-// the reason finishGitLogWalk gives; git is not killed (popen holds no pid), it ends at its next write or when ripwire exits.
+// drops what it has: `timedOut`, and `lines` is a PREFIX no caller may serve as an answer. pclose goes to a thread of its own then
+// (pcloseInBackground).
 inline GitCommandLines gitCommandLinesBy( const std::string& cmd, std::chrono::steady_clock::time_point deadline )
 {
     GitCommandLines out;
@@ -1155,18 +1171,54 @@ inline GitCommandLines gitCommandLinesBy( const std::string& cmd, std::chrono::s
     if( out.timedOut || out.abandoned )
     {
         out.lines.clear();
-        try
-        {
-            std::thread( [ pipe ]() noexcept { os::pclose( pipe ); } ).detach();
-        }
-        catch( const std::system_error& )
-        {
-            DISCLOSE( Diagnostics::answerUnchanged, "the answer is whole; only one pipe stays open until the process ends",
-                      "gitmine: no thread for a timed-out read's pclose — the pipe is left to the process's exit" );
-        }
+        pcloseInBackground( pipe );
         return out;
     }
     flush( tail );
+    out.status = os::pclose( pipe );
+    return out;
+}
+
+// A git stream read LINE by line under the history walk's two clocks (THE BUDGET above): the record walk's PipeFieldReader with '\n'
+// for its separator, so a git that writes nothing for gitWalkSilenceSeconds(), or is still writing at `deadline`, is cut, and so is a
+// read the process abandoned (abandonGitWalks). It is for a stream with no -z form (a `-U0` patch, whose hunk lines end in '\n'
+// whatever -z says), which readWalkLine cannot bound: it checks the abandon flag only BETWEEN blocking reads and cannot end one, and its
+// pclose waits on a git that went quiet. `onLine` sees each line without its '\n' and trailing '\r'. A cut read is a PREFIX: `cut` is
+// set, the caller serves none of it, and its pclose goes to a thread (pcloseInBackground).
+struct GitLineRead
+{
+    bool isStarted = false;
+    bool cut       = false;   // silence, the deadline or the abandon flag ended the read: what `onLine` saw is a prefix, never an answer
+    int  status    = 0;
+    bool answered() const noexcept { return isStarted && !cut && status == 0; }
+};
+template<typename OnLine>
+inline GitLineRead forEachGitLineBy( const std::string& cmd, std::chrono::steady_clock::time_point deadline, OnLine&& onLine )
+{
+    GitLineRead out;
+    std::FILE*  pipe = os::popen( cmd.c_str(), "r" );
+    if( pipe == nullptr )
+    {
+        return out;
+    }
+    out.isStarted = true;
+    PipeFieldReader reader( pipe, &gGitWalksAbandoned, { .deadline = deadline, .silence = std::chrono::seconds( gitWalkSilenceSeconds() ) } );
+    reader.separator = '\n';
+    std::string     line;
+    while( reader.next( line ) )
+    {
+        while( !line.empty() && line.back() == '\r' )
+        {
+            line.pop_back();
+        }
+        onLine( std::string_view( line ) );
+    }
+    out.cut = reader.timedOut || reader.silenced || gitWalksAbandoned();
+    if( out.cut )
+    {
+        pcloseInBackground( pipe );
+        return out;
+    }
     out.status = os::pclose( pipe );
     return out;
 }
@@ -1422,17 +1474,7 @@ inline void finishGitLogWalk( std::FILE* pipe, GitLogWalk& walk, GitWalkCutDiscl
 {
     if( walk.cut != GitWalkCut::None )
     {
-        // The pipe closes now and git dies at its next write, but a git that is not writing would hold pclose's wait for as long
-        // as it stays silent, which is what the deadline exists to end. So the wait goes to a thread of its own.
-        try
-        {
-            std::thread( [ pipe ]() noexcept { os::pclose( pipe ); } ).detach();
-        }
-        catch( const std::system_error& )
-        {
-            DISCLOSE( Diagnostics::answerUnchanged, "the walk's answer is whole; only one pipe stays open until the process ends",
-                      "gitmine: no thread for a cut walk's pclose — the pipe is left to the process's exit" );
-        }
+        pcloseInBackground( pipe );   // a git that is not writing would hold pclose's wait for as long as it stays silent
         if( cutSink == GitWalkCutDisclosure::ProcessTail )
         {
             GitWalkCutReport& report = gitWalkCutsToDisclose();

@@ -299,7 +299,6 @@ SCANPY
 
 cat > "$TMP/registry.tsv" <<'REGISTRY'
 ccjson.h	ccCountLoc	fopen	1	closes	the only early exit is the failed open; nothing between open and fclose allocates
-clonecochange.h	mineCloneCoChange	popen	1	closes	returns only on a failed spawn (disclosed GitUnread); the diff read loop runs to EOF; pclose after it
 clones.h	readCloneSourceFile	fopen	1	closes	the one read both clone passes share: false on a failed open; fclose right after the sized read
 crossref.h	openCatFileBatch	fopen	1	closes	returns only on a failed open; fclose after the list is written
 crossref.h	openCatFileBatch	popen	1	closes	hands the pipe to its one caller, catFileBatch, whose read loop leaves by its own condition only; pclose then unlink
@@ -316,6 +315,7 @@ docparse.h	openNonBlockingRead	open	1	owned	fdopen'd and returned; ::close only 
 docparse.h	runMarkitdown	popen	1	closes	no exit between popen and pclose
 gitmine.h	forEachGitLogRecord	popen	1	closes	the shared --name-only reader: the walk loop leaves by stream end or the abandon break; one pclose after it, on the only exit past the failed open
 gitmine.h	gitCommandLines	popen	1	closes	status = pclose after the loop; no exit between
+gitmine.h	forEachGitLineBy	popen	1	closes	the line loop leaves only by the reader's end of stream; a cut read hands the pipe to pcloseInBackground (a detached thread, or process exit when none starts), every other read pcloses it
 gitmine.h	gitCommandLinesBy	popen	1	closes	pclose after the poll loop; a read past its deadline hands the pipe to a detached thread that pcloses it, or leaves it to process exit when no thread can start
 infra/os_win32.cpp	system	popen	1	closes	Windows body of os::system (compiled only for Windows): the drain loop has no exit; pclose after it
 gitmine.h	popenTrimmedChild	popen	1	closes	no exit between popen and pclose (popenTrimmed answers from gitcallmemo.h or calls this)

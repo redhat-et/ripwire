@@ -25,6 +25,7 @@
 #include "infra/os.h"        // rw::os::popen / pclose — the OS seam
 #include "infra/Diagnostics.h"   // DISCLOSE — the degrade path's one record
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -83,14 +84,80 @@ inline bool parseHunkHeaderLine( const char* buf, DiffHunk& out )
 // (NOT `-c diff.external=` — an EMPTY value is an external diff whose command is "", and git dies trying to
 // exec it; see quality.h's churn-lens note, where that mistake was first measured: 8 gating rows silently
 // went AMBIENT). -c diff.algorithm=myers pins hunk BOUNDARIES against a configured histogram/patience
-// algorithm, same reason as the churn lens.
+// algorithm, same reason as the churn lens. --inter-hunk-context=0 pins the other half of a hunk's extent: --unified=0 does not
+// override a configured diff.interHunkContext, which FUSES hunks up to that many unchanged lines apart (git 2.50: edits at lines 2
+// and 5 under diff.interHunkContext=3 print as one hunk -2,4 +2,4), so the unchanged lines between two edits read as edited. It
+// sits before --no-ext-diff so the per-path substring qchurnmemocheck pins stays contiguous.
 // `baseRev`: the commit the working tree is diffed against — HEAD, or a resolved sha (#1064: --quality-delta=A.., quoted).
 inline std::string gitDiffHunksCmd( const std::string& root, const std::string& quotedPathspec, std::string_view baseRev = "HEAD" )
 {
     return gitCmd( " -c core.quotepath=false -c diff.algorithm=myers -C " ) + shSingleQuote( root )
-         + " diff --no-ext-diff --no-textconv --ignore-submodules=dirty --unified=0 --no-color"
+         + " diff --inter-hunk-context=0 --no-ext-diff --no-textconv --ignore-submodules=dirty --unified=0 --no-color"
          + ( quotedPathspec.empty() ? " --src-prefix=a/ --dst-prefix=b/" : "" )   // whole-tree only: the per-path form is pinned byte-for-byte by qchurnmemocheck
          + " " + ( baseRev == "HEAD" ? std::string( "HEAD" ) : shSingleQuote( std::string( baseRev ) ) ) + quotedPathspec + " 2>/dev/null";
+}
+
+// One C escape of git's quoted spelling, the byte after the backslash: \a \b \t \n \v \f \r decode to their control byte; any other
+// (\" and \\ among them) stands for itself. Octal is read by the caller, which sees the three digits.
+inline char gitUnescapedByte( char escape ) noexcept
+{
+    constexpr std::string_view kEscaped = "abtnvfr";
+    constexpr std::string_view kDecoded = "\a\b\t\n\v\f\r";
+    const std::size_t          named    = kEscaped.find( escape );
+    return named == std::string_view::npos ? escape : kDecoded[named];
+}
+
+// A C-quoted name, `quoted` starting at its opening '"', decoded; "" when the closing quote never comes (not a spelling git writes).
+// Whatever follows the closing quote (git's tab after a name holding a space) is not part of the name.
+inline std::string gitUnquotedName( std::string_view quoted )
+{
+    const auto  isOctal = []( char c ) noexcept { return c >= '0' && c <= '7'; };
+    std::string name;
+    for( std::size_t at = 1; at < quoted.size(); ++at )
+    {
+        const char c = quoted[at];
+        if( c == '"' )
+        {
+            return name;
+        }
+        if( c != '\\' || at + 1 == quoted.size() )
+        {
+            name += c;
+            continue;
+        }
+        const std::string_view digits = quoted.substr( at + 1, 3 );
+        if( digits.size() == 3 && digits[0] <= '3' && std::ranges::all_of( digits, isOctal ) )
+        {
+            name += static_cast<char>( ( ( digits[0] - '0' ) << 6 ) | ( ( digits[1] - '0' ) << 3 ) | ( digits[2] - '0' ) );
+            at   += 3;
+            continue;
+        }
+        name += gitUnescapedByte( quoted[++at] );
+    }
+    return {};
+}
+
+// The path a patch's `+++ b/<path>` / `--- a/<path>` header names, decoded from git's spelling: `rest` is the line after "+++ " or
+// "--- " (its '\n' and '\r' already cut). "" for /dev/null, for a spelling with no a/ or b/ prefix (every reader pins them with
+// --src-prefix/--dst-prefix), and for an unterminated quote. Git spells a name two ways a byte-exact join misses:
+//   * a name holding a SPACE ends the header with a TAB (`+++ b/with space.py<TAB>`; git 2.50, diff.c) — one tab is cut, and nothing
+//     else: a name may end in a space, and an unquoted name never holds a tab (a tab is quoted, below);
+//   * a name holding a control byte, `"` or `\` is C-quoted even under core.quotepath=false (`+++ "b/tab\there.py"`): \a \b \t \n \v
+//     \f \r \" \\ and three-digit octal are decoded, and the tab git may print after the closing quote is not part of the name.
+// Before this, clonecochange.h kept the tab and the quotes, joined to no page file, and a successful walk said cochange="0/0".
+inline std::string gitPatchHeaderPath( std::string_view rest )
+{
+    if( !rest.starts_with( '"' ) && rest.ends_with( '\t' ) )
+    {
+        rest.remove_suffix( 1 );
+    }
+    std::string path = rest.starts_with( '"' ) ? gitUnquotedName( rest ) : std::string( rest );
+    if( !path.starts_with( "a/" ) && !path.starts_with( "b/" ) )
+    {
+        return {};
+    }
+    path.erase( 0, 2 );
+    return path;
 }
 
 // The run-scoped hunk memo (P3, r27 — moved with its primitive). `git diff --unified=0 HEAD -- <path>` is a
@@ -176,6 +243,64 @@ struct HunkDiffAll
     bool ok = false;
 };
 
+// The whole-tree parse, one line at a time — shared by gitDiffHunksAllVsHead's blocking read below and clonecochange.h's, which keeps
+// the history walk's clocks (gitmine.h forEachGitLineBy). `line` is one diff line without its '\n'; a reader whose buffer cut a long
+// line hands over its first piece only.
+//
+// HEADER POSITION ONLY (the "+++ " trap): an ADDED line whose content starts "++ " is "+++ …" in the diff,
+// and a DELETED line starting "-- " is "--- …". Read as a file header, the first reset the current path and
+// silently dropped every later hunk of the file — a narrower answer from a parser bug. A hunk header
+// announces its body exactly (oldCount '-' lines plus newCount '+' lines; "\ No newline" markers are not
+// counted), so `bodyLeft` consumes the body before any line is allowed to be a file header again.
+// NOTE: no pointer into byPath is held across lines — ankerl::unordered_dense stores values in one
+// contiguous vector, so the NEXT file's insert could reallocate and dangle it. The section key is a
+// string; each hunk pays one hash lookup, which beside a git spawn is noise.
+struct HunkDiffAllParser
+{
+    HunkDiffAll&  out;
+    std::string   curPath;        // the diff's NEW-side spelling of the current file section; empty = drop (deletion / preamble)
+    std::uint64_t bodyLeft = 0;   // '-' / '+' body lines the last hunk header announced and this stream has not yet delivered
+
+    void take( std::string_view line )
+    {
+        if( bodyLeft > 0 )
+        {
+            if( line.starts_with( '-' ) || line.starts_with( '+' ) ) { --bodyLeft; return; }
+            if( line.starts_with( '\\' ) ) { return; }   // "\ No newline at end of file" belongs to the body and is not counted
+            bodyLeft = 0;   // not a body line at all (the counts lied): resynchronise on the header rules below
+        }
+        if( line.starts_with( "+++ " ) )
+        {
+            // "+++ b/<path>" (prefixes pinned by --dst-prefix=b/), "+++ /dev/null" for a deletion (dropped), or git's quoted or
+            // tab-ended spelling, decoded by gitPatchHeaderPath. A trailing '\r' (a CRLF artifact on the path line) is cut first; an
+            // unquoted name never ends in one, since git quotes a control byte.
+            while( line.ends_with( '\r' ) )
+            {
+                line.remove_suffix( 1 );
+            }
+            curPath = gitPatchHeaderPath( line.substr( 4 ) );
+            return;
+        }
+        DiffHunk h;
+        if( !curPath.empty() && line.starts_with( "@@" ) && parseHunkHeaderLine( std::string( line ).c_str(), h ) )
+        {
+            out.byPath[ curPath ].push_back( h );
+            bodyLeft = std::uint64_t( h.oldCount ) + h.newCount;
+        }
+    }
+
+    // A file section that collected no hunks (a mode line, a pure rename's similarity block) leaves an empty
+    // vector behind — indistinguishable from "no entry" to every consumer, but erase it so byPath.size()
+    // counts files WITH hunk evidence, which is what situ.h's disclosure could otherwise overstate.
+    void finish()
+    {
+        for( auto it = out.byPath.begin(); it != out.byPath.end(); )
+        {
+            it = it->second.empty() ? out.byPath.erase( it ) : std::next( it );
+        }
+    }
+};
+
 // The whole working tree against `baseRev` (default HEAD; a resolved sha for --quality-delta=A..'s done verdict).
 inline HunkDiffAll gitDiffHunksAllVsHead( const std::string& root, std::string_view baseRev = "HEAD" )
 {
@@ -192,19 +317,9 @@ inline HunkDiffAll gitDiffHunksAllVsHead( const std::string& root, std::string_v
     // headers (short, bounded) that cannot happen below 4096; for +++ path lines it degrades as documented
     // above. `lineCut` tracks a split line so its continuation chunks are not re-read as new lines — a body
     // line longer than the buffer must not have its tail mistaken for a header either.
-    // NOTE: no pointer into byPath is held across iterations — ankerl::unordered_dense stores values in one
-    // contiguous vector, so the NEXT file's insert could reallocate and dangle it. The section key is a
-    // string; each hunk pays one hash lookup, which beside a git spawn is noise.
-    //
-    // HEADER POSITION ONLY (the "+++ " trap): an ADDED line whose content starts "++ " is "+++ …" in the diff,
-    // and a DELETED line starting "-- " is "--- …". Read as a file header, the first reset the current path and
-    // silently dropped every later hunk of the file — a narrower answer from a parser bug. A hunk header
-    // announces its body exactly (oldCount '-' lines plus newCount '+' lines; "\ No newline" markers are not
-    // counted), so `bodyLeft` consumes the body before any line is allowed to be a file header again.
-    char          buf[ 8192 ];
-    std::string   curPath;              // the diff's NEW-side spelling of the current file section; empty = drop (deletion / preamble)
-    bool          lineCut = false;      // the previous chunk ended mid-line (no '\n')
-    std::uint64_t bodyLeft = 0;         // '-' / '+' body lines the last hunk header announced and this stream has not yet delivered
+    char              buf[ 8192 ];
+    bool              lineCut = false;   // the previous chunk ended mid-line (no '\n')
+    HunkDiffAllParser parse{ out };
     while( std::fgets( buf, sizeof( buf ), pipe ) )
     {
         const std::size_t len = std::strlen( buf );
@@ -215,35 +330,7 @@ inline HunkDiffAll gitDiffHunksAllVsHead( const std::string& root, std::string_v
             continue;
         }
         lineCut = !eol;
-        if( bodyLeft > 0 )
-        {
-            if( buf[0] == '-' || buf[0] == '+' ) { --bodyLeft; continue; }
-            if( buf[0] == '\\' ) { continue; }   // "\ No newline at end of file" belongs to the body and is not counted
-            bodyLeft = 0;   // not a body line at all (the counts lied): resynchronise on the header rules below
-        }
-        if( buf[0] == '+' && buf[1] == '+' && buf[2] == '+' && buf[3] == ' ' )
-        {
-            // "+++ b/<path>" (prefixes pinned by --dst-prefix=b/ above), or "+++ /dev/null" for a deletion.
-            // A trailing '\t' starts git's optional timestamp/quoting tail — cut there. Trailing '\r' (a
-            // CRLF-diff artifact on the path line) is cut too.
-            curPath.clear();
-            if( len <= 6 || std::strncmp( buf + 4, "/dev/null", 9 ) == 0 )
-            {
-                continue;   // a bare "+++ " line (or /dev/null) names no NEW-side path — drop the section
-            }
-            curPath.assign( buf + 6 );   // skip "+++ b/"
-            while( !curPath.empty() && ( curPath.back() == '\n' || curPath.back() == '\r' || curPath.back() == '\t' || curPath.back() == ' ' ) )
-            {
-                curPath.pop_back();
-            }
-            continue;
-        }
-        DiffHunk h;
-        if( !curPath.empty() && parseHunkHeaderLine( buf, h ) )
-        {
-            out.byPath[ curPath ].push_back( h );
-            bodyLeft = std::uint64_t( h.oldCount ) + h.newCount;
-        }
+        parse.take( std::string_view( buf, eol ? len - 1 : len ) );
     }
     if( os::pclose( pipe ) != 0 )
     {
@@ -254,13 +341,7 @@ inline HunkDiffAll gitDiffHunksAllVsHead( const std::string& root, std::string_v
         out.ok = false;
         return out;
     }
-    // A file section that collected no hunks (a mode line, a pure rename's similarity block) leaves an empty
-    // vector behind — indistinguishable from "no entry" to every consumer, but erase it so byPath.size()
-    // counts files WITH hunk evidence, which is what situ.h's disclosure could otherwise overstate.
-    for( auto it = out.byPath.begin(); it != out.byPath.end(); )
-    {
-        it = it->second.empty() ? out.byPath.erase( it ) : std::next( it );
-    }
+    parse.finish();
     return out;
 }
 

@@ -21,6 +21,17 @@
 // rewritten region's extent. The column is absent when the root is not one git work tree, and cochange_unread="1" on the root says
 // git was asked and did not answer.
 //
+// THE BUDGET: every git read here keeps the history walk's two clocks (gitmine.h THE BUDGET, forEachGitLineBy) — cut when git writes
+// nothing for gitWalkSilenceSeconds(), and one total deadline (gitWalkDeadline(), the 90 s backstop) shared by the four reads, since
+// the --clones report waits for this before its first byte. A cut read is a prefix, so a cut is GitUnread: the rows are served
+// without counts. A partial clone is never asked: `log -U0` reads historical blobs, which such a clone lacks and git fails on only
+// after scanning the promisor pack (gitmine.h gitIsPartialClone) — that is GitUnread too, said before anything is spawned.
+//
+// THE SPELLING: the patch reads pin what a configuration could move — -U0 with --inter-hunk-context=0 (a configured
+// diff.interHunkContext fuses nearby hunks, and the unchanged members between them read as edited), --src-prefix=a/ --dst-prefix=b/
+// (diff.noprefix drops the prefix the header parse joins on), diff.algorithm=myers — and a header's path is decoded from git's
+// quoted or tab-ended spelling (diffhunks.h gitPatchHeaderPath), so no configuration or file name turns a read into a silent 0/0.
+//
 // DETERMINISM: the window is a commit COUNT from HEAD (never a date), the log is first-parent and newest first, and every count is
 // a pure function of (HEAD, working tree, the shown rows). A row's numbers do not depend on which other rows share its page: the
 // window is the same 500 first-parent commits for every row, and the path limit only drops commits that touch none of them.
@@ -28,10 +39,11 @@
 #include "model.h"
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search (test/searchcallcheck.sh)
 #include "diffhunks.h"   // DiffHunk, parseHunkHeaderLine, gitDiffHunksAllVsHead — THE zero-context hunk primitive
-#include "gitmine.h"     // gitCommandLines, readWalkLine, kCoBoostCommitWindow, shSingleQuote, gitCmd
+#include "gitmine.h"     // forEachGitLineBy, gitWalkDeadline, gitIsPartialClone, kCoBoostCommitWindow, shSingleQuote, gitCmd
 #include "infra/Diagnostics.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -135,7 +147,27 @@ inline void stepBack( std::vector<Span>& spans, std::uint32_t path, std::span<co
     }
 }
 
-// The window's lower bound: the first first-parent commit OUTSIDE the last `window` (empty when the history is no longer), and
+// One short git read under the walk's clocks: its non-empty lines, and `answered` false when git failed or was cut (the lines are then no answer).
+struct GitLines
+{
+    std::vector<std::string> lines;
+    bool                     answered = false;
+};
+inline GitLines gitLinesBy( const std::string& cmd, std::chrono::steady_clock::time_point deadline )
+{
+    GitLines          out;
+    const GitLineRead read = forEachGitLineBy( cmd, deadline, [ & ]( std::string_view line )
+    {
+        if( !line.empty() )
+        {
+            out.lines.emplace_back( line );
+        }
+    } );
+    out.answered = read.answered();
+    return out;
+}
+
+// The window's lower bound: the first first-parent commit OUTSIDE the last kCloneCoChangeWindow (empty when the history is no longer), and
 // how many first-parent commits the window holds. One rev-list.
 struct WindowBound
 {
@@ -145,12 +177,13 @@ struct WindowBound
     std::uint32_t commits = 0;
     bool          ok      = false;
 };
-inline WindowBound windowBound( const std::string& root, std::uint32_t window )
+inline WindowBound windowBound( const std::string& root, std::chrono::steady_clock::time_point deadline )
 {
-    const GitCommandLines out = gitCommandLines( gitCmd( " -C " ) + shSingleQuote( root ) + " rev-list --first-parent --max-count="
-                                                 + std::to_string( window + 1 ) + " HEAD 2>/dev/null" );
+    constexpr std::uint32_t window = kCloneCoChangeWindow;
+    const GitLines          out    = gitLinesBy( gitCmd( " -C " ) + shSingleQuote( root ) + " rev-list --first-parent --max-count=" + std::to_string( window + 1 )
+                                                 + " HEAD 2>/dev/null", deadline );
     WindowBound b;
-    b.ok = out.isStarted && out.status == 0 && !out.abandoned;
+    b.ok = out.answered;
     if( !b.ok )
     {
         return b;
@@ -160,8 +193,8 @@ inline WindowBound windowBound( const std::string& root, std::uint32_t window )
     {
         b.excluded = out.lines.back();
     }
-    const GitCommandLines pre = gitCommandLines( gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " rev-parse --show-prefix 2>/dev/null" );
-    b.ok     = pre.isStarted && pre.status == 0 && !pre.abandoned;
+    const GitLines pre = gitLinesBy( gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " rev-parse --show-prefix 2>/dev/null", deadline );
+    b.ok     = pre.answered;
     b.prefix = pre.lines.empty() ? std::string() : pre.lines.front();
     return b;
 }
@@ -198,13 +231,6 @@ inline PageSpans pageSpans( const IngestResult& ing, std::span<const std::vector
     return page;
 }
 
-// The path a `+++ b/<path>` / `--- a/<path>` header names, or empty for /dev/null.
-inline std::string_view headerPath( std::string_view line )
-{
-    const std::string_view rest = line.substr( 4 );
-    return rest.starts_with( "a/" ) || rest.starts_with( "b/" ) ? rest.substr( 2 ) : std::string_view();
-}
-
 }   // namespace clonecochange_detail
 
 // cochange for each row of `rowMembers` (a row's members, by NodeId). `root` is the single root the rows' paths are relative to.
@@ -217,10 +243,16 @@ inline CloneCoChange mineCloneCoChange( const std::string& root, const IngestRes
     {
         return out;   // not a git work tree: no column, and nothing was asked of git
     }
-    const WindowBound bound = windowBound( root, kCloneCoChangeWindow );
+    if( gitIsPartialClone( root ) )
+    {
+        DISCLOSE( out, CloneCoChange::DisclosureWhy::GitUnread, "clones: cochange= not read on a partial clone (git log -U0 would need absent blobs)" );
+        return out;
+    }
+    const auto        deadline = gitWalkDeadline();   // one total clock for the four reads below; each also keeps the silence clock
+    const WindowBound bound    = windowBound( root, deadline );
     if( !bound.ok )
     {
-        DISCLOSE( out, CloneCoChange::DisclosureWhy::GitUnread, "clones: cochange= window could not be read (git rev-list failed)" );
+        DISCLOSE( out, CloneCoChange::DisclosureWhy::GitUnread, "clones: cochange= window could not be read (git rev-list failed or was cut)" );
         return out;
     }
     out.windowCommits = bound.commits;
@@ -228,12 +260,14 @@ inline CloneCoChange mineCloneCoChange( const std::string& root, const IngestRes
 
     // 1. the working tree back to HEAD: uncommitted edits move lines but are not a commit. One spawn for the
     //    whole tree; its paths are spelled from the git top level, so each page path is looked up under the prefix.
-    const HunkDiffAll work = gitDiffHunksAllVsHead( root );
-    if( !work.ok )
+    HunkDiffAll       work;
+    HunkDiffAllParser parseWork{ work };
+    if( !forEachGitLineBy( gitDiffHunksCmd( root, {} ), deadline, [ & ]( std::string_view line ) { parseWork.take( line ); } ).answered() )
     {
-        DISCLOSE( out, CloneCoChange::DisclosureWhy::GitUnread, "clones: cochange= working-tree diff could not be read" );
+        DISCLOSE( out, CloneCoChange::DisclosureWhy::GitUnread, "clones: cochange= working-tree diff could not be read (failed or cut)" );
         return out;
     }
+    parseWork.finish();
     for( std::uint32_t p = 0; p < page.paths.size(); ++p )
     {
         if( const auto it = work.byPath.find( bound.prefix + page.paths[p] ); it != work.byPath.end() )
@@ -250,14 +284,9 @@ inline CloneCoChange mineCloneCoChange( const std::string& root, const IngestRes
     }
     const std::string range = bound.excluded.empty() ? std::string( "HEAD" ) : "HEAD ^" + bound.excluded;
     const std::string cmd   = gitCmd( " -c core.quotepath=false -c diff.algorithm=myers -C " ) + shSingleQuote( root )
-                            + " log --first-parent -m --no-renames --no-ext-diff --no-textconv --relative -U0 --no-color --format=%x01%H "
+                            + " log --first-parent -m --no-renames --no-ext-diff --no-textconv --relative -U0 --inter-hunk-context=0"
+                              " --src-prefix=a/ --dst-prefix=b/ --no-color --format=%x01%H "
                             + range + " --" + pathspec + " 2>/dev/null";
-    std::FILE* pipe = os::popen( cmd.c_str(), "r" );
-    if( pipe == nullptr )
-    {
-        DISCLOSE( out, CloneCoChange::DisclosureWhy::GitUnread, "clones: cochange= history could not be spawned" );
-        return out;
-    }
     std::vector<std::uint32_t> touches( rowMembers.size(), 0 );
     std::vector<DiffHunk>      hunks;
     std::uint32_t              filePath = UINT32_MAX;
@@ -284,15 +313,10 @@ inline CloneCoChange mineCloneCoChange( const std::string& root, const IngestRes
     };
     // A file's header lines (`--- a/…`, `+++ b/…`) are read only between its `diff --git` line and its first hunk: inside a hunk a
     // removed line `-- x` prints as `--- x`, which is content, not a header.
-    std::string line;
-    bool        inHeader      = false;
-    bool        oldWasDevNull = false;
-    while( readWalkLine( pipe, line ) )
+    bool              inHeader      = false;
+    bool              oldWasDevNull = false;
+    const GitLineRead history       = forEachGitLineBy( cmd, deadline, [ & ]( std::string_view line )
     {
-        while( !line.empty() && ( line.back() == '\n' || line.back() == '\r' ) )
-        {
-            line.pop_back();
-        }
         if( !line.empty() && line[0] == '\x01' )
         {
             flushCommit();
@@ -310,25 +334,24 @@ inline CloneCoChange mineCloneCoChange( const std::string& root, const IngestRes
         }
         else if( inHeader && line.starts_with( "+++ " ) )
         {
-            const std::string_view p  = headerPath( line );
-            const auto             at = rw::sortutil::lowerBound( page.paths.begin(), page.paths.end(), p );
+            const std::string p  = gitPatchHeaderPath( line.substr( 4 ) );
+            const auto        at = rw::sortutil::lowerBound( page.paths.begin(), page.paths.end(), p );
             filePath = at != page.paths.end() && *at == p ? std::uint32_t( at - page.paths.begin() ) : UINT32_MAX;
             fileBorn = oldWasDevNull;
             inHeader = false;
         }
-        else if( DiffHunk h; filePath != UINT32_MAX && parseHunkHeaderLine( line.c_str(), h ) )
+        else if( DiffHunk h; filePath != UINT32_MAX && line.starts_with( "@@" ) && parseHunkHeaderLine( std::string( line ).c_str(), h ) )
         {
             hunks.push_back( h );
         }
-    }
-    flushCommit();
-    const bool abandoned = gitWalksAbandoned();
-    const int  status    = os::pclose( pipe );
-    if( status != 0 || abandoned )
+    } );
+    if( !history.answered() )
     {
-        DISCLOSE( out, CloneCoChange::DisclosureWhy::GitUnread, "clones: cochange= history read failed part-way" );
+        // not spawned, failed part-way, or cut by a clock: the counts so far are a prefix, and no row carries one
+        DISCLOSE( out, CloneCoChange::DisclosureWhy::GitUnread, "clones: cochange= history read failed or was cut part-way" );
         return out;
     }
+    flushCommit();
     out.read = true;
     return out;
 }
