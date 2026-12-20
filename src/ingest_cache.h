@@ -431,7 +431,14 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 446;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 448;          // bump on any grammar/.scm/extraction change
+                                                      // 448 = 2026-12-20, community train 073c, the combined 0.7.3 train's ONE landing number (main's 438 -> 448;
+                                                      //   members in landing order: Zig 440, Train E 442, tangle 444, community 073c, #1078 446;
+                                                      //   rich file tag 449) for #1049 / #489 slice 4d, @pfalor (the PR's 400, a placeholder above the 398 of its day): Rust
+                                                      //   `impl Trait for Type` is read through a queries/rust/tags.scm @reference.base capture with @implementor
+                                                      //   (ingest_relations.h emitCapturedRustImplBase) instead of the side-stream visitor rustImplVisitNode, which is
+                                                      //   deleted. The inherit reference's fields are byte-identical; the extraction path moved, so the number does.
+                                                      //   The community train's other members change no extraction. kCacheVersion unchanged (65).
                                                       // 446 = 2026-12-20, #937 (rich file tag 447; landing number above main's 438; the PR's 438, then
                                                       //   436 before it, collided at rebases): Go grouped parameters count names, not declarations
                                                       //   (`a, b int` is params=2), in countParams (src/ingest_metrics.h), whose lookup also skips a
