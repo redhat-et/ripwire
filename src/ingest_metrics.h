@@ -3063,6 +3063,23 @@ inline std::uint32_t svNamedChildrenOfKind( TSNode n, const char ( &kind )[N] ) 
     }
     return count;
 }
+// A Verilog-2005 body item's port count: `input [7:0] p, q;` is 2, `integer tmp;` (no tf_port_declaration) is 0.
+inline std::uint32_t svBodyItemPortCount( TSNode item ) noexcept
+{
+    const TSNode decl = ts_node_named_child( item, 0 );
+    if( ts_node_is_null( decl ) || !kindIs( ts_node_type( decl ), "tf_port_declaration" ) )
+    {
+        return 0;
+    }
+    std::uint32_t count = 0;
+    const std::uint32_t parts = ts_node_named_child_count( decl );
+    for( std::uint32_t j = 0; j < parts; ++j )
+    {
+        const TSNode ids = ts_node_named_child( decl, j );
+        count += kindIs( ts_node_type( ids ), "list_of_tf_variable_identifiers" ) ? svNamedChildrenOfKind( ids, "simple_identifier" ) : 0u;
+    }
+    return count;
+}
 inline std::uint32_t svTfPortCount( TSNode bodyDecl ) noexcept
 {
     std::uint32_t count = 0;
@@ -3077,19 +3094,7 @@ inline std::uint32_t svTfPortCount( TSNode bodyDecl ) noexcept
         }
         else if( kindIs( t, "tf_item_declaration" ) )
         {
-            const TSNode decl = ts_node_named_child( child, 0 );
-            if( !ts_node_is_null( decl ) && kindIs( ts_node_type( decl ), "tf_port_declaration" ) )
-            {
-                const std::uint32_t parts = ts_node_named_child_count( decl );
-                for( std::uint32_t j = 0; j < parts; ++j )
-                {
-                    const TSNode ids = ts_node_named_child( decl, j );
-                    if( kindIs( ts_node_type( ids ), "list_of_tf_variable_identifiers" ) )
-                    {
-                        count += svNamedChildrenOfKind( ids, "simple_identifier" );
-                    }
-                }
-            }
+            count += svBodyItemPortCount( child );
         }
     }
     return count;
