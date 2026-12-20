@@ -17,6 +17,10 @@
 #   (D)  --json mirrors it: "dens" carries the same string as the XML row
 #   (E)  the compact legend defines dens= and calls it density, not readability
 #   (F)  two runs byte-identical
+#   (G)  W takes the WHOLE final physical line: tiny()'s trailing comment counts, the longer line after it does not
+#   (H)  a multiline literal counts every line it covers: poem()'s three-line raw string makes 4 code lines, 3 literal (L=0.75)
+#   (I)  language-aware scanning (stringAwareScanOptions): Python 'hello' and "hello" read alike (a literal, no operators),
+#        and floor division `total // 2` is ONE operator with its right operand kept (O=0.5, L=0.50), not a comment
 #
 # Usage: bash test/densitycheck.sh [BIN]
 set -u
@@ -61,6 +65,27 @@ def scale(xs, k):
 class K:
     def size(self):
         return 2
+EOF
+
+cat >"$R/t.cpp" <<'EOF'
+int tiny( int a ) { return a; } // a trailing comment that makes this the widest line
+// a following line, longer still than every line of tiny, which must not count toward its W at all, ok
+EOF
+cat >"$R/r.cpp" <<'EOF'
+const char* poem()
+{
+    return R"(alpha
+beta
+gamma)";
+}
+EOF
+cat >"$R/q.py" <<'EOF'
+def q1(n):
+    return 'hello'
+def q2(n):
+    return "hello"
+def fd(total):
+    return total // 2
 EOF
 
 out="$( "$BIN" "$R" --metrics 2>/dev/null )"
@@ -125,6 +150,24 @@ else no "(E) the dens= reading does not say density: $reading"; fi
 if ! grep -q ' dens="' "$TMP/r1"; then no "(F) premise: the run compared carries no dens="
 elif cmp -s "$TMP/r1" "$TMP/r2"; then ok "(F) two runs byte-identical"
 else no "(F) two runs differ"; fi
+
+# (G)
+tw="$( head -1 "$R/t.cpp" | awk '{ print length( $0 ) }' )"
+td="$( densOf "$( rowOf tiny )" )"
+if [ "${td##*/}" = "$tw" ]; then ok "(G) tiny W=$tw: the trailing comment on its last line counts, the next line does not"
+else no "(G) tiny: expected W=$tw (its whole line, comment included), got dens='$td'"; fi
+
+# (H)
+pd="$( densOf "$( rowOf poem )" )"
+if [ "$( printf '%s' "$pd" | cut -d/ -f3 )" = 0.75 ]; then ok "(H) poem L=0.75: the raw string's three lines are 3 literal lines of 4 code lines"
+else no "(H) poem: expected L=0.75 (4 code lines, 3 literal-bearing), got dens='$pd'"; fi
+
+# (I)
+q1="$( densOf "$( rowOf q1 )" | cut -d/ -f1,3 )"; q2="$( densOf "$( rowOf q2 )" | cut -d/ -f1,3 )"; fd="$( densOf "$( rowOf fd )" | cut -d/ -f1,3 )"
+if [ "$q1" = 0.0/0.50 ] && [ "$q2" = 0.0/0.50 ]; then ok "(I) Python 'hello' and \"hello\" read alike: O/L $q1"
+else no "(I) Python quote styles differ: 'hello' O/L '$q1' vs \"hello\" '$q2' (want 0.0/0.50 both)"; fi
+if [ "$fd" = 0.5/0.50 ]; then ok "(I) floor division is one operator and keeps its operand: O/L $fd"
+else no "(I) fd: expected O/L 0.5/0.50 (one // operator, the 2 a literal), got '$fd'"; fi
 
 if [ "$fail" -eq 0 ]; then echo "densitycheck: PASS"; exit 0; fi
 echo "densitycheck: FAIL"; exit 1

@@ -22,7 +22,7 @@
 
 #include "model.h"
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search (test/searchcallcheck.sh)
-#include "clones.h"             // scanCodeTokens, cloneKindIn, usesHashLineComments — THE one code scanner
+#include "clones.h"             // scanCodeTokens, cloneKindIn, stringAwareScanOptions — THE one code scanner
 #include "docparse.h"           // docparse::detail::readWholeFile — the canonical whole-file read
 #include "infra/Diagnostics.h"  // DISCLOSE
 
@@ -78,7 +78,9 @@ inline bool isOperatorToken( std::string_view token, CodeTokenKind kind, Lang la
     return cloneKindIn( token, kind, lang ) == CodeTokenKind::Keyword && ( token == "and" || token == "or" || token == "not" );
 }
 
-// Characters on the longest physical line touching [a, b): from the start of a's line, UTF-8 continuation bytes not counted.
+// Characters on the longest physical line touching [a, b): from the start of a's line to the end of the line holding b's last
+// byte (a trailing comment after the closing brace is on that line; a b at the start of a line adds nothing of it), UTF-8
+// continuation bytes not counted.
 inline std::uint32_t longestLineChars( std::string_view src, std::size_t a, std::size_t b ) noexcept
 {
     std::size_t at = std::min( a, src.size() );
@@ -86,9 +88,14 @@ inline std::uint32_t longestLineChars( std::string_view src, std::size_t a, std:
     {
         --at;
     }
+    std::size_t end = std::min( b, src.size() );
+    if( end > at && src[ end - 1 ] != '\n' )
+    {
+        end = std::min( src.size(), src.find( '\n', end ) );
+    }
     std::uint32_t longest = 0;
     std::uint32_t width   = 0;
-    for( const std::size_t end = std::min( b, src.size() ); at < end; ++at )
+    for( ; at < end; ++at )
     {
         const unsigned char c = static_cast<unsigned char>( src[ at ] );
         if( c == '\n' )
@@ -104,14 +111,30 @@ inline std::uint32_t longestLineChars( std::string_view src, std::size_t a, std:
     return std::max( longest, width );
 }
 
+// Lines first..last not yet counted, given `next`, the first line no earlier token counted (tokens arrive in source order).
+inline std::uint32_t newLines( std::uint32_t first, std::uint32_t last, std::uint32_t& next ) noexcept
+{
+    if( last < next )
+    {
+        return 0;
+    }
+    const std::uint32_t added = last + 1 - std::max( first, next );
+    next                      = last + 1;
+    return added;
+}
+
+// One definition's counts. Each token counts every physical line it covers (a multiline string is one token over several lines),
+// each line once. The scanner reads `lang`'s own comment and string rules (stringAwareScanOptions): a Python `'…'` is a string
+// and its `//` is floor division, which the byte-wise scan emits as `/` `/` (or `/` `/=`) and is counted here as ONE operator.
 inline DensityFacts measure( const std::string& src, const Symbol& s )
 {
     DensityFacts  f;
-    std::size_t   at           = s.sigStartByte;
-    std::uint32_t line         = 0;
-    std::uint32_t lastCodeLine = UINT32_MAX;
-    std::uint32_t lastLitLine  = UINT32_MAX;
-    scanCodeTokens( src, s.sigStartByte, s.endByte, usesHashLineComments( s.lang ), true,
+    std::size_t   at          = s.sigStartByte;
+    std::uint32_t line        = 0;
+    std::uint32_t nextCode    = 0;
+    std::uint32_t nextLit     = 0;
+    std::size_t   slashEnd    = std::string::npos;   // the end of the last lone `/` token, to fold a `//` into one operator
+    scanCodeTokens( src, s.sigStartByte, s.endByte, stringAwareScanOptions( s.lang, true ),
                     [ & ]( std::string_view token, CodeTokenKind kind )
                     {
                         const std::size_t off = std::size_t( token.data() - src.data() );
@@ -121,17 +144,15 @@ inline DensityFacts measure( const std::string& src, const Symbol& s )
                         {
                             return;
                         }
-                        if( line != lastCodeLine )
+                        const std::uint32_t last = line + std::uint32_t( std::count( token.begin(), token.end(), '\n' ) );
+                        f.codeLines += newLines( line, last, nextCode );
+                        if( kind == CodeTokenKind::Number || kind == CodeTokenKind::String )
                         {
-                            ++f.codeLines;
-                            lastCodeLine = line;
+                            f.literalLines += newLines( line, last, nextLit );
                         }
-                        if( ( kind == CodeTokenKind::Number || kind == CodeTokenKind::String ) && line != lastLitLine )
-                        {
-                            ++f.literalLines;
-                            lastLitLine = line;
-                        }
-                        f.operators += isOperatorToken( token, kind, s.lang ) ? 1u : 0u;
+                        const bool secondSlash = kind == CodeTokenKind::Punctuation && token.front() == '/' && off == slashEnd;
+                        slashEnd               = kind == CodeTokenKind::Punctuation && token == "/" ? off + 1 : std::string::npos;
+                        f.operators += !secondSlash && isOperatorToken( token, kind, s.lang ) ? 1u : 0u;
                     } );
     f.longestLine = longestLineChars( src, s.sigStartByte, s.endByte );
     return f;
