@@ -219,6 +219,23 @@ sc = {(s.get("n"), s.get("sc") or "") for s in mp.iter("s") if s.get("n") in ("m
 sys.exit(bad)
 PY
 
+# (6) CodeRabbit 4990586374: --metrics params= counts a function's / task's ports (ingest_metrics.h svTfPortCount), red at
+#     params="0" for every SV def before the fix. ANSI `(input int a, b, output int c)` is 3; a task's 2; an empty `()` and a
+#     header with no list are 0; Verilog-2005 body ports `input [7:0] p, q; input r;` are 3 and `integer tmp;` is not a port.
+PM="$TMP/params"; mkdir -p "$PM"
+printf 'module mm;\n  function automatic int f3(input int a, b, output int c);\n    return a;\n  endfunction\n  task t2(input logic [3:0] x, ref int y);\n  endtask\n  function int f0();\n    return 0;\n  endfunction\n  function int f00;\n    return 0;\n  endfunction\n  function legacy2;\n    input [7:0] p, q;\n    input r;\n    integer tmp;\n    legacy2 = p[0];\n  endfunction\nendmodule\n' >"$PM/ports.sv"
+"$BIN" "$PM" --no-cache --metrics >"$TMP/params.xml" 2>/dev/null
+python3 - "$TMP/params.xml" <<'PY2' || fail=1
+import sys, xml.etree.ElementTree as ET
+want = {"f3": "3", "t2": "2", "f0": "0", "f00": "0", "legacy2": "3"}
+got = {s.get("n"): s.get("params") for s in ET.parse(sys.argv[1]).iter("s") if s.get("n") in want}
+if len(got) == len(want) and got == want:
+    print(f"  PASS  (6) --metrics params= counts SV ports on {len(got)} defs: {got}")
+    sys.exit(0)
+print(f"  FAIL  (6) --metrics params= on SV defs: got {got}, want {want} ({len(got)} of {len(want)} seen)")
+sys.exit(1)
+PY2
+
 "$BIN" "$FIX" --no-cache >"$TMP/again.xml" 2>/dev/null
 "$BIN" "$FIX" --cache="$TMP/cache" >"$TMP/cold.xml" 2>/dev/null
 "$BIN" "$FIX" --cache="$TMP/cache" >"$TMP/warm.xml" 2>/dev/null

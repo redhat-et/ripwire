@@ -4417,7 +4417,7 @@ constexpr std::uint32_t kIngestParserVerMirror    = 438;  // MUST equal ingest.c
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
 inline constexpr std::uint32_t kSvIdentityBase   = 50000;
 inline constexpr std::uint32_t kSvIdentityStride = 5000;
-inline constexpr std::uint32_t kSvExtractionRev  = 0;   // bump on an ON-only extraction change (round 1 used a fixed 438)
+inline constexpr std::uint32_t kSvExtractionRev  = 1;   // bump on an ON-only extraction change; 1 = SV tf port counts (CodeRabbit 4990586374)
 inline constexpr std::uint32_t kSvIdentityOffset = kSvIdentityBase + kSvExtractionRev * kSvIdentityStride;
 static_assert( kIngestParserVerMirror < kSvIdentityStride && kSvIdentityOffset + kSvIdentityStride <= 100000,
                "the SystemVerilog identity range must stay above every default kParserVer and below 100000" );
