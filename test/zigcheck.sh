@@ -457,12 +457,16 @@ printf 'fn helper() void {}\nconst B = struct {\n    fn helper() void {}\n    fn
 printf 'fn crossCaller() void {\n    helper();\n}\n' >"$LEX/three/a.zig"
 printf 'pub const B = struct {\n    pub fn helper() void {}\n    pub fn aliased() void {}\n};\n' >"$LEX/three/b.zig"
 printf 'const aliased = @import("b.zig").B.aliased;\nfn aliasCaller() void {\n    aliased();\n}\n' >"$LEX/three/c.zig"
-"$BIN" "$LEX/one" --no-cache --callees=run >"$TMP/lex_run.xml" 2>/dev/null
-"$BIN" "$LEX/one" --no-cache --callees=lone >"$TMP/lex_lone.xml" 2>/dev/null
-"$BIN" "$LEX/two" --no-cache --callees=caller >"$TMP/lex_caller.xml" 2>/dev/null
-"$BIN" "$LEX/two" --no-cache --callees=inner >"$TMP/lex_inner.xml" 2>/dev/null
-"$BIN" "$LEX/three" --no-cache --callees=crossCaller >"$TMP/lex_cross.xml" 2>/dev/null
-"$BIN" "$LEX/three" --no-cache --callees=aliasCaller >"$TMP/lex_alias.xml" 2>/dev/null
+# Each query keeps its exit status: a caller that is not indexed answers found=0 and exits 1, and that must never pass as an
+# empty callee list (CR 4990550548). Every arm needs exit 0 and a matched definition; the arm count must reach 6.
+lexq() { "$BIN" "$1" --no-cache --callees="$2" >"$TMP/$3.xml" 2>/dev/null; echo "$?" >"$TMP/$3.rc"; }
+lexq "$LEX/one" run lex_run
+lexq "$LEX/one" lone lex_lone
+lexq "$LEX/two" caller lex_caller
+lexq "$LEX/two" inner lex_inner
+lexq "$LEX/three" crossCaller lex_cross
+lexq "$LEX/three" aliasCaller lex_alias
+lexarms=0
 for arm in \
     "L1 CR layout: A.run -> A.helper only|lex_run|A.helper m.zig:2" \
     "L1 a container without helper reaches no sibling's B.helper|lex_lone|" \
@@ -471,19 +475,32 @@ for arm in \
     "L3 a bare call never binds another file's B.helper|lex_cross|" \
     "L3 control: a file-level alias (const aliased = ...B.aliased) keeps its edge|lex_alias|B.aliased b.zig:3"; do
     label="${arm%%|*}"; rest="${arm#*|}"; file="${rest%%|*}"; want="${rest#*|}"
-    got="$( python3 - "$TMP/$file.xml" <<'PY'
+    got="$( python3 - "$TMP/$file.xml" "$( cat "$TMP/$file.rc" )" <<'PY'
 import sys
 from xml.etree import ElementTree as ET
-root = ET.parse(sys.argv[1]).getroot()
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except (ET.ParseError, OSError) as e:
+    print(f"UNPARSED({e})")
+    sys.exit()
+if sys.argv[2] != "0" or root.get("found") == "0" or root.get("defs", "0") == "0":
+    print(f"QUERY-FAILED(rc={sys.argv[2]} found={root.get('found')} defs={root.get('defs')})")
+    sys.exit()
 print(",".join(f'{s.get("n")} {s.get("p")}' for s in root.iter("s")))
 PY
 )"
+    lexarms=$(( lexarms + 1 ))
     if [ "$got" = "$want" ]; then
         ok "$label"
     else
         no "$label: want [$want] got [$got]"
     fi
 done
+if [ "$lexarms" -eq 6 ]; then
+    ok "lexical arms: all 6 ran"
+else
+    no "lexical arms: $lexarms of 6 ran"
+fi
 
 # (L4) CR 4970999385: `@"name"` is `name` when its quotes are needless, at the definition and the call; a name the quotes
 # carry (a keyword, a primitive, an integer type, a dot) stays verbatim and meets only its own quoted spelling.
