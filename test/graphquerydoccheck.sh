@@ -22,6 +22,11 @@
 #       comment between two attributes is not the doc, and `@Input() caption: string;` is a property, not a decorator
 #  (14) documents: a CSV beside the code does not fail doc( all, .. ) (its section's offsets are in extracted text, not in
 #       its bytes), and a markdown bullet above a heading is not the heading's doc — a section has no doc comment
+#  (15) the regex stack bound: a doc is a whole comment, not a grep line, so its match is bounded by the caller's stack
+#       (regexguard.h maxEngineSubjectBytes, as --arch and #match? are); a doc too long to try refuses by name, never a
+#       miss and never libstdc++'s per-byte recursion past the stack. RIPWIRE_FAULT_REGEX_LINE_BOUND=1 forces the bound to
+#       (near) zero; it is compiled out under NDEBUG, so the switch is probed first (archcheck.sh's probe) and the arm runs
+#       only where it is live
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -200,6 +205,19 @@ has   "(14) beside the CSV, the code symbol's doc matches"            'n="TitleB
 md="$( "$BIN" "$T/lib4md" --graph-query='doc(all,"title bar")' --no-cache --legend=compact 2>/dev/null )"
 has   "(14) premise: beside the markdown file, the code symbol's doc matches" 'n="TitleBar"' "$md"
 hasnt "(14) a markdown bullet above a heading is not the heading's doc" 'n="Widgets"'  "$md"
+
+mkdir -p "$T/faultprobe"
+{ head -c 100 /dev/zero | tr '\0' 'x'; printf ' aab\naab\n'; } >"$T/faultprobe/f.md"
+if RIPWIRE_FAULT_REGEX_LINE_BOUND=1 "$BIN" "$T/faultprobe" --no-cache --regex='a+b' 2>/dev/null | grep -q 'regex_lines_skipped="[1-9]'; then
+  has "(15) premise: unforced, an engine pattern keeps TitleBar" 'n="TitleBar"' "$( q 'doc(all,"titl.*bar")' )"
+  has "(15) premise: forced, a literal pattern never meets the bound" 'n="TitleBar"' "$( RIPWIRE_FAULT_REGEX_LINE_BOUND=1 "$BIN" "$T/lib" --graph-query='doc(all,"title bar")' --no-cache --legend=compact 2>/dev/null )"
+  RIPWIRE_FAULT_REGEX_LINE_BOUND=1 "$BIN" "$T/lib" --graph-query='doc(all,"titl.*bar")' --no-cache --legend=compact >"$T/o15" 2>"$T/e15"; rc=$?
+  if [ "$rc" -eq 1 ]; then ok "(15) a doc past the stack bound refuses (exit 1)"; else bad "(15) a doc past the stack bound: exit $rc (expected 1)"; fi
+  grep -q 'doc(.*too long for the regex engine' "$T/e15" && ok "(15) the refusal names doc() and the length" || bad "(15) the refusal: $( head -c 300 "$T/e15" )"
+  grep -q 'count=' "$T/o15" && bad "(15) a skipped match printed a count" || ok "(15) no count on the refusal"
+else
+  echo "  skip (15): RIPWIRE_FAULT_REGEX_LINE_BOUND is compiled out (NDEBUG)"
+fi
 
 q 'doc(kind(all,cls),"title bar|navigation")' > "$T/a.xml"; q 'doc(kind(all,cls),"title bar|navigation")' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(8) deterministic"; else bad "(8) two runs differ"; fi

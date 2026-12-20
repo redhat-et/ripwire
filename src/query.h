@@ -44,6 +44,7 @@
 #include "graph.h"
 #include "arch.h"          // P0-5: builtinLayer() — THE layer taxonomy, the same one the map's layer= attribute carries
 #include "regexguard.h"    // file(): the screen, the compile and the guarded match every user-authored pattern takes
+#include "infra/stackthreads.h"   // kCallerStackBytesFloor — doc() matches on the caller's thread, so it bounds by that stack
 #include "infra/Diagnostics.h"
 
 #include <algorithm>
@@ -457,12 +458,16 @@ struct Eval
                 fail( "doc(\"" + re + "\") cannot read " + std::string( rootRelPath( ing, ing.symbols[id].fileId ) ) + ": " + doc.refusal );
                 return {};
             }
-            const RegexVerdict verdict = doc.text.empty() ? RegexVerdict::Miss : compiled.regex.search( doc.text );
-            if( verdict == RegexVerdict::Exhausted )
+            // A doc is a whole comment or docstring, joined across its lines, so unlike a grep line it has no length bound: the
+            // match runs on this (caller) thread under its stack's measured-safe bound, as --arch and #match? do. Skipped
+            // (too long to try) is as unknown as Exhausted, and refuses the same way.
+            const RegexVerdict verdict = doc.text.empty() ? RegexVerdict::Miss : compiled.regex.search( doc.text, kCallerStackBytesFloor );
+            if( verdict == RegexVerdict::Exhausted || verdict == RegexVerdict::Skipped )
             {
                 DISCLOSE( Diagnostics::answerRefused, "the query fails by name (the match the engine abandoned); no count is reported",
                           "query: doc() regex match abandoned by the engine — empty result" );
-                fail( "doc(\"" + re + "\") could not be evaluated: " + std::string( kRegexAbandonedReason ) );
+                fail( "doc(\"" + re + "\") could not be evaluated: "
+                      + std::string( verdict == RegexVerdict::Skipped ? kRegexOversizeReason : kRegexAbandonedReason ) );
                 return {};
             }
             if( verdict == RegexVerdict::Hit )
