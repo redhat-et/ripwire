@@ -466,7 +466,13 @@ printf 'const @"type" = @import("b.zig").B.@"type";\nfn typeCaller() void {\n   
 printf 'pub const B = struct {\n    pub fn @"type"() void {}\n};\n' >"$LEX/seven/b.zig"
 # Each query keeps its exit status: a caller that is not indexed answers found=0 and exits 1, and that must never pass as an
 # empty callee list (CR 4990550548). Every arm needs exit 0 and a matched definition; the arm count must reach 8.
-lexq() { "$BIN" "$1" --no-cache --callees="$2" >"$TMP/$3.xml" 2>/dev/null; echo "$?" >"$TMP/$3.rc"; }
+lexq() {
+    "$BIN" "$1" --no-cache --callees="$2" >"$TMP/$3.xml" 2>/dev/null
+    local rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "exit $rc" >"$TMP/$3.xml"   # not XML: the arm reads UNPARSED and fails
+    fi
+}
 lexq "$LEX/one" run lex_run
 lexq "$LEX/one" lone lex_lone
 lexq "$LEX/two" caller lex_caller
@@ -486,7 +492,7 @@ for arm in \
     "L6 a quoted call @\"helper\"() declares nothing: D.lone reaches no sibling's helper|lex_qcall|" \
     "L6 const @\"type\" = ...B.@\"type\" declares @\"type\": the call through it keeps its edge|lex_qalias|B.@\"type\" b.zig:2"; do
     label="${arm%%|*}"; rest="${arm#*|}"; file="${rest%%|*}"; want="${rest#*|}"
-    got="$( python3 - "$TMP/$file.xml" "$( cat "$TMP/$file.rc" )" <<'PY'
+    got="$( python3 - "$TMP/$file.xml" <<'PY'
 import sys
 from xml.etree import ElementTree as ET
 try:
@@ -494,8 +500,8 @@ try:
 except (ET.ParseError, OSError) as e:
     print(f"UNPARSED({e})")
     sys.exit()
-if sys.argv[2] != "0" or root.get("found") == "0" or root.get("defs", "0") == "0":
-    print(f"QUERY-FAILED(rc={sys.argv[2]} found={root.get('found')} defs={root.get('defs')})")
+if root.get("found") == "0" or root.get("defs", "0") == "0":
+    print(f"QUERY-FAILED(found={root.get('found')} defs={root.get('defs')})")
     sys.exit()
 print(",".join(f'{s.get("n")} {s.get("p")}' for s in root.iter("s")))
 PY
