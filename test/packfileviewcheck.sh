@@ -17,7 +17,16 @@
 #   (F) THE KEY BODY OR NOTHING: when the key body alone does not fit the budget, the view does not fire (two small symbols in its
 #       place would drop the row the bundle ranks first) — the bundle is byte-identical to the knob off. (B) serves the key body
 #       as one of its runs, and carries syms_total= >= shown_syms= with syms_capped= (the truncation vocabulary's rule).
-#   (H) THE MEASUREMENT HARNESS (bench/packview, PR #1072 review): --defs gold spans are matched to the gold's OWNER (A.run and
+#   (H) DECORATORS (CodeRabbit #1072): a span starts where the served body does, at the decorator. Whole view: the key <b> holds
+#       exactly the <kb> lines (the decorator is not repeated in a <v> run). Partial view: no run and no <kb> starts just after a
+#       decorator line (a served symbol is never cut from its decorator).
+#   (I) SHARED BOUNDARY LINES (CodeRabbit #1072): a C file whose every task symbol shares its line with another function. A view
+#       that fires must not lose source: every function name is in the key <b> or in the view. (The view does not fire here.)
+#   (J) PRICED AS SERIALIZED (CodeRabbit #1072): a file whose non-key function is full of "]]>" (each split by the CDATA escape):
+#       the bundle's own est_tokens= stays within budget_tokens=; the premise twin (same bytes, "]]x") gets whole="1" there.
+#   (R) Every fixture invocation exits 0 with output (an invocation that fails would otherwise feed the byte comparisons empty
+#       files, which compare equal).
+#   (K) THE MEASUREMENT HARNESS (bench/packview, PR #1072 review): --defs gold spans are matched to the gold's OWNER (A.run and
 #       B.run in one file never share a span); a failed --defs / --pack-task / --mcp call (non-zero exit, a JSON-RPC error, a
 #       missing id) raises instead of scoring its output; the base commit extracts with no shell (paths holding ' " $( ) work);
 #       summarize.py reads strict (all gold) against the FULL gold count, over fully located tasks, and counts rc!=0 as errored.
@@ -90,23 +99,62 @@ w( f"{t}/c/src/parse.py", 'def parse_widget_config(path):\n    """Parse the widg
 w( f"{t}/c/src/check.py", 'def validate_widget_config(cfg):\n    """Validate a widget config."""\n    return cfg\n' )
 w( f"{t}/c/src/load.py", 'def load_widget_config(path):\n    """Load the widget config."""\n    return path\n' )
 w( f"{t}/c/src/pages.py", other )
+# (H) every function decorated; e small (whole view), f with decorated filler (partial view)
+dec = conc.replace( "import json\n", "import functools\nimport json\n" ).replace( "\ndef ", "\n@functools.lru_cache(maxsize=None)\ndef " )
+w( f"{t}/e/src/widgets.py", dec )
+w( f"{t}/e/src/pages.py", other )
+w( f"{t}/f/src/widgets.py", dec + filler.replace( "\ndef ", "\n@functools.lru_cache(maxsize=None)\ndef " ) )
+w( f"{t}/f/src/pages.py", other )
+# (I) every task function shares its line with a spare one
+w( f"{t}/h/src/widgets.c", "int parse_widget_config(const char *path){ return path != 0; } int spare_alpha(void){ return 1; }\n\n"
+                           "int validate_widget_config(int cfg){ return cfg > 0; } int spare_beta(void){ return 2; }\n\n"
+                           "int load_widget_config(const char *path){ return validate_widget_config(parse_widget_config(path)); } "
+                           "int spare_gamma(void){ return 3; }\n" )
+w( f"{t}/h/src/pages.c", "int render_page(int t){ return t; }\n" )
+# (J) a non-key function of CDATA terminators, and its byte-for-byte twin without them
+marks = "\n".join( f'    out.append("]]>]]>]]>]]>{i}")' for i in range( 60 ) )
+mfile = conc + f'''
+
+def widget_markers():
+    """Markers for the report."""
+    out = []
+{marks}
+    return out
+'''
+w( f"{t}/m/src/widgets.py", mfile )
+w( f"{t}/m/src/pages.py", other )
+w( f"{t}/mx/src/widgets.py", mfile.replace( "]]>", "]]x" ) )
+w( f"{t}/mx/src/pages.py", other )
 PY
 
 TASK="parse validate load widget config"
 run(){ ( cd "$TMP/$1" && "$BIN" . --pack-task="$TASK" "${@:2}" 2>/dev/null ); }
-RIPWIRE_PACK_FILE_VIEW=0 run a          > "$TMP/a_off"
-run a                                   > "$TMP/a_unset"
-RIPWIRE_PACK_FILE_VIEW=1 run a          > "$TMP/a_on"
-RIPWIRE_PACK_FILE_VIEW=1 run b --token-budget=1800 > "$TMP/b_on"
-RIPWIRE_PACK_FILE_VIEW=1 run b --token-budget=1800 > "$TMP/b_on2"
-RIPWIRE_PACK_FILE_VIEW=0 run c          > "$TMP/c_off"
-RIPWIRE_PACK_FILE_VIEW=0 run d --token-budget=1800 > "$TMP/d_off"
-RIPWIRE_PACK_FILE_VIEW=1 run d --token-budget=1800 > "$TMP/d_on"
-RIPWIRE_PACK_FILE_VIEW=0 run a --given=src/widgets.py:parse_widget_config > "$TMP/g_off"
-RIPWIRE_PACK_FILE_VIEW=1 run a --given=src/widgets.py:parse_widget_config > "$TMP/g_on"
-RIPWIRE_PACK_FILE_VIEW=1 run c          > "$TMP/c_on"
+# cap NAME FIXTURE ARGS…: the bundle to $TMP/NAME, its exit status to $TMP/NAME.rc (arm R reads every one)
+CAPS=""
+cap(){ local name="$1"; shift; run "$@" > "$TMP/$name"; echo $? > "$TMP/$name.rc"; CAPS="$CAPS $name"; }
+RIPWIRE_PACK_FILE_VIEW=0 cap a_off   a
+                         cap a_unset a
+RIPWIRE_PACK_FILE_VIEW=1 cap a_on    a
+RIPWIRE_PACK_FILE_VIEW=1 cap b_on    b --token-budget=1800
+RIPWIRE_PACK_FILE_VIEW=1 cap b_on2   b --token-budget=1800
+RIPWIRE_PACK_FILE_VIEW=0 cap c_off   c
+RIPWIRE_PACK_FILE_VIEW=0 cap d_off   d --token-budget=1800
+RIPWIRE_PACK_FILE_VIEW=1 cap d_on    d --token-budget=1800
+RIPWIRE_PACK_FILE_VIEW=0 cap g_off   a --given=src/widgets.py:parse_widget_config
+RIPWIRE_PACK_FILE_VIEW=1 cap g_on    a --given=src/widgets.py:parse_widget_config
+RIPWIRE_PACK_FILE_VIEW=1 cap c_on    c
+RIPWIRE_PACK_FILE_VIEW=1 cap e_on    e
+RIPWIRE_PACK_FILE_VIEW=1 cap f_on    f --token-budget=2400
+RIPWIRE_PACK_FILE_VIEW=1 cap h_on    h
+RIPWIRE_PACK_FILE_VIEW=1 cap m_on    m --token-budget=3200
+RIPWIRE_PACK_FILE_VIEW=1 cap mx_on   mx --token-budget=3200
+RFAIL=0
+for n in $CAPS; do
+    [ "$( cat "$TMP/$n.rc" )" = 0 ] || { echo "  FAIL  (R) fixture invocation $n exited $( cat "$TMP/$n.rc" )"; RFAIL=1; }
+done
+[ $RFAIL -eq 0 ] && echo "  PASS  (R) every fixture invocation exited 0"
 
-python3 - "$TMP" <<'PY'
+python3 - "$TMP" $CAPS <<'PY'
 import re, sys
 t = sys.argv[1]
 fail = 0
@@ -151,7 +199,7 @@ if fv:
         cover = sorted( [ ( l, e ) for l, e, _ in vs ] + [ ( kl, ke ) ] )
         tiles = all( cover[ i ][1] + 1 == cover[ i + 1 ][0] for i in range( len( cover ) - 1 ) )
         ok( cover[0][0] == 1 and cover[-1][1] == len( srclines( src_a ) ) and tiles, "(A) <v> runs + <kb> partition the file: the whole file is served" )
-        ok( kb is not None and span( src_a, kl, ke ).strip() in kb.group( 2 ), "(A) the key body's <b> holds the <kb> lines" )
+        ok( kb is not None and span( src_a, kl, ke ).strip() == kb.group( 2 ).strip(), "(A) the key body's <b> holds exactly the <kb> lines" )
 ok( re.search( r'<bodies shown="1" total="1" capped="0" file_view="1">', a ) is not None, "(A) <bodies shown=1 total=1 file_view=\"1\">: one <b> row, the key" )
 ok( "conc=H/K" in a, "(A) the legend defines conc= (present-only compact term)" )
 ok( wf( a ), "(A) well-formed XML" )
@@ -192,13 +240,51 @@ ok( rd( "a_unset" ) == rd( "a_on" ), "(D) unset is byte-identical to RIPWIRE_PAC
 ok( "<fv " not in rd( "a_off" ) and "<b t=" in rd( "a_off" ), "(D) =0 opts out: the one-key-body bundle, no <fv>" )
 # (E)
 ok( b == rd( "b_on2" ), "(E) deterministic: two runs of (B) are byte-identical" )
+# (H)
+def view( doc ):
+    m = re.search( r'<fv (p="[^>]*)>(.*?)</fv>', doc, re.S )
+    return ( m.group( 1 ), m.group( 2 ) ) if m else ( None, None )
+e_doc, src_e = rd( "e_on" ), rd( "e/src/widgets.py" )
+eattrs, einner = view( e_doc )
+ekb, ekey = re.search( r'<kb l="(\d+)" e="(\d+)"/>', einner or "" ), re.search( KEYB, e_doc, re.S )
+ok( eattrs is not None and 'whole="1"' in eattrs and ekb and ekey, "(H) premise: the decorated small file gets a whole view after its key <b>" )
+if ekb and ekey:
+    ok( span( src_e, int( ekb.group( 1 ) ), int( ekb.group( 2 ) ) ).strip() == ekey.group( 2 ).strip() and ekey.group( 2 ).startswith( "@" ),
+        "(H) whole view: the key <b> holds exactly the <kb> lines, decorator included (no decorator repeated in a <v> run)" )
+f_doc, src_f = rd( "f_on" ), rd( "f/src/widgets.py" )
+fattrs, finner = view( f_doc )
+fl = srclines( src_f )
+starts = [ int( l ) for l in re.findall( r'<b [^>]*lines="(\d+)-\d+">', finner or "" ) ] + [ int( l ) for l in re.findall( r'<kb l="(\d+)"', finner or "" ) ]
+ok( fattrs is not None and 'whole="0"' in fattrs and len( starts ) >= 2, f"(H) premise: the decorated large file gets a partial view with a run beside the <kb> ({len( starts )} starts)" )
+ok( all( l < 2 or not fl[ l - 2 ].lstrip().startswith( "@" ) for l in starts ), "(H) partial view: no run and no <kb> starts just after a decorator line" )
+# (I)
+h_doc = rd( "h_on" )
+hkey = re.search( r'<bodies [^>]*>\s*<b t="[^"]*" l="\d+" p="src/widgets.c" n="([a-z_]+)"[^>]*><!\[CDATA\[(.*?)\]\]>', h_doc, re.S )
+ok( hkey is not None and hkey.group( 1 ) in ( "parse_widget_config", "validate_widget_config", "load_widget_config" ),
+    "(I) premise: the key body is a task function, which shares its line with a spare one" )
+_, hinner = view( h_doc )
+served = ( hkey.group( 2 ) if hkey else "" ) + "".join( re.findall( r'<!\[CDATA\[(.*?)\]\]>', hinner or "", re.S ) )
+ok( hinner is None or all( n in served for n in ( "spare_alpha", "spare_beta", "spare_gamma" ) ),
+    "(I) a view never drops source sharing the key's line (every function is in the key <b> or the view, or no view fires)" )
+# (J)
+def priced( doc ):
+    e, b = re.search( r'est_tokens="(\d+)"', doc ), re.search( r'budget_tokens="(\d+)"', doc )
+    return ( int( e.group( 1 ) ), int( b.group( 1 ) ) ) if e and b else ( None, None )
+mxattrs, _ = view( rd( "mx_on" ) )
+ok( mxattrs is not None and 'whole="1"' in mxattrs, "(J) premise: the terminator-free twin gets whole=\"1\" at this budget" )
+est, bud = priced( rd( "m_on" ) )
+ok( est is not None and est <= bud, f"(J) the ]]>-laden file's bundle stays within its budget (est_tokens={est} budget_tokens={bud})" )
+ok( wf( rd( "m_on" ) ) and wf( e_doc ) and wf( f_doc ) and wf( h_doc ), "(H)(I)(J) well-formed XML" )
+# (R)
+empty = [ n for n in sys.argv[2:] if not rd( n ).strip() ]
+ok( len( sys.argv ) > 2 and not empty, f"(R) every one of {len( sys.argv ) - 2} fixture invocations wrote output" + ( f" (empty: {' '.join( empty )})" if empty else "" ) )
 sys.exit( fail )
 PY
 rc=$?
-# (H)
-mkdir -p "$TMP/h"
-python3 -I - "$ROOT/bench/packview" "$BIN" "$TMP/h" <<'PY' >"$TMP/h.txt" 2>"$TMP/h.err"
-# (H) the R11/R12 measurement harness (bench/packview, PR #1072 review). argv: BENCHDIR BIN WORKDIR
+# (K)
+mkdir -p "$TMP/kh"
+python3 -I - "$ROOT/bench/packview" "$BIN" "$TMP/kh" <<'PY' >"$TMP/kh.txt" 2>"$TMP/kh.err"
+# (K) the R11/R12 measurement harness (bench/packview, PR #1072 review). argv: BENCHDIR BIN WORKDIR
 import json, os, subprocess, sys, types
 bench, binp, work = sys.argv[1:4]
 sys.path.insert( 0, bench )
@@ -219,27 +305,27 @@ gold = [ "mod.py:A.run", "mod.py:B.run", "mod.py:run", "nest.py:Outer.Inner.go",
 sp = rp.gold_spans( binp, fx, gold, env )
 want = { "mod.py:A.run": [ ( "mod.py", 2, 3 ) ], "mod.py:B.run": [ ( "mod.py", 7, 8 ) ], "mod.py:run": [ ( "mod.py", 11, 12 ) ],
          "nest.py:Outer.Inner.go": [ ( "nest.py", 3, 4 ) ], "nest.py:f.inner": [ ( "nest.py", 8, 9 ) ], "mod.py:nosuch": [] }
-say( "H1", sp == want, "spans %r" % ( sp, ) )
+say( "K1", sp == want, "spans %r" % ( sp, ) )
 # every name of the call undefined: --defs exits 1 with found="0", which is an answer (nothing located), not a failure
 e = raises( lambda: rp.gold_spans( binp, fx, [ "mod.py:nosuch" ], env ) )
-say( "H1none", e is None, "raised %s" % e )
+say( "K1none", e is None, "raised %s" % e )
 fake = os.path.join( work, "fake" )
 def fake_bin( body ):
     open( fake, "w" ).write( "#!/bin/sh\n" + body + "\n" )
     os.chmod( fake, 0o755 )
     return fake
 e = raises( lambda: rp.gold_spans( fake_bin( "echo boom >&2; exit 3" ), fx, [ "mod.py:run" ], env ) )
-say( "H2", e is not None, "a failed --defs raised: %s" % e )
+say( "K2", e is not None, "a failed --defs raised: %s" % e )
 err = json.dumps( { "jsonrpc": "2.0", "id": 2, "error": { "code": -32000, "message": "x" } } )
 ok0 = json.dumps( { "jsonrpc": "2.0", "id": 0, "result": {} } )
 ok1 = json.dumps( { "jsonrpc": "2.0", "id": 1, "result": { "content": [ { "type": "text", "text": "<a/>" } ] } } )
 e1 = raises( lambda: rp.mcp_session( fake_bin( "cat >/dev/null; printf '%s\\n%s\\n%s\\n' '" + ok0 + "' '" + ok1 + "' '" + err + "'" ), fx, [ "t1", "t2" ], env ) )
 e2 = raises( lambda: rp.mcp_session( fake_bin( "cat >/dev/null; exit 1" ), fx, [ "t1" ], env ) )
 e3 = raises( lambda: rp.mcp_session( fake_bin( "cat >/dev/null; printf '%s\\n' '" + ok0 + "'" ), fx, [ "t1" ], env ) )
-say( "H3", None not in ( e1, e2, e3 ), "error id / exit 1 / missing id raised: %s | %s | %s" % ( e1, e2, e3 ) )
+say( "K3", None not in ( e1, e2, e3 ), "error id / exit 1 / missing id raised: %s | %s | %s" % ( e1, e2, e3 ) )
 a = types.SimpleNamespace( bin=fake_bin( "echo '<x/>'; exit 2" ), budgets=[ 6000 ] )
 e = raises( lambda: rp.r11_arms( a, fx, "task", [], {}, env, {} ) )
-say( "H4", e is not None, "a failed --pack-task raised: %s" % e )
+say( "K4", e is not None, "a failed --pack-task raised: %s" % e )
 repo = os.path.join( work, "it's \"q\" $(x)", "repo" ); os.makedirs( repo )
 g = lambda *x: subprocess.run( [ "git", "-C", repo, "-c", "user.name=d", "-c", "user.email=d@example.invalid", "-c", "commit.gpgsign=false", *x ],
                                 check=True, capture_output=True, text=True ).stdout.strip()
@@ -249,7 +335,7 @@ ext = getattr( rp, "extract", None )
 r1 = ext( repo, g( "rev-parse", "HEAD" ), tree ) if ext else "no extract()"
 os.makedirs( os.path.join( work, "t2" ) )
 r2 = ext( repo, "0" * 40, os.path.join( work, "t2" ) ) if ext else None
-say( "H5", r1 is None and os.path.isfile( os.path.join( tree, "x.py" ) ) and r2 is not None and "git archive rc=" in r2,
+say( "K5", r1 is None and os.path.isfile( os.path.join( tree, "x.py" ) ) and r2 is not None and "git archive rc=" in r2,
      "quoted paths: %r; bad commit: %r" % ( r1, r2 ) )
 arm = lambda c, rc=0: { "complete": c, "est": 100, "fv": None, "gold_file_whole": False, "rc": rc, "bytes": 1 }
 recs = [ { "id": "partial", "gold": 2, "gold_located": 1, "off6000": arm( 1 ), "on6000": arm( 1 ) },
@@ -258,13 +344,14 @@ recs = [ { "id": "partial", "gold": 2, "gold_located": 1, "off6000": arm( 1 ), "
 jl = os.path.join( work, "s.jsonl" )
 open( jl, "w" ).write( "".join( json.dumps( r ) + "\n" for r in recs ) )
 out = subprocess.run( [ sys.executable, os.path.join( bench, "summarize.py" ), jl ], capture_output=True, text=True ).stdout
-say( "H6", "| 6000 | off | 0/1 (0.0%)" in out and "| 6000 | on | 1/1 (100.0%)" in out and ", 1 errored," in out,
+say( "K6", "| 6000 | off | 0/1 (0.0%)" in out and "| 6000 | on | 1/1 (100.0%)" in out and ", 1 errored," in out,
      "summary %r" % out[:300] )
 PY
-[ -s "$TMP/h.txt" ] || { echo "  FAIL  (H) harness checks did not run: $( tail -c 300 "$TMP/h.err" )"; rc=1; }
+[ -s "$TMP/kh.txt" ] || { echo "  FAIL  (K) harness checks did not run: $( tail -c 300 "$TMP/kh.err" )"; rc=1; }
 while read -r tag verdict detail; do
-    if [ "$verdict" = ok ]; then echo "  PASS  (H) $tag"; else echo "  FAIL  (H) $tag: $( printf '%s' "$detail" | head -c 400 )"; rc=1; fi
-done <"$TMP/h.txt"
-[ "$( grep -c ' ok ' "$TMP/h.txt" )" -eq 7 ] || { echo "  FAIL  (H) expected 7 ok lines"; rc=1; }
+    if [ "$verdict" = ok ]; then echo "  PASS  (K) $tag"; else echo "  FAIL  (K) $tag: $( printf '%s' "$detail" | head -c 400 )"; rc=1; fi
+done <"$TMP/kh.txt"
+[ "$( grep -c ' ok ' "$TMP/kh.txt" )" -eq 7 ] || { echo "  FAIL  (K) expected 7 ok lines"; rc=1; }
+[ $RFAIL -eq 0 ] || rc=1
 [ $rc -eq 0 ] && echo "packfileviewcheck: PASS" || echo "packfileviewcheck: FAIL"
 exit $rc
