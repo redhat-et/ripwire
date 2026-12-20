@@ -126,7 +126,8 @@ inline bool gates( const Regression& ) noexcept
 }
 
 // The root disclosures, present-only, as { XML, JSON }. Always: a baseline with no coupling record
-// (coupling_base="unread": a sidecar, so no coupling row was judged). Only beside a coupling row, so a clean answer pays nothing
+// (coupling_base="unread": a sidecar, so no coupling row was judged). Only beside a coupling finding (a row, or one folded into
+// coupling_changes=/coupling_cand=/coupling_cycles_folded=), so a clean answer pays nothing
 // (owner 12-03, #990): the languages whose file edges this build does not read (coupling_unread_for_lang=, never zero rows; also
 // with no row when the change touched a non-test file of one, else "unknown" would read as "unchanged"), the languages
 // whose types have no owner fact (coupling_class_unread_for_lang=), and the cross-type call edges at="class" left out because
@@ -145,7 +146,8 @@ inline std::pair<std::string, std::string> rootAttrs( const Notes& x, Escape&& e
         out.first += " " + std::string( name ) + "=\"" + std::to_string( n ) + "\"";
         out.second += ",\"" + std::string( name ) + "\":" + std::to_string( n );
     };
-    if( const std::uint32_t langs = x.unreadLangs | x.unreadTouched; langs != 0 && ( x.rows || x.unreadTouched != 0 ) )
+    const bool findings = x.rows || x.changes != 0 || x.candidates != 0 || x.cyclesFolded != 0;   // a row, or one folded into a count
+    if( const std::uint32_t langs = x.unreadLangs | x.unreadTouched; langs != 0 && ( findings || x.unreadTouched != 0 ) )
     {
         add( "coupling_unread_for_lang", noFileEdgeLangTags( langs ) );   // | touched: a language the change removed every file of
     }
@@ -170,7 +172,7 @@ inline std::pair<std::string, std::string> rootAttrs( const Notes& x, Escape&& e
     {
         addCount( "coupling_cycles_folded", x.cyclesFolded );
     }
-    if( !x.rows )
+    if( !findings )
     {
         return out;
     }

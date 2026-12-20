@@ -272,6 +272,11 @@ nL="$( count "$R" 'sym="Runner"[^>]*at="class"' )"; oL="$( classRow "$R" Owner '
 if [ "$pL" -ge 1 ]; then ok "(L) premise: Runner.run -> Gear.frob is a via=\"name\" edge"; else no "(L) premise: no via=\"name\" edge seen (count=$pL)"; fi
 if [ "$pL" -ge 1 ] && [ "$nL" = 0 ] && [ "$oL" = 1 ] && [ "$dL" = 1 ]; then ok "(L) the by-name call adds no Runner row; Owner's proven call does; the root says coupling_class_unproven_edges=\"1\""
 else no "(L) Runner rows=$nL Owner rows=$oL disclosure=$dL: $( rows "$R" | head -6 ) $( grep -o '<quality-delta [^>]*>' "$R/qd.out" | head -1 )"; fi
+# (L2) review 1080: beside other kinds the same findings fold into counts, and the disclosure stays with them (red before: it
+#      rode only with a row, so the folded answer lost it)
+qd "$R"; nL2="$( rows "$R" | grep -c . )"; cL2="$( rootAttr "$R" coupling_changes )"; dL2="$( grep -c 'coupling_class_unproven_edges="1"' "$R/qd.out" )"
+if [ "$nL2" = 0 ] && [ "${cL2:-0}" -ge 1 ] && [ "$dL2" = 1 ]; then ok "(L2) every kind: no row, coupling_changes=\"$cL2\", and coupling_class_unproven_edges=\"1\" still disclosed"
+else no "(L2) every kind: rows=$nL2 coupling_changes=${cL2:-none} disclosure=$dL2: $( grep -o '<quality-delta [^>]*>' "$R/qd.out" | head -1 )"; fi
 
 # (M) a Ca jump of 3 at class level
 mkM(){
@@ -433,6 +438,16 @@ nV2="$( rows "$R" | grep -c . )"; jV2="$( rootAttr "$R" coupling_cycles_folded )
 qdk "$R"; pV2="$( count "$R" 'facet="new-cycle"[^>]*joined="src/ui/b.h"' )"
 if [ "$pV2" = 1 ] && [ "$nV2" = 0 ] && [ "$jV2" = 1 ]; then ok "(V2) a cycle that already crossed areas and grows: no row, coupling_cycles_folded=\"1\" (premise: the kind alone lists the join)"
 else no "(V2) grown cross-area cycle: kind-alone join rows=$pV2 rows=$nV2 folded=${jV2:-none}"; fi
+# (V3) review 1080: a RENAME is judged at the baseline's own paths. ui a<->b at the base; b.h moves to src/db/ and src/ui/c.h
+#      joins -> the cycle newly crosses areas, so it prints (red before: the renamed path made the base cycle read as crossing).
+pad='int v3_0();\nint v3_1();\nint v3_2();\nint v3_3();\nint v3_4();\nint v3_5();\nint v3_6();\nint v3_7();\nint v3_8();\nint v3_9();\n'
+R="$( newRepo v3 )"; ( cd "$R" && put src/ui/a.h '#include "b.h"\nint a();\n' && put src/ui/b.h "#include \"a.h\"\n$pad" && commit base \
+    && mkdir -p src/db && git mv src/ui/b.h src/db/b.h && put src/db/b.h "#include \"../ui/a.h\"\n$pad" \
+    && put src/ui/a.h '#include "../db/b.h"\n#include "c.h"\nint a();\n' && put src/ui/c.h '#include "a.h"\nint c();\n' && commit head ); qd "$R"
+nV3="$( count "$R" 'facet="new-cycle"' )"; jV3="$( rootAttr "$R" coupling_cycles_folded )"
+qdk "$R"; pV3="$( count "$R" 'facet="new-cycle"[^>]*joined="src/ui/c.h"' )"
+if [ "$pV3" = 1 ] && [ "$nV3" = 1 ] && [ -z "$jV3" ]; then ok "(V3) a move across areas plus a join: one new-cycle row beside other kinds, nothing folded (premise: the rename matched, joined=\"src/ui/c.h\" only)"
+else no "(V3) rename across areas: kind-alone joined=c.h rows=$pV3 rows=$nV3 folded=${jV3:-none}: $( rows "$R" | head -3 )"; fi
 # (W) a repo-ROOT file is an area of its own (review L3): index.ts <-> src/ui/y.ts -> one new-cycle row (red before: the root
 #     held every directory, so the cycle read as one area and folded).
 R="$( newRepo w )"; ( cd "$R" && put index.ts 'import { y } from "./src/ui/y";\nexport function x() { return y(); }\n' \
