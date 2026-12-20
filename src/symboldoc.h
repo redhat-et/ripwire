@@ -1,7 +1,7 @@
 #pragma once
 
 // symboldoc.h — the doc text of one definition, for --graph-query doc( SET, "RE" ): the doc comment every answer shows
-// (serialize.h symbolDocRead: the comment right above it, read past the attribute and decorator lines between the two by
+// (serialize.h symbolDocReadVia: the comment right above it, read past the attribute and decorator lines between the two by
 // decoratorrun.h, the one reader of them), taken whole instead of capped, and a leading docstring (Python). doc() matches the
 // WHOLE comment and the whole docstring: nothing is cut. A document's sections (SymKind::Section: headings, keys, schema
 // columns) and every symbol of a file read through its extracted text (IngestResult::docText: a notebook, a page, a CSV)
@@ -9,7 +9,7 @@
 
 #include "model.h"
 #include "langfacts.h"         // LangFacts::leadingDocstring, pythonDocstringQuote
-#include "serialize.h"         // symbolDocRead, lineBreaksOf
+#include "serialize.h"         // symbolDocReadVia, docCommentText, lineBreaksOf
 #include "pathguard.h"         // OwnedFd, readAllFromFd — the non-blocking, regular-file-only read
 #include "infra/depwatch.h"    // each read reported to the warm snapshot's dependency log, as docparse's whole-file reads are
 #include "infra/sortutil.h"    // rw::sortutil::upperBound — a symbol's line in the line-start table
@@ -74,6 +74,13 @@ inline bool statementEndsAt( std::string_view rest, std::size_t after ) noexcept
 }
 
 }   // namespace symboldocdetail
+
+// The whole doc comment above `defStart`, flattened and never cut: docCommentText with no cap, the comment reader doc() hands
+// symbolDocReadVia.
+inline std::string docCommentWhole( const std::string& src, std::size_t defStart )
+{
+    return docCommentText( src, defStart, SIZE_MAX, INT_MAX );
+}
 
 // A leading docstring (LangFacts::leadingDocstring): a plain or raw string literal that is the whole first statement of the body.
 // "" when there is none — and when the first statement is an f-string or the literal is only the start of an expression
@@ -142,7 +149,7 @@ public:
         {
             // the comment depends on the definition's line only (symbolDocRead backs up to its start), so every symbol on one
             // line shares it, and a long line many symbols share is read once
-            hit = file.commentOfLine.emplace( line, symbolDocRead( file.bytes, s, SIZE_MAX, INT_MAX ).text ).first;
+            hit = file.commentOfLine.emplace( line, symbolDocReadVia( file.bytes, s, &docCommentWhole ).text ).first;
         }
         std::string doc       = hit->second;
         const std::string ds  = leadingDocstringOf( file.bytes, s );
