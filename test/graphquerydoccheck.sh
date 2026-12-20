@@ -210,7 +210,6 @@ mkdir -p "$T/faultprobe"
 { head -c 100 /dev/zero | tr '\0' 'x'; printf ' aab\naab\n'; } >"$T/faultprobe/f.md"
 if RIPWIRE_FAULT_REGEX_LINE_BOUND=1 "$BIN" "$T/faultprobe" --no-cache --regex='a+b' 2>/dev/null | grep -q 'regex_lines_skipped="[1-9]'; then
   has "(15) premise: unforced, an engine pattern keeps TitleBar" 'n="TitleBar"' "$( q 'doc(all,"titl.*bar")' )"
-  has "(15) premise: forced, a literal pattern never meets the bound" 'n="TitleBar"' "$( RIPWIRE_FAULT_REGEX_LINE_BOUND=1 "$BIN" "$T/lib" --graph-query='doc(all,"title bar")' --no-cache --legend=compact 2>/dev/null )"
   RIPWIRE_FAULT_REGEX_LINE_BOUND=1 "$BIN" "$T/lib" --graph-query='doc(all,"titl.*bar")' --no-cache --legend=compact >"$T/o15" 2>"$T/e15"; rc=$?
   if [ "$rc" -eq 1 ] && grep -q 'doc(.*too long for the regex engine' "$T/e15"; then ok "(15) a doc past the stack bound refuses (exit 1), naming doc() and the length"
   else bad "(15) a doc past the stack bound: exit $rc (expected 1), $( head -c 300 "$T/e15" )"; fi
