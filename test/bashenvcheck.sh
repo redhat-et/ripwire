@@ -452,4 +452,19 @@ for n in NB_IF_SET NB_WHILE_SET NB_CASE_SET NB_UNTIL_SET NB_FOR_SET NB_NESTED_SE
     if has "$n"; then no "non-brace body: $n should be absent until #1082: $( gate "$n" )"; else ok "non-brace body: $n absent (#1082)"; fi
 done
 
+# ── 17. THE `function` KEYWORD'S SPACED SIGNATURE (#1083 review, CodeRabbit): the marker survives `function f ( )` ─
+# `function NAME` leaves command position on through the name, so the signature `(` is the one head spelling that
+# reaches the Command-paren branch; the tight `f()` spelling's `()` is inside the word, and the plain `f ( )` spelling
+# loses command position at the name. NB_KWSP_SET was green at base 73e68ea38 (no clear existed), red on the lane
+# binary, green again with the signature skip. NB_KWT_SET (tight control) is green on all three. NB_KWIF_SET proves
+# the marker now reaches a non-brace opener too: red at base (no non-brace tracking) and on the lane binary, green fixed.
+row NB_KWSP_SET  '<read p="nonbrace.sh" l="32" form="required" colon="1"/><write p="nonbrace.sh" l="31"/>'
+row NB_KWT_SET   '<read p="nonbrace.sh" l="35" form="required" colon="1"/><write p="nonbrace.sh" l="34"/>'
+row NB_KWIF_SET  '<read p="nonbrace.sh" l="38" form="required" colon="1"/><write p="nonbrace.sh" l="37"/>'
+# The keyword spelling inside an enclosing subshell: the skipped signature `(` balances the enclosing frame's paren
+# count, so the enclosing `)` still closes the subshell. Green on base, lane and fixed binaries alike — the subshell's
+# child-write narrowing bounds the local at its `)` even where the lane binary lost the marker — so this arm pins the
+# paren balance, not the regression.
+row NB_KWSUB_SET '<read p="nonbrace.sh" l="41" form="required" colon="1"/><write p="nonbrace.sh" l="40"/>'
+
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "SOME CHECKS FAILED"; exit 1; }

@@ -1378,6 +1378,7 @@ struct ShellScan
     std::vector<HeredocOpener> heredocs;               // bodies still to come, in opening order (`cat <<A <<B`)
     bool                       isFunctionNext = false; // `name()` or `function name` seen: the next compound command is its body
     bool                       isFunctionName = false; // `function` seen: the next word is the name
+    std::size_t                functionSigParen = SIZE_MAX;   // that head's SPACED signature `(` (`f ( )`, `function f ( )`); the tight `f()` spelling's `()` is inside the word
     std::vector<Brace>         braces;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> functionEnds;   // per function: its closing `}`, `fi`, `done` or `esac` (line, col)
     std::vector<std::uint32_t> functions;              // open function bodies, innermost last (a `{ … }` group or a compound body)
@@ -1556,6 +1557,20 @@ inline bool shellIsFunctionHead( std::string_view line, std::size_t at, const Sh
     return k < line.size() && line[k] == ')';
 }
 
+// The `(` byte of a head's SPACED signature — `f ( )`, `function f ( )` — or SIZE_MAX: the head's `()` sits inside
+// the word (`f()`), or the head has no signature (`function f { … }`). shellOpenFrame skips that byte as the tight
+// spelling's in-word `()` is skipped, so the marker survives the signature to the body's opener (#1083 review).
+inline std::size_t shellFunctionSigParen( std::string_view line, std::size_t at, const ShellWord& w ) noexcept
+{
+    if( !shellIsFunctionHead( line, at, w ) || w.word.find( "()" ) != std::string_view::npos )
+    {
+        return SIZE_MAX;
+    }
+    std::size_t k = at + w.word.size();
+    while( k < line.size() && ( line[k] == ' ' || line[k] == '\t' ) ) { ++k; }   // the recognizer checked: k lands on the `(`
+    return k;
+}
+
 // `{` / `}` at command position: a group opens or closes. A `{` right after a function head opens that function's
 // body, and its `}` is where the function's local writes stop shadowing.
 inline void shellBraceWord( bool isOpen, std::uint32_t lineNo, std::size_t at, ShellScan& st )
@@ -1603,6 +1618,7 @@ inline void shellCommandWord( std::string_view line, std::size_t at, const Shell
     if( std::exchange( st.isFunctionName, false ) )
     {
         st.isFunctionNext = true;   // `function NAME`: the name; its body follows
+        st.functionSigParen = shellFunctionSigParen( line, at, w );   // `function f ( )`: the signature follows the name
         return;
     }
     if( w.word == "{" || w.word == "}" )
@@ -1611,6 +1627,7 @@ inline void shellCommandWord( std::string_view line, std::size_t at, const Shell
         return;   // reserved words: a command still follows
     }
     st.isFunctionNext = shellIsFunctionHead( line, at, w );
+    st.functionSigParen = st.isFunctionNext ? shellFunctionSigParen( line, at, w ) : SIZE_MAX;
     st.isFunctionName = w.word == "function";
     f.isTest    = w.word == "[" || w.word == "[[" || w.word == "test";
     f.isDblTest = w.word == "[[";
@@ -2092,6 +2109,10 @@ inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, ShellSc
     if( kind == ShellParen::None )
     {
         return std::string_view::npos;
+    }
+    if( kind == ShellParen::Command && st.isFunctionNext && i == st.functionSigParen )
+    {
+        return std::string_view::npos;   // `function f ( )`: the pending head's SPACED SIGNATURE, not a subshell — skip it as the tight `f()` spelling's in-word `()` is skipped, so the body's opener still takes the marker
     }
     if( kind == ShellParen::Subst && f.atWordStart && !f.isDq && !f.isPattern && !f.isDblTest )
     {

@@ -26,3 +26,16 @@ nb_local() if true; then local NB_LOCAL_SET=1; fi
 # hide the read. #1082 flips this deliberately; pinned so the flip is loud.
 nb_never() if true; then NB_NEVER_SET=1; fi
 : "${NB_NEVER_SET:?}"
+# The `function` keyword with a SPACED signature (#1083 review): the name's early return keeps command position on,
+# so the signature `(` is the one head spelling that reaches the Command-paren branch — the marker must survive it.
+function nb_kw_spaced () { local NB_KWSP_SET=1; }
+: "${NB_KWSP_SET:?}"
+# Control: the tight keyword spelling — the signature sits inside the word and is never a paren byte.
+function nb_kw_tight() { local NB_KWT_SET=1; }
+: "${NB_KWT_SET:?}"
+# The spaced keyword signature must reach a non-brace body opener too, not just a `{`.
+function nb_kw_if_spaced () if true; then local NB_KWIF_SET=1; fi
+: "${NB_KWIF_SET:?}"
+# The keyword spelling inside an enclosing subshell: the skipped signature `(` balances the enclosing paren count.
+( function nb_kw_enclosed () { local NB_KWSUB_SET=1; } )
+: "${NB_KWSUB_SET:?}"
