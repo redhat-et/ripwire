@@ -32,7 +32,7 @@
 //   * `status` and `gate` have no default (Must<>): a row that leaves either out does not compile, so a new language cannot
 //     read as "no tangle" by saying nothing.
 //
-// It includes lang.h, langfacts.h (for Must<>) and infra/fieldid.h, nothing else, so both translation units read it (ingest.cpp
+// It includes lang.h, langfacts.h (for Must<>), infra/fieldid.h and infra/hashutil.h, nothing else, so both translation units read it (ingest.cpp
 // the kinds, main.cpp the gate).
 
 #include <algorithm>
@@ -42,6 +42,7 @@
 #include <string_view>
 
 #include "infra/fieldid.h"   // NodeField — armField
+#include "infra/hashutil.h"  // kFnv1aOffset64 / kFnv1aPrime64 — kTangleLangRowsHash
 #include "lang.h"
 #include "langfacts.h"       // Must<T> — a column every row has to state
 
@@ -220,8 +221,8 @@ inline constexpr const TangleLang& tangleLang( Lang l ) noexcept
 /// FNV-1a over every row's kinds and shape facts, in row order: what the walk reads. ingest_cache.h pins it beside kParserVer.
 inline constexpr std::uint64_t kTangleLangRowsHash = []() constexpr
 {
-    std::uint64_t h = 14695981039346656037ull;
-    const auto byte = [ &h ]( std::uint8_t b ) constexpr { h = ( h ^ b ) * 1099511628211ull; };
+    std::uint64_t h = hashutil::kFnv1aOffset64;
+    const auto byte = [ &h ]( std::uint8_t b ) constexpr { h = ( h ^ b ) * hashutil::kFnv1aPrime64; };
     for( const TangleLang& row : kTangleLangs )
     {
         for( const TangleKinds role : { row.blocks, row.ifs, row.elseIfs, row.elses, row.switches, row.arms, row.wrappers, row.stepParents, row.scopeEnds } )

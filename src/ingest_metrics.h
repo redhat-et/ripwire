@@ -1608,7 +1608,6 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
 }
 // Every pending node is kept: 64 inline slots, the heap past them. A fixed array of 64 dropped the first arguments of a
 // 70-argument call, so a flag passed first was not read and the same flag passed last was (CodeRabbit on #1052).
-inline constexpr std::size_t kSteerPendingLarge = 65536;   // past this many pending nodes in one condition, say so once (debug trace)
 inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src )
 {
     rw::SmallVec<TSNode, 64> stack;
@@ -1686,10 +1685,6 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
         for( std::uint32_t i = kids; i > 0; --i )
         {
             stack.push_back( ts_node_named_child( c, i - 1 ) );
-        }
-        if( stack.size() > kSteerPendingLarge )
-        {
-            DISCLOSE( "steer: one branch condition holds over 65536 pending nodes — all are read" );
         }
     }
 }

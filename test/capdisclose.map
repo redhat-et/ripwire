@@ -273,7 +273,6 @@ kReadHintMargin	none:the margin RIPWIRE_READ_HINT=1 adds around each act range i
 # rows listed), and fileShares writes each row's unlisted files as +N.
 kSkeletonPageBytes	sink:pageHead
 kSkeletonMaxDirs	none:a split bound, not a cut: past 24 rows a directory row is no longer split into subdirectories; every file stays counted in its row (ORIENT-SKELETON)
-kSteerPendingLarge	none:not a cut: past this many pending nodes in one branch condition a debug trace fires once, and every node is still read (steer_readCondition keeps them all)
 kRowSymbols	none:an attribute budget, not a row cut: each skeleton row names its top 2 symbols after in=; every row and its file count are still printed (ORIENT-SKELETON)
 kEntryCap	pending:B43 the skeleton's entry: line lists at most 6 program and package entries and does not count the rest (ORIENT-SKELETON follow-up)
 kPackageEntryCap	pending:B43 at most 4 of the entry: line's entries are package entries (__init__.py, index.ts, ...), the rest are not counted (ORIENT-SKELETON follow-up)
