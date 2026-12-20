@@ -61,7 +61,7 @@ POLICY = {
     'api-surface': {'': lambda lang, facts: 'gate-unproven' if lang in facts['rowsGate'] else 'minor'},
     'error-masking': {'': lambda lang, facts: 'gate-unproven' if lang == 'py' else 'minor', 'failure-default': 'minor'},
     'tangle': {'': lambda lang, facts: facts['tangle'].get(lang, 'gate-unproven')},
-    'coupling': {'coupling-change': 'minor', 'new-cycle': 'gate-unproven'},
+    'coupling': {'coupling-change': 'minor', 'new-cycle': 'minor'},   # qdkind_coupling.h gates(): no coupling row gates
     'placeholder': {'': 'report-only', 'debug-leftover': 'report-only'},
     'perf-shape': {'deprecated-call': 'report-only'},
     'super-linear': {'': lambda lang, facts: facts['loop'].get(lang, 'off'),

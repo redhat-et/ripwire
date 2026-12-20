@@ -53,6 +53,15 @@ else
     no "(P2) $lines table lines for ${rows:-?} rows, or no unrowed format-arity line"
 fi
 
+# (P2b) review 1080: a cell the tree never gates is not listed as gating. qdkind_coupling.h gates() answers false for every
+# coupling row, so `coupling` new-cycle must not appear among the unrowed gating cells (premise: the list is not empty).
+unrowed="$( printf '%s\n' "$tab" | sed -n '/^Gating cells with no ledger row/,$p' | grep -c '^- `' )"
+if grep -q 'return false;' "$ROOT/src/qdkind_coupling.h" && [ "${unrowed:-0}" -gt 0 ] && ! printf '%s\n' "$tab" | grep -q '^- `coupling` '; then
+    ok "(P2b) $unrowed unrowed gating cells listed; coupling (report-only in the tree) is not among them"
+else
+    no "(P2b) unrowed gating cells=${unrowed:-0}; coupling listed: $( printf '%s\n' "$tab" | grep '^- `coupling` ' | head -2 )"
+fi
+
 # ── (P3) PROMOTE ──
 if printf '%s\n' "$out" | grep -q '^PROMOTE super-linear/-/py: '; then ok "(P3) super-linear/py is printed as a PROMOTE candidate"
 else no "(P3) no PROMOTE line for super-linear/py"; fi
