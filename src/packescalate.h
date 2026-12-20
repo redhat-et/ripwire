@@ -243,29 +243,30 @@ inline std::string symbolRun( const ViewRequest& r, const LineSpan& s, std::stri
          + "\"><![CDATA[" + safeRun( src.substr( s.byteBegin, s.byteEnd - s.byteBegin ), r.redact, scrubbed, redacted ) + "]]></b>";
 }
 
+// A capped key's whole lines are a run of its view, priced as SERIALIZED like any other run (runExtra: its gap and lines= share); an
+// uncut key is the caller's <b>, free in the view (0). A capped key that alone outgrows the budget leaves no room for another run,
+// and renderFileView then refuses the rendered view it measures.
+inline std::size_t keyRunBytes( const ViewRequest& r, const LineSpan& key, std::string_view src, std::size_t runExtra )
+{
+    if( !r.keyCapped )
+    {
+        return 0;
+    }
+    RedactScratch scratch( r.redact );
+    bool          scrubbed = false, redacted = false;
+    return symbolRun( scratch.request( r ), key, src, scrubbed, redacted ).size() + runExtra;
+}
+
 inline ViewChoice chooseViewSpans( const ViewRequest& r, std::span<const std::uint32_t> lineStarts, std::string_view src, std::size_t budget )
 {
     const LineSpan        key = keySpan( r, lineStarts, src );
     ViewChoice            out;
     std::vector<LineSpan>& chosen = out.spans;
     chosen.push_back( key );
-    std::size_t           used = 0;
     // each run also adds at most one <gap l= e=/> and one ",L-E" to the open tag's lines=: their bytes at the file's widest line number
     const std::size_t digits   = std::to_string( lineStarts.size() ).size();
     const std::size_t runExtra = 18 + 4 * digits;
-    // a capped key's whole lines are a run of this view, priced as SERIALIZED like any other run; an uncut key is the caller's <b>,
-    // free here
-    if( r.keyCapped )
-    {
-        RedactScratch scratch( r.redact );
-        bool          scrubbed = false, redacted = false;
-        used = symbolRun( scratch.request( r ), key, src, scrubbed, redacted ).size() + runExtra;
-        if( used > budget )
-        {
-            out.spans.clear();
-            return out;
-        }
-    }
+    std::size_t           used = keyRunBytes( r, key, src, runExtra );
     const auto tryTake = [ & ]( NodeId id ) -> void
     {
         LineSpan sp = symbolLines( r.ing, r.ing.symbols[ id ], ViewText{ src, lineStarts } );
