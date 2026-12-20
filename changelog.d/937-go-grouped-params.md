@@ -9,6 +9,6 @@ other language counts exactly as before. A generic constraint's list is not the 
 constraint's method list first; the lookup now skips type-parameter lists (the TS and Rust twins with it).
 `--edit-check` follows: adding a parameter to a grouped Go list now reads `params_was="2"`
 `params_now="3"`, and its Go arity cross-check counts names to match.
-A Go method's indexed count still reads its receiver list, as before. `kParserVer` moves `436` → `438`
-(rich file tag `439`; `kIngestParserVerMirror` in `src/quality.h` moves to `438`), so an older cache
+A Go method's indexed count still reads its receiver list, as before. `kParserVer` moves `436` → `446`
+(rich file tag `447`; `kIngestParserVerMirror` in `src/quality.h` moves to `446`), so an older cache
 rebuilds once; `kCacheVersion` stays `64`.
