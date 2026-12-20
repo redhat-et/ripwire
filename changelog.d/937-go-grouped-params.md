@@ -10,6 +10,6 @@ constraint's method list first; the lookup now skips type-parameter lists, so a 
 or Rust `<T: Fn(i32, i32)>` bound no longer counts as the function's parameters either.
 `--edit-check` follows: adding a parameter to a grouped Go list now reads `params_was="2"`
 `params_now="3"`, and its Go arity cross-check counts names to match.
-A Go method's indexed count still reads its receiver list, as before. `kParserVer` moves `438` → `446`
-(rich file tag `447`; `kIngestParserVerMirror` in `src/quality.h` moves to `446`), so an older cache
+A Go method's indexed count still reads its receiver list, as before. `kParserVer` moves `438` → `448`
+(rich file tag `449`; `kIngestParserVerMirror` in `src/quality.h` moves to `448`), so an older cache
 rebuilds once; `kCacheVersion` stays `65`.
