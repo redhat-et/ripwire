@@ -305,18 +305,20 @@ goparams Unnamed 2; goparams Variadic 1; goparams VariadicMixed 2
 # A generic constraint's method list is not the function's own: the pre-order search reached
 # M(a, b int) inside the type_parameter_list first and read GenericConstrained as params=2 for 1
 # (GenericGrouped as 2 for 3). GenericPlain is the control with no constraint list to trip on, and
-# Method pins the receiver policy: a Go method's indexed count still reads its receiver list.
+# Method pins the receiver policy: a Go method's receiver is no parameter (GO-RECEIVER-PARAMS, test/goreceiverparamscheck.sh), so
+# Method(a, b int) counts its two grouped names.
 goparams GenericPlain 2; goparams GenericConstrained 1; goparams GenericGrouped 3
-goparams Method 1
+goparams Method 2
 # Parameter shapes whose inner lists must not leak into the count: a blank `_` is a name, a func / interface / struct typed
 # parameter is ONE parameter whatever its own list holds, a result list is not the parameter list, and an interface's
 # method (Both, Pair) is counted like any callable. GenericMulti groups across two type parameters.
 goparams Blank 3; goparams FuncTyped 2; goparams IfaceTyped 2; goparams StructTyped 2
 goparams GenericMulti 3; goparams Results 2; goparams Both 2; goparams Pair 2
-# RESIDUAL, current policy (not a goal): a Go method's indexed count is its RECEIVER list, so the grouped params of PtrMethod
-# (3 written), AnonRecv and GenRecv (2 written) all read 1, like Method above. A receiver-params follow-up flips exactly these
-# four rows; every row above them must not move.
-goparams PtrMethod 1; goparams AnonRecv 1; goparams GenRecv 1
+# Receiver forms: a Go method's receiver is no parameter (GO-RECEIVER-PARAMS), so a pointer, anonymous or generic receiver
+# leaves the method's own grouped names: PtrMethod 3 written, AnonRecv and GenRecv 2 written. These four rows (with Method
+# above) were #1078's RESIDUAL receiver-list pins (1 each) and are exactly the rows the receiver-params follow-up flips;
+# every other row here must not move.
+goparams PtrMethod 3; goparams AnonRecv 2; goparams GenRecv 2
 # The same pre-order trap in the other grammars spelling the container type_parameters: a TS constraint
 # holding a function type and a Rust Fn bound each read params=2 for 1 before the skip.
 GEN="$TMP/genparams"; mkdir -p "$GEN"

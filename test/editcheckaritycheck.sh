@@ -334,13 +334,14 @@ out="$( ec "$BIN" "$G" "lib.go:Pick" )"
 if [ "$( attr "$out" params_was )" = 1 ] && [ "$( attr "$out" params_now )" = 2 ]; then ok "Go R (#937 generic): params_was=1 params_now=2"
 else no "Go R (#937 generic): params_was='$( attr "$out" params_was )' params_now='$( attr "$out" params_now )', want 1 and 2"; fi
 # A grouped METHOD: adding `c` to Mul(a, b int) flags the stale two-argument caller, because the arity reader holds the real
-# parameter list. RESIDUAL, current policy (not a goal): the indexed count of a Go method is its receiver list (1), so the contract
-# reads status="unchanged" although the signature changed. That is the one expectation a receiver-params follow-up flips
-# (to contract-change); the caller flag stays.
+# parameter list. The indexed count of a Go method is its parameter list (the receiver is no parameter, GO-RECEIVER-PARAMS), so
+# the contract reads status="contract-change" with params_was=2 params_now=3: the expectation #1078 pinned as RESIDUAL
+# (status="unchanged" on the receiver list's 1) and named as the one a receiver-params follow-up flips; the caller flag stays.
 expect "Go R (grouped method)" "$G" "lib.go:Mul" "guseMul" ""
 out="$( ec "$BIN" "$G" "lib.go:Mul" )"
-if [ "$( attr "$out" status )" = unchanged ]; then ok "Go R (grouped method) RESIDUAL: status=unchanged (receiver list is the indexed count)"
-else no "Go R (grouped method) RESIDUAL: status='$( attr "$out" status )', want unchanged (current receiver policy)"; fi
+if [ "$( attr "$out" status )" = contract-change ] && [ "$( attr "$out" params_was )" = 2 ] && [ "$( attr "$out" params_now )" = 3 ]; then
+    ok "Go R (grouped method): status=contract-change params_was=2 params_now=3 (the receiver is no parameter)"
+else no "Go R (grouped method): status='$( attr "$out" status )' params_was='$( attr "$out" params_was )' params_now='$( attr "$out" params_now )', want contract-change 2 3"; fi
 expect "Go D (variadic tail)" "$G" "lib.go:Join" "" "guseJoin"
 out="$( ec "$BIN" "$G" Sum )"
 if [ "$( rc )" = 0 ] && has "$( flagged "$out" )" guseSum; then ok "Go B: bare --edit-check=Sum answers and flags"; else no "Go B: bare Sum rc=$( rc ) flagged '$( flagged "$out" )'"; fi
