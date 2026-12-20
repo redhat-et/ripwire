@@ -949,6 +949,9 @@ PAIR_ALLOW = frozenset( (
     ( 'test/lib/history_oracle.py', 'github-actions@github.com' ),
     ( 'test/lib/history_oracle.py', 'renovate@whitesourcesoftware.com' ),
     ( 'test/lib/history_oracle.py', 'support@dependabot.com' ),
+    # #1072's hotspotsiblingcheck arm I commits as the no-suffix GitHub Actions identity, to hold the self-validation
+    # label (bench/hotspots/outcome_label.py, which reuses history_oracle's predicate) to the same bot rule as churn
+    ( 'test/hotspotsiblingcheck.sh', 'action@github.com' ),
     # #786's fixture commits with one agent trailer, as historyhonestycheck's does
     ( 'test/packpartnerscheck.sh', 'noreply@anthropic.com' ),
 ) )

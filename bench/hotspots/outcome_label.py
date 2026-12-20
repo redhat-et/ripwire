@@ -12,7 +12,8 @@ commits touched:
            "This reverts commit <sha>" line, or its subject starts with Revert " (the hosted-merge spelling).
 
 The label is about the CODE, never about who wrote it: bot commits are left out only because ripwire's churn
-leaves them out (a [bot] name or email), so the label and the ranking read the same commit population.
+leaves them out, by the same predicate (src/gitmine.h isBotAuthor: a name, or an email's local part, that ENDS in
+[bot], or one of the named automation accounts), so the label and the ranking read the same commit population.
 
 SYMBOL IDENTITY. A symbol is (path, the function-context line git prints on each hunk header), with git's own
 language drivers switched on per extension (cpp, python, java, golang, rust, ruby, csharp, php, objc, kotlin and
@@ -25,7 +26,9 @@ What is NOT a label: SZZ blame. SZZ is near a trivial baseline on controlled his
 279 scenarios, arXiv 2611.17669) and keyword fix-labelling recovers fewer than half of fixes (2609.21616). This
 label asks a narrower question with a checkable answer: did the code need touching again, soon, or undoing.
 
-    outcome_label.py --repo R --start SHA --until EPOCH [--tip REF] [--root SUBDIR] [--retouch-days 14] --json
+    outcome_label.py --repo R --start SHA --until EPOCH [--tip REF] [--root SUBDIR] [--retouch-days 14]
+
+The answer is JSON on stdout (there is no other format).
 """
 import argparse
 import json
@@ -34,6 +37,12 @@ import re
 import subprocess
 import sys
 import tempfile
+
+# The bot predicate is test/lib/history_oracle.py's is_bot: the churn oracle's copy of src/gitmine.h isBotAuthor (a name,
+# or an email's local part, ENDING in [bot], or a named automation account), which churnjoincheck holds to the
+# binary's own walk. One copy, so the label and the ranking cannot drift apart on whose commits count.
+sys.path.insert( 0, os.path.join( os.path.dirname( os.path.abspath( __file__ ) ), "..", "..", "test", "lib" ) )
+from history_oracle import is_bot as is_bot_author  # noqa: E402
 
 RETOUCH_DAYS = 14   # quality.h kShortHorizonDays
 FILE_SCOPE = "<file-scope>"
@@ -62,8 +71,42 @@ JS_XFUNCNAME = ( r"^[ \t]*((export[ \t]+)?(default[ \t]+)?(async[ \t]+)?function
 
 REVERT_BODY = re.compile( r"This reverts commit ([0-9a-f]{7,40})" )
 REVERT_SUBJECT = re.compile( r"^Revert [\"']" )
-BOT = re.compile( r"\[bot\]", re.IGNORECASE )
 HUNK = re.compile( r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@ ?(.*)$" )
+
+
+_C_ESCAPES = { "a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92 }
+
+
+def unquote_path( text ):
+    """A path as git prints it in a patch header: verbatim, or C-quoted (\"...\" with \\t \\n \\\" \\\\ and \\ooo octal
+    bytes), which git does for a tab, newline, quote or backslash even under core.quotepath=false."""
+    if len( text ) < 2 or not ( text.startswith( '"' ) and text.endswith( '"' ) ):
+        return text
+    body, out, i = text[1:-1], bytearray(), 0
+    while i < len( body ):
+        c = body[i]
+        if c != "\\" or i + 1 >= len( body ):
+            out += c.encode( "utf-8", "surrogateescape" )
+            i += 1
+        elif body[i + 1] in "01234567":
+            out.append( int( body[i + 1:i + 4], 8 ) & 0xFF )
+            i += 4
+        else:
+            out.append( _C_ESCAPES.get( body[i + 1], ord( body[i + 1] ) ) )
+            i += 2
+    return out.decode( "utf-8", "replace" )
+
+
+def header_path( line, prefix ):
+    """The path on a '--- a/X' or '+++ b/X' line: the rest of the line, unambiguous (unlike 'diff --git a/X b/X',
+    which cannot be split when X holds ' b/'). git appends a tab when X holds a space; None for /dev/null."""
+    rest = line[4:]
+    if rest.endswith( "\t" ):
+        rest = rest[:-1]
+    if rest == "/dev/null":
+        return None
+    rest = unquote_path( rest )   # git quotes the prefix with the path: "a/x\ty.py"
+    return rest[len( prefix ):] if rest.startswith( prefix ) else None
 
 
 def attributes_file( work_dir ):
@@ -101,8 +144,9 @@ def git_log_patches( repo, start, tip, until_epoch, root ):
         cmd = [ "git", "-C", repo, "-c", "core.quotepath=false", "-c", "core.attributesFile=" + attrs,
                 "-c", "diff.rwjs.xfuncname=" + JS_XFUNCNAME,
                 "log", "--no-merges", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", "-p",
+                "--src-prefix=a/", "--dst-prefix=b/",   # a user's diff.noprefix / diff.mnemonicPrefix cannot move them
                 "--until=@%d" % until_epoch,
-                "--format=%x01%H %ct%x1f%an <%ae>%x1f%B%x02", "%s..%s" % ( start, tip ) ]
+                "--format=%x01%H %ct%x1f%an%x1f%ae%x1f%B%x02", "%s..%s" % ( start, tip ) ]
         if root:
             cmd += [ "--", root ]
         r = subprocess.run( cmd, capture_output=True, env=no_lazy_fetch_env() )
@@ -111,32 +155,45 @@ def git_log_patches( repo, start, tip, until_epoch, root ):
         return r.stdout.decode( "utf-8", "replace" )
 
 
+def header_line_path( line, path ):
+    """Inside a file's patch header: the path a '--- a/X' (old side, kept only for a deletion) or '+++ b/X' line names;
+    --no-renames makes the two the same path, so the b side wins unless it is /dev/null. Any other line: path unchanged."""
+    if line.startswith( "--- " ):
+        return header_path( line, "a/" )
+    if line.startswith( "+++ " ):
+        return header_path( line, "b/" ) or path
+    return path
+
+
 def patch_symbols( patch ):
     """{(path, function-context)} for every hunk of one commit's -U0 patch."""
     symbols = set()
     path = None
+    in_header = False   # between 'diff --git' and the first hunk: a '--- ' there is a header, in a hunk a removed line
     for line in patch.split( "\n" ):
         if line.startswith( "diff --git " ):
-            # --no-renames: a/X and b/X name the same path; take the b side
-            m = re.match( r'^diff --git "?a/(.*?)"? "?b/(.*?)"?$', line )
-            path = m.group( 2 ) if m else None
+            path, in_header = None, True
             continue
         m = HUNK.match( line )
-        if m and path is not None:
-            symbols.add( ( path, m.group( 1 ).strip() or FILE_SCOPE ) )
+        if m:
+            in_header = False
+            if path is not None:
+                symbols.add( ( path, m.group( 1 ).strip() or FILE_SCOPE ) )
+        elif in_header:
+            path = header_line_path( line, path )
     return symbols
 
 
 def parse_commits( text, until_epoch ):
-    """[(sha, epoch, author, message, {(path, context), ...})], oldest first. --until is re-checked here because git
+    """[(sha, epoch, (author name, author email), message, {(path, context), ...})], oldest first. --until is re-checked here because git
     reads it as a FILTER only for commits it walks; the range already bounds the walk at T."""
     commits = []
     for chunk in text.split( "\x01" )[1:]:
         head, _, patch = chunk.partition( "\x02" )
-        meta, author, message = ( head.split( "\x1f", 2 ) + [ "", "" ] )[:3]
+        meta, name, email, message = ( head.split( "\x1f", 3 ) + [ "", "", "" ] )[:4]
         sha, epoch = meta.split()
         if int( epoch ) <= until_epoch:
-            commits.append( ( sha, int( epoch ), author, message, patch_symbols( patch ) ) )
+            commits.append( ( sha, int( epoch ), ( name, email ), message, patch_symbols( patch ) ) )
     commits.sort( key=lambda c: ( c[1], c[0] ) )
     return commits
 
@@ -147,7 +204,7 @@ def label_symbols( commits, retouch_days=RETOUCH_DAYS ):
     times = {}
     labels = {}
     for sha, epoch, author, message, symbols in commits:
-        if BOT.search( author ):
+        if is_bot_author( *author ):
             continue
         subject = message.split( "\n", 1 )[0]
         is_revert = bool( REVERT_BODY.search( message ) or REVERT_SUBJECT.match( subject ) )

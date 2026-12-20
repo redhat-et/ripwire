@@ -16,6 +16,10 @@
 #   G  outcome label: retouch within 14 days fires, 30 days apart does not, a revert fires, a bot commit is left out,
 #      and a commit BEFORE the start commit is invisible (a future-only label cannot read the past)
 #   H  the harness runs end to end on the fixture and its rho cross-check agrees with the binary
+#   I  the harness's parts, one by one (PR #1072 review): label keys are the real paths for a path with ' b/', a tab or a
+#      quote (git C-quotes those) and a hunk line that reads like a header cannot move them; the bot predicate is
+#      isBotAuthor's (renovate / action@github.com without [bot] are bots, a name merely CONTAINING [bot] is not);
+#      equal-size files share a size stratum; cutoffs are distinct and a step apart; --root . / ./src normalise
 #
 #   bash test/hotspotsiblingcheck.sh [BIN]            (or RIPWIRE_BIN=...)
 
@@ -216,6 +220,92 @@ print( "ARMS", sorted( c["arms"] ) == sorted( [ "score", "churn", "fn_loc", "ccx
 EOF
 grep -q "^ARMS True RANKED 4 POS 1 RHO True$" "$TMP/h.txt" && ok "H  harness: six arms over 4 ranked files, b.py labelled, binary rho = recomputed rho" \
     || no "H  harness result unexpected: $( cat "$TMP/h.txt" )"
+
+# ── I: the harness's parts on their own (no binary needed) ──────────────────────────────────────────────────────────
+mkdir -p "$TMP/i"
+python3 - "$ROOT/bench/hotspots" "$TMP/i" <<'EOF' >"$TMP/i.txt" 2>"$TMP/i.err"
+# arm I: outcome_label.py / selfval.py unit checks. argv: BENCHDIR WORKDIR
+import os, subprocess, sys
+bench, work = sys.argv[1:3]
+sys.path.insert( 0, bench )
+import outcome_label, selfval
+def say( tag, cond, detail="" ):
+    print( "%s %s %s" % ( tag, "ok" if cond else "BAD", detail ) )
+R = os.path.join( work, "ir" )
+os.makedirs( R )
+def g( *a, who=( "dev", "dev@example.invalid" ), when=None ):
+    env = dict( os.environ, GIT_AUTHOR_NAME=who[0], GIT_AUTHOR_EMAIL=who[1], GIT_COMMITTER_NAME=who[0], GIT_COMMITTER_EMAIL=who[1] )
+    if when:
+        env.update( GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when )
+    return subprocess.run( [ "git", "-C", R, "-c", "commit.gpgsign=false", *a ], check=True, capture_output=True, text=True, env=env ).stdout.strip()
+def write( rel, text ):
+    p = os.path.join( R, rel )
+    os.makedirs( os.path.dirname( p ), exist_ok=True )
+    open( p, "w" ).write( text )
+def commit( day, msg, who=( "dev", "dev@example.invalid" ) ):
+    g( "add", "-A" )
+    g( "commit", "-q", "--allow-empty", "-m", msg, who=who, when="2026-06-%02dT12:00:00Z" % day )
+g( "init", "-q" )
+FN = "def f(x):\n    return x\n"
+NAMES = [ "a b/test.py", "t\tab.py", "q\"uote.py", "gone.py", "dash.py", "bot1.py", "bot2.py", "fan.py" ]
+for n in NAMES:
+    write( n, FN )
+write( "dash.py", "def f(x):\n    return x\n-- a/zz\n\n\ndef g(x):\n    return x\n" )
+commit( 1, "init" )
+start = g( "rev-parse", "HEAD" )
+def touch( n, tag ):
+    p = os.path.join( R, n ); s = open( p ).read()
+    open( p, "w" ).write( s.replace( "def f(x):\n", "def f(x):\n    x = x  # %s\n" % tag, 1 ) )
+# I1 paths: two touches 1 day apart on each; a deletion after a touch; a removed line that reads like '--- x'
+for n in ( "a b/test.py", "t\tab.py", "q\"uote.py", "gone.py" ):
+    touch( n, 1 )
+commit( 3, "one" )
+for n in ( "a b/test.py", "t\tab.py", "q\"uote.py" ):
+    touch( n, 2 )
+os.remove( os.path.join( R, "gone.py" ) )
+write( "dash.py", "def f(x):\n    return x\n++ b/zz\n\n\ndef g(x):\n    return x + 1\n" )
+commit( 4, "two" )
+# I2 bots: two edits 1 day apart by a no-suffix automation account each; a human whose name merely CONTAINS [bot]
+touch( "bot1.py", 1 ); commit( 5, "r1", who=( "renovate", "renovate@example.invalid" ) )
+touch( "bot1.py", 2 ); commit( 6, "r2", who=( "renovate", "renovate@example.invalid" ) )
+touch( "bot2.py", 1 ); commit( 5, "a1", who=( "GitHub Action", "action@github.com" ) )
+touch( "bot2.py", 2 ); commit( 6, "a2", who=( "GitHub Action", "action@github.com" ) )
+touch( "fan.py", 1 ); commit( 7, "h1", who=( "[bot] fan", "fan@example.invalid" ) )
+touch( "fan.py", 2 ); commit( 8, "h2", who=( "[bot] fan", "fan@example.invalid" ) )
+files = outcome_label.mine( R, start, "HEAD", 2000000000 )["files"]
+want = { "a b/test.py", "t\tab.py", "q\"uote.py", "gone.py" }
+say( "I1", want <= set( files ) and all( files[n]["positive"] for n in want - { "gone.py" } ),
+     "paths %r" % sorted( files ) )
+say( "I1dash", "dash.py" in files and files["dash.py"]["touched_syms"] == 2 and set( files ) <= want | { "dash.py", "fan.py" }, "keys %r" % sorted( files ) )
+say( "I2", "bot1.py" not in files and "bot2.py" not in files and files.get( "fan.py", {} ).get( "positive" ) is True,
+     "bot1=%r bot2=%r fan=%r" % ( files.get( "bot1.py" ), files.get( "bot2.py" ), files.get( "fan.py" ) ) )
+# I3 stratified AUC: eight equal-size files, four positives first in score order: one tie group, pairs exist
+st = selfval.stratified_auc( [ 8, 7, 6, 5, 4, 3, 2, 1 ], [ 1, 1, 1, 1, 0, 0, 0, 0 ], [ 10 ] * 8 )
+say( "I3", st == 1.0, "tied stratified auc=%r" % st )
+# no ties: the plain equal-count split is unchanged (n=10: strata of 2,3,2,3)
+of = selfval.size_strata( list( range( 10 ) ) ) if hasattr( selfval, "size_strata" ) else None
+say( "I3split", of == [ 0, 0, 1, 1, 1, 2, 2, 3, 3, 3 ], "untied strata %r" % of )
+# I4 cutoffs: commits on Jan 1, Jun 1, Jul 1; horizon = step = 30 -> Jun 1 then Jan 1, once each
+C = os.path.join( work, "ic" ); os.makedirs( C )
+for when in ( "2026-01-01", "2026-06-01", "2026-07-01" ):
+    e = dict( os.environ, GIT_AUTHOR_DATE=when + "T12:00:00Z", GIT_COMMITTER_DATE=when + "T12:00:00Z" )
+    if when == "2026-01-01":
+        subprocess.run( [ "git", "-C", C, "init", "-q" ], check=True )
+    subprocess.run( [ "git", "-C", C, "-c", "user.name=d", "-c", "user.email=d@example.invalid", "-c", "commit.gpgsign=false",
+                      "commit", "-q", "--allow-empty", "-m", when ], check=True, env=e )
+cuts = selfval.cutoff_commits( C, "HEAD", 3, 30, 30 )
+msgs = [ subprocess.run( [ "git", "-C", C, "log", "-1", "--format=%s", s ], capture_output=True, text=True ).stdout.strip() for s, _ in cuts ]
+say( "I4", msgs == [ "2026-06-01", "2026-01-01" ], "cutoffs %r" % msgs )
+# I5 --root normalisation: "." is the empty prefix; "./src", "src/" and "src" all name src/
+rp = getattr( selfval, "root_prefix", None )
+got = [ rp( r ) for r in ( "", ".", "./", "src", "./src", "src/" ) ] if callable( rp ) else None
+say( "I5", got == [ "", "", "", "src/", "src/", "src/" ], "prefixes %r" % ( got, ) )
+EOF
+[ -s "$TMP/i.txt" ] || no "I  unit checks did not run: $( tail -c 300 "$TMP/i.err" )"
+while read -r tag verdict detail; do
+    if [ "$verdict" = ok ]; then ok "I  $tag"; else no "I  $tag: $detail"; fi
+done <"$TMP/i.txt"
+[ "$( grep -c ' ok ' "$TMP/i.txt" )" -eq 7 ] || no "I  expected 7 ok lines: $( tr '\n' ';' <"$TMP/i.txt" | head -c 400 )"
 
 [ "$fail" -eq 0 ] && { echo "hotspotsiblingcheck: PASS"; exit 0; }
 echo "hotspotsiblingcheck: FAIL"; exit 1
