@@ -24,6 +24,8 @@
 #       that fires must not lose source: every function name is in the key <b> or in the view. (The view does not fire here.)
 #   (J) PRICED AS SERIALIZED (CodeRabbit #1072): a file whose non-key function is full of "]]>" (each split by the CDATA escape):
 #       the bundle's own est_tokens= stays within budget_tokens=; the premise twin (same bytes, "]]x") gets whole="1" there.
+#   (P) A LINE-CAPPED KEY (kCappedBodyLines, R11 follow-up): its <b> is cut and says capped="1"; the view still fires and serves the
+#       key's whole lines with the rest (whole="1": the whole file verbatim, no <kb> mark); knob off: the capped key body alone.
 #   (R) Every fixture invocation exits 0 with output (an invocation that fails would otherwise feed the byte comparisons empty
 #       files, which compare equal).
 #   (K) THE MEASUREMENT HARNESS (bench/packview, PR #1072 review): --defs gold spans are matched to the gold's OWNER (A.run and
@@ -95,6 +97,11 @@ w( f"{t}/d/src/widgets.py", conc.replace( "    return validate_widget_config(par
                                           "    cfg = validate_widget_config(parse_widget_config(path))\n    settings = {}\n" + huge + "\n    return settings" )
                                  .replace( "        return json.load(fh)", "        cfg = json.load(fh)\n    settings = {}\n" + huge + "\n    return settings" ) + filler )
 w( f"{t}/d/src/pages.py", other )
+mid = "\n".join( f"    settings['k{i}'] = cfg.get('k{i}', {i})" for i in range( 150 ) )
+w( f"{t}/q/src/widgets.py", conc.replace( "    return validate_widget_config(parse_widget_config(path))",
+                                          "    cfg = validate_widget_config(parse_widget_config(path))\n    settings = {}\n" + mid + "\n    return settings" )
+                                 .replace( "        return json.load(fh)", "        cfg = json.load(fh)\n    settings = {}\n" + mid + "\n    return settings" ) )
+w( f"{t}/q/src/pages.py", other )
 w( f"{t}/c/src/parse.py", 'def parse_widget_config(path):\n    """Parse the widget config file."""\n    return open(path).read()\n' )
 w( f"{t}/c/src/check.py", 'def validate_widget_config(cfg):\n    """Validate a widget config."""\n    return cfg\n' )
 w( f"{t}/c/src/load.py", 'def load_widget_config(path):\n    """Load the widget config."""\n    return path\n' )
@@ -148,6 +155,9 @@ RIPWIRE_PACK_FILE_VIEW=1 cap f_on    f --token-budget=2400
 RIPWIRE_PACK_FILE_VIEW=1 cap h_on    h
 RIPWIRE_PACK_FILE_VIEW=1 cap m_on    m --token-budget=3200
 RIPWIRE_PACK_FILE_VIEW=1 cap mx_on   mx --token-budget=3200
+RIPWIRE_PACK_FILE_VIEW=0 cap q_off   q --token-budget=16000
+                         cap q_on    q --token-budget=16000
+                         cap q_part  q --token-budget=10000
 RFAIL=0
 for n in $CAPS; do
     [ "$( cat "$TMP/$n.rc" )" = 0 ] || { echo "  FAIL  (R) fixture invocation $n exited $( cat "$TMP/$n.rc" )"; RFAIL=1; }
@@ -238,6 +248,27 @@ ok( "<fv " not in c_on and c_on == c_off, "(C) a spread head: no <fv>, byte-iden
 # (D)
 ok( rd( "a_unset" ) == rd( "a_on" ), "(D) unset is byte-identical to RIPWIRE_PACK_FILE_VIEW=1 (default on)" )
 ok( "<fv " not in rd( "a_off" ) and "<b t=" in rd( "a_off" ), "(D) =0 opts out: the one-key-body bundle, no <fv>" )
+# (P) the key body is LINE-CAPPED (kCappedBodyLines): its <b> is cut, and the view serves the key's whole lines with the rest
+q_on, q_off = rd( "q_on" ), rd( "q_off" )
+src_q = rd( "q/src/widgets.py" )
+ok( re.search( r'<bodies shown="1" total="1" capped="1" file_view="1">', q_on ) is not None, "(P) a line-capped key: <bodies capped=\"1\" file_view=\"1\"> (the cut stays disclosed)" )
+ok( "<fv p=" not in q_off and "capped=\"1\"" in q_off, "(P) knob off: the capped key body alone, no view" )
+mh = re.search( r'<fv (p="[^>]*)>(.*?)</fv>', q_on, re.S )
+if mh:
+    vs = [ ( int( l ), int( e ), body ) for l, e, body in re.findall( r'<v l="(\d+)" e="(\d+)"><!\[CDATA\[(.*?)\]\]></v>', mh.group( 2 ), re.S ) ]
+    ok( 'whole="1"' in mh.group( 1 ) and "<kb " not in mh.group( 2 ) and len( vs ) == 1 and vs[0][0] == 1 and vs[0][1] == len( srclines( src_q ) )
+        and vs[0][2] == span( src_q, 1, len( srclines( src_q ) ) ), "(P) the view is the whole file verbatim, key lines included, no <kb> mark" )
+else:
+    ok( False, "(P) a line-capped key in a concentrated file still gets its view" )
+ok( wf( q_on ), "(P) well-formed XML" )
+# (P) partial: a capped key with too little room for the whole file is a run of a whole="0" view; syms_total= counts it (the file's
+#     three functions), so shown_syms= <= syms_total= and syms_capped= says one was left out (CodeRabbit #1073)
+q_part = rd( "q_part" )
+mp = re.search( r'<fv [^>]*whole="0" shown_syms="(\d+)" syms_total="(\d+)" syms_capped="([01])"', q_part )
+mb = re.search( r'est_tokens="(\d+)" budget_tokens="(\d+)"', q_part )
+ok( mp is not None and int( mp.group( 2 ) ) == 3 and int( mp.group( 1 ) ) <= 3 and ( mp.group( 3 ) == "1" ) == ( int( mp.group( 1 ) ) < 3 ),
+    "(P) capped key, partial view: syms_total=3 counts the key, shown_syms <= syms_total, syms_capped agrees (%s)" % ( mp.groups() if mp else None, ) )
+ok( mb is not None and int( mb.group( 1 ) ) <= int( mb.group( 2 ) ) and wf( q_part ), "(P) capped key, partial view: within budget, well-formed" )
 # (E)
 ok( b == rd( "b_on2" ), "(E) deterministic: two runs of (B) are byte-identical" )
 # (H)

@@ -151,6 +151,7 @@ struct ViewRequest
     std::size_t                    budgetBytes = 0;
     std::string_view               pathAttr;
     RedactCounts*                  redact = nullptr;   // nullptr = --no-redact
+    bool                           keyCapped = false;   // the caller's key <b> was line-capped: the view serves the key's whole lines too
 };
 
 // A view is PRICED by rendering it: every render tallies its redactions into a scratch copy, and only the view the bundle keeps
@@ -242,16 +243,30 @@ inline std::string symbolRun( const ViewRequest& r, const LineSpan& s, std::stri
          + "\"><![CDATA[" + safeRun( src.substr( s.byteBegin, s.byteEnd - s.byteBegin ), r.redact, scrubbed, redacted ) + "]]></b>";
 }
 
+// A capped key's whole lines are a run of its view, priced as SERIALIZED like any other run (runExtra: its gap and lines= share); an
+// uncut key is the caller's <b>, free in the view (0). A capped key that alone outgrows the budget leaves no room for another run,
+// and renderFileView then refuses the rendered view it measures.
+inline std::size_t keyRunBytes( const ViewRequest& r, const LineSpan& key, std::string_view src, std::size_t runExtra )
+{
+    if( !r.keyCapped )
+    {
+        return 0;
+    }
+    RedactScratch scratch( r.redact );
+    bool          scrubbed = false, redacted = false;
+    return symbolRun( scratch.request( r ), key, src, scrubbed, redacted ).size() + runExtra;
+}
+
 inline ViewChoice chooseViewSpans( const ViewRequest& r, std::span<const std::uint32_t> lineStarts, std::string_view src, std::size_t budget )
 {
     const LineSpan        key = keySpan( r, lineStarts, src );
     ViewChoice            out;
     std::vector<LineSpan>& chosen = out.spans;
     chosen.push_back( key );
-    std::size_t           used = 0;
     // each run also adds at most one <gap l= e=/> and one ",L-E" to the open tag's lines=: their bytes at the file's widest line number
     const std::size_t digits   = std::to_string( lineStarts.size() ).size();
     const std::size_t runExtra = 18 + 4 * digits;
+    std::size_t           used = keyRunBytes( r, key, src, runExtra );
     const auto tryTake = [ & ]( NodeId id ) -> void
     {
         LineSpan sp = symbolLines( r.ing, r.ing.symbols[ id ], ViewText{ src, lineStarts } );
@@ -327,9 +342,16 @@ inline FileView wholeFileView( const ViewRequest& r, const std::string& src, std
             served += ( served.empty() ? "" : "," ) + lineRange( l, e );
         }
     };
-    piece( 1, key.first - 1, 0, key.byteBegin );
-    inner += keyMark( key );
-    piece( key.last + 1, nLines, key.byteEnd, src.size() );
+    if( r.keyCapped )
+    {
+        piece( 1, nLines, 0, src.size() );   // the key's <b> was cut: its whole lines are served here, with the rest
+    }
+    else
+    {
+        piece( 1, key.first - 1, 0, key.byteBegin );
+        inner += keyMark( key );
+        piece( key.last + 1, nLines, key.byteEnd, src.size() );
+    }
     v.whole = true;
     v.xml   = viewOpen( r, served, nLines ) + " whole=\"1\"";
     appendBodyFidelityAttrs( v.xml, scrubbed, redacted );
@@ -362,7 +384,7 @@ inline FileView partialFileView( const ViewRequest& r, const std::string& src, s
         inner += s.first > next ? gap( next, s.first - 1 ) : std::string();
         next = s.last + 1;
         v.servedSyms.push_back( s.id );
-        if( s.id == key.id )
+        if( s.id == key.id && !r.keyCapped )
         {
             inner += keyMark( key );
             continue;
@@ -371,8 +393,8 @@ inline FileView partialFileView( const ViewRequest& r, const std::string& src, s
         served += ( served.empty() ? "" : "," ) + lineRange( s.first, s.last );
     }
     inner += next <= starts.size() ? gap( next, std::uint32_t( starts.size() ) ) : std::string();
-    v.xml = viewOpen( r, served, std::uint32_t( starts.size() ) ) + " whole=\"0\" shown_syms=\"" + std::to_string( spans.size() - 1 )
-          + "\" syms_total=\"" + std::to_string( choice.considered.size() ) + "\" syms_capped=\"" + ( capped ? "1" : "0" ) + "\"";
+    v.xml = viewOpen( r, served, std::uint32_t( starts.size() ) ) + " whole=\"0\" shown_syms=\"" + std::to_string( spans.size() - ( r.keyCapped ? 0 : 1 ) )
+          + "\" syms_total=\"" + std::to_string( choice.considered.size() + ( r.keyCapped ? 1 : 0 ) ) + "\" syms_capped=\"" + ( capped ? "1" : "0" ) + "\"";
     appendBodyFidelityAttrs( v.xml, scrubbed, redacted );
     v.xml += ">" + inner + "</fv>";
     std::ranges::sort( v.servedSyms );
@@ -393,8 +415,9 @@ inline FileView renderFileView( const ViewRequest& r )
     }
     const std::span<const std::uint32_t> starts = r.texts.lineStarts( r.conc.fileId );   // filetext.h: no entry past a final newline
     const LineSpan    key  = keySpan( r, starts, *src );
-    const std::size_t rest = src->size() - ( key.byteEnd - key.byteBegin );
-    if( key.first == 0 || rest == 0 || !ownsBoundaryLines( key, *src ) )
+    const std::size_t rest = r.keyCapped ? src->size() : src->size() - ( key.byteEnd - key.byteBegin );
+    // a capped key's whole lines are served inside the view, so a line it shares loses nothing; an uncut key must own them
+    if( key.first == 0 || rest == 0 || ( !r.keyCapped && !ownsBoundaryLines( key, *src ) ) )
     {
         return {};
     }
@@ -418,7 +441,9 @@ inline FileView renderFileView( const ViewRequest& r )
     ViewChoice choice = chooseViewSpans( r, starts, *src, r.budgetBytes - kViewWrapBytes );
     // the choice reserved kViewWrapBytes for the open tag; a long p= or lines= list can outgrow it: drop the last-chosen run until
     // the rendered view fits (or too few symbols remain to be a view)
-    while( choice.spans.size() >= kMinViewSymbols )
+    // a capped key alone is worth a view (its whole lines); an uncut key alone is the caller's <b> again
+    const std::size_t minSyms = r.keyCapped ? 1 : kMinViewSymbols;
+    while( choice.spans.size() >= minSyms )
     {
         RedactScratch scratch( r.redact );
         FileView      part = partialFileView( scratch.request( r ), *src, starts, choice );
