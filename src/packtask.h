@@ -133,6 +133,8 @@ struct LensRankRequest
     bool                               servesBodies     = false;     // the answer prints the anchor's body AND <callers> (subjectanchor.h flip)
     bool                               compactCandidate = false;     // the COMPACT bundle may serve: its <hops> read the full distribution
     bool                               mentionRootAttr  = true;      // the answer's root carries mention_anchored= (MCP explore's does not)
+    bool                               tracePinRootAttr = true;      // the answer carries trace_pin= (--for, its --json, MCP for); --pack-task
+                                                                     //   and MCP explore do not, so their trace-anchor note names no attribute
     std::size_t                        pruneTopK        = 0;         // H2 MaxScore bound the caller's consumers allow; 0 = exhaustive
     bool                               pruneKeepsIfaces = false;     // a pruned pass keeps every interface exact (the bundle's <lego>)
     std::string_view                   given;                        // --given= / MCP given: confirmed sites to rerank around ("" = off)
@@ -1755,8 +1757,9 @@ inline SigLensRules packTaskHeadRules( const IngestResult& ing, const std::strin
     const bool conceptual    = lr.routeTag != nullptr && std::strcmp( lr.routeTag, "subtoken+body" ) == 0;
     const bool docsAfterCode = routed && !taskAsksAboutDocs( task ) && std::getenv( "RIPWIRE_NO_DOCS_AFTER_CODE" ) == nullptr
                                && docsAfterCodeFitsCeiling( budgetTokens, false );
+    // TRACE PIN (fortracepin.h): no round-robin by file under a pin — it would split two suspects of one file (the --for twin's verdict)
     return forLensRules( docsAfterCode, endLinesFitCeiling( budgetTokens, false ),
-                         forHeadRoundRobinOn( conceptual, taskNamesIndexedFile( ing, task ), budgetTokens, false ) );
+                         forHeadRoundRobinOn( conceptual, taskNamesIndexedFile( ing, task ), budgetTokens, false ) && lr.tracePinned == 0 );
 }
 
 // ── PB1: ONE body, the key one ───────────────────────────────────────────────────────────────────────────────────────────

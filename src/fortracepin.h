@@ -14,6 +14,8 @@
 // INERT unless a trace is there: no parsed frame, or a lone generic `path:line` (one frame of the generic format — a line reference
 // in prose, not a trace), or no in-corpus suspect leaves `rank` untouched and returns an empty note. Gate: test/fortracepincheck.sh.
 // Disclosed in route= (the mention note): "[trace anchor: k of S in-corpus frame suspects (F parsed, format) pinned first …]".
+// The pinned head is the SHOWN head too: every surface's head round-robin by file (serialize.h forHeadRoundRobinOn) stays off when
+// the pin moved rows, as it does under --given — two suspects in one file would otherwise be split by other files' rows.
 
 #include "forgiven.h"    // given_detail::plainOrder / givenOrder / placeGiven — the order-and-reassign primitive --given pins with
 #include "tracein.h"     // extractFrames / dominantFormat / innermostKey / kFormatTable
@@ -49,6 +51,7 @@ struct TracePinInfo
     std::uint32_t suspects  = 0;   // served suspects (in-corpus frames bound to a definition, plus the test hop's rows)
     std::uint32_t parsed    = 0;   // frames parsed from the task
     const char*   format    = "";  // the dominant frame format's label
+    std::uint32_t k         = 0;   // the RIPWIRE_FOR_TRACE the pass ran with (the note names it)
 };
 
 namespace tracepin_detail
@@ -65,6 +68,7 @@ inline bool isTraceShaped( const std::vector<tracein::ParsedFrame>& frames ) noe
 inline TracePinInfo applyTracePin( const IngestResult& ing, const Graph& g, std::string_view typedTask, std::uint32_t k, std::vector<float>& rank )
 {
     TracePinInfo info;
+    info.k = k;
     if( k == 0 || rank.size() != ing.symbols.size() || rank.empty() )
     {
         return info;
@@ -107,13 +111,16 @@ inline TracePinInfo applyTracePin( const IngestResult& ing, const Graph& g, std:
     return info;
 }
 
-// The route= note: "" when nothing was pinned (the pass inert, or a trace with no in-corpus suspect).
-inline std::string tracePinNote( const TracePinInfo& info, std::uint32_t k )
+// The route= note: "" when nothing was pinned (the pass inert, or a trace with no in-corpus suspect). `rootAttr`: the answer carries
+// trace_pin= (the --for XML root, its --json key, MCP for's root) — the clause that points at it rides only then; --pack-task and MCP
+// explore carry no such attribute, so their note never names one (LensRankRequest::tracePinRootAttr).
+inline std::string tracePinNote( const TracePinInfo& info, bool rootAttr )
 {
     return info.pinned == 0 ? std::string{}
                             : std::format( " [trace anchor: {} of {} in-corpus frame suspects ({} parsed, {}) pinned first, innermost first "
-                                           "(RIPWIRE_FOR_TRACE={}); trace_pin= on the root repeats the pinned count]",
-                                           info.pinned, info.suspects, info.parsed, info.format, k );
+                                           "(RIPWIRE_FOR_TRACE={}){}]",
+                                           info.pinned, info.suspects, info.parsed, info.format, info.k,
+                                           rootAttr ? "; trace_pin= on the root repeats the pinned count" : "" );
 }
 
 } // namespace rw
