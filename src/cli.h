@@ -35,6 +35,7 @@
 #include "forbodiesform.h" // rw::bodyptr::kBodiesInline / kBodiesPointer — --bodies='s closed set (NB1)
 #include "infra/os.h"   // rw::os::normalize_path_arg — path-valued arguments take the program's path spelling at intake
 #include "infra/sizeparse.h"
+#include "fortaskinput.h" // rw::taskinput::resolve — --for=@FILE / --for=- read the task whole
 #include "rootguard.h"  // rw::noProjectRootReason — #350 layer 1: a run with no root, from a home/system directory
 
 namespace rw
@@ -962,6 +963,12 @@ inline constexpr char kHelpHead[] =
         "                               that newline as a space (with stage 2 off, TITLE\\nBODY ranks exactly as \"TITLE BODY\");\n"
         "                               the learned stage 2 also weighs the rows whose name, scope, file and directory words the\n"
         "                               title spells, so with it on the title can move rows. A task with no newline is its own title.\n"
+        "                               TASK FROM A FILE: --for=@FILE reads the task from FILE and --for=- from stdin, whole (trailing\n"
+        "                               newlines dropped, as \"$(cat FILE)\" drops them), so an issue passes verbatim with no shell\n"
+        "                               quoting. A value that begins with @ and holds no whitespace names a file; any other is the task.\n"
+        "                               --for=@@TEXT is the literal task @TEXT. A task read from FILE echoes as @FILE on task= and on\n"
+        "                               every --for= follow-up; a task that reads as a file name echoes as @@TEXT. An unreadable or\n"
+        "                               empty FILE, a failed stdin read, or --for=- beside another stdin reader, exits 1 and says why.\n"
         "                               TERMINAL BY DEFAULT: after the signatures, the top-ranked symbols' FULL bodies ride\n"
         "                               inline (CDATA + callee signatures, the --expand shape) under a fixed extra body allowance —\n"
         "                               whole-body-or-not-at-all, rank-first, capped at the --pack-task candidate cap (6). The <ctx>\n"
@@ -6572,6 +6579,31 @@ inline void defaultRootToCwd( Config& c, bool anyFlag )
     c.roots.push_back( c.rootPath );
 }
 
+// The flag that already reads stdin, which --for=- may not share (nullptr: none) — fortaskinput.h's refusal names it.
+inline const char* stdinClaimant( const Config& c ) noexcept
+{
+    if( c.batchFile == "-" )   { return "--batch=-"; }
+    if( c.fromTrace == "-" )   { return "--from-trace=-"; }
+    if( c.editPayload == "-" ) { return "--edit-payload=-"; }
+    if( c.mcp )                { return "--mcp"; }
+    if( c.lsp )                { return "--lsp"; }   // the LSP server reads its frames from stdin
+    return nullptr;
+}
+
+// --for=@FILE / --for=- / --for=@@TEXT resolved in place (fortaskinput.h). false: refused, the reason already on stderr (exit 1).
+inline bool resolveForTaskInput( Config& c )
+{
+    if( rw::taskinput::resolve( c.forTask, stdinClaimant( c ) ) == rw::taskinput::Outcome::Refused )
+    {
+        return false;
+    }
+    if( c.mcp || c.lsp || !c.listen.empty() )
+    {
+        rw::taskinput::forgetSpelling();   // CLI ONLY: no server request inherits the startup --for=@FILE spelling
+    }
+    return true;
+}
+
 inline Config parseArgs( int argc, char** argv ) noexcept
 {
     Config c;
@@ -6996,6 +7028,13 @@ inline Config parseArgs( int argc, char** argv ) noexcept
     if( c.mcp && !c.noStable )
     {
         c.stable = true;
+    }
+
+    // --for=@FILE / --for=- / --for=@@TEXT (fortaskinput.h): the task read whole, once, before any verb borrows it
+    if( !resolveForTaskInput( c ) )
+    {
+        c.ok = false;
+        return c;
     }
 
     defaultRootToCwd( c, argc > 1 );

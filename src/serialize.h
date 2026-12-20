@@ -362,7 +362,7 @@ inline std::string ctxRootOpen( std::string_view task, std::string_view routeNot
 {
     std::vector<char> esc;
     std::string       out = "<ctx";
-    if( !task.empty() )      { out += " task=\"";   out += escapeXml( task, esc );       out += "\""; }
+    if( !task.empty() )      { out += " task=\"";   out += escapeXml( taskinput::echoSpelling( task ), esc );       out += "\""; }   // @FILE echoes its spelling
     if( !routeNote.empty() ) { out += " route=\"";  out += escapeXml( routeNote, esc );  out += "\""; }
     // R-E (2026-08-17 harvest): the same root= every other verb's document root carries — single-root runs
     // only. Shared by --for/--pack-task/--from-trace (every ctxRootOpen caller), so the three cannot diverge.

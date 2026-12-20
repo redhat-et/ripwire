@@ -86,14 +86,20 @@ struct LearnedTreesBounds
     std::uint32_t    maxDepth = 0;   // a tree reaches its leaves within this many steps
 };
 
+// The bound a score's two parts are each held within: the start (learnedTreesStart) and the sum of the leaves. Their sum stays inside
+// ±2^53: no int64 overflow, and exact as a double where a score is held as one.
+inline constexpr std::int64_t kLearnedPartMax = std::int64_t( 1 ) << 52;
+
 // Every tree reaches its leaves within b.maxDepth steps, through children that exist, testing features below b.featMax. Each node
 // belongs to one path (a forest, not a DAG): a table whose nodes are shared would make this walk, and prediction's own, expand
 // every path through them (4096 roots over one 16-node chain is half a billion visits). Every leaf is small enough that the
-// sum over b.maxTrees of them stays below 2^52: no int64 overflow, and exact as a double where a score is held as one (CodeRabbit #1071).
+// sum over b.maxTrees of them stays within kLearnedPartMax (CodeRabbit #1071), and the start's fixed-point weight is within it too
+// (CodeRabbit #1074: a weight of 2^63-1 passed every structural check and overflowed the start).
 inline bool learnedLeavesSummable( const LearnedTrees& m, const LearnedTreesBounds& b )
 {
-    const std::int64_t leafMax = ( std::int64_t( 1 ) << 52 ) / std::int64_t( std::max( b.maxTrees, 1u ) );
-    return std::ranges::none_of( m.leaf, [&]( std::int64_t x ) { return x < -leafMax || x > leafMax; } );
+    const std::int64_t leafMax = kLearnedPartMax / std::int64_t( std::max( b.maxTrees, 1u ) );
+    return m.initWeight >= -kLearnedPartMax && m.initWeight <= kLearnedPartMax
+        && std::ranges::none_of( m.leaf, [&]( std::int64_t x ) { return x < -leafMax || x > leafMax; } );
 }
 inline bool learnedTreesWellFormed( const LearnedTrees& m, const LearnedTreesBounds& b )
 {
@@ -226,11 +232,20 @@ inline LearnedTreesFromEnv learnedTreesFromEnv( const char* var, const LearnedTr
     return r;
 }
 
+// A row's start: llround( f[initFeature] * initWeight ), held within ±kLearnedPartMax. A validated weight is within it, but the feature
+// value is the row's own, so the product is clamped before it is rounded (llround of a value outside int64 is unspecified, and the
+// leaves added after it would overflow); a NaN product starts at 0. No table this repo trains comes near the bound.
+inline std::int64_t learnedTreesStart( const LearnedTrees& m, const float* f ) noexcept
+{
+    const double p = double( f[m.initFeature] ) * double( m.initWeight );
+    return std::isnan( p ) ? 0 : std::llround( std::clamp( p, -double( kLearnedPartMax ), double( kLearnedPartMax ) ) );
+}
+
 // A row's score: the start, then each tree's leaf, in int64 fixed point in tree order. PRECONDITION: a validated table, and f holds at
 // least the features it reads.
 inline std::int64_t learnedTreesPredict( const LearnedTrees& m, const float* f ) noexcept
 {
-    std::int64_t sum = std::llround( double( f[m.initFeature] ) * double( m.initWeight ) );
+    std::int64_t sum = learnedTreesStart( m, f );
     for( const std::int32_t r : m.root )
     {
         std::int32_t k = r;
@@ -349,7 +364,7 @@ inline std::vector<std::int64_t> learnedTreesNodeMeans( const LearnedTrees& m )
 // One row through the table: its exact score and the per-feature credits that, with start and base, sum to it.
 struct TreeAttribution
 {
-    std::int64_t              start = 0;   // llround( f[initFeature] * initWeight )
+    std::int64_t              start = 0;   // learnedTreesStart: llround( f[initFeature] * initWeight ), held within ±kLearnedPartMax
     std::int64_t              base  = 0;   // Σ over trees of the root's subtree mean (the same for every row)
     std::int64_t              score = 0;   // start + Σ leaves reached: the table's prediction
     std::vector<std::int64_t> credit;      // by feature: Σ over the splits on the row's paths that test it of mean(child taken) - mean(node)
@@ -359,7 +374,7 @@ inline TreeAttribution learnedTreesAttribute( const LearnedTrees& m, std::span<c
 {
     TreeAttribution a;
     a.credit.assign( featCount, 0 );
-    a.start = std::llround( double( f[m.initFeature] ) * double( m.initWeight ) );
+    a.start = learnedTreesStart( m, f );
     a.score = a.start;
     for( const std::int32_t r : m.root )
     {

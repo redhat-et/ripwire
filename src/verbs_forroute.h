@@ -256,7 +256,7 @@ inline std::string routeElementXml( const rw::Config& cfg, rw::forroute::RouteKi
     x += "\" verb=\"";
     x += rw::escapeXml( rw::nextFlag( rw::forroute::verbFlag( kind ), spelling ), esc );
     x += "\" task=\"";
-    x += rw::escapeXml( cfg.forTask, esc );
+    x += rw::escapeXml( rw::taskinput::echoSpelling( cfg.forTask ), esc );
     x += "\" complete=\"not-proven\"";
     // S2: a definitions page or a literal scan reads no call-edge evidence and claims none: neither warn= nor why=
     const bool callGraph = rw::forroute::isCallGraphKind( kind );

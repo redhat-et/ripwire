@@ -96,7 +96,7 @@ def load( lang, cfg, out ):
                     sp = PS.pair_ltr_spans( d, iid )
             else: miss[f"{s}:no-s2-dump"] += 1
             inst.append( dict( iid=iid, lang=lang, repo=e["repo"], split=split[iid], base=base, C=None, gfn=gfn, gfile=gfile, X=X, key=key, y=y,
-                               kind=kind, task=row.get( "problem_statement", "" ), head=HEAD_OF[cfg], spans=sp, set=s,
+                               kind=kind, task=row.get( "problem_statement", "" ), head=HEAD_OF[cfg], spans=sp, set=s, names=nm if X is not None else None,
                                base_names=[ x[2] for x in ( ext if s.startswith( "lb_" ) else ext[:200] ) ] ) )
             trim_base( inst[-1] )
         for g in git.values(): g.close()

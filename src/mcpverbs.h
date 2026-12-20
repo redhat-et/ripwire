@@ -3012,6 +3012,10 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
         {
             rootOpenStr.insert( rootOpenStr.size() - 1, " doc_mentions=\"" + std::to_string( lr.docMentionCount ) + "\"" );
         }
+        if( lr.tracePinned > 0 )   // TRACE PIN (opt-in): the CLI twin's trace_pin=, after doc_mentions=
+        {
+            rootOpenStr.insert( rootOpenStr.size() - 1, " trace_pin=\"" + std::to_string( lr.tracePinned ) + "\"" );
+        }
         rootOpenStr.insert( rootOpenStr.size() - 1, lr.capAttrs );   // "" unless a cap bit — an empty insert is a no-op
         rootOpenStr.insert( rootOpenStr.size() - 1, " bundle=\"sigs\"" );
         if( budgetTokens > 0 )   // M13/H9: the ceiling this bundle was shaped against, named where the CLI names it
@@ -3182,7 +3186,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
                                                              // the CLI twin's head round-robin verdict (serialize.h forHeadRoundRobinOn)
                                                              rw::forHeadRoundRobinOn( std::strcmp( mcpRouteTag, "subtoken+body" ) == 0,
                                                                                       rw::taskNamesIndexedFile( ing, task ), budgetTokens, /*bodyCeiling=*/false )
-                                                                 && givenSiteIds( ing, given ).empty() ),   // LB-A, e=, docs reorder, head RR (never with sites)
+                                                                 && givenSiteIds( ing, given ).empty() && lr.tracePinned == 0 ),   // LB-A, e=, docs reorder, head RR (never with sites or a trace pin)
                                            ix.g.implementors, lr.evidence, ix.g, mcpSlotOwner };
     // forbudget-soft: ONE assembly (the C3 unpaid/paid passes went with the hard ceiling they priced against)
     McpForAssembly chosen = assembleMcpFor( assemblyIn, headerStr, legoStr, composeStr, legoScoped, legoPreCapCount );
@@ -5412,6 +5416,7 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
     LensRankRequest   req           = mcpLensRequest( root, noRoute, explorePruneK );
     req.given                       = form.given;   // GIVEN: the CLI --pack-task --given twin
     req.mentionRootAttr             = false;   // explore's root carries no mention_anchored= for the note to point at
+    req.tracePinRootAttr            = false;   // ...nor trace_pin=
     req.explainRank                 = form.explain.out != nullptr;
     req.explainAll                  = form.explain.all;
     req.explainAllHow               = kMcpExplainAllHow;

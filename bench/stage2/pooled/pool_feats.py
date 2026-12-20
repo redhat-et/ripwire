@@ -21,7 +21,9 @@
 #   nested           1 when the row starts inside another fn/method row of the neighbourhood (same file, that row's line < this line <= its
 #                    last line): a closure / inner function. Gold is the OUTERMOST edited span, so a nested row is never gold.
 #   n_inner          ln(1 + neighbourhood rows nested inside this fn/method row)
-#   title_cover      src/stage2title.h's column (the 31st), read from bench/learned/inputs_from_misses/ifm_title.py's side files
+#   title_cover      src/stage2title.h's column (the 31st). The file aggregates (_fagg) read it from the dump itself when the instance names
+#                    its columns and they hold title_cover (redump_data.py, a v3 redump); else, and for this column, from
+#                    bench/learned/inputs_from_misses/ifm_title.py's side files
 #                    $IFM_WORK/title_cover_side_{tune,devA}.tsv.gz, joined on (set, iid, path, line, name); a key repeated within an answer
 #                    takes the side file's values in block order. nan (a block row the dump's ext never listed, or no side row) is a MISSING
 #                    value: lambdamart.make_bins leaves it out of the cuts and every split sends it right, as the walk does.
@@ -199,6 +201,43 @@ def _decl_def_elsewhere( inst ):
                                 for q, v in c["best"][l].items() ) else 0.0 )
     return np.array( out )
 
+FILE_EVIDENCE = ( "body_rel", "cover_rel", "name_in_task" )   # the dump columns a file aggregate reads (kStage2FeatNames names)
+S2NAMES = ( "neglogplace", "place", "filerank", "infilerank", "sizebucket", "hasbody", "body", "body_rel", "cover", "cover_rel", "cover_sqrt",
+            "cover_sqrt_rel", "cover_band", "share", "exclusive", "name_in_task" )   # kStage2FeatNames' leading columns, in dump order
+def _fagg( inst ):
+    """per-row FILE aggregates over the neighbourhood, from the row's own dump columns grouped by path (block order): a row-wise table
+    cannot see the other rows of its file, so the file's best evidence is new information to it. The C++ port reads the same feature
+    values (float32) and groups by fileId."""
+    c = inst.get( "_fa" )
+    if c is not None: return c
+    # the dump's own column names when the loader carries them (redump_data.py: a v3 redump holds title_cover, the 31st); else the leading 16
+    X, key, nm = inst["X"], inst["key"], tuple( inst.get( "names" ) or S2NAMES )
+    col = { n: X[:, nm.index( n )].astype( np.float64 ) for n in FILE_EVIDENCE }
+    tc = X[:, nm.index( "title_cover" )].astype( np.float64 ) if "title_cover" in nm else _title_cover( inst )
+    files = {}
+    for r, k in enumerate( key ): files.setdefault( k[0], [] ).append( r )
+    best = {}
+    for p, rs in files.items():
+        t = [ tc[r] for r in rs if tc[r] == tc[r] ]
+        best[p] = ( max( col["body_rel"][r] for r in rs ), max( col["cover_rel"][r] for r in rs ), max( t ) if t else 0.0,
+                    max( col["name_in_task"][r] for r in rs ), len( rs ) )
+    # the file's rank among the neighbourhood's files by its best cover_rel, then best body_rel (desc), path asc: 0 = the best-covered file
+    order = sorted( best, key=lambda p: ( -best[p][1], -best[p][0], p ) )
+    crank = { p: n for n, p in enumerate( order ) }
+    torder = sorted( best, key=lambda p: ( -best[p][2], -best[p][1], p ) )
+    trank = { p: n for n, p in enumerate( torder ) }
+    c = dict( body_max=np.array( [ best[k[0]][0] for k in key ] ), cover_max=np.array( [ best[k[0]][1] for k in key ] ),
+              title_max=np.array( [ best[k[0]][2] for k in key ] ), nit_any=np.array( [ best[k[0]][3] for k in key ] ),
+              rows_log=np.array( [ np.log1p( best[k[0]][4] ) for k in key ] ), cover_rank=np.array( [ float( crank[k[0]] ) for k in key ] ),
+              title_rank=np.array( [ float( trank[k[0]] ) for k in key ] ) )
+    inst["_fa"] = c
+    return c
+
+def _fa_col( name ):
+    def f( inst ):
+        return _fagg( inst )[name]
+    return f
+
 def _is_docs( inst ):
     c = _cache( inst )
     def hit( p ):
@@ -222,6 +261,11 @@ GROUPS = dict( fam=[ f"fam_{f}" for f in FAM ], kind=[ "kind_method", "kind_fn" 
                twin=[ "twin_files", "twin_otherdir", "twin_bigger", "decl_def_elsewhere", "file_twin_share", "file_twin_files" ],
                nest=[ "nested", "n_inner" ], size=[ "size_log" ] )
 ALL = [ c for g in ( "fam", "kind", "path", "twin", "nest" ) for c in GROUPS[g] ]
+# fagg: the file aggregates (lane 8, 2026-12-18; _fagg above). Not in ALL: refit with them as 7 extra columns, or the two ranks alone, they
+# did not lift dev-A fn@1 (fa7 -0.26, fa2 +0.11 macro); the opt-in top-slot chooser (topfile.py) reads the same aggregates per file instead.
+FAGG = ( "body_max", "cover_max", "title_max", "nit_any", "rows_log", "cover_rank", "title_rank" )
+COLS.update( { f"file_{n}": _fa_col( n ) for n in FAGG } )
+GROUPS["fagg"] = [ f"file_{n}" for n in FAGG ]
 
 def expand( spec ):
     """'fam,twin,is_test' -> column names (a group name expands to its columns)"""
@@ -233,4 +277,6 @@ def expand( spec ):
     return out
 
 def columns( inst, cols ):
-    return np.stack( [ COLS[c]( inst ) for c in cols ], axis=1 ).astype( np.float32 )
+    out = np.stack( [ COLS[c]( inst ) for c in cols ], axis=1 ).astype( np.float32 )
+    inst.pop( "_fa", None )   # the file aggregates are built per call: a training instance keeps only its matrix
+    return out

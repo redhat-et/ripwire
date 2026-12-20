@@ -29,6 +29,7 @@
 #include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
 #include "fordefdecl.h" // DEFINITION INHERITS DECLARATION: a C-family definition takes its twin header declaration's score (RIPWIRE_DEFDECL=0 off)
 #include "forgiven.h"     // GIVEN-SITE RERANK: --given=SYM / MCP `given` — the confirmed sites lead, their co-edit rows follow
+#include "fortracepin.h"  // TRACE PIN (opt-in RIPWIRE_FOR_TRACE=K): a pasted trace's --from-trace suspects lead the final order
 #include "fornoisetier.h" // NOISE-TIERS: amalgamated copies, nested vendored trees, docs/demo code x0.35 (RIPWIRE_NOISE_TIERS)
 #include "formultigold.h" // MULTI-GOLD: a top file with several close definitions leads the list with them (RIPWIRE_MULTIGOLD)
 #include "forclassrows.h"   // CLASS ROWS: a container row in the head yields its slot (RIPWIRE_CLASSROWS, off by default)
@@ -273,6 +274,14 @@ inline void applyLearnedPassesNoted( const rw::IngestResult& ing, const rw::Grap
                                                           ? std::string( "RIPWIRE_STAGE2 is 0 (or malformed): the pass is off" )
                                                           : std::format( "the task is under {} characters, shorter than the issue-sized text the pass reads",
                                                                          rw::kStage2MinTaskChars ) );
+    }
+    // TRACE PIN (fortracepin.h, opt-in): a task carrying a trace has up to K of its --from-trace suspects lead the final order, innermost
+    // first. After the model, before --given (a confirmed site still leads). Reads the task as typed: a frame is a line.
+    if( const std::uint32_t traceK = rw::tracePinK(); traceK != 0 )
+    {
+        const rw::TracePinInfo pin = rw::applyTracePin( ing, g, titleText, traceK, lensRank );
+        out.tracePinned            = pin.pinned;
+        out.mentionNote += rw::tracePinNote( pin, req.tracePinRootAttr );
     }
     // GIVEN-SITE RERANK (forgiven.h): runs LAST, after the model — its --for prior is this final order. Inert without sites; a
     // selector that resolves to nothing is named in the note and leaves the order alone.
@@ -689,6 +698,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
                            && rw::forCallerHopOn() && cfg.givenSpec.empty();   // with sites the answer is the reranked list
     req.compactCandidate = compactCandidate;
     req.given            = cfg.givenSpec;
+    req.tracePinRootAttr = cfg.packTask.empty();   // --pack-task's root carries no trace_pin= (fortracepin.h tracePinNote)
     // H2: --adaptive/--anchor/a tail are full-distribution consumers; candidates prunes at its own --top-k and builds no lego set
     if( !cfg.adaptive && !cfg.anchor && !fullDistribution )
     {
@@ -848,6 +858,7 @@ struct ForLensNotes
     // also ""; the emitter below gates on the STRING, not these, so a genuine zero can never occur here).
     std::uint32_t       mentionAnchored = 0;
     std::uint32_t       docMentions     = 0;
+    std::uint32_t       tracePinned     = 0;   // TRACE PIN (fortracepin.h): the XML root's trace_pin=, present only when the pin moved rows
     const std::string& adaptive;
     const std::string& floor;       // LB-A: the relevance floor's shrink note, "" when it did not fire
     // the confidence disclosure is the exception to absent-unless-present: it is a FACT of every ranking
@@ -1932,6 +1943,11 @@ inline std::string forLensJsonHeader( std::string_view task, const ForLensNotes&
     if( notes.docMentions > 0 )
     {
         h += ",\"doc_mentions\":" + std::to_string( notes.docMentions );
+    }
+    // TRACE PIN: the XML twin's trace_pin=, the count the "mention" note's trace-anchor clause points at (present only)
+    if( notes.tracePinned > 0 )
+    {
+        h += ",\"trace_pin\":" + std::to_string( notes.tracePinned );
     }
     // …and the cap keys, verbatim from CapDisclosure — the XML root's own facts, same names, same order.
     h.append( notes.capJson );
@@ -4582,6 +4598,10 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         {
             mentionDocAttrsStr += " doc_mentions=\"" + std::to_string( lr.docMentionCount ) + "\"";
         }
+        if( lr.tracePinned > 0 )   // TRACE PIN (opt-in): present only when the pin moved rows; its note defines it
+        {
+            mentionDocAttrsStr += " trace_pin=\"" + std::to_string( lr.tracePinned ) + "\"";
+        }
         // The INDEXING caps do NOT join this string — they are spliced onto the root after the sigs ladder,
         // where budget_bytes= goes and for its reason (see there).
 
@@ -4622,7 +4642,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // GIVEN: never with resolved sites — the rows after them are the order --given measured, mostly the site's own file.
         const bool forHeadRR = rw::forHeadRoundRobinOn( conceptualRoute, rw::taskNamesIndexedFile( ing, cfg.forTask ),
                                                         cfg.tokenBudget > 0 ? std::size_t( cfg.tokenBudget ) : 0u, forBodyCeiling )
-                               && rw::givenSiteIds( ing, cfg.givenSpec ).empty();
+                               && rw::givenSiteIds( ing, cfg.givenSpec ).empty()
+                               && lr.tracePinned == 0;   // TRACE PIN (fortracepin.h): the pinned suspects lead the SHOWN head, same-file ones too
 
         // H1 (B0 r2): the bundle is emitted under a GLOBAL payload budget (serialize.h kForPayloadBudgetBytes; an
         // EXPLICIT --token-budget=N overrides it at the same conservative byte rate the --max-tokens fitter uses).
@@ -4939,7 +4960,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             const int jsonRc = emitForLensJson( stdout,
                                                 forLensJsonHeader( cfg.forTask, ForLensNotes{ routeNoteRaw, mentionNote, boostNote,
                                                                                               sibliftNote, expandNote,
-                                                                                              docMentionNote, lr.anchorLifts, lr.docMentionCount,
+                                                                                              docMentionNote, lr.anchorLifts, lr.docMentionCount, lr.tracePinned,
                                                                                               adaptiveNote, floorNote,
                                                                                               forConf.level,
                                                                                               forConf.marginPct, forCoverageOn ? forCoverage : -1, forConf.fileGapPct, forWeak,
