@@ -1,4 +1,4 @@
-### Security — `--mcp-token` warns that the bearer is visible in the process list
+### Security — `--mcp-token` warns that the bearer is visible in the process list (#1051, thanks @pt-act)
 
 `--mcp-token=SECRET` puts the shared bearer in argv, where other local users can usually read it out of the process
 list for the life of the server. The safer `RIPWIRE_MCP_TOKEN` channel already existed, but nothing steered
