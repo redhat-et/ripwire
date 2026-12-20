@@ -16,7 +16,12 @@
 #   (F) literal stays literal: "@Override is ignored" (whitespace) ranks as text, its task= verbatim; an ordinary task's
 #       task= and next= are its own text (no @ spelling leaks onto a task that did not come from a file).
 #   (G) refusals, exit 1 + stderr naming the cause + empty stdout: a missing file; an empty file; --for=- on empty stdin;
-#       --for=- beside --from-trace=- and beside --batch=-.
+#       --for=- beside --from-trace=-, --batch=-, --edit-payload=- and --lsp (each reads stdin itself); --for=- whose stdin
+#       read FAILS (a directory as stdin: the read errors, which must not pass for an empty or truncated task).
+#   (H) literal replay: a stdin task that reads as the file form (`@geometry.cpp`) echoes as --for=@@geometry.cpp on the root
+#       and every follow-up, and that spelling ranks the same literal text (candidates equal), never the file's bytes.
+#   (I) CLI only: under --mcp, a startup --for=@F records no echo — an MCP `for` request whose task equals F's text echoes
+#       that text on its root, not @F.
 #
 # Usage: test/fortaskinputcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/fortaskinputcheck.sh
 set -u
@@ -103,9 +108,52 @@ for name, args, inp, needle in (
         ( "empty file", [ "--for=@" + E ], None, "empty task" ),
         ( "empty stdin", [ "--for=-" ], "", "empty task" ),
         ( "--from-trace=- claims stdin", [ "--for=-", "--from-trace=-" ], "x\n", "--from-trace=-" ),
-        ( "--batch=- claims stdin", [ "--for=-", "--batch=-" ], "x\n", "--batch=-" ) ):
+        ( "--batch=- claims stdin", [ "--for=-", "--batch=-" ], "x\n", "--batch=-" ),
+        ( "--edit-payload=- claims stdin", [ "--for=-", "--edit-payload=-" ], "x\n", "--edit-payload=-" ),
+        ( "--lsp claims stdin", [ "--for=-", "--lsp" ], "x\n", "--lsp" ) ):
     o, rc, e = rw( args, inp )
     ( ok if rc == 1 and o == "" and needle in e else no )( f"(G) {name}: exit {rc}, stdout {len( o )} B, stderr names it: {needle in e}" )
+# a stdin whose read fails: a directory opened as stdin (read(2) errors with EISDIR)
+dfd = os.open( TMP, os.O_RDONLY )
+try:
+    p = subprocess.run( [ BIN, ".", "--for=-" ], stdin = dfd, capture_output = True, text = True, timeout = 300 )
+finally:
+    os.close( dfd )
+( ok if p.returncode == 1 and p.stdout == "" and "failed part-way" in p.stderr else no )(
+    f"(G) a failing stdin read: exit {p.returncode}, stdout {len( p.stdout )} B, stderr names the failed read: {'failed part-way' in p.stderr}" )
+
+# (H) a stdin task that reads as the file form replays as the literal
+LIT = "@geometry.cpp"
+hs, rch, _ = rw( [ "--for=-", "--limit=1" ], stdin = LIT + "\n" )   # --limit=1: a one-row page names its --for= continuation
+hroot = hs[: hs.find( ">" ) + 1]
+hnext = re.findall( r'next="(--for=[^"]*)"', hs )
+( ok if rch == 0 and 'task="@@geometry.cpp"' in hroot else no )( f"(H) stdin '{LIT}' echoes task=\"@@geometry.cpp\" (rc {rch}; root {hroot[:80]!r})" )
+( ok if hnext and all( n.startswith( "--for=@@geometry.cpp" ) for n in hnext ) else no )(
+    f"(H) every --for= follow-up spells --for=@@geometry.cpp ({len( hnext )} next=)" )
+if hnext:
+    import shlex
+    h2, rch2, _ = rw( shlex.split( hnext[0] ) )
+    ( ok if rch2 == 0 and 'task="@@geometry.cpp"' in h2[: h2.find( ">" ) + 1] else no )(
+        f"(H) the follow-up '{hnext[0]}' exits 0 on the same literal (rc {rch2})" )
+hc_in, rc1, _ = rw( [ "--for=-", "--format=candidates", "--top-k=30" ], stdin = LIT + "\n" )
+hc_esc, rc2, _ = rw( [ "--for=@@geometry.cpp", "--format=candidates", "--top-k=30" ] )
+( ok if rc1 == 0 and rc2 == 0 and cands( hc_in ) and cands( hc_in ) == cands( hc_esc ) else no )(
+    f"(H) --for=@@geometry.cpp ranks stdin's literal '{LIT}' (rc {rc1}/{rc2}, {len( cands( hc_esc ) )} rows)" )
+
+# (I) CLI only: a server's requests never inherit the startup --for=@F spelling
+import json
+F2 = os.path.join( TMP, "short.txt" ); open( F2, "w" ).write( "polygon area\n" )
+req = json.dumps( { "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "for", "arguments": { "path": ".", "task": "polygon area" } } } )
+p = subprocess.run( [ BIN, "--mcp", "--for=@" + F2 ], input = req + "\n", capture_output = True, text = True, timeout = 300 )
+mtext = ""
+for ln in p.stdout.splitlines():
+    try: d = json.loads( ln )
+    except Exception: continue
+    c = d.get( "result", {} ).get( "content" )
+    if c: mtext = c[0].get( "text", "" )
+mroot = mtext[: mtext.find( ">" ) + 1]
+( ok if 'task="polygon area"' in mroot and "@" + F2 not in mtext else no )(
+    f"(I) --mcp --for=@F: a `for` request with F's text echoes the text, not @F (rc {p.returncode}; root {mroot[:80]!r})" )
 sys.exit( fail )
 PY
 rc=$?

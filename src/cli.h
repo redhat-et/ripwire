@@ -966,8 +966,9 @@ inline constexpr char kHelpHead[] =
         "                               TASK FROM A FILE: --for=@FILE reads the task from FILE and --for=- from stdin, whole (trailing\n"
         "                               newlines dropped, as \"$(cat FILE)\" drops them), so an issue passes verbatim with no shell\n"
         "                               quoting. A value that begins with @ and holds no whitespace names a file; any other is the task.\n"
-        "                               A task read from FILE echoes as @FILE on task= and on every --for= follow-up. An unreadable or\n"
-        "                               empty FILE, or --for=- beside another stdin reader, exits 1 and says why.\n"
+        "                               --for=@@TEXT is the literal task @TEXT. A task read from FILE echoes as @FILE on task= and on\n"
+        "                               every --for= follow-up; a task that reads as a file name echoes as @@TEXT. An unreadable or\n"
+        "                               empty FILE, a failed stdin read, or --for=- beside another stdin reader, exits 1 and says why.\n"
         "                               TERMINAL BY DEFAULT: after the signatures, the top-ranked symbols' FULL bodies ride\n"
         "                               inline (CDATA + callee signatures, the --expand shape) under a fixed extra body allowance —\n"
         "                               whole-body-or-not-at-all, rank-first, capped at the --pack-task candidate cap (6). The <ctx>\n"
@@ -6578,6 +6579,31 @@ inline void defaultRootToCwd( Config& c, bool anyFlag )
     c.roots.push_back( c.rootPath );
 }
 
+// The flag that already reads stdin, which --for=- may not share (nullptr: none) — fortaskinput.h's refusal names it.
+inline const char* stdinClaimant( const Config& c ) noexcept
+{
+    if( c.batchFile == "-" )   { return "--batch=-"; }
+    if( c.fromTrace == "-" )   { return "--from-trace=-"; }
+    if( c.editPayload == "-" ) { return "--edit-payload=-"; }
+    if( c.mcp )                { return "--mcp"; }
+    if( c.lsp )                { return "--lsp"; }   // the LSP server reads its frames from stdin
+    return nullptr;
+}
+
+// --for=@FILE / --for=- / --for=@@TEXT resolved in place (fortaskinput.h). false: refused, the reason already on stderr (exit 1).
+inline bool resolveForTaskInput( Config& c )
+{
+    if( rw::taskinput::resolve( c.forTask, stdinClaimant( c ) ) == rw::taskinput::Outcome::Refused )
+    {
+        return false;
+    }
+    if( c.mcp || c.lsp || !c.listen.empty() )
+    {
+        rw::taskinput::forgetSpelling();   // CLI ONLY: no server request inherits the startup --for=@FILE spelling
+    }
+    return true;
+}
+
 inline Config parseArgs( int argc, char** argv ) noexcept
 {
     Config c;
@@ -7004,9 +7030,8 @@ inline Config parseArgs( int argc, char** argv ) noexcept
         c.stable = true;
     }
 
-    // --for=@FILE / --for=- (fortaskinput.h): the task read whole, once, before any verb borrows it
-    const char* stdinClaimedBy = c.batchFile == "-" ? "--batch=-" : c.fromTrace == "-" ? "--from-trace=-" : c.mcp ? "--mcp" : nullptr;
-    if( rw::taskinput::resolve( c.forTask, stdinClaimedBy ) == rw::taskinput::Outcome::Refused )
+    // --for=@FILE / --for=- / --for=@@TEXT (fortaskinput.h): the task read whole, once, before any verb borrows it
+    if( !resolveForTaskInput( c ) )
     {
         c.ok = false;
         return c;
