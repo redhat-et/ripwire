@@ -17,12 +17,12 @@
 // disclosed, not silently absent.
 //
 // ── THE MECHANISM: the codebase's EXISTING AST re-query pass, not a byte scanner ───────────────────────
-// Every signal below is a declarative TSQuery pattern run through `astQuery()` (ingest.cpp:7175) — the
+// Every signal below is a declarative TSQuery pattern run through `astQuery()` (ingest_astquery.h:1500) — the
 // SAME shared engine `--lint`, the atoms-of-confusion pack (atoms.h) and `--nonlocal-state`'s cell
 // discovery already run. This is deliberately NOT a hand-rolled byte scanner (contrast
 // `fieldaffinity.h::scanMemberAccesses`, which is one, for a narrower and already-disclosed reason) and
-// deliberately NOT a reuse of a retained parse tree: `ingest.cpp` calls `ts_tree_delete` at EVERY parse
-// site in the file (astQuery's own worker loop, ingest.cpp ~7310-7356, is one of them) — no tree survives
+// deliberately NOT a reuse of a retained parse tree: the ingest.cpp translation unit calls `ts_tree_delete` at EVERY parse
+// site (astQuery's own worker loop, ingest_astquery.h ~1050-1073, is one of them) — no tree survives
 // a call to be reused here, so this pays its own re-parse, exactly like `--lint` and `--match` do.
 //
 // ── THE FIVE QUERIES, and why five single-purpose ones instead of one with many captures ───────────────
@@ -295,7 +295,7 @@ inline std::string chaseFieldOf( const std::string& rhsText )
 
 // WHY "first containing match" is always the CORRECT (innermost) one below, not a coincidence that
 // happens to work on today's fixtures: astQuery's own output is sorted (fileId, startByte, endByte —
-// ingest.cpp's astQuery sort comparator), and every per-tag vector built below is a straight filter of
+// ingest_astquery.h's astQuery sort comparator), and every per-tag vector built below is a straight filter of
 // that sorted sequence, so entries sharing a fileId stay in ascending startByte order. A for-loop's OWN
 // update clause always starts BEFORE any loop nested in its BODY (the body opens strictly after the
 // header closes), so when a search below asks "which update-clause span does THIS loop's search find

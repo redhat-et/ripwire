@@ -26,7 +26,9 @@
 //
 // THE KNOB. RIPWIRE_PACK_FILE_VIEW=0 turns it off (the opt-out), =1 on; unset takes kPackFileViewDefaultOn (ON since 2026-12-18). It is read per answer, so an
 // A/B arm is one environment variable (bench/packview/run_packview.py).
+#include "declwrap.h"   // declStartByte — a view span starts where the served body does (a decorator, `export`, `template<…>`)
 #include "filetext.h"
+#include "infra/blanktext.h"   // hasVisibleContent — the one "renders nothing" test
 #include "infra/envnumber.h"
 #include "infra/sortutil.h"
 #include "model.h"
@@ -91,29 +93,51 @@ inline Concentration findConcentration( const IngestResult& ing, std::span<const
     return c;
 }
 
-// One whole-line span of the file: lines [first, last], 1-based inclusive, and the bytes [byteBegin, byteEnd) they are.
+// One whole-line span of the file: lines [first, last], 1-based inclusive, and the bytes [byteBegin, byteEnd) they are; the
+// definition itself is [defBegin, defEnd) inside them (the served body's bytes: declaration start to end).
 struct LineSpan
 {
     std::uint32_t first = 0, last = 0;
     std::size_t   byteBegin = 0, byteEnd = 0;
     NodeId        id = kNoNode;
+    std::size_t   defBegin = 0, defEnd = 0;
 };
 
-// The whole-line span a symbol's definition covers: its first byte's line to its last byte's line. first=0 when the index's span
-// does not fit the bytes on disk (a stale or spanless symbol is never served from a view).
-inline LineSpan symbolLines( const Symbol& s, std::span<const std::uint32_t> lineStarts, std::size_t srcSize ) noexcept
+// A file's bytes and their line starts (filetext.h: no entry past a final newline), which every span is cut from.
+struct ViewText
 {
-    if( lineStarts.empty() || s.endByte <= s.sigStartByte || s.endByte > srcSize )
+    std::string_view               src;
+    std::span<const std::uint32_t> starts;
+};
+
+// The whole-line span a symbol's definition covers: the line of its DECLARATION's first byte (declwrap.h — a decorator, `export`,
+// `template<…>`: where packBodies' served body starts, so a view never repeats a decorator outside <kb/> nor serves a run without
+// it) to its last byte's line. first=0 when the index's span does not fit the bytes on disk (a stale or spanless symbol is never
+// served from a view).
+inline LineSpan symbolLines( const IngestResult& ing, const Symbol& s, const ViewText& text )
+{
+    const std::string_view               src        = text.src;
+    const std::span<const std::uint32_t> lineStarts = text.starts;
+    if( lineStarts.empty() || s.endByte <= s.sigStartByte || s.endByte > src.size() )
     {
         return {};
     }
-    const auto lineOf = [ & ]( std::uint32_t byte ) -> std::uint32_t
+    const auto lineOf = [ & ]( std::size_t byte ) -> std::uint32_t
     {
-        return std::uint32_t( rw::sortutil::upperBound( lineStarts.begin(), lineStarts.end(), byte ) - lineStarts.begin() );
+        return std::uint32_t( rw::sortutil::upperBound( lineStarts.begin(), lineStarts.end(), std::uint32_t( byte ) ) - lineStarts.begin() );
     };
-    const std::uint32_t first = lineOf( s.sigStartByte );
-    const std::uint32_t last  = lineOf( s.endByte - 1 );
-    return LineSpan{ first, last, lineStarts[ first - 1 ], last < lineStarts.size() ? lineStarts[ last ] : srcSize, kNoNode };
+    const std::size_t   declBegin = std::min<std::size_t>( declStartByte( ing, s, src ), s.sigStartByte );
+    const std::uint32_t first     = lineOf( declBegin );
+    const std::uint32_t last      = lineOf( s.endByte - 1 );
+    return LineSpan{ first, last, lineStarts[ first - 1 ], last < lineStarts.size() ? lineStarts[ last ] : src.size(), kNoNode, declBegin, s.endByte };
+}
+
+// The key body's <kb/> stands for whole lines, but the bundle's <b> holds only [defBegin, defEnd): the rest of its first and last
+// lines must be whitespace, or the mark would drop source that neither the <b> nor the view serves (`int key(){…} int other(){…}`
+// on one line). False keeps today's one key body.
+inline bool ownsBoundaryLines( const LineSpan& sp, std::string_view src ) noexcept
+{
+    return !hasVisibleContent( src.substr( sp.byteBegin, sp.defBegin - sp.byteBegin ) ) && !hasVisibleContent( src.substr( sp.defEnd, sp.byteEnd - sp.defEnd ) );
 }
 
 // Everything a view is rendered from: the file, its ranking, the head, the byte budget, the escaped p= and the redaction tally.
@@ -126,8 +150,26 @@ struct ViewRequest
     std::span<const NodeId>        head;
     std::size_t                    budgetBytes = 0;
     std::string_view               pathAttr;
-    RedactCounts*                  redact = nullptr;
+    RedactCounts*                  redact = nullptr;   // nullptr = --no-redact
     bool                           keyCapped = false;   // the caller's key <b> was line-capped: the view serves the key's whole lines too
+};
+
+// A view is PRICED by rendering it: every render tallies its redactions into a scratch copy, and only the view the bundle keeps
+// commits its tally (a candidate priced and dropped redacted nothing the reader sees).
+struct RedactScratch
+{
+    RedactCounts  counts;
+    RedactCounts* tally = nullptr;
+    explicit RedactScratch( const RedactCounts* real ) : counts( real != nullptr ? *real : RedactCounts{} ), tally( real != nullptr ? &counts : nullptr ) {}
+    RedactScratch( const RedactScratch& )            = delete;   // `tally` points into this object
+    RedactScratch& operator=( const RedactScratch& ) = delete;
+    // `r`, its redactions tallied here
+    ViewRequest request( const ViewRequest& r ) const
+    {
+        ViewRequest priced = r;
+        priced.redact      = tally;
+        return priced;
+    }
 };
 
 struct FileView
@@ -179,43 +221,74 @@ struct ViewChoice
 };
 
 // The key body's span (r.head.front(), served whole by the caller as the bundle's own <b>): the view marks it <kb/> and serves around it.
-inline LineSpan keySpan( const ViewRequest& r, std::span<const std::uint32_t> lineStarts, std::size_t srcSize ) noexcept
+inline LineSpan keySpan( const ViewRequest& r, std::span<const std::uint32_t> lineStarts, std::string_view src )
 {
-    LineSpan key = symbolLines( r.ing.symbols[ r.head.front() ], lineStarts, srcSize );
+    LineSpan key = symbolLines( r.ing, r.ing.symbols[ r.head.front() ], ViewText{ src, lineStarts } );
     key.id       = r.head.front();
     return key;
 }
 
-inline ViewChoice chooseViewSpans( const ViewRequest& r, std::span<const std::uint32_t> lineStarts, std::size_t srcSize, std::size_t budget )
+inline std::string lineRange( std::uint32_t l, std::uint32_t e )
 {
-    const LineSpan        key = keySpan( r, lineStarts, srcSize );
+    return std::to_string( l ) + "-" + std::to_string( e );
+}
+
+// One served symbol run of a partial view, as emitted: <b t= l= p= n= lines=FIRST-LAST><![CDATA[…]]></b>.
+inline std::string symbolRun( const ViewRequest& r, const LineSpan& s, std::string_view src, bool& scrubbed, bool& redacted )
+{
+    std::vector<char> esc;
+    const Symbol&     sym = r.ing.symbols[ s.id ];
+    return std::string( "<b t=\"" ) + symTag( sym.kind ) + "\" l=\"" + std::to_string( sym.line ) + "\" p=\"" + std::string( r.pathAttr )
+         + "\" n=\"" + std::string( escapeXml( sym.name, esc ) ) + "\" lines=\"" + lineRange( s.first, s.last )
+         + "\"><![CDATA[" + safeRun( src.substr( s.byteBegin, s.byteEnd - s.byteBegin ), r.redact, scrubbed, redacted ) + "]]></b>";
+}
+
+inline ViewChoice chooseViewSpans( const ViewRequest& r, std::span<const std::uint32_t> lineStarts, std::string_view src, std::size_t budget )
+{
+    const LineSpan        key = keySpan( r, lineStarts, src );
     ViewChoice            out;
     std::vector<LineSpan>& chosen = out.spans;
     chosen.push_back( key );
-    // a capped key's whole lines are a run of this view, charged like any other; an uncut key is the caller's <b>, free here
-    std::size_t           used = r.keyCapped ? key.byteEnd - key.byteBegin + 96 + r.pathAttr.size() + r.ing.symbols[ key.id ].name.size() : 0;
-    if( used > budget )
+    std::size_t           used = 0;
+    // each run also adds at most one <gap l= e=/> and one ",L-E" to the open tag's lines=: their bytes at the file's widest line number
+    const std::size_t digits   = std::to_string( lineStarts.size() ).size();
+    const std::size_t runExtra = 18 + 4 * digits;
+    // a capped key's whole lines are a run of this view, priced as SERIALIZED like any other run; an uncut key is the caller's <b>,
+    // free here
+    if( r.keyCapped )
     {
-        out.spans.clear();
-        return out;
+        RedactScratch scratch( r.redact );
+        bool          scrubbed = false, redacted = false;
+        used = symbolRun( scratch.request( r ), key, src, scrubbed, redacted ).size() + runExtra;
+        if( used > budget )
+        {
+            out.spans.clear();
+            return out;
+        }
     }
     const auto tryTake = [ & ]( NodeId id ) -> void
     {
-        LineSpan sp = symbolLines( r.ing.symbols[ id ], lineStarts, srcSize );
+        LineSpan sp = symbolLines( r.ing, r.ing.symbols[ id ], ViewText{ src, lineStarts } );
         if( id == key.id || sp.first == 0 )
         {
             return;
         }
+        sp.id = id;
         if( std::ranges::none_of( out.considered, [ & ]( const LineSpan& c ) { return c.id == id; } ) )
         {
-            out.considered.push_back( LineSpan{ sp.first, sp.last, sp.byteBegin, sp.byteEnd, id } );
+            out.considered.push_back( sp );
         }
         const bool overlaps = std::ranges::any_of( chosen, [ & ]( const LineSpan& c ) { return sp.first <= c.last && c.first <= sp.last; } );
-        // + the <b t= l= p= n= lines=> wrapper (its p= and n= at their raw lengths; escaping only grows a rare one) and a <gap/>
-        const std::size_t cost = sp.byteEnd - sp.byteBegin + 96 + r.pathAttr.size() + r.ing.symbols[ id ].name.size();
-        if( !overlaps && used + cost <= budget )
+        if( overlaps || used + ( sp.byteEnd - sp.byteBegin ) > budget )
         {
-            sp.id = id;
+            return;   // the raw lines alone do not fit: never rendered to be priced
+        }
+        // priced as SERIALIZED: appendCdataSafe splits each "]]>" (+12 B), and the wrapper carries the escaped p= and n=
+        RedactScratch     scratch( r.redact );
+        bool              scrubbed = false, redacted = false;
+        const std::size_t cost     = symbolRun( scratch.request( r ), sp, src, scrubbed, redacted ).size() + runExtra;
+        if( used + cost <= budget )
+        {
             used += cost;
             chosen.push_back( sp );
         }
@@ -234,17 +307,13 @@ inline ViewChoice chooseViewSpans( const ViewRequest& r, std::span<const std::ui
     return out;
 }
 
-inline constexpr std::size_t kViewWrapBytes = 160;   // the <fv …></fv> tag pair and its attributes
+inline constexpr std::size_t kViewWrapBytes = 160;   // the <fv …></fv> tag pair and its attributes, reserved while choosing; the
+                                                     // rendered view is then priced whole against the budget
 
 inline std::string viewOpen( const ViewRequest& r, std::string_view lines, std::uint32_t nLines )
 {
     return "<fv p=\"" + std::string( r.pathAttr ) + "\" lines=\"" + std::string( lines ) + "/" + std::to_string( nLines ) + "\" conc=\""
          + std::to_string( r.conc.hits ) + "/" + std::to_string( r.conc.of ) + "\"";
-}
-
-inline std::string lineRange( std::uint32_t l, std::uint32_t e )
-{
-    return std::to_string( l ) + "-" + std::to_string( e );
 }
 
 // <kb l= e=/>: the key body's lines, at their place in the file; the bundle serves them whole as its <b> just before the view
@@ -257,7 +326,7 @@ inline std::string keyMark( const LineSpan& key )
 // in the file are inside it.
 inline FileView wholeFileView( const ViewRequest& r, const std::string& src, std::span<const std::uint32_t> starts )
 {
-    const LineSpan      key    = keySpan( r, starts, src.size() );
+    const LineSpan      key    = keySpan( r, starts, src );
     const std::uint32_t nLines = std::uint32_t( starts.size() );
     FileView    v;
     bool        scrubbed = false;
@@ -295,7 +364,7 @@ inline FileView wholeFileView( const ViewRequest& r, const std::string& src, std
 // every <b>; lines= the whole lines the run is), the key body's place a <kb/>, every elided run between, before and after them a <gap>.
 inline FileView partialFileView( const ViewRequest& r, const std::string& src, std::span<const std::uint32_t> starts, ViewChoice choice )
 {
-    const LineSpan         key = keySpan( r, starts, src.size() );
+    const LineSpan         key = keySpan( r, starts, src );
     FileView               v;
     std::vector<LineSpan>& spans = choice.spans;
     // syms_capped=1: a considered symbol is neither served as a run nor inside one (a method of a served class is inside it)
@@ -308,7 +377,6 @@ inline FileView partialFileView( const ViewRequest& r, const std::string& src, s
     std::ranges::sort( spans, []( const LineSpan& a, const LineSpan& b ) { return a.first < b.first; } );
     const auto gap = []( std::uint32_t l, std::uint32_t e ) { return "<gap l=\"" + std::to_string( l ) + "\" e=\"" + std::to_string( e ) + "\"/>"; };
     std::string       inner, served;
-    std::vector<char> esc;
     std::uint32_t     next = 1;   // the first line not yet accounted for
     for( const LineSpan& s : spans )
     {
@@ -320,15 +388,12 @@ inline FileView partialFileView( const ViewRequest& r, const std::string& src, s
             inner += keyMark( key );
             continue;
         }
-        const Symbol& sym = r.ing.symbols[ s.id ];
-        inner += std::string( "<b t=\"" ) + symTag( sym.kind ) + "\" l=\"" + std::to_string( sym.line ) + "\" p=\"" + std::string( r.pathAttr )
-               + "\" n=\"" + std::string( escapeXml( sym.name, esc ) ) + "\" lines=\"" + lineRange( s.first, s.last )
-               + "\"><![CDATA[" + safeRun( std::string_view( src ).substr( s.byteBegin, s.byteEnd - s.byteBegin ), r.redact, scrubbed, redacted ) + "]]></b>";
+        inner += symbolRun( r, s, src, scrubbed, redacted );
         served += ( served.empty() ? "" : "," ) + lineRange( s.first, s.last );
     }
     inner += next <= starts.size() ? gap( next, std::uint32_t( starts.size() ) ) : std::string();
     v.xml = viewOpen( r, served, std::uint32_t( starts.size() ) ) + " whole=\"0\" shown_syms=\"" + std::to_string( spans.size() - ( r.keyCapped ? 0 : 1 ) )
-          + "\" syms_total=\"" + std::to_string( choice.considered.size() ) + "\" syms_capped=\"" + ( capped ? "1" : "0" ) + "\"";
+          + "\" syms_total=\"" + std::to_string( choice.considered.size() + ( r.keyCapped ? 1 : 0 ) ) + "\" syms_capped=\"" + ( capped ? "1" : "0" ) + "\"";
     appendBodyFidelityAttrs( v.xml, scrubbed, redacted );
     v.xml += ">" + inner + "</fv>";
     std::ranges::sort( v.servedSyms );
@@ -336,8 +401,10 @@ inline FileView partialFileView( const ViewRequest& r, const std::string& src, s
 }
 
 // The rest of r.conc's file around the key body (r.head.front(), served whole by the caller) under r.budgetBytes, or an empty view
-// when it does not fire (unreadable, stale, nothing outside the key body, or no other whole symbol fits). Its elided runs carry
-// their exact l= e= (a deterministic line read); its unserved head rows keep their <bn next=> pointers.
+// when it does not fire (unreadable, stale, nothing outside the key body, the key's first or last line shared with other source,
+// or no other whole symbol fits). Every view is priced as RENDERED — CDATA splits, escaped attributes, the open tag's lines= list —
+// before it is admitted: the bundle's later budget pass trims tail rows, never the view. Its elided runs carry their exact l= e=
+// (a deterministic line read); its unserved head rows keep their <bn next=> pointers.
 inline FileView renderFileView( const ViewRequest& r )
 {
     const std::string* src = r.texts.text( r.conc.fileId );
@@ -346,19 +413,46 @@ inline FileView renderFileView( const ViewRequest& r )
         return {};
     }
     const std::span<const std::uint32_t> starts = r.texts.lineStarts( r.conc.fileId );   // filetext.h: no entry past a final newline
-    const LineSpan    key  = keySpan( r, starts, src->size() );
+    const LineSpan    key  = keySpan( r, starts, *src );
     const std::size_t rest = r.keyCapped ? src->size() : src->size() - ( key.byteEnd - key.byteBegin );
-    if( key.first == 0 || rest == 0 )
+    // a capped key's whole lines are served inside the view, so a line it shares loses nothing; an uncut key must own them
+    if( key.first == 0 || rest == 0 || ( !r.keyCapped && !ownsBoundaryLines( key, *src ) ) )
     {
         return {};
     }
+    const auto admit = [ & ]( FileView v, const RedactScratch& scratch ) -> FileView
+    {
+        if( r.redact != nullptr )
+        {
+            *r.redact = scratch.counts;   // the kept view's redactions, tallied once
+        }
+        return v;
+    };
     if( rest + kViewWrapBytes <= r.budgetBytes )
     {
-        return wholeFileView( r, *src, starts );
+        RedactScratch scratch( r.redact );
+        FileView      whole = wholeFileView( scratch.request( r ), *src, starts );
+        if( whole.xml.size() <= r.budgetBytes )
+        {
+            return admit( std::move( whole ), scratch );
+        }
     }
-    ViewChoice choice = chooseViewSpans( r, starts, src->size(), r.budgetBytes - kViewWrapBytes );
+    ViewChoice choice = chooseViewSpans( r, starts, *src, r.budgetBytes - kViewWrapBytes );
+    // the choice reserved kViewWrapBytes for the open tag; a long p= or lines= list can outgrow it: drop the last-chosen run until
+    // the rendered view fits (or too few symbols remain to be a view)
     // a capped key alone is worth a view (its whole lines); an uncut key alone is the caller's <b> again
-    return choice.spans.size() < ( r.keyCapped ? 1 : kMinViewSymbols ) ? FileView{} : partialFileView( r, *src, starts, std::move( choice ) );
+    const std::size_t minSyms = r.keyCapped ? 1 : kMinViewSymbols;
+    while( choice.spans.size() >= minSyms )
+    {
+        RedactScratch scratch( r.redact );
+        FileView      part = partialFileView( scratch.request( r ), *src, starts, choice );
+        if( part.xml.size() <= r.budgetBytes )
+        {
+            return admit( std::move( part ), scratch );
+        }
+        choice.spans.pop_back();
+    }
+    return {};
 }
 
 }   // namespace rw::packescalate

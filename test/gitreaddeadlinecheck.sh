@@ -39,7 +39,9 @@
 #       (CodeRabbit on #913). The digit screen in front of the conversion is what these three pin.
 #   (F) SOURCE: the walk's deadline reaches only the walk, and the read's deadline only prcontext.h's two
 #       readers. This is the structural guard — an edit that re-couples them fails here even if every
-#       behavioural arm above still passes on that day's defaults.
+#       behavioural arm above still passes on that day's defaults. The walks are two: forEachGitLogRecord, and
+#       --clones' cochange= history walk (src/clonecochange.h, one walk deadline over its four reads through
+#       forEachGitLineBy — CodeRabbit on #1072; its behaviour under a stalled git is test/clonecochangecheck.sh T1-T5).
 #   (R) RED-FIRST, only when RIPWIRE_BASE_BIN names a pre-fix binary: (A)'s run outlives its own timeout.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -149,8 +151,11 @@ check "(F3) forEachGitLogRecord's reader is still the WALK's deadline (beside it
       'grep -q "PipeFieldReader( pipe, &gGitWalksAbandoned, { .deadline = gitWalkDeadline(), .silence = " "$GITMINE"'
 check "(F4) src/prcontext.h uses the READ deadline twice and the walk's not at all" \
       '[ "$( grep -c "gitReadDeadline()" "$PRCTX" )" = 2 ] && ! grep -q "gitWalkDeadline()" "$PRCTX"'
+CLONECO="$ROOT/src/clonecochange.h"
 check "(F5) no other file in src/ reaches either deadline" \
-      '[ "$( grep -rl -e "gitWalkDeadline()" -e "gitReadDeadline()" "$ROOT/src" | LC_ALL=C sort | tr "\n" " " )" = "$GITMINE $PRCTX " ]'
+      '[ "$( grep -rl -e "gitWalkDeadline()" -e "gitReadDeadline()" "$ROOT/src" | LC_ALL=C sort | tr "\n" " " )" = "$CLONECO $GITMINE $PRCTX " ]'
+check "(F7) src/clonecochange.h starts the WALK's deadline once, for its history walk, and never the read's" \
+      '[ "$( grep -v "^ *//" "$CLONECO" | grep -c "gitWalkDeadline()" )" = 1 ] && ! grep -q "gitReadDeadline()" "$CLONECO"'
 check "(F6) the read budget has its own constant at 20 s; the walk's total clock is now its 90 s backstop (WALK-CLOCK-SILENCE)" \
       'grep -q "kGitReadMaxSeconds = 20;" "$GITMINE" && grep -Eq "kGitWalkMaxSeconds +=  *90;" "$GITMINE"'
 

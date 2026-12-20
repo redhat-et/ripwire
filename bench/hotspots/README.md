@@ -20,7 +20,9 @@ Over the non-merge commits reachable from the tip, not reachable from T, and com
 
 A file is positive when any of its symbols is. A symbol is (path, the function-context line git prints on a hunk
 header), with git's language drivers switched on per extension and a JS/TS pattern defined in the script. Bot commits
-(a `[bot]` name or email) are left out, as ripwire's churn leaves them out. The label is about the code, never about
+are left out by the predicate ripwire's churn uses (`isBotAuthor` in `src/gitmine.h`: a name or email local part
+ending in `[bot]`, or a named automation account such as `renovate` or `dependabot`; the script reuses the churn oracle's
+`test/lib/history_oracle.py` copy of it). The label is about the code, never about
 who wrote it.
 
 ## Protocol
@@ -28,8 +30,10 @@ who wrote it.
 - **Source repositories are only read.** The harness makes a `git clone --shared --no-checkout` in a work
   directory; every checkout and every `git log` runs in that clone with `GIT_NO_LAZY_FETCH=1`. A partial
   (`blob:none`) clone is refused: its history has no blobs to diff.
-- **Cutoffs.** `--cutoffs N` commits on the tip's first-parent line, the newest at or before `tip − horizon`, then
-  one every `--step-days` earlier. With `step = horizon` the outcome windows do not overlap.
+- **Cutoffs.** Up to `--cutoffs N` distinct commits on the tip's first-parent line: the newest at or before
+  `tip − horizon`, then each the newest at or before the previous *selected* commit's time minus `--step-days`, so
+  the cutoffs are at least a step apart even across gaps in history. With `step ≥ horizon` the outcome windows do
+  not overlap. Fewer than N when history runs out (the result records `cutoffs_requested`).
 - **Time order.** `--hotspots` runs on a checkout of T. Its 12-month window is anchored on HEAD, which is T, so it
   reads no commit after T. The label reads only commits after T (`T..tip`). The gate's G arm proves a commit
   before T cannot label anything.
@@ -37,7 +41,7 @@ who wrote it.
   same files: `score` (churn × ccx), `churn`, `fn_loc` (size), `ccx` (complexity sum), `ccx_max` (the file's
   largest single-function cognitive complexity, `top_ccx=`) and `over_bar` (functions at the absolute bar).
 - **Metrics.** Expected precision@10/20/50 (ties at the cut broken uniformly at random, so no path order decides a
-  number); AUC; **size as a covariate**: AUC within four equal-count `fn_loc` strata, and the partial Spearman
+  number); AUC; **size as a covariate**: AUC within four equal-count `fn_loc` strata (files of equal `fn_loc` always share a stratum, so no other order splits a tie), and the partial Spearman
   correlation with the label controlling for `fn_loc`. The `fn_loc` arm is the size baseline; the base rate is the
   chance precision.
 - **Cross-check.** The binary's own `churn_rho=`/`loc_rho=` are recomputed from the rows it printed; the report

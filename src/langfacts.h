@@ -1027,10 +1027,10 @@ static_assert( []() constexpr
 }(), "Slice 6c: all 5 columns in kLangFacts must match the exact original language predicate sets" );
 static_assert( !langFacts( Lang::Unknown ).implicitReceiver && !langFacts( Lang::Unknown ).memberNeverReachesFreeFunction );
 
-// Slice 6d compile-time assertions (PR 1/2): the five per-Lang predicates that became columns (localsCountedLang, evCountedLang in
-// model.h; isMacroReparseLang in macroreparse.h; valueUsesArmedFor in countfloor.h; constCaptureNeedsScreamingGate in ingest_names.h)
-// match, for every Lang, the sets those functions spelled. localsCounted and evCounted are DIFFERENT columns on purpose: C and C++
-// are in both, ObjC and Lua are in evCounted alone, and a language in neither (Bash, PHP, Elixir, Dart, Kotlin) says nothing for both.
+// Slice 6d compile-time assertions (PR 1/2): LangFacts' five columns that replaced the per-Lang predicates — localsCounted,
+// evCounted, macroReparse, valueUsesArmed and constNeedsScreamingGate — match, for every Lang, the sets those now-deleted
+// functions spelled. localsCounted and evCounted are DIFFERENT columns on purpose: C and C++ are in both, ObjC and Lua are in
+// evCounted alone, and a language in neither (Bash, PHP, Elixir, Dart, Kotlin) says nothing for both.
 static_assert( []() constexpr
 {
     for( std::size_t i = 0; i < kLangCount; ++i )

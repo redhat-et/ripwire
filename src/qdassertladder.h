@@ -21,6 +21,7 @@
 #include "infra/bracketdepth.h"   // bracketStep / depthCloseOf
 #include "infra/enumcount.h"   // enumCountIsExact — kAssertGradeCount proven exact beside the enum
 #include "infra/jsonesc.h"    // escapeMcp — the JSON twin
+#include "infra/shellword.h"  // trimView — an attribute line read bare
 #include "infra/sortutil.h"   // lowerBound
 #include "qdsection.h"         // reportSectionXml / reportSectionJson — the report-only sections' one shape
 
@@ -225,10 +226,40 @@ inline AssertGrade gradeComparison( std::span<const Tok> lhs, std::string_view o
     return ( nullish || nonEmpty ) ? AssertGrade::Weak : AssertGrade::Strong;
 }
 
-// A condition's grade: its first top-level comparison (gradeComparison), else truthiness (weak), a lone literal trivial.
-inline AssertGrade gradeCondition( std::span<const Tok> c )
+// `c` without the grouping parentheses around all of it: `(a == b)` reads as `a == b`. A parenthesized list (a top-level comma
+// inside, a Python tuple) is not a grouping and is kept whole.
+inline std::span<const Tok> withoutGrouping( std::span<const Tok> c ) noexcept
+{
+    while( c.size() >= 2 && c.front().text == "(" && closeOf( c, 0 ) == c.size() - 1 )
+    {
+        const std::span<const Tok> inner = c.subspan( 1, c.size() - 2 );
+        bool                       list  = false;
+        for( std::size_t i = 0; i < inner.size() && !list; ++i )
+        {
+            if( bracketDelta( inner[i].text ) > 0 )
+            {
+                i = closeOf( inner, i );
+            }
+            else
+            {
+                list = inner[i].text == ",";
+            }
+        }
+        if( list )
+        {
+            break;
+        }
+        c = inner;
+    }
+    return c;
+}
+
+// A condition's grade: its first top-level comparison (gradeComparison), else truthiness (weak), a lone literal trivial. Grouping
+// parentheses around the whole condition are read through (withoutGrouping); a nested call's arguments are still skipped.
+inline AssertGrade gradeCondition( std::span<const Tok> cond )
 {
     static constexpr std::array<std::string_view, 10> kCompare = { "==", "!=", "<", ">", "<=", ">=", "===", "!==", "in", "is" };
+    const std::span<const Tok> c = withoutGrouping( cond );
     if( c.empty() || allLiteral( c ) )
     {
         return AssertGrade::Trivial;
@@ -302,7 +333,8 @@ inline AssertGrade gradeGoFail( std::span<const Tok> toks, std::size_t at )
     return AssertGrade::Weak;
 }
 
-// One call site's grade under its table entry; `open` is its `(`.
+// One call site's grade under its table entry; `open` is its `(`. testify's assert./require. calls take the TestingT first
+// (assert.Equal( t, want, got )): the compared values start at the second argument.
 inline AssertGrade gradeCall( std::span<const Tok> toks, std::size_t at, std::size_t open, const Entry& e )
 {
     const std::vector<std::span<const Tok>> args = argsOf( toks, open, closeOf( toks, open ) );
@@ -310,15 +342,17 @@ inline AssertGrade gradeCall( std::span<const Tok> toks, std::size_t at, std::si
     {
         return gradeGoFail( toks, at );
     }
+    const std::size_t first = ( e.receiver == "assert" || e.receiver == "require" ) ? 1 : 0;
     if( e.shape == AssertShape::Inspect )
     {
-        return args.empty() ? AssertGrade::Trivial : gradeCondition( args.front() );   // assertTrue( a == b ) compares a value
+        return args.size() <= first ? AssertGrade::Trivial : gradeCondition( args[first] );   // assertTrue( a == b ) compares a value
     }
-    const bool literalsOnly = args.size() >= 2 && allLiteral( args[0] ) && allLiteral( args[1] );
+    const bool literalsOnly = args.size() >= first + 2 && allLiteral( args[first] ) && allLiteral( args[first + 1] );
     return ( e.grade == AssertGrade::Strong && literalsOnly ) ? AssertGrade::Trivial : e.grade;
 }
 
-// Python's `assert EXPR[, msg]` statement: the expression runs to the end of its logical line (a bracket keeps the line open).
+// Python's `assert EXPR[, msg]` statement: the expression runs to the end of its logical line (a bracket keeps the line open) or to a
+// top-level `;` (the next statement; a `;` in a string is inside its String token).
 inline AssertGrade gradePythonAssert( const std::string& src, std::span<const Tok> toks, std::size_t at )
 {
     std::size_t end   = at + 1;
@@ -328,7 +362,7 @@ inline AssertGrade gradePythonAssert( const std::string& src, std::span<const To
         const std::size_t      prevEnd = toks[end - 1].off + toks[end - 1].text.size();
         const std::string_view gap( src.data() + prevEnd, toks[end].off - prevEnd );
         const bool             lineEnds = gap.find( '\n' ) != std::string_view::npos && gap.find( '\\' ) == std::string_view::npos;
-        if( depth == 0 && ( ( end > at + 1 && lineEnds ) || toks[end].text == "," ) )
+        if( depth == 0 && ( ( end > at + 1 && lineEnds ) || toks[end].text == "," || toks[end].text == ";" ) )
         {
             break;   // the statement's end, or its message
         }
@@ -402,8 +436,31 @@ inline GradedTest gradeTestBody( const std::string& src, std::size_t a, std::siz
     return best;
 }
 
+// Where the attributes attached to a definition starting at `sigStart` begin: the start of its own line, moved up over the lines directly
+// above that are attribute lines (#[test], @Test, [Fact]) or blank. Any other line ends the run, so a helper written after a short test
+// never borrows that test's attribute.
+inline std::size_t attachedAttributesStart( std::string_view src, std::size_t sigStart ) noexcept
+{
+    const std::size_t at   = std::min( sigStart, src.size() );
+    const std::size_t nl   = at == 0 ? std::string_view::npos : src.rfind( '\n', at - 1 );
+    std::size_t       from = nl == std::string_view::npos ? 0 : nl + 1;
+    while( from > 0 )
+    {
+        const std::size_t      prevNl = from >= 2 ? src.rfind( '\n', from - 2 ) : std::string_view::npos;
+        const std::size_t      start  = prevNl == std::string_view::npos ? 0 : prevNl + 1;
+        const std::string_view line   = rw::shellword::trimView( src.substr( start, from - 1 - start ) );
+        if( !line.empty() && !line.starts_with( "#[" ) && !line.starts_with( '@' ) && !line.starts_with( '[' ) )
+        {
+            break;
+        }
+        from = start;
+    }
+    return from;
+}
+
 // Whether symbol `i` is a test function: in the test partition, a function or method with a body, not a Bash script (vacuous-assert's),
-// and named test*/Test* or carrying a test attribute in the bytes just above its signature.
+// and named test*/Test* or carrying a test attribute of its own: in its signature (Java / C# / Kotlin annotations sit inside the
+// definition's span) or on the attribute lines directly above it (attachedAttributesStart: Rust's #[test] is a preceding sibling).
 inline bool isTestFunction( const IngestResult& ing, std::size_t i, const std::string& src )
 {
     static constexpr std::array<std::string_view, 9> kMarks = { "@Test", "@ParameterizedTest", "#[test]", "#[tokio::test]", "[Fact", "[Theory", "[Test", "[TestMethod", "[TestCase" };
@@ -416,9 +473,11 @@ inline bool isTestFunction( const IngestResult& ing, std::size_t i, const std::s
     {
         return true;
     }
-    const std::size_t      from  = s.sigStartByte > 160 ? s.sigStartByte - 160 : 0;
-    const std::string_view above = std::string_view( src ).substr( std::min<std::size_t>( from, src.size() ), s.sigStartByte - from );
-    return std::ranges::any_of( kMarks, [ & ]( std::string_view m ) { return above.find( m ) != std::string_view::npos; } );
+    const std::string_view text  = src;
+    const std::size_t      from  = attachedAttributesStart( text, s.sigStartByte );
+    const std::size_t      to    = std::min<std::size_t>( std::max( s.sigEndByte, s.sigStartByte ), text.size() );
+    const std::string_view attrs = text.substr( from, to - std::min( from, to ) );
+    return std::ranges::any_of( kMarks, [ & ]( std::string_view m ) { return attrs.find( m ) != std::string_view::npos; } );
 }
 
 // How the change touched a test-partition symbol (the delta's origin and body-rewrite tests).

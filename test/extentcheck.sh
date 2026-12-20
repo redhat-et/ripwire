@@ -49,6 +49,7 @@
 #       emitted counts — the unconditional header comment spelled three terms beside a nonzero fourth (CodeRabbit
 #       #135; red on f5948b69: 59 PASS / 1 FAIL, that equation alone). A zero-bucket control (plain.cpp alone)
 #       carries no extent_suspect byte, and with RIPWIRE_BASE_BIN its --hotspots document is byte-identical.
+#       The extent legend names fn_loc= and over_bar= as floors too (they sum over the same trusted functions).
 #   (H) CONTROL + MUTATION: the same leak file with the semicolons added — no leak, and not one byte of the
 #       new vocabulary on any surface. With RIPWIRE_BASE_BIN (a pre-change build) the control's outputs are
 #       byte-compared against it.
@@ -262,6 +263,14 @@ PY
     defines "$TMP/g.xml" unranked_extent_suspect && defines "$TMP/g.xml" extent_suspect_syms \
         && ok "(G) --hotspots legend defines unranked_extent_suspect= and extent_suspect_syms=" \
         || no "(G) --hotspots legend misses unranked_extent_suspect= / extent_suspect_syms="
+    # fn_loc= and over_bar= sum over the same trusted functions ccx= does (hotspotFileFactsOf), so on a row with
+    # extent_suspect_syms= they are floors too, and an absent over_bar= there means none among the trusted functions
+    # (CodeRabbit #1072: the extent legend named only ccx=/score=/top=, and over_bar='s "absent = none" overstated it).
+    xl="$( grep -o '<!-- extent_suspect_syms=K on a row[^>]*-->' "$TMP/g.xml" | head -1 )"
+    if printf '%s' "$xl" | grep -q 'fn_loc=' && printf '%s' "$xl" | grep -q 'over_bar=' && printf '%s' "$xl" | grep -q 'FLOORS' \
+        && printf '%s' "$xl" | grep -q 'absent over_bar= on such a row means none among the trusted functions'; then
+        ok "(G) the extent legend makes fn_loc= and over_bar= floors and qualifies an absent over_bar="
+    else no "(G) the extent legend leaves fn_loc=/over_bar= unqualified: ${xl:-no extent legend}"; fi
     # ZERO-BUCKET CONTROL: a git corpus with nothing flagged keeps every byte — the fourth bucket enters neither the root
     # nor any legend equation at 0 (a fix that always appended the term would red here), and with RIPWIRE_BASE_BIN the
     # whole --hotspots document is byte-identical to the pre-change build.

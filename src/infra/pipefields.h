@@ -12,6 +12,8 @@
 // `longestSilence` is the longest wait between two blocks (or before the first), which is what a silence limit is tuned from.
 // `onPoll`, when set, runs once per block and at least every 100 ms while none arrives, so a caller can watch a long read go by
 // (the walk's still-running log line and its terminal progress line, gitwalklog.h) without a thread of its own.
+// `separator` is the byte that ends a field: NUL for `git log -z`, '\n' for a stream that has no -z form (a `-U0` patch, whose
+// hunk lines are newline-ended whatever -z says: gitmine.h forEachGitLineBy), so a line read keeps the same two clocks.
 
 #include <algorithm>
 #include <atomic>
@@ -45,6 +47,8 @@ public:
     Clock::duration longestSilence = Clock::duration::zero();
     std::function<void()> onPoll;
 
+    char            separator      = '\0';   // the byte that ends a field (above); set before the first next()
+
     PipeFieldReader( std::FILE* pipe, const std::atomic<bool>* abandon, Clocks clocks )
         : pipe_( pipe ), abandon_( abandon ), deadline_( clocks.deadline ), silence_( clocks.silence ), lastBlockAt_( Clock::now() ), block_( 64u * 1024u ) {}
 
@@ -60,7 +64,7 @@ public:
             }
             readAny = true;
             const char* start = block_.data() + pos_;
-            const char* nul   = static_cast<const char*>( std::memchr( start, '\0', len_ - pos_ ) );
+            const char* nul   = static_cast<const char*>( std::memchr( start, separator, len_ - pos_ ) );
             if( nul != nullptr )
             {
                 field.append( start, nul );
