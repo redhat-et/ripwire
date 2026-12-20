@@ -156,7 +156,7 @@ claim cannot quietly drift. The row-by-row ledger is
 </details>
 
 **Languages:** Rust · C++ · Objective-C/C++ · C · Metal · CUDA · Python · Go · Swift · TypeScript ·
-JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Smali · Zig · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — see
+JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Smali · Zig · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown · SystemVerilog/Verilog (opt-in build) — see
 [language support and limits](#languages). SystemVerilog/Verilog is available in an
 [opt-in source build](INSTALL.md#optional-grammars); the default binaries do not include it.
 
