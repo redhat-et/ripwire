@@ -17,6 +17,10 @@
 #   (F) THE KEY BODY OR NOTHING: when the key body alone does not fit the budget, the view does not fire (two small symbols in its
 #       place would drop the row the bundle ranks first) — the bundle is byte-identical to the knob off. (B) serves the key body
 #       as one of its runs, and carries syms_total= >= shown_syms= with syms_capped= (the truncation vocabulary's rule).
+#   (H) THE MEASUREMENT HARNESS (bench/packview, PR #1072 review): --defs gold spans are matched to the gold's OWNER (A.run and
+#       B.run in one file never share a span); a failed --defs / --pack-task / --mcp call (non-zero exit, a JSON-RPC error, a
+#       missing id) raises instead of scoring its output; the base commit extracts with no shell (paths holding ' " $( ) work);
+#       summarize.py reads strict (all gold) against the FULL gold count, over fully located tasks, and counts rc!=0 as errored.
 #
 # Usage:  bash test/packfileviewcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/packfileviewcheck.sh
 set -u
@@ -191,5 +195,76 @@ ok( b == rd( "b_on2" ), "(E) deterministic: two runs of (B) are byte-identical" 
 sys.exit( fail )
 PY
 rc=$?
+# (H)
+mkdir -p "$TMP/h"
+python3 -I - "$ROOT/bench/packview" "$BIN" "$TMP/h" <<'PY' >"$TMP/h.txt" 2>"$TMP/h.err"
+# (H) the R11/R12 measurement harness (bench/packview, PR #1072 review). argv: BENCHDIR BIN WORKDIR
+import json, os, subprocess, sys, types
+bench, binp, work = sys.argv[1:4]
+sys.path.insert( 0, bench )
+import run_packview as rp
+def say( tag, cond, detail="" ):
+    print( "%s %s %s" % ( tag, "ok" if cond else "BAD", detail ) )
+def raises( f ):
+    try:
+        f()
+    except Exception as ex:
+        return repr( ex )[:120]
+    return None
+fx = os.path.join( work, "fx" ); os.makedirs( fx )
+open( os.path.join( fx, "mod.py" ), "w" ).write( "class A:\n    def run(self):\n        return 1\n\n\nclass B:\n    def run(self):\n        return 2\n\n\ndef run():\n    return 3\n" )
+open( os.path.join( fx, "nest.py" ), "w" ).write( "class Outer:\n    class Inner:\n        def go(self):\n            return 1\n\n\ndef f():\n    def inner():\n        return 2\n    return inner\n" )
+env = dict( os.environ, RIPWIRE_CACHE_DIR=os.path.join( work, "cache" ) )
+gold = [ "mod.py:A.run", "mod.py:B.run", "mod.py:run", "nest.py:Outer.Inner.go", "nest.py:f.inner", "mod.py:nosuch" ]
+sp = rp.gold_spans( binp, fx, gold, env )
+want = { "mod.py:A.run": [ ( "mod.py", 2, 3 ) ], "mod.py:B.run": [ ( "mod.py", 7, 8 ) ], "mod.py:run": [ ( "mod.py", 11, 12 ) ],
+         "nest.py:Outer.Inner.go": [ ( "nest.py", 3, 4 ) ], "nest.py:f.inner": [ ( "nest.py", 8, 9 ) ], "mod.py:nosuch": [] }
+say( "H1", sp == want, "spans %r" % ( sp, ) )
+# every name of the call undefined: --defs exits 1 with found="0", which is an answer (nothing located), not a failure
+e = raises( lambda: rp.gold_spans( binp, fx, [ "mod.py:nosuch" ], env ) )
+say( "H1none", e is None, "raised %s" % e )
+fake = os.path.join( work, "fake" )
+def fake_bin( body ):
+    open( fake, "w" ).write( "#!/bin/sh\n" + body + "\n" )
+    os.chmod( fake, 0o755 )
+    return fake
+e = raises( lambda: rp.gold_spans( fake_bin( "echo boom >&2; exit 3" ), fx, [ "mod.py:run" ], env ) )
+say( "H2", e is not None, "a failed --defs raised: %s" % e )
+err = json.dumps( { "jsonrpc": "2.0", "id": 2, "error": { "code": -32000, "message": "x" } } )
+ok0 = json.dumps( { "jsonrpc": "2.0", "id": 0, "result": {} } )
+ok1 = json.dumps( { "jsonrpc": "2.0", "id": 1, "result": { "content": [ { "type": "text", "text": "<a/>" } ] } } )
+e1 = raises( lambda: rp.mcp_session( fake_bin( "cat >/dev/null; printf '%s\\n%s\\n%s\\n' '" + ok0 + "' '" + ok1 + "' '" + err + "'" ), fx, [ "t1", "t2" ], env ) )
+e2 = raises( lambda: rp.mcp_session( fake_bin( "cat >/dev/null; exit 1" ), fx, [ "t1" ], env ) )
+e3 = raises( lambda: rp.mcp_session( fake_bin( "cat >/dev/null; printf '%s\\n' '" + ok0 + "'" ), fx, [ "t1" ], env ) )
+say( "H3", None not in ( e1, e2, e3 ), "error id / exit 1 / missing id raised: %s | %s | %s" % ( e1, e2, e3 ) )
+a = types.SimpleNamespace( bin=fake_bin( "echo '<x/>'; exit 2" ), budgets=[ 6000 ] )
+e = raises( lambda: rp.r11_arms( a, fx, "task", [], {}, env, {} ) )
+say( "H4", e is not None, "a failed --pack-task raised: %s" % e )
+repo = os.path.join( work, "it's \"q\" $(x)", "repo" ); os.makedirs( repo )
+g = lambda *x: subprocess.run( [ "git", "-C", repo, "-c", "user.name=d", "-c", "user.email=d@example.invalid", "-c", "commit.gpgsign=false", *x ],
+                                check=True, capture_output=True, text=True ).stdout.strip()
+g( "init", "-q" ); open( os.path.join( repo, "x.py" ), "w" ).write( "x = 1\n" ); g( "add", "-A" ); g( "commit", "-q", "-m", "c" )
+tree = os.path.join( work, "tree's" ); os.makedirs( tree )
+ext = getattr( rp, "extract", None )
+r1 = ext( repo, g( "rev-parse", "HEAD" ), tree ) if ext else "no extract()"
+os.makedirs( os.path.join( work, "t2" ) )
+r2 = ext( repo, "0" * 40, os.path.join( work, "t2" ) ) if ext else None
+say( "H5", r1 is None and os.path.isfile( os.path.join( tree, "x.py" ) ) and r2 is not None and "git archive rc=" in r2,
+     "quoted paths: %r; bad commit: %r" % ( r1, r2 ) )
+arm = lambda c, rc=0: { "complete": c, "est": 100, "fv": None, "gold_file_whole": False, "rc": rc, "bytes": 1 }
+recs = [ { "id": "partial", "gold": 2, "gold_located": 1, "off6000": arm( 1 ), "on6000": arm( 1 ) },
+         { "id": "full", "gold": 1, "gold_located": 1, "off6000": arm( 0 ), "on6000": arm( 1 ) },
+         { "id": "failed", "gold": 1, "gold_located": 1, "off6000": arm( 1, rc=1 ), "on6000": arm( 1 ) } ]
+jl = os.path.join( work, "s.jsonl" )
+open( jl, "w" ).write( "".join( json.dumps( r ) + "\n" for r in recs ) )
+out = subprocess.run( [ sys.executable, os.path.join( bench, "summarize.py" ), jl ], capture_output=True, text=True ).stdout
+say( "H6", "| 6000 | off | 0/1 (0.0%)" in out and "| 6000 | on | 1/1 (100.0%)" in out and ", 1 errored," in out,
+     "summary %r" % out[:300] )
+PY
+[ -s "$TMP/h.txt" ] || { echo "  FAIL  (H) harness checks did not run: $( tail -c 300 "$TMP/h.err" )"; rc=1; }
+while read -r tag verdict detail; do
+    if [ "$verdict" = ok ]; then echo "  PASS  (H) $tag"; else echo "  FAIL  (H) $tag: $( printf '%s' "$detail" | head -c 400 )"; rc=1; fi
+done <"$TMP/h.txt"
+[ "$( grep -c ' ok ' "$TMP/h.txt" )" -eq 7 ] || { echo "  FAIL  (H) expected 7 ok lines"; rc=1; }
 [ $rc -eq 0 ] && echo "packfileviewcheck: PASS" || echo "packfileviewcheck: FAIL"
 exit $rc
