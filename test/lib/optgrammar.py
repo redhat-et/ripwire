@@ -18,6 +18,7 @@ usage as a module:   sys.path.insert( 0, "<repo>/test/lib" ); import optgrammar
                      defs = optgrammar.build_defines( bin )          # {"RIPWIRE_HAVE_SYSTEMVERILOG"} or set()
                      text = optgrammar.active_source( raw, defs )
 usage as a script:   optgrammar.py defines BIN                       # one macro per line
+                     optgrammar.py svoffset QUALITY_H                # kSvIdentityOffset (base + rev * stride)
                      optgrammar.py grammars BIN                      # one optional grammar name per line
                      optgrammar.py source BIN FILE                   # FILE as BIN was compiled (stdout)
 """
@@ -76,12 +77,31 @@ def active_source( text, defines ):
     return "".join( out )
 
 
+_SVCONST = re.compile( r'^inline constexpr std::uint32_t (kSvIdentityBase|kSvIdentityStride|kSvExtractionRev)\s*=\s*(\d+);', re.M )
+
+
+def sv_identity_offset( quality_text ):
+    """quality.h's kSvIdentityOffset = kSvIdentityBase + kSvExtractionRev * kSvIdentityStride (the ON build's identity is
+    kParserVer plus it). None when any of the three is missing."""
+    c = { k: int( v ) for k, v in _SVCONST.findall( quality_text ) }
+    if len( c ) != 3:
+        return None
+    return c[ "kSvIdentityBase" ] + c[ "kSvExtractionRev" ] * c[ "kSvIdentityStride" ]
+
+
 def _main( argv ):
     if len( argv ) >= 3 and argv[ 1 ] == "defines":
         print( "\n".join( sorted( build_defines( argv[ 2 ] ) ) ) )
         return 0
     if len( argv ) >= 3 and argv[ 1 ] == "grammars":
         print( "\n".join( optional_grammars( argv[ 2 ] ) ) )
+        return 0
+    if len( argv ) >= 3 and argv[ 1 ] == "svoffset":
+        with open( argv[ 2 ], encoding="utf-8" ) as f:
+            off = sv_identity_offset( f.read() )
+        if off is None:
+            return 1
+        print( off )
         return 0
     if len( argv ) >= 4 and argv[ 1 ] == "source":
         with open( argv[ 3 ], encoding="utf-8" ) as f:

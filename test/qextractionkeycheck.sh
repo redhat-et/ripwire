@@ -147,9 +147,16 @@ else
     # kBuildParserVerMirror; a default build writes ingest_cache.h's kParserVer.
     EXP_PARSER="$ING_PARSER"
     if "$BIN" --version 2>/dev/null | grep -q 'grammars+='; then
-        EXP_PARSER="$( sed -n 's/^inline constexpr std::uint32_t kBuildParserVerMirror = \([0-9][0-9]*\);.*/\1/p' "$QSRC" | head -1 )"
-        [ -n "$EXP_PARSER" ] && [ "$EXP_PARSER" != "$ING_PARSER" ] \
-            || no "optional-grammar build, but quality.h names no numeric kBuildParserVerMirror distinct from kParserVer ($ING_PARSER)"
+        # DERIVED, not pinned (CodeRabbit 4990586379): kIngestParserVerMirror + kSvIdentityOffset, so it moves with kParserVer.
+        SV_OFFSET="$( python3 -I "$ROOT/test/lib/optgrammar.py" svoffset "$QSRC" )"
+        EXP_PARSER=""
+        if grep -q '^inline constexpr std::uint32_t kBuildParserVerMirror = kIngestParserVerMirror + kSvIdentityOffset;' "$QSRC" \
+           && [ -n "$SV_OFFSET" ] && [ "$ING_PARSER" -lt "$SV_OFFSET" ]; then
+            EXP_PARSER=$(( ING_PARSER + SV_OFFSET ))
+            ok "(c1) an optional-grammar build's kBuildParserVerMirror is kIngestParserVerMirror + kSvIdentityOffset ($ING_PARSER + $SV_OFFSET = $EXP_PARSER)"
+        else
+            no "optional-grammar build, but quality.h's kBuildParserVerMirror is not kIngestParserVerMirror + kSvIdentityOffset (offset '${SV_OFFSET:-none}') — a pinned ON identity outlives a kParserVer bump"
+        fi
     fi
     { [ "$B_CACHE" = "$ING_CACHE" ] && [ "$B_PARSER" = "$EXP_PARSER" ]; } \
         && ok "qsnap blob header carries the live extraction identity (scheme=$B_SCHEME cacheVer=$B_CACHE parserVer=$B_PARSER)" \

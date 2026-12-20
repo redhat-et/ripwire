@@ -107,14 +107,24 @@ fi
 SRC_CACHEVER="$( grep -o 'kCacheVersion *= *[0-9]*' "$CACHE_SRC" | head -1 | grep -o '[0-9]*$' )"
 SRC_PARSERVER="$( grep -o 'kParserVer *= *[0-9]*' "$CACHE_SRC" | head -1 | grep -o '[0-9]*$' )"
 # The BUILD's extraction identity: kBuildParserVer, read as BIN was compiled (test/lib/optgrammar.py). It is kParserVer
-# itself in a default build and its own number in one with an optional grammar (-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON).
+# itself in a default build. In one with an optional grammar (-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON) it must be DERIVED from
+# kParserVer (kParserVer + quality::kSvIdentityOffset), so a common extraction bump on main moves it too: a pinned literal
+# (round 1's 438) let an ON binary at kParserVer 437 accept a blob an ON binary at 436 wrote (CodeRabbit 4990586379).
 SRC_KPARSERVER="$SRC_PARSERVER"
-BUILDVER_LINE="$( python3 -I "$ROOT/test/lib/optgrammar.py" source "$BIN" "$CACHE_SRC" | grep -o 'kBuildParserVer = [A-Za-z0-9]*;' | head -1 )"
+BUILDVER_LINE="$( python3 -I "$ROOT/test/lib/optgrammar.py" source "$BIN" "$CACHE_SRC" | grep -o 'kBuildParserVer = [^;]*;' | head -1 )"
 case "$BUILDVER_LINE" in
     'kBuildParserVer = kParserVer;') ;;
-    'kBuildParserVer = '[0-9]*';')   SRC_PARSERVER="$( printf '%s' "$BUILDVER_LINE" | grep -o '[0-9][0-9]*' )"
-                                     [ "$SRC_PARSERVER" != "$SRC_KPARSERVER" ] \
-                                         || no "(B) this build's kBuildParserVer ($SRC_PARSERVER) does not differ from kParserVer — its blobs collide with a default build's" ;;
+    'kBuildParserVer = kParserVer + quality::kSvIdentityOffset;')
+        SV_OFFSET="$( python3 -I "$ROOT/test/lib/optgrammar.py" svoffset "$ROOT/src/quality.h" )"
+        if [ -n "$SV_OFFSET" ] && [ "$SV_OFFSET" -gt 0 ] && [ -n "$SRC_KPARSERVER" ] && [ "$SRC_KPARSERVER" -lt "$SV_OFFSET" ]; then
+            SRC_PARSERVER=$(( SRC_KPARSERVER + SV_OFFSET ))
+            ok "(B0) this build's kBuildParserVer is DERIVED from kParserVer: $SRC_KPARSERVER + kSvIdentityOffset $SV_OFFSET = $SRC_PARSERVER (moves with every kParserVer bump, never meets a default identity)"
+        else
+            no "(B0) could not read quality.h's kSvIdentityOffset (got '${SV_OFFSET:-nothing}') above kParserVer ($SRC_KPARSERVER)"; SRC_PARSERVER=""
+        fi ;;
+    'kBuildParserVer = '[0-9]*';')
+        no "(B0) this build's kBuildParserVer is a pinned literal ($BUILDVER_LINE): it does not move when kParserVer does, so an ON cache outlives a common extraction change"
+        SRC_PARSERVER="$( printf '%s' "$BUILDVER_LINE" | grep -o '[0-9][0-9]*' )" ;;
     *) no "(B) could not read this build's kBuildParserVer from src/ingest_cache.h (got '${BUILDVER_LINE:-nothing}')"; SRC_PARSERVER="" ;;
 esac
 # kArtifactArch = (big-endian ? 1 : 0) | (sizeof(void*) << 1) — computed the same way the header does.

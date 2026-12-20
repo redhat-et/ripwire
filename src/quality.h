@@ -4410,9 +4410,18 @@ constexpr std::uint32_t kIngestParserVerMirror    = 438;  // MUST equal ingest.c
                                                           // caught it post-merge (fixed on main; W2b hit the same drift in its
                                                           // worktree independently). Mirror in the SAME diff, every time.
 // The extraction identity THIS build writes and accepts (ingest_cache.h kBuildParserVer, which static_asserts the two equal):
-// the mirror above in a default build, 438 in one with the optional SystemVerilog grammar (RIPWIRE_HAVE_SYSTEMVERILOG).
+// the mirror above in a default build; in one with the optional SystemVerilog grammar (RIPWIRE_HAVE_SYSTEMVERILOG) the mirror
+// plus kSvIdentityOffset, so it moves with every kParserVer bump (CodeRabbit 4990586379). A default identity stays below
+// kSvIdentityStride and an ON one is kSvIdentityBase + kSvExtractionRev * kSvIdentityStride + kParserVer, so the two never
+// meet and the pair (rev, kParserVer) is one-to-one. Bump kSvExtractionRev on an extraction change only the ON build sees.
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
-inline constexpr std::uint32_t kBuildParserVerMirror = 438;
+inline constexpr std::uint32_t kSvIdentityBase   = 50000;
+inline constexpr std::uint32_t kSvIdentityStride = 5000;
+inline constexpr std::uint32_t kSvExtractionRev  = 0;   // bump on an ON-only extraction change (round 1 used a fixed 438)
+inline constexpr std::uint32_t kSvIdentityOffset = kSvIdentityBase + kSvExtractionRev * kSvIdentityStride;
+static_assert( kIngestParserVerMirror < kSvIdentityStride && kSvIdentityOffset + kSvIdentityStride <= 100000,
+               "the SystemVerilog identity range must stay above every default kParserVer and below 100000" );
+inline constexpr std::uint32_t kBuildParserVerMirror = kIngestParserVerMirror + kSvIdentityOffset;
 #else
 inline constexpr std::uint32_t kBuildParserVerMirror = kIngestParserVerMirror;
 #endif

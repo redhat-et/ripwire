@@ -2208,12 +2208,15 @@ static_assert( quality::kIngestParserVerMirror == kParserVer && quality::kIngest
 // THE EXTRACTION IDENTITY THIS BUILD WRITES AND ACCEPTS. kParserVer in a default build. A build with the optional
 // SystemVerilog grammar (-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON) extracts a different SET from the same tree (.sv/.svh/.v/.vh
 // become indexed files with symbols), so its whole-tree blobs (the root-keyed auto-cache, qheadsnap, qsnap/qbody) must never
-// be served to a default build or the reverse, and both builds share one source identity. It takes its own number, 438 (rich 439 unused; 436/437 are #1068's):
-// above every default value so far, and the static_assert below makes a default kParserVer that reaches it a build error in
-// the ON configuration (CI builds one), so the two never collide. Re-bump it above kParserVer when that happens.
+// be served to a default build or the reverse, and both builds share one source identity. Its identity is DERIVED,
+// kParserVer + quality::kSvIdentityOffset, so every common extraction bump on main moves it too (CodeRabbit 4990586379:
+// a fixed 438 let an ON binary at kParserVer 437 read a blob an ON binary at 436 wrote). quality.h keeps the two ranges
+// apart (a default identity is below kSvIdentityStride, an ON one at kSvIdentityBase or above) and holds kSvExtractionRev,
+// the counter an extraction change only the ON build sees bumps. Both stay below 100000, so the warm-snapshot options key
+// (ingest.cpp, kCacheVersion * 100000 + kBuildParserVer) stays one-to-one.
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
-inline constexpr std::uint32_t kBuildParserVer = 438;
-static_assert( kBuildParserVer > kParserVer, "the SystemVerilog build's extraction identity must stay above kParserVer: re-bump kBuildParserVer" );
+inline constexpr std::uint32_t kBuildParserVer = kParserVer + quality::kSvIdentityOffset;
+static_assert( kParserVer < quality::kSvIdentityStride, "kParserVer reached the SystemVerilog identity stride: raise quality.h's kSvIdentityStride" );
 #else
 inline constexpr std::uint32_t kBuildParserVer = kParserVer;
 #endif
