@@ -1990,8 +1990,10 @@ std::optional<int> runMaintenanceViews( const MainDispatch& d )
         {
             constexpr const char* kHotspotsExtentSuspectLegend =
                 "<!-- extent_suspect_syms=K on a row = K of the file's functions failed an extent/scope containment check (the map,"
-                " the bundles and the skipped verb mark each one, reasons and all) and are LEFT OUT of that row's ccx=, score= and top=,"
-                " so its ccx= is a FLOOR of the file's true sum rather than a total. unranked_extent_suspect= counts files with commits"
+                " the bundles and the skipped verb mark each one, reasons and all) and are LEFT OUT of that row's ccx=, score=, top=,"
+                " top_ccx=, fn_loc= and over_bar=, so its ccx=, fn_loc= and over_bar= are FLOORS of the file's true values rather than"
+                " totals (top_ccx= a floor of its max), and an absent over_bar= on such a row means none among the trusted functions,"
+                " not none in the file. unranked_extent_suspect= counts files with commits"
                 " whose every scorable function was left out that way (or whose trusted remainder scores 0), so ranked= +"
                 " unranked_no_churn= + unranked_no_complexity= + unranked_extent_suspect= = files= exactly. Absent = nothing excluded. -->";
             rw::emitRaw( stdout, kHotspotsExtentSuspectLegend );
