@@ -9,14 +9,20 @@
 //   * WHERE. Only a transport that holds a session (stdio: McpDispatchPolicy::legendSession is set; an HTTP request holds none),
 //     only on the ranking verbs (kDedupVerbs) — never on fetch_body/expand-style reads, which an agent calls exactly when it
 //     wants the text again. The CLI never passes through here: its output is unchanged.
-//   * WHAT. A top-level <b …><![CDATA[body]]>…</b> (a served body and its <calls>) or <fv …>…</fv> (pack-task's file view,
-//     packescalate.h). Rows inside a CDATA (for's row lines, batch sub-answers) are text, not bodies, and are never touched.
-//   * KEY. FNV-1a 64 over the element name, p=, n= and the body's own bytes (for <b>, its CDATA chain; for <fv>, its whole
-//     content). An edit to the body, a different truncation, or a different view is a different key, so it is served in full.
-//   * NOTE. The element keeps its open-tag attributes (location: p= l= n=), self-closes, and gains rep="K" (the times this
-//     session already received it in full), rank="R" (its place among this answer's bodies, 1 = first) and, where the tag had
-//     none, next="--expand=p:l:n" (the call that re-serves it). K counts FULL deliveries only (a note is not one), so the
-//     result is a pure function of the session's call sequence.
+//   * WHAT. A top-level <b …><![CDATA[body]]>…</b> (a served body and its <calls>). Rows inside a CDATA (for's row lines, batch
+//     sub-answers) are text, not bodies, and are never touched. A pack-task file view <fv …>…</fv> (packescalate.h) counts as a
+//     body for rank= but is always served whole: no verb re-serves a file view, so its note would have no next= to honour (and its
+//     inner <b lines=> runs are skipped with it, never noted one by one).
+//   * KEY. FNV-1a 64 over the element name, p=, n= and the element's whole content: the body's CDATA chain AND its children (the
+//     <calls> callee signatures, its notes). An edit to the body, a changed callee signature, a different truncation or a
+//     different cut of its calls is a different key, so it is served in full.
+//   * NOTE. The element keeps its open-tag attributes (location: p= l= n=, a cut's truncated= lines=), self-closes, and gains
+//     rep="K" (the times this session already received it in full), rank="R" (its place among this answer's bodies, 1 = first)
+//     and next= the call that re-serves THE DELIVERED TEXT: --expand=p:l:n, or --expand=p:l:n:lo-hi for a body cut to lines=lo-hi/T
+//     (a cut's own next= asks for the lines it did NOT serve, so it is replaced, never reused). The selector is built from the
+//     decoded p= and n= and shell-quoted (nextFlag), as every next= is. A body with no such command (no p= or n=, or a cut without
+//     lines=) is served whole. K counts FULL deliveries only (a note is not one), so the result is a pure function of the session's
+//     call sequence.
 //   * WHEN. A body is recorded in every answer of a dedup verb; it is REPLACED only in an answer that takes the session's ref
 //     posture (legendRefPosture): the caller who asks for an inline legend ("compact"/"full") asks for a self-contained answer.
 //     And never in an IDENTICAL REPEAT — the same verb with byte-identical arguments as an earlier call of this session: an
@@ -28,6 +34,9 @@
 //   * OFF. RIPWIRE_MCP_BODY_DEDUP=0 in the server's environment serves every body whole.
 #include "answergrade.h"     // findOutsideCdata — the one "find past every CDATA body" scan
 #include "compactlegend.h"   // printedAttrOf — the one ` name="…"` reader
+#include "forbudgetfit.h"    // budgetfit_detail::withoutAttr — an open tag less one attribute
+#include "forfilesyms.h"     // filesyms_detail::unescapeXmlAttr — an attribute's value as the answer escaped it, decoded
+#include "nextverb.h"        // nextFlag / nextAttrXml — the one shell-quoted, attribute-escaped next=
 #include "infra/envnumber.h"
 #include "infra/hashutil.h"
 #include "infra/sortutil.h"
@@ -52,7 +61,8 @@ inline constexpr std::string_view kDedupVerbs[] = { "for", "pack_task", "explore
 
 inline constexpr std::string_view kRepeatReading =
     "<!-- rep=K: this body went out in full K times earlier in this MCP session; its text and calls are omitted here (p= l= n= "
-    "locate it); rank=R: its place among this answer's bodies; next= re-serves it. A changed body is served in full again. -->";
+    "locate it); rank=R: its place among this answer's bodies; next= re-serves the text it stands for. A changed body or calls "
+    "list is served in full again. -->";
 
 struct BodySeen
 {
@@ -169,10 +179,9 @@ inline std::optional<BodyElem> bodyAt( std::string_view doc, std::size_t p, std:
     {
         return std::nullopt;
     }
-    // the delivery's identity: the element name, p=, n= and the body's own bytes
+    // the delivery's identity: the element name, p=, n= and its whole content (a <b>'s body AND its <calls>/notes children)
     const std::string_view open = doc.substr( p, openEnd - p );
-    return BodyElem{ p, openEnd, c + close.size(), tag,
-                     fieldsKey( { tag, rw::printedAttrOf( open, "p" ), rw::printedAttrOf( open, "n" ), inner.substr( 0, chain ) } ) };
+    return BodyElem{ p, openEnd, c + close.size(), tag, fieldsKey( { tag, rw::printedAttrOf( open, "p" ), rw::printedAttrOf( open, "n" ), inner } ) };
 }
 
 // The next top-level body element at or after `from`: a <b> whose content opens with its CDATA, or an <fv>.
@@ -189,23 +198,51 @@ inline bool nextBody( std::string_view doc, std::size_t from, BodyElem& out )
     return false;
 }
 
-// The note an element becomes: its open tag's attributes, rep= rank= and (unless it had one) next=, self-closed.
-inline std::string repeatNote( std::string_view doc, const BodyElem& e, std::uint32_t times, std::uint32_t rank )
+// The `lo-hi` of a cut body's lines="lo-hi/T" (the def-relative lines it served), or empty when the attribute is not that shape.
+inline std::string_view servedLineRange( std::string_view open ) noexcept
 {
-    const std::string_view open = doc.substr( e.begin, e.openEnd - e.begin );
-    std::string            note( open );
-    note += " rep=\"" + std::to_string( times ) + "\" rank=\"" + std::to_string( rank ) + "\"";
-    if( rw::printedAttrOf( open, "next" ).empty() )
+    const std::string_view lines = rw::printedAttrOf( open, "lines" );
+    const std::size_t      slash = lines.find( '/' );
+    const std::string_view range = lines.substr( 0, slash );
+    const std::size_t      dash  = range.find( '-' );
+    const auto digits = []( std::string_view t ) { return !t.empty() && std::ranges::all_of( t, []( char c ) { return c >= '0' && c <= '9'; } ); };
+    return slash != std::string_view::npos && dash != std::string_view::npos && digits( range.substr( 0, dash ) ) && digits( range.substr( dash + 1 ) )
+         ? range : std::string_view();
+}
+
+// The call that re-serves exactly what the element delivered, shell-quoted and attribute-escaped (` next="…"`), or empty when
+// there is none: --expand resolves p:l:n (l= optional), and a cut body (it carried next= for the rest) is replayed by its own
+// lines= range. A file view is never a symbol selector.
+inline std::string replayAttr( std::string_view open, std::string_view tag )
+{
+    const std::string_view p     = rw::printedAttrOf( open, "p" );
+    const std::string_view n     = rw::printedAttrOf( open, "n" );
+    const std::string_view l     = rw::printedAttrOf( open, "l" );
+    const std::string_view range = servedLineRange( open );
+    const bool             cut   = !rw::printedAttrOf( open, "next" ).empty();
+    if( tag != "b" || p.empty() || n.empty() || ( cut && range.empty() ) )
     {
-        const std::string_view n = rw::printedAttrOf( open, "n" );
-        const std::string_view l = rw::printedAttrOf( open, "l" );
-        note += " next=\"--expand=" + std::string( rw::printedAttrOf( open, "p" ) );
-        note += l.empty() ? std::string() : ":" + std::string( l );
-        note += n.empty() ? std::string() : ":" + std::string( n );
-        note += "\"";
+        return {};
     }
-    note += "/>";
-    return note;
+    std::string sel = rw::filesyms_detail::unescapeXmlAttr( p );
+    sel += l.empty() ? std::string() : ":" + std::string( l );
+    sel += ":" + rw::filesyms_detail::unescapeXmlAttr( n );
+    sel += cut ? ":" + std::string( range ) : std::string();
+    return nextAttrXml( nextFlag( "--expand=", sel ) );
+}
+
+// The note an element becomes: its open tag's attributes (less a cut's continuation next=), rep= rank= and the replay next=,
+// self-closed; nullopt when nothing re-serves it (it is then served whole).
+inline std::optional<std::string> repeatNote( std::string_view doc, const BodyElem& e, std::uint32_t times, std::uint32_t rank )
+{
+    const std::string_view open   = doc.substr( e.begin, e.openEnd - e.begin );
+    const std::string      replay = replayAttr( open, e.tag );
+    if( replay.empty() )
+    {
+        return std::nullopt;
+    }
+    // a cut's own next= (its continuation) gives way to the replay
+    return rw::budgetfit_detail::withoutAttr( open, "next" ) + " rep=\"" + std::to_string( times ) + "\" rank=\"" + std::to_string( rank ) + "\"" + replay + "/>";
 }
 
 // Where the session-once reading goes: before the ref posture's trailing <about>, else before the root's close.
@@ -248,13 +285,14 @@ inline std::size_t dedupBodies( std::string& doc, bool refPosture, std::uint64_t
             session.seen.insert( it, BodySeen{ e.key, 1 } );
             continue;
         }
-        if( !replace )
+        const std::optional<std::string> note = replace ? detail::repeatNote( doc, e, it->times, rank ) : std::nullopt;
+        if( !note.has_value() )
         {
             ++it->times;   // served in full again: one more full delivery
             continue;
         }
         out.append( doc, copied, e.begin - copied );
-        out += detail::repeatNote( doc, e, it->times, rank );
+        out += *note;
         copied = e.end;
         ++notes;
     }
