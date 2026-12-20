@@ -70,7 +70,13 @@ fi
 # testing an installed binary, configure the source tree in scratch space to obtain its query model.
 generatedDir="$( dirname "$BIN" )/generated"
 if [ ! -f "$generatedDir/embedded_queries.h" ]; then
-    if cmake -S "$ROOT" -B "$TMP/query-model" -DFETCHCONTENT_FULLY_DISCONNECTED=ON >"$TMP/configure.log" 2>&1; then
+    # Configure the scratch model the way BIN was built: each optional grammar it names on --version (test/lib/optgrammar.py)
+    # becomes -DRIPWIRE_GRAMMAR_<NAME>=ON, or an installed ON binary is checked against a default model (CodeRabbit 4990586382).
+    grammarOpts=()
+    while IFS= read -r g; do
+        [ -n "$g" ] && grammarOpts+=( "-DRIPWIRE_GRAMMAR_$( printf '%s' "$g" | tr '[:lower:]' '[:upper:]' )=ON" )
+    done < <( python3 -I "$ROOT/test/lib/optgrammar.py" grammars "$BIN" )
+    if cmake -S "$ROOT" -B "$TMP/query-model" -DFETCHCONTENT_FULLY_DISCONNECTED=ON ${grammarOpts[@]+"${grammarOpts[@]}"} >"$TMP/configure.log" 2>&1; then
         generatedDir="$TMP/query-model/generated"
     else
         no "could not configure the embedded-query model"
