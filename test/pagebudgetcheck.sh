@@ -43,6 +43,12 @@ export RIPWIRE_CLASS_BUDGET=0   # CLASS-BUDGET off: this gate pins SIZE-PAGE's o
 # pins SIZE-PAGE's cut, so it reads the undecorated pages, as forpagescheck and bodyeditcheck (E6) do; (A) holds the decorated
 # default to "ranges only: no row moves, every byte under budget_bytes=".
 export RIPWIRE_READ_NARROW_A=0
+# QSUBJECT off (2026-12-20, #1072's CI): the report-only subject= root attributes go on page 1 only while they still fit under the
+# page's own cap (verbs_for.h forSubjectInto), and the off page has no cap, so it always carries them. On this repo q2's capped page 1
+# came within 4 B of its budget_bytes= and served without subject="est_tokens" (20 B) — no row moved — and (I) read that as a lost
+# item. This gate pins SIZE-PAGE's cut, so it reads pages without that decoration, as it does READ-NARROW-A's and CLASS-BUDGET's;
+# test/questionsubjectcheck.sh pins subject= itself.
+export RIPWIRE_QSUBJECT=0
 cd "$ROOT" || exit 2
 QS=( "how does the answer-first page cut decide where page 1 ends and what the legend says about it"
      "where is the question-sites block appended and how many bytes may it hold"
