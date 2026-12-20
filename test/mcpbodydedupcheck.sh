@@ -15,6 +15,13 @@
 #       routes that do inline one.)
 #   (I) The CLI is unchanged: two --pack-task runs are byte-identical and carry no rep=.
 #   (J) Every answer is well-formed XML.
+#   (L) CHILD CONTEXT (CodeRabbit #1072): a callee's signature edited between two calls, the caller's body unchanged — the caller
+#       is served in full again (its <calls> row changed); the unedited control sequence notes it.
+#   (M) A CUT BODY (CodeRabbit #1072): a body capped to lines="1-120/T" and noted later carries next= the DELIVERED range
+#       (…:1-120), not the cut's continuation (…:121-T); pasting it serves exactly the text the note stands for.
+#   (N) QUOTED (CodeRabbit #1072): in a path with a space, every note's next= shell-splits into ONE argument, and pasting it
+#       (decoded from XML, split by shlex) runs and serves a body.
+#   (O) A FILE VIEW (CodeRabbit #1072): no verb re-serves an <fv>, so a session's repeat of one is served whole, never noted.
 #
 # Usage:  bash test/mcpbodydedupcheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/mcpbodydedupcheck.sh
 set -u
@@ -28,7 +35,7 @@ TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 unset RIPWIRE_MCP_BODY_DEDUP RIPWIRE_PACK_FILE_VIEW
 
 python3 - "$BIN" "$TMP" <<'PY'
-import json, os, re, subprocess, sys, time
+import html, json, os, re, shlex, subprocess, sys, time
 import xml.dom.minidom as md
 BIN, T = sys.argv[1], sys.argv[2]
 fail = 0
@@ -125,7 +132,96 @@ cli = lambda: subprocess.run( [ BIN, ".", "--pack-task=" + TASK ], capture_outpu
 c1, c2 = cli(), cli()
 ok( c1 == c2 and "rep=" not in c1 and FULL.search( c1 ), "(I) the CLI is unchanged: deterministic, full body, no rep=" )
 
-allans = s1 + s3 + s4 + s5
+# (L) the caller's body is unchanged; only its callee's signature line moves
+FXL = f"{T}/fxl"
+w( f"{FXL}/src/my loader.py", '''def read_widget_file(path):
+    """Read the raw widget settings file."""
+    return open(path).read()
+
+
+def load_widget_settings(path):
+    """Load the widget settings from the settings file."""
+    text = read_widget_file(path)
+    return text.strip()
+''' )
+w( f"{FXL}/src/pages.py", 'def render_page(title):\n    return "<h1>" + title + "</h1>"\n' )
+lsrc = f"{FXL}/src/my loader.py"
+lorig = open( lsrc ).read()
+def sig_edit():
+    time.sleep( 1.1 )
+    open( lsrc, "w" ).write( lorig.replace( "def read_widget_file(path):", "def read_widget_file(path, encoding=\"utf-8\"):" ) )
+LFULL = re.compile( r'<b [^>]*n="load_widget_settings"[^>]*><!\[CDATA\[' )
+LNOTE = re.compile( r'<b [^>]*n="load_widget_settings"[^>]*rep="\d+"' )
+lcalls = [ ( "pack_task", { "task": "load widget settings", "path": FXL } ), ( "pack_task", { "task": "load the widget settings file", "path": FXL } ) ]
+sl0 = session( lcalls )
+sl1 = session( lcalls, edit_before={ 1: sig_edit } )
+open( lsrc, "w" ).write( lorig )
+ok( LFULL.search( sl0[0] ) and "<calls" in sl0[0] and LNOTE.search( sl0[1] ), "(L) premise: unedited, the caller (with its <calls>) is noted on the second call" )
+ok( LFULL.search( sl1[1] ) and not LNOTE.search( sl1[1] ) and 'encoding=' in sl1[1], "(L) a callee's signature edited, the caller's body not: served in full with the new <calls> row" )
+
+# (M)(N) a body capped at 120 lines, in a path with a space
+FXM = f"{T}/fxm"
+weights = "\n".join( f"    total += widget_weight(cfg, {i})" for i in range( 160 ) )
+w( f"{FXM}/src/my widgets.py", f'''import json
+
+
+def widget_weight(cfg, i):
+    """Weight of one widget in the config."""
+    return cfg.get(str(i), 0)
+
+
+def parse_widget_config(path):
+    """Parse the widget config file and return the widget settings."""
+    cfg = json.load(open(path))
+    total = 0
+{weights}
+    return total
+''' )
+w( f"{FXM}/src/pages.py", 'def render_page(title):\n    return "<h1>" + title + "</h1>"\n' )
+mcalls = [ ( "pack_task", { "task": TASK, "path": FXM } ), ( "pack_task", { "task": "parse the widget config file", "path": FXM } ) ]
+sm = session( mcalls )
+CUT = re.compile( r'<b [^>]*n="parse_widget_config"[^>]*lines="1-(\d+)/(\d+)"[^>]*><!\[CDATA\[(.*?)\]\]>', re.S )
+cut = CUT.search( sm[0] )
+mnote = re.search( r'<b [^>]*n="parse_widget_config"[^>]*rep="\d+"[^>]*/>', sm[1] )
+ok( cut is not None and mnote is not None, "(M) premise: a capped body (lines=\"1-N/T\") is served, then noted" )
+# every note's next=, wherever it sits in the tag, decoded from XML
+nexts = lambda doc: [ html.unescape( n.group( 1 ) ) for t in re.findall( r'<b [^>]*rep="\d+"[^>]*/>', doc ) for n in [ re.search( r' next="([^"]*)"', t ) ] if n ]
+def replay( nxt, root ):
+    argv = shlex.split( nxt )
+    r = subprocess.run( [ BIN, "." ] + argv, capture_output=True, text=True, cwd=root )
+    m = re.search( r'<(?:b|src) [^>]*><!\[CDATA\[(.*?)\]\]>', r.stdout, re.S )   # --expand may answer a small file whole, as <src>
+    return argv, r.returncode, ( m.group( 1 ) if m else None )
+if cut and mnote:
+    mn = nexts( mnote.group( 0 ) )
+    ok( len( mn ) == 1 and mn[0].endswith( f":1-{cut.group( 1 )}'" ) and f":{int( cut.group( 1 ) ) + 1}-" not in mn[0],
+        f"(M) the note's next= asks for the delivered lines 1-{cut.group( 1 )}, not the continuation ({mn[0] if mn else 'none'})" )
+    if mn:
+        argv, rc, text = replay( mn[0], FXM )
+        ok( rc == 0 and text == cut.group( 3 ), "(M) pasting it serves exactly the text the note stands for" )
+notes_n = [ ( n, FXM ) for n in nexts( sm[1] ) ] + [ ( n, FXL ) for n in nexts( sl0[1] ) ]   # a cut body and a whole one
+splits = [ ( n, replay( n, root ) ) for n, root in notes_n ]
+ok( notes_n and all( len( a ) == 1 and rc == 0 and text for _, ( a, rc, text ) in splits ),
+    f"(N) every note's next= in a spaced path is ONE shell argument that runs and serves a body ({len( notes_n )} notes)" )
+pn = nexts( s1[1] )
+ok( pn and all( replay( n, FX )[1] == 0 for n in pn ), "(N) and the plain-path note of (B) pastes and runs too" )
+
+# (O) a file view: three task functions in one file make the head concentrate there
+FXO = f"{T}/fxo"
+w( f"{FXO}/src/widgets.py", open( f"{FX}/src/widgets.py" ).read() + '''
+
+def load_widget_config(path):
+    """Load the widget config: parse it, then validate it."""
+    return validate_widget_config(parse_widget_config(path))
+''' )
+w( f"{FXO}/src/pages.py", 'def render_page(title):\n    return "<h1>" + title + "</h1>"\n' )
+so = session( [ ( "pack_task", { "task": "parse validate load widget config", "path": FXO } ),
+                ( "pack_task", { "task": "load validate parse the widget config file", "path": FXO } ),
+                ( "pack_task", { "task": "widget config load validate parse", "path": FXO } ) ] )
+FV = re.compile( r'<fv p="[^"]*"[^>]*>.*?</fv>', re.S )
+ok( FV.search( so[0] ) and all( FV.search( a ) and not re.search( r'<fv [^>]*rep=', a ) for a in so[1:] ),
+    "(O) a file view repeated in a different call is served whole (no verb re-serves it), never noted" )
+
+allans = s1 + s3 + s4 + s5 + sl0 + sl1 + sm + so
 ok( all( wf( a ) for a in allans ), f"(J) every one of {len( allans )} answers is well-formed XML" )
 sys.exit( fail )
 PY

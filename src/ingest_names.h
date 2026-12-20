@@ -682,9 +682,9 @@ inline std::string qualifierOfDefinition( TSNode nameNode, std::string_view src 
 //
 // `ts_node_parent( nameNode )` reaches that OUTERMOST node directly for a CALL (queries/cpp/tags.scm's call
 // pattern captures @name at the call's own `function:` field, one hop from the outermost identifier — see
-// its "QUALIFIED CALLS AT ANY DEPTH" comment). It does NOT for a 3+-segment OUT-OF-LINE DEFINITION: ingest.cpp
+// its "QUALIFIED CALLS AT ANY DEPTH" comment). It does NOT for a 3+-segment OUT-OF-LINE DEFINITION: ingest_names.h
 // re-seats a definition's @name to the INNERMOST link of the chain (queries/cpp/tags.scm's own comment on the
-// method pattern: "ingest.cpp descends it to the innermost name:" — cppDefNameReseat), so `std::detail::f`'s
+// method pattern: "ingest_names.h descends it to the innermost name:" — cppDefNameReseat), so `std::detail::f`'s
 // nameNode there is `f` and its immediate parent is only the INNER `detail::f` node, not the outer
 // `std::detail::f` one. Found by review (redhat-et/ripwire #150, adversarial pass 2026-09-23): the prior
 // version of this function trusted `ts_node_parent` alone and read "detail" as the root, wrongly refusing a

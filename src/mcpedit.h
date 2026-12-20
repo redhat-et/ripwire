@@ -717,7 +717,7 @@ namespace mcpedit
         EditLock& operator=( const EditLock& ) = delete;
     };
 
-    // atomic write: bytes → "<path>.<pid>.tmp" → rename over `path` (the saveCache pattern from ingest.cpp).
+    // atomic write: bytes → "<path>.<pid>.tmp" → rename over `path` (the saveCache pattern from ingest_cache.h).
     // rename(2) is atomic, so a reader never sees a torn file and a crash mid-write leaves the original intact.
     // Returns false on any open/write/rename failure (the temp is cleaned up) — caller keeps the file as-is.
     //

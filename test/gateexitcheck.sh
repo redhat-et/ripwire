@@ -333,7 +333,6 @@ FAILFAST = {
     "isolateprovenancecheck.sh":( "verdict is a TRAILING python3 heredoc; its rc IS the script's",       1 ),
     "lintprecisioncheck.sh":    ( "verdict is a TRAILING python3 heredoc; its rc IS the script's",       1 ),
     "mcpbodydedupcheck.sh":     ( "python3 heredoc accumulates fail and sys.exit(fail); its rc captured into `rc` and re-exited; FORCED on the pre-R12 binary 0f079ba0e (arms B/C/H fail), rc read, not inferred", 1 ),
-    "packfileviewcheck.sh":     ( "python3 heredoc accumulates fail and sys.exit(fail); its rc captured into `rc` and re-exited; FORCED on the pre-R11 binary 0f079ba0e (arm A fails), rc read, not inferred", 1 ),
     "mcpattrparitycheck.sh":    ( "python3 heredoc's rc captured into `rc` and re-exited; FORCED by breaking one RENAME entry, rc read, not inferred", 1 ),
     "mcpcontractcheck.sh":      ( "python3 heredoc's rc captured into `rc`, propagated by a brace group", 1 ),
     "headleakcheck.sh":         ( "python3 heredoc's rc captured into `rc` and re-exited as 0/1; FORCED on the pre-fix binary (7 FAIL lines) and on two adversary builds, rc 1 read, not inferred", 1 ),

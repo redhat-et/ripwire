@@ -262,6 +262,19 @@ inline bool judgeable( const Symbol& s ) noexcept
     return fnWithBody && s.extentSuspect == 0 && s.fnLocal == 0 && s.testScope == 0;
 }
 
+// A name's distinct subtokens, or none for a one-word name (run, parse): that matches by coincidence, not by role.
+inline std::vector<std::string> judgedNameTokens( std::string_view name )
+{
+    std::vector<std::string> toks;
+    subtokens( name, toks );
+    rw::sortutil::sortUnique( toks );
+    if( toks.size() < 2 )
+    {
+        toks.clear();
+    }
+    return toks;
+}
+
 template<class IsNew, class PathIsTest>
 inline Sides collectSides( const IngestResult& ing, const std::vector<std::uint64_t>& keyByNode, std::string_view root, IsNew&& isNew, PathIsTest&& pathIsTest )
 {
@@ -281,16 +294,15 @@ inline Sides collectSides( const IngestResult& ing, const std::vector<std::uint6
         {
             continue;
         }
-        std::vector<std::string> toks;
-        subtokens( s.name, toks );
-        rw::sortutil::sortUnique( toks );
-        if( toks.size() < 2 )
+        const bool fresh = isNew( NodeId( i ), keyByNode[i] );
+        touched[s.fileId] |= std::uint8_t( fresh );   // before the name filter: a file that gained even run() is not a pool file
+        std::vector<std::string> toks = judgedNameTokens( s.name );
+        if( toks.empty() )
         {
-            continue;   // a one-word name (run, parse) matches by coincidence, not by role
+            continue;
         }
-        if( isNew( NodeId( i ), keyByNode[i] ) )
+        if( fresh )
         {
-            touched[s.fileId] = 1;
             sides.fresh.push_back( { NodeId( i ), {} } );
             sides.freshNames.push_back( std::move( toks ) );
         }
@@ -418,7 +430,8 @@ inline Section sectionOf( const NamesakeNotes& ns )
         const NamesakeRow& r = ns.rows[i];
         sec.rows.push_back( { { "p", std::format( "{}:{}", r.path, r.line ), true }, { "n", r.n, true }, { "of", r.of, true }, { "of_p", r.ofP, true },
                               { "sim", std::format( "{:.2f}", r.sim ) }, { "callee_sim", std::format( "{:.2f}", r.calleeSim ) }, { "arity", std::to_string( r.arity ) },
-                              { "chance", std::format( "{:.2f}", r.chance ) }, { "chance_n", std::to_string( r.chanceN ) } } );
+                              { "chance", r.chanceN == 0 ? std::string() : std::format( "{:.2f}", r.chance ), false, true },
+                              { "chance_n", std::to_string( r.chanceN ) } } );   // chance_n=0: no band sample, chance= unknown and absent
     }
     return sec;
 }

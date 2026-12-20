@@ -15,6 +15,14 @@
 #   (G) legend: the full legend defines the section, the compact legend judged= and via=
 #   (H) the --json twin carries the section
 #   (I) determinism: two runs byte-identical
+# A second repo (#1072 CodeRabbit), its own counts so (A)-(I) stay put:
+#   (J) overloads are judged per definition: C# TestValue(int)/TestValue(string) share one quality key; rewriting one leaves the other
+#       untouched (graded in base_n, never changed="1"), and a TestAdd(string) added beside an unchanged TestAdd(int) is new (no changed=)
+#   (K) grouping parentheses are unwrapped: `assert (a == b)` is strong, `assert (1 == 1)` trivial
+#   (L) a Python assert ends at a top-level `;`: `assert ready; same = a == b` is weak
+#   (M) testify's TestingT argument is skipped: assert.Equal(t, 1, 1) is trivial, assert.True(t, a == b) strong
+#   (N) test attributes are the definition's own: a first Java @Test method (annotation inside its span) is graded; a helper after a
+#       short @Test / #[test] method is not
 # Usage: test/qdassertladdercheck.sh [BIN]   (default build/ripwire)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -183,6 +191,153 @@ else no "(H) --json lacks the asserts section: $( grep -o '"asserts".\{0,200\}' 
 # (I)
 run --legend=full >"$TMP/again" 2>/dev/null
 if cmp -s "$TMP/full" "$TMP/again"; then ok "(I) deterministic: two runs byte-identical"; else no "(I) two runs differ"; fi
+
+# ── second repo: (J)-(N) ──
+R2="$TMP/repo2"; mkdir -p "$R2/cs" "$R2/tests" "$R2/pkg" "$R2/src/test/java/demo" "$R2/src"
+cat >"$R2/cs/ValueTests.cs" <<'EOF'
+using Xunit;
+public class ValueTests
+{
+    [Fact]
+    public void TestValue(int a)
+    {
+        Assert.Equal(a, 1);
+    }
+
+    [Fact]
+    public void TestValue(string s)
+    {
+        Assert.Equal(s, "x");
+    }
+}
+EOF
+cat >"$R2/cs/AddTests.cs" <<'EOF'
+using Xunit;
+public class AddTests
+{
+    [Fact]
+    public void TestAdd(int a)
+    {
+        Assert.Equal(a, 2);
+    }
+}
+EOF
+printf 'def add(a, b):\n    return a + b\n' >"$R2/pkg/calc.py"
+"${G[@]}" -C "$R2" init -q && "${G[@]}" -C "$R2" add -A && "${G[@]}" -C "$R2" commit -qm base
+sed -i.bak 's/Assert.Equal(s, "x");/Assert.NotNull(s);/' "$R2/cs/ValueTests.cs" && rm -f "$R2/cs/ValueTests.cs.bak"
+cat >"$R2/cs/AddTests.cs" <<'EOF'
+using Xunit;
+public class AddTests
+{
+    [Fact]
+    public void TestAdd(int a)
+    {
+        Assert.Equal(a, 2);
+    }
+
+    [Fact]
+    public void TestAdd(string s)
+    {
+        Assert.NotNull(s);
+    }
+}
+EOF
+cat >"$R2/tests/test_more.py" <<'EOF'
+from pkg.calc import add
+
+def test_paren_strong():
+    assert (add(1, 2) == 3)
+
+def test_paren_trivial():
+    assert (1 == 1)
+
+def test_semicolon_weak():
+    ready = add(1, 2)
+    assert ready; same = add(1, 2) == 3
+EOF
+cat >"$R2/pkg/more_test.go" <<'EOF'
+package pkg
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestTestifyTrivial(t *testing.T) {
+	assert.Equal(t, 1, 1)
+}
+
+func TestTestifyStrong(t *testing.T) {
+	a, b := 1, 2
+	assert.True(t, a == b)
+}
+EOF
+cat >"$R2/src/test/java/demo/CalcTest.java" <<'EOF'
+package demo;
+
+import org.junit.jupiter.api.Test;
+
+class CalcTest {
+    @Test
+    void calculates() {
+        assertNotNull(new Object());
+    }
+
+    @Test
+    void a() { assertNotNull(1); }
+
+    void helperOne() {
+        int x = 1;
+    }
+}
+EOF
+cat >"$R2/src/lib.rs" <<'EOF'
+pub fn add(a: i32, b: i32) -> i32 { a + b }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn t1() { assert!(true); }
+    fn helper_two() { let _x = 1; }
+}
+EOF
+( cd "$R2" && "$BIN" . --quality-delta --legend=compact ) >"$TMP/r2" 2>"$TMP/r2err"
+sec2="$( grep -oE '<asserts [^>]*>' "$TMP/r2" )"
+grep -oE '<ta [^>]*/>' "$TMP/r2" >"$TMP/rows2"
+row2(){ grep "n=\"$1\"" "$TMP/rows2"; }
+gv(){ r="$( row2 "$1" )"; printf '%s/%s/%s' "$( attr "$r" grade )" "$( attr "$r" via )" "$( attr "$r" changed )"; }
+
+# (J)
+if [ "$( grep -c 'n="TestValue"' "$TMP/rows2" )" = 1 ] && [ "$( gv TestValue )" = "weak/NotNull/1" ] && [ "$( gv TestAdd )" = "weak/NotNull/" ] \
+   && [ "$( attr "$sec2" base_n )" = 2 ] && [ "$( attr "$sec2" base_below )" = 0.00 ]; then
+    ok "(J) overloads judged per definition: the rewritten TestValue(string) alone is changed=1, the added TestAdd(string) is new, base_n=2"
+else no "(J) want one TestValue row weak/NotNull/1, TestAdd weak/NotNull/new, base_n=2 base_below=0.00; got TestValue=$( gv TestValue ) TestAdd=$( gv TestAdd ) '${sec2:-none}' (stderr $( head -c 300 "$TMP/r2err" ))"; fi
+
+# (K)
+if [ -z "$( row2 test_paren_strong )" ] && [ "$( gv test_paren_trivial )" = "trivial/assert/" ]; then
+    ok "(K) grouping parentheses unwrapped: assert (a == b) strong, assert (1 == 1) trivial"
+else no "(K) want test_paren_strong no row, test_paren_trivial trivial; got '$( row2 test_paren_strong )' and $( gv test_paren_trivial )"; fi
+
+# (L)
+if [ "$( gv test_semicolon_weak )" = "weak/assert/" ]; then ok "(L) a Python assert ends at a top-level ;"
+else no "(L) want test_semicolon_weak weak/assert; got $( gv test_semicolon_weak )"; fi
+
+# (M)
+if [ "$( gv TestTestifyTrivial )" = "trivial/Equal/" ] && [ -z "$( row2 TestTestifyStrong )" ]; then
+    ok "(M) testify's t argument skipped: assert.Equal(t, 1, 1) trivial, assert.True(t, a == b) strong"
+else no "(M) want TestTestifyTrivial trivial/Equal and TestTestifyStrong no row; got $( gv TestTestifyTrivial ) and '$( row2 TestTestifyStrong )'"; fi
+
+# (N)
+if [ "$( gv calculates )" = "weak/assertNotNull/" ] && [ "$( gv a )" = "weak/assertNotNull/" ] && [ -z "$( row2 helperOne )" ] \
+   && [ "$( gv t1 )" = "trivial/assert/" ] && [ -z "$( row2 helper_two )" ]; then
+    ok "(N) test attributes are the definition's own: the first @Test calculates graded, helperOne / helper_two after a short test are not"
+else no "(N) want calculates and a weak/assertNotNull, t1 trivial, no helperOne/helper_two; got calculates=$( gv calculates ) a=$( gv a ) t1=$( gv t1 ) helperOne='$( row2 helperOne )' helper_two='$( row2 helper_two )'"; fi
+
+# (J-N) totals: judged = TestValue(string) TestAdd(string), 3 Python, 2 Go, calculates a t1; strong = test_paren_strong TestTestifyStrong
+if [ "$( attr "$sec2" judged )" = 10 ] && [ "$( attr "$sec2" strong )" = 2 ] && [ "$( attr "$sec2" weak )" = 5 ] && [ "$( attr "$sec2" trivial )" = 3 ] \
+   && [ "$( attr "$sec2" none )" = 0 ] && [ "$( wc -l <"$TMP/rows2" | tr -d ' ' )" = 8 ]; then ok "(J-N) judged=10 strong=2 weak=5 trivial=3 none=0, 8 rows below strong"
+else no "(J-N) want judged=10 strong=2 weak=5 trivial=3 none=0 and 8 rows; got '${sec2:-none}', $( wc -l <"$TMP/rows2" | tr -d ' ' ) rows: $( tr '\n' ' ' <"$TMP/rows2" )"; fi
 
 [ "$fail" = 0 ] && echo "qdassertladdercheck: PASS" || echo "qdassertladdercheck: FAIL"
 exit "$fail"

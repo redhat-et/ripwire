@@ -6291,7 +6291,7 @@ inline std::optional<std::string> readQSnapBlob( const std::string& path )
 
 // ─── Phase-M concurrency seam ───────────────────────────────────────────────────────────────────────
 //
-// ingest() writes PROCESS-GLOBAL caches (ingest.cpp: compiledQueryCache / queryFor's static table) that are
+// ingest() writes PROCESS-GLOBAL caches (ingest_crawl.h: compiledQueryCache / queryFor's static table) that are
 // single-writer BY DESIGN — populated single-threaded, then read lock-free by the parse pool. The long-lived
 // MCP server's Phase-M qsnap PREFETCH worker is the first source of a CONCURRENT ingest: a background
 // HEAD-snapshot warm that can overlap a request thread's own ingest (a getIndex rebuild, or a lazy
@@ -16063,8 +16063,7 @@ struct DeltaResult
 };
 // The report-only sections computeDelta's notes carry (never a row, never gating), each under the kind whose scope it extends: Q4's
 // near-namesakes under duplication, Q3's assertion-strength ladder under defect-shape (vacuous-assert's kind).
-inline void appendReportOnlySections( DeltaNotes& notes, const IngestResult& ing, const Graph& g, std::string_view root, const Origin& origin, Facts& facts,
-                                      KindMask kinds )
+inline void appendReportOnlySections( DeltaNotes& notes, const IngestResult& ing, const Graph& g, std::string_view root, const Origin& origin, KindMask kinds )
 {
     const std::vector<std::uint64_t>& keyByNode = origin.keys();
     const auto isNew = [ & ]( NodeId at, std::uint64_t key ) { return !origin.existed( key ) && !origin.isMoved( at ); };
@@ -16085,9 +16084,16 @@ inline void appendReportOnlySections( DeltaNotes& notes, const IngestResult& ing
             }
             return bytes[f];
         };
+        // per definition, not per key: C# / C++ overloads share one quality key, so an edit to one must not read its unchanged sibling as
+        // rewritten, and an overload added beside unchanged ones is new (CloneBodyOracle — the clone kinds' body test)
+        CloneBodyOracle& bodies = origin.cloneBodies();
         const auto touch = [ & ]( NodeId at, std::uint64_t key )
         {
-            return isNew( at, key ) ? TestTouch::New : ( bodyRewritten( ing, origin.base(), facts, key ) ? TestTouch::Rewritten : TestTouch::Untouched );
+            if( isNew( at, key ) || bodies.addedBesideOverloads( at ) )
+            {
+                return TestTouch::New;
+            }
+            return bodies.rewroteThisDiff( at ) ? TestTouch::Rewritten : TestTouch::Untouched;
         };
         notes.asserts = gradeChangedTests( ing, keyByNode, root, touch, read );
     }
@@ -16875,7 +16881,7 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     // QD-KINDS step 0: stable, so rows tied on (kind, unit, sym) keep each kind's own push order — the output never depends on
     // how the kinds' pushes interleave, which lets a kind's rows come from one module in any registry slot.
     std::stable_sort( regs.begin(), regs.end(), regressionDisplayLess );
-    appendReportOnlySections( notes, ing, g, root, origin, facts, scope.kinds );   // Q3 / Q4: never a row, never gating
+    appendReportOnlySections( notes, ing, g, root, origin, scope.kinds );   // Q3 / Q4: never a row, never gating
     return { std::move( regs ), std::move( notes ) };
 }
 

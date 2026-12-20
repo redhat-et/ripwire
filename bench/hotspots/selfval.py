@@ -28,6 +28,7 @@ import html
 import json
 import math
 import os
+import posixpath
 import re
 import statistics
 import subprocess
@@ -91,12 +92,24 @@ def auc( scores, labels ):
     return ( rank_sum - pos * ( pos + 1 ) / 2.0 ) / ( pos * neg ), pos * neg
 
 
+def size_strata( size, strata=4 ):
+    """A stratum per file: equal-count size strata, except that files of EQUAL size always share one. A file's
+    position is its size group's mean position in sorted order, so no other order (the arm's own, the headline
+    score's, the path's) can split a tie group; with no ties this is exactly the plain equal-count split."""
+    n = len( size )
+    ordered = sorted( size )
+    bounds = [ s * n // strata for s in range( strata ) ]
+    return [ bisect.bisect_right( bounds, ( bisect.bisect_left( ordered, v ) + bisect.bisect_right( ordered, v ) - 1 ) / 2.0 ) - 1
+             for v in size ]
+
+
 def stratified_auc( scores, labels, size, strata=4 ):
-    """AUC within equal-count size strata, pooled by pair count: does the arm separate files of SIMILAR size?"""
-    order = sorted( range( len( size ) ), key=lambda i: ( size[i], i ) )
+    """AUC within size strata (size_strata: equal-count, ties kept together), pooled by pair count: does the arm
+    separate files of SIMILAR size?"""
+    of = size_strata( size, strata )
     total, weight = 0.0, 0
     for s in range( strata ):
-        idx = order[ s * len( order ) // strata:( s + 1 ) * len( order ) // strata ]
+        idx = [ i for i in range( len( size ) ) if of[i] == s ]
         a, w = auc( [ scores[i] for i in idx ], [ labels[i] for i in idx ] )
         if a is not None:
             total += a * w
@@ -144,8 +157,8 @@ def run_hotspots( binary, crawl ):
     return root, rows
 
 
-def score_cutoff( rows, file_labels, root_prefix ):
-    labels = [ int( file_labels.get( root_prefix + r["p"], {} ).get( "positive", False ) ) for r in rows ]
+def score_cutoff( rows, file_labels, prefix ):
+    labels = [ int( file_labels.get( prefix + r["p"], {} ).get( "positive", False ) ) for r in rows ]
     size = [ r["fn_loc"] for r in rows ]
     rho_size_label = spearman( size, labels )
     arms = {}
@@ -161,15 +174,30 @@ def score_cutoff( rows, file_labels, root_prefix ):
 
 
 def cutoff_commits( repo, tip, count, horizon_days, step_days ):
+    """Up to `count` distinct (sha, epoch) cutoffs on the tip's first-parent line: the newest at or before
+    tip - horizon, then each the newest at or before the PREVIOUS SELECTED commit's epoch - step. Anchoring each step on
+    the commit actually chosen (not on a calendar bound) is what keeps the cutoffs distinct and step_days apart on a
+    history with gaps, so with step >= horizon no two outcome windows overlap. Fewer than `count` when history runs out."""
+    if step_days <= 0 or horizon_days <= 0:
+        raise ValueError( "--horizon-days and --step-days must be positive" )
     tip_epoch = int( git( repo, "log", "-1", "--format=%ct", tip ) )
-    out = []
-    for i in range( count ):
-        bound = tip_epoch - ( horizon_days + i * step_days ) * 86400
+    bound = tip_epoch - horizon_days * 86400
+    out, seen = [], set()
+    while len( out ) < count:
         sha = git( repo, "rev-list", "-1", "--first-parent", "--before=@%d" % bound, tip )
-        if not sha:
+        if not sha or sha in seen:
             break
+        seen.add( sha )
         out.append( ( sha, int( git( repo, "log", "-1", "--format=%ct", sha ) ) ) )
+        bound = min( bound, out[-1][1] ) - step_days * 86400
     return out
+
+
+def root_prefix( root ):
+    """The repository-relative prefix that turns a --hotspots row path (relative to the crawl root) into a label key
+    (relative to the repository): "" for no root and for ".", "src/" for "src", "./src" or "src/"."""
+    norm = posixpath.normpath( root.replace( os.sep, "/" ) ) if root else "."
+    return "" if norm == "." else norm + "/"
 
 
 def run( args ):
@@ -183,15 +211,16 @@ def run( args ):
     tip = git( args.repo, "rev-parse", args.tip )
     result = { "label": args.label or os.path.basename( os.path.abspath( args.repo ) ), "repo": os.path.abspath( args.repo ), "tip": tip,
                "root": args.root, "horizon_days": args.horizon_days, "retouch_days": outcome_label.RETOUCH_DAYS,
+               "cutoffs_requested": args.cutoffs, "step_days": args.step_days,
                "ripwire_version": subprocess.run( [ args.ripwire, "--version" ], capture_output=True, text=True, check=True ).stdout.strip(), "cutoffs": [] }
-    root_prefix = ( args.root.rstrip( "/" ) + "/" ) if args.root else ""
+    prefix = root_prefix( args.root )
     for sha, epoch in cutoff_commits( args.repo, tip, args.cutoffs, args.horizon_days, args.step_days ):
         subprocess.run( [ "git", "-C", clone, "checkout", "-q", "--detach", "-f", sha ], check=True, env=outcome_label.no_lazy_fetch_env() )
         crawl = os.path.join( clone, args.root ) if args.root else clone
         root, rows = run_hotspots( args.ripwire, crawl )
         until = epoch + args.horizon_days * 86400
         mined = outcome_label.mine( clone, sha, tip, until, args.root )
-        labels, arms = score_cutoff( rows, mined["files"], root_prefix )
+        labels, arms = score_cutoff( rows, mined["files"], prefix )
         # Cross-check the binary's own rho against an independent recomputation over the same rows.
         rho_check = { "churn_rho": ( root.get( "churn_rho" ), spearman( [ r["score"] for r in rows ], [ r["churn"] for r in rows ] ) ),
                       "loc_rho": ( root.get( "loc_rho" ), spearman( [ r["score"] for r in rows ], [ r["fn_loc"] for r in rows ] ) ) }

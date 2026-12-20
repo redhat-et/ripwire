@@ -416,7 +416,7 @@ inline const TemplateSet* templatesFor( std::string_view grammarName )
 
 // Is this node kind one tree-sitter uses for a comment? Comments are transparent on BOTH sides of a
 // match, so they are dropped at snapshot time and skipped at scan time. Same substring rule (and the
-// same reason) as ingest.cpp's spanTierOfNodeType: a dozen grammars spell it a dozen ways and a
+// same reason) as ingest_astquery.h's spanTierOfNodeType: a dozen grammars spell it a dozen ways and a
 // hand-kept table goes stale on the next vendored grammar.
 inline bool isCommentKind( const char* type ) noexcept
 {
@@ -647,7 +647,7 @@ inline PatternProgram compileFor( const TSLanguage* grammar, std::string_view gr
 
 // ── compiling across every served grammar, and the ONE refusal decision ──────────────────────────────
 
-// One row of the served-grammar table; built from kLangTable by ingest.cpp so this header never has to
+// One row of the served-grammar table; built from kLangTable by ingest_astquery.h so this header never has to
 // know how the crawler maps extensions to grammars.
 struct GrammarRow
 {
@@ -661,7 +661,7 @@ struct GrammarRow
     // CUDA one did — while eligible_files=, which is keyed on the grammar OBJECT, correctly counts the
     // .cpp file as unscanned. Two attributes on one element, contradicting each other, on a run where
     // files went unscanned with no honest signal. label is unique per object, so every disclosed set is
-    // keyed the same way the scan itself is. Built in ingest.cpp::supportedPatternGrammars.
+    // keyed the same way the scan itself is. Built in ingest_astquery.h::supportedPatternGrammars.
     //
     // OWNED, unlike `name`: a dialect label is SYNTHESISED ("cpp/cu"), so there is no constexpr storage for
     // a view to point at, and a per-run vector of a dozen short strings is not a cost worth a lifetime bug.

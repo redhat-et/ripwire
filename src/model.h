@@ -78,7 +78,7 @@ struct SparseLabels
 // `#define` definition (@definition.macro — C/C++ preproc_def/preproc_function_def, Rust macro_definition).
 // Previously the C/Rust captures mapped to Function, which read as a lie on every t= surface; the kind now
 // says what the thing IS. A macro symbol is DISCLOSED-DEGRADED by construction: its body is unparsed
-// replacement text (edges out of it come from a lexical scan, see ingest.cpp captureMacroBodyCalls), and a
+// replacement text (edges out of it come from a lexical scan, see ingest_relations.h captureMacroBodyCalls), and a
 // call-shaped invocation of its name is a role="macro" edge, never role="call" (RefRole::Macro below).
 // Field (the member-variable round, card A3) is APPENDED after Macro for the same reason: a per-object data
 // member of a class/struct/union (C/C++: a non-static field_declaration; Python: the first `self.x = …` in a
@@ -917,14 +917,14 @@ struct Symbol
     std::uint32_t loc          = 0;    // physical lines the def spans = 1-based end line − start line + 1; --metrics loc=
     // local-variable-indexing plan, Phase 1 (docs/LOCALS_INDEXING.md): a FLOOR count of the def's own
     // local-variable DECLARATORS, populated by the SAME fused-DFS complexity walk that computes cx/ccx/
-    // maxNest (ingest.cpp complexityOf/cc_walk) — zero new tree-sitter queries. MVP scope is C/C++ only
+    // maxNest (ingest_metrics.h complexityOf/cc_walk) — zero new tree-sitter queries. MVP scope is C/C++ only
     // (see LangFacts::localsCounted); meaningful for fns/methods only (0 for other kinds, same convention
     // as params/maxNest). Counts every `declarator`-fielded child of a `declaration` node whose PARENT is
     // the enclosing `compound_statement` (a direct block-statement local) — this naturally excludes
     // if-init/switch-condition/for-init/catch-clause declarators (their parent is the control-structure
     // node, not compound_statement) without any per-shape special case. L3 fix (2026-08-08): a
     // comma-separated statement (`int a=1,b=2,c=3;`) is ONE `declaration` node but THREE declarators, so
-    // it counts as 3, not 1 (cc_countLocalDeclarators, ingest.cpp) — counting the statement instead of the
+    // it counts as 3, not 1 (cc_countLocalDeclarators, ingest_metrics.h) — counting the statement instead of the
     // declarator undercounted on the exact axis the structured-binding exclusion below exists to avoid. A
     // structured-binding declarator (`auto [a,b] = …`) is still explicitly excluded (one declaration,
     // ambiguous per-declarator name count — see cc_walk's locals-counting block); a type-only declaration
@@ -1022,7 +1022,7 @@ struct Symbol
     // L8 IN-FILE TEST SCOPE: 1 ⇒ a syntactic in-file test convention encloses (or IS) this def — Rust
     // `#[cfg(test)] mod` / `#[test] fn`, Python `class Test*` / a module-level `def test_*`, a JS/TS
     // helper inside `describe(`/`it(`/`test(`, a C# `[Fact]`/`[Test]`/`[TestMethod]` member. Computed at
-    // extraction by ingest.cpp::inFileTestScope (see its banner for what each rule deliberately does NOT
+    // extraction by ingest_names.h::inFileTestScope (see its banner for what each rule deliberately does NOT
     // cover) and rides the per-file cache record, so kParserVer gates it like any other extracted fact.
     // 0 (the SAFE state) means "no in-file convention found", NEVER "this is production": the path
     // signal is the other half, and filter.h::isTestSymbol is the ONE predicate that ORs them — every
@@ -1199,7 +1199,7 @@ inline bool isDefinitionNotDeclaration( const Symbol& s ) noexcept
 }
 
 // local-variable-indexing plan Phase 2 (docs/LOCALS_INDEXING.md): one CAPTURED local-variable NAME,
-// from the on-demand re-parse ingest.cpp's collectGatedLocalNames runs ONLY for a function that already
+// from the on-demand re-parse ingest_astquery.h's collectGatedLocalNames runs ONLY for a function that already
 // cleared BOTH the existing size/complexity gate AND locals>=kNamingLocalsGateFloor (naminglens.h) — never
 // promoted to a Symbol/NodeId, never entering the call graph, never cached (recomputed fresh every time a
 // caller asks, since asking is rare by construction). `name` is OWNED (not the plan's literal
@@ -1704,7 +1704,8 @@ struct Include
                                     //   version 93): a constant ARGUMENT follows the receiver rule, and a
                                     //   RESCUE class is lazy always — Ruby evaluates the exception list only
                                     //   while matching an exception. false for every other directive kind and
-                                    //   for a top-level TS/JS require/import. See ingest.cpp::captureIncludes.
+                                    //   for a top-level TS/JS require/import. See ingest_importcap.h (lazyInClosure,
+                                    //   ANDed with the reach's insideFn); captureIncludes no longer reads TS/JS.
     bool          isSymbolic = false; // parser version 82: true ⇒ `target` names a language-level SYMBOL (a Ruby
                                     //   constant: superclass, include/extend/prepend argument, path-less
                                     //   `autoload :Name`), resolved through the corpus's OWN definition index
@@ -2266,7 +2267,7 @@ struct ComposeEdge
 // B6.3 HTTP-route cross-service edge kind. A route DEF is a server-side registration (Express/Fastify
 // `app.get('/path', handler)`, FastAPI/Flask `@app.get("/path") def handler(): ...`); a route USE is a
 // client-side call (`fetch('/path')`, `axios.get('/path')`, `requests.get('/path')`). Both are captured
-// PURELY syntactically at ingest (table-driven, see ingest.cpp captureRoutes) — same posture as
+// PURELY syntactically at ingest (table-driven, see ingest_sidecap.h routeDefFromCapture / makeRouteCtx) — same posture as
 // BindingAlias above: names/paths are recorded here, resolved to NodeIds later in buildGraph (graph.h),
 // which matches USE→DEF by (method, path) and stores the synthesized result OUTSIDE the call graph
 // (Graph::routeEdges) so PageRank and the default map are byte-identical on any route-free corpus.
