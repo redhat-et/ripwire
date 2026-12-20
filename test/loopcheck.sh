@@ -268,6 +268,7 @@ limit = 6 if clock == "instructions" else 12
 if ratio > limit:   # confirm before failing: as many rounds again, minima pooled
     reps += rounds(reps)
     under, ratio, text, floor = judge()
+    limit = 6 if clock == "instructions" else 12   # the confirmation may have fallen back to CPU time: its bound, not the counter's
 text = text % reps
 if transient:
     text += ", %d run(s) exited non-zero and finished on a retry (last: %s)" % (len(transient), transient[-1])
