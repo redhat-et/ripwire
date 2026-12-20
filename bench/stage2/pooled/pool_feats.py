@@ -21,7 +21,9 @@
 #   nested           1 when the row starts inside another fn/method row of the neighbourhood (same file, that row's line < this line <= its
 #                    last line): a closure / inner function. Gold is the OUTERMOST edited span, so a nested row is never gold.
 #   n_inner          ln(1 + neighbourhood rows nested inside this fn/method row)
-#   title_cover      src/stage2title.h's column (the 31st), read from bench/learned/inputs_from_misses/ifm_title.py's side files
+#   title_cover      src/stage2title.h's column (the 31st). The file aggregates (_fagg) read it from the dump itself when the instance names
+#                    its columns and they hold title_cover (redump_data.py, a v3 redump); else, and for this column, from
+#                    bench/learned/inputs_from_misses/ifm_title.py's side files
 #                    $IFM_WORK/title_cover_side_{tune,devA}.tsv.gz, joined on (set, iid, path, line, name); a key repeated within an answer
 #                    takes the side file's values in block order. nan (a block row the dump's ext never listed, or no side row) is a MISSING
 #                    value: lambdamart.make_bins leaves it out of the cuts and every split sends it right, as the walk does.
@@ -208,9 +210,10 @@ def _fagg( inst ):
     values (float32) and groups by fileId."""
     c = inst.get( "_fa" )
     if c is not None: return c
-    X, key, nm = inst["X"], inst["key"], S2NAMES
+    # the dump's own column names when the loader carries them (redump_data.py: a v3 redump holds title_cover, the 31st); else the leading 16
+    X, key, nm = inst["X"], inst["key"], tuple( inst.get( "names" ) or S2NAMES )
     col = { n: X[:, nm.index( n )].astype( np.float64 ) for n in FILE_EVIDENCE }
-    tc = _title_cover( inst ) if "title_cover" not in nm else X[:, nm.index( "title_cover" )].astype( np.float64 )
+    tc = X[:, nm.index( "title_cover" )].astype( np.float64 ) if "title_cover" in nm else _title_cover( inst )
     files = {}
     for r, k in enumerate( key ): files.setdefault( k[0], [] ).append( r )
     best = {}
