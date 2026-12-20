@@ -457,8 +457,15 @@ printf 'fn helper() void {}\nconst B = struct {\n    fn helper() void {}\n    fn
 printf 'fn crossCaller() void {\n    helper();\n}\n' >"$LEX/three/a.zig"
 printf 'pub const B = struct {\n    pub fn helper() void {}\n    pub fn aliased() void {}\n};\n' >"$LEX/three/b.zig"
 printf 'const aliased = @import("b.zig").B.aliased;\nfn aliasCaller() void {\n    aliased();\n}\n' >"$LEX/three/c.zig"
+# (L6) CR 4990550545: the declaration scan reads `@"name"` whole. `@"helper"()` is a call, not a declaration of `helper` that
+# would hand D.lone back to the ladder (A.helper + B.helper); `const @"type" = @import("b.zig").B.@"type";` declares `@"type"`,
+# so the call through it keeps the ladder's edge instead of reading unresolved=.
+mkdir -p "$LEX/six" "$LEX/seven" || exit 2
+printf 'const A = struct {\n    fn helper() void {}\n};\nconst B = struct {\n    fn helper() void {}\n};\nconst D = struct {\n    fn lone() void {\n        @"helper"();\n    }\n};\n' >"$LEX/six/m.zig"
+printf 'const @"type" = @import("b.zig").B.@"type";\nfn typeCaller() void {\n    @"type"();\n}\n' >"$LEX/seven/a.zig"
+printf 'pub const B = struct {\n    pub fn @"type"() void {}\n};\n' >"$LEX/seven/b.zig"
 # Each query keeps its exit status: a caller that is not indexed answers found=0 and exits 1, and that must never pass as an
-# empty callee list (CR 4990550548). Every arm needs exit 0 and a matched definition; the arm count must reach 6.
+# empty callee list (CR 4990550548). Every arm needs exit 0 and a matched definition; the arm count must reach 8.
 lexq() { "$BIN" "$1" --no-cache --callees="$2" >"$TMP/$3.xml" 2>/dev/null; echo "$?" >"$TMP/$3.rc"; }
 lexq "$LEX/one" run lex_run
 lexq "$LEX/one" lone lex_lone
@@ -466,6 +473,8 @@ lexq "$LEX/two" caller lex_caller
 lexq "$LEX/two" inner lex_inner
 lexq "$LEX/three" crossCaller lex_cross
 lexq "$LEX/three" aliasCaller lex_alias
+lexq "$LEX/six" lone lex_qcall
+lexq "$LEX/seven" typeCaller lex_qalias
 lexarms=0
 for arm in \
     "L1 CR layout: A.run -> A.helper only|lex_run|A.helper m.zig:2" \
@@ -473,7 +482,9 @@ for arm in \
     "L2 a top-level caller binds the top-level helper, never split with B.helper|lex_caller|helper m.zig:1" \
     "L2 B.inner binds its own container's B.helper over the top-level one|lex_inner|B.helper m.zig:3" \
     "L3 a bare call never binds another file's B.helper|lex_cross|" \
-    "L3 control: a file-level alias (const aliased = ...B.aliased) keeps its edge|lex_alias|B.aliased b.zig:3"; do
+    "L3 control: a file-level alias (const aliased = ...B.aliased) keeps its edge|lex_alias|B.aliased b.zig:3" \
+    "L6 a quoted call @\"helper\"() declares nothing: D.lone reaches no sibling's helper|lex_qcall|" \
+    "L6 const @\"type\" = ...B.@\"type\" declares @\"type\": the call through it keeps its edge|lex_qalias|B.@\"type\" b.zig:2"; do
     label="${arm%%|*}"; rest="${arm#*|}"; file="${rest%%|*}"; want="${rest#*|}"
     got="$( python3 - "$TMP/$file.xml" "$( cat "$TMP/$file.rc" )" <<'PY'
 import sys
@@ -496,10 +507,10 @@ PY
         no "$label: want [$want] got [$got]"
     fi
 done
-if [ "$lexarms" -eq 6 ]; then
-    ok "lexical arms: all 6 ran"
+if [ "$lexarms" -eq 8 ]; then
+    ok "lexical arms: all 8 ran"
 else
-    no "lexical arms: $lexarms of 6 ran"
+    no "lexical arms: $lexarms of 8 ran"
 fi
 
 # (L4) CR 4970999385: `@"name"` is `name` when its quotes are needless, at the definition and the call; a name the quotes

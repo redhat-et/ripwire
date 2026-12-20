@@ -9293,25 +9293,43 @@ inline void collectRustOutsideUses( const IngestResult& ing, FalseEdgeRules& rul
     rustOutsideUses( ing, /*crateDirAware=*/false, rules.rustOutsideUse );
 }
 
+// the end of the quoted identifier (`form`: Zig's `@"name"`, on one line) that starts at `i`, or npos when none does
+inline std::size_t quotedIdentifierEnd( std::string_view text, std::size_t i, QuotedIdentifier form ) noexcept
+{
+    if( form != QuotedIdentifier::ZigAt || text.substr( i, 2 ) != "@\"" )
+    {
+        return std::string_view::npos;
+    }
+    const std::size_t close = text.find_first_of( "\"\n", i + 2 );
+    return close != std::string_view::npos && text[ close ] == '"' ? close + 1 : std::string_view::npos;
+}
+
 // FE-A LangFacts::lexicalBareCalls: where each identifier of `text` (file `fileId`) in `defined` is written other than as a call
 // (the next non-blank byte is no `(`) or a field (`.name`), into `out` under "<fileId>#name" — an alias, a parameter, a capture or a
 // local of that name, or the name in a comment or a string, which keeps the old answer. A definition's own name (`fn f(`) is
-// followed by `(` too.
-inline void collectDeclaredNames( std::string_view text, std::uint32_t fileId, const HashMap<std::string_view, char>& defined,
+// followed by `(` too. A quoted identifier (`form`: Zig's `@"name"`) is one token, keyed as definitions and calls key it
+// (ingest_crawl.h bareIdentifierKey), so `@"helper"()` is a call and `const @"type" = ...` declares `@"type"` (CR 4990550545).
+inline void collectDeclaredNames( std::string_view text, std::uint32_t fileId, QuotedIdentifier form, const HashMap<std::string_view, char>& defined,
                                   HashMap<std::string, std::vector<std::uint32_t>>& out )
 {
     std::string key;
     for( std::size_t i = 0; i < text.size(); )
     {
-        const bool qualified = i > 0 && ( namesplit::isIdentChar( text[ i - 1 ] ) || text[ i - 1 ] == '@' || text[ i - 1 ] == '.' );
-        if( qualified || !namesplit::isIdentStart( text[ i ] ) )
+        const bool        qualified = i > 0 && ( namesplit::isIdentChar( text[ i - 1 ] ) || text[ i - 1 ] == '@' || text[ i - 1 ] == '.' );
+        const std::size_t quotedEnd = quotedIdentifierEnd( text, i, form );
+        const bool        quoted    = quotedEnd != std::string_view::npos;
+        if( qualified || ( !quoted && !namesplit::isIdentStart( text[ i ] ) ) )
         {
-            ++i;
+            i = quoted ? quotedEnd : i + 1;   // a field `.@"name"` is skipped whole, never read as its inner `name`
             continue;
         }
-        const std::size_t      end  = std::find_if_not( text.begin() + i, text.end(), &namesplit::isIdentChar ) - text.begin();
-        const std::size_t      next = text.find_first_not_of( " \t\r\n", end );
-        const std::string_view name = text.substr( i, end - i );
+        const std::size_t end  = quoted ? quotedEnd : std::size_t( std::find_if_not( text.begin() + i, text.end(), &namesplit::isIdentChar ) - text.begin() );
+        const std::size_t next = text.find_first_not_of( " \t\r\n", end );
+        std::string_view  name = text.substr( i, end - i );
+        if( quoted && !defined.contains( name ) )
+        {
+            name = name.substr( 2, name.size() - 3 );   // `defined` holds a needless `@"name"` as `name` (bareIdentifierKey); the two never both occur
+        }
         if( ( next == std::string_view::npos || text[ next ] != '(' ) && defined.contains( name ) )
         {
             out[ fileNameKey( key, fileId, name ) ].push_back( std::uint32_t( i ) );
@@ -9350,7 +9368,8 @@ inline void collectLexicalScopes( const IngestResult& ing, FalseEdgeRules& rules
         }
         if( const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) ) )
         {
-            collectDeclaredNames( *text, f, defined, rules.tbl.lexical.declared );
+            collectDeclaredNames( *text, f, langFacts( ing.symbols[ rules.tbl.lexical.scopesByFile[ f ].front() ].lang ).quotedIdentifiers, defined,
+                                  rules.tbl.lexical.declared );
         }
         else
         {
