@@ -167,6 +167,7 @@ struct MacroItemPlace
 {
     std::string scope;
     bool        memberBody = false;
+    bool        testScope  = false;   // the invocation stands in test code (`#[cfg(test)] mod tests { wrap! { … } }`): its items are too
 };
 
 // One file's re-read.
@@ -480,6 +481,7 @@ void rereadMacroInvocation( MacroArgPass& pass, TSNode invocation, MacroArgPolic
 // ITEMS: a definition read from a macro body takes the invocation's place when nothing inside the fragment owns it.
 inline void placeMacroItem( RawDef& def, const MacroItemPlace& place )
 {
+    def.testScope = std::max( def.testScope, std::uint8_t( place.testScope ) );
     if( !def.scope.empty() )
     {
         return;
@@ -544,6 +546,23 @@ inline bool rereadMacroArgSpan( MacroArgPass& pass, const MacroArgSpan& span, Ma
     return true;
 }
 
+// ITEMS: a clean Rust file may still hold statements, which no item position takes: `wrap! { { fn ghost() {} } }` parses as an
+// expression_statement around a block. Such a fragment is not items (the expression reread keeps its calls, not its definitions);
+// a macro invocation written as a statement (`m!( … );`) is an item.
+inline bool macroItemsHoldExpression( TSNode root ) noexcept
+{
+    for( std::uint32_t i = 0, n = ts_node_named_child_count( root ); i < n; ++i )
+    {
+        const TSNode child = ts_node_named_child( root, i );
+        if( kindIs( ts_node_type( child ), "expression_statement" )
+            && !( ts_node_named_child_count( child ) == 1 && kindIs( ts_node_type( ts_node_named_child( child, 0 ) ), "macro_invocation" ) ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // ITEMS: a `{ … }` group of an item-position invocation, its tokens between the braces read as one Rust file. True when that
 // parse holds no error and no missing token (its definitions are in pass.itemDefs, its calls in pass.refs).
 inline bool rereadMacroItems( MacroArgPass& pass, const MacroArgSpan& group, std::uint32_t depth )
@@ -561,7 +580,7 @@ inline bool rereadMacroItems( MacroArgPass& pass, const MacroArgSpan& group, std
         return false;
     }
     const TSNode root = ts_tree_root_node( fragment.get() );
-    if( ts_node_has_error( root ) || ts_node_named_child_count( root ) == 0 )
+    if( ts_node_has_error( root ) || ts_node_named_child_count( root ) == 0 || macroItemsHoldExpression( root ) )
     {
         return false;
     }
@@ -728,7 +747,10 @@ void rereadMacroArgGroup( MacroArgPass& pass, TSNode tokenTree, std::uint32_t de
     {
         return;
     }
-    if( !macroArgHoldsCallShape( pass.src, span ) || rereadMacroArgSpan( pass, span, MacroArgShape::DelimitedGroup, depth ) )
+    // the `(` filter is rule (1)'s cost gate (no call is written without one); at item position a group may hold items with no
+    // `(` at all (`variants! { stable: { pub struct OnlyType; } }`), so there rule (4) still runs
+    const bool callShaped = macroArgHoldsCallShape( pass.src, span );
+    if( ( !callShaped && pass.items == nullptr ) || ( callShaped && rereadMacroArgSpan( pass, span, MacroArgShape::DelimitedGroup, depth ) ) )
     {
         return;
     }
@@ -791,7 +813,11 @@ void rereadMacroInvocation( MacroArgPass& pass, TSNode invocation, MacroArgPolic
     const std::span<const std::string_view> outer = pass.matcherWords;   // a nested invocation reads its own macro's matchers
     pass.matcherWords = invokedMacroMatcherWords( pass.matchers, invocation, pass.src );
     const MacroItemPlace*               outerItems = pass.items;   // a nested invocation stands in its own place
-    const std::optional<MacroItemPlace> place = policy == MacroArgPolicy::Whole ? macroItemPlaceOf( invocation, outerItems, depth, pass.src ) : std::nullopt;
+    std::optional<MacroItemPlace>       place = policy == MacroArgPolicy::Whole ? macroItemPlaceOf( invocation, outerItems, depth, pass.src ) : std::nullopt;
+    if( place )
+    {
+        place->testScope = ( outerItems != nullptr && outerItems->testScope ) || inFileTestScope( invocation, pass.src, Lang::Rust );
+    }
     pass.items = place ? &*place : nullptr;
     if( policy == MacroArgPolicy::FirstArgument )
     {

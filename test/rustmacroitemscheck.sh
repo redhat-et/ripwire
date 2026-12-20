@@ -141,5 +141,16 @@ want N4.armbody   defs list_users          list_users              $G eq0
 want N4.armtype   defs Payload             Payload                 $G eq0
 want N5.premise   callers inner_call       host                    $G ge1
 want N5.fnbody    defs not_item_pos        not_item_pos            $G eq0
+# ---- R: review 1080 — a block statement defines nothing, a `(`-less labelled group still holds items, a test module's macro
+# items are test code (each premise FAILs on zero)
+R=src/review1080.rs
+has  R1.premise   callers block_callee     'n="&lt;file-scope&gt;"'                    ge1
+want R1.block     defs ghost_block         ghost_block             $R eq0
+want R2.labelled  defs OnlyType            OnlyType                $R ge1
+want R3.premise   defs macro_test_helper   tests::macro_test_helper $R ge1
+mapIT=$( cd "$T" && "$BIN" "$T" --no-cache --ignore-tests --legend=compact </dev/null 2>/dev/null ) || mapIT=FAILED-RUN
+verdict R3.control "--ignore-tests map: the rows of prod fn block_callee" "$( printf '%s' "$mapIT" | matches 'n="block_callee"' )" ge1
+verdict R3.direct  "--ignore-tests map: rows of direct_test_helper" "$( printf '%s' "$mapIT" | matches 'n="direct_test_helper"' )" eq0
+verdict R3.macro   "--ignore-tests map: rows of macro_test_helper" "$( printf '%s' "$mapIT" | matches 'n="macro_test_helper"' )" eq0
 if [ "$fail" = 0 ]; then echo "rustmacroitemscheck: PASS"; else echo "rustmacroitemscheck: FAIL"; fi
 exit "$fail"
