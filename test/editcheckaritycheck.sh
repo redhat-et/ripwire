@@ -283,6 +283,10 @@ func (S) M(a, b int) int {
 func Pick[T interface{ M(a, b int) int }](v T) int {
 	return v.M(1, 2)
 }
+
+func (s S) Mul(a, b int) int {
+	return a * b
+}
 EOF
 cat >"$G/use.go" <<'EOF'
 package main
@@ -302,6 +306,10 @@ func guseGet(t *T) int {
 func gusePick() int {
 	return Pick(S{})
 }
+
+func guseMul(s S) int {
+	return s.Mul(1, 2)
+}
 EOF
 printf 'package a\n\nfunc Dup(x int) int {\n\treturn x\n}\n' >"$G/a/a.go"; printf 'package b\n\nfunc Dup(x, y int) int {\n\treturn x + y\n}\n' >"$G/b/b.go"
 commit "$G"
@@ -309,7 +317,8 @@ python3 - "$G/lib.go" <<'EOF'
 import sys; p=sys.argv[1]; s=open(p).read()
 s=s.replace("func Sum(a, b int) int","func Sum(a, b, c int) int").replace("func Join(a string) string","func Join(a string, rest ...string) string")
 s=s.replace("func (t *T) Get(k string) int","func (t *T) Get(k string, d int) int")
-s=s.replace("func Pick[T interface{ M(a, b int) int }](v T) int","func Pick[T interface{ M(a, b int) int }](v T, x int) int"); open(p,"w").write(s)
+s=s.replace("func Pick[T interface{ M(a, b int) int }](v T) int","func Pick[T interface{ M(a, b int) int }](v T, x int) int")
+s=s.replace("func (s S) Mul(a, b int) int","func (s S) Mul(a, b, c int) int"); open(p,"w").write(s)
 EOF
 expect "Go R (grouped a, b int)" "$G" "lib.go:Sum" "guseSum" "" base-misses
 # #937: the indexed count counts NAMES, so Sum(a, b int) -> Sum(a, b, c int) reads params_was=2 params_now=3
@@ -324,6 +333,14 @@ expect "Go R (#937 generic constraint)" "$G" "lib.go:Pick" "gusePick" "" base-mi
 out="$( ec "$BIN" "$G" "lib.go:Pick" )"
 if [ "$( attr "$out" params_was )" = 1 ] && [ "$( attr "$out" params_now )" = 2 ]; then ok "Go R (#937 generic): params_was=1 params_now=2"
 else no "Go R (#937 generic): params_was='$( attr "$out" params_was )' params_now='$( attr "$out" params_now )', want 1 and 2"; fi
+# A grouped METHOD: adding `c` to Mul(a, b int) flags the stale two-argument caller, because the arity reader holds the real
+# parameter list. RESIDUAL, current policy (not a goal): the indexed count of a Go method is its receiver list (1), so the contract
+# reads status="unchanged" although the signature changed. That is the one expectation a receiver-params follow-up flips
+# (to contract-change); the caller flag stays.
+expect "Go R (grouped method)" "$G" "lib.go:Mul" "guseMul" ""
+out="$( ec "$BIN" "$G" "lib.go:Mul" )"
+if [ "$( attr "$out" status )" = unchanged ]; then ok "Go R (grouped method) RESIDUAL: status=unchanged (receiver list is the indexed count)"
+else no "Go R (grouped method) RESIDUAL: status='$( attr "$out" status )', want unchanged (current receiver policy)"; fi
 expect "Go D (variadic tail)" "$G" "lib.go:Join" "" "guseJoin"
 out="$( ec "$BIN" "$G" Sum )"
 if [ "$( rc )" = 0 ] && has "$( flagged "$out" )" guseSum; then ok "Go B: bare --edit-check=Sum answers and flags"; else no "Go B: bare Sum rc=$( rc ) flagged '$( flagged "$out" )'"; fi
