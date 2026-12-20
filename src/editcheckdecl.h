@@ -77,21 +77,38 @@ class EditCheckSources
 public:
     EditCheckSources( const IngestResult& input, const EditCheckSpliced& splicedFile ) : ing( input ), spliced( splicedFile ) {}
 
-    const EditCheckFileText& text( std::uint32_t fileId )
+    const EditCheckFileText& text( std::uint32_t fileId ) { return files[ slotOf( fileId ) ]; }
+
+    // The file's scope chains, from ONE lexer pass over its blanked text (EditCheckScopeIndex: the same answers as
+    // EditCheckBraceLexer( text ).chainAt( offset ) and its usingDirectiveBefore(), for every offset), built on first ask
+    // and kept beside the text. A signature asks its chain once per (declaration, definition) pair the fold tests, so a
+    // fresh lexer per ask paid pairs x file bytes: 107 copies of mongoose.c (a prototype and a definition each) made one
+    // --defs name 30 s warm and a 16-name call 235 s. Gate: test/defsdeclfoldlinearcheck.sh.
+    const EditCheckScopeIndex& scopes( std::uint32_t fileId )
     {
-        for( const EditCheckFileText& f : files )
+        const std::size_t slot = slotOf( fileId );
+        if( !scopeIndexes[ slot ] )
         {
-            if( f.fileId == fileId )
-            {
-                return f;
-            }
+            scopeIndexes[ slot ] = EditCheckBraceLexer( files[ slot ].body ).scopeIndex();
         }
-        files.push_back( read( fileId ) );
-        editCheckBlankComments( files.back().body );
-        return files.back();
+        return *scopeIndexes[ slot ];
     }
 
 private:
+    // the file's position in `files` (and `scopeIndexes`), reading it on first ask
+    std::size_t slotOf( std::uint32_t fileId )
+    {
+        const auto held = std::find_if( files.begin(), files.end(), [ fileId ]( const EditCheckFileText& f ) { return f.fileId == fileId; } );
+        if( held != files.end() )
+        {
+            return std::size_t( held - files.begin() );
+        }
+        files.push_back( read( fileId ) );
+        editCheckBlankComments( files.back().body );
+        scopeIndexes.emplace_back();
+        return files.size() - 1;
+    }
+
     EditCheckFileText read( std::uint32_t fileId ) const
     {
         if( spliced.engaged && spliced.fileId == fileId )
@@ -112,6 +129,7 @@ private:
     const IngestResult&           ing;
     EditCheckSpliced              spliced;
     std::deque<EditCheckFileText> files;   // a deque: a reference text() handed out stays valid while later files are appended
+    std::deque<std::optional<EditCheckScopeIndex>> scopeIndexes;   // parallel to `files`; a deque for the same reason (scopes())
 };
 
 // ── one signature's facts ─────────────────────────────────────────────────────────────────────────────────────
@@ -188,10 +206,10 @@ inline EditCheckSignature editCheckSignatureOf( EditCheckSources& sources, const
 
     const std::size_t                              nameInFile = s.sigStartByte + nameAt;
     const std::optional<EditCheckWrittenQualifier> written    = editCheckWrittenQualifier( file, nameInFile );
-    EditCheckBraceLexer                            lexer( file );
-    std::optional<std::vector<std::string>>        chain      = lexer.chainAt( nameInFile );   // also proves the file's braces readable
+    const EditCheckScopeIndex&                     scopes     = sources.scopes( s.fileId );
+    std::optional<std::vector<std::string>>        chain      = scopes.chainAt( nameInFile );   // also proves the file's braces readable
     // a qualified, non-absolute declarator after `using namespace X;` may name X's member: its chain is not certain
-    const bool usingAmbiguous = written && !written->absolute && !written->names.empty() && lexer.usingDirectiveBefore();
+    const bool usingAmbiguous = written && !written->absolute && !written->names.empty() && scopes.usingDirectiveBefore( nameInFile );
     chain = ( written && written->absolute && chain ) ? std::optional<std::vector<std::string>>( std::vector<std::string>{} ) : chain;
     if( written && chain && !usingAmbiguous )
     {

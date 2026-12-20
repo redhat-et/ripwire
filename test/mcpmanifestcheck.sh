@@ -367,7 +367,29 @@ tools = json.loads( line )[ "result" ][ "tools" ]
 #   (-13), connect 'never clamped' beside 'refused' (-15), replace_symbol_body 'is detected' (-12). Headroom: 193 B.
 # train-072-s1 (2026-12-06), CEILING UNMOVED: +14 B — quality_delta counts 15 kinds and names the fifteenth (", super-linear",
 #   lane qd-superlinear S1, whose own branch raised its ceiling to 40,214 for the same 14 B). Fits the 193 B headroom.
-CEILING = 40176
+# explain-rank (2026-12-16): +212 B, every byte attributed — `for` and `explore` (pack_task its alias) gain the `explain_rank`
+#   boolean (the CLI --explain-rank twin: the learned stage-2 pass's per-row read-back): measured 40,138 B at base 782513c39 ->
+#   40,350 B, schemas 20,464 -> 20,676 B, descriptions and the 33 first sentences unchanged. Ceiling = measured + 30 B.
+# explain-rank=all (2026-12-16): +4 B, every byte attributed — `explain_rank` turns from a boolean into the closed set head|all
+#   (the CLI --explain-rank[=all] twin): its two schema stanzas drop "type":"boolean" for a string whose description names both
+#   values; measured 40,350 B at 939ca7f10 -> 40,354 B, descriptions and the 33 first sentences unchanged. Ceiling = measured + 30 B.
+# fn074/for-given (2026-12-15): +103 B, every byte attributed — `for` gains the `given` string (the CLI --given= twin: the
+#   confirmed sites the answer reranks around, forgiven.h): measured 40,138 B on origin/main 3648c0b57's manifest (the same
+#   binary with the one property removed) -> 40,241 B, descriptions unchanged, the 33 first sentences unchanged. The 38 B of
+#   headroom this line inherits does not hold 103 B. Ceiling = measured + 30 B, the same margin.
+# fn074/situ-given (2026-12-16): +222 B, every byte attributed — situational_awareness (+115 B) and edit_check (+107 B) each gain an
+#   optional `task` string (the CLI --situ / --edit-check --task twins: the functions likely to change too, forgiven.h likelyPartners):
+#   measured 40,241 B on fn074/for-given ad8edca7a -> 40,463 B, descriptions unchanged (15,109 B), the 33 first sentences unchanged.
+#   The 30 B of headroom does not hold 222 B. Ceiling = measured + 30 B, the same margin.
+# fn074/pack-given (2026-12-16): +103 B, every byte attributed — explore gains the `given` string (the CLI --pack-task --given twin;
+#   the same property `for` carries, so the same 103 B): measured 40,463 B on fn074/situ-given bd0deef6a -> 40,566 B, descriptions
+#   unchanged. The 30 B of headroom does not hold 103 B. Ceiling = measured + 30 B, the same margin.
+# fn074 two-step routing (2026-12-17): the ceiling does NOT move. The shared `given` row reads "a symbol you confirmed, or a comma
+#   list: ..." (says WHEN to pass it): 40,566 -> 40,586 B, inside the 30 B headroom, which is now 10 B.
+# integration-1218 (2026-12-18): the two lines above meet. Both were measured from 40,138 B; the merged manifest is 40,802 B =
+#   40,138 + 216 (explain_rank, main) + 448 (given on for/explore, task on situational_awareness/edit_check, fn074): every byte
+#   attributed, descriptions unchanged. Ceiling = measured + 30 B.
+CEILING = 40832
 manifest = len( json.dumps( { "tools": tools }, separators = ( ",", ":" ) ) )
 descBytes   = sum( len( t[ "description" ] ) for t in tools )
 schemaBytes = sum( len( json.dumps( t[ "inputSchema" ], separators = ( ",", ":" ) ) ) for t in tools )

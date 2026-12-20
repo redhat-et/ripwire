@@ -140,6 +140,7 @@ EXEMPT = {
     "svectorcheck.sh":           "compiles isolated $CXX probes for the svector container; never invokes build/ripwire",
     "textpoolcheck.sh":          "compiles and runs its OWN header-only harness (test/textpool_harness.cpp, no ripwire objects) twice, plain and sanitized; build/ripwire is never bound or executed -- its usage line says BIN is unused and the file contains neither RIPWIRE_BIN nor $BIN (verified by reading it). Run against the sentinel its two harness compiles only time out, which masks rather than flags (CodeRabbit #608)",
     "timsortcheck.sh":           "compiles isolated $CXX harnesses for the vendored timsort header (correctness, determinism and the zero-allocation workspace property); never invokes build/ripwire",
+    "treewritecheck.sh":         "tests test/lib/treewrite.sh's git-status snapshot helpers on a throwaway repository and reads test/regression.sh's absorb loop as text; its usage line says $1 is not run and it never binds RIPWIRE_BIN or $BIN",
     "worktreeleakcheck.sh":      "kills COPIES of the gates that check out a commit of the repository (and headbinlib's HEAD-binary builder) inside throwaway repositories, against a stub ripwire and a cmake shim it writes itself; the subject is what a killed gate leaves in the shared .git, so build/ripwire is never bound or executed -- the file contains no $BIN (verified by reading it), so (2b)'s static tell needs no exemption for it",
 }
 

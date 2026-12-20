@@ -29,6 +29,7 @@ question; if it is not the one you meant, re-ask with that name alone in backtic
 | a regex, or a code shape | `ripwire <dir> --regex=PAT --legend=compact` · `ripwire <dir> --pattern='foo($X, ...)'` |
 | how A reaches B | `ripwire <dir> --path=SRC,DST --legend=compact` |
 | how three or more symbols relate | `ripwire <dir> --connect=A,B,C` |
+| X is one place a task changes (you confirmed it); where else | `ripwire <dir> --for="<the task>" --given=FILE:X` (X leads, likely co-edit candidates follow) |
 | a closed claim: does A call B, is X unused | `ripwire <dir> --verify='calls(A,B)'` |
 | a variable's story inside one function | `--slice=SYM:VAR` (`--slice-flow=back\|fwd\|both` for where its value flows) |
 | a FILE:LINE, not a name | `--at=FILE:LINE`, or `@FILE:LINE` as the operand of any verb above |

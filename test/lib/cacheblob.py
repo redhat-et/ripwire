@@ -1,5 +1,5 @@
-"""cacheblob.py — the ONE Python reader of ripwire's parse-cache blob (kCacheVersion 64: format 61's compact row codec, the
-v62 FileHealth minifiedLineBytes slot and the v63 pruned-lex family).
+"""cacheblob.py — the ONE Python reader of ripwire's parse-cache blob (kCacheVersion 65: format 61's compact row codec, the
+v62 FileHealth minifiedLineBytes slot, the v63 pruned-lex family and the v65 FileHealth copyrightHolder slot).
 
 It mirrors src/ingest_cache.h field by field: readRecordHead, the subtoken dictionary, the record's string table, and each
 family's row reader (readDef, readRef, readInclude, readBind, readFfi, readRouteDef, readRouteUse, readConstOpen,
@@ -13,12 +13,12 @@ Bump CACHE_VERSION together with kCacheVersion when the record layout changes.
 """
 import struct
 
-CACHE_VERSION = 64
+CACHE_VERSION = 65
 HEADER_BYTES, TRAILER_BYTES, ENTRY_BYTES = 25, 24, 32
 FAMILIES = ("defs", "refs", "incs", "binds", "ffis", "routeDefs", "routeUses", "constOpens", "constructs")   # the head counts' order
 TAIL_FAMILIES = ("prunedLex",)   # v63 (MINIFIED-NEUTRAL): after the row-codec families, raw framing, no head count
 ALL_FAMILIES = FAMILIES + TAIL_FAMILIES
-HEALTH_U32S = 7                  # FileHealth: errNodes .. useBoundsBlanked, then minifiedLineBytes (v62; v61 held nlBytes)
+HEALTH_U32S = 8                  # FileHealth: errNodes .. useBoundsBlanked, minifiedLineBytes (v62; v61 held nlBytes), copyrightHolder (v65)
 TANGLE_NO_CAP, WHOLE_RESULT, EV_WHY_TAGS = 0xFFFFFFFF, 0xFF, 8
 
 # presence-mask bit order per family (ingest_cache.h DefBit, RefBit, IncBit, BindBit, FfiBit, RouteBit, ConstOpenBit)

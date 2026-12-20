@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # gen_header.py — compile a trained LambdaMART (model.json from train_final.py) into a C++ header of flat constexpr tables.
 #   gen_header.py <model.json> <out.h>
+#   gen_header.py <model.json> <out.txt> --text   the same fixed-point table as a ripwire.ltr_trees/v1 file for RIPWIRE_LTR_MODEL
+#     (forltrrerank.h): a schema line, then F, the leaf shift, the start's feature and fixed-point weight, T trees, N nodes, L leaves;
+#     T roots; N nodes as (feature, threshold bits, left, right); L leaves. The head it reorders is the binary's kLtrRerankRows (50), or
+#     RIPWIRE_LTR_ROWS=R for a table trained on another R (the file does not carry R; this script prints it).
 # Deterministic inference: a threshold is the float32 bit pattern of an OBSERVED feature value (go left iff x <= t, exact on both sides);
 # a leaf is int32 fixed point (value * 2^kLtrLeafShift, round-half-even), summed in int64 in tree order — no float accumulation at all.
 import json, struct, sys, hashlib
@@ -61,5 +65,13 @@ inline constexpr std::int64_t kLtrInitWeightFixed = {int( round( m["params"]["in
 }} // namespace rw::ltrmodel
 '''
 hdr = hdr.replace( "#include <cstdint>\n", "#include <cstdint>\n#include <string_view>\n" )
+if "--text" in sys.argv[3:]:
+    if m["params"]["R"] != 50:   # the file does not carry R: the binary reorders kLtrRerankRows (50) unless RIPWIRE_LTR_ROWS says otherwise
+        print( f"note: this table was trained on R={m['params']['R']}: run it with RIPWIRE_LTR_ROWS={m['params']['R']}", file=sys.stderr )
+    init_w = int( round( m["params"]["init_weight"] * ( 1 << SHIFT ) ) ) if m["params"]["init_feature"] is not None else 0
+    nodes = [ f"{feat[k]} {thr[k]} {left[k]} {right[k]}" for k in range( len( feat ) ) ]
+    hdr = "\n".join( [ "ripwire.ltr_trees/v1",
+                        f"{len( names )} {SHIFT} {m['params']['init_feature'] or 0} {init_w} {len( roots )} {len( feat )} {len( leaves )}",
+                        " ".join( map( str, roots ) ) ] + nodes + [ " ".join( map( str, leaves ) ) ] ) + "\n"
 open( sys.argv[2], "w" ).write( hdr )
 print( f"wrote {sys.argv[2]}: {len( m['trees'] )} trees, {len( feat )} nodes, {len( leaves )} leaves, digest {digest}" )

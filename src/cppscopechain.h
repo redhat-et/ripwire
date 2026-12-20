@@ -8,11 +8,16 @@
 // (lane overload-split), so graph.h's argument-type overload pick (argtypepick.h) reads a parameter's written type with
 // the same tokens --edit-check compares declarations by.
 
+#include "infra/emit.h"         // rw::emitTo — the test-only counter line (BraceLexCounterReporter)
 #include "infra/namesplit.h"    // namesplit::isIdentChar — the ONE ASCII identifier-byte test
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/workcount.h"  // noteWork — the counter step valuerefindex.h's lookup counters take too
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <span>
 #include <string>
@@ -22,6 +27,40 @@
 
 namespace rw
 {
+
+// ── the work counter (test-only) ───────────────────────────────────────────────────────────────────────────────
+// Every EditCheckBraceLexer pass (chainAt, chainsAt, scopeIndex) adds one pass and the bytes it walked. A pass lexes the
+// whole file, so a caller that asks once per definition pays definitions x file bytes; test/defsdeclfoldlinearcheck.sh
+// reads these counts (never a clock) to prove the declaration fold lexes each file once. Printed on stderr at exit only
+// under RIPWIRE_TEST_BRACE_LEX_COUNTERS=1; a run without the variable prints nothing and pays two relaxed adds per pass.
+struct BraceLexCounters
+{
+    std::atomic<std::uint64_t> passes { 0 };
+    std::atomic<std::uint64_t> bytes  { 0 };
+};
+
+inline BraceLexCounters g_braceLexCounters;   // constant-initialised: alive for every pass and for the reporter below
+
+inline void braceLexCount( std::size_t walked ) noexcept
+{
+    noteWork( g_braceLexCounters.passes, g_braceLexCounters.bytes, walked );
+}
+
+// Reported at static destruction, after the verb that lexed has returned.
+struct BraceLexCounterReporter
+{
+    ~BraceLexCounterReporter()
+    {
+        if( std::getenv( "RIPWIRE_TEST_BRACE_LEX_COUNTERS" ) == nullptr )
+        {
+            return;
+        }
+        rw::emitTo( stderr, "ripwire: bracelex passes={} bytes={}\n", g_braceLexCounters.passes.load( std::memory_order_relaxed ),
+                    g_braceLexCounters.bytes.load( std::memory_order_relaxed ) );
+    }
+};
+
+inline BraceLexCounterReporter g_braceLexCounterReporter;
 
 // The chain label of a namespace written with no name (`namespace {`): no spelling writes it, name lookup skips it.
 inline constexpr std::string_view kAnonymousNamespaceLabel = "(anonymous)";
@@ -208,6 +247,7 @@ public:
             }
             i = step( i );
         }
+        braceLexCount( i );
         if( !snapshot && balanced && offset >= text.size() )
         {
             snapshot = current();
@@ -234,6 +274,7 @@ public:
             }
             i = step( i );
         }
+        braceLexCount( i );
         while( balanced && next < sorted.size() )
         {
             out[ next++ ] = current();
@@ -254,10 +295,12 @@ public:
         EditCheckScopeIndex index;
         recording   = &index;
         askedOffset = text.size();
-        for( std::size_t i = 0; i < text.size() && balanced; )
+        std::size_t i = 0;
+        while( i < text.size() && balanced )
         {
             i = step( i );
         }
+        braceLexCount( i );
         recording = nullptr;
         index.ok  = balanced && stack.empty() && !scopeMacro;
         return index;
@@ -327,7 +370,10 @@ private:
             stack.pop_back();
             stackIsNamespace.pop_back();
         }
-        pending  = ( c == ';' || c == '(' || c == '=' ) ? std::nullopt : pending;
+        if( c == ';' || c == '(' || c == '=' )
+        {
+            pending.reset();   // never `pending = cond ? nullopt : pending`: that copied the pending labels on every punctuation byte
+        }
         stmtStart = ( c == ';' || c == '{' || c == '}' ) || ( stmtStart && std::string_view( " \t\r\n" ).find( c ) != std::string_view::npos );
     }
 

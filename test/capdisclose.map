@@ -166,6 +166,18 @@ kShortKeyRows	legend
 kShown	sink:truncated,selfExecutablePath
 kSigxKeepRank	none:SIGX (forsigx.h): rows past this rank MOVE their attributes and text to <sigx> after the rows, verbatim; nothing is cut (forsigxcheck S1 rebuilds the unmoved answer byte for byte)
 kSketchHashes	none:the minhash sketch width, not a cut (Stage 0 audit)
+kStage2Anchors	none:the stage-2 table's anchor signals (anchor_same, anchor_cross, family) compare each row with the first pass's top 3 bodies; a feature definition the compiled table was trained on, not a cut: stage 2 re-orders the head, no row is added or dropped
+kStage2CallerRows	none:the stage-2 caller_terms signal reads each body's 5 best-covering callers; a feature definition the compiled table was trained on, not a cut: stage 2 re-orders the head, no row is added or dropped
+kStage2DumpPlaces	none:the dev-only graph dump (RIPWIRE_STAGE2_DUMP) records a row's place only inside this many leading rows (-1 past it, stated in the dump's own format); it writes a file and changes no answer
+kStage2ExclusiveDf	none:a threshold of the stage-2 exclusive signal (a task term at most 2 bodies of the file use), not a cut: stage 2 re-orders the head, no row is added or dropped
+kStage2FileWindow	none:a file counts as leading by its first row inside this many leading rows of stage 2 (on by default; RIPWIRE_STAGE2=0 off); a threshold, not a cut: no row is added or dropped
+kStage2MaxHeadRows	none:the range check of RIPWIRE_STAGE2's head field: a rejected override is reported on stderr and the stage is off; no row is cut
+kStage2MaxLeafShift	none:the range check of a RIPWIRE_STAGE2_MODEL table's leaf shift: a rejected file is reported on stderr, the hand blend runs and the note names the fallback (Stage2Table DISCLOSE); the compiled table is static_asserted within it; no row is cut
+kStage2MaxTreeDepth	none:the depth check of a stage-2 table: a deeper RIPWIRE_STAGE2_MODEL tree is reported on stderr, the hand blend runs and the note names the fallback (Stage2Table DISCLOSE); the compiled table is static_asserted within it; no row is cut
+kStage2MaxTrees	none:the range check of a RIPWIRE_STAGE2_MODEL table's tree count: a rejected file is reported on stderr, the hand blend runs and the note names the fallback (Stage2Table DISCLOSE); the compiled table is static_asserted within it; no row is cut
+kStage2MaxWeightX10	none:the range check of RIPWIRE_STAGE2's weight field: a rejected override is reported on stderr and the stage is off; no row is cut
+kStage2RevCoverTerms	none:the stage-2 revcover signal reads a body's 8 most file-specific terms; a feature definition the compiled table was trained on, not a cut: stage 2 re-orders the head, no row is added or dropped
+kStage2StatFiles	none:how many leading files stage 2 (on by default; RIPWIRE_STAGE2=0 off) reads bodies from for its local term statistics; the stage re-orders the head, no row is added or dropped
 kSteerStmts	none:the steering-local distance, not a cut: a read 10+ statements after its write counts as steered; it names which locals the tangle row lists in locals=, none dropped (QD-TANGLE, train ge2)
 kSupport	none:a minimum-commits threshold, not a cut (Stage 0 audit)
 kType3MaxBucket	pending:B43 SILENT CUT by design (quadratic bucket), follow-up card: fires on every clones run
@@ -288,6 +300,11 @@ kLitRankMaxPatterns	pending:B43 evidence read bound, silent: quoted runs past th
 kLitRankMaxRawHits	none:a shape test, not a cut: a run with more than 64 sites corpus-wide is prose and lifts nothing
 kLitRankMaxSites	none:a shape test, not a cut: a run with more than 6 SOURCE sites is prose and lifts nothing
 kLitRankMaxSpan	none:a shape test of the quote reader: a quoted span longer than 400 bytes is a pasted block, not a message, and is not read as one quote; no row is cut
+kGivenTopFiles	none:the scope of the --given pool (forgiven.h): functions outside the top files keep their plain place, no row is cut; givenNote states the pool ("the best of N function rows of K top files")
+kGivenFileWindow	none:the leading rows the --given pool reads its top files from (forgiven.h); a permutation, every row still emitted once (forgivencheck B4)
+kGivenHeadRows	none:how many reranked rows --given places under the sites (forgiven.h): every other row keeps its plain order below them, none dropped (forgivencheck B4); givenNote states the count ("the next N")
+kGivenMaxSites	sink:dropped
+kGivenMaxDefsPerSelector	sink:ambiguous
 kMultiGoldMaxRows	none:the range check of RIPWIRE_MULTIGOLD rows (2-10): a malformed or out-of-range value is reported on stderr and the pass is off; the pass places rows below the top file's best row (a permutation, multiGoldNote says so), no row is cut
 kMultiGoldMaxWindow	none:the range check of RIPWIRE_MULTIGOLD's window and min-close fields (at most 200): a malformed or out-of-range value is reported on stderr and the pass is off; no row is cut
 kRowSignalDeepFile	none:a rank threshold of the row-signal swap, not a cut: a function row in a file ranked this deep or lower may yield its slot; the swap re-hands the window's own scores (no row leaves the window, rowSignalNote says so)
@@ -300,4 +317,15 @@ kLtrSeedRows	none:the top rows whose graph and class neighbours the dev-only fea
 kLtrSeedFiles	none:the top files whose definitions the dev-only feature dump adds as generated candidates; the reranker generates none (collectExtras off): it permutes the existing head, no row added or dropped
 kLtrMaxExtraRows	none:the generated-candidate bound of the dev-only feature dump (RIPWIRE_LTR_FEATURES); the reranker generates none, and the dump's own rows carry gen_* flags per row
 kLtrMaxHops	none:a feature saturation: hop distances past 4 read 5 (the value the model was trained on); no row is cut
+kLtrMaxLeafShift	none:the range check of a RIPWIRE_LTR_MODEL table's leaf shift: a rejected file is reported on stderr, the learned rerank is off for the call and the note names it (LtrTable DISCLOSE); the compiled table is static_asserted within it; no row is cut
+kLtrMaxTreeDepth	none:the depth check of a RIPWIRE_LTR_MODEL tree: a deeper tree is reported on stderr, the learned rerank is off for the call and the note names it (LtrTable DISCLOSE); no row is cut
+kLtrMaxTrees	none:the range check of a RIPWIRE_LTR_MODEL table's tree count: a rejected file is reported on stderr, the learned rerank is off for the call and the note names it (LtrTable DISCLOSE); the compiled table is static_asserted within it; no row is cut
+kLtrMaxRerankRows	none:the range check of RIPWIRE_LTR_ROWS (the head a run-time table reorders): a value past it is reported on stderr, the learned rerank is off for the call and the note names it (LtrTable DISCLOSE); an in-range head is named in the note; no row is cut
 kLtrMaxPath	none:the range check of the RIPWIRE_LTR_FEATURES directory: a longer path is reported on stderr and nothing is written; the answer never reads the dump
+kAmalgamMaxKeyFiles	none:a detection bound in the noise tiers (fornoisetier.h): a definition key held by more than 8 files is a common name (init, size, operator==) and is not counted as copied evidence; it can only make the amalgam tier flag FEWER files, no answer row is cut, and every file the tier does lower is counted in route= and noise_tiers=
+kNoiseTierMaxCoverPct	none:a safety cap in the noise tiers (fornoisetier.h): when amalgam or vendored detection would cover half or more of the code files the tier is withheld whole (nothing lowered), so the answer is the untiered one; no row is cut, and route=/noise_tiers= disclose only what was lowered
+kDocsTierMaxCoverPct	none:the docs/demos twin of kNoiseTierMaxCoverPct (fornoisetier.h): a tree with 90% or more of its code under docs/demos/examples/stories is withheld whole from the docs tier (nothing lowered); no row is cut
+kCopyrightScanBytes	none:an ingest read window (ingest_crawl.h copyrightHolderOf): only the leading 2 KiB of comment lines are read for a copyright holder, so a holder stated later leaves the file unclassified (holder 0) and the vendored tier cannot lower it; it can only demote FEWER files, no answer row is cut
+kVendoredMaxHostRefPct	none:a detection threshold in the noise tiers (fornoisetier.h selfContainedRoots): a foreign-holder subtree that references host-only names at or past 10% of its tree-defined references is kept at x1.0; it can only demote FEWER files, no answer row is cut
+kAmalgamPartMaxPct	none:a detection condition in the noise tiers (fornoisetier.h amalgamFiles): a restated file counts as a part of a copy only when it holds at most 50% of the copy's keys; it can only flag FEWER files, no answer row is cut
+kVendoredMaxDefPct	none:a detection condition in the noise tiers (fornoisetier.h selfContainedRoots): a foreign-holder subtree holding half or more of the tree's bodied definitions is kept at x1.0; it can only demote FEWER files, no answer row is cut

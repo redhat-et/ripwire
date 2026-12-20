@@ -2543,6 +2543,8 @@ struct FileHealth
                                           // blanked for the ADOPTED parse; 0 ⇒ the first parse was kept
     std::uint32_t minifiedLineBytes = 0;   // MINIFIED-LEX: bytes on the file's minified lines (ingest_crawl.h minifiedLineSpans): long,
                                            // packed code, its string literals and comments set aside. ingest.h hasMinifiedLines / isMinifiedHealth
+    std::uint32_t copyrightHolder = 0;     // NOISE-TIERS: a hash of the holder its leading comment's Copyright line names (ingest_crawl.h
+                                           // copyrightHolderOf; 0 = no such line). fornoisetier.h reads it: code under a FOREIGN holder's subtree is vendored
 
     bool operator==( const FileHealth& ) const noexcept = default;   // the parse pool's "blob already holds this record" test
 };

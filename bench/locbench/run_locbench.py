@@ -40,6 +40,17 @@ import argparse, hashlib, json, math, os, re, statistics, subprocess, sys, time,
 import xml.etree.ElementTree as ET
 
 CTX = os.environ.get("RIPWIRE", "ripwire")
+
+
+def title_rule( binary ):
+    """True when BINARY's --help says --for reads the task's first line as its title and every ranker sees that newline as a space: only
+    then is the query sent as title + newline + body. An older binary ranks a newline differently, so it gets the one-line query it was
+    measured with (bench/learned/INPUTS_FROM_MISSES.md §11)."""
+    try:
+        r = subprocess.run( [ binary, "--help=--for" ], capture_output=True, text=True, timeout=60 )
+    except ( OSError, subprocess.TimeoutExpired ):
+        return False
+    return r.returncode == 0 and "THE FIRST LINE IS THE TITLE" in r.stdout
 ROWS_API = "https://datasets-server.huggingface.co/rows"
 DATASETS = {
     "locbench":     ("czlll/Loc-Bench_V1",        "default", "test"),
@@ -347,13 +358,19 @@ def main():
     skipped_nonpy = skipped_checkout = skipped_ctx = skipped_unindexable = 0
     per_instance = []
 
+    titled = title_rule( CTX )
     for idx, inst in enumerate( rows ):
         partition = frozen_partition( inst["repo"] )
         if a.split != "all" and partition != a.split: continue
         if a.max_scored > 0 and acc[arms[0]]["n"] >= a.max_scored: break
         repo, bc = inst["repo"], inst["base_commit"]
         title_body = inst.get( "problem_statement", "" )
-        query = " ".join( title_body.split() )[: a.query_chars]
+        # a binary with the title rule (title_rule): the title (first line) and the rest, each whitespace-collapsed, joined by one newline;
+        # it reads that newline as a space (docs/COMMANDS.md --for), so every ranker sees the old one-line query and only stage 2's
+        # title_cover reads the title. Any other binary: the one-line query.
+        title, _, body = title_body.partition( "\n" )
+        title, body = " ".join( title.split() ), " ".join( body.split() )
+        query = ( title + "\n" + body if titled and title and body else " ".join( title_body.split() ) )[: a.query_chars]
         gold_files, gold_funcs, added = gold_for_instance( inst, a.dataset )
 
         # skip instances whose gold files aren't a ripwire language (LocBench is all-Python; guard anyway)

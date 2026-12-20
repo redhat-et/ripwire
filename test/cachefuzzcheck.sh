@@ -211,7 +211,7 @@ hash_off  = path_off + path_len
 size_off  = hash_off + 8
 mtime_off = size_off + 8
 ctime_off = mtime_off + 8
-hd_off    = ctime_off + 8 + 28   # past ctimeNs and the seven FileHealth u32s (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes — v62 minifiedLineBytes): the v49 HEAD's family counts (defs first)
+hd_off    = ctime_off + 8 + 32   # past ctimeNs and the eight FileHealth u32s (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes — v62 minifiedLineBytes, v65 copyrightHolder): the v49 HEAD's family counts (defs first)
 nd_off    = hd_off + 9 * 4       # past the nine head family counts (v51): the BODY's LEAN def-record count (readFileRecord's first count)
 
 mutations = {}

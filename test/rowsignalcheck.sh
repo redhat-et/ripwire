@@ -33,6 +33,15 @@ set -u
 export RIPWIRE_NO_CORE_LEGEND=1
 export RIPWIRE_NO_ROWLINES=1
 unset RIPWIRE_ROWSIGNAL
+# STAGE 2 (src/forstage2.h, on by default for a routed task of 200+ bytes) runs after this pass and re-picks the head from the top files'
+# functions; N2's task-named data row left the window for that reason alone (RIPWIRE_STAGE2=0: rank 7 off, 11 on, as pinned). This gate
+# pins the row-signal pass, so stage 2 is held off here, as classrowscheck and forltrrerankcheck hold it off.
+export RIPWIRE_STAGE2=0
+# THE LEARNED FIRST PASS (src/forltr.h; the pooled table is the compiled default since 2026-12-18) runs before this pass and lifts N2's
+# task-named data row to r=1 with the pass off: the pass still makes it yield (1 -> 4 on), but one taker cannot carry a rank-1 row past a
+# 10-slot window, so N2's out-of-the-window premise needs the order this pass was written against. Held off as stage 2 is (under it, and
+# under the previous table bench/ltr/model.json alike: rank 7 off, 11 on, as pinned).
+export RIPWIRE_LTR=0
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"

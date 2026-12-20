@@ -1,0 +1,395 @@
+{
+ "binaries": {
+  "mined_s2_dumps": "each language's bench/learned/multilang/locks/<lang>.json binaries.stage2_ltr (ripwire 0.7.2-dev.16+g829ac8c7b, clean)",
+  "port": "the 8 structure columns in the binary: commit 1ed7c2539 (src/forstage2learn.h stage2StructureColumns); the table was fit on pool_feats.py's offline twin of them",
+  "python_s2_dumps": {
+   "dumps": "ltrfull/s2feat_tune_full (tune, full issue, null table) and ltrfull/s2feat_dev_old (dev), schema ripwire.stage2_features/v1, per bench/stage2/README.md 'Measured: full-issue queries'",
+   "path": "fn073/bin/stage2_v4",
+   "sha256": "af8fde413040a3611b99f07002397aeca453d06cf0caadfb8d4c8540fa352511",
+   "version": "ripwire 0.7.2-dev.1+g2c715bc06.dirty (dev build)"
+  }
+ },
+ "chosen_trees": 175,
+ "digest_rule": "sha256 over the files in sorted name order of: basename, a NUL byte, then the raw 32-byte sha256 of the file",
+ "features": [
+  "neglogplace",
+  "place",
+  "filerank",
+  "infilerank",
+  "sizebucket",
+  "hasbody",
+  "body",
+  "body_rel",
+  "cover",
+  "cover_rel",
+  "cover_sqrt",
+  "cover_sqrt_rel",
+  "cover_band",
+  "share",
+  "exclusive",
+  "name_in_task",
+  "revcover",
+  "anchor_same",
+  "anchor_cross",
+  "family",
+  "caller_terms",
+  "error_type",
+  "nested",
+  "n_inner",
+  "twin_files",
+  "twin_otherdir",
+  "twin_bigger",
+  "decl_def_elsewhere",
+  "file_twin_share",
+  "file_twin_files"
+ ],
+ "inputs": {
+  "c": {
+   "devA": {
+    "dumps": {
+     "digest": "b8f9b166a8f4565612b91963ac59e4c62219a55d7fa53c1c9a92a882395b7f6a",
+     "files": 125
+    },
+    "ids": "06a064b01238e6bcea386efb9aafefc37db1451776f292a6614d08f52806b98c",
+    "s2_features": {
+     "digest": "a5f57f904eefe89ab1a39ab81e6aa69344f9591cb7cf8f1c6ff036d358739404",
+     "files": 122
+    }
+   },
+   "rows": "244e1f1bc03474238b5c3d7ba98f84a97bd2414f29acd2119816123035b5149f",
+   "spans": "fc8f558776a5a58e5315771a1f1aa41a2daaad1a49fd7649e3262ff27b428244",
+   "tune": {
+    "dumps": {
+     "digest": "4f60c9265fd5621049c410a8ef4fdf5371cc057e65b943e17c699c419bf16fbe",
+     "files": 279
+    },
+    "ids": "8fe91bfd6dbd45a2733cf7be6f76bd338dd13f8474e75bff5292afad6aeaa28c",
+    "s2_features": {
+     "digest": "1326fc24dbe12a5ad01c2676f5b3fd41893f2ac5c01bf1eca09a323d6f39464e",
+     "files": 265
+    }
+   },
+   "upstream_lock": "bench/learned/multilang/locks/c.json"
+  },
+  "cpp": {
+   "devA": {
+    "dumps": {
+     "digest": "7066b4b51f20a02f8ada07a88517d608d0751dd0cdac67ff254c486f26f3ab99",
+     "files": 106
+    },
+    "ids": "69eec2bd59af126eb574c95bca55303e11f46fbe57ea421054e07b32f0cfb326",
+    "s2_features": {
+     "digest": "704343342193b7cd692f31fb77b90a241487f9d245eb70e4e0245c98bd33d765",
+     "files": 102
+    }
+   },
+   "rows": "e051b5e8dd31de41ecb8f0b7e30a27fa0804c2721ed97e4dbd4e3ac17a43126c",
+   "spans": "e98a95adc6499e4c8d602f549329fef4bfcff1bc9311773b77303b3d404fb232",
+   "tune": {
+    "dumps": {
+     "digest": "1ef234aae7d6b71d2f4b1b3552b5159e2bce1e0bd685a583a089eaa0b5188649",
+     "files": 322
+    },
+    "ids": "fa3892cb9e6438e8400dddf8e9c80c2908989e6b2da40a1b8fbaf95273f61070",
+    "s2_features": {
+     "digest": "1ea4bcf44cc614aac9269af55111d1188f2baecd309956d98ecf8bfe537a944e",
+     "files": 309
+    }
+   },
+   "upstream_lock": "bench/learned/multilang/locks/cpp.json"
+  },
+  "csharp": {
+   "devA": {
+    "dumps": {
+     "digest": "8282686598f008f4e851b74d369babd59bea1264968017dc75d506db7b3870ef",
+     "files": 222
+    },
+    "ids": "fac81fa83a3c395d12055abff1179e2ee0d1f09e6e3fa492a2b5bfe266f30dc0",
+    "s2_features": {
+     "digest": "1a6c4fe8444ca70996bb889bc608664853509dbc30b75bd3386246e4526b1310",
+     "files": 215
+    }
+   },
+   "rows": "0c931974c86480cdb9b11390f6252492fd08b3bab2baa79ad57b2ad6c6945ef6",
+   "spans": "8cec3446040b3ffd0451e229351c7fc73fb638f2dcdf272f478703d1a9149ed1",
+   "tune": {
+    "dumps": {
+     "digest": "0ac828bf469694bbacdc2dcd3fe2e2950f237279fd265fc918cd3dc7744d5f16",
+     "files": 305
+    },
+    "ids": "59cf56f8ecef473ebc2c2f21b04e97fbba7f6fa1f647b76eb81ec8f96a753907",
+    "s2_features": {
+     "digest": "efaa5d2d3bd3666093d31a2eda72b3d3f233cd7bb0cb02aee36724dbea647f28",
+     "files": 289
+    }
+   },
+   "upstream_lock": "bench/learned/multilang/locks/csharp.json"
+  },
+  "go": {
+   "devA": {
+    "dumps": {
+     "digest": "740379dfd797937014fe8dd302501bf797dbd94e94b3ef5669f48c94da2d6b9a",
+     "files": 86
+    },
+    "ids": "d6bba036024fa442bc2d26a20355c6265a62699ac9132a703d5a99c93727197b",
+    "s2_features": {
+     "digest": "20383e6bde07815c8f7265da434be51c0e5979ab53001b39dc72901d9d45a5d5",
+     "files": 84
+    }
+   },
+   "rows": "988eb6730040ee4f22642f7998e63cee67033ad01a39921f61a1fb496729031f",
+   "spans": "6f1fd9afcef8621af9c3101d26b3ed06c55f6cc73bd7000999f8d9fae56377e9",
+   "tune": {
+    "dumps": {
+     "digest": "8730e3570bfc975228d0216746e822377e275de64a89369aa4cf58ffdfa3280b",
+     "files": 340
+    },
+    "ids": "39dfd3fe005a1ebffb2bfbe7692fdefe58a3d6b9466c784419e78bec60fd8835",
+    "s2_features": {
+     "digest": "6b04fe553dac7968225b1d82725a264d26c4a67be412205544dbee53a0473b0e",
+     "files": 330
+    }
+   },
+   "upstream_lock": "bench/learned/multilang/locks/go.json"
+  },
+  "java": {
+   "devA": {
+    "dumps": {
+     "digest": "a18dc9ed6b4fdd1d5fad579fc0d7c9050ea5106e3fae33afec0130f10d9903e3",
+     "files": 111
+    },
+    "ids": "d6d472b4db1aefcbce484161f95950a4290844bce6329476ec133144d5985c97",
+    "s2_features": {
+     "digest": "844acdb7c7320209b5acd47932caa2ab501f567c92299d2a662be565de23f373",
+     "files": 108
+    }
+   },
+   "rows": "56edfb24080d2b1c0473a71c15f6005d8ab4146486da3c4b743027eefaee94dc",
+   "spans": "136939e698f7e358c44814305d83ba165ec9fee25dc48152db6c4384995c2a2a",
+   "tune": {
+    "dumps": {
+     "digest": "3286d67f33fdb462bcd6d2cc214192033af055e6908174aa74d72e487f038de2",
+     "files": 345
+    },
+    "ids": "7fe214452f2d28d899a967fcabea67704c9b51d3d575094c1f79a02ef30e9e10",
+    "s2_features": {
+     "digest": "75ec898d49b286c183dc55ffadd8ad285e986d3963b09d7f7053ffdbde790c80",
+     "files": 336
+    }
+   },
+   "upstream_lock": "bench/learned/multilang/locks/java.json"
+  },
+  "js": {
+   "devA": {
+    "dumps": {
+     "digest": "a46636c1a2f6de31ad620fe12c35364176df95339553b5d22f64d9cc3a884d14",
+     "files": 58
+    },
+    "ids": "5c4fcfaebe3bd568aa0f8f8a571c95db6de1d2c14c5e0e7c15eee2c350bd2501",
+    "s2_features": {
+     "digest": "41470bd97541582ba7dacd09363c939fc446aa8734cc63d4b2c3a596b0c0e0a7",
+     "files": 58
+    }
+   },
+   "rows": "3f66b354e74d52f1153eb407f132c22bb5e56a6f3d8922b991beb2189bdc530f",
+   "spans": "565e336323248c994df78e02a214321aedbc8bcffd143b9313f9d33472aafa1e",
+   "tune": {
+    "dumps": {
+     "digest": "4d29a76ce1fb07d241ca354b367edf2e0886a4e0d2fb84d83552c51ee1d12bcf",
+     "files": 286
+    },
+    "ids": "e602fa9810ae8a0c2d4f020f03592da7c64bce986a4b758dc79f13cafa8ff797",
+    "s2_features": {
+     "digest": "a87453217d590efb258b3f0d7189b29b533e724260ed81866196a90cce4a537d",
+     "files": 271
+    }
+   },
+   "upstream_lock": "bench/learned/multilang/locks/js.json"
+  },
+  "python": {
+   "devA": {
+    "ids": "89d8e356a17385b9d1a96ea1e1978319ca8cb74814bb8f7efa1bddd2cb6c1d3a",
+    "off_ext": "3e8030bb76186dad7c56d46722caaa5b14dd4dcd6fd7601596fbce87a459f41a",
+    "rows": "63143b54a620b0c167b913c45a3e2342110583f8c7b839e936f3185cc4bb3c90",
+    "s2_features": {
+     "digest": "ea796246415c7662a1926e3f6bf5954dffa62e5d356d385fe7a59cb699ec317d",
+     "files": 1436
+    },
+    "spans": "30a508c0d0b043a923a393bb104d62d9a4fb8728b159c4ee3c9328e02f53af84"
+   },
+   "tune": {
+    "off_ext": "f5ce87cfed8884c78b9bef32f89ef826f65b5eb06f82367e9799beb2a2bd48f8",
+    "rows": "7ac989b0ebdea25cb8b97366f43f5440c03b880062b41624bc1108b6cda3a81c",
+    "s2_features": {
+     "digest": "6a6f7fe612c0c63f6501648c1ee0db3fb9f08c3a95bebcd98f209025a3516510",
+     "files": 2006
+    },
+    "spans": "ed8e80051a577840ed900467287e8d9fc2d8adb6fb9f6a5cfd77ff24706dc419"
+   }
+  },
+  "ruby": {
+   "devA": {
+    "dumps": {
+     "digest": "2d9e68b9ce47ce6f8f0ea3788b8813686eaa5a6b5cb6323c0e18a995b3e8bc19",
+     "files": 154
+    },
+    "ids": "e10b40f99863d700397052f4b33bde870917d32e3a5099c5ee83f9824e07c3fb",
+    "s2_features": {
+     "digest": "50db203d7f25727058be5ce86a11b202a97617ab9bc9bdcaf18043e7af90f023",
+     "files": 144
+    }
+   },
+   "rows": "9d0b457c372e32ab4592346b94e9dc6c263f83a172a36cd1dafaa6c031f431ce",
+   "spans": "2b783f64b4d375e8f28bf3ae37279650276aacde27b2ae2687d222854206a2f6",
+   "tune": {
+    "dumps": {
+     "digest": "9eabccf859d1b72f9e24a903dfe8f12f7380178bca42f63a6d5b45330d885911",
+     "files": 291
+    },
+    "ids": "0544a34519f418040b2a1ef77f62f8fc4241e0170cebb11111d2d968cfee4817",
+    "s2_features": {
+     "digest": "2c84f75b80e9cd2141013605a0f76a9527d91b3d334731941629ce2cf1dd1f52",
+     "files": 279
+    }
+   },
+   "upstream_lock": "bench/learned/multilang/locks/ruby.json"
+  },
+  "rust": {
+   "devA": {
+    "dumps": {
+     "digest": "d0d37642af5d6d39cceaae3ee8759f3dae4dd5c1fb62605c56551056f6c7b55e",
+     "files": 143
+    },
+    "ids": "81a05e2434ccffdc275ab0db81b13084739a995e0e14058332927403f01e4eeb",
+    "s2_features": {
+     "digest": "91e341458ed29d2b7e7c5454dd9fe3d06c7a9e511b778b078cd845cc24f29f05",
+     "files": 138
+    }
+   },
+   "rows": "112a079deeca8aa5d3c895280ada71b1ff00fc15e4031d35b34170700c336f59",
+   "spans": "84d30e77ca07a7aefdac486bbd05c085a095560d3a839e96a0d85977c208c790",
+   "tune": {
+    "dumps": {
+     "digest": "c74ac311ef2c98ed99766ed64c12d7ee13088f44f665be9ac90c4670899eef31",
+     "files": 314
+    },
+    "ids": "286089d2a4411ef213dce200063dad1b83d7a7071cdff8239f6a03a7ee4c8c53",
+    "s2_features": {
+     "digest": "8c293afef7d14b282a6185e0adb45258e9de65f4c568dceceec09d0493e7f02a",
+     "files": 300
+    }
+   },
+   "upstream_lock": "bench/learned/multilang/locks/rust.json"
+  },
+  "ts": {
+   "devA": {
+    "dumps": {
+     "digest": "b9d0092f79310465c2c18df20a4feb8ecf8b6a5719b25e53297e6ea66386faf1",
+     "files": 126
+    },
+    "ids": "54a3a1aecbc5059a0eb457f0f3ea36056024ab242a50af6e80a1cfb4ebf60fd7",
+    "s2_features": {
+     "digest": "97aec5eb4725d6971e92e3d5550e0dff96e5e29d6fd68ee763c20dcfa4fb052b",
+     "files": 122
+    }
+   },
+   "rows": "e3d6ac4f92e923ca5490a59efb495cec494b2aecce562eb1dc50d56442d9acd2",
+   "spans": "2a1c2a9941a2327d27c3b240adffa86070928b7d70a85754137987d64f1a327a",
+   "tune": {
+    "dumps": {
+     "digest": "2bbd709c02a4b46cac83514a737800719273b4c9cc1154275f911ae3a43fdb8e",
+     "files": 284
+    },
+    "ids": "e0ec54ac74ce964472ce7e29d9c35e08ba111255d23660b03ad115389f57d048",
+    "s2_features": {
+     "digest": "eb806efb4e63088384dd55181a5e4ecbfa50c615ef1d2bb8b870dabdb2a93af5",
+     "files": 276
+    }
+   },
+   "upstream_lock": "bench/learned/multilang/locks/ts.json"
+  }
+ },
+ "opts": {
+  "depth": 3,
+  "extra": [
+   "nested",
+   "n_inner",
+   "twin_files",
+   "twin_otherdir",
+   "twin_bigger",
+   "decl_def_elsewhere",
+   "file_twin_share",
+   "file_twin_files"
+  ],
+  "langs": [
+   "python",
+   "c",
+   "cpp",
+   "csharp",
+   "go",
+   "java",
+   "js",
+   "ruby",
+   "rust",
+   "ts"
+  ],
+  "langw": "equal",
+  "lr": 0.1,
+  "minleaf": 50,
+  "pyw": 1.0,
+  "trees": 350
+ },
+ "reproduced": {
+  "columns": "the binary's 8 structure columns equal pool_feats.py's on every compared row of 12 repositories (parity.py; nested/n_inner on files whose every fn/method span is known)",
+  "date": "2026-12-17",
+  "fixed_point": "RIPWIRE_STAGE2_MODEL=model_pooled.txt: the binary's fixed-point score equals pool_eval.predict_table on 2070 of 2070 rows (12 repositories, the binary's own v2 dump)",
+  "result": "train_cmd re-run after the stage2table.py refactor writes a table byte-identical to table_sha256"
+ },
+ "split_counts": {
+  "anchor_cross": 25,
+  "anchor_same": 44,
+  "body": 28,
+  "body_rel": 69,
+  "caller_terms": 41,
+  "cover": 38,
+  "cover_band": 65,
+  "cover_rel": 34,
+  "cover_sqrt": 28,
+  "cover_sqrt_rel": 34,
+  "decl_def_elsewhere": 3,
+  "error_type": 2,
+  "exclusive": 11,
+  "family": 49,
+  "file_twin_files": 19,
+  "file_twin_share": 50,
+  "filerank": 60,
+  "hasbody": 21,
+  "infilerank": 111,
+  "n_inner": 71,
+  "name_in_task": 39,
+  "neglogplace": 85,
+  "nested": 38,
+  "place": 70,
+  "revcover": 27,
+  "share": 58,
+  "sizebucket": 35,
+  "twin_bigger": 8,
+  "twin_files": 6,
+  "twin_otherdir": 3
+ },
+ "status": "opt-in only (RIPWIRE_STAGE2_MODEL=bench/stage2/model_pooled.txt); the compiled default stays model.txt: the single dev-B look found C fn@1 -6.14 [-10.81, -1.15] and Go fn@10 -3.30 [-6.32, -1.04] (bench/stage2/README.md, 'Pooled multi-language table')",
+ "table_sha256": "40a34b5f291b5c59b31aff029881e68a47e570ccf6f3a945a2ad316035e69dd7",
+ "train_cmd": "train_pool.py nt_d3.txt --trees=350 --depth=3 --minleaf=50 --lr=0.1 --extra=nested,n_inner,twin_files,twin_otherdir,twin_bigger,decl_def_elsewhere,file_twin_share,file_twin_files (fit on the tune splits; the table is cut at the dev-A macro objective's best tree count, 175)",
+ "train_queries": {
+  "c": 220,
+  "cpp": 234,
+  "csharp": 210,
+  "go": 273,
+  "java": 246,
+  "js": 221,
+  "python": 1759,
+  "ruby": 251,
+  "rust": 238,
+  "ts": 208
+ }
+}

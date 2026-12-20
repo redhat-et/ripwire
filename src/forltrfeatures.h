@@ -696,13 +696,6 @@ inline void notice( std::string_view what )
 {
     rw::emitTo( stderr, "ripwire: RIPWIRE_LTR_FEATURES: {} (the answer is unchanged)\n", what );
 }
-inline void field( std::string& out, std::string_view v )
-{
-    for( const char ch : v )
-    {
-        out += ( ch == '\t' || ch == '\n' || ch == '\r' ) ? ' ' : ch;
-    }
-}
 } // namespace ltr_detail
 
 // The dump directory, or "" when the variable is unset or unusable (disclosed on stderr). One getenv when unset.
@@ -745,13 +738,13 @@ inline void writeLtrFeatures( const std::string& dir, std::string_view task, std
     for( std::size_t r = 0; r < rows.ids.size(); ++r )
     {
         const Symbol& s = ing.symbols[rows.ids[r]];
-        ltr_detail::field( text, task );
+        rw::appendTsvField( text, task );
         text += std::format( "\t{}\t", rows.ids[r] );
-        ltr_detail::field( text, rootArg.empty() ? std::string_view( ing.files[s.fileId] ) : rw::sarif::rootRelativeUri( ing.files[s.fileId], rootPrefix ) );
+        rw::appendTsvField( text, rootArg.empty() ? std::string_view( ing.files[s.fileId] ) : rw::sarif::rootRelativeUri( ing.files[s.fileId], rootPrefix ) );
         text += '\t';
-        ltr_detail::field( text, s.name );
+        rw::appendTsvField( text, s.name );
         text += '\t';
-        ltr_detail::field( text, canonicalIdForEmit( ing, s, rootArg ) );
+        rw::appendTsvField( text, canonicalIdForEmit( ing, s, rootArg ) );
         text += std::format( "\t{}\t{}\t{}\t{}", symTag( s.kind ), s.line, rows.rank[r], unsigned( rows.gen[r] ) );
         const float* f = rows.feats.data() + r * kLtrFeatureCount;
         for( std::size_t k = 0; k < kLtrFeatureCount; ++k )

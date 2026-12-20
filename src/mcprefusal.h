@@ -126,6 +126,11 @@ inline constexpr McpFieldSpec kMcpRequiredFields[] = {
     // caller previewing an edit and then making it types one key, not two spellings of one idea.
     { "edit_check",              "new_body",  "OPTIONAL — the replacement definition to PREVIEW rather than apply: the answer then describes the contract AFTER these bytes would be spliced over the symbol, and nothing is written", "new_body=\"int f( int x ) { return x; }\"",
       FieldRule::Optional },
+    // LIKELY TO CHANGE TOO (forgiven.h likelyPartners): the CLI --edit-check / --situ --task twins. Terse: they ride tools/list.
+    { "edit_check",              "task",      "OPTIONAL: the task, verbatim; adds <lk> rows likely to change too", "task=\"add a since filter\"",
+      FieldRule::Optional },
+    { "situational_awareness",   "task",      "OPTIONAL: the task, verbatim; adds likely, functions likely to change too", "task=\"add a since filter\"",
+      FieldRule::Optional },
     { "whereis",                 "symbol",    "the symbol name to look for across every ref",                       "symbol=\"parseArgs\"" },
     { "slice",                   "symbol",    "the definition to slice: a symbol name, SYM:VAR, file:name[:VAR], or @FILE:LINE[:VAR] (a 1-based line-seed: the innermost definition enclosing that line)", "symbol=\"parseArgs\"",
       FieldRule::Required, "pass the definition to slice — a name, SYM:VAR, or @FILE:LINE to seed by location" },
@@ -368,6 +373,12 @@ inline constexpr McpValueSpec kMcpValueFields[] = {
     { "sections",      "lego, compose, or both", "sections=\"lego,compose\"" },
     // MR1 (owner ruling 168): `for`'s row form, the CLI --rows= twin — a CLOSED set. Terse: it rides tools/list.
     { "rows",          "lines (the default) or elements", "rows=\"elements\"" },
+    // the CLI --explain-rank[=all] twin (for / explore / pack_task): a CLOSED set. Terse: it rides tools/list.
+    { "explain_rank",  "head (the default) or all: why each learned-pass row moved", "explain_rank=\"all\"" },
+    // GIVEN (forgiven.h): `for`'s confirmed sites, the CLI --given= twin. Terse: it rides tools/list. "you confirmed" (fn074
+    // two-step, 2026-12-17) says WHEN to pass it, inside the schema the agent reads beside the tool: +8 B here, +16 B per session
+    // (`for` and `explore` share the row), within mcpmanifestcheck's headroom: the ceiling does not move for it.
+    { "given",         "a symbol you confirmed, or a comma list: it leads, its co-edits follow", "given=\"parseArgs\"" },
     // ── boolean ──
     // F-R1-07 (2026-09-10 audit): the CLI's own answer to a route MIS-FIRE is to re-run with --no-route,
     // and the MCP surface had no equivalent — an agent that reads route= and disagrees was told WHICH ranker
@@ -1070,9 +1081,9 @@ inline constexpr McpVerbFields kMcpVerbFields[] = {
     // --cochange is in that set, so its twin declares the same window.
     { "cochange",                 "path file limit offset" },
     { "memory_recall",            "path task top_k budget_tokens" },
-    { "situational_awareness",    "path diff files limit offset" },
+    { "situational_awareness",    "path diff files limit offset task" },
     { "mentions",                 "path paths symbol limit offset" },
-    { "for",                      "path paths task budget_tokens no_route no_verb_route limit offset sections rows" },   // L-W: limit/offset = the file page; L2: sections = the CLI --sections= twin
+    { "for",                      "path paths task budget_tokens no_route no_verb_route explain_rank limit offset sections rows given" },   // L-W: limit/offset = the file page; L2: sections = the CLI --sections= twin
     { "lego",                     "path paths type limit offset legend" },
     { "owners",                   "path symbol limit offset legend" },
     { "fetch_body",               "path handle start_line end_line" },
@@ -1096,12 +1107,12 @@ inline constexpr McpVerbFields kMcpVerbFields[] = {
     // PAGING-POC (issue #294, ask (b)): limit/offset are DECLARED because explore now HONORS them — the
     // same file-grain widening page the `for` twin serves (one inputSchema row drives this table, the
     // tools/list stanza and mcpw3fixcheck's enumeration together).
-    { "explore",                  "path paths task budget_tokens partition legend no_route limit offset" },
+    { "explore",                  "path paths task budget_tokens partition legend no_route explain_rank limit offset given" },   // GIVEN: the CLI --pack-task --given twin
     { "from_trace",               "path paths trace budget_tokens legend" },
     // 2026-09-10: limit/offset are DECLARED here because the verb now HONORS them (mcpPageArgs -> the
     // unflagged-row window in editcheck.h), the same rule the `impact`/`uses` rows above state. They
     // page the CONTEXT rows only; the flagged callers this verb exists to name are never windowed.
-    { "edit_check",               "path paths symbol new_body limit offset legend" },
+    { "edit_check",               "path paths symbol new_body limit offset legend task" },
     { "whereis",                  "path symbol kind limit offset listing legend full_text" },
     { "stray_content",            "path kind limit offset legend" },
     { "flags",                    "path kind symbol limit offset legend" },
