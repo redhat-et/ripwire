@@ -34,6 +34,12 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-19, claude/quality-context-1219 (#1072) merging #1071 366170ae9: RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text:
+#   kParserVer and kIngestParserVerMirror 436 -> 438 (rich 439): both sides held 436 for different extraction changes (lane3's
+#   clone key, #1031's doc reading), so the merge takes one above both; kCacheVersion 65 unchanged. Hash e95349b317…9a7a45d629.
+# 2026-12-18, claude/quality-context-1219 (lane3's clone-key change landed above main's Zig): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 434 -> 436 (rich 437; lane3's placeholder 410 renumbered) with their
+#   history comments. kCacheVersion (65) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 4f6b8b382cc6.
 # 2026-12-19, claude/localization-round-1218 (#1071) merging main e2f4614af (#1068 / #1031): RE-PINNED ONCE with UPDATE_GOLDEN=1.
 #   Watched text: kCacheVersion and kIngestCacheVersionMirror 65 (noise tiers, this branch) with kParserVer and
 #   kIngestParserVerMirror 436 (#1031, main) and its history comment. Nothing else moved. Hash d0421b6ec8…5d7190c0a8.
@@ -49,6 +55,10 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   above main's 398 then) with their history comments; an EXTRACTION change (.zig files indexed via Lang::Zig,
 #   queries/zig/tags.scm, vendored tree-sitter-zig 6479aa13). kCacheVersion (64) and kQSnapCacheScheme unchanged;
 #   no manifest function moved. Hash 2a76179baa…a97f8b428.
+# 2026-12-18, claude/lane3-quality-b-1218 (per-language clone keywords + the `\\` continuation, test/clonerobustcheck.sh): RE-PINNED
+#   ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 408 -> 410 (rich 411; a lane placeholder the
+#   landing renumbers) with their history comments: the persisted clone key reads the body's language. kCacheVersion (65) and
+#   kQSnapCacheScheme unchanged (the qsnap key carries the parser mirror); no manifest function moved. Hash b7a7f82aca…48a687db52f.
 # 2026-12-18, claude/integration-1218 (noise tiers merged onto main ca1a2b426 + the pooled first pass): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1. Watched text: both entries below meet. kCacheVersion and kIngestCacheVersionMirror 65 (noise tiers) with
 #   kParserVer and kIngestParserVerMirror 408 (#1060). Nothing else moved. Hash 352ce10dce…556b1033900.

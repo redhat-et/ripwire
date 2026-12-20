@@ -20,6 +20,7 @@
 #include "version.h"        // kRipwireVersionLabel — initialize's serverInfo.version (the --version label)
 #include "mcpverbs.h"      // the read/flagship verb builders runMcp dispatches to (pulls mcpindex.h → mcpjson.h)
 #include "compactlegend.h"   // P1 (L7): the legend:"compact" rewrite applied in textResult
+#include "mcpbodydedup.h"   // R12: a body this session already received rides as a repeat note (textResult)
 #include "legenddict.h"      // r2-LO: the session dictionary and the legend="ref" posture (resources/read, textResult)
 #include "mcpedit.h"       // the edit verbs + runEditVerb runMcp dispatches to
 #include "gitstampcache.h"   // AT-STAMP-MCP: the STAMP record, armed once per tools/call (the at= stamp's two small git answers)
@@ -1986,6 +1987,8 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                 {
                     legenddict::openSessionWith( *body, *legendSession );   // served as-is; opens the session when reducible
                 }
+                // R12 (mcpbodydedup.h): this answer's bodies are recorded; one the session already received may ride as a repeat note
+                body = mcpdedup::dedupAnswer( *body, compacted, { legendSession != nullptr, legendRefPosture, name, args } );
                 // explain_rank: the ranking's read-back, after the compact settle and the ref posture (packtask.h spliceStage2Explain)
                 const std::string explainBlock = explainAsk.out != nullptr ? stage2ExplainFinal( *body, mcpExplainBlock ) : std::string();
                 body                           = &withStage2Explain( *body, compacted, explainBlock );

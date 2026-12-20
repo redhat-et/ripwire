@@ -51,10 +51,10 @@ cap do not both rewrite the same line; the per-file tables are re-read from `src
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 602 | 206 | 327 | **275** |
+| 608 | 210 | 331 | **277** |
 
 Plus 17 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 602 + 17 is the 619 constants this generator parses out of `src/`.
+are not counted as caps, and 608 + 17 is the 625 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **153 of 602 caps are classified
-(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 449 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **153 of 608 caps are classified
+(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 455 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -1617,9 +1617,18 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kInlineCapBytesDefault` | `28000` | — | — |
 
+### `src/packescalate.h`
+
+Discloses: `syms_capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kConcHeadRows` | `5` | — | the head the concentration test reads |
+| `kConcMinRows` | `3` | — | ... and how many of it must share the key body's file |
+
 ### `src/packtask.h`
 
-Discloses: `capped`, `mention_syms_capped`, `ranking_capped`
+Discloses: `capped`, `mention_syms_capped`, `ranking_capped`, `syms_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
@@ -1727,6 +1736,14 @@ Discloses: `capped`
 | --- | --- | --- | --- |
 | `kPrDefaultBudgetTokens` | `8000` | — | — |
 
+### `src/qdassertladder.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kAssertShown` | `20` | — | rows listed, the rest counted in more= |
+
 ### `src/qdbestsince.h`
 
 Discloses: **none**
@@ -1750,6 +1767,14 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxWorkers` | `8` | — | — |
+
+### `src/qdnamesake.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kNamesakeShown` | `20` | — | rows listed, the rest counted in more= |
 
 ### `src/quality.h`
 
@@ -2178,6 +2203,15 @@ Discloses: `capped`
 | --- | --- | --- | --- |
 | `kDeadExportedRowsShown` | `100` | — | exported rows printed (shown= capped=1; total= stays whole) |
 | `kQdVerdictContractCap` | `8` | — | a wider change is past the verdict's one-call reach: --edit-check per symbol |
+
+### `src/verbs_report.h`
+
+Discloses: `capped`, `block_capped`, `bridges_capped`, `levels_capped`, `modules_capped`, `rows_capped`, `symbols_capped`, `type3_capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kCloneCoChangeAttrMaxBytes` | `19` | — | — |
+| `kHotspotSiblingTopK` | `10` | — | the head of each sibling ranking the answer always lists |
 
 ### `src/warmsnap_model.h`
 

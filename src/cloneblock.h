@@ -32,6 +32,7 @@
 #include "clones.h"
 #include "infra/hashutil.h"
 #include "infra/sortutil.h"
+#include "infra/bracketdepth.h"   // bracketStep — the paren/bracket depth step
 
 #include <algorithm>
 #include <cstdint>
@@ -140,18 +141,6 @@ inline void winnow( const Streams& s, std::uint32_t ci, std::vector<Mark>& out )
     }
 }
 
-// The paren/bracket depth step of one normalized token: +1 on ( [, -1 on ) ], 0 otherwise. Braces do not count: a C-family body
-// is one brace block, and its statements sit inside it.
-inline int bracketStep( const std::string& t ) noexcept
-{
-    static constexpr std::string_view kOpen = "([", kClose = ")]";
-    if( t.size() != 1 )
-    {
-        return 0;
-    }
-    return kOpen.find( t[0] ) != std::string_view::npos ? 1 : kClose.find( t[0] ) != std::string_view::npos ? -1 : 0;
-}
-
 // Whether a line break between `before` and `t` (outside parentheses and brackets) starts a statement: the line before does
 // not continue (it ends in `,` `(` `[` `{` `.` or an operator, or in `;`, which counts itself) and the next line does not
 // continue (it starts with `.` `)` `]` `}` or an operator). `:` ends a Python block opener (`if x:`), so it starts one.
@@ -176,7 +165,7 @@ inline std::uint32_t blockRunStatements( const Streams& s, std::uint32_t from, s
         const bool newLine = i > from && s.lines[i] != s.lines[i - 1];
         statements += newLine && depth == 0 && breakStartsStatement( s.text[ s.ids[i - 1] ], t ) ? 1u : 0u;
         statements += t == ";" && depth == 0 && i + 1 < to ? 1u : 0u;
-        depth = std::max( 0, depth + bracketStep( t ) );
+        depth = std::max( 0, depth + rw::bracketdepth::bracketStep( t ) );
     }
     return statements;
 }
@@ -195,7 +184,7 @@ inline std::uint64_t appendBody( Streams& s, Interner& interner, const std::stri
                         const std::size_t off = std::size_t( token.data() - bytes.data() );
                         line += std::uint32_t( std::count( bytes.begin() + at, bytes.begin() + off, '\n' ) );
                         at = off;
-                        const std::string_view norm = cloneNormalizedForm( token, kind );
+                        const std::string_view norm = cloneNormalizedForm( token, cloneKindIn( token, kind, sym.lang ) );
                         const auto [ it, fresh ] = interner.try_emplace( std::string( norm.empty() ? token : norm ), std::uint32_t( s.text.size() ) );
                         if( fresh )
                         {

@@ -258,7 +258,7 @@ inline BaseBodyStore baseBodiesOf( const std::vector<BlobText>& texts, const std
             const std::uint64_t key = definitionQualityKey( texts[i].path, d.scope, d.name, measured[i].lang );
             if( ++count[ key ] == 1 )
             {
-                bodies.emplace( key, normalizeTokens( bytes[i], d.bodyStart, d.endByte, usesHashLineComments( measured[i].lang ) ) );
+                bodies.emplace( key, normalizeTokens( bytes[i], d.bodyStart, d.endByte, measured[i].lang ) );
             }
         }
     }

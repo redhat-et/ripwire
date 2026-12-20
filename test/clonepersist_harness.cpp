@@ -67,7 +67,7 @@ static IngestResult corpus( const std::string& dir, const std::string& tag, cons
             Symbol s;
             s.id = NodeId( ing.symbols.size() ); s.kind = SymKind::Function; s.lang = Lang::C; s.fileId = 0; s.line = 1;
             s.sigStartByte = a; s.sigEndByte = a; s.endByte = b; s.name = "fn" + std::to_string( s.id );
-            ing.cloneKeys.push_back( cloneBodyKey( all, a, b, false ) );
+            ing.cloneKeys.push_back( cloneBodyKey( all, a, b, Lang::C ) );
             ing.symbols.push_back( std::move( s ) );
         }
         return ing;
@@ -78,7 +78,7 @@ static IngestResult corpus( const std::string& dir, const std::string& tag, cons
         Symbol s;
         s.id = NodeId( ing.symbols.size() ); s.kind = SymKind::Function; s.lang = Lang::C; s.fileId = std::uint32_t( i ); s.line = 1;
         s.sigStartByte = 0; s.sigEndByte = 0; s.endByte = std::uint32_t( bodies[i].size() ); s.name = "fn" + std::to_string( s.id );
-        ing.cloneKeys.push_back( cloneBodyKey( bodies[i], 0, std::uint32_t( bodies[i].size() ), false ) );
+        ing.cloneKeys.push_back( cloneBodyKey( bodies[i], 0, std::uint32_t( bodies[i].size() ), Lang::C ) );
         ing.symbols.push_back( std::move( s ) );
     }
     return ing;
@@ -124,9 +124,9 @@ int main( int argc, char** argv )
         const std::string a = body( 10, "p" ), c = body( 10, "q" ), b = body( 10, "p", "-" );
         std::uint32_t     tc = 0;
         normalizeSpan( a, 0, std::uint32_t( a.size() ), tc );
-        const std::uint64_t ka = cloneBodyKey( a, 0, std::uint32_t( a.size() ), false );
-        const std::uint64_t kc = cloneBodyKey( c, 0, std::uint32_t( c.size() ), false );
-        const std::uint64_t kb = cloneBodyKey( b, 0, std::uint32_t( b.size() ), false );
+        const std::uint64_t ka = cloneBodyKey( a, 0, std::uint32_t( a.size() ), Lang::C );
+        const std::uint64_t kc = cloneBodyKey( c, 0, std::uint32_t( c.size() ), Lang::C );
+        const std::uint64_t kb = cloneBodyKey( b, 0, std::uint32_t( b.size() ), Lang::C );
         check( ka == kc, "K1 renamed identifiers and other literals give the same key" );
         check( ka != kb, "K1 one changed operator gives a different key" );
         check( cloneKeyTokens( ka ) == tc && tc == 62, "K1 the key's token field equals normalizeSpan's count (62)" );
@@ -134,7 +134,7 @@ int main( int argc, char** argv )
     // K2
     {
         const std::string empty;
-        check( cloneBodyKey( empty, 0, 0, false ) != kCloneKeyNone, "K2 an empty body still has a non-zero key" );
+        check( cloneBodyKey( empty, 0, 0, Lang::C ) != kCloneKeyNone, "K2 an empty body still has a non-zero key" );
     }
     // K3
     {
@@ -144,7 +144,7 @@ int main( int argc, char** argv )
         {
             big += "; ";
         }
-        const std::uint64_t k = cloneBodyKey( big, 0, std::uint32_t( big.size() ), false );
+        const std::uint64_t k = cloneBodyKey( big, 0, std::uint32_t( big.size() ), Lang::C );
         check( cloneKeyTokens( k ) == kCloneKeyTokenMask, "K3 a 2^24-token body saturates the token field at 2^24-1" );
         // minTokens above the saturated field: the key is a floor, so two identical 2^24-token bodies still group
         IngestResult      ing = corpus( dir, "k3_", { big, big }, false );

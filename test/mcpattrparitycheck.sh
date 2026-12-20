@@ -323,7 +323,9 @@ if jDef is not None and jFull is not None:
     mcpFolds = "stale_by_kind" in jDef
     # the twin folds exactly where the CLI does — always, whatever it saves (STALE-ACK-FOLD, owner 12-06 "always fold stale acks")
     cut      = qdFull.rfind( '"sa":[' )
-    predict  = qdFull[ :cut ] + '"stale_by_kind":"' + ( mKinds.group( 1 ) if mKinds else "" ) + '","stale_next":"show_stale=true"}'
+    # what follows the sa array (the "improved" / "namesakes" sections, then "}") rides after the fold unchanged
+    saEnd    = json.JSONDecoder().raw_decode( qdFull, cut + len( '"sa":' ) )[ 1 ] if cut >= 0 else len( qdFull ) - 1
+    predict  = qdFull[ :cut ] + '"stale_by_kind":"' + ( mKinds.group( 1 ) if mKinds else "" ) + '","stale_next":"show_stale=true"' + qdFull[ saEnd: ]
     cliFolds = bool( mKinds ) and cut >= 0
     check( mcpFolds == cliFolds and ( not mcpFolds or qdMcp == predict ),
            "COUNT: the MCP default folds exactly when the CLI does, into the predicted bytes (cli=%s mcp=%s)" % ( cliFolds, mcpFolds ) )

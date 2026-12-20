@@ -422,7 +422,7 @@ inline std::uint64_t rawDefCloneKey( const std::string& fileBytes, const RawDef&
     {
         return kCloneKeyNone;
     }
-    return cloneBodyKey( fileBytes, sigEnd, d.endByte, usesHashLineComments( d.lang ) );
+    return cloneBodyKey( fileBytes, sigEnd, d.endByte, d.lang );
 }
 
 // QD-CONSTRUCTS-AT-INGEST (lazy): a cache hit whose record was written by an ingest that ran no construct pass, in an
