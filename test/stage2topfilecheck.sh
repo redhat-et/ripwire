@@ -13,7 +13,14 @@
 #   F  a forced table (its start is the candidate's position times +1: the LAST candidate wins) moves that candidate's representative to the
 #      top, keeps the first five rows as the same set (the pass's invariant: fn@5, fn@10 and file@10 cannot move), and says so in the note
 #   U  an unusable table file is reported on stderr and disclosed in the note, and the ranking equals the pass off
+#      ... and so is a table whose start weight is beyond the score bound (|init weight| > 2^52: the start could overflow int64)
 #   H  the hand blend (RIPWIRE_STAGE2_MODEL=hand: no learned stage-2 scores) never runs the chooser: the answer equals the hand blend's alone
+#   K  a stage-2 head under the chooser's five rows (RIPWIRE_STAGE2=30,4,5) turns the chooser off, on stderr and in the note: promotion keeps
+#      only the first headRows rows' order, so a smaller head could not keep the first five rows as one set
+#   W  a candidate dump that cannot be written completely (a zero file-size limit: fopen and the buffered write succeed, the flush at
+#      fclose fails) is reported on stderr (SKIP by name where the platform does not enforce the limit)
+#   T  pool_feats.py's file aggregates read title_cover from the dump's own column when the instance names it (no side files needed)
+#      (numpy: SKIP by name without it)
 # Usage:  bash test/stage2topfilecheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire bash test/stage2topfilecheck.sh
 
 set -u
@@ -142,7 +149,7 @@ nc="$( grep -vc '^#' "$TMP/tf.tsv" 2>/dev/null )"
 if [ "${nc:-0}" -ge 3 ]; then ok "V  the fixture offers $(( nc - 1 )) candidate files"; else no "V  vacuous fixture: $(( ${nc:-1} - 1 )) candidates"; fi
 
 # O: off by default
-ans "$TMP/empty" RIPWIRE_STAGE2_TOPFILE=
+ans "$TMP/empty" RIPWIRE_STAGE2_TOPFILE= || no "O  the binary failed with RIPWIRE_STAGE2_TOPFILE empty"
 if cmp -s "$TMP/off.xml" "$TMP/empty.xml" && cmp -s "$TMP/off.cand" "$TMP/empty.cand" && cmp -s "$TMP/off.xml" "$TMP/dump.xml" && cmp -s "$TMP/off.cand" "$TMP/dump.cand"; then
     ok "O  unset, empty and dump-only answers are byte-identical"
 else
@@ -151,7 +158,7 @@ fi
 
 # F: a forced table — no trees, start = pos x 1.0 (fixed point 2^20): the last candidate wins
 printf 'ripwire.stage2_topfile_trees/v1\n29 20 1 1048576 1 0 1\n-1\n0\n' > "$TMP/force.txt"
-ans "$TMP/force" RIPWIRE_STAGE2_TOPFILE="$TMP/force.txt"
+ans "$TMP/force" RIPWIRE_STAGE2_TOPFILE="$TMP/force.txt" || no "F  the binary failed with the forced table"
 last="$(( nc - 2 ))"   # the last candidate's index among the dumped rows
 lastpos="$( grep -v '^#' "$TMP/tf.tsv" | sed -n "$(( last + 2 ))p" | cut -f6 )"
 want1="$( sed -n "$(( lastpos + 1 ))p" "$TMP/off.rows" )"
@@ -166,20 +173,71 @@ fi
 
 # U: an unusable table file
 printf 'not a table\n' > "$TMP/bad.txt"
-ans "$TMP/bad" RIPWIRE_STAGE2_TOPFILE="$TMP/bad.txt"
+ans "$TMP/bad" RIPWIRE_STAGE2_TOPFILE="$TMP/bad.txt" || no "U  the binary failed with an unusable table"
 if grep -q 'RIPWIRE_STAGE2_TOPFILE' "$TMP/bad.err" && cmp -s "$TMP/off.rows" "$TMP/bad.rows" && note "$TMP/bad" | grep -q unusable; then
     ok "U  an unusable table is reported on stderr, disclosed in the note, and ranks as the pass off"
 else
     no "U  unusable table: stderr [$( head -c 200 "$TMP/bad.err" )], rows $( cmp -s "$TMP/off.rows" "$TMP/bad.rows" && echo same || echo differ ), note [$( note "$TMP/bad" )]"
 fi
+# a start weight of INT64_MAX: structurally valid, but position 1 times it is outside int64 (CodeRabbit #1074)
+printf 'ripwire.stage2_topfile_trees/v1\n29 20 1 9223372036854775807 1 0 1\n-1\n-1\n' > "$TMP/huge.txt"
+ans "$TMP/huge" RIPWIRE_STAGE2_TOPFILE="$TMP/huge.txt" || no "U  the binary failed with an out-of-range start weight"
+if grep -q 'RIPWIRE_STAGE2_TOPFILE' "$TMP/huge.err" && cmp -s "$TMP/off.rows" "$TMP/huge.rows" && note "$TMP/huge" | grep -q unusable; then
+    ok "U  a start weight beyond 2^52 is refused the same way"
+else
+    no "U  start weight 2^63-1: stderr [$( head -c 200 "$TMP/huge.err" )], rows $( cmp -s "$TMP/off.rows" "$TMP/huge.rows" && echo same || echo differ ), note [$( note "$TMP/huge" )]"
+fi
 
 # H: the hand blend never runs the chooser
-ans "$TMP/hand" RIPWIRE_STAGE2_MODEL=hand
-ans "$TMP/handf" RIPWIRE_STAGE2_MODEL=hand RIPWIRE_STAGE2_TOPFILE="$TMP/force.txt"
-if cmp -s "$TMP/hand.xml" "$TMP/handf.xml" && cmp -s "$TMP/hand.cand" "$TMP/handf.cand"; then
+hok=1
+ans "$TMP/hand" RIPWIRE_STAGE2_MODEL=hand || { hok=0; no "H  the binary failed under the hand blend: $( head -c 200 "$TMP/hand.err" )"; }
+ans "$TMP/handf" RIPWIRE_STAGE2_MODEL=hand RIPWIRE_STAGE2_TOPFILE="$TMP/force.txt" || { hok=0; no "H  the binary failed under the hand blend with the forced table: $( head -c 200 "$TMP/handf.err" )"; }
+if [ "$hok" = 1 ] && [ -s "$TMP/hand.cand" ] && cmp -s "$TMP/hand.xml" "$TMP/handf.xml" && cmp -s "$TMP/hand.cand" "$TMP/handf.cand"; then
     ok "H  under the hand blend the chooser does not run"
+elif [ "$hok" = 1 ]; then
+    no "H  the chooser ran without learned stage-2 scores (or the hand-blend answer was empty)"
+fi
+
+# K: a stage-2 head under the chooser's five rows turns the chooser off
+kok=1
+ans "$TMP/h4" RIPWIRE_STAGE2=30,4,5 || { kok=0; no "K  the binary failed with RIPWIRE_STAGE2=30,4,5: $( head -c 200 "$TMP/h4.err" )"; }
+ans "$TMP/h4f" RIPWIRE_STAGE2=30,4,5 RIPWIRE_STAGE2_TOPFILE="$TMP/force.txt" || { kok=0; no "K  the binary failed with RIPWIRE_STAGE2=30,4,5 and the forced table: $( head -c 200 "$TMP/h4f.err" )"; }
+if [ "$kok" = 1 ] && [ -s "$TMP/h4.rows" ] && cmp -s "$TMP/h4.rows" "$TMP/h4f.rows" && note "$TMP/h4f" | grep -q 'under the file chooser' \
+    && grep -q 'RIPWIRE_STAGE2_TOPFILE' "$TMP/h4f.err"; then
+    ok "K  a 4-row stage-2 head turns the chooser off: the rows equal the pass off, stderr and the note say so"
+elif [ "$kok" = 1 ]; then
+    no "K  head of 4 rows: rows $( cmp -s "$TMP/h4.rows" "$TMP/h4f.rows" && echo same || echo differ ), note [$( note "$TMP/h4f" )], stderr [$( head -c 200 "$TMP/h4f.err" )]"
+fi
+
+# W: a candidate dump the file system refuses after fopen succeeded (RLIMIT_FSIZE 0; SIGXFSZ ignored, so the write fails with EFBIG)
+rm -f "$TMP/wfull.tsv"
+werr="$( trap '' XFSZ; ulimit -f 0 2>/dev/null || exit 97; env RIPWIRE_STAGE2_TOPFILE_FEATURES="$TMP/wfull.tsv" "$BIN" "$F" --for="$TASK" --no-cache 2>&1 >/dev/null )"
+wrc=$?
+if [ "$wrc" -eq 97 ] || [ ! -e "$TMP/wfull.tsv" ] || [ -s "$TMP/wfull.tsv" ]; then
+    printf '  SKIP  W: this platform did not enforce a zero file-size limit (rc %s), so a failed dump write was not provoked\n' "$wrc"
+elif printf '%s\n' "$werr" | grep -q 'RIPWIRE_STAGE2_TOPFILE_FEATURES'; then
+    ok "W  a candidate dump that could not be written completely is reported on stderr"
 else
-    no "H  the chooser ran without learned stage-2 scores"
+    no "W  the dump file is empty but stderr does not say so: [$( printf '%s' "$werr" | head -c 300 )]"
+fi
+
+# T: pool_feats.py reads title_cover from the dump when the instance names its columns (a v3 redump), with no side files
+if [ "$HAVE_NP" = 1 ]; then
+    cat > "$TMP/tcol.py" <<'EOF'
+import numpy as np, pool_feats as P
+nm = list( P.S2NAMES ) + [ "title_cover" ]
+X = np.zeros( ( 3, len( nm ) ), dtype=np.float32 )
+X[:, nm.index( "title_cover" )] = [ 0.25, 0.75, 0.5 ]
+inst = dict( X=X, key=[ ( "a.py", 1, "f" ), ( "a.py", 2, "g" ), ( "b.py", 1, "h" ) ], names=nm, set="devB", iid="x" )
+tm = [ float( v ) for v in P._fagg( inst )["title_max"] ]
+assert tm == [ 0.75, 0.75, 0.5 ], tm
+print( "title_max", tm )
+EOF
+    out="$( unset IFM_WORK; cd "$ROOT/bench/stage2/pooled" && python3 - < "$TMP/tcol.py" 2>&1 )"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then ok "T  pool_feats.py file aggregates read the dump's title_cover column ($( printf '%s\n' "$out" | tail -1 ))"; else no "T  $( printf '%s\n' "$out" | tail -3 | tr '\n' ' ' )"; fi
+else
+    printf '  SKIP  T: python3 has no numpy, which pool_feats.py needs; its title_cover column read was not checked\n'
 fi
 
 if [ "$fail" -eq 0 ]; then echo "stage2topfilecheck: PASS"; else echo "stage2topfilecheck: FAIL"; fi

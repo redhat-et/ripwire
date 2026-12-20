@@ -1360,7 +1360,9 @@ reference `bench/stage2/pooled/topfile.py`; gate `test/stage2topfilecheck.sh`). 
 candidate, represented by its first row there. A second tree table (29 columns: the representative's position and stage-2 score gap,
 its file's second-best gap, the file's best `body_rel` / `cover_rel` / `title_cover` / `name_in_task` over the neighbourhood, its row
 count and two ranks, and 14 of the representative's own stage-2 columns) picks one, and its representative moves to slot 0. The first five
-rows stay the same set, so fn@5, fn@10 and file@10 cannot move. Unset, nothing changes (the gate's O arm).
+rows stay the same set, so fn@5, fn@10 and file@10 cannot move, given stage 2's head holds those five rows (`headRows >= 5`; the default
+is 20). Promotion keeps only the first `headRows` rows' order, so with a smaller head (`RIPWIRE_STAGE2=<w>,<headRows below 5>,<f>`) the
+chooser is off, on stderr and in the note (the gate's K arm). Unset, nothing changes (the gate's O arm).
 
 **Why.** Lane 1 found the integration branch's fn@1 losses ride on the gold FILE losing the first slot. On dev-A (re-dump `r50h20`,
 HEAD's title table) 43% of HEAD's fn@1 misses have a gold function in the block but a non-gold file on top; 95% of those top rows are

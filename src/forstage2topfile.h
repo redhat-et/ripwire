@@ -10,7 +10,10 @@
 // order. Each distinct file among them is a candidate, represented by its first row there. A second regression-tree table scores the
 // candidates (kTopFileColumns below); the best (ties: the earlier position) has its representative moved to the front, the rows before it
 // shift down one, and nothing else moves. The first kTopFileRows rows stay the same SET, so fn@5, fn@10 and file@10 cannot change: only
-// what leads. Fewer than two candidates, or the hand blend (no learned stage-2 scores), and the pass does nothing.
+// what leads. Fewer than two candidates, or the hand blend (no learned stage-2 scores), and the pass does nothing. The guarantee needs
+// stage 2's head to hold the first kTopFileRows rows: promotion (stage2Promote) keeps only the first headRows rows' order, so under a
+// smaller head (RIPWIRE_STAGE2=<w>,<headRows < kTopFileRows>,<f>) a lifted row could swap a first-five row for another; the pass is then
+// off, on stderr and in the note (CodeRabbit #1074). The default head is 20.
 //
 // A table file that cannot be used is reported on stderr and DISCLOSEd: the pass is off and stage 2's note says so.
 // DETERMINISTIC: candidates in sorted order; maxima and counts in neighbourhood order; file ranks by (value desc, path asc); the table sums
@@ -80,26 +83,46 @@ inline constexpr LearnedTreesBounds kTopFileBounds { .schema   = kTopFileSchema,
                                                      .maxNodes = kStage2MaxNodes,
                                                      .maxDepth = kStage2MaxTreeDepth };
 
-// The pass's state for one answer: off (unset), a usable table, or an unusable file (the DISCLOSE sink: the note names it).
+// The pass's state for one answer: off (unset), a usable table, an unusable file, or a head too short for it (the DISCLOSE sink: the
+// note names either).
 struct Stage2TopFile
 {
     std::optional<LearnedTrees> trees;
-    bool                        unusable = false;
+    bool                        unusable  = false;
+    bool                        headShort = false;
 
     enum class DisclosureWhy : std::uint8_t
     {
         TableUnusable,   // the RIPWIRE_STAGE2_TOPFILE file is unreadable or fails validation
+        HeadTooShort,    // the chooser (table or candidate dump) was asked for, but stage 2's head is under kTopFileRows rows
     };
-    void disclose( DisclosureWhy ) noexcept { unusable = true; }
+    void disclose( DisclosureWhy why ) noexcept
+    {
+        unusable  = unusable || why == DisclosureWhy::TableUnusable;
+        headShort = headShort || why == DisclosureWhy::HeadTooShort;
+    }
 };
 
 inline Stage2TopFile stage2TopFileTable()
 {
     LearnedTreesFromEnv e = learnedTreesFromEnv( "RIPWIRE_STAGE2_TOPFILE", kTopFileBounds, "the top-slot file chooser is off" );
-    Stage2TopFile       t { std::move( e.trees ), false };
+    Stage2TopFile       t { std::move( e.trees ), false, false };
     if( e.set && !t.trees )
     {
         DISCLOSE( t, Stage2TopFile::DisclosureWhy::TableUnusable, "RIPWIRE_STAGE2_TOPFILE: the table file is unusable; the top-slot chooser is off and the note says so" );
+    }
+    return t;
+}
+
+// `t` for a stage 2 whose head is `headRows` rows: under kTopFileRows the chooser (table or candidate dump) is off, on stderr and in the note.
+inline Stage2TopFile stage2TopFileForHead( Stage2TopFile t, std::uint32_t headRows )
+{
+    if( headRows < kTopFileRows && ( t.trees || stage2DumpPath( "RIPWIRE_STAGE2_TOPFILE_FEATURES" ) != nullptr ) )
+    {
+        rw::emitTo( stderr, "ripwire: RIPWIRE_STAGE2_TOPFILE: stage 2's head is {} rows, under the chooser's {} — the top-slot chooser is off (no candidate dump)\n",
+                    headRows, kTopFileRows );
+        t.trees.reset();
+        DISCLOSE( t, Stage2TopFile::DisclosureWhy::HeadTooShort, "RIPWIRE_STAGE2 headRows under kTopFileRows: the top-slot chooser is off and the note says so" );
     }
     return t;
 }

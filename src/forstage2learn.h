@@ -952,16 +952,17 @@ inline void stage2DumpCells( std::string& text, std::span<const float> v )
     }
 }
 
-// Writes `text` to `path`, or reports on stderr that `var`'s dump was not written; nothing else changes either way.
+// Writes `text` to `path`, or reports on stderr that `var`'s dump was not written whole; nothing else changes either way. The write and
+// the close are both checked: fclose flushes, so a buffered write can still fail there (EFBIG, ENOSPC) after fopen and fwrite succeeded.
 inline void stage2WriteDump( const char* path, const std::string& text, std::string_view var, std::string_view what )
 {
     rw::OwnedFile f( std::fopen( path, "w" ) );
-    if( !f )
+    const bool    wrote = f && std::fwrite( text.data(), 1, text.size(), f.file ) == text.size();
+    if( !( f.close() && wrote ) )
     {
-        rw::emitTo( stderr, "ripwire: {}: cannot write {} — no {} dump\n", var, path, what );
-        return;
+        DISCLOSE( Diagnostics::answerUnchanged, "the dump is a side file; the answer never reads it", "stage-2 research dump: write failed" );
+        rw::emitTo( stderr, "ripwire: {}: cannot write {} whole — the {} dump is missing or truncated\n", var, path, what );
     }
-    rw::emitRaw( f.file, text.c_str() );
 }
 
 // One RIPWIRE_STAGE2_*FEATURES dump: nothing, and no text built, when `var` is unset or empty; else `head()` (the schema line and column
@@ -1126,13 +1127,14 @@ inline std::vector<NodeId> stage2Lead( const std::vector<NodeId>& sorted, const 
 }
 
 // What stage 2 did: how many rows changed place, and which scorer ordered them; the top-slot chooser's move (the former position of the
-// row it put first, 0 = none) and whether its RIPWIRE_STAGE2_TOPFILE table was unusable.
+// row it put first, 0 = none), whether its RIPWIRE_STAGE2_TOPFILE table was unusable, and whether the head was too short for it.
 struct Stage2Outcome
 {
     std::uint32_t moved           = 0;
     Stage2Scorer  scorer          = Stage2Scorer::Compiled;
-    std::uint32_t topFileFrom     = 0;
-    bool          topFileUnusable = false;
+    std::uint32_t topFileFrom      = 0;
+    bool          topFileUnusable  = false;
+    bool          topFileHeadShort = false;   // the chooser was asked for, but stage 2's head is under kTopFileRows rows: it did not run
 };
 
 // Each id's place in `order` (its 0-based row).
@@ -1346,8 +1348,9 @@ inline Stage2Outcome applyStage2( const IngestResult& ing, const Graph& g, std::
     }
     const std::vector<std::uint32_t> place = stage2Places( order, rank.size() );
     const Stage2Table                table   = stage2Table();
-    const Stage2TopFile              topFile = stage2TopFileTable();
-    const bool                       topOn   = table.trees.has_value() && ( topFile.trees.has_value() || std::getenv( "RIPWIRE_STAGE2_TOPFILE_FEATURES" ) != nullptr );
+    const Stage2TopFile              topFile = stage2TopFileForHead( stage2TopFileTable(), p.headRows );
+    const bool                       topOn   = table.trees.has_value() && !topFile.headShort
+                         && ( topFile.trees.has_value() || std::getenv( "RIPWIRE_STAGE2_TOPFILE_FEATURES" ) != nullptr );
     const bool                       wantX   = table.trees.has_value() || std::getenv( "RIPWIRE_STAGE2_FEATURES" ) != nullptr;
     const std::vector<float>         x     = wantX ? stage2Features( Stage2Inputs { ing, g, task, q, corpus.vocab, corpus.bodies, order, place, titleText }, set, best ) : std::vector<float>();
     stage2DumpFeatures( ing, set, x );
@@ -1355,7 +1358,7 @@ inline Stage2Outcome applyStage2( const IngestResult& ing, const Graph& g, std::
     const std::vector<NodeId> setOrder = explain != nullptr || topOn ? set.ids : std::vector<NodeId>();   // the feature rows' order (read-back, chooser)
     std::ranges::sort( set.ids, [&]( NodeId a, NodeId b ) { return s[a] != s[b] ? s[a] > s[b] : place[a] < place[b]; } );
     const std::uint32_t lifted = topOn ? stage2TopFileApply( topFile, TopFileInputs { ing, setOrder, x, s, table.trees->leafShift }, set.ids ) : 0u;
-    const Stage2Outcome out { stage2Promote( rank, order, set.ids, place, p.headRows ), table.scorer, lifted, topFile.unusable };
+    const Stage2Outcome out { stage2Promote( rank, order, set.ids, place, p.headRows ), table.scorer, lifted, topFile.unusable, topFile.headShort };
     if( explain != nullptr )
     {
         stage2ExplainAfter( explain, Stage2ExplainIn { ing, table.trees, table.scorer, setOrder, x, s, place, stage2Places( rankFiles( rank ), rank.size() ), out.moved, p, list } );
@@ -1392,6 +1395,10 @@ inline std::string stage2Note( const Stage2Outcome& o, const Stage2Params& p )
     if( o.topFileUnusable )
     {
         note += " [stage 2 top slot: the RIPWIRE_STAGE2_TOPFILE table is unusable, so no file chooser ran]";
+    }
+    if( o.topFileHeadShort )
+    {
+        note += std::format( " [stage 2 top slot: RIPWIRE_STAGE2's head of {} rows is under the file chooser's {}, so no file chooser ran]", p.headRows, kTopFileRows );
     }
     return note;
 }
