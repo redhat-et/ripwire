@@ -100,10 +100,10 @@ w( f"{t}/c/src/check.py", 'def validate_widget_config(cfg):\n    """Validate a w
 w( f"{t}/c/src/load.py", 'def load_widget_config(path):\n    """Load the widget config."""\n    return path\n' )
 w( f"{t}/c/src/pages.py", other )
 # (H) every function decorated; e small (whole view), f with decorated filler (partial view)
-dec = conc.replace( "import json\n", "import functools\nimport json\n" ).replace( "\ndef ", "\n@functools.lru_cache(maxsize=None)\ndef " )
+dec = conc.replace( "import json\n", "from functools import lru_cache\nimport json\n" ).replace( "\ndef ", "\n@lru_cache(maxsize=None)\ndef " )
 w( f"{t}/e/src/widgets.py", dec )
 w( f"{t}/e/src/pages.py", other )
-w( f"{t}/f/src/widgets.py", dec + filler.replace( "\ndef ", "\n@functools.lru_cache(maxsize=None)\ndef " ) )
+w( f"{t}/f/src/widgets.py", dec + filler.replace( "\ndef ", "\n@lru_cache(maxsize=None)\ndef " ) )
 w( f"{t}/f/src/pages.py", other )
 # (I) every task function shares its line with a spare one
 w( f"{t}/h/src/widgets.c", "int parse_widget_config(const char *path){ return path != 0; } int spare_alpha(void){ return 1; }\n\n"
