@@ -9304,6 +9304,31 @@ inline std::size_t quotedIdentifierEnd( std::string_view text, std::size_t i, Qu
     return close != std::string_view::npos && text[ close ] == '"' ? close + 1 : std::string_view::npos;
 }
 
+// collectDeclaredNames' token at `i`: where the scan resumes, and the name it spells as `defined` keys it (empty: no unqualified
+// identifier starts at `i`; a field `.@"name"` is skipped whole, never read as its inner `name`)
+struct DeclaredToken
+{
+    std::size_t      end;
+    std::string_view name;
+};
+inline DeclaredToken declaredTokenAt( std::string_view text, std::size_t i, QuotedIdentifier form, const HashMap<std::string_view, char>& defined )
+{
+    const bool        qualified = i > 0 && ( namesplit::isIdentChar( text[ i - 1 ] ) || text[ i - 1 ] == '@' || text[ i - 1 ] == '.' );
+    const std::size_t quotedEnd = quotedIdentifierEnd( text, i, form );
+    if( quotedEnd != std::string_view::npos )
+    {
+        const std::string_view raw = text.substr( i, quotedEnd - i );
+        // `defined` holds a needless `@"name"` as `name` (ingest_crawl.h bareIdentifierKey); the two keys never both occur
+        return { quotedEnd, qualified ? std::string_view{} : defined.contains( raw ) ? raw : raw.substr( 2, raw.size() - 3 ) };
+    }
+    if( qualified || !namesplit::isIdentStart( text[ i ] ) )
+    {
+        return { i + 1, {} };
+    }
+    const std::size_t end = std::size_t( std::find_if_not( text.begin() + i, text.end(), &namesplit::isIdentChar ) - text.begin() );
+    return { end, text.substr( i, end - i ) };
+}
+
 // FE-A LangFacts::lexicalBareCalls: where each identifier of `text` (file `fileId`) in `defined` is written other than as a call
 // (the next non-blank byte is no `(`) or a field (`.name`), into `out` under "<fileId>#name" — an alias, a parameter, a capture or a
 // local of that name, or the name in a comment or a string, which keeps the old answer. A definition's own name (`fn f(`) is
@@ -9315,26 +9340,16 @@ inline void collectDeclaredNames( std::string_view text, std::uint32_t fileId, Q
     std::string key;
     for( std::size_t i = 0; i < text.size(); )
     {
-        const bool        qualified = i > 0 && ( namesplit::isIdentChar( text[ i - 1 ] ) || text[ i - 1 ] == '@' || text[ i - 1 ] == '.' );
-        const std::size_t quotedEnd = quotedIdentifierEnd( text, i, form );
-        const bool        quoted    = quotedEnd != std::string_view::npos;
-        if( qualified || ( !quoted && !namesplit::isIdentStart( text[ i ] ) ) )
+        const DeclaredToken tok = declaredTokenAt( text, i, form, defined );
+        if( !tok.name.empty() && defined.contains( tok.name ) )
         {
-            i = quoted ? quotedEnd : i + 1;   // a field `.@"name"` is skipped whole, never read as its inner `name`
-            continue;
+            const std::size_t next = text.find_first_not_of( " \t\r\n", tok.end );
+            if( next == std::string_view::npos || text[ next ] != '(' )
+            {
+                out[ fileNameKey( key, fileId, tok.name ) ].push_back( std::uint32_t( i ) );
+            }
         }
-        const std::size_t end  = quoted ? quotedEnd : std::size_t( std::find_if_not( text.begin() + i, text.end(), &namesplit::isIdentChar ) - text.begin() );
-        const std::size_t next = text.find_first_not_of( " \t\r\n", end );
-        std::string_view  name = text.substr( i, end - i );
-        if( quoted && !defined.contains( name ) )
-        {
-            name = name.substr( 2, name.size() - 3 );   // `defined` holds a needless `@"name"` as `name` (bareIdentifierKey); the two never both occur
-        }
-        if( ( next == std::string_view::npos || text[ next ] != '(' ) && defined.contains( name ) )
-        {
-            out[ fileNameKey( key, fileId, name ) ].push_back( std::uint32_t( i ) );
-        }
-        i = end;
+        i = tok.end;
     }
 }
 
