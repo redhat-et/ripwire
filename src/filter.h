@@ -309,7 +309,7 @@ inline void rankBeforeCap( const IngestResult& ing, std::vector<Row>& rows, File
 // DELIBERATELY ABSENT: vendor/, node_modules/, dist/. The crawl already PRUNES those subtrees whole
 // (ingest.h kCrawlSkipDirs), so a ranking tier for them would be a table row nothing can ever reach —
 // dead weight that reads like coverage. The same check removed a *.min.js filename rule from this file:
-// ingest.cpp isDenylistedName drops those before they are ever a symbol.
+// ingest_crawl.h isDenylistedName drops those before they are ever a symbol.
 //
 // ".yarn/releases/" (2026-08-29, SWE-Explore loss bucket 4) is the one exception to "the crawl already
 // prunes it": Yarn Berry repos commit the package-manager's own executable release bundle

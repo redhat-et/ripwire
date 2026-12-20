@@ -33,7 +33,7 @@
 ; `(_)` would additionally sweep in `destructor_name` and `template_function` declarators, which are a
 ; different (still open, still disclosed) gap and not this one.
 ;
-; The captured node is the INNER qualified_identifier — ingest.cpp descends it to the innermost `name:`
+; The captured node is the INNER qualified_identifier — ingest_names.h descends it to the innermost `name:`
 ; link (innermostQualifiedName), which restores all three properties the depth-1 path already has: the
 ; bare final name, a `nameByte` on the identifier itself, and a PARENT whose `scope:` field is the
 ; IMMEDIATE enclosing type — so `deep3` keys as `InnerD::deep3`, not as the outermost `nsD::deep3`.
@@ -97,13 +97,13 @@
 ; unqualified, colliding across every enclosing class that forward-declares the same nested name) but never
 ; the gold definition itself.
 ;
-; Members already scope correctly to "Outer::Inner" without this pattern — ingest.cpp's `enclosingScopeOf`
+; Members already scope correctly to "Outer::Inner" without this pattern — ingest_names.h's `enclosingScopeOf`
 ; walk is structural (it reads the class_specifier's own `name:` field AS WRITTEN, whether or not the tags
 ; query captured that node as a symbol), so a constructor inside the class body was never the problem. Only
 ; the CLASS's own bare name resolved to nothing, because nothing ever minted it as a symbol.
 ;
 ; Same fix, same shape as the out-of-line method pattern above: capture the qualified_identifier itself as
-; @name. ingest.cpp's `cppDefNameReseat` (language-generic over every C++ definition capture, not method-
+; @name. ingest_names.h's `cppDefNameReseat` (language-generic over every C++ definition capture, not method-
 ; specific) descends it to the innermost identifier for the symbol's bare NAME ("dos_streambuf"), and the
 ; canonical-scope rule two calls later (`qualifierOf` first, `enclosingScopeOf` only when that is empty)
 ; reads the immediate qualifier off the untouched parent for the SCOPE ("BufferedInput") — the same
@@ -135,7 +135,7 @@
 ; namespace-scope `inline constexpr int MAX_DEPTH = 12;`. Two scope wrappers because namespace
 ; (and extern "C") bodies are declaration_list, not translation_unit; class members are
 ; field_declaration_list, so member fields never match either pattern (they get their own capture
-; below, 2026-08-12). Gated in ingest.cpp (dropConstantCapture): SCREAMING_SNAKE keeps (the r3 q10
+; below, 2026-08-12). Gated in ingest_names.h (dropConstantCapture): SCREAMING_SNAKE keeps (the r3 q10
 ; convention), and since the 2026-08-12 module-constant round a const/constexpr/constinit
 ; type_qualifier on the declaration ALSO keeps, case-blind — the qualifier keyword is the evidence
 ; (the Rust const_item rationale), which is what makes `constexpr std::uint32_t kParserVer = 61;`
@@ -168,7 +168,7 @@
 ; indexed, not even a SCREAMING one (probed 2026-08-12). This pattern is deliberately LOOSE — it
 ; also matches every plain default-member-initializer (`int retries = 3;`) — because tags-pass
 ; predicates did not run before #355 (see the cast-keyword note below) and child ORDER between `static` and
-; `constexpr` is not fixed in source. The whole keep decision lives in ingest.cpp
+; `constexpr` is not fixed in source. The whole keep decision lives in ingest_names.h
 ; (fieldConstantCaptureKept): keep iff the field carries BOTH a `static` storage_class_specifier
 ; AND a const/constexpr/constinit type_qualifier — per-instance fields (default-initialized or
 ; const non-static) drop. Bitfields bind through bitfield_clause, never default_value, and cannot
@@ -215,7 +215,7 @@
 ; which lacks it, and ts_query_new would reject the whole query there; (2) a `(type_qualifier)` child
 ; constraint sees only `__constant__`/`__managed__` — tree-sitter-cuda parses `__device__` as an
 ; ANONYMOUS token child of the declaration (its only named children are the type and the declarator),
-; invisible to any named-node constraint. The whole qualifier test therefore lives in ingest.cpp
+; invisible to any named-node constraint. The whole qualifier test therefore lives in ingest_names.h
 ; (cudaMemorySpaceQualifierOf), the same capture-time home as isCppCastKeyword, because tags-pass
 ; predicates did not run before #355 (see the cast-keyword note below). Policy enforced there: `__constant__`
 ; extracts case-blind (the keyword is the evidence — the Rust const_item rationale);
@@ -304,15 +304,15 @@
     ]) @definition.constant)
 
 ; ---- function-like macros (macro-edges round) ----
-; A FUNCTION-LIKE `#define NAME(args) body` becomes an indexed symbol (ingest.cpp defKind maps "macro" ->
+; A FUNCTION-LIKE `#define NAME(args) body` becomes an indexed symbol (ingest_crawl.h defKind maps "macro" ->
 ; SymKind::Macro, t="macro" — a disclosed-degraded kind: the replacement text is an unparsed token in this
-; grammar, so edges out of the body come from ingest.cpp's captureMacroBodyCalls lexical scan, and a
+; grammar, so edges out of the body come from ingest_relations.h's captureMacroBodyCalls lexical scan, and a
 ; call-shaped invocation of the name is re-tagged role="macro", never role="call"). This closes the
 ; macro-only-header hole (a header holding nothing but macros contributed ZERO symbols; ensemble.h's
 ; coverage precondition names exactly that shape). Deliberately NOT captured on the C++ path: OBJECT-LIKE
 ; `#define MAXN 42` (preproc_def) — a value alias, not a call-edge participant (the C tags.scm keeps its
 ; historical preproc_def capture, now honestly kinded t="macro"). Empty-body function-like macros are
-; dropped in ingest.cpp (preprocFunctionDefHasBody): an empty replacement defines nothing callable.
+; dropped in ingest_relations.h (preprocFunctionDefHasBody): an empty replacement defines nothing callable.
 (preproc_function_def
   name: (identifier) @name) @definition.macro
 
@@ -357,7 +357,7 @@
 ; and no edge). The name field binds the INNER node, so a 3+-segment `using a::b::c;` captures `b::c` and
 ; the existing H4 re-split recovers name `c` / immediate qualifier `b`, exactly as for qualified calls.
 ;
-; EXCLUDED AT CAPTURE TIME, not here (ingest.cpp usingDeclarationIsDirective — passesPredicates is not
+; EXCLUDED AT CAPTURE TIME, not here (ingest_names.h usingDeclarationIsDirective — passesPredicates is not
 ; wired into the tags pass, same story as the cast keywords): `using namespace ns;` (no single-symbol
 ; target; its qualified form `using namespace lib::nested;` matches this pattern and must be dropped) and
 ; `using enum E;` (re-exports the ENUMERATORS, not the named type). `using alias = type;` is a different
@@ -376,7 +376,7 @@
 ; shape, so this pattern also matches all four C++ cast keywords (171 sites in src/ alone). The natural fix
 ; — a `(#not-eq? @name "static_cast")` predicate — did NOT work before #355: the tags pass ran no predicates
 ; (measured: the predicate left --uses=static_cast at 165). #355 runs the string ones, so this filter can move here.
-; The exclusion therefore lives at capture time in ingest.cpp (isCppCastKeyword), where it is enforceable.
+; The exclusion therefore lives at capture time in ingest_names.h (isCppCastKeyword), where it is enforceable.
 (call_expression
   function: (template_function
     (identifier) @name)) @reference.call
@@ -414,7 +414,7 @@
 ; sibling is a compound_statement. It deliberately over-matches — a real `logCall( "x" );` followed by
 ; an unrelated block inside a function body is this exact shape — because tags-pass predicates did not
 ; run before #355 (same story as the cast keywords above). The three real gates live at capture time in
-; ingest.cpp's testMacroBlockPartsOf: the callee must be a KNOWN test macro (kTestBlockMacroNames),
+; ingest_names.h's testMacroBlockPartsOf: the callee must be a KNOWN test macro (kTestBlockMacroNames),
 ; the statement must carry the error-recovery MISSING ";" (a real semicolon disqualifies), and a title
 ; string literal must be present in the argument list (it becomes the symbol's name; the identifier
 ; captured as @name here is only the name-list key). TEST_CASE_TEMPLATE/SCENARIO_TEMPLATE are a

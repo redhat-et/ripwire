@@ -10,14 +10,19 @@
 ;   - function DEFINITIONS (function_declarator inside a function_definition, or a bare prototype
 ;     declaration) -> the def nodes calls resolve TO
 ;   - object-like (#define X 1) and function-like (#define F(x) ...) macros -> def nodes, same
-;     @definition.macro bucket Rust's macro_definition already uses (macro-edges round: ingest.cpp's
+;     @definition.macro bucket Rust's macro_definition already uses (macro-edges round: ingest_crawl.h's
 ;     defKind maps "macro" -> SymKind::Macro, t="macro" — the kind now says what the thing is; a
 ;     call-shaped invocation of a function-like macro's name is a role="macro" edge, never role="call",
 ;     and its replacement text is body-scanned for outgoing calls. Empty-body FUNCTION-LIKE macros are
-;     dropped in ingest.cpp — an empty replacement defines nothing callable; object-like stay indexed)
+;     dropped in ingest_relations.h (preprocFunctionDefHasBody): an empty replacement defines nothing callable; object-like stay indexed)
 ;   - calls (bare `f()` and `recv->f()` / `recv.f()` via a struct field) -> the call references (edges)
-;   - `#include` is captured separately by ingest.cpp::captureIncludes (NOT here — matches every
-;     other C-family language; resolve.h's `.c`/`.h` IncludeLang::CFamily entry already existed).
+;   - `#include` / `#import` -> Includes, via the @import.path captures at the foot of this file:
+;     `preproc_include`'s `path:` carries the ordinary spelling and `preproc_call`'s `argument:` carries
+;     `#import` (this grammar has no #import rule of its own). The CFamily normaliser
+;     (ingest_importcap.h::normaliseCFamilyImport) strips the delimiters, reads the quote-vs-angle bit, and
+;     drops every other preproc_call spelling — `#pragma`, `#error`, `#warning` and `#include_next` among them
+;     (`#include_next` is a disclosed floor, not an oversight). captureIncludes (ingest_relations.h) no longer
+;     walks C-family files at all.
 ;
 ; Deliberately NOT captured (noise, matching the C++/Java/Ruby convention): plain variables, struct
 ; fields, enumerators. NOT modeled: function POINTERS assigned dynamically (`ops->init = my_init;`

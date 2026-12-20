@@ -247,8 +247,9 @@ inline IncludeLang includeLangOf( std::string_view path ) noexcept
         // Java (also absent) and Swift/Go-single-root: a C# namespace does not map 1:1 onto a file (one
         // namespace spans many files, one file can hold several namespaces), so there is no sound
         // string→fileId rule to write — same conservative-fall-through posture Rule 3 already requires
-        // for Java. `using Foo.Bar;` is still captured (ingest.cpp::captureIncludes) for --uses/--deps
-        // visibility; it just never narrows an ambiguous call the way a C++ `#include`/Python `import` can.
+        // for Java. `using Foo.Bar;` is still captured (queries/csharp/tags.scm's @import.path, normalised in
+        // src/ingest_importcap.h) for --uses/--deps visibility; it just never narrows an ambiguous call the
+        // way a C++ `#include`/Python `import` can.
     };
     const std::size_t dot = path.rfind( '.' );
     if( dot == std::string_view::npos )

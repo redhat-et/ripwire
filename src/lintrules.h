@@ -209,12 +209,14 @@ inline Lang langOfPath( std::string_view path ) noexcept
 // target of a physical dependency edge, so counting it in `--deps <health>`'s N or `--arch`'s
 // propagation_cost N dilutes both toward 0 for no structural reason (measured on this repo: 385 of 760
 // files are .sh/.md, nccd=0.27 "horizontal" over all files vs ~1.1-1.25 "vertical" over the 233 C-family
-// files alone — the denominator was making the verdict, not the arithmetic). Derived empirically from
-// ingest.cpp's captureIncludes(): every language dependencyDialect maps to a dialect has a node-type branch there (Cpp/C/ObjC's
-// preproc_include/#import, Python/TS/JS's import_statement(_from), Rust's use_declaration/mod_item,
-// Go/Swift/Java's import_declaration — Java shares that node-type SPELLING with Go/Swift so it is
-// captured too, even though only best-effort resolved — and C#'s using_directive (captured via @import.path since #358); PHP's
-// namespace_use_declaration joined them in the PHP/Lua port round).
+// files alone — the denominator was making the verdict, not the arithmetic). Derived empirically from the
+// current extractors: `@import.path` in each language's tags.scm, normalised in ingest_importcap.h, covers the C family
+// (Cpp/C/ObjC's preproc_include/#import), TS/JS (import_statement / export_statement source and the require/import
+// call), Python (import_statement/import_from_statement), Go (the whole import_declaration) and C# (the whole
+// using_directive). ingest_relations.h's captureIncludes walk still covers Rust (use_declaration/mod_item), Swift and
+// Java (their shared import_declaration SPELLING — Java is best-effort resolved), Kotlin (import_header), PHP
+// (namespace_use_declaration), Bash (command), Lua (function_call) and Ruby (call/superclass). Elixir's
+// alias/import/require/use are captured in the tags pass by ElixirContext (ingest_elixir.h), not by the walk.
 //
 // kParserVer 81 (the four-language import round) ADDED Bash/Ruby/Lua/Elixir. Each now has its own
 // branch in directiveTargetOf and its own Step-A in resolve.h, so each is a real node in this graph:
