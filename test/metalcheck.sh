@@ -221,8 +221,12 @@ for sym in mm_address_sum mm_inst_attr mm_helper_fold mm_loop_kernel mm_pragma_k
 done
 grep -q 'n="mm_loop_kernel"' "$TMP/mcl" || miss="$miss mm_loop_kernel(loop-header)"
 if [ -z "$miss" ]; then ok "(M2) every construct's kernel is a caller of its helper (17 callers, incl. the loop-macro header's)"; else no "(M2) callers missing:$miss"; fi
-"$BIN" "$MF" --no-cache --uses=mm_inst_typed --legend=compact >"$TMP/mut" 2>/dev/null
-"$BIN" "$MF" --no-cache --uses=mm_inst_attr --legend=compact >"$TMP/mua" 2>/dev/null
+"$BIN" "$MF" --no-cache --uses=mm_inst_typed --legend=compact >"$TMP/mut" 2>/dev/null; rcut=$?
+"$BIN" "$MF" --no-cache --uses=mm_inst_attr --legend=compact >"$TMP/mua" 2>/dev/null; rcua=$?
+# premise: both queries answered (a failed query has no use sites either, and would read as the gap pinned below)
+nU="$( cat "$TMP/mut" "$TMP/mua" | grep -o '<uses schema=' | grep -c . )"
+if [ "$rcut" = 0 ] && [ "$rcua" = 0 ] && [ "$nU" = 2 ]; then ok "(M3) premise: both --uses queries exit 0 with a <uses> answer ($nU)"
+else no "(M3) premise: --uses exit $rcut/$rcua, <uses> answers $nU of 2 — the missing-site arm below would pass on a failed query"; fi
 miss=""
 for line in 16 17; do grep -q "instantiate\.metal:$line\"" "$TMP/mut" || miss="$miss mm_inst_typed:$line"; done
 for line in 26 27; do grep -q "instantiate\.metal:$line\"" "$TMP/mua" || miss="$miss mm_inst_attr:$line"; done
