@@ -15,6 +15,7 @@
 #   combined  rename + reorder + extract + ifswap + reformat at once         -> found
 #   kwsmall   (py) a 29-token body, kwrename's rewrite: above the exact floor (18), below the gapped one (40) -> type 2
 #   neg       CONTROL: a different function of similar size                  -> NOT found (the gate is not vacuous)
+# The premise at the end checks this set BY NAME: every language's eight cases plus py/kwsmall must have run to a verdict.
 #
 # Red before the 2026-12-18 fix: py/reformat (the `\` continuation was a token, so a reformat scored type 3 at 0.99),
 # py/kwrename and py/kwsmall (`match`/`type` kept verbatim: type 3, and the small pair lost), cpp/kwrename and
@@ -38,6 +39,7 @@ echo "clonerobustcheck: BIN=$BIN"
 
 # PREMISE: every case directory holds exactly two code files, so a group of n="2" is the pair and nothing else.
 cases=0
+ran=" "   # every case that was run to a verdict, so the expected set below is checked by NAME, not by a count
 for dir in "$FIX"/*/*/; do
     rel="${dir#"$FIX"/}"; rel="${rel%/}"
     n="$( find "$dir" -type f | wc -l | tr -d ' ' )"
@@ -49,6 +51,7 @@ for dir in "$FIX"/*/*/; do
     group="$( printf '%s' "$out" | grep -o '<group type="[^"]*"[^>]*>' | head -1 )"
     type="$( printf '%s' "$group" | sed -n 's/.*type="\([^"]*\)".*/\1/p' )"
     sim="$( printf '%s' "$group" | sed -n 's/.*similarity="\([^"]*\)".*/\1/p' )"
+    ran="$ran$rel "
     case="${rel#*/}"
     case "$case" in
         neg)
@@ -59,8 +62,14 @@ for dir in "$FIX"/*/*/; do
             if [ -n "$group" ]; then ok "$rel: found, type $type${sim:+ similarity $sim}"; else no "$rel: pair not found"; fi ;;
     esac
 done
-# PREMISE: the fixture tree was read (4 languages x 7 shared cases + py's kwsmall); a lost directory must not pass quietly.
-if [ "$cases" -ge 29 ]; then ok "premise: $cases cases read"; else no "premise: $cases cases read, expected >= 29"; fi
+# PREMISE: the fixture tree was read — every expected case BY NAME (4 languages x 8 shared cases, neg among them, + py's kwsmall = 33).
+# A count floor let a lost directory pass quietly: with all four neg controls gone, 29 cases remained and the old `-ge 29` held, so
+# the gate went green without running a single negative control (CodeRabbit on #1072).
+missing=""
+for want in py/kwsmall $( for lang in py cpp java go; do for c in rename reformat kwrename reorder extract ifswap combined neg; do printf '%s/%s ' "$lang" "$c"; done; done ); do
+    case "$ran" in *" $want "*) ;; *) missing="$missing $want" ;; esac
+done
+if [ -z "$missing" ]; then ok "premise: all 33 expected cases ran ($cases read)"; else no "premise: expected case(s) not run:$missing"; fi
 
 if [ "$fail" -eq 0 ]; then echo "clonerobustcheck: PASS"; exit 0; fi
 echo "clonerobustcheck: FAIL"; exit 1
