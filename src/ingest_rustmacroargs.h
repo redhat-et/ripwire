@@ -551,16 +551,15 @@ inline bool rereadMacroArgSpan( MacroArgPass& pass, const MacroArgSpan& span, Ma
 // a macro invocation written as a statement (`m!( … );`) is an item.
 inline bool macroItemsHoldExpression( TSNode root ) noexcept
 {
-    for( std::uint32_t i = 0, n = ts_node_named_child_count( root ); i < n; ++i )
+    bool        expression = false;
+    ChildCursor cursor( root );
+    forEachChild( root, cursor.cur, [ & ]( TSNode child )
     {
-        const TSNode child = ts_node_named_child( root, i );
-        if( kindIs( ts_node_type( child ), "expression_statement" )
-            && !( ts_node_named_child_count( child ) == 1 && kindIs( ts_node_type( ts_node_named_child( child, 0 ) ), "macro_invocation" ) ) )
-        {
-            return true;
-        }
-    }
-    return false;
+        const TSNode only = ts_node_named_child_count( child ) == 1 ? ts_node_named_child( child, 0 ) : TSNode{};
+        expression        = kindIs( ts_node_type( child ), "expression_statement" ) && ( ts_node_is_null( only ) || !kindIs( ts_node_type( only ), "macro_invocation" ) );
+        return !expression;
+    } );
+    return expression;
 }
 
 // ITEMS: a `{ … }` group of an item-position invocation, its tokens between the braces read as one Rust file. True when that

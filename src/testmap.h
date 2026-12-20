@@ -2531,15 +2531,27 @@ inline std::string_view gpuDeclHead( const Symbol& sym, std::string_view src ) n
     return brace == std::string_view::npos ? whole : whole.substr( brace + 1 );
 }
 
+// The byte past a comment opening at `at` in a declaration head (a word in one is prose: `void /* __global__ */ f()`); `at`
+// itself when none opens there.
+inline std::size_t headPastComment( std::string_view head, std::size_t at ) noexcept
+{
+    const bool block = head.compare( at, 2, "/*" ) == 0;
+    if( !block && head.compare( at, 2, "//" ) != 0 )
+    {
+        return at;
+    }
+    const std::size_t close = block ? head.find( "*/", at + 2 ) : head.find( '\n', at + 2 );
+    return close == std::string_view::npos ? head.size() : close + ( block ? 2 : 1 );
+}
+
 inline bool gpuEntryHead( std::string_view head, bool metalFile ) noexcept
 {
     int depth = 0;   // a word inside `( … )` is an argument (`__launch_bounds__( … )`), never a qualifier
     for( std::size_t at = 0; at < head.size(); )
     {
-        if( head.compare( at, 2, "/*" ) == 0 || head.compare( at, 2, "//" ) == 0 )   // a word in a comment is prose: `void /* __global__ */ f()`
+        if( const std::size_t past = headPastComment( head, at ); past != at )
         {
-            const std::size_t close = head[ at + 1 ] == '*' ? head.find( "*/", at + 2 ) : head.find( '\n', at + 2 );
-            at = close == std::string_view::npos ? head.size() : close + ( head[ at + 1 ] == '*' ? 2 : 1 );
+            at = past;
             continue;
         }
         if( !namesplit::isIdentChar( head[at] ) )

@@ -1077,6 +1077,32 @@ inline bool cycleSpansAreas( const std::vector<std::string>& cycle ) noexcept
     return std::any_of( cycle.begin(), cycle.end(), [ deepest ]( const std::string& p ) { return !couplingDirHolds( includerDir( p ), deepest ); } );
 }
 
+// COUPLING-NARROW-A: per baseline cycle (spelled at the rename-mapped `basePaths`), whether it already spanned two areas, judged
+// at its BASELINE paths: a rename that moved a member across areas (src/ui/b.h -> src/db/b.h) must not make the old one-area
+// cycle read as one that already crossed.
+inline std::vector<char> baselineCyclesSpanAreas( const CouplingSnap& base, const std::vector<std::string>& basePaths, const std::vector<std::vector<std::string>>& wasCycles )
+{
+    std::vector<std::pair<std::string, std::string>> atBasePath;   // sorted (path as matched, baseline path)
+    atBasePath.reserve( basePaths.size() );
+    for( std::size_t i = 0; i < basePaths.size() && i < base.paths.size(); ++i )
+    {
+        atBasePath.emplace_back( basePaths[ i ], base.paths[ i ] );
+    }
+    std::sort( atBasePath.begin(), atBasePath.end() );
+    std::vector<char> spans( wasCycles.size() );
+    std::transform( wasCycles.begin(), wasCycles.end(), spans.begin(), [ & ]( const std::vector<std::string>& c )
+    {
+        std::vector<std::string> original( c );
+        for( std::string& p : original )
+        {
+            const auto it = rw::sortutil::lowerBound( atBasePath.begin(), atBasePath.end(), p, []( const std::pair<std::string, std::string>& a, const std::string& b ) { return a.first < b; } );
+            p = it != atBasePath.end() && it->first == p ? it->second : p;
+        }
+        return char( cycleSpansAreas( original ) );
+    } );
+    return spans;
+}
+
 // new-cycle: a target cycle with a file no baseline cycle held, or one that merges two baseline cycles
 inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std::string>& basePaths, const CouplingSnap& now, std::vector<CouplingFinding>& out )
 {
@@ -1090,26 +1116,7 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
         }
     }
     std::sort( cycleOfPath.begin(), cycleOfPath.end() );
-    // COUPLING-NARROW-A: a baseline cycle that already spanned two areas, judged at its BASELINE paths: a rename that moved a
-    // member across areas (src/ui/b.h -> src/db/b.h) must not make the old one-area cycle read as one that already crossed
-    std::vector<std::pair<std::string, std::string>> atBasePath;   // sorted (path as matched, baseline path)
-    atBasePath.reserve( basePaths.size() );
-    for( std::size_t i = 0; i < basePaths.size() && i < base.paths.size(); ++i )
-    {
-        atBasePath.emplace_back( basePaths[ i ], base.paths[ i ] );
-    }
-    std::sort( atBasePath.begin(), atBasePath.end() );
-    std::vector<char> wasSpans( wasCycles.size() );
-    std::transform( wasCycles.begin(), wasCycles.end(), wasSpans.begin(), [ & ]( const std::vector<std::string>& c )
-    {
-        std::vector<std::string> original( c );
-        for( std::string& p : original )
-        {
-            const auto it = rw::sortutil::lowerBound( atBasePath.begin(), atBasePath.end(), p, []( const std::pair<std::string, std::string>& a, const std::string& b ) { return a.first < b; } );
-            p = it != atBasePath.end() && it->first == p ? it->second : p;
-        }
-        return char( cycleSpansAreas( original ) );
-    } );
+    const std::vector<char> wasSpans = baselineCyclesSpanAreas( base, basePaths, wasCycles );
     for( const std::vector<std::string>& cycle : cyclesOf( now, now.paths ) )
     {
         std::vector<std::string> joined;
