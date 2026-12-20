@@ -3,7 +3,9 @@
 // symboldoc.h — the doc text of one definition, for --graph-query doc( SET, "RE" ): the doc comment every answer shows
 // (serialize.h symbolDocRead: the comment right above it, read past the attribute and decorator lines between the two by
 // decoratorrun.h, the one reader of them), taken whole instead of capped, and a leading docstring (Python). doc() matches the
-// WHOLE comment and the whole docstring: nothing is cut.
+// WHOLE comment and the whole docstring: nothing is cut. A document's sections (SymKind::Section: headings, keys, schema
+// columns) and every symbol of a file read through its extracted text (IngestResult::docText: a notebook, a page, a CSV)
+// have no doc comment, so they have no doc text: their offsets are not offsets in the file's bytes.
 
 #include "model.h"
 #include "langfacts.h"         // LangFacts::leadingDocstring, pythonDocstringQuote
@@ -117,6 +119,10 @@ public:
             return {};
         }
         const Symbol& s = m_ing.symbols[ id ];
+        if( s.kind == SymKind::Section || m_ing.docText.contains( s.fileId ) )
+        {
+            return {};   // a heading, a key or a column, or a symbol of extracted text: no doc comment, and nothing to read
+        }
         FileDocs& file = m_files[ s.fileId ];
         if( !file.loaded )
         {

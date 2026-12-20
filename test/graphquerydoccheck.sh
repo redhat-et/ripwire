@@ -20,6 +20,8 @@
 #  (13) one reader: doc() matches the doc every other answer shows (serialize.h symbolDocRead, decoratorrun.h), compared
 #       with --pack-signatures' <doc>: a one-line `#[derive] pub struct A;` is not an attribute of the item below it, a plain
 #       comment between two attributes is not the doc, and `@Input() caption: string;` is a property, not a decorator
+#  (14) documents: a CSV beside the code does not fail doc( all, .. ) (its section's offsets are in extracted text, not in
+#       its bytes), and a markdown bullet above a heading is not the heading's doc — a section has no doc comment
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -185,6 +187,19 @@ hasnt "(13) a plain comment between two attributes is not Gamma's doc"   'n="Gam
 cap="$( q3 'doc(all,"caption shown")' )"
 has   "(13) premise: the property-doc query answered"                    'count="' "$cap"
 hasnt "(13) a property's doc is not the method's below it"               'n="onClick"' "$cap"
+
+mkdir -p "$T/lib4" "$T/lib4md"
+printf '/// Draws the title bar.\npub struct TitleBar {\n    x: u32,\n}\n' | tee "$T/lib4md/a.rs" >"$T/lib4/a.rs"
+printf 'module,owner,churn\nrenderer,alice,42\naudio,bob,7\n' >"$T/lib4/data.csv"
+printf '# Notes\n\nThings to do:\n* fix the title bar\n## Widgets\n\nText.\n' >"$T/lib4md/NOTES.md"
+has   "(14) premise: the CSV is indexed as a section"                 'p="data.csv:1"' "$( "$BIN" "$T/lib4" --graph-query='kind(all,sec)' --no-cache --legend=compact 2>/dev/null )"
+has   "(14) premise: the markdown heading under the bullet is a section" 'n="Widgets"' "$( "$BIN" "$T/lib4md" --graph-query='kind(all,sec)' --no-cache --legend=compact 2>/dev/null )"
+"$BIN" "$T/lib4" --graph-query='doc(all,"title bar")' --no-cache --legend=compact >"$T/o4" 2>"$T/e4"; rc=$?
+if [ "$rc" -eq 0 ]; then ok "(14) a CSV in the tree does not fail doc(all,..)"; else bad "(14) doc(all,..) beside a CSV: exit $rc, $( head -c 200 "$T/e4" )"; fi
+has   "(14) beside the CSV, the code symbol's doc matches"            'n="TitleBar"' "$( cat "$T/o4" )"
+md="$( "$BIN" "$T/lib4md" --graph-query='doc(all,"title bar")' --no-cache --legend=compact 2>/dev/null )"
+has   "(14) premise: beside the markdown file, the code symbol's doc matches" 'n="TitleBar"' "$md"
+hasnt "(14) a markdown bullet above a heading is not the heading's doc" 'n="Widgets"'  "$md"
 
 q 'doc(kind(all,cls),"title bar|navigation")' > "$T/a.xml"; q 'doc(kind(all,cls),"title bar|navigation")' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(8) deterministic"; else bad "(8) two runs differ"; fi
