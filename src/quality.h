@@ -1776,7 +1776,7 @@ inline std::uint64_t defectFileAnchor( std::string_view relPath )
 // A site value's low FOUR bits are its facet (sixteen facets, fourteen used; QD-UNCHECKED-STATUS widened two bits to three at
 // kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42; the tenth, silent-cap, the
 // twelfth through fourteenth — npos-wrap, npos-stored, unsigned-wrap, status-unread — needed no widening and moved no site
-// value, at 43, 54 and 55). Every widening moves every site
+// value, at 43, 54, 55 and 56). Every widening moves every site
 // value whose hash had the newly claimed bit set, and with it the defectRowKey of every row holding such a site, so each one
 // is a SCHEME: kLegacyFacetMasks below keeps the retired spellings for the ack migration.
 inline constexpr std::uint64_t kDefectFacetMask = 15;
