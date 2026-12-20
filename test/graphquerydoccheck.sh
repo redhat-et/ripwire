@@ -37,7 +37,9 @@ fails=0
 ok()   { echo "  ok   $1"; }
 bad()  { echo "  FAIL $1"; fails=$(( fails + 1 )); }
 has()  { if grep -qE -- "$2" <<<"$3"; then ok "$1"; else bad "$1 (missing: $2)"; fi; }
-hasnt(){ if grep -qE -- "$2" <<<"$3"; then bad "$1 (present: $2)"; else ok "$1"; fi; }
+# hasnt: every negative arm here reads a --graph-query answer, so it first needs one — an answer that names its count — or
+# it would pass on a binary that refused the query (or has no doc() at all)
+hasnt(){ if ! grep -q 'count="[0-9]' <<<"$3"; then bad "$1 (premise: the query gave no answer)"; elif grep -qE -- "$2" <<<"$3"; then bad "$1 (present: $2)"; else ok "$1"; fi; }
 
 mkdir -p "$T/lib"
 cat > "$T/lib/title_bar.rs" <<'EOF2'
@@ -96,7 +98,7 @@ b="$( grep -o ' n="[^"]*"' <<<"$out" | sort )"
 if [ -n "$a" ] && [ "$a" = "$b" ]; then ok "(6) and(doc(all,..),kind) = doc(kind(..),..)"; else bad "(6) the two forms differ: [$a] vs [$b]"; fi
 
 "$BIN" "$T/lib" --graph-query='doc(all,"(a")' --no-cache >"$T/o" 2>"$T/e"; rc=$?
-if [ "$rc" -eq 1 ]; then ok "(7) a refused regex exits 1"; else bad "(7) a refused regex exit $rc (expected 1)"; fi
+if [ "$rc" -eq 1 ] && grep -q 'doc("(a") refused' "$T/e"; then ok "(7) a refused regex exits 1, refused by the guard"; else bad "(7) a refused regex: exit $rc (expected 1), $( head -c 200 "$T/e" )"; fi
 grep -q 'doc(' "$T/e" && ok "(7) the refusal names doc()" || bad "(7) the refusal does not name doc(): $( head -c 200 "$T/e" )"
 grep -q 'count=' "$T/o" && bad "(7) a refusal printed a count" || ok "(7) no count on the refusal"
 
@@ -187,10 +189,8 @@ has   "(13) Alpha keeps its own doc"                                   'n="Alpha
 hasnt "(13) Beta does not take Alpha's doc from a one-line attribute + item" 'n="Beta"' "$alpha"
 has   "(13) Gamma's doc above a run with a plain comment inside matches" 'n="Gamma"' "$( q3 'doc(all,"navigation rail")' )"
 note="$( q3 'doc(all,"keep the order")' )"
-has   "(13) premise: the plain-comment query answered"                  'count="0"' "$note"
 hasnt "(13) a plain comment between two attributes is not Gamma's doc"   'n="Gamma"' "$note"
 cap="$( q3 'doc(all,"caption shown")' )"
-has   "(13) premise: the property-doc query answered"                    'count="' "$cap"
 hasnt "(13) a property's doc is not the method's below it"               'n="onClick"' "$cap"
 
 mkdir -p "$T/lib4" "$T/lib4md"
@@ -212,15 +212,15 @@ if RIPWIRE_FAULT_REGEX_LINE_BOUND=1 "$BIN" "$T/faultprobe" --no-cache --regex='a
   has "(15) premise: unforced, an engine pattern keeps TitleBar" 'n="TitleBar"' "$( q 'doc(all,"titl.*bar")' )"
   has "(15) premise: forced, a literal pattern never meets the bound" 'n="TitleBar"' "$( RIPWIRE_FAULT_REGEX_LINE_BOUND=1 "$BIN" "$T/lib" --graph-query='doc(all,"title bar")' --no-cache --legend=compact 2>/dev/null )"
   RIPWIRE_FAULT_REGEX_LINE_BOUND=1 "$BIN" "$T/lib" --graph-query='doc(all,"titl.*bar")' --no-cache --legend=compact >"$T/o15" 2>"$T/e15"; rc=$?
-  if [ "$rc" -eq 1 ]; then ok "(15) a doc past the stack bound refuses (exit 1)"; else bad "(15) a doc past the stack bound: exit $rc (expected 1)"; fi
-  grep -q 'doc(.*too long for the regex engine' "$T/e15" && ok "(15) the refusal names doc() and the length" || bad "(15) the refusal: $( head -c 300 "$T/e15" )"
+  if [ "$rc" -eq 1 ] && grep -q 'doc(.*too long for the regex engine' "$T/e15"; then ok "(15) a doc past the stack bound refuses (exit 1), naming doc() and the length"
+  else bad "(15) a doc past the stack bound: exit $rc (expected 1), $( head -c 300 "$T/e15" )"; fi
   grep -q 'count=' "$T/o15" && bad "(15) a skipped match printed a count" || ok "(15) no count on the refusal"
 else
   echo "  skip (15): RIPWIRE_FAULT_REGEX_LINE_BOUND is compiled out (NDEBUG)"
 fi
 
 q 'doc(kind(all,cls),"title bar|navigation")' > "$T/a.xml"; q 'doc(kind(all,cls),"title bar|navigation")' > "$T/b.xml"
-if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(8) deterministic"; else bad "(8) two runs differ"; fi
+if grep -q 'count="[1-9]' "$T/a.xml" && cmp -s "$T/a.xml" "$T/b.xml"; then ok "(8) deterministic"; else bad "(8) two runs differ, or no rows to compare"; fi
 if command -v xmllint >/dev/null 2>&1; then
   if xmllint --noout "$T/a.xml" 2>/dev/null; then ok "(8) well-formed"; else bad "(8) xmllint rejects the output"; fi
 fi
