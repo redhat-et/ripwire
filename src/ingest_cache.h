@@ -431,7 +431,12 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 444;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 446;          // bump on any grammar/.scm/extraction change
+                                                      // 446 = 2026-12-20, #937 (rich file tag 447; landing number above main's 438; the PR's 438, then
+                                                      //   436 before it, collided at rebases): Go grouped parameters count names, not declarations
+                                                      //   (`a, b int` is params=2), in countParams (src/ingest_metrics.h), whose lookup also skips a
+                                                      //   generic constraint's type-parameter list; --edit-check's Go cross-check counts names to
+                                                      //   match. kCacheVersion unchanged (65). Caches written by 438 hold the undercount.
                                                       // 444 = 2026-12-18, lane/tangle-dispatch-data-073 (rich file tag 445; above Train E's 442/443), ONE
                                                       //   bump for two cached-fact changes of the QD-TANGLE walk: (a) lane 0's steer condition fix (CodeRabbit
                                                       //   on #1052; its placeholder 400 was never taken on this base): steer_readCondition keeps every pending

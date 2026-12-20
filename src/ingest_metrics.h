@@ -3038,7 +3038,7 @@ inline void ln_collectLocalDecls( TSNode node, TSNode funcRoot, int depth, std::
 // node types across our 7 grammars: C++/ObjC `parameter_list`, Python/TS `parameters`/`formal_parameters`,
 // Go `parameter_list`, Rust `parameters`, Swift `parameter_clause`/`parameters`. The list is not always a
 // direct child of the def node (C++ wraps it in a function_declarator), so we do a bounded pre-order search
-// for the FIRST such list within the def subtree OUTSIDE any type-parameter list (cc_isTypeParamList: a
+// for the FIRST such list within the def subtree OUTSIDE any type-parameter list (cc_paramSearchSkips: a
 // generic constraint's own method/function-type list precedes the callable's, #937), then count its named
 // parameter children (commas/parens are anonymous nodes and are skipped by ts_node_is_named). Deterministic + allocation-free. Reported as a raw
 // NUMBER on --metrics (never a 7±2 threshold — that myth is debunked, §1d kill-list).
@@ -3107,16 +3107,49 @@ inline std::uint32_t svTfPortCount( TSNode bodyDecl ) noexcept
     return count;
 }
 
+// A generic type-parameter container: the parameter lists inside it belong to the CONSTRAINT, not the
+// callable — Go `func F[T interface{ M(a, b int) }](x int)` read params=2 for 1, and the TS
+// `function f<T extends (a, b) => void>(x)` / Rust `fn f<T: Fn(i32, i32)>(x)` twins read the same (#937
+// review). No Lang:: test: the two spellings are the grammars' own (Go/C# type_parameter_list; TS/Rust/Java/
+// Kotlin/Swift type_parameters) and no callable's own list nests inside either. A Go method's receiver list
+// is outside both; countParams skips it as no parameter (GO-RECEIVER-PARAMS).
+// The ONE skip rule of the first-parameter-list search (countParams, cc_paramShape): past the depth bound (params live
+// near the signature), or inside a type-parameter list (never the def node itself), whose constraint can hold a
+// signature with a list of its own.
+inline bool cc_paramSearchSkips( TSNode n, TSNode defNode, std::uint16_t depth ) noexcept
+{
+    if( depth > 12 || n.id == defNode.id )
+    {
+        return depth > 12;
+    }
+    const char* t = ts_node_type( n );
+    return kindIs( t, "type_parameter_list" ) || kindIs( t, "type_parameters" );
+}
+// How many parameters one parameter node declares: max( direct name identifiers, 1 ) for a parameter_declaration /
+// variadic_parameter_declaration, else 1. Go groups neighbouring parameters under one type: `a, b int` is ONE
+// declaration holding two name identifiers, and counting declarations read it as one parameter beside its split
+// twin's two (#937). Blank `_` counts as a name; an unnamed Go parameter (`func(int, string)`) has none and is still
+// one; a C-family declaration holds at most one direct identifier (its declarator), so those counts do not move.
+inline std::uint32_t declarationNames( TSNode decl, TSTreeCursor& cur )
+{
+    const char* dt = ts_node_type( decl );
+    if( !kindIs( dt, "parameter_declaration" ) && !kindIs( dt, "variadic_parameter_declaration" ) )
+    {
+        return 1u;
+    }
+    std::uint32_t names = 0;
+    forEachChild( decl, cur, [ & ]( TSNode kid )
+    {   const char* kt = ts_node_type( kid );
+        names += ( kindIs( kt, "identifier" ) || kindIs( kt, "blank_identifier" ) ) ? 1u : 0u;
+        return true; } );
+    return std::max<std::uint32_t>( names, 1u );
+}
 // The formal parameters among one parameter list's direct children `kids` (of list kind `listKind`): every named child
 // but a comment. Kotlin's function_value_parameters counts `parameter` children ONLY: a parameter's own modifiers
 // (`vararg`) and its default-value expression are SIBLINGS of the `parameter` node in this grammar, not nested inside it,
 // so the generic "every named child" rule reads 3 real params as 5 (verified on a real parse before this rule was written).
 // Saturates at the uint16 maximum: a generated list may hold more children, and the count must never wrap.
-// Go neighbours share a type: `a, b int` is ONE parameter_declaration carrying TWO name identifiers, and counting
-// declarations read it as one parameter (#937). Such a declaration counts its direct `identifier` children, at least one:
-// an unnamed Go parameter (`func(int, string)`, each declaration holding only its type) and a variadic (`xs ...int`) each
-// count one. No Lang:: test: of the grammars spelling parameter_declaration (C, C++, CUDA, Go, ObjC) only Go puts more
-// than one direct identifier in one, so every other language counts exactly as before. `cur` walks those children.
+// A Go grouped declaration (`a, b int`) counts its names (declarationNames, #937); `cur` walks its children.
 inline std::uint16_t countListParams( const std::vector<TSNode>& kids, const char* listKind, TSTreeCursor& cur )   // A4-F25: NOT noexcept (forEachChild)
 {
     const bool    kotlinList = kindIs( listKind, "function_value_parameters" );
@@ -3125,27 +3158,9 @@ inline std::uint16_t countListParams( const std::vector<TSNode>& kids, const cha
     {
         const char* ct = ts_node_type( c );
         const bool  counted = ts_node_is_named( c ) && ( kotlinList ? kindIs( ct, "parameter" ) : !kindIs( ct, "comment" ) );
-        if( counted && ( kindIs( ct, "parameter_declaration" ) || kindIs( ct, "variadic_parameter_declaration" ) ) )
-        {
-            std::uint32_t names = 0;
-            forEachChild( c, cur, [ &names ]( TSNode child )
-            { names += kindIs( ts_node_type( child ), "identifier" ) ? 1u : 0u; return true; } );
-            count += std::max<std::uint32_t>( names, 1u );
-            continue;
-        }
-        count += counted ? 1u : 0u;   // '(', ')', ',' are unnamed; a comment inside the list is no parameter
+        count += counted ? declarationNames( c, cur ) : 0u;   // '(', ')', ',' are unnamed; a comment inside the list is no parameter
     }
     return std::uint16_t( std::min<std::uint32_t>( count, std::numeric_limits<std::uint16_t>::max() ) );
-}
-// A generic type-parameter container: the parameter lists inside it belong to the CONSTRAINT, not the
-// callable — Go `func F[T interface{ M(a, b int) }](x int)` read params=2 for 1, and the TS
-// `function f<T extends (a, b) => void>(x)` / Rust `fn f<T: Fn(i32, i32)>(x)` twins read the same (#937
-// review). The pre-order searches below never descend into one. No Lang:: test: the two spellings are the
-// grammars' own (Go/C# type_parameter_list; TS/Rust/Java/Kotlin/Swift type_parameters) and no callable's
-// own list nests inside either. A Go method's receiver list is outside both, so it still counts first.
-inline bool cc_isTypeParamList( const char* t ) noexcept
-{
-    return kindIs( t, "type_parameter_list" ) || kindIs( t, "type_parameters" );
 }
 // a named parameter node (skip `self`/`this`-only? no — count as written, deterministic). Anonymous separators
 // (',', '(', ')') are unnamed → excluded by ts_node_is_named.
@@ -3172,18 +3187,14 @@ inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept —
         stack.pop_back();
         // re-derivation bound (2026-09-10): tripped 97 times over 15,926 symbols but deepest found param list was depth 6;
         // raising to 64/256 yielded identical 12,785 params, proving bound is inert (measured C++/mixed, not at scale)
-        if( f.depth > 12 || ts_node_eq( f.n, receiver ) )
+        if( cc_paramSearchSkips( f.n, defNode, f.depth ) || ts_node_eq( f.n, receiver ) )
         {
-            continue; // params live near the signature (bound the search); a method receiver is no parameter (skip its subtree)
+            continue; // params live near the signature; bound the search; a constraint's list is not the callable's own (#937); a method receiver is no parameter (skip its subtree)
         }
         const char* t = ts_node_type( f.n );
         if( kindIs( t, "function_body_declaration" ) || kindIs( t, "task_body_declaration" ) )   // SystemVerilog only
         {
             return std::uint16_t( std::min<std::uint32_t>( svTfPortCount( f.n ), std::numeric_limits<std::uint16_t>::max() ) );
-        }
-        if( f.n.id != defNode.id && cc_isTypeParamList( t ) )
-        {
-            continue;   // a constraint's parameter list is not the callable's own (#937)
         }
         collectChildren( f.n, cursor.cur, kids );           // one collection serves both arms below
         if( f.n.id != defNode.id && cc_isParamList( t ) )   // don't treat the def node itself as a param list
@@ -3333,15 +3344,11 @@ inline ParamShape cc_paramShape( TSNode defNode, Lang lang, SymKind kind, std::s
         const PF f = stack.back();
         stack.pop_back();
         // re-derivation bound (2026-09-10): see countParams
-        if( f.depth > 12 )
+        if( cc_paramSearchSkips( f.n, defNode, f.depth ) )
         {
             continue;
         }
         const char* t = ts_node_type( f.n );
-        if( f.n.id != defNode.id && cc_isTypeParamList( t ) )
-        {
-            continue;   // a constraint's parameter list is not the callable's own (#937, mirrors countParams)
-        }
         if( f.n.id != defNode.id && cc_isParamList( t ) )       // the FIRST parameter list — classify and scan it
         {
             collectChildren( f.n, cursor.cur, kids );           // the list's direct children — read before the scan below reuses kids

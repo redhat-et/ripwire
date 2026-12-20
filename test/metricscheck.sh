@@ -258,7 +258,7 @@ IBRK="$( efrow indexBreak )"; EBRK="$( efrow enhancedBreak )"
     || no "enhanced-for: enhancedBreak != indexBreak (indexBreak=$IBRK enhancedBreak=$EBRK)"
 # --- Go grouped parameters (issue 937) ---
 # Go neighbours share a type: `func Grouped(a, b int)` is TWO parameters in ONE parameter_declaration, and
-# countParams counted declarations, so params= read 1 (Mixed read 2 for 3). The count is the declaration's
+# countParams counted declarations, so params= read 1 (Mixed read 3 for 5, Mixed3 2 for 3). The count is the declaration's
 # name identifiers, at least one per declaration: Split (the same two parameters written apart) is the
 # control that already read 2, Unnamed (no names at all) and the variadics pin the at-least-one floor.
 GO="$TMP/goparams"; mkdir -p "$GO"
@@ -268,7 +268,8 @@ package main
 
 func Grouped(a, b int) int { return a + b }
 func Split(a int, b int) int { return a + b }
-func Mixed(a, b int, c string) int { return a + b + len(c) }
+func Mixed(x, y, z string, n int, rest ...int) int { return n }
+func Mixed3(a, b int, c string) int { return a + b + len(c) }
 func Unnamed(int, string) int { return 0 }
 func Variadic(xs ...int) int { return len(xs) }
 func VariadicMixed(a int, xs ...int) int { return a + len(xs) }
@@ -285,7 +286,7 @@ goparams(){ # name want
     if [ -n "$line" ] && printf '%s' "$line" | grep -q " params=\"$2\""; then ok "go-params: $1 params=$2"
     else no "go-params: $1 expected params=$2 — got: ${line:-<no row>}"; fi
 }
-goparams Grouped 2; goparams Split 2; goparams Mixed 3
+goparams Grouped 2; goparams Split 2; goparams Mixed 5; goparams Mixed3 3
 goparams Unnamed 2; goparams Variadic 1; goparams VariadicMixed 2
 # A generic constraint's method list is not the function's own: the pre-order search reached
 # M(a, b int) inside the type_parameter_list first and read GenericConstrained as params=2 for 1
