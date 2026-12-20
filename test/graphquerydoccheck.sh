@@ -17,6 +17,9 @@
 #  (10) a decorator whose arguments hold brackets and // inside strings, and a template literal with a blank line, is read past
 #  (11) not docstrings: an f-string, a literal that starts an expression ("…".join); an escaped quote does not end one
 #  (12) and( kind(all,cls), doc(all,..) ) — doc() written second — gives the same answer; a malformed doc( fails as a parse error
+#  (13) one reader: doc() matches the doc every other answer shows (serialize.h symbolDocRead, decoratorrun.h), compared
+#       with --pack-signatures' <doc>: a one-line `#[derive] pub struct A;` is not an attribute of the item below it, a plain
+#       comment between two attributes is not the doc, and `@Input() caption: string;` is a property, not a decorator
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -142,6 +145,46 @@ c="$( q 'and(kind(all,cls),doc(all,"title bar|navigation"))' | grep -o ' n="[^"]
 if [ -n "$c" ] && [ "$c" = "$b" ]; then ok "(12) and(kind,doc(all,..)) = doc(kind(..),..)"; else bad "(12) the two forms differ: [$c] vs [$b]"; fi
 "$BIN" "$T/lib" --graph-query='doc(all,"title"' --no-cache >"$T/o" 2>"$T/e"; rc=$?
 if [ "$rc" -eq 1 ] && grep -q "expected ')'" "$T/e"; then ok "(12) a malformed doc( fails as a parse error"; else bad "(12) malformed doc(: exit $rc, $( head -c 200 "$T/e" )"; fi
+
+mkdir -p "$T/lib3"
+cat > "$T/lib3/a.rs" <<'EOF2'
+/// Doc for Alpha: draws the title bar.
+#[derive(Clone)] pub struct Alpha;
+pub struct Beta {
+    x: u32,
+}
+
+/// Doc for Gamma: the navigation rail.
+#[derive(Clone)]
+// note: keep the order of the derives
+#[repr(C)]
+pub struct Gamma {
+    x: u32,
+}
+EOF2
+cat > "$T/lib3/b.ts" <<'EOF2'
+export class Holder {
+  /** The caption shown in the title bar. */
+  @Input() caption: string;
+  onClick(): void {
+    return;
+  }
+}
+EOF2
+q3() { "$BIN" "$T/lib3" --graph-query="$1" --no-cache --legend=compact 2>"$T/err3"; }
+sigs="$( "$BIN" "$T/lib3" --pack-signatures --no-cache --legend=compact 2>/dev/null )"
+has   "(13) premise: --pack-signatures shows Gamma's doc above the run" 'n="Gamma"><doc>Doc for Gamma' "$sigs"
+has   "(13) premise: --pack-signatures shows Beta with no doc"         'n="Beta">pub struct Beta'      "$sigs"
+alpha="$( q3 'doc(all,"Doc for Alpha")' )"
+has   "(13) Alpha keeps its own doc"                                   'n="Alpha"'  "$alpha"
+hasnt "(13) Beta does not take Alpha's doc from a one-line attribute + item" 'n="Beta"' "$alpha"
+has   "(13) Gamma's doc above a run with a plain comment inside matches" 'n="Gamma"' "$( q3 'doc(all,"navigation rail")' )"
+note="$( q3 'doc(all,"keep the order")' )"
+has   "(13) premise: the plain-comment query answered"                  'count="0"' "$note"
+hasnt "(13) a plain comment between two attributes is not Gamma's doc"   'n="Gamma"' "$note"
+cap="$( q3 'doc(all,"caption shown")' )"
+has   "(13) premise: the property-doc query answered"                    'count="' "$cap"
+hasnt "(13) a property's doc is not the method's below it"               'n="onClick"' "$cap"
 
 q 'doc(kind(all,cls),"title bar|navigation")' > "$T/a.xml"; q 'doc(kind(all,cls),"title bar|navigation")' > "$T/b.xml"
 if cmp -s "$T/a.xml" "$T/b.xml"; then ok "(8) deterministic"; else bad "(8) two runs differ"; fi

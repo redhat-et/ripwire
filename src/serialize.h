@@ -5111,6 +5111,8 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
 // `scanCut` is true when no doc was found because the attribute scan hit its limit (decoratorrun.h DecoratorRun::cut): the
 // doc may exist above the run, so a caller that counts "no doc" must count this apart and disclose it.
 // It is the DISCLOSE sink of that cut: every surface that prints a doc reads it here and says so (docs_dropped=, the hover).
+// maxBytes/maxLines: docCommentText's cap, every answer's 200 B over 12 lines by default; --graph-query doc() (symboldoc.h)
+// passes none, since it matches the whole comment.
 struct SymbolDocRead
 {
     std::string text;
@@ -5126,9 +5128,9 @@ struct SymbolDocRead
     }
 };
 
-inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
+inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s, std::size_t maxBytes = 200, int maxLines = 12 )
 {
-    SymbolDocRead read{ docCommentBefore( src, s.sigStartByte ) };
+    SymbolDocRead read{ docCommentText( src, s.sigStartByte, maxBytes, maxLines ) };
     if( read.text.empty() )
     {
         const DecoratorRun run = decoratorRunVia( src, s.sigStartByte, docAttributeForm( s.lang ), LineStartScan{ src } );
@@ -5138,7 +5140,7 @@ inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
         const bool        commentAbove = run.top > 0 && decoratorrun::startsComment( lintdetail::trim( std::string_view( src ).substr( above, run.top - 1 - above ) ) );
         if( !run.cut && commentAbove && run.top < lineStartAt( src, s.sigStartByte ) )
         {
-            read.text = docCommentBefore( src, run.top );
+            read.text = docCommentText( src, run.top, maxBytes, maxLines );
         }
         if( read.text.empty() && run.cut )
         {

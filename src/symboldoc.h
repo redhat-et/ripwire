@@ -1,22 +1,17 @@
 #pragma once
 
-// symboldoc.h — the doc text of one definition, for --graph-query doc( SET, "RE" ): the comment right above it, read past
-// the attribute and decorator lines between the two (Rust `#[derive( .. )]`, `@Component({ .. })` written over several lines,
-// C# `[Serializable]`), and a leading docstring (Python). Which lines are attributes is LangFacts::decoratorForm, so no rule
-// names a language here. docCommentBefore alone stops at the first attribute line (redhat-et/ripwire#1031); this reads past
-// them for doc() only, so no other answer changes. doc() matches the WHOLE comment and the whole docstring: nothing is cut.
-//
-// A decorator run is proved by a forward lexer (decoratorRunValid): brackets inside '…', "…", `…` (state carried across lines,
-// so an Angular `template:` literal is one string) and inside // and /* */ comments do not count. A run the lexer cannot close
-// is not read past, and then the doc above it is not read (a miss, never a wrong match).
+// symboldoc.h — the doc text of one definition, for --graph-query doc( SET, "RE" ): the doc comment every answer shows
+// (serialize.h symbolDocRead: the comment right above it, read past the attribute and decorator lines between the two by
+// decoratorrun.h, the one reader of them), taken whole instead of capped, and a leading docstring (Python). doc() matches the
+// WHOLE comment and the whole docstring: nothing is cut.
 
 #include "model.h"
-#include "langfacts.h"         // DecoratorForm, LangFacts::leadingDocstring, pythonDocstringQuote
-#include "serialize.h"         // docCommentText, lineBreaksOf
+#include "langfacts.h"         // LangFacts::leadingDocstring, pythonDocstringQuote
+#include "serialize.h"         // symbolDocRead, lineBreaksOf
 #include "pathguard.h"         // OwnedFd, readAllFromFd — the non-blocking, regular-file-only read
 #include "infra/depwatch.h"    // each read reported to the warm snapshot's dependency log, as docparse's whole-file reads are
+#include "infra/sortutil.h"    // rw::sortutil::upperBound — a symbol's line in the line-start table
 #include "query.h"             // query::DocLookup — what doc() is handed for one node
-#include "resolve.h"           // trimWs
 
 #include <algorithm>
 #include <climits>
@@ -33,27 +28,6 @@ namespace rw
 namespace symboldocdetail
 {
 
-inline constexpr int kMaxDecoratorLines = 64;   // a decorator run longer than this is not read past (a miss)
-
-// Does the trimmed line `t` open an attribute or decorator, in the language's own form?
-inline bool opensDecorator( std::string_view t, DecoratorForm form ) noexcept
-{
-    switch( form )
-    {
-        case DecoratorForm::AtSigil:     return t.starts_with( '@' );
-        case DecoratorForm::HashBracket: return t.starts_with( "#[" );
-        case DecoratorForm::Bracket:     return t.starts_with( '[' );
-        case DecoratorForm::CapsMacro:
-        {
-            const std::size_t paren = t.find( '(' );
-            return paren != std::string_view::npos && paren > 0
-                && std::all_of( t.begin(), t.begin() + std::ptrdiff_t( paren ), []( char c ) { return ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; } );
-        }
-        case DecoratorForm::None:        return false;
-    }
-    return false;
-}
-
 // The line starts of one file: line i is [starts[i], starts[i+1] - 1), the last one runs to the end. Built once per file, so a
 // symbol's line is a binary search, not a scan back over a long (minified) line that many symbols share.
 inline std::vector<std::uint32_t> lineStartsOf( std::string_view src )
@@ -69,138 +43,8 @@ inline std::vector<std::uint32_t> lineStartsOf( std::string_view src )
 
 inline std::uint32_t lineOf( const std::vector<std::uint32_t>& starts, std::size_t at ) noexcept
 {
-    return std::uint32_t( std::upper_bound( starts.begin(), starts.end(), std::uint32_t( at ) ) - starts.begin() - 1 );
+    return std::uint32_t( rw::sortutil::upperBound( starts.begin(), starts.end(), std::uint32_t( at ) ) - starts.begin() - 1 );
 }
-
-inline std::string_view lineText( std::string_view src, const std::vector<std::uint32_t>& starts, std::uint32_t line ) noexcept
-{
-    const std::size_t from = starts[ line ];
-    const std::size_t to   = line + 1 < starts.size() ? starts[ line + 1 ] - 1 : src.size();
-    return src.substr( from, to - from );
-}
-
-// The lexer state decoratorRunValid carries from byte to byte (and across lines): bracket depth outside strings and comments.
-struct RunLexer
-{
-    int  depth   = 0;
-    char quote   = 0;       // the open string's delimiter; 0 outside one
-    bool triple  = false;   // a Python """ / ''' string, closed only by the same three
-    bool block   = false;   // inside /* … */
-    bool broken  = false;   // a closing bracket with nothing open
-
-    // One byte at `i`; returns how many bytes it consumed.
-    std::size_t step( std::string_view s, std::size_t i ) noexcept
-    {
-        const char c    = s[ i ];
-        const auto next = [ & ]( std::size_t k ) { return i + k < s.size() ? s[ i + k ] : '\0'; };
-        if( block )
-        {
-            block = !( c == '*' && next( 1 ) == '/' );
-            return block ? 1 : 2;
-        }
-        if( quote != 0 )
-        {
-            if( c == '\\' )
-            {
-                return 2;   // an escaped byte never closes the string
-            }
-            if( c == '\n' && !triple && quote != '`' )
-            {
-                quote = 0;  // '…' and "…" end at the line's end: an unclosed one (a Rust lifetime) costs one line, not the run
-                return 1;
-            }
-            if( c == quote && ( !triple || ( next( 1 ) == quote && next( 2 ) == quote ) ) )
-            {
-                const std::size_t width = triple ? 3 : 1;
-                quote  = 0;
-                triple = false;
-                return width;
-            }
-            return 1;
-        }
-        if( c == '/' && next( 1 ) == '/' )
-        {
-            const std::size_t eol = s.find( '\n', i );
-            return ( eol == std::string_view::npos ? s.size() : eol ) - i;
-        }
-        if( c == '/' && next( 1 ) == '*' )
-        {
-            block = true;
-            return 2;
-        }
-        if( c == '"' || c == '\'' || c == '`' )
-        {
-            quote  = c;
-            triple = c != '`' && next( 1 ) == c && next( 2 ) == c;
-            return triple ? 3 : 1;
-        }
-        if( c == '(' || c == '[' || c == '{' )
-        {
-            ++depth;
-        }
-        else if( c == ')' || c == ']' || c == '}' )
-        {
-            broken = broken || depth == 0;
-            --depth;
-        }
-        return 1;
-    }
-
-    bool atRest() const noexcept { return depth == 0 && quote == 0 && !block; }
-};
-
-// Is [lines first .. last) a run of complete decorators? Every line that starts at rest (no bracket, string or comment open)
-// must open a decorator — a blank line, a comment or code there ends the run — and the run must be at rest after its last
-// line. Lines inside an open decorator (blank ones included) are its arguments.
-inline bool decoratorRunValid( std::string_view src, const std::vector<std::uint32_t>& starts, std::uint32_t first, std::uint32_t last,
-                               DecoratorForm form ) noexcept
-{
-    RunLexer lex;
-    for( std::uint32_t line = first; line < last; ++line )
-    {
-        if( lex.atRest() && !opensDecorator( trimWs( lineText( src, starts, line ) ), form ) )
-        {
-            return false;
-        }
-        const std::size_t from = starts[ line ];
-        const std::size_t to   = starts[ line + 1 ];   // line < last <= the def's line, so line + 1 exists; includes the '\n'
-        for( std::size_t i = from; i < to && !lex.broken; )
-        {
-            i += lex.step( src.substr( 0, to ), i );
-        }
-        if( lex.broken )
-        {
-            return false;
-        }
-    }
-    return lex.atRest();
-}
-
-}   // namespace symboldocdetail
-
-// The first line of the run of attribute and decorator lines directly above `defLine`; `defLine` itself when there is none.
-// Walks up at most kMaxDecoratorLines lines and keeps the highest line from which decoratorRunValid proves a run down to the def.
-inline std::uint32_t decoratorRunStart( std::string_view src, const std::vector<std::uint32_t>& starts, std::uint32_t defLine, DecoratorForm form ) noexcept
-{
-    using namespace symboldocdetail;
-    std::uint32_t top = defLine;
-    if( form == DecoratorForm::None )
-    {
-        return top;
-    }
-    for( std::uint32_t line = defLine; line > 0 && defLine - line < std::uint32_t( kMaxDecoratorLines ); )
-    {
-        --line;
-        if( opensDecorator( trimWs( lineText( src, starts, line ) ), form ) && decoratorRunValid( src, starts, line, defLine, form ) )
-        {
-            top = line;
-        }
-    }
-    return top;
-}
-
-namespace symboldocdetail
-{
 
 // The first unescaped `quote` in `rest` at or after `from` (an odd run of backslashes before it escapes it); npos when none.
 inline std::size_t closingQuote( std::string_view rest, std::size_t from, std::string_view quote ) noexcept
@@ -258,22 +102,6 @@ inline std::string leadingDocstringOf( std::string_view src, const Symbol& s )
     return doc;
 }
 
-// The comment doc() reads for a definition on `defLine`: the comment above that line, or — when there is none — above the
-// decorator run that sits between them. Whole, never cut. Depends on the line only, so every symbol on one line shares it.
-inline std::string docCommentAboveLine( const std::string& src, const std::vector<std::uint32_t>& starts, std::uint32_t defLine, DecoratorForm form )
-{
-    std::string doc = docCommentText( src, starts[ defLine ], SIZE_MAX, INT_MAX );
-    if( doc.empty() )
-    {
-        const std::uint32_t top = decoratorRunStart( src, starts, defLine, form );
-        if( top < defLine )
-        {
-            doc = docCommentText( src, starts[ top ], SIZE_MAX, INT_MAX );
-        }
-    }
-    return doc;
-}
-
 // Reads each file once, for every doc() a query asks. A file that cannot serve doc text — unreadable, not a regular file, over
 // --max-file-size, or no longer the size the index parsed — gives a refusal naming why, and the query fails on it.
 class SymbolDocReader
@@ -288,8 +116,8 @@ public:
         {
             return {};
         }
-        const Symbol& s    = m_ing.symbols[ id ];
-        FileDocs&     file = m_files[ s.fileId ];
+        const Symbol& s = m_ing.symbols[ id ];
+        FileDocs& file = m_files[ s.fileId ];
         if( !file.loaded )
         {
             load( s.fileId, file );
@@ -306,7 +134,9 @@ public:
         auto                hit  = file.commentOfLine.find( line );
         if( hit == file.commentOfLine.end() )
         {
-            hit = file.commentOfLine.emplace( line, docCommentAboveLine( file.bytes, file.starts, line, langFacts( s.lang ).decoratorForm ) ).first;
+            // the comment depends on the definition's line only (symbolDocRead backs up to its start), so every symbol on one
+            // line shares it, and a long line many symbols share is read once
+            hit = file.commentOfLine.emplace( line, symbolDocRead( file.bytes, s, SIZE_MAX, INT_MAX ).text ).first;
         }
         std::string doc       = hit->second;
         const std::string ds  = leadingDocstringOf( file.bytes, s );
