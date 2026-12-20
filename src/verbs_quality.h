@@ -2094,7 +2094,8 @@ inline constexpr const char* kQdNamesakesLegend =
     "is one new function, p= n=, and its closest existing namesake, of= of_p=: name-subtoken Jaccard sim= of 0.5 or more at the same "
     "parameter count arity=; callee_sim= is the Jaccard of the two callee sets (high: a second implementation of one role; 0: likely a "
     "homonym). chance= is the share of existing functions of the same language and size band (log2 of lines) that have such a namesake in "
-    "another file, measured on chance_n= of them (at most 256, in key order); expected= sums chance= over the banded= new functions whose band "
+    "another file, measured on chance_n= of them (at most 256, in key order; chance= is absent when chance_n=0: no sample, the rate "
+    "unknown); expected= sums chance= over the banded= new functions whose band "
     "had a sample, so n= well above expected= is more name reuse than size alone predicts. new_fns= counts the new functions judged (two or "
     "more name subtokens; tests and fixtures excluded), pool= the existing functions compared, more= the rows past the first 20. ";
 
