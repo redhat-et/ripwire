@@ -327,5 +327,26 @@ grep -q 'n="hw_lateLaunch"' "$TMP/hw1" && ! grep -q 'lateLaunch.hpp' "$TMP/hw2" 
     && ok "G2 cached run: a new >8 KiB header with its marker past the prewarm prefix parses as CUDA (edge, no skipped row)" \
     || { no "G2 cached run: the late-marker header lost its launch edge or was skipped"; head -c 400 "$TMP/hw1"; echo; grep -o '<[^>]*lateLaunch[^>]*>' "$TMP/hw2" | head -3; }
 
+# Review 1080: a NEW header whose 8 KiB prewarm prefix ends exactly at `__global__`, while the whole file spells
+# `__global__guard` (no marker): the prefix cannot bound that token, so the prewarm must not decide CUDA alone. Red before the
+# fix: the worker picked C++, its query was never compiled, and the file lost every definition (extract-partial).
+HB="$TMP/hbound"; mkdir -p "$HB"; cp "$HF/plainDecoy.hpp" "$HB/"
+"$BIN" "$HB" >/dev/null 2>&1   # writes the cache for the decoy alone
+python3 -I - "$HB/boundary.hpp" <<'PY'
+import sys
+head = 'inline int hb_head( int v ) { return v; }\n'
+lead = 'int '
+fill = 8192 - len( head ) - len( lead ) - len( '__global__' )
+text = head + '// ' + 'x' * ( fill - 4 ) + '\n' + lead + '__global__' + 'guard = 0;\ninline int hb_tail( int v ) { return v + 1; }\n'
+assert text[ :8192 ].endswith( '__global__' ) and len( text ) > 8192
+open( sys.argv[ 1 ], 'w' ).write( text )
+PY
+"$BIN" "$HB" --defs=hb_tail --legend=compact >"$TMP/hb1" 2>"$TMP/hb1.err"
+"$BIN" "$HB" --skipped --legend=compact >"$TMP/hb2" 2>/dev/null
+nHB="$( grep -o '<d n="hb_tail"' "$TMP/hb1" | grep -c . )"
+if [ "$nHB" -ge 1 ] && ! grep -q 'boundary.hpp' "$TMP/hb2" && ! grep -q 'not prewarmed' "$TMP/hb1.err"
+then ok "G2 cached run: a prefix cut right after __global__ (the file spells __global__guard) keeps its C++ query (hb_tail rows=$nHB, no skipped row)"
+else no "G2 cached run: the boundary-cut marker header lost its definitions (hb_tail rows=$nHB)"; head -c 300 "$TMP/hb1.err"; echo; grep -o '<[^>]*boundary.hpp[^>]*>' "$TMP/hb2" | head -3; fi
+
 [ $fail -eq 0 ] && echo "cudacheck: ALL PASS" || echo "cudacheck: FAILURES"
 exit $fail

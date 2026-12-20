@@ -475,11 +475,25 @@ inline CachedRecordVerdict probeCachedRecord( const PrewarmMissPass& pass, std::
     return record.hash == h ? CachedRecordVerdict::kept : CachedRecordVerdict::changed;
 }
 
+// The part of a TRUNCATED prefix whose last token is bounded. A cut can land inside a token, so the trailing run at the cut is
+// dropped: `__global__` there may continue as `__global__guard` (not a marker), a `<<<` as a longer '<' run (a conflict marker).
+// A marker this view still holds is a marker of the whole file; the dropped run can only lower CUDA to kCudaHeaderUnknown.
+inline std::string_view boundedPrefixView( std::string_view prefix ) noexcept
+{
+    const bool  identTail = !prefix.empty() && namesplit::isIdentChar( prefix.back() );
+    std::size_t end       = prefix.size();
+    while( end > 0 && ( identTail ? namesplit::isIdentChar( prefix[ end - 1 ] ) : prefix[ end - 1 ] == '<' ) )
+    {
+        --end;
+    }
+    return prefix.substr( 0, end );
+}
+
 // A missed header: does its content look Objective-C (a `.h` only) or CUDA (any C++-spelled header — G2), i.e. will the
 // parse pool's rerouteByContent send it to another grammar? `fullBytes` is the whole file when the probe read it; otherwise
 // its first 8 KiB are read here. A `.h` that cannot be read at all is marked unknown: the reduction then compiles ObjC as
 // well as its own grammar. CUDA is decided exactly when the bytes in hand are the whole file (looksCuda scans all of it); a
-// prefix can prove CUDA (a live marker in the prefix is live in the file) but not its absence, so a truncated prefix with
+// prefix can prove CUDA (a live, right-bounded marker in the prefix is live in the file — boundedPrefixView) but not its absence, so a truncated prefix with
 // no marker — or an unreadable header — is kCudaHeaderUnknown and compiles both.
 inline void sniffMissedHeader( const PrewarmMissPass& pass, std::size_t fi, const std::string* fullBytes, std::string& headerPrefix )
 {
@@ -511,7 +525,7 @@ inline void sniffMissedHeader( const PrewarmMissPass& pass, std::size_t fi, cons
         pass.slots.isObjCHeaderMiss[ fi ] = 1;
         return;   // rerouteByContent tries ObjC first: an ObjC header is never also CUDA
     }
-    if( readOk && looksCuda( headerBytes ) )
+    if( readOk && looksCuda( wholeFile ? headerBytes : boundedPrefixView( headerBytes ) ) )
     {
         pass.slots.cudaHeaderMiss[ fi ] = kCudaHeaderSniffed;
     }
