@@ -2395,8 +2395,8 @@ private:
         for( std::size_t k = 0; k < l.size(); ++k )
         {
             const sh::AndOr& ao = l[k];
-            const bool       bg = !ao.empty() && ao.back().bg;   // `… &`: every command of the list, compound bodies too, runs in the background
-            bgDepth_ += bg ? 1 : 0;
+            const int        bg = static_cast<int>( !ao.empty() && ao.back().bg );   // `… &`: every command of the list, compound bodies too, runs in the background
+            bgDepth_ += bg;
             andOrs_.push_back( &ao );
             andOrScope_.push_back( scope );
             if( ao.size() > 1 )
@@ -2407,10 +2407,11 @@ private:
             {
                 for( std::size_t j = 0; j < it.cmds.size(); ++j )
                 {
+                    bg_[it.cmds[j]] = static_cast<char>( bgDepth_ > 0 );
                     visitCmd( it.cmds[j], scope, reach, &it, j, &it != &ao.front() );
                 }
             }
-            bgDepth_ -= bg ? 1 : 0;
+            bgDepth_ -= bg;
         }
     }
     std::uint32_t posOf( const sh::AndOr& ao ) const
@@ -2490,7 +2491,6 @@ private:
     void visitCmd( std::uint32_t c, std::uint32_t scope, const std::vector<Judgment::Reach>& reach, const sh::Item* item, std::size_t stage, bool cond )
     {
         scope_[c]         = scope;
-        bg_[c]            = bgDepth_ > 0 ? 1 : 0;
         const sh::Node& n = node( c );
         for( const sh::Redir& r : n.fredirs )
         {
@@ -4704,16 +4704,12 @@ private:
     }
     // A run whose stdout went to a FILE a judgment reads (the walk reached it through provFile): the same dropped status, and the leaf is a command
     // under test or the CALL of a function that stands for one (throughCall: the run was the function's last command, so its status is the call's).
-    // A run put in the background (`… >"$out" &`) is not read: its status is `wait`'s, which the matcher does not follow to the run.
+    // A run put in the background (`… >"$out" &`) is not read: its status is `wait`'s, which the matcher does not follow to the run. The mark is
+    // bg_ (the parser's `&` on the list, carried by the walk), never the line's text: `… & pid=$!` and `… & # note` are backgrounded, and a
+    // foreground run on a line a later statement ends with `&` is not. statusDropped has bounded `run` by the node count bg_ is sized to.
     bool unreadFileWrite( std::uint32_t run ) const
     {
-        return statusDropped( run ) && !backgrounded( run ) && ( isKindRun( run ) || ( node( run ).kind == sh::NodeKind::Simple && funcNode( cmdWord( run ) ) != kNone ) );
-    }
-    // The command runs in the background: the parser marks the and-or list a lone `&` ends (not `&&`, not a redirect's `>&`, not a
-    // comment's word), and the walk carries the mark into every command of that list, a compound's body included.
-    bool backgrounded( std::uint32_t c ) const
-    {
-        return c < bg_.size() && bg_[c] != 0;
+        return statusDropped( run ) && bg_[run] == 0 && ( isKindRun( run ) || ( node( run ).kind == sh::NodeKind::Simple && funcNode( cmdWord( run ) ) != kNone ) );
     }
     // A case needs text when some arm reached only by a specific pattern accepts (it reports a PASS or nothing: `*x*) ;; *) no`). A `*)`
     // that passes is an absence (`*bad*) no;; *) ok`) and an arm for "" is a premise ("it printed ANYTHING"): neither claims what the
