@@ -827,7 +827,8 @@ inline std::uint32_t steer_scopeEndOf( TSNode n, Lang lang ) noexcept
     for( TSNode p = parentOf( n ); !ts_node_is_null( p ); p = parentOf( p ) )
     {
         const char* pt = ts_node_type( p );
-        if( tl.closesScope( pt ) || std::strncmp( pt, "for", 3 ) == 0 )
+        if( ( tl.closesScope( pt ) || std::strncmp( pt, "for", 3 ) == 0 )
+            && !kindIs( pt, "for_loop_parts" ) )   // Dart's for head is a child of its for_statement, not a scope (#873)
         {
             return ts_node_end_byte( p );
         }
@@ -858,6 +859,11 @@ inline void steer_declare( CcAccum& acc, TSNode nameNode, bool prim, std::string
 
 inline void steer_write( CcAccum& acc, TSNode target, std::string_view src )
 {
+    if( !ts_node_is_null( target ) && kindIs( ts_node_type( target ), "assignable_expression" ) && ts_node_named_child_count( target ) == 1u
+        && kindIs( ts_node_type( ts_node_named_child( target, 0 ) ), "identifier" ) )
+    {
+        target = ts_node_named_child( target, 0 );   // Dart wraps every target: `a = …`, `a++` (a member or an index adds a selector)
+    }
     if( ts_node_is_null( target ) || !std::ranges::contains( kSteerNameKinds, std::string_view( ts_node_type( target ) ) ) )
     {
         return;   // a member, an element or a dereference: not a local's own write
@@ -1073,6 +1079,105 @@ inline void steer_kotlinShadow( CcAccum& acc, TSNode n, Lang lang, std::string_v
     }
 }
 
+// Dart (#873). A local is an initialized_variable_definition: its type or keyword (`var`, `final`, `const`, `int`, `int?` …), then
+// `name:` / `value:` and one initialized_identifier per further name (`int a = 0, b = 1;`). `final` and `const` are never rewritten;
+// a written `int` / `double` / `num` / `bool` / `String` (not nullable), or a `var` given a literal, is primitive.
+inline constexpr std::string_view kSteerDartPrimitiveTypes[] = { "int", "double", "num", "bool", "String" };
+inline void steer_dartDeclaration( CcAccum& acc, TSNode n, Lang lang, std::string_view src )
+{
+    bool   fixed = false, nullable = false;
+    TSNode type  = TSNode{};
+    {
+        ChildCursor cursor( n );
+        forEachChild( n, cursor.cur, [ & ]( TSNode c ) {
+            const char* ct = ts_node_type( c );
+            fixed    = fixed || kindIs( ct, "final_builtin" ) || kindIs( ct, "const_builtin" );
+            nullable = nullable || kindIs( ct, "nullable_type" );
+            type     = ts_node_is_null( type ) && kindIs( ct, "type_identifier" ) ? c : type;
+            return true;
+        } );
+    }
+    const bool          typed    = !nullable && !ts_node_is_null( type ) && std::ranges::contains( kSteerDartPrimitiveTypes, nodeTextOf( type, src ) );
+    const std::uint32_t scopeEnd = steer_scopeEndOf( n, lang );
+    const auto declare = [ & ]( TSNode name, TSNode value ) {
+        const bool literal = !ts_node_is_null( value ) && tangle_isPrimLiteral( ts_node_type( value ) );
+        steer_declare( acc, name, !fixed && ( typed || ( !nullable && ts_node_is_null( type ) && literal ) ), src, scopeEnd );
+    };
+    declare( fieldChild( n, NodeField::Name ), fieldChild( n, NodeField::Value ) );
+    ChildCursor cursor( n );
+    forEachChild( n, cursor.cur, [ & ]( TSNode c ) {
+        if( kindIs( ts_node_type( c ), "initialized_identifier" ) && ts_node_named_child_count( c ) > 0 )
+        {
+            declare( ts_node_named_child( c, 0 ), ts_node_named_child_count( c ) > 1 ? ts_node_named_child( c, 1 ) : TSNode{} );
+        }
+        return true;
+    } );
+}
+// The names a Dart pattern binds (`var (seen, n) = …`, `final [a, b] = xs`): a variable_pattern's name, a constant_pattern's lone
+// identifier (this grammar reads a declaration's bare names as constant patterns). Each hides an outer local until `scopeEnd`.
+inline void steer_dartPatternNames( CcAccum& acc, TSNode pattern, std::string_view src, std::uint32_t scopeEnd, std::uint32_t depth = 0 )
+{
+    if( ts_node_is_null( pattern ) || depth > 8 )
+    {
+        return;
+    }
+    const char* t = ts_node_type( pattern );
+    if( kindIs( t, "constant_pattern" ) || kindIs( t, "variable_pattern" ) )
+    {
+        const std::uint32_t kids = ts_node_named_child_count( pattern );
+        steer_declare( acc, kids > 0 ? ts_node_named_child( pattern, kids - 1u ) : TSNode{}, false, src, scopeEnd );
+        return;
+    }
+    ChildCursor cursor( pattern );
+    forEachChild( pattern, cursor.cur, [ & ]( TSNode c ) {
+        if( std::strstr( ts_node_type( c ), "pattern" ) != nullptr )
+        {
+            steer_dartPatternNames( acc, c, src, scopeEnd, depth + 1 );
+        }
+        return true;
+    } );
+}
+// A Dart parameter that lives in a closure or a local function (`(seen) { … }`, `void inner(bool seen) { … }`): it hides an outer
+// local until that function ends. The enclosing function's own parameters are no locals.
+inline void steer_dartParameter( CcAccum& acc, TSNode n, std::string_view src )
+{
+    TSNode owner = parentOf( n );
+    for( int up = 0; up < 3 && !ts_node_is_null( owner ); ++up, owner = parentOf( owner ) )
+    {
+        const char* ot = ts_node_type( owner );
+        if( kindIs( ot, "function_expression" ) || kindIs( ot, "lambda_expression" ) )
+        {
+            TSNode name = fieldChild( n, NodeField::Name );
+            if( ts_node_is_null( name ) && ts_node_named_child_count( n ) > 0 )
+            {
+                name = ts_node_named_child( n, ts_node_named_child_count( n ) - 1u );   // an untyped `(seen)` names no field
+            }
+            steer_declare( acc, name, false, src, ts_node_end_byte( owner ) );
+            return;
+        }
+    }
+}
+// `catch (e, st)`: the catch_clause's names live in the block that follows it (a sibling in the try_statement, not a child).
+inline void steer_dartCatch( CcAccum& acc, TSNode n, std::string_view src )
+{
+    const TSNode params = firstChildOfType( n, "catch_parameters" );
+    const TSNode body   = ts_node_next_named_sibling( n );
+    if( ts_node_is_null( params ) || ts_node_is_null( body ) )
+    {
+        return;
+    }
+    ChildCursor cursor( params );
+    forEachChild( params, cursor.cur, [ & ]( TSNode c ) {
+        steer_declare( acc, c, false, src, ts_node_end_byte( body ) );
+        return true;
+    } );
+}
+// `++a` / `--a`: Dart's prefix step is a unary_expression led by an increment_operator (that kind spells both).
+inline bool steer_isDartPrefixStep( TSNode n, const char* t ) noexcept
+{
+    return kindIs( t, "unary_expression" ) && ts_node_named_child_count( n ) > 1u && kindIs( ts_node_type( ts_node_named_child( n, 0 ) ), "increment_operator" );
+}
+
 // The declaration shapes, per grammar. True when `n` was a declaration (its children are still walked: an initializer can write).
 // A Go `var` spec whose declaration (through a grouped `var ( … )` list) starts a top-level block: the spec itself starts after `var`.
 inline bool steer_goVarTop( const CcAccum& acc, TSNode spec ) noexcept
@@ -1175,6 +1280,44 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
         steer_declare( acc, firstChildOfType( n, "simple_identifier" ), false, src, ts_node_end_byte( n ) );
         return true;
     }
+    if( shape != SteerDecl::Dart )
+    {
+        return false;
+    }
+    if( kindIs( t, "initialized_variable_definition" ) )
+    {
+        steer_dartDeclaration( acc, n, lang, src );
+        return true;
+    }
+    if( kindIs( t, "pattern_variable_declaration" ) )
+    {
+        const std::uint32_t scopeEnd = steer_scopeEndOf( n, lang );
+        ChildCursor cursor( n );
+        forEachChild( n, cursor.cur, [ & ]( TSNode c ) {
+            if( std::strstr( ts_node_type( c ), "pattern" ) != nullptr ) { steer_dartPatternNames( acc, c, src, scopeEnd ); }
+            return true;
+        } );
+        return true;
+    }
+    if( kindIs( t, "for_loop_parts" ) )   // `for (final x in xs)`: the loop's name lives in the loop (a C-style head declares through init:)
+    {
+        const TSNode loop = parentOf( n );
+        if( const TSNode name = fieldChild( n, NodeField::Name ); !ts_node_is_null( name ) && !ts_node_is_null( loop ) )
+        {
+            steer_declare( acc, name, false, src, ts_node_end_byte( loop ) );
+        }
+        return false;
+    }
+    if( kindIs( t, "formal_parameter" ) )
+    {
+        steer_dartParameter( acc, n, src );
+        return true;
+    }
+    if( kindIs( t, "catch_clause" ) )
+    {
+        steer_dartCatch( acc, n, src );
+        return true;
+    }
     return false;
 }
 
@@ -1245,6 +1388,10 @@ inline void steer_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
     else if( steer_isStepOf( kSteerCSharpSteps, n, t, src ) || steer_isStepOf( kSteerKotlinSteps, n, t, src ) )
     {
         steer_write( acc, ts_node_named_child( n, 0 ), src );
+    }
+    else if( steer_isDartPrefixStep( n, t ) )
+    {
+        steer_write( acc, ts_node_named_child( n, 1 ), src );   // Dart `++a` / `--a`
     }
     else if( kindIs( t, "assignment" ) )   // Kotlin: `a = …` / `a += …` (Python's assignment is its declaration shape, above)
     {
@@ -1510,7 +1657,8 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     const TangleLang& tl      = tangleLang( lang );
     const bool        byChild = !tl.stepParents.empty();
     const TSNode      p       = byChild && !ts_node_is_extra( n ) ? parentOf( n ) : TSNode{};
-    if( byChild ? steer_isStepChild( tl, n, p, t ) : steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
+    if( byChild ? steer_isStepChild( tl, n, p, t ) : steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t )
+                      && !( kindIs( t, "labeled_statement" ) && tl.steerDecl == SteerDecl::Dart ) )   // the label and its statement are one step
     {
         ++acc.stmt;
     }
@@ -1546,6 +1694,10 @@ inline bool steer_isOrderComparison( TSNode c, const char* t, std::string_view s
     if( kindIs( t, "binary_expression" ) || kindIs( t, "binary_operator" ) )
     {
         return isOrder( nodeFieldText( c, NodeField::Operator, src ) );
+    }
+    if( kindIs( t, "relational_expression" ) )   // Dart: the operator is a named relational_operator child
+    {
+        return isOrder( nodeTextOf( firstChildOfType( c, "relational_operator" ), src ) );
     }
     if( kindIs( t, "comparison_operator" ) || kindIs( t, "comparison_expression" ) )   // Python, Kotlin: the operators are anonymous children
     {
@@ -1601,11 +1753,37 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
     {
         cond = steer_kotlinCondition( branch );   // Kotlin while / when: no field (#873)
     }
+    if( ts_node_is_null( cond ) && kindIs( ts_node_type( branch ), "if_statement" ) && !ts_node_is_null( fieldChild( branch, NodeField::Consequence ) ) )
+    {
+        // Dart: the if's condition is the children before `consequence:`, under no field and side by side (`accept` then the
+        // selector holding its arguments) (#873)
+        const TSNode consequence = fieldChild( branch, NodeField::Consequence );
+        const std::uint32_t kids        = ts_node_named_child_count( branch );
+        for( std::uint32_t i = 0; i < kids; ++i )
+        {
+            const TSNode c = ts_node_named_child( branch, i );
+            if( ts_node_eq( c, consequence ) )
+            {
+                break;
+            }
+            steer_readCondition( acc, c, src );
+        }
+        return;
+    }
     if( !ts_node_is_null( cond ) )
     {
         steer_readCondition( acc, cond, src );
     }
 }
+// A Dart name followed by a selector that holds an argument_part is a callee (`accept(seen)`): the grammar puts the call's parts
+// side by side, not under a call node.
+inline bool steer_isDartCallee( TSNode name ) noexcept
+{
+    const TSNode next = ts_node_next_named_sibling( name );
+    return !ts_node_is_null( next ) && kindIs( ts_node_type( next ), "selector" ) && ts_node_named_child_count( next ) > 0
+        && kindIs( ts_node_type( ts_node_named_child( next, 0 ) ), "argument_part" );
+}
+
 // Every pending node is kept: 64 inline slots, the heap past them. A fixed array of 64 dropped the first arguments of a
 // 70-argument call, so a flag passed first was not read and the same flag passed last was (CodeRabbit on #1052).
 inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src )
@@ -1619,6 +1797,10 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
         const char*  t = ts_node_type( c );
         if( std::ranges::contains( kSteerNameKinds, std::string_view( t ) ) )
         {
+            if( steer_isDartCallee( c ) )
+            {
+                continue;   // Dart `accept(…)`: the callee is no local
+            }
             CcAccum::SteerSlot* slot = steer_find( acc, nodeTextOf( c, src ), ts_node_start_byte( c ) );
             if( slot != nullptr && slot->prim && slot->rewritten && !slot->steered && acc.stmt - slot->lastWrite >= kSteerStmts )
             {
@@ -1671,6 +1853,23 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
                  || kindIs( t, "lambda_literal" ) )
         {
             continue;
+        }
+        else if( kindIs( t, "selector" ) )   // Dart: a call's arguments are read; a member name (`.isEmpty`) or an index (`[i]`) is not
+        {
+            const TSNode first = ts_node_named_child_count( c ) > 0 ? ts_node_named_child( c, 0 ) : TSNode{};
+            if( ts_node_is_null( first ) || !kindIs( ts_node_type( first ), "argument_part" ) )
+            {
+                continue;
+            }
+            only = first;
+        }
+        else if( kindIs( t, "named_argument" ) )   // Dart `accept(seen: v)`: the label is no read, `v` is
+        {
+            only = ts_node_named_child( c, ts_node_named_child_count( c ) - 1u );
+        }
+        else if( kindIs( t, "function_expression" ) && !ts_node_is_null( firstChildOfType( c, "function_expression_body" ) ) )
+        {
+            continue;   // a Dart closure's body is not this condition's read
         }
         else if( kindIs( t, "value_argument" ) && !ts_node_is_null( firstChildOfType( c, "=" ) ) )
         {

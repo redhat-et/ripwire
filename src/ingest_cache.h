@@ -431,7 +431,11 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 448;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 458;          // bump on any grammar/.scm/extraction change
+                                                      // 458 = 2026-12-21, #873 Dart, @thebrownhuman (PLACEHOLDER above main's 448, #1055's 450,
+                                                      //   #873 Swift's 452 and #551's 456; the landing renumbers; rich file tag 459): the QD-TANGLE
+                                                      //   steering walk reads Dart (tanglelang.h SteerDecl::Dart), so a Dart function's steer= moves
+                                                      //   (test/steerdartcheck.sh). kCacheVersion unchanged (65). Caches written by 448 hold no Dart steer.
                                                       // 448 = 2026-12-20, community train 073c, the combined 0.7.3 train's ONE landing number (main's 438 -> 448;
                                                       //   members in landing order: Zig 440, Train E 442, tangle 444, community 073c, #1078 446;
                                                       //   rich file tag 449) for #1049 / #489 slice 4d, @pfalor (the PR's 400, a placeholder above the 398 of its day): Rust
@@ -2264,9 +2268,9 @@ static_assert( quality::kBuildParserVerMirror == kBuildParserVer, "quality.h's k
 // shape facts, so any such edit fails here until the pin moves — in the commit that bumps kParserVer. What this cannot see is
 // a change to the WALK that reads the rows (ingest_metrics.h): that needs its bump by hand, as every extraction change does.
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
-static_assert( kTangleLangRowsHash == 0x68a148af62ec6e70ull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );   // the default rows + the SystemVerilog row
+static_assert( kTangleLangRowsHash == 0x7c1117b0d14eea6eull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );   // the default rows + the SystemVerilog row
 #else
-static_assert( kTangleLangRowsHash == 0x556cd6ef8d81266aull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );
+static_assert( kTangleLangRowsHash == 0xe3aab537efd93540ull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );
 #endif
 
 // A1 (team-index artifact): architecture/ABI tag for the cache-blob header. The blob is NATIVE-ENDIAN —
