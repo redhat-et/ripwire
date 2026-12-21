@@ -2268,11 +2268,7 @@ inline const sh::Word* grepPattern( const std::vector<const sh::Word*>& operands
         {
             continue;
         }
-        if( opt == 1 )
-        {
-            ++i;   // -e: the pattern is the next word
-        }
-        if( i >= operands.size() )
+        if( opt == 1 && ++i == operands.size() )   // -e: the pattern is the next word
         {
             return nullptr;   // a trailing -e names no pattern
         }
