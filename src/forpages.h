@@ -31,8 +31,8 @@
 // every definition. The measured cost this has to beat: a windowed verb's continuation page costs 1.01x a whole answer,
 // 26.4 % of it re-sent legend.
 //
-// IT IS A WINDOW, NOT A CUT. Concatenating every page's rows reproduces the whole answer's rows byte for byte
-// (test/forpagescheck.sh (P2), with a dropped-row negative control). --page-bytes=0 serves the whole answer in one call.
+// Every page windows the same row stream (test/forpagescheck.sh (P2)). Optional <lo> locations can leave that stream to keep
+// source matches on page 1. Their counts and grep follow-ups stay. --page-bytes=0 serves the whole answer in one call.
 #pragma once
 
 #include <algorithm>
@@ -401,6 +401,11 @@ struct RootPriceSpan
     std::size_t at = 0, attrLen = 0, bodyBytes = 0, locationBytes = 0;
 };
 
+[[nodiscard]] inline bool literalLocationLegend( std::string_view doc, const answerfirst::Block& block ) noexcept
+{
+    return block.comment && doc.substr( block.begin, block.end - block.begin ) == kForLiteralOtherLegend;
+}
+
 [[nodiscard]] inline std::size_t literalLocationBytes( std::string_view doc )
 {
     if( !doc.contains( "<lo " ) && !doc.contains( kForLiteralOtherLegend ) ) { return 0; }
@@ -409,7 +414,7 @@ struct RootPriceSpan
     std::size_t bytes = 0;
     for( const auto& block : answerfirst::topLevelBlocks( doc, root->openEnd + 1, root->closeAt ) )
     {
-        if( block.comment && doc.substr( block.begin, block.end - block.begin ) == kForLiteralOtherLegend )
+        if( literalLocationLegend( doc, block ) )
         {
             bytes += kForLiteralOtherLegend.size();
         }
@@ -630,7 +635,7 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
     const std::string legend = capLegend( scope::firstPageLegend( v.substr( legendAt, st.closeAt - legendAt ), st.gone ), ask );   // less what travels
     const bool locationLegend = !ask.coreLegend && !ask.legendPointer
         && std::ranges::any_of( st.blocks, [ & ]( const answerfirst::Block& b )
-        { return b.comment && b.end <= end.at && v.substr( b.begin, b.end - b.begin ) == kForLiteralOtherLegend; } );
+        { return b.end <= end.at && literalLocationLegend( v, b ); } );
     std::string displayed = servedLegend( legend, ask, true );   // θ5: core legend; CLASS-BUDGET step 1: the pointer
     if( locationLegend )
     {
@@ -1065,6 +1070,93 @@ namespace detail
     }
     return planned;
 }
+
+struct PageOneLiteralSources
+{
+    std::size_t shown = 0;
+    std::size_t firstWithheld = std::string_view::npos;
+};
+
+[[nodiscard]] inline PageOneLiteralSources pageOneLiteralSources( const Stream& st, const PagePlan& plan, const PageAsk& ask )
+{
+    if( plan.ends.size() == 1 || plan.wholeFirst )
+    {
+        return {};
+    }
+    const Cut& end = st.cuts[ plan.ends.front() ];
+    PageOneLiteralSources sources;
+    for( const auto& block : st.blocks )
+    {
+        if( block.name != "lit" ) { continue; }
+        const auto rows = answerfirst::childBlocks( st.view, block.begin, block.end );
+        const auto withheld = std::ranges::find_if( rows, [ &end ]( const auto& row ) { return row.name == "ls" && row.end > end.at; } );
+        sources.shown += std::ranges::count( rows.begin(), withheld, "ls", &answerfirst::Block::name );
+        if( withheld != rows.end() )
+        {
+            sources.firstWithheld = withheld->begin;
+            return firstPage( st, ask, end, plan.ends.size() ).size() < st.view.size() ? sources : PageOneLiteralSources{};
+        }
+    }
+    return sources;
+}
+
+// Only touch literal blocks that precede or contain the first withheld source row. Each block's optional locations are a suffix.
+[[nodiscard]] inline std::string omitLocationsBefore( const Stream& st, std::size_t firstWithheld )
+{
+    std::string         shorter;
+    std::size_t         copied = 0, legendAt = std::string_view::npos;
+    const auto          view = st.view;
+    for( const auto& block : st.blocks )
+    {
+        if( block.begin >= firstWithheld ) { break; }
+        if( literalLocationLegend( view, block ) )
+        {
+            legendAt = block.begin;
+            continue;
+        }
+        // readStream associates the legend with the next non-comment block, which must be a <lit>.
+        if( block.name != "lit" || legendAt == std::string_view::npos ) { continue; }
+        const std::size_t ownLegend = legendAt;
+        legendAt = std::string_view::npos;
+        const auto rows = answerfirst::childBlocks( view, block.begin, block.end );
+        const auto location = std::ranges::find( rows, "lo", &answerfirst::Block::name );
+        if( location == rows.end() ) { continue; }
+        const std::string_view tag = openTagOf( view, block );
+        const std::size_t oldSize = tag.rfind( " bytes=\"" );
+        if( oldSize == std::string_view::npos ) { continue; }
+        std::string literal( tag.substr( 0, oldSize ) );
+        const std::size_t innerAt = block.begin + tag.size();
+        lit_detail::finishLiteralElement( literal, view.substr( innerAt, location->begin - innerAt ), {} );
+        shorter.append( view.substr( copied, ownLegend - copied ) );
+        const std::size_t afterLegend = ownLegend + kForLiteralOtherLegend.size();
+        shorter.append( view.substr( afterLegend, block.begin - afterLegend ) );
+        shorter += literal;
+        copied = block.end;
+    }
+    if( copied > 0 ) { shorter.append( view.substr( copied ) ); }
+    return shorter;
+}
+
+// Replan every requested page from the same document. Keep an omission only if it buys a source row on page 1.
+inline void preferLiteralSources( std::string& doc, std::optional<Stream>& st, const PageAsk& asked, std::pair<PagePlan, PageAsk>& planned )
+{
+    if( !doc.contains( kForLiteralOtherLegend ) ) { return; }
+    auto sources = pageOneLiteralSources( *st, planned.first, planned.second );
+    while( sources.firstWithheld != std::string_view::npos )
+    {
+        std::string shorter = omitLocationsBefore( *st, sources.firstWithheld );
+        if( shorter.empty() ) { return; }
+        auto trial = readStream( shorter );
+        if( !trial ) { return; }
+        auto trialPlan = inlineCapPlan( *trial, answerPlan( shorter, trial, asked ) );
+        const auto trialSources = pageOneLiteralSources( *trial, trialPlan.first, trialPlan.second );
+        if( trialSources.firstWithheld != std::string_view::npos && trialSources.shown <= sources.shown ) { return; }
+        doc.swap( shorter );
+        st = std::move( trial );
+        planned = std::move( trialPlan );
+        sources = trialSources;
+    }
+}
 }   // namespace detail
 
 // Cut one finished answer-first --for document to the asked page, in place. See the header.
@@ -1072,7 +1164,9 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
 {
     std::optional<detail::Stream> st = asked.pageBytes == 0 ? std::nullopt : detail::readStream( doc );
     if( !st ) { return {}; }
-    const auto [ plan, ask ] = detail::inlineCapPlan( *st, detail::answerPlan( doc, st, asked ) );   // 3a SPILL: within the inline cap
+    auto planned = detail::inlineCapPlan( *st, detail::answerPlan( doc, st, asked ) );   // 3a SPILL: within the inline cap
+    detail::preferLiteralSources( doc, st, asked, planned );
+    const auto& [ plan, ask ] = planned;
     const std::vector<std::size_t>& ends  = plan.ends;
     const std::size_t               pages = ends.size();
     if( ask.page == 0 || ask.page > pages || ( pages == 1 && ask.page != 1 ) ) { return { PageResult::Outcome::PastLast, pages }; }

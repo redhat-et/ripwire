@@ -960,10 +960,12 @@ if [ -n "$expectedDict" ] && [ "${LD%%$'\n'*}" = "$expectedDict" ] && ! has "$LD
     ok 'T22l [G] the inline location legend leaves the shared dictionary unchanged'
 else no 'T22l the inline location legend entered the shared dictionary'; fi
 for n in {1..20}; do printf 'var disabled%d = flag_disabled // %080d\n' "$n" 0; done >> "$TL/opts.go"
-LFirst="$( "$BIN" "$TL" --no-cache '--for=register `flag_enabled` `flag_disabled`' --page-bytes=4800:1 </dev/null )"
-# 2800 B (rebased onto 0.7.1, #994): 0.7.1's page-1 inserts left 2600 B too little room for the anchor with its location legend,
-# so the whole <lit> section was deferred; 2700-3100 B is the band that holds the legend and no <lo> row.
-LPrefix="$( run --for=APPTOOL_RENDER_MODE --page-bytes=2800:1 )"
+# Keep the first anchor's location on a paged answer. Removing it would still leave the second anchor's first source row beyond the cut.
+printf '%s\n' flag_enabled flag_disabled flag_disabled flag_disabled flag_disabled flag_disabled flag_disabled flag_disabled > "$TL/docs/flags.md"
+LFirst="$( cd "$TL" && "$BIN" . --no-cache '--for=register `flag_enabled` `flag_disabled`' --page-bytes=3930:1 </dev/null )"
+printf 'flag_enabled\nflag_disabled\n' > "$TL/docs/flags.md"
+# The page holds every source row and the inline legend, with the <lo> rows on a continuation.
+LPrefix="$( run --for=APPTOOL_RENDER_MODE --page-bytes=3000:1 )"
 qualifiedPrice='est_tokens= excludes lo rows and their legends;'
 if has "$LFirst" 'page="1"' && has "$LFirst" '<lo p="docs/flags.md" l="1"/>' \
    && has "$LFirst" 'lo: counted comment, test and doc hit' && has "$LFirst" "$qualifiedPrice" && ! has "$LFirst" 'every byte of it' \
@@ -972,6 +974,60 @@ if has "$LFirst" 'page="1"' && has "$LFirst" '<lo p="docs/flags.md" l="1"/>' \
    && has "$PL1" 'est_tokens= prices this page, every byte of it;' && ! has "$PL1" "$qualifiedPrice"; then
     ok 'T22m [P] the paging legend qualifies the token price only when the page carries locations or their legend'
 else no 'T22m the paging legend does not match the delivered location markup'; fi
+
+if RIPWIRE_PAGE_BUDGET=0 python3 -I - "$BIN" "$TL" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+binary, root = sys.argv[1:]
+docs = Path(root) / 'docs/flags.md'
+original = docs.read_text()
+
+def page(size, number=1):
+    raw = subprocess.check_output(
+        [binary, root, '--no-cache', '--for=register `flag_enabled` `flag_disabled`', f'--page-bytes={size}:{number}'],
+        stdin=subprocess.DEVNULL,
+    )
+    return ET.fromstring(raw)
+
+def rows(pages, tag):
+    return [(lit.attrib['s'], ET.tostring(row)) for p in pages for lit in p.findall('lit') for row in lit.findall(tag)]
+
+# Seven matches keep the doc count but disable locations for the first anchor.
+# Use that control to find the smallest page that holds its first source row.
+try:
+    docs.write_text('flag_enabled\n' * 7 + 'flag_disabled\n')
+    small, large = 350, 6000
+    assert not rows([page(small)], 'ls') and rows([page(large)], 'ls')
+    while large - small > 1:
+        middle = (small + large) // 2
+        if rows([page(middle)], 'ls'):
+            large = middle
+        else:
+            small = middle
+finally:
+    docs.write_text(original)
+
+size = large + 12
+first = page(size)
+anchor = first.find('./lit[@s="flag_enabled"]')
+assert anchor is not None and anchor.find('ls') is not None, 'page 1 lost a source row to optional locations'
+assert anchor.attrib['doc'] == '1' and anchor.attrib['next'] == '--grep=flag_enabled'
+assert anchor.find('lo') is None
+count = int(first.attrib['pages'])
+pages = [first] + [page(size, number) for number in range(2, count + 1)]
+assert [(int(p.attrib['page']), int(p.attrib['pages'])) for p in pages] == [(n, count) for n in range(1, count + 1)]
+whole = page(0)
+assert rows(pages, 'ls') == rows([whole], 'ls')
+locations = rows([whole], 'lo')
+assert [literal for literal, _ in locations] == ['flag_enabled', 'flag_disabled']
+assert rows(pages, 'lo') == locations[1:]
+assert rows([page(20000)], 'lo') == locations
+PY
+then ok 'T22n [P] page 1 favors a source match over optional locations and preserves the continuation';
+else no 'T22n page 1 did not prioritize the source match or changed later evidence'; fi
 
 # ── T23-T29 (lane TABLE-CONST V2, fix round; [P] RED on e2df59ee): natural task wording, statements in function bodies, the capped note, silent anchors ──
 NF="$TMP/nfix"; mkdir -p "$NF/py" "$NF/src" "$NF/rs" "$NF/go"
