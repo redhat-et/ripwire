@@ -84,3 +84,19 @@
 ; * Dynamic dispatch through `noSuchMethod` names its callee at run time; not an edge.
 ; * `part` / `part of` composition is not resolved: a part file's members index under their
 ;   own file, never the enclosing library.
+
+; ── imports (#551) ────────────────────────────────────────────────────────────────────
+; The shared @import.path capture (DepDialect::Dart, src/ingest_importcap.h): the URI string of an `import` and of an
+; `export` (a re-export is a dependency, as a TypeScript `export * from` is). A conditional import
+; (`import 'x.dart' if (dart.library.io) 'y.dart';`) records its first URI only: the configuration URIs sit one level
+; deeper (configuration_uri) and are not matched. `part` / `part of` are other directives and stay out, and so does a
+; library-prefix binding (`as ab`): binding `ab.build()` is the next slice.
+(import_specification
+  (configurable_uri
+    (uri
+      (string_literal) @import.path)))
+
+(library_export
+  (configurable_uri
+    (uri
+      (string_literal) @import.path)))

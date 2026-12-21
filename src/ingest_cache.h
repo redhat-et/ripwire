@@ -440,6 +440,10 @@ constexpr std::uint32_t kParserVer    = 462;          // bump on any grammar/.sc
                                                       //   spans and RubyGroupMixin modules, and a def that hands its block on RubyBlockTaker
                                                       //   (three appended kinds; ingest_ruby.h captureRubyExampleGroups, captureRubyBlockTakers;
                                                       //   test/rubygroupselfcheck.sh). kCacheVersion 66 (the kind bound moves).
+                                                      // 460 = 2026-12-25, #551 landing (#1095 by @thebrownhuman, rebased onto main; the PR's placeholder 456
+                                                      //   renumbered above main's 458; rich file tag 461): a Dart
+                                                      //   `import` / `export` URI is an @import.path capture (queries/dart/tags.scm, DepDialect::Dart), so a
+                                                      //   Dart file's Include records move. kCacheVersion unchanged (65). Caches written by 458 hold none.
                                                       // 458 = 2026-12-21, #873 Dart, @thebrownhuman (PLACEHOLDER above main's 448, #1055's 450,
                                                       //   #873 Swift's 452 and #551's 456; the landing renumbers; rich file tag 459): the QD-TANGLE
                                                       //   steering walk reads Dart (tanglelang.h SteerDecl::Dart), so a Dart function's steer= moves
