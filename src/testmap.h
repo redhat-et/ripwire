@@ -2521,8 +2521,12 @@ inline bool gpuEntryWord( std::string_view head, std::size_t at, std::size_t end
 inline std::string_view gpuDeclHead( const Symbol& sym, std::string_view src ) noexcept
 {
     const std::string_view nameLine = publicapi::headBeforeName( sym, src );
-    const std::size_t      stop     = std::size_t( nameLine.data() - src.data() ) + nameLine.size();
-    if( nameLine.data() == nullptr || sym.sigStartByte >= stop )
+    if( nameLine.data() == nullptr )
+    {
+        return nameLine;
+    }
+    const std::size_t stop = std::size_t( nameLine.data() - src.data() ) + nameLine.size();
+    if( sym.sigStartByte >= stop )
     {
         return nameLine;
     }
