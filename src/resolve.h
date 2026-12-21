@@ -204,7 +204,7 @@ inline std::string lexicalNormalize( std::string_view path )
 // `#include`; Other (Swift/Java/C#/PHP/Markdown/…) never precise-resolves (deferred / no path in import).
 // Bash/Ruby/Lua/Elixir joined at kParserVer 81 — see their Step-As below. A language that gains a Step-A moves its
 // LangFacts::fileEdges to Resolved in the same commit (langfacts.h; test/archhonestcheck.sh (H) pins the fact to the index).
-enum class IncludeLang : std::uint8_t { CFamily, Python, Ts, Rust, Go, Bash, Ruby, Lua, Elixir, Other };
+enum class IncludeLang : std::uint8_t { CFamily, Python, Ts, Rust, Go, Bash, Ruby, Lua, Elixir, Dart, Other };
 
 // extension → dialect, a declarative constexpr table (NOT a scattered if-chain). Extension includes the
 // leading dot; the classifier lowercases nothing (source extensions are lowercase by convention here).
@@ -243,6 +243,7 @@ inline IncludeLang includeLangOf( std::string_view path ) noexcept
         { ".rb",  IncludeLang::Ruby },    { ".rake", IncludeLang::Ruby },  { ".jbuilder", IncludeLang::Ruby },
         { ".lua", IncludeLang::Lua },
         { ".ex",  IncludeLang::Elixir },  { ".exs", IncludeLang::Elixir },
+        { ".dart", IncludeLang::Dart },   // #551: a relative URI, or `package:NAME/PATH` under NAME's pubspec.yaml (resolveDartImport)
         // B6.2: `.cs` has NO entry here — it falls through to IncludeLang::Other below, DEFERRED like
         // Java (also absent) and Swift/Go-single-root: a C# namespace does not map 1:1 onto a file (one
         // namespace spans many files, one file can hold several namespaces), so there is no sound
@@ -3013,6 +3014,140 @@ inline std::uint32_t resolveLuaRequire( std::string_view includerPath, std::stri
     return p.result();
 }
 
+// ── Dart Step-A — SOUND (#551). A Dart import or export names ONE file by its URI, and this tool can evaluate two of its forms
+// without a build system:
+//   * a RELATIVE URI (`'a/b.dart'`, `'../c.dart'`): joined to the importing file's directory with `.`/`..` collapsed, one exact
+//     probe. No upward walk and no fallback: `import 'b.dart';` in lib/x/c.dart names lib/x/b.dart and nothing else.
+//   * `package:NAME/PATH`: `<directory of the pubspec.yaml whose name: is NAME>/lib/PATH`. The NAME decides, never where the importer
+//     sits: two packages in one tree each answer for their own name. A name two pubspec.yaml files declare resolves only through the
+//     one whose directory holds the importer (a nested example app beside its package), else not at all. `packages` is the census
+//     (buildDartPackages); a caller with none (the call narrow) resolves the relative form only.
+// `dart:` (the SDK) and every other scheme (`http:`, `file:`) name no file in the tree: no edge, whatever the tree holds.
+struct DartPackages
+{
+    HashMap<std::string, std::vector<std::string>> dirsOf;   // package name → the root-relative directories ("" = the root) declaring it
+    [[nodiscard]] bool empty() const noexcept { return dirsOf.empty(); }
+};
+
+// The top-level `name:` of a pubspec.yaml: a line that starts with `name:` at column 0 (an indented `name:` belongs to a nested map),
+// its value trimmed of spaces, quotes and a trailing comment. "" when the file declares none.
+inline std::string dartPubspecName( std::string_view yaml )
+{
+    for( std::size_t at = 0; at < yaml.size(); )
+    {
+        const std::size_t eol  = std::min( yaml.find( '\n', at ), yaml.size() );
+        std::string_view  line = yaml.substr( at, eol - at );
+        at = eol + 1;
+        if( !line.starts_with( "name:" ) )
+        {
+            continue;
+        }
+        line.remove_prefix( 5 );
+        line = line.substr( 0, line.find( " #" ) );
+        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) ) { line.remove_prefix( 1 ); }
+        while( !line.empty() && ( line.back() == ' ' || line.back() == '\t' || line.back() == '\r' ) ) { line.remove_suffix( 1 ); }
+        if( line.size() >= 2 && ( line.front() == '\'' || line.front() == '"' ) && line.back() == line.front() )
+        {
+            line = line.substr( 1, line.size() - 2 );
+        }
+        return std::string( line );
+    }
+    return {};
+}
+
+// The package census for `package:` URIs: every directory at or above a Dart file, inside the root, that holds a pubspec.yaml, read
+// once per directory (goModuleCensus's walk). Empty when the tree holds no Dart file.
+inline DartPackages buildDartPackages( const IngestResult& ing )
+{
+    DartPackages                out;
+    HashMap<std::string, char>  seen;   // root-relative directories already read
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
+    {
+        std::string_view rel = rootRelPath( ing, f );
+        if( includeLangOf( rel ) != IncludeLang::Dart )
+        {
+            continue;
+        }
+        std::string disk = diskPath( ing, f );
+        while( true )
+        {
+            const std::size_t relCut  = rel.rfind( '/' );
+            const std::size_t diskCut = disk.rfind( '/' );
+            if( diskCut == std::string::npos )
+            {
+                break;
+            }
+            disk.resize( diskCut );
+            const std::string_view dir = relCut == std::string_view::npos ? std::string_view{} : rel.substr( 0, relCut );
+            if( seen.try_emplace( std::string( dir ), '\0' ).second )
+            {
+                if( const std::optional<std::string> text = docparse::detail::readWholeFile( disk + "/pubspec.yaml" ) )
+                {
+                    if( std::string name = dartPubspecName( *text ); !name.empty() )
+                    {
+                        out.dirsOf[ std::move( name ) ].emplace_back( dir );
+                    }
+                }
+            }
+            if( relCut == std::string_view::npos )
+            {
+                break;   // the root itself was the last directory read
+            }
+            rel = dir;
+        }
+    }
+    for( auto& [ name, dirs ] : out.dirsOf )
+    {
+        std::ranges::sort( dirs );   // a deterministic order whatever the crawl order was
+    }
+    return out;
+}
+
+inline std::uint32_t resolveDartImport( std::string_view includerPath, std::string_view target, const HashMap<std::string, std::uint32_t>& fileIndex,
+                                        const DartPackages* packages, const WsIncludeCtx* ws = nullptr, std::uint32_t includerFileId = kNoFile )
+{
+    if( target.empty() || target.front() == '/' )
+    {
+        return kNoFile;
+    }
+    constexpr std::string_view kPackage = "package:";
+    if( !target.starts_with( kPackage ) )
+    {
+        if( target.find( ':' ) != std::string_view::npos )
+        {
+            return kNoFile;   // `dart:io`, `http://…`, `file:///…`: no file in the tree
+        }
+        return joinNormalizeLookup( includerDir( includerPath ), target, fileIndex, ws, includerFileId );
+    }
+    const std::string_view rest  = target.substr( kPackage.size() );
+    const std::size_t      slash = rest.find( '/' );
+    if( packages == nullptr || slash == std::string_view::npos || slash == 0 || slash + 1 == rest.size() )
+    {
+        return kNoFile;
+    }
+    const auto dirs = packages->dirsOf.find( std::string( rest.substr( 0, slash ) ) );
+    if( dirs == packages->dirsOf.end() )
+    {
+        return kNoFile;   // a pub package outside the tree (`package:flutter/…`): unresolved, never guessed
+    }
+    const std::string_view path = rest.substr( slash + 1 );
+    const auto under = [ & ]( const std::string& dir ) { return dir.empty() || ( includerPath.starts_with( dir ) && includerPath.size() > dir.size() && includerPath[ dir.size() ] == '/' ); };
+    UniqueProbe p;
+    std::size_t holders = 0;
+    for( const std::string& dir : dirs->second )
+    {
+        holders += under( dir ) ? 1u : 0u;
+    }
+    for( const std::string& dir : dirs->second )
+    {
+        if( dirs->second.size() == 1 || ( holders == 1 && under( dir ) ) )
+        {
+            p.consider( joinNormalizeLookup( dir.empty() ? std::string( "lib" ) : dir + "/lib", path, fileIndex, ws, includerFileId ) );
+        }
+    }
+    return p.result();
+}
+
 // ── Ruby Step-A — SOUND. Two rules behind one spelling, told apart by a LEADING DOT (the extractor
 // normalizes `require_relative "x"` to `./x`; see ingest_relations.h::rubyRequireTarget):
 //   * a dotted specifier is relative to the requiring FILE — the exact analogue of a C quote-include;
@@ -3852,7 +3987,8 @@ inline std::uint32_t resolveCQuoteAtRoots( const Include& inc, std::string_view 
 //   * C-family quote `"x.h"` (isAngle==false): resolve relative-to-includer, collapse `.`/`..`, exact hit. The include
 //     roots are a second step a caller adds on a miss (resolveCQuoteAtRoots below; the call narrow does not — see the seam).
 //   * C-family angle `<x.h>` (isAngle==true): external without a build system ⇒ kNoFile (never matched).
-//   * Python / TS / Rust / Bash / Ruby / Lua / Elixir: their per-language Step-A above (unique-or-degrade).
+//   * Python / TS / Rust / Bash / Ruby / Lua / Elixir / Dart: their per-language Step-A above (unique-or-degrade; Dart's `package:` form
+//     needs the package census, which only the dependency build below passes).
 //   * Go: a go.mod `replace` across roots only (§3.2); its package edges come from appendGoPackageEdges instead.
 //   * Swift / Other: DEFERRED / no path ⇒ kNoFile (contributes nothing — honest).
 inline std::uint32_t resolvePreciseInclude( std::string_view includerPath, std::string_view target, bool isAngle,
@@ -3928,6 +4064,8 @@ inline std::uint32_t resolvePreciseInclude( std::string_view includerPath, std::
         case IncludeLang::Ruby:   return resolveRubyRequire( includerPath, target, fileIndex, ws, includerFileId );
         case IncludeLang::Lua:    return resolveLuaRequire(  includerPath, target, fileIndex, ws, includerFileId );
         case IncludeLang::Elixir: return resolveElixirModule( target, moduleIndex );
+        case IncludeLang::Dart:   return resolveDartImport( includerPath, target, fileIndex, nullptr, ws, includerFileId );   // relative only: the
+                                                                                                                         // dependency build passes the package census
         case IncludeLang::Other:  return kNoFile;        // Swift (no path in import) → deferred
     }
     return kNoFile;
@@ -6292,6 +6430,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
     std::vector<std::uint32_t>    rustTo;      // one directive's resolved files (a brace group may name several), reused
     std::vector<std::string_view> rustInline;  // the inline modules around one directive, reused
 
+    const DartPackages                        dartPackages  = buildDartPackages( ing );   // #551: `package:` URIs; empty unless a .dart file exists
     const HashMap<std::string, std::uint32_t> elixirModules = buildElixirModuleIndex( ing );
     const HashMap<std::string, std::uint32_t>* moduleIndex = elixirModules.empty() ? nullptr : &elixirModules;
     const RubyConstantIndex                   rubyConsts    = buildRubyConstantIndex( ing );   // parser version 82; empty unless a symbolic directive exists
@@ -6361,8 +6500,16 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
             continue;
         }
         const std::string_view includerPath = rootRelPath( ing, inc.fileId );
-        std::uint32_t to = ( !inc.target.empty() && includeLangOf( includerPath ) == IncludeLang::Ts )
+        const IncludeLang includerLang = includeLangOf( includerPath );
+        if( forCallNarrow && includerLang == IncludeLang::Dart )
+        {
+            continue;   // #551 draws Dart's file edges only: a Dart import is no call-narrow evidence yet (`import 'x.dart' as p;` makes
+                        // no bare name of x visible, and show/hide lists are unread), so the call graph keeps its declined Dart calls
+        }
+        std::uint32_t to = ( !inc.target.empty() && includerLang == IncludeLang::Ts )
                          ? tsMemo.resolve( includerPath, inc.target, fileIndex, ws, inc.fileId )   // resolvePreciseInclude's Ts case, memoized
+                         : includerLang == IncludeLang::Dart
+                         ? resolveDartImport( includerPath, inc.target, fileIndex, &dartPackages, ws, inc.fileId )   // its Dart case, with the census
                          : resolvePreciseInclude( includerPath, inc.target, inc.isAngle, fileIndex, {}, false, ws, inc.fileId, moduleIndex );
         if( to == kNoFile && cIncludeRoots )
         {
