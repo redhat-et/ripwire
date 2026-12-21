@@ -95,9 +95,9 @@ inline std::string leadingDocstringOf( std::string_view src, const Symbol& s )
     const std::string_view rest  = src.substr( p, s.endByte - p );
     const std::string_view quote = pythonDocstringQuote( rest );
     const std::size_t      open  = quote.empty() ? std::string_view::npos : rest.find( quote );
-    if( open == std::string_view::npos || rest.substr( 0, open ).find_first_of( "fF" ) != std::string_view::npos )
+    if( open == std::string_view::npos || rest.substr( 0, open ).find_first_of( "fFbB" ) != std::string_view::npos )
     {
-        return {};   // no literal, or an f-string — evaluated, never a docstring
+        return {};   // no literal, an f-string (evaluated) or a bytes literal: never a docstring
     }
     const std::size_t from  = open + quote.size();
     const std::size_t close = symboldocdetail::closingQuote( rest, from, quote );
