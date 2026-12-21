@@ -106,7 +106,8 @@ PY
 # ── the Minor languages ─────────────────────────────────────────────────────────────────────────────────────────────────────
 R="$TMP/minor"
 mkrepo "$R" $MINOR_LANGS || { echo "fixture repo failed"; exit 2; }
-"$BIN" "$R" --metrics --top-k=10000000 --no-cache >"$TMP/m.xml" 2>/dev/null
+"$BIN" "$R" --metrics --top-k=10000000 --no-cache >"$TMP/m.xml" 2>/dev/null; mrc=$?
+[ "$mrc" = 0 ] || no "(p) --metrics on the Minor fixture exited $mrc, want 0"
 "$BIN" "$R" --quality-delta=HEAD~1..HEAD --quality-kinds=tangle --no-cache >"$TMP/qd.xml" 2>"$TMP/qd.err"; rc=$?
 rows "$TMP/qd.xml" >"$TMP/rows.tsv"
 nlang=$( set -- $MINOR_LANGS; echo $# )
@@ -142,9 +143,11 @@ fi
 # ── gating controls: C++, Python and Go gate; Swift (Minor) beside them does not ───────────────────────────────────────────────────────
 C="$TMP/ctl"
 mkrepo "$C" Cpp Python Go Swift || { echo "fixture repo failed"; exit 2; }
-"$BIN" "$C" --metrics --top-k=10000000 --no-cache >"$TMP/cm.xml" 2>/dev/null
+"$BIN" "$C" --metrics --top-k=10000000 --no-cache >"$TMP/cm.xml" 2>/dev/null; cmrc=$?
+[ "$cmrc" = 0 ] || no "(p) --metrics on the control fixture exited $cmrc, want 0"
 "$BIN" "$C" --quality-delta=HEAD~1..HEAD --quality-kinds=tangle --no-cache >"$TMP/cqd.xml" 2>"$TMP/cqd.err"; crc=$?
-"$BIN" "$C" --quality-delta=HEAD~1..HEAD --no-cache --json >"$TMP/cqd.json" 2>/dev/null   # --json takes no --quality-kinds
+"$BIN" "$C" --quality-delta=HEAD~1..HEAD --no-cache --json >"$TMP/cqd.json" 2>/dev/null; cjrc=$?   # --json takes no --quality-kinds
+[ "$cjrc" = 2 ] || no "(j) --json exited $cjrc, want 2 (the C++ row gates, as the XML run does)"
 rows "$TMP/cqd.xml" >"$TMP/crows.tsv"
 seen=$( premise "$TMP/cm.xml" Cpp Python Go Swift )
 [ "$seen" = "4" ] && ok "(p) premise: tangled at or over the bar in --metrics in C++, Python, Go and Swift" \
@@ -196,8 +199,9 @@ fi
 # ── the matrix: every language, every arm; then the rows against the grammars ──────────────────────────────────────────────────────
 A="$TMP/all"
 mkrepo "$A" || { echo "fixture repo failed"; exit 2; }
-"$BIN" "$A" --metrics --top-k=10000000 --no-cache >"$TMP/am.xml" 2>/dev/null
-"$BIN" "$A" --quality-delta=HEAD~1..HEAD --quality-kinds=tangle --no-cache >"$TMP/aqd.xml" 2>/dev/null
+"$BIN" "$A" --metrics --top-k=10000000 --no-cache >"$TMP/am.xml" 2>/dev/null; amrc=$?
+"$BIN" "$A" --quality-delta=HEAD~1..HEAD --quality-kinds=tangle --no-cache >"$TMP/aqd.xml" 2>/dev/null; aqrc=$?
+{ [ "$amrc" = 0 ] && [ "$aqrc" = 2 ]; } || no "(a) all-language runs exited metrics=$amrc quality-delta=$aqrc, want 0 and 2"
 python3 -I "$ROOT/test/lib/tanglelangmatrix.py" matrix "$TMP/am.xml" "$TMP/aqd.xml" || fail=1
 python3 -I "$ROOT/test/lib/tanglelangmatrix.py" variants "$TMP/am.xml" "$TMP/aqd.xml" || fail=1
 python3 -I "$ROOT/test/lib/tanglelangmatrix.py" scope "$TMP/am.xml" || fail=1
