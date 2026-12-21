@@ -19,7 +19,7 @@
 #       names is named in ON's; the <d> rows are pointer rows
 #   (D) tight-size arm: the name-class answer is at most 85 % of the OFF answer's bytes on this fixture (its whole tail fits; DEV: ~42 %), and an explicit
 #       other --token-budget (12000: the escape hatch the class legend names) is the full bundle again (no class=name, no fold=);
-#       an explicit --token-budget=6000 IS the default (forsoftbudgetcheck P2): byte-identical to no budget
+#       an explicit --token-budget=16000 IS the default (forsoftbudgetcheck P2; 6000 before 2026-12-21): byte-identical to no budget
 #   (E) the classes that keep the full bundle: two names, a long question, a path question, --json (ON == OFF byte for byte)
 #   (F) the off switch: RIPWIRE_PACK_CLASS=0 prints no fold=, no class=, and the head past 12 rows
 #   (W) every XML answer above is well-formed (the class's legend and ledger clauses ride comments: no "--")
@@ -74,7 +74,7 @@ run "$TMP/conc_off.xml" "0" --pack-task="$CONC"  || no "--pack-task (conceptual,
 run "$TMP/name_on.xml"  ""  --pack-task="$NAME"  || no "--pack-task (name, on) exited non-zero"
 run "$TMP/name_off.xml" "0" --pack-task="$NAME"  || no "--pack-task (name, off) exited non-zero"
 run "$TMP/name_tb.xml"  ""  --pack-task="$NAME" --token-budget=12000 || no "--pack-task (name, --token-budget=12000) exited non-zero"
-run "$TMP/name_6k.xml"  ""  --pack-task="$NAME" --token-budget=6000 || no "--pack-task (name, --token-budget=6000) exited non-zero"
+run "$TMP/name_def.xml" ""  --pack-task="$NAME" --token-budget=16000 || no "--pack-task (name, --token-budget=16000) exited non-zero"
 TWO='where are `settle_ledger_balance` and `reconcile_part_03` defined'
 run "$TMP/two_on.xml"   ""  --pack-task="$TWO" || no "two names (on) exited non-zero"
 run "$TMP/two_off.xml"  "0" --pack-task="$TWO" || no "two names (off) exited non-zero"
@@ -129,7 +129,7 @@ print('C', 'ok' if cls and same_c and tf_on == tf_off and ' sym="' not in tl_on 
 # (D)
 print('D-premise', len(noff.encode()))
 print('D', 'ok' if len(non.encode()) <= 0.85 * len(noff.encode()) and 'class=name' not in rd('name_tb.xml') and ' fold="' not in rd('name_tb.xml')
-      and rd('name_6k.xml') == non else 'bad', len(non.encode()), len(noff.encode()))
+      and rd('name_def.xml') == non else 'bad', len(non.encode()), len(noff.encode()))
 # (E)
 neg = [('two', rd('two_on.xml')), ('long', rd('long_on.xml')), ('path', rd('path_on.xml'))]
 # the compact legend's comment also names class=name (it says what a name-class row omits), so a bare substring is not the class:
@@ -162,7 +162,7 @@ for arm in A B C D E F W; do
             A) ok "(A) the head folds past 12 rows: fold= counts them, next= is the --for call, no file the full head names is lost" ;;
             B) ok "(B) equivalence twin: 12 rows = OFF first 12; conceptual tail = OFF rows + more; full-bundle class = OFF outside <sigs>" ;;
             C) ok "(C) name class: class=name, bodies/callers/tests as OFF, the same tail files p= only, every head file named" ;;
-            D) ok "(D) tight size: name class <= 85 % of OFF bytes; --token-budget=12000 is the full bundle; an explicit 6000 is the default" ;;
+            D) ok "(D) tight size: name class <= 85 % of OFF bytes; --token-budget=12000 is the full bundle; an explicit 16000 is the default" ;;
             E) ok "(E) two names / long / path questions keep the full bundle; --json ON == OFF" ;;
             F) ok "(F) RIPWIRE_PACK_CLASS=0: no fold=, no class=, the head past 12 rows" ;;
             W) ok "(W) every XML answer is well-formed" ;;
@@ -204,14 +204,18 @@ esac
 #     shown= must be that printed count (on 74471daed it kept the cut's count). (I) each folded <t> row's sym= names exactly the
 #     symbols OFF's rows past rank 12 name in that file (the fold's "sym= its folded rows' names" contract, which #856 found
 #     dropping a touch-tier row's names).
+#     The files sit 8 directories deep (ORIENT-16K, 2026-12-21): a row's path is the one part of it the head's text-shrink cannot
+#     shorten, and at the 16000-token default the flat fixture's 40 shrunk rows fit whole (no cut, so nothing for H to see).
 FXL="$TMP/fxl"; mkdir -p "$FXL/ledger"
 python3 - "$FXL" <<'EOF' || no "(H) could not write the long-signature fixture"
-import sys
+import os, sys
 root = sys.argv[1]
 params = ", ".join(f"ledger_balance_reconcile_argument_number_{k:02d}" for k in range(24))
+sub = "/".join(["ledger_balance_reconcile_subsystem_directory_level"] * 8)
+os.makedirs(f"{root}/ledger/{sub}", exist_ok=True)
 for i in range(40):
     words = " ".join(["ledger balance reconcile"] * (1 + i % 7))
-    with open(f"{root}/ledger/part_{i:02d}.py", "w") as f:
+    with open(f"{root}/ledger/{sub}/part_{i:02d}.py", "w") as f:
         f.write(f'def reconcile_part_{i:02d}({params}):\n    """{words}"""\n    return {i}\n\n')
         f.write(f'def balance_part_{i:02d}({params}):\n    """balance {words}"""\n    return {i}\n')
 EOF

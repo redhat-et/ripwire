@@ -5367,7 +5367,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // default bundle disclosed THAT the ladder had cut it (<sigs shown= total= capped="1">) while the
         // number that did the cutting appeared nowhere, and a reader could not tell the built-in ceiling
         // from a caller's own. §9 #6: "a ceiling attribute names the ceiling actually applied". Compare
-        // --pack-task, whose default lands on its root as budget_tokens="6000"; same class of ceiling, two
+        // --pack-task, whose default lands on its root as budget_tokens="16000"; same class of ceiling, two
         // different honesty outcomes until now.
         //
         // THE UNIT IS BYTES, and that is the whole reason the attribute is not simply budget_tokens=. What
