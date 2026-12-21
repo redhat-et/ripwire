@@ -225,14 +225,16 @@ done
 # (bare through `use`, and qualified `other::Cross`). Pinned as they are today (not claims of correctness): `impl<T> Plain
 # for Vec<T>` (an extends site, no in-tree implementor), `impl<T: Bound> Blanket for T` (an extends site, no
 # implementor), `impl Plain for dyn Other` (an extends site of Plain, no implementor of either trait). Near misses that
-# must stay edgeless: the inherent `impl Lone`, the `make_plain!`-generated impl for Delta, and the impl inside the
-# `m! { … }` argument (its fragment IS re-read for calls — g() is called from it — and isRelationRow drops its base row).
+# must stay edgeless: the inherent `impl Lone` and the `make_plain!`-generated impl for Delta. The impl inside the item-position
+# `m! { … }` (line 146) is read AS ITEMS (RS-MACRO-ITEMS, src/ingest_rustmacroargs.h: a fragment that parses as items keeps its
+# relation rows, as the same items written outside a macro do), so Gamma IS an implementor with an extends site at :146; the
+# fixture's `macro_rules! m { ($($t:tt)*) => { $($t)* } }` emits its tokens verbatim, so that is what Rust compiles too.
 FIX489="$ROOT/test/chafix489"
 r489(){ "$BIN" "$FIX489" --no-cache "$1" 2>/dev/null >"$2" || no "Rust impl capture: ripwire $1 exited non-zero"; }
 r489 --lego=Plain "$TMP/rlego_plain"
 D=$( directOf "$TMP/rlego_plain" )
-[ "$D" = "Alpha Beta Inner Local Wrapper " ] && ok "Rust impl capture: Plain's implementors are Alpha Beta (two impls), Wrapper (generic), Inner (nested mod), Local (fn body); no Delta/Gamma (macro) and no Lone (inherent)" \
-    || no "Rust impl capture: Plain's implementors are [$D], want [Alpha Beta Inner Local Wrapper ]"
+[ "$D" = "Alpha Beta Gamma Inner Local Wrapper " ] && ok "Rust impl capture: Plain's implementors are Alpha Beta (two impls), Gamma (m! items), Wrapper (generic), Inner (nested mod), Local (fn body); no Delta (generated) and no Lone (inherent)" \
+    || no "Rust impl capture: Plain's implementors are [$D], want [Alpha Beta Gamma Inner Local Wrapper ]"
 r489 --lego=Greeter "$TMP/rlego_greeter"
 D=$( directOf "$TMP/rlego_greeter" )
 [ "$D" = "Alpha Beta " ] && ok "Rust impl capture: Greeter (a default method) is implemented by Alpha and Beta" \
@@ -245,8 +247,8 @@ D=$( directOf "$TMP/rlego_cross" )
 # (:58) and dyn Other (:64) keep their site; Lone (:97), make_plain! (:130/:138) and m! (:146) have none.
 r489 --uses=Plain "$TMP/ruses_plain"
 D=$( grep -o 'role="extends" p="src/lib.rs:[0-9]*"' "$TMP/ruses_plain" | sed 's/.*://; s/"//' | tr '\n' ' ' )
-[ "$D" = "34 40 46 52 58 64 111 120 " ] && ok "Rust impl capture: Plain's extends sites are exactly lines 34 40 46 52 58 64 111 120 (none for inherent or macro impls)" \
-    || no "Rust impl capture: Plain's extends sites are [$D], want [34 40 46 52 58 64 111 120 ]"
+[ "$D" = "34 40 46 52 58 64 111 120 146 " ] && ok "Rust impl capture: Plain's extends sites are exactly lines 34 40 46 52 58 64 111 120 146 (146: m! items; none for inherent or generated impls)" \
+    || no "Rust impl capture: Plain's extends sites are [$D], want [34 40 46 52 58 64 111 120 146 ]"
 # KNOWN GAP (#1048): `impl Plain for &RefType` keeps its extends site (:58) above, but
 # the implementor is recorded as the text `&RefType`, which names no type, so RefType is not listed. Fixing it changes
 # implementor lists, which slice 4d may not do. When this arm fails the gap has moved: flip it, never delete it.
@@ -260,12 +262,12 @@ if grep -q 'implementors="0"' "$TMP/rlego_blanket" && [ "$( grep -o 'role="exten
 else
     no "Rust impl capture (as-is): the blanket / dyn impls moved (Blanket lego, Blanket uses :70, Other lego)"
 fi
-# the impl inside m! { … }: its fragment is re-read (the call g() in it binds), and its base row is dropped
+# the impl inside m! { … }: its fragment is read as items (the call g() in it binds, and its impl is Gamma's)
 r489 --callers=g "$TMP/rcallers_g"
-if grep -q 'sites_at="146"' "$TMP/rcallers_g" && ! grep -q '<impl n="Gamma"' "$TMP/rlego_plain"; then
-    ok "Rust impl capture: m! { impl Plain for Gamma { … g() … } } — the fragment's call is read, its impl makes no implementor"
+if grep -q 'sites_at="146"' "$TMP/rcallers_g" && grep -q '<impl n="Gamma"' "$TMP/rlego_plain"; then
+    ok "Rust impl capture: m! { impl Plain for Gamma { … g() … } } — the fragment's call is read, and its impl makes Gamma an implementor"
 else
-    no "Rust impl capture: m! fragment — call g() at :146 not read, or Gamma became an implementor"
+    no "Rust impl capture: m! fragment — call g() at :146 not read, or Gamma is no implementor"
 fi
 # --callers of a trait-impl method: the &dyn Greeter call in run_greet is a declined iface site of Beta::tag; the inherent
 # namesake Lone::tag is no candidate, so it has none.
