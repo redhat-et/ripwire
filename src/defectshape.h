@@ -2238,14 +2238,15 @@ inline int grepOption( std::string_view u )
     }
     return 0;
 }
-// An operand taken as a FILE of a grep whose pattern is already read, when the caller asks for files (status-unread's file evidence).
-inline bool takesAsFile( std::vector<const sh::Word*>* files, int opt, const sh::Word* pattern, const sh::Word* operand )
+// Operand i taken as a FILE of a grep whose pattern is already read, when the caller asks for files (status-unread's file evidence).
+// An i past the end (a trailing -e) is no operand.
+inline bool takesAsFile( std::vector<const sh::Word*>* files, int opt, const sh::Word* pattern, const std::vector<const sh::Word*>& operands, std::size_t i )
 {
-    if( files == nullptr || opt != 2 || pattern == nullptr )
+    if( files == nullptr || opt != 2 || pattern == nullptr || i >= operands.size() )
     {
         return false;
     }
-    files->push_back( operand );
+    files->push_back( operands[i] );
     return true;
 }
 // The ONE pattern word of a grep's operands, or null: a second operand is a file (grep does not read the pipe), a second -e or an option that
@@ -2268,15 +2269,15 @@ inline const sh::Word* grepPattern( const std::vector<const sh::Word*>& operands
         {
             continue;
         }
-        if( opt == 1 && ++i == operands.size() )   // -e: the pattern is the next word
+        if( opt == 1 )
         {
-            return nullptr;   // a trailing -e names no pattern
+            ++i;   // -e: the pattern is the next word
         }
-        if( takesAsFile( files, opt, pattern, operands[i] ) )
+        if( takesAsFile( files, opt, pattern, operands, i ) )
         {
             continue;   // the pattern is taken: this operand is a file
         }
-        if( opt < 0 || pattern != nullptr || !operands[i]->subs.empty() )
+        if( opt < 0 || pattern != nullptr || i >= operands.size() || !operands[i]->subs.empty() )   // past the end: a trailing -e names no pattern
         {
             return nullptr;
         }
