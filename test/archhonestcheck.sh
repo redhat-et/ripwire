@@ -117,8 +117,8 @@ mkfix(){ # lang dir
     esac
 }
 
-NOEDGE="go java kt cs php swift dart gd clj zig"
-EDGED="py ts js cpp c rs sh rb lua ex objc"
+NOEDGE="go java kt cs php swift gd clj zig"
+EDGED="py ts js cpp c rs sh rb lua ex objc dart"
 
 # ── (A) one fixture per no-edge language ──────────────────────────────────────────────────────────────────
 for l in $NOEDGE; do
@@ -172,7 +172,7 @@ for labels,dialect in re.findall(r'((?:case Lang::\w+:\s*)+)return DepDialect::(
     if dialect!='None': capable|=set(re.findall(r'Lang::(\w+)',labels))
 table=facts[facts.index('kLangFacts = { {'):]
 rows=re.findall(r'\{ \.lang = Lang::(\w+)(.*?) \},\n',table,re.S)
-assert len(rows)==27+nopt and len(capable)==17,(len(rows),len(capable),nopt)
+assert len(rows)==27+nopt and len(capable)==18,(len(rows),len(capable),nopt)   # dart joined the capable set with #551
 for lang,rest in rows:
     m=re.search(r'\.fileEdges = FileEdges::(\w+)',rest); v=m[1] if m else 'Unmeasured'
     assert not (lang in capable and v=='NotApplicable'),lang

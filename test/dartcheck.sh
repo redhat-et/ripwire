@@ -181,3 +181,54 @@ assert len(rows) == 1
 assert rows[0].get('loaded') == rows[0].get('expected') == '29', rows[0].attrib
 print('  PASS doctor loads all 29 grammars and queries')
 PYDOC
+
+# #551: Dart `import` / `export` URIs are file edges (test/dartimportfix). A relative URI is joined to the importing file's
+# directory; `package:NAME/PATH` is NAME's pubspec.yaml directory + lib/PATH, whichever package the importer sits in; `dart:` and
+# a pub package outside the tree name nothing. An export is a dependency; a conditional import records its first URI; `part`, a
+# commented import and a string that reads like one are not imports. Red on main (8b38ad7c): every positive arm, since main read no
+# Dart import at all (importers="0" and no_file_edges="dart").
+cp -R "$ROOT/test/dartimportfix" "$TMP/dimp"
+importersOf(){ "$BIN" "$TMP/dimp" --no-cache --impact="$1" > "$TMP/dimp_impact.xml"
+    python3 - "$TMP/dimp_impact.xml" <<'PYIMP'
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+imp = root if root.tag == 'impact' else root.find('.//impact')
+assert imp is not None and imp.get('selector') == 'file', ('not a file --impact answer', root.tag)
+print(' '.join(sorted(f.get('p') for f in imp.iter('f'))) + '|' + imp.get('importers', '?') + '|' + imp.get('no_file_edges', ''))
+PYIMP
+}
+want(){ local label="$1" file="$2" expect="$3" got; got="$( importersOf "$file" )"
+    if [ "$got" = "$expect" ]; then echo "  PASS $label"; else echo "  FAIL $label: --impact=$file gave [$got], want [$expect]"; exit 1; fi; }
+want "Dart import: lib/a/b.dart is imported relatively, by package:demo, through show/hide and by an export; the commented file is no importer" \
+    lib/a/b.dart "lib/barrel.dart lib/use_package.dart lib/use_relative.dart lib/use_show.dart|4|"
+want "Dart import: lib/d/b.dart (same file name, same function) has no importer" lib/d/b.dart "|0|"
+want "Dart import: package:one/a/b.dart reaches package one's file from package one and from package two" \
+    packages/one/lib/a/b.dart "packages/one/lib/self_one.dart packages/two/lib/uses_one.dart|2|"
+want "Dart import: package two's own lib/a/b.dart is no target of package:one/a/b.dart" packages/two/lib/a/b.dart "|0|"
+want "Dart import: package:one/z.dart (absent from package one) does not fall through to package two's z.dart" packages/two/lib/z.dart "|0|"
+want "Dart import: ... nor to the root's lib/z.dart" lib/z.dart "|0|"
+want "Dart import: a relative 'b.dart' in lib/x/c.dart reaches lib/x/b.dart" lib/x/b.dart "lib/x/c.dart|1|"
+want "Dart import: a relative 'nob.dart' in lib/y/c2.dart does not walk up to lib/nob.dart" lib/nob.dart "|0|"
+want "Dart import: package:flutter/material.dart names no in-tree lib/material.dart" lib/material.dart "|0|"
+want "Dart import: dart:io names no in-tree lib/io.dart" lib/io.dart "|0|"
+want "Dart import: a conditional import records its first URI" lib/cfg_a.dart "lib/use_cfg.dart|1|"
+want "Dart import: ... and not its configuration URI" lib/cfg_b.dart "|0|"
+want "Dart import: a part directive is no import" lib/p.dart "|0|"
+"$BIN" "$TMP/dimp" --no-cache --deps > "$TMP/dimp_deps.xml"
+if grep -q 'no_file_edges="[^"]*dart' "$TMP/dimp_deps.xml" || ! grep -q 'dep_langs="[^"]*dart' "$TMP/dimp_deps.xml"; then
+    echo "  FAIL Dart import: --deps still discloses no_file_edges=dart, or dep_langs= does not name dart"; exit 1
+fi
+echo "  PASS Dart import: --deps counts Dart as dependency-capable (dep_langs= names dart, no no_file_edges=dart)"
+# File edges only: a Dart import is no call-narrow evidence yet (the binds PR). `build()` stays declined between lib/a/b.dart and
+# lib/d/b.dart from all three importers, as on main; `ab.build()` through `as ab` is not bound either.
+"$BIN" "$TMP/dimp" --no-cache --callers=build > "$TMP/dimp_callers.xml"
+python3 - "$TMP/dimp_callers.xml" <<'PYCALL'
+import sys, re
+s = re.sub(r'<!--.*?-->', '', open(sys.argv[1]).read(), flags=re.S)
+root = re.search(r'<callers [^>]*>', s)
+assert root, 'no <callers> root'
+dc = sorted(re.findall(r'<dc in="([^"]+)"', s))
+rows = re.findall(r'<s t="[^"]*" n="([^"]+)"', s)
+assert dc == ['viaPackage', 'viaRelative', 'viaShow'] and not rows, ('Dart calls moved: declined %r, rows %r' % (dc, rows))
+print('  PASS Dart import: build() stays declined from viaPackage, viaRelative and viaShow (file edges only, no call narrow)')
+PYCALL
