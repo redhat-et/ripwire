@@ -209,6 +209,9 @@ inline constexpr std::array<TangleLang, kLangCount> kTangleLangs = { {
     { .lang = Lang::Smali, .status = TangleStatus::Off, .gate = TangleGate::NotApplicable },
     { .lang = Lang::Zig, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kZigIfs,
       .elses = tanglekinds::kElseClause, .switches = tanglekinds::kZigSwitches, .arms = tanglekinds::kZigArms },
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    { .lang = Lang::SystemVerilog, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch },   // optional grammar: no kind read yet (Clojure's terms)
+#endif
 } };
 
 /// The row of `l`; a value past the enum (a corrupt cache byte) reads the Unknown row (Off, no kinds).

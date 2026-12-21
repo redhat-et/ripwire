@@ -317,6 +317,7 @@ def table(root):
     lists = {m.group(1): re.findall(r'"([^"]+)"', m.group(2))
              for m in re.finditer(r"inline constexpr std::string_view (k\w+)\[\]\s*=\s*\{([^}]*)\}", src)}
     rows_text = src[src.index("kTangleLangs = { {"):src.index("} };", src.index("kTangleLangs = { {"))]
+    rows_text = re.sub(r"#ifdef RIPWIRE_HAVE_SYSTEMVERILOG.*?#endif\n", "", rows_text, flags=re.S)   # the default build's rows
     fails, rows, checked = [], 0, 0
     for row in re.finditer(r"\{ \.lang = Lang::(\w+)(.*?)\}(?=,\s*(?:\{ \.lang|$))", rows_text, re.S):
         lang, body = row.group(1), row.group(2)
@@ -349,6 +350,7 @@ def rows_of_table(root):
     src = open(os.path.join(root, "src", "tanglelang.h"), encoding="utf-8").read()
     start = src.index("kTangleLangs = { {")
     rows_text = src[start:src.index("} };", start)]
+    rows_text = re.sub(r"#ifdef RIPWIRE_HAVE_SYSTEMVERILOG.*?#endif\n", "", rows_text, flags=re.S)   # the default build's rows
     reasons = dict(re.findall(r'inline constexpr std::string_view (k\w+)\s*=\s*"([^"]*)";', src))
     return re.findall(r"\{ \.lang = Lang::(\w+)(.*?)\}(?=,\s*(?:\{ \.lang|$))", rows_text, re.S), reasons
 

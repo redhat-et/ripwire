@@ -2263,7 +2263,11 @@ static_assert( quality::kBuildParserVerMirror == kBuildParserVer, "quality.h's k
 // deepDispatch, the block facts and cross for cached files of that language. kTangleLangRowsHash folds every row's kinds and
 // shape facts, so any such edit fails here until the pin moves — in the commit that bumps kParserVer. What this cannot see is
 // a change to the WALK that reads the rows (ingest_metrics.h): that needs its bump by hand, as every extraction change does.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+static_assert( kTangleLangRowsHash == 0x68a148af62ec6e70ull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );   // the default rows + the SystemVerilog row
+#else
 static_assert( kTangleLangRowsHash == 0x556cd6ef8d81266aull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );
+#endif
 
 // A1 (team-index artifact): architecture/ABI tag for the cache-blob header. The blob is NATIVE-ENDIAN —
 // ByteW/ByteR memcpy raw ints (see ByteW below), no portable varint/LE re-encoding — so it is only safely
