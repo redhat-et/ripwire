@@ -243,6 +243,15 @@ namespace mcpdetail
         std::vector<int> dirFds;             // one open fd per watched directory (registered EVFILT_VNODE)
         bool             healthy  = false;   // true only when kq is open AND every dir fd registered cleanly
 
+        // The watcher's fds are not free just because open() succeeds: on macOS, fopen() refuses any descriptor
+        // above SHRT_MAX (32767) — the FILE struct stores it in a short — and returns NULL. A tree with ~45K
+        // watched dirs (an untracked bench/ of corpora) armed cleanly under a 1M `ulimit -n`, pushed every later
+        // open past 32767, and every std::FILE read the server makes failed: fetch_body "cannot read file",
+        // grep total=0, edit_check "symbol not found", quality_delta "no git HEAD" — while the CLI, which arms no
+        // watcher, read the same tree fine. Past this many dirs the watcher is not armed at all (the always-sweep
+        // path), which keeps the watcher's fds in the lower half of the stdio-usable range on every platform.
+        static constexpr std::size_t kMaxWatchedDirs = 16384;   // past it the watcher is not armed: stat-sweep freshness, answers unchanged
+
         FsWatcher() = default;
         FsWatcher( const FsWatcher& ) = delete;
         FsWatcher& operator=( const FsWatcher& ) = delete;
@@ -293,6 +302,13 @@ namespace mcpdetail
                 return;
             }
 
+            if( dirs.size() > kMaxWatchedDirs )                         // fd NUMBERS past the stdio ceiling → degrade whole (above)
+            {
+                DISCLOSE( Diagnostics::answerUnchanged, "the full stat sweep keeps the index exactly as fresh: only slower",
+                          "mcp watcher: more dirs than kMaxWatchedDirs — falling back to stat-sweep freshness" );
+                reset();
+                return;
+            }
             dirFds.reserve( dirs.size() );
             for( const std::string& d : dirs )
             {
