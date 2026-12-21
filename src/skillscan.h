@@ -2516,6 +2516,24 @@ inline void dedupeFindingsKeepWorst( std::vector<SkillFinding>& findings )
 namespace detail
 {
 
+// PowerShell `$env:NAME` reads NAME, not `env`: the name after `$env:` (any case) when line[at] is the `$` and [start, end) the
+// identifier after it; empty otherwise.
+inline std::string_view envDriveRead( std::string_view line, std::size_t at, std::size_t start, std::size_t end )
+{
+    const auto lower = []( char c ) noexcept { return char( std::tolower( static_cast<unsigned char>( c ) ) ); };
+    if( line[at] != '$' || end - start != 3 || end >= line.size() || line[end] != ':' || lower( line[start] ) != 'e'
+        || lower( line[start + 1] ) != 'n' || lower( line[start + 2] ) != 'v' )
+    {
+        return {};
+    }
+    std::size_t e = end + 1;
+    while( e < line.size() && namesplit::isIdentChar( line[e] ) )
+    {
+        ++e;
+    }
+    return line.substr( end + 1, e - end - 1 );
+}
+
 // Every name `line` reads as a variable: `$NAME`, `${NAME…` and `%NAME%`.
 inline void appendVariableReads( std::string_view line, std::vector<std::string_view>& reads )
 {
@@ -2531,20 +2549,9 @@ inline void appendVariableReads( std::string_view line, std::vector<std::string_
         {
             reads.push_back( line.substr( start, end - start ) );
         }
-        // PowerShell `$env:NAME` reads NAME, not `env`
-        const auto lower = []( char c ) noexcept { return char( std::tolower( static_cast<unsigned char>( c ) ) ); };
-        if( line[at] == '$' && end - start == 3 && end < line.size() && line[end] == ':' && lower( line[start] ) == 'e'
-            && lower( line[start + 1] ) == 'n' && lower( line[start + 2] ) == 'v' )
+        if( const std::string_view name = envDriveRead( line, at, start, end ); !name.empty() )
         {
-            std::size_t e = end + 1;
-            while( e < line.size() && namesplit::isIdentChar( line[e] ) )
-            {
-                ++e;
-            }
-            if( e > end + 1 )
-            {
-                reads.push_back( line.substr( end + 1, e - end - 1 ) );
-            }
+            reads.push_back( name );
         }
     }
 }
