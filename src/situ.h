@@ -2066,7 +2066,7 @@ inline std::vector<char> unresolvedRustTestReach( const IngestResult& ing, const
         {
             enqueue( g.outTargets[j] );
         }
-        auto it = std::lower_bound( edges.begin(), edges.end(), std::pair( n, NodeId( 0 ) ) );
+        auto it = rw::sortutil::lowerBound( edges.begin(), edges.end(), std::pair( n, NodeId( 0 ) ) );
         for( ; it != edges.end() && it->first == n; ++it )
         {
             enqueue( it->second );
