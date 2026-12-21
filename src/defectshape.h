@@ -2271,16 +2271,16 @@ inline const sh::Word* grepPattern( const std::vector<const sh::Word*>& operands
         if( opt == 1 )
         {
             ++i;   // -e: the pattern is the next word
-            if( i >= operands.size() )
-            {
-                return nullptr;   // a trailing -e names no pattern
-            }
+        }
+        if( i >= operands.size() )
+        {
+            return nullptr;   // a trailing -e names no pattern
         }
         if( takesAsFile( files, opt, pattern, operands[i] ) )
         {
             continue;   // the pattern is taken: this operand is a file
         }
-        if( opt < 0 || pattern != nullptr || i >= operands.size() || !operands[i]->subs.empty() )
+        if( opt < 0 || pattern != nullptr || !operands[i]->subs.empty() )
         {
             return nullptr;
         }
