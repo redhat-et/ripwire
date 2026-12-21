@@ -990,7 +990,8 @@ def page(size, number=1):
         [binary, root, '--no-cache', '--for=register `flag_enabled` `flag_disabled`', f'--page-bytes={size}:{number}'],
         stdin=subprocess.DEVNULL,
     )
-    return ET.fromstring(raw)
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    return ET.fromstring(raw, parser=parser)
 
 def rows(pages, tag):
     return [(lit.attrib['s'], ET.tostring(row)) for p in pages for lit in p.findall('lit') for row in lit.findall(tag)]
@@ -1010,7 +1011,7 @@ try:
 finally:
     docs.write_text(original)
 
-size = large + 12
+size = large + 64
 first = page(size)
 anchor = first.find('./lit[@s="flag_enabled"]')
 assert anchor is not None and anchor.find('ls') is not None, 'page 1 lost a source row to optional locations'
@@ -1019,12 +1020,16 @@ assert anchor.find('lo') is None
 count = int(first.attrib['pages'])
 pages = [first] + [page(size, number) for number in range(2, count + 1)]
 assert [(int(p.attrib['page']), int(p.attrib['pages'])) for p in pages] == [(n, count) for n in range(1, count + 1)]
+assert all(p.attrib.get('lo_omitted') == '1' for p in pages), 'the page chain lacks the omission marker'
+assert any(node.tag is ET.Comment and 'lo_omitted=1:' in node.text for node in first), 'page 1 lacks the marker definition'
 whole = page(0)
+roomy = page(20000)
+assert all('lo_omitted' not in p.attrib for p in (page(350), whole, roomy))
 assert rows(pages, 'ls') == rows([whole], 'ls')
 locations = rows([whole], 'lo')
 assert [literal for literal, _ in locations] == ['flag_enabled', 'flag_disabled']
 assert rows(pages, 'lo') == locations[1:]
-assert rows([page(20000)], 'lo') == locations
+assert rows([roomy], 'lo') == locations
 PY
 then ok 'T22n [P] page 1 favors a source match over optional locations and preserves the continuation';
 else no 'T22n page 1 did not prioritize the source match or changed later evidence'; fi

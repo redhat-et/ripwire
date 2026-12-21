@@ -46,6 +46,7 @@
 #include <string_view>
 #include <vector>
 
+#include "infra/Diagnostics.h"  // DISCLOSE — literal locations omitted to keep source matches on page 1
 #include "serialize.h"       // pricedRootAttrTokens / tokensForEmittedBytes — est_tokens= prices the page as delivered
 #include "foranswerfirst.h"  // topLevelBlocks / declaredBlock — the one CDATA-safe scanner of a --for answer's blocks
 #include "forliteral.h"      // kForLiteralOtherLegend — location markup is outside est_tokens (#936)
@@ -94,6 +95,10 @@ struct PageAsk
     // this many bytes; a page over it is re-cut at the last row cut that fits (inlineCapPlan). 0: no such cap (today's page).
     std::size_t      inlineCapBytes = 0;
     bool             inlineCapped   = false;   // inlineCapPlan re-cut page 1: capBytes is the inline cap (raised to an oversized first unit)
+
+    enum class DisclosureWhy : std::uint8_t { LiteralLocationsOmitted };
+    bool loOmitted = false;
+    void disclose( DisclosureWhy ) noexcept { loOmitted = true; }
 };
 
 struct PageResult
@@ -216,11 +221,21 @@ struct PageAt
     std::string_view sections;
 };
 
-// The page disclosure on the root: page= pages= withheld_bytes=, continued=/deferred= and, on every page but the last, next=.
+inline constexpr std::string_view kLoOmittedAttr = " lo_omitted=\"1\"";
+inline constexpr std::string_view kLoOmittedLegend = "<!-- lo_omitted=1: some lo locations were omitted to fit source matches on page 1. See lit next= with grep-in=any. -->";
+
+[[nodiscard]] inline bool pageSavesBytes( std::size_t pageBytes, std::size_t wholeBytes, const PageAsk& ask ) noexcept
+{
+    const std::size_t disclosureBytes = ask.loOmitted ? kLoOmittedAttr.size() + kLoOmittedLegend.size() : 0;
+    return pageBytes < wholeBytes + disclosureBytes;
+}
+
+// The page disclosure on the root: page= pages= withheld_bytes=, continued=/deferred=, optional lo_omitted=, and next= before the last page.
 [[nodiscard]] inline std::string pageAttrs( const PageAsk& ask, const PageAt& at )
 {
     std::string a = " page=\"" + std::to_string( at.page ) + "\" pages=\"" + std::to_string( at.pages ) + "\" withheld_bytes=\"" + std::to_string( at.withheld ) + "\"";
     a += at.sections;
+    if( ask.loOmitted ) { a += kLoOmittedAttr; }
     if( at.page < at.pages )
     {
         a += nextAttrXml( std::string( ask.call ) + " --page-bytes=" + std::to_string( ask.pageBytes ) + ":" + std::to_string( at.page + 1 ) );
@@ -643,6 +658,7 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
         displayed.replace( displayed.rfind( price ), price.size(), kPagePriceWithLocationsClause );
     }
     out += displayed;
+    if( ask.loOmitted ) { out += kLoOmittedLegend; }
     out.append( v.substr( st.closeAt ) );
     return out;
 }
@@ -736,7 +752,7 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
     PageAsk full = ask;
     full.coreLegend = false;
     st.gone         = shedFor( st, ends );
-    return firstPage( st, full, st.cuts[ ends[ 0 ] ], ends.size() ).size() >= st.view.size();
+    return !pageSavesBytes( firstPage( st, full, st.cuts[ ends[ 0 ] ], ends.size() ).size(), st.view.size(), full );
 }
 // THE REFILL IS <tail> ROWS ONLY (θ5 as measured offline): a cut inside the tail section, or right after its close. A page 1 that
 // leaves no tail open gets no refill, and a refill never opens a later section — measured: refilling past the tail spent 28 KB more
@@ -787,6 +803,16 @@ inline void wholeLegendAs( std::string& doc, const Stream& st, bool pointer )
     }
 }
 
+// A trial can fit the whole answer after omitting locations. Its disclosure still counts in the price and the cap.
+inline void wholeForDelivery( std::string& doc, const Stream& st, const PageAsk& ask )
+{
+    if( ask.coreLegend ) { wholeLegendAs( doc, st, ask.legendPointer ); }
+    if( !ask.loOmitted ) { return; }
+    doc.insert( doc.rfind( "</ctx>" ), kLoOmittedLegend );
+    doc.insert( doc.find( '>', st.openAt ), kLoOmittedAttr );
+    pricePage( doc );
+}
+
 // The page ends of one answer and whether page 1 is served whole although it has later pages. θ5 refills only an answer today's
 // posture PAGES: one whose full-legend page 1 would be no smaller than the whole answer is served whole today, every row in it,
 // so it is served whole here too, with the core legend — never cut to a page 1 the shorter legend makes smaller than the whole
@@ -817,10 +843,7 @@ struct PagePlan
 [[nodiscard]] inline std::size_t deliveredWhole( const Stream& st, const PageAsk& ask )
 {
     std::string w( st.view );
-    if( ask.coreLegend )
-    {
-        wholeLegendAs( w, st, ask.legendPointer );
-    }
+    wholeForDelivery( w, st, ask );
     if( ask.pointBodies && ask.bodyPointers )
     {
         ask.bodyPointers( w );
@@ -891,10 +914,7 @@ struct PagePlan
 // The answer served whole: unchanged, or under the core posture with the core legend (θ5).
 [[nodiscard]] inline PageResult servedWhole( std::string& doc, const Stream& st, const PageAsk& ask, std::size_t pages )
 {
-    if( ask.coreLegend )
-    {
-        wholeLegendAs( doc, st, ask.legendPointer );
-    }
+    wholeForDelivery( doc, st, ask );
     return { .outcome = PageResult::Outcome::Whole, .pages = pages, .pointBodies = ask.pointBodies, .classCapBytes = ask.classCap ? ask.capBytes : 0,
              .inlineCapBytes = servedInlineCap( ask ) };
 }
@@ -1094,7 +1114,7 @@ struct PageOneLiteralSources
         if( withheld != rows.end() )
         {
             sources.firstWithheld = withheld->begin;
-            return firstPage( st, ask, end, plan.ends.size() ).size() < st.view.size() ? sources : PageOneLiteralSources{};
+            return pageSavesBytes( firstPage( st, ask, end, plan.ends.size() ).size(), st.view.size(), ask ) ? sources : PageOneLiteralSources{};
         }
     }
     return sources;
@@ -1142,13 +1162,15 @@ inline void preferLiteralSources( std::string& doc, std::optional<Stream>& st, c
 {
     if( !doc.contains( kForLiteralOtherLegend ) ) { return; }
     auto sources = pageOneLiteralSources( *st, planned.first, planned.second );
+    PageAsk trialAsk = asked;
+    trialAsk.loOmitted = true;   // price the disclosure during planning, before a page is selected for delivery
     while( sources.firstWithheld != std::string_view::npos )
     {
         std::string shorter = omitLocationsBefore( *st, sources.firstWithheld );
         if( shorter.empty() ) { return; }
         auto trial = readStream( shorter );
         if( !trial ) { return; }
-        auto trialPlan = inlineCapPlan( *trial, answerPlan( shorter, trial, asked ) );
+        auto trialPlan = inlineCapPlan( *trial, answerPlan( shorter, trial, trialAsk ) );
         const auto trialSources = pageOneLiteralSources( *trial, trialPlan.first, trialPlan.second );
         if( trialSources.firstWithheld != std::string_view::npos && trialSources.shown <= sources.shown ) { return; }
         doc.swap( shorter );
@@ -1170,11 +1192,12 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
     const std::vector<std::size_t>& ends  = plan.ends;
     const std::size_t               pages = ends.size();
     if( ask.page == 0 || ask.page > pages || ( pages == 1 && ask.page != 1 ) ) { return { PageResult::Outcome::PastLast, pages }; }
+    if( ask.loOmitted ) { DISCLOSE( planned.second, PageAsk::DisclosureWhy::LiteralLocationsOmitted ); }
     if( pages == 1 || ( plan.wholeFirst && ask.page == 1 ) ) { return detail::servedWhole( doc, *st, ask, pages ); }
     const detail::Cut& end = st->cuts[ ends[ ask.page - 1 ] ];
     std::string out = ask.page == 1 ? detail::firstPage( *st, ask, end, pages )
                                     : detail::continuationPage( *st, ask, st->cuts[ ends[ ask.page - 2 ] ], end, pages, st->cuts[ ends[ 0 ] ].at );
-    if( ask.page == 1 && out.size() >= doc.size() ) { return detail::servedWhole( doc, *st, ask, pages ); }   // paging saves nothing on page 1
+    if( ask.page == 1 && !detail::pageSavesBytes( out.size(), doc.size(), ask ) ) { return detail::servedWhole( doc, *st, ask, pages ); }
     detail::pricePage( out );
     doc.swap( out );
     return { .outcome = PageResult::Outcome::Paged, .pages = pages, .pointBodies = ask.page == 1 && ask.pointBodies,
