@@ -97,6 +97,7 @@ enum class DefScopeWalker : std::uint8_t
     Kotlin,   // enclosing class/object/companion object; also keeps two classes' same-named methods apart under the Kotlin<->Java bridge
     Proto,    // a nested message's, enum value's or rpc's owner
     Zig,      // methods and nested types inside const-bound struct/enum/union/opaque containers (zigEnclosingScopeOf)
+    SystemVerilog,   // the enclosing class/package/module/interface/program, or an out-of-body `Cls::m`'s class (svEnclosingScopeOf)
 };
 
 /// How a bare call written through a RENAMED import (`import a.f as g; g()`) is pinned to what it imports (graph.h, #487). None: the
@@ -343,6 +344,11 @@ struct LangFacts
     /// token; keep captured definition and reference names verbatim rather than splitting via finalSegment
     /// (ingest_crawl.h defNameFromCapture, ingest_sidecap.h referenceNameOf).
     bool verbatimIdentifierCaptures = false;
+
+    /// SystemVerilog: no `body:` field and no braces. A module / interface / program's items follow its header, and a class's,
+    /// package's, function's or task's follow the `;` ending its head (ingest_names.h svBodyStart). Without it every definition
+    /// would read as bodyless (decl_only).
+    bool itemsAfterHeader = false;
 
     /// C++: defect-shape's whole-tree input is the macro-name set, and a changed C++ file (a .h reads as C++) can only be
     /// judged against the base's whole set. A changed C or Objective-C file does not need it, by today's behaviour
@@ -979,6 +985,11 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Smali, .classArrowSignatureKeys = true, .statementsAfterSignature = true, .hashComment = true },
     { .lang = Lang::Zig, .defScopeWalker = DefScopeWalker::Zig, .valueBoundContainers = true, .prefixedTestDecl = true, .verbatimIdentifierCaptures = true,
       .testRunnerEntry = TestRunnerEntry::ZigTestDecl, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords } },
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    // Optional grammar. `pkg::f` and `Cls::m` are the language's own member spelling. Package imports and `include are not
+    // read as file edges (DepDialect::None), so fileEdges stays Unmeasured and coupling verbs disclose no_file_edges=.
+    { .lang = Lang::SystemVerilog, .defScopeWalker = DefScopeWalker::SystemVerilog, .itemsAfterHeader = true, .memberSeparator = "::" },
+#endif
 } };
 
 /// The index of the first row that is not at its own Lang index, or the table size when every row is.

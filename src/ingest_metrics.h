@@ -3047,6 +3047,59 @@ inline bool cc_isParamList( const char* t ) noexcept
            || kindIs( t, "formal_parameter_list" )   // Dart (NOT TS/JS's formal_parameters)
            || kindIs( t, "function_value_parameters" );   // Kotlin `fun f(a: Int, b: String)` — counted by `parameter` kind, see countParams
 }
+// SystemVerilog has no single list node for a function's or task's ports. An ANSI header `f(input int a, b)` holds a
+// tf_port_list of tf_port_item nodes, one per port; a Verilog-2005 body declares them as items, `input [7:0] p, q;`, each
+// tf_port_declaration naming its ports in a list_of_tf_variable_identifiers. Counted from the function_body_declaration /
+// task_body_declaration's own children, so `integer tmp;` (a block item) is not a port. CodeRabbit 4990586374: the
+// generic search found no list and published params="0" for `add1(int x)`. Gate: test/svcheck.sh (6).
+template< std::size_t N >
+inline std::uint32_t svNamedChildrenOfKind( TSNode n, const char ( &kind )[N] ) noexcept
+{
+    std::uint32_t count = 0;
+    const std::uint32_t named = ts_node_named_child_count( n );
+    for( std::uint32_t i = 0; i < named; ++i )
+    {
+        count += kindIs( ts_node_type( ts_node_named_child( n, i ) ), kind ) ? 1u : 0u;
+    }
+    return count;
+}
+// A Verilog-2005 body item's port count: `input [7:0] p, q;` is 2, `integer tmp;` (no tf_port_declaration) is 0.
+inline std::uint32_t svBodyItemPortCount( TSNode item ) noexcept
+{
+    const TSNode decl = ts_node_named_child( item, 0 );
+    if( ts_node_is_null( decl ) || !kindIs( ts_node_type( decl ), "tf_port_declaration" ) )
+    {
+        return 0;
+    }
+    std::uint32_t count = 0;
+    const std::uint32_t parts = ts_node_named_child_count( decl );
+    for( std::uint32_t j = 0; j < parts; ++j )
+    {
+        const TSNode ids = ts_node_named_child( decl, j );
+        count += kindIs( ts_node_type( ids ), "list_of_tf_variable_identifiers" ) ? svNamedChildrenOfKind( ids, "simple_identifier" ) : 0u;
+    }
+    return count;
+}
+inline std::uint32_t svTfPortCount( TSNode bodyDecl ) noexcept
+{
+    std::uint32_t count = 0;
+    const std::uint32_t named = ts_node_named_child_count( bodyDecl );
+    for( std::uint32_t i = 0; i < named; ++i )
+    {
+        const TSNode child = ts_node_named_child( bodyDecl, i );
+        const char*  t     = ts_node_type( child );
+        if( kindIs( t, "tf_port_list" ) )
+        {
+            count += svNamedChildrenOfKind( child, "tf_port_item" );
+        }
+        else if( kindIs( t, "tf_item_declaration" ) )
+        {
+            count += svBodyItemPortCount( child );
+        }
+    }
+    return count;
+}
+
 // a named parameter node (skip `self`/`this`-only? no — count as written, deterministic). Anonymous separators
 // (',', '(', ')') are unnamed → excluded by ts_node_is_named.
 inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept — allocates (see cc_walk)
@@ -3070,6 +3123,10 @@ inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept —
             continue; // params live near the signature; bound the search
         }
         const char* t = ts_node_type( f.n );
+        if( kindIs( t, "function_body_declaration" ) || kindIs( t, "task_body_declaration" ) )   // SystemVerilog only
+        {
+            return std::uint16_t( std::min<std::uint32_t>( svTfPortCount( f.n ), std::numeric_limits<std::uint16_t>::max() ) );
+        }
         collectChildren( f.n, cursor.cur, kids );           // one collection serves both arms below
         if( f.n.id != defNode.id && cc_isParamList( t ) )   // don't treat the def node itself as a param list
         {

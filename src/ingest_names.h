@@ -142,6 +142,17 @@ inline bool usingDeclarationIsDirective( TSNode n ) noexcept
     return !ts_node_is_null( firstChildOfType( n, "namespace" ) ) || !ts_node_is_null( firstChildOfType( n, "enum" ) );
 }
 
+// SystemVerilog `bind target_scope monitor inst( ... );` (CodeRabbit #1075): the bind directive instantiates `monitor`
+// INSIDE `target_scope`, not inside the module whose text holds the directive, so the generic instantiation capture
+// would hand the directive's enclosing module a call edge it does not have. TRUE when the captured instantiation node's
+// parent is a `bind_directive`; the edge is a stated STEP 1 floor (queries/systemverilog/tags.scm). Only the
+// SystemVerilog grammar has that node kind, so no language test is needed.
+inline bool instantiationIsBindDirective( TSNode n ) noexcept
+{
+    const TSNode p = ts_node_is_null( n ) ? TSNode{} : ts_node_parent( n );
+    return !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "bind_directive" );
+}
+
 // Start index of `text`'s trailing C++ OPERATOR NAME (`operator>`, `operator<<`, `operator()`, `operator bool`),
 // or npos when the name is a plain identifier. This must be consulted BEFORE any angle-depth scanning.
 //
@@ -1888,6 +1899,123 @@ inline std::string zigEnclosingScopeOf( TSNode nameNode, std::string_view src )
     return {};
 }
 
+// SystemVerilog: the name node of a scope owner — a class, package, interface class, checker, or a module / interface / program
+// (whose name sits in its ANSI or non-ANSI header, or directly on the declaration for the `(.*)` and extern forms). Null when
+// `p` owns no scope.
+inline TSNode svScopeOwnerName( TSNode p )
+{
+    const char* t = ts_node_type( p );
+    const bool  named = kindIs( t, "class_declaration" ) || kindIs( t, "package_declaration" ) || kindIs( t, "interface_class_declaration" )
+                     || kindIs( t, "checker_declaration" );
+    const bool  headed = kindIs( t, "module_declaration" ) || kindIs( t, "interface_declaration" ) || kindIs( t, "program_declaration" );
+    if( !named && !headed )
+    {
+        return TSNode{};
+    }
+    const TSNode direct = fieldChild( p, NodeField::Name );
+    if( !ts_node_is_null( direct ) || named )
+    {
+        return direct;
+    }
+    const TSNode header = firstChildOfKind( p, /*namedOnly=*/true, { "module_ansi_header", "module_nonansi_header", "interface_ansi_header",
+                                                                     "interface_nonansi_header", "program_ansi_header", "program_nonansi_header" } );
+    return ts_node_is_null( header ) ? TSNode{} : fieldChild( header, NodeField::Name );
+}
+
+// SystemVerilog: the class name of an out-of-body method (`function void Base::m();`: a class_scope beside the name in its
+// function / task body declaration `head`), or null for any other head. The grammar lays a qualified scope out FLAT, every
+// segment a direct simple_identifier child of class_type (`Outer::Inner::m` -> Outer, Inner; `pkg::Cls::m` -> pkg, Cls), so
+// the class that owns the method is the LAST one: the same scope an in-class method of Inner (or Cls) is given.
+inline TSNode svOutOfBodyClassName( TSNode head )
+{
+    if( ts_node_is_null( head ) || !( kindIs( ts_node_type( head ), "function_body_declaration" ) || kindIs( ts_node_type( head ), "task_body_declaration" ) ) )
+    {
+        return TSNode{};
+    }
+    const TSNode classScope = firstChildOfKind( head, /*namedOnly=*/true, { "class_scope" } );
+    const TSNode classType  = ts_node_is_null( classScope ) ? TSNode{} : firstChildOfKind( classScope, /*namedOnly=*/true, { "class_type" } );
+    TSNode       last {};
+    if( !ts_node_is_null( classType ) )
+    {
+        ChildCursor cursor( classType );
+        forEachChild( classType, cursor.cur, [ & ]( TSNode child )
+        {
+            if( kindIs( ts_node_type( child ), "simple_identifier" ) )
+            {
+                last = child;
+            }
+            return true;
+        } );
+    }
+    return last;
+}
+
+// SystemVerilog: a definition's scope. An out-of-body method (`function void Base::m(); … endfunction`, a class_scope beside
+// the name) belongs to its class; every other definition to the innermost enclosing class, package, module, interface,
+// program, interface class or checker (`my_pkg::add1`, `Base::run`, a task inside a module). The owner's own name is walked
+// through (a module's name node lies inside the module). "" at file level ($unit).
+inline std::string svEnclosingScopeOf( TSNode nameNode, std::string_view src )
+{
+    const auto textOf = [ src ]( TSNode n ) -> std::string
+    {
+        const std::uint32_t a = ts_node_start_byte( n ), b = ts_node_end_byte( n );
+        return ( a <= b && b <= src.size() ) ? std::string( src.substr( a, b - a ) ) : std::string{};
+    };
+    const TSNode body = parentOf( nameNode );
+    if( const TSNode className = svOutOfBodyClassName( body ); !ts_node_is_null( className ) )
+    {
+        return textOf( className );
+    }
+    for( TSNode p = body; !ts_node_is_null( p ); p = parentOf( p ) )
+    {
+        const TSNode nm = svScopeOwnerName( p );
+        if( ts_node_is_null( nm ) || ts_node_eq( nm, nameNode ) )
+        {
+            continue;   // owns no scope, or IS the definition being scoped
+        }
+        return textOf( nm );
+    }
+    return {};
+}
+
+// SystemVerilog: the header kinds a module, interface or program carries its name and ports in.
+inline constexpr std::array<std::string_view, 6> kSvHeaderKinds = { "module_ansi_header", "module_nonansi_header", "interface_ansi_header",
+                                                                    "interface_nonansi_header", "program_ansi_header", "program_nonansi_header" };
+
+// SystemVerilog: where a definition's body starts (LangFacts::itemsAfterHeader). The grammar names no `body:` field and has no
+// braces: a module, interface or program's items follow its ANSI / non-ANSI header; a class, interface class or package's items,
+// and a function or task's declarations and statements, follow the `;` that ends its head, which for a function or task sits in
+// its *_body_declaration child. The body starts at the next child, the closing keyword (`endmodule`, `endfunction`) when there are
+// no items. Null when neither marker is found (the `module m(.*);` form): the definition then stays bodyless. Walks the children
+// up to the marker only, so a module of ten thousand items costs a header's worth of steps.
+inline TSNode svBodyStart( TSNode defNode )
+{
+    TSNode owner = defNode;
+    if( kindIs( ts_node_type( defNode ), "function_declaration" ) || kindIs( ts_node_type( defNode ), "task_declaration" ) )
+    {
+        owner = firstChildOfKind( defNode, /*namedOnly=*/true, { "function_body_declaration", "task_body_declaration" } );
+    }
+    if( ts_node_is_null( owner ) )
+    {
+        return TSNode{};
+    }
+    TSNode      body {};
+    bool        marked = false;
+    ChildCursor cursor( owner );
+    forEachChild( owner, cursor.cur, [ & ]( TSNode child )
+    {
+        if( marked )
+        {
+            body = child;
+            return false;
+        }
+        const char* t = ts_node_type( child );
+        marked = kindIs( t, ";" ) || isOneOf( t, kSvHeaderKinds );
+        return true;
+    } );
+    return body;
+}
+
 // The scope the language's walker gives the definition named by `nameNode`; "" for a language with no row.
 inline std::string defScopeOf( Lang lang, TSNode nameNode, std::string_view src )
 {
@@ -1898,6 +2026,7 @@ inline std::string defScopeOf( Lang lang, TSNode nameNode, std::string_view src 
     case DefScopeWalker::Kotlin: return kotlinEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::Proto:  return protoEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::Zig:    return zigEnclosingScopeOf( nameNode, src );
+    case DefScopeWalker::SystemVerilog: return svEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::None:   break;
     }
     return {};

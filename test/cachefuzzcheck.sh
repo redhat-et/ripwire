@@ -1030,7 +1030,7 @@ else
     GOOD_RECORDS=""
 fi
 
-python3 - "$ROOT/src/lang.h" "$ROOT/src/model.h" "$EDIR/good.cache" "$EDIR" "$ROOT/test/lib" >"$EDIR/plan.tsv" 2>"$EDIR/plan.err" <<'PYEOF'
+python3 - "$ROOT/src/lang.h" "$ROOT/src/model.h" "$EDIR/good.cache" "$EDIR" "$ROOT/test/lib" "$BIN" >"$EDIR/plan.tsv" 2>"$EDIR/plan.err" <<'PYEOF'
 import re, struct, sys
 
 lang_path, model_path, good_path, outdir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -1038,7 +1038,11 @@ sys.path.insert(0, sys.argv[5]); import cacheblob   # the one Python reader of t
 # comments stripped FIRST: an enumerator's own comment may spell a brace (LocalBindKind's "spans {0,0}"), and a
 # brace match run over the raw text stops there and under-counts the enum. The pool is lang.h THEN model.h: Lang lives
 # in the first (#892), the rest in the second, and each enum is searched across both so the layout may move again.
-src = "\n".join(re.sub(r"//[^\n]*", "", open(p, encoding="utf-8").read()) for p in (lang_path, model_path))
+# Both headers are read as BIN was compiled (test/lib/optgrammar.py): lang.h declares Lang twice, under #ifdef
+# RIPWIRE_HAVE_* and #else, and the raw text's FIRST match is the optional-grammar one (a count one too high for a default build).
+import optgrammar
+defs = optgrammar.build_defines(sys.argv[6])
+src = "\n".join(re.sub(r"//[^\n]*", "", optgrammar.active_source(open(p, encoding="utf-8").read(), defs)) for p in (lang_path, model_path))
 
 def enumerator_count(name):
     m = re.search(r"enum\s+class\s+" + name + r"\s*:\s*std::uint8_t\s*\{(.*?)\}\s*;", src, re.S)

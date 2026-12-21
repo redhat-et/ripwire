@@ -106,6 +106,27 @@ fi
 # ════════════════════════════════════════════════════════════════════════════════════════════════════
 SRC_CACHEVER="$( grep -o 'kCacheVersion *= *[0-9]*' "$CACHE_SRC" | head -1 | grep -o '[0-9]*$' )"
 SRC_PARSERVER="$( grep -o 'kParserVer *= *[0-9]*' "$CACHE_SRC" | head -1 | grep -o '[0-9]*$' )"
+# The BUILD's extraction identity: kBuildParserVer, read as BIN was compiled (test/lib/optgrammar.py). It is kParserVer
+# itself in a default build. In one with an optional grammar (-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON) it must be DERIVED from
+# kParserVer (kParserVer + quality::kSvIdentityOffset), so a common extraction bump on main moves it too: a pinned literal
+# (round 1's 438) let an ON binary at kParserVer 437 accept a blob an ON binary at 436 wrote (CodeRabbit 4990586379).
+SRC_KPARSERVER="$SRC_PARSERVER"
+BUILDVER_LINE="$( python3 -I "$ROOT/test/lib/optgrammar.py" source "$BIN" "$CACHE_SRC" | grep -o 'kBuildParserVer = [^;]*;' | head -1 )"
+case "$BUILDVER_LINE" in
+    'kBuildParserVer = kParserVer;') ;;
+    'kBuildParserVer = kParserVer + quality::kSvIdentityOffset;')
+        SV_OFFSET="$( python3 -I "$ROOT/test/lib/optgrammar.py" svoffset "$ROOT/src/quality.h" )"
+        if [ -n "$SV_OFFSET" ] && [ "$SV_OFFSET" -gt 0 ] && [ -n "$SRC_KPARSERVER" ] && [ "$SRC_KPARSERVER" -lt "$SV_OFFSET" ]; then
+            SRC_PARSERVER=$(( SRC_KPARSERVER + SV_OFFSET ))
+            ok "(B0) this build's kBuildParserVer is DERIVED from kParserVer: $SRC_KPARSERVER + kSvIdentityOffset $SV_OFFSET = $SRC_PARSERVER (moves with every kParserVer bump, never meets a default identity)"
+        else
+            no "(B0) could not read quality.h's kSvIdentityOffset (got '${SV_OFFSET:-nothing}') above kParserVer ($SRC_KPARSERVER)"; SRC_PARSERVER=""
+        fi ;;
+    'kBuildParserVer = '[0-9]*';')
+        no "(B0) this build's kBuildParserVer is a pinned literal ($BUILDVER_LINE): it does not move when kParserVer does, so an ON cache outlives a common extraction change"
+        SRC_PARSERVER="$( printf '%s' "$BUILDVER_LINE" | grep -o '[0-9][0-9]*' )" ;;
+    *) no "(B) could not read this build's kBuildParserVer from src/ingest_cache.h (got '${BUILDVER_LINE:-nothing}')"; SRC_PARSERVER="" ;;
+esac
 # kArtifactArch = (big-endian ? 1 : 0) | (sizeof(void*) << 1) — computed the same way the header does.
 SRC_ARCH="$( python3 -c 'import sys,struct;print((1 if sys.byteorder=="big" else 0) | (struct.calcsize("P") << 1))' )"
 
@@ -120,13 +141,13 @@ else
     no "(B) cache_version=\"${G_CACHEVER:-<absent>}\" != kCacheVersion (${SRC_CACHEVER:-?}) — the index-version contract is unstated or wrong"
 fi
 if [ -n "$SRC_PARSERVER" ] && [ "$G_LEAN" = "$SRC_PARSERVER" ]; then
-    ok "(B) parser_ver_lean=\"$G_LEAN\" matches kParserVer"
+    ok "(B) parser_ver_lean=\"$G_LEAN\" matches this build's kBuildParserVer (kParserVer=$SRC_KPARSERVER)"
 else
     no "(B) parser_ver_lean=\"${G_LEAN:-<absent>}\" != kParserVer (${SRC_PARSERVER:-?})"
 fi
 # ONE-PARSE (kCacheVersion 56): one blob family, so the rich class carries the same stamp (it was kParserVer + 1).
 if [ -n "$SRC_PARSERVER" ] && [ "$G_RICH" = "$SRC_PARSERVER" ]; then
-    ok "(B) parser_ver_rich=\"$G_RICH\" matches kParserVer (one blob family since format 56)"
+    ok "(B) parser_ver_rich=\"$G_RICH\" matches this build's kBuildParserVer (one blob family since format 56)"
 else
     no "(B) parser_ver_rich=\"${G_RICH:-<absent>}\" != kParserVer (${SRC_PARSERVER:-?})"
 fi

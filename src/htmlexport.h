@@ -2249,6 +2249,9 @@ inline constexpr const char* kLangColors[] = {
     "#9a8c6a",   // Proto — a muted khaki: a schema, not code, kept apart from the saturated code hues.
     "#8d6e63",   // Smali — a dry brown, off Java's #b07219 and Toml's #a0703c so bytecode stays separable.
     "#f7a41d",   // Zig — bright amber-gold, distinct from Python's #f4c542 yellow and Swift's #fa7343 orange-red.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    "#2e7d6b",   // SystemVerilog (optional grammar) — a circuit-board teal, off Go's cyan and Clojure's green.
+#endif
 };
 inline constexpr std::size_t kLangColorCount = sizeof( kLangColors ) / sizeof( kLangColors[0] );
 // NB the bound names the LAST enumerator, so appending one to Lang leaves this assert TRUE and silently

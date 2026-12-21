@@ -144,8 +144,13 @@ fi
 ok "harvested $NFIELDS field spellings from src/infra/fieldid.h (enumerator order == kNodeFieldNames order, declared lengths correct)"
 
 # ── harvest the grammar / extension table FROM THE TREE ──────────────────────────────────────────────
-ROWS="$TMP/rows.txt"
-python3 - "$CRAWL" > "$ROWS" <<'PYROWS'
+# The table is read as BIN was compiled (test/lib/optgrammar.py): an optional grammar's rows sit under #ifdef
+# RIPWIRE_HAVE_*, and a build without it neither links that grammar nor has its rows. F (capacity) is judged on EVERY
+# branch (ROWS_ALL), since the registry must fit the largest configuration; B and the harness on this build's rows.
+ROWS="$TMP/rows.txt"; ROWS_ALL="$TMP/rows_all.txt"
+python3 -I "$ROOT/test/lib/optgrammar.py" source "$BIN" "$CRAWL" > "$TMP/crawl.active.h" \
+    || { echo "  could not read $CRAWL as $BIN was compiled (test/lib/optgrammar.py)"; exit 2; }
+harvestRows(){ python3 - "$1" <<'PYROWS'
 import re, sys
 src = open( sys.argv[1] ).read()
 # a row may spell its extension through a named constant (`kAstroExt`, so the row and its other reader cannot
@@ -158,6 +163,10 @@ for ext, name, fn in rows:
         ext = names[ name ]
     print( "%s\t%s" % ( ext, fn ) )
 PYROWS
+}
+harvestRows "$TMP/crawl.active.h" > "$ROWS"
+harvestRows "$CRAWL" > "$ROWS_ALL"
+NGRAMMARS_ALL="$( cut -f2 "$ROWS_ALL" | sort -u | wc -l | tr -d ' ' )"
 NROWS="$( wc -l < "$ROWS" | tr -d ' ' )"
 NGRAMMARS="$( cut -f2 "$ROWS" | sort -u | wc -l | tr -d ' ' )"
 if [ "${NROWS:-0}" -lt 30 ] || [ "${NGRAMMARS:-0}" -lt 15 ]; then
@@ -170,10 +179,10 @@ ok "harvested $NROWS extension rows over $NGRAMMARS distinct grammars from src/i
 CAP="$( sed -n 's/.*kFieldIdCapacity *= *\([0-9]*\).*/\1/p' "$HDR" | head -1 )"
 if [ -z "${CAP:-}" ]; then
     no "F: could not read kFieldIdCapacity from the header"
-elif [ "$NGRAMMARS" -gt "$CAP" ]; then
-    no "F: kLangTable names $NGRAMMARS distinct grammars but kFieldIdCapacity is $CAP — the overflow grammars silently keep the by-name path"
+elif [ "$NGRAMMARS_ALL" -gt "$CAP" ]; then
+    no "F: kLangTable names $NGRAMMARS_ALL distinct grammars (every configuration) but kFieldIdCapacity is $CAP — the overflow grammars silently keep the by-name path"
 else
-    ok "F: $NGRAMMARS distinct grammars fit kFieldIdCapacity=$CAP"
+    ok "F: $NGRAMMARS_ALL distinct grammars (every configuration; $NGRAMMARS in this build) fit kFieldIdCapacity=$CAP"
 fi
 
 # ── pick a fixture file per extension row, from the tree, excluding vendored sources ─────────────────

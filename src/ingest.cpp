@@ -185,6 +185,9 @@ extern "C"
     const TSLanguage* tree_sitter_proto( void );
     const TSLanguage* tree_sitter_smali( void );
     const TSLanguage* tree_sitter_zig( void );
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    const TSLanguage* tree_sitter_systemverilog( void );
+#endif
 }
 
 // ── the ingest-family sections (2026-08-29 split; ingest() phases followed 2026-08-30) ──────────────
@@ -238,7 +241,7 @@ CacheIdentity cacheIdentity() noexcept
 {
     CacheIdentity id;
     id.cacheVersion  = kCacheVersion;
-    id.parserVer     = kParserVer;
+    id.parserVer     = kBuildParserVer;
     id.artifactArch  = kArtifactArch;
     return id;
 }
@@ -466,7 +469,7 @@ std::uint64_t warmSnapOptionsKey( std::string_view rootDir, const std::vector<st
                                   bool respectGitignore )
 {
     return warmsnap::optionsKeyOf( rootDir, excludes, maxFileBytes == 0 ? kDefaultMaxFileBytes : maxFileBytes, excludeLabel, respectGitignore,
-                                   kCacheVersion * 100000u + kParserVer, tlIngestWantsConstructHits, tlCrawlTreeAllTracked );
+                                   kCacheVersion * 100000u + kBuildParserVer, tlIngestWantsConstructHits, tlCrawlTreeAllTracked );
 }
 
 std::optional<std::uint64_t> warmSnapBlobIdentity( const std::string& blobPath )

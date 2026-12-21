@@ -76,6 +76,7 @@ is why the sizes are what they are — `parser.c` is one big static table, not h
 | `deps/proto` | tree-sitter-proto v0.6.0 (ABI 15) | Mohammad Ashar Khan and contributors | MIT | `6c878d18628ebbff3474479d2fdd6d8ba1954c3e` | https://github.com/coder3101/tree-sitter-proto | 332 KB |
 | `deps/smali` | tree-sitter-smali (ABI 14) | Yotam Nachum, Amaan Qureshi and contributors | MIT | `fdfa6a1febc43c7467aa7e937b87b607956f2346` | https://github.com/tree-sitter-grammars/tree-sitter-smali | 1.6 MB |
 | `deps/zig` | tree-sitter-zig (ABI 15) | Amaan Qureshi and contributors | MIT | `6479aa13f32f701c383083d8b28360ebd682fb7d` | https://github.com/tree-sitter-grammars/tree-sitter-zig | 5.6 MB |
+| `deps/systemverilog` | tree-sitter-systemverilog v0.5.0 (ABI 15; OPTIONAL, compiled only with `-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON`) | Gonzalo M. Larumbe and contributors | MIT | `306458a919c0409e0ee53d5bf8731eb69915d7d1` | https://github.com/gmlarumbe/tree-sitter-systemverilog | 62 MB |
 | `deps/doctest` | doctest (v2.4.12) | Viktor Kirilov | MIT | `1da23a3e8119ec5cce4f9388e91b065e20bf06f5` | https://github.com/doctest/doctest | 0.7 MB |
 
 Notes:

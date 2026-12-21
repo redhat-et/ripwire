@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-20, lane/verilog-step1-073 rebased onto main 0b2b0acc9 (#1072): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text:
+#   main's kParserVer and kIngestParserVerMirror 438 (#1072) with this branch's kBuildParserVer / kBuildParserVerMirror, now
+#   derived (kParserVer in a default build, kParserVer + kSvIdentityOffset = 55438 in an ON build). kCacheVersion 65 and
+#   kQSnapCacheScheme unchanged. Nothing else moved. Hash 77d417b689…d7eaabbcc9.
 # 2026-12-19, claude/quality-context-1219 (#1072) merging #1071 366170ae9: RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text:
 #   kParserVer and kIngestParserVerMirror 436 -> 438 (rich 439): both sides held 436 for different extraction changes (lane3's
 #   clone key, #1031's doc reading), so the merge takes one above both; kCacheVersion 65 unchanged. Hash e95349b317…9a7a45d629.
@@ -46,6 +50,11 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-18, claude/integration-1218-land (main 370e9c61f, with Zig, merged into integration-1218): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 65 (noise tiers, this branch) with kParserVer
 #   and kIngestParserVerMirror 434 (Zig, main). Nothing else moved. Hash f4a0452117…a150a2c02d.
+# 2026-12-18, lane/verilog-step1-073 (optional SystemVerilog grammar, RIPWIRE_GRAMMAR_SYSTEMVERILOG, rebased onto main 73e68ea38
+#   after Zig and #1068): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: new kBuildParserVer (ingest_cache.h) and kBuildParserVerMirror
+#   (quality.h), = kParserVer (436) in a default build and 438 in an ON build (rich 439 unused; 436/437 are #1068's), now carried
+#   by the cache header, auto-cache tail, qsnap and warm-snapshot keys. kParserVer, kIngestParserVerMirror (436), kCacheVersion (64)
+#   and kQSnapCacheScheme unchanged; no manifest function moved. Hash 9ac372dec1…f25794e013.
 # 2026-12-17, lane/community-1033-073r (#1031 / #1033 @muayyad-alsadi, rebased on main 370e9c61f): RE-PINNED ONCE with UPDATE_GOLDEN=1.
 #   Watched text: kParserVer and kIngestParserVerMirror 434 -> 436 (rich 437; landing number above Zig's 434; the PR's 396, then 402 at its 12-16 rebase): a def's
 #   indexed doc field reads the comment above its attribute and decorator lines. kCacheVersion (64) and kQSnapCacheScheme

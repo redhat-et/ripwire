@@ -1529,6 +1529,9 @@ inline constexpr ExtractFamily kExtractFamilyByLang[] = {
     ExtractFamily::DocsData,         // Proto
     ExtractFamily::JvmDotNet,        // Smali — Dalvik bytecode, the same family as Java and Kotlin
     ExtractFamily::GoRustSwiftDart,  // Zig
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    ExtractFamily::CFamily,          // SystemVerilog (optional grammar) — C-like syntax, in the C-family bucket
+#endif
 };
 static_assert( std::size( kExtractFamilyByLang ) == kLangCount, "one profile family row per Lang, in enumerator order" );
 static_assert( kExtractFamilyByLang[ std::size_t( Lang::Kotlin ) ] == ExtractFamily::JvmDotNet && kExtractFamilyByLang[ std::size_t( Lang::C ) ] == ExtractFamily::CFamily,
@@ -2844,6 +2847,10 @@ inline TSNode positionalBodyOf( Lang lang, TSNode defNode )
     {
         body = valueBoundContainerBody( defNode );
     }
+    if( ts_node_is_null( body ) && langFacts( lang ).itemsAfterHeader )
+    {
+        body = svBodyStart( defNode );   // SystemVerilog: no body field and no braces
+    }
     return body;
 }
 
@@ -3367,7 +3374,8 @@ inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks,
     // instance; the rest go on to the plain reference arm below as the call `X()`.
     if( ( lang == Lang::Cpp && isCppCastKeyword( m.name.text ) )
         || ( ( lang == Lang::TypeScript || lang == Lang::JavaScript ) && isJsxIntrinsicTagIdentifier( m.roleNode, m.name.node, m.name.text ) )
-        || ( m.refCap == "reference.import" && usingDeclarationIsDirective( m.roleNode ) ) || isUnboundRaiseCapture( file, m ) )
+        || ( m.refCap == "reference.import" && usingDeclarationIsDirective( m.roleNode ) ) || isUnboundRaiseCapture( file, m )
+        || ( m.refCap == "reference.call" && instantiationIsBindDirective( m.roleNode ) ) )
     {
         return CaptureFate::Drop;
     }

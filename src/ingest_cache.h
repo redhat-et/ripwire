@@ -2205,6 +2205,23 @@ constexpr std::uint32_t kParserVer    = 438;          // bump on any grammar/.sc
 static_assert( quality::kIngestParserVerMirror == kParserVer && quality::kIngestCacheVersionMirror == kCacheVersion,
                "quality.h's kIngestParserVerMirror / kIngestCacheVersionMirror must equal kParserVer / kCacheVersion — bump both in one commit" );
 
+// THE EXTRACTION IDENTITY THIS BUILD WRITES AND ACCEPTS. kParserVer in a default build. A build with the optional
+// SystemVerilog grammar (-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON) extracts a different SET from the same tree (.sv/.svh/.v/.vh
+// become indexed files with symbols), so its whole-tree blobs (the root-keyed auto-cache, qheadsnap, qsnap/qbody) must never
+// be served to a default build or the reverse, and both builds share one source identity. Its identity is DERIVED,
+// kParserVer + quality::kSvIdentityOffset, so every common extraction bump on main moves it too (CodeRabbit 4990586379:
+// a fixed 438 let an ON binary at kParserVer 437 read a blob an ON binary at 436 wrote). quality.h keeps the two ranges
+// apart (a default identity is below kSvIdentityStride, an ON one at kSvIdentityBase or above) and holds kSvExtractionRev,
+// the counter an extraction change only the ON build sees bumps. Both stay below 100000, so the warm-snapshot options key
+// (ingest.cpp, kCacheVersion * 100000 + kBuildParserVer) stays one-to-one.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+inline constexpr std::uint32_t kBuildParserVer = kParserVer + quality::kSvIdentityOffset;
+static_assert( kParserVer < quality::kSvIdentityStride, "kParserVer reached the SystemVerilog identity stride: raise quality.h's kSvIdentityStride" );
+#else
+inline constexpr std::uint32_t kBuildParserVer = kParserVer;
+#endif
+static_assert( quality::kBuildParserVerMirror == kBuildParserVer, "quality.h's kBuildParserVerMirror must equal kBuildParserVer" );
+
 // A1 (team-index artifact): architecture/ABI tag for the cache-blob header. The blob is NATIVE-ENDIAN —
 // ByteW/ByteR memcpy raw ints (see ByteW below), no portable varint/LE re-encoding — so it is only safely
 // consumable on a machine with the same integer byte order AND pointer width that WROTE it. This one byte
@@ -2525,7 +2542,7 @@ inline CacheFrame openCacheFrame( const std::string& path )
             frame.foundStamp = version;
             return frame;
         }
-        if( parserVer != kParserVer )
+        if( parserVer != kBuildParserVer )
         {
             DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",
                       "ingest: cache blob parserVer mismatch (another binary's extraction) — rejected and rebuilt (full reparse)" );
@@ -3948,7 +3965,7 @@ inline void noteCacheReject( const std::string& path, const CacheFrame& frame )
         const bool        automatic = quality::isThisBuildRootBlobName( std::string_view( path ).substr( slash == std::string::npos ? 0 : slash + 1 ),
                                                                         quality::ownBuildBlobTails() );
         rw::formatTo( detail, sizeof( detail ), " (blob {} {}, this binary {}: {})",
-                      format ? "format" : "parser", frame.foundStamp, format ? kCacheVersion : kParserVer,
+                      format ? "format" : "parser", frame.foundStamp, format ? kCacheVersion : kBuildParserVer,
                       cacheRejectCause( automatic ) );
     }
     rw::emitTo( stderr, "ripwire: cache {}: {} — not used; this run parses from source and rewrites it{}\n",
@@ -4679,7 +4696,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
     // rejects a foreign-arch (endian/pointer-width) blob before trusting any raw-int record bytes.
     w.u32( kCacheMagic );
     w.u32( kCacheVersion );
-    w.u32( kParserVer );
+    w.u32( kBuildParserVer );
     w.u8( kArtifactArch );
     w.u64( (std::uint64_t)blobWriteNs );
     w.u32( 0 );   // entryCount — patched in place below, once the carry-over verification has settled it

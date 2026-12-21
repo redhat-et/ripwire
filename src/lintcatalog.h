@@ -49,7 +49,13 @@ namespace rw::lintcatalog
 // The catalog's language vocabulary is exactly the token set --lint-rules' own `language:` field
 // already accepts (lintrules.h::langFromToken) — one language spelling for the whole lint subsystem,
 // so a catalog row's lang= list is round-trippable straight into a user rule's language: field.
-inline constexpr std::array<Lang, 22> kCatalogLangs = { {
+// SystemVerilog joins in a build with the optional grammar (RIPWIRE_HAVE_SYSTEMVERILOG), on the same terms.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+inline constexpr std::size_t kCatalogLangCount = 23;
+#else
+inline constexpr std::size_t kCatalogLangCount = 22;
+#endif
+inline constexpr std::array<Lang, kCatalogLangCount> kCatalogLangs = { {
     Lang::Cpp, Lang::C, Lang::ObjC, Lang::Python, Lang::TypeScript, Lang::JavaScript,
     Lang::Go, Lang::Rust, Lang::Swift, Lang::Java, Lang::CSharp, Lang::Ruby, Lang::Bash,
     // Php/Lua/Elixir/Dart/Kotlin join the vocabulary, but ONLY the language-agnostic naming family
@@ -59,6 +65,9 @@ inline constexpr std::array<Lang, 22> kCatalogLangs = { {
     // resolves, and a catalog row that claims to cover php/lua/dart/kotlin is backed by langOfPath
     // knowing .php/.lua/.dart/.kt (lintrules.h).
     Lang::Php, Lang::Lua, Lang::Elixir, Lang::Dart, Lang::Kotlin, Lang::GDScript, Lang::Clojure, Lang::Smali, Lang::Zig,
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    Lang::SystemVerilog,
+#endif
 } };
 
 // Lang→bitmask itself is rw::langBit (src/clones.h) — reused, not redefined.
@@ -87,6 +96,13 @@ inline constexpr std::uint32_t allCatalogLangsInit() noexcept
     return m;
 }
 inline constexpr std::uint32_t kAllCatalogLangs = allCatalogLangsInit();  // every language --lint-select= can ever apply to
+// The languages whose return type the naming lens cannot read yet (no returnTypeFromSignature arm): naming-predicate and
+// naming-setter judge a KNOWN return type only, so there they are reported inert, not as a measured zero.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+inline constexpr std::uint32_t kReturnTypeUnreadLangs = langBit( Lang::Zig ) | langBit( Lang::SystemVerilog );
+#else
+inline constexpr std::uint32_t kReturnTypeUnreadLangs = langBit( Lang::Zig );
+#endif
 
 struct LintCatalogRow
 {
@@ -160,9 +176,9 @@ inline constexpr std::array<LintCatalogRow, 39> kLintCatalog = { {
     // they read, unreadMask names Zig on the <zero_rules> row (ran_unread_for_lang=) beside their ran= zero.
     { "naming-predicate", "info", "naming",
       "an is/has/can/should/was-prefixed name whose KNOWN return type is not bool-like [LAPD A2]",
-      kAllCatalogLangs & ~langBit( Lang::Zig ), "v0.2.2", langBit( Lang::Zig ) },
+      kAllCatalogLangs & ~kReturnTypeUnreadLangs, "v0.2.2", kReturnTypeUnreadLangs },
     { "naming-setter", "info", "naming", "a set-prefixed name whose KNOWN return type is not void-like [LAPD A3]",
-      kAllCatalogLangs & ~langBit( Lang::Zig ), "v0.2.2", langBit( Lang::Zig ) },
+      kAllCatalogLangs & ~kReturnTypeUnreadLangs, "v0.2.2", kReturnTypeUnreadLangs },
     { "naming-confusable", "info", "naming",
       "a co-visible pair within edit distance <=2, reordered tokens, or a bare/digit-suffixed twin [Namesake]",
       kAllCatalogLangs, "v0.2.2" },

@@ -388,7 +388,11 @@ grep -q 'data-module-card' "$PAGE" && ok "(M2) control: the data-module-card ATT
 # ── (N) every langTag value has a swatch — DERIVED from model.h's own switch ─────────────────────────
 #     langColor had 9 keys and the static legend 8, against langTag's 19 tags: eleven languages fell
 #     through to an unlabelled #999 that the legend never explained.
-awk '/^inline (constexpr )?const char\* langTag\(/,/^}/' "$ROOT/src/model.h" \
+#     model.h is read as BIN was compiled (test/lib/optgrammar.py): an optional grammar's tag (`sv`) sits under
+#     #ifdef RIPWIRE_HAVE_*, and a binary built without it has neither the tag nor its swatch.
+python3 -I "$ROOT/test/lib/optgrammar.py" source "$BIN" "$ROOT/src/model.h" > "$TMP/model.active.h" \
+    || no "(N1) could not read src/model.h as $BIN was compiled (test/lib/optgrammar.py)"
+awk '/^inline (constexpr )?const char\* langTag\(/,/^}/' "$TMP/model.active.h" \
     | grep -oE 'return "[a-z]+";' | grep -oE '"[a-z]+"' | tr -d '"' | sort -u > "$TMP/tags.txt"
 NTAGS="$( grep -c . "$TMP/tags.txt" )"
 if [ "$NTAGS" -lt 15 ]; then

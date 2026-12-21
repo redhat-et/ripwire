@@ -820,7 +820,11 @@ inline constexpr char kHelpHead[] =
         "ripwire — the \"ripgrep of AI context\": parse a codebase, rank symbols by Personalized PageRank,\n"
         "stream a deterministic minified XML map to stdout. Zero runtime deps. Languages: C++, C, ObjC/ObjC++,\n"
         "Metal (MSL, .metal — C++ grammar), CUDA (.cu/.cuh — tree-sitter-cuda, <<<>>> launches are call edges),\n"
-        "Python, TypeScript (.ts/.tsx/.mts/.cts; .astro frontmatter), JavaScript, Java, Ruby, PHP (.php/.phtml), Lua, Elixir (.ex/.exs), Dart (.dart), Kotlin (.kt), Clojure (.clj/.cljs/.cljc/.bb), Smali (.smali), Zig (.zig), Bash, Go, Rust, Swift, C#,\n"
+        "Python, TypeScript (.ts/.tsx/.mts/.cts; .astro frontmatter), JavaScript, Java, Ruby, PHP (.php/.phtml), Lua, Elixir (.ex/.exs), Dart (.dart), Kotlin (.kt), Clojure (.clj/.cljs/.cljc/.bb), Smali (.smali), Zig (.zig), "
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+        "SystemVerilog/Verilog (.sv/.svh/.v/.vh — optional grammar, compiled in), "
+#endif
+        "Bash, Go, Rust, Swift, C#,\n"
         "GDScript (.gd — Godot; .tscn/.tres/.gdshader are NOT indexed);\n"
         "JSON, TOML, YAML (config keys); Protocol Buffers (.proto — message/enum/oneof/service/rpc/enum value definitions, no call edges);\n"
         "Markdown (.md/.markdown — headings are section symbols with spans).\n\n"
@@ -6666,10 +6670,12 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
             // pagebudget= (SIZE-PAGE, forpagebudgetswitch.h) names whether a --for page 1 is cut to its page budget in THIS environment.
             // classbudget= (CLASS-BUDGET, forpagebudgetswitch.h) names whether page 1 is capped by its question's class in THIS environment.
-            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, classbudget={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
+            // grammars+= (lang.h kOptionalGrammarsVersionToken) names the opt-in grammars this binary compiled in, and is absent from
+            // a default build's line.
+            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, classbudget={}{}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
                         kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
                         rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(), rw::pagebudget::defaultClassBudgetName(),
-                        rw::actline::defaultActName(),
+                        rw::kOptionalGrammarsVersionToken, rw::actline::defaultActName(),
                         rw::rowlines::defaultRowsName(), kRipwireGitStamp );
             std::exit( 0 );
         }
