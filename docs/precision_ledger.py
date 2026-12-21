@@ -68,7 +68,7 @@ POLICY = {
                      'after': lambda lang, facts: facts['loop'].get(lang, 'off')},
     'defect-shape': dict({f: 'minor' for f in ('utf8-cut', 'dedup-first', 'vacuous-assert', 'unchecked-status',
                                                 'unhandled-arm', 'zero-evidence', 'count-drift', 'borrowed-verdict',
-                                                'silent-cap', 'npos-stored')},
+                                                'silent-cap', 'npos-stored', 'status-unread')},
                          **{'format-arity': lambda lang, facts: 'gate-unproven' if lang in ('cpp', 'c', 'py') else 'minor',
                             'npos-wrap': lambda lang, facts: 'gate-unproven' if lang in ('cpp', 'c') else 'minor',
                             'unsigned-wrap': lambda lang, facts: 'gate-unproven' if lang in ('cpp', 'c') else 'minor'}),
