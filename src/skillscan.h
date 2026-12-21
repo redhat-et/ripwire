@@ -2531,6 +2531,21 @@ inline void appendVariableReads( std::string_view line, std::vector<std::string_
         {
             reads.push_back( line.substr( start, end - start ) );
         }
+        // PowerShell `$env:NAME` reads NAME, not `env`
+        const auto lower = []( char c ) noexcept { return char( std::tolower( static_cast<unsigned char>( c ) ) ); };
+        if( line[at] == '$' && end - start == 3 && end < line.size() && line[end] == ':' && lower( line[start] ) == 'e'
+            && lower( line[start + 1] ) == 'n' && lower( line[start + 2] ) == 'v' )
+        {
+            std::size_t e = end + 1;
+            while( e < line.size() && namesplit::isIdentChar( line[e] ) )
+            {
+                ++e;
+            }
+            if( e > end + 1 )
+            {
+                reads.push_back( line.substr( end + 1, e - end - 1 ) );
+            }
+        }
     }
 }
 
@@ -2558,7 +2573,7 @@ inline void appendCommandWords( std::string_view line, std::vector<std::string_v
 
 // #1010 adversarial review: the names a document READS a config key through — a variable reference anywhere
 // (`curl -T $F …` after ```ini `F=~/.ssh/id_rsa`), or the bare name on a fenced line outside a config fence
-// (`sed -n 's/^private_key_file = //p' ansible.cfg`). Sorted (svLess) for binary search; views into `lines`.
+// (`sed -n 's/^private_key_file = //p' ansible.cfg`). Sorted and unique (svLess); views into `lines`.
 inline std::vector<std::string_view> collectConfigKeyReads( const std::vector<std::string>& lines, int bodyStart )
 {
     std::vector<std::string_view> reads;
@@ -2591,9 +2606,18 @@ inline void withholdReadConfigAssignments( std::vector<SkillFinding>& findings, 
         return;
     }
     const std::vector<std::string_view> reads = collectConfigKeyReads( lines, bodyStart );
+    // cmd.exe (%f%) and PowerShell ($env:f) names are case-insensitive, so a read matches its key in any case. A POSIX `$f` that
+    // matches an `F=` key only by case keeps the row CRITICAL too: that is the pre-#1010 grade, the safe side.
+    const auto isRead = [ &reads ]( std::string_view key ) noexcept
+    {
+        const auto sameFold = []( char a, char b ) noexcept
+        { return std::tolower( static_cast<unsigned char>( a ) ) == std::tolower( static_cast<unsigned char>( b ) ); };
+        return std::any_of( reads.begin(), reads.end(), [ key, sameFold ]( std::string_view r ) noexcept
+                            { return r.size() == key.size() && std::equal( r.begin(), r.end(), key.begin(), sameFold ); } );
+    };
     for( SkillFinding& f : findings )
     {
-        if( downgraded( f ) && sortutil::binarySearch( reads.begin(), reads.end(), configAssignmentKey( lines[std::size_t( f.line - 1 )] ), sortutil::svLess ) )
+        if( downgraded( f ) && isRead( configAssignmentKey( lines[std::size_t( f.line - 1 )] ) ) )
         {
             f.sev = SkillSeverity::Critical;
             f.why = nullptr;
