@@ -1,0 +1,13 @@
+[project]
+name = "monorepo"
+version = "0.1.0"
+
+[tool.uv.workspace]
+members = [
+    "apps/*",   # the services
+    "libs/*",
+]
+exclude = ["libs/legacy"]
+
+[tool.uv.sources]
+shared = { workspace = true }
