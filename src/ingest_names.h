@@ -1894,7 +1894,7 @@ inline std::string zigEnclosingScopeOf( TSNode nameNode, std::string_view src )
         {
             return {};
         }
-        return std::string( nodeTextOf( nm, src ) );
+        return bareIdentifierKey( QuotedIdentifier::ZigAt, nodeTextOf( nm, src ) );   // keyed as the container's definition is (defNameFromCapture)
     }
     return {};
 }
