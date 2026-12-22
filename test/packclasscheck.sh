@@ -20,6 +20,8 @@
 #   (D) tight-size arm: the name-class answer is at most 85 % of the OFF answer's bytes on this fixture (its whole tail fits; DEV: ~42 %), and an explicit
 #       other --token-budget (12000: the escape hatch the class legend names) is the full bundle again (no class=name, no fold=);
 #       an explicit --token-budget=16000 IS the default (forsoftbudgetcheck P2; 6000 before 2026-12-21): byte-identical to no budget
+#       outside the root's est_tokens=, which is within one token (a compact reprice of two full dialects that differ by design;
+#       see the arm)
 #   (E) the classes that keep the full bundle: two names, a long question, a path question, --json (ON == OFF byte for byte)
 #   (F) the off switch: RIPWIRE_PACK_CLASS=0 prints no fold=, no class=, and the head past 12 rows
 #   (W) every XML answer above is well-formed (the class's legend and ledger clauses ride comments: no "--")
@@ -128,8 +130,34 @@ print('C', 'ok' if cls and same_c and tf_on == tf_off and ' sym="' not in tl_on 
       cls, same_c, tf_on == tf_off, ptr, 'p_only defined' if ponly_defined else 'p_only= printed but undefined in the legend')
 # (D)
 print('D-premise', len(noff.encode()))
-print('D', 'ok' if len(non.encode()) <= 0.85 * len(noff.encode()) and 'class=name' not in rd('name_tb.xml') and ' fold="' not in rd('name_tb.xml')
-      and rd('name_def.xml') == non else 'bad', len(non.encode()), len(noff.encode()))
+# each sub-check is named when it fails, so a red (D) says WHICH of its three contracts broke (a bare "bad" sent a CI red on #1086
+# back to a guess); the twin's first differing byte is printed with its context
+d_why = []
+if len(non.encode()) > 0.85 * len(noff.encode()):
+    d_why.append('size: name class %d B > 85%% of OFF %d B' % (len(non.encode()), len(noff.encode())))
+ntb = rd('name_tb.xml')
+if 'class=name' in ntb or ' fold="' in ntb:
+    d_why.append('escape hatch: --token-budget=12000 still carries%s%s' % (' class=name' if 'class=name' in ntb else '', ' fold=' if ' fold="' in ntb else ''))
+# THE TWIN IS IDENTICAL BUT FOR ONE PRICE. An explicit budget is a SOFT target and the default a HARD one, so their FULL dialects
+# differ by design (the legend's last sentence, 162 vs 126 B). The compact answer prints neither sentence, but its root est_tokens=
+# is repriced from the full dialect by subtraction (compactlegend.h compactRepricedTokens: floor of the removed bytes at the
+# quantised rate), so the same delivered bytes can carry prices one apart, depending only on the total length (here, the temp
+# path in root=). That is not new with the 16000 default: the 6000 binary splits the same way on 3 of 10 path lengths (measured
+# 2026-12-21; #1086's macOS CI path landed on an edge, Linux's and this machine's did not). So the arm asserts what holds on every
+# path: byte for byte outside the root's est_tokens=, and that price within one token.
+EST = re.compile(r'( est_tokens=")(\d+)(")')
+ndef = rd('name_def.xml')
+e_def, e_on = EST.search(ndef), EST.search(non)
+mdef, mon = EST.sub(r'\1N\3', ndef, count=1), EST.sub(r'\1N\3', non, count=1)
+if not e_def or not e_on:
+    d_why.append('explicit default: a root est_tokens= is missing (explicit %s, default %s)' % (bool(e_def), bool(e_on)))
+elif mdef != mon:
+    k = next((i for i, (a, b) in enumerate(zip(mdef, mon)) if a != b), min(len(mdef), len(mon)))
+    d_why.append('explicit default: --token-budget=16000 != no budget outside est_tokens= (%d vs %d B; first difference at byte %d: %r vs %r)'
+                 % (len(ndef), len(non), k, mdef[max(0, k - 60):k + 60], mon[max(0, k - 60):k + 60]))
+elif abs(int(e_def.group(2)) - int(e_on.group(2))) > 1:
+    d_why.append('explicit default: est_tokens %s vs %s, more than the one-token reprice rounding' % (e_def.group(2), e_on.group(2)))
+print('D', 'bad' if d_why else 'ok', len(non.encode()), len(noff.encode()), ' | '.join(d_why))
 # (E)
 neg = [('two', rd('two_on.xml')), ('long', rd('long_on.xml')), ('path', rd('path_on.xml'))]
 # the compact legend's comment also names class=name (it says what a name-class row omits), so a bare substring is not the class:
@@ -162,7 +190,7 @@ for arm in A B C D E F W; do
             A) ok "(A) the head folds past 12 rows: fold= counts them, next= is the --for call, no file the full head names is lost" ;;
             B) ok "(B) equivalence twin: 12 rows = OFF first 12; conceptual tail = OFF rows + more; full-bundle class = OFF outside <sigs>" ;;
             C) ok "(C) name class: class=name, bodies/callers/tests as OFF, the same tail files p= only, every head file named" ;;
-            D) ok "(D) tight size: name class <= 85 % of OFF bytes; --token-budget=12000 is the full bundle; an explicit 16000 is the default" ;;
+            D) ok "(D) tight size: name class <= 85 % of OFF bytes; --token-budget=12000 is the full bundle; an explicit 16000 is the default (est_tokens= within one)" ;;
             E) ok "(E) two names / long / path questions keep the full bundle; --json ON == OFF" ;;
             F) ok "(F) RIPWIRE_PACK_CLASS=0: no fold=, no class=, the head past 12 rows" ;;
             W) ok "(W) every XML answer is well-formed" ;;
