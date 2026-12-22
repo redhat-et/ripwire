@@ -23,7 +23,7 @@ under the new version's heading.
 
 **ripwire 0.7.3 is about finding the code a task needs: one learned `--for` ranking for every language, a way to follow a fix from one confirmed site, and two more languages.** `--for` ranks with one first-pass table trained over all languages (for `--for` tasks of 200 or more characters, such as an issue; shorter questions rank as in 0.7.2), and a learned second stage, now on by default, re-picks the head of an issue-sized answer by the task's words in function bodies and by its first line. On 349 held-out Multi-SWE-bench instances in seven languages, against main before the change, function top-1 rose 7.81 points (repository-clustered 95 % CI +1.61 to +14.68) and function top-10 6.25 points (+2.09 to +10.15); file top-10 did not move, and JavaScript function top-1 fell 6.25 points. `--given` puts the functions that change with a confirmed site next to it. Zig is indexed in the default build, and SystemVerilog/Verilog in a build configured with `-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON`. The numbers below are per answer or per run, and each says whether its set is held out. No session-level measurement and no release-against-release timing table was run for 0.7.3, and the README's comparison tables were measured on 0.7.1.
 
-Eighteen pull requests merged on main since 0.7.2 (#1050 to #1084). Three of them are landing trains (#1052, #1057, #1084), four each carry one community pull request (#1063, #1066, #1068, #1070), and four are the ranking and context rounds (#1071 to #1074). Nineteen community pull requests are in this release; the thanks below name them. What a user sees (each entry below states its own measurement and its floors):
+Nineteen pull requests merged on main since 0.7.2 (#1050 to #1086). Three of them are landing trains (#1052, #1057, #1084), four each carry one community pull request (#1063, #1066, #1068, #1070), four are the ranking and context rounds (#1071 to #1074), and one raises the `--pack-task` default budget (#1086). Nineteen community pull requests are in this release; the thanks below name them. What a user sees (each entry below states its own measurement and its floors):
 
 - **`--for` ranking.**
   - The first pass is one table trained over all languages; the earlier Python-trained table is `RIPWIRE_LTR_MODEL`. Stage 2 is on by default for a routed task of 200 characters or more and reads 31 columns, among them `title_cover`, the task's first line against each row's name and qualifier (`RIPWIRE_STAGE2=0` turns it off). Held out, Multi-SWE-bench (349 instances; C, C++, Go, Java, JavaScript, Rust, TypeScript; paired against main before the change): function top-1 +7.81 [+1.61, +14.68], top-5 +5.00 [+1.69, +8.31], top-10 +6.25 [+2.09, +10.15], file top-10 0.00. Function top-10 rose in all seven languages; JavaScript function top-1 fell 6.25 points. LocBench 560 was tuned on and is not held out: function top-10 +2.68 [+0.67, +4.74], strict file top-10 −1.25. Wall-clock speed is unchanged.
@@ -34,7 +34,8 @@ Eighteen pull requests merged on main since 0.7.2 (#1050 to #1084). Three of the
   - `--for=TASK --given=SYM` puts the site first and reranks the rows after it. On 742 LocBench tune issues, not held out, every remaining gold function is in the top 10 for 52.9 % of queries instead of 39.0 %.
   - `--pack-task --given` serves the next body instead of the site's (691 dev-B issues, held out and read once: a remaining gold function's full body in 34.8 % of queries instead of 24.4 %). `--situ --task=GOAL` and `--edit-check=SYM --task=GOAL` list the functions likely to change too after an edit (590 held-out dev-B issues: 63.2 % strict complete@10 against 48.0 % for `--for` alone). The help, the MCP instructions and the skills say to use `--given` once a site is confirmed.
 - **The context an agent reads.**
-  - `--pack-task` and MCP `explore` serve more of the key's file when 3 or more of the top 5 candidates sit in it (`RIPWIRE_PACK_FILE_VIEW=0` turns it off). On 114 dev-set tasks, not held out, at a 16,000-token budget every gold function was served whole for 19.3 % of tasks instead of 10.5 %, for +3.5 % tokens; at the default 6,000 the view fired on 7 tasks and moved 7.9 % to 8.8 %.
+  - `--pack-task` and MCP `explore` serve more of the key's file when 3 or more of the top 5 candidates sit in it (`RIPWIRE_PACK_FILE_VIEW=0` turns it off). On 114 dev-set tasks, not held out, at a 16,000-token budget every gold function was served whole for 19.3 % of tasks instead of 10.5 %, for +3.5 % tokens; at 6,000, the default before #1086, the view fired on 7 tasks and moved 7.9 % to 8.8 %.
+  - `--pack-task` and MCP `explore`/`pack_task` default to a 16,000-token budget instead of 6,000 (#1086). On 121 dev-A tasks, not held out, every gold function was served whole for 18.2 % of tasks instead of 8.3 % (+9.9 [+5.0, +15.7]; 12 won, 0 lost), at about 12.7K estimated tokens per call instead of 4.5K. `--for` output is byte-identical, and `--partition` keeps 6,000 per agent.
   - On the MCP ref posture a body is sent once per session: a body already served whole becomes a one-line repeat note (121 three-call `pack_task` sessions: 1.7-1.8 % fewer bytes, the same gold bodies; `RIPWIRE_MCP_BODY_DEDUP=0` turns it off).
   - `--for=@FILE` and `--for=-` read the task from a file or stdin. `--format=lines` prints one line per result for ten row verbs (median 0.54x the page's bytes on 30 pages; whether an agent then spends fewer session tokens is not measured).
 - **More of the code graph.**
@@ -451,7 +452,7 @@ start positions: a test of `find( c, a )` no longer clears `find( c, b ) + K` or
 
 When the key body is served whole and the key's file holds 3 or more of the top 5 candidates, the bundle keeps the key `<b>` as before and serves the rest of that file in `<fv>`: a whole file as verbatim `<v>` runs, otherwise whole-symbol runs with `<gap>` marking what was left out. A line-capped key (`capped="1"`) still gets its view. Every other candidate keeps its `<bn>` pointer row. `RIPWIRE_PACK_FILE_VIEW=0` turns it off. `--for` page 1 is unchanged.
 
-Measured on the 114-task dev-A set (not held out); strict terminality means every gold function's whole definition served verbatim. At a 16,000-token budget: 10.5 % → 19.3 % (+8.77 points [+4.39, +14.04]), gold functions complete 25 → 55 of 373, mean estimated tokens 12,478 → 12,909. At 6,000, the shared default: 7.9 % → 8.8 % (+0.88 [+0.00, +2.63]); the view fired on 7 of 114 tasks.
+Measured on the 114-task dev-A set (not held out); strict terminality means every gold function's whole definition served verbatim. At a 16,000-token budget: 10.5 % → 19.3 % (+8.77 points [+4.39, +14.04]), gold functions complete 25 → 55 of 373, mean estimated tokens 12,478 → 12,909. At 6,000, the shared default before #1086: 7.9 % → 8.8 % (+0.88 [+0.00, +2.63]); the view fired on 7 of 114 tasks.
 
 ### Added — `--pack-task=TASK --given=SYM`: the one-call bundle once a site of the change is confirmed (MCP `explore`: `given`)
 
@@ -479,6 +480,18 @@ remaining 1.4% / 2.6% is that. The bundle's size is unchanged (median estimated 
 
 Without `--given` every bundle is byte-identical: 70 CLI answers were compared against the previous build. MCP `explore` and
 `for` answers differ only in the legend dictionary's version (`dictv=`), which moves with the new `given_sites=` reading.
+
+### Changed — `--pack-task` and MCP `explore`/`pack_task` default to a 16,000-token budget (was 6,000)
+
+Orienting a new thread now gets a 16K-token bundle by default: at 6K the key body used most of the
+budget, so the whole-file view rarely fired and few gold functions arrived complete. On dev-A (121 mined
+tasks, a selection split, not held out), strict one-call completeness, meaning every gold function's whole
+definition served verbatim, rose from 8.3% to 18.2% (+9.9 pts, bootstrap 95% CI [+5.0, +15.7]; 12 tasks
+won, 0 lost). The cost is about 12.7K est_tokens per call instead of 4.5K. An explicit `--token-budget`
+still wins, and an explicit `--token-budget=16000` now serves the default's sections (an explicit 6000 is
+an ordinary explicit budget). The root still discloses the default as `budget_tokens="16000"`. Two things
+do not change. `--for`'s anchor-body allowance stays at its 6K-bundle price, so `--for` output is
+byte-identical. `--partition`'s per-agent default stays at 6,000.
 
 ### Fixed — `--pack-task`, MCP `explore` and `pack_task` say when the learned rerank or stage 2 reordered their ranking
 
