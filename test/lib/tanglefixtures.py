@@ -353,6 +353,9 @@ def write_swift(d):
     fixture("steerscopein", inner, "flag", close="    }\n")
     fixture("steerlet", flag + "    do {\n        let seen = flag\n", "seen", close="    }\n")
     fixture("steerfor", flag + "    for seen in [flag] {\n", "seen", close="    }\n")
+    closure = "    let check = { (seen: Bool) in\n"
+    fixture("steerparam", flag + closure, "seen", close="    }\n    check(flag)\n")
+    fixture("steerafter", flag + closure + "        print(seen)\n    }\n    check(flag)\n", "seen")
     fixture("steertyped", "    var seen: Bool = flag\n" + loop, "seen")
     fixture("steercount", "    var n = 0\n    n += 1\n", "n == 1")
     write(d, "accept.swift", "func accept(seen: Bool) -> Bool { seen }\n")

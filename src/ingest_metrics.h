@@ -1049,8 +1049,26 @@ inline bool steer_swiftPrimitive( TSNode pattern, std::string_view src )
     return tangle_isPrimLiteral( t ) || kindIs( t, "line_string_literal" );
 }
 
-inline void steer_swiftBindings( CcAccum& acc, TSNode n, Lang lang, std::string_view src, bool loop )
+inline bool steer_swiftDeclaration( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
 {
+    if( kindIs( t, "lambda_parameter" ) )
+    {
+        // A closure parameter lives in the signature, outside the body's statements list.
+        for( TSNode p = parentOf( n ); !ts_node_is_null( p ); p = parentOf( p ) )
+        {
+            if( kindIs( ts_node_type( p ), "lambda_literal" ) )
+            {
+                steer_declare( acc, firstChildOfType( n, "simple_identifier" ), false, src, ts_node_end_byte( p ) );
+                break;
+            }
+        }
+        return true;
+    }
+    const bool loop = kindIs( t, "for_statement" );
+    if( !loop && !kindIs( t, "property_declaration" ) )
+    {
+        return false;
+    }
     const TSNode binding = firstChildOfType( n, "value_binding_pattern" );
     const bool   isVar   = !loop && !ts_node_is_null( binding ) && nodeTextOf( binding, src ) == "var";
     const std::uint32_t scopeEnd = loop ? ts_node_end_byte( n ) : steer_scopeEndOf( n, lang );
@@ -1065,6 +1083,7 @@ inline void steer_swiftBindings( CcAccum& acc, TSNode n, Lang lang, std::string_
         const TSNode name = firstChildOfType( pattern, "simple_identifier" );
         steer_declare( acc, name, isVar && steer_swiftPrimitive( pattern, src ), src, scopeEnd );
     }
+    return true;
 }
 
 // Kotlin: `var seen = false`, `var n: Int = 0` (#873). The name is the variable_declaration's simple_identifier, its written type
@@ -1202,10 +1221,9 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
         steer_luaDeclaration( acc, n, lang, src );
         return true;
     }
-    if( shape == SteerDecl::Swift && ( kindIs( t, "property_declaration" ) || kindIs( t, "for_statement" ) ) )
+    if( shape == SteerDecl::Swift )
     {
-        steer_swiftBindings( acc, n, lang, src, kindIs( t, "for_statement" ) );
-        return true;
+        return steer_swiftDeclaration( acc, n, t, lang, src );
     }
     if( shape == SteerDecl::Kotlin && kindIs( t, "property_declaration" ) )
     {
