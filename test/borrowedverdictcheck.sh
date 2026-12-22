@@ -121,10 +121,11 @@ bv_none(){   # LABEL PATH WHY — no defect-shape row of ANY facet anchored in P
     no "$1: false positive in $2 ($3): $row"
     return 1
 }
-# The absence of THIS facet's row only, for the one negative where ANOTHER facet fires by design: n_reverse's
+# The absence of THIS facet's row only, for the negatives where ANOTHER facet fires by design: n_reverse's
 # `cmd && no "…" || ok "…"` is the suite's usual absence spelling and is exactly the vacuous-assert shape (an
-# absence grep off a capture whose run status nothing reads), so a row there is a sibling facet doing its job,
-# not a false positive of this one. Everywhere else the stronger any-facet absence is what is asserted.
+# absence grep off a capture whose run status nothing reads), and n_orno / n_if / n_wrapped judge a PRESENCE arm
+# (`grep -q …`) off such a capture, which is the status-unread shape, so a row there is a sibling facet doing its
+# job, not a false positive of this one. Everywhere else the stronger any-facet absence is what is asserted.
 bv_none_facet(){  # LABEL PATH WHY
     if [ "$QD_OK" != 1 ]; then
         no "$1: cannot read an absence in $2 off a failed run"
@@ -264,9 +265,9 @@ bv_has "§1 other reporter names (report_pass/report_fail)" "test/p_names.sh"
 bv_has "§1 G2's planted line, verbatim" "test/p_g2.sh"
 
 # §2 + §3 — every negative carries its mutation twin
-bv_pair n_orno    p_bare "no PASS reporter in the chain: the FAIL arm reads the assertion's own status"
-bv_pair n_if      p_bare "the if/else form: neither reporter's status reaches the other"
-bv_pair n_wrapped p_bare "the WRAPPED spelling G2 counts and deliberately does not flag"
+bv_pair n_orno    p_bare "no PASS reporter in the chain: the FAIL arm reads the assertion's own status" facet-only
+bv_pair n_if      p_bare "the if/else form: neither reporter's status reaches the other" facet-only
+bv_pair n_wrapped p_bare "the WRAPPED spelling G2 counts and deliberately does not flag" facet-only
 bv_pair n_heredoc p_bare "the chain is a heredoc BODY, which is data"
 bv_pair n_passonly p_bare "\`&& ok\` with no \`|| no\`: nothing borrows the verdict"
 bv_pair n_reverse p_bare "reverse polarity (\`&& no … || ok …\`): the FAIL arm runs first" facet-only

@@ -3143,7 +3143,8 @@ inline HashMap<std::string, std::uint32_t> buildElixirModuleIndex( const IngestR
 //     A constant is then indexed to the SORTED set of files that give it a body. One file — the common
 //     case, 2628 of 2633 constants on a 3532-file Rails app. Several — a genuine reopening (a monkey patch,
 //     a decorator, a core_ext) — and a reference edges to EVERY one of them: change any and the constant
-//     changes, which is what --deps measures. That is MULTIPLICITY (every answer is right), deliberately
+//     changes, which is what --deps measures. Except from a file that is ITSELF a definer: it depends on its
+//     own definition, never on another reopening (the dependency graph only; the call narrow keeps all). That is MULTIPLICITY (every answer is right), deliberately
 //     distinct from the specifier AMBIGUITY every other Step-A degrades on (`require "shared"` answered by
 //     two files: exactly one is right and this tool cannot tell which). Only the latter resolves to nothing.
 //   * REFERENCES. A written constant `Name::Sub` at a site whose lexical nesting is [A, A::B] is looked
@@ -3389,6 +3390,21 @@ inline std::pair<std::uint32_t, std::uint32_t> resolveRubyConstant( const RubyCo
     }
     memo.emplace( std::move( key ), result );
     return result;
+}
+
+// COUPLING-NARROW-A (fix round 1): the definer run (resolveRubyConstant's (offset, count) into ix.files) a symbolic Ruby
+// directive edges to — EMPTY when the file naming the constant is itself one of its definers. Such a file depends on its own
+// definition, so the DEPENDENCY graph draws no edge to the constant's other definers: two engines that each reopen Rake::Task
+// and subclass it are not coupled through it. The call narrow (forCallNarrow) keeps every definer: a bare call inside such a
+// class may land on a method another reopening defines.
+inline std::pair<std::uint32_t, std::uint32_t> rubyDefinersToEdge( const RubyConstantIndex&                                         ix,
+                                                                   HashMap<std::string, std::pair<std::uint32_t, std::uint32_t>>& memo,
+                                                                   const Include& inc, bool forCallNarrow )
+{
+    const auto [ off, cnt ] = resolveRubyConstant( ix, memo, inc.fileId, inc.byte, inc.target );
+    const auto definers     = std::span<const std::uint32_t>( ix.files ).subspan( off, cnt );
+    const bool ownConstant  = !forCallNarrow && rw::sortutil::binarySearch( definers.begin(), definers.end(), inc.fileId );
+    return ownConstant ? std::pair<std::uint32_t, std::uint32_t>{ 0u, 0u } : std::pair{ off, cnt };
 }
 
 // ─── Ruby base SCOPING (test/rubyinheritcheck.sh floor (c)) ────────────────────────────────────────────────
@@ -6301,8 +6317,9 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
                 continue;   // a dependency, not import evidence — see the parameter note above
             }
             // A Ruby constant: index + lexical rule, and an edge to EVERY definer (multiplicity — see the
-            // RubyConstantIndex note). Self-includes are dropped exactly as on the path branch below.
-            const auto [ off, cnt ] = resolveRubyConstant( rubyConsts, rubyMemo, inc.fileId, inc.byte, inc.target );
+            // RubyConstantIndex note), none from a definer itself (rubyDefinersToEdge). Self-includes are dropped
+            // exactly as on the path branch below.
+            const auto [ off, cnt ] = rubyDefinersToEdge( rubyConsts, rubyMemo, inc, forCallNarrow );
             for( std::uint32_t k = 0; k < cnt; ++k )
             {
                 const std::uint32_t to = rubyConsts.files[ off + k ];

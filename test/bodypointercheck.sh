@@ -11,7 +11,10 @@
 #         body_form="pointer" and the form's legend clause is there exactly once (the inline twin has neither); a page with no <b> is
 #         byte-identical to its inline twin
 #   (B3)  each pointer replaces its body: the pointer rows stand where the twin's <b> and <skip> rows stood, in order, with the twin's
-#         p= and n=; every pointer into a code file has e= (ER1 prints none for a doc or config file); the source lines l..e of p= ARE
+#         p= and n= (a doc unit, t="doc" in a doc file, has no n= on its twin: its pointer's n="" with next= ending ":<l>:" is that
+#         same empty name); every pointer into a code file has e= (ER1 prints none for a doc or config file, nor for an extent_suspect= body
+#         whose extent is unknown: src/forbodyptr.h prints no e= rather than guess, and that pointer's l= stays or moves up from the
+#         twin's l= and its next= serves the twin's own line); the source lines l..e of p= ARE
 #         the twin's body (first line compared without its indent, the form packBodies serves; the last may end before its line does),
 #         and a twin skip row's l= stays or moves up to its declaration's first line
 #   (B4)  NO REFILL: with every <b>/<skip> row and the root's est_tokens=/body_form= taken out, and the clause (and the question subject's
@@ -28,8 +31,9 @@
 #   (B12) est_tokens= re-priced: below the twin's, as the bytes are
 #   (B14) CAPPED DEFAULT (int-071 round 3; the arms above read the uncapped pages): every body the uncapped inline twin of FOLD and
 #         KEY serves is on page 1 or behind a pointer row with next= (test/lib/honestcut.py)
-#   (B13) MUTATION NEGATIVE CONTROLS: B3's check FAILS on a pointer whose e= is moved one line; B4's FAILS against the inline page 1 at
-#         14000 B (a page with more rows: a refill); B2's detector FAILS on a pointer page with one body put back
+#   (B13) MUTATION NEGATIVE CONTROLS: B3's check FAILS on a pointer whose e= is moved one line, on a code-file pointer with no e=
+#         whose twin is not extent_suspect, and on a pointer whose n= is blanked while its twin has a name; B4's FAILS against the
+#         inline page 1 at 14000 B (a page with more rows: a refill); B2's detector FAILS on a pointer page with one body put back
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -157,15 +161,16 @@ def src_lines(p, l, e, root=None):
 def matches(ptr, twin, root=None):
     """the pointer's l..e are the body text of its twin row (a skip twin: same l=)"""
     a = ptr[3]
-    # an unnamed row (a doc row) is unnamed either way: the inline <b> leaves n= out, the pointer row spells n=""
-    if twin[3].get(b"p") != a.get(b"p") or (twin[3].get(b"n") or b"") != (a.get(b"n") or b"") or not a.get(b"l"): return False
-    if not a.get(b"e"):
-        # e= absent only where ER1 prints none: not a code file, or an extent_suspect twin (src/callerrange.h: no end is printed
-        # where the extent is not known); l= may still only move up to the declaration. Sampled from 2026-12-19 when #1072's
-        # test/clonerobustfix shifted every-6th onto test/extentfix (head.c makePoint, extent_suspect="head") and test/forcompletefix.
-        if twin[3].get(b"extent_suspect"):
-            return int(a[b"l"]) <= int(twin[3].get(b"l", b"0"))
-        return a[b"p"].rsplit(b".", 1)[-1].lower() in DOC_EXT
+    tn, pn = twin[3].get(b"n"), a.get(b"n")
+    # a doc unit (t="doc") has no name: its twin carries no n= and its pointer n="", next= ending ":<l>:" (the empty name)
+    unnamed_doc = (tn is None and pn == b"" and twin[3].get(b"t") == b"doc" and a.get(b"p", b"").rsplit(b".", 1)[-1].lower() in DOC_EXT
+                   and a.get(b"next", b"").endswith(b":" + twin[3].get(b"l", b"") + b":"))
+    if twin[3].get(b"p") != a.get(b"p") or (tn != pn and not unnamed_doc) or not a.get(b"l"): return False
+    if not a.get(b"e"):   # e= absent only where ER1 prints none: not a code file, or an extent it cannot know (never a guess)
+        if a[b"p"].rsplit(b".", 1)[-1].lower() in DOC_EXT: return True
+        tl = twin[3].get(b"l", b"")
+        return (bool(twin[3].get(b"extent_suspect")) and tl.isdigit() and int(a[b"l"]) <= int(tl)
+                and a.get(b"next", b"").endswith(b":" + tl + b":" + a.get(b"n", b"")))
     l, e = int(a[b"l"]), int(a[b"e"])
     if twin[2] == b"skip": return l <= int(twin[3].get(b"l", b"0")) and e >= int(twin[3].get(b"l", b"0"))   # l= may move up to the declaration
     got = src_lines(a[b"p"], l, e, root)
@@ -222,8 +227,9 @@ for k in ("fold", "key", "whole", "p9000"):
     say(b3(ptr[k], inl[k]), "(B3) %s: %d pointer rows, each in its twin row's place with its p= n=, e= on every one, l..e the body it replaced" % (k, len(rows(ptr[k]))))
 tree_ok = [k for k in tree_pt if b3(rd("t%d.pt" % k), rd("t%d.in" % k), rd("t%d.root" % k).decode().strip()) or (not rows(rd("t%d.in" % k)) and rd("t%d.pt" % k) == rd("t%d.in" % k))]
 say(len(tree_ok) == len(tree_pt) and sum(1 for k in tree_pt if bodies(rd("t%d.in" % k))) >= 3,
-    "(B3) fixture trees: %d of %d hold the rule (a tree with no body is byte-identical); %d had bodies inline"
-    % (len(tree_ok), len(tree_pt), sum(1 for k in tree_pt if bodies(rd("t%d.in" % k)))))
+    "(B3) fixture trees: %d of %d hold the rule (a tree with no body is byte-identical); %d had bodies inline%s"
+    % (len(tree_ok), len(tree_pt), sum(1 for k in tree_pt if bodies(rd("t%d.in" % k))),
+       "".join("; FAILS: " + os.path.relpath(rd("t%d.root" % k).decode().strip()) for k in tree_pt if k not in tree_ok)))
 # (B4) READ-NARROW-A (src/forreadnarrow.h) writes a sigs pointer's l= e= on the FINISHED page while it stays under its ceiling, and a
 # pointer-form page is smaller than its inline twin, so it can take ranges the twin had no room for. Both forms are read in elements
 # (test/rowlines.py decode) and without those ranges; (B4r) checks no pointer carries two different ranges. A refilled page still
@@ -247,6 +253,13 @@ say(all(est(ptr[k]) is not None and est(inl[k]) is not None and est(ptr[k]) < es
 m = re.search(rb'(<skip [^>]*? e=")(\d+)(")', ptr["fold"])
 moved = ptr["fold"][:m.start(2)] + str(int(m.group(2)) + 1).encode() + ptr["fold"][m.end(2):] if m else b""
 say(bool(moved) and not b3(moved, inl["fold"]), "(B13) [negative control] B3 fails on a pointer whose e= is moved one line")
+m = re.search(rb'(<skip [^>]*?) e="\d+"', ptr["fold"])
+no_e = ptr["fold"][:m.start()] + m.group(1) + ptr["fold"][m.end():] if m else b""
+say(bool(no_e) and b"extent_suspect" not in inl["fold"] and not b3(no_e, inl["fold"]),
+    "(B13) [negative control] B3 fails on a code-file pointer with no e= whose twin is not extent_suspect")
+m = re.search(rb'(<skip [^>]*? n=")([^"]+)(")', ptr["fold"])
+no_n = ptr["fold"][:m.start(2)] + ptr["fold"][m.end(2):] if m else b""
+say(bool(no_n) and not b3(no_n, inl["fold"]), "(B13) [negative control] B3 fails on a pointer whose n= is blanked while its twin has a name")
 say(rd("fold14000.in") != inl["fold"] and skel4(ptr["fold"]) != skel4(rd("fold14000.in")), "(B13) [negative control] B4 fails against the 14000 B inline page 1 (a refilled page)")
 fb = fold_b[0] if fold_b else None
 put_back = ptr["fold"].replace(b"</ctx>", inl["fold"][fb[0]:fb[1]] + b"</ctx>", 1) if fb else b""

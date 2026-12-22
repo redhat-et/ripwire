@@ -30,6 +30,7 @@
 #include "lexindex.h"          // B0.1/B0.2: shared subtoken state machine + per-def lexical statistics builder
 #include "aliasdef.h"         // INDEX-ALIAS-CONST: the one alias reader (C++ alias forms; a TS arm is carded, TS-CONST-DEFS)
 #include "langfacts.h"        // langFacts(l): the per-language facts the ingest sections read instead of a Lang:: compare
+#include "tanglelang.h"      // tangleLang(l): the tangle walk's per-language node kinds (ingest_metrics.h)
 #include "didyoumean.h"        // octocode F3: boundedEditDistance/nearestNameByEditDistance — the ONE near-miss
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "memstats.h" // M0 MEM-STATS: the RIPWIRE_STATS footprint reading at the model at rest
@@ -41,6 +42,7 @@
 #include "macroreparse.h"      // member-macro re-parse: the scanner, the offset-preserving blank, the adoption rule
 #include "classheadmacro.h"    // class-head macro blank: `class LIB_API Name {` — the export macro the grammar misreads as the name
 #include "rustusebounds.h"     // its Rust layer: precise-capturing use<..> bounds blanked for the same re-parse
+#include "metalmask.h"         // its Metal layer: MSL stage/address-space qualifiers masked for the same re-parse
 #include "regexguard.h"        // #match?/#not-match?: the screen, the compile and the guarded match (ingest_astquery.h)
 #include "infra/stackthreads.h"   // kCallerStackBytesFloor — #match? bounds a captured node's text the same way skillscan.h/--arch do (F-B4)
 
@@ -92,8 +94,9 @@ namespace fs = std::filesystem;
 //    TMPDIR=$(mktemp -d) ./build_probe/ripwire <corpus> >/dev/null      # TMPDIR forces a cold parse
 namespace fuseprobe
 {
-enum PassId : int { kInc = 0, kFfi = 1, kRoutes = 2, kRustImpls = 3, kBinds = 4, kUses = 5, kPassCount = 6 };
-inline const char* const kPassName[] = { "captureIncludes", "captureFfi", "captureRoutes", "captureRustImpls", "captureBindings", "captureUses" };
+// Rust's `impl … for` visitor (captureRustImpls) left the stream in slice 4d (#489): queries/rust/tags.scm reads it now.
+enum PassId : int { kInc = 0, kFfi = 1, kRoutes = 2, kBinds = 3, kUses = 4, kPassCount = 5 };
+inline const char* const kPassName[] = { "captureIncludes", "captureFfi", "captureRoutes", "captureBindings", "captureUses" };
 static_assert( std::size( kPassName ) == kPassCount, "kPassName is indexed by PassId — one name per pass" );
 
 inline thread_local std::uint64_t tlNodes[ kPassCount ] = {};   // visitor calls, this thread, cumulative

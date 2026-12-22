@@ -3,7 +3,8 @@
 ; not calls; they'd inflate edges without modeling call flow — calls drive edges, not declarations);
 ; (2) H4 W3 adds the `::`-path / turbofish call patterns below (upstream has neither, so
 ; upstream loses the dominant Rust call form too; RUST-TURBOFISH completes the turbofish set); (3) H4 W3 moves the @definition.method capture
-; from the `declaration_list` wrapper onto the `function_item` — see the note at that pattern.
+; from the `declaration_list` wrapper onto the `function_item` — see the note at that pattern; (4) slice 4d (#489) reads
+; `impl Trait for Type` as a @reference.base capture (the trait implementations pattern below).
 
 ; ADT definitions
 
@@ -47,6 +48,22 @@
 ; trait definitions
 (trait_item
     name: (type_identifier) @name) @definition.interface
+
+; trait implementations (family 4, slice 4d, #489) — a ripwire addition, same divergence discipline as the header notes.
+; `impl Trait for Type { … }` makes Type an implementor of Trait. The impl is a SIBLING of the type's own definition, not
+; a child of it, so the class-def path cannot see it: the base-relations consumer reads it here instead (ingest_sidecap.h
+; specialReferenceFate, the @reference.base arm -> ingest_relations.h emitCapturedRustImplBase -> emitBaseRef). @name is
+; the trait as written (its final segment is the base name; a qualified path is kept as memberPath), and @implementor is
+; the implementing type (its final segment rides the reference's qualifier, because the impl lives outside the type's
+; span). The @implementor capture is named outside the reference./definition./import. families on purpose (roleOf would
+; otherwise take it for the match's role node); its presence is what selects the sibling-impl reading, so the consumer
+; spends no Lang:: test. Both fields are required, so an inherent `impl Type { … }` never matches. UNANCHORED: an impl in
+; a `mod`, a function body or a block is read the same; one a macro writes is not (a macro_rules! body is a token tree),
+; and one inside a macro invocation's arguments is re-read only for its calls (ingest_rustmacroargs.h isRelationRow).
+; Known gap kept from the walk this replaced: `impl Trait for &Type` records `&Type`, which names no type (test/chacheck.sh).
+(impl_item
+    trait: (_) @name
+    type: (_) @implementor) @reference.base
 
 ; module definitions
 (mod_item

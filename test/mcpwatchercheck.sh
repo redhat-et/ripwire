@@ -6,7 +6,7 @@
 # one fd per dir and no cap, fd exhaustion past RLIMIT_NOFILE makes this the COMMON case past a few
 # hundred dirs.
 #
-# Two scenarios, both on a long-lived --mcp server over a FIFO (mcpstalecheck/mcpreloadcheck pattern):
+# Three scenarios (A, B, C below), all on a long-lived --mcp server over a FIFO (mcpstalecheck/mcpreloadcheck pattern):
 #
 #   A (deterministic pre-fix reproducer) — one UNOPENABLE dir (mode 0333: no read → ::open fails, but
 #     w+x → files can still be created inside). Pre-fix: healthy stayed true, the unregistered dir
@@ -19,6 +19,11 @@
 #     the always-sweep path and a new file in an existing dir must be detected. (Which specific dirs
 #     lose their fds is iteration-order-dependent, so only Scenario A is a deterministic PRE-fix
 #     reproducer; this scenario pins the POST-fix behavior against regressions.)
+#
+#   C (watch-list == crawl list) — a write into captures/, which the crawl prunes, must not rebuild the index. The
+#     watcher's directory walk uses ingest.h isSkippedCrawlDir; its private copy of that table once omitted "captures",
+#     so it watched a dir the crawl never indexes (a needless rebuild, never a wrong answer). Observed through the
+#     RIPWIRE_MCP_TIMINGS rebuilt= line; the control is a write into src/ on the same server, which must rebuild.
 #
 # Usage:
 #   test/mcpwatchercheck.sh
@@ -154,6 +159,70 @@ esac
 
 exec 8>&-
 kill "$SRVB" 2>/dev/null; wait "$SRVB" 2>/dev/null
+
+# ═══════════════════════════════════════════════════════════════════════════════════════════════
+echo
+echo "=== Scenario C: a crawl-pruned dir (captures/) is NOT on the watch-list — a file added there rebuilds nothing ==="
+# ═══════════════════════════════════════════════════════════════════════════════════════════════
+# The watcher's directory walk (mcpindex.h collectDirMtimes) prunes with the crawl's own table (ingest.h
+# isSkippedCrawlDir, "one table, both walkers"). It once kept a private copy of that table that lacked "captures", so it
+# watched a directory the crawl never indexes: any write there moved a watched dir mtime and cost a needless rebuild.
+# That cannot make an answer wrong (the index is the same), so the observable is the server's own timing line
+# (RIPWIRE_MCP_TIMINGS, stderr): rebuilt=0 for the request after a captures/ write; RED on the pre-change binary (rebuilt=1).
+# The control is a write into src/ on the same server: it MUST rebuild and be found, or an unmoved rebuilt= proves nothing.
+WORKC="$TMP/workc"
+mkdir -p "$WORKC/src" "$WORKC/captures"
+printf 'def live_probe():\n    return 1\n'               >"$WORKC/src/live.py"
+printf 'def zzz_captured_before():\n    return 2\n'       >"$WORKC/captures/old.py"      # present at warm-up, never indexed
+
+FIFOC="$WORKC/in.fifo"; mkfifo "$FIFOC"
+RIPWIRE_MCP_TIMINGS=1 "$BIN" --mcp <"$FIFOC" >"$WORKC/out.txt" 2>"$WORKC/err.txt" &
+SRVC=$!
+exec 7>"$FIFOC"
+# the Nth `ripwire-timing` line is printed after request N's response, so wait for it to read THAT request's rebuilt=
+timing_rebuilt() {   # $1 = the 1-based find_symbol request ordinal
+    local i v
+    for i in $( seq 1 200 ); do
+        v="$( grep '^ripwire-timing verb=find_symbol ' "$WORKC/err.txt" 2>/dev/null | sed -n "${1}p" | sed -n 's/.* rebuilt=\([01]\) .*/\1/p' )"
+        [ -n "$v" ] && { printf '%s' "$v"; return 0; }
+        sleep 0.05
+    done
+    printf 'none'
+}
+reqc() { printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"find_symbol\",\"arguments\":{\"path\":\"$WORKC\",\"symbol\":\"$2\"}}}" >&7; }
+
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' >&7
+reqc 2 live_probe
+wait_for_id "$WORKC/out.txt" 2 || no "scenario C: server never answered the warm-up (id=2)"
+[ "$( timing_rebuilt 1 )" = "1" ] && ok "scenario C warm-up: the first request built the index (rebuilt=1)" \
+    || no "scenario C warm-up: no rebuilt=1 timing line — the instrument is blind (RIPWIRE_MCP_TIMINGS line missing?)"
+reqc 3 live_probe        # a settled second request: the baseline — a warm reuse, rebuilt=0
+wait_for_id "$WORKC/out.txt" 3 || no "scenario C: server never answered the settled request (id=3)"
+[ "$( timing_rebuilt 2 )" = "0" ] && ok "scenario C baseline: an untouched tree is a warm reuse (rebuilt=0)" \
+    || no "scenario C baseline: an untouched tree rebuilt (rebuilt=$( timing_rebuilt 2 )) — the arm below cannot discriminate"
+
+printf 'def zzz_captured_after():\n    return 3\n' >"$WORKC/captures/new.py"      # a write into the crawl-pruned dir
+reqc 4 zzz_captured_after
+wait_for_id "$WORKC/out.txt" 4 || no "scenario C: server never answered the post-captures-write request (id=4)"
+case "$( inner_for_id "$WORKC/out.txt" 4 )" in
+    __ERROR__*) ok "scenario C: a symbol under captures/ is not indexed (the crawl prunes it)";;
+    *)          no "scenario C: a captures/ symbol was found — the crawl no longer prunes captures/, the premise of this arm is gone";;
+esac
+[ "$( timing_rebuilt 3 )" = "0" ] && ok "scenario C: a write into captures/ cost no rebuild (rebuilt=0) — the watch-list omits what the crawl omits" \
+    || no "scenario C: a write into captures/ rebuilt the index (rebuilt=$( timing_rebuilt 3 )) — the watcher watches a dir the crawl never indexes"
+
+printf 'def zzz_src_after():\n    return 4\n' >"$WORKC/src/more.py"             # CONTROL: a write into a crawled dir
+reqc 5 zzz_src_after
+wait_for_id "$WORKC/out.txt" 5 || no "scenario C: server never answered the control request (id=5)"
+case "$( inner_for_id "$WORKC/out.txt" 5 )" in
+    __ERROR__*|"") no "scenario C control: a new file under src/ was NOT detected";;
+    *)             ok "scenario C control: a new file under src/ is detected";;
+esac
+[ "$( timing_rebuilt 4 )" = "1" ] && ok "scenario C control: that write rebuilt the index (rebuilt=1) — the rebuilt= reading above is live" \
+    || no "scenario C control: a src/ write did not rebuild (rebuilt=$( timing_rebuilt 4 ))"
+
+exec 7>&-
+kill "$SRVC" 2>/dev/null; wait "$SRVC" 2>/dev/null
 
 # ─── Summary ──────────────────────────────────────────────────────────────────────────────────────
 echo

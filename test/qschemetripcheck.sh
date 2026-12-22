@@ -34,6 +34,29 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-21, integration/train-073-final (the combined 0.7.3 train rebased onto main 8b38ad7c4, which holds #1075, #1073, #1074): RE-PINNED
+#   ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 438 -> 448 (rich 449) with one history entry
+#   per member in landing order (Zig #1079 440, Train E #1080 442, tangle lanes 0+1 444, #1078 446, community train 073c 448 for
+#   #1049); the members' own pins (Zig 4d3fd2a060…, Train E 3f64c9f373…, tangle ce3c541237…, #1078's, community 073c's) are
+#   superseded by this one, their log entries below kept as written. kQSnapCacheScheme 56 (#1036); kCacheVersion (65) unchanged. Hash d25062d4a4…9dbed0b7af.
+# 2026-12-20, fix/go-grouped-params-937 (#937, maintainer round on PR #1078, rebased onto main 0b2b0acc9): RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 438 -> 446 (rich 447; the landing number above main's 438; the
+#   PR's 438 before it) with their history comments; an EXTRACTION change (Go grouped parameters count
+#   names, not declarations: `a, b int` is params=2). kCacheVersion 65 (#1071, main) and kQSnapCacheScheme unchanged;
+#   no manifest function moved. Hash 202c6fd4a3…4e133d16.
+# 2026-12-18, lane/tangle-dispatch-data-073 (on integration/train-073e 0ac7b5a5e): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched
+#   text: kParserVer and kIngestParserVerMirror 442 -> 444 (rich 445) with their history comments: the tangle walk's steer
+#   condition fix (lane 0) and lane 1's switch / match arms and Lua statement clock. kCacheVersion (64) and kQSnapCacheScheme
+#   unchanged; no manifest function moved. Hash ce3c541237…3ceab6fed8d4.
+# 2026-12-18, integration/train-073e (on main e2f4614af): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 436 -> 442 (rich 443; 438-441 held by Verilog and ZIG-LEXICAL-BIND), ONE bump for rs-macro-items
+#   (the lane's 390, pin 5161a8ea76…), lostfix-gpu (390, pin 5161a8ea76…), go-receiver-params (396, pin c8603fc164…) and
+#   coupling-narrow-a (392, pin ebba8e51b6…); the members' own pins and log entries are folded into this one. kCacheVersion
+#   (64) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 3f64c9f373…dc13357b0de.
+# 2026-12-18, lane/zig-lexical-bind-073 (ZIG-LEXICAL-BIND, CR 4970999385 on #1070, rebased onto main e2f4614af): RE-PINNED ONCE with
+#   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 436 -> 440 (rich 441; above main's 436,
+#   438-439 held by Verilog) with their history comments; an EXTRACTION change (a Zig `@"name"` whose quotes are needless is keyed `name`).
+#   kCacheVersion (64) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 4d3fd2a060…277a52e38.
 # 2026-12-20, lane/verilog-step1-073 rebased onto main 0b2b0acc9 (#1072): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text:
 #   main's kParserVer and kIngestParserVerMirror 438 (#1072) with this branch's kBuildParserVer / kBuildParserVerMirror, now
 #   derived (kParserVer in a default build, kParserVer + kSvIdentityOffset = 55438 in an ON build). kCacheVersion 65 and
@@ -62,7 +85,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-17, lane/zig-1058-073 (#1058 @csy20, Zig STEP 1 for #166, rebased onto main 24e1fcbc8): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 408 -> 434 (rich 435; the PR's 400, a placeholder
 #   above main's 398 then) with their history comments; an EXTRACTION change (.zig files indexed via Lang::Zig,
-#   queries/zig/tags.scm, vendored tree-sitter-zig 6479aa13). kCacheVersion (64) and kQSnapCacheScheme unchanged;
+#   queries/zig/tags.scm, vendored tree-sitter-zig 6479aa13). kCacheVersion 65 (#1071, main) and kQSnapCacheScheme unchanged;
 #   no manifest function moved. Hash 2a76179baa…a97f8b428.
 # 2026-12-18, claude/lane3-quality-b-1218 (per-language clone keywords + the `\\` continuation, test/clonerobustcheck.sh): RE-PINNED
 #   ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 408 -> 410 (rich 411; a lane placeholder the
@@ -74,7 +97,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-16, lane/community-1060-073 (#1060 @thebrownhuman, Python class bases as @reference.base captures, on main 939ac80fb):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 398 -> 408 (rich 409; the PR's 390, a
 #   placeholder above the 400-406 held by #1049, #1033, Train E and swift-params; the landing renumbers) with their history comments.
-#   kCacheVersion (64) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 8f8c5e8787…c9897b14316.
+#   kCacheVersion 65 (#1071, main) and kQSnapCacheScheme unchanged; no manifest function moved. Hash 8f8c5e8787…c9897b14316.
 # 2026-12-16, noise tiers (src/fornoisetier.h; FileHealth::copyrightHolder): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text:
 #   kCacheVersion and kIngestCacheVersionMirror 64 -> 65 (the FILE record's eighth FileHealth u32, copyrightHolder). kParserVer
 #   and kQSnapCacheScheme unchanged; no manifest function moved. Hash 38cd344a08…b27b782.
@@ -86,7 +109,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-12, lane sprint073r3/exportmacro (class-head export-macro blank, src/classheadmacro.h; test/exportmacrocheck.sh):
 #   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 386 -> 388 (rich 389, a lane
 #   placeholder the landing renumbers) with their history comments; an EXTRACTION change (a `class LIB_API Name {` head is
-#   re-parsed with the macro blanked), mirrored in the same diff. kCacheVersion (64) and kQSnapCacheScheme unchanged; no
+#   re-parsed with the macro blanked), mirrored in the same diff. kCacheVersion 65 (#1071, main) and kQSnapCacheScheme unchanged; no
 #   manifest function moved. Hash 4a0e841e6f…a3384513.
 # 2026-12-10, integration/train-072c (assembled: lane/cr12-16 + lane/parked-ours + lane/npos-072 + lane/community-072c on
 #   5e4fb2283): RE-PIN CHECKED ONCE with UPDATE_GOLDEN=1 on the combined tip; the hash did not move (14c7a799aa…73475c68be,

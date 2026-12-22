@@ -256,5 +256,101 @@ IBRK="$( efrow indexBreak )"; EBRK="$( efrow enhancedBreak )"
     && [ "$( attr "$EBRK" nest )" = "$( attr "$IBRK" nest )" ] && [ "$( attr "$EBRK" ev )" = "$( attr "$IBRK" ev )" ] \
     && ok "enhanced-for: enhancedBreak matches indexBreak on cx, ccx, nest, ev" \
     || no "enhanced-for: enhancedBreak != indexBreak (indexBreak=$IBRK enhancedBreak=$EBRK)"
+# --- Go grouped parameters (issue 937) ---
+# Go neighbours share a type: `func Grouped(a, b int)` is TWO parameters in ONE parameter_declaration, and
+# countParams counted declarations, so params= read 1 (Mixed read 3 for 5, Mixed3 2 for 3). The count is the declaration's
+# name identifiers, at least one per declaration: Split (the same two parameters written apart) is the
+# control that already read 2, Unnamed (no names at all) and the variadics pin the at-least-one floor.
+GO="$TMP/goparams"; mkdir -p "$GO"
+printf 'module example.com/m\n\ngo 1.21\n' >"$GO/go.mod"
+cat >"$GO/lib.go" <<'EOF'
+package main
+
+func Grouped(a, b int) int { return a + b }
+func Split(a int, b int) int { return a + b }
+func Mixed(x, y, z string, n int, rest ...int) int { return n }
+func Mixed3(a, b int, c string) int { return a + b + len(c) }
+func Unnamed(int, string) int { return 0 }
+func Variadic(xs ...int) int { return len(xs) }
+func VariadicMixed(a int, xs ...int) int { return a + len(xs) }
+func GenericPlain[T any](a, b int) int { return a + b }
+func GenericConstrained[T interface{ M(a, b int) int }](x int) int { return x }
+func GenericGrouped[T interface{ M(a, b int) int }](x, y, z int) int { return x + y + z }
+type S struct{}
+func (s S) Method(a, b int) int { return a + b }
+func Blank(_, _ int, c int) int { return c }
+func FuncTyped(f func(a, b int) int, n int) int { return n }
+func IfaceTyped(v interface{ M(p, q int) }, n int) int { return n }
+func StructTyped(v struct{ x, y int }, n int) int { return n }
+func GenericMulti[T any, U any](a, b T, c U) int { return 0 }
+func Results(a, b int) (x, y int) { return }
+type Contract interface {
+	Both(a, b int) error
+	Pair(int, string)
+}
+func (s *S) PtrMethod(a, b int, c int) int { return c }
+func (S) AnonRecv(a, b int) int { return a + b }
+type G[U any] struct{}
+func (g G[U]) GenRecv(a, b U) {}
+EOF
+GOMAP="$( cd "$GO" && "$BIN" . --no-cache --metrics 2>/dev/null )"
+gorow(){ printf '%s' "$GOMAP" | sed 's/<s /\n<s /g' | grep -E "^<s t=\"(fn|method)\" n=\"$1\" " | head -1; }
+goparams(){ # name want
+    local line; line="$( gorow "$1" )"
+    if [ -n "$line" ] && printf '%s' "$line" | grep -q " params=\"$2\""; then ok "go-params: $1 params=$2"
+    else no "go-params: $1 expected params=$2 — got: ${line:-<no row>}"; fi
+}
+goparams Grouped 2; goparams Split 2; goparams Mixed 5; goparams Mixed3 3
+goparams Unnamed 2; goparams Variadic 1; goparams VariadicMixed 2
+# A generic constraint's method list is not the function's own: the pre-order search reached
+# M(a, b int) inside the type_parameter_list first and read GenericConstrained as params=2 for 1
+# (GenericGrouped as 2 for 3). GenericPlain is the control with no constraint list to trip on, and
+# Method pins the receiver policy: a Go method's receiver is no parameter (GO-RECEIVER-PARAMS, test/goreceiverparamscheck.sh), so
+# Method(a, b int) counts its two grouped names.
+goparams GenericPlain 2; goparams GenericConstrained 1; goparams GenericGrouped 3
+goparams Method 2
+# Parameter shapes whose inner lists must not leak into the count: a blank `_` is a name, a func / interface / struct typed
+# parameter is ONE parameter whatever its own list holds, a result list is not the parameter list, and an interface's
+# method (Both, Pair) is counted like any callable. GenericMulti groups across two type parameters.
+goparams Blank 3; goparams FuncTyped 2; goparams IfaceTyped 2; goparams StructTyped 2
+goparams GenericMulti 3; goparams Results 2; goparams Both 2; goparams Pair 2
+# Receiver forms: a Go method's receiver is no parameter (GO-RECEIVER-PARAMS), so a pointer, anonymous or generic receiver
+# leaves the method's own grouped names: PtrMethod 3 written, AnonRecv and GenRecv 2 written. These four rows (with Method
+# above) were #1078's RESIDUAL receiver-list pins (1 each) and are exactly the rows the receiver-params follow-up flips;
+# every other row here must not move.
+goparams PtrMethod 3; goparams AnonRecv 2; goparams GenRecv 2
+# The same pre-order trap in the other grammars spelling the container type_parameters: a TS constraint
+# holding a function type and a Rust Fn bound each read params=2 for 1 before the skip.
+GEN="$TMP/genparams"; mkdir -p "$GEN"
+cat >"$GEN/a.ts" <<'EOF'
+export function tsPick<T extends (a: number, b: number) => number>(x: number): number { return x; }
+export function tsPlain<T>(a: number, b: number): number { return a + b; }
+EOF
+cat >"$GEN/a.rs" <<'EOF'
+pub fn rs_pick<T: Fn(i32, i32) -> i32>(x: i32) -> i32 { x }
+pub fn rs_plain<T>(a: i32, b: i32) -> i32 { a + b }
+EOF
+GENMAP="$( cd "$GEN" && "$BIN" . --no-cache --metrics 2>/dev/null )"
+genparams(){ # name want
+    local line; line="$( printf '%s' "$GENMAP" | sed 's/<s /\n<s /g' | grep -E "^<s t=\"(fn|method)\" n=\"$1\" " | head -1 )"
+    if [ -n "$line" ] && printf '%s' "$line" | grep -q " params=\"$2\""; then ok "gen-params: $1 params=$2"
+    else no "gen-params: $1 expected params=$2 — got: ${line:-<no row>}"; fi
+}
+genparams tsPick 1; genparams tsPlain 2; genparams rs_pick 1; genparams rs_plain 2
+# Bound shapes beside them: a TS object-type bound holding a METHOD signature, two TS bounds each with a list, a Rust `where`
+# bound (after the list, so the list is found first anyway), two Rust bounds, and a Rust fn-pointer PARAMETER (its list is
+# the parameter's own type, one parameter) — none may leak into the callable's count.
+cat >>"$GEN/a.ts" <<'EOF'
+export function tsMeth<T extends { m(a: number, b: number): void }>(x: number): number { return x; }
+export function tsMulti<T extends (a: number) => void, U extends (b: number, c: number) => void>(x: number, y: number): number { return x; }
+EOF
+cat >>"$GEN/a.rs" <<'EOF'
+pub fn rs_where<T>(x: i32) -> i32 where T: Fn(i32, i32) -> i32 { x }
+pub fn rs_multi<T: Fn(i32), U: Fn(i32, i32)>(x: i32, y: i32) -> i32 { x }
+pub fn rs_fnptr(f: fn(i32, i32) -> i32, x: i32) -> i32 { x }
+EOF
+GENMAP="$( cd "$GEN" && "$BIN" . --no-cache --metrics 2>/dev/null )"
+genparams tsMeth 1; genparams tsMulti 2; genparams rs_where 1; genparams rs_multi 2; genparams rs_fnptr 2
+
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit "$fail"

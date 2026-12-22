@@ -431,7 +431,45 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 438;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 448;          // bump on any grammar/.scm/extraction change
+                                                      // 448 = 2026-12-20, community train 073c, the combined 0.7.3 train's ONE landing number (main's 438 -> 448;
+                                                      //   members in landing order: Zig 440, Train E 442, tangle 444, community 073c, #1078 446;
+                                                      //   rich file tag 449) for #1049 / #489 slice 4d, @pfalor (the PR's 400, a placeholder above the 398 of its day): Rust
+                                                      //   `impl Trait for Type` is read through a queries/rust/tags.scm @reference.base capture with @implementor
+                                                      //   (ingest_relations.h emitCapturedRustImplBase) instead of the side-stream visitor rustImplVisitNode, which is
+                                                      //   deleted. The inherit reference's fields are byte-identical; the extraction path moved, so the number does.
+                                                      //   The community train's other members change no extraction. kCacheVersion unchanged (65).
+                                                      // 446 = 2026-12-20, #937 (rich file tag 447; landing number above main's 438; the PR's 438, then
+                                                      //   436 before it, collided at rebases): Go grouped parameters count names, not declarations
+                                                      //   (`a, b int` is params=2), in countParams (src/ingest_metrics.h), whose lookup also skips a
+                                                      //   generic constraint's type-parameter list; --edit-check's Go cross-check counts names to
+                                                      //   match. kCacheVersion unchanged (65). Caches written by 438 hold the undercount.
+                                                      // 444 = 2026-12-18, lane/tangle-dispatch-data-073 (rich file tag 445; above Train E's 442/443), ONE
+                                                      //   bump for two cached-fact changes of the QD-TANGLE walk: (a) lane 0's steer condition fix (CodeRabbit
+                                                      //   on #1052; its placeholder 400 was never taken on this base): steer_readCondition keeps every pending
+                                                      //   node of a branch condition, so a flag tested ahead of 64 more `&&` / `and` operands, or passed first
+                                                      //   to a 65+ argument call, now steers; (b) lane 1 (TANGLE-DISPATCH-DATA): the tangle rows read switch /
+                                                      //   match / when / case arms in Python, Go, Kotlin, Swift, Dart, PHP `match`, GDScript, Ruby and Bash
+                                                      //   (deepDispatch, the block facts and cross move there) and Lua's statement clock counts each member of
+                                                      //   a block (steer= appears on Lua functions whose steps are bare calls). Pinned with kTangleLangRowsHash
+                                                      //   below. kCacheVersion unchanged (64).
+                                                      // 442 = 2026-12-18, integration/train-073e: ONE bump above main's 436 (#1068; rich file tag 443; 438/439 Verilog and
+                                                      //   440/441 ZIG-LEXICAL-BIND are held) for the extraction changes of four members that land together, each lane's
+                                                      //   placeholder folded here: (a) RS-MACRO-ITEMS (the lane's 390): a Rust macro invoked at item position with braces
+                                                      //   (`cfg_coop! { fn poll_proceed … }`) has its body read as items (src/ingest_rustmacroargs.h ITEMS); its fns, types,
+                                                      //   impls' methods and consts become definitions and the calls inside them get their caller (test/rustmacroitemscheck.sh).
+                                                      //   (b) LOSTFIX-GPU (the lane's 390): #1002 G6 a CUDA launch `k<<<cfg>>>( … )` inside a #define body is a call of `k`
+                                                      //   (ingest_relations.h macroLaunchConfigEnd); #1007 G2 a .h/.hpp/.hh/.hxx whose live code carries a CUDA marker parses
+                                                      //   under tree_sitter_cuda (ingest_crawl.h rerouteByContent); #1007 a Metal source's error-bearing first parse is re-parsed
+                                                      //   with MSL qualifiers masked, a .h only on Metal-only evidence (src/metalmask.h; test/cudacheck.sh, test/metalcheck.sh).
+                                                      //   (c) GO-RECEIVER-PARAMS (the lane's 396; #889's 356 ported): a Go method's params= no longer counts its receiver list
+                                                      //   (ingest_metrics.h countParams; test/goreceiverparamscheck.sh). (d) COUPLING-NARROW-A (the lane's 392): a TS/JS
+                                                      //   `import type … from` / `export type … from` statement is Include::isDeferred (ingest_importcap.h emitCapturedImport),
+                                                      //   so --quality-delta's new-cycle leaves a type-only edge out of its cycles (test/qdcycletypecheck.sh). kCacheVersion
+                                                      //   unchanged (64). Caches written by 436 hold none of the four.
+                                                      // 440 = 2026-12-18, ZIG-LEXICAL-BIND (CR 4970999385 on #1070; above main's 436, 438-439 held by Verilog;
+                                                      //   rich file tag 441): a Zig `@"name"` whose quotes are needless is keyed `name` at the definition
+                                                      //   and the reference (ingest_crawl.h bareIdentifierKey). kCacheVersion unchanged (64).
                                                       // 438 = 2026-12-19, #1072 quality-context-1219 merging #1071 (rich file tag 439): BOTH sides had taken 436 for different
                                                       //   extraction changes (lane3's clone key below, and #1031's doc reading from main), so the merge takes one number above both.
                                                       // 436 = 2026-12-18, lane3 quality-b (the lane's 410, renumbered above main's 434 Zig at the quality-context-1219 landing; rich file tag 437): the
@@ -454,7 +492,7 @@ constexpr std::uint32_t kParserVer    = 438;          // bump on any grammar/.sc
                                                       //   extraction changes that land together: (a) #1019 / #730, @shivam512262 (the PR's 373): a JS/TS/TSX `const f = function* () {}`
                                                       //   or `async function* () {}` under a variable declarator is a definition (`generator_function` in the three tags.scm
                                                       //   declarator alternations and ingest_relations.h kFnLiteralBinding.literals; test/genexprcheck.sh). (b) #1024 / #873,
-                                                      //   @thebrownhuman (the PR's 376, rich 377): the QD-TANGLE steering walk reads Kotlin (langfacts.h SteerDecl::Kotlin),
+                                                      //   @thebrownhuman (the PR's 376, rich 377): the QD-TANGLE steering walk reads Kotlin (tanglelang.h SteerDecl::Kotlin),
                                                       //   so a Kotlin function's steer= moves (test/steerkotlincheck.sh). kCacheVersion unchanged (64). Caches written by 388
                                                       //   hold neither.
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
@@ -2221,6 +2259,15 @@ static_assert( kParserVer < quality::kSvIdentityStride, "kParserVer reached the 
 inline constexpr std::uint32_t kBuildParserVer = kParserVer;
 #endif
 static_assert( quality::kBuildParserVerMirror == kBuildParserVer, "quality.h's kBuildParserVerMirror must equal kBuildParserVer" );
+// THE TANGLE ROWS, pinned beside kParserVer. A tanglelang.h row that lists a new kind (or changes a shape fact) changes steer,
+// deepDispatch, the block facts and cross for cached files of that language. kTangleLangRowsHash folds every row's kinds and
+// shape facts, so any such edit fails here until the pin moves — in the commit that bumps kParserVer. What this cannot see is
+// a change to the WALK that reads the rows (ingest_metrics.h): that needs its bump by hand, as every extraction change does.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+static_assert( kTangleLangRowsHash == 0x68a148af62ec6e70ull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );   // the default rows + the SystemVerilog row
+#else
+static_assert( kTangleLangRowsHash == 0x556cd6ef8d81266aull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );
+#endif
 
 // A1 (team-index artifact): architecture/ABI tag for the cache-blob header. The blob is NATIVE-ENDIAN —
 // ByteW/ByteR memcpy raw ints (see ByteW below), no portable varint/LE re-encoding — so it is only safely

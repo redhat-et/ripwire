@@ -2825,7 +2825,8 @@ inline constexpr std::string_view kExtentSuspectHdrLegend =
 // macro_blanked_files=, written only into a map that carries it (so a corpus with no re-parsed file keeps every byte).
 inline constexpr std::string_view kMacroBlankedHdrLegend =
     "<!-- hdr:macro_blanked_files=files-whose-symbols-come-from-a-RE-PARSE(their-first-parse-held-error-bytes;"
-    "semicolon-less-ALL-CAPS-member-macro-invocations-blanked-to-spaces,offsets-unchanged;adopted-only-with-strictly-fewer-error-bytes;"
+    "semicolon-less-ALL-CAPS-member-macro-invocations-blanked-to-spaces,or-in-a-Metal-source-its-stage/address-space-qualifiers-masked,"
+    "offsets-unchanged;adopted-only-with-strictly-fewer-error-bytes;"
     "the-skipped-verb-rows-each-with-macro_blanked=N;absent-if-0) -->";
 
 // The row attribute itself, on a std::string row (bundles). Absent when every check held.
@@ -4964,8 +4965,9 @@ inline bool pureFromSig( const std::string& sig, Lang lang = Lang::Cpp )
 // L2: the doc comment immediately above a definition — consecutive // /// //! //< lines, or a /* … */
 // (Doxygen /** */) block sitting directly above (only whitespace between). Flattened + capped. "" if none.
 // Lexical back-scan over the already-read source — no AST, no cache change. Human intent is the highest-
-// signal context per token (the whole reason for L2).
-inline std::string docCommentBefore( const std::string& src, std::size_t defStart )
+// signal context per token (the whole reason for L2). maxBytes/maxLines: the cap; docCommentBefore below is every
+// answer's 200 B over at most 12 lines, and --graph-query doc() passes no cap, since it matches the whole comment.
+inline std::string docCommentText( const std::string& src, std::size_t defStart, std::size_t maxBytes, int maxLines )
 {
     if( defStart == 0 || defStart > src.size() )
     {
@@ -5018,7 +5020,7 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
 
     std::vector<std::string_view> rev;                                        // comment lines, bottom-up
     std::size_t cur = lineStart;
-    for( int guard = 0; cur > 0 && guard < 12; ++guard )
+    for( int guard = 0; cur > 0 && guard < maxLines; ++guard )
     {
         const std::size_t le = cur - 1;                                       // the '\n' ending the line above
         std::size_t ls = le;
@@ -5068,12 +5070,12 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
             doc += ' ';
         }
         doc += std::string( piece );
-        if( doc.size() >= 200 )
+        if( doc.size() >= maxBytes )
         {
             // never cut mid-codepoint (G4): back off any UTF-8 continuation bytes at the cap, same rule
             // as the packSource budget cut. (The decorative trailing-strip below happens to eat partial
             // sequences too — its alnum test is ASCII-only — but make the guarantee explicit here.)
-            std::size_t cut = 200;
+            std::size_t cut = maxBytes;
             while( cut > 0 && ( static_cast<unsigned char>( doc[cut] ) & 0xC0 ) == 0x80 )
             {
                 --cut;
@@ -5096,6 +5098,12 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
     return doc.substr( b0, b1 - b0 );
 }
 
+// The comment as every answer shows it: flattened, capped at 200 bytes over at most 12 lines.
+inline std::string docCommentBefore( const std::string& src, std::size_t defStart )
+{
+    return docCommentText( src, defStart, 200, 12 );
+}
+
 // #1031: the doc comment of a definition, read past the attribute and decorator lines between it and the definition (Rust
 // `/// doc` above `#[derive( .. )]`, TypeScript `/** doc */` above `@Component({ .. })` over several lines). The comment
 // directly above wins; else the comment above the run of attributes (decoratorrun.h, in the language's docAttributeForm). Every
@@ -5103,6 +5111,8 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
 // `scanCut` is true when no doc was found because the attribute scan hit its limit (decoratorrun.h DecoratorRun::cut): the
 // doc may exist above the run, so a caller that counts "no doc" must count this apart and disclose it.
 // It is the DISCLOSE sink of that cut: every surface that prints a doc reads it here and says so (docs_dropped=, the hover).
+// symbolDocReadVia takes the comment reader: every answer's is docCommentBefore (200 B over 12 lines); --graph-query doc()
+// (symboldoc.h) passes an uncapped docCommentText, since it matches the whole comment.
 struct SymbolDocRead
 {
     std::string text;
@@ -5118,9 +5128,9 @@ struct SymbolDocRead
     }
 };
 
-inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
+inline SymbolDocRead symbolDocReadVia( const std::string& src, const Symbol& s, std::string ( *commentAt )( const std::string&, std::size_t ) )
 {
-    SymbolDocRead read{ docCommentBefore( src, s.sigStartByte ) };
+    SymbolDocRead read{ commentAt( src, s.sigStartByte ) };
     if( read.text.empty() )
     {
         const DecoratorRun run = decoratorRunVia( src, s.sigStartByte, docAttributeForm( s.lang ), LineStartScan{ src } );
@@ -5130,7 +5140,7 @@ inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
         const bool        commentAbove = run.top > 0 && decoratorrun::startsComment( lintdetail::trim( std::string_view( src ).substr( above, run.top - 1 - above ) ) );
         if( !run.cut && commentAbove && run.top < lineStartAt( src, s.sigStartByte ) )
         {
-            read.text = docCommentBefore( src, run.top );
+            read.text = commentAt( src, run.top );
         }
         if( read.text.empty() && run.cut )
         {
@@ -5138,6 +5148,11 @@ inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
         }
     }
     return read;
+}
+
+inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
+{
+    return symbolDocReadVia( src, s, &docCommentBefore );
 }
 
 // --compress (P2-B): strip block comments /* … */ and line comments // … from a body string, while

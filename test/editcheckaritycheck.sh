@@ -273,6 +273,20 @@ func Sum(a, b int) int {
 func Join(a string) string {
 	return a
 }
+
+type S struct{}
+
+func (S) M(a, b int) int {
+	return a + b
+}
+
+func Pick[T interface{ M(a, b int) int }](v T) int {
+	return v.M(1, 2)
+}
+
+func (s S) Mul(a, b int) int {
+	return a * b
+}
 EOF
 cat >"$G/use.go" <<'EOF'
 package main
@@ -288,16 +302,46 @@ func guseJoin() string {
 func guseGet(t *T) int {
 	return t.Get("a")
 }
+
+func gusePick() int {
+	return Pick(S{})
+}
+
+func guseMul(s S) int {
+	return s.Mul(1, 2)
+}
 EOF
 printf 'package a\n\nfunc Dup(x int) int {\n\treturn x\n}\n' >"$G/a/a.go"; printf 'package b\n\nfunc Dup(x, y int) int {\n\treturn x + y\n}\n' >"$G/b/b.go"
 commit "$G"
 python3 - "$G/lib.go" <<'EOF'
 import sys; p=sys.argv[1]; s=open(p).read()
 s=s.replace("func Sum(a, b int) int","func Sum(a, b, c int) int").replace("func Join(a string) string","func Join(a string, rest ...string) string")
-s=s.replace("func (t *T) Get(k string) int","func (t *T) Get(k string, d int) int"); open(p,"w").write(s)
+s=s.replace("func (t *T) Get(k string) int","func (t *T) Get(k string, d int) int")
+s=s.replace("func Pick[T interface{ M(a, b int) int }](v T) int","func Pick[T interface{ M(a, b int) int }](v T, x int) int")
+s=s.replace("func (s S) Mul(a, b int) int","func (s S) Mul(a, b, c int) int"); open(p,"w").write(s)
 EOF
 expect "Go R (grouped a, b int)" "$G" "lib.go:Sum" "guseSum" "" base-misses
+# #937: the indexed count counts NAMES, so Sum(a, b int) -> Sum(a, b, c int) reads params_was=2 params_now=3
+# (counting declarations read 1 -> 1, and the arity cross-check had to count declarations to match it).
+out="$( ec "$BIN" "$G" "lib.go:Sum" )"
+if [ "$( attr "$out" params_was )" = 2 ] && [ "$( attr "$out" params_now )" = 3 ]; then ok "Go R (#937): grouped params_was=2 params_now=3"
+else no "Go R (#937): params_was='$( attr "$out" params_was )' params_now='$( attr "$out" params_now )', want 2 and 3"; fi
 expect "Go R (method)" "$G" "lib.go:Get" "guseGet" "" base-misses
+# #937 review: Pick's constraint declares M(a, b int), and the indexed count read THAT list (params=2)
+# instead of Pick's own (v T). Adding x must read params_was=1 params_now=2 and flag the stale caller.
+expect "Go R (#937 generic constraint)" "$G" "lib.go:Pick" "gusePick" "" base-misses
+out="$( ec "$BIN" "$G" "lib.go:Pick" )"
+if [ "$( attr "$out" params_was )" = 1 ] && [ "$( attr "$out" params_now )" = 2 ]; then ok "Go R (#937 generic): params_was=1 params_now=2"
+else no "Go R (#937 generic): params_was='$( attr "$out" params_was )' params_now='$( attr "$out" params_now )', want 1 and 2"; fi
+# A grouped METHOD: adding `c` to Mul(a, b int) flags the stale two-argument caller, because the arity reader holds the real
+# parameter list. The indexed count of a Go method is its parameter list (the receiver is no parameter, GO-RECEIVER-PARAMS), so
+# the contract reads status="contract-change" with params_was=2 params_now=3: the expectation #1078 pinned as RESIDUAL
+# (status="unchanged" on the receiver list's 1) and named as the one a receiver-params follow-up flips; the caller flag stays.
+expect "Go R (grouped method)" "$G" "lib.go:Mul" "guseMul" ""
+out="$( ec "$BIN" "$G" "lib.go:Mul" )"
+if [ "$( attr "$out" status )" = contract-change ] && [ "$( attr "$out" params_was )" = 2 ] && [ "$( attr "$out" params_now )" = 3 ]; then
+    ok "Go R (grouped method): status=contract-change params_was=2 params_now=3 (the receiver is no parameter)"
+else no "Go R (grouped method): status='$( attr "$out" status )' params_was='$( attr "$out" params_was )' params_now='$( attr "$out" params_now )', want contract-change 2 3"; fi
 expect "Go D (variadic tail)" "$G" "lib.go:Join" "" "guseJoin"
 out="$( ec "$BIN" "$G" Sum )"
 if [ "$( rc )" = 0 ] && has "$( flagged "$out" )" guseSum; then ok "Go B: bare --edit-check=Sum answers and flags"; else no "Go B: bare Sum rc=$( rc ) flagged '$( flagged "$out" )'"; fi

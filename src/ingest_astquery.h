@@ -972,7 +972,7 @@ struct AstQueryWalk
 };
 
 inline void astQueryOneFile( const AstQueryWalk& walk, std::size_t fileId, TSParser* parser, TSQueryCursor* cur, std::string& readBuf,
-                             std::vector<std::vector<AstMatch>>& fileRows )
+                             MemberMacroReparse& metalWork, std::vector<std::vector<AstMatch>>& fileRows )
 {
     // #157: stay consistent with ingest's own refusal — a file the nesting guard refused
     // before ingest ever extracted a fact from it must not be handed to THIS parse either,
@@ -1003,13 +1003,7 @@ inline void astQueryOneFile( const AstQueryWalk& walk, std::size_t fileId, TSPar
     {
         return;   // L7: no group's literal occurs in this file, so no group can match in it
     }
-    if( ext == ".h" && looksObjC( readBuf ) )
-    {
-        if( const LangEntry* objcLe = lookupLang( ".m" ) )
-        {
-            le = objcLe;
-        }
-    }
+    le = rerouteByContent( le, readBuf );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
 
     if( le->grammar == nullptr )
     {
@@ -1052,6 +1046,7 @@ inline void astQueryOneFile( const AstQueryWalk& walk, std::size_t fileId, TSPar
     {
         return;
     }
+    adoptMetalMaskReparse( parser, *le, bytes, tree, metalWork );   // a Metal source: the tree the index kept (src/metalmask.h)
     const TSNode root = ts_tree_root_node( tree );
     const std::vector<std::uint32_t> nlOffsets = buildNewlineOffsets( bytes );   // one pass, then binary-search per capture
 
@@ -1104,14 +1099,17 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
     // a statement about the QUERY and not about the corpus, and is therefore still decided over the full
     // table.
     // The `.h` remap is deliberately conservative: whether a header is ObjC is a fact about its BYTES,
-    // read per file inside the walk, so any `.h` at all admits the ObjC grammar here.
+    // read per file inside the walk, so any `.h` at all admits the ObjC grammar here — and, for the same
+    // reason, any C++-spelled header admits the CUDA grammar (G2: rerouteByContent's CUDA sniff).
     std::vector<const TSLanguage*> presentGrammars;
     {
         bool anyCHeader = false;
+        bool anyCudaSniffHeader = false;
         for( std::size_t fileId = 0; fileId < ing.files.size(); ++fileId )
         {
             const std::string ext = lowerExtensionOf( diskPath( ing, std::uint32_t( fileId ) ) );
             anyCHeader = anyCHeader || ext == ".h";
+            anyCudaSniffHeader = anyCudaSniffHeader || isCudaSniffHeaderExt( ext );
             const LangEntry* le = lookupLangOfCrawledFile( ext );
             if( le == nullptr || le->grammar == nullptr )
             {
@@ -1123,11 +1121,13 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
                 presentGrammars.push_back( g );
             }
         }
-        const LangEntry* objcLe = anyCHeader ? lookupLang( ".m" ) : nullptr;
-        if( objcLe != nullptr && objcLe->grammar != nullptr
-            && std::find( presentGrammars.begin(), presentGrammars.end(), objcLe->grammar() ) == presentGrammars.end() )
+        for( const LangEntry* sniffLe : { anyCHeader ? lookupLang( ".m" ) : nullptr, anyCudaSniffHeader ? lookupLang( ".cuh" ) : nullptr } )
         {
-            presentGrammars.push_back( objcLe->grammar() );
+            if( sniffLe != nullptr && sniffLe->grammar != nullptr
+                && std::find( presentGrammars.begin(), presentGrammars.end(), sniffLe->grammar() ) == presentGrammars.end() )
+            {
+                presentGrammars.push_back( sniffLe->grammar() );
+            }
         }
     }
 
@@ -1316,6 +1316,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
             {
                 return;
             }
+            MemberMacroReparse metalWork;   // per-worker scratch for the Metal layer's re-parse
             TSQueryCursor* cur = ts_query_cursor_new();
             std::string    readBuf;   // worker-local scratch, reused across files unless the read is retained below
             for( ;; )
@@ -1337,7 +1338,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
                 const std::size_t fileId = walkOrder[slot];
                 try
                 {
-                    astQueryOneFile( walk, fileId, pg.p, cur, readBuf, tHits[t] );
+                    astQueryOneFile( walk, fileId, pg.p, cur, readBuf, metalWork, tHits[t] );
                 }
                 catch( ... ) { /* per-file degrade — never abort the pass */ }
             }
@@ -1938,13 +1939,7 @@ SpanTierBatch spanTiersOfFiles( std::span<const std::string> diskPaths, bool use
                 {
                     continue;
                 }
-                if( ext == ".h" && looksObjC( bytes ) )
-                {
-                    if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                    {
-                        le = objcLe;   // the SAME reroute the crawl and the AST walk both apply
-                    }
-                }
+                le = rerouteByContent( le, bytes );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
                 const TSLanguage* g = le->grammar();
                 if( g == nullptr || !ts_parser_set_language( pg.p, g ) || !grammarAbiOk( g ) )
                 {
@@ -2197,9 +2192,9 @@ TangleDetailFacts tangleDetailOf( std::string_view fileBytes, std::string_view p
 {
     TangleDetailFacts out;
     const LangEntry* le = lookupLang( lowerExtensionOf( path ) );
-    if( le != nullptr && le->grammar != nullptr && lowerExtensionOf( path ) == ".h" && looksObjC( fileBytes ) )
+    if( le != nullptr && le->grammar != nullptr )
     {
-        le = lookupLang( ".m" );   // the SAME reroute the crawl applies
+        le = rerouteByContent( le, fileBytes );   // the SAME reroute the crawl applies
     }
     if( le == nullptr || le->grammar == nullptr || startByte >= endByte || endByte > fileBytes.size() )
     {
@@ -2251,10 +2246,19 @@ struct BlobDefsSlot
     }
 };
 
+// One blob worker's re-parse scratch: the member-macro re-parse's, and the Rust macro re-read's (ingest_rustmacroargs.h).
+struct BlobMacroWork
+{
+    MemberMacroReparse member;
+    MacroArgScratch    args;
+};
+
 // The worker's non-markdown extraction over one blob, in its order: the .astro frontmatter restriction, the parse, the
-// member-macro re-parse when the first parse holds errors, the `#if 0` ranges, the definitions-only tags pass. False when
-// the slot is already final (a template-only .astro, or a degrade it discloses).
-inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, TSParser* parser, TSQueryCursor* cursor, MemberMacroReparse& macroWork,
+// member-macro re-parse when the first parse holds errors, the `#if 0` ranges, the definitions-only tags pass, and for a
+// language with `name!` macros the full tags pass and the macro re-read the worker runs (RS-MACRO-ITEMS: a Rust item written in
+// an item-position macro body is a definition on HEAD, so it is one in every ref's blob). False when the slot is already final
+// (a template-only .astro, or a degrade it discloses).
+inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, TSParser* parser, TSQueryCursor* cursor, BlobMacroWork& macroWork,
                                    std::vector<RawDef>& defs, BlobDefinitions& slot, std::string_view fileStem, TagsCapture mode )
 {
     IncludedRangeGuard     rangeGuard;
@@ -2277,7 +2281,7 @@ inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, 
     }
     if( ts_node_has_error( ts_tree_root_node( tree.get() ) ) )   // a clean parse has no error bytes: the re-parse never adopts
     {
-        (void)measureHealthAdoptingMemberMacroReparse( parser, le.lang, bytes, tree, macroWork );   // may adopt it, as the worker does
+        (void)measureHealthAdoptingMemberMacroReparse( parser, le, bytes, tree, macroWork.member );   // may adopt it, as the worker does
     }
     const TSNode                        root   = ts_tree_root_node( tree.get() );
     const std::vector<PreprocDeadRange> ppDead = preprocDeadRangesFor( le, root, bytes );
@@ -2285,7 +2289,12 @@ inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, 
     std::vector<RawBind>                binds;
     std::vector<Include>                incs;
     ExtractShortfall                    shortfall;
-    captureTagsFacts( cursor, le, 0, bytes, root, defs, refs, binds, incs, ppDead, shortfall, mode, fileStem );
+    const bool                          macroItems = langFacts( le.lang ).bangMacros;   // the re-read finds its invocations among the references
+    captureTagsFacts( cursor, le, 0, bytes, root, defs, refs, binds, incs, ppDead, shortfall, macroItems ? TagsCapture::Full : mode, fileStem );
+    if( macroItems )
+    {
+        rereadMacroArguments( macroWork.args, cursor, { le, 0, bytes, root, std::span<const RawDef>( defs ) }, { refs, defs }, shortfall );
+    }
     if( shortfall.isShort )
     {
         DISCLOSE( ( BlobDefsSlot{ slot } ), BlobDefsSlot::DisclosureWhy::ExtractPartial, "whereis: the tags pass over a blob was partial — its rows confirm no definition" );
@@ -2298,7 +2307,7 @@ inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, 
 // the definitions HEAD's index would make SYMBOLS of. `scan` is a one-slot scan the nesting refusal records into (its
 // --skipped bookkeeping has no reader here: the slot's Unread status is this blob's disclosure). Null when the slot is
 // already final (no grammar, unread, a degrade it discloses, a template-only .astro); else the language the blob read as.
-inline const LangEntry* rawDefsOfOneBlob( const BlobText& blob, TSParser* parser, TSQueryCursor* cursor, MemberMacroReparse& macroWork,
+inline const LangEntry* rawDefsOfOneBlob( const BlobText& blob, TSParser* parser, TSQueryCursor* cursor, BlobMacroWork& macroWork,
                                           IngestFileScan& scan, BlobDefinitions& slot, TagsCapture mode, std::vector<RawDef>& defs )
 {
     const std::string ext = lowerExtensionOf( blob.path );
@@ -2313,13 +2322,7 @@ inline const LangEntry* rawDefsOfOneBlob( const BlobText& blob, TSParser* parser
         slot.status = BlobDefsStatus::Unread;   // the crawl's own ceiling and binary sniff: the index skips these too
         return nullptr;
     }
-    if( le->ext == ".h" && looksObjC( blob.bytes ) )
-    {
-        if( const LangEntry* objcLe = lookupLang( ".m" ) )
-        {
-            le = objcLe;
-        }
-    }
+    le = rerouteByContent( le, blob.bytes );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
     const std::string pathText( blob.path );
     scan.nestRefusedBytes[ 0 ] = 0;
     if( refuseNesting( *le, blob.bytes, pathText.c_str(), 0, scan ) )
@@ -2358,7 +2361,7 @@ inline const LangEntry* rawDefsOfOneBlob( const BlobText& blob, TSParser* parser
 }
 
 inline void definitionLinesOfOneBlob( const BlobText& blob, std::string_view name, TSParser* parser, TSQueryCursor* cursor,
-                                      MemberMacroReparse& macroWork, IngestFileScan& scan, BlobDefinitions& slot )
+                                      BlobMacroWork& macroWork, IngestFileScan& scan, BlobDefinitions& slot )
 {
     std::vector<RawDef> defs;
     if( rawDefsOfOneBlob( blob, parser, cursor, macroWork, scan, slot, TagsCapture::DefinitionsOnly, defs ) == nullptr )
@@ -2377,7 +2380,7 @@ inline void definitionLinesOfOneBlob( const BlobText& blob, std::string_view nam
 }
 
 // The query set, single-threaded and BEFORE any worker: every grammar a blob can reach — its extension's, plus ObjC's for a
-// .h (the content reroute is decided inside the worker). compiledQueryFor only ever READS the cache, so a grammar is
+// .h and CUDA's for a header that sniffs CUDA (the content reroute is decided inside the worker). compiledQueryFor only ever READS the cache, so a grammar is
 // compiled here once and the cache owns it from then on (CompiledQueryCache frees it at teardown).
 inline void installBlobQueries( std::span<const BlobText> blobs )
 {
@@ -2400,6 +2403,10 @@ inline void installBlobQueries( std::span<const BlobText> blobs )
         if( ext == ".h" )
         {
             need( lookupLang( ".m" ) );
+        }
+        if( isCudaSniffHeaderExt( ext ) && looksCuda( b.bytes ) )
+        {
+            need( lookupLang( ".cuh" ) );   // G2: the worker's rerouteByContent sends this blob to tree_sitter_cuda
         }
     }
     for( const LangEntry* le : want )
@@ -2431,7 +2438,7 @@ inline void blobPoolWorker( std::span<const BlobText> blobs, std::span<const std
         }
         return;
     }
-    MemberMacroReparse macroWork;
+    BlobMacroWork      macroWork;
     IngestFileScan     scan = makeFileScan( std::vector<std::string>{ std::string() } );
     for( std::size_t s = nextSlot.fetch_add( 1, std::memory_order_relaxed ); s < blobs.size(); s = nextSlot.fetch_add( 1, std::memory_order_relaxed ) )
     {
@@ -2481,7 +2488,7 @@ inline std::vector<BlobDefinitions> runBlobPool( std::span<const BlobText> blobs
 
 std::vector<BlobDefinitions> definitionLinesInBlobs( std::span<const BlobText> blobs, std::string_view name )
 {
-    return runBlobPool( blobs, [ & ]( std::uint32_t at, TSParser* parser, TSQueryCursor* cursor, MemberMacroReparse& macroWork, IngestFileScan& scan, BlobDefinitions& slot )
+    return runBlobPool( blobs, [ & ]( std::uint32_t at, TSParser* parser, TSQueryCursor* cursor, BlobMacroWork& macroWork, IngestFileScan& scan, BlobDefinitions& slot )
                         { definitionLinesOfOneBlob( blobs[ at ], name, parser, cursor, macroWork, scan, slot ); } );
 }
 
@@ -2489,7 +2496,7 @@ std::vector<BlobDefinitions> definitionLinesInBlobs( std::span<const BlobText> b
 std::vector<BlobTangleDefs> tangleInputsInBlobs( std::span<const BlobText> blobs )
 {
     std::vector<BlobTangleDefs>        out( blobs.size() );
-    const std::vector<BlobDefinitions> status = runBlobPool( blobs, [ & ]( std::uint32_t at, TSParser* parser, TSQueryCursor* cursor, MemberMacroReparse& macroWork,
+    const std::vector<BlobDefinitions> status = runBlobPool( blobs, [ & ]( std::uint32_t at, TSParser* parser, TSQueryCursor* cursor, BlobMacroWork& macroWork,
                                                                            IngestFileScan& scan, BlobDefinitions& slot )
     {
         std::vector<RawDef> defs;

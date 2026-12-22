@@ -308,6 +308,7 @@
  "gointerfacecheck.sh": 0.1,
  "gokindcheck.sh": 0.0,
  "goscopecheck.sh": 0.5,
+ "gpuaffectedcheck.sh": 0.5,
  "graphformendpointscheck.sh": 0.5,
  "graphlegendbudgetcheck.sh": 1.1,
  "graphqueryrefusecheck.sh": 0.1,
