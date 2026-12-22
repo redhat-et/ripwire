@@ -1180,8 +1180,9 @@ inline constexpr std::size_t kForAutoBodyBudgetBytes = 6000;
 // (main.cpp buildForAutoBodies); this constant is only the rate.
 //
 // THE NUMBER IS DERIVED FROM THIS TOOL'S OWN REGISTERED CONSTANTS, not from the probe set that measured
-// the defect: it is what kPackTaskDefaultTokens buys at kBytesPerTokenBody, i.e. ONE ANCHOR-RESOLVED BODY
-// MAY COST AT MOST WHAT ONE WHOLE DEFAULT --pack-task BUNDLE COSTS. That identity is machine-checked by a
+// the defect: it is what kForAnchorBodyBudgetTokens (6000, the --pack-task default when T3 registered it; the
+// default rose to 16000 on 2026-12-21 and this did not follow — packtask.h says why) buys at kBytesPerTokenBody, i.e.
+// ONE ANCHOR-RESOLVED BODY MAY COST AT MOST WHAT ONE WHOLE (6000-token) --pack-task BUNDLE COSTS. That identity is machine-checked by a
 // tolerance-band static_assert in packtask.h (where both terms are visible) rather than left as a comment,
 // so the value cannot drift away from its own rationale. Cost stays disclosed where it is incurred:
 // est_tokens already charges bodies at kBytesPerTokenBody.

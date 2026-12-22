@@ -97,6 +97,10 @@ inline constexpr std::uint32_t kMaxPartitions = 16;
 // the share of ONE AGENT's token budget the shared core takes; the partition gets the rest (see decision 4).
 // A proportion, not a cap — see the note above kMinPartitions/kMaxPartitions.
 inline constexpr double kCoreBudgetShare = 0.34;
+// ORIENT-16K (2026-12-21): --partition's per-agent budget when none is given. It stayed at 6000 when the single --pack-task
+// bundle's default rose to 16000 (packtask.h kPackTaskDefaultBudgetTokens): a fan-out serves N+1 bundles, and the owner
+// ruling raised the one-thread orientation default only. An explicit --token-budget is the per-agent budget, as before.
+inline constexpr int kPartitionAgentDefaultBudgetTokens = 6000;
 
 // how much ranked surface each partition is sized for — the assembler's own ranking window, so a partition
 // that fills its window looks exactly like a standalone --pack-task run.
@@ -490,7 +494,7 @@ inline std::string packTaskPartitionText( const IngestResult& ing, const Graph& 
     PartitionSummary sum;
     sum.emitted         = std::uint32_t( plan.groups.size() );
     sum.requested       = partitionCount;
-    sum.agentTokens     = inBase.budgetTokens > 0 ? inBase.budgetTokens : std::size_t( kPackTaskDefaultTokens );
+    sum.agentTokens     = inBase.budgetTokens > 0 ? inBase.budgetTokens : std::size_t( kPartitionAgentDefaultBudgetTokens );
     sum.coreTokens      = std::max<std::size_t>( 1, std::size_t( double( sum.agentTokens ) * kCoreBudgetShare ) );
     sum.partitionTokens = sum.agentTokens > sum.coreTokens ? sum.agentTokens - sum.coreTokens : 1;
 

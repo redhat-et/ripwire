@@ -21,7 +21,7 @@ section, and it is not an afterthought.
 | **Co-change / known-item evals** | `--eval`, `--eval-retrieval` (see `bench/ANSWERQUALITY.md`) | Whether the tool surfaces the other files a real historical commit touched; and known-item retrieval across four rankers. |
 | **Ensemble calibration harness** | `bench/ensemblecal/` | Whether `--ensemble`'s four evidence families are actually orthogonal, how often each fires, how stable each is across commits — and the preset ladder derived from that (§9). |
 | **Differential argv harness** | `test/argvdiffcheck.sh` | That a refactor changed *nothing observable*: two binaries, every argv vector, stdout + stderr + exit code byte-identical. |
-| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 1108 gate scripts (counts snapshot 2026-12-18) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
+| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 1117 gate scripts (counts snapshot 2026-12-22) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
 | **`--quality-delta`** | `src/quality.h` | Ten measured code-quality failure modes, reported only where a change made them worse. |
 
 ### The labeling protocol (why the held-out eval is allowed to disagree with the ranker)
@@ -5326,6 +5326,14 @@ made, ranked, with the quality lens on it, instead of as a second round trip. Th
 `kPackTaskDefaultTokens × kBytesPerTokenBody` and rests on nothing else, and the byte-saving story is
 recorded here as refuted rather than left available to be repeated.
 
+**Addendum, 2026-12-21 (ORIENT-16K).** The `--pack-task` default rose from 6,000 to 16,000 tokens
+(`kPackTaskDefaultTokens` was renamed `kPackTaskDefaultBudgetTokens` so the census in `docs/LIMITS.md` lists it). This
+allowance did **not** follow, because `--for` page 1 is owner-pinned byte for byte. The 6,000 it was derived from now has its own
+name, `kForAnchorBodyBudgetTokens`, and the tolerance-band `static_assert` checks the derivation against that constant. A
+second `static_assert` keeps the registered sentence true at the new default: one anchor-resolved body still costs at most one
+whole default bundle (now strictly less). `--for` output was byte-identical across 72 probes (this tree plus six unchanged
+external corpora; XML, compact and `--json`; name-exact and conceptual tasks).
+
 **Every guard is identical, and the strongest of them is stronger than registered:** the whole
 `--eval-skills` report — every arm, every split, the judged-only line — is **byte-identical** between the
 two binaries, not merely equal on the four pinned numbers.
@@ -6134,7 +6142,7 @@ copy here would be exactly the dialect divergence that gate exists to catch. Com
 tags, wrap, stable-order defaults), seven individually invoked standalone gates (`g1freshcheck`,
 `skillscan`, `htmlexport`, `compresscheck`, `handoffcheck`, `releaseinstallcheck`,
 `taskroutecheck`), and a single loop
-(**1108 gate scripts** at the counts snapshot 2026-12-18; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
+(**1117 gate scripts** at the counts snapshot 2026-12-22; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
 
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same scripts in parallel so a full
 verification fits in one sitting. It does not modify `regression.sh`.
@@ -7649,7 +7657,7 @@ Listed because the reason is more useful than the silence.
   shipped**. See `bench/locbench/anchorhop_calib.json`. The mention anchor's reproducible numbers are
   the ablations in §4.
 - **A single round gate-count.** Two in-tree numbers disagree (`test/pargates.py`'s docstring says
-  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 1108 at the counts snapshot 2026-12-18. The <!-- gatecount -->
+  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 1117 at the counts snapshot 2026-12-22. The <!-- gatecount -->
   loop is the authority; the stale docstrings are a known drift. Since 2026-09-10 the number is not
   written by hand anywhere, and since 2026-11-02 it is the dated counts snapshot `docs/counts.tsv`
   (so two open changes that each add a gate never conflict on it): `docs/gatecount_build.py` rewrites
