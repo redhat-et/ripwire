@@ -15,7 +15,9 @@
 // be pending is the consumer slide's (#641), which lives in a commit of its own. The 2026-09-30 refresh was main a5229aca.
 // The 2026-12-22 refresh (main b9ee05807, tag v0.7.3) adds 0.7.3's ranking and at-a-glance slides, 0.7.1 and 0.7.2 at a glance and
 // the 0.7.0 comparison table (which replaces the "coming in 0.7.0" slide); it drops "since 0.6.10, on main" (released in 0.7.0) and
-// "0.6.2 to 0.6.5" (oldest window; its contributors move to the community slide): 40 slides in all.
+// "0.6.2 to 0.6.5" (oldest window; its contributors move to the community slide). Round 2 of that refresh presents the tool as of 0.7.3:
+// a speed and memory slide (0.7.1), three quality-delta slides read from the source, a release timeline, and dated titles
+// on older measurements; release-history and superseded slides move to an "Earlier results" appendix: 45 slides in all.
 // Machine-specific memory figures are PERCENT changes only: absolute megabytes are published only from the 0.7.0 run. A double-braced MEASURE placeholder is a figure that moves with the tree and
 // is re-measured on the merged binary before the deck is rendered; the deck is never rendered with one left in it.
 const pptxgen = require("pptxgenjs");
@@ -104,7 +106,6 @@ function storyCards(s, { kick, head, stories, footText }){
   if (footText){ foot(s, footText); }
   return s;
 }
-
 /* ── S1 · title ─────────────────────────────────────────────────────────── */
 {
   // The cover echoes the README hero (docs/assets/banner.svg): a terminal card, the two-tone name, and the
@@ -159,19 +160,25 @@ function storyCards(s, { kick, head, stories, footText }){
 {
   const s = p.addSlide(); bg(s);
   kicker(s, "// the problem", CYAN);
-  title(s, "Your agent reads the whole library to answer one question");
+  title(s, "Your agent reads the whole library to answer one question", { size: 30 });
   s.addText([
     { text: "Blind grep, then whole-file reads. Most of what enters the context window is never used — it is paid for anyway, on every step of every task.\n\n", options: {} },
     { text: "And bigger context is not better context: irrelevant text actively degrades the answer. The job is selection — a small, ranked, structural map beats a pile of open files.", options: {} },
   ], { x: MX, y: 1.95, w: 6.1, h: 3.2, fontFace: SANS, fontSize: 16.5, color: TEXT, margin: 0 });
 
   card(s, 7.25, 1.95, 5.35, 2.15);
-  stat(s, "0.108 s", "median answer, warm index — round 4 (August 2026, historical), all arms one machine one day, N = 60", 7.35, 2.2, 5.15, CYAN, {});
+  stat(s, "126 of 213", "held-out questions answered completely in one call; the best of five other tools, 68 (the 0.7.0 table)", 7.35, 2.2, 5.15, CYAN, { bsize: 40 });
   card(s, 7.25, 4.3, 5.35, 2.15);
-  stat(s, "−39.4%", "token ceiling vs the un-routed baseline — LocBench cost ledger (August 2026), N = 243", 7.35, 4.55, 5.15, GREEN, {});
-  s.addText("Speed caveat travels with the number: ripwire answers from a warm, pre-built index, and round 4 measured its index cost too — 0.31 s, tabulated beside the competitors' rather than omitted. Measured 2026-08-08, before 0.6.0's performance work; not re-measured since.",
+  stat(s, "1–2 KB", "the answer to a one-symbol question since 0.7.1; lookup page 1 −50.8 % bytes, every graded item kept", 7.35, 4.55, 5.15, GREEN, {});
+  s.addText("Caveats travel with the numbers: the 0.7.0 table is held out but its harness lives outside the repo, so it is reported, not yet reproducible from a checkout; the byte figure is 0.7.1's, on its 130-question dev set.",
     { x: MX, y: 5.5, w: 6.1, h: 1.2, fontFace: SANS, fontSize: 11.5, color: MUTED, margin: 0 });
-  foot(s, "bench/headtohead/r4-2026-08-06/ · bench/locbench/ — every figure on this deck names its instrument");
+  foot(s, "README \"How ripwire compares\" · docs/EVALS.md §2b · CHANGELOG.md [0.7.1] — every figure on this deck names its instrument");
+  notes(s, [
+    "SOURCES (the problem) — refreshed 2026-12-22.",
+    "- 126 of 213: README \"How ripwire compares\" (ripwire 0.7.0; complete 126 / 68 / 66 / 55 / 34 / 53 of 213 held-out questions); docs/EVALS.md §2b provenance: \"reported, not yet reproducible from this checkout\".",
+    "- 1-2 KB and -50.8 %: CHANGELOG.md [0.7.1], \"A question that names one symbol gets a named-location answer of about 1-2 KB\"; \"page-1 bytes -50.8 % on the dev-130 set, every graded item kept\".",
+    "- Until this refresh the cards read 0.108 s (round 4, 2026-08-06) and -39.4 % (LocBench cost ledger, August 2026); both remain on their own dated slides.",
+  ]);
 }
 
 /* ── S3 · what it is ────────────────────────────────────────────────────── */
@@ -268,6 +275,107 @@ function storyCards(s, { kick, head, stories, footText }){
     i++;
   }
   foot(s, "and --pr-context when you are reviewing someone else's diff — per-file blast radius, tests-to-run, hotspot flags");
+}
+
+/* ── S5r4 · the 0.7.0 comparison table ─────────────────────────────────── */
+{
+  // README.md "How ripwire compares" and docs/EVALS.md §2b-§2c. Replaces the 2026-11-13 "0.7.0: four axes" slide, which promised
+  // this table with no number. The provenance caveat is EVALS §2b's own: the harness is not in this repository yet.
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// 0.7.0: six tools, one machine, 213 held-out tasks — reported", AMBER);
+  title(s, "How it compares: the 0.7.0 table", { size: 32 });
+  const CWs = [3.3, 1.18, 1.18, 1.18, 1.18, 1.18, 1.18];
+  const head = ["", "ripwire", "codegraph 1.6.2", "cbm 0.12.1", "graphify 0.9.108", "graft 0.29.0", "crg 2.4.0"];
+  row(s, 1.66, 0.4, head.map((t, i) => ({ t, w: CWs[i], color: i === 1 ? CYAN : MUTED, size: 9, bold: true, align: i ? "right" : "left", gap: 0.1 })), { fill: BG });
+  const rows = [
+    ["Complete, of 213 tasks",               "126", "68", "66", "55", "34", "53"],
+    ["Missed: none found, or the call failed", "4", "47", "30", "35", "42", "46"],
+    ["Complete, of the 135 multi-file tasks", "57", "16", "14", "12", "4", "5"],
+    ["Cold index, vscode",                    "4.7 s", "173.9 s", "61.1 s", "257.5 s", "54.6 s", "184.5 s"],
+    ["Cold index, llvm-project (1 h limit)",  "21 s", "509 s", "291 s", "stopped", "failed", "stopped"],
+    ["Peak memory, indexing vscode",          "1.2 GB", "12.0 GB", "4.5 GB", "4.0 GB", "5.5 GB", "3.2 GB"],
+  ];
+  let y = 2.1;
+  for (const r of rows){
+    row(s, y, 0.44, r.map((t, i) => ({ t, w: CWs[i], color: i === 0 ? TEXT : (i === 1 ? CYAN : TEXT), bold: i === 1, mono: i > 0, size: i === 0 ? 10.5 : 11, align: i ? "right" : "left", gap: 0.1 })));
+    y += 0.5;
+  }
+  const HW = (W - 2*MX - 0.14) / 2, X2 = MX + HW + 0.14;
+  card(s, MX, 5.2, HW, 1.7, CARD2);
+  s.addText([
+    { text: "What a task is\n", options: { color: CYAN, bold: true, fontSize: 12 } },
+    { text: "A real commit from one of 37 open-source repositories in 11 languages, none used to build or tune any tool here. The question is its message, the tool answers from the code before it, and the right answer is every file it edited and every function it changed. One call per task, each tool's documented free-text entry, one grader frozen before any tool ran.", options: { color: MUTED, fontSize: 10.5 } },
+  ], { x: MX+0.2, y: 5.28, w: HW-0.4, h: 1.56, fontFace: SANS, valign: "top", margin: 0 });
+  s.addShape("roundRect", { x: X2, y: 5.2, w: HW, h: 1.7, fill: { color: "1F1B13" }, rectRadius: 0.09, line: { color: AMBER, width: 1.25 } });
+  s.addText([
+    { text: "Read it with its caveats\n", options: { color: AMBER, bold: true, fontSize: 12 } },
+    { text: "Answers are ripwire 0.7.0's; its speed and memory column was re-measured on 0.7.1 (2026-12-05), the other tools on 2026-11-22; Apple M5 Pro, one tool at a time. The harness, grader and frozen tasks live outside this repository for now: reported, not yet reproducible from this checkout. The questions stay unpublished, so the set stays an untouched check.", options: { color: MUTED, fontSize: 10.5 } },
+  ], { x: X2+0.2, y: 5.28, w: HW-0.4, h: 1.56, fontFace: SANS, valign: "top", margin: 0 });
+  foot(s, "README.md, \"How ripwire compares\" · docs/EVALS.md §2b-§2c · \"stopped\" = our 1-hour limit, not a tool failure");
+  notes(s, [
+    "SOURCES (the 0.7.0 table). README.md \"How ripwire compares\" on main b9ee05807; docs/EVALS.md §2b \"The 0.7.0 comparison tables (measured 2026-11-22)\" and §2c \"ripwire 0.7.1 against 0.7.0 (measured 2026-12-05)\". Replaces the 2026-11-13 slide \"0.7.0: four axes, measured in the open\", which carried no number.",
+    "- Answers rows, README \"Answers\" table: Complete 126 / 68 / 66 / 55 / 34 / 53; Missed 4 / 47 / 30 / 35 / 42 / 46; \"Complete, of the 135 tasks that touch two or more files\" 57 / 16 / 14 / 12 / 4 / 5 (ripwire, codegraph, cbm, graphify, graft, crg). CHANGELOG.md [0.7.0]: \"on 213 held-out tasks, one call each, ripwire's answer was complete on 126, against 68 for the next tool\". EVALS §2c covers only the speed and memory tables, so the answers column is 0.7.0's.",
+    "- Speed and memory, README \"Speed\" and \"Memory\": cold index vscode 4.7 / 173.9 / 61.1 / 257.5 / 54.6 / 184.5 s; llvm-project 21 / 509 / 291 s, graphify and crg \"stopped at 1 h\", graft \"failed\"; peak memory indexing vscode 1.2 / 12.0 / 4.5 / 4.0 / 5.5 / 3.2 GB. ripwire's column is 0.7.1 (EVALS §2c: vscode cold index 4.67 s, llvm-project 20.8 s, vscode peak 1.21 GB).",
+    "- Task definition and versions: EVALS §2b \"213 tasks from 37 open-source repositories in 11 languages. None of them was used while building or tuning any tool compared\"; \"Each task is a real commit …\"; \"One call per task, through each tool's documented free-text entry. Every tool is scored by the same grader, whose rules and code were frozen … before any tool ran\". Machine: \"Apple M5 Pro, 18 cores, 48 GB. One tool at a time, each at its default settings.\"",
+    "- Caveat, EVALS §2b verbatim in substance: \"The harness, the grader and the frozen task set behind these tables live outside this repository for now. … Treat them as reported, not yet reproducible from this checkout, until the harness is committed.\" \"The questions are not published, so the set stays usable as an untouched check for later releases.\"",
+    "- \"stopped at 1 h\" is the README's \"our limit, not the tool failing\"; graft \"failed: its parser aborted on 59,479 of 73,559 files and the process exited with an error after 42 s\".",
+  ]);
+}
+
+/* ── S5s · speed and memory, as of 0.7.1 ───────────────────────────────── */
+{
+  // docs/EVALS.md §2c "README rows, both versions on 2026-12-05" (Apple M5 Pro, Release + LTO + PGO, median of 5, llvm-project 3);
+  // CHANGELOG.md [0.7.2] summary (openclaw / vllm, CPU medians, one run, M2); [0.7.3] "--defs on a name defined in 107 copies";
+  // [0.7.3] "No session-level measurement and no release-against-release timing table was run for 0.7.3".
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// 2026-12-05, 0.7.0 → 0.7.1, one Apple M5 Pro, median of 5 (llvm 3)", CYAN);
+  title(s, "Speed and memory as of 0.7.1: llvm-project in 21 s and 4.6 GB", { size: 28 });
+  const CW = [3.45, 2.7, 2.7, 2.7];
+  row(s, 1.72, 0.42, [
+    { t: "0.7.0 → 0.7.1", w: CW[0], color: MUTED, size: 10.5, mono: true },
+    { t: "envoy", w: CW[1], color: CYAN, bold: true, size: 12, align: "center" },
+    { t: "vscode", w: CW[2], color: CYAN, bold: true, size: 12, align: "center" },
+    { t: "llvm-project", w: CW[3], color: CYAN, bold: true, size: 12, align: "center" },
+  ], { fill: CARD2 });
+  const rows = [
+    ["Cold index (cache written)",   "2.26 → 2.28 s", "5.22 → 4.67 s", "28.9 → 20.8 s"],
+    ["First question after it",      "3.16 → 1.61 s", "6.20 → 2.55 s", "35.6 → 16.6 s"],
+    ["The same question again",      "0.72 → 0.43 s", "1.05 → 0.66 s", "26.6 → 2.50 s"],
+    ["Peak memory, cold index",      "0.65 → 0.74 GB", "1.06 → 1.21 GB", "3.79 → 4.50 GB"],
+    ["Peak memory, first question",  "0.83 → 0.60 GB", "1.26 → 0.87 GB", "5.08 → 4.61 GB"],
+  ];
+  let y = 2.2;
+  for (const r of rows){
+    const worse = r[0] === "Peak memory, cold index";
+    row(s, y, 0.42, [
+      { t: r[0], w: CW[0], color: TEXT, size: 11.5 },
+      { t: r[1], w: CW[1], color: worse ? AMBER : GREEN, size: 12, mono: true, align: "center" },
+      { t: r[2], w: CW[2], color: worse ? AMBER : GREEN, size: 12, mono: true, align: "center" },
+      { t: r[3], w: CW[3], color: worse ? AMBER : GREEN, size: 12, mono: true, align: "center" },
+    ]);
+    y += 0.47;
+  }
+  // y = 4.55
+  const GAP = 0.19, cw = (W - 2*MX - GAP) / 2;
+  listCard(s, MX, 4.7, cw, 1.95, "0.7.2 — large repositories (CPU, one run, M2)", CYAN, [
+    ["34.4 → 5.8 s", "openclaw (66k files): --callers right after --for reuses the warm snapshot (−83 %)", GREEN],
+    ["28.8 → 4.6 s", "openclaw --html; the parse cache 974.0 → 343.7 MB (−64.7 %), answers byte-identical", GREEN],
+    ["7.8 → 0.7 s", "vllm: --callers right after --for", GREEN],
+  ], { bigW: 1.65, lsize: 10 });
+  listCard(s, MX + cw + GAP, 4.7, cw, 1.95, "the costs, and what was not timed", AMBER, [
+    ["+14 % / +14 %", "peak memory of a cold index on envoy and vscode rose in 0.7.1 (amber row above)", AMBER],
+    ["0.7.3", "no release-against-release timing table was run for 0.7.3 — these are 0.7.1's figures", AMBER],
+    ["235 → 2.2 s", "0.7.3: --defs on a name defined in 107 copies of one C file, byte-identical", GREEN],
+  ], { bigW: 1.65, lsize: 10 });
+  foot(s, "docs/EVALS.md §2c (0.7.1 vs 0.7.0, 2026-12-05) · CHANGELOG.md [0.7.2] and [0.7.3] · README \"How ripwire compares\"");
+  notes(s, [
+    "SOURCES (speed and memory as of 0.7.1)",
+    "- Table: docs/EVALS.md §2c \"README rows, both versions on 2026-12-05\" — Cold index (cache written) 2.26/2.28, 5.22/4.67, 28.9/20.8 s; First question right after the index 3.16/1.61, 6.20/2.55, 35.6/16.6 s; The same question asked again 0.72/0.43, 1.05/0.66, 26.6/2.50 s; Peak memory, cold index 0.65/0.74, 1.06/1.21, 3.79/4.50 GB; Peak memory, first question 0.83/0.60, 1.26/0.87, 5.08/4.61 GB. Same machine as §2b (Apple M5 Pro, 18 cores, 48 GB), Release + LTO + PGO.",
+    "- +14 %: 0.65 → 0.74 GB is +13.8 %, 1.06 → 1.21 GB is +14.2 % (cold-index peak, the process tree summed). CHANGELOG [0.7.1] states index peak memory +15-19 % on envoy/vscode in its per-verb table; the README rows are the ones quoted here.",
+    "- 0.7.2: CHANGELOG.md [0.7.2] summary — openclaw (66k files) `--callers` right after `--for` 5.8 s of CPU instead of 34.4 s (-83 %); `--html` 28.8 s to 4.6 s; parse cache openclaw 974.0 MB to 343.7 MB (-64.7 %); vllm `--callers` right after `--for` 0.7 s instead of 7.8 s. CPU medians from one run on an M2 Mac.",
+    "- 0.7.3: CHANGELOG.md [0.7.3] \"`--defs` on a name defined in 107 copies of one C file: 235-241 s to 2.2 s, byte-identical\"; and \"No session-level measurement and no release-against-release timing table was run for 0.7.3\".",
+    "- This slide replaces, in the main flow, \"Fast enough to call on reflex\" (August 2026) and \"Warm peak memory\" (0.6.9 → 11-13), which move to the Earlier results appendix.",
+  ]);
 }
 
 /* ── S5r1 · 0.7.3: the learned --for ranking ───────────────────────────── */
@@ -407,348 +515,456 @@ function storyCards(s, { kick, head, stories, footText }){
   ]);
 }
 
-/* ── S5r4 · the 0.7.0 comparison table ─────────────────────────────────── */
+/* ── SQ1 · quality delta: the sixteen kinds ─────────────────────────────── */
 {
-  // README.md "How ripwire compares" and docs/EVALS.md §2b-§2c. Replaces the 2026-11-13 "0.7.0: four axes" slide, which promised
-  // this table with no number. The provenance caveat is EVALS §2b's own: the harness is not in this repository yet.
+  // The list is read from the source, not a summary: src/quality.h kQualityKindNames (static_assert == 16) and kFacetAttrs (the
+  // facet each kind publishes); src/defectshape.h kFacetNames (14 shapes); the gate from `ripwire --help=all`, --quality-delta,
+  // on the 0.7.3 binary. Every kind and facet name below appears in that binary's --help or --quality-delta output.
   const s = p.addSlide(); bg(s);
-  kicker(s, "// 0.7.0: six tools, one machine, 213 held-out tasks — reported", AMBER);
-  title(s, "How it compares: the 0.7.0 table", { size: 32 });
-  const CWs = [3.3, 1.18, 1.18, 1.18, 1.18, 1.18, 1.18];
-  const head = ["", "ripwire", "codegraph 1.6.2", "cbm 0.12.1", "graphify 0.9.108", "graft 0.29.0", "crg 2.4.0"];
-  row(s, 1.66, 0.4, head.map((t, i) => ({ t, w: CWs[i], color: i === 1 ? CYAN : MUTED, size: 9, bold: true, align: i ? "right" : "left", gap: 0.1 })), { fill: BG });
-  const rows = [
-    ["Complete, of 213 tasks",               "126", "68", "66", "55", "34", "53"],
-    ["Missed: none found, or the call failed", "4", "47", "30", "35", "42", "46"],
-    ["Complete, of the 135 multi-file tasks", "57", "16", "14", "12", "4", "5"],
-    ["Cold index, vscode",                    "4.7 s", "173.9 s", "61.1 s", "257.5 s", "54.6 s", "184.5 s"],
-    ["Cold index, llvm-project (1 h limit)",  "21 s", "509 s", "291 s", "stopped", "failed", "stopped"],
-    ["Peak memory, indexing vscode",          "1.2 GB", "12.0 GB", "4.5 GB", "4.0 GB", "5.5 GB", "3.2 GB"],
+  kicker(s, "// --quality-delta: what YOUR change made worse, and only that — 0.7.3", CYAN);
+  title(s, "--quality-delta: 16 kinds, and a gate aimed at old code", { size: 28 });
+  const areas = [
+    ["size and shape", CYAN, [
+      ["complexity", "cognitive complexity; monster= when growth makes it major"],
+      ["verbosity · nesting", "lines and depth against the bar"],
+      ["params", "count; similar= the run of same-typed params"],
+      ["tangle", "nest past 3 + deep % + steer= (steering locals) × length; ratchet= a tag's best"],
+    ]],
+    ["reuse and dead code", CYAN, [
+      ["duplication", "exact copies from 18 tokens; idiom= a recognized shape"],
+      ["new-clone-of-reused-helper", "a new copy of a helper the tree already reuses"],
+      ["dead-code", "unreferenced symbols, against the baseline"],
+    ]],
+    ["contracts and structure", CYAN, [
+      ["api-surface", "the public contract: new-symbol / contract-change"],
+      ["coupling", "one row per new import cycle between two areas (report-only)"],
+    ]],
+    ["honest code", AMBER, [
+      ["error-masking", "a new empty, log-only or rethrow-only handler; failure-default facet"],
+      ["placeholder", "stubs and TODOs added; debug-leftover facet"],
+      ["short-horizon-churn", "rewritten across recent commits and again by this diff (self / ambient)"],
+    ]],
+    ["defects", RED, [
+      ["defect-shape", "14 shapes of a real bug, each in the languages it reads — next slide"],
+    ]],
+    ["performance", GREEN, [
+      ["super-linear", "a loop that goes quadratic; C and C++, report-only"],
+      ["perf-shape", "a hint row; rule= deprecated-call"],
+    ]],
   ];
-  let y = 2.1;
-  for (const r of rows){
-    row(s, y, 0.44, r.map((t, i) => ({ t, w: CWs[i], color: i === 0 ? TEXT : (i === 1 ? CYAN : TEXT), bold: i === 1, mono: i > 0, size: i === 0 ? 10.5 : 11, align: i ? "right" : "left", gap: 0.1 })));
-    y += 0.5;
-  }
-  const HW = (W - 2*MX - 0.14) / 2, X2 = MX + HW + 0.14;
-  card(s, MX, 5.2, HW, 1.7, CARD2);
-  s.addText([
-    { text: "What a task is\n", options: { color: CYAN, bold: true, fontSize: 12 } },
-    { text: "A real commit from one of 37 open-source repositories in 11 languages, none used to build or tune any tool here. The question is its message, the tool answers from the code before it, and the right answer is every file it edited and every function it changed. One call per task, each tool's documented free-text entry, one grader frozen before any tool ran.", options: { color: MUTED, fontSize: 10.5 } },
-  ], { x: MX+0.2, y: 5.28, w: HW-0.4, h: 1.56, fontFace: SANS, valign: "top", margin: 0 });
-  s.addShape("roundRect", { x: X2, y: 5.2, w: HW, h: 1.7, fill: { color: "1F1B13" }, rectRadius: 0.09, line: { color: AMBER, width: 1.25 } });
-  s.addText([
-    { text: "Read it with its caveats\n", options: { color: AMBER, bold: true, fontSize: 12 } },
-    { text: "Answers are ripwire 0.7.0's; its speed and memory column was re-measured on 0.7.1 (2026-12-05), the other tools on 2026-11-22; Apple M5 Pro, one tool at a time. The harness, grader and frozen tasks live outside this repository for now: reported, not yet reproducible from this checkout. The questions stay unpublished, so the set stays an untouched check.", options: { color: MUTED, fontSize: 10.5 } },
-  ], { x: X2+0.2, y: 5.28, w: HW-0.4, h: 1.56, fontFace: SANS, valign: "top", margin: 0 });
-  foot(s, "README.md, \"How ripwire compares\" · docs/EVALS.md §2b-§2c · \"stopped\" = our 1-hour limit, not a tool failure");
-  notes(s, [
-    "SOURCES (the 0.7.0 table). README.md \"How ripwire compares\" on main b9ee05807; docs/EVALS.md §2b \"The 0.7.0 comparison tables (measured 2026-11-22)\" and §2c \"ripwire 0.7.1 against 0.7.0 (measured 2026-12-05)\". Replaces the 2026-11-13 slide \"0.7.0: four axes, measured in the open\", which carried no number.",
-    "- Answers rows, README \"Answers\" table: Complete 126 / 68 / 66 / 55 / 34 / 53; Missed 4 / 47 / 30 / 35 / 42 / 46; \"Complete, of the 135 tasks that touch two or more files\" 57 / 16 / 14 / 12 / 4 / 5 (ripwire, codegraph, cbm, graphify, graft, crg). CHANGELOG.md [0.7.0]: \"on 213 held-out tasks, one call each, ripwire's answer was complete on 126, against 68 for the next tool\". EVALS §2c covers only the speed and memory tables, so the answers column is 0.7.0's.",
-    "- Speed and memory, README \"Speed\" and \"Memory\": cold index vscode 4.7 / 173.9 / 61.1 / 257.5 / 54.6 / 184.5 s; llvm-project 21 / 509 / 291 s, graphify and crg \"stopped at 1 h\", graft \"failed\"; peak memory indexing vscode 1.2 / 12.0 / 4.5 / 4.0 / 5.5 / 3.2 GB. ripwire's column is 0.7.1 (EVALS §2c: vscode cold index 4.67 s, llvm-project 20.8 s, vscode peak 1.21 GB).",
-    "- Task definition and versions: EVALS §2b \"213 tasks from 37 open-source repositories in 11 languages. None of them was used while building or tuning any tool compared\"; \"Each task is a real commit …\"; \"One call per task, through each tool's documented free-text entry. Every tool is scored by the same grader, whose rules and code were frozen … before any tool ran\". Machine: \"Apple M5 Pro, 18 cores, 48 GB. One tool at a time, each at its default settings.\"",
-    "- Caveat, EVALS §2b verbatim in substance: \"The harness, the grader and the frozen task set behind these tables live outside this repository for now. … Treat them as reported, not yet reproducible from this checkout, until the harness is committed.\" \"The questions are not published, so the set stays usable as an untouched check for later releases.\"",
-    "- \"stopped at 1 h\" is the README's \"our limit, not the tool failing\"; graft \"failed: its parser aborted on 59,479 of 73,559 files and the process exited with an error after 42 s\".",
-  ]);
-}
-
-/* ── S5n1 · answers, release by release ─────────────────────────────────── */
-{
-  // README.md's "Measured — Working toward the best code helper for agents" table, as shares of each set (the counts are
-  // the table's; the percentages are arithmetic on them). In-sample questions: progress between releases, never held-out.
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// same questions, commands and grader each release — in-sample", AMBER);
-  title(s, "More answers complete in one call, release by release", { size: 30 });
-  const rel = ["0.6.5", "0.6.7", "0.6.8", "0.6.9", "0.6.10"];
-  const pct = (xs, n) => xs.map((x) => Math.round(1000 * x / n) / 10);
-  s.addChart("bar", [
-    { name: "everyday (163)",        labels: rel, values: pct([50, 81, 112, 129, 132], 163) },
-    { name: "spans several files (39)", labels: rel, values: pct([4, 4, 5, 12, 19], 39) },
-    { name: "large repositories (56)",  labels: rel, values: pct([2, 5, 14, 23, 30], 56) },
-  ], {
-    x: MX, y: 1.62, w: 7.3, h: 4.75, barDir: "col", barGrouping: "clustered",
-    chartColors: [CYAN, GREEN, AMBER],
-    showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "0", dataLabelColor: TEXT, dataLabelFontSize: 9, dataLabelFontFace: SANS,
-    catAxisLabelColor: TEXT, catAxisLabelFontSize: 11, catAxisLabelFontFace: MONO,
-    valAxisLabelColor: MUTED, valAxisLabelFontSize: 9, valAxisMaxVal: 100, valAxisMinVal: 0, valAxisMajorUnit: 25, valAxisLabelFormatCode: '0"%"',
-    valGridLine: { color: "232D3D", size: 0.5 }, catGridLine: { style: "none" },
-    showLegend: true, legendPos: "t", legendColor: MUTED, legendFontSize: 10, legendFontFace: SANS,
-    showTitle: false, plotArea: { fill: { color: BG } }, chartArea: { fill: { color: BG }, border: { color: BG } },
-    barGapWidthPct: 50,
-  });
-  s.addText("% of each set answered completely: every required item in the first answer, nothing wrong", { x: MX, y: 6.42, w: 7.3, h: 0.28, fontFace: SANS, fontSize: 10, italic: true, color: MUTED, margin: 0 });
-  const RX = 8.15, RW = W - MX - RX;
-  const facts = [
-    ["50 → 132", "of 163 everyday questions complete, 0.6.5 to 0.6.10", CYAN],
-    ["3 → 0", "everyday answers that stated something wrong; 0 in every release since 0.6.7", GREEN],
-    ["22.5 → 18.0 KB", "bytes per complete everyday answer; it fell to 15.1 KB in 0.6.9, then 0.6.10's larger answers bought more required items", MUTED],
-  ];
-  let y = 1.62;
-  for (const [big, lbl, c] of facts){
-    card(s, RX, y, RW, 1.0);
-    s.addText(big, { x: RX+0.2, y: y+0.08, w: RW-0.4, h: 0.42, fontFace: MONO, fontSize: 18, bold: true, color: c, margin: 0 });
-    s.addText(lbl, { x: RX+0.2, y: y+0.5, w: RW-0.4, h: 0.46, fontFace: SANS, fontSize: 9.5, color: MUTED, valign: "top", margin: 0 });
-    y += 1.08;
-  }
-  card(s, RX, y, RW, 6.9 - y, CARD2);
-  s.addText([
-    { text: "Read it as progress, not as proof. ", options: { color: AMBER, bold: true } },
-    { text: "ripwire was developed against these questions. Large repositories: envoy, nushell, terraform, cpython, vscode, cockroach and zed. The held-out comparison with other tools came with 0.7.0: its own slide, earlier in this deck.", options: { color: MUTED } },
-  ], { x: RX+0.2, y: y+0.08, w: RW-0.4, h: 6.9 - y - 0.16, fontFace: SANS, fontSize: 10, valign: "middle", margin: 0 });
-  foot(s, "README.md, \"Measured\": the answers-by-release table; its footnote defines complete / partial / none");
-  notes(s, [
-    "SOURCES (answers by release). README.md on main cd04d477e, section \"Measured\" → \"Working toward the best code helper for agents\": the table and the paragraph under it. CHANGELOG.md [0.6.10] summary carries the same 0.6.9 → 0.6.10 figures.",
-    "- Everyday (163): complete 50 / 81 / 112 / 129 / 132 for 0.6.5 / 0.6.7 / 0.6.8 / 0.6.9 / 0.6.10. Several files (39): 4 / 4 / 5 / 12 / 19. Large repositories (56): 2 / 5 / 14 / 23 / 30. The chart plots each as a share of its set (arithmetic on the table's counts, rounded).",
-    "- Wrong row: \"Everyday answers that stated something wrong | 3 | 0 | 0 | 0 | 0\".",
-    "- Bytes: \"Bytes per complete answer (everyday / large repos) | 22.5 KB / 182 KB | … | 15.1 KB / 60 KB | 18.0 KB / 66 KB\"; footnote: the extra 0.6.10 bytes \"bought 10 more required items on everyday questions, 30 more on multi-file questions and 16 more on large repositories\".",
-    "- Caveat, the README's own words: \"These are in-sample questions: ripwire was developed against them, so the table shows progress between releases, not held-out performance. A held-out comparison comes with 0.7.0.\"",
-    "- The README footnote also states: the 0.6.5 to 0.6.8 columns are the numbers published with those releases (today's scripts read them 2, 1 and 1 partial answers lower); one everyday question complete in 0.6.9 reads none in 0.6.10 (textual-09, a true test edge counted as a wrong name by the mechanical check). The deck quotes the table as published.",
-    "- 2026-12-22: the README still says \"A held-out comparison comes with 0.7.0\"; it came (README \"How ripwire compares\", docs/EVALS.md §2b), so the slide points to the 0.7.0 table slide instead of promising it.",
-    "- NOT ON THIS SLIDE: answer counts measured on main after 0.6.10 (they live in orchestration notes, not in the repo), and any comparison with other tools (reserved for 0.7.0).",
-  ]);
-}
-
-/* ── S5n2 · 0.6.9 and 0.6.10 at a glance ────────────────────────────────── */
-{
-  // Same four-quadrant listCard shape as 0.6.0 and 0.6.1. Window: v0.6.9 (2026-10-29) and v0.6.10 (2026-11-08). Every row is
-  // from CHANGELOG.md's release summaries; the performance rows are per-PR percent changes on one machine, as those summaries say.
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// 0.6.9 (2026-10-29) and 0.6.10 (2026-11-08); each row names its source", CYAN);
-  title(s, "0.6.9 and 0.6.10: hedged, not wrong — and much lighter", { size: 30 });
-  const CW = (W - 2*MX - 0.14) / 2, CH = 2.43, X2 = MX + CW + 0.14, Y2 = 1.72 + CH + 0.12;
-  listCard(s, MX, 1.72, CW, CH, "hedged instead of confidently wrong", AMBER, [
-    ["implementors", "a call through an interface-, trait- or abstract-typed receiver names the implementations that can run, with a floor when the list cannot be complete (0.6.9)", AMBER],
-    ["no false coupling", "--arch, --deps, --cochange, --impact and --export=cc.json stop reporting coupling from edges the index never had (0.6.10)", AMBER],
-    ["no namesake", "a Rust prelude call, a macro with no in-tree binding, a Python builtin no longer bind a same-named definition (0.6.10)", AMBER],
-  ], { bigW: 1.75 });
-  listCard(s, X2, 1.72, CW, CH, "answers that carry more", CYAN, [
-    ["--defs", "which definitions a name binds, with the spelling that picks each one alone; member rows print their owner (0.6.9)", CYAN],
-    ["--path bodies", "the middle hop of a short path, the route an unreached path names; hops print call site and signature (0.6.9, 0.6.10)", CYAN],
-    ["--for reach", "registrations and what is registered under a key, a literal's sites, a --flag and its default, an add-a-new-X family, re-export hops (0.6.10)", CYAN],
-  ], { bigW: 1.75 });
-  listCard(s, MX, Y2, CW, CH, "lighter on large trees (percent, per PR)", GREEN, [
-    ["−35 to −67 %", "warm CPU: vscode --deps −67 %, cockroach --for −57 %, envoy --deps −35 % (#542); TypeScript --deps a further −22 % (#554)", GREEN],
-    ["about −48 %", "peak footprint of an index on macOS: envoy −49 %, cockroach −47 %, vscode −48 % (#497)", GREEN],
-    ["−30 to −40 %", "a warm run's peak, now at or under the cold run's (#556); the include closure in an eighth of the memory (#505)", GREEN],
-  ], { bigW: 1.75 });
-  listCard(s, X2, Y2, CW, CH, "languages and reach", CYAN, [
-    ["Rust · Go · C", "functions stored in struct fields join the calls through them; Rust crate::, super:: and mod paths resolve in their own crate", CYAN],
-    ["C / C++", "quote includes resolve at the include roots a build passes; pointers to member functions; using and namespace aliases", CYAN],
-    ["reST · Sphinx", "documents become real sections; --recall serves the best-matching part of an HTML page (#409)", CYAN],
-  ], { bigW: 1.75 });
-  foot(s, "performance rows: each PR's own measurement vs the build before it, one machine, not measured together · caches rebuild once");
-  notes(s, [
-    "SOURCES (0.6.9 and 0.6.10). CHANGELOG.md [0.6.9] and [0.6.10] release summaries on main cd04d477e.",
-    "HEDGED — [0.6.9]: \"a call through an interface-, trait- or abstract-typed receiver names the implementors that can run, with a floor stated when the list cannot be complete; a by-name hedge needs an import; hedged hops are never counted as proven\". [0.6.10]: \"--arch, --deps, --cochange, --impact and --export=cc.json stop reporting coupling from edges the index never had\"; \"a Rust prelude call, a macro with no in-tree binding, and a Python call to a builtin or third-party name no longer bind a same-named definition\".",
-    "ANSWERS — [0.6.9]: \"--defs=NAME[,NAME…] answers which definitions a name binds, with the spelling that picks each one alone; member rows print their owner (n=\\\"Owner.name\\\")\"; \"--path prints the bodies that hold its answer: the middle hop of a short path, the route an unreached path names\". [0.6.10]: \"--path and --connect hops print the call site, the call and the callee's signature\"; the --for reach list.",
-    "LIGHTER — [0.6.10] \"Faster and lighter, as percent changes (each figure is that pull request's own measurement against the build just before it, on one machine; the changes were not measured together, and absolute seconds and megabytes come with the 0.7.0 table, measured on one other machine)\": vscode --deps -67 %, cockroach --for -57 %, envoy --deps -35 % (#542); TypeScript --deps a further 22 % (#554); index peak -49 / -47 / -48 % (#497); warm peak 30 to 40 % lower, at or under cold (#556); include closure an eighth (#505).",
-    "LANGUAGES — [0.6.9] \"functions stored in struct fields joined to the calls through them in Go, Rust and C / C++\"; [0.6.10] \"Rust crate::, super::, self:: and mod x; resolve in the includer's own crate\", \"C / C++ quote includes resolve at the include roots a build passes\", \"C++ pointers to member functions, using and namespace aliases\", \"reST and Sphinx documents become real units and --recall serves the best-matching part of an HTML page\" (#409, @muayyad-alsadi).",
-    "FOOTER — [0.6.10] \"Upgrade: caches rebuild once (kParserVer 301, kCacheVersion 49)\".",
-  ]);
-}
-
-/* ── S5n4 · memory, release by release ──────────────────────────────────── */
-{
-  // docs/EVALS.md "Memory by release: warm --deps peak, v0.6.9 → v0.6.10 → main" (measured 2026-11-13 for this slide). PERCENT
-  // ONLY: the machine is a shared 16 GB Apple M2 Pro laptop, and the project publishes absolute megabytes only from the 0.7.0 run on
-  // another machine. The values below are the medians' percent change against v0.6.9, filled from that section's table.
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// warm --deps peak, v0.6.9 → v0.6.10 → main 11-13 — percent, one machine", GREEN);
-  title(s, "Warm peak memory: about three quarters lower since 0.6.9", { size: 30 });
-  const repos = [
-    // [repo, language, files note, v0.6.10 %, main %]
-    ["envoy", "C++", -57, -79],
-    ["cockroach", "Go", -44, -74],
-    ["vscode", "TypeScript", -51, -75],
-  ];
-  const BX = MX + 2.6, BMAX = 5.6;
-  s.addText("peak footprint, % of v0.6.9's (shorter is lighter)", { x: MX, y: 1.66, w: 8.4, h: 0.3, fontFace: MONO, fontSize: 10.5, color: MUTED, margin: 0 });
-  let y = 2.06;
-  for (const [repo, lang, d10, dmain] of repos){
-    card(s, MX, y, 8.4, 1.36);
-    s.addText([{ text: repo + "\n", options: { color: TEXT, bold: true, fontSize: 14, fontFace: MONO } }, { text: lang, options: { color: MUTED, fontSize: 10 } }],
-      { x: MX+0.2, y: y+0.12, w: 2.3, h: 1.1, fontFace: SANS, valign: "middle", margin: 0 });
-    const bars = [["v0.6.9", 0, "3A4353"], ["v0.6.10", d10, CYAN], ["11-13", dmain, GREEN]];
-    bars.forEach(([lbl, d, c], i) => {
-      const by = y + 0.14 + i * 0.38, bw = BMAX * (100 + d) / 100;
-      s.addText(lbl, { x: BX - 0.05, y: by, w: 0.85, h: 0.3, fontFace: MONO, fontSize: 9.5, color: MUTED, valign: "middle", margin: 0 });
-      s.addShape("rect", { x: BX + 0.85, y: by + 0.06, w: bw * 0.68, h: 0.2, fill: { color: c }, line: { color: c, width: 0 } });
-      s.addText(i === 0 ? "baseline" : (d > 0 ? "+" : "−") + Math.abs(d) + " %", { x: BX + 0.92 + bw * 0.68, y: by, w: 1.0, h: 0.3, fontFace: MONO, fontSize: 10.5, bold: i === 2, color: i === 0 ? MUTED : c, valign: "middle", margin: 0 });
+  const GX = 0.14, cw = (W - 2*MX - 2*GX) / 3, ch = 1.62;
+  areas.forEach(([head, color, items], i) => {
+    const x = MX + (i % 3) * (cw + GX), y = 1.62 + Math.floor(i / 3) * (ch + 0.12);
+    card(s, x, y, cw, ch);
+    s.addText(head, { x: x+0.16, y: y+0.08, w: cw-0.32, h: 0.28, fontFace: MONO, fontSize: 11.5, bold: true, color, margin: 0 });
+    const runs = [];
+    items.forEach(([k, what], j) => {
+      runs.push({ text: k, options: { fontFace: MONO, bold: true, color: TEXT, fontSize: 9.5 } });
+      runs.push({ text: "  " + what + (j < items.length - 1 ? "\n" : ""), options: { color: MUTED, fontSize: 9 } });
     });
-    y += 1.46;
-  }
-  const RX = 9.25, RW = W - MX - RX;
-  card(s, RX, 1.66, RW, 2.6, CARD2);
-  s.addText([
-    { text: "Why it is a headline\n\n", options: { color: GREEN, bold: true, fontSize: 13 } },
-    { text: "Every megabyte the tool holds is a megabyte not available to the agents running beside it. On a large repository, memory decides whether a code-graph tool can run on a laptop at all.", options: { color: MUTED, fontSize: 11 } },
-  ], { x: RX+0.2, y: 1.78, w: RW-0.4, h: 2.4, fontFace: SANS, valign: "top", margin: 0 });
-  card(s, RX, 4.38, RW, 2.48);
-  s.addText([
-    { text: "How it was measured\n\n", options: { color: AMBER, bold: true, fontSize: 13 } },
-    { text: "Dev builds of the two release tags and main; one shared 16 GB Apple M2 Pro laptop; peak memory footprint (macOS /usr/bin/time -l), median of three warm runs per cell, binaries interleaved. Percent only. Absolute gigabytes, beside other tools, are in the 0.7.0 table (an earlier slide).", options: { color: MUTED, fontSize: 10.5 } },
-  ], { x: RX+0.2, y: 4.5, w: RW-0.4, h: 2.3, fontFace: SANS, valign: "top", margin: 0 });
-  foot(s, "docs/EVALS.md, \"Memory by release\": method, table and caveats · per-PR steps: CHANGELOG [0.6.10], changelog.d/");
-  notes(s, [
-    "SOURCES (memory by release). docs/EVALS.md section \"Memory by release: warm --deps peak, v0.6.9 → v0.6.10 → main\", added in this refresh (2026-11-13). Binaries: v0.6.9 (bedc0cdcf) and main (cd04d477e) built for it, v0.6.10 (ac869640e) the orchestrator's snapshot build; all plain dev builds, AppleClang.",
-    "- Repos: the table harness's pinned checkouts of envoy (C++), cockroach (Go) and vscode (TypeScript). Argv: ( cd REPO; /usr/bin/time -l BIN REPO --cache=DIR --deps ); one cold run per binary writes its own cache, then three warm rounds with the binaries in rotating order; the figure is the median warm peak memory footprint.",
-    "- PERCENT ONLY, by the owner's rule: absolute numbers for publication come only from the 0.7.0 run on another machine. The machine here is named by class: a shared 16 GB Apple M2 Pro laptop.",
-    "- Per-PR measurements of the same steps: CHANGELOG [0.6.10] (#497 index peak about halved; #556 warm peak 30-40 % lower); changelog.d/mem-ref-shrink.md (reference rows 264 → 144 B).",
-    "- 2026-12-22: the third bar is main at cd04d477e (2026-11-13), labelled \"11-13\" now that main has moved through 0.7.0-0.7.3; the absolute figures the old text promised for 0.7.0 are published (README \"How ripwire compares\", Memory; docs/EVALS.md §2b-§2c).",
-    "- Framing (\"memory not available to the agents\"): the owner's 0.7.0 direction, memory as a headline column; no peer number is on this slide.",
-  ]);
-}
-
-/* ── S5n5 · quality delta: what gates, and why ───────────────────────────── */
-{
-  // `ripwire --help=all`, --quality-delta (16 kinds and the exit-2 rule, read on the 0.7.3 binary), docs/EVALS.md §6 for the
-  // format-arity measurement, and CHANGELOG.md [0.7.1]-[0.7.3] for the kinds added since the 2026-11-13 refresh.
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// the write-time check: what YOUR change made worse — and only that", CYAN);
-  title(s, "Quality delta: sixteen kinds, and a gate aimed at old code", { size: 28 });
-  const kinds = ["complexity", "verbosity", "nesting", "params", "duplication", "dead-code", "api-surface", "error-masking",
-                 "short-horizon-churn", "new-clone-of-reused-helper", "placeholder", "defect-shape",
-                 "tangle", "coupling", "super-linear", "perf-shape"];
-  const KW = (W - 2*MX - 5*0.1) / 6;
-  kinds.forEach((k, i) => {
-    const x = MX + (i % 6) * (KW + 0.1), y = 1.62 + Math.floor(i / 6) * 0.45;
-    chip(s, k, x, y, KW, i < 10 ? CYAN : (i < 12 ? AMBER : GREEN), { size: k.length > 20 ? 8 : 9.5, h: 0.38 });
+    s.addText(runs, { x: x+0.16, y: y+0.38, w: cw-0.32, h: ch-0.46, fontFace: SANS, valign: "top", margin: 0, paraSpaceAfter: 2 });
   });
   const rules = [
-    ["exit 2", "only when code that EXISTED at the baseline got materially worse, and nobody acked it. That is the gate — a regression you introduced into old code.", RED],
-    ["new code", "rows for a new symbol are printed: the debt you are adding, to read. They gate only at the ceiling (a new non-test function at 4× the bar: ccx 60, or 240 code lines) or when the new function is tangled (tangle 6 or more). A moved body or a test driver never gates. Exit 0 means nothing that already existed got worse, not \"clean\".", CYAN],
-    ["any origin", "defect-shape format-arity gates on new code too: a format string whose arguments do not match is a bug, not a taste (0 false positives over 1,330 literal-format calls on this tree and 405 in the Python 3.13 standard library). npos-wrap and unsigned-wrap gate unsigned arithmetic that wraps in a changed function.", AMBER],
-    ["report-only", "placeholder (the stubs and TODOs a change adds), super-linear (C and C++), perf-shape hints and, since 0.7.3, coupling: one row for a new import cycle between two areas. Listed, never a failure. On a dirty tree the answer opens with one <verdict>: block, warn or pass, and the next call.", MUTED],
+    ["exit 2", "only a major, unacked row on code that EXISTED at the baseline and got worse — the regression you put into old code", RED],
+    ["new code", "printed, to read; gates only at the ceiling (4× the bar: ccx 60 or 240 lines) or when tangled (6 or more); a moved body never", AMBER],
+    ["any origin", "defect-shape format-arity always gates; npos-wrap and unsigned-wrap gate in a function the change touched", AMBER],
+    ["first row", "on a dirty tree the answer opens with one <verdict>: block, warn or pass, and the next call to make", MUTED],
   ];
-  let y = 3.08;
+  let y = 5.12;
   for (const [h2, b, c] of rules){
-    card(s, MX, y, 12.09, 0.76);
-    s.addText(h2, { x: MX+0.2, y: y+0.04, w: 2.1, h: 0.68, fontFace: MONO, fontSize: 14, bold: true, color: c, valign: "middle", margin: 0 });
-    s.addText(b,  { x: MX+2.45, y: y+0.04, w: 9.45, h: 0.68, fontFace: SANS, fontSize: 10.5, color: MUTED, valign: "middle", margin: 0 });
-    y += 0.83;
+    card(s, MX, y, 12.09, 0.4);
+    s.addText(h2, { x: MX+0.18, y, w: 1.5, h: 0.4, fontFace: MONO, fontSize: 11.5, bold: true, color: c, valign: "middle", margin: 0 });
+    s.addText(b,  { x: MX+1.75, y, w: 10.2, h: 0.4, fontFace: SANS, fontSize: 10, color: MUTED, valign: "middle", margin: 0 });
+    y += 0.45;
   }
-  s.addText("Why old code gates: the change an agent must not make is the one that quietly degrades what already worked. Its new code is shown to it at \"done\", and gates only past 4× the bar or when tangled.",
-    { x: MX, y: 6.46, w: 12.09, h: 0.44, fontFace: SANS, fontSize: 11, italic: true, color: TEXT, margin: 0 });
-  foot(s, "ripwire --help, --quality-delta (16 kinds, the exit-2 rule) · EVALS §6 (format-arity, 2026-10-07) · CHANGELOG [0.7.1]-[0.7.3]");
+  foot(s, "src/quality.h kQualityKindNames (16), kFacetAttrs · --help=all, --quality-delta · not --quality-panel's six families");
   notes(s, [
-    "SOURCES (quality delta). Refreshed 2026-12-22 on main b9ee05807: `ripwire --help=all`, --quality-delta, on the 0.7.3 binary: \"report ONLY what your change made worse, across 16 kinds\"; the list \"complexity/verbosity/nesting/params/dup/dead/api-surface + error-masking/short-horizon-churn/new-clone-of-reused-helper + placeholder + defect-shape + tangle + coupling at class/file/dir + super-linear, report-only + perf-shape, hints\".",
-    "- The gate, --help: \"EXIT 2 ONLY on a major AND unacked row that is preexisting-worse, defect-shape format-arity (any origin) or npos-wrap/unsigned-wrap (in a changed function), a new function at the ceiling or a tangled new one\"; \"a new function at the ceiling (4x the bar: ccx 60 or 240 lines, not a moved body, not test code, ceiling= on the row) and a new one at tangle 6 or more (not moved, not test code)\".",
-    "- Kinds added since the last refresh: tangle (the thirteenth; README), coupling (CHANGELOG [0.7.1] \"coupling is the fourteenth kind\"), super-linear and perf-shape ([0.7.2] \"super-linear is the fifteenth kind (C and C++, report-only), and perf-shape the sixteenth (a hint row …)\"). npos-wrap / unsigned-wrap: [0.7.2] \"In a changed C++ function, npos-wrap and unsigned-wrap gate unsigned arithmetic that wraps\". <verdict>: [0.7.2] \"On a dirty working tree, the answer opens with <verdict>\". Coupling report-only: [0.7.3] \"The row is report-only: it is untested on pull requests, so nothing in the coupling kind gates.\"",
-    "- Chip colours: cyan, the ten measured failure modes; amber, placeholder and defect-shape (honesty and defect checks); green, the four kinds added in 0.7.x.",
-    "- format-arity: EVALS §6, \"with every site treated as new, 0 format-arity false positives on this tree (1,330 literal-format calls), on the Python 3.13 standard library (405 calls)\" (measured 2026-10-07).",
-    "- NOT ON THIS SLIDE: the seeded catch-rate measurement, which is not pinned in the repo.",
+    "SOURCES (quality delta, the sixteen kinds) — read from the source at main b9ee05807 and checked against the 0.7.3 binary (8dd5aee9a).",
+    "- The kinds: src/quality.h kQualityKindNames, \"api-surface, complexity, coupling, dead-code, defect-shape, duplication, error-masking, nesting, new-clone-of-reused-helper, params, perf-shape, placeholder, short-horizon-churn, super-linear, tangle, verbosity\", with static_assert( size == 16 ). --help=all, --quality-kinds: \"run ONLY the named kinds, comma-separated, of the sixteen\".",
+    "- The facets: src/quality.h kFacetAttrs — short-horizon-churn churn= (self / ambient); api-surface surface= (new-symbol / contract-change); duplication idiom=; defect-shape defect= (14 shapes); coupling facet= (new-cycle / coupling-change); error-masking facet= failure-default; placeholder facet= debug-leftover; params similar=; complexity monster=; perf-shape rule= (src/perfshape.h kPerfRuleNames = deprecated-call); tangle ratchet=; new-clone-of-reused-helper idiom=.",
+    "- tangle: the binary's legend, \"quality-delta's tangle score, (nest past 3 + deep%/5 + steer/100 lines) x log2(loc/50)\"; steer= steering locals. Duplication's 18-token floor: CHANGELOG [0.7.3] (src/clones.h kCloneExactMinTokens = 18).",
+    "- The areas are this slide's grouping for reading, not a ripwire concept; the tool reports kinds.",
+    "- The gate: --help, \"EXIT 2 ONLY on a major AND unacked row that is preexisting-worse, defect-shape format-arity (any origin) or npos-wrap/unsigned-wrap (in a changed function), a new function at the ceiling or a tangled new one\". <verdict>: CHANGELOG [0.7.2]; seen on the 0.7.3 binary as <verdict v=\"warn\" … next=\"--test-gate\"/>.",
+    "- super-linear: CHANGELOG [0.7.3] \"super-linear stays C and C++\"; src/looplang_cpp.h status ReportOnly, the Python, TypeScript and Rust tables Off. Loop hoisting (a perf-shape loop-invariant row) \"missed its bar and ships nothing\" in 0.7.3.",
+    "- format-arity: EVALS §6, 0 false positives over 1,330 literal-format calls on this tree and 405 in the Python 3.13 standard library (2026-10-07).",
   ]);
 }
 
-/* ── S5e · 0.6.0 at a glance ────────────────────────────────────────────── */
+/* ── SQ2 · inside defect-shape: fourteen shapes ─────────────────────────── */
 {
-  // Four quadrants, one per theme of the release. The language quadrant is DATA: a change that lands later
-  // adds a row to `langs`, and the card shares its height out among the rows.
+  // src/defectshape.h: the header comment (one paragraph per shape) and kFacetNames (kFacetCount = 14); which shapes gate:
+  // --help, --quality-delta, and the compactlegend "defect" row ("format-arity (gates, any origin) or npos-wrap / unsigned-wrap
+  // (gate in a changed function) or … (always sev=minor)").
   const s = p.addSlide(); bg(s);
-  kicker(s, "// 0.6.0 — everything since v0.5.0 (tagged 2026-09-07); each figure names its PR", CYAN);
-  title(s, "0.6.0: faster where it hurt, clearer where it stops", { size: 32 });
-  const CW = (W - 2*MX - 0.14) / 2, CH = 2.43, X2 = MX + CW + 0.14, Y2 = 1.72 + CH + 0.12;
-  const langs = [
-    ["Dart", "the 23rd grammar, by @calvinchengx: 71,726 symbols from flutter/packages' 3,706 .dart files, none among its 289 degraded parses (#75, #106)", CYAN],
-    ["Kotlin", "by @xCatG: calls resolve between Kotlin and Java, both ways; no sanitizer finding across 501 real .kt files, deterministic on ~9,500 more (#126)", CYAN],
-    ["any language", "Dart's landing caught six per-language arrays sized off the last enum by hand: an appended language dropped out of --skipped's census silently. Fixed for all.", AMBER],
+  kicker(s, "// --quality-delta's defect-shape kind: bugs review kept finding by hand", CYAN);
+  title(s, "Inside defect-shape: 14 bug shapes, each where it can be read", { size: 28 });
+  const shapes = [
+    ["format-arity",     "C++, Python",        "a format string whose fields do not match its arguments",                  "gates, any origin", RED],
+    ["npos-wrap",        "C++",                "find(…) + K with no npos test first: npos + K wraps",                        "gates in a changed function", RED],
+    ["unsigned-wrap",    "C++",                "n-- > 0 on an unsigned counter: the last test wraps it",                     "gates in a changed function", RED],
+    ["npos-stored",      "C++",                "p = find(…); … p + K with no comparison of p",                              "report-only", MUTED],
+    ["utf8-cut",         "C++",                "a byte cap plus an ellipsis on display text, no UTF-8 back-off",            "sev=minor", MUTED],
+    ["dedup-first",      "C++",                "std::unique keeps the FIRST of a run, not the most severe",                 "sev=minor", MUTED],
+    ["silent-cap",       "C++",                "a loop that stops at a constant limit and leaves no trace",                 "sev=minor", MUTED],
+    ["unchecked-status", "C/C++, Python",      "an I/O or child-process status dropped on the floor",                        "sev=minor", MUTED],
+    ["unhandled-arm",    "C/C++, shell, Python", "a classifier over a closed set that leaves a value out",                  "sev=minor", MUTED],
+    ["count-drift",      "Markdown, C/C++ strings", "a count word wrong against the list it introduces",                   "sev=minor", MUTED],
+    ["vacuous-assert",   "Bash tests",         "an assertion that passes on the empty text a crashed run leaves",           "sev=minor", MUTED],
+    ["status-unread",    "Bash tests",         "a capture whose exit status nothing reads, judged positively",              "sev=minor", MUTED],
+    ["zero-evidence",    "Bash tests",         "an arm that passes when every run exits 0 and prints nothing",              "sev=minor", MUTED],
+    ["borrowed-verdict", "Bash tests",         "cmd && ok … || no … on one line: FAIL fires when PASS fails",               "sev=minor", MUTED],
   ];
-  listCard(s, MX, 1.72, CW, CH, "two new languages", CYAN, langs, { bigW: 1.55 });
-  listCard(s, X2, 1.72, CW, CH, "Rip'n Fast", CYAN, [
-    ["159.7 → 9.2 s", "warm --grep on llvm-project: an inheritance cone rebuilt on every still-ambiguous receiver-typed call is now built once per type (#83)", GREEN],
-    ["−19.9% CPU",    "cold parse on llvm-project, 194.1 → 155.6 s: child walks that went quadratic now use a cursor, output byte-identical (#127, #130)", GREEN],
-    ["−27.6% CPU",    "warm --pack-task on go, 8.13 → 5.88 s: the tokenizer rebuilt on one header of NEON, AVX2 and scalar string kernels (#127)", GREEN],
-  ]);
-  listCard(s, MX, Y2, CW, CH, "honest where it counts", AMBER, [
-    ["2,107 → 3",    "false callers of memgraph's SafeString::move: a std::move call no longer binds to your own code (#134)", AMBER],
-    ["12/12 → 8/12", "commits --quality-delta gated, of 12 landed: true-positive share 2% → 12%, with 0 wrong rows (#127)", AMBER],
-    ["13/25 → 0",    "harmful --help-task recommendations on the adversarial prose set; precision 0.797 → 1.000 (#127)", AMBER],
-  ]);
-  listCard(s, X2, Y2, CW, CH, "fewer tokens, nothing hidden", GREEN, [
-    ["46,385 → 4,473",  "tokens for --help: one line per flag now, and every disclosure is still one call away (#92)", CYAN],
-    ["6 → 50",          "--handoff symbols per code file (12 per prose file): containment 16% → 54%, purely additive (#127)", CYAN],
-    ["pages, not cuts", "--doc-drift, --flags, --flip and --situ disclose their cuts and page; --situ lists every tests-to-run row (#127)", CYAN],
-  ]);
-  foot(s, "upgrade note: prebuilt x86-64 binaries now need an x86-64-v3 (AVX2-class) CPU, RHEL 10's own floor — the installer checks before it downloads and names what is missing; arm64 uses NEON (#127, #137, #138)");
+  let y = 1.66;
+  for (const [n, lang, what, gate, c] of shapes){
+    row(s, y, 0.335, [
+      { t: n,    w: 1.95, color: c === RED ? RED : CYAN, bold: true, mono: true, size: 10 },
+      { t: lang, w: 2.1,  color: TEXT, size: 9.5 },
+      { t: what, w: 5.15, color: MUTED, size: 9.5 },
+      { t: gate, w: 2.35, color: c === RED ? AMBER : MUTED, size: 9, mono: true },
+    ]);
+    y += 0.365;
+  }
+  foot(s, "src/defectshape.h (kFacetNames, 14) · --quality-kinds=defect-shape:<shape> runs one · sev=minor rows are printed, never gating");
   notes(s, [
-    "SOURCES (0.6.0 at a glance). Window: after the v0.5.0 tag (commit bacfa3b7, 2026-09-07) through main 40a1895b. Merge dates read with gh: #83 2026-09-09, #92 2026-09-10, #106 (merge commit 6f91fed2) 2026-09-10, #127, #134, #136 (d752d953), #137 (f22081b0), #138 (688cc321), #135 (1187b7f3), #126 (1ad9184a), #141 (d8e788b1) and #140 (40a1895b) all 2026-09-11.",
-    "- Title words “faster where it hurt”: the draft 0.6.0 release notes' heading. “Rip'n Fast”: README.md's H1, “Rip'n Fast. Fewer Tokens. Better Code.”",
-    "A NEW LANGUAGE",
-    "- Dart: merge commit 6f91fed2, “merge(dart): a 23rd grammar …” — “On flutter/packages (3,706 .dart files) this indexes 71,726 Dart symbols and none of that corpus's 289 degraded parses is a .dart file.” Lane by @calvinchengx (#75).",
-    "- Six arrays: 6f91fed2 — “moves six per-language array extents off the spelled-out last enumerator (std::size_t( Lang::Elixir ) + 1) and onto model.h's kLangCount”; with two tallies reverted, --skipped over two .cpp and two .dart files “prints indexed=4 with a single <lang n=cpp …> row: two indexed files gone from the census, with nothing saying a row is missing.”",
-    "- Kotlin — merged: #126, merge commit 1ad9184a (2026-09-11); PR body, PR author xCatG: “vendored fwcd/tree-sitter-kotlin grammar … a JVM interop bridge that resolves Kotlin↔Java calls bidirectionally”; “Zero ASan/UBSan/LSan findings across 501 real .kt files (8 local Android/JVM repos) … and ~9,500 additional .kt files across 5 larger real-world corpora (nowinandroid, compose-samples, architecture-samples, ktor, Signal-Android) — deterministic and well-formed on every one”. The quadrant heading “two new languages” is true as of that merge.",
-    "RIP'N FAST",
-    "- 159.7 → 9.2 s: PR #83 body, table “--grep | 159.7 s | 9.2 s” (warm, llvm-project); cause “recomputed on every still-ambiguous receiver-typed call”, “Each receiver type's cone is now computed once”.",
-    "- −19.9%, 194.1 → 155.6 s: PR #127 body table, llvm-project cold map --no-cache, 194.14 → 155.60 CPU s, −19.9%, n=1, output identical. PR #130 body: “22 walks converted”. “byte-identical”: #127 “Every row cmp-identical between the two binaries.”",
-    "- −27.6%, 8.13 → 5.88 s: PR #127 body table, go warm --pack-task, n=5, identical. Lane K: src/infra/strkern.h “(NEON/AVX2/scalar); the query-time tokenizer rewritten as mask algebra”.",
-    "HONEST WHERE IT COUNTS",
-    "- 2,107 → 3: PR #134 body, “memgraph --callers=SafeString::move | 2,107 | 3”.",
-    "- 12/12 → 8/12, 2% → 12%, 0 wrong: PR #127 lane Q, “12 landed commits: 12/12 → 8/12 gating, TRUE 2% → 12%, WRONG → 0”.",
-    "- 13/25 → 0, 0.797 → 1.000: PR #127 lane R, “harmful 13/25 → 0, precision 0.797 → 1.000”; the brief names the set “the adversarial prose set”.",
-    "FEWER TOKENS, NOTHING HIDDEN",
-    "- 46,385 → 4,473: PR #92 body, “46,385 → 4,473 tokens (10.4x)”, “Nothing is deleted”, “every disclosure one call away” (title).",
-    "- 6 → 50 / 12, 16% → 54%: PR #127 lane H, “kHandoffSymbolsPerFile 6 → 50 code / 12 prose (containment 16 → 54%, additive)”.",
-    "- Paging: PR #127 lane H2, “--doc-drift, --flags/--flip, --situ disclose their cuts and page; answer rows never page”; gate-pin note, “the 25-row cap on tests-to-run was RETIRED … the arm now asserts every row listed”.",
-    "FOOTER",
-    "- PR #127 body: “x86-64 floor is -march=x86-64-v3 (AVX2, BMI1/2, FMA — RHEL 10's own floor). Prebuilt Linux x86 binaries now require AVX2-class CPUs. NEON on arm64.”",
-    "- The footer says “x86-64”, not “x86-64 Linux”, because of #137 (merge commit f22081b0, 2026-09-11): PR body, the macOS x86_64 cross-build “picked its flags from CMAKE_SYSTEM_PROCESSOR … Every x86_64 compile line got -mcpu=apple-m1 and no -march at all”, and now gets “-march=x86-64-v3”. So the floor is the x86-64 binaries', both OSes.",
-    "- “the installer checks before it downloads and names what is missing” — #138 (merge commit 688cc321, 2026-09-11): PR body, “Before downloading, on x86_64 … Below v3, it stops before the download, lists the missing features, and points to a source build”; and INSTALL.md on main 40a1895b, “From 0.6.0 the prebuilt x86-64 binaries need an x86-64-v3 CPU (AVX2, BMI2, FMA and the rest of that level), roughly Intel Haswell (2013) or AMD Excavator (2015) and newer; the installer checks before it downloads.”",
+    "SOURCES (defect-shape) — src/defectshape.h at main b9ee05807: \"the scanners behind --quality-delta's defect-shape kind: fourteen shapes of a REAL defect that review keeps finding by hand\"; enum Facet and kFacetNames list the fourteen in this order: format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, silent-cap, npos-wrap, npos-stored, unsigned-wrap, status-unread.",
+    "- Languages: the same header, one paragraph per shape (format-arity C++ and Python; unchecked-status C/C++ and Python; unhandled-arm C/C++ switch, shell case, Python if/elif or match; count-drift Markdown and C/C++ string literals; vacuous-assert, zero-evidence, borrowed-verdict, status-unread Bash test scripts; the rest C++).",
+    "- Gate: the 0.7.3 binary's --help, --quality-kinds, \"a defect-shape facet (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, silent-cap, npos-wrap, npos-stored, unsigned-wrap, status-unread) selects that shape alone\"; src/compactlegend.h \"defect\" row: format-arity gates (any origin); npos-wrap / unsigned-wrap gate in a changed function; the others always sev=minor; npos-stored \"Report-only\" (defectshape.h).",
+    "- status-unread is new in 0.7.3 (#1036, CHANGELOG [0.7.3]); npos-wrap / unsigned-wrap arrived in 0.7.2.",
   ]);
 }
 
-/* ── S5e2 · 0.6.1 at a glance ───────────────────────────────────────────── */
+/* ── SQ3 · around the rows: report-only sections, languages, companion verbs ── */
 {
-  // Same four-quadrant shape as 0.6.0. The theme of this release is not speed: it is that an answer
-  // resolves what it NAMES, and states what it could not prove. Three of the four quadrants are honesty.
+  // src/qdassertladder.h (<asserts>), src/qdnamesake.h (<namesakes>), src/tanglelang.h kTangleLangs (gate / minor / off per
+  // language), src/looplang.h kLoopLangs; the verbs from `ripwire --help=all` on the 0.7.3 binary.
   const s = p.addSlide(); bg(s);
-  kicker(s, "// 0.6.1 — everything since v0.6.0 (tagged 2026-09-07); each figure names its PR", CYAN);
-  title(s, "0.6.1: it resolves what it names, and says what it cannot prove", { size: 30 });
-  const CW = (W - 2*MX - 0.14) / 2, CH = 2.43, X2 = MX + CW + 0.14, Y2 = 1.72 + CH + 0.12;
-
-  listCard(s, MX, 1.72, CW, CH, "languages that resolve, not just parse", CYAN, [
-    ["module · name · arity", "Elixir calls resolve to the module, name and arity they name, not by name alone: lexical aliases, filtered imports, default arguments, pipes, captures, delegates. Macro expansion and unquote stay documented limits (@henry-hz, #207)", CYAN],
-    ["none → 79%",            "of occurrences matched on spring-petclinic: SCIP encodes a range two ways and ripwire read only the deprecated one, so every scip-java index was silently ignored and --scip changed nothing (@dpunosevac, #198)", GREEN],
-  ], { bigW: 1.95 });
-
-  listCard(s, X2, 1.72, CW, CH, "it says what it could not prove", AMBER, [
-    ["89 of 4,322",   "answers shrank over every file:name selector on ripwire's own tree that selects only declarations — and NONE grew. A header selector kept a definition only when its file is the header or includes it, resolved path-precisely (#173)", AMBER],
-    ["nine listing verbs", "now count what the proof dropped as unproven_defs=; all but two had answered from the declaration alone and printed a clean zero (#190, #195)", AMBER],
-    ["not a safe edit", "an incompatible=\"0\" beside unproven_defs= is now STATED to be an incomplete read, on every verb that resolves a focus symbol, --edit-check included (#210)", AMBER],
-  ], { bigW: 1.75 });
-
-  listCard(s, MX, Y2, CW, CH, "every number carries its definition", CYAN, [
-    ["graph_unindexed=", "shipped in 0.6.0 with no definition on three verbs, and under a compact legend on every XML verb but one (#169)", CYAN],
-    ["and eight more",   "declined_calls=, unproven_defs=, pr_iters=, the map header's counts, --impact's blast-radius counts, --safe-delete's verdict fields and the community structure counts: each defined now (#185, #189, #203)", CYAN],
-    ["pins follow prose", "the compact byte pins now follow the definitions, instead of a definition being trimmed to fit one pin; a budgeted --for that drops legend clauses NAMES the attributes it dropped (#174)", GREEN],
-  ], { bigW: 1.95 });
-
-  listCard(s, X2, Y2, CW, CH, "it fits in memory at llvm scale", GREEN, [
-    ["114 MB → 368 KB", "the declined-call index on llvm-project. Candidate lists were stored once per call, so the structure grew with calls x candidates: 27.9 M entries. One copy per DISTINCT list makes it 9,879 lists and 62,359 entries (#208)", GREEN],
-    ["every byte the same", "counts and output are unchanged by that change — the win is the structure, not the answer (#208)", MUTED],
-  ], { bigW: 1.95 });
-
-  foot(s, "the release ran against instruments registered before the work began: a frozen bank of 30 retrieval questions answered in ONE call on a 2,066-file corpus pinned at one commit, a six-step follow-up ladder with no model in the loop, and a separately registered held-out draw so a round cannot be tuned onto the bank it is graded on");
-  notes(s, [
-    "SOURCES (0.6.1 at a glance). Window: after the v0.6.0 tag through the 0.6.1 release commit. Every PR cited here is MERGED as of 2026-09-14; verified with gh pr view --json state.",
-    "TITLE: the release's own theme. 0.6.0's slide was 'faster where it hurt, clearer where it stops'; this round's work was routing and shape rather than ranking, and three of its four quadrants are honesty, so the title says so.",
-    "LANGUAGES",
-    "- Elixir: #207, from issue #81, lane by @henry-hz. Parser version 95. 'Calls resolve to the module, name and arity they name, instead of by name alone: lexical aliases, filtered imports, default arguments, pipes, captures and delegates.' Nested modules and each target of a multi-target defimpl have separate identities. LIMITS, documented as such and NOT claimed fixed: macro expansion, __using__, and calls inside unquote(...) / bind_quoted:.",
-    "- SCIP: #198, by @dpunosevac. 'SCIP writers encode an occurrence's range in one of two ways, and ripwire read only the deprecated one, so every index scip-java writes was silently ignored and --scip changed nothing. It now reads the typed form first, as scip.proto asks. On spring-petclinic the precise overlay went from no matches to 79% of occurrences.' The corpus is named on the slide because the figure is corpus-specific.",
-    "IT SAYS WHAT IT COULD NOT PROVE",
-    "- 89 of 4,322: #173. 'On ripwire's own tree, over every file:name selector whose selection is all declarations, the binary after #173 shrank 89 of 4,322 answers compared with the one before it, and grew none.' The population is the whole selector set, not a sample, which is why the claim can be one-directional.",
-    "- The defect #173 fixed: the widening matched on the name and the enclosing scope, and that scope drops namespaces, so --callers=a/Store.h:putObject counted callB in b/Store.cpp, a caller of a DIFFERENT Store, and a free function matched on its name alone.",
-    "- nine listing verbs: #190, #195 — unproven_defs= on --callers, --callees, --impact, --safe-delete, --path, --uses, --mentions, --verify and --affected. 'all but the first two had answered from the declaration alone and printed a clean zero'.",
-    "- incompatible=\"0\": #210 — 'on every verb that resolves a focus symbol at all, --edit-check included, where an incompatible=\"0\" beside unproven_defs= is now stated to be an incomplete read rather than a safe edit'.",
-    "EVERY NUMBER CARRIES ITS DEFINITION",
-    "- graph_unindexed=: #169 — shipped in 0.6.0 with no definition on --lego, --verify and --nonlocal-state, and under --legend=compact on every XML verb except --connect.",
-    "- the eight more, and the pins: #185, #189, #203. 'each is defined now, and the compact pins follow the definitions rather than the definitions being trimmed to fit one pin'.",
-    "- the budgeted --for: #174 — 'A budgeted --for that drops legend clauses to fit its allowance now names the attributes whose definitions it dropped.'",
-    "LLVM SCALE",
-    "- 114 MB → 368 KB: #208. 'The call graph keeps, for every call the resolver declines to bind, the list of candidates it declined between. Those lists were stored once per call, so the structure grew with calls x candidates: 27.9 M entries, 114 MB, on llvm-project. One stored copy per distinct list makes that 9,879 distinct lists and 62,359 entries - 368 KB - with every count and every byte of output unchanged.'",
-    "- The second row exists so the slide cannot be read as an output change. It is a structure change with byte-identical output, and saying so is the point.",
-    "FOOTER (the instruments). From the release notes' Highlights: 'Three readouts, all registered before the work began, and none of them a model's opinion. A frozen bank of 30 retrieval questions, each answered in ONE call on a 2,066-file C++ corpus pinned at one commit, scored on the gold files the question's answer must name. A follow-up ladder over the same bank: six deterministic steps per tool, no model in the loop... And a held-out draw registered separately, so a round cannot be tuned onto the bank it is graded on.'",
-    "NOT ON THIS SLIDE, DELIBERATELY: no competitor is named and no comparison is drawn (no head-to-head round has been re-run since this slide was written, and none is drawn here); no flag is named that the shipped --help does not carry (deckcheck); and the shape/routing figures are on the companion slide because they are re-measured on the instruments rather than argued from per-verb byte tables.",
+  kicker(s, "// --quality-delta beyond its rows, 0.7.3", CYAN);
+  title(s, "Around the rows: report-only sections, languages, companion verbs", { size: 26 });
+  const GAP = 0.16, cw = (W - 2*MX - 2*GAP) / 3, y0 = 1.62, ch = 5.2;
+  const col = (i, head, color, items) => {
+    const x = MX + i * (cw + GAP);
+    card(s, x, y0, cw, ch);
+    s.addText(head, { x: x+0.18, y: y0+0.1, w: cw-0.36, h: 0.32, fontFace: MONO, fontSize: 12, bold: true, color, margin: 0 });
+    const runs = [];
+    items.forEach(([k, what], j) => {
+      runs.push({ text: k, options: { fontFace: MONO, bold: true, color: TEXT, fontSize: 11, breakLine: true } });
+      runs.push({ text: what, options: { fontFace: SANS, bold: false, color: MUTED, fontSize: 10.5, breakLine: j < items.length - 1, paraSpaceAfter: 6 } });
+    });
+    s.addText(runs, { x: x+0.18, y: y0+0.5, w: cw-0.36, h: ch-0.6, fontFace: SANS, valign: "top", margin: 0, paraSpaceAfter: 3 });
+  };
+  col(0, "report-only, never gating", AMBER, [
+    ["<verdict>", "the first row on a dirty tree: block, warn or pass, and the next call"],
+    ["<asserts>", "new and rewritten tests graded by their strongest assertion: strong, weak, mock-only, trivial, none — beside the tree's own share (base_below=)"],
+    ["<namesakes>", "new functions named after an existing one in another file, beside a chance control (expected=)"],
+    ["coupling", "one row per new import cycle between two areas (998 rows over 342 PRs changed nothing, so it no longer gates)"],
+    ["super-linear · perf-shape", "loop cost and hint rows; sev=minor defect shapes"],
   ]);
+  col(1, "where each check runs", CYAN, [
+    ["size, shape, clones, dead code", "every language with functions in the index"],
+    ["tangle gates in 10", "C, C++, Objective-C, C#, Java, Go, Rust, Python, TypeScript, JavaScript"],
+    ["tangle is sev=minor in 11", "Swift, Kotlin, Dart, PHP, Ruby, Bash, GDScript, Elixir, Clojure, Lua, Zig — until their flat dispatch is told apart"],
+    ["super-linear", "C and C++ (Python, TypeScript and Rust tables exist, off)"],
+    ["defect shapes · <asserts>", "C/C++, Python, Bash, Markdown · test frameworks with a table (gtest, unittest, Go testing, XCTest, JUnit, .NET, Rust); JS/TS it() blocks are not graded"],
+  ]);
+  col(2, "companion verbs", GREEN, [
+    ["--quality-delta=BASE..", "the working tree, uncommitted edits included, against BASE"],
+    ["--quality-kinds  --quality-off", "run only some kinds · super-linear's kill switch, per language"],
+    ["--quality-ack  --quality-baseline", "the ratchet: accept a finding at today's size · snapshot every kind as the floor"],
+    ["--clones  --hotspots  --metrics", "exact duplicates on the same 18-token floor, with co-change · churn × complexity · dens= per symbol"],
+    ["--dmm  --test-gate", "one trendable number for a change · which tests to run"],
+  ]);
+  foot(s, "src/qdassertladder.h · src/qdnamesake.h · src/tanglelang.h · src/looplang.h · ripwire --help=all · CHANGELOG [0.7.3]");
+  notes(s, [
+    "SOURCES (around the rows) — main b9ee05807 source and the 0.7.3 binary.",
+    "- <verdict>, <asserts>, <namesakes>: all three printed by the 0.7.3 binary on a two-file Python repo with one new function and one new test: <verdict v=\"warn\" tests=\"1\" untested=\"0\" next=\"--test-gate\"/>, <namesakes new_fns=\"1\" n=\"0\" expected=\"0.0\" …>, <asserts judged=\"1\" strong=\"0\" weak=\"1\" … base_below=\"0.00\" base_n=\"1\">. src/qdassertladder.h: grades strong / weak / mock-only / trivial / none, \"never a row, never counted and never gating\"; JS/TS it()/test() blocks are anonymous and not graded. src/qdnamesake.h: \"It never makes a row\"; the chance control expected=. CHANGELOG [0.7.3]: \"Report-only, never gating: <asserts> … <namesakes> …\".",
+    "- coupling: CHANGELOG [0.7.3] \"coupling prints one row, a new import cycle between two areas, and never gates\"; \"none of the 998 such rows in 342 merged pull requests led to a change\".",
+    "- tangle per language: src/tanglelang.h kTangleLangs — TangleGate::Gates for C++, Python, TypeScript, Go, Rust, ObjC, JavaScript, Java, C#, C; TangleGate::Minor for Swift, Bash, Ruby, PHP, Lua, Elixir, Dart, Kotlin, GDScript, Clojure, Zig (and opt-in SystemVerilog); NotApplicable for Markdown, JSON, TOML, YAML, Proto, Smali. CHANGELOG [0.7.3]: \"A tangle row that would gate is sev=\\\"minor\\\" in eleven languages (Swift, Kotlin, Dart, PHP, Ruby, Bash, GDScript, Elixir, Clojure, Lua, Zig)\".",
+    "- super-linear: src/looplang.h kLoopLangs (cpp, py, rs, ts); looplang_cpp.h ReportOnly, the others Off; --help --quality-off \"super-linear:<lang> (cpp, c, py, ts, js, rs)\".",
+    "- <asserts> frameworks: src/qdassertladder.h kTable (ASSERT_EQ / CHECK_EQ, assertEqual, testify assert/require, t.Errorf, XCTAssert*, assertEquals, Assert.AreEqual / Should(), assert_eq …).",
+    "- Verbs, --help=all on the 0.7.3 binary: --quality-kinds \"run only the named kinds\"; --quality-off \"the super-linear kind's kill switch\"; --quality-ack \"the ratchet: accept findings at today's size\"; --quality-baseline \"snapshot every kind's findings today as the floor\"; --clones \"token-normalized duplicate bodies\"; --hotspots \"complexity times recent git churn\"; --dmm \"score a change as ONE number in [0,1]\"; --test-gate. CHANGELOG [0.7.3]: --quality-delta=BASE.. (#1064), --clones on qd's 18-token floor with cochange=, --hotspots sibling rankings, --metrics dens= (seen in the 0.7.3 binary's --metrics output).",
+  ]);
+}
+
+/* ── S11b · the quality panel ───────────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// --quality-panel: the single command for \"is this code actually rotten?\"", CYAN);
+  title(s, "--quality-panel: six evidence families, counted — never blended", { size: 28 });
+  const fams = [
+    ["structural",  "shape: complexity, size, nesting, params, readability rank", "--metrics"],
+    ["lexical",     "identifier text: the naming rules", "--lint  --naming-consistency"],
+    ["confusion",   "syntax: the atoms-of-confusion rules", "--lint"],
+    ["historical",  "git change frequency, measured PER FILE", "--hotspots"],
+    ["colocation",  "how much you must READ outside this file", "--context-ratio"],
+    ["state",       "this function's OWN BODY touching non-local mutable state", "--nonlocal-state"],
+  ];
+  let y = 1.8;
+  for (const [n, what, flag] of fams){
+    row(s, y, 0.6, [
+      { t: n,    w: 1.75, color: CYAN, bold: true, mono: true, size: 12 },
+      { t: what, w: 6.4,  color: TEXT, size: 11.5 },
+      { t: flag, w: 3.5,  color: MUTED, size: 10.5, mono: true },
+    ]);
+    y += 0.68;
+  }
+  card(s, MX, 5.9, 5.95, 0.85, CARD2);
+  s.addText([
+    { text: "Ranked by the COUNT of distinct families that fire", options: { color: TEXT, bold: true } },
+    { text: " — never a weighted composite, because a composite lets one loud family impersonate six.", options: { color: MUTED } },
+  ], { x: MX+0.22, y: 6.0, w: 5.5, h: 0.65, fontFace: SANS, fontSize: 11, valign: "middle", margin: 0 });
+  card(s, 6.75, 5.9, 5.85, 0.85);
+  s.addText([
+    { text: "4 of 6", options: { color: AMBER, bold: true, fontSize: 16 } },
+    { text: "  is what the strict preset counts — the verb says so itself, families=\"6\" enabled_n=\"4\". Two families did not clear the stability ladder.", options: { color: MUTED, fontSize: 11 } },
+  ], { x: 6.97, y: 6.0, w: 5.4, h: 0.65, fontFace: SANS, valign: "middle", margin: 0 });
+  foot(s, "--quality-panel[=strict|default|lenient] ranks code as it is; --quality-delta (16 kinds) asks what MY change made worse");
+}
+
+/* ── S9 · the tripwire ──────────────────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// the half no other tool ships", AMBER);
+  title(s, "The tripwire: honesty as an output contract");
+  const rules = [
+    ["counts_floor=\"1\"", "call edges come from source text — dynamic dispatch adds no edge, so every count that cannot claim completeness is labelled a floor, in the output itself"],
+    ["a zero is a measurement", "zero means none found, never none exists — and absent ≠ 0"],
+    ["truncation is disclosed", "every cap, page seam and budget cut is named in the header before you read a row"],
+    ["refusals teach", "a refused query names the flag, the problem, and a working example — never a bare error"],
+  ];
+  let y = 1.95;
+  for (const [h2, b] of rules){
+    card(s, MX, y, 7.6, 1.06);
+    s.addText(h2, { x: MX+0.2, y: y+0.09, w: 7.2, h: 0.36, fontFace: MONO, fontSize: 13.5, bold: true, color: AMBER, margin: 0 });
+    s.addText(b,  { x: MX+0.2, y: y+0.45, w: 7.2, h: 0.55, fontFace: SANS, fontSize: 11, color: MUTED, margin: 0 });
+    y += 1.18;
+  }
+  card(s, 8.5, 1.95, 4.1, 3.1, CARD2);
+  s.addText("$ ripwire . --callers=rankGraphTeleport", { x: 8.68, y: 2.1, w: 3.8, h: 0.3, fontFace: MONO, fontSize: 10, color: MUTED, margin: 0 });
+  s.addText([
+    { text: "<callers of=\"rankGraphTeleport\"\n  defs=\"1\" count=\"7\" ", options: { color: TEXT } },
+    { text: "counts_floor=\"1\"", options: { color: AMBER, bold: true } },
+    { text: ">\n<s t=\"fn\" n=\"getIndex\" .../>\n<s t=\"fn\" n=\"rankGraph\" .../>\n…\n</callers>", options: { color: TEXT } },
+  ], { x: 8.68, y: 2.42, w: 3.8, h: 2.5, fontFace: MONO, fontSize: 10.5, valign: "top", margin: 0 });
+  card(s, 8.5, 5.25, 4.1, 1.45);
+  s.addText([
+    { text: "The map grades itself before it answers. ", options: { color: TEXT, bold: true } },
+    { text: "This repository's own src/: files=456 symbols=22843 edges=40881 ambiguous=3704 unresolved=3827 declined=51635.", options: { color: MUTED, fontFace: MONO } },   // re-measured: `ripwire ./src --no-cache` on main b9ee05807 (0.7.3 binary)
+  ], { x: 8.68, y: 5.36, w: 3.8, h: 1.24, fontFace: SANS, fontSize: 10, margin: 0 });
+  foot(s, "docs/EVALS.md §8 lists the numbers this project refuses to publish, each with its reason");
+  notes(s, [
+    "SOURCES (the tripwire)",
+    "- The src/ census is re-derived, not remembered: `ripwire ./src --no-cache` on main b9ee05807 (2026-12-22, the 0.7.3 binary built from 8dd5aee9a; the src/ changes between the two are the --pack-task default only) prints files=456 symbols=22843 edges=40881 ambiguous=3704 unresolved=3827 declined=51635. `--callers=rankGraphTeleport` on the same tree: defs=\"1\" count=\"7\" counts_floor=\"1\", getIndex and rankGraph first (it now also carries set=\"floor\" why=\"degraded\"). `ripwire ./src` on main cd04d477e (2026-11-13) prints files=275 symbols=14424 edges=24953 ambiguous=2290 unresolved=3211 declined=36734 (warm and --no-cache identical). On main a5229aca it printed files=189 symbols=8020 edges=23968 ambiguous=8947 unresolved=1956 declined=7418 (warm and --no-cache identical). On main 40a1895b (2026-09-11) it read files=166 symbols=5778 edges=17150 ambiguous=7441 unresolved=1658 declined=4803. It read files=153 symbols=5122 edges=14182 ambiguous=5982 unresolved=1598 when the slide was written on 2026-09-06.",
+    "- declined= is new in 0.6.0 — #136, merge commit d752d953: a call the resolver refused to guess at is now counted instead of vanishing. It belongs on this slide because it is the same contract the other three rules state.",
+    "- The --callers example: `ripwire . --callers=rankGraphTeleport` answered defs=\"1\" count=\"6\" counts_floor=\"1\", with runEval and rankGraph as its first two rows, on main 40a1895b. On main a5229aca: defs=\"1\" count=\"7\" counts_floor=\"1\", with getIndex and rankGraph as its first two rows (a seventh caller, getIndex in src/mcpindex.h, joined since 40a1895b). Re-checked on main cd04d477e: still defs=\"1\" count=\"7\" counts_floor=\"1\", getIndex and rankGraph first.",
+  ]);
+}
+
+/* ── S6b · the oracle round ─────────────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// round 9, 2026-08-09 (0.2.2) — scored against a third-party oracle", AMBER);
+  title(s, "Graded by a compiler: zero silent misses (August 2026)", { size: 32 });
+  card(s, MX, 1.72, 6.05, 2.45);
+  s.addText("Both tools were scored against a scip-clang compiler-grade index of this repository — 68 answers, 34 blind-authored queries × --uses and --callers.",
+    { x: MX+0.22, y: 1.85, w: 5.6, h: 0.72, fontFace: SANS, fontSize: 12, color: MUTED, margin: 0 });
+  stat(s, "0", "true silent misses — pre-fix and post-fix alike. Every imperfect answer either carried a discriminating self-flag (amb=, defs>1, external=\"1\") or was an oracle-scope artifact where ripwire was right and the compiler could not see the file.",
+    MX+0.22, 2.55, 5.6, GREEN, { bsize: 54, bh: 0.85, lsize: 10.5 });
+
+  card(s, 7.0, 1.72, 5.6, 2.45, CARD2);
+  s.addText("What a compiler-grade index costs", { x: 7.2, y: 1.85, w: 5.2, h: 0.32, fontFace: SANS, fontSize: 13, bold: true, color: TEXT, margin: 0 });
+  const cost = [
+    ["warm query", "49.8 ms", "3,760 ms", "~70×"],
+    ["cold start",  "208 ms",  "8.7 s",    "~40×"],
+    ["index build", "none",    "~8 min",   "—"],
+    ["errors",      "0 / 101", "7 / 61",   "—"],
+  ];
+  let cy = 2.19;
+  s.addText([{ text: "ripwire", options: { color: CYAN, bold: true } }, { text: "        Serena 1.6.2.dev0 (clangd 19.1.2)", options: { color: MUTED } }],
+    { x: 8.5, y: cy, w: 3.95, h: 0.28, fontFace: SANS, fontSize: 10, margin: 0 });
+  cy = 2.5;
+  for (const [k, a, b, mult] of cost){
+    s.addText(k,    { x: 7.2,  y: cy, w: 1.3,  h: 0.32, fontFace: SANS, fontSize: 11, color: MUTED, valign: "middle", margin: 0 });
+    s.addText(a,    { x: 8.5,  y: cy, w: 1.15, h: 0.32, fontFace: MONO, fontSize: 11.5, bold: true, color: CYAN, valign: "middle", margin: 0 });
+    s.addText(b,    { x: 9.75, y: cy, w: 1.35, h: 0.32, fontFace: MONO, fontSize: 11.5, color: TEXT, valign: "middle", margin: 0 });
+    s.addText(mult, { x: 11.2, y: cy, w: 1.1,  h: 0.32, fontFace: MONO, fontSize: 11.5, color: AMBER, valign: "middle", margin: 0 });
+    cy += 0.38;
+  }
+
+  card(s, MX, 4.32, 12.0, 1.35);
+  s.addText([
+    { text: "Read honestly in both directions. ", options: { color: TEXT, bold: true } },
+    { text: "The LSP is more precise — site-level 0.929/0.941 against ripwire's 0.914/0.941 after the fix round, a gap of roughly 1.5 points with recall now equal. ripwire also pays ~7× the bytes per call, because its output carries self-describing legends. What it cannot do is answer a macro query at all — clangd's documentSymbol has no macro entries, which is 3 of its 7 errors — or start in less than eight minutes.", options: { color: MUTED } },
+  ], { x: MX+0.25, y: 4.44, w: 11.55, h: 1.15, fontFace: SANS, fontSize: 11.5, valign: "middle", margin: 0 });
+
+  card(s, MX, 5.78, 12.0, 1.05, CARD2);
+  s.addText([
+    { text: "The number that moved the wrong way, published with the rest: ", options: { color: AMBER, bold: true } },
+    { text: "over-hedging rose 18.6% → 22.6% across the fix round. Closing loss buckets added self-flags faster than it removed imperfect answers. That direction is deliberate — calibrated to warn too often rather than too rarely — but it is a cost, and it is on the slide.", options: { color: MUTED } },
+  ], { x: MX+0.25, y: 5.89, w: 11.55, h: 0.88, fontFace: SANS, fontSize: 11.5, valign: "middle", margin: 0 });
+  foot(s, "bench/headtohead/r9-2026-08-09/RESULTS.md — C++ only, 34 scorable queries, one corpus (this repository)");
+}
+
+/* ── S6 · head-to-head, round 4 ─────────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// 2026-08-06, before 0.3.0 — one harness, one machine, N = 60 paired", AMBER);
+  title(s, "Head-to-head, round 4 (August 2026): five competitors, one table", { size: 27 });
+  s.addChart("bar", [{
+    name: "strict file@10",
+    labels: ["ripwire --for", "codebase-memory-mcp 0.9.0", "repowise 0.37.0", "graphify 0.9.34",
+             "aider repo-map 0.86.2", "codeseek 0.1.31 (idents)", "aider (no-persona control)", "codeseek (raw fallback)"],
+    values: [58.3, 40.0, 33.3, 31.7, 20.0, 15.0, 10.0, 0.0],
+  }], {
+    x: MX, y: 1.72, w: 7.5, h: 4.55, barDir: "bar",
+    chartColors: [CYAN, "3A4353", "3A4353", "3A4353", "3A4353", "3A4353", "3A4353", "3A4353"],
+    showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: '0.0"%"', dataLabelColor: TEXT, dataLabelFontSize: 10.5, dataLabelFontFace: SANS,
+    catAxisLabelColor: TEXT, catAxisLabelFontSize: 10, catAxisLabelFontFace: SANS,
+    valAxisLabelColor: MUTED, valAxisLabelFontSize: 9, valAxisMaxVal: 70, valAxisMinVal: 0,
+    valGridLine: { color: "232D3D", size: 0.5 }, catGridLine: { style: "none" },
+    showLegend: false, showTitle: false, plotArea: { fill: { color: BG } }, chartArea: { fill: { color: BG }, border: { color: BG } },
+    barGapWidthPct: 40,
+  });
+  card(s, 8.4, 1.72, 4.2, 1.55);
+  stat(s, "1.46×", "the margin over the best competitor — 58.3% against 40.0% strict file@10", 8.5, 1.85, 4.0, CYAN, { bsize: 40, bh: 0.8, lsize: 10.5 });
+  card(s, 8.4, 3.4, 4.2, 1.62);
+  s.addText([
+    { text: "And the index it was measured with\n", options: { color: TEXT, bold: true, fontSize: 12 } },
+    { text: "ripwire 0.31 s · codebase-memory-mcp 1.24 s · codeseek 3.37 s · graphify 7.82 s · repowise 34.0 s, whose worst single index was ", options: { color: MUTED, fontSize: 10.5 } },
+    { text: "352 s", options: { color: AMBER, bold: true, fontSize: 10.5 } },
+    { text: ". Cold, nothing to an answer: 0.213 s.", options: { color: MUTED, fontSize: 10.5 } },
+  ], { x: 8.55, y: 3.52, w: 3.9, h: 1.44, fontFace: SANS, valign: "top", margin: 0 });
+  card(s, 8.4, 5.15, 4.2, 1.55);
+  s.addText([
+    { text: "What re-running cost us, published: ", options: { color: TEXT, bold: true, fontSize: 10.5 } },
+    { text: "aider moved 18.3% → 20.0% on its own tie-break nondeterminism, and we printed the higher number. Paired, ripwire loses 2 instances to codebase-memory-mcp, 2 to repowise, and 1 each to graphify, aider and the aider control.", options: { color: MUTED, fontSize: 10.5 } },
+  ], { x: 8.55, y: 5.27, w: 3.9, h: 1.38, fontFace: SANS, valign: "top", margin: 0 });
+  foot(s, "bench/headtohead/r4-2026-08-06/ — harness, JSONL and recipe committed; replaces the two non-comparable tables r1 and r2 needed · measured 2026-08-08, BEFORE 0.6.0's speedups: timings not re-measured");
+  notes(s, [
+    "SOURCES (head-to-head, round 4)",
+    "- The timing caveat in the footer is the README's own, added by #141 (merge commit d8e788b1, 2026-09-11) beside both round-4 tables. README.md on main 40a1895b: “Measured 2026-08-08, before the performance work that ships in 0.6.0. ripwire has become faster since — llvm-project's cold parse (182,555 files) fell from 194.1 s to 155.6 s of CPU, and --pack-task on a Go repository from 8.13 s to 5.88 s — but these timing columns have not been re-measured.”",
+    "- It changes no number in the table: the strict file@10 bars and the 1.46x margin are accuracy, not timing, and were never re-measured either. The index-cost card (0.31 s / 1.24 s / 3.37 s / 7.82 s / 34.0 s) is a timing column, so the caveat covers it too.",
+  ]);
+}
+
+/* ── S6d · r10, the graph-database context server ───────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// round 10, 2026-08-22, before 0.4.0 — 48 paired questions, zero exclusions", AMBER);
+  title(s, "Against a graph-database context server: 27–7–14 (August 2026)", { size: 28 });
+
+  // This slide's table stops at TW so it never runs underneath the cards on its right.
+  const TW = 7.85;
+  const nrow = (ry, h, cols, fill) => { row(s, ry, h, cols, { w: TW, fill }); };
+  const CW = [2.45, 0.45, 0.85, 0.9, 0.55, 1.45];
+  const splits = [
+    ["symbol lookup",         12, 6, 2, 4, "1.35×", AMBER],
+    ["conceptual search",     15, 8, 1, 6, "1.23×", AMBER],
+    ["callers / blast radius",12, 7, 2, 3, "0.39×", GREEN],
+    ["task orientation",       9, 6, 2, 1, "0.06×", GREEN],
+  ];
+  nrow(1.66, 0.34, [
+    { t: "class",      w: CW[0], color: MUTED, size: 9.5, bold: true },
+    { t: "n",          w: CW[1], color: MUTED, size: 9.5, bold: true, align: "right" },
+    { t: "ripwire",    w: CW[2], color: MUTED, size: 9.5, bold: true, align: "right" },
+    { t: "GitNexus",   w: CW[3], color: MUTED, size: 9.5, bold: true, align: "right" },
+    { t: "tie",        w: CW[4], color: MUTED, size: 9.5, bold: true, align: "right" },
+    { t: "bytes ÷ it", w: CW[5], color: MUTED, size: 9.5, bold: true, align: "right" },
+  ], BG);
+  let y = 2.04;
+  for (const [name, n, w, l, tie, ratio, rc] of splits){
+    nrow(y, 0.42, [
+      { t: name,        w: CW[0], color: TEXT,  size: 10.5 },
+      { t: String(n),   w: CW[1], color: MUTED, size: 10.5, mono: true, align: "right" },
+      { t: String(w),   w: CW[2], color: CYAN,  size: 11, mono: true, bold: true, align: "right" },
+      { t: String(l),   w: CW[3], color: TEXT,  size: 11, mono: true, align: "right" },
+      { t: String(tie), w: CW[4], color: MUTED, size: 11, mono: true, align: "right" },
+      { t: ratio,       w: CW[5], color: rc,    size: 11, mono: true, bold: true, align: "right" },
+    ]);
+    y += 0.47;
+  }
+  nrow(y, 0.44, [
+    { t: "all 48",  w: CW[0], color: TEXT,  size: 11, bold: true },
+    { t: "48",      w: CW[1], color: MUTED, size: 11, mono: true, align: "right" },
+    { t: "27",      w: CW[2], color: CYAN,  size: 12.5, mono: true, bold: true, align: "right" },
+    { t: "7",       w: CW[3], color: TEXT,  size: 12.5, mono: true, bold: true, align: "right" },
+    { t: "14",      w: CW[4], color: MUTED, size: 12.5, mono: true, align: "right" },
+    { t: "0.159×",  w: CW[5], color: GREEN, size: 12.5, mono: true, bold: true, align: "right" },
+  ], CARD2);
+
+  card(s, 8.65, 1.66, 3.96, 1.72);
+  s.addText("The cost of the whole sweep", { x: 8.85, y: 1.76, w: 3.6, h: 0.3, fontFace: SANS, fontSize: 12.5, bold: true, color: TEXT, margin: 0 });
+  s.addText([
+    { text: "309,348 B", options: { color: CYAN, bold: true, fontSize: 13 } },
+    { text: " against ", options: { color: MUTED, fontSize: 11 } },
+    { text: "1,945,231 B", options: { color: TEXT, fontSize: 11 } },
+    { text: ". Warm median 197 ms against 1,082 ms. Index 0.25–0.45 s / 6.6–16.5 MB against 23–52 s / 391–623 MB — written into the repository, not $TMPDIR.", options: { color: MUTED, fontSize: 10.5 } },
+  ], { x: 8.85, y: 2.10, w: 3.6, h: 1.2, fontFace: SANS, valign: "top", margin: 0 });
+
+  card(s, 8.65, 3.48, 3.96, 0.88, CARD2);
+  s.addText([
+    { text: "What it does better: ", options: { color: AMBER, bold: true } },
+    { text: "compact one-hop context at 0.7–1.0 KB, a depth-LABELLED blast radius, per-stage timing on every query, and two-command onboarding into eight agents.", options: { color: MUTED } },
+  ], { x: 8.85, y: 3.56, w: 3.6, h: 0.72, fontFace: SANS, fontSize: 9.5, valign: "middle", margin: 0 });
+
+  card(s, 8.65, 4.4, 3.96, 2.3, CARD2);
+  s.addText("Failure modes, both directions", { x: 8.85, y: 4.52, w: 3.6, h: 0.3, fontFace: SANS, fontSize: 12.5, bold: true, color: TEXT, margin: 0 });
+  const fails = [
+    ["needed a 2nd call", "0", "8/48"],
+    ["empty radius, real callers", "0", "1"],
+    ["malformed through a pipe", "0", "7/48"],
+  ];
+  let fy = 4.88;
+  for (const [k, a, b] of fails){
+    s.addText(k, { x: 8.85, y: fy, w: 2.2, h: 0.5, fontFace: SANS, fontSize: 9.5, color: MUTED, valign: "middle", margin: 0 });
+    s.addText(a, { x: 11.1, y: fy, w: 0.45, h: 0.5, fontFace: MONO, fontSize: 11, bold: true, color: CYAN, valign: "middle", align: "right", margin: 0 });
+    s.addText(b, { x: 11.62, y: fy, w: 0.8, h: 0.5, fontFace: MONO, fontSize: 11, color: TEXT, valign: "middle", align: "right", margin: 0 });
+    fy += 0.5;
+  }
+  s.addText("The published numbers use the file-redirected form — the configuration favourable to it.",
+    { x: 8.85, y: 6.32, w: 3.6, h: 0.32, fontFace: SANS, fontSize: 8.5, italic: true, color: MUTED, margin: 0 });
+
+  card(s, MX, 4.4, 7.85, 2.3);
+  s.addText([
+    { text: "Its seven wins are named one by one, and its first-pass numbers do not exist. ", options: { color: AMBER, bold: true } },
+    { text: "Four are cost losses on an answer ripwire gets right — a by-name lookup it serves in ~1 KB where ripwire spends 3× to also hand back the body. Three are ranking misses on webpack, and two of those share one unfixed mechanism: a symbol whose NAME matches the query beats the implementation that carries it in its body. Under the improve-first rule the round's FIRST pass was never published — its product was a loss list, and what is on this slide is the state after that list was worked. One of those fixes met its pre-registered band and was reverted anyway for failing a separate standing requirement; ", options: { color: MUTED } },
+    { text: "the loss it would have fixed is still counted against us above.", options: { color: TEXT, bold: true } },
+  ], { x: MX+0.22, y: 4.52, w: 7.4, h: 2.06, fontFace: SANS, fontSize: 10.5, valign: "middle", margin: 0 });
+  foot(s, "docs/EVALS.md §2 — GitNexus 1.6.9 (npm latest at 2026-08-22) vs ripwire at 7eb638e; django, webpack and this repository, all tree-hash verified clean · ratios are on class TOTALS, the medians form is printed there too because the two disagree");
+}
+
+/* ── S6c · the rounds ledger ────────────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// the rule: numbers are held back until the loss list is worked", AMBER);
+  title(s, "Every head-to-head round, and the ones that went against us", { size: 28 });   // 32 wrapped onto the first row
+  const rounds = [
+    ["r1", "2026-07-13/14", "Aider repo-map · codebase-memory-mcp · graphify", "superseded by r4", MUTED],
+    ["r2", "2026-08-03",    "repowise · codeseek",                             "superseded by r4", MUTED],
+    ["r3", "2026-08-03",    "headroom — a compression layer, so a different instrument", "passed code through byte-identical", TEXT],
+    ["r4", "2026-08-06/08", "all five competitors, one harness, one day",       "its own slide, two back", CYAN],
+    ["r6", "2026-08-04/05", "agent-in-the-loop: the Codex CLI pilot",           "localization parity; +80% tokens, classified", TEXT],
+    ["r7", "2026-08-08",    "CodeGraph, loss-first — we looked for our losses", "fix REJECTED by its own preregistered band", RED],
+    ["r8", "2026-08-08",    "aider again, at equal token budget",               "loss questions traced to one root cause", TEXT],
+    ["r9", "2026-08-09",    "Serena / scip-clang oracle",                       "0 silent misses; the fix list it produced", CYAN],
+    ["r10","2026-08-22",    "GitNexus 1.6.9 — a graph-database context server", "27-7-14 — the previous slide", CYAN],
+    ["0.7.0","2026-11-22",  "codegraph · cbm · graphify · graft · crg, 213 held-out tasks", "126 complete against 68 — its own slide; harness not yet in-repo", CYAN],
+  ];
+  let y = 1.66;
+  for (const [r, when, what, outcome, c] of rounds){
+    row(s, y, 0.42, [
+      { t: r,       w: 0.5,  mono: true, bold: true, color: c, size: r.length > 3 ? 10 : 12.5 },
+      { t: when,    w: 1.35, mono: true, color: MUTED, size: 10.5 },
+      { t: what,    w: 5.3,  color: TEXT, size: 11.5 },
+      { t: outcome, w: 4.3,  color: c === MUTED ? MUTED : c, size: r.length > 3 ? 10 : 11, italic: c === MUTED },
+    ]);
+    y += 0.46;
+  }
+  card(s, MX, 6.32, 12.09, 0.62, CARD2);
+  s.addText([
+    { text: "r7 in full, because it is the point: ", options: { color: AMBER, bold: true } },
+    { text: "the fix was built, gated green, measured — predicted 12/22 against a pre-registered band of 10–14, measured 5/22 — and reverted rather than tuned. Published as a negative in docs/EVALS.md §7.", options: { color: MUTED } },
+  ], { x: MX+0.25, y: 6.41, w: 11.6, h: 0.46, fontFace: SANS, fontSize: 11, valign: "middle", margin: 0 });
+  foot(s, "bench/headtohead/ (r1–r4, r9) · bench/r7/ · bench/r8/ · r10: docs/EVALS.md §2 · 0.7.0: §2b · r5 left no record, so it is not listed");
 }
 
 /* ── S5f · 0.6.0: the scale rung ────────────────────────────────────────── */
@@ -762,7 +978,7 @@ function storyCards(s, { kick, head, stories, footText }){
     { text: "182,555", options: { bold: true } },
     { text: " files, as the instrument" },
   ], { x: MX, y: 0.34, w: W-2*MX, h: 0.42, fontFace: MONO, fontSize: 18, color: CYAN, margin: 0 });
-  title(s, "Three bugs found at llvm-project scale", { size: 32 });
+  title(s, "Three bugs found at llvm-project scale, fixed in 0.6.0", { size: 32 });
   const LW = 7.55;
   const found = [
     ["O(C²) child walks", CYAN,
@@ -913,7 +1129,7 @@ function storyCards(s, { kick, head, stories, footText }){
   // main 40a1895b. Every figure below is re-checked against the merged tree in the notes.
   const s = p.addSlide(); bg(s);
   storyCards(s, {
-    kick: "// wire, in practice — three more: the parser, the resolver, and a new language",
+    kick: "// wire, in practice — three more from 0.6.0",
     head: "Three more: a semicolon, a silence, a new language",
     footText: "every figure is quoted from its PR body or commit in the speaker notes",
     stories: [
@@ -966,326 +1182,6 @@ function storyCards(s, { kick, head, stories, footText }){
   ]);
 }
 
-/* ── S6 · head-to-head, round 4 ─────────────────────────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// round 4, August 2026: one harness, one machine, one day — N = 60 paired, zero exclusions", AMBER);
-  title(s, "Head-to-head, round 4: five competitors, one table");
-  s.addChart("bar", [{
-    name: "strict file@10",
-    labels: ["ripwire --for", "codebase-memory-mcp 0.9.0", "repowise 0.37.0", "graphify 0.9.34",
-             "aider repo-map 0.86.2", "codeseek 0.1.31 (idents)", "aider (no-persona control)", "codeseek (raw fallback)"],
-    values: [58.3, 40.0, 33.3, 31.7, 20.0, 15.0, 10.0, 0.0],
-  }], {
-    x: MX, y: 1.72, w: 7.5, h: 4.55, barDir: "bar",
-    chartColors: [CYAN, "3A4353", "3A4353", "3A4353", "3A4353", "3A4353", "3A4353", "3A4353"],
-    showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: '0.0"%"', dataLabelColor: TEXT, dataLabelFontSize: 10.5, dataLabelFontFace: SANS,
-    catAxisLabelColor: TEXT, catAxisLabelFontSize: 10, catAxisLabelFontFace: SANS,
-    valAxisLabelColor: MUTED, valAxisLabelFontSize: 9, valAxisMaxVal: 70, valAxisMinVal: 0,
-    valGridLine: { color: "232D3D", size: 0.5 }, catGridLine: { style: "none" },
-    showLegend: false, showTitle: false, plotArea: { fill: { color: BG } }, chartArea: { fill: { color: BG }, border: { color: BG } },
-    barGapWidthPct: 40,
-  });
-  card(s, 8.4, 1.72, 4.2, 1.55);
-  stat(s, "1.46×", "the margin over the best competitor — 58.3% against 40.0% strict file@10", 8.5, 1.85, 4.0, CYAN, { bsize: 40, bh: 0.8, lsize: 10.5 });
-  card(s, 8.4, 3.4, 4.2, 1.62);
-  s.addText([
-    { text: "And the index it was measured with\n", options: { color: TEXT, bold: true, fontSize: 12 } },
-    { text: "ripwire 0.31 s · codebase-memory-mcp 1.24 s · codeseek 3.37 s · graphify 7.82 s · repowise 34.0 s, whose worst single index was ", options: { color: MUTED, fontSize: 10.5 } },
-    { text: "352 s", options: { color: AMBER, bold: true, fontSize: 10.5 } },
-    { text: ". Cold, nothing to an answer: 0.213 s.", options: { color: MUTED, fontSize: 10.5 } },
-  ], { x: 8.55, y: 3.52, w: 3.9, h: 1.44, fontFace: SANS, valign: "top", margin: 0 });
-  card(s, 8.4, 5.15, 4.2, 1.55);
-  s.addText([
-    { text: "What re-running cost us, published: ", options: { color: TEXT, bold: true, fontSize: 10.5 } },
-    { text: "aider moved 18.3% → 20.0% on its own tie-break nondeterminism, and we printed the higher number. Paired, ripwire loses 2 instances to codebase-memory-mcp, 2 to repowise, and 1 each to graphify, aider and the aider control.", options: { color: MUTED, fontSize: 10.5 } },
-  ], { x: 8.55, y: 5.27, w: 3.9, h: 1.38, fontFace: SANS, valign: "top", margin: 0 });
-  foot(s, "bench/headtohead/r4-2026-08-06/ — harness, JSONL and recipe committed; replaces the two non-comparable tables r1 and r2 needed · measured 2026-08-08, BEFORE 0.6.0's speedups: timings not re-measured");
-  notes(s, [
-    "SOURCES (head-to-head, round 4)",
-    "- The timing caveat in the footer is the README's own, added by #141 (merge commit d8e788b1, 2026-09-11) beside both round-4 tables. README.md on main 40a1895b: “Measured 2026-08-08, before the performance work that ships in 0.6.0. ripwire has become faster since — llvm-project's cold parse (182,555 files) fell from 194.1 s to 155.6 s of CPU, and --pack-task on a Go repository from 8.13 s to 5.88 s — but these timing columns have not been re-measured.”",
-    "- It changes no number in the table: the strict file@10 bars and the 1.46x margin are accuracy, not timing, and were never re-measured either. The index-cost card (0.31 s / 1.24 s / 3.37 s / 7.82 s / 34.0 s) is a timing column, so the caveat covers it too.",
-  ]);
-}
-
-/* ── S6b · the oracle round ─────────────────────────────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// scored against a third-party oracle, never against each other", AMBER);
-  title(s, "Graded by a compiler: zero silent misses");
-  card(s, MX, 1.72, 6.05, 2.45);
-  s.addText("Both tools were scored against a scip-clang compiler-grade index of this repository — 68 answers, 34 blind-authored queries × --uses and --callers.",
-    { x: MX+0.22, y: 1.85, w: 5.6, h: 0.72, fontFace: SANS, fontSize: 12, color: MUTED, margin: 0 });
-  stat(s, "0", "true silent misses — pre-fix and post-fix alike. Every imperfect answer either carried a discriminating self-flag (amb=, defs>1, external=\"1\") or was an oracle-scope artifact where ripwire was right and the compiler could not see the file.",
-    MX+0.22, 2.55, 5.6, GREEN, { bsize: 54, bh: 0.85, lsize: 10.5 });
-
-  card(s, 7.0, 1.72, 5.6, 2.45, CARD2);
-  s.addText("What a compiler-grade index costs", { x: 7.2, y: 1.85, w: 5.2, h: 0.32, fontFace: SANS, fontSize: 13, bold: true, color: TEXT, margin: 0 });
-  const cost = [
-    ["warm query", "49.8 ms", "3,760 ms", "~70×"],
-    ["cold start",  "208 ms",  "8.7 s",    "~40×"],
-    ["index build", "none",    "~8 min",   "—"],
-    ["errors",      "0 / 101", "7 / 61",   "—"],
-  ];
-  let cy = 2.19;
-  s.addText([{ text: "ripwire", options: { color: CYAN, bold: true } }, { text: "        Serena 1.6.2.dev0 (clangd 19.1.2)", options: { color: MUTED } }],
-    { x: 8.5, y: cy, w: 3.95, h: 0.28, fontFace: SANS, fontSize: 10, margin: 0 });
-  cy = 2.5;
-  for (const [k, a, b, mult] of cost){
-    s.addText(k,    { x: 7.2,  y: cy, w: 1.3,  h: 0.32, fontFace: SANS, fontSize: 11, color: MUTED, valign: "middle", margin: 0 });
-    s.addText(a,    { x: 8.5,  y: cy, w: 1.15, h: 0.32, fontFace: MONO, fontSize: 11.5, bold: true, color: CYAN, valign: "middle", margin: 0 });
-    s.addText(b,    { x: 9.75, y: cy, w: 1.35, h: 0.32, fontFace: MONO, fontSize: 11.5, color: TEXT, valign: "middle", margin: 0 });
-    s.addText(mult, { x: 11.2, y: cy, w: 1.1,  h: 0.32, fontFace: MONO, fontSize: 11.5, color: AMBER, valign: "middle", margin: 0 });
-    cy += 0.38;
-  }
-
-  card(s, MX, 4.32, 12.0, 1.35);
-  s.addText([
-    { text: "Read honestly in both directions. ", options: { color: TEXT, bold: true } },
-    { text: "The LSP is more precise — site-level 0.929/0.941 against ripwire's 0.914/0.941 after the fix round, a gap of roughly 1.5 points with recall now equal. ripwire also pays ~7× the bytes per call, because its output carries self-describing legends. What it cannot do is answer a macro query at all — clangd's documentSymbol has no macro entries, which is 3 of its 7 errors — or start in less than eight minutes.", options: { color: MUTED } },
-  ], { x: MX+0.25, y: 4.44, w: 11.55, h: 1.15, fontFace: SANS, fontSize: 11.5, valign: "middle", margin: 0 });
-
-  card(s, MX, 5.78, 12.0, 1.05, CARD2);
-  s.addText([
-    { text: "The number that moved the wrong way, published with the rest: ", options: { color: AMBER, bold: true } },
-    { text: "over-hedging rose 18.6% → 22.6% across the fix round. Closing loss buckets added self-flags faster than it removed imperfect answers. That direction is deliberate — calibrated to warn too often rather than too rarely — but it is a cost, and it is on the slide.", options: { color: MUTED } },
-  ], { x: MX+0.25, y: 5.89, w: 11.55, h: 0.88, fontFace: SANS, fontSize: 11.5, valign: "middle", margin: 0 });
-  foot(s, "bench/headtohead/r9-2026-08-09/RESULTS.md — C++ only, 34 scorable queries, one corpus (this repository)");
-}
-
-/* ── S6d · r10, the graph-database context server ───────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// 48 paired questions, zero exclusions, both arms exit 0 on all 48", AMBER);
-  title(s, "Against a graph-database context server: 27–7–14", { size: 32 });
-
-  // This slide's table stops at TW so it never runs underneath the cards on its right.
-  const TW = 7.85;
-  const nrow = (ry, h, cols, fill) => { row(s, ry, h, cols, { w: TW, fill }); };
-  const CW = [2.45, 0.45, 0.85, 0.9, 0.55, 1.45];
-  const splits = [
-    ["symbol lookup",         12, 6, 2, 4, "1.35×", AMBER],
-    ["conceptual search",     15, 8, 1, 6, "1.23×", AMBER],
-    ["callers / blast radius",12, 7, 2, 3, "0.39×", GREEN],
-    ["task orientation",       9, 6, 2, 1, "0.06×", GREEN],
-  ];
-  nrow(1.66, 0.34, [
-    { t: "class",      w: CW[0], color: MUTED, size: 9.5, bold: true },
-    { t: "n",          w: CW[1], color: MUTED, size: 9.5, bold: true, align: "right" },
-    { t: "ripwire",    w: CW[2], color: MUTED, size: 9.5, bold: true, align: "right" },
-    { t: "GitNexus",   w: CW[3], color: MUTED, size: 9.5, bold: true, align: "right" },
-    { t: "tie",        w: CW[4], color: MUTED, size: 9.5, bold: true, align: "right" },
-    { t: "bytes ÷ it", w: CW[5], color: MUTED, size: 9.5, bold: true, align: "right" },
-  ], BG);
-  let y = 2.04;
-  for (const [name, n, w, l, tie, ratio, rc] of splits){
-    nrow(y, 0.42, [
-      { t: name,        w: CW[0], color: TEXT,  size: 10.5 },
-      { t: String(n),   w: CW[1], color: MUTED, size: 10.5, mono: true, align: "right" },
-      { t: String(w),   w: CW[2], color: CYAN,  size: 11, mono: true, bold: true, align: "right" },
-      { t: String(l),   w: CW[3], color: TEXT,  size: 11, mono: true, align: "right" },
-      { t: String(tie), w: CW[4], color: MUTED, size: 11, mono: true, align: "right" },
-      { t: ratio,       w: CW[5], color: rc,    size: 11, mono: true, bold: true, align: "right" },
-    ]);
-    y += 0.47;
-  }
-  nrow(y, 0.44, [
-    { t: "all 48",  w: CW[0], color: TEXT,  size: 11, bold: true },
-    { t: "48",      w: CW[1], color: MUTED, size: 11, mono: true, align: "right" },
-    { t: "27",      w: CW[2], color: CYAN,  size: 12.5, mono: true, bold: true, align: "right" },
-    { t: "7",       w: CW[3], color: TEXT,  size: 12.5, mono: true, bold: true, align: "right" },
-    { t: "14",      w: CW[4], color: MUTED, size: 12.5, mono: true, align: "right" },
-    { t: "0.159×",  w: CW[5], color: GREEN, size: 12.5, mono: true, bold: true, align: "right" },
-  ], CARD2);
-
-  card(s, 8.65, 1.66, 3.96, 1.72);
-  s.addText("The cost of the whole sweep", { x: 8.85, y: 1.76, w: 3.6, h: 0.3, fontFace: SANS, fontSize: 12.5, bold: true, color: TEXT, margin: 0 });
-  s.addText([
-    { text: "309,348 B", options: { color: CYAN, bold: true, fontSize: 13 } },
-    { text: " against ", options: { color: MUTED, fontSize: 11 } },
-    { text: "1,945,231 B", options: { color: TEXT, fontSize: 11 } },
-    { text: ". Warm median 197 ms against 1,082 ms. Index 0.25–0.45 s / 6.6–16.5 MB against 23–52 s / 391–623 MB — written into the repository, not $TMPDIR.", options: { color: MUTED, fontSize: 10.5 } },
-  ], { x: 8.85, y: 2.10, w: 3.6, h: 1.2, fontFace: SANS, valign: "top", margin: 0 });
-
-  card(s, 8.65, 3.48, 3.96, 0.88, CARD2);
-  s.addText([
-    { text: "What it does better: ", options: { color: AMBER, bold: true } },
-    { text: "compact one-hop context at 0.7–1.0 KB, a depth-LABELLED blast radius, per-stage timing on every query, and two-command onboarding into eight agents.", options: { color: MUTED } },
-  ], { x: 8.85, y: 3.56, w: 3.6, h: 0.72, fontFace: SANS, fontSize: 9.5, valign: "middle", margin: 0 });
-
-  card(s, 8.65, 4.4, 3.96, 2.3, CARD2);
-  s.addText("Failure modes, both directions", { x: 8.85, y: 4.52, w: 3.6, h: 0.3, fontFace: SANS, fontSize: 12.5, bold: true, color: TEXT, margin: 0 });
-  const fails = [
-    ["needed a 2nd call", "0", "8/48"],
-    ["empty radius, real callers", "0", "1"],
-    ["malformed through a pipe", "0", "7/48"],
-  ];
-  let fy = 4.88;
-  for (const [k, a, b] of fails){
-    s.addText(k, { x: 8.85, y: fy, w: 2.2, h: 0.5, fontFace: SANS, fontSize: 9.5, color: MUTED, valign: "middle", margin: 0 });
-    s.addText(a, { x: 11.1, y: fy, w: 0.45, h: 0.5, fontFace: MONO, fontSize: 11, bold: true, color: CYAN, valign: "middle", align: "right", margin: 0 });
-    s.addText(b, { x: 11.62, y: fy, w: 0.8, h: 0.5, fontFace: MONO, fontSize: 11, color: TEXT, valign: "middle", align: "right", margin: 0 });
-    fy += 0.5;
-  }
-  s.addText("The published numbers use the file-redirected form — the configuration favourable to it.",
-    { x: 8.85, y: 6.32, w: 3.6, h: 0.32, fontFace: SANS, fontSize: 8.5, italic: true, color: MUTED, margin: 0 });
-
-  card(s, MX, 4.4, 7.85, 2.3);
-  s.addText([
-    { text: "Its seven wins are named one by one, and its first-pass numbers do not exist. ", options: { color: AMBER, bold: true } },
-    { text: "Four are cost losses on an answer ripwire gets right — a by-name lookup it serves in ~1 KB where ripwire spends 3× to also hand back the body. Three are ranking misses on webpack, and two of those share one unfixed mechanism: a symbol whose NAME matches the query beats the implementation that carries it in its body. Under the improve-first rule the round's FIRST pass was never published — its product was a loss list, and what is on this slide is the state after that list was worked. One of those fixes met its pre-registered band and was reverted anyway for failing a separate standing requirement; ", options: { color: MUTED } },
-    { text: "the loss it would have fixed is still counted against us above.", options: { color: TEXT, bold: true } },
-  ], { x: MX+0.22, y: 4.52, w: 7.4, h: 2.06, fontFace: SANS, fontSize: 10.5, valign: "middle", margin: 0 });
-  foot(s, "docs/EVALS.md §2 — GitNexus 1.6.9 (npm latest at 2026-08-22) vs ripwire at 7eb638e; django, webpack and this repository, all tree-hash verified clean · ratios are on class TOTALS, the medians form is printed there too because the two disagree");
-}
-
-/* ── S6c · the rounds ledger ────────────────────────────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// the rule: numbers are held back until the loss list is worked", AMBER);
-  title(s, "Every head-to-head round, and the ones that went against us", { size: 28 });   // 32 wrapped onto the first row
-  const rounds = [
-    ["r1", "2026-07-13/14", "Aider repo-map · codebase-memory-mcp · graphify", "superseded by r4", MUTED],
-    ["r2", "2026-08-03",    "repowise · codeseek",                             "superseded by r4", MUTED],
-    ["r3", "2026-08-03",    "headroom — a compression layer, so a different instrument", "passed code through byte-identical", TEXT],
-    ["r4", "2026-08-06/08", "all five competitors, one harness, one day",       "the table on the previous slide", CYAN],
-    ["r6", "2026-08-04/05", "agent-in-the-loop: the Codex CLI pilot",           "localization parity; +80% tokens, classified", TEXT],
-    ["r7", "2026-08-08",    "CodeGraph, loss-first — we looked for our losses", "fix REJECTED by its own preregistered band", RED],
-    ["r8", "2026-08-08",    "aider again, at equal token budget",               "loss questions traced to one root cause", TEXT],
-    ["r9", "2026-08-09",    "Serena / scip-clang oracle",                       "0 silent misses; the fix list it produced", CYAN],
-    ["r10","2026-08-22",    "GitNexus 1.6.9 — a graph-database context server", "27-7-14 — its own slide, two back", CYAN],
-    ["0.7.0","2026-11-22",  "codegraph · cbm · graphify · graft · crg, 213 held-out tasks", "126 complete against 68 — its own slide; harness not yet in-repo", CYAN],
-  ];
-  let y = 1.66;
-  for (const [r, when, what, outcome, c] of rounds){
-    row(s, y, 0.42, [
-      { t: r,       w: 0.5,  mono: true, bold: true, color: c, size: r.length > 3 ? 10 : 12.5 },
-      { t: when,    w: 1.35, mono: true, color: MUTED, size: 10.5 },
-      { t: what,    w: 5.3,  color: TEXT, size: 11.5 },
-      { t: outcome, w: 4.3,  color: c === MUTED ? MUTED : c, size: r.length > 3 ? 10 : 11, italic: c === MUTED },
-    ]);
-    y += 0.46;
-  }
-  card(s, MX, 6.32, 12.09, 0.62, CARD2);
-  s.addText([
-    { text: "r7 in full, because it is the point: ", options: { color: AMBER, bold: true } },
-    { text: "the fix was built, gated green, measured — predicted 12/22 against a pre-registered band of 10–14, measured 5/22 — and reverted rather than tuned. Published as a negative in docs/EVALS.md §7.", options: { color: MUTED } },
-  ], { x: MX+0.25, y: 6.41, w: 11.6, h: 0.46, fontFace: SANS, fontSize: 11, valign: "middle", margin: 0 });
-  foot(s, "bench/headtohead/ (r1–r4, r9) · bench/r7/ · bench/r8/ · r10: docs/EVALS.md §2 · 0.7.0: §2b · r5 left no record, so it is not listed");
-}
-
-/* ── S7 · locbench ──────────────────────────────────────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// held-out, repo-disjoint, frozen dataset", AMBER);
-  title(s, "Routing the ranker: +33 points, measured properly");
-  s.addChart("bar", [{
-    name: "strict file@10",
-    labels: ["pre-routing baseline", "routed --for (shipping)"],
-    values: [27.6, 60.9],
-  }], {
-    x: MX, y: 2.1, w: 6.3, h: 3.9, barDir: "col",
-    chartColors: ["3A4353", GREEN],
-    showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "0.0", dataLabelColor: TEXT, dataLabelFontSize: 15, dataLabelFontFace: SANS,
-    catAxisLabelColor: TEXT, catAxisLabelFontSize: 12.5, catAxisLabelFontFace: SANS,
-    valAxisLabelColor: MUTED, valAxisLabelFontSize: 10, valAxisMaxVal: 70, valAxisMinVal: 0,
-    valGridLine: { color: "232D3D", size: 0.5 }, catGridLine: { style: "none" },
-    showLegend: false, showTitle: false, plotArea: { fill: { color: BG } }, chartArea: { fill: { color: BG }, border: { color: BG } },
-    barGapWidthPct: 80,
-  });
-  const rows = [
-    ["+33.33pp", "paired delta, 243 held-out instances in 78 repository clusters", GREEN],
-    ["+25.00pp", "clustered-bootstrap 95% lower bound — the honest floor", GREEN],
-    ["−39.4%", "token ceiling for that gain", CYAN],
-    ["+3.4%", "warm latency for that gain", MUTED],
-  ];
-  let y = 2.1;
-  for (const [n, l, c] of rows){
-    card(s, 7.3, y, 5.3, 0.86);
-    s.addText(n, { x: 7.5, y: y+0.06, w: 1.75, h: 0.74, fontFace: SANS, fontSize: 21, bold: true, color: c, valign: "middle", margin: 0 });
-    s.addText(l, { x: 9.3, y: y+0.06, w: 3.2, h: 0.74, fontFace: SANS, fontSize: 11, color: MUTED, valign: "middle", margin: 0 });
-    y += 0.98;
-  }
-  foot(s, "bench/locbench/ — czlll/Loc-Bench_V1, 560 rows, JSON SHA-256 pinned in dataset.lock; metric code = LocAgent's strict Acc@k");
-}
-
-/* ── S7b · speed, on numbers you can reproduce ──────────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// compiled, not interpreted — measured on public corpora, August 2026", CYAN);
-  title(s, "Fast enough to call on reflex");
-  const cols = [
-    ["0.213 s", "cold — nothing to an answer: parse, rank, reply, no cache (r4)", CYAN],
-    ["0.108 s", "warm query, median — against aider's 2.920 s (r4)", CYAN],
-    ["0.31 s",  "index build — against repowise's 34.0 s, worst case 352 s (r4)", GREEN],
-    ["49.8 ms", "warm query on this repo — against a clangd LSP's 3,760 ms (r9)", GREEN],
-  ];
-  let sx = MX;
-  for (const [n, l, c] of cols){
-    card(s, sx, 1.9, 2.93, 1.68);
-    stat(s, n, l, sx+0.08, 2.06, 2.77, c, { bsize: 30, bh: 0.62, lsize: 10 });
-    sx += 3.05;
-  }
-  card(s, MX, 3.78, 5.95, 2.42);
-  s.addText("Where the second goes", { x: MX+0.22, y: 3.92, w: 5.5, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: TEXT, margin: 0 });
-  s.addText([
-    { text: "Cold profiles are tree-sitter parse plus tag-query capture — not graph math. Resolve and PageRank together are a small fraction of the run, and the ranking was never the bottleneck.\n\n", options: { color: MUTED } },
-    { text: "Which is why the wins came from removing work, not micro-optimising it: demand-driven side captures, five whole-AST passes fused into one pre-order walk, a calibrated per-worker parse reserve.", options: { color: MUTED } },
-  ], { x: MX+0.22, y: 4.3, w: 5.5, h: 1.8, fontFace: SANS, fontSize: 11.5, margin: 0 });
-
-  card(s, 6.75, 3.78, 5.85, 2.42);
-  s.addText("Two opt-in faster builds", { x: 6.97, y: 3.92, w: 5.4, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: TEXT, margin: 0 });
-  s.addText([
-    { text: "LTO is on by default. PGO is a script away and buys 14–25% cold.\n\n", options: { color: MUTED } },
-    { text: "Both are opt-in performance, not opt-in correctness: ", options: { color: MUTED } },
-    { text: "the output stays byte-identical across build flavours", options: { color: CYAN, bold: true } },
-    { text: " — the determinism gate runs on both, and CI builds a plain flavour too, because NDEBUG once compiled a whole class of degrade-path checks out of existence.", options: { color: MUTED } },
-  ], { x: 6.97, y: 4.3, w: 5.4, h: 1.8, fontFace: SANS, fontSize: 11.5, margin: 0 });
-  foot(s, "every card above comes from a committed harness — bench/headtohead/r4-2026-08-06/ and r9-2026-08-09/ (August 2026, before 0.6.0) — later speed and memory: the release slides and the 0.7.0 table");
-}
-
-/* ── S7c · the ten moments ──────────────────────────────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// docs/EVALS.md §5, pinned on this repository 2026-08-08 (the --for row re-pinned 2026-08-22)", CYAN);
-  title(s, "Ten everyday moments, and what each one costs", { size: 32 });
-  const moments = [
-    ["Orient me in this repo",                 "ripwire .",                    "~5.6K",   "~20K–25K",    "3.6×–4.5×"],
-    ["Where is X handled?",                    "--for=\"…\"",                  "~2.1K",   "~4.9K–20K",   "2.3×–9.3×"],
-    ["What do I already know?",                "--recall=\"…\"",               "~15K",    "~445K",       "29.2×"],
-    ["Set me up for this task",                "--pack-task=\"…\"",            "~2.1K",   "~16K–80K",    "7.7×–37.7×"],
-    ["Show me this one function",              "--expand=SYM --top-k=0",       "~260–16.5K", "~43K–174K", "2.6×–670×"],
-    ["Who calls this function?",               "--callers=SYM",                "~580",    "~40K–52K",    "69.2×–89.1×"],
-    ["Is it safe to change this?",             "--impact=SYM + --uses=SYM",    "~1.3K",   "~18K",        "14.4×"],
-    ["I have a stack trace",                   "--from-trace=FILE",            "~1.4K",   "~124K–298K",  "86.9×–208.6×"],
-    ["I changed these files — tests? radius?", "--situ",                       "~410",    "~3K–132K",    "7.3×–324.2×"],
-    ["Review this PR/diff",                    "--pr-context=REF",             "~1.9K",   "~4.8K–51K",   "2.6×–27.5×"],
-  ];
-  row(s, 1.66, 0.34, [
-    { t: "Ask it",       w: 3.25, color: MUTED, size: 10, bold: true },
-    { t: "Command",      w: 2.45, color: MUTED, size: 10, bold: true, mono: true },
-    { t: "ripwire",      w: 1.45, color: MUTED, size: 10, bold: true, align: "right" },
-    { t: "naive read",   w: 1.8,  color: MUTED, size: 10, bold: true, align: "right" },
-    { t: "savings",      w: 2.3,  color: MUTED, size: 10, bold: true, align: "right" },
-  ], { fill: BG });
-  let y = 2.04;
-  for (const [ask, cmd, rw, naive, save] of moments){
-    row(s, y, 0.42, [
-      { t: ask,   w: 3.25, color: TEXT,  size: 10.5 },
-      { t: cmd,   w: 2.45, color: CYAN,  size: 9.5, mono: true },
-      { t: rw,    w: 1.45, color: CYAN,  size: 10.5, mono: true, bold: true, align: "right" },
-      { t: naive, w: 1.8,  color: MUTED, size: 10.5, mono: true, align: "right" },
-      { t: save,  w: 2.3,  color: GREEN, size: 10.5, mono: true, bold: true, align: "right" },
-    ]);
-    y += 0.47;
-  }
-  s.addText([
-    { text: "Figures are ~tokens (≈ bytes/4). Every row is scored same-correct-answer-or-it-doesn't-count — both sides were checked, not assumed — and every ratio is a ", options: { color: MUTED } },
-    { text: "range", options: { color: TEXT, bold: true } },
-    { text: ": the cheap end and the honest end of what an agent would actually read, never the single most flattering number. Absolute counts belong to the corpus AT THE PIN — .gitignore became a crawl default on 2026-09-03, which moved what a re-run reads; the commands, not the constants, are what reproduces.", options: { color: MUTED } },
-  ], { x: MX, y: 6.78, w: 12.09, h: 0.62, fontFace: SANS, fontSize: 10, margin: 0 });
-}
-
 /* ── S8 · token economy ─────────────────────────────────────────────────── */
 {
   const s = p.addSlide(); bg(s);
@@ -1304,82 +1200,16 @@ function storyCards(s, { kick, head, stories, footText }){
     { text: "name-shaped queries on src/, all 3,011 doc-commented symbols scored, re-pinned 2026-09-05", options: { color: MUTED } },
   ], { x: 7.5, y: 2.8, w: 4.9, h: 1.5, fontFace: MONO, fontSize: 14, margin: 0 });
   card(s, 7.25, 4.65, 5.35, 1.9);
-  s.addText("And the pollution metric — fixture and generated paths contaminating results — is driven to 0.0% on the ranking lane while recall went UP, not down.",
+  s.addText([
+    { text: "Since 0.7.1, page 1 is capped by question class: ", options: { color: TEXT, bold: true } },
+    { text: "a lookup at 7,000 B (page-1 bytes −50.8 % on the 130-question dev set, every graded item kept), an exploratory question at 10,000 B (−33.1 % on 171 rows).", options: { color: MUTED } },
+  ],
     { x: 7.5, y: 4.85, w: 4.9, h: 1.55, fontFace: SANS, fontSize: 12.5, color: MUTED, margin: 0 });
-  foot(s, "docs/EVALS.md §4–§5 — showcasecapturecheck re-derives the byte-reduction triple; `ripwire src --eval-retrieval` re-derives the ranking bars, scoring every doc-commented symbol rather than a sample");
-}
-
-/* ── S9 · the tripwire ──────────────────────────────────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// the half no other tool ships", AMBER);
-  title(s, "The tripwire: honesty as an output contract");
-  const rules = [
-    ["counts_floor=\"1\"", "call edges come from source text — dynamic dispatch adds no edge, so every count that cannot claim completeness is labelled a floor, in the output itself"],
-    ["a zero is a measurement", "zero means none found, never none exists — and absent ≠ 0"],
-    ["truncation is disclosed", "every cap, page seam and budget cut is named in the header before you read a row"],
-    ["refusals teach", "a refused query names the flag, the problem, and a working example — never a bare error"],
-  ];
-  let y = 1.95;
-  for (const [h2, b] of rules){
-    card(s, MX, y, 7.6, 1.06);
-    s.addText(h2, { x: MX+0.2, y: y+0.09, w: 7.2, h: 0.36, fontFace: MONO, fontSize: 13.5, bold: true, color: AMBER, margin: 0 });
-    s.addText(b,  { x: MX+0.2, y: y+0.45, w: 7.2, h: 0.55, fontFace: SANS, fontSize: 11, color: MUTED, margin: 0 });
-    y += 1.18;
-  }
-  card(s, 8.5, 1.95, 4.1, 3.1, CARD2);
-  s.addText("$ ripwire . --callers=rankGraphTeleport", { x: 8.68, y: 2.1, w: 3.8, h: 0.3, fontFace: MONO, fontSize: 10, color: MUTED, margin: 0 });
-  s.addText([
-    { text: "<callers of=\"rankGraphTeleport\"\n  defs=\"1\" count=\"7\" ", options: { color: TEXT } },
-    { text: "counts_floor=\"1\"", options: { color: AMBER, bold: true } },
-    { text: ">\n<s t=\"fn\" n=\"getIndex\" .../>\n<s t=\"fn\" n=\"rankGraph\" .../>\n…\n</callers>", options: { color: TEXT } },
-  ], { x: 8.68, y: 2.42, w: 3.8, h: 2.5, fontFace: MONO, fontSize: 10.5, valign: "top", margin: 0 });
-  card(s, 8.5, 5.25, 4.1, 1.45);
-  s.addText([
-    { text: "The map grades itself before it answers. ", options: { color: TEXT, bold: true } },
-    { text: "This repository's own src/: files=456 symbols=22843 edges=40881 ambiguous=3704 unresolved=3827 declined=51635.", options: { color: MUTED, fontFace: MONO } },   // re-measured: `ripwire ./src --no-cache` on main b9ee05807 (0.7.3 binary)
-  ], { x: 8.68, y: 5.36, w: 3.8, h: 1.24, fontFace: SANS, fontSize: 10, margin: 0 });
-  foot(s, "docs/EVALS.md §8 lists the numbers this project refuses to publish, each with its reason");
+  foot(s, "EVALS §4–§5 (showcasecapturecheck re-derives 74.7 %; --eval-retrieval the ranking bars) · CHANGELOG [0.7.1] (page caps)");
   notes(s, [
-    "SOURCES (the tripwire)",
-    "- The src/ census is re-derived, not remembered: `ripwire ./src --no-cache` on main b9ee05807 (2026-12-22, the 0.7.3 binary built from 8dd5aee9a; the src/ changes between the two are the --pack-task default only) prints files=456 symbols=22843 edges=40881 ambiguous=3704 unresolved=3827 declined=51635. `--callers=rankGraphTeleport` on the same tree: defs=\"1\" count=\"7\" counts_floor=\"1\", getIndex and rankGraph first (it now also carries set=\"floor\" why=\"degraded\"). `ripwire ./src` on main cd04d477e (2026-11-13) prints files=275 symbols=14424 edges=24953 ambiguous=2290 unresolved=3211 declined=36734 (warm and --no-cache identical). On main a5229aca it printed files=189 symbols=8020 edges=23968 ambiguous=8947 unresolved=1956 declined=7418 (warm and --no-cache identical). On main 40a1895b (2026-09-11) it read files=166 symbols=5778 edges=17150 ambiguous=7441 unresolved=1658 declined=4803. It read files=153 symbols=5122 edges=14182 ambiguous=5982 unresolved=1598 when the slide was written on 2026-09-06.",
-    "- declined= is new in 0.6.0 — #136, merge commit d752d953: a call the resolver refused to guess at is now counted instead of vanishing. It belongs on this slide because it is the same contract the other three rules state.",
-    "- The --callers example: `ripwire . --callers=rankGraphTeleport` answered defs=\"1\" count=\"6\" counts_floor=\"1\", with runEval and rankGraph as its first two rows, on main 40a1895b. On main a5229aca: defs=\"1\" count=\"7\" counts_floor=\"1\", with getIndex and rankGraph as its first two rows (a seventh caller, getIndex in src/mcpindex.h, joined since 40a1895b). Re-checked on main cd04d477e: still defs=\"1\" count=\"7\" counts_floor=\"1\", getIndex and rankGraph first.",
+    "SOURCES (token economy) — 74.7 %: re-derived by test/showcasecapturecheck.sh on every run. MRR / recall@1: docs/EVALS.md §4, re-pinned 2026-09-05 (on 0.6.x). Page caps: CHANGELOG.md [0.7.1] \"a lookup's page 1 is capped at 7,000 B (page-1 bytes -50.8 % on the dev-130 set, every graded item kept)\" and \"capped at 10,000 B … Page-1 bytes fall 33.1 % against the uncapped page on the 171 exploratory dev rows\".",
+    "- Until 2026-12-22 the lower-right card was the ranking lane's 0.0 % pollution figure (undated in the deck); it is replaced by the current page caps.",
   ]);
-}
-
-/* ── S9b · how complete is the graph ────────────────────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// the honesty marks stop being a promise and become a measurement", AMBER);
-  title(s, "Four levers accepted, one rejected on purpose");
-  const levers = [
-    ["macro edges",       "kParserVer 48", "function-like #define invocations land role=\"macro\" edges on disclosed-degraded symbols", GREEN],
-    ["fn-pointer bindings","kParserVer 49", "calls through unambiguous local function-pointer bindings now resolve", GREEN],
-    ["using-declarations","kParserVer 51", "re-exports emit role=\"import\" references — r9 loss bucket 1", GREEN],
-    ["shadow suppression","kParserVer 52", "a local variable shadowing a function name stops stealing its use-sites — r9 loss bucket 2", GREEN],
-    ["RTA-lite",          "reverted",      "instantiation-filtered CHA cone: refuted TWICE — the instantiated set crossed namespaces, and narrowed calls LOST their amb= mark", RED],
-  ];
-  let y = 1.8;
-  for (const [n, ver, what, c] of levers){
-    row(s, y, 0.66, [
-      { t: n,    w: 2.15, color: c, bold: true, size: 12 },
-      { t: ver,  w: 1.45, color: MUTED, size: 10.5, mono: true },
-      { t: what, w: 8.0,  color: c === RED ? TEXT : MUTED, size: 11 },
-    ], { fill: c === RED ? CARD2 : CARD });
-    y += 0.74;
-  }
-  card(s, MX, 5.55, 5.95, 1.15);
-  s.addText([
-    { text: "The two r9 levers, against the compiler oracle: ", options: { color: TEXT, bold: true } },
-    { text: "site precision 0.9046 → 0.9136, recall 0.9285 → 0.9412.", options: { color: GREEN, bold: true } },
-  ], { x: MX+0.22, y: 5.68, w: 5.5, h: 0.92, fontFace: SANS, fontSize: 11.5, valign: "middle", margin: 0 });
-  card(s, 6.75, 5.55, 5.85, 1.15, CARD2);
-  s.addText([
-    { text: "The fn-pointer lever raised unresolved= by 1,039. Disclosure, not regression: ", options: { color: AMBER, bold: true } },
-    { text: "call sites the resolver now RECOGNIZES but refuses to resolve are counted instead of silently ignored.", options: { color: MUTED } },
-  ], { x: 6.97, y: 5.68, w: 5.4, h: 0.92, fontFace: SANS, fontSize: 11, valign: "middle", margin: 0 });
-  foot(s, "bench/resolverround/RESULTS.md — per-lever attribution; RTA-lite's rejection is written up in docs/EVALS.md §7");
 }
 
 /* ── S10 · proven, not promised ─────────────────────────────────────────── */
@@ -1443,14 +1273,14 @@ function storyCards(s, { kick, head, stories, footText }){
   kicker(s, "// own the losses — they are in the README too", AMBER);
   title(s, "Where it loses, published with the wins");
   const rows = [
-    ["The public C++ number is lower than the private one it replaced",
-     "SFML: strict file@10 28.7%, any@10 41.7%, first-hit MRR 0.21. Until 2026-08-07 this bullet compared against a ~89% any@10 private corpus that is no longer reproducible. That comparison is retired; the public number is the baseline going forward."],
-    ["--grep costs more than it saves",
-     "+19.7% tokens / −11.2% — published next to the flag it indicts, and carrying the same private-corpus caveat as every figure in that source"],
-    ["PageRank is the wrong co-change ranker",
+    ["0.7.3's ranking did not lift everything",
+     "Multi-SWE-bench (held out): file top-10 flat (0.00), JavaScript function top-1 −6.25 points; LocBench strict file top-10 −1.25 (tuned, not held out). Tasks under 200 bytes skip the learned passes."],
+    ["Multi-file answers are still the hard part",
+     "0.7.0 table: 57 of 135 multi-file questions complete, the best of six tools, and still under half; 4 of 213 missed outright"],
+    ["0.7.1 paid for speed in places",
+     "a cold index peaks higher on envoy and vscode (0.65 → 0.74 GB, 1.06 → 1.21 GB); a warm --quality-delta is 6–23 % slower"],
+    ["PageRank is the wrong co-change ranker (August 2026)",
      "3.8% recall@5 against 40.3% for plain lexical, and fusing the two made it worse — relatedness is lexical, importance is structural"],
-    ["Strict multi-file localization stays hard",
-     "single-file gold 73.4% vs multi-file 18.2% (held-out); the same cliff on every corpus — open headroom, said plainly"],
   ];
   let y = 1.86;
   for (const [h2, b] of rows){
@@ -1461,41 +1291,6 @@ function storyCards(s, { kick, head, stories, footText }){
   }
   s.addText("A tool that publishes its counterexamples is a tool whose wins you can believe.",
     { x: MX, y: 6.72, w: 12.0, h: 0.4, fontFace: SANS, fontSize: 14, italic: true, color: AMBER, margin: 0 });
-}
-
-/* ── S11b · the quality panel ───────────────────────────────────────────── */
-{
-  const s = p.addSlide(); bg(s);
-  kicker(s, "// the single command for \"is this code actually rotten?\"", CYAN);
-  title(s, "Six families of evidence, counted — never blended", { size: 32 });
-  const fams = [
-    ["structural",  "shape: complexity, size, nesting, params, readability rank", "--metrics"],
-    ["lexical",     "identifier text: the naming rules", "--lint  --naming-consistency"],
-    ["confusion",   "syntax: the atoms-of-confusion rules", "--lint"],
-    ["historical",  "git change frequency, measured PER FILE", "--hotspots"],
-    ["colocation",  "how much you must READ outside this file", "--context-ratio"],
-    ["state",       "this function's OWN BODY touching non-local mutable state", "--nonlocal-state"],
-  ];
-  let y = 1.8;
-  for (const [n, what, flag] of fams){
-    row(s, y, 0.6, [
-      { t: n,    w: 1.75, color: CYAN, bold: true, mono: true, size: 12 },
-      { t: what, w: 6.4,  color: TEXT, size: 11.5 },
-      { t: flag, w: 3.5,  color: MUTED, size: 10.5, mono: true },
-    ]);
-    y += 0.68;
-  }
-  card(s, MX, 5.9, 5.95, 0.85, CARD2);
-  s.addText([
-    { text: "Ranked by the COUNT of distinct families that fire", options: { color: TEXT, bold: true } },
-    { text: " — never a weighted composite, because a composite lets one loud family impersonate six.", options: { color: MUTED } },
-  ], { x: MX+0.22, y: 6.0, w: 5.5, h: 0.65, fontFace: SANS, fontSize: 11, valign: "middle", margin: 0 });
-  card(s, 6.75, 5.9, 5.85, 0.85);
-  s.addText([
-    { text: "4 of 6", options: { color: AMBER, bold: true, fontSize: 16 } },
-    { text: "  is what the strict preset counts — the verb says so itself, families=\"6\" enabled_n=\"4\". Two families did not clear the stability ladder.", options: { color: MUTED, fontSize: 11 } },
-  ], { x: 6.97, y: 6.0, w: 5.4, h: 0.65, fontFace: SANS, valign: "middle", margin: 0 });
-  foot(s, "--quality-panel[=strict|default|lenient] — and --quality-delta for the narrower question: what did MY change make worse?");
 }
 
 /* ── S12 · agent wiring ─────────────────────────────────────────────────── */
@@ -1524,7 +1319,7 @@ function storyCards(s, { kick, head, stories, footText }){
   card(s, MX, 6.30, 12.09, 0.62, CARD2);
   s.addText([
     { text: "wrap does not just print JSON: ", options: { color: TEXT, bold: true } },
-    { text: "it emits the config in that agent's own shape with a use-when blurb per verb. Since 0.6.10, wrap claude routes edits the way Claude Code works: take the symbol's line range from ripwire, Read only that range, then the native Edit.", options: { color: MUTED } },
+    { text: "it emits the config in that agent's own shape with a use-when blurb per verb. wrap claude routes edits through Claude Code's native Edit: a body ripwire delivered is the verbatim text of its line range, and the agent Reads only listed ranges.", options: { color: MUTED } },
   ], { x: MX+0.25, y: 6.39, w: 11.6, h: 0.46, fontFace: SANS, fontSize: 11, valign: "middle", margin: 0 });
   foot(s, "the MCP server exposes the same deterministic engine — one index, shared with the CLI, staleness-checked");
   notes(s, [
@@ -1537,49 +1332,42 @@ function storyCards(s, { kick, head, stories, footText }){
   ]);
 }
 
-/* ── S12g · the community ───────────────────────────────────────────────── */
+/* ── S12ab · the edit loop ──────────────────────────────────────────────── */
 {
-  // Credit by PR, from CHANGELOG.md's [0.7.3] Thanks line (refreshed 2026-12-22), with the [0.7.0]-[0.7.2] and [0.6.9]-[0.6.10]
-  // contributors named in the card below the rows. The owner's rule: credit contributors for everything possible.
   const s = p.addSlide(); bg(s);
-  kicker(s, "// 0.7.3: nineteen community pull requests — the release notes' thanks, by PR", GREEN);
-  title(s, "Built with the community", { size: 32 });
-  const people = [
-    ["@pt-act",          "#1050 #1051 #1036 #1025 #1081 #1076 #1077", "re-export callers, the --mcp-token warning, status-unread, workspace containment for MCP edits, the MCP watcher's denylist, two comment fixes"],
-    ["@muayyad-alsadi",  "#1033 #1035 #1032 #1064 #1027", "doc comments above attributes, ccx() and doc() in --graph-query, and the field reports behind the BASE.. range and the --help-task symbol cards"],
-    ["@thebrownhuman",   "#1059 #1024 #1060",            "Kotlin renamed imports, the Kotlin steering-locals walk, Python class bases through captures"],
-    ["@csy20",           "#1058",                        "Zig, indexed in the default build"],
-    ["@jflowers",        "#1026 #1015",                  "Bash env reads in --flags, and the report behind it"],
-    ["@pfalor ★",        "#1049",                        "Rust impl Trait for Type on the shared base-relations path"],
-    ["@shivam512262 ★",  "#1019",                        "JavaScript / TypeScript generator function expressions"],
-    ["@samupitto ★",     "#1078",                        "Go grouped parameters count names, not declarations"],
-    ["@four1er ★",       "#1021",                        "config-fence assignments in --scan-skill"],
-    ["@k0d3r1s · @WingedGuardian", "#1010 #1040",        "the --scan-skill report; the GCC memory report (main.cpp peak 10.2 → 7.1 GiB)"],
-  ];
-  let y = 1.6;
-  for (const [who, prs, what] of people){
-    row(s, y, 0.4, [
-      { t: who,  w: 2.55, color: GREEN, bold: true, size: who.length > 20 ? 8.5 : 11, mono: true },
-      { t: prs,  w: 2.05, color: MUTED, size: who === "@pt-act" ? 8 : 9, mono: true },
-      { t: what, w: 7.0,  color: TEXT,  size: 9.5 },
-    ]);
-    y += 0.44;
-  }
-  card(s, MX, y + 0.04, 12.09, 6.94 - y - 0.04, CARD2);
+  kicker(s, "// it does not only read", CYAN);
+  title(s, "Span-addressed edits: the map writes back", { size: 32 });
+
+  card(s, MX, 1.68, 6.1, 2.42);
+  s.addText("Three verbs, one resolved span", { x: MX+0.2, y: 1.80, w: 5.7, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: CYAN, margin: 0 });
   s.addText([
-    { text: "★ first-time contributors.  Also thanked in 0.7.0-0.7.2: ", options: { color: AMBER, bold: true } },
-    { text: "@toasterbook88 · @sharmis-tp · @SeddonShen · @THEjacob1000 · @HelloItsJustin · @IG-ABHINAV · @Aadithya-kl · @asxxb · @inverteum · @rdxrahul12 · @shmuelremax870-dot · @LetMeSleep8h · @wgordon17 · @LaimaWu · @conka8 · @NopeCharon · @lennix1337 · @zom-2018 · @mpapis · @himanchalkaushale · @soarkit · @SStonkSS1.  ", options: { color: MUTED } },
-    { text: "In 0.6.x: ", options: { color: AMBER, bold: true } },
-    { text: "@llvm-x86 · @liziye627-design · @s0undt3ch · @rainhuang0220 · @pguerrerolinares · @gucliti · @hnipps · @andriytyurnikov — and the contributors named on the slides for 0.6.0 and 0.6.1.", options: { color: MUTED } },
-  ], { x: MX+0.25, y: y + 0.1, w: 11.6, h: 6.94 - y - 0.16, fontFace: SANS, fontSize: 9.5, valign: "middle", margin: 0 });
-  foot(s, "CHANGELOG.md [0.7.3] Thanks, and the [0.6.9]-[0.7.2] Thanks lines · merged pull requests on GitHub · thank you");
-  notes(s, [
-    "SOURCES (community). Refreshed 2026-12-22 on main b9ee05807.",
-    "- CHANGELOG.md [0.7.3]: \"Nineteen community pull requests are in this release; the thanks below name them.\" Thanks: \"@thebrownhuman (Kotlin renamed imports, the Kotlin steering-locals walk, and Python class bases through captures: #1059, #1024, #1060), @pfalor (Rust impl Trait for Type on the shared base path: #1049), @shivam512262 (JS/TS generator function expressions: #1019), @samupitto (Go grouped parameters: #1078), @four1er (config-fence assignments in --scan-skill: #1021), @jflowers (Bash env reads in --flags, and the report behind it: #1026, #1015), @csy20 (Zig: #1058), @muayyad-alsadi (doc comments above attributes, ccx() and doc() in --graph-query, and the field reports behind the BASE.. range and the --help-task symbol cards: #1033, #1035, #1032, #1064, #1027), @pt-act (re-export callers, the --mcp-token warning, status-unread, workspace containment, the MCP watcher's denylist, and two comment fixes: #1050, #1051, #1036, #1025, #1081, #1076, #1077), @k0d3r1s (the --scan-skill report: #1010) and @WingedGuardian (the GCC memory report: #1040). Four of them are first-time contributors: @shivam512262, @pfalor, @four1er and @samupitto.\"",
-    "- GCC figure: [0.7.3] \"With GCC, src/main.cpp peaks at 7.1 GiB instead of 10.2 GiB (#1040)\".",
-    "- The card: [0.7.2] Thanks (@k0d3r1s, @LetMeSleep8h, @muayyad-alsadi, @pt-act, @csy20, @WingedGuardian, @wgordon17); [0.7.1] Thanks (@toasterbook88, @sharmis-tp, @SeddonShen, @THEjacob1000, @thebrownhuman, @HelloItsJustin, @pt-act, @IG-ABHINAV, @Aadithya-kl, @asxxb, @jflowers, @inverteum, @rdxrahul12, @shmuelremax870-dot); [0.7.0] Contributors (@jflowers, @SeddonShen, @pt-act, @LaimaWu, @conka8, @NopeCharon, @lennix1337, @zom-2018, @mpapis, @himanchalkaushale, reports @soarkit, @WingedGuardian, @SStonkSS1). Names already in the rows above are not repeated in the card.",
-    "- 0.6.x names: the previous version of this slide (CHANGELOG.md [0.6.9] and [0.6.10] Thanks: @llvm-x86, @liziye627-design, @s0undt3ch, @rainhuang0220, @pguerrerolinares, @gucliti, @hnipps) and the dropped \"0.6.2 to 0.6.5\" slide (@andriytyurnikov, Ruby inheritance edges #325 and RSpec described_class #338; @lennix1337, Windows #44; @mpapis, --lsp).",
-  ]);
+    { text: "--replace-symbol-body=TARGET\n--insert-before-symbol=TARGET\n--insert-after-symbol=TARGET\n", options: { color: TEXT } },
+    { text: "  --edit-payload=FILE|-", options: { color: MUTED } },
+  ], { x: MX+0.2, y: 2.18, w: 5.7, h: 1.1, fontFace: MONO, fontSize: 11.5, margin: 0 });
+  s.addText("TARGET is a name, an @FILE:LINE seed — paste the location out of a diff hunk or a compiler error and it binds the innermost enclosing definition — or a freshness-pinned handle from --grep --handles. No line numbers to keep in your head, and no whole-file rewrite.",
+    { x: MX+0.2, y: 3.24, w: 5.7, h: 0.78, fontFace: SANS, fontSize: 10.5, color: MUTED, margin: 0 });
+
+  card(s, 7.0, 1.68, 5.62, 2.42, CARD2);
+  s.addText("The refusals are the feature", { x: 7.2, y: 1.80, w: 5.22, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: AMBER, margin: 0 });
+  s.addText("Freshness hash, lock, a re-check immediately before the rename, fsync, mode preserved, atomic rename. A target that resolves to more than one definition refuses. An empty payload refuses rather than being read as a deletion. Every refusal leaves the file byte-identical, and every success prints a JSON receipt whose span is the POST-EDIT byte range — where the payload now sits, not where it was aimed.",
+    { x: 7.2, y: 2.18, w: 5.22, h: 1.84, fontFace: SANS, fontSize: 10.5, color: MUTED, margin: 0 });
+
+  card(s, MX, 4.26, 6.1, 1.92);
+  s.addText("Preview the bytes before they exist", { x: MX+0.2, y: 4.38, w: 5.7, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: GREEN, margin: 0 });
+  s.addText("--edit-check=SYM --edit-payload=- --dry-run splices the payload over the span IN MEMORY, re-parses that one file, rebuilds the call graph over the re-derived tree, and answers the contract question about bytes nobody has written: did the signature change, and which callers does it break? Preview, then apply — no Read of the file in between.",
+    { x: MX+0.2, y: 4.76, w: 5.7, h: 1.3, fontFace: SANS, fontSize: 10.5, color: MUTED, margin: 0 });
+
+  card(s, 7.0, 4.26, 5.62, 1.92);
+  s.addText("Several edits, one transaction", { x: 7.2, y: 4.38, w: 5.22, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: CYAN, margin: 0 });
+  s.addText("--edit-plan=FILE is a versioned JSON multi-edit plan and its mode is EXPLICIT: exactly one of --dry-run or --apply, and neither is not a default. Every target, payload and span is preflighted before any write; overlapping edits refuse; payload paths are confined to the plan's own directory, so an absolute path or a '..' escape refuses and names what it resolved to.",
+    { x: 7.2, y: 4.76, w: 5.22, h: 1.3, fontFace: SANS, fontSize: 10.5, color: MUTED, margin: 0 });
+
+  card(s, MX, 6.32, 12.09, 0.62, CARD2);
+  s.addText([
+    { text: "Same engine on both seats: ", options: { color: TEXT, bold: true } },
+    { text: "the three MCP edit verbs are these three flags, and the navigation the deck has no room for is the same story — --graph-query, --whereis, --stray-content, --at, --arch, --owners, --export, --help-task all sit in docs/COMMANDS.md with a recorded invocation and its output.", options: { color: MUTED } },
+  ], { x: MX+0.25, y: 6.41, w: 11.6, h: 0.46, fontFace: SANS, fontSize: 11, valign: "middle", margin: 0 });
+  foot(s, "every claim on this slide is stated by `ripwire --help` and captured in docs/COMMANDS.md — test/deckcheck.sh proves each flag named here exists in the shipped binary");
 }
 
 /* ── S12f · in the field ────────────────────────────────────────────────── */
@@ -1589,7 +1377,7 @@ function storyCards(s, { kick, head, stories, footText }){
   // without a committed instrument behind it ("Claims you can trust") no figure from the report appears on this slide:
   // not its token savings, its call-site counts, its agent count or its codebase size. What happened, and its boundary.
   const s = p.addSlide(); bg(s);
-  kicker(s, "// in the field: one engagement, the agent's own report, an older version", AMBER);
+  kicker(s, "// in the field: one engagement, a version before 0.5 (published 2026-09-28)", AMBER);
   title(s, "What it did for an orchestrated fleet of coding agents", { size: 32 });
   const outcomes = [
     // README.md field report: "one `--callers` query returned **zero production callers**, redirecting the task to the real gap"
@@ -1637,7 +1425,7 @@ function storyCards(s, { kick, head, stories, footText }){
   // This slide is its own commit so it can be kept or dropped when #641 lands; it is worded to be true while #641 is in review.
   // Every claim is from #641's description; the consumer is named the way that PR names it.
   const s = p.addSlide(); bg(s);
-  kicker(s, "// a consumer: PR #641 by @jflowers, merged in 0.7.0", AMBER);
+  kicker(s, "// a consumer: PR #641 by @jflowers, merged in 0.7.0 (2026-11-23)", AMBER);
   title(s, "From a regex to --flags --json: fullsend-ai's pre-flight check", { size: 28 });
   card(s, MX, 1.72, 5.9, 2.7, CARD2);
   s.addText([
@@ -1675,42 +1463,49 @@ function storyCards(s, { kick, head, stories, footText }){
   ]);
 }
 
-/* ── S12ab · the edit loop ──────────────────────────────────────────────── */
+/* ── S12g · the community ───────────────────────────────────────────────── */
 {
+  // Credit by PR, from CHANGELOG.md's [0.7.3] Thanks line (refreshed 2026-12-22), with the [0.7.0]-[0.7.2] and [0.6.9]-[0.6.10]
+  // contributors named in the card below the rows. The owner's rule: credit contributors for everything possible.
   const s = p.addSlide(); bg(s);
-  kicker(s, "// it does not only read", CYAN);
-  title(s, "Span-addressed edits: the map writes back", { size: 32 });
-
-  card(s, MX, 1.68, 6.1, 2.42);
-  s.addText("Three verbs, one resolved span", { x: MX+0.2, y: 1.80, w: 5.7, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: CYAN, margin: 0 });
+  kicker(s, "// 0.7.3: nineteen community pull requests — the release notes' thanks, by PR", GREEN);
+  title(s, "Built with the community", { size: 32 });
+  const people = [
+    ["@pt-act",          "#1050 #1051 #1036 #1025 #1081 #1076 #1077", "re-export callers, the --mcp-token warning, status-unread, workspace containment for MCP edits, the MCP watcher's denylist, two comment fixes"],
+    ["@muayyad-alsadi",  "#1033 #1035 #1032 #1064 #1027", "doc comments above attributes, ccx() and doc() in --graph-query, and the field reports behind the BASE.. range and the --help-task symbol cards"],
+    ["@thebrownhuman",   "#1059 #1024 #1060",            "Kotlin renamed imports, the Kotlin steering-locals walk, Python class bases through captures"],
+    ["@csy20",           "#1058",                        "Zig, indexed in the default build"],
+    ["@jflowers",        "#1026 #1015",                  "Bash env reads in --flags, and the report behind it"],
+    ["@pfalor ★",        "#1049",                        "Rust impl Trait for Type on the shared base-relations path"],
+    ["@shivam512262 ★",  "#1019",                        "JavaScript / TypeScript generator function expressions"],
+    ["@samupitto ★",     "#1078",                        "Go grouped parameters count names, not declarations"],
+    ["@four1er ★",       "#1021",                        "config-fence assignments in --scan-skill"],
+    ["@k0d3r1s · @WingedGuardian", "#1010 #1040",        "the --scan-skill report; the GCC memory report (main.cpp peak 10.2 → 7.1 GiB)"],
+  ];
+  let y = 1.6;
+  for (const [who, prs, what] of people){
+    row(s, y, 0.4, [
+      { t: who,  w: 2.55, color: GREEN, bold: true, size: who.length > 20 ? 8.5 : 11, mono: true },
+      { t: prs,  w: 2.05, color: MUTED, size: who === "@pt-act" ? 8 : 9, mono: true },
+      { t: what, w: 7.0,  color: TEXT,  size: 9.5 },
+    ]);
+    y += 0.44;
+  }
+  card(s, MX, y + 0.04, 12.09, 6.94 - y - 0.04, CARD2);
   s.addText([
-    { text: "--replace-symbol-body=TARGET\n--insert-before-symbol=TARGET\n--insert-after-symbol=TARGET\n", options: { color: TEXT } },
-    { text: "  --edit-payload=FILE|-", options: { color: MUTED } },
-  ], { x: MX+0.2, y: 2.18, w: 5.7, h: 1.1, fontFace: MONO, fontSize: 11.5, margin: 0 });
-  s.addText("TARGET is a name, an @FILE:LINE seed — paste the location out of a diff hunk or a compiler error and it binds the innermost enclosing definition — or a freshness-pinned handle from --grep --handles. No line numbers to keep in your head, and no whole-file rewrite.",
-    { x: MX+0.2, y: 3.24, w: 5.7, h: 0.78, fontFace: SANS, fontSize: 10.5, color: MUTED, margin: 0 });
-
-  card(s, 7.0, 1.68, 5.62, 2.42, CARD2);
-  s.addText("The refusals are the feature", { x: 7.2, y: 1.80, w: 5.22, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: AMBER, margin: 0 });
-  s.addText("Freshness hash, lock, a re-check immediately before the rename, fsync, mode preserved, atomic rename. A target that resolves to more than one definition refuses. An empty payload refuses rather than being read as a deletion. Every refusal leaves the file byte-identical, and every success prints a JSON receipt whose span is the POST-EDIT byte range — where the payload now sits, not where it was aimed.",
-    { x: 7.2, y: 2.18, w: 5.22, h: 1.84, fontFace: SANS, fontSize: 10.5, color: MUTED, margin: 0 });
-
-  card(s, MX, 4.26, 6.1, 1.92);
-  s.addText("Preview the bytes before they exist", { x: MX+0.2, y: 4.38, w: 5.7, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: GREEN, margin: 0 });
-  s.addText("--edit-check=SYM --edit-payload=- --dry-run splices the payload over the span IN MEMORY, re-parses that one file, rebuilds the call graph over the re-derived tree, and answers the contract question about bytes nobody has written: did the signature change, and which callers does it break? Preview, then apply — no Read of the file in between.",
-    { x: MX+0.2, y: 4.76, w: 5.7, h: 1.3, fontFace: SANS, fontSize: 10.5, color: MUTED, margin: 0 });
-
-  card(s, 7.0, 4.26, 5.62, 1.92);
-  s.addText("Several edits, one transaction", { x: 7.2, y: 4.38, w: 5.22, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: CYAN, margin: 0 });
-  s.addText("--edit-plan=FILE is a versioned JSON multi-edit plan and its mode is EXPLICIT: exactly one of --dry-run or --apply, and neither is not a default. Every target, payload and span is preflighted before any write; overlapping edits refuse; payload paths are confined to the plan's own directory, so an absolute path or a '..' escape refuses and names what it resolved to.",
-    { x: 7.2, y: 4.76, w: 5.22, h: 1.3, fontFace: SANS, fontSize: 10.5, color: MUTED, margin: 0 });
-
-  card(s, MX, 6.32, 12.09, 0.62, CARD2);
-  s.addText([
-    { text: "Same engine on both seats: ", options: { color: TEXT, bold: true } },
-    { text: "the three MCP edit verbs are these three flags, and the navigation the deck has no room for is the same story — --graph-query, --whereis, --stray-content, --at, --arch, --owners, --export, --help-task all sit in docs/COMMANDS.md with a recorded invocation and its output.", options: { color: MUTED } },
-  ], { x: MX+0.25, y: 6.41, w: 11.6, h: 0.46, fontFace: SANS, fontSize: 11, valign: "middle", margin: 0 });
-  foot(s, "every claim on this slide is stated by `ripwire --help` and captured in docs/COMMANDS.md — test/deckcheck.sh proves each flag named here exists in the shipped binary");
+    { text: "★ first-time contributors.  Also thanked in 0.7.0-0.7.2: ", options: { color: AMBER, bold: true } },
+    { text: "@toasterbook88 · @sharmis-tp · @SeddonShen · @THEjacob1000 · @HelloItsJustin · @IG-ABHINAV · @Aadithya-kl · @asxxb · @inverteum · @rdxrahul12 · @shmuelremax870-dot · @LetMeSleep8h · @wgordon17 · @LaimaWu · @conka8 · @NopeCharon · @lennix1337 · @zom-2018 · @mpapis · @himanchalkaushale · @soarkit · @SStonkSS1.  ", options: { color: MUTED } },
+    { text: "In 0.6.x: ", options: { color: AMBER, bold: true } },
+    { text: "@llvm-x86 · @liziye627-design · @s0undt3ch · @rainhuang0220 · @pguerrerolinares · @gucliti · @hnipps · @andriytyurnikov — and the contributors named on the slides for 0.6.0 and 0.6.1.", options: { color: MUTED } },
+  ], { x: MX+0.25, y: y + 0.1, w: 11.6, h: 6.94 - y - 0.16, fontFace: SANS, fontSize: 9.5, valign: "middle", margin: 0 });
+  foot(s, "CHANGELOG.md [0.7.3] Thanks, and the [0.6.9]-[0.7.2] Thanks lines · merged pull requests on GitHub · thank you");
+  notes(s, [
+    "SOURCES (community). Refreshed 2026-12-22 on main b9ee05807.",
+    "- CHANGELOG.md [0.7.3]: \"Nineteen community pull requests are in this release; the thanks below name them.\" Thanks: \"@thebrownhuman (Kotlin renamed imports, the Kotlin steering-locals walk, and Python class bases through captures: #1059, #1024, #1060), @pfalor (Rust impl Trait for Type on the shared base path: #1049), @shivam512262 (JS/TS generator function expressions: #1019), @samupitto (Go grouped parameters: #1078), @four1er (config-fence assignments in --scan-skill: #1021), @jflowers (Bash env reads in --flags, and the report behind it: #1026, #1015), @csy20 (Zig: #1058), @muayyad-alsadi (doc comments above attributes, ccx() and doc() in --graph-query, and the field reports behind the BASE.. range and the --help-task symbol cards: #1033, #1035, #1032, #1064, #1027), @pt-act (re-export callers, the --mcp-token warning, status-unread, workspace containment, the MCP watcher's denylist, and two comment fixes: #1050, #1051, #1036, #1025, #1081, #1076, #1077), @k0d3r1s (the --scan-skill report: #1010) and @WingedGuardian (the GCC memory report: #1040). Four of them are first-time contributors: @shivam512262, @pfalor, @four1er and @samupitto.\"",
+    "- GCC figure: [0.7.3] \"With GCC, src/main.cpp peaks at 7.1 GiB instead of 10.2 GiB (#1040)\".",
+    "- The card: [0.7.2] Thanks (@k0d3r1s, @LetMeSleep8h, @muayyad-alsadi, @pt-act, @csy20, @WingedGuardian, @wgordon17); [0.7.1] Thanks (@toasterbook88, @sharmis-tp, @SeddonShen, @THEjacob1000, @thebrownhuman, @HelloItsJustin, @pt-act, @IG-ABHINAV, @Aadithya-kl, @asxxb, @jflowers, @inverteum, @rdxrahul12, @shmuelremax870-dot); [0.7.0] Contributors (@jflowers, @SeddonShen, @pt-act, @LaimaWu, @conka8, @NopeCharon, @lennix1337, @zom-2018, @mpapis, @himanchalkaushale, reports @soarkit, @WingedGuardian, @SStonkSS1). Names already in the rows above are not repeated in the card.",
+    "- 0.6.x names: the previous version of this slide (CHANGELOG.md [0.6.9] and [0.6.10] Thanks: @llvm-x86, @liziye627-design, @s0undt3ch, @rainhuang0220, @pguerrerolinares, @gucliti, @hnipps) and the dropped \"0.6.2 to 0.6.5\" slide (@andriytyurnikov, Ruby inheritance edges #325 and RSpec described_class #338; @lennix1337, Windows #44; @mpapis, --lsp).",
+  ]);
 }
 
 /* ── S12b · the research inside ─────────────────────────────────────────── */
@@ -1766,13 +1561,54 @@ function storyCards(s, { kick, head, stories, footText }){
   foot(s, "counts gated in-repo: readmedriftcheck arm E derives them from LINEAGE.md's own tables — the lineage is the design rationale");
 }
 
+/* ── STL · how we got here ──────────────────────────────────────────────── */
+{
+  // One line per release, the headline each release's CHANGELOG.md summary leads with. In-sample figures are labelled.
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// one line per release, from its CHANGELOG.md summary; in-sample figures say so", CYAN);
+  title(s, "How we got here: 0.6.0 to 0.7.3", { size: 30 });
+  const rel = [
+    ["0.6.0", "09-11", "faster where it hurt: warm --grep on llvm-project 159.7 → 9.2 s; Kotlin and Dart"],
+    ["0.6.1", "09-14", "resolves what it names: llvm-project's declined-call index 114 MB → 368 KB; Elixir, SCIP"],
+    ["0.6.2–0.6.5", "09-21 – 09-27", "Windows (cl.exe), --lsp, GDScript and Astro; everyday questions 50 of 163 complete at 0.6.5 (in-sample)"],
+    ["0.6.7 · 0.6.8", "10-11 · 10-19", "everyday 81, then 112 of 163 complete (in-sample); --for stops when the answer is complete"],
+    ["0.6.9 · 0.6.10", "10-29 · 11-08", "hedged, not wrong: 129, then 132 of 163 complete (in-sample); multi-file 12 → 19 of 39"],
+    ["0.7.0", "11-23", "held out, six tools: 126 of 213 questions complete in one call, the next best 68; llvm-project cold in 28 s"],
+    ["0.7.1", "12-05", "answers that settle it: lookup page 1 −50.8 % bytes; llvm-project cold index 28.9 → 20.8 s"],
+    ["0.7.2", "12-14", "large repos at speed: openclaw --callers after --for 34.4 → 5.8 s CPU; 0.84× cost per solved task (12-task slice)"],
+    ["0.7.3", "12-22", "a learned --for ranking: function top-1 +7.81 points held out on Multi-SWE-bench (349); Zig"],
+  ];
+  let y = 1.7;
+  for (const [v, d, what] of rel){
+    const now = v === "0.7.3";
+    row(s, y, 0.5, [
+      { t: v,    w: 1.6,  color: now ? GREEN : CYAN, bold: true, mono: true, size: 12 },
+      { t: d,    w: 1.45, color: MUTED, size: 10, mono: true },
+      { t: what, w: 8.5,  color: now ? TEXT : MUTED, size: 11 },
+    ], { fill: now ? CARD2 : CARD });
+    y += 0.56;
+  }
+  foot(s, "CHANGELOG.md [0.6.0]–[0.7.3] · README \"Measured\" (in-sample, 163 questions) and \"How ripwire compares\" (held out, 213) · dates 2026");
+  notes(s, [
+    "SOURCES (how we got here) — CHANGELOG.md, each release's summary paragraph, main b9ee05807.",
+    "- 0.6.0 (2026-09-11): \"Faster where it hurt. Warm --grep on llvm-project falls from 159.7 s to 9.2 s\"; Kotlin (#126) and Dart (#106).",
+    "- 0.6.1 (2026-09-14): \"368 KB instead of 114 MB\" (llvm-project declined-call lists); Elixir; SCIP.",
+    "- 0.6.2 (09-21): Windows cl.exe, --lsp, GDScript; 0.6.4 (09-25): Astro. README \"Measured\" table, everyday code questions (163) complete: 50 (0.6.5) / 81 (0.6.7) / 112 (0.6.8) / 129 (0.6.9) / 132 (0.6.10) — in-sample, as the README says.",
+    "- 0.6.8: --for stops when complete. 0.6.10 (11-08 in CHANGELOG, tag 11-07): multi-file 12 → 19 of 39 (in-sample).",
+    "- 0.7.0 (2026-11-23): README \"How ripwire compares\": complete 126 of 213 held-out questions vs 68 for the next tool; CHANGELOG [0.7.0] llvm cold 28 s.",
+    "- 0.7.1 (2026-12-05): page-1 bytes -50.8 % on the dev-130 lookup set; llvm-project cold index 28.9 → 20.8 s (EVALS §2c).",
+    "- 0.7.2 (2026-12-14): openclaw --callers after --for 34.4 → 5.8 s CPU; 0.84x cost per solved task on a 12-task L4 slice (90 % CI 0.72-0.95).",
+    "- 0.7.3 (2026-12-22): Multi-SWE-bench, 349 held-out instances, fn@1 +7.81 [+1.61, +14.68]; Zig (#1058).",
+  ]);
+}
+
 /* ── S12c · re-derive this deck ─────────────────────────────────────────── */
 {
   const s = p.addSlide(); bg(s);
   kicker(s, "// do not take any of it on trust", AMBER);
   title(s, "Every claim, and the command that re-derives it");
   const claims = [
-    ["214 long flags · 40 slides",        "bash test/deckclaimcheck.sh"],
+    ["214 long flags · 45 slides",        "bash test/deckclaimcheck.sh"],
     ["every --flag named here exists",    "bash test/deckcheck.sh"],
     ["74.7% fewer element bytes",         "bash test/showcasecapturecheck.sh"],
     ["1117 gate scripts (counts snapshot 2026-12-22)", "bash test/manifestcheck.sh"], // gatecount
@@ -1780,9 +1616,9 @@ function storyCards(s, { kick, head, stories, footText }){
     ["the ten moments, any row",          "ripwire . --callers=SYM | wc -c"],
     ["the head-to-head table",            "bench/headtohead/r4-2026-08-06/"],
     ["the oracle round",                  "bench/headtohead/r9-2026-08-09/RESULTS.md"],
-    ["answers by release (in-sample)",    "README.md, Measured — table and footnote"],
-    ["memory by release (percent)",       "docs/EVALS.md, Memory by release"],
-    ["the 0.7.0 table (reported)",        "docs/EVALS.md §2b-§2c; harness not yet in-repo"],
+    ["the 0.7.0 table (reported)",        "docs/EVALS.md §2b; harness not yet in-repo"],
+    ["speed and memory as of 0.7.1",      "docs/EVALS.md §2c (2026-12-05)"],
+    ["16 kinds · 14 defect shapes",       "ripwire --help=all · src/quality.h, src/defectshape.h"],
     ["0.7.1-0.7.3, every figure and its set", "CHANGELOG.md; bench/learned/ for the ranking"],
   ];
   let y = 1.64;
@@ -1814,8 +1650,8 @@ function storyCards(s, { kick, head, stories, footText }){
     ["ripwire .", "the ranked map — start here on any unfamiliar repo"],
     ["ripwire . --for=\"cache invalidation\"", "the task lens: what to touch, ranked"],
     ["ripwire . --callers=someFunction", "who calls it — with the honesty marker attached"],
-    ["ripwire . --quality-panel", "is this code actually rotten? six families, one shortlist"],
-    ["ripwire . --test-gate", "before you commit: exactly which tests must run"],
+    ["ripwire . --quality-panel", "is this code actually rotten? six evidence families, one shortlist"],
+    ["ripwire . --quality-delta", "before you commit: what your change made worse (16 kinds), then --test-gate"],
     ["ripwire wrap claude", "wire it into your agent, in that agent's own config shape"],
   ];
   let y = 3.72;
@@ -1830,6 +1666,420 @@ function storyCards(s, { kick, head, stories, footText }){
     { text: "tripwire", options: { color: AMBER, bold: true } },
     { text: " for the honesty. Apache-2.0.", options: { color: TEXT } },
   ], { x: MX, y: 7.0, w: 12.0, h: 0.45, fontFace: SANS, fontSize: 16, margin: 0 });
+}
+
+/* ── SAX · appendix divider ─────────────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix", AMBER);
+  title(s, "Earlier results", { size: 40 });
+  s.addText("Slides measured on earlier versions, kept with the version in the title. Each is superseded by a current slide in the main deck or records how a feature came to be; the numbers are true for the version named, not re-measured on 0.7.3.",
+    { x: MX, y: 2.0, w: 10.5, h: 1.3, fontFace: SANS, fontSize: 16, color: MUTED, margin: 0 });
+  foot(s, "proposed for review: the owner decides which of these stay");
+}
+
+/* ── S5n1 · answers, release by release ─────────────────────────────────── */
+{
+  // README.md's "Measured — Working toward the best code helper for agents" table, as shares of each set (the counts are
+  // the table's; the percentages are arithmetic on them). In-sample questions: progress between releases, never held-out.
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix · 0.6.5 to 0.6.10, in-sample — same questions and grader", AMBER);
+  title(s, "More answers complete in one call, 0.6.5 to 0.6.10", { size: 30 });
+  const rel = ["0.6.5", "0.6.7", "0.6.8", "0.6.9", "0.6.10"];
+  const pct = (xs, n) => xs.map((x) => Math.round(1000 * x / n) / 10);
+  s.addChart("bar", [
+    { name: "everyday (163)",        labels: rel, values: pct([50, 81, 112, 129, 132], 163) },
+    { name: "spans several files (39)", labels: rel, values: pct([4, 4, 5, 12, 19], 39) },
+    { name: "large repositories (56)",  labels: rel, values: pct([2, 5, 14, 23, 30], 56) },
+  ], {
+    x: MX, y: 1.62, w: 7.3, h: 4.75, barDir: "col", barGrouping: "clustered",
+    chartColors: [CYAN, GREEN, AMBER],
+    showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "0", dataLabelColor: TEXT, dataLabelFontSize: 9, dataLabelFontFace: SANS,
+    catAxisLabelColor: TEXT, catAxisLabelFontSize: 11, catAxisLabelFontFace: MONO,
+    valAxisLabelColor: MUTED, valAxisLabelFontSize: 9, valAxisMaxVal: 100, valAxisMinVal: 0, valAxisMajorUnit: 25, valAxisLabelFormatCode: '0"%"',
+    valGridLine: { color: "232D3D", size: 0.5 }, catGridLine: { style: "none" },
+    showLegend: true, legendPos: "t", legendColor: MUTED, legendFontSize: 10, legendFontFace: SANS,
+    showTitle: false, plotArea: { fill: { color: BG } }, chartArea: { fill: { color: BG }, border: { color: BG } },
+    barGapWidthPct: 50,
+  });
+  s.addText("% of each set answered completely: every required item in the first answer, nothing wrong", { x: MX, y: 6.42, w: 7.3, h: 0.28, fontFace: SANS, fontSize: 10, italic: true, color: MUTED, margin: 0 });
+  const RX = 8.15, RW = W - MX - RX;
+  const facts = [
+    ["50 → 132", "of 163 everyday questions complete, 0.6.5 to 0.6.10", CYAN],
+    ["3 → 0", "everyday answers that stated something wrong; 0 in every release since 0.6.7", GREEN],
+    ["22.5 → 18.0 KB", "bytes per complete everyday answer; it fell to 15.1 KB in 0.6.9, then 0.6.10's larger answers bought more required items", MUTED],
+  ];
+  let y = 1.62;
+  for (const [big, lbl, c] of facts){
+    card(s, RX, y, RW, 1.0);
+    s.addText(big, { x: RX+0.2, y: y+0.08, w: RW-0.4, h: 0.42, fontFace: MONO, fontSize: 18, bold: true, color: c, margin: 0 });
+    s.addText(lbl, { x: RX+0.2, y: y+0.5, w: RW-0.4, h: 0.46, fontFace: SANS, fontSize: 9.5, color: MUTED, valign: "top", margin: 0 });
+    y += 1.08;
+  }
+  card(s, RX, y, RW, 6.9 - y, CARD2);
+  s.addText([
+    { text: "Read it as progress, not as proof. ", options: { color: AMBER, bold: true } },
+    { text: "ripwire was developed against these questions. Large repositories: envoy, nushell, terraform, cpython, vscode, cockroach and zed. The held-out comparison with other tools came with 0.7.0: its own slide, earlier in this deck.", options: { color: MUTED } },
+  ], { x: RX+0.2, y: y+0.08, w: RW-0.4, h: 6.9 - y - 0.16, fontFace: SANS, fontSize: 10, valign: "middle", margin: 0 });
+  foot(s, "README.md, \"Measured\": the answers-by-release table; its footnote defines complete / partial / none");
+  notes(s, [
+    "SOURCES (answers by release). README.md on main cd04d477e, section \"Measured\" → \"Working toward the best code helper for agents\": the table and the paragraph under it. CHANGELOG.md [0.6.10] summary carries the same 0.6.9 → 0.6.10 figures.",
+    "- Everyday (163): complete 50 / 81 / 112 / 129 / 132 for 0.6.5 / 0.6.7 / 0.6.8 / 0.6.9 / 0.6.10. Several files (39): 4 / 4 / 5 / 12 / 19. Large repositories (56): 2 / 5 / 14 / 23 / 30. The chart plots each as a share of its set (arithmetic on the table's counts, rounded).",
+    "- Wrong row: \"Everyday answers that stated something wrong | 3 | 0 | 0 | 0 | 0\".",
+    "- Bytes: \"Bytes per complete answer (everyday / large repos) | 22.5 KB / 182 KB | … | 15.1 KB / 60 KB | 18.0 KB / 66 KB\"; footnote: the extra 0.6.10 bytes \"bought 10 more required items on everyday questions, 30 more on multi-file questions and 16 more on large repositories\".",
+    "- Caveat, the README's own words: \"These are in-sample questions: ripwire was developed against them, so the table shows progress between releases, not held-out performance. A held-out comparison comes with 0.7.0.\"",
+    "- The README footnote also states: the 0.6.5 to 0.6.8 columns are the numbers published with those releases (today's scripts read them 2, 1 and 1 partial answers lower); one everyday question complete in 0.6.9 reads none in 0.6.10 (textual-09, a true test edge counted as a wrong name by the mechanical check). The deck quotes the table as published.",
+    "- 2026-12-22: the README still says \"A held-out comparison comes with 0.7.0\"; it came (README \"How ripwire compares\", docs/EVALS.md §2b), so the slide points to the 0.7.0 table slide instead of promising it.",
+    "- NOT ON THIS SLIDE: answer counts measured on main after 0.6.10 (they live in orchestration notes, not in the repo), and any comparison with other tools (reserved for 0.7.0).",
+  ]);
+}
+
+/* ── S5n2 · 0.6.9 and 0.6.10 at a glance ────────────────────────────────── */
+{
+  // Same four-quadrant listCard shape as 0.6.0 and 0.6.1. Window: v0.6.9 (2026-10-29) and v0.6.10 (2026-11-08). Every row is
+  // from CHANGELOG.md's release summaries; the performance rows are per-PR percent changes on one machine, as those summaries say.
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix · 0.6.9 (2026-10-29) and 0.6.10 (2026-11-08); each row names its source", CYAN);
+  title(s, "0.6.9 and 0.6.10: hedged, not wrong — and much lighter", { size: 30 });
+  const CW = (W - 2*MX - 0.14) / 2, CH = 2.43, X2 = MX + CW + 0.14, Y2 = 1.72 + CH + 0.12;
+  listCard(s, MX, 1.72, CW, CH, "hedged instead of confidently wrong", AMBER, [
+    ["implementors", "a call through an interface-, trait- or abstract-typed receiver names the implementations that can run, with a floor when the list cannot be complete (0.6.9)", AMBER],
+    ["no false coupling", "--arch, --deps, --cochange, --impact and --export=cc.json stop reporting coupling from edges the index never had (0.6.10)", AMBER],
+    ["no namesake", "a Rust prelude call, a macro with no in-tree binding, a Python builtin no longer bind a same-named definition (0.6.10)", AMBER],
+  ], { bigW: 1.75 });
+  listCard(s, X2, 1.72, CW, CH, "answers that carry more", CYAN, [
+    ["--defs", "which definitions a name binds, with the spelling that picks each one alone; member rows print their owner (0.6.9)", CYAN],
+    ["--path bodies", "the middle hop of a short path, the route an unreached path names; hops print call site and signature (0.6.9, 0.6.10)", CYAN],
+    ["--for reach", "registrations and what is registered under a key, a literal's sites, a --flag and its default, an add-a-new-X family, re-export hops (0.6.10)", CYAN],
+  ], { bigW: 1.75 });
+  listCard(s, MX, Y2, CW, CH, "lighter on large trees (percent, per PR)", GREEN, [
+    ["−35 to −67 %", "warm CPU: vscode --deps −67 %, cockroach --for −57 %, envoy --deps −35 % (#542); TypeScript --deps a further −22 % (#554)", GREEN],
+    ["about −48 %", "peak footprint of an index on macOS: envoy −49 %, cockroach −47 %, vscode −48 % (#497)", GREEN],
+    ["−30 to −40 %", "a warm run's peak, now at or under the cold run's (#556); the include closure in an eighth of the memory (#505)", GREEN],
+  ], { bigW: 1.75 });
+  listCard(s, X2, Y2, CW, CH, "languages and reach", CYAN, [
+    ["Rust · Go · C", "functions stored in struct fields join the calls through them; Rust crate::, super:: and mod paths resolve in their own crate", CYAN],
+    ["C / C++", "quote includes resolve at the include roots a build passes; pointers to member functions; using and namespace aliases", CYAN],
+    ["reST · Sphinx", "documents become real sections; --recall serves the best-matching part of an HTML page (#409)", CYAN],
+  ], { bigW: 1.75 });
+  foot(s, "performance rows: each PR's own measurement vs the build before it, one machine, not measured together · caches rebuild once");
+  notes(s, [
+    "SOURCES (0.6.9 and 0.6.10). CHANGELOG.md [0.6.9] and [0.6.10] release summaries on main cd04d477e.",
+    "HEDGED — [0.6.9]: \"a call through an interface-, trait- or abstract-typed receiver names the implementors that can run, with a floor stated when the list cannot be complete; a by-name hedge needs an import; hedged hops are never counted as proven\". [0.6.10]: \"--arch, --deps, --cochange, --impact and --export=cc.json stop reporting coupling from edges the index never had\"; \"a Rust prelude call, a macro with no in-tree binding, and a Python call to a builtin or third-party name no longer bind a same-named definition\".",
+    "ANSWERS — [0.6.9]: \"--defs=NAME[,NAME…] answers which definitions a name binds, with the spelling that picks each one alone; member rows print their owner (n=\\\"Owner.name\\\")\"; \"--path prints the bodies that hold its answer: the middle hop of a short path, the route an unreached path names\". [0.6.10]: \"--path and --connect hops print the call site, the call and the callee's signature\"; the --for reach list.",
+    "LIGHTER — [0.6.10] \"Faster and lighter, as percent changes (each figure is that pull request's own measurement against the build just before it, on one machine; the changes were not measured together, and absolute seconds and megabytes come with the 0.7.0 table, measured on one other machine)\": vscode --deps -67 %, cockroach --for -57 %, envoy --deps -35 % (#542); TypeScript --deps a further 22 % (#554); index peak -49 / -47 / -48 % (#497); warm peak 30 to 40 % lower, at or under cold (#556); include closure an eighth (#505).",
+    "LANGUAGES — [0.6.9] \"functions stored in struct fields joined to the calls through them in Go, Rust and C / C++\"; [0.6.10] \"Rust crate::, super::, self:: and mod x; resolve in the includer's own crate\", \"C / C++ quote includes resolve at the include roots a build passes\", \"C++ pointers to member functions, using and namespace aliases\", \"reST and Sphinx documents become real units and --recall serves the best-matching part of an HTML page\" (#409, @muayyad-alsadi).",
+    "FOOTER — [0.6.10] \"Upgrade: caches rebuild once (kParserVer 301, kCacheVersion 49)\".",
+  ]);
+}
+
+/* ── S5e · 0.6.0 at a glance ────────────────────────────────────────────── */
+{
+  // Four quadrants, one per theme of the release. The language quadrant is DATA: a change that lands later
+  // adds a row to `langs`, and the card shares its height out among the rows.
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix · 0.6.0 (2026-09-11): since v0.5.0; each figure names its PR", CYAN);
+  title(s, "0.6.0: faster where it hurt, clearer where it stops", { size: 32 });
+  const CW = (W - 2*MX - 0.14) / 2, CH = 2.43, X2 = MX + CW + 0.14, Y2 = 1.72 + CH + 0.12;
+  const langs = [
+    ["Dart", "the 23rd grammar, by @calvinchengx: 71,726 symbols from flutter/packages' 3,706 .dart files, none among its 289 degraded parses (#75, #106)", CYAN],
+    ["Kotlin", "by @xCatG: calls resolve between Kotlin and Java, both ways; no sanitizer finding across 501 real .kt files, deterministic on ~9,500 more (#126)", CYAN],
+    ["any language", "Dart's landing caught six per-language arrays sized off the last enum by hand: an appended language dropped out of --skipped's census silently. Fixed for all.", AMBER],
+  ];
+  listCard(s, MX, 1.72, CW, CH, "two new languages", CYAN, langs, { bigW: 1.55 });
+  listCard(s, X2, 1.72, CW, CH, "Rip'n Fast", CYAN, [
+    ["159.7 → 9.2 s", "warm --grep on llvm-project: an inheritance cone rebuilt on every still-ambiguous receiver-typed call is now built once per type (#83)", GREEN],
+    ["−19.9% CPU",    "cold parse on llvm-project, 194.1 → 155.6 s: child walks that went quadratic now use a cursor, output byte-identical (#127, #130)", GREEN],
+    ["−27.6% CPU",    "warm --pack-task on go, 8.13 → 5.88 s: the tokenizer rebuilt on one header of NEON, AVX2 and scalar string kernels (#127)", GREEN],
+  ]);
+  listCard(s, MX, Y2, CW, CH, "honest where it counts", AMBER, [
+    ["2,107 → 3",    "false callers of memgraph's SafeString::move: a std::move call no longer binds to your own code (#134)", AMBER],
+    ["12/12 → 8/12", "commits --quality-delta gated, of 12 landed: true-positive share 2% → 12%, with 0 wrong rows (#127)", AMBER],
+    ["13/25 → 0",    "harmful --help-task recommendations on the adversarial prose set; precision 0.797 → 1.000 (#127)", AMBER],
+  ]);
+  listCard(s, X2, Y2, CW, CH, "fewer tokens, nothing hidden", GREEN, [
+    ["46,385 → 4,473",  "tokens for --help: one line per flag now, and every disclosure is still one call away (#92)", CYAN],
+    ["6 → 50",          "--handoff symbols per code file (12 per prose file): containment 16% → 54%, purely additive (#127)", CYAN],
+    ["pages, not cuts", "--doc-drift, --flags, --flip and --situ disclose their cuts and page; --situ lists every tests-to-run row (#127)", CYAN],
+  ]);
+  foot(s, "upgrade note: prebuilt x86-64 binaries now need an x86-64-v3 (AVX2-class) CPU, RHEL 10's own floor — the installer checks before it downloads and names what is missing; arm64 uses NEON (#127, #137, #138)");
+  notes(s, [
+    "SOURCES (0.6.0 at a glance). Window: after the v0.5.0 tag (commit bacfa3b7, 2026-09-07) through main 40a1895b. Merge dates read with gh: #83 2026-09-09, #92 2026-09-10, #106 (merge commit 6f91fed2) 2026-09-10, #127, #134, #136 (d752d953), #137 (f22081b0), #138 (688cc321), #135 (1187b7f3), #126 (1ad9184a), #141 (d8e788b1) and #140 (40a1895b) all 2026-09-11.",
+    "- Title words “faster where it hurt”: the draft 0.6.0 release notes' heading. “Rip'n Fast”: README.md's H1, “Rip'n Fast. Fewer Tokens. Better Code.”",
+    "A NEW LANGUAGE",
+    "- Dart: merge commit 6f91fed2, “merge(dart): a 23rd grammar …” — “On flutter/packages (3,706 .dart files) this indexes 71,726 Dart symbols and none of that corpus's 289 degraded parses is a .dart file.” Lane by @calvinchengx (#75).",
+    "- Six arrays: 6f91fed2 — “moves six per-language array extents off the spelled-out last enumerator (std::size_t( Lang::Elixir ) + 1) and onto model.h's kLangCount”; with two tallies reverted, --skipped over two .cpp and two .dart files “prints indexed=4 with a single <lang n=cpp …> row: two indexed files gone from the census, with nothing saying a row is missing.”",
+    "- Kotlin — merged: #126, merge commit 1ad9184a (2026-09-11); PR body, PR author xCatG: “vendored fwcd/tree-sitter-kotlin grammar … a JVM interop bridge that resolves Kotlin↔Java calls bidirectionally”; “Zero ASan/UBSan/LSan findings across 501 real .kt files (8 local Android/JVM repos) … and ~9,500 additional .kt files across 5 larger real-world corpora (nowinandroid, compose-samples, architecture-samples, ktor, Signal-Android) — deterministic and well-formed on every one”. The quadrant heading “two new languages” is true as of that merge.",
+    "RIP'N FAST",
+    "- 159.7 → 9.2 s: PR #83 body, table “--grep | 159.7 s | 9.2 s” (warm, llvm-project); cause “recomputed on every still-ambiguous receiver-typed call”, “Each receiver type's cone is now computed once”.",
+    "- −19.9%, 194.1 → 155.6 s: PR #127 body table, llvm-project cold map --no-cache, 194.14 → 155.60 CPU s, −19.9%, n=1, output identical. PR #130 body: “22 walks converted”. “byte-identical”: #127 “Every row cmp-identical between the two binaries.”",
+    "- −27.6%, 8.13 → 5.88 s: PR #127 body table, go warm --pack-task, n=5, identical. Lane K: src/infra/strkern.h “(NEON/AVX2/scalar); the query-time tokenizer rewritten as mask algebra”.",
+    "HONEST WHERE IT COUNTS",
+    "- 2,107 → 3: PR #134 body, “memgraph --callers=SafeString::move | 2,107 | 3”.",
+    "- 12/12 → 8/12, 2% → 12%, 0 wrong: PR #127 lane Q, “12 landed commits: 12/12 → 8/12 gating, TRUE 2% → 12%, WRONG → 0”.",
+    "- 13/25 → 0, 0.797 → 1.000: PR #127 lane R, “harmful 13/25 → 0, precision 0.797 → 1.000”; the brief names the set “the adversarial prose set”.",
+    "FEWER TOKENS, NOTHING HIDDEN",
+    "- 46,385 → 4,473: PR #92 body, “46,385 → 4,473 tokens (10.4x)”, “Nothing is deleted”, “every disclosure one call away” (title).",
+    "- 6 → 50 / 12, 16% → 54%: PR #127 lane H, “kHandoffSymbolsPerFile 6 → 50 code / 12 prose (containment 16 → 54%, additive)”.",
+    "- Paging: PR #127 lane H2, “--doc-drift, --flags/--flip, --situ disclose their cuts and page; answer rows never page”; gate-pin note, “the 25-row cap on tests-to-run was RETIRED … the arm now asserts every row listed”.",
+    "FOOTER",
+    "- PR #127 body: “x86-64 floor is -march=x86-64-v3 (AVX2, BMI1/2, FMA — RHEL 10's own floor). Prebuilt Linux x86 binaries now require AVX2-class CPUs. NEON on arm64.”",
+    "- The footer says “x86-64”, not “x86-64 Linux”, because of #137 (merge commit f22081b0, 2026-09-11): PR body, the macOS x86_64 cross-build “picked its flags from CMAKE_SYSTEM_PROCESSOR … Every x86_64 compile line got -mcpu=apple-m1 and no -march at all”, and now gets “-march=x86-64-v3”. So the floor is the x86-64 binaries', both OSes.",
+    "- “the installer checks before it downloads and names what is missing” — #138 (merge commit 688cc321, 2026-09-11): PR body, “Before downloading, on x86_64 … Below v3, it stops before the download, lists the missing features, and points to a source build”; and INSTALL.md on main 40a1895b, “From 0.6.0 the prebuilt x86-64 binaries need an x86-64-v3 CPU (AVX2, BMI2, FMA and the rest of that level), roughly Intel Haswell (2013) or AMD Excavator (2015) and newer; the installer checks before it downloads.”",
+  ]);
+}
+
+/* ── S5e2 · 0.6.1 at a glance ───────────────────────────────────────────── */
+{
+  // Same four-quadrant shape as 0.6.0. The theme of this release is not speed: it is that an answer
+  // resolves what it NAMES, and states what it could not prove. Three of the four quadrants are honesty.
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix · 0.6.1 (2026-09-14): since v0.6.0; each figure names its PR", CYAN);
+  title(s, "0.6.1: it resolves what it names, and says what it cannot prove", { size: 27 });
+  const CW = (W - 2*MX - 0.14) / 2, CH = 2.43, X2 = MX + CW + 0.14, Y2 = 1.72 + CH + 0.12;
+
+  listCard(s, MX, 1.72, CW, CH, "languages that resolve, not just parse", CYAN, [
+    ["module · name · arity", "Elixir calls resolve to the module, name and arity they name, not by name alone: lexical aliases, filtered imports, default arguments, pipes, captures, delegates. Macro expansion and unquote stay documented limits (@henry-hz, #207)", CYAN],
+    ["none → 79%",            "of occurrences matched on spring-petclinic: SCIP encodes a range two ways and ripwire read only the deprecated one, so every scip-java index was silently ignored and --scip changed nothing (@dpunosevac, #198)", GREEN],
+  ], { bigW: 1.95 });
+
+  listCard(s, X2, 1.72, CW, CH, "it says what it could not prove", AMBER, [
+    ["89 of 4,322",   "answers shrank over every file:name selector on ripwire's own tree that selects only declarations — and NONE grew. A header selector kept a definition only when its file is the header or includes it, resolved path-precisely (#173)", AMBER],
+    ["nine listing verbs", "now count what the proof dropped as unproven_defs=; all but two had answered from the declaration alone and printed a clean zero (#190, #195)", AMBER],
+    ["not a safe edit", "an incompatible=\"0\" beside unproven_defs= is now STATED to be an incomplete read, on every verb that resolves a focus symbol, --edit-check included (#210)", AMBER],
+  ], { bigW: 1.75 });
+
+  listCard(s, MX, Y2, CW, CH, "every number carries its definition", CYAN, [
+    ["graph_unindexed=", "shipped in 0.6.0 with no definition on three verbs, and under a compact legend on every XML verb but one (#169)", CYAN],
+    ["and eight more",   "declined_calls=, unproven_defs=, pr_iters=, the map header's counts, --impact's blast-radius counts, --safe-delete's verdict fields and the community structure counts: each defined now (#185, #189, #203)", CYAN],
+    ["pins follow prose", "the compact byte pins now follow the definitions, instead of a definition being trimmed to fit one pin; a budgeted --for that drops legend clauses NAMES the attributes it dropped (#174)", GREEN],
+  ], { bigW: 1.95 });
+
+  listCard(s, X2, Y2, CW, CH, "it fits in memory at llvm scale", GREEN, [
+    ["114 MB → 368 KB", "the declined-call index on llvm-project. Candidate lists were stored once per call, so the structure grew with calls x candidates: 27.9 M entries. One copy per DISTINCT list makes it 9,879 lists and 62,359 entries (#208)", GREEN],
+    ["every byte the same", "counts and output are unchanged by that change — the win is the structure, not the answer (#208)", MUTED],
+  ], { bigW: 1.95 });
+
+  foot(s, "the release ran against instruments registered before the work began: a frozen bank of 30 retrieval questions answered in ONE call on a 2,066-file corpus pinned at one commit, a six-step follow-up ladder with no model in the loop, and a separately registered held-out draw so a round cannot be tuned onto the bank it is graded on");
+  notes(s, [
+    "SOURCES (0.6.1 at a glance). Window: after the v0.6.0 tag through the 0.6.1 release commit. Every PR cited here is MERGED as of 2026-09-14; verified with gh pr view --json state.",
+    "TITLE: the release's own theme. 0.6.0's slide was 'faster where it hurt, clearer where it stops'; this round's work was routing and shape rather than ranking, and three of its four quadrants are honesty, so the title says so.",
+    "LANGUAGES",
+    "- Elixir: #207, from issue #81, lane by @henry-hz. Parser version 95. 'Calls resolve to the module, name and arity they name, instead of by name alone: lexical aliases, filtered imports, default arguments, pipes, captures and delegates.' Nested modules and each target of a multi-target defimpl have separate identities. LIMITS, documented as such and NOT claimed fixed: macro expansion, __using__, and calls inside unquote(...) / bind_quoted:.",
+    "- SCIP: #198, by @dpunosevac. 'SCIP writers encode an occurrence's range in one of two ways, and ripwire read only the deprecated one, so every index scip-java writes was silently ignored and --scip changed nothing. It now reads the typed form first, as scip.proto asks. On spring-petclinic the precise overlay went from no matches to 79% of occurrences.' The corpus is named on the slide because the figure is corpus-specific.",
+    "IT SAYS WHAT IT COULD NOT PROVE",
+    "- 89 of 4,322: #173. 'On ripwire's own tree, over every file:name selector whose selection is all declarations, the binary after #173 shrank 89 of 4,322 answers compared with the one before it, and grew none.' The population is the whole selector set, not a sample, which is why the claim can be one-directional.",
+    "- The defect #173 fixed: the widening matched on the name and the enclosing scope, and that scope drops namespaces, so --callers=a/Store.h:putObject counted callB in b/Store.cpp, a caller of a DIFFERENT Store, and a free function matched on its name alone.",
+    "- nine listing verbs: #190, #195 — unproven_defs= on --callers, --callees, --impact, --safe-delete, --path, --uses, --mentions, --verify and --affected. 'all but the first two had answered from the declaration alone and printed a clean zero'.",
+    "- incompatible=\"0\": #210 — 'on every verb that resolves a focus symbol at all, --edit-check included, where an incompatible=\"0\" beside unproven_defs= is now stated to be an incomplete read rather than a safe edit'.",
+    "EVERY NUMBER CARRIES ITS DEFINITION",
+    "- graph_unindexed=: #169 — shipped in 0.6.0 with no definition on --lego, --verify and --nonlocal-state, and under --legend=compact on every XML verb except --connect.",
+    "- the eight more, and the pins: #185, #189, #203. 'each is defined now, and the compact pins follow the definitions rather than the definitions being trimmed to fit one pin'.",
+    "- the budgeted --for: #174 — 'A budgeted --for that drops legend clauses to fit its allowance now names the attributes whose definitions it dropped.'",
+    "LLVM SCALE",
+    "- 114 MB → 368 KB: #208. 'The call graph keeps, for every call the resolver declines to bind, the list of candidates it declined between. Those lists were stored once per call, so the structure grew with calls x candidates: 27.9 M entries, 114 MB, on llvm-project. One stored copy per distinct list makes that 9,879 distinct lists and 62,359 entries - 368 KB - with every count and every byte of output unchanged.'",
+    "- The second row exists so the slide cannot be read as an output change. It is a structure change with byte-identical output, and saying so is the point.",
+    "FOOTER (the instruments). From the release notes' Highlights: 'Three readouts, all registered before the work began, and none of them a model's opinion. A frozen bank of 30 retrieval questions, each answered in ONE call on a 2,066-file C++ corpus pinned at one commit, scored on the gold files the question's answer must name. A follow-up ladder over the same bank: six deterministic steps per tool, no model in the loop... And a held-out draw registered separately, so a round cannot be tuned onto the bank it is graded on.'",
+    "NOT ON THIS SLIDE, DELIBERATELY: no competitor is named and no comparison is drawn (no head-to-head round has been re-run since this slide was written, and none is drawn here); no flag is named that the shipped --help does not carry (deckcheck); and the shape/routing figures are on the companion slide because they are re-measured on the instruments rather than argued from per-verb byte tables.",
+  ]);
+}
+
+/* ── S5n4 · memory, release by release ──────────────────────────────────── */
+{
+  // docs/EVALS.md "Memory by release: warm --deps peak, v0.6.9 → v0.6.10 → main" (measured 2026-11-13 for this slide). PERCENT
+  // ONLY: the machine is a shared 16 GB Apple M2 Pro laptop, and the project publishes absolute megabytes only from the 0.7.0 run on
+  // another machine. The values below are the medians' percent change against v0.6.9, filled from that section's table.
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix · warm --deps peak, 0.6.9 → 0.6.10 → main 11-13, percent", GREEN);
+  title(s, "Warm peak memory: about three quarters lower, 0.6.9 → 11-13", { size: 28 });
+  const repos = [
+    // [repo, language, files note, v0.6.10 %, main %]
+    ["envoy", "C++", -57, -79],
+    ["cockroach", "Go", -44, -74],
+    ["vscode", "TypeScript", -51, -75],
+  ];
+  const BX = MX + 2.6, BMAX = 5.6;
+  s.addText("peak footprint, % of v0.6.9's (shorter is lighter)", { x: MX, y: 1.66, w: 8.4, h: 0.3, fontFace: MONO, fontSize: 10.5, color: MUTED, margin: 0 });
+  let y = 2.06;
+  for (const [repo, lang, d10, dmain] of repos){
+    card(s, MX, y, 8.4, 1.36);
+    s.addText([{ text: repo + "\n", options: { color: TEXT, bold: true, fontSize: 14, fontFace: MONO } }, { text: lang, options: { color: MUTED, fontSize: 10 } }],
+      { x: MX+0.2, y: y+0.12, w: 2.3, h: 1.1, fontFace: SANS, valign: "middle", margin: 0 });
+    const bars = [["v0.6.9", 0, "3A4353"], ["v0.6.10", d10, CYAN], ["11-13", dmain, GREEN]];
+    bars.forEach(([lbl, d, c], i) => {
+      const by = y + 0.14 + i * 0.38, bw = BMAX * (100 + d) / 100;
+      s.addText(lbl, { x: BX - 0.05, y: by, w: 0.85, h: 0.3, fontFace: MONO, fontSize: 9.5, color: MUTED, valign: "middle", margin: 0 });
+      s.addShape("rect", { x: BX + 0.85, y: by + 0.06, w: bw * 0.68, h: 0.2, fill: { color: c }, line: { color: c, width: 0 } });
+      s.addText(i === 0 ? "baseline" : (d > 0 ? "+" : "−") + Math.abs(d) + " %", { x: BX + 0.92 + bw * 0.68, y: by, w: 1.0, h: 0.3, fontFace: MONO, fontSize: 10.5, bold: i === 2, color: i === 0 ? MUTED : c, valign: "middle", margin: 0 });
+    });
+    y += 1.46;
+  }
+  const RX = 9.25, RW = W - MX - RX;
+  card(s, RX, 1.66, RW, 2.6, CARD2);
+  s.addText([
+    { text: "Why it is a headline\n\n", options: { color: GREEN, bold: true, fontSize: 13 } },
+    { text: "Every megabyte the tool holds is a megabyte not available to the agents running beside it. On a large repository, memory decides whether a code-graph tool can run on a laptop at all.", options: { color: MUTED, fontSize: 11 } },
+  ], { x: RX+0.2, y: 1.78, w: RW-0.4, h: 2.4, fontFace: SANS, valign: "top", margin: 0 });
+  card(s, RX, 4.38, RW, 2.48);
+  s.addText([
+    { text: "How it was measured\n\n", options: { color: AMBER, bold: true, fontSize: 13 } },
+    { text: "Dev builds of the two release tags and main; one shared 16 GB Apple M2 Pro laptop; peak memory footprint (macOS /usr/bin/time -l), median of three warm runs per cell, binaries interleaved. Percent only. Absolute gigabytes, beside other tools, are in the 0.7.0 table (an earlier slide).", options: { color: MUTED, fontSize: 10.5 } },
+  ], { x: RX+0.2, y: 4.5, w: RW-0.4, h: 2.3, fontFace: SANS, valign: "top", margin: 0 });
+  foot(s, "docs/EVALS.md, \"Memory by release\": method, table and caveats · per-PR steps: CHANGELOG [0.6.10], changelog.d/");
+  notes(s, [
+    "SOURCES (memory by release). docs/EVALS.md section \"Memory by release: warm --deps peak, v0.6.9 → v0.6.10 → main\", added in this refresh (2026-11-13). Binaries: v0.6.9 (bedc0cdcf) and main (cd04d477e) built for it, v0.6.10 (ac869640e) the orchestrator's snapshot build; all plain dev builds, AppleClang.",
+    "- Repos: the table harness's pinned checkouts of envoy (C++), cockroach (Go) and vscode (TypeScript). Argv: ( cd REPO; /usr/bin/time -l BIN REPO --cache=DIR --deps ); one cold run per binary writes its own cache, then three warm rounds with the binaries in rotating order; the figure is the median warm peak memory footprint.",
+    "- PERCENT ONLY, by the owner's rule: absolute numbers for publication come only from the 0.7.0 run on another machine. The machine here is named by class: a shared 16 GB Apple M2 Pro laptop.",
+    "- Per-PR measurements of the same steps: CHANGELOG [0.6.10] (#497 index peak about halved; #556 warm peak 30-40 % lower); changelog.d/mem-ref-shrink.md (reference rows 264 → 144 B).",
+    "- 2026-12-22: the third bar is main at cd04d477e (2026-11-13), labelled \"11-13\" now that main has moved through 0.7.0-0.7.3; the absolute figures the old text promised for 0.7.0 are published (README \"How ripwire compares\", Memory; docs/EVALS.md §2b-§2c).",
+    "- Framing (\"memory not available to the agents\"): the owner's 0.7.0 direction, memory as a headline column; no peer number is on this slide.",
+  ]);
+}
+
+/* ── S7 · locbench ──────────────────────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix · August 2026, before 0.4.0 — held-out, repo-disjoint, frozen dataset", AMBER);
+  title(s, "Routing the ranker: +33 points (August 2026)", { size: 32 });
+  s.addChart("bar", [{
+    name: "strict file@10",
+    labels: ["pre-routing baseline", "routed --for (shipping)"],
+    values: [27.6, 60.9],
+  }], {
+    x: MX, y: 2.1, w: 6.3, h: 3.9, barDir: "col",
+    chartColors: ["3A4353", GREEN],
+    showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "0.0", dataLabelColor: TEXT, dataLabelFontSize: 15, dataLabelFontFace: SANS,
+    catAxisLabelColor: TEXT, catAxisLabelFontSize: 12.5, catAxisLabelFontFace: SANS,
+    valAxisLabelColor: MUTED, valAxisLabelFontSize: 10, valAxisMaxVal: 70, valAxisMinVal: 0,
+    valGridLine: { color: "232D3D", size: 0.5 }, catGridLine: { style: "none" },
+    showLegend: false, showTitle: false, plotArea: { fill: { color: BG } }, chartArea: { fill: { color: BG }, border: { color: BG } },
+    barGapWidthPct: 80,
+  });
+  const rows = [
+    ["+33.33pp", "paired delta, 243 held-out instances in 78 repository clusters", GREEN],
+    ["+25.00pp", "clustered-bootstrap 95% lower bound — the honest floor", GREEN],
+    ["−39.4%", "token ceiling for that gain", CYAN],
+    ["+3.4%", "warm latency for that gain", MUTED],
+  ];
+  let y = 2.1;
+  for (const [n, l, c] of rows){
+    card(s, 7.3, y, 5.3, 0.86);
+    s.addText(n, { x: 7.5, y: y+0.06, w: 1.75, h: 0.74, fontFace: SANS, fontSize: 21, bold: true, color: c, valign: "middle", margin: 0 });
+    s.addText(l, { x: 9.3, y: y+0.06, w: 3.2, h: 0.74, fontFace: SANS, fontSize: 11, color: MUTED, valign: "middle", margin: 0 });
+    y += 0.98;
+  }
+  foot(s, "bench/locbench/ — czlll/Loc-Bench_V1, 560 rows, JSON SHA-256 pinned in dataset.lock; metric code = LocAgent's strict Acc@k");
+}
+
+/* ── S7b · speed, on numbers you can reproduce ──────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix · August 2026, before 0.4.0 — superseded by 0.7.1's figures", CYAN);
+  title(s, "Fast enough to call on reflex (August 2026)");
+  const cols = [
+    ["0.213 s", "cold — nothing to an answer: parse, rank, reply, no cache (r4)", CYAN],
+    ["0.108 s", "warm query, median — against aider's 2.920 s (r4)", CYAN],
+    ["0.31 s",  "index build — against repowise's 34.0 s, worst case 352 s (r4)", GREEN],
+    ["49.8 ms", "warm query on this repo — against a clangd LSP's 3,760 ms (r9)", GREEN],
+  ];
+  let sx = MX;
+  for (const [n, l, c] of cols){
+    card(s, sx, 1.9, 2.93, 1.68);
+    stat(s, n, l, sx+0.08, 2.06, 2.77, c, { bsize: 30, bh: 0.62, lsize: 10 });
+    sx += 3.05;
+  }
+  card(s, MX, 3.78, 5.95, 2.42);
+  s.addText("Where the second goes", { x: MX+0.22, y: 3.92, w: 5.5, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: TEXT, margin: 0 });
+  s.addText([
+    { text: "Cold profiles are tree-sitter parse plus tag-query capture — not graph math. Resolve and PageRank together are a small fraction of the run, and the ranking was never the bottleneck.\n\n", options: { color: MUTED } },
+    { text: "Which is why the wins came from removing work, not micro-optimising it: demand-driven side captures, five whole-AST passes fused into one pre-order walk, a calibrated per-worker parse reserve.", options: { color: MUTED } },
+  ], { x: MX+0.22, y: 4.3, w: 5.5, h: 1.8, fontFace: SANS, fontSize: 11.5, margin: 0 });
+
+  card(s, 6.75, 3.78, 5.85, 2.42);
+  s.addText("Two opt-in faster builds", { x: 6.97, y: 3.92, w: 5.4, h: 0.34, fontFace: SANS, fontSize: 14, bold: true, color: TEXT, margin: 0 });
+  s.addText([
+    { text: "LTO is on by default. PGO is a script away and buys 14–25% cold.\n\n", options: { color: MUTED } },
+    { text: "Both are opt-in performance, not opt-in correctness: ", options: { color: MUTED } },
+    { text: "the output stays byte-identical across build flavours", options: { color: CYAN, bold: true } },
+    { text: " — the determinism gate runs on both, and CI builds a plain flavour too, because NDEBUG once compiled a whole class of degrade-path checks out of existence.", options: { color: MUTED } },
+  ], { x: 6.97, y: 4.3, w: 5.4, h: 1.8, fontFace: SANS, fontSize: 11.5, margin: 0 });
+  foot(s, "every card above comes from a committed harness — bench/headtohead/r4-2026-08-06/ and r9-2026-08-09/ (August 2026, before 0.6.0) — current: the 0.7.1 speed and memory slide");
+}
+
+/* ── S7c · the ten moments ──────────────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix · EVALS §5, pinned 2026-08-08 (--for row 08-22), before 0.4.0", CYAN);
+  title(s, "Ten everyday moments and their cost (August 2026)", { size: 32 });
+  const moments = [
+    ["Orient me in this repo",                 "ripwire .",                    "~5.6K",   "~20K–25K",    "3.6×–4.5×"],
+    ["Where is X handled?",                    "--for=\"…\"",                  "~2.1K",   "~4.9K–20K",   "2.3×–9.3×"],
+    ["What do I already know?",                "--recall=\"…\"",               "~15K",    "~445K",       "29.2×"],
+    ["Set me up for this task",                "--pack-task=\"…\"",            "~2.1K",   "~16K–80K",    "7.7×–37.7×"],
+    ["Show me this one function",              "--expand=SYM --top-k=0",       "~260–16.5K", "~43K–174K", "2.6×–670×"],
+    ["Who calls this function?",               "--callers=SYM",                "~580",    "~40K–52K",    "69.2×–89.1×"],
+    ["Is it safe to change this?",             "--impact=SYM + --uses=SYM",    "~1.3K",   "~18K",        "14.4×"],
+    ["I have a stack trace",                   "--from-trace=FILE",            "~1.4K",   "~124K–298K",  "86.9×–208.6×"],
+    ["I changed these files — tests? radius?", "--situ",                       "~410",    "~3K–132K",    "7.3×–324.2×"],
+    ["Review this PR/diff",                    "--pr-context=REF",             "~1.9K",   "~4.8K–51K",   "2.6×–27.5×"],
+  ];
+  row(s, 1.66, 0.34, [
+    { t: "Ask it",       w: 3.25, color: MUTED, size: 10, bold: true },
+    { t: "Command",      w: 2.45, color: MUTED, size: 10, bold: true, mono: true },
+    { t: "ripwire",      w: 1.45, color: MUTED, size: 10, bold: true, align: "right" },
+    { t: "naive read",   w: 1.8,  color: MUTED, size: 10, bold: true, align: "right" },
+    { t: "savings",      w: 2.3,  color: MUTED, size: 10, bold: true, align: "right" },
+  ], { fill: BG });
+  let y = 2.04;
+  for (const [ask, cmd, rw, naive, save] of moments){
+    row(s, y, 0.42, [
+      { t: ask,   w: 3.25, color: TEXT,  size: 10.5 },
+      { t: cmd,   w: 2.45, color: CYAN,  size: 9.5, mono: true },
+      { t: rw,    w: 1.45, color: CYAN,  size: 10.5, mono: true, bold: true, align: "right" },
+      { t: naive, w: 1.8,  color: MUTED, size: 10.5, mono: true, align: "right" },
+      { t: save,  w: 2.3,  color: GREEN, size: 10.5, mono: true, bold: true, align: "right" },
+    ]);
+    y += 0.47;
+  }
+  s.addText([
+    { text: "Figures are ~tokens (≈ bytes/4). Every row is scored same-correct-answer-or-it-doesn't-count — both sides were checked, not assumed — and every ratio is a ", options: { color: MUTED } },
+    { text: "range", options: { color: TEXT, bold: true } },
+    { text: ": the cheap end and the honest end of what an agent would actually read, never the single most flattering number. Absolute counts belong to the corpus AT THE PIN — .gitignore became a crawl default on 2026-09-03, which moved what a re-run reads; the commands, not the constants, are what reproduces.", options: { color: MUTED } },
+  ], { x: MX, y: 6.78, w: 12.09, h: 0.62, fontFace: SANS, fontSize: 10, margin: 0 });
+}
+
+/* ── S9b · how complete is the graph ────────────────────────────────────── */
+{
+  const s = p.addSlide(); bg(s);
+  kicker(s, "// appendix · August 2026, parser versions 48–52", AMBER);
+  title(s, "Four resolver levers accepted, one rejected (August 2026)", { size: 30 });
+  const levers = [
+    ["macro edges",       "kParserVer 48", "function-like #define invocations land role=\"macro\" edges on disclosed-degraded symbols", GREEN],
+    ["fn-pointer bindings","kParserVer 49", "calls through unambiguous local function-pointer bindings now resolve", GREEN],
+    ["using-declarations","kParserVer 51", "re-exports emit role=\"import\" references — r9 loss bucket 1", GREEN],
+    ["shadow suppression","kParserVer 52", "a local variable shadowing a function name stops stealing its use-sites — r9 loss bucket 2", GREEN],
+    ["RTA-lite",          "reverted",      "instantiation-filtered CHA cone: refuted TWICE — the instantiated set crossed namespaces, and narrowed calls LOST their amb= mark", RED],
+  ];
+  let y = 1.8;
+  for (const [n, ver, what, c] of levers){
+    row(s, y, 0.66, [
+      { t: n,    w: 2.15, color: c, bold: true, size: 12 },
+      { t: ver,  w: 1.45, color: MUTED, size: 10.5, mono: true },
+      { t: what, w: 8.0,  color: c === RED ? TEXT : MUTED, size: 11 },
+    ], { fill: c === RED ? CARD2 : CARD });
+    y += 0.74;
+  }
+  card(s, MX, 5.55, 5.95, 1.15);
+  s.addText([
+    { text: "The two r9 levers, against the compiler oracle: ", options: { color: TEXT, bold: true } },
+    { text: "site precision 0.9046 → 0.9136, recall 0.9285 → 0.9412.", options: { color: GREEN, bold: true } },
+  ], { x: MX+0.22, y: 5.68, w: 5.5, h: 0.92, fontFace: SANS, fontSize: 11.5, valign: "middle", margin: 0 });
+  card(s, 6.75, 5.55, 5.85, 1.15, CARD2);
+  s.addText([
+    { text: "The fn-pointer lever raised unresolved= by 1,039. Disclosure, not regression: ", options: { color: AMBER, bold: true } },
+    { text: "call sites the resolver now RECOGNIZES but refuses to resolve are counted instead of silently ignored.", options: { color: MUTED } },
+  ], { x: 6.97, y: 5.68, w: 5.4, h: 0.92, fontFace: SANS, fontSize: 11, valign: "middle", margin: 0 });
+  foot(s, "bench/resolverround/RESULTS.md — per-lever attribution; RTA-lite's rejection is written up in docs/EVALS.md §7");
 }
 
 p.writeFile({ fileName: require("path").join(__dirname, "ripwire-showcase.pptx") })
