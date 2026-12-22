@@ -115,8 +115,9 @@ mkWrap addA "/^    --no-inventory/ { print \"$ALPHA\" } { print }"
 mkWrap addZ "/^    -h, --help/ { print \"$ZULU\" } { print }"
 mkWrap addAZ "/^    --no-inventory/ { print \"$ALPHA\" } /^    -h, --help/ { print \"$ZULU\" } { print }"
 
-runGate(){   # $1 wrapper, $2 manifest, $3 labels; output in $TMP/gate.out, rc returned
-    PRINTF_PARITY_LABELS="$3" PRINTF_PARITY_MANIFEST="$2" RIPWIRE_BIN="$TMP/$1" bash "$GATE" >"$TMP/gate.out" 2>&1
+runGate(){   # $1 wrapper, $2 manifest, $3 labels; output in $TMP/gate.out, rc returned. Always a COMPARE run: an
+             # UPDATE_GOLDEN=1 inherited from `UPDATE_GOLDEN=1 test/regression.sh` would re-pin the committed manifest.
+    UPDATE_GOLDEN=0 PRINTF_PARITY_LABELS="$3" PRINTF_PARITY_MANIFEST="$2" RIPWIRE_BIN="$TMP/$1" bash "$GATE" >"$TMP/gate.out" 2>&1
 }
 
 # ── (C) a moved byte FAILs and names the entry ────────────────────────────────────────────────────────

@@ -12,8 +12,9 @@
 #      e2e test that calls it; seed_test_helpers="1"; the helper itself is still listed (seed_kind="test").
 #   P  Python: --affected=tests/helpers/util.py (not test*.py) lists tests/helpers/test_util.py and tests/test_flow.py.
 #   J  Java: src/test/java/.../Fixtures.java is a helper (listed + walked); FixturesTest.java is reached.
+#   S  JS: web/tests/helpers.js (not a jest name) is a helper: seed_test_helpers="1".
 #   N  negatives — the classification never fires on: a test by its language's own name (h_test.go, test_util.py,
-#      FixturesTest.java); a C++ file under test/ (C++ has no name convention: the tree IS the convention); a JS file
+#      FixturesTest.java, jest's bare test.js / spec.ts); a C++ file under test/ (C++ has no name convention: the tree IS the convention); a JS file
 #      under __tests__/ (jest's directory half); a plain source file. None carries seed_test_helpers=, and the legend
 #      clause is absent with it.
 #   L  the legend defines seed_test_helpers= exactly when the root carries it.
@@ -37,7 +38,7 @@ echo "affectedhelpercheck: BIN=$BIN"
 
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 R="$TMP/repo"
-mkdir -p "$R/test/helper" "$R/test/e2e" "$R/pkg" "$R/tests/helpers" "$R/src/test/java/com/acme" "$R/cpp/test" "$R/web/__tests__"
+mkdir -p "$R/test/helper" "$R/test/e2e" "$R/pkg" "$R/tests/helpers" "$R/src/test/java/com/acme" "$R/cpp/test" "$R/web/__tests__" "$R/web/tests"
 
 # Go: a helper package under test/, its own unit test, and an e2e test in another package that calls it
 printf 'package helper\n\nfunc CgroupPath(name string) string {\n\treturn "/sys/fs/cgroup/" + name\n}\n'                         > "$R/test/helper/h.go"
@@ -54,6 +55,11 @@ printf 'from tests.helpers.util import make_widget_fixture\n\ndef test_flow():\n
 # Java: Surefire's names — Fixtures.java is a helper, FixturesTest.java a test
 printf 'package com.acme;\n\npublic class Fixtures {\n    public static int sampleOrderCount() { return 7; }\n}\n'             > "$R/src/test/java/com/acme/Fixtures.java"
 printf 'package com.acme;\n\npublic class FixturesTest {\n    public void testCount() { Fixtures.sampleOrderCount(); }\n}\n'       > "$R/src/test/java/com/acme/FixturesTest.java"
+
+# JS/TS under tests/: jest's bare-name half (?(*.)+(spec|test).[tj]s?(x)) — test.js / spec.ts ARE tests; helpers.js is not
+printf 'export function seedUser() { return { id: 1 }; }\n'                                                                > "$R/web/tests/helpers.js"
+printf 'import { seedUser } from "./helpers";\ntest("user", () => { seedUser(); });\n'                                    > "$R/web/tests/test.js"
+printf 'import { seedUser } from "./helpers";\ndescribe("spec", () => { it("seeds", () => { seedUser(); }); });\n'      > "$R/web/tests/spec.ts"
 
 # C++: no naming convention — every file under test/ stays a test
 printf 'int support_value() { return 3; }\n'                                                                                  > "$R/cpp/test/support.cpp"
@@ -99,13 +105,18 @@ J="$( run "$BIN" src/test/java/com/acme/Fixtures.java )"
 lists "$J" "src/test/java/com/acme/FixturesTest.java" && ok "J lists FixturesTest.java" \
     || no "J FixturesTest.java not listed: $( body "$J" | head -c 600 )"
 
+# ── S: JS helper under tests/ — helpers.js seeds the walk ───────────────────────────────────────────────
+S="$( run "$BIN" web/tests/helpers.js )"
+[ "$( attr seed_test_helpers "$S" )" = "1" ] && ok "S seed_test_helpers=\"1\" on --affected=web/tests/helpers.js" \
+    || no "S seed_test_helpers=\"$( attr seed_test_helpers "$S" )\" (want 1): $( root "$S" )"
+
 # ── L: the legend clause rides with the attribute ──────────────────────────────────────────────────────
 printf '%s' "$G" | grep -q 'seed_test_helpers=N' && ok "L the legend defines seed_test_helpers= when the root carries it" \
     || no "L seed_test_helpers= on the root, undefined in the legend"
 
 # ── N: negatives — none carries the attribute or its clause ─────────────────────────────────────────────
 for spec in test/helper/h_test.go tests/helpers/test_util.py src/test/java/com/acme/FixturesTest.java cpp/test/support.cpp \
-            web/__tests__/mockstore.js pkg/leaf.go; do
+            web/__tests__/mockstore.js web/tests/test.js web/tests/spec.ts pkg/leaf.go; do
     A="$( run "$BIN" "$spec" )"
     if [ -z "$( root "$A" )" ]; then no "N $spec: no <affected> root"; continue; fi
     if printf '%s' "$A" | grep -q 'seed_test_helpers'; then no "N $spec carries seed_test_helpers: $( root "$A" )"
@@ -122,7 +133,8 @@ fi
 
 # ── B: negative arms byte-identical to a pre-change binary (optional) ───────────────────────────────────
 if [ -n "${BASE_BIN:-}" ] && [ -x "$BASE_BIN" ]; then
-    for spec in test/helper/h_test.go tests/helpers/test_util.py cpp/test/support.cpp web/__tests__/mockstore.js pkg/leaf.go; do
+    for spec in test/helper/h_test.go tests/helpers/test_util.py cpp/test/support.cpp web/__tests__/mockstore.js web/tests/test.js \
+                web/tests/spec.ts pkg/leaf.go; do
         [ "$( run "$BIN" "$spec" )" = "$( run "$BASE_BIN" "$spec" )" ] && ok "B $spec ≡ BASE_BIN" \
             || no "B $spec differs from BASE_BIN"
     done

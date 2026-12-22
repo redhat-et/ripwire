@@ -130,10 +130,14 @@ SPLIT_LABELS="help help_all"
 isSplit(){ case " $SPLIT_LABELS " in *" $1 "*) return 0;; esac; return 1; }
 
 # PRINTF_PARITY_LABELS narrows a run (or a re-pin) to a subset; every name must be a real label.
-SELECTED="${PRINTF_PARITY_LABELS:-$LABELS}"
-for s in $SELECTED; do
+# The validated tokens are re-joined with single spaces, so isSelected reads exactly what was validated
+# (a newline or tab separator selects the same labels a space does); a selection with no token is an error.
+SELECTED=""
+for s in ${PRINTF_PARITY_LABELS:-$LABELS}; do
     case " $LABELS " in *" $s "*) ;; *) echo "printffmtparitycheck: PRINTF_PARITY_LABELS names '$s', which is not a label" >&2; exit 2;; esac
+    SELECTED="$SELECTED $s"
 done
+[ -n "$SELECTED" ] || { echo "printffmtparitycheck: PRINTF_PARITY_LABELS selects no label" >&2; exit 2; }
 isSelected(){ case " $SELECTED " in *" $1 "*) return 0;; esac; return 1; }
 command -v python3 >/dev/null 2>&1 || { echo "printffmtparitycheck: python3 is required (test/lib/helpsplit.py pins the help tiers)"; exit 2; }
 

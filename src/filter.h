@@ -162,7 +162,11 @@ inline bool isTestTreeHelperPath( std::string_view p ) noexcept
         return !( startsWith( "Test" ) || startsWith( "IT" ) || endsWith( "Test" ) || endsWith( "Tests" ) || endsWith( "TestCase" )
                   || endsWith( "IT" ) || endsWith( "ITCase" ) || endsWith( "Spec" ) );
     }
-    return extIs( { ".rb", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts" } );   // names already ruled by isTestFileName
+    if( extIs( { ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts" } ) )
+    {
+        return stem != "test" && stem != "spec";   // jest's bare half, ?(*.)+(spec|test).[tj]s?(x): tests/test.js is a test
+    }
+    return extIs( { ".rb" } );   // names already ruled by isTestFileName
 }
 
 // ── L8: the WHOLE test partition — path OR in-file convention ────────────────────────────────────────────
