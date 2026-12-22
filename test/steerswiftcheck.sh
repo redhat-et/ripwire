@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Swift steering locals (#873). The grammar puts bare assignments directly under statements.
+# Test both sides of scope, argument and distance boundaries on the same long-function shape.
+set -u
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"
+BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+[ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+export TMPDIR="$TMP/cache"; mkdir -p "$TMPDIR"
+export HOME="$TMP/home"; mkdir -p "$HOME"
+fail=0
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
+no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
+echo "steerswiftcheck: BIN=$BIN"
+
+R="$TMP/fx"; mkdir -p "$R"
+python3 "$ROOT/test/lib/tanglefixtures.py" swift "$R" || { echo "fixture writer failed"; exit 2; }
+M="$( "$BIN" "$R" --metrics --page-bytes=0 --no-cache 2>/dev/null )"; rcm=$?
+[ "$rcm" = 0 ] || no "--metrics exit status $rcm"
+
+attr(){ printf '%s' "$1" | grep -oE " $2=\"[^\"]*\"" | head -1 | sed -E "s/.*=\"([^\"]*)\"/\1/"; }
+mrow(){ printf '%s' "$M" | tr '>' '\n' | grep "n=\"$1\"" | head -1; }
+
+check(){ local label="$1" sym="$2" want="$3" why="$4" m loc; m="$( mrow "$sym" )"; loc="$( attr "$m" loc )"
+    if [ -z "$m" ] || [ -z "$loc" ] || [ "$loc" -le 50 ]; then no "($label) PREMISE: $sym (over 50 lines) missing from --metrics, got '${m:-none}'"
+    elif [ "$( attr "$m" steer )" = "$want" ]; then ok "($label) $sym: steer=\"$want\" ($why)"
+    else no "($label) $sym: want steer=\"$want\", got $m"; fi; }
+check s1 steerfar 1 "flag tested after twelve statements"
+check s2 steernear "" "flag tested immediately"
+check s3 steercursor "" "bound and index"
+check s3b steerindex "" "index alone"
+check s4 steerscope "" "inner flag is out of scope"
+check s4b steerscopein 1 "same flag tested inside the block"
+check s5 steerlet "" "let shadows the outer flag"
+check s6 steerfor "" "loop binding shadows the outer flag"
+check s7 steercomment "" "comments do not advance the clock"
+check s8 steertyped 1 "explicit Bool type"
+check s9 steercount 1 "compound assignment"
+check s10 steerlabel "" "argument label is not a read"
+check s10b steerarg 1 "argument value is a read"
+if [ "$fail" = 0 ]; then echo "steerswiftcheck: PASS"; else echo "steerswiftcheck: FAIL"; fi
+exit "$fail"

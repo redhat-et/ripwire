@@ -63,9 +63,8 @@ enum class TangleGate : std::uint8_t { Gates, Minor, NotApplicable };
 /// QD-TANGLE steering locals (model.h Symbol::steer): the declaration grammar the steer walk reads a local from (ingest_metrics.h
 /// steer_noteDeclaration). None: the walk reads no declaration there, so steer stays 0 and the tangle score is nesting and deep share.
 /// Python's locals live until the function returns (no block closes a slot); every other shape's live until their block closes.
-/// Kotlin's block is its `statements` list, and its statement clock counts that list's members (the row's stepParents): the
-/// grammar wraps no assignment or call in a statement node.
-enum class SteerDecl : std::uint8_t { None, CFamily, Python, JsLexical, Java, CSharp, Go, Rust, Lua, Kotlin };
+/// Kotlin and Swift use a `statements` list as the block. Its members advance the statement clock (the row's stepParents).
+enum class SteerDecl : std::uint8_t { None, CFamily, Python, JsLexical, Java, CSharp, Go, Rust, Lua, Kotlin, Swift };
 
 /// The structural role a node kind plays in one language's row. Other: none.
 enum class TangleKind : std::uint8_t { Other, Block, If, Switch, CaseArm };
@@ -131,11 +130,12 @@ inline constexpr std::string_view kCSharpArms[]     = { "switch_section" };
 inline constexpr std::string_view kPhpSwitches[]    = { "switch_statement", "match_expression" };
 inline constexpr std::string_view kDartSwitches[]   = { "switch_statement", "switch_expression" };
 inline constexpr std::string_view kKotlinSteps[]    = { "statements", "control_structure_body" };
-inline constexpr std::string_view kKotlinScopes[]   = { "statements", "class_body" };
+inline constexpr std::string_view kStatementScopes[] = { "statements", "class_body" };
 inline constexpr std::string_view kGoSwitches[]     = { "expression_switch_statement", "type_switch_statement", "select_statement" };
 inline constexpr std::string_view kGoArms[]         = { "expression_case", "type_case", "default_case", "communication_case" };
 inline constexpr std::string_view kKotlinWhens[]    = { "when_expression" };
 inline constexpr std::string_view kKotlinArms[]     = { "when_entry" };
+inline constexpr std::string_view kSwiftSteps[]     = { "statements" };
 inline constexpr std::string_view kSwiftArms[]      = { "switch_entry" };
 inline constexpr std::string_view kRubySwitches[]   = { "case", "case_match" };   // bare words: the dispatch walk reads named nodes only
 inline constexpr std::string_view kRubyArms[]       = { "when", "in_clause" };
@@ -172,7 +172,8 @@ inline constexpr std::array<TangleLang, kLangCount> kTangleLangs = { {
     { .lang = Lang::Rust, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfExpression, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kRustSwitches, .arms = tanglekinds::kRustArms, .steerDecl = SteerDecl::Rust },
     { .lang = Lang::Swift, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfStatement, .switches = tanglekinds::kSwitchStatement,
-      .arms = tanglekinds::kSwiftArms, .armsAreOwnChildren = true },
+      .arms = tanglekinds::kSwiftArms, .stepParents = tanglekinds::kSwiftSteps,
+      .scopeEnds = tanglekinds::kStatementScopes, .armsAreOwnChildren = true, .steerDecl = SteerDecl::Swift },
     { .lang = Lang::ObjC, .status = TangleStatus::On, .gate = TangleGate::Gates, .blocks = tanglekinds::kCompound, .ifs = tanglekinds::kIfStatement, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kSwitchStatement, .arms = tanglekinds::kCaseStatement, .steerDecl = SteerDecl::CFamily },
     { .lang = Lang::Markdown, .status = TangleStatus::Off, .gate = TangleGate::NotApplicable },
@@ -201,7 +202,7 @@ inline constexpr std::array<TangleLang, kLangCount> kTangleLangs = { {
       .arms = tanglekinds::kDartArms },
     { .lang = Lang::Kotlin, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfExpression, .switches = tanglekinds::kKotlinWhens,
       .arms = tanglekinds::kKotlinArms, .stepParents = tanglekinds::kKotlinSteps,
-      .scopeEnds = tanglekinds::kKotlinScopes, .armsAreOwnChildren = true, .steerDecl = SteerDecl::Kotlin },
+      .scopeEnds = tanglekinds::kStatementScopes, .armsAreOwnChildren = true, .steerDecl = SteerDecl::Kotlin },
     { .lang = Lang::GDScript, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfStatement, .elseIfs = tanglekinds::kElifClause, .elses = tanglekinds::kElseClause,
       .switches = tanglekinds::kGdMatches, .arms = tanglekinds::kGdArms },
     { .lang = Lang::Clojure, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch },

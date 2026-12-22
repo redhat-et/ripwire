@@ -1308,6 +1308,7 @@ for _g in \
     stdqualcheck \
     steerkotlincheck \
     steerluacheck \
+    steerswiftcheck \
     stemtokcheck \
     straynographcheck \
     strkerncheck \

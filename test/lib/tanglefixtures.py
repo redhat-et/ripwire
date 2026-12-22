@@ -2,7 +2,7 @@
 """tanglefixtures.py STAGE DIR — write the tanglecheck.sh fixture tree for one history stage.
 
 STAGE: v1 (the tagged release), wip then c2 (two commits of a side branch merged --no-ff after it), wt (the working tree the gate
-judges). lua: the four steer shapes below in Lua, alone (steerluacheck.sh, #873). kotlin: the same in Kotlin (steerkotlincheck.sh).
+judges). lua: the four steer shapes below in Lua, alone (steerluacheck.sh, #873). kotlin and swift: their twins in steerkotlincheck.sh and steerswiftcheck.sh.
 Each function lives in its own file so a row's p= names it alone. Shapes (C++):
   tangled   — new in wt: a depth-6 region, a steering flag set inside it and read 60 statements later (a row).
   sequential — new in wt: 150 flat statements (score 0, no row).
@@ -332,6 +332,34 @@ def armnest():
     return "int armnest( int op, int x )\n{\n    int total = 0;\n" + arms + outside + tail + "    return total;\n}\n"
 
 
+def write_swift(d):
+    # Keep each function above the tangle length floor even when its flag is read immediately.
+    def fixture(name, setup, condition, gap=12, close="", pad=""):
+        line = "    total += 1\n"
+        body = (f"func {name}(_ xs: [Int], _ flag: Bool) -> Int {{\n    var total = 0\n"
+                + line * 26 + setup + pad + line * gap
+                + f"    if {condition} {{ total += 1 }}\n" + close + line * 26 + "    return total\n}\n")
+        write(d, name + ".swift", body)
+
+    loop = "    for x in xs {\n        if x == 0 { seen = true }\n    }\n"
+    flag = "    var seen = false\n" + loop
+    fixture("steerfar", flag, "seen")
+    fixture("steernear", flag, "seen", gap=0)
+    fixture("steercomment", flag, "seen", gap=2, pad="    // not a step\n" * 12)
+    fixture("steercursor", "    var pos = 0\n    pos += 1\n", "pos < xs.count && xs[pos] == 0")
+    fixture("steerindex", "    var pos = 0\n    pos += 1\n", "xs[pos] == 0")
+    inner = "    do {\n        var flag = false\n        flag = true\n"
+    fixture("steerscope", inner + "    }\n", "flag")
+    fixture("steerscopein", inner, "flag", close="    }\n")
+    fixture("steerlet", flag + "    do {\n        let seen = flag\n", "seen", close="    }\n")
+    fixture("steerfor", flag + "    for seen in [flag] {\n", "seen", close="    }\n")
+    fixture("steertyped", "    var seen: Bool = flag\n" + loop, "seen")
+    fixture("steercount", "    var n = 0\n    n += 1\n", "n == 1")
+    write(d, "accept.swift", "func accept(seen: Bool) -> Bool { seen }\n")
+    fixture("steerlabel", flag, "accept(seen: flag)")
+    fixture("steerarg", flag, "accept(seen: seen)")
+
+
 def write_kotlin(d):
     # the Kotlin steer shapes (steerkotlincheck.sh)
     write(d, "steerfar.kt", kt_steer("steerfar", 12))
@@ -371,6 +399,9 @@ def main():
         write(d, "steercalls.lua", lua_steercalls())
         write(d, "steercomments.lua", lua_steercomments())
         write(d, "steerelseifgap.lua", lua_steerelseifgap())
+        return
+    if stage == "swift":
+        write_swift(d)
         return
     if stage == "kotlin":
         write_kotlin(d)
