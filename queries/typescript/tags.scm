@@ -283,3 +283,30 @@
     property: (property_identifier))
   arguments: (arguments
     . (string))) @route.def
+
+; #446 round 4 (TypeScript): class bases as @reference.base captures. LangFacts::basesAsCaptures turns the
+; captureBases walk off for TypeScript, so these take what the walk took under a named class: the `extends`
+; value when it is an identifier or a member_expression (`ns.Base`, one base named by its last segment), and
+; each `implements` type that is a type_identifier, a generic_type (`J<U>`; the type arguments are stripped)
+; or a nested_type_identifier (`ns.I`). A call (`extends Mixin(Base)`) names nothing, and an anonymous class
+; expression is no definition here, so neither matches. An interface's `extends` is not read (a known gap, as
+; it was for the walk). @reference.base sits on class_heritage, so its parent is the class (emitBaseRef's `self`).
+(class_declaration
+  (class_heritage
+    (extends_clause
+      value: [ (identifier) (member_expression) ] @name)) @reference.base)
+
+(class_declaration
+  (class_heritage
+    (implements_clause
+      [ (type_identifier) (generic_type) (nested_type_identifier) ] @name)) @reference.base)
+
+(abstract_class_declaration
+  (class_heritage
+    (extends_clause
+      value: [ (identifier) (member_expression) ] @name)) @reference.base)
+
+(abstract_class_declaration
+  (class_heritage
+    (implements_clause
+      [ (type_identifier) (generic_type) (nested_type_identifier) ] @name)) @reference.base)
