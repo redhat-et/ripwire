@@ -11,8 +11,16 @@
 #        `local` wraps an assignment_statement, and counting both would put the test 12 statements away.
 #   (s6) ELSEIF: steerfar's flag tested by an `elseif` arm 12 statements later: steer="1" (Lua's elseif_statement carries its own
 #        condition).
+#   (s7) BARE CALLS: twelve `print(k)` call statements between the write and the test: steer="1". Lua wraps no call in a statement
+#        node, so a call is a step only through the row's statement clock (tanglelang.h stepParents: a member of a `block`).
+#   (s8) COMMENTS: twelve comment lines there instead: a comment is no step, so no steer=.
+#   (s9) ELSEIF LINKS: a six-arm if / elseif chain there instead, one assignment per arm: the if, its five elseif clauses and
+#        the six assignments are twelve steps: steer="1". The block-member clock alone never counts an elseif clause (it is a
+#        child of the if, not of a block), so the row's clock is the `_statement` rule PLUS block members.
 # s3-s5 read their premise (over 50 lines) from the same --metrics row.
 # Red on main (bac0afa49): s1 s6 (Lua had no steer declaration shape, so no steer= at all).
+# Red before lane 1 (TANGLE-DISPATCH-DATA): s7 (the clock counted `_statement` kinds and six declarations, never a bare call).
+# Red on fb159d2da (the block-member clock alone): s9 (an elseif clause stopped being a step, so steer= went away).
 # Usage: test/steerluacheck.sh [BIN]
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -51,6 +59,11 @@ near(){ local label="$1" sym="$2" why="$3" m; m="$( mrow "$sym" )"
 near s3 steercursor "bound + index reads"
 near s4 steerscope "closed block's local"
 near s5 steerlocals "six locals are six statements"
+mc="$( mrow steercalls )"
+if [ "$( attr "$mc" steer )" = 1 ]; then ok "(s7) steercalls: steer=\"1\" (twelve bare calls are twelve steps)"; else no "(s7) steercalls: want steer=\"1\", got '${mc:-none}'"; fi
+near s8 steercomments "a comment is no step"
+mg="$( mrow steerelseifgap )"
+if [ "$( attr "$mg" steer )" = 1 ]; then ok "(s9) steerelseifgap: steer=\"1\" (an elseif link is a step)"; else no "(s9) steerelseifgap: want steer=\"1\", got '${mg:-none}'"; fi
 
 if [ "$fail" = 0 ]; then echo "steerluacheck: PASS"; else echo "steerluacheck: FAIL"; fi
 exit "$fail"

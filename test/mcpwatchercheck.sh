@@ -6,7 +6,7 @@
 # one fd per dir and no cap, fd exhaustion past RLIMIT_NOFILE makes this the COMMON case past a few
 # hundred dirs.
 #
-# Two scenarios, both on a long-lived --mcp server over a FIFO (mcpstalecheck/mcpreloadcheck pattern):
+# Four scenarios (A, B, C, D below), all on a long-lived --mcp server over a FIFO (mcpstalecheck/mcpreloadcheck pattern):
 #
 #   A (deterministic pre-fix reproducer) — one UNOPENABLE dir (mode 0333: no read → ::open fails, but
 #     w+x → files can still be created inside). Pre-fix: healthy stayed true, the unregistered dir
@@ -19,6 +19,14 @@
 #     the always-sweep path and a new file in an existing dir must be detected. (Which specific dirs
 #     lose their fds is iteration-order-dependent, so only Scenario A is a deterministic PRE-fix
 #     reproducer; this scenario pins the POST-fix behavior against regressions.)
+#
+#   C (watch-list == crawl list) — a write into captures/, which the crawl prunes, must not rebuild the index. The
+#     watcher's directory walk uses ingest.h isSkippedCrawlDir; its private copy of that table once omitted "captures",
+#     so it watched a dir the crawl never indexes (a needless rebuild, never a wrong answer). Observed through the
+#     RIPWIRE_MCP_TIMINGS rebuilt= line; the control is a write into src/ on the same server, which must rebuild.
+#
+#   D (dir cap) — 33,000 dirs under a raised fd limit: past mcpindex.h kMaxWatchedDirs the watcher is not armed, so no
+#     descriptor lands past macOS fopen()'s 32767 ceiling and fetch_body / grep still read the source file.
 #
 # Usage:
 #   test/mcpwatchercheck.sh
@@ -157,7 +165,71 @@ kill "$SRVB" 2>/dev/null; wait "$SRVB" 2>/dev/null
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════
 echo
-echo "=== Scenario C: more dirs than fopen() can live with — the server must still READ its files ==="
+echo "=== Scenario C: a crawl-pruned dir (captures/) is NOT on the watch-list — a file added there rebuilds nothing ==="
+# ═══════════════════════════════════════════════════════════════════════════════════════════════
+# The watcher's directory walk (mcpindex.h collectDirMtimes) prunes with the crawl's own table (ingest.h
+# isSkippedCrawlDir, "one table, both walkers"). It once kept a private copy of that table that lacked "captures", so it
+# watched a directory the crawl never indexes: any write there moved a watched dir mtime and cost a needless rebuild.
+# That cannot make an answer wrong (the index is the same), so the observable is the server's own timing line
+# (RIPWIRE_MCP_TIMINGS, stderr): rebuilt=0 for the request after a captures/ write; RED on the pre-change binary (rebuilt=1).
+# The control is a write into src/ on the same server: it MUST rebuild and be found, or an unmoved rebuilt= proves nothing.
+WORKC="$TMP/workc"
+mkdir -p "$WORKC/src" "$WORKC/captures"
+printf 'def live_probe():\n    return 1\n'               >"$WORKC/src/live.py"
+printf 'def zzz_captured_before():\n    return 2\n'       >"$WORKC/captures/old.py"      # present at warm-up, never indexed
+
+FIFOC="$WORKC/in.fifo"; mkfifo "$FIFOC"
+RIPWIRE_MCP_TIMINGS=1 "$BIN" --mcp <"$FIFOC" >"$WORKC/out.txt" 2>"$WORKC/err.txt" &
+SRVC=$!
+exec 7>"$FIFOC"
+# the Nth `ripwire-timing` line is printed after request N's response, so wait for it to read THAT request's rebuilt=
+timing_rebuilt() {   # $1 = the 1-based find_symbol request ordinal
+    local i v
+    for i in $( seq 1 200 ); do
+        v="$( grep '^ripwire-timing verb=find_symbol ' "$WORKC/err.txt" 2>/dev/null | sed -n "${1}p" | sed -n 's/.* rebuilt=\([01]\) .*/\1/p' )"
+        [ -n "$v" ] && { printf '%s' "$v"; return 0; }
+        sleep 0.05
+    done
+    printf 'none'
+}
+reqc() { printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"find_symbol\",\"arguments\":{\"path\":\"$WORKC\",\"symbol\":\"$2\"}}}" >&7; }
+
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' >&7
+reqc 2 live_probe
+wait_for_id "$WORKC/out.txt" 2 || no "scenario C: server never answered the warm-up (id=2)"
+[ "$( timing_rebuilt 1 )" = "1" ] && ok "scenario C warm-up: the first request built the index (rebuilt=1)" \
+    || no "scenario C warm-up: no rebuilt=1 timing line — the instrument is blind (RIPWIRE_MCP_TIMINGS line missing?)"
+reqc 3 live_probe        # a settled second request: the baseline — a warm reuse, rebuilt=0
+wait_for_id "$WORKC/out.txt" 3 || no "scenario C: server never answered the settled request (id=3)"
+[ "$( timing_rebuilt 2 )" = "0" ] && ok "scenario C baseline: an untouched tree is a warm reuse (rebuilt=0)" \
+    || no "scenario C baseline: an untouched tree rebuilt (rebuilt=$( timing_rebuilt 2 )) — the arm below cannot discriminate"
+
+printf 'def zzz_captured_after():\n    return 3\n' >"$WORKC/captures/new.py"      # a write into the crawl-pruned dir
+reqc 4 zzz_captured_after
+wait_for_id "$WORKC/out.txt" 4 || no "scenario C: server never answered the post-captures-write request (id=4)"
+case "$( inner_for_id "$WORKC/out.txt" 4 )" in
+    __ERROR__*) ok "scenario C: a symbol under captures/ is not indexed (the crawl prunes it)";;
+    *)          no "scenario C: a captures/ symbol was found — the crawl no longer prunes captures/, the premise of this arm is gone";;
+esac
+[ "$( timing_rebuilt 3 )" = "0" ] && ok "scenario C: a write into captures/ cost no rebuild (rebuilt=0) — the watch-list omits what the crawl omits" \
+    || no "scenario C: a write into captures/ rebuilt the index (rebuilt=$( timing_rebuilt 3 )) — the watcher watches a dir the crawl never indexes"
+
+printf 'def zzz_src_after():\n    return 4\n' >"$WORKC/src/more.py"             # CONTROL: a write into a crawled dir
+reqc 5 zzz_src_after
+wait_for_id "$WORKC/out.txt" 5 || no "scenario C: server never answered the control request (id=5)"
+case "$( inner_for_id "$WORKC/out.txt" 5 )" in
+    __ERROR__*|"") no "scenario C control: a new file under src/ was NOT detected";;
+    *)             ok "scenario C control: a new file under src/ is detected";;
+esac
+[ "$( timing_rebuilt 4 )" = "1" ] && ok "scenario C control: that write rebuilt the index (rebuilt=1) — the rebuilt= reading above is live" \
+    || no "scenario C control: a src/ write did not rebuild (rebuilt=$( timing_rebuilt 4 ))"
+
+exec 7>&-
+kill "$SRVC" 2>/dev/null; wait "$SRVC" 2>/dev/null
+
+# ═══════════════════════════════════════════════════════════════════════════════════════════════
+echo
+echo "=== Scenario D: more dirs than fopen() can live with — the server must still READ its files ==="
 # ═══════════════════════════════════════════════════════════════════════════════════════════════
 # 33,000 empty dirs under a high fd soft limit: every dir registers, so a watcher with no dir cap arms
 # cleanly and pushes every later descriptor past 32767 — where macOS fopen() refuses it (FILE keeps the
@@ -165,28 +237,28 @@ echo "=== Scenario C: more dirs than fopen() can live with — the server must s
 # grep total=0 (the r1204 report on the primary checkout's 45K-dir untracked bench/). Post-fix the watcher
 # is not armed past kMaxWatchedDirs and every read works. Arms only where a kqueue watcher exists
 # (macOS/BSD); elsewhere no watcher fd is opened and the scenario passes without exercising the cap.
-WORKC="$TMP/workc"
-mkdir -p "$WORKC/src" "$WORKC/many"
-printf 'int watch_cap_probe( int x )\n{\n    return x + 1; // watch-cap-literal\n}\n' >"$WORKC/src/probe.c"
+WORKD="$TMP/workc"
+mkdir -p "$WORKD/src" "$WORKD/many"
+printf 'int watch_cap_probe( int x )\n{\n    return x + 1; // watch-cap-literal\n}\n' >"$WORKD/src/probe.c"
 python3 -c 'import os,sys
-for i in range( 33000 ): os.mkdir( os.path.join( sys.argv[1], "d%05d" % i ) )' "$WORKC/many"
+for i in range( 33000 ): os.mkdir( os.path.join( sys.argv[1], "d%05d" % i ) )' "$WORKD/many"
 if ( ulimit -n 200000 ) 2>/dev/null; then
-    REQC="$( printf '%s\n%s\n%s\n' \
+    REQD="$( printf '%s\n%s\n%s\n' \
         '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
-        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"fetch_body\",\"arguments\":{\"path\":\"$WORKC\",\"handle\":\"watch_cap_probe\"}}}" \
-        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"grep\",\"arguments\":{\"path\":\"$WORKC\",\"pattern\":\"watch-cap-literal\"}}}" )"
-    printf '%s\n' "$REQC" | ( ulimit -n 200000; exec "$BIN" "$WORKC" --mcp ) >"$WORKC/out.txt" 2>/dev/null
-    case "$( inner_for_id "$WORKC/out.txt" 2 )" in
-        *watch-cap-literal*) ok "scenario C: fetch_body read the source file past 33,000 watched-dir candidates";;
-        *)                   no "scenario C: fetch_body could not read the source file (watcher fds past the fopen ceiling?): $( inner_for_id "$WORKC/out.txt" 2 | head -c 200 )";;
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"fetch_body\",\"arguments\":{\"path\":\"$WORKD\",\"handle\":\"watch_cap_probe\"}}}" \
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"grep\",\"arguments\":{\"path\":\"$WORKD\",\"pattern\":\"watch-cap-literal\"}}}" )"
+    printf '%s\n' "$REQD" | ( ulimit -n 200000; exec "$BIN" "$WORKD" --mcp ) >"$WORKD/out.txt" 2>/dev/null
+    case "$( inner_for_id "$WORKD/out.txt" 2 )" in
+        *watch-cap-literal*) ok "scenario D: fetch_body read the source file past 33,000 watched-dir candidates";;
+        *)                   no "scenario D: fetch_body could not read the source file (watcher fds past the fopen ceiling?): $( inner_for_id "$WORKD/out.txt" 2 | head -c 200 )";;
     esac
-    case "$( inner_for_id "$WORKC/out.txt" 3 )" in
-        *'"total":0,'*|"")  no "scenario C: grep found nothing — the server could not read the file it indexed";;
-        *'"total":'*)       ok "scenario C: grep read the file and found the literal";;
-        *)                  no "scenario C: grep answered something unexpected: $( inner_for_id "$WORKC/out.txt" 3 | head -c 200 )";;
+    case "$( inner_for_id "$WORKD/out.txt" 3 )" in
+        *'"total":0,'*|"")  no "scenario D: grep found nothing — the server could not read the file it indexed";;
+        *'"total":'*)       ok "scenario D: grep read the file and found the literal";;
+        *)                  no "scenario D: grep answered something unexpected: $( inner_for_id "$WORKD/out.txt" 3 | head -c 200 )";;
     esac
 else
-    echo "  (cannot raise ulimit -n to 200000 here — scenario C not exercised)"
+    echo "  (cannot raise ulimit -n to 200000 here — scenario D not exercised)"
 fi
 
 # ─── Summary ──────────────────────────────────────────────────────────────────────────────────────

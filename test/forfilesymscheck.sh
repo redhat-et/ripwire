@@ -10,8 +10,8 @@
 #   (a2) by="callee" rows: a direct call is evidence-bound (no via=), and in Python and TypeScript the
 #        parameter's member call is bound by name alone and says via="name"
 #   (q1) a member row is Scope.name in its language's spelling (`.` Python/TS/Go, `::` C++/Rust, `#` Ruby)
-#   (kg1) C++ and CUDA bind the member call through a typed reference (no via=); Metal hedges it via="name": a KNOWN-GAP PIN (card
-#        METAL-ADDRSPACE-PARAM: an MSL `thread` address-space qualifier on the parameter costs its type under the C++ grammar)
+#   (kg1) C++, CUDA and Metal bind the member call through a typed reference (no via=). Metal was a KNOWN-GAP PIN (card
+#        METAL-ADDRSPACE-PARAM: an MSL `thread` qualifier cost the parameter its type) until the Metal qualifier mask bound it
 #   (ns1) Python: namesakes of two head rows (same names, a test file) are the only callers of a shown-file function: by="callee" via="name"
 #   (d1) dedupe: no <y> row's name is a word anywhere else in the answer
 #   (e1) the answer with RIPWIRE_NO_FILE_SYMS=1 equals the answer minus the block (legend comment + element), byte for byte, but
@@ -201,13 +201,11 @@ if lang != "pyns":
   say( len( byCallee ) >= 1 and len( direct ) >= 1 and ( not wantVia or len( named ) >= 1 ),
      "a2", "callee rows %s" % [ ( r["n"], r.get( "via" ) ) for r in byCallee ] )
 sep = { "cpp": "::", "cu": "::", "metal": "::", "rs": "::", "rb": "#" }.get( lang, "." )
-# (kg1) KNOWN-GAP PIN (fails on an IMPROVEMENT, not a regression; card METAL-ADDRSPACE-PARAM): an MSL address-space qualifier on a
-# parameter (`thread Store07& s`) is no C++ the grammar knows, so error recovery loses the parameter's type and the member call is bound
-# by name alone (via="name", an honest hedge) where C++ and CUDA bind it with no via=. When it binds, drop this arm and let (a2) hold.
-if lang == "metal":
-    say( len( member ) >= 1 and all( r.get( "via" ) == "name" for r in member ), "kg1",
-         "KNOWN-GAP METAL-ADDRSPACE-PARAM, the member call through a `thread` reference is hedged %s" % [ ( r["n"], r.get( "via" ) ) for r in member ] )
-elif lang in ( "cpp", "cu" ):
+# (kg1) the member call through a typed reference binds with no via=. Metal joined C++ and CUDA when the Metal qualifier mask (port of
+# #1007 e838565c4) closed the KNOWN-GAP PIN METAL-ADDRSPACE-PARAM: an MSL address-space qualifier on a parameter (`thread Store07& s`)
+# is no C++ the grammar knows, so error recovery lost the parameter's type and the call was hedged via="name"; the mask blanks the
+# qualifier for the re-parse, the type survives, and the call binds like C++. A return of the hedge is a regression here.
+if lang in ( "cpp", "cu", "metal" ):
     say( len( member ) >= 1 and not any( "via" in r for r in member ), "kg1", "the member call through a typed reference binds with no via= %s"
          % [ ( r["n"], r.get( "via" ) ) for r in member ] )
 if lang == "pyns":

@@ -218,5 +218,78 @@ done
 [ "$N" = 0 ] && ok "Python base capture: a call, its receiver, a splat and a keyword value are no extends sites" \
     || no "Python base capture: $N extends sites from namedtuple/collections/bases/PMeta, want 0"
 
+# ── 10) #489 (slice 4d): Rust `impl Trait for Type` on the shared base-relations path. These arms were written against
+# main before the fold and pass there; the fold must keep every row (test/chafix489, names read by hand off
+# src/lib.rs, src/other.rs and src/decoy.rs). Positive: plain, two impls of one trait, a generic `impl<T> Plain for
+# Wrapper<T>`, a nested `mod`, a function-local impl, a trait with a default method, a trait defined in another file
+# (bare through `use`, and qualified `other::Cross`). Pinned as they are today (not claims of correctness): `impl<T> Plain
+# for Vec<T>` (an extends site, no in-tree implementor), `impl<T: Bound> Blanket for T` (an extends site, no
+# implementor), `impl Plain for dyn Other` (an extends site of Plain, no implementor of either trait). Near misses that
+# must stay edgeless: the inherent `impl Lone` and the `make_plain!`-generated impl for Delta. The impl inside the item-position
+# `m! { … }` (line 146) is read AS ITEMS (RS-MACRO-ITEMS, src/ingest_rustmacroargs.h: a fragment that parses as items keeps its
+# relation rows, as the same items written outside a macro do), so Gamma IS an implementor with an extends site at :146; the
+# fixture's `macro_rules! m { ($($t:tt)*) => { $($t)* } }` emits its tokens verbatim, so that is what Rust compiles too.
+FIX489="$ROOT/test/chafix489"
+r489(){ "$BIN" "$FIX489" --no-cache "$1" 2>/dev/null >"$2" || no "Rust impl capture: ripwire $1 exited non-zero"; }
+r489 --lego=Plain "$TMP/rlego_plain"
+D=$( directOf "$TMP/rlego_plain" )
+[ "$D" = "Alpha Beta Gamma Inner Local Wrapper " ] && ok "Rust impl capture: Plain's implementors are Alpha Beta (two impls), Gamma (m! items), Wrapper (generic), Inner (nested mod), Local (fn body); no Delta (generated) and no Lone (inherent)" \
+    || no "Rust impl capture: Plain's implementors are [$D], want [Alpha Beta Gamma Inner Local Wrapper ]"
+r489 --lego=Greeter "$TMP/rlego_greeter"
+D=$( directOf "$TMP/rlego_greeter" )
+[ "$D" = "Alpha Beta " ] && ok "Rust impl capture: Greeter (a default method) is implemented by Alpha and Beta" \
+    || no "Rust impl capture: Greeter's implementors are [$D], want [Alpha Beta ]"
+r489 --lego=Cross "$TMP/rlego_cross"
+D=$( directOf "$TMP/rlego_cross" )
+[ "$D" = "Alpha Beta Decoyed Remote " ] && ok "Rust impl capture: Cross (other.rs, plus decoy.rs's namesake) lists Alpha (other::Cross), Beta (use), Remote and Decoyed" \
+    || no "Rust impl capture: Cross's implementors are [$D], want [Alpha Beta Decoyed Remote ]"
+# every extends site of Plain, exactly: the six top-level impls, the nested one and the local one. Vec<T> (:52), &RefType
+# (:58) and dyn Other (:64) keep their site; Lone (:97), make_plain! (:130/:138) and m! (:146) have none.
+r489 --uses=Plain "$TMP/ruses_plain"
+D=$( grep -o 'role="extends" p="src/lib.rs:[0-9]*"' "$TMP/ruses_plain" | sed 's/.*://; s/"//' | tr '\n' ' ' )
+[ "$D" = "34 40 46 52 58 64 111 120 146 " ] && ok "Rust impl capture: Plain's extends sites are exactly lines 34 40 46 52 58 64 111 120 146 (146: m! items; none for inherent or generated impls)" \
+    || no "Rust impl capture: Plain's extends sites are [$D], want [34 40 46 52 58 64 111 120 146 ]"
+# KNOWN GAP (#1048): `impl Plain for &RefType` keeps its extends site (:58) above, but
+# the implementor is recorded as the text `&RefType`, which names no type, so RefType is not listed. Fixing it changes
+# implementor lists, which slice 4d may not do. When this arm fails the gap has moved: flip it, never delete it.
+grep -q '<impl n="RefType"' "$TMP/rlego_plain" && no "KNOWN GAP moved: impl Plain for &RefType now lists RefType — flip this arm" \
+    || ok "KNOWN GAP (pinned): impl Plain for &RefType lists no RefType implementor"
+# pinned as-is: the blanket impl and the dyn impl each keep one extends site and list no implementor
+r489 --lego=Blanket "$TMP/rlego_blanket"; r489 --uses=Blanket "$TMP/ruses_blanket"; r489 --lego=Other "$TMP/rlego_other"
+if grep -q 'implementors="0"' "$TMP/rlego_blanket" && [ "$( grep -o 'role="extends" p="src/lib.rs:70"' "$TMP/ruses_blanket" | wc -l | tr -d ' ' )" = 1 ] \
+    && grep -q '<iface n="Other" [^>]*implementors="0"' "$TMP/rlego_other"; then
+    ok "Rust impl capture (as-is): impl<T: Bound> Blanket for T has one extends site (:70) and no implementor; impl Plain for dyn Other makes no implementor of Other"
+else
+    no "Rust impl capture (as-is): the blanket / dyn impls moved (Blanket lego, Blanket uses :70, Other lego)"
+fi
+# the impl inside m! { … }: its fragment is read as items (the call g() in it binds, and its impl is Gamma's)
+r489 --callers=g "$TMP/rcallers_g"
+if grep -q 'sites_at="146"' "$TMP/rcallers_g" && grep -q '<impl n="Gamma"' "$TMP/rlego_plain"; then
+    ok "Rust impl capture: m! { impl Plain for Gamma { … g() … } } — the fragment's call is read, and its impl makes Gamma an implementor"
+else
+    no "Rust impl capture: m! fragment — call g() at :146 not read, or Gamma is no implementor"
+fi
+# --callers of a trait-impl method: the &dyn Greeter call in run_greet is a declined iface site of Beta::tag; the inherent
+# namesake Lone::tag is no candidate, so it has none.
+r489 --callers=src/lib.rs::Beta::tag "$TMP/rcallers_btag"; r489 --callers=src/lib.rs::Lone::tag "$TMP/rcallers_ltag"
+if grep -q '<dc in="run_greet" p="src/lib.rs:155" cands="2" via="declined" gate="iface"/>' "$TMP/rcallers_btag" \
+    && grep -q '<callers ' "$TMP/rcallers_ltag" && ! grep -q '<dc ' "$TMP/rcallers_ltag"; then
+    ok "Rust impl capture: --callers=Beta::tag names run_greet's declined iface site (cands=2); inherent Lone::tag has none"
+else
+    no "Rust impl capture: --callers rows moved (Beta::tag: $( grep -o '<dc [^>]*>' "$TMP/rcallers_btag" | head -2 ); Lone::tag dc rows: $( grep -c '<dc ' "$TMP/rcallers_ltag" ))"
+fi
+# A zero-width MISSING `type:` emits nothing. tree-sitter-rust reads `impl<T> ! for  for {}` as an impl_item whose trait is
+# the text `for` and whose type is a MISSING type_identifier (zero bytes); the old visitor's span check and the capture
+# reader's both refuse it, so `for` gets no extends site. The control line beside it proves the corpus is read.
+MISS489="$TMP/rmissing/src"; mkdir -p "$MISS489"
+printf 'pub struct Zed;\nimpl Nope for Zed {}\nimpl<T> ! for  for {}\n' >"$MISS489/lib.rs"
+"$BIN" "$TMP/rmissing" --no-cache --uses=Nope 2>/dev/null >"$TMP/rmiss_nope"
+"$BIN" "$TMP/rmissing" --no-cache --uses=for 2>/dev/null >"$TMP/rmiss_for"
+if grep -q 'role="extends" p="src/lib.rs:2"' "$TMP/rmiss_nope" && grep -q '<uses ' "$TMP/rmiss_for" && ! grep -q 'role="extends"' "$TMP/rmiss_for"; then
+    ok "Rust impl capture: a zero-width MISSING type emits no inherit reference (control: impl Nope for Zed is read)"
+else
+    no "Rust impl capture: MISSING-type impl — control read=$( grep -c 'role="extends"' "$TMP/rmiss_nope" ), extends rows for 'for'=$( grep -o 'role="extends"' "$TMP/rmiss_for" | wc -l | tr -d ' ' )"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

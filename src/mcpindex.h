@@ -171,22 +171,10 @@ namespace mcpdetail
                 continue;
             }
 
-            // prune the ingest denylist subtrees — changes inside them never affect the index
-            static constexpr std::string_view kSkipDirs[] = {
-                ".git", ".claude", ".hg", ".svn", "node_modules", "vendor", "third_party",
-                ".cache", "build", "dist", "out", "target", ".venv", "venv", "__pycache__",
-                ".idea", ".vscode",
-                "asan", "build_prof", "CMakeFiles" };
+            // prune the crawl's own denylist subtrees (ingest.h isSkippedCrawlDir — one table, both walkers) —
+            // changes inside them never affect the index
             const std::string dn = it->path().filename().string();
-            bool skip = false;
-            for( std::string_view s : kSkipDirs )
-            {
-                if( dn == s ) { skip = true; break; }
-            }
-            if( !skip && dn.size() > 12 && dn.compare( 0, 12, "cmake-build-" ) == 0 )
-            {
-                skip = true;
-            }
+            bool skip = isSkippedCrawlDir( dn );
             if( skip && isTrackedBuildOutputName( dn ) && holdsIndexedFile( indexed, it->path().string() ) )
             {
                 skip = false;   // M1: the crawl indexed files under this tracked build-output dir — watch it (header)

@@ -552,7 +552,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "external",          "external=K: K calls proven outside the tree, no edge", false, {}, MapHeaderRead::Only },
     { "locality_pinned",   "locality_pinned=K: K calls pinned by locality alone (a guess)", false, {}, MapHeaderRead::Only },
     { "extent_suspect_syms", "extent_suspect_syms=K: K defs failed containment, corpus-wide", false, {}, MapHeaderRead::Only },
-    { "macro_blanked_files", "macro_blanked_files=K: K files indexed from a macro-blanked re-parse", false, {}, MapHeaderRead::Only },
+    { "macro_blanked_files", "macro_blanked_files=K: K files indexed from a macro-blanked or Metal-masked re-parse", false, {}, MapHeaderRead::Only },
     // #157: the map header's own nest-refused gauge (kNestRefusedMapLegend, serialize.h) — same absent-at-zero,
     // header-only shape as its siblings just above.
     { "nest_refused",       "nest_refused=K: K indexed files a pre-parse nesting guard refused (json/yaml/markdown/kotlin)", false, {}, MapHeaderRead::Only },
@@ -985,6 +985,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "run_first", "run_first=N: the first N test files have the most direct evidence (changed/partner/hops=1, else nearest hops=); not a skip list", false, "affected", MapHeaderRead::No, {}, "affected" },
     // AF5 (testmap.h affectedUnusedRowsXml / kAffectedUnusedLegend): present only when a list item could not be used
     { "unused", "unused=N: list items not used, an <unused item= reason=not_indexed|not_found near=> row each; counts answer for the rest", false, "affected", MapHeaderRead::No, {}, "affected" },
+    // lane G6 (testmap.h nameBoundEntrySeeds / kNameBoundLegend): present only when a seed is a caller-less GPU entry point
+    { "name_bound", "name_bound=K: K seeds are GPU entry points (CUDA __global__, Metal kernel/vertex/fragment) with no caller edge: bound by name (string, function pointer, macro launch), never walked, so tests= says nothing of them; name_bound_unread=1: K is a floor", false, "affected", MapHeaderRead::No, {}, "affected" },   // also defines name_bound_unread=
     // IX-5 (testmap.h classNewTestRows / kClassNewLegend): present only when the hedged group renders
     { "via", "<g via=class-new total= shown= capped= next=>: tests not listed above that construct a class owning a reached method (or the changed class); <new p= l= class=>: the test file, the construction line if exact, the class. The dispatch is not proven, so never in tests=/reached=; nearest class first; a floor (Go T{}, C++ T x;, Ruby T.new are not read)", true, "g", MapHeaderRead::No, "class-new", "affected" },
     // callees: src/callhierarchy.h computeHopTestedPartition, spliced in src/verbs_navigate.h
@@ -1191,7 +1193,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "coupling_class_unread_for_lang", "coupling_class_unread_for_lang=: languages whose types have no method mapped to them; at=class is unknown there", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_class_unproven_edges", "coupling_class_unproven_edges=N: cross-type calls left out of at=class: the target was not proven (by name, split, inferred)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_base", "coupling_base=unread: the baseline has no coupling record (a sidecar); no coupling row was judged", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
-    { "coupling_deferred_edges", "coupling_deferred_edges=N: cycle-closing imports set aside: Python under if TYPE_CHECKING: or in a function body", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_deferred_edges", "coupling_deferred_edges=N: cycle-closing imports set aside: Python under if TYPE_CHECKING: or in a function body, TypeScript import type, a .d.ts import", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_changes", "coupling_changes=N: units (class, file, dir) whose dependencies rose; a count, nothing to fix; the coupling kind alone lists them", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_cand", "coupling_cand=M: of coupling_changes=, the ones that moved by 3 or more", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_cycles_folded", "coupling_cycles_folded=K: import cycles made or grown that print no row (inside one area, or across areas already at the baseline); a count", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "preexisting-worse", "preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "new-symbol", "new-symbol=N: NEW code; new-symbol rows never gate, except a gating defect= shape, ceiling=, tangle", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "register-macro-excluded", "register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
@@ -1219,7 +1224,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "files", "files=N: files scanned (unscannable ones are skipped=)", false, "skillscan", MapHeaderRead::No, {}, "scan-skills" },
     { "findings", "findings=N: pattern hits; rows print up to 200 (shown= capped=1 past that)", false, "skillscan", MapHeaderRead::No, {}, "scan-skills" },
     { "verdict", "verdict=clean|warn|critical: the worst finding's severity, the same as exit 0/1/2", false, "skillscan", MapHeaderRead::No, {}, "scan-skills" },
-    { "why", "f why=no-cred-source: net-exfil hit, no credential-shaped source on the line (WARN); why=sensitive-read-upload: a sensitive file read feeds the upload (CRITICAL); why=local-dest: a credential var sent by bare curl over HTTP(S) only to a canonical loopback or private-LAN host, no redirect, no relay/proxy/curl-config/curl-shadowing signal in the file (WARN)", true, "f", MapHeaderRead::No, {}, "scan-skills" },
+    { "why", "f why=no-cred-source: net-exfil hit, no credential-shaped source on the line (WARN); why=sensitive-read-upload: a sensitive file read feeds the upload (CRITICAL); why=local-dest: a credential var sent by bare curl over HTTP(S) only to a canonical loopback or private-LAN host, no redirect, no relay/proxy/curl-config/curl-shadowing signal in the file (WARN); why=config-assignment: a standalone key=value config assignment with a plain path value inside a config-language fence (ini/toml/yaml/yml/json/cfg/conf/properties) (WARN)", true, "f", MapHeaderRead::No, {}, "scan-skills" },
     { "dest", "f dest=: the hosts the line's curl URLs name, when all are proved (a literal URL on the curl line; a $VAR destination is never resolved); where the URLs point, not proof of the last hop; absent = unproved", true, "f", MapHeaderRead::No, {}, "scan-skills" },
     { "owner", "f owner=: the service (cloudflare, github, airtable) a credential var names and that owns every dest= host; triage only, the row stays CRITICAL", true, "f", MapHeaderRead::No, {}, "scan-skills" },
     { "rule", "f rule=: the finding's rule, CATEGORY:name (INJECTION, EXFILTRATE, SCOPE-CREEP, FRONTMATTER, SCAN-INCOMPLETE); p= is path:line", true, "f", MapHeaderRead::No, {}, "scan-skills" },
@@ -1241,6 +1246,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "script_gates_registered", "script_gates_registered=N: shell gates test/regression.sh registers as suite members", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },
     // AF5 (situ.h kTestGateUnusedLegend): present only when a --test-gate=FILES item could not be used
     { "unused", "unused=N: list items not used, an <unused item= reason=not_indexed|not_found near=> row each; counts answer for the rest; exit never 0 (4 if gating, else 6)", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },
+    // lane G6 (situ.h TestGateResult::nameBound): present only when a changed symbol is a caller-less GPU entry point
+    { "name_bound", "name_bound=K: K changed symbols are GPU entry points (CUDA __global__, Metal kernel/vertex/fragment) with no caller edge: bound by name, never walked, so tests=/untested= say nothing of them; name_bound_unread=1: K is a floor", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },   // also defines name_bound_unread=
     { "script_gates_mapped", "script_gates_mapped=N: registered gates with exact dependency evidence (literal paths or RIPWIRE_TEST_DEPS)", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },
     { "script_gates_unresolved_dynamic", "script_gates_unresolved_dynamic=N: registered gates with no mappable deps; they may cover the change unlisted", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },
     { "evidence", "t evidence=script_literal|manifest_declared: why a shell gate joins tests=, its text names the changed path or its RIPWIRE_TEST_DEPS does", true, "t", MapHeaderRead::No, {}, "test-gate" },
@@ -1849,16 +1856,16 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "origin", "r origin=new-symbol: a finding on NEW code; moved: its body left another name or file, never gating (absent: preexisting-worse)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "churn", "r churn=self|ambient|unknown: the edit modifies lines committed inside the churn window (self) or only adds/touches older ones (ambient); unknown: the blame failed (unread_history=); informational", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "idiom", "r idiom=: the recognized clone-body shape of a duplication row", true, "r", MapHeaderRead::No, {}, "quality-delta" },
-    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a placeholder row: debug-leftover (its growth includes an added debug print). On a coupling row: new-cycle (gates outside test scope) or coupling-change (report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a placeholder row: debug-leftover (its growth includes an added debug print). On a coupling row: new-cycle or coupling-change (both report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // QD-COUPLING (#845): the coupling row's tail (quality.h Regression::attrs, qcoupling.h CouplingFinding::attrs)
     // CLONE-ROW-AT: one at= name, two row kinds: a clone row's member locations and a coupling row's unit (one reading defines both)
     { "at", "r at=class|file|dir: what a coupling-change row counts over: types (proven calls), files, or directories (the arch verb); on a clone row, each member's file:line in members=/sym= order", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "cbo", "r cbo=/rfc=: at=class: the coupled types as one set (C&K CBO) / its methods plus the methods they call (RFC), baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines rfc=
     { "ca", "r ca=/ce=: a coupling row's afferent (what depends on it) / efferent (what it depends on) count, baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines ce=
     { "i", "r i=/a=/d=: instability Ce/(Ca+Ce), abstractness, distance |A+I-1|, baseline..now (a= d= at=dir only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines a= d=
-    { "cand", "r cand=1: Ca or Ce moved by 3 or more, the first gating candidate; report-only today", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "cand", "r cand=1: Ca or Ce moved by 3 or more", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "cycle", "r cycle=: a new-cycle row's files (4, then +N); joined= the files the change put in an existing cycle; merged=N cycles it joined into one", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines joined= merged=
-    { "scope", "r scope=test: a new cycle whose new files are all test code: sev=minor, never gating", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "scope", "r scope=test: a new cycle whose new files are all test code", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "monster", "r monster=1: over 5x the ccx bar and grew by now-was (10+): major at any %; put the new branch in a helper", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "similar", "r similar=N: the params list is new or grew and holds N>=3 adjacent same-typed params (C/C++); a swapped call compiles; pass a named struct; never gates", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "rule", "r rule=: a perf-shape row's shape (a hint, never gates): deprecated-call = the symbol calls more in-repo names marked deprecated than at the baseline (why= lists them; matched by name, a floor)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
@@ -1877,10 +1884,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "new_fns", "namesakes new_fns= n= expected= banded= pool= more=: new functions named after one in an untouched file, never a row or gating; expected= sums chance= (size-matched)", true, "namesakes", MapHeaderRead::No, {}, "quality-delta" },
     { "callee_sim", "nn p= n= of= of_p= sim= arity= callee_sim= chance= chance_n=: new fn, its namesake; name and callee Jaccard; chance= its size band's base rate over chance_n=", true, "nn", MapHeaderRead::No, {}, "quality-delta" },
     { "judged", "asserts judged= strong= weak= mock_only= trivial= none= base_below= base_n= more=: new/rewritten tests by strongest assertion, never a row or gating; base_below= untouched tests' share below strong", true, "asserts", MapHeaderRead::No, {}, "quality-delta" },
-    { "via", "ta p= n= grade= via= changed=: a judged test below strong; via= the assertion that set grade=; changed=1 an existing test", true, "ta", MapHeaderRead::No, {}, "quality-delta" },
+    { "grade", "ta p= n= grade= via= changed=: a judged test below strong; via= the assertion that set grade=; changed=1 an existing test", true, "ta", MapHeaderRead::No, {}, "quality-delta" },
     // DEP-DELTA (src/qddepdelta.h depsXml): present only when the diff changed a manifest's dependencies
     { "n", "deps n= more= unread=: the diff's manifest dependency changes, never a row or gating (unread=: manifests not read, a floor); dep change=add|remove|downgrade (the range's floor fell)|loosen (floor dropped, or ceiling rose) pkg= was= now= p= table=, in_tree= this tree's package of that name, declared_in= another manifest declaring it; upgrades, tightenings and in-tree deps print nothing", true, "deps", MapHeaderRead::No, {}, "quality-delta" },
-    { "defect", "r defect=: a defect-shape row's shape: format-arity (gates, any origin) or npos-wrap / unsigned-wrap (gate in a changed function) or utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict / silent-cap / npos-stored (always sev=minor)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "defect", "r defect=: a defect-shape row's shape: format-arity (gates, any origin) or npos-wrap / unsigned-wrap (gate in a changed function) or utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict / silent-cap / npos-stored / status-unread (always sev=minor)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "call", "r call=: the call an unchecked-status row drops the status of; its p= is that site's line. Fix: check it (check=True) or (void) it with a reason", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // --expand's bundle (src/main.cpp runDefaultMap): the ride-along note and the map it carries inside the <ctx>.
     { "note", "note=: the ranked map rides along with the payload; top-k=0 serves the payload alone", false, "ctx", MapHeaderRead::No, {}, "expand" },
@@ -2117,7 +2124,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // Q7 (src/density.h, spliced in serialize.h): fn/method rows with a body, --metrics only
     { "dens", "s dens=O/D/L/W: density lens, never a gate: per code line (bracket/separator-only lines aside) O operators, D decisions (cx-1), L literal-bearing share; W longest line, chars", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "dens_unread", "s dens_unread=1: the row's file could not be read again, so it carries no dens=", true, "s", MapHeaderRead::No, {}, "metrics" },
-    { "steer", "steer=N: primitive locals rewritten, then read in a branch condition 10+ statements later; absent at 0", true, "s", MapHeaderRead::No, {}, "metrics" },
+    { "steer", "steer=N: primitive locals rewritten, then read in a branch condition 10+ statements later; absent at 0; read in C, C++, ObjC, Python, TS, JS, Go, Rust, Java, C# and Lua; elsewhere steer= is not measured and the tangle score is nesting and deep share, uncapped", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "tangle", "tangle=S: quality-delta's tangle score, (nest past 3 + deep%/5 + steer/100 lines) x log2(loc/50), capped at its worst top-level block's S + 2 per local crossing blocks; bar 6", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "tangle_raw", "tangle_raw=S: tangle before that cap; only when the cap lowered a score at or over the bar", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "ev", "ev=/ev_why=: essential complexity (2+: jumps block extract-method; absent: 1) / the jumps behind it, tag:count", true, "s", MapHeaderRead::No, {}, "metrics" },   // also defines ev_why=

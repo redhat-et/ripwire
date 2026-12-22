@@ -7,7 +7,8 @@
 #   - Qualified calls (fs.openFile(), Type.f(), value.method()) are not captured until slice 6a lands;
 #     all three are pinned at zero here so they never fall through to unrelated bare names.
 #   - Comptime-generated names (@Type, inline for), calls through anytype / function pointers,
-#     usingnamespace re-exports, type-constructor call-vs-type-use distinction, empty containers
+#     usingnamespace re-exports (a pre-0.15 file using it reads as if it had none: a bare call that only its re-export reaches
+#     is unresolved=), type-constructor call-vs-type-use distinction, empty containers
 #     (struct {}), inline assembly (0.15 clobber syntax), .zon files, and Zig-to-C FFI edges are deferred.
 #
 # Usage:
@@ -124,7 +125,6 @@ assert ("edges.zig", '@"a.b"', "", "fn") in symbols, 'escaped @"a.b" must stay v
 assert ("edges.zig", '@"c.b"', "", "fn") in symbols, 'escaped @"c.b" must stay verbatim without colliding with @"a.b"'
 assert ("edges.zig", '@"x<y"', "", "fn") in symbols, 'escaped @"x<y" must not truncate at <'
 assert not any(n == 'b"' for _, n, _, _ in symbols), "finalSegment must not mangle escaped Zig identifiers"
-assert not any(path and path.endswith(".zon") for path, *_ in symbols), ".zon became a source file"
 print("  PASS  Zig registration, independent mains, scoped methods, test names, comment boundaries, escaped idents, and decoys")
 
 definitions = list(xml("defs").iter("d"))
@@ -443,6 +443,138 @@ then
     ok "a two-definition Zig zero says set=floor why=zero,lang; the Python twin control stays ungraded"
 else
     no "multi-definition floor disclosure: $( head -c 400 "$TMP/twins.xml" ) / $( head -c 300 "$TMP/pytwins.xml" )"
+fi
+
+# ZIG-LEXICAL-BIND (#1070 review, CR 4970999375): Zig names bind lexically. A bare call names the nearest enclosing scope's
+# definition (the container, an outer one, then the file's top level) and never another file's (only @import + a qualified
+# name reaches one, or an alias the file writes: then the ladder decides as before). (L1) CR's own layout: A.run's helper() is A.helper; a container that defines no helper reaches the
+# file's top level, never a sibling container's B.helper (no top-level helper: no edge). (L2) a top-level helper beside
+# B.helper: a top-level caller binds the top-level one alone, never split. (L3) another file's B.helper is out of reach.
+LEX="$TMP/lex"
+mkdir -p "$LEX/one" "$LEX/two" "$LEX/three" || exit 2
+printf 'const A = struct {\n    fn helper() void {}\n    fn run() void {\n        helper();\n    }\n};\nconst B = struct {\n    fn helper() void {}\n};\nconst D = struct {\n    fn lone() void {\n        helper();\n    }\n};\n' >"$LEX/one/m.zig"
+printf 'fn helper() void {}\nconst B = struct {\n    fn helper() void {}\n    fn inner() void {\n        helper();\n    }\n};\nfn caller() void {\n    helper();\n}\n' >"$LEX/two/m.zig"
+printf 'fn crossCaller() void {\n    helper();\n}\n' >"$LEX/three/a.zig"
+printf 'pub const B = struct {\n    pub fn helper() void {}\n    pub fn aliased() void {}\n};\n' >"$LEX/three/b.zig"
+printf 'const aliased = @import("b.zig").B.aliased;\nfn aliasCaller() void {\n    aliased();\n}\n' >"$LEX/three/c.zig"
+# (L6) CR 4990550545: the declaration scan reads `@"name"` whole. `@"helper"()` is a call, not a declaration of `helper` that
+# would hand D.lone back to the ladder (A.helper + B.helper); `const @"type" = @import("b.zig").B.@"type";` declares `@"type"`,
+# so the call through it keeps the ladder's edge instead of reading unresolved=.
+mkdir -p "$LEX/six" "$LEX/seven" || exit 2
+printf 'const A = struct {\n    fn helper() void {}\n};\nconst B = struct {\n    fn helper() void {}\n};\nconst D = struct {\n    fn lone() void {\n        @"helper"();\n    }\n};\n' >"$LEX/six/m.zig"
+printf 'const @"type" = @import("b.zig").B.@"type";\nfn typeCaller() void {\n    @"type"();\n}\n' >"$LEX/seven/a.zig"
+printf 'pub const B = struct {\n    pub fn @"type"() void {}\n};\n' >"$LEX/seven/b.zig"
+# Each query keeps its exit status: a caller that is not indexed answers found=0 and exits 1, and that must never pass as an
+# empty callee list (CR 4990550548). Every arm needs exit 0 and a matched definition; the arm count must reach 8.
+lexq() {
+    "$BIN" "$1" --no-cache --callees="$2" >"$TMP/$3.xml" 2>/dev/null
+    local rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "exit $rc" >"$TMP/$3.xml"   # not XML: the arm reads UNPARSED and fails
+    fi
+}
+lexq "$LEX/one" run lex_run
+lexq "$LEX/one" lone lex_lone
+lexq "$LEX/two" caller lex_caller
+lexq "$LEX/two" inner lex_inner
+lexq "$LEX/three" crossCaller lex_cross
+lexq "$LEX/three" aliasCaller lex_alias
+lexq "$LEX/six" lone lex_qcall
+lexq "$LEX/seven" typeCaller lex_qalias
+lexarms=0
+for arm in \
+    "L1 CR layout: A.run -> A.helper only|lex_run|A.helper m.zig:2" \
+    "L1 a container without helper reaches no sibling's B.helper|lex_lone|" \
+    "L2 a top-level caller binds the top-level helper, never split with B.helper|lex_caller|helper m.zig:1" \
+    "L2 B.inner binds its own container's B.helper over the top-level one|lex_inner|B.helper m.zig:3" \
+    "L3 a bare call never binds another file's B.helper|lex_cross|" \
+    "L3 control: a file-level alias (const aliased = ...B.aliased) keeps its edge|lex_alias|B.aliased b.zig:3" \
+    "L6 a quoted call @\"helper\"() declares nothing: D.lone reaches no sibling's helper|lex_qcall|" \
+    "L6 const @\"type\" = ...B.@\"type\" declares @\"type\": the call through it keeps its edge|lex_qalias|B.@\"type\" b.zig:2"; do
+    label="${arm%%|*}"; rest="${arm#*|}"; file="${rest%%|*}"; want="${rest#*|}"
+    got="$( python3 - "$TMP/$file.xml" <<'PY'
+import sys
+from xml.etree import ElementTree as ET
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except (ET.ParseError, OSError) as e:
+    print(f"UNPARSED({e})")
+    sys.exit()
+if root.get("found") == "0" or root.get("defs", "0") == "0":
+    print(f"QUERY-FAILED(found={root.get('found')} defs={root.get('defs')})")
+    sys.exit()
+print(",".join(f'{s.get("n")} {s.get("p")}' for s in root.iter("s")))
+PY
+)"
+    lexarms=$(( lexarms + 1 ))
+    if [ "$got" = "$want" ]; then
+        ok "$label"
+    else
+        no "$label: want [$want] got [$got]"
+    fi
+done
+if [ "$lexarms" -eq 8 ]; then
+    ok "lexical arms: all 8 ran"
+else
+    no "lexical arms: $lexarms of 8 ran"
+fi
+
+# (L4) CR 4970999385: `@"name"` is `name` when its quotes are needless, at the definition and the call; a name the quotes
+# carry (a keyword, a primitive, an integer type, a dot) stays verbatim and meets only its own quoted spelling.
+QID="$TMP/qid"
+mkdir -p "$QID" || exit 2
+printf 'fn @"foo"() void {}\nfn bar() void {}\npub fn @"type"() void {}\nfn @"u8"() void {}\nfn qidCaller() void {\n    foo();\n    @"bar"();\n    @"type"();\n    @"u8"();\n}\n' >"$QID/q.zig"
+"$BIN" "$QID" --no-cache --callees=qidCaller >"$TMP/qid.xml" 2>/dev/null
+"$BIN" "$QID" --no-cache --defs=foo,bar >"$TMP/qid_defs.xml" 2>/dev/null
+if python3 - "$TMP/qid.xml" "$TMP/qid_defs.xml" <<'PY'
+import sys
+from xml.etree import ElementTree as ET
+got = sorted(f'{s.get("n")} {s.get("p")}' for s in ET.parse(sys.argv[1]).getroot().iter("s"))
+assert got == ['@"type" q.zig:3', '@"u8" q.zig:4', 'bar q.zig:2', 'foo q.zig:1'], got
+defs = sorted(d.get("n") for d in ET.parse(sys.argv[2]).getroot().iter("d"))
+assert defs == ["bar", "foo"], defs
+PY
+then
+    ok 'L4 @"foo" / foo and bar / @"bar" meet on one key; @"type" and @"u8" stay quoted'
+else
+    no "L4 quoted identifiers: $( grep -o '<s [^>]*>' "$TMP/qid.xml" | tr '\n' ' ' )"
+fi
+
+# (L5) CR 4970999392: `export fn` is public API (the C ABI), as `pub fn` is: removing `export` is a contract change.
+EXP="$TMP/exp"
+mkdir -p "$EXP" || exit 2
+printf 'export fn api() void {}\npub fn pubApi() void {}\n' >"$EXP/m.zig"
+git -C "$EXP" init -q
+git -C "$EXP" add -A
+git -C "$EXP" -c user.name=zigcheck -c user.email=zigcheck@example.invalid -c commit.gpgsign=false commit -qm base
+printf 'fn api() void {}\npub fn pubApi() void {}\n' >"$EXP/m.zig"
+"$BIN" "$EXP" --no-cache --edit-check=m.zig:api >"$TMP/exp.xml" 2>/dev/null
+if python3 - "$TMP/exp.xml" <<'PY'
+import sys
+from xml.etree import ElementTree as ET
+v = ET.parse(sys.argv[1]).getroot()
+assert v.tag == "edit-check" and v.get("status") == "contract-change", v.attrib
+assert v.get("public_was") == "1" and v.get("public_now") == "0", v.attrib
+PY
+then
+    ok "L5 removing export from export fn is a contract change (public_was=1 public_now=0)"
+else
+    no "L5 export fn not read as public API: $( grep -o '<edit-check[^>]*>' "$TMP/exp.xml" )"
+fi
+
+# .zon is not a source language: an isolated fixture indexes the same number of files with and without a .zon beside its
+# one .zig (the map's files= count), so a .zon read as anything, symbols or not, fails here.
+ZON="$TMP/zon"
+mkdir -p "$ZON/without" "$ZON/with" || exit 2
+printf 'pub fn zonPeer() void {}\n' >"$ZON/without/x.zig"
+cp "$ZON/without/x.zig" "$ZON/with/x.zig"
+cp "$FIX_SRC/data.zon" "$ZON/with/data.zon"
+zon_without="$( "$BIN" "$ZON/without" --no-cache 2>/dev/null | grep -o 'files=[0-9][0-9]*' | head -1 )"
+zon_with="$( "$BIN" "$ZON/with" --no-cache 2>/dev/null | grep -o 'files=[0-9][0-9]*' | head -1 )"
+if [ "$zon_without" = "files=1" ] && [ "$zon_with" = "$zon_without" ]; then
+    ok ".zon is not indexed: files= is 1 with and without data.zon beside x.zig"
+else
+    no ".zon changed the indexed file count: without [$zon_without] with [$zon_with]"
 fi
 
 PATH="$( cd "$( dirname "$BIN" )" && pwd ):$PATH" "$BIN" "$FIX" --doctor >"$TMP/doctor.xml" 2>/dev/null

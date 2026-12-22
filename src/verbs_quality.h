@@ -1908,6 +1908,25 @@ inline constexpr const char* kQdZeroEvidenceLegend =
     "file two runs write in turn (a twin on the first write counts for the second): no row there is no verdict. One line, "
     "one row: when the arm also chains `&& ok ... || no ...`, this row stands for the line and no borrowed-verdict row is added. ";
 
+// Emitted only when a defect-shape status-unread row is in the document (beside kQdDefectShapeLegend): the shape, what it
+// shares with vacuous-assert, the fix, and the floors.
+inline constexpr const char* kQdStatusUnreadLegend =
+    "status-unread: a Bash test script that captures a command under test, x=$( cmd ), reads that command's exit status nowhere "
+    "(no rc=$? that is tested, no ||, no if around it, no set -e), and then judges $x with an arm that NEEDS text: a grep -q "
+    "without -v, a [ \"$x\" = LITERAL ], a case whose passing arm is a specific pattern. A run that prints the expected line and "
+    "then crashes passes that arm: the test reports a binary that died as one that worked. It is vacuous-assert's other half: "
+    "a crash that prints nothing passes an ABSENCE arm, a crash that prints the line passes a PRESENCE arm, and both come "
+    "from the same dropped status. The status verdict is the exit-status matcher's (the one gateexitcheck holds equal to "
+    "test/lib/exitstatus.py). Fix: read it, `x=$( cmd ) || exit 1` or `rc=$?` and a test of rc before the judgment. "
+    "Report-only: the row is a question, since a run meant to fail may be judged on its message alone. Not a row: a "
+    "capture whose status is read, a negative arm (grep -qv, [ -z ], a case whose only passing arm is *) or one for \"\"), a bare [ -n ] "
+    "or [ -s ] (the premise zero-evidence asks for), a command the exit-status matcher does not call under test (jq, a python3 "
+    "script, ls), an arm that also reads a run whose status IS read, an rc=$? taken and never compared (the unread-rc shape owns "
+    "that statement), a statement a vacuous-assert or zero-evidence row already names (one line, one row), a run read inline "
+    "(\"$( cmd )\" in the test), a pipe straight into the arm, and a [[ ]] test: no row there is no verdict. The run may instead "
+    "write a FILE the arm reads, `cmd >\"$out\"` then `grep -q X \"$out\"` or `cmp \"$out\" GOLDEN` (also through a function whose "
+    "writer takes the file as an argument): the same status rule, and a `>>` append is not read. ";
+
 // Emitted only when a super-linear row is in the document (the fifteenth kind, report-only in stage 1): what multiplies,
 // the order alphabet, call=, and what stage 1 does not read. docs/SUPERLINEAR_IDIOMS.md holds the per-language idioms.
 inline constexpr const char* kQdSuperLinearLegend =
@@ -2058,7 +2077,10 @@ inline constexpr const char* kQdTangleLegend =
     "new, crossed the bar, its score grew against the baseline while over the bar (the ratchet: a tenth counts), or an input rose "
     "(nesting +1, deep lines +5, a new steering local); why= names the inputs that changed, fix= the "
     "shape the rise calls for with its lines, locals= the steering locals: a primitive local written again after its "
-    "declaration and read by a branch condition 10 or more statements after that write. ";
+    "declaration and read by a branch condition 10 or more statements after that write. "
+    "In Swift, Kotlin, Dart, PHP, Ruby, Bash, GDScript, Elixir, Clojure, Lua and Zig a tangle row that would gate is sev=\"minor\" "
+    "instead and never exits 2 (why= ends \"minor: tangle does not gate for lang=... yet\"): there a flat switch or else-if "
+    "dispatch and independent top-level loops can still rate over the bar. ";
 
 // D4 — present when the ratchet read its reference point (ratchet_ref= on the root). A ratchet= facet needs that read, so this one
 // sentence defines both.
@@ -2388,6 +2410,8 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::NposStored ); }, kQdNposStoredLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnsignedWrap ); }, kQdUnsignedWrapLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::StatusUnread ); }, kQdStatusUnreadLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
@@ -3169,6 +3193,7 @@ QdPartition applyScopeAndAcks( const rw::quality::Scope& scope, DeltaBasis& basi
     // than the whole tree's (partitionByScope owns the rest of the rule).
     out.scopedOutGating = partitionByScope( scope, regs, out.outOfScope, acks );
     out.ackedCount      = quality::applyAckRatchet( regs, acks );
+    quality::coupling_kind::foldCounts( regs, &out.outOfScope, basis.notes.coupling );   // COUPLING-NARROW-A: counts after scope + acks
     return out;
 }
 

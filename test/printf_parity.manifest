@@ -153,7 +153,7 @@ help@--max-memory --max-file-size 976fbb46dbe96a66c85c45a394c78a3087b980576a12a8
 help@--max-tokens --no-inventory 75f1ff74a2790dcc317196543eb1a3baeabe8cd02f2947d43e09e65f46a793e0
 help@--mcp --pin-census 025898becd939a3957f8c7311217c72ee64ae2f7cf6774ad054fc54187ecad4a
 help@--mcp-legend --mcp 18d22f1dd65544f364a9d14887c3333133cab80fc3a8bc84569015a02c951e08
-help@--mcp-token --listen 9e81fc40919501e8f4ef9131638bcc346ea17e1ac9de0b13af89efea328bd3ef
+help@--mcp-token --listen 2aaa165d0752ecb70faf4ea473dc3415d7b1e24b85214266b59f03abb6a92144
 help@--mcp-tools --mcp-legend 49f197bd880a51ae91d80f124d3354f22e77f04ebdc3bd3b661ae6e55812c05a
 help@--mentions --verify 4579c40062638ff998400f680b481274d3526e1b9cccd6402f2cb9195c6086d0
 help@--merge-scout --pr-context fca805510967df46393079516cc664b226d8a1611f49ef0d61efeec4c78d7549
@@ -258,7 +258,7 @@ help@~ripwire-the-ripgrep-of ^ ea7a9416eb50452cb6dd98f94cb376ff660a116742c34a3f1
 help@~the-pre-pr-family --mentions 8c5255d5e4cc2272d37a5178bb3b7b923d4b1cccb8ca95ce389ff92387377795
 help@~usage-ripwire-dir-flags ~ripwire-the-ripgrep-of 683d006b3caf192d7ffca7a64eb2d30443bdd45ec295663ce7846c25f962b323
 help_all@--abi --plan 504e39ac9d118ed74f67fad72bc86746951d7955b68f0044171246f50e12085e
-help_all@--ack-only --quality-ack 302e346dc2289d006b6578206331ff2a97c792c4d19a4276e040addcde3ed827
+help_all@--ack-only --quality-ack 03a45b277d9efc1018419fc29ad1c172b80f1ed3e9937adbe553948b707f0360
 help_all@--adaptive --no-route a3ed6a5c33f5842a9fb26214ec384205adec0dae365bb2bad92d99314e859a3b
 help_all@--affected ~the-pre-pr-family 2e2c6b1f8a6e5c0d88b327933434ae10b8264c59618fdfeaf4c934bcc87ec6c3
 help_all@--agent --doctor a110fca1c5e5a3639514d40a96865af1819eea1cae86e98e844ea365f7116f5e
@@ -321,7 +321,7 @@ help_all@--exploratory-stop --lookup-stop 1f8513e23197cc2875f7dbdb47a209c6e9b0a9
 help_all@--export --with-graph 20094f2b5a9662df74bbeb5ea7624f89eec4c8fd7c0abbf06143290c2a914db0
 help_all@--external-surface --graph-query 182a03822ca80633230a8691c2e8a090e7255ca2fc32407d9b509060e76a4b5d
 help_all@--field-affinity --layout 0a8b70c142c13c2852a2b6391a2359d48e321b4b0fa6e7068ee262e922e63499
-help_all@--flags --whereis-listing 1cd7dd3121cbaa45faf7cd62ad2048a8f0dc39d162d365671990d2be13eb9309
+help_all@--flags --whereis-listing 486aee4b141b0e76bf7d6fe9f68bdac296e59d48c99ba36fee1de47dc0518c1f
 help_all@--flip --flags 7664ce620b53cc82a92658e9583c19c34edf404414d6ac187c9c6d06dd812e5d
 help_all@--for --deadline-ms eb89d240110d45aa8f54db4ff4f72b1ff14ed0445020d9e206c4ac94f6cb35f5
 help_all@--force --scan-skills 837e269c8caa1e0aec93a4f88ca30ffdd14746a18066475666683095d7c99fd4
@@ -329,7 +329,7 @@ help_all@--format --in 123794b8213c0d521106fb798f68e7087ca2ce9c171e8b87fbe8c5619
 help_all@--format#2 --format 2feffbd6f9914db9c06de12fafaf404248f2a86194c60a0005e0e9f5b8db528e
 help_all@--from-trace --plan-lint 363503299f663505ee22dab6ca4443de50a93b629a3c63011a21460e164289ad
 help_all@--given --auto-bodies f2d26ee4c7f210924c4cbab285c912c7d62e684f119497a0fc682c56ab9e327a
-help_all@--graph-query --uses 5ba919e9c360e15f3049e73cba3dacb07658621ff2c756f8b714f922edc153fd
+help_all@--graph-query --uses 795cc85942479726a6d7ad592eca4ce64bbae2b36ba1a8e54dbfc9e5f74b3f98
 help_all@--grep --test-gate 98a5e8dc1848e79a6d2430cfd73402d61ff64ddd2a84c1aeffb35c1bf30f8e1c
 help_all@--grep-context --grep 529c203be38ce38ce6150f9061d4f251949ec0ec1d4edf33270dadbb04e2d045
 help_all@--grep-in --grep-scope be9c2acdd2f7cbe25b6dc8a65246cef698e6b8d3574771770f13bb8d886f0bc6
@@ -370,7 +370,7 @@ help_all@--max-memory --max-file-size 52e477b61d22308c71e4f1c2df3db6e5ac89cf6f4e
 help_all@--max-tokens --no-inventory 2c3c4ec036e6d34ab6c80455e408722d6cf61c118f7097eb5bc8d201e76c1c4d
 help_all@--mcp --pin-census bc2d4836582eb752a11d9c09c16b058d02d51e5a791d3c283b8651bb841e7e1e
 help_all@--mcp-legend --mcp fe22755268cd6cd911c045647f0b6e3ec7da2432f60200380eb0f233349f516f
-help_all@--mcp-token --listen 669c1fa112f18a3f728934fe7670ca08c37e94e388a8b8b5cb5d7c8c96cfc8d2
+help_all@--mcp-token --listen b3c220b2ef1f680904f27f30d9dfdfc8c84f0ccb35b32256e84484b1ceb35bd3
 help_all@--mcp-tools --mcp-legend 8422d898048b11b0a2429f311d740841f3a50eefaca123bca84d6c4cb2cb0436
 help_all@--mentions --verify 669847a936592e0420e7d8c5e6ba352f0a03d7709f0faad0271b4e0cd0d0027f
 help_all@--merge-scout --pr-context 12cbf764fe1698cf24a028015db0067a0c99cccc860676dea3f887fef0400381
@@ -412,7 +412,7 @@ help_all@--pr-context --at ea3a7217191bda8dab65e2929a2df02c1849e040f5301b031cd06
 help_all@--qsubject --def-sigs 4581a700b7b949fcb867f150d266b66eaae599f52ddc9583b273d466dc547245
 help_all@--quality-ack --dmm 664faed73e13659e253111ad3f08b1cd9378e207ea79802d7d3e7bda3df544c7
 help_all@--quality-baseline --dead-code d2349f7adfd25011eb1ecaa4a3748ec993f1e8acbc0f7ec973568673c1f9ea43
-help_all@--quality-delta --show-stale f29805aa88803d3d228a0499610c95da92bdb9b3ca6d11e3686a6429c6f72180
+help_all@--quality-delta --show-stale 88b8c8a4183cd1cc072168e698c055c5885764c6f5d235263c392caec27a63d0
 help_all@--quality-delta#2 --quality-delta 07e361042d70febb8a4b8fefc0fb90ea8e70d423a6a82abec24d6a8721685799
 help_all@--quality-kinds --quality-delta#2 7f83a0057b133fd5d7da33fb8290a771b03b82a75c3e8cc97c8815ef97da554e
 help_all@--quality-off --quality-kinds cc66d45188e2447834047cef64fb634a26f0b4e5eae442b4490ba3df1bdc4c84
@@ -428,7 +428,7 @@ help_all@--run-timeout --run-trace 3e911e0122cff5bfeeba79b2c7a4a345b9a8c055813d7
 help_all@--run-trace --from-trace ad6ad76dbaab404c790164fa4d6dd63f586471b68b0268093fe2a39c4cdc2b0f
 help_all@--safe-delete --dry-run 16724be5d3e847205548fefc3ade037f0b7cc18d69163b4dca38d59d5240ee7f
 help_all@--sarif --lint-max-per-rule bf0c96bd059b8049b2e466b92a6193ee811e44f0f98dd1152bc730e6a3fea884
-help_all@--scan-skill section:security 8a6ab1101ef43a8c4dd8916f27ffd2d6f2f3abfe029e782633f250f89a4ebe1b
+help_all@--scan-skill section:security 41f2092f08bf10788d2ac58968d4b23dbb4701382e292ec600e28f37945f7e4c
 help_all@--scan-skills --scan-skill 8273e3d2c577a3156265e7730953befbb775720f1a733730d502f70ea807fa69
 help_all@--scip --refetch 2772785c8bc78605cdf95d9fc43d322e3d35b583bc250aa5df7eec9b957b8b9d
 help_all@--scope --ack-only bef1e120d0ce4f82a63a96ff0fbbadf994e65e0b09d2bb4bf84717a33220ada3
@@ -439,7 +439,7 @@ help_all@--signatures-only --sections 0e22478602ac78b43bb37163c6a8e33f859ce6f1ae
 help_all@--since --cochange-groups 0e8497d937cbd2bf4c27a8f9474748b5cce76e8a6d3889d9c2541cb922c15d31
 help_all@--situ --exercises ae138d05cd2dd0a1097e89234c3091dc7ef186664d742927006aa1e9a655d558
 help_all@--skeleton --qsubject 3954a0fb18ddd73469226f4d249b66a4d72698b92d4e68d4c1851754b88edfd7
-help_all@--skipped --agent a62a2f9c6cb605e88948a63820ff2e040f3b8c462561638c8ce32859f80466c7
+help_all@--skipped --agent ab3999a9f88f7c5270ff6c5f41facd3c7deec048c3c0deac6004fa15a79a37b7
 help_all@--slice --safe-delete aa72e7c81be8b723645314e2f3b1455ef8cdcaab013d18ecd1b7a4046d125745
 help_all@--slice-depth --slice-flow 5e2b66dfbc4444c2964502a5ab4345c9d5f395632816f464b672e0247329f823
 help_all@--slice-flow --slice 7d7c37810a7c6a0f389ce9f12dfdb770355f53debb4baaf55e209a5354d66ce8
