@@ -41,19 +41,38 @@
 # moved verb is explained by a change you meant. It is a fence around a conversion batch, not a claim that
 # output is frozen forever.
 #
+# THE HELP TIERS ARE PINNED PER ENTRY (2026-11-30). `help` and `help_all` used to be one stdout hash each, so
+# every PR that added or edited ANY flag's help moved the same two manifest lines and any two such PRs
+# conflicted there (about 12 open PRs at once; each rebase forced a re-pin). Their stdout is now cut into
+# catalog entries by test/lib/helpsplit.py — a 4-space row, a 2-space section header, a column-0 paragraph,
+# the same line contract src/cli.h's help tiers and docs/docs_commands_build.py read — and pinned as
+#     help 0 split <stderr sha>                 the verb's exit code and stderr, as before
+#     help@--top-k <prev key> <sha256>          one line per entry, LC_ALL=C sorted after the verb lines
+# Editing --foo's help moves the help@--foo / help_all@--foo lines; adding --bar adds its lines and moves the
+# order pointer of the entry after it. Two PRs touching different flags merge without a conflict. Nothing
+# about the fence weakened: the entries concatenated in order ARE the output (helpsplit asserts it on every
+# run), each entry's predecessor is pinned, so a moved byte, a reordered, added or dropped entry each FAIL
+# naming the entry. test/printfpinsplitcheck.sh proves all of that, and that git really merges it.
+#
 # Usage:
 #   bash test/printffmtparitycheck.sh                    # compare against the committed manifest
 #   RIPWIRE_BIN=asan/ripwire bash test/printffmtparitycheck.sh
 #   UPDATE_GOLDEN=1 bash test/printffmtparitycheck.sh     # regenerate the manifest (review the diff!)
+#   PRINTF_PARITY_LABELS="help help_all" ...             # run / re-pin only these labels (prints SUBSET PASS;
+#                                                        # a subset re-pin carries every other line over)
+#   PRINTF_PARITY_MANIFEST=FILE ...                      # another manifest (test/printfpinsplitcheck.sh's arms)
 #
-# Exits non-zero on any mismatch; prints PASS/FAIL per verb/stream; prints ALL PASS on success.
+# Exits non-zero on any mismatch; prints PASS/FAIL per verb/stream (per entry for the help tiers); prints
+# ALL PASS on success.
 
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"          # allow a repo-relative RIPWIRE_BIN
 CORPUS="$ROOT/test/fixture"
-MANIFEST="$ROOT/test/printf_parity.manifest"
+MANIFEST="${PRINTF_PARITY_MANIFEST:-$ROOT/test/printf_parity.manifest}"
+SPLIT="$ROOT/test/lib/helpsplit.py"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
@@ -105,6 +124,18 @@ hashfile(){
 # label -> (needsCorpus 0|1, argv...). needsCorpus=1 verbs get "$CORPUS --no-cache" prepended; 0 verbs
 # (--version/--help) are global and take no positional path at all.
 LABELS="flagless lint lint_sarif lint_select lint_naming lint_catalog match pattern callers impact clones help expand callees around uses path connect grep pack_signatures pack_task arch seams skipped recall exemplar lego notes bad_flag callers_json callees_json impact_json uses_json grep_json expand_missing callers_missing safe_delete verify_layer graph_query callers_limit help_all help_one"
+
+# The labels whose STDOUT is pinned per catalog entry (see the header): the two help tiers.
+SPLIT_LABELS="help help_all"
+isSplit(){ case " $SPLIT_LABELS " in *" $1 "*) return 0;; esac; return 1; }
+
+# PRINTF_PARITY_LABELS narrows a run (or a re-pin) to a subset; every name must be a real label.
+SELECTED="${PRINTF_PARITY_LABELS:-$LABELS}"
+for s in $SELECTED; do
+    case " $LABELS " in *" $s "*) ;; *) echo "printffmtparitycheck: PRINTF_PARITY_LABELS names '$s', which is not a label" >&2; exit 2;; esac
+done
+isSelected(){ case " $SELECTED " in *" $1 "*) return 0;; esac; return 1; }
+command -v python3 >/dev/null 2>&1 || { echo "printffmtparitycheck: python3 is required (test/lib/helpsplit.py pins the help tiers)"; exit 2; }
 
 # needsCorpus: 1 = prepend "test/fixture --no-cache"; 0 = a global verb that takes no positional path.
 needsCorpusFor(){
@@ -243,50 +274,47 @@ screenStamp(){
 # have not explained is not a manifest that needs updating; for a printf-family conversion it is a revert
 # of the converting file, because the whole claim is that the bytes did not move.
 if [ "${UPDATE_GOLDEN:-0}" = "1" ]; then
-    prevManifest=""
-    [ -f "$MANIFEST" ] && prevManifest="$( cat "$MANIFEST" )"
-    : >"$MANIFEST"
+    prevManifest="$TMP/manifest.prev"; : >"$prevManifest"
+    [ -f "$MANIFEST" ] && cp "$MANIFEST" "$prevManifest"
+    : >"$TMP/verbs"; : >"$TMP/entries"
     screenFail=0
     for label in $LABELS; do
+        if ! isSelected "$label"; then
+            # a subset re-pin carries every other label's lines over untouched
+            grep "^$label " "$prevManifest" >>"$TMP/verbs"
+            grep "^$label@" "$prevManifest" >>"$TMP/entries"
+            continue
+        fi
         runVerb "$label"; rc=$?
         screenStamp "$label" || screenFail=1
-        printf '%s %s %s %s\n' "$label" "$rc" "$( hashfile "$TMP/out" )" "$( hashfile "$TMP/err" )" >>"$MANIFEST"
+        if isSplit "$label"; then
+            printf '%s %s split %s\n' "$label" "$rc" "$( hashfile "$TMP/err" )" >>"$TMP/verbs"
+            python3 "$SPLIT" split "$label" "$TMP/out" >>"$TMP/entries" \
+                || { echo "printffmtparitycheck: test/lib/helpsplit.py could not split $label — NOT writing $MANIFEST"; exit 2; }
+        else
+            printf '%s %s %s %s\n' "$label" "$rc" "$( hashfile "$TMP/out" )" "$( hashfile "$TMP/err" )" >>"$TMP/verbs"
+        fi
     done
+    { cat "$TMP/verbs"; LC_ALL=C sort "$TMP/entries"; } >"$MANIFEST"
     if [ "$screenFail" != 0 ]; then
         echo "printffmtparitycheck: REFUSING to pin — one or more labels embed the git stamp (see above)."
         echo "  $MANIFEST was written anyway so you can see the damage, but DO NOT COMMIT IT."
         exit 3
     fi
     moved=""; unchanged=0
-    if [ -n "$prevManifest" ]; then
-        while read -r pl prc pout perr; do
-            [ -n "$pl" ] || continue
-            newline="$( grep "^$pl " "$MANIFEST" | head -1 )"
-            if [ -z "$newline" ]; then
-                printf '  DROPPED %s (was in the previous manifest, not in LABELS any more)\n' "$pl"
-                moved="$moved $pl"
-                continue
-            fi
-            set -- $newline
-            if [ "$2" != "$prc" ] || [ "$3" != "$pout" ] || [ "$4" != "$perr" ]; then
-                moved="$moved $pl"
-                [ "$3" != "$pout" ] && printf '  MOVED %-16s STDOUT %s -> %s\n' "$pl" "$( printf %.8s "$pout" )" "$( printf %.8s "$3" )"
-                [ "$4" != "$perr" ] && printf '  MOVED %-16s STDERR %s -> %s\n' "$pl" "$( printf %.8s "$perr" )" "$( printf %.8s "$4" )"
-                [ "$2" != "$prc" ]  && printf '  MOVED %-16s exit   %s -> %s\n' "$pl" "$prc" "$2"
-            else
-                unchanged=$(( unchanged + 1 ))
-            fi
-        done <<EOF
-$prevManifest
-EOF
+    if [ -s "$prevManifest" ]; then
+        # one line per moved verb stream or help entry (bytes or order), ADDED / DROPPED for the rest
+        python3 "$SPLIT" diffmanifest "$prevManifest" "$MANIFEST" >"$TMP/moved" || { echo "printffmtparitycheck: helpsplit diffmanifest failed"; exit 2; }
+        grep -v '^moved=\|^unchanged=' "$TMP/moved"
+        moved="$( sed -n 's/^moved=//p' "$TMP/moved" )"
+        unchanged="$( sed -n 's/^unchanged=//p' "$TMP/moved" )"
     fi
-    moved="$( printf '%s' "$moved" | sed 's/^ *//' )"
-    echo "UPDATE_GOLDEN: wrote $MANIFEST ($( wc -l <"$MANIFEST" | tr -d ' ' ) verbs); moved={${moved:-none}}, $unchanged unchanged"
+    echo "UPDATE_GOLDEN: wrote $MANIFEST ($( wc -l <"$TMP/verbs" | tr -d ' ' ) verbs, $( wc -l <"$TMP/entries" | tr -d ' ' ) help entries); moved={${moved:-none}}, $unchanged unchanged"
     echo "  Read that list. It must be EXACTLY the labels you meant to move; anything else is a real change"
-    echo "  being absorbed under your justification."
+    echo "  being absorbed under your justification. A help entry moves as LABEL@KEY (help@--foo, help_all@--foo)."
     if [ -n "${UPDATE_GOLDEN_EXPECT+x}" ]; then
-        want="$( printf '%s' "$UPDATE_GOLDEN_EXPECT" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ *$//' )"
-        got="$(  printf '%s' "$moved"                | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ *$//' )"
+        want="$( printf '%s' "$UPDATE_GOLDEN_EXPECT" | tr ' ' '\n' | grep . | LC_ALL=C sort | tr '\n' ' ' | sed 's/ *$//' )"
+        got="$(  printf '%s' "$moved"                | tr ' ' '\n' | grep . | LC_ALL=C sort | tr '\n' ' ' | sed 's/ *$//' )"
         if [ "$want" != "$got" ]; then
             echo "printffmtparitycheck: MOVED SET MISMATCH — expected {$want}, got {$got}. The manifest was written;"
             echo "  DO NOT COMMIT IT until the difference is explained."
@@ -299,14 +327,38 @@ fi
 
 [ -f "$MANIFEST" ] || { echo "printffmtparitycheck: no manifest at $MANIFEST — run with UPDATE_GOLDEN=1 first"; exit 2; }
 
+pinned=" "
 while read -r label wantRc wantOutHash wantErrHash; do
     [ -n "$label" ] || continue
+    case "$label" in *@*) continue;; esac          # a help entry: compared under its parent label's run
+    pinned="$pinned$label "
+    isSelected "$label" || continue
     runVerb "$label"; rc=$?
-    gotOutHash="$( hashfile "$TMP/out" )"
     gotErrHash="$( hashfile "$TMP/err" )"
     if [ "$rc" != "$wantRc" ]; then
         no "$label: exit code changed ($wantRc -> $rc)"
-    elif [ "$gotOutHash" != "$wantOutHash" ]; then
+        continue
+    fi
+    if isSplit "$label"; then
+        if [ "$wantOutHash" != split ]; then
+            no "$label: pinned as ONE stdout hash — this label is pinned per entry; re-pin with UPDATE_GOLDEN=1"
+            continue
+        fi
+        # prints one PASS line, or one FAIL line per moved entry (bytes, order, added, dropped) plus the premise
+        python3 "$SPLIT" compare "$label" "$TMP/out" "$MANIFEST"; cmpRc=$?
+        if [ "$cmpRc" != 0 ]; then
+            fail=1
+            [ "$cmpRc" = 1 ] || no "$label: test/lib/helpsplit.py compare exited $cmpRc"
+        fi
+        if [ "$gotErrHash" != "$wantErrHash" ]; then
+            no "$label: STDERR bytes changed (sha256 $wantErrHash -> $gotErrHash) — a printf-family conversion altered a refusal/diagnostic message"
+        elif [ "$cmpRc" = 0 ]; then
+            ok "$label (rc=$rc, out=per entry above, err=$gotErrHash)"
+        fi
+        continue
+    fi
+    gotOutHash="$( hashfile "$TMP/out" )"
+    if [ "$gotOutHash" != "$wantOutHash" ]; then
         no "$label: STDOUT bytes changed (sha256 $wantOutHash -> $gotOutHash) — a printf-family conversion altered output"
     elif [ "$gotErrHash" != "$wantErrHash" ]; then
         no "$label: STDERR bytes changed (sha256 $wantErrHash -> $gotErrHash) — a printf-family conversion altered a refusal/diagnostic message"
@@ -315,9 +367,18 @@ while read -r label wantRc wantOutHash wantErrHash; do
     fi
 done <"$MANIFEST"
 
-if [ "$fail" = 0 ]; then
-    echo "ALL PASS — printf-family byte parity holds over $( wc -l <"$MANIFEST" | tr -d ' ' ) verbs"
-else
+# a label nobody pinned is a label nobody checks: the loop above walks the MANIFEST, not LABELS
+for label in $SELECTED; do
+    case "$pinned" in *" $label "*) ;; *) no "$label: in LABELS but not pinned in $MANIFEST — re-pin with UPDATE_GOLDEN=1";; esac
+done
+
+nVerbs="$( awk '$1 !~ /@/' "$MANIFEST" | wc -l | tr -d ' ' )"
+nEntries="$( awk '$1 ~ /@/' "$MANIFEST" | wc -l | tr -d ' ' )"
+if [ "$fail" != 0 ]; then
     echo "printffmtparitycheck: FAIL — see above. Any file whose conversion moved these bytes must be reverted."
+elif [ "$SELECTED" != "$LABELS" ]; then
+    echo "SUBSET PASS — printf-family byte parity holds over the selected labels only: $SELECTED"
+else
+    echo "ALL PASS — printf-family byte parity holds over $nVerbs verbs ($nEntries help entries pinned one per line)"
 fi
 exit $fail

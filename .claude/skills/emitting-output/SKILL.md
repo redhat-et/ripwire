@@ -53,7 +53,9 @@ significant digits; `{}` prints the shortest round-trip. `0.1+0.2` is `0.3` unde
 1. `bash test/printffmtparitycheck.sh` — per-verb SHA-256 of stdout and stderr. **If it does not have a
    label for the verb you touched, it proves nothing about your change: add the label and pin it first.**
    `UPDATE_GOLDEN=1` re-pins; the diff must be additions only. Pinning refuses any verb whose output
-   embeds the git stamp (`at="<sha>"`), because such a verb cannot hold a pin at all.
+   embeds the git stamp (`at="<sha>"`), because such a verb cannot hold a pin at all. The two help tiers
+   are pinned one line per catalog entry (`help_all@--foo PREV SHA`), so a moved help byte FAILs naming
+   the flag; `PRINTF_PARITY_LABELS="help help_all"` runs or re-pins just those.
 2. **A green fence is not coverage.** Measure it: a coverage build showed only 25% of one batch's call
    sites were ever executed by the corpus. Widen at the gaps — `--json` is a whole second output path.
 3. **Differential-test against the pre-conversion binary on a REAL tree.** Build the base commit into a
