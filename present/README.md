@@ -1,6 +1,6 @@
 # present/ — the showcase deck
 
-`ripwire-showcase.pptx` (and its PDF render) is the tool in 39 slides: what it is, the verb
+`ripwire-showcase.pptx` (and its PDF render) is the tool in 40 slides: what it is, the verb
 surface, the measured numbers, and the honesty contract — for anyone who wants the pitch before
 the README.
 
@@ -14,7 +14,7 @@ The deck is generated, not hand-edited — `deck5_ripwire_build.js` is the sourc
 
 ```bash
 cd present
-npm install          # pptxgenjs, pinned by package-lock.json
+npm ci               # pptxgenjs, pinned by package-lock.json
 node deck5_ripwire_build.js   # writes ripwire-showcase.pptx next to itself
 ```
 
