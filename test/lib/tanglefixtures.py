@@ -165,9 +165,9 @@ def steerscope():
 
 # A steer body for a language whose statements need no terminator: its head (signature and declarations), then 30 statements,
 # the loop that writes, `gap` statements, the test, 30 more, then its tail.
-def steer_body(head, loop, gap, test, tail):
+def steer_body(head, loop, gap, test, tail, end=""):
     def pad(op, n):
-        return "".join(f"    total = total {op} {k}\n" for k in range(n))
+        return "".join(f"    total = total {op} {k}{end}\n" for k in range(n))
     return head + pad("+", 30) + loop + pad("* 2 +", gap) + test + pad("-", 30) + tail
 
 
@@ -361,9 +361,7 @@ def write_kotlin(d):
 
 # The steer shapes in Dart (#873, steerdartcheck.sh): the same bodies with semicolons, `var` for the declarations.
 def dt_fn(sig, decls, loop, gap, test):
-    def pad(op, n):
-        return "".join(f"  total = total {op} {k};\n" for k in range(n))
-    return f"int {sig} {{\n  var total = 0;\n{decls}" + pad("+", 30) + loop + pad("* 2 +", gap) + test + pad("-", 30) + "  return total;\n}\n"
+    return steer_body(f"int {sig} {{\n  var total = 0;\n{decls}", loop, gap, test, "  return total;\n}\n", ";")
 
 
 DT_LOOP = "  for (final x in xs) {\n    if (x == 3) {\n      seen = true;\n    }\n  }\n"
@@ -377,7 +375,8 @@ def dt_steer(name, gap, decl=DT_FLAG):
 
 def dt_steerinner(name, opener):
     # steerfar's rewritten flag, then `opener` opens a scope holding the 12 statements and the test (it may name a new `seen`)
-    return dt_fn(f"{name}(List<int> xs)", DT_FLAG, DT_LOOP + opener, 12, DT_TEST + "  }" + (");" if "((" in opener else "") + "\n")
+    end = "  return total;\n  }\n" if " inner(" in opener else "  });\n" if "((" in opener else "  }\n"
+    return dt_fn(f"{name}(List<int> xs)", DT_FLAG, DT_LOOP + opener, 12, DT_TEST + end)
 
 
 def dt_steerafter(name, test, gap=12, decl=DT_FLAG, loop=DT_LOOP):
@@ -403,16 +402,28 @@ def write_dart(d):
                                           comments + "  checked:\n  if (seen) {\n    total += 1;\n  }\n"))
     write(d, "steerscope.dart", dt_fn("steerscope(List<int> xs)", "", DT_SCOPE + "    total += a;\n  }\n", 12,
                                         "  for (var a = 0; a < 10; a++) {\n    if (a == 5) {\n      break;\n    }\n    total += a;\n  }\n"))
+    write(d, "steerscopeif.dart", dt_fn("steerscopeif(List<int> xs)", "", DT_SCOPE + "    total += a;\n  }\n", 12, "  if (a == 5) {\n    total += 1;\n  }\n"))
     write(d, "steerscopein.dart", dt_fn("steerscopein(List<int> xs)", "", DT_SCOPE, 12, "  if (a == 5) {\n    total += 1;\n  }\n  }\n"))
     write(d, "steerdestructure.dart", dt_steerinner("steerdestructure", "  {\n    var (seen, n) = (xs.length > 3, xs.length);\n"))
     write(d, "steerforin.dart", dt_steerinner("steerforin", "  for (final seen in [false]) {\n"))
+    write(d, "steerforpattern.dart", dt_steerinner("steerforpattern", "  for (final (seen, n) in [(false, 1)]) {\n"))
+    write(d, "steerdeeppattern.dart", dt_steerinner("steerdeeppattern", "  {\n    var [[[[[[[[[[seen]]]]]]]]]] = deep;\n"))
+    write(d, "steerforhead.dart", dt_fn("steerforhead(List<int> xs)", "", "  for (var i = 0; i < 20; i++) {\n", 12, "  if (i == 5) {\n    total += 1;\n  }\n  }\n"))
+    write(d, "steermember.dart", dt_steer("steermember", 12, "  var seen = ''.codeUnits;\n"))
+    write(d, "steermembers.dart", dt_steer("steermembers", 12, "  var k = 0, seen = ''.codeUnits;\n"))
+    write(d, "steerinitcomment.dart", dt_steer("steerinitcomment", 12, "  var k = 0, seen /* flag */ = false;\n"))
     write(d, "steernested.dart", dt_steerinner("steernested", "  {\n"))
     write(d, "steerclosureparam.dart", dt_steerinner("steerclosureparam", "  [false].forEach((seen) {\n"))
     write(d, "steerclosureitem.dart", dt_steerinner("steerclosureitem", "  [false].forEach((item) {\n"))
-    write(d, "steerlocalfn.dart", dt_steerinner("steerlocalfn", "  int inner(bool seen) {\n").replace("  }\n  total = total - 0;", "  return total;\n  }\n  total = total - 0;"))
+    write(d, "steerlocalfn.dart", dt_steerinner("steerlocalfn", "  int inner(bool seen) {\n"))
+    write(d, "steeroptional.dart", dt_steerinner("steeroptional", "  int inner([bool seen = false]) {\n"))
+    write(d, "steerfnparam.dart", dt_steerinner("steerfnparam", "  int inner(bool seen(int q)) {\n"))
+    write(d, "steerfnparamitem.dart", dt_steerinner("steerfnparamitem", "  int inner(bool item(int seen)) {\n"))
+    write(d, "steercatchnote.dart", dt_steerinner("steercatchnote", "  try {\n    total += 1;\n  } catch (seen) /* note */ {\n"))
     write(d, "steercatch.dart", dt_steerinner("steercatch", "  try {\n    total += 1;\n  } catch (seen) {\n"))
     write(d, "steernamedarg.dart", dt_steerafter("steernamedarg", "  if (accept(seen: false)) {\n    total += 1;\n  }\n"))
     write(d, "steerargread.dart", dt_steerafter("steerargread", "  if (accept(seen)) {\n    total += 1;\n  }\n"))
+    write(d, "steernamedvalue.dart", dt_steerafter("steernamedvalue", "  if (accept(value: seen.hashCode)) {\n    total += 1;\n  }\n"))
     write(d, "steerswitch.dart", dt_steerafter("steerswitch", "  switch (seen) {\n    case true:\n      total += 1;\n    default:\n      break;\n  }\n"))
     write(d, "steerprefix.dart", dt_steerafter("steerprefix", "  if (hits == 3) {\n    total += 1;\n  }\n", decl="  var hits = 0;\n",
                                                 loop="  for (final x in xs) {\n    if (x == 3) {\n      ++hits;\n    }\n  }\n"))
