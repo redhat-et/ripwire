@@ -171,8 +171,8 @@ JADD="$( printf '%s' "$JSON2" | python3 -c 'import json,sys; d=json.load(sys.std
 # ═══ #3 --pack-task ═════════════════════════════════════════════════════════════════════════════════════
 JSON3="$( parses "--pack-task" "$BIN" . --pack-task="add two numbers" --json --no-cache )"
 JBT="$( printf '%s' "$JSON3" | jget budget_tokens )"
-[ "$JBT" = "6000" ] \
-    && ok "--pack-task: budget_tokens= default (6000)" \
+[ "$JBT" = "16000" ] \
+    && ok "--pack-task: budget_tokens= default (16000)" \
     || no "--pack-task: budget_tokens unexpected (got '$JBT')"
 JBODY0="$( printf '%s' "$JSON3" | jget 'bodies[0].n' )"
 [ -n "$JBODY0" ] \

@@ -5326,6 +5326,14 @@ made, ranked, with the quality lens on it, instead of as a second round trip. Th
 `kPackTaskDefaultTokens × kBytesPerTokenBody` and rests on nothing else, and the byte-saving story is
 recorded here as refuted rather than left available to be repeated.
 
+**Addendum, 2026-12-21 (ORIENT-16K).** The `--pack-task` default rose from 6,000 to 16,000 tokens
+(`kPackTaskDefaultTokens` was renamed `kPackTaskDefaultBudgetTokens` so the census in `docs/LIMITS.md` lists it). This
+allowance did **not** follow, because `--for` page 1 is owner-pinned byte for byte. The 6,000 it was derived from now has its own
+name, `kForAnchorBodyBudgetTokens`, and the tolerance-band `static_assert` checks the derivation against that constant. A
+second `static_assert` keeps the registered sentence true at the new default: one anchor-resolved body still costs at most one
+whole default bundle (now strictly less). `--for` output was byte-identical across 72 probes (this tree plus six unchanged
+external corpora; XML, compact and `--json`; name-exact and conceptual tasks).
+
 **Every guard is identical, and the strongest of them is stronger than registered:** the whole
 `--eval-skills` report — every arm, every split, the judged-only line — is **byte-identical** between the
 two binaries, not merely equal on the four pinned numbers.
