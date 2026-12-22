@@ -1036,6 +1036,7 @@ for _g in \
     preludevetocheck \
     preproccondcheck \
     preprocdeadscalecheck \
+    printfpinsplitcheck \
     prmaskanchorcheck \
     prnestedcapcheck \
     probecheck \
