@@ -132,7 +132,8 @@ bv_none(){   # LABEL PATH WHY — no defect-shape row of ANY facet anchored in P
 # `cmd && no "…" || ok "…"` is the suite's usual absence spelling and is exactly the vacuous-assert shape (an
 # absence grep off a capture whose run status nothing reads), and n_orno / n_if / n_wrapped judge a PRESENCE arm
 # (`grep -q …`) off such a capture, which is the status-unread shape, so a row there is a sibling facet doing its
-# job, not a false positive of this one. Everywhere else the stronger any-facet absence is what is asserted.
+# job, not a false positive of this one. n_negpass / n_negfail / n_brace2 read the same kind of capture, for the same
+# reason. Everywhere else the stronger any-facet absence is what is asserted.
 bv_none_facet(){  # LABEL PATH WHY
     if [ "$QD_OK" != 1 ]; then
         no "$1: cannot read an absence in $2 off a failed run"
@@ -297,9 +298,9 @@ bv_pair n_wrapped p_bare "the WRAPPED spelling G2 counts and deliberately does n
 bv_pair n_heredoc p_bare "the chain is a heredoc BODY, which is data"
 bv_pair n_passonly p_bare "\`&& ok\` with no \`|| no\`: nothing borrows the verdict"
 bv_pair n_reverse p_bare "reverse polarity (\`&& no … || ok …\`): the FAIL arm runs first" facet-only
-bv_pair n_negpass p_bare "a NEGATED PASS reporter (\`&& ! ok …\`): the FAIL arm runs when ok SUCCEEDED"
-bv_pair n_negfail p_bare "a NEGATED FAIL reporter (\`|| ! no …\`): the next link reads the inverse of its status"
-bv_pair n_brace2  p_brace "the brace-group FAIL reporter is on the NEXT line: the wrapped population"
+bv_pair n_negpass p_bare "a NEGATED PASS reporter (\`&& ! ok …\`): the FAIL arm runs when ok SUCCEEDED" facet-only
+bv_pair n_negfail p_bare "a NEGATED FAIL reporter (\`|| ! no …\`): the next link reads the inverse of its status" facet-only
+bv_pair n_brace2  p_brace "the brace-group FAIL reporter is on the NEXT line: the wrapped population" facet-only
 if [ -z "$( bv_row "test/p_bare.sh" )" ]; then
     no "§3 n_nontest: the mutation twin test/p_bare.sh printed no $NAME row, so the absence in scripts/n_nontest.sh proves nothing"
 else
