@@ -1649,7 +1649,9 @@ Discloses: `capped`, `mention_syms_capped`, `ranking_capped`, `syms_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kForAnchorBodyBudgetTokens` | `6000` | — | the T3 round's default bundle, which --for's anchor body allowance is priced at |
 | `kOverCeilingKeyBytes` | `22` | — | `,"over_ceiling":true` + the closing brace |
+| `kPackTaskDefaultBudgetTokens` | `16000` | — | the default budget when no explicit budget is given |
 | `kPackTaskFullHeadRows` | `10` | — | — |
 | `kPackTaskHeadFloorRows` | `4` | — | == forbudgetfit.h kForBudgetRowFloor (the rank 1..4 floor) |
 | `kPackTaskNameMaxWords` | `12` | — | a longer question is served the full bundle (it may ask for more than one location) |
@@ -1691,6 +1693,7 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxPartitions` | `16` | BOUNDARY | — |
+| `kPartitionAgentDefaultBudgetTokens` | `6000` | — | — |
 
 ### `src/pathgaps.h`
 
