@@ -912,7 +912,9 @@ for _g in \
     mcpw2fixcheck \
     mcpw3fixcheck \
     mcpwatchercheck \
+    mdanchorscalecheck \
     mdembedcheck \
+    mdscopescalecheck \
     mdsectioncheck \
     memceilingcheck \
     memguardcheck \

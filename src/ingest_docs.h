@@ -264,48 +264,83 @@ inline void scanBacktickMentions( std::string_view line, std::size_t lineStart, 
     }
 }
 
-void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_view stem, TSNode root,
-                      std::vector<RawDef>& defs, std::vector<RawRef>& refs )
+// ── THE MARKDOWN DOC-PASS COST COUNTERS ─────────────────────────────────────────────────────────────────
+// RIPWIRE_STATS `[mem] md_docs stem=<stem> headings=H anchors=A slug_builds=S scope_steps=P`, one line per
+// markdown FILE on stderr and nothing at all when the variable is unset, so stdout, stderr and rc of every
+// ordinary run are byte-unchanged (memstats.h's contract). Two super-linear rows of the 2026-11-28 static
+// audit are measured here, and nothing else in extractMarkdown is:
+//   slug_builds — every mdSlugOf() the (5c) anchor pass runs. The pass used to rebuild a heading's slug for
+//                 every pending anchor (anchors x headings per file, with the allocation inside the inner
+//                 loop); it now builds the per-file slug index ONCE, so this is <= headings per file.
+//   scope_steps — every heading-level comparison the (2) hierarchy pass makes looking for a parent. The
+//                 backward prefix rescan cost N^2/2 on a flat run of N same-level siblings; the level stack
+//                 costs one push and at most one pop each, so this is <= 2 x headings per file.
+// Both are PRODUCTS of counts on the pre-fix shape, so they are u64 and widened before any multiply (`long`
+// is 32 bits on MSVC and this repo targets clang-cl and cl.exe). Gates: test/mdanchorscalecheck.sh and
+// test/mdscopescalecheck.sh — 4x the input may cost at most 8x the counter.
+struct MdDocCost
 {
-    using mdtier::MdHeading;
+    std::uint64_t headings   = 0;
+    std::uint64_t anchors    = 0;
+    std::uint64_t slugBuilds = 0;
+    std::uint64_t scopeSteps = 0;
+};
 
-    pushDocFileNode( fileId, src, stem, defs );
-
-    mdtier::MdWalkOut walk;
-    mdtier::mdWalk( root, src, false, 0, walk );
-
-    // The walk is preorder ⇒ headings and opaque ranges arrive in byte order; ASSUME rather than re-sort
-    // (a re-sort would hide a walk-order bug behind deterministic-looking output).
-    for( std::size_t i = 1; i < walk.headings.size(); ++i )
+void emitMdDocCost( std::string_view stem, const MdDocCost& cost )
+{
+    if( !memstats::enabled() )
     {
-        ASSUME( walk.headings[ i - 1 ].startByte <= walk.headings[ i ].startByte );
+        return;
     }
+    rw::emitTo( stderr, "[mem] md_docs stem={} headings={} anchors={} slug_builds={} scope_steps={}\n", stem, cost.headings, cost.anchors, cost.slugBuilds,
+                cost.scopeSteps );
+}
 
-    // (2) section spans + hierarchy over the MERGED heading list: endByte = next same-or-higher heading's
-    // start (else EOF); scope = nearest earlier heading with a strictly shallower level.
-    for( std::size_t i = 0; i < walk.headings.size(); ++i )
+// (2) one Section per markdown heading, over the MERGED ATX+setext list: endByte = the next same-or-higher
+// heading's start (else EOF), and scope = the nearest EARLIER heading of a strictly shallower level, so the
+// canonical id stays path::Parent::Child. Each heading's endByte is written back for the containment scan the
+// caller runs afterwards.
+//
+// HEADING-LEVEL-STACK (audit row 11): `open` holds the headings that may still be a parent, outermost first and
+// so at strictly increasing levels — the shape src/ingest_docpass.h pushHtmlUnitDefs already uses for HTML
+// units, kept rather than invented a second time. Popping everything at this heading's level or deeper leaves
+// the nearest earlier strictly-shallower heading on top, the same answer the backward prefix rescan gave, at one
+// push and at most one pop per heading instead of N^2/2 compares on a flat run of N siblings
+// (test/mdscopescalecheck.sh A2/A4 pin the equivalence, S1/S2 the cost).
+//
+// The FORWARD span scan is a different loop and a different cost: it stops at the next same-or-higher heading, so
+// a flat run breaks it immediately and only the <= 6 headings of a deepening chain (level 1..6) can walk far. It
+// is not that row and is left as it was.
+void pushMdSectionDefs( std::uint32_t fileId, std::string_view src, std::vector<mdtier::MdHeading>& headings, std::vector<RawDef>& defs, MdDocCost& cost )
+{
+    std::vector<std::size_t> open;   // headings whose section may still enclose the next one, outermost first
+    open.reserve( headings.size() );
+    for( std::size_t i = 0; i < headings.size(); ++i )
     {
-        MdHeading&    h       = walk.headings[ i ];
-        std::uint32_t spanEnd = std::uint32_t( src.size() );
-        for( std::size_t j = i + 1; j < walk.headings.size(); ++j )
+        mdtier::MdHeading& h       = headings[ i ];
+        std::uint32_t      spanEnd = std::uint32_t( src.size() );
+        for( std::size_t j = i + 1; j < headings.size(); ++j )
         {
-            if( walk.headings[ j ].level <= h.level )
+            if( headings[ j ].level <= h.level )
             {
-                spanEnd = walk.headings[ j ].startByte;
+                spanEnd = headings[ j ].startByte;
                 break;
             }
         }
         h.endByte = spanEnd;
 
-        std::string scope;
-        for( std::size_t p = i; p > 0; --p )   // p-- in the condition wraps at 0 under -fsanitize=integer (G1)
+        while( !open.empty() && headings[ open.back() ].level >= h.level )
         {
-            if( walk.headings[ p - 1 ].level < h.level )
-            {
-                scope = walk.headings[ p - 1 ].name;
-                break;
-            }
+            ++cost.scopeSteps;
+            open.pop_back();   // a sibling, or something deeper: it encloses nothing from here on
         }
+        ++cost.scopeSteps;     // the compare that ends the search: the top is the parent, or there is none
+        std::string scope;
+        if( !open.empty() )
+        {
+            scope = headings[ open.back() ].name;
+        }
+        open.push_back( i );
 
         RawDef d;
         d.fileId    = fileId;
@@ -320,6 +355,57 @@ void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_vi
         d.scope     = std::move( scope );
         defs.push_back( std::move( d ) );
     }
+}
+
+// (5c) anchors: [x](#slug) → the heading whose GitHub slug matches, in THIS file. ANCHOR-SLUG-MAP (audit row 7):
+// one FIRST-WINS `slug -> heading` index per FILE, then one lookup per anchor — not mdSlugOf( h.name ) rebuilt,
+// with its allocation, for every (anchor, heading) pair. try_emplace in walk order reproduces the old inner
+// loop's tie-break exactly: that loop `break`s at the first heading whose slug matches, so the first insertion is
+// the one that must stand (test/mdanchorscalecheck.sh A1 pins both file orders). The caller skips an empty anchor
+// list, so a doc without one builds nothing. Dangling anchors drop, like a wikilink with no target; GitHub's
+// -1/-2 collision suffixes are not modelled (infra/mdslug.h says so).
+void pushMdAnchorRefs( std::uint32_t fileId, const std::vector<mdtier::MdHeading>& headings,
+                       const std::vector<std::pair<std::uint32_t, std::string>>& pendingAnchors, std::vector<RawRef>& refs, MdDocCost& cost )
+{
+    HashMap<std::string, std::uint32_t> slugToHeading;
+    slugToHeading.reserve( headings.size() );
+    for( std::size_t i = 0; i < headings.size(); ++i )
+    {
+        ++cost.slugBuilds;
+        slugToHeading.try_emplace( mdtier::mdSlugOf( headings[ i ].name ), std::uint32_t( i ) );
+    }
+    for( const auto& [ refByte, slug ] : pendingAnchors )
+    {
+        const auto hit = slugToHeading.find( slug );
+        if( hit == slugToHeading.end() )
+        {
+            continue;
+        }
+        RawRef r;
+        r.fileId = fileId; r.startByte = refByte; r.lang = Lang::Markdown; r.isInherit = false;
+        r.name = headings[ hit->second ].name;
+        refs.push_back( std::move( r ) );
+    }
+}
+
+void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_view stem, TSNode root,
+                      std::vector<RawDef>& defs, std::vector<RawRef>& refs )
+{
+    MdDocCost cost;   // the RIPWIRE_STATS `[mem] md_docs` line, emitted once at the end of this file's pass
+
+    pushDocFileNode( fileId, src, stem, defs );
+
+    mdtier::MdWalkOut walk;
+    mdtier::mdWalk( root, src, false, 0, walk );
+
+    // The walk is preorder ⇒ headings and opaque ranges arrive in byte order; ASSUME rather than re-sort
+    // (a re-sort would hide a walk-order bug behind deterministic-looking output).
+    for( std::size_t i = 1; i < walk.headings.size(); ++i )
+    {
+        ASSUME( walk.headings[ i - 1 ].startByte <= walk.headings[ i ].startByte );
+    }
+
+    pushMdSectionDefs( fileId, src, walk.headings, defs, cost );
 
     // opaque-range membership for the line scan below. Ranges arrive in byte order and never nest (every
     // opaque node type is a leaf block for the walk), so a linear cursor suffices.
@@ -509,21 +595,15 @@ void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_vi
     }
 
     // (5c) anchors: [x](#slug) → the heading whose GitHub slug matches, in THIS file (first match wins on
-    // a collision — GitHub's -1/-2 suffixes are not modelled). Dangling anchors drop, like wikilinks.
-    for( const auto& [ refByte, slug ] : pendingAnchors )
+    // a collision). pushMdAnchorRefs above holds the rule and the per-file slug index it reads.
+    if( !pendingAnchors.empty() )
     {
-        for( const MdHeading& h : walk.headings )
-        {
-            if( mdtier::mdSlugOf( h.name ) == slug )
-            {
-                RawRef r;
-                r.fileId = fileId; r.startByte = refByte; r.lang = Lang::Markdown; r.isInherit = false;
-                r.name = h.name;
-                refs.push_back( std::move( r ) );
-                break;
-            }
-        }
+        pushMdAnchorRefs( fileId, walk.headings, pendingAnchors, refs, cost );
     }
+
+    cost.headings = walk.headings.size();
+    cost.anchors  = pendingAnchors.size();
+    emitMdDocCost( stem, cost );
 }
 
 }   // namespace — ingest_docs.h section of ingest.cpp
