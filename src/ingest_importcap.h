@@ -289,14 +289,22 @@ ImportSpec normaliseCSharpImport( TSNode directive, std::string_view src )
 }
 
 // ── DepDialect::Dart ─────────────────────────────────────────────────────────────────────────────────
-// The capture is the URI `string_literal` of an `import` or `export` (#551): strip its one quote pair, as the Web arm does for a
-// non-call directive. Whether the URI is relative, `package:` or another scheme is resolve.h's resolveDartImport's business; the
-// Include target is the URI as written. An empty URI, or one with an interpolation, names no file and is not recorded.
-ImportSpec normaliseDartImport( std::string_view raw )
+// The capture is the URI `string_literal` of an `import` or `export` (#551), in any spelling Dart has for one literal: one quote
+// or three, with or without the raw prefix `r`. Whether the URI is relative, `package:` or another scheme is resolve.h's
+// resolveDartImport's business; the Include target is the URI as written. An empty URI, an interpolation or escape in a non-raw
+// literal, and two adjacent literals (the quote then sits inside the text) name no file here and are not recorded.
+ImportSpec normaliseDartImport( std::string_view literal )
 {
     ImportSpec out;
-    const std::string_view uri = pattern::stripQuotePair( raw );
-    if( uri.size() + 2 == raw.size() && uri.find( '$' ) == std::string_view::npos )   // one plain quote pair, no `${…}`
+    const bool isRaw = literal.starts_with( 'r' );
+    literal.remove_prefix( isRaw ? 1 : 0 );
+    const std::string_view fence = literal.substr( 0, literal.starts_with( "'''" ) || literal.starts_with( "\"\"\"" ) ? 3 : 1 );
+    if( literal.size() <= 2 * fence.size() || !literal.ends_with( fence ) )
+    {
+        return out;
+    }
+    const std::string_view uri = literal.substr( fence.size(), literal.size() - 2 * fence.size() );
+    if( uri.find( fence.front() ) == std::string_view::npos && ( isRaw || uri.find_first_of( "$\\" ) == std::string_view::npos ) )
     {
         out.text = std::string( uri );
     }

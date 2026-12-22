@@ -90,11 +90,16 @@
 ; `export` (a re-export is a dependency, as a TypeScript `export * from` is). A conditional import
 ; (`import 'x.dart' if (dart.library.io) 'y.dart';`) records its first URI only: the configuration URIs sit one level
 ; deeper (configuration_uri) and are not matched. `part` / `part of` are other directives and stay out, and so does a
-; library-prefix binding (`as ab`): binding `ab.build()` is the next slice.
+; library-prefix binding (`as ab`): binding `ab.build()` is the next slice. A `deferred as` import holds its `uri` directly,
+; with no configurable_uri around it.
 (import_specification
   (configurable_uri
     (uri
       (string_literal) @import.path)))
+
+(import_specification
+  (uri
+    (string_literal) @import.path))
 
 (library_export
   (configurable_uri
