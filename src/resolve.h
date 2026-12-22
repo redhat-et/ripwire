@@ -3173,7 +3173,8 @@ struct DartPackages
     [[nodiscard]] bool empty() const noexcept { return dirsOf.empty(); }
 };
 
-// The top-level `name:` of a pubspec.yaml: a line that starts with `name:` at column 0 (an indented `name:` belongs to a nested map),
+// The top-level `name:` of a pubspec.yaml: a line that starts with `name:` at column 0 (an indented `name:` belongs to a nested map;
+// the key may be quoted),
 // its value trimmed of spaces, quotes and a trailing comment. "" when the file declares none.
 inline std::string dartPubspecName( std::string_view yaml )
 {
@@ -3182,11 +3183,14 @@ inline std::string dartPubspecName( std::string_view yaml )
         const std::size_t eol  = std::min( yaml.find( '\n', at ), yaml.size() );
         std::string_view  line = yaml.substr( at, eol - at );
         at = eol + 1;
-        if( !line.starts_with( "name:" ) )
+        const bool             isQuoted = line.starts_with( '"' ) || line.starts_with( '\'' );
+        const std::string_view key      = line.substr( isQuoted ? 1 : 0, 4 );
+        const std::string_view after    = line.substr( std::min<std::size_t>( line.size(), isQuoted ? 6 : 4 ) );
+        if( key != "name" || ( isQuoted && ( line.size() < 6 || line[ 5 ] != line[ 0 ] ) ) || !after.starts_with( ':' ) )
         {
             continue;
         }
-        line.remove_prefix( 5 );
+        line = after.substr( 1 );
         line = line.substr( 0, line.find( " #" ) );
         while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) ) { line.remove_prefix( 1 ); }
         while( !line.empty() && ( line.back() == ' ' || line.back() == '\t' || line.back() == '\r' ) ) { line.remove_suffix( 1 ); }
@@ -3213,6 +3217,8 @@ inline DartPackages buildDartPackages( const IngestResult& ing )
             continue;
         }
         std::string disk = diskPath( ing, f );
+        // the root's own directory: "" in a single-root run, the root's label when several roots are merged
+        const std::string_view top = f < ing.fileRoot.size() ? std::string_view( ing.rootLabels[ ing.fileRoot[ f ] ] ) : std::string_view{};
         while( true )
         {
             const std::size_t relCut  = rel.rfind( '/' );
@@ -3233,7 +3239,7 @@ inline DartPackages buildDartPackages( const IngestResult& ing )
                     }
                 }
             }
-            if( relCut == std::string_view::npos )
+            if( dir.size() <= top.size() )
             {
                 break;   // the root itself was the last directory read
             }
