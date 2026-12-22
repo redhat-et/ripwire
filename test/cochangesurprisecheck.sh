@@ -249,7 +249,7 @@ fi
 #      cross-dialect rows the old per-file form always let through.
 dialectOf(){   # path -> dialect token, or "none"
     case "${1##*.}" in
-        c|cc|cpp|cxx|h|hpp|hh|hxx|m|mm) printf 'cfam' ;;
+        c|cc|cpp|cxx|h|hpp|hh|hxx|m|mm|cu|cuh|metal) printf 'cfam' ;;   # .cu/.cuh/.metal index as Lang::Cpp (kLangTable)
         ts|tsx|mts|cts|js|jsx|mjs|cjs)  printf 'web'  ;;
         py) printf 'py' ;;   go) printf 'go' ;;   rs) printf 'rs' ;;
         swift) printf 'swift' ;;  java) printf 'java' ;;  cs) printf 'cs' ;;  php) printf 'php' ;;

@@ -21,7 +21,7 @@ ceiling and a tangled new function. `placeholder`, `super-linear` and `perf-shap
 | `placeholder` | an added stub or TODO |
 | `defect-shape` | a defect review kept finding by hand (`defect=` names the shape) |
 | `tangle` | a long function's nesting, deep share and steering locals |
-| `coupling` | a class, file or directory that gained couplings, or a new import cycle |
+| `coupling` | a new import cycle between two areas of the tree (report-only); classes, files and directories that gained couplings as a root count |
 | `super-linear` | work a loop repeats over a container that can grow |
 | `perf-shape` | a hint: the change added a shape inside a symbol it wrote (`rule=` names it: `deprecated-call`) |
 

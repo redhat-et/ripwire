@@ -143,11 +143,14 @@ if len( sites ) < 11:
 else:
     ok( "(A) the scan still sees its subject (%d site(s) >= the floor of 11)" % len( sites ) )
 
-if len( exempt ) != 2:
-    no( "(A) %d crawl-denylist row(s) exempted, expected exactly 2 (src/ingest.h, src/mcpindex.h): %s"
+# 12-20: the watcher's private denylist copy (src/mcpindex.h) went away with the one-table unification, so the
+# exempt shape now has exactly ONE definition site: ingest.h's kCrawlSkipDirs. A second file re-growing a
+# ".claude" denylist row lands here red until it is reviewed.
+if len( exempt ) != 1:
+    no( "(A) %d crawl-denylist row(s) exempted, expected exactly 1 (src/ingest.h): %s"
         % ( len( exempt ), ", ".join( exempt ) ) )
 else:
-    ok( "(A) exactly 2 crawl-denylist rows exempted (a directory NAME to skip, never a path built)" )
+    ok( "(A) exactly 1 crawl-denylist row exempted (a directory NAME to skip, never a path built)" )
 if len( project_exempt ) != 1:
     no( "(A) %d repository-relative .claude/CLAUDE.md row(s) exempted, expected exactly 1 (src/wrap.h): %s"
         % ( len( project_exempt ), ", ".join( project_exempt ) ) )

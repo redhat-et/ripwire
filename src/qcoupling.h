@@ -4,10 +4,16 @@
 // file→file dependency structure, compared between the baseline and the target the way every other kind is.
 //
 //   new-cycle        a file-level import cycle (a strongly connected component, Tarjan 1972) that is new at the
-//                    target, a file that joins an existing one, or two existing ones merged into one. GATES
-//                    unless every file the change put in a cycle is test code (test scope: report-only).
-//                    A cycle is the one yes/no fact in the set (pt-act's noise study on #845: 18 real merge
-//                    pairs, no cycle moved), and cycles predict defects and change-proneness (Oyetoyan et al.).
+//                    target, a file that joins an existing one, or two existing ones merged into one. REPORT-ONLY
+//                    (owner 12-15, COUPLING-NARROW-A: untested at PR time, so it never gates). A cycle is the one
+//                    yes/no fact in the set (pt-act's noise study on #845: 18 real merge pairs, no cycle moved),
+//                    and cycles predict defects and change-proneness (Oyetoyan et al.). Each finding says whether
+//                    the cycle SPANS AREAS (cycleSpansAreas: two of its files in directories neither of which holds
+//                    the other) and whether it CROSSES NEWLY (it spans, and no baseline cycle it grew from did: a
+//                    fresh cycle, a join or a merge that made two areas cyclic); the kind (qdkind_coupling.h) prints
+//                    a row only for a cycle that crosses newly and counts the rest: in layered repos 12-46 % of files already sit in a cycle, and the 8 standing cycles a
+//                    blind labeller read (tmp/orch-1215/fable-coupling RESULTS.md) were all idiomatic and all
+//                    inside one area.
 //   coupling-change  Ca (afferent: who depends on it) and Ce (efferent: what it depends on) rose, at three
 //                    granularities, each row saying which with at=, in this order:
 //                      class   the PRIMARY level (owner 12-02): distinct other types, from the proven call edges between
@@ -18,7 +24,9 @@
 //                      dir     distinct directories, with I/A/D — src/arch.h computeModuleMetrics, --arch's numbers;
 //                    REPORT-ONLY. cand="1" marks |dCa| or |dCe| >= 3, the first gating candidate #845 ruled on.
 //                    A row says the change made coupling GROW on an existing unit (El Emam et al. 2001: size
-//                    confounds the absolute levels, so the level alone is never the finding).
+//                    confounds the absolute levels, so the level alone is never the finding). The kind folds
+//                    these findings into a root count unless coupling is the only kind selected (owner 12-15:
+//                    0 of 998 replayed coupling-change rows were acted on).
 //
 // A file in a language whose file edges this build does not read (LangFacts::fileEdges Unmeasured) has no row:
 // its zeros would be the missing data. The answer names those languages (coupling_unread_for_lang=) instead: beside a coupling
@@ -159,6 +167,23 @@ inline std::uint32_t couplingUnreadTouched( const CouplingSnap& base, const Coup
     return touched;
 }
 
+// COUPLING-NARROW-A: the edges (file-id space) out of a DECLARATION file (LangFacts::api.declarationFiles, TS `.d.ts`), mapped by
+// `toSlot` into `deferred`: the file is types only, erased at compile time, so what it imports closes no cycle at runtime.
+template <class ToSlot>
+inline void appendDeclarationFileEdges( const IngestResult& ing, const std::vector<std::string>& rel, const std::vector<std::uint64_t>& rawEdges,
+                                        ToSlot&& toSlot, std::vector<std::uint64_t>& deferred )
+{
+    for( const std::uint64_t e : rawEdges )
+    {
+        const std::uint32_t    f    = couplingEdgeFrom( e );
+        const std::string_view decl = langFacts( langOfPath( ing.files[f] ) ).api.declarationFiles;
+        if( !decl.empty() && rel[f].ends_with( decl ) )
+        {
+            deferred.push_back( toSlot( e ) );
+        }
+    }
+}
+
 // The coupling facts of one indexed tree. Edges are the LOAD-TIME graph --deps and --arch read (lazy imports out,
 // un-deduped occurrences folded to one), so a row here and a number there agree.
 inline CouplingSnap couplingSnapOf( const IngestResult& ing, std::string_view root )
@@ -236,7 +261,8 @@ inline CouplingSnap couplingSnapOf( const IngestResult& ing, std::string_view ro
     std::sort( snap.edges.begin(), snap.edges.end() );
     snap.deferred.resize( sa.deferredPairs.size() );   // file-id space, the packCouplingEdge packing; every one is a raw edge
     std::transform( sa.deferredPairs.begin(), sa.deferredPairs.end(), snap.deferred.begin(), toSlots );
-    std::sort( snap.deferred.begin(), snap.deferred.end() );
+    appendDeclarationFileEdges( ing, rel, rawEdges, toSlots, snap.deferred );
+    rw::sortutil::sortUnique( snap.deferred );
     if( contain.pairs > 0 )
     {
         // the cut edges = the raw edges the containment rule left out
@@ -707,7 +733,9 @@ struct CouplingFinding
     std::uint32_t    now = 0;        // coupling-change: Ca+Ce now; new-cycle: the cycle's size now
     std::uint64_t    key = 0;        // the ack identity
     bool             isNew      = false;   // the unit did not exist at the baseline
-    bool             reportOnly = false;   // sev="minor": every coupling-change row, and a new-cycle in test scope
+    bool             reportOnly = false;   // sev="minor": every coupling finding (owner 12-15: new-cycle is report-only too)
+    bool             spansAreas    = false;   // new-cycle: cycleSpansAreas — two of its files in directories neither of which holds the other
+    bool             crossesNewly  = false;   // new-cycle: spansAreas, and no baseline cycle it grew from (joined=, merged=) spanned areas
     std::vector<std::pair<std::string_view, std::string>> attrs;   // the row's tail, in emit order
 };
 
@@ -1026,6 +1054,55 @@ inline std::vector<std::vector<std::string>> cyclesOf( const CouplingSnap& s, co
     return out;
 }
 
+// `outer` is `inner` or one of its ancestors. The repo root ("") is an area of its own: it holds only itself, so a root module
+// (index.ts, app.py) in a cycle with a file under src/ spans two areas.
+inline bool couplingDirHolds( std::string_view outer, std::string_view inner ) noexcept
+{
+    return inner == outer || ( !outer.empty() && inner.size() > outer.size() && inner.starts_with( outer ) && inner[ outer.size() ] == '/' );
+}
+
+// COUPLING-NARROW-A (owner 12-15): a cycle SPANS AREAS when two of its files sit in directories neither of which holds the other
+// (src/ui/ and src/db/). A cycle inside one directory, or down one branch of the tree (src/a.rs and src/a/b.rs: a Rust child
+// module under its parent; pkg/__init__.py and pkg/sub/m.py: a Python subpackage under its package), stays in one area. The
+// directories of a one-area cycle form a chain, so every one of them holds the deepest: a directory that does not is the
+// second area. Language-free: it reads paths only.
+inline bool cycleSpansAreas( const std::vector<std::string>& cycle ) noexcept
+{
+    std::string_view deepest;
+    for( const std::string& p : cycle )
+    {
+        const std::string_view d = includerDir( p );
+        deepest                  = d.size() > deepest.size() ? d : deepest;
+    }
+    return std::any_of( cycle.begin(), cycle.end(), [ deepest ]( const std::string& p ) { return !couplingDirHolds( includerDir( p ), deepest ); } );
+}
+
+// COUPLING-NARROW-A: per baseline cycle (spelled at the rename-mapped `basePaths`), whether it already spanned two areas, judged
+// at its BASELINE paths: a rename that moved a member across areas (src/ui/b.h -> src/db/b.h) must not make the old one-area
+// cycle read as one that already crossed.
+inline std::vector<char> baselineCyclesSpanAreas( const CouplingSnap& base, const std::vector<std::string>& basePaths, const std::vector<std::vector<std::string>>& wasCycles )
+{
+    std::vector<std::pair<std::string, std::string>> atBasePath;   // sorted (path as matched, baseline path)
+    atBasePath.reserve( basePaths.size() );
+    for( std::size_t i = 0; i < basePaths.size() && i < base.paths.size(); ++i )
+    {
+        atBasePath.emplace_back( basePaths[ i ], base.paths[ i ] );
+    }
+    std::sort( atBasePath.begin(), atBasePath.end() );
+    std::vector<char> spans( wasCycles.size() );
+    std::transform( wasCycles.begin(), wasCycles.end(), spans.begin(), [ & ]( const std::vector<std::string>& c )
+    {
+        std::vector<std::string> original( c );
+        for( std::string& p : original )
+        {
+            const auto it = rw::sortutil::lowerBound( atBasePath.begin(), atBasePath.end(), p, []( const std::pair<std::string, std::string>& a, const std::string& b ) { return a.first < b; } );
+            p = it != atBasePath.end() && it->first == p ? it->second : p;
+        }
+        return char( cycleSpansAreas( original ) );
+    } );
+    return spans;
+}
+
 // new-cycle: a target cycle with a file no baseline cycle held, or one that merges two baseline cycles
 inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std::string>& basePaths, const CouplingSnap& now, std::vector<CouplingFinding>& out )
 {
@@ -1039,6 +1116,7 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
         }
     }
     std::sort( cycleOfPath.begin(), cycleOfPath.end() );
+    const std::vector<char> wasSpans = baselineCyclesSpanAreas( base, basePaths, wasCycles );
     for( const std::vector<std::string>& cycle : cyclesOf( now, now.paths ) )
     {
         std::vector<std::string> joined;
@@ -1073,7 +1151,10 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
         f.path       = judged.front();   // --scope reads the row's path: without it a new src/ cycle was out of scope=src/ (and gated nothing)
         f.was        = largestWas;
         f.now        = std::uint32_t( cycle.size() );
-        f.reportOnly = std::all_of( judged.begin(), judged.end(), []( const std::string& p ) { return isTestPath( p ); } );
+        f.reportOnly = true;   // owner 12-15 (COUPLING-NARROW-A): untested at PR time, so it never gates
+        f.spansAreas   = cycleSpansAreas( cycle );
+        f.crossesNewly = f.spansAreas && std::none_of( grewFrom.begin(), grewFrom.end(), [ & ]( int c ) { return wasSpans[ std::size_t( c ) ]; } );
+        const bool testScope = std::all_of( judged.begin(), judged.end(), []( const std::string& p ) { return isTestPath( p ); } );
         std::string identity( "coupling\x1fnew-cycle" );
         for( const std::string& p : cycle )
         {
@@ -1090,7 +1171,7 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
         {
             f.attrs.emplace_back( "merged", std::to_string( grewFrom.size() ) );
         }
-        if( f.reportOnly )
+        if( testScope )
         {
             f.attrs.emplace_back( "scope", "test" );
         }

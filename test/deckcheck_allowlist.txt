@@ -171,3 +171,4 @@
 --include	grep's own flag ("grep -r --include='*.h'"), quoted in the ZSH-LINE workflow line (README.md, changelog.d/zsh-line.md, docs/EVALS.md) as an example of a glob to quote under zsh, not a ripwire flag
 --c	C++ pre-decrement ("c > 0; --c": a 1-based cursor counted down) in the quality-bar drill-down's unsigned-wrap fix, owner-approved text 2026-12-10, not a ripwire flag
 --param	GCC's own flag ("--param=ggc-min-expand=30 --param=ggc-min-heapsize=65536") quoted in CONTRIBUTING.md's GCC memory note and the #1040 changelog entry, not a ripwire flag
+--regexp	grep's own long form of -e ("--regexp=") named in docs/EVALS.md QD-STATUS-UNREAD among the status-unread facet's floors (#1036), not a ripwire flag

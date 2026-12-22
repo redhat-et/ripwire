@@ -701,9 +701,12 @@ for _g in \
     goinstcheck \
     gointerfacecheck \
     gokindcheck \
+    goreceiverparamscheck \
     goscopecheck \
+    gpuaffectedcheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
+    graphquerydoccheck \
     graphqueryrefusecheck \
     grepanchorcheck \
     grepandcheck \
@@ -900,6 +903,7 @@ for _g in \
     mcpstampcheck \
     mcpstdiolinecapcheck \
     mcpstrictschemacheck \
+    mcptokencheck \
     mcptoolprunecheck \
     mcptoolsubsetcheck \
     mcptranchecheck \
@@ -1032,6 +1036,7 @@ for _g in \
     prcontextcheck \
     prconvergecheck \
     precedencecheck \
+    precisionledgercheck \
     prefixbudgetcheck \
     preludevetocheck \
     preproccondcheck \
@@ -1223,6 +1228,7 @@ for _g in \
     rustglobscalecheck \
     rustimportprecisecheck \
     rustmacrocallcheck \
+    rustmacroitemscheck \
     rustmacropathcheck \
     rustqualcheck \
     rustrootscheck \
@@ -1323,6 +1329,7 @@ for _g in \
     tailsymtermscheck \
     tanglecapcheck \
     tanglecheck \
+    tanglelangcheck \
     taskechocheck \
     tempfilesymlinkcheck \
     termmargincheck \
