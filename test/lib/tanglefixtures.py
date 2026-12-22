@@ -334,10 +334,10 @@ def armnest():
 
 def write_swift(d):
     # Keep each function above the tangle length floor even when its flag is read immediately.
-    def fixture(name, setup, condition, gap=12, close="", pad=""):
+    def fixture(name, setup, condition, gap=12, close=""):
         line = "    total += 1\n"
         body = (f"func {name}(_ xs: [Int], _ flag: Bool) -> Int {{\n    var total = 0\n"
-                + line * 26 + setup + pad + line * gap
+                + line * 26 + setup + line * gap
                 + f"    if {condition} {{ total += 1 }}\n" + close + line * 26 + "    return total\n}\n")
         write(d, name + ".swift", body)
 
@@ -345,7 +345,7 @@ def write_swift(d):
     flag = "    var seen = false\n" + loop
     fixture("steerfar", flag, "seen")
     fixture("steernear", flag, "seen", gap=0)
-    fixture("steercomment", flag, "seen", gap=2, pad="    // not a step\n" * 12)
+    fixture("steercomment", flag + "    // not a step\n" * 12, "seen", gap=2)
     fixture("steercursor", "    var pos = 0\n    pos += 1\n", "pos < xs.count && xs[pos] == 0")
     fixture("steerindex", "    var pos = 0\n    pos += 1\n", "xs[pos] == 0")
     inner = "    do {\n        var flag = false\n        flag = true\n"
