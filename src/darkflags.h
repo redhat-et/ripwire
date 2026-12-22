@@ -3899,6 +3899,38 @@ inline PageWindow siteCapWindow( std::size_t total, std::size_t maxSites, int pa
     return pageWindow( total, maxSites >= std::size_t( INT_MAX ) ? 0 : int( maxSites ), pageOffset );
 }
 
+// #1016: after= / or= / or_literal= of a read a pass-through write reaches; empty for every other read.
+inline std::string shellPassThroughAttrsXml( const ShellRead& sh, const XmlEscaper& ex )
+{
+    if( sh.after == 0 )
+    {
+        return {};
+    }
+    std::string joined;
+    for( const std::string& n : shellOrNames( sh ) )
+    {
+        joined += ( joined.empty() ? "" : " " ) + n;
+    }
+    return " after=\"" + std::to_string( sh.after ) + "\"" + ( joined.empty() ? std::string() : " or=\"" + ex( joined ) + "\"" )
+         + ( sh.orLiteral ? " or_literal=\"1\"" : "" );
+}
+
+// The same keys in JSON: after a number, or a list of names, or_literal a boolean.
+inline std::string shellPassThroughJson( const ShellRead& sh )
+{
+    if( sh.after == 0 )
+    {
+        return {};
+    }
+    std::string names;
+    for( const std::string& n : shellOrNames( sh ) )
+    {
+        names += ( names.empty() ? "\"" : ",\"" ) + jsonStr( n ) + "\"";
+    }
+    return ",\"after\":" + std::to_string( sh.after ) + ( names.empty() ? std::string() : ",\"or\":[" + names + "]" )
+         + ( sh.orLiteral ? ",\"or_literal\":true" : "" );
+}
+
 // A Bash read's form attributes (empty for every other lane, so those rows keep their exact bytes):
 // form= always, colon= only when the expansion had an operator, default= (possibly "") only when it supplies one,
 // test= only as the operand of `-n` / `-z`.
@@ -3921,19 +3953,7 @@ inline std::string shellReadAttrsXml( const ShellRead& sh, const XmlEscaper& ex 
     {
         a += std::string( " test=\"" ) + sh.test + "\"";
     }
-    if( sh.after != 0 )
-    {
-        a += " after=\"" + std::to_string( sh.after ) + "\"";
-        const std::vector<std::string>& orNames = shellOrNames( sh );
-        if( !orNames.empty() )
-        {
-            std::string joined;
-            for( const std::string& n : orNames ) { joined += ( joined.empty() ? "" : " " ) + n; }
-            a += " or=\"" + ex( joined ) + "\"";
-        }
-        a += sh.orLiteral ? " or_literal=\"1\"" : "";
-    }
-    return a;
+    return a + shellPassThroughAttrsXml( sh, ex );
 }
 
 inline void writeGate( std::FILE* out, const Gate& g, const XmlEscaper& ex, std::size_t maxSites, int pageOffset = 0 )
@@ -4153,17 +4173,7 @@ inline void appendSitesJson( std::string& doc, std::string_view key, const std::
             doc += r.sh.hasOperator ? std::string( ",\"colon\":" ) + ( r.sh.isColon ? "true" : "false" ) : std::string();
             doc += r.sh.hasDefault ? ",\"default\":\"" + jsonStr( r.sh.def ) + "\"" : std::string();
             doc += r.sh.test != 0 ? std::string( ",\"test\":\"" ) + r.sh.test + "\"" : std::string();
-            if( r.sh.after != 0 )
-            {
-                doc += ",\"after\":" + std::to_string( r.sh.after );
-                const std::vector<std::string>& orNames = shellOrNames( r.sh );
-                for( std::size_t nameIndex = 0; nameIndex < orNames.size(); ++nameIndex )
-                {
-                    doc += ( nameIndex == 0 ? ",\"or\":[\"" : ",\"" ) + jsonStr( orNames[ nameIndex ] ) + "\"";
-                }
-                doc += orNames.empty() ? "" : "]";
-                doc += r.sh.orLiteral ? ",\"or_literal\":true" : "";
-            }
+            doc += shellPassThroughJson( r.sh );
         }
         doc += "}";
     }
