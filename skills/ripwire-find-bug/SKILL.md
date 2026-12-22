@@ -21,6 +21,7 @@ allowed-tools: Bash, Read
 | a symptom in words, no idea where | `ripwire <dir> --for="<symptom in plain words>"` |
 | an exact error string | `ripwire <dir> --grep="ERROR_STRING" --legend=compact` (literal + enclosing symbol) |
 | a suspect subsystem | `--for="<symptom>"`, then `ripwire <dir> --hotspots` on those directories |
+| one site of the fix found, the rest not | `--for="<symptom>" --given=FILE:SYM` — the site leads, candidates likely to change with it follow |
 
 Then read narrowly: the top symbol's body, or the smallest range that confirms or refutes it. For a regression, read
 first what is in BOTH the blast radius (`--callers=SYM`) and the co-change list (`--cochange=FILE`).

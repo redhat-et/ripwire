@@ -271,6 +271,9 @@ inline constexpr const char* langTag( Lang l ) noexcept
         case Lang::Proto:      return "proto";
         case Lang::Smali:      return "smali";
         case Lang::Zig:        return "zig";
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+        case Lang::SystemVerilog: return "sv";
+#endif
         case Lang::Unknown:    return "?";
     }
     return "?";   // a byte past the enum (a corrupt cache value) still reads "?"; a NEW Lang is a -Werror=switch error above
@@ -289,6 +292,9 @@ inline constexpr bool isCodeLang( Lang l ) noexcept
         case Lang::Cpp: case Lang::Python: case Lang::TypeScript: case Lang::Go: case Lang::Rust: case Lang::Swift:
         case Lang::ObjC: case Lang::JavaScript: case Lang::Bash: case Lang::Java: case Lang::Ruby: case Lang::CSharp:
         case Lang::C: case Lang::Php: case Lang::Lua: case Lang::Elixir: case Lang::Dart: case Lang::Kotlin: case Lang::GDScript: case Lang::Clojure: case Lang::Smali: case Lang::Zig:
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+        case Lang::SystemVerilog:   // hardware description: modules, functions/tasks, calls and instantiations
+#endif
             return true;
         case Lang::Markdown: case Lang::Json: case Lang::Toml: case Lang::Yaml: case Lang::Proto: case Lang::Unknown:
             return false;
@@ -939,7 +945,7 @@ struct Symbol
     // (bool/int/size_t/char/…; never `auto`, never const) are written again after their declaration AND read in a branch condition
     // (if/while/for/switch/elif) 10 or more statements after their last preceding write — a flag or counter set in one place that
     // steers a branch far away. Counted by the SAME fused cc_walk DFS (no new parse), only for functions/methods over 50 lines (the
-    // tangle score is 0 at 50 lines or fewer, so a shorter body is not walked for it) in the languages with a langfacts.h steerDecl. 0 elsewhere,
+    // tangle score is 0 at 50 lines or fewer, so a shorter body is not walked for it) in the languages with a tanglelang.h steerDecl. 0 elsewhere,
     // and absent (never a bare 0) on --metrics there. Saturates at 255.
     std::uint8_t  steer        = 0;
     // QD-TANGLE FLAT DISPATCH, two facts in one byte (tangleDispatchShare packs, tangleInputsFrom unpacks): the low 5 bits are the
@@ -1152,7 +1158,7 @@ struct AliasTarget
 };
 
 // QD-TANGLE BLOCK FACTS (ingest_metrics.h tangleBlocks_*; TangleInputs above): one row per callable whose body the walk split into
-// top-level blocks while it counted steering locals (over 50 lines, a langfacts.h steerDecl language), ascending id, 8 bytes a row —
+// top-level blocks while it counted steering locals (over 50 lines, a tanglelang.h steerDecl language), ascending id, 8 bytes a row —
 // a side table, not a Symbol field, because only those few callables carry it. maxBlock10 saturates at kTangleBlockMax10 (S 6553.4,
 // far above any body's S, so a saturated row caps nothing it should not); cross saturates at 255.
 inline constexpr std::uint32_t kTangleBlockMax10 = 0xFFFFu;
@@ -1535,7 +1541,7 @@ struct Reference : RefColdFields
     //   StdMemberGate receiver exception (stdReceiverOf); chainOf reads memberPath only beside memberCall. A C/C++ type alias
     //   record and a composeRel "elem" field record carry the std container's whole written text here (ingest_relations.h
     //   stdElementContainerText). Rust (lane L6): an `impl Trait for T` inherit ref carries the trait's path as written when it is
-    //   qualified (`render::Renderer`, generic arguments dropped), "" for a bare trait name (ingest_relations.h rustImplVisitNode).
+    //   qualified (`render::Renderer`, generic arguments dropped), "" for a bare trait name (ingest_relations.h emitCapturedRustImplBase).
     // memberPath() and memberCtor() (RefColdFields) hold the two texts above.
     // FE-B on #373: a Ruby receiver the code BUILDS (`User.new`, a finder, a FactoryBot build, a let or local holding one)
     //   carries its type here, out of band: memberCtor = the class's constant as written (or the factory name when
@@ -1704,7 +1710,8 @@ struct Include
                                     //   version 93): a constant ARGUMENT follows the receiver rule, and a
                                     //   RESCUE class is lazy always — Ruby evaluates the exception list only
                                     //   while matching an exception. false for every other directive kind and
-                                    //   for a top-level TS/JS require/import. See ingest_relations.h::captureIncludes.
+                                    //   for a top-level TS/JS require/import. See ingest_importcap.h (lazyInClosure,
+                                    //   ANDed with the reach's insideFn); captureIncludes no longer reads TS/JS.
     bool          isSymbolic = false; // parser version 82: true ⇒ `target` names a language-level SYMBOL (a Ruby
                                     //   constant: superclass, include/extend/prepend argument, path-less
                                     //   `autoload :Name`), resolved through the corpus's OWN definition index
@@ -1728,9 +1735,10 @@ struct Include
                                     //   buildGraph's fileIncludes skips these; every other consumer keeps them.
     std::string   target;           // raw include path ("foo.h", <vector>), module name, or (isSymbolic)
                                     //   the constant AS WRITTEN (`Base`, `::App::User`, `ActiveRecord::Base`)
-    bool          isDeferred = false; // #995 (kCacheVersion 59): Python only — true ⇒ the import does not run when its module
+    bool          isDeferred = false; // #995 (kCacheVersion 59): Python — true ⇒ the import does not run when its module
                                     //   loads: it sits under an `if TYPE_CHECKING:` / `if typing.TYPE_CHECKING:` arm (type-only)
-                                    //   or inside a function or method body (deferred). The standard way to break an import
+                                    //   or inside a function or method body (deferred). TS/JS (kParserVer 392, COUPLING-NARROW-A):
+                                    //   an `import type … from` / `export type … from` statement, which the compiler erases. The standard way to break an import
                                     //   cycle at runtime, so --quality-delta's new-cycle facet leaves an edge whose EVERY
                                     //   directive is deferred out of its cycles (qcoupling.h CouplingSnap::deferred). Every
                                     //   dependency view (--deps, --arch, navigation, co-change) keeps the edge. A class body
@@ -2542,6 +2550,8 @@ struct FileHealth
                                           // blanked for the ADOPTED parse; 0 ⇒ the first parse was kept
     std::uint32_t minifiedLineBytes = 0;   // MINIFIED-LEX: bytes on the file's minified lines (ingest_crawl.h minifiedLineSpans): long,
                                            // packed code, its string literals and comments set aside. ingest.h hasMinifiedLines / isMinifiedHealth
+    std::uint32_t copyrightHolder = 0;     // NOISE-TIERS: a hash of the holder its leading comment's Copyright line names (ingest_crawl.h
+                                           // copyrightHolderOf; 0 = no such line). fornoisetier.h reads it: code under a FOREIGN holder's subtree is vendored
 
     bool operator==( const FileHealth& ) const noexcept = default;   // the parse pool's "blob already holds this record" test
 };

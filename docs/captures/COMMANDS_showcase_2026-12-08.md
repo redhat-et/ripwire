@@ -493,6 +493,236 @@ stderr:
 [math degraded] qsites: the crawl dropped a file over its size ceiling and this scan does not read it; n= is a floor  (forqsites.h:564, std::vector<TokenSites> rw::qsites::collectSites(const IngestResult &, std::span<const Token>, std::string_view) — logged once per site)
 `````
 
+## `./build/ripwire . --for="rerank the answer around a site the agent already confirmed" --given=src/forgiven.h:applyGivenRerank`
+
+*A site the agent has confirmed (read or changed) leads the answer at r=1, and the next 20 rows are reranked around it: the function rows of the top 10 files plus the site's file, by body words, call edges, same class, line distance and the task order. The file order is unchanged; the head keeps the reranked order (no files-first round-robin). A selector that resolves to nothing is named in the note and changes nothing.*
+
+**wall time: 0.50s**
+
+`````
+<ctx task="rerank the answer around a site the agent already confirmed" route="subtoken+body" root="." confidence="high" margin_pct="0" file_gap_pct="23" at="9b558f5ca+dirty" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" est_tokens="4622" page="1" pages="3" withheld_bytes="18717" continued="tail" deferred="hops fold syms sigx" next="--for='rerank the answer around a site the agent already confirmed' --page-bytes=12000:2"><sigs shown="40" total="40" capped="1" past_target="16" docs_dropped="28" next="--for='rerank the answer around a site the agent already confirmed' --signatures-only --token-budget=6300" rseq="1"><![CDATA[<d l="479" e="521" n="applyGivenRerank" sc="rw" p="src/forgiven.h" cx="8" ccx="6" in="1" churn="5" amp="29" r="1" next="--expand=src/forgiven.h:applyGivenRerank"><doc>Rerank `rank` (size N, the final --for scores) around the resolved sites. Runs LAST, on the full…</doc>inline GivenInfo applyGivenRerank( const IngestResult&amp; ing, const Graph&amp; g, std::vector&lt;float&gt;&amp; rank, GivenSites sites )</d>
+<d l="179" e="182" n="givenSiteIds" sc="rw" p="src/forgiven.h" cx="2" ccx="1" in="4" churn="5" amp="32"><doc>The resolved sites alone, for the surfaces that only need to know WHICH rows are sites (the head…</doc>inline std::vector&lt;NodeId&gt; givenSiteIds( const IngestResult&amp; ing, std::string_view spec )</d>
+<d l="531" e="554" n="anchorHead" sc="given_detail" p="src/forgiven.h" cx="4" ccx="5" in="1" churn="5" amp="29"><doc>One anchor&apos;s --given head, the anchors themselves skipped: ( row, its kLikely* facts with the an…</doc>inline std::vector&lt;std::pair&lt;NodeId, std::uint8_t&gt;&gt; anchorHead( const IngestResult&amp; ing, const Graph&amp; g, const std::vector&lt;float&gt;&amp; rank, const PlainOrder&amp; po, N…</d>
+<d l="51" e="54" n="ltrRerankApplies" sc="rw" p="src/forltrrerank.h" cx="3" ccx="1" in="1" churn="2" amp="23"><doc>Does this call rerank? (the routed path, an issue-sized task, the switch on</doc>inline bool ltrRerankApplies( bool routeOn, std::string_view task )</d>
+src/forgiven.h:557-602 likelyPartners sc=rw cx=8 ccx=10 in=4 churn=5 amp=32 | inline LikelyInfo likelyPartners( const IngestResult& ing, const Graph& g, const std::vector<float>& rank, std::vector<NodeId> anchors )
+src/forgiven.h:423-434 poolByScore sc=given_detail cx=3 ccx=3 in=2 churn=5 amp=30 | inline std::vector<std::uint32_t> poolByScore( const PlainOrder& po, const std::vector<NodeId>& pool, const std::vector<float>& rel )
+src/forgiven.h:605-637 givenNote sc=rw cx=10 ccx=14 in=1 churn=5 amp=29 | inline std::string givenNote( const GivenInfo& info, const IngestResult& ing )
+src/forgiven.h:211-235 poolFileMask sc=given_detail cx=7 ccx=6 in=2 churn=5 amp=30 | inline std::vector<char> poolFileMask( const IngestResult& ing, const std::vector<float>& rank, const PlainOrder& po, const std::vector<NodeId>& given, std::uin…
+src/forltrrerank.h:133-169 applyLtrRerank sc=rw cx=8 ccx=9 in=1 churn=2 amp=23 | inline std::uint32_t applyLtrRerank( const IngestResult& ing, const Graph& g, std::string_view task, const LexTermEvidence& evidence, bool routeNameExact, std::…
+src/forgiven.h:437-457 givenOrder sc=given_detail cx=5 ccx=6 in=1 churn=5 amp=29 | inline std::vector<NodeId> givenOrder( const PlainOrder& po, const std::vector<NodeId>& given, const std::vector<NodeId>& head, std::vector<char>& lead )
+src/forltrrerank.h 171-176 ltrRerankNote
+src/forgiven.h:462-475 placeGiven
+src/forgiven.h:390-419 SiteScan::scoreSite
+src/forgiven.h:238-250 functionPool
+src/forgiven.h:192-207 plainOrder
+src/forgiven.h:376-383 SiteScan::classOf
+src/graph.h:6543-6551 RubyClassObjects::lexicalConstant
+src/forgiven.h longestInOneFile
+src/silentcap.h:1387-1414 FnScan::loopEndAround
+src/forgiven.h:359-363 likelyWhyBits
+src/forgiven.h:300-333 poolWords
+src/graph.h EgoGraph
+src/serialize.h:1563-1563 kCtxWrapBytes
+src/packtask.h:112-128 LensRankRequest
+src/hoprecord.h:264-268 CallText
+src/editcheck.h:1523-1526 kEditCheckLikelyLegend
+src/forltrrerank.h:40-49 ltrRerankOn
+src/declinedsites.h:602-629 impactEvidenceFiles
+src/verbs_report.h:267-271 communityRankMass
+src/graph.h RubyClassObjects::fqnOfWritten
+src/verbs_for.h:3552-3556 literalAnchorBlockOn
+src/main.cpp:4750-4773 emitCapturedDoc
+src/hoprecord.h hopAttrsXml
+src/forliteral.h:190-199 kForLiteralLegend
+src/verbs_navigate.h:4440-4543 runAround
+src/declinedsites.h declinedSiteViews
+src/mcpverbs.h:1737-1737 mcpLensRequest
+src/forliteral.h ForLiteral
+src/defectshape.h:1863-1867 ShLine
+src/defslookup.h:530-546 pathPrintedEnds]]></sigs><act read="src/forgiven.h:479-521,src/forgiven.h:179-182,src/forgiven.h:531-554"/><compose><field name="focus" type="NodeId" owner="EgoGraph" rel="creates"/><field name="gap" type="HopGap" owner="CallText" rel="creates"/></compose><tail total="2510" shown="170" capped="1" next="--for='rerank the answer around a site the agent already confirmed' --limit=40 --offset=43" folded="doc=46,script=2" cut_first="named-files,question-sites"><![CDATA[src/packtask.h PackTaskInputs,sortNeighborsByCorroboration,packTaskBodyCandidates
+src/graph.h keepRustQualifiedCandidates,internDeclinedList,splitQualifiedSpec
+src/main.cpp CompactKeyMark,editRefusalExit,NoteTargetResolution
+src/forliteral.h LitAnchors,armHeadAbove,Prox
+src/verbs_report.h orderFilesByBestSymbolRank,kClonesBlockLegend,cloneRowsWindow
+src/forgiven.h SiteScan,PoolWords,addSelector
+src/serialize.h SeedDisclosure,jsonStr,appendJsonStrField
+src/editcheck.h EditCheckGroup,CallSiteAt,callSiteCounts
+src/verbs_for.h noteWholeAnswerOverCeiling,runForLens,liftedSymbolsNote
+src/verbs_navigate.h UsesSelector,refuseUsesFileQualifier,aroundAnchorDisclosure
+src/mcpverbs.h insertFileSyms,kBatchVerbAliases,mcpBaselineMarker
+src/valuerefindex.h slotSiteRows,reaches,PatternIndex
+src/fordemoteall.h BlockInAnswer,demoteAndPointBlock,pointerRanks
+src/graphlegend.h kTestedRowLegend,kUsesFileGroupLegend,kNeighbourCapLegend
+src/fordottedstring.h siteIsModuleLevel,templateParts,untracedLoaderCouldReach
+src/darkflags.h siteCapWindow,Region,DisclosureWhy
+src/fordispatchhop.h splitDispatchCands,DispatchCands,DispatchOwnerIndex
+src/situ.h computeTestGate,TestGateResult,kSituChangedRowsShown
+src/quality.h headSnapshotIngestMutex,FileLineTable,stamp
+src/verbs_quality.h QdDoneVerdict,runEditCheck,QdStaleFold
+src/ltrmodel_gen.h kLtrRerankRows,kLtrInitFeature
+src/mcpedit.h postCheckJson,normalizeToCrlf,redactionMarkerRefusal
+src/resolve.h rustUseAnchor,RustSite,recvVarTypeName
+src/epmanifest.h consumerLineIndex,EpConsumer,epTaskCuesBinary
+src/memguard.h partialAbsenceLine,StopCounts,afterAnswerStopLine
+src/search.h GrepZeroHitSuggestions,GrepHitSite,kGrepRefSitesScanned
+src/gitmine.h GitHistoryUse,gitHistoryPolicySentence,popenTrimmed
+src/resolveworker.h torchOpKeyOf,keepsPropertyGetter,resolveRange
+src/wrap.h kBlurbEditSlot,wrapPrintHookNotes,prefixFullOn
+src/forgraphverb.h MetBridgePlan,metBridgeOpenXml,bindDeclinedSite
+src/fordocbody.h applySubjectFloor,excerptAroundTerms,kForDocBodyLegend
+src/mergescoutcontract.h contractCallerIsSiteArmsOwn,attachContractBreaks,contractOwnNodes
+src/crossref.h labelJobRows,writeWhereisFate,kWhereisSharedDefsLegend
+src/receiverevidence.h rustItemOfPath,seenLocal,importedTypeClass
+src/ingest_binds.h emitShadowVarDecls,rubyDescribedClassIsLocal,kRubyCallbackMacros
+src/mcp.h kMcpInstructionsMiddleAt,McpInstructionHint,kAtSeedDocClause
+src/compactlegend.h kCompactLegendSpecs,LegendLastOutcome,kCompactAttributeReadings
+src/ingest_relations.h kKotlinImportContainers,phpUseTarget,captureIncludes
+src/ingest_cache.h fitsBelow,decode,loadCache
+src/cli.h kLegendPostures,kExpandCeilingBodyBytes,HelpTier
+src/verbs_grep.h kGrepHitRefsMax,emitGrepReport,grepTierLegend
+src/pageview.h kCallerRowMinBytes,kCallHierarchyRowCap,kCallHierarchyBandMax
+src/ingest.h kCrawlSkipDirs,kNonTextExts,SpanTier
+src/forreexport.h publishingHops,relativeSpecNameFirst,shortKeyAliasRowOwners
+src/model.h lessUnindexedExt,ComposeEdge,RubyMainMixinRow
+src/backhops.h ForwardHops,NameKeyHops,targets
+src/verify.h kVerifyLegend,kShapeTags,parseClaim
+src/foranswerfirst.h CapOrderAsk,kSameDirHeadRank,kAnswerPageBytesDefault
+src/fieldaffinity.h ChaseFieldInfo,modelAllAggregates,writeFieldAffinity
+src/pathguard.h writeAllAndClose,openNoFollowTruncate,OpenedFile
+src/verbs_change.h runCrossRef,printBlobsUnreadRefusal,runAbiCheck
+src/warmsnap.h saveSnapshot,section,Session
+src/editpreview.h ErrBaseline,ingestOneFile,Outcome
+src/callhierarchy.h CallersByteBand,stdMemberCallsSpelling,seeThroughMacro
+src/mention.h fileExtOf,ForNamedHeaderRow,CapDisclosure
+src/docdrift.h foldValueFact,mergeNameFact,Unchecked
+src/ingest_declwrap.h wrapsOneDeclaration,StartMemo,Answer
+src/recall.h recallFenceOpenerAround,truncateRecallBodyWindow,recallOrderLess
+src/loopfacts.h scanFile,judge,LoopSite
+src/htmlexport.h kLangColors,kColorByNames,HtmlColorExtras
+src/ingest_ruby.h rubyNoteHelperMethods,rubyPairKeyText,emitCapturedRubyMixinBase]]></tail><!-- FULL LEGEND (every definition): this call with the legend=last flag [definition-declaration lift: raised 2 symbols in 1 source file to just above the same-name declaration in the twin header (RIPWIRE_DEFDECL=0 turns it off)] [graph pull: 3 symbols in 1 file raised for call edges to the top-ranked files, none above those files] [given: 1 site leads the rows (applyGivenRerank); the next 20 are the best of 1364 function rows of 10 top files, reranked around them by body words, call edges, same class, line distance and the task order] --><!-- sigs rseq=1: a row with no r= has the previous row's r= plus 1 --><!-- sigs/tail rows are lines: 'P SYMS' is <t p=P sym=SYMS/> (a space between), then tab-separated k=v are its other attributes; 'P:L-E N k=v.. | SIG' is <d p=P l=L e=E n=N k=v..>SIG</d>; values are unescaped; a line starting with &lt; is the row verbatim; est_tokens= may price the element form: an upper bound --><!-- 'P L-E SYMS' is <t p=P sym=SYMS l=L e=E/> --></ctx>
+`````
+
+## `./build/ripwire . --for="The learned stage-2 pass re-sorts the head of the --for answer by a compiled tree table: say why each scored row sits where it does, with its exact score, its place before and after the pass, and the three features that moved it most" --explain-rank`
+
+*Why each row the learned stage-2 pass scored sits where it does: the <stage2_explain> block before </ctx> gives each row its exact learned score, its place before and after the pass and the three features that moved it most. Bare, it lists the head and the rows that crossed it; =all lists every scored row. Without the flag the answer is byte-identical.*
+
+**wall time: 1.33s**
+
+`````
+<ctx task="The learned stage-2 pass re-sorts the head of the --for answer by a compiled tree table: say why each scored row sits where it does, with its exact score, its place before and after the pass, and the three features that moved it most" route="subtoken+body; noise tiers x0.35: docs/demos 4  … [line truncated: 545 more bytes on this line]
+<sigs shown="40" total="40" capped="1" past_target="23" docs_dropped="33" files_first="23" sigs_next="--for='The learned stage-2 pass re-sorts the head of the --for answer by a compiled tree table: say why each scored row sits where it does, with its exact score, its place before and after the pass, … [line truncated: 153 more bytes on this line]
+<![CDATA[<d l="1184" e="1213" n="stage2ExplainRootXml" sc="rw" p="src/forstage2learn.h" cx="4" ccx="3" in="1" churn="11" amp="43" r="1" next="--expand=src/forstage2learn.h:stage2ExplainRootXml">
+<doc>The block&apos;s root element and legend: `rows` scored, `listed` of them shown, `base` the trees&apos; pa…</doc>inline std::string stage2ExplainRootXml( const Stage2ExplainIn&amp; in, const Stage2Trees&amp; trees, std::size_t rows, std::size_t listed, std::int64_t base )</d>
+<d l="425" e="486" n="renderLearnedTreesXml" sc="rw" p="src/learnedtrees.h" cx="10" ccx="12" in="1" churn="3" amp="24">
+<doc>explain-model: the whole table as one minified XML document (schema ripwire.explain_model/v1), s…</doc>inline std::string renderLearnedTreesXml( const LearnedTreesInfo&amp; info, const LearnedTrees&amp; m )</d>
+src/verbs_for.h:240-283 applyLearnedPassesNoted cx=9 ccx=12 in=1 churn=592 amp=665 | inline void applyLearnedPassesNoted( const rw::IngestResult& ing, const rw::Graph& g, const rw::LensRankRequest& req, const LearnedPassInputs& in, rw::LensRanki…
+src/forrowfeatures.h:170-181 rowFeaturesStage sc=rw cx=3 ccx=2 in=2 churn=14 amp=38 | inline void rowFeaturesStage( RowStage s, const std::vector<float>& rank )
+src/quality.h:7179-7231 loadRefTree sc=quality cx=10 ccx=9 in=1 churn=861 amp=1038 | inline RefTreeLoad loadRefTree( const std::string& repoRoot, const std::string& sha, const std::vector<std::string>& excludes, std::size_t maxFileBytes, const char* tag, TmpTreeGuard& guard, RefTree& out )
+src/foranswerfirst.h:565-642 promoteGuarded sc=rw::answerfirst cx=14 ccx=15 in=1 churn=31 amp=57 | [[nodiscard]] inline std::vector<std::size_t> promoteGuarded( std::string_view view, const std::vector<Block>& blocks, std::vector<std::size_t> order, const Layout& layout )
+src/crossref.h:4377-4461 computeWhereis sc=crossref cx=14 ccx=11 in=2 churn=119 amp=200 | inline WhereResult computeWhereis( const std::string& root, std::string_view sym, std::string_view filter, WhereisEvidence evidence =
+src/lexical.h:700-727 buildLexMatchTable sc=rw cx=8 ccx=10 in=1 churn=109 amp=189 | inline std::vector<LexMatchTok> buildLexMatchTable( const std::vector<std::string>& uniqueToks )
+<d l="1046" e="1063" n="stage2Table" sc="rw" p="src/forstage2learn.h" cx="5" ccx="4" in="1" churn="11" amp="43"><doc>RIPWIRE_STAGE2_MODEL: unset (or empty) = the compiled table; `hand` = the hand blend; &lt;file&gt; = t…</doc>inline Stage2Table stage2Table()</d>
+src/forstage2learn.h:1271-1308 applyStage2 sc=rw cx=11 ccx=11 in=1 churn=11 amp=43 | inline Stage2Outcome applyStage2( const IngestResult& ing, const Graph& g, std::string_view task, std::string_view titleText, const Stage2Params& p, std::vector…
+src/verbs_for.h runForLensPass
+src/verbs_for.h:300-655 computeLensRankingFor
+src/forstage2learn.h:1216-1242 stage2ExplainXml
+src/forstage2learn.h:1120-1138 stage2Promote
+src/forstage2learn.h:1310-1324 stage2ScorerPhrase
+src/learnedtrees.h parseLearnedTrees
+src/forstage2learn.h stage2ExplainRowXml
+src/forstage2learn.h:1014-1019 stage2CompiledTrees
+src/forstage2learn.h:1255-1268 stage2ExplainAfter
+src/forstage2learn.h stage2Lead
+src/learnedtrees.h learnedTreesAttribute
+src/learnedtrees.h:280-285 stage2ExplainSkippedXml
+src/learnedtrees.h fillTreeNodes
+src/learnedtrees.h:221-235 learnedTreesPredict
+src/quality.h codeLocOfBody
+src/quality.h ServedGroupEviction::goesBefore
+… [71 more display lines; full output is 17864 bytes on 71 raw line(s)]
+<stage2_explain schema="ripwire.explain_rank/v1" ran="1" table="compiled" sha="e2499daa8168376f" rows="888" listed="33" why="rows in the head neither before nor after the pass are counted, not listed; --explain-rank=all lists every row" moved="31" head_rows="20" top_files="5" base="+1.0952" leaf_shift="20">
+<!-- stage2_explain: why each row the learned stage-2 pass scored sits where it does, in its order after the pass. Root: schema= this block's format; ran=1 the pass ran; table= compiled (the table in this binary, sha= its digest; ripwire explain-model prints it) or file (RIPWIRE_STAGE2_MODEL); rows= rows scored; listed= rows listed below (by default the head after the pass and every row that entered or left it; why= names the cut and how to list every row); moved= rows whose place changed; head_rows= and top_files= the neighbourhood scored (the leading rows, and every function of the leading files); base= the part of every score the trees give before any split (the sum of each tree's mean leaf); leaf_shift= q is the score times 2^leaf_shift. r: one row: n= p= l= the symbol, file and line; s= its learned score, EXACT (4 decimals); q= the same score as the exact integer the pass sorted by (higher first, ties by from); from= its 1-based place before the pass, to= after it (the pass promotes only into the head: a row it did not lift keeps its order); start= the start term when it is not 0; top= the three features that moved it most, as name=value:credit, where value is the row's feature value and credit what the splits on that feature added along the row's paths; rest= the credit of every other feature. s = start + base + the credits in top + rest, up to rounding. The split among features is APPROXIMATE (a split's effect lands on the feature it tests); the score is exact. Not priced in est_tokens. -->
+<r n="stage2ExplainRootXml" p="src/forstage2learn.h" l="1184" s="+3.6608" q="3838589" from="1" to="1" top="nested=0:+1.4179 neglogplace=0:+0.7854 cover_sqrt_rel=1:-0.7448" rest="+1.1072"/>
+<r n="renderLearnedTreesXml" p="src/learnedtrees.h" l="425" s="+3.0599" q="3208503" from="2" to="2" top="cover_sqrt_rel=0.5588:-0.9186 nested=0:+0.8098 hasbody=1:+0.6113" rest="+1.4622"/>
+<r n="stage2Table" p="src/forstage2learn.h" l="1046" s="+1.6672" q="1748169" from="5" to="3" top="nested=0:+0.8678 cover_sqrt_rel=0.5494:-0.8138 family=0:-0.5863" rest="+1.1044"/>
+<r n="applyLearnedPassesNoted" p="src/verbs_for.h" l="240" s="+1.5305" q="1604795" from="7" to="4" top="cover_sqrt_rel=0.3904:-0.9273 nested=0:+0.8098 cover_band=0.9888:+0.5125" rest="+0.0403"/>
+<r n="rowFeaturesStage" p="src/forrowfeatures.h" l="170" s="+1.4409" q="1510852" from="3" to="5" top="nested=0:+0.8098 cover_sqrt_rel=0.5856:-0.7821 family=0:-0.6473" rest="+0.9653"/>
+<r n="applyStage2" p="src/forstage2learn.h" l="1271" s="+0.9963" q="1044651" from="293" to="6" top="cover_sqrt_rel=0.473:-0.9033 nested=0:+0.8678 neglogplace=-5.68:-0.7081" rest="+0.6447"/>
+<r n="runForLensPass" p="src/verbs_for.h" l="4237" s="+0.7235" q="758596" from="326" to="7" top="cover_sqrt_rel=0.2085:-1.0930 nested=0:+0.7283 anchor_same=0.2718:+0.6227" rest="-0.6298"/>
+<r n="computeLensRankingFor" p="src/verbs_for.h" l="300" s="+0.6792" q="712185" from="4" to="8" top="cover_sqrt_rel=0.2867:-0.9317 nested=0:+0.8415 n_inner=0:-0.6762" rest="+0.3505"/>
+<r n="stage2ExplainXml" p="src/forstage2learn.h" l="1216" s="+0.6693" q="701764" from="671" to="9" top="nested=0:+0.9068 cover_sqrt_rel=0.6173:-0.7965 family=0.4551:-0.7511" rest="+0.2149"/>
+<r n="stage2Promote" p="src/forstage2learn.h" l="1120" s="+0.6354" q="666235" from="269" to="10" top="nested=0:+0.8678 family=0:-0.8532 cover_sqrt_rel=0.5367:-0.7835" rest="+0.3091"/>
+<r n="stage2ScorerPhrase" p="src/forstage2learn.h" l="1310" s="+0.5736" q="601456" from="2654" to="11" top="family=0:-0.8985 nested=0:+0.8678 neglogplace=-7.884:-0.7667" rest="+0.2758"/>
+<r n="parseLearnedTrees" p="src/learnedtrees.h" l="177" s="+0.4911" q="514967" from="3637" to="12" top="cover_sqrt_rel=0.3881:-0.9615 neglogplace=-8.199:-0.8457 nested=0:+0.8098" rest="+0.3933"/>
+<r n="stage2ExplainRowXml" p="src/forstage2learn.h" l="1165" s="+0.3719" q="389965" from="3261" to="13" top="nested=0:+0.8678 cover_sqrt_rel=0.5038:-0.8047 neglogplace=-8.09:-0.7746" rest="-0.0118"/>
+<r n="stage2CompiledTrees" p="src/forstage2learn.h" l="1014" s="+0.2902" q="304273" from="3342" to="14" top="family=0:-1.0138 cover_sqrt_rel=0.4502:-0.9056 nested=0:+0.7863" rest="+0.3281"/>
+<r n="loadRefTree" p="src/quality.h" l="7179" s="+0.2020" q="211843" from="6" to="15" top="cover_sqrt_rel=0.1885:-0.9856 nested=0:+0.7774 family=0:-0.5532" rest="-0.1317"/>
+<r n="stage2ExplainAfter" p="src/forstage2learn.h" l="1255" s="+0.1339" q="140447" from="1025" to="16" top="family=0:-0.9121 cover_sqrt_rel=0.4252:-0.8848 nested=0:+0.7863" rest="+0.0493"/>
+<r n="stage2Lead" p="src/forstage2learn.h" l="1069" s="+0.1317" q="138083" from="60" to="17" top="cover_sqrt_rel=0.3152:-0.9867 family=0:-0.8050 nested=0:+0.7863" rest="+0.0419"/>
+<r n="learnedTreesAttribute" p="src/learnedtrees.h" l="348" s="+0.0316" q="33119" from="8410" to="18" top="cover_sqrt_rel=0.2325:-0.9367 family=0:-0.8302 nested=0:+0.7283" rest="-0.0250"/>
+<r n="stage2ExplainSkippedXml" p="src/learnedtrees.h" l="280" s="+0.0098" q="10318" from="23" to="19" top="cover_sqrt_rel=0.6132:-0.9030 nested=0:+0.8487 neglogplace=-3.135:-0.8475" rest="-0.1835"/>
+<r n="fillTreeNodes" p="src/learnedtrees.h" l="149" s="-0.0125" q="-13103" from="4981" to="20" top="cover_sqrt_rel=0.2652:-0.9367 family=0:-0.8717 nested=0:+0.6693" rest="+0.0315"/>
+<r n="promoteGuarded" p="src/foranswerfirst.h" l="565" s="-0.3123" q="-327468" from="14" to="21" top="cover_sqrt_rel=0.2031:-1.0829 nested=0:+0.7774 n_inner=0:-0.4018" rest="-0.7002"/>
+<r n="learnedTreesPredict" p="src/learnedtrees.h" l="221" s="-0.4896" q="-513373" from="16" to="22" top="cover_sqrt_rel=0.1601:-0.7628 n_inner=0:-0.5716 family=0:-0.5376" rest="+0.2871"/>
+<r n="computeWhereis" p="src/crossref.h" l="4377" s="-0.8134" q="-852928" from="19" to="23" top="cover_sqrt_rel=0.1899:-1.0977 nested=0:+0.7283 neglogplace=-2.944:-0.4078" rest="-1.1315"/>
+<r n="codeLocOfBody" p="src/quality.h" l="2555" s="-1.1037" q="-1157318" from="8" to="24" top="n_inner=0:-0.6586 nested=0:+0.6474 cover_sqrt_rel=0.1826:-0.6044" rest="-1.5833"/>
+<r n="buildLexMatchTable" p="src/lexical.h" l="700" s="-1.3140" q="-1377804" from="17" to="25" top="nested=0:+0.6474 n_inner=0:-0.5250 family=0:-0.5227" rest="-2.0088"/>
+<r n="goesBefore" p="src/quality.h" l="4906" s="-1.4628" q="-1533819" from="9" to="26" top="n_inner=0:-0.7620 family=0:-0.6931 filerank=4:-0.6454" rest="-0.4574"/>
+<r n="rangeTreeIsStale" p="src/verbs_quality.h" l="976" s="-1.4678" q="-1539081" from="20" to="27" top="nested=0:+0.7774 n_inner=0:-0.5871 family=0:-0.5668" rest="-2.1865"/>
+<r n="acceptFinding" p="src/verbs_quality.h" l="3123" s="-1.6815" q="-1763228" from="11" to="28" top="n_inner=0:-0.9387 nested=0:+0.7600 family=0:-0.5517" rest="-2.0463"/>
+<r n="Stage2ExplainIn" p="src/forstage2learn.h" l="1150" s="-2.5439" q="-2667486" from="12" to="29" top="family=0:-1.1795 filerank=0:-0.7493 n_inner=0:-0.6467" rest="-1.0636"/>
+<r n="Stage2ExplainList" p="src/forstage2learn.h" l="1142" s="-2.6084" q="-2735133" from="13" to="30" top="family=0:-1.1795 filerank=0:-0.8005 n_inner=0:-0.6467" rest="-1.0769"/>
+<r n="appendSuperLinearRows" p="src/quality.h" l="14902" s="-2.6525" q="-2781355" from="10" to="31" top="n_inner=0:-0.9703 filerank=4:-0.6665 nested=0:+0.6300" rest="-2.7409"/>
+<r n="kStage2FeatMeanings" p="src/forstage2learn.h" l="107" s="-2.7179" q="-2849936" from="15" to="32" top="family=0:-1.1584 filerank=0:-0.7493 n_inner=0:-0.6011" rest="-1.3043"/>
+<r n="tangleBodyUnchanged" p="src/quality.h" l="15834" s="-2.9709" q="-3115251" from="18" to="33" top="n_inner=0:-1.0581 filerank=4:-0.7640 family=0:-0.6344" rest="-1.6096"/>
+</stage2_explain>
+</ctx>
+`````
+
+stderr:
+
+`````
+[math degraded] qsites: the crawl dropped a file over its size ceiling and this scan does not read it; n= is a floor  (forqsites.h:590, std::vector<TokenSites> rw::qsites::collectSites(const IngestResult &, std::span<const Token>, std::string_view) — logged once per site)
+`````
+
+## `./build/ripwire . --explain-model`
+
+*The learned stage-2 table compiled into this binary, as one XML document: its digest, training note and switches, every feature with how many nodes test it and how far it moves scores (unused=1 when none does), then every tree as nested if/else. =ltr prints the learned rerank before it. Answered wherever it stands; nothing else runs.*
+
+`````
+<model schema="ripwire.explain_model/v1" table="stage2" trees_schema="ripwire.stage2_trees/v1" sha="e2499daa8168376f" trees="325" nodes="2238" leaves="2563" features="31" leaf_shift="20" init_feature="neglogplace" init_weight="+0.0000" head_rows="20" top_files="5" off="RIPWIRE_STAGE2=0" swap="RIPWIR … [line truncated: 16 more bytes on this line]
+<!-- model: the learned tree table compiled into this binary, read back. Root: schema= this answer's format; table= which table; trees_schema= the format of the table text it was generated from; sha= the first 16 hex digits of that text's sha256; trees= nodes= leaves= its counts; features= the feature vector's length; leaf_shift= leaves are integers q standing for q / 2^leaf_shift; init_feature= and init_weight= every row's score starts at that feature's value times that weight; head_rows= and top_files= the neighbourhood the pass scores (the leading rows, and every function of the leading files); off= the setting that turns the pass off; swap= the variable that loads another table at run time (a file, or hand for the hand blend). train: how the table was trained. feats: the features, by index. f: one feature: i= its index, n= its name, m= what it measures, splits= how many nodes test it, swing= the sum over those nodes of the gap between the mean leaf value of the two subtrees (score units: how far the feature moves scores), unused=1 no node tests it. trees: the trees, in summing order. t: one tree, i= its place in summing order, base= the mean of its leaves. if: one node; f= the feature it tests, le= the threshold (float32, shortest round-trip digits); the first child is taken when the value is at most le, else the else child. leaf: v= the value it adds to the score (4 decimals), q= the exact integer. A row's score is the start plus the leaf each tree reaches, summed as integers. -->
+<train>bench/learned/pipeline.py train --table title, 325 depth-3 trees (LambdaMART, lr 0.1, min leaf 50; 350 fitted, cut on dev-A) on the same re-dump as the refit with a 31st column, title_cover, read from ifm_title.py&apos;s side files (a missing value goes right at every split); bench/ltr/pooled … [line truncated: 38 more bytes on this line]
+<feats>
+<f i="0" n="neglogplace" m="-ln(1 + place): the row&apos;s place before the pass, log-scaled" splits="184" swing="10.0189"/>
+<f i="1" n="place" m="the row&apos;s 0-based place in the order before the pass" splits="108" swing="6.8782"/>
+<f i="2" n="filerank" m="the rank of the row&apos;s file among the files of the leading rows" splits="126" swing="8.9474"/>
+<f i="3" n="infilerank" m="the row&apos;s rank inside its file among the neighbourhood" splits="193" swing="13.2189"/>
+<f i="4" n="sizebucket" m="floor(log2(1 + body lines)), capped at 6; 1 when no body was read" splits="78" swing="2.8166"/>
+<f i="5" n="hasbody" m="1 when the row&apos;s body was read" splits="23" swing="1.7201"/>
+<f i="6" n="body" m="BM25 of the task&apos;s terms in the body" splits="64" swing="4.5553"/>
+<f i="7" n="body_rel" m="body / the best body score of the neighbourhood" splits="107" swing="6.2013"/>
+<f i="8" n="cover" m="idf coverage of the task&apos;s terms in the body" splits="49" swing="3.9910"/>
+<f i="9" n="cover_rel" m="cover / the neighbourhood&apos;s highest cover" splits="57" swing="5.5887"/>
+<f i="10" n="cover_sqrt" m="cover / sqrt of the body&apos;s distinct terms" splits="73" swing="4.7240"/>
+<f i="11" n="cover_sqrt_rel" m="cover_sqrt / the neighbourhood&apos;s highest" splits="83" swing="6.6959"/>
+<f i="12" n="cover_band" m="cover&apos;s percentile inside the body&apos;s length tercile" splits="103" swing="7.8282"/>
+<f i="13" n="share" m="the in-file share of the covered task terms (files of 4+ bodies)" splits="102" swing="5.1003"/>
+<f i="14" n="exclusive" m="exclusivity of the covered task terms in the file (terms at most 2 bodies use)" splits="17" swing="1.2685"/>
+<f i="15" n="name_in_task" m="1 when the row&apos;s name is spelled as a task word" splits="39" swing="1.4836"/>
+<f i="16" n="revcover" m="the share of the body&apos;s 8 most file-specific terms the task names" splits="30" swing="1.4503"/>
+<f i="17" n="anchor_same" m="rare-term overlap with the first pass&apos;s top bodies in the same file" splits="72" swing="3.8075"/>
+<f i="18" n="anchor_cross" m="rare-term overlap with the first pass&apos;s top bodies in other files" splits="60" swing="3.0677"/>
+<f i="19" n="family" m="a name-family link to the first pass&apos;s top bodies" splits="84" swing="8.4057"/>
+<f i="20" n="caller_terms" m="idf of task terms the body&apos;s best-covering callers use and it lacks" splits="74" swing="6.7704"/>
+<f i="21" n="error_type" m="the task&apos;s error-type names the body uses, each 1 / ln(2 + bodies using it)" splits="40" swing="4.9961"/>
+<f i="22" n="nested" m="1 when the row starts inside another function or method row of the neighbourhood (same file, after its first line, by its last)" splits="50" swing="4.8416"/>
+<f i="23" n="n_inner" m="ln(1 + neighbourhood rows of the same file inside this function or method row)" splits="87" swing="4.4509"/>
+<f i="24" n="twin_files" m="ln(1 + other files of the neighbourhood holding a row of the same leaf name)" splits="17" swing="0.6693"/>
+<f i="25" n="twin_otherdir" m="1 when one of those files is in another directory" splits="7" swing="0.6655"/>
+… [12174 more display lines; full output is 201118 bytes on 1 raw line(s)]
+`````
+
 ## `./build/ripwire . --for='who calls `rankGraphTeleport`'`
 
 *A --for question that names its symbol in backticks and asks a call-graph question is ROUTED: the verb it asks for answers (here --callers), under a <route> row: kind=, the verb it ran, complete=not-proven, next= the unrouted --for call; a reason the row names (why=) also brings page 1 of the --for answer (page1=1).*
@@ -6904,7 +7134,7 @@ ripwire: --run-timeout=SECONDS modifies --run-trace — pass it too (e.g. ripwir
 *The session legend dictionary the MCP server serves as ripwire://legend-dict/full — one definition per line, headed by its dictv= version; no corpus needed. =roster lists the completeness attributes it defines.*
 
 `````
-ripwire legend dictionary ripwire.dict/v1 dictv=ee86eb1996add82b entries=1476
+ripwire legend dictionary ripwire.dict/v1 dictv=d202c8a8616441f9 entries=1499
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)

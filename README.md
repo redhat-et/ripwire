@@ -156,8 +156,9 @@ claim cannot quietly drift. The row-by-row ledger is
 </details>
 
 **Languages:** Rust · C++ · Objective-C/C++ · C · Metal · CUDA · Python · Go · Swift · TypeScript ·
-JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Smali · Zig · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — see
-[language support and limits](#languages).
+JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Smali · Zig · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown · SystemVerilog/Verilog (opt-in build) — see
+[language support and limits](#languages). SystemVerilog/Verilog is available in an
+[opt-in source build](INSTALL.md#optional-grammars); the default binaries do not include it.
 
 **Latest: 0.7.2** — more of the true call graph in Go, Python and TypeScript, and from Python into the C++ that PyTorch projects register; on large repositories a parse cache about a third of its old size (openclaw 974 MB to 343 MB) and more answers from a warm snapshot; `--quality-delta` says whether a change is done and gains the `super-linear` and `perf-shape` kinds. The comparison tables below were measured on 0.7.1. [Release notes](#release-notes) ·
 [the presentation](present/ripwire-showcase.pdf) · [the changelog](CHANGELOG.md) — with thanks to the
@@ -302,7 +303,7 @@ agent configuration for 9 agents, cbm for 45 agent surfaces; crg writes its own 
   in about 4 s on envoy and 7 s on vscode; once indexed it is faster still.
 - **Measured the hard way.** Held-out tasks no tool was tuned on, one grader with its rules fixed before any tool ran,
   and every loss printed beside the wins.
-- **Built in the open.** 53 people have contributed; [the changelog](CHANGELOG.md) names each one.
+- **Built in the open.** 56 people have contributed; [the changelog](CHANGELOG.md) names each one.
 
 | You want to know | Ask ripwire | Without it, an agent |
 | --- | --- | --- |
@@ -1023,7 +1024,7 @@ steering locals, with length only amplifying them, so a long orchestrator of nam
 unacknowledged, non-test function that is new at tangle 6 or more, crossed 6, or grew while over it; a moved body that keeps
 70% clone-sketch similarity to the body it vacated, as each other's unique best match, never gates; one rewritten below that, or
 tied with another candidate, gates as a new function does; the fourteenth, `coupling`, reports a class, file or directory
-that gained couplings, and gates a new import cycle; the fifteenth, `super-linear`, names work a loop repeats
+that gained couplings as one count and prints a new import cycle between two areas, and never gates; the fifteenth, `super-linear`, names work a loop repeats
 over a container that can grow — a scan inside a loop over the same list, N^2 or worse — and never gates; the
 sixteenth, `perf-shape`, is a hint that never gates: a symbol the change wrote now calls more in-repo names whose
 definitions are marked deprecated), and it reports **only what your
@@ -1125,9 +1126,9 @@ Full retrieval tables — including the MRR figures behind the router numbers ab
 ## What it answers
 
 <details>
-<summary><b>211 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
+<summary><b>214 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
 
-Around the core sit 211 long flags advertised in `--help`, across seven families — plus an MCP
+Around the core sit 214 long flags advertised in `--help`, across seven families — plus an MCP
 server, so a coding agent can call any of them mid-task instead of grepping and reading whole files.
 `--help` prints one line per flag (~4.5K tokens); `--help=--FLAG` prints that flag's full entry with
 every caveat, `--help=SECTION` one family, and `--help=all` the whole catalog.
@@ -1900,9 +1901,9 @@ wrong, and it has. These are the results that say so, all in-tree, all published
 ### In the tests
 
 <details>
-<summary><b>1086 gate scripts</b> (counts snapshot 2026-12-18), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
+<summary><b>1108 gate scripts</b> (counts snapshot 2026-12-18), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
 
-`test/regression.sh` named **1086 gate scripts** at the counts snapshot 2026-12-18 and is the authoritative list; <!-- gatecount -->
+`test/regression.sh` named **1108 gate scripts** at the counts snapshot 2026-12-18 and is the authoritative list; <!-- gatecount -->
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same set in parallel. On top of them sit the
 contracts that do not fit a unit test: two runs byte-identical, warm output identical to cold, output
 that pipes clean through `xmllint --noout`, a sanitizer build with `-fno-sanitize-recover=all`, and a
@@ -1911,7 +1912,7 @@ and requires stdout, stderr and exit code to match on each. The gate count above
 are the dated counts snapshot in `docs/counts.tsv` (`python3 docs/counts_snapshot.py show` prints today's
 numbers beside it), so two open changes that each add a gate or a cap never conflict on a total.
 
-Another gate derives the cap inventory. At the counts snapshot 2026-12-18 the tool had 577 compile-time caps and 15 ranking parameters.
+Another gate derives the cap inventory. At the counts snapshot 2026-12-18 the tool had 611 compile-time caps and 17 ranking parameters.
 [`docs/LIMITS.md`](docs/LIMITS.md) lists each cap, its value, and whether the file discloses a truncation
 when the cap fires, and `python3 docs/limits_build.py --check` proves that list against `src/`.
 [`docs/TUNING.md`](docs/TUNING.md) lists the measured cost of the caps the sweep has measured, and names
@@ -2119,13 +2120,26 @@ a runtime call with no syntax to read, so a Lua corpus reports no inheritance ed
 implied), **Dart** (`.dart` — classes, mixins, extensions, enums, typedefs, functions, methods, getters/setters; `recv.m()`, `recv?.m()` and cascade `..m()` invocations are edges. Two stated floors: named constructors and factories index under the CLASS name, so `C()`, `C.seeded()` and `factory C.fromA()` are overloads of `C`; and `noSuchMethod` dynamic dispatch names its callee at run time. The grammar makes a function body a SIBLING of its signature rather than a child, so the definition span is extended through it at capture time — without that, every call in a body attributes to the enclosing class), **Elixir** (`.ex`/`.exs` — nested modules, structs, protocols and implementations, functions, macros, guards,
 delegates, types, callbacks, attributes and literal ExUnit tests; module/name/arity resolution with lexical aliases,
 filtered imports, default arguments, captures and pipes; see the
-[static-analysis limits](docs/ARCHITECTURE.md#elixir-extraction)), **Kotlin** (`.kt` — classes, objects, companion objects, interfaces, enum classes and functions, extension functions included; bare and navigation calls and constructor delegation are call-graph edges; an import is a dependency edge only (role="import" on `--uses`, never a `--callers`/`--impact` edge — T13/fix3, 2026-09-20). Kotlin and Java share one call graph, and a call reaches the other language only when its own defines no candidate of that name, so adding `.kt` files never moves a Java edge. Stated floors: an explicit receiver (`A.f()`) does not narrow candidates; a multiplatform `expect`/`actual` type pair is two candidates; `.kts` is not indexed; and a file nesting string templates past 128 levels is refused and listed by `--skipped` — see the [Kotlin limits](docs/ARCHITECTURE.md#kotlin-extraction)), **GDScript** (`.gd` — a Godot file is a class body: `class_name` names it and its file-scope `func`/`var` are its members, with inner classes, constants, enums and their members, signals and call edges; `preload`/`load` produce no dependency edge yet, and `.tscn`/`.tres`/`.gdshader` are not indexed — see the [GDScript notes](docs/ARCHITECTURE.md#gdscript-extraction)), **Clojure** (`.clj`/`.cljs`/`.cljc`/`.bb` — namespaces, vars, functions, macros, multimethods, protocols, records and types; direct symbolic list-head calls are edges. Quoted, syntax-quoted and reader-discarded forms are excluded. Macro expansion, dynamic invocation, namespace aliases/import resolution, protocol/type method symbols, and exact multi-arity signatures are stated floors — see the [Clojure limits](docs/ARCHITECTURE.md#clojure-extraction)), **Zig** (`.zig` — top-level and qualified `fn` declarations, `const`-bound `struct`/`enum`/`union`/`opaque`/`error` definitions, scope-qualified container methods, `pub` visibility, all three `test` forms, and bare `f()` calls. Stated floors and deferred work: `@import` is not resolved to a file (`no_file_edges="zig"`, `graph_partial="1"`), qualified calls (`fs.openFile()`, `Type.f()`, `value.method()`) are not captured yet and stay at zero so they never bind an unrelated bare name, `@`-builtins are never user calls, type-constructor functions stay `fn` without separating call vs type use, and `comptime`-generated names, `anytype`/function-pointer calls, `usingnamespace`, empty containers (`struct {}`), Zig 0.15 inline-asm clobbers, `.zon`, and Zig-to-C edges are deferred), Bash, Go, Rust, Swift, C#, JSON + TOML + YAML (config keys — a
+[static-analysis limits](docs/ARCHITECTURE.md#elixir-extraction)), **Kotlin** (`.kt` — classes, objects, companion objects, interfaces, enum classes and functions, extension functions included; bare and navigation calls and constructor delegation are call-graph edges; an import is a dependency edge only (role="import" on `--uses`, never a `--callers`/`--impact` edge — T13/fix3, 2026-09-20). Kotlin and Java share one call graph, and a call reaches the other language only when its own defines no candidate of that name, so adding `.kt` files never moves a Java edge. Stated floors: an explicit receiver (`A.f()`) does not narrow candidates; a multiplatform `expect`/`actual` type pair is two candidates; `.kts` is not indexed; and a file nesting string templates past 128 levels is refused and listed by `--skipped` — see the [Kotlin limits](docs/ARCHITECTURE.md#kotlin-extraction)), **GDScript** (`.gd` — a Godot file is a class body: `class_name` names it and its file-scope `func`/`var` are its members, with inner classes, constants, enums and their members, signals and call edges; `preload`/`load` produce no dependency edge yet, and `.tscn`/`.tres`/`.gdshader` are not indexed — see the [GDScript notes](docs/ARCHITECTURE.md#gdscript-extraction)), **Clojure** (`.clj`/`.cljs`/`.cljc`/`.bb` — namespaces, vars, functions, macros, multimethods, protocols, records and types; direct symbolic list-head calls are edges. Quoted, syntax-quoted and reader-discarded forms are excluded. Macro expansion, dynamic invocation, namespace aliases/import resolution, protocol/type method symbols, and exact multi-arity signatures are stated floors — see the [Clojure limits](docs/ARCHITECTURE.md#clojure-extraction)), **Zig** (`.zig` — top-level and qualified `fn` declarations, `const`-bound `struct`/`enum`/`union`/`opaque`/`error` definitions, scope-qualified container methods, `pub` visibility, all three `test` forms, and bare `f()` calls, which bind lexically: to the definition in the nearest enclosing function or container, then the file's top level (an `@import` alias or local keeps its previous answer; a name defined only out of reach is counted `unresolved=`). Stated floors and deferred work: `@import` is not resolved to a file (`no_file_edges="zig"`, `graph_partial="1"`), qualified calls (`fs.openFile()`, `Type.f()`, `value.method()`) are not captured yet and stay at zero so they never bind an unrelated bare name, `@`-builtins are never user calls, type-constructor functions stay `fn` without separating call vs type use, and `comptime`-generated names, `anytype`/function-pointer calls, `usingnamespace`, empty containers (`struct {}`), Zig 0.15 inline-asm clobbers, `.zon`, and Zig-to-C edges are deferred), Bash, Go, Rust, Swift, C#, JSON + TOML + YAML (config keys — a
 `[tool.ruff.lint]` table is one symbol under its full dotted name, and
 `pyproject.toml`/`Cargo.toml`/CI workflows become greppable), and **Markdown** (`.md`/`.markdown` —
 the DOC tier: every heading, ATX or setext, is a section symbol whose span runs to the next
 same-or-higher heading, so `--for` ranks the section, `--expand` serves the section body, `--recall`
 answers section-granular, and links/`backtick` mentions are doc→doc and doc→code edges).
 All grammars are vendored; [THIRD_PARTY.md](THIRD_PARTY.md) owns their inventory and provenance.
+
+**SystemVerilog/Verilog** (`.sv`/`.svh`/`.v`/`.vh`) is an **opt-in** grammar, compiled only when you build with
+`-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON` ([how](INSTALL.md#optional-grammars)), because its generated parser is 62 MB of
+source, about twice the largest default grammar. It uses Gonzalo M. Larumbe's
+[tree-sitter-systemverilog](https://github.com/gmlarumbe/tree-sitter-systemverilog) v0.5.0 (IEEE 1800-2023; Verilog-2005
+parses as a subset). Modules, interfaces, programs, packages, classes, interface classes, functions and tasks are
+symbols, scoped to their package, class or module (`my_pkg::add1`, `Base::run`, and an out-of-body `function Base::m` is
+`Base`'s). Function and task calls, `pkg::f()` and `obj.m()` calls, and module, interface and program instantiations are
+call edges, bound by name. Stated floors: `import pkg::*;` and `` `include `` are not file edges (`no_file_edges="sv"`), a
+caller set is never exact (`set="floor" why="lang"`), and constructors (`new`), extern prototypes, `extends` bases, DPI,
+macros, parameters, nets, typedefs and system tasks are not symbols or edges. A default build leaves these files unindexed
+and says so (`unindexed="sv:N"`, `--skipped` `why="unsupported-ext"`); `ripwire --version` prints
+`grammars+=systemverilog` when the grammar is compiled in.
 
 Want another language? The pipeline is language-agnostic past the parse: a new language is a
 vendored tree-sitter grammar, its query file, and entries in the declarative

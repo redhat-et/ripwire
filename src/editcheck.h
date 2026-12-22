@@ -30,6 +30,7 @@
 #include "editcheckarity.h"   // the accepted ARITY RANGE per definition: the family shape + the C/C++/Rust/Go signature reader
 #include "valuerefs.h"      // CALLSITE-AT: VrRender / vrPath — the one root-relative file spelling a site token shares with <vr> rows
 #include "sitetokens.h"     // SITES-SHORT: siteTokensFor — a site in the row's own file is a bare line, any other the full file:line
+#include "likely.h"         // LIKELY TO CHANGE TOO: likelyPartners — the <lk> rows --task adds
 
 #include <algorithm>
 #include <compare>
@@ -230,7 +231,9 @@ inline std::size_t editCheckDeclTargetGroup( const IngestResult& ing, const Edit
 // declaration to the definition it declares — so "which declarations are this definition" cannot mean two things.
 // A pair is tried only when editCheckTieCandidate (parser fields alone) admits it, so a definition's signature is read
 // only for a declaration that could declare it.
-inline std::vector<std::size_t> editCheckDeclFoldTargets( const IngestResult& ing, const EditCheckGroupKeys& gk )
+// `sources` holds the texts (and their scope indexes) the pairs read: a caller that runs a second pass over the same
+// matches (defattrib.h defGroupsOf, then defGroupUntied) passes one, so each file is read and lexed once for both.
+inline std::vector<std::size_t> editCheckDeclFoldTargets( const IngestResult& ing, const EditCheckGroupKeys& gk, EditCheckSources& sources )
 {
     const std::size_t        groupCount = gk.keys.size();
     std::vector<std::size_t> target( groupCount );
@@ -242,7 +245,6 @@ inline std::vector<std::size_t> editCheckDeclFoldTargets( const IngestResult& in
     {
         return target;
     }
-    EditCheckSources                                  sources( ing, EditCheckSpliced{} );
     std::deque<std::pair<NodeId, EditCheckSignature>> defSigs;   // each definition's signature, read once (a deque: stable refs)
     const auto defSigOf = [ & ]( NodeId def ) -> const EditCheckSignature&
     {
@@ -270,6 +272,12 @@ inline std::vector<std::size_t> editCheckDeclFoldTargets( const IngestResult& in
     const bool targetsKept = std::all_of( target.begin(), target.end(), [ & ]( std::size_t t ) { return t < groupCount && target[ t ] == t; } );
     ENSURES( targetsKept, "a folded group names a kept one (a fold target holds a definition, so it never folds itself)" );
     return target;
+}
+
+inline std::vector<std::size_t> editCheckDeclFoldTargets( const IngestResult& ing, const EditCheckGroupKeys& gk )
+{
+    EditCheckSources sources( ing, EditCheckSpliced{} );
+    return editCheckDeclFoldTargets( ing, gk, sources );
 }
 
 // THE STALE-PAIR FOLD (EDIT-CHECK-ARITY), after the identity fold: when ONE group holds definitions and every other group
@@ -1515,6 +1523,59 @@ inline void editCheckPriceRoot( std::string& doc )
     const std::string priced    = pricedRootAttr( doc.size(), kBytesPerTokenDefault, /*bodyBytes=*/0, &estTokens );
     doc.insert( close, priced );
 }
+// LIKELY TO CHANGE TOO (--edit-check=SYM --task=GOAL, MCP edit_check `task`): the functions --for ranks for the task around SYM — the
+// --given head with SYM as the site (forgiven.h likelyPartners). Spliced into the finished document AFTER the contract and the callers,
+// so a task-less answer is the document it always was, byte for byte: the legend clause, the root's likely= (and likely_total= when the
+// list was cut), and one <lk> row each, then the price is taken again through THE ONE pricing step above.
+inline constexpr std::string_view kEditCheckLikelyLegend =
+    "likely=N: the functions the for lens ranks for the task around sym= (likely to change too), one <lk n= p= why=> row each; likely_total= "
+    "counts them when more were ranked than shown, a floor (each anchor's ranked head is bounded). why= is the relation to sym=: call (a call "
+    "edge), hop2 (two hops through one shared neighbour, either direction), "
+    "class (same class), near (same file, within 50 lines), text (similar body words), or task (the task's rank alone). ";
+
+inline void editCheckSpliceLikely( std::string& doc, const IngestResult& ing, const std::string& root, const LikelyInfo& li )
+{
+    const std::size_t open = doc.find( "<edit-check " );
+    if( open == std::string::npos )
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "edit-check: the document carries no <edit-check> root, so there is no answer to add rows to" );
+        return;
+    }
+    const std::size_t legendEnd = doc.find( "-->" );   // the answer's own legend comment, ahead of the root
+    const bool         singleRoot = ing.realPaths.empty();
+    const std::string  rootPrefix = singleRoot ? rw::sarif::rootPrefixOf( root ) : std::string();
+    std::vector<char>  esc;
+    std::string        rows;
+    for( const LikelyRow& r : li.rows )
+    {
+        const Symbol&          s  = ing.symbols[ r.id ];
+        const std::string_view fp = singleRoot ? rw::sarif::rootRelativeUri( ing.files[ s.fileId ], rootPrefix ) : std::string_view( ing.files[ s.fileId ] );
+        rows += "<lk n=\"" + std::string( escapeXml( likelyQualName( s ), esc ) );
+        rows += "\" p=\"" + std::string( escapeXml( fp, esc ) ) + ":" + std::to_string( s.line );
+        rows += "\" why=\"" + likelyWhyText( r.why ) + "\"/>";
+    }
+    std::string attrs = " likely=\"" + std::to_string( li.rows.size() ) + "\"";
+    if( li.total > li.rows.size() )
+    {
+        attrs += " likely_total=\"" + std::to_string( li.total ) + "\"";
+    }
+    // rows first (the end of the document), then the root's attributes, then the legend — each splice leaves the earlier offsets valid
+    if( const std::size_t closeTag = doc.rfind( "</edit-check>" ); closeTag != std::string::npos )
+    {
+        doc.insert( closeTag, rows );
+    }
+    else if( const std::size_t selfClose = doc.rfind( "/>" ); selfClose != std::string::npos && selfClose > open )
+    {
+        doc.replace( selfClose, 2, ">" + rows + "</edit-check>" );
+    }
+    doc.insert( doc.find( '>', open ), attrs );
+    if( legendEnd != std::string::npos && legendEnd < open )
+    {
+        doc.insert( legendEnd, kEditCheckLikelyLegend );
+    }
+    editCheckPriceRoot( doc );
+}
+
 // #60: will this receipt PRINT a <c n="<file-scope>"> caller row? The kind's legend clause is owed exactly
 // then — not when the corpus holds an owner, and not when one is merely a caller the window cut. rowWindow's
 // own holds() is the single row-membership test the emitter's row loop uses, so asking it here means the

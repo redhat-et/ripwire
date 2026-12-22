@@ -52,14 +52,30 @@ namespace rw
 // it by name, hedged).
 // Smali (26) is appended AFTER Proto: Dalvik bytecode, a code language, not lang-compatible with Java or Kotlin.
 // Zig (27) is appended AFTER Smali: systems language, a code language, file-edge unmeasured until STEP 5.
+// SystemVerilog (28) is appended AFTER Zig ONLY in a build configured with -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON (the
+// RIPWIRE_HAVE_SYSTEMVERILOG define): its grammar is optional, and a default build has no such enumerator at all, so
+// kLangCount, every per-language table and every byte a default build prints stay exactly what they were. kLastLang
+// names the last enumerator of THIS build; per-language tables add their SystemVerilog row under the same define.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+enum class Lang : std::uint8_t { Cpp, Python, TypeScript, Go, Rust, Swift, ObjC, Markdown, JavaScript, Bash, Java, Ruby, Unknown, Json, CSharp, C, Toml, Yaml, Php, Lua, Elixir, Dart, Kotlin, GDScript, Clojure, Proto, Smali, Zig, SystemVerilog };
+inline constexpr Lang kLastLang = Lang::SystemVerilog;
+// The optional grammars this build compiled in, as --version and --doctor print them (both "" in a default build, which prints
+// nothing extra: its output is byte-identical to a build without the option).
+inline constexpr const char* kOptionalGrammarsVersionToken = ", grammars+=systemverilog";
+inline constexpr const char* kOptionalGrammarsDoctorAttr   = " optional=\"systemverilog\"";
+#else
 enum class Lang : std::uint8_t { Cpp, Python, TypeScript, Go, Rust, Swift, ObjC, Markdown, JavaScript, Bash, Java, Ruby, Unknown, Json, CSharp, C, Toml, Yaml, Php, Lua, Elixir, Dart, Kotlin, GDScript, Clojure, Proto, Smali, Zig };
+inline constexpr Lang kLastLang = Lang::Zig;
+inline constexpr const char* kOptionalGrammarsVersionToken = "";
+inline constexpr const char* kOptionalGrammarsDoctorAttr   = "";
+#endif
 // The number of Lang enumerators. MUST stay ( last enumerator + 1 ): any per-language array sized by
 // a LITERAL silently drops the tail when a language is appended, and the drop is invisible because
 // the affected code paths just see a zero. That happened: nonlocalstate.h's filesByLang was a
 // hardcoded 16 while Php(18), Lua(19) and Elixir(20) existed, so --nonlocal-state never disclosed
 // those three as unanalyzed even though kUnanalyzedLangs listed Php and Lua. Size per-language
 // arrays with this, never with a number.
-inline constexpr std::size_t kLangCount = static_cast<std::size_t>( Lang::Zig ) + 1;
+inline constexpr std::size_t kLangCount = static_cast<std::size_t>( kLastLang ) + 1;
 // ...and the cache readers validate every cached Lang byte against it, so a stale kLangCount would also refuse
 // the new language's records. The compile-time proof (infra/enumcount.h) makes the append a build error instead.
 static_assert( enumCountIsExact<Lang, kLangCount>(), "kLangCount must name the LAST Lang enumerator — move it with the append" );

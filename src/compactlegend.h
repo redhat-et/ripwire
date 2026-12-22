@@ -156,7 +156,7 @@ inline constexpr CompactLegendSpec kCompactLegendSpecs[] =
     { "abi",          "abi",          "cross-branch ABI-break gate: each local branch's structs on paths it authored (its diff from its merge base with HEAD), laid out lexically, compared with HEAD's; a match is omitted; exit 2 on a drift. head_ref= HEAD's branch, refs= branches read, candidates= structs HEAD declares and locates, compared= sites modelled on both sides, blobs= git blobs read; dropped= listed rows past the 12-per-ref cap; head_only= sites on paths only HEAD changed (out of scope); unmodelable= sites skipped: HEAD's copy has no model; unrelated= refs with no merge base, never compared, also in quiet=; broken_refs= refs with a drift; quiet= refs with no row (none differed or none compared); excluded_refs= refs with unlisted kinds only" },
     { "plan-lint",    "plan-lint",    "structural lint of a plan document: each finding names the section and the rule" },
     // ── reports ──
-    { "hotspots",     "hotspots",     "maintenance pain = churn x ccx over window=: <f p= churn= ccx= score= top= top_ccx= top_l=>; unranked_*= no churn/complexity" },
+    { "hotspots",     "hotspots",     "change risk = churn x ccx over window=: <f p= churn= ccx= score= top= top_ccx= top_l=>; unranked_*= no churn/complexity" },
     { "clones",       "clones",       "similar normalized-token bodies: <group type=2|3 gid= tokens= n= similarity=> of <f n= p=>; dup_loc=/dup_pct=; a group can span LANGUAGES and prints none, read p=" },
     { "deps",         "deps",         "file-to-file include/import view, heaviest cone first: <f p= afferent= includes= instab= transitive=>, <health>, <godfiles>, <cycles>" },
     { "dead-code",    "dead-code",    "internal-linkage functions with no caller found in the index (not a confidence score): <d n= t= p= l=>; filter= path component" },
@@ -552,7 +552,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "external",          "external=K: K calls proven outside the tree, no edge", false, {}, MapHeaderRead::Only },
     { "locality_pinned",   "locality_pinned=K: K calls pinned by locality alone (a guess)", false, {}, MapHeaderRead::Only },
     { "extent_suspect_syms", "extent_suspect_syms=K: K defs failed containment, corpus-wide", false, {}, MapHeaderRead::Only },
-    { "macro_blanked_files", "macro_blanked_files=K: K files indexed from a macro-blanked re-parse", false, {}, MapHeaderRead::Only },
+    { "macro_blanked_files", "macro_blanked_files=K: K files indexed from a macro-blanked or Metal-masked re-parse", false, {}, MapHeaderRead::Only },
     // #157: the map header's own nest-refused gauge (kNestRefusedMapLegend, serialize.h) — same absent-at-zero,
     // header-only shape as its siblings just above.
     { "nest_refused",       "nest_refused=K: K indexed files a pre-parse nesting guard refused (json/yaml/markdown/kotlin)", false, {}, MapHeaderRead::Only },
@@ -983,6 +983,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "run_first", "run_first=N: the first N test files have the most direct evidence (changed/partner/hops=1, else nearest hops=); not a skip list", false, "affected", MapHeaderRead::No, {}, "affected" },
     // AF5 (testmap.h affectedUnusedRowsXml / kAffectedUnusedLegend): present only when a list item could not be used
     { "unused", "unused=N: list items not used, an <unused item= reason=not_indexed|not_found near=> row each; counts answer for the rest", false, "affected", MapHeaderRead::No, {}, "affected" },
+    // lane G6 (testmap.h nameBoundEntrySeeds / kNameBoundLegend): present only when a seed is a caller-less GPU entry point
+    { "name_bound", "name_bound=K: K seeds are GPU entry points (CUDA __global__, Metal kernel/vertex/fragment) with no caller edge: bound by name (string, function pointer, macro launch), never walked, so tests= says nothing of them; name_bound_unread=1: K is a floor", false, "affected", MapHeaderRead::No, {}, "affected" },   // also defines name_bound_unread=
     // IX-5 (testmap.h classNewTestRows / kClassNewLegend): present only when the hedged group renders
     { "via", "<g via=class-new total= shown= capped= next=>: tests not listed above that construct a class owning a reached method (or the changed class); <new p= l= class=>: the test file, the construction line if exact, the class. The dispatch is not proven, so never in tests=/reached=; nearest class first; a floor (Go T{}, C++ T x;, Ruby T.new are not read)", true, "g", MapHeaderRead::No, "class-new", "affected" },
     // callees: src/callhierarchy.h computeHopTestedPartition, spliced in src/verbs_navigate.h
@@ -994,6 +996,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "clone_groups", "clone_groups=N: clusters after merging pairs (rows sharing gid=); a floor under type3_capped=1", false, "clones", MapHeaderRead::No, {}, "clones" },
     { "type3_capped", "type3_capped=1: the Type-3 pair cap fired; later pairs went uncompared, so clone_groups=/dup_loc=/dup_pct= are floors", false, "clones", MapHeaderRead::No, {}, "clones" },
     { "total_loc", "total_loc=N: lines of every function body the detector considered; dup_pct= is dup_loc= over it", false, "clones", MapHeaderRead::No, {}, "clones" },
+    // CLONE-COCHANGE (src/clonecochange.h, spliced in verbs_report.h): present only in a git work tree
+    { "cochange", "group cochange=C/T: of the cochange_window= commits, T edited a member, C two or more (copies edited in step); floors, never a gate", true, "group", MapHeaderRead::No, {}, "clones" },
+    { "cochange_window", "cochange_window=N: first-parent commits cochange= was counted over", false, "clones", MapHeaderRead::No, {}, "clones" },
+    { "cochange_unread", "cochange_unread=1: git did not answer, so no row carries cochange=", false, "clones", MapHeaderRead::No, {}, "clones" },
     // NEARCLONE-BLOCK: present only with a type=block row (verbs_report.h cloneBlockRootAttrs)
     { "block", "block=N: type=block rows, two bodies not alike as wholes sharing one contiguous 60+ token run; block_capped=1: the seed list was cut, a floor", false, "clones", MapHeaderRead::No, {}, "clones" },   // also defines block_capped=
     // connect: src/mcpverbs.h packConnect (radius from src/graph.h connectSubgraph, clamped 1..12)
@@ -1185,7 +1191,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "coupling_class_unread_for_lang", "coupling_class_unread_for_lang=: languages whose types have no method mapped to them; at=class is unknown there", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_class_unproven_edges", "coupling_class_unproven_edges=N: cross-type calls left out of at=class: the target was not proven (by name, split, inferred)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_base", "coupling_base=unread: the baseline has no coupling record (a sidecar); no coupling row was judged", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
-    { "coupling_deferred_edges", "coupling_deferred_edges=N: cycle-closing imports set aside: Python under if TYPE_CHECKING: or in a function body", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_deferred_edges", "coupling_deferred_edges=N: cycle-closing imports set aside: Python under if TYPE_CHECKING: or in a function body, TypeScript import type, a .d.ts import", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_changes", "coupling_changes=N: units (class, file, dir) whose dependencies rose; a count, nothing to fix; the coupling kind alone lists them", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_cand", "coupling_cand=M: of coupling_changes=, the ones that moved by 3 or more", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_cycles_folded", "coupling_cycles_folded=K: import cycles made or grown that print no row (inside one area, or across areas already at the baseline); a count", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "preexisting-worse", "preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "new-symbol", "new-symbol=N: NEW code; new-symbol rows never gate, except a gating defect= shape, ceiling=, tangle", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "register-macro-excluded", "register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
@@ -1213,7 +1222,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "files", "files=N: files scanned (unscannable ones are skipped=)", false, "skillscan", MapHeaderRead::No, {}, "scan-skills" },
     { "findings", "findings=N: pattern hits; rows print up to 200 (shown= capped=1 past that)", false, "skillscan", MapHeaderRead::No, {}, "scan-skills" },
     { "verdict", "verdict=clean|warn|critical: the worst finding's severity, the same as exit 0/1/2", false, "skillscan", MapHeaderRead::No, {}, "scan-skills" },
-    { "why", "f why=no-cred-source: net-exfil hit, no credential-shaped source on the line (WARN); why=sensitive-read-upload: a sensitive file read feeds the upload (CRITICAL); why=local-dest: a credential var sent by bare curl over HTTP(S) only to a canonical loopback or private-LAN host, no redirect, no relay/proxy/curl-config/curl-shadowing signal in the file (WARN)", true, "f", MapHeaderRead::No, {}, "scan-skills" },
+    { "why", "f why=no-cred-source: net-exfil hit, no credential-shaped source on the line (WARN); why=sensitive-read-upload: a sensitive file read feeds the upload (CRITICAL); why=local-dest: a credential var sent by bare curl over HTTP(S) only to a canonical loopback or private-LAN host, no redirect, no relay/proxy/curl-config/curl-shadowing signal in the file (WARN); why=config-assignment: a standalone key=value config assignment with a plain path value inside a config-language fence (ini/toml/yaml/yml/json/cfg/conf/properties) (WARN)", true, "f", MapHeaderRead::No, {}, "scan-skills" },
     { "dest", "f dest=: the hosts the line's curl URLs name, when all are proved (a literal URL on the curl line; a $VAR destination is never resolved); where the URLs point, not proof of the last hop; absent = unproved", true, "f", MapHeaderRead::No, {}, "scan-skills" },
     { "owner", "f owner=: the service (cloudflare, github, airtable) a credential var names and that owns every dest= host; triage only, the row stays CRITICAL", true, "f", MapHeaderRead::No, {}, "scan-skills" },
     { "rule", "f rule=: the finding's rule, CATEGORY:name (INJECTION, EXFILTRATE, SCOPE-CREEP, FRONTMATTER, SCAN-INCOMPLETE); p= is path:line", true, "f", MapHeaderRead::No, {}, "scan-skills" },
@@ -1235,6 +1244,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "script_gates_registered", "script_gates_registered=N: shell gates test/regression.sh registers as suite members", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },
     // AF5 (situ.h kTestGateUnusedLegend): present only when a --test-gate=FILES item could not be used
     { "unused", "unused=N: list items not used, an <unused item= reason=not_indexed|not_found near=> row each; counts answer for the rest; exit never 0 (4 if gating, else 6)", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },
+    // lane G6 (situ.h TestGateResult::nameBound): present only when a changed symbol is a caller-less GPU entry point
+    { "name_bound", "name_bound=K: K changed symbols are GPU entry points (CUDA __global__, Metal kernel/vertex/fragment) with no caller edge: bound by name, never walked, so tests=/untested= say nothing of them; name_bound_unread=1: K is a floor", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },   // also defines name_bound_unread=
     { "script_gates_mapped", "script_gates_mapped=N: registered gates with exact dependency evidence (literal paths or RIPWIRE_TEST_DEPS)", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },
     { "script_gates_unresolved_dynamic", "script_gates_unresolved_dynamic=N: registered gates with no mappable deps; they may cover the change unlisted", false, "test-gate", MapHeaderRead::No, {}, "test-gate" },
     { "evidence", "t evidence=script_literal|manifest_declared: why a shell gate joins tests=, its text names the changed path or its RIPWIRE_TEST_DEPS does", true, "t", MapHeaderRead::No, {}, "test-gate" },
@@ -1447,6 +1458,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // pack-task: src/serialize.h pureFromSig + the impure lens (pureSig at the <d> row emitters)
     { "pure", "pure=1: const/constexpr signature (Swift: non-mutating) and no transitive side effect found; a hint", true, "d", MapHeaderRead::No, {}, "pack-task" },
     // pack-task <partners>: src/packtask.h packTaskPartnersSection / packTaskPartners (the co-change partners of the ranking's top files)
+    // R11 (packescalate.h): the file view, present-only — defines fv's p= lines= conc= whole= shown_syms=, kb/v/gap l= e=, bodies file_view=
+    { "conc", "bodies file_view=1: after the key body, <fv p= lines=RANGES/N conc=H/K whole=> is the rest of its FILE (H of the top K body candidates in it), the key body's lines <kb l= e=/>: whole=1 every other line as <v l= e=> runs; whole=0 whole symbols (head first, then relevance per token) as <b lines=FIRST-LAST> runs, each elided run <gap l= e=/>, shown_syms= of syms_total= (syms_capped=1 some neither served nor in a run); never a partial line", true, "fv", MapHeaderRead::No, {}, "pack-task" },
     { "seeds", "<partners>: files sharing 3+ commits (floor=) in window= (commits= read) with one of the ranking's first seeds= files, not those; partners_cut=N rows the budget cut", true, "partners", MapHeaderRead::No, {}, "pack-task" },   // also defines window= commits= partners_cut= floor=
     { "together", "f together=N: commits shared with its best seed", true, "f", MapHeaderRead::No, {}, "pack-task" },
     { "floor_tail", "partners floor_tail=corroborated: one seed, filled to 10 with 2-commit partners, each why=", true, "partners", MapHeaderRead::No, {}, "pack-task" },
@@ -1461,6 +1474,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // pack-task <tail p_only=>: the name class's tail (src/packtask.h), every row p= only
     { "p_only", "tail p_only=N: rows printed p= only, their sym=/tsym= shed (class=name)", true, "tail", MapHeaderRead::No, {}, "pack-task" },
     { "renames", "partners renames=N: exact moves followed, not co-change", true, "partners", MapHeaderRead::No, {}, "pack-task" },
+    // pack-task <bodies given_sites=>: src/packtask.h (GIVEN: --pack-task --given, MCP explore `given`)
+    { "given_sites", "bodies given_sites=N: the N given sites lead the ranking and are not served as a body or pointer (already read); the body served is the best other row, and the head keeps the given order", true, "bodies", MapHeaderRead::No, {}, "pack-task" },
     { "partners_none", "partners_none=: why no <partners>: no_git, no_history (no window commit touched an indexed file), shallow, multi_root, no_seed", false, {}, MapHeaderRead::No, {}, "pack-task" },
     // pr-context: src/prcontext.h (prAnchorAttr, prDirectionAttr, root tail format, per-file impact/cochange/owners, no-ref-work)
     { "anchor", "anchor=merge-base: diffed from merge base(base, HEAD); ref-tip-two-dot = no merge base, two-dot view", false, "pr-context", MapHeaderRead::No, {}, "pr-context" },
@@ -1606,6 +1621,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "drift", "drift=/dated=: anchors that no longer hold / anchors skipped as dated (unverifiable by date)", false, "doc-drift", MapHeaderRead::No, {}, "doc-drift" },
     // edit-check: src/editcheck.h
     { "callers", "callers=N: callers of sym= (the c rows' total; a floor)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    // LIKELY TO CHANGE TOO (forgiven.h likelyPartners): rides only an --edit-check --task / MCP edit_check{task} answer
+    { "likely", "likely=N: functions the for lens ranks for the task around sym= (likely to change too), one <lk n= p= why=> row each; likely_total= "
+                "when more ranked (a floor); why=: call (call edge), hop2 (two hops via one neighbour), class, near (same file, 50 lines), text (body "
+                "words), task (rank alone)",
+      false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // ensemble: src/ensemble.h
     { "families", "families=N: evidence families joined; ranked=N: symbols at least one fired on; window=: the git span the historical family read", false, "ensemble", MapHeaderRead::No, {}, "ensemble" },
     // exercises: src/verbs_change.h runExercises
@@ -1659,6 +1679,13 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // hotspots: src/verbs_report.h (the <hotspots> root emit)
     { "files", "files=/ranked=: files in the window / those with both churn and complexity; ranked + unranked_no_churn + unranked_no_complexity = files", false, "hotspots", MapHeaderRead::No, {}, "hotspots" },   // also defines ranked=
     { "unranked_no_churn", "unranked_no_churn=/unranked_no_complexity=: files left out for no commit in window= / no measured complexity", false, "hotspots", MapHeaderRead::No, {}, "hotspots" },   // also defines unranked_no_complexity=
+    // R14/Q1 + Q6 (2026-12-18): the sibling rankings and the absolute-bar count, present-only (test/legend_over_target.tsv).
+    { "churn_rho", "churn_rho=/loc_rho=: Spearman rho of score= vs churn= alone / fn_loc= alone; near 1 = score restates it", false, "hotspots", MapHeaderRead::No, {}, "hotspots" },   // also defines loc_rho=
+    { "ccx_bar", "ccx_bar=: the fixed bar over_bar= counts against", false, "hotspots", MapHeaderRead::No, {}, "hotspots" },
+    { "fn_loc", "fn_loc=: lines of the functions ccx= sums (size)", true, {}, MapHeaderRead::No, {}, "hotspots" },
+    { "churn_rk", "churn_rk=/loc_rk=: rank by churn= / fn_loc= alone (1 = most)", true, "f", MapHeaderRead::No, {}, "hotspots" },   // also defines loc_rk=
+    { "over_bar", "over_bar=K: K functions at ccx_bar= or over", true, "f", MapHeaderRead::No, {}, "hotspots" },
+    { "hr", "s by= r= hr=: a top-10 file of the by= sibling off this page; r= its rank there, hr= by score", true, "s", MapHeaderRead::No, {}, "hotspots" },   // also defines by= and r=
     // naming-consistency: src/namingconsistency.h
     { "why", "g why=insufficient-sample|no-clear-convention: which bar a style=UNAVAILABLE group missed", true, "g", MapHeaderRead::No, {}, "naming-consistency" },
     // quality-delta: src/verbs_quality.h (root)
@@ -1699,6 +1726,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "agent", "agent=: the agent named by the agent flag; its live-integration c rows follow the built-in checks", false, "doctor", MapHeaderRead::No, {}, "doctor" },
     { "copied", "copied=1: the PATH binary is a byte-identical copy of this one, an ok copied install", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "loaded", "loaded=/expected=: grammars whose tags query compiled / grammars compiled in; a shortfall fails the row", true, "c", MapHeaderRead::No, {}, "doctor" },   // also defines expected=
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    // Only an opt-in-grammar build prints optional= (lang.h kOptionalGrammarsDoctorAttr), so only it carries the row: a default
+    // build's legend stays byte-identical.
+    { "optional", "optional=: opt-in grammars this build compiled in, counted in expected=; a default build has none", true, "c", MapHeaderRead::No, {}, "doctor" },
+#endif
     { "dir", "dir=: the per-user cache directory scanned (RIPWIRE_CACHE_DIR, TMPDIR, XDG_CACHE_HOME, then platform temp); unwritable fails the row", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "dir_source", "dir_source=: the cache directory source (override, tmpdir, xdg or fallback)", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "cap_bytes", "cap_bytes=N: the cache eviction budget in bytes", true, "c", MapHeaderRead::No, {}, "doctor" },
@@ -1822,16 +1854,16 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "origin", "r origin=new-symbol: a finding on NEW code; moved: its body left another name or file, never gating (absent: preexisting-worse)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "churn", "r churn=self|ambient|unknown: the edit modifies lines committed inside the churn window (self) or only adds/touches older ones (ambient); unknown: the blame failed (unread_history=); informational", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "idiom", "r idiom=: the recognized clone-body shape of a duplication row", true, "r", MapHeaderRead::No, {}, "quality-delta" },
-    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a placeholder row: debug-leftover (its growth includes an added debug print). On a coupling row: new-cycle (gates outside test scope) or coupling-change (report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a placeholder row: debug-leftover (its growth includes an added debug print). On a coupling row: new-cycle or coupling-change (both report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // QD-COUPLING (#845): the coupling row's tail (quality.h Regression::attrs, qcoupling.h CouplingFinding::attrs)
     // CLONE-ROW-AT: one at= name, two row kinds: a clone row's member locations and a coupling row's unit (one reading defines both)
     { "at", "r at=class|file|dir: what a coupling-change row counts over: types (proven calls), files, or directories (the arch verb); on a clone row, each member's file:line in members=/sym= order", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "cbo", "r cbo=/rfc=: at=class: the coupled types as one set (C&K CBO) / its methods plus the methods they call (RFC), baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines rfc=
     { "ca", "r ca=/ce=: a coupling row's afferent (what depends on it) / efferent (what it depends on) count, baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines ce=
     { "i", "r i=/a=/d=: instability Ce/(Ca+Ce), abstractness, distance |A+I-1|, baseline..now (a= d= at=dir only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines a= d=
-    { "cand", "r cand=1: Ca or Ce moved by 3 or more, the first gating candidate; report-only today", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "cand", "r cand=1: Ca or Ce moved by 3 or more", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "cycle", "r cycle=: a new-cycle row's files (4, then +N); joined= the files the change put in an existing cycle; merged=N cycles it joined into one", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines joined= merged=
-    { "scope", "r scope=test: a new cycle whose new files are all test code: sev=minor, never gating", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "scope", "r scope=test: a new cycle whose new files are all test code", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "monster", "r monster=1: over 5x the ccx bar and grew by now-was (10+): major at any %; put the new branch in a helper", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "similar", "r similar=N: the params list is new or grew and holds N>=3 adjacent same-typed params (C/C++); a swapped call compiles; pass a named struct; never gates", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "rule", "r rule=: a perf-shape row's shape (a hint, never gates): deprecated-call = the symbol calls more in-repo names marked deprecated than at the baseline (why= lists them; matched by name, a floor)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
@@ -1847,9 +1879,13 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "locals", "r locals=: a tangle row's steering locals (set in one step, read by a branch 10+ statements later)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "ratchet", "r ratchet=TAG: a tangle row above its best since TAG (an input rose over its minimum); why= adds best since TAG", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "n", "improved n= more=: what this change made better, never a row or gating; i kind= sym= was= now= p=: over the kind's bar at baseline, lower now", true, "improved", MapHeaderRead::No, {}, "quality-delta" },
+    { "new_fns", "namesakes new_fns= n= expected= banded= pool= more=: new functions named after one in an untouched file, never a row or gating; expected= sums chance= (size-matched)", true, "namesakes", MapHeaderRead::No, {}, "quality-delta" },
+    { "callee_sim", "nn p= n= of= of_p= sim= arity= callee_sim= chance= chance_n=: new fn, its namesake; name and callee Jaccard; chance= its size band's base rate over chance_n=", true, "nn", MapHeaderRead::No, {}, "quality-delta" },
+    { "judged", "asserts judged= strong= weak= mock_only= trivial= none= base_below= base_n= more=: new/rewritten tests by strongest assertion, never a row or gating; base_below= untouched tests' share below strong", true, "asserts", MapHeaderRead::No, {}, "quality-delta" },
+    { "grade", "ta p= n= grade= via= changed=: a judged test below strong; via= the assertion that set grade=; changed=1 an existing test", true, "ta", MapHeaderRead::No, {}, "quality-delta" },
     // DEP-DELTA (src/qddepdelta.h depsXml): present only when the diff changed a manifest's dependencies
     { "n", "deps n= more= unread=: the diff's manifest dependency changes, never a row or gating (unread=: manifests not read, a floor); dep change=add|remove|downgrade (the range's floor fell)|loosen (floor dropped, or ceiling rose) pkg= was= now= p= table=, in_tree= this tree's package of that name, declared_in= another manifest declaring it; upgrades, tightenings and in-tree deps print nothing", true, "deps", MapHeaderRead::No, {}, "quality-delta" },
-    { "defect", "r defect=: a defect-shape row's shape: format-arity (gates, any origin) or npos-wrap / unsigned-wrap (gate in a changed function) or utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict / silent-cap / npos-stored (always sev=minor)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "defect", "r defect=: a defect-shape row's shape: format-arity (gates, any origin) or npos-wrap / unsigned-wrap (gate in a changed function) or utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict / silent-cap / npos-stored / status-unread (always sev=minor)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "call", "r call=: the call an unchecked-status row drops the status of; its p= is that site's line. Fix: check it (check=True) or (void) it with a reason", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // --expand's bundle (src/main.cpp runDefaultMap): the ride-along note and the map it carries inside the <ctx>.
     { "note", "note=: the ranked map rides along with the payload; top-k=0 serves the payload alone", false, "ctx", MapHeaderRead::No, {}, "expand" },
@@ -2083,7 +2119,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // metrics: src/serialize.h (s row metrics, f layer= via builtinLayer in src/arch.h)
     { "humps", "humps=/deep=: regions reaching the nesting bar / lines inside them; absent when nest= is under the bar", true, "s", MapHeaderRead::No, {}, "metrics" },   // also defines deep=
     { "deep_floor", "deep_floor=1: deep= is a FLOOR; a line two humps share is billed once, so deep below humps is legal", true, "s", MapHeaderRead::No, {}, "metrics" },
-    { "steer", "steer=N: primitive locals rewritten, then read in a branch condition 10+ statements later; absent at 0", true, "s", MapHeaderRead::No, {}, "metrics" },
+    // Q7 (src/density.h, spliced in serialize.h): fn/method rows with a body, --metrics only
+    { "dens", "s dens=O/D/L/W: density lens, never a gate: per code line (bracket/separator-only lines aside) O operators, D decisions (cx-1), L literal-bearing share; W longest line, chars", true, "s", MapHeaderRead::No, {}, "metrics" },
+    { "dens_unread", "s dens_unread=1: the row's file could not be read again, so it carries no dens=", true, "s", MapHeaderRead::No, {}, "metrics" },
+    { "steer", "steer=N: primitive locals rewritten, then read in a branch condition 10+ statements later; absent at 0; read in C, C++, ObjC, Python, TS, JS, Go, Rust, Java, C# and Lua; elsewhere steer= is not measured and the tangle score is nesting and deep share, uncapped", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "tangle", "tangle=S: quality-delta's tangle score, (nest past 3 + deep%/5 + steer/100 lines) x log2(loc/50), capped at its worst top-level block's S + 2 per local crossing blocks; bar 6", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "tangle_raw", "tangle_raw=S: tangle before that cap; only when the cap lowered a score at or over the bar", true, "s", MapHeaderRead::No, {}, "metrics" },
     { "ev", "ev=/ev_why=: essential complexity (2+: jumps block extract-method; absent: 1) / the jumps behind it, tag:count", true, "s", MapHeaderRead::No, {}, "metrics" },   // also defines ev_why=

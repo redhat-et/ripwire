@@ -20,6 +20,7 @@
 #include "version.h"        // kRipwireVersionLabel — initialize's serverInfo.version (the --version label)
 #include "mcpverbs.h"      // the read/flagship verb builders runMcp dispatches to (pulls mcpindex.h → mcpjson.h)
 #include "compactlegend.h"   // P1 (L7): the legend:"compact" rewrite applied in textResult
+#include "mcpbodydedup.h"   // R12: a body this session already received rides as a repeat note (textResult)
 #include "legenddict.h"      // r2-LO: the session dictionary and the legend="ref" posture (resources/read, textResult)
 #include "mcpedit.h"       // the edit verbs + runEditVerb runMcp dispatches to
 #include "gitstampcache.h"   // AT-STAMP-MCP: the STAMP record, armed once per tools/call (the at= stamp's two small git answers)
@@ -486,7 +487,11 @@ inline McpToolSpec mcpParseToolSpec( std::string_view spec )
 inline constexpr std::string_view kMcpLatestProtocolVersion = "2025-11-25";
 inline constexpr std::string_view kMcpHttpFallbackProtocolVersion = "2025-03-26";
 inline constexpr std::string_view kMcpServerInstructions =
-    "Map before reading files. Start a new task with explore; use from_trace for an error; use impact plus "
+    // fn074 two-step (2026-12-17): ranks 2-10 improve only from an anchor the agent confirmed (forgiven.h), and `given`
+    // on `for`/`explore` is how it hands that anchor back. The schema names the argument but not WHEN to use it; this
+    // clause does, once per session, on the one track a deferring host never withholds (see the H2H-Graft note below).
+    "Map before reading files. Start a new task with explore; once you confirm a site, ask again with given set "
+    "to it (it leads, its co-edits follow); use from_trace for an error; use impact plus "
     "uses before changing a symbol; run edit_check after an edit and quality_delta before declaring work "
     "done. Use batch for several independent read queries in one turn. Fetch bodies only after ranked "
     "retrieval. Counts marked as floors are not totals; zero means none found, not none exists. "
@@ -1040,7 +1045,7 @@ struct McpInstructionHint
     std::string_view sentence;
 };
 inline constexpr McpInstructionHint kMcpInstructionHints[] = {
-    { "explore",       "Start a new task with explore." },
+    { "explore",       "Start a new task with explore; once you confirm a site, ask again with given set to it (it leads, its co-edits follow)." },
     { "from_trace",    "Use from_trace for an error." },
     { "impact",        "Use impact before changing a symbol." },
     { "uses",          "Use uses to see its read/write/import sites." },
@@ -1295,6 +1300,55 @@ inline std::string mcpLegendResourceRead( const std::string& id, std::string_vie
     }
     return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"contents\":[{\"uri\":\"" + std::string( uri )
          + "\",\"mimeType\":\"text/plain\",\"text\":\"" + mcpdetail::jsonEscape( text ) + "\"}]}}";
+}
+
+// The closed-set and present-but-blank value refusals of a tools/call, in the order they were checked inline: the first that applies
+// is the refusal (mcprefuse::badValueRefusal's sentence), "" when none does. Lifted out of dispatchMcpLine (integration-1218: the
+// explain_rank, given and task checks met there and pushed its complexity past main's); each check is the inline one, unchanged.
+struct McpValueArgs
+{
+    std::string_view legend;          bool legendPresent  = false;
+    std::string_view explain;         bool explainPresent = false;
+    std::string_view given;           bool givenPresent   = false;
+    std::string_view task;            bool taskOptional   = false;   // situational_awareness / edit_check with `task` present
+    std::string_view rows;            bool rowsPresent    = false;
+    std::string_view sections;        bool sectionsPresent = false;
+};
+
+inline std::string mcpValueRefusal( const McpValueArgs& v )
+{
+    // P1 (L7): `legend` is a closed set on every verb that declares it — an unknown value is refused, never read as the default.
+    // F9/F11 (V2): ABSENT and PRESENT-BUT-EMPTY are two different requests — `legend:""` is refused with the unknown-value case.
+    if( ( v.legendPresent && v.legend.empty() ) || ( !v.legend.empty() && v.legend != "compact" && v.legend != "full" && v.legend != "ref" ) )
+    {
+        return mcprefuse::badValueRefusal( "legend", v.legend );
+    }
+    // explain_rank is a CLOSED set (head, all), the CLI --explain-rank[=all] twin; present-but-empty refuses, as `rows` does
+    if( v.explainPresent && v.explain != "head" && v.explain != "all" )
+    {
+        return mcprefuse::badValueRefusal( "explain_rank", v.explain );
+    }
+    if( v.givenPresent && v.given.find_first_not_of( " \t," ) == std::string_view::npos )
+    {
+        return mcprefuse::badValueRefusal( "given", v.given );
+    }
+    // LIKELY TO CHANGE TOO: on situational_awareness / edit_check `task` is optional, so present-but-blank must refuse rather than read as
+    // absent (the answer would silently drop the list the caller asked for), as `given` does above.
+    if( v.taskOptional && v.task.find_first_not_of( " \t\r\n" ) == std::string_view::npos )
+    {
+        return mcprefuse::badValueRefusal( "task", v.task );
+    }
+    // MR1: `rows` is a CLOSED set (lines, elements) — the CLI's cli.h validateRows, the same refusal `legend` speaks above
+    if( v.rowsPresent && v.rows != rw::rowlines::kRowsLines && v.rows != rw::rowlines::kRowsElements )
+    {
+        return mcprefuse::badValueRefusal( "rows", v.rows );
+    }
+    // L2 (round-1 lever B1): `sections` is the CLI --sections= twin's closed set (cli.h sectionsListBad); `sections:""` refuses (F9/F11)
+    if( v.sectionsPresent && sectionsListBad( v.sections ) )
+    {
+        return mcprefuse::badValueRefusal( "sections", v.sections );
+    }
+    return {};
 }
 
 // the result of handling one JSON-RPC request line — shared by both transports.
@@ -1674,6 +1728,10 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
             // RIPWIRE_NO_ROWLINES; absent leaves it to the variable. Present-but-empty refuses, as `sections` does (F9/F11).
             const std::string rowsArg       = strArg( "rows" );
             const bool        rowsIsPresent = mcpdetail::findRawValue( args, "rows" ).isPresent;
+            // GIVEN (forgiven.h): `for`'s confirmed sites, the CLI --given= twin — a selector or a comma list. Present-but-empty refuses,
+            // as the CLI's EmptyValue::Refuse does: an empty list must not read as "no sites".
+            const std::string givenArg       = strArg( "given" );
+            const bool        givenIsPresent = mcpdetail::findRawValue( args, "given" ).isPresent;
             const std::string files   = strArg( "files" );    // N11: schema-typed STRING (comma-separated paths), never an array
             const std::string diff    = strArg( "diff" );     // H5: same class as `files` — an array here answered about the wrong tree
             const std::string newBody = strArg( "new_body" ); // replace_symbol_body
@@ -1696,6 +1754,12 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
             // RT2 MCP parity: the CLI --no-verb-route over MCP — the ranked `for` answer even when the task names a symbol and asks
             // who calls it, where it is used or what breaks (the routed answer's next= names the CLI spelling of this opt-out).
             const bool noVerbRoute = boolArg( "no_verb_route" ).value;
+            // the CLI --explain-rank over MCP (for / explore / pack_task): the learned stage-2 pass's per-row read-back before </ctx>
+            // explain_rank (head | all): its <stage2_explain> block — the handler fills it, textResult splices it last
+            std::string            mcpExplainBlock;
+            const std::string      explainArg       = strArg( "explain_rank" );
+            const bool             explainIsPresent = mcpdetail::findRawValue( args, "explain_rank" ).isPresent;
+            const Stage2ExplainAsk explainAsk { explainIsPresent ? &mcpExplainBlock : nullptr, explainArg == "all" };
             const std::string text    = strArg( "text" );     // insert_before/after
             const std::string handle  = strArg( "handle" );   // T4 fetch_body
             const std::string kind    = strArg( "kind" );     // exemplar kind token; whereis/stray_content/flags/doc_drift name filter
@@ -1923,6 +1987,11 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                 {
                     legenddict::openSessionWith( *body, *legendSession );   // served as-is; opens the session when reducible
                 }
+                // R12 (mcpbodydedup.h): this answer's bodies are recorded; one the session already received may ride as a repeat note
+                body = mcpdedup::dedupAnswer( *body, compacted, { legendSession != nullptr, legendRefPosture, name, args } );
+                // explain_rank: the ranking's read-back, after the compact settle and the ref posture (packtask.h spliceStage2Explain)
+                const std::string explainBlock = explainAsk.out != nullptr ? stage2ExplainFinal( *body, mcpExplainBlock ) : std::string();
+                body                           = &withStage2Explain( *body, compacted, explainBlock );
                 return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\""
                      + mcpdetail::jsonEscape( *body ) + "\"}],\"_index\":\"" + mcpdetail::jsonEscape( stamp )
                      + "\"" + mcpReingestField( passesAtEntry ) + mcpFreshFields( passesAtEntry )
@@ -2234,45 +2303,18 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                 resp = errResultMsg( -32602, shapeRefusal );
                 pathsUsageError = true;   // reuse the skip-flag: no dispatch, no getIndex(), and for an edit verb no byte written
             }
-            // P1 (L7): `legend` is a closed set on every verb that declares it — an unknown value is refused,
-            // never read as the default (decision 3's rule, lifted out of the slice arm to cover all of them).
-            // F9/F11 (V2): ABSENT and PRESENT-BUT-EMPTY are two different requests — `legend:""` is refused
-            // here with the unknown-value case, the way the CLI's own `--legend=` refuses (M6's empty-value rule).
-            if( !pathsUsageError && ( ( legendIsPresent && legendArg.empty() )
-                                      || ( !legendArg.empty() && legendArg != "compact" && legendArg != "full" && legendArg != "ref" ) ) )
+            // The closed-set and present-but-blank value refusals (legend, explain_rank, given, task, rows, sections): mcpValueRefusal,
+            // the first that applies, checked in this order.
+            if( !pathsUsageError )
             {
-                resp = errResultMsg( -32602, mcprefuse::badValueRefusal( "legend", legendArg ) );
-                pathsUsageError = true;
-            }
-            // MR1: `rows` is a CLOSED set (lines, elements) — the CLI's cli.h validateRows, the same refusal `legend` speaks above
-            if( !pathsUsageError && rowsIsPresent && rowsArg != rw::rowlines::kRowsLines && rowsArg != rw::rowlines::kRowsElements )
-            {
-                resp = errResultMsg( -32602, mcprefuse::badValueRefusal( "rows", rowsArg ) );
-                pathsUsageError = true;
-            }
-            // L2 (round-1 lever B1): `sections` is a CLOSED, comma-separated, order-insensitive set (lego
-            // and/or compose, each named at most once) — the same rule `legend` states just above, and for
-            // the same reason: a typo must not silently be read as "restore nothing". `sections:""` refuses
-            // here (the F9/F11 ABSENT-vs-PRESENT-BUT-EMPTY split), never silently defaulting.
-            if( !pathsUsageError && sectionsIsPresent )
-            {
-                bool sawLego = false, sawCompose = false, sectionsBad = sections.empty();
-                std::string_view rest = sections;
-                // every segment, the empty one after a trailing comma included — the CLI twin's rule
-                // (cli.h validateSectionsModifier, CodeRabbit 4054594302): `lego,` refuses, never reads as `lego`.
-                for( bool more = !sections.empty(); more; )
+                const std::string bad = mcpValueRefusal( McpValueArgs {
+                    .legend = legendArg, .legendPresent = legendIsPresent, .explain = explainArg, .explainPresent = explainIsPresent,
+                    .given = givenArg, .givenPresent = givenIsPresent, .task = task,
+                    .taskOptional = ( name == "situational_awareness" || name == "edit_check" ) && mcpdetail::findRawValue( args, "task" ).isPresent,
+                    .rows = rowsArg, .rowsPresent = rowsIsPresent, .sections = sections, .sectionsPresent = sectionsIsPresent } );
+                if( !bad.empty() )
                 {
-                    const std::size_t comma = rest.find( ',' );
-                    const std::string_view tok = comma == std::string_view::npos ? rest : rest.substr( 0, comma );
-                    if( tok == "lego" )         { sectionsBad = sectionsBad || sawLego;    sawLego = true; }
-                    else if( tok == "compose" ) { sectionsBad = sectionsBad || sawCompose; sawCompose = true; }
-                    else                        { sectionsBad = true; }
-                    more = comma != std::string_view::npos;
-                    rest = more ? rest.substr( comma + 1 ) : std::string_view();
-                }
-                if( sectionsBad )
-                {
-                    resp = errResultMsg( -32602, mcprefuse::badValueRefusal( "sections", sections ) );
+                    resp = errResultMsg( -32602, bad );
                     pathsUsageError = true;
                 }
             }
@@ -2607,7 +2649,7 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                     const std::string listRefusal = situationFileListRefusal( path, src );
                     resp = pagedResult( [ & ]( McpPageArgs pg )   // C1 F-10: blast_radius + forgotten window
                     {
-                        const std::string j = listRefusal.empty() ? situationDiffJson( path, src, pg ) : std::string();
+                        const std::string j = listRefusal.empty() ? situationDiffJson( path, src, pg, task ) : std::string();
                         return !listRefusal.empty() ? errResultMsg( -32602, listRefusal )
                              : j.empty()            ? errResult( -32602, "no changed files given and no git diff" )
                                                     : textResult( j );
@@ -2639,7 +2681,8 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                     // mcpPageArgs every paging twin uses; a budget beside a page is refused, as the CLI refuses
                     // --token-budget beside --limit — the page has no byte ceiling to shape against.
                     // RT2 MCP parity: the CLI's routed answer on the call shapes the CLI routes (mcpRoutedFor)
-                    const std::optional<std::string> routed = mcpRoutedFor( { .path = path, .task = task, .sections = sections, .args = args, .noRoute = noRoute,
+                    // GIVEN: with sites the reranked list is the answer, as the CLI's forVerbRouteApplies declines the route under --given
+                    const std::optional<std::string> routed = !givenArg.empty() ? std::nullopt : mcpRoutedFor( { .path = path, .task = task, .sections = sections, .args = args, .noRoute = noRoute,
                                                                               .noVerbRoute = noVerbRoute, .budgetPresent = budgetArg.isPresent, .rows = rowsArg }, redactPtr );
                     resp = routed ? textResult( *routed ) : pagedResult( [ & ]( McpPageArgs pg )
                     {
@@ -2647,9 +2690,13 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                         // forTaskText serves the budgeted-bundle CANDIDATE PAGE for it (the CLI twin's
                         // own document); the budgetless FILE PAGE still answers a windowless-budget call.
                         const std::optional<std::string> answer = forTaskText( path, task, redactPtr,
-                                                                                budgetArg.isPresent ? std::size_t( budgetArg.value ) : 0, noRoute, pg,
-                                                                                sections,     // L2: "" (default) = stub; the validated closed set otherwise
-                                                                                rowsArg );    // MR1: the row form ("" = RIPWIRE_NO_ROWLINES decides)
+                                                                                budgetArg.isPresent ? std::size_t( budgetArg.value ) : 0,
+                                                                                ForTaskForm{ .noRoute  = noRoute,
+                                                                                             .page     = pg,
+                                                                                             .sections = sections,     // L2: "" (default) = stub; the validated closed set otherwise
+                                                                                             .rows     = rowsArg,      // MR1: the row form ("" = RIPWIRE_NO_ROWLINES decides)
+                                                                                             .explain  = explainAsk,   // explain_rank
+                                                                                             .given    = givenArg } );   // GIVEN: the confirmed sites ("" = none)
                         if( !answer )
                         {
                             return errResult( -32603, "internal error: the for answer buffer lost bytes — no answer served" );
@@ -2953,6 +3000,10 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                     {
                         resp = errResult( -32602, "partition and limit/offset are mutually exclusive — a partitioned bundle has N+1 slices and no single page to walk" );
                     }
+                    else if( givenIsPresent && partitionCount > 0 )
+                    {
+                        resp = errResult( -32602, "given and partition are mutually exclusive — a partitioned bundle has N+1 slices and no one ranking to put the site in front of" );
+                    }
                     else
                     {
                     // W3FIX H4: `partition` used to be a bare `std::uint32_t( partitionArg )` cast — N3's
@@ -2966,7 +3017,7 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                                    "the top_k refusal names the band 1..1000 in mcprefusal.h's kMcpValueFields and in the "
                                    "tools/list memory_recall stanza — move all three together" );
                     resp = textResult( packTaskText( path, task, budgetTokens, redactPtr,
-                                                     PackTaskForm{ partitionCount, noRoute, explorePage.page } ) );
+                                                     PackTaskForm{ partitionCount, noRoute, explorePage.page, explainAsk, givenArg } ) );
                     }
                 }
                 // L4: `from_trace` — maps a pasted stack-trace/sanitizer/compiler-error TEXT onto indexed symbols
@@ -2991,7 +3042,7 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                     // cannot page away its own verdict.
                     resp = pagedResult( [ & ]( McpPageArgs pg )
                     {
-                        const EditCheckReply r = editCheckText( path, symbol, newBody, pg );   // card A1: new_body ⇒ PREVIEW, never a write
+                        const EditCheckReply r = editCheckText( path, symbol, newBody, pg, task );   // card A1: new_body ⇒ PREVIEW, never a write
                         return r.payload.empty() ? errResultMsg( -32602, r.refusal ) : textResult( r.payload );
                     } );
                 }

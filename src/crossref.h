@@ -104,6 +104,7 @@
 #include "workspace.h"          // wsdetail::segmentsOf
 #include "filter.h"             // §P11.5: rw::pathTierOf — the shared source/test/doc ORDERING tier
 #include "infra/Diagnostics.h"  // ASSUME / DISCLOSE
+#include "infra/bracketdepth.h"  // depthCloseOf — skipGroupForward's walk
 #include "infra/sortutil.h"    // svLess — the rename probe orders names in byte order, never via string_view operator<
 #include "ingest.h"             // definitionLinesInBlobs — the tags path over another ref's blob (labelBranchRowsByParse)
 
@@ -356,35 +357,8 @@ inline std::vector<std::uint64_t> minhashSketch( std::string_view src )
 
 // ── sorted-sequence set algebra (shared by the sketch lane and the line-multiset lane) ──────────────────
 
-// |a ∩ b| over two SORTED sequences. Duplicates are consumed pairwise, so this is a MULTISET intersection
-// on the line lane (where a line repeated twice on one side and once on the other must count once) and a
-// plain set intersection on the sketch lane (whose sketches are unique by construction).
-inline std::size_t sortedIntersectSize( const std::vector<std::uint64_t>& a, const std::vector<std::uint64_t>& b )
-{
-    // SORTEDNESS is this whole family's precondition — an unsorted input does not fail loudly, it silently
-    // under-counts the intersection and quietly shifts a verdict. Free in release (__builtin_assume).
-    ASSUME( std::is_sorted( a.begin(), a.end() ) );
-    ASSUME( std::is_sorted( b.begin(), b.end() ) );
-    std::size_t hit = 0, i = 0, j = 0;
-    while( i < a.size() && j < b.size() )
-    {
-        if( a[i] < b[j] )
-        {
-            ++i;
-        }
-        else if( b[j] < a[i] )
-        {
-            ++j;
-        }
-        else
-        {
-            ++hit;
-            ++i;
-            ++j;
-        }
-    }
-    return hit;
-}
+// |a ∩ b| over two SORTED sequences: the shared one, lifted into infra/sortutil.h (the sketch and line-multiset lanes read it here).
+using rw::sortutil::sortedIntersectSize;
 
 // Containment of `a` in `b`: |a ∩ b| / |a| over two SORTED unique sketches. Containment, not Jaccard —
 // HEAD's file is typically far larger than a branch's added region, and Jaccard would punish that size gap
@@ -2443,16 +2417,7 @@ inline bool isAllCapsMacro( std::string_view w ) noexcept
 // The index of the bracket that closes the group opening at `open` (`<…>`), or npos when it does not close on this line.
 inline std::size_t skipGroupForward( std::string_view line, std::size_t open, char opener, char closer ) noexcept
 {
-    int depth = 0;
-    for( std::size_t i = open; i < line.size(); ++i )
-    {
-        depth += ( line[ i ] == opener ) ? 1 : ( line[ i ] == closer ) ? -1 : 0;
-        if( depth == 0 )
-        {
-            return i;
-        }
-    }
-    return std::string_view::npos;
+    return rw::bracketdepth::depthCloseOf( line, open, [ & ]( char c ) { return c == opener ? 1 : ( c == closer ? -1 : 0 ); } );
 }
 
 // After `struct|union|enum|class NAME`, does the text DECLARE the tag or only USE it as a type? A use is followed by a

@@ -23,6 +23,7 @@
 #include "langfacts.h"   // index-alias-const: LangFacts::aliasTargetDefs picks the C++ alias clause over the Go named-type one
 #include "resolve.h"     // S6-C: canonicalId() — the `id=` canonical symbol string (shared with the resolver)
 #include "redact.h"      // deterministic secret redaction of emitted body content (opt-out --no-redact)
+#include "density.h"      // computeDensity / densityAttr — --metrics' dens= lens
 #include "docparse.h"     // docparse::detail::readWholeFile — --pack-top-n reads each served file through the one whole-file reader
 #include "infra/sortutil.h"    // numeric-key radix helpers for rank/file score order
 #include "infra/jsonesc.h"     // F9: jsonesc::utf8SeqLen — the canonical UTF-8-sequence-length core (was duplicated here)
@@ -292,12 +293,16 @@ inline const char* multiRootTableLegend( bool multiRoot ) noexcept
 // `git grep -c 'xmlCommentText(' -- src/` (excluding this definition) and FAILS if it disagrees with the
 // count on the CALL-SITES line below, so the next divergence is a red gate rather than a stale sentence.
 //
-//   CALL-SITES: 18
-//     main.cpp     --for task echo · --exemplar request note · --query route note
-//                  · --run-trace command echo (runTraceLegendComment)                   (4)
+//   CALL-SITES: 23
+//     main.cpp     --query route note                                                    (1)
 //                  · the history-signal verbs' policy sentence (discloseHistoryPolicy)  (1)
+//     verbs_for.h  --for task echo · --exemplar request note (moved out of main.cpp)     (2)
+//     verbs_change.h --run-trace command echo (runTraceLegendComment)                    (1)
+//     forgiven.h   the --given note: a site's name · the narrowed-to-one-file sentence  (4)
+//                  · an unresolved selector · an ambiguous selector (fn074/for-given)
 //     packtask.h   task · mention · co-change-boost · doc-mention notes                 (4)
 //                  · path-from upstream-callers note (PATH-FROM-UPSTREAM)                (1)
+//                  · the learned rerank's and stage 2's reorder note (reorderNote)        (1)
 //                  · siblift · expand lift notes (2026-09-10 lift disclosure)             (2)
 //     mcpverbs.h   for/pack-task task · exemplar request note                           (2)
 //     tracelocus.h --from-trace src note · the frameless log-line answer's src note       (2)
@@ -312,6 +317,11 @@ inline const char* multiRootTableLegend( bool multiRoot ) noexcept
 // the wave-3 merge, and the mechanism worked as designed: this line still read 13, (S4) went red naming the
 // true figure, and the fix was one line. That is the whole point — the count is now load-bearing rather
 // than decorative.
+// 2026-12-16 (fn074/pack-given): 18 -> 22. The line had drifted: --for's task echo and --exemplar's note moved to
+// verbs_for.h, --run-trace's echo to verbs_change.h, and fn074/for-given added forgiven.h's four selector scrubs without
+// moving it. (S4) named the true figure; the enumeration above is re-derived, not edited by difference.
+// 2026-12-18 (claude/integration-1218): 22 -> 23. The merge brought packtask.h's learned-rerank / stage-2 reorder note (already in
+// the list above, from the pooled-retrain line) together with fn074's four forgiven.h scrubs; the enumeration was right, the number one short.
 inline std::string xmlCommentText( std::string_view raw )
 {
     std::string out;
@@ -352,7 +362,7 @@ inline std::string ctxRootOpen( std::string_view task, std::string_view routeNot
 {
     std::vector<char> esc;
     std::string       out = "<ctx";
-    if( !task.empty() )      { out += " task=\"";   out += escapeXml( task, esc );       out += "\""; }
+    if( !task.empty() )      { out += " task=\"";   out += escapeXml( taskinput::echoSpelling( task ), esc );       out += "\""; }   // @FILE echoes its spelling
     if( !routeNote.empty() ) { out += " route=\"";  out += escapeXml( routeNote, esc );  out += "\""; }
     // R-E (2026-08-17 harvest): the same root= every other verb's document root carries — single-root runs
     // only. Shared by --for/--pack-task/--from-trace (every ctxRootOpen caller), so the three cannot diverge.
@@ -2815,7 +2825,8 @@ inline constexpr std::string_view kExtentSuspectHdrLegend =
 // macro_blanked_files=, written only into a map that carries it (so a corpus with no re-parsed file keeps every byte).
 inline constexpr std::string_view kMacroBlankedHdrLegend =
     "<!-- hdr:macro_blanked_files=files-whose-symbols-come-from-a-RE-PARSE(their-first-parse-held-error-bytes;"
-    "semicolon-less-ALL-CAPS-member-macro-invocations-blanked-to-spaces,offsets-unchanged;adopted-only-with-strictly-fewer-error-bytes;"
+    "semicolon-less-ALL-CAPS-member-macro-invocations-blanked-to-spaces,or-in-a-Metal-source-its-stage/address-space-qualifiers-masked,"
+    "offsets-unchanged;adopted-only-with-strictly-fewer-error-bytes;"
     "the-skipped-verb-rows-each-with-macro_blanked=N;absent-if-0) -->";
 
 // The row attribute itself, on a std::string row (bundles). Absent when every check held.
@@ -2874,6 +2885,8 @@ inline constexpr const char* kMetricsLegend =
     "exactly 1; floor per ev_floor — noreturn calls/macro-hidden exits unseen; not counted: &&/||, Rust ? "
     "and yield/await/defer, hence Bash carries no ev) ev_why=which-jumps-raised-it tag:count "
     "cbo=coupling lcom4=cohesion "
+    "dens=O/D/L/W a density lens, never a gate: per code line (a line with a token beyond ( ) [ ] { } , ;) O operators, "
+    "D decisions (cx-1), L the share bearing a literal; W the longest line in characters (dens_unread=1: the file could not be re-read) "
     "amp=change-amplification tested=1 role=hub(fan-in 8+; uses spells role "
     "call|macro|read|write|import|extends). Absence is PER-KEY: N/A for params/nest/locals/cbo/lcom4/amp "
     "(wrong kind, or a language the metric is not counted for); a MEASURED value for loc/tested/ppalt/humps/deep "
@@ -3698,6 +3711,7 @@ struct MapRowSources
     const std::vector<std::uint32_t>* lcom4;
     const std::vector<std::uint32_t>* amp;
     const std::vector<TangleBlockFacts>* tangleBlocks;   // IngestResult::tangleBlocks: the tangle= score's block cap
+    const DensityTable*               density = nullptr;   // --metrics: dens= for the printed rows (density.h)
 };
 
 // ── the XML map's legend, as its ordered clause groups ───────────────────────────────────────────────────────────────
@@ -4391,6 +4405,10 @@ inline void writeMapSymbolRow( XmlWriter& w, const IngestResult& ing, const Over
         w.write( "\"" );
     }
     w.write( rowEssentialComplexityAttrs( s, src.metrics ) );
+    if( src.metrics && src.density )
+    {
+        w.write( densityAttr( *src.density, s, id, /*json=*/false ) );   // Q7: dens= / dens_unread=, absent on an unmeasured row
+    }
     w.write( ">" );
     writeMapCalleeRows( w, ing, src.outOff[ id ], src.outOff[ id + 1 ], src.outTargets, src.outProv, src.outNameOnly, esc, scratch );
     w.write( "</s>" );
@@ -4652,9 +4670,11 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
     // neither --metrics decoration nor an appended payload, which is how one number came to stand for five documents. So:
     // measure, decide, then write (the order --recall's emitRecallBudgeted and the --for lens's pre-rendered sigs block
     // already impose on themselves).
+    const DensityTable  density = metrics ? computeDensity( ing, plan.kept() ) : DensityTable{};   // only the printed rows' files are read
     const MapRowSources rowSources{ .rank = rank, .outOff = outOff, .outTargets = outTargets, .outProv = outProv, .outNameOnly = outNameOnly,
                                     .ambOut = ambOut, .locPinOut = locPinOut, .bind = bind, .emitOrder = plan.emitOrder, .metrics = metrics,
-                                    .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks };
+                                    .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks,
+                                    .density = &density };
     std::vector<std::uint32_t> hedgedScratch;   // FE-B: writeMapCalleeRows' reused buffer
     const auto writeChildren = [ & ]( XmlWriter& w )
     {
@@ -4945,8 +4965,9 @@ inline bool pureFromSig( const std::string& sig, Lang lang = Lang::Cpp )
 // L2: the doc comment immediately above a definition — consecutive // /// //! //< lines, or a /* … */
 // (Doxygen /** */) block sitting directly above (only whitespace between). Flattened + capped. "" if none.
 // Lexical back-scan over the already-read source — no AST, no cache change. Human intent is the highest-
-// signal context per token (the whole reason for L2).
-inline std::string docCommentBefore( const std::string& src, std::size_t defStart )
+// signal context per token (the whole reason for L2). maxBytes/maxLines: the cap; docCommentBefore below is every
+// answer's 200 B over at most 12 lines, and --graph-query doc() passes no cap, since it matches the whole comment.
+inline std::string docCommentText( const std::string& src, std::size_t defStart, std::size_t maxBytes, int maxLines )
 {
     if( defStart == 0 || defStart > src.size() )
     {
@@ -4999,7 +5020,7 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
 
     std::vector<std::string_view> rev;                                        // comment lines, bottom-up
     std::size_t cur = lineStart;
-    for( int guard = 0; cur > 0 && guard < 12; ++guard )
+    for( int guard = 0; cur > 0 && guard < maxLines; ++guard )
     {
         const std::size_t le = cur - 1;                                       // the '\n' ending the line above
         std::size_t ls = le;
@@ -5049,12 +5070,12 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
             doc += ' ';
         }
         doc += std::string( piece );
-        if( doc.size() >= 200 )
+        if( doc.size() >= maxBytes )
         {
             // never cut mid-codepoint (G4): back off any UTF-8 continuation bytes at the cap, same rule
             // as the packSource budget cut. (The decorative trailing-strip below happens to eat partial
             // sequences too — its alnum test is ASCII-only — but make the guarantee explicit here.)
-            std::size_t cut = 200;
+            std::size_t cut = maxBytes;
             while( cut > 0 && ( static_cast<unsigned char>( doc[cut] ) & 0xC0 ) == 0x80 )
             {
                 --cut;
@@ -5077,6 +5098,12 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
     return doc.substr( b0, b1 - b0 );
 }
 
+// The comment as every answer shows it: flattened, capped at 200 bytes over at most 12 lines.
+inline std::string docCommentBefore( const std::string& src, std::size_t defStart )
+{
+    return docCommentText( src, defStart, 200, 12 );
+}
+
 // #1031: the doc comment of a definition, read past the attribute and decorator lines between it and the definition (Rust
 // `/// doc` above `#[derive( .. )]`, TypeScript `/** doc */` above `@Component({ .. })` over several lines). The comment
 // directly above wins; else the comment above the run of attributes (decoratorrun.h, in the language's docAttributeForm). Every
@@ -5084,6 +5111,8 @@ inline std::string docCommentBefore( const std::string& src, std::size_t defStar
 // `scanCut` is true when no doc was found because the attribute scan hit its limit (decoratorrun.h DecoratorRun::cut): the
 // doc may exist above the run, so a caller that counts "no doc" must count this apart and disclose it.
 // It is the DISCLOSE sink of that cut: every surface that prints a doc reads it here and says so (docs_dropped=, the hover).
+// symbolDocReadVia takes the comment reader: every answer's is docCommentBefore (200 B over 12 lines); --graph-query doc()
+// (symboldoc.h) passes an uncapped docCommentText, since it matches the whole comment.
 struct SymbolDocRead
 {
     std::string text;
@@ -5099,9 +5128,9 @@ struct SymbolDocRead
     }
 };
 
-inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
+inline SymbolDocRead symbolDocReadVia( const std::string& src, const Symbol& s, std::string ( *commentAt )( const std::string&, std::size_t ) )
 {
-    SymbolDocRead read{ docCommentBefore( src, s.sigStartByte ) };
+    SymbolDocRead read{ commentAt( src, s.sigStartByte ) };
     if( read.text.empty() )
     {
         const DecoratorRun run = decoratorRunVia( src, s.sigStartByte, docAttributeForm( s.lang ), LineStartScan{ src } );
@@ -5111,7 +5140,7 @@ inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
         const bool        commentAbove = run.top > 0 && decoratorrun::startsComment( lintdetail::trim( std::string_view( src ).substr( above, run.top - 1 - above ) ) );
         if( !run.cut && commentAbove && run.top < lineStartAt( src, s.sigStartByte ) )
         {
-            read.text = docCommentBefore( src, run.top );
+            read.text = commentAt( src, run.top );
         }
         if( read.text.empty() && run.cut )
         {
@@ -5119,6 +5148,11 @@ inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
         }
     }
     return read;
+}
+
+inline SymbolDocRead symbolDocRead( const std::string& src, const Symbol& s )
+{
+    return symbolDocReadVia( src, s, &docCommentBefore );
 }
 
 // --compress (P2-B): strip block comments /* … */ and line comments // … from a body string, while
@@ -6745,6 +6779,26 @@ inline SectionOpenTag findSectionOpenTag( std::string_view xml, std::string_view
     return t;
 }
 
+// Does `element`'s open tag (findSectionOpenTag: leading comments skipped) carry ` attr=<quoted>`? Read off the tag alone, so a match
+// inside the element's own content (a served body's CDATA) never counts. False when the element is not there.
+inline bool sectionOpenTagHas( std::string_view xml, std::string_view element, std::string_view attr, std::string_view quoted ) noexcept
+{
+    const SectionOpenTag tag = findSectionOpenTag( xml, element );
+    if( tag.start == std::string::npos )
+    {
+        return false;
+    }
+    const std::string_view open = xml.substr( tag.start, tag.end - tag.start );
+    for( std::size_t at = open.find( attr ); at != std::string_view::npos; at = open.find( attr, at + 1 ) )
+    {
+        if( open[ at - 1 ] == ' ' && open.substr( at + attr.size() ).starts_with( '=' ) && open.substr( at + attr.size() + 1 ).starts_with( quoted ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 
 inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::vector<float>& rank,
                             int topN, std::size_t budgetBytes,
@@ -7504,6 +7558,8 @@ struct CandidateProvenance
     std::uint32_t anchored = 0;         // §B8 mention-anchor lifts folded into this rank (0 is a real, emitted value)
     bool          weak     = false;     // §P5: the top raw lexical score is below the confidence threshold
     const char*   docTier  = nullptr;   // the QUERY-SHAPE document demotion (filter.h shapeDocTierTag); nullptr ⇒ absent
+    const std::vector<std::uint8_t>* noiseKindOfFile = nullptr;   // NOISE-TIERS (fornoisetier.h NoiseKind per file); null/empty ⇒ no noise= column
+    std::string_view noiseTiers;        // NOISE-TIERS: "amalgam:2,vendored:31" — what the tiers lowered; empty ⇒ noise_tiers= absent
 };
 
 // The root element's opening tag. §A4f — what each attribute means, once:
@@ -7531,6 +7587,7 @@ inline std::string candidatesRootTag( std::size_t keep, std::size_t corpusCount,
         tag += " weak=\"1\"";
     }
     if( prov.docTier ) { tag += " doc_tier=\"";  tag += prov.docTier;  tag += "\""; }
+    if( !prov.noiseTiers.empty() ) { tag += " noise_tiers=\"";  tag += prov.noiseTiers;  tag += "\""; }
     return tag + ">";
 }
 
@@ -7552,6 +7609,25 @@ inline const std::string* extractedTextOfUnit( const IngestResult& ing, const Sy
 inline std::size_t servedBodyStart( const IngestResult& ing, const Symbol& s, std::string_view src, bool srcIsDocUnit )
 {
     return srcIsDocUnit ? std::size_t( s.sigStartByte ) : declStartByte( ing, s, src );
+}
+
+// NOISE-TIERS (fornoisetier.h): the export's feature column. Its definition rides only where the tree has a detection, so every
+// other export is byte-identical; a row carries noise= only when its file was detected.
+inline void writeNoiseColumnLegend( XmlWriter& w, const CandidateProvenance& prov )
+{
+    if( prov.noiseKindOfFile != nullptr && !prov.noiseKindOfFile->empty() )
+    {
+        w.write( "<!-- noise=amalgam|vendored|docs on a row: its file is an amalgamated copy, a nested vendored tree or docs/demo code "
+                 "(fornoisetier.h), scored x0.35 unless the task names it; noise_tiers= on the root counts, per tier, the files it lowered. -->" );
+    }
+}
+inline void writeNoiseColumn( XmlWriter& w, const CandidateProvenance& prov, std::uint32_t fileId )
+{
+    static constexpr const char* kNoiseTags[4] = { "", "amalgam", "vendored", "docs" };
+    if( prov.noiseKindOfFile != nullptr && fileId < prov.noiseKindOfFile->size() && ( *prov.noiseKindOfFile )[fileId] != 0 )
+    {
+        w.write( " noise=\"" );  w.write( kNoiseTags[( *prov.noiseKindOfFile )[fileId] & 3u] );  w.write( "\"" );
+    }
 }
 
 inline void packCandidates( std::FILE* out, const IngestResult& ing, const std::vector<float>& rank, int cap,
@@ -7621,6 +7697,7 @@ inline void packCandidates( std::FILE* out, const IngestResult& ing, const std::
              "score is below the confidence bar, so these rows rest on thin textual evidence; doc_tier= names "
              "the query SHAPE (a pasted trace, a pasted bug-report form) that scored documents down for this "
              "run, absent when none did. -->" );
+    writeNoiseColumnLegend( w, prov );
     w.write( candidatesRootTag( keep, S, prov ) );
     for( std::size_t r = 0; r < keep; ++r )
     {
@@ -7640,8 +7717,10 @@ inline void packCandidates( std::FILE* out, const IngestResult& ing, const std::
         w.write( "\" id=\"" );  w.write( escapeXml( canon, esc ) );
         w.write( "\" k=\"" );   w.write( symTag( s.kind ) );
         w.write( "\" p=\"" );   w.write( escapeXml( pathRel( s.fileId ), esc ) );   // R-R
-        char lb[ 24 ];  rw::formatTo( lb, sizeof( lb ), "\" l=\"{}\">", s.line );
+        char lb[ 24 ];  rw::formatTo( lb, sizeof( lb ), "\" l=\"{}\"", s.line );
         w.write( lb );
+        writeNoiseColumn( w, prov, s.fileId );
+        w.write( ">" );
         w.write( "<sig>" );  w.write( escapeXml( sig, esc ) );  w.write( "</sig></cand>" );
     }
     w.write( "</candidates>" );
@@ -12652,6 +12731,10 @@ inline void writeJsonMapRow( JsonWriter& w, const IngestResult& ing, const Overl
     {
         const std::uint32_t outDegree = src.outOff[ id + 1 ] - src.outOff[ id ];
         writeJsonQMetrics( w, JsonQMetrics{ s, id, outDegree, src.fanIn, src.cbo, src.tested, src.lcom4, src.amp, src.tangleBlocks } );
+        if( src.density )
+        {
+            w.write( densityAttr( *src.density, s, id, /*json=*/true ) );   // Q7: the JSON sibling of the XML dens= (same omission rule)
+        }
     }
     w.write( ",\"c\":[" );
     writeJsonCalleeObjects( w, ing, src.outOff[ id ], src.outOff[ id + 1 ], src.outTargets, src.outProv, src.outNameOnly, esc );
@@ -12769,9 +12852,11 @@ inline std::size_t serializeJson( std::FILE* out, const IngestResult& ing, const
 
     // The "r" array, as ONE renderer both paths call — serialize()'s writeChildren, for the same reason: a buffer that opened and
     // then lost a write has already spent the rows, so the fallback must be able to write them again.
+    const DensityTable  density = metrics ? computeDensity( ing, plan.kept() ) : DensityTable{};   // only the printed rows' files are read
     const MapRowSources rowSources{ .rank = rank, .outOff = outOff, .outTargets = outTargets, .outProv = outProv, .outNameOnly = outNameOnly,
                                     .ambOut = ambOut, .locPinOut = locPinOut, .bind = bind, .emitOrder = plan.emitOrder, .metrics = metrics,
-                                    .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks };
+                                    .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks,
+                                    .density = &density };
     const auto writeRows = [ & ]( JsonWriter& w )
     {
         for( std::size_t i = 0; i < plan.groups.fileOrder.size(); ++i )

@@ -276,6 +276,13 @@ inline std::string situRootsHoldingMatches( const std::vector<rw::WorkspaceRoot>
     return labels;
 }
 
+// [4] LIKELY TO CHANGE TOO (--situ --task): --task's final --for order, the ranking --for itself answers with; empty without --task.
+// A multi-root report asks once per root section: the ranking is over the ONE merged index, so each root reads the same order.
+std::vector<float> situTaskRankFor( const MainDispatch& d )
+{
+    return d.cfg.laneTask.empty() ? std::vector<float>() : computeLensRanking( d, d.cfg.laneTask ).rank;
+}
+
 std::optional<int> runChangeViews( const MainDispatch& d )
 {
     using namespace rw;
@@ -374,7 +381,7 @@ std::optional<int> runChangeViews( const MainDispatch& d )
                     continue;
                 }
                 rw::writeSituation( stdout, ws[r].arg, ing, g, perRootChanged[r], r,
-                                    rw::SituPageArgs{ cfg.pageLimit, cfg.pageOffset, cfg.situFiles } );
+                                    rw::SituPageArgs{ cfg.pageLimit, cfg.pageOffset, cfg.situFiles }, situTaskRankFor( d ) );
             }
             return 0;
         }
@@ -401,7 +408,7 @@ std::optional<int> runChangeViews( const MainDispatch& d )
             { rw::emitRaw( stderr, "ripwire --situ: no files given and no git diff (use --situ=F1,F2)\n" ); return 1; }
         }
         rw::writeSituation( stdout, root, ing, g, changed, UINT32_MAX,
-                            rw::SituPageArgs{ cfg.pageLimit, cfg.pageOffset, cfg.situFiles, situUnused } );
+                            rw::SituPageArgs{ cfg.pageLimit, cfg.pageOffset, cfg.situFiles, situUnused }, situTaskRankFor( d ) );
         return 0;
     }
 

@@ -432,11 +432,11 @@ struct CcAccum
     std::uint32_t deepLoc = 0;   // lines inside those regions        → Symbol::deepLoc  (a FLOOR)
     std::uint32_t deepEnd = 0;   // 1-based end row of the last counted hump — the anti-double-count clamp
     // QD-TANGLE steering locals (model.h Symbol::steer) — the walk's one new fact, filled only when `steerOn` (a function over 50
-    // lines in a language with a langfacts.h steerDecl). `stmt` is the statement ordinal in document order (the DFS pops left to right), the clock the
+    // lines in a language with a tanglelang.h steerDecl). `stmt` is the statement ordinal in document order (the DFS pops left to right), the clock the
     // 10-statement distance is measured on; `slots` are the candidate locals seen so far, searched newest first (a shadowing
     // redeclaration wins). `detail` is null in ingest; tangleDetailOf (--quality-delta time, one function) points it at the names.
-    bool                   tangleOn     = false;   // a body over 50 lines: the flat-dispatch tagging below runs (every language)
-    bool                   steerOn      = false;   // ... and in a language with a langfacts.h steerDecl: the steering locals too
+    bool                   tangleOn     = false;   // a body over 50 lines: the flat-dispatch tagging below runs, on the kinds the language's tanglelang.h row lists
+    bool                   steerOn      = false;   // ... and in a language whose row has a steerDecl: the steering locals too
     bool                   anyRewritten = false;   // some slot was written after its declaration: until then no condition can steer
     std::uint32_t          stmt         = 0;
     std::uint32_t          steered      = 0;       // distinct slots that steered a branch → Symbol::steer (saturated by the caller)
@@ -502,39 +502,24 @@ inline ChainState dispatch_armState( TSNode arm ) noexcept
 {
     return dispatch_rows( arm ) <= kDispatchArmMaxRows ? ChainState::Arm : ChainState::None;
 }
-// The node kinds the tangle walk asks about, by role, in one table (no kind holds two roles): a block, an if, a switch, a switch or
-// match arm, a primitive literal (the initializer that makes an untyped declaration — Python, an untyped `let`, Go's `:=` — a
-// primitive local) and a subscript (whose index is a position, not a read that steers).
-enum class TangleKind : std::uint8_t { Other, Block, If, Switch, CaseArm, PrimLiteral, Subscript };
-inline constexpr std::pair<std::string_view, TangleKind> kTangleKinds[] = {
-    { "compound_statement", TangleKind::Block }, { "block", TangleKind::Block }, { "statement_block", TangleKind::Block },
-    { "if_statement", TangleKind::If }, { "if_expression", TangleKind::If },
-    { "switch_statement", TangleKind::Switch }, { "switch_expression", TangleKind::Switch }, { "match_expression", TangleKind::Switch },
-    { "case_statement", TangleKind::CaseArm }, { "switch_case", TangleKind::CaseArm }, { "switch_default", TangleKind::CaseArm },
-    { "switch_block_statement_group", TangleKind::CaseArm }, { "switch_rule", TangleKind::CaseArm }, { "switch_section", TangleKind::CaseArm },
-    { "match_arm", TangleKind::CaseArm },
-    { "number_literal", TangleKind::PrimLiteral }, { "number", TangleKind::PrimLiteral }, { "integer", TangleKind::PrimLiteral },
-    { "float", TangleKind::PrimLiteral }, { "true", TangleKind::PrimLiteral }, { "false", TangleKind::PrimLiteral },
-    { "string", TangleKind::PrimLiteral }, { "string_literal", TangleKind::PrimLiteral }, { "char_literal", TangleKind::PrimLiteral },
-    { "decimal_integer_literal", TangleKind::PrimLiteral }, { "hex_integer_literal", TangleKind::PrimLiteral },
-    { "decimal_floating_point_literal", TangleKind::PrimLiteral }, { "integer_literal", TangleKind::PrimLiteral },
-    { "real_literal", TangleKind::PrimLiteral }, { "boolean_literal", TangleKind::PrimLiteral }, { "int_literal", TangleKind::PrimLiteral },
-    { "float_literal", TangleKind::PrimLiteral }, { "interpreted_string_literal", TangleKind::PrimLiteral },
-    { "raw_string_literal", TangleKind::PrimLiteral }, { "character_literal", TangleKind::PrimLiteral },
-    { "subscript_expression", TangleKind::Subscript }, { "subscript", TangleKind::Subscript }, { "index_expression", TangleKind::Subscript },
-    { "element_access_expression", TangleKind::Subscript }, { "array_access", TangleKind::Subscript },
-    { "bracket_index_expression", TangleKind::Subscript }, { "indexing_expression", TangleKind::Subscript },
-};
-inline TangleKind tangleKindOf( const char* t ) noexcept
+// Is `c`, a child of an if, an arm the if holds as its own clause: an else-if clause, or an else clause with a `body` field (Python)?
+// A C-family else clause has no such field: it wraps the linked if, or the final else.
+inline bool dispatch_isOwnClause( const TangleLang& tl, TSNode c ) noexcept
 {
-    const std::string_view v( t );
-    const auto* it = std::find_if( std::begin( kTangleKinds ), std::end( kTangleKinds ), [ v ]( const auto& e ) { return e.first == v; } );
-    return it == std::end( kTangleKinds ) ? TangleKind::Other : it->second;
+    const std::string_view t( ts_node_type( c ) );
+    return tangleKindIn( tl.elseIfs, t ) || ( tangleKindIn( tl.elses, t ) && !ts_node_is_null( fieldChild( c, NodeField::Body ) ) );
+}
+// The if an `alternative` holds: the if itself (Java, C#, Go), or the last named child of the else clause that wraps it (C, C++,
+// JS/TS, Rust) — which is the final else's body when the chain ends there.
+inline TSNode dispatch_linkedIf( const TangleLang& tl, TSNode alt ) noexcept
+{
+    const bool wrapped = tangleKindIn( tl.elses, std::string_view( ts_node_type( alt ) ) ) && ts_node_named_child_count( alt ) > 0;
+    return wrapped ? ts_node_named_child( alt, ts_node_named_child_count( alt ) - 1u ) : alt;
 }
 
-// The arms of the if / else-if chain that starts at `n`: Python counts its elif/else clauses, every other grammar follows the
-// alternative links (an else_clause wrapper in C, C++, JS/TS and Rust; the bare statement in Java, C# and Go).
-inline std::uint32_t dispatch_ifChainArms( TSNode n )
+// The arms of the if / else-if chain that starts at `n`: a grammar with clause children (Python) counts them, every other grammar
+// follows the alternative links (an else clause wrapper in C, C++, JS/TS and Rust; the bare statement in Java, C# and Go).
+inline std::uint32_t dispatch_ifChainArms( const TangleLang& tl, TSNode n )
 {
     std::uint32_t arms = 1;
     bool          clauses = false;   // Python: the elif / else clauses are the if's own children, not a chain of ifs
@@ -542,8 +527,7 @@ inline std::uint32_t dispatch_ifChainArms( TSNode n )
         ChildCursor cursor( n );
         forEachChild( n, cursor.cur, [ & ]( TSNode c )
         {
-            const char* t = ts_node_type( c );
-            if( kindIs( t, "elif_clause" ) || ( kindIs( t, "else_clause" ) && !ts_node_is_null( fieldChild( c, NodeField::Body ) ) ) )
+            if( dispatch_isOwnClause( tl, c ) )
             {
                 ++arms;
                 clauses = true;
@@ -553,85 +537,97 @@ inline std::uint32_t dispatch_ifChainArms( TSNode n )
     }
     for( TSNode cur = n; !clauses && arms < 1000u; )
     {
-        TSNode alt = fieldChild( cur, NodeField::Alternative );
+        const TSNode alt = fieldChild( cur, NodeField::Alternative );
         if( ts_node_is_null( alt ) )
         {
             break;
         }
-        if( kindIs( ts_node_type( alt ), "else_clause" ) && ts_node_named_child_count( alt ) > 0 )
-        {
-            alt = ts_node_named_child( alt, ts_node_named_child_count( alt ) - 1u );
-        }
+        const TSNode next = dispatch_linkedIf( tl, alt );
         ++arms;
-        if( tangleKindOf( ts_node_type( alt ) ) != TangleKind::If )
+        if( tl.kindOf( ts_node_type( next ) ) != TangleKind::If )
         {
             break;   // the final else
         }
-        cur = alt;
+        cur = next;
     }
     return arms;
 }
 
-inline std::uint32_t dispatch_switchArms( TSNode n )
+// Is `c` a case arm of its switch? Named nodes only: Ruby's kinds are bare words, and inside a `case` node the keyword token is
+// also typed `case`, inside a `when` node `when` — an anonymous token is never an arm or a construct.
+inline bool dispatch_isArm( const TangleLang& tl, TSNode c ) noexcept
+{
+    return ts_node_is_named( c ) && tl.kindOf( ts_node_type( c ) ) == TangleKind::CaseArm;
+}
+inline std::uint32_t dispatch_switchArms( const TangleLang& tl, TSNode n )
 {
     const TSNode  body = fieldChild( n, NodeField::Body );
     const TSNode  box  = ts_node_is_null( body ) ? n : body;
     std::uint32_t arms = 0;
     ChildCursor   cursor( box );
-    forEachChild( box, cursor.cur, [ & ]( TSNode c ) { arms += tangleKindOf( ts_node_type( c ) ) == TangleKind::CaseArm ? 1u : 0u; return true; } );
+    forEachChild( box, cursor.cur, [ & ]( TSNode c ) { arms += dispatch_isArm( tl, c ) ? 1u : 0u; return true; } );
     return arms;
 }
 
 // True when the control `n`, popped in state `st`, opens a dispatch (state None, enough arms) or continues one (an else-if link a
 // grammar walks as its own frame, state Structure). `on`: the walk scores tangle (tangleOn); every other walk opens nothing.
-inline bool dispatch_opensOrLinks( bool on, TSNode n, const char* t, ChainState st, bool elseIf )
+inline bool dispatch_opensOrLinks( const TangleLang& tl, bool on, TSNode n, const char* t, ChainState st, bool elseIf )
 {
-    if( !on )
+    if( !on || st == ChainState::Arm || st == ChainState::SwitchBody )
     {
         return false;
     }
+    const TangleKind kind = tl.kindOf( t );
     if( st == ChainState::Structure )
     {
-        return tangleKindOf( t ) == TangleKind::If;
+        return kind == TangleKind::If;
     }
-    if( st != ChainState::None )
+    if( kind == TangleKind::If )
     {
-        return false;
+        return !elseIf && dispatch_ifChainArms( tl, n ) >= kDispatchMinArms;
     }
-    if( tangleKindOf( t ) == TangleKind::If )
-    {
-        return !elseIf && dispatch_ifChainArms( n ) >= kDispatchMinArms;
-    }
-    return tangleKindOf( t ) == TangleKind::Switch && dispatch_switchArms( n ) >= kDispatchMinArms;
+    return kind == TangleKind::Switch && dispatch_switchArms( tl, n ) >= kDispatchMinArms;
 }
 
-// The state a child of `parent` is pushed with. `link`: `parent` opened or continues a dispatch (dispatch_opensOrLinks), so its
-// consequence and its final else block are arms, a switch's body holds the arms, and the rest is the construct's structure.
-// Outside a dispatch (every walk that does not score tangle) it is None.
-inline ChainState dispatch_childState( TSNode parent, ChainState parentState, bool link, TSNode child )
+// The state a child of `parent` is pushed with when `parent` opened or continues a dispatch (dispatch_opensOrLinks): its
+// consequence and its final else block are arms; a switch's arms are its own children (a row with armsAreOwnChildren) or sit in
+// its body (the child that is the body is SwitchBody); the rest (a condition, the subject, a keyword) is the construct's structure.
+inline ChainState dispatch_linkState( const TangleLang& tl, TSNode parent, TangleKind kind, TSNode child )
+{
+    if( ts_node_eq( child, fieldChild( parent, tl.armField ) )
+        || ( kind == TangleKind::Block && ts_node_eq( child, fieldChild( parent, NodeField::Alternative ) ) ) )
+    {
+        return dispatch_armState( child );
+    }
+    if( tl.kindOf( ts_node_type( parent ) ) != TangleKind::Switch )
+    {
+        return ChainState::Structure;
+    }
+    if( tl.armsAreOwnChildren )
+    {
+        return kind == TangleKind::CaseArm ? dispatch_armState( child ) : ChainState::Structure;   // the subject, the keyword, an else arm
+    }
+    return ts_node_eq( child, fieldChild( parent, NodeField::Body ) ) ? ChainState::SwitchBody : ChainState::Structure;
+}
+
+// The state a child of `parent` is pushed with. `link`: `parent` opened or continues a dispatch (dispatch_linkState above).
+// Inside one, a switch body's arms and an else / elif clause's body are arms, and an arm's children stay in it. Outside a
+// dispatch (every walk that does not score tangle) it is None.
+inline ChainState dispatch_childState( const TangleLang& tl, TSNode parent, ChainState parentState, bool link, TSNode child )
 {
     if( !link && parentState == ChainState::None )
     {
         return ChainState::None;
     }
-    const char* ct = ts_node_type( child );
+    const TangleKind kind = ts_node_is_named( child ) ? tl.kindOf( ts_node_type( child ) ) : TangleKind::Other;   // a keyword token is no kind
     if( link )
     {
-        if( ts_node_eq( child, fieldChild( parent, NodeField::Consequence ) )
-            || ( tangleKindOf( ct ) == TangleKind::Block && ts_node_eq( child, fieldChild( parent, NodeField::Alternative ) ) ) )
-        {
-            return dispatch_armState( child );
-        }
-        if( tangleKindOf( ts_node_type( parent ) ) == TangleKind::Switch && ts_node_eq( child, fieldChild( parent, NodeField::Body ) ) )
-        {
-            return ChainState::SwitchBody;
-        }
-        return ChainState::Structure;
+        return dispatch_linkState( tl, parent, kind, child );
     }
     switch( parentState )
     {
-        case ChainState::SwitchBody: return tangleKindOf( ct ) == TangleKind::CaseArm ? dispatch_armState( child ) : ChainState::Structure;
-        case ChainState::Structure:  return tangleKindOf( ct ) == TangleKind::Block ? dispatch_armState( child ) : ChainState::Structure;   // an else / elif clause's body
+        case ChainState::SwitchBody: return kind == TangleKind::CaseArm ? dispatch_armState( child ) : ChainState::Structure;
+        case ChainState::Structure:  return kind == TangleKind::Block ? dispatch_armState( child ) : ChainState::Structure;   // an else / elif clause's body
         case ChainState::Arm:        return ChainState::Arm;
         case ChainState::None:       return ChainState::None;
     }
@@ -736,13 +732,16 @@ inline void cc_noteDepth( TSNode n, std::uint32_t nesting, std::uint32_t childNe
 // know is no slot (fewer steering locals, never a wrong one).
 inline constexpr std::uint32_t kSteerStmts = 10;   // the distance, in statements, that makes a read "far" from its write
 
+inline bool steer_isStatementKind( const char* t ) noexcept   // a `_statement` kind that is no C-family block
+{
+    return std::string_view( t ).ends_with( "_statement" ) && std::string_view( t ) != "_statement" && !kindIs( t, "compound_statement" );
+}
+
 inline bool steer_isStatement( const char* t ) noexcept
 {
-    const std::size_t n = std::strlen( t );
-    constexpr std::string_view kStmt = "_statement";
-    if( n > kStmt.size() && std::string_view( t + n - kStmt.size(), kStmt.size() ) == kStmt )
+    if( std::string_view( t ).ends_with( "_statement" ) )
     {
-        return !kindIs( t, "compound_statement" );   // a C-family block is a container, not a step
+        return steer_isStatementKind( t );   // a C-family block is a container, not a step
     }
     return kindIs( t, "declaration" ) || kindIs( t, "lexical_declaration" ) || kindIs( t, "variable_declaration" )
         || kindIs( t, "local_variable_declaration" ) || kindIs( t, "short_var_declaration" ) || kindIs( t, "let_declaration" );
@@ -816,18 +815,19 @@ inline CcAccum::SteerSlot* steer_find( CcAccum& acc, std::string_view name, std:
 
 // The end byte of the block a declaration lives in: the nearest enclosing block or for-loop (a for-head name lives in the loop).
 // Python scopes by function, so its slots never close. Kotlin's braces hold a `statements` list and no block node: the list is
-// the block (a `run { … }` lambda's local closes with it), and a local class or object's member closes with its class_body.
+// the block (a `run { … }` lambda's local closes with it), and a local class or object's member closes with its class_body
+// (its row's scopeEnds).
 inline std::uint32_t steer_scopeEndOf( TSNode n, Lang lang ) noexcept
 {
-    const SteerDecl shape = langFacts( lang ).steerDecl;
-    if( shape == SteerDecl::Python )
+    const TangleLang& tl = tangleLang( lang );
+    if( tl.steerDecl == SteerDecl::Python )
     {
         return UINT32_MAX;
     }
     for( TSNode p = parentOf( n ); !ts_node_is_null( p ); p = parentOf( p ) )
     {
         const char* pt = ts_node_type( p );
-        if( tangleKindOf( pt ) == TangleKind::Block || std::strncmp( pt, "for", 3 ) == 0 || ( shape == SteerDecl::Kotlin && ( kindIs( pt, "statements" ) || kindIs( pt, "class_body" ) ) ) )
+        if( tl.closesScope( pt ) || std::strncmp( pt, "for", 3 ) == 0 )
         {
             return ts_node_end_byte( p );
         }
@@ -913,7 +913,7 @@ inline CDeclaratorName steer_cDeclaratorName( TSNode d ) noexcept
 
 // The C-family declaration: `[const] TYPE a = 1, b;` — every declarator slot, primitive by the written type. A const one, or one in
 // a for head (`shadow`), is no candidate but still a slot: it hides an outer local of the same name for as long as it is in scope.
-inline void steer_cDeclaration( CcAccum& acc, TSNode n, std::string_view src, bool shadow )
+inline void steer_cDeclaration( CcAccum& acc, TSNode n, Lang lang, std::string_view src, bool shadow )
 {
     bool isConst = false;
     {
@@ -925,7 +925,7 @@ inline void steer_cDeclaration( CcAccum& acc, TSNode n, std::string_view src, bo
         } );
     }
     const bool          prim     = !shadow && !isConst && steer_isPrimitiveType( fieldChild( n, NodeField::Type ), src );
-    const std::uint32_t scopeEnd = steer_scopeEndOf( n, Lang::Cpp );
+    const std::uint32_t scopeEnd = steer_scopeEndOf( n, lang );
     forEachDeclaratorSlot( n, [ & ]( TSNode d )
     {
         const auto [ name, wrapped ] = steer_cDeclaratorName( d );
@@ -935,9 +935,9 @@ inline void steer_cDeclaration( CcAccum& acc, TSNode n, std::string_view src, bo
 
 // One declarator list (JS/TS variable_declarator, Java/C# variable_declarator): the name, and primitive by the declaration's
 // written type or, untyped, by its initializer; a `shadow` list (const / final, a for head) only hides outer names (steer_cDeclaration).
-inline void steer_declaratorList( CcAccum& acc, TSNode n, bool typePrim, std::string_view src, bool shadow )
+inline void steer_declaratorList( CcAccum& acc, TSNode n, Lang lang, bool typePrim, std::string_view src, bool shadow )
 {
-    const std::uint32_t scopeEnd = steer_scopeEndOf( n, Lang::Cpp );
+    const std::uint32_t scopeEnd = steer_scopeEndOf( n, lang );
     ChildCursor cursor( n );
     forEachChild( n, cursor.cur, [ & ]( TSNode c )
     {
@@ -952,7 +952,7 @@ inline void steer_declaratorList( CcAccum& acc, TSNode n, bool typePrim, std::st
         }
         const TSNode value = fieldChild( c, NodeField::Value );
         const bool   prim  = !shadow && ( typePrim || steer_isPrimitiveType( fieldChild( c, NodeField::Type ), src )
-                                          || ( !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral ) );
+                                          || ( !ts_node_is_null( value ) && tangle_isPrimLiteral( ts_node_type( value ) ) ) );
         steer_declare( acc, name, prim, src, scopeEnd );
         return true;
     } );
@@ -982,7 +982,7 @@ inline void steer_pythonAssignment( CcAccum& acc, TSNode n, std::string_view src
     if( !prim && !ts_node_is_null( right ) )
     {
         const char* rt = ts_node_type( right );
-        if( tangleKindOf( rt ) == TangleKind::PrimLiteral )
+        if( tangle_isPrimLiteral( rt ) )
         {
             prim = true;
         }
@@ -1021,7 +1021,7 @@ inline void steer_luaDeclaration( CcAccum& acc, TSNode n, Lang lang, std::string
         const bool   shadow = !ts_node_is_null( next ) && kindIs( ts_node_type( next ), "attribute" );
         const TSNode value  = ts_node_is_null( values ) ? TSNode{} : ts_node_named_child( values, valueAt );
         ++valueAt;
-        steer_declare( acc, name, !shadow && !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral, src, scopeEnd );
+        steer_declare( acc, name, !shadow && !ts_node_is_null( value ) && tangle_isPrimLiteral( ts_node_type( value ) ), src, scopeEnd );
     }
 }
 
@@ -1046,7 +1046,7 @@ inline void steer_kotlinDeclaration( CcAccum& acc, TSNode n, Lang lang, std::str
     const bool   isVar = !ts_node_is_null( kind ) && nodeTextOf( kind, src ) == "var";
     const TSNode value = ts_node_next_named_sibling( decl );
     const bool   prim  = isVar && ( steer_isKotlinPrimitiveType( firstChildOfType( decl, "user_type" ), src )
-                                    || ( !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral ) );
+                                    || ( !ts_node_is_null( value ) && tangle_isPrimLiteral( ts_node_type( value ) ) ) );
     steer_declare( acc, ts_node_named_child( decl, 0 ), prim, src, steer_scopeEndOf( n, lang ) );
 }
 // Kotlin names that only hide an outer local, never a slot: a `for (a in …)` head's, each name of a destructuring
@@ -1090,7 +1090,7 @@ inline bool steer_goVarTop( const CcAccum& acc, TSNode spec ) noexcept
 }
 inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
 {
-    const SteerDecl shape = langFacts( lang ).steerDecl;
+    const SteerDecl shape = tangleLang( lang ).steerDecl;
     if( shape == SteerDecl::Python )
     {
         if( kindIs( t, "assignment" ) || kindIs( t, "augmented_assignment" ) )
@@ -1102,17 +1102,17 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
     }
     if( shape == SteerDecl::CFamily && kindIs( t, "declaration" ) )
     {
-        steer_cDeclaration( acc, n, src, steer_inForHead( n ) );
+        steer_cDeclaration( acc, n, lang, src, steer_inForHead( n ) );
         return true;
     }
     if( shape == SteerDecl::JsLexical && ( kindIs( t, "lexical_declaration" ) || kindIs( t, "variable_declaration" ) ) )
     {
-        steer_declaratorList( acc, n, false, src, steer_inForHead( n ) || nodeTextOf( n, src ).starts_with( "const" ) );
+        steer_declaratorList( acc, n, lang, false, src, steer_inForHead( n ) || nodeTextOf( n, src ).starts_with( "const" ) );
         return true;
     }
     if( shape == SteerDecl::Java && kindIs( t, "local_variable_declaration" ) )
     {
-        steer_declaratorList( acc, n, steer_isPrimitiveType( fieldChild( n, NodeField::Type ), src ), src,
+        steer_declaratorList( acc, n, lang, steer_isPrimitiveType( fieldChild( n, NodeField::Type ), src ), src,
                               steer_inForHead( n ) || nodeTextOf( n, src ).starts_with( "final" ) );
         return true;
     }
@@ -1120,7 +1120,7 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
     {
         const TSNode p = parentOf( n );
         const bool local = !ts_node_is_null( p ) && kindIs( ts_node_type( p ), "local_declaration_statement" );
-        steer_declaratorList( acc, n, steer_isPrimitiveType( fieldChild( n, NodeField::Type ), src ), src, !local || nodeTextOf( p, src ).starts_with( "const" ) );
+        steer_declaratorList( acc, n, lang, steer_isPrimitiveType( fieldChild( n, NodeField::Type ), src ), src, !local || nodeTextOf( p, src ).starts_with( "const" ) );
         return true;
     }
     if( shape == SteerDecl::Go && kindIs( t, "short_var_declaration" ) )
@@ -1133,7 +1133,7 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
         for( std::uint32_t i = 0; i < names; ++i )
         {
             const TSNode value = ts_node_is_null( right ) ? TSNode{} : ts_node_named_child( right, i );
-            steer_declare( acc, ts_node_named_child( left, i ), !shadow && !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral, src, scopeEnd );
+            steer_declare( acc, ts_node_named_child( left, i ), !shadow && !ts_node_is_null( value ) && tangle_isPrimLiteral( ts_node_type( value ) ), src, scopeEnd );
         }
         return true;
     }
@@ -1141,7 +1141,7 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
     {
         const TSNode value = fieldChild( n, NodeField::Value );
         const bool   prim  = steer_isPrimitiveType( fieldChild( n, NodeField::Type ), src )
-                          || ( !ts_node_is_null( value ) && ts_node_named_child_count( value ) > 0 && tangleKindOf( ts_node_type( ts_node_named_child( value, 0 ) ) ) == TangleKind::PrimLiteral );
+                          || ( !ts_node_is_null( value ) && ts_node_named_child_count( value ) > 0 && tangle_isPrimLiteral( ts_node_type( ts_node_named_child( value, 0 ) ) ) );
         acc.declTop = acc.declTop || steer_goVarTop( acc, n );   // QD-TANGLE BLOCK FACTS: the spec starts after `var`, its declaration at the block
         steer_declare( acc, fieldChild( n, NodeField::Name ), prim, src, steer_scopeEndOf( n, lang ) );
         return true;
@@ -1151,7 +1151,7 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
         const bool   mut   = !ts_node_is_null( firstChildOfType( n, "mutable_specifier" ) );   // an immutable `let` only shadows
         const TSNode value = fieldChild( n, NodeField::Value );
         const bool   prim  = mut && ( steer_isPrimitiveType( fieldChild( n, NodeField::Type ), src )
-                                      || ( !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral ) );
+                                      || ( !ts_node_is_null( value ) && tangle_isPrimLiteral( ts_node_type( value ) ) ) );
         steer_declare( acc, fieldChild( n, NodeField::Pattern ), prim, src, steer_scopeEndOf( n, lang ) );
         return true;
     }
@@ -1262,7 +1262,7 @@ inline constexpr std::array<std::string_view, 7> kCrossAccessKinds = { "field_ex
                                                                          "field_access", "member_access_expression", "dot_index_expression" };
 inline bool cross_isAccess( const char* t ) noexcept
 {
-    return std::ranges::contains( kCrossAccessKinds, std::string_view( t ) ) || tangleKindOf( t ) == TangleKind::Subscript;
+    return std::ranges::contains( kCrossAccessKinds, std::string_view( t ) ) || tangle_isSubscript( t );
 }
 // The local a member or element access lands on: `x` of `x.f`, `x->f`, `x[i]`, `x.f[i].g` (every grammar puts the object first).
 // No hop cap: each step goes to the first named child, so the walk ends at a leaf of a finite tree, and a chain of any length
@@ -1331,7 +1331,7 @@ inline void cross_noteMutatorCall( CcAccum& acc, TSNode n, const char* t, std::s
     else
     {
         const TSNode callee = fieldChild( n, NodeField::Function );
-        if( ts_node_is_null( callee ) || tangleKindOf( ts_node_type( callee ) ) == TangleKind::Subscript || !cross_isAccess( ts_node_type( callee ) )
+        if( ts_node_is_null( callee ) || tangle_isSubscript( ts_node_type( callee ) ) || !cross_isAccess( ts_node_type( callee ) )
             || ts_node_named_child_count( callee ) < 2 )
         {
             return;
@@ -1479,18 +1479,24 @@ inline CrossQuiet cross_quietOf( bool blocksOn, bool frameQuiet, TSNode n, const
 
 inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view src );   // a branch's condition reads, below
 inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src );     // the reads of one condition, below
-// Kotlin wraps no statement in a `_statement` node (an assignment or a call stands bare in its list), and its declaration's own
-// variable_declaration is no second step: a statement is a member of a `statements` list, or the one statement of a braceless
-// body (`if (a) n = 3`) (#873). A comment (an extra) and a jump label (`outer@`) stand in that list too, and are no step: the
-// caller passes a null parent for an extra.
-inline bool steer_isKotlinStatement( TSNode p, const char* t ) noexcept
+// The statement clock of a grammar that wraps no statement in a `_statement` node (Kotlin: an assignment or a call stands bare in
+// its list, and its declaration's own variable_declaration is no second step): a statement is a named child of one of the row's
+// stepParents — a member of a `statements` list, or the one statement of a braceless body (`if (a) n = 3`) (#873) — that is
+// not itself such a container. A comment (an extra) and a jump label (`outer@`) stand in that list too, and are no step: the
+// caller passes a null parent for an extra. A `_statement` outside every step parent is a step too: Lua's elseif_statement and
+// else_statement are children of their if_statement, not of a block, and each link of an elseif chain is one step, as C's
+// `else if` is; a declaration's own assignment_statement is not.
+inline bool steer_isStepChild( const TangleLang& tl, TSNode n, TSNode p, const char* t ) noexcept
 {
     if( ts_node_is_null( p ) || kindIs( t, "label" ) )
     {
         return false;
     }
-    const char* pt = ts_node_type( p );
-    return kindIs( pt, "statements" ) || ( kindIs( pt, "control_structure_body" ) && !kindIs( t, "statements" ) );
+    if( tangleKindIn( tl.stepParents, std::string_view( ts_node_type( p ) ) ) )
+    {
+        return !tangleKindIn( tl.stepParents, std::string_view( t ) );
+    }
+    return steer_isStatementKind( t ) && !steer_isDeclarationsAssignment( n, t );
 }
 // Per named node, before the walk dispatches on it: the statement clock, then a declaration or a write (steering walks only).
 inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
@@ -1499,11 +1505,12 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     {
         return;
     }
-    // ts_node_parent descends from the root, scanning each ancestor's children: only Kotlin asks, and never for an extra, so a
-    // node 16000 comments wide stays linear (childwalkscalecheck B35)
-    const bool   kotlin = langFacts( lang ).steerDecl == SteerDecl::Kotlin;
-    const TSNode p      = kotlin && !ts_node_is_extra( n ) ? parentOf( n ) : TSNode{};
-    if( kotlin ? steer_isKotlinStatement( p, t ) : steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
+    // ts_node_parent descends from the root, scanning each ancestor's children: only a row with stepParents (Kotlin) asks, and
+    // never for an extra, so a node 16000 comments wide stays linear (childwalkscalecheck B35)
+    const TangleLang& tl      = tangleLang( lang );
+    const bool        byChild = !tl.stepParents.empty();
+    const TSNode      p       = byChild && !ts_node_is_extra( n ) ? parentOf( n ) : TSNode{};
+    if( byChild ? steer_isStepChild( tl, n, p, t ) : steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
     {
         ++acc.stmt;
     }
@@ -1530,7 +1537,7 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
 }
 
 // A branch's condition: every identifier it reads (a member's own name and a callee's name are not reads of a local). The
-// condition is small, so a bounded explicit stack is enough; a slot that steers is counted once.
+// walk is an explicit stack that keeps every pending node (steer_readCondition); a slot that steers is counted once.
 // A read that is a POSITION, not a decision (census 11-19, the cursor class: lexCpp's `j < s.size()`, buildGraph's `mdLinkPin[ siteIndex ]`):
 // an operand of an order comparison (< <= > >=) bounds a scan, and an index picks an element. Neither makes a local steer.
 inline bool steer_isOrderComparison( TSNode c, const char* t, std::string_view src )
@@ -1599,14 +1606,16 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
         steer_readCondition( acc, cond, src );
     }
 }
+// Every pending node is kept: 64 inline slots, the heap past them. A fixed array of 64 dropped the first arguments of a
+// 70-argument call, so a flag passed first was not read and the same flag passed last was (CodeRabbit on #1052).
 inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src )
 {
-    TSNode stack[ 64 ];
-    std::size_t depth = 0;
-    stack[ depth++ ] = cond;
-    while( depth > 0 )
+    rw::SmallVec<TSNode, 64> stack;
+    stack.push_back( cond );
+    while( !stack.empty() )
     {
-        const TSNode c = stack[ --depth ];
+        const TSNode c = stack.back();
+        stack.pop_back();
         const char*  t = ts_node_type( c );
         if( std::ranges::contains( kSteerNameKinds, std::string_view( t ) ) )
         {
@@ -1633,7 +1642,7 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
         // a member access reads its OBJECT only (Python `self.done`, Java `this.done`, C# `x.Done`); a call's callee is no local; a
         // subscript reads its container only (the index is a position)
         TSNode only = TSNode{};
-        if( tangleKindOf( t ) == TangleKind::Subscript )
+        if( tangle_isSubscript( t ) )
         {
             only = ts_node_named_child_count( c ) > 0 ? ts_node_named_child( c, 0 ) : TSNode{};
         }
@@ -1669,16 +1678,13 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
         }
         if( !ts_node_is_null( only ) )
         {
-            if( depth < std::size( stack ) )
-            {
-                stack[ depth++ ] = only;
-            }
+            stack.push_back( only );
             continue;
         }
         const std::uint32_t kids = ts_node_named_child_count( c );
-        for( std::uint32_t i = kids; i > 0 && depth < std::size( stack ); --i )
+        for( std::uint32_t i = kids; i > 0; --i )
         {
-            stack[ depth++ ] = ts_node_named_child( c, i - 1 );
+            stack.push_back( ts_node_named_child( c, i - 1 ) );
         }
     }
 }
@@ -2435,20 +2441,19 @@ inline void tangleBlocks_push( CcAccum& acc, TSNode from, TSNode to )
 }
 // The arms of the chain that starts at `n`: Python's elif / else clauses are the if's own children; every other grammar links the
 // next arm through `alternative` (an else_clause wrapper in C, C++, JS/TS and Rust; the bare if or block in Java, C# and Go).
-inline void tangleBlocks_ifArms( CcAccum& acc, TSNode n )
+inline void tangleBlocks_ifArms( CcAccum& acc, const TangleLang& tl, TSNode n )
 {
     TSNode armStart = n;
     for( std::uint32_t arm = 0; !ts_node_is_null( n ) && arm < 4096u; ++arm )
     {
-        const TSNode cons = fieldChild( n, NodeField::Consequence );
+        const TSNode cons = fieldChild( n, tl.armField );
         tangleBlocks_push( acc, armStart, ts_node_is_null( cons ) ? n : cons );
         bool clauses = false;
         {
             ChildCursor cursor( n );
             forEachChild( n, cursor.cur, [ & ]( TSNode c )
             {
-                const char* t = ts_node_type( c );
-                if( kindIs( t, "elif_clause" ) || ( kindIs( t, "else_clause" ) && !ts_node_is_null( fieldChild( c, NodeField::Body ) ) ) )
+                if( dispatch_isOwnClause( tl, c ) )
                 {
                     tangleBlocks_push( acc, c, c );
                     clauses = true;
@@ -2462,9 +2467,8 @@ inline void tangleBlocks_ifArms( CcAccum& acc, TSNode n )
             return;
         }
         armStart          = alt;
-        const bool   wrap = kindIs( ts_node_type( alt ), "else_clause" );
-        const TSNode next = wrap && ts_node_named_child_count( alt ) > 0 ? ts_node_named_child( alt, ts_node_named_child_count( alt ) - 1u ) : alt;
-        if( ts_node_is_null( next ) || tangleKindOf( ts_node_type( next ) ) != TangleKind::If )
+        const TSNode next = dispatch_linkedIf( tl, alt );
+        if( ts_node_is_null( next ) || tl.kindOf( ts_node_type( next ) ) != TangleKind::If )
         {
             tangleBlocks_push( acc, alt, alt );   // the final else
             return;
@@ -2472,7 +2476,7 @@ inline void tangleBlocks_ifArms( CcAccum& acc, TSNode n )
         n = next;
     }
 }
-inline void tangleBlocks_switchArms( CcAccum& acc, TSNode n )
+inline void tangleBlocks_switchArms( CcAccum& acc, const TangleLang& tl, TSNode n )
 {
     const TSNode body  = fieldChild( n, NodeField::Body );
     const TSNode box   = ts_node_is_null( body ) ? n : body;
@@ -2480,7 +2484,7 @@ inline void tangleBlocks_switchArms( CcAccum& acc, TSNode n )
     ChildCursor  cursor( box );
     forEachChild( box, cursor.cur, [ & ]( TSNode c )
     {
-        if( tangleKindOf( ts_node_type( c ) ) == TangleKind::CaseArm )
+        if( dispatch_isArm( tl, c ) )
         {
             tangleBlocks_push( acc, first ? n : c, c );
             first = false;
@@ -2492,7 +2496,7 @@ inline void tangleBlocks_switchArms( CcAccum& acc, TSNode n )
         tangleBlocks_push( acc, n, n );   // no arm the table knows: the construct is one block
     }
 }
-inline void tangleBlocks_collect( CcAccum& acc, TSNode box, std::uint32_t depth )
+inline void tangleBlocks_collect( CcAccum& acc, const TangleLang& tl, TSNode box, std::uint32_t depth )
 {
     ChildCursor cursor( box );
     forEachChild( box, cursor.cur, [ & ]( TSNode c )
@@ -2503,18 +2507,18 @@ inline void tangleBlocks_collect( CcAccum& acc, TSNode box, std::uint32_t depth 
             return true;
         }
         const TSNode     inner = kindIs( t, "expression_statement" ) && ts_node_named_child_count( c ) == 1 ? ts_node_named_child( c, 0 ) : c;
-        const TangleKind kind  = tangleKindOf( ts_node_type( inner ) );
+        const TangleKind kind  = tl.kindOf( ts_node_type( inner ) );
         if( kind == TangleKind::Block && depth < 64u )
         {
-            tangleBlocks_collect( acc, inner, depth + 1u );   // a bare scope: its statements are top-level blocks
+            tangleBlocks_collect( acc, tl, inner, depth + 1u );   // a bare scope: its statements are top-level blocks
         }
         else if( kind == TangleKind::If )
         {
-            tangleBlocks_ifArms( acc, inner );
+            tangleBlocks_ifArms( acc, tl, inner );
         }
         else if( kind == TangleKind::Switch )
         {
-            tangleBlocks_switchArms( acc, inner );
+            tangleBlocks_switchArms( acc, tl, inner );
         }
         else
         {
@@ -2524,14 +2528,14 @@ inline void tangleBlocks_collect( CcAccum& acc, TSNode box, std::uint32_t depth 
     } );
 }
 // The def's block body (its `body` field, or the def itself when it is a block: a body-sibling def), else null — no blocks then.
-inline TSNode tangleBlocks_bodyOf( TSNode root ) noexcept
+inline TSNode tangleBlocks_bodyOf( const TangleLang& tl, TSNode root ) noexcept
 {
     TSNode body = fieldChild( root, NodeField::Body );
     if( ts_node_is_null( body ) )
     {
         body = root;
     }
-    return tangleKindOf( ts_node_type( body ) ) == TangleKind::Block ? body : TSNode{};
+    return tl.kindOf( ts_node_type( body ) ) == TangleKind::Block ? body : TSNode{};
 }
 // The walk passes a block's start: it is in that block now, at the frame's nesting at least (an arm sits inside its construct).
 inline void tangleBlocks_enter( CcAccum& acc, TSNode n, std::uint32_t nesting ) noexcept
@@ -2682,6 +2686,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
     // reverse so pops preserve the original left-to-right visit order; the guard bounds the heap stack.
     // ctrl: innermost enclosing ev arena index (kNoCtrl at root); chain: where the frame sits in a flat dispatch (tangle walks only); quiet: no read
     struct CcFrame { TSNode node; std::uint32_t nesting; std::uint32_t ctrl; std::uint16_t depth; ChainState chain; bool quiet = false; };
+    const TangleLang&    tl = tangleLang( lang );   // QD-TANGLE: the language's dispatch vocabulary
     std::vector<CcFrame> stack;
     stack.reserve( 64 );
     stack.push_back( { start, startNesting, kNoCtrl, static_cast<std::uint16_t>( startDepth ), ChainState::None } );
@@ -2760,12 +2765,12 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             const std::uint32_t childNest = elseIf ? nesting : nesting + 1;   // else-if doesn't deepen
             acc.cog += elseIf ? 1u : ( 1u + nesting );                           // flat +1 for else-if, else +1+nesting
             cc_noteDepth( n, nesting, childNest, acc, frame.chain );
-            const bool link = dispatch_opensOrLinks( acc.tangleOn, n, t, frame.chain, elseIf );
+            const bool link = dispatch_opensOrLinks( tl, acc.tangleOn, n, t, frame.chain, elseIf );
             steer_noteCondition( acc, n, src );   // QD-TANGLE: the locals this branch's condition reads
             collectChildren( n, cursor.cur, kids );
             for( std::size_t i = kids.size(); i > 0; --i )
             {
-                stack.push_back( { kids[i - 1], childNest, ctrl, childDepth, dispatch_childState( n, frame.chain, link, kids[i - 1] ) } );
+                stack.push_back( { kids[i - 1], childNest, ctrl, childDepth, dispatch_childState( tl, n, frame.chain, link, kids[i - 1] ) } );
             }
             continue;
         }
@@ -2793,7 +2798,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
                     const bool link = frame.chain == ChainState::Structure;   // an else-if link of a dispatch chain
                     for( std::size_t j = elifKids.size(); j > 0; --j )
                     {
-                        stack.push_back( { elifKids[j - 1], nesting, elifCtrl, childDepth, dispatch_childState( c, frame.chain, link, elifKids[j - 1] ) } );
+                        stack.push_back( { elifKids[j - 1], nesting, elifCtrl, childDepth, dispatch_childState( tl, c, frame.chain, link, elifKids[j - 1] ) } );
                     }
                 }
                 else
@@ -2807,7 +2812,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
                     // the parent construct recorded this depth when IT crossed, and a clause opens no new
                     // depth (matches Java/Go/C#, whose grammars have no clause node and were always flat).
                     // (ev rides along untouched: `ctrl` is the clause's own arena index from ev_noteNode.)
-                    stack.push_back( { c, nesting, ctrl, childDepth, dispatch_childState( n, frame.chain, false, c ) } );
+                    stack.push_back( { c, nesting, ctrl, childDepth, dispatch_childState( tl, n, frame.chain, false, c ) } );
                 }
             }
             continue;
@@ -2818,7 +2823,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             collectChildren( n, cursor.cur, kids );
             for( std::size_t i = kids.size(); i > 0; --i )
             {
-                stack.push_back( { kids[i - 1], nesting + 1, ctrl, childDepth, dispatch_childState( n, frame.chain, false, kids[i - 1] ) } );
+                stack.push_back( { kids[i - 1], nesting + 1, ctrl, childDepth, dispatch_childState( tl, n, frame.chain, false, kids[i - 1] ) } );
             }
             continue;
         }
@@ -2832,7 +2837,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         const CrossQuiet quiet = cross_quietOf( !acc.blocks.empty(), frame.quiet, n, t, src );
         for( std::size_t i = kids.size(); i > 0; --i )
         {
-            stack.push_back( { kids[i - 1], nesting, ctrl, childDepth, dispatch_childState( n, frame.chain, false, kids[i - 1] ), quiet.of( kids[i - 1] ) } );
+            stack.push_back( { kids[i - 1], nesting, ctrl, childDepth, dispatch_childState( tl, n, frame.chain, false, kids[i - 1] ), quiet.of( kids[i - 1] ) } );
         }
     }
 }
@@ -2842,14 +2847,15 @@ struct Complexity { std::uint32_t cx; std::uint32_t ccx; std::uint32_t maxNest; 
 // per node and gets locals=0, which the caller (this file, RawDef→Symbol) leaves at 0 and serialize.h
 // never emits (absent, not a bare "0" — see LangFacts::localsCounted's own comment).
 // QD-TANGLE: the steering-locals fact is walked only where the tangle score can be non-zero — a body over kTangleAmpLoc lines
-// (S = T × log2(loc/50), so 0 at 50 or fewer) — in a language with a langfacts.h steerDecl. `detail` (tangleDetailOf only) collects the names and spans.
+// (S = T × log2(loc/50), so 0 at 50 or fewer) — in a language with a tanglelang.h steerDecl. `detail` (tangleDetailOf only) collects the names and spans.
 inline constexpr std::uint32_t kSteerMinRows = 51;
 inline Complexity complexityOf( TSNode root, std::string_view src, Lang lang, TangleDetailFacts* detail = nullptr )   // one fused DFS → cx, ccx, maxNest, locals, ppAlt, the nesting profile, ev AND steer
 {
     PROFILE_SCOPE_DESCRIBE( "ingest/metrics: complexityOf one function (fused DFS)" );                                                                     // A4-F25: NOT noexcept — cc_walk (and kids here) allocate
     CcAccum acc;
     acc.tangleOn = ts_node_end_point( root ).row - ts_node_start_point( root ).row + 1u >= kSteerMinRows;
-    acc.steerOn  = acc.tangleOn && langFacts( lang ).steerDecl != SteerDecl::None;
+    const TangleLang& tl = tangleLang( lang );
+    acc.steerOn  = acc.tangleOn && tl.steerDecl != SteerDecl::None;
     acc.detail  = detail;
     const bool countLocals = langFacts( lang ).localsCounted;
     // essential complexity rides the SAME walk (zero new tree-sitter queries). ONE arena/label/pending set
@@ -2865,9 +2871,9 @@ inline Complexity complexityOf( TSNode root, std::string_view src, Lang lang, Ta
     // QD-TANGLE BLOCK FACTS: walked with the steering locals, whose slot table the cross locals are counted on
     if( acc.steerOn )
     {
-        if( const TSNode body = tangleBlocks_bodyOf( root ); !ts_node_is_null( body ) )
+        if( const TSNode body = tangleBlocks_bodyOf( tl, root ); !ts_node_is_null( body ) )
         {
-            tangleBlocks_collect( acc, body, 0 );
+            tangleBlocks_collect( acc, tl, body, 0 );
         }
     }
     // ONE accumulator across all top-level children: the deepEnd clamp has to see the whole def in document
@@ -3032,8 +3038,9 @@ inline void ln_collectLocalDecls( TSNode node, TSNode funcRoot, int depth, std::
 // node types across our 7 grammars: C++/ObjC `parameter_list`, Python/TS `parameters`/`formal_parameters`,
 // Go `parameter_list`, Rust `parameters`, Swift `parameter_clause`/`parameters`. The list is not always a
 // direct child of the def node (C++ wraps it in a function_declarator), so we do a bounded pre-order search
-// for the FIRST such list within the def subtree, then count its named parameter children (commas/parens are
-// anonymous nodes and are skipped by ts_node_is_named). Deterministic + allocation-free. Reported as a raw
+// for the FIRST such list within the def subtree OUTSIDE any type-parameter list (cc_paramSearchSkips: a
+// generic constraint's own method/function-type list precedes the callable's, #937), then count its named
+// parameter children (commas/parens are anonymous nodes and are skipped by ts_node_is_named). Deterministic + allocation-free. Reported as a raw
 // NUMBER on --metrics (never a 7±2 threshold — that myth is debunked, §1d kill-list).
 inline bool cc_isParamList( const char* t ) noexcept
 {
@@ -3047,10 +3054,125 @@ inline bool cc_isParamList( const char* t ) noexcept
            || kindIs( t, "formal_parameter_list" )   // Dart (NOT TS/JS's formal_parameters)
            || kindIs( t, "function_value_parameters" );   // Kotlin `fun f(a: Int, b: String)` — counted by `parameter` kind, see countParams
 }
+// SystemVerilog has no single list node for a function's or task's ports. An ANSI header `f(input int a, b)` holds a
+// tf_port_list of tf_port_item nodes, one per port; a Verilog-2005 body declares them as items, `input [7:0] p, q;`, each
+// tf_port_declaration naming its ports in a list_of_tf_variable_identifiers. Counted from the function_body_declaration /
+// task_body_declaration's own children, so `integer tmp;` (a block item) is not a port. CodeRabbit 4990586374: the
+// generic search found no list and published params="0" for `add1(int x)`. Gate: test/svcheck.sh (6).
+template< std::size_t N >
+inline std::uint32_t svNamedChildrenOfKind( TSNode n, const char ( &kind )[N] ) noexcept
+{
+    std::uint32_t count = 0;
+    const std::uint32_t named = ts_node_named_child_count( n );
+    for( std::uint32_t i = 0; i < named; ++i )
+    {
+        count += kindIs( ts_node_type( ts_node_named_child( n, i ) ), kind ) ? 1u : 0u;
+    }
+    return count;
+}
+// A Verilog-2005 body item's port count: `input [7:0] p, q;` is 2, `integer tmp;` (no tf_port_declaration) is 0.
+inline std::uint32_t svBodyItemPortCount( TSNode item ) noexcept
+{
+    const TSNode decl = ts_node_named_child( item, 0 );
+    if( ts_node_is_null( decl ) || !kindIs( ts_node_type( decl ), "tf_port_declaration" ) )
+    {
+        return 0;
+    }
+    std::uint32_t count = 0;
+    const std::uint32_t parts = ts_node_named_child_count( decl );
+    for( std::uint32_t j = 0; j < parts; ++j )
+    {
+        const TSNode ids = ts_node_named_child( decl, j );
+        count += kindIs( ts_node_type( ids ), "list_of_tf_variable_identifiers" ) ? svNamedChildrenOfKind( ids, "simple_identifier" ) : 0u;
+    }
+    return count;
+}
+inline std::uint32_t svTfPortCount( TSNode bodyDecl ) noexcept
+{
+    std::uint32_t count = 0;
+    const std::uint32_t named = ts_node_named_child_count( bodyDecl );
+    for( std::uint32_t i = 0; i < named; ++i )
+    {
+        const TSNode child = ts_node_named_child( bodyDecl, i );
+        const char*  t     = ts_node_type( child );
+        if( kindIs( t, "tf_port_list" ) )
+        {
+            count += svNamedChildrenOfKind( child, "tf_port_item" );
+        }
+        else if( kindIs( t, "tf_item_declaration" ) )
+        {
+            count += svBodyItemPortCount( child );
+        }
+    }
+    return count;
+}
+
+// A generic type-parameter container: the parameter lists inside it belong to the CONSTRAINT, not the
+// callable — Go `func F[T interface{ M(a, b int) }](x int)` read params=2 for 1, and the TS
+// `function f<T extends (a, b) => void>(x)` / Rust `fn f<T: Fn(i32, i32)>(x)` twins read the same (#937
+// review). No Lang:: test: the two spellings are the grammars' own (Go/C# type_parameter_list; TS/Rust/Java/
+// Kotlin/Swift type_parameters) and no callable's own list nests inside either. A Go method's receiver list
+// is outside both; countParams skips it as no parameter (GO-RECEIVER-PARAMS).
+// The ONE skip rule of the first-parameter-list search (countParams, cc_paramShape): past the depth bound (params live
+// near the signature), or inside a type-parameter list (never the def node itself), whose constraint can hold a
+// signature with a list of its own.
+inline bool cc_paramSearchSkips( TSNode n, TSNode defNode, std::uint16_t depth ) noexcept
+{
+    if( depth > 12 || n.id == defNode.id )
+    {
+        return depth > 12;
+    }
+    const char* t = ts_node_type( n );
+    return kindIs( t, "type_parameter_list" ) || kindIs( t, "type_parameters" );
+}
+// How many parameters one parameter node declares: max( direct name identifiers, 1 ) for a parameter_declaration /
+// variadic_parameter_declaration, else 1. Go groups neighbouring parameters under one type: `a, b int` is ONE
+// declaration holding two name identifiers, and counting declarations read it as one parameter beside its split
+// twin's two (#937). Blank `_` counts as a name; an unnamed Go parameter (`func(int, string)`) has none and is still
+// one; a C-family declaration holds at most one direct identifier (its declarator), so those counts do not move.
+inline std::uint32_t declarationNames( TSNode decl, TSTreeCursor& cur )
+{
+    const char* dt = ts_node_type( decl );
+    if( !kindIs( dt, "parameter_declaration" ) && !kindIs( dt, "variadic_parameter_declaration" ) )
+    {
+        return 1u;
+    }
+    std::uint32_t names = 0;
+    forEachChild( decl, cur, [ & ]( TSNode kid )
+    {   const char* kt = ts_node_type( kid );
+        names += ( kindIs( kt, "identifier" ) || kindIs( kt, "blank_identifier" ) ) ? 1u : 0u;
+        return true; } );
+    return std::max<std::uint32_t>( names, 1u );
+}
+// The formal parameters among one parameter list's direct children `kids` (of list kind `listKind`): every named child
+// but a comment. Kotlin's function_value_parameters counts `parameter` children ONLY: a parameter's own modifiers
+// (`vararg`) and its default-value expression are SIBLINGS of the `parameter` node in this grammar, not nested inside it,
+// so the generic "every named child" rule reads 3 real params as 5 (verified on a real parse before this rule was written).
+// Saturates at the uint16 maximum: a generated list may hold more children, and the count must never wrap.
+// A Go grouped declaration (`a, b int`) counts its names (declarationNames, #937); `cur` walks its children.
+inline std::uint16_t countListParams( const std::vector<TSNode>& kids, const char* listKind, TSTreeCursor& cur )   // A4-F25: NOT noexcept (forEachChild)
+{
+    const bool    kotlinList = kindIs( listKind, "function_value_parameters" );
+    std::uint32_t count      = 0;
+    for( const TSNode c : kids )
+    {
+        const char* ct = ts_node_type( c );
+        const bool  counted = ts_node_is_named( c ) && ( kotlinList ? kindIs( ct, "parameter" ) : !kindIs( ct, "comment" ) );
+        count += counted ? declarationNames( c, cur ) : 0u;   // '(', ')', ',' are unnamed; a comment inside the list is no parameter
+    }
+    return std::uint16_t( std::min<std::uint32_t>( count, std::numeric_limits<std::uint16_t>::max() ) );
+}
 // a named parameter node (skip `self`/`this`-only? no — count as written, deterministic). Anonymous separators
 // (',', '(', ')') are unnamed → excluded by ts_node_is_named.
+// GO-RECEIVER-PARAMS: a Go method_declaration holds TWO parameter_lists, the `receiver` field `(b *Box)` first and the
+// `parameters` field second; the receiver is not an argument a call passes, so the def's own `receiver` field is skipped
+// and the search goes on to the real list. The grammar's own field decides, no language branch: of the vendored grammars
+// only Go's method_declaration and Kotlin's extension function_declaration carry a `receiver` field on a def, and Kotlin's
+// holds a type, no list, so its count is unchanged. A def with no receiver field gets a null node, which no visited node
+// equals (ts_node_eq compares tree and id). Gate: test/goreceiverparamscheck.sh.
 inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept — allocates (see cc_walk)
 {
+    const TSNode receiver = fieldChild( defNode, NodeField::Receiver );   // null for every def but a Go method / Kotlin extension
     // bounded pre-order search for the FIRST parameter list inside the def; then count its named children.
     struct PF { TSNode n; std::uint16_t depth; };
     std::vector<PF> stack;
@@ -3065,41 +3187,19 @@ inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept —
         stack.pop_back();
         // re-derivation bound (2026-09-10): tripped 97 times over 15,926 symbols but deepest found param list was depth 6;
         // raising to 64/256 yielded identical 12,785 params, proving bound is inert (measured C++/mixed, not at scale)
-        if( f.depth > 12 )
+        if( cc_paramSearchSkips( f.n, defNode, f.depth ) || ts_node_eq( f.n, receiver ) )
         {
-            continue; // params live near the signature; bound the search
+            continue; // params live near the signature; bound the search; a constraint's list is not the callable's own (#937); a method receiver is no parameter (skip its subtree)
         }
         const char* t = ts_node_type( f.n );
+        if( kindIs( t, "function_body_declaration" ) || kindIs( t, "task_body_declaration" ) )   // SystemVerilog only
+        {
+            return std::uint16_t( std::min<std::uint32_t>( svTfPortCount( f.n ), std::numeric_limits<std::uint16_t>::max() ) );
+        }
         collectChildren( f.n, cursor.cur, kids );           // one collection serves both arms below
         if( f.n.id != defNode.id && cc_isParamList( t ) )   // don't treat the def node itself as a param list
         {
-            // Kotlin's function_value_parameters counts `parameter` children ONLY: a parameter's own
-            // modifiers (`vararg`) and its default-value expression are SIBLINGS of the `parameter` node in
-            // this grammar, not nested inside it, so the generic "every named child" rule reads 3 real
-            // params as 5 (verified on a real parse before this branch was written).
-            const bool kotlinList = kindIs( t, "function_value_parameters" );
-            std::uint32_t count = 0;   // a list may hold more children than the uint16 result: saturate below, never wrap
-            for( const TSNode c : kids )
-            {
-                if( !ts_node_is_named( c ) )
-                {
-                    continue; // skip '(', ')', ',' separators
-                }
-                const char* ct = ts_node_type( c );
-                if( kotlinList )
-                {
-                    if( !kindIs( ct, "parameter" ) )   // Kotlin: only `parameter` counts — its modifiers
-                    {                                   // and default value are siblings, not nested
-                        continue;
-                    }
-                }
-                else if( kindIs( ct, "comment" ) )
-                {
-                    continue; // a comment inside the list is not a parameter
-                }
-                ++count;
-            }
-            return std::uint16_t( std::min<std::uint32_t>( count, std::numeric_limits<std::uint16_t>::max() ) );
+            return countListParams( kids, t, cursor.cur );
         }
         for( std::size_t i = kids.size(); i > 0; --i )
         {
@@ -3244,7 +3344,7 @@ inline ParamShape cc_paramShape( TSNode defNode, Lang lang, SymKind kind, std::s
         const PF f = stack.back();
         stack.pop_back();
         // re-derivation bound (2026-09-10): see countParams
-        if( f.depth > 12 )
+        if( cc_paramSearchSkips( f.n, defNode, f.depth ) )
         {
             continue;
         }

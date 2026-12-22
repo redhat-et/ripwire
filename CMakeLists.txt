@@ -14,6 +14,16 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 option(RIPWIRE_ASAN "build with the complete fail-fast G1 sanitizer stack" OFF)
 option(RIPWIRE_TSAN "build separately with ThreadSanitizer" OFF)
 option(RIPWIRE_FUZZ "build the opt-in per-grammar libFuzzer suite" OFF)
+# ---- optional grammars (default OFF: not compiled, not linked, not probed) ----
+# SystemVerilog/Verilog (.sv/.svh/.v/.vh): vendored tree-sitter-systemverilog's parser.c is 62 MB, about twice the
+# largest default grammar, so it is opt-in. OFF leaves the binary exactly as before: the grammar does not compile, Lang has
+# no SystemVerilog enumerator, and a .sv file reads as an unindexed extension (unindexed="sv:N", --skipped
+# why="unsupported-ext"). ON defines RIPWIRE_HAVE_SYSTEMVERILOG for every target in this directory, so the build key's
+# COMPILE_DEFINITIONS (below) differs and an ON warm snapshot is never served to an OFF binary, and the reverse.
+option(RIPWIRE_GRAMMAR_SYSTEMVERILOG "compile the optional SystemVerilog/Verilog grammar (.sv/.svh/.v/.vh; +62 MB source, +23 MB object)" OFF)
+if(RIPWIRE_GRAMMAR_SYSTEMVERILOG)
+  add_compile_definitions(RIPWIRE_HAVE_SYSTEMVERILOG=1)
+endif()
 set(_ripwire_verification_mode_count 0)
 foreach(_ripwire_mode RIPWIRE_ASAN RIPWIRE_TSAN RIPWIRE_FUZZ)
   if(${_ripwire_mode})
@@ -320,6 +330,9 @@ set(_ripwire_query_names
   typescript
   yaml
   zig)
+if(RIPWIRE_GRAMMAR_SYSTEMVERILOG)
+  list(APPEND _ripwire_query_names systemverilog)
+endif()
 set(_ripwire_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(_ripwire_embedded_queries "${_ripwire_generated_dir}/embedded_queries.h")
 file(MAKE_DIRECTORY "${_ripwire_generated_dir}")
@@ -330,6 +343,8 @@ foreach(_ripwire_query_name IN LISTS _ripwire_query_names)
   file(READ "${_ripwire_query_path}" _ripwire_query_source)
   string(TOUPPER "${_ripwire_query_name}" _ripwire_query_upper)
   set(_ripwire_query_delimiter "CTXQ_${_ripwire_query_upper}")
+  # a raw-string delimiter is at most 16 characters (C++ [lex.string]); every name up to TYPESCRIPT fits whole
+  string(SUBSTRING "${_ripwire_query_delimiter}" 0 16 _ripwire_query_delimiter)
   string(FIND "${_ripwire_query_source}" ")${_ripwire_query_delimiter}\"" _ripwire_query_collision)
   if(NOT _ripwire_query_collision EQUAL -1)
     message(FATAL_ERROR "tags query ${_ripwire_query_name} collides with its generated raw-string delimiter")
@@ -600,6 +615,13 @@ add_ts_grammar(smali https://github.com/tree-sitter-grammars/tree-sitter-smali.g
 # MIT, no external scanner, not patched). STEP 0 (#495) measured 2,175/2,293 clean files (94.85%) and
 # 0.041% ERROR bytes across Zig std 0.14.1/0.15.1 and Ghostty 1.2.3/1.3.1.
 add_ts_grammar(zig https://github.com/tree-sitter-grammars/tree-sitter-zig.git 6479aa13f32f701c383083d8b28360ebd682fb7d)  # ABI 15
+# SystemVerilog/Verilog (.sv/.svh/.v/.vh), OPTIONAL (RIPWIRE_GRAMMAR_SYSTEMVERILOG, default OFF): gmlarumbe's
+# tree-sitter-systemverilog v0.5.0 (IEEE 1800-2023; Verilog-2005 as a subset). ABI 15, inside [13, 15] for core v0.26.9,
+# MIT, no external scanner, not patched. Measured before vendoring: 1.2 GB peak RSS and under 5 s to compile parser.c at
+# any -O level (the tables dominate), +23 MB object; sv-tests 99.5 % and lowRISC ibex 80.5 % of files parse clean.
+if(RIPWIRE_GRAMMAR_SYSTEMVERILOG)
+  add_ts_grammar(systemverilog https://github.com/gmlarumbe/tree-sitter-systemverilog.git 306458a919c0409e0ee53d5bf8731eb69915d7d1)  # v0.5.0, ABI 15
+endif()
 
 # PHP (.php): the official tree-sitter org grammar. Like TypeScript this repo hosts TWO sub-grammars
 # in subdirectories — `php/` (the full one: HTML text interleaved with `<?php … ?>` blocks) and
@@ -719,6 +741,9 @@ set(RIPWIRE_TS_OBJECTS
   $<TARGET_OBJECTS:ts_cuda>
   $<TARGET_OBJECTS:ts_markdown>
 )
+if(RIPWIRE_GRAMMAR_SYSTEMVERILOG)
+  list(APPEND RIPWIRE_TS_OBJECTS $<TARGET_OBJECTS:ts_systemverilog>)
+endif()
 
 # ---- threading: std::thread / std::mutex need an explicit link on most Unixes ----
 # The parallel ingest and the MCP qsnap-prefetch worker are std::thread; on Apple platforms the pthread
@@ -1013,6 +1038,9 @@ set(RIPWIRE_GRAMMAR_TARGETS
   ts_cpp ts_python ts_go ts_rust ts_tsts ts_tstsx ts_swift ts_objc
   ts_javascript ts_bash ts_java ts_ruby ts_json ts_toml ts_yaml ts_csharp ts_c ts_cuda ts_markdown
   ts_php ts_lua ts_elixir ts_dart ts_kotlin ts_gdscript ts_clojure ts_proto ts_smali ts_zig)
+if(RIPWIRE_GRAMMAR_SYSTEMVERILOG)
+  list(APPEND RIPWIRE_GRAMMAR_TARGETS ts_systemverilog)
+endif()
 set(RIPWIRE_RUNTIME_COMPILE_TARGETS ripwire_probe ripwire tree-sitter ${RIPWIRE_GRAMMAR_TARGETS})
 set(RIPWIRE_RUNTIME_LINK_TARGETS ripwire_probe ripwire)
 # The C++ subset of the compile list — the only targets that include a C++ standard library at all, and so
@@ -1646,6 +1674,9 @@ if(RIPWIRE_FUZZ)
   add_ripwire_fuzzer(proto      tree_sitter_proto      proto)
   add_ripwire_fuzzer(smali      tree_sitter_smali      smali)
   add_ripwire_fuzzer(zig        tree_sitter_zig        zig)
+  if(RIPWIRE_GRAMMAR_SYSTEMVERILOG)
+    add_ripwire_fuzzer(systemverilog tree_sitter_systemverilog systemverilog)
+  endif()
   add_custom_target(ripwire_fuzzers DEPENDS ${RIPWIRE_FUZZ_TARGETS})
 
   # ---- reader fuzzers: ripwire's OWN parsers of bytes it did not create (test/fuzz/readers/) ----

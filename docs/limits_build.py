@@ -411,8 +411,12 @@ else:
     # README.md restates the two counts in one sentence, which test/readmedriftcheck.sh (L2) compares with
     # this generator. Writing it here as well means a merge that moved the counts is settled by re-running
     # the generator (scripts/merge_main.sh does), instead of by hand-editing a number on a conflict line.
+    # Only beside the COMMITTED document: a render into any other --out (a gate's mktemp) is a dry run and writes nothing else.
+    # It used to rewrite README on every run without --check or --root, so limitstablecheck (A)/(G) rewrote it whenever it lagged the
+    # snapshot (limitstablecheck (N); test/regression.sh now fails a gate that leaves the checkout changed, gate treewritecheck).
     _readme = ROOT / 'README.md'
-    if _readme.exists() and not a.root:
+    _committed = pathlib.Path(a.out).resolve() == (ROOT / 'docs' / 'LIMITS.md').resolve()
+    if _readme.exists() and not a.root and _committed:
         _rt = _readme.read_text(encoding='utf-8')
         _datePat = re.compile(r'(?<=counts snapshot )[0-9]{4}-[0-9]{2}-[0-9]{2}')
         _pat = re.compile(r'\b([0-9]+)(\s+compile-time\s+caps\s+and\s+)([0-9]+)(\s+ranking\s+parameters)\b')

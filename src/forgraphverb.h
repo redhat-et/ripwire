@@ -15,13 +15,12 @@
 // endpoints were read from prose (a name match, hedged), and the verb's default caps and next= paging bound it.
 // Nothing resolves → nothing is appended (byte-identical to the answer without this lane).
 #include "callhierarchy.h"   // callHierarchyRows — the callers / callees rows callHierarchyRowsNarrowed binds
-#include "compactlegend.h"   // spanHasAttr — the ONE attribute-at-a-tag-boundary test
 #include "filter.h"      // pathTierOf — name_test_hops=: the verb's own test/fixture path classifier
 #include "graph.h"       // resolveAllByNameQualified / resolveFocus — the callers / connect resolvers
 #include "handoffwindow.h"   // WINDOW-AWARE HAND-OFF: a windowing callers block is a stub naming the complete call
 #include "lexical.h"     // parseGraphSubject — the subject-only half
 #include "nextverb.h"    // nextFlag / nextAttrXml — verb= is a pasteable invocation
-#include "serialize.h"    // findSectionOpenTag — an element's open tag, comments skipped
+#include "serialize.h"    // sectionOpenTagHas — an attribute of an element's open tag, comments skipped
 #include "pathgaps.h"    // resolvePathEndpoint — the --path resolver
 #include "pathpairs.h"   // pathDefInTests — the --defs class="test" rule (M1)
 #include "defattrib.h"   // endpointDefinitionCount — from= binds one definition (M3)
@@ -850,8 +849,7 @@ inline constexpr std::string_view kGraphSubjectCloseXml = "</graph_verb>";
 // refusal) is not a gap.
 inline bool graphSubjectPathReachableIs( std::string_view doc, std::string_view quoted )
 {
-    const SectionOpenTag tag = findSectionOpenTag( doc, "<path " );
-    return tag.start != std::string::npos && spanHasAttr( doc.substr( tag.start, tag.end - tag.start ), "reachable", quoted );
+    return sectionOpenTagHas( doc, "<path ", "reachable", quoted );
 }
 inline bool graphSubjectPathUnreachable( std::string_view doc )
 {

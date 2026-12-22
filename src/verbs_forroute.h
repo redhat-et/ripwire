@@ -81,8 +81,9 @@ inline constexpr int kRoutedFitTries = 12;
 inline bool forVerbRouteApplies( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
-    return !cfg.forTask.empty() && !cfg.noVerbRoute && !d.multiRoot && cfg.roots.size() == 1 && cfg.pageBytesSpec.empty() && cfg.tokenBudget == 0
-        && cfg.maxTokens == 0 && cfg.legendDefaulted && forPagingApplies( cfg ) && forUnbudgetedCall( cfg ) == rw::nextFlag( "--for=", cfg.forTask );
+    // --given: the reranked list is the answer, never a routed verb
+    return !cfg.forTask.empty() && !cfg.noVerbRoute && cfg.givenSpec.empty() && !d.multiRoot && cfg.roots.size() == 1 && cfg.pageBytesSpec.empty()
+        && cfg.tokenBudget == 0 && cfg.maxTokens == 0 && cfg.legendDefaulted && forPagingApplies( cfg ) && forUnbudgetedCall( cfg ) == rw::nextFlag( "--for=", cfg.forTask );
 }
 
 // One internal render: its stdout, stderr and exit code (`captured` false: no buffer could be set up, nothing ran).
@@ -255,7 +256,7 @@ inline std::string routeElementXml( const rw::Config& cfg, rw::forroute::RouteKi
     x += "\" verb=\"";
     x += rw::escapeXml( rw::nextFlag( rw::forroute::verbFlag( kind ), spelling ), esc );
     x += "\" task=\"";
-    x += rw::escapeXml( cfg.forTask, esc );
+    x += rw::escapeXml( rw::taskinput::echoSpelling( cfg.forTask ), esc );
     x += "\" complete=\"not-proven\"";
     // S2: a definitions page or a literal scan reads no call-edge evidence and claims none: neither warn= nor why=
     const bool callGraph = rw::forroute::isCallGraphKind( kind );

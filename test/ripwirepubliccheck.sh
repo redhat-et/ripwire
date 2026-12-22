@@ -949,6 +949,9 @@ PAIR_ALLOW = frozenset( (
     ( 'test/lib/history_oracle.py', 'github-actions@github.com' ),
     ( 'test/lib/history_oracle.py', 'renovate@whitesourcesoftware.com' ),
     ( 'test/lib/history_oracle.py', 'support@dependabot.com' ),
+    # #1072's hotspotsiblingcheck arm I commits as the no-suffix GitHub Actions identity, to hold the self-validation
+    # label (bench/hotspots/outcome_label.py, which reuses history_oracle's predicate) to the same bot rule as churn
+    ( 'test/hotspotsiblingcheck.sh', 'action@github.com' ),
     # #786's fixture commits with one agent trailer, as historyhonestycheck's does
     ( 'test/packpartnerscheck.sh', 'noreply@anthropic.com' ),
 ) )
@@ -1334,6 +1337,11 @@ fi
 #       train 43b capture (train 42b's 669ff03d did this for 2026-10-30); nothing widens: each entry names its date and hash.
 #   docs/captures/COMMANDS_showcase_2026-11-02.md:616,631 — the same two prose lines, byte for byte (same content hashes), in the
 #       lane/rule3-member-guard re-capture; re-keyed under this date as above.
+#   bench/hotspots/selfval.py:164,168,171 — cutoff_commits walks back from `tip`, which run() resolves with `git rev-parse
+#       args.tip` (line 183) before calling it and records in the output JSON's "tip"; the walk is pinned to that SHA (the same
+#       shape as ensemblecal's sha above). Added 2026-12-18 at the integration-1219 landing (lane 4's --hotspots self-validation).
+#   bench/hotspots/outcome_label.py:110 — the error MESSAGE of the git-log helper ("git log failed: "), not an invocation; its
+#       walks run between the cutoff SHA and the rev-parsed tip that selfval.py passes in (same shape as run_cppbench's message).
 #   test/lib/history_oracle.py:2,5 — the module docstring describing the oracle's walk (#777, train m5-1126-4). The walk
 #       itself is the argv list in main(), which runs on the gate's own fixture repository (historyhonestycheck,
 #       churnjoincheck) at whatever that fixture holds; it measures no published population.
@@ -1343,6 +1351,10 @@ ARM9_OK='bench/cppbench/run_cppbench.py:e5d3f485c59b0187
 bench/cppbench/run_cppbench.py:7e89ac16d50cd5d2
 bench/cppbench/run_cppbench.py:5d65fe73e9406e01
 bench/ensemblecal/run_ensemblecal.py:d97f1d2b710f35ab
+bench/hotspots/outcome_label.py:c234b298e4fd0494
+bench/hotspots/selfval.py:47e4af4396502a2f
+bench/hotspots/selfval.py:d16904a6e017ca32
+bench/hotspots/selfval.py:dc7e82a2fba14247
 bench/mine_traces.py:8e357b3957f4460e
 bench/mine_traces.py:7ff5013c36d4b58d
 bench/roundc-h2h/derive_questions.py:3c59a07f84c2b48d

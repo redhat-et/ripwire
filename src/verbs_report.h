@@ -3,9 +3,14 @@
 #error "verbs_report.h is a SECTION of src/main.cpp's translation unit - include it only from main.cpp (see the verb-family split note there)"
 #endif
 
+#include "infra/firedlist.h"   // firedList — healthWhyList's why=, shared with likely.h
+#include "rankcorr.h"   // R14/Q1: --hotspots sibling ranks and Spearman rho
 #include "infra/emit.h" // rw::emitTo / rw::formatTo — THE emitter and its buffer-shaped sibling
+#include "clonecochange.h"   // mineCloneCoChange — --clones' cochange= column
 #include <format>            // arch-honest: the present-only <metrics> attributes and the --report clause
+#include <functional>        // std::function — emitHotspotSiblingHeads' path renderer
 #include <optional>
+#include <span>
 #include <string_view>       // the %.*s (precision, pointer) pair collapses to one view
 
 // verbs_report.h — the report family, moved VERBATIM from main.cpp in the 2026-08-29 split:
@@ -1110,6 +1115,70 @@ std::string cloneRowXml( const CloneRowSource& src, std::size_t flat, std::vecto
     return row + "</group>";
 }
 
+// The members of the row at FLAT index `flat` (cg's rows, then cg3's, then cgb's): what cochange= tracks for it.
+const std::vector<rw::NodeId>& cloneRowMembers( const CloneRowSource& src, std::size_t flat )
+{
+    if( flat < src.cg.size() )
+    {
+        return src.cg[ flat ].members;
+    }
+    flat -= src.cg.size();
+    return flat < src.cg3.size() ? src.cg3[ flat ].members : src.cgb[ flat - src.cg3.size() ].members;
+}
+
+// ` cochange="500/500"`: the most bytes the attribute can add to a row (both counts are at most kCloneCoChangeWindow), priced into the
+// page budget before the history is read, so a page that fit the output ceiling still fits it with the column.
+inline constexpr std::size_t kCloneCoChangeAttrMaxBytes = 19;
+static_assert( rw::kCloneCoChangeWindow <= 999, "kCloneCoChangeAttrMaxBytes prices three digits per count" );
+
+// cochange= on one rendered row: inserted at the end of its <group …> open tag (no attribute value of that tag holds a '>').
+void appendCloneCoChangeAttr( std::string& row, const rw::CloneCoChangeCount& c )
+{
+    const std::size_t close = row.find( '>' );
+    if( close != std::string::npos )
+    {
+        row.insert( close, std::format( " cochange=\"{}/{}\"", c.together, c.touched ) );
+    }
+}
+
+// The work tree cochange= is read in: the single root when it sits in a git work tree, else "" (no column, git never asked).
+std::string cloneCoChangeRoot( const rw::Config& cfg, bool singleRoot )
+{
+    std::string root = singleRoot ? std::string( cfg.roots[0] ) : std::string();
+    return !root.empty() && rw::hasEnclosingGitRepo( root ) ? root : std::string();
+}
+
+// The bytes cochange= may add to each row, priced into the page before the history is read.
+std::size_t cloneCoChangeReserve( const std::string& coRoot ) noexcept
+{
+    return coRoot.empty() ? 0 : kCloneCoChangeAttrMaxBytes;
+}
+
+// Read cochange= for the page's rows and add it to each rendered row; the root's cochange_window= / cochange_unread= attribute, or
+// "" when there is no work tree (`root` empty). `rowAt` renders a row on demand (a no-op once the pricing did).
+template<typename RowAt>
+std::string spliceCloneCoChange( const std::string& root, const CloneRowSource& src, std::span<const std::size_t> rows, PageWindow page,
+                                 std::vector<std::string>& rowXml, RowAt&& rowAt )
+{
+    if( root.empty() )
+    {
+        return {};
+    }
+    std::vector<std::vector<rw::NodeId>> pageMembers;
+    for( std::size_t rowIndex = page.begin; rowIndex < page.end; ++rowIndex )
+    {
+        pageMembers.push_back( cloneRowMembers( src, rows[ rowIndex ] ) );
+    }
+    const rw::CloneCoChange coChange = rw::mineCloneCoChange( root, src.ing, pageMembers );
+    for( std::size_t rowIndex = page.begin; coChange.read && rowIndex < page.end; ++rowIndex )
+    {
+        rowAt( rowIndex );
+        appendCloneCoChangeAttr( rowXml[ rowIndex ], coChange.rows[ rowIndex - page.begin ] );
+    }
+    return coChange.read ? std::format( " cochange_window=\"{}\"", coChange.windowCommits )
+                         : ( coChange.unread ? std::string( " cochange_unread=\"1\"" ) : std::string() );
+}
+
 // PG1 (outputceiling.h): the rows a --clones page prints. MEASURED on GA1 DEV (CL1 census, base 36a95d732): the default page printed
 // up to 25,649 characters (gson: 80 rows), over the 24,000 ceiling, and `--offset=K` alone printed EVERY row from K on (gson: 1,658).
 // An explicit --limit=N is the caller's page, unchanged. --page-bytes=0 (cli.h wholeAnswerAsked) is every row from --offset. Otherwise
@@ -1266,9 +1335,13 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
         }
         return rowXml[ rowIndex ];
     };
-    const PageWindow           clonePage = cloneRowsWindow( cfg, rows.size(), bareRows, [ & ]( std::size_t rowIndex ) { return rowAt( rowIndex ).size(); } );
+    // cochange= (clonecochange.h): read only for the page's rows, after the page is chosen, so its bytes are priced up front.
+    const std::string          coRoot    = cloneCoChangeRoot( cfg, clnSingleRoot );
+    const std::size_t          coReserve = cloneCoChangeReserve( coRoot );
+    const PageWindow           clonePage = cloneRowsWindow( cfg, rows.size(), bareRows, [ & ]( std::size_t rowIndex ) { return rowAt( rowIndex ).size() + coReserve; } );
+    const std::string          coRootAttr = spliceCloneCoChange( coRoot, rowSrc, rows, clonePage, rowXml, rowAt );
 
-    rw::emitTo( stdout, "<!-- ripwire clones: function bodies with similar normalized token streams (identifiers/literals normalized, so renamed copies match). type=2 exact/renamed (Type-1/2); type=3 gapped near-miss (an inserted/changed statement, similarity in [0.80,1.0)). Reuse don't reimplement; a fix to one likely belongs in all. groups= and type3= are the two GROUP-TYPE totals (each capped independently, so neither is the row count); total= is the true row total (groups + type3-group-count) and is ALWAYS present, paged or not; shown= is the number of group rows that follow this run. capped=\"1\" means rows were dropped. exempt= on a group ⇒ every member is on a path the quality-delta verb's duplication kind deliberately ignores (fixture dirs / shell test-runners repeat boilerplate by convention) — a fact here, never a gate there; exempt_groups= counts them over ALL groups. idiom= on a group names the RECOGNIZED SHAPE every one of its members classifies to, from a CLOSED set of five: threshold-ladder (a chain of if-compare-return and nothing else), switch-name-table (a switch whose every arm is a label plus a literal return), builder-chain (a param-struct initializer chain), one-statement (a body of one return statement, leading EXPECTS/ASSUME/DASSERT/VALIDATE asserts aside), call-sequence (a body of call statements and nothing else). demoted=\"1\" additionally means the quality-delta verb's duplication kind reports this group as minor rather than gating on it, which happens only when the WHOLE conjunction holds: every member the same recognized idiom, no two members sharing a single non-keyword identifier, no two members sharing an enclosing context (file plus scope), and the group under 80 normalized tokens. For one-statement and call-sequence the shared-identifier test leaves out each member's own parameter names, every std:: chain and standard container/string words (size, empty, begin, end, find, rfind, substr, npos, front, back, data, first, second, starts_with, ends_with, contains), and a pair whose bodies are identical once each member's parameters are renamed never demotes. Five cross-domain bucketing ladders that share only the idiom are noise; two ladders over the same enum, or two in one namespace, are a copy. The idiom name is printed precisely so a human can overrule the demotion by reading the members: a demoted row is annotated, never removed. idiom_groups= and demoted_groups= count each of those over ALL groups. FLOOR on the classifier, since a silence here would read as coverage: the shape is read off the body's TOKEN stream and not a parse tree, so a macro-assembled body classifies as whatever its raw tokens spell; the table arm models case-labelled switches only; and builder-chain models the field-assignment spelling, not the fluent chained-call one. gid= on a row is its CLONE COMPONENT: the Type-3 pass reports PAIRS, so three functions that are all near-copies of each other arrive as three rows of two; rows sharing a gid are one cluster, and clone_groups= counts the clusters (union-find over the pair graph, over ALL detected rows, not just the shown ones). dup_pct=duplicated-LOC/total-LOC as a percentage, where duplicated-LOC sums, per cluster, every member's loc EXCEPT the largest member's (one instance is the code you keep, the rest is the redundancy — so a 3-clone cluster counts its lines TWICE) and total-LOC is every function/method body the detector considered; dup_loc= and total_loc= are those two operands. counts_floor=\"1\" type3_capped=\"1\" (present only on a run where the Type-3 pair cap fired): a dropped pair is a cluster left unmerged — clone_groups/dup_loc/dup_pct are floors, never totals. A page without an explicit limit is also cut to stay under the 24,000-character output ceiling; next= on a cut page is the next page as one pasteable call, and the pages in turn hold every group once (page-bytes=0, the flag, is every group in one answer). raise the default cap with limit=N (offset=M pages; a cut listing carries total=/has_more=/next_offset= so a paging loop can continue from it). {}-->{}", cgb.empty() ? "" : kClonesBlockLegend, rw::rootRelPathsLegend( clnSingleRoot ) );
+    rw::emitTo( stdout, "<!-- ripwire clones: function bodies with similar normalized token streams (identifiers/literals normalized, so renamed copies match). type=2 exact/renamed (Type-1/2); type=3 gapped near-miss (an inserted/changed statement, similarity in [0.80,1.0)). Reuse don't reimplement; a fix to one likely belongs in all. groups= and type3= are the two GROUP-TYPE totals (each capped independently, so neither is the row count); total= is the true row total (groups + type3-group-count) and is ALWAYS present, paged or not; shown= is the number of group rows that follow this run. capped=\"1\" means rows were dropped. exempt= on a group ⇒ every member is on a path the quality-delta verb's duplication kind deliberately ignores (fixture dirs / shell test-runners repeat boilerplate by convention) — a fact here, never a gate there; exempt_groups= counts them over ALL groups. idiom= on a group names the RECOGNIZED SHAPE every one of its members classifies to, from a CLOSED set of five: threshold-ladder (a chain of if-compare-return and nothing else), switch-name-table (a switch whose every arm is a label plus a literal return), builder-chain (a param-struct initializer chain), one-statement (a body of one return statement, leading EXPECTS/ASSUME/DASSERT/VALIDATE asserts aside), call-sequence (a body of call statements and nothing else). demoted=\"1\" additionally means the quality-delta verb's duplication kind reports this group as minor rather than gating on it, which happens only when the WHOLE conjunction holds: every member the same recognized idiom, no two members sharing a single non-keyword identifier, no two members sharing an enclosing context (file plus scope), and the group under 80 normalized tokens. For one-statement and call-sequence the shared-identifier test leaves out each member's own parameter names, every std:: chain and standard container/string words (size, empty, begin, end, find, rfind, substr, npos, front, back, data, first, second, starts_with, ends_with, contains), and a pair whose bodies are identical once each member's parameters are renamed never demotes. Five cross-domain bucketing ladders that share only the idiom are noise; two ladders over the same enum, or two in one namespace, are a copy. The idiom name is printed precisely so a human can overrule the demotion by reading the members: a demoted row is annotated, never removed. idiom_groups= and demoted_groups= count each of those over ALL groups. FLOOR on the classifier, since a silence here would read as coverage: the shape is read off the body's TOKEN stream and not a parse tree, so a macro-assembled body classifies as whatever its raw tokens spell; the table arm models case-labelled switches only; and builder-chain models the field-assignment spelling, not the fluent chained-call one. gid= on a row is its CLONE COMPONENT: the Type-3 pass reports PAIRS, so three functions that are all near-copies of each other arrive as three rows of two; rows sharing a gid are one cluster, and clone_groups= counts the clusters (union-find over the pair graph, over ALL detected rows, not just the shown ones). dup_pct=duplicated-LOC/total-LOC as a percentage, where duplicated-LOC sums, per cluster, every member's loc EXCEPT the largest member's (one instance is the code you keep, the rest is the redundancy — so a 3-clone cluster counts its lines TWICE) and total-LOC is every function/method body the detector considered; dup_loc= and total_loc= are those two operands. counts_floor=\"1\" type3_capped=\"1\" (present only on a run where the Type-3 pair cap fired): a dropped pair is a cluster left unmerged — clone_groups/dup_loc/dup_pct are floors, never totals. A page without an explicit limit is also cut to stay under the 24,000-character output ceiling; next= on a cut page is the next page as one pasteable call, and the pages in turn hold every group once (page-bytes=0, the flag, is every group in one answer). raise the default cap with limit=N (offset=M pages; a cut listing carries total=/has_more=/next_offset= so a paging loop can continue from it). cochange=\"C/T\" on a row (a git work tree only): over the last cochange_window= first-parent commits, T changed the lines of at least one member and C of two or more, so C/T is how often the copies were edited in step; a report, never a gate. Lines are tracked back from the working tree (uncommitted edits are not counted; the commit that wrote all of a member's lines is its birth, not an edit), a member's tracking ends where its lines were born or its file was renamed, and a merged branch counts as its one merge commit, so both counts are floors. cochange_unread=\"1\": git was asked and did not answer, so no row carries cochange=. {}-->{}", cgb.empty() ? "" : kClonesBlockLegend, rw::rootRelPathsLegend( clnSingleRoot ) );
     rw::emitTo( stdout, "<clones groups=\"{}\" type3=\"{}\"{} exempt_groups=\"{}\" idiom_groups=\"{}\" demoted_groups=\"{}\" clone_groups=\"{}\" dup_loc=\"{}\" total_loc=\"{}\" dup_pct=\"{:.1f}\"{}{}{}{}>",
                  cg.size(), cg3.size(),
                  // M2: pageDisclosure's paging half (which spells total= itself) now also rides on a CUT bare run,
@@ -1284,7 +1357,7 @@ int emitClonesReport( const rw::Config& cfg, const rw::IngestResult& ing )
                  cloneBlockRootAttrs( cgb.size(), blockCapped ),
                  pageDisclosure( cpab, sizeof( cpab ), clonePage.end - clonePage.begin, cloneTotal, clonePage.end,
                                  cfg.pageLimit, cfg.pageOffset, true ),
-                 clnRootAttr + rw::nextAttrXml( clonesPageNext( cfg, clonePage.end, rows.size() ) ) );
+                 coRootAttr + clnRootAttr + rw::nextAttrXml( clonesPageNext( cfg, clonePage.end, rows.size() ) ) );
     for( std::size_t rowIndex = clonePage.begin; rowIndex < clonePage.end; ++rowIndex )
     {
         const std::string& row = rowAt( rowIndex );
@@ -1306,6 +1379,144 @@ inline HotspotWorstFn hotspotWorstFnOf( const rw::IngestResult& ing, rw::NodeId 
     }
     const rw::Symbol& s = ing.symbols[ worstSym ];
     return { s.name.c_str(), s.line };
+}
+
+// The per-file facts one --hotspots row is built from, gathered in one pass over the symbol table and hoisted out of
+// runMaintenanceViews so the dispatcher gains a call, not the loop's decision points.
+//
+// EXTENT HONESTY (src/extentsuspect.h): a function whose extent failed a containment check is EXCLUDED from ccx=,
+// fn_loc=, over_bar=, score= and top=, and counted instead in suspectSyms. Ranking by a number the tool itself flags
+// as a recovery artifact would state an ordering the tool cannot support (METHODOLOGY §9: "neither may lie").
+//
+// fnLoc is the SIZE the complexity sum is drawn from: the physical lines of the same trusted functions and methods
+// ccxSum adds up (Symbol::loc), so the size-only sibling ranking and the complexity ranking measure one population.
+// overBar counts those functions at or over quality::kCcxBar, the absolute bar --quality-delta judges against (Q6:
+// a fixed cutoff transferred across populations; a repo-relative z-score did not, so no relative threshold here).
+struct HotspotFileFacts
+{
+    std::vector<std::uint64_t> ccxSum;
+    std::vector<std::uint64_t> fnLoc;
+    std::vector<std::uint32_t> worstCcx;
+    std::vector<rw::NodeId>    worstSym;
+    std::vector<std::uint32_t> suspectSyms;
+    std::vector<std::uint32_t> overBar;
+};
+
+inline HotspotFileFacts hotspotFileFactsOf( const rw::IngestResult& ing )
+{
+    const std::size_t fileCount = ing.files.size();
+    HotspotFileFacts  facts{ std::vector<std::uint64_t>( fileCount, 0 ), std::vector<std::uint64_t>( fileCount, 0 ),
+                             std::vector<std::uint32_t>( fileCount, 0 ), std::vector<rw::NodeId>( fileCount, rw::kNoNode ),
+                             std::vector<std::uint32_t>( fileCount, 0 ), std::vector<std::uint32_t>( fileCount, 0 ) };
+    for( const rw::Symbol& s : ing.symbols )
+    {
+        if( s.kind != rw::SymKind::Function && s.kind != rw::SymKind::Method )
+        {
+            continue;
+        }
+        if( s.extentSuspect != 0 )
+        {
+            ++facts.suspectSyms[ s.fileId ];
+            continue;
+        }
+        facts.ccxSum[ s.fileId ] += s.ccx;
+        facts.fnLoc[ s.fileId ]  += s.loc;
+        facts.overBar[ s.fileId ] += s.ccx >= rw::quality::kCcxBar ? 1u : 0u;
+        if( s.ccx > facts.worstCcx[ s.fileId ] )
+        {
+            facts.worstCcx[ s.fileId ] = s.ccx;
+            facts.worstSym[ s.fileId ] = s.id;
+        }
+    }
+    return facts;
+}
+
+// R14/Q1 — the SIBLING rankings. Over the ranked population (`order`: files with both churn and complexity, already
+// sorted by score), each row's competition rank by churn alone and by function size alone, and Spearman's rho between
+// the score ranking and each sibling. A rho near 1 says the headline ranking is mostly that sibling; the reader decides
+// which ranking to act on, because the evidence on whether complexity adds to size and churn is mixed.
+struct HotspotSiblings
+{
+    std::vector<std::uint32_t> rankChurn;   // per position in `order`
+    std::vector<std::uint32_t> rankLoc;     // per position in `order`
+    std::vector<std::uint32_t> topChurn;    // positions in `order`, churn-descending (ties by score position)
+    std::vector<std::uint32_t> topLoc;      // positions in `order`, fn_loc-descending (ties by score position)
+    std::optional<double>      rhoChurn;
+    std::optional<double>      rhoLoc;
+    std::span<const std::uint32_t> order;   // the score ranking these ranks index (fileIds), and the two measures, as
+    std::span<const std::uint32_t> churn;   // views of the caller's per-file vectors: the sibling heads read them back
+    std::span<const std::uint64_t> fnLoc;
+};
+
+inline HotspotSiblings hotspotSiblingsOf( std::span<const std::uint32_t> order, std::span<const std::uint32_t> churn,
+                                          std::span<const std::uint64_t> fnLoc, std::span<const std::uint64_t> ccxSum )
+{
+    std::vector<std::uint64_t> byScore, byChurn, byLoc;
+    byScore.reserve( order.size() );
+    byChurn.reserve( order.size() );
+    byLoc.reserve( order.size() );
+    for( const std::uint32_t f : order )
+    {
+        byScore.push_back( std::uint64_t( churn[f] ) * ccxSum[f] );
+        byChurn.push_back( churn[f] );
+        byLoc.push_back( fnLoc[f] );
+    }
+    return { rw::rankcorr::competitionRanksDesc( byChurn ), rw::rankcorr::competitionRanksDesc( byLoc ),
+             rw::rankcorr::orderDesc( byChurn ), rw::rankcorr::orderDesc( byLoc ),
+             rw::rankcorr::spearman( byScore, byChurn ), rw::rankcorr::spearman( byScore, byLoc ), order, churn, fnLoc };
+}
+
+// The root's sibling attributes: ccx_bar= always (the bar over_bar= counts against), churn_rho=/loc_rho= when defined.
+inline std::string hotspotSiblingRootAttrs( const HotspotSiblings& sib )
+{
+    std::string out = std::format( " ccx_bar=\"{}\"", rw::quality::kCcxBar );
+    if( sib.rhoChurn )
+    {
+        out += std::format( " churn_rho=\"{:.2f}\"", *sib.rhoChurn );
+    }
+    if( sib.rhoLoc )
+    {
+        out += std::format( " loc_rho=\"{:.2f}\"", *sib.rhoLoc );
+    }
+    return out;
+}
+
+// One row's sibling attributes: fn_loc= churn_rk= loc_rk= always, over_bar= when at least one function is at the bar.
+inline std::string hotspotSiblingRowAttrs( const HotspotSiblings& sib, std::size_t position, std::uint64_t fnLoc, std::uint32_t overBar )
+{
+    std::string out = std::format( " fn_loc=\"{}\" churn_rk=\"{}\" loc_rk=\"{}\"", fnLoc, sib.rankChurn[ position ], sib.rankLoc[ position ] );
+    if( overBar > 0 )
+    {
+        out += std::format( " over_bar=\"{}\"", overBar );
+    }
+    return out;
+}
+
+inline constexpr std::size_t kHotspotSiblingTopK = 10;   // the head of each sibling ranking the answer always lists
+
+// The sibling heads a reader cannot see on this page: of each sibling ranking's top kHotspotSiblingTopK, the files whose
+// score position falls outside [pageBegin, pageEnd), as <s by="churn|loc" r= hr= p= churn= fn_loc=/>. Rows on the page
+// already carry churn_rk=/loc_rk=, so the page plus these elements IS each sibling's head, whatever the page shows.
+inline void emitHotspotSiblingHeads( const HotspotSiblings& sib, std::size_t pageBegin, std::size_t pageEnd,
+                                     const std::function<std::string( std::uint32_t )>& pathOf )
+{
+    const auto emitHead = [ & ]( const char* by, const std::vector<std::uint32_t>& head, const std::vector<std::uint32_t>& rank )
+    {
+        const std::size_t k = std::min( kHotspotSiblingTopK, head.size() );
+        for( std::size_t j = 0; j < k; ++j )
+        {
+            const std::uint32_t position = head[j];
+            if( position >= pageBegin && position < pageEnd )
+            {
+                continue;
+            }
+            const std::uint32_t f = sib.order[ position ];
+            rw::emitTo( stdout, "<s by=\"{}\" r=\"{}\" hr=\"{}\" p=\"{}\" churn=\"{}\" fn_loc=\"{}\"/>", by, rank[ position ], position + 1, pathOf( f ),
+                        sib.churn[f], sib.fnLoc[f] );
+        }
+    };
+    emitHead( "churn", sib.topChurn, sib.rankChurn );
+    emitHead( "loc", sib.topLoc, sib.rankLoc );
 }
 
 // §A9.3 — the two --cochange legends, hoisted out of runMaintenanceViews. They state the SAME predicate
@@ -1671,24 +1882,11 @@ std::optional<int> runMaintenanceViews( const MainDispatch& d )
         // says how many were left out (extent_suspect_syms=), ccx= becomes a FLOOR of the file's true sum, and a
         // file with nothing trustworthy left is counted in unranked_extent_suspect= so the partition still adds
         // up to files=. The flagged rows themselves stay visible on every other surface, marked.
-        std::vector<std::uint64_t> ccxSum( ing.files.size(), 0 );
-        std::vector<std::uint32_t> worstCcx( ing.files.size(), 0 );
-        std::vector<NodeId>        worstSym( ing.files.size(), kNoNode );
-        std::vector<std::uint32_t> suspectSyms( ing.files.size(), 0 );
-        for( const Symbol& s : ing.symbols )
-        {
-            if( s.kind != SymKind::Function && s.kind != SymKind::Method )
-            {
-                continue;
-            }
-            if( s.extentSuspect != 0 )
-            {
-                ++suspectSyms[ s.fileId ];
-                continue;
-            }
-            ccxSum[ s.fileId ] += s.ccx;
-            if( s.ccx > worstCcx[ s.fileId ] ) { worstCcx[ s.fileId ] = s.ccx;  worstSym[ s.fileId ] = s.id; }
-        }
+        const HotspotFileFacts            facts       = hotspotFileFactsOf( ing );   // ccx=, fn_loc=, over_bar=, top= and the extent exclusions
+        const std::vector<std::uint64_t>& ccxSum      = facts.ccxSum;
+        const std::vector<std::uint32_t>& worstCcx    = facts.worstCcx;
+        const std::vector<NodeId>&        worstSym    = facts.worstSym;
+        const std::vector<std::uint32_t>& suspectSyms = facts.suspectSyms;
 
         // ── ranked= NEEDS A DENOMINATOR, and the two ways a file misses the ranking are not the same ──────
         // A hotspot needs both factors nonzero, so a file with no churn and a file with no functions are
@@ -1749,6 +1947,17 @@ std::optional<int> runMaintenanceViews( const MainDispatch& d )
                      "and one whose path the git-to-index join never bound (a rename, an exclusion, or a spelling the "
                      "join could not match), which scores zero for a reason that is not about the file. Treat it as an "
                      "upper bound on quietness, not a measure of it. "
+                     "SIBLING RANKINGS: score= is one way to order these files, not the only one, and whether complexity adds anything to "
+                     "size and churn is an open question, so every answer also ranks the same ranked= files by churn alone and by size alone. "
+                     "fn_loc= is that size: the physical lines of the functions and methods ccx= sums over. churn_rk=/loc_rk= are the row's "
+                     "rank (1 = most; ties share the best rank) by churn= alone and by fn_loc= alone. churn_rho=/loc_rho= on the root are "
+                     "Spearman's rank correlation between score= and each sibling over all ranked= files (1.00 = the same order; absent "
+                     "with fewer than 3 ranked files or a constant measure); a rho near 1 says score= mostly restates that sibling. "
+                     "An s element (by=churn or by=loc, with r= hr= p= churn= fn_loc=) lists a file in that sibling's top 10 that this page "
+                     "does not show: r= its sibling rank, hr= its score rank, so the page plus the s elements is each sibling's whole top 10. "
+                     "top_ccx= is the file's largest single-function cognitive complexity (its cognitive max), and over_bar=K counts the "
+                     "functions at or over ccx_bar= (a fixed, absolute bar, the one the quality-delta verb judges against; absent = none). "
+                     "Read complexity here as CHANGE RISK, not as how understandable the code is. "
                      "raise the default cap with limit=N (offset=M pages; a cut listing carries total=/has_more=/next_offset= so a paging loop can continue from it) -->{}{}",
                      windowLabelInComment.c_str(), extentSuspectTerm, rw::kAtStampLegend, rw::rootRelPathsLegend( mvSingleRoot )  );   // sweep: at= was undefined on this screen
         // 0.6.6 command sweep: on a depth-1 clone every churn= is 1 and score= is complexity alone, under a window label
@@ -1781,8 +1990,10 @@ std::optional<int> runMaintenanceViews( const MainDispatch& d )
         {
             constexpr const char* kHotspotsExtentSuspectLegend =
                 "<!-- extent_suspect_syms=K on a row = K of the file's functions failed an extent/scope containment check (the map,"
-                " the bundles and the skipped verb mark each one, reasons and all) and are LEFT OUT of that row's ccx=, score= and top=,"
-                " so its ccx= is a FLOOR of the file's true sum rather than a total. unranked_extent_suspect= counts files with commits"
+                " the bundles and the skipped verb mark each one, reasons and all) and are LEFT OUT of that row's ccx=, score=, top=,"
+                " top_ccx=, fn_loc= and over_bar=, so its ccx=, fn_loc= and over_bar= are FLOORS of the file's true values rather than"
+                " totals (top_ccx= a floor of its max), and an absent over_bar= on such a row means none among the trusted functions,"
+                " not none in the file. unranked_extent_suspect= counts files with commits"
                 " whose every scorable function was left out that way (or whose trusted remainder scores 0), so ranked= +"
                 " unranked_no_churn= + unranked_no_complexity= + unranked_extent_suspect= = files= exactly. Absent = nothing excluded. -->";
             rw::emitRaw( stdout, kHotspotsExtentSuspectLegend );
@@ -1790,8 +2001,10 @@ std::optional<int> runMaintenanceViews( const MainDispatch& d )
         const std::string unrankedSuspectAttr = unrankedExtentSuspect > 0
                                               ? " unranked_extent_suspect=\"" + std::to_string( unrankedExtentSuspect ) + "\""
                                               : std::string();
-        rw::emitTo( stdout, "<hotspots window=\"{}\" files=\"{}\" ranked=\"{}\" unranked_no_churn=\"{}\" unranked_no_complexity=\"{}\"{}{}{}{}{}>",
+        const HotspotSiblings sib = hotspotSiblingsOf( order, churn, facts.fnLoc, ccxSum );   // R14/Q1: the churn-only and size-only rankings
+        rw::emitTo( stdout, "<hotspots window=\"{}\" files=\"{}\" ranked=\"{}\" unranked_no_churn=\"{}\" unranked_no_complexity=\"{}\"{}{}{}{}{}{}>",
                      windowLabel.c_str(), ing.files.size(), order.size(), unrankedNoChurn, unrankedNoComplexity, unrankedSuspectAttr,
+                     hotspotSiblingRootAttrs( sib ),
                      pageDisclosure( pab, sizeof( pab ), pw.end - pw.begin, order.size(), pw.end,
                                      cfg.pageLimit, cfg.pageOffset, true ),
                      mvRootAttr.c_str(),                    // R-E fix: root= before at= — at= stays LAST (r26)
@@ -1811,10 +2024,13 @@ std::optional<int> runMaintenanceViews( const MainDispatch& d )
             const std::string_view  rp    = mvSingleRoot ? rw::sarif::rootRelativeUri( ing.files[f], mvRootPrefix ) : std::string_view( ing.files[f] );
             // extent honesty: extent_suspect_syms= — the functions left out of this row's ccx=/score=/top= (absent at 0)
             const std::string suspectAttr = suspectSyms[f] > 0 ? " extent_suspect_syms=\"" + std::to_string( suspectSyms[f] ) + "\"" : std::string();
-            rw::emitTo( stdout, "<f p=\"{}\" churn=\"{}\" ccx=\"{}\" score=\"{}\" top=\"{}\" top_ccx=\"{}\" top_l=\"{}\"{}/>",
+            rw::emitTo( stdout, "<f p=\"{}\" churn=\"{}\" ccx=\"{}\" score=\"{}\" top=\"{}\" top_ccx=\"{}\" top_l=\"{}\"{}{}/>",
                          ex( rp ).c_str(), churn[f], (unsigned long long)ccxSum[f],
-                         (unsigned long long)score( f ), ex( worst.name ).c_str(), worstCcx[f], worst.line, suspectAttr );
+                         (unsigned long long)score( f ), ex( worst.name ).c_str(), worstCcx[f], worst.line,
+                         hotspotSiblingRowAttrs( sib, i, facts.fnLoc[f], facts.overBar[f] ), suspectAttr );
         }
+        emitHotspotSiblingHeads( sib, pw.begin, pw.end, [ & ]( std::uint32_t f )
+                                 { return ex( mvSingleRoot ? rw::sarif::rootRelativeUri( ing.files[f], mvRootPrefix ) : std::string_view( ing.files[f] ) ); } );
         rw::emitTo( stdout, "</hotspots>" );
         return 0;
     }
@@ -2373,7 +2589,10 @@ constexpr const char* kMacroBlankedSkippedLegend =
     " and degraded-parse on such a row describe the ADOPTED parse: a row without degraded-parse parsed clean once blanked."
     " A blanked invocation stays a use of the macro name for the uses verb (role=type, as the unrepaired parse recorded"
     " it) but is no call edge, and identifiers inside its parentheses are not recorded. macro_blanked_files= on the root"
-    " counts such rows. Nothing is dropped. -->";
+    " counts such rows. Nothing is dropped. In a Metal source (a .metal file, or a .h whose own bytes name Metal:"
+    " [[kernel]], [[buffer(n)]], metal_stdlib or using namespace metal) macro_blanked= also counts the Metal spans masked for that same re-parse: a kernel, vertex or fragment"
+    " stage qualifier, a device, constant, threadgroup or thread address space, the attributes between template and an"
+    " explicit instantiation, and a specifier, pragma or loop macro; every identifier beside them is still recorded. -->";
 
 // RUST PRECISE-CAPTURE RE-PARSE (src/rustusebounds.h, gate test/macroreparsecheck.sh section R) — the reading of
 // why=use-bounds-blanked, use_bounds_blanked= and use_bounds_blanked_files=, written only into a report that carries them.
@@ -2541,16 +2760,7 @@ std::string healthWhyList( const SkipHealthFinding& hr )
                                                                          { hr.extentSuspectSyms > 0, "extent-suspect" },
                                                                          { hr.macroBlanked > 0, "macro-blanked" },
                                                                          { hr.useBoundsBlanked > 0, "use-bounds-blanked" } } };
-    std::string why;
-    for( const auto& [ isFired, token ] : reasons )
-    {
-        if( isFired )
-        {
-            why += why.empty() ? "" : ",";
-            why += token;
-        }
-    }
-    return why;
+    return rw::firedList( reasons );
 }
 
 // The root's absent-at-zero health counts, in their fixed order: extent_suspect_files= (h rows carrying

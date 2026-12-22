@@ -35,6 +35,7 @@
 #include "forbodiesform.h" // rw::bodyptr::kBodiesInline / kBodiesPointer — --bodies='s closed set (NB1)
 #include "infra/os.h"   // rw::os::normalize_path_arg — path-valued arguments take the program's path spelling at intake
 #include "infra/sizeparse.h"
+#include "fortaskinput.h" // rw::taskinput::resolve — --for=@FILE / --for=- read the task whole
 #include "rootguard.h"  // rw::noProjectRootReason — #350 layer 1: a run with no root, from a home/system directory
 
 namespace rw
@@ -234,12 +235,15 @@ struct Config
     std::vector<std::string> expand;                       // --expand=NAME,...: emit full def bodies for these symbols; NAME:START-END slices to 1-based lines START..END of the def (octocode partial-fetch)
     std::vector<std::string> outline;                      // --outline=NAME,...: control-flow skeletons (L3 scoped snippet)
     std::string_view forTask;                              // --for=TASK: the task lens — ranked signatures inventory + metrics, framed for reuse
+    std::string_view givenSpec;                            // --given=SYM[,SYM] (with --for): confirmed sites lead; their co-edit rows follow (forgiven.h)
     bool             anchor = false;                       // --anchor (with --for, EXPERIMENTAL): seed PPR personalization from the lexical anchors and blend graph expansion into the lens rank (LARGER-style; graph.h anchoredLexicalRank)
     bool             noVerbRoute = false;                  // RT1 --no-verb-route (with --for): never answer a --for question with the verb it names (verbs_forroute.h); the routed answer's next= spells it
     bool             noRoute = false;                      // --no-route (with --for/--query): force plain subtoken+body BM25 (the pre-default-routing behavior). Routing is the DEFAULT: a deterministic confidence-gated query-shape classifier picks name-exact vs subtoken+body and prints which/why in the header (lexical.h chooseForRanker). --route is still accepted (now a no-op: routing is already on). Routing also carries the QUERY-SHAPE document demotion: when the task text parses as a stack trace / sanitizer report / compiler diagnostic, or as a pasted issue-template form, the document tier scores down (repo meta-docs — issue templates, CONTRIBUTING, changelogs — twice as hard) and route= says so; --no-route has no route= to disclose it in, so it does not demote either. Routing also orders doc-mention surfacing (filter.h docNoiseSymbolMultipliers): change logs and translated duplicates of a default-language doc are lifted last and to x0.35 of the usual height (BM25 untouched), unless the task asks about changes or translations or names the file.
     bool             adaptive = false;                      // --adaptive (with --for/--query): cut the returned set at the largest relative score gap (Adaptive-k) with a floor (~5) + the existing top-k ceiling, so a sharp query returns few and a flat/broad one hits the ceiling; prints the cut in the header
     bool             noMentionBoost = false;                // --no-mention-boost (with --for): disable the B8 query-mention anchor — by default, files / dotted modules literally NAMED in the task text have their SCORE lifted to within 5% of the top score (the measured #1 competitor-win bucket; bench/headtohead) — a score promise, not a rank one: on a flat/tied head the anchored hit can still land several ranks below #1; a directly named symbol (Scope.symbol, ns::fn, a verbatim identifier — mention.h NAMED IDENTIFIERS) takes the same first slot. Inert when the text names nothing indexed (byte-identical). Env RIPWIRE_NO_MENTION=1 disables everywhere (incl. the MCP `for` verb).
     bool             cochangeBoost = false;                 // --cochange-boost (with --for): OPT-IN, EXPERIMENTAL (the --anchor precedent) — the B3 co-change prior: files that historically change WITH the top-ranked files (git co-change, last 500 commits, support >= 3) get a small bounded score boost into the lower bundle; the top seeds can never be displaced. Honest numbers (B3 held-out record): train multi-file strict@10 +6.4pp but held-out +0.0pp (n=55) at warm p50 +19% — did NOT confirm on the Python LocBench corpus; default stays OFF pending a large-C++-corpus history eval. Env RIPWIRE_COCHANGE=1 enables everywhere (incl. the MCP `for` verb, which has no per-call flags).
+    std::string_view explainRankSpec;                       // --explain-rank=all: list every scored row, not the head and the rows that crossed it
+    bool             explainRank = false;                   // --explain-rank (with --for/--pack-task): append the learned stage-2 pass's read-back — each row it scored with its exact score, its place before and after, and its top-3 feature credits (forstage2learn.h stage2ExplainXml); without it every answer is byte-identical
     bool             noDocMention = false;                  // --no-doc-mention (with --for): disable the doc-mention surfacing — by default, a doc that names one of the task's top-resolved symbols in a `backtick` (the g.mentions edges `--mentions=SYM` already exposes) is lifted into the bundle, strictly below that symbol's own score. Inert when nothing resolved has a mentioning doc (byte-identical). Route-agnostic (applies under --no-route too). Env RIPWIRE_NO_DOC_MENTION=1 disables everywhere (incl. the MCP `for`/`pack_task` verbs).
     bool             signaturesOnly = false;                // --signatures-only (with --for): opt OUT of the T3 terminal-by-default bundle — no auto <bodies> section, no bundle="auto" disclosure; restores the pre-T3 signatures-only lens byte-identically. Contradicts --detail=N (the explicit body knob), refused together. Pre-registered: docs/EVALS.md §4, T3 round.
     bool             autoBodies = false;                    // --auto-bodies (with --for): opt OUT of COMPACT conceptual serving — restore the rank-first auto <bodies> walk on the subtoken+body route, which by default serves the ranked map plus a <hops> one-hop edge section and no body CDATA. A permanent posture flag, not a transition aid. Inert on the name-exact route (the allowance is already on there). Contradicts --signatures-only (no bodies at all) and --detail=N (the explicit body knob), refused with either. Pre-registered: docs/EVALS.md, the T3 route-narrowing round.
@@ -653,7 +657,11 @@ inline bool needsValueUses( const Config& cfg ) noexcept
     return !cfg.usesSym.empty() || cfg.metrics || !cfg.forTask.empty() || !cfg.exemplar.empty()
            || cfg.contextRatio || cfg.nonlocalState || cfg.qualityPanel
            || !cfg.verifyClaim.empty()          // uses()/unused() claims count read/write use-sites
-           || cfg.evalRetrieval || !cfg.evalMined.empty() || !cfg.evalSkills.empty();
+           || cfg.evalRetrieval || !cfg.evalMined.empty() || !cfg.evalSkills.empty()
+           // LIKELY TO CHANGE TOO: --situ/--edit-check --task rank with the --for ranking, body words included (forgiven.h)
+           || ( !cfg.laneTask.empty() && ( cfg.situ || !cfg.situFiles.empty() || !cfg.editCheckSym.empty() ) )
+           // GIVEN: --pack-task --given reranks with --for's body-word term (a lean index scores it 0), as --for --given does
+           || ( cfg.packTaskFlag && !cfg.givenSpec.empty() );
 }
 
 inline bool startsWith( std::string_view s, std::string_view p ) noexcept
@@ -812,7 +820,11 @@ inline constexpr char kHelpHead[] =
         "ripwire — the \"ripgrep of AI context\": parse a codebase, rank symbols by Personalized PageRank,\n"
         "stream a deterministic minified XML map to stdout. Zero runtime deps. Languages: C++, C, ObjC/ObjC++,\n"
         "Metal (MSL, .metal — C++ grammar), CUDA (.cu/.cuh — tree-sitter-cuda, <<<>>> launches are call edges),\n"
-        "Python, TypeScript (.ts/.tsx/.mts/.cts; .astro frontmatter), JavaScript, Java, Ruby, PHP (.php/.phtml), Lua, Elixir (.ex/.exs), Dart (.dart), Kotlin (.kt), Clojure (.clj/.cljs/.cljc/.bb), Smali (.smali), Zig (.zig), Bash, Go, Rust, Swift, C#,\n"
+        "Python, TypeScript (.ts/.tsx/.mts/.cts; .astro frontmatter), JavaScript, Java, Ruby, PHP (.php/.phtml), Lua, Elixir (.ex/.exs), Dart (.dart), Kotlin (.kt), Clojure (.clj/.cljs/.cljc/.bb), Smali (.smali), Zig (.zig), "
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+        "SystemVerilog/Verilog (.sv/.svh/.v/.vh — optional grammar, compiled in), "
+#endif
+        "Bash, Go, Rust, Swift, C#,\n"
         "GDScript (.gd — Godot; .tscn/.tres/.gdshader are NOT indexed);\n"
         "JSON, TOML, YAML (config keys); Protocol Buffers (.proto — message/enum/oneof/service/rpc/enum value definitions, no call edges);\n"
         "Markdown (.md/.markdown — headings are section symbols with spans).\n\n"
@@ -931,7 +943,11 @@ inline constexpr char kHelpHead[] =
         "                               what it prints without the flag. Built for prompt hooks with a hard timeout.\n"
         "                               Native Windows has no fork: there the run is synchronous and N is not enforced.\n"
         "    --for=TASK                 the task lens: say what you are doing, get the signatures and bodies to read first\n"
-        "                               the task lens: ranked signatures + metrics framed for reuse. STOPS WHEN COMPLETE: the\n"
+        // fn074 two-step (2026-12-17): ranks 2-10 improve only from a site the agent confirmed (forgiven.h); the flag
+        // table lists --given under "Shaped by", which names it but not WHEN — this sentence is the when.
+        "                               the task lens: ranked signatures + metrics framed for reuse. NEXT STEP: once you confirm\n"
+        "                               a row is a site of the change, the same call with --given=SYM leads with it and reranks\n"
+        "                               the rows after it around it. STOPS WHEN COMPLETE: the\n"
         "                               ranked head (<sigs total=>: the relevance floor within the top 40, or --pack-top-n) is\n"
         "                               the answer and every row of it ships. A ~7.5KB payload TARGET shortens row text toward\n"
         "                               it (tail signatures and doc excerpts first; <sigs shown=S total=T capped=\"1\"> with S=T\n"
@@ -947,6 +963,16 @@ inline constexpr char kHelpHead[] =
         "                               token ladder does not charge). An explicit\n"
         "                               --token-budget=N sheds this answer to a soft target after its posture is chosen\n"
         "                               (exit 0; see --token-budget above) and the header reports the delivered est_tokens.\n"
+        "                               THE FIRST LINE IS THE TITLE: a task's first newline ends its title. Every ranker reads\n"
+        "                               that newline as a space (with stage 2 off, TITLE\\nBODY ranks exactly as \"TITLE BODY\");\n"
+        "                               the learned stage 2 also weighs the rows whose name, scope, file and directory words the\n"
+        "                               title spells, so with it on the title can move rows. A task with no newline is its own title.\n"
+        "                               TASK FROM A FILE: --for=@FILE reads the task from FILE and --for=- from stdin, whole (trailing\n"
+        "                               newlines dropped, as \"$(cat FILE)\" drops them), so an issue passes verbatim with no shell\n"
+        "                               quoting. A value that begins with @ and holds no whitespace names a file; any other is the task.\n"
+        "                               --for=@@TEXT is the literal task @TEXT. A task read from FILE echoes as @FILE on task= and on\n"
+        "                               every --for= follow-up; a task that reads as a file name echoes as @@TEXT. An unreadable or\n"
+        "                               empty FILE, a failed stdin read, or --for=- beside another stdin reader, exits 1 and says why.\n"
         "                               TERMINAL BY DEFAULT: after the signatures, the top-ranked symbols' FULL bodies ride\n"
         "                               inline (CDATA + callee signatures, the --expand shape) under a fixed extra body allowance —\n"
         "                               whole-body-or-not-at-all, rank-first, capped at the --pack-task candidate cap (6). The <ctx>\n"
@@ -1042,6 +1068,9 @@ inline constexpr char kHelpHead[] =
         "                               walk on the subtoken+body route (bundle=\"auto\", up to 6 full bodies) instead of the\n"
         "                               <hops> edge section. Inert on the name-exact route, where the allowance already runs.\n"
         "                               Contradicts --signatures-only and --detail=N (refused with either)\n"
+        "    --given=SYM[,SYM]          (with --for) you already know a site of the change: it leads the rows, and the function rows of\n"
+        "                               the top files that change WITH it follow (body words, call edges, same class, line distance)\n"
+        "                               With --pack-task the bundle ranks the same way and serves its one body for the best other row.\n"
         "    --no-route                 (with --for) skip the query-shape router and always rank by subtoken+body BM25\n"
         "                               (with --for/--query) force plain subtoken+body BM25. Routing is now the DEFAULT: a deterministic,\n"
         "                               confidence-gated query-shape router picks name-exact BM25 when the query NAMES a symbol (identifier\n"
@@ -1088,6 +1117,16 @@ inline constexpr char kHelpHead[] =
         "                               (with --for/--query) cut the result at the relevance CLIFF — the largest relative score gap\n"
         "                               (Adaptive-k), floor 5, ceiling = the existing top-k; a sharp query returns few, a flat/broad one\n"
         "                               hits the ceiling. Prints [adaptive: kept K of N ...] in the header. Without it, output is unchanged.\n"
+        "    --explain-rank[=all]       (with --for/--pack-task) say why each row the learned stage-2 pass scored sits where it is\n"
+        "                               (with --for/--pack-task; MCP for/explore/pack_task take explain_rank=\"head\"|\"all\")\n"
+        "                               append a <stage2_explain> block before </ctx>: per row its learned score (exact), its place\n"
+        "                               before and after the pass, and the three features that moved it most with their values\n"
+        "                               (path-based attribution: approximate per feature; start + base + credits = the score).\n"
+        "                               Bare: the head after the pass and every row that entered or left it; rows= counts every\n"
+        "                               scored row, listed= those shown, why= names the cut. =all lists every scored row.\n"
+        "                               ran=\"0\" why= when no learned pass ran (RIPWIRE_STAGE2=0, a task under 200 characters,\n"
+        "                               --no-route, the hand blend, a --for routed to a verb). Outside est_tokens. Without it the\n"
+        "                               answer is byte-identical.\n"
         "    --no-mention-boost         (with --for) stop lifting what the task text names: a path, module, Type.method or identifier\n"
         "                               (with --for) disable the query-mention anchor. By DEFAULT, a file or dotted module\n"
         "                               literally NAMED in the task text (a path, `pkg.module` — even inside a URL) has its\n"
@@ -1228,12 +1267,15 @@ inline constexpr char kHelpHead[] =
         "                               (never a silent pin); write = assignment/compound/++ (address-of and by-reference passing are NOT claimed). A bare\n"
         "                               field name shared by several owners REFUSES with the Owner.field spellings; C/C++/Python fields only, others refuse\n"
         "    --graph-query=EXPR         query the call graph directly: pick a node set, filter it, walk it, combine the results\n"
-        "                               composable node-set query over the call graph: sources name(\"X\")/all; filters kind|cx|ccx|fanin|file|layer;\n"
+        "                               composable node-set query over the call graph: sources name(\"X\")/all; filters kind|cx|ccx|fanin|file|layer|doc;\n"
         "                               bounded closure callers|callees(SET[,depth]); joins and|or|not.  e.g. and(callers(name(\"foo\"),2),kind(all,fn));\n"
         "                               cx(SET,N) keeps cyclomatic complexity >= N; ccx(SET,N) keeps cognitive complexity >= N (nesting-weighted,\n"
         "                               SonarSource-style; 0 on a non-function), e.g. ccx(kind(all,fn),15) for the functions over Sonar's bar;\n"
         "                               a row carries the metric a filter tested: in= (callers) for fanin(); on a fn/method, cx= and ccx=;\n"
         "                               file() regex example: file(\"src/.*\\\\.cpp\") (or in bash, use single quotes: file('src/.*\\.cpp'))\n"
+        "                               doc(SET,\"RE\") keeps nodes whose doc comment (read past #[..] and @decorator lines) or docstring\n"
+        "                               matches RE, case ignored, to search a library by purpose: doc(kind(all,cls),\"title bar|navigation\");\n"
+        "                               RE is matched against the whole comment and the whole docstring, never a cut prefix\n"
         "                               layer(SET,NAME) keeps the architecture layer NAME (game|infra|render|math|audio|ai|test) — the SAME\n"
         "                               built-in directory-name taxonomy the map prints as layer= on a file node, so the two cannot disagree.\n"
         "                               It does NOT read a --arch=FILE rules file: --arch is a verb and outranks --graph-query, so the two never\n"
@@ -1368,6 +1410,7 @@ inline constexpr char kHelpHead[] =
         "                               edited within the next 3 commits in 56% / 32% of alarms, against a 1-2% chance baseline\n"
         "                               A FILES item that resolves to no indexed file is named in an `unused:` block (reason=not_indexed|\n"
         "                               not_found, near=) and the report covers the rest, exit 0; only a list with NO usable item refuses (exit 1)\n"
+        "                               --task=GOAL adds [4] likely to change too: the functions --for ranks for GOAL around the edited ones.\n"
         "    --handoff                  brief the next session — verified disk truth first, labelled guesses second\n"
         "                               continuation packet for the NEXT session: <verified> disk truth (branch/sha, changed files+symbols,\n"
         "                               blast radius, tests-to-run) + <heuristic> labeled suggestions (co-change partners, committed notes,\n"
@@ -1617,6 +1660,11 @@ inline constexpr char kHelpHead[] =
         "                               selector from p=/top_l=/top=, not from top= alone — it no longer carries a :line suffix)\n"
         "                               A function whose extent failed a containment check is LEFT OUT of ccx=/score=/top= and\n"
         "                               counted: extent_suspect_syms= on its row, unranked_extent_suspect= for a file with none left\n"
+        "                               SIBLINGS: the same ranked files ordered by churn alone and by size alone (fn_loc=, the lines\n"
+        "                               of the functions ccx= sums): churn_rk=/loc_rk= per row, <s> rows for a sibling's top 10 off the\n"
+        "                               page, and churn_rho=/loc_rho= = Spearman's rho of score= with each (near 1: score= mostly\n"
+        "                               restates it). over_bar= counts functions at the fixed ccx_bar= (the quality-delta bar). Read\n"
+        "                               complexity as change risk. bench/hotspots/selfval.py scores all of them against later history\n"
         "    --clones                   token-normalized duplicate bodies\n"
         "                               which CAN span LANGUAGES: normalization keeps keywords and punctuation verbatim\n"
         "                               while erasing identifiers, numbers and strings, and the candidate pass filters on\n"
@@ -1917,7 +1965,7 @@ inline constexpr char kHelpHead[] =
         "                               — pair with --test-gate. Each kind is measured against the baseline (complexity/verbosity/nesting/params/dup/dead/api-surface + error-masking/short-horizon-churn/new-clone-of-reused-helper + placeholder + defect-shape + tangle + coupling at class/file/dir + super-linear, report-only + perf-shape, hints);\n"
         "                               every finding is classified by ORIGIN: a symbol that EXISTED at the baseline and got worse (preexisting-worse=\"N\", no attribute on the row) vs one that exists only\n"
         "                               because the code is NEW (new-symbol=\"N\", origin=\"new-symbol\" on the row). A small numeric delta is additionally sev=\"minor\". EXIT 2 ONLY on a major AND unacked row that is\n"
-        "                               preexisting-worse, defect-shape format-arity (any origin) or npos-wrap/unsigned-wrap (in a changed function), a new function at the ceiling or a tangled new one, or a coupling facet=\"new-cycle\" row unless every file the change put in the cycle is test code — the gating=\"N\" header count. New-symbol rows are still PRINTED (they are the debt you are adding — read them);\n"
+        "                               preexisting-worse, defect-shape format-arity (any origin) or npos-wrap/unsigned-wrap (in a changed function), a new function at the ceiling or a tangled new one — the gating=\"N\" header count. New-symbol rows are still PRINTED (they are the debt you are adding — read them);\n"
         "                               new-symbol rows never gate, except defect-shape format-arity/npos-wrap/unsigned-wrap, a new function at the ceiling (4x the bar: ccx 60 or 240 lines,\n"
         "                               not a moved body, not test code, ceiling= on the row) and a new one at tangle 6 or more (not moved, not test code); exit 0 means\n"
         "                               no unacked, in-scope row gated over the kinds the answer ran, not \"clean\": minor rows and the other new-symbol rows still print. Clone kinds classify by member set (new-symbol only if EVERY member is new); short-horizon-churn is preexisting\n"
@@ -1962,6 +2010,9 @@ inline constexpr char kHelpHead[] =
         "                               npos-wrap and unsigned-wrap is report-only and always sev=\"minor\"; format-arity gates on any origin, as\n"
         "                               its own clause above says; npos-wrap and unsigned-wrap gate in a changed function (one the change added or\n"
         "                               edited) and are sev=\"minor\" elsewhere: both wraps are defined, but -fsanitize=integer traps them.\n"
+        "                               ) and status-unread (a Bash test script's\n"
+        "                               capture x=$( cmd ) of a command under test whose exit status nothing reads, then an arm that needs the text - a grep -q,\n"
+        "                               a [ \"$x\" = LITERAL ], a case - so a crash after the expected line still passes).\n"
         "                               A site is new only when its text occurs more often than in the baseline: a moved one is not.\n"
         "                               api-surface = the public contract a change can break: a C/C++/Objective-C header (and CUDA .cuh), a Metal kernel/vertex/fragment\n"
         "                               function, a Python name with no leading _ (only __all__'s names when a module has one literal list), a TS/JS export (or CommonJS\n"
@@ -2036,7 +2087,7 @@ inline constexpr char kHelpHead[] =
         "                               change silently accepts the rest — how a ratchet turns into a rubber stamp. Prefer\n"
         "                               the facet: --ack-only=contract-change acks the deliberate arity changes WITHOUT the\n"
         "                               never-gating api-surface new-symbol rows; a defect-shape facet (format-arity,\n"
-        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, silent-cap, npos-wrap, npos-stored, unsigned-wrap) selects that shape alone:\n"
+        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, silent-cap, npos-wrap, npos-stored, unsigned-wrap, status-unread) selects that shape alone:\n"
         "                               a token that IS a facet name (one of those, contract-change, new-symbol) matches the facet exactly, never a\n"
         "                               kind or a canonical id that holds it (src/silent-cap.cpp); any other token is a substring. Matching nothing refuses (exit 1) rather\n"
         "                               than falling back to acking everything. Whatever you leave unacked stays visible.\n"
@@ -2097,6 +2148,7 @@ inline constexpr char kHelpHead[] =
         "                               on a payload that is unreadable, empty, oversize or NUL-bearing, on one whose splice raises\n"
         "                               the file's parse errors, on one that does not define SYM, and on a span the file's current\n"
         "                               bytes no longer fit. Single-root, and it previews a body REPLACEMENT only.\n"
+        "                               --task=GOAL adds <lk> rows: the functions --for ranks for GOAL around SYM (likely to change too).\n"
         "    --replace-symbol-body=TARGET   replace one whole definition atomically with the bytes from --edit-payload\n"
         "                               atomically replace one uniquely-resolved definition with the bytes from --edit-payload=FILE|-\n"
         "                               (ONE trailing newline on the payload folds into the newline already after the span — a heredoc\n"
@@ -2450,7 +2502,11 @@ inline constexpr char kHelpTail[] =
         "                               shell file whose header is a GENERATED/DO-NOT-EDIT banner is skipped (generated_skipped=N).\n"
         "                               Bash LIMITS: lexical order within one file, no flow — a name set only by eval, by\n"
         "                               printf -v \"$1\", in a function defined below the read, or in a sourced file still reads\n"
-        "                               as external (the write rows let a consumer that follows source join them). An\n"
+        "                               as external (the write rows let a consumer that follows source join them). One call\n"
+        "                               rule (#1015): a read inside a function is hidden when every call of that function in\n"
+        "                               the file (at top level, or through callers only called that way) follows one\n"
+        "                               top-level write still in effect; a name mentioned anywhere else (a trap, a string, an\n"
+        "                               assignment) keeps its reads. An\n"
         "                               expansion nested more than 32 deep in another's word is not read past that depth, and\n"
         "                               the root counts such files (nesting_cut=N). A file --flags cannot open or read to its\n"
         "                               end is counted as unreadable=N on the root, and one too big to read (over the crawl's\n"
@@ -2722,6 +2778,11 @@ inline constexpr char kHelpTail[] =
         "                               a section eventually but never past its own fair share. Each section truncates\n"
         "                               rank-adaptively and the header reports EVERY truncation (no silent caps). A tiny budget\n"
         "                               degrades to ranking-only WITH the truncation note. Refuses loudly without a task string.\n"
+        "                               FILE VIEW (on by default; RIPWIRE_PACK_FILE_VIEW=0 opts out): when 3 of the top 5 body\n"
+        "                               candidates sit in the key body's file, (2) becomes that FILE: verbatim when it fits, else\n"
+        "                               whole symbols (key body first, then relevance per token) as whole-line <b lines=> runs,\n"
+        "                               each elided stretch a <gap l= e=/>, never a partial line — <bodies file_view=\"1\"><fv conc=>.\n"
+        "                               Not with --json/--compress, nor when the key body does not fit or a --given site is in the file.\n"
         "    --partition=N              (with --pack-task, N=2..16) FAN OUT: one shared core plus N per-agent slices, not one bundle\n"
         "                               (with --pack-task, N=2..16) FAN-OUT form: instead of one bundle, emit ONE shared common core\n"
         "                               plus N per-agent slices, so N parallel agents stop re-deriving the same orientation. The\n"
@@ -2838,7 +2899,8 @@ inline constexpr char kHelpTail[] =
         "                               removed, else why=pruned-dir; --deps and --arch name the packages), degraded_parse=, minified_suspect=, extent_suspect_files= (files holding\n"
         "                               a definition whose extent/scope failed a containment check; the <h> row says\n"
         "                               why=extent-suspect with extent_suspect_syms=), macro_blanked_files= (files whose\n"
-        "                               symbols come from a re-parse with semicolon-less member macro invocations blanked;\n"
+        "                               symbols come from a re-parse with semicolon-less member macro invocations blanked,\n"
+        "                               or in a Metal source its stage/address-space qualifiers masked;\n"
         "                               the <h> row says why=macro-blanked with macro_blanked=), use_bounds_blanked_files= (Rust\n"
         "                               files re-parsed with precise-capturing use<..> bounds blanked; the <h> row says\n"
         "                               why=use-bounds-blanked with use_bounds_blanked=), unmeasured= (indexed files this run\n"
@@ -2866,7 +2928,10 @@ inline constexpr char kHelpTail[] =
         "                               why=\"local-dest\". Only a literal URL on the curl line proves a host: a\n"
         "                               $VAR destination is never resolved, so it stays CRITICAL; dest= names the\n"
         "                               hosts proved; owner= names the service a credential var names (still\n"
-        "                               CRITICAL).\n"
+        "                               CRITICAL). A standalone key=value assignment with a plain path value inside a\n"
+        "                               config-language fence (ini, toml, yaml, yml, json, cfg, conf, properties)\n"
+        "                               downgrades EXFILTRATE:ssh-aws-creds from CRITICAL to WARN\n"
+        "                               why=\"config-assignment\".\n"
         "    --scan-skills[=DIR]        scan a skills directory before installing — every text file, .md and .sh alike\n"
         "                               scan DIR (or .agents/skills/ + ${CLAUDE_CONFIG_DIR:-~/.claude}/skills/ + ${CODEX_HOME:-~/.codex}/skills/).\n"
         "                               EVERY text file, .md and .sh alike — a skill dir's executables are the\n"
@@ -3108,6 +3173,15 @@ inline constexpr char kHelpTail[] =
         "                               --uses / --impact, the route disclosed as the root's first child <route … next=>; files\n"
         "                               naming it only as text follow as <text_only> rows; warn=1 there carries the first --for\n"
         "                               page too. This flag is that next=: the ranked --for answer, unrouted.\n"
+        "    --explain-model[=stage2|ltr] print a learned table compiled into this binary: features, then every tree as if/else\n"
+        "                               The whole table as one XML document (schema ripwire.explain_model/v1; xmllint --format\n"
+        "                               indents it): sha= the digest of the table text it was generated from, the training note,\n"
+        "                               the leaf scale, the neighbourhood it scores and the switches that turn it off or swap it;\n"
+        "                               each feature with what it measures, how many nodes test it and its swing (how far it\n"
+        "                               moves scores; unused=1 when no node tests it); then every tree, a node as <if f= le=>\n"
+        "                               then <else>, a leaf as its value and its exact fixed-point integer. Bare: stage2, the\n"
+        "                               --for stage-2 table; =ltr the learned rerank before it. Answered wherever it stands;\n"
+        "                               nothing else runs.\n"
         "    --legend-dict[=core|KEY]   print the legend dictionary, or one TIER of it to hold with --legend-have=\n"
         "                               Bare: the whole dictionary the MCP server serves as ripwire://legend-dict/full, one\n"
         "                               definition per line, headed by its dictv= (FNV-1a 64 of the lines). =core: the 13\n"
@@ -3325,9 +3399,9 @@ inline constexpr char kHelpTail[] =
         "                               Binds 127.0.0.1 by default (bare PORT = loopback); one listener serves ONE\n"
         "                               workspace fixed at startup. A non-loopback host (e.g. 0.0.0.0:8080) REQUIRES\n"
         "                               --mcp-token and refuses to start without it. No TLS — reverse-proxy it.\n"
-        "    --mcp-token=T              require this bearer token on every HTTP request; mandatory for a non-loopback bind\n"
-        "                               shared bearer token gating every HTTP request (or set RIPWIRE_MCP_TOKEN);\n"
-        "                               a missing/wrong token gets a 401. Required for a non-loopback bind.\n"
+        "    --mcp-token=T              shared bearer token gating every HTTP request; a missing/wrong token gets a 401.\n"
+        "                               Required for a non-loopback bind. Prefer RIPWIRE_MCP_TOKEN: the argv form is\n"
+        "                               visible in the process list to other local users, and ripwire warns at startup.\n"
         "    --allow-remote-edits       permit the edit verbs over --listen; refused by default\n"
         "                               permit the edit verbs over --listen (refused by default: a remote file-writer\n"
         "                               is a different trust contract); forces the token requirement even on loopback\n"
@@ -3727,6 +3801,7 @@ inline constexpr BoolFlag kBoolFlags[] =
     { "--no-mention-boost",   &Config::noMentionBoost     },
     { "--cochange-boost",     &Config::cochangeBoost      },
     { "--no-doc-mention",     &Config::noDocMention       },
+    { "--explain-rank",       &Config::explainRank        },   // the learned stage-2 pass's per-row read-back (forstage2learn.h)
     { "--signatures-only",    &Config::signaturesOnly     },   // T3 opt-out: the pre-terminal signatures-only --for bundle
     { "--auto-bodies",        &Config::autoBodies         },   // compact-route opt-out: the rank-first body walk, back on the conceptual route
 
@@ -3785,7 +3860,7 @@ inline constexpr const char* kGrepDupMessage = "--grep given twice; did you mean
 inline constexpr ViewFlag kViewFlags[] =
 {
     // server + self-eval inputs
-    { "--mcp-token=",   &Config::mcpToken        , EmptyValue::Refuse, "a shared bearer token",                  "--mcp-token=$RIPWIRE_MCP_TOKEN" },
+    { "--mcp-token=",   &Config::mcpToken        , EmptyValue::Refuse, "a shared bearer token (prefer the RIPWIRE_MCP_TOKEN env var)", "--mcp-token=SECRET" },
     { "--mcp-tools=",   &Config::mcpTools        , EmptyValue::Refuse, "tool names and/or a profile (core, no-edit, full)", "--mcp-tools=core" },
     { "--agent=",      &Config::agent           , EmptyValue::Refuse, "codex",                                 "--agent=codex" },   // also accepts claude — see validateAgent
     { "--eval-mined=",  &Config::evalMined       , EmptyValue::Refuse, "a minedpair.jsonl file path",            "--eval-mined=bench/minedpair.jsonl" },
@@ -3797,6 +3872,7 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--defs=",        &Config::defsSpec        , EmptyValue::Refuse, "up to 16 symbol names, A[,B…]",          "--defs=parseArgs,rankGraph" },
     { "--page-bytes=",  &Config::pageBytesSpec   , EmptyValue::Refuse, "a page size in bytes, N or N:K (0 = the whole answer)", "--page-bytes=6000" },
     { "--rows=",        &Config::rowsSpec        , EmptyValue::Refuse, "lines or elements",                      "--rows=elements" },
+    { "--explain-rank=", &Config::explainRankSpec, EmptyValue::Refuse, "all (bare --explain-rank lists the head)", "--explain-rank=all", &Config::explainRank },
     { "--bodies=",      &Config::bodiesSpec      , EmptyValue::Refuse, "inline or pointer",                      "--bodies=pointer" },
     { "--answer-grade=", &Config::answerGradeSpec, EmptyValue::Refuse, "on or off",                              "--answer-grade=off" },
     { "--qsubject=",    &Config::qsubjectSpec    , EmptyValue::Refuse, "on, report or off",                      "--qsubject=off" },
@@ -3847,6 +3923,7 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--scan-skill=",  &Config::scanSkillFile   , EmptyValue::Refuse, "a skill file path (any file, not just .md)", "--scan-skill=skills/ripwire-orient/SKILL.md" },
     { "--batch=",       &Config::batchFile       , EmptyValue::Refuse, "a batch file path, or - for stdin",      "--batch=queries.txt" },
     { "--edit-check=",  &Config::editCheckSym    , EmptyValue::Refuse, "a symbol name (file:name disambiguates)", "--edit-check=parseArgs" },
+    { "--given=",       &Config::givenSpec       , EmptyValue::Refuse, "a symbol name, or a comma list (file:name disambiguates)", "--given=parseArgs" },
     { "--safe-delete=", &Config::safeDeleteSym   , EmptyValue::Refuse, "a symbol name (file:name disambiguates)", "--safe-delete=parseArgs" },
     { "--slice=",       &Config::sliceSpec       , EmptyValue::Refuse, "SYM (list its locals) or SYM:VAR (slice VAR; file:name:VAR disambiguates)", "--slice=parseArgs:argIndex" },
     { "--at=",          &Config::atSpec          , EmptyValue::Refuse, "FILE:LINE (a 1-based line) — the enclosing-definition chain there", "--at=src/main.cpp:120" },
@@ -4118,7 +4195,7 @@ inline constexpr IntFlag kIntFlags[] =
 //                              nowhere to keep)
 //   • a bare no-op / bare pair --route, --quality-ack (the =REASON form is a kViewFlags row)
 inline constexpr std::size_t kHandWrittenFlagArms = 28;   // +1 lane/ls1-legendseen (2026-11-18): --legend-seen=FILE (value arm taking a path, same shape as --legend-have=: read in main.cpp, never against a closed set here); +1 lane/legend-ref-cli (2026-11-16): --legend-have= (value arm taking a dictionary version, same shape as --mcp-legend= but open-valued: the value is checked against legenddict::dictionaryVersion() in main.cpp, not against a closed set here, because cli.h cannot include legenddict.h without shifting declaration order); +2 lane/lean-answers-068 (2026-10-07): --whereis-listing= and --mcp-legend= (closed-value arms, same shape as --grep-in=); +1 #350 (2026-09-28): --max-memory= (byte-size arm, same shape as --max-file-size=); +1: --color-by= (enum-value arm); +3 G3 (2026-08-15 harvest): --and=/--not=/--grep-scope= (repeatable-value arms, same shape as --exclude=); +1 R-H: --grep-in= (closed-value arm, same shape as --grep-scope=); +1 lane/flag-biggest-first (2026-09-23): --readability (deprecation-warning alias, same shape as --stable/--most-important-last/--no-auto-order) — its kBoolFlags row is renamed to --biggest-first (same Config::readability member), so the old spelling moves OUT of the table and becomes a hand-written arm, per the house rule that deprecation-warning aliases stay hand-written
-inline constexpr std::size_t kTotalFlagArms = 241;  // +1 lane/qd-superlinear-s1 (2026-11-29): --quality-off= (kViewFlags row) — the super-linear kind's kill switch, the kind or one language's table, also RIPWIRE_QUALITY_OFF; +2 #477 slice 1 (2026-11-28): --dump-graph (kBoolFlags row) and --role= (kViewFlags row) — the lossless file/import graph export for tool consumers, dumpgraph.h; +1 lane/exploratory-stop (2026-12-01): --exploratory-stop= (kViewFlags row) — on|off, EXPLORATORY-STOP, an impact answer's proven coverage (covered_d=, stop=), lookupstop.h; +1 lane/stop-page (2026-12-01): --lookup-stop= (kViewFlags row) — on|off, S4 STOP-PAGE, the stop page of an exact lookup answer, lookupstop.h; +1 lane/s3s6 (2026-11-30): --def-sigs= (kViewFlags row) — on|off, S6 SIG-ON-DEFS, the signature line on a --defs row and on the where-defined tiny page, defsigswitch.h; +1 lane/orient-skeleton (2026-12-01): --skeleton= (kViewFlags row) — on|off, a whole-repo orient question's page 1 as the directory skeleton, forskeleton.h; +1 lane/qsubject-core (2026-11-30): --qsubject= (kViewFlags row) — on|off, the report-only subject= on a --for answer's root, questionsubject.h; +1 lane/answer-grade (2026-11-29): --answer-grade= (kViewFlags row) — on|off, the report-only set= grade on a --for answer's callers and definitions blocks, answergrade.h; +1 lane/history-honesty (2026-11-26): --include-bots (kBoolFlags row) — the churn / co-change walks keep bot-authored commits, gitmine.h WHOSE HISTORY; +1 lane/nb1-nobodies-flag (2026-11-21, owner ruling 162): --bodies= (kViewFlags row) — inline|pointer, the form of the bodies on a --for answer's first page, forbodyptr.h; +1 lane/fmt2-rowlines (2026-11-21, owner ruling 153): --rows= (kViewFlags row) — lines|elements, the form of a --for answer's <sigs>/<tail> rows, forrowlines.h; +1 task E (2026-10-25, #440): --lsp-langmap= (kViewFlags row) — the --lsp client languageId→tag alias map file, config not recompile; +1 lane/ls1-legendseen (2026-11-18): --legend-seen= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/rt1-route (2026-11-18): --no-verb-route (kBoolFlags row) — the --for answer, never routed to the verb the question names (verbs_forroute.h); +1 lane/af1-answerfirst (2026-11-18): --page-bytes= (kViewFlags row) — the page size (and page) of the answer-first --for answer, forpages.h; +1 lane/legend-ref-cli (2026-11-16): --legend-have= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/route-hook-cold (2026-11-10, issue #594): --deadline-ms= (kIntFlags row) — --help-task answers in time or abstains while a detached child warms the index; +1 lane/defs-lookup (2026-10-27): --defs= (kViewFlags row) — the definitions each name binds (defslookup.h); +1 lane/qd-memory-degrade (2026-10-14): --quality-kinds= (kViewFlags row) — run only the named quality kinds of the range form (the replay a degraded answer names); +1 lane/whereis-lean (2026-10-10, review C1): --whereis-full-text (kBoolFlags row) — the same --whereis page with every t= line whole, the <t_cut next=> replay; +1 lane/lean-trio (2026-10-10): --show-stale (kBoolFlags row) — prints the stale-ack rows a regression-free --quality-delta collapses; +1 lane/map-inventory-d7 (2026-10-08): --no-inventory (kBoolFlags row) — the default map without its <inv> tier; +1 knob-honesty-068 (2026-10-07): --lint-max-per-rule= (kIntFlags row) — the per-rule lint budget a floored answer's findings_next= names; +2 lane/lean-answers-068 (2026-10-07): --whereis-listing= and --mcp-legend= (hand-written closed-value arms, see kHandWrittenFlagArms); +1 lane/mcp-tool-profile-065 (2026-09-26): --mcp-tools= (kViewFlags row) — list only a subset of the MCP tools (names and/or the core/full profiles); +1 #350 (2026-09-28): --max-memory= (hand-written byte-size arm, see kHandWrittenFlagArms); +1 lane/flag-biggest-first (2026-09-23): --readability renamed to --biggest-first, kept working as a hand-written deprecated alias (see kHandWrittenFlagArms); +1 lane/r1-for-sections-stub (2026-09-19, L2/B1): --sections= (kViewFlags row) — the closed-set opt-in that restores the <lego>/<compose> sections --for collapses to a counted stub by default; +1 --lsp (kBoolFlags row, 2026-09-15): the navigation LSP server stdio entry point — Phase 1 PoC, docs/LSP.md; +1 lane/recent-scope (2026-09-12, C1-b): --in= (kViewFlags row) — the directory-scoped <recent scope=> block of --rank-by=churn-decay; +2 P4 (capture-audit 2026-09-04, lane L7): --zoom-levels= (kIntFlags row, the printed-levels ceiling) and --include-builtins (kBoolFlags row, the external-surface builtin opt-in); +1 P9 (capture-audit 2026-09-04, lane L8): --no-post-check (kBoolFlags row, the edit receipt's folded verification opt-out); +1 lane/ca-L2 (2026-09-04, H11): --allow-dirty (kBoolFlags row) — the explicit consent --quality-baseline needs before it pins a floor on a tree that differs from HEAD; +1 lane/n6-c (2026-09-03): --no-ignore (kBoolFlags row, the .gitignore-by-default escape hatch); +1 lane/af-scope (2026-08-29): --scope= (kViewFlags row, the quality-delta ownership partition); +1 --quality-delta= (kViewFlags, R-I ref-pair form); +1 --help-task= (kViewFlags); +2 VT-1: --run-trace= (kViewFlags) and --run-timeout= (kIntFlags); +1: --handoff (kBoolFlags row); +1 --readability (kBoolFlags row); +2 §CLIO: --cochange-groups (kBoolFlags), --cochange-recur= (kIntFlags); +1 --context-ratio (kBoolFlags row); +1 --nonlocal-state (kBoolFlags row); +2 --field-affinity (kBoolFlags) and --field-affinity= (kViewFlags); +1 --comment-coherence (kBoolFlags row); +2 --dmm (kBoolFlags) and --dmm= (kViewFlags); +2 --quality-panel (kBoolFlags) and --quality-panel= (kViewFlags); +1 --naming-consistency (kBoolFlags row); +1 --naming-locals (kBoolFlags row, local-variable-indexing plan Phase 2); +1 --skipped (kBoolFlags row, §P0.5d itemization); +1 --with-profile= (kViewFlags row, the --lint × #PROF_TSV heat join); +1 --color-by= (hand-written enum-value arm); +1 --sarif (kBoolFlags row, W1-SARIF: SARIF 2.1.0 export for --lint); +1 --signatures-only (kBoolFlags row, T3 terminal-by-default --for opt-out); +3 L7: --lint-catalog (kBoolFlags), --lint-select= and --lint-ignore= (kViewFlags); +3 G3 (2026-08-15 harvest): --and=/--not=/--grep-scope= (hand-written arms); +1 R-H: --grep-in= (hand-written arm); +1 R2: --pattern= (kViewFlags row, the code-shaped structural search); +1 lane/safe-delete (2026-08-21): --safe-delete= (kViewFlags row, the composed "can I delete this?" read); +1 lane/compact-conceptual (2026-08-22): --auto-bodies (kBoolFlags row, the compact-conceptual-serving opt-out); +5 CLI edit bridge (2026-08-27): --replace-symbol-body=/--insert-before-symbol=/--insert-after-symbol=/--edit-payload=/--edit-target-file= (kViewFlags rows); +1 --handles (kBoolFlags row, grep edit handles); +1 --legend= (kViewFlags row, compact schema dialect); +3 edit-plan: --edit-plan= (kViewFlags) and --dry-run/--apply (kBoolFlags rows); +1 --agent= (kViewFlags row, the --doctor Codex surface); +1 lane/paper-slice (2026-08-28): --slice= (kViewFlags row, the ARISE-motivated def-use slice); +1 lane/af-planlint (2026-08-29): --plan-lint= (kViewFlags row, the PLAN-format structure gate, P3.2); +2 lane/or-arise (2026-08-30): --slice-flow= (kViewFlags row) and --slice-depth= (kIntFlags row) — the ARISE rung-2 cross-statement data-flow slice; +1 lane/at-seed (2026-08-30): --at= (kViewFlags row) — the FILE:LINE enclosing-chain report, with the @FILE:LINE selector spelling resolved in graph.h (no flag arm of its own); +1 CARD-1 phase 2 (2026-08-31): --pin-census= (kViewFlags row) — the eval-only S6-C silent-pin census, written beside the map and never into it
+inline constexpr std::size_t kTotalFlagArms = 244;  // +1 fn074/for-given (2026-12-15): --given= (kViewFlags row) — the --for answer reranked around confirmed sites, forgiven.h; +1 explain-rank=all (2026-12-16): --explain-rank=all (kViewFlags row). +1 explain-rank (2026-12-16): --explain-rank (kBoolFlags row) — the learned stage-2 pass's per-row read-back. +1 lane/qd-superlinear-s1 (2026-11-29): --quality-off= (kViewFlags row) — the super-linear kind's kill switch, the kind or one language's table, also RIPWIRE_QUALITY_OFF; +2 #477 slice 1 (2026-11-28): --dump-graph (kBoolFlags row) and --role= (kViewFlags row) — the lossless file/import graph export for tool consumers, dumpgraph.h; +1 lane/exploratory-stop (2026-12-01): --exploratory-stop= (kViewFlags row) — on|off, EXPLORATORY-STOP, an impact answer's proven coverage (covered_d=, stop=), lookupstop.h; +1 lane/stop-page (2026-12-01): --lookup-stop= (kViewFlags row) — on|off, S4 STOP-PAGE, the stop page of an exact lookup answer, lookupstop.h; +1 lane/s3s6 (2026-11-30): --def-sigs= (kViewFlags row) — on|off, S6 SIG-ON-DEFS, the signature line on a --defs row and on the where-defined tiny page, defsigswitch.h; +1 lane/orient-skeleton (2026-12-01): --skeleton= (kViewFlags row) — on|off, a whole-repo orient question's page 1 as the directory skeleton, forskeleton.h; +1 lane/qsubject-core (2026-11-30): --qsubject= (kViewFlags row) — on|off, the report-only subject= on a --for answer's root, questionsubject.h; +1 lane/answer-grade (2026-11-29): --answer-grade= (kViewFlags row) — on|off, the report-only set= grade on a --for answer's callers and definitions blocks, answergrade.h; +1 lane/history-honesty (2026-11-26): --include-bots (kBoolFlags row) — the churn / co-change walks keep bot-authored commits, gitmine.h WHOSE HISTORY; +1 lane/nb1-nobodies-flag (2026-11-21, owner ruling 162): --bodies= (kViewFlags row) — inline|pointer, the form of the bodies on a --for answer's first page, forbodyptr.h; +1 lane/fmt2-rowlines (2026-11-21, owner ruling 153): --rows= (kViewFlags row) — lines|elements, the form of a --for answer's <sigs>/<tail> rows, forrowlines.h; +1 task E (2026-10-25, #440): --lsp-langmap= (kViewFlags row) — the --lsp client languageId→tag alias map file, config not recompile; +1 lane/ls1-legendseen (2026-11-18): --legend-seen= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/rt1-route (2026-11-18): --no-verb-route (kBoolFlags row) — the --for answer, never routed to the verb the question names (verbs_forroute.h); +1 lane/af1-answerfirst (2026-11-18): --page-bytes= (kViewFlags row) — the page size (and page) of the answer-first --for answer, forpages.h; +1 lane/legend-ref-cli (2026-11-16): --legend-have= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/route-hook-cold (2026-11-10, issue #594): --deadline-ms= (kIntFlags row) — --help-task answers in time or abstains while a detached child warms the index; +1 lane/defs-lookup (2026-10-27): --defs= (kViewFlags row) — the definitions each name binds (defslookup.h); +1 lane/qd-memory-degrade (2026-10-14): --quality-kinds= (kViewFlags row) — run only the named quality kinds of the range form (the replay a degraded answer names); +1 lane/whereis-lean (2026-10-10, review C1): --whereis-full-text (kBoolFlags row) — the same --whereis page with every t= line whole, the <t_cut next=> replay; +1 lane/lean-trio (2026-10-10): --show-stale (kBoolFlags row) — prints the stale-ack rows a regression-free --quality-delta collapses; +1 lane/map-inventory-d7 (2026-10-08): --no-inventory (kBoolFlags row) — the default map without its <inv> tier; +1 knob-honesty-068 (2026-10-07): --lint-max-per-rule= (kIntFlags row) — the per-rule lint budget a floored answer's findings_next= names; +2 lane/lean-answers-068 (2026-10-07): --whereis-listing= and --mcp-legend= (hand-written closed-value arms, see kHandWrittenFlagArms); +1 lane/mcp-tool-profile-065 (2026-09-26): --mcp-tools= (kViewFlags row) — list only a subset of the MCP tools (names and/or the core/full profiles); +1 #350 (2026-09-28): --max-memory= (hand-written byte-size arm, see kHandWrittenFlagArms); +1 lane/flag-biggest-first (2026-09-23): --readability renamed to --biggest-first, kept working as a hand-written deprecated alias (see kHandWrittenFlagArms); +1 lane/r1-for-sections-stub (2026-09-19, L2/B1): --sections= (kViewFlags row) — the closed-set opt-in that restores the <lego>/<compose> sections --for collapses to a counted stub by default; +1 --lsp (kBoolFlags row, 2026-09-15): the navigation LSP server stdio entry point — Phase 1 PoC, docs/LSP.md; +1 lane/recent-scope (2026-09-12, C1-b): --in= (kViewFlags row) — the directory-scoped <recent scope=> block of --rank-by=churn-decay; +2 P4 (capture-audit 2026-09-04, lane L7): --zoom-levels= (kIntFlags row, the printed-levels ceiling) and --include-builtins (kBoolFlags row, the external-surface builtin opt-in); +1 P9 (capture-audit 2026-09-04, lane L8): --no-post-check (kBoolFlags row, the edit receipt's folded verification opt-out); +1 lane/ca-L2 (2026-09-04, H11): --allow-dirty (kBoolFlags row) — the explicit consent --quality-baseline needs before it pins a floor on a tree that differs from HEAD; +1 lane/n6-c (2026-09-03): --no-ignore (kBoolFlags row, the .gitignore-by-default escape hatch); +1 lane/af-scope (2026-08-29): --scope= (kViewFlags row, the quality-delta ownership partition); +1 --quality-delta= (kViewFlags, R-I ref-pair form); +1 --help-task= (kViewFlags); +2 VT-1: --run-trace= (kViewFlags) and --run-timeout= (kIntFlags); +1: --handoff (kBoolFlags row); +1 --readability (kBoolFlags row); +2 §CLIO: --cochange-groups (kBoolFlags), --cochange-recur= (kIntFlags); +1 --context-ratio (kBoolFlags row); +1 --nonlocal-state (kBoolFlags row); +2 --field-affinity (kBoolFlags) and --field-affinity= (kViewFlags); +1 --comment-coherence (kBoolFlags row); +2 --dmm (kBoolFlags) and --dmm= (kViewFlags); +2 --quality-panel (kBoolFlags) and --quality-panel= (kViewFlags); +1 --naming-consistency (kBoolFlags row); +1 --naming-locals (kBoolFlags row, local-variable-indexing plan Phase 2); +1 --skipped (kBoolFlags row, §P0.5d itemization); +1 --with-profile= (kViewFlags row, the --lint × #PROF_TSV heat join); +1 --color-by= (hand-written enum-value arm); +1 --sarif (kBoolFlags row, W1-SARIF: SARIF 2.1.0 export for --lint); +1 --signatures-only (kBoolFlags row, T3 terminal-by-default --for opt-out); +3 L7: --lint-catalog (kBoolFlags), --lint-select= and --lint-ignore= (kViewFlags); +3 G3 (2026-08-15 harvest): --and=/--not=/--grep-scope= (hand-written arms); +1 R-H: --grep-in= (hand-written arm); +1 R2: --pattern= (kViewFlags row, the code-shaped structural search); +1 lane/safe-delete (2026-08-21): --safe-delete= (kViewFlags row, the composed "can I delete this?" read); +1 lane/compact-conceptual (2026-08-22): --auto-bodies (kBoolFlags row, the compact-conceptual-serving opt-out); +5 CLI edit bridge (2026-08-27): --replace-symbol-body=/--insert-before-symbol=/--insert-after-symbol=/--edit-payload=/--edit-target-file= (kViewFlags rows); +1 --handles (kBoolFlags row, grep edit handles); +1 --legend= (kViewFlags row, compact schema dialect); +3 edit-plan: --edit-plan= (kViewFlags) and --dry-run/--apply (kBoolFlags rows); +1 --agent= (kViewFlags row, the --doctor Codex surface); +1 lane/paper-slice (2026-08-28): --slice= (kViewFlags row, the ARISE-motivated def-use slice); +1 lane/af-planlint (2026-08-29): --plan-lint= (kViewFlags row, the PLAN-format structure gate, P3.2); +2 lane/or-arise (2026-08-30): --slice-flow= (kViewFlags row) and --slice-depth= (kIntFlags row) — the ARISE rung-2 cross-statement data-flow slice; +1 lane/at-seed (2026-08-30): --at= (kViewFlags row) — the FILE:LINE enclosing-chain report, with the @FILE:LINE selector spelling resolved in graph.h (no flag arm of its own); +1 CARD-1 phase 2 (2026-08-31): --pin-census= (kViewFlags row) — the eval-only S6-C silent-pin census, written beside the map and never into it
 static_assert( std::size( kBoolFlags ) + std::size( kViewFlags ) + std::size( kIntFlags ) + kHandWrittenFlagArms == kTotalFlagArms,
                "a --flag arm was added or removed without updating the ledger above — count the arms in parseArgs and fix the counter" );
 
@@ -4266,13 +4343,32 @@ inline IntFlagMatch applyIntFlag( std::string_view arg, Config& c )
 // carved from the right one. N is a count of worktrees: 1 is not a fan-out and past 16 an orchestrator is
 // doing something else (the same 2..16 --partition and the multi-root workspace use); in --brief mode it is
 // the file's non-blank line count instead, so a count on the command line there is the contradiction it says.
-inline void validatePlanLanes( Config& c ) noexcept
+// LIKELY TO CHANGE TOO (forgiven.h likelyPartners): --situ and --edit-check=SYM read --task too — the functions the task ranks around
+// what was edited. Alone it is still a modifier of nothing; with the PREVIEW (--dry-run) it is refused, because the preview answers
+// about a spliced tree and the partners would answer about the disk.
+inline void validateTaskReaders( Config& c ) noexcept
 {
-    if( !c.laneTask.empty() && !c.planLanesFlag )
+    if( c.laneTask.empty() )
     {
-        rw::emitRaw( stderr, "ripwire: --task=GOAL is the input to --plan-lanes=N — pass both (e.g. ripwire <dir> --plan-lanes=3 --task=\"the goal\")\n" );
+        return;
+    }
+    if( !c.planLanesFlag && !c.situ && c.situFiles.empty() && c.editCheckSym.empty() )
+    {
+        rw::emitRaw( stderr, "ripwire: --task=GOAL is the input to --plan-lanes=N, --situ or --edit-check=SYM — pass one of them "
+                             "(e.g. ripwire <dir> --situ --task=\"the goal\")\n" );
         c.ok = false;
     }
+    if( !c.editCheckSym.empty() && c.editPlanDryRun )
+    {
+        rw::emitRaw( stderr, "ripwire: --task=GOAL with --edit-check --dry-run is refused: the preview answers about the spliced bytes, the "
+                             "likely-to-change-too list about the tree on disk — run --edit-check=SYM --task=… after the edit lands\n" );
+        c.ok = false;
+    }
+}
+
+inline void validatePlanLanes( Config& c ) noexcept
+{
+    validateTaskReaders( c );
     if( !c.laneBrief.empty() && !c.planLanesFlag )
     {
         rw::emitRaw( stderr, "ripwire: --brief=FILE is the input to --plan-lanes — pass both (e.g. ripwire <dir> --plan-lanes --brief=tasks.md)\n" );
@@ -4662,6 +4758,17 @@ inline void validateShapingFlagsHonored( Config& c ) noexcept
     }
 }
 
+// One loud refusal: when `when` holds, say the formatted sentence on stderr and fail the parse (emitTo's format: a literal brace is {{ }}).
+// A refusal list then reads as (condition, sentence) pairs rather than as copies of the same if-block (validateLensModifiers, --lsp's).
+template<class... A> inline void refuseWhen( Config& c, bool when, std::format_string<A...> msg, A&&... args ) noexcept
+{
+    if( when )
+    {
+        rw::emitTo( stderr, msg, std::forward<A>( args )... );
+        c.ok = false;
+    }
+}
+
 // --lsp is a server transport like --mcp/--listen, but unlike those two it is PROBED by
 // test/shapingflagcheck.sh arm (F) — so it must land in one of that arm's three buckets. A shaping knob
 // never reaches a cfg read inside an LSP session (every request carries its own arguments), and unlike
@@ -4670,8 +4777,7 @@ inline void validateShapingFlagsHonored( Config& c ) noexcept
 // same sentences the honorsPaging family refuses with, so a caller sees one vocabulary.
 inline void refuseLspShapingFlag( Config& c, const char* head ) noexcept
 {
-    rw::emitTo( stderr, "ripwire: {} — --lsp answers LSP requests with per-request arguments; drop it (e.g. ripwire <dir> --callers=SYM --limit=3)\n", head );
-    c.ok = false;
+    refuseWhen( c, true, "ripwire: {} — --lsp answers LSP requests with per-request arguments; drop it (e.g. ripwire <dir> --callers=SYM --limit=3)\n", head );
 }
 
 inline void validateLspShaping( Config& c ) noexcept
@@ -5294,6 +5400,26 @@ static inline void validateLegendModifier( Config& c ) noexcept
 // the disclosed §9.3 cut named in the stub's own next=. A CLOSED, comma-separated, order-insensitive set
 // (each name at most once) so a typo is refused rather than silently read as "nothing restored"; it
 // modifies --for=TASK only (the sections exist nowhere else).
+// --sections' value, and the MCP `sections` argument's (mcp.h mcpValueRefusal): a CLOSED, comma-separated, order-insensitive set of lego
+// and/or compose, each named at most once. EVERY segment is read, the empty one after a trailing comma included (CodeRabbit 4054594298):
+// the loop ends on "no comma left", not on "nothing left", so `lego,` and `lego,,compose` are bad, and so is "".
+inline bool sectionsListBad( std::string_view sections ) noexcept
+{
+    bool             sawLego = false, sawCompose = false, bad = false;
+    std::string_view rest    = sections;
+    for( bool more = true; more; )
+    {
+        const std::size_t      comma = rest.find( ',' );
+        const std::string_view tok   = comma == std::string_view::npos ? rest : rest.substr( 0, comma );
+        if( tok == "lego" )         { bad = bad || sawLego;    sawLego = true; }
+        else if( tok == "compose" ) { bad = bad || sawCompose; sawCompose = true; }
+        else                        { bad = true; }
+        more = comma != std::string_view::npos;
+        rest = more ? rest.substr( comma + 1 ) : std::string_view();
+    }
+    return bad || ( !sawLego && !sawCompose );
+}
+
 static inline void validateSectionsModifier( Config& c ) noexcept
 {
     if( c.sections.empty() )
@@ -5306,21 +5432,7 @@ static inline void validateSectionsModifier( Config& c ) noexcept
         c.ok = false;
         return;
     }
-    // EVERY segment is read, the empty one after a trailing comma included (CodeRabbit 4054594298): the loop
-    // ends on "no comma left", not on "nothing left", so `lego,` and `lego,,compose` reach the refusal below.
-    bool sawLego = false, sawCompose = false, bad = false;
-    std::string_view rest = c.sections;
-    for( bool more = true; more; )
-    {
-        const std::size_t comma = rest.find( ',' );
-        const std::string_view tok = comma == std::string_view::npos ? rest : rest.substr( 0, comma );
-        if( tok == "lego" )         { bad = bad || sawLego;     sawLego = true; }
-        else if( tok == "compose" ) { bad = bad || sawCompose;  sawCompose = true; }
-        else                        { bad = true; }
-        more = comma != std::string_view::npos;
-        rest = more ? rest.substr( comma + 1 ) : std::string_view();
-    }
-    if( bad || ( !sawLego && !sawCompose ) )
+    if( sectionsListBad( std::string_view( c.sections.data(), c.sections.size() ) ) )
     {
         rw::emitTo( stderr, "ripwire: --sections needs a comma-separated list of lego and/or compose, each named once — got '{}', e.g. --sections=lego,compose\n",
                     std::string_view( c.sections.data(), c.sections.size() ) );
@@ -6087,6 +6199,31 @@ inline void validateQualityOff( Config& c ) noexcept
     }
 }
 
+// --given and --explain-rank modify the ranking of --for / --pack-task; their refusals, lifted out of validateConfig (integration-1218:
+// they met there and pushed its complexity past main's). Each check is the one validateConfig ran; the --given pair now runs beside the
+// --explain-rank trio, so when several refusals fire at once, the --no-mention-boost / --no-doc-mention ones print before --given's.
+inline void validateLensModifiers( Config& c ) noexcept
+{
+    // --given reranks the --for lens (and the --pack-task bundle built on it) around confirmed sites; alone it would silently do
+    // nothing — refuse loudly. A partitioned bundle has N+1 slices and no one ranking to put the site in front of.
+    const bool given = !c.givenSpec.empty();
+    refuseWhen( c, given && c.forTask.empty() && !c.packTaskFlag,
+                "ripwire: --given modifies --for=TASK or --pack-task=TASK — pass one (e.g. ripwire <dir> --for=\"task\" --given=parseArgs)\n" );
+    refuseWhen( c, given && c.givenSpec.find_first_not_of( ", \t" ) == std::string_view::npos,
+                "ripwire: --given= names no symbol (only commas or blanks) — pass one (e.g. --given=parseArgs)\n" );
+    refuseWhen( c, given && c.packTaskFlag && c.partitionCount > 0,
+                "ripwire: --given with --pack-task --partition=N is refused: N+1 slices have no one ranking to put the site in front of\n" );
+
+    // --explain-rank reads back the learned pass of a --for / --pack-task ranking; alone it would print nothing — refuse loudly. Its block
+    // is XML, so the flat dialects refuse it too (--json names it through the JSON ride-along table).
+    refuseWhen( c, c.explainRank && c.forTask.empty() && c.packTask.empty(),
+                "ripwire: --explain-rank explains the ranking of --for=TASK or --pack-task=TASK — pass one (e.g. ripwire <dir> --for=\"task\" --explain-rank)\n" );
+    refuseWhen( c, !c.explainRankSpec.empty() && c.explainRankSpec != "all",
+                "ripwire: --explain-rank= takes all (every scored row); bare --explain-rank lists the head and the rows that crossed it — got '{}'\n",
+                c.explainRankSpec );
+    refuseWhen( c, c.explainRank && ( c.columnar || c.candidates ), "ripwire: --explain-rank appends an XML block — not with --format=columnar|candidates\n" );
+}
+
 inline void validateConfig( Config& c ) noexcept
 {
     if( c.rootPath.empty() && !c.mcp && !c.lsp && !c.scanSkills && c.scanSkillFile.empty() )   // scan / --mcp / --lsp may run without a path
@@ -6195,6 +6332,8 @@ inline void validateConfig( Config& c ) noexcept
         rw::emitRaw( stderr, "ripwire: --no-doc-mention modifies --for=TASK — pass both (e.g. ripwire <dir> --for=\"task\" --no-doc-mention)\n" );
         c.ok = false;
     }
+
+    validateLensModifiers( c );   // --given and --explain-rank: they modify a --for / --pack-task ranking
 
     // --signatures-only opts out of --for's terminal-by-default bundle (T3); alone it does nothing — refuse loudly.
     if( c.signaturesOnly && c.forTask.empty() )
@@ -6458,6 +6597,31 @@ inline void defaultRootToCwd( Config& c, bool anyFlag )
     c.roots.push_back( c.rootPath );
 }
 
+// The flag that already reads stdin, which --for=- may not share (nullptr: none) — fortaskinput.h's refusal names it.
+inline const char* stdinClaimant( const Config& c ) noexcept
+{
+    if( c.batchFile == "-" )   { return "--batch=-"; }
+    if( c.fromTrace == "-" )   { return "--from-trace=-"; }
+    if( c.editPayload == "-" ) { return "--edit-payload=-"; }
+    if( c.mcp )                { return "--mcp"; }
+    if( c.lsp )                { return "--lsp"; }   // the LSP server reads its frames from stdin
+    return nullptr;
+}
+
+// --for=@FILE / --for=- / --for=@@TEXT resolved in place (fortaskinput.h). false: refused, the reason already on stderr (exit 1).
+inline bool resolveForTaskInput( Config& c )
+{
+    if( rw::taskinput::resolve( c.forTask, stdinClaimant( c ) ) == rw::taskinput::Outcome::Refused )
+    {
+        return false;
+    }
+    if( c.mcp || c.lsp || !c.listen.empty() )
+    {
+        rw::taskinput::forgetSpelling();   // CLI ONLY: no server request inherits the startup --for=@FILE spelling
+    }
+    return true;
+}
+
 inline Config parseArgs( int argc, char** argv ) noexcept
 {
     Config c;
@@ -6520,10 +6684,12 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
             // pagebudget= (SIZE-PAGE, forpagebudgetswitch.h) names whether a --for page 1 is cut to its page budget in THIS environment.
             // classbudget= (CLASS-BUDGET, forpagebudgetswitch.h) names whether page 1 is capped by its question's class in THIS environment.
-            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, classbudget={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
+            // grammars+= (lang.h kOptionalGrammarsVersionToken) names the opt-in grammars this binary compiled in, and is absent from
+            // a default build's line.
+            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, classbudget={}{}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
                         kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
                         rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(), rw::pagebudget::defaultClassBudgetName(),
-                        rw::actline::defaultActName(),
+                        rw::kOptionalGrammarsVersionToken, rw::actline::defaultActName(),
                         rw::rowlines::defaultRowsName(), kRipwireGitStamp );
             std::exit( 0 );
         }
@@ -6882,6 +7048,13 @@ inline Config parseArgs( int argc, char** argv ) noexcept
     if( c.mcp && !c.noStable )
     {
         c.stable = true;
+    }
+
+    // --for=@FILE / --for=- / --for=@@TEXT (fortaskinput.h): the task read whole, once, before any verb borrows it
+    if( !resolveForTaskInput( c ) )
+    {
+        c.ok = false;
+        return c;
     }
 
     defaultRootToCwd( c, argc > 1 );

@@ -54,7 +54,7 @@ fi
 
 # ── (M) mutant: the verify step removed ──────────────────────────────────────────────────────────────────────
 mkdir -p "$WORK/mut" "$WORK/fix_m"
-VERIFY_LINE='            v.norm = normalizeSpan( bytes, s.sigEndByte, s.endByte, v.tokens, usesHashLineComments( s.lang ) );'
+VERIFY_LINE='            v.norm = normalizeSpan( bytes, s.sigEndByte, s.endByte, v.tokens, s.lang );'
 if grep -qF "$VERIFY_LINE" "$ROOT/src/clones.h"; then
     python3 - "$ROOT/src/clones.h" "$WORK/mut/clones.h" "$VERIFY_LINE" <<'PY'
 import sys

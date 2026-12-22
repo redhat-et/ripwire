@@ -92,7 +92,8 @@ if mode == "crawl":
                   "Php": ["PHP"], "Lua": ["Lua"], "Elixir": ["Elixir"], "Dart": ["Dart"], "Kotlin": ["Kotlin"],
                   "Clojure": ["Clojure"], "Bash": ["Bash"], "Go": ["Go"], "Rust": ["Rust"], "Swift": ["Swift"],
                   "CSharp": ["C#"], "GDScript": ["GDScript"], "Json": ["JSON"], "Toml": ["TOML"], "Yaml": ["YAML"],
-                  "Markdown": ["Markdown"], "Proto": ["Protocol Buffers"], "Smali": ["Smali"], "Zig": ["Zig"]}
+                  "Markdown": ["Markdown"], "Proto": ["Protocol Buffers"], "Smali": ["Smali"], "Zig": ["Zig"],
+                  "SystemVerilog": ["SystemVerilog", "Verilog"]}   # optional grammar: its rows exist only in an ON build
     src = open(files[0], encoding="utf-8", errors="replace").read()
     langs = sorted(set(re.findall(r"\{\s*(?:\"[^\"]*\"|k\w+)\s*,\s*Lang::(\w+)\s*,", src)))
     if len(langs) < 20:
@@ -188,9 +189,12 @@ miss=""; for want in PHP Kotlin Elixir Lua Dart GDScript Clojure CUDA TOML YAML 
     || no "(A) --help Languages line parsed to ${nn:-0} names; missing:${miss:- none}"
 
 # ── (F) the AUTHORITY is itself checked: --help names == the crawler table's Lang set ───────────────────────
+# The table is read as BIN was compiled (test/lib/optgrammar.py): an optional grammar's rows sit under #ifdef
+# RIPWIRE_HAVE_*, so a default binary neither indexes them nor names them, and a binary built with one must do both.
 CRAWL="$ROOT/src/ingest_crawl.h"
 if [ -f "$CRAWL" ]; then
-    python3 -I "$T/check.py" "$T/help.txt" crawl "$CRAWL" >"$T/crawl.out" 2>&1; crc=$?
+    python3 -I "$ROOT/test/lib/optgrammar.py" source "$BIN" "$CRAWL" >"$T/crawl.active.h" 2>"$T/crawl.out" \
+        && python3 -I "$T/check.py" "$T/help.txt" crawl "$T/crawl.active.h" >"$T/crawl.out" 2>&1; crc=$?
     if [ "$crc" -eq 0 ] && [ ! -s "$T/crawl.out" ]; then
         ok "(F) every Lang in src/ingest_crawl.h's extension table has its name on the --help Languages line, and back"
     else no "(F) --help Languages line and the crawler table disagree (exit $crc):"; sed 's/^/        /' "$T/crawl.out"; fi

@@ -7,7 +7,9 @@
 #endif
 #include "infra/tablelookup.h"   // findByField — the same lookup wrap's agentTarget uses
 #include "infra/tschildren.h"    // ChildCursor — the RAII owner of a tree-sitter cursor
+#include "infra/namesplit.h"     // namesplit::isIdentChar — the ONE ASCII identifier byte (G2 CUDA sniff token edges)
 #include "infra/sortutil.h"      // svLess — string_view order without libstdc++'s length subtraction (#343)
+#include "infra/namesplit.h"     // namesplit::isIdentifier — bareIdentifierKey's plain-identifier test
 #include "memguard.h"            // #350: memguard::Watch — the crawl stops when the memory guard says so
 
 // ingest_crawl.h — crawl + parse setup, moved VERBATIM from ingest.cpp in the 2026-08-29 split: the
@@ -55,7 +57,7 @@ inline constexpr std::string_view kJbuilderExt = ".jbuilder";
 // The extent is EXACT, not headroom: it was 32 with 32 rows, .toml made it 33, .pyi made it 34 and the
 // .yml/.yaml pair made it 36, the .php/.phtml/.lua trio made it 40, the .ex/.exs pair made it 42, the
 // .rst/.adoc/.org/.mdx prose quartet made it 46, .dart made it 47, .kt made it 48, .hxx made it 49,
-// .gd made it 50, .astro made it 51, two later extensions made it 53, Clojure's four made it 57, .proto makes it 58, .smali makes it 59, and .zig makes it 60. Sizing it to the row count makes
+// .gd made it 50, .astro made it 51, two later extensions made it 53, Clojure's four made it 57, .proto makes it 58, .smali makes it 59, and .zig makes it 60 (64 in a build with the optional SystemVerilog grammar: .sv/.svh/.v/.vh). Sizing it to the row count makes
 // `std::array<bool, kLangTable.size()> present` (the grammar-prewarm set,
 // below) exact too, and it turns "added a row and forgot the extent" into a compile error rather than a
 // silent drop.
@@ -87,7 +89,11 @@ inline constexpr std::string_view kJbuilderExt = ".jbuilder";
 // the latter a list item), so those files carry the file-level node alone and serve as ONE whole-file
 // unit. A heading detector per format is a later lane with its own measurement. `.mdx` is markdown with
 // JSX, which the block grammar already reads as html blocks (opaque). Gate: test/textdocscheck.sh.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+constexpr std::array<LangEntry, 64> kLangTable = {{
+#else
 constexpr std::array<LangEntry, 60> kLangTable = {{
+#endif
     { ".cpp",  Lang::Cpp,        &tree_sitter_cpp,        "cpp"        },
     { ".cc",   Lang::Cpp,        &tree_sitter_cpp,        "cpp"        },
     { ".cxx",  Lang::Cpp,        &tree_sitter_cpp,        "cpp"        },
@@ -220,6 +226,15 @@ constexpr std::array<LangEntry, 60> kLangTable = {{
     { ".smali", Lang::Smali,     &tree_sitter_smali,      "smali"      },
     // Zig: .zig source files only (.zon deferred). @import file edges and qualified calls stay deferred in STEP 1.
     { ".zig",  Lang::Zig,        &tree_sitter_zig,        "zig"        },
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    // SystemVerilog/Verilog (optional grammar, -DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON): modules, interfaces, packages, programs,
+    // classes, functions and tasks; tf calls, method calls and module instantiations (queries/systemverilog/tags.scm).
+    // `import pkg::*;` and `include are not file edges in STEP 1.
+    { ".sv",   Lang::SystemVerilog, &tree_sitter_systemverilog, "systemverilog" },
+    { ".svh",  Lang::SystemVerilog, &tree_sitter_systemverilog, "systemverilog" },
+    { ".v",    Lang::SystemVerilog, &tree_sitter_systemverilog, "systemverilog" },
+    { ".vh",   Lang::SystemVerilog, &tree_sitter_systemverilog, "systemverilog" },
+#endif
     { ".md",   Lang::Markdown,   &tree_sitter_markdown,   ""           },   // Markdown DOC tier — headings/sections via extractMarkdown()'s custom tree walk; NO tags.scm (query stays "")
     { ".markdown", Lang::Markdown, &tree_sitter_markdown, ""           },   // sibling extension, same walk
     { ".rst",  Lang::Markdown,   &tree_sitter_markdown,   ""           },   // reStructuredText — read by ingest_rest.h, no parse with this grammar
@@ -524,6 +539,26 @@ std::string finalSegment( std::string_view raw )   // allocates a std::string �
     return std::string( raw );
 }
 
+/// The key of an identifier the language may also spell quoted (LangFacts::quotedIdentifiers): Zig's `@"name"` is `name` when the
+/// quotes are needless — `name` is a plain identifier ([A-Za-z_][A-Za-z0-9_]*) and neither a keyword, a primitive
+/// (kZigReservedIdentifiers) nor an `i<N>` / `u<N>` integer type. Any other spelling is returned verbatim, so a definition and a
+/// reference meet on one key whichever way each is written (CR 4970999385).
+inline std::string bareIdentifierKey( QuotedIdentifier form, std::string_view raw )
+{
+    if( form != QuotedIdentifier::ZigAt || raw.size() < 4 || !raw.starts_with( "@\"" ) || !raw.ends_with( '"' ) )
+    {
+        return std::string( raw );
+    }
+    const std::string_view name    = raw.substr( 2, raw.size() - 3 );
+    const bool             intType = name.size() > 1 && ( name.front() == 'i' || name.front() == 'u' )
+                                     && std::ranges::all_of( name.substr( 1 ), []( char c ) noexcept { return c >= '0' && c <= '9'; } );
+    if( !namesplit::isIdentifier( name ) || intType || rw::sortutil::binarySearch( kZigReservedIdentifiers, name, rw::sortutil::svLess ) )
+    {
+        return std::string( raw );
+    }
+    return std::string( name );
+}
+
 // ---- the DEF-name policy: which captured names get finalSegment's scope split, and which are whole ----
 // Most code languages want the split — `ns::f` / `pkg.F` must key on the bare `f` that byName resolves.
 // The DATA-CONFIG languages want the opposite, because there a `.` is part of the NAME and not a scope
@@ -549,9 +584,9 @@ std::string finalSegment( std::string_view raw )   // allocates a std::string �
 /// Return an owned definition lookup name, preserving config keys and Elixir module names verbatim.
 std::string defNameFromCapture( Lang lang, std::string_view raw )
 {
-    if( langFacts( lang ).verbatimIdentifierCaptures )
+    if( const LangFacts& lf = langFacts( lang ); lf.verbatimIdentifierCaptures )
     {
-        return std::string( raw );
+        return bareIdentifierKey( lf.quotedIdentifiers, raw );
     }
     if( lang == Lang::Json || lang == Lang::Toml || lang == Lang::Yaml || lang == Lang::Elixir || lang == Lang::Clojure || lang == Lang::Smali )
     {
@@ -746,6 +781,100 @@ inline std::uint32_t minifiedLineBytesOf( TSNode root, std::string_view bytes, L
         minifiedBytes += lineEnd - lineStart;
     }
     return std::uint32_t( std::min<std::uint64_t>( minifiedBytes, 0xFFFFFFFFull ) );
+}
+
+// FileHealth::copyrightHolder (NOISE-TIERS, fornoisetier.h): WHO the file's leading comment says holds its copyright, as a hash of
+// the holder's first two words (lowercase ASCII letters; "the", "by" and the "(c)" sign skipped), 0 when the first
+// kCopyrightScanBytes carry no such line. Only a COMMENT line counts — one inside a /* */ or <!-- --> block, or one opening with a
+// line-comment marker (//, #, --, ;) — and only when, after the markers, it STARTS with "copyright" (or "(c) copyright"): "the above
+// copyright notice" in a licence body is not a holder line. "Copyright (c) IBM Corporation, 2000" and "Copyright 2005, Google Inc."
+// read as "ibm corporation" and "google inc". The rule is language-neutral: it reads bytes, not a grammar.
+inline constexpr std::size_t kCopyrightScanBytes = 2048;
+namespace copyright_detail
+{
+inline char lowerAscii( char c ) noexcept { return ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c; }
+inline bool startsWithCi( std::string_view s, std::string_view lowerWord ) noexcept
+{
+    return s.size() >= lowerWord.size() && std::ranges::equal( s.substr( 0, lowerWord.size() ), lowerWord, []( char a, char b ) { return lowerAscii( a ) == b; } );
+}
+// One line of the leading region: is it a COMMENT line (inside a /* */ or <!-- --> block, or opening with //, #, -- or ;)? `inBlock`
+// carries the block state to the next line. Returns the text after "copyright" when the comment line, its markers and an
+// optional "(c)" stripped, starts with it; empty otherwise.
+inline std::string_view holderTextOfLine( std::string_view line, bool& inBlock ) noexcept
+{
+    line = line.substr( std::min( line.size(), line.find_first_not_of( " \t\r" ) ) );   // leading blanks off
+    bool comment = inBlock || line.starts_with( "//" ) || line.starts_with( "#" ) || line.starts_with( "--" ) || line.starts_with( ";" );
+    if( line.starts_with( "/*" ) || line.starts_with( "<!--" ) )
+    {
+        comment = inBlock = true;
+    }
+    if( line.contains( "*/" ) || line.contains( "-->" ) )
+    {
+        inBlock = false;
+    }
+    const std::size_t words = line.find_first_not_of( "/*#-;!< \t" );
+    line = comment && words != std::string_view::npos ? line.substr( words ) : std::string_view();
+    if( startsWithCi( line, "(c)" ) )
+    {
+        line = line.substr( std::min( line.size(), line.find_first_not_of( " \t\r", 3 ) ) );
+    }
+    return startsWithCi( line, "copyright" ) ? line.substr( 9 ) : std::string_view();
+}
+// The holder's first two words, lowercase ASCII letters ("the", "by", "copyright" and the "(c)" sign skipped), as an FNV-1a hash;
+// 0 when the text names no one ("Copyright 2005").
+inline std::uint32_t holderHashOf( std::string_view text ) noexcept
+{
+    const auto isAlpha = []( char c ) noexcept { return lowerAscii( c ) >= 'a' && lowerAscii( c ) <= 'z'; };
+    std::string holder;
+    int         words = 0;
+    for( std::size_t i = 0; i < text.size() && words < 2; )
+    {
+        std::size_t j = i;
+        while( j < text.size() && isAlpha( text[j] ) )
+        {
+            ++j;
+        }
+        std::string word;
+        for( const char c : text.substr( i, j - i ) )
+        {
+            word.push_back( lowerAscii( c ) );
+        }
+        const bool parenC = word == "c" && i > 0 && text[i - 1] == '(';
+        if( !word.empty() && !parenC && word != "the" && word != "by" && word != "copyright" )
+        {
+            holder += ( words++ == 0 ? "" : " " ) + word;
+        }
+        i = std::max( j, i + 1 );
+    }
+    // FNV-1a 32 (the value is stored in the cache's FileHealth record, so it must not change). The product is taken in 64 bits
+    // and truncated explicitly: a wrapping uint32 multiply is fatal under G1's `integer` sanitizer group (rc=134 on the first
+    // copyright header the asan crawl meets), and a 32 x 24-bit product cannot overflow 64 bits.
+    std::uint32_t h = 2166136261u;
+    for( const char c : holder )
+    {
+        const std::uint64_t product = std::uint64_t( h ^ hashutil::toByte( c ) ) * 16777619ull;
+        h = static_cast<std::uint32_t>( product & 0xffffffffull );
+    }
+    return words == 0 ? 0u : ( h == 0 ? 1u : h );
+}
+}   // namespace copyright_detail
+
+inline std::uint32_t copyrightHolderOf( std::string_view bytes ) noexcept
+{
+    const std::string_view head = bytes.substr( 0, std::min( bytes.size(), kCopyrightScanBytes ) );
+    bool inBlock = false;
+    for( std::size_t start = 0; start < head.size(); )
+    {
+        const std::size_t nl  = head.find( '\n', start );
+        const std::size_t end = nl == std::string_view::npos ? head.size() : nl;
+        const std::string_view text = copyright_detail::holderTextOfLine( head.substr( start, end - start ), inBlock );
+        start = end + 1;
+        if( const std::uint32_t h = copyright_detail::holderHashOf( text ); h != 0 )
+        {
+            return h;
+        }
+    }
+    return 0;
 }
 
 // §L1 — PARSE HEALTH, measured on the tree the ingest ALREADY built (no second parse, no second read).
@@ -1353,30 +1482,156 @@ std::size_t sniffSkipMaskedRegion( std::string_view head, std::size_t i ) noexce
     return i;
 }
 
-bool looksObjC( std::string_view bytes ) noexcept
+// THE live-code scan both content sniffs share (looksObjC, looksCuda): walk `text` skipping comments and string/char/raw-string
+// literals (sniffSkipMaskedRegion) and answer whether `isMarkerAt( text, i )` holds at some LIVE byte i. A region still open
+// at the end of `text` ends the scan: nothing live follows it.
+template <typename MarkerAt>
+bool anyLiveMarker( std::string_view text, MarkerAt isMarkerAt )
 {
-    const std::string_view head = bytes.substr( 0, bytes.size() < 8192 ? bytes.size() : 8192 );
-
-    for( std::size_t i = 0; i < head.size(); ++i )
+    for( std::size_t i = 0; i < text.size(); ++i )
     {
-        const std::size_t last = sniffSkipMaskedRegion( head, i );
+        const std::size_t last = sniffSkipMaskedRegion( text, i );
         if( last != i )
         {
             if( last == std::string_view::npos ) { return false; }   // region open at the window edge
             i = last;
             continue;
         }
-
-        // live code: the three distinctive ObjC declaration keywords, same tokens as the substring era.
-        if( head[ i ] == '@'
-            && (    head.compare( i + 1, 9,  "interface" )      == 0
-                 || head.compare( i + 1, 8,  "protocol" )       == 0
-                 || head.compare( i + 1, 14, "implementation" ) == 0 ) )
+        if( isMarkerAt( text, i ) )
         {
             return true;
         }
     }
     return false;
+}
+
+bool looksObjC( std::string_view bytes ) noexcept
+{
+    const std::string_view head = bytes.substr( 0, bytes.size() < 8192 ? bytes.size() : 8192 );
+    // live code: the three distinctive ObjC declaration keywords, same tokens as the substring era.
+    return anyLiveMarker( head, []( std::string_view text, std::size_t i )
+                          {
+                              return text[ i ] == '@'
+                                     && (    text.compare( i + 1, 9,  "interface" )      == 0
+                                          || text.compare( i + 1, 8,  "protocol" )       == 0
+                                          || text.compare( i + 1, 14, "implementation" ) == 0 );
+                          } );
+}
+
+// G2 (GPU first class, 2026-12-04): CUDA that lives in a C++-SPELLED header. `.cu`/`.cuh` get tree_sitter_cuda by
+// extension (kLangTable), but a CUDA library keeps most kernels and launchers in `.h`/`.hpp` — cutlass has 1,213 of them —
+// and under tree_sitter_cpp a `kernel<<<grid, block>>>( args )` launch produces NO call reference: measured at 89c597dd4,
+// 72 of cutlass's 139 `__global__` kernels had zero callers and 44 of those were textually launched in a header. So such a
+// header is routed to the CUDA grammar by content, the same reroute shape looksObjC gives an Objective-C `.h`.
+//
+// A marker counts only in LIVE code (the looksObjC masking: comments, string/char and raw-string literals are skipped), and
+// only as a whole token: `__global__`/`__device__`/`__shared__` with no identifier char on either side (OpenCL's `__global`
+// and an include guard `FOO__device__H` never match), or a launch's `<<<` that is exactly three '<' (a merge-conflict
+// marker is seven) and does not follow the keyword `operator` (`operator<<<T>` names a specialization of operator<<).
+// Cost: a header with no marker anywhere in its bytes is rejected by substring searches over the buffer the caller already
+// holds (no second read); only a header with a raw marker pays the masked scan, which stops at the first live marker. The
+// whole buffer is scanned, not an 8 KB window: a launch sits wherever its host function does (mixed_dtype_utils.hpp's is at
+// line 175). Deterministic: a pure function of the bytes.
+// Is a launch `<<<` at index i (already known to be live code)? The launched name may sit flush against it (`k<<<`).
+bool cudaLaunchAt( std::string_view head, std::size_t i ) noexcept
+{
+    if( head.compare( i, 3, "<<<" ) != 0 || ( i > 0 && head[ i - 1 ] == '<' ) || ( i + 3 < head.size() && head[ i + 3 ] == '<' ) )
+    {
+        return false;   // not three '<', or four or more in a row (a conflict marker, a shift chain): not a launch
+    }
+    std::size_t k = i;
+    while( k > 0 && ( head[ k - 1 ] == ' ' || head[ k - 1 ] == '\t' ) )
+    {
+        --k;
+    }
+    const bool afterOperator = k >= 8 && head.compare( k - 8, 8, "operator" ) == 0 && ( k == 8 || !namesplit::isIdentChar( head[ k - 9 ] ) );
+    return !afterOperator;
+}
+
+// Is a CUDA keyword token (`__global__`/`__device__`/`__shared__`) at index i (already known to be live code)?
+bool cudaKeywordAt( std::string_view head, std::size_t i ) noexcept
+{
+    if( i > 0 && namesplit::isIdentChar( head[ i - 1 ] ) )
+    {
+        return false;   // mid-identifier
+    }
+    std::size_t end = i;
+    while( end < head.size() && namesplit::isIdentChar( head[ end ] ) )
+    {
+        ++end;
+    }
+    const std::string_view word = head.substr( i, end - i );   // the WHOLE token, so `__device__guard` is not a marker
+    return word == "__global__" || word == "__device__" || word == "__shared__";
+}
+
+// The raw pre-filter: does any marker spelling occur ANYWHERE in the bytes (comments included)? False ⇒ not CUDA, decided
+// without the masked scan — the path every header of a non-CUDA tree takes.
+bool hasRawCudaMarker( std::string_view bytes ) noexcept
+{
+    if( bytes.find( "<<<" ) != std::string_view::npos )
+    {
+        return true;
+    }
+    for( std::size_t at = bytes.find( "__" ); at != std::string_view::npos; at = bytes.find( "__", at + 1 ) )
+    {
+        const std::string_view rest = bytes.substr( at + 2 );
+        if( rest.starts_with( "global__" ) || rest.starts_with( "device__" ) || rest.starts_with( "shared__" ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool looksCuda( std::string_view bytes ) noexcept
+{
+    if( !hasRawCudaMarker( bytes ) )
+    {
+        return false;
+    }
+    return anyLiveMarker( bytes, []( std::string_view text, std::size_t i )
+                          { return ( text[ i ] == '<' && cudaLaunchAt( text, i ) ) || ( text[ i ] == '_' && cudaKeywordAt( text, i ) ); } );
+}
+
+// The C++-spelled header extensions the CUDA sniff may reroute (kLangTable's tree_sitter_cpp header rows).
+inline bool isCudaSniffHeaderExt( std::string_view ext ) noexcept
+{
+    return ext == ".h" || ext == ".hpp" || ext == ".hh" || ext == ".hxx";
+}
+
+// THE content reroute, one definition for every site that picks a file's grammar (parse pool, prewarm, AST query walk, span
+// tier, blob parse, tangle detail): an Objective-C `.h` -> the ObjC row; a CUDA C++-spelled header -> the `.cuh` row
+// (tree_sitter_cuda under the same Lang::Cpp and querySub "cpp", so symbols, scopes and langCompatible are unchanged — only
+// the grammar differs). Anything else keeps its extension's row.
+const LangEntry* rerouteByContent( const LangEntry* le, std::string_view bytes ) noexcept
+{
+    if( le == nullptr )
+    {
+        return le;
+    }
+    if( le->ext == ".h" && looksObjC( bytes ) )
+    {
+        const LangEntry* objcLe = lookupLang( ".m" );
+        return objcLe != nullptr ? objcLe : le;
+    }
+    if( isCudaSniffHeaderExt( le->ext ) && looksCuda( bytes ) )
+    {
+        const LangEntry* cudaLe = lookupLang( ".cuh" );
+        return cudaLe != nullptr ? cudaLe : le;
+    }
+    return le;
+}
+
+// Every row rerouteByContent can answer for a file crawled as `le`, BEFORE its bytes are sniffed: the row itself, ObjC's for
+// a `.h`, CUDA's for any C++-spelled header (absent slots are nullptr). A site that must compile queries ahead of the worker's
+// sniff (late misses, the no-cache prewarm) compiles all of them.
+inline std::array<const LangEntry*, 3> rerouteCandidates( const LangEntry* le ) noexcept
+{
+    if( le == nullptr )
+    {
+        return { nullptr, nullptr, nullptr };
+    }
+    return { le, le->ext == ".h" ? lookupLang( ".m" ) : nullptr, isCudaSniffHeaderExt( le->ext ) ? lookupLang( ".cuh" ) : nullptr };
 }
 
 // ---- deterministic crawl: collect candidate source paths, then SORT ----

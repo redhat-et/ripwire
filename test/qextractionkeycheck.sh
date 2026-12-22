@@ -84,14 +84,21 @@ for fn in headSnapExclHex qsnapExclHex qbodyExclHex; do
 done
 
 # ── (c) the BLOB HEADER carries and VERIFIES the extraction identity ───────────────────────────────────────
+# The parser half is the BUILD's extraction identity, kBuildParserVerMirror (quality.h): kIngestParserVerMirror itself in a
+# default build, and its own number in a build with an optional grammar (-DRIPWIRE_GRAMMAR_SYSTEMVERILOG=ON), which extracts a
+# different file set from the same tree. (c0) pins the default-build definition, so the default blob still carries kParserVer.
+PARSER_ID='kBuildParserVerMirror'
+grep -q '^inline constexpr std::uint32_t kBuildParserVerMirror = kIngestParserVerMirror;' "$QSRC" \
+    && ok "(c0) a default build's kBuildParserVerMirror IS kIngestParserVerMirror (the blob carries kParserVer)" \
+    || no "(c0) quality.h's default-build kBuildParserVerMirror is not kIngestParserVerMirror — a default blob would carry a foreign parserVer"
 ser="$( awk '/^inline std::string serializeSnapshot\(/,/^}/' "$QSRC" )"
 printf '%s' "$ser" | grep -q 'qsnapPut( buf, kIngestCacheVersionMirror )' \
- && printf '%s' "$ser" | grep -q 'qsnapPut( buf, kIngestParserVerMirror )' \
+ && printf '%s' "$ser" | grep -q "qsnapPut( buf, $PARSER_ID )" \
     && ok "serializeSnapshot writes both extraction-identity fields into the blob header" \
     || no "serializeSnapshot does not write the extraction identity into the blob header"
 de="$( awk '/^inline bool deserializeSnapshot\(/,/^}/' "$QSRC" )"
 printf '%s' "$de" | grep -q 'blobCacheVer  != kIngestCacheVersionMirror' \
- && printf '%s' "$de" | grep -q 'blobParserVer != kIngestParserVerMirror' \
+ && printf '%s' "$de" | grep -q "blobParserVer != $PARSER_ID" \
     && ok "deserializeSnapshot REJECTS a blob whose extraction identity differs" \
     || no "deserializeSnapshot does not verify the blob's extraction identity — a foreign blob is believed"
 
@@ -136,9 +143,24 @@ else
     B_SCHEME="${1:-}"; B_CACHE="${2:-}"; B_PARSER="${3:-}"
     magic="$( dd if="$QF" bs=1 count=4 2>/dev/null )"
     if [ "$magic" = "QSNP" ]; then ok "qsnap blob starts with the QSNP magic"; else no "qsnap blob magic is '$magic', not QSNP"; fi
-    { [ "$B_CACHE" = "$ING_CACHE" ] && [ "$B_PARSER" = "$ING_PARSER" ]; } \
+    # A build with an optional grammar (--version prints grammars+=) writes its own parserVer, quality.h's numeric
+    # kBuildParserVerMirror; a default build writes ingest_cache.h's kParserVer.
+    EXP_PARSER="$ING_PARSER"
+    if "$BIN" --version 2>/dev/null | grep -q 'grammars+='; then
+        # DERIVED, not pinned (CodeRabbit 4990586379): kIngestParserVerMirror + kSvIdentityOffset, so it moves with kParserVer.
+        SV_OFFSET="$( python3 -I "$ROOT/test/lib/optgrammar.py" svoffset "$QSRC" )"
+        EXP_PARSER=""
+        if grep -q '^inline constexpr std::uint32_t kBuildParserVerMirror = kIngestParserVerMirror + kSvIdentityOffset;' "$QSRC" \
+           && [ -n "$SV_OFFSET" ] && [ "$ING_PARSER" -lt "$SV_OFFSET" ]; then
+            EXP_PARSER=$(( ING_PARSER + SV_OFFSET ))
+            ok "(c1) an optional-grammar build's kBuildParserVerMirror is kIngestParserVerMirror + kSvIdentityOffset ($ING_PARSER + $SV_OFFSET = $EXP_PARSER)"
+        else
+            no "optional-grammar build, but quality.h's kBuildParserVerMirror is not kIngestParserVerMirror + kSvIdentityOffset (offset '${SV_OFFSET:-none}') — a pinned ON identity outlives a kParserVer bump"
+        fi
+    fi
+    { [ "$B_CACHE" = "$ING_CACHE" ] && [ "$B_PARSER" = "$EXP_PARSER" ]; } \
         && ok "qsnap blob header carries the live extraction identity (scheme=$B_SCHEME cacheVer=$B_CACHE parserVer=$B_PARSER)" \
-        || no "qsnap blob header extraction identity is cacheVer=$B_CACHE parserVer=$B_PARSER, expected $ING_CACHE/$ING_PARSER"
+        || no "qsnap blob header extraction identity is cacheVer=$B_CACHE parserVer=$B_PARSER, expected $ING_CACHE/$EXP_PARSER"
 fi
 
 # ── (e) RESTORE-EQUIVALENCE: warm == fully cold, on a non-empty regression set ─────────────────────────────

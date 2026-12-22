@@ -157,9 +157,13 @@ o="$( arch "$d" )"; m="$( metrics "$o" )"
 if printf '%s' "$m" | grep -q 'typed_modules="2"' && printf '%s' "$( row "$o" "$d/c" )" | grep -q 'zone="unknown"'; then ok "(A) typeless Go module unknown; typed_modules=2 of its modules"; else no "(A) typeless: $m / $( row "$o" "$d/c" )"; fi
 # NotApplicable: a docs directory draws no edge by decision and keeps its row beside them
 if printf '%s' "$( row "$o" "$d/docs" )" | grep -q ' ca="0" ce="0" types="0" .*zone="n/a"' && ! printf '%s' "$( row "$o" "$d/docs" )" | grep -q no_file_edges; then ok "(A) a docs directory keeps its row"; else no "(A) docs row: $( row "$o" "$d/docs" )"; fi
-if python3 - "$ROOT/src/depdialect.h" "$ROOT/src/langfacts.h" <<'PY'; then ok "(A) fileEdges agrees with dependencyDialect: capable is never NotApplicable, not capable is never Resolved"; else no "(A) fileEdges contradicts dependencyDialect"; fi
+# Both headers are read as BIN was compiled (test/lib/optgrammar.py): an optional grammar adds one LangFacts row and one
+# dialect case under #ifdef RIPWIRE_HAVE_*, so the expected row count is the default 27 plus one per grammar BIN names.
+if python3 - "$ROOT/src/depdialect.h" "$ROOT/src/langfacts.h" "$ROOT/test/lib" "$BIN" <<'PY'; then ok "(A) fileEdges agrees with dependencyDialect: capable is never NotApplicable, not capable is never Resolved"; else no "(A) fileEdges contradicts dependencyDialect"; fi
 import re,sys
-dial=open(sys.argv[1]).read(); facts=open(sys.argv[2]).read()
+sys.path.insert(0,sys.argv[3]); import optgrammar
+defs=optgrammar.build_defines(sys.argv[4]); nopt=len(optgrammar.optional_grammars(sys.argv[4]))
+dial=optgrammar.active_source(open(sys.argv[1]).read(),defs); facts=optgrammar.active_source(open(sys.argv[2]).read(),defs)
 # the capable set is dependencyDialect( l ) != None (slice 6d, #490): strip comments, then pair each run of `case Lang::X:` labels with its return
 body=dial[dial.index('inline DepDialect dependencyDialect( Lang lang ) noexcept'):]
 body=re.sub(r'//[^\n]*','',body[:body.index('\n}\n')])
@@ -168,7 +172,7 @@ for labels,dialect in re.findall(r'((?:case Lang::\w+:\s*)+)return DepDialect::(
     if dialect!='None': capable|=set(re.findall(r'Lang::(\w+)',labels))
 table=facts[facts.index('kLangFacts = { {'):]
 rows=re.findall(r'\{ \.lang = Lang::(\w+)(.*?) \},\n',table,re.S)
-assert len(rows)==27 and len(capable)==17,(len(rows),len(capable))
+assert len(rows)==27+nopt and len(capable)==17,(len(rows),len(capable),nopt)
 for lang,rest in rows:
     m=re.search(r'\.fileEdges = FileEdges::(\w+)',rest); v=m[1] if m else 'Unmeasured'
     assert not (lang in capable and v=='NotApplicable'),lang

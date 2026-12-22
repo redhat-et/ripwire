@@ -1995,10 +1995,17 @@ private:
 };
 
 // The decl/def collapse FAMILY of a language (collapseDeclarationsOfName below): a definition evicts a declaration only
-// inside its own family. Kotlin is 1, Ruby is 2, and every other language shares 0.
-inline constexpr std::size_t kCollapseFamilies = 3u;
+// inside its own family. Kotlin is 1, Ruby is 2, SystemVerilog is 3 (only a build with the optional grammar has that
+// language; family 3 is then simply never used), and every other language shares 0.
+inline constexpr std::size_t kCollapseFamilies = 4u;
 inline std::size_t collapseFamilyOf( Lang lang ) noexcept
 {
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+    if( lang == Lang::SystemVerilog )
+    {
+        return 3u;
+    }
+#endif
     return lang == Lang::Kotlin ? 1u : lang == Lang::Ruby ? 2u : 0u;
 }
 
@@ -2023,6 +2030,9 @@ inline std::size_t collapseFamilyOf( Lang lang ) noexcept
 //     a same-named C declaration — a C extension's header — and the C call read unresolved. In its own family a Ruby
 //     symbol evicts nothing and is never evicted. A tree without a .rb file collapses byte-identically.
 //     Gate: test/rubybarecallcheck.sh ("Ruby has no declarations").
+//     SystemVerilog (optional grammar) likewise: its function or task body is never another language's prototype body, and
+//     in the shared family a bodied SV `function int step` evicted a C `int step( int );` and the C call lost its only
+//     target (CodeRabbit #1075). Gate: test/svcheck.sh (ON arm, "a C prototype survives a same-named SV function").
 // One pass marks which keys hold a definition and one keeps — O(K) per name, where the per-root version it replaces
 // rescanned the name's ids once per declaration. `ids` keeps its order, and is untouched when nothing is evicted.
 inline void collapseDeclarationsOfName( const IngestResult& ing, bool multiRoot, rw::SmallVec<NodeId, 2>& ids )
@@ -7449,6 +7459,101 @@ struct DispositionTally
 // changes NOTHING else — no candidate is admitted, dropped or reordered by it, so the emitted map is
 // byte-identical armed or not (test/pincensuscheck.sh arm (E) is the executable form of that sentence).
 
+// FE-A's verdict on a receiverless call (FalseEdgeRules::decide). Local: no reachable candidate and no proof the name is outside the
+// tree (a parameter, a local, a closure) — unresolved=.
+enum class FalseEdgeVerdict : std::uint8_t { Keep, Narrow, External, Local };
+
+// FE-A LangFacts::lexicalBareCalls (Zig): a bare call names the definition of the NEAREST scope around the call that defines the
+// name — a function, a container (struct/enum/union/opaque), an outer one, the file's top level — in the caller's own file. A
+// scope LEVEL is the start of the innermost function or container whose span holds a byte (-1: the file); a level is in reach
+// when its span holds the call. The innermost level in reach holding a candidate wins; a sibling container's or another file's
+// namesake is out of reach. One thing outranks it: a declaration the index does not record — an alias (`const assert =
+// std.debug.assert;`, `pub const Iterator = Unmanaged.Iterator;`), a parameter, a capture, a local — written at a level in
+// reach as deep as that winner or deeper (`declared`: every spelling of the name other than as a call). Then the by-name ladder
+// decides exactly as before. No candidate in reach and no such declaration: unresolved=, never a guess (test/zigcheck.sh L1-L3).
+struct LexicalBareCalls
+{
+    std::vector<std::vector<NodeId>>                 scopesByFile;   // fileId → its functions and containers, by sigStartByte
+    HashMap<std::string, std::vector<std::uint32_t>> declared;       // "<fileId>#name" → where the file spells a function name other than as a call
+
+    // the level `scope` (a scope of the call's file; kNoNode: the file) is, or nullopt when it does not hold the call
+    static std::optional<std::int64_t> levelInReach( const IngestResult& ing, const Reference& r, NodeId scope ) noexcept
+    {
+        if( scope == kNoNode )
+        {
+            return -1;
+        }
+        const Symbol& sc = ing.symbols[ scope ];
+        return ( sc.sigStartByte <= r.startByte && r.startByte < sc.endByte ) ? std::optional<std::int64_t>( sc.sigStartByte ) : std::nullopt;
+    }
+
+    // the deepest level in reach of the call that writes a declaration of its name (-2: none); `key` is the caller's lookup buffer
+    std::int64_t declarationLevel( const IngestResult& ing, const Reference& r, std::string& key ) const
+    {
+        std::int64_t deepest = -2;
+        if( const auto it = declared.find( fileNameKey( key, r.fileId, r.calleeName ) ); it != declared.end() )
+        {
+            for( std::uint32_t at : it->second )
+            {
+                const NodeId scope = innermostSpanHolding( ing, scopesByFile[ r.fileId ], at, at + 1 );
+                deepest            = std::max( deepest, levelInReach( ing, r, scope ).value_or( -2 ) );
+            }
+        }
+        return deepest;
+    }
+
+    // `ids` is the call's whole candidate list; `kept` (empty on entry) receives the narrowed list on Narrow
+    FalseEdgeVerdict decide( const IngestResult& ing, const Reference& r, std::span<const NodeId> ids, rw::SmallVec<NodeId, 2>& kept, std::string& key ) const
+    {
+        if( r.fileId >= scopesByFile.size() || scopesByFile[ r.fileId ].empty() )
+        {
+            return FalseEdgeVerdict::Keep;   // no scope recorded for the file (none defined, or its text unread: collectLexicalScopes)
+        }
+        // a candidate's level: in the call's file at a level that holds the call, else nullopt
+        const auto levelOf = [ & ]( const Symbol& s ) -> std::optional<std::int64_t>
+        {
+            return s.fileId == r.fileId ? levelInReach( ing, r, innermostEnclosingFn( ing, scopesByFile, s.id ) ) : std::nullopt;
+        };
+        std::int64_t nearest    = -2;   // the innermost level in reach holding a candidate; -2: none does
+        std::size_t  compatible = 0;
+        for( NodeId c : ids )
+        {
+            const Symbol& s = ing.symbols[ c ];
+            if( langCompatible( s.lang, r.lang ) )
+            {
+                ++compatible;
+                nearest = std::max( nearest, levelOf( s ).value_or( -2 ) );
+            }
+        }
+        const std::int64_t written = declarationLevel( ing, r, key );
+        if( written != -2 && written >= nearest )
+        {
+            return FalseEdgeVerdict::Keep;   // a written declaration names it: what it aliases is not read here
+        }
+        if( nearest == -2 )
+        {
+            return FalseEdgeVerdict::Local;
+        }
+        std::size_t narrowed = 0;
+        for( NodeId c : ids )
+        {
+            const Symbol& s    = ing.symbols[ c ];
+            const bool    lang = langCompatible( s.lang, r.lang );
+            if( !lang || levelOf( s ) == nearest )
+            {
+                kept.push_back( c );   // another language's candidate stays: the ladder's own language filter decides it
+                narrowed += lang ? 1u : 0u;
+            }
+        }
+        if( narrowed == compatible )
+        {
+            kept.clear();
+            return FalseEdgeVerdict::Keep;   // nothing out of reach or at an outer level: the ladder decides exactly as before
+        }
+        return FalseEdgeVerdict::Narrow;
+    }
+};
+
 // ── FE-A: FALSE-EDGE RULES (test/falseedgecheck.sh) ────────────────────────────────────────────────────────────────────────
 // The name ladder binds a call to the in-repo definitions of its SPELLING. Three call shapes have no in-repo target by
 // the language's own name-lookup rules and still got one — each a confident false row in a graded answer:
@@ -7486,14 +7591,13 @@ struct DispositionTally
 // trailing lambda ALONE: no receiver typing beyond the Kotlin pick above (a receiver of a Java type is not checked), no SAM conversion, qualified `kotlin.run { }` can still bind an in-tree Kotlin `run` (hedged),
 // a parenthesised lambda (`s.let( { } )`, `with( x, { } )`) is NOT trailing and keeps the ladder, and a Java method of
 // that name called from Kotlin WITH a trailing lambda is dropped (the same spelling is indistinguishable here).
-// PHP, Lua and Zig have no arm; a
+// PHP and Lua have no arm (Zig's is the lexical one: LexicalBareCalls); a
 // Go package whose name differs from its path's last element is not recognised as an import (its calls keep the
 // ladder); a JS `require` inside a function body and browser-only globals are not modelled; a JS script's top-level
 // function reached from another script by a bare global-table name would read as external.
 struct FalseEdgeRules
 {
-    enum class Verdict : std::uint8_t { Keep, Narrow, External, Local };   // Local: no reachable candidate and no proof the name is
-                                                                          //   outside the tree (a parameter, a local, a closure) — unresolved=
+    using Verdict = FalseEdgeVerdict;
 
     struct Alias
     {
@@ -7522,6 +7626,7 @@ struct FalseEdgeRules
         HashMap<std::string, char>                  jsVocabulary;    // jsModuleVocabulary, built only when a JS alias exists
         HashMap<std::string, char>                  rustOutsideUse;  // "<fileId>#name": a Rust `use` of a path outside the crate names it
         std::vector<std::vector<NodeId>>            functionsByFile; // fileId → its functions/methods sorted by sigStartByte (enclosingFunction)
+        LexicalBareCalls                            lexical;         // LangFacts::lexicalBareCalls files' scopes and written declarations
         bool                                        active = false;
     };
     Tables&                                     tbl;
@@ -7874,6 +7979,10 @@ struct FalseEdgeRules
         if( !active || r.role != RefRole::Call || !r.qualifier.empty() || r.fromSymbol >= ing.symbols.size() || r.recv != RecvKind::None )
         {
             return Verdict::Keep;
+        }
+        if( langFacts( r.lang ).lexicalBareCalls )
+        {
+            return tbl.lexical.decide( ing, r, ids, kept, key );
         }
         switch( r.lang )
         {
@@ -9184,6 +9293,111 @@ inline void collectRustOutsideUses( const IngestResult& ing, FalseEdgeRules& rul
     rustOutsideUses( ing, /*crateDirAware=*/false, rules.rustOutsideUse );
 }
 
+// the end of the quoted identifier (`form`: Zig's `@"name"`, on one line) that starts at `i`, or npos when none does
+inline std::size_t quotedIdentifierEnd( std::string_view text, std::size_t i, QuotedIdentifier form ) noexcept
+{
+    if( form != QuotedIdentifier::ZigAt || text.substr( i, 2 ) != "@\"" )
+    {
+        return std::string_view::npos;
+    }
+    const std::size_t close = text.find_first_of( "\"\n", i + 2 );
+    return close != std::string_view::npos && text[ close ] == '"' ? close + 1 : std::string_view::npos;
+}
+
+// collectDeclaredNames' token at `i`: where the scan resumes, and the name it spells as `defined` keys it (empty: no unqualified
+// identifier starts at `i`; a field `.@"name"` is skipped whole, never read as its inner `name`)
+struct DeclaredToken
+{
+    std::size_t      end;
+    std::string_view name;
+};
+inline DeclaredToken declaredTokenAt( std::string_view text, std::size_t i, QuotedIdentifier form, const HashMap<std::string_view, char>& defined )
+{
+    const bool        qualified = i > 0 && ( namesplit::isIdentChar( text[ i - 1 ] ) || text[ i - 1 ] == '@' || text[ i - 1 ] == '.' );
+    const std::size_t quotedEnd = quotedIdentifierEnd( text, i, form );
+    if( quotedEnd != std::string_view::npos )
+    {
+        const std::string_view raw = text.substr( i, quotedEnd - i );
+        // `defined` holds a needless `@"name"` as `name` (ingest_crawl.h bareIdentifierKey); the two keys never both occur
+        return { quotedEnd, qualified ? std::string_view{} : defined.contains( raw ) ? raw : raw.substr( 2, raw.size() - 3 ) };
+    }
+    if( qualified || !namesplit::isIdentStart( text[ i ] ) )
+    {
+        return { i + 1, {} };
+    }
+    const std::size_t end = std::size_t( std::find_if_not( text.begin() + i, text.end(), &namesplit::isIdentChar ) - text.begin() );
+    return { end, text.substr( i, end - i ) };
+}
+
+// FE-A LangFacts::lexicalBareCalls: where each identifier of `text` (file `fileId`) in `defined` is written other than as a call
+// (the next non-blank byte is no `(`) or a field (`.name`), into `out` under "<fileId>#name" — an alias, a parameter, a capture or a
+// local of that name, or the name in a comment or a string, which keeps the old answer. A definition's own name (`fn f(`) is
+// followed by `(` too. A quoted identifier (`form`: Zig's `@"name"`) is one token, keyed as definitions and calls key it
+// (ingest_crawl.h bareIdentifierKey), so `@"helper"()` is a call and `const @"type" = ...` declares `@"type"` (CR 4990550545).
+inline void collectDeclaredNames( std::string_view text, std::uint32_t fileId, QuotedIdentifier form, const HashMap<std::string_view, char>& defined,
+                                  HashMap<std::string, std::vector<std::uint32_t>>& out )
+{
+    std::string key;
+    for( std::size_t i = 0; i < text.size(); )
+    {
+        const DeclaredToken tok = declaredTokenAt( text, i, form, defined );
+        if( !tok.name.empty() && defined.contains( tok.name ) )
+        {
+            const std::size_t next = text.find_first_not_of( " \t\r\n", tok.end );
+            if( next == std::string_view::npos || text[ next ] != '(' )
+            {
+                out[ fileNameKey( key, fileId, tok.name ) ].push_back( std::uint32_t( i ) );
+            }
+        }
+        i = tok.end;
+    }
+}
+
+// FE-A LangFacts::lexicalBareCalls: each such file's functions and containers (the scopes a name is defined in), by start; empty
+// for every other file, and not sized at all in a tree without such a language.
+inline void collectLexicalScopes( const IngestResult& ing, FalseEdgeRules& rules )
+{
+    if( std::ranges::none_of( ing.symbols, []( const Symbol& s ) { return langFacts( s.lang ).lexicalBareCalls; } ) )
+    {
+        return;
+    }
+    rules.tbl.lexical.scopesByFile.assign( ing.files.size(), {} );
+    HashMap<std::string_view, char> defined;   // such a file's function names: the only names a bare call's declaration can matter for
+    for( const Symbol& s : ing.symbols )
+    {
+        const bool scope = s.kind == SymKind::Function || s.kind == SymKind::Method || s.kind == SymKind::Class || isStructOrNamedType( s.kind );
+        if( scope && langFacts( s.lang ).lexicalBareCalls && s.fileId < ing.files.size() )
+        {
+            rules.tbl.lexical.scopesByFile[ s.fileId ].push_back( s.id );
+            if( s.kind == SymKind::Function || s.kind == SymKind::Method )
+            {
+                defined.try_emplace( s.name, 1 );
+            }
+        }
+    }
+    for( std::uint32_t f = 0; f < rules.tbl.lexical.scopesByFile.size(); ++f )
+    {
+        if( rules.tbl.lexical.scopesByFile[ f ].empty() )
+        {
+            continue;
+        }
+        if( const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) ) )
+        {
+            collectDeclaredNames( *text, f, langFacts( ing.symbols[ rules.tbl.lexical.scopesByFile[ f ].front() ].lang ).quotedIdentifiers, defined,
+                                  rules.tbl.lexical.declared );
+        }
+        else
+        {
+            rules.tbl.lexical.scopesByFile[ f ].clear();   // its declarations unread: the file's calls keep the ladder (LexicalBareCalls::decide)
+        }
+    }
+    for( std::vector<NodeId>& list : rules.tbl.lexical.scopesByFile )
+    {
+        std::ranges::sort( list, [ & ]( NodeId a, NodeId b ) { return ing.symbols[ a ].sigStartByte < ing.symbols[ b ].sigStartByte
+                                                                      || ( ing.symbols[ a ].sigStartByte == ing.symbols[ b ].sigStartByte && a < b ); } );
+    }
+}
+
 // RESOLVE-WORKERS: fills the SHARED tables; the caller binds one shell per resolve worker over them.
 inline FalseEdgeRules::Tables buildFalseEdgeRules( const IngestResult& ing, const HashMap<std::string, char>& classNames, const ExternalVeto& veto,
                                                    const ExternalVetoTables& vetoTables, const rw::FileAdjacency& directIncludes,
@@ -9213,6 +9427,7 @@ inline FalseEdgeRules::Tables buildFalseEdgeRules( const IngestResult& ing, cons
         std::ranges::sort( list, [ & ]( NodeId a, NodeId b ) { return ing.symbols[ a ].sigStartByte < ing.symbols[ b ].sigStartByte
                                                                       || ( ing.symbols[ a ].sigStartByte == ing.symbols[ b ].sigStartByte && a < b ); } );
     }
+    collectLexicalScopes( ing, rules );
     if( std::ranges::any_of( ing.symbols, []( const Symbol& s ) { return s.lang == Lang::Go; } ) )
     {
         collectGoModules( ing, rules );

@@ -41,10 +41,10 @@ static void check( bool cond, const char* msg )
 }
 
 // normalizeSpan over the whole string; returns the joined token stream (trailing space trimmed) + count.
-static std::pair<std::string, std::uint32_t> norm( const std::string& s, bool stripHash = false )
+static std::pair<std::string, std::uint32_t> norm( const std::string& s, Lang lang = Lang::Unknown )
 {
     std::uint32_t tc = 0;
-    std::string   out = normalizeSpan( s, 0, std::uint32_t( s.size() ), tc, stripHash );
+    std::string   out = normalizeSpan( s, 0, std::uint32_t( s.size() ), tc, lang );
     if( !out.empty() && out.back() == ' ' )
     {
         out.pop_back();
@@ -52,9 +52,9 @@ static std::pair<std::string, std::uint32_t> norm( const std::string& s, bool st
     return { out, tc };
 }
 // normalizeTokens over the whole string; join with single spaces so it can be compared to norm()'s stream.
-static std::string toks( const std::string& s, bool stripHash = false )
+static std::string toks( const std::string& s, Lang lang = Lang::Unknown )
 {
-    std::vector<std::string> v = normalizeTokens( s, 0, std::uint32_t( s.size() ), stripHash );
+    std::vector<std::string> v = normalizeTokens( s, 0, std::uint32_t( s.size() ), lang );
     std::string out;
     for( std::size_t i = 0; i < v.size(); ++i )
     {
@@ -107,24 +107,43 @@ int main()
     // ── F2-f — `#` line comments dropped for hash-comment languages; kept as punctuation otherwise ───────
     // A contraction in the comment (`don't`) is exactly what used to open a runaway char literal.
     const std::string pyBody = "x = 1  # don't touch this\ny = 2";
-    check( norm( pyBody, /*stripHash=*/true ).first == "$I = $N $I = $N", "F2-f Python `# don't ...` comment dropped when stripHash" );
-    check( norm( pyBody, /*stripHash=*/false ).first != norm( pyBody, true ).first, "F2-f `#` kept (as punctuation) when !stripHash" );
+    check( norm( pyBody, Lang::Python ).first == "$I = $N $I = $N", "F2-f Python `# don't ...` comment dropped for Python" );
+    check( norm( pyBody, Lang::Unknown ).first != norm( pyBody, Lang::Python ).first, "F2-f `#` kept (as punctuation) for a language without `#` comments" );
     // two DIFFERENT Python bodies that share a contraction comment must NOT normalize identically (fix).
     const std::string py1 = "for it in xs:\n    # don't skip\n    a.append( it * 2 )\n    b = 3";
     const std::string py2 = "for it in xs:\n    # don't skip\n    a.append( it + 9 )\n    b = 7";
-    check( norm( py1, true ).first != norm( py2, true ).first, "F2-f differing Python bodies w/ contraction comments differ" );
+    check( norm( py1, Lang::Python ).first != norm( py2, Lang::Python ).first, "F2-f differing Python bodies w/ contraction comments differ" );
 
     // ── F2 parity — normalizeTokens (the Type-3 lexer) matches normalizeSpan's stream on the same inputs ─
     check( toks( "1'000'000" ) == "$N",           "parity normalizeTokens 1'000'000 -> $N" );
     check( toks( "'a str" )    == "' $I $I",       "parity normalizeTokens lifetime -> ' $I $I" );
     check( toks( "'x'" )       == "$S",            "parity normalizeTokens 'x' -> $S" );
-    check( toks( pyBody, true ) == "$I = $N $I = $N", "parity normalizeTokens Python comment dropped" );
+    check( toks( pyBody, Lang::Python ) == "$I = $N $I = $N", "parity normalizeTokens Python comment dropped" );
 
     // ── P3 — cloneIsKeyword membership (hash set) still correct ──────────────────────────────────────────
     check(  cloneIsKeyword( "if" ) && cloneIsKeyword( "return" ) && cloneIsKeyword( "impl" ) && cloneIsKeyword( "async" ),
             "P3 known keywords resolve true" );
     check( !cloneIsKeyword( "acc" ) && !cloneIsKeyword( "" ) && !cloneIsKeyword( "iff" ),
             "P3 non-keywords resolve false" );
+
+    // ── P4 — keywords are per language in the clone normalization (kCloneReservedRows); an unlisted language keeps the union ──
+    check( !cloneKeywordReservedIn( "match", Lang::Python ) && cloneKeywordReservedIn( "match", Lang::Rust ),
+           "P4 `match` is an identifier in Python, a keyword in Rust" );
+    check( !cloneKeywordReservedIn( "ref", Lang::Cpp ) && !cloneKeywordReservedIn( "self", Lang::Go ) && cloneKeywordReservedIn( "type", Lang::Go ),
+           "P4 C++ `ref` and Go `self` are identifiers; Go `type` is a keyword" );
+    check( cloneKeywordReservedIn( "self", Lang::Python ) && cloneKeywordReservedIn( "and", Lang::Cpp ) && !cloneKeywordReservedIn( "new", Lang::C ),
+           "P4 Python `self` stays (convention), C++ `and` is an alternative token, C `new` is an identifier" );
+    check( cloneKeywordReservedIn( "map", Lang::Bash ) && cloneKeywordReservedIn( "match", Lang::Unknown ),
+           "P4 a language with no row keeps the union" );
+    check( norm( "match = item.price", Lang::Python ).first == norm( "m = item.price", Lang::Python ).first,
+           "P4 a rename onto `match` leaves a Python stream unchanged" );
+    check( norm( "match x { _ => 1 }", Lang::Rust ).first == "match $I { $I = > $N }", "P4 Rust `match` stays verbatim" );
+    check( toks( "int ref = 0;", Lang::Cpp ) == "int $I = $N ;", "P4 parity: normalizeTokens reads the language too" );
+
+    // ── P5 — a `\` that ends a line is a continuation (layout), any other `\` is still a token ──────────────────
+    check( norm( "t = a * \\\n    b", Lang::Python ).first == norm( "t = a * b", Lang::Python ).first, "P5 `\\` + LF is whitespace" );
+    check( norm( "t = a * \\\r\n    b", Lang::Python ).first == norm( "t = a * b", Lang::Python ).first, "P5 `\\` + CRLF is whitespace" );
+    check( norm( "a \\ b" ).second == 3, "P5 a `\\` not ending a line stays one token" );
 
     if( g_fail ) { std::fprintf( stderr, "clonelex_harness: FAIL\n" ); return 1; }
     std::printf( "clonelex_harness: ALL PASS\n" );

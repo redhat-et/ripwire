@@ -293,6 +293,7 @@ if seen == len( FIXTURES ):
 # is "a number that is printed but not checked". If you add a row, force the gate to fail and read the
 # status; do not infer it from the `exit` literal you can see, because the one that fires may be another.
 FAILFAST = {
+    "fortaskinputcheck.sh":    ( "its arms accumulate inside one python3 heredoc (fail, sys.exit(fail)) whose rc is captured into `rc` and re-exited; the shell pre-checks (no binary, no fixture dir) exit 2 at once. rc READ, not inferred: run against /usr/bin/true (every answer empty) it exits 1; the #1074 merge build exits 0 (2026-12-19)", 1 ),
     "questionsubjectcheck.sh": ( "its arms accumulate inside one embedded Python block (fails, sys.exit(1 if fails else 0)), the script's last command, so the shell exits on its status. rc READ, not inferred: run against the pre-lane main binary a83ce6783 (no subject=, 82 arms red) and against /usr/bin/true (every answer empty), it exits 1 both times (2026-11-30)", 1 ),
     "subjectroutecheck.sh":    ( "its arms accumulate inside one TRAILING python3 heredoc (fails, sys.exit(1 if fails else 0)), the script's last command, so its rc IS the script's. rc READ, not inferred: run against S1's head ff8ad523b (no subject route, 33 arms red) and against /usr/bin/true (every answer empty), it exits 1 both times (2026-11-30)", 1 ),
     "searchcallcheck.sh":      ( "a python3 scanner prints the hits and the shell exits 1 at once on the first failing check (a planted control the scanner misses, a std:: site in src/, a vacuous scan); no arm is accumulated. rc READ, not inferred: a planted std::binary_search appended to a scratch copy of src/editcheck.h exits 1, the clean copy exits 0 (2026-12-02)", 1 ),
@@ -331,6 +332,7 @@ FAILFAST = {
     "impacttypecheck.sh":       ( "verdict is a TRAILING python3 heredoc; its rc IS the script's",       1 ),
     "isolateprovenancecheck.sh":( "verdict is a TRAILING python3 heredoc; its rc IS the script's",       1 ),
     "lintprecisioncheck.sh":    ( "verdict is a TRAILING python3 heredoc; its rc IS the script's",       1 ),
+    "mcpbodydedupcheck.sh":     ( "python3 heredoc accumulates fail and sys.exit(fail); its rc captured into `rc` and re-exited; FORCED on the pre-R12 binary 0f079ba0e (arms B/C/H fail), rc read, not inferred", 1 ),
     "mcpattrparitycheck.sh":    ( "python3 heredoc's rc captured into `rc` and re-exited; FORCED by breaking one RENAME entry, rc read, not inferred", 1 ),
     "mcpcontractcheck.sh":      ( "python3 heredoc's rc captured into `rc`, propagated by a brace group", 1 ),
     "headleakcheck.sh":         ( "python3 heredoc's rc captured into `rc` and re-exited as 0/1; FORCED on the pre-fix binary (7 FAIL lines) and on two adversary builds, rc 1 read, not inferred", 1 ),

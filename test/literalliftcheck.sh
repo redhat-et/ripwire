@@ -17,6 +17,7 @@
 set -u
 export RIPWIRE_NO_CORE_LEGEND=1
 export RIPWIRE_LTR=0   # the lift is observed through s=; the learned rerank (forltrrerank.h) re-hands the head's scores by place, so it is held off
+export RIPWIRE_STAGE2=0   # stage 2 (forstage2.h, on by default) runs after the rerank and re-hands the head's scores by place too: held off
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"

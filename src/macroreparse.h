@@ -579,16 +579,24 @@ inline void findMemberMacroInvocations( std::string_view src, std::vector<BlankS
     }
 }
 
+// The bytes [startByte, endByte) of `out` (clamped to its size) replaced by spaces, newlines kept; returns the clamped end.
+// THE one blanking primitive of the re-parse family (blankSpansInPlace below, metalmask.h applyMask).
+inline std::uint32_t blankRangeInPlace( std::string& out, std::uint32_t startByte, std::uint32_t endByte ) noexcept
+{
+    const std::uint32_t end = std::min<std::uint32_t>( endByte, std::uint32_t( out.size() ) );
+    for( std::uint32_t index = startByte; index < end; ++index )
+    {
+        out[ index ] = out[ index ] == '\n' ? '\n' : ' ';
+    }
+    return end;
+}
+
 // Every span's bytes of `text` replaced by spaces, in place. Same length, same newlines, so every offset carries over.
 inline void blankSpansInPlace( std::string& out, std::span<const BlankSpan> spans )
 {
     for( const BlankSpan& span : spans )
     {
-        const std::uint32_t end = std::min<std::uint32_t>( span.endByte, std::uint32_t( out.size() ) );
-        for( std::uint32_t index = span.startByte; index < end; ++index )
-        {
-            out[ index ] = out[ index ] == '\n' ? '\n' : ' ';
-        }
+        blankRangeInPlace( out, span.startByte, span.endByte );
     }
 }
 

@@ -39,3 +39,9 @@ function nb_kw_if_spaced () if true; then local NB_KWIF_SET=1; fi
 # The keyword spelling inside an enclosing subshell: the skipped signature `(` balances the enclosing paren count.
 ( function nb_kw_enclosed () { local NB_KWSUB_SET=1; } )
 : "${NB_KWSUB_SET:?}"
+
+# The composition (#1015 × #1029): the call-order rule follows a non-brace body now that the body is tracked.
+# nb_called is called only after NB_CALLED_SET=1, so the required read inside its if/fi body is the script's own.
+nb_called() if true; then : "${NB_CALLED_SET:?}"; fi
+NB_CALLED_SET=1
+nb_called

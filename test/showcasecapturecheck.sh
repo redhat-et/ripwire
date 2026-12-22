@@ -638,6 +638,25 @@ else
         no "(I) '$BIN . --legend-dict' printed no dictv=/entries= line at all — cannot compare against the recorded figure"
     elif [ "$recorded" = "$live" ]; then
         ok "(I) $( basename "$newestCapture" )'s recorded --legend-dict figure ($recorded) matches the live binary — the capture is not stale on this corpus-free number"
+    elif [ -n "$( python3 -I "$ROOT/test/lib/optgrammar.py" grammars "$BIN" )" ]; then
+        # A binary built with an optional grammar (--version grammars+=) carries that grammar's legend rows on top of the
+        # default dictionary the capture records (src/compactlegend.h rows under #ifdef RIPWIRE_HAVE_*). Its dictv= is
+        # another dictionary by construction, so the comparison is entries= = recorded + those rows, counted from source
+        # as this binary and a default build compile it; the dictv= itself is judged on the default-build legs.
+        extra="$( python3 -I - "$ROOT/test/lib" "$BIN" "$ROOT/src/compactlegend.h" <<'PYX'
+import re, sys
+sys.path.insert(0, sys.argv[1]); import optgrammar
+raw = open(sys.argv[3], encoding="utf-8").read()
+rows = lambda t: len(re.findall(r'^\s*\{ "', t, re.M))
+print(rows(optgrammar.active_source(raw, optgrammar.build_defines(sys.argv[2]))) - rows(optgrammar.active_source(raw, set())))
+PYX
+)"
+        recN="${recorded##*entries=}"; liveN="${live##*entries=}"
+        if [ -n "$extra" ] && [ "$extra" -ge 1 ] && [ "$liveN" = "$(( recN + extra ))" ]; then
+            ok "(I) optional-grammar build: live entries=$liveN = the capture's $recN + $extra optional-grammar legend row(s); the capture's dictv= is checked on default builds"
+        else
+            no "(I) $( basename "$newestCapture" )'s recorded --legend-dict figure is STALE for this optional-grammar build: capture [$recorded] + ${extra:-?} optional row(s) != live [$live]"
+        fi
     else
         no "(I) $( basename "$newestCapture" )'s recorded --legend-dict figure is STALE: capture says [$recorded], the live binary says [$live] — regenerate the capture, do not hand-edit the number"
     fi

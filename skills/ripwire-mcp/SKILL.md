@@ -37,6 +37,9 @@ body — `ripwire:fetch_body` it only when you need it.
 
 - An expected symbol missing from the ranked output: `ripwire <dir> --skipped --legend=compact` (a size ceiling dropped its file?), then
   `ripwire <dir> --doctor --legend=compact`.
+- A row ranked where you did not expect on an issue-sized (200+ character) task: rerun with `--explain-rank` (MCP
+  `explain_rank="head"`; `=all` / `"all"` for every scored row) for each re-sorted row's learned score, its place before
+  and after, and the three features that moved it; `ripwire --explain-model` prints the compiled learned table (not a `RIPWIRE_STAGE2_MODEL` override).
 - A stale index after a rebase, or the wrong binary answering: `--doctor` (binary-vs-PATH staleness, grammar compile,
   cache health); Codex: `ripwire <repo> --doctor --agent=codex`.
 - "no project root": `$HOME`, `/` and system directories are never a root over MCP — pass the project directory.

@@ -7,15 +7,19 @@
 import numpy as np
 
 def make_bins( X, max_bins=255 ):
-    # per feature: the sorted distinct float32 cut values (observed values), at most max_bins-1 cuts at quantiles
+    # per feature: the sorted distinct float32 cut values (observed values), at most max_bins-1 cuts at quantiles. A nan (a missing value)
+    # takes no part in the cuts; apply_bins puts it past the last cut, so every split sends it right, as the walk does (nan <= t is false).
+    # Without a nan the cuts are the same as before.
     cuts = []
     for f in range( X.shape[1] ):
-        v = np.unique( X[:, f] )
+        x = X[:, f]
+        x = x[~np.isnan( x )]
+        v = np.unique( x )
         if len( v ) <= 1: cuts.append( np.array( [], dtype=np.float32 ) ); continue
         if len( v ) - 1 <= max_bins - 1:
             c = v[:-1]
         else:
-            q = np.quantile( X[:, f], np.linspace( 0, 1, max_bins + 1 )[1:-1], method="inverted_cdf" ).astype( np.float32 )
+            q = np.quantile( x, np.linspace( 0, 1, max_bins + 1 )[1:-1], method="inverted_cdf" ).astype( np.float32 )
             c = np.unique( q )
             c = c[c < v[-1]]
         cuts.append( c.astype( np.float32 ) )

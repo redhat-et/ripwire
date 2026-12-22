@@ -5,6 +5,7 @@
 #include "infra/vecappend.h"  // rw::appendMoved — the per-file lists of the walk and the cap scan merged in file order
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
 #include "langfacts.h"
+#include "tanglelang.h"         // tangleLang(l).gate / .minorWhy: whether a gating tangle row gates in a language, and why not
 #include "infra/sizeparse.h"
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 
@@ -37,7 +38,7 @@
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
 #include "looplang.h"           // the super-linear kind: the generic loop reader (loopfacts.h) and the per-language tables
 #include "silentcap.h"          // the defect-shape facet silent-cap (its cap scan and the tree's two name sets)
-#include "countdrift.h"         // the defect-shape kind's per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, npos-wrap, npos-stored, unsigned-wrap)
+#include "countdrift.h"         // the defect-shape kind's per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, npos-wrap, npos-stored, unsigned-wrap, status-unread)
 #include "arch.h"               // fnv1a64
 #include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives this header and qcoupling.h share
 #include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
@@ -57,6 +58,8 @@
 #include "infra/namesplit.h"    // afterLast — a path's last component (isConftestFile, pythonModuleTail), not a third hand-rolled basename
 #include "infra/jsonesc.h"      // L2 — rw::jsonesc::escapeMcp for staleAcksJsonArray's kind= field (the same posture serialize.h's jsonStr uses)
 #include "infra/platform.h"     // RW_LIFETIMEBOUND — the DefectSiteKey projection lambdas; owned here, not transitively
+#include "qdassertladder.h"   // Q3 assertion-strength ladder: the defect-shape kind's report-only test-strength section
+#include "qdnamesake.h"       // Q4 near-namesake: the duplication kind's report-only name-side facet
 #include "sourceidentity.h"    // rw::kRipwireSourceIdentity — the producer identity the qsnap/qbody keys and blob header carry
 
 #include "btree.hpp"              // gtl btree_map — sorted like std::map, cache-friendly nodes (house rule: never std::map)
@@ -127,6 +130,7 @@ struct QualityScanCounters
     std::atomic<std::uint64_t> healFilledCmp   { 0 };   // row 10: already-filled target anchors compared per rename alias
     std::atomic<std::uint64_t> nearMoveCmp     { 0 };   // row 4 (measured, NOT changed): candidate x vacated sketch compares
     std::atomic<std::uint64_t> shrinkLcsCells  { 0 };   // row 6 (measured, NOT changed): LCS DP cells over the shrink-rule pairs
+    std::atomic<std::uint64_t> loopReads       { 0 };   // the super-linear kind: tokens its loop reader looked at (loopfacts ScanStats::reads)
 };
 
 inline QualityScanCounters& qualityScanCounters() noexcept
@@ -153,11 +157,12 @@ struct QualityScanCounterReporter
         const QualityScanCounters& c = qualityScanCounters();
         rw::emitTo( stderr,
                     "ripwire: qscan defect_line_bytes={} defect_owner_defs={} rust_drop_defs={} defect_credit_cmp={}"
-                    " similar_row_cmp={} heal_filled_cmp={} near_move_cmp={} shrink_lcs_cells={}\n",
+                    " similar_row_cmp={} heal_filled_cmp={} near_move_cmp={} shrink_lcs_cells={} loop_reads={}\n",
                     c.defectLineBytes.load( std::memory_order_relaxed ), c.defectOwnerDefs.load( std::memory_order_relaxed ),
                     c.rustDropDefs.load( std::memory_order_relaxed ), c.defectCreditCmp.load( std::memory_order_relaxed ),
                     c.similarRowCmp.load( std::memory_order_relaxed ), c.healFilledCmp.load( std::memory_order_relaxed ),
-                    c.nearMoveCmp.load( std::memory_order_relaxed ), c.shrinkLcsCells.load( std::memory_order_relaxed ) );
+                    c.nearMoveCmp.load( std::memory_order_relaxed ), c.shrinkLcsCells.load( std::memory_order_relaxed ),
+                    c.loopReads.load( std::memory_order_relaxed ) );
     }
 };
 
@@ -1768,9 +1773,10 @@ inline std::uint64_t defectFileAnchor( std::string_view relPath )
     return pathQualifiedKey( relPath, "<file>", "" );
 }
 
-// A site value's low FOUR bits are its facet (sixteen facets, thirteen used; QD-UNCHECKED-STATUS widened two bits to three at
-// kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42; the tenth, silent-cap, needed
-// no widening and moved no site value, at 43). Every widening moves every site
+// A site value's low FOUR bits are its facet (sixteen facets, fourteen used; QD-UNCHECKED-STATUS widened two bits to three at
+// kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42; the tenth, silent-cap, the
+// twelfth through fourteenth — npos-wrap, npos-stored, unsigned-wrap, status-unread — needed no widening and moved no site
+// value, at 43, 54, 55 and 56). Every widening moves every site
 // value whose hash had the newly claimed bit set, and with it the defectRowKey of every row holding such a site, so each one
 // is a SCHEME: kLegacyFacetMasks below keeps the retired spellings for the ack migration.
 inline constexpr std::uint64_t kDefectFacetMask = 15;
@@ -2528,7 +2534,7 @@ inline std::uint64_t moveCidOf( const Symbol& s, std::string_view def )
 inline CloneSketch moveSketchOf( const Symbol& s, std::string_view def )
 {
     const std::string body( bodyAfterSignature( s, def ) );
-    return cloneSketchOfStream( normalizeTokens( body, 0, std::uint32_t( body.size() ), usesHashLineComments( s.lang ) ) );
+    return cloneSketchOfStream( normalizeTokens( body, 0, std::uint32_t( body.size() ), s.lang ) );
 }
 
 // The move identities of one tree: moveCidOf per node (0 = none) and, for the same nodes, the sketch (sparse, ascending node order).
@@ -3953,8 +3959,22 @@ inline std::string cacheRootKeyHex( const std::string& root )
 // `static_assert( quality::kIngestParserVerMirror == kParserVer && … )`, so a missed mirror now fails the build. It does
 // not include this header; it relies on ingest.cpp including quality.h (line 13) before ingest_cache.h, and a reorder
 // that broke that fails the build on the undeclared name rather than passing.
-constexpr std::uint32_t kIngestCacheVersionMirror   = 64;   // MUST equal ingest.cpp's kCacheVersion (gated); 64 = train 072b (leaner-blob compact row codec + minified-lex FileHealth minifiedLineBytes + minified-neutral pruned-def statistics family + py-receivers Python ReturnType / CallResult / RecvCall / PyOverloadStub rows), 60 = lane qd-debug-leftover (construct-hit debug-print tag), 59 = #995 (include record isDeferred u8), 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
-constexpr std::uint32_t kIngestParserVerMirror    = 436;  // MUST equal ingest.cpp's kParserVer   (gated)
+constexpr std::uint32_t kIngestCacheVersionMirror   = 65;   // MUST equal ingest.cpp's kCacheVersion (gated); 65 = noise tiers (FileHealth copyrightHolder), 64 = train 072b (leaner-blob compact row codec + minified-lex FileHealth minifiedLineBytes + minified-neutral pruned-def statistics family + py-receivers Python ReturnType / CallResult / RecvCall / PyOverloadStub rows), 60 = lane qd-debug-leftover (construct-hit debug-print tag), 59 = #995 (include record isDeferred u8), 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
+constexpr std::uint32_t kIngestParserVerMirror    = 448;  // MUST equal ingest.cpp's kParserVer   (gated)
+                                                          // 448 = 2026-12-20, community train 073c, the combined train's one landing number (rich 449): #1049 / #489 slice 4d (@pfalor; the PR's
+                                                          //   400): Rust `impl Trait for Type` read through a tags.scm @reference.base capture; the side-stream visitor is deleted.
+                                                          // 446 = 2026-12-20, #937 (landing number above main's 438; rich 447): Go grouped
+                                                          //   parameters count names, not declarations (`a, b int` is params=2); a
+                                                          //   type-parameter list is skipped by the parameter-list search.
+                                                          // 444 = 2026-12-18, lane/tangle-dispatch-data-073 (rich 445): the tangle walk's steer condition fix and
+                                                          //   its switch / match arms in nine languages, Lua's statement clock (ingest_cache.h has the detail).
+                                                          // 442 = 2026-12-18, integration/train-073e: ONE bump above 436 (rich 443; 438-441 held) for RS-MACRO-ITEMS (Rust items in an
+                                                          //   item-position brace macro), LOSTFIX-GPU (#1002 G6 macro-body CUDA launch, #1007 G2 CUDA headers, #1007 Metal mask),
+                                                          //   GO-RECEIVER-PARAMS (a Go receiver is no parameter) and COUPLING-NARROW-A (TS/JS type-only imports deferred).
+                                                          // 440 = 2026-12-18, ZIG-LEXICAL-BIND: Zig `@"name"` keyed `name` when its quotes are needless (rich 441).
+                                                          // 438 = 2026-12-19, #1072 merging #1071 (rich 439): both held 436 (lane3 clone key; #1031 doc reading).
+                                                          // 436 = 2026-12-18, lane3 quality-b (the lane's 410, above main's 434; rich 437): per-language clone keywords
+                                                          //   and the `\` line continuation in the clone key.
                                                           // 436 = 2026-12-17, #1031 / #1033 (@muayyad-alsadi; rich 437): the doc above attribute lines is indexed.
                                                           // 434 = 2026-12-17, Zig STEP 1 (#1058 / #166, @csy20; the PR's 400; rich 435):
                                                           //   Zig indexed (Lang::Zig, queries/zig/tags.scm, vendored tree-sitter-zig 6479aa13).
@@ -4404,11 +4424,27 @@ constexpr std::uint32_t kIngestParserVerMirror    = 436;  // MUST equal ingest.c
                                                           // orchestrator's merge missed it too, qschemetripcheck/qextractionkeycheck
                                                           // caught it post-merge (fixed on main; W2b hit the same drift in its
                                                           // worktree independently). Mirror in the SAME diff, every time.
+// The extraction identity THIS build writes and accepts (ingest_cache.h kBuildParserVer, which static_asserts the two equal):
+// the mirror above in a default build; in one with the optional SystemVerilog grammar (RIPWIRE_HAVE_SYSTEMVERILOG) the mirror
+// plus kSvIdentityOffset, so it moves with every kParserVer bump (CodeRabbit 4990586379). A default identity stays below
+// kSvIdentityStride and an ON one is kSvIdentityBase + kSvExtractionRev * kSvIdentityStride + kParserVer, so the two never
+// meet and the pair (rev, kParserVer) is one-to-one. Bump kSvExtractionRev on an extraction change only the ON build sees.
+#ifdef RIPWIRE_HAVE_SYSTEMVERILOG
+inline constexpr std::uint32_t kSvIdentityBase   = 50000;
+inline constexpr std::uint32_t kSvIdentityStride = 5000;
+inline constexpr std::uint32_t kSvExtractionRev  = 1;   // bump on an ON-only extraction change; 1 = SV tf port counts (CodeRabbit 4990586374)
+inline constexpr std::uint32_t kSvIdentityOffset = kSvIdentityBase + kSvExtractionRev * kSvIdentityStride;
+static_assert( kIngestParserVerMirror < kSvIdentityStride && kSvIdentityOffset + kSvIdentityStride <= 100000,
+               "the SystemVerilog identity range must stay above every default kParserVer and below 100000" );
+inline constexpr std::uint32_t kBuildParserVerMirror = kIngestParserVerMirror + kSvIdentityOffset;
+#else
+inline constexpr std::uint32_t kBuildParserVerMirror = kIngestParserVerMirror;
+#endif
 
 // The extraction-identity tag folded into every sha-keyed filename key below. One string, one place.
 inline std::string extractionIdentityTag()
 {
-    return "x" + std::to_string( kIngestCacheVersionMirror ) + "." + std::to_string( kIngestParserVerMirror );
+    return "x" + std::to_string( kIngestCacheVersionMirror ) + "." + std::to_string( kBuildParserVerMirror );
 }
 
 // ─── the PRODUCER IDENTITY — which build computed a cached Snapshot ─────────────────────────────────────
@@ -4590,7 +4626,7 @@ static_assert( std::size( kRootBlobShapes ) == static_cast<std::size_t>( RootBlo
 // Everything after the root key, build tag included: `-c<format>p<parser>.bin`, `-c<format>p<parser>.cache`.
 inline std::string rootBlobTail( const RootBlobShape& shape )
 {
-    return std::format( "-c{}p{}{}", kIngestCacheVersionMirror, kIngestParserVerMirror, shape.ext );
+    return std::format( "-c{}p{}{}", kIngestCacheVersionMirror, kBuildParserVerMirror, shape.ext );
 }
 
 // The builder for every root-keyed family. They sat in different translation units and each open-coded the same
@@ -5785,7 +5821,11 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // compares two start positions (find( c, a ) no longer clears find( c, b )), so sites a v54 blob left out are now in; unsigned-wrap
 // reads an earlier `if( n == 0 ) return;` guard and a lambda's specifiers in its scope walk, so sites a v54 blob holds are now
 // out. A v54 blob served here would read the first as added and miss the second's removal. Bumped 54 -> 55.
-constexpr std::uint32_t kQSnapCacheScheme = 55;
+// v56 (2026-12-12, lane qd-status-unread, #876; rebased 12-16 above NPOS-SCANNER-FLOORS-073's v55) — the defect-shape SITE SET grew again: a fourteenth facet, status-unread,
+// adds sites in Bash test scripts (a capture of a command under test whose exit status nothing reads, then a judgment that
+// demands the text), so a v55 blob holds no status-unread site. Facet 13 fits the four facet bits: no site value moves.
+// Bumped 55 -> 56. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 56;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,
@@ -6003,7 +6043,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     buf.append( kQSnapMagic, 4 );
     qsnapPut( buf, kQSnapCacheScheme );
     qsnapPut( buf, kIngestCacheVersionMirror );
-    qsnapPut( buf, kIngestParserVerMirror );
+    qsnapPut( buf, kBuildParserVerMirror );
     qsnapPut( buf, producerIdentityHash() );
     qsnapPut( buf, fnv1a64( headSha ) );
 
@@ -6099,7 +6139,7 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
     {
         return false;
     }
-    if( !qsnapGet( p, end, blobParserVer ) || blobParserVer != kIngestParserVerMirror )
+    if( !qsnapGet( p, end, blobParserVer ) || blobParserVer != kBuildParserVerMirror )
     {
         return false;
     }
@@ -8292,7 +8332,7 @@ inline bool cloneGroupHeldAcrossRenames( const CloneGroup& cg, const std::vector
 // Every defect-shape site in the tree, anchored on the innermost enclosing definition (byte-span containment,
 // the same rule error-masking counts by) or on the file. Languages: C++ (format-arity, utf8-cut,
 // dedup-first, unchecked-status, unhandled-arm, silent-cap), C (unchecked-status, unhandled-arm), Python (format-arity,
-// unchecked-status, unhandled-arm), Bash (unhandled-arm; vacuous-assert, zero-evidence and borrowed-verdict under a test-script path); count-drift in
+// unchecked-status, unhandled-arm), Bash (unhandled-arm; vacuous-assert, zero-evidence, status-unread and borrowed-verdict under a test-script path); count-drift in
 // Markdown and in C/C++ string literals, against the tree's name arrays (cFamilyDefectTables). Each scanned file also
 // leaves its presence record; a file that does not read leaves the unreadable record instead and contributes
 // no site (a partial read is evidence of nothing, forEachSymbolBody's rule) — the delta then judges no current
@@ -8719,6 +8759,7 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
         }
         loopfacts::ScanStats              stats;
         const std::vector<loopfacts::LoopSite> sites = loopfacts::scanFile( *table, src, fnSpans, stats );
+        qscanAdd( qualityScanCounters().loopReads, stats.reads );
         std::vector<std::uint32_t>        lineHeads;   // one table per file: a site's line is a binary search, not a count from byte 0
         for( const loopfacts::LoopSite& st : sites )
         {
@@ -11175,6 +11216,10 @@ struct Regression
     // SL-RANK — a kind's own listing order, 1-based (super-linear rows by order::rankLess, then path and line); 0 = the
     // kind lists by sym, as every other kind does. The final sort reads it between kind and sym.
     std::uint32_t listOrder = 0;
+    // COUPLING-NARROW-A: a finding the kind COUNTS instead of printing (coupling_kind::printsBesideOtherKinds false, the kind run
+    // beside others). It rides the scope partition and the ack ratchet like any row, then coupling_kind::foldCounts turns the
+    // in-scope, unacked ones into the root counts and drops the rest, so a count never covers a finding the rows would not show.
+    bool countOnly = false;
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,
@@ -11228,6 +11273,8 @@ struct DeltaNotes
     std::vector<Improvement>    improved;      // QD-CREDIT-ROW: the four numeric kinds' and tangle's credits
     std::vector<CloneIdiomFact> cloneIdioms;   // the clone kinds: every CURRENT-tree group's (hash, idiom), only with KindScope::cloneIdioms
     HistoryUnread               historyUnread; // short-horizon-churn: history it could not read (unread_history=, exit 6)
+    NamesakeNotes               namesakes;     // Q4: new functions named after existing ones (<namesakes>), never a row
+    AssertNotes                 asserts;       // Q3: the new and rewritten tests' assertion-strength grades (<asserts>), never a row
 };
 
 // THE EXIT PREDICATE, in one place: every surface that says what gates — the XML gating= count and per-row
@@ -15389,6 +15436,27 @@ inline bool tangleCauseGates( TangleCause cause, bool moved ) noexcept
     return ( cause == TangleCause::New || cause == TangleCause::Crossed || cause == TangleCause::Grew ) && !moved;
 }
 
+// A row's gate after its language's TangleLang::gate (tanglelang.h; owner 12-15): a row the cause would gate, in a Minor language, is reported
+// minor with the reason as a why= tail — the walk does not yet tell flat dispatch and independent pockets from tangle there.
+struct TangleGateCall
+{
+    bool        gates = false;
+    std::string minorWhy;   // "" unless the language demoted a gating row
+};
+inline TangleGateCall tangleGateOf( TangleCause cause, bool moved, Lang lang )
+{
+    if( !tangleCauseGates( cause, moved ) )
+    {
+        return {};
+    }
+    const TangleLang& row = tangleLang( lang );
+    if( row.gate != TangleGate::Minor )
+    {
+        return { true, {} };
+    }
+    return { false, std::string( "; minor: tangle does not gate for lang=" ) + langTag( lang ) + " yet, " + std::string( row.minorWhy ) };
+}
+
 // QD-CREDIT-ROW for tangle (STAGE0 2.5): over the bar at the baseline, an input fell by the rise rule (tangleRise read backwards) and none rose, and the score is lower.
 inline bool tangleCredited( const TangleInputs& was, const TangleInputs& now ) noexcept
 {
@@ -15502,7 +15570,7 @@ inline std::optional<std::vector<ShrinkMember>> shrinkMembersOf( const CloneGrou
             return std::nullopt;
         }
         const Symbol& s = ing.symbols[m];
-        ShrinkMember  sm{ m, shrinkInterned( base->tokens, ids ), shrinkInterned( normalizeTokens( bytes, s.sigEndByte, s.endByte, usesHashLineComments( s.lang ) ), ids ) };
+        ShrinkMember  sm{ m, shrinkInterned( base->tokens, ids ), shrinkInterned( normalizeTokens( bytes, s.sigEndByte, s.endByte, s.lang ), ids ) };
         out.push_back( std::move( sm ) );
     }
     return out;
@@ -15958,10 +16026,10 @@ inline void appendTangleRows( std::vector<Regression>& regs, const IngestResult&
             continue;   // already over the bar and nothing rose: the change did not make it so
         }
         const bool              moved  = isNew && origin.isMoved( best.at );
-        const bool              gates  = tangleCauseGates( cause, moved );
+        const TangleGateCall    gate   = tangleGateOf( cause, moved, ing.symbols[ best.at ].lang );
         const TangleDetailFacts detail = detailOf.of( ing.symbols[ best.at ] );
-        Regression r{ "tangle", g.canonId[ best.at ], isNew ? 0u : was10, now10, key, /*isMinor=*/!gates, {}, isNew, moved };
-        r.why    = tangleWhy( was, now, isNew );
+        Regression r{ "tangle", g.canonId[ best.at ], isNew ? 0u : was10, now10, key, /*isMinor=*/!gate.gates, {}, isNew, moved };
+        r.why    = tangleWhy( was, now, isNew ) + gate.minorWhy;
         r.fix    = tangleFix( cause == TangleCause::Grew ? tangleGrowth( was, now ) : rise, isNew, now, detail );
         r.locals = tangleLocals( detail );
         rowOfKey[ key ] = regs.size();
@@ -16054,6 +16122,44 @@ struct DeltaResult
     std::vector<Regression> regs;
     DeltaNotes              notes;
 };
+// The report-only sections computeDelta's notes carry (never a row, never gating), each under the kind whose scope it extends: Q4's
+// near-namesakes under duplication, Q3's assertion-strength ladder under defect-shape (vacuous-assert's kind).
+inline void appendReportOnlySections( DeltaNotes& notes, const IngestResult& ing, const Graph& g, std::string_view root, const Origin& origin, KindMask kinds )
+{
+    const std::vector<std::uint64_t>& keyByNode = origin.keys();
+    const auto isNew = [ & ]( NodeId at, std::uint64_t key ) { return !origin.existed( key ) && !origin.isMoved( at ); };
+    if( kindSelected( kinds, "duplication" ) )
+    {
+        notes.namesakes = findNearNamesakes( ing, g, keyByNode, root, isNew, []( std::string_view path ) { return isTestPath( path ) || isFixturePath( path ); } );
+    }
+    if( kindSelected( kinds, "defect-shape" ) )
+    {
+        std::vector<std::string>  bytes( ing.files.size() );
+        std::vector<std::uint8_t> loaded( ing.files.size(), 0 );
+        const auto read = [ & ]( std::uint32_t f ) -> const std::string&
+        {
+            if( loaded[f] == 0 )
+            {
+                loaded[f] = 1;
+                bytes[f]  = docparse::detail::readWholeFile( diskPath( ing, f ) ).value_or( std::string() );   // unreadable: its tests are not graded
+            }
+            return bytes[f];
+        };
+        // per definition, not per key: C# / C++ overloads share one quality key, so an edit to one must not read its unchanged sibling as
+        // rewritten, and an overload added beside unchanged ones is new (CloneBodyOracle — the clone kinds' body test)
+        CloneBodyOracle& bodies = origin.cloneBodies();
+        const auto touch = [ & ]( NodeId at, std::uint64_t key )
+        {
+            if( isNew( at, key ) || bodies.addedBesideOverloads( at ) )
+            {
+                return TestTouch::New;
+            }
+            return bodies.rewroteThisDiff( at ) ? TestTouch::Rewritten : TestTouch::Untouched;
+        };
+        notes.asserts = gradeChangedTests( ing, keyByNode, root, touch, read );
+    }
+}
+
 inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const Snapshot& baseline, std::string_view root = {},
                                  const std::vector<std::string>& excludes = {}, std::size_t maxFileBytes = kDefaultMaxFileBytes,
                                  const KindScope& scope = {},            // qd-memory-degrade: the kinds to report (see computeSnapshot)
@@ -16581,7 +16687,7 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     }
     if( kindSelected( scope.kinds, coupling_kind::kName ) )
     {
-        coupling_kind::judge( ing, base, facts, regs, notes.coupling );   // the fourteenth kind (qdkind_coupling.h)
+        coupling_kind::judge( ing, base, facts, regs, notes.coupling, scope.kinds == kindBit( coupling_kind::kName ) );   // the fourteenth kind (qdkind_coupling.h); alone: every finding a row
     }
     if( kindSelected( scope.kinds, "super-linear" ) )
     {
@@ -16836,6 +16942,7 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     // QD-KINDS step 0: stable, so rows tied on (kind, unit, sym) keep each kind's own push order — the output never depends on
     // how the kinds' pushes interleave, which lets a kind's rows come from one module in any registry slot.
     std::stable_sort( regs.begin(), regs.end(), regressionDisplayLess );
+    appendReportOnlySections( notes, ing, g, root, origin, scope.kinds );   // Q3 / Q4: never a row, never gating
     return { std::move( regs ), std::move( notes ) };
 }
 

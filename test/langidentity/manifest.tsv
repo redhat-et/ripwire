@@ -23,6 +23,7 @@ js	test/impactimportfix
 go	test/goinstfix
 rs	test/rustqualfix
 rs	test/rustimportprecisefix
+rs	test/chafix489
 swift	test/swiftshapefix
 swift	test/swiftfix
 objc	test/objcfieldfix

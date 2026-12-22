@@ -3,6 +3,8 @@
 #error "ingest_valuerefs.h is a SECTION of src/ingest.cpp's translation unit - include it only from ingest.cpp"
 #endif
 
+#include "infra/firedlist.h"   // commaJoin — VrUsings::directivesJoined
+
 // ingest_valuerefs.h — REFERENCE-AS-VALUE capture: a function NAMED in a value position (a struct-field or
 // dict/object/array initialiser, a call argument, an assignment's right-hand side, a parameter default, a
 // return, a comparison, a JSX attribute, a decorator) rather than called. Before this pass such an identifier
@@ -677,13 +679,7 @@ struct VrUsings
     }
     std::string directivesJoined() const
     {
-        std::string out;
-        for( const std::string& d : directives )
-        {
-            out += out.empty() ? "" : ",";
-            out += d;
-        }
-        return out;
+        return rw::commaJoin( directives );
     }
 };
 

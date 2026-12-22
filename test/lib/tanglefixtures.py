@@ -181,14 +181,38 @@ def lua_steer(name, gap):
                   "    if seen then\n        total = total + 1\n    end\n")
 
 
+def lua_steer_gap(name, line, n):
+    """steernear's body with n lines `line.format(k)` between the write and the test."""
+    return lua_steer(name, 0).replace("    if seen then", "".join("    " + line.format(k) + "\n" for k in range(n)) + "    if seen then")
+
+
 def lua_steerlocals():
-    # steer() with six `local` declarations as the gap: six statements, too near (a `local v = 1` is one, not its inner assignment too)
-    return lua_steer("steerlocals", 0).replace("    if seen then", "".join(f"    local v{k} = {k}\n" for k in range(6)) + "    if seen then")
+    # six `local` declarations as the gap: six statements, too near (a `local v = 1` is one, not its inner assignment too)
+    return lua_steer_gap("steerlocals", "local v{0} = {0}", 6)
 
 
 def lua_steerelseif():
     # steerfar's flag tested by an `elseif` (Lua's own statement, not a nested if): counted
     return lua_steer("steerelseif", 12).replace("    if seen then", "    if total == 0 then\n        total = 1\n    elseif seen then")
+
+
+def lua_steercalls():
+    # twelve bare call statements as the gap: Lua wraps no call in a statement node, so each is a step only through the row's
+    # statement clock (a member of a block): twelve steps, far, steer=1
+    return lua_steer_gap("steercalls", "print({0})", 12)
+
+
+def lua_steercomments():
+    # twelve comment lines as the gap: a comment is no step, so still near, no steer=
+    return lua_steer_gap("steercomments", "-- note {0}", 12)
+
+
+def lua_steerelseifgap():
+    # a six-arm if / elseif chain as the gap, one assignment per arm: the `if`, its five `elseif` clauses and the six assignments
+    # are twelve steps, far, steer=1 -- an elseif link counts as one step, as C's linked `else if` and Kotlin's else-if do
+    chain = "    if total == 0 then\n        total = 1\n" + "".join(
+        f"    elseif total == {k} then\n        total = {k + 1}\n" for k in range(1, 6)) + "    end\n"
+    return lua_steer("steerelseifgap", 0).replace("    if seen then", chain + "    if seen then")
 
 
 def lua_steercursor():
@@ -344,6 +368,9 @@ def main():
         write(d, "steerelseif.lua", lua_steerelseif())
         write(d, "steercursor.lua", lua_steercursor())
         write(d, "steerscope.lua", lua_steerscope())
+        write(d, "steercalls.lua", lua_steercalls())
+        write(d, "steercomments.lua", lua_steercomments())
+        write(d, "steerelseifgap.lua", lua_steerelseifgap())
         return
     if stage == "kotlin":
         write_kotlin(d)

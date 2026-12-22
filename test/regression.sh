@@ -296,6 +296,11 @@ fi
 # on every gate added anywhere. A new gate goes on its own line at its sorted place. test/manifestcheck.sh holds
 # the shape (one name per line, sorted, no duplicates) and checks that every test/*.sh is listed here or
 # invoked by name above, and scripts/merge_main.sh unions the rare same-place insertions from two sides.
+# THE TREE TRIPWIRE (test/lib/treewrite.sh, gate treewritecheck): the checkout is snapshotted around every absorb gate, and a gate
+# that leaves a new `git status --porcelain` line behind fails here, by name. A floor: see the lib's header for what it cannot see.
+. "$ROOT/test/lib/treewrite.sh"
+_tw_armed=1
+treeSnap "$ROOT" "$TMP/tw.probe" || { _tw_armed=0; printf '  INFO  tree tripwire: DISARMED — git cannot report status for %s, so a gate writing into the checkout goes unseen here\n' "$ROOT"; }
 _absorb_listed=0; _absorb_ran=0
 for _g in \
     a9disclosurecheck \
@@ -416,11 +421,13 @@ for _g in \
     clonebandcheck \
     cloneblockcheck \
     clonecachecheck \
+    clonecochangecheck \
     clonededupcheck \
     cloneidiomcheck \
     clonelexcheck \
     cloneoperandcheck \
     clonepersistcheck \
+    clonerobustcheck \
     clonesimcheck \
     clonesqdfloorcheck \
     clsrecvcheck \
@@ -492,10 +499,12 @@ for _g in \
     defectackschemecheck \
     defectshapecheck \
     defoverdeclcheck \
+    defsdeclfoldlinearcheck \
     defsigcheck \
     defslookupcheck \
     degradedhintcheck \
     demoterefillcheck \
+    densitycheck \
     dependencypincheck \
     deplangscheck \
     depsnographcheck \
@@ -571,6 +580,7 @@ for _g in \
     expandtokencheck \
     expandtopk0check \
     expandwindowcheck \
+    explainmodelcheck \
     exploratorystopcheck \
     exportmacrocheck \
     extentcheck \
@@ -624,6 +634,7 @@ for _g in \
     forexemplarcheck \
     forfileanchorcheck \
     forfilesymscheck \
+    forgivencheck \
     forhdrshapecheck \
     forheadrrcheck \
     forinitslotscheck \
@@ -656,8 +667,11 @@ for _g in \
     forsigxcheck \
     forsizetrimcheck \
     forsoftbudgetcheck \
+    forstage2check \
     fortailfoldcheck \
     fortailwidecheck \
+    fortaskinputcheck \
+    fortracepincheck \
     forunusedcheck \
     forverbroutecheck \
     forwidencheck \
@@ -687,9 +701,12 @@ for _g in \
     goinstcheck \
     gointerfacecheck \
     gokindcheck \
+    goreceiverparamscheck \
     goscopecheck \
+    gpuaffectedcheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
+    graphquerydoccheck \
     graphqueryrefusecheck \
     grepanchorcheck \
     grepandcheck \
@@ -731,6 +748,7 @@ for _g in \
     hopcontextcheck \
     hopvaluerefscheck \
     hostilecheck \
+    hotspotsiblingcheck \
     hotspotsincecheck \
     htmlcolorcheck \
     htmlhostcheck \
@@ -789,6 +807,7 @@ for _g in \
     layoutcheck \
     lb3namecheck \
     lcsidentitycheck \
+    learnedreprocheck \
     legendcostcheck \
     legendcoveragecheck \
     legenddefaultcheck \
@@ -848,6 +867,7 @@ for _g in \
     maxfilesizecheck \
     mcpattrparitycheck \
     mcpaudit4hardencheck \
+    mcpbodydedupcheck \
     mcpclidiffcheck \
     mcpcodexmetacheck \
     mcpcontractcheck \
@@ -883,6 +903,7 @@ for _g in \
     mcpstampcheck \
     mcpstdiolinecapcheck \
     mcpstrictschemacheck \
+    mcptokencheck \
     mcptoolprunecheck \
     mcptoolsubsetcheck \
     mcptranchecheck \
@@ -938,6 +959,7 @@ for _g in \
     nocacheevictcheck \
     nodekindcheck \
     nographverbscheck \
+    noisetiercheck \
     nongitqmetricscheck \
     nonlocalstatecheck \
     norepogitcheck \
@@ -969,9 +991,12 @@ for _g in \
     ownerscheck \
     packcallersharecheck \
     packclasscheck \
+    packfileviewcheck \
+    packgivencheck \
     packkeybodycheck \
     packlocatecheck \
     packpartnerscheck \
+    packreordercheck \
     packtailsharecheck \
     packtaskcheck \
     packtaskmonotoncheck \
@@ -1011,6 +1036,7 @@ for _g in \
     prcontextcheck \
     prconvergecheck \
     precedencecheck \
+    precisionledgercheck \
     prefixbudgetcheck \
     preludevetocheck \
     preproccondcheck \
@@ -1043,6 +1069,7 @@ for _g in \
     qchurncheck \
     qchurnmemocheck \
     qchurnwhitespacecheck \
+    qdassertladdercheck \
     qdclonepaircheck \
     qdconstructscheck \
     qdcouplingcheck \
@@ -1058,6 +1085,7 @@ for _g in \
     qdkindcountcheck \
     qdmetricfixcheck \
     qdmonstercheck \
+    qdnamesakecheck \
     qdpassoncecheck \
     qdperfshapecheck \
     qdprecisioncheck \
@@ -1200,6 +1228,7 @@ for _g in \
     rustglobscalecheck \
     rustimportprecisecheck \
     rustmacrocallcheck \
+    rustmacroitemscheck \
     rustmacropathcheck \
     rustqualcheck \
     rustrootscheck \
@@ -1243,6 +1272,7 @@ for _g in \
     sitesatshortcheck \
     situbulkcheck \
     situdiffcheck \
+    situgivencheck \
     situhunkcheck \
     situnamecheck \
     situshapecheck \
@@ -1270,6 +1300,8 @@ for _g in \
     snapdeterminismcheck \
     snapsharecheck \
     spectimingcheck \
+    stage2titlecheck \
+    stage2topfilecheck \
     staleackcheck \
     statgatecheck \
     stdmembergatecheck \
@@ -1288,6 +1320,7 @@ for _g in \
     subscriptopcheck \
     substrfiltercheck \
     subtokencheck \
+    svcheck \
     svectorcheck \
     swiftcheck \
     swiftmemberscheck \
@@ -1296,6 +1329,7 @@ for _g in \
     tailsymtermscheck \
     tanglecapcheck \
     tanglecheck \
+    tanglelangcheck \
     taskechocheck \
     tempfilesymlinkcheck \
     termmargincheck \
@@ -1329,6 +1363,7 @@ for _g in \
     traceminecheck \
     trackedbuilddircheck \
     treecheck \
+    treewritecheck \
     truncvocabcheck \
     tsexportpinscheck \
     tsimportprecisecheck \
@@ -1390,6 +1425,7 @@ for _g in \
     # A listed gate whose file is gone is a FAIL, never a quiet skip: the published count says it ran.
     if [ ! -f "$ROOT/test/$_g.sh" ]; then no "absorb gate ($_g.sh is listed but test/$_g.sh does not exist)"; continue; fi
     _absorb_ran=$(( _absorb_ran + 1 ))
+    [ "$_tw_armed" = 1 ] && treeSnap "$ROOT" "$TMP/tw.before"
     if RIPWIRE_BIN="$BIN" bash "$ROOT/test/$_g.sh" >/dev/null 2>&1; then
         ok "absorb gate ($_g.sh)"
     else
@@ -1422,6 +1458,14 @@ for _g in \
             tail -n 25 "$TMP/absorb.out" | sed "s/^/    [$_g] /"
             printf '    [%s] (no failure-shaped line — last 25 of %s shown; rerun: RIPWIRE_BIN=%s bash test/%s.sh)\n' \
                    "$_g" "$( wc -l <"$TMP/absorb.out" | tr -d ' ' )" "$BIN" "$_g"
+        fi
+    fi
+    if [ "$_tw_armed" = 1 ] && treeSnap "$ROOT" "$TMP/tw.after"; then
+        _tw_new="$( treeNew "$TMP/tw.before" "$TMP/tw.after" )"
+        if [ -n "$_tw_new" ] && [ "${UPDATE_GOLDEN:-0}" = "1" ]; then   # an asked-for re-pin writes its golden/pin: reported, not failed
+            printf '  INFO  absorb gate %s.sh changed the checkout under UPDATE_GOLDEN=1: %s\n' "$_g" "$( printf '%s' "$_tw_new" | tr '\n' ';' )"
+        elif [ -n "$_tw_new" ]; then
+            no "absorb gate ($_g.sh left the checkout changed: $( printf '%s' "$_tw_new" | tr '\n' ';' ) — a gate writes only under its own mktemp)"
         fi
     fi
 done
