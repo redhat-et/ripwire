@@ -634,8 +634,8 @@ inline std::vector<std::string> pythonTierBases( int tier, std::string_view dir,
 // #998: a uv workspace. The root pyproject.toml's `[tool.uv.workspace]` names its member directories by glob (`members`, minus
 // `exclude`), and uv installs every member's package, so `from shared import MyModel` written in apps/api/ imports libs/shared/'s
 // package although no tier above roots it there. Each member directory M that holds a pyproject.toml is a root twice: M (the flat
-// layout, M/shared/__init__.py) and M/src (the src layout). buildPythonWorkspace reads the pyproject.toml of every directory at or
-// above a Python file once. A build backend's explicit package paths (hatch `packages = [...]`) are not read.
+// layout, M/shared/__init__.py) and M/src (the src layout). buildPythonWorkspace reads every indexed pyproject.toml
+// once. A build backend's explicit package paths (hatch `packages = [...]`) are not read.
 struct PythonWorkspace
 {
     struct Root
@@ -6227,47 +6227,26 @@ inline std::vector<std::string> uvWorkspaceGlobs( std::string_view toml )
 
 // #998: the uv workspace's member roots (PythonWorkspace, above resolvePythonImport), built once per include-adjacency build;
 // the member globs are a WorkspaceDecl, the declaration package.json workspaces use (a later `!glob` excludes).
+// Only an indexed pyproject.toml is read: the tree key pins its content, so an index built over this adjacency can be kept
+// (verbfs_slotreg.h, `nowrite=reads`). A probe for one that is not there would be a read nothing pins.
 inline PythonWorkspace buildPythonWorkspace( const IngestResult& ing )
 {
     std::vector<std::string>   withPyproject;   // root-relative directories holding a pyproject.toml
     std::vector<tsimport::WorkspaceDecl> decls;
-    HashMap<std::string, char> seen;
     for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
     {
-        std::string_view rel = rootRelPath( ing, f );
-        if( includeLangOf( rel ) != IncludeLang::Python )
+        const std::string_view rel = rootRelPath( ing, f );
+        const std::size_t      cut = rel.rfind( '/' );
+        if( rel.substr( cut == std::string_view::npos ? 0 : cut + 1 ) != "pyproject.toml" )
         {
             continue;
         }
-        std::string disk = diskPath( ing, f );
-        // the root's own directory: "" in a single-root run, the root's label when several roots are merged
-        const std::string_view top = f < ing.fileRoot.size() ? std::string_view( ing.rootLabels[ ing.fileRoot[ f ] ] ) : std::string_view{};
-        while( true )
+        const std::string dir( rel.substr( 0, cut == std::string_view::npos ? 0 : cut ) );
+        withPyproject.push_back( dir );
+        const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) );
+        if( std::vector<std::string> globs = text ? uvWorkspaceGlobs( *text ) : std::vector<std::string>{}; !globs.empty() )
         {
-            const std::size_t relCut  = rel.rfind( '/' );
-            const std::size_t diskCut = disk.rfind( '/' );
-            if( diskCut == std::string::npos )
-            {
-                break;
-            }
-            disk.resize( diskCut );
-            const std::string_view dir = relCut == std::string_view::npos ? std::string_view{} : rel.substr( 0, relCut );
-            if( seen.try_emplace( std::string( dir ), '\0' ).second )
-            {
-                if( const std::optional<std::string> text = docparse::detail::readWholeFile( disk + "/pyproject.toml" ) )
-                {
-                    withPyproject.emplace_back( dir );
-                    if( std::vector<std::string> globs = uvWorkspaceGlobs( *text ); !globs.empty() )
-                    {
-                        decls.push_back( tsimport::WorkspaceDecl{ std::string( dir ), std::move( globs ) } );
-                    }
-                }
-            }
-            if( dir.size() <= top.size() )
-            {
-                break;   // the root itself was the last directory read
-            }
-            rel = dir;
+            decls.push_back( tsimport::WorkspaceDecl{ dir, std::move( globs ) } );
         }
     }
     PythonWorkspace out;
