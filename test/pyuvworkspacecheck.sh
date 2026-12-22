@@ -11,6 +11,11 @@
 #   (W7) CONTROL: the package's own `from shared.schemas import MyModel` keeps its edge (the importer's own chain root, D1).
 #   (W8) WITHOUT A WORKSPACE: the same tree with the [tool.uv.workspace] table removed draws neither W1's nor W2's edge.
 #   (W9) CALL NARROW: handler()'s `MyModel()` is import-proven through that edge, so --callers drops via="name" on its row.
+#   (W10) AN ARRAY THAT NEVER CLOSES (`members = ["libs/*"`) names no member: no edge.
+#   (W11) A MULTI-LINE STRING that quotes the table is text, not a declaration: no edge.
+#   (W12) TWO WORKSPACES IN ONE TREE: one/'s importer reaches one/'s member and never two/'s, though both hold the package.
+#   (W13) NAMESPACE PACKAGE: `from ns import schemas` with no ns/__init__.py → libs/ns/src/ns/schemas.py.
+#   (W14) SEVERAL ROOTS: a pyproject.toml above the given roots is outside the tree and is never read: no edge.
 # Red on main (8b38ad7c): W1, W2, W9 (no tier read a uv workspace).
 # Usage: test/pyuvworkspacecheck.sh [BIN]
 set -u
@@ -71,6 +76,40 @@ PY
 grep -q 'tool.uv.workspace' "$NW/pyproject.toml" && no "(W8) PREMISE: the workspace table is still in the copy"
 check W8a "$NW" libs/shared/shared/__init__.py "|0"
 check W8b "$NW" libs/core/src/core/util.py "|0"
+
+# (W10) - (W13): one app and one member, written per arm. tree DIR writes DIR/apps/api/main.py and DIR/libs/shared/shared/__init__.py.
+tree(){ mkdir -p "$1/apps/api" "$1/libs/shared/shared"; printf 'from shared import MyModel\n' > "$1/apps/api/main.py"
+    printf 'class MyModel:\n    pass\n' > "$1/libs/shared/shared/__init__.py"
+    printf '[project]\nname = "api"\n' > "$1/apps/api/pyproject.toml"; printf '[project]\nname = "shared"\n' > "$1/libs/shared/pyproject.toml"; }
+TABLE='[tool.uv.workspace]
+members = ["apps/*", "libs/*"]'
+
+OA="$TMP/openarray"; tree "$OA"; printf '[tool.uv.workspace]\nmembers = ["apps/*", "libs/*"\n' > "$OA/pyproject.toml"
+check W10 "$OA" libs/shared/shared/__init__.py "|0"
+printf '%s\n' "$TABLE" > "$OA/pyproject.toml"
+check "W10 control, the array closed" "$OA" libs/shared/shared/__init__.py "apps/api/main.py|1"
+
+ML="$TMP/multiline"; tree "$ML"; printf '[project]\nname = "x"\ndescription = """\n%s\n"""\n' "$TABLE" > "$ML/pyproject.toml"
+check W11 "$ML" libs/shared/shared/__init__.py "|0"
+
+TWO="$TMP/two"; tree "$TWO/one"; tree "$TWO/two"; printf '%s\n' "$TABLE" | tee "$TWO/one/pyproject.toml" > "$TWO/two/pyproject.toml"
+check W12a "$TWO" one/libs/shared/shared/__init__.py "one/apps/api/main.py|1"
+check W12b "$TWO" two/libs/shared/shared/__init__.py "two/apps/api/main.py|1"
+rm -r "$TWO/one/libs/shared"
+check W12c "$TWO" two/libs/shared/shared/__init__.py "two/apps/api/main.py|1"
+
+NS="$TMP/namespace"; tree "$NS"; printf '%s\n' "$TABLE" > "$NS/pyproject.toml"
+mkdir -p "$NS/libs/ns/src/ns"; printf '[project]\nname = "ns"\n' > "$NS/libs/ns/pyproject.toml"; printf 'X = 1\n' > "$NS/libs/ns/src/ns/schemas.py"
+printf 'from ns import schemas\n' > "$NS/apps/api/use_ns.py"
+check W13 "$NS" libs/ns/src/ns/schemas.py "apps/api/use_ns.py|1"
+
+MR="$TMP/multiroot"; tree "$MR/one"; mkdir -p "$MR/other"; printf 'x = 1\n' > "$MR/other/x.py"
+printf '[tool.uv.workspace]\nmembers = ["one/apps/*", "one/libs/*"]\n' > "$MR/pyproject.toml"
+mr="$( cd "$MR" && "$BIN" one other --no-cache --impact=one/libs/shared/shared/__init__.py 2>/dev/null | sed 's/<!--.*-->//' | grep -oE '<impact [^>]*>' )"
+case "$mr" in
+    *'importers="0"'*) ok "(W14) two roots: the pyproject.toml above them declares nothing" ;;
+    *)                 no "(W14) two roots: want importers=\"0\", got [$mr]" ;;
+esac
 
 if [ "$fail" = 0 ]; then echo "pyuvworkspacecheck: PASS"; else echo "pyuvworkspacecheck: FAIL"; fi
 exit "$fail"
