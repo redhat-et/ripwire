@@ -2498,7 +2498,8 @@ inline bool shellWordNeverEmpty( std::string_view word, std::uint32_t depth = 0 
         if( std::isalnum( (unsigned char)next ) || next == '_' || std::string_view( "@*#?$!-" ).find( next ) != std::string_view::npos )
         {
             std::size_t at = i + 1;
-            if( !std::isdigit( (unsigned char)next ) && ( std::isalpha( (unsigned char)next ) || next == '_' ) )
+            const auto nextByte = static_cast<unsigned char>( next );   // one cast: --lint folds two on one line into one finding
+            if( !std::isdigit( nextByte ) && ( std::isalpha( nextByte ) || next == '_' ) )
             {
                 takeIdent( word, at );
             }
