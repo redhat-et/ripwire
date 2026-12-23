@@ -276,7 +276,10 @@ printf '%s' "$MAP" | grep -qE '<s t="fn" n="amb_caller"[^>]*amb="1"' \
 [ "$( printf '%s' "$MAP" | grep -oE '<c n="run"[^>]*/>' | wc -l | tr -d ' ' )" = 4 ] \
     && ok "both ambiguous calls split onto BOTH run defs (4 rows total), never picking one" \
     || no "the ambiguous calls did not split onto both run defs"
-[ "$( printf '%s' "$MAP" | grep -oE '<c n="run" prov="split"/>' | wc -l | tr -d ' ' )" = 4 ] \
+# RE-PIN 2026-12-23 (#672): each arm carries conf=, the resolver's mean site confidence. amb_caller's two arms are in its own
+# file (1.0 / 2 = 0.5); crossdir_amb's are global (0.2 / 2 = 0.1). Two of each.
+[ "$( printf '%s' "$MAP" | grep -oE '<c n="run" prov="split" conf="0.5"/>' | wc -l | tr -d ' ' )" = 2 ] \
+    && [ "$( printf '%s' "$MAP" | grep -oE '<c n="run" prov="split" conf="0.1"/>' | wc -l | tr -d ' ' )" = 2 ] \
     && ok "all 4 split arms carry prov=\"split\" — the guess names its own edges, not just its symbol" \
     || no "the split arms are not marked prov=\"split\""
 printf '%s' "$MAP" | grep -qE 'files=3 symbols=39 edges=18 shown=39 est_tokens=[0-9]+ ambiguous=2 unresolved=0' \
@@ -343,8 +346,9 @@ ufexpect(){   # $1 caller  $2 the exact rows, one per line  $3 prose; the run mu
 }
 ufexpect cast_call '<s t="method" n="Where::run" p="src/impls.rs:4"/>' "(a) <Where as Command>::run is Where's impl, one proven row"
 ufexpect inherent_call '<s t="method" n="Where::helper" p="src/impls.rs:7"/>' "(b) <Where>::helper is Where's own helper, proven"
-ufexpect twin_call '<s t="method" n="Twin::run" p="src/twins_a.rs:4" prov="split"/>
-<s t="method" n="Twin::run" p="src/twins_b.rs:4" prov="split"/>' "(c) NEGATIVE: Twin names two types, split over both, no other run"
+# RE-PIN 2026-12-23 (#672): the two arms sit in the caller's directory, 0.5 / 2 = conf="0.25" each
+ufexpect twin_call '<s t="method" n="Twin::run" p="src/twins_a.rs:4" prov="split" conf="0.25"/>
+<s t="method" n="Twin::run" p="src/twins_b.rs:4" prov="split" conf="0.25"/>' "(c) NEGATIVE: Twin names two types, split over both, no other run"
 ufexpect external_call '' "(d) NEGATIVE: <String as Clone>::clone names no type of the tree, no row"
 ufexpect dyn_call '<s t="method" n="Sq::area" p="src/impls.rs:15" via="name"/>
 <s t="method" n="Ci::area" p="src/impls.rs:19" via="name"/>' "(e) NEGATIVE: <dyn Shape>::area stays hedged over Shape's implementors"

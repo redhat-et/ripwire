@@ -1434,6 +1434,15 @@ inline constexpr const char* kSplitArmRowLegend =
     "prov=\"split\" on a row: its edge to of= (on a path, the hop into it) carries the resolver's split label, a call along it was one "
     "arm of a call split between same-named definitions, so the row may be another arm's; NOT a claim the edge is false. ";
 inline const char* splitArmLegend( bool on ) noexcept { return on ? kSplitArmRowLegend : ""; }
+// #672: conf= beside prov="split" — Graph::outConf's per-edge mean, the number the edge weight reads before sqrt(nref) and its cap
+inline constexpr const char* kSplitConfRowLegend =
+    "conf= beside it: the resolver's mean confidence in that edge over every site that drew it (tier x deboosts / arms; a row "
+    "standing for several edges: the lowest); compare splits by it, it is NOT a probability. ";
+// The one-hop verbs' split reading: every such row carries conf= too (Graph::outConf is kept whenever a split exists)
+inline std::string splitArmConfLegend( bool on )
+{
+    return on ? std::string( kSplitArmRowLegend ) + kSplitConfRowLegend : std::string();
+}
 inline constexpr const char* kPathUnboundLegend =
     "An endpoint with several definitions that nothing bound prints no from_p or to_p: unreached, or (to) reached only through a "
     "split or by-name hop. ";
@@ -1552,10 +1561,13 @@ inline std::string forViaNameClause()
 // the map prints — on --for's bodies and hops. Defined in --for's FIRST-SCREEN legend on an over-approximated bit (serialize.h
 // splitArmsOutAny), as via="name" is, and as a comment beside the rows on a bundle whose head did not define it.
 inline constexpr std::string_view kForCompactSplitClause =
-    "; c prov=split: a resolver split arm; may be another arm's (NOT a claim the edge is false)";
+    "; c prov=split: a resolver split arm; may be another arm's (NOT a claim the edge is false); conf= its mean site confidence "
+    "(tier x deboosts / arms), compare splits, not a probability";
 inline constexpr std::string_view kForSplitClause =
     " prov=\"split\" on a <c> row: that callee's edge carries the resolver's split label (a call along it was one arm of a call split "
-    "between same-named definitions), so it may be another arm's. It does NOT mean the edge is false.";
+    "between same-named definitions), so it may be another arm's. It does NOT mean the edge is false. conf= beside it: the "
+    "resolver's mean confidence in that edge over the sites that drew it (tier x deboosts / arms; merged lines: the lowest); "
+    "compare splits by it, it is NOT a probability.";
 inline std::string splitArmCallsLegendComment()
 {
     return "<!--" + std::string( kForSplitClause ) + " -->";
