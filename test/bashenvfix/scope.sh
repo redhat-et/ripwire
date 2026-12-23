@@ -48,3 +48,14 @@ sc_outer
 sc_decl() { local SC_DECL; declare SC_DECL=1; }
 sc_decl
 : "${SC_DECL:?}"
+# A40/A41 (#1083 re-review, joyful): the spaced-signature skip is LINE-aware. `isFunctionNext` survives the newline,
+# so a subshell body on a LATER line at the SAME column as the signature `(` was skipped as the signature itself: no
+# subshell frame opened, and its `local` leaked past the gate. Hosted here, not in nonbrace.sh: the same cases there
+# mark that file's call graph untracked (`f ( )` + a subshell body IS `f() ( … )`) and stand the #1015 fold down,
+# which its NB_CALLED_SET arm asserts is live.
+f ( )
+  ( local A40=1 )
+: "${A40:?}"
+function g ( )
+           ( local A41=1 )
+: "${A41:?}"

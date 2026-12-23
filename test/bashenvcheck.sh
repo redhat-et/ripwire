@@ -508,5 +508,13 @@ row NB_KWIF_SET  '<read p="nonbrace.sh" l="38" form="required" colon="1"/><write
 # child-write narrowing bounds the local at its `)` even where the lane binary lost the marker — so this arm pins the
 # paren balance, not the regression.
 row NB_KWSUB_SET '<read p="nonbrace.sh" l="41" form="required" colon="1"/><write p="nonbrace.sh" l="40"/>'
+# The same skip must be LINE-aware (#1083 re-review, joyful): `isFunctionNext` survives the newline, so a subshell body
+# on a LATER line at the SAME column as the signature `(` was skipped as the signature itself — no subshell frame
+# opened, its `local` leaked, and the later read vanished. A40 is the plain spelling, A41 the `function` one. Red on the
+# lane head a4570ef35 (both gates absent); green once the column dies with the head's line. scope.sh hosts them, not
+# nonbrace.sh: these cases there mark that file's call graph untracked (`f ( )` + a subshell body IS `f() ( … )`) and
+# stand the #1015 fold down, which its NB_CALLED_SET arm asserts is live.
+row A40 '<read p="scope.sh" l="58" form="required" colon="1"/><write p="scope.sh" l="57"/>'
+row A41 '<read p="scope.sh" l="61" form="required" colon="1"/><write p="scope.sh" l="60"/>'
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "SOME CHECKS FAILED"; exit 1; }
