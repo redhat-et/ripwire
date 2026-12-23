@@ -1293,18 +1293,13 @@ inline std::string impactHubSelector( const IngestResult& ing, const ImpactHubRo
     return vrPath( ing, s.fileId, rr ) + ":" + s.name;
 }
 
-// The answer's root next=: the ring_cut replay while hedged rows were cut; else `rowsContinue`, the next page of the answer's own
-// rows when its window is cut (impactptrrows.h rowsContinue; "" on an uncut window or its last page); else the widest hub's --impact
-// when the hubs hold more than half of reaches_hedged= (that is where the answer's weight sits); else `fallback` (--safe-delete=).
-inline std::string impactRootNext( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string rowsContinue, std::string fallback )
+// The answer's root next=: the ring_cut replay while hedged rows were cut; else the widest hub's --impact when the hubs hold
+// more than half of reaches_hedged= (that is where the answer's weight sits); else `fallback` (--safe-delete=, as before).
+inline std::string impactRootNext( const IngestResult& ing, const ImpactRing& ring, const VrRender& rr, std::string fallback )
 {
     if( ring.cut > 0 )
     {
         return ring.cutNext;
-    }
-    if( !rowsContinue.empty() )
-    {
-        return rowsContinue;
     }
     if( !ring.hubs.empty() && 2 * ring.hubbed > ring.hedged )
     {
@@ -1312,6 +1307,13 @@ inline std::string impactRootNext( const IngestResult& ing, const ImpactRing& ri
         return nextFlag( "--impact=", impactHubSelector( ing, *widest, rr ) );
     }
     return fallback;
+}
+
+// IMPACT-NEXT (PAGE1-AUDIT lane 5): the root next= of one page. A cut window continues its OWN rows (`rowsContinue`, impactptrrows.h;
+// "" on an uncut window and on the last page) unless the ring_cut replay applies; every other page keeps `rootNext` (impactRootNext).
+inline std::string impactPageNext( const ImpactRing& ring, std::string rowsContinue, std::string rootNext )
+{
+    return ring.cut == 0 && !rowsContinue.empty() ? rowsContinue : rootNext;
 }
 
 inline std::string impactRingNext( const IngestResult& ing, const ImpactRing& ring )

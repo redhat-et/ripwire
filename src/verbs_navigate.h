@@ -3871,9 +3871,8 @@ int emitImpactColumnar( const ImpactView& v )
                                  + ( v.imports.next.empty() ? " lens=\"shown_importers,importers_capped\""
                                                             : " lens=\"shown_importers,importers_capped,importers_next\"" )
                                  + rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs )   // W2-F
-                                 + rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix },
-                                                                        rw::impactptr::rowsContinue( v.sym, v.page.end, v.show.size(), v.pageLimit, v.scopeFlags ),
-                                                                        rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7); hub-fold; IMPACT-NEXT: the XML root's next=, same rule
+                                 + rw::nextAttrXml( rw::impactPageNext( *v.ring, rw::impactptr::rowsContinue( v.sym, v.page.end, v.show.size(), v.pageLimit, v.scopeFlags ),
+                                                    rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) ) )   // P3 (L7); hub-fold; IMPACT-NEXT: the XML root's next=, same rule
                                  + rw::nextAttrXml( impactAllNext( v ), "all_next" );   // BAND DC: a windowing root names the complete call
     const std::vector<char> via    = impactJsonVia( v );
     const std::vector<char> rowVia( via.begin() + v.page.begin, via.begin() + v.page.end );   // FE-B: in `rows` order
@@ -3987,9 +3986,8 @@ int emitImpactXml( const ImpactView& v )
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
                  rw::graphCountFloorAttrXml( v.g ).c_str(), rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs ).c_str(),
-                 rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix },
-                                                      rw::impactptr::rowsContinue( v.sym, v.rowsEnd, v.show.size(), v.pageLimit, v.scopeFlags ),
-                                                      rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first; IMPACT-NEXT: a cut window's next page first
+                 rw::nextAttrXml( rw::impactPageNext( *v.ring, rw::impactptr::rowsContinue( v.sym, v.rowsEnd, v.show.size(), v.pageLimit, v.scopeFlags ),
+                                                    rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first; IMPACT-NEXT: a cut window's next page first
                    + rw::nextAttrXml( impactAllNext( v ), "all_next" )   // BAND DC: a windowing root names the complete call
                    + rw::nextAttrXml( rw::impactptr::rowsNext( v.sym, v.rowsEnd, v.page.end, v.scopeFlags ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the <t> rows, full
     rw::emitRaw( stdout, rw::defTableXml( v.ing, v.attrib.groups, v.defListing, v.rootPrefix, rw::DefRows::SoleToo ).c_str() );   // attrib-multidef: the groups, by ix=; IMPACT-SOLE-DEF: the one group too

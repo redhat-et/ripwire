@@ -3767,8 +3767,8 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                     + valueRefCutField( imValueCut, valueRefCutName( ing, imValueCut ), /*json=*/false ) ), imRootAttr.c_str(),   // VALUE-REF-STOP, as on the CLI
                   pageDisclosure( ipab, sizeof( ipab ), shownRows, show.size(), imFullEnd, page.limit, page.offset, true ),   // next_offset= past the full rows
                   graphCountFloorAttrXml( g ).c_str(), renderDisclosure( prD, DiscloseAs::XmlAttrs ).c_str(),   // M15: gauge + marker
-                  nextAttrXml( impactRootNext( ing, imRing, VrRender{ imSingleRoot, imRootPrefix }, impactptr::rowsContinue( symbol, imFullEnd, show.size(), page.limit ),
-                                              nextFlag( "--safe-delete=", symbol ) ) )   // P3 (L7): the CLI twin's next=, same rule (mcpclidiffcheck); IMPACT-NEXT
+                  nextAttrXml( impactPageNext( imRing, impactptr::rowsContinue( symbol, imFullEnd, show.size(), page.limit ),
+                                              impactRootNext( ing, imRing, VrRender{ imSingleRoot, imRootPrefix }, nextFlag( "--safe-delete=", symbol ) ) ) )   // P3 (L7): the CLI twin's next=, same rule (mcpclidiffcheck); IMPACT-NEXT
                     + nextAttrXml( imAllNext, "all_next" )   // BAND DC: the CLI twin's all_next=
                     + nextAttrXml( impactptr::rowsNext( symbol, imFullEnd, ipw.end ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the CLI twin's rows_next=
     rw::emitRaw( mem, defTableXml( ing, imAttr.groups, imListing, imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view(), DefRows::SoleToo ).c_str() );   // attrib-multidef; IMPACT-SOLE-DEF

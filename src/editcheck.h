@@ -1783,89 +1783,108 @@ struct EditCheckSitesIn
     std::span<const NodeId> defs;   // the overload set callers= counts (one definition on this posture)
 };
 
+// The verdict answer's legend: the full document's statements about THESE attributes, and the site rows' definition.
+inline constexpr std::string_view kEditCheckSitesLegend =
+    "<!-- ripwire edit-check: SYM's contract (param count + publicness) NOW vs git HEAD: status=\"unchanged\" "
+    "(nothing about the contract moved), and no 1-hop caller is flagged incompatible=\"1\" (flagged only when its "
+    "argument count was reliably counted and every candidate definition's arity range excludes it). That arity "
+    "check is one-sided and is NOT a proof that a call site binds to THIS definition: call edges are matched by NAME. "
+    "root= is the crawl root every p= is relative to (single-root runs only). defs= is the one definition compared. callers= "
+    "counts its 1-hop callers. Because none is flagged AND the tree is at HEAD (at= carries no +dirty and no tracked path "
+    "is marked skip-worktree or assume-unchanged), the answer lists their CALL SITES, the lines an edit to SYM must stay "
+    "compatible with: <f p=> a file, <s l= in=> one call site in it (l= its line, in= the calling function, the text the "
+    "call line trimmed to 160 bytes; two calls on one line are one site); a <c n= p=> row is a caller whose call line was "
+    "not recorded (p= where it is defined). sites= counts the s rows on this page. Callers are listed whole, in file order, "
+    "while their sites fit 6000 bytes; callers_shown= is how many this page lists when that is not every caller, "
+    "callers_from= the 1-based first one on a later page, the <more> line says in words how many are left, and rows_next= "
+    "is the call that lists the next callers the same way. next= is the test gate on the definition's file. est_tokens= "
+    "prices THIS document, through the tool's ONE emitted-bytes estimator. ";
+
+// The at= stamp when the tree IS its HEAD, else "" (the full document is owed). ruling 1: a resolvable commit and no "+dirty"
+// ("+shallow" may ride: it is about history, not the working tree). fix round 2 (rv-lean-trio2 nit b): a tracked path marked
+// skip-worktree or assume-unchanged can differ from HEAD with `git status` silent, so the stamp reads clean over an edited caller;
+// the SAME probe --quality-delta's identity basis refuses on (quality.h indexHidesTrackedContent) owes the rows too.
+// AT-STAMP-REUSE: `stampRead` receives every stamp read, so the full document carries the same value.
+inline std::string editCheckCleanStamp( const std::string& root, std::optional<std::string>& stampRead )
+{
+    std::string atStamp = gitstamp::stampAt( root );
+    stampRead           = atStamp;
+    if( atStamp.empty() || atStamp.find( "+dirty" ) != std::string::npos || quality::indexHidesTrackedContent( root ) )
+    {
+        return {};
+    }
+    return atStamp;
+}
+
+// The call that lists the callers after `end`, in the surface's own spelling; "" when `end` is the last caller.
+inline std::string editCheckSitesNext( const EditCheckPage& page, std::string_view symName, std::size_t end, std::size_t callers )
+{
+    if( end >= callers )
+    {
+        return {};
+    }
+    const std::string_view sel = page.selector.empty() ? symName : page.selector;
+    return page.mcpSpelling ? "edit_check " + nextFlag( "symbol=", sel ) + " offset=" + std::to_string( end )
+                            : nextFlag( "--edit-check=", sel ) + " --offset=" + std::to_string( end );
+}
+
+// L3: the cut in words an agent acts on — "K of N callers shown (callers A-B); the remaining R: CMD" — or "" on a whole answer.
+inline std::string editCheckMoreLine( std::size_t begin, std::size_t end, std::size_t callers, std::string_view rowsNext )
+{
+    if( begin == 0 && end == callers )
+    {
+        return {};
+    }
+    std::vector<char> esc;
+    std::string       out = "<more>" + std::to_string( end - begin ) + " of " + std::to_string( callers ) + " callers shown (callers "
+                          + std::to_string( begin + 1 ) + "-" + std::to_string( end ) + ")";
+    out += rowsNext.empty() ? std::string( "; none remain" )
+                            : "; the remaining " + std::to_string( callers - end ) + ": " + std::string( escapeXml( rowsNext, esc ) );
+    return out + "</more>";
+}
+
+// The page's own attributes: sites=, and on a page that is not the whole answer callers_shown= (and callers_from= past page 1).
+inline std::string editCheckSitesAttrs( const EditCheckSitePage& page, std::size_t begin, std::size_t callers )
+{
+    std::string out = " sites=\"" + std::to_string( page.sites ) + "\"";
+    if( begin > 0 || page.end < callers )
+    {
+        out += " callers_shown=\"" + std::to_string( page.end - begin ) + "\"";
+    }
+    if( begin > 0 )
+    {
+        out += " callers_from=\"" + std::to_string( begin + 1 ) + "\"";
+    }
+    return out;
+}
+
 inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, const EditCheckSitesIn& in, std::optional<std::string>& stampRead )
 {
     if( !editCheckVerdictOnlyTaken( f ) )
     {
         return {};
     }
-    // ruling 1: the tree IS its HEAD — a resolvable commit and no "+dirty" ("+shallow" may ride: it is about history, not the
-    // working tree); an empty stamp (no git, no HEAD) or a dirty one owes the full document. The subprocess runs only once
-    // every in-memory fact already chose the verdict, and its value IS the at= below.
-    const std::string atStamp = gitstamp::stampAt( in.root );
-    stampRead                 = atStamp;
-    if( atStamp.empty() || atStamp.find( "+dirty" ) != std::string::npos )
-    {
-        return {};
-    }
-    // fix round 2 (rv-lean-trio2 nit b): a tracked path marked skip-worktree or assume-unchanged can differ from HEAD with
-    // `git status` silent, so the stamp above reads clean over an edited caller. The SAME probe --quality-delta's identity
-    // basis refuses on (quality.h indexHidesTrackedContent; a git failure reads as "hides"): any such path owes the rows.
-    if( quality::indexHidesTrackedContent( in.root ) )
+    const std::string atStamp = editCheckCleanStamp( in.root, stampRead );   // the subprocess runs only once the in-memory facts chose
+    if( atStamp.empty() )
     {
         return {};
     }
     const std::size_t begin = std::size_t( f.page.offset );
     // the CALLSITE-AT pass the callers verb's sites_at= reads (the --uses call-site filter), over the callers not yet listed
-    const std::vector<CallSiteAt> sites = callSitesAt( in.ing, in.defs, in.callers.subspan( begin ), in.g );
-    const EditCheckSitePage page = editCheckSitePage( in.ing, in.callers, begin, sites, in.rr );
-    const bool              whole = begin == 0 && page.end == in.callers.size();
-
-    std::vector<char> esc;
-    const auto        ex       = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
-    const std::string_view rowsSel  = f.page.selector.empty() ? std::string_view( in.fsym.name ) : f.page.selector;
-    const std::string      rowsNext = page.end >= in.callers.size() ? std::string()
-                                    : f.page.mcpSpelling ? "edit_check " + nextFlag( "symbol=", rowsSel ) + " offset=" + std::to_string( page.end )
-                                                         : nextFlag( "--edit-check=", rowsSel ) + " --offset=" + std::to_string( page.end );
-    std::string out = "<!-- ripwire edit-check: SYM's contract (param count + publicness) NOW vs git HEAD: status=\"unchanged\" "
-                      "(nothing about the contract moved), and no 1-hop caller is flagged incompatible=\"1\" (flagged only when its "
-                      "argument count was reliably counted and every candidate definition's arity range excludes it). That arity "
-                      "check is one-sided and is NOT a proof that a call site binds to THIS definition: call edges are matched by NAME. "
-                      "root= is the crawl root every p= is relative to (single-root runs only). defs= is the one definition compared. callers= "
-                      "counts its 1-hop callers. Because none is flagged AND the tree is at HEAD (at= carries no +dirty and no tracked path "
-                      "is marked skip-worktree or assume-unchanged), the answer lists their CALL SITES, the lines an edit to SYM must stay "
-                      "compatible with: <f p=> a file, <s l= in=> one call site in it (l= its line, in= the calling function, the text the "
-                      "call line trimmed to 160 bytes; two calls on one line are one site); a <c n= p=> row is a caller whose call line was "
-                      "not recorded (p= where it is defined). sites= counts the s rows on this page. Callers are listed whole, in file order, "
-                      "while their sites fit 6000 bytes; callers_shown= is how many this page lists when that is not every caller, "
-                      "callers_from= the 1-based first one on a later page, the <more> line says in words how many are left, and rows_next= "
-                      "is the call that lists the next callers the same way. next= is the test gate on the definition's file. est_tokens= "
-                      "prices THIS document, through the tool's ONE emitted-bytes estimator. ";
+    const EditCheckSitePage page     = editCheckSitePage( in.ing, in.callers, begin, callSitesAt( in.ing, in.defs, in.callers.subspan( begin ), in.g ), in.rr );
+    const std::string       rowsNext = editCheckSitesNext( f.page, in.fsym.name, page.end, in.callers.size() );
+    std::vector<char>       esc;
+    std::string out( kEditCheckSitesLegend );
     out += declinedCallsLegendWithGates( f.declinedCalls > 0, in.g.gateDeclinedCalls > 0, in.g.stdMemberDeclinedCalls > 0 );   // exactly when the root carries declined_calls=
     out += graphCountDisclosure( rw::graphGaugeClauses( in.g ) );
-    out += "-->";
-    out += "<edit-check sym=\"" + ex( in.fsym.name ) + "\" t=\"" + symTag( in.fsym.kind ) + "\" p=\"" + ex( in.relPath ) + ":"
-         + std::to_string( in.fsym.line ) + "\" status=\"unchanged\" defs=\"1\" callers=\"" + std::to_string( f.callers ) + "\" incompatible=\"0\"";
+    out += "--><edit-check sym=\"" + std::string( escapeXml( in.fsym.name, esc ) ) + "\" t=\"" + symTag( in.fsym.kind ) + "\" p=\""
+         + std::string( escapeXml( in.relPath, esc ) ) + ":" + std::to_string( in.fsym.line ) + "\" status=\"unchanged\" defs=\"1\" callers=\""
+         + std::to_string( f.callers ) + "\" incompatible=\"0\"";
     out += declinedCallsAttrXml( f.declinedCalls );   // beside callers=, as on the full document; absent at zero
-    out += " at=\"" + atStamp + "\"";   // gitstamp::atAttr's own spelling, from the one stamp read above
-    out += graphCountFloorAttrXml( in.g );   // M15: gauge + marker, as on the full document
-    if( in.rr.singleRoot )
-    {
-        out += " root=\"" + ex( in.root ) + "\"";
-    }
-    out += " sites=\"" + std::to_string( page.sites ) + "\"";
-    if( !whole )
-    {
-        out += " callers_shown=\"" + std::to_string( page.end - begin ) + "\"";
-        if( begin > 0 )
-        {
-            out += " callers_from=\"" + std::to_string( begin + 1 ) + "\"";
-        }
-    }
-    out += nextAttrXml( rowsNext, "rows_next" );
-    out += nextAttrXml( nextFlag( "--test-gate=", in.relPath ) );
-    out += ">";
-    out += page.rows;
-    if( !whole )
-    {
-        // L3: the cut in words an agent acts on, beside the rows it qualifies
-        out += "<more>" + std::to_string( page.end - begin ) + " of " + std::to_string( f.callers ) + " callers shown (callers "
-             + std::to_string( begin + 1 ) + "-" + std::to_string( page.end ) + ")";
-        out += rowsNext.empty() ? std::string( "; none remain" )
-                                : "; the remaining " + std::to_string( in.callers.size() - page.end ) + ": " + ex( rowsNext );
-        out += "</more>";
-    }
-    out += "</edit-check>";
+    out += " at=\"" + atStamp + "\"" + graphCountFloorAttrXml( in.g );   // gitstamp::atAttr's own spelling; M15: gauge + marker
+    out += in.rr.singleRoot ? " root=\"" + std::string( escapeXml( in.root, esc ) ) + "\"" : std::string();
+    out += editCheckSitesAttrs( page, begin, in.callers.size() ) + nextAttrXml( rowsNext, "rows_next" ) + nextAttrXml( nextFlag( "--test-gate=", in.relPath ) );
+    out += ">" + page.rows + editCheckMoreLine( begin, page.end, in.callers.size(), rowsNext ) + "</edit-check>";
     editCheckPriceRoot( out );   // M11: unconditional, like the full document's
     return out;
 }
