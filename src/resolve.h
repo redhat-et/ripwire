@@ -633,14 +633,15 @@ inline std::vector<std::string> pythonTierBases( int tier, std::string_view dir,
 
 // #998: a uv workspace. The root pyproject.toml's `[tool.uv.workspace]` names its member directories by glob (`members`, minus
 // `exclude`), and uv installs every member's package, so `from shared import MyModel` written in apps/api/ imports libs/shared/'s
-// package although no tier above roots it there. Each member directory M that holds a pyproject.toml is a root twice: M (the flat
-// layout, M/shared/__init__.py) and M/src (the src layout). buildPythonWorkspace reads every indexed pyproject.toml
-// once. A build backend's explicit package paths (hatch `packages = [...]`) are not read.
+// package although no tier above roots it there. Each member directory M that holds a pyproject.toml is one root: M/src when a Python
+// file sits under it (the src layout: M's own tests/ and scripts/ are not installed), else M (the flat layout,
+// M/shared/__init__.py). buildPythonWorkspace reads every indexed pyproject.toml once. A build backend's explicit package paths
+// (hatch `packages = [...]`) are not read.
 struct PythonWorkspace
 {
     struct Root
     {
-        std::string path;   // a member directory, or its src/
+        std::string path;   // a member directory, or its src/ in the src layout
         std::string decl;   // the directory of the pyproject.toml whose table admits it: only an importer under it reads this root
         auto        operator<=>( const Root& ) const = default;
     };
@@ -1314,6 +1315,106 @@ inline void tomlSectionNames( std::string_view text, std::initializer_list<std::
             out.emplace_back( line.substr( 1, close - 1 ) );
         }
     }
+}
+
+// The quoted strings of one TOML array value that starts at `value` (`["a", 'b']`, possibly over several lines of `text`): every
+// string up to the bracket that closes the array, comments skipped. Appended to `out` with `prefix` (`!` for an exclude) once that
+// bracket is found: an array that never closes names nothing.
+inline void tomlStringArray( std::string_view value, std::string_view prefix, std::vector<std::string>& out )
+{
+    const std::size_t open = value.find( '[' );
+    if( open == std::string_view::npos )
+    {
+        return;
+    }
+    std::vector<std::string> read;
+    int                      depth = 0;
+    for( std::size_t i = open; i < value.size(); ++i )
+    {
+        const char c = value[ i ];
+        if( c == '#' )
+        {
+            const std::size_t eol = value.find( '\n', i );
+            i = eol == std::string_view::npos ? value.size() : eol;
+        }
+        else if( c == '[' || c == ']' )
+        {
+            depth += c == '[' ? 1 : -1;
+            if( depth == 0 )
+            {
+                out.insert( out.end(), read.begin(), read.end() );
+                return;
+            }
+        }
+        else if( c == '"' || c == '\'' )
+        {
+            const std::size_t close = value.find( c, i + 1 );
+            if( close == std::string_view::npos )
+            {
+                return;
+            }
+            if( close > i + 1 )
+            {
+                read.push_back( std::string( prefix ) + std::string( value.substr( i + 1, close - i - 1 ) ) );
+            }
+            i = close;
+        }
+    }
+}
+
+// `[tool.uv.workspace]`'s member globs, its `exclude` globs after them as `!glob` (WorkspaceDecl reads a later `!glob` as an exclusion);
+// empty when the file declares no uv workspace. Only that table is read; a key is matched at the start of its line,
+// and a line inside a multi-line string is text (tomlStartsInsideString).
+inline std::vector<std::string> uvWorkspaceGlobs( std::string_view toml )
+{
+    std::vector<std::string> members, excludes;
+    bool                     inTable = false;
+    char                     open    = 0;   // the quote of a multi-line string being read
+    for( std::size_t at = 0; at < toml.size(); )
+    {
+        const std::size_t eol  = std::min( toml.find( '\n', at ), toml.size() );
+        std::string_view  line = toml.substr( at, eol - at );
+        at = eol + 1;
+        if( tomlStartsInsideString( line, open ) )
+        {
+            continue;
+        }
+        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) ) { line.remove_prefix( 1 ); }
+        if( line.starts_with( '[' ) )
+        {
+            const std::size_t close = line.find( ']' );
+            std::string_view  head  = close == std::string_view::npos ? std::string_view{} : line.substr( 1, close - 1 );
+            while( !head.empty() && head.front() == ' ' ) { head.remove_prefix( 1 ); }
+            while( !head.empty() && head.back() == ' ' ) { head.remove_suffix( 1 ); }
+            inTable = !line.starts_with( "[[" ) && head == "tool.uv.workspace";
+            continue;
+        }
+        if( !inTable )
+        {
+            continue;
+        }
+        for( const auto& [ key, list, prefix ] : { std::tuple<std::string_view, std::vector<std::string>*, std::string_view>{ "members", &members, "" },
+                                                   { "exclude", &excludes, "!" } } )
+        {
+            std::string_view rest = line;
+            if( !rest.starts_with( key ) )
+            {
+                continue;
+            }
+            rest.remove_prefix( key.size() );
+            while( !rest.empty() && ( rest.front() == ' ' || rest.front() == '\t' ) ) { rest.remove_prefix( 1 ); }
+            if( rest.starts_with( '=' ) )
+            {
+                tomlStringArray( toml.substr( std::size_t( rest.data() - toml.data() ) ), prefix, *list );
+            }
+        }
+    }
+    if( members.empty() )
+    {
+        return {};
+    }
+    members.insert( members.end(), excludes.begin(), excludes.end() );
+    return members;
 }
 
 // ── Rust Step-A — SOUND (mod x; sound; use crate::… sound-by-degrade). The captured target is either
@@ -6125,104 +6226,24 @@ inline bool isBareTsSpecifier( std::string_view includerPath, std::string_view t
 }
 } // namespace tsimport
 
-// The quoted strings of one TOML array value that starts at `value` (`["a", 'b']`, possibly over several lines of `text`): every
-// string up to the bracket that closes the array, comments skipped. Appended to `out` with `prefix` (`!` for an exclude) once that
-// bracket is found: an array that never closes names nothing.
-inline void tomlStringArray( std::string_view value, std::string_view prefix, std::vector<std::string>& out )
+// Every root-relative directory with an indexed Python file somewhere under its src/ (a src/ of Rust alone is no src layout).
+inline HashSet<std::string> pythonSrcLayoutDirs( const IngestResult& ing )
 {
-    const std::size_t open = value.find( '[' );
-    if( open == std::string_view::npos )
+    constexpr std::string_view kSrc = "/src/";
+    HashSet<std::string>       out;
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
     {
-        return;
-    }
-    std::vector<std::string> read;
-    int                      depth = 0;
-    for( std::size_t i = open; i < value.size(); ++i )
-    {
-        const char c = value[ i ];
-        if( c == '#' )
-        {
-            const std::size_t eol = value.find( '\n', i );
-            i = eol == std::string_view::npos ? value.size() : eol;
-        }
-        else if( c == '[' || c == ']' )
-        {
-            depth += c == '[' ? 1 : -1;
-            if( depth == 0 )
-            {
-                out.insert( out.end(), read.begin(), read.end() );
-                return;
-            }
-        }
-        else if( c == '"' || c == '\'' )
-        {
-            const std::size_t close = value.find( c, i + 1 );
-            if( close == std::string_view::npos )
-            {
-                return;
-            }
-            if( close > i + 1 )
-            {
-                read.push_back( std::string( prefix ) + std::string( value.substr( i + 1, close - i - 1 ) ) );
-            }
-            i = close;
-        }
-    }
-}
-
-// `[tool.uv.workspace]`'s member globs, its `exclude` globs after them as `!glob` (WorkspaceDecl reads a later `!glob` as an exclusion);
-// empty when the file declares no uv workspace. Only that table is read; a key is matched at the start of its line,
-// and a line inside a multi-line string is text (tomlStartsInsideString).
-inline std::vector<std::string> uvWorkspaceGlobs( std::string_view toml )
-{
-    std::vector<std::string> members, excludes;
-    bool                     inTable = false;
-    char                     open    = 0;   // the quote of a multi-line string being read
-    for( std::size_t at = 0; at < toml.size(); )
-    {
-        const std::size_t eol  = std::min( toml.find( '\n', at ), toml.size() );
-        std::string_view  line = toml.substr( at, eol - at );
-        at = eol + 1;
-        if( tomlStartsInsideString( line, open ) )
+        const std::string_view rel = rootRelPath( ing, f );
+        if( includeLangOf( rel ) != IncludeLang::Python )
         {
             continue;
         }
-        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) ) { line.remove_prefix( 1 ); }
-        if( line.starts_with( '[' ) )
+        for( std::size_t at = rel.find( kSrc ); at != std::string_view::npos; at = rel.find( kSrc, at + 1 ) )
         {
-            const std::size_t close = line.find( ']' );
-            std::string_view  head  = close == std::string_view::npos ? std::string_view{} : line.substr( 1, close - 1 );
-            while( !head.empty() && head.front() == ' ' ) { head.remove_prefix( 1 ); }
-            while( !head.empty() && head.back() == ' ' ) { head.remove_suffix( 1 ); }
-            inTable = !line.starts_with( "[[" ) && head == "tool.uv.workspace";
-            continue;
-        }
-        if( !inTable )
-        {
-            continue;
-        }
-        for( const auto& [ key, list, prefix ] : { std::tuple<std::string_view, std::vector<std::string>*, std::string_view>{ "members", &members, "" },
-                                                   { "exclude", &excludes, "!" } } )
-        {
-            std::string_view rest = line;
-            if( !rest.starts_with( key ) )
-            {
-                continue;
-            }
-            rest.remove_prefix( key.size() );
-            while( !rest.empty() && ( rest.front() == ' ' || rest.front() == '\t' ) ) { rest.remove_prefix( 1 ); }
-            if( rest.starts_with( '=' ) )
-            {
-                tomlStringArray( toml.substr( std::size_t( rest.data() - toml.data() ) ), prefix, *list );
-            }
+            out.insert( std::string( rel.substr( 0, at ) ) );
         }
     }
-    if( members.empty() )
-    {
-        return {};
-    }
-    members.insert( members.end(), excludes.begin(), excludes.end() );
-    return members;
+    return out;
 }
 
 // #998: the uv workspace's member roots (PythonWorkspace, above resolvePythonImport), built once per include-adjacency build;
@@ -6250,14 +6271,18 @@ inline PythonWorkspace buildPythonWorkspace( const IngestResult& ing )
         }
     }
     PythonWorkspace out;
+    if( decls.empty() )
+    {
+        return out;
+    }
+    const HashSet<std::string> srcLayouts = pythonSrcLayoutDirs( ing );
     for( const std::string& dir : withPyproject )
     {
         for( const tsimport::WorkspaceDecl& d : decls )
         {
             if( d.admits( dir ) )
             {
-                out.roots.push_back( { dir, d.dir } );
-                out.roots.push_back( { dir + "/src", d.dir } );
+                out.roots.push_back( { srcLayouts.contains( dir ) ? dir + "/src" : dir, d.dir } );
             }
         }
     }

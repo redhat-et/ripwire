@@ -16,6 +16,8 @@
 #   (W12) TWO WORKSPACES IN ONE TREE: one/'s importer reaches one/'s member and never two/'s, though both hold the package.
 #   (W13) NAMESPACE PACKAGE: `from ns import schemas` with no ns/__init__.py → libs/ns/src/ns/schemas.py.
 #   (W14) SEVERAL ROOTS: a pyproject.toml above the given roots is outside the tree and is never read: no edge.
+#   (W15) SRC LAYOUT, THE MEMBER ITSELF IS NO ROOT: `from tests.helpers import h` draws no edge into libs/core/tests/, which uv does
+#        not install; a flat member's src/ of Rust alone leaves the member its root.
 # Red on main (8b38ad7c): W1, W2, W9 (no tier read a uv workspace).
 # Usage: test/pyuvworkspacecheck.sh [BIN]
 set -u
@@ -110,6 +112,15 @@ case "$mr" in
     *'importers="0"'*) ok "(W14) two roots: the pyproject.toml above them declares nothing" ;;
     *)                 no "(W14) two roots: want importers=\"0\", got [$mr]" ;;
 esac
+
+SL="$TMP/srclayout"; tree "$SL"; printf '%s\n' "$TABLE" > "$SL/pyproject.toml"
+mkdir -p "$SL/libs/core/src/core" "$SL/libs/core/tests" "$SL/libs/shared/src"; printf '[project]\nname = "core"\n' > "$SL/libs/core/pyproject.toml"
+printf 'X = 1\n' > "$SL/libs/core/src/core/util.py"; printf 'def h():\n    pass\n' > "$SL/libs/core/tests/helpers.py"
+printf 'from tests.helpers import h\nfrom core import util\n' > "$SL/apps/api/use_tests.py"
+printf 'pub fn f() {}\n' > "$SL/libs/shared/src/lib.rs"
+check W15a "$SL" libs/core/tests/helpers.py "|0"
+check "W15b control, its src/ is the root" "$SL" libs/core/src/core/util.py "apps/api/use_tests.py|1"
+check "W15c a flat member beside a Rust src/" "$SL" libs/shared/shared/__init__.py "apps/api/main.py|1"
 
 if [ "$fail" = 0 ]; then echo "pyuvworkspacecheck: PASS"; else echo "pyuvworkspacecheck: FAIL"; fi
 exit "$fail"
