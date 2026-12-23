@@ -437,6 +437,7 @@ struct CcAccum
     // redeclaration wins). `detail` is null in ingest; tangleDetailOf (--quality-delta time, one function) points it at the names.
     bool                   tangleOn     = false;   // a body over 50 lines: the flat-dispatch tagging below runs, on the kinds the language's tanglelang.h row lists
     bool                   steerOn      = false;   // ... and in a language whose row has a steerDecl: the steering locals too
+    bool                   steerDart    = false;   // ... and that row is Dart's: its target and condition shapes are read for no other language (#873)
     bool                   anyRewritten = false;   // some slot was written after its declaration: until then no condition can steer
     std::uint32_t          stmt         = 0;
     std::uint32_t          steered      = 0;       // distinct slots that steered a branch → Symbol::steer (saturated by the caller)
@@ -827,8 +828,8 @@ inline std::uint32_t steer_scopeEndOf( TSNode n, Lang lang ) noexcept
     for( TSNode p = parentOf( n ); !ts_node_is_null( p ); p = parentOf( p ) )
     {
         const char* pt = ts_node_type( p );
-        if( ( tl.closesScope( pt ) || std::strncmp( pt, "for", 3 ) == 0 )
-            && !kindIs( pt, "for_loop_parts" ) )   // Dart's for head is a child of its for_statement, not a scope (#873)
+        const bool  isDartForHead = tl.steerDecl == SteerDecl::Dart && kindIs( pt, "for_loop_parts" );   // a child of its for_statement, not a scope (#873)
+        if( ( tl.closesScope( pt ) || std::strncmp( pt, "for", 3 ) == 0 ) && !isDartForHead )
         {
             return ts_node_end_byte( p );
         }
@@ -859,7 +860,7 @@ inline void steer_declare( CcAccum& acc, TSNode nameNode, bool prim, std::string
 
 inline void steer_write( CcAccum& acc, TSNode target, std::string_view src )
 {
-    if( !ts_node_is_null( target ) && kindIs( ts_node_type( target ), "assignable_expression" ) && ts_node_named_child_count( target ) == 1u
+    if( acc.steerDart && !ts_node_is_null( target ) && kindIs( ts_node_type( target ), "assignable_expression" ) && ts_node_named_child_count( target ) == 1u
         && kindIs( ts_node_type( ts_node_named_child( target, 0 ) ), "identifier" ) )
     {
         target = ts_node_named_child( target, 0 );   // Dart wraps every target: `a = …`, `a++` (a member or an index adds a selector)
@@ -1790,7 +1791,7 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
     {
         cond = steer_kotlinCondition( branch );   // Kotlin while / when: no field (#873)
     }
-    if( ts_node_is_null( cond ) )
+    if( acc.steerDart && ts_node_is_null( cond ) )
     {
         steer_dartIfCondition( acc, branch, src );   // Dart's if: no field (#873)
     }
@@ -1842,7 +1843,7 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
         const TSNode c = stack.back();
         stack.pop_back();
         const char*  t = ts_node_type( c );
-        if( steer_dartRead( c, t, stack ) )
+        if( acc.steerDart && steer_dartRead( c, t, stack ) )
         {
             continue;
         }
@@ -3085,6 +3086,7 @@ inline Complexity complexityOf( TSNode root, std::string_view src, Lang lang, Ta
     acc.tangleOn = ts_node_end_point( root ).row - ts_node_start_point( root ).row + 1u >= kSteerMinRows;
     const TangleLang& tl = tangleLang( lang );
     acc.steerOn  = acc.tangleOn && tl.steerDecl != SteerDecl::None;
+    acc.steerDart = acc.steerOn && tl.steerDecl == SteerDecl::Dart;
     acc.detail  = detail;
     const bool countLocals = langFacts( lang ).localsCounted;
     // essential complexity rides the SAME walk (zero new tree-sitter queries). ONE arena/label/pending set
