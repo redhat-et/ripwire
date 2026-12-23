@@ -65,7 +65,7 @@ echo "slotregcheck: BIN=$BIN"
 
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 FIX="$TMP/fix"
-mkdir -p "$FIX/py/dispatch" "$FIX/py/core" "$FIX/py/db" "$FIX/py/http" "$FIX/py/tests" "$FIX/c" "$TMP/home" "$TMP/t"
+mkdir -p "$FIX/py/dispatch" "$FIX/py/core" "$FIX/py/db" "$FIX/py/http" "$FIX/py/tests" "$FIX/c" "$FIX/app" "$TMP/home" "$TMP/t"
 export HOME="$TMP/home"
 export TMPDIR="$TMP/t"
 unset RIPWIRE_NO_VERBFS RIPWIRE_STATS RIPWIRE_NO_WARMSNAP RIPWIRE_NO_REG_ROWS RIPWIRE_NO_SLOT_JOIN_ROWS RIPWIRE_SLOT_INDEX_FULL
@@ -94,6 +94,8 @@ printf 'int vec_index(void *v, void *x, int (*cmp)(const void *, const void *));
 printf '#include "vec.h"\nint vec_index(void *v, void *x, int (*cmp)(const void *, const void *)) { return cmp(v, x); }\n' >"$FIX/c/vec.c"
 printf '#include "row.h"\n' >"$FIX/c/table.h"
 printf '#include "table.h"\n#include "vec.h"\nint t2(void *v, void *x) { return vec_index(v, x, row_cmp); }\n' >"$FIX/c/t2.c"
+# a Dart file: its import census must read no manifest the tree key does not pin, or no index above is ever kept (nowrite=reads)
+printf "import 'package:app/m.dart';\\n\\nvoid main() {}\\n" >"$FIX/app/m.dart"
 QR='which receivers run when request_finished is sent'
 QS='how does row_cmp compare rows'
 

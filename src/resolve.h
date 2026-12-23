@@ -3059,47 +3059,33 @@ inline std::string dartPubspecName( std::string_view yaml )
     return {};
 }
 
-// The package census for `package:` URIs: every directory at or above a Dart file, inside the root, that holds a pubspec.yaml, read
-// once per directory (goModuleCensus's walk). Empty when the tree holds no Dart file.
+// The package census for `package:` URIs: the name and directory of every indexed pubspec.yaml. Only an indexed one is read: the tree
+// key pins its content, so an index built over this adjacency can be kept (verbfs_slotreg.h, `nowrite=reads`). Empty when the tree
+// holds no Dart file.
 inline DartPackages buildDartPackages( const IngestResult& ing )
 {
-    DartPackages                out;
-    HashMap<std::string, char>  seen;   // root-relative directories already read
+    DartPackages               out;
+    std::vector<std::uint32_t> pubspecs;
+    bool                       hasDart = false;
     for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
     {
-        std::string_view rel = rootRelPath( ing, f );
-        if( includeLangOf( rel ) != IncludeLang::Dart )
+        const std::string_view rel = rootRelPath( ing, f );
+        hasDart = hasDart || includeLangOf( rel ) == IncludeLang::Dart;
+        if( rel == "pubspec.yaml" || rel.ends_with( "/pubspec.yaml" ) )
         {
-            continue;
+            pubspecs.push_back( f );
         }
-        std::string disk = diskPath( ing, f );
-        // the root's own directory: "" in a single-root run, the root's label when several roots are merged
-        const std::string_view top = f < ing.fileRoot.size() ? std::string_view( ing.rootLabels[ ing.fileRoot[ f ] ] ) : std::string_view{};
-        while( true )
+    }
+    if( !hasDart )
+    {
+        return out;
+    }
+    for( const std::uint32_t f : pubspecs )
+    {
+        const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) );
+        if( std::string name = text ? dartPubspecName( *text ) : std::string{}; !name.empty() )
         {
-            const std::size_t relCut  = rel.rfind( '/' );
-            const std::size_t diskCut = disk.rfind( '/' );
-            if( diskCut == std::string::npos )
-            {
-                break;
-            }
-            disk.resize( diskCut );
-            const std::string_view dir = relCut == std::string_view::npos ? std::string_view{} : rel.substr( 0, relCut );
-            if( seen.try_emplace( std::string( dir ), '\0' ).second )
-            {
-                if( const std::optional<std::string> text = docparse::detail::readWholeFile( disk + "/pubspec.yaml" ) )
-                {
-                    if( std::string name = dartPubspecName( *text ); !name.empty() )
-                    {
-                        out.dirsOf[ std::move( name ) ].emplace_back( dir );
-                    }
-                }
-            }
-            if( dir.size() <= top.size() )
-            {
-                break;   // the root itself was the last directory read
-            }
-            rel = dir;
+            out.dirsOf[ std::move( name ) ].emplace_back( includerDir( rootRelPath( ing, f ) ) );
         }
     }
     for( auto& [ name, dirs ] : out.dirsOf )
