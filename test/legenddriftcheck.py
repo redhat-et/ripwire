@@ -216,8 +216,11 @@ def extract_flag_tokens_from_legend(legend_text):
     # compactlegend.h's cycle row) defines the OUTPUT ATTRIBUTE as "existing cycles merged into one (merged=N)"; there is no
     # --merged flag. The live arm only meets it on a corpus with uncommitted changes (a clean tree's --quality-delta prints no
     # kind dictionary), which is why it surfaced as "flaky". Added by NAME, per this list's own rule.
+    # #1016 (2026-12-23): "after" joins for the same documented reason. The --flags Bash legend (src/darkflags.h writeShellLegend)
+    # defines a read row's OUTPUT ATTRIBUTE as "after=N when a pass-through write ... reaches it" (the write's line); there is no
+    # --after flag. Added by NAME, per this list's own rule.
     placeholder_exclude = {"bodies", "bodyless", "overloads", "files", "hits", "toks", "noedge", "total", "shown", "d", "x", "class",
-                           "fold", "unproven", "n", "merged"}
+                           "fold", "unproven", "n", "merged", "after"}
     for match in re.finditer(r'\b([a-z][a-z0-9\-]*)=[NM]\b', legend_text):
         word = match.group(1)
         if word not in placeholder_exclude:
