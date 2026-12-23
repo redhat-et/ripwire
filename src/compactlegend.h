@@ -1045,7 +1045,13 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // edit-check: src/editcheck.h (the <edit-check> root emit)
     { "defs", "defs=N: overloads at this site (same file, scope, name) folded into one contract; params compared by MAX", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // idea #11: present-only — rides only the verdict-only (unchanged, nothing flagged) answer, which prints no c rows
-    { "rows_next", "rows_next=: the call listing the c rows", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    // PAGE1-SITES (2026-12-23): the verdict answer lists the callers' call sites; rows_next= is the call listing the next callers
+    { "rows_next", "rows_next=: the call listing the next callers' sites", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "sites", "sites=N: call sites on this page, <f p=><s l= in=>call line</s></f>: l= its line, in= the calling function, the call line trimmed "
+               "to 160 bytes; a c row here is a caller whose call line was not recorded", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "callers_shown", "callers_shown=K: callers this page lists (whole callers, file order, sites within 6000 bytes) when not all; <more> says "
+                       "how many remain", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "callers_from", "callers_from=N: the 1-based first caller on this page", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     { "shown_unflagged", "shown_unflagged=N: unflagged callers on this page; flagged ones always print, total= counts unflagged only", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // 2026-10-01: present-only — rides only a C/C++ definition whose declaration's defaults widened its accepted arity
     { "defaults_from", "defaults_from=decl: a C/C++ declaration of this definition (same types) has defaults; calls within them are never flagged", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },

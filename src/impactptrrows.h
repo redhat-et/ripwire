@@ -65,4 +65,19 @@ namespace rw::impactptr
     return pagedNext( nextFlag( "--impact=", selector ) + std::string( scopeFlags ), static_cast<int>( end - fullEnd ), fullEnd );
 }
 
+// IMPACT-NEXT (PAGE1-AUDIT lane 5, 2026-12-23): the root next= of a CUT window continues the answer's OWN rows — the --offset page
+// that starts where this page's full rows end (`nextOffset`, the root's next_offset=), keeping a spelled --limit and the crawl-scope
+// flags. Until this, a cut page's next= named the safe-delete read, a different verb, while its rows went on in rows_next=/all_next=
+// (PAGE1-AUDIT §1.3: "the agent pastes next= and gets a different verb"). Chained from page to page, these calls walk the whole
+// reach. "" when this page holds the last row (`nextOffset` >= `total`): the root's next= then keeps its other follow-ups.
+[[nodiscard]] inline std::string rowsContinue( std::string_view selector, std::size_t nextOffset, std::size_t total, int pageLimit,
+                                               std::string_view scopeFlags = {} )
+{
+    if( nextOffset >= total )
+    {
+        return {};
+    }
+    return pagedNext( nextFlag( "--impact=", selector ) + std::string( scopeFlags ), pageLimit, nextOffset );
+}
+
 }   // namespace rw::impactptr

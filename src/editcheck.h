@@ -24,12 +24,13 @@
 #include "arch.h"           // fnv1a64
 #include "gitstamp.h"       // r26-stamp Task A: gitstamp::atAttr — the at="<sha>[+dirty]" root anchor
 #include "graphlegend.h"    // §H4 §3.4: the shared counts_floor= marker + floor/counting-unit legend tail
-#include "compactlegend.h"  // fix round 1 (ruling 5): foldPays — the verdict line ships only when it pays
+#include "compactlegend.h"
 #include "pageview.h"       // LB-G: pageWindow / effectiveRowCap / pagingDisclosure — the ONE paging vocabulary
 #include "editcheckdecl.h"   // the C/C++ declaration/definition identity: editCheckTieDeclaration / editCheckDeclDefaults
 #include "editcheckarity.h"   // the accepted ARITY RANGE per definition: the family shape + the C/C++/Rust/Go signature reader
 #include "valuerefs.h"      // CALLSITE-AT: VrRender / vrPath — the one root-relative file spelling a site token shares with <vr> rows
 #include "sitetokens.h"     // SITES-SHORT: siteTokensFor — a site in the row's own file is a bare line, any other the full file:line
+#include "sourcelines.h"    // PAGE1-SITES: sourceLinesOf — the call line of each caller site
 #include "likely.h"         // LIKELY TO CHANGE TOO: likelyPartners — the <lk> rows --task adds
 
 #include <algorithm>
@@ -1669,23 +1670,119 @@ struct EditCheckVerdictFacts
     std::size_t      callers          = 0;
 };
 
+// PAGE1-SITES (lane page1-editcheck, 2026-12-23): `page.offset` may be set. On the verdict posture every caller is unflagged, so
+// an --offset with no --limit pages the SITE listing below (callers past the first `offset`) instead of the full document's rows.
 inline bool editCheckVerdictOnlyTaken( const EditCheckVerdictFacts& f ) noexcept
 {
     // callers > 0: with no caller there is no row to leave out, so the full document is owed (its payload is the same line)
     const bool cleanContract = f.status == "unchanged" && f.incompatible == 0 && f.defs == 1 && !f.defsUnmeasured && f.callers > 0;
     const bool nothingBeside = f.unprovenDefs == 0 && f.declinedCalls == 0 && f.arityUnknown == 0 && f.staleDecls == 0 && !f.defaultsFromDecl
                             && !f.notesDegraded && f.noNotes;
-    return f.page.verdictOnly && !f.preview && f.page.limit == 0 && f.page.offset == 0 && cleanContract && nothingBeside;
+    const bool onTheList     = f.page.offset >= 0 && std::size_t( f.page.offset ) < f.callers;   // a page past the end is the full document's
+    return f.page.verdictOnly && !f.preview && f.page.limit == 0 && onTheList && cleanContract && nothingBeside;
 }
 
-// The verdict line, or "" when the full document is owed (editCheckVerdictOnlyTaken). Its legend states what the full
-// document's would about THESE attributes — the arity hedge (incompatible= is a fact about the tree, never a proof of
-// binding), the floor tail every graph-count verb splices — and nothing about rows it does not carry. It is the full
-// dialect; the compact layer rewrites it like any other (L1: the payload is the same under both postures).
+// ── PAGE1-SITES: the caller SITES on the verdict answer ─────────────────────────────────────────────────────────────────────────
+// The verdict answer used to leave every caller row out behind rows_next=, so the agent's next call was always the listing of the
+// places the edit must stay compatible with (PAGE1-AUDIT §1.2: 0 of 38 rows on page 1). It now carries those places: one <s> row per
+// call site — its line, the calling function and the call line itself — grouped under <f p=FILE>, the --grep hit shape. The sites of
+// whole callers ride until kEditCheckSiteRowsBytes; past it the page says "K of N callers shown" in words and names the --offset call
+// that lists the next callers the same way. A caller whose call line the reference table did not record keeps its <c n= p=> row.
+inline constexpr std::size_t kEditCheckSiteRowsBytes = 6000;   // the site rows of one page (PAGE1-AUDIT §3.3: "all-if-<=6K")
+inline constexpr std::size_t kEditCheckSiteLineBytes = 160;    // one call line, trimmed
+
+// One call line of `src`, without its surrounding blanks, at most kEditCheckSiteLineBytes. "" when the file or the line is unread.
+inline std::string_view editCheckCallLine( const SourceLines& src, std::uint32_t line ) noexcept
+{
+    if( !src.ok || line == 0 || line > src.breaks.size() + 1 )
+    {
+        return {};
+    }
+    const std::size_t from = line == 1 ? 0 : std::size_t( src.breaks[ line - 2 ] ) + 1;
+    const std::size_t to   = line - 1 < src.breaks.size() ? std::size_t( src.breaks[ line - 1 ] ) : src.bytes.size();
+    std::string_view  text( src.bytes.data() + from, to - from );
+    const std::size_t head = text.find_first_not_of( " \t\r\f\v" );
+    text                   = head == std::string_view::npos ? std::string_view() : text.substr( head );
+    const std::size_t tail = text.find_last_not_of( " \t\r\f\v" );
+    return text.substr( 0, tail == std::string_view::npos ? 0 : std::min( tail + 1, kEditCheckSiteLineBytes ) );
+}
+
+struct EditCheckSitePage
+{
+    std::string rows;
+    std::size_t end   = 0;   // one past the last caller listed
+    std::size_t sites = 0;   // <s> rows
+};
+
+// The site rows of callers [begin, ...) in `callers` order, whole callers only, until the next caller would pass
+// kEditCheckSiteRowsBytes (the first caller always rides). `sites` is callSitesAt's shape: sorted (caller, file, line), unique.
+inline EditCheckSitePage editCheckSitePage( const IngestResult& ing, std::span<const NodeId> callers, std::size_t begin,
+                                            std::span<const CallSiteAt> sites, const VrRender& rr )
+{
+    EditCheckSitePage           page{ {}, begin, 0 };
+    std::vector<SourceLines>    text;
+    std::vector<char>           esc;
+    std::uint32_t               openFile = UINT32_MAX;   // the <f> the rows are inside, UINT32_MAX = none
+    for( ; page.end < callers.size(); ++page.end )
+    {
+        const NodeId                    c    = callers[ page.end ];
+        const std::span<const CallSiteAt> mine = callSitesOf( sites, c );
+        std::string                     chunk;
+        std::uint32_t                   file = openFile;
+        const auto closeFile = [ & ] { if( file != UINT32_MAX ) { chunk += "</f>"; file = UINT32_MAX; } };
+        if( mine.empty() )
+        {
+            closeFile();
+            const Symbol& cs = ing.symbols[ c ];
+            chunk += "<c n=\"" + std::string( escapeXml( cs.name, esc ) ) + "\" p=\"" + std::string( escapeXml( vrPath( ing, cs.fileId, rr ), esc ) ) + ":"
+                   + std::to_string( cs.line ) + "\"/>";
+        }
+        for( const CallSiteAt& at : mine )
+        {
+            if( at.fileId != file )
+            {
+                closeFile();
+                chunk += "<f p=\"" + std::string( escapeXml( vrPath( ing, at.fileId, rr ), esc ) ) + "\">";
+                file = at.fileId;
+            }
+            chunk += "<s l=\"" + std::to_string( at.line ) + "\" in=\"" + std::string( escapeXml( ing.symbols[ c ].name, esc ) ) + "\"><![CDATA[";
+            appendCdataSafe( editCheckCallLine( sourceLinesOf( text, ing, at.fileId ), at.line ), chunk );
+            chunk += "]]></s>";
+        }
+        if( page.end > begin && page.rows.size() + chunk.size() > kEditCheckSiteRowsBytes )
+        {
+            break;
+        }
+        page.rows += chunk;
+        page.sites += mine.size();
+        openFile = file;
+    }
+    if( openFile != UINT32_MAX )
+    {
+        page.rows += "</f>";
+    }
+    return page;
+}
+
+// The verdict answer with the caller sites, or "" when the full document is owed (editCheckVerdictOnlyTaken). Its legend states what
+// the full document's would about THESE attributes — the arity hedge (incompatible= is a fact about the tree, never a proof of
+// binding), the floor tail every graph-count verb splices — and defines the site rows. It is the full dialect; the compact layer
+// rewrites it like any other (L1: the payload is the same under both postures).
 // AT-STAMP-REUSE: `stampRead` receives the stamp whenever this reads it, so the full document built beside this candidate
 // carries the same value instead of starting the stamp's three git children again (test/editcheckstampcheck.sh).
-inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, const Graph& g, const std::string& root, const Symbol& fsym,
-                                             std::string_view relPath, bool singleRoot, std::optional<std::string>& stampRead )
+struct EditCheckSitesIn
+{
+    const IngestResult&     ing;
+    const Graph&            g;
+    const std::string&      root;
+    const Symbol&           fsym;
+    std::string_view        relPath;
+    VrRender                rr;
+    std::span<const NodeId> callers;
+};
+
+inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, const EditCheckSitesIn& in, CallSiteCalleeTest& callee,
+                                             std::optional<std::string>& stampRead )
 {
     if( !editCheckVerdictOnlyTaken( f ) )
     {
@@ -1694,7 +1791,7 @@ inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, con
     // ruling 1: the tree IS its HEAD — a resolvable commit and no "+dirty" ("+shallow" may ride: it is about history, not the
     // working tree); an empty stamp (no git, no HEAD) or a dirty one owes the full document. The subprocess runs only once
     // every in-memory fact already chose the verdict, and its value IS the at= below.
-    const std::string atStamp = gitstamp::stampAt( root );
+    const std::string atStamp = gitstamp::stampAt( in.root );
     stampRead                 = atStamp;
     if( atStamp.empty() || atStamp.find( "+dirty" ) != std::string::npos )
     {
@@ -1703,37 +1800,75 @@ inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, con
     // fix round 2 (rv-lean-trio2 nit b): a tracked path marked skip-worktree or assume-unchanged can differ from HEAD with
     // `git status` silent, so the stamp above reads clean over an edited caller. The SAME probe --quality-delta's identity
     // basis refuses on (quality.h indexHidesTrackedContent; a git failure reads as "hides"): any such path owes the rows.
-    if( quality::indexHidesTrackedContent( root ) )
+    if( quality::indexHidesTrackedContent( in.root ) )
     {
         return {};
     }
+    const std::size_t begin = std::size_t( f.page.offset );
+    std::vector<char> onPage( in.ing.symbols.size(), 0 );
+    for( std::size_t i = begin; i < in.callers.size(); ++i )
+    {
+        onPage[ in.callers[ i ] ] = 1;
+    }
+    std::vector<CallSiteAt> sites;
+    forEachCallSite( in.ing, callee, onPage, in.g.keptForwards, [ & ]( const Reference& r ) { sites.push_back( CallSiteAt{ r.fromSymbol, r.fileId, r.line } ); } );
+    rw::sortutil::sortUnique( sites );
+    const EditCheckSitePage page = editCheckSitePage( in.ing, in.callers, begin, sites, in.rr );
+    const bool              whole = begin == 0 && page.end == in.callers.size();
+
     std::vector<char> esc;
     const auto        ex       = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
-    const std::string_view rowsSel  = f.page.selector.empty() ? std::string_view( fsym.name ) : f.page.selector;
-    const std::string      rowsNext = f.page.mcpSpelling ? "edit_check " + nextFlag( "symbol=", rowsSel ) + " limit=" + std::to_string( f.callers )
-                                                         : nextFlag( "--edit-check=", rowsSel ) + " --limit=" + std::to_string( f.callers );
+    const std::string_view rowsSel  = f.page.selector.empty() ? std::string_view( in.fsym.name ) : f.page.selector;
+    const std::string      rowsNext = page.end >= in.callers.size() ? std::string()
+                                    : f.page.mcpSpelling ? "edit_check " + nextFlag( "symbol=", rowsSel ) + " offset=" + std::to_string( page.end )
+                                                         : nextFlag( "--edit-check=", rowsSel ) + " --offset=" + std::to_string( page.end );
     std::string out = "<!-- ripwire edit-check: SYM's contract (param count + publicness) NOW vs git HEAD: status=\"unchanged\" "
                       "(nothing about the contract moved), and no 1-hop caller is flagged incompatible=\"1\" (flagged only when its "
                       "argument count was reliably counted and every candidate definition's arity range excludes it). That arity "
                       "check is one-sided and is NOT a proof that a call site binds to THIS definition: call edges are matched by NAME. "
                       "root= is the crawl root every p= is relative to (single-root runs only). defs= is the one definition compared. callers= "
-                      "counts its 1-hop callers; their rows are left out of this answer because none is flagged AND the tree is at HEAD "
-                      "(at= carries no +dirty and no tracked path is marked skip-worktree or assume-unchanged) AND leaving them out saves "
-                      "at least a quarter of the bytes; rows_next= is the call that lists them — call sites worth OPENING, not a verdict. next= is the test gate on the "
-                      "definition's file. est_tokens= prices THIS document, through the tool's ONE emitted-bytes estimator. ";
-    out += graphCountDisclosure( rw::graphGaugeClauses( g ) );
+                      "counts its 1-hop callers. Because none is flagged AND the tree is at HEAD (at= carries no +dirty and no tracked path "
+                      "is marked skip-worktree or assume-unchanged), the answer lists their CALL SITES, the lines an edit to SYM must stay "
+                      "compatible with: <f p=> a file, <s l= in=> one call site in it (l= its line, in= the calling function, the text the "
+                      "call line trimmed to 160 bytes; two calls on one line are one site); a <c n= p=> row is a caller whose call line was "
+                      "not recorded (p= where it is defined). sites= counts the s rows on this page. Callers are listed whole, in file order, "
+                      "while their sites fit 6000 bytes; callers_shown= is how many this page lists when that is not every caller, "
+                      "callers_from= the 1-based first one on a later page, the <more> line says in words how many are left, and rows_next= "
+                      "is the call that lists the next callers the same way. next= is the test gate on the definition's file. est_tokens= "
+                      "prices THIS document, through the tool's ONE emitted-bytes estimator. ";
+    out += graphCountDisclosure( rw::graphGaugeClauses( in.g ) );
     out += "-->";
-    out += "<edit-check sym=\"" + ex( fsym.name ) + "\" t=\"" + symTag( fsym.kind ) + "\" p=\"" + ex( relPath ) + ":"
-         + std::to_string( fsym.line ) + "\" status=\"unchanged\" defs=\"1\" callers=\"" + std::to_string( f.callers ) + "\" incompatible=\"0\"";
+    out += "<edit-check sym=\"" + ex( in.fsym.name ) + "\" t=\"" + symTag( in.fsym.kind ) + "\" p=\"" + ex( in.relPath ) + ":"
+         + std::to_string( in.fsym.line ) + "\" status=\"unchanged\" defs=\"1\" callers=\"" + std::to_string( f.callers ) + "\" incompatible=\"0\"";
     out += " at=\"" + atStamp + "\"";   // gitstamp::atAttr's own spelling, from the one stamp read above
-    out += graphCountFloorAttrXml( g );   // M15: gauge + marker, as on the full document
-    if( singleRoot )
+    out += graphCountFloorAttrXml( in.g );   // M15: gauge + marker, as on the full document
+    if( in.rr.singleRoot )
     {
-        out += " root=\"" + ex( root ) + "\"";
+        out += " root=\"" + ex( in.root ) + "\"";
+    }
+    out += " sites=\"" + std::to_string( page.sites ) + "\"";
+    if( !whole )
+    {
+        out += " callers_shown=\"" + std::to_string( page.end - begin ) + "\"";
+        if( begin > 0 )
+        {
+            out += " callers_from=\"" + std::to_string( begin + 1 ) + "\"";
+        }
     }
     out += nextAttrXml( rowsNext, "rows_next" );
-    out += nextAttrXml( nextFlag( "--test-gate=", relPath ) );
-    out += "></edit-check>";
+    out += nextAttrXml( nextFlag( "--test-gate=", in.relPath ) );
+    out += ">";
+    out += page.rows;
+    if( !whole )
+    {
+        // L3: the cut in words an agent acts on, beside the rows it qualifies
+        out += "<more>" + std::to_string( page.end - begin ) + " of " + std::to_string( f.callers ) + " callers shown (callers "
+             + std::to_string( begin + 1 ) + "-" + std::to_string( page.end ) + ")";
+        out += rowsNext.empty() ? std::string( "; none remain" )
+                                : "; the remaining " + std::to_string( in.callers.size() - page.end ) + ": " + ex( rowsNext );
+        out += "</more>";
+    }
+    out += "</edit-check>";
     editCheckPriceRoot( out );   // M11: unconditional, like the full document's
     return out;
 }
@@ -1799,8 +1934,8 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     const auto ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
 
     // idea #11: the VERDICT-ONLY answer (editCheckVerdictOnlyText). Placed after every verdict number is fixed, like the
-    // window above: it cannot move a count. Fix round 1 (ruling 5): it is a CANDIDATE — the full document is still built, and
-    // the verdict line ships only when it pays against it (foldPays, at the end of this function).
+    // window above: it cannot move a count. PAGE1-SITES: when it is taken it ships (it lists every caller's call sites, or K of N
+    // callers with the call for the rest), so the full document is not built.
     const EditCheckArityFacts arityFacts = editCheckArityFacts( ing, callee, overloadNodes, ecPathRel, editCheckStaleProofFor( root, maxFileBytes, excludes ) );
     const EditCheckVerdictFacts verdictFacts{ page, preview, verdict.status, incompatibleCount, overloadNodes.size(), unprovenDefs, declinedCalls,
                                               arityFacts.unread + arityFacts.callsUnread, arityFacts.staleCount,
@@ -1811,7 +1946,13 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     // AT-STAMP-REUSE: one stamp per answer. Nothing between the candidate and the document writes to the work tree (both are
     // strings built in this call), so a second read could only repeat the first, three git children later.
     std::optional<std::string> stampRead;
-    const std::string verdictLine = editCheckVerdictOnlyText( verdictFacts, g, root, fsym, ecPathRel( fsym.fileId ), ecSingleRoot, stampRead );
+    const std::string verdictLine = editCheckVerdictOnlyText( verdictFacts,
+                                                              EditCheckSitesIn{ ing, g, root, fsym, ecPathRel( fsym.fileId ), VrRender{ ecSingleRoot, ecRootPrefix }, callerIds },
+                                                              callee, stampRead );
+    if( !verdictLine.empty() )
+    {
+        return verdictLine;   // PAGE1-SITES: the sites answer carries every row the full document would, plus the call lines
+    }
 
     // card A1 — the preview sentence, FIRST, because every number below it is about bytes that are not on
     // disk and a reader who meets that fact at the end has already read the document as a fact about the tree.
@@ -2058,12 +2199,6 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     }
     out += "</edit-check>";
     editCheckPriceRoot( out );   // M11: the priced root, LAST — the price covers every byte above it
-    // ruling 5 (rv-lean-trio item 5): rows are hidden only for a byte gain that pays (compactlegend.h foldPays). Three callers'
-    // rows cost about what the verdict line's own legend costs (fx --edit-check=blend: 957 B folded vs 962 B), so they ride.
-    if( !verdictLine.empty() && foldPays( verdictLine, out ) )
-    {
-        return verdictLine;
-    }
     return out;
 }
 

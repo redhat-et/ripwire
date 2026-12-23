@@ -481,7 +481,8 @@ inline constexpr const char* kUsesFieldLegend =
 inline constexpr const char* kImpactLegendOpen =
     "<!-- ripwire impact: transitive blast radius — symbols that reach SYM via calls (review before changing SYM). "
     // P3 (L7): next= defined where the reader meets it (nextverb.h kNextLegendClause is the shared half)
-    "next= is the one pasteable follow-up (the safe-delete read of SYM). ";
+    "next= is the one pasteable follow-up: on a cut window the next page of these rows (the offset= page past the rows shown), "
+    "otherwise the safe-delete read of SYM. ";
 
 // ── LB-H (r10 GitNexus round) — the IMPORT TIER's own definition ─────────────────────────────────────────
 // --impact answered "what breaks if I change this" with CALL reach only. On webpack, --impact=ChunkGraph

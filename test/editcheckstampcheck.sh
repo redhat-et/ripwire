@@ -9,7 +9,7 @@
 # The probe is a PATH shim that records each git child's argv and then execs the real git (test/gitchildoptscheck.sh (F)
 # uses the same shape). The fixture is a git repository generated here, never committed: target() in lib.py and 30
 # callers in other files, so --edit-check=target's contract is unchanged with callers > 0, the candidate is taken, and
-# leaving 30 rows out pays, so the verdict line ships on a clean tree.
+# the verdict answer (PAGE1-SITES: the 30 callers' call sites) ships on a clean tree.
 #
 # Arms:
 #   V  clean tree, candidate taken (the verdict line ships): exactly one `status --porcelain` child, and at= is git's own
@@ -78,8 +78,8 @@ check()
         no "$label: at=\"$a\", want git's own answer \"$want\""
     elif [ "$rows" = yes ] && ! grep -q '<c n="use1"' "$TMP/$name.out"; then
         no "$label: premise: the full document should list the caller rows (no <c n=\"use1\">)"
-    elif [ "$rows" = no ] && { grep -q '<c n="use' "$TMP/$name.out" || ! grep -q 'rows_next=' "$TMP/$name.out"; }; then
-        no "$label: premise: the verdict line should ship (it lists caller rows, or carries no rows_next=)"
+    elif [ "$rows" = no ] && { grep -q '<c n="use' "$TMP/$name.out" || ! grep -q '<s l="4" in="use1">' "$TMP/$name.out"; }; then
+        no "$label: premise: the verdict answer should ship (PAGE1-SITES: caller sites, no full-document caller rows)"
     elif [ "$n" -ne 1 ]; then
         no "$label: $n \`git status --porcelain\` children (want 1: the stamp is read once per answer)"
     else
