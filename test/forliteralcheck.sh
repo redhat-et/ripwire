@@ -960,17 +960,17 @@ if [ -n "$expectedDict" ] && [ "${LD%%$'\n'*}" = "$expectedDict" ] && ! has "$LD
     ok 'T22l [G] the inline location legend leaves the shared dictionary unchanged'
 else no 'T22l the inline location legend entered the shared dictionary'; fi
 for n in {1..20}; do printf 'var disabled%d = flag_disabled // %080d\n' "$n" 0; done >> "$TL/opts.go"
-# Keep the first anchor's location on a paged answer. Removing it would still leave the second anchor's first source row beyond the cut.
+# 4800 B put later sources in reach when locations were dropped. At 3930 B the first location fits and the next source row is beyond the cut.
 printf '%s\n' flag_enabled flag_disabled flag_disabled flag_disabled flag_disabled flag_disabled flag_disabled flag_disabled > "$TL/docs/flags.md"
 LFirst="$( cd "$TL" && "$BIN" . --no-cache '--for=register `flag_enabled` `flag_disabled`' --page-bytes=3930:1 </dev/null )"
 printf 'flag_enabled\nflag_disabled\n' > "$TL/docs/flags.md"
-# The page holds every source row and the inline legend, with the <lo> rows on a continuation.
-LPrefix="$( run --for=APPTOOL_RENDER_MODE --page-bytes=3000:1 )"
+# 3000 B held the formerly leading legend. At 2800 B the page can show source rows while the locations and their legend continue.
+LPrefix="$( run --for=APPTOOL_RENDER_MODE --page-bytes=2800:1 )"
 qualifiedPrice='est_tokens= excludes lo rows and their legends;'
 if has "$LFirst" 'page="1"' && has "$LFirst" '<lo p="docs/flags.md" l="1"/>' \
    && has "$LFirst" 'lo: counted comment, test and doc hit' && has "$LFirst" "$qualifiedPrice" && ! has "$LFirst" 'every byte of it' \
-   && has "$LPrefix" 'page="1"' && has "$LPrefix" 'lo: counted comment, test and doc hit' && ! has "$LPrefix" '<lo ' \
-   && has "$LPrefix" "$qualifiedPrice" && ! has "$LPrefix" 'every byte of it' \
+   && has "$LPrefix" 'page="1"' && has "$LPrefix" '<ls ' && ! has "$LPrefix" 'lo: counted comment, test and doc hit' && ! has "$LPrefix" '<lo ' \
+   && has "$LPrefix" 'every byte of it' && ! has "$LPrefix" "$qualifiedPrice" \
    && has "$PL1" 'est_tokens= prices this page, every byte of it;' && ! has "$PL1" "$qualifiedPrice"; then
     ok 'T22m [P] the paging legend qualifies the token price only when the page carries locations or their legend'
 else no 'T22m the paging legend does not match the delivered location markup'; fi
@@ -996,15 +996,21 @@ def page(size, number=1):
 def rows(pages, tag):
     return [(lit.attrib['s'], ET.tostring(row)) for p in pages for lit in p.findall('lit') for row in lit.findall(tag)]
 
-# Seven matches keep the doc count but disable locations for the first anchor.
-# Use that control to find the smallest page that holds its first source row.
+def second_source(p):
+    return p.find('./lit[@s="flag_disabled"]/ls') is not None
+
+def children(pages, literal):
+    return [ET.tostring(row) for p in pages for lit in p.findall('lit') if lit.get('s') == literal
+            for row in lit if row.tag is not ET.Comment]
+
+# Seven matches disable locations for each anchor. Find the first width that shows a source row for the second anchor in that control.
 try:
-    docs.write_text('flag_enabled\n' * 7 + 'flag_disabled\n')
+    docs.write_text('flag_enabled\n' * 7 + 'flag_disabled\n' * 7)
     small, large = 350, 6000
-    assert not rows([page(small)], 'ls') and rows([page(large)], 'ls')
+    assert not second_source(page(small)) and second_source(page(large))
     while large - small > 1:
         middle = (small + large) // 2
-        if rows([page(middle)], 'ls'):
+        if second_source(page(middle)):
             large = middle
         else:
             small = middle
@@ -1016,19 +1022,23 @@ first = page(size)
 anchor = first.find('./lit[@s="flag_enabled"]')
 assert anchor is not None and anchor.find('ls') is not None, 'page 1 lost a source row to optional locations'
 assert anchor.attrib['doc'] == '1' and anchor.attrib['next'] == '--grep=flag_enabled'
-assert anchor.find('lo') is None
+assert second_source(first), 'an earlier location blocked the second anchor on page 1'
 count = int(first.attrib['pages'])
 pages = [first] + [page(size, number) for number in range(2, count + 1)]
 assert [(int(p.attrib['page']), int(p.attrib['pages'])) for p in pages] == [(n, count) for n in range(1, count + 1)]
-assert all(p.attrib.get('lo_omitted') == '1' for p in pages), 'the page chain lacks the omission marker'
-assert any(node.tag is ET.Comment and 'lo_omitted=1:' in node.text for node in first), 'page 1 lacks the marker definition'
 whole = page(0)
 roomy = page(20000)
-assert all('lo_omitted' not in p.attrib for p in (page(350), whole, roomy))
 assert rows(pages, 'ls') == rows([whole], 'ls')
 locations = rows([whole], 'lo')
 assert [literal for literal, _ in locations] == ['flag_enabled', 'flag_disabled']
-assert rows(pages, 'lo') == locations[1:]
+assert rows(pages, 'lo') == locations, 'the page chain lost or reordered a location'
+assert not rows([first], 'lo'), 'a deferred location appeared on page 1'
+assert all('lo_omitted' not in p.attrib for p in pages)
+for lit in whole.findall('lit'):
+    assert children(pages, lit.attrib['s']) == children([whole], lit.attrib['s'])
+    assert all(fragment.attrib == lit.attrib for p in pages for fragment in p.findall('lit') if fragment.get('s') == lit.get('s'))
+has_legend = lambda p: any(node.tag is ET.Comment and 'lo: counted' in node.text for node in p.iter())
+assert all(has_legend(p) == bool(rows([p], 'lo')) for p in pages)
 assert rows([roomy], 'lo') == locations
 PY
 then ok 'T22n [P] page 1 favors a source match over optional locations and preserves the continuation';
