@@ -51,22 +51,24 @@ OUT1="$( ec helper )"
 # pull just the <c .../> caller rows out of the ELEMENT (not the leading <!-- comment -->, which itself
 # prose-describes the incompatible="1" attribute and would false-positive a naive whole-output grep).
 rows(){ printf '%s' "$1" | grep -oE '<c [^>]*/>'; }
-# lane lean-trio fix round 1 (owner ruling 5, rv-lean-trio item 5): a fold ships only when it PAYS (compactlegend.h
-# foldPays: a quarter of the bytes, in both postures). One caller's row costs less than the verdict line's own legend, so
-# this answer is main's full document again — the useit() row listed, in EVERY posture (L1). RED on 33873861: both postures
-# folded the one row into rows_next=.
+# PAGE1-SITES (2026-12-23): the clean-tree verdict answer lists the callers' CALL SITES, <s l= in=> rows under <f p=>
+srows(){ printf '%s' "$1" | grep -oE '<s l="[0-9]+" in="[^"]*">'; }
+roothas(){ printf '%s' "$1" | grep -oE '<edit-check [^>]*>' | grep -q "$2"; }   # an attribute on the ROOT (the full legend names them in prose)
+# PAGE1-SITES (2026-12-23; replaces lean-trio's foldPays ruling): on a clean tree the verdict answer lists the call SITE of
+# every caller — useit()'s call on line 2 with its call line — in EVERY posture (L1), and nothing is left behind rows_next=.
 OUT1C="$( cd "$WORK" && "$BIN" . --edit-check=helper --no-cache 2>/dev/null )"
 OUT1L="$( ec helper --limit=1 )"
 printf '%s' "$OUT1" | grep -q '<edit-check sym="helper"' && printf '%s' "$OUT1" | grep -q 'callers="1"' \
-    && rows "$OUT1" | grep -q 'n="useit"' && ! printf '%s' "$OUT1" | grep -q 'rows_next=' \
-    && ok "clean tree: 1-hop caller useit() listed, not flagged incompatible (a one-row fold does not pay)" \
+    && srows "$OUT1" | grep -q 'in="useit"' && printf '%s' "$OUT1" | grep -qF '<s l="2" in="useit"><![CDATA[int useit( int a ) { return helper( a ); }]]></s>' \
+    && ! roothas "$OUT1" 'rows_next=' \
+    && ok "clean tree: 1-hop caller useit() listed as its call site (line 2, call line), not flagged incompatible" \
     || { no "clean tree: caller listing wrong"; printf '%s\n' "$OUT1"; }
-if rows "$OUT1C" | grep -q 'n="useit"' && ! printf '%s' "$OUT1C" | grep -q 'rows_next='; then
-    ok "(1c) default (compact): the same row listed — the legend dial never moves the payload"
+if srows "$OUT1C" | grep -q 'in="useit"' && ! roothas "$OUT1C" 'rows_next='; then
+    ok "(1c) default (compact): the same site listed — the legend dial never moves the payload"
 else
     no "(1c) default (compact): the one caller row was folded"; printf '%s\n' "$OUT1C"
 fi
-if rows "$OUT1L" | grep -q 'n="useit"' && printf '%s' "$OUT1L" | grep -q 'callers="1"' && ! printf '%s' "$OUT1L" | grep -q 'rows_next='; then
+if rows "$OUT1L" | grep -q 'n="useit"' && printf '%s' "$OUT1L" | grep -q 'callers="1"' && ! roothas "$OUT1L" 'rows_next='; then
     ok "(1d) an explicit --limit is the full document: it lists the 1-hop caller useit()"
 else
     no "(1d) the --limit call does not list useit()"; printf '%s\n' "$OUT1L"
@@ -74,7 +76,7 @@ fi
 # (1f) the negative: a symbol with NO caller has no row to leave out, so it is the full document — no rows_next=, the
 # full legend's fold sentence — in every posture.
 OUT1Z="$( ec useit )"
-if printf '%s' "$OUT1Z" | grep -q 'status="unchanged" defs="1" callers="0"' && ! printf '%s' "$OUT1Z" | grep -q 'rows_next=' \
+if printf '%s' "$OUT1Z" | grep -q 'status="unchanged" defs="1" callers="0"' && ! roothas "$OUT1Z" 'rows_next=' \
    && printf '%s' "$OUT1Z" | grep -q 'defs_was=/defs_now='; then
     ok "(1f) a caller-less unchanged contract is the full document (no rows_next=)"
 else
@@ -102,17 +104,24 @@ echo 'int compute(int a, int b);' > "$FOLD/src/calc.h"
 } > "$FOLD/src/calc.c"
 ( cd "$FOLD" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init >/dev/null 2>&1 )
 fec(){ _s="$1"; shift; ( cd "$FOLD" && "$BIN" . --edit-check="$_s" --no-cache "$@" 2>/dev/null ); }
-fold_verdict(){   # LABEL OUT CALLERS SYM [ROWS_NEXT] — the verdict alone: callers= counted, no <c> rows, rows_next= naming the --limit call
+fold_verdict(){   # LABEL OUT CALLERS — PAGE1-SITES: the verdict with every caller's site: callers= counted, CALLERS <s> rows, no <c> row, no rows_next=
     if printf '%s' "$2" | grep -q "status=\"unchanged\" defs=\"1\" callers=\"$3\"" && [ -z "$( rows "$2" )" ] \
-       && printf '%s' "$2" | grep -q "rows_next=\"${5:---edit-check=$4 --limit=$3}\""; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
+       && [ "$( srows "$2" | wc -l | tr -d ' ' )" = "$3" ] && printf '%s' "$2" | grep -q "sites=\"$3\"" \
+       && ! roothas "$2" 'rows_next=' && ! roothas "$2" 'callers_shown='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
+}
+fold_sites(){     # LABEL OUT IN — the sites answer: the caller IN listed as a site, no rows_next=
+    if srows "$2" | grep -qF "in=\"$3\"" && ! roothas "$2" 'rows_next='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
 }
 fold_rows(){      # LABEL OUT ROW — the full document: the named row listed, no rows_next=
-    if rows "$2" | grep -qF "$3" && ! printf '%s' "$2" | grep -q 'rows_next='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
+    if rows "$2" | grep -qF "$3" && ! roothas "$2" 'rows_next='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
 }
 F_TS="$( fec blend --legend=full )"; F_TSC="$( fec blend )"; F_C="$( fec compute )"
-fold_verdict "(1v-a) clean tree, 16 callers, --legend=full: the unchanged verdict alone" "$F_TS" 16 blend
-fold_verdict "(1v-a) clean tree, 16 callers, default (compact): the same verdict alone" "$F_TSC" 16 blend
-fold_verdict "(1v-a) clean tree, C compute (16 callers): the verdict alone" "$F_C" 16 compute
+fold_verdict "(1v-a) clean tree, 16 callers, --legend=full: the unchanged verdict with all 16 sites" "$F_TS" 16
+fold_verdict "(1v-a) clean tree, 16 callers, default (compact): the same 16 sites" "$F_TSC" 16
+fold_verdict "(1v-a) clean tree, C compute (16 callers): the 16 sites" "$F_C" 16
+printf '%s' "$F_TSC" | grep -qF '<f p="src/main.ts"><s l="2" in="go"><![CDATA[export function go(): number { return blend(5, 6); }]]></s></f>' \
+    && ok "(1v-a) the main.ts:go site carries file, line, enclosing function and the call line" \
+    || { no "(1v-a) the main.ts:go site row is not file + line + in= + call line"; printf '%s\n' "$F_TSC"; }
 if command -v xmllint >/dev/null 2>&1; then
     if printf '%s' "$F_TSC" | xmllint --noout - 2>/dev/null && printf '%s' "$F_TS" | xmllint --noout - 2>/dev/null; then
         ok "(1e) the verdict-only answer is well-formed XML in both postures"
@@ -122,8 +131,8 @@ if command -v xmllint >/dev/null 2>&1; then
 fi
 F_TSL="$( fec blend --limit=16 )"
 [ "$( rows "$F_TSL" | wc -l | tr -d ' ' )" = 16 ] && rows "$F_TSL" | grep -qF '<c n="go" p="src/main.ts:2"/>' \
-    && ok "(1v-b) the rows_next= call lists all 16 callers, main.ts:go among them" \
-    || { no "(1v-b) the rows_next= call does not list the 16 callers"; printf '%s\n' "$F_TSL"; }
+    && ok "(1v-b) the --limit=16 full document lists all 16 caller rows, main.ts:go among them" \
+    || { no "(1v-b) the --limit=16 call does not list the 16 callers"; printf '%s\n' "$F_TSL"; }
 # (1v-m) lane lean2b (card #9 MCP-FOLD): the MCP edit_check verb takes the SAME verdict fold. Default: the verdict alone with
 # rows_next= naming --limit=16 (= the verb's limit argument); limit=16: the 16 rows, byte-identical to the CLI --limit=16
 # rows; 3 callers: the fold does not pay and the rows ride. RED on ffbec708: the MCP default lists all 16 rows.
@@ -137,17 +146,17 @@ for line in sys.stdin:
     if c: print(c[0].get("text","")); break'; }
 if command -v python3 >/dev/null 2>&1; then
     M_TS="$( mec blend '' )"; M_TSL="$( mec blend ',"limit":16' )"
-    fold_verdict "(1v-m) MCP edit_check, clean tree, 16 callers: the verdict alone, rows_next= names the MCP call (fix1 B3)" "$M_TS" 16 blend "edit_check symbol=blend limit=16"
+    fold_verdict "(1v-m) MCP edit_check, clean tree, 16 callers: the same 16 sites" "$M_TS" 16
     [ "$( rows "$M_TSL" | wc -l | tr -d ' ' )" = 16 ] && [ "$( rows "$M_TSL" )" = "$( rows "$F_TSL" )" ] \
         && ok "(1v-m) MCP limit=16 lists the 16 caller rows, identical to the CLI --limit=16 rows" \
         || { no "(1v-m) MCP limit=16 does not reproduce the CLI rows"; printf '%s\n' "$M_TSL"; }
-    fold_rows "(1v-m) MCP edit_check, 3 callers: the fold does not pay, m1 listed" "$( mec mix '' )" '<c n="m1" p="src/util.ts:'
+    fold_sites "(1v-m) MCP edit_check, 3 callers: m1's site listed" "$( mec mix '' )" m1
 else
     printf '  SKIP  (1v-m) MCP fold (no python3)\n'
 fi
-# ruling 5: 3 callers' rows cost about what the verdict line's legend costs, so the rows ride in both postures
-fold_rows "(1v-c) clean tree, 3 callers (default): the fold does not pay, m1 listed" "$( fec mix )" '<c n="m1" p="src/util.ts:'
-fold_rows "(1v-c) clean tree, 3 callers (--legend=full): the rows ride there too (L1)" "$( fec mix --legend=full )" '<c n="m1" p="src/util.ts:'
+# 3 callers: their sites ride in both postures
+fold_sites "(1v-c) clean tree, 3 callers (default): m1's site listed" "$( fec mix )" m1
+fold_sites "(1v-c) clean tree, 3 callers (--legend=full): the same there (L1)" "$( fec mix --legend=full )" m1
 # ruling 1 (rv-lean-trio item 1): on a DIRTY tree every caller row rides. RED on 33873861 (folded into rows_next=):
 #   TS — `export` dropped from blend: main.ts:go, the importer the edit breaks, is a row. (Was blind to TS publicness,
 #        status "unchanged"; since api-surface-langs the check reads a TS export, so it is a public flip, change="public".)
@@ -186,12 +195,56 @@ for bit in skip-worktree assume-unchanged; do
     fi
     ( cd "$FOLD" && git update-index --no-"$bit" src/calc.c && git checkout -q src/calc.c )
 done
-fold_verdict "(1v-g) back at HEAD: the verdict again" "$( fec compute )" 16 compute
+fold_verdict "(1v-g) back at HEAD: the sites answer again" "$( fec compute )" 16
+# ── (1v-p) PAGE1-SITES (lane page1-editcheck, 2026-12-23): page 1 carries the caller SITES, or K of N in words + the call ──
+# A repo of 90 callers whose call lines are long, so their sites pass the 6000-byte site budget. Page 1 must list whole callers
+# only, say "K of 90 callers shown" with the exact --offset call in rows_next= and in the <more> line, and the chain of those
+# calls must list every caller exactly once and every site of --uses. RED on b9ee05807: the verdict alone (no site row) with
+# rows_next= naming --limit=90. Premise: the chain saw sites at all and page 1 was cut (each FAILs on zero).
+PAGEP="$( mktemp -d )"; trap 'rm -rf "$WORK" "$SHRINK" "$FOLD" "$PAGEP"' EXIT
+mkdir -p "$PAGEP/src"
+{
+    echo 'def target(value, label=None):'
+    echo '    return value'
+    for i in $( seq 1 90 ); do
+        printf 'def caller_%02d():\n    return target("a fairly long literal argument so the call line carries real bytes %02d", label="x")\n' "$i" "$i"
+    done
+} > "$PAGEP/src/m.py"
+( cd "$PAGEP" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init >/dev/null 2>&1 )
+pec(){ ( cd "$PAGEP" && "$BIN" . --edit-check=target --no-cache "$@" 2>/dev/null ); }
+P1="$( pec )"; P1B="$( printf '%s' "$P1" | wc -c | tr -d ' ' )"
+K1="$( printf '%s' "$P1" | grep -o 'callers_shown="[0-9]*"' | grep -o '[0-9]*' )"
+if [ -n "$K1" ] && [ "$K1" -gt 0 ] && [ "$K1" -lt 90 ] && [ "$( srows "$P1" | wc -l | tr -d ' ' )" = "$K1" ] \
+   && printf '%s' "$P1" | grep -qF "rows_next=\"--edit-check=target --offset=$K1\"" \
+   && printf '%s' "$P1" | grep -qF "<more>$K1 of 90 callers shown (callers 1-$K1); the remaining $(( 90 - K1 )): --edit-check=target --offset=$K1</more>" \
+   && [ "$P1B" -le 8000 ]; then
+    ok "(1v-p) 90 long callers: page 1 lists $K1 whole callers' sites ($P1B B <= 8000) and says K of N with the --offset call"
+else
+    no "(1v-p) page 1 is not K whole callers + 'K of 90 callers shown' + the --offset call (callers_shown=${K1:-none}, $P1B B)"; printf '%s\n' "$P1" | head -c 3000; echo
+fi
+# walk rows_next= to the end: every caller once, every site of --uses once
+PAGES=0; CHAIN="$P1"; ALL_IN=""; NEXT="x"
+while [ -n "$NEXT" ] && [ "$PAGES" -lt 40 ]; do
+    PAGES=$(( PAGES + 1 ))
+    ALL_IN="$ALL_IN$( srows "$CHAIN" | sed 's/.*in="\([^"]*\)".*/\1/' )
+"
+    NEXT="$( printf '%s' "$CHAIN" | grep -o 'rows_next="[^"]*"' | sed 's/rows_next="--edit-check=target //; s/"$//' )"
+    [ -n "$NEXT" ] && CHAIN="$( pec $NEXT )"
+done
+GOT="$( printf '%s' "$ALL_IN" | grep -c . )"; UNIQ="$( printf '%s' "$ALL_IN" | grep . | sort -u | wc -l | tr -d ' ' )"
+USES="$( cd "$PAGEP" && "$BIN" . --uses=target --no-cache 2>/dev/null | grep -o '<u role="call"' | wc -l | tr -d ' ' )"
+if [ "$GOT" -eq 0 ] || [ "$PAGES" -lt 2 ]; then
+    no "(1v-p) premise: the chain saw $GOT sites over $PAGES pages (want > 0 sites and a cut page 1)"
+elif [ "$GOT" = 90 ] && [ "$UNIQ" = 90 ] && [ "$USES" = 90 ]; then
+    ok "(1v-p) the rows_next= chain ($PAGES pages) lists all 90 callers once, = the 90 call sites of --uses"
+else
+    no "(1v-p) the chain lists $GOT sites / $UNIQ distinct callers over $PAGES pages; --uses has $USES call sites (want 90/90/90)"
+fi
 # fix round 2 (rv-lean-trio2 nit d, checklist 14): an ABSENCE is read only off a run that answered — rc 0, the helper root,
 # and its useit row — never off an empty or refused OUT1.
-if [ "$( ecrc helper )" != 0 ] || ! printf '%s' "$OUT1" | grep -q '<edit-check sym="helper"' || ! rows "$OUT1" | grep -q 'n="useit"'; then
-    no "clean tree: precision premise — helper should answer (rc 0) with its useit row"; printf '%s\n' "$OUT1"
-elif rows "$OUT1" | grep -q 'incompatible="1"'; then
+if [ "$( ecrc helper )" != 0 ] || ! printf '%s' "$OUT1" | grep -q '<edit-check sym="helper"' || ! srows "$OUT1" | grep -q 'in="useit"'; then
+    no "clean tree: precision premise — helper should answer (rc 0) with its useit site"; printf '%s\n' "$OUT1"
+elif printf '%s' "$OUT1" | grep -oE '<(c|s) [^>]*>' | grep -q 'incompatible="1"'; then
     no "clean tree: caller wrongly flagged incompatible (precision)"
 else
     ok "clean tree: no false-positive incompatible flag"

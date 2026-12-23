@@ -1309,6 +1309,13 @@ inline std::string impactRootNext( const IngestResult& ing, const ImpactRing& ri
     return fallback;
 }
 
+// IMPACT-NEXT: the root next= of one page. A cut window continues its OWN rows (`rowsContinue`, impactptrrows.h;
+// "" on an uncut window and on the last page) unless the ring_cut replay applies; every other page keeps `rootNext` (impactRootNext).
+inline std::string impactPageNext( const ImpactRing& ring, std::string rowsContinue, std::string rootNext )
+{
+    return ring.cut == 0 && !rowsContinue.empty() ? rowsContinue : rootNext;
+}
+
 inline std::string impactRingNext( const IngestResult& ing, const ImpactRing& ring )
 {
     return ring.rowsShown < ring.rows.size() ? nextFlag( "--callers=", ing.symbols[ ring.rows[ ring.rowsShown ].calls ].name ) : std::string();

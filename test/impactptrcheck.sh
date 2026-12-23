@@ -13,7 +13,10 @@
 #        (--limit=2000), every row as an <s> row, in order; every --offset page is unfolded and byte-identical to OFF's page.
 #   (N)  NO ITEM LOST: the (name, file, line) of OFF's rows 11-40 equal the expanded <t> rows of ON, in order per file; every file of
 #        OFF's rows is on ON's page; one <t> row per file, files in first-row order.
-#   (R1) A cut page carries the same next= and all_next= as OFF (all_next= present on every cut page).
+#   (R1) A cut page carries the same all_next= as OFF (present on every cut page); its next= continues its own rows (IMPACT-NEXT).
+#   (NX) IMPACT-NEXT (PAGE1-AUDIT lane 5): pasting a cut page's next= raw, page after page, walks the whole reach once, in order (default
+#        and --limit=15), and the last page ends the chain; an uncut answer keeps next=--safe-delete. RED on b9ee05807 (next= was
+#        --safe-delete on every page). The MCP twin's next= equals the CLI's.
 #   (RN) ROWS_NEXT: a page with <t> rows carries rows_next=, OFF and a page without <t> rows none; pasting its RAW text (shlex, no
 #        entity decoding) serves exactly the rows the <t> rows name, in window order, as <s> rows and no <t> row (page 1 only: an
 #        --offset page carries no <t> row and no rows_next=). The full legend's clause names all_next= exactly when it rides.
@@ -41,7 +44,7 @@ python3 -I - "$BIN" "$WORK" "${RIPWIRE_BASE_BIN:-}" <<'PY' || fail=1
 import os, re, shlex, subprocess, sys
 BIN, WORK, BASE = sys.argv[1], sys.argv[2], sys.argv[3]
 bad = [0]
-seen = {"cut": 0, "uncut": 0, "stop": 0, "ws": 0, "names": 0, "files": 0, "base": 0, "mcp": 0, "rows_next": 0, "rows_scope": 0, "legend_all": 0, "walk": 0}
+seen = {"nx": 0, "nx_last": 0, "cut": 0, "uncut": 0, "stop": 0, "ws": 0, "names": 0, "files": 0, "base": 0, "mcp": 0, "rows_next": 0, "rows_scope": 0, "legend_all": 0, "walk": 0}
 def ok(m): print("  PASS  " + m)
 def no(m): print("  FAIL  " + m); bad[0] = 1
 
@@ -80,6 +83,8 @@ def body(doc):
     return doc[i:] if i >= 0 else ""
 def root_open(doc):
     b = body(doc); return b[:b.find(">") + 1]
+def nonext(doc):   # the document less its root next= (IMPACT-NEXT moves only that value)
+    ro = root_open(doc); return doc.replace(ro, re.sub(r' next="[^"]*"', "", ro, count=1), 1) if ro else doc
 def srows(doc): return re.findall(r'<s t="[^"]*" n="[^"]*" p="[^"]*"[^>]*/>', body(doc))
 def trows(doc): return re.findall(r'<t p="([^"]*)" sym="([^"]*)"/>', body(doc))
 def unesc(s): return s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&apos;", "'").replace("&amp;", "&")
@@ -141,7 +146,8 @@ for name, files, sym in CASES:
     if run(r, ["--impact=" + sym]) != on: no("(D) %s: two ON runs differ" % name)
     if BASE:
         for argv in (["--impact=" + sym], ["--impact=" + sym, "--legend=full"]):
-            if run(r, argv, off=True) == run(r, argv, binary=BASE): seen["base"] += 1
+            # IMPACT-NEXT moved a cut page's root next= (the --offset page, not --safe-delete): compared apart in (NX)
+            if nonext(run(r, argv, off=True)) == nonext(run(r, argv, binary=BASE)): seen["base"] += 1
             else: no("(O) %s %s: OFF != BASE_BIN byte for byte" % (name, " ".join(argv)))
     if trows(off): no("(O) %s: OFF prints <t> rows" % name)
     # ON == OFF where the rule does not apply
@@ -150,6 +156,8 @@ for name, files, sym in CASES:
         if run(r, a) != run(r, a, off=True): no("(O) %s %s: ON != OFF where the rule does not apply" % (name, " ".join(argv)))
     if not cut:
         seen["uncut"] += 1
+        if (attr(ro, "next") or "").startswith("--safe-delete="): ok("(NX) %s: uncut answer keeps next=%s" % (name, attr(ro, "next")))
+        else: no("(NX) %s: uncut answer's next= is %r, not the safe-delete read" % (name, attr(ro, "next")))
         if on == off: ok("(O) %s: uncut answer, ON == OFF byte for byte" % name)
         else: no("(O) %s: uncut answer differs ON vs OFF" % name)
         continue
@@ -159,9 +167,10 @@ for name, files, sym in CASES:
     so, sn = srows(off), srows(on)
     b_on, b_off = body(on), body(off)
     head_off = b_off[:b_off.find(so[0])] if so else ""
-    ro_on = re.sub(r' rows_next="[^"]*"', "", root_open(on), count=1).replace(' shown="10" ', ' shown="40" ').replace(' next_offset="10" ', ' next_offset="40" ')
+    ro_on = re.sub(r' (rows_)?next="[^"]*"', "", root_open(on)).replace(' shown="10" ', ' shown="40" ').replace(' next_offset="10" ', ' next_offset="40" ')
+    ro = re.sub(r' next="[^"]*"', "", ro, count=1)   # IMPACT-NEXT: each next= is its own page's continuation, checked in (R1)/(NX)
     if attr(root_open(on), "shown") != "10" or attr(root_open(on), "next_offset") != "10": no("(F) %s: folded page 1 says shown=%s next_offset=%s, not 10" % (name, attr(root_open(on), "shown"), attr(root_open(on), "next_offset")))
-    if ro_on == ro and b_on[len(root_open(on)):].startswith(head_off[len(ro):]) and sn == so[:10] and len(so) == 40:
+    if ro_on == ro and b_on[len(root_open(on)):].startswith(head_off[len(root_open(off)):]) and sn == so[:10] and len(so) == 40:
         ok("(F) %s: root, rollup and the first 10 <s> rows are OFF's byte for byte (OFF shows %d rows)" % (name, len(so)))
     else:
         no("(F) %s: head differs (ON %d s rows, OFF %d)" % (name, len(sn), len(so)))
@@ -181,10 +190,27 @@ for name, files, sym in CASES:
     lost = offfiles - named_files(on)
     if offfiles and not lost: seen["files"] += len(offfiles); ok("(N) %s: all %d files of OFF's rows are on ON's page" % (name, len(offfiles)))
     else: no("(N) %s: files lost %s" % (name, sorted(lost)))
-    # (R1)
-    if attr(root_open(on), "all_next") and attr(root_open(on), "next") == attr(ro, "next") and attr(root_open(on), "all_next") == attr(ro, "all_next"):
-        ok("(R1) %s: cut page carries next= and all_next=%s, as OFF" % (name, attr(root_open(on), "all_next")))
-    else: no("(R1) %s: next=/all_next= differ or missing" % name)
+    # (R1) IMPACT-NEXT: each cut page's next= is its own --offset continuation (ON past its 10 full rows, OFF past its 40)
+    ro_full = root_open(off)
+    if attr(root_open(on), "all_next") and attr(root_open(on), "all_next") == attr(ro_full, "all_next") \
+       and attr(root_open(on), "next") == "--impact=%s --offset=10" % sym and attr(ro_full, "next") == "--impact=%s --offset=40" % sym:
+        ok("(R1) %s: cut page carries all_next=%s as OFF, and next= continues its own rows (ON --offset=10, OFF --offset=40)" % (name, attr(root_open(on), "all_next")))
+    else: no("(R1) %s: next=/all_next= wrong: ON next=%r OFF next=%r" % (name, attr(root_open(on), "next"), attr(ro_full, "next")))
+    # (NX) IMPACT-NEXT (PAGE1-AUDIT lane 5): pasting next= raw, page after page, walks the whole reach once and in order, at the
+    # default page and at --limit=15; the last page's next= is no --offset call. RED on b9ee05807: page 1's next= is --safe-delete.
+    whole_nx = [srow_item(x) for x in srows(run(r, ["--impact=" + sym, "--limit=2000"], off=True))]
+    for extra in ([], ["--limit=15"]):
+        doc = run(r, ["--impact=" + sym] + extra); walked = [srow_item(x) for x in srows(doc)]; pages = 1
+        while pages < 200:
+            nx = attr(root_open(doc), "next") or ""
+            if "--offset=" not in nx: break
+            doc = run(r, shlex.split(unesc(nx))); pages += 1
+            walked += [srow_item(x) for x in srows(doc)]
+        last_ok = attr(root_open(doc), "has_more") == "0" and "--offset=" not in (attr(root_open(doc), "next") or "")
+        if walked == whole_nx and pages > 1 and last_ok:
+            seen["nx"] += 1; seen["nx_last"] += 1
+            ok("(NX) %s %s: next= pasted raw walks all %d rows in %d pages, in order; the last page ends the chain" % (name, " ".join(extra) or "default", len(whole_nx), pages))
+        else: no("(NX) %s %s: the next= chain gave %d rows of %d in %d pages (last page ends chain: %s; page-1 next=%r)" % (name, " ".join(extra) or "default", len(walked), len(whole_nx), pages, last_ok, attr(root_open(run(r, ["--impact=" + sym] + extra)), "next")))
     # (W): the offset walk from page 1 rebuilds every row as an <s> row (forroutepagecheck L1 / dccolumnarcheck P2's check)
     whole_rows = [srow_item(x) for x in srows(run(r, ["--impact=" + sym, "--limit=2000"], off=True))]
     walked, doc, hops, unfolded = [srow_item(x) for x in srows(on)], on, 0, True
@@ -252,11 +278,11 @@ for name, files, sym in CASES:
     else: no("(L) %s: --legend=full clause or rows wrong" % name)
     # (M)
     m_on, m_off, m_lim = mcp(r, sym), mcp(r, sym, off=True), mcp(r, sym, limit=40)
-    if trows(m_on) == trows(on) and attr(root_open(m_on), "rows_next") == attr(root_open(on), "rows_next") and "<t p= sym=>: past the first 10 rows" in m_on and not trows(m_off) and not trows(m_lim) and len(srows(m_off)) == 40:
+    if trows(m_on) == trows(on) and attr(root_open(m_on), "rows_next") == attr(root_open(on), "rows_next") and attr(root_open(m_on), "next") == attr(root_open(on), "next") and "<t p= sym=>: past the first 10 rows" in m_on and not trows(m_off) and not trows(m_lim) and len(srows(m_off)) == 40:
         seen["mcp"] += 1; ok("(M) %s: MCP impact serves the same %d <t> rows and the clause; none when off or limit=40" % (name, len(trows(on))))
     else: no("(M) %s: MCP <t> rows %d vs CLI %d (off %d, limit %d)" % (name, len(trows(m_on)), len(trows(on)), len(trows(m_off)), len(trows(m_lim))))
 
-for k, need in (("mcp", 3), ("cut", 3), ("rows_next", 3), ("rows_scope", 3), ("legend_all", 3), ("walk", 3), ("uncut", 1), ("stop", 2), ("ws", 2), ("names", 60), ("files", 30)):
+for k, need in (("nx", 6), ("nx_last", 6), ("mcp", 3), ("cut", 3), ("rows_next", 3), ("rows_scope", 3), ("legend_all", 3), ("walk", 3), ("uncut", 1), ("stop", 2), ("ws", 2), ("names", 60), ("files", 30)):
     if seen[k] < need: no("premise: %s seen %d < %d" % (k, seen[k], need))
 print("  counts: " + " ".join("%s=%d" % kv for kv in seen.items()) + ("" if BASE else "  (no RIPWIRE_BASE_BIN: the OFF == BASE arm SKIPPED)"))
 sys.exit(1 if bad[0] else 0)

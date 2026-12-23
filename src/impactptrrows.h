@@ -51,6 +51,29 @@ namespace rw::impactptr
     return out;
 }
 
+// The full legend's clause for it, exactly when the window is cut past this page's rows (`cutPastPage`); the opener's "the safe-delete
+// read" stays true of every uncut answer, so the pinned uncut legends do not move.
+inline constexpr std::string_view kRowsContinueLegend = "next= on a cut window: the offset= call for the next page of these rows. ";
+[[nodiscard]] inline std::string_view rowsContinueLegend( bool cutPastPage ) noexcept
+{
+    return cutPastPage ? kRowsContinueLegend : std::string_view();
+}
+
+// IMPACT-NEXT: the root next= of a CUT window continues the answer's OWN rows — the --offset page
+// that starts where this page's full rows end (`nextOffset`, the root's next_offset=), keeping a spelled --limit and the crawl-scope
+// flags. Until this, a cut page's next= named the safe-delete read, a different verb, while its rows went on in rows_next=/all_next=
+// (the agent pasted next= and got a different verb). Chained from page to page, these calls walk the whole
+// reach. "" when this page holds the last row (`nextOffset` >= `total`): the root's next= then keeps its other follow-ups.
+[[nodiscard]] inline std::string rowsContinue( std::string_view selector, std::size_t nextOffset, std::size_t total, int pageLimit,
+                                               std::string_view scopeFlags = {} )
+{
+    if( nextOffset >= total )
+    {
+        return {};
+    }
+    return pagedNext( nextFlag( "--impact=", selector ) + std::string( scopeFlags ), pageLimit, nextOffset );
+}
+
 // rows_next=: the ONE pasteable call that serves exactly the rows the <t> rows name — the window's [fullEnd, end) — as full <s>
 // rows (a spelled --limit never folds, impactptrswitch.h fullRowsEnd). "" when no <t> row rides (fullEnd == end). `selector` is
 // the --impact selector as typed; `scopeFlags` the crawl-scope flags the run was given (crawlscopeflags.h crawlScopeFlags, each with its
@@ -58,11 +81,7 @@ namespace rw::impactptr
 // all_next= is not this call: it lists the whole reach, columnar.
 [[nodiscard]] inline std::string rowsNext( std::string_view selector, std::size_t fullEnd, std::size_t end, std::string_view scopeFlags = {} )
 {
-    if( fullEnd >= end )
-    {
-        return {};
-    }
-    return pagedNext( nextFlag( "--impact=", selector ) + std::string( scopeFlags ), static_cast<int>( end - fullEnd ), fullEnd );
+    return rowsContinue( selector, fullEnd, end, static_cast<int>( end - fullEnd ), scopeFlags );   // the <t> rows' span, as one page
 }
 
 }   // namespace rw::impactptr

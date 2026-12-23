@@ -3733,6 +3733,7 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                   kTestedLensBlindSpotLegend,                       // F-02: rides with the partition, byte-identical to the CLI twin
                   ( unprovenDefsVerbLegend( UnprovenDefsVerb::Impact, unprovenDefs > 0 ) + implsLegend( imContract.contracts > 0 ) ).c_str(),   // H1, BODILESS-SEED: exactly when the root carries them, as on the CLI
                   std::string( allNextLegend( imAllNext ) )   // BAND DC: exactly when the root carries all_next=, as on the CLI
+                    + std::string( impactptr::rowsContinueLegend( imFullEnd < show.size() ) )   // IMPACT-NEXT, as on the CLI
                     + declinedCallsLegendForRows( declinedCalls > 0, g.gateDeclinedCalls > 0, g.stdMemberDeclinedCalls > 0, !imDc.views.empty() )
                     + declinedSitesLegend( declinedSitesLegendFlags( imDc.views, /*callersForm=*/true, imDc.cut ) ),   // exactly when the root carries declined_calls=; ix2-slice: + the <dc> rows, as on the CLI
                   declinedIfaceLegend( declinedIface > 0 ),                                          // likewise declined_iface=, as on the CLI
@@ -3766,7 +3767,8 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                     + valueRefCutField( imValueCut, valueRefCutName( ing, imValueCut ), /*json=*/false ) ), imRootAttr.c_str(),   // VALUE-REF-STOP, as on the CLI
                   pageDisclosure( ipab, sizeof( ipab ), shownRows, show.size(), imFullEnd, page.limit, page.offset, true ),   // next_offset= past the full rows
                   graphCountFloorAttrXml( g ).c_str(), renderDisclosure( prD, DiscloseAs::XmlAttrs ).c_str(),   // M15: gauge + marker
-                  nextAttrXml( impactRootNext( ing, imRing, VrRender{ imSingleRoot, imRootPrefix }, nextFlag( "--safe-delete=", symbol ) ) )   // P3 (L7): the CLI twin's next=, same rule (mcpclidiffcheck)
+                  nextAttrXml( impactPageNext( imRing, impactptr::rowsContinue( symbol, imFullEnd, show.size(), page.limit ),
+                                              impactRootNext( ing, imRing, VrRender{ imSingleRoot, imRootPrefix }, nextFlag( "--safe-delete=", symbol ) ) ) )   // P3 (L7): the CLI twin's next=, same rule (mcpclidiffcheck); IMPACT-NEXT
                     + nextAttrXml( imAllNext, "all_next" )   // BAND DC: the CLI twin's all_next=
                     + nextAttrXml( impactptr::rowsNext( symbol, imFullEnd, ipw.end ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the CLI twin's rows_next=
     rw::emitRaw( mem, defTableXml( ing, imAttr.groups, imListing, imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view(), DefRows::SoleToo ).c_str() );   // attrib-multidef; IMPACT-SOLE-DEF
