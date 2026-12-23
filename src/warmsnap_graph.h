@@ -19,7 +19,7 @@ namespace rw::warmsnap
 {
 
 #if defined( _LIBCPP_VERSION ) && defined( __LP64__ )
-static_assert( sizeof( Graph ) == 1584, "Graph changed: store and load the new field in writeGraph / readGraph below, bump warmsnap::kVersion, then re-pin this size" );
+static_assert( sizeof( Graph ) == 1608, "Graph changed: store and load the new field in writeGraph / readGraph below, bump warmsnap::kVersion, then re-pin this size" );
 #endif
 
 // A per-symbol array almost every symbol leaves at zero (ambOut, declinedOut, ...): its size, then the non-zero rows.
@@ -305,6 +305,7 @@ inline void writeGraph( Out& o, const Graph& g, const std::vector<RecordedDep>& 
     o.vec( g.outProv );
     o.vec( g.outNameOnly );
     o.vec( g.outAnchorMiss );
+    o.vec( g.outConf );
     writeNested( o, g.implementors );
     writeNested( o, g.implementorBound );
     o.vec( refs.baseOutsideClauses );
@@ -523,6 +524,7 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
     in.vec( g.outProv );
     in.vec( g.outNameOnly );
     in.vec( g.outAnchorMiss );
+    in.vec( g.outConf );
     readNested( in, g.implementors, N );
     readNested( in, g.implementorBound, N );
     in.vec( g.baseOutsideClauses );
@@ -648,6 +650,7 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
                       && g.declinedSiteKind.size() == g.declinedSiteCaller.size() && unresolvedSitesIn( g.unresolvedSites ) && ( g.outVals.empty() || g.outVals.size() == g.outTargets.size() )
                       && ( g.outProv.empty() || g.outProv.size() == g.outTargets.size() ) && ( g.outNameOnly.empty() || g.outNameOnly.size() == g.outTargets.size() )
                       && ( g.outAnchorMiss.empty() || g.outAnchorMiss.size() == g.outTargets.size() ) && g.implementorBound.size() <= N
+                      && ( g.outConf.empty() || ( g.outConf.size() == g.outTargets.size() && g.outProv.size() == g.outTargets.size() ) )
                       && ( g.priorWeight.empty() || g.priorWeight.size() == N ) && ( g.gateDeclinedTarget.empty() || g.gateDeclinedTarget.size() == N );
     const bool sized = inRange && rank.rank.size() == N && endMark == 0x454e'4447'5241'5048ull && in.p == in.e && g.wOutDeg.size() == N && g.ambOut.size() == N && g.unresolvedOut.size() == N
                     && g.locPinOut.size() == N && g.declinedOut.size() == N && ( g.outOff.empty() ? g.outTargets.empty() : g.outOff.size() == N + 1 && g.outOff.back() == g.outTargets.size() );

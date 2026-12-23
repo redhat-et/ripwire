@@ -921,9 +921,27 @@ struct OneHopAttribution
     // BX1 FIX 2 (callhierarchy.h macroSeeThroughRows): parallel to the rows, the function-like macro a see-through caller row
     // invokes (its via="macro:NAME"), kNoNode on a direct row; empty when the answer has none, so it keeps its bytes
     std::vector<NodeId> macro;
+    // #672 (rowsSplitConf): parallel to the rows, the lowest mean confidence over the split-arm edges joining the row to the
+    // matches, < 0 where none does; empty when no row has one, so an answer without one keeps its bytes
+    std::vector<float> conf;
 
     bool   nameOnly( std::size_t row ) const noexcept { return tokens.strongest( row ) == DefMark::Name; }   // None when none recorded
     bool   splitArm( std::size_t row ) const noexcept { return rowSplitArm( groups, tokens, row ); }
+    // #672: ` conf="X"` beside a row's prov="split" (and its JSON twin); empty on every other row
+    std::string splitConfText( std::size_t row ) const
+    {
+        return splitArm( row ) && row < conf.size() && conf[ row ] >= 0.f ? rw::splitConfText( conf[ row ] ) : std::string();
+    }
+    std::string splitConfAttrXml( std::size_t row ) const
+    {
+        const std::string text = splitConfText( row );
+        return text.empty() ? text : " conf=\"" + text + "\"";
+    }
+    std::string splitConfKeyJson( std::size_t row ) const
+    {
+        const std::string text = splitConfText( row );
+        return text.empty() ? text : ",\"conf\":" + text;
+    }
     bool   viaImpl( std::size_t row ) const noexcept { return row < impl.size() && impl[ row ] != 0; }
     NodeId viaMacro( std::size_t row ) const noexcept
     {
@@ -1003,6 +1021,58 @@ inline std::vector<char> rowsViaImpl( const Graph& g, std::span<const NodeId> ma
     }
     return out;
 }
+// #672: per row, the lowest Graph::outConf mean over the split-arm edges joining it to the matches (row → match toward the
+// matches, match → row away); -1 where none does. A see-through row takes its macro row's, as it takes its ties
+// (inheritMacroRowTies). Empty when the graph kept no means or no row has such an edge.
+inline std::vector<float> rowsSplitConf( const Graph& g, std::span<const NodeId> matches, std::span<const NodeId> rows, bool towardMatches,
+                                         std::span<const NodeId> viaMacro )
+{
+    std::vector<float> out;
+    if( g.outConf.empty() || g.outProv.empty() )
+    {
+        return out;
+    }
+    std::vector<float> conf( rows.size(), -1.f );
+    for( std::size_t i = 0; i < rows.size(); ++i )
+    {
+        for( const NodeId m : matches )
+        {
+            const std::size_t e = towardMatches ? edgeIndex( g, rows[ i ], m ) : edgeIndex( g, m, rows[ i ] );
+            if( e < g.outConf.size() && e < g.outProv.size() && g.outProv[ e ] == kProvSplit )
+            {
+                conf[ i ] = conf[ i ] < 0.f ? g.outConf[ e ] : std::min( conf[ i ], g.outConf[ e ] );
+            }
+        }
+    }
+    if( viaMacro.size() == rows.size() )
+    {
+        HashMap<NodeId, std::size_t> rowOf;
+        rowOf.reserve( rows.size() );
+        for( std::size_t i = 0; i < rows.size(); ++i )
+        {
+            rowOf.emplace( rows[ i ], i );
+        }
+        for( std::size_t i = 0; i < rows.size(); ++i )
+        {
+            std::size_t src = i;
+            for( std::size_t hop = 0; hop < rows.size() && viaMacro[ src ] != kNoNode; ++hop )
+            {
+                const auto it = rowOf.find( viaMacro[ src ] );
+                if( it == rowOf.end() )
+                {
+                    break;
+                }
+                src = it->second;
+            }
+            conf[ i ] = src != i ? conf[ src ] : conf[ i ];
+        }
+    }
+    if( std::any_of( conf.begin(), conf.end(), []( float c ) noexcept { return c >= 0.f; } ) )
+    {
+        out.swap( conf );
+    }
+    return out;
+}
 inline OneHopAttribution attributeOneHopAnswer( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches,
                                                 std::span<const NodeId> rows, bool towardMatches, std::span<const NodeId> viaMacro = {} )
 {
@@ -1014,6 +1084,7 @@ inline OneHopAttribution attributeOneHopAnswer( const IngestResult& ing, const G
         defGroupsDropSilent( out.groups, out.tokens );
     }
     out.impl  = rowsViaImpl( g, matches, rows, towardMatches );
+    out.conf  = rowsSplitConf( g, matches, rows, towardMatches, viaMacro );   // #672
     out.macro.assign( viaMacro.begin(), viaMacro.end() );
     return out;
 }

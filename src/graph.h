@@ -128,6 +128,9 @@ struct Graph
                                             // The high bit on a 2 marks anchor="missing" for the map writer. Empty ⇒ every edge is a plain call.
     std::vector<std::uint8_t>  outAnchorMiss; // parallel to outTargets — 1 = that link edge named a heading the file does not have, so the
                                             // target is the file node. Empty ⇒ no such edge. A link with no slug stays 0.
+    std::vector<float>         outConf;     // #672: parallel to outTargets — the edge's mean site confidence, confSum / nref, before
+                                            // outVals' sqrt(nref) and cap; printed as conf= on a prov="split" row only (splitConfText).
+                                            // Allocated only when some edge is a split arm. Empty ⇒ no split, so no conf= anywhere.
     std::size_t                scipDocsSeen = 0;   // # SCIP documents consumed (0 unless --scip); honesty summary
     std::size_t                scipEdgesPinned = 0;   // # (from,to) edges the SCIP index pinned; honesty summary
     std::vector<std::vector<NodeId>> implementors;   // base-class id → derived class ids (inheritance/Lego view)
@@ -718,6 +721,44 @@ inline constexpr std::uint8_t kProvSplit = 3u;
 inline const char* provAttrName( std::uint8_t prov ) noexcept
 {
     return prov == kProvImpl ? "via" : "prov";
+}
+
+// #672: conf= as it is printed: Graph::outConf's mean, two significant digits, never an exponent (0.5, 0.17, 0.0029). The
+// decimals come from comparisons alone, so no libm rounding can move a byte between platforms. "0" for an edge whose every
+// site rode at weight zero (FE-B's listed-not-weighted candidates). The same text is a valid JSON number.
+inline std::string splitConfText( float conf )
+{
+    const double v = conf;
+    if( !( v > 0.0 ) )
+    {
+        return "0";
+    }
+    int    decimals = 1;
+    double scale    = 1.0;
+    while( v < scale && decimals < 12 )
+    {
+        scale /= 10.0;
+        ++decimals;
+    }
+    std::string text = std::format( "{:.{}f}", v, decimals );   // a number, never markup: no escaper runs before it
+    while( text.size() > 1 && text.back() == '0' )
+    {
+        text.pop_back();
+    }
+    if( text.back() == '.' )
+    {
+        text.pop_back();
+    }
+    return text;
+}
+// ` conf="X"` for edge e when it is a split arm and the graph kept its mean; "" otherwise (and on every graph with no split).
+inline std::string edgeSplitConfAttrXml( const std::vector<std::uint8_t>* outProv, const std::vector<float>* outConf, std::size_t e )
+{
+    if( outProv == nullptr || outConf == nullptr || e >= outProv->size() || e >= outConf->size() || ( *outProv )[ e ] != kProvSplit )
+    {
+        return {};
+    }
+    return " conf=\"" + splitConfText( ( *outConf )[ e ] ) + "\"";
 }
 // lane L6: is the edge from → to the one-implementor edge (via="impl"); false for an edge that does not exist
 inline bool edgeViaImpl( const Graph& g, NodeId from, NodeId to ) noexcept
@@ -12828,17 +12869,18 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     {
         PROFILE_SCOPE_DESCRIBE( "buildGraph/4: flatten edges + out/in CSR" );
     // flatten + cap + sort by (from, to) — deterministic regardless of map order
-    struct E { NodeId from, to; float w; std::uint8_t marks; };   // marks: the accumulator's EdgeMark bits, carried through the sort
+    struct E { NodeId from, to; float w; float conf; std::uint8_t marks; };   // marks: the accumulator's EdgeMark bits, carried through the sort
     std::vector<E> edges;
     edges.reserve( acc.size() );
     for( const auto& [ k, e ] : acc )
     {
-        float w = ( e.confSum / float( e.nref ) ) * std::sqrt( float( e.nref ) );   // confidence·√num_refs
+        const float conf = e.confSum / float( e.nref );   // #672: the mean, kept for conf= (Graph::outConf)
+        float       w    = conf * std::sqrt( float( e.nref ) );   // confidence·√num_refs
         if( w > 8.f )
         {
             w = 8.f;
         }
-        edges.push_back( { NodeId( k >> 32 ), NodeId( k & 0xffffffffu ), w, e.marks } );
+        edges.push_back( { NodeId( k >> 32 ), NodeId( k & 0xffffffffu ), w, conf, e.marks } );
     }
     releaseStorage( acc );   // G1c: flattened; the sort and the CSR arrays below stack on the edge list alone
     std::vector<E> edgeScratch;
@@ -12890,6 +12932,10 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     {
         g.outProv.assign( edges.size(), 0u );
     }
+    if( ( anyMarks & kEdgeMarkSplit ) != 0 )
+    {
+        g.outConf.assign( edges.size(), 0.f );   // #672: only a graph with a split arm keeps the means
+    }
     const auto anchorMissed = []( const E& e ) noexcept
     {
         return ( e.marks & ( kEdgeMarkLink | kEdgeMarkAnchorMiss ) ) == ( kEdgeMarkLink | kEdgeMarkAnchorMiss );
@@ -12921,6 +12967,10 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             if( !g.outProv.empty() )
             {
                 g.outProv[ pos ] = edgeProvenance( scip && scip->isPrecise( e.from, e.to ), e.marks );
+            }
+            if( !g.outConf.empty() )
+            {
+                g.outConf[ pos ] = e.conf;
             }
             if( !g.outNameOnly.empty() )
             {

@@ -186,6 +186,8 @@ PRESENT_ONLY = re.compile( r'dropped_positive|docs_dropped|capped=[#1] with show
                            # the <c> row readings ride only with a row that carries them: a spent target's hops cut marker
                            # leaves none (via="name" since forbudget-soft, attrib-multidef's prov="split" since train 28)
                            r'on a <c> row|c prov=split|another arm|NOT mean the edge is false|NOT a claim the edge is false|'
+                           # #672: conf= rides beside every prov="split" row, so its reading is present-only with them (both dialects)
+                           r'conf= beside it|conf= its mean site confidence|compare splits|merged lines: the lowest|'
                            # SIZE-1/2/3 (size-trim): judged on the FINAL rows, so fewer rows can legitimately not carry them
                            r'field name= type= owner|d layer=|iface implementors=|slice members= of=|folded=class|same_as=|'
                            # TAIL-SYM-TERMS (2026-11-14): the tsym= clause rides only when a SHOWN tail row added a task-word name

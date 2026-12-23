@@ -1300,6 +1300,7 @@ for _g in \
     snapdeterminismcheck \
     snapsharecheck \
     spectimingcheck \
+    splitconfcheck \
     stage2titlecheck \
     stage2topfilecheck \
     staleackcheck \
