@@ -41,7 +41,8 @@
 #     (E6)  MCP `for` at a tight budget_tokens: no over_ceiling=, next_budget_tokens= names the continuation;
 #     (PT1) --pack-top-n sets the head, the target fills it: a wide target serves exactly --pack-top-n rows;
 #     (P1)  --pack-task at a tight target: no over_ceiling=, no "(ceiling)" drop, task= verbatim;
-#     (P2)  --pack-task --token-budget=6000 serves the default --pack-task's sections (6000 is the default value);
+#     (P2)  --pack-task --token-budget=D serves the default --pack-task's sections, D = the default's own budget_tokens=
+#           (16000 since 2026-12-21, 6000 before: read off the default answer, so the arm follows the constant);
 #     (P3)  MCP explore at a tight budget_tokens: no over_ceiling=.
 #
 #   TOKEN-BUDGET-MONOTONE (2026-11-14): the XML --for budget no longer picks a budget posture; it sheds the UNBUDGETED answer
@@ -728,15 +729,18 @@ else
     no "(P1) --pack-task --token-budget=300: over_ceiling='$PTOC', '(ceiling)'/'header floor' notes: $( grep -o '(ceiling)\|header floor' "$TMP/pt.xml" | wc -l | tr -d ' ' ) — a soft target is never 'over' and never sheds the header"
 fi
 
-# (P2) R9: the explicit default value serves the default's sections — the quota cascade is the one shaping rule both run
+# (P2) R9: the explicit default value serves the default's sections — the quota cascade is the one shaping rule both run.
+# D is read off the default answer's own root (budget_tokens=), so the arm pins the rule, not the constant's value.
 "$BIN" "$CORPUS" --pack-task="$Q" "$CP" > "$TMP/pt_def.xml" 2>/dev/null; p2a=$?
-"$BIN" "$CORPUS" --pack-task="$Q" --token-budget=6000 "$CP" > "$TMP/pt_6000.xml" 2>/dev/null; p2b=$?
-if [ "$p2a" -ne 0 ] || [ "$p2b" -ne 0 ] || ! grep -q '<sigs' "$TMP/pt_def.xml"; then
-    no "(P2) --pack-task default / --token-budget=6000 did not run (rc=$p2a/$p2b) or served no sections"
-elif cmp -s <( sed -n '/<sigs/,$p' "$TMP/pt_def.xml" | sed '1s/^.*<sigs/<sigs/' ) <( sed -n '/<sigs/,$p' "$TMP/pt_6000.xml" | sed '1s/^.*<sigs/<sigs/' ); then
-    ok "(P2) --pack-task --token-budget=6000 serves the default --pack-task's sections byte for byte"
+P2D="$( attr ctx budget_tokens "$TMP/pt_def.xml" 2>/dev/null )"
+case "$P2D" in ''|*[!0-9]*) P2D=0 ;; esac
+"$BIN" "$CORPUS" --pack-task="$Q" --token-budget="$P2D" "$CP" > "$TMP/pt_explicit.xml" 2>/dev/null; p2b=$?
+if [ "$p2a" -ne 0 ] || [ "$p2b" -ne 0 ] || [ "$P2D" -eq 0 ] || ! grep -q '<sigs' "$TMP/pt_def.xml"; then
+    no "(P2) --pack-task default / --token-budget=$P2D did not run (rc=$p2a/$p2b), the default carries no budget_tokens=, or served no sections"
+elif cmp -s <( sed -n '/<sigs/,$p' "$TMP/pt_def.xml" | sed '1s/^.*<sigs/<sigs/' ) <( sed -n '/<sigs/,$p' "$TMP/pt_explicit.xml" | sed '1s/^.*<sigs/<sigs/' ); then
+    ok "(P2) --pack-task --token-budget=$P2D serves the default --pack-task's sections byte for byte"
 else
-    no "(P2) --pack-task --token-budget=6000 serves different sections than the default (6000 is the default's own value)"
+    no "(P2) --pack-task --token-budget=$P2D serves different sections than the default ($P2D is the default's own value)"
 fi
 
 # (P3) S7: the MCP explore twin of P1

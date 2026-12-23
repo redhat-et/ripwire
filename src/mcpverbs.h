@@ -5378,7 +5378,7 @@ inline std::pair<std::string, std::string> qualityBaselineJson( const std::strin
 // ranking with the SAME call --pack-task makes (computeLensRankingFor, via mcpLensRequest — the `for` verb's
 // too), then hands the populated LensRanking to packTaskBundleText()
 // (packtask.h), the SAME assembler --pack-task's CLI handler (main.cpp runPackTask) calls. `budgetTokens` 0
-// ⇒ the shared default (6000). No --anchor equivalent over MCP (--anchor is a CLI-only RIPWIRE_DEV-gated
+// ⇒ the shared default (kPackTaskDefaultBudgetTokens, 16000). No --anchor equivalent over MCP (--anchor is a CLI-only RIPWIRE_DEV-gated
 // experiment); `no_route` is the --no-route twin (PackTaskForm).
 //
 // `partitionCount` is the CLI's --partition=N over MCP — an ARGUMENT on this verb, not a

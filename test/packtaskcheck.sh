@@ -249,11 +249,11 @@ for tb in 2000 4000 8000; do
     xmllint --noout "$OUT" 2>/dev/null || no "bundle at --token-budget=$tb is not well-formed"
 done
 
-# default (6K) budget is xmllint-clean + within its own ceiling — runRel, same item-6 reason as arm 4 above.
+# default (16K since 2026-12-21; 6K before) budget is xmllint-clean + within its own ceiling — runRel, same item-6 reason as arm 4 above.
 DEF="$TMP/def.xml"
 runRel --no-cache --pack-task="serialize signatures budget payload trim" > "$DEF" 2>/dev/null
-defbytes="$( wc -c < "$DEF" | tr -d ' ' )"; defceil="$( ceiling_bytes 6000 )"
-if { [ "$defbytes" -le "$defceil" ]; }; then ok "default 6K-token budget within ceiling ($defbytes <= $defceil)"; else no "default budget exceeded ceiling ($defbytes > $defceil)"; fi
+defbytes="$( wc -c < "$DEF" | tr -d ' ' )"; defceil="$( ceiling_bytes 16000 )"
+if { [ "$defbytes" -le "$defceil" ]; }; then ok "default 16K-token budget within ceiling ($defbytes <= $defceil)"; else no "default budget exceeded ceiling ($defbytes > $defceil)"; fi
 if xmllint --noout "$DEF" 2>/dev/null; then ok "default bundle is xmllint-clean"; else no "default bundle is not well-formed"; fi
 
 # ── 5) --for is UNPERTURBED: pack-task's ranking is the SAME ranking --for emits (shared computeLensRanking) ─

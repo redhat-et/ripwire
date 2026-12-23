@@ -340,16 +340,17 @@ else
     no "(8) --pack-task --token-budget=300 is not past its target (est_tokens='$pt_est') — the tight point no longer probes a blown target"
 fi
 
-# (8d) THE CONTRAST (8) was for, where the hard ladder still lives: the DEFAULT --pack-task (no flag, 6000 tokens). A
-#      short forged task is not labelled; a task whose header floor alone passes 6000 tokens IS — forged or plain alike.
+# (8d) THE CONTRAST (8) was for, where the hard ladder still lives: the DEFAULT --pack-task (no flag, 16000 tokens since
+#      2026-12-21; 6000 before, when 420 repeats were enough). A short forged task is not labelled; a task whose header floor
+#      alone passes the default IS — forged or plain alike. 1200 repeats put the task echo past the 16000-token ceiling.
 cliFor --pack-task="$PT_FORGED" > "$TMP/ptd.f"
 cliFor --pack-task="$PT_PLAIN"  > "$TMP/ptd.p"
 forgeArm "(8d) default --pack-task" "$TMP/ptd.f" "$PT_FORGED" "$TMP/ptd.p" "$PT_PLAIN" 0
-PT_HUGE_F="$( python3 -c 'import sys; print( ( ( sys.argv[1] + " " ) * 420 ).strip() )' "$PT_FORGED" )"
-PT_HUGE_P="$( python3 -c 'import sys; print( ( ( sys.argv[1] + " " ) * 420 ).strip() )' "$PT_PLAIN" )"
+PT_HUGE_F="$( python3 -c 'import sys; print( ( ( sys.argv[1] + " " ) * 1200 ).strip() )' "$PT_FORGED" )"
+PT_HUGE_P="$( python3 -c 'import sys; print( ( ( sys.argv[1] + " " ) * 1200 ).strip() )' "$PT_PLAIN" )"
 cliFor --pack-task="$PT_HUGE_F" > "$TMP/pth.f"
 cliFor --pack-task="$PT_HUGE_P" > "$TMP/pth.p"
-forgeArm "(8d) default --pack-task, a ${#PT_HUGE_F}-char task (header floor past 6000 tokens)" "$TMP/pth.f" "$PT_HUGE_F" "$TMP/pth.p" "$PT_HUGE_P" 1
+forgeArm "(8d) default --pack-task, a ${#PT_HUGE_F}-char task (header floor past the 16000-token default)" "$TMP/pth.f" "$PT_HUGE_F" "$TMP/pth.p" "$PT_HUGE_P" 1
 
 # (8t) --from-trace --max-tokens (the hard ceiling this lens still labels): the trace file's NAME carries the note.
 mkdir -p "$TMP/tr" || no "(8t) cannot create $TMP/tr"

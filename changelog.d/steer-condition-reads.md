@@ -1,3 +1,0 @@
-### Fixed — `steer=` reads every operand of a long branch condition
-
-The steering-local count (`steer=` in `--metrics`, part of the `--quality-delta` tangle score) read a branch condition with room for 64 pending nodes and dropped the rest without saying so. A flag tested ahead of 64 or more `&&` / `and` operands, or passed as the first of 65 or more arguments of a call in the condition, was not read, while the same flag in last place was. Every operand is read now, however many. A function with such a condition can gain `steer=` and a higher `tangle=`; on the ripwire tree and four real repositories (Go, Python, TypeScript; over 570,000 symbols) no value moved. The index is rebuilt once (parser version).
