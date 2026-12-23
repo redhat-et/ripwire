@@ -437,6 +437,7 @@ struct CcAccum
     // redeclaration wins). `detail` is null in ingest; tangleDetailOf (--quality-delta time, one function) points it at the names.
     bool                   tangleOn     = false;   // a body over 50 lines: the flat-dispatch tagging below runs, on the kinds the language's tanglelang.h row lists
     bool                   steerOn      = false;   // ... and in a language whose row has a steerDecl: the steering locals too
+    SteerDecl              steerDecl    = SteerDecl::None;   // that row's shape, for the condition read
     bool                   anyRewritten = false;   // some slot was written after its declaration: until then no condition can steer
     std::uint32_t          stmt         = 0;
     std::uint32_t          steered      = 0;       // distinct slots that steered a branch → Symbol::steer (saturated by the caller)
@@ -1049,19 +1050,51 @@ inline bool steer_swiftPrimitive( TSNode pattern, std::string_view src )
     return tangle_isPrimLiteral( t ) || kindIs( t, "line_string_literal" );
 }
 
+// `if let a = …`, `while let a = …`, `guard let a = …`: the name follows its `let` as a plain child of the statement. An if or while
+// name lives until the else (or the end), a guard name until the end of the enclosing statements list. It only hides an outer local.
+// Noted at the `let`, after the branch's condition read: in `if seen, let seen = …` the first `seen` is the outer one.
+inline void steer_swiftConditionalBinding( CcAccum& acc, TSNode let, Lang lang, std::string_view src )
+{
+    const TSNode branch = parentOf( let );
+    const char*  bt     = ts_node_is_null( branch ) ? "" : ts_node_type( branch );
+    const bool   guard  = kindIs( bt, "guard_statement" );
+    if( !guard && !kindIs( bt, "if_statement" ) && !kindIs( bt, "while_statement" ) )
+    {
+        return;
+    }
+    TSNode name = ts_node_next_sibling( let );
+    while( !ts_node_is_null( name ) && ts_node_is_extra( name ) )
+    {
+        name = ts_node_next_sibling( name );
+    }
+    const TSNode otherwise = guard ? TSNode{} : firstChildOfType( branch, "else" );
+    steer_declare( acc, name, false, src,
+                   guard ? steer_scopeEndOf( branch, lang ) : ts_node_is_null( otherwise ) ? ts_node_end_byte( branch ) : ts_node_start_byte( otherwise ) );
+}
+
+// A closure's parameters and captures live in its signature, outside the body's statements list: each hides an outer local in the closure.
+inline void steer_swiftClosureName( CcAccum& acc, TSNode n, std::string_view src )
+{
+    for( TSNode p = parentOf( n ); !ts_node_is_null( p ); p = parentOf( p ) )
+    {
+        if( kindIs( ts_node_type( p ), "lambda_literal" ) )
+        {
+            steer_declare( acc, firstChildOfType( n, "simple_identifier" ), false, src, ts_node_end_byte( p ) );
+            return;
+        }
+    }
+}
+
 inline bool steer_swiftDeclaration( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
 {
-    if( kindIs( t, "lambda_parameter" ) )
+    if( kindIs( t, "value_binding_pattern" ) )
     {
-        // A closure parameter lives in the signature, outside the body's statements list.
-        for( TSNode p = parentOf( n ); !ts_node_is_null( p ); p = parentOf( p ) )
-        {
-            if( kindIs( ts_node_type( p ), "lambda_literal" ) )
-            {
-                steer_declare( acc, firstChildOfType( n, "simple_identifier" ), false, src, ts_node_end_byte( p ) );
-                break;
-            }
-        }
+        steer_swiftConditionalBinding( acc, n, lang, src );
+        return true;
+    }
+    if( kindIs( t, "lambda_parameter" ) || kindIs( t, "capture_list_item" ) )
+    {
+        steer_swiftClosureName( acc, n, src );
         return true;
     }
     const bool loop = kindIs( t, "for_statement" );
@@ -1697,7 +1730,8 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
             continue;
         }
         // Swift parses xs[i] as a call with bracketed arguments. Its index and a call's argument label are not decisions.
-        if( kindIs( t, "value_argument_label" ) || ( kindIs( t, "value_arguments" ) && nodeTextOf( c, src ).starts_with( "[" ) ) )
+        if( acc.steerDecl == SteerDecl::Swift
+            && ( kindIs( t, "value_argument_label" ) || ( kindIs( t, "value_arguments" ) && nodeTextOf( c, src ).starts_with( "[" ) ) ) )
         {
             continue;
         }
@@ -2925,7 +2959,8 @@ inline Complexity complexityOf( TSNode root, std::string_view src, Lang lang, Ta
     CcAccum acc;
     acc.tangleOn = ts_node_end_point( root ).row - ts_node_start_point( root ).row + 1u >= kSteerMinRows;
     const TangleLang& tl = tangleLang( lang );
-    acc.steerOn  = acc.tangleOn && tl.steerDecl != SteerDecl::None;
+    acc.steerOn   = acc.tangleOn && tl.steerDecl != SteerDecl::None;
+    acc.steerDecl = tl.steerDecl;
     acc.detail  = detail;
     const bool countLocals = langFacts( lang ).localsCounted;
     // essential complexity rides the SAME walk (zero new tree-sitter queries). ONE arena/label/pending set

@@ -361,6 +361,19 @@ def write_swift(d):
     write(d, "accept.swift", "func accept(seen: Bool) -> Bool { seen }\n")
     fixture("steerlabel", flag, "accept(seen: flag)")
     fixture("steerarg", flag, "accept(seen: seen)")
+    # An optional binding or a closure capture named like the flag: the inner name hides it, only while it is in scope.
+    maybe = flag + "    let maybe: Bool? = flag\n"
+    fixture("steeriflet", maybe + "    if let seen = maybe {\n", "seen", close="    }\n")
+    fixture("steerwhilelet", maybe + "    while let seen = maybe {\n", "seen", close="    }\n")
+    fixture("steerifafter", maybe + "    if let seen = maybe { print(seen) }\n", "seen")
+    fixture("steerifelse", maybe + "    if let seen = maybe { print(seen) } else {\n", "seen", close="    }\n")
+    fixture("steeriffirst", maybe, "seen, let seen = maybe, seen")
+    guard = "    do {\n        guard let seen = maybe else { return total }\n"
+    fixture("steerguard", maybe + guard, "seen", close="    }\n")
+    fixture("steerguardafter", maybe + guard + "        print(seen)\n    }\n", "seen")
+    capture = "    let check = { [seen = maybe ?? false] in\n"
+    fixture("steercapture", maybe + capture, "seen", close="    }\n    check()\n")
+    fixture("steercaptureafter", maybe + capture + "        print(seen)\n    }\n    check()\n", "seen")
 
 
 def write_kotlin(d):
