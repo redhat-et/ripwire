@@ -544,7 +544,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                            + rw::viaLinkLegend( chHasLink )
                            + rw::defTableLegend( { .table = chAttr.groups.multi(), .cut = chListing.cut, .sole = wantCallers && chAttr.groups.size() == 1 } )   // attrib-multidef; VERB-DEF-ROWS
                            + rw::untiedDeclLegend( wantCallers && !chAttr.groups.unattributed.empty() )   // BX1 FIX 7: exactly when the table lists one
-                           + rw::splitArmConfLegend( chHasSplit )   // #672: conf= rides every split row
+                           + rw::splitArmLegend( chHasSplit ) + rw::splitConfLegend( chHasSplit )   // #672: conf= rides every split row
                            + rw::memberOwnerLegendFor( chOwnerRows ) ).c_str(),   // QUALNAME-1: likewise, exactly when a shown row names its owner
                          ( std::string( rw::modScopeLegend( chHasModScope ) )   // #60: likewise, exactly when a t="modscope" row is
                            + std::string( chGrade.empty() ? std::string_view() : rw::answergrade::kCallersSetLegend )   // S3 GRADE-REACH: exactly when set= rides
@@ -1713,7 +1713,8 @@ inline std::string safeDeleteFloorLegend( const SafeDeleteLegendFlags& flags, st
     {
         clause += "next= is that uses call. ";   // runSafeDelete names it exactly then (sdNextAttr)
     }
-    clause += rw::defTableLegend( { .table = flags.defTable, .cut = flags.defTableCut } ) + rw::splitArmConfLegend( flags.splitArms );   // attrib-multidef; #672
+    clause += rw::defTableLegend( { .table = flags.defTable, .cut = flags.defTableCut } ) + rw::splitArmLegend( flags.splitArms );   // attrib-multidef
+    clause += rw::splitConfLegend( flags.splitArms );   // #672
     clause += rw::viaLinkLegend( flags.linkRows );
     clause += rw::anchorMissLegend( flags.anchorRows );
     clause += rw::implsLegend( flags.contract );

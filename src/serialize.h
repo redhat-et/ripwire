@@ -3179,6 +3179,22 @@ inline void writeMapCalleeJsonKind( XmlWriter& w, std::uint8_t stored )
     }
 }
 
+// #672: the conf= text of a map <c> row: edge e's mean, or on a merged via="name" row (`merged` non-empty) the lowest of its
+// edges'. Empty on a graph that kept no means.
+inline std::string mapRowSplitConf( const std::vector<float>* outConf, std::uint32_t e, std::span<const std::uint32_t> merged )
+{
+    if( outConf == nullptr || e >= outConf->size() )
+    {
+        return {};
+    }
+    float lowest = ( *outConf )[ e ];
+    for( const std::uint32_t m : merged )
+    {
+        lowest = m < outConf->size() ? std::min( lowest, ( *outConf )[ m ] ) : lowest;
+    }
+    return splitConfText( lowest );
+}
+
 // FE-B: one map <s>'s <c> rows over out-edges [from, to). A via="name" row (matched by name alone) that the symbol would
 // print several times byte for byte — N same-named by-name candidates, one row each, carrying only n=/prov=/via= — is
 // written ONCE, at its first edge, with x="N": the count, and --callees on the <s> lists each candidate with its file
@@ -3211,20 +3227,16 @@ inline void writeMapCalleeRows( XmlWriter& w, const IngestResult& ing, std::uint
     for( std::uint32_t e = from; e < to; ++e )
     {
         std::size_t repeats = 1;
-        std::size_t confEdge = e;   // #672: the edge whose mean the row's conf= prints — a merged row's lowest
+        auto        group   = std::pair( scratch.end(), scratch.end() );   // a via="name" row's merged edges (#672: conf= reads them)
         if( nameOnly( e ) )
         {
-            const auto group = rw::sortutil::equalRange( scratch.begin(), scratch.end(), e, rowLess );
+            group = rw::sortutil::equalRange( scratch.begin(), scratch.end(), e, rowLess );
             ASSUME( group.first != group.second, "every via=\"name\" edge of [from, to) was collected into scratch" );
             if( *group.first != e )
             {
                 continue;   // a repeat of an earlier row: counted in that row's x=
             }
             repeats = std::size_t( group.second - group.first );
-            for( auto it = group.first; outConf != nullptr && it != group.second; ++it )
-            {
-                confEdge = ( *it < outConf->size() && confEdge < outConf->size() && ( *outConf )[ *it ] < ( *outConf )[ confEdge ] ) ? *it : confEdge;
-            }
         }
         w.write( "<c n=\"" );
         w.write( escapeXml( ing.symbols[ outTargets[ e ] ].name, esc ) );
@@ -3234,7 +3246,7 @@ inline void writeMapCalleeRows( XmlWriter& w, const IngestResult& ing, std::uint
         // uniquely resolved (the common case → zero token cost). outProv parallels outTargets exactly. C1, and this is the
         // whole point of the marker: `amb="K"` on the enclosing <s> says K of this symbol's CALLS were guesses and cannot
         // say WHICH edges; prov="split" names the arms, and the suspect set becomes the guessed edges and nothing else.
-        const std::string conf = provOf( e ) == kProvSplit && outConf != nullptr && confEdge < outConf->size() ? splitConfText( ( *outConf )[ confEdge ] ) : std::string();
+        const std::string conf = provOf( e ) == kProvSplit ? mapRowSplitConf( outConf, e, { group.first, group.second } ) : std::string();
         writeMapCalleeAttrs( w, provOf( e ), link( e ), nameOnly( e ), repeats, ( stored( e ) & 0x80 ) != 0, conf );
         w.write( "\"/>" );
     }
@@ -8283,12 +8295,16 @@ struct CalleeLegendsInHead
 };
 
 // attrib-multidef Q1: the sink a section passes, with the split-arm bytes it reads and the flag its comment charge sets
-inline CalleeCallsSink withSplitArms( CalleeCallsSink sink, const std::vector<std::uint8_t>* prov, bool* splitLegendCharged,
-                                      const std::vector<float>* conf = nullptr ) noexcept
+inline CalleeCallsSink withSplitArms( CalleeCallsSink sink, const std::vector<std::uint8_t>* prov, bool* splitLegendCharged ) noexcept
 {
     sink.prov               = prov;
     sink.splitLegendCharged = splitLegendCharged;
-    sink.conf               = conf;
+    return sink;
+}
+// #672: …and the arms' means, so a split row prints conf= beside prov="split"
+inline CalleeCallsSink withSplitConf( CalleeCallsSink sink, const std::vector<float>* conf ) noexcept
+{
+    sink.conf = conf;
     return sink;
 }
 inline CalleeCallsSink withLinkBits( CalleeCallsSink sink, const std::vector<std::uint8_t>* link,
@@ -9324,8 +9340,8 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
         // total=/shown=/capped= block — see emitCalleeCallsBlock above; `calleeRank` decides which
         // rows survive when it CUTS one, which is far from rare here (CalleeCallsSink::rank).
         emitCalleeCallsBlock( piece, id, outOff, outTargets, ing, contentOf, esc, used, budgetBytes,
-                              withRowRoot( withLinkBits( withSplitArms( CalleeCallsSink{ redact, record ? &record->calls : nullptr, /*namesOnly=*/false, calleeRank, &outNameOnly,
-                                                              &viaLegendCharged }, outEdges.prov, &splitLegendCharged, outEdges.conf ), outEdges.link, outEdges.anchor ),
+                              withRowRoot( withLinkBits( withSplitConf( withSplitArms( CalleeCallsSink{ redact, record ? &record->calls : nullptr, /*namesOnly=*/false, calleeRank, &outNameOnly,
+                                                              &viaLegendCharged }, outEdges.prov, &splitLegendCharged ), outEdges.conf ), outEdges.link, outEdges.anchor ),
                                            rootArg, rootPrefix ) );
         const std::string bodyNotes = renderNoteChildren( noteIndex, symbolNoteTarget( noteIndex, ing, s ), esc );   // L3/D5
         piece += bodyNotes;
@@ -9577,8 +9593,8 @@ inline OwnerHopRows packOwnerHopRows( const IngestResult& ing, const std::vector
         }
         used += rowFixed;
         emitCalleeCallsBlock( row, id, outOff, outTargets, ing, contentOf, esc, used, budget,
-                              withRowRoot( withLinkBits( withSplitArms( CalleeCallsSink{ redact, /*recorded=*/nullptr, /*namesOnly=*/true, rank, &outNameOnly, &via,
-                                                              kForOwnerHopNameGuard, next }, outEdges.prov, outEdges.splitLegendCharged, outEdges.conf ), outEdges.link, outEdges.anchor ),
+                              withRowRoot( withLinkBits( withSplitConf( withSplitArms( CalleeCallsSink{ redact, /*recorded=*/nullptr, /*namesOnly=*/true, rank, &outNameOnly, &via,
+                                                              kForOwnerHopNameGuard, next }, outEdges.prov, outEdges.splitLegendCharged ), outEdges.conf ), outEdges.link, outEdges.anchor ),
                                            rootArg, rowRootPrefix ) );
         out.xml += row;
         out.xml += "</h>";
@@ -9764,9 +9780,9 @@ inline void packHops( std::FILE* out, const IngestResult& ing, const std::vector
         // the 1-hop callee signatures — the identical block a body carries, charged against the same
         // running `used` so the row identity bytes and the edge bytes share one budget.
         emitCalleeCallsBlock( row, id, outOff, outTargets, ing, contentOf, esc, used, budgetBytes,
-                              withRowRoot( withLinkBits( withSplitArms( CalleeCallsSink{ redact, /*recorded=*/nullptr, /*namesOnly=*/true, rank, &outNameOnly, &viaLegendCharged,
+                              withRowRoot( withLinkBits( withSplitConf( withSplitArms( CalleeCallsSink{ redact, /*recorded=*/nullptr, /*namesOnly=*/true, rank, &outNameOnly, &viaLegendCharged,
                                                                                            CalleeCallsSink{}.rowCap, next },
-                                                          outEdges.prov, &splitLegendCharged, outEdges.conf ), outEdges.link, outEdges.anchor ),
+                                                          outEdges.prov, &splitLegendCharged ), outEdges.conf ), outEdges.link, outEdges.anchor ),
                                            rootArg, rootPrefix ) );
         row += "</h>";
         children += row;

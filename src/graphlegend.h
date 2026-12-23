@@ -1438,11 +1438,8 @@ inline const char* splitArmLegend( bool on ) noexcept { return on ? kSplitArmRow
 inline constexpr const char* kSplitConfRowLegend =
     "conf= beside it: the resolver's mean confidence in that edge over every site that drew it (tier x deboosts / arms; a row "
     "standing for several edges: the lowest); compare splits by it, it is NOT a probability. ";
-// The one-hop verbs' split reading: every such row carries conf= too (Graph::outConf is kept whenever a split exists)
-inline std::string splitArmConfLegend( bool on )
-{
-    return on ? std::string( kSplitArmRowLegend ) + kSplitConfRowLegend : std::string();
-}
+// The one-hop verbs' split reading's second half: every such row carries conf= too (Graph::outConf is kept whenever a split exists)
+inline const char* splitConfLegend( bool on ) noexcept { return on ? kSplitConfRowLegend : ""; }
 inline constexpr const char* kPathUnboundLegend =
     "An endpoint with several definitions that nothing bound prints no from_p or to_p: unreached, or (to) reached only through a "
     "split or by-name hop. ";

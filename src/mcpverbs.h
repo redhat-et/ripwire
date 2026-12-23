@@ -1008,7 +1008,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
         out += ",\"calls\":" + rowArray( calls, pwPrimary, false );
     }
     out += symbolQueryNotes( anyVia, anyLink, anyMiss );
-    out += nextFieldJson( splitArmConfLegend( anySplit ), "split_note" );   // attrib-multidef Q1: likewise for "prov":"split"; #672 "conf"
+    out += nextFieldJson( std::string( splitArmLegend( anySplit ) ) + splitConfLegend( anySplit ), "split_note" );   // attrib-multidef Q1: likewise for "prov":"split"; #672 "conf"
     out += nextFieldJson( viaImplLegend( anyImpl ), "impl_note" );      // lane L6: likewise for "via":"impl"
     out += nextFieldJson( narrowedVerbLegend( !chRows.narrowed.empty() ), "narrowed_note" );
     out += nextFieldJson( fileScopeVerbLegend( !chRows.fileScope.empty() ), "file_note" );   // X2 3b: the CLI legend's file= reading, only with the key   // CALLERS-TWO-COPY: the CLI legend's narrowed= reading, only with the key
