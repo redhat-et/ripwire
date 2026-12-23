@@ -1685,11 +1685,11 @@ inline bool editCheckVerdictOnlyTaken( const EditCheckVerdictFacts& f ) noexcept
 
 // ── PAGE1-SITES: the caller SITES on the verdict answer ─────────────────────────────────────────────────────────────────────────
 // The verdict answer used to leave every caller row out behind rows_next=, so the agent's next call was always the listing of the
-// places the edit must stay compatible with (PAGE1-AUDIT §1.2: 0 of 38 rows on page 1). It now carries those places: one <s> row per
+// places the edit must stay compatible with. It now carries those places: one <s> row per
 // call site — its line, the calling function and the call line itself — grouped under <f p=FILE>, the --grep hit shape. The sites of
 // whole callers ride until kEditCheckSiteRowsBytes; past it the page says "K of N callers shown" in words and names the --offset call
 // that lists the next callers the same way. A caller whose call line the reference table did not record keeps its <c n= p=> row.
-inline constexpr std::size_t kEditCheckSiteRowsBytes = 6000;   // the site rows of one page (PAGE1-AUDIT §3.3: "all-if-<=6K")
+inline constexpr std::size_t kEditCheckSiteRowsBytes = 6000;   // the site rows of one page
 inline constexpr std::size_t kEditCheckSiteLineBytes = 160;    // one call line, trimmed
 
 // One call line of `src`, without its surrounding blanks, at most kEditCheckSiteLineBytes. "" when the file or the line is unread.

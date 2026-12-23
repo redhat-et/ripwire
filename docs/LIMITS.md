@@ -433,6 +433,7 @@ Discloses: `capped`, `unflagged_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kEditCheckSiteRowsBytes` | `6000` | — | the site rows of one page |
 | `kEditCheckSpellingsShown` | `6` | OUTPUT | — |
 
 ### `src/editcheckdecl.h`
