@@ -4062,6 +4062,7 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                  rw::kTestedLensBlindSpotLegend,
                  ( rw::unprovenDefsVerbLegend( rw::UnprovenDefsVerb::Impact, imUnprovenDefs > 0 ) + rw::implsLegend( imRoot.contract ) ).c_str(),   // BODILESS-SEED: impls=
                  std::string( rw::allNextLegend( imAllNext ) )   // BAND DC: exactly when the root carries all_next=
+                   + std::string( rw::impactptr::rowsContinueLegend( imRows.end < show.size() ) )   // IMPACT-NEXT: next= continues the rows
                    + rw::declinedCallsLegendForRows( imDeclinedCalls > 0, g.gateDeclinedCalls > 0, g.stdMemberDeclinedCalls > 0, !imDc.views.empty() )
                    + rw::declinedSitesLegend( rw::declinedSitesLegendFlags( imDc.views, /*callersForm=*/true, imDc.cut, cfg.columnar ) ),   // ix2-slice: + the <dc> rows, one per counted call
                  rw::declinedIfaceLegend( imDeclinedIface > 0 ),

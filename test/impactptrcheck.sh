@@ -170,7 +170,7 @@ for name, files, sym in CASES:
     ro_on = re.sub(r' (rows_)?next="[^"]*"', "", root_open(on)).replace(' shown="10" ', ' shown="40" ').replace(' next_offset="10" ', ' next_offset="40" ')
     ro = re.sub(r' next="[^"]*"', "", ro, count=1)   # IMPACT-NEXT: each next= is its own page's continuation, checked in (R1)/(NX)
     if attr(root_open(on), "shown") != "10" or attr(root_open(on), "next_offset") != "10": no("(F) %s: folded page 1 says shown=%s next_offset=%s, not 10" % (name, attr(root_open(on), "shown"), attr(root_open(on), "next_offset")))
-    if ro_on == ro and b_on[len(root_open(on)):].startswith(head_off[len(ro):]) and sn == so[:10] and len(so) == 40:
+    if ro_on == ro and b_on[len(root_open(on)):].startswith(head_off[len(root_open(off)):]) and sn == so[:10] and len(so) == 40:
         ok("(F) %s: root, rollup and the first 10 <s> rows are OFF's byte for byte (OFF shows %d rows)" % (name, len(so)))
     else:
         no("(F) %s: head differs (ON %d s rows, OFF %d)" % (name, len(sn), len(so)))

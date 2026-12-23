@@ -53,21 +53,22 @@ OUT1="$( ec helper )"
 rows(){ printf '%s' "$1" | grep -oE '<c [^>]*/>'; }
 # PAGE1-SITES (2026-12-23): the clean-tree verdict answer lists the callers' CALL SITES, <s l= in=> rows under <f p=>
 srows(){ printf '%s' "$1" | grep -oE '<s l="[0-9]+" in="[^"]*">'; }
+roothas(){ printf '%s' "$1" | grep -oE '<edit-check [^>]*>' | grep -q "$2"; }   # an attribute on the ROOT (the full legend names them in prose)
 # PAGE1-SITES (2026-12-23; replaces lean-trio's foldPays ruling): on a clean tree the verdict answer lists the call SITE of
 # every caller — useit()'s call on line 2 with its call line — in EVERY posture (L1), and nothing is left behind rows_next=.
 OUT1C="$( cd "$WORK" && "$BIN" . --edit-check=helper --no-cache 2>/dev/null )"
 OUT1L="$( ec helper --limit=1 )"
 printf '%s' "$OUT1" | grep -q '<edit-check sym="helper"' && printf '%s' "$OUT1" | grep -q 'callers="1"' \
     && srows "$OUT1" | grep -q 'in="useit"' && printf '%s' "$OUT1" | grep -qF '<s l="2" in="useit"><![CDATA[int useit( int a ) { return helper( a ); }]]></s>' \
-    && ! printf '%s' "$OUT1" | grep -q 'rows_next=' \
+    && ! roothas "$OUT1" 'rows_next=' \
     && ok "clean tree: 1-hop caller useit() listed as its call site (line 2, call line), not flagged incompatible" \
     || { no "clean tree: caller listing wrong"; printf '%s\n' "$OUT1"; }
-if srows "$OUT1C" | grep -q 'in="useit"' && ! printf '%s' "$OUT1C" | grep -q 'rows_next='; then
+if srows "$OUT1C" | grep -q 'in="useit"' && ! roothas "$OUT1C" 'rows_next='; then
     ok "(1c) default (compact): the same site listed — the legend dial never moves the payload"
 else
     no "(1c) default (compact): the one caller row was folded"; printf '%s\n' "$OUT1C"
 fi
-if rows "$OUT1L" | grep -q 'n="useit"' && printf '%s' "$OUT1L" | grep -q 'callers="1"' && ! printf '%s' "$OUT1L" | grep -q 'rows_next='; then
+if rows "$OUT1L" | grep -q 'n="useit"' && printf '%s' "$OUT1L" | grep -q 'callers="1"' && ! roothas "$OUT1L" 'rows_next='; then
     ok "(1d) an explicit --limit is the full document: it lists the 1-hop caller useit()"
 else
     no "(1d) the --limit call does not list useit()"; printf '%s\n' "$OUT1L"
@@ -75,7 +76,7 @@ fi
 # (1f) the negative: a symbol with NO caller has no row to leave out, so it is the full document — no rows_next=, the
 # full legend's fold sentence — in every posture.
 OUT1Z="$( ec useit )"
-if printf '%s' "$OUT1Z" | grep -q 'status="unchanged" defs="1" callers="0"' && ! printf '%s' "$OUT1Z" | grep -q 'rows_next=' \
+if printf '%s' "$OUT1Z" | grep -q 'status="unchanged" defs="1" callers="0"' && ! roothas "$OUT1Z" 'rows_next=' \
    && printf '%s' "$OUT1Z" | grep -q 'defs_was=/defs_now='; then
     ok "(1f) a caller-less unchanged contract is the full document (no rows_next=)"
 else
@@ -106,13 +107,13 @@ fec(){ _s="$1"; shift; ( cd "$FOLD" && "$BIN" . --edit-check="$_s" --no-cache "$
 fold_verdict(){   # LABEL OUT CALLERS — PAGE1-SITES: the verdict with every caller's site: callers= counted, CALLERS <s> rows, no <c> row, no rows_next=
     if printf '%s' "$2" | grep -q "status=\"unchanged\" defs=\"1\" callers=\"$3\"" && [ -z "$( rows "$2" )" ] \
        && [ "$( srows "$2" | wc -l | tr -d ' ' )" = "$3" ] && printf '%s' "$2" | grep -q "sites=\"$3\"" \
-       && ! printf '%s' "$2" | grep -q 'rows_next=' && ! printf '%s' "$2" | grep -q 'callers_shown='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
+       && ! roothas "$2" 'rows_next=' && ! roothas "$2" 'callers_shown='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
 }
 fold_sites(){     # LABEL OUT IN — the sites answer: the caller IN listed as a site, no rows_next=
-    if srows "$2" | grep -qF "in=\"$3\"" && ! printf '%s' "$2" | grep -q 'rows_next='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
+    if srows "$2" | grep -qF "in=\"$3\"" && ! roothas "$2" 'rows_next='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
 }
 fold_rows(){      # LABEL OUT ROW — the full document: the named row listed, no rows_next=
-    if rows "$2" | grep -qF "$3" && ! printf '%s' "$2" | grep -q 'rows_next='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
+    if rows "$2" | grep -qF "$3" && ! roothas "$2" 'rows_next='; then ok "$1"; else no "$1"; printf '%s\n' "$2"; fi
 }
 F_TS="$( fec blend --legend=full )"; F_TSC="$( fec blend )"; F_C="$( fec compute )"
 fold_verdict "(1v-a) clean tree, 16 callers, --legend=full: the unchanged verdict with all 16 sites" "$F_TS" 16
@@ -231,7 +232,7 @@ while [ -n "$NEXT" ] && [ "$PAGES" -lt 40 ]; do
     [ -n "$NEXT" ] && CHAIN="$( pec $NEXT )"
 done
 GOT="$( printf '%s' "$ALL_IN" | grep -c . )"; UNIQ="$( printf '%s' "$ALL_IN" | grep . | sort -u | wc -l | tr -d ' ' )"
-USES="$( cd "$PAGEP" && "$BIN" . --uses=target --no-cache 2>/dev/null | grep -c '<u role="call"' )"
+USES="$( cd "$PAGEP" && "$BIN" . --uses=target --no-cache 2>/dev/null | grep -o '<u role="call"' | wc -l | tr -d ' ' )"
 if [ "$GOT" -eq 0 ] || [ "$PAGES" -lt 2 ]; then
     no "(1v-p) premise: the chain saw $GOT sites over $PAGES pages (want > 0 sites and a cut page 1)"
 elif [ "$GOT" = 90 ] && [ "$UNIQ" = 90 ] && [ "$USES" = 90 ]; then

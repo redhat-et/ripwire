@@ -1676,7 +1676,8 @@ inline bool editCheckVerdictOnlyTaken( const EditCheckVerdictFacts& f ) noexcept
 {
     // callers > 0: with no caller there is no row to leave out, so the full document is owed (its payload is the same line)
     const bool cleanContract = f.status == "unchanged" && f.incompatible == 0 && f.defs == 1 && !f.defsUnmeasured && f.callers > 0;
-    const bool nothingBeside = f.unprovenDefs == 0 && f.declinedCalls == 0 && f.arityUnknown == 0 && f.staleDecls == 0 && !f.defaultsFromDecl
+    // PAGE1-SITES: declined calls ride the sites answer as its own declined_calls= (they are no caller row to leave out)
+    const bool nothingBeside = f.unprovenDefs == 0 && f.arityUnknown == 0 && f.staleDecls == 0 && !f.defaultsFromDecl
                             && !f.notesDegraded && f.noNotes;
     const bool onTheList     = f.page.offset >= 0 && std::size_t( f.page.offset ) < f.callers;   // a page past the end is the full document's
     return f.page.verdictOnly && !f.preview && f.page.limit == 0 && onTheList && cleanContract && nothingBeside;
@@ -1779,10 +1780,10 @@ struct EditCheckSitesIn
     std::string_view        relPath;
     VrRender                rr;
     std::span<const NodeId> callers;
+    std::span<const NodeId> defs;   // the overload set callers= counts (one definition on this posture)
 };
 
-inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, const EditCheckSitesIn& in, CallSiteCalleeTest& callee,
-                                             std::optional<std::string>& stampRead )
+inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, const EditCheckSitesIn& in, std::optional<std::string>& stampRead )
 {
     if( !editCheckVerdictOnlyTaken( f ) )
     {
@@ -1805,14 +1806,8 @@ inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, con
         return {};
     }
     const std::size_t begin = std::size_t( f.page.offset );
-    std::vector<char> onPage( in.ing.symbols.size(), 0 );
-    for( std::size_t i = begin; i < in.callers.size(); ++i )
-    {
-        onPage[ in.callers[ i ] ] = 1;
-    }
-    std::vector<CallSiteAt> sites;
-    forEachCallSite( in.ing, callee, onPage, in.g.keptForwards, [ & ]( const Reference& r ) { sites.push_back( CallSiteAt{ r.fromSymbol, r.fileId, r.line } ); } );
-    rw::sortutil::sortUnique( sites );
+    // the CALLSITE-AT pass the callers verb's sites_at= reads (the --uses call-site filter), over the callers not yet listed
+    const std::vector<CallSiteAt> sites = callSitesAt( in.ing, in.defs, in.callers.subspan( begin ), in.g );
     const EditCheckSitePage page = editCheckSitePage( in.ing, in.callers, begin, sites, in.rr );
     const bool              whole = begin == 0 && page.end == in.callers.size();
 
@@ -1836,10 +1831,12 @@ inline std::string editCheckVerdictOnlyText( const EditCheckVerdictFacts& f, con
                       "callers_from= the 1-based first one on a later page, the <more> line says in words how many are left, and rows_next= "
                       "is the call that lists the next callers the same way. next= is the test gate on the definition's file. est_tokens= "
                       "prices THIS document, through the tool's ONE emitted-bytes estimator. ";
+    out += declinedCallsLegendWithGates( f.declinedCalls > 0, in.g.gateDeclinedCalls > 0, in.g.stdMemberDeclinedCalls > 0 );   // exactly when the root carries declined_calls=
     out += graphCountDisclosure( rw::graphGaugeClauses( in.g ) );
     out += "-->";
     out += "<edit-check sym=\"" + ex( in.fsym.name ) + "\" t=\"" + symTag( in.fsym.kind ) + "\" p=\"" + ex( in.relPath ) + ":"
          + std::to_string( in.fsym.line ) + "\" status=\"unchanged\" defs=\"1\" callers=\"" + std::to_string( f.callers ) + "\" incompatible=\"0\"";
+    out += declinedCallsAttrXml( f.declinedCalls );   // beside callers=, as on the full document; absent at zero
     out += " at=\"" + atStamp + "\"";   // gitstamp::atAttr's own spelling, from the one stamp read above
     out += graphCountFloorAttrXml( in.g );   // M15: gauge + marker, as on the full document
     if( in.rr.singleRoot )
@@ -1947,8 +1944,8 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     // strings built in this call), so a second read could only repeat the first, three git children later.
     std::optional<std::string> stampRead;
     const std::string verdictLine = editCheckVerdictOnlyText( verdictFacts,
-                                                              EditCheckSitesIn{ ing, g, root, fsym, ecPathRel( fsym.fileId ), VrRender{ ecSingleRoot, ecRootPrefix }, callerIds },
-                                                              callee, stampRead );
+                                                              EditCheckSitesIn{ ing, g, root, fsym, ecPathRel( fsym.fileId ), VrRender{ ecSingleRoot, ecRootPrefix }, callerIds, overloadNodes },
+                                                              stampRead );
     if( !verdictLine.empty() )
     {
         return verdictLine;   // PAGE1-SITES: the sites answer carries every row the full document would, plus the call lines

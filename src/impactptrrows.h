@@ -70,6 +70,14 @@ namespace rw::impactptr
 // flags. Until this, a cut page's next= named the safe-delete read, a different verb, while its rows went on in rows_next=/all_next=
 // (PAGE1-AUDIT §1.3: "the agent pastes next= and gets a different verb"). Chained from page to page, these calls walk the whole
 // reach. "" when this page holds the last row (`nextOffset` >= `total`): the root's next= then keeps its other follow-ups.
+// The full legend's clause for it, exactly when the window is cut past this page's rows (`cutPastPage`); the opener's "the safe-delete
+// read" stays true of every uncut answer, so the pinned uncut legends do not move.
+inline constexpr std::string_view kRowsContinueLegend = "next= on a cut window: the offset= call for the next page of these rows. ";
+[[nodiscard]] inline std::string_view rowsContinueLegend( bool cutPastPage ) noexcept
+{
+    return cutPastPage ? kRowsContinueLegend : std::string_view();
+}
+
 [[nodiscard]] inline std::string rowsContinue( std::string_view selector, std::size_t nextOffset, std::size_t total, int pageLimit,
                                                std::string_view scopeFlags = {} )
 {

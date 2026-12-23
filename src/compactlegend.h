@@ -1047,8 +1047,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // idea #11: present-only — rides only the verdict-only (unchanged, nothing flagged) answer, which prints no c rows
     // PAGE1-SITES (2026-12-23): the verdict answer lists the callers' call sites; rows_next= is the call listing the next callers
     { "rows_next", "rows_next=: the call listing the next callers' sites", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },
-    { "sites", "sites=N: call sites on this page, <f p=><s l= in=>call line</s></f>: l= its line, in= the calling function, the call line trimmed "
-               "to 160 bytes; a c row here is a caller whose call line was not recorded", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "sites", "sites=N: <f p=><s l= in=>call line</s> rows: one call site each (line, calling function, the line cut at 160 B); a c row: no call line recorded", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     { "callers_shown", "callers_shown=K: callers this page lists (whole callers, file order, sites within 6000 bytes) when not all; <more> says "
                        "how many remain", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     { "callers_from", "callers_from=N: the 1-based first caller on this page", true, "edit-check", MapHeaderRead::No, {}, "edit-check" },

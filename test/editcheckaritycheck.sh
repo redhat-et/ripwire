@@ -657,7 +657,8 @@ seenrows(){
     local label="$1" dir="$2" sel="$3" want="$4" out w
     out="$( ec "$BIN" "$dir" "$sel" )"
     for w in ${want//,/ }; do
-        if printf '%s' "$out" | grep -q "<c n=\"$w\""; then ok "$label: $w is a row (the call was read)"; else no "$label: $w is no row of $sel — the arm would pass blind"; fi
+        # PAGE1-SITES: a clean tree lists the caller as its call site, <s l= in=>; a dirty one as <c n=>
+        if printf '%s' "$out" | grep -qE "<c n=\"$w\"|<s l=\"[0-9]+\" in=\"$w\""; then ok "$label: $w is a row (the call was read)"; else no "$label: $w is no row of $sel — the arm would pass blind"; fi
     done
 }
 # fp is CodeRabbit's own spelling; its `T (` head reads as an ALL-CAPS macro entry (isMacroEntry), so it stays arity_unknown=
