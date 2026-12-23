@@ -1792,7 +1792,7 @@ inline constexpr std::string_view kEditCheckSitesLegend =
     "root= is the crawl root every p= is relative to (single-root runs only). defs= is the one definition compared. callers= "
     "counts its 1-hop callers. Because none is flagged AND the tree is at HEAD (at= carries no +dirty and no tracked path "
     "is marked skip-worktree or assume-unchanged), the answer lists their CALL SITES, the lines an edit to SYM must stay "
-    "compatible with: <f p=> a file, <s l= in=> one call site in it (l= its line, in= the calling function, the text the "
+    "compatible with (call sites worth OPENING, not a verdict): <f p=> a file, <s l= in=> one call site in it (l= its line, in= the calling function, the text the "
     "call line trimmed to 160 bytes; two calls on one line are one site); a <c n= p=> row is a caller whose call line was "
     "not recorded (p= where it is defined). sites= counts the s rows on this page. Callers are listed whole, in file order, "
     "while their sites fit 6000 bytes; callers_shown= is how many this page lists when that is not every caller, "
