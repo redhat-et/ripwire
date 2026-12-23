@@ -1,0 +1,7 @@
+### Added — a split call's arms say how good the guess was: `conf=` beside `prov="split"` (#672)
+
+Every arm of a call the resolver split between same-named definitions now carries `conf=`, the resolver's mean confidence in that edge over the sites that drew it: tier × deboosts / arms (1.0 same file, 0.5 same directory, 0.2 global; ×0.1 for a name with 16 or more definitions). It is the number the edge weight already reads, before √nref and the cap at 8, printed to two significant digits and never as an exponent (`0.5`, `0.17`, `0.0029`). A two-way pick between overloads in the caller's own file now reads `conf="0.5"`; a seventeen-way pick over a common name reads `conf="0.0029"`. Before, both printed the same `prov="split"`.
+
+It rides on the map's `<c>` rows, on `--callees`, `--callers` and `--safe-delete` rows, on `--for`'s `<calls>` rows, and on their JSON twins (`"conf":0.5`), only beside `prov="split"`. A merged `x=N` row carries the lowest of its edges. An edge drawn by both a unique site and a split site reports the blended mean, the one its weight uses. A row with no split, and a corpus with none, keeps its bytes: `test/golden.xml` is unchanged. Path hops (`--path`, the hop bodies), `--for`'s file-symbol rows, the columnar `<split>` column and the HTML export still print `prov="split"` without it.
+
+It is not a probability. It orders splits against each other, so the one the resolver was nearly sure about can be read last. Gate: `test/splitconfcheck.sh`.

@@ -3127,7 +3127,7 @@ inline std::uint32_t counterAt( const std::vector<std::uint32_t>* v, NodeId id )
 }
 
 // The <c> row's prov= (or via="impl"), via=, x= and anchor="missing" tail. One writer so the row loop stays a scan.
-inline void writeMapCalleeAttrs( XmlWriter& w, std::uint8_t prov, bool link, bool nameOnly, std::size_t repeats, bool miss )
+inline void writeMapCalleeAttrs( XmlWriter& w, std::uint8_t prov, bool link, bool nameOnly, std::size_t repeats, bool miss, std::string_view conf = {} )
 {
     if( prov != 0 )
     {
@@ -3135,6 +3135,11 @@ inline void writeMapCalleeAttrs( XmlWriter& w, std::uint8_t prov, bool link, boo
         w.write( provAttrName( prov ) );   // lane L6: via="impl" (the one implementor in the tree), prov= otherwise
         w.write( "=\"" );
         w.write( provLabel( prov ) );
+    }
+    if( !conf.empty() )   // #672: a split arm's mean confidence, right after prov="split"
+    {
+        w.write( "\" conf=\"" );
+        w.write( conf );
     }
     if( link )
     {
@@ -3174,14 +3179,30 @@ inline void writeMapCalleeJsonKind( XmlWriter& w, std::uint8_t stored )
     }
 }
 
+// #672: the conf= text of a map <c> row: edge e's mean, or on a merged via="name" row (`merged` non-empty) the lowest of its
+// edges'. Empty on a graph that kept no means.
+inline std::string mapRowSplitConf( const std::vector<float>* outConf, std::uint32_t e, std::span<const std::uint32_t> merged )
+{
+    if( outConf == nullptr || e >= outConf->size() )
+    {
+        return {};
+    }
+    float lowest = ( *outConf )[ e ];
+    for( const std::uint32_t m : merged )
+    {
+        lowest = m < outConf->size() ? std::min( lowest, ( *outConf )[ m ] ) : lowest;
+    }
+    return splitConfText( lowest );
+}
+
 // FE-B: one map <s>'s <c> rows over out-edges [from, to). A via="name" row (matched by name alone) that the symbol would
 // print several times byte for byte — N same-named by-name candidates, one row each, carrying only n=/prov=/via= — is
 // written ONCE, at its first edge, with x="N": the count, and --callees on the <s> lists each candidate with its file
 // (graphlegend.h kMapViaNameLegend / compactlegend.h's x row). Every other row, prov="split" arms included, is written as
 // before. `scratch` is reused across symbols.
 inline void writeMapCalleeRows( XmlWriter& w, const IngestResult& ing, std::uint32_t from, std::uint32_t to, const std::vector<NodeId>& outTargets,
-                                const std::vector<std::uint8_t>* outProv, const std::vector<std::uint8_t>* outNameOnly, std::vector<char>& esc,
-                                std::vector<std::uint32_t>& scratch )
+                                const std::vector<std::uint8_t>* outProv, const std::vector<float>* outConf, const std::vector<std::uint8_t>* outNameOnly,
+                                std::vector<char>& esc, std::vector<std::uint32_t>& scratch )
 {
     const auto provOf    = [ & ]( std::uint32_t e ) -> std::uint8_t { return ( outProv && e < outProv->size() ) ? ( *outProv )[ e ] : 0; };
     const auto stored    = [ & ]( std::uint32_t e ) -> std::uint8_t { return outNameOnly && e < outNameOnly->size() ? ( *outNameOnly )[ e ] : 0; };
@@ -3206,9 +3227,10 @@ inline void writeMapCalleeRows( XmlWriter& w, const IngestResult& ing, std::uint
     for( std::uint32_t e = from; e < to; ++e )
     {
         std::size_t repeats = 1;
+        auto        group   = std::pair( scratch.end(), scratch.end() );   // a via="name" row's merged edges (#672: conf= reads them)
         if( nameOnly( e ) )
         {
-            const auto group = rw::sortutil::equalRange( scratch.begin(), scratch.end(), e, rowLess );
+            group = rw::sortutil::equalRange( scratch.begin(), scratch.end(), e, rowLess );
             ASSUME( group.first != group.second, "every via=\"name\" edge of [from, to) was collected into scratch" );
             if( *group.first != e )
             {
@@ -3224,7 +3246,8 @@ inline void writeMapCalleeRows( XmlWriter& w, const IngestResult& ing, std::uint
         // uniquely resolved (the common case → zero token cost). outProv parallels outTargets exactly. C1, and this is the
         // whole point of the marker: `amb="K"` on the enclosing <s> says K of this symbol's CALLS were guesses and cannot
         // say WHICH edges; prov="split" names the arms, and the suspect set becomes the guessed edges and nothing else.
-        writeMapCalleeAttrs( w, provOf( e ), link( e ), nameOnly( e ), repeats, ( stored( e ) & 0x80 ) != 0 );
+        const std::string conf = provOf( e ) == kProvSplit ? mapRowSplitConf( outConf, e, { group.first, group.second } ) : std::string();
+        writeMapCalleeAttrs( w, provOf( e ), link( e ), nameOnly( e ), repeats, ( stored( e ) & 0x80 ) != 0, conf );
         w.write( "\"/>" );
     }
 }
@@ -3318,7 +3341,7 @@ inline bool mapInventoryWanted( const IngestResult& ing, const MapAnnotations& a
 // point 3: `run` in the slice's fixture) ride the same row through the ranked writer, so the entry reads
 // "Tool — main — run", never a dead-end main. Writes nothing for any other entry.
 inline void writeEntryMainCalleeRows( XmlWriter& w, const IngestResult& ing, NodeId entryId, const std::vector<std::uint32_t>& outOff,
-                                      const std::vector<NodeId>& outTargets, const std::vector<std::uint8_t>* outProv,
+                                      const std::vector<NodeId>& outTargets, const std::vector<std::uint8_t>* outProv, const std::vector<float>* outConf,
                                       const std::vector<std::uint8_t>* outNameOnly, std::vector<char>& esc, std::vector<std::uint32_t>& scratch )
 {
     const NodeId mainId = inventoryAttrTypeMainCallee( ing, entryId );
@@ -3327,7 +3350,7 @@ inline void writeEntryMainCalleeRows( XmlWriter& w, const IngestResult& ing, Nod
         return;
     }
     w.write( "<c n=\"" );  w.write( escapeXml( ing.symbols[ mainId ].name, esc ) );  w.write( "\"/>" );
-    writeMapCalleeRows( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outNameOnly, esc, scratch );
+    writeMapCalleeRows( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outConf, outNameOnly, esc, scratch );
 }
 
 // The XML <inv> element: `<inv listed= unlisted=><entry p= n=><c …/></entry>…<ls p= n= f=/>…</inv>`. Entry callees go
@@ -3335,7 +3358,7 @@ inline void writeEntryMainCalleeRows( XmlWriter& w, const IngestResult& ing, Nod
 template <class PathRel>
 inline void writeMapInventoryXml( XmlWriter& w, const IngestResult& ing, const MapInventory& inv, const PathRel& pathRel,
                                   const std::vector<std::uint32_t>& outOff, const std::vector<NodeId>& outTargets,
-                                  const std::vector<std::uint8_t>* outProv, const std::vector<std::uint8_t>* outNameOnly,
+                                  const std::vector<std::uint8_t>* outProv, const std::vector<float>* outConf, const std::vector<std::uint8_t>* outNameOnly,
                                   std::vector<char>& esc, std::vector<std::uint32_t>& scratch )
 {
     EXPECTS( inv.active, "the caller emits the tier only when it has a cut to inventory" );
@@ -3362,8 +3385,8 @@ inline void writeMapInventoryXml( XmlWriter& w, const IngestResult& ing, const M
         const Symbol& s = ing.symbols[ id ];
         w.write( "<entry p=\"" );  w.write( escapeXml( pathRel( s.fileId ), esc ) );
         w.write( "\" n=\"" );      w.write( escapeXml( s.name, esc ) );  w.write( "\">" );
-        writeMapCalleeRows( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outNameOnly, esc, scratch );
-        writeEntryMainCalleeRows( w, ing, id, outOff, outTargets, outProv, outNameOnly, esc, scratch );
+        writeMapCalleeRows( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outConf, outNameOnly, esc, scratch );
+        writeEntryMainCalleeRows( w, ing, id, outOff, outTargets, outProv, outConf, outNameOnly, esc, scratch );
         w.write( "</entry>" );
     }
     for( const MapInventoryDir& d : inv.dirs )
@@ -3700,6 +3723,7 @@ struct MapRowSources
     const std::vector<std::uint32_t>& outOff;
     const std::vector<NodeId>&        outTargets;
     const std::vector<std::uint8_t>*  outProv;
+    const std::vector<float>*         outConf;     // #672: Graph::outConf, conf= beside prov="split"; nullptr ⇒ none
     const std::vector<std::uint8_t>*  outNameOnly;
     const std::vector<std::uint32_t>* ambOut;
     const std::vector<std::uint32_t>* locPinOut;
@@ -3725,11 +3749,19 @@ struct MapRowSources
 // byte-identical to the pre-overlay output (no golden churn); prov="scip" marks a SCIP-pinned precise edge.
 // §A8.7: shown= (in the stats comment) counts overload-MERGED rows individually — rows + Σ(overloads-1) == shown — and
 // overloads= (overloadsAttr()) is defined here, the one clause that closes that arithmetic for a reader who has only the map.
-inline std::string mapOpeningLegend( bool withProv )
+// #672: the conf= reading rides inside the prov= clause, and only on a graph that kept a split arm's mean (Graph::outConf).
+inline constexpr std::string_view kMapConfLegendToken =
+    " conf=split-arm's-mean-site-confidence(tier*deboosts/arms;an-x=-row:the-lowest;compare-splits,NOT-a-probability)";
+inline std::string mapOpeningLegend( bool withProv, bool withConf = false )
 {
-    return withProv
-        ? "<!-- ripwire v1 t=fn|method|cls|struct|iface|var|sec|macro(#define;degraded:body-is-replacement-text,edges-cross-expansion) p=path layer=arch-layer(opt) n=name sc=enclosing-scope(absent-if-unscoped;the-full-id-is-p::sc::n-with-p=-from-the-enclosing-f,and-expand/callers/impact/uses-accept-it) k=rank c=call amb=ambiguous-calls(read-source) lpin=calls-pinned-by-locality-prior-alone(a-disclosed-guess;read-source;absent-if-0) overloads=N-same-name-defs-merged-into-this-row(absent-if-1;shown=counts-them-individually,so-rows+sum(overloads-1)=shown) prov=per-EDGE-confidence(orthogonal-to-k):scip(index-pinned;precise)|binding(cross-lang-FFI)|import(ES-named-import;module+export-named)|split(one-arm-of-a-k-way-pick;read-source;these-are-the-edges-amb=-counts)|final-segment(last-name-match;namespace-unchecked)(absent=uniquely-resolved-name-based) hdr:unresolved=calls-with-no-edge-and-no-proof-of-an-outside-target(every-same-named-def-lang-incompatible-or-out-of-the-language-lookup) (edges heuristic) hdr:locality_pinned=sum-of-lpin(absent-if-0) hdr:external=calls-refused-as-bound-outside-the-tree-ON-PROOF(builtin/global/predeclared/C-library-name-without-in-repo-evidence,outside-import/use,super-past-the-tree;no-edge;absent-if-0) r:est_tokens=hdr-copy(none-if-stable) -->"
+    std::string legend = withProv
+        ? "<!-- ripwire v1 t=fn|method|cls|struct|iface|var|sec|macro(#define;degraded:body-is-replacement-text,edges-cross-expansion) p=path layer=arch-layer(opt) n=name sc=enclosing-scope(absent-if-unscoped;the-full-id-is-p::sc::n-with-p=-from-the-enclosing-f,and-expand/callers/impact/uses-accept-it) k=rank c=call amb=ambiguous-calls(read-source) lpin=calls-pinned-by-locality-prior-alone(a-disclosed-guess;read-source;absent-if-0) overloads=N-same-name-defs-merged-into-this-row(absent-if-1;shown=counts-them-individually,so-rows+sum(overloads-1)=shown) prov=per-EDGE-confidence(orthogonal-to-k):scip(index-pinned;precise)|binding(cross-lang-FFI)|import(ES-named-import;module+export-named)|split(one-arm-of-a-k-way-pick;read-source;these-are-the-edges-amb=-counts)|final-segment(last-name-match;namespace-unchecked)(absent=uniquely-resolved-name-based)@CONF@ hdr:unresolved=calls-with-no-edge-and-no-proof-of-an-outside-target(every-same-named-def-lang-incompatible-or-out-of-the-language-lookup) (edges heuristic) hdr:locality_pinned=sum-of-lpin(absent-if-0) hdr:external=calls-refused-as-bound-outside-the-tree-ON-PROOF(builtin/global/predeclared/C-library-name-without-in-repo-evidence,outside-import/use,super-past-the-tree;no-edge;absent-if-0) r:est_tokens=hdr-copy(none-if-stable) -->"
         : "<!-- ripwire v1 t=fn|method|cls|struct|iface|var|sec|macro(#define;degraded:body-is-replacement-text,edges-cross-expansion) p=path layer=arch-layer(opt) n=name sc=enclosing-scope(absent-if-unscoped;the-full-id-is-p::sc::n-with-p=-from-the-enclosing-f,and-expand/callers/impact/uses-accept-it) k=rank c=call amb=ambiguous-calls(read-source) lpin=calls-pinned-by-locality-prior-alone(a-disclosed-guess;read-source;absent-if-0) overloads=N-same-name-defs-merged-into-this-row(absent-if-1;shown=counts-them-individually,so-rows+sum(overloads-1)=shown) hdr:unresolved=calls-with-no-edge-and-no-proof-of-an-outside-target(every-same-named-def-lang-incompatible-or-out-of-the-language-lookup) (edges heuristic) hdr:locality_pinned=sum-of-lpin(absent-if-0) hdr:external=calls-refused-as-bound-outside-the-tree-ON-PROOF(builtin/global/predeclared/C-library-name-without-in-repo-evidence,outside-import/use,super-past-the-tree;no-edge;absent-if-0) r:est_tokens=hdr-copy(none-if-stable) -->";
+    if( const std::size_t at = legend.find( "@CONF@" ); at != std::string::npos )
+    {
+        legend.replace( at, 6, withConf ? kMapConfLegendToken : std::string_view() );
+    }
+    return legend;
 }
 
 // MODULE-SCOPE OWNERS (issue #60): the t="modscope" kind's reading, ONLY when the corpus actually has one — a corpus with no
@@ -4411,7 +4443,7 @@ inline void writeMapSymbolRow( XmlWriter& w, const IngestResult& ing, const Over
         w.write( densityAttr( *src.density, s, id, /*json=*/false ) );   // Q7: dens= / dens_unread=, absent on an unmeasured row
     }
     w.write( ">" );
-    writeMapCalleeRows( w, ing, src.outOff[ id ], src.outOff[ id + 1 ], src.outTargets, src.outProv, src.outNameOnly, esc, scratch );
+    writeMapCalleeRows( w, ing, src.outOff[ id ], src.outOff[ id + 1 ], src.outTargets, src.outProv, src.outConf, src.outNameOnly, esc, scratch );
     w.write( "</s>" );
 }
 
@@ -4487,7 +4519,7 @@ inline void writeMapChildren( XmlWriter& w, const IngestResult& ing, const MapAn
     {
         if( groups.inventory.active )
         {
-            writeMapInventoryXml( w, ing, groups.inventory, pathRel, src.outOff, src.outTargets, src.outProv, src.outNameOnly, esc, scratch );
+            writeMapInventoryXml( w, ing, groups.inventory, pathRel, src.outOff, src.outTargets, src.outProv, src.outConf, src.outNameOnly, esc, scratch );
         }
     };
     const bool inventoryFirst = emitOrderTraits( plan.emitOrder ).importantLast;   // --stable's path order wins, as it does for the rows
@@ -4593,6 +4625,7 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
     const std::vector<std::uint32_t>& outOff        = g.outOff;
     const std::vector<NodeId>&        outTargets    = g.outTargets;
     const std::vector<std::uint8_t>*  outProv       = g.outProv.empty() ? nullptr : &g.outProv;
+    const std::vector<float>*         outConf       = g.outConf.empty() ? nullptr : &g.outConf;   // #672
     const std::vector<std::uint8_t>*  outNameOnly   = g.outNameOnly.empty() ? nullptr : &g.outNameOnly;
     const SparseLabels*               bind          = g.bindLabel.empty() ? nullptr : &g.bindLabel;
     const std::vector<std::uint32_t>* ambOut        = &g.ambOut;
@@ -4620,7 +4653,7 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
     std::vector<char> esc;
 
     // ── the legend, clause group by clause group, in the order the reader meets them ──────────────────────────────
-    std::string legend = mapOpeningLegend( outProv != nullptr );
+    std::string legend = mapOpeningLegend( outProv != nullptr, outConf != nullptr );   // #672: conf= rides with a split
     legend += moduleScopeLegend( ing );
     legend += keptImplEdgeLegend( outOff, outProv, plan.kept(), plan.groups.inventory.entries );
     legend += typeKindLegend( ing );
@@ -4672,7 +4705,7 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
     // measure, decide, then write (the order --recall's emitRecallBudgeted and the --for lens's pre-rendered sigs block
     // already impose on themselves).
     const DensityTable  density = metrics ? computeDensity( ing, plan.kept() ) : DensityTable{};   // only the printed rows' files are read
-    const MapRowSources rowSources{ .rank = rank, .outOff = outOff, .outTargets = outTargets, .outProv = outProv, .outNameOnly = outNameOnly,
+    const MapRowSources rowSources{ .rank = rank, .outOff = outOff, .outTargets = outTargets, .outProv = outProv, .outConf = outConf, .outNameOnly = outNameOnly,
                                     .ambOut = ambOut, .locPinOut = locPinOut, .bind = bind, .emitOrder = plan.emitOrder, .metrics = metrics,
                                     .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks,
                                     .density = &density };
@@ -7946,6 +7979,7 @@ struct CalleeCallsSink
     // nullptr / empty ⇒ no row is marked. `splitLegendCharged`: as viaLegendCharged, for its comment (kForSplitClause).
     const std::vector<std::uint8_t>* prov       = nullptr;
     bool*                            splitLegendCharged = nullptr;
+    const std::vector<float>*        conf = nullptr;   // #672: Graph::outConf — conf= beside a row's prov="split". nullptr ⇒ none
     const std::vector<std::uint8_t>* link = nullptr;   // Graph::outLink: via="link" on a callee row. nullptr ⇒ none
     const std::vector<std::uint8_t>* anchor = nullptr;   // Graph::outAnchorMiss: anchor="missing" on that row. nullptr ⇒ none
     // BAND CF: the root prefix a names-only row's p= is made relative to (the <h> row's own pathRel rule); nullptr ⇒ the
@@ -8110,6 +8144,7 @@ struct MergedCalleeNameRow
     std::vector<std::uint32_t> lines;   // every definition line of that name IN THAT FILE; joined ascending at append time
     bool                       via = false;   // FE-B: these edges are name-only — merged only with rows of the same bit
     bool                       split = false;   // attrib-multidef Q1: these edges are split arms — likewise
+    std::string                conf;            // #672: the split arms' ` conf="X"` — merged only with rows that print the same
     bool                       link = false;    // a markdown link — merged only with other link rows of the same name
     bool                       miss = false;    // that link named no heading — merged only with other miss rows of the same name
 };
@@ -8120,7 +8155,8 @@ struct CalleeRowMarks
     bool split = false;
     bool link  = false;
     bool miss  = false;
-    std::string_view path;   // BAND CF: the callee's file when it is not its <h> row's own (calleeRowPath); empty ⇒ the row prints no p=
+    std::string_view path;
+    std::string_view conf;   // #672: the row's ` conf="X"` (empty off a split arm, or on a graph that kept no means)   // BAND CF: the callee's file when it is not its <h> row's own (calleeRowPath); empty ⇒ the row prints no p=
 };
 // The path a names-only row prints for the callee `cs` of the symbol `owner`: empty when both are in one file (the row then
 // reads as "in the <h> row's file"), else the callee's own indexed file, root-relative under the caller's root= as the <h>
@@ -8146,7 +8182,7 @@ inline void collectCalleeNameRow( std::vector<MergedCalleeNameRow>& rows, const 
     bool merged = false;
     for( MergedCalleeNameRow& r : rows )
     {
-        if( r.name == cs.name && r.fileId == cs.fileId && r.via == via && r.split == split && r.link == link && r.miss == miss )
+        if( r.name == cs.name && r.fileId == cs.fileId && r.via == via && r.split == split && r.conf == mark.conf && r.link == link && r.miss == miss )
         {
             r.lines.push_back( cs.line );  merged = true;
             break;
@@ -8154,12 +8190,14 @@ inline void collectCalleeNameRow( std::vector<MergedCalleeNameRow>& rows, const 
     }
     if( !merged )
     {
-        rows.push_back( MergedCalleeNameRow { cs.name, cs.fileId, mark.path, { cs.line }, via, split, link, miss } );
+        rows.push_back( MergedCalleeNameRow { cs.name, cs.fileId, mark.path, { cs.line }, via, split, std::string( mark.conf ), link, miss } );
     }
     // the comma and the digits a merge appends, or the whole row it opens (FE-B: plus its 11-byte via="name"; Q1: its 13-byte
-    // prov="split"; a link row's via="link" is the same 11 bytes; BAND CF: plus ` p=""` and the path, on a row that prints one)
+    // prov="split" and #672's conf= beside it; a link row's via="link" is the same 11 bytes; BAND CF: plus ` p=""` and the path,
+    // on a row that prints one)
     const std::size_t pathBytes = mark.path.empty() ? 0u : mark.path.size() + 5u;
-    used += merged ? std::strlen( lb ) + 1 : cs.name.size() + 16 + pathBytes + ( ( via || link ) ? 11u : 0u ) + ( split ? 13u : 0u ) + ( miss ? 17u : 0u );
+    used += merged ? std::strlen( lb ) + 1
+                   : cs.name.size() + 16 + pathBytes + ( ( via || link ) ? 11u : 0u ) + ( split ? 13u + mark.conf.size() : 0u ) + ( miss ? 17u : 0u );
     if( sink.recorded )
     {
         sink.recorded->push_back( EmittedBodyCall { cs.name, cs.line, std::string() } );   // §H5: no sig to record
@@ -8202,6 +8240,7 @@ inline void appendMergedCalleeNameRows( std::string& callsBody, std::vector<Merg
         callsBody += viaEdgeAttr( r.via, r.link );
         callsBody += anchorMissAttr( r.miss );
         callsBody += r.split ? " prov=\"split\"" : "";   // attrib-multidef Q1
+        callsBody += r.split ? r.conf : std::string();   // #672
         callsBody += "/>";
     }
 }
@@ -8230,6 +8269,7 @@ struct CalleeEdgeBytes
     bool*                            splitLegendCharged = nullptr;
     const std::vector<std::uint8_t>* link               = nullptr;
     const std::vector<std::uint8_t>* anchor             = nullptr;
+    const std::vector<float>*        conf               = nullptr;   // #672: Graph::outConf, conf= beside prov="split"
     CalleeEdgeBytes( const std::vector<std::uint8_t>& nameOnlyBytes, const std::vector<std::uint8_t>* provBytes = nullptr,   // NOLINT: implicit
                      bool* charged = nullptr ) noexcept
         : nameOnly( nameOnlyBytes ), prov( provBytes ), splitLegendCharged( charged ) {}
@@ -8237,6 +8277,12 @@ struct CalleeEdgeBytes
 inline CalleeEdgeBytes withAnchorEdge( CalleeEdgeBytes edges, const std::vector<std::uint8_t>* anchor ) noexcept
 {
     edges.anchor = anchor;
+    return edges;
+}
+// #672: …and the split arms' means, so a row that prints prov="split" prints conf= beside it
+inline CalleeEdgeBytes withSplitConf( CalleeEdgeBytes edges, const std::vector<float>* conf ) noexcept
+{
+    edges.conf = conf;
     return edges;
 }
 // …and which of their readings the caller's own first-screen legend already carries (FE-B's via="name", Q1's prov="split"), so
@@ -8253,6 +8299,12 @@ inline CalleeCallsSink withSplitArms( CalleeCallsSink sink, const std::vector<st
 {
     sink.prov               = prov;
     sink.splitLegendCharged = splitLegendCharged;
+    return sink;
+}
+// #672: …and the arms' means, so a split row prints conf= beside prov="split"
+inline CalleeCallsSink withSplitConf( CalleeCallsSink sink, const std::vector<float>* conf ) noexcept
+{
+    sink.conf = conf;
     return sink;
 }
 inline CalleeCallsSink withLinkBits( CalleeCallsSink sink, const std::vector<std::uint8_t>* link,
@@ -8277,8 +8329,8 @@ inline std::string calleeRowRootPrefix( std::string_view rootArg )
 
 // attrib-multidef Q1: is the <calls> row id → cid a split arm (and not by name alone: that row says via="name")? The first
 // such row of an answer charges the comment that defines it to `used`, before the row, when the head did not define it.
-inline std::string_view calleeRowSplitAttr( const std::vector<std::uint32_t>& outOff, const std::vector<NodeId>& outTargets, NodeId id, NodeId cid,
-                                            bool via, std::size_t& used, const CalleeCallsSink& sink )
+inline std::string calleeRowSplitAttr( const std::vector<std::uint32_t>& outOff, const std::vector<NodeId>& outTargets, NodeId id, NodeId cid,
+                                      bool via, std::size_t& used, const CalleeCallsSink& sink )
 {
     if( via || sink.prov == nullptr || sink.prov->empty() || std::size_t( id ) + 1 >= outOff.size() )
     {
@@ -8287,13 +8339,14 @@ inline std::string_view calleeRowSplitAttr( const std::vector<std::uint32_t>& ou
     const auto b  = outTargets.begin() + outOff[ id ];
     const auto e  = outTargets.begin() + outOff[ std::size_t( id ) + 1 ];
     const auto it = rw::sortutil::lowerBound( b, e, cid );   // ascending within a source (buildGraph sorts by (from, to))
-    const bool split = it != e && *it == cid && ( *sink.prov )[ std::size_t( it - outTargets.begin() ) ] == 3u;
+    const std::size_t edge  = std::size_t( it - outTargets.begin() );
+    const bool        split = it != e && *it == cid && ( *sink.prov )[ edge ] == 3u;
     if( split && sink.splitLegendCharged != nullptr && !*sink.splitLegendCharged )
     {
         used += splitArmCallsLegendComment().size();
         *sink.splitLegendCharged = true;
     }
-    return split ? std::string_view( " prov=\"split\"" ) : std::string_view();
+    return split ? " prov=\"split\"" + edgeSplitConfAttrXml( sink.prov, sink.conf, edge ) : std::string();   // #672: conf= rides beside it
 }
 
 // Is the <calls> row id → cid a markdown link whose slug names no heading? Read by the names-only path BEFORE it collects the row, so
@@ -8353,10 +8406,12 @@ inline bool appendOneCalleeCall( std::string& callsBody, std::vector<MergedCalle
     applyCalleeAnchorMiss( sink, outOff, outTargets, id, cid, anchorLegendCharged, used, nullptr );
     const bool nameRow = !linkRow && calleeRowVia( outOff, outTargets, id, cid, used, sink );
     const std::string_view viaAttr = viaEdgeAttr( nameRow, linkRow );
-    const std::string_view splitAttr = calleeRowSplitAttr( outOff, outTargets, id, cid, !viaAttr.empty(), used, sink );
+    const std::string splitAttr = calleeRowSplitAttr( outOff, outTargets, id, cid, !viaAttr.empty(), used, sink );
     if( sink.namesOnly )
     {
-        collectCalleeNameRow( nameRows, cs, used, sink, CalleeRowMarks{ nameRow, !splitAttr.empty(), linkRow, missRow, calleeRowPath( ing, sink, ing.symbols[ id ], cs ) } );
+        const std::string_view confAttr = std::string_view( splitAttr ).substr( std::min<std::size_t>( splitAttr.size(), std::string_view( " prov=\"split\"" ).size() ) );
+        collectCalleeNameRow( nameRows, cs, used, sink,
+                              CalleeRowMarks{ nameRow, !splitAttr.empty(), linkRow, missRow, calleeRowPath( ing, sink, ing.symbols[ id ], cs ), confAttr } );
         return true;
     }
     const std::string& csrc = contentOf( cs.fileId );
@@ -9285,8 +9340,8 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
         // total=/shown=/capped= block — see emitCalleeCallsBlock above; `calleeRank` decides which
         // rows survive when it CUTS one, which is far from rare here (CalleeCallsSink::rank).
         emitCalleeCallsBlock( piece, id, outOff, outTargets, ing, contentOf, esc, used, budgetBytes,
-                              withRowRoot( withLinkBits( withSplitArms( CalleeCallsSink{ redact, record ? &record->calls : nullptr, /*namesOnly=*/false, calleeRank, &outNameOnly,
-                                                              &viaLegendCharged }, outEdges.prov, &splitLegendCharged ), outEdges.link, outEdges.anchor ),
+                              withRowRoot( withLinkBits( withSplitConf( withSplitArms( CalleeCallsSink{ redact, record ? &record->calls : nullptr, /*namesOnly=*/false, calleeRank, &outNameOnly,
+                                                              &viaLegendCharged }, outEdges.prov, &splitLegendCharged ), outEdges.conf ), outEdges.link, outEdges.anchor ),
                                            rootArg, rootPrefix ) );
         const std::string bodyNotes = renderNoteChildren( noteIndex, symbolNoteTarget( noteIndex, ing, s ), esc );   // L3/D5
         piece += bodyNotes;
@@ -9538,8 +9593,8 @@ inline OwnerHopRows packOwnerHopRows( const IngestResult& ing, const std::vector
         }
         used += rowFixed;
         emitCalleeCallsBlock( row, id, outOff, outTargets, ing, contentOf, esc, used, budget,
-                              withRowRoot( withLinkBits( withSplitArms( CalleeCallsSink{ redact, /*recorded=*/nullptr, /*namesOnly=*/true, rank, &outNameOnly, &via,
-                                                              kForOwnerHopNameGuard, next }, outEdges.prov, outEdges.splitLegendCharged ), outEdges.link, outEdges.anchor ),
+                              withRowRoot( withLinkBits( withSplitConf( withSplitArms( CalleeCallsSink{ redact, /*recorded=*/nullptr, /*namesOnly=*/true, rank, &outNameOnly, &via,
+                                                              kForOwnerHopNameGuard, next }, outEdges.prov, outEdges.splitLegendCharged ), outEdges.conf ), outEdges.link, outEdges.anchor ),
                                            rootArg, rowRootPrefix ) );
         out.xml += row;
         out.xml += "</h>";
@@ -9667,7 +9722,7 @@ inline void packHops( std::FILE* out, const IngestResult& ing, const std::vector
 
     // owner-hop: the leading owner rows first (THE QUESTION'S OWNER ROWS above; nothing when `owners` is null), then the
     // ranked rows exactly as before, from the node the owners end at, on the budget and via charge the owners leave them
-    const OwnerHopRows own = packOwnerHopRows( ing, nodes, owners, outOff, outTargets, withAnchorEdge( CalleeEdgeBytes( outNameOnly, outEdges.prov, &splitLegendCharged ), outEdges.anchor ),
+    const OwnerHopRows own = packOwnerHopRows( ing, nodes, owners, outOff, outTargets, withSplitConf( withAnchorEdge( CalleeEdgeBytes( outNameOnly, outEdges.prov, &splitLegendCharged ), outEdges.anchor ), outEdges.conf ),
                                                redact, rank, rootArg, budgetBytes, viaLegendCharged, pathRel, contentOf, esc, vals );
     std::string children       = own.xml;
     std::size_t requestedCount = own.shown;
@@ -9725,9 +9780,9 @@ inline void packHops( std::FILE* out, const IngestResult& ing, const std::vector
         // the 1-hop callee signatures — the identical block a body carries, charged against the same
         // running `used` so the row identity bytes and the edge bytes share one budget.
         emitCalleeCallsBlock( row, id, outOff, outTargets, ing, contentOf, esc, used, budgetBytes,
-                              withRowRoot( withLinkBits( withSplitArms( CalleeCallsSink{ redact, /*recorded=*/nullptr, /*namesOnly=*/true, rank, &outNameOnly, &viaLegendCharged,
+                              withRowRoot( withLinkBits( withSplitConf( withSplitArms( CalleeCallsSink{ redact, /*recorded=*/nullptr, /*namesOnly=*/true, rank, &outNameOnly, &viaLegendCharged,
                                                                                            CalleeCallsSink{}.rowCap, next },
-                                                          outEdges.prov, &splitLegendCharged ), outEdges.link, outEdges.anchor ),
+                                                          outEdges.prov, &splitLegendCharged ), outEdges.conf ), outEdges.link, outEdges.anchor ),
                                            rootArg, rootPrefix ) );
         row += "</h>";
         children += row;
@@ -12603,7 +12658,8 @@ inline void writeJsonMapHeader( JsonWriter& w, std::string& esc, const JsonMapHe
 // outProv parallels outTargets exactly, so index `e` is the same edge. The two dialects MUST spell the same vocabulary:
 // test/mcpclidiffcheck.sh is the gate that says so. The "r" rows and the inventory entries share this writer.
 inline void writeJsonCalleeObjects( JsonWriter& w, const IngestResult& ing, std::uint32_t from, std::uint32_t to, const std::vector<NodeId>& outTargets,
-                                    const std::vector<std::uint8_t>* outProv, const std::vector<std::uint8_t>* outNameOnly, std::string& esc )
+                                    const std::vector<std::uint8_t>* outProv, const std::vector<float>* outConf, const std::vector<std::uint8_t>* outNameOnly,
+                                    std::string& esc )
 {
     for( std::uint32_t e = from; e < to; ++e )
     {
@@ -12611,6 +12667,10 @@ inline void writeJsonCalleeObjects( JsonWriter& w, const IngestResult& ing, std:
         if( outProv && e < outProv->size() && ( *outProv )[ e ] )
         {
             w.write( ",\"" );  w.write( provAttrName( ( *outProv )[ e ] ) );  w.write( "\":" );  writeJsonStr( w, provLabel( ( *outProv )[ e ] ), esc );
+        }
+        if( outConf && e < outConf->size() && outProv && e < outProv->size() && ( *outProv )[ e ] == kProvSplit )
+        {
+            w.write( ",\"conf\":" );  w.write( splitConfText( ( *outConf )[ e ] ) );   // #672: the XML conf=, a JSON number
         }
         if( outNameOnly && e < outNameOnly->size() )
         {
@@ -12625,7 +12685,7 @@ inline void writeJsonCalleeObjects( JsonWriter& w, const IngestResult& ing, std:
 // resolves (#486 point 3), appended to the entry's "c" array after its own callee objects. Writes nothing for any other
 // entry.
 inline void writeEntryMainCalleeObjects( JsonWriter& w, const IngestResult& ing, NodeId entryId, const std::vector<std::uint32_t>& outOff,
-                                         const std::vector<NodeId>& outTargets, const std::vector<std::uint8_t>* outProv,
+                                         const std::vector<NodeId>& outTargets, const std::vector<std::uint8_t>* outProv, const std::vector<float>* outConf,
                                          const std::vector<std::uint8_t>* outNameOnly, std::string& esc )
 {
     const NodeId mainId = inventoryAttrTypeMainCallee( ing, entryId );
@@ -12639,7 +12699,7 @@ inline void writeEntryMainCalleeObjects( JsonWriter& w, const IngestResult& ing,
     if( outOff[ mainId + 1 ] > outOff[ mainId ] )
     {
         w.write( "," );
-        writeJsonCalleeObjects( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outNameOnly, esc );
+        writeJsonCalleeObjects( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outConf, outNameOnly, esc );
     }
 }
 
@@ -12648,7 +12708,7 @@ inline void writeEntryMainCalleeObjects( JsonWriter& w, const IngestResult& ing,
 template <class PathRel>
 inline void writeMapInventoryJson( JsonWriter& w, const IngestResult& ing, const MapInventory& inv, const PathRel& pathRel,
                                    const std::vector<std::uint32_t>& outOff, const std::vector<NodeId>& outTargets,
-                                   const std::vector<std::uint8_t>* outProv, const std::vector<std::uint8_t>* outNameOnly,
+                                   const std::vector<std::uint8_t>* outProv, const std::vector<float>* outConf, const std::vector<std::uint8_t>* outNameOnly,
                                    std::string& esc )
 {
     EXPECTS( inv.active, "the caller emits the tier only when it has a cut to inventory" );
@@ -12666,8 +12726,8 @@ inline void writeMapInventoryJson( JsonWriter& w, const IngestResult& ing, const
         w.write( i ? ",{\"p\":" : "{\"p\":" );  writeJsonStr( w, pathRel( s.fileId ), esc );
         w.write( ",\"n\":" );                    writeJsonStr( w, s.name, esc );
         w.write( ",\"c\":[" );
-        writeJsonCalleeObjects( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outNameOnly, esc );
-        writeEntryMainCalleeObjects( w, ing, id, outOff, outTargets, outProv, outNameOnly, esc );
+        writeJsonCalleeObjects( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outConf, outNameOnly, esc );
+        writeEntryMainCalleeObjects( w, ing, id, outOff, outTargets, outProv, outConf, outNameOnly, esc );
         w.write( "]}" );
     }
     w.write( "],\"ls\":[" );
@@ -12738,7 +12798,7 @@ inline void writeJsonMapRow( JsonWriter& w, const IngestResult& ing, const Overl
         }
     }
     w.write( ",\"c\":[" );
-    writeJsonCalleeObjects( w, ing, src.outOff[ id ], src.outOff[ id + 1 ], src.outTargets, src.outProv, src.outNameOnly, esc );
+    writeJsonCalleeObjects( w, ing, src.outOff[ id ], src.outOff[ id + 1 ], src.outTargets, src.outProv, src.outConf, src.outNameOnly, esc );
     w.write( "]}" );
 }
 
@@ -12803,6 +12863,7 @@ inline std::size_t serializeJson( std::FILE* out, const IngestResult& ing, const
     const std::vector<std::uint32_t>& outOff        = g.outOff;
     const std::vector<NodeId>&        outTargets    = g.outTargets;
     const std::vector<std::uint8_t>*  outProv       = g.outProv.empty() ? nullptr : &g.outProv;
+    const std::vector<float>*         outConf       = g.outConf.empty() ? nullptr : &g.outConf;   // #672
     const std::vector<std::uint8_t>*  outNameOnly   = g.outNameOnly.empty() ? nullptr : &g.outNameOnly;   // FE-B → "via":"name"
     const SparseLabels*               bind          = g.bindLabel.empty() ? nullptr : &g.bindLabel;
     const std::vector<std::uint32_t>* ambOut        = &g.ambOut;
@@ -12854,7 +12915,7 @@ inline std::size_t serializeJson( std::FILE* out, const IngestResult& ing, const
     // The "r" array, as ONE renderer both paths call — serialize()'s writeChildren, for the same reason: a buffer that opened and
     // then lost a write has already spent the rows, so the fallback must be able to write them again.
     const DensityTable  density = metrics ? computeDensity( ing, plan.kept() ) : DensityTable{};   // only the printed rows' files are read
-    const MapRowSources rowSources{ .rank = rank, .outOff = outOff, .outTargets = outTargets, .outProv = outProv, .outNameOnly = outNameOnly,
+    const MapRowSources rowSources{ .rank = rank, .outOff = outOff, .outTargets = outTargets, .outProv = outProv, .outConf = outConf, .outNameOnly = outNameOnly,
                                     .ambOut = ambOut, .locPinOut = locPinOut, .bind = bind, .emitOrder = plan.emitOrder, .metrics = metrics,
                                     .fanIn = fanIn, .cbo = cbo, .tested = tested, .lcom4 = lcom4, .amp = amp, .tangleBlocks = &ing.tangleBlocks,
                                     .density = &density };
@@ -12871,7 +12932,7 @@ inline std::size_t serializeJson( std::FILE* out, const IngestResult& ing, const
         w.write( "]" );
         if( plan.groups.inventory.active )   // after "r", always: a key of one object (see writeMapChildren on the XML placement)
         {
-            writeMapInventoryJson( w, ing, plan.groups.inventory, pathRel, outOff, outTargets, outProv, outNameOnly, esc );
+            writeMapInventoryJson( w, ing, plan.groups.inventory, pathRel, outOff, outTargets, outProv, outConf, outNameOnly, esc );
         }
         w.write( "}" );
     };

@@ -106,7 +106,8 @@ namespace rw::warmsnap
 {
 
 inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x01"
-inline constexpr std::uint32_t kVersion = 24;                       // bump on ANY layout change in the header or the sections
+inline constexpr std::uint32_t kVersion = 25;                       // bump on ANY layout change in the header or the sections
+                                                                    // 25: #672 — GRAPH stores Graph::outConf (a split arm's mean confidence, conf=).
                                                                     // 24: NOISE-TIERS — the files section's FileHealth rows gain copyrightHolder.
                                                                     // 23: train 072b — ONE bump above every lane number (the lanes held 19-22), for:
                                                                     //     PY-SELFHOOK-VETO: GRAPH stores Graph::renamedImportBases (the self hook's renamed-import base edges).

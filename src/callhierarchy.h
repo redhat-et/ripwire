@@ -777,7 +777,7 @@ inline CallersByteBand callersByteBand( const IngestResult& ing, std::span<const
                + ( isTestedByReach( ing, testReach, rows[i] ) ? std::string_view( " tested=\"1\"" ).size() : 0 )
                + ( isAssertedByReach( ing, testReach, rows[i] ) ? std::string_view( " asserted=\"1\"" ).size() : 0 )   // lane asserted-signal
                + ( attr.viaMacro( i ) != kNoNode ? viaMacroAttrXml( ing, attr.viaMacro( i ) ).size() : std::string_view( viaNameAttr( attr.nameOnly( i ) ) ).size() )
-               + std::string_view( splitArmAttrXml( attr.splitArm( i ) ) ).size()
+               + std::string_view( splitArmAttrXml( attr.splitArm( i ) ) ).size() + attr.splitConfAttrXml( i ).size()   // #672
                + ofDefAttrXml( attr.groups, attr.tokens, i ).size() + callSitesAttrXml( sites.tokens[i], sites.totals[i] ).size();
     }
     ENSURES( sites.tokens.size() == rows.size(), "the site pass covers every row the estimate read" );   // rowCallSites' own ENSURES

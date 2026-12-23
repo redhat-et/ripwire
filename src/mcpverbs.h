@@ -889,7 +889,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
             anyImpl = anyImpl || at.viaImpl( i );
             const bool macroRow = at.viaMacro( i ) != kNoNode;   // BX1 FIX 2: the CLI row's via="macro:NAME", in place of via="name"
             anyMacro = anyMacro || macroRow;
-            a += withRowSites( symObj( ids[i], at.nameOnly( i ) && !macroRow, ofDefKeyJson( at.groups, at.tokens, i ) + splitArmKeyJson( at.splitArm( i ) )
+            a += withRowSites( symObj( ids[i], at.nameOnly( i ) && !macroRow, ofDefKeyJson( at.groups, at.tokens, i ) + splitArmKeyJson( at.splitArm( i ) ) + at.splitConfKeyJson( i )
                                                                  + ( at.viaImpl( i ) ? ",\"via\":\"impl\"" : "" )   // lane L6: the CLI row's via="impl"
                                                                  + viaMacroKeyJson( ing, at.viaMacro( i ) )
                                                                  + callerEndKeyJson( callersSide ? calledByEndsOn : nullptr, ids[ i ], anyEnd ) ),   // CALLER-RANGE
@@ -1008,7 +1008,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
         out += ",\"calls\":" + rowArray( calls, pwPrimary, false );
     }
     out += symbolQueryNotes( anyVia, anyLink, anyMiss );
-    out += nextFieldJson( splitArmLegend( anySplit ), "split_note" );   // attrib-multidef Q1: likewise for "prov":"split"
+    out += nextFieldJson( std::string( splitArmLegend( anySplit ) ) + splitConfLegend( anySplit ), "split_note" );   // attrib-multidef Q1: likewise for "prov":"split"; #672 "conf"
     out += nextFieldJson( viaImplLegend( anyImpl ), "impl_note" );      // lane L6: likewise for "via":"impl"
     out += nextFieldJson( narrowedVerbLegend( !chRows.narrowed.empty() ), "narrowed_note" );
     out += nextFieldJson( fileScopeVerbLegend( !chRows.fileScope.empty() ), "file_note" );   // X2 3b: the CLI legend's file= reading, only with the key   // CALLERS-TWO-COPY: the CLI legend's narrowed= reading, only with the key
@@ -2529,7 +2529,7 @@ inline McpForAssembly assembleMcpFor( const McpForAssemblyInputs& in, std::strin
             share = forSoftSectionsShare( budgetBytesForTokens( budgetTokens ), mcpHdrXml.size() + atCut + legoStr.size() + composeStr.size() + routeStr.size() );
         }
         mcpSlot = renderForBodySlot( BodySlotInputs{ ing, in.g.outOff, in.g.outTargets, in.g.outNameOnly, lensRank, flRootArg, redact, notesPtr,
-                                                     /*viaLegendInHead=*/false, /*compress=*/false, &in.g.outProv, /*splitLegendInHead=*/false, &in.g.outAnchorMiss },
+                                                     /*viaLegendInHead=*/false, /*compress=*/false, &in.g.outProv, /*splitLegendInHead=*/false, &in.g.outAnchorMiss, &in.g.outConf },
                                      in.slotOwner, share );
     }
     const McpRowsState mcpRows { sigsStr, mcpSigsCut, mcpDroppedPositive, mcpSigsCapped, mcpShownIds, redactBeforeSigs, redactAfterSigs };

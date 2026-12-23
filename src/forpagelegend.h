@@ -50,7 +50,7 @@ inline constexpr Travels kTravels[] = {
     { "; b follow_of=W:", { "follow_of=", "<follow_cut" } },                         // kForCompactFoldFollowLegend
     { "; d mem= ", { "mem=", "mem_more=" } },                                        // formembers.h kForCompactMemberNamesLegend
     { "; c via=name:", { "via=" } },                                                 // graphlegend.h kForCompactViaNameClause
-    { "; c prov=split:", { "prov=" } },                                              // kForCompactSplitClause
+    { "; c prov=split:", { "prov=", "conf=" } },                                     // kForCompactSplitClause (#672: conf= too)
     { " h value_refs=N:", { "value_refs=" } },                                       // kForHopValueRefsClause
     { "; d same_as=N:", { "same_as=" } },                                            // serialize.h kForCompactSameAsLegend
     { "; t tsym=", { "tsym=" } },                                                    // fortailterms.h kForCompactFileTailTermsLegend
