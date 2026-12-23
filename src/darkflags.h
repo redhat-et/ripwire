@@ -2196,7 +2196,9 @@ inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, ShellSc
     }
     if( kind == ShellParen::Command && st.isFunctionNext && i == st.functionSigParen )
     {
-        return std::string_view::npos;   // `function f ( )`: the pending head's SPACED SIGNATURE, not a subshell — skip it as the tight `f()` spelling's in-word `()` is skipped, so the body's opener still takes the marker
+        // `function f ( )`: the pending head's SPACED SIGNATURE, not a subshell — skip it as the tight `f()` spelling's
+        // in-word `()` is skipped, so the body's opener still takes the marker
+        return std::string_view::npos;
     }
     if( kind == ShellParen::Subst && f.atWordStart && !f.isDq && !f.isPattern && !f.isDblTest )
     {
