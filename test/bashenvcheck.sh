@@ -516,5 +516,10 @@ row NB_KWSUB_SET '<read p="nonbrace.sh" l="41" form="required" colon="1"/><write
 # stand the #1015 fold down, which its NB_CALLED_SET arm asserts is live.
 row A40 '<read p="scope.sh" l="58" form="required" colon="1"/><write p="scope.sh" l="57"/>'
 row A41 '<read p="scope.sh" l="61" form="required" colon="1"/><write p="scope.sh" l="60"/>'
+# B02 (#1083 B02 round, joyful): the head's spaced signature arrives on the CONTINUATION line. `function b02 \` records no
+# signature on its own line, so round 1's EOL clear leaves the next line's `( )` as an empty subshell, which consumes the
+# pending head, stands a plain `{ … }` group in for the body and lets its `local` hide the read. Joyful's rule: while a
+# head is pending, a `(` whose next non-blank byte is `)` is always the signature (Bash rejects an empty subshell).
+row B02 '<read p="scope.sh" l="71" form="required" colon="1"/><write p="scope.sh" l="70"/>'
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || { echo "SOME CHECKS FAILED"; exit 1; }

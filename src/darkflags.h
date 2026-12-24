@@ -1410,7 +1410,6 @@ struct ShellScan
     std::vector<HeredocOpener> heredocs;               // bodies still to come, in opening order (`cat <<A <<B`)
     bool                       isFunctionNext = false; // `name()` or `function name` seen: the next compound command is its body
     bool                       isFunctionName = false; // `function` seen: the next word is the name
-    std::size_t                functionSigParen = SIZE_MAX;   // that head's SPACED signature `(` (`f ( )`, `function f ( )`); the tight `f()` spelling's `()` is inside the word; cleared at line start
     std::vector<Brace>         braces;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> functionEnds;   // per function: its closing `}`, `fi`, `done` or `esac` (line, col)
     std::vector<std::uint32_t> functions;              // open function bodies, innermost last (a `{ … }` group or a compound body)
@@ -1590,22 +1589,6 @@ inline bool shellIsFunctionHead( std::string_view line, std::size_t at, const Sh
     return k < line.size() && line[k] == ')';
 }
 
-// The `(` byte of a head's SPACED signature — `f ( )`, `function f ( )` — or SIZE_MAX: the head's `()` sits inside
-// the word (`f()`), or the head has no signature (`function f { … }`). shellOpenFrame skips that byte as the tight
-// spelling's in-word `()` is skipped, so the marker survives the signature to the body's opener (#1083 review). The
-// column means nothing past the head's line: shellLineStart clears it at every line, so a later line's byte at the
-// same column is no signature (#1083 re-review, joyful).
-inline std::size_t shellFunctionSigParen( std::string_view line, std::size_t at, const ShellWord& w ) noexcept
-{
-    if( !shellIsFunctionHead( line, at, w ) || w.word.find( "()" ) != std::string_view::npos )
-    {
-        return SIZE_MAX;
-    }
-    std::size_t k = at + w.word.size();
-    while( k < line.size() && ( line[k] == ' ' || line[k] == '\t' ) ) { ++k; }   // the recognizer checked: k lands on the `(`
-    return k;
-}
-
 // A plain Bash identifier: the only function names the call-order rule follows (#1015). A function named with `-`, `.`
 // or `:` keeps its reads, as every function did before.
 inline bool shellIsPlainName( std::string_view s ) noexcept
@@ -1662,7 +1645,6 @@ inline void shellHeadOrCall( std::string_view line, std::size_t at, const ShellW
 {
     st.callGraph.hasUntrackedBody = st.callGraph.hasUntrackedBody || st.isFunctionNext;
     st.isFunctionNext             = shellIsFunctionHead( line, at, w );
-    st.functionSigParen           = st.isFunctionNext ? shellFunctionSigParen( line, at, w ) : SIZE_MAX;   // that head's SPACED signature `(`; reset on every other word
     st.isFunctionName             = w.word == "function";
     if( st.isFunctionNext )
     {
@@ -1686,7 +1668,6 @@ inline void shellCommandWord( std::string_view line, std::size_t at, const Shell
     if( std::exchange( st.isFunctionName, false ) )
     {
         st.isFunctionNext = true;   // `function NAME`: the name; its body follows
-        st.functionSigParen = shellFunctionSigParen( line, at, w );   // `function f ( )`: the signature follows the name
         st.callGraph.headName = w.word.substr( 0, w.word.find( "()" ) );
         return;
     }
@@ -2131,12 +2112,10 @@ inline bool shellSeparator( char c, std::size_t col, std::uint32_t lineNo, Shell
 }
 
 // A new line starts a new command unless the last one ended in `\` or a quote is still open (`X='a` + `b'`: one
-// word, one command). The command that ended takes effect at this line's start, after any heredoc body it read. A
-// head's spaced-signature column is a byte on the head's OWN line: it is cleared here, never carried across (#1083).
+// word, one command). The command that ended takes effect at this line's start, after any heredoc body it read.
 inline void shellLineStart( std::uint32_t lineNo, ShellScan& st, FileHarvest& fh )
 {
     ShellScan::Frame& f = st.frames.back();
-    st.functionSigParen = SIZE_MAX;   // a later line's `(` at the same column is a subshell body, not the signature: its `local` must be scoped to it
     const bool isPipeOpen = f.cmd.isPipeTail && !f.cmd.hasWords;   // `a |` + `b`: the pipeline goes on onto this line
     if( !st.isContinued && !f.isDq && !st.isInSingle && !isPipeOpen )
     {
@@ -2188,6 +2167,20 @@ inline ShellParen shellParenAt( const ShellScan::Frame& f, std::string_view line
     return i > 0 && line[ i - 1 ] == '=' ? ShellParen::List : ShellParen::None;   // X=( … ), X+=( … )
 }
 
+// Whether the `(` at `i` is a pending function head's SPACED SIGNATURE, not a subshell: Bash rejects an empty subshell, so
+// `( )` while a head is pending can only be that head's signature — on the head's own line (`function f ( )`) and on a
+// CONTINUATION line (`function f \` then `( )`) alike (#1083 review + B02 round, joyful).
+inline bool shellIsSignatureParen( const ShellScan& st, ShellParen kind, std::string_view line, std::size_t i ) noexcept
+{
+    if( kind != ShellParen::Command || !st.isFunctionNext )
+    {
+        return false;
+    }
+    const std::size_t close = line.find( ')', i + 1 );
+    return close != std::string_view::npos
+        && std::all_of( line.begin() + i + 1, line.begin() + close, []( char c ) { return c == ' ' || c == '\t'; } );
+}
+
 // Push the frame whatever opens at `i` needs (shellParenAt). Returns the index of its last opening byte, or npos when
 // nothing opens here. `((` is arithmetic (`<<` a shift, words assignments); one `(` is a child shell.
 inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, ShellScan& st )
@@ -2198,12 +2191,10 @@ inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, ShellSc
     {
         return std::string_view::npos;
     }
-    if( kind == ShellParen::Command && st.isFunctionNext && i == st.functionSigParen )
+    if( shellIsSignatureParen( st, kind, line, i ) )
     {
         // `function f ( )`: the pending head's SPACED SIGNATURE, not a subshell — skip it as the tight `f()` spelling's
-        // in-word `()` is skipped, so the body's opener still takes the marker. shellLineStart cleared the column at this
-        // line's start, so a later line's `(` at the same column arrives here as a subshell body, never as the signature
-        // (#1083 re-review, joyful: its `local` used to leak past the gate)
+        // in-word `()` is skipped, so the body's opener still takes the marker (#1083 re-review + B02 round, joyful)
         return std::string_view::npos;
     }
     if( kind == ShellParen::Subst && f.atWordStart && !f.isDq && !f.isPattern && !f.isDblTest )
