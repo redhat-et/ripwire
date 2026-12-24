@@ -44,6 +44,8 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-25, #551 Dart import capture (#1095 by @thebrownhuman, rebased onto main 4c613e89f as REBASE-1095): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 458 -> 460 (the PR's placeholder 456 renumbered above
 #   #873's 458; rich 461). kCacheVersion 65 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 9f06444ad4…2ebdd36dd1.
+# 2026-12-24, Swift steering (#873), merged after Dart. Re-pinned with UPDATE_GOLDEN=1 for kParserVer and kIngestParserVerMirror
+#   458 -> 460 (rich 461). Cached Swift steer and tangle change. kQSnapCacheScheme and kCacheVersion are unchanged.
 # 2026-12-21, #873 Dart steer walk (tangle-steer-dart-873): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 448 -> 458 (placeholder above #1055's 450, the Swift PR's 452 and #551's 456; rich 459).
 #   kCacheVersion 65 and kQSnapCacheScheme unchanged. Nothing else moved. Hash d4ff1786b7…dbee1dd756.
