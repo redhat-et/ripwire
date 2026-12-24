@@ -9,7 +9,7 @@
              FAIL too: the change that closes the gap marks the cell g in the same commit, so the table never lags the walk.
              The steps: 1 switch / match / when / case arms; 2 if / else-if chains (arm field, clause kinds, Kotlin's wrapper,
              Bash case nesting); 3 the statement clock for bare call steps (Lua); 4 Swift steering, Swift and Kotlin block
-             bodies; 5 PHP and Ruby steering; 6 Dart and GDScript steering; 7 Bash steering; 8 Elixir and Clojure keyword forms; 9 Zig steering and block
+             bodies; 5 PHP and Ruby steering; 6 GDScript steering, Dart block bodies (its steering is read, #873); 7 Bash steering; 8 Elixir and Clojure keyword forms; 9 Zig steering and block
              bodies (no lane yet: Zig was indexed after the plan).
         Np   the known gap is the arm's own premise (the shape is not measured as nesting there yet): the premise must fail
         -    not applicable (the language has no such construct, or no mutable local)
@@ -71,7 +71,7 @@ CSharp      g g g g  g g g
 Lua         g g g -  g g g
 Kotlin      g 4 2 g  4 g 4
 Swift       g 4 2 g  4 4 4
-Dart        g 6 g g  6 6 6
+Dart        g 6 g g  6 g 6
 Php         g 5 2 g  5 5 5
 Ruby        g 5 2 g  5 5 5
 Bash        g 7 2 2p 7 7 7
@@ -369,7 +369,7 @@ def minor_of(root):
 PROSE = {"Cpp": "C++", "C": "C", "ObjC": "ObjC", "Python": "Python", "TypeScript": "TS", "JavaScript": "JS", "CSharp": "C#", "Php": "PHP"}
 # A language the table reads steering locals in that the steer= legend row does not name yet: legend wording is approved text, so
 # the row waits for its wording. A name here that the legend already has, or that the table dropped, fails the arm.
-STEER_LEGEND_PENDING = {"Kotlin"}
+STEER_LEGEND_PENDING = {"Dart", "Kotlin"}
 
 
 def prose_list(text, pattern, where, fails):
