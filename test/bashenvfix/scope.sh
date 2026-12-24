@@ -48,3 +48,24 @@ sc_outer
 sc_decl() { local SC_DECL; declare SC_DECL=1; }
 sc_decl
 : "${SC_DECL:?}"
+# A40/A41 (#1083 re-review, joyful): the spaced-signature skip is LINE-aware. `isFunctionNext` survives the newline,
+# so a subshell body on a LATER line at the SAME column as the signature `(` was skipped as the signature itself: no
+# subshell frame opened, and its `local` leaked past the gate. Hosted here, not in nonbrace.sh: the same cases there
+# mark that file's call graph untracked (`f ( )` + a subshell body IS `f() ( … )`) and stand the #1015 fold down,
+# which its NB_CALLED_SET arm asserts is live.
+f ( )
+  ( local A40=1 )
+: "${A40:?}"
+function g ( )
+           ( local A41=1 )
+: "${A41:?}"
+
+# B02 (#1083 B02 round, joyful): the `function` head's spaced signature on the CONTINUATION line. `function b02 \`
+# records no signature on its own line (the head recognizer sees `\`, not `(`), and round 1's EOL clear then makes the
+# next line's `( )` an empty subshell — which consumes the pending head, so the `{ … }` group's `local` leaks and the
+# read vanishes. Joyful's rule: while a function head is pending, a `(` whose next non-blank byte is `)` is always the
+# signature (Bash rejects an empty subshell). Hosted here, not nonbrace.sh, for the same reason as A40/A41: the pre-fix
+# `( )` marks the file's call graph untracked, and this file's call-order surface is already stood down by A40.
+function b02 \
+( ) { local B02=1; }
+: "${B02:?}"
