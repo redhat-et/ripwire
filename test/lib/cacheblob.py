@@ -1,5 +1,6 @@
-"""cacheblob.py — the ONE Python reader of ripwire's parse-cache blob (kCacheVersion 65: format 61's compact row codec, the
-v62 FileHealth minifiedLineBytes slot, the v63 pruned-lex family and the v65 FileHealth copyrightHolder slot).
+"""cacheblob.py — the ONE Python reader of ripwire's parse-cache blob (kCacheVersion 66: format 61's compact row codec, the
+v62 FileHealth minifiedLineBytes slot, the v63 pruned-lex family and the v65 FileHealth copyrightHolder slot; v66 only
+appends two LocalBindKind values, RubyGroupSelf and RubyGroupMixin, so every record walks as at v65).
 
 It mirrors src/ingest_cache.h field by field: readRecordHead, the subtoken dictionary, the record's string table, and each
 family's row reader (readDef, readRef, readInclude, readBind, readFfi, readRouteDef, readRouteUse, readConstOpen,
@@ -13,7 +14,7 @@ Bump CACHE_VERSION together with kCacheVersion when the record layout changes.
 """
 import struct
 
-CACHE_VERSION = 65
+CACHE_VERSION = 66
 HEADER_BYTES, TRAILER_BYTES, ENTRY_BYTES = 25, 24, 32
 FAMILIES = ("defs", "refs", "incs", "binds", "ffis", "routeDefs", "routeUses", "constOpens", "constructs")   # the head counts' order
 TAIL_FAMILIES = ("prunedLex",)   # v63 (MINIFIED-NEUTRAL): after the row-codec families, raw framing, no head count
