@@ -724,14 +724,16 @@ inline const char* provAttrName( std::uint8_t prov ) noexcept
 }
 
 // #672: conf= as it is printed: Graph::outConf's mean, two significant digits, never an exponent (0.5, 0.17, 0.0029). The
-// decimals come from comparisons alone, so no libm rounding can move a byte between platforms. "0" for an edge whose every
-// site rode at weight zero (FE-B's listed-not-weighted candidates). The same text is a valid JSON number.
+// decimals come from comparisons alone, so no libm rounding can move a byte between platforms. The same text is a valid JSON
+// number. EMPTY for an edge whose every site rode at weight zero (FE-B's listed-not-weighted candidates): the formula never
+// gives 0, so a printed "0" read as "this edge is false"; via="name" already says how it was matched (#1101 review). Every
+// caller prints no conf= at all on empty text.
 inline std::string splitConfText( float conf )
 {
     const double v = conf;
     if( !( v > 0.0 ) )
     {
-        return "0";
+        return {};
     }
     int    decimals = 1;
     double scale    = 1.0;
@@ -758,7 +760,8 @@ inline std::string edgeSplitConfAttrXml( const std::vector<std::uint8_t>* outPro
     {
         return {};
     }
-    return " conf=\"" + splitConfText( ( *outConf )[ e ] ) + "\"";
+    const std::string text = splitConfText( ( *outConf )[ e ] );
+    return text.empty() ? text : " conf=\"" + text + "\"";
 }
 // lane L6: is the edge from → to the one-implementor edge (via="impl"); false for an edge that does not exist
 inline bool edgeViaImpl( const Graph& g, NodeId from, NodeId to ) noexcept

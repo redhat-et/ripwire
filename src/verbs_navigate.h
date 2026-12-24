@@ -544,7 +544,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                            + rw::viaLinkLegend( chHasLink )
                            + rw::defTableLegend( { .table = chAttr.groups.multi(), .cut = chListing.cut, .sole = wantCallers && chAttr.groups.size() == 1 } )   // attrib-multidef; VERB-DEF-ROWS
                            + rw::untiedDeclLegend( wantCallers && !chAttr.groups.unattributed.empty() )   // BX1 FIX 7: exactly when the table lists one
-                           + rw::splitArmLegend( chHasSplit ) + rw::splitConfLegend( chHasSplit )   // #672: conf= rides every split row
+                           + rw::splitArmLegend( chHasSplit ) + rw::splitConfLegend( chHasSplit && !cfg.columnar )   // #672; columnar has no conf column
                            + rw::memberOwnerLegendFor( chOwnerRows ) ).c_str(),   // QUALNAME-1: likewise, exactly when a shown row names its owner
                          ( std::string( rw::modScopeLegend( chHasModScope ) )   // #60: likewise, exactly when a t="modscope" row is
                            + std::string( chGrade.empty() ? std::string_view() : rw::answergrade::kCallersSetLegend )   // S3 GRADE-REACH: exactly when set= rides

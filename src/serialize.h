@@ -3180,7 +3180,7 @@ inline void writeMapCalleeJsonKind( XmlWriter& w, std::uint8_t stored )
 }
 
 // #672: the conf= text of a map <c> row: edge e's mean, or on a merged via="name" row (`merged` non-empty) the lowest of its
-// edges'. Empty on a graph that kept no means.
+// edges'. Empty on a graph that kept no means, and where that lowest is 0 (an arm listed by name, never weighted).
 inline std::string mapRowSplitConf( const std::vector<float>* outConf, std::uint32_t e, std::span<const std::uint32_t> merged )
 {
     if( outConf == nullptr || e >= outConf->size() )
@@ -3751,7 +3751,7 @@ struct MapRowSources
 // overloads= (overloadsAttr()) is defined here, the one clause that closes that arithmetic for a reader who has only the map.
 // #672: the conf= reading rides inside the prov= clause, and only on a graph that kept a split arm's mean (Graph::outConf).
 inline constexpr std::string_view kMapConfLegendToken =
-    " conf=split-arm's-mean-site-confidence(tier*deboosts/arms;an-x=-row:the-lowest;compare-splits,NOT-a-probability)";
+    " conf=split-arm's-mean-site-confidence(tier*deboosts/arms;an-x=-row:the-lowest;compare-splits,NOT-a-probability;none:listed-by-name,never-weighted)";
 inline std::string mapOpeningLegend( bool withProv, bool withConf = false )
 {
     std::string legend = withProv
@@ -8155,8 +8155,8 @@ struct CalleeRowMarks
     bool split = false;
     bool link  = false;
     bool miss  = false;
-    std::string_view path;
-    std::string_view conf;   // #672: the row's ` conf="X"` (empty off a split arm, or on a graph that kept no means)   // BAND CF: the callee's file when it is not its <h> row's own (calleeRowPath); empty ⇒ the row prints no p=
+    std::string_view path;   // BAND CF: the callee's file when it is not its <h> row's own (calleeRowPath); empty ⇒ the row prints no p=
+    std::string_view conf;   // #672: the row's ` conf="X"` (empty off a split arm, at a zero mean, or on a graph that kept no means)
 };
 // The path a names-only row prints for the callee `cs` of the symbol `owner`: empty when both are in one file (the row then
 // reads as "in the <h> row's file"), else the callee's own indexed file, root-relative under the caller's root= as the <h>
@@ -12670,7 +12670,11 @@ inline void writeJsonCalleeObjects( JsonWriter& w, const IngestResult& ing, std:
         }
         if( outConf && e < outConf->size() && outProv && e < outProv->size() && ( *outProv )[ e ] == kProvSplit )
         {
-            w.write( ",\"conf\":" );  w.write( splitConfText( ( *outConf )[ e ] ) );   // #672: the XML conf=, a JSON number
+            const std::string conf = splitConfText( ( *outConf )[ e ] );   // #672: the XML conf=, a JSON number; none at weight 0
+            if( !conf.empty() )
+            {
+                w.write( ",\"conf\":" );  w.write( conf );
+            }
         }
         if( outNameOnly && e < outNameOnly->size() )
         {
