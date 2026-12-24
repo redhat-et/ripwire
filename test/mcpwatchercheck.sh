@@ -6,7 +6,7 @@
 # one fd per dir and no cap, fd exhaustion past RLIMIT_NOFILE makes this the COMMON case past a few
 # hundred dirs.
 #
-# Three scenarios (A, B, C below), all on a long-lived --mcp server over a FIFO (mcpstalecheck/mcpreloadcheck pattern):
+# Four scenarios (A, B, C, D below), all on a long-lived --mcp server over a FIFO (mcpstalecheck/mcpreloadcheck pattern):
 #
 #   A (deterministic pre-fix reproducer) — one UNOPENABLE dir (mode 0333: no read → ::open fails, but
 #     w+x → files can still be created inside). Pre-fix: healthy stayed true, the unregistered dir
@@ -24,6 +24,9 @@
 #     watcher's directory walk uses ingest.h isSkippedCrawlDir; its private copy of that table once omitted "captures",
 #     so it watched a dir the crawl never indexes (a needless rebuild, never a wrong answer). Observed through the
 #     RIPWIRE_MCP_TIMINGS rebuilt= line; the control is a write into src/ on the same server, which must rebuild.
+#
+#   D (dir cap) — 33,000 dirs under a raised fd limit: past mcpindex.h kMaxWatchedDirs the watcher is not armed, so no
+#     descriptor lands past macOS fopen()'s 32767 ceiling and fetch_body / grep still read the source file.
 #
 # Usage:
 #   test/mcpwatchercheck.sh
@@ -223,6 +226,40 @@ esac
 
 exec 7>&-
 kill "$SRVC" 2>/dev/null; wait "$SRVC" 2>/dev/null
+
+# ═══════════════════════════════════════════════════════════════════════════════════════════════
+echo
+echo "=== Scenario D: more dirs than fopen() can live with — the server must still READ its files ==="
+# ═══════════════════════════════════════════════════════════════════════════════════════════════
+# 33,000 empty dirs under a high fd soft limit: every dir registers, so a watcher with no dir cap arms
+# cleanly and pushes every later descriptor past 32767 — where macOS fopen() refuses it (FILE keeps the
+# fd in a short). Pre-fix that server could not read one source file: fetch_body "cannot read file",
+# grep total=0 (the r1204 report on the primary checkout's 45K-dir untracked bench/). Post-fix the watcher
+# is not armed past kMaxWatchedDirs and every read works. Arms only where a kqueue watcher exists
+# (macOS/BSD); elsewhere no watcher fd is opened and the scenario passes without exercising the cap.
+WORKD="$TMP/workc"
+mkdir -p "$WORKD/src" "$WORKD/many"
+printf 'int watch_cap_probe( int x )\n{\n    return x + 1; // watch-cap-literal\n}\n' >"$WORKD/src/probe.c"
+python3 -c 'import os,sys
+for i in range( 33000 ): os.mkdir( os.path.join( sys.argv[1], "d%05d" % i ) )' "$WORKD/many"
+if ( ulimit -n 200000 ) 2>/dev/null; then
+    REQD="$( printf '%s\n%s\n%s\n' \
+        '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"fetch_body\",\"arguments\":{\"path\":\"$WORKD\",\"handle\":\"watch_cap_probe\"}}}" \
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"grep\",\"arguments\":{\"path\":\"$WORKD\",\"pattern\":\"watch-cap-literal\"}}}" )"
+    printf '%s\n' "$REQD" | ( ulimit -n 200000; exec "$BIN" "$WORKD" --mcp ) >"$WORKD/out.txt" 2>/dev/null
+    case "$( inner_for_id "$WORKD/out.txt" 2 )" in
+        *watch-cap-literal*) ok "scenario D: fetch_body read the source file past 33,000 watched-dir candidates";;
+        *)                   no "scenario D: fetch_body could not read the source file (watcher fds past the fopen ceiling?): $( inner_for_id "$WORKD/out.txt" 2 | head -c 200 )";;
+    esac
+    case "$( inner_for_id "$WORKD/out.txt" 3 )" in
+        *'"total":0,'*|"")  no "scenario D: grep found nothing — the server could not read the file it indexed";;
+        *'"total":'*)       ok "scenario D: grep read the file and found the literal";;
+        *)                  no "scenario D: grep answered something unexpected: $( inner_for_id "$WORKD/out.txt" 3 | head -c 200 )";;
+    esac
+else
+    echo "  (cannot raise ulimit -n to 200000 here — scenario D not exercised)"
+fi
 
 # ─── Summary ──────────────────────────────────────────────────────────────────────────────────────
 echo
