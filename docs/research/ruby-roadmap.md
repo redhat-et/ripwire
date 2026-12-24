@@ -112,7 +112,7 @@ These are suspects because nothing has been sampled yet. Round 0 samples them be
 
 ### R1: an example group's `self` has a lookup (M; the largest verified mass)
 
-**Status, 2026-12-24: done on `feat/ruby-example-group-self`** (kParserVer placeholder 450, gate
+**Status, 2026-12-24: done on `feat/ruby-example-group-self`** (kParserVer placeholder 460, gate
 `test/rubygroupselfcheck.sh`, `changelog.d/ruby-example-group-self.md`). Measured against `main` at b9ee0580, not at this
 document's bf412fb6: app B is live and has grown to 5,719 Ruby files, so §2.1's counts are not this round's "before". App B:
 29,411 bound sites became `external=` (25,506 of them `response`, `allow`, `before`, `get` and `describe`) and 38,086

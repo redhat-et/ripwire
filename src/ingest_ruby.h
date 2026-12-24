@@ -712,7 +712,7 @@ inline void captureRubyMainMixins( TSNode root, std::uint32_t fileId, std::strin
     } );
 }
 
-// ─── RSpec example groups (parser version 450, test/rubygroupselfcheck.sh) ─────────────────────────────────────────────
+// ─── RSpec example groups (parser version 460, test/rubygroupselfcheck.sh) ─────────────────────────────────────────────
 // Inside an example group's block self is the group's — the group class at its own body, an example inside `it`, `let` or
 // `before` — and graph.h RubyTopSelf answers a receiver-less call there from that lookup instead of the name tier. This
 // pass records what the lookup needs (model.h LocalBindKind::RubyGroupSelf / RubyGroupMixin): one span per OUTERMOST group

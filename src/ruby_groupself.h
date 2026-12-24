@@ -14,7 +14,7 @@
 namespace rw
 {
 
-// THE SELF OF AN RSPEC EXAMPLE GROUP (test/rubygroupselfcheck.sh; parser version 450 records it — model.h
+// THE SELF OF AN RSPEC EXAMPLE GROUP (test/rubygroupselfcheck.sh; parser version 460 records it — model.h
 // LocalBindKind::RubyGroupSelf / RubyGroupMixin, written by ingest_ruby.h captureRubyExampleGroups).
 //
 // Inside `RSpec.describe … do` the block is evaluated on a new example-group class, and `it`, `let` and `before` blocks

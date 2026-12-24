@@ -316,6 +316,7 @@ for _g in \
     affectedcheck \
     affectedfoldcheck \
     affectedgroupcheck \
+    affectedhelpercheck \
     affectedpathcheck \
     agentloopaccountingcheck \
     agentloopclaudecheck \
@@ -1041,6 +1042,7 @@ for _g in \
     preludevetocheck \
     preproccondcheck \
     preprocdeadscalecheck \
+    printfpinsplitcheck \
     prmaskanchorcheck \
     prnestedcapcheck \
     probecheck \
@@ -1307,6 +1309,7 @@ for _g in \
     statgatecheck \
     stdmembergatecheck \
     stdqualcheck \
+    steerdartcheck \
     steerkotlincheck \
     steerluacheck \
     stemtokcheck \

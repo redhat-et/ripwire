@@ -34,10 +34,13 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
-# 2026-12-24, feat/ruby-example-group-self (on main b9ee05807): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
-#   kIngestParserVerMirror 448 -> 450 (rich 451) and kCacheVersion and kIngestCacheVersionMirror 65 -> 66 (LocalBindKind
+# 2026-12-24, feat/ruby-example-group-self (on main 36028d41d): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 458 -> 460 (rich 461) and kCacheVersion and kIngestCacheVersionMirror 65 -> 66 (LocalBindKind
 #   RubyGroupSelf and RubyGroupMixin appended), with their history comments. PLACEHOLDERS: the landing renumbers.
-#   kQSnapCacheScheme unchanged; no manifest function moved. Hash 28b36b8c38…db692131f8.
+#   kQSnapCacheScheme unchanged; no manifest function moved. Hash 911bd5397a…17f8656856.
+# 2026-12-21, #873 Dart steer walk (tangle-steer-dart-873): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 448 -> 458 (placeholder above #1055's 450, the Swift PR's 452 and #551's 456; rich 459).
+#   kCacheVersion 65 and kQSnapCacheScheme unchanged. Nothing else moved. Hash d4ff1786b7…dbee1dd756.
 # 2026-12-21, integration/train-073-final (the combined 0.7.3 train rebased onto main 8b38ad7c4, which holds #1075, #1073, #1074): RE-PINNED
 #   ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 438 -> 448 (rich 449) with one history entry
 #   per member in landing order (Zig #1079 440, Train E #1080 442, tangle lanes 0+1 444, #1078 446, community train 073c 448 for

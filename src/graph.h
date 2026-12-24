@@ -5871,7 +5871,7 @@ inline RubySelfReach::Tables buildRubySelfReach( const IngestResult& ing, const 
 // def in test code (filter.h isTestSymbol: a def inside an example group's block has no class around it, and is the
 // group's method). A call left with none is refused as external. A `.rb` file's top level is left to RubySelfReach, which leaves it alone: a block
 // there may run with another self (`routes.draw`, `FactoryBot.define`) — except an RSpec example group's block (parser
-// version 450, ruby_groupself.h): self there is the group's, "<group>N" for file N, which reaches what main reaches, a def
+// version 460, ruby_groupself.h): self there is the group's, "<group>N" for file N, which reaches what main reaches, a def
 // in test code — its own file's group defs and the true top-level ones (a spec/support helper) — and a method of a module
 // the groups mix in.
 struct RubyTopSelf
