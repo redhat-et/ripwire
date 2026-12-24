@@ -19,6 +19,9 @@
 #   test/splitconffix/three     trio_caller -> trio, three same-directory arms:               0.5 / 3 = 0.1667  -> 0.17
 #   test/splitconffix/wide      fan -> many, 17 arms of a name with 16+ definitions:          0.5 x 0.1 / 17 = 0.00294 -> 0.0029
 #   test/attribmultideffix/cpp  ParseDefault -> Normalize, two overloads in util.cc beside parser.cc: 0.5 / 2 = 0.25
+#   test/splitconffix/zero      two_globs -> TestClient::new, two glob imports: one arm 0.5, the other FE-B's listed-not-weighted
+#                               candidate at weight 0. A mean of 0 prints NO conf= (#1101 review, joyful): the formula never
+#                               gives 0, so "0" read as "this edge is false". via="name" already says how it was matched.
 #
 # ARMS
 #   M  the map's <c> rows carry the values above, conf= right after prov="split" (M1-M4); every conf= in an answer sits on a
@@ -27,7 +30,11 @@
 #   F  --for <calls> rows carry it beside prov="split" (F1)
 #   J  the map's JSON twin carries "conf" right after "prov":"split" (J1)
 #   L  every answer above that prints conf= defines it in its own legend, full and compact (L1)
-#   D  determinism: two runs, byte-identical (D1)
+#   Z  a zero mean prints no conf=: the merged x=2 row whose lowest arm is 0 (Z1), the JSON twin keeps the 0.5 arm and drops the
+#      0 one (Z2), and no answer in this gate prints conf="0" or "conf":0 anywhere (Z3)
+#   K  --format=columnar has no conf column, so its legend does not define conf= (K1; #1101 review, CodeRabbit)
+#   D  determinism: two runs, byte-identical and non-empty (D1)
+#   Every run checks the binary's exit status: an answer that crashed to empty output fails here, never passes an absence arm.
 #
 # THE SIZE LEDGER is not here: the conf= reading is a present-only legend clause, so the legend byte gates (compactlegendcheck,
 # graphlegendbudgetcheck) bill it, and test/legend_over_target.tsv registers it where it takes an answer past its pin.
@@ -52,7 +59,11 @@ echo "splitconfcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN"; exit 1; }
 
 # run NAME ROOT ARGS... — one answer into $DIR/NAME.out
-run(){ local n="$1" r="$2"; shift 2; ( cd "$r" && "$BIN" . --no-cache "$@" ) >"$DIR/$n.out" 2>"$DIR/$n.err"; }
+run(){
+    local n="$1" r="$2" rc; shift 2
+    ( cd "$r" && "$BIN" . --no-cache "$@" ) >"$DIR/$n.out" 2>"$DIR/$n.err"; rc=$?
+    [ "$rc" = 0 ] && [ -s "$DIR/$n.out" ] || no "[run] $n: exit $rc, $( wc -c <"$DIR/$n.out" | tr -d ' ' ) B of output ($*)"
+}
 # has NAME NEEDLE MSG — the answer holds the literal needle
 has(){ if grep -qF -- "$2" "$DIR/$1.out"; then ok "$3"; else no "$3 (missing: $2)"; fi; }
 # count NAME NEEDLE
@@ -72,6 +83,16 @@ for n in m_cpp m_fix; do
 done
 run m_clean "$CLEAN" --legend=full
 [ -s "$DIR/m_clean.out" ] && ! grep -q 'conf=' "$DIR/m_clean.out"; say $? "[M6] a corpus with no split prints no conf= (row or legend)" "[M6] conf= printed on a corpus with no split"
+
+echo "(Z) a zero mean prints no conf="
+has m_fix '<c n="new" prov="split" via="name" x="2"/>' "[Z1] two_globs' merged row, lowest arm 0, prints prov=\"split\" with no conf="
+run z_j "$FIX/zero" --json
+[ "$( count z_j '"prov":"split","conf":0.5' )" = 1 ] && ! grep -qE '"conf":0[,}]' "$DIR/z_j.out"
+say $? "[Z2] map --json: the 0.5 arm keeps \"conf\":0.5, the weight-0 arm has no \"conf\"" "[Z2] map --json: zero arm still prints \"conf\":0 (or the 0.5 arm lost it)"
+
+echo "(K) --format=columnar"
+run k_col "$CPP" --callees=PutInt --format=columnar --legend=full
+! grep -q 'conf=' "$DIR/k_col.out"; say $? "[K1] columnar --callees=PutInt: no conf column, and its legend does not define conf=" "[K1] columnar answer mentions conf= with no conf column"
 
 echo "(C) --callees"
 run c_put "$CPP" --callees=PutInt --legend=full
@@ -101,8 +122,12 @@ for lg in full compact; do
 done
 
 echo "(D) determinism"
-( cd "$FIX" && "$BIN" . --no-cache ) >"$DIR/d1" 2>/dev/null; ( cd "$FIX" && "$BIN" . --no-cache ) >"$DIR/d2" 2>/dev/null
-cmp -s "$DIR/d1" "$DIR/d2"; say $? "[D1] two runs of the map are byte-identical" "[D1] two runs differ"
+run d1 "$FIX"; run d2 "$FIX"
+[ -s "$DIR/d1.out" ] && cmp -s "$DIR/d1.out" "$DIR/d2.out"; say $? "[D1] two runs of the map are byte-identical (and non-empty)" "[D1] two runs differ, or printed nothing"
+
+echo "(Z3) no answer above prints a zero conf"
+z3="$( cat "$DIR"/*.out | grep -cE 'conf="0"|"conf":0[,}]' )"
+[ "$z3" = 0 ]; say $? "[Z3] no conf=\"0\" / \"conf\":0 in any answer this gate ran" "[Z3] $z3 line(s) still print a zero conf"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

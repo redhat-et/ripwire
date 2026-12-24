@@ -584,7 +584,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "overloads",         "overloads=N: N same-name defs merged in this row; shown= counts each", true },
     { "prov",              "prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only", true },
     // #672: present-only, and only ever beside prov="split" (Graph::outConf)
-    { "conf",              "conf=: beside prov=split, the resolver's mean confidence in that edge over its sites (tier x deboosts / arms; x= row: the lowest); compare splits, not a probability", true },
+    { "conf",              "conf=: beside prov=split, the resolver's mean confidence in that edge over its sites (tier x deboosts / arms; x= row: the lowest); compare splits, not a probability; none: listed by name, never weighted", true },
     // THE FOURTH SWEEP (2026-09-12): attributes that ride their documents with no reading here, which the earlier sweeps stopped
     // on at the byte pins. Owner decision: per-verb pins that fit honest definitions (docs/METHODOLOGY.md §9). The unconditional
     // root vocabulary of --impact, --safe-delete, --communities and --community reads in those roots' purpose lines above, and
