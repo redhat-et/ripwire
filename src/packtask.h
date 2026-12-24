@@ -227,7 +227,14 @@ struct Stage2ExplainAsk
 }
 enum class PackTaskClass : std::uint8_t { Off, Full, Name, Concept };   // Off: the switch is off, or a budget other than the default   // Name: one named symbol, where/what/who-calls; Concept: names none (packTaskClassOf)
 
-inline constexpr int         kPackTaskDefaultTokens  = 6000;   // the default budget when no explicit budget is given
+// ORIENT-16K (owner ruling 2026-12-18: orienting a new thread is one of the most important tasks; completeness is priced
+// over bytes): the default rose 6000 -> 16000 on 2026-12-21. At 6K the key body spent most of the bundle, so the file view
+// (R11) rarely fired; dev-A strict one-call completeness and its token cost at both budgets are in the PR that raised it.
+// An explicit --token-budget still wins, and an explicit 16000 IS the default (forsoftbudgetcheck P2). MCP explore/pack_task
+// read the same constant (budget_tokens omitted = 0 = this). Two consumers do NOT follow it, on purpose: --for's anchor
+// body allowance (kForAnchorBodyBudgetTokens below: --for page 1 is owner-pinned) and --partition's per-agent budget
+// (kPartitionAgentDefaultBudgetTokens, partition.h: N+1 bundles, priced per agent).
+inline constexpr int         kPackTaskDefaultBudgetTokens  = 16000;  // the default budget when no explicit budget is given
 inline constexpr int         kPackTaskRankTopN       = 12;     // a --partition slice's ranking window (partition.h; lanes.h brief claims)
 inline constexpr int         kPackTaskHeadRows       = kForLensDefaultTopN;   // PB1: the ranking = --for's 40-row head (PT1 design D1)
 inline constexpr std::size_t kPackTaskBodyCandidates = 6;      // top-K heads that get FULL bodies (byte budget trims further)
@@ -248,21 +255,30 @@ inline constexpr std::size_t kPackTaskWrapReserve     = 80;    // <notes>/<tests
 inline constexpr std::size_t kPackTaskWrapReserveWide = 112;   // <callers>: the same plus its of_top= attribute
 
 // The anchor-resolved body allowance's DERIVATION, checked by the compiler instead of asserted in prose:
-// serialize.h's kForAnchorBodyBudgetBytes is "what one whole default --pack-task bundle costs", i.e. what
-// kPackTaskDefaultTokens buys at kBytesPerTokenBody. This is the only translation unit where all three are
-// visible, which is why the check lives here and not beside the constant it pins.
+// serialize.h's kForAnchorBodyBudgetBytes is "what one whole default --pack-task bundle costs", i.e. what the
+// default budget buys at kBytesPerTokenBody. This is the only translation unit where all three are visible,
+// which is why the check lives here and not beside the constant it pins.
+//
+// ORIENT-16K (2026-12-21): the derivation was registered (docs/EVALS.md, the T3 body-budget round) when that default
+// was 6000. When --pack-task's default rose to 16000 the --for allowance did NOT follow — --for page 1 is owner-pinned
+// byte for byte — so the 6000 it was priced at keeps its own name here, and the derivation is checked against it. The
+// second assert keeps the registered sentence true at the new default: one anchor body still costs at most one
+// whole default bundle (now strictly less).
 //
 // A tolerance BAND, not equality (CONTRIBUTING §3): kBytesPerTokenBody is 3.80, which has no exact binary
 // representation, so 6000 * 3.80 lands a hair either side of 22800 depending on how the compiler contracts
 // the multiply — an == here would be a build that fails on some hosts and passes on others. +/- 1 B is far
 // tighter than any drift worth catching (the failure this guards is somebody editing 22800 to 30000, or
 // re-pricing kBytesPerTokenBody, and forgetting the other half of the sentence).
-static_assert( double( kForAnchorBodyBudgetBytes ) >= double( kPackTaskDefaultTokens ) * kBytesPerTokenBody - 1.0
-            && double( kForAnchorBodyBudgetBytes ) <= double( kPackTaskDefaultTokens ) * kBytesPerTokenBody + 1.0,
-               "kForAnchorBodyBudgetBytes must stay equal to kPackTaskDefaultTokens * kBytesPerTokenBody — "
-               "one anchor-resolved body may cost at most what one whole default --pack-task bundle costs. "
+inline constexpr int kForAnchorBodyBudgetTokens = 6000;   // the T3 round's default bundle, which --for's anchor body allowance is priced at
+static_assert( double( kForAnchorBodyBudgetBytes ) >= double( kForAnchorBodyBudgetTokens ) * kBytesPerTokenBody - 1.0
+            && double( kForAnchorBodyBudgetBytes ) <= double( kForAnchorBodyBudgetTokens ) * kBytesPerTokenBody + 1.0,
+               "kForAnchorBodyBudgetBytes must stay equal to kForAnchorBodyBudgetTokens * kBytesPerTokenBody — "
+               "one anchor-resolved body may cost at most what one whole 6000-token bundle costs. "
                "Changing either term without the other silently repeals the registered derivation "
                "(docs/EVALS.md, the T3 body-budget round)." );
+static_assert( kForAnchorBodyBudgetTokens <= kPackTaskDefaultBudgetTokens,
+               "one anchor-resolved --for body may never cost more than one whole default --pack-task bundle" );
 
 // F1 (graphrag harvest 2026-08-15): FIXED proportional quotas over the post-header remaining budget, computed
 // UP FRONT — one per section, sum to 1.0 — instead of the old `min( remaining, bundleBudget * frac )` per
@@ -714,7 +730,7 @@ inline std::vector<NodeId> givenSiteIds( const IngestResult& ing, std::string_vi
 
 struct PackTaskInputs
 {
-    std::size_t                        budgetTokens         = 0;       // 0 = kPackTaskDefaultTokens
+    std::size_t                        budgetTokens         = 0;       // 0 = kPackTaskDefaultBudgetTokens
     std::size_t                        sigLadderBudgetBytes = 0;       // per-doc-comment ladder budget for packSignatures (0 = unlimited; the CLI passes cfg.packBudgetBytes)
     bool                                compress             = false;   // --compress passthrough for packBodies
     const std::vector<std::uint32_t>*  fanIn  = nullptr;
@@ -770,7 +786,7 @@ struct PackTaskInputs
 
     // forbudget-soft (owner decision 2026-10-14): the caller passed this budget (CLI --pack-task --token-budget, MCP explore
     // budget_tokens) — a SOFT target. The section cascade is the default's, unchanged; the ceiling ladder does not run (the
-    // task echo and route= always ship) and nothing is labelled over_ceiling. false: the default budget (kPackTaskDefaultTokens)
+    // task echo and route= always ship) and nothing is labelled over_ceiling. false: the default budget (kPackTaskDefaultBudgetTokens)
     // and the --partition slices, which keep the hard ceiling (packtaskcheck 4b, partitioncheck 5).
     bool                               softTarget = false;
 
@@ -1489,13 +1505,13 @@ inline constexpr std::size_t kPackTaskNameMaxWords = 12;   // a longer question 
 
 // The name class: exactly one backtick identifier span (forroute rule E's reading), resolved by the key body this bundle serves,
 // a question of at most kPackTaskNameMaxWords words that routes to no wider kind than its 1-hop callers (forroute kindOf None or
-// WhoCalls — the pack's <callers> IS that answer) and asks for no call path. The default budget only (no budget, or an explicit 6000, which IS the default: forsoftbudgetcheck P2):
+// WhoCalls — the pack's <callers> IS that answer) and asks for no call path. The default budget only (no budget, or an explicit kPackTaskDefaultBudgetTokens, which IS the default: forsoftbudgetcheck P2):
 // any other budget is Off, the full bundle unfolded. --json and a --partition slice keep the full shape.
 [[nodiscard]] inline PackTaskClass packTaskClassOf( std::string_view task, NodeId keyId, const PackTaskInputs& in, bool isJson )
 {
-    if( !packClassOn() || ( in.budgetTokens != 0 && in.budgetTokens != std::size_t( kPackTaskDefaultTokens ) ) )
+    if( !packClassOn() || ( in.budgetTokens != 0 && in.budgetTokens != std::size_t( kPackTaskDefaultBudgetTokens ) ) )
     {
-        return PackTaskClass::Off;   // an explicit budget other than the default's own 6000 is the full bundle, unfolded
+        return PackTaskClass::Off;   // an explicit budget other than the default's own value is the full bundle, unfolded
     }
     if( isJson || in.innerBundle )
     {
@@ -2770,8 +2786,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // "" on every run where no cap fired, and charged exactly here like every other user-length part.
     const std::string docMentionNote = xmlCommentText( lr.docMentionNote + lr.capNote );
 
-    // ── the deterministic byte budget (default 6K tokens; in.budgetTokens overrides) ────────────────────────
-    const std::size_t budgetTokens = in.budgetTokens > 0 ? in.budgetTokens : std::size_t( kPackTaskDefaultTokens );
+    // ── the deterministic byte budget (default 16K tokens; in.budgetTokens overrides) ────────────────────────
+    const std::size_t budgetTokens = in.budgetTokens > 0 ? in.budgetTokens : std::size_t( kPackTaskDefaultBudgetTokens );
     const std::size_t bundleBudget = rw::budgetBytesForTokens( budgetTokens );
     // §B1.7 fixup + W3FIX M1: the header's user-length text is bytes kPackTaskHeaderReserve (a fixed 1024)
     // cannot bound. The fixup charged the verbatim task=/route= ATTRIBUTES and left the SIBLING one line away —

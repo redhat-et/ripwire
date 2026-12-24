@@ -45,6 +45,8 @@
 #        train/m5-1126-4: #786 put partners_none="no_git" plus its legend clause (and the est_tokens recount the
 #        longer document earns) in all four pack-task answers, #796 put floor=/floor_tail= on small.situ.txt's [3]
 #        heading, and nothing else in the fixture corpus moved at all.
+#        Re-taken again 2026-12-21 (ORIENT-16K, the --pack-task default 6000 -> 16000 tokens): the four pack-task answers
+#        moved in exactly two places each, the root's budget_tokens= and the ledger comment's budget/ceiling; nothing else.
 #   (F)  counts and commands: tests=, shown_tests=, run_first=, every n=, every exit code (--test-gate's 4), and every
 #        file's path and command through the shared reader, in order
 #   (G)  mutation controls, each of which MUST go red

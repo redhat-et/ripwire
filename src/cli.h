@@ -593,7 +593,7 @@ struct Config
     bool             packTaskFlag    = false;               // --pack-task was given at all (a bare/empty value still routes to the
                                                              // handler and refuses loudly rather than falling through to the map)
     std::string_view packTask;                              // --pack-task="TASK" (B11/L4): the budget-shared task bundle — ONE call
-                                                             // assembling, under ONE deterministic budget (default 6K tokens;
+                                                             // assembling, under ONE deterministic budget (default 16K tokens;
                                                              // --token-budget overrides), the orientation dance in FIXED order:
                                                              // (1) --for's own 40-row ranked head, (2) ONE full body — the key one,
                                                              // (3) its 1-hop caller signatures, (4) field notes, (5) tests_to_run,
@@ -920,11 +920,11 @@ inline constexpr char kHelpHead[] =
         "                                   block's next= is the call without the budget. So a larger N never serves less.\n"
         "                                   --signatures-only, the --json dialect and the\n"
         "                                   --limit page keep a row target (rows stop once it is reached, rank 1..4 always\n"
-        "                                   ship, <sigs next=> names the cut). --pack-task keeps its section shares (an explicit 6000\n"
+        "                                   ship, <sigs next=> names the cut). --pack-task keeps its section shares (an explicit 16000\n"
         "                                   serves the default's sections); --from-trace its section pricing. No lens drops a\n"
         "                                   legend clause or the task echo for it, and none labels itself over_ceiling for it:\n"
         "                                   est_tokens= may exceed N (budget_tokens= says it is the target asked). --pack-task\n"
-        "                                   without the flag keeps its hard 6K default (over_ceiling when it cannot fit).\n"
+        "                                   without the flag keeps its hard 16K default (over_ceiling when it cannot fit).\n"
         "    --help-task=TASK           describe a task, get ONE recommended command back — or an honest abstention\n"
         "                               deterministic enhanced help: recommend ONE executable Ripwire CLI command for this\n"
         "                               repository and task, or abstain when evidence/applicability is insufficient. Reports\n"
@@ -1392,6 +1392,9 @@ inline constexpr char kHelpHead[] =
         "                               seed_test_files=N of the matched files are TEST files: a test cannot reach a change it is part\n"
         "                               of, so its own symbols are not seeds of the caller walk, and its row carries seed_kind=\"test\"\n"
         "                               -- it is listed because the argument matched it (it changed, run it), not because it reaches.\n"
+        "                               seed_test_helpers=N (only when nonzero) of those are HELPERS in a test tree, not tests by their\n"
+        "                               language's naming rule (a Go file without _test.go, a Python tests/ file not named test*.py):\n"
+        "                               each is listed AND seeds the caller walk, so the tests calling it -- its own _test partner -- are named.\n"
         "                               script_gates_unmodelled= counts the script runners under test/, recursively (a path count; not\n"
         "                               every one invokes the binary) that this call's graph walk cannot see either way (script-to-binary is not\n"
         "                               a call edge) — a corpus-wide fact, not scoped to the changed set given\n"
@@ -2000,9 +2003,9 @@ inline constexpr char kHelpHead[] =
         "                               evidence) and count-drift (a count word whose list of names in Markdown or a C/C++ string disagrees with\n"
         "                               itself or with the tree's string array of those names; the row carries why=), borrowed-verdict (a Bash\n"
         "                               test script reporting a verdict through `cmd && ok \"…\" || no \"…\"` on ONE line, where the `||` fires when\n"
-        "                               the PASS reporter itself returns non-zero, so a failed write of the PASS line prints FAIL for an arm that\n"
-        "                               passed; the wrapped spelling is the same construct and deliberately not a row), silent-cap (a C++ loop\n"
-        "                               or walk that stops at a constant limit with no flag, count or total beside it and no other function naming\n"
+        "                               the PASS reporter itself returns non-zero, so a failed write of the PASS line runs the FAIL reporter for\n"
+        "                               an arm that passed; the wrapped spelling is the same construct and deliberately not a row), silent-cap (a\n"
+        "                               C++ loop or walk that stops at a constant limit with no flag, count or total beside it and no other function naming\n"
         "                               the limit; the row carries why=; about six of its rows in ten are real), npos-wrap (C++ `x.find( c ) + K` -\n"
         "                               find, rfind or a find_*_of - with no npos test of that value earlier in the function), npos-stored\n"
         "                               (`p = x.find( c ); … p + K` with p never compared earlier) and unsigned-wrap (C++ `n-- > 0` / `n-- == 0` on\n"
@@ -2766,7 +2769,7 @@ inline constexpr char kHelpTail[] =
         "                               Absent/empty file = zero effect.\n"
         "    --pack-task=\"TASK\"         the whole orientation dance in ONE call, under ONE shared budget\n"
         "                               the budget-shared task bundle: ONE call assembling, under ONE deterministic budget\n"
-        "                               (default 6K tokens; --token-budget overrides), the whole orientation dance in FIXED order —\n"
+        "                               (default 16K tokens; --token-budget overrides), the whole orientation dance in FIXED order —\n"
         "                               (1) --for's own 40-row ranked head (its order, its rules; rows past the first ten are\n"
         "                               pointer rows), (2) ONE full body, the key one — the symbol the task names, else the\n"
         "                               top-ranked; every other candidate is a <b next=--expand=...> pointer, (3) that body's\n"
@@ -2790,7 +2793,8 @@ inline constexpr char kHelpTail[] =
         "                               is a union of WHOLE modules (largest-first packing) so it reads coherently; when there are\n"
         "                               fewer modules than agents the widest is cut at its rank median and split=\"K\" says so. The\n"
         "                               core is exactly the anchors a plain --pack-task would have bodied. --token-budget then means\n"
-        "                               ONE AGENT's budget (core + its partition), not the document's — total_bytes reports the rest.\n"
+        "                               ONE AGENT's budget (core + its partition; default 6000, not the bundle's 16K), not the\n"
+        "                               document's — total_bytes reports the rest.\n"
         "                               Each inner <ctx> is byte-identical to a standalone call with that slice, so an orchestrator\n"
         "                               hands one bundle to one agent verbatim. LIMITS: overlap_mean/overlap_max are pairwise Jaccard\n"
         "                               over the ids each partition NAMES (window + bodies + their 1-hop neighbors) measured BEFORE\n"

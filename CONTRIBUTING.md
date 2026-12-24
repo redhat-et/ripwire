@@ -159,6 +159,41 @@ a degradation, so it is silent and the staleness contract is unchanged. You can 
 path on a Mac with `cmake -S . -B build-nokqueue -DCMAKE_CXX_FLAGS=-DRW_OS_HAS_KQUEUE=0` (the seam lives in
 `src/infra/os.h`, which may not name the project, so it is spelled `RW_OS_`).
 
+### Building on Windows
+
+Build natively with the **free Visual Studio Build Tools** (the "Desktop development with C++"
+workload), using either `cl` or the bundled `clang-cl`, plus CMake and Ninja. Run the build from an
+"x64 Native Tools" prompt, so `vcvars64.bat` has set up the compiler:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE= -DRIPWIRE_TESTS=ON
+cmake --build build -j
+```
+
+Add `-DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_C_COMPILER=clang-cl` for the Clang front end. `clang-cl` is an
+optional component of that workload: tick **C++ Clang tools for Windows** in the installer, or the Clang
+configure fails. CI builds both front ends on every full run; the `windows` job in
+`.github/workflows/ci.yml` shows the exact commands.
+
+The gates are `bash` scripts: run them from **Git Bash** (it ships with Git for Windows), passing the
+`.exe` path, for example `bash test/metricscheck.sh "$PWD/build/ripwire.exe"`. On Windows, CI runs the
+binary, ctest and the determinism and well-formedness checks, not the whole gate suite. A gate that
+assumes a POSIX tool can therefore still fail there, and that failure is a bug worth an issue.
+
+**Second choice: WSL2 with Red Hat's official RHEL image.** Red Hat publishes a RHEL image for WSL2 on
+its [download page](https://developers.redhat.com/products/rhel/download), and the no-cost Red Hat
+Developer subscription covers it. Inside it, the full suite runs as [Building on Linux](#building-on-linux)
+describes, on the same RHEL family CI's `rhel` (ubi9) leg builds. WSL2 builds are much slower than native
+ones, so use it for a gate that won't run natively, not as your everyday build.
+
+**MinGW-w64 GCC is not supported yet.** The tree does not build with it (MSYS2, WinLibs and the GCC
+bundled with Code::Blocks or Dev-C++ all hit the same errors), and no CI leg covers it. Adding that
+support is open as a help-wanted issue: [#970](https://github.com/redhat-et/ripwire/issues/970).
+
+The maintainers don't develop on Windows, so CI is what checks these steps. If one of them is wrong on
+your machine, please open an issue with your toolchain and the exact error; a Windows user's report is
+how this section gets better.
+
 ### Determinism gate
 
 Output is a sorted top-K. A sort has no tolerance band, so the contract is byte-identity:
@@ -828,8 +863,9 @@ then compares `scripts/ci-xplat-outputs.sh`'s verb set between that exe and the 
   this whole arrangement exists to make impossible.
 - **A conversion is byte-parity-fenced, not reviewed by eye.** `test/printffmtparitycheck.sh` hashes
   stdout and stderr per verb against `test/printf_parity.manifest`; a moved byte is a FAIL naming the verb
-  and the stream. The trap it exists for is float rendering — `%g` prints six significant digits, `{}`
-  prints the shortest round-trip (`0.3` versus `0.30000000000000004`) — so a per-specifier swap is never
+  and the stream (for `--help` and `--help=all`, naming the catalog entry: those two are pinned one line
+  per entry, so PRs that edit different flags' help do not conflict on the manifest). The trap it exists
+  for is float rendering — `%g` prints six significant digits, `{}` prints the shortest round-trip (`0.3` versus `0.30000000000000004`) — so a per-specifier swap is never
   mechanical. Every emitted byte feeds G4, the determinism gate, and the stored captures.
 - **The specifier mapping is measured. Use the measured one; do not extend it from memory.** 218 checks
   against printf on this toolchain found exactly ONE unsafe mapping, the bare `%g`/`%f` above:

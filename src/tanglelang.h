@@ -64,7 +64,8 @@ enum class TangleGate : std::uint8_t { Gates, Minor, NotApplicable };
 /// steer_noteDeclaration). None: the walk reads no declaration there, so steer stays 0 and the tangle score is nesting and deep share.
 /// Python's locals live until the function returns (no block closes a slot); every other shape's live until their block closes.
 /// Kotlin and Swift use a `statements` list as the block. Its members advance the statement clock (the row's stepParents).
-enum class SteerDecl : std::uint8_t { None, CFamily, Python, JsLexical, Java, CSharp, Go, Rust, Lua, Kotlin, Swift };
+/// Dart wraps each target in an assignable_expression, and a labelled statement is one step, not two.
+enum class SteerDecl : std::uint8_t { None, CFamily, Python, JsLexical, Java, CSharp, Go, Rust, Lua, Kotlin, Dart, Swift };
 
 /// The structural role a node kind plays in one language's row. Other: none.
 enum class TangleKind : std::uint8_t { Other, Block, If, Switch, CaseArm };
@@ -199,7 +200,7 @@ inline constexpr std::array<TangleLang, kLangCount> kTangleLangs = { {
       .stepParents = tanglekinds::kBlock, .steerDecl = SteerDecl::Lua },
     { .lang = Lang::Elixir, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .blocks = tanglekinds::kBlock },
     { .lang = Lang::Dart, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorPockets, .blocks = tanglekinds::kBlock, .ifs = tanglekinds::kIfStatement, .switches = tanglekinds::kDartSwitches,
-      .arms = tanglekinds::kDartArms },
+      .arms = tanglekinds::kDartArms, .steerDecl = SteerDecl::Dart },
     { .lang = Lang::Kotlin, .status = TangleStatus::Partial, .gate = TangleGate::Minor, .minorWhy = kTangleMinorDispatch, .ifs = tanglekinds::kIfExpression, .switches = tanglekinds::kKotlinWhens,
       .arms = tanglekinds::kKotlinArms, .stepParents = tanglekinds::kKotlinSteps,
       .scopeEnds = tanglekinds::kStatementScopes, .armsAreOwnChildren = true, .steerDecl = SteerDecl::Kotlin },
