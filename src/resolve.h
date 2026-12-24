@@ -6246,14 +6246,19 @@ inline HashSet<std::string> pythonSrcLayoutDirs( const IngestResult& ing )
     return out;
 }
 
-// #998: the uv workspace's member roots (PythonWorkspace, above resolvePythonImport), built once per include-adjacency build;
-// the member globs are a WorkspaceDecl, the declaration package.json workspaces use (a later `!glob` excludes).
+// The root-relative directories holding an indexed pyproject.toml, and the uv workspaces those files declare. The member globs
+// are a WorkspaceDecl, the declaration package.json workspaces use (a later `!glob` excludes).
+struct PyprojectScan
+{
+    std::vector<std::string>             dirs;
+    std::vector<tsimport::WorkspaceDecl> workspaces;
+};
+
 // Only an indexed pyproject.toml is read: the tree key pins its content, so an index built over this adjacency can be kept
 // (verbfs_slotreg.h, `nowrite=reads`). A probe for one that is not there would be a read nothing pins.
-inline PythonWorkspace buildPythonWorkspace( const IngestResult& ing )
+inline PyprojectScan scanPyprojects( const IngestResult& ing )
 {
-    std::vector<std::string>   withPyproject;   // root-relative directories holding a pyproject.toml
-    std::vector<tsimport::WorkspaceDecl> decls;
+    PyprojectScan out;
     for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
     {
         const std::string_view rel = rootRelPath( ing, f );
@@ -6263,22 +6268,29 @@ inline PythonWorkspace buildPythonWorkspace( const IngestResult& ing )
             continue;
         }
         const std::string dir( rel.substr( 0, cut == std::string_view::npos ? 0 : cut ) );
-        withPyproject.push_back( dir );
+        out.dirs.push_back( dir );
         const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) );
         if( std::vector<std::string> globs = text ? uvWorkspaceGlobs( *text ) : std::vector<std::string>{}; !globs.empty() )
         {
-            decls.push_back( tsimport::WorkspaceDecl{ dir, std::move( globs ) } );
+            out.workspaces.push_back( tsimport::WorkspaceDecl{ dir, std::move( globs ) } );
         }
     }
-    PythonWorkspace out;
-    if( decls.empty() )
+    return out;
+}
+
+// #998: the uv workspace's member roots (PythonWorkspace, above resolvePythonImport), built once per include-adjacency build.
+inline PythonWorkspace buildPythonWorkspace( const IngestResult& ing )
+{
+    const PyprojectScan pyprojects = scanPyprojects( ing );
+    PythonWorkspace     out;
+    if( pyprojects.workspaces.empty() )
     {
         return out;
     }
     const HashSet<std::string> srcLayouts = pythonSrcLayoutDirs( ing );
-    for( const std::string& dir : withPyproject )
+    for( const std::string& dir : pyprojects.dirs )
     {
-        for( const tsimport::WorkspaceDecl& d : decls )
+        for( const tsimport::WorkspaceDecl& d : pyprojects.workspaces )
         {
             if( d.admits( dir ) )
             {
