@@ -36,7 +36,7 @@ struct RubyGroupSelf
     // The last span of `spans` that starts at or before `byte` contains it? (sorted and disjoint: one probe)
     static bool inside( const std::vector<Span>& spans, std::uint32_t byte ) noexcept
     {
-        const auto after = std::upper_bound( spans.begin(), spans.end(), byte, []( std::uint32_t b, const Span& s ) { return b < s.first; } );
+        const auto after = sortutil::upperBound( spans, byte, std::less<> {}, &Span::first );
         return after != spans.begin() && byte < std::prev( after )->second;
     }
 
@@ -64,7 +64,7 @@ struct RubyGroupSelf
     // Does a module the groups mix in own a candidate whose owner is `owner`?
     bool mixes( std::string_view owner ) const noexcept
     {
-        const auto has = [ & ]( std::string_view n ) { return std::binary_search( mixins.begin(), mixins.end(), n, sortutil::svLess ); };
+        const auto has = [ & ]( std::string_view n ) { return sortutil::binarySearch( mixins, n, sortutil::svLess ); };
         const std::size_t cut = owner.rfind( "::" );
         return !owner.empty() && ( has( owner ) || ( cut != std::string_view::npos && has( owner.substr( cut + 2 ) ) ) );
     }
