@@ -1248,7 +1248,7 @@ function storyCards(s, { kick, head, stories, footText }){
   stat(s, "8", "registered NEGATIVES — changes built, gated green, measured against a band written before the code, and reverted rather than tuned",
     4.83, 1.86, 3.56, RED, { bsize: 42, bh: 0.66, lsize: 9.5 });
   card(s, 8.76, 1.72, 3.86, 1.72);
-  stat(s, "0", "numbers on this deck without a committed instrument behind them — §8 lists the ones this project refuses to publish at all",
+  stat(s, "2", "result sets reported but not yet reproducible from a checkout (EVALS §2b answers, §2c timing), marked where shown; every other number has a committed instrument",
     8.91, 1.86, 3.56, GREEN, { bsize: 42, bh: 0.66, lsize: 9.5 });
 
   const arms = [
@@ -1540,7 +1540,7 @@ function storyCards(s, { kick, head, stories, footText }){
   const modern = [
     ["TDAD · arXiv 2603.17973", "a static test-map cut agent-caused regressions 6.08% → 1.82%; prose TDD instructions alone made agents WORSE → the shape of --test-gate"],
     ["What-to-Retrieve · arXiv 2503.20589", "retrieval selection beats retrieval volume for coding agents → the selection-over-dumping thesis"],
-    ["LocAgent / Loc-Bench (2025)", "the localization metric (strict Acc@k) and the frozen 560-instance dataset every accuracy number here is scored on"],
+    ["LocAgent / Loc-Bench (2025)", "the localization metric (strict Acc@k) and the frozen 560-instance dataset behind the LocBench slides; every other slide names its own set"],
     ["scip-clang · Serena / clangd", "the compiler-grade oracle round 9 graded both tools against — an outside referee, not a rival"],
     ["tree-sitter", "the incremental GLR parsing substrate — 29 grammars vendored, one parser per thread"],   // Clojure CHANGELOG [0.6.8] (#349); Protocol Buffers changelog.d/proto-index.md
   ];
