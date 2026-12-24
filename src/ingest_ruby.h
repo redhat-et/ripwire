@@ -719,12 +719,26 @@ inline void captureRubyMainMixins( TSNode root, std::uint32_t fileId, std::strin
 // block and per `RSpec.configure` block (its hooks run on examples), the shared groups and the configure blocks marked as
 // the ones whose defs every group reaches; one hole span per block inside them that hands self
 // to another object; and one mixin per module the groups take in — `config.include M` on the configure block's parameter,
-// `include M` written as a statement of a group's own body. Ruby-only: the block whose self a test framework replaces is
-// RSpec's, and the language with no explicit receiver for it is Ruby.
+// `include M` written as a statement of a group's own body, either one also under an `if` / `unless` or a modifier. Ruby-only:
+// the block whose self a test framework replaces is RSpec's, and the language with no explicit receiver for it is Ruby.
 
-// The blocks whose self is another object: `x.instance_eval { }` and its kin, and a class or record built from a block.
+// The blocks whose self is another object: `x.instance_eval { }` and its kin, a class or record built from a block, and a
+// FactoryBot definition (its proxy answers every name) written inside a group.
 inline constexpr std::string_view kRubySelfRebinders[]   = { "class_eval", "class_exec", "instance_eval", "instance_exec", "module_eval", "module_exec" };
 inline constexpr std::string_view kRubyBlockClassMakers[] = { "Class", "Data", "Module", "Struct" };   // `Class.new do … end`, `Data.define do … end`
+inline constexpr std::string_view kRubyFactoryDefiners[]  = { "FactoryBot", "FactoryGirl" };           // `FactoryBot.define do … end`
+
+// The constant `n` names when it is written bare or from the root — `Class`, `::Class` — and empty for `A::Class`, which
+// is some other constant, and for anything that is no constant.
+inline std::string_view rubyRootConstant( TSNode n, std::string_view src )
+{
+    if( ts_node_is_null( n ) || !isRubyConstantNode( n ) )
+    {
+        return {};
+    }
+    const bool rooted = kindIs( ts_node_type( n ), "constant" ) || ts_node_is_null( fieldChild( n, NodeField::Scope ) );
+    return rooted ? rubyFinalConstant( n, src ) : std::string_view {};
+}
 
 // Is call `n`'s block run with another object as self?
 inline bool rubyRebindsSelf( TSNode n, std::string_view src )
@@ -734,9 +748,15 @@ inline bool rubyRebindsSelf( TSNode n, std::string_view src )
     {
         return true;
     }
-    // a receiver that is no plain constant reads as empty, which no maker is named
-    return ( m == "new" || m == "define" )
-        && std::ranges::find( kRubyBlockClassMakers, fieldChildTextOfKind( n, NodeField::Receiver, "constant", src ) ) != std::end( kRubyBlockClassMakers );
+    const TSNode recv = fieldChild( n, NodeField::Receiver );
+    // the factory capture's own receiver reading (RubyFactoryWalk::run): the final constant, however it is qualified
+    if( m == "define" && !ts_node_is_null( recv ) && isRubyConstantNode( recv )
+        && std::ranges::find( kRubyFactoryDefiners, rubyFinalConstant( recv, src ) ) != std::end( kRubyFactoryDefiners ) )
+    {
+        return true;
+    }
+    // a receiver that is no bare or rooted constant reads as empty, which no maker is named
+    return ( m == "new" || m == "define" ) && std::ranges::find( kRubyBlockClassMakers, rubyRootConstant( recv, src ) ) != std::end( kRubyBlockClassMakers );
 }
 
 // Is call `n` `RSpec.configure`?
@@ -760,9 +780,44 @@ inline std::string_view rubyBlockSoleParam( TSNode block, std::string_view src )
     return named == 1 && kindIs( ts_node_type( only ), "identifier" ) ? nodeTextOf( only, src ) : std::string_view {};
 }
 
+// The call statements of `body`, in source order, each handed to `visit`: its own, and the ones a conditional holds — the
+// statement an `if` / `unless` modifier guards (`include M if x`) and the statements of an `if` / `unless` / `elsif` /
+// `else` arm, never a condition. A statement only: `expect( x ).to include( Foo )` is an argument, never one.
+inline constexpr std::string_view kRubyGuardKinds[] = { "else", "elsif", "if", "if_modifier", "then", "unless", "unless_modifier" };
+
+template<class Visit>
+inline void rubyForEachGuardedCall( TSNode body, const Visit& visit )
+{
+    std::vector<TSNode> stack;
+    std::vector<TSNode> kids;
+    // `holder`'s named children but its condition, pushed reversed: the stack then pops them in source order
+    const auto pushHeld = [ & ]( TSNode holder, TSNode condition )
+    {
+        kids.clear();
+        ChildCursor cursor( holder );
+        forEachNamedChild( holder, cursor.cur, [ & ]( TSNode c ) { kids.push_back( c ); return true; } );
+        std::erase_if( kids, [ & ]( TSNode c ) { return !ts_node_is_null( condition ) && ts_node_eq( c, condition ); } );
+        stack.insert( stack.end(), kids.rbegin(), kids.rend() );
+    };
+    pushHeld( body, TSNode {} );
+    while( !stack.empty() )
+    {
+        const TSNode n = stack.back();
+        stack.pop_back();
+        if( kindIs( ts_node_type( n ), "call" ) )
+        {
+            visit( n );
+        }
+        else if( std::ranges::find( kRubyGuardKinds, std::string_view( ts_node_type( n ) ) ) != std::end( kRubyGuardKinds ) )
+        {
+            pushHeld( n, fieldChild( n, NodeField::Condition ) );
+        }
+    }
+}
+
 // The modules `block`'s own statements mix into the groups, as LocalBindKind::RubyGroupMixin records: `<param>.include M`
-// when `param` names the configure block's parameter, else (a group's body) a receiver-less `include M`. A statement only:
-// `expect( x ).to include( Foo )` is RSpec's matcher, an argument, never one.
+// when `param` names the configure block's parameter, else (a group's body) a receiver-less `include M` — each a statement
+// of the block or of a conditional in it (rubyForEachGuardedCall): the condition is not evaluated, the include is taken.
 inline void rubyNoteGroupMixins( TSNode block, bool configure, std::uint32_t fileId, std::string_view src, std::vector<RawBind>& binds )
 {
     const std::string_view param = configure ? rubyBlockSoleParam( block, src ) : std::string_view {};
@@ -771,12 +826,11 @@ inline void rubyNoteGroupMixins( TSNode block, bool configure, std::uint32_t fil
     {
         return;
     }
-    ChildCursor cursor( body );
-    forEachNamedChild( body, cursor.cur, [ & ]( TSNode c )
+    rubyForEachGuardedCall( body, [ & ]( TSNode c )
     {
-        if( !kindIs( ts_node_type( c ), "call" ) || fieldIdentifierText( c, NodeField::Method, src ) != "include" )
+        if( fieldIdentifierText( c, NodeField::Method, src ) != "include" )
         {
-            return true;
+            return;
         }
         const TSNode recv = fieldChild( c, NodeField::Receiver );
         const bool   mine = configure ? !ts_node_is_null( recv ) && kindIs( ts_node_type( recv ), "identifier" ) && pattern::nodeText( recv, src ) == param
@@ -786,7 +840,6 @@ inline void rubyNoteGroupMixins( TSNode block, bool configure, std::uint32_t fil
             binds.push_back( RawBind { .fileId = fileId, .startByte = ts_node_start_byte( a ), .lang = Lang::Ruby, .kind = LocalBindKind::RubyGroupMixin,
                                        .typeName = rw::InternedText( rubyConstantText( a, src ) ) } );
         }
-        return true;
     } );
 }
 

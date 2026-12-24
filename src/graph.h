@@ -5948,7 +5948,7 @@ struct RubyTopSelf
 // Is `path` a helper file Rails' `helper :all` loads — a `*_helper.rb` under an app/helpers/ directory?
 inline bool rubyIsHelperFile( std::string_view path ) noexcept
 {
-    return rubyPathUnder( path, "app/helpers/" ) && path.ends_with( "_helper.rb" );
+    return rubyPathUnder( path, "/app/helpers/" ) && path.ends_with( "_helper.rb" );
 }
 
 // What self is outside any class in the file at `path`: Rake's main in a task file, the view in a Jbuilder template.

@@ -5,10 +5,12 @@ RSpec's. A spec file's top level had no `self`, so such a receiver-less call fel
 method carried the name: an application service's `create`, a module's `def self.allow`, a service's `describe`. A group's
 block now has a `self`, and Ruby's lookup for it answers the call. That lookup reaches the defs written in that file's
 groups, a shared group's defs, top-level defs and a reopened `Object`. It also reaches the modules the groups mix in
-(`config.include M` in `RSpec.configure`, `include M` in a group, and the helper a helper spec describes) and their
-ancestors. Any other in-tree class's method, a def written inside another file's group, and another language's function are
+(`config.include M` in `RSpec.configure`, `include M` in a group, a top-level `include M`, and the helper a helper spec
+describes) and their ancestors. An include counts under an `if` / `unless` or a modifier too: the condition is not
+evaluated. Any other in-tree class's method, a def written inside another file's group, and another language's function are
 out of reach. A call left with nothing is refused as `external=`. A block that hands `self` elsewhere (`instance_eval`,
-`Class.new` and their kin) keeps the old reading. `test/rubygroupselfcheck.sh`.
+`Class.new`, `::Class.new` and their kin, and a `FactoryBot.define` written inside a group) keeps the old reading.
+`test/rubygroupselfcheck.sh`.
 
 Measured with `--pin-census` on two Rails applications, every call site, `main` (b9ee0580) vs this change, 2026-12-24:
 
@@ -34,4 +36,7 @@ examples, 13 lean on the unread `type:` filter (below), and for 1 no include was
 Known floors, each pinned in the gate: a spec file's top level outside every group, and a `FactoryBot.define` block, keep
 the old reading. `config.include M, type: :request` mixes M into every group, because the `type:` filter is not read. A
 `let` is not an indexed definition, so a call to one is `external=` rather than an edge. A shared group's `def` is read as
-reachable from every group, whether or not the calling file includes that group.
+reachable from every group, whether or not the calling file includes that group, and so is `include M` written in one
+group's body. A module is known by its final segment, as every Ruby owner in the index is, so a group that includes
+`Admin::Helpers` keeps `Other::Helpers`' methods too. A reopened `Class`'s or `Module`'s method is kept anywhere in a group,
+though only the group's own body is a class object.

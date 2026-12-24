@@ -61,12 +61,14 @@ struct RubyGroupSelf
         return s.lang != Lang::Ruby || ( s.scope.empty() && s.fileId != callerFile && groupDef( s.fileId, s.sigStartByte ) );
     }
 
-    // Does a module the groups mix in own a candidate whose owner is `owner`?
+    // Does a module the groups mix in own a candidate whose owner is `owner`? By final segment, as the index names every
+    // Ruby owner (test/rubygroupselfcheck.sh floor (f)). Class and Module count as mixed in: at its own body a group is a
+    // class object, which answers both; an example answers neither, and the candidate is kept there too (floor (e)).
     bool mixes( std::string_view owner ) const noexcept
     {
         const auto has = [ & ]( std::string_view n ) { return sortutil::binarySearch( mixins, n, sortutil::svLess ); };
         const std::size_t cut = owner.rfind( "::" );
-        return !owner.empty() && ( has( owner ) || ( cut != std::string_view::npos && has( owner.substr( cut + 2 ) ) ) );
+        return owner == "Class" || owner == "Module" || ( !owner.empty() && ( has( owner ) || ( cut != std::string_view::npos && has( owner.substr( cut + 2 ) ) ) ) );
     }
 
     // A group's self, as the key graph.h's Ruby lookups carry it: "<group>N" for file N, so the lookup knows its own file.
@@ -120,22 +122,25 @@ inline void RubyGroupSelf::finish()
     }
 }
 
-// Does `path` sit under a directory `dir` (written with its trailing slash) — its last `dir`, at the start or after a `/`?
+// Does `path` sit under a directory `dir`, written with both its slashes (`/spec/helpers/`) — one that starts the path
+// or follows a `/`, wherever in the path it sits? spec/helpers/myspec/helpers/x_spec.rb is under /spec/helpers/ by its
+// first directory, whatever its last `helpers/` follows.
 inline bool rubyPathUnder( std::string_view path, std::string_view dir ) noexcept
 {
-    const std::size_t at = path.rfind( dir );
-    return at != std::string_view::npos && ( at == 0 || path[ at - 1 ] == '/' );
+    return path.starts_with( dir.substr( 1 ) ) || path.find( dir ) != std::string_view::npos;
 }
 
 // Does a group's mixin record count? A described constant (kRubyGroupDescribedMark) only in a helper spec by rspec-rails'
 // location rule (infer_spec_type_from_file_location!: a file under spec/helpers/); every other record always.
 inline bool rubyGroupMixinKept( const IngestResult& ing, const Binding& b ) noexcept
 {
-    return !b.typeName.empty() && ( b.importedName != kRubyGroupDescribedMark || ( b.fileId < ing.files.size() && rubyPathUnder( ing.files[ b.fileId ], "spec/helpers/" ) ) );
+    return !b.typeName.empty() && ( b.importedName != kRubyGroupDescribedMark || ( b.fileId < ing.files.size() && rubyPathUnder( ing.files[ b.fileId ], "/spec/helpers/" ) ) );
 }
 
 // RubyGroupSelf over one ingest. `ancestorsOf( name )` lists a module and every name above it (graph.h RubySelfReach's,
-// over the Ruby inheritance graph with mixins), so a module the groups include brings its own mixins along.
+// over the Ruby inheritance graph with mixins), so a module the groups include brings its own mixins along. A file's
+// top-level `include M` (LocalBindKind::RubyMainMixin, ingest_ruby.h captureRubyMainMixins) counts as a group's: it mixes M
+// into Object, so every example answers M's methods; a top-level `extend M` gives them to the main object alone.
 template<class Ancestors>
 inline RubyGroupSelf buildRubyGroupSelf( const IngestResult& ing, const Ancestors& ancestorsOf )
 {
@@ -149,7 +154,8 @@ inline RubyGroupSelf buildRubyGroupSelf( const IngestResult& ing, const Ancestor
         {
             out.noteSpan( b );
         }
-        else if( b.kind == LocalBindKind::RubyGroupMixin && rubyGroupMixinKept( ing, b ) )
+        else if( ( b.kind == LocalBindKind::RubyGroupMixin && rubyGroupMixinKept( ing, b ) )
+                 || ( b.kind == LocalBindKind::RubyMainMixin && !b.typeName.empty() && b.importedName == std::string_view( "include" ) ) )
         {
             const std::string& written = b.typeName.str();
             out.noteMixin( written );
