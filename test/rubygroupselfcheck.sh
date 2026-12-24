@@ -16,13 +16,21 @@
 #     ANOTHER file's group (that group's own) nor another language's definition: it leaves the call's set, and a call left with none is refused as external —
 #     the method Ruby runs is RSpec's, FactoryBot's, Capybara's, a `let`'s, outside the index;
 #   * a block that hands self to another object (`instance_eval`, `instance_exec`, `class_eval`, `class_exec`,
-#     `module_eval`, `module_exec`, `Class.new`, `Module.new`, `Struct.new`, `Data.define`) is left as before, and so is a
-#     class or module written inside a group (its own self is RubySelfReach's).
+#     `module_eval`, `module_exec`, `Class.new`, `Module.new`, `Struct.new`, `Data.define` — `::Class.new` too — and a
+#     `FactoryBot.define` / `FactoryGirl.define` written inside a group) is left as before, and so is a class or module
+#     written inside a group (its own self is RubySelfReach's);
+#   * an include counts wherever the program states it: under an `if` / `unless` or a modifier (`config.include M if …`),
+#     and at a file's top level (`include M` there mixes M into Object, so every example answers it).
 #
 # Stated floors, each pinned below:
 #   (a) a spec file's top level OUTSIDE every group is left as before (its self is main; the name tier binds).
 #   (b) a `FactoryBot.define` block is another self (FactoryBot's definition proxy answers every name); left as before.
 #   (c) `config.include M, type: :request` mixes M into every group, not only request specs: the type filter is not read.
+#   (d) `include M` written in ONE group's body counts for every group, in every file: the including group is not kept.
+#   (e) a method of a reopened Class or Module is kept anywhere in a group, though only the group's own body is a class
+#       object (inside `it` self is an example, which answers neither).
+#   (f) a module is known by its final segment, as every Ruby owner in the index is: a group that includes Admin::Helpers
+#       keeps Other::Helpers' methods too.
 #
 # Usage:  test/rubygroupselfcheck.sh   |   RIPWIRE_BIN=asan/ripwire test/rubygroupselfcheck.sh
 # Exits non-zero on any failure. Self-contained via mktemp.
@@ -100,6 +108,7 @@ cat > "$FIX/spec/rails_helper.rb" <<'RUBY'
 RSpec.configure do |config|
   config.include FactoryBot::Syntax::Methods
   config.include NetHelper, type: :request
+  config.include FlagHelper if ENV[ "FLAGS" ]
   config.before do
     reset_clock # @configure_hook
   end
@@ -201,6 +210,107 @@ class Decoy
   def charge; end
   def badge_for( u ); end
   def title_for( p ); end
+  def stamp_group( n ); end
+  def flag_on; end
+  def tag_on; end
+  def case_on; end
+  def global_tick; end
+  def admin_only; end
+  def crumb_for( p ); end
+end
+RUBY
+
+# ── review round (PR #1103) ─────────────────────────────────────────────────────────────────────────────────────────
+# a reopened Class: at a group's own body self is the group CLASS, which answers Class's (and Module's) methods
+cat > "$FIX/lib/class_ext.rb" <<'RUBY'
+class Class
+  def stamp_group( name )
+    name
+  end
+end
+RUBY
+
+for m in Flag:flag_on Tag:tag_on Case:case_on Global:global_tick
+do
+    lower="$( printf '%s' "${m%%:*}" | tr '[:upper:]' '[:lower:]' )"
+    printf 'module %sHelper\n  def %s\n    true\n  end\nend\n' "${m%%:*}" "${m##*:}" > "$FIX/spec/support/${lower}_helper.rb"
+done
+
+# a TOP-LEVEL include mixes the module into Object: every example answers it
+cat > "$FIX/spec/support/global_mixin.rb" <<'RUBY'
+include GlobalHelper
+RUBY
+
+# two modules with one final segment: the index knows an owner by that segment (floor f)
+cat > "$FIX/spec/support/admin_helpers.rb" <<'RUBY'
+module Admin
+  module Helpers
+    def admin_only
+      true
+    end
+  end
+end
+RUBY
+
+cat > "$FIX/spec/support/other_helpers.rb" <<'RUBY'
+module Other
+  module Helpers
+    def other_only
+      true
+    end
+  end
+end
+RUBY
+
+# a helper spec whose path names `helpers/` twice: the location rule is the spec/helpers/ DIRECTORY, wherever it sits
+cat > "$FIX/app/helpers/crumb_helper.rb" <<'RUBY'
+module CrumbHelper
+  def crumb_for( page )
+    page.to_s
+  end
+end
+RUBY
+
+mkdir -p "$FIX/spec/helpers/myspec/helpers"
+cat > "$FIX/spec/helpers/myspec/helpers/crumb_helper_spec.rb" <<'RUBY'
+RSpec.describe CrumbHelper do
+  it "crumbs" do
+    crumb_for( 1 ) # @helper_nested_dir
+  end
+end
+RUBY
+
+REV=spec/requests/review_spec.rb
+cat > "$FIX/$REV" <<'RUBY'
+RSpec.describe "review" do
+  stamp_group :review # @class_body
+  include TagHelper unless ENV[ "NO_TAGS" ]
+  if ENV[ "CASES" ]
+    include CaseHelper
+  end
+  include Admin::Helpers
+
+  FactoryBot.define do
+    factory :gadget do
+      spin_count { 3 } # @nested_factory
+    end
+  end
+
+  it "reaches" do
+    flag_on # @cond_config_include
+    tag_on # @cond_group_include
+    case_on # @cond_body_include
+    global_tick # @main_include
+    admin_only # @qualified_include
+    other_only # @other_qualified
+    stamp_group :example # @class_in_example
+    ::Class.new( Widget ) do
+      spin # @abs_class_new
+    end
+    Class.new( Widget ) do
+      spin # @class_new
+    end
+  end
 end
 RUBY
 
@@ -264,6 +374,7 @@ RSpec.describe Widget do
 
   it "reads the request helper" do
     wire_response # @type_filter
+    cents # @other_group_include
   end
 end
 RUBY
@@ -356,6 +467,17 @@ reaches title_for      "TitleHelper::title_for#"          spec/views/title_helpe
 reaches cents          "MoneyHelper::cents#"              $REQ group_include     "include MoneyHelper written in a group"
 reaches spin           "Widget::spin#"                    $REQ instance_eval     "instance_eval hands self to the receiver: left as before"
 
+echo "=== review round: includes under a condition, top-level includes, qualified names, self-rebinding spellings ==="
+reaches flag_on        "FlagHelper::flag_on#"             $REV cond_config_include "config.include FlagHelper if …: a modifier still includes"
+reaches tag_on         "TagHelper::tag_on#"               $REV cond_group_include  "include TagHelper unless …, written in the group"
+reaches case_on        "CaseHelper::case_on#"             $REV cond_body_include   "include CaseHelper inside an if's body"
+reaches global_tick    "GlobalHelper::global_tick#"       $REV main_include        "a top-level include mixes the module into Object"
+reaches admin_only     "admin_helpers.rb::Helpers::admin_only#" $REV qualified_include "include Admin::Helpers: the module by its final segment"
+reaches stamp_group    "Class::stamp_group#"              $REV class_body          "at the group's own body self is the group class: Class's method"
+reaches spin           "Widget::spin#"                    $REV abs_class_new       "::Class.new's block is the new class's: left as before"
+reaches spin           "Widget::spin#"                    $REV class_new           "Class.new's block, the same"
+reaches crumb_for      "CrumbHelper::crumb_for#"          spec/helpers/myspec/helpers/crumb_helper_spec.rb helper_nested_dir "spec/helpers/ is matched as a directory, not as the path's last mention of it"
+
 echo "=== stated floors ==="
 pinned(){
     local n r; n="$( line "$2" "$3" )"
@@ -366,9 +488,16 @@ pinned(){
 pinned create        $REQ   outside_group "Abacus::create#"          "a: a spec file's top level outside every group"
 pinned spin_count    $FACT  factory       "Widget::spin_count#"      "b: a FactoryBot.define block is another self"
 pinned wire_response $MODEL type_filter   "NetHelper::wire_response#" "c: config.include's type: filter is not read"
+pinned spin_count    $REV   nested_factory "Widget::spin_count#"     "b: so is a FactoryBot.define block written inside a group"
+pinned cents         $MODEL other_group_include "MoneyHelper::cents#" "d: a group's include counts for every group"
+pinned stamp_group   $REV   class_in_example "Class::stamp_group#"   "e: Class's method is kept inside an example too"
+pinned other_only    $REV   other_qualified "other_helpers.rb::Helpers::other_only#" "f: a module is known by its final segment"
 
 echo "=== determinism and warm == cold ==="
-"$BIN" "$FIX" --no-cache >"$DIR/b.xml" 2>/dev/null
+if ! "$BIN" "$FIX" --no-cache >"$DIR/b.xml" 2>"$DIR/b.err"
+then
+    no "the second --no-cache run exited non-zero: $( head -3 "$DIR/b.err" )"
+fi
 cmp -s "$MAP" "$DIR/b.xml" && ok "byte-identical across two --no-cache runs" \
     || no "output differs across runs"
 if ! "$BIN" "$FIX" --cache="$DIR/c.bin" >"$DIR/cold.xml" 2>"$DIR/cold.err"
