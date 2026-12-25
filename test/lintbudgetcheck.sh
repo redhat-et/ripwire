@@ -10,6 +10,14 @@
 # The invariant this gate freezes: a rule's count must equal what the SAME engine reports for the same
 # query under --match (ground truth), and must NOT change when another rule's matches explode.
 #
+# "What --match reports" is counted at --lint's own granularity: DISTINCT VISIBLE ROWS, not raw captures.
+# --lint folds byte-identical rows (dedupeLintFindings in src/verbs_lint.h: a row carries file:line, the
+# enclosing symbol and the node text but no column, so two identical rows tell a reader nothing more), so
+# `f( (unsigned char)a, (unsigned char)a )` is ONE c-style-cast finding while --match's hits= says 2. The
+# truth is therefore the number of distinct (p=, in=, text) <m> rows, taken uncapped (capped="0" asserted).
+# NOT distinct file:line alone: two DIFFERENT casts on one line are two rows on both surfaces. Arm 1b holds
+# both halves on test/lintbudgetfix/twocast.c, and proves raw hits= would differ there (so the arm bites).
+#
 #   RIPWIRE_BIN=build/ripwire      bash test/lintbudgetcheck.sh
 #   RIPWIRE_BIN=build_base/ripwire bash test/lintbudgetcheck.sh   # must FAIL (pre-fix binary)
 
@@ -25,8 +33,19 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
 echo "lintbudgetcheck: BIN=$BIN  ROOT=$ROOT"
 
-# ── ground truth: the same engine, one query at a time (--match has always had its own full budget)
-truth(){ "$BIN" "$ROOT" --match="$1" 2>/dev/null | grep -oE 'hits="[0-9]+"' | head -1 | grep -oE '[0-9]+'; }
+# ── ground truth: the same engine, one query at a time (--match has always had its own full budget).
+#    matchRows DIR QUERY prints "<distinct visible rows> <raw hits>", or nothing when the window is capped
+#    or the rows do not account for every hit — an empty truth fails every arm that reads it, never passes.
+matchRows(){ "$BIN" "$1" --match="$2" --limit=10000000 --no-cache 2>/dev/null | python3 -c '
+import re, sys
+s = sys.stdin.read()
+root = re.search( r"<match [^>]*>", s )
+attr = lambda k: ( re.search( r"\b" + k + r"=\"([^\"]*)\"", root.group( 0 ) ) or [ None, None ] )[ 1 ] if root else None
+rows = re.findall( r"<m ([^>]*)>(.*?)</m>", s[ root.end(): ], re.S ) if root else []   # past the legend comment, which spells <m p= in=> too
+if attr( "capped" ) != "0" or attr( "hits_capped" ) != "0" or attr( "hits" ) != str( len( rows ) ):
+    sys.exit( 1 )
+print( len( set( rows ) ), len( rows ) )'; }
+truth(){ matchRows "$ROOT" "$1" | cut -d" " -f1; }
 GOTO_TRUTH="$( truth '(goto_statement) @c' )"
 DOWH_TRUTH="$( truth '(do_statement) @c' )"
 CAST_TRUTH="$( truth '(cast_expression) @c' )"
@@ -49,6 +68,19 @@ CAST_LINT="$( ruleCount c-style-cast )"
 [ "${CAST_LINT:-x}" = "${CAST_TRUTH:-y}" ] && [ "${CAST_LINT:-0}" -ge 200 ] \
     && ok "c-style-cast count=$CAST_LINT == --match ground truth ($CAST_TRUTH), >= 200" \
     || no "c-style-cast count=${CAST_LINT:-<none>} != --match ground truth ${CAST_TRUTH:-<none>} (expected >= 200)"
+
+# ── 1b. the truth's granularity is --lint's row identity, on a fixture where the two readings disagree:
+#       one line holds two IDENTICAL casts (one row, two hits), another two DIFFERENT casts (two rows).
+#       Raw hits= reads 4 there and --lint 3; a truth that falls back to hits= (or to file:line) fails here.
+CFIX="$ROOT/test/lintbudgetfix"
+read -r CFIX_ROWS CFIX_HITS <<<"$( matchRows "$CFIX" '(cast_expression) @c' )"
+CFIX_LINT="$( "$BIN" "$CFIX" --lint --no-cache 2>/dev/null | grep -oE '<rule name="c-style-cast" count="[0-9]+"' | grep -oE '[0-9]+' )"
+[ "${CFIX_HITS:-x}" = 4 ] && [ "${CFIX_ROWS:-x}" = 3 ] \
+    && ok "two-cast fixture: --match has 4 raw hits but 3 distinct rows (the arm can bite)" \
+    || no "two-cast fixture: --match rows=${CFIX_ROWS:-<none>} hits=${CFIX_HITS:-<none>} (want 3 rows, 4 hits)"
+[ "${CFIX_LINT:-x}" = "${CFIX_ROWS:-y}" ] \
+    && ok "two-cast fixture: --lint c-style-cast count=$CFIX_LINT == distinct --match rows ($CFIX_ROWS)" \
+    || no "two-cast fixture: --lint c-style-cast count=${CFIX_LINT:-<none>} != distinct --match rows ${CFIX_ROWS:-<none>}"
 
 # ── 2. saturation is DISCLOSED, never silent: (number_literal) alone exceeds any single-rule budget on
 #      this repo, so magic-number must declare its count a floor and the root must say findings_capped.
