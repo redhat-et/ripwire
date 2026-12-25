@@ -59,7 +59,7 @@
 // and scalar paths return identical values for identical input, which is precisely what
 // test/strkerncheck.sh asserts on 100k random buffers and on every byte of src/ and docs/.
 
-#include <algorithm>      // std::equal / std::ranges::transform — equalsIgnoreAsciiCase, upperAsciiCopy
+#include <algorithm>      // std::equal / std::ranges::transform / std::min — equalsIgnoreAsciiCase, upperAsciiCopy, TrimSet::lastNot
 #include <bit>            // std::countr_zero — the portable spelling of ctz; the scalar twins must compile on MSVC too
 #include <cstddef>
 #include <cstdint>
@@ -650,7 +650,8 @@ inline void lowerAsciiInPlace( std::string& s ) noexcept
 //
 // The identity is section 2's Tempesta range test, `(unsigned char)( c - lo ) < span`: one wrapping subtract and one
 // unsigned compare per range. A letter test first merges the cases with `c | 0x20` (which maps 'A'..'Z' onto 'a'..'z'
-// and nothing else onto them), so isAsciiAlpha is still one compare. isAsciiSpace is the exception: a 256-entry table.
+// and nothing else onto them), so isAsciiAlpha is still one compare. isAsciiSpace is the exception: a 256-entry table
+// (kTrimSpace, section 2c).
 // Picked per predicate by measurement (M2, clang -O3 -mcpu=apple-m1, best of 9, two runs; the 63,515-name identifier
 // corpus and 22 MB of src/*.h; ASCIIFOLD-B lane bench.cpp). Four loop shapes — count over text / leading run per name /
 // token edges over text / leading run per source line — in ns per byte, name, byte, line:
@@ -684,29 +685,145 @@ inline void lowerAsciiInPlace( std::string& s ) noexcept
     return isAsciiDigit( c ) || static_cast<unsigned char>( ( c | 0x20 ) - 'a' ) < 6u;
 }
 [[nodiscard]] inline constexpr bool isAsciiXDigit( char c ) noexcept { return isAsciiXDigit( static_cast<unsigned char>( c ) ); }
+// The value of a hex digit — 0..9 for '0'..'9', 10..15 for 'a'..'f' and 'A'..'F' — or -1 when c is not one (isAsciiXDigit
+// is exactly "hexDigitValue( c ) >= 0"). The \xHH / %HH / &#xH; / \\uXXXX decoders' one spelling, in place of the per-file
+// if-chains. A 256-entry table, by measurement (ASCIIFOLD-C lane benchhex.cpp, M2, best of 9, two runs; 22 MB of src/*.h plus
+// 4 MB of random hex digits): the per-file if-chain 0.280 ns/byte, the range form (isAsciiDigit, then `(c | 0x20) - 'a' < 6`)
+// 0.241, the table 0.210 — the table is one load where the range form is a branch and two compares.
+struct HexDigitTable
+{
+    signed char value[ 256 ] {};
+    constexpr HexDigitTable() noexcept
+    {
+        for( signed char& v : value )
+        {
+            v = -1;
+        }
+        for( int d = 0; d < 10; ++d )
+        {
+            value[ '0' + d ] = static_cast<signed char>( d );
+        }
+        for( int d = 0; d < 6; ++d )
+        {
+            value[ 'a' + d ] = static_cast<signed char>( 10 + d );
+            value[ 'A' + d ] = static_cast<signed char>( 10 + d );
+        }
+    }
+};
+inline constexpr HexDigitTable kHexDigit {};
+[[nodiscard]] inline constexpr int hexDigitValue( unsigned char c ) noexcept { return kHexDigit.value[ c ]; }
+[[nodiscard]] inline constexpr int hexDigitValue( char c ) noexcept { return hexDigitValue( static_cast<unsigned char>( c ) ); }
 // std::isblank in the C locale: the two horizontal blanks.
 [[nodiscard]] inline constexpr bool isAsciiBlank( unsigned char c ) noexcept { return c == ' ' || c == '\t'; }
 [[nodiscard]] inline constexpr bool isAsciiBlank( char c ) noexcept { return isAsciiBlank( static_cast<unsigned char>( c ) ); }
 
-// The isspace table: one byte per value, built at compile time from the six members so the set is written once, readably.
-// STRKERN_MUTATE drops '\v' — the can-go-red control for I4, which compares against std::isspace itself.
-struct AsciiSpaceTable
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+//  2c. kTrimBlank / kTrimBlankCr / kTrimBlankNl / kTrimLine / kTrimSpace — whitespace skips and trims
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// THE spelling of "skip / trim the whitespace" for every caller in the tree: the `s.find_first_not_of( " \t" )` /
+// `find_last_not_of( " \t\r" )` literals, the hand `while( i < s.size() && ( s[i] == ' ' || s[i] == '\t' ) ) ++i;`
+// loops and the per-file trim helpers. The tree does NOT agree on one whitespace set, and folding them into one would
+// change output (a trailing '\r' kept or dropped, a '\v' that ends a word or not), so this section ships one object
+// per set that callers actually spell, each with the same seven operations:
+//
+//   object         members                  the literals it replaces
+//   kTrimBlank     ' ' '\t'                 " \t"                     (std::isblank — the horizontal blanks)
+//   kTrimBlankCr   ' ' '\t' '\r'            " \t\r"                   (a CRLF line's tail)
+//   kTrimBlankNl   ' ' '\t' '\n'            " \t\n"
+//   kTrimLine      ' ' '\t' '\r' '\n'       " \t\r\n", " \t\n\r", " \n\r\t"  (no '\v' / '\f': JSON's whitespace)
+//   kTrimSpace     ' ' \t \n \v \f \r       " \t\n\r\f\v"               (std::isspace in the C locale; isAsciiSpace's table)
+//
+//   has( c )                 c is a member
+//   skip( s, i )             the first index >= i that is not a member, or s.size(); i itself when i >= s.size()
+//                            — exactly `while( i < s.size() && has( s[i] ) ) ++i;`
+//   skipBack( s, e, lo )     the smallest k in [lo, e] with s[k, e) all members — exactly `while( e > lo && has( s[e-1] ) ) --e;`
+//   firstNot( s, i )         == s.find_first_not_of( members, i ): an index, or npos (i >= s.size() included)
+//   lastNot( s, i )          == s.find_last_not_of( members, i ): an index, or npos (an empty s included)
+//   trimLeft / trimRight / trim( s )   s without its leading / trailing / both runs of members (a view into s)
+//
+// A set where the left and right edges differ (strip blanks in front, blanks and CR behind) composes two objects:
+// `kTrimBlankCr.trimRight( kTrimBlank.trimLeft( s ) )`. lastNot never forms npos + 1: the G1 build aborts on that wrap
+// (namesplit::trimTrailing's note), so a caller that wants "one past the last member" reads skipBack instead.
+//
+// FORM, picked by measurement (M2, clang -O3 -mcpu=apple-m1, best of 9, three runs; ASCIIFOLD-C lane bench.cpp). Each
+// member test is a 256-entry bool table — the form isAsciiSpace already ships (section 2b) — against the literal
+// find_first_not_of, a compare chain, a 64-bit shift mask and NEON (16 bytes a step, alone and behind an 8-byte table
+// prefix). Shapes: trimLeft per src/*.h line (398k lines, mean indent 5.7 bytes) / trimRight per line / trim per name
+// (the 63,515-name identifier corpus, almost never any whitespace) / skip after the line's first token, ns per call:
+//
+//   set         literal                  chain                    table                    mask                     NEON           table+NEON
+//   " \t"       5.30 / 1.17 / 1.00 / 3.74  4.92 / 1.11 / 0.86 / 3.60  4.85 / 1.12 / 0.79 / 3.62  5.21 / 1.14 / 0.97 / 3.70  3.59 / . / 1.84  3.94 / . / 0.87
+//   " \t\r"     5.61 / 1.16 / 1.16 / 3.88  5.15 / 1.12 / 0.86 / 3.67  4.85 / 1.12 / 0.79 / 3.61  5.17 / 1.17 / 0.97 / 3.57  3.61 / . / 1.90  3.95 / . / 0.86
+//   " \t\r\n"   5.58 / 1.18 / 1.14 / 3.98  5.16 / 1.12 / 0.88 / 3.81  4.79 / 1.13 / 0.79 / 3.61  5.21 / 1.15 / 0.97 / 3.57  3.77 / . / 1.87  4.04 / . / 0.89
+//   isspace     5.60 / 1.17 / 1.14 / 3.96  5.05 / 1.14 / 1.14 / 3.52  4.78 / 1.12 / 0.79 / 3.60  5.31 / 1.16 / 1.00 / 3.77  -              -
+//
+// The table wins or ties every shape (8-15 % on an indent, 20-30 % on a name, vs the literal), and the trailing edge is a
+// tie everywhere (lines rarely end in a blank). NEON wins the long indents by 25 % but loses a name by 2.3x (one wasted
+// 16-byte load per call), and even behind an 8-byte table prefix it still loses names by 10 %: short strings dominate
+// these callers (a third of the lines have no indent at all), so no SIMD path ships. One table per set is 256 bytes.
+//
+// STRKERN_MUTATE drops '\v' from kTrimSpace (I4's control: isAsciiSpace reads that table) and '\n' from kTrimLine
+// (I5's own control).
+struct TrimSet
 {
     bool in[ 256 ] {};
-    constexpr AsciiSpaceTable() noexcept
+    constexpr explicit TrimSet( std::string_view members ) noexcept
     {
-#if defined( STRKERN_MUTATE )
-        for( const unsigned char c : { ' ', '\t', '\n', '\f', '\r' } )   // MUTATION: '\v' is no longer a space.
-#else
-        for( const unsigned char c : { ' ', '\t', '\n', '\v', '\f', '\r' } )
-#endif
+        for( const char c : members )
         {
-            in[ c ] = true;
+            in[ static_cast<unsigned char>( c ) ] = true;
         }
     }
+    [[nodiscard]] constexpr bool has( char c ) const noexcept { return in[ static_cast<unsigned char>( c ) ]; }
+    [[nodiscard]] constexpr bool has( unsigned char c ) const noexcept { return in[ c ]; }
+    [[nodiscard]] constexpr std::size_t skip( std::string_view s, std::size_t i = 0 ) const noexcept
+    {
+        while( i < s.size() && has( s[ i ] ) )
+        {
+            ++i;
+        }
+        return i;
+    }
+    [[nodiscard]] constexpr std::size_t skipBack( std::string_view s, std::size_t e, std::size_t lo = 0 ) const noexcept
+    {
+        while( e > lo && has( s[ e - 1 ] ) )
+        {
+            --e;
+        }
+        return e;
+    }
+    [[nodiscard]] constexpr std::size_t firstNot( std::string_view s, std::size_t i = 0 ) const noexcept
+    {
+        const std::size_t k = skip( s, i );
+        return k < s.size() ? k : std::string_view::npos;
+    }
+    [[nodiscard]] constexpr std::size_t lastNot( std::string_view s, std::size_t i = std::string_view::npos ) const noexcept
+    {
+        if( s.empty() )
+        {
+            return std::string_view::npos;
+        }
+        const std::size_t e = skipBack( s, std::min( i, s.size() - 1 ) + 1 );
+        return e == 0 ? std::string_view::npos : e - 1;
+    }
+    [[nodiscard]] constexpr std::string_view trimLeft( std::string_view s ) const noexcept { return s.substr( skip( s ) ); }
+    [[nodiscard]] constexpr std::string_view trimRight( std::string_view s ) const noexcept { return s.substr( 0, skipBack( s, s.size() ) ); }
+    [[nodiscard]] constexpr std::string_view trim( std::string_view s ) const noexcept { return trimRight( trimLeft( s ) ); }
 };
-inline constexpr AsciiSpaceTable kAsciiSpace {};
-[[nodiscard]] inline constexpr bool isAsciiSpace( unsigned char c ) noexcept { return kAsciiSpace.in[ c ]; }
+inline constexpr TrimSet kTrimBlank { " \t" };
+inline constexpr TrimSet kTrimBlankCr { " \t\r" };
+inline constexpr TrimSet kTrimBlankNl { " \t\n" };
+#if defined( STRKERN_MUTATE )
+inline constexpr TrimSet kTrimLine { " \t\r" };              // MUTATION: '\n' is no longer line whitespace (I5 goes red).
+inline constexpr TrimSet kTrimSpace { " \t\n\f\r" };         // MUTATION: '\v' is no longer a space (I4 goes red).
+#else
+inline constexpr TrimSet kTrimLine { " \t\r\n" };
+inline constexpr TrimSet kTrimSpace { " \t\n\v\f\r" };
+#endif
+
+// isspace (section 2b) reads kTrimSpace's table: the set is written once.
+[[nodiscard]] inline constexpr bool isAsciiSpace( unsigned char c ) noexcept { return kTrimSpace.has( c ); }
 [[nodiscard]] inline constexpr bool isAsciiSpace( char c ) noexcept { return isAsciiSpace( static_cast<unsigned char>( c ) ); }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════
