@@ -1446,10 +1446,7 @@ inline bool asksEmpty( std::string_view text, std::string_view name ) noexcept
     for( std::size_t at = text.find( name ); at != std::string_view::npos; at = text.find( name, at + 1 ) )
     {
         std::string_view rest = text.substr( at + name.size() );
-        while( !rest.empty() && ( rest.front() == ' ' || rest.front() == '\t' ) )
-        {
-            rest.remove_prefix( 1 );
-        }
+        rest = strkern::kTrimBlank.trimLeft( rest );
         if( rest.starts_with( ".empty()" ) || rest.starts_with( ".empty( )" ) )
         {
             return true;
@@ -1703,10 +1700,7 @@ inline bool isDebugPrintLine( TSNode n, std::string_view src, Lang lang )
     std::size_t lineEnd = src.find( '\n', at );
     lineEnd = lineEnd == std::string_view::npos ? src.size() : lineEnd;
     std::string_view t = src.substr( at, lineEnd - at );
-    while( !t.empty() && ( t.back() == ' ' || t.back() == '\t' || t.back() == '\r' ) )
-    {
-        t.remove_suffix( 1 );
-    }
+    t = strkern::kTrimBlankCr.trimRight( t );
     if( !debugPrintRule( t, lang ) )
     {
         return false;

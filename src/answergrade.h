@@ -343,10 +343,7 @@ inline std::vector<std::string_view> linesAbove( std::string_view text, std::siz
         const std::size_t prevStart0 = prevEnd == 0 ? std::string_view::npos : text.rfind( '\n', prevEnd - 1 );
         const std::size_t prevStart = prevStart0 == std::string_view::npos ? 0 : prevStart0 + 1;
         std::string_view  line      = text.substr( prevStart, prevEnd - prevStart );
-        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) )
-        {
-            line.remove_prefix( 1 );
-        }
+        line = strkern::kTrimBlank.trimLeft( line );
         out.push_back( line );
         lineStart = prevStart;
     }
@@ -687,10 +684,7 @@ inline std::optional<bool> goImportSpecExternal( std::string_view spec, std::str
         return std::nullopt;
     }
     std::string_view alias = spec.substr( 0, open );
-    while( !alias.empty() && ( alias.back() == ' ' || alias.back() == '\t' ) )
-    {
-        alias.remove_suffix( 1 );
-    }
+    alias = strkern::kTrimBlank.trimRight( alias );
     const std::string_view path = spec.substr( open + 1, close - open - 1 );
     const std::string_view last = rw::namesplit::afterLast( path, "/" );
     if( path.empty() || path.find_first_of( " \t" ) != std::string_view::npos || ( alias.empty() ? last != q : alias != q ) )
@@ -1005,11 +999,7 @@ inline ImportToken importTokenAt( std::string_view text, std::size_t at, std::si
     {
         return ImportToken::No;
     }
-    std::size_t k = at + len;
-    while( k < text.size() && ( text[k] == ' ' || text[k] == '\t' ) )
-    {
-        ++k;
-    }
+    std::size_t k = strkern::kTrimBlank.skip( text, at + len );
     if( k > at + len && text.substr( k ).starts_with( "as" ) && k + 2 < text.size() && ( text[k + 2] == ' ' || text[k + 2] == '\t' ) )
     {
         return ImportToken::Renamed;

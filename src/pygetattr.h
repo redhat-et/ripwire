@@ -483,7 +483,7 @@ inline bool pythonGetattrMayAnswer( std::string_view src, std::string_view membe
         any = true;
         const std::size_t open = t.find( '(' );
         std::size_t       p    = open == std::string_view::npos ? t.size() : open + 1;
-        while( p < t.size() && ( t[ p ] == ' ' || t[ p ] == '\t' || t[ p ] == '\n' ) ) { ++p; }
+        p = strkern::kTrimBlankNl.skip( t, p );
         std::size_t q = p;
         while( q < t.size() && namesplit::isIdentChar( t[ q ] ) ) { ++q; }
         const std::size_t end = blockEnd( lines, i, lines.size() );

@@ -678,11 +678,7 @@ struct EditCheckRawParams
 // either: their comma splits as before, and the list that then disagrees with ingest's count is arity_unknown=, disclosed.
 inline std::size_t editCheckDefaultTemplateClose( std::string_view text, std::size_t lt ) noexcept
 {
-    std::size_t before = lt;
-    while( before > 0 && ( text[ before - 1 ] == ' ' || text[ before - 1 ] == '\t' ) )
-    {
-        --before;
-    }
+    std::size_t before = strkern::kTrimBlank.skipBack( text, lt );
     if( before == 0 || !namesplit::isIdentChar( text[ before - 1 ] ) )
     {
         return std::string_view::npos;

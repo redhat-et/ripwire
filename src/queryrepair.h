@@ -150,10 +150,7 @@ struct RepairParser
             depth += ch == '(' ? 1 : ch == ')' ? -1 : 0;
         }
         std::string_view v = src.substr( start, pos - start );
-        while( !v.empty() && strkern::isAsciiSpace( v.back() ) )
-        {
-            v.remove_suffix( 1 );
-        }
+        v = strkern::kTrimSpace.trimRight( v );
         ok = ok && !v.empty();
         return std::string( v );
     }

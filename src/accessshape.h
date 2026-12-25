@@ -132,6 +132,7 @@
 #include "infra/Diagnostics.h"  // ASSUME / DISCLOSE
 
 #include "btree.hpp"       // gtl::btree_map — sorted iteration (house rule: never std::map)
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <algorithm>
 #include <cstdint>
@@ -282,15 +283,7 @@ inline std::string chaseFieldOf( const std::string& rhsText )
                      // grammar surprise, not a field name — chaseFieldOf's caller drops the signal.
     }
     std::string field = rhsText.substr( at + skip );
-    while( !field.empty() && ( field.front() == ' ' || field.front() == '\t' ) )
-    {
-        field.erase( field.begin() );
-    }
-    while( !field.empty() && ( field.back() == ' ' || field.back() == '\t' ) )
-    {
-        field.pop_back();
-    }
-    return field;
+    return std::string( strkern::kTrimBlank.trim( field ) );
 }
 
 // WHY "first containing match" is always the CORRECT (innermost) one below, not a coincidence that

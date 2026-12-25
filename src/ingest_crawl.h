@@ -527,10 +527,7 @@ std::string finalSegment( std::string_view raw )   // allocates a std::string â†
 
     // trim trailing whitespace a `Base <String>` / `Wrapper <T>` spacing left behind (grammars usually
     // hand back tight text, but a space before the '<' would otherwise leave `Base ` after the strip).
-    while( !raw.empty() && ( raw.back() == ' ' || raw.back() == '\t' ) )
-    {
-        raw.remove_suffix( 1 );
-    }
+    raw = strkern::kTrimBlank.trimRight( raw );
     return std::string( raw );
 }
 
@@ -1524,11 +1521,7 @@ bool cudaLaunchAt( std::string_view head, std::size_t i ) noexcept
     {
         return false;   // not three '<', or four or more in a row (a conflict marker, a shift chain): not a launch
     }
-    std::size_t k = i;
-    while( k > 0 && ( head[ k - 1 ] == ' ' || head[ k - 1 ] == '\t' ) )
-    {
-        --k;
-    }
+    std::size_t k = strkern::kTrimBlank.skipBack( head, i );
     const bool afterOperator = k >= 8 && head.compare( k - 8, 8, "operator" ) == 0 && ( k == 8 || !namesplit::isIdentChar( head[ k - 9 ] ) );
     return !afterOperator;
 }

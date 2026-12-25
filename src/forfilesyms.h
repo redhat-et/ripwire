@@ -1077,11 +1077,7 @@ inline std::size_t declInitAt( std::string_view t, std::size_t at, std::string_v
     {
         return std::string_view::npos;
     }
-    std::size_t b = at;
-    while( b > 0 && ( t[b - 1] == ' ' || t[b - 1] == '\t' ) )
-    {
-        --b;
-    }
+    std::size_t b = strkern::kTrimBlank.skipBack( t, at );
     const bool column0 = at == 0 || t[at - 1] == '\n';
     bool       keyword = false;
     for( const std::string_view kw : { std::string_view( "const" ), std::string_view( "let" ), std::string_view( "var" ) } )
@@ -1102,10 +1098,7 @@ inline std::size_t declInitAt( std::string_view t, std::size_t at, std::string_v
                 return std::string_view::npos;
             }
             ++i;
-            while( i < t.size() && strkern::isAsciiSpace( t[i] ) )
-            {
-                ++i;
-            }
+            i = strkern::kTrimSpace.skip( t, i );
             return i;
         }
     }
@@ -1126,10 +1119,7 @@ inline std::string_view initCallName( std::string_view t, std::size_t p )
     {
         head.remove_prefix( 4 );
     }
-    while( !head.empty() && ( head.back() == ' ' || head.back() == '\t' ) )
-    {
-        head.remove_suffix( 1 );
-    }
+    head = strkern::kTrimBlank.trimRight( head );
     if( head.empty() || !std::ranges::all_of( head, []( char c ) { return identByte( c ) || c == '.'; } ) )
     {
         return {};

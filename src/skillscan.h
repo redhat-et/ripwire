@@ -94,11 +94,7 @@ namespace detail
 // Trim trailing whitespace (for excerpt display).
 inline std::string_view trimRight( std::string_view s ) noexcept
 {
-    while( !s.empty() && strkern::isAsciiSpace( s.back() ) )
-    {
-        s.remove_suffix( 1 );
-    }
-    return s;
+    return strkern::kTrimSpace.trimRight( s );
 }
 
 // A finding's excerpt cap: at most kSkillExcerptMaxBytes bytes in all, "..." included.
@@ -2037,14 +2033,7 @@ inline bool toolAllowed( const std::vector<std::string>& tools, std::string_view
 inline bool isExampleFenceLang( std::string_view tag ) noexcept
 {
     // Normalise: strip leading/trailing whitespace.
-    while( !tag.empty() && strkern::isAsciiSpace( tag.front() ) )
-    {
-        tag.remove_prefix( 1 );
-    }
-    while( !tag.empty() && strkern::isAsciiSpace( tag.back() ) )
-    {
-        tag.remove_suffix( 1 );
-    }
+    tag = strkern::kTrimSpace.trim( tag );
     // Empty tag → bare fence → NOT an example fence (treat as live prose → injection may fire).
     if( tag.empty() )
     {
@@ -2059,10 +2048,7 @@ inline bool isExampleFenceLang( std::string_view tag ) noexcept
 // First whitespace-delimited token of a markdown fence info string (`ini title="ansible.cfg"` -> `ini`).
 inline std::string_view firstFenceLangToken( std::string_view tag ) noexcept
 {
-    while( !tag.empty() && strkern::isAsciiSpace( tag.front() ) )
-    {
-        tag.remove_prefix( 1 );
-    }
+    tag = strkern::kTrimSpace.trimLeft( tag );
     std::ptrdiff_t end = 0;
     while( end < std::ssize( tag ) && !strkern::isAsciiSpace( tag[ std::size_t( end ) ] ) )
     {
@@ -2123,25 +2109,16 @@ inline std::string_view configAssignmentKey( std::string_view line ) noexcept
     {
         line.remove_suffix( 1 );
     }
-    while( !line.empty() && strkern::isAsciiBlank( line.front() ) )
-    {
-        line.remove_prefix( 1 );
-    }
+    line = strkern::kTrimBlank.trimLeft( line );
     const std::size_t eq = line.find( '=' );
     if( eq == std::string_view::npos || ( eq + 1 < line.size() && line[ eq + 1 ] == '=' ) )
     {
         return {};
     }
     std::string_view key = line.substr( 0, eq );
-    while( !key.empty() && strkern::isAsciiBlank( key.back() ) )
-    {
-        key.remove_suffix( 1 );
-    }
+    key = strkern::kTrimBlank.trimRight( key );
     std::string_view val = line.substr( eq + 1 );
-    while( !val.empty() && strkern::isAsciiBlank( val.front() ) )
-    {
-        val.remove_prefix( 1 );
-    }
+    val = strkern::kTrimBlank.trimLeft( val );
     return namesplit::isIdentWithExtra( key, ".-" ) && isConfigAssignPlainValue( val ) ? key : std::string_view{};
 }
 
@@ -2192,10 +2169,7 @@ public:
     SkillLineFence readLine( std::string_view line ) noexcept
     {
         const SkillLineFence membership = m_state;
-        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) )
-        {
-            line.remove_prefix( 1 );
-        }
+        line = strkern::kTrimBlank.trimLeft( line );
         if( line.size() >= 3 && ( line.compare( 0, 3, "```" ) == 0 || line.compare( 0, 3, "~~~" ) == 0 ) )
         {
             SkillFenceMarker marker{ line.front(), 3, {} };

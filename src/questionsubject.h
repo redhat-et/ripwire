@@ -162,9 +162,8 @@ static_assert( kReadsPythonFrom && kReadsEsNamed && kReadsRustUse && kReadsParen
 }
 
 // ── characters ──
-// Python's \s on ASCII: the six whitespace bytes, one set for every test, trim and skip below.
-inline constexpr std::string_view kSpaceBytes = " \t\n\r\f\v";
-[[nodiscard]] constexpr bool isSpace( char c ) noexcept { return c != '\0' && kSpaceBytes.find( c ) != std::string_view::npos; }
+// Python's \s on ASCII: the six whitespace bytes (strkern's kTrimSpace / isAsciiSpace), one set for every test, trim and skip below.
+[[nodiscard]] constexpr bool isSpace( char c ) noexcept { return strkern::isAsciiSpace( c ); }
 [[nodiscard]] constexpr bool isSegHead( char c ) noexcept { return strkern::isAsciiAlpha( c ) || c == '_' || c == '$'; }
 [[nodiscard]] inline bool isWordOrDollar( std::string_view s, std::size_t i ) noexcept { return s[ i ] == '$' || isWordAt( s, i ); }
 [[nodiscard]] constexpr bool isContinuation( char c ) noexcept { return ( static_cast<unsigned char>( c ) & 0xC0u ) == 0x80u; }
@@ -209,7 +208,7 @@ inline constexpr std::string_view kSpaceBytes = " \t\n\r\f\v";
     }
     return s.substr( a, s.find_last_not_of( chars ) - a + 1 );
 }
-[[nodiscard]] inline std::string_view trimSpaces( std::string_view s ) noexcept { return trimChars( s, kSpaceBytes ); }
+[[nodiscard]] inline std::string_view trimSpaces( std::string_view s ) noexcept { return strkern::kTrimSpace.trim( s ); }
 // The end of the whitespace run starting at `i`.
 [[nodiscard]] inline std::size_t skipSpaces( std::string_view s, std::size_t i ) noexcept { return std::min( strkern::kTrimSpace.firstNot( s, i ), s.size() ); }
 
@@ -734,7 +733,7 @@ inline void collectBareNames( std::string_view text, std::vector<Candidate>& out
     const std::string_view w     = low.substr( from, pos - from );
     const auto             phrase = [ ]( std::string_view t )
     {
-        const std::string_view head = namesplit::trimTrailing( t, kSpaceBytes );
+        const std::string_view head = strkern::kTrimSpace.trimRight( t );
         if( head.size() == t.size() || head.empty() )
         {
             return false;   // the phrase must be followed by whitespace
@@ -745,7 +744,7 @@ inline void collectBareNames( std::string_view text, std::vector<Candidate>& out
     {
         return true;
     }
-    const std::string_view noTrail = namesplit::trimTrailing( w, kSpaceBytes );
+    const std::string_view noTrail = strkern::kTrimSpace.trimRight( w );
     if( noTrail.size() == w.size() || noTrail.empty() )
     {
         return false;
@@ -770,7 +769,7 @@ inline void collectBareNames( std::string_view text, std::vector<Candidate>& out
     }
     const std::size_t      from   = codePointsBack( low, pos, 24 );
     const std::string_view before = low.substr( from, pos - from );
-    const std::string_view head   = namesplit::trimTrailing( before, kSpaceBytes );
+    const std::string_view head   = strkern::kTrimSpace.trimRight( before );
     std::string_view       best;
     for( const std::string_view k : kKindWordsBefore )
     {

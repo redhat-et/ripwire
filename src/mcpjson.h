@@ -431,10 +431,7 @@ namespace mcpdetail
         {
             if( start == std::string::npos ) { return; }
             std::string_view e( arr.data() + start, end - start );
-            while( !e.empty() && ( e.back() == ' ' || e.back() == '\t' || e.back() == '\n' || e.back() == '\r' ) )
-            {
-                e.remove_suffix( 1 );
-            }
+            e = strkern::kTrimLine.trimRight( e );
             if( !e.empty() ) { out.emplace_back( e ); }
             start = std::string::npos;
         };

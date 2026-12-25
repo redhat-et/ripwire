@@ -1516,11 +1516,7 @@ inline std::size_t openParenBefore( std::string_view text, std::size_t at ) noex
 // the identifier run right before the `(` at `open`: the call's callee (`StringVarP`, `add_argument`; a qualifier before a `.` or `::` is not part of it)
 inline std::string_view calleeBefore( std::string_view text, std::size_t open ) noexcept
 {
-    std::size_t end = open;
-    while( end > 0 && ( text[end - 1] == ' ' || text[end - 1] == '\t' ) )
-    {
-        --end;   // `quiet ("q", ...)`: blanks between the callee and its `(`
-    }
+    const std::size_t end = strkern::kTrimBlank.skipBack( text, open );   // `quiet ("q", ...)`: blanks between the callee and its `(`
     const auto stop = std::find_if_not( std::make_reverse_iterator( text.begin() + std::ptrdiff_t( end ) ), std::make_reverse_iterator( text.begin() ), namesplit::isIdentChar );
     const std::size_t from = std::size_t( stop.base() - text.begin() );
     return text.substr( from, end - from );
@@ -1534,10 +1530,7 @@ inline bool constructsArgObject( std::string_view text, std::size_t open ) noexc
     const std::size_t      nl       = calleeAt == 0 ? std::string_view::npos : text.rfind( '\n', calleeAt - 1 );
     const std::size_t      ls       = nl == std::string_view::npos ? 0 : nl + 1;
     std::string_view       head     = text.substr( ls, calleeAt - ls );
-    while( !head.empty() && ( head.back() == ' ' || head.back() == '\t' ) )
-    {
-        head.remove_suffix( 1 );
-    }
+    head = strkern::kTrimBlank.trimRight( head );
     return head.ends_with( "Arg" ) || ( head.ends_with( '>' ) && head.rfind( "Arg<" ) != std::string_view::npos );
 }
 
@@ -2320,11 +2313,7 @@ inline RegHitCtx regLangCtxOf( Lang lang ) noexcept
 // (a member-initializer list).
 inline std::optional<std::string_view> registrationOpenerAt( std::string_view text, std::size_t paren, const RegHitCtx& ctx = {} ) noexcept
 {
-    std::size_t e = paren;
-    while( e > 0 && ( text[e - 1] == ' ' || text[e - 1] == '\t' ) )
-    {
-        --e;   // `register_handler (x)`
-    }
+    const std::size_t e = strkern::kTrimBlank.skipBack( text, paren );   // `register_handler (x)`
     std::size_t b = e;
     while( b > 0 )
     {
@@ -2343,11 +2332,7 @@ inline std::optional<std::string_view> registrationOpenerAt( std::string_view te
     }
     const std::string_view callee = text.substr( b, e - b );
     const bool decorator = b > 0 && text[b - 1] == '@';
-    std::size_t ls = decorator ? b - 1 : b;
-    while( ls > 0 && ( text[ls - 1] == ' ' || text[ls - 1] == '\t' ) )
-    {
-        --ls;
-    }
+    std::size_t ls = strkern::kTrimBlank.skipBack( text, decorator ? b - 1 : b );
     const bool opensLine = ls == 0 || text[ls - 1] == '\n';
     if( !opensLine || callee.empty() || ( !strkern::isAsciiAlpha( callee.front() ) && callee.front() != '_' )
         || !reg_detail::isRegistrationCallee( callee, decorator ) )
@@ -2362,11 +2347,7 @@ inline std::optional<std::string_view> registrationOpenerAt( std::string_view te
     }
     if( ctx.cFamily )
     {
-        std::size_t p = ls;
-        while( p > 0 && ( text[p - 1] == ' ' || text[p - 1] == '\t' || text[p - 1] == '\n' || text[p - 1] == '\r' ) )
-        {
-            --p;
-        }
+        std::size_t p = strkern::kTrimLine.skipBack( text, ls );
         if( p > 0 && ( text[p - 1] == ',' || ( text[p - 1] == ':' && !( p > 1 && text[p - 2] == ':' ) ) ) )
         {
             return std::nullopt;
@@ -2379,11 +2360,7 @@ inline std::optional<std::string_view> registrationOpenerAt( std::string_view te
 // blanks and newlines, is `)` (`function (a) {`, `func(w, r) {`), the `>` of `=>` or `->`, or a Rust closure's `|`
 inline bool opensBlockBody( std::string_view text, std::size_t brace ) noexcept
 {
-    std::size_t p = brace;
-    while( p > 0 && ( text[p - 1] == ' ' || text[p - 1] == '\t' || text[p - 1] == '\n' || text[p - 1] == '\r' ) )
-    {
-        --p;
-    }
+    std::size_t p = strkern::kTrimLine.skipBack( text, brace );
     if( p == 0 )
     {
         return false;
@@ -2579,14 +2556,8 @@ inline bool isArgumentName( std::string_view text, std::size_t at, std::size_t n
         }
         ++e;
     }
-    while( b > 0 && ( text[b - 1] == ' ' || text[b - 1] == '\t' || text[b - 1] == '\n' || text[b - 1] == '\r' ) )
-    {
-        --b;
-    }
-    while( e < text.size() && ( text[e] == ' ' || text[e] == '\t' || text[e] == '\n' || text[e] == '\r' ) )
-    {
-        ++e;
-    }
+    b = strkern::kTrimLine.skipBack( text, b );
+    e = strkern::kTrimLine.skip( text, e );
     return b > 0 && ( text[b - 1] == '(' || text[b - 1] == ',' ) && e < text.size() && ( text[e] == ',' || text[e] == ')' );
 }
 
@@ -2708,10 +2679,7 @@ inline std::optional<SubscriptWrite> subscriptWriteOf( std::string_view t ) noex
         }
         i += sep;
     }
-    while( i < t.size() && ( t[i] == ' ' || t[i] == '\t' ) )
-    {
-        ++i;
-    }
+    i = strkern::kTrimBlank.skip( t, i );
     if( !indexed || i >= t.size() || t[i] != '=' || ( i + 1 < t.size() && t[i + 1] == '=' ) )
     {
         return std::nullopt;
@@ -3132,11 +3100,7 @@ inline bool isRustFlagAttribute( std::string_view text, std::string_view callee 
     {
         return false;
     }
-    std::size_t before = std::size_t( callee.data() - text.data() );
-    while( before > 0 && ( text[before - 1] == ' ' || text[before - 1] == '\t' ) )
-    {
-        --before;
-    }
+    std::size_t before = strkern::kTrimBlank.skipBack( text, std::size_t( callee.data() - text.data() ) );
     return before >= 2 && text[before - 1] == '[' && text[before - 2] == '#';
 }
 
@@ -3154,11 +3118,7 @@ inline bool definesFlagByKeyword( std::string_view text, std::size_t open, std::
     {
         return true;
     }
-    std::size_t before = open;
-    while( before > 0 && strkern::isAsciiSpace( text[before - 1] ) )
-    {
-        --before;
-    }
+    std::size_t before = strkern::kTrimSpace.skipBack( text, open );
     return callee.empty() && before > 0 && text[before - 1] == ')';
 }
 

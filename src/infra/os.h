@@ -968,10 +968,7 @@ inline std::uint64_t mem_footprint_peak()
         return 0;
     }
     std::string_view rest = text.substr( at + 7 );
-    while( !rest.empty() && ( rest.front() == ' ' || rest.front() == '\t' ) )
-    {
-        rest.remove_prefix( 1 );
-    }
+    rest = strkern::kTrimBlank.trimLeft( rest );
     const long long kib = procfs::leading_int( rest );   // "VmHWM:\t  123456 kB"
     return kib > 0 ? std::uint64_t( kib ) * 1024u : 0;
 }

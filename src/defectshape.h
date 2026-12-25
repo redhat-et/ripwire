@@ -314,10 +314,7 @@ struct CppPreproc
 // The identifier at s[i..] after spaces and tabs; advances i past it (empty when there is none).
 inline std::string_view ppWord( std::string_view s, std::size_t& i ) noexcept
 {
-    while( i < s.size() && ( s[i] == ' ' || s[i] == '\t' ) )
-    {
-        ++i;
-    }
+    i = strkern::kTrimBlank.skip( s, i );
     const std::size_t b = i;
     while( i < s.size() && isIdentChar( s[i] ) )
     {
@@ -334,11 +331,7 @@ inline std::size_t skipIfZeroRegion( std::string_view s, std::size_t lineEnd ) n
     int depth = 0;
     for( std::size_t ls = lineEnd; ls < s.size(); )
     {
-        std::size_t j = ls;
-        while( j < s.size() && ( s[j] == ' ' || s[j] == '\t' ) )
-        {
-            ++j;
-        }
+        std::size_t j = strkern::kTrimBlank.skip( s, ls );
         if( j < s.size() && s[j] == '#' )
         {
             ++j;
@@ -370,19 +363,13 @@ inline bool isIfZero( std::string_view s, std::size_t hash ) noexcept
     {
         return false;
     }
-    while( j < s.size() && ( s[j] == ' ' || s[j] == '\t' ) )
-    {
-        ++j;
-    }
+    j = strkern::kTrimBlank.skip( s, j );
     if( j >= s.size() || s[j] != '0' )
     {
         return false;
     }
     ++j;
-    while( j < s.size() && ( s[j] == ' ' || s[j] == '\t' || s[j] == '\r' ) )
-    {
-        ++j;
-    }
+    j = strkern::kTrimBlankCr.skip( s, j );
     return j >= s.size() || s[j] == '\n' || ( s[j] == '/' && j + 1 < s.size() && ( s[j + 1] == '/' || s[j + 1] == '*' ) );
 }
 

@@ -188,10 +188,7 @@ inline void langMapAliasRow( LangMap& m, const std::string& key, std::string_vie
 // `key = value` line is an [overrule] suffix list or a client-map row.
 inline void langMapLine( LangMap& m, std::string_view line, bool& inOverrule )
 {
-    while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' || line.front() == '\r' ) )
-    {
-        line.remove_prefix( 1 );
-    }
+    line = strkern::kTrimBlankCr.trimLeft( line );
     if( line.empty() || line.front() == '#' )
     {
         return;

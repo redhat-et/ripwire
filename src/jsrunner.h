@@ -195,10 +195,7 @@ inline std::size_t topLevelValueStart( std::string_view json, std::string_view k
                     return std::string_view::npos;
                 }
                 ++v;
-                while( v < json.size() && ( json[v] == ' ' || json[v] == '\t' || json[v] == '\n' || json[v] == '\r' ) )
-                {
-                    ++v;
-                }
+                v = strkern::kTrimLine.skip( json, v );
                 return v < json.size() ? v : std::string_view::npos;
             }
             continue;   // p already advanced past this string by readQuoted
@@ -285,10 +282,7 @@ inline bool hasKey( std::string_view body, std::string_view name )
             break;
         }
         p = colon + 1;
-        while( p < body.size() && ( body[p] == ' ' || body[p] == '\t' ) )
-        {
-            ++p;
-        }
+        p = strkern::kTrimBlank.skip( body, p );
         if( key == name )
         {
             return true;
@@ -332,10 +326,7 @@ inline std::string stringValue( std::string_view body, std::string_view key )
             break;
         }
         p = colon + 1;
-        while( p < body.size() && ( body[p] == ' ' || body[p] == '\t' ) )
-        {
-            ++p;
-        }
+        p = strkern::kTrimBlank.skip( body, p );
         const bool isStr = p < body.size() && body[p] == '"';
         if( k == key )
         {
@@ -1201,11 +1192,7 @@ inline long long operatorCeil( std::string_view op, long long major, long long m
 
 inline EngineClause engineClause( std::string_view clause ) noexcept
 {
-    std::size_t p = 0;
-    while( p < clause.size() && ( clause[p] == ' ' || clause[p] == '\t' ) )
-    {
-        ++p;
-    }
+    std::size_t p = strkern::kTrimBlank.skip( clause );
     if( p < clause.size() && clause[p] == '<' )
     {
         return {};   // an upper-bound-led clause asserts nothing about the floor: read as "admits anything"

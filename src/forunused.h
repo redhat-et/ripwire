@@ -1419,11 +1419,7 @@ private:
                     {
                         const std::size_t after = p + n.size();
                         const bool whole = ( p == 0 || !isIdent( line[p - 1] ) ) && ( after >= line.size() || !isIdent( line[after] ) );
-                        std::size_t k = after;
-                        while( k < line.size() && ( line[k] == ' ' || line[k] == '\t' ) )
-                        {
-                            ++k;
-                        }
+                        std::size_t k = strkern::kTrimBlank.skip( line, after );
                         const std::string_view rest = line.substr( k );
                         const bool member = rest.starts_with( '.' ) && !rest.starts_with( ".__dict__" );
                         const bool quotedWord = p > 0 && after < line.size() && line[after] == line[p - 1] && ( line[after] == '"' || line[after] == '\'' );
@@ -1483,11 +1479,7 @@ private:
     {
         for( std::size_t p = src.find( '#' ); p != std::string_view::npos; p = src.find( '#', p + 1 ) )
         {
-            std::size_t k = p + 1;
-            while( k < src.size() && ( src[k] == ' ' || src[k] == '\t' ) )
-            {
-                ++k;
-            }
+            std::size_t k = strkern::kTrimBlank.skip( src, p + 1 );
             const std::string_view rest = src.substr( k );
             if( !rest.starts_with( "include" ) && !rest.starts_with( "import" ) )
             {
@@ -1717,19 +1709,13 @@ private:
     // `"render" + kind`, `.concat(` : the literal is joined to something computed
     static bool joinedAfter( std::string_view src, std::size_t pos ) noexcept
     {
-        while( pos < src.size() && ( src[pos] == ' ' || src[pos] == '\t' ) )
-        {
-            ++pos;
-        }
+        pos = strkern::kTrimBlank.skip( src, pos );
         return pos < src.size() && ( ( src[pos] == '+' && ( pos + 1 >= src.size() || src[pos + 1] != '+' ) ) || src.substr( pos ).starts_with( ".concat(" ) );
     }
 
     static bool joinedBefore( std::string_view src, std::size_t pos ) noexcept
     {
-        while( pos > 0 && ( src[pos - 1] == ' ' || src[pos - 1] == '\t' ) )
-        {
-            --pos;
-        }
+        pos = strkern::kTrimBlank.skipBack( src, pos );
         return pos > 0 && src[pos - 1] == '+' && ( pos < 2 || src[pos - 2] != '+' );
     }
 
@@ -1846,11 +1832,7 @@ private:
     // may be reached by the member lookup that follows, so the table reads built-name. A fully computed name (no literal head) names no directory and is not read.
     void dynamicImport( std::size_t open, std::string_view src ) noexcept
     {
-        std::size_t k = open + 1;
-        while( k < src.size() && ( src[k] == ' ' || src[k] == '\t' ) )
-        {
-            ++k;
-        }
+        std::size_t k = strkern::kTrimBlank.skip( src, open + 1 );
         for( int pre = 0; pre < 3 && k < src.size() && ( src[k] == 'f' || src[k] == 'r' || src[k] == 'b' ); ++pre )
         {
             ++k;

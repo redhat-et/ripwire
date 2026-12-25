@@ -219,14 +219,7 @@ inline bool ncBoolTypeName( std::string_view token ) noexcept
 // attributes, tuples, quoted annotations…) — structured means NOT confidently known here.
 inline std::string_view bareIdentifierOnly( std::string_view text ) noexcept
 {
-    while( !text.empty() && ( text.front() == ' ' || text.front() == '\t' || text.front() == '\n' || text.front() == '\r' ) )
-    {
-        text.remove_prefix( 1 );
-    }
-    while( !text.empty() && ( text.back() == ' ' || text.back() == '\t' || text.back() == '\n' || text.back() == '\r' ) )
-    {
-        text.remove_suffix( 1 );
-    }
+    text = strkern::kTrimLine.trim( text );
     if( text.empty() || !( strkern::isAsciiAlpha( text.front() ) || text.front() == '_' ) )
     {
         return {};
@@ -291,10 +284,7 @@ inline ReturnTypeFact returnTypeFromSignature( const Symbol& s, std::string_view
             return fact;
         }
         std::string_view after = sig.substr( parenPos + 1 );
-        while( !after.empty() && ( after.front() == ' ' || after.front() == '\t' ) )
-        {
-            after.remove_prefix( 1 );
-        }
+        after = strkern::kTrimBlank.trimLeft( after );
         if( after.empty() || after.front() != ':' )
         {
             return fact;
@@ -332,11 +322,7 @@ inline ReturnTypeFact returnTypeFromSignature( const Symbol& s, std::string_view
             {
                 continue;   // substring of a longer identifier
             }
-            std::size_t after = candidate + s.name.size();
-            while( after < sig.size() && ( sig[after] == ' ' || sig[after] == '\t' || sig[after] == '\n' || sig[after] == '\r' ) )
-            {
-                ++after;
-            }
+            std::size_t after = strkern::kTrimLine.skip( sig, candidate + s.name.size() );
             if( after < sig.size() && sig[after] == '(' )
             {
                 namePos = candidate;

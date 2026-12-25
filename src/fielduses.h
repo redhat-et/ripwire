@@ -168,11 +168,7 @@ inline bool memberDeclShaped( std::string_view line, std::size_t at, std::size_t
     {
         return false;
     }
-    std::size_t after = at + nameLen;
-    while( after < line.size() && ( line[ after ] == ' ' || line[ after ] == '\t' ) )
-    {
-        ++after;
-    }
+    std::size_t after = strkern::kTrimBlank.skip( line, at + nameLen );
     if( after < line.size() && ( line[ after ] == '?' || line[ after ] == '!' ) )
     {
         ++after;

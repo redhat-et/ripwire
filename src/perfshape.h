@@ -375,10 +375,7 @@ inline CallReceiver receiverOfCall( std::string_view src, std::size_t at, std::s
         return CallReceiver::None;
     }
     std::size_t before = hit;   // one past the byte being read
-    while( before > 0 && ( src[before - 1] == ' ' || src[before - 1] == '\t' || src[before - 1] == '\n' || src[before - 1] == '\r' ) )
-    {
-        --before;
-    }
+    before = strkern::kTrimLine.skipBack( src, before );
     const bool dot   = before > 0 && src[before - 1] == '.';
     const bool arrow = before > 1 && src[before - 1] == '>' && src[before - 2] == '-';
     if( !dot && !arrow )

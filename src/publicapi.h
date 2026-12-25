@@ -116,10 +116,7 @@ inline bool headHolds( std::string_view head, std::span<const std::string_view> 
     std::size_t at = 0;
     while( at < head.size() )
     {
-        while( at < head.size() && ( head[at] == ' ' || head[at] == '\t' || head[at] == '\r' ) )
-        {
-            ++at;
-        }
+        at = strkern::kTrimBlankCr.skip( head, at );
         std::size_t end   = at;
         int         depth = 0;
         while( end < head.size() && ( depth > 0 || ( head[end] != ' ' && head[end] != '\t' && head[end] != '\r' ) ) )

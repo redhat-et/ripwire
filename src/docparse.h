@@ -606,10 +606,7 @@ inline std::string extractHtmlFlat( std::string_view html )
             ++k;
         }
     }
-    while( !collapsed.empty() && strkern::isAsciiSpace( collapsed.back() ) )
-    {
-        collapsed.pop_back();
-    }
+    collapsed.resize( strkern::kTrimSpace.skipBack( collapsed, collapsed.size() ) );
     return collapsed;
 }
 

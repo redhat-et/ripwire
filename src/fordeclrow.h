@@ -157,10 +157,7 @@ inline std::vector<ForParenGroup> forTopLevelGroups( std::string_view span )
 inline std::string_view forNameBeforeGroup( std::string_view span, std::size_t open, std::size_t& start )
 {
     std::string_view head = span.substr( 0, open );
-    while( !head.empty() && strkern::isAsciiSpace( head.back() ) )
-    {
-        head.remove_suffix( 1 );
-    }
+    head = strkern::kTrimSpace.trimRight( head );
     start = head.size();
     while( start > 0 && forIsSymbolChar( head[ start - 1 ] ) )
     {
