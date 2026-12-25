@@ -17,6 +17,7 @@
 // it did not change behaviour.
 
 #include "Diagnostics.h" // ASSUME — the depth invariant below
+#include "strkern.h"     // isAsciiAlnum / isAsciiAlpha — the byte classes isIdentChar / isIdentStart are built on
 
 #include <algorithm>
 #include <cstddef>
@@ -32,13 +33,12 @@ namespace namesplit
 // each one that spells it itself is a clone --quality-delta correctly flags (mention.h's isIdentChar and
 // pattern.h's metavariable scanner were the two that collided). Deliberately ASCII-only: every caller is
 // scanning a NAME SPELLING it produced or a pattern the user typed, not arbitrary Unicode source.
-inline bool isIdentChar( char c ) noexcept
-{
-    return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
-}
+// The byte classes underneath are strkern's (section 2b); this pair is the identifier layer on top of them, and the one
+// definition every per-file isIdent/isWord copy forwards to.
+inline constexpr bool isIdentChar( char c ) noexcept { return strkern::isAsciiAlnum( c ) || c == '_'; }
 
 // ...and the same minus the digits: what may START an identifier.
-inline bool isIdentStart( char c ) noexcept { return isIdentChar( c ) && !( c >= '0' && c <= '9' ); }
+inline constexpr bool isIdentStart( char c ) noexcept { return strkern::isAsciiAlpha( c ) || c == '_'; }
 
 // The ONE "is this whole spelling an ASCII identifier" test: a start byte, then identifier bytes (a Go type name, a parameter).
 inline bool isIdentifier( std::string_view s ) noexcept
