@@ -552,7 +552,10 @@ inline std::string extractHtmlFlat( std::string_view html )
             // '&' rescanned the document once per '&')
             const std::size_t rel  = html.substr( i, 9 ).find( ';' );
             const std::size_t semi = rel == std::string_view::npos ? rel : i + rel;
-            if( semi != std::string_view::npos )
+            // an entity is a name or a #number: "& Jerry;" and "&& run();" are a bare '&' and text (htmldoc.h decodeEntity's rule)
+            const std::string_view name = semi == std::string_view::npos ? std::string_view() : html.substr( i + 1, semi - i - 1 );
+            if( semi != std::string_view::npos
+                && std::ranges::all_of( name.starts_with( '#' ) ? name.substr( 1 ) : name, []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0; } ) )
             {
                 const std::string_view ent = html.substr( i, semi - i + 1 );
                 if( ent == "&amp;" )
