@@ -34,6 +34,8 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-24, Swift steering (#873), merged after Dart. Re-pinned with UPDATE_GOLDEN=1 for kParserVer and kIngestParserVerMirror
+#   458 -> 460 (rich 461). Cached Swift steer and tangle change. kQSnapCacheScheme and kCacheVersion are unchanged.
 # 2026-12-21, #873 Dart steer walk (tangle-steer-dart-873): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 448 -> 458 (placeholder above #1055's 450, the Swift PR's 452 and #551's 456; rich 459).
 #   kCacheVersion 65 and kQSnapCacheScheme unchanged. Nothing else moved. Hash d4ff1786b7…dbee1dd756.
