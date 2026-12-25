@@ -59,11 +59,13 @@
 // and scalar paths return identical values for identical input, which is precisely what
 // test/strkerncheck.sh asserts on 100k random buffers and on every byte of src/ and docs/.
 
+#include <algorithm>      // std::equal / std::ranges::transform — equalsIgnoreAsciiCase, upperAsciiCopy
 #include <bit>            // std::countr_zero — the portable spelling of ctz; the scalar twins must compile on MSVC too
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>       // std::numeric_limits — the mask-width static_assert: an index shifted into a mask must fit it
+#include <string>       // lowerAsciiCopy / lowerAsciiInPlace — the std::string adapters of section 2, not the kernels
 #include <string_view>
 
 #if defined( __ARM_NEON )
@@ -277,6 +279,35 @@ inline void classMasks( const char* p, std::size_t n, Masks& out ) noexcept
 // same test is biased by 0x80: subtracting `'A' + 0x80` produces `( c - 'A' ) ^ 0x80`, and the unsigned
 // `< 26` becomes the signed `> -103` with the constant on the left. Same predicate, one instruction each.
 
+// ── the per-byte form: THE scalar spelling of the fold, for every caller in the tree ────────────────────
+// asciiLower / asciiUpper are what the host means by "lowercase/uppercase a byte". They replace std::tolower /
+// std::toupper and every hand-spelled `c - 'A' + 'a'`, `c + 32` or `c | 0x20` (one place per feature family). The
+// result is byte-identical to std::tolower / std::toupper in the C locale for all 256 byte values — the only locale
+// this program runs in, since nothing in it calls setlocale — and test/verify_strkern.cpp I1 asserts exactly that.
+// Unlike std::tolower they take a byte, never an int that must first be cast to unsigned char (std::tolower of a
+// negative char is undefined behaviour), they are constexpr, and they are not an opaque libc call: a plain loop
+// over asciiLower is auto-vectorized (measured 54 GB/s on M2, std::tolower's loop 0.66 GB/s).
+// Two overloads on purpose: a `char` argument returns a `char` and an `unsigned char` one returns an `unsigned
+// char`, so no call site needs an implicit sign change (G1's -fsanitize=integer aborts on one at a byte >= 0x80).
+// An int argument is ambiguous and does not compile — cast it to the byte type it really is.
+[[nodiscard]] inline constexpr unsigned char asciiLower( unsigned char c ) noexcept
+{
+    return static_cast<unsigned char>( c | ( unsigned( static_cast<unsigned char>( c - 'A' ) < 26u ) << 5 ) );
+}
+[[nodiscard]] inline constexpr char asciiLower( char c ) noexcept
+{
+    return static_cast<char>( asciiLower( static_cast<unsigned char>( c ) ) );
+}
+// The mirror identity: `(unsigned char)( c - 'a' ) < 26` is true exactly for 'a'..'z', whose bit 5 is set, so XOR clears it.
+[[nodiscard]] inline constexpr unsigned char asciiUpper( unsigned char c ) noexcept
+{
+    return static_cast<unsigned char>( c ^ ( unsigned( static_cast<unsigned char>( c - 'a' ) < 26u ) << 5 ) );
+}
+[[nodiscard]] inline constexpr char asciiUpper( char c ) noexcept
+{
+    return static_cast<char>( asciiUpper( static_cast<unsigned char>( c ) ) );
+}
+
 // SWAR fold of eight bytes at once (Lemire's formulation, high-bit arithmetic only, no per-byte branch).
 // `heptets` clears bit 7 so a byte >= 0x80 cannot borrow into its neighbour's compare; the final `& ~x`
 // then excludes those bytes from the fold, since their true value was never in 'A'..'Z'.
@@ -311,38 +342,130 @@ inline void lowerFoldAscii_scalar( char* p, std::size_t n ) noexcept
     }
 }
 
-inline void lowerFoldAscii( char* p, std::size_t n ) noexcept
+// A span shorter than one NEON block (most identifiers: 63,515 names from src/ average 11 B). Two OVERLAPPING SWAR words
+// cover 4..16 bytes with no per-byte loop — the fold is idempotent, so a byte folded twice is still right — and the last
+// 1..3 bytes take the per-byte identity. Measured on M2 over those 63k names: 3.9 ns/name, against 8.8 ns for the SWAR
+// loop plus byte tail that lowerFoldAscii_scalar runs (the oracle keeps that plainer shape on purpose).
+inline void lowerFoldAsciiShort( char* p, std::size_t n ) noexcept
 {
-    std::size_t k = 0;
+    if( n >= 8 )
+    {
+        std::uint64_t head = 0, tail = 0;
+        std::memcpy( &head, p, 8 );
+        std::memcpy( &tail, p + n - 8, 8 );
+        tail = swarLowerFold8( tail );
+        head = swarLowerFold8( head );
+        std::memcpy( p + n - 8, &tail, 8 );
+        std::memcpy( p, &head, 8 );
+        return;
+    }
+    if( n >= 4 )
+    {
+        std::uint32_t head = 0, tail = 0;   // zero-extended to 64 bits, the four high bytes are 0x00 and never fold
+        std::memcpy( &head, p, 4 );
+        std::memcpy( &tail, p + n - 4, 4 );
+        tail = static_cast<std::uint32_t>( swarLowerFold8( tail ) );
+        head = static_cast<std::uint32_t>( swarLowerFold8( head ) );
+        std::memcpy( p + n - 4, &tail, 4 );
+        std::memcpy( p, &head, 4 );
+        return;
+    }
+    for( std::size_t k = 0; k < n; ++k )
+    {
+        p[ k ] = asciiLower( p[ k ] );
+    }
+}
+
+// The vector paths share one shape, and the fold's idempotence is what makes it legal: chunks may OVERLAP, because a byte
+// folded twice is still right. So no path has a scalar tail: n < 16 goes to lowerFoldAsciiShort, and the last partial block
+// is one more full block loaded at p + n - block. NEON runs four independent 16-byte blocks per iteration (64 B), then
+// single blocks, then the overlapping one. Measured on M2 (clang -O2 -mcpu=apple-m1, tmp harness of the ASCIIFOLD-A lane):
+// 52-53 GB/s on 16 KB and 1 MB buffers against 40 for the one-block loop this replaced; clang's auto-vectorization of a
+// plain asciiLower loop measured 53-54 in the same runs (within 2 %; a plain-loop body was also tried and is not used —
+// the NEON path must not depend on a vectorizer GCC's -O2 cost model may decline). Short spans: 3.5-3.9 ns per identifier
+// against 9.2 before. AVX2 has the same shape — 32-byte blocks, two overlapping 16-byte SSE blocks for 16 <= n < 32, one
+// overlapping 32-byte block at the end — and is UNMEASURED (no x86 host in the lane); its parity is strkerncheck.sh's.
 #if defined( __ARM_NEON )
+inline void lowerFoldAscii_neon( char* p, std::size_t n ) noexcept   // n >= 16
+{
   #if defined( STRKERN_MUTATE )
     const uint8x16_t kSpan = vdupq_n_u8( 25 );   // MUTATION: 'Z' stops folding. SIMD only.
   #else
     const uint8x16_t kSpan = vdupq_n_u8( 26 );
   #endif
+    const uint8x16_t kA    = vdupq_n_u8( 'A' );
+    const uint8x16_t kCase = vdupq_n_u8( 0x20 );
+    const auto       fold  = [ & ]( uint8x16_t v ) noexcept { return vorrq_u8( v, vandq_u8( vcltq_u8( vsubq_u8( v, kA ), kSpan ), kCase ) ); };
+    auto*            q     = reinterpret_cast<std::uint8_t*>( p );
+    std::size_t      k     = 0;
+    for( ; k + 64 <= n; k += 64 )
+    {
+        const uint8x16_t a = vld1q_u8( q + k ), b = vld1q_u8( q + k + 16 ), c = vld1q_u8( q + k + 32 ), d = vld1q_u8( q + k + 48 );
+        vst1q_u8( q + k, fold( a ) );
+        vst1q_u8( q + k + 16, fold( b ) );
+        vst1q_u8( q + k + 32, fold( c ) );
+        vst1q_u8( q + k + 48, fold( d ) );
+    }
     for( ; k + 16 <= n; k += 16 )
     {
-        auto*            q     = reinterpret_cast<std::uint8_t*>( p + k );
-        const uint8x16_t v     = vld1q_u8( q );
-        const uint8x16_t isUp  = vcltq_u8( vsubq_u8( v, vdupq_n_u8( 'A' ) ), kSpan );
-        vst1q_u8( q, vorrq_u8( v, vandq_u8( isUp, vdupq_n_u8( 0x20 ) ) ) );
+        vst1q_u8( q + k, fold( vld1q_u8( q + k ) ) );
     }
+    if( k < n )
+    {
+        vst1q_u8( q + n - 16, fold( vld1q_u8( q + n - 16 ) ) );   // overlaps bytes already folded; the fold is idempotent
+    }
+}
 #elif defined( __AVX2__ )
+inline void lowerFoldAscii_avx2( char* p, std::size_t n ) noexcept   // n >= 16
+{
   #if defined( STRKERN_MUTATE )
-    const __m256i kBound = _mm256_set1_epi8( char( 0x99 ) );   // MUTATION: 'Z' stops folding. SIMD only.
+    const char kBoundByte = char( 0x99 );   // MUTATION: 'Z' stops folding. SIMD only.
   #else
-    const __m256i kBound = _mm256_set1_epi8( char( 0x9A ) );   // 26 ^ 0x80, i.e. -102 signed
+    const char kBoundByte = char( 0x9A );   // 26 ^ 0x80, i.e. -102 signed
   #endif
+    if( n < 32 )
+    {
+        const __m128i kBound = _mm_set1_epi8( kBoundByte ), kBias = _mm_set1_epi8( char( 'A' + 0x80 ) ), kCase = _mm_set1_epi8( 0x20 );
+        const auto    fold   = [ & ]( __m128i v ) noexcept { return _mm_or_si128( v, _mm_and_si128( _mm_cmpgt_epi8( kBound, _mm_sub_epi8( v, kBias ) ), kCase ) ); };
+        auto* const   head   = reinterpret_cast<__m128i*>( p );
+        auto* const   tail   = reinterpret_cast<__m128i*>( p + n - 16 );
+        const __m128i h = fold( _mm_loadu_si128( head ) ), t = fold( _mm_loadu_si128( tail ) );   // both loaded before either store
+        _mm_storeu_si128( tail, t );
+        _mm_storeu_si128( head, h );
+        return;
+    }
+    const __m256i kBound = _mm256_set1_epi8( kBoundByte ), kBias = _mm256_set1_epi8( char( 'A' + 0x80 ) ), kCase = _mm256_set1_epi8( 0x20 );
+    const auto    fold   = [ & ]( __m256i v ) noexcept { return _mm256_or_si256( v, _mm256_and_si256( _mm256_cmpgt_epi8( kBound, _mm256_sub_epi8( v, kBias ) ), kCase ) ); };
+    std::size_t   k      = 0;
     for( ; k + 32 <= n; k += 32 )
     {
-        auto*         q     = reinterpret_cast<__m256i*>( p + k );
-        const __m256i v     = _mm256_loadu_si256( q );
-        const __m256i biased = _mm256_sub_epi8( v, _mm256_set1_epi8( char( 'A' + 0x80 ) ) );
-        const __m256i isUp  = _mm256_cmpgt_epi8( kBound, biased );
-        _mm256_storeu_si256( q, _mm256_or_si256( v, _mm256_and_si256( isUp, _mm256_set1_epi8( 0x20 ) ) ) );
+        auto* const q = reinterpret_cast<__m256i*>( p + k );
+        _mm256_storeu_si256( q, fold( _mm256_loadu_si256( q ) ) );
     }
+    if( k < n )
+    {
+        auto* const q = reinterpret_cast<__m256i*>( p + n - 32 );
+        _mm256_storeu_si256( q, fold( _mm256_loadu_si256( q ) ) );   // overlaps bytes already folded; the fold is idempotent
+    }
+}
 #endif
-    lowerFoldAscii_scalar( p + k, n - k );
+
+inline void lowerFoldAscii( char* p, std::size_t n ) noexcept
+{
+#if defined( __ARM_NEON ) || defined( __AVX2__ )
+    if( n < 16 )
+    {
+        lowerFoldAsciiShort( p, n );
+        return;
+    }
+  #if defined( __ARM_NEON )
+    lowerFoldAscii_neon( p, n );
+  #else
+    lowerFoldAscii_avx2( p, n );
+  #endif
+#else
+    lowerFoldAscii_scalar( p, n );
+#endif
 }
 
 // Does `a[0..n)` equal `bLowered[0..n)` once a is A-Z-folded? `bLowered` must ALREADY be all-lowercase —
@@ -373,36 +496,98 @@ inline bool lowerFoldedEquals_scalar( const char* a, const char* bLowered, std::
     return true;
 }
 
+// A compare shorter than one NEON block, in the shape of lowerFoldAsciiShort: two overlapping SWAR words cover 4..16 bytes
+// (comparing a byte twice cannot change the verdict), the last 1..3 bytes go one at a time.
+inline bool lowerFoldedEqualsShort( const char* a, const char* bLowered, std::size_t n ) noexcept
+{
+    if( n >= 8 )
+    {
+        std::uint64_t ah = 0, at = 0, bh = 0, bt = 0;
+        std::memcpy( &ah, a, 8 );
+        std::memcpy( &at, a + n - 8, 8 );
+        std::memcpy( &bh, bLowered, 8 );
+        std::memcpy( &bt, bLowered + n - 8, 8 );
+        return swarLowerFold8( ah ) == bh && swarLowerFold8( at ) == bt;
+    }
+    if( n >= 4 )
+    {
+        std::uint32_t ah = 0, at = 0, bh = 0, bt = 0;
+        std::memcpy( &ah, a, 4 );
+        std::memcpy( &at, a + n - 4, 4 );
+        std::memcpy( &bh, bLowered, 4 );
+        std::memcpy( &bt, bLowered + n - 4, 4 );
+        return swarLowerFold8( ah ) == bh && swarLowerFold8( at ) == bt;
+    }
+    for( std::size_t k = 0; k < n; ++k )
+    {
+        if( asciiLower( a[ k ] ) != bLowered[ k ] )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The vector paths overlap their last block exactly as lowerFoldAscii does; spans under 16 bytes take the short form. One
+// block-compare per ISA, then one loop over it (the AVX2 path compares 16..31 bytes as two overlapping SSE blocks).
+#if defined( __ARM_NEON )
+inline bool lowerFoldedBlockEquals( const char* a, const char* bLowered ) noexcept   // 16 bytes
+{
+    const uint8x16_t v     = vld1q_u8( reinterpret_cast<const std::uint8_t*>( a ) );
+    const uint8x16_t isUp  = vcltq_u8( vsubq_u8( v, vdupq_n_u8( 'A' ) ), vdupq_n_u8( 26 ) );
+    const uint8x16_t fold  = vorrq_u8( v, vandq_u8( isUp, vdupq_n_u8( 0x20 ) ) );
+    const uint8x16_t other = vld1q_u8( reinterpret_cast<const std::uint8_t*>( bLowered ) );
+    return vminvq_u8( vceqq_u8( fold, other ) ) == 0xFF;
+}
+inline constexpr std::size_t kFoldedEqualsBlock = 16;
+#elif defined( __AVX2__ )
+inline bool lowerFoldedBlockEquals16( const char* a, const char* bLowered ) noexcept   // 16 bytes, SSE
+{
+    const __m128i v      = _mm_loadu_si128( reinterpret_cast<const __m128i*>( a ) );
+    const __m128i biased = _mm_sub_epi8( v, _mm_set1_epi8( char( 'A' + 0x80 ) ) );
+    const __m128i isUp   = _mm_cmpgt_epi8( _mm_set1_epi8( char( 0x9A ) ), biased );
+    const __m128i fold   = _mm_or_si128( v, _mm_and_si128( isUp, _mm_set1_epi8( 0x20 ) ) );
+    const __m128i other  = _mm_loadu_si128( reinterpret_cast<const __m128i*>( bLowered ) );
+    return _mm_movemask_epi8( _mm_cmpeq_epi8( fold, other ) ) == 0xFFFF;
+}
+inline bool lowerFoldedBlockEquals( const char* a, const char* bLowered ) noexcept   // 32 bytes
+{
+    const __m256i v      = _mm256_loadu_si256( reinterpret_cast<const __m256i*>( a ) );
+    const __m256i biased = _mm256_sub_epi8( v, _mm256_set1_epi8( char( 'A' + 0x80 ) ) );
+    const __m256i isUp   = _mm256_cmpgt_epi8( _mm256_set1_epi8( char( 0x9A ) ), biased );
+    const __m256i fold   = _mm256_or_si256( v, _mm256_and_si256( isUp, _mm256_set1_epi8( 0x20 ) ) );
+    const __m256i other  = _mm256_loadu_si256( reinterpret_cast<const __m256i*>( bLowered ) );
+    return std::uint32_t( _mm256_movemask_epi8( _mm256_cmpeq_epi8( fold, other ) ) ) == 0xFFFFFFFFu;
+}
+inline constexpr std::size_t kFoldedEqualsBlock = 32;
+#endif
+
 inline bool lowerFoldedEquals( const char* a, const char* bLowered, std::size_t n ) noexcept
 {
-    std::size_t k = 0;
-#if defined( __ARM_NEON )
-    for( ; k + 16 <= n; k += 16 )
+#if defined( __ARM_NEON ) || defined( __AVX2__ )
+    if( n < 16 )
     {
-        const uint8x16_t v     = vld1q_u8( reinterpret_cast<const std::uint8_t*>( a + k ) );
-        const uint8x16_t isUp  = vcltq_u8( vsubq_u8( v, vdupq_n_u8( 'A' ) ), vdupq_n_u8( 26 ) );
-        const uint8x16_t fold  = vorrq_u8( v, vandq_u8( isUp, vdupq_n_u8( 0x20 ) ) );
-        const uint8x16_t other = vld1q_u8( reinterpret_cast<const std::uint8_t*>( bLowered + k ) );
-        if( vminvq_u8( vceqq_u8( fold, other ) ) != 0xFF )
+        return lowerFoldedEqualsShort( a, bLowered, n );
+    }
+  #if defined( __AVX2__ ) && !defined( __ARM_NEON )
+    if( n < 32 )
+    {
+        return lowerFoldedBlockEquals16( a, bLowered ) && lowerFoldedBlockEquals16( a + n - 16, bLowered + n - 16 );
+    }
+  #endif
+    constexpr std::size_t B = kFoldedEqualsBlock;
+    std::size_t           k = 0;
+    for( ; k + B <= n; k += B )
+    {
+        if( !lowerFoldedBlockEquals( a + k, bLowered + k ) )
         {
             return false;
         }
     }
-#elif defined( __AVX2__ )
-    for( ; k + 32 <= n; k += 32 )
-    {
-        const __m256i v      = _mm256_loadu_si256( reinterpret_cast<const __m256i*>( a + k ) );
-        const __m256i biased = _mm256_sub_epi8( v, _mm256_set1_epi8( char( 'A' + 0x80 ) ) );
-        const __m256i isUp   = _mm256_cmpgt_epi8( _mm256_set1_epi8( char( 0x9A ) ), biased );
-        const __m256i fold   = _mm256_or_si256( v, _mm256_and_si256( isUp, _mm256_set1_epi8( 0x20 ) ) );
-        const __m256i other  = _mm256_loadu_si256( reinterpret_cast<const __m256i*>( bLowered + k ) );
-        if( std::uint32_t( _mm256_movemask_epi8( _mm256_cmpeq_epi8( fold, other ) ) ) != 0xFFFFFFFFu )
-        {
-            return false;
-        }
-    }
+    return k == n || lowerFoldedBlockEquals( a + n - B, bLowered + n - B );   // the overlapping last block
+#else
+    return lowerFoldedEquals_scalar( a, bLowered, n );
 #endif
-    return lowerFoldedEquals_scalar( a + k, bLowered + k, n - k );
 }
 
 // The string_view call-site form: `s` equals the all-lowercase `lowered` once s is A-Z-folded. An adapter that
@@ -418,6 +603,35 @@ inline bool lowerFoldedEquals( std::string_view s, std::string_view lowered ) no
 inline bool lowerFoldedStartsWith( std::string_view s, std::string_view loweredPrefix ) noexcept
 {
     return lowerFoldedEquals( s.substr( 0, loweredPrefix.size() ), loweredPrefix );
+}
+
+// The std::string call-site forms of the fold — adapters, not kernels (the kernels never see a std::string). They replace
+// the `std::transform( s.begin(), s.end(), s.begin(), ::tolower )` idiom and the per-file lowerAscii/lowerCopy helpers.
+inline void lowerAsciiInPlace( std::string& s ) noexcept
+{
+    lowerFoldAscii( s.data(), s.size() );
+}
+[[nodiscard]] inline std::string lowerAsciiCopy( std::string_view s )
+{
+    std::string out( s );
+    lowerFoldAscii( out.data(), out.size() );
+    return out;
+}
+
+// The a-z -> A-Z twin, for the two callers that need upper case (a \N{...} escape name, an UPPER_CASE spelling). Per byte:
+// upper-casing is rare and short here, so it has no span kernel.
+[[nodiscard]] inline std::string upperAsciiCopy( std::string_view s )
+{
+    std::string out( s.size(), '\0' );
+    std::ranges::transform( s, out.begin(), []( char c ) { return asciiUpper( c ); } );
+    return out;
+}
+
+// `a` equals `b` once BOTH are A-Z-folded — for two strings of unknown case (lowerFoldedEquals needs one side lowered).
+// Byte-identical to comparing std::tolower of each byte pair in the C locale.
+[[nodiscard]] inline constexpr bool equalsIgnoreAsciiCase( std::string_view a, std::string_view b ) noexcept
+{
+    return a.size() == b.size() && std::equal( a.begin(), a.end(), b.begin(), []( char x, char y ) { return asciiLower( x ) == asciiLower( y ); } );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════
