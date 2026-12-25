@@ -147,8 +147,7 @@ inline std::string trimmedFirstLine( std::string_view text )
 {
     const std::size_t nl = text.find( '\n' );
     std::string_view  line = nl == std::string_view::npos ? text : text.substr( 0, nl );
-    while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) ) { line.remove_prefix( 1 ); }
-    while( !line.empty() && ( line.back() == ' ' || line.back() == '\t' || line.back() == '\r' ) ) { line.remove_suffix( 1 ); }
+    line = strkern::kTrimBlankCr.trimRight( strkern::kTrimBlank.trimLeft( line ) );
     return std::string( line );
 }
 

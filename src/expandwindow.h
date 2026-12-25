@@ -29,6 +29,7 @@
 #include "infra/Diagnostics.h"   // EXPECTS / ENSURES
 #include "infra/namesplit.h"     // isIdentChar, containsWordBoundedBy — the ONE identifier-byte test and word walk
 #include "infra/tablelookup.h"   // isOneOf — the ONE "is this word in that table" test
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <algorithm>
 #include <array>
@@ -78,7 +79,7 @@ inline constexpr std::array<std::string_view, 6> kDefinitionModifier { "export",
 // The width of a line's leading blanks (a tab counts one): the indentation a marker copies and the structural cap ranks by.
 inline std::size_t indentWidth( std::string_view line ) noexcept
 {
-    return std::min( line.find_first_not_of( " \t" ), line.size() );
+    return strkern::kTrimBlank.skip( line );
 }
 
 // The identifier that opens `rest`, or "" when `rest` does not open with one.
@@ -110,7 +111,7 @@ inline bool isDefaultArm( std::string_view rest ) noexcept
     {
         return false;
     }
-    const std::size_t colon = rest.find_first_not_of( " \t", 7 );
+    const std::size_t colon = strkern::kTrimBlank.firstNot( rest, 7 );
     return colon != std::string_view::npos && rest[colon] == ':';
 }
 
@@ -122,7 +123,7 @@ inline bool isDefinitionHead( std::string_view rest ) noexcept
     while( isOneOf( word, kDefinitionModifier ) )
     {
         rest = rest.substr( word.size() );
-        rest.remove_prefix( std::min( rest.find_first_not_of( " \t" ), rest.size() ) );
+        rest.remove_prefix( strkern::kTrimBlank.skip( rest ) );
         word = leadingWord( rest );
     }
     return isOneOf( word, kDefinitionLead ) || rest.ends_with( "=> {" ) || ( rest.find( "= [" ) < rest.find( "](" ) && rest.contains( "](" ) );
@@ -178,7 +179,7 @@ inline std::string_view markerIndent( const std::vector<std::string_view>& lines
 {
     for( std::size_t i = from; i < lines.size(); ++i )
     {
-        if( i >= to || lines[i].find_first_not_of( " \t\r" ) != std::string_view::npos )
+        if( i >= to || strkern::kTrimBlankCr.firstNot( lines[i] ) != std::string_view::npos )
         {
             return lines[i].substr( 0, indentWidth( lines[i] ) );
         }

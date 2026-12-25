@@ -168,11 +168,7 @@ inline bool memberDeclShaped( std::string_view line, std::size_t at, std::size_t
     {
         return false;
     }
-    std::size_t after = at + nameLen;
-    while( after < line.size() && ( line[ after ] == ' ' || line[ after ] == '\t' ) )
-    {
-        ++after;
-    }
+    std::size_t after = strkern::kTrimBlank.skip( line, at + nameLen );
     if( after < line.size() && ( line[ after ] == '?' || line[ after ] == '!' ) )
     {
         ++after;
@@ -188,7 +184,7 @@ inline bool memberDeclShaped( std::string_view line, std::size_t at, std::size_t
     {
         prefix.remove_prefix( opener + 1 );   // `class Options { limit = 1; }`: the declaration starts after the owner's opener
     }
-    for( std::size_t i = prefix.find_first_not_of( " \t" ); i != std::string_view::npos; i = prefix.find_first_not_of( " \t", i ) )
+    for( std::size_t i = strkern::kTrimBlank.firstNot( prefix ); i != std::string_view::npos; i = strkern::kTrimBlank.firstNot( prefix, i ) )
     {
         std::size_t end = prefix.find_first_of( " \t", i );
         end             = end == std::string_view::npos ? prefix.size() : end;
@@ -202,7 +198,7 @@ inline bool memberDeclShaped( std::string_view line, std::size_t at, std::size_t
     }
     if( !prefix.empty() && prefix.back() == '#' )
     {
-        modifiersOnly = modifiersOnly || prefix.find_first_not_of( " \t" ) == prefix.size() - 1;   // `#path: string` (TS private)
+        modifiersOnly = modifiersOnly || strkern::kTrimBlank.firstNot( prefix ) == prefix.size() - 1;   // `#path: string` (TS private)
     }
     if( modifiersOnly )
     {
@@ -213,7 +209,7 @@ inline bool memberDeclShaped( std::string_view line, std::size_t at, std::size_t
     // reads valueToken, CodeRabbit 4553235686) or after a member access (`this.x =`). The prefix holds no `=`/`(` and ends on a
     // type's last byte (a word, `>`, `]`, `?`, `*`) or a declarator list's `,`.
     const bool             typeFirstLang  = langFacts( lang ).memberDecl == MemberDecl::TypeFirst;
-    const std::size_t      lastByte       = prefix.find_last_not_of( " \t" );
+    const std::size_t      lastByte       = strkern::kTrimBlank.lastNot( prefix );
     const char             typeEnd        = lastByte == std::string_view::npos ? '\0' : prefix[ lastByte ];
     const bool             declaratorSlot = strkern::isAsciiAlnum( typeEnd ) || std::string_view( "_$>]?*," ).find( typeEnd ) != std::string_view::npos;
     return typeFirstLang && words >= 1 && prefix.find_first_of( "=(" ) == std::string_view::npos && declaratorSlot

@@ -109,10 +109,7 @@ inline void wordRunsOf( std::string_view span, std::vector<std::string>& out )
     std::size_t i = 0;
     while( i < span.size() )
     {
-        while( i < span.size() && ( span[i] == ' ' || span[i] == '\t' || span[i] == '\n' || span[i] == '\r' ) )
-        {
-            ++i;
-        }
+        i = strkern::kTrimLine.skip( span, i );
         std::size_t e = i;
         while( e < span.size() && span[e] != ' ' && span[e] != '\t' && span[e] != '\n' && span[e] != '\r' )
         {

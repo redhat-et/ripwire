@@ -792,11 +792,7 @@ private:
             {
                 continue;
             }
-            std::size_t before = at;
-            while( before > 0 && ( body[ before - 1 ] == ' ' || body[ before - 1 ] == '\t' ) )
-            {
-                --before;
-            }
+            std::size_t before = strkern::kTrimBlank.skipBack( body, at );
             const std::size_t word = before - std::min<std::size_t>( before, 5 );
             const bool keyword = ( before >= 3 && body.substr( before - 3, 3 ) == "var" && ( before == 3 || !namesplit::isIdentChar( body[ before - 4 ] ) ) )
                               || ( before >= 5 && body.substr( word, 5 ) == "const" && ( word == 0 || !namesplit::isIdentChar( body[ word - 1 ] ) ) );

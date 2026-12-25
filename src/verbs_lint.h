@@ -1418,11 +1418,7 @@ inline constexpr std::string_view kPatternQualifiedLegend =
 // (`->` or `?.`), else `.`.
 inline std::string memberPatternNext( std::string_view pattern, std::string_view op )
 {
-    std::size_t start = 0;
-    while( start < pattern.size() && ( pattern[start] == ' ' || pattern[start] == '\t' ) )
-    {
-        ++start;
-    }
+    std::size_t start = rw::strkern::kTrimBlank.skip( pattern );
     std::size_t end = start;
     while( end < pattern.size() && rw::namesplit::isIdentChar( pattern[end] ) )
     {
@@ -1867,16 +1863,7 @@ void recordSaturatedQueryRules( const std::vector<rw::AstQuerySpec>& checks, con
 // The whitespace the built-in post-filters trim a captured node's text by, at both ends: space, tab, LF, CR.
 std::string_view trimCaptureSpace( std::string_view t ) noexcept
 {
-    const auto ws = []( char c ) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
-    while( !t.empty() && ws( t.front() ) )
-    {
-        t.remove_prefix( 1 );
-    }
-    while( !t.empty() && ws( t.back() ) )
-    {
-        t.remove_suffix( 1 );
-    }
-    return t;
+    return rw::strkern::kTrimLine.trim( t );
 }
 
 // suspicious-semicolon: the query also matches a normal `if(x) foo();` (the grammar gives both an

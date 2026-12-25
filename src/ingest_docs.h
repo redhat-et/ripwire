@@ -75,9 +75,9 @@ inline std::string mdCleanHeadingText( std::string_view raw )
         if( c == '\r' ) { continue; }
         name += ( c == '\n' ) ? ' ' : c;
     }
-    while( !name.empty() && ( name.back() == ' ' || name.back() == '\t' ) ) { name.pop_back(); }
+    name.resize( strkern::kTrimBlank.skipBack( name, name.size() ) );
     while( !name.empty() && name.back() == '#' ) { name.pop_back(); }        // ATX closing sequence — the
-    while( !name.empty() && ( name.back() == ' ' || name.back() == '\t' ) ) { name.pop_back(); }   // grammar keeps it (probed)
+    name.resize( strkern::kTrimBlank.skipBack( name, name.size() ) );        // grammar keeps it (probed)
     return name;
 }
 

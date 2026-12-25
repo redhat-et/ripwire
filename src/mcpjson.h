@@ -35,22 +35,12 @@ namespace mcpdetail
         {
             const char c = s[ p + i ];
             v <<= 4;
-            if( strkern::isAsciiDigit( c ) )
-            {
-                v |= std::uint32_t( c - '0' );
-            }
-            else if( c >= 'a' && c <= 'f' )
-            {
-                v |= std::uint32_t( c - 'a' + 10 );
-            }
-            else if( c >= 'A' && c <= 'F' )
-            {
-                v |= std::uint32_t( c - 'A' + 10 );
-            }
-            else
+            const int d = strkern::hexDigitValue( c );
+            if( d < 0 )
             {
                 return false;
             }
+            v |= std::uint32_t( d );
         }
         return true;
     }
@@ -423,7 +413,7 @@ namespace mcpdetail
         // The span a caller hands us includes its own brackets. Enter the container first, or every element
         // sits at depth 1 and the scan finds no top-level comma at all (measured: a mixed array read as zero
         // elements, i.e. the check silently never fired).
-        std::size_t first = arr.find_first_not_of( " \t\n\r" );
+        std::size_t first = strkern::kTrimLine.firstNot( arr );
         std::size_t begin = ( first != std::string::npos && arr[ first ] == '[' ) ? first + 1 : 0;
         int         depth = 0;
         std::size_t start = std::string::npos;
@@ -431,10 +421,7 @@ namespace mcpdetail
         {
             if( start == std::string::npos ) { return; }
             std::string_view e( arr.data() + start, end - start );
-            while( !e.empty() && ( e.back() == ' ' || e.back() == '\t' || e.back() == '\n' || e.back() == '\r' ) )
-            {
-                e.remove_suffix( 1 );
-            }
+            e = strkern::kTrimLine.trimRight( e );
             if( !e.empty() ) { out.emplace_back( e ); }
             start = std::string::npos;
         };

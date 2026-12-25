@@ -7,6 +7,7 @@
 #include "infra/dirwalk.h"   // ascendToRoot — the ONE nearest-config walk, shared with jsrunner.h (#323)
 #include "infra/fieldid.h"
 #include "infra/tschildren.h"
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <filesystem>
 #include <limits>
@@ -122,12 +123,12 @@ inline bool hasPytestSection( std::string_view source )
     {
         const std::size_t end = source.find( '\n' );
         const std::string_view line = source.substr( 0, end );
-        const std::size_t start = line.find_first_not_of( " \t\r" );
+        const std::size_t start = strkern::kTrimBlankCr.firstNot( line );
         // INI values continue on more-indented lines; a table-looking example there is still a value.
         if( start != std::string_view::npos && ( valueIndent == std::string_view::npos || start <= valueIndent ) )
         {
             const std::string_view content = line.substr( start );
-            if( content.starts_with( "[tool:pytest]" ) && content.substr( 13 ).find_first_not_of( " \t\r" ) == std::string_view::npos )
+            if( content.starts_with( "[tool:pytest]" ) && strkern::kTrimBlankCr.firstNot( content.substr( 13 ) ) == std::string_view::npos )
             {
                 return true;
             }

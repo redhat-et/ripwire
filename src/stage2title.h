@@ -135,8 +135,7 @@ inline std::size_t caseRunEnd( std::string_view p, std::size_t k ) noexcept
 // The words of `s` (banner: "words"), appended to `out`, good ones only.
 inline void appendWords( std::string_view s, std::vector<std::string>& out )
 {
-    const auto isWordChar = []( char c ) { return namesplit::isIdentChar( c ); };
-    const auto keep       = [&out]( std::string_view p, std::size_t a, std::size_t b )
+    const auto keep = [&out]( std::string_view p, std::size_t a, std::size_t b )
     {
         if( b - a < 2 )
         {
@@ -153,13 +152,13 @@ inline void appendWords( std::string_view s, std::vector<std::string>& out )
     std::size_t i = 0;
     while( i < s.size() )
     {
-        if( !isWordChar( s[i] ) )
+        if( !namesplit::isIdentChar( s[i] ) )
         {
             ++i;
             continue;
         }
         std::size_t j = i;
-        while( j < s.size() && isWordChar( s[j] ) )
+        while( j < s.size() && namesplit::isIdentChar( s[j] ) )
         {
             ++j;
         }

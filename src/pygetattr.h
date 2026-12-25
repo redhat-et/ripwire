@@ -16,6 +16,7 @@
 
 #include "infra/namesplit.h"   // isIdentChar / isIdentStart / stripQuotePair / containsWordBoundedBy — identifier bytes, quote strip, word scan
 #include "infra/shellword.h"   // trimView — the one whitespace trim
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <algorithm>
 #include <cstddef>
@@ -96,7 +97,7 @@ inline std::vector<LogicalLine> logicalLines( std::string_view src )
     std::vector<LogicalLine> out;
     for( std::size_t i = 0; i < src.size(); )
     {
-        const std::size_t start = std::min( src.find_first_not_of( " \t", i ), src.size() );
+        const std::size_t start = std::min( strkern::kTrimBlank.firstNot( src, i ), src.size() );
         const std::size_t end   = logicalLineEnd( src, start );
         const std::string_view text = shellword::trimView( src.substr( start, end - start ) );
         if( !text.empty() && text.front() != '#' )
@@ -482,7 +483,7 @@ inline bool pythonGetattrMayAnswer( std::string_view src, std::string_view membe
         any = true;
         const std::size_t open = t.find( '(' );
         std::size_t       p    = open == std::string_view::npos ? t.size() : open + 1;
-        while( p < t.size() && ( t[ p ] == ' ' || t[ p ] == '\t' || t[ p ] == '\n' ) ) { ++p; }
+        p = strkern::kTrimBlankNl.skip( t, p );
         std::size_t q = p;
         while( q < t.size() && namesplit::isIdentChar( t[ q ] ) ) { ++q; }
         const std::size_t end = blockEnd( lines, i, lines.size() );

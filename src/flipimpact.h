@@ -310,11 +310,7 @@ inline std::string_view bindingNameOnLine( std::string_view line, std::size_t ga
         return {};
     }
 
-    std::size_t e = head.size();
-    while( e > 0 && strkern::isAsciiSpace( head[e - 1] ) )
-    {
-        --e;
-    }
+    std::size_t e = strkern::kTrimSpace.skipBack( head, head.size() );
     std::size_t s = e;
     while( s > 0 && darkflags::identByte( (unsigned char)head[s - 1] ) )
     {
@@ -340,11 +336,7 @@ inline bool declaresConstant( std::string_view line, std::string_view name )
         {
             continue;
         }
-        std::size_t j = at + name.size();
-        while( j < line.size() && strkern::isAsciiSpace( line[j] ) )
-        {
-            ++j;
-        }
+        std::size_t j = strkern::kTrimSpace.skip( line, at + name.size() );
         if( j >= line.size() || line[j] != '=' )
         {
             continue;

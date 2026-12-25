@@ -41,7 +41,7 @@ inline constexpr std::string_view kEditShort[] = {
     const bool verb      = std::ranges::any_of( kEditShort, [ & ]( std::string_view s ) { return strkern::lowerFoldedEquals( w, s ); } )
                       || std::ranges::any_of( kEditStems, [ & ]( std::string_view s ) { return strkern::lowerFoldedStartsWith( w, s ) && lowerRest( w.substr( s.size() ) ); } );
     const std::size_t gap = t.find_first_of( " \t\n", end );
-    return verb && gap != std::string_view::npos && t.find_first_not_of( " \t\n", gap ) != std::string_view::npos;
+    return verb && gap != std::string_view::npos && strkern::kTrimBlankNl.firstNot( t, gap ) != std::string_view::npos;
 }
 // Past an optional "scope:" prefix of 1-3 words ("lib/helpers:", "feat(x):", "Build script:"): where the word after it starts, or npos.
 [[nodiscard]] inline std::size_t pastScopePrefix( std::string_view t, std::size_t at ) noexcept
@@ -61,7 +61,7 @@ inline constexpr std::string_view kEditShort[] = {
         k += k < t.size() && t[ k ] == '!' ? 1u : 0u;
         if( k < t.size() && t[ k ] == ':' )
         {
-            const std::size_t w = t.find_first_not_of( " \t\n", k + 1 );
+            const std::size_t w = strkern::kTrimBlankNl.firstNot( t, k + 1 );
             return w;
         }
         if( k != e || t[ e ] != ' ' ) { return std::string_view::npos; }   // only a plain word may be followed by another

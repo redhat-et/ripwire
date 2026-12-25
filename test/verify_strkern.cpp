@@ -38,6 +38,8 @@
 //                              I3 walks every length 0..80 at every alignment 0..31 through the
 //                              overlapping-block paths and every one-byte difference of the compare.
 //                              I4: the byte classes (isAsciiDigit ... isAsciiSpace) vs std::isX, all 256 bytes.
+//                              I5: the whitespace sets (kTrimBlank ... kTrimSpace) vs find_*_not_of of their literals.
+//                              I6: hexDigitValue vs the if-chain decode, all 256 bytes.
 //
 // Corpora: (1) a fixed-seed random sweep — 100k buffers, lengths 0..300, drawn from four alphabets
 // (identifier-ish, full ASCII, high-bit/UTF-8, and a camel/acronym-dense generator that manufactures the
@@ -1752,6 +1754,149 @@ TEST_CASE( "strkern: I4 isAsciiDigit/Upper/Lower/Alpha/Alnum/XDigit/Blank/Space 
     INFO( "bytes: ", checked, "  members: ", members, "  first divergence: ", fail );
     CHECK( checked == 8 * 256 );
     CHECK( members == 206 );
+    CHECK( fail.empty() );
+}
+
+// I5 — the whitespace sets (section 2c) against the code they replace: each operation vs the std::string_view
+// find_first_not_of / find_last_not_of of the set's own literal, over every byte alone and framed, and over a fixed-seed
+// corpus of edge strings (empty, all-member, no-member, interior runs, the \v \f \r \n boundaries) at every start index
+// 0..size+2 and every lastNot index including npos. STRKERN_MUTATE drops '\n' from kTrimLine, so this arm goes red there.
+struct TrimCase
+{
+    const char*        name;
+    const sk::TrimSet* set;
+    std::string_view   literal;
+};
+
+// Every byte alone and framed, the hand-picked edges, and 4,000 fixed-seed strings over the members, the other bytes
+// next to them (\v \f beside the sets that omit them), a high byte and NUL.
+std::vector<std::string> trimCorpus()
+{
+    std::vector<std::string> corpus = { "", " ", "\t", "\r", "\n", "\v", "\f", "  \t \r\n\v\f ", "abc", "a b", " a ", "\ta\t", "\r\nx\r\n", "\vx\f",
+                                        " \t\r\n\v\fword\f\v\n\r\t ", "x\v", "\fx", "a  \t  b", std::string( 40, ' ' ) + "deep", "tail" + std::string( 40, '\t' ) };
+    for( int v = 0; v < 256; ++v )
+    {
+        const char c = static_cast<char>( v );
+        corpus.push_back( std::string( 1, c ) );
+        corpus.push_back( std::string( " " ) + c + " " );
+        corpus.push_back( std::string( "x" ) + c + c + "y" );
+    }
+    DeterministicRng gen { 0x5EEDu };
+    const char       alphabet[] = { ' ', '\t', '\r', '\n', '\v', '\f', 'a', 'Z', '_', '\x80', '\0' };
+    for( int k = 0; k < 4000; ++k )
+    {
+        std::string       s;
+        const std::size_t len = gen.next() % 24u;
+        for( std::size_t j = 0; j < len; ++j )
+        {
+            s.push_back( alphabet[ gen.next() % sizeof( alphabet ) ] );
+        }
+        corpus.push_back( std::move( s ) );
+    }
+    return corpus;
+}
+
+// The running result of I5: how many comparisons ran, and the first that disagreed (empty when none did).
+struct TrimTally
+{
+    long        checks = 0;
+    std::string fail;
+    void        note( bool ok, const TrimCase& t, const char* op, std::string_view s, std::size_t i )
+    {
+        ++checks;
+        if( !ok && fail.empty() )
+        {
+            fail = std::string( t.name ) + "." + op + " on a " + std::to_string( s.size() ) + "-byte string at " + std::to_string( i );
+        }
+    }
+};
+
+// One string through every operation of one set, each against find_*_not_of of the set's literal. True when it trims anything.
+bool checkTrimString( const TrimCase& t, std::string_view s, TrimTally& tally )
+{
+    const std::size_t npos = std::string_view::npos, first = s.find_first_not_of( t.literal ), last = s.find_last_not_of( t.literal );
+    for( std::size_t i = 0; i <= s.size() + 2; ++i )
+    {
+        const std::size_t want = s.find_first_not_of( t.literal, i );
+        tally.note( t.set->firstNot( s, i ) == want, t, "firstNot", s, i );
+        tally.note( t.set->skip( s, i ) == ( i >= s.size() ? i : std::min( want, s.size() ) ), t, "skip", s, i );
+        tally.note( t.set->lastNot( s, i ) == s.find_last_not_of( t.literal, i ), t, "lastNot", s, i );
+    }
+    tally.note( t.set->lastNot( s ) == last, t, "lastNot(npos)", s, npos );
+    for( std::size_t e = 0; e <= s.size(); ++e )
+    {
+        const std::size_t lastBefore = e == 0 ? npos : s.find_last_not_of( t.literal, e - 1 );
+        const std::size_t want       = lastBefore == npos ? 0 : lastBefore + 1;
+        tally.note( t.set->skipBack( s, e ) == want, t, "skipBack", s, e );
+        tally.note( t.set->skipBack( s, e, e / 2 ) == std::max( e / 2, want ), t, "skipBack(lo)", s, e );
+    }
+    const std::string_view wantLeft  = first == npos ? s.substr( s.size() ) : s.substr( first );
+    const std::string_view wantRight = last == npos ? s.substr( 0, 0 ) : s.substr( 0, last + 1 );
+    const std::string_view wantBoth  = first == npos ? s.substr( s.size() ) : s.substr( first, last - first + 1 );
+    tally.note( t.set->trimLeft( s ) == wantLeft && t.set->trimLeft( s ).data() == wantLeft.data(), t, "trimLeft", s, 0 );
+    tally.note( t.set->trimRight( s ) == wantRight && t.set->trimRight( s ).data() == s.data(), t, "trimRight", s, 0 );
+    tally.note( t.set->trim( s ) == wantBoth, t, "trim", s, 0 );
+    return wantBoth.size() != s.size();
+}
+
+TEST_CASE( "strkern: I5 kTrimBlank/BlankCr/BlankNl/Line/Space skip/skipBack/firstNot/lastNot/trim == find_*_not_of of the literal" )
+{
+    const TrimCase sets[] = {
+        { "kTrimBlank", &sk::kTrimBlank, " \t" },        { "kTrimBlankCr", &sk::kTrimBlankCr, " \t\r" },
+        { "kTrimBlankNl", &sk::kTrimBlankNl, " \t\n" },  { "kTrimLine", &sk::kTrimLine, " \t\r\n" },
+        { "kTrimSpace", &sk::kTrimSpace, " \t\n\v\f\r" },
+    };
+    const std::vector<std::string> corpus = trimCorpus();
+    TrimTally                      tally;
+    long                           members = 0, trimmedSomething = 0;
+    for( const TrimCase& t : sets )
+    {
+        for( int v = 0; v < 256; ++v )
+        {
+            const bool want = t.literal.find( static_cast<char>( v ) ) != std::string_view::npos;
+            tally.note( t.set->has( static_cast<char>( v ) ) == want && t.set->has( static_cast<unsigned char>( v ) ) == want, t, "has", "", std::size_t( v ) );
+            members += want ? 1 : 0;
+        }
+        trimmedSomething += std::ranges::count_if( corpus, [ & ]( const std::string& s ) { return checkTrimString( t, s, tally ); } );
+    }
+    static_assert( sk::kTrimBlank.trim( " \tx\t " ) == "x" && sk::kTrimBlankCr.trimRight( "x \r" ) == "x" && sk::kTrimBlank.trimRight( "x \r" ) == "x \r"
+                   && sk::kTrimBlankNl.firstNot( "\n\t x" ) == 3 && sk::kTrimBlankCr.lastNot( "\r" ) == std::string_view::npos );   // not the mutated two
+    // members, counted from the literals: 2 + 3 + 3 + 4 + 6 = 18; a set that strips nothing cannot pass the trimmed count
+    INFO( "checks: ", tally.checks, "  members: ", members, "  corpus: ", corpus.size(), "  trimmed: ", trimmedSomething, "  first divergence: ", tally.fail );
+    CHECK( members == 18 );
+    CHECK( trimmedSomething > 5000 );
+    CHECK( tally.checks > 1000000 );
+    CHECK( tally.fail.empty() );
+}
+
+// I6 — hexDigitValue against the per-file if-chain it replaced (defectshape / lsp / mcpjson), both overloads, all 256 bytes,
+// and against isAsciiXDigit: a byte is a hex digit exactly when its value is >= 0.
+TEST_CASE( "strkern: I6 hexDigitValue == the if-chain decode over all 256 byte values, both overloads" )
+{
+    const auto oracle = []( int c ) {
+        if( c >= '0' && c <= '9' ) { return c - '0'; }
+        if( c >= 'a' && c <= 'f' ) { return c - 'a' + 10; }
+        if( c >= 'A' && c <= 'F' ) { return c - 'A' + 10; }
+        return -1;
+    };
+    int         digits = 0, valueSum = 0;
+    std::string fail;
+    for( int v = 0; v < 256; ++v )
+    {
+        const auto u    = static_cast<unsigned char>( v );
+        const int  want = oracle( v );
+        if( ( sk::hexDigitValue( u ) != want || sk::hexDigitValue( static_cast<char>( u ) ) != want || sk::isAsciiXDigit( u ) != ( want >= 0 ) ) && fail.empty() )
+        {
+            fail = "byte " + std::to_string( v );
+        }
+        digits += want >= 0 ? 1 : 0;
+        valueSum += want >= 0 ? want : 0;
+    }
+    static_assert( sk::hexDigitValue( 'F' ) == 15 && sk::hexDigitValue( '0' ) == 0 && sk::hexDigitValue( 'g' ) == -1 && sk::hexDigitValue( '\xff' ) == -1 );
+    // 22 hex digits whose values sum to 45 + 2 * (10 + ... + 15) = 195: a decoder that returns -1 everywhere cannot pass
+    INFO( "digits: ", digits, "  value sum: ", valueSum, "  first divergence: ", fail );
+    CHECK( digits == 22 );
+    CHECK( valueSum == 195 );
     CHECK( fail.empty() );
 }
 

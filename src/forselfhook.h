@@ -49,6 +49,7 @@
 #include "receiverevidence.h"   // ReceiverEvidence::callableKind / classLike
 #include "sarif.h"           // rootRelativeUri
 #include "serialize.h"       // escapeXml, diskPath
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <algorithm>
 #include <cctype>
@@ -203,7 +204,7 @@ inline bool decoratedWith( const ParsedFile& f, TSNode fn, std::string_view name
         }
         std::string_view t = f.text( d );
         t.remove_prefix( std::min<std::size_t>( 1, t.size() ) );   // the @
-        t.remove_prefix( std::min( t.find_first_not_of( " \t" ), t.size() ) );
+        t.remove_prefix( strkern::kTrimBlank.skip( t ) );
         t = rw::namesplit::trimTrailing( t, " \t\r\n" );
         if( t == name || ( qualified && t.size() > name.size() && t.ends_with( name ) && t[ t.size() - name.size() - 1 ] == '.' ) )
         {

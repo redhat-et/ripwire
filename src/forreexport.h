@@ -171,10 +171,7 @@ struct Sources
         {
             return 0;
         }
-        while( at < t->size() && ( ( *t )[ at ] == ' ' || ( *t )[ at ] == '\t' ) )
-        {
-            ++at;
-        }
+        at = strkern::kTrimBlank.skip( *t, at );
         return at < t->size() && ( *t )[ at ] == '(' ? 2 : 1;
     }
     // Does file `f` bind `name` with `extern crate x as name;`? (no use record is written for it: a path through `name` is the
@@ -1324,13 +1321,13 @@ inline bool localExportClause( Sources& src, std::uint32_t f, std::uint32_t byte
     {
         return false;
     }
-    const std::size_t open  = t->find_first_not_of( " \t\r\n", byte + 6 );
+    const std::size_t open  = strkern::kTrimLine.firstNot( *t, byte + 6 );
     const std::size_t close = open == std::string::npos || ( *t )[ open ] != '{' ? std::string::npos : t->find( '}', open );
     if( close == std::string::npos )
     {
         return false;
     }
-    const std::size_t next = t->find_first_not_of( " \t\r\n", close + 1 );
+    const std::size_t next = strkern::kTrimLine.firstNot( *t, close + 1 );
     return next == std::string::npos || !std::string_view( *t ).substr( next ).starts_with( "from" )
         || ( next + 4 < t->size() && namesplit::isIdentChar( ( *t )[ next + 4 ] ) );
 }
@@ -2132,7 +2129,7 @@ inline std::string_view declShape( std::string_view line, std::string_view k )
     {
         return ( at == 0 || !namesplit::isIdentChar( line[ at - 1 ] ) ) && ( at + n >= line.size() || !namesplit::isIdentChar( line[ at + n ] ) );
     };
-    const auto skipBlank = [ & ]( std::size_t at ) { return std::min( line.find_first_not_of( " \t", at ), line.size() ); };
+    const auto skipBlank = [ & ]( std::size_t at ) { return std::min( strkern::kTrimBlank.firstNot( line, at ), line.size() ); };
     const std::size_t lead = skipBlank( 0 );
     // a comment line is never a declaration: `//`, `/*`, a block-comment continuation `*`, `--` (SQL/Lua/Haskell) and `#` other than a
     // preprocessor `#define` (a Python/shell/Ruby comment)
@@ -2157,11 +2154,7 @@ inline std::string_view declShape( std::string_view line, std::string_view k )
         {
             continue;
         }
-        std::size_t prev = at;
-        while( prev > 0 && ( line[ prev - 1 ] == ' ' || line[ prev - 1 ] == '\t' ) )
-        {
-            --prev;
-        }
+        std::size_t prev = strkern::kTrimBlank.skipBack( line, at );
         std::size_t start = prev;
         while( start > 0 && namesplit::isIdentChar( line[ start - 1 ] ) )
         {
@@ -2331,10 +2324,7 @@ inline std::vector<std::string> genPathOf( std::string_view line, std::string_vi
     };
     const auto skipLeft = [ & ]( std::size_t at )
     {
-        while( at > 0 && ( line[ at - 1 ] == ' ' || line[ at - 1 ] == '\t' ) )
-        {
-            --at;
-        }
+        at = strkern::kTrimBlank.skipBack( line, at );
         return at;
     };
     for( std::size_t at = line.find( key ); at != std::string_view::npos && segs.empty(); at = line.find( key, at + 1 ) )
@@ -2391,20 +2381,12 @@ inline std::vector<std::string> genPathOf( std::string_view line, std::string_vi
             continue;
         }
         // `key = a.b.Leaf` (an alias or a constant): the written path after `=`
-        std::size_t eq = at + key.size();
-        while( eq < line.size() && ( line[ eq ] == ' ' || line[ eq ] == '\t' ) )
-        {
-            ++eq;
-        }
+        std::size_t eq = strkern::kTrimBlank.skip( line, at + key.size() );
         if( eq >= line.size() || line[ eq ] != '=' || line.substr( eq, 2 ) == "==" )
         {
             continue;
         }
-        std::size_t p = eq + 1;
-        while( p < line.size() && ( line[ p ] == ' ' || line[ p ] == '\t' ) )
-        {
-            ++p;
-        }
+        std::size_t p = strkern::kTrimBlank.skip( line, eq + 1 );
         for( std::size_t a = p;; )
         {
             std::size_t b = a;
@@ -2429,11 +2411,7 @@ inline std::vector<std::string> genPathOf( std::string_view line, std::string_vi
             {
                 // the path ends the statement: only whitespace, then the end, `;` or a comment, may follow it. A call, an index or
                 // a template (`pkg.Leaf(arg)`, `pkg.Leaf (arg)`, `pkg.Leaf [0]`, `pkg.Leaf<T>`) is not a written path
-                std::size_t r = b;
-                while( r < line.size() && ( line[ r ] == ' ' || line[ r ] == '\t' || line[ r ] == '\r' ) )
-                {
-                    ++r;
-                }
+                std::size_t r = strkern::kTrimBlankCr.skip( line, b );
                 const std::string_view rest = line.substr( r );
                 if( !( rest.empty() || rest.front() == ';' || rest.front() == '#' || rest.starts_with( "//" ) || rest.starts_with( "/*" ) ) )
                 {
@@ -2612,7 +2590,7 @@ inline void appendShortKeyLineRows( std::string& out, const IngestResult& ing, c
         {
             out.append( " in=\"" ).append( escapeXml( decl[ i ].in, esc ) ).append( "\"" );
         }
-        std::string text( h.text.substr( std::min( h.text.find_first_not_of( " \t" ), h.text.size() ) ) );
+        std::string text( h.text.substr( strkern::kTrimBlank.skip( h.text ) ) );
         redactInPlace( text, redact );
         truncateUtf8WithEllipsis( text, kShortKeyLineBytes );
         out.append( "><![CDATA[" );

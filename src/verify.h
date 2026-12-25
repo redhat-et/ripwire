@@ -76,9 +76,7 @@ namespace claim_detail
 {
     inline std::string_view trimWs( std::string_view s ) noexcept
     {
-        while( !s.empty() && strkern::isAsciiSpace( s.front() ) ) { s.remove_prefix( 1 ); }
-        while( !s.empty() && strkern::isAsciiSpace( s.back() ) )  { s.remove_suffix( 1 ); }
-        return s;
+        return strkern::kTrimSpace.trim( s );
     }
 
     inline Claim refuse( std::string_view got, const char* why )

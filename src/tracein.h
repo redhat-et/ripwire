@@ -106,16 +106,7 @@ inline std::uint32_t toUint( std::string_view s, bool& overflowed ) noexcept
 // trim ASCII whitespace from both ends
 inline std::string_view trim( std::string_view s ) noexcept
 {
-    std::size_t a = 0, b = s.size();
-    while( a < b && ( s[a] == ' ' || s[a] == '\t' || s[a] == '\r' ) )
-    {
-        ++a;
-    }
-    while( b > a && ( s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' ) )
-    {
-        --b;
-    }
-    return s.substr( a, b - a );
+    return strkern::kTrimBlankCr.trim( s );
 }
 
 // a token is path-shaped enough to be a source location if it carries a directory sep or an extension dot —

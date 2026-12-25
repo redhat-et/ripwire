@@ -516,7 +516,7 @@ inline std::uint32_t jsonKeyLine( std::string_view text, std::string_view key )
         {
             return 0;   // an unclosed string: no key can follow
         }
-        const std::size_t after = text.find_first_not_of( " \t\r\n", end + 1 );
+        const std::size_t after = strkern::kTrimLine.firstNot( text, end + 1 );
         if( depth == 1 && text.substr( i + 1, end - i - 1 ) == key && after != std::string_view::npos && text[after] == ':' )
         {
             return line;

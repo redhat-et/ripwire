@@ -1131,10 +1131,7 @@ inline std::uint64_t gitHeadMoveToken( const std::string& root )
             return 0; // unresolvable → indeterminate
         }
         p += 7;
-        while( p < s.size() && ( s[p] == ' ' || s[p] == '\t' ) )
-        {
-            ++p;
-        }
+        p = strkern::kTrimBlank.skip( s, p );
         std::size_t e = p;
         while( e < s.size() && s[e] != '\n' && s[e] != '\r' )
         {
@@ -1174,10 +1171,7 @@ inline std::uint64_t gitHeadMoveToken( const std::string& root )
         if( std::size_t q = head.find( "ref:" ); q != std::string::npos )
         {
             q += 4;
-            while( q < head.size() && ( head[q] == ' ' || head[q] == '\t' ) )
-            {
-                ++q;
-            }
+            q = strkern::kTrimBlank.skip( head, q );
             std::size_t e2 = q;
             while( e2 < head.size() && head[e2] != '\n' && head[e2] != '\r' )
             {
