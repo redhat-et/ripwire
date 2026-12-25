@@ -55,6 +55,7 @@
 #include "serialize.h"         // escapeXml, spliceBeforeSigsClose
 #include "infra/sortutil.h"   // svLess: the cut names are sorted and binary-searched
 #include "verbfs_slotreg_seam.h" // SLOTREG: a served index answers RegIndex::build from its record (src/verbfs_slotreg.h)
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <array>
@@ -757,10 +758,7 @@ inline std::vector<std::string> taskIdents( std::string_view task )
 // plain words normalised the same way (an identifier in the question stays ONE word: `findPluginFor` is not "plugin").
 inline std::string normWord( std::string w )
 {
-    for( char& c : w )
-    {
-        c = ( c >= 'A' && c <= 'Z' ) ? static_cast<char>( c - 'A' + 'a' ) : c;
-    }
+    strkern::lowerAsciiInPlace( w );
     if( w.size() > 3 && w.back() == 's' )
     {
         w.pop_back();
@@ -838,7 +836,7 @@ inline bool isRegistrationCallee( std::string_view callee, bool decorator = fals
         }
         if( c != '_' && n < word.size() )
         {
-            word[n++] = upper ? static_cast<char>( c - 'A' + 'a' ) : c;
+            word[n++] = strkern::asciiLower( c );
         }
     }
     regVerb = regVerb || pendingReg;   // `reg` as the last word (`async_reg`)

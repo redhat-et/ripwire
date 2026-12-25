@@ -34,6 +34,7 @@
 #include "sarif.h" // rootPrefixOf / rootRelativeUri — the display path the tail rows print
 #include "serialize.h" // escapeXml, appendCdataSafe, jsonStr
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <cstddef>
@@ -73,7 +74,7 @@ inline bool forDocBodyExt( std::string_view path ) noexcept
     for( std::size_t i = dot; i < path.size(); ++i )
     {
         const char c = path[i];
-        buf[n++] = ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c;
+        buf[n++] = strkern::asciiLower( c );
     }
     const std::string_view ext( buf, n );
     return std::ranges::find( kExts, ext ) != std::end( kExts );

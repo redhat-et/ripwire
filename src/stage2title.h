@@ -17,6 +17,7 @@
 //   value      sum of the rarity of the bag's words some title word loosely equals, over the sum of the bag's rarity (0 when that is 0).
 #include "infra/sortutil.h"
 #include "infra/shellword.h" // trimView: the C locale's ASCII whitespace, the reference's \s
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <cctype>
@@ -150,7 +151,7 @@ inline void appendWords( std::string_view s, std::vector<std::string>& out )
         {
             return;
         }
-        std::ranges::transform( w, w.begin(), []( char c ) { return isUpperA( c ) ? char( c - 'A' + 'a' ) : c; } );
+        strkern::lowerAsciiInPlace( w );
         out.push_back( std::move( w ) );
     };
     std::size_t i = 0;

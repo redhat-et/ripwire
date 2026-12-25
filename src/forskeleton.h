@@ -39,6 +39,7 @@
 #include "infra/sortutil.h"    // sortutil::svLess — the portable string_view order (portablebuildcheck #6c)
 #include "mention.h"           // mention_detail::pathStem — a file's stem (cluster names, the stem-named top symbol)
 #include "resolve.h"           // includerDir — a path's directory
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 namespace rw::skeleton
 {
@@ -461,7 +462,7 @@ inline void splitClusters( const SkeletonInputs& in, std::vector<SkeletonRow>& r
     for( const char c : s )
     {
         if( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) ) { out += c; }
-        else if( c >= 'A' && c <= 'Z' ) { out += char( c - 'A' + 'a' ); }
+        else if( c >= 'A' && c <= 'Z' ) { out += strkern::asciiLower( c ); }
     }
     return out;
 }

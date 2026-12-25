@@ -17,6 +17,7 @@
 // in another language's array, and a count of rows or files (no list) are not checked.
 
 #include "defectshape.h"
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <array>
@@ -180,9 +181,8 @@ inline int countOf( std::string_view w ) noexcept
         {
             continue;
         }
-        const auto up    = []( char c ) { return static_cast<char>( c - 'a' + 'A' ); };
-        const bool upper = std::equal( w.begin(), w.end(), cw.begin(), [ & ]( char a, char b ) { return a == up( b ); } );
-        if( w == cw || upper || ( w[0] == up( cw[0] ) && w.substr( 1 ) == cw.substr( 1 ) ) )   // "three", "Three", "THREE"
+        const bool upper = std::equal( w.begin(), w.end(), cw.begin(), []( char a, char b ) { return a == strkern::asciiUpper( b ); } );
+        if( w == cw || upper || ( w[0] == strkern::asciiUpper( cw[0] ) && w.substr( 1 ) == cw.substr( 1 ) ) )   // "three", "Three", "THREE"
         {
             return static_cast<int>( i );
         }

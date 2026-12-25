@@ -42,6 +42,7 @@
 #include "infra/sortutil.h" // sortUnique, lowerBound, binarySearch
 #include "lexical.h" // lexicalScanText
 #include "model.h"
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <array>
@@ -208,7 +209,7 @@ inline void forEachStage2Term( std::string_view text, Emit&& emit )
         for( const std::string_view part : parts )
         {
             lower.assign( part );
-            std::ranges::transform( lower, lower.begin(), []( char c ) { return isUpper( c ) ? char( c - 'A' + 'a' ) : c; } );
+            strkern::lowerAsciiInPlace( lower );
             if( lower.size() >= kStage2MinTermBytes && !rw::sortutil::binarySearch( stop, std::string_view( lower ) ) )
             {
                 emit( std::string_view( lower ) );
@@ -217,7 +218,7 @@ inline void forEachStage2Term( std::string_view text, Emit&& emit )
         if( parts.size() > 1 && word.size() >= kStage2MinCompound )
         {
             lower.assign( word );
-            std::ranges::transform( lower, lower.begin(), []( char c ) { return isUpper( c ) ? char( c - 'A' + 'a' ) : c; } );
+            strkern::lowerAsciiInPlace( lower );
             emit( std::string_view( lower ) );
         }
     }

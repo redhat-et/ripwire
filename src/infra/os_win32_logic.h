@@ -28,6 +28,8 @@
 // (owner directive 2026-09-16: RAII and return values, no exception handling): the ones that build a std::string can
 // only fail by exhausting memory, which the house treats as the operator-new seam, not as a recoverable error.
 
+#include "strkern.h"   // strkern::asciiUpper / asciiLower — the drive-letter and path folds are the house A-Z helpers
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -392,10 +394,7 @@ constexpr void encodeUtf8( std::u16string_view utf16, char* out ) noexcept
     }
 }
 
-constexpr char asciiUpper( char c ) noexcept
-{
-    return c >= 'a' && c <= 'z' ? static_cast<char>( c - ( 'a' - 'A' ) ) : c;
-}
+using strkern::asciiUpper;   // the house A-Z fold (infra/strkern.h), not a second copy of it
 
 // A Windows DRIVE letter, which is what all eight call sites below actually ask — "C:", "/c/", the
 // extended-length prefix, the MSYS rewrite, path_is_root. Spelled through asciiUpper because that IS the
@@ -1083,8 +1082,8 @@ constexpr bool equalsAsciiCaseless( std::string_view a, std::string_view b ) noe
     for( std::size_t i = 0; i < a.size(); ++i )
     {
         char x = a[ i ], y = b[ i ];
-        x = x >= 'A' && x <= 'Z' ? static_cast<char>( x + 32 ) : x == '\\' ? '/' : x;
-        y = y >= 'A' && y <= 'Z' ? static_cast<char>( y + 32 ) : y == '\\' ? '/' : y;
+        x = x == '\\' ? '/' : strkern::asciiLower( x );
+        y = y == '\\' ? '/' : strkern::asciiLower( y );
         if( x != y )
         {
             return false;

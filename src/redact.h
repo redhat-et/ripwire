@@ -28,6 +28,7 @@
 // Style: Allman braces; spaces inside parens; ASSUME/degrade; declarative pattern TABLE, not a switch.
 
 #include "infra/Diagnostics.h"
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <array>
 #include <cstddef>
@@ -162,8 +163,6 @@ inline bool lineNamesCredential( std::string_view line ) noexcept
     static constexpr std::string_view kKeywords[] = {
         "api_key", "api-key", "apikey", "secret", "token", "password", "passwd", "pwd", "access_key", "auth"
     };
-    const auto lower = []( char c ) noexcept -> char
-    { return ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c; };
     const auto caseEq = [ & ]( std::string_view line_, std::size_t i, std::string_view kw ) noexcept -> bool
     {
         if( i + kw.size() > line_.size() )
@@ -172,7 +171,7 @@ inline bool lineNamesCredential( std::string_view line ) noexcept
         }
         for( std::size_t j = 0; j < kw.size(); ++j )
         {
-            if( lower( line_[i + j] ) != kw[j] )
+            if( strkern::asciiLower( line_[i + j] ) != kw[j] )
             {
                 return false;
             }

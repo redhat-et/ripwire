@@ -515,7 +515,7 @@ inline std::string restLabelKey( std::string_view target )
             label.push_back( ' ' );
         }
         pendingSpace = false;
-        label.push_back( c >= 'A' && c <= 'Z' ? char( c - 'A' + 'a' ) : c );
+        label.push_back( strkern::asciiLower( c ) );
     }
     return label;
 }

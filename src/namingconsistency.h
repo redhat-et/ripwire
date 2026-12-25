@@ -49,6 +49,7 @@
 #include "naminglens.h"
 #include "pageview.h"
 #include "serialize.h"   // escapeXml
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <cstdint>
@@ -144,22 +145,17 @@ namespace detail
 
 inline std::string titleCaseToken( std::string_view tok )
 {
-    std::string out = naminglens::toLowerAscii( tok );
+    std::string out = strkern::lowerAsciiCopy( tok );
     if( !out.empty() && naminglens::ncLower( out[0] ) )
     {
-        out[0] = char( out[0] - 'a' + 'A' );
+        out[0] = strkern::asciiUpper( out[0] );
     }
     return out;
 }
 
 inline std::string upperToken( std::string_view tok )
 {
-    std::string out( tok );
-    for( char& c : out )
-    {
-        c = naminglens::ncLower( c ) ? char( c - 'a' + 'A' ) : c;
-    }
-    return out;
+    return strkern::upperAsciiCopy( tok );
 }
 
 }   // namespace detail
@@ -175,7 +171,7 @@ inline std::string recombineToStyle( const std::vector<std::string>& toks, Conve
         {
             case ConventionStyle::Snake:
                 if( i > 0 ) { out.push_back( '_' ); }
-                out += naminglens::toLowerAscii( toks[i] );
+                out += strkern::lowerAsciiCopy( toks[i] );
                 break;
             case ConventionStyle::Screaming:
                 if( i > 0 ) { out.push_back( '_' ); }
@@ -187,7 +183,7 @@ inline std::string recombineToStyle( const std::vector<std::string>& toks, Conve
             case ConventionStyle::Camel:
             case ConventionStyle::Mixed:      // no single target style: camel, the same answer the default gave
             case ConventionStyle::NoSignal:
-                out += ( i == 0 ) ? naminglens::toLowerAscii( toks[i] ) : detail::titleCaseToken( toks[i] );
+                out += ( i == 0 ) ? strkern::lowerAsciiCopy( toks[i] ) : detail::titleCaseToken( toks[i] );
                 break;
         }
     }
