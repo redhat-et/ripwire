@@ -34,6 +34,7 @@
 #include "siblift.h"   // siblift_detail::dirOf — the ONE "directory of a path" primitive
 #include "infra/emit.h"
 #include "infra/sortutil.h"   // sortUnique
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -85,7 +86,7 @@ inline std::optional<GraphPullParams> graphPullParamsParse( std::string_view s )
             digit = false;
             continue;
         }
-        if( ch < '0' || ch > '9' ) { return std::nullopt; }
+        if( !strkern::isAsciiDigit( ch ) ) { return std::nullopt; }
         v[ field ] = v[ field ] * 10 + std::uint32_t( ch - '0' );
         digit       = true;
         if( v[ field ] > kGraphPullMaxPct ) { return std::nullopt; }

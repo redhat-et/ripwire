@@ -473,7 +473,7 @@ inline DepManifest readGoMod( std::string_view text )
 // A find_package version argument (`1.2`, `1.2...3`, `1.2...<3`) as the spec a row prints: `>=1.2` (or `==1.2` with EXACT).
 inline std::string findPackageSpec( std::string_view ver, bool exact )
 {
-    if( ver.empty() || ver.front() < '0' || ver.front() > '9' )
+    if( ver.empty() || !strkern::isAsciiDigit( ver.front() ) )
     {
         return {};
     }
@@ -491,7 +491,7 @@ inline std::string findPackageSpec( std::string_view ver, bool exact )
 inline DepDialect fetchTagDialect( std::string_view tag ) noexcept
 {
     const std::string_view v = tag.starts_with( 'v' ) ? tag.substr( 1 ) : tag;
-    const bool shaped = !v.empty() && v.front() >= '0' && v.front() <= '9' && v.contains( '.' )
+    const bool shaped = !v.empty() && strkern::isAsciiDigit( v.front() ) && v.contains( '.' )
                      && v.find_first_not_of( "0123456789." ) == std::string_view::npos;
     return shaped ? DepDialect::Poetry : DepDialect::Opaque;
 }

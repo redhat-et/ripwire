@@ -243,9 +243,9 @@ inline void scanBacktickMentions( std::string_view line, std::size_t lineStart, 
         {
             span = span.substr( c + 2 ); // `A::b` → b
         }
-        bool ok = span.size() >= 3 && ( ( span.front() >= 'A' && span.front() <= 'Z' ) || ( span.front() >= 'a' && span.front() <= 'z' ) || span.front() == '_' );
+        bool ok = span.size() >= 3 && ( strkern::isAsciiAlpha( span.front() ) || span.front() == '_' );
         for( std::size_t k = 0; ok && k < span.size(); ++k )
-        { const char ch = span[ k ]; ok = ( ch >= 'A' && ch <= 'Z' ) || ( ch >= 'a' && ch <= 'z' ) || ( ch >= '0' && ch <= '9' ) || ch == '_'; }
+        { const char ch = span[ k ]; ok = strkern::isAsciiAlnum( ch ) || ch == '_'; }
         if( ok )
         {
             RawRef rr;

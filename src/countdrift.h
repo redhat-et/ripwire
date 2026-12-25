@@ -170,7 +170,7 @@ inline constexpr std::array<std::string_view, 21> kCountWords = { "zero",   "one
 // The count a word spells (a number word or one or two digits), or -1.
 inline int countOf( std::string_view w ) noexcept
 {
-    if( !w.empty() && w.size() <= 2 && std::all_of( w.begin(), w.end(), []( char c ) { return c >= '0' && c <= '9'; } ) )
+    if( !w.empty() && w.size() <= 2 && std::all_of( w.begin(), w.end(), []( char c ) { return strkern::isAsciiDigit( c ); } ) )
     {
         return w.size() == 1 ? w[0] - '0' : ( w[0] - '0' ) * 10 + ( w[1] - '0' );
     }
@@ -320,7 +320,7 @@ inline std::vector<CountList> countLists( std::string_view t )
             i = e;
             continue;
         }
-        const bool                    digits = t[i] >= '0' && t[i] <= '9';
+        const bool                    digits = strkern::isAsciiDigit( t[i] );
         std::size_t                   p      = e;
         std::vector<std::string_view> noun;
         while( noun.size() <= 3 )
@@ -435,7 +435,7 @@ inline std::string unwrapParagraphs( std::string_view s )
         const char n = at < out.size() ? out[at] : '\n';
         // a fence opens with three backticks or tildes; a line that starts with one backticked name continues the paragraph
         const bool fence = out.compare( at, 3, "```" ) == 0 || out.compare( at, 3, "~~~" ) == 0;
-        const bool block = isSpace( n ) || n == '#' || n == '*' || n == '-' || n == '|' || fence || n == '>' || ( n >= '0' && n <= '9' );
+        const bool block = isSpace( n ) || n == '#' || n == '*' || n == '-' || n == '|' || fence || n == '>' || strkern::isAsciiDigit( n );
         if( !block )
         {
             out[i] = ' ';

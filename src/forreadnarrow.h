@@ -27,6 +27,7 @@
 #include "forpages.h"              // detail::rootPriceSpan — the page's as-delivered price split (pricePage's reader)
 #include "forrowlines.h"           // kRowLinesClause / unescaped — the line form the clause follows, and its value spelling
 #include "serialize.h"             // tokensForEmittedBytes / kBytesPerTokenDefault — est_tokens='s markup rate
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::readnarrow
 {
@@ -92,7 +93,7 @@ inline void elementSite( std::string_view doc, std::size_t at, const std::vector
     if( pEnd == std::string_view::npos || doc.substr( pEnd, symAttr.size() ) != symAttr ) { return; }
     const std::size_t symEnd = doc.find( '"', pEnd + symAttr.size() );
     if( symEnd == std::string_view::npos || doc.substr( symEnd + 1 ).starts_with( " l=\"" ) ) { return; }
-    if( const char c = doc[ pEnd + symAttr.size() ]; c >= '0' && c <= '9' ) { return; }   // as lineSite: both forms take the same ranges
+    if( const char c = doc[ pEnd + symAttr.size() ]; strkern::isAsciiDigit( c ) ) { return; }   // as lineSite: both forms take the same ranges
     const Range* r = rangeOf( ranges, doc.substr( at + open.size(), pEnd - at - open.size() ), doc.substr( pEnd + symAttr.size(), symEnd - pEnd - symAttr.size() ), false );
     if( r != nullptr ) { sites.push_back( { symEnd + 1, elementRange( *r ), elementRange( *r ).size(), false } ); }
 }
@@ -109,7 +110,7 @@ inline void lineSite( std::string_view doc, std::size_t ls, std::size_t le, cons
 {
     const std::string_view head  = doc.substr( ls, std::min( doc.find( '\t', ls ), le ) - ls );
     const std::size_t      space = head.find( ' ' );
-    if( space == std::string_view::npos || space + 1 >= head.size() || ( head[ space + 1 ] >= '0' && head[ space + 1 ] <= '9' ) ) { return; }
+    if( space == std::string_view::npos || space + 1 >= head.size() || strkern::isAsciiDigit( head[ space + 1 ] ) ) { return; }
     const Range* r = rangeOf( ranges, head.substr( 0, space ), head.substr( space + 1 ), true );
     if( r != nullptr ) { sites.push_back( { ls + space + 1, r->line + "-" + r->endLine + " ", elementRange( *r ).size(), true } ); }
 }
@@ -166,7 +167,7 @@ struct RootNumber
     const std::size_t k       = doc.substr( 0, rootEnd ).find( key );
     if( rootEnd == std::string_view::npos || k == std::string_view::npos ) { return {}; }
     RootNumber n{ 0, k + key.size(), 0 };
-    for( ; n.at + n.len < rootEnd && doc[ n.at + n.len ] >= '0' && doc[ n.at + n.len ] <= '9'; ++n.len ) { n.value = n.value * 10 + std::size_t( doc[ n.at + n.len ] - '0' ); }
+    for( ; n.at + n.len < rootEnd && strkern::isAsciiDigit( doc[ n.at + n.len ] ); ++n.len ) { n.value = n.value * 10 + std::size_t( doc[ n.at + n.len ] - '0' ); }
     return n.len == 0 ? RootNumber{} : n;
 }
 }   // namespace detail

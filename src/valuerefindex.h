@@ -13,6 +13,7 @@
 #include "infra/workcount.h"     // noteWork: one lookup + the entries it examined
 #include "verbfs_slotreg_seam.h"   // SLOTREG: a served index answers the includers adjacency from its record (src/verbfs_slotreg.h)
 #include "model.h"
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <atomic>
@@ -353,7 +354,7 @@ public:
 
 private:
     enum class Use : std::uint8_t { None, Path, Opaque };
-    static bool upperLead( std::string_view s ) noexcept { return !s.empty() && s[0] >= 'A' && s[0] <= 'Z'; }
+    static bool upperLead( std::string_view s ) noexcept { return !s.empty() && strkern::isAsciiUpper( s[0] ); }
     // resolve.h trimWs, newlines included (a `use` brace group spans lines)
     static std::string_view trimmed( std::string_view s ) noexcept
     {
@@ -675,7 +676,7 @@ public:
         const std::string_view module = at == std::string_view::npos ? std::string_view() : t.substr( 0, at );
         const std::size_t      up     = module.rfind( "::" );
         const std::string_view last   = up == std::string_view::npos ? module : module.substr( up + 2 );
-        if( !last.empty() && last[0] >= 'A' && last[0] <= 'Z' )
+        if( !last.empty() && strkern::isAsciiUpper( last[0] ) )
         {
             return std::string( kNoSlot );   // `E::V`: a variant, no struct's field
         }
@@ -1724,7 +1725,7 @@ private:
             return false;
         }
         const std::string_view tail = valueKey.substr( 1 );
-        if( tail.front() >= '0' && tail.front() <= '9' )
+        if( strkern::isAsciiDigit( tail.front() ) )
         {
             return through.argCountKnown && std::to_string( through.argCount ) == tail;
         }
@@ -2074,7 +2075,7 @@ private:
         const std::string_view path  = std::string_view( v.recvVar ).substr( 0, at );   // `crate::other` / `a::Owner` / `Owner`
         const std::size_t      up    = path.rfind( sep );
         const std::string_view owner = up == std::string_view::npos ? path : path.substr( up + sep.size() );
-        if( owner.empty() || !( owner[0] >= 'A' && owner[0] <= 'Z' ) )
+        if( owner.empty() || !strkern::isAsciiUpper( owner[0] ) )
         {
             return resolveIn( v, std::string_view( v.recvVar ).substr( at + sep.size() ), path );   // a module path: no owner type
         }

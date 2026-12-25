@@ -47,9 +47,9 @@ inline std::string rankText( std::string_view task )
     return text;
 }
 
-inline bool isUpperA( char c ) noexcept { return c >= 'A' && c <= 'Z'; }
-inline bool isLowerA( char c ) noexcept { return c >= 'a' && c <= 'z'; }
-inline bool isDigitA( char c ) noexcept { return c >= '0' && c <= '9'; }
+inline bool isUpperA( char c ) noexcept { return strkern::isAsciiUpper( c ); }
+inline bool isLowerA( char c ) noexcept { return strkern::isAsciiLower( c ); }
+inline bool isDigitA( char c ) noexcept { return strkern::isAsciiDigit( c ); }
 
 // `<!-- … -->` (the earliest close after each open; an open with no close stays) replaced by one space.
 inline std::string dropComments( std::string_view text )

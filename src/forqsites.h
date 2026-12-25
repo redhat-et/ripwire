@@ -48,6 +48,7 @@
 #include "infra/ownedfile.h" // openOwnedFile — an oversized file's head, read to tell text from binary
 #include "infra/Diagnostics.h" // DISCLOSE — a floored count
 #include "forqsitesswitch.h" // thetaElevenOn — the switch (default ON; RIPWIRE_THETA11=0 off)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -81,12 +82,12 @@ namespace detail
 [[nodiscard]] inline bool isWordByte( unsigned char c ) noexcept { return darkflags::identByte( c ); }
 [[nodiscard]] inline bool isIdentStart( unsigned char c ) noexcept
 {
-    return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '_';
+    return strkern::isAsciiAlpha( c ) || c == '_';
 }
-[[nodiscard]] inline bool isAlpha( unsigned char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ); }
-[[nodiscard]] inline bool isDigit( unsigned char c ) noexcept { return c >= '0' && c <= '9'; }
-[[nodiscard]] inline bool isUpper( unsigned char c ) noexcept { return c >= 'A' && c <= 'Z'; }
-[[nodiscard]] inline bool isLower( unsigned char c ) noexcept { return c >= 'a' && c <= 'z'; }
+[[nodiscard]] inline bool isAlpha( unsigned char c ) noexcept { return strkern::isAsciiAlpha( c ); }
+[[nodiscard]] inline bool isDigit( unsigned char c ) noexcept { return strkern::isAsciiDigit( c ); }
+[[nodiscard]] inline bool isUpper( unsigned char c ) noexcept { return strkern::isAsciiUpper( c ); }
+[[nodiscard]] inline bool isLower( unsigned char c ) noexcept { return strkern::isAsciiLower( c ); }
 
 // The length of the qualifier separator at s[i] ("::", ".", or "->" when `arrow`), 0 when none.
 [[nodiscard]] inline std::size_t sepAt( std::string_view s, std::size_t i, bool arrow ) noexcept

@@ -17,6 +17,7 @@
 #include "model.h"
 #include "search.h"           // grepCollect — the literal scan --grep runs
 #include "selectorrefuse.h"   // NotFoundText / NotFoundAnswer — the answer this fills
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -35,13 +36,13 @@ inline constexpr std::size_t kNotFoundTextBytes = 64u << 20;   // bytes read for
 // would be exactly that reading.
 inline std::string_view notFoundTextTerm( std::string_view name ) noexcept
 {
-    if( name.size() < 2 || name.size() > 256 || ( name.front() >= '0' && name.front() <= '9' ) )
+    if( name.size() < 2 || name.size() > 256 || strkern::isAsciiDigit( name.front() ) )
     {
         return {};
     }
     for( const char c : name )
     {
-        if( !( ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '$' ) )
+        if( !( strkern::isAsciiAlnum( c ) || c == '_' || c == '$' ) )
         {
             return {};
         }

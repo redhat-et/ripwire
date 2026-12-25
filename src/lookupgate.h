@@ -31,6 +31,7 @@
 #include "forroute.h"          // multiPartQuestion (the shared guard) and the \b / phrase readers the widening shares
 #include "lexical.h"           // routeLower — the ASCII-lowered question
 #include "lookupwidenswitch.h" // lookupWidenOn — the widening's switch
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::lookupgate
 {
@@ -93,7 +94,7 @@ namespace detail
         letter = letter || forroute::detail::isAsciiAlpha( t[ i ] );
         digit  = digit || forroute::detail::isAsciiDigit( t[ i ] );
         mark   = mark || std::string_view( "_.:/<>()" ).find( t[ i ] ) != std::string_view::npos;
-        hump   = hump || ( i + 1 < t.size() && t[ i ] >= 'a' && t[ i ] <= 'z' && t[ i + 1 ] >= 'A' && t[ i + 1 ] <= 'Z' );
+        hump   = hump || ( i + 1 < t.size() && strkern::isAsciiLower( t[ i ] ) && strkern::isAsciiUpper( t[ i + 1 ] ) );
     }
     return ( mark && letter ) || hump || ( letter && digit );
 }
@@ -185,7 +186,7 @@ struct Names
         return true;
     }
     // \bfrom [a-z_]+\.[a-z_.]+
-    const auto lowerName = []( char c ) { return ( c >= 'a' && c <= 'z' ) || c == '_'; };
+    const auto lowerName = []( char c ) { return strkern::isAsciiLower( c ) || c == '_'; };
     return forroute::detail::occursWhere( lq, "from ", [ & ]( std::size_t at )
     {
         std::size_t i = at + 5;

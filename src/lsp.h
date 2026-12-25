@@ -153,7 +153,7 @@ inline LspFrame lspReadMessage( std::FILE* in )
     std::size_t len = 0;
     std::size_t p   = k + 15;
     while( p < low.size() && ( low[ p ] == ' ' || low[ p ] == '\t' ) ) ++p;   // "Content-Length: N" carries a space
-    for( ; p < low.size() && low[ p ] >= '0' && low[ p ] <= '9'; ++p )
+    for( ; p < low.size() && rw::strkern::isAsciiDigit( low[ p ] ); ++p )
     {
         len = len * 10 + static_cast<std::size_t>( low[ p ] - '0' );
         if( len > kLspMaxBodyBytes ) { f.eof = true; f.malformed = true; return f; }

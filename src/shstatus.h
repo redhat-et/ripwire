@@ -175,7 +175,7 @@ inline bool isWordChar( char c ) noexcept   // Python's \w on str: ASCII word ch
 }
 inline bool isUpperIdent( char c ) noexcept   // [A-Z0-9_]
 {
-    return ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
+    return strkern::isAsciiUpper( c ) || strkern::isAsciiDigit( c ) || c == '_';
 }
 inline bool isSp( char c ) noexcept           // \s, ASCII
 {
@@ -183,7 +183,7 @@ inline bool isSp( char c ) noexcept           // \s, ASCII
 }
 inline bool isDigitC( char c ) noexcept
 {
-    return c >= '0' && c <= '9';
+    return strkern::isAsciiDigit( c );
 }
 inline bool startsAt( std::string_view s, std::size_t i, std::string_view p ) noexcept
 {
@@ -298,7 +298,7 @@ inline bool isHarnessVar( std::string_view s ) noexcept   // ^[A-Z_]*HARNESS[A-Z
 {
     for( std::size_t p = s.find( "HARNESS" ); p != std::string_view::npos; p = s.find( "HARNESS", p + 1 ) )
     {
-        const bool pre  = std::all_of( s.begin(), s.begin() + static_cast<std::ptrdiff_t>( p ), []( char c ) { return ( c >= 'A' && c <= 'Z' ) || c == '_'; } );
+        const bool pre  = std::all_of( s.begin(), s.begin() + static_cast<std::ptrdiff_t>( p ), []( char c ) { return strkern::isAsciiUpper( c ) || c == '_'; } );
         const bool post = std::all_of( s.begin() + static_cast<std::ptrdiff_t>( p + 7 ), s.end(), isUpperIdent );
         if( pre && post )
         {
@@ -321,7 +321,7 @@ inline bool isBinVar( std::string_view s ) noexcept
         {
             ++q;
         }
-        const bool post = std::all_of( s.begin() + static_cast<std::ptrdiff_t>( q ), s.end(), []( char c ) { return ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ); } );
+        const bool post = std::all_of( s.begin() + static_cast<std::ptrdiff_t>( q ), s.end(), []( char c ) { return strkern::isAsciiUpper( c ) || strkern::isAsciiDigit( c ); } );
         if( pre && post )
         {
             return true;
@@ -343,7 +343,7 @@ inline bool isNotBin( std::string_view s ) noexcept
     for( std::string_view suf : { std::string_view( "CC_BIN" ), std::string_view( "CXX_BIN" ) } )
     {
         if( s.size() >= suf.size() && s.substr( s.size() - suf.size() ) == suf
-            && std::all_of( s.begin(), s.end() - static_cast<std::ptrdiff_t>( suf.size() ), []( char c ) { return ( c >= 'A' && c <= 'Z' ) || c == '_'; } ) )
+            && std::all_of( s.begin(), s.end() - static_cast<std::ptrdiff_t>( suf.size() ), []( char c ) { return strkern::isAsciiUpper( c ) || c == '_'; } ) )
         {
             return true;
         }
@@ -2002,7 +2002,7 @@ inline bool isTimeoutVarWord( std::string_view w ) noexcept
         w.remove_suffix( 1 );
     }
     const std::size_t p = w.find( "TIMEOUT" );
-    return p != std::string_view::npos && std::all_of( w.begin(), w.end(), []( char c ) { return ( c >= 'A' && c <= 'Z' ) || c == '_'; } );
+    return p != std::string_view::npos && std::all_of( w.begin(), w.end(), []( char c ) { return strkern::isAsciiUpper( c ) || c == '_'; } );
 }
 
 // ^"?\$\{?(?:@|\*|[A-Za-z_]\w*\[[@*]\])\}?"?$ : a spread ("$@", ${ARGS[@]}) whose first word is the command
@@ -2666,7 +2666,7 @@ inline bool setFlagsHaveE( std::string_view a, char sign ) noexcept
         {
             return true;
         }
-        if( !( ( a[q] >= 'a' && a[q] <= 'z' ) || ( a[q] >= 'A' && a[q] <= 'Z' ) ) )
+        if( !strkern::isAsciiAlpha( a[q] ) )
         {
             return false;
         }
@@ -2681,7 +2681,7 @@ inline bool setsPipefail( const Node& c )
     for( std::size_t a = 1; a < c.words.size(); ++a )
     {
         const std::string u = unq( c.words[a].text );
-        if( u.size() >= 2 && u[0] == '-' && u.back() == 'o' && std::all_of( u.begin() + 1, u.end(), []( char ch ) { return ch >= 'a' && ch <= 'z'; } ) )
+        if( u.size() >= 2 && u[0] == '-' && u.back() == 'o' && std::all_of( u.begin() + 1, u.end(), []( char ch ) { return strkern::isAsciiLower( ch ); } ) )
         {
             dashO = true;
         }

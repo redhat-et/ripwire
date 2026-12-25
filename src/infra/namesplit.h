@@ -71,7 +71,7 @@ inline bool hasIdentifierShape( std::string_view w ) noexcept
     for( std::size_t k = 1; k < w.size(); ++k )
     {
         const char c = w[k];
-        if( c >= 'A' && c <= 'Z' && w[k - 1] >= 'a' && w[k - 1] <= 'z' )
+        if( strkern::isAsciiUpper( c ) && strkern::isAsciiLower( w[k - 1] ) )
         {
             return true;
         }

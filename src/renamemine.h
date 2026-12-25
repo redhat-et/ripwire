@@ -96,6 +96,7 @@
 #include "gitstamp.h"           // atAttr — at="<sha>[+dirty]" root anchor (M10: --naming-calibration read git and carried no anchor)
 #include "serialize.h"          // escapeXml
 #include "infra/Diagnostics.h"  // ASSUME / DISCLOSE
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdint>
@@ -179,7 +180,7 @@ inline void splitLine( std::string_view text, SplitLine& out )
     std::size_t gapStart = 0;
     for( std::size_t i = 0; i < text.size(); )
     {
-        if( !( ( text[i] >= 'a' && text[i] <= 'z' ) || ( text[i] >= 'A' && text[i] <= 'Z' ) || text[i] == '_' ) )
+        if( !( strkern::isAsciiAlpha( text[i] ) || text[i] == '_' ) )
         {
             ++i;
             continue;

@@ -1002,7 +1002,7 @@ struct ReexportTaskName
 // A word written as code: an upper-case first letter, or an upper-case letter, `_` or `$` past it (`Widget`, `getX`, `max_len`).
 inline bool reexportCodeShapedWord( std::string_view w )
 {
-    const auto upper = []( char ch ) { return ch >= 'A' && ch <= 'Z'; };
+    const auto upper = []( char ch ) { return strkern::isAsciiUpper( ch ); };
     return ( !w.empty() && upper( w.front() ) ) ||
            std::ranges::any_of( w.substr( std::min<std::size_t>( 1, w.size() ) ), [ & ]( char ch ) { return upper( ch ) || ch == '_' || ch == '$'; } );
 }

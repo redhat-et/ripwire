@@ -117,6 +117,7 @@
 #include "infra/hashutil.h"     // packPair — the (a, b) pair key
 
 #include "btree.hpp"      // gtl::btree_map — sorted iteration (house rule: never std::map)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdio>
@@ -416,7 +417,7 @@ inline FieldOwners buildFieldOwners( const std::vector<ModeledAgg>& aggs )
     return owners;
 }
 
-inline bool isDigitByte( char c ) noexcept { return c >= '0' && c <= '9'; }
+inline bool isDigitByte( char c ) noexcept { return strkern::isAsciiDigit( c ); }
 
 // The MEMBER-ACCESS token scan. Deliberately syntactic and deliberately narrow: only `.name` and
 // `->name` count. A BARE `name` inside a method of the owning class is NOT counted even though it is a

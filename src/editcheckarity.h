@@ -45,6 +45,7 @@
 #include "cppscopechain.h"     // editCheckParamOpen / editCheckSplitParams — the one parameter-list opener and splitter
 #include "infra/namesplit.h"   // namesplit::isIdentChar
 #include "infra/shellword.h"   // shellword::trimView
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdint>
@@ -133,7 +134,7 @@ using rw::shellword::trimView;   // the one both-ends ASCII whitespace trim
 
 inline bool isIdentifier( std::string_view s ) noexcept
 {
-    if( s.empty() || ( s[0] >= '0' && s[0] <= '9' ) )
+    if( s.empty() || strkern::isAsciiDigit( s[0] ) )
     {
         return false;
     }
@@ -159,11 +160,11 @@ inline bool isMacroEntry( std::string_view e ) noexcept
     bool letter = false;
     for( const char c : head )
     {
-        if( c >= 'a' && c <= 'z' )
+        if( strkern::isAsciiLower( c ) )
         {
             return false;
         }
-        letter = letter || ( c >= 'A' && c <= 'Z' );
+        letter = letter || strkern::isAsciiUpper( c );
     }
     return letter;
 }

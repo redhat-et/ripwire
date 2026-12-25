@@ -32,6 +32,7 @@
 #include "model.h"
 #include "infra/namesplit.h"  // isIdentChar
 #include "infra/sortutil.h"   // svLess
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdint>
@@ -223,7 +224,7 @@ inline Verdict judge( const Symbol& s, const ApiFile& f, const Enclosing& e ) no
             declared = !member || e.declared;   // nothing opts out, so a member of a private class is as private as its class
             break;
         case ApiMark::CapitalName:
-            declared = !s.name.empty() && s.name.front() >= 'A' && s.name.front() <= 'Z';
+            declared = !s.name.empty() && strkern::isAsciiUpper( s.name.front() );
             break;
         default:
             break;

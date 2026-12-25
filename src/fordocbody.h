@@ -89,7 +89,7 @@ inline bool isWordAt( std::string_view s, std::size_t i ) noexcept
     const unsigned char c = static_cast<unsigned char>( s[i] );
     if( c < 0x80 )
     {
-        return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
+        return strkern::isAsciiAlnum( c ) || c == '_';
     }
     std::size_t lead = i; // the sequence's lead byte
     while( lead > 0 && ( static_cast<unsigned char>( s[lead] ) & 0xC0 ) == 0x80 )
@@ -100,8 +100,8 @@ inline bool isWordAt( std::string_view s, std::size_t i ) noexcept
     const unsigned char l1 = lead + 1 < s.size() ? static_cast<unsigned char>( s[lead + 1] ) : 0;
     return !( l0 == 0xE2 && ( l1 == 0x80 || l1 == 0x81 ) ); // E2 80 80 .. E2 81 AF = U+2000..U+206F
 }
-inline bool isLower( char c ) noexcept { return c >= 'a' && c <= 'z'; }
-inline bool isUpper( char c ) noexcept { return c >= 'A' && c <= 'Z'; }
+inline bool isLower( char c ) noexcept { return strkern::isAsciiLower( c ); }
+inline bool isUpper( char c ) noexcept { return strkern::isAsciiUpper( c ); }
 inline bool isAlpha( char c ) noexcept { return isLower( c ) || isUpper( c ); }
 // \b after position j (exclusive end of a match): the end of the string or a non-word byte
 inline bool boundaryAt( std::string_view s, std::size_t j ) noexcept { return j >= s.size() || !isWordAt( s, j ); }

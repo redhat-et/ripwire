@@ -216,7 +216,7 @@ using rw::namesplit::isIdentStart;
 
 inline bool isDigit( char c ) noexcept
 {
-    return c >= '0' && c <= '9';
+    return strkern::isAsciiDigit( c );
 }
 
 inline bool isSpace( char c ) noexcept
@@ -971,9 +971,9 @@ inline const FormatFamily* formatFamilyAt( std::string_view src, const std::vect
 enum class WordCase : std::uint8_t { Other, Upper, Lower };
 inline WordCase wordCaseOf( std::string_view w ) noexcept
 {
-    const bool upper = !w.empty() && w[0] >= 'A' && w[0] <= 'Z';
-    const bool lower = !w.empty() && w[0] >= 'a' && w[0] <= 'z';
-    const auto fits  = [ & ]( char c ) { return isDigit( c ) || c == '_' || ( upper ? c >= 'A' && c <= 'Z' : ( c >= 'a' && c <= 'z' ) || c == '-' ); };
+    const bool upper = !w.empty() && strkern::isAsciiUpper( w[0] );
+    const bool lower = !w.empty() && strkern::isAsciiLower( w[0] );
+    const auto fits  = [ & ]( char c ) { return isDigit( c ) || c == '_' || ( upper ? strkern::isAsciiUpper( c ) : strkern::isAsciiLower( c ) || c == '-' ); };
     return ( upper || lower ) && std::all_of( w.begin(), w.end(), fits ) ? ( upper ? WordCase::Upper : WordCase::Lower ) : WordCase::Other;
 }
 
@@ -1464,8 +1464,8 @@ inline std::vector<std::string> nameTokens( std::string_view w )
             }
             continue;
         }
-        const bool upper = c >= 'A' && c <= 'Z';
-        if( upper && !cur.empty() && !( i > 0 && w[i - 1] >= 'A' && w[i - 1] <= 'Z' ) )
+        const bool upper = strkern::isAsciiUpper( c );
+        if( upper && !cur.empty() && !( i > 0 && strkern::isAsciiUpper( w[i - 1] ) ) )
         {
             out.push_back( cur );
             cur.clear();
@@ -2181,7 +2181,7 @@ inline bool printfFormat( const sh::Node& n, std::size_t& a, bool& addsLine )
 }
 inline bool positiveCount( std::string_view s )   // digits only, not all zeros
 {
-    return !s.empty() && s.size() <= 9 && std::all_of( s.begin(), s.end(), []( char ch ) { return ch >= '0' && ch <= '9'; } )
+    return !s.empty() && s.size() <= 9 && std::all_of( s.begin(), s.end(), []( char ch ) { return strkern::isAsciiDigit( ch ); } )
         && std::any_of( s.begin(), s.end(), []( char ch ) { return ch != '0'; } );
 }
 // Does the filter hand on a line of a text that has one? cat does; head / tail do for the default count or a plain positive one (-1, -n 2, -n2).
@@ -2499,7 +2499,7 @@ private:
         for( const sh::Redir& r : n.fredirs )
         {
             if( isStdoutRedir( r ) && !r.target.empty() && r.target != "/dev/null" && r.target[0] != '&'
-                && !std::all_of( r.target.begin(), r.target.end(), []( char ch ) { return ch >= '0' && ch <= '9'; } ) )
+                && !std::all_of( r.target.begin(), r.target.end(), []( char ch ) { return strkern::isAsciiDigit( ch ); } ) )
             {
                 writers_.push_back( { normTarget( r.target ), scope, n.pos, c, item, stage, r.op == ">>" || r.op == "&>>" } );
             }
@@ -3131,7 +3131,7 @@ private:
     }
     static bool isFdWord( const sh::Node& n, std::string_view tx )
     {
-        if( tx.empty() || tx.size() > 2 || !std::all_of( tx.begin(), tx.end(), []( char ch ) { return ch >= '0' && ch <= '9'; } ) )
+        if( tx.empty() || tx.size() > 2 || !std::all_of( tx.begin(), tx.end(), []( char ch ) { return strkern::isAsciiDigit( ch ); } ) )
         {
             return false;
         }

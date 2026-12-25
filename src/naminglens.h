@@ -71,9 +71,9 @@ namespace naminglens
 {
 
 // char classes — ASCII only; a name holding any non-ASCII byte is skipped entirely (conservative).
-inline bool ncUpper( char c ) noexcept { return c >= 'A' && c <= 'Z'; }
-inline bool ncLower( char c ) noexcept { return c >= 'a' && c <= 'z'; }
-inline bool ncDigit( char c ) noexcept { return c >= '0' && c <= '9'; }
+inline bool ncUpper( char c ) noexcept { return strkern::isAsciiUpper( c ); }
+inline bool ncLower( char c ) noexcept { return strkern::isAsciiLower( c ); }
+inline bool ncDigit( char c ) noexcept { return strkern::isAsciiDigit( c ); }
 inline bool ncAlpha( char c ) noexcept { return ncUpper( c ) || ncLower( c ); }
 inline bool ncAlnum( char c ) noexcept { return ncAlpha( c ) || ncDigit( c ); }
 inline bool ncIdent( char c ) noexcept { return ncAlnum( c ) || c == '_'; }

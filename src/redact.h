@@ -473,9 +473,9 @@ enum class ShapeClass : std::uint8_t
 
 inline bool isShapeClassByte( ShapeClass cls, unsigned char b ) noexcept
 {
-    const bool isDigit = b >= '0' && b <= '9';
-    const bool isUpper = b >= 'A' && b <= 'Z';
-    const bool isAlnum = isDigit || isUpper || ( b >= 'a' && b <= 'z' );
+    const bool isDigit = strkern::isAsciiDigit( b );
+    const bool isUpper = strkern::isAsciiUpper( b );
+    const bool isAlnum = isDigit || isUpper || strkern::isAsciiLower( b );
     switch( cls )
     {
     case ShapeClass::UpperDigit: return isDigit || isUpper;
@@ -529,7 +529,7 @@ inline std::size_t shapePrivateKeyBanner( std::string_view in, std::size_t pos )
     {
         matchEnd = shapeHasLiteral( in, boundary, kTail ) ? boundary + kTail.size() : matchEnd;
         std::size_t word = 0;
-        while( boundary + word < in.size() && in[ boundary + word ] >= 'A' && in[ boundary + word ] <= 'Z' )
+        while( boundary + word < in.size() && strkern::isAsciiUpper( in[ boundary + word ] ) )
         {
             ++word;
         }

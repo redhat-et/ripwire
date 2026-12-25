@@ -546,7 +546,7 @@ inline std::string bareIdentifierKey( QuotedIdentifier form, std::string_view ra
     }
     const std::string_view name    = raw.substr( 2, raw.size() - 3 );
     const bool             intType = name.size() > 1 && ( name.front() == 'i' || name.front() == 'u' )
-                                     && std::ranges::all_of( name.substr( 1 ), []( char c ) noexcept { return c >= '0' && c <= '9'; } );
+                                     && std::ranges::all_of( name.substr( 1 ), []( char c ) noexcept { return strkern::isAsciiDigit( c ); } );
     if( !namesplit::isIdentifier( name ) || intType || rw::sortutil::binarySearch( kZigReservedIdentifiers, name, rw::sortutil::svLess ) )
     {
         return std::string( raw );
@@ -814,13 +814,12 @@ inline std::string_view holderTextOfLine( std::string_view line, bool& inBlock )
 // 0 when the text names no one ("Copyright 2005").
 inline std::uint32_t holderHashOf( std::string_view text ) noexcept
 {
-    const auto isAlpha = []( char c ) noexcept { return strkern::asciiLower( c ) >= 'a' && strkern::asciiLower( c ) <= 'z'; };
     std::string holder;
     int         words = 0;
     for( std::size_t i = 0; i < text.size() && words < 2; )
     {
         std::size_t j = i;
-        while( j < text.size() && isAlpha( text[j] ) )
+        while( j < text.size() && strkern::isAsciiAlpha( text[j] ) )
         {
             ++j;
         }
@@ -1128,10 +1127,10 @@ bool mdNestsTooDeep( std::string_view bytes ) noexcept
             {
                 ++slots; ++i;   // the marker only; its following space rides the indent branch (over-counts, safely)
             }
-            else if( c >= '0' && c <= '9' )
+            else if( strkern::isAsciiDigit( c ) )
             {
                 std::size_t d = i;
-                while( d < byteCount && bytes[ d ] >= '0' && bytes[ d ] <= '9' ) { ++d; }
+                while( d < byteCount && strkern::isAsciiDigit( bytes[ d ] ) ) { ++d; }
                 if( d < byteCount && ( bytes[ d ] == '.' || bytes[ d ] == ')' ) && ( d + 1 >= byteCount || bytes[ d + 1 ] == ' ' || bytes[ d + 1 ] == '\t' || bytes[ d + 1 ] == '\n' ) )
                 {
                     ++slots; i = d + 1;   // digits + the ./) delimiter; the space rides the indent branch

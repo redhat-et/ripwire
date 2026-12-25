@@ -397,14 +397,12 @@ constexpr void encodeUtf8( std::u16string_view utf16, char* out ) noexcept
 using strkern::asciiUpper;   // the house A-Z fold (infra/strkern.h), not a second copy of it
 
 // A Windows DRIVE letter, which is what all eight call sites below actually ask — "C:", "/c/", the
-// extended-length prefix, the MSYS rewrite, path_is_root. Spelled through asciiUpper because that IS the
-// rule: a drive letter is case-insensitive, `C:` and `c:` name the same volume, and every caller here
-// then compares or rewrites the spelling rather than the case. It replaces an `isAsciiLetter` whose name
-// promised more than any caller wanted and whose body repeated a range pair this file already folds.
+// extended-length prefix, the MSYS rewrite, path_is_root. Either case, because a drive letter is
+// case-insensitive (`C:` and `c:` name the same volume) and every caller here then compares or rewrites
+// the spelling rather than the case — so it is exactly the house letter class, strkern::isAsciiAlpha.
 constexpr bool isDriveLetter( char c ) noexcept
 {
-    const char upper = asciiUpper( c );
-    return upper >= 'A' && upper <= 'Z';
+    return strkern::isAsciiAlpha( c );
 }
 
 // Git Bash's drive spelling: "/c" or "/c/..." (one ASCII letter). Length-preserving: the rewrite is "C:" + rest.

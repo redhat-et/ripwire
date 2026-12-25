@@ -44,6 +44,7 @@
 #include "sourcelines.h"       // SourceLines, sourceLinesOf — a file's bytes and line breaks, read once per rewrite
 #include "serialize.h"         // lensRowPath (p= as every --for row prints it), defEndLine, lineBreaksOf, servedBodyStart, extractedTextOfUnit
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <charconv>
@@ -155,7 +156,7 @@ inline std::string pointerRow( Rewrite& job, const rowlines::OpenTag& t, std::si
     std::uint32_t  line = 0;
     for( const char c : a.l )
     {
-        line = c >= '0' && c <= '9' ? line * 10u + std::uint32_t( c - '0' ) : line;
+        line = strkern::isAsciiDigit( c ) ? line * 10u + std::uint32_t( c - '0' ) : line;
     }
     const std::string path = rowlines::unescaped( a.p ), name = rowlines::unescaped( a.n );
     const NodeId      id   = rowSymbol( job, path, name, line );

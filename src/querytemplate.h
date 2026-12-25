@@ -32,6 +32,7 @@
 // as before. It also refuses to return a remainder too short to be a query.
 
 #include "infra/jsonesc.h"   // isJsonWs — the same four whitespace bytes (space, tab, LF, CR)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstddef>
@@ -69,7 +70,7 @@ namespace detail
 
 using rw::isJsonWs;
 inline bool isSpace( char c ) noexcept { return isJsonWs( c ); }
-inline bool isDigit( char c ) noexcept { return c >= '0' && c <= '9'; }
+inline bool isDigit( char c ) noexcept { return strkern::isAsciiDigit( c ); }
 
 inline bool atTokenStart( std::string_view t, std::size_t i ) noexcept { return i == 0 || isSpace( t[i - 1] ); }
 inline bool atTokenEnd( std::string_view t, std::size_t i ) noexcept { return i >= t.size() || isSpace( t[i] ); }

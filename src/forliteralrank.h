@@ -57,6 +57,7 @@
 #include "infra/tablelookup.h" // inSet
 #include "model.h"
 #include "search.h"            // grepCollectEach / grepEnrich
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw
 {
@@ -86,7 +87,7 @@ using rw::namesplit::isIdentChar;
 
 inline bool isPlainWordByte( char c ) noexcept
 {
-    return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '\'' || c == '-';
+    return strkern::isAsciiAlpha( c ) || c == '\'' || c == '-';
 }
 
 // The word runs of one span: maximal sequences of plain words (letters, ' and -) joined by single spaces. A word may end in
@@ -278,7 +279,7 @@ inline std::vector<TraceFrame> traceFramesOf( std::string_view task )
         }
         std::size_t p = close + kPyLine.size();
         const std::size_t digitsAt = p;
-        while( p < task.size() && task[p] >= '0' && task[p] <= '9' )
+        while( p < task.size() && strkern::isAsciiDigit( task[p] ) )
         {
             ++p;
         }
@@ -326,7 +327,7 @@ inline std::vector<TraceFrame> traceFramesOf( std::string_view task )
         while( cuts < 2 )
         {
             const std::size_t colon = path.rfind( ':' );
-            if( colon == std::string_view::npos || colon + 1 >= path.size() || !std::ranges::all_of( path.substr( colon + 1 ), []( char c ) { return c >= '0' && c <= '9'; } ) )
+            if( colon == std::string_view::npos || colon + 1 >= path.size() || !std::ranges::all_of( path.substr( colon + 1 ), []( char c ) { return strkern::isAsciiDigit( c ); } ) )
             {
                 break;
             }
@@ -419,7 +420,7 @@ inline std::uint32_t readDigits( std::string_view s, std::size_t& p ) noexcept
 {
     std::uint32_t v = 0;
     std::size_t   n = 0;
-    while( p < s.size() && s[p] >= '0' && s[p] <= '9' && n < 7 )
+    while( p < s.size() && strkern::isAsciiDigit( s[p] ) && n < 7 )
     {
         v = v * 10u + std::uint32_t( s[p] - '0' );
         ++p;

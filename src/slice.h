@@ -59,6 +59,7 @@
 
 #include "infra/Diagnostics.h"   // DISCLOSE — the three parse-refusal arms are degrades, not asserts
 #include "infra/fieldid.h"       // rw::fieldChild / NodeField — the field id resolved once per grammar, not per node
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <tree_sitter/api.h>
 
@@ -1381,7 +1382,7 @@ inline std::uint32_t sliceRdIterationCeiling() noexcept
         std::uint32_t parsed = 0;
         for( const char* c = value; *c != '\0'; ++c )
         {
-            if( *c < '0' || *c > '9' )
+            if( !strkern::isAsciiDigit( *c ) )
             {
                 return kSliceRdMaxIter;   // never a prefix parse of "12x"
             }

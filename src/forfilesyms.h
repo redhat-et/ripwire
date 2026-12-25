@@ -148,7 +148,7 @@ template<std::size_t N>
 consteval bool legendDefinesAll( std::string_view legend, const std::array<std::string_view, N>& attrs )
 {
     const auto word = []( char c )
-    { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == ':' || c == '.' || c == '-'; };
+    { return strkern::isAsciiAlnum( c ) || c == '_' || c == ':' || c == '.' || c == '-'; };
     for( const std::string_view a : attrs )
     {
         bool found = false;
@@ -423,7 +423,7 @@ inline std::vector<ShownRow> shownRows( std::string_view text )
         {
             const std::string_view tail = std::string_view( r.path ).substr( colon + 1 );
             if( !tail.empty() && std::ranges::all_of( tail, []( char c )
-                                                      { return c >= '0' && c <= '9'; } ) )
+                                                      { return strkern::isAsciiDigit( c ); } ) )
             {
                 std::from_chars( tail.data(), tail.data() + tail.size(), r.line );
                 r.path.resize( colon );

@@ -262,7 +262,7 @@ struct GrepHit
 {
     constexpr std::string_view kIn = "\" in=\"";
     std::size_t i = at;
-    while( i < s.size() && s[ i ] >= '0' && s[ i ] <= '9' )
+    while( i < s.size() && strkern::isAsciiDigit( s[ i ] ) )
     {
         ++i;
     }

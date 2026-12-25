@@ -59,6 +59,7 @@
 #include "model.h"
 #include "questionclass.h"   // T4: questionIsWhereDefined
 #include "search.h"          // grepCollect / grepCollectAux
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -272,7 +273,7 @@ inline std::optional<std::string> tagAttr( std::string_view tag, std::string_vie
 inline std::size_t tagNum( std::string_view tag, std::string_view key, std::size_t fallback )
 {
     const std::optional<std::string> v = tagAttr( tag, key );
-    if( !v || v->empty() || v->size() > 12 || !std::ranges::all_of( *v, []( char c ) { return c >= '0' && c <= '9'; } ) )
+    if( !v || v->empty() || v->size() > 12 || !std::ranges::all_of( *v, []( char c ) { return strkern::isAsciiDigit( c ); } ) )
     {
         return fallback;
     }
@@ -1210,8 +1211,8 @@ inline bool tailTemplateAt( std::string_view t, std::size_t at, std::size_t len 
 // the leaf's word-boundary cuts (`do_|thing`, `on|Click|Ts`), both sides at least `minSide` bytes
 inline std::vector<std::size_t> segmentCuts( std::string_view leaf, std::size_t minSide )
 {
-    auto isUpper = []( char c ) { return c >= 'A' && c <= 'Z'; };
-    auto isLower = []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ); };
+    auto isUpper = []( char c ) { return strkern::isAsciiUpper( c ); };
+    auto isLower = []( char c ) { return strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c ); };
     std::vector<std::size_t> cuts;
     for( std::size_t k = minSide; k + minSide <= leaf.size(); ++k )
     {

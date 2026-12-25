@@ -103,9 +103,9 @@ inline bool stage2Applies( bool routeOn, std::string_view task, const std::optio
 
 namespace stage2detail
 {
-inline bool isUpper( char c ) noexcept { return c >= 'A' && c <= 'Z'; }
-inline bool isLower( char c ) noexcept { return c >= 'a' && c <= 'z'; }
-inline bool isDigit( char c ) noexcept { return c >= '0' && c <= '9'; }
+inline bool isUpper( char c ) noexcept { return strkern::isAsciiUpper( c ); }
+inline bool isLower( char c ) noexcept { return strkern::isAsciiLower( c ); }
+inline bool isDigit( char c ) noexcept { return strkern::isAsciiDigit( c ); }
 inline bool isIdentStart( char c ) noexcept { return isUpper( c ) || isLower( c ) || c == '_'; }
 inline bool isIdentChar( char c ) noexcept { return isIdentStart( c ) || isDigit( c ); }
 

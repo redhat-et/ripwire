@@ -100,6 +100,7 @@
 #include "infra/os.h"            // rw::os::mem_footprint / mem_physical / mem_cgroup_max / mem_cgroup_unreclaimable / mem_pressure
 #include "infra/sizespelling.h"  // readableSizeSpelling: the default limit in narrowedLine
 #include "model.h"               // MemoryStop — the disclosure sink
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::memguard
 {
@@ -236,7 +237,7 @@ inline const TestTrip& testTrip() noexcept
         std::uint64_t n = 0;
         for( const char c : v.substr( colon + 1 ) )
         {
-            if( c < '0' || c > '9' || n > ( 1ull << 40 ) )
+            if( !strkern::isAsciiDigit( c ) || n > ( 1ull << 40 ) )
             {
                 return t;
             }

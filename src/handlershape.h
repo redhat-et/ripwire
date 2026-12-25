@@ -744,7 +744,7 @@ inline std::string_view handlerShape( const Handler& h, std::string_view src, st
 // body of log calls that never reads it. A Fatal/Panic log is not a log verb above, so it never qualifies.
 inline bool isGoErrName( std::string_view n ) noexcept
 {
-    return n == "err" || n.ends_with( "Err" ) || n.ends_with( "err" ) || ( n.starts_with( "err" ) && n.size() > 3 && n[3] >= 'A' && n[3] <= 'Z' );
+    return n == "err" || n.ends_with( "Err" ) || n.ends_with( "err" ) || ( n.starts_with( "err" ) && n.size() > 3 && strkern::isAsciiUpper( n[3] ) );
 }
 
 inline std::string_view goLogOnlyShape( TSNode n, std::string_view src, std::vector<TSNode>& stmts )
@@ -826,7 +826,7 @@ inline bool rustErrBinding( TSNode pat, std::string_view src, std::string_view& 
         return false;
     }
     name = nodeTextOf( inner, src );
-    return name.empty() || name[0] < 'A' || name[0] > 'Z';   // an upper-case `Err( NotFound )` names a variant
+    return name.empty() || !strkern::isAsciiUpper( name[0] );   // an upper-case `Err( NotFound )` names a variant
 }
 
 // A Rust format string names its argument INSIDE the literal (`"{e}"`, `"{e:?}"`), where mentionsName cannot see it.
@@ -1038,12 +1038,12 @@ inline bool namesIssue( std::string_view c ) noexcept
 {
     for( std::size_t i = 0; i + 1 < c.size(); ++i )
     {
-        const bool digitNext = c[i + 1] >= '0' && c[i + 1] <= '9';
+        const bool digitNext = strkern::isAsciiDigit( c[i + 1] );
         if( ( c[i] == '#' && digitNext ) || ( c[i] == ':' && c.substr( i, 3 ) == "://" ) )
         {
             return true;
         }
-        if( c[i] == '-' && digitNext && i >= 2 && c[i - 1] >= 'A' && c[i - 1] <= 'Z' && c[i - 2] >= 'A' && c[i - 2] <= 'Z' )
+        if( c[i] == '-' && digitNext && i >= 2 && strkern::isAsciiUpper( c[i - 1] ) && strkern::isAsciiUpper( c[i - 2] ) )
         {
             return true;
         }

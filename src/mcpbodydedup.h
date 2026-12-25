@@ -40,6 +40,7 @@
 #include "infra/envnumber.h"
 #include "infra/hashutil.h"
 #include "infra/sortutil.h"
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <iterator>
@@ -205,7 +206,7 @@ inline std::string_view servedLineRange( std::string_view open ) noexcept
     const std::size_t      slash = lines.find( '/' );
     const std::string_view range = lines.substr( 0, slash );
     const std::size_t      dash  = range.find( '-' );
-    const auto digits = []( std::string_view t ) { return !t.empty() && std::ranges::all_of( t, []( char c ) { return c >= '0' && c <= '9'; } ); };
+    const auto digits = []( std::string_view t ) { return !t.empty() && std::ranges::all_of( t, []( char c ) { return strkern::isAsciiDigit( c ); } ); };
     return slash != std::string_view::npos && dash != std::string_view::npos && digits( range.substr( 0, dash ) ) && digits( range.substr( dash + 1 ) )
          ? range : std::string_view();
 }

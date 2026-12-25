@@ -507,7 +507,7 @@ inline bool isDestinationToken( std::string_view lowered ) noexcept
 
 inline bool isAllDigits( std::string_view s ) noexcept
 {
-    return std::all_of( s.begin(), s.end(), []( char ch ) noexcept { return ch >= '0' && ch <= '9'; } );
+    return std::all_of( s.begin(), s.end(), []( char ch ) noexcept { return strkern::isAsciiDigit( ch ); } );
 }
 
 

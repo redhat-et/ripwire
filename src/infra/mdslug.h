@@ -30,8 +30,8 @@ inline std::string mdSlugOf( std::string_view name )
     slug.reserve( name.size() );
     for( const char c : name )
     {
-        if( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '-' ) { slug += c; }
-        else if( c >= 'A' && c <= 'Z' ) { slug += strkern::asciiLower( c ); }
+        if( strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c ) || c == '_' || c == '-' ) { slug += c; }
+        else if( strkern::isAsciiUpper( c ) ) { slug += strkern::asciiLower( c ); }
         else if( c == ' ' || c == '\t' ) { slug += '-'; }
     }
     return slug;
@@ -50,7 +50,7 @@ inline bool mdSlugOutsideModel( std::string_view slug ) noexcept
 // keeps the underscores). A snake_case word is no emphasis. A file with such a heading proves nothing by a slug miss.
 inline bool mdHeadingOutsideModel( std::string_view name ) noexcept
 {
-    const auto word = []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ); };
+    const auto word = []( char c ) { return strkern::isAsciiAlnum( c ); };
     for( std::size_t i = 0; i < name.size(); ++i )
     {
         const char c = name[ i ];

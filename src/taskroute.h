@@ -594,7 +594,7 @@ inline std::string commandWithValue( const std::string& root, const char* flag, 
 inline std::string firstQuotedLiteral( std::string_view task )
 {
     const auto isWordByte = []( char c ) noexcept
-    { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; };
+    { return strkern::isAsciiAlnum( c ) || c == '_'; };
     for( std::size_t i = 0; i < task.size(); ++i )
     {
         const char quote = task[i];

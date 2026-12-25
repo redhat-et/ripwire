@@ -2696,8 +2696,8 @@ inline bool grepLiteralWantsStrings( std::string_view p )
         {
             return true;
         }
-        const bool isUpper = c >= 'A' && c <= 'Z';
-        const bool isLower = c >= 'a' && c <= 'z';
+        const bool isUpper = strkern::isAsciiUpper( c );
+        const bool isLower = strkern::isAsciiLower( c );
         letters += ( isUpper || isLower ) ? 1 : 0;
         lower = lower || isLower;
     }
@@ -3330,7 +3330,7 @@ struct GrepRefSite
 
 inline bool grepIsWordAt( std::string_view text, std::size_t at, std::size_t len ) noexcept
 {
-    const auto isIdent = []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; };
+    const auto isIdent = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_'; };
     return ( at == 0 || !isIdent( text[at - 1] ) ) && ( at + len >= text.size() || !isIdent( text[at + len] ) );
 }
 

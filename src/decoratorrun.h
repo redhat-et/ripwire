@@ -20,6 +20,7 @@
 #include "langfacts.h"         // DecoratorForm
 #include "lintrules.h"         // lintdetail::trim, indentOf — the one line trim and blank run
 #include "infra/namesplit.h"   // namesplit::isIdentStart — an attribute name's first byte
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstddef>
@@ -238,7 +239,7 @@ inline std::size_t pastTypeArguments( std::string_view t, std::size_t at ) noexc
 // attribute of `form`.
 inline std::size_t decoratorNameEnd( std::string_view t, DecoratorForm form ) noexcept
 {
-    const auto isCapsByte = []( char c ) { return ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; };
+    const auto isCapsByte = []( char c ) { return strkern::isAsciiUpper( c ) || strkern::isAsciiDigit( c ) || c == '_'; };
     const auto isPathByte = []( char c ) { return namesplit::isIdentChar( c ) || c == '$' || c == '.' || c == ':'; };
     std::size_t at = 0;
     switch( form )
@@ -266,7 +267,7 @@ inline std::size_t decoratorNameEnd( std::string_view t, DecoratorForm form ) no
             }
             // a line ending in `;`, `{` or `}` is a statement or a head with its body, not a macro alone on its line
             const bool isCode = t.ends_with( ';' ) || t.ends_with( '{' ) || t.ends_with( '}' );
-            return !isCode && at >= 3 && t[ 0 ] >= 'A' && t[ 0 ] <= 'Z' && ( at == t.size() || t[ at ] == '(' ) ? at : 0;
+            return !isCode && at >= 3 && strkern::isAsciiUpper( t[ 0 ] ) && ( at == t.size() || t[ at ] == '(' ) ? at : 0;
         }
         case DecoratorForm::None: return 0;
     }

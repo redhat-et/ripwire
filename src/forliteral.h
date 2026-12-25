@@ -310,7 +310,7 @@ namespace lit_detail
 // end) and at least kForLiteralMinConst bytes; or no underscore and at least kForLiteralMinBareCaps bytes (PYTHONASYNCIODEBUG)
 inline bool isConstShaped( std::string_view w ) noexcept
 {
-    if( w.empty() || !( w[0] >= 'A' && w[0] <= 'Z' ) || w.back() == '_' )
+    if( w.empty() || !strkern::isAsciiUpper( w[0] ) || w.back() == '_' )
     {
         return false;
     }
@@ -4836,7 +4836,7 @@ inline ForLiteralRender renderMessageTries( const IngestResult& ing, const ForLi
 // lower-case word, with no `_`, `::`, `.`, digit or inner capital, names too many sites to be the one the task means (rv-forliteral-3 section 2)
 inline bool isOneLowerWord( std::string_view w ) noexcept
 {
-    return !w.empty() && std::count_if( w.begin(), w.end(), []( char c ) { return c >= 'a' && c <= 'z'; } ) == std::ptrdiff_t( w.size() );
+    return !w.empty() && std::count_if( w.begin(), w.end(), []( char c ) { return strkern::isAsciiLower( c ); } ) == std::ptrdiff_t( w.size() );
 }
 
 // a word of the task is an anchor of shape=table when the index holds a symbol of that name (a backticked span stands on its own quoting)
