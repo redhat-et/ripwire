@@ -27,10 +27,10 @@
 #include "infra/shellword.h"   // shellword::trimView — the one both-ends ASCII whitespace trim
 #include "model.h"
 #include "receiverevidence.h"
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -59,7 +59,7 @@ inline constexpr std::size_t kGoTypeParamMax = 64;   // a list longer than this 
 // ever drops a match)
 inline bool goExported( std::string_view name ) noexcept
 {
-    return !name.empty() && std::isupper( static_cast<unsigned char>( name.front() ) ) != 0;
+    return !name.empty() && strkern::isAsciiUpper( name.front() );
 }
 
 // does canonical spelling `t` hold a type parameter
@@ -398,7 +398,7 @@ private:
     {
         const std::size_t      w    = gosig::identEnd( e, 0 );
         const std::string_view word = e.substr( 0, w );
-        if( w == 0 || w == e.size() || gosig::typeKeyword( word ) || std::isspace( static_cast<unsigned char>( e[ w ] ) ) == 0 )
+        if( w == 0 || w == e.size() || gosig::typeKeyword( word ) || !strkern::isAsciiSpace( e[ w ] ) )
         {
             return {};
         }
@@ -459,7 +459,7 @@ private:
     {
         const std::size_t      close = gosig::matchClose( s, 0, '[', ']' );
         const std::string_view len   = close < s.size() ? gosig::trimView( s.substr( 1, close - 1 ) ) : std::string_view{ "?" };
-        if( !std::ranges::all_of( len, []( char c ) { return std::isdigit( static_cast<unsigned char>( c ) ) != 0; } ) )
+        if( !std::ranges::all_of( len, []( char c ) { return strkern::isAsciiDigit( c ); } ) )
         {
             return false;   // a length named by a constant (or `...`): the same spelling may be two lengths
         }

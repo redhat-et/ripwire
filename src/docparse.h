@@ -31,7 +31,6 @@
 #include <algorithm>   // std::binary_search — the membership test, instead of a hand-rolled scan loop
 #include <iterator>
 #include <array>
-#include <cctype>
 #include <cstdio>
 #include <mutex>       // openRegularFileStream discloses a refused path once per process
 #include <optional>
@@ -585,10 +584,10 @@ inline std::string extractHtmlFlat( std::string_view html )
     collapsed.reserve( out.size() );
     for( std::size_t k = 0; k < out.size(); )
     {
-        if( std::isspace( static_cast<unsigned char>( out[k] ) ) )
+        if( strkern::isAsciiSpace( out[k] ) )
         {
             bool hasNewline = false;
-            while( k < out.size() && std::isspace( static_cast<unsigned char>( out[k] ) ) )
+            while( k < out.size() && strkern::isAsciiSpace( out[k] ) )
             {
                 if( out[k] == '\n' )
                 {
@@ -607,7 +606,7 @@ inline std::string extractHtmlFlat( std::string_view html )
             ++k;
         }
     }
-    while( !collapsed.empty() && std::isspace( static_cast<unsigned char>( collapsed.back() ) ) )
+    while( !collapsed.empty() && strkern::isAsciiSpace( collapsed.back() ) )
     {
         collapsed.pop_back();
     }

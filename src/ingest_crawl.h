@@ -493,7 +493,7 @@ std::string finalSegment( std::string_view raw )   // allocates a std::string â†
         const bool atSegStart = ( op == 0 ) || ( raw[ op - 1 ] == ':' ) || ( raw[ op - 1 ] == '.' );
         const std::size_t after = op + 8;   // one-past `operator`
         const bool isOpToken = after >= raw.size()
-                            || !( std::isalnum( static_cast<unsigned char>( raw[ after ] ) ) || raw[ after ] == '_' );
+                            || !( strkern::isAsciiAlnum( raw[ after ] ) || raw[ after ] == '_' );
         if( atSegStart && isOpToken )
         {
             return std::string( raw.substr( op ) );   // `operator<<`, `operator bool`, etc. â€” verbatim
@@ -1463,7 +1463,7 @@ std::size_t sniffSkipMaskedRegion( std::string_view head, std::size_t i ) noexce
     if( c == '/' && next == '*' ) { const std::size_t close = head.find( "*/", i + 2 ); return ( close == npos ) ? npos : close + 1; }
     if( c == 'R' && next == '"' ) { return sniffSkipRawString( head, i ); }
     if( c == '"' )                { return namesplit::skipQuoted( head, i, '"' ); }
-    const bool identBefore = i > 0 && ( std::isalnum( static_cast<unsigned char>( head[ i - 1 ] ) ) || head[ i - 1 ] == '_' );
+    const bool identBefore = i > 0 && ( strkern::isAsciiAlnum( head[ i - 1 ] ) || head[ i - 1 ] == '_' );
     if( c == '\'' && !identBefore ) { return namesplit::skipQuoted( head, i, '\'' ); }
     return i;
 }

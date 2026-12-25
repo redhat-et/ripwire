@@ -43,7 +43,6 @@
 // kHandlerShapeGates in lintrules.h decides which shapes gate.
 
 #include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -466,16 +465,16 @@ inline std::size_t countPhrases( std::string_view hay, const std::string_view ( 
 // HTTPLogger: upper after upper, lower after it) or a letter-to-digit step (logger2). seg[i - 1] is alphanumeric.
 inline bool isWordStepAt( std::string_view seg, std::size_t i ) noexcept
 {
-    const auto up = [ & ]( std::size_t k ) noexcept { return std::isupper( (unsigned char)seg[k] ) != 0; };
-    if( std::isdigit( (unsigned char)seg[i] ) )
+    const auto up = [ & ]( std::size_t k ) noexcept { return strkern::isAsciiUpper( seg[k] ); };
+    if( strkern::isAsciiDigit( seg[i] ) )
     {
-        return std::isalpha( (unsigned char)seg[i - 1] ) != 0;
+        return strkern::isAsciiAlpha( seg[i - 1] );
     }
     if( !up( i ) )
     {
         return false;
     }
-    return std::islower( (unsigned char)seg[i - 1] ) || ( up( i - 1 ) && i + 1 < seg.size() && std::islower( (unsigned char)seg[i + 1] ) );
+    return strkern::isAsciiLower( seg[i - 1] ) || ( up( i - 1 ) && i + 1 < seg.size() && strkern::isAsciiLower( seg[i + 1] ) );
 }
 
 // The first and last WORD of an identifier segment. Words split on every non-alphanumeric byte (`@logger`, `#logger`,
@@ -488,7 +487,7 @@ inline std::pair<std::string_view, std::string_view> edgeWordsOf( std::string_vi
     std::size_t      wordBegin = 0;
     for( std::size_t i = 0; i <= seg.size(); ++i )
     {
-        const bool atSep  = i == seg.size() || !std::isalnum( (unsigned char)seg[i] );
+        const bool atSep  = i == seg.size() || !strkern::isAsciiAlnum( seg[i] );
         const bool atStep = !atSep && i > wordBegin && isWordStepAt( seg, i );
         if( ( atSep || atStep ) && i > wordBegin )
         {
@@ -549,7 +548,7 @@ inline bool isLogWord( std::string_view word )
         const std::size_t prefix = lowered.size() - std::min( lowered.size(), suffix.size() );
         if( lowered.ends_with( suffix ) && prefix >= 1 && prefix <= 2 && lowered.compare( 0, prefix, "b" ) != 0 )
         {
-            return std::all_of( lowered.begin(), lowered.begin() + std::ptrdiff_t( prefix ), []( char ch ) { return std::isalpha( (unsigned char)ch ) != 0; } );
+            return std::all_of( lowered.begin(), lowered.begin() + std::ptrdiff_t( prefix ), []( char ch ) { return strkern::isAsciiAlpha( ch ); } );
         }
     }
     return false;
@@ -898,8 +897,8 @@ inline bool saysNotImplemented( std::string_view s )
     }
     for( std::size_t at = s.find( "TODO" ); at != std::string_view::npos; at = s.find( "TODO", at + 1 ) )
     {
-        const bool leftOk  = at == 0 || !( std::isalnum( static_cast<unsigned char>( s[at - 1] ) ) || s[at - 1] == '_' );
-        const bool rightOk = at + 4 >= s.size() || !( std::isalnum( static_cast<unsigned char>( s[at + 4] ) ) || s[at + 4] == '_' );
+        const bool leftOk  = at == 0 || !( strkern::isAsciiAlnum( s[at - 1] ) || s[at - 1] == '_' );
+        const bool rightOk = at + 4 >= s.size() || !( strkern::isAsciiAlnum( s[at + 4] ) || s[at + 4] == '_' );
         if( leftOk && rightOk )
         {
             return true;
@@ -1328,7 +1327,7 @@ inline bool isCxxEmptyValue( TSNode e, std::string_view src )
     squeezed.reserve( text.size() );
     for( char c : text )
     {
-        if( std::isspace( static_cast<unsigned char>( c ) ) == 0 )
+        if( !strkern::isAsciiSpace( c ) )
         {
             squeezed.push_back( c );
         }

@@ -34,7 +34,6 @@
 // Style: Allman braces; spaces inside parens; ASSUME/DISCLOSE; ~160–200 col wrap.
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <cstdio>
 #include <cstdint>
@@ -94,7 +93,7 @@ namespace detail
 // Trim trailing whitespace (for excerpt display).
 inline std::string_view trimRight( std::string_view s ) noexcept
 {
-    while( !s.empty() && std::isspace( static_cast<unsigned char>( s.back() ) ) )
+    while( !s.empty() && strkern::isAsciiSpace( s.back() ) )
     {
         s.remove_suffix( 1 );
     }
@@ -1313,7 +1312,7 @@ inline std::string hostOfUrl( std::string_view text )
     {
         return {};
     }
-    const bool nameBytes = !host.empty() && std::isalnum( static_cast<unsigned char>( host[0] ) ) != 0 && !host.ends_with( '.' )
+    const bool nameBytes = !host.empty() && strkern::isAsciiAlnum( host[0] ) && !host.ends_with( '.' )
                         && host.find_first_not_of( "abcdefghijklmnopqrstuvwxyz0123456789.-" ) == std::string_view::npos && host.find( ".." ) == std::string_view::npos;
     return nameBytes ? std::string( host ) : std::string{};
 }
@@ -2011,11 +2010,11 @@ inline std::vector<std::string> parseAllowedTools( const std::vector<std::string
         while( std::getline( ss, tok, ',' ) )
         {
             std::size_t ts = 0, te = tok.size();
-            while( ts < te && std::isspace( static_cast<unsigned char>( tok[ts] ) ) )
+            while( ts < te && strkern::isAsciiSpace( tok[ts] ) )
             {
                 ++ts;
             }
-            while( te > ts && std::isspace( static_cast<unsigned char>( tok[te - 1] ) ) )
+            while( te > ts && strkern::isAsciiSpace( tok[te - 1] ) )
             {
                 --te;
             }
@@ -2046,11 +2045,11 @@ inline bool toolAllowed( const std::vector<std::string>& tools, std::string_view
 inline bool isExampleFenceLang( std::string_view tag ) noexcept
 {
     // Normalise: strip leading/trailing whitespace.
-    while( !tag.empty() && std::isspace( static_cast<unsigned char>( tag.front() ) ) )
+    while( !tag.empty() && strkern::isAsciiSpace( tag.front() ) )
     {
         tag.remove_prefix( 1 );
     }
-    while( !tag.empty() && std::isspace( static_cast<unsigned char>( tag.back() ) ) )
+    while( !tag.empty() && strkern::isAsciiSpace( tag.back() ) )
     {
         tag.remove_suffix( 1 );
     }
@@ -2068,12 +2067,12 @@ inline bool isExampleFenceLang( std::string_view tag ) noexcept
 // First whitespace-delimited token of a markdown fence info string (`ini title="ansible.cfg"` -> `ini`).
 inline std::string_view firstFenceLangToken( std::string_view tag ) noexcept
 {
-    while( !tag.empty() && std::isspace( static_cast<unsigned char>( tag.front() ) ) )
+    while( !tag.empty() && strkern::isAsciiSpace( tag.front() ) )
     {
         tag.remove_prefix( 1 );
     }
     std::ptrdiff_t end = 0;
-    while( end < std::ssize( tag ) && !std::isspace( static_cast<unsigned char>( tag[ std::size_t( end ) ] ) ) )
+    while( end < std::ssize( tag ) && !strkern::isAsciiSpace( tag[ std::size_t( end ) ] ) )
     {
         ++end;
     }
@@ -2266,7 +2265,7 @@ inline void appendJoinedBodyLine( std::string_view line, int lineNum, std::strin
     bool prevWasSpace = false;
     for( char c : line )
     {
-        if( std::isspace( static_cast<unsigned char>( c ) ) )
+        if( strkern::isAsciiSpace( c ) )
         {
             if( !prevWasSpace && !normalized.empty() )
             {

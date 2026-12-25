@@ -125,7 +125,6 @@
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -261,13 +260,13 @@ inline bool parseCardIdAtStart( std::string_view s, std::string& idOut )
     }
     std::size_t       i          = 1;
     const std::size_t digitsStart = i;
-    while( i < s.size() && i - digitsStart < 4 && std::isdigit( static_cast<unsigned char>( s[i] ) ) ) { ++i; }
+    while( i < s.size() && i - digitsStart < 4 && strkern::isAsciiDigit( s[i] ) ) { ++i; }
     if( i == digitsStart )
     {
         return false; // "T" with no digits is not a card id
     }
     const std::size_t suffixStart = i;
-    while( i < s.size() && i - suffixStart < 3 && std::isalpha( static_cast<unsigned char>( s[i] ) ) ) { ++i; }
+    while( i < s.size() && i - suffixStart < 3 && strkern::isAsciiAlpha( s[i] ) ) { ++i; }
     if( i < s.size() && darkflags::identByte( static_cast<unsigned char>( s[i] ) ) )
     {
         return false; // ran into more identifier bytes ("T5x9") — not a bounded id
@@ -301,7 +300,7 @@ struct TaskIdParts { std::string_view digits; std::string_view suffix; };
 inline TaskIdParts splitTaskId( std::string_view id ) noexcept
 {
     std::size_t i = 1; // id[0] is always 'T'
-    while( i < id.size() && std::isdigit( static_cast<unsigned char>( id[ i ] ) ) ) { ++i; }
+    while( i < id.size() && strkern::isAsciiDigit( id[ i ] ) ) { ++i; }
     return { id.substr( 1, i - 1 ), id.substr( i ) };
 }
 
@@ -402,7 +401,7 @@ inline std::string gitBlameLineSha( const std::string& repoRoot, const std::stri
         std::string_view ln( buf );
         while( !ln.empty() && ( ln.back() == '\n' || ln.back() == '\r' ) ) { ln.remove_suffix( 1 ); }
         const bool isHeaderSha = ln.size() >= 40
-            && std::all_of( ln.begin(), ln.begin() + 40, []( char c ) { return std::isxdigit( static_cast<unsigned char>( c ) ); } );
+            && std::all_of( ln.begin(), ln.begin() + 40, []( char c ) { return strkern::isAsciiXDigit( c ); } );
         if( isHeaderSha )
         {
             sha.assign( ln.substr( 0, 40 ) );

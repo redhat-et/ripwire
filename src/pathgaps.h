@@ -44,9 +44,9 @@
 #include "infra/enumcount.h"  // enumCountIsExact — the kNearSinkKindCount / kBridgeViaCount sizes follow their enums
 #include "langfacts.h"         // langFacts(l).transitiveIncludes — the import rule's C-family closure (K5 rule 2b)
 #include "infra/namesplit.h"  // afterLast — a bound scope's final segment, the base index key (K5 rule 2c)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
-#include <cctype>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -1717,7 +1717,7 @@ inline NodeId handlerRulePassee( const IngestResult& ing, const HandlerRules& hr
         {
             local.remove_suffix( 1 );
         }
-        if( !std::ranges::all_of( local, []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_'; } ) )
+        if( !std::ranges::all_of( local, []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_'; } ) )
         {
             local = {};
         }

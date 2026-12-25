@@ -28,6 +28,7 @@
 #include "infra/enumcount.h"   // enumCountIsExact — kDepChangeNames has one row per DepChange value
 #include "gitstamp.h"      // gitstamp::dirtyPorcelainJoined — the at= stamp's own +dirty porcelain (worktreeChangedListing)
 #include "quality.h"       // gitHeadSha, kDefaultMaxFileBytes
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -615,7 +616,7 @@ inline std::optional<VersionText> parseVersion( std::string_view s )
         }
         out.v[ out.given++ ] = part;
         s = s.substr( digits );
-        s = s.size() > 1 && s.front() == '.' && ( std::isdigit( static_cast<unsigned char>( s[1] ) ) || s[1] == 'x' || s[1] == 'X' || s[1] == '*' ) ? s.substr( 1 ) : std::string_view();
+        s = s.size() > 1 && s.front() == '.' && ( strkern::isAsciiDigit( s[1] ) || s[1] == 'x' || s[1] == 'X' || s[1] == '*' ) ? s.substr( 1 ) : std::string_view();
     }
     return out.given > 0 || out.wildcard ? std::optional( out ) : std::nullopt;
 }

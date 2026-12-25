@@ -16,9 +16,9 @@
 #include "model.h"
 #include "infra/os.h"   // rw::os::realpath — canonicalCrawlRoot and the containment check
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <atomic>       // AstQueryGroup::ellipsisCappedOut — a summed counter across the parallel file walk
-#include <cctype>
 #include <climits>       // PATH_MAX — the crawl-boundary realpath buffer below
 #include <cstdlib>       // realpath  — likewise
 #include <cstring>
@@ -983,7 +983,7 @@ inline AstQueryShape astQueryShape( std::string_view query )
             }
             continue;
         }
-        if( depth == 0 && closedTopLevelGroup && !std::isspace( static_cast<unsigned char>( c ) ) )
+        if( depth == 0 && closedTopLevelGroup && !strkern::isAsciiSpace( c ) )
         {
             sawContentAfterTopLevelGroup = true;
         }

@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -21,6 +20,7 @@
 #include "sarif.h"           // rootRelativeUri / rootPrefixOf — the ONE root-relative path rule the map emits with
 #include "verify.h"          // parseClaim — the SHIPPED claim grammar; the router never re-implements it
 #include "commentcoherence.h" // rw::isCommentStopword — the general-English stoplist, reused rather than duplicated
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::taskroute
 {
@@ -91,7 +91,7 @@ using queryshape::detail::lowerAscii;
 inline bool wordByte( char c ) noexcept
 {
     const unsigned char u = static_cast<unsigned char>( c );
-    return std::isalnum( u ) || c == '_';
+    return strkern::isAsciiAlnum( u ) || c == '_';
 }
 
 inline std::size_t boundedFind( std::string_view haystack, std::string_view needle, std::size_t from = 0 ) noexcept
@@ -409,11 +409,11 @@ inline bool identifierMentionShape( std::string_view task, std::size_t pos, std:
     {
         const unsigned char c = (unsigned char)name[i];
         if( c == '_' ) { hasUnderscore = true; continue; }
-        if( std::islower( c ) ) { hasLower = true; }
-        if( std::isupper( c ) )
+        if( strkern::isAsciiLower( c ) ) { hasLower = true; }
+        if( strkern::isAsciiUpper( c ) )
         {
             hasUpper = true;
-            if( i > 0 && std::islower( (unsigned char)name[i - 1] ) ) { camelSeam = true; }
+            if( i > 0 && strkern::isAsciiLower( name[i - 1] ) ) { camelSeam = true; }
         }
     }
     const bool scoped = name.find( "::" ) != std::string_view::npos || name.find( '.' ) != std::string_view::npos;
@@ -470,7 +470,7 @@ inline SymbolMention symbolMention( std::string_view task, std::string_view lowe
     const bool hasMark = std::any_of( name.begin(), name.end(), []( const char ch )
     {
         const unsigned char c = static_cast<unsigned char>( ch );   // explicit narrowing (K50): a byte >= 0x80 must not convert implicitly
-        return std::isupper( c ) || c == '_' || c == ':' || c == '.' || c == '$';
+        return strkern::isAsciiUpper( c ) || c == '_' || c == ':' || c == '.' || c == '$';
     } );
     if( hasMark )
     {
@@ -514,7 +514,7 @@ inline bool resolvedOnlyViaOfCue( std::string_view lowerTask, const std::vector<
     const bool weakTier = std::none_of( name.begin(), name.end(), []( const char ch )
     {
         const unsigned char c = static_cast<unsigned char>( ch );
-        return std::isupper( c ) || c == '_' || c == ':' || c == '.' || c == '$';   // symbolMention's hasMark set
+        return strkern::isAsciiUpper( c ) || c == '_' || c == ':' || c == '.' || c == '$';   // symbolMention's hasMark set
     } );
     if( !weakTier )
     {
@@ -685,7 +685,7 @@ inline std::string firstFileLineToken( std::string_view task )
             const std::string_view lineDigits = token.substr( colon + 1 );
             const std::string_view fileGuess  = token.substr( 0, colon );
             const bool allDigits = !lineDigits.empty() && std::all_of( lineDigits.begin(), lineDigits.end(),
-                                   []( const char c ) { return std::isdigit( static_cast<unsigned char>( c ) ) != 0; } );   // explicit narrowing (K50)
+                                   []( const char c ) { return strkern::isAsciiDigit( c ); } );   // explicit narrowing (K50)
             if( allDigits && looksLikeFileToken( fileGuess ) )
             {
                 return std::string( fileGuess ) + ":" + std::string( lineDigits );
@@ -705,7 +705,7 @@ inline std::string firstFileLineToken( std::string_view task )
     std::size_t p = linePos + 4;
     while( p < task.size() && task[p] == ' ' ) { ++p; }
     const std::size_t digitsBegin = p;
-    while( p < task.size() && std::isdigit( static_cast<unsigned char>( task[p] ) ) ) { ++p; }
+    while( p < task.size() && strkern::isAsciiDigit( task[p] ) ) { ++p; }
     if( p == digitsBegin )
     {
         return {};
@@ -1356,7 +1356,7 @@ inline bool saysSinceWhen( std::string_view lowerTask ) noexcept
         {
             continue;
         }
-        if( std::isdigit( static_cast<unsigned char>( word.front() ) ) != 0
+        if( strkern::isAsciiDigit( word.front() )
          || isOneOf( word, kCalendarWords ) )
         {
             return true;

@@ -37,7 +37,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>           // R-H: the span-tier byte budget prices a hit file BEFORE parsing it
@@ -552,11 +551,11 @@ inline int regexHexByteAt( const std::string& s, std::size_t& pos, std::size_t w
 {
     std::size_t got   = 0;
     unsigned    value = 0;
-    while( got < want && pos < s.size() && std::isxdigit( static_cast<unsigned char>( s[ pos ] ) ) )
+    while( got < want && pos < s.size() && strkern::isAsciiXDigit( s[ pos ] ) )
     {
         const char d = s[ pos++ ];
         const unsigned char u = static_cast<unsigned char>( d );
-        value = value * 16 + unsigned( std::isdigit( u ) ? d - '0' : strkern::asciiLower( u ) - 'a' + 10 );
+        value = value * 16 + unsigned( strkern::isAsciiDigit( u ) ? d - '0' : strkern::asciiLower( u ) - 'a' + 10 );
         ++got;
     }
     ENSURES( got <= want, "no more digits are consumed than the escape has" );
@@ -574,13 +573,13 @@ inline int regexNumberedEscapeByte( const std::string& s, std::size_t& pos, char
     }
     if( e == 'c' )
     {
-        if( pos < s.size() && std::isalpha( (unsigned char)s[ pos ] ) )
+        if( pos < s.size() && strkern::isAsciiAlpha( s[ pos ] ) )
         {
             ++pos;                                       // the control letter
         }
         return -1;
     }
-    while( pos < s.size() && std::isdigit( (unsigned char)s[ pos ] ) )
+    while( pos < s.size() && strkern::isAsciiDigit( s[ pos ] ) )
     {
         ++pos;                                           // the rest of a backreference's number
     }
@@ -674,7 +673,7 @@ private:
             const std::size_t save = pos_;
             next();                                      // consume '{'
             long lo = 0; bool sawLo = false;
-            while( !eof() && std::isdigit( (unsigned char)peek() ) ) { lo = lo * 10 + ( next() - '0' ); sawLo = true; }
+            while( !eof() && strkern::isAsciiDigit( peek() ) ) { lo = lo * 10 + ( next() - '0' ); sawLo = true; }
             // skip to closing '}' (we only need lo's zero-ness)
             while( !eof() && peek() != '}' )
             {
@@ -887,7 +886,7 @@ private:
             return byte >= 0 ? riLiteral( std::string( 1, char( byte ) ) ) : riAnyChar();
         }
         const char byte = unescape( e );
-        return ( byte != e || !std::isalpha( (unsigned char)e ) ) ? riLiteral( std::string( 1, byte ) ) : riAnyChar();
+        return ( byte != e || !strkern::isAsciiAlpha( e ) ) ? riLiteral( std::string( 1, byte ) ) : riAnyChar();
     }
 
     // One member of a `[...]` class: a plain byte, or the byte an escape spells. An escape that is not ONE known byte
@@ -914,7 +913,7 @@ private:
             return byte < 0 ? e : char( byte );
         }
         const char byte = unescape( e );
-        degrade = degrade || ( byte == e && std::isalpha( (unsigned char)e ) );
+        degrade = degrade || ( byte == e && strkern::isAsciiAlpha( e ) );
         return byte;
     }
 
@@ -3092,7 +3091,7 @@ inline std::vector<GrepHit> grepEnrichPage( const IngestResult& ing, const GrepC
 // Rust, ...; read as punctuation, `café|tea` was no alternation and `né[i-1]` a bracket class).
 inline bool grepMetaWord( std::string_view pat, std::size_t i ) noexcept
 {
-    return i < pat.size() && ( std::isalnum( (unsigned char)pat[ i ] ) || pat[ i ] == '_' || static_cast<unsigned char>( pat[ i ] ) >= 0x80 );
+    return i < pat.size() && ( strkern::isAsciiAlnum( pat[ i ] ) || pat[ i ] == '_' || static_cast<unsigned char>( pat[ i ] ) >= 0x80 );
 }
 
 // Is the `[` at `i` the opening of a bracket CLASS (grepPatternMeta's "[]")? Not a subscript (`[` right after a word byte or
@@ -3112,7 +3111,7 @@ inline bool grepMetaClassAt( std::string_view pat, std::size_t i ) noexcept
         return grepMetaWord( pat, i + 1 ) && pat[ i + 2 ] == '-' && grepMetaWord( pat, i + 3 );
     }
     std::size_t end = i + 2;
-    while( end < pat.size() && std::isdigit( (unsigned char)pat[ end ] ) )
+    while( end < pat.size() && strkern::isAsciiDigit( pat[ end ] ) )
     {
         ++end;
     }
@@ -3127,7 +3126,7 @@ inline bool grepMetaAnchored( std::string_view pat ) noexcept
     {
         return false;
     }
-    const bool lead = ( grepMetaWord( pat, 1 ) && !std::isdigit( (unsigned char)pat[ 1 ] ) ) || pat[ 1 ] == '#';
+    const bool lead = ( grepMetaWord( pat, 1 ) && !strkern::isAsciiDigit( pat[ 1 ] ) ) || pat[ 1 ] == '#';
     return lead || ( pat.back() == '$' && grepMetaWord( pat, pat.size() - 2 ) );
 }
 
@@ -3420,11 +3419,11 @@ inline bool isGrepPatternWordLike( std::string_view pat )
     for( const char c : pat )
     {
         const unsigned char u = static_cast<unsigned char>( c );
-        if( std::isalpha( u ) )
+        if( strkern::isAsciiAlpha( u ) )
         {
             hasAlpha = true;
         }
-        else if( !std::isdigit( u ) && c != '_' && c != ' ' && c != '.' && c != ':' && c != '-' )
+        else if( !strkern::isAsciiDigit( u ) && c != '_' && c != ' ' && c != '.' && c != ':' && c != '-' )
         {
             return false;
         }

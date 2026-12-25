@@ -53,9 +53,9 @@
 #include "sarif.h"           // rootRelativeUri
 #include "serialize.h"       // escapeXml
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
-#include <cctype>
 #include <optional>
 #include <cstddef>
 #include <cstdlib>
@@ -105,7 +105,7 @@ inline std::string_view callSegment( std::string_view tok )
     {
         tok = tok.substr( 0, paren );
     }
-    while( !tok.empty() && !( std::isalnum( static_cast<unsigned char>( tok.back() ) ) || tok.back() == '_' ) )
+    while( !tok.empty() && !( strkern::isAsciiAlnum( tok.back() ) || tok.back() == '_' ) )
     {
         tok.remove_suffix( 1 );
     }
@@ -133,7 +133,7 @@ struct TaskCall
 inline std::string_view lastIdent( std::string_view t )
 {
     std::size_t e = t.size();
-    while( e > 0 && ( std::isalnum( static_cast<unsigned char>( t[e - 1] ) ) || t[e - 1] == '_' ) )
+    while( e > 0 && ( strkern::isAsciiAlnum( t[e - 1] ) || t[e - 1] == '_' ) )
     {
         --e;
     }
@@ -168,12 +168,12 @@ inline std::vector<TaskCall> taskCallNames( std::string_view task )
     std::size_t           i = 0;
     while( i < task.size() )
     {
-        while( i < task.size() && ( std::isspace( static_cast<unsigned char>( task[i] ) ) || task[i] == '`' ) )
+        while( i < task.size() && ( strkern::isAsciiSpace( task[i] ) || task[i] == '`' ) )
         {
             ++i;
         }
         std::size_t j = i;
-        while( j < task.size() && !std::isspace( static_cast<unsigned char>( task[j] ) ) && task[j] != '`' )
+        while( j < task.size() && !strkern::isAsciiSpace( task[j] ) && task[j] != '`' )
         {
             ++j;
         }
@@ -741,7 +741,7 @@ inline bool byValueDecl( std::string_view line, std::string_view type ) noexcept
     {
         ++i;
     }
-    if( i == nameAt || std::isdigit( static_cast<unsigned char>( line[nameAt] ) ) )
+    if( i == nameAt || strkern::isAsciiDigit( line[nameAt] ) )
     {
         return false;
     }

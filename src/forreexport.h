@@ -53,7 +53,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -2296,14 +2295,14 @@ inline std::size_t genSepBefore( std::string_view line, std::size_t end )
 // A nested name as Go and C++ generators write it: `Outer_Leaf` (each part capitalised) becomes Outer, Leaf in place.
 inline void genSplitNested( std::vector<std::string>& segs )
 {
-    if( !segs.empty() && std::isupper( static_cast<unsigned char>( segs.back().front() ) ) && segs.back().find( '_' ) != std::string::npos )
+    if( !segs.empty() && strkern::isAsciiUpper( segs.back().front() ) && segs.back().find( '_' ) != std::string::npos )
     {
         const std::string        last = segs.back();
         std::vector<std::string> parts;
         std::size_t              a    = 0;
         for( std::size_t u = last.find( '_' ); u != std::string::npos; u = last.find( '_', u + 1 ) )
         {
-            if( u + 1 < last.size() && std::isupper( static_cast<unsigned char>( last[ u + 1 ] ) ) && u > a )
+            if( u + 1 < last.size() && strkern::isAsciiUpper( last[ u + 1 ] ) && u > a )
             {
                 parts.push_back( last.substr( a, u - a ) );
                 a = u + 1;
@@ -2311,8 +2310,8 @@ inline void genSplitNested( std::vector<std::string>& segs )
         }
         parts.push_back( last.substr( a ) );
         // the outer part is a CamelCase message name (a SCREAMING_CASE constant `MAX_SIZE` is no nested name)
-        if( parts.size() > 1 && std::ranges::any_of( parts.front(), []( char c ) { return std::islower( static_cast<unsigned char>( c ) ) != 0; } ) &&
-            std::ranges::all_of( parts, []( const std::string& q ) { return !q.empty() && std::isupper( static_cast<unsigned char>( q.front() ) ); } ) )
+        if( parts.size() > 1 && std::ranges::any_of( parts.front(), []( char c ) { return strkern::isAsciiLower( c ); } ) &&
+            std::ranges::all_of( parts, []( const std::string& q ) { return !q.empty() && strkern::isAsciiUpper( q.front() ); } ) )
         {
             segs.pop_back();
             segs.insert( segs.end(), parts.begin(), parts.end() );

@@ -37,8 +37,8 @@
 // vocabulary in the message (the --graph-query refusal posture).
 
 #include "infra/enumcount.h"   // rw::enumCountIsExact — ClaimShape's count, proven at compile time beside kShapeTags
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -76,8 +76,8 @@ namespace claim_detail
 {
     inline std::string_view trimWs( std::string_view s ) noexcept
     {
-        while( !s.empty() && std::isspace( static_cast<unsigned char>( s.front() ) ) ) { s.remove_prefix( 1 ); }
-        while( !s.empty() && std::isspace( static_cast<unsigned char>( s.back() ) ) )  { s.remove_suffix( 1 ); }
+        while( !s.empty() && strkern::isAsciiSpace( s.front() ) ) { s.remove_prefix( 1 ); }
+        while( !s.empty() && strkern::isAsciiSpace( s.back() ) )  { s.remove_suffix( 1 ); }
         return s;
     }
 

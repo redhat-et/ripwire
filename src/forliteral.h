@@ -124,7 +124,6 @@
 #include <algorithm>
 #include <array>
 #include <tuple>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -326,7 +325,7 @@ inline bool isConstShaped( std::string_view w ) noexcept
             }
             ++underscores;
         }
-        else if( !std::isupper( static_cast<unsigned char>( w[i] ) ) && !std::isdigit( static_cast<unsigned char>( w[i] ) ) )
+        else if( !strkern::isAsciiUpper( w[i] ) && !strkern::isAsciiDigit( w[i] ) )
         {
             return false;
         }
@@ -347,7 +346,7 @@ inline std::optional<std::string> quotedSpan( std::string_view task, char q )
         bool letter = false;
         for( const char c : inner )
         {
-            letter = letter || std::isalpha( static_cast<unsigned char>( c ) ) != 0;
+            letter = letter || strkern::isAsciiAlpha( c );
         }
         // a MESSAGE fragment: two words or more (a single quoted word is a value or a name, read as words by the ranked answer)
         if( inner.size() >= kForLiteralMinQuoted && letter && inner.find_first_not_of( " \t" ) == 0 && inner.back() != ' '
@@ -474,13 +473,13 @@ inline std::size_t keySegments( std::string_view w ) noexcept
     {
         const std::size_t end = std::min( w.find( '.', at ), w.size() );
         const std::string_view seg = w.substr( at, end - at );
-        if( seg.empty() || !( std::isalpha( static_cast<unsigned char>( seg[0] ) ) != 0 || seg[0] == '_' ) || seg.back() == '-' )
+        if( seg.empty() || !( strkern::isAsciiAlpha( seg[0] ) || seg[0] == '_' ) || seg.back() == '-' )
         {
             return 0;
         }
         for( const char c : seg )
         {
-            if( std::isalnum( static_cast<unsigned char>( c ) ) == 0 && c != '_' && c != '-' )
+            if( !strkern::isAsciiAlnum( c ) && c != '_' && c != '-' )
             {
                 return 0;
             }
@@ -506,7 +505,7 @@ inline std::vector<std::string> dottedKeysOf( const std::vector<std::string_view
         {
             continue;
         }
-        const bool classShaped = std::isupper( static_cast<unsigned char>( w[0] ) ) != 0;
+        const bool classShaped = strkern::isAsciiUpper( w[0] );
         const std::string key( w );
         if( !( cue || ( n >= 3 && !classShaped ) ) || std::find( beside.begin(), beside.end(), key ) != beside.end()
             || std::find( rest.begin(), rest.end(), key ) != rest.end() )
@@ -531,7 +530,7 @@ inline std::optional<std::string_view> delimitedSpan( std::string_view task, cha
             continue;
         }
         std::size_t b = task.find( q, a + 1 );
-        while( q == '\'' && b != std::string_view::npos && b + 1 < task.size() && std::isalnum( static_cast<unsigned char>( task[b + 1] ) ) != 0 )
+        while( q == '\'' && b != std::string_view::npos && b + 1 < task.size() && strkern::isAsciiAlnum( task[b + 1] ) )
         {
             b = task.find( q, b + 1 );
         }
@@ -741,8 +740,8 @@ inline std::vector<std::string> flagNamesOf( std::string_view task )
         {
             w.remove_suffix( 1 );
         }
-        const bool bytesOk = !w.empty() && std::islower( static_cast<unsigned char>( w.front() ) ) != 0 && w.back() != '-'
-                             && std::all_of( w.begin(), w.end(), []( char c ) { return std::islower( static_cast<unsigned char>( c ) ) != 0 || std::isdigit( static_cast<unsigned char>( c ) ) != 0 || c == '-'; } )
+        const bool bytesOk = !w.empty() && strkern::isAsciiLower( w.front() ) && w.back() != '-'
+                             && std::all_of( w.begin(), w.end(), []( char c ) { return strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c ) || c == '-'; } )
                              && w.find( "--" ) == std::string_view::npos;
         const bool kebab = w.find( '-' ) != std::string_view::npos;
         const bool cued  = i + 1 < words.size() && lit_detail::wordIsOneOf( lit_detail::stripWordPunct( words[i + 1] ), std::array<std::string_view, 4>{ "flag", "flags", "option", "options" } );
@@ -775,9 +774,9 @@ inline std::vector<std::string> bareFlagNamesOf( std::string_view task )
         {
             w.remove_suffix( 1 );
         }
-        const bool bytesOk = w.size() >= kForFlagMinName && std::islower( static_cast<unsigned char>( w.front() ) ) != 0 && w.back() != '-'
+        const bool bytesOk = w.size() >= kForFlagMinName && strkern::isAsciiLower( w.front() ) && w.back() != '-'
                              && w.find( '-' ) != std::string_view::npos && w.find( "--" ) == std::string_view::npos
-                             && std::all_of( w.begin(), w.end(), []( char c ) { return std::islower( static_cast<unsigned char>( c ) ) != 0 || std::isdigit( static_cast<unsigned char>( c ) ) != 0 || c == '-'; } );
+                             && std::all_of( w.begin(), w.end(), []( char c ) { return strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c ) || c == '-'; } );
         if( bytesOk && ( cueAt( i + 1 ) || ( i > 0 && cueAt( i - 1 ) ) ) && std::find( dashed.begin(), dashed.end(), w ) == dashed.end()
             && std::find( out.begin(), out.end(), w ) == out.end() )
         {
@@ -892,7 +891,7 @@ inline std::string withoutBackticks( std::string_view task )
 // snake_case, camelCase, Pascal with an inner capital, a::b, a.b: a word nobody writes in prose. Allowlist: only these shapes anchor.
 inline bool isIdentifierShaped( std::string_view w ) noexcept
 {
-    if( w.size() < kForTableMinAnchor || std::isalpha( static_cast<unsigned char>( w[0] ) ) == 0 )
+    if( w.size() < kForTableMinAnchor || !strkern::isAsciiAlpha( w[0] ) )
     {
         return false;
     }
@@ -902,7 +901,7 @@ inline bool isIdentifierShaped( std::string_view w ) noexcept
         const char c = w[i];
         if( c == '.' || c == ':' )
         {
-            if( i == 0 || i + 1 == w.size() || std::isalpha( static_cast<unsigned char>( w[i + 1] ) ) == 0 )
+            if( i == 0 || i + 1 == w.size() || !strkern::isAsciiAlpha( w[i + 1] ) )
             {
                 if( c == ':' && i + 1 < w.size() && w[i + 1] == ':' )
                 {
@@ -918,8 +917,8 @@ inline bool isIdentifierShaped( std::string_view w ) noexcept
             return false;
         }
         underscore = underscore || ( c == '_' && i + 1 < w.size() );
-        innerCap   = innerCap || ( i > 0 && std::isupper( static_cast<unsigned char>( c ) ) != 0 && lower );
-        lower      = lower || std::islower( static_cast<unsigned char>( c ) ) != 0;
+        innerCap   = innerCap || ( i > 0 && strkern::isAsciiUpper( c ) && lower );
+        lower      = lower || strkern::isAsciiLower( c );
     }
     return lower && ( underscore || innerCap || sep );
 }
@@ -1394,7 +1393,7 @@ inline bool afterEscapeOrVerb( std::string_view text, std::size_t at ) noexcept
 
 inline KeyHit keyHitAt( std::string_view text, std::size_t at, std::size_t n ) noexcept
 {
-    const auto ident = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_' || c == '-'; };
+    const auto ident = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_' || c == '-'; };
     const auto quote = []( char c ) { return c == '"' || c == '\'' || c == '`'; };
     const char before = at > 0 && at <= text.size() ? text[at - 1] : ' ';   // a file that shrank since the scan: unknown, not out of range
     const char after  = at + n < text.size() ? text[at + n] : ' ';
@@ -1411,7 +1410,7 @@ inline KeyHit keyHitAt( std::string_view text, std::size_t at, std::size_t n ) n
 // no word byte (afterEscapeOrVerb).
 inline bool wordBounded( std::string_view text, std::size_t at, std::size_t n ) noexcept
 {
-    const auto word = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_'; };
+    const auto word = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_'; };
     if( n == 0 || at + n > text.size() )
     {
         return true;   // a file that changed since the scan: unknown, kept
@@ -1923,7 +1922,7 @@ inline bool isStructValue( std::string_view v ) noexcept
             return false;
         }
     }
-    return !name.empty() && ( std::isupper( static_cast<unsigned char>( name.front() ) ) != 0 || name.find( '.' ) != std::string_view::npos || name.find( "::" ) != std::string_view::npos );
+    return !name.empty() && ( strkern::isAsciiUpper( name.front() ) || name.find( '.' ) != std::string_view::npos || name.find( "::" ) != std::string_view::npos );
 }
 
 // How a language reads a bracket after `=` or `return` (the language-specific layer of the opener allowlist; everything else in it is shared):
@@ -2087,7 +2086,7 @@ inline OpenerKind classifyOpener( std::string_view c, bool inFunction, BracketRe
     {
         return OpenerKind::Nested;
     }
-    if( isMacroOpener( c, !inFunction ) || ( !inFunction && c.size() > 2 && c.back() == '(' && c.find( ' ' ) == std::string_view::npos && std::none_of( c.begin(), c.end(), []( char ch ) { return std::islower( static_cast<unsigned char>( ch ) ) != 0; } ) ) || isBraceInitDecl( c ) )
+    if( isMacroOpener( c, !inFunction ) || ( !inFunction && c.size() > 2 && c.back() == '(' && c.find( ' ' ) == std::string_view::npos && std::none_of( c.begin(), c.end(), []( char ch ) { return strkern::isAsciiLower( ch ); } ) ) || isBraceInitDecl( c ) )
     {
         return OpenerKind::Root;
     }
@@ -2284,7 +2283,7 @@ inline std::string tableRowOf( std::string_view text, std::size_t byteOffset, bo
         return o.kind == shape.kind && o.head == shape.head;
     };
     const bool macroRow = shape.kind == RowKind::Call && !callableOwner
-                          && ( shape.head.ends_with( '!' ) || std::none_of( shape.head.begin(), shape.head.end(), []( char c ) { return std::islower( static_cast<unsigned char>( c ) ) != 0; } ) );
+                          && ( shape.head.ends_with( '!' ) || std::none_of( shape.head.begin(), shape.head.end(), []( char c ) { return strkern::isAsciiLower( c ); } ) );
     const bool crossLess = shape.kind == RowKind::Call;   // a call row's text may span raw lines at any indent (`DECLARE(.., R"(` over a description)
     if( !macroRow && !same( siblingLine( text, start, indent, true, crossLess ) ) && !same( siblingLine( text, start, indent, false, crossLess ) ) )
     {
@@ -2352,7 +2351,7 @@ inline std::optional<std::string_view> registrationOpenerAt( std::string_view te
         --ls;
     }
     const bool opensLine = ls == 0 || text[ls - 1] == '\n';
-    if( !opensLine || callee.empty() || ( std::isalpha( static_cast<unsigned char>( callee.front() ) ) == 0 && callee.front() != '_' )
+    if( !opensLine || callee.empty() || ( !strkern::isAsciiAlpha( callee.front() ) && callee.front() != '_' )
         || !reg_detail::isRegistrationCallee( callee, decorator ) )
     {
         return std::nullopt;
@@ -2637,7 +2636,7 @@ inline bool isRegistrarFnName( std::string_view name ) noexcept
     n                     = n.starts_with( "async_" ) ? n.substr( 6 ) : n;
     const auto lead       = [ & ]( std::string_view p )
     {
-        return n.starts_with( p ) && ( n.size() == p.size() || n[p.size()] == '_' || std::isupper( static_cast<unsigned char>( n[p.size()] ) ) != 0 );
+        return n.starts_with( p ) && ( n.size() == p.size() || n[p.size()] == '_' || strkern::isAsciiUpper( n[p.size()] ) );
     };
     return lead( "New" ) || lead( "new" ) || lead( "Register" ) || lead( "register" );
 }
@@ -2686,7 +2685,7 @@ inline std::optional<SubscriptWrite> subscriptWriteOf( std::string_view t ) noex
     while( i < t.size() )
     {
         const std::size_t run = taskroute::identifierRunOf( t.substr( i ) ).size();
-        if( run == 0 || std::isdigit( static_cast<unsigned char>( t[i] ) ) != 0 )
+        if( run == 0 || strkern::isAsciiDigit( t[i] ) )
         {
             return std::nullopt;
         }
@@ -2753,9 +2752,9 @@ inline bool isLiteralKey( std::string_view key ) noexcept
     const bool substituted = key.front() == '`' && key.find( "${" ) != std::string_view::npos;   // a template literal with a substitution is computed
     const bool quoted    = key.size() >= 2 && ( key.front() == '"' || key.front() == '\'' || key.front() == '`' ) && close == key.size() - 1 && !substituted;
     const std::size_t sign   = key.front() == '-' || key.front() == '+' ? 1 : 0;   // a number token: a digit first, then digits, letters (0x, e, L), `_` or `.`
-    const bool        number = sign < key.size() && std::isdigit( static_cast<unsigned char>( key[sign] ) ) != 0
+    const bool        number = sign < key.size() && strkern::isAsciiDigit( key[sign] )
                         && std::all_of( key.begin() + std::ptrdiff_t( sign ), key.end(),
-                                        []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_' || c == '.'; } );
+                                        []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_' || c == '.'; } );
     return quoted || number;
 }
 
@@ -3158,7 +3157,7 @@ inline bool definesFlagByKeyword( std::string_view text, std::size_t open, std::
         return true;
     }
     std::size_t before = open;
-    while( before > 0 && std::isspace( static_cast<unsigned char>( text[before - 1] ) ) != 0 )
+    while( before > 0 && strkern::isAsciiSpace( text[before - 1] ) )
     {
         --before;
     }
@@ -3217,13 +3216,13 @@ inline std::string flagDefaultAt( std::string_view text, std::size_t at )
 inline std::string_view defaultFieldOf( std::string_view def ) noexcept
 {
     const std::size_t dot = def.rfind( '.' );
-    if( dot == std::string_view::npos || dot == 0 || def.size() - dot - 1 < kForFlagMinName || std::isdigit( static_cast<unsigned char>( def.front() ) ) != 0 )
+    if( dot == std::string_view::npos || dot == 0 || def.size() - dot - 1 < kForFlagMinName || strkern::isAsciiDigit( def.front() ) )
     {
         return {};
     }
     const bool chain = std::all_of( def.begin(), def.end(), []( char c ) { return namesplit::isIdentChar( c ) || c == '.' || c == '&' || c == '*'; } );
     const std::string_view f = def.substr( dot + 1 );
-    return chain && std::isalpha( static_cast<unsigned char>( f.front() ) ) != 0 ? f : std::string_view();
+    return chain && strkern::isAsciiAlpha( f.front() ) ? f : std::string_view();
 }
 
 // the text is ONE quoted literal: its closing quote (escapes skipped) is the last byte, so `"a" + input + "b"` is an expression
@@ -3254,9 +3253,9 @@ inline bool isConstantValue( std::string_view v ) noexcept
     {
         return isOneQuotedLiteral( v );
     }
-    if( std::isdigit( static_cast<unsigned char>( v.front() ) ) != 0 || ( v.front() == '-' && v.size() > 1 && std::isdigit( static_cast<unsigned char>( v[1] ) ) != 0 ) )
+    if( strkern::isAsciiDigit( v.front() ) || ( v.front() == '-' && v.size() > 1 && strkern::isAsciiDigit( v[1] ) ) )
     {
-        return std::all_of( v.begin() + 1, v.end(), []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_' || c == '.'; } );
+        return std::all_of( v.begin() + 1, v.end(), []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_' || c == '.'; } );
     }
     if( v == "true" || v == "false" || v == "True" || v == "False" )
     {
@@ -3958,7 +3957,7 @@ inline bool readsTableAt( std::string_view line, std::size_t at, std::string_vie
 inline bool valueIsCallOf( std::string_view v, std::string_view fn ) noexcept
 {
     v = v.starts_with( "await " ) ? trimWs( v.substr( 6 ) ) : v;
-    while( !v.empty() && std::isdigit( static_cast<unsigned char>( v.front() ) ) == 0 )
+    while( !v.empty() && !strkern::isAsciiDigit( v.front() ) )
     {
         const std::string_view run  = taskroute::identifierRunOf( v );
         const std::string_view rest = v.substr( run.size() );

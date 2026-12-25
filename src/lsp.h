@@ -38,7 +38,6 @@
 #include "infra/strkern.h"   // rw::strkern::ciFindLiteral — workspace/symbol's case-insensitive name match
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -317,7 +316,7 @@ inline bool lspLineCol( const LspDoc& d, std::size_t byte, std::uint32_t& line, 
 inline bool lspIdentChar( char c ) noexcept
 {
     const unsigned char u = static_cast<unsigned char>( c );
-    return std::isalnum( u ) != 0 || c == '_' || c == '$' || u >= 0x80;
+    return rw::strkern::isAsciiAlnum( u ) || c == '_' || c == '$' || u >= 0x80;
 }
 
 // The identifier token at/adjacent to a byte. An LSP cursor sits BETWEEN characters, so a byte that is

@@ -99,7 +99,7 @@ TSNode elixirKeywordValue( TSNode node, std::string_view key, std::string_view s
         forEachNamedChild( arg, pairCursor.cur, [ & ]( TSNode pair )
         {
             auto found = nodeTextOf( fieldChild( pair, NodeField::Key ), src );
-            while( !found.empty() && std::isspace( static_cast<unsigned char>( found.back() ) ) )
+            while( !found.empty() && strkern::isAsciiSpace( found.back() ) )
             {
                 found.remove_suffix( 1 );
             }
@@ -762,7 +762,7 @@ struct ElixirContext
                         {
                             const TSNode pair = ts_node_named_child( entries, j );
                             auto key = nodeTextOf( fieldChild( pair, NodeField::Key ), src );
-                            while( !key.empty() && ( key.back() == ':' || std::isspace( static_cast<unsigned char>( key.back() ) ) ) ) { key.remove_suffix( 1 ); }
+                            while( !key.empty() && ( key.back() == ':' || strkern::isAsciiSpace( key.back() ) ) ) { key.remove_suffix( 1 ); }
                             const auto count = nodeTextOf( fieldChild( pair, NodeField::Value ), src );
                             pairs += "\n" + std::string( key ) + "/" + std::string( count ) + "\n";
                         }

@@ -96,7 +96,6 @@
 #include <system_error>
 #include <tuple>
 
-#include <cctype>
 
 #include "infra/Diagnostics.h"
 #include "infra/enumcount.h"    // enumCountIsExact — kPyStatusDisplay has one row per PyStatus value
@@ -222,7 +221,7 @@ inline bool isDigit( char c ) noexcept
 
 inline bool isSpace( char c ) noexcept
 {
-    return std::isspace( static_cast<unsigned char>( c ) ) != 0;
+    return strkern::isAsciiSpace( c );
 }
 
 enum class TokKind : std::uint8_t

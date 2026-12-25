@@ -46,9 +46,9 @@
 #include "regexguard.h"    // file(): the screen, the compile and the guarded match every user-authored pattern takes
 #include "infra/stackthreads.h"   // kCallerStackBytesFloor — doc() matches on the caller's thread, so it bounds by that stack
 #include "infra/Diagnostics.h"
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -209,7 +209,7 @@ inline std::string singleQuotedLiterals( std::string_view expr )
 // shared by Eval and the tolerant reader in queryrepair.h.
 inline std::size_t skipQuerySpaces( std::string_view s, std::size_t pos ) noexcept
 {
-    while( pos < s.size() && std::isspace( static_cast<unsigned char>( s[pos] ) ) )
+    while( pos < s.size() && strkern::isAsciiSpace( s[pos] ) )
     {
         ++pos;
     }
@@ -278,7 +278,7 @@ struct Eval
     {
         skipWs();
         const std::size_t start = pos;
-        while( pos < src.size() && ( std::isalnum( static_cast<unsigned char>( src[pos] ) ) || src[pos] == '_' ) )
+        while( pos < src.size() && ( strkern::isAsciiAlnum( src[pos] ) || src[pos] == '_' ) )
         {
             ++pos;
         }
@@ -311,7 +311,7 @@ struct Eval
     {
         skipWs();
         const std::size_t start = pos;
-        while( pos < src.size() && std::isdigit( static_cast<unsigned char>( src[pos] ) ) )
+        while( pos < src.size() && strkern::isAsciiDigit( src[pos] ) )
         {
             ++pos;
         }

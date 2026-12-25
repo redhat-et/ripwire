@@ -10,6 +10,7 @@
 #include "nextverb.h"   // nextFlag — findings_next='s pasteable spelling (knob-honesty-068)
 #include "filter.h"   // isToolOrVendoredPath — the shipped-not-authored path tier --lint's order sorts last (LT1)
 #include "infra/emit.h" // rw::emitTo — THE emitter: std::print where the library has <print>, std::format+fputs
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
                        // where it does not, chosen by feature test and DISCLOSED as emit= on --version. The
                        // pilot conversion used to spell the fallback here; the choice now lives in one header.
 #if !defined( RIPWIRE_MAIN_TU )
@@ -206,7 +207,7 @@ std::optional<std::uint32_t> inconsistentReturnLine( std::string_view src, std::
         }
         if( lambdaRootDepth == 0 && c == 'r' && i + 6 <= bodyEnd
             && src[i+1]=='e' && src[i+2]=='t' && src[i+3]=='u' && src[i+4]=='r' && src[i+5]=='n'
-            && ( i + 6 == bodyEnd || !std::isalnum( (unsigned char)src[i+6] ) && src[i+6] != '_' ) )
+            && ( i + 6 == bodyEnd || !rw::strkern::isAsciiAlnum( src[i+6] ) && src[i+6] != '_' ) )
         {
             std::uint32_t j = i + 6;
             while( j < bodyEnd && ( src[j] == ' ' || src[j] == '\t' ) )
@@ -746,7 +747,7 @@ buildHeatAnnotations( std::string_view withProfile, const rw::IngestResult& ing,
             std::string attrName;
             for( const char c : colName )
             { // XML-safe attribute name: the TSV's own names are safe, but a hand-edited one must not break well-formedness
-                attrName += ( std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' ) ? c : '_';
+                attrName += ( strkern::isAsciiAlnum( c ) || c == '_' ) ? c : '_';
             }
             attrs += " heat_" + attrName + "=\"" + ex( colValue ) + "\"";
         }

@@ -10,6 +10,7 @@
 #include "infra/namesplit.h"  // afterLast — an entry-point target's attribute after its last dot
 #include "infra/shquote.h"    // shSingleQuote: the --ack-only hint, paste-safe as printed
 #include "infra/sortutil.h"   // svLess: the explicit byte order the test-only name vetting sorts by (portablebuildcheck #6)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 // verbs_quality.h — the quality family, moved VERBATIM from main.cpp in the 2026-08-29 split:
 // the delta-basis plumbing (noBaselineFatalMessage, loadRefPairDelta, resolveDeltaBasis),
@@ -4726,7 +4727,7 @@ inline bool spelledOutsideOwnSignature( const rw::IngestResult& ing, std::string
                                         const std::vector<rw::NodeId>& rows ) noexcept
 {
     using namespace rw;
-    const auto isIdent = []( char c ) noexcept { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_'; };
+    const auto isIdent = []( char c ) noexcept { return strkern::isAsciiAlnum( c ) || c == '_'; };
     const auto ownSignature = [ & ]( std::size_t at )
     {
         return std::ranges::any_of( rows, [ & ]( NodeId id )

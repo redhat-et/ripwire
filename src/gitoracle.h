@@ -76,9 +76,9 @@
 #include "arch.h"               // fnv1a64 — the cache trailer checksum and the repo key
 #include "infra/jsonesc.h"      // shSingleQuote
 #include "infra/Diagnostics.h"  // ASSUME / DISCLOSE
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -213,7 +213,7 @@ struct HistoryIndex
 
 // ── identifier scanning over one removed line ────────────────────────────────────────────────────────────
 
-inline bool identByte( unsigned char c ) noexcept { return std::isalnum( c ) || c == '_'; }
+inline bool identByte( unsigned char c ) noexcept { return strkern::isAsciiAlnum( c ) || c == '_'; }
 
 // Feed every identifier token of `line` to `onName`. Deliberately language-agnostic: the patch stream mixes
 // every grammar in the tree (and several this tool does not parse), so a lexer per language would both cost
@@ -223,7 +223,7 @@ inline void forEachIdentifier( std::string_view line, OnName onName )
 {
     for( std::size_t i = 0; i < line.size(); )
     {
-        if( !( std::isalpha( (unsigned char)line[i] ) || line[i] == '_' ) ) { ++i; continue; }
+        if( !( strkern::isAsciiAlpha( line[i] ) || line[i] == '_' ) ) { ++i; continue; }
         const std::size_t start = i;
         while( i < line.size() && identByte( (unsigned char)line[i] ) )
         {

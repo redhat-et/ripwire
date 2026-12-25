@@ -61,7 +61,6 @@
 #pragma once
 
 #include <algorithm>
-#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <cstdlib>
@@ -818,8 +817,8 @@ inline bool leadSmallSubjectCallers( std::string& doc, std::size_t within )
 template< class Keep >
 inline void identParts( std::string_view w, Keep&& keep )
 {
-    const auto up = [ & ]( std::size_t i ) { return std::isupper( static_cast<unsigned char>( w[ i ] ) ) != 0; };
-    const auto lo = [ & ]( std::size_t i ) { return std::islower( static_cast<unsigned char>( w[ i ] ) ) != 0; };
+    const auto up = [ & ]( std::size_t i ) { return strkern::isAsciiUpper( w[ i ] ); };
+    const auto lo = [ & ]( std::size_t i ) { return strkern::isAsciiLower( w[ i ] ); };
     std::size_t a = 0;
     for( std::size_t b = 1; b <= w.size(); ++b )
     {
@@ -849,13 +848,13 @@ inline void identParts( std::string_view w, Keep&& keep )
         std::string low = strkern::lowerAsciiCopy( w );
         if( low.size() >= 3 && std::ranges::find( kStop, std::string_view( low ) ) == std::end( kStop ) ) { out.push_back( std::move( low ) ); }
     };
-    const auto ident = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_'; };
+    const auto ident = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_'; };
     for( std::size_t i = 0; i < text.size(); )
     {
         const std::size_t e = std::find_if_not( text.begin() + i, text.end(), ident ) - text.begin();
         const std::string_view w = text.substr( i, e - i );
         i = e == i ? i + 1 : e;
-        if( w.size() >= 3 && !std::isdigit( static_cast<unsigned char>( w.front() ) ) )
+        if( w.size() >= 3 && !strkern::isAsciiDigit( w.front() ) )
         {
             keep( w );
             identParts( w, keep );

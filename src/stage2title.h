@@ -20,7 +20,6 @@
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -86,7 +85,7 @@ inline bool isUntickedBox( std::string_view line )
         return false;
     }
     const std::string_view box = shellword::trimView( item.substr( 1 ) );
-    return box.size() >= 3 && box[0] == '[' && std::isspace( static_cast<unsigned char>( box[1] ) ) && box[2] == ']';
+    return box.size() >= 3 && box[0] == '[' && strkern::isAsciiSpace( box[1] ) && box[2] == ']';
 }
 
 // The title: see the banner.

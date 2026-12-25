@@ -52,6 +52,7 @@
 #include "quality.h" // isHeaderPath — a C/C++ declaration lives in a header
 #include "serialize.h" // escapeXml
 #include "valuerefindex.h" // ValueRefIndex::narrowFor / valueRefsTo, vrBindLess — by="bind" reads the callers' <vr> rows
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -1101,7 +1102,7 @@ inline std::size_t declInitAt( std::string_view t, std::size_t at, std::string_v
                 return std::string_view::npos;
             }
             ++i;
-            while( i < t.size() && std::isspace( static_cast<unsigned char>( t[i] ) ) )
+            while( i < t.size() && strkern::isAsciiSpace( t[i] ) )
             {
                 ++i;
             }
