@@ -473,7 +473,7 @@ inline std::size_t keySegments( std::string_view w ) noexcept
     {
         const std::size_t end = std::min( w.find( '.', at ), w.size() );
         const std::string_view seg = w.substr( at, end - at );
-        if( seg.empty() || !( strkern::isAsciiAlpha( seg[0] ) || seg[0] == '_' ) || seg.back() == '-' )
+        if( seg.empty() || !namesplit::isIdentStart( seg[0] ) || seg.back() == '-' )
         {
             return 0;
         }

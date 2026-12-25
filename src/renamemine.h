@@ -97,6 +97,7 @@
 #include "serialize.h"          // escapeXml
 #include "infra/Diagnostics.h"  // ASSUME / DISCLOSE
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 #include <algorithm>
 #include <cstdint>
@@ -180,7 +181,7 @@ inline void splitLine( std::string_view text, SplitLine& out )
     std::size_t gapStart = 0;
     for( std::size_t i = 0; i < text.size(); )
     {
-        if( !( strkern::isAsciiAlpha( text[i] ) || text[i] == '_' ) )
+        if( !namesplit::isIdentStart( text[i] ) )
         {
             ++i;
             continue;

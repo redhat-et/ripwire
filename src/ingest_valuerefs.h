@@ -3766,8 +3766,7 @@ private:
             }
             else
             {
-                const auto idByte = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_'; };
-                if( seg.empty() || strkern::isAsciiDigit( seg[0] ) || !std::ranges::all_of( seg, idByte ) )
+                if( seg.empty() || strkern::isAsciiDigit( seg[0] ) || !std::ranges::all_of( seg, namesplit::isIdentChar ) )
                 {
                     return false;
                 }

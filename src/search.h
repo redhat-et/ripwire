@@ -34,6 +34,7 @@
 #include "darkflags.h"          // wholeWordAt — a word-bounded literal pattern (FOR θ11) keeps its whole-word sites in the read
 #include "regexguard.h"         // THE owner of a user's regex: the screens, the compile, and the guarded match
 #include "verbfs_seam.h"        // VERB-FS: a served index's per-file trigram filters let the scan skip files no pattern can occur in
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 #include <algorithm>
 #include <atomic>
@@ -3330,8 +3331,7 @@ struct GrepRefSite
 
 inline bool grepIsWordAt( std::string_view text, std::size_t at, std::size_t len ) noexcept
 {
-    const auto isIdent = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_'; };
-    return ( at == 0 || !isIdent( text[at - 1] ) ) && ( at + len >= text.size() || !isIdent( text[at + len] ) );
+    return ( at == 0 || !namesplit::isIdentChar( text[at - 1] ) ) && ( at + len >= text.size() || !namesplit::isIdentChar( text[at + len] ) );
 }
 
 inline GrepRefSite grepFirstRefSite( const IngestResult& ing, const std::string& name, NodeId defId, bool useMemo = true )

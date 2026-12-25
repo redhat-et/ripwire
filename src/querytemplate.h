@@ -70,7 +70,6 @@ namespace detail
 
 using rw::isJsonWs;
 inline bool isSpace( char c ) noexcept { return isJsonWs( c ); }
-inline bool isDigit( char c ) noexcept { return strkern::isAsciiDigit( c ); }
 
 inline bool atTokenStart( std::string_view t, std::size_t i ) noexcept { return i == 0 || isSpace( t[i - 1] ); }
 inline bool atTokenEnd( std::string_view t, std::size_t i ) noexcept { return i >= t.size() || isSpace( t[i] ); }
@@ -134,21 +133,21 @@ inline std::size_t versionTokenCount( std::string_view s ) noexcept
     std::size_t count = 0;
     for( std::size_t i = 0; i < s.size(); )
     {
-        if( !isDigit( s[i] ) )
+        if( !strkern::isAsciiDigit( s[i] ) )
         {
             ++i;
             continue;
         }
         std::size_t j = i;
-        while( j < s.size() && isDigit( s[j] ) )
+        while( j < s.size() && strkern::isAsciiDigit( s[j] ) )
         {
             ++j;
         }
-        if( j + 1 < s.size() && s[j] == '.' && isDigit( s[j + 1] ) )
+        if( j + 1 < s.size() && s[j] == '.' && strkern::isAsciiDigit( s[j + 1] ) )
         {
             ++count;
             ++j;
-            while( j < s.size() && isDigit( s[j] ) )
+            while( j < s.size() && strkern::isAsciiDigit( s[j] ) )
             {
                 ++j;
             }

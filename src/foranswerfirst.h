@@ -76,6 +76,7 @@
 #include "infra/Diagnostics.h"
 #include "infra/emit.h"
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 namespace rw::answerfirst
 {
@@ -848,10 +849,9 @@ inline void identParts( std::string_view w, Keep&& keep )
         std::string low = strkern::lowerAsciiCopy( w );
         if( low.size() >= 3 && std::ranges::find( kStop, std::string_view( low ) ) == std::end( kStop ) ) { out.push_back( std::move( low ) ); }
     };
-    const auto ident = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_'; };
     for( std::size_t i = 0; i < text.size(); )
     {
-        const std::size_t e = std::find_if_not( text.begin() + i, text.end(), ident ) - text.begin();
+        const std::size_t e = std::find_if_not( text.begin() + i, text.end(), namesplit::isIdentChar ) - text.begin();
         const std::string_view w = text.substr( i, e - i );
         i = e == i ? i + 1 : e;
         if( w.size() >= 3 && !strkern::isAsciiDigit( w.front() ) )

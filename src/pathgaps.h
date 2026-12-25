@@ -1717,7 +1717,7 @@ inline NodeId handlerRulePassee( const IngestResult& ing, const HandlerRules& hr
         {
             local.remove_suffix( 1 );
         }
-        if( !std::ranges::all_of( local, []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_'; } ) )
+        if( !std::ranges::all_of( local, namesplit::isIdentChar ) )
         {
             local = {};
         }

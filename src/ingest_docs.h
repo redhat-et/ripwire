@@ -245,7 +245,7 @@ inline void scanBacktickMentions( std::string_view line, std::size_t lineStart, 
         }
         bool ok = span.size() >= 3 && ( strkern::isAsciiAlpha( span.front() ) || span.front() == '_' );
         for( std::size_t k = 0; ok && k < span.size(); ++k )
-        { const char ch = span[ k ]; ok = strkern::isAsciiAlnum( ch ) || ch == '_'; }
+        { const char ch = span[ k ]; ok = namesplit::isIdentChar( ch ); }
         if( ok )
         {
             RawRef rr;

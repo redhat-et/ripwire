@@ -1462,7 +1462,7 @@ std::size_t sniffSkipMaskedRegion( std::string_view head, std::size_t i ) noexce
     if( c == '/' && next == '*' ) { const std::size_t close = head.find( "*/", i + 2 ); return ( close == npos ) ? npos : close + 1; }
     if( c == 'R' && next == '"' ) { return sniffSkipRawString( head, i ); }
     if( c == '"' )                { return namesplit::skipQuoted( head, i, '"' ); }
-    const bool identBefore = i > 0 && ( strkern::isAsciiAlnum( head[ i - 1 ] ) || head[ i - 1 ] == '_' );
+    const bool identBefore = i > 0 && namesplit::isIdentChar( head[ i - 1 ] );
     if( c == '\'' && !identBefore ) { return namesplit::skipQuoted( head, i, '\'' ); }
     return i;
 }

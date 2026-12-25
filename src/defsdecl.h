@@ -109,7 +109,7 @@ inline std::vector<std::pair<std::size_t, std::string_view>> writtenNames( std::
     std::vector<std::pair<std::size_t, std::string_view>> names;
     for( std::size_t at = 0; at < decl.size(); )
     {
-        const bool  starts = ( strkern::isAsciiAlpha( decl[ at ] ) || decl[ at ] == '_' ) && ( at == 0 || !identByte( decl[ at - 1 ] ) );
+        const bool  starts = namesplit::isIdentStart( decl[ at ] ) && ( at == 0 || !identByte( decl[ at - 1 ] ) );
         std::size_t end    = at + 1;
         while( starts && end < decl.size() && identByte( decl[ end ] ) )
         {

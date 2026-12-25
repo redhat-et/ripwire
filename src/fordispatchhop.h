@@ -133,7 +133,7 @@ struct TaskCall
 inline std::string_view lastIdent( std::string_view t )
 {
     std::size_t e = t.size();
-    while( e > 0 && ( strkern::isAsciiAlnum( t[e - 1] ) || t[e - 1] == '_' ) )
+    while( e > 0 && namesplit::isIdentChar( t[e - 1] ) )
     {
         --e;
     }

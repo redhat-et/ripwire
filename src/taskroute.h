@@ -21,6 +21,7 @@
 #include "verify.h"          // parseClaim — the SHIPPED claim grammar; the router never re-implements it
 #include "commentcoherence.h" // rw::isCommentStopword — the general-English stoplist, reused rather than duplicated
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 namespace rw::taskroute
 {
@@ -593,8 +594,6 @@ inline std::string commandWithValue( const std::string& root, const char* flag, 
 // and the team's settings") sits inside identifier characters and must never mint a grep literal.
 inline std::string firstQuotedLiteral( std::string_view task )
 {
-    const auto isWordByte = []( char c ) noexcept
-    { return strkern::isAsciiAlnum( c ) || c == '_'; };
     for( std::size_t i = 0; i < task.size(); ++i )
     {
         const char quote = task[i];
@@ -602,7 +601,7 @@ inline std::string firstQuotedLiteral( std::string_view task )
         {
             continue;
         }
-        if( quote == '\'' && i > 0 && isWordByte( task[i - 1] ) )
+        if( quote == '\'' && i > 0 && namesplit::isIdentChar( task[i - 1] ) )
         {
             continue;   // word-internal apostrophe (possessive/contraction), not an opening quote
         }
@@ -611,7 +610,7 @@ inline std::string firstQuotedLiteral( std::string_view task )
         {
             continue;
         }
-        if( quote == '\'' && end + 1 < task.size() && isWordByte( task[end + 1] ) )
+        if( quote == '\'' && end + 1 < task.size() && namesplit::isIdentChar( task[end + 1] ) )
         {
             continue;   // the closing candidate is itself word-internal — same apostrophe class
         }

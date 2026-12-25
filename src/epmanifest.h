@@ -1128,7 +1128,6 @@ inline bool epTaskCuesBinary( std::string_view task, std::span<const std::string
         }
         i = j + 1;
     }
-    const auto nameByte = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_'; };
     for( const std::string* n : names )
     {
         std::string want;
@@ -1139,7 +1138,7 @@ inline bool epTaskCuesBinary( std::string_view task, std::span<const std::string
         for( std::size_t at = want.empty() ? std::string::npos : folded.find( want ); at != std::string::npos; at = folded.find( want, at + 1 ) )
         {
             const std::size_t end = at + want.size();
-            if( ( at == 0 || !nameByte( folded[at - 1] ) ) && ( end == folded.size() || !nameByte( folded[end] ) ) )
+            if( ( at == 0 || !namesplit::isIdentChar( folded[at - 1] ) ) && ( end == folded.size() || !namesplit::isIdentChar( folded[end] ) ) )
             {
                 return true;
             }

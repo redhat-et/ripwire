@@ -64,6 +64,7 @@
 #include "infra/tablelookup.h"   // isOneOf
 #include "infra/profileScope.h"  // PROFILE_SCOPE self-profiling — gated by PROFILE_ENABLED, ((void)0) in the normal build
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 namespace rw
 {
@@ -71,12 +72,6 @@ namespace naminglens
 {
 
 // char classes — ASCII only; a name holding any non-ASCII byte is skipped entirely (conservative).
-inline bool ncUpper( char c ) noexcept { return strkern::isAsciiUpper( c ); }
-inline bool ncLower( char c ) noexcept { return strkern::isAsciiLower( c ); }
-inline bool ncDigit( char c ) noexcept { return strkern::isAsciiDigit( c ); }
-inline bool ncAlpha( char c ) noexcept { return ncUpper( c ) || ncLower( c ); }
-inline bool ncAlnum( char c ) noexcept { return ncAlpha( c ) || ncDigit( c ); }
-inline bool ncIdent( char c ) noexcept { return ncAlnum( c ) || c == '_'; }
 
 inline bool ncAllAscii( std::string_view name ) noexcept
 {
@@ -100,7 +95,7 @@ inline void splitIdentifier( std::string_view identifier, std::vector<std::strin
     const auto flush = [ & ] { if( !cur.empty() ) { out.push_back( cur ); } cur.clear(); };
     for( const char c : identifier )
     {
-        if( !ncAlnum( c ) )
+        if( !strkern::isAsciiAlnum( c ) )
         {
             flush();    // separator (underscore or any other non-alnum)
             continue;
@@ -108,15 +103,15 @@ inline void splitIdentifier( std::string_view identifier, std::vector<std::strin
         if( !cur.empty() )
         {
             const char prev = cur.back();
-            if( ncDigit( prev ) != ncDigit( c ) )
+            if( strkern::isAsciiDigit( prev ) != strkern::isAsciiDigit( c ) )
             {
                 flush();    // digit↔alpha boundary
             }
-            else if( ncLower( prev ) && ncUpper( c ) )
+            else if( strkern::isAsciiLower( prev ) && strkern::isAsciiUpper( c ) )
             {
                 flush();    // camelCase boundary
             }
-            else if( ncUpper( prev ) && ncLower( c ) && cur.size() >= 2 && ncUpper( cur[ cur.size() - 2 ] ) )
+            else if( strkern::isAsciiUpper( prev ) && strkern::isAsciiLower( c ) && cur.size() >= 2 && strkern::isAsciiUpper( cur[ cur.size() - 2 ] ) )
             {
                 const char lastUpper = cur.back();      // ACRONYMWord: the run's last upper opens the next word
                 cur.pop_back();
@@ -174,7 +169,7 @@ inline std::size_t editDistanceCapped( std::string_view a, std::string_view b, s
 inline std::string_view digitSuffixBase( std::string_view name, bool& hasDigits )
 {
     std::size_t end = name.size();
-    while( end > 0 && ncDigit( name[ end - 1 ] ) )
+    while( end > 0 && strkern::isAsciiDigit( name[ end - 1 ] ) )
     {
         --end;
     }
@@ -232,13 +227,13 @@ inline std::string_view bareIdentifierOnly( std::string_view text ) noexcept
     {
         text.remove_suffix( 1 );
     }
-    if( text.empty() || !( ncAlpha( text.front() ) || text.front() == '_' ) )
+    if( text.empty() || !( strkern::isAsciiAlpha( text.front() ) || text.front() == '_' ) )
     {
         return {};
     }
     for( const char c : text )
     {
-        if( !ncIdent( c ) )
+        if( !namesplit::isIdentChar( c ) )
         {
             return {};
         }
@@ -333,7 +328,7 @@ inline ReturnTypeFact returnTypeFromSignature( const Symbol& s, std::string_view
                 break;
             }
             from = candidate + 1;
-            if( candidate > 0 && ncIdent( sig[ candidate - 1 ] ) )
+            if( candidate > 0 && namesplit::isIdentChar( sig[ candidate - 1 ] ) )
             {
                 continue;   // substring of a longer identifier
             }
@@ -359,7 +354,7 @@ inline ReturnTypeFact returnTypeFromSignature( const Symbol& s, std::string_view
             --cursor;
         }
         std::size_t tokenEnd = cursor;
-        while( cursor > 0 && ( ncIdent( sig[ cursor - 1 ] ) || sig[ cursor - 1 ] == ':' ) )
+        while( cursor > 0 && ( namesplit::isIdentChar( sig[ cursor - 1 ] ) || sig[ cursor - 1 ] == ':' ) )
         {
             --cursor;
         }
@@ -368,7 +363,7 @@ inline ReturnTypeFact returnTypeFromSignature( const Symbol& s, std::string_view
         {
             token.remove_prefix( 1 );   // `::Type` — keep the qualified spelling but not a dangling lead
         }
-        if( token.empty() || !( ncAlpha( token.front() ) || token.front() == '_' ) )
+        if( token.empty() || !( strkern::isAsciiAlpha( token.front() ) || token.front() == '_' ) )
         {
             return fact;    // `>` of a template, `)` of a macro, nothing at all … — unknown
         }
@@ -400,7 +395,7 @@ inline bool prefixedWithBoundary( std::string_view name, std::string_view prefix
         return false;
     }
     const char boundary = name[ prefix.size() ];
-    return boundary == '_' || ncUpper( boundary ) || ncDigit( boundary );
+    return boundary == '_' || strkern::isAsciiUpper( boundary ) || strkern::isAsciiDigit( boundary );
 }
 
 inline bool predicatePrefixed( std::string_view name ) noexcept
@@ -554,9 +549,9 @@ struct NameShapeFacts
 // IThing or XAxis needs a dictionary, and the calibration pairs never needed it.
 inline std::size_t namingWordCount( std::string_view name, bool cFamily, const std::vector<std::string>& toks ) noexcept
 {
-    const bool constantMarker = name.size() >= 2 && name[0] == 'k' && ncUpper( name[1] );
+    const bool constantMarker = name.size() >= 2 && name[0] == 'k' && strkern::isAsciiUpper( name[1] );
     const bool scopeMarker    = cFamily && name.size() >= 3 && ( name[0] == 'g' || name[0] == 'm' || name[0] == 's' )
-                                && name[1] == '_' && ncAlpha( name[2] );
+                                && name[1] == '_' && strkern::isAsciiAlpha( name[2] );
     const bool markerPrefix   = ( constantMarker || scopeMarker ) && !toks.empty();
     return toks.size() - ( markerPrefix ? 1 : 0 );
 }
@@ -584,7 +579,7 @@ inline NameShapeFacts checkNameShapeCore( std::string_view name, Lang lang, cons
         bool allAlpha = !core.empty();
         for( const char c : core )
         {
-            allAlpha = allAlpha && ncAlpha( c );
+            allAlpha = allAlpha && strkern::isAsciiAlpha( c );
         }
         facts.shortName = allAlpha && core.size() <= 2;
     }
@@ -599,19 +594,19 @@ inline NameShapeFacts checkNameShapeCore( std::string_view name, Lang lang, cons
         bool sawAlnumBefore = false;
         for( std::size_t i = 0; i + 1 < name.size(); ++i )
         {
-            sawAlnumBefore = sawAlnumBefore || ncAlnum( name[i] );
+            sawAlnumBefore = sawAlnumBefore || strkern::isAsciiAlnum( name[i] );
             if( name[i] == '_' && name[ i + 1 ] == '_' && sawAlnumBefore )
             {
                 bool alnumAfter = false;
                 for( std::size_t j = i + 2; j < name.size(); ++j )
                 {
-                    alnumAfter = alnumAfter || ncAlnum( name[j] );
+                    alnumAfter = alnumAfter || strkern::isAsciiAlnum( name[j] );
                 }
                 internalDouble = internalDouble || alnumAfter;
             }
         }
         // the reserved-identifier forms are a C-family rule only (C/C++/ObjC reserve leading _Capital and __).
-        const bool reserved = cFamily && name.size() >= 2 && name[0] == '_' && ( name[1] == '_' || ncUpper( name[1] ) );
+        const bool reserved = cFamily && name.size() >= 2 && name[0] == '_' && ( name[1] == '_' || strkern::isAsciiUpper( name[1] ) );
         facts.underscoreIssue = ( internalDouble && !isPythonDunder( name ) ) || reserved;
         facts.reservedForm    = reserved;
     }
@@ -622,11 +617,11 @@ inline NameShapeFacts checkNameShapeCore( std::string_view name, Lang lang, cons
         bool sawTransition = false;
         for( std::size_t i = 0; i + 1 < name.size(); ++i )
         {
-            if( name[i] == '_' && i > 0 && ncAlnum( name[ i - 1 ] ) && ncAlnum( name[ i + 1 ] ) )
+            if( name[i] == '_' && i > 0 && strkern::isAsciiAlnum( name[ i - 1 ] ) && strkern::isAsciiAlnum( name[ i + 1 ] ) )
             {
                 sawSeparator = true;
             }
-            if( ncLower( name[i] ) && ncUpper( name[ i + 1 ] ) )
+            if( strkern::isAsciiLower( name[i] ) && strkern::isAsciiUpper( name[ i + 1 ] ) )
             {
                 sawTransition = true;
             }

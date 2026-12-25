@@ -897,8 +897,8 @@ inline bool saysNotImplemented( std::string_view s )
     }
     for( std::size_t at = s.find( "TODO" ); at != std::string_view::npos; at = s.find( "TODO", at + 1 ) )
     {
-        const bool leftOk  = at == 0 || !( strkern::isAsciiAlnum( s[at - 1] ) || s[at - 1] == '_' );
-        const bool rightOk = at + 4 >= s.size() || !( strkern::isAsciiAlnum( s[at + 4] ) || s[at + 4] == '_' );
+        const bool leftOk  = at == 0 || !namesplit::isIdentChar( s[at - 1] );
+        const bool rightOk = at + 4 >= s.size() || !namesplit::isIdentChar( s[at + 4] );
         if( leftOk && rightOk )
         {
             return true;

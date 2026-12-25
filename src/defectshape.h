@@ -214,16 +214,6 @@ namespace detail
 using rw::namesplit::isIdentChar;
 using rw::namesplit::isIdentStart;
 
-inline bool isDigit( char c ) noexcept
-{
-    return strkern::isAsciiDigit( c );
-}
-
-inline bool isSpace( char c ) noexcept
-{
-    return strkern::isAsciiSpace( c );
-}
-
 enum class TokKind : std::uint8_t
 {
     Ident,
@@ -414,7 +404,7 @@ inline std::vector<Tok> lexCpp( std::string_view s, CppPreproc* pp = nullptr )
             ++i;
             continue;
         }
-        if( isSpace( c ) )
+        if( strkern::isAsciiSpace( c ) )
         {
             ++i;
             continue;
@@ -504,7 +494,7 @@ inline std::vector<Tok> lexCpp( std::string_view s, CppPreproc* pp = nullptr )
             i = j;
             continue;
         }
-        if( isDigit( c ) || ( c == '.' && i + 1 < s.size() && isDigit( s[i + 1] ) ) )
+        if( strkern::isAsciiDigit( c ) || ( c == '.' && i + 1 < s.size() && strkern::isAsciiDigit( s[i + 1] ) ) )
         {
             std::size_t j = i + 1;
             while( j < s.size() && ( isIdentChar( s[j] ) || s[j] == '.' || s[j] == '\''
@@ -581,7 +571,7 @@ inline std::vector<Tok> lexPython( std::string_view s )
             ++i;
             continue;
         }
-        if( isSpace( c ) || c == '\\' )
+        if( strkern::isAsciiSpace( c ) || c == '\\' )
         {
             // a backslash-continued newline is skipped with its backslash: one logical line
             i += ( c == '\\' && s.substr( i + 1, 1 ) == "\n" ) ? 2 : ( c == '\\' && s.substr( i + 1, 2 ) == "\r\n" ) ? 3 : 1;
@@ -618,7 +608,7 @@ inline std::vector<Tok> lexPython( std::string_view s )
             i = j;
             continue;
         }
-        if( isDigit( c ) )
+        if( strkern::isAsciiDigit( c ) )
         {
             std::size_t j = i + 1;
             while( j < s.size() && ( isIdentChar( s[j] ) || s[j] == '.' ) )
@@ -752,10 +742,10 @@ struct FieldUse
 inline bool readArgId( std::string_view s, std::size_t& i, FieldUse& use, bool allowNames, bool pythonFieldName )
 {
     const std::size_t b = i;
-    if( i < s.size() && isDigit( s[i] ) )
+    if( i < s.size() && strkern::isAsciiDigit( s[i] ) )
     {
         std::uint32_t v = 0;
-        while( i < s.size() && isDigit( s[i] ) )
+        while( i < s.size() && strkern::isAsciiDigit( s[i] ) )
         {
             if( v > 100000 )
             {
@@ -973,7 +963,7 @@ inline WordCase wordCaseOf( std::string_view w ) noexcept
 {
     const bool upper = !w.empty() && strkern::isAsciiUpper( w[0] );
     const bool lower = !w.empty() && strkern::isAsciiLower( w[0] );
-    const auto fits  = [ & ]( char c ) { return isDigit( c ) || c == '_' || ( upper ? strkern::isAsciiUpper( c ) : strkern::isAsciiLower( c ) || c == '-' ); };
+    const auto fits  = [ & ]( char c ) { return strkern::isAsciiDigit( c ) || c == '_' || ( upper ? strkern::isAsciiUpper( c ) : strkern::isAsciiLower( c ) || c == '-' ); };
     return ( upper || lower ) && std::all_of( w.begin(), w.end(), fits ) ? ( upper ? WordCase::Upper : WordCase::Lower ) : WordCase::Other;
 }
 
@@ -1455,7 +1445,7 @@ inline std::vector<std::string> nameTokens( std::string_view w )
     for( std::size_t i = 0; i < w.size(); ++i )
     {
         const char c = w[i];
-        if( c == '_' || isDigit( c ) )
+        if( c == '_' || strkern::isAsciiDigit( c ) )
         {
             if( !cur.empty() )
             {
@@ -1906,7 +1896,7 @@ inline ShLine shSiteLine( std::string_view s, std::uint32_t pos )
     for( std::size_t i = 0; i < raw.size(); ++i )
     {
         const char c = raw[i];
-        if( quote == 0 && c == '#' && ( i == 0 || isSpace( raw[i - 1] ) ) )
+        if( quote == 0 && c == '#' && ( i == 0 || strkern::isAsciiSpace( raw[i - 1] ) ) )
         {
             const std::size_t nl = raw.find( '\n', i );
             if( nl == std::string_view::npos )
@@ -1943,7 +1933,7 @@ inline std::string collapseSpaces( std::string_view s )
     bool        space = false;
     for( char c : s )
     {
-        if( isSpace( c ) )
+        if( strkern::isAsciiSpace( c ) )
         {
             space = !out.empty();
             continue;

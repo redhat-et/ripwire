@@ -201,7 +201,7 @@ inline std::vector<std::string> listItems( std::string_view body )
 {
     std::vector<std::string> items;
     std::size_t              i = 0;
-    const auto               skipSpace = [ & ] { while( i < body.size() && isSpace( body[i] ) ) { ++i; } };
+    const auto               skipSpace = [ & ] { while( i < body.size() && strkern::isAsciiSpace( body[i] ) ) { ++i; } };
     while( true )
     {
         skipSpace();
@@ -268,7 +268,7 @@ inline std::size_t listEnd( std::string_view t, std::size_t from, bool paren ) n
     for( std::size_t i = from; i < bound; ++i )
     {
         const char c = t[i];
-        if( paren ? c == ')' : ( c == ';' || c == '\n' || ( c == '.' && ( i + 1 == t.size() || isSpace( t[i + 1] ) ) ) ) )
+        if( paren ? c == ')' : ( c == ';' || c == '\n' || ( c == '.' && ( i + 1 == t.size() || strkern::isAsciiSpace( t[i + 1] ) ) ) ) )
         {
             return i;
         }
@@ -435,7 +435,7 @@ inline std::string unwrapParagraphs( std::string_view s )
         const char n = at < out.size() ? out[at] : '\n';
         // a fence opens with three backticks or tildes; a line that starts with one backticked name continues the paragraph
         const bool fence = out.compare( at, 3, "```" ) == 0 || out.compare( at, 3, "~~~" ) == 0;
-        const bool block = isSpace( n ) || n == '#' || n == '*' || n == '-' || n == '|' || fence || n == '>' || strkern::isAsciiDigit( n );
+        const bool block = strkern::isAsciiSpace( n ) || n == '#' || n == '*' || n == '-' || n == '|' || fence || n == '>' || strkern::isAsciiDigit( n );
         if( !block )
         {
             out[i] = ' ';

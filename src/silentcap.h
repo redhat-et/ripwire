@@ -522,7 +522,7 @@ private:
                 {
                     continue;
                 }
-                if( !isDigit( ch ) )
+                if( !strkern::isAsciiDigit( ch ) )
                 {
                     break;
                 }

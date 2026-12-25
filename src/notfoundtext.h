@@ -18,6 +18,7 @@
 #include "search.h"           // grepCollect — the literal scan --grep runs
 #include "selectorrefuse.h"   // NotFoundText / NotFoundAnswer — the answer this fills
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -42,7 +43,7 @@ inline std::string_view notFoundTextTerm( std::string_view name ) noexcept
     }
     for( const char c : name )
     {
-        if( !( strkern::isAsciiAlnum( c ) || c == '_' || c == '$' ) )
+        if( !( namesplit::isIdentChar( c ) || c == '$' ) )
         {
             return {};
         }

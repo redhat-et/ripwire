@@ -11,6 +11,7 @@
 #include "filter.h"   // isToolOrVendoredPath — the shipped-not-authored path tier --lint's order sorts last (LT1)
 #include "infra/emit.h" // rw::emitTo — THE emitter: std::print where the library has <print>, std::format+fputs
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
                        // where it does not, chosen by feature test and DISCLOSED as emit= on --version. The
                        // pilot conversion used to spell the fallback here; the choice now lives in one header.
 #if !defined( RIPWIRE_MAIN_TU )
@@ -747,7 +748,7 @@ buildHeatAnnotations( std::string_view withProfile, const rw::IngestResult& ing,
             std::string attrName;
             for( const char c : colName )
             { // XML-safe attribute name: the TSV's own names are safe, but a hand-edited one must not break well-formedness
-                attrName += ( strkern::isAsciiAlnum( c ) || c == '_' ) ? c : '_';
+                attrName += namesplit::isIdentChar( c ) ? c : '_';
             }
             attrs += " heat_" + attrName + "=\"" + ex( colValue ) + "\"";
         }

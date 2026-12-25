@@ -77,6 +77,7 @@
 #include "infra/jsonesc.h"      // shSingleQuote
 #include "infra/Diagnostics.h"  // ASSUME / DISCLOSE
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 #include <algorithm>
 #include <cstdio>
@@ -223,7 +224,7 @@ inline void forEachIdentifier( std::string_view line, OnName onName )
 {
     for( std::size_t i = 0; i < line.size(); )
     {
-        if( !( strkern::isAsciiAlpha( line[i] ) || line[i] == '_' ) ) { ++i; continue; }
+        if( !namesplit::isIdentStart( line[i] ) ) { ++i; continue; }
         const std::size_t start = i;
         while( i < line.size() && identByte( (unsigned char)line[i] ) )
         {

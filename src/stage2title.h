@@ -18,6 +18,7 @@
 #include "infra/sortutil.h"
 #include "infra/shellword.h" // trimView: the C locale's ASCII whitespace, the reference's \s
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 #include <algorithm>
 #include <cmath>
@@ -46,10 +47,6 @@ inline std::string rankText( std::string_view task )
     }
     return text;
 }
-
-inline bool isUpperA( char c ) noexcept { return strkern::isAsciiUpper( c ); }
-inline bool isLowerA( char c ) noexcept { return strkern::isAsciiLower( c ); }
-inline bool isDigitA( char c ) noexcept { return strkern::isAsciiDigit( c ); }
 
 // `<!-- … -->` (the earliest close after each open; an open with no close stays) replaced by one space.
 inline std::string dropComments( std::string_view text )
@@ -119,26 +116,26 @@ inline std::size_t caseRunEnd( std::string_view p, std::size_t k ) noexcept
         }
         return e;
     };
-    if( isLowerA( p[k] ) )
+    if( strkern::isAsciiLower( p[k] ) )
     {
-        return runOf( k, isLowerA );
+        return runOf( k, strkern::isAsciiLower );
     }
-    if( !isUpperA( p[k] ) )
+    if( !strkern::isAsciiUpper( p[k] ) )
     {
-        return runOf( k, isDigitA );
+        return runOf( k, strkern::isAsciiDigit );
     }
-    const std::size_t e = runOf( k, isUpperA );
-    if( e == p.size() || !isLowerA( p[e] ) )
+    const std::size_t e = runOf( k, strkern::isAsciiUpper );
+    if( e == p.size() || !strkern::isAsciiLower( p[e] ) )
     {
         return e;
     }
-    return e - k >= 2 ? e - 1 : runOf( e, isLowerA );
+    return e - k >= 2 ? e - 1 : runOf( e, strkern::isAsciiLower );
 }
 
 // The words of `s` (banner: "words"), appended to `out`, good ones only.
 inline void appendWords( std::string_view s, std::vector<std::string>& out )
 {
-    const auto isWordChar = []( char c ) { return isUpperA( c ) || isLowerA( c ) || isDigitA( c ) || c == '_'; };
+    const auto isWordChar = []( char c ) { return namesplit::isIdentChar( c ); };
     const auto keep       = [&out]( std::string_view p, std::size_t a, std::size_t b )
     {
         if( b - a < 2 )
@@ -146,7 +143,7 @@ inline void appendWords( std::string_view s, std::vector<std::string>& out )
             return;
         }
         std::string w( p.substr( a, b - a ) );
-        if( std::ranges::all_of( w, isDigitA ) )
+        if( std::ranges::all_of( w, []( char c ) { return strkern::isAsciiDigit( c ); } ) )
         {
             return;
         }

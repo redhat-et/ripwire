@@ -49,6 +49,7 @@
 #include "foranswerfirst.h"   // topLevelBlocks / rootBody — the one CDATA-safe scanner of a --for answer's blocks
 #include "forrowsform.h"      // rowLinesOn — the switch: --rows= over RIPWIRE_NO_ROWLINES (cli.h reads the same header)
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 namespace rw::rowlines
 {
@@ -86,7 +87,7 @@ struct OpenTag
     std::size_t       size        = 0;   // bytes of the tag, through its '>'
 };
 
-[[nodiscard]] constexpr bool isNameStart( char c ) noexcept { return strkern::isAsciiAlpha( c ) || c == '_'; }
+[[nodiscard]] constexpr bool isNameStart( char c ) noexcept { return namesplit::isIdentStart( c ); }
 [[nodiscard]] constexpr bool isNameChar( char c ) noexcept { return isNameStart( c ) || strkern::isAsciiDigit( c ) || c == '.' || c == ':' || c == '-'; }
 [[nodiscard]] constexpr bool isSpaceByte( char c ) noexcept { return c == ' ' || ( c >= '\t' && c <= '\r' ); }   // the six ASCII whitespace bytes
 
