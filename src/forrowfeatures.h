@@ -32,6 +32,7 @@
 #include <deque>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -59,13 +60,14 @@ enum class RowStage : std::uint8_t
     CoChange,
     DocMention,
     FilePrior,
+    WorktreePrior,
     Count
 };
 inline constexpr std::array<std::string_view, std::size_t( RowStage::Count )> kRowStageColumns = {
-    "d_anchor", "d_mention", "d_file_subject", "d_path_upstream", "d_graph_pull", "d_siblift", "d_pool", "d_expand", "d_cochange", "d_doc_mention", "d_file_prior" };
+    "d_anchor", "d_mention", "d_file_subject", "d_path_upstream", "d_graph_pull", "d_siblift", "d_pool", "d_expand", "d_cochange", "d_doc_mention", "d_file_prior", "d_worktree_prior" };
 // The source label a lift adds to a row it moved (the RIPWIRE_NO_<NAME> switch that turns it off, where one does).
 inline constexpr std::array<std::string_view, std::size_t( RowStage::Count )> kRowStageSources = {
-    "ANCHOR", "MENTION", "MENTION_FILE", "PATH_UPSTREAM", "GRAPH_PULL", "SIBLIFT", "POOL", "EXPAND", "COCHANGE", "DOC_MENTION", "FILE_PRIOR" };
+    "ANCHOR", "MENTION", "MENTION_FILE", "PATH_UPSTREAM", "GRAPH_PULL", "SIBLIFT", "POOL", "EXPAND", "COCHANGE", "DOC_MENTION", "FILE_PRIOR", "WORKTREE_PRIOR" };
 
 inline constexpr std::array<std::string_view, 15> kRowFeatureLeadColumns = { "task", "node", "name", "scope", "file", "line", "kind", "printed", "ans_pos",
                                                                              "ans_tag", "section", "d_pos", "r", "lens_rank", "cand" };
@@ -715,20 +717,39 @@ inline std::string headerText()
     return std::format( "# {} columns={}\n{}\n", kRowFeaturesSchema, n, cols );
 }
 
-// Append `text` to `path` (the two header lines first when the file is new or empty); false when any step failed.
+// Verify that an existing non-empty side file starts with the current header; empty/absent files are compatible.
+inline bool existingHeaderMatches( const std::string& path, std::string_view expectedHeader, bool& isEmpty )
+{
+    isEmpty = true;
+    std::error_code ec;
+    const auto      st = std::filesystem::status( path, ec );
+    if( !ec && std::filesystem::exists( st ) && !std::filesystem::is_regular_file( st ) ) { return false; }
+    std::ifstream in( path, std::ios::binary );
+    if( !in ) { return true; }
+    std::string prefix;
+    prefix.reserve( expectedHeader.size() );
+    for( int ch = in.get(); prefix.size() < expectedHeader.size() && ch != std::char_traits<char>::eof(); ch = in.get() ) { prefix.push_back( static_cast<char>( ch ) ); }
+    if( in.bad() ) { return false; }
+    if( prefix.empty() ) { return true; }
+    isEmpty = false;
+    return VALIDATE( prefix == expectedHeader, "RIPWIRE_ROW_FEATURES: existing file header differs from current schema/columns" );
+}
+
+// Append `text` to `path` (the two header lines first when the file is new or empty); false when any step failed or the header is incompatible.
 inline bool appendFile( const std::string& path, const std::string& text )
 {
-    OwnedFile out = openOwnedFile( path.c_str(), "ab" );
-    if( !out )
-    {
-        return false;
-    }
-    std::FILE* f = out.file;
-    const bool fresh = std::fseek( f, 0, SEEK_END ) == 0 && std::ftell( f ) == 0;
-    const std::string head = fresh ? headerText() : std::string();
-    const bool wrote = std::fwrite( head.data(), 1, head.size(), f ) == head.size() && std::fwrite( text.data(), 1, text.size(), f ) == text.size();
-    const bool flushed = std::fflush( f ) == 0 && std::ferror( f ) == 0;
-    return out.close() && wrote && flushed;
+    const std::string expected = headerText();
+    bool              isEmpty  = true;
+    if( !existingHeaderMatches( path, expected, isEmpty ) ) { return false; }
+    std::error_code ec;
+    const auto      sz    = std::filesystem::file_size( path, ec );
+    const bool      fresh = isEmpty && ( ec || sz == 0 );
+    std::ofstream   out( path, std::ios::binary | std::ios::app );
+    if( !out ) { return false; }
+    if( fresh ) { out << expected; }
+    out << text;
+    out.flush();
+    return bool( out );
 }
 } // namespace rowfeat_detail
 

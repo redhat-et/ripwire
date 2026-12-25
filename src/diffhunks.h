@@ -89,12 +89,15 @@ inline bool parseHunkHeaderLine( const char* buf, DiffHunk& out )
 // and 5 under diff.interHunkContext=3 print as one hunk -2,4 +2,4), so the unchanged lines between two edits read as edited. It
 // sits before --no-ext-diff so the per-path substring qchurnmemocheck pins stays contiguous.
 // `baseRev`: the commit the working tree is diffed against — HEAD, or a resolved sha (#1064: --quality-delta=A.., quoted).
-inline std::string gitDiffHunksCmd( const std::string& root, const std::string& quotedPathspec, std::string_view baseRev = "HEAD" )
+// Only the single-patch reader can pin paths independently of a separate name or numstat pass.
+inline std::string gitDiffHunksCmd( const std::string& root, const std::string& quotedPathspec, std::string_view baseRev = "HEAD", bool repositoryRelative = false )
 {
     return gitCmd( " -c core.quotepath=false -c diff.algorithm=myers -C " ) + shSingleQuote( root )
          + " diff --inter-hunk-context=0 --no-ext-diff --no-textconv --ignore-submodules=dirty --unified=0 --no-color"
          + ( quotedPathspec.empty() ? " --src-prefix=a/ --dst-prefix=b/" : "" )   // whole-tree only: the per-path form is pinned byte-for-byte by qchurnmemocheck
-         + " " + ( baseRev == "HEAD" ? std::string( "HEAD" ) : shSingleQuote( std::string( baseRev ) ) ) + quotedPathspec + " 2>/dev/null";
+         + ( repositoryRelative ? " --no-relative --no-renames" : "" )
+         + " " + ( baseRev == "HEAD" ? std::string( "HEAD" ) : shSingleQuote( std::string( baseRev ) ) )
+         + ( repositoryRelative && quotedPathspec.empty() ? " -- ." : quotedPathspec ) + " 2>/dev/null";
 }
 
 // One C escape of git's quoted spelling, the byte after the backslash: \a \b \t \n \v \f \r decode to their control byte; any other
