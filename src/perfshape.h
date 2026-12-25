@@ -183,9 +183,8 @@ inline std::size_t leadInStart( std::string_view src, std::size_t sigStart ) noe
         std::size_t       prevStart = prevEnd == 0 ? std::string_view::npos : src.rfind( '\n', prevEnd - 1 );
         prevStart = prevStart == std::string_view::npos ? 0 : prevStart + 1;
         const std::string_view line = src.substr( prevStart, prevEnd - prevStart );
-        const std::size_t      text = line.find_first_not_of( " \t\r" );
-        const std::size_t      last = line.find_last_not_of( " \t\r" );
-        if( text == std::string_view::npos || !isLeadInLine( line.substr( text, last - text + 1 ) ) )
+        const std::string_view text = strkern::kTrimBlankCr.trim( line );
+        if( text.empty() || !isLeadInLine( text ) )
         {
             break;
         }
@@ -209,7 +208,7 @@ inline bool pythonBodyWarnsDeprecated( std::string_view src, std::size_t bodySta
     }
     const std::size_t prevNewline = bodyStart == 0 ? std::string_view::npos : src.rfind( '\n', bodyStart - 1 );
     const std::size_t ownLine     = prevNewline == std::string_view::npos ? 0 : prevNewline + 1;
-    const bool        ownLineIsBody = src.substr( ownLine, bodyStart - ownLine ).find_first_not_of( " \t" ) == std::string_view::npos;
+    const bool        ownLineIsBody = strkern::kTrimBlank.firstNot( src.substr( ownLine, bodyStart - ownLine ) ) == std::string_view::npos;
     std::size_t lineStart = ownLine;
     if( !ownLineIsBody )
     {
@@ -236,7 +235,7 @@ inline bool pythonBodyWarnsDeprecated( std::string_view src, std::size_t bodySta
         const std::size_t      newline = src.find( '\n', lineStart );
         const std::size_t      lineEnd = ( newline == std::string_view::npos || newline > defEnd ) ? defEnd : newline;
         const std::string_view line    = src.substr( lineStart, lineEnd - lineStart );
-        const std::size_t      indent  = line.find_first_not_of( " \t\r" );
+        const std::size_t      indent  = strkern::kTrimBlankCr.firstNot( line );
         const bool wasInTriple = inTriple;
         const std::size_t triples = tripleCount( line );
         inTriple = ( triples % 2 == 1 ) ? !inTriple : inTriple;
@@ -336,7 +335,7 @@ inline bool fileImportsName( std::string_view src, std::string_view root )
         const std::size_t lineStart   = prevNewline == std::string_view::npos ? 0 : prevNewline + 1;
         const std::size_t newline     = src.find( '\n', at );
         const std::string_view whole  = src.substr( lineStart, ( newline == std::string_view::npos ? src.size() : newline ) - lineStart );
-        const std::size_t text        = whole.find_first_not_of( " \t" );
+        const std::size_t text        = strkern::kTrimBlank.firstNot( whole );
         const std::string_view line   = text == std::string_view::npos ? std::string_view() : whole.substr( text );
         const bool importWord = line.starts_with( "import " ) || line.starts_with( "from " ) || line.starts_with( "use " )
                              || line.find( "require(" ) != std::string_view::npos || line.find( " import " ) != std::string_view::npos;

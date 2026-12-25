@@ -211,7 +211,7 @@ inline constexpr std::string_view kSpaceBytes = " \t\n\r\f\v";
 }
 [[nodiscard]] inline std::string_view trimSpaces( std::string_view s ) noexcept { return trimChars( s, kSpaceBytes ); }
 // The end of the whitespace run starting at `i`.
-[[nodiscard]] inline std::size_t skipSpaces( std::string_view s, std::size_t i ) noexcept { return std::min( s.find_first_not_of( kSpaceBytes, i ), s.size() ); }
+[[nodiscard]] inline std::size_t skipSpaces( std::string_view s, std::size_t i ) noexcept { return std::min( strkern::kTrimSpace.firstNot( s, i ), s.size() ); }
 
 // ── identifier paths ──
 // SEG = [A-Za-z_$][\w$]* at `i`: its end, or npos.

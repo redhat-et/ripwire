@@ -423,7 +423,7 @@ namespace mcpdetail
         // The span a caller hands us includes its own brackets. Enter the container first, or every element
         // sits at depth 1 and the scan finds no top-level comma at all (measured: a mixed array read as zero
         // elements, i.e. the check silently never fired).
-        std::size_t first = arr.find_first_not_of( " \t\n\r" );
+        std::size_t first = strkern::kTrimLine.firstNot( arr );
         std::size_t begin = ( first != std::string::npos && arr[ first ] == '[' ) ? first + 1 : 0;
         int         depth = 0;
         std::size_t start = std::string::npos;

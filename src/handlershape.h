@@ -1696,7 +1696,7 @@ inline bool isDebugPrintLine( TSNode n, std::string_view src, Lang lang )
     }
     const std::size_t nl        = at == 0 ? std::string_view::npos : src.rfind( '\n', at - 1 );
     const std::size_t lineStart = nl == std::string_view::npos ? 0 : nl + 1;
-    if( src.substr( lineStart, at - lineStart ).find_first_not_of( " \t" ) != std::string_view::npos )
+    if( strkern::kTrimBlank.firstNot( src.substr( lineStart, at - lineStart ) ) != std::string_view::npos )
     {
         return false;   // the line's first non-blank byte is no node start here: it continues a string or comment
     }

@@ -1182,7 +1182,7 @@ inline bool headTemplateAt( std::string_view t, std::size_t at, std::size_t len 
     {
         return false;
     }
-    e = t.find_first_not_of( " \t", e + 1 );
+    e = strkern::kTrimBlank.firstNot( t, e + 1 );
     return e != std::string_view::npos && t[e] == '+';
 }
 // the leaf's tail segment `seg` at `at` closes a template: `… + "seg"`, `{x}seg"`, `${x}seg``
@@ -1201,7 +1201,7 @@ inline bool tailTemplateAt( std::string_view t, std::size_t at, std::size_t len 
     {
         return false;
     }
-    const std::size_t b = t.find_last_not_of( " \t", at - 2 );
+    const std::size_t b = strkern::kTrimBlank.lastNot( t, at - 2 );
     return b != std::string_view::npos && t[b] == '+';
 }
 // the leaf's word-boundary cuts (`do_|thing`, `on|Click|Ts`), both sides at least `minSide` bytes

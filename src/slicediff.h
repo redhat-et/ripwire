@@ -41,6 +41,7 @@
 #include "gitstamp.h"       // gitstamp::shallowRefHint — the no-baseline refusal's shallow-clone suffix (0.6.7)
 #include "redact.h"         // redactInPlace — the body-emission seam every CDATA payload passes through
 #include "sarif.h"          // rootPrefixOf / rootRelativeUri — the root-relative path identity
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <algorithm>
 #include <cstdint>
@@ -545,9 +546,7 @@ inline void appendRowText( std::string& out, const std::string& src, std::uint32
         end = src.size();
     }
     std::string text( src, start, end - start );
-    const std::size_t first = text.find_first_not_of( " \t\r" );
-    const std::size_t last  = text.find_last_not_of( " \t\r" );
-    text = ( first == std::string::npos ) ? std::string() : text.substr( first, last - first + 1 );
+    text = std::string( strkern::kTrimBlankCr.trim( text ) );
     redactInPlace( text, redact );
     out += "><![CDATA[";
     std::string safe;

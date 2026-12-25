@@ -1335,7 +1335,7 @@ inline std::string mcpValueRefusal( const McpValueArgs& v )
     }
     // LIKELY TO CHANGE TOO: on situational_awareness / edit_check `task` is optional, so present-but-blank must refuse rather than read as
     // absent (the answer would silently drop the list the caller asked for), as `given` does above.
-    if( v.taskOptional && v.task.find_first_not_of( " \t\r\n" ) == std::string_view::npos )
+    if( v.taskOptional && strkern::kTrimLine.firstNot( v.task ) == std::string_view::npos )
     {
         return mcprefuse::badValueRefusal( "task", v.task );
     }
@@ -3407,7 +3407,7 @@ inline int runMcp( const McpStdioConfig& config )
             emitMcpStdioLineOverflowRefusal();
             continue;
         }
-        if( line.find_first_not_of( " \t\r\n" ) == std::string::npos )
+        if( strkern::kTrimLine.firstNot( line ) == std::string::npos )
         {
             continue;
         }

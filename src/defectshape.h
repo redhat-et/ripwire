@@ -6743,7 +6743,7 @@ inline std::vector<std::string> forWords( std::string_view src, const sh::Node& 
     std::string_view rest = head.substr( in + 4 );
     while( !rest.empty() )
     {
-        const std::size_t b = rest.find_first_not_of( " \t" );
+        const std::size_t b = strkern::kTrimBlank.firstNot( rest );
         if( b == std::string_view::npos )
         {
             break;

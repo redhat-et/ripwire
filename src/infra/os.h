@@ -903,7 +903,7 @@ struct procfs
     static long long field_after( std::string_view text, std::string_view key )
     {
         const std::size_t at = text.find( key );
-        const std::size_t to = at == std::string_view::npos ? at : text.find_first_not_of( " \t", at + key.size() );
+        const std::size_t to = at == std::string_view::npos ? at : strkern::kTrimBlank.firstNot( text, at + key.size() );
         return to == std::string_view::npos ? -1 : leading_int( text.substr( to ) );
     }
     // this process's own cgroup v2 leaf as a /sys/fs/cgroup directory ending in '/', or "" when /proc/self/cgroup has no

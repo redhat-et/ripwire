@@ -4,6 +4,7 @@
 #include "infra/sortutil.h"   // sortUnique
 #include "infra/os.h"   // rw::os::realpath / getcwd / lstat — plan-directory confinement and the symlink-target refusal
 #include "nextverb.h"   // E4: nextFlag — the shell-safe spelling of the rollback message's one next:
+#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <memory>
 
@@ -151,14 +152,14 @@ inline bool objectOnlyArray( const std::string& array, const std::vector<std::st
 {
     if( array.size() < 2 || array.front() != '[' || array.back() != ']' ) { return false; }
     std::size_t at = 1;
-    at = array.find_first_not_of( " \t\r\n", at );
+    at = strkern::kTrimLine.firstNot( array, at );
     for( std::size_t objectIndex = 0; objectIndex < objects.size(); ++objectIndex )
     {
         if( objectIndex != 0 && ( at >= array.size() || array[at++] != ',' ) ) { return false; }
-        at = array.find_first_not_of( " \t\r\n", at );
+        at = strkern::kTrimLine.firstNot( array, at );
         const std::string& object = objects[objectIndex];
         if( at == std::string::npos || array.compare( at, object.size(), object ) != 0 ) { return false; }
-        at = array.find_first_not_of( " \t\r\n", at + object.size() );
+        at = strkern::kTrimLine.firstNot( array, at + object.size() );
     }
     return at == array.size() - 1;
 }

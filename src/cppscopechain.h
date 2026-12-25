@@ -124,7 +124,7 @@ inline std::size_t editCheckSkipGenerics( std::string_view text, std::size_t i )
         depth += ( text[i] == open ) ? 1 : ( text[i] == close && !arrow ) ? -1 : 0;
         if( depth == 0 )
         {
-            return text.find_first_not_of( " \t\r\n", i + 1 );
+            return strkern::kTrimLine.firstNot( text, i + 1 );
         }
     }
     return std::string_view::npos;
@@ -137,7 +137,7 @@ inline std::pair<std::size_t, std::size_t> editCheckParamOpen( std::string_view 
 {
     for( std::size_t at = name.empty() ? std::string_view::npos : text.find( name ); at != std::string_view::npos; at = text.find( name, at + 1 ) )
     {
-        const std::size_t blank = text.find_first_not_of( " \t\r\n", at + name.size() );
+        const std::size_t blank = strkern::kTrimLine.firstNot( text, at + name.size() );
         const std::size_t after = skipGenerics ? editCheckSkipGenerics( text, blank ) : blank;
         if( ( at == 0 || !namesplit::isIdentChar( text[ at - 1 ] ) ) && after != std::string_view::npos && text[after] == '(' )
         {
@@ -164,17 +164,17 @@ inline bool editCheckLineStartsAt( std::string_view text, std::size_t i ) noexce
 {
     const std::size_t lineStart = ( i == 0 ) ? std::string_view::npos : text.rfind( '\n', i - 1 );
     const std::size_t from      = ( lineStart == std::string_view::npos ) ? 0 : lineStart + 1;
-    return text.substr( from, i - from ).find_first_not_of( " \t" ) == std::string_view::npos;
+    return strkern::kTrimBlank.firstNot( text.substr( from, i - from ) ) == std::string_view::npos;
 }
 
 // does the identifier [i, end) stand alone on its line (an argument list after it allowed)?
 inline bool editCheckAloneOnLine( std::string_view text, std::size_t i, std::size_t end ) noexcept
 {
-    std::size_t after = text.find_first_not_of( " \t", end );
+    std::size_t after = strkern::kTrimBlank.firstNot( text, end );
     if( after != std::string_view::npos && text[ after ] == '(' )
     {
         const std::size_t close = text.find( ')', after );
-        after = ( close == std::string_view::npos ) ? close : text.find_first_not_of( " \t", close + 1 );
+        after = ( close == std::string_view::npos ) ? close : strkern::kTrimBlank.firstNot( text, close + 1 );
     }
     const bool lineEnds = after == std::string_view::npos || text[ after ] == '\n' || text[ after ] == '\r' || text[ after ] == ';';
     return lineEnds && editCheckLineStartsAt( text, i );
@@ -184,7 +184,7 @@ inline bool editCheckAloneOnLine( std::string_view text, std::size_t i, std::siz
 inline std::string_view editCheckScopeDefine( std::string_view line ) noexcept
 {
     const std::size_t def  = line.find( "define" );
-    const std::size_t name = ( def == std::string_view::npos ) ? def : line.find_first_not_of( " \t", def + 6 );
+    const std::size_t name = ( def == std::string_view::npos ) ? def : strkern::kTrimBlank.firstNot( line, def + 6 );
     std::size_t       end  = name;
     while( end != std::string_view::npos && end < line.size() && namesplit::isIdentChar( line[ end ] ) )
     {
@@ -406,7 +406,7 @@ private:
     // past the balanced parenthesised group that starts at the first non-blank byte from `i` (none: `i` itself)
     std::size_t skipParenGroup( std::size_t i ) const
     {
-        const std::size_t open = text.find_first_not_of( " \t\r\n", i );
+        const std::size_t open = strkern::kTrimLine.firstNot( text, i );
         if( open == std::string_view::npos || text[open] != '(' )
         {
             return i;
@@ -560,7 +560,7 @@ struct EditCheckWrittenQualifier
 inline std::optional<EditCheckWrittenQualifier> editCheckWrittenQualifier( std::string_view text, std::size_t nameAt )
 {
     // the last non-blank byte strictly before `limit`, or npos
-    const auto before = [ & ]( std::size_t limit ) { return limit == 0 ? std::string_view::npos : text.find_last_not_of( " \t\r\n", limit - 1 ); };
+    const auto before = [ & ]( std::size_t limit ) { return limit == 0 ? std::string_view::npos : strkern::kTrimLine.lastNot( text, limit - 1 ); };
     EditCheckWrittenQualifier q{};
     for( std::size_t at = nameAt;; )
     {
@@ -703,7 +703,7 @@ inline std::size_t editCheckDefaultTemplateClose( std::string_view text, std::si
         }
         if( angle == 0 )
         {
-            const std::size_t next = text.find_first_not_of( " \t\r\n", i + 1 );
+            const std::size_t next = strkern::kTrimLine.firstNot( text, i + 1 );
             const bool continues   = next == std::string_view::npos || std::string_view( "{(:,)>" ).find( text[ next ] ) != std::string_view::npos;
             return paren == 0 && continues ? i : std::string_view::npos;
         }

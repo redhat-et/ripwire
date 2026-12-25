@@ -1324,13 +1324,13 @@ inline bool localExportClause( Sources& src, std::uint32_t f, std::uint32_t byte
     {
         return false;
     }
-    const std::size_t open  = t->find_first_not_of( " \t\r\n", byte + 6 );
+    const std::size_t open  = strkern::kTrimLine.firstNot( *t, byte + 6 );
     const std::size_t close = open == std::string::npos || ( *t )[ open ] != '{' ? std::string::npos : t->find( '}', open );
     if( close == std::string::npos )
     {
         return false;
     }
-    const std::size_t next = t->find_first_not_of( " \t\r\n", close + 1 );
+    const std::size_t next = strkern::kTrimLine.firstNot( *t, close + 1 );
     return next == std::string::npos || !std::string_view( *t ).substr( next ).starts_with( "from" )
         || ( next + 4 < t->size() && namesplit::isIdentChar( ( *t )[ next + 4 ] ) );
 }
@@ -2132,7 +2132,7 @@ inline std::string_view declShape( std::string_view line, std::string_view k )
     {
         return ( at == 0 || !namesplit::isIdentChar( line[ at - 1 ] ) ) && ( at + n >= line.size() || !namesplit::isIdentChar( line[ at + n ] ) );
     };
-    const auto skipBlank = [ & ]( std::size_t at ) { return std::min( line.find_first_not_of( " \t", at ), line.size() ); };
+    const auto skipBlank = [ & ]( std::size_t at ) { return std::min( strkern::kTrimBlank.firstNot( line, at ), line.size() ); };
     const std::size_t lead = skipBlank( 0 );
     // a comment line is never a declaration: `//`, `/*`, a block-comment continuation `*`, `--` (SQL/Lua/Haskell) and `#` other than a
     // preprocessor `#define` (a Python/shell/Ruby comment)
@@ -2612,7 +2612,7 @@ inline void appendShortKeyLineRows( std::string& out, const IngestResult& ing, c
         {
             out.append( " in=\"" ).append( escapeXml( decl[ i ].in, esc ) ).append( "\"" );
         }
-        std::string text( h.text.substr( std::min( h.text.find_first_not_of( " \t" ), h.text.size() ) ) );
+        std::string text( h.text.substr( strkern::kTrimBlank.skip( h.text ) ) );
         redactInPlace( text, redact );
         truncateUtf8WithEllipsis( text, kShortKeyLineBytes );
         out.append( "><![CDATA[" );

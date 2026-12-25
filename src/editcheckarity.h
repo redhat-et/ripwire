@@ -238,7 +238,7 @@ inline bool goMethod( std::string_view text, std::size_t nameAt, std::size_t& re
     {
         return false;
     }
-    recvOpen = text.find_first_not_of( " \t\r\n", fn + 4 );
+    recvOpen = strkern::kTrimLine.firstNot( text, fn + 4 );
     return recvOpen != std::string_view::npos && recvOpen < nameAt && text[ recvOpen ] == '(';
 }
 
@@ -272,7 +272,7 @@ inline bool packDeclaratorGroup( std::string_view e, std::size_t open ) noexcept
         }
         const std::size_t      end   = nameEnd( word );
         const std::string_view name  = e.substr( word, end - word );
-        const bool             scope = name.size() > 2 && name.ends_with( "::" ) && e.substr( std::min( e.find_first_not_of( " \t\r\n", end ), e.size() ), 1 ) == "*";
+        const bool             scope = name.size() > 2 && name.ends_with( "::" ) && e.substr( std::min( strkern::kTrimLine.firstNot( e, end ), e.size() ), 1 ) == "*";
         if( !( scope || name == "const" || name == "volatile" ) )
         {
             return false;   // a type, a name or the list's end: no pack declarator

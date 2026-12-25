@@ -136,7 +136,7 @@ inline int jsonDepthStep( char c ) noexcept
 // The string value that follows the colon at text[colon] ("" for any other value).
 inline std::string_view jsonStringValueAfter( std::string_view text, std::size_t colon ) noexcept
 {
-    const std::size_t v = text.find_first_not_of( " \t\r", colon + 1 );
+    const std::size_t v = strkern::kTrimBlankCr.firstNot( text, colon + 1 );
     const std::size_t ve = v != std::string_view::npos && text[v] == '"' ? jsonStringEnd( text, v ) : std::string_view::npos;
     return ve != std::string_view::npos ? text.substr( v + 1, ve - v - 1 ) : std::string_view();
 }
@@ -174,7 +174,7 @@ inline void forEachJsonKey( std::string_view text, OnKey&& onKey )
         {
             return;
         }
-        const std::size_t colon = text.find_first_not_of( " \t\r", end + 1 );
+        const std::size_t colon = strkern::kTrimBlankCr.firstNot( text, end + 1 );
         if( colon == std::string_view::npos || text[colon] != ':' )
         {
             i = end; // a value or an array element, not a key
@@ -579,7 +579,7 @@ inline std::vector<std::string_view> cmakeCallWords( const CMakeCall& call )
     std::vector<std::string_view> words;
     for( std::size_t at = 0; at < end; )
     {
-        const std::size_t b = call.args.find_first_not_of( " \t\r", at );
+        const std::size_t b = strkern::kTrimBlankCr.firstNot( call.args, at );
         const std::size_t e = std::min( { call.args.find_first_of( " \t\r)", b ), call.args.size() } );
         if( b == std::string::npos || b >= e )
         {

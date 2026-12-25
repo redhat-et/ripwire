@@ -173,9 +173,7 @@ inline bool inPrivateSection( std::string_view src, std::size_t from, std::size_
         std::string_view  line = src.substr( ls, le - ls );
         ls = le + 1;
         line = line.substr( 0, std::min( line.find( '#' ), line.size() ) );
-        const std::size_t b = line.find_first_not_of( " \t\r" );   // the set `e` uses: a blank CRLF line ("\r") takes the empty branch, never npos - 0 + 1
-        const std::size_t e = line.find_last_not_of( " \t\r" );
-        line = b == std::string_view::npos ? std::string_view() : line.substr( b, e - b + 1 );
+        line = strkern::kTrimBlankCr.trim( line );   // one set at both ends: a blank CRLF line ("\r") trims to empty
         closed = std::ranges::contains( row.privateSections, line ) || ( closed && !std::ranges::contains( row.publicSections, line ) );
     }
     return closed;
@@ -245,7 +243,7 @@ inline std::optional<std::vector<std::string_view>> literalNameList( std::string
     {
         return std::nullopt;
     }
-    std::size_t p = src.find_first_not_of( " \t", eq + 1 );
+    std::size_t p = strkern::kTrimBlank.firstNot( src, eq + 1 );
     if( p == std::string_view::npos || ( src[p] != '[' && src[p] != '(' ) )
     {
         return std::nullopt;
@@ -257,7 +255,7 @@ inline std::optional<std::vector<std::string_view>> literalNameList( std::string
         const char c = src[p];
         if( c == close )
         {
-            const std::size_t after = src.find_first_not_of( " \t\r", p + 1 );
+            const std::size_t after = strkern::kTrimBlankCr.firstNot( src, p + 1 );
             if( after != std::string_view::npos && src[after] != '\n' && src[after] != '#' )
             {
                 return std::nullopt;   // `[ … ] + other`: not one literal
@@ -323,17 +321,14 @@ inline bool cargoHasLib( std::string_view toml ) noexcept
         const std::size_t le = std::min( toml.find( '\n', ls ), toml.size() );
         std::string_view  t  = toml.substr( ls, le - ls );
         ls = le + 1;
-        const std::size_t b = t.find_first_not_of( " \t" );
-        t = b == std::string_view::npos ? std::string_view() : t.substr( b );
+        t = strkern::kTrimBlank.trimLeft( t );
         if( !t.starts_with( '[' ) || t.starts_with( "[[" ) )
         {
             continue;
         }
         const std::size_t close = t.find( ']' );
         t = t.substr( 1, close == std::string_view::npos ? std::string_view::npos : close - 1 );
-        const std::size_t first = t.find_first_not_of( " \t" );
-        const std::size_t last  = t.find_last_not_of( " \t" );
-        if( first != std::string_view::npos && t.substr( first, last - first + 1 ) == "lib" )
+        if( strkern::kTrimBlank.trim( t ) == "lib" )
         {
             return true;
         }

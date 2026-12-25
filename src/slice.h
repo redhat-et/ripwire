@@ -3292,9 +3292,7 @@ inline void sliceEmitBody( std::string& out, const SliceScan& scan, std::string_
             const auto [ lineStart, lineEnd ] = lineSpanOf( line );
             std::string text( src, lineStart, lineEnd - lineStart );
             // trim — the row's l= carries the position; leading indentation is dead bytes (G4)
-            const std::size_t first = text.find_first_not_of( " \t\r" );
-            const std::size_t last  = text.find_last_not_of( " \t\r" );
-            text = ( first == std::string::npos ) ? std::string() : text.substr( first, last - first + 1 );
+            text = std::string( strkern::kTrimBlankCr.trim( text ) );
             redactInPlace( text, redact );                      // a body-emission seam — same rule as packOutline
             out += "><![CDATA[";
             std::string safe;

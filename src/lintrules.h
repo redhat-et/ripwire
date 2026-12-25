@@ -1258,7 +1258,7 @@ inline bool errorMaskBlockIsCommentOnly( std::string_view collapsed ) noexcept
     {
         return false;   // content that is not a comment at all
     }
-    return mid.substr( 0, first ).find_first_not_of( " \t" ) == std::string_view::npos;
+    return strkern::kTrimBlank.firstNot( mid.substr( 0, first ) ) == std::string_view::npos;
 }
 
 // ── the EXACT answer, over the block's UNFLATTENED bytes (CodeRabbit #127 / 3985249701) ─────────────

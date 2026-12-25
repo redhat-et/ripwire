@@ -393,7 +393,7 @@ struct EdgeSet
     std::size_t       i    = 0;
     while( i < rest.size() )
     {
-        const std::size_t b = rest.find_first_not_of( " \t\n\r", i );
+        const std::size_t b = strkern::kTrimLine.firstNot( rest, i );
         if( b == std::string::npos ) { break; }
         const std::size_t e    = std::min( rest.find_first_of( " \t\n\r", b ), rest.size() );
         std::string_view  word = std::string_view( rest ).substr( b, e - b );
@@ -482,9 +482,8 @@ inline constexpr WindowedPhrase kWindowedPhrases[] = {
     {
         if( c != '`' && c != '(' && c != ')' ) { bare.push_back( c ); }
     }
-    const std::size_t first = bare.find_first_not_of( " \t\n\r" );
-    if( first == std::string::npos ) { return false; }
-    const std::string_view word = std::string_view( bare ).substr( first, bare.find_last_not_of( " \t\n\r" ) - first + 1 );
+    const std::string_view word = strkern::kTrimLine.trim( bare );
+    if( word.empty() ) { return false; }
     const auto upper = []( char c ) { return strkern::isAsciiUpper( c ); };
     const auto upperOrDigit = [ & ]( char c ) { return upper( c ) || strkern::isAsciiDigit( c ); };
     if( !upper( word.front() ) || !std::ranges::all_of( word, [ & ]( char c ) { return upperOrDigit( c ) || c == '_'; } ) ) { return false; }

@@ -792,7 +792,7 @@ namespace copyright_detail
 // optional "(c)" stripped, starts with it; empty otherwise.
 inline std::string_view holderTextOfLine( std::string_view line, bool& inBlock ) noexcept
 {
-    line = line.substr( std::min( line.size(), line.find_first_not_of( " \t\r" ) ) );   // leading blanks off
+    line = line.substr( strkern::kTrimBlankCr.skip( line ) );   // leading blanks off
     bool comment = inBlock || line.starts_with( "//" ) || line.starts_with( "#" ) || line.starts_with( "--" ) || line.starts_with( ";" );
     if( line.starts_with( "/*" ) || line.starts_with( "<!--" ) )
     {
@@ -806,7 +806,7 @@ inline std::string_view holderTextOfLine( std::string_view line, bool& inBlock )
     line = comment && words != std::string_view::npos ? line.substr( words ) : std::string_view();
     if( strkern::lowerFoldedStartsWith( line, "(c)" ) )
     {
-        line = line.substr( std::min( line.size(), line.find_first_not_of( " \t\r", 3 ) ) );
+        line = line.substr( std::min( line.size(), strkern::kTrimBlankCr.firstNot( line, 3 ) ) );
     }
     return strkern::lowerFoldedStartsWith( line, "copyright" ) ? line.substr( 9 ) : std::string_view();
 }

@@ -349,7 +349,7 @@ inline std::optional<std::string> quotedSpan( std::string_view task, char q )
             letter = letter || strkern::isAsciiAlpha( c );
         }
         // a MESSAGE fragment: two words or more (a single quoted word is a value or a name, read as words by the ranked answer)
-        if( inner.size() >= kForLiteralMinQuoted && letter && inner.find_first_not_of( " \t" ) == 0 && inner.back() != ' '
+        if( inner.size() >= kForLiteralMinQuoted && letter && strkern::kTrimBlank.firstNot( inner ) == 0 && inner.back() != ' '
             && inner.find( ' ' ) != std::string_view::npos )
         {
             return std::string( inner );
@@ -365,7 +365,7 @@ inline std::vector<std::string_view> taskWords( std::string_view task )
     std::vector<std::string_view> out;
     for( std::size_t i = 0; i < task.size(); )
     {
-        const std::size_t a = task.find_first_not_of( " \t", i );
+        const std::size_t a = strkern::kTrimBlank.firstNot( task, i );
         if( a == std::string_view::npos )
         {
             break;
@@ -434,9 +434,7 @@ inline bool isVerbatimMessageTask( std::span<const std::string_view> words )
 // both ends trimmed of every whitespace byte, newlines included (a default may start on the line after the name)
 inline std::string_view trimAllWs( std::string_view v ) noexcept
 {
-    constexpr std::string_view kBlanks = " \t\r\n\f\v";
-    const std::size_t          first   = v.find_first_not_of( kBlanks );
-    return first == std::string_view::npos ? std::string_view() : v.substr( first, v.find_last_not_of( kBlanks ) - first + 1 );
+    return strkern::kTrimSpace.trim( v );
 }
 
 // a key's last segment that says the dotted word is a file or a host: an extension of kLintExtRows (every indexed language), of
@@ -2769,7 +2767,7 @@ inline void subscriptRowOf( std::string_view text, Site& row, std::string_view e
     const std::size_t nl    = row.raw.byteOffset == 0 ? std::string_view::npos : text.rfind( '\n', row.raw.byteOffset - 1 );
     const std::size_t start = nl == std::string_view::npos ? 0 : nl + 1;
     const std::string_view line = lineAt( text, start );
-    const std::size_t lead      = line.find_first_not_of( " \t" );
+    const std::size_t lead      = strkern::kTrimBlank.firstNot( line );
     if( lead == std::string_view::npos )
     {
         return;
@@ -2911,7 +2909,7 @@ inline bool keyIsProperty( std::string_view line, std::string_view key ) noexcep
     {
         return false;
     }
-    const std::size_t colon = line.find_first_not_of( " \t", at + key.size() + 1 );
+    const std::size_t colon = strkern::kTrimBlank.firstNot( line, at + key.size() + 1 );
     return colon != std::string_view::npos && line[colon] == ':';
 }
 
@@ -2999,7 +2997,7 @@ inline bool endsWithColon( std::string_view line ) noexcept
 {
     // the whole-line form keeps `def f(x="#"):` a header (its '#' is inside a string); only a def/class header line takes it, so a
     // trailing comment that ends in a colon (`x = x + 1  # note:`) is no header (train 42b, rv-mf1-lit-delta N2)
-    const std::string_view lead = line.substr( std::min( line.find_first_not_of( " \t" ), line.size() ) );
+    const std::string_view lead = line.substr( strkern::kTrimBlank.skip( line ) );
     const bool header = lead.starts_with( "def " ) || lead.starts_with( "async def " ) || lead.starts_with( "class " );
     return lintdetail::rtrim( line.substr( 0, line.rfind( '#' ) ) ).ends_with( ':' ) || ( header && lintdetail::rtrim( line ).ends_with( ':' ) );
 }
@@ -3820,7 +3818,7 @@ inline void appendWriteRow( std::string& xml, const IngestResult& ing, const Gre
         xml += symTag( ing.symbols[w.enclosingId].kind );
         xml += "\"";
     }
-    const std::size_t lead = w.text.find_first_not_of( " \t" );
+    const std::size_t lead = strkern::kTrimBlank.firstNot( w.text );
     std::string       line = lead == std::string::npos ? std::string() : w.text.substr( lead );
     redactInPlace( line, redact );
     truncateUtf8WithEllipsis( line, kForLiteralLineBytes );
@@ -3949,7 +3947,7 @@ inline bool readsTableAt( std::string_view line, std::size_t at, std::string_vie
     {
         return false;
     }
-    const std::size_t j = line.find_first_not_of( " \t", close + 1 );
+    const std::size_t j = strkern::kTrimBlank.firstNot( line, close + 1 );
     return !( j != std::string_view::npos && line[j] == '=' && ( j + 1 >= line.size() || line[j + 1] != '=' ) );
 }
 
@@ -4296,7 +4294,7 @@ inline void classifyLiteralSpans( const IngestResult& ing, std::span<Site> src, 
             {
                 const auto& text = scan.file.of( ing, s.raw.fileId );
                 const std::size_t nl   = s.raw.byteOffset == 0 ? std::string::npos : text.rfind( '\n', s.raw.byteOffset - 1 );
-                const std::size_t lead = text.find_first_not_of( " \t", nl == std::string::npos ? 0 : nl + 1 );
+                const std::size_t lead = strkern::kTrimBlank.firstNot( text, nl == std::string::npos ? 0 : nl + 1 );
                 s.leadInString         = lead != std::string::npos && spanTierAt( m, std::uint32_t( lead ) ) == SpanTier::String;
             }
         }
@@ -4672,7 +4670,7 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
             }
         }
         std::string line = h.text;
-        const std::size_t lead = line.find_first_not_of( " \t" );
+        const std::size_t lead = strkern::kTrimBlank.firstNot( line );
         line = lead == std::string::npos ? std::string() : line.substr( lead );
         redactInPlace( line, redact );   // CR 4423843223: the matched line is raw source text; redact before the cut
         lit_detail::cutAround( line, needle, kForLiteralLineBytes );

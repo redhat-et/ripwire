@@ -2209,7 +2209,7 @@ public:
                 enterFence( marker );
             }
             else if( marker.ch == m_openChar && marker.run >= m_openRun
-                     && ( m_state.inExampleFence || marker.info.find_first_not_of( " \t\r" ) == std::string_view::npos ) )
+                     && ( m_state.inExampleFence || strkern::kTrimBlankCr.firstNot( marker.info ) == std::string_view::npos ) )
             {
                 leaveFence();
             }
@@ -2859,7 +2859,7 @@ inline std::string_view skillShebangInterpreter( std::string_view text ) noexcep
     std::string_view line     = text.substr( 2, eol == std::string_view::npos ? std::string_view::npos : eol - 2 );
     bool             afterEnv     = false;   // `env` (or `busybox`) seen: the interpreter is a later token
     bool             skipArgument = false;   // the previous token was an env option that takes an argument
-    for( std::size_t start = line.find_first_not_of( " \t\r" ); start != std::string_view::npos; start = line.find_first_not_of( " \t\r" ) )
+    for( std::size_t start = strkern::kTrimBlankCr.firstNot( line ); start != std::string_view::npos; start = strkern::kTrimBlankCr.firstNot( line ) )
     {
         line.remove_prefix( start );
         const std::size_t      end   = line.find_first_of( " \t\r" );
