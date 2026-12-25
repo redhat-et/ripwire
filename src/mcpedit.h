@@ -207,50 +207,44 @@ namespace mcpedit
     // clause entirely rather than printing a header over five wrong names. Deterministic: distance first,
     // then longer case-insensitive shared prefix, then lexicographic — the tie-break contract
     // nearestNameByEditDistance states for the single-candidate case, applied to the whole ordered list.
+    struct NearestNameCand
+    {
+        int         dist = 0;
+        std::size_t pfx  = 0;
+        std::string n;
+    };
+    inline bool nearestCandBefore( const NearestNameCand& a, const NearestNameCand& b ) noexcept
+    {
+        if( auto c = a.dist <=> b.dist; c != 0 ) { return c < 0; }
+        if( auto c = b.pfx <=> a.pfx; c != 0 ) { return c < 0; }
+        return a.n < b.n;
+    }
+    inline void insertNearestCand( std::vector<NearestNameCand>& top, std::size_t k, NearestNameCand cand )
+    {
+        if( top.size() == k && !top.empty() && !nearestCandBefore( cand, top.back() ) ) { return; }
+        if( std::ranges::any_of( top, [ & ]( const NearestNameCand& e ) { return e.n == cand.n; } ) ) { return; }
+        top.push_back( std::move( cand ) );
+        for( std::size_t i = top.size() - 1; i > 0 && i < top.size() && nearestCandBefore( top[i], top[i - 1] ); --i ) { std::swap( top[i], top[i - 1] ); }
+        if( top.size() > k && !top.empty() ) { top.pop_back(); }
+    }
+
     inline std::vector<std::string> nearestNames( const IngestResult& ing, const std::string& name, std::size_t k )
     {
-        constexpr int     kMaxEditDistance = 3;   // the read verbs' bandwidth (didyoumean.h::didYouMean)
-        struct Cand { int dist; std::size_t prefixLen; std::string n; };
-        std::vector<Cand> cands;
+        if( k == 0 ) { return {}; }
+        constexpr int                    kMaxEditDistance = 3;   // the read verbs' bandwidth (didyoumean.h::didYouMean)
+        const dym_detail::PreparedTarget target( name );
+        std::vector<NearestNameCand>     top;
+        top.reserve( k + 1 );
         for( const Symbol& s : ing.symbols )
         {
-            if( s.name.empty() || s.kind == SymKind::Section )
-            {
-                continue;   // X9(e): a markdown heading is never the answer to a code-symbol typo
-            }
-            const int dist = boundedEditDistance( s.name, name, kMaxEditDistance );
-            if( dist > kMaxEditDistance )
-            {
-                continue;
-            }
-            std::size_t       pfx = 0;
-            const std::size_t lim = std::min( s.name.size(), name.size() );
-            while( pfx < lim && std::tolower( (unsigned char)s.name[pfx] ) == std::tolower( (unsigned char)name[pfx] ) )
-            {
-                ++pfx;
-            }
-            cands.push_back( { dist, pfx, s.name } );
+            if( s.name.empty() || s.kind == SymKind::Section ) { continue; }   // X9(e): never suggest a markdown heading
+            const int curLim = ( !top.empty() && top.size() == k ) ? top.back().dist : kMaxEditDistance;
+            const int dist   = target.distance( s.name, curLim );
+            if( dist <= curLim ) { insertNearestCand( top, k, { dist, target.commonPrefix( s.name ), s.name } ); }
         }
-        std::sort( cands.begin(), cands.end(),
-                   []( const Cand& a, const Cand& b )
-                   {
-                       if( a.dist != b.dist ) { return a.dist < b.dist; }
-                       if( a.prefixLen != b.prefixLen ) { return a.prefixLen > b.prefixLen; }
-                       return a.n < b.n;
-                   } );
         std::vector<std::string> out;
-        for( const Cand& c : cands )
-        {
-            if( out.size() >= k )
-            {
-                break;
-            }
-            if( !out.empty() && out.back() == c.n )
-            {
-                continue; // dedup same name (overloads)
-            }
-            out.push_back( c.n );
-        }
+        out.reserve( top.size() );
+        for( NearestNameCand& c : top ) { out.push_back( std::move( c.n ) ); }
         return out;
     }
 
