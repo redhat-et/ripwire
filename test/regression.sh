@@ -1063,6 +1063,7 @@ for _g in \
     pyreturnrecvcheck \
     pyscopechaincheck \
     pyshapecheck \
+    pyuvworkspacecheck \
     qackconcurrencycheck \
     qackorigincheck \
     qbasecachecheck \

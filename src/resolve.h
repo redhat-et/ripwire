@@ -631,18 +631,60 @@ inline std::vector<std::string> pythonTierBases( int tier, std::string_view dir,
     return selfRoot.empty() ? std::vector<std::string>() : std::vector<std::string>{ std::move( selfRoot ) };
 }
 
+// #998: a uv workspace. The root pyproject.toml's `[tool.uv.workspace]` names its member directories by glob (`members`, minus
+// `exclude`), and uv installs every member's package, so `from shared import MyModel` written in apps/api/ imports libs/shared/'s
+// package although no tier above roots it there. Each member directory M that holds a pyproject.toml is one root: M/src when a Python
+// file sits under it (the src layout: M's own tests/ and scripts/ are not installed), else M (the flat layout,
+// M/shared/__init__.py). buildPythonWorkspace reads every indexed pyproject.toml once. A build backend's explicit package paths
+// (hatch `packages = [...]`) are not read.
+struct PythonWorkspace
+{
+    struct Root
+    {
+        std::string path;   // a member directory, or its src/ in the src layout
+        std::string decl;   // the directory of the pyproject.toml whose table admits it: only an importer under it reads this root
+        auto        operator<=>( const Root& ) const = default;
+    };
+    std::vector<Root> roots;   // sorted and unique
+    [[nodiscard]] bool empty() const noexcept { return roots.empty(); }
+};
+
+// Tier 3's bases: the workspace roots, for an absolute import whose first segment is not a stdlib name (pythonstdlib.h: a member
+// package named `email` does not shadow the stdlib for this rule). `dir` is the importer's directory: two workspaces side by side
+// in one tree do not see each other's members.
+inline std::vector<std::string> pythonWorkspaceBases( const PythonWorkspace* workspace, std::string_view dir, std::string_view tail, bool isRelative )
+{
+    if( workspace == nullptr || isRelative || pythonstdlib::isPythonUnbindableModule( tail.substr( 0, tail.find( '.' ) ) ) )
+    {
+        return {};
+    }
+    std::vector<std::string> bases;
+    for( const PythonWorkspace::Root& root : workspace->roots )
+    {
+        if( root.decl.empty() || ( dir.starts_with( root.decl ) && ( dir.size() == root.decl.size() || dir[ root.decl.size() ] == '/' ) ) )
+        {
+            bases.push_back( root.path );
+        }
+    }
+    std::ranges::sort( bases );
+    bases.erase( std::unique( bases.begin(), bases.end() ), bases.end() );
+    return bases;
+}
+
 // ── Python Step-A — SOUND. `import a` / `import pkg.mod` / `from pkg.mod import Z` / `from .rel import Z`.
 // The captured target is the CLEAN module path (B0): `a`, `pkg.mod`, or a relative `.`/`.rel`/`..up`.
 // Rule: dots→slashes (leading relative dots handled as `.`/`..` path steps), then probe TWO candidate
 // files in a FIXED order — `mod.py` then `mod/__init__.py` — resolved relative-to-file (unless the includer's
 // directory is a package and the import is absolute) and relative-to-repo-root, after the importer's own package chain root when the
 // import names that package (pythonSelfChainRoot); only when those find NOTHING, the layout roots
-// (pythonFallbackRoots). Resolve IFF exactly ONE distinct fileId is hit across the probes of the tier that answered; 0 or ≥2 → kNoFile
+// (pythonFallbackRoots), and only when those find nothing too, a uv workspace's member roots (`workspace`, #998; the include-adjacency build
+// passes it). Resolve IFF exactly ONE distinct fileId is hit across the probes of the tier that answered; 0 or ≥2 → kNoFile
 // (degrade, no guess). `mod.py` and `mod/__init__.py` are mutually exclusive for one module on disk, so the
 // only ambiguity is two roots of one tier naming the same-shaped path in two dirs → degrade.
 inline std::uint32_t resolvePythonImport( std::string_view includerPath, std::string_view target,
                                           const HashMap<std::string, std::uint32_t>& fileIndex,
-                                          const WsIncludeCtx* ws = nullptr, std::uint32_t includerFileId = kNoFile )
+                                          const WsIncludeCtx* ws = nullptr, std::uint32_t includerFileId = kNoFile,
+                                          const PythonWorkspace* workspace = nullptr )
 {
     if( target.empty() )
     {
@@ -712,9 +754,9 @@ inline std::uint32_t resolvePythonImport( std::string_view includerPath, std::st
             }
         }
     };
-    for( int tier = 0; tier < 3 && hit == kNoFile; ++tier )
+    for( int tier = 0; tier < 4 && hit == kNoFile; ++tier )
     {
-        probeAll( pythonTierBases( tier, dir, tail, isRelative, fileIndex, ws, includerFileId ) );
+        probeAll( tier < 3 ? pythonTierBases( tier, dir, tail, isRelative, fileIndex, ws, includerFileId ) : pythonWorkspaceBases( workspace, dir, tail, isRelative ) );
     }
     return ( hit == kNoFile || hit == kNoFile - 1 ) ? kNoFile : hit;   // unique-or-degrade
 }
@@ -759,9 +801,11 @@ inline std::vector<PythonMemberSite> pythonFromImportMembers( const IngestResult
 //     also binds <member> itself: that binding is usually the package re-exporting its own submodule (pinned by the
 //     init-and-sibling arm of test/pyimportprecisecheck.sh);
 //   * a plain module (util.py) → no member edge: the module wins at import time, and a util/x.py beside it is not util.x;
-//   * nothing (a namespace package, an ambiguous root) → the full tiered probe of `<module>.<member>`, as `import pkg.mod` would.
+//   * nothing (a namespace package, an ambiguous root) → the full tiered probe of `<module>.<member>`, as `import pkg.mod` would, a
+//     uv workspace's member roots included (`pyWorkspace`, #998).
 inline void pythonMemberFiles( const IngestResult& ing, const std::vector<PythonMemberSite>& sites, const Include& inc, std::uint32_t pkgFile,
-                               const HashMap<std::string, std::uint32_t>& fileIndex, const WsIncludeCtx* ws, std::vector<std::uint32_t>& out )
+                               const HashMap<std::string, std::uint32_t>& fileIndex, const WsIncludeCtx* ws, const PythonWorkspace* pyWorkspace,
+                               std::vector<std::uint32_t>& out )
 {
     out.clear();
     std::string_view pkgDir;   // set iff the package resolved to <D>/__init__.py
@@ -808,7 +852,7 @@ inline void pythonMemberFiles( const IngestResult& ing, const std::vector<Python
                 module.push_back( '.' );
             }
             module.append( member );
-            to = resolvePythonImport( includerPath, module, fileIndex, ws, inc.fileId );
+            to = resolvePythonImport( includerPath, module, fileIndex, ws, inc.fileId, pyWorkspace );
         }
         if( to != kNoFile && to != inc.fileId && std::find( out.begin(), out.end(), to ) == out.end() )
         {
@@ -1271,6 +1315,106 @@ inline void tomlSectionNames( std::string_view text, std::initializer_list<std::
             out.emplace_back( line.substr( 1, close - 1 ) );
         }
     }
+}
+
+// The quoted strings of one TOML array value that starts at `value` (`["a", 'b']`, possibly over several lines of `text`): every
+// string up to the bracket that closes the array, comments skipped. Appended to `out` with `prefix` (`!` for an exclude) once that
+// bracket is found: an array that never closes names nothing.
+inline void tomlStringArray( std::string_view value, std::string_view prefix, std::vector<std::string>& out )
+{
+    const std::size_t open = value.find( '[' );
+    if( open == std::string_view::npos )
+    {
+        return;
+    }
+    std::vector<std::string> read;
+    int                      depth = 0;
+    for( std::size_t i = open; i < value.size(); ++i )
+    {
+        const char c = value[ i ];
+        if( c == '#' )
+        {
+            const std::size_t eol = value.find( '\n', i );
+            i = eol == std::string_view::npos ? value.size() : eol;
+        }
+        else if( c == '[' || c == ']' )
+        {
+            depth += c == '[' ? 1 : -1;
+            if( depth == 0 )
+            {
+                out.insert( out.end(), read.begin(), read.end() );
+                return;
+            }
+        }
+        else if( c == '"' || c == '\'' )
+        {
+            const std::size_t close = value.find( c, i + 1 );
+            if( close == std::string_view::npos )
+            {
+                return;
+            }
+            if( close > i + 1 )
+            {
+                read.push_back( std::string( prefix ) + std::string( value.substr( i + 1, close - i - 1 ) ) );
+            }
+            i = close;
+        }
+    }
+}
+
+// `[tool.uv.workspace]`'s member globs, its `exclude` globs after them as `!glob` (WorkspaceDecl reads a later `!glob` as an exclusion);
+// empty when the file declares no uv workspace. Only that table is read; a key is matched at the start of its line,
+// and a line inside a multi-line string is text (tomlStartsInsideString).
+inline std::vector<std::string> uvWorkspaceGlobs( std::string_view toml )
+{
+    std::vector<std::string> members, excludes;
+    bool                     inTable = false;
+    char                     open    = 0;   // the quote of a multi-line string being read
+    for( std::size_t at = 0; at < toml.size(); )
+    {
+        const std::size_t eol  = std::min( toml.find( '\n', at ), toml.size() );
+        std::string_view  line = toml.substr( at, eol - at );
+        at = eol + 1;
+        if( tomlStartsInsideString( line, open ) )
+        {
+            continue;
+        }
+        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) ) { line.remove_prefix( 1 ); }
+        if( line.starts_with( '[' ) )
+        {
+            const std::size_t close = line.find( ']' );
+            std::string_view  head  = close == std::string_view::npos ? std::string_view{} : line.substr( 1, close - 1 );
+            while( !head.empty() && head.front() == ' ' ) { head.remove_prefix( 1 ); }
+            while( !head.empty() && head.back() == ' ' ) { head.remove_suffix( 1 ); }
+            inTable = !line.starts_with( "[[" ) && head == "tool.uv.workspace";
+            continue;
+        }
+        if( !inTable )
+        {
+            continue;
+        }
+        for( const auto& [ key, list, prefix ] : { std::tuple<std::string_view, std::vector<std::string>*, std::string_view>{ "members", &members, "" },
+                                                   { "exclude", &excludes, "!" } } )
+        {
+            std::string_view rest = line;
+            if( !rest.starts_with( key ) )
+            {
+                continue;
+            }
+            rest.remove_prefix( key.size() );
+            while( !rest.empty() && ( rest.front() == ' ' || rest.front() == '\t' ) ) { rest.remove_prefix( 1 ); }
+            if( rest.starts_with( '=' ) )
+            {
+                tomlStringArray( toml.substr( std::size_t( rest.data() - toml.data() ) ), prefix, *list );
+            }
+        }
+    }
+    if( members.empty() )
+    {
+        return {};
+    }
+    members.insert( members.end(), excludes.begin(), excludes.end() );
+    return members;
 }
 
 // ── Rust Step-A — SOUND (mod x; sound; use crate::… sound-by-degrade). The captured target is either
@@ -3852,14 +3996,16 @@ inline std::uint32_t resolveCQuoteAtRoots( const Include& inc, std::string_view 
 //   * C-family quote `"x.h"` (isAngle==false): resolve relative-to-includer, collapse `.`/`..`, exact hit. The include
 //     roots are a second step a caller adds on a miss (resolveCQuoteAtRoots below; the call narrow does not — see the seam).
 //   * C-family angle `<x.h>` (isAngle==true): external without a build system ⇒ kNoFile (never matched).
-//   * Python / TS / Rust / Bash / Ruby / Lua / Elixir: their per-language Step-A above (unique-or-degrade).
+//   * Python / TS / Rust / Bash / Ruby / Lua / Elixir: their per-language Step-A above (unique-or-degrade). `pyWorkspace` carries a
+//     uv workspace's member roots, Python's last tier (#998; nullptr for callers that do not build it).
 //   * Go: a go.mod `replace` across roots only (§3.2); its package edges come from appendGoPackageEdges instead.
 //   * Swift / Other: DEFERRED / no path ⇒ kNoFile (contributes nothing — honest).
 inline std::uint32_t resolvePreciseInclude( std::string_view includerPath, std::string_view target, bool isAngle,
                                             const HashMap<std::string, std::uint32_t>& fileIndex,
                                             std::string_view crateRootDir = {}, bool hasCrateRoot = false,
                                             const WsIncludeCtx* ws = nullptr, std::uint32_t includerFileId = kNoFile,
-                                            const HashMap<std::string, std::uint32_t>* moduleIndex = nullptr )
+                                            const HashMap<std::string, std::uint32_t>* moduleIndex = nullptr,
+                                            const PythonWorkspace* pyWorkspace = nullptr )
 {
     if( target.empty() )
     {
@@ -3920,7 +4066,7 @@ inline std::uint32_t resolvePreciseInclude( std::string_view includerPath, std::
                 return ( hit == kNoFile || hit == kNoFile - 1 ) ? kNoFile : hit;
             }
             return joinNormalizeLookup( includerDir( includerPath ), target, fileIndex, ws, includerFileId );
-        case IncludeLang::Python: return resolvePythonImport( includerPath, target, fileIndex, ws, includerFileId );
+        case IncludeLang::Python: return resolvePythonImport( includerPath, target, fileIndex, ws, includerFileId, pyWorkspace );
         case IncludeLang::Ts:     return resolveTsImport( includerPath, target, fileIndex, ws, includerFileId );
         case IncludeLang::Rust:   return resolveRustImport( includerPath, target, fileIndex, RustSite{ crateRootDir, hasCrateRoot }, ws, includerFileId );
         case IncludeLang::Go:     return resolveGoImport( target, ws, includerFileId );   // cross-root via go.mod replace (§3.2); package edges: appendGoPackageEdges
@@ -6080,6 +6226,83 @@ inline bool isBareTsSpecifier( std::string_view includerPath, std::string_view t
 }
 } // namespace tsimport
 
+// Every root-relative directory with an indexed Python file somewhere under its src/ (a src/ of Rust alone is no src layout).
+inline HashSet<std::string> pythonSrcLayoutDirs( const IngestResult& ing )
+{
+    constexpr std::string_view kSrc = "/src/";
+    HashSet<std::string>       out;
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
+    {
+        const std::string_view rel = rootRelPath( ing, f );
+        if( includeLangOf( rel ) != IncludeLang::Python )
+        {
+            continue;
+        }
+        for( std::size_t at = rel.find( kSrc ); at != std::string_view::npos; at = rel.find( kSrc, at + 1 ) )
+        {
+            out.insert( std::string( rel.substr( 0, at ) ) );
+        }
+    }
+    return out;
+}
+
+// The root-relative directories holding an indexed pyproject.toml, and the uv workspaces those files declare. The member globs
+// are a WorkspaceDecl, the declaration package.json workspaces use (a later `!glob` excludes).
+struct PyprojectScan
+{
+    std::vector<std::string>             dirs;
+    std::vector<tsimport::WorkspaceDecl> workspaces;
+};
+
+// Only an indexed pyproject.toml is read: the tree key pins its content, so an index built over this adjacency can be kept
+// (verbfs_slotreg.h, `nowrite=reads`). A probe for one that is not there would be a read nothing pins.
+inline PyprojectScan scanPyprojects( const IngestResult& ing )
+{
+    PyprojectScan out;
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
+    {
+        const std::string_view rel = rootRelPath( ing, f );
+        const std::size_t      cut = rel.rfind( '/' );
+        if( rel.substr( cut == std::string_view::npos ? 0 : cut + 1 ) != "pyproject.toml" )
+        {
+            continue;
+        }
+        const std::string dir( rel.substr( 0, cut == std::string_view::npos ? 0 : cut ) );
+        out.dirs.push_back( dir );
+        const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) );
+        if( std::vector<std::string> globs = text ? uvWorkspaceGlobs( *text ) : std::vector<std::string>{}; !globs.empty() )
+        {
+            out.workspaces.push_back( tsimport::WorkspaceDecl{ dir, std::move( globs ) } );
+        }
+    }
+    return out;
+}
+
+// #998: the uv workspace's member roots (PythonWorkspace, above resolvePythonImport), built once per include-adjacency build.
+inline PythonWorkspace buildPythonWorkspace( const IngestResult& ing )
+{
+    const PyprojectScan pyprojects = scanPyprojects( ing );
+    PythonWorkspace     out;
+    if( pyprojects.workspaces.empty() )
+    {
+        return out;
+    }
+    const HashSet<std::string> srcLayouts = pythonSrcLayoutDirs( ing );
+    for( const std::string& dir : pyprojects.dirs )
+    {
+        for( const tsimport::WorkspaceDecl& d : pyprojects.workspaces )
+        {
+            if( d.admits( dir ) )
+            {
+                out.roots.push_back( { srcLayouts.contains( dir ) ? dir + "/src" : dir, d.dir } );
+            }
+        }
+    }
+    std::ranges::sort( out.roots );
+    out.roots.erase( std::unique( out.roots.begin(), out.roots.end() ), out.roots.end() );
+    return out;
+}
+
 // A file whose directives can carry a C #include chain: a C-family file, or one no include dialect claims (an `.inc`, a
 // `.def`: whatever the crawl made of it, its directives are not another dialect's imports). Every other dialect's directive
 // names a module of its own language, so a chain of #includes passes through such a file only if some #include names one.
@@ -6292,6 +6515,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
     std::vector<std::uint32_t>    rustTo;      // one directive's resolved files (a brace group may name several), reused
     std::vector<std::string_view> rustInline;  // the inline modules around one directive, reused
 
+    const PythonWorkspace                     pyWorkspace   = buildPythonWorkspace( ing );   // #998: empty unless a pyproject.toml declares [tool.uv.workspace]
     const HashMap<std::string, std::uint32_t> elixirModules = buildElixirModuleIndex( ing );
     const HashMap<std::string, std::uint32_t>* moduleIndex = elixirModules.empty() ? nullptr : &elixirModules;
     const RubyConstantIndex                   rubyConsts    = buildRubyConstantIndex( ing );   // parser version 82; empty unless a symbolic directive exists
@@ -6363,7 +6587,8 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
         const std::string_view includerPath = rootRelPath( ing, inc.fileId );
         std::uint32_t to = ( !inc.target.empty() && includeLangOf( includerPath ) == IncludeLang::Ts )
                          ? tsMemo.resolve( includerPath, inc.target, fileIndex, ws, inc.fileId )   // resolvePreciseInclude's Ts case, memoized
-                         : resolvePreciseInclude( includerPath, inc.target, inc.isAngle, fileIndex, {}, false, ws, inc.fileId, moduleIndex );
+                         : resolvePreciseInclude( includerPath, inc.target, inc.isAngle, fileIndex, {}, false, ws, inc.fileId, moduleIndex,
+                                                  pyWorkspace.empty() ? nullptr : &pyWorkspace );
         if( to == kNoFile && cIncludeRoots )
         {
             to = resolveCQuoteAtRoots( inc, includerPath, fileIndex, cBaseDirs, ws, importsUnresolvedOut );
@@ -6393,7 +6618,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
         }
         // #478 gap 1: the submodules a from-import's members name, confined to the package `to` resolved to (kNoFile — a
         // namespace package has no __init__.py — keeps the full probe; a self-resolve, `from . import x` in an __init__.py, confines too). Left out of the call narrow (memberSites is empty there): see its note above.
-        pythonMemberFiles( ing, memberSites, inc, to, fileIndex, ws, memberFiles );
+        pythonMemberFiles( ing, memberSites, inc, to, fileIndex, ws, pyWorkspace.empty() ? nullptr : &pyWorkspace, memberFiles );
         for( const std::uint32_t m : memberFiles )
         {
             edgeFrom.push_back( inc.fileId );
