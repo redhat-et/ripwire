@@ -1006,7 +1006,7 @@ inline std::uint64_t optionsKeyOf( std::string_view rootDir, const std::vector<s
     keyPathPrograms( o );
     static constexpr std::string_view kObservers[] = { "RIPWIRE_CACHE_STATS=", "RIPWIRE_SNAPSHOT_STATS=", "RIPWIRE_STATS=", "RIPWIRE_BIN=", "RIPWIRE_PROFILE",
                                                        "RIPWIRE_PARSE_THREADS=", "RIPWIRE_DEV=", "RIPWIRE_HOME=", "RIPWIRE_ROUTE_METER=",
-                                                       "RIPWIRE_MCP_TOKEN=", "RIPWIRE_MCP_TIMINGS=",
+                                                       "RIPWIRE_MCP_TOKEN=", "RIPWIRE_MCP_TIMINGS=", "RIPWIRE_WORKTREE_PRIOR=",
                                                        // git(1) "ENVIRONMENT VARIABLES": commits, editors, pagers, prompts and transports
                                                        "GIT_AUTHOR_", "GIT_COMMITTER_", "GIT_EDITOR=", "GIT_SEQUENCE_EDITOR=", "GIT_PAGER=",
                                                        "GIT_ASKPASS=", "GIT_TERMINAL_PROMPT=", "GIT_SSH=", "GIT_SSH_COMMAND=", "GIT_SSH_VARIANT=",

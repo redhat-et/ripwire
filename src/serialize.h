@@ -7560,7 +7560,9 @@ struct CandidateProvenance
     bool          weak     = false;     // §P5: the top raw lexical score is below the confidence threshold
     const char*   docTier  = nullptr;   // the QUERY-SHAPE document demotion (filter.h shapeDocTierTag); nullptr ⇒ absent
     const std::vector<std::uint8_t>* noiseKindOfFile = nullptr;   // NOISE-TIERS (fornoisetier.h NoiseKind per file); null/empty ⇒ no noise= column
+    enum class WorktreePriorTag : std::uint8_t { None, Applied, Unavailable };
     std::string_view noiseTiers;        // NOISE-TIERS: "amalgam:2,vendored:31" — what the tiers lowered; empty ⇒ noise_tiers= absent
+    WorktreePriorTag worktreePrior = WorktreePriorTag::None;
 };
 
 // The root element's opening tag. §A4f — what each attribute means, once:
@@ -7589,6 +7591,8 @@ inline std::string candidatesRootTag( std::size_t keep, std::size_t corpusCount,
     }
     if( prov.docTier ) { tag += " doc_tier=\"";  tag += prov.docTier;  tag += "\""; }
     if( !prov.noiseTiers.empty() ) { tag += " noise_tiers=\"";  tag += prov.noiseTiers;  tag += "\""; }
+    if( prov.worktreePrior == CandidateProvenance::WorktreePriorTag::Applied ) { tag += " worktree_prior=\"applied\""; }
+    else if( prov.worktreePrior == CandidateProvenance::WorktreePriorTag::Unavailable ) { tag += " worktree_prior=\"unavailable\""; }
     return tag + ">";
 }
 

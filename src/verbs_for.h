@@ -29,6 +29,7 @@
 #include "forinfile.h"  // FN-IN-FILE: the top-ranked files surface more of their own definitions (RIPWIRE_INFILE)
 #include "fordefdecl.h" // DEFINITION INHERITS DECLARATION: a C-family definition takes its twin header declaration's score (RIPWIRE_DEFDECL=0 off)
 #include "forgiven.h"     // GIVEN-SITE RERANK: --given=SYM / MCP `given` — the confirmed sites lead, their co-edit rows follow
+#include "forworktreeprior.h"   // WORKING-TREE PRIOR (opt-in RIPWIRE_WORKTREE_PRIOR=1): the uncommitted change as unnamed --given sites
 #include "fortracepin.h"  // TRACE PIN (opt-in RIPWIRE_FOR_TRACE=K): a pasted trace's --from-trace suspects lead the final order
 #include "fornoisetier.h" // NOISE-TIERS: amalgamated copies, nested vendored trees, docs/demo code x0.35 (RIPWIRE_NOISE_TIERS)
 #include "formultigold.h" // MULTI-GOLD: a top file with several close definitions leads the list with them (RIPWIRE_MULTIGOLD)
@@ -361,8 +362,9 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     const std::optional<rw::RowSignalParams> rowSignalEnv = subtokenRoute ? rw::rowSignalParams() : std::nullopt;
     const std::optional<rw::RowSignalParams> rowSignal    = rowSignalEnv && task.size() >= rowSignalEnv->minChars ? rowSignalEnv : std::nullopt;
     // GIVEN (forgiven.h) reads every row's place in the plain order (its --for prior) and lifts rows from anywhere in the top files,
-    // so a call with sites scores exhaustively too
-    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn && !stage2On && req.given.empty() )
+    // so a call with sites scores exhaustively too. WORKING-TREE PRIOR (forworktreeprior.h) reads the same relation; the sites a caller names win
+    const bool worktreePrior = req.allowWorktreePrior && subtokenRoute && !req.multiRoot && ing.realPaths.empty() && req.given.empty() && rw::worktreePriorOn( true );
+    if( !compactRoute && !passes.needsFullDistribution() && multiGold.rows == 0 && !classRows.on() && !rowSignal && !ltrOn && !stage2On && req.given.empty() && !worktreePrior )
     {
         forPruneK = req.pruneTopK;
         if( forPruneK > 0 && req.pruneKeepsIfaces )     // candidates bypasses the lens bundle → no lego set
@@ -636,7 +638,13 @@ rw::LensRanking rw::computeLensRankingFor( const IngestResult& ing, const Graph&
     // every leading row, so a file with several moderate hits is not out-ranked by one sharp hit elsewhere.
     // Runs LAST so it pools the fully-resolved scores. Conceptual (subtoken+body) route only; {0,0} is a no-op.
     applyFileEvidencePrior( ing, lensRank, passes.filePrior.first, passes.filePrior.second, namedSymbols );
-    rw::rowFeaturesStage( rw::RowStage::FilePrior, lensRank );   // the dump's score = lex + every d_* lift, this one included
+    rw::rowFeaturesStage( rw::RowStage::FilePrior, lensRank );
+    if( worktreePrior )
+    {
+        out.worktree = rw::applyWorktreePrior( ing, g, std::string( req.root ), rankTask, lensRank, namedSymbols );
+        out.routeNote += out.worktree.text;
+        rw::rowFeaturesStage( rw::RowStage::WorktreePrior, lensRank );
+    }
     // MULTI-GOLD (formultigold.h): when the top file holds several definitions about as close to the task as anything, its next
     // function rows lead the list directly below its best row. Last, so it reads the fully-resolved order. Routed path only; ON by default (RIPWIRE_MULTIGOLD=0 turns it off).
     if( multiGold.rows > 0 && rw::multiGoldTaskLongEnough( task ) )
@@ -680,6 +688,7 @@ rw::LensRanking computeLensRanking( const MainDispatch& d, std::string_view rawT
 {
     const rw::Config& cfg = d.cfg;
     rw::LensRankRequest req;
+    req.allowWorktreePrior = !cfg.forTask.empty() || cfg.packTaskFlag;
     req.noRoute        = cfg.noRoute;
     req.noMentionBoost = cfg.noMentionBoost;
     req.noDocMention   = cfg.noDocMention;
@@ -4353,8 +4362,12 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             // §A4e/§A4f: the export carries the ranking's provenance — which ranker ran, how many mention
             // anchors moved it, and (the signal that used to be XML-comment-only) whether the whole ranking
             // rests on evidence too thin to trust.
+            if( lr.worktree.active() ) { rw::emitTo( stdout, "<!-- worktree_prior=applied adds a site bonus, unavailable leaves scores unchanged.{} -->", lr.worktree.text ); }
+            auto wtTag = CandidateProvenance::WorktreePriorTag::None;
+            if( lr.worktree.status == LensRanking::WorktreePriorStatus::Applied ) { wtTag = CandidateProvenance::WorktreePriorTag::Applied; }
+            else if( lr.worktree.status == LensRanking::WorktreePriorStatus::Unavailable ) { wtTag = CandidateProvenance::WorktreePriorTag::Unavailable; }
             emitCandidates( stdout, ing, lensRank, cfg.topK, cfg.adaptive, /*scanFullDistribution=*/true,
-                            CandidateProvenance{ lr.routeTag, lr.anchorLifts, forWeak, lr.docTierTag, &lr.noiseKindOfFile, lr.noiseTierTag }, redactPtr, flRootArg );
+                            CandidateProvenance{ lr.routeTag, lr.anchorLifts, forWeak, lr.docTierTag, &lr.noiseKindOfFile, lr.noiseTierTag, wtTag }, redactPtr, flRootArg );
             reportRedactions( stderr, redactCounts );    // W3-N1: <sig> is now a redacting seam — this export must disclose its own tally
             return 0;
         }
