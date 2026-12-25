@@ -61,7 +61,6 @@
 #include "infra/hashutil.h"
 #include "forrowlines.h"       // MR1: rowsAsElements — the term scan reads a line-form answer's rows
 #include "legendpacks.h"        // kLegendPackRows, kLegendPackCensus: the census's product (bench/legendtier/packs_build.py)
-#include "infra/strkern.h"   // kTrim* — the whitespace skips and trims
 
 #include <algorithm>
 #include <array>
@@ -1024,7 +1023,7 @@ inline std::optional<RefShape> inferRefShape( std::string_view view )
     s.closeTag    = "</" + std::string( s.root.tag ) + ">";
     const std::size_t closeAt = s.selfClosing ? s.root.openEnd : view.rfind( s.closeTag );
     const std::size_t after   = s.selfClosing ? s.root.openEnd : closeAt + s.closeTag.size();
-    if( closeAt == std::string_view::npos || closeAt < s.root.openEnd || strkern::kTrimLine.firstNot( view.substr( after ) ) != std::string_view::npos )
+    if( closeAt == std::string_view::npos || closeAt < s.root.openEnd || view.substr( after ).find_first_not_of( " \n\r\t" ) != std::string_view::npos )
     {
         DISCLOSE( Diagnostics::answerUnchanged, "ref posture: the inline answer is served whole, every row and attribute unchanged",
                   "legenddict: the answer does not end with its root's close — nothing after it may move" );
