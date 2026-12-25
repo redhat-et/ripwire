@@ -26,6 +26,7 @@
 #include "infra/Diagnostics.h"   // ASSUME — the frames-seen tally's own invariant (§B10)
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
+#include <algorithm>   // std::ranges::all_of — isDigits
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -79,18 +80,7 @@ namespace detail
 
 inline bool isDigits( std::string_view s ) noexcept
 {
-    if( s.empty() )
-    {
-        return false;
-    }
-    for( const char c : s )
-    {
-        if( !strkern::isAsciiDigit( c ) )
-        {
-            return false;
-        }
-    }
-    return true;
+    return !s.empty() && std::ranges::all_of( s, []( char c ) { return strkern::isAsciiDigit( c ); } );
 }
 
 // F7: a hostile/garbled frame line number (e.g. a fuzzed or truncated trace) can exceed UINT32_MAX;

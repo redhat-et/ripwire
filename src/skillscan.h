@@ -55,6 +55,7 @@
 #include "infra/namesplit.h"   // isIdentChar / isIdentStart / isIdentWithExtra — the ONE ASCII identifier byte class, which is \b's word class here
 #include "infra/stackthreads.h"   // rw::runOnStackThreads — the scan runs on a thread whose stack its subject bound is computed for
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
+#include "infra/shellword.h"   // shellword::trimView — the allowed-tools token trim
 
 namespace rw
 {
@@ -2009,18 +2010,9 @@ inline std::vector<std::string> parseAllowedTools( const std::vector<std::string
         std::string tok;
         while( std::getline( ss, tok, ',' ) )
         {
-            std::size_t ts = 0, te = tok.size();
-            while( ts < te && strkern::isAsciiSpace( tok[ts] ) )
+            if( const std::string_view t = shellword::trimView( tok ); !t.empty() )
             {
-                ++ts;
-            }
-            while( te > ts && strkern::isAsciiSpace( tok[te - 1] ) )
-            {
-                --te;
-            }
-            if( ts < te )
-            {
-                tools.push_back( tok.substr( ts, te - ts ) );
+                tools.emplace_back( t );
             }
         }
         break;   // only the first allowed-tools: line matters
@@ -2099,11 +2091,6 @@ inline bool isConfigFenceLang( std::string_view tag ) noexcept
 
 inline constexpr const char* kExfilConfigAssignWhy = "config-assignment";
 
-// Horizontal whitespace (space or tab).
-inline bool isHorizontalBlank( char c ) noexcept
-{
-    return c == ' ' || c == '\t';
-}
 
 // True when `s` is a single non-empty plain path/token (`[A-Za-z0-9_.-/~+]`), optionally wrapped in one matching pair
 // of single or double quotes. Rejects `$` expansion, shell metacharacters, command substitution, and extra tokens.
@@ -2132,11 +2119,11 @@ inline bool isConfigAssignPlainValue( std::string_view s ) noexcept
 // Non-assignment commands, shell operators, expansions, and multi-token values all answer empty.
 inline std::string_view configAssignmentKey( std::string_view line ) noexcept
 {
-    while( !line.empty() && ( isHorizontalBlank( line.back() ) || line.back() == '\r' ) )
+    while( !line.empty() && ( strkern::isAsciiBlank( line.back() ) || line.back() == '\r' ) )
     {
         line.remove_suffix( 1 );
     }
-    while( !line.empty() && isHorizontalBlank( line.front() ) )
+    while( !line.empty() && strkern::isAsciiBlank( line.front() ) )
     {
         line.remove_prefix( 1 );
     }
@@ -2146,12 +2133,12 @@ inline std::string_view configAssignmentKey( std::string_view line ) noexcept
         return {};
     }
     std::string_view key = line.substr( 0, eq );
-    while( !key.empty() && isHorizontalBlank( key.back() ) )
+    while( !key.empty() && strkern::isAsciiBlank( key.back() ) )
     {
         key.remove_suffix( 1 );
     }
     std::string_view val = line.substr( eq + 1 );
-    while( !val.empty() && isHorizontalBlank( val.front() ) )
+    while( !val.empty() && strkern::isAsciiBlank( val.front() ) )
     {
         val.remove_prefix( 1 );
     }

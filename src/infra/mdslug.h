@@ -32,7 +32,7 @@ inline std::string mdSlugOf( std::string_view name )
     {
         if( strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c ) || c == '_' || c == '-' ) { slug += c; }
         else if( strkern::isAsciiUpper( c ) ) { slug += strkern::asciiLower( c ); }
-        else if( c == ' ' || c == '\t' ) { slug += '-'; }
+        else if( strkern::isAsciiBlank( c ) ) { slug += '-'; }
     }
     return slug;
 }

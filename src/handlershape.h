@@ -891,20 +891,7 @@ inline constexpr std::string_view kStubPhrases[] = { "not implemented", "not yet
 
 inline bool saysNotImplemented( std::string_view s )
 {
-    if( countPhrases( s, kStubPhrases ) > 0 )
-    {
-        return true;
-    }
-    for( std::size_t at = s.find( "TODO" ); at != std::string_view::npos; at = s.find( "TODO", at + 1 ) )
-    {
-        const bool leftOk  = at == 0 || !namesplit::isIdentChar( s[at - 1] );
-        const bool rightOk = at + 4 >= s.size() || !namesplit::isIdentChar( s[at + 4] );
-        if( leftOk && rightOk )
-        {
-            return true;
-        }
-    }
-    return false;
+    return countPhrases( s, kStubPhrases ) > 0 || namesplit::containsWordBoundedBy( s, "TODO", namesplit::isIdentChar );
 }
 
 // Any string literal below n that says "not implemented" (or one of its spellings).

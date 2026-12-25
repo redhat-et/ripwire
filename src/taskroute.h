@@ -89,18 +89,12 @@ inline bool commandTakesName( std::string_view command, std::string_view name )
 // made that loop byte-identical to queryshape.h's, which --quality-delta flagged as a clone of the reused helper. It is that one now.
 using queryshape::detail::lowerAscii;
 
-inline bool wordByte( char c ) noexcept
-{
-    const unsigned char u = static_cast<unsigned char>( c );
-    return strkern::isAsciiAlnum( u ) || c == '_';
-}
-
 inline std::size_t boundedFind( std::string_view haystack, std::string_view needle, std::size_t from = 0 ) noexcept
 {
     for( std::size_t p = haystack.find( needle, from ); p != std::string_view::npos; p = haystack.find( needle, p + 1 ) )
     {
-        const bool left  = p == 0 || !wordByte( haystack[p - 1] );
-        const bool right = p + needle.size() == haystack.size() || !wordByte( haystack[p + needle.size()] );
+        const bool left  = p == 0 || !namesplit::isIdentChar( haystack[p - 1] );
+        const bool right = p + needle.size() == haystack.size() || !namesplit::isIdentChar( haystack[p + needle.size()] );
         if( left && right )
         {
             return p;
@@ -284,7 +278,7 @@ inline bool cueOccurrenceIsIntentGate( std::string_view lowerTask, std::size_t b
         --end;
     }
     std::size_t from = end;
-    while( from > 0 && wordByte( lowerTask[from - 1] ) )
+    while( from > 0 && namesplit::isIdentChar( lowerTask[from - 1] ) )
     {
         --from;
     }
@@ -308,7 +302,7 @@ inline WordBefore wordBefore( std::string_view lowerTask, std::size_t pos ) noex
         --end;
     }
     std::size_t begin = end;
-    while( begin > 0 && wordByte( lowerTask[begin - 1] ) )
+    while( begin > 0 && namesplit::isIdentChar( lowerTask[begin - 1] ) )
     {
         --begin;
     }
@@ -821,7 +815,7 @@ inline std::string slotCandidate( std::string_view task, std::string_view lowerT
 inline std::string_view identifierRunOf( std::string_view token ) noexcept
 {
     std::size_t n = 0;
-    while( n < token.size() && wordByte( token[n] ) ) { ++n; }
+    while( n < token.size() && namesplit::isIdentChar( token[n] ) ) { ++n; }
     return token.substr( 0, n );
 }
 
@@ -1349,7 +1343,7 @@ inline bool saysSinceWhen( std::string_view lowerTask ) noexcept
         std::size_t begin = p + 5;
         while( begin < lowerTask.size() && lowerTask[begin] == ' ' ) { ++begin; }
         std::size_t end = begin;
-        while( end < lowerTask.size() && wordByte( lowerTask[end] ) ) { ++end; }
+        while( end < lowerTask.size() && namesplit::isIdentChar( lowerTask[end] ) ) { ++end; }
         const std::string_view word = lowerTask.substr( begin, end - begin );
         if( word.empty() )
         {

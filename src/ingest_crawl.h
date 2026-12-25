@@ -1115,7 +1115,7 @@ bool mdNestsTooDeep( std::string_view bytes ) noexcept
         while( i < byteCount && bytes[ i ] != '\n' && leading )
         {
             const char c = bytes[ i ];
-            if( c == ' ' || c == '\t' )
+            if( strkern::isAsciiBlank( c ) )
             {
                 ++indent; ++i;
             }

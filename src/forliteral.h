@@ -3497,7 +3497,7 @@ inline bool isArmHead( std::string_view code, Lang lang ) noexcept
 // the `n` bytes at `p` of `t` stand as a whole identifier (not inside a longer one, not a member after a `.`)
 inline bool wholeWordAt( std::string_view t, std::size_t p, std::size_t n ) noexcept
 {
-    return ( p == 0 || ( !namesplit::isIdentChar( t[p - 1] ) && t[p - 1] != '.' ) ) && ( p + n >= t.size() || !namesplit::isIdentChar( t[p + n] ) );
+    return grepIsWordAt( t, p, n ) && ( p == 0 || t[p - 1] != '.' );
 }
 inline std::string_view lineAtNumber( const std::string& text, const std::vector<std::size_t>& starts, std::uint32_t l ) noexcept
 {
@@ -3930,7 +3930,7 @@ inline FlagDefault flagDefaultOfRows( const IngestResult& ing, const std::vector
 // field of another receiver (`p.storage[`) is not this table.
 inline bool readsTableAt( std::string_view line, std::size_t at, std::string_view name ) noexcept
 {
-    if( at > 0 && ( taskroute::wordByte( line[at - 1] ) || line[at - 1] == '.' || line[at - 1] == '>' || line[at - 1] == ':' ) )
+    if( at > 0 && ( namesplit::isIdentChar( line[at - 1] ) || line[at - 1] == '.' || line[at - 1] == '>' || line[at - 1] == ':' ) )
     {
         return false;
     }
@@ -3991,7 +3991,7 @@ inline std::string_view boundToCallOf( std::string_view line, std::string_view f
     const std::string_view t    = pastDeclWord( trimWs( line ) );
     const std::string_view name = taskroute::identifierRunOf( t );
     std::size_t            i    = name.size();
-    while( i < t.size() && ( t[i] == ' ' || t[i] == ',' || taskroute::wordByte( t[i] ) ) )
+    while( i < t.size() && ( t[i] == ' ' || t[i] == ',' || namesplit::isIdentChar( t[i] ) ) )
     {
         ++i;   // `s, err` before the assignment
     }

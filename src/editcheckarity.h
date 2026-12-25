@@ -132,21 +132,7 @@ namespace arity_detail
 {
 using rw::shellword::trimView;   // the one both-ends ASCII whitespace trim
 
-inline bool isIdentifier( std::string_view s ) noexcept
-{
-    if( s.empty() || strkern::isAsciiDigit( s[0] ) )
-    {
-        return false;
-    }
-    for( const char c : s )
-    {
-        if( !namesplit::isIdentChar( c ) )
-        {
-            return false;
-        }
-    }
-    return true;
-}
+using rw::namesplit::isIdentifier;   // a non-digit start, then identifier bytes: the house test, not a second copy of it
 
 // `ARGS` or `PARAMS( x )`: an ALL-CAPS identifier standing where a parameter belongs — it may expand to any number of them.
 inline bool isMacroEntry( std::string_view e ) noexcept

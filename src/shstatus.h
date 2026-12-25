@@ -848,7 +848,7 @@ private:
             newline();
             return;
         }
-        if( c == ' ' || c == '\t' )
+        if( strkern::isAsciiBlank( c ) )
         {
             prevBlank_ = true;
             ++i_;
