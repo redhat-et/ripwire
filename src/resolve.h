@@ -336,6 +336,21 @@ struct WsIncludeCtx
     std::vector<ConfigAlias>             configAliases;   // §3.2 tsconfig paths / go.mod replace evidence (empty ⇒ none)
 };
 
+// A labeled path (`<label>/rel`) with its root label and the '/' after it removed; unchanged when it does not start with the label.
+inline std::string_view stripRootLabel( std::string_view labeled, std::string_view label ) noexcept
+{
+    if( !labeled.starts_with( label ) )
+    {
+        return labeled;
+    }
+    labeled.remove_prefix( label.size() );
+    if( labeled.starts_with( '/' ) )
+    {
+        labeled.remove_prefix( 1 );
+    }
+    return labeled;
+}
+
 // Join a base directory with a relative candidate, lexically normalize (`.`/`..` collapse; `..`-escape →
 // empty), and look it up in fileIndex. Returns the fileId on an EXACT hit, else kNoFile. The C-family
 // quote-include primitive, factored out so every language's Step-A shares one sound join+lookup.
@@ -404,16 +419,7 @@ inline std::uint32_t joinNormalizeLookup( std::string_view baseDir, std::string_
 
     // rule 3 (§3.1a): the DISK-shape probe. Reconstruct the includer's absolute base directory from its
     // root realpath + its labeled dir minus the label, join, normalize, and look up the absolute index.
-    const std::string& label = ws->rootLabels[ incRoot ];
-    std::string_view   relBase = baseDir;
-    if( relBase.size() >= label.size() && relBase.compare( 0, label.size(), label ) == 0 )
-    {
-        relBase.remove_prefix( label.size() );
-        if( !relBase.empty() && relBase.front() == '/' )
-        {
-            relBase.remove_prefix( 1 );
-        }
-    }
+    const std::string_view relBase = stripRootLabel( baseDir, ws->rootLabels[ incRoot ] );
     std::string absJoined;
     absJoined.reserve( ws->rootAbs[ incRoot ].size() + relBase.size() + rel.size() + relTail.size() + 2 );
     absJoined.append( ws->rootAbs[ incRoot ] );
@@ -3203,44 +3209,51 @@ inline std::string dartPubspecName( std::string_view yaml )
     return {};
 }
 
+// Every root-relative directory D with an indexed file of `lang` somewhere under D/<dirName>/ (`src` for a Python src layout, `lib` for
+// a Dart package; only `lang`'s files count, so a src/ of Rust alone is no Python src layout). The crawl root counts as "" only when
+// `rootCounts`: a Dart root package's lib/ is the root's, while a root-level src/ was never read as a Python src layout.
+inline HashSet<std::string> layoutDirsOf( const IngestResult& ing, IncludeLang lang, std::string_view dirName, bool rootCounts )
+{
+    HashSet<std::string> out;
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
+    {
+        const std::string_view rel = rootRelPath( ing, f );
+        if( includeLangOf( rel ) != lang )
+        {
+            continue;
+        }
+        for( std::size_t at = rel.find( dirName ); at != std::string_view::npos; at = rel.find( dirName, at + 1 ) )
+        {
+            const bool dirEnds   = at + dirName.size() < rel.size() && rel[ at + dirName.size() ] == '/';
+            const bool dirStarts = at == 0 ? rootCounts : rel[ at - 1 ] == '/';
+            if( dirEnds && dirStarts )
+            {
+                out.insert( std::string( rel.substr( 0, at == 0 ? 0 : at - 1 ) ) );
+            }
+        }
+    }
+    return out;
+}
+
 // The package census for `package:` URIs: the name and directory of every indexed pubspec.yaml whose lib/ holds an indexed Dart file
 // (a `package:` URI resolves only into lib/, so a pubspec with none, such as a template copy, is no target and must not make a real
 // package's name ambiguous). Only an indexed pubspec is read: the tree key pins its content, so an index built over this adjacency can
 // be kept (verbfs_slotreg.h, `nowrite=reads`). Empty when the tree holds no Dart file.
 inline DartPackages buildDartPackages( const IngestResult& ing )
 {
-    constexpr std::string_view kLib = "lib/";
     DartPackages               out;
-    std::vector<std::uint32_t> pubspecs;
-    HashSet<std::string>       libOwners;   // every root-relative directory with an indexed Dart file somewhere under its lib/
-    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
+    const HashSet<std::string> libDirs = layoutDirsOf( ing, IncludeLang::Dart, "lib", /*rootCounts=*/true );   // empty on a tree without Dart: then nothing is read
+    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ) && !libDirs.empty(); ++f )
     {
         const std::string_view rel = rootRelPath( ing, f );
-        if( includeLangOf( rel ) == IncludeLang::Dart )
+        if( ( rel != "pubspec.yaml" && !rel.ends_with( "/pubspec.yaml" ) ) || !libDirs.contains( std::string( includerDir( rel ) ) ) )
         {
-            for( std::size_t at = rel.find( kLib ); at != std::string_view::npos; at = rel.find( kLib, at + 1 ) )
-            {
-                if( at == 0 || rel[ at - 1 ] == '/' )
-                {
-                    libOwners.insert( std::string( rel.substr( 0, at == 0 ? 0 : at - 1 ) ) );
-                }
-            }
-        }
-        if( rel == "pubspec.yaml" || rel.ends_with( "/pubspec.yaml" ) )
-        {
-            pubspecs.push_back( f );
-        }
-    }
-    for( const std::uint32_t f : pubspecs )
-    {
-        if( !libOwners.contains( std::string( includerDir( rootRelPath( ing, f ) ) ) ) )
-        {
-            continue;   // no Dart file under its lib/: nothing a `package:` URI could reach
+            continue;   // not a pubspec, or no Dart file under its lib/: nothing a `package:` URI could reach
         }
         const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) );
         if( std::string name = text ? dartPubspecName( *text ) : std::string{}; !name.empty() )
         {
-            out.dirsOf[ std::move( name ) ].emplace_back( includerDir( rootRelPath( ing, f ) ) );
+            out.dirsOf[ std::move( name ) ].emplace_back( includerDir( rel ) );
         }
     }
     for( auto& [ name, dirs ] : out.dirsOf )
@@ -6367,26 +6380,6 @@ inline bool isBareTsSpecifier( std::string_view includerPath, std::string_view t
 }
 } // namespace tsimport
 
-// Every root-relative directory with an indexed Python file somewhere under its src/ (a src/ of Rust alone is no src layout).
-inline HashSet<std::string> pythonSrcLayoutDirs( const IngestResult& ing )
-{
-    constexpr std::string_view kSrc = "/src/";
-    HashSet<std::string>       out;
-    for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
-    {
-        const std::string_view rel = rootRelPath( ing, f );
-        if( includeLangOf( rel ) != IncludeLang::Python )
-        {
-            continue;
-        }
-        for( std::size_t at = rel.find( kSrc ); at != std::string_view::npos; at = rel.find( kSrc, at + 1 ) )
-        {
-            out.insert( std::string( rel.substr( 0, at ) ) );
-        }
-    }
-    return out;
-}
-
 // The root-relative directories holding an indexed pyproject.toml, and the uv workspaces those files declare. The member globs
 // are a WorkspaceDecl, the declaration package.json workspaces use (a later `!glob` excludes).
 struct PyprojectScan
@@ -6428,7 +6421,7 @@ inline PythonWorkspace buildPythonWorkspace( const IngestResult& ing )
     {
         return out;
     }
-    const HashSet<std::string> srcLayouts = pythonSrcLayoutDirs( ing );
+    const HashSet<std::string> srcLayouts = layoutDirsOf( ing, IncludeLang::Python, "src", /*rootCounts=*/false );
     for( const std::string& dir : pyprojects.dirs )
     {
         for( const tsimport::WorkspaceDecl& d : pyprojects.workspaces )
@@ -6617,16 +6610,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
         for( std::uint32_t f = 0; f < F; ++f )
         {
             const std::uint32_t     r     = ing.fileRoot[ f ];
-            const std::string&      label = ing.rootLabels[ r ];
-            std::string_view        rel   = ing.files[ f ];
-            if( rel.size() >= label.size() && rel.compare( 0, label.size(), label ) == 0 )
-            {
-                rel.remove_prefix( label.size() );
-                if( !rel.empty() && rel.front() == '/' )
-                {
-                    rel.remove_prefix( 1 );
-                }
-            }
+            const std::string_view  rel   = stripRootLabel( ing.files[ f ], ing.rootLabels[ r ] );
             std::string abs = ing.rootReals[ r ];
             if( !rel.empty() ) { abs.push_back( '/' );  abs.append( rel ); }
             wsCtx.absIndex.emplace( lexicalNormalize( abs ), f );
