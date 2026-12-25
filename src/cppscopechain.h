@@ -160,11 +160,12 @@ inline bool editCheckAllCaps( std::string_view w ) noexcept
     return w.size() >= 2 && lower == w.end() && !strkern::isAsciiDigit( w[0] );
 }
 
+// only blanks sit between the start of i's line and i: walking back over them reaches the text's start or a newline
+// (a newline is not a blank, so the walk never crosses one) — no scan back to the line start through a long line
 inline bool editCheckLineStartsAt( std::string_view text, std::size_t i ) noexcept
 {
-    const std::size_t lineStart = ( i == 0 ) ? std::string_view::npos : text.rfind( '\n', i - 1 );
-    const std::size_t from      = ( lineStart == std::string_view::npos ) ? 0 : lineStart + 1;
-    return strkern::kTrimBlank.firstNot( text.substr( from, i - from ) ) == std::string_view::npos;
+    const std::size_t k = strkern::kTrimBlank.skipBack( text, i );
+    return k == 0 || text[k - 1] == '\n';
 }
 
 // does the identifier [i, end) stand alone on its line (an argument list after it allowed)?

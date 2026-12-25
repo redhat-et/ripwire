@@ -1768,13 +1768,10 @@ struct TrimCase
     std::string_view   literal;
 };
 
-TEST_CASE( "strkern: I5 kTrimBlank/BlankCr/BlankNl/Line/Space skip/skipBack/firstNot/lastNot/trim == find_*_not_of of the literal" )
+// Every byte alone and framed, the hand-picked edges, and 4,000 fixed-seed strings over the members, the other bytes
+// next to them (\v \f beside the sets that omit them), a high byte and NUL.
+std::vector<std::string> trimCorpus()
 {
-    const TrimCase sets[] = {
-        { "kTrimBlank", &sk::kTrimBlank, " \t" },        { "kTrimBlankCr", &sk::kTrimBlankCr, " \t\r" },
-        { "kTrimBlankNl", &sk::kTrimBlankNl, " \t\n" },  { "kTrimLine", &sk::kTrimLine, " \t\r\n" },
-        { "kTrimSpace", &sk::kTrimSpace, " \t\n\v\f\r" },
-    };
     std::vector<std::string> corpus = { "", " ", "\t", "\r", "\n", "\v", "\f", "  \t \r\n\v\f ", "abc", "a b", " a ", "\ta\t", "\r\nx\r\n", "\vx\f",
                                         " \t\r\n\v\fword\f\v\n\r\t ", "x\v", "\fx", "a  \t  b", std::string( 40, ' ' ) + "deep", "tail" + std::string( 40, '\t' ) };
     for( int v = 0; v < 256; ++v )
@@ -1796,59 +1793,80 @@ TEST_CASE( "strkern: I5 kTrimBlank/BlankCr/BlankNl/Line/Space skip/skipBack/firs
         }
         corpus.push_back( std::move( s ) );
     }
-    long        checks = 0, members = 0, trimmedSomething = 0;
+    return corpus;
+}
+
+// The running result of I5: how many comparisons ran, and the first that disagreed (empty when none did).
+struct TrimTally
+{
+    long        checks = 0;
     std::string fail;
-    const auto  note = [ & ]( bool ok, const TrimCase& t, const char* op, const std::string& s, std::size_t i ) {
+    void        note( bool ok, const TrimCase& t, const char* op, std::string_view s, std::size_t i )
+    {
         ++checks;
         if( !ok && fail.empty() )
         {
             fail = std::string( t.name ) + "." + op + " on a " + std::to_string( s.size() ) + "-byte string at " + std::to_string( i );
         }
+    }
+};
+
+// One string through every operation of one set, each against find_*_not_of of the set's literal. True when it trims anything.
+bool checkTrimString( const TrimCase& t, std::string_view s, TrimTally& tally )
+{
+    const std::size_t npos = std::string_view::npos, first = s.find_first_not_of( t.literal ), last = s.find_last_not_of( t.literal );
+    for( std::size_t i = 0; i <= s.size() + 2; ++i )
+    {
+        const std::size_t want = s.find_first_not_of( t.literal, i );
+        tally.note( t.set->firstNot( s, i ) == want, t, "firstNot", s, i );
+        tally.note( t.set->skip( s, i ) == ( i >= s.size() ? i : std::min( want, s.size() ) ), t, "skip", s, i );
+        tally.note( t.set->lastNot( s, i ) == s.find_last_not_of( t.literal, i ), t, "lastNot", s, i );
+    }
+    tally.note( t.set->lastNot( s ) == last, t, "lastNot(npos)", s, npos );
+    for( std::size_t e = 0; e <= s.size(); ++e )
+    {
+        const std::size_t lastBefore = e == 0 ? npos : s.find_last_not_of( t.literal, e - 1 );
+        const std::size_t want       = lastBefore == npos ? 0 : lastBefore + 1;
+        tally.note( t.set->skipBack( s, e ) == want, t, "skipBack", s, e );
+        tally.note( t.set->skipBack( s, e, e / 2 ) == std::max( e / 2, want ), t, "skipBack(lo)", s, e );
+    }
+    const std::string_view wantLeft  = first == npos ? s.substr( s.size() ) : s.substr( first );
+    const std::string_view wantRight = last == npos ? s.substr( 0, 0 ) : s.substr( 0, last + 1 );
+    const std::string_view wantBoth  = first == npos ? s.substr( s.size() ) : s.substr( first, last - first + 1 );
+    tally.note( t.set->trimLeft( s ) == wantLeft && t.set->trimLeft( s ).data() == wantLeft.data(), t, "trimLeft", s, 0 );
+    tally.note( t.set->trimRight( s ) == wantRight && t.set->trimRight( s ).data() == s.data(), t, "trimRight", s, 0 );
+    tally.note( t.set->trim( s ) == wantBoth, t, "trim", s, 0 );
+    return wantBoth.size() != s.size();
+}
+
+TEST_CASE( "strkern: I5 kTrimBlank/BlankCr/BlankNl/Line/Space skip/skipBack/firstNot/lastNot/trim == find_*_not_of of the literal" )
+{
+    const TrimCase sets[] = {
+        { "kTrimBlank", &sk::kTrimBlank, " \t" },        { "kTrimBlankCr", &sk::kTrimBlankCr, " \t\r" },
+        { "kTrimBlankNl", &sk::kTrimBlankNl, " \t\n" },  { "kTrimLine", &sk::kTrimLine, " \t\r\n" },
+        { "kTrimSpace", &sk::kTrimSpace, " \t\n\v\f\r" },
     };
+    const std::vector<std::string> corpus = trimCorpus();
+    TrimTally                      tally;
+    long                           members = 0, trimmedSomething = 0;
     for( const TrimCase& t : sets )
     {
         for( int v = 0; v < 256; ++v )
         {
             const bool want = t.literal.find( static_cast<char>( v ) ) != std::string_view::npos;
-            note( t.set->has( static_cast<char>( v ) ) == want && t.set->has( static_cast<unsigned char>( v ) ) == want, t, "has", "", std::size_t( v ) );
+            tally.note( t.set->has( static_cast<char>( v ) ) == want && t.set->has( static_cast<unsigned char>( v ) ) == want, t, "has", "", std::size_t( v ) );
             members += want ? 1 : 0;
         }
-        for( const std::string& str : corpus )
-        {
-            const std::string_view s( str );
-            const std::size_t      first = s.find_first_not_of( t.literal ), last = s.find_last_not_of( t.literal );
-            for( std::size_t i = 0; i <= s.size() + 2; ++i )
-            {
-                const std::size_t want = s.find_first_not_of( t.literal, i );
-                note( t.set->firstNot( s, i ) == want, t, "firstNot", str, i );
-                note( t.set->skip( s, i ) == ( i >= s.size() ? i : std::min( want, s.size() ) ), t, "skip", str, i );
-                note( t.set->lastNot( s, i ) == s.find_last_not_of( t.literal, i ), t, "lastNot", str, i );
-            }
-            note( t.set->lastNot( s ) == last, t, "lastNot(npos)", str, std::string_view::npos );
-            for( std::size_t e = 0; e <= s.size(); ++e )
-            {
-                const std::size_t lastBefore = e == 0 ? std::string_view::npos : s.find_last_not_of( t.literal, e - 1 );
-                note( t.set->skipBack( s, e ) == ( lastBefore == std::string_view::npos ? 0 : lastBefore + 1 ), t, "skipBack", str, e );
-                const std::size_t lo = e / 2;
-                note( t.set->skipBack( s, e, lo ) == std::max( lo, lastBefore == std::string_view::npos ? 0 : lastBefore + 1 ), t, "skipBack(lo)", str, e );
-            }
-            const std::string_view wantLeft  = first == std::string_view::npos ? s.substr( s.size() ) : s.substr( first );
-            const std::string_view wantRight = last == std::string_view::npos ? s.substr( 0, 0 ) : s.substr( 0, last + 1 );
-            const std::string_view wantBoth  = first == std::string_view::npos ? s.substr( s.size() ) : s.substr( first, last - first + 1 );
-            note( t.set->trimLeft( s ) == wantLeft && t.set->trimLeft( s ).data() == wantLeft.data(), t, "trimLeft", str, 0 );
-            note( t.set->trimRight( s ) == wantRight && t.set->trimRight( s ).data() == s.data(), t, "trimRight", str, 0 );
-            note( t.set->trim( s ) == wantBoth, t, "trim", str, 0 );
-            trimmedSomething += wantBoth.size() != s.size() ? 1 : 0;
-        }
+        trimmedSomething += std::ranges::count_if( corpus, [ & ]( const std::string& s ) { return checkTrimString( t, s, tally ); } );
     }
     static_assert( sk::kTrimBlank.trim( " \tx\t " ) == "x" && sk::kTrimBlankCr.trimRight( "x \r" ) == "x" && sk::kTrimBlank.trimRight( "x \r" ) == "x \r"
                    && sk::kTrimBlankNl.firstNot( "\n\t x" ) == 3 && sk::kTrimBlankCr.lastNot( "\r" ) == std::string_view::npos );   // not the mutated two
     // members, counted from the literals: 2 + 3 + 3 + 4 + 6 = 18; a set that strips nothing cannot pass the trimmed count
-    INFO( "checks: ", checks, "  members: ", members, "  corpus: ", corpus.size(), "  trimmed: ", trimmedSomething, "  first divergence: ", fail );
+    INFO( "checks: ", tally.checks, "  members: ", members, "  corpus: ", corpus.size(), "  trimmed: ", trimmedSomething, "  first divergence: ", tally.fail );
     CHECK( members == 18 );
     CHECK( trimmedSomething > 5000 );
-    CHECK( checks > 1000000 );
-    CHECK( fail.empty() );
+    CHECK( tally.checks > 1000000 );
+    CHECK( tally.fail.empty() );
 }
 
 // I6 — hexDigitValue against the per-file if-chain it replaced (defectshape / lsp / mcpjson), both overloads, all 256 bytes,
