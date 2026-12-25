@@ -40,6 +40,7 @@
 #include "infra/Diagnostics.h"  // DISCLOSE (no-op in release; the fprintf below is the visible line)
 #include "infra/tablelookup.h"   // findByField
 #include "infra/fileSetStore.h" // FileAdjacency: dependencyMeasure reads the file graph
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 namespace rw
 {
@@ -196,10 +197,7 @@ inline Lang langOfPath( std::string_view path ) noexcept
         return Lang::Unknown;
     }
     std::string ext( path.substr( dot ) );
-    for( char& c : ext )
-    {
-        c = static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
-    }
+    strkern::lowerAsciiInPlace( ext );
 
     for( const LintExtRow& r : kLintExtRows )
     {
@@ -736,10 +734,7 @@ inline std::vector<LintRule> loadLintRules( const std::string& dir )
             continue;
         }
         std::string ext = it->path().extension().string();
-        for( char& c : ext )
-        {
-            c = static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
-        }
+        strkern::lowerAsciiInPlace( ext );
         if( ext == ".yml" || ext == ".yaml" )
         {
             files.push_back( it->path().string() );

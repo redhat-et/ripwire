@@ -86,17 +86,7 @@ inline DocKind docKindOf( std::string_view extLower ) noexcept
 inline std::string lowerExtOf( std::string_view path )
 {
     const std::size_t dot = path.find_last_of( '.' );
-    if( dot == std::string_view::npos )
-    {
-        return {};
-    }
-    std::string ext;
-    ext.reserve( path.size() - dot );
-    for( std::size_t i = dot; i < path.size(); ++i )
-    {
-        ext.push_back( char( std::tolower( (unsigned char)path[i] ) ) );
-    }
-    return ext;
+    return dot == std::string_view::npos ? std::string() : strkern::lowerAsciiCopy( path.substr( dot ) );
 }
 
 inline bool isDocExtension( std::string_view extLower ) noexcept

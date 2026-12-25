@@ -104,6 +104,7 @@
 #include "infra/sortutil.h"    // svLess: the string_view order a comparator lambda may use (portablebuildcheck #6c)
 #include "infra/tablelookup.h"  // findByField: an assignment by its node
 #include "shstatus.h"          // vacuous-assert: the B43 exit-status matcher (one matcher, common code)
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 namespace rw::defectshape
 {
@@ -1095,8 +1096,7 @@ inline bool escapeSpellsBrace( std::string_view content, bool python ) noexcept
                 return true;   // a delimited escape (C++23 \x{..}, \o{..}, \u{..}, \N{..})
             }
             const std::size_t close = content.find( '}', j );
-            std::string        name( content.substr( j + 1, close == std::string_view::npos ? 0 : close - j - 1 ) );
-            std::ranges::transform( name, name.begin(), []( char ch ) { return static_cast<char>( std::toupper( static_cast<unsigned char>( ch ) ) ); } );
+            const std::string  name = strkern::upperAsciiCopy( content.substr( j + 1, close == std::string_view::npos ? 0 : close - j - 1 ) );
             if( name == "LEFT CURLY BRACKET" || name == "RIGHT CURLY BRACKET" )
             {
                 return true;
@@ -1471,7 +1471,7 @@ inline std::vector<std::string> nameTokens( std::string_view w )
             out.push_back( cur );
             cur.clear();
         }
-        cur.push_back( upper ? static_cast<char>( c - 'A' + 'a' ) : c );
+        cur.push_back( strkern::asciiLower( c ) );
     }
     if( !cur.empty() )
     {
@@ -6098,8 +6098,7 @@ inline bool commentStatesOmission( std::string_view src, std::size_t b, std::siz
         }
         const std::size_t stop = src[i + 1] == '/' ? src.find( '\n', i ) : src.find( "*/", i + 2 );
         const std::string_view text = src.substr( i, ( stop == std::string_view::npos ? src.size() : stop ) - i );
-        std::string lower( text );
-        std::ranges::transform( lower, lower.begin(), []( unsigned char c ) { return static_cast<char>( std::tolower( c ) ); } );
+        const std::string lower = strkern::lowerAsciiCopy( text );
         const bool phrase = std::any_of( kPhrases.begin(), kPhrases.end(), [ & ]( std::string_view p ) { return lower.find( p ) != std::string::npos; } );
         const bool names  = std::any_of( missing.begin(), missing.end(), [ & ]( const std::string& m )
                                          { return rw::namesplit::containsWordBoundedBy( text, rw::namesplit::afterLast( m, ":" ), isIdentChar ); } );

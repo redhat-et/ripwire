@@ -28,6 +28,7 @@
 #include "model.h"        // IngestResult, rootRelPath, diskPath
 #include "infra/namesplit.h" // namesplit::afterLast — the ONE base-name cut
 #include "infra/sortutil.h" // sortutil::svLess — string_view ordering is never operator< (portablebuildcheck #6)
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <array>
@@ -238,8 +239,7 @@ inline bool saysGenerated( std::string_view text ) noexcept
 // changelog.d, changes, .changes, .changeset for a directory (towncrier, changie, changesets fragments).
 inline bool changelogName( std::string_view name, bool dir ) noexcept
 {
-    std::string low( name );
-    std::ranges::transform( low, low.begin(), []( unsigned char ch ) { return char( std::tolower( ch ) ); } );
+    const std::string low = strkern::lowerAsciiCopy( name );
     if( dir )
     {
         return low == "changelog" || low == "changelog.d" || low == "changes" || low == ".changes" || low == ".changeset";

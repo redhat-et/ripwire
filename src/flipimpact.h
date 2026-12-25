@@ -76,6 +76,7 @@
 #include "infra/Diagnostics.h"  // DISCLOSE
 
 #include "btree.hpp"      // gtl::btree_map — sorted iteration (house rule: never std::map)
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <cctype>
@@ -716,15 +717,14 @@ inline ValueScanResult scanValueLane( const IngestResult& ing, const std::string
 inline std::vector<std::string> nearestGateNames( const std::vector<darkflags::Gate>& gates, std::string_view want,
                                                   std::size_t maxOut = kMaxNearMisses, std::size_t* totalOut = nullptr )
 {
-    const auto lower = []( std::string_view v ) { std::string o; o.reserve( v.size() ); for( char c : v ) { o.push_back( char( std::tolower( (unsigned char)c ) ) ); } return o; };
-    const std::string wantLow = lower( want );
+    const std::string wantLow = strkern::lowerAsciiCopy( want );
 
     constexpr int     kContainsBonus = 1000;   // a literal containment beats any prefix score, by construction
     struct Cand { int score; std::string name; };
     std::vector<Cand> cands;
     for( const darkflags::Gate& g : gates )
     {
-        const std::string low = lower( g.name );
+        const std::string low = strkern::lowerAsciiCopy( g.name );
         int score = 0;
         if( !wantLow.empty() && low.find( wantLow ) != std::string::npos )
         {

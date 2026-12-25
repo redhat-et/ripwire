@@ -32,6 +32,7 @@
 #include "lintrules.h"    // (loaded transitively; langOfPath is consulted by the LANES, not here)
 #include "docparse.h"     // rw::docparse::detail::readWholeFile — the config read
 #include "infra/emit.h"   // rw::emitTo — the disclose lines
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 namespace rw
 {
@@ -50,11 +51,7 @@ inline std::string canonicalKey( std::string_view s )
         return {};   // an empty/ludicrous key can never be an id, and joining it at the lookup site
                      // would let every oversized key alias one another
     }
-    std::string out( s );
-    for( char& c : out )
-    {
-        c = static_cast< char >( std::tolower( static_cast< unsigned char >( c ) ) );
-    }
+    std::string out = strkern::lowerAsciiCopy( s );
     for( std::size_t i = 0; i < out.size(); )
     {
         if( out[ i ] == ' ' || out[ i ] == '-' )

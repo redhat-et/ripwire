@@ -39,6 +39,7 @@
 #include "infra/namesplit.h"   // isIdentChar
 #include "infra/sortutil.h"    // svLess — the explicit byte order for string searches (portablebuildcheck #6)
 #include "valuerefindex.h"      // ClassFamilies — owner class and written-base family
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <cctype>
@@ -122,11 +123,11 @@ inline std::string snakeOfCamel( std::string_view s )
     for( std::size_t i = 0; i < s.size(); ++i )
     {
         const unsigned char c = static_cast<unsigned char>( s[i] );
-        out.push_back( char( std::tolower( c ) ) );
+        out.push_back( strkern::asciiLower( s[i] ) );
         if( std::islower( c ) && i + 1 < s.size() && std::isupper( static_cast<unsigned char>( s[ i + 1 ] ) ) )
         {
             out.push_back( '_' );
-            out.push_back( char( std::tolower( static_cast<unsigned char>( s[ i + 1 ] ) ) ) );
+            out.push_back( strkern::asciiLower( s[ i + 1 ] ) );
             ++i;
         }
     }

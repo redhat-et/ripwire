@@ -31,6 +31,7 @@
 #include "query.h"
 #include "infra/emit.h"      // rw::emitTo — the refusal lines
 #include "infra/shquote.h"   // rw::shSingleQuote — the suggestion prints as a flag the user pastes
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <charconv>
@@ -77,7 +78,7 @@ inline std::string repairFold( std::string_view word, bool dropDashes, std::span
     {
         if( !dropDashes || ( ch != '-' && ch != '_' ) )
         {
-            w += static_cast<char>( std::tolower( static_cast<unsigned char>( ch ) ) );
+            w += strkern::asciiLower( ch );
         }
     }
     const auto hit = std::ranges::find( table, std::string_view( w ), &RepairAlias::from );
