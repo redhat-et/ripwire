@@ -5,9 +5,9 @@
 // may include the other: darkflags.h pulls in the ingest graph, and shstatus.h stays std-and-infra only so
 // the H4 harness (test/shstatus_harness.cpp, compiled by test/gateexitcheck.sh) still builds it alone.
 
-#include <cctype>
 #include <cstddef>
 #include <string_view>
+#include "strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::shellword
 {
@@ -16,11 +16,11 @@ namespace rw::shellword
 inline std::string_view trimView( std::string_view s )
 {
     std::size_t a = 0, b = s.size();
-    while( a < b && std::isspace( (unsigned char)s[a] ) )
+    while( a < b && strkern::isAsciiSpace( s[a] ) )
     {
         ++a;
     }
-    while( b > a && std::isspace( (unsigned char)s[b - 1] ) )
+    while( b > a && strkern::isAsciiSpace( s[b - 1] ) )
     {
         --b;
     }
@@ -32,7 +32,7 @@ inline std::string_view trimView( std::string_view s )
 inline bool shellIsRedirect( std::string_view word ) noexcept
 {
     std::size_t k = 0;
-    while( k < word.size() && std::isdigit( (unsigned char)word[k] ) )
+    while( k < word.size() && strkern::isAsciiDigit( word[k] ) )
     {
         ++k;
     }

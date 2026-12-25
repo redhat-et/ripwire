@@ -96,7 +96,7 @@ inline constexpr std::string_view kOrientVocabulary[] = {
 // Every word of `lq` (lowered; a word is a run of letters and digits) is orient vocabulary: the question has no topic.
 [[nodiscard]] inline bool onlyOrientWords( std::string_view lq ) noexcept
 {
-    const auto alnum = []( char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ); };
+    const auto alnum = []( char c ) noexcept { return strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c ); };
     for( std::size_t at = 0; at < lq.size(); )
     {
         if( !alnum( lq[ at ] ) )
@@ -461,8 +461,8 @@ inline void splitClusters( const SkeletonInputs& in, std::vector<SkeletonRow>& r
     std::string out;
     for( const char c : s )
     {
-        if( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) ) { out += c; }
-        else if( c >= 'A' && c <= 'Z' ) { out += strkern::asciiLower( c ); }
+        if( strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c ) ) { out += c; }
+        else if( strkern::isAsciiUpper( c ) ) { out += strkern::asciiLower( c ); }
     }
     return out;
 }

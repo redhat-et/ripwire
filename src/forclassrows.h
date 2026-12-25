@@ -34,6 +34,7 @@
 #include "forrowsignal.h" // lowerRowsTiedWithPrefix — the shared tie step after a prefix rebuild
 #include "infra/emit.h"   // rw::emitTo / rw::formatTo
 #include "model.h"
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -84,7 +85,7 @@ inline ClassRowsParams classRowsParamsParse( std::string_view s )
         v = 0;
         for( const char c : d )
         {
-            if( c < '0' || c > '9' ) { return false; }
+            if( !strkern::isAsciiDigit( c ) ) { return false; }
             v = v * 10 + std::size_t( c - '0' );
             if( v > cap ) { return false; }
         }

@@ -32,6 +32,7 @@
 #include "resolve.h"             // JsonNode, parseJsonObject, exportsEntry, splitPackageSpecifier, joinNormalizeLookup, includerDir,
                                  // lexicalNormalize, jsRuntimeSourceExtOf
 #include "serialize.h"           // escapeXml
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -80,7 +81,7 @@ inline bool specCueWord( std::string_view w )
 
 inline bool identWord( std::string_view w )
 {
-    return !w.empty() && !( w.front() >= '0' && w.front() <= '9' )
+    return !w.empty() && !strkern::isAsciiDigit( w.front() )
         && std::ranges::all_of( w, []( char ch ) { return namesplit::isIdentChar( ch ) || ch == '$'; } );
 }
 
@@ -151,7 +152,7 @@ inline std::optional<ImportSpecTask> importSpecOf( const std::vector<std::string
     for( const std::string_view tok : tokens )   // a dotted `a.b.NAME`: the module is every segment but the last
     {
         const std::vector<std::string_view> segs = dottedSegments( tok );
-        if( segs.size() >= 3 || ( segs.size() == 2 && !( segs.back().front() >= 'a' && segs.back().front() <= 'z' ) ) )
+        if( segs.size() >= 3 || ( segs.size() == 2 && !strkern::isAsciiLower( segs.back().front() ) ) )
         {
             return ImportSpecTask{ std::string( segs.back() ), std::string( tok.substr( 0, tok.size() - segs.back().size() - 1 ) ), true };
         }

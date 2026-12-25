@@ -48,6 +48,7 @@
 #include "infra/ownedfile.h" // openOwnedFile — an oversized file's head, read to tell text from binary
 #include "infra/Diagnostics.h" // DISCLOSE — a floored count
 #include "forqsitesswitch.h" // thetaElevenOn — the switch (default ON; RIPWIRE_THETA11=0 off)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -81,12 +82,8 @@ namespace detail
 [[nodiscard]] inline bool isWordByte( unsigned char c ) noexcept { return darkflags::identByte( c ); }
 [[nodiscard]] inline bool isIdentStart( unsigned char c ) noexcept
 {
-    return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '_';
+    return strkern::isAsciiAlpha( c ) || c == '_';
 }
-[[nodiscard]] inline bool isAlpha( unsigned char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ); }
-[[nodiscard]] inline bool isDigit( unsigned char c ) noexcept { return c >= '0' && c <= '9'; }
-[[nodiscard]] inline bool isUpper( unsigned char c ) noexcept { return c >= 'A' && c <= 'Z'; }
-[[nodiscard]] inline bool isLower( unsigned char c ) noexcept { return c >= 'a' && c <= 'z'; }
 
 // The length of the qualifier separator at s[i] ("::", ".", or "->" when `arrow`), 0 when none.
 [[nodiscard]] inline std::size_t sepAt( std::string_view s, std::size_t i, bool arrow ) noexcept
@@ -131,7 +128,7 @@ namespace detail
         ++j;
         ++dashes;
     }
-    if( dashes < minDashes || j >= s.size() || !isAlpha( (unsigned char)s[j] ) )
+    if( dashes < minDashes || j >= s.size() || !strkern::isAsciiAlpha( s[j] ) )
     {
         return i;
     }
@@ -206,13 +203,13 @@ namespace detail
     {
         const auto a = (unsigned char)x[i];
         const auto b = (unsigned char)x[i + 1];
-        if( ( isLower( a ) && isUpper( b ) ) || ( isAlpha( a ) && isDigit( b ) ) || ( isDigit( a ) && isAlpha( b ) ) )
+        if( ( strkern::isAsciiLower( a ) && strkern::isAsciiUpper( b ) ) || ( strkern::isAsciiAlpha( a ) && strkern::isAsciiDigit( b ) ) || ( strkern::isAsciiDigit( a ) && strkern::isAsciiAlpha( b ) ) )
         {
             return true;
         }
     }
-    const bool allCaps = x.size() >= 3 && isUpper( (unsigned char)x[0] )
-                         && std::all_of( x.begin() + 1, x.end(), []( char c ) { return isUpper( static_cast<unsigned char>( c ) ) || isDigit( static_cast<unsigned char>( c ) ); } );
+    const bool allCaps = x.size() >= 3 && strkern::isAsciiUpper( x[0] )
+                         && std::all_of( x.begin() + 1, x.end(), []( char c ) { return strkern::isAsciiUpper( c ) || strkern::isAsciiDigit( c ); } );
     return allCaps;   // CamelCase (`[A-Z][a-z]+[A-Z]\w*`) always carries a lower→Upper seam, caught above
 }
 
@@ -307,8 +304,8 @@ inline void scanProse( std::string_view q, std::vector<RawToken>& raw )
 
 [[nodiscard]] inline bool isLowerWord( std::string_view x ) noexcept
 {
-    return std::ranges::any_of( x, []( char ch ) { return isLower( (unsigned char)ch ); } )
-           && std::ranges::none_of( x, []( char ch ) { return isUpper( (unsigned char)ch ); } );
+    return std::ranges::any_of( x, []( char ch ) { return strkern::isAsciiLower( ch ); } )
+           && std::ranges::none_of( x, []( char ch ) { return strkern::isAsciiUpper( ch ); } );
 }
 
 // Rule 1's keep tests, in cands.py's order: `seen` is marked before the stopword and plain-word tests.

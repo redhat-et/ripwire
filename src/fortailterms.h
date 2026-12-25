@@ -16,6 +16,7 @@
 
 #include "infra/sortutil.h" // svLess: the stop list's byte order (the Linux G1 leg aborts on the default comparator)
 #include "lexical.h"   // subtokens — the shared identifier splitter
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -100,7 +101,7 @@ inline std::vector<std::string> tailTaskTerms( std::string_view task )
     subtokens( task, raw );
     for( std::string& w : raw )
     {
-        const bool digits = std::ranges::all_of( w, []( char c ) { return c >= '0' && c <= '9'; } );
+        const bool digits = std::ranges::all_of( w, []( char c ) { return strkern::isAsciiDigit( c ); } );
         if( w.size() < 3 || digits || rw::sortutil::binarySearch( kTailTermStop, std::string_view( w ), rw::sortutil::svLess ) )
         {
             continue;

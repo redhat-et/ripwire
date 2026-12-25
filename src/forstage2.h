@@ -43,6 +43,7 @@
 #include "lexical.h" // lexicalScanText
 #include "model.h"
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 #include <algorithm>
 #include <array>
@@ -103,11 +104,6 @@ inline bool stage2Applies( bool routeOn, std::string_view task, const std::optio
 
 namespace stage2detail
 {
-inline bool isUpper( char c ) noexcept { return c >= 'A' && c <= 'Z'; }
-inline bool isLower( char c ) noexcept { return c >= 'a' && c <= 'z'; }
-inline bool isDigit( char c ) noexcept { return c >= '0' && c <= '9'; }
-inline bool isIdentStart( char c ) noexcept { return isUpper( c ) || isLower( c ) || c == '_'; }
-inline bool isIdentChar( char c ) noexcept { return isIdentStart( c ) || isDigit( c ); }
 
 // Words too common in issue prose and in code to carry evidence — the bench's list (fn073/passage/passage.py STOP), sorted and unique.
 inline constexpr std::array<std::string_view, 120> kStopWords = {
@@ -135,13 +131,13 @@ inline void stage2Parts( std::string_view part, std::vector<std::string_view>& o
     while( i < part.size() )
     {
         std::size_t j = i;
-        if( isUpper( part[i] ) )
+        if( strkern::isAsciiUpper( part[i] ) )
         {
-            while( j < part.size() && isUpper( part[j] ) )
+            while( j < part.size() && strkern::isAsciiUpper( part[j] ) )
             {
                 ++j;
             }
-            if( j < part.size() && isLower( part[j] ) )
+            if( j < part.size() && strkern::isAsciiLower( part[j] ) )
             {
                 if( j - i >= 2 )
                 {
@@ -149,22 +145,22 @@ inline void stage2Parts( std::string_view part, std::vector<std::string_view>& o
                     i = j - 1;
                     continue;
                 }
-                while( j < part.size() && isLower( part[j] ) )
+                while( j < part.size() && strkern::isAsciiLower( part[j] ) )
                 {
                     ++j;
                 }
             }
         }
-        else if( isLower( part[i] ) )
+        else if( strkern::isAsciiLower( part[i] ) )
         {
-            while( j < part.size() && isLower( part[j] ) )
+            while( j < part.size() && strkern::isAsciiLower( part[j] ) )
             {
                 ++j;
             }
         }
         else
         {
-            while( j < part.size() && isDigit( part[j] ) )
+            while( j < part.size() && strkern::isAsciiDigit( part[j] ) )
             {
                 ++j;
             }
@@ -186,13 +182,13 @@ inline void forEachStage2Term( std::string_view text, Emit&& emit )
     std::size_t                          i = 0;
     while( i < text.size() )
     {
-        if( !isIdentStart( text[i] ) )
+        if( !namesplit::isIdentStart( text[i] ) )
         {
             ++i;
             continue;
         }
         std::size_t j = i;
-        while( j < text.size() && isIdentChar( text[j] ) )
+        while( j < text.size() && namesplit::isIdentChar( text[j] ) )
         {
             ++j;
         }

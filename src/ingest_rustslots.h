@@ -346,7 +346,7 @@ private:
         std::string_view module;         // the module path written before the owner type or the function (`crate::a`, `std::thread`)
         bool             bare = false;   // a bare identifier: a function, a parameter or a local, as its function binds it
     };
-    static bool upperLead( std::string_view s ) noexcept { return !s.empty() && s[0] >= 'A' && s[0] <= 'Z'; }
+    static bool upperLead( std::string_view s ) noexcept { return !s.empty() && strkern::isAsciiUpper( s[0] ); }
     Named named( TSNode v ) const
     {
         Named out;

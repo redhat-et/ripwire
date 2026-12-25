@@ -117,6 +117,7 @@
 #include "infra/hashutil.h"     // packPair — the (a, b) pair key
 
 #include "btree.hpp"      // gtl::btree_map — sorted iteration (house rule: never std::map)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdio>
@@ -416,8 +417,6 @@ inline FieldOwners buildFieldOwners( const std::vector<ModeledAgg>& aggs )
     return owners;
 }
 
-inline bool isDigitByte( char c ) noexcept { return c >= '0' && c <= '9'; }
-
 // The MEMBER-ACCESS token scan. Deliberately syntactic and deliberately narrow: only `.name` and
 // `->name` count. A BARE `name` inside a method of the owning class is NOT counted even though it is a
 // real field access, because a local variable, a parameter, or a same-named free function shadows it
@@ -432,7 +431,7 @@ inline void scanMemberAccesses( std::string_view body, const std::function<void(
         {
             nameAt = i + 2;
         }
-        else if( body[i] == '.' && !( i > 0 && ( isDigitByte( body[i - 1] ) || body[i - 1] == '.' ) ) && body[i + 1] != '.' )
+        else if( body[i] == '.' && !( i > 0 && ( strkern::isAsciiDigit( body[i - 1] ) || body[i - 1] == '.' ) ) && body[i + 1] != '.' )
         {
             nameAt = i + 1;
         }
@@ -445,7 +444,7 @@ inline void scanMemberAccesses( std::string_view body, const std::function<void(
         {
             ++nameAt;
         }
-        if( nameAt >= body.size() || !( mention_detail::isIdentChar( body[ nameAt ] ) ) || isDigitByte( body[ nameAt ] ) )
+        if( nameAt >= body.size() || !( mention_detail::isIdentChar( body[ nameAt ] ) ) || strkern::isAsciiDigit( body[ nameAt ] ) )
         {
             continue;
         }

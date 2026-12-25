@@ -34,6 +34,7 @@
 #include "sarif.h"         // rootRelativeUri / rootPrefixOf — a span's path as the page prints it
 #include "docparse.h"      // docparse::detail::readWholeFile — the canonical whole-file read (lexical.h lexicalScanText says why)
 #include "serialize.h"     // mayCarryEndLine — which definitions carry a trusted end (defEndLine's rule)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -380,7 +381,7 @@ inline std::uint32_t lineNumber( std::string_view v ) noexcept
 inline bool symbolCount( const Node& n )
 {
     const std::string* const count = n.attr( "n" );
-    return count != nullptr && n.attr( "sym" ) != nullptr && !count->empty() && std::ranges::all_of( *count, []( char c ) { return c >= '0' && c <= '9'; } );
+    return count != nullptr && n.attr( "sym" ) != nullptr && !count->empty() && std::ranges::all_of( *count, []( char c ) { return strkern::isAsciiDigit( c ); } );
 }
 
 // The leaf of a scoped id (`file::scope::name` → name).
@@ -474,7 +475,7 @@ inline Where whereOf( const Node& n, std::string_view enclosing )
     Where w{ p != nullptr ? *p : fileRow ? *sym : std::string( enclosing ), l != nullptr ? *l : std::string(), e != nullptr ? *e : std::string() };
     const std::size_t colon = w.path.rfind( ':' );
     const bool lineSuffix = l == nullptr && colon != std::string::npos && colon + 1 < w.path.size()
-                         && std::ranges::all_of( w.path.substr( colon + 1 ), []( char c ) { return c >= '0' && c <= '9'; } );
+                         && std::ranges::all_of( w.path.substr( colon + 1 ), []( char c ) { return strkern::isAsciiDigit( c ); } );
     if( lineSuffix ) { w.line = w.path.substr( colon + 1 ); w.path.resize( colon ); }
     return w;
 }

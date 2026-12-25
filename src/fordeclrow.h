@@ -24,10 +24,10 @@
 #include "nextverb.h"      // nextFlag / nextAttrXml
 #include "resolve.h"       // trimWs
 #include "serialize.h"     // escapeXml
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -94,7 +94,7 @@ inline bool forDeclTaskWord( std::string_view task )
 
 inline bool forIsSymbolChar( char c ) noexcept
 {
-    return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_' || c == ':' || c == '.' || c == '~' || c == '#';
+    return strkern::isAsciiAlnum( c ) || c == '_' || c == ':' || c == '.' || c == '~' || c == '#';
 }
 
 inline bool forIsSymbolSpelling( std::string_view s ) noexcept
@@ -113,7 +113,7 @@ inline bool forIsSymbolSpelling( std::string_view s ) noexcept
 inline bool forIsIdentShaped( std::string_view s ) noexcept
 {
     return s.find( '_' ) != std::string_view::npos || s.find( "::" ) != std::string_view::npos
-        || std::ranges::any_of( s.substr( s.empty() ? 0 : 1 ), [ ]( char c ) { return std::isupper( static_cast<unsigned char>( c ) ) != 0; } );
+        || std::ranges::any_of( s.substr( s.empty() ? 0 : 1 ), [ ]( char c ) { return strkern::isAsciiUpper( c ); } );
 }
 
 // A parenthesis group that opens a function's parameter list, not an attribute or a specifier: `__attribute__((noreturn))`,
@@ -157,7 +157,7 @@ inline std::vector<ForParenGroup> forTopLevelGroups( std::string_view span )
 inline std::string_view forNameBeforeGroup( std::string_view span, std::size_t open, std::size_t& start )
 {
     std::string_view head = span.substr( 0, open );
-    while( !head.empty() && std::isspace( static_cast<unsigned char>( head.back() ) ) != 0 )
+    while( !head.empty() && strkern::isAsciiSpace( head.back() ) )
     {
         head.remove_suffix( 1 );
     }

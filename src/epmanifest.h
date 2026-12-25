@@ -47,7 +47,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -1110,7 +1109,7 @@ inline bool epTaskCuesBinary( std::string_view task, std::span<const std::string
         folded += c == '-' ? '_' : lower.back();
     }
     const auto fold     = []( char c ) { return c == '-' ? '_' : strkern::asciiLower( c ); };
-    const auto wordByte = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' || c == '.' || c == ':'; };
+    const auto wordByte = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_' || c == '.' || c == ':'; };
     for( std::size_t i = 0; i < lower.size(); )
     {
         std::size_t j = i;
@@ -1129,7 +1128,6 @@ inline bool epTaskCuesBinary( std::string_view task, std::span<const std::string
         }
         i = j + 1;
     }
-    const auto nameByte = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_'; };
     for( const std::string* n : names )
     {
         std::string want;
@@ -1140,7 +1138,7 @@ inline bool epTaskCuesBinary( std::string_view task, std::span<const std::string
         for( std::size_t at = want.empty() ? std::string::npos : folded.find( want ); at != std::string::npos; at = folded.find( want, at + 1 ) )
         {
             const std::size_t end = at + want.size();
-            if( ( at == 0 || !nameByte( folded[at - 1] ) ) && ( end == folded.size() || !nameByte( folded[end] ) ) )
+            if( ( at == 0 || !namesplit::isIdentChar( folded[at - 1] ) ) && ( end == folded.size() || !namesplit::isIdentChar( folded[end] ) ) )
             {
                 return true;
             }

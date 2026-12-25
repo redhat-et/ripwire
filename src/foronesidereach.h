@@ -35,6 +35,7 @@
 #include "lexical.h" // splitRouteWords, isRouteStopword, routeLower, detail::graphSubjectTrimWord
 #include "model.h"
 #include "subjectanchor.h" // subject_detail::hasNameSyntax / parseSpelling / placeCandidates
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <charconv>
@@ -254,7 +255,7 @@ inline void resolveSeeds( const IngestResult& ing, const Graph& g, std::vector<R
         const std::string_view l = attrOf( r.attrs, "l" );
         std::from_chars( l.data(), l.data() + l.size(), w.line );
         if( const std::size_t colon = p.rfind( ':' ); colon != std::string::npos && colon + 1 < p.size()
-            && std::ranges::all_of( std::string_view( p ).substr( colon + 1 ), []( char c ) { return c >= '0' && c <= '9'; } ) )
+            && std::ranges::all_of( std::string_view( p ).substr( colon + 1 ), []( char c ) { return strkern::isAsciiDigit( c ); } ) )
         {
             std::from_chars( p.data() + colon + 1, p.data() + p.size(), w.line );
             p.resize( colon );

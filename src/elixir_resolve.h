@@ -2,6 +2,7 @@
 
 #include "model.h"
 #include "infra/sortutil.h"   // sortUnique
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <string>
@@ -24,7 +25,7 @@ inline std::string_view elixirBaseName( std::string_view name ) noexcept
     }
     for( std::size_t i = slash + 1; i < name.size(); ++i )
     {
-        if( name[ i ] < '0' || name[ i ] > '9' )
+        if( !strkern::isAsciiDigit( name[ i ] ) )
         {
             return name;
         }

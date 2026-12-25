@@ -175,15 +175,7 @@ inline bool isWordChar( char c ) noexcept   // Python's \w on str: ASCII word ch
 }
 inline bool isUpperIdent( char c ) noexcept   // [A-Z0-9_]
 {
-    return ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
-}
-inline bool isSp( char c ) noexcept           // \s, ASCII
-{
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
-}
-inline bool isDigitC( char c ) noexcept
-{
-    return c >= '0' && c <= '9';
+    return strkern::isAsciiUpper( c ) || strkern::isAsciiDigit( c ) || c == '_';
 }
 inline bool startsAt( std::string_view s, std::size_t i, std::string_view p ) noexcept
 {
@@ -298,7 +290,7 @@ inline bool isHarnessVar( std::string_view s ) noexcept   // ^[A-Z_]*HARNESS[A-Z
 {
     for( std::size_t p = s.find( "HARNESS" ); p != std::string_view::npos; p = s.find( "HARNESS", p + 1 ) )
     {
-        const bool pre  = std::all_of( s.begin(), s.begin() + static_cast<std::ptrdiff_t>( p ), []( char c ) { return ( c >= 'A' && c <= 'Z' ) || c == '_'; } );
+        const bool pre  = std::all_of( s.begin(), s.begin() + static_cast<std::ptrdiff_t>( p ), []( char c ) { return strkern::isAsciiUpper( c ) || c == '_'; } );
         const bool post = std::all_of( s.begin() + static_cast<std::ptrdiff_t>( p + 7 ), s.end(), isUpperIdent );
         if( pre && post )
         {
@@ -321,7 +313,7 @@ inline bool isBinVar( std::string_view s ) noexcept
         {
             ++q;
         }
-        const bool post = std::all_of( s.begin() + static_cast<std::ptrdiff_t>( q ), s.end(), []( char c ) { return ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ); } );
+        const bool post = std::all_of( s.begin() + static_cast<std::ptrdiff_t>( q ), s.end(), []( char c ) { return strkern::isAsciiUpper( c ) || strkern::isAsciiDigit( c ); } );
         if( pre && post )
         {
             return true;
@@ -343,7 +335,7 @@ inline bool isNotBin( std::string_view s ) noexcept
     for( std::string_view suf : { std::string_view( "CC_BIN" ), std::string_view( "CXX_BIN" ) } )
     {
         if( s.size() >= suf.size() && s.substr( s.size() - suf.size() ) == suf
-            && std::all_of( s.begin(), s.end() - static_cast<std::ptrdiff_t>( suf.size() ), []( char c ) { return ( c >= 'A' && c <= 'Z' ) || c == '_'; } ) )
+            && std::all_of( s.begin(), s.end() - static_cast<std::ptrdiff_t>( suf.size() ), []( char c ) { return strkern::isAsciiUpper( c ) || c == '_'; } ) )
         {
             return true;
         }
@@ -856,7 +848,7 @@ private:
             newline();
             return;
         }
-        if( c == ' ' || c == '\t' )
+        if( strkern::isAsciiBlank( c ) )
         {
             prevBlank_ = true;
             ++i_;
@@ -1406,7 +1398,7 @@ private:
                 // an fd glued before the operator (`2>`): the lexer split it into a word of digits, which Python keeps as an
                 // argument; the facet reads it as the fd
                 if( p.glued && !n.words.empty() && !n.words.back().text.empty()
-                    && std::all_of( n.words.back().text.begin(), n.words.back().text.end(), isDigitC ) && n.words.back().text.size() <= 2 )
+                    && std::all_of( n.words.back().text.begin(), n.words.back().text.end(), []( char c ) { return strkern::isAsciiDigit( c ); } ) && n.words.back().text.size() <= 2 )
                 {
                     const std::string& fd = n.words.back().text;
                     (void)std::from_chars( fd.data(), fd.data() + fd.size(), r.fd );   // 1-2 digits: no overflow, no error
@@ -1679,7 +1671,7 @@ inline std::string textOf( const Tree& t, std::uint32_t node )   // Python _text
 inline bool isBareRedirect( std::string_view s )
 {
     std::size_t i = 0;
-    while( i < s.size() && isSp( s[i] ) )
+    while( i < s.size() && strkern::isAsciiSpace( s[i] ) )
     {
         ++i;
     }
@@ -1687,23 +1679,23 @@ inline bool isBareRedirect( std::string_view s )
     const auto unitEnds = [ & ]( std::size_t p, std::vector<std::size_t>& ends )
     {
         std::size_t q = p;
-        while( q < s.size() && isDigitC( s[q] ) )
+        while( q < s.size() && strkern::isAsciiDigit( s[q] ) )
         {
             ++q;
         }
-        while( q < s.size() && isSp( s[q] ) )
+        while( q < s.size() && strkern::isAsciiSpace( s[q] ) )
         {
             ++q;
         }
         const auto tailFrom = [ & ]( std::size_t r )   // \S+\s*: every possible end
         {
             std::size_t e = r;
-            while( e < s.size() && !isSp( s[e] ) )
+            while( e < s.size() && !strkern::isAsciiSpace( s[e] ) )
             {
                 ++e;
                 std::size_t f = e;
                 ends.push_back( f );
-                while( f < s.size() && isSp( s[f] ) )
+                while( f < s.size() && strkern::isAsciiSpace( s[f] ) )
                 {
                     ++f;
                     ends.push_back( f );
@@ -1713,7 +1705,7 @@ inline bool isBareRedirect( std::string_view s )
         if( q < s.size() && s[q] == '<' )
         {
             std::size_t r = q + 1;
-            while( r < s.size() && isSp( s[r] ) )
+            while( r < s.size() && strkern::isAsciiSpace( s[r] ) )
             {
                 ++r;
             }
@@ -1727,7 +1719,7 @@ inline bool isBareRedirect( std::string_view s )
         for( std::size_t gEnd = q + 1; gEnd <= g; ++gEnd )   // >+ of any length
         {
             std::size_t r = gEnd;
-            while( r < s.size() && isSp( s[r] ) )
+            while( r < s.size() && strkern::isAsciiSpace( s[r] ) )
             {
                 ++r;
             }
@@ -1735,7 +1727,7 @@ inline bool isBareRedirect( std::string_view s )
             if( r2 < s.size() && s[r2] == '&' )
             {
                 ++r2;
-                while( r2 < s.size() && isSp( s[r2] ) )
+                while( r2 < s.size() && strkern::isAsciiSpace( s[r2] ) )
                 {
                     ++r2;
                 }
@@ -1854,7 +1846,7 @@ inline std::string_view rcSuffixClose( std::string_view s, std::size_t dot, std:
     {
         ++m;
     }
-    while( m < s.size() && isSp( s[m] ) )
+    while( m < s.size() && strkern::isAsciiSpace( s[m] ) )
     {
         ++m;
     }
@@ -1873,12 +1865,12 @@ inline void catSuffixes( std::string_view s, std::vector<std::string>& out )
     {
         const bool bnd = i == 0 || !isWordChar( s[i - 1] );
         std::size_t j  = i + 3;
-        if( !bnd || j >= s.size() || !isSp( s[j] ) )
+        if( !bnd || j >= s.size() || !strkern::isAsciiSpace( s[j] ) )
         {
             ++i;
             continue;
         }
-        while( j < s.size() && isSp( s[j] ) )
+        while( j < s.size() && strkern::isAsciiSpace( s[j] ) )
         {
             ++j;
         }
@@ -2002,7 +1994,7 @@ inline bool isTimeoutVarWord( std::string_view w ) noexcept
         w.remove_suffix( 1 );
     }
     const std::size_t p = w.find( "TIMEOUT" );
-    return p != std::string_view::npos && std::all_of( w.begin(), w.end(), []( char c ) { return ( c >= 'A' && c <= 'Z' ) || c == '_'; } );
+    return p != std::string_view::npos && std::all_of( w.begin(), w.end(), []( char c ) { return strkern::isAsciiUpper( c ) || c == '_'; } );
 }
 
 // ^"?\$\{?(?:@|\*|[A-Za-z_]\w*\[[@*]\])\}?"?$ : a spread ("$@", ${ARGS[@]}) whose first word is the command
@@ -2257,7 +2249,7 @@ inline void Walker::collectTargets( std::uint32_t list )
 inline std::string rcCaptureName( std::string_view h )
 {
     std::size_t i = 0;
-    while( i < h.size() && isSp( h[i] ) )
+    while( i < h.size() && strkern::isAsciiSpace( h[i] ) )
     {
         ++i;
     }
@@ -2296,10 +2288,10 @@ inline std::string rcCaptureName( std::string_view h )
         }
         return std::string( h.substr( p, q - p ) );
     };
-    if( startsAt( h, i, "local" ) && i + 5 < h.size() && isSp( h[i + 5] ) )
+    if( startsAt( h, i, "local" ) && i + 5 < h.size() && strkern::isAsciiSpace( h[i + 5] ) )
     {
         std::size_t p = i + 5;
-        while( p < h.size() && isSp( h[p] ) )
+        while( p < h.size() && strkern::isAsciiSpace( h[p] ) )
         {
             ++p;
         }
@@ -2317,11 +2309,11 @@ inline std::string rcFileSuffix( std::string_view h )
     for( std::size_t e = h.find( "echo" ); e != std::string_view::npos; e = h.find( "echo", e + 1 ) )
     {
         std::size_t i = e + 4;
-        if( i >= h.size() || !isSp( h[i] ) )
+        if( i >= h.size() || !strkern::isAsciiSpace( h[i] ) )
         {
             continue;
         }
-        while( i < h.size() && isSp( h[i] ) )
+        while( i < h.size() && strkern::isAsciiSpace( h[i] ) )
         {
             ++i;
         }
@@ -2342,7 +2334,7 @@ inline std::string rcFileSuffix( std::string_view h )
         {
             ++i;
         }
-        while( i < h.size() && isSp( h[i] ) )
+        while( i < h.size() && strkern::isAsciiSpace( h[i] ) )
         {
             ++i;
         }
@@ -2354,7 +2346,7 @@ inline std::string rcFileSuffix( std::string_view h )
         {
             ++i;
         }
-        while( i < h.size() && isSp( h[i] ) )
+        while( i < h.size() && strkern::isAsciiSpace( h[i] ) )
         {
             ++i;
         }
@@ -2362,7 +2354,7 @@ inline std::string rcFileSuffix( std::string_view h )
         {
             ++i;
         }
-        for( std::size_t k = i; k < h.size() && h[k] != '"' && !isSp( h[k] ); ++k )
+        for( std::size_t k = i; k < h.size() && h[k] != '"' && !strkern::isAsciiSpace( h[k] ); ++k )
         {
             if( h[k] == '.' && k + 1 < h.size() && isIdentChar( h[k + 1] ) )
             {
@@ -2383,14 +2375,14 @@ inline bool toFile( std::string_view f )
     const auto lookOk = [ & ]( std::size_t e ) -> bool
     {
         std::size_t k = e;
-        while( k < f.size() && isSp( f[k] ) )
+        while( k < f.size() && strkern::isAsciiSpace( f[k] ) )
         {
             ++k;
         }
         if( k < f.size() && f[k] == '&' )
         {
             std::size_t m = k + 1;
-            while( m < f.size() && isSp( f[m] ) )
+            while( m < f.size() && strkern::isAsciiSpace( f[m] ) )
             {
                 ++m;
             }
@@ -2431,7 +2423,7 @@ inline bool toFile( std::string_view f )
 inline bool startsEchoPrintf( std::string_view f )
 {
     std::size_t i = 0;
-    while( i < f.size() && isSp( f[i] ) )
+    while( i < f.size() && strkern::isAsciiSpace( f[i] ) )
     {
         ++i;
     }
@@ -2448,7 +2440,7 @@ inline bool startsEchoPrintf( std::string_view f )
 inline bool isBareStatusEcho( std::string_view f )
 {
     std::size_t i = 0;
-    while( i < f.size() && isSp( f[i] ) )
+    while( i < f.size() && strkern::isAsciiSpace( f[i] ) )
     {
         ++i;
     }
@@ -2459,11 +2451,11 @@ inline bool isBareStatusEcho( std::string_view f )
     else if( startsAt( f, i, "printf" ) )
     {
         i += 6;
-        if( i >= f.size() || !isSp( f[i] ) )
+        if( i >= f.size() || !strkern::isAsciiSpace( f[i] ) )
         {
             return false;
         }
-        while( i < f.size() && isSp( f[i] ) )
+        while( i < f.size() && strkern::isAsciiSpace( f[i] ) )
         {
             ++i;
         }
@@ -2484,11 +2476,11 @@ inline bool isBareStatusEcho( std::string_view f )
     {
         return false;
     }
-    if( i >= f.size() || !isSp( f[i] ) )
+    if( i >= f.size() || !strkern::isAsciiSpace( f[i] ) )
     {
         return false;
     }
-    while( i < f.size() && isSp( f[i] ) )
+    while( i < f.size() && strkern::isAsciiSpace( f[i] ) )
     {
         ++i;
     }
@@ -2518,7 +2510,7 @@ inline bool isBareStatusEcho( std::string_view f )
     {
         ++i;
     }
-    while( i < f.size() && isSp( f[i] ) )
+    while( i < f.size() && strkern::isAsciiSpace( f[i] ) )
     {
         ++i;
     }
@@ -2666,7 +2658,7 @@ inline bool setFlagsHaveE( std::string_view a, char sign ) noexcept
         {
             return true;
         }
-        if( !( ( a[q] >= 'a' && a[q] <= 'z' ) || ( a[q] >= 'A' && a[q] <= 'Z' ) ) )
+        if( !strkern::isAsciiAlpha( a[q] ) )
         {
             return false;
         }
@@ -2681,7 +2673,7 @@ inline bool setsPipefail( const Node& c )
     for( std::size_t a = 1; a < c.words.size(); ++a )
     {
         const std::string u = unq( c.words[a].text );
-        if( u.size() >= 2 && u[0] == '-' && u.back() == 'o' && std::all_of( u.begin() + 1, u.end(), []( char ch ) { return ch >= 'a' && ch <= 'z'; } ) )
+        if( u.size() >= 2 && u[0] == '-' && u.back() == 'o' && std::all_of( u.begin() + 1, u.end(), []( char ch ) { return strkern::isAsciiLower( ch ); } ) )
         {
             dashO = true;
         }
@@ -2931,7 +2923,7 @@ inline bool runsInSubst( std::string_view text, std::string_view fn )
     for( std::size_t p = text.find( "$(" ); p != std::string_view::npos; p = text.find( "$(", p + 1 ) )
     {
         std::size_t q = p + 2;
-        while( q < text.size() && isSp( text[q] ) )
+        while( q < text.size() && strkern::isAsciiSpace( text[q] ) )
         {
             ++q;
         }
@@ -3039,11 +3031,11 @@ inline std::string catAssignSuffix( std::string_view v )
         return {};
     }
     std::size_t i = 2;
-    while( i < v.size() && isSp( v[i] ) )
+    while( i < v.size() && strkern::isAsciiSpace( v[i] ) )
     {
         ++i;
     }
-    if( !startsAt( v, i, "cat" ) || i + 3 >= v.size() || !isSp( v[i + 3] ) )
+    if( !startsAt( v, i, "cat" ) || i + 3 >= v.size() || !strkern::isAsciiSpace( v[i + 3] ) )
     {
         return {};
     }
@@ -3154,16 +3146,16 @@ inline std::vector<std::string> comparedNames( const Tree& t )
 inline std::pair<std::string_view, std::string_view> lineAssignment( std::string_view l )
 {
     std::size_t i = 0;
-    while( i < l.size() && isSp( l[i] ) )
+    while( i < l.size() && strkern::isAsciiSpace( l[i] ) )
     {
         ++i;
     }
     for( std::string_view kwd : { std::string_view( "local" ), std::string_view( "export" ), std::string_view( "readonly" ) } )
     {
-        if( startsAt( l, i, kwd ) && i + kwd.size() < l.size() && isSp( l[i + kwd.size()] ) )
+        if( startsAt( l, i, kwd ) && i + kwd.size() < l.size() && strkern::isAsciiSpace( l[i + kwd.size()] ) )
         {
             std::size_t j = i + kwd.size();
-            while( j < l.size() && isSp( l[j] ) )
+            while( j < l.size() && strkern::isAsciiSpace( l[j] ) )
             {
                 ++j;
             }

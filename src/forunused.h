@@ -60,10 +60,10 @@
 #include "infra/tablelookup.h" // isOneOf
 #include "valuerefindex.h" // ValueRefIndex::isValueReferenced
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -1751,7 +1751,7 @@ private:
             }
             k = close + 1;
         }
-        else if( src[k] == '%' && k + 1 < src.size() && std::isalpha( static_cast<unsigned char>( src[k + 1] ) ) != 0 )
+        else if( src[k] == '%' && k + 1 < src.size() && strkern::isAsciiAlpha( src[k + 1] ) )
         {
             k += 2;
         }
@@ -3031,7 +3031,7 @@ inline Classified classifyFiles( const IngestResult& ing, const Graph& g, const 
             {
                 r.why |= kWhyApi; // a distribution's public surface has consumers this tree does not hold
             }
-            if( pluginMain && !r.name.empty() && std::isupper( static_cast<unsigned char>( r.name[0] ) ) != 0 )
+            if( pluginMain && !r.name.empty() && strkern::isAsciiUpper( r.name[0] ) )
             {
                 r.why |= kWhyBuilt;
             }

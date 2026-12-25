@@ -45,6 +45,7 @@
 #include "cppscopechain.h"     // editCheckParamOpen / editCheckSplitParams — the one parameter-list opener and splitter
 #include "infra/namesplit.h"   // namesplit::isIdentChar
 #include "infra/shellword.h"   // shellword::trimView
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdint>
@@ -131,21 +132,7 @@ namespace arity_detail
 {
 using rw::shellword::trimView;   // the one both-ends ASCII whitespace trim
 
-inline bool isIdentifier( std::string_view s ) noexcept
-{
-    if( s.empty() || ( s[0] >= '0' && s[0] <= '9' ) )
-    {
-        return false;
-    }
-    for( const char c : s )
-    {
-        if( !namesplit::isIdentChar( c ) )
-        {
-            return false;
-        }
-    }
-    return true;
-}
+using rw::namesplit::isIdentifier;   // a non-digit start, then identifier bytes: the house test, not a second copy of it
 
 // `ARGS` or `PARAMS( x )`: an ALL-CAPS identifier standing where a parameter belongs — it may expand to any number of them.
 inline bool isMacroEntry( std::string_view e ) noexcept
@@ -159,11 +146,11 @@ inline bool isMacroEntry( std::string_view e ) noexcept
     bool letter = false;
     for( const char c : head )
     {
-        if( c >= 'a' && c <= 'z' )
+        if( strkern::isAsciiLower( c ) )
         {
             return false;
         }
-        letter = letter || ( c >= 'A' && c <= 'Z' );
+        letter = letter || strkern::isAsciiUpper( c );
     }
     return letter;
 }

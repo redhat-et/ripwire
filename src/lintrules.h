@@ -1457,7 +1457,7 @@ inline std::size_t errorMaskRuleIndex( std::string_view tag ) noexcept
     std::uint64_t v = 0;
     for( char c : tag )
     {
-        if( c >= '0' && c <= '9' )
+        if( strkern::isAsciiDigit( c ) )
         {
             v = v * 10 + std::uint64_t( c - '0' );
         }

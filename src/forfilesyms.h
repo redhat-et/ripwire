@@ -52,6 +52,7 @@
 #include "quality.h" // isHeaderPath — a C/C++ declaration lives in a header
 #include "serialize.h" // escapeXml
 #include "valuerefindex.h" // ValueRefIndex::narrowFor / valueRefsTo, vrBindLess — by="bind" reads the callers' <vr> rows
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -147,7 +148,7 @@ template<std::size_t N>
 consteval bool legendDefinesAll( std::string_view legend, const std::array<std::string_view, N>& attrs )
 {
     const auto word = []( char c )
-    { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == ':' || c == '.' || c == '-'; };
+    { return strkern::isAsciiAlnum( c ) || c == '_' || c == ':' || c == '.' || c == '-'; };
     for( const std::string_view a : attrs )
     {
         bool found = false;
@@ -422,7 +423,7 @@ inline std::vector<ShownRow> shownRows( std::string_view text )
         {
             const std::string_view tail = std::string_view( r.path ).substr( colon + 1 );
             if( !tail.empty() && std::ranges::all_of( tail, []( char c )
-                                                      { return c >= '0' && c <= '9'; } ) )
+                                                      { return strkern::isAsciiDigit( c ); } ) )
             {
                 std::from_chars( tail.data(), tail.data() + tail.size(), r.line );
                 r.path.resize( colon );
@@ -1101,7 +1102,7 @@ inline std::size_t declInitAt( std::string_view t, std::size_t at, std::string_v
                 return std::string_view::npos;
             }
             ++i;
-            while( i < t.size() && std::isspace( static_cast<unsigned char>( t[i] ) ) )
+            while( i < t.size() && strkern::isAsciiSpace( t[i] ) )
             {
                 ++i;
             }

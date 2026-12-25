@@ -176,13 +176,13 @@ inline std::vector<std::string> nameParts( std::string_view name )
     std::size_t                   i = 0;
     while( i < name.size() )
     {
-        if( !isIdentChar( name[i] ) || name[i] == '_' )
+        if( !namesplit::isIdentChar( name[i] ) || name[i] == '_' )
         {
             ++i;
             continue;
         }
         std::size_t j = i;
-        while( j < name.size() && isIdentChar( name[j] ) && name[j] != '_' )
+        while( j < name.size() && namesplit::isIdentChar( name[j] ) && name[j] != '_' )
         {
             ++j;
         }
@@ -246,12 +246,12 @@ inline std::vector<std::uint32_t> errorTypeIds( std::string_view task, const Sta
 {
     static constexpr std::array<std::string_view, 4> kSuffix = { "Error", "Exception", "Warning", "Failure" };
     std::vector<std::uint32_t>                         ids;
-    namesplit::forEachRunOf( task, []( std::string_view t, std::size_t i ) { return isIdentChar( t[i] ); },
+    namesplit::forEachRunOf( task, []( std::string_view t, std::size_t i ) { return namesplit::isIdentChar( t[i] ); },
                              [&]( std::string_view w, std::size_t )
                              {
                                  const bool alnum = std::ranges::none_of( w, []( char c ) { return c == '_'; } );
                                  const bool named = std::ranges::any_of( kSuffix, [&]( std::string_view s ) { return w.size() > s.size() && w.ends_with( s ); } );
-                                 const auto id    = alnum && named && isUpper( w[0] ) ? vocab.find( strkern::lowerAsciiCopy( w ) ) : std::nullopt;
+                                 const auto id    = alnum && named && strkern::isAsciiUpper( w[0] ) ? vocab.find( strkern::lowerAsciiCopy( w ) ) : std::nullopt;
                                  if( id )
                                  {
                                      ids.push_back( *id );

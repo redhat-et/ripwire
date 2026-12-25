@@ -25,6 +25,7 @@
 
 #include "forroute.h"          // detail::isBoundary / occursWhere — Python's \b (the rule is Python re, Unicode \w); lexical.h routeLower
 #include "infra/shellword.h"  // trimView — strip both ends
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::qclass
 {
@@ -107,7 +108,7 @@ inline bool transitive( std::string_view l ) noexcept
     for( std::size_t at = l.find( "up to " ); at != std::string_view::npos; at = l.find( "up to ", at + 1 ) )
     {
         const std::string_view rest = l.substr( at + 6 );
-        if( rest.starts_with( "two" ) || rest.starts_with( "three" ) || ( !rest.empty() && rest[0] >= '0' && rest[0] <= '9' ) )
+        if( rest.starts_with( "two" ) || rest.starts_with( "three" ) || ( !rest.empty() && strkern::isAsciiDigit( rest[0] ) ) )
         {
             return true;
         }

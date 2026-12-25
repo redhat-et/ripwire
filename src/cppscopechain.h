@@ -12,6 +12,7 @@
 #include "infra/namesplit.h"    // namesplit::isIdentChar — the ONE ASCII identifier-byte test
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 #include "infra/workcount.h"  // noteWork — the counter step valuerefindex.h's lookup counters take too
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <atomic>
@@ -155,8 +156,8 @@ inline std::pair<std::size_t, std::size_t> editCheckParamOpen( std::string_view 
 // over-read fails CLOSED and is disclosed (defaults_untied=).
 inline bool editCheckAllCaps( std::string_view w ) noexcept
 {
-    const auto lower = std::find_if( w.begin(), w.end(), []( char c ) { return !( ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' ); } );
-    return w.size() >= 2 && lower == w.end() && !( w[0] >= '0' && w[0] <= '9' );
+    const auto lower = std::find_if( w.begin(), w.end(), []( char c ) { return !( strkern::isAsciiUpper( c ) || strkern::isAsciiDigit( c ) || c == '_' ); } );
+    return w.size() >= 2 && lower == w.end() && !strkern::isAsciiDigit( w[0] );
 }
 
 inline bool editCheckLineStartsAt( std::string_view text, std::size_t i ) noexcept

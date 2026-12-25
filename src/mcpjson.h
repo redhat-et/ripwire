@@ -6,6 +6,7 @@
 // dependency. Included by mcpindex.h (and thus by mcpverbs.h / mcpedit.h / mcp.h).
 
 #include "infra/jsonesc.h"        // A4-F27: canonical JSON escape core; mcpdetail::jsonEscape below is a thin wrapper
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <cctype>
 #include <cstdint>
@@ -34,7 +35,7 @@ namespace mcpdetail
         {
             const char c = s[ p + i ];
             v <<= 4;
-            if( c >= '0' && c <= '9' )
+            if( strkern::isAsciiDigit( c ) )
             {
                 v |= std::uint32_t( c - '0' );
             }
@@ -692,7 +693,7 @@ namespace mcpdetail
         long long v = 0;
         for( ; i < token.size(); ++i )
         {
-            if( token[i] < '0' || token[i] > '9' )
+            if( !strkern::isAsciiDigit( token[i] ) )
             {
                 return false; // '.', 'e', a unit suffix — not an integer
             }

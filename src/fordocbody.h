@@ -89,7 +89,7 @@ inline bool isWordAt( std::string_view s, std::size_t i ) noexcept
     const unsigned char c = static_cast<unsigned char>( s[i] );
     if( c < 0x80 )
     {
-        return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
+        return strkern::isAsciiAlnum( c ) || c == '_';
     }
     std::size_t lead = i; // the sequence's lead byte
     while( lead > 0 && ( static_cast<unsigned char>( s[lead] ) & 0xC0 ) == 0x80 )
@@ -100,9 +100,6 @@ inline bool isWordAt( std::string_view s, std::size_t i ) noexcept
     const unsigned char l1 = lead + 1 < s.size() ? static_cast<unsigned char>( s[lead + 1] ) : 0;
     return !( l0 == 0xE2 && ( l1 == 0x80 || l1 == 0x81 ) ); // E2 80 80 .. E2 81 AF = U+2000..U+206F
 }
-inline bool isLower( char c ) noexcept { return c >= 'a' && c <= 'z'; }
-inline bool isUpper( char c ) noexcept { return c >= 'A' && c <= 'Z'; }
-inline bool isAlpha( char c ) noexcept { return isLower( c ) || isUpper( c ); }
 // \b after position j (exclusive end of a match): the end of the string or a non-word byte
 inline bool boundaryAt( std::string_view s, std::size_t j ) noexcept { return j >= s.size() || !isWordAt( s, j ); }
 // the end of the run of `pred` bytes that starts at i (i itself when s[i] is not one)
@@ -110,15 +107,15 @@ inline std::size_t runOf( std::string_view s, std::size_t i, bool ( *pred )( cha
 {
     return i >= s.size() ? s.size() : std::size_t( std::find_if_not( s.begin() + std::ptrdiff_t( i ), s.end(), pred ) - s.begin() );
 }
-inline bool isLowerOrUnderscore( char c ) noexcept { return isLower( c ) || c == '_'; }
+inline bool isLowerOrUnderscore( char c ) noexcept { return strkern::isAsciiLower( c ) || c == '_'; }
 
 // The three word shapes, each anchored at a word start i: `[a-z]+_[a-z_]+\b`, `[a-z]+[A-Z][A-Za-z]+\b`, `[A-Z][a-z]+[A-Z][A-Za-z]*\b`.
 // Each quantified run is maximal: a shorter one would end before a letter, which is a word byte, so no \b could follow it.
 inline bool codeWordAt( std::string_view s, std::size_t i ) noexcept
 {
-    if( isLower( s[i] ) )
+    if( strkern::isAsciiLower( s[i] ) )
     {
-        const std::size_t low = runOf( s, i, isLower );
+        const std::size_t low = runOf( s, i, strkern::isAsciiLower );
         if( low < s.size() && s[low] == '_' )
         {
             const std::size_t tail = runOf( s, low + 1, isLowerOrUnderscore );
@@ -127,19 +124,19 @@ inline bool codeWordAt( std::string_view s, std::size_t i ) noexcept
                 return true; // snake_case
             }
         }
-        if( low < s.size() && isUpper( s[low] ) )
+        if( low < s.size() && strkern::isAsciiUpper( s[low] ) )
         {
-            const std::size_t tail = runOf( s, low + 1, isAlpha );
+            const std::size_t tail = runOf( s, low + 1, strkern::isAsciiAlpha );
             return tail > low + 1 && boundaryAt( s, tail ); // camelCase
         }
         return false;
     }
-    if( isUpper( s[i] ) )
+    if( strkern::isAsciiUpper( s[i] ) )
     {
-        const std::size_t low = runOf( s, i + 1, isLower );
-        if( low > i + 1 && low < s.size() && isUpper( s[low] ) )
+        const std::size_t low = runOf( s, i + 1, strkern::isAsciiLower );
+        if( low > i + 1 && low < s.size() && strkern::isAsciiUpper( s[low] ) )
         {
-            return boundaryAt( s, runOf( s, low + 1, isAlpha ) ); // InnerCaps (PascalCase with a second capital)
+            return boundaryAt( s, runOf( s, low + 1, strkern::isAsciiAlpha ) ); // InnerCaps (PascalCase with a second capital)
         }
     }
     return false;

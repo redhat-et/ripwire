@@ -35,7 +35,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -144,14 +143,14 @@ struct RepairParser
         for( ; pos < src.size(); ++pos )
         {
             const char ch = src[pos];
-            if( ( stopAtSpace && std::isspace( static_cast<unsigned char>( ch ) ) ) || ( depth == 0 && ( ch == ',' || ch == ')' ) ) )
+            if( ( stopAtSpace && strkern::isAsciiSpace( ch ) ) || ( depth == 0 && ( ch == ',' || ch == ')' ) ) )
             {
                 break;
             }
             depth += ch == '(' ? 1 : ch == ')' ? -1 : 0;
         }
         std::string_view v = src.substr( start, pos - start );
-        while( !v.empty() && std::isspace( static_cast<unsigned char>( v.back() ) ) )
+        while( !v.empty() && strkern::isAsciiSpace( v.back() ) )
         {
             v.remove_suffix( 1 );
         }
@@ -194,7 +193,7 @@ struct RepairParser
         ok = ok && depth <= kMaxQueryNesting;
         skipWs();
         const std::size_t start = pos;
-        while( pos < src.size() && ( std::isalnum( static_cast<unsigned char>( src[pos] ) ) || src[pos] == '_' || src[pos] == '-' ) )
+        while( pos < src.size() && ( strkern::isAsciiAlnum( src[pos] ) || src[pos] == '_' || src[pos] == '-' ) )
         {
             ++pos;
         }
@@ -243,7 +242,7 @@ inline RepairThreshold readRepairThreshold( std::string_view lit )
     else if( lit.starts_with( "==" ) ) { lit.remove_prefix( 2 ); t.cmp = RepairCmp::Equal; }
     else if( lit.starts_with( '>' ) ) { lit.remove_prefix( 1 ); t.cmp = RepairCmp::AtLeast; bump = 1; }
     else if( lit.starts_with( '=' ) ) { lit.remove_prefix( 1 ); t.cmp = RepairCmp::Equal; }
-    if( lit.empty() || lit.size() > 9 || !std::ranges::all_of( lit, []( char ch ) { return std::isdigit( static_cast<unsigned char>( ch ) ) != 0; } ) )
+    if( lit.empty() || lit.size() > 9 || !std::ranges::all_of( lit, []( char ch ) { return strkern::isAsciiDigit( ch ); } ) )
     {
         return t;
     }
@@ -404,7 +403,7 @@ inline std::string repairSet( const RepairNode& n, RepairState& st )
 {
     if( n.op.empty() )   // a word where a set goes: an unquoted `all`, else the symbol of that name (an unknown `op(…)` is no name)
     {
-        const auto nameChar = []( char ch ) { return std::isalnum( static_cast<unsigned char>( ch ) ) || std::strchr( "_.:$", ch ) != nullptr; };
+        const auto nameChar = []( char ch ) { return strkern::isAsciiAlnum( ch ) || std::strchr( "_.:$", ch ) != nullptr; };
         st.ok = st.ok && std::ranges::all_of( n.lit, nameChar );
         return n.lit == "all" && !n.isQuoted ? n.lit : "name(\"" + n.lit + "\")";   // callers("all") names a symbol all
     }

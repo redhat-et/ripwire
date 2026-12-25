@@ -635,6 +635,81 @@ inline void lowerAsciiInPlace( std::string& s ) noexcept
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════
+//  2b. isAsciiDigit / isAsciiSpace / ... — the C-locale <cctype> byte classes
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// THE spelling of "is this byte a digit / letter / space" for every caller in the tree. They replace std::isdigit,
+// std::isspace, std::isalnum, std::isalpha, std::isupper, std::islower, std::isxdigit and std::isblank, and every
+// hand-spelled `c >= '0' && c <= '9'` / `c >= 'a' && c <= 'z'` (one place per feature family). Each one is
+// byte-identical to its <cctype> twin in the C locale for all 256 byte values — the only locale this program runs in
+// (section 2) — and test/verify_strkern.cpp I4 asserts exactly that, for both overloads. A byte >= 0x80 is in no class.
+// Like asciiLower they take a byte and return a bool: no cast to unsigned char at the call site (std::isdigit of a
+// negative char is undefined behaviour), no `!= 0` on an int result, constexpr, and not an opaque libc call.
+// Two overloads for the same reason as asciiLower: no call site needs an implicit sign change (G1), and an int argument
+// is ambiguous and does not compile.
+//
+// The identity is section 2's Tempesta range test, `(unsigned char)( c - lo ) < span`: one wrapping subtract and one
+// unsigned compare per range. A letter test first merges the cases with `c | 0x20` (which maps 'A'..'Z' onto 'a'..'z'
+// and nothing else onto them), so isAsciiAlpha is still one compare. isAsciiSpace is the exception: a 256-entry table.
+// Picked per predicate by measurement (M2, clang -O3 -mcpu=apple-m1, best of 9, two runs; the 63,515-name identifier
+// corpus and 22 MB of src/*.h; ASCIIFOLD-B lane bench.cpp). Four loop shapes — count over text / leading run per name /
+// token edges over text / leading run per source line — in ns per byte, name, byte, line:
+//
+//   predicate   std::isX                     range form                   256-entry table              shipped
+//   digit       0.21 / 1.04 / 0.29 / 1.23    0.15 / 1.05 / 0.23 / 1.14    0.21 / 1.05 / 0.30 / 1.16    range
+//   upper       0.60 / 1.97 / 0.73 / 1.18    0.15 / 1.78 / 0.23 / 1.14    0.22 / 1.76 / 0.26 / 1.14    range
+//   lower       0.60 / 6.48 / 0.73 / 1.54    0.15 / 5.00 / 0.22 / 1.36    0.22 / 5.06 / 0.29 / 1.41    range
+//   alpha       0.60 / 14.7 / 0.72 / 1.57    0.16 / 11.7 / 0.24 / 1.40    0.24 / 11.4 / 0.33 / 1.42    range
+//   alnum       0.60 / 15.0 / 0.73 / 1.54    0.23 / 11.8 / 0.25 / 1.43    0.24 / 11.1 / 0.33 / 1.42    range
+//   xdigit      0.21 / 1.54 / 0.29 / 1.18    0.24 / 1.51 / 0.25 / 1.15    0.24 / 1.54 / 0.33 / 1.16    range
+//   space       0.60 / 1.05 / 0.72 / 8.48    0.22 / 1.62 / 0.24 / 5.19    0.21 / 1.02 / 0.29 / 5.01    table
+//
+// The table loses the branchy edge walk on every class (it is a load where the range form is two ALU ops), and ties
+// or wins by 1-6 % on the run shapes for the multi-range classes — not enough to pay for that. isspace is different:
+// its real callers are trims and indentation skips (the two run shapes), where the table wins by 4 % and 37 %, and a
+// six-member set costs the range form two compares. std::isspace in the C locale is exactly ' ', '\t', '\n', '\v',
+// '\f', '\r'; a caller whose own set omits '\v' and '\f' (JSON, a shell word) keeps its own named predicate.
+[[nodiscard]] inline constexpr bool isAsciiDigit( unsigned char c ) noexcept { return static_cast<unsigned char>( c - '0' ) < 10u; }
+[[nodiscard]] inline constexpr bool isAsciiDigit( char c ) noexcept { return isAsciiDigit( static_cast<unsigned char>( c ) ); }
+[[nodiscard]] inline constexpr bool isAsciiUpper( unsigned char c ) noexcept { return static_cast<unsigned char>( c - 'A' ) < 26u; }
+[[nodiscard]] inline constexpr bool isAsciiUpper( char c ) noexcept { return isAsciiUpper( static_cast<unsigned char>( c ) ); }
+[[nodiscard]] inline constexpr bool isAsciiLower( unsigned char c ) noexcept { return static_cast<unsigned char>( c - 'a' ) < 26u; }
+[[nodiscard]] inline constexpr bool isAsciiLower( char c ) noexcept { return isAsciiLower( static_cast<unsigned char>( c ) ); }
+[[nodiscard]] inline constexpr bool isAsciiAlpha( unsigned char c ) noexcept { return static_cast<unsigned char>( ( c | 0x20 ) - 'a' ) < 26u; }
+[[nodiscard]] inline constexpr bool isAsciiAlpha( char c ) noexcept { return isAsciiAlpha( static_cast<unsigned char>( c ) ); }
+[[nodiscard]] inline constexpr bool isAsciiAlnum( unsigned char c ) noexcept { return isAsciiAlpha( c ) || isAsciiDigit( c ); }
+[[nodiscard]] inline constexpr bool isAsciiAlnum( char c ) noexcept { return isAsciiAlnum( static_cast<unsigned char>( c ) ); }
+[[nodiscard]] inline constexpr bool isAsciiXDigit( unsigned char c ) noexcept
+{
+    return isAsciiDigit( c ) || static_cast<unsigned char>( ( c | 0x20 ) - 'a' ) < 6u;
+}
+[[nodiscard]] inline constexpr bool isAsciiXDigit( char c ) noexcept { return isAsciiXDigit( static_cast<unsigned char>( c ) ); }
+// std::isblank in the C locale: the two horizontal blanks.
+[[nodiscard]] inline constexpr bool isAsciiBlank( unsigned char c ) noexcept { return c == ' ' || c == '\t'; }
+[[nodiscard]] inline constexpr bool isAsciiBlank( char c ) noexcept { return isAsciiBlank( static_cast<unsigned char>( c ) ); }
+
+// The isspace table: one byte per value, built at compile time from the six members so the set is written once, readably.
+// STRKERN_MUTATE drops '\v' — the can-go-red control for I4, which compares against std::isspace itself.
+struct AsciiSpaceTable
+{
+    bool in[ 256 ] {};
+    constexpr AsciiSpaceTable() noexcept
+    {
+#if defined( STRKERN_MUTATE )
+        for( const unsigned char c : { ' ', '\t', '\n', '\f', '\r' } )   // MUTATION: '\v' is no longer a space.
+#else
+        for( const unsigned char c : { ' ', '\t', '\n', '\v', '\f', '\r' } )
+#endif
+        {
+            in[ c ] = true;
+        }
+    }
+};
+inline constexpr AsciiSpaceTable kAsciiSpace {};
+[[nodiscard]] inline constexpr bool isAsciiSpace( unsigned char c ) noexcept { return kAsciiSpace.in[ c ]; }
+[[nodiscard]] inline constexpr bool isAsciiSpace( char c ) noexcept { return isAsciiSpace( static_cast<unsigned char>( c ) ); }
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
 //  3. findByte / find3 / findByteset — first-occurrence scans
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════
 //

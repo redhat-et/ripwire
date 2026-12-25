@@ -30,6 +30,7 @@
 #include "crossref.h"       // definesNameAt / definitionShaped — whereis' lexical definition reading (lexicalDefHit)
 #include "lintrules.h"      // langOfPath — which clean files ride the C++ parse path (object-like #define not indexed)
 #include "langfacts.h"      // LangFacts::objectMacrosUnindexed
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdint>
@@ -197,7 +198,7 @@ private:
         {
             --b;
         }
-        return b < i && hay_[ b ] >= '0' && hay_[ b ] <= '9';
+        return b < i && strkern::isAsciiDigit( hay_[ b ] );
     }
 
     // Is the `R"` at `o` (code, not a comment or literal) a raw-string opener? Sets the span when it is.

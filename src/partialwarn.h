@@ -54,9 +54,8 @@ struct Warn
 
 namespace detail
 {
-[[nodiscard]] inline bool isAsciiWord( char c ) noexcept { return rw::namesplit::isIdentChar( c ); }
 // W1's identifier class [A-Za-z0-9_$]
-[[nodiscard]] inline bool isIdentChar( char c ) noexcept { return isAsciiWord( c ) || c == '$'; }
+[[nodiscard]] inline bool isIdentChar( char c ) noexcept { return rw::namesplit::isIdentChar( c ) || c == '$'; }
 
 // The frozen corpus mirrors (signals.py VENDOR / EXT / CFAM / is_test_path / TWIN).
 inline constexpr std::string_view kVendor[] = { "third_party/", "vendor/", "node_modules/", "external/" };
@@ -121,13 +120,13 @@ template <std::size_t N>
     bool             has = false;
     for( std::size_t i = 0; i < span.size(); )
     {
-        if( !isAsciiWord( span[ i ] ) )
+        if( !rw::namesplit::isIdentChar( span[ i ] ) )
         {
             ++i;
             continue;
         }
         std::size_t j = i;
-        while( j < span.size() && isAsciiWord( span[ j ] ) )
+        while( j < span.size() && rw::namesplit::isIdentChar( span[ j ] ) )
         {
             ++j;
         }
@@ -173,7 +172,7 @@ template <std::size_t N>
     std::vector<std::string> out;
     for( std::size_t at = body.find( "p=\"" ); at != std::string_view::npos; )
     {
-        const bool        bounded = at == 0 || !isAsciiWord( body[ at - 1 ] );
+        const bool        bounded = at == 0 || !rw::namesplit::isIdentChar( body[ at - 1 ] );
         const std::size_t close   = body.find( '"', at + 3 );
         if( close == std::string_view::npos )
         {
@@ -224,7 +223,7 @@ template <std::size_t N>
     {
         return false;
     }
-    return i + 6 >= line.size() || !( isAsciiWord( line[ i + 6 ] ) || static_cast<unsigned char>( line[ i + 6 ] ) >= 0x80u );
+    return i + 6 >= line.size() || !( rw::namesplit::isIdentChar( line[ i + 6 ] ) || static_cast<unsigned char>( line[ i + 6 ] ) >= 0x80u );
 }
 
 // signals.py twin: two stems equal after one build-tag suffix is cut (or equal outright).
@@ -262,7 +261,7 @@ struct GrepHit
 {
     constexpr std::string_view kIn = "\" in=\"";
     std::size_t i = at;
-    while( i < s.size() && s[ i ] >= '0' && s[ i ] <= '9' )
+    while( i < s.size() && strkern::isAsciiDigit( s[ i ] ) )
     {
         ++i;
     }
@@ -400,7 +399,7 @@ inline void scanText( std::string_view rel, std::string_view text, std::string_v
             continue;
         }
         const std::size_t after = at + root.size();
-        if( after < body.size() && detail::isAsciiWord( body[ after ] ) )
+        if( after < body.size() && rw::namesplit::isIdentChar( body[ after ] ) )
         {
             continue;
         }
@@ -577,7 +576,7 @@ inline void attrFiles( std::string_view body, std::string_view attrEq, std::vect
         {
             return;
         }
-        if( ( at == 0 || !isAsciiWord( body[ at - 1 ] ) ) && close > at + attrEq.size() )
+        if( ( at == 0 || !rw::namesplit::isIdentChar( body[ at - 1 ] ) ) && close > at + attrEq.size() )
         {
             const std::string_view v = body.substr( at + attrEq.size(), close - at - attrEq.size() );
             out.emplace_back( v.substr( 0, v.find( ':' ) ) );

@@ -323,7 +323,7 @@ inline void appendMatcherLiteralCallWords( std::string_view src, std::uint32_t b
         std::uint32_t before = 0;
         const char    prev   = prevNonBlank( src, begin, at, before );
         const auto    next   = skipBlanks( src, wordEnd, end );
-        const bool    digit  = src[ at ] >= '0' && src[ at ] <= '9';
+        const bool    digit  = strkern::isAsciiDigit( src[ at ] );
         if( !digit && prev != '$' && prev != ':' && next < end && src[ next ] == '(' )
         {
             words.push_back( src.substr( at, wordEnd - at ) );

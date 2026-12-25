@@ -221,7 +221,7 @@ bool isAccessorName( std::string_view name ) noexcept
     // getX / setX getter-setter convention (name[3] uppercase, e.g. "getIndex", "setFlag").
     if( name.size() > 3 && ( name.rfind( "get", 0 ) == 0 || name.rfind( "set", 0 ) == 0 ) )
     {
-        return name[3] >= 'A' && name[3] <= 'Z';
+        return rw::strkern::isAsciiUpper( name[3] );
     }
     return false;
 }
@@ -3336,7 +3336,7 @@ int emitCommunityDrill( const rw::Config& cfg, const rw::IngestResult& ing, cons
     bool          numeric = !cfg.communityId.empty();
     for( char ch : cfg.communityId )
     {
-        if( ch < '0' || ch > '9' ) { numeric = false; break; }
+        if( !strkern::isAsciiDigit( ch ) ) { numeric = false; break; }
         parsed = std::min<std::uint64_t>( parsed * 10 + std::uint64_t( ch - '0' ), 0xffffffffull );
     }
     if( !numeric || parsed >= K )

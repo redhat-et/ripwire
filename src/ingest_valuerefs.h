@@ -204,7 +204,7 @@ inline constexpr std::size_t kVrPatternMinLiteral = 3;
 inline std::string_view vrStringContent( std::string_view s ) noexcept
 {
     std::size_t i = 0;
-    while( i < s.size() && ( ( s[i] >= 'a' && s[i] <= 'z' ) || ( s[i] >= 'A' && s[i] <= 'Z' ) ) )
+    while( i < s.size() && strkern::isAsciiAlpha( s[i] ) )
     {
         ++i;
     }
@@ -3258,7 +3258,7 @@ private:
         while( !cast.empty() )
         {
             std::size_t w = 0;
-            while( w < cast.size() && ( cast[w] == '_' || ( cast[w] >= 'a' && cast[w] <= 'z' ) || ( cast[w] >= 'A' && cast[w] <= 'Z' ) || ( cast[w] >= '0' && cast[w] <= '9' ) ) )
+            while( w < cast.size() && ( cast[w] == '_' || strkern::isAsciiAlnum( cast[w] ) ) )
             {
                 ++w;
             }
@@ -3766,8 +3766,7 @@ private:
             }
             else
             {
-                const auto idByte = []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; };
-                if( seg.empty() || ( seg[0] >= '0' && seg[0] <= '9' ) || !std::ranges::all_of( seg, idByte ) )
+                if( seg.empty() || strkern::isAsciiDigit( seg[0] ) || !std::ranges::all_of( seg, namesplit::isIdentChar ) )
                 {
                     return false;
                 }
@@ -4275,7 +4274,7 @@ private:
     {
         return s.size() >= kVrPatternMinLiteral && std::ranges::all_of( s, []( char c )
         {
-            return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '$';
+            return strkern::isAsciiAlnum( c ) || c == '_' || c == '$';
         } );
     }
     void emitPattern( TSNode site, TSNode recv, const VrTemplate& t )

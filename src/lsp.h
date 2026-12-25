@@ -38,7 +38,6 @@
 #include "infra/strkern.h"   // rw::strkern::ciFindLiteral — workspace/symbol's case-insensitive name match
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -154,7 +153,7 @@ inline LspFrame lspReadMessage( std::FILE* in )
     std::size_t len = 0;
     std::size_t p   = k + 15;
     while( p < low.size() && ( low[ p ] == ' ' || low[ p ] == '\t' ) ) ++p;   // "Content-Length: N" carries a space
-    for( ; p < low.size() && low[ p ] >= '0' && low[ p ] <= '9'; ++p )
+    for( ; p < low.size() && rw::strkern::isAsciiDigit( low[ p ] ); ++p )
     {
         len = len * 10 + static_cast<std::size_t>( low[ p ] - '0' );
         if( len > kLspMaxBodyBytes ) { f.eof = true; f.malformed = true; return f; }
@@ -317,7 +316,7 @@ inline bool lspLineCol( const LspDoc& d, std::size_t byte, std::uint32_t& line, 
 inline bool lspIdentChar( char c ) noexcept
 {
     const unsigned char u = static_cast<unsigned char>( c );
-    return std::isalnum( u ) != 0 || c == '_' || c == '$' || u >= 0x80;
+    return rw::strkern::isAsciiAlnum( u ) || c == '_' || c == '$' || u >= 0x80;
 }
 
 // The identifier token at/adjacent to a byte. An LSP cursor sits BETWEEN characters, so a byte that is

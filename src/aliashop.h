@@ -30,6 +30,7 @@
 #include "lexical.h"       // lexicalScanText — the reverse walk reads each alias file once
 #include "mapinventory.h"  // isInventoryCodeSymbol
 #include "model.h"
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstddef>
@@ -361,7 +362,7 @@ inline BoundSpelling bindSpelling( const IngestResult& ing, std::string_view spe
     {
         spelling.remove_prefix( 2 );
     }
-    if( spelling.empty() || spelling.starts_with( "std::" ) || spelling == "std" || ( spelling[ 0 ] >= '0' && spelling[ 0 ] <= '9' ) )
+    if( spelling.empty() || spelling.starts_with( "std::" ) || spelling == "std" || strkern::isAsciiDigit( spelling[ 0 ] ) )
     {
         return out;
     }
