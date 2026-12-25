@@ -424,10 +424,7 @@ inline std::size_t decodeEntity( std::string_view html, std::size_t i, std::stri
         for( std::size_t k = isHex ? 2 : 1; k < ent.size(); ++k )
         {
             const char c = ent[ k ];
-            int        d = -1;
-            if( c >= '0' && c <= '9' ) { d = c - '0'; }
-            else if( isHex && c >= 'a' && c <= 'f' ) { d = c - 'a' + 10; }
-            else if( isHex && c >= 'A' && c <= 'F' ) { d = c - 'A' + 10; }
+            const int  d = isHex ? strkern::hexDigitValue( c ) : strkern::isAsciiDigit( c ) ? c - '0' : -1;
             if( d < 0 || cp > 0x10FFFF )
             {
                 out.push_back( '&' );

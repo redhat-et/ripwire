@@ -210,20 +210,13 @@ inline void lspWriteMessage( std::FILE* out, const std::string& body )
 // ─── URI ⇄ path (UTF-8 percent codec over the minimal set: % space # ? control DEL) ─────────────────
 inline std::string lspPercentDecode( std::string_view s )
 {
-    const auto hexVal = [ ]( char c ) noexcept -> int
-    {
-        if( c >= '0' && c <= '9' ) return c - '0';
-        if( c >= 'a' && c <= 'f' ) return c - 'a' + 10;
-        if( c >= 'A' && c <= 'F' ) return c - 'A' + 10;
-        return -1;
-    };
     std::string out;
     out.reserve( s.size() );
     for( std::size_t i = 0; i < s.size(); ++i )
     {
         if( s[ i ] == '%' && i + 2 < s.size() )
         {
-            const int hi = hexVal( s[ i + 1 ] ), lo = hexVal( s[ i + 2 ] );
+            const int hi = rw::strkern::hexDigitValue( s[ i + 1 ] ), lo = rw::strkern::hexDigitValue( s[ i + 2 ] );
             if( hi >= 0 && lo >= 0 ) { out.push_back( static_cast<char>( hi * 16 + lo ) ); i += 2; continue; }
         }
         out.push_back( s[ i ] );

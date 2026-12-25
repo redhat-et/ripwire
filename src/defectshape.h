@@ -1047,13 +1047,6 @@ inline bool argCountUnknowable( std::string_view src, const std::vector<Tok>& to
 // Python's \xHH takes exactly two digits; C++'s takes every hex digit that follows.
 inline bool escapeSpellsBrace( std::string_view content, bool python ) noexcept
 {
-    const auto hexVal = []( char c ) -> int
-    {
-        if( c >= '0' && c <= '9' ) { return c - '0'; }
-        if( c >= 'a' && c <= 'f' ) { return c - 'a' + 10; }
-        if( c >= 'A' && c <= 'F' ) { return c - 'A' + 10; }
-        return -1;
-    };
     for( std::size_t i = 0; i + 1 < content.size(); ++i )
     {
         if( content[i] != '\\' )
@@ -1107,7 +1100,7 @@ inline bool escapeSpellsBrace( std::string_view content, bool python ) noexcept
         std::size_t   n   = 0;
         while( j < content.size() && n < maxLen )
         {
-            const int d = hexVal( content[j] );
+            const int d = strkern::hexDigitValue( content[j] );
             if( d < 0 || d >= base )
             {
                 break;

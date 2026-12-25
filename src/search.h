@@ -554,9 +554,7 @@ inline int regexHexByteAt( const std::string& s, std::size_t& pos, std::size_t w
     unsigned    value = 0;
     while( got < want && pos < s.size() && strkern::isAsciiXDigit( s[ pos ] ) )
     {
-        const char d = s[ pos++ ];
-        const unsigned char u = static_cast<unsigned char>( d );
-        value = value * 16 + unsigned( strkern::isAsciiDigit( u ) ? d - '0' : strkern::asciiLower( u ) - 'a' + 10 );
+        value = value * 16 + unsigned( strkern::hexDigitValue( s[ pos++ ] ) );   // a hex digit (the loop test)
         ++got;
     }
     ENSURES( got <= want, "no more digits are consumed than the escape has" );

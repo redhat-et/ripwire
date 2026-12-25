@@ -35,22 +35,12 @@ namespace mcpdetail
         {
             const char c = s[ p + i ];
             v <<= 4;
-            if( strkern::isAsciiDigit( c ) )
-            {
-                v |= std::uint32_t( c - '0' );
-            }
-            else if( c >= 'a' && c <= 'f' )
-            {
-                v |= std::uint32_t( c - 'a' + 10 );
-            }
-            else if( c >= 'A' && c <= 'F' )
-            {
-                v |= std::uint32_t( c - 'A' + 10 );
-            }
-            else
+            const int d = strkern::hexDigitValue( c );
+            if( d < 0 )
             {
                 return false;
             }
+            v |= std::uint32_t( d );
         }
         return true;
     }

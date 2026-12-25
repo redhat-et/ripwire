@@ -435,8 +435,7 @@ inline bool parseIntLiteral( std::string_view s, std::size_t& i, std::uint64_t& 
             {
                 return false;
             }
-            const unsigned char c = strkern::asciiLower( (unsigned char)s[i] );
-            value = value * 16u + std::uint64_t( strkern::isAsciiDigit( c ) ? c - '0' : c - 'a' + 10 );
+            value = value * 16u + std::uint64_t( strkern::hexDigitValue( s[i] ) );   // s[i] is a hex digit (the loop test)
             ++i;
         }
         if( digits == 0 )
