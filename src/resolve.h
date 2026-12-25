@@ -3203,29 +3203,40 @@ inline std::string dartPubspecName( std::string_view yaml )
     return {};
 }
 
-// The package census for `package:` URIs: the name and directory of every indexed pubspec.yaml. Only an indexed one is read: the tree
-// key pins its content, so an index built over this adjacency can be kept (verbfs_slotreg.h, `nowrite=reads`). Empty when the tree
-// holds no Dart file.
+// The package census for `package:` URIs: the name and directory of every indexed pubspec.yaml whose lib/ holds an indexed Dart file
+// (a `package:` URI resolves only into lib/, so a pubspec with none, such as a template copy, is no target and must not make a real
+// package's name ambiguous). Only an indexed pubspec is read: the tree key pins its content, so an index built over this adjacency can
+// be kept (verbfs_slotreg.h, `nowrite=reads`). Empty when the tree holds no Dart file.
 inline DartPackages buildDartPackages( const IngestResult& ing )
 {
+    constexpr std::string_view kLib = "lib/";
     DartPackages               out;
     std::vector<std::uint32_t> pubspecs;
-    bool                       hasDart = false;
+    HashSet<std::string>       libOwners;   // every root-relative directory with an indexed Dart file somewhere under its lib/
     for( std::uint32_t f = 0; f < std::uint32_t( ing.files.size() ); ++f )
     {
         const std::string_view rel = rootRelPath( ing, f );
-        hasDart = hasDart || includeLangOf( rel ) == IncludeLang::Dart;
+        if( includeLangOf( rel ) == IncludeLang::Dart )
+        {
+            for( std::size_t at = rel.find( kLib ); at != std::string_view::npos; at = rel.find( kLib, at + 1 ) )
+            {
+                if( at == 0 || rel[ at - 1 ] == '/' )
+                {
+                    libOwners.insert( std::string( rel.substr( 0, at == 0 ? 0 : at - 1 ) ) );
+                }
+            }
+        }
         if( rel == "pubspec.yaml" || rel.ends_with( "/pubspec.yaml" ) )
         {
             pubspecs.push_back( f );
         }
     }
-    if( !hasDart )
-    {
-        return out;
-    }
     for( const std::uint32_t f : pubspecs )
     {
+        if( !libOwners.contains( std::string( includerDir( rootRelPath( ing, f ) ) ) ) )
+        {
+            continue;   // no Dart file under its lib/: nothing a `package:` URI could reach
+        }
         const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) );
         if( std::string name = text ? dartPubspecName( *text ) : std::string{}; !name.empty() )
         {

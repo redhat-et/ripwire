@@ -227,6 +227,11 @@ printf "import 'package:quoted/q.dart';\n" > "$TMP/dimp/lib/use_quoted.dart"
 want "Dart import: deferred, triple-quoted, raw and double-quoted URIs are all read" lib/spelt.dart \
     "lib/sp_deferred.dart lib/sp_double.dart lib/sp_raw.dart lib/sp_triple.dart|4|"
 want "Dart import: a pubspec.yaml that quotes its name: key still names its package" packages/quoted/lib/q.dart "lib/use_quoted.dart|1|"
+# A pubspec.yaml with no Dart file under its lib/ (a template copy reusing package one's name) is no `package:` target, so it does not make
+# `one` ambiguous: package two still reaches package one's file. Red before the lib/ filter (the importer from two lost its edge: |1|).
+mkdir -p "$TMP/dimp/templates/one_copy"; printf 'name: one\n' > "$TMP/dimp/templates/one_copy/pubspec.yaml"
+want "Dart import: a pubspec.yaml whose lib/ holds no Dart file does not make its name ambiguous" \
+    packages/one/lib/a/b.dart "packages/one/lib/self_one.dart packages/two/lib/uses_one.dart|2|"
 # Several roots: the pubspec.yaml above them is outside the tree, so package:outer names nothing.
 mkdir -p "$TMP/mroot/lib" "$TMP/mroot/other"; printf 'name: outer\n' > "$TMP/mroot/pubspec.yaml"
 printf 'int a() => 1;\n' > "$TMP/mroot/lib/a.dart"; printf 'int o() => 2;\n' > "$TMP/mroot/other/o.dart"
