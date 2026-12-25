@@ -436,7 +436,7 @@ inline bool parseIntLiteral( std::string_view s, std::size_t& i, std::uint64_t& 
             {
                 return false;
             }
-            const unsigned char c = (unsigned char)std::tolower( (unsigned char)s[i] );
+            const unsigned char c = strkern::asciiLower( (unsigned char)s[i] );
             value = value * 16u + std::uint64_t( std::isdigit( c ) ? c - '0' : c - 'a' + 10 );
             ++i;
         }

@@ -11,6 +11,7 @@
 #include "infra/sortutil.h"      // svLess — string_view order without libstdc++'s length subtraction (#343)
 #include "infra/namesplit.h"     // namesplit::isIdentifier — bareIdentifierKey's plain-identifier test
 #include "memguard.h"            // #350: memguard::Watch — the crawl stops when the memory guard says so
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 // ingest_crawl.h — crawl + parse setup, moved VERBATIM from ingest.cpp in the 2026-08-29 split: the
 // limits/skip config, the extension -> {lang, grammar, query} table (lookupLang), capture-role and
@@ -346,13 +347,7 @@ std::string lowerExtensionOf( std::string_view path )
         return {};
     }
 
-    std::string ext;
-    ext.reserve( path.size() - dot );
-    for( std::size_t i = dot; i < path.size(); ++i )
-    {
-        ext.push_back( static_cast<char>( std::tolower( static_cast<unsigned char>( path[i] ) ) ) );
-    }
-    return ext;
+    return strkern::lowerAsciiCopy( path.substr( dot ) );
 }
 
 // ---- capture-name prefix -> role. @definition.* -> DEF, @reference.* -> REF, @import.* -> IMP. ----
@@ -792,11 +787,6 @@ inline std::uint32_t minifiedLineBytesOf( TSNode root, std::string_view bytes, L
 inline constexpr std::size_t kCopyrightScanBytes = 2048;
 namespace copyright_detail
 {
-inline char lowerAscii( char c ) noexcept { return ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c; }
-inline bool startsWithCi( std::string_view s, std::string_view lowerWord ) noexcept
-{
-    return s.size() >= lowerWord.size() && std::ranges::equal( s.substr( 0, lowerWord.size() ), lowerWord, []( char a, char b ) { return lowerAscii( a ) == b; } );
-}
 // One line of the leading region: is it a COMMENT line (inside a /* */ or <!-- --> block, or opening with //, #, -- or ;)? `inBlock`
 // carries the block state to the next line. Returns the text after "copyright" when the comment line, its markers and an
 // optional "(c)" stripped, starts with it; empty otherwise.
@@ -814,17 +804,17 @@ inline std::string_view holderTextOfLine( std::string_view line, bool& inBlock )
     }
     const std::size_t words = line.find_first_not_of( "/*#-;!< \t" );
     line = comment && words != std::string_view::npos ? line.substr( words ) : std::string_view();
-    if( startsWithCi( line, "(c)" ) )
+    if( strkern::lowerFoldedStartsWith( line, "(c)" ) )
     {
         line = line.substr( std::min( line.size(), line.find_first_not_of( " \t\r", 3 ) ) );
     }
-    return startsWithCi( line, "copyright" ) ? line.substr( 9 ) : std::string_view();
+    return strkern::lowerFoldedStartsWith( line, "copyright" ) ? line.substr( 9 ) : std::string_view();
 }
 // The holder's first two words, lowercase ASCII letters ("the", "by", "copyright" and the "(c)" sign skipped), as an FNV-1a hash;
 // 0 when the text names no one ("Copyright 2005").
 inline std::uint32_t holderHashOf( std::string_view text ) noexcept
 {
-    const auto isAlpha = []( char c ) noexcept { return lowerAscii( c ) >= 'a' && lowerAscii( c ) <= 'z'; };
+    const auto isAlpha = []( char c ) noexcept { return strkern::asciiLower( c ) >= 'a' && strkern::asciiLower( c ) <= 'z'; };
     std::string holder;
     int         words = 0;
     for( std::size_t i = 0; i < text.size() && words < 2; )
@@ -834,11 +824,7 @@ inline std::uint32_t holderHashOf( std::string_view text ) noexcept
         {
             ++j;
         }
-        std::string word;
-        for( const char c : text.substr( i, j - i ) )
-        {
-            word.push_back( lowerAscii( c ) );
-        }
+        const std::string word = strkern::lowerAsciiCopy( text.substr( i, j - i ) );
         const bool parenC = word == "c" && i > 0 && text[i - 1] == '(';
         if( !word.empty() && !parenC && word != "the" && word != "by" && word != "copyright" )
         {

@@ -43,6 +43,7 @@
 #include "resolve.h"      // trimWs
 #include "serialize.h"    // escapeXml
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <array>
@@ -1105,10 +1106,10 @@ inline bool epTaskCuesBinary( std::string_view task, std::span<const std::string
     std::string folded;   // and with '-' read as '_': the entry names
     for( const char c : task )
     {
-        lower += char( std::tolower( static_cast<unsigned char>( c ) ) );
+        lower += strkern::asciiLower( c );
         folded += c == '-' ? '_' : lower.back();
     }
-    const auto fold     = []( char c ) { return c == '-' ? '_' : char( std::tolower( static_cast<unsigned char>( c ) ) ); };
+    const auto fold     = []( char c ) { return c == '-' ? '_' : strkern::asciiLower( c ); };
     const auto wordByte = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' || c == '.' || c == ':'; };
     for( std::size_t i = 0; i < lower.size(); )
     {

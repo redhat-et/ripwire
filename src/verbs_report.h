@@ -7,6 +7,7 @@
 #include "rankcorr.h"   // R14/Q1: --hotspots sibling ranks and Spearman rho
 #include "infra/emit.h" // rw::emitTo / rw::formatTo — THE emitter and its buffer-shaped sibling
 #include "clonecochange.h"   // mineCloneCoChange — --clones' cochange= column
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 #include <format>            // arch-honest: the present-only <metrics> attributes and the --report clause
 #include <functional>        // std::function — emitHotspotSiblingHeads' path renderer
 #include <optional>
@@ -327,7 +328,7 @@ std::string communityVerbSuffix( const rw::IngestResult& ing, const rw::SmallVec
         {
             continue;
         }
-        const std::string first = rw::naminglens::toLowerAscii( splitScratch.front() );
+        const std::string first = rw::strkern::lowerAsciiCopy( splitScratch.front() );
         if( !rw::sortutil::binarySearch( rw::verbtable::kKnownVerbs.begin(), rw::verbtable::kKnownVerbs.end(), std::string_view( first ), rw::sortutil::svLess ) )
         {
             continue;

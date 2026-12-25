@@ -448,18 +448,6 @@ inline std::string_view calleeText( TSNode call, std::string_view src, std::stri
     return text.substr( dot + 1 );
 }
 
-// An ASCII-lower-cased copy, for the case-insensitive vocabulary tests below (every needle is lower case).
-// Spelled as size-then-copy: the copy-construct-then-mutate spelling is token-identical to unrelated
-// string builders (oswin::powerShellPathPrependHint), which --quality-delta's duplication kind reads as a
-// clone of a reused helper — the false-positive class infra/dirwalk.h's banner documents.
-inline std::string lowerCopy( std::string_view s )
-{
-    std::string folded( s.size(), '\0' );
-    std::copy( s.begin(), s.end(), folded.begin() );
-    strkern::lowerFoldAscii( folded.data(), folded.size() );
-    return folded;
-}
-
 // How many of the (lower-case) `needles` occur in `hay`, case-insensitively. A COUNT rather than the one-line
 // any_of-over-find, because that exact shape structurally matches several unrelated substring checks in the
 // tree under --quality-delta's duplication kind (the class infra/dirwalk.h's banner documents).
@@ -550,7 +538,7 @@ inline bool isLogWord( std::string_view word )
 {
     constexpr std::string_view kLogWords[]    = { "log", "logger", "logging" };
     constexpr std::string_view kLogPackages[] = { "structlog", "logfire", "logbook", "loguru" };
-    const std::string          lowered        = lowerCopy( word );
+    const std::string          lowered        = strkern::lowerAsciiCopy( word );
     const auto in = [ & ]( const auto& table ) { return std::find( std::begin( table ), std::end( table ), lowered ) != std::end( table ); };
     if( in( kLogWords ) || in( kLogPackages ) )
     {
@@ -580,7 +568,7 @@ inline bool isLogReceiver( std::string_view recv )
     const std::string_view last = ( dot == std::string_view::npos ) ? bare : bare.substr( dot + 1 );
     constexpr std::string_view kStreamReceivers[] = { "console", "out", "err", "stderr", "stdout", "warnings", "fmt", "debug", "trace",
                                                       "slog", "glog", "klog", "logrus", "zerolog", "syslog" };
-    const std::string lowered = lowerCopy( last );
+    const std::string lowered = strkern::lowerAsciiCopy( last );
     if( std::find( std::begin( kStreamReceivers ), std::end( kStreamReceivers ), lowered ) != std::end( kStreamReceivers ) )
     {
         return true;
@@ -689,7 +677,7 @@ inline bool isLogCall( TSNode stmt, std::string_view src )
     {
         return false;   // fmt.Errorf / Sprintf BUILD a value; they print nothing
     }
-    const std::string lowered = lowerCopy( verb );
+    const std::string lowered = strkern::lowerAsciiCopy( verb );
     return std::find( std::begin( kLogVerbs ), std::end( kLogVerbs ), lowered ) != std::end( kLogVerbs ) && isLogReceiver( recv );
 }
 
@@ -1060,7 +1048,7 @@ inline bool namesIssue( std::string_view c ) noexcept
         {
             return true;
         }
-        if( c[i] == '-' && digitNext && i >= 2 && lowerCopy( c.substr( i - 2, 2 ) ) == "gh" )
+        if( c[i] == '-' && digitNext && i >= 2 && strkern::lowerAsciiCopy( c.substr( i - 2, 2 ) ) == "gh" )
         {
             return true;
         }

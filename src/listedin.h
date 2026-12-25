@@ -40,6 +40,7 @@
 #include "model.h"        // IngestResult, rootRelPath, diskPath
 #include "redact.h"       // redactInPlace — a printed <ln> is a manifest line (a script or config value can hold a token)
 #include "serialize.h"    // escapeXml, truncateUtf8WithEllipsis
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <cctype>
@@ -120,7 +121,7 @@ inline bool isCreationTask( std::string_view task )
         {
             word += '\x01';   // a lower→upper camel boundary inside one word: the word is an identifier, never a creation word
         }
-        word += char( std::tolower( c ) );
+        word += strkern::asciiLower( ch );
     }
     return flush();
 }
@@ -186,8 +187,7 @@ struct Hit
 // Does this (comment-blanked) line say it REMOVES names: Bazel `exclude =`, CMake `list(REMOVE_ITEM`? Case-folded, whole word.
 inline bool saysExclusion( std::string_view code )
 {
-    std::string lower( code );
-    std::ranges::transform( lower, lower.begin(), []( unsigned char ch ) { return char( std::tolower( ch ) ); } );
+    const std::string lower = strkern::lowerAsciiCopy( code );
     return boundedFind( lower, "exclude" ) || boundedFind( lower, "remove_item" );
 }
 

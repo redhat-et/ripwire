@@ -38,6 +38,7 @@
 #include "model.h"
 #include "stage2model_gen.h" // the compiled learned table
 #include "stage2title.h"     // title_cover: the task's first line against a row's name and qualifier words
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <array>
@@ -158,13 +159,6 @@ namespace stage2detail
 {
 inline double idfOf( double n, double df ) noexcept { return std::log( 1.0 + ( n - df + 0.5 ) / ( df + 0.5 ) ); }
 
-inline std::string lowerAscii( std::string_view s )
-{
-    std::string out( s );
-    std::ranges::transform( out, out.begin(), []( char c ) { return isUpper( c ) ? char( c - 'A' + 'a' ) : c; } );
-    return out;
-}
-
 // A symbol name's leaf, the spelling every name signal reads: the part after the last `.` or `:` (`webpackDevServer.config` -> `config`,
 // `project.entry-points."kedro.hooks"` -> `hooks"`, `a::b` -> `b`), else the whole name. Quotes stay, and `#` is not a separator
 // (`#queryCache` stays whole) — exactly what the training dumps' binary did (bench/stage2/DATA_LOCK.json; test/forstage2check.sh arm N).
@@ -198,7 +192,7 @@ inline std::vector<std::string> nameParts( std::string_view name )
     std::vector<std::string> out;
     for( const std::string_view part : parts )
     {
-        out.push_back( lowerAscii( part ) );
+        out.push_back( strkern::lowerAsciiCopy( part ) );
     }
     return out;
 }
@@ -257,7 +251,7 @@ inline std::vector<std::uint32_t> errorTypeIds( std::string_view task, const Sta
                              {
                                  const bool alnum = std::ranges::none_of( w, []( char c ) { return c == '_'; } );
                                  const bool named = std::ranges::any_of( kSuffix, [&]( std::string_view s ) { return w.size() > s.size() && w.ends_with( s ); } );
-                                 const auto id    = alnum && named && isUpper( w[0] ) ? vocab.find( lowerAscii( w ) ) : std::nullopt;
+                                 const auto id    = alnum && named && isUpper( w[0] ) ? vocab.find( strkern::lowerAsciiCopy( w ) ) : std::nullopt;
                                  if( id )
                                  {
                                      ids.push_back( *id );
@@ -369,7 +363,7 @@ struct Stage2InFile
 // left out when no other body uses it) that are task terms.
 inline double stage2RevCoverOf( const IngestResult& ing, const Stage2Body& body, const std::vector<std::uint32_t>& dfFile, const Stage2Stats& st, const Stage2Vocab& vocab )
 {
-    const auto                 own = vocab.find( stage2detail::lowerAscii( stage2detail::leafName( ing.symbols[body.id].name ) ) );
+    const auto                 own = vocab.find( strkern::lowerAsciiCopy( stage2detail::leafName( ing.symbols[body.id].name ) ) );
     std::vector<std::uint32_t> cand;
     for( const std::uint32_t w : body.words )
     {
@@ -647,7 +641,7 @@ namespace stage2detail
 inline std::string stage2LowerExt( std::string_view path )
 {
     const std::string_view base = rw::namesplit::afterLast( path, "/" );
-    return base.contains( '.' ) ? lowerAscii( rw::namesplit::afterLast( base, "." ) ) : std::string();
+    return base.contains( '.' ) ? strkern::lowerAsciiCopy( rw::namesplit::afterLast( base, "." ) ) : std::string();
 }
 inline std::string_view stage2DirOf( std::string_view path ) noexcept
 {
@@ -883,7 +877,7 @@ inline std::vector<float> stage2Features( const Stage2Inputs& in, const Stage2Se
         f[kS2Place]       = float( in.place[id] );
         f[kS2FileRank]    = float( s.fileId < fileRank.size() ? fileRank[s.fileId] : kStage2NoFileRank );
         f[kS2InFileRank]  = float( inFileRank[id] );
-        f[kS2NameInTask]  = rw::sortutil::binarySearch( in.q, std::string_view( stage2detail::lowerAscii( stage2detail::leafName( s.name ) ) ) ) ? 1.0f : 0.0f;
+        f[kS2NameInTask]  = rw::sortutil::binarySearch( in.q, std::string_view( strkern::lowerAsciiCopy( stage2detail::leafName( s.name ) ) ) ) ? 1.0f : 0.0f;
         f[kS2Family]      = float( stage2Family( in.ing, id, in.bodies, anchors ) );
         f[kS2SizeBucket]  = 1.0f;
         if( bodyAt[id] < 0 )

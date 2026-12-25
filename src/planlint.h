@@ -122,6 +122,7 @@
 #include "githarden.h"    // githarden::hardenLateRoot — FILE's repository is probed like a request-named root
 #include "redact.h"       // redactInPlace — an <owed> row is a line of the plan file, printed whole
 #include "serialize.h"    // escapeXml / appendCdataSafe
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <cctype>
@@ -353,7 +354,7 @@ inline bool isStatusLedgerHeadingText( std::string_view headingText ) noexcept
     static constexpr char kStatus[] = "status";
     for( std::size_t k = 0; k < 6; ++k )
     {
-        if( std::tolower( static_cast<unsigned char>( t[ k ] ) ) != kStatus[ k ] )
+        if( strkern::asciiLower( t[ k ] ) != kStatus[ k ] )
         {
             return false;
         }

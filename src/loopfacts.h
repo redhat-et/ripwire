@@ -27,6 +27,7 @@
 #include "model.h"         // Lang, HashMap
 #include "order.h"         // the order lattice, tiers, why= text
 #include "silentcap.h"     // isConstName: what a named constant looks like (one rule with silent-cap)
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 namespace rw::loopfacts
 {
@@ -164,7 +165,7 @@ inline bool namesSmallSet( std::string_view label ) noexcept
         if( tail.size() > noun.size() )
         {
             const std::size_t at = tail.size() - noun.size();   // camelCase: `lowerWords` ends in `Words`
-            if( tail[at] == static_cast<char>( noun[0] - 'a' + 'A' ) && tail.substr( at + 1 ) == noun.substr( 1 ) )
+            if( tail[at] == strkern::asciiUpper( noun[0] ) && tail.substr( at + 1 ) == noun.substr( 1 ) )
             {
                 return true;
             }

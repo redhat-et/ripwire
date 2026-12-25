@@ -35,6 +35,7 @@
 // anchor runs after it, so a document the query literally names is still lifted.
 
 #include "tracein.h"   // extractFrames / FrameFormat — the SHIPPED frame extractor, never a second one
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <cstddef>
 #include <cstdint>
@@ -94,16 +95,11 @@ struct Verdict
 namespace detail
 {
 
+// A forwarder kept for the callers in files other open PRs touch (filter.h, forowner.h, forpage.h, main.cpp via taskroute.h);
+// new code calls strkern::lowerAsciiCopy, which this is.
 inline std::string lowerAscii( std::string_view text )
 {
-    std::string out;
-    out.reserve( text.size() );
-    for( const char ch : text )   // EXPLICIT narrowing, as elsewhere in this tree
-    {
-        const unsigned char c = static_cast<unsigned char>( ch );
-        out.push_back( ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : char( c ) );
-    }
-    return out;
+    return strkern::lowerAsciiCopy( text );
 }
 
 // The head of one line with a form's own scaffolding stripped: leading blanks, markdown heading / bullet /

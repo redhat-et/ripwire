@@ -33,7 +33,7 @@
 // RIPWIRE_NOISE_TIERS: unset = all three; "0" = none (byte-identical to the pre-tier answer); else a comma list of amalgam,vendored,docs.
 #include "filter.h"      // hasDirSegment, pathTierOf, taskNamesWord, taskNamesFileStem, kRankTierDemoMul
 #include "model.h"
-#include "queryshape.h"  // queryshape::detail::lowerAscii
+#include "infra/strkern.h"   // strkern::lowerAsciiCopy — the house A-Z fold
 #include "infra/hashutil.h"
 #include "infra/sortutil.h"
 #include "pathgaps.h"     // kindCountsValue: the one "kind:N,kind:N" spelling
@@ -543,7 +543,7 @@ inline NoiseTiers classifyNoiseTiers( const IngestResult& ing, std::string_view 
     }
     const std::vector<char> code = noise_detail::codeFiles( ing );
     const std::size_t codeCount = std::size_t( std::ranges::count( code, char( 1 ) ) );
-    const std::string lowerTask = queryshape::detail::lowerAscii( task );
+    const std::string lowerTask = strkern::lowerAsciiCopy( task );
     std::vector<std::uint8_t> kind( ing.files.size(), 0 );
     const auto commit = [ & ]( const std::vector<char>& hit, NoiseKind k )
     {
@@ -578,7 +578,7 @@ inline NoiseTiers classifyNoiseTiers( const IngestResult& ing, std::string_view 
             }
             const std::size_t slash = root.rfind( '/' );
             const std::string_view rootName = slash == std::string_view::npos ? root : root.substr( slash + 1 );
-            const bool named = ( rootName.size() >= kVendoredStemMinBytes && taskNamesWord( lowerTask, queryshape::detail::lowerAscii( rootName ) ) )
+            const bool named = ( rootName.size() >= kVendoredStemMinBytes && taskNamesWord( lowerTask, strkern::lowerAsciiCopy( rootName ) ) )
                             || taskNamesFileStem( p, lowerTask );
             if( named )
             {

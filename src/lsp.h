@@ -148,9 +148,7 @@ inline LspFrame lspReadMessage( std::FILE* in )
         if( head.size() > kLspMaxHeaderBytes ) { f.eof = true; f.malformed = true; return f; }
     }
 
-    std::string low = head;
-    std::transform( low.begin(), low.end(), low.begin(),
-                    [ ]( char c ) { return static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) ); } );   // char in, explicit narrowing: an unsigned char parameter is G1's implicit sign-change on a byte >= 0x80
+    const std::string low = rw::strkern::lowerAsciiCopy( head );
     const std::size_t k = low.find( "content-length:" );
     if( k == std::string::npos ) { f.eof = true; f.malformed = true; return f; }
     std::size_t len = 0;
@@ -754,13 +752,7 @@ inline std::string lspWorkspaceSymbol( const rw::IngestResult& ing, const std::s
     totalOut = 0;
     if( query.empty() ) return "[]";   // Q3: an empty picker query is not an outline dump
 
-    const auto lowerCopy = [ ]( std::string s )
-    {
-        std::transform( s.begin(), s.end(), s.begin(),
-                        [ ]( char c ) { return static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) ); } );   // char in, explicit narrowing: an unsigned char parameter is G1's implicit sign-change on a byte >= 0x80
-        return s;
-    };
-    const std::string qLower = lowerCopy( std::string( query ) );
+    const std::string qLower = rw::strkern::lowerAsciiCopy( query );
     std::vector<char> seen( ing.symbols.size(), 0 );
 
     std::string out   = "[";

@@ -55,6 +55,7 @@
 #include "infra/sortutil.h"    // rw::sortutil::svLess — string_view order without libstdc++ _S_compare wrap
 #include "infra/namesplit.h"   // isIdentChar / isIdentStart / isIdentWithExtra — the ONE ASCII identifier byte class, which is \b's word class here
 #include "infra/stackthreads.h"   // rw::runOnStackThreads — the scan runs on a thread whose stack its subject bound is computed for
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 namespace rw
 {
@@ -1207,8 +1208,7 @@ inline bool namesHostHeaderOrPath( std::string_view low ) noexcept
 
 inline bool lineRelayText( std::string_view line )
 {
-    std::string low( line );
-    std::transform( low.begin(), low.end(), low.begin(), []( char c ) noexcept { return char( std::tolower( static_cast<unsigned char>( c ) ) ); } );
+    const std::string low = strkern::lowerAsciiCopy( line );
     return namesHostHeaderOrPath( low )
         || std::any_of( std::begin( kShellRelayTexts ), std::end( kShellRelayTexts ), [ & ]( std::string_view t ) noexcept { return low.find( t ) != std::string::npos; } );
 }
@@ -1444,8 +1444,7 @@ inline bool authorizationVarsNamed( const ShellLine& cut )
     {
         for( const ShellWord& w : cmd.words )
         {
-            std::string low( w.text );
-            std::transform( low.begin(), low.end(), low.begin(), []( char c ) noexcept { return char( std::tolower( static_cast<unsigned char>( c ) ) ); } );
+            const std::string low = strkern::lowerAsciiCopy( w.text );
             if( !headerVarsNamed( low ) )
             {
                 return false;
@@ -1755,8 +1754,7 @@ struct NetExfilGrade
 // document's relay signals; without it nothing is local.
 inline NetExfilGrade gradeNetExfil( std::string_view line, const NetExfilContext& ctx = {} )
 {
-    std::string lowered( line );
-    std::transform( lowered.begin(), lowered.end(), lowered.begin(), []( char c ) noexcept { return char( std::tolower( static_cast<unsigned char>( c ) ) ); } );
+    const std::string lowered = strkern::lowerAsciiCopy( line );
     const NetFlow flow = netFlow( line, lowered );
     const auto    hostsOf = [ & ]( const ShellLine& cut ) { return curlLineHosts( line, cut ); };
     if( flow.sensitiveUpload )
@@ -2092,9 +2090,7 @@ inline bool isConfigFenceLang( std::string_view tag ) noexcept
     const std::string_view first = firstFenceLangToken( tag );
     for( const std::string_view lang : kConfigFenceLangs )
     {
-        if( first.size() == lang.size()
-            && std::equal( first.begin(), first.end(), lang.begin(), []( char a, char b ) noexcept
-                           { return char( std::tolower( static_cast<unsigned char>( a ) ) ) == b; } ) )
+        if( strkern::lowerFoldedEquals( first, lang ) )
         {
             return true;
         }
@@ -2520,7 +2516,7 @@ namespace detail
 // identifier after it; empty otherwise.
 inline std::string_view envDriveRead( std::string_view line, std::size_t at, std::size_t start, std::size_t end )
 {
-    const auto lower = []( char c ) noexcept { return char( std::tolower( static_cast<unsigned char>( c ) ) ); };
+    const auto lower = []( char c ) noexcept { return strkern::asciiLower( c ); };
     if( line[at] != '$' || end - start != 3 || end >= line.size() || line[end] != ':' || lower( line[start] ) != 'e'
         || lower( line[start + 1] ) != 'n' || lower( line[start + 2] ) != 'v' )
     {
@@ -2617,10 +2613,7 @@ inline void withholdReadConfigAssignments( std::vector<SkillFinding>& findings, 
     // matches an `F=` key only by case keeps the row CRITICAL too: that is the pre-#1010 grade, the safe side.
     const auto isRead = [ &reads ]( std::string_view key ) noexcept
     {
-        const auto sameFold = []( char a, char b ) noexcept
-        { return std::tolower( static_cast<unsigned char>( a ) ) == std::tolower( static_cast<unsigned char>( b ) ); };
-        return std::any_of( reads.begin(), reads.end(), [ key, sameFold ]( std::string_view r ) noexcept
-                            { return r.size() == key.size() && std::equal( r.begin(), r.end(), key.begin(), sameFold ); } );
+        return std::any_of( reads.begin(), reads.end(), [ key ]( std::string_view r ) noexcept { return strkern::equalsIgnoreAsciiCase( r, key ); } );
     };
     for( SkillFinding& f : findings )
     {
@@ -2913,10 +2906,7 @@ inline SkillFileKind skillFileKindOf( std::string_view path, std::string_view te
     const std::string_view base = namesplit::afterLast( path, "/" );
     const std::size_t      dot  = base.rfind( '.' );
     std::string            ext( ( dot == std::string_view::npos || dot == 0 ) ? std::string_view() : base.substr( dot + 1 ) );
-    for( char& c : ext )
-    {
-        c = char( std::tolower( static_cast<unsigned char>( c ) ) );
-    }
+    strkern::lowerAsciiInPlace( ext );
     const auto extIs = [ & ]( std::initializer_list<std::string_view> names ) noexcept
     {
         return std::find( names.begin(), names.end(), std::string_view( ext ) ) != names.end();
@@ -3119,7 +3109,7 @@ inline std::string skillSeverityAttr( SkillSeverity s )
         {
             break;
         }
-        out += char( std::tolower( static_cast<unsigned char>( c ) ) );
+        out += strkern::asciiLower( c );
     }
     return out;
 }

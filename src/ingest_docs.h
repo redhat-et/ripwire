@@ -198,14 +198,7 @@ inline void lowercaseMarkdownSlug( std::string& written )
     {
         return;
     }
-    for( std::size_t k = frag + 1; k < written.size(); ++k )
-    {
-        char& c = written[ k ];
-        if( c >= 'A' && c <= 'Z' )
-        {
-            c = char( c - 'A' + 'a' );
-        }
-    }
+    strkern::lowerFoldAscii( written.data() + frag + 1, written.size() - frag - 1 );   // frag < size(): find() returned it
 }
 
 // (1) file-level node — span [0,size) ⇒ the lexical scorer indexes the whole fact body; cross-file
@@ -353,8 +346,7 @@ void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_vi
         }
         if( target.front() == '#' )
         {
-            std::string slug;
-            for( const char c : target.substr( 1 ) ) { slug += ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c; }
+            std::string slug = strkern::lowerAsciiCopy( target.substr( 1 ) );
             pendingAnchors.emplace_back( refByte, std::move( slug ) );
             return;
         }

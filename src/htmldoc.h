@@ -117,7 +117,7 @@ inline Tag readTag( std::string_view html, std::size_t i ) noexcept
         }
         if( t.nameLen < t.nameBuf.size() )
         {
-            t.nameBuf[ t.nameLen ] = char( std::tolower( static_cast<unsigned char>( c ) ) );
+            t.nameBuf[ t.nameLen ] = strkern::asciiLower( c );
         }
         ++t.nameLen;
         ++p;

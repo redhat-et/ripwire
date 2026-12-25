@@ -119,6 +119,7 @@
 #include "siblift.h"         // siblift_detail::dirOf — a path's directory
 #include "forreadercallers.h"   // renderReaderCallers — READER-CALLERS: the callers of the shown rows' reader functions
 #include "subjectanchor.h"   // subject_detail::sourceClassDef / isToolOrVendoredPath (filter.h) — the answer's source-class anchors
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <array>
@@ -409,8 +410,7 @@ inline constexpr std::array<std::string_view, 17> kForLiteralLeadWords{ "where",
 
 inline bool wordIsOneOf( std::string_view word, std::span<const std::string_view> set )
 {
-    std::string low( stripWordPunct( word ) );
-    std::transform( low.begin(), low.end(), low.begin(), []( unsigned char c ) { return static_cast<char>( std::tolower( c ) ); } );
+    const std::string low = strkern::lowerAsciiCopy( stripWordPunct( word ) );
     return std::find( set.begin(), set.end(), std::string_view( low ) ) != set.end();
 }
 
@@ -452,7 +452,7 @@ inline bool isFileOrHostSuffix( std::string_view lastSegment )
     std::string dotted( "." );   // `.rake`, `.astro`: an extension of lintrules.h kLintExtRows (the crawl's own table, 10 rows the first table missed)
     for( const char c : lastSegment )
     {
-        dotted += static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) );
+        dotted += strkern::asciiLower( c );
     }
     return std::any_of( std::begin( kLintExtRows ), std::end( kLintExtRows ), [ & ]( const LintExtRow& r ) { return r.ext == dotted; } )
            || tsimport::isAssetSpecifier( "x" + dotted );
@@ -3793,7 +3793,7 @@ inline std::vector<std::size_t> defaultsFirstOrder( const IngestResult& ing, con
     for( std::size_t k = 0; k < wh.size(); ++k )
     {
         std::string w = wh[k].enclosing + " " + std::string( rootRelPath( ing, wh[k].fileId ) );
-        std::transform( w.begin(), w.end(), w.begin(), []( unsigned char c ) { return static_cast<char>( std::tolower( c ) ); } );
+        strkern::lowerAsciiInPlace( w );
         rank[k] = w.find( "default" ) != std::string::npos ? 0 : 1;
     }
     std::vector<std::size_t> order( wh.size() );

@@ -3,6 +3,7 @@
 // callers: manifest entry points (epmanifest.h, `module:attr`) and dotted-string literals (fordottedstring.h, `a.b.C`).
 
 #include "model.h"        // IngestResult, Symbol, rootRelPath, kNoFile
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <cctype>
@@ -62,10 +63,9 @@ inline constexpr std::string_view kFileExtensionSegments[] = { "html", "htm", "x
                                                                "ini", "cfg", "toml", "sql", "png", "jpg", "jpeg", "gif", "svg", "ico", "pdf", "zip", "gz", "tar", "tgz", "pyc", "pyi", "whl", "txt", "py", "log", "conf", "sh", "j2", "docx", "lock" };   // lower case; the match is not
 inline bool isFileExtensionSegment( std::string_view attr )
 {
-    const std::size_t dot = attr.rfind( '.' );
-    std::string       ext( dot == std::string_view::npos ? attr : attr.substr( dot + 1 ) );
-    std::ranges::transform( ext, ext.begin(), []( unsigned char ch ) { return static_cast<char>( std::tolower( ch ) ); } );
-    return std::ranges::find( kFileExtensionSegments, std::string_view( ext ) ) != std::end( kFileExtensionSegments );
+    const std::size_t      dot  = attr.rfind( '.' );
+    const std::string_view last = dot == std::string_view::npos ? attr : attr.substr( dot + 1 );
+    return std::ranges::any_of( kFileExtensionSegments, [ last ]( std::string_view e ) { return strkern::lowerFoldedEquals( last, e ); } );
 }
 
 // Is `s` what the attribute path `attr` names in its module? The last segment is the name; the rest is the owner chain, which

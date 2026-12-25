@@ -6,6 +6,8 @@
 // extraction, and graph.h resolves a cross-file [text](other.md#slug) once every heading in the repo is a
 // symbol. A leaf header keeps them on one definition (a second copy is the clone --quality-delta flags).
 
+#include "strkern.h"   // strkern::asciiLower — the slug folds A-Z through the house helper
+
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -29,7 +31,7 @@ inline std::string mdSlugOf( std::string_view name )
     for( const char c : name )
     {
         if( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '-' ) { slug += c; }
-        else if( c >= 'A' && c <= 'Z' ) { slug += char( c - 'A' + 'a' ); }
+        else if( c >= 'A' && c <= 'Z' ) { slug += strkern::asciiLower( c ); }
         else if( c == ' ' || c == '\t' ) { slug += '-'; }
     }
     return slug;

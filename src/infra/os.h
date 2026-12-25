@@ -61,6 +61,7 @@
 #endif
 
 #include "shquote.h"   // rw::shSingleQuote: path_prepend_hint quotes its directory as a shell literal
+#include "strkern.h"   // strkern::asciiLower — the Windows path compare folds A-Z through the house helper
 
 namespace rw::os
 {
@@ -1498,8 +1499,8 @@ inline bool path_is_system_dir( std::string_view path )
     {
         if constexpr( kWindows )
         {
-            x = x == '\\' ? '/' : ( x >= 'A' && x <= 'Z' ) ? char( x - 'A' + 'a' ) : x;
-            y = y == '\\' ? '/' : ( y >= 'A' && y <= 'Z' ) ? char( y - 'A' + 'a' ) : y;
+            x = x == '\\' ? '/' : strkern::asciiLower( x );
+            y = y == '\\' ? '/' : strkern::asciiLower( y );
         }
         return x == y;
     };

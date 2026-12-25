@@ -49,6 +49,7 @@
 #include "model.h"
 #include "questionsubjectswitch.h"   // subjectRouteOn — card S2's switch on the relative-import reading below
 #include "serialize.h"           // escapeXml
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <array>
@@ -2271,7 +2272,7 @@ inline std::string genNorm( std::string_view s )
     {
         if( c != '_' )
         {
-            out.push_back( static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) ) );
+            out.push_back( strkern::asciiLower( c ) );
         }
     }
     return out;

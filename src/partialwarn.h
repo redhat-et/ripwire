@@ -33,6 +33,7 @@
 #include "forroute.h"          // lastSegment — the one "after the last :: . #" cut
 #include "infra/namesplit.h"   // isIdentChar, afterLast, containsWordBoundedBy — the shared byte, cut and walk
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 namespace rw::partialwarn
 {
@@ -593,8 +594,7 @@ inline void attrFiles( std::string_view body, std::string_view attrEq, std::vect
         }
     }
     const std::string_view base = baseOf( rel );
-    std::string ext( base.find( '.' ) == std::string_view::npos ? std::string_view{} : extOf( base ) );
-    std::ranges::transform( ext, ext.begin(), []( char c ) { return c >= 'A' && c <= 'Z' ? char( c - 'A' + 'a' ) : c; } );
+    const std::string ext = strkern::lowerAsciiCopy( base.find( '.' ) == std::string_view::npos ? std::string_view{} : extOf( base ) );
     return !isFrozenTestPath( rel ) && !listed( kProseExt, std::string_view( ext ) );
 }
 // The line number of the first <hit l="N"> in `fileBody` whose CDATA names `last` as a whole word; 0 when none does.

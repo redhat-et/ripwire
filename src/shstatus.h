@@ -28,6 +28,7 @@
 #include "infra/namesplit.h"   // isIdentChar / isIdentStart / isIdentWithExtra — the ONE ASCII identifier helper set
 #include "infra/shellword.h"   // trimView / shellIsRedirect — shared with darkflags.h
 #include "infra/sortutil.h"    // sortUnique / svLess
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <charconv>
@@ -1940,8 +1941,7 @@ struct Walker
                 return "harness";
             }
         }
-        std::string lower = w;
-        std::transform( lower.begin(), lower.end(), lower.begin(), []( char c ) { return ( c >= 'A' && c <= 'Z' ) ? static_cast<char>( c - 'A' + 'a' ) : c; } );
+        const std::string lower = strkern::lowerAsciiCopy( w );
         if( lower.contains( "harness" ) && ( w.contains( "/" ) || w.contains( "$" ) ) )
         {
             return "harness";

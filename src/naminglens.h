@@ -17,7 +17,7 @@
 // abstraction name states INTENT while its body states MECHANISM, so zero overlap is the signature of
 // successful abstraction, not of a bad name. The axis is non-monotonic with quality — near-0 holds
 // great abstractions AND genuine lies — so no threshold on it has a defensible direction and it cannot
-// be a lint rule at any cut. Do not re-add it. The substrate it needed (splitIdentifier, toLowerAscii,
+// be a lint rule at any cut. Do not re-add it. The substrate it needed (splitIdentifier, strkern::lowerAsciiCopy,
 // tokensAgree) is kept below and now also feeds naming-uninformative, its successor.
 //
 // naming-uninformative is the §9.0a candidate-1 successor: corpus IDF, not name↔body overlap, and a
@@ -63,6 +63,7 @@
 #include "lexindex.h"            // lexSubtokenHash — the SAME normalized-token hash the BM25 postings path uses
 #include "infra/tablelookup.h"   // isOneOf
 #include "infra/profileScope.h"  // PROFILE_SCOPE self-profiling — gated by PROFILE_ENABLED, ((void)0) in the normal build
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 namespace rw
 {
@@ -128,16 +129,6 @@ inline void splitIdentifier( std::string_view identifier, std::vector<std::strin
     flush();
 }
 
-inline std::string toLowerAscii( std::string_view token )
-{
-    std::string lowered;
-    lowered.reserve( token.size() );
-    for( const char c : token )
-    {
-        lowered.push_back( ncUpper( c ) ? char( c - 'A' + 'a' ) : c );
-    }
-    return lowered;
-}
 
 // Levenshtein distance capped at `cap` — returns cap+1 as soon as the distance provably exceeds it.
 inline std::size_t editDistanceCapped( std::string_view a, std::string_view b, std::size_t cap )
@@ -848,7 +839,7 @@ PROFILE_SCOPE_DESCRIBE( "naminglens: buildNameCorpusStats (subtoken df)" );
             {
                 continue;
             }
-            const std::string   lowered = toLowerAscii( tok );
+            const std::string   lowered = strkern::lowerAsciiCopy( tok );
             const std::uint64_t hash    = lexSubtokenHash( lowered.data(), lowered.size() );
             if( std::find( seen.begin(), seen.end(), hash ) != seen.end() )
             {
@@ -893,7 +884,7 @@ inline void checkNameInformativeness( const Symbol& s, const std::vector<std::st
         {
             continue;
         }
-        const std::string   lowered = toLowerAscii( tok );
+        const std::string   lowered = strkern::lowerAsciiCopy( tok );
         const std::uint64_t hash    = lexSubtokenHash( lowered.data(), lowered.size() );
         const double         idf     = subtokenIdf( corpus, hash );
         maxIdf = any ? std::max( maxIdf, idf ) : idf;
@@ -1031,7 +1022,7 @@ PROFILE_SCOPE_DESCRIBE( "naminglens: checkScopeGroups (series + confusable)" );
             splitIdentifier( uniq[nameIndex]->name, splitScratch );
             for( const std::string& tok : splitScratch )
             {
-                uniqToks[nameIndex].push_back( toLowerAscii( tok ) );
+                uniqToks[nameIndex].push_back( strkern::lowerAsciiCopy( tok ) );
             }
             std::sort( uniqToks[nameIndex].begin(), uniqToks[nameIndex].end() );
         }

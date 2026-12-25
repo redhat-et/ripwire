@@ -76,6 +76,7 @@
 #include "serialize.h"   // attrOf — the one reader of a printed tag's attribute value
 #include "infra/Diagnostics.h"
 #include "infra/emit.h"
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 namespace rw::answerfirst
 {
@@ -845,8 +846,7 @@ inline void identParts( std::string_view w, Keep&& keep )
     std::vector<std::string> out;
     const auto keep = [ & ]( std::string_view w )
     {
-        std::string low( w );
-        std::ranges::transform( low, low.begin(), []( unsigned char c ) { return static_cast<char>( std::tolower( c ) ); } );
+        std::string low = strkern::lowerAsciiCopy( w );
         if( low.size() >= 3 && std::ranges::find( kStop, std::string_view( low ) ) == std::end( kStop ) ) { out.push_back( std::move( low ) ); }
     };
     const auto ident = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_'; };

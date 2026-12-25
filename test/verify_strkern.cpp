@@ -32,6 +32,11 @@
 //   G  real text             — every arm above re-run over every byte of the repo's src/ and docs/.
 //   H  escapers              — the three emit escapers vs the ORIGINAL per-byte loops, frozen verbatim
 //                              here as `*Ref`, over 222k adversarial inputs.
+//   I  case helpers          — asciiLower/asciiUpper vs std::tolower/std::toupper over all 256 bytes, and
+//                              the span forms (lowerFoldAscii, its short-span path, lowerAsciiCopy/InPlace,
+//                              equalsIgnoreAsciiCase) vs a std::tolower reference at every length 0..300;
+//                              I3 walks every length 0..80 at every alignment 0..31 through the
+//                              overlapping-block paths and every one-byte difference of the compare.
 //
 // Corpora: (1) a fixed-seed random sweep — 100k buffers, lengths 0..300, drawn from four alphabets
 // (identifier-ish, full ASCII, high-bit/UTF-8, and a camel/acronym-dense generator that manufactures the
@@ -71,6 +76,7 @@
 #include "serialize.h"
 #include "harnesscommon.h"      // DeterministicRng — the sanitizer-clean generator the SIMD harnesses share
 
+#include <algorithm>        // std::ranges::transform — I's std::tolower reference
 #include <cctype>           // std::tolower — D3's reference fold
 #include <cstdio>
 #include <cstdlib>
@@ -1575,6 +1581,130 @@ TEST_CASE( "strkern: G4 tokenizer == pre-change walker over every byte of src/ +
     const RealText& r = realText();
     INFO( "files: ", r.fileCount, " bytes: ", r.totalBytes, "  first divergence: ", r.tokFail );
     CHECK( r.tokFail.empty() );
+}
+
+// I — the per-byte case helpers and their std::string adapters against the C library, which runs in the C locale here
+// (nothing in ripwire calls setlocale). The reference is std::tolower / std::toupper itself, not a re-derivation.
+std::string stdLowered( std::string_view s )
+{
+    std::string out( s.size(), '\0' );
+    std::ranges::transform( s, out.begin(), []( char c ) { return static_cast<char>( std::tolower( static_cast<unsigned char>( c ) ) ); } );
+    return out;
+}
+
+TEST_CASE( "strkern: I1 asciiLower / asciiUpper == std::tolower / std::toupper over all 256 byte values, both overloads" )
+{
+    int checked = 0;
+    std::string fail;
+    for( int v = 0; v < 256; ++v )
+    {
+        const auto u = static_cast<unsigned char>( v );
+        const auto c = static_cast<char>( u );
+        const bool ok = sk::asciiLower( u ) == static_cast<unsigned char>( std::tolower( u ) )
+                        && sk::asciiUpper( u ) == static_cast<unsigned char>( std::toupper( u ) )
+                        && sk::asciiLower( c ) == static_cast<char>( std::tolower( u ) )
+                        && sk::asciiUpper( c ) == static_cast<char>( std::toupper( u ) );
+        if( !ok && fail.empty() ) { fail = "byte " + std::to_string( v ); }
+        ++checked;
+    }
+    static_assert( sk::asciiLower( 'Q' ) == 'q' && sk::asciiUpper( 'q' ) == 'Q' && sk::asciiLower( '@' ) == '@' && sk::asciiUpper( '{' ) == '{' );
+    INFO( "bytes: ", checked, "  first divergence: ", fail );
+    CHECK( checked == 256 );
+    CHECK( fail.empty() );
+}
+
+TEST_CASE( "strkern: I2 lowerFoldAscii(Short) / lowerAsciiCopy / lowerAsciiInPlace / upperAsciiCopy / equalsIgnoreAsciiCase == std::tolower/toupper reference, every length 0..300" )
+{
+    DeterministicRng gen{ 0xA5C11F01Dull };
+    int         cases = 0;
+    std::string fail;
+    const auto  note = [ & ]( const char* what, std::size_t n ) { if( fail.empty() ) { fail = std::string( what ) + " n=" + std::to_string( n ); } };
+    for( int iter = 0; iter < 20000; ++iter )
+    {
+        const std::size_t n = std::size_t( iter % 301 );
+        std::string       buf( n, '\0' );
+        for( char& c : buf )
+        {
+            const std::uint64_t r = gen.next();
+            c = static_cast<char>( ( r & 3u ) == 0 ? 'A' + int( ( r >> 8 ) % 26u ) : int( ( r >> 8 ) & 0xFFu ) );   // letter-dense, every byte value
+        }
+        const std::string want = stdLowered( buf );
+        std::string       inPlace( buf ), shortForm( buf.substr( 0, n < 16 ? n : 15 ) ), kernel( buf );
+        sk::lowerAsciiInPlace( inPlace );
+        sk::lowerFoldAscii( kernel.data(), kernel.size() );
+        sk::lowerFoldAsciiShort( shortForm.data(), shortForm.size() );
+        if( sk::lowerAsciiCopy( buf ) != want ) { note( "lowerAsciiCopy", n ); }
+        std::string wantUpper( buf.size(), '\0' );
+        std::ranges::transform( buf, wantUpper.begin(), []( char c ) { return static_cast<char>( std::toupper( static_cast<unsigned char>( c ) ) ); } );
+        if( sk::upperAsciiCopy( buf ) != wantUpper ) { note( "upperAsciiCopy", n ); }
+        if( inPlace != want ) { note( "lowerAsciiInPlace", n ); }
+        if( kernel != want ) { note( "lowerFoldAscii", n ); }
+        if( shortForm != want.substr( 0, shortForm.size() ) ) { note( "lowerFoldAsciiShort", n ); }
+        // equalsIgnoreAsciiCase: true against the folded copy and a random re-casing; false after a one-byte change that survives folding
+        std::string recased( buf );
+        for( char& c : recased )
+        {
+            if( gen.next() & 1u ) { c = sk::asciiUpper( c ); }
+        }
+        if( !sk::equalsIgnoreAsciiCase( buf, want ) || !sk::equalsIgnoreAsciiCase( recased, buf ) ) { note( "equalsIgnoreAsciiCase(equal)", n ); }
+        if( n > 0 )
+        {
+            std::string other( want );
+            const std::size_t at = std::size_t( gen.next() % n );
+            other[ at ] = other[ at ] == '#' ? '$' : '#';
+            if( sk::equalsIgnoreAsciiCase( buf, other ) != ( stdLowered( other ) == want ) ) { note( "equalsIgnoreAsciiCase(perturbed)", n ); }
+            if( sk::equalsIgnoreAsciiCase( buf, std::string_view( want ).substr( 1 ) ) ) { note( "equalsIgnoreAsciiCase(length)", n ); }
+        }
+        ++cases;
+    }
+    INFO( "cases: ", cases, "  path: ", sk::kPathName, "  first divergence: ", fail );
+    CHECK( cases == 20000 );
+    CHECK( fail.empty() );
+}
+
+TEST_CASE( "strkern: I3 lowerFoldAscii / lowerFoldedEquals overlapping blocks: every length 0..80 at every alignment 0..31, every one-byte difference" )
+{
+    DeterministicRng gen{ 0x0F01DA11Cull };
+    int         cases = 0;
+    std::string fail;
+    const auto  note = [ & ]( const char* what, std::size_t off, std::size_t n, std::size_t at )
+    { if( fail.empty() ) { fail = std::string( what ) + " off=" + std::to_string( off ) + " n=" + std::to_string( n ) + " at=" + std::to_string( at ); } };
+    std::string arena( 32 + 80 + 32, '\0' );
+    for( std::size_t off = 0; off < 32; ++off )
+    {
+        for( std::size_t n = 0; n <= 80; ++n )
+        {
+            for( char& c : arena )
+            {
+                const std::uint64_t r = gen.next();
+                c = static_cast<char>( ( r & 1u ) ? 'A' + int( ( r >> 8 ) % 26u ) : int( ( r >> 8 ) & 0xFFu ) );
+            }
+            const std::string before = arena;
+            const std::string want   = stdLowered( std::string_view( arena ).substr( off, n ) );
+            sk::lowerFoldAscii( arena.data() + off, n );
+            if( arena.compare( off, n, want ) != 0 ) { note( "lowerFoldAscii", off, n, 0 ); }
+            if( arena.compare( 0, off, before, 0, off ) != 0 || arena.compare( off + n, std::string::npos, before, off + n, std::string::npos ) != 0 )
+            {
+                note( "lowerFoldAscii wrote outside [off, off+n)", off, n, 0 );
+            }
+            const char* const raw = before.data() + off;
+            if( !sk::lowerFoldedEquals( raw, want.data(), n ) ) { note( "lowerFoldedEquals(equal)", off, n, 0 ); }
+            std::string other( want );
+            for( std::size_t at = 0; at < n; ++at )
+            {
+                const char keep = other[ at ];
+                other[ at ]     = char( static_cast<unsigned char>( keep ) ^ 0x01 );
+                const bool ref  = sk::lowerFoldedEquals_scalar( raw, other.data(), n );
+                if( sk::lowerFoldedEquals( raw, other.data(), n ) != ref || ref ) { note( "lowerFoldedEquals(perturbed)", off, n, at ); }
+                other[ at ] = keep;
+            }
+            arena = before;
+            ++cases;
+        }
+    }
+    INFO( "cases: ", cases, "  path: ", sk::kPathName, "  first divergence: ", fail );
+    CHECK( cases == 32 * 81 );
+    CHECK( fail.empty() );
 }
 
 TEST_CASE( "escape: escapeXml byte-identical to the frozen per-byte reference" )

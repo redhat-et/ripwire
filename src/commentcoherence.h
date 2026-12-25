@@ -47,7 +47,7 @@
 // deliberately do not share a code path; a symbol can be perfectly fresh (nothing for --doc-drift to
 // flag) and still restate its own name (high c_coeff here), or vice versa.
 //
-// SUBSTRATE REUSE, not reinvention: splitIdentifier / editDistanceCapped / toLowerAscii are naminglens.h's
+// SUBSTRATE REUSE, not reinvention: splitIdentifier / editDistanceCapped are naminglens.h's (the lowercasing is strkern::lowerAsciiCopy)
 // (the same conservative case/digit/ACRONYMWord splitter and bounded Levenshtein the naming-confusable
 // lint rule uses); the identifier scan over a definition's [sigStartByte, endByte) span is clones.h's
 // scanCodeTokens, the same call readability.h makes for its own token pass. ONE tokenizer
@@ -57,11 +57,12 @@
 
 #include "model.h"
 #include "clones.h"             // scanCodeTokens, usesHashLineComments — the identifier scan over a definition's span
-#include "naminglens.h"         // splitIdentifier, editDistanceCapped, toLowerAscii — the shared name/word substrate
+#include "naminglens.h"         // splitIdentifier, editDistanceCapped — the shared name/word substrate
 #include "docparse.h"           // docparse::detail::readWholeFile — the canonical whole-file byte read
 #include "serialize.h"          // docCommentBefore (L2 extractor) + escapeXml
 #include "pageview.h"           // pageWindow + pageDisclosure — THE TRUNCATION VOCABULARY
 #include "infra/Diagnostics.h"  // DISCLOSE — an unreadable file degrades the scan, never aborts it
+#include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
 #include <cstdint>
@@ -108,7 +109,7 @@ inline void lowerSplitInto( std::string_view text, std::vector<std::string>& scr
     out.reserve( out.size() + scratch.size() );
     for( const std::string& tok : scratch )
     {
-        out.push_back( naminglens::toLowerAscii( tok ) );
+        out.push_back( strkern::lowerAsciiCopy( tok ) );
     }
 }
 

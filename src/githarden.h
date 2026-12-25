@@ -515,10 +515,7 @@ inline LocalConfigNeedles localConfigNeedles( const std::string& root )
             }
             continue;
         }
-        for( char& c : *bytes )
-        {
-            if( c >= 'A' && c <= 'Z' ) { c = static_cast<char>( c + ( 'a' - 'A' ) ); }
-        }
+        strkern::lowerAsciiInPlace( *bytes );
         const bool include = bytes->find( "include" ) != std::string::npos;
         found.fsmonitor    = found.fsmonitor || include || bytes->find( "fsmonitor" ) != std::string::npos;
         found.filter       = found.filter || include || bytes->find( "filter" ) != std::string::npos;
