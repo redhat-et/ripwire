@@ -97,6 +97,13 @@ case "$err" in
     *) no "refusal did not name a near-miss: $err" ;;
 esac
 
+for flag in --lint-select --lint-ignore; do
+    for pair in "cachevectorofrawptr:cache-vector-of-raw-ptr" "cache_vector:cache-vector"; do
+        err="$( "$BIN" "$CORPUS" --lint "$flag=${pair%%:*}" --no-cache 2>&1 >"$TMP/folded.out" )"; rc=$?
+        [ "$rc" = 1 ] && [ ! -s "$TMP/folded.out" ] && [[ "$err" == *"$flag:"*"did you mean '${pair#*:}'"* ]] && ok "$flag: ${pair%%:*} -> ${pair#*:}" || no "$flag: ${pair%%:*} failed (rc=$rc): $err"
+    done
+done
+
 # a prefix that resolves to nothing AND is nowhere near any real rule name still refuses, with no
 # near-miss claimed (an honest 'no plausible suggestion' beats a bad guess).
 err2="$( "$BIN" "$CORPUS" --lint --lint-select=zzzzznotarule --no-cache 2>&1 1>/dev/null )"

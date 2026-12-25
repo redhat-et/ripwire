@@ -523,7 +523,7 @@ static std::vector<std::string> extractCandidateNodeKinds( std::string_view quer
             continue;   // "(#eq?" / "(!decorator" / "(\"literal\"" — none of these is a node-kind token
         }
         const std::size_t start = j;
-        while( j < query.size() && ( std::isalnum( static_cast<unsigned char>( query[j] ) ) || query[j] == '_' ) )
+        while( j < query.size() && ( std::isalnum( static_cast<unsigned char>( query[j] ) ) || query[j] == '_' || query[j] == '-' ) )
         {
             ++j;
         }
@@ -582,25 +582,18 @@ static NodeKindHint nearestNodeKindHint( std::string_view query )
         return hint;
     }
 
-    constexpr int kMaxEditDistance = 3;   // same bandwidth as didYouMean()'s symbol-name cutoff
-    int           bestDist = kMaxEditDistance + 1;
+    constexpr int            kMaxEditDistance = 3;   // same bandwidth as didYouMean()'s symbol-name cutoff
+    std::vector<std::string> kinds;
+    kinds.reserve( kindGrammar.size() );
+    for( const auto& [ kind, _ ] : kindGrammar ) { kinds.emplace_back( kind ); }
+    rw::NameRank best{};
     for( const std::string& cand : candidates )
     {
-        const std::string_view nearest = rw::nearestNameByEditDistance( kindGrammar.begin(), kindGrammar.end(), cand, kMaxEditDistance,
-                                                                         []( const auto& kv ) -> std::string_view { return kv.first; } );
-        if( nearest.empty() )
-        {
-            continue;
-        }
-        const int  dist   = rw::boundedEditDistance( nearest, cand, kMaxEditDistance );
-        const bool better = hint.kind.empty() || dist < bestDist || ( dist == bestDist && std::string( nearest ) < hint.kind );
-        if( better )
-        {
-            bestDist    = dist;
-            hint.kind    = std::string( nearest );
-            hint.grammar = std::string( kindGrammar.at( nearest ) );
-        }
+        if( kindGrammar.contains( cand ) ) { continue; }   // already a valid node kind; point at the mistyped token instead
+        const rw::NameRank r = rw::nearestNameRank( kinds, cand, kMaxEditDistance, []( const std::string& s ) -> std::string_view { return s; } );
+        if( !r.name.empty() && ( best.name.empty() || rw::nameScoreBefore( r.score, r.name, best.score, best.name ) ) ) { best = r; }
     }
+    if( !best.name.empty() ) { hint.kind = best.name; hint.grammar = kindGrammar.at( std::string_view( best.name ) ); }
     return hint;
 }
 
