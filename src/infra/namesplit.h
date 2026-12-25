@@ -17,7 +17,7 @@
 // it did not change behaviour.
 
 #include "Diagnostics.h" // ASSUME — the depth invariant below
-#include "strkern.h"     // isAsciiAlnum / isAsciiAlpha — the byte classes isIdentChar / isIdentStart are built on
+#include "strkern.h" // isAsciiAlnum / isAsciiAlpha — the byte classes isIdentChar / isIdentStart are built on
 
 #include <algorithm>
 #include <cstddef>
