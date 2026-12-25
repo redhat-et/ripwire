@@ -362,10 +362,18 @@ inline bool splitLintPrefixList( std::string_view raw, std::vector<std::string>&
 // a truncated-prefix typo ("cach-") lands on the family it meant instead of an arbitrarily-chosen member.
 inline std::string lintNameNearMiss( const std::vector<std::string_view>& pool, std::string_view typed )
 {
-    constexpr int           kMaxEditDistance = 3;
-    const std::string_view  best = nearestNameByEditDistance( pool.begin(), pool.end(), typed, kMaxEditDistance,
-                                                               []( std::string_view n ) { return n; } );
-    return std::string( best );
+    constexpr int      kMaxEditDistance = 3;   // same bandwidth cutoff as didYouMean()
+    const rw::NameRank best             = nearestNameRank( pool, typed, kMaxEditDistance, []( std::string_view n ) { return n; } );
+    if( !best.name.empty() ) { return best.name; }
+    // Also check multi-segment hyphen prefixes of catalog rules (e.g. "cache-vector" for "cache_vector").
+    std::vector<std::string> prefixes;
+    for( std::string_view n : pool )
+    {
+        const std::size_t d0 = n.find( '-' );
+        if( d0 == std::string_view::npos ) { continue; }
+        for( std::size_t d = n.find( '-', d0 + 1 ); d != std::string_view::npos; d = n.find( '-', d + 1 ) ) { prefixes.emplace_back( n.substr( 0, d ) ); }
+    }
+    return nearestNameRank( prefixes, typed, kMaxEditDistance, []( const std::string& s ) -> std::string_view { return s; } ).name;
 }
 
 // The three repeated hyphenated family stems in kLintCatalog — read off the registry itself (every name

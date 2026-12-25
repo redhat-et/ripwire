@@ -223,5 +223,27 @@ printf '%s' "$out" | grep -qF "did you mean" \
     && no "M9 --callers=DoesNotExist: the read verb fabricated a candidate too" \
     || ok "M9 --callers=DoesNotExist: no candidate — the same answer the edit verbs now give"
 
+echo; echo "=== casing conventions (#1099) ==="
+CONV="$TMP/convfix"; DUP="$TMP/dup"; mkdir -p "$CONV" "$DUP"; printf 'payload\n' >"$TMP/convpayload.txt"
+printf 'function %s(a) { return a; }\n' loadRemoteUserProfileCache flush_pending_write_ahead_log mergeGate merge_gates _ __init__ _init __add__ _add _zip _ZIP _____save ____save __run run__ perimeter >"$CONV/a.js"
+for pair in "load_remote_user_profile_cache:loadRemoteUserProfileCache" "load-remote-user-profile-cache:loadRemoteUserProfileCache" "flushPendingWriteAheadLog:flush_pending_write_ahead_log" \
+    "merge_gate:mergeGate" "load_remote_user_session_store:" "________:" "__:_" "perimeXYZ:perimeter" "perimWXYZ:" "init:_init" "zip:_ZIP" "_add__:__add__" "save:____save" "save_:____save" "run:run__" "saveFile:" \
+    "load_remote_user_profle_cache:loadRemoteUserProfileCache" "load_remote_user_profile_cach:loadRemoteUserProfileCache" "flushPendngWriteAheadLg:flush_pending_write_ahead_log" \
+    "remote_load_user_profile_cache:loadRemoteUserProfileCache" "pendingFlushWriteAheadLog:flush_pending_write_ahead_log" "remxte_load_user_profile_cache:loadRemoteUserProfileCache"; do
+    flag="${pair%%:*}"; expect="${pair#*:}"; out="$( "$BIN" "$CONV" --callers="$flag" --no-cache 2>&1 1>/dev/null )"; rc=$?
+    got="$( printf '%s' "$out" | sed -n "s/.*did you mean '\([^']*\)'.*/\1/p" )"
+    [ "$rc" = 1 ] && [ "$got" = "$expect" ] && [[ "$out" == *"--callers symbol not found:"* ]] && ok "conv $flag -> '${got:-<none>}'" || no "conv $flag: want '${expect:-<none>}', got '${got:-<none>}' (rc=$rc): $out"
+done
+"$BIN" "$CONV" --defs=load_remote_user_profile_cache --no-cache >"$TMP/defs.xml" 2>/dev/null; rc=$?
+[ "$rc" = 1 ] && grep -q '<defs [^>]*found="0"[^>]* near="loadRemoteUserProfileCache"' "$TMP/defs.xml" && ok "--defs suggests folded name without resolving" || no "--defs miss/near failed (rc=$rc)"
+cp "$CONV/a.js" "$TMP/before.js"
+for pair in "load_remote_user_profile_cache:loadRemoteUserProfileCache" "init:_init, __init__" "_add__:__add__, _add"; do
+    typed="${pair%%:*}"; want="${pair#*:}"; out="$( "$BIN" "$CONV" --replace-symbol-body="$typed" --edit-payload="$TMP/convpayload.txt" --no-cache 2>&1 1>/dev/null )"; rc=$?
+    [ "$rc" = 1 ] && [[ "$out," == *"symbol '$typed' not found; nearest: $want,"* ]] && cmp -s "$TMP/before.js" "$CONV/a.js" && ok "edit refusal $typed -> $want" || no "edit refusal $typed failed (rc=$rc): $out"
+done
+printf 'function %s() {}\n' foo_bar foo__bar foo___bar foo____bar foo_____bar foo______bar >"$DUP/a.js"; printf 'function foo_bar() {}\n' >"$DUP/b.js"
+cp "$DUP/a.js" "$TMP/da.js" && cp "$DUP/b.js" "$TMP/db.js"; out="$( "$BIN" "$DUP" --replace-symbol-body=foobar --edit-payload="$TMP/convpayload.txt" --no-cache 2>&1 1>/dev/null )"; rc=$?
+[ "$rc" = 1 ] && [[ "$out" == *"symbol 'foobar' not found; nearest: foo_bar, foo__bar, foo___bar, foo____bar, foo_____bar" ]] && cmp -s "$TMP/da.js" "$DUP/a.js" && cmp -s "$TMP/db.js" "$DUP/b.js" && ok "edit refusal deduplicates overloads" || no "edit refusal dedup failed (rc=$rc): $out"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

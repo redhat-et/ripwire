@@ -209,49 +209,9 @@ namespace mcpedit
     // nearestNameByEditDistance states for the single-candidate case, applied to the whole ordered list.
     inline std::vector<std::string> nearestNames( const IngestResult& ing, const std::string& name, std::size_t k )
     {
-        constexpr int     kMaxEditDistance = 3;   // the read verbs' bandwidth (didyoumean.h::didYouMean)
-        struct Cand { int dist; std::size_t prefixLen; std::string n; };
-        std::vector<Cand> cands;
-        for( const Symbol& s : ing.symbols )
-        {
-            if( s.name.empty() || s.kind == SymKind::Section )
-            {
-                continue;   // X9(e): a markdown heading is never the answer to a code-symbol typo
-            }
-            const int dist = boundedEditDistance( s.name, name, kMaxEditDistance );
-            if( dist > kMaxEditDistance )
-            {
-                continue;
-            }
-            std::size_t       pfx = 0;
-            const std::size_t lim = std::min( s.name.size(), name.size() );
-            while( pfx < lim && std::tolower( (unsigned char)s.name[pfx] ) == std::tolower( (unsigned char)name[pfx] ) )
-            {
-                ++pfx;
-            }
-            cands.push_back( { dist, pfx, s.name } );
-        }
-        std::sort( cands.begin(), cands.end(),
-                   []( const Cand& a, const Cand& b )
-                   {
-                       if( a.dist != b.dist ) { return a.dist < b.dist; }
-                       if( a.prefixLen != b.prefixLen ) { return a.prefixLen > b.prefixLen; }
-                       return a.n < b.n;
-                   } );
-        std::vector<std::string> out;
-        for( const Cand& c : cands )
-        {
-            if( out.size() >= k )
-            {
-                break;
-            }
-            if( !out.empty() && out.back() == c.n )
-            {
-                continue; // dedup same name (overloads)
-            }
-            out.push_back( c.n );
-        }
-        return out;
+        constexpr int kMaxEditDistance = 3;   // the read verbs' bandwidth (didyoumean.h::didYouMean)
+        return topNamesByEditDistance( ing.symbols, name, kMaxEditDistance, k,
+                                       []( const Symbol& s ) -> std::string_view { return s.kind == SymKind::Section ? std::string_view() : std::string_view( s.name ); } );
     }
 
     // A2: an ABSOLUTE path hint — the spelling an agent pastes back from a receipt, a stack trace or its own

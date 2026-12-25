@@ -105,7 +105,7 @@ measurement that chose it; listing them beside truncation caps invites tuning th
 
 The **anchor** column is read from each constant's own trailing comment. **unsourced** means the
 comment cites no measurement — the value came from somewhere, but not from anything a reader can
-check. All 17 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
+check. All 18 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
 the widest measured blast radius of any constant in this tree (14 invocations across 9 verbs, per
 `docs/TUNING.md`) and its entire stated provenance is the parenthetical `(aider's)`. Sourcing them
 means editing `src/`; a cited anchor that `docs/EVALS.md` does not contain makes this generator
@@ -121,6 +121,7 @@ refuse to write, so the column cannot be satisfied by pointing at nothing.
 | `kCoreBudgetShare` | `0.34` | `src/partition.h` | **unsourced** | — |
 | `kExemplarCcxCeilFactor` | `4` | `src/exemplar.h` | **unsourced** | — |
 | `kFilePriorTopM` | `10` | `src/filepool.h` | **unsourced** | rows pooled per file — caps what sheer file size can earn |
+| `kFoldTypoLengthRatio` | `4` | `src/didyoumean.h` | **unsourced** | folded edit budget = min(limit, key.size() / 4) |
 | `kForDocTopShareTenths` | `6` | `src/fordocbody.h` | **unsourced** | a file's top-ranked section that does not fit is an excerpt of up to this many tenths of the file's share |
 | `kGeneratedMaxProseShare` | `0.15` | `src/docparse.h` | **unsourced** | of the document's bytes that are its own prose |
 | `kGitWalkLogThresholdSeconds` | `30` | `src/gitmine.h` | **unsourced** | the slow-walk log's threshold (not a cut) |
@@ -1452,7 +1453,7 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
-| `kMaxEditDistance` | `3` | BOUNDARY | — |
+| `kMaxEditDistance` | `3` | BOUNDARY | same bandwidth cutoff as didYouMean() |
 
 ### `src/lintrules.h`
 

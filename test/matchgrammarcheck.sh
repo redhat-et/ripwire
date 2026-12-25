@@ -118,6 +118,11 @@ gr4="$( grep -oE 'grammar="[^"]*"' "$TMP/arm4.err" | head -1 )"
 [ "$gr4" = 'grammar="cpp"' ] && ok "arm4: $gr4 (call_expression is a cpp node kind)" \
                              || no "arm4: grammar missing/wrong (got '${gr4:-<none>}', expected grammar=\"cpp\"): $( cat "$TMP/arm4.err" )"
 
+for pair in '(callexpression (identifier)):call_expression' '(binaryexpression (functiondefinition)):function_definition' '(binaryexpression (function_definitionx)):binary_expression' '(gnu-asm-input-operand-list) @x:gnu_asm_input_operand_list'; do
+    "$BIN" "$PYFIX" --match="${pair%%:*}" >"$TMP/k.out" 2>"$TMP/k.err"; rc=$?
+    [ "$rc" = 1 ] && [ ! -s "$TMP/k.out" ] && grep -qF "nearest_kind=\"${pair#*:}\"" "$TMP/k.err" && ok "arm4b: ${pair%%:*} -> ${pair#*:}" || no "arm4b: ${pair%%:*} failed (rc=$rc): $( cat "$TMP/k.err" )"
+done
+
 # ── arm 5 (octocode F3): TOTAL garbage — no real node kind is within the edit-distance cutoff of
 #    `zzqqxx` in ANY linked grammar's vocabulary. Design choice, asserted explicitly: the refusal stays
 #    exactly as it was pre-fix (no hint at all) rather than forcing a distant, useless guess — the same
