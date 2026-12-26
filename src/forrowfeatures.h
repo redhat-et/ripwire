@@ -749,6 +749,7 @@ inline bool appendFile( const std::string& path, const std::string& text )
     if( fresh ) { out << expected; }
     out << text;
     out.flush();
+    out.close();
     return bool( out );
 }
 } // namespace rowfeat_detail
