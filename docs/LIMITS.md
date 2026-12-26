@@ -105,7 +105,7 @@ measurement that chose it; listing them beside truncation caps invites tuning th
 
 The **anchor** column is read from each constant's own trailing comment. **unsourced** means the
 comment cites no measurement — the value came from somewhere, but not from anything a reader can
-check. All 17 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
+check. All 23 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
 the widest measured blast radius of any constant in this tree (14 invocations across 9 verbs, per
 `docs/TUNING.md`) and its entire stated provenance is the parenthetical `(aider's)`. Sourcing them
 means editing `src/`; a cited anchor that `docs/EVALS.md` does not contain makes this generator
@@ -129,6 +129,12 @@ refuse to write, so the column cannot be satisfied by pointing at nothing.
 | `kStage2MaxWeightX10` | `1000` | `src/forstage2.h` | **unsourced** | — |
 | `kStage2ShareMinRows` | `4` | `src/forstage2learn.h` | **unsourced** | in-file share needs a file of 4+ bodies |
 | `kStemTokMaxShare` | `2` | `src/mention.h` | **unsourced** | code files sharing one folded stem |
+| `kWorktreePriorCapPct` | `45.0` | `src/forworktreeprior.h` | **unsourced** | max edited-site bonus as % of top score (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorFileWindowRows` | `25` | `src/forworktreeprior.h` | **unsourced** | leading code rows checked for dirty-file overlap (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorMaxPeers` | `24` | `src/forworktreeprior.h` | **unsourced** | cap lifted non-site peers so large dirty files do not crowd page 1 (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorMinWordLen` | `4` | `src/forworktreeprior.h` | **unsourced** | minimum task subtoken length for dirty-file word gate (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorNamedRows` | `10` | `src/forworktreeprior.h` | **unsourced** | leading code rows checked for a task-spelled name or call-hop overlap (bench/learned/worktree_prior/replay.py) |
+| `kWorktreePriorPeerCapPct` | `30.0` | `src/forworktreeprior.h` | **unsourced** | max 1-hop/same-file peer bonus as % of top score (bench/learned/worktree_prior/replay.py) |
 | `kZoneDistanceThreshold` | `0.5` | `src/arch.h` | **unsourced** | \|A+I-1\| past this → classify into pain/useless |
 
 ## Caps, by file
@@ -1053,6 +1059,15 @@ Discloses: `capped`, `bytes_capped`
 | `kForUnusedSitesShown` | `2` | — | at= sites on one row |
 | `kMaxLinesUp` | `24` | — | — |
 | `kMaxLinesUp` | `400` | — | — |
+
+### `src/forworktreeprior.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kWorktreeDiffMaxBytes` | `8388608` | — | cap streamed git diff bytes before degrading to unavailable |
+| `kWorktreeDiffMaxHunks` | `4096` | — | cap streamed git diff hunks before degrading to unavailable |
 
 ### `src/gitmine.h`
 

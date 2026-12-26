@@ -2840,6 +2840,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // grew (sprint073r2 MCP parity; test/mcplensparitycheck.sh). `noRoute` is the MCP twin of the CLI --no-route (2026-09-10 audit
     // F-R1-07). Exhaustive: this bundle serves the file-grain tail, a full-distribution consumer (the CLI --for's fullDistribution).
     LensRankRequest          forReq    = mcpLensRequest( root, noRoute, /*pruneTopK=*/0 );
+    forReq.allowWorktreePrior          = ing.realPaths.empty();
     forReq.given                       = given;   // GIVEN (forgiven.h): the `for` verb's sites, the CLI --given= twin
     forReq.explainRank                 = explain.out != nullptr;
     forReq.explainAll                  = explain.all;
@@ -5415,6 +5416,7 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
     // fullDistribution under --limit/--offset). `noRoute` is the CLI --no-route over MCP.
     const std::size_t explorePruneK = ( pageLimit > 0 || pageOffset > 0 ) ? 0 : std::size_t( kForLensDefaultTopN );
     LensRankRequest   req           = mcpLensRequest( root, noRoute, explorePruneK );
+    req.allowWorktreePrior          = ing.realPaths.empty();
     req.given                       = form.given;   // GIVEN: the CLI --pack-task --given twin
     req.mentionRootAttr             = false;   // explore's root carries no mention_anchored= for the note to point at
     req.tracePinRootAttr            = false;   // ...nor trace_pin=

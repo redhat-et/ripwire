@@ -1092,7 +1092,7 @@ inline std::chrono::steady_clock::time_point gitBudgetDeadline( std::uint64_t se
     return seconds == 0 ? std::chrono::steady_clock::time_point::max() : std::chrono::steady_clock::now() + std::chrono::seconds( seconds );
 }
 inline std::chrono::steady_clock::time_point gitWalkDeadline() noexcept { return gitBudgetDeadline( gitWalkMaxSeconds() ); }   // the history walk only
-inline std::chrono::steady_clock::time_point gitReadDeadline() noexcept { return gitBudgetDeadline( gitReadMaxSeconds() ); }   // prcontext.h's two diff reads only
+inline std::chrono::steady_clock::time_point gitReadDeadline() noexcept { return gitBudgetDeadline( gitReadMaxSeconds() ); }   // read the diff independently of the history walk
 
 // A cut read's pclose. The pipe closes now and git dies at its next write, but a git that is not writing would hold pclose's wait
 // for as long as it stays silent, which is what a deadline exists to end. So the wait goes to a thread of its own; git is not killed
@@ -1187,13 +1187,14 @@ inline GitCommandLines gitCommandLinesBy( const std::string& cmd, std::chrono::s
 // set, the caller serves none of it, and its pclose goes to a thread (pcloseInBackground).
 struct GitLineRead
 {
-    bool isStarted = false;
-    bool cut       = false;   // silence, the deadline or the abandon flag ended the read: what `onLine` saw is a prefix, never an answer
-    int  status    = 0;
+    bool isStarted  = false;
+    bool cut        = false;   // silence, the deadline, byte cap, callback stop, or abandon ended the read
+    bool byteCapped = false;   // stream exceeded the caller's maxBytes cap
+    int  status     = 0;
     bool answered() const noexcept { return isStarted && !cut && status == 0; }
 };
 template<typename OnLine>
-inline GitLineRead forEachGitLineBy( const std::string& cmd, std::chrono::steady_clock::time_point deadline, OnLine&& onLine )
+inline GitLineRead forEachGitLineBy( const std::string& cmd, std::chrono::steady_clock::time_point deadline, OnLine&& onLine, std::size_t maxBytes = 0 )
 {
     GitLineRead out;
     std::FILE*  pipe = os::popen( cmd.c_str(), "r" );
@@ -1204,16 +1205,23 @@ inline GitLineRead forEachGitLineBy( const std::string& cmd, std::chrono::steady
     out.isStarted = true;
     PipeFieldReader reader( pipe, &gGitWalksAbandoned, { .deadline = deadline, .silence = std::chrono::seconds( gitWalkSilenceSeconds() ) } );
     reader.separator = '\n';
+    reader.maxBytes  = maxBytes;
     std::string     line;
+    bool            stopped = false;
     while( reader.next( line ) )
     {
         while( !line.empty() && line.back() == '\r' )
         {
             line.pop_back();
         }
-        onLine( std::string_view( line ) );
+        if constexpr( std::is_same_v<std::invoke_result_t<OnLine&, std::string_view>, bool> )
+        {
+            if( !onLine( std::string_view( line ) ) ) { stopped = true; break; }
+        }
+        else { onLine( std::string_view( line ) ); }
     }
-    out.cut = reader.timedOut || reader.silenced || gitWalksAbandoned();
+    out.byteCapped = reader.byteCapped;
+    out.cut        = stopped || reader.timedOut || reader.silenced || reader.byteCapped || gitWalksAbandoned();
     if( out.cut )
     {
         pcloseInBackground( pipe );
@@ -1229,7 +1237,25 @@ inline GitLineRead forEachGitLineBy( const std::string& cmd, std::chrono::steady
 // millions of objects that is minutes to hours (ClickHouse, 5.2 M objects: `diff --numstat`, `archive` and `log -p` all still running
 // at 90 s, 8 min for the numstat). So a command that would read a blob is never STARTED on a partial clone; the caller takes a
 // tree-level read or refuses, and says so. The test reads configuration only, no object: extensions.partialClone names the promisor
-// remote, `remote.<name>.promisor` marks it (a clone made with --filter writes both). Once per root.
+// remote, `remote.<name>.promisor` marks it (a clone made with --filter writes both).
+inline std::string gitPartialCloneConfigCmd( const std::string& root, bool asBool )
+{
+    return gitCmd( " -C " ) + shSingleQuote( root ) + ( asBool ? " config --bool" : " config" )
+           + " --get-regexp '^(extensions[.]partialclone|remote[.].*[.]promisor)$' 2>/dev/null";
+}
+
+inline bool gitConfigMarksPartialClone( const GitCommandLines& cfg )
+{
+    for( const std::string& row : cfg.lines )
+    {
+        const std::size_t sp = row.find( ' ' );
+        if( sp == std::string::npos || sp + 1 >= row.size() ) { continue; }
+        const std::string_view key = std::string_view( row ).substr( 0, sp ), val = std::string_view( row ).substr( sp + 1 );
+        if( key == "extensions.partialclone" || val == "true" || val == "yes" || val == "on" || val == "1" ) { return true; }
+    }
+    return false;
+}
+
 inline bool gitIsPartialClone( const std::string& root )
 {
     static std::mutex                                   lock;
@@ -1244,20 +1270,7 @@ inline bool gitIsPartialClone( const std::string& root )
             }
         }
     }
-    bool                  partial = false;
-    const GitCommandLines cfg     = gitCommandLines( gitCmd( " -C " ) + shSingleQuote( root )
-                                                     + " config --get-regexp '^(extensions[.]partialclone|remote[.].*[.]promisor)$' 2>/dev/null" );
-    for( const std::string& row : cfg.lines )
-    {
-        const std::size_t sp = row.find( ' ' );
-        if( sp == std::string::npos || sp + 1 >= row.size() )
-        {
-            continue;
-        }
-        const std::string_view key   = std::string_view( row ).substr( 0, sp );
-        const std::string_view value = std::string_view( row ).substr( sp + 1 );
-        partial = partial || key == "extensions.partialclone" || value == "true" || value == "yes" || value == "on" || value == "1";
-    }
+    const bool partial = gitConfigMarksPartialClone( gitCommandLines( gitPartialCloneConfigCmd( root, /*asBool=*/false ) ) );
     const std::lock_guard<std::mutex> guard( lock );
     memo.emplace_back( root, partial );
     return partial;

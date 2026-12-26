@@ -640,6 +640,18 @@ struct Config
     bool             ok              = true;      // false ⇒ parse error / usage printed
 };
 
+// Both ingestion and ranking must agree on the spelling, or a malformed switch can change the cache view.
+inline bool worktreePriorOn( bool reportInvalid ) noexcept
+{
+    if( const char* v = std::getenv( "RIPWIRE_WORKTREE_PRIOR" ) )
+    {
+        const std::string val( v );
+        if( VALIDATE( val == "0" || val == "1", "RIPWIRE_WORKTREE_PRIOR takes 0 or 1" ) ) { return val == "1"; }
+        if( reportInvalid ) { rw::emitTo( stderr, "ripwire: RIPWIRE_WORKTREE_PRIOR is set but is neither 0 nor 1 — working-tree prior OFF\n" ); }
+    }
+    return false;
+}
+
 // THE lean/rich decision, in ONE place. A rich ingest carries per-symbol persisted subtoken statistics
 // (ingest_model.h builds them under this very flag), which is what lets lexicalScoresTiered score from
 // lookups instead of re-tokenizing the whole corpus per query. Verbs that score MANY queries against one
@@ -661,7 +673,7 @@ inline bool needsValueUses( const Config& cfg ) noexcept
            // LIKELY TO CHANGE TOO: --situ/--edit-check --task rank with the --for ranking, body words included (forgiven.h)
            || ( !cfg.laneTask.empty() && ( cfg.situ || !cfg.situFiles.empty() || !cfg.editCheckSym.empty() ) )
            // GIVEN: --pack-task --given reranks with --for's body-word term (a lean index scores it 0), as --for --given does
-           || ( cfg.packTaskFlag && !cfg.givenSpec.empty() );
+           || ( cfg.packTaskFlag && ( !cfg.givenSpec.empty() || ( !cfg.noRoute && cfg.roots.size() == 1 && worktreePriorOn( false ) ) ) );
 }
 
 inline bool startsWith( std::string_view s, std::string_view p ) noexcept

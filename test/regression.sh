@@ -1412,6 +1412,7 @@ for _g in \
     workflowhookcheck \
     workspacerootcheck \
     worktreeleakcheck \
+    worktreepriorcheck \
     wrapperprefixcheck \
     wrapverbscheck \
     writetargetcheck \

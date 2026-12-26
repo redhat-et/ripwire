@@ -60,6 +60,15 @@ struct LensRanking
 {
     std::vector<float> rank;
     std::string        routeNote;
+    enum class WorktreePriorStatus : std::uint8_t { None, Applied, Unavailable };
+    struct WorktreeNote
+    {
+        enum class DisclosureWhy : std::uint8_t { CapExceeded, NoDiff, SourceDrifted };
+        WorktreePriorStatus status = WorktreePriorStatus::None;
+        std::string         text;
+        void                disclose( DisclosureWhy ) noexcept { status = WorktreePriorStatus::Unavailable; }
+        bool                active() const noexcept { return status != WorktreePriorStatus::None; }
+    } worktree;   // Separate provenance for candidate exports.
     std::string        mentionNote;
     std::string        boostNote;
     std::string        sibliftNote;                // r4 EXPERIMENT (siblift.h) — "" unless RIPWIRE_SIBLIFT
@@ -122,6 +131,7 @@ struct LensRanking
 // (sprint073r2): the MCP verbs ranked through their own copy of the pre-sprint pipeline until this request existed.
 struct LensRankRequest
 {
+    bool                               allowWorktreePrior = false;   // Only the task bundles can disclose the source of a score.
     bool                               noRoute          = false;     // --no-route / no_route: plain subtoken+body, no routed pass
     bool                               noMentionBoost   = false;     // --no-mention-boost
     bool                               noDocMention     = false;     // --no-doc-mention

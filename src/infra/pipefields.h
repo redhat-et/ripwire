@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -44,10 +45,12 @@ public:
 
     bool            timedOut       = false;   // the total deadline passed
     bool            silenced       = false;   // the stream wrote nothing for `silence`
+    bool            byteCapped     = false;   // total bytes delivered exceeded `maxBytes` (when > 0)
     Clock::duration longestSilence = Clock::duration::zero();
     std::function<void()> onPoll;
 
     char            separator      = '\0';   // the byte that ends a field (above); set before the first next()
+    std::size_t     maxBytes       = 0;      // optional hard cap on total bytes read (0 = unbounded)
 
     PipeFieldReader( std::FILE* pipe, const std::atomic<bool>* abandon, Clocks clocks )
         : pipe_( pipe ), abandon_( abandon ), deadline_( clocks.deadline ), silence_( clocks.silence ), lastBlockAt_( Clock::now() ), block_( 64u * 1024u ) {}
@@ -62,22 +65,36 @@ public:
             {
                 return readAny && !stopping();
             }
-            readAny = true;
-            const char* start = block_.data() + pos_;
-            const char* nul   = static_cast<const char*>( std::memchr( start, separator, len_ - pos_ ) );
-            if( nul != nullptr )
+            readAny        = true;
+            const int step = takeChunk( field );
+            if( step != 0 )
             {
-                field.append( start, nul );
-                pos_ += static_cast<std::size_t>( nul - start ) + 1;
-                return true;
+                return step > 0;
             }
-            field.append( start, len_ - pos_ );
-            pos_ = len_;
         }
     }
 
 private:
-    bool stopping() const noexcept { return timedOut || silenced || ( abandon_ != nullptr && abandon_->load( std::memory_order_relaxed ) ); }
+    // Consume up to the next separator in block_; returns 1 if separator found, 0 if more blocks needed, -1 on cap.
+    int takeChunk( std::string& field )
+    {
+        const std::span<const char> buf( block_ );
+        const std::size_t           avail = len_ <= buf.size() ? len_ : buf.size(), start = pos_ <= avail ? pos_ : avail;
+        std::size_t                 sep   = start;
+        while( sep < avail && sep < buf.size() && buf[sep] != separator ) { ++sep; }
+        const bool        found = sep < avail;
+        const std::size_t span  = sep - start, cost = found ? ( span + 1 ) : span;
+        if( maxBytes > 0 && ( cost > maxBytes || bytesRead_ > maxBytes - cost ) ) { byteCapped = true; field.clear(); return -1; }
+        bytesRead_ += cost;
+        if( start <= buf.size() && span <= buf.size() - start )
+        {
+            field.reserve( field.size() + span );
+            for( const char ch : buf.subspan( start, span ) ) { field.push_back( ch ); }
+        }
+        pos_ = found ? ( sep + 1 ) : avail;
+        return found ? 1 : 0;
+    }
+    bool stopping() const noexcept { return timedOut || silenced || byteCapped || ( abandon_ != nullptr && abandon_->load( std::memory_order_relaxed ) ); }
 
     // The next moment a clock decides: the total deadline, or the silence limit counted from the last block.
     Clock::time_point nextStop() const noexcept
@@ -131,8 +148,9 @@ private:
     Clock::duration          silence_;
     Clock::time_point        lastBlockAt_;   // when the last block (or EOF) arrived; the reader's construction before the first
     std::vector<char>        block_;
-    std::size_t                           pos_ = 0;
-    std::size_t                           len_ = 0;
+    std::size_t              pos_       = 0;
+    std::size_t              len_       = 0;
+    std::size_t              bytesRead_ = 0;
 };
 
 } // namespace rw
