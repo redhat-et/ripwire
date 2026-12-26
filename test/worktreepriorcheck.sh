@@ -84,6 +84,9 @@ with tempfile.TemporaryDirectory() as tmp:
     dock.write_text(dock_orig.replace("slot = open_slot(hours)", "slot = open_slot(hours + 1)") + "\ndef test_depot_parcel(parcel, depot):\n    return (parcel, depot)\n")
     t0, t1 = cands(rw(fx, f"--for={Q}", "--format=candidates").stdout), cands(rw(fx, f"--for={Q}", "--format=candidates", env={"RIPWIRE_WORKTREE_PRIOR": "1"}).stdout)
     assert t1["lease_dock"][1] > t0["lease_dock"][1] and t1["test_depot_parcel"][1] == t0["test_depot_parcel"][1], f"inline test peer lifted: {t0['test_depot_parcel']} -> {t1['test_depot_parcel']}"
+    qt = f"add tests for {Q}"
+    tt0, tt1 = cands(rw(fx, f"--for={qt}", "--format=candidates").stdout), cands(rw(fx, f"--for={qt}", "--format=candidates", env={"RIPWIRE_WORKTREE_PRIOR": "1"}).stdout)
+    assert tt1["test_depot_parcel"][1] > tt0["test_depot_parcel"][1], f"inline test peer dropped when task mentions tests: {tt0['test_depot_parcel']} -> {tt1['test_depot_parcel']}"
     dock.write_text(dock_orig); g(fx, "add", "pkg/depot_docks.py"); g(fx, "commit", "-qm", "restore dock")
     dock.write_text(dock.read_text().replace("slot = open_slot(hours)", "slot = open_slot(hours + 1)"))
 

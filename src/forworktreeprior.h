@@ -445,6 +445,11 @@ inline bool selectFileSites( const IngestResult& ing, std::uint32_t f, std::span
     return true;
 }
 
+inline bool taskMentionsTestWords( const std::vector<std::string>& words ) noexcept
+{
+    return std::ranges::any_of( words, []( const std::string& w ) { return w == "test" || w == "tests" || w == "spec" || w == "testing"; } );
+}
+
 inline std::optional<SelectedSites> selectSites( const IngestResult& ing, const Graph& g, const WorktreePatch& patch,
                                                  const std::vector<std::string>& words, std::span<const NodeId> wideLead )
 {
@@ -474,7 +479,7 @@ inline std::optional<SelectedSites> selectSites( const IngestResult& ing, const 
         if( id < masks.leadHop.size() ) { masks.leadHop[id] = 1; }
         given_detail::forEachNeighbour( g, id, [ & ]( NodeId nb ) { if( nb < masks.leadHop.size() ) { masks.leadHop[nb] = 1; } } );
     }
-    const bool          taskMentionsTest = std::ranges::any_of( words, []( const std::string& w ) { return w == "test" || w == "tests" || w == "spec" || w == "testing"; } );
+    const bool          taskMentionsTest = taskMentionsTestWords( words );
     const RemovedEdges  emptyRemoved{};
     std::vector<NodeId> fileSyms;
     std::size_t         cursor = 0;
@@ -651,7 +656,8 @@ inline LensRanking::WorktreeNote applyWorktreePrior( const IngestResult& ing, co
     const std::size_t kept = std::min( sites.size(), kGivenMaxSites ), dropped = sites.size() - kept;
     worktree_detail::pickRoundRobinSites( ing, rank, sites, kept );
     const given_detail::PlainOrder emptyPo{};
-    if( !worktree_detail::addBonus( ing, givenRelation( ing, g, rank, emptyPo, sites, false ), sites, topScore, named, rank ) ) { return out; }
+    const bool                     allowTestPeers = worktree_detail::taskMentionsTestWords( words );
+    if( !worktree_detail::addBonus( ing, givenRelation( ing, g, rank, emptyPo, sites, false, allowTestPeers ), sites, topScore, named, rank ) ) { return out; }
     std::vector<std::uint32_t> files;
     for( const NodeId id : sites ) { if( id < ing.symbols.size() ) { files.push_back( ing.symbols[id].fileId ); } }
     sortutil::sortUnique( files );

@@ -478,7 +478,7 @@ inline void placeGiven( std::vector<float>& rank, const std::vector<NodeId>& ord
 // Relation of each function in the answer/site files (excluding sites) to the given sites.
 struct GivenRelation { std::vector<NodeId> pool; std::vector<float> rel; std::uint32_t files = 0; };
 inline GivenRelation givenRelation( const IngestResult& ing, const Graph& g, const std::vector<float>& rank, const given_detail::PlainOrder& po,
-                                    const std::vector<NodeId>& given, bool includeTopFiles = true )
+                                    const std::vector<NodeId>& given, bool includeTopFiles = true, bool allowTestPeers = false )
 {
     using namespace given_detail;
     GivenRelation out;
@@ -492,7 +492,7 @@ inline GivenRelation givenRelation( const IngestResult& ing, const Graph& g, con
             if( s >= syms.size() ) { continue; }
             const std::uint32_t f = syms[s].fileId;
             if( f < mask.size() && !mask[f] ) { mask[f] = 1; ++out.files; }
-            if( f < allowTest.size() && isTestSymbol( ing, s ) ) { allowTest[f] = 1; }
+            if( f < allowTest.size() && ( allowTestPeers || isTestSymbol( ing, s ) ) ) { allowTest[f] = 1; }
         }
         const std::vector<NodeId> rawPool = functionPool( ing, mask, given );
         out.pool.reserve( rawPool.size() );
@@ -513,7 +513,7 @@ inline GivenRelation givenRelation( const IngestResult& ing, const Graph& g, con
             forEachNeighbour( g, s, [ & ]( NodeId nb )
             {
                 if( nb < ing.symbols.size() && nb < inPool.size() && !inPool[nb] && ( ing.symbols[nb].kind == SymKind::Function || ing.symbols[nb].kind == SymKind::Method )
-                    && ( !isTestSymbol( ing, nb ) || isTestSymbol( ing, s ) ) ) { inPool[nb] = 1; out.pool.push_back( nb ); }
+                    && ( allowTestPeers || !isTestSymbol( ing, nb ) || isTestSymbol( ing, s ) ) ) { inPool[nb] = 1; out.pool.push_back( nb ); }
             } );
         }
     }
