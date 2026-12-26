@@ -200,9 +200,14 @@ inline PlainOrder plainOrder( const std::vector<float>& rank )
         if( rank[i] > 0.0f ) { po.order.push_back( NodeId( i ) ); }
         else if( rank[i] < 0.0f ) { neg.push_back( NodeId( i ) ); }
     }
-    const auto cmp = [ & ]( NodeId a, NodeId b ) noexcept { return rank[a] != rank[b] ? rank[a] > rank[b] : a < b; };
+    const auto cmp = [ & ]( NodeId a, NodeId b ) noexcept { return rank[a] > rank[b] || ( !( rank[b] > rank[a] ) && a < b ); };
     std::ranges::sort( po.order, cmp );
-    for( std::size_t i = 0; i < rank.size(); ++i ) { if( rank[i] == 0.0f ) { po.order.push_back( NodeId( i ) ); } }
+    const std::span<const float> scores( rank );
+    for( std::size_t i = 0; i < scores.size(); ++i )
+    {
+        const float r = scores[i];
+        if( !( r > 0.0f || r < 0.0f ) ) { po.order.push_back( NodeId( i ) ); }
+    }
     if( !neg.empty() ) { std::ranges::sort( neg, cmp ); po.order.insert( po.order.end(), neg.begin(), neg.end() ); }
     for( std::size_t j = 0; j < po.order.size(); ++j ) { const std::size_t id = po.order[j]; if( id < po.pos.size() ) { po.pos[id] = std::uint32_t( j ); } }
     return po;
@@ -281,7 +286,8 @@ inline void appendWordsOf( const IngestResult& ing, NodeId i, std::vector<std::u
 // Flat CSR word sets (`wordOff`/`wordIds` of dense `vocab` indices) + idf^2 + per-row norms, zero per-row heap allocations.
 struct PoolWords
 {
-    std::vector<std::uint32_t> vocab, wordOff, wordIds;
+    std::vector<std::uint32_t> vocab, wordIds;
+    std::vector<std::size_t>   wordOff;
     std::vector<float>         idf2;
     std::vector<double>        norm;
 
@@ -356,8 +362,8 @@ inline PoolWords poolWords( const IngestResult& ing, const std::vector<NodeId>& 
     pw.wordOff.reserve( rows + 1 );
     pw.wordOff.push_back( 0 );
     reservePoolWordIds( ing, pool, given, pw.wordIds );
-    for( const NodeId i : pool ) { appendWordsOf( ing, i, pw.wordIds ); pw.wordOff.push_back( std::uint32_t( pw.wordIds.size() ) ); }
-    for( const NodeId i : given ) { appendWordsOf( ing, i, pw.wordIds ); pw.wordOff.push_back( std::uint32_t( pw.wordIds.size() ) ); }
+    for( const NodeId i : pool ) { appendWordsOf( ing, i, pw.wordIds ); pw.wordOff.push_back( pw.wordIds.size() ); }
+    for( const NodeId i : given ) { appendWordsOf( ing, i, pw.wordIds ); pw.wordOff.push_back( pw.wordIds.size() ); }
     if( pw.wordIds.empty() ) { pw.norm.assign( rows, 1.0 ); return pw; }
     buildDensePoolVocab( rows, pw );
     return pw;
