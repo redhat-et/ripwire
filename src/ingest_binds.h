@@ -3592,7 +3592,7 @@ inline std::vector<std::string_view> pythonFunctionGlobalNames( TSNode fn, std::
             return true;
         } );
     }
-    std::ranges::sort( names );
+    std::ranges::sort( names, rw::sortutil::svLess );   // an explicit byte order, searched in the same one below
     names.erase( std::ranges::unique( names ).begin(), names.end() );
     return names;
 }
@@ -3645,7 +3645,7 @@ inline bool pythonNameIsGlobalOrNonlocalHere( TSNode n, std::string_view name, P
     {
         return false;   // module scope — global/nonlocal cannot appear there
     }
-    return std::ranges::binary_search( memo.namesOf( fn ), name );
+    return rw::sortutil::binarySearch( memo.namesOf( fn ), name, rw::sortutil::svLess );
 }
 
 // A Python match-statement pattern or a PEP 695 `type` statement binds at most ONE name at the node itself. Grammar shapes (read off the
