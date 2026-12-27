@@ -666,6 +666,8 @@ def t_for(): return 1
 def t_with(): return 1
 def t_match(): return 1
 def t_plain(): return 1
+def t_clsleak(): return 1
+def t_memo(): return 1
 
 
 def u_local():
@@ -750,6 +752,22 @@ def u_match(v):
 
 def u_plain():
     return t_plain() + t_local() + t_gbefore() + t_gafter() + t_class() + t_lambda() + t_comp() + t_walrus() + t_for() + t_with() + t_match()
+
+
+def u_clsleak():
+    class K:
+        global t_clsleak
+    t_clsleak = 2
+    return t_clsleak()
+
+
+def u_memo():
+    other = 1
+    def inner():
+        global t_memo
+        t_memo = 2
+        return t_memo()
+    return inner, other
 """ )
 w( "pyglobal/n.py", """from m import t_plain, t_local, t_gbefore
 
@@ -785,7 +803,9 @@ fi
 # (B44) the answers the set decides, pinned: a name declared global/nonlocal ANYWHERE in the nearest enclosing def (before or after
 # the site, over a nested class body, never leaking out of a nested def) is filed file-wide, so the call through it keeps its edge;
 # a plain local rebind (and a lambda, for, with target) marks the caller via="name". Pinned on f59375a57 (pre-memo), every row.
-b44_got="$( for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain; do
+# t_clsleak: a class body inside the def holds `global`, which declares nothing for the def (the class skip); t_memo: a nested def's
+# `global` after a sibling statement, so the memo must hit only on the EQUAL span, not on a containing one (review mutants M3, M5).
+b44_got="$( for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain t_clsleak t_memo; do
     printf '%s:' "$t"
     "$BIN" "$TMP/pyglobal" --no-cache --callers="$t" --legend=compact 2>/dev/null | python3 -c 'import sys, re
 rows = re.findall( r"<s t=\"[^\"]*\" n=\"[^\"]*\"[^>]*/>", sys.stdin.read() )
@@ -803,9 +823,11 @@ t_walrus:u_plain,u_walrus
 t_for:u_for~,u_plain
 t_with:u_plain,u_with~
 t_match:u_match,u_plain
-t_plain:mid~,u_plain"
+t_plain:mid~,u_plain
+t_clsleak:u_clsleak~
+t_memo:inner"
 if [ "$b44_got" = "$b44_want" ]; then
-    ok "(B44) global/nonlocal semantics: 13 targets' caller rows and via=name marks match the pre-memo pin"
+    ok "(B44) global/nonlocal semantics: 15 targets' caller rows and via=name marks match the pre-memo pin"
 else
     no "(B44) global/nonlocal semantics changed — got:"; printf '%s\n' "$b44_got" | sed 's/^/        /'
 fi
@@ -860,7 +882,7 @@ else
     cmp_pair "$TMP/pyrebind/n1000"     --top-k=100000
     cmp_pair "$TMP/pyrebind_mod/n8000" --top-k=100000
     cmp_pair "$TMP/pyglobal"           --top-k=100000
-    for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain; do
+    for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain t_clsleak t_memo; do
         cmp_pair "$TMP/pyglobal" --callers="$t"
     done
     cmp_pair "$TMP/pyglobal" --defs=t_class
