@@ -3782,7 +3782,7 @@ struct ImpactView
     rw::ValueRefCut                valueCut {};         // VALUE-REF-STOP (valuerefs.h): of= or a reached function used as a value
     std::string_view               valueCutName;        // ... its first, as the rows spell it (cut_at_value_ref=)
     std::string_view               scopeFlags    = {};  // crawlScopeFlags( cfg ): what rows_next= replays so it indexes the same files
-    std::size_t                    unindexedSites = 0;  // audit 1227 F2 (answergrade.h unindexedSites): unindexed_sites=, XML only; vetoes the stop page
+    std::size_t                    unindexedSites = 0;  // audit 1227 F2 (answergrade.h unindexedSites): unindexed_sites= in every dialect; vetoes the stop page
 };
 
 
@@ -3868,7 +3868,8 @@ int emitImpactColumnar( const ImpactView& v )
                                  + rw::declinedIfaceAttrXml( v.declinedIface )
                                  + ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
                                      + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
-                                     + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) )   // value uses + IX-3 template lookups (rows: the XML form); VALUE-REF-STOP
+                                     + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false )
+                                     + rw::countAttrXmlOrEmpty( "unindexed_sites", v.unindexedSites ) )   // value uses + IX-3 template lookups (rows: the XML form); VALUE-REF-STOP; audit 1227 F2
                                  + std::string( v.rootAttr )
                                  + pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
                                                    v.pageLimit, v.pageOffset, true )
@@ -3954,7 +3955,8 @@ int emitImpactJson( const ImpactView& v )
                  rw::radiusTestTierFields( v.radius.tests, v.testsIgnored, /*json=*/true ) + rw::declinedCallsKeyJson( v.declinedCalls ) + rw::declinedSiteCutKeyJson( v.dc.cut ) + rw::declinedIfaceKeyJson( v.declinedIface ),   // A6; then the XML root's declined_calls=/shown_dc=/dc_next=/declined_iface=
                  ( rw::valueRefsCountKeyJson( v.valueRefs.rows.size() ) + rw::valueRefsDepthKeyJson( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
                    + rw::patternDispatchKeyJson( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
-                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/true ) ) );   // IX-3: the XML root's pattern counts; VALUE-REF-STOP
+                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/true )
+                   + rw::countFieldOrEmpty( "unindexed_sites", v.unindexedSites, /*json=*/true ) ) );   // IX-3: the XML root's pattern counts; VALUE-REF-STOP; audit 1227 F2
     if( v.singleRoot ) { rw::emitTo( stdout, ",\"root\":\"{}\"", jsonStr( v.rootRaw ).c_str() ); }   // R-E
     rw::emitTo( stdout, "{}{}{},\"impact\":[",
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
@@ -4341,9 +4343,10 @@ std::optional<int> runImpact( const MainDispatch& d )
         // IMPACT-POINTER-TAIL (impactptrswitch.h): the rows of the window printed as full <s> rows; past them, one <t> row per file
         const rw::PageWindow imRows{ imPage.begin, rw::impactptr::fullRowsEnd( imPage.begin, imPage.end, show.size(), cfg.pageLimit,
                                                                                cfg.pageOffset, !cfg.json && !cfg.columnar ) };
-        // audit 1227 F2: the lines in unindexed files that name SYM (the callers grade's why=unindexed scan), on the XML answer only (JSON
-        // and columnar stay as they were): a caller there is missing from the reach, so the stop page is vetoed (lookupstop.h).
-        const std::size_t imUnindexed = !cfg.json && !cfg.columnar ? rw::answergrade::unindexedSites( ing, ing.symbols[ seeds.front() ].name ).n : 0;
+        // audit 1227 F2: the lines in unindexed files that name SYM (the callers grade's why=unindexed scan), on every dialect's root
+        // (mcpattrparitycheck: the columnar root keeps every XML attribute): a caller there is missing from the reach, so the stop page is
+        // vetoed (lookupstop.h).
+        const std::size_t imUnindexed = rw::answergrade::unindexedSites( ing, ing.symbols[ seeds.front() ].name ).n;
         emitImpactLegend( cfg, ing, g, reach, show, imPage, imRows, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
                           imDeclinedCalls, imDeclinedIface, imFiles, imAttr, imListing, imValueRefs, prD, imDc, imRing,
                           ImpactRootReadings{ .contract = imContract.contracts > 0, .radiusTests = imRadius.tests,
