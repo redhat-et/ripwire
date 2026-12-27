@@ -2054,13 +2054,14 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     const auto [ sdDeclinedCalls, sdDeclinedSites ] = rw::declinedCallsAndSites( ing, g, defs, /*wantCallers=*/true );
     // audit 1227 F1 + X4 A: a zero-caller answer reads the callers verb's own grade of the set: any reason beyond the zero (a sole caller
     // in an oversize or unsupported-extension file, a call the language makes implicitly) is a possible caller, never none-found.
-    const std::string sdCallersWhy = callerIds.empty() ? rw::answergrade::zeroCallerFloorWhy( ing, g, defs, cfg.safeDeleteSym,
-                                                                                              sdSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view() )
-                                                       : std::string();
+    const rw::answergrade::ZeroCallerFloor sdZero = callerIds.empty() ? rw::answergrade::zeroCallerFloor( ing, g, defs, cfg.safeDeleteSym,
+                                                                                                          sdSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view() )
+                                                                       : rw::answergrade::ZeroCallerFloor{};
+    const std::string& sdCallersWhy = sdZero.why;
     // G (audit 1227 fix round 1): a zero floored on unindexed sites continues at the literal grep that lists them
     const std::string sdGrepNext = rw::answergrade::zeroFloorGrepNext( callerIds.size(), sdCallersWhy, ing.symbols[ defs.front() ].name );
     // TIER-FOLLOWUP: untested-radius reads the PRODUCTION rows (radiusTiers): a radius of test definitions alone is tests-only
-    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0 || !sdCallersWhy.empty(), !sdPatterns.empty() || !sdWide.empty(),
+    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0 || sdZero.evidence, !sdPatterns.empty() || !sdWide.empty(),
                                               radius.untested > 0 && radiusTested == 0, !reach.empty() && radius.tests == reach.size(),
                                               sdContract.contracts > 0 );
     const bool  sdWideRows  = std::string_view( risk ) == "hedged" && !sdWide.empty();   // the <pdw> rows: exactly when they back risk=hedged

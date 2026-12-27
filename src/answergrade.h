@@ -148,6 +148,26 @@ inline constexpr std::array<std::string_view, 18> kWhyOrder{ "defs",     "zero",
                                                              "hook",     "declined",  "value-use", "name-key", "macro",   "type",
                                                              "mention",  "string-name", "unindexed", "unscanned", "chain", "unread" };
 
+// A floor's why= value in kWhyOrder: `k:N,k` (a kind with a count carries it)
+inline std::string whyValue( const Grade& gr )
+{
+    std::vector<Why> kinds = gr.why;   // each kind once already (Grade::add sums): only the order is fixed here
+    std::ranges::stable_sort( kinds, {}, []( const Why& w ) { return std::ranges::find( kWhyOrder, w.kind ) - kWhyOrder.begin(); } );
+    std::string why;
+    for( const Why& w : kinds )
+    {
+        why += why.empty() ? "" : ",";
+        why += w.kind;
+        why += w.n > 0 ? ":" + std::to_string( w.n ) : std::string();
+    }
+    return why;
+}
+// whether the grade names `kind`
+inline bool namesKind( const Grade& gr, std::string_view kind ) noexcept
+{
+    return std::ranges::any_of( gr.why, [ & ]( const Why& w ) { return w.kind == kind; } );
+}
+
 // ` set="exact"` | ` set="floor" why="k:N,k" unproven="S"` (unproven= only when some kind counts sites) | ` set="ranked"`
 inline std::string gradeAttrs( const Grade& gr )
 {
@@ -156,21 +176,8 @@ inline std::string gradeAttrs( const Grade& gr )
     {
         return out;
     }
-    std::vector<Why> kinds = gr.why;   // each kind once already (Grade::add sums): only the order is fixed here
-    std::ranges::stable_sort( kinds, {}, []( const Why& w ) { return std::ranges::find( kWhyOrder, w.kind ) - kWhyOrder.begin(); } );
-    std::string why;
-    std::size_t unproven = 0;
-    for( const Why& w : kinds )
-    {
-        why += why.empty() ? "" : ",";
-        why += w.kind;
-        if( w.n > 0 )
-        {
-            why += ":" + std::to_string( w.n );
-            unproven += w.n;
-        }
-    }
-    out += " why=\"" + why + "\"";
+    const std::size_t unproven = std::accumulate( gr.why.begin(), gr.why.end(), std::size_t( 0 ), []( std::size_t a, const Why& w ) { return a + w.n; } );
+    out += " why=\"" + whyValue( gr ) + "\"";
     if( unproven > 0 )
     {
         out += " unproven=\"" + std::to_string( unproven ) + "\"";
@@ -1921,8 +1928,8 @@ inline void rankedZeroScan( Grade& gr, const IngestResult& ing, std::span<const 
 // spelled by gradeAttrs; "" when the selector is not one function (C1: ranked, so ungraded) and no language floor applies
 // (rankedLanguageFloor). One call for both surfaces: the CLI
 // --callers root (verbs_navigate.h chCallerSetGrade) and its MCP twin find_referencing_symbols (mcpverbs.h symbolQueryJson, as gradeKeysJson).
-inline std::string callerSetFields( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym, CallerWindow window,
-                                    std::string_view rootDir )
+inline Grade callerSetGrade( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym, CallerWindow window,
+                             std::string_view rootDir )
 {
     Grade gr = gradeCallerSet( ing, g, matches, sym, window, /*selfHook=*/false, rootDir );
     if( gr.set == SetGrade::Ranked )
@@ -1930,6 +1937,12 @@ inline std::string callerSetFields( const IngestResult& ing, const Graph& g, std
         gr = detail::rankedLanguageFloor( ing, matches, window );
         detail::rankedZeroScan( gr, ing, matches, window );
     }
+    return gr;
+}
+inline std::string callerSetFields( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym, CallerWindow window,
+                                    std::string_view rootDir )
+{
+    const Grade gr = callerSetGrade( ing, g, matches, sym, window, rootDir );
     return gr.set == SetGrade::Ranked ? std::string() : gradeAttrs( gr );
 }
 
@@ -1945,19 +1958,35 @@ inline std::string zeroFloorGrepNext( std::size_t total, std::string_view grade,
 // degraded, hook, unread, ...): "" when the zero is all it says, or the selector is not graded. One call over the callers verb's own
 // fields (callerSetFields), so --safe-delete's and --edit-check's callers_why= is the callers root's why= byte for byte (audit 1227
 // F1, X4 A: a sole caller in a skipped file, or a call the language makes implicitly, read risk=none-found / a bare callers="0").
-inline std::string zeroCallerFloorWhy( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym,
-                                       std::string_view rootDir )
+// `evidence`: the grade moves --safe-delete's risk= to possible-callers (a reason beyond the zero today; see zeroFloorEvidence).
+struct ZeroCallerFloor
 {
-    const std::string      attrs = callerSetFields( ing, g, matches, sym, CallerWindow{ 0, 0 }, rootDir );
-    constexpr std::string_view kWhy = " why=\"";
-    const std::size_t      at    = attrs.find( kWhy );
-    if( at == std::string::npos )
+    std::string why;
+    bool        evidence = false;
+};
+inline bool zeroFloorEvidence( const Grade& gr, std::span<const NodeId> /*matches*/, const IngestResult& /*ing*/ )
+{
+    return !gr.why.empty();
+}
+inline ZeroCallerFloor zeroCallerFloor( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym,
+                                        std::string_view rootDir )
+{
+    const Grade gr = callerSetGrade( ing, g, matches, sym, CallerWindow{ 0, 0 }, rootDir );
+    if( gr.set != SetGrade::Floor || gr.why.empty() )
     {
         return {};
     }
-    const std::size_t from = at + kWhy.size();
-    std::string       why  = attrs.substr( from, attrs.find( '"', from ) - from );
-    return why == "zero" ? std::string() : why;
+    std::string why = whyValue( gr );
+    if( why == "zero" )
+    {
+        return {};
+    }
+    return { std::move( why ), zeroFloorEvidence( gr, matches, ing ) };
+}
+inline std::string zeroCallerFloorWhy( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym,
+                                       std::string_view rootDir )
+{
+    return zeroCallerFloor( ing, g, matches, sym, rootDir ).why;
 }
 
 // The --for caller hop's grade: `callersXml` is the rendered <callers> element; `selfHookXml` the answer's <selfhooks> ("" when
