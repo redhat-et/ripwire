@@ -19,6 +19,8 @@
 #         CXX=clang++ bash test/clonebandcheck.sh
 
 set -u
+# the walk's knobs come from the arms below, never from the caller's shell: a stray pin would thread the serial oracle
+unset RIPWIRE_TYPE3_WORKERS RIPWIRE_FAULT_TYPE3_RANGE_THROW RIPWIRE_TEST_MEM_AVAILABLE_MB
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 CXX="${CXX:-c++}"
 
@@ -93,6 +95,11 @@ echo "  PASS  fixture emitted $n Type-3 pairs (near-clones + borderline present)
 #       W6 every candidate-walk build prints the serial build's CASE lines: no schedule changes an answer or a counter;
 #       W7 each discarded case prints the bucket-walk build's line;
 #       W8 a finished range drops its LCS scratch: live token-id tables never exceed the running ranges.
+#   W9  a thrown range: under RIPWIRE_FAULT_TYPE3_RANGE_THROW=1 the first range to finish throws, once per walk, its state
+#       full; the serial retry's answer and counters are the serial walk's. Forced ascending = the first range throws,
+#       descending = the last. A build that keeps a partial range state counts that range twice.
+#   W10 the walk's worker count follows the house pool rule (poolworkers.h, the gates of qdfilewalk.h workersFor), read from
+#       Type3Stats::walkWorkers: no answer byte depends on it, so no parity arm can see it.
 # The capped harnesses fail their own S2 check by design (two pairs kept of three), so their exit code is not read; the
 # uncapped bucket-walk harness has no such excuse, and its exit code is (CodeRabbit 4542253220).
 build_one walk -DCTX_TYPE3_BUCKET_WALK
@@ -168,7 +175,9 @@ build_walk3 asc3  -DCTX_TYPE3_MAX_PAIRS=3 -DCTX_TYPE3_WALK_ORDER=1
 build_walk3 desc3 -DCTX_TYPE3_MAX_PAIRS=3 -DCTX_TYPE3_WALK_ORDER=2
 build_walk3 two3  -DCTX_TYPE3_MAX_PAIRS=3 -DCTX_TYPE3_MAX_WALK_WORKERS=2
 for tag in serial3 serial1 asc3 desc3 bucket3 bucket1; do run_walk3 "$tag" cap 2; done
-for tag in thr3 two3 thr1; do run_walk3 "$tag" cap 200; done
+# pinned, so a host under memory pressure cannot quietly turn the threaded arms serial
+for tag in thr3 thr1; do RIPWIRE_TYPE3_WORKERS=8 run_walk3 "$tag" cap 200; done
+RIPWIRE_TYPE3_WORKERS=2 run_walk3 two3 cap 200
 echo "  PASS  W5 cap acceptance and lcs-verify totals: serial, forced-schedule and threaded walks"
 
 for pair in "serial3 asc3 desc3 thr3 two3" "serial1 thr1"; do
@@ -198,8 +207,108 @@ echo "  PASS  W7 a discarded walk answers exactly as the bucket walk alone"
 build_walk3 scratch_asc -DCTX_TYPE3_WALK_ORDER=1
 build_walk3 scratch_thr
 run_walk3 scratch_asc scratch
-run_walk3 scratch_thr scratch
+RIPWIRE_TYPE3_WORKERS=8 run_walk3 scratch_thr scratch
 echo "  PASS  W8 finished ranges drop their LCS scratch: $( grep -h '^SCRATCH' "$WORK/t3_scratch_asc.txt" | cut -d' ' -f2-3 ) (ascending schedule)"
+
+# ── W9: a range throws ──────────────────────────────────────────────────────────────────────────────────────────
+# no build of its own (this gate compiles enough): the pin makes the default-cap build of W8 the serial oracle
+RIPWIRE_TYPE3_WORKERS=1 run_walk3 scratch_thr throw 2
+cp "$WORK/t3_scratch_thr.cases" "$WORK/t3_throw_serial.cases"
+n="$( grep -c '^CASE throw-.* out=[0-9]' "$WORK/t3_throw_serial.cases" )"
+if [ "$n" -ne 6 ]; then echo "  FAIL  W9 premise: the serial oracle printed $n CASE lines with pairs (want 6)"; echo "clonebandcheck: FAIL"; exit 2; fi
+retry_walk3() {   # $1 = tag, $2 = oracle tag, $3.. = harness arguments, called with the throw switch set; every walk must take the serial retry
+    local tag="$1" oracle="$2"; shift 2
+    if ! "$WORK/t3_$tag" "$@" > "$WORK/w9.txt" 2> "$WORK/w9.err" || ! grep -q '^TYPE3WALK: OK$' "$WORK/w9.txt"; then
+        echo "  FAIL  W9 type3walk ($tag $1) under a thrown range"; grep -v '^CASE' "$WORK/w9.txt" | sed 's/^/    /'; tail -3 "$WORK/w9.err" | sed 's/^/    /'; echo "clonebandcheck: FAIL"; exit 2
+    fi
+    grep '^CASE' "$WORK/w9.txt" > "$WORK/w9.cases"
+    local want; want="$( grep -c '^CASE' "$WORK/t3_$oracle.cases" )"
+    if ! grep -qx "RETRIED $want" "$WORK/w9.txt"; then
+        echo "  FAIL  W9 premise: $tag $1 did not retry all $want walks ($( grep '^RETRIED' "$WORK/w9.txt" ))"; echo "clonebandcheck: FAIL"; exit 2
+    fi
+    if ! diff -u "$WORK/t3_$oracle.cases" "$WORK/w9.cases" > "$WORK/w9.diff"; then
+        echo "  FAIL  W9 $tag $1: the answer after a thrown range differs from the serial walk ($oracle)"; sed 's/^/    /' "$WORK/w9.diff"; echo "clonebandcheck: FAIL"; exit 2
+    fi
+}
+RIPWIRE_FAULT_TYPE3_RANGE_THROW=1 RIPWIRE_TYPE3_WORKERS=1 retry_walk3 scratch_thr throw_serial throw 2
+RIPWIRE_FAULT_TYPE3_RANGE_THROW=1 retry_walk3 scratch_asc throw_serial throw 2
+RIPWIRE_FAULT_TYPE3_RANGE_THROW=1 RIPWIRE_TYPE3_WORKERS=8 retry_walk3 scratch_thr throw_serial throw 50
+for tag in asc3 desc3; do RIPWIRE_FAULT_TYPE3_RANGE_THROW=1 retry_walk3 "$tag" serial3 cap 2; done
+RIPWIRE_FAULT_TYPE3_RANGE_THROW=1 RIPWIRE_TYPE3_WORKERS=8 retry_walk3 thr3 serial3 cap 50
+echo "  PASS  W9 a thrown range (one range, first, last, threaded; under and over the cap): the serial walk's pairs and counters"
+
+# ── W10: the worker count ───────────────────────────────────────────────────────────────────────────────────────
+min(){ if [ "$1" -lt "$2" ]; then echo "$1"; else echo "$2"; fi; }
+# $1 = want: a number, or aK = min(cores, K); aK reads 1 when the run saw OS memory pressure >= 2 (a sized path).
+# $2 = candidates, $3 = memory limit mode, $4.. = environment assignments
+workers_case() {
+    local want="$1" n="$2" limit="$3"; shift 3
+    if ! env "$@" "$WORK/t3_scratch_thr" workers "$n" "$limit" > "$WORK/w10.txt" 2> "$WORK/w10.err" || ! grep -q '^TYPE3WALK: OK$' "$WORK/w10.txt"; then
+        echo "  FAIL  W10 type3walk workers $n $limit $*"; sed 's/^/    /' "$WORK/w10.txt"; tail -3 "$WORK/w10.err" | sed 's/^/    /'; echo "clonebandcheck: FAIL"; exit 2
+    fi
+    local got cores pressure expect
+    got="$( sed -n 's/^WORKERS \([0-9][0-9]*\) CORES [0-9][0-9]* PRESSURE [0-9]$/\1/p' "$WORK/w10.txt" )"
+    cores="$( sed -n 's/^WORKERS [0-9][0-9]* CORES \([0-9][0-9]*\) PRESSURE [0-9]$/\1/p' "$WORK/w10.txt" )"
+    pressure="$( sed -n 's/^WORKERS [0-9][0-9]* CORES [0-9][0-9]* PRESSURE \([0-9]\)$/\1/p' "$WORK/w10.txt" )"
+    if [ -z "$got" ] || [ -z "$cores" ] || [ -z "$pressure" ]; then
+        echo "  FAIL  W10 premise: no WORKERS line for $n $limit $*"; echo "clonebandcheck: FAIL"; exit 2
+    fi
+    expect="$want"
+    case "$want" in
+        a*) expect="$( min "$cores" "${want#a}" )"; [ "$pressure" -lt 2 ] || expect="$( min 1 "$cores" )" ;;
+    esac
+    if [ "$got" -ne "$expect" ]; then
+        echo "  FAIL  W10 $n candidates, limit $limit, ${*:-no knob}: $got workers, want $expect ($cores cores, pressure $pressure)"; echo "clonebandcheck: FAIL"; exit 2
+    fi
+}
+# the table: want  candidates  limit  [environment]
+#   default: one per core up to 8, one below the parallel floor; these rows seam the available-memory reading to 4 GiB, so
+#   a loaded host cannot lower their count (cores and OS pressure are read back from the run)
+#   memory the OS can hand out now: each worker costs 8 MiB + 8 B per candidate
+#   a --max-memory / RIPWIRE_MAX_MEMORY limit: below the default is one worker, the default itself and above are not
+#   the pin: taken past the ceiling and the memory gates, never past n / 8 or below the floor
+w10=0
+while read -r want n limit knobs; do
+    workers_case "$want" "$n" "$limit" $knobs
+    w10=$(( w10 + 1 ))
+done <<'CASES'
+a8 200 default RIPWIRE_TEST_MEM_AVAILABLE_MB=4096
+1 63 default
+a8 64 default RIPWIRE_TEST_MEM_AVAILABLE_MB=4096
+1 200 default RIPWIRE_TEST_MEM_AVAILABLE_MB=16
+a2 200 default RIPWIRE_TEST_MEM_AVAILABLE_MB=17
+a2 200 default RIPWIRE_TEST_MEM_AVAILABLE_MB=20
+a4 200 default RIPWIRE_TEST_MEM_AVAILABLE_MB=40
+1 200 flag-below
+1 200 env-below
+a8 200 exact RIPWIRE_TEST_MEM_AVAILABLE_MB=4096
+a8 200 above RIPWIRE_TEST_MEM_AVAILABLE_MB=4096
+1 200 default RIPWIRE_TYPE3_WORKERS=1
+8 200 default RIPWIRE_TYPE3_WORKERS=8
+16 200 default RIPWIRE_TYPE3_WORKERS=16
+25 200 default RIPWIRE_TYPE3_WORKERS=64
+8 200 flag-below RIPWIRE_TYPE3_WORKERS=8
+8 200 default RIPWIRE_TYPE3_WORKERS=8 RIPWIRE_TEST_MEM_AVAILABLE_MB=16
+1 63 default RIPWIRE_TYPE3_WORKERS=8
+CASES
+# a value that is no pin is refused by name, one line, and pins nothing: the walk is sized as if unset, so it
+# stays at the ceiling of 8 and the memory gates still bite (a typo must not fan out past either)
+for bad in 0 65 eight 18446744073709551616; do
+    workers_case a8 200 default "RIPWIRE_TYPE3_WORKERS=$bad" RIPWIRE_TEST_MEM_AVAILABLE_MB=4096
+    if [ "$( grep -c '^ripwire: ignoring RIPWIRE_TYPE3_WORKERS=' "$WORK/w10.err" )" -ne 1 ]; then
+        echo "  FAIL  W10 RIPWIRE_TYPE3_WORKERS=$bad was not refused with one line"; sed 's/^/    /' "$WORK/w10.err"; echo "clonebandcheck: FAIL"; exit 2
+    fi
+    w10=$(( w10 + 1 ))
+done
+workers_case 1 200 flag-below RIPWIRE_TYPE3_WORKERS=65
+workers_case 1 200 default RIPWIRE_TYPE3_WORKERS=eight RIPWIRE_TEST_MEM_AVAILABLE_MB=16
+workers_case a8 200 default RIPWIRE_TYPE3_WORKERS= RIPWIRE_TEST_MEM_AVAILABLE_MB=4096
+if grep -q '^ripwire: ignoring RIPWIRE_TYPE3_WORKERS=' "$WORK/w10.err"; then
+    echo "  FAIL  W10 an empty RIPWIRE_TYPE3_WORKERS was refused instead of reading as unset"; echo "clonebandcheck: FAIL"; exit 2
+fi
+w10=$(( w10 + 3 ))
+if [ "$w10" -ne 25 ]; then echo "  FAIL  W10 ran $w10 cases (want 25)"; echo "clonebandcheck: FAIL"; exit 2; fi
+echo "  PASS  W10 the walk's worker count follows the pool rule: $w10 cases"
 
 echo "clonebandcheck: OK"
 exit 0

@@ -1,6 +1,7 @@
 // type3walk_harness.cpp — the pair cap under the parallel Type-3 candidate walk (src/clones.h Type3PairSearch, #1105):
-// what it accepts, what it hands to the bucket walk, and what either leaves in Type3Stats. Built several times by
-// test/clonebandcheck.sh (arms W5-W7), which diffs the CASE lines between the builds:
+// what it accepts, what it hands to the bucket walk, and what either leaves in Type3Stats; and the walk's serial retry
+// after a thrown range and its worker count. Built several times by test/clonebandcheck.sh (arms W5-W10), which diffs the
+// CASE lines between the builds:
 //
 //   -DCTX_TYPE3_MAX_PAIRS=K       the cap. The cap cases below are built from K.
 //   -DCTX_TYPE3_MAX_WALK_WORKERS  the thread count; 1 = one range, the serial candidate walk (the oracle)
@@ -11,8 +12,13 @@
 // reach the LCS ("comparable": equal fingerprint sets) and which die at the Jaccard gate ("plain"), where they sit in
 // candidate order, and in which order the buckets — the bucket walk's visit order — list them.
 //
-// Usage: type3walk_harness cap <runs>   the cap cases; each runs <runs> times and every run must print the same line
-//        type3walk_harness scratch      (default cap) how many ranges' LCS scratch blocks are live at once
+// Usage: type3walk_harness cap <runs>     the cap cases; each runs <runs> times and every run must print the same line
+//        type3walk_harness throw <runs>   (default cap) accepted walks with pairs in every range, for the range-throw arm
+//        type3walk_harness scratch        (default cap) how many ranges' LCS scratch blocks are live at once
+//        type3walk_harness workers <n> <default|flag-below|env-below|exact|above>
+//                                         (default cap) one walk over n candidates under that memory limit; prints the
+//                                         worker count the walk was sized for, the cores and the OS pressure level
+// RIPWIRE_FAULT_TYPE3_RANGE_THROW=1 (a non-NDEBUG build): every cap / throw walk must then report the serial retry.
 // Exit 0 = every expectation held.
 
 #include "../src/clones.h"
@@ -29,7 +35,8 @@
 
 // ── live large heap blocks: every allocation of kLarge bytes or more is counted while it is held ─────────────────────────
 static constexpr std::size_t kLarge  = std::size_t( 1 ) << 20;
-static constexpr std::size_t kHeader = alignof( std::max_align_t );
+// the size header in front of each block: operator new owes this alignment, more than max_align_t's on Apple arm64 (16 vs 8)
+static constexpr std::size_t kHeader = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
 static std::atomic<int>      g_liveLarge{ 0 };
 static std::atomic<int>      g_peakLarge{ 0 };
 
@@ -163,6 +170,15 @@ static constexpr bool kBucketBuild = true;
 static constexpr bool kBucketBuild = false;
 #endif
 
+// under the range-throw switch every candidate walk reports the serial retry, and none does without it
+static int  g_retried = 0;   // walks that did
+static void checkRetry( const Type3Stats& st, const std::string& tag )
+{
+    const bool faulted = rw::faultSwitchOn( "RIPWIRE_FAULT_TYPE3_RANGE_THROW" );   // exactly "1", as the product reads it
+    check( st.walkRetried == faulted, tag + ( faulted ? ": the fault switch is set and no range threw" : ": the walk retried with no fault" ) );
+    g_retried += st.walkRetried ? 1 : 0;
+}
+
 // run one case `runs` times, plain and under verify; `rerun` / `cap` are what the candidate walk must answer
 static void capCase( const char* name, const Fix& f, int runs, bool rerun, bool cap )
 {
@@ -176,6 +192,7 @@ static void capCase( const char* name, const Fix& f, int runs, bool rerun, bool 
         {
             check( st.bucketRerun == rerun, tag + ( rerun ? ": the walk was accepted, the bucket walk had to answer" : ": a complete walk was discarded" ) );
             check( st.pairCapHit == cap, tag + ": wrong cap disclosure" );
+            checkRetry( st, tag );
         }
         check( st.lcsVerifyMismatches == 0, tag + ": an LCS mismatch" );
         check( st.lcsVerified == ( verify ? st.lcsRuns : 0 ), tag + ": lcs-verify pairs is not the answering walk's compared pairs" );
@@ -241,6 +258,47 @@ static void capCases( int runs )
     }
 }
 
+// accepted walks under the default cap, comparable and plain pairs through the whole candidate order, so every range state
+// holds counters: a partial state kept beside the serial retry counts that range's work and pairs twice. 40 is below the
+// parallel floor (one range), 64 is the floor, 200 takes several ia per range.
+static void throwCases( int runs )
+{
+    for( const std::uint32_t n : { 40u, 64u, 200u } )
+    {
+        Fix f( n );
+        for( std::uint32_t k = 0; k < n / 2; ++k )
+        {
+            f.pair( 2 * k, 2 * k + 1, k % 5 != 0 );
+        }
+        capCase( ( "throw-" + std::to_string( n ) ).c_str(), f, runs, false, false );
+    }
+}
+
+// the worker count one walk over n candidates was sized for, under the memory limit `limit` names (installed as main() does)
+static bool workersCase( std::uint32_t n, const std::string& limit )
+{
+    const std::uint64_t def = memguard::defaultLimitBytes();
+    if( limit == "flag-below" || limit == "env-below" )
+    {
+        memguard::install( def - 1, limit == "env-below" ? memguard::Source::Env : memguard::Source::Flag );
+    }
+    else if( limit == "exact" || limit == "above" )
+    {
+        memguard::install( limit == "exact" ? def : def + memguard::kMiB, memguard::Source::Flag );
+    }
+    else if( limit != "default" )
+    {
+        return false;
+    }
+    Fix f( n );
+    f.pair( 0, 1, true );
+    Type3Stats st;
+    walk( f, false, st );
+    rw::emitTo( stdout, "WORKERS {} CORES {} PRESSURE {}\n", st.walkWorkers, std::max( std::thread::hardware_concurrency(), 1u ), os::mem_pressure() );
+    check( def > memguard::kFloorBytes, "workers: the machine's default limit is unknown or tiny, so the limit cases measure nothing" );
+    return true;
+}
+
 // one comparable pair in each of 64 ranges, and a token id that makes every loaded LCS table a large block
 static void scratchCase()
 {
@@ -268,6 +326,15 @@ int main( int argc, char** argv )
     if( argc >= 3 && std::strcmp( argv[1], "cap" ) == 0 )
     {
         capCases( std::atoi( argv[2] ) );
+        rw::emitTo( stdout, "RETRIED {}\n", g_retried );
+    }
+    else if( argc >= 3 && std::strcmp( argv[1], "throw" ) == 0 )
+    {
+        throwCases( std::atoi( argv[2] ) );
+        rw::emitTo( stdout, "RETRIED {}\n", g_retried );
+    }
+    else if( argc >= 4 && std::strcmp( argv[1], "workers" ) == 0 && workersCase( std::uint32_t( std::atoi( argv[2] ) ), argv[3] ) )
+    {
     }
     else if( argc >= 2 && std::strcmp( argv[1], "scratch" ) == 0 )
     {
@@ -275,7 +342,7 @@ int main( int argc, char** argv )
     }
     else
     {
-        rw::emitTo( stderr, "usage: {} cap <runs> | scratch\n", argv[0] );
+        rw::emitTo( stderr, "usage: {} cap <runs> | throw <runs> | scratch | workers <n> <limit>\n", argv[0] );
         return 2;
     }
     rw::emitRaw( stdout, g_fail ? "TYPE3WALK: FAIL\n" : "TYPE3WALK: OK\n" );
