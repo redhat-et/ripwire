@@ -1148,7 +1148,8 @@ for _cmd in "$TMP/gofix|--callers=Server.ServeHTTP" "$ADV|--callers=Script::eval
             "$ADV|--expand=bm25Arm" "$ADV|--at=src/skilleval.h:283"; do
     _r="${_cmd%%|*}"; _f="${_cmd#*|}"
     _o="$( "$BIN" "$_r" --no-cache "$_f" 2>/dev/null )"; _st=$?
-    case "$_o" in *'found="0"'*|'') no "HT-RUN: $_f binds nothing on its fixture (exit $_st)";; *) [ "$_st" -eq 0 ] && ok "HT-RUN: the routed $_f answers on its fixture" || no "HT-RUN: $_f exit $_st";; esac
+    case "$_o" in *'found="0"'*|'') no "HT-RUN: $_f binds nothing on its fixture (exit $_st)";;
+        *) if [ "$_st" -eq 0 ]; then ok "HT-RUN: the routed $_f answers on its fixture"; else no "HT-RUN: $_f exit $_st"; fi;; esac
 done
 # the new symbol-grain cards, each by its own wording, on the adversarial fixture
 for _row in 'symbol-callees|--callees=&apos;runEvalSkills&apos;|What does runEvalSkills call?' \
@@ -1176,7 +1177,8 @@ _rows="$( htField "$_out" rows )"; _harm="$( htField "$_out" harmful )"; _cov="$
 # the scorer can go red: one row whose only permitted verb is NOT what the router names must count as harmful
 printf 'CTL\tdev\t--impact\tWho calls Script::evalItem?\n' > "$TMP/ht_ctl.tsv"
 _ctl="$( htScore adv "$BIN" "$ADV" "$TMP/ht_ctl.tsv" dev )"
-[ "$( htField "$_ctl" harmful )" = 1 ] && ok "HT control: the scorer counts a wrong-verb recommend as harmful" || no "HT control: the scorer missed a planted wrong verb: $_ctl"
+if [ "$( htField "$_ctl" harmful )" = 1 ]; then ok "HT control: the scorer counts a wrong-verb recommend as harmful"
+else no "HT control: the scorer missed a planted wrong verb: $_ctl"; fi
 
 # ── R-LEG: every command this router GENERATES is one the binary accepts (PR #215 review item 5) ───────────
 # A1-2 put --legend=compact on the route commands by editing 26 strings. That is 26 chances to be wrong and no
