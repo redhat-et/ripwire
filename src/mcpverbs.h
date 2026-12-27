@@ -5612,7 +5612,7 @@ inline EditCheckReply editCheckText( const std::string& root, const std::string&
                                            // flagged answers the verdict + rows_next= (the MCP call, limit=N, that lists the callers), callers= kept
                                            EditCheckPage{ pg.limit, pg.offset, /*verdictOnly=*/true, symbol, /*mcpSpelling=*/true }, unprovenDefs,
                                            /*notesDegraded=*/false, {},
-                                           answergrade::zeroCallerFloorWhy( ing, g, resolveAllByNameQualified( ing, symbol ), symbol, root ) );   // audit 1227 X4 A
+                                           [ & ] { return answergrade::zeroCallerFloorWhy( ing, g, resolveAllByNameQualified( ing, symbol ), symbol, root ); } );   // audit 1227 X4 A: run beside callers="0" only
     if( !task.empty() )
     {
         editCheckSpliceLikely( doc, ing, root,
