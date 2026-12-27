@@ -459,6 +459,20 @@ inline void ctxRootOpenAppendAttrs( std::string& rootOpen, std::string_view attr
     }
 }
 
+// The scrub loop the three non-attribute emitters share: at each byte the dialect's own `markup` step runs first (it
+// appends what it owns and returns the bytes it consumed, or 0 for a byte it does not own); everything else goes through
+// appendXmlSafeChar, so the invalid-byte rule is written once.
+template<class Markup> inline void appendScrubbed( std::string_view text, std::string& out, Markup&& markup )
+{
+    const char*       d = text.data();
+    const std::size_t n = text.size();
+    for( std::size_t i = 0; i < n; )
+    {
+        const std::size_t own = markup( d, i, n, out );
+        i += own != 0 ? own : appendXmlSafeChar( d, i, n, out );
+    }
+}
+
 // CDATA-body scrub shared by packSource / packBodies / packOutline: split any "]]>" so the CDATA section
 // stays valid, scrub forbidden C0 control bytes (xmlSafeByte, G4), AND replace invalid UTF-8 sequences with
 // '?' (A4-F20 — a stray Latin-1 byte in a source body otherwise makes xmllint reject the whole document).
@@ -466,14 +480,15 @@ inline void ctxRootOpenAppendAttrs( std::string& rootOpen, std::string_view attr
 // output is byte-identical to the prior inline loops (golden-neutral).
 inline void appendCdataSafe( std::string_view body, std::string& safe )
 {
-    const char*       d = body.data();
-    const std::size_t n = body.size();
-    for( std::size_t i = 0; i < n; )
+    appendScrubbed( body, safe, []( const char* d, std::size_t i, std::size_t n, std::string& out ) -> std::size_t
     {
         if( i + 2 < n && d[i] == ']' && d[i + 1] == ']' && d[i + 2] == '>' )
-        { safe += "]]]]><![CDATA[>";  i += 3;  continue; }
-        i += appendXmlSafeChar( d, i, n, safe );
-    }
+        {
+            out += "]]]]><![CDATA[>";
+            return 3;
+        }
+        return 0;
+    } );
 }
 
 // Element TEXT, never an attribute value (--match/--pattern <m> rows, --lint <f> rows): & < > are escaped, quotes and
@@ -481,21 +496,19 @@ inline void appendCdataSafe( std::string_view body, std::string& safe )
 // appendXmlSafeChar — the same invalid-byte rule as escapeXml and appendCdataSafe.
 inline void appendXmlText( std::string_view text, std::string& out )
 {
-    const char*       d = text.data();
-    const std::size_t n = text.size();
-    for( std::size_t i = 0; i < n; )
+    appendScrubbed( text, out, []( const char* d, std::size_t i, std::size_t, std::string& o ) -> std::size_t
     {
         switch( d[i] )
         {
-            case '&': out += "&amp;";  ++i; break;
-            case '<': out += "&lt;";   ++i; break;
-            case '>': out += "&gt;";   ++i; break;
+            case '&': o += "&amp;"; return 1;
+            case '<': o += "&lt;";  return 1;
+            case '>': o += "&gt;";  return 1;
             case '\t':
             case '\n':
-            case '\r': out += d[i];    ++i; break;
-            default:   i += appendXmlSafeChar( d, i, n, out );
+            case '\r': o += d[i];   return 1;
+            default:   return 0;
         }
-    }
+    } );
 }
 
 // A name or path printed on one line of a MARKDOWN document (--report): \t \n \r become a space so a file name cannot split
@@ -504,18 +517,15 @@ inline std::string mdInlineSafe( std::string_view text )
 {
     std::string out;
     out.reserve( text.size() );
-    const char*       d = text.data();
-    const std::size_t n = text.size();
-    for( std::size_t i = 0; i < n; )
+    appendScrubbed( text, out, []( const char* d, std::size_t i, std::size_t, std::string& o ) -> std::size_t
     {
-        if( d[i] == '\t' || d[i] == '\n' || d[i] == '\r' )
+        const bool lineBreak = d[i] == '\t' || d[i] == '\n' || d[i] == '\r';
+        if( lineBreak )
         {
-            out += ' ';
-            ++i;
-            continue;
+            o += ' ';
         }
-        i += appendXmlSafeChar( d, i, n, out );
-    }
+        return lineBreak ? 1 : 0;
+    } );
     return out;
 }
 

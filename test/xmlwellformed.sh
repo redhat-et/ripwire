@@ -400,8 +400,9 @@ for i in range(12):    # bulk commits (> 30 files): bulk_skipped= two digits
 subprocess.run(["git", "-C", d, "fast-import", "--quiet"], input=b"".join(out), check=True)
 subprocess.run(["git", "-C", d, "checkout", "-q", "main"], check=True)
 PY
+[ -d "$PTREPO/.git" ] || no "H2: the generated partners history was not created"
 PTASK='how does middleware composition call next'
-PTOUT="$( "$BIN" "$PTREPO" --no-cache --pack-task="$PTASK" 2>/dev/null )"
+PTOUT="$( "$BIN" "$PTREPO" --no-cache --pack-task="$PTASK" 2>/dev/null )" || no "H2 --pack-task on the generated history exited non-zero ($?)"
 PTTAG="$( printf '%s' "$PTOUT" | grep -oE '<partners window=[^<]*' | head -1 )"
 case "$PTTAG" in
     *bulk_skipped=*bots_skipped=*agent_commits=*renames=*)

@@ -945,13 +945,6 @@ std::string appendCdataSafeNew( std::string_view s )
     return out;
 }
 
-std::string appendXmlTextNew( std::string_view s )
-{
-    std::string out;
-    appendXmlText( s, out );
-    return out;
-}
-
 // H2 EMIT-WELLFORMED: the element-text escaper --match/--lint printed through before appendXmlText (verbs_lint.h
 // emitEscapedText, frozen here): & < > only, every other byte raw. On input xmlScrubIsLossy calls clean the shared
 // escaper must print exactly this; on lossy input it must apply the escapeXml/appendCdataSafe scrub instead.
@@ -1180,6 +1173,18 @@ struct EscapeRun
     std::size_t textBad = 0, textCleanBad = 0, textClean = 0, textLossy = 0;   // appendXmlText vs its reference / vs the old escaper on clean input
 };
 
+// appendXmlText against its reference on every input, and against the old element-text escaper on the clean ones
+void tallyXmlText( EscapeRun& r, const std::string& s )
+{
+    std::string text;
+    appendXmlText( s, text );
+    r.textBad += text != appendXmlTextRef( s ) ? 1 : 0;
+    const bool lossy = xmlScrubIsLossy( s );
+    r.textLossy += lossy ? 1 : 0;
+    r.textClean += lossy ? 0 : 1;
+    r.textCleanBad += !lossy && text != emitEscapedTextOld( s ) ? 1 : 0;
+}
+
 const EscapeRun& escapeRun()
 {
     static const EscapeRun s = []
@@ -1199,14 +1204,7 @@ const EscapeRun& escapeRun()
                 if( escapeIntoNew( s, a, v, t ) != escapeIntoRef( s, a, v, t ) ) { ++r.jsonBad; }
             }
             if( lossyDisagrees( s ) ) { ++r.lossyBad; }
-            const std::string text = appendXmlTextNew( s );
-            if( text != appendXmlTextRef( s ) ) { ++r.textBad; }
-            if( xmlScrubIsLossy( s ) ) { ++r.textLossy; }
-            else
-            {
-                ++r.textClean;
-                if( text != emitEscapedTextOld( s ) ) { ++r.textCleanBad; }
-            }
+            tallyXmlText( r, s );
 #if EMITESCAPE_MUTATE_BYTESET
             if( escapeXmlMutatedSet( s ) != escapeXmlRef( s ) ) { ++r.mutDiff; }
 #endif

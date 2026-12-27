@@ -191,7 +191,9 @@ export RIPWIRE_CACHE_DIR="$WORK/cache"; mkdir -p "$RIPWIRE_CACHE_DIR"
 h2_arm()   # $1=label  $2=marker that proves the hostile line reached the answer  $3...=ripwire args
 {
     local label="$1" marker="$2"; shift 2
-    "$BIN" "$HOST" "$@" > "$WORK/h2.out" 2> "$WORK/h2.err"
+    if ! "$BIN" "$HOST" "$@" > "$WORK/h2.out" 2> "$WORK/h2.err"; then
+        no "$label: ripwire exited non-zero"; head -3 "$WORK/h2.err" | sed 's/^/    /'; return
+    fi
     if ! LC_ALL=C grep -q -- "$marker" "$WORK/h2.out"; then
         no "$label: premise — '$marker' is not in the answer, so the arm proves nothing"; head -c 400 "$WORK/h2.out" | sed 's/^/    /'; return
     fi
@@ -205,7 +207,7 @@ h2_arm "--grep --grep-context=1 (<b>/<a> CDATA)" 'caf' --grep=hitmark --grep-con
 h2_arm "--match comment captures (<m> text)"      'comment'    --match='(comment) @c'
 h2_arm "--match string captures (<m> text)"       'caf'       --match='(string_literal) @s'
 h2_arm "--lint (<f> element text)"               'c-style'    --lint
-"$BIN" "$HOST" --report > "$WORK/report.md" 2> "$WORK/report.err"
+"$BIN" "$HOST" --report > "$WORK/report.md" 2> "$WORK/report.err" || no "--report exited non-zero on the hostile tree"
 python3 - "$WORK/report.md" <<'PY' || fail=1
 import sys
 d = open( sys.argv[1], "rb" ).read()
