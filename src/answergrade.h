@@ -1441,9 +1441,21 @@ inline UnindexedSites unindexedSites( const IngestResult& ing, std::string_view 
 
 // --impact's unindexed_sites= (audit 1227 F2): the scan above over the seeds' name, one call for the CLI's three dialects and the MCP
 // twin (mcpverbs.h impactText), so the two surfaces cannot disagree on it (impactpartitioncheck TWIN, mcpclidiffcheck LENS1).
-inline std::size_t impactUnindexedSites( const IngestResult& ing, std::span<const NodeId> seeds )
+// capped: the scan did not read every candidate (rev-h1 fxcap: a caller past the crawl's row cap), so the reach may miss a caller
+// however small `sites` is; the root says unindexed_candidates_capped="1", --grep's word for the same cut, and the stop page is vetoed.
+struct ImpactUnindexed
 {
-    return seeds.empty() ? 0 : unindexedSites( ing, ing.symbols[seeds.front()].name ).n;
+    std::size_t sites  = 0;
+    bool        capped = false;
+};
+inline ImpactUnindexed impactUnindexedSites( const IngestResult& ing, std::span<const NodeId> seeds )
+{
+    if( seeds.empty() )
+    {
+        return {};
+    }
+    const UnindexedSites u = unindexedSites( ing, ing.symbols[seeds.front()].name );
+    return { u.n, !u.readWhole };
 }
 
 namespace detail
@@ -1836,11 +1848,11 @@ inline Grade gradeCallerSet( const IngestResult& ing, const Graph& g, std::span<
     if( !gr.why.empty() )
     {
         // a cheap family failed: the closure is not read. A zero still reads C6's scan: a caller in a file the graph skipped is the one
-        // site a zero hides (audit 1227 F1: the sole caller in an oversize .c or a .hs read count="0" why="zero"). Its count only: a
-        // zero is a floor already, so a scan that stopped short adds nothing it does not say.
-        if( const std::size_t n = window.total == 0 ? unindexedSites( ing, t0.name ).n : 0; n > 0 )
+        // site a zero hides (audit 1227 F1: the sole caller in an oversize .c or a .hs read count="0" why="zero"). A scan that stopped
+        // short (the crawl's row cap hid a code file, rev-h1 fxcap) is an UNREAD remainder: why=unread, as on the closure path below.
+        if( window.total == 0 )
         {
-            gr.add( "unindexed", n );
+            unindexedHits( gr, ing, t0.name );
         }
         return gr;
     }

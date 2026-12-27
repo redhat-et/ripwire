@@ -27,6 +27,8 @@
 #   (E7)  audit 1227 F2 (red on the 972c96830 binary): a caller in a file the graph did not index (.hs, and one over the 4 MB crawl
 #         ceiling) vetoes the coverage page: --impact carries unindexed_sites= and no stop=, and the answer is the OFF answer byte for
 #         byte (the plain page, no new wording), in both postures; the control (the same chain, no unindexed text) keeps its stop=.
+#   (E9)  rev-h1 fxcap (red on the 656323d33 binary): with the only unindexed caller past the crawl's 500-row cap the scan is a floor:
+#         --impact carries unindexed_candidates_capped="1" and no stop= (the same tree without the cap keeps no such attribute)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -289,6 +291,17 @@ e7_judged += 1
     "(E7) control --impact=ctl7 (no unindexed text): stop=%s unindexed_sites absent=%s" % (attr(root_open(a), "stop") is not None, "unindexed_sites" not in a))
 print("  (E7) premise: answers judged=%d" % e7_judged)
 if e7_judged < 5: no("(E7) premise: fewer than 5 answers judged")
+
+# (E9) a capped scan vetoes the coverage page
+e9f = {"many/f%03d.hs" % i: "main = print %d\n" % i for i in range(600)}
+e9f.update({"src/core.c": "int r_cap(int v) { return v + 1; }\n", "src/user.c": "int r_cap(int v);\nint u9(int v) { return r_cap(v); }\n",
+            "src/zz_last.hs": "main = print (r_cap 3)\n"})
+e9 = fixture("cap9", e9f)
+_, a, _ = run(e9, ["--impact=r_cap"]); ro = root_open(a)
+(ok if attr(ro, "unindexed_candidates_capped") == "1" and attr(ro, "stop") is None and attr(ro, "reaches") not in (None, "0") else no)(
+    "(E9) caller past the 500-row cap: reaches=%s unindexed_candidates_capped=%s stop=%s (want capped=1, no stop)" % (attr(ro, "reaches"), attr(ro, "unindexed_candidates_capped"), attr(ro, "stop") is not None))
+_, a, _ = run(e7, ["--impact=ctl7"])
+(ok if "unindexed_candidates_capped" not in a else no)("(E9) control: a tree under the cap carries no unindexed_candidates_capped=")
 
 # premise counts
 print("  premise: compared=%(compared)d ON!=OFF=%(differ)d stop pages=%(stop)d vetoed=%(vetoed)d" % seen)

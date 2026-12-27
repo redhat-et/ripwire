@@ -3784,7 +3784,7 @@ struct ImpactView
     rw::ValueRefCut                valueCut {};         // VALUE-REF-STOP (valuerefs.h): of= or a reached function used as a value
     std::string_view               valueCutName;        // ... its first, as the rows spell it (cut_at_value_ref=)
     std::string_view               scopeFlags    = {};  // crawlScopeFlags( cfg ): what rows_next= replays so it indexes the same files
-    std::size_t                    unindexedSites = 0;  // audit 1227 F2 (answergrade.h unindexedSites): unindexed_sites= in every dialect; vetoes the stop page
+    rw::answergrade::ImpactUnindexed unindexed {};      // audit 1227 F2 (answergrade.h impactUnindexedSites): unindexed_sites= / _candidates_capped= in every dialect; veto the stop page
 };
 
 
@@ -3871,7 +3871,7 @@ int emitImpactColumnar( const ImpactView& v )
                                  + ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
                                      + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
                                      + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false )
-                                     + rw::countAttrXmlOrEmpty( "unindexed_sites", v.unindexedSites ) )   // value uses + IX-3 template lookups (rows: the XML form); VALUE-REF-STOP; audit 1227 F2
+                                     + rw::unindexedSitesFields( v.unindexed.sites, v.unindexed.capped, /*json=*/false ) )   // value uses + IX-3 template lookups (rows: the XML form); VALUE-REF-STOP; audit 1227 F2
                                  + std::string( v.rootAttr )
                                  + pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
                                                    v.pageLimit, v.pageOffset, true )
@@ -3958,7 +3958,7 @@ int emitImpactJson( const ImpactView& v )
                  ( rw::valueRefsCountKeyJson( v.valueRefs.rows.size() ) + rw::valueRefsDepthKeyJson( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
                    + rw::patternDispatchKeyJson( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
                    + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/true )
-                   + rw::countFieldOrEmpty( "unindexed_sites", v.unindexedSites, /*json=*/true ) ) );   // IX-3: the XML root's pattern counts; VALUE-REF-STOP; audit 1227 F2
+                   + rw::unindexedSitesFields( v.unindexed.sites, v.unindexed.capped, /*json=*/true ) ) );   // IX-3: the XML root's pattern counts; VALUE-REF-STOP; audit 1227 F2
     if( v.singleRoot ) { rw::emitTo( stdout, ",\"root\":\"{}\"", jsonStr( v.rootRaw ).c_str() ); }   // R-E
     rw::emitTo( stdout, "{}{}{},\"impact\":[",
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
@@ -3998,7 +3998,7 @@ int emitImpactXml( const ImpactView& v )
                  ( rw::radiusTestTierFields( v.radius.tests, v.testsIgnored, /*json=*/false ) + rw::declinedCallsAttrXml( v.declinedCalls ) + rw::declinedSiteCutAttrXml( v.dc.cut ) + rw::declinedIfaceAttrXml( v.declinedIface ) ).c_str(),   // tier-3 declines into the radius (+ the <dc> cut)
                  ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
                    + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
-                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) + rw::countAttrXmlOrEmpty( "unindexed_sites", v.unindexedSites ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero; VALUE-REF-STOP; audit 1227 F2
+                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) + rw::unindexedSitesFields( v.unindexed.sites, v.unindexed.capped, /*json=*/false ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero; VALUE-REF-STOP; audit 1227 F2
                  std::string( v.rootAttr ).c_str(),
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
@@ -4041,7 +4041,7 @@ struct ImpactRootReadings
     std::size_t radiusTests = 0;       // IMPACT-TEST-TIER: radius_tests= on the root (graph.h radiusTiers)
     bool        anyAsserted = false;   // lane asserted-signal: a shown row carries asserted="1" (callhierarchy.h anyAssertedRowIn)
     rw::ValueRefCut valueCut {};       // VALUE-REF-STOP: cut_at_value_ref= on the root (valuerefs.h valueRefCutBack)
-    std::size_t unindexedSites = 0;    // audit 1227 F2: unindexed_sites= on the root (answergrade.h unindexedSites)
+    rw::answergrade::ImpactUnindexed unindexed {};   // audit 1227 F2: unindexed_sites= / unindexed_candidates_capped= on the root
 };
 
 inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing, const rw::Graph& g, const std::vector<rw::NodeId>& reach,
@@ -4093,7 +4093,7 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                    + std::string( rw::slotJoinLegend( imValueRefs.slotCallers, true, imValueRefs.slotCands ) )   // IX-1: exactly when a <vr> row carries via=slot|slot-name
                    + std::string( rw::impactRingLegend( imRing, !cfg.columnar ) )   // HOP1: exactly when reaches_hedged= / <ring> ride
                    + rw::valueRefCutLegend( imRoot.valueCut, rw::exploratorystop::kValueCutImpactReading )   // VALUE-REF-STOP
-                   + rw::unindexedSitesLegend( imRoot.unindexedSites > 0 ) ).c_str(),   // audit 1227 F2: exactly when unindexed_sites= rides
+                   + rw::unindexedSitesLegend( imRoot.unindexed.sites > 0 ) + rw::unindexedCappedImpactLegend( imRoot.unindexed.capped ) ).c_str(),   // audit 1227 F2: exactly when they ride
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
 }
 
@@ -4348,12 +4348,12 @@ std::optional<int> runImpact( const MainDispatch& d )
         // audit 1227 F2: the lines in unindexed files that name SYM (the callers grade's why=unindexed scan), on every dialect's root
         // (mcpattrparitycheck: the columnar root keeps every XML attribute): a caller there is missing from the reach, so the stop page is
         // vetoed (lookupstop.h).
-        const std::size_t imUnindexed = rw::answergrade::impactUnindexedSites( ing, seeds );
+        const rw::answergrade::ImpactUnindexed imUnindexed = rw::answergrade::impactUnindexedSites( ing, seeds );
         emitImpactLegend( cfg, ing, g, reach, show, imPage, imRows, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
                           imDeclinedCalls, imDeclinedIface, imFiles, imAttr, imListing, imValueRefs, prD, imDc, imRing,
                           ImpactRootReadings{ .contract = imContract.contracts > 0, .radiusTests = imRadius.tests,
                                               .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imRows.begin, imRows.end ),
-                                              .valueCut = imValueCut, .unindexedSites = imUnindexed } );
+                                              .valueCut = imValueCut, .unindexed = imUnindexed } );
         // P2.1 + §P8 G1: the rank-ordered listing's 40 is a DEFAULT now, not a ceiling — see the §P10.3 note
         // above runImpact; pageDisclosure emits the ` shown= capped=` bytes this verb used to hand-roll
         // (src/pageview.h, THE TRUNCATION VOCABULARY, rules 1-3). LB-G: the same NAMED constant

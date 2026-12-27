@@ -104,13 +104,13 @@ inline constexpr std::string_view kGrepOwnNext[] = { "--grep=" };
 // files the graph did not index name SYM: a caller there is in no edge; audit 1227 F2).
 inline constexpr std::string_view kImpactVetoAttrs[] = {
     "declined_calls", "value_refs", "impls", "declined_iface", "pattern_dispatch", "slot_calls", "unproven_defs", "defs_listed",
-    "reaches_hedged", "ring_cut", "selector", "unindexed_sites",
+    "reaches_hedged", "ring_cut", "selector", "unindexed_sites", "unindexed_candidates_capped",
 };
 // VALUE-REF-STOP: the vetoes of the cut page (impactValueCutClause) — every other gap still keeps the page plain; value_refs= (of= is
 // used as a value) is the cut itself, named.
 inline constexpr std::string_view kImpactCutVetoAttrs[] = {
     "declined_calls", "impls", "declined_iface", "pattern_dispatch", "slot_calls", "unproven_defs", "defs_listed",
-    "reaches_hedged", "ring_cut", "selector", "unindexed_sites",
+    "reaches_hedged", "ring_cut", "selector", "unindexed_sites", "unindexed_candidates_capped",
 };
 
 [[nodiscard]] inline bool vetoedBy( std::string_view open, std::span<const std::string_view> vetoes )

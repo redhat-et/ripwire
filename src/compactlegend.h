@@ -938,6 +938,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "callers_why", "callers_why=: beside callers=0, the callers verb's why= kinds for this set (unindexed:N lines in skipped files name SYM, lang an implicit call...): a caller may be missing", false, {}, MapHeaderRead::No, {}, "safe-delete" },
     { "callers_why", "callers_why=: beside callers=0, the callers verb's why= kinds for this set (unindexed:N lines in skipped files name SYM, lang an implicit call...): a caller may be missing", false, {}, MapHeaderRead::No, {}, "edit-check" },
     { "unindexed_sites", "unindexed_sites=N: N lines in files the graph did not index name SYM (docs aside); a call there is in no count or edge, so a caller may be missing", false, {}, MapHeaderRead::No, {}, "impact" },
+    { "unindexed_candidates_capped", "unindexed_candidates_capped=1: the unindexed-file scan did not read every candidate (500-row cap or byte budget); a caller may be missing", false, {}, MapHeaderRead::No, {}, "impact" },
 
 };
 

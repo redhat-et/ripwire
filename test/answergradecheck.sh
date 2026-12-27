@@ -66,6 +66,8 @@
 #         mention is in a lock file, a jest snapshot, a .env, a minified .html, an oversize .json or a tree-sitter .scm query, or inside
 #         a hyphenated word of a Lisp file (`fetch-http-handler` for handler), answers --callers why="zero" exactly; the same name called
 #         from a .hs file (a programming-language extension no grammar reads) or an oversize .c still floors unindexed:1 (premise: 8 judged)
+#   (A14) rev-h1 fxcap (red on the 656323d33 binary): past the crawl's 500-row cap the scan cannot see a .hs caller, so a zero is an
+#         UNREAD remainder: --callers why= holds zero and unread, --safe-delete risk=possible-callers (never none-found)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -894,6 +896,25 @@ for sym, where in (("via_hs", "a .hs file"), ("via_big", "an oversize .c")):
     (ok if c == "0" and w and re.search(r"(^|,)unindexed:1(,|$)", w) else no)("(A13) --callers=%s, called from %s: why=%s (want unindexed:1 kept)" % (sym, where, w))
 print("  (A13) premise: answers judged=%d" % judged13)
 if judged13 < 8: no("(A13) premise: fewer than 8 answers judged")
+
+def rootattrs(argv, repo, tag):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
+    env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
+    p = subprocess.run([BIN, repo, "--no-cache"] + argv, cwd=repo, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+    out = p.stdout.decode("utf8", "replace")
+    m = re.search(r"<%s\b[^>]*>" % tag, re.sub(r"<!--.*?-->", "", out, flags=re.S))
+    return dict(re.findall(r' ([a-z_]+)="([^"]*)"', m.group(0))) if m else {}, out
+
+# (A14) the crawl's row cap hides the only caller: an unread remainder, never a confident zero
+capfiles = {"many/f%03d.hs" % i: "main = print %d\n" % i for i in range(600)}
+capfiles.update({"src/core.c": "int r_cap0(int v) { return v + 1; }\n", "src/zz_last.hs": "main = print (r_cap0 3)\n"})
+z = fixture("cap14", capfiles)
+c, st, w = zcallers("r_cap0")
+(ok if c == "0" and w and re.search(r"(^|,)unread(,|$)", w) and re.search(r"(^|,)zero(,|$)", w) else no)(
+    "(A14) --callers=r_cap0, sole caller past the 500-row cap: count=%s why=%s (want zero + unread)" % (c, w))
+ra, _ = rootattrs(["--safe-delete=r_cap0"], z, "safe-delete")
+(ok if ra.get("risk") == "possible-callers" and "unread" in ra.get("callers_why", "") else no)(
+    "(A14) --safe-delete=r_cap0: risk=%s callers_why=%s (want possible-callers, unread)" % (ra.get("risk"), ra.get("callers_why")))
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):

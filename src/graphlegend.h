@@ -947,6 +947,11 @@ inline constexpr const char* kUnindexedSitesLegend =
     "cap) name SYM as a whole word, docs aside. A call there is in no count, edge or row here, so a caller may be missing; the callers "
     "verb lists the same scan as why=unindexed:N. ";
 inline const char* unindexedSitesLegend( bool on ) noexcept { return on ? kUnindexedSitesLegend : ""; }
+// audit 1227 fix round 1 (rev-h1 fxcap): the impact root's unindexed_candidates_capped=1, --grep's word for the same cut. TEXT_PENDING.
+inline constexpr const char* kUnindexedCappedImpactLegend =
+    "unindexed_candidates_capped=1 (present only when true): the scan behind unindexed_sites= did not read every file the graph did not "
+    "index (past the crawl's 500-row cap or the scan's byte budget), so a caller there may be missing however small unindexed_sites= is. ";
+inline const char* unindexedCappedImpactLegend( bool on ) noexcept { return on ? kUnindexedCappedImpactLegend : ""; }
 // audit 1227 F1 + X4 A (answergrade.h zeroCallerFloorWhy): callers_why= on --safe-delete and --edit-check beside callers="0", present
 // only when the callers grade names a reason beyond the zero. TEXT_PENDING (owner wording).
 inline constexpr const char* kCallersWhyLegend =
@@ -979,6 +984,12 @@ inline std::string countAttrXmlOrEmpty( std::string_view name, std::size_t count
 inline std::string radiusTestTierFields( std::size_t radiusTests, bool testsIgnored, bool json )
 {
     return countFieldOrEmpty( "radius_tests", radiusTests, json ) + ( testsIgnored ? std::string( json ? ",\"tests_ignored\":true" : " tests_ignored=\"1\"" ) : std::string() );
+}
+// The impact root's two unindexed-scan fields, one spelling for the XML / columnar roots and the JSON object (and the MCP twin)
+inline std::string unindexedSitesFields( std::size_t sites, bool capped, bool json )
+{
+    return countFieldOrEmpty( "unindexed_sites", sites, json )
+         + ( !capped ? std::string() : json ? std::string( ",\"unindexed_candidates_capped\":1" ) : std::string( " unindexed_candidates_capped=\"1\"" ) );
 }
 // The same absent-when-empty shape for a TEXT value the caller already escaped for its dialect: ` name="v"` or `,"name":"v"`
 // (grep's pattern_meta= and its MCP twin spell through it).
