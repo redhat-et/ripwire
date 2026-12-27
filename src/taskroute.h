@@ -1043,14 +1043,7 @@ inline void walkSelectorTokens( std::string_view task, Visit visit )
 // Is `name` the name of some indexed definition?
 inline bool indexedName( const IngestResult& ing, std::string_view name ) noexcept
 {
-    for( const Symbol& sym : ing.symbols )
-    {
-        if( sym.name == name )
-        {
-            return !name.empty();
-        }
-    }
-    return false;
+    return !name.empty() && std::ranges::find( ing.symbols, name, &Symbol::name ) != ing.symbols.end();
 }
 
 // One token read as a scoped selector: {is it scoped at all, the selector it binds ("" when it binds nothing)}.
