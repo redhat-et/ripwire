@@ -2,11 +2,14 @@
 
 `--quality-delta`'s Type-3 near-miss pass profiled with the main thread alone inside the candidate walk
 (#1105). The walk now partitions candidates into contiguous ranges gated beside each other (up to 8
-workers, only once the candidate count clears 64) and merged in candidate order: each distinct pair is
-still gated exactly once, and the emitted pairs and every counter are identical to the serial walk, which
-`test/clonebandcheck.sh` W1/W2 diff against the bucket walk. The pair cap keeps its exact meaning — a
-parallel result that reaches the cap is discarded and the existing bucket re-run decides the kept pairs,
-the counters and the cap disclosure, as before. This cuts the cost of a recompute on a multi-core host;
-it does not make the pass incremental across edits, which stays a follow-up needing a persisted pair
-record design. Gate: `test/clonebandcheck.sh` (W1 uncapped parity, W2 capped parity, W3 LCS reuse, W4
-partner bound).
+workers, only once the candidate count clears 64) and merged in candidate order: the emitted pairs and the
+parity counters are identical to the serial walk, which `test/clonebandcheck.sh` diffs against the bucket
+walk. The work and partner-list counters (`lcsComputed`, `partnersPeak`) are outside that claim.
+The pair cap keeps its exact meaning. A parallel walk that finds a comparable pair past the cap, or ends at
+exactly the cap with another distinct pair after the last compared one, is discarded for the existing bucket
+re-run, which decides the kept pairs, the parity counters and the cap disclosure as before. A complete walk
+that ends exactly at the cap with no distinct pair after the last compared one is accepted. Which of the two
+happens depends on the candidates, not on thread timing. This cuts the cost of a recompute on a multi-core
+host; it does not make the pass incremental across edits, which stays a follow-up needing a persisted pair
+record design. Gate: `test/clonebandcheck.sh` (uncapped and capped parity, LCS reuse, the partner bound, the
+cap under forced and threaded schedules, scratch release).

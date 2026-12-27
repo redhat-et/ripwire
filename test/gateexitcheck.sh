@@ -803,10 +803,11 @@ def no( m ):
 # A row is a claim about the tree: a row that matches nothing is stale and fails. A row tagged pending=#N names
 # a gate an open PR adds; it is inert until that call exists, then binds like any other. Any other first field is
 # no tag: an absent call is stale (CodeRabbit #626 4548924335: a bare "#615" used to read as pending forever).
-# The two clonebandcheck rows bind since #615 merged.
+# The clonebandcheck rows bind since #615 merged.
 EXEMPT = {
     ( "clonebandcheck.sh", '"$WORK/harness_cap"' ):     ( "", "the capped harnesses fail their own S2 check BY DESIGN (two pairs kept of three); W2 compares their PAIR lines, and the uncapped walk's exit code IS read" ),
     ( "clonebandcheck.sh", '"$WORK/harness_capwalk"' ): ( "", "as harness_cap: the capped bucket walk fails its own S2 check by design" ),
+    ( "clonebandcheck.sh", '"$WORK/harness_capser"' ):  ( "", "as harness_cap: the capped one-worker build fails its own S2 check by design; W3 reads its LCSDP" ),
 }
 
 def is_harness( c ):

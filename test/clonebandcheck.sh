@@ -79,23 +79,35 @@ echo "  PASS  fixture emitted $n Type-3 pairs (near-clones + borderline present)
 #       reports raw=47844 against the bucket walk's 2133, measured 2026-11-11) and the disclosure.
 #   W3  the cap re-run does not pay the LCS twice (CodeRabbit 4542253199): the capped build's LCS DPs (LCSDP, every DP run)
 #       are fewer than its candidate walk's (the cap, 2) plus the bucket walk's own (the capped bucket-walk build's LCSDP), and
-#       never fewer than the bucket walk's. Premise: both LCSDP readings present and the cap fired.
+#       never fewer than the bucket walk's. Premise: both LCSDP readings present and the cap fired. Read from a one-worker
+#       build: WHICH cap pairs a threaded candidate walk computes is thread timing, so its total is not a fixed reading.
 #   W4  the partner list is bounded by the candidates (CodeRabbit 4542253208): the candidate walk's largest partner list
 #       (PARTNERS) is <= cands - 1, with each partner held once, while its raw bucket visits (raw=) exceed cands (the premise:
 #       counted, FAILS when the fixture stops repeating partners).
+#   W5-W8 the pair cap under the parallel walk (#1105), test/type3walk_harness.cpp: synthetic candidates handed to
+#       Type3PairSearch, at caps 3 and 1, with RIPWIRE_LCS_VERIFY's check both off and on. Builds: the serial candidate walk
+#       (one worker), two forced range schedules (ascending / descending), the threaded walk (200 runs per case, at 8 and
+#       at 2 workers) and the bucket walk.
+#       W5 every candidate-walk build accepts a complete exact-cap walk (the two-candidate one included), hands an
+#          over-cap or exact-then-pair walk to the bucket walk, and counts lcs-verify pairs from the answering walk alone;
+#       W6 every candidate-walk build prints the serial build's CASE lines: no schedule changes an answer or a counter;
+#       W7 each discarded case prints the bucket-walk build's line;
+#       W8 a finished range drops its LCS scratch: live token-id tables never exceed the running ranges.
 # The capped harnesses fail their own S2 check by design (two pairs kept of three), so their exit code is not read; the
 # uncapped bucket-walk harness has no such excuse, and its exit code is (CodeRabbit 4542253220).
 build_one walk -DCTX_TYPE3_BUCKET_WALK
 build_one cap -DCTX_TYPE3_MAX_PAIRS=2
 build_one capwalk -DCTX_TYPE3_MAX_PAIRS=2 -DCTX_TYPE3_BUCKET_WALK
+build_one capser -DCTX_TYPE3_MAX_PAIRS=2 -DCTX_TYPE3_MAX_WALK_WORKERS=1   # W3's reading
 walk_lines() { grep '^PAIR\|^EMITTED\|^STATS\|^CAP' "$1"; }
-mkdir -p "$WORK/fix_walk" "$WORK/fix_cap" "$WORK/fix_capwalk"
+mkdir -p "$WORK/fix_walk" "$WORK/fix_cap" "$WORK/fix_capwalk" "$WORK/fix_capser"
 "$WORK/harness_walk"    "$WORK/fix_walk"    > "$WORK/out_walk.txt"; rcwalk=$?
 if [ "$rcwalk" -ne 0 ]; then
     echo "  FAIL  W1 the uncapped bucket-walk harness exited $rcwalk (its own S-checks)"; grep 'FAIL' "$WORK/out_walk.txt" | sed 's/^/    /'; echo "clonebandcheck: FAIL"; exit 2
 fi
 "$WORK/harness_cap"     "$WORK/fix_cap"     > "$WORK/out_cap.txt"
 "$WORK/harness_capwalk" "$WORK/fix_capwalk" > "$WORK/out_capwalk.txt"
+"$WORK/harness_capser"  "$WORK/fix_capser"  > "$WORK/out_capser.txt"
 walk_lines "$WORK/out_on.txt" > "$WORK/w_on.txt"; walk_lines "$WORK/out_walk.txt" > "$WORK/w_walk.txt"
 if ! diff -u "$WORK/w_walk.txt" "$WORK/w_on.txt" > "$WORK/w1.diff"; then
     echo "  FAIL  W1 walk parity (uncapped): the candidate walk differs from the bucket walk"; sed 's/^/    /' "$WORK/w1.diff"; echo "clonebandcheck: FAIL"; exit 2
@@ -112,7 +124,7 @@ fi
 echo "  PASS  W2 walk parity (cap 2, cap fired): the bucket walk's first-N pairs, counters and disclosure"
 
 lcsdp(){ sed -n 's/^LCSDP \([0-9][0-9]*\) PARTNERS [0-9][0-9]*$/\1/p' "$1"; }
-dpcap="$( lcsdp "$WORK/out_cap.txt" )"; dpwalk="$( lcsdp "$WORK/out_capwalk.txt" )"
+dpcap="$( lcsdp "$WORK/out_capser.txt" )"; dpwalk="$( lcsdp "$WORK/out_capwalk.txt" )"
 if [ -z "$dpcap" ] || [ -z "$dpwalk" ]; then
     echo "  FAIL  W3 premise: no LCSDP line (cap ${dpcap:-?}, bucket walk ${dpwalk:-?})"; echo "clonebandcheck: FAIL"; exit 2
 fi
@@ -129,6 +141,65 @@ if [ "$peak" -ge "$cands" ]; then
     echo "  FAIL  W4 the largest partner list holds $peak entries (want <= cands - 1 = $(( cands - 1 )): each partner once)"; echo "clonebandcheck: FAIL"; exit 2
 fi
 echo "  PASS  W4 the largest partner list holds $peak entries <= cands - 1 ($(( cands - 1 ))), over $raw raw visits"
+
+# ── the pair cap under the parallel walk (#1105) ────────────────────────────────────────────────────────────────
+# Fail-fast like the arms above (gateexitcheck.sh pins this gate as such): every check exits at its site.
+build_walk3() {   # $1 = tag, $2.. = extra flags
+    local tag="$1"; shift
+    if ! "$CXX" "$CXXSTD" -O1 -Wall -Wextra -pthread "$@" \
+            -I"$ROOT/src/infra" -I"$ROOT/third_party" -I"$ROOT/src" \
+            "$ROOT/test/type3walk_harness.cpp" "$ROOT/src/infra/diagnostics.cpp" -o "$WORK/t3_$tag" 2> "$WORK/cc_t3_$tag.log"; then
+        echo "  FAIL  type3walk harness ($tag) failed to compile"; sed 's/^/    /' "$WORK/cc_t3_$tag.log"; echo "clonebandcheck: FAIL"; exit 2
+    fi
+}
+run_walk3() {   # $1 = tag, $2.. = harness arguments; the harness checks its own expectations
+    local tag="$1"; shift
+    if ! "$WORK/t3_$tag" "$@" > "$WORK/t3_$tag.txt" 2> "$WORK/t3_$tag.err" || ! grep -q '^TYPE3WALK: OK$' "$WORK/t3_$tag.txt"; then
+        echo "  FAIL  W5/W8 type3walk ($tag)"; grep -v '^CASE' "$WORK/t3_$tag.txt" | sed 's/^/    /'; tail -3 "$WORK/t3_$tag.err" | sed 's/^/    /'; echo "clonebandcheck: FAIL"; exit 2
+    fi
+    grep '^CASE' "$WORK/t3_$tag.txt" > "$WORK/t3_$tag.cases"
+}
+for cap in 3 1; do
+    build_walk3 "serial$cap" -DCTX_TYPE3_MAX_PAIRS=$cap -DCTX_TYPE3_MAX_WALK_WORKERS=1
+    build_walk3 "thr$cap"    -DCTX_TYPE3_MAX_PAIRS=$cap
+    build_walk3 "bucket$cap" -DCTX_TYPE3_MAX_PAIRS=$cap -DCTX_TYPE3_BUCKET_WALK
+done
+build_walk3 asc3  -DCTX_TYPE3_MAX_PAIRS=3 -DCTX_TYPE3_WALK_ORDER=1
+build_walk3 desc3 -DCTX_TYPE3_MAX_PAIRS=3 -DCTX_TYPE3_WALK_ORDER=2
+build_walk3 two3  -DCTX_TYPE3_MAX_PAIRS=3 -DCTX_TYPE3_MAX_WALK_WORKERS=2
+for tag in serial3 serial1 asc3 desc3 bucket3 bucket1; do run_walk3 "$tag" cap 2; done
+for tag in thr3 two3 thr1; do run_walk3 "$tag" cap 200; done
+echo "  PASS  W5 cap acceptance and lcs-verify totals: serial, forced-schedule and threaded walks"
+
+for pair in "serial3 asc3 desc3 thr3 two3" "serial1 thr1"; do
+    set -- $pair; oracle="$1"; shift
+    n="$( grep -c '^CASE' "$WORK/t3_$oracle.cases" )"
+    if [ "$n" -ne 12 ]; then echo "  FAIL  W6 premise: $oracle printed $n CASE lines (want 12)"; echo "clonebandcheck: FAIL"; exit 2; fi
+    for tag in "$@"; do
+        if ! diff -u "$WORK/t3_$oracle.cases" "$WORK/t3_$tag.cases" > "$WORK/w6.diff"; then
+            echo "  FAIL  W6 $tag differs from the serial candidate walk ($oracle)"; sed 's/^/    /' "$WORK/w6.diff"; echo "clonebandcheck: FAIL"; exit 2
+        fi
+    done
+done
+echo "  PASS  W6 the CASE lines do not depend on the schedule or the worker count"
+
+for cap in 3 1; do
+    grep ' rerun=1 ' "$WORK/t3_serial$cap.cases" > "$WORK/w7_serial.txt"
+    n="$( grep -c '^CASE' "$WORK/w7_serial.txt" )"
+    if [ "$n" -ne 4 ]; then echo "  FAIL  W7 premise: cap $cap discarded $n case lines (want 4)"; echo "clonebandcheck: FAIL"; exit 2; fi
+    sed 's/ rerun=1 / /' "$WORK/w7_serial.txt" > "$WORK/w7_want.txt"
+    grep -E '^CASE (over|exact-then-pair) ' "$WORK/t3_bucket$cap.cases" | sed 's/ rerun=0 / /' > "$WORK/w7_got.txt"
+    if ! diff -u "$WORK/w7_got.txt" "$WORK/w7_want.txt" > "$WORK/w7.diff"; then
+        echo "  FAIL  W7 cap $cap: a discarded walk left something in the answer"; sed 's/^/    /' "$WORK/w7.diff"; echo "clonebandcheck: FAIL"; exit 2
+    fi
+done
+echo "  PASS  W7 a discarded walk answers exactly as the bucket walk alone"
+
+build_walk3 scratch_asc -DCTX_TYPE3_WALK_ORDER=1
+build_walk3 scratch_thr
+run_walk3 scratch_asc scratch
+run_walk3 scratch_thr scratch
+echo "  PASS  W8 finished ranges drop their LCS scratch: $( grep -h '^SCRATCH' "$WORK/t3_scratch_asc.txt" | cut -d' ' -f2-3 ) (ascending schedule)"
 
 echo "clonebandcheck: OK"
 exit 0
