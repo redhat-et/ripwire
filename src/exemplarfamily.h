@@ -38,6 +38,7 @@
 #include "resolve.h" // trimWs, includerDir
 #include "redact.h" // redactInPlace — a <touch> row's text is a source or config line
 #include "serialize.h" // escapeXml
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -279,7 +280,7 @@ inline std::optional<ExemplarTask> readPhrase( const std::vector<std::string>& w
     }
     t.head = t.words.back();
     const bool alpha = std::ranges::all_of( t.head, []( char c )
-                                            { return c >= 'a' && c <= 'z'; } );
+                                            { return strkern::isAsciiLower( c ); } );
     if( t.head.size() < 3 || !alpha || std::ranges::contains( kNotFamilyHeads, t.head ) )
     {
         return std::nullopt;
@@ -1253,7 +1254,7 @@ struct MacroRow
 
 inline bool macroRowIdent( std::string_view v )
 {
-    return !v.empty() && !( v[0] >= '0' && v[0] <= '9' ) && std::ranges::all_of( v, isIdentChar );
+    return !v.empty() && !strkern::isAsciiDigit( v[0] ) && std::ranges::all_of( v, isIdentChar );
 }
 
 // The argument position that names a list's rows: the one with the most distinct identifier values, kExemplarFamilyMin or more.
@@ -1535,7 +1536,7 @@ inline void propertyLineRows( std::string_view body, HolderBodyAt holderAt, Exem
         const std::size_t e = std::size_t( std::ranges::find_if_not( line, isIdentChar ) - line.begin() );
         std::string_view rest = line.substr( e );
         rest = rest.starts_with( '?' ) ? rest.substr( 1 ) : rest;
-        if( e > 0 && !( line[0] >= '0' && line[0] <= '9' ) && rest.starts_with( ':' ) )
+        if( e > 0 && !strkern::isAsciiDigit( line[0] ) && rest.starts_with( ':' ) )
         {
             into.rows.push_back( ExemplarMember { std::string( line.substr( 0, e ) ), fileId, here, 0, {}, kNoNode } );
         }

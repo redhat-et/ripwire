@@ -50,6 +50,7 @@
 #include "infra/namesplit.h"      // namesplit::isIdentStart / isIdentChar — the ONE ASCII identifier byte class
 #include "langfacts.h"             // LangFacts::macroReparse — the C-family language set this pass runs for (ingest_sidecap.h reads it)
 #include "model.h"
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -88,12 +89,12 @@ inline bool isMacroShapedName( std::string_view name ) noexcept
     {
         ++index;
     }
-    if( index == name.size() || name[ index ] < 'A' || name[ index ] > 'Z' )
+    if( index == name.size() || !strkern::isAsciiUpper( name[ index ] ) )
     {
         return false;
     }
     return std::all_of( name.begin() + std::ptrdiff_t( index ), name.end(),
-                        []( char c ) { return ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; } );
+                        []( char c ) { return strkern::isAsciiUpper( c ) || strkern::isAsciiDigit( c ) || c == '_'; } );
 }
 
 // ── the lexer: just enough C/C++ to know what is code ─────────────────────────────────────────────────────────────
@@ -314,7 +315,7 @@ inline Token nextToken( Lexer& lx )
         skipQuoted( lx );
         t.kind = TokenKind::Literal;
     }
-    else if( c >= '0' && c <= '9' )
+    else if( strkern::isAsciiDigit( c ) )
     {
         while( lx.pos < lx.src.size() && ( namesplit::isIdentChar( lx.src[ lx.pos ] ) || lx.src[ lx.pos ] == '.' || lx.src[ lx.pos ] == '\'' ) )
         {

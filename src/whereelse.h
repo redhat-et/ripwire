@@ -24,7 +24,6 @@
 #include "ingest.h"       // kDefaultMaxFileBytes — the crawl size ceiling a manifest read also honours
 #include "docparse.h"     // readRegularFile — a fixed-name file in the tree, refused when it is not a regular file
 #include "graph.h"        // Graph — the resolved out-edge CSR the test layer counts
-#include "taskroute.h"    // taskroute::wordByte — the word byte (alnum or _)
 #include "model.h"        // IngestResult, rootRelPath, diskPath
 #include "infra/namesplit.h" // namesplit::afterLast — the ONE base-name cut
 #include "infra/sortutil.h" // sortutil::svLess — string_view ordering is never operator< (portablebuildcheck #6)
@@ -436,7 +435,7 @@ inline bool inNestedPackage( const IngestResult& ing, std::uint32_t fileId, std:
 
 inline bool isNameChar( char c ) noexcept
 {
-    return taskroute::wordByte( c ) || c == '-';   // a path segment's name bytes: a word byte or '-' (cmd-new-session)
+    return namesplit::isIdentChar( c ) || c == '-';   // a path segment's name bytes: a word byte or '-' (cmd-new-session)
 }
 
 // `tok` occurs in `line` bounded on both sides: the byte before is not a name character, '.' or '!' (an exclusion), the byte after is not a

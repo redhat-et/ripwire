@@ -40,6 +40,7 @@
 #include "compactlegend.h"    // repriceEstTokensIn — the one added-bytes reprice
 #include "forbudgetfit.h"     // forHeldBlocksPrice — what a budget holds beside est_tokens=
 #include "foranswerfirst.h"   // topLevelBlocks / rootBody — the one CDATA-safe scanner of a --for answer's blocks
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::sigx
 {
@@ -94,7 +95,7 @@ struct RankAttr
     RankAttr out{ 0, tag.substr( it->begin, it->end - it->begin ) };
     for( const char c : out.span.substr( 4, out.span.size() - 5 ) )   // ` r="` … `"`
     {
-        if( c < '0' || c > '9' ) { return {}; }
+        if( !strkern::isAsciiDigit( c ) ) { return {}; }
         out.rank = out.rank * 10 + std::size_t( c - '0' );
     }
     return out;

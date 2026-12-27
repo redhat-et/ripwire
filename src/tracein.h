@@ -24,7 +24,9 @@
 //     the handler refuses loudly rather than emitting an empty map).
 
 #include "infra/Diagnostics.h"   // ASSUME — the frames-seen tally's own invariant (§B10)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
+#include <algorithm>   // std::ranges::all_of — isDigits
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -78,18 +80,7 @@ namespace detail
 
 inline bool isDigits( std::string_view s ) noexcept
 {
-    if( s.empty() )
-    {
-        return false;
-    }
-    for( const char c : s )
-    {
-        if( c < '0' || c > '9' )
-        {
-            return false;
-        }
-    }
-    return true;
+    return !s.empty() && std::ranges::all_of( s, []( char c ) { return strkern::isAsciiDigit( c ); } );
 }
 
 // F7: a hostile/garbled frame line number (e.g. a fuzzed or truncated trace) can exceed UINT32_MAX;
@@ -190,7 +181,7 @@ inline std::optional<ParsedFrame> parsePython( std::string_view line )
     }
     std::size_t d = ln + 7;
     const std::size_t ds = d;
-    while( d < line.size() && line[d] >= '0' && line[d] <= '9' )
+    while( d < line.size() && strkern::isAsciiDigit( line[d] ) )
     {
         ++d;
     }
@@ -313,7 +304,7 @@ inline std::optional<ParsedFrame> scanAsanWordBoundaries( std::string_view after
 inline std::optional<ParsedFrame> parseAsan( std::string_view line )
 {
     const std::string_view t = trim( line );
-    if( t.size() < 2 || t[0] != '#' || t[1] < '0' || t[1] > '9' )
+    if( t.size() < 2 || t[0] != '#' || !strkern::isAsciiDigit( t[1] ) )
     {
         return std::nullopt;
     }
@@ -381,7 +372,7 @@ inline std::optional<ParsedFrame> parseCompiler( std::string_view line )
 
     std::size_t p = c1 + 1;                                          // parse line digits
     const std::size_t ls = p;
-    while( p < t.size() && t[p] >= '0' && t[p] <= '9' )
+    while( p < t.size() && strkern::isAsciiDigit( t[p] ) )
     {
         ++p;
     }
@@ -396,7 +387,7 @@ inline std::optional<ParsedFrame> parseCompiler( std::string_view line )
     {
         std::size_t q = p + 1;
         const std::size_t cs = q;
-        while( q < t.size() && t[q] >= '0' && t[q] <= '9' )
+        while( q < t.size() && strkern::isAsciiDigit( t[q] ) )
         {
             ++q;
         }
@@ -449,7 +440,7 @@ inline std::optional<ParsedFrame> parseGeneric( std::string_view line )
 inline bool isFrameShapedLine( std::string_view line ) noexcept
 {
     const std::string_view t = detail::trim( line );
-    if( t.size() >= 2 && t[0] == '#' && t[1] >= '0' && t[1] <= '9' )
+    if( t.size() >= 2 && t[0] == '#' && strkern::isAsciiDigit( t[1] ) )
     {
         return true;
     }

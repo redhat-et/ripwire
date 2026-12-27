@@ -35,6 +35,7 @@
 #include "sarif.h"         // rootRelativeUri — site= in the row's own path dialect
 #include "serialize.h"     // cleanSig / escapeXml / truncateUtf8WithEllipsis
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdint>
@@ -175,7 +176,7 @@ namespace hopdetail
 inline bool identByte( char c ) noexcept
 {
     const unsigned char u = static_cast<unsigned char>( c );
-    return u >= 0x80 || ( u >= '0' && u <= '9' ) || ( u >= 'a' && u <= 'z' ) || ( u >= 'A' && u <= 'Z' ) || c == '_' || c == '$';
+    return u >= 0x80 || strkern::isAsciiAlnum( u ) || c == '_' || c == '$';
 }
 
 // The last segment of a qualified spelling (`A` for "ns::A", `m` for "pkg.T#m"): the text after the final ::, . or #.
@@ -215,7 +216,7 @@ inline std::size_t findWord( std::string_view text, std::size_t from, std::size_
 inline bool tokenByte( char c ) noexcept
 {
     const unsigned char u = static_cast<unsigned char>( c );
-    return ( u >= '0' && u <= '9' ) || ( u >= 'a' && u <= 'z' ) || ( u >= 'A' && u <= 'Z' ) || c == '_' || c == '-' || c == '+' || c == '/' || c == '='
+    return strkern::isAsciiAlnum( u ) || c == '_' || c == '-' || c == '+' || c == '/' || c == '='
            || c == '.';
 }
 

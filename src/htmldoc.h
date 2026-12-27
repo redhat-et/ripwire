@@ -110,7 +110,7 @@ inline Tag readTag( std::string_view html, std::size_t i ) noexcept
     while( p < html.size() )
     {
         const char c = html[ p ];
-        const bool isNameByte = ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '-' || c == ':';
+        const bool isNameByte = strkern::isAsciiAlnum( c ) || c == '-' || c == ':';
         if( !isNameByte )
         {
             break;
@@ -440,7 +440,7 @@ inline std::size_t decodeEntity( std::string_view html, std::size_t i, std::stri
     }
     for( const char c : ent )
     {
-        if( !( ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) ) )
+        if( !strkern::isAsciiAlnum( c ) )
         {
             out.push_back( '&' );
             return i + 1;
@@ -618,7 +618,7 @@ private:
             return end;
         }
         const bool isTagStart = i + 1 < html_.size()
-                             && ( ( html_[ i + 1 ] >= 'a' && html_[ i + 1 ] <= 'z' ) || ( html_[ i + 1 ] >= 'A' && html_[ i + 1 ] <= 'Z' ) || html_[ i + 1 ] == '/' );
+                             && ( strkern::isAsciiAlpha( html_[ i + 1 ] ) || html_[ i + 1 ] == '/' );
         if( !isTagStart )
         {
             onChar( '<' );   // a literal '<' in text ("a < b")

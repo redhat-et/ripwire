@@ -92,11 +92,11 @@ inline ConventionStyle classifyConventionStyle( std::string_view name ) noexcept
     bool sawTransition = false;
     for( std::size_t i = 0; i + 1 < name.size(); ++i )
     {
-        if( name[i] == '_' && i > 0 && naminglens::ncAlnum( name[ i - 1 ] ) && naminglens::ncAlnum( name[ i + 1 ] ) )
+        if( name[i] == '_' && i > 0 && strkern::isAsciiAlnum( name[ i - 1 ] ) && strkern::isAsciiAlnum( name[ i + 1 ] ) )
         {
             sawSeparator = true;
         }
-        if( naminglens::ncLower( name[i] ) && naminglens::ncUpper( name[ i + 1 ] ) )
+        if( strkern::isAsciiLower( name[i] ) && strkern::isAsciiUpper( name[ i + 1 ] ) )
         {
             sawTransition = true;
         }
@@ -111,8 +111,8 @@ inline ConventionStyle classifyConventionStyle( std::string_view name ) noexcept
         bool anyUpper = false;
         for( const char c : name )
         {
-            anyLower = anyLower || naminglens::ncLower( c );
-            anyUpper = anyUpper || naminglens::ncUpper( c );
+            anyLower = anyLower || strkern::isAsciiLower( c );
+            anyUpper = anyUpper || strkern::isAsciiUpper( c );
         }
         if( anyUpper && !anyLower ) { return ConventionStyle::Screaming; }
         if( anyLower && !anyUpper ) { return ConventionStyle::Snake; }
@@ -123,9 +123,9 @@ inline ConventionStyle classifyConventionStyle( std::string_view name ) noexcept
     {
         for( const char c : name )
         {
-            if( naminglens::ncAlpha( c ) )
+            if( strkern::isAsciiAlpha( c ) )
             {
-                return naminglens::ncUpper( c ) ? ConventionStyle::Pascal : ConventionStyle::Camel;
+                return strkern::isAsciiUpper( c ) ? ConventionStyle::Pascal : ConventionStyle::Camel;
             }
         }
     }
@@ -146,7 +146,7 @@ namespace detail
 inline std::string titleCaseToken( std::string_view tok )
 {
     std::string out = strkern::lowerAsciiCopy( tok );
-    if( !out.empty() && naminglens::ncLower( out[0] ) )
+    if( !out.empty() && strkern::isAsciiLower( out[0] ) )
     {
         out[0] = strkern::asciiUpper( out[0] );
     }

@@ -285,7 +285,7 @@ inline std::string goImpliedPackageName( std::string_view path )
     std::size_t      cut  = last.rfind( '/' );
     std::string_view rest = cut == std::string_view::npos ? std::string_view{} : last.substr( 0, cut );
     last = cut == std::string_view::npos ? last : last.substr( cut + 1 );
-    const auto isMajor = []( std::string_view s ) { return s.size() >= 2 && s[ 0 ] == 'v' && std::all_of( s.begin() + 1, s.end(), []( char c ) { return c >= '0' && c <= '9'; } ); };
+    const auto isMajor = []( std::string_view s ) { return s.size() >= 2 && s[ 0 ] == 'v' && std::all_of( s.begin() + 1, s.end(), []( char c ) { return strkern::isAsciiDigit( c ); } ); };
     if( isMajor( last ) && !rest.empty() )
     {
         const std::size_t prev = rest.rfind( '/' );

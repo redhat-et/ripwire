@@ -96,6 +96,7 @@
 #include "infra/nodekind.h"   // kindIs — grammar-string compare without a libc call (per nodekind.h's own banner)
 #include "infra/tschildren.h" // ChildCursor/appendChildren — the ONE DFS-stack child-walk shape (tschildren.h's own banner)
 #include "pattern.h"          // pattern::stripQuotePair — the ONE quote-strip this and importSpecifierText both apply
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <filesystem>
@@ -1124,7 +1125,7 @@ inline void readVersion( std::string_view text, std::size_t& p, long long& major
     {
         const std::size_t start = p;
         long long         v     = 0;
-        while( p < text.size() && text[p] >= '0' && text[p] <= '9' && p - start < 6 )
+        while( p < text.size() && strkern::isAsciiDigit( text[p] ) && p - start < 6 )
         {
             v = v * 10 + ( text[p] - '0' );
             ++p;
@@ -1165,7 +1166,7 @@ inline long long upperBoundCeil( std::string_view rest ) noexcept
     }
     std::size_t q         = lt != std::string_view::npos ? lt + 1 : dash + 3;
     const bool  inclusive = lt == std::string_view::npos || ( q < rest.size() && rest[q] == '=' );
-    while( q < rest.size() && !( rest[q] >= '0' && rest[q] <= '9' ) )
+    while( q < rest.size() && !strkern::isAsciiDigit( rest[q] ) )
     {
         ++q;
     }
@@ -1210,7 +1211,7 @@ inline EngineClause engineClause( std::string_view clause ) noexcept
         return {};   // an upper-bound-led clause asserts nothing about the floor: read as "admits anything"
     }
     const std::size_t opStart = p;
-    while( p < clause.size() && !( clause[p] >= '0' && clause[p] <= '9' ) )   // skip '>=', '^', '~', '>', '=', 'v', or nothing
+    while( p < clause.size() && !strkern::isAsciiDigit( clause[p] ) )   // skip '>=', '^', '~', '>', '=', 'v', or nothing
     {
         ++p;
     }

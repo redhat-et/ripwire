@@ -34,10 +34,10 @@ inline constexpr std::string_view kEditShort[] = {
 [[nodiscard]] inline bool editVerbAt( std::string_view t, std::size_t at ) noexcept
 {
     std::size_t end = at;
-    while( end < t.size() && ( ( t[ end ] >= 'a' && t[ end ] <= 'z' ) || ( t[ end ] >= 'A' && t[ end ] <= 'Z' ) || t[ end ] == '\'' ) ) { ++end; }
+    while( end < t.size() && ( strkern::isAsciiAlpha( t[ end ] ) || t[ end ] == '\'' ) ) { ++end; }
     const std::string_view w = t.substr( at, end - at );
     if( w.empty() || ( end < t.size() && ( namesplit::isIdentChar( t[ end ] ) || t[ end ] == '.' ) ) ) { return false; }
-    const auto lowerRest = []( std::string_view rest ) { return std::ranges::all_of( rest, []( char c ) { return c >= 'a' && c <= 'z'; } ); };
+    const auto lowerRest = []( std::string_view rest ) { return std::ranges::all_of( rest, []( char c ) { return strkern::isAsciiLower( c ); } ); };
     const bool verb      = std::ranges::any_of( kEditShort, [ & ]( std::string_view s ) { return strkern::lowerFoldedEquals( w, s ); } )
                       || std::ranges::any_of( kEditStems, [ & ]( std::string_view s ) { return strkern::lowerFoldedStartsWith( w, s ) && lowerRest( w.substr( s.size() ) ); } );
     const std::size_t gap = t.find_first_of( " \t\n", end );

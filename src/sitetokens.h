@@ -35,6 +35,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw
 {
@@ -51,7 +52,7 @@ inline bool pathReadsAsBareLine( std::string_view path ) noexcept
     for( std::size_t cut = path.find_first_of( kSpace ); cut != std::string_view::npos; cut = path.find_first_of( kSpace, fragmentStart ) )
     {
         const std::string_view fragment = path.substr( fragmentStart, cut - fragmentStart );
-        if( !fragment.empty() && std::all_of( fragment.begin(), fragment.end(), []( char c ) { return c >= '0' && c <= '9'; } ) )
+        if( !fragment.empty() && std::all_of( fragment.begin(), fragment.end(), []( char c ) { return strkern::isAsciiDigit( c ); } ) )
         {
             return true;
         }

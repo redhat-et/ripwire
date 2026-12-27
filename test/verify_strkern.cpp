@@ -37,6 +37,7 @@
 //                              equalsIgnoreAsciiCase) vs a std::tolower reference at every length 0..300;
 //                              I3 walks every length 0..80 at every alignment 0..31 through the
 //                              overlapping-block paths and every one-byte difference of the compare.
+//                              I4: the byte classes (isAsciiDigit ... isAsciiSpace) vs std::isX, all 256 bytes.
 //
 // Corpora: (1) a fixed-seed random sweep — 100k buffers, lengths 0..300, drawn from four alphabets
 // (identifier-ish, full ASCII, high-bit/UTF-8, and a camel/acronym-dense generator that manufactures the
@@ -1704,6 +1705,53 @@ TEST_CASE( "strkern: I3 lowerFoldAscii / lowerFoldedEquals overlapping blocks: e
     }
     INFO( "cases: ", cases, "  path: ", sk::kPathName, "  first divergence: ", fail );
     CHECK( cases == 32 * 81 );
+    CHECK( fail.empty() );
+}
+
+// I4 — the byte classes against <cctype> itself (C locale), both overloads, all 256 byte values. One row per predicate:
+// a name, the shipped pair, the libc reference. STRKERN_MUTATE drops '\v' from the space table, so this arm goes red there.
+struct ClassCase
+{
+    const char* name;
+    bool ( *byUchar )( unsigned char ) noexcept;
+    bool ( *byChar )( char ) noexcept;
+    int ( *ref )( int );
+};
+
+TEST_CASE( "strkern: I4 isAsciiDigit/Upper/Lower/Alpha/Alnum/XDigit/Blank/Space == std::isX over all 256 byte values, both overloads" )
+{
+    const ClassCase classes[] = {
+        { "isAsciiDigit", sk::isAsciiDigit, sk::isAsciiDigit, [] ( int v ) { return std::isdigit( v ); } },
+        { "isAsciiUpper", sk::isAsciiUpper, sk::isAsciiUpper, [] ( int v ) { return std::isupper( v ); } },
+        { "isAsciiLower", sk::isAsciiLower, sk::isAsciiLower, [] ( int v ) { return std::islower( v ); } },
+        { "isAsciiAlpha", sk::isAsciiAlpha, sk::isAsciiAlpha, [] ( int v ) { return std::isalpha( v ); } },
+        { "isAsciiAlnum", sk::isAsciiAlnum, sk::isAsciiAlnum, [] ( int v ) { return std::isalnum( v ); } },
+        { "isAsciiXDigit", sk::isAsciiXDigit, sk::isAsciiXDigit, [] ( int v ) { return std::isxdigit( v ); } },
+        { "isAsciiBlank", sk::isAsciiBlank, sk::isAsciiBlank, [] ( int v ) { return std::isblank( v ); } },
+        { "isAsciiSpace", sk::isAsciiSpace, sk::isAsciiSpace, [] ( int v ) { return std::isspace( v ); } },
+    };
+    int         checked = 0, members = 0;
+    std::string fail;
+    for( const ClassCase& k : classes )
+    {
+        for( int v = 0; v < 256; ++v )
+        {
+            const auto u    = static_cast<unsigned char>( v );
+            const bool want = k.ref( v ) != 0;
+            if( ( k.byUchar( u ) != want || k.byChar( static_cast<char>( u ) ) != want ) && fail.empty() )
+            {
+                fail = std::string( k.name ) + " byte " + std::to_string( v );
+            }
+            members += want ? 1 : 0;
+            ++checked;
+        }
+    }
+    static_assert( sk::isAsciiDigit( '7' ) && !sk::isAsciiDigit( '/' ) && sk::isAsciiAlpha( 'Z' ) && !sk::isAsciiAlpha( '[' ) && sk::isAsciiXDigit( 'F' )
+                   && !sk::isAsciiXDigit( 'g' ) && sk::isAsciiSpace( '\f' ) && !sk::isAsciiSpace( '\x1c' ) );
+    // members, counted from the libc reference: 10 + 26 + 26 + 52 + 62 + 22 + 2 + 6 = 206 — a reference that rejects everything cannot pass
+    INFO( "bytes: ", checked, "  members: ", members, "  first divergence: ", fail );
+    CHECK( checked == 8 * 256 );
+    CHECK( members == 206 );
     CHECK( fail.empty() );
 }
 

@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -21,6 +20,8 @@
 #include "sarif.h"           // rootRelativeUri / rootPrefixOf — the ONE root-relative path rule the map emits with
 #include "verify.h"          // parseClaim — the SHIPPED claim grammar; the router never re-implements it
 #include "commentcoherence.h" // rw::isCommentStopword — the general-English stoplist, reused rather than duplicated
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 namespace rw::taskroute
 {
@@ -88,18 +89,12 @@ inline bool commandTakesName( std::string_view command, std::string_view name )
 // made that loop byte-identical to queryshape.h's, which --quality-delta flagged as a clone of the reused helper. It is that one now.
 using queryshape::detail::lowerAscii;
 
-inline bool wordByte( char c ) noexcept
-{
-    const unsigned char u = static_cast<unsigned char>( c );
-    return std::isalnum( u ) || c == '_';
-}
-
 inline std::size_t boundedFind( std::string_view haystack, std::string_view needle, std::size_t from = 0 ) noexcept
 {
     for( std::size_t p = haystack.find( needle, from ); p != std::string_view::npos; p = haystack.find( needle, p + 1 ) )
     {
-        const bool left  = p == 0 || !wordByte( haystack[p - 1] );
-        const bool right = p + needle.size() == haystack.size() || !wordByte( haystack[p + needle.size()] );
+        const bool left  = p == 0 || !namesplit::isIdentChar( haystack[p - 1] );
+        const bool right = p + needle.size() == haystack.size() || !namesplit::isIdentChar( haystack[p + needle.size()] );
         if( left && right )
         {
             return p;
@@ -283,7 +278,7 @@ inline bool cueOccurrenceIsIntentGate( std::string_view lowerTask, std::size_t b
         --end;
     }
     std::size_t from = end;
-    while( from > 0 && wordByte( lowerTask[from - 1] ) )
+    while( from > 0 && namesplit::isIdentChar( lowerTask[from - 1] ) )
     {
         --from;
     }
@@ -307,7 +302,7 @@ inline WordBefore wordBefore( std::string_view lowerTask, std::size_t pos ) noex
         --end;
     }
     std::size_t begin = end;
-    while( begin > 0 && wordByte( lowerTask[begin - 1] ) )
+    while( begin > 0 && namesplit::isIdentChar( lowerTask[begin - 1] ) )
     {
         --begin;
     }
@@ -409,11 +404,11 @@ inline bool identifierMentionShape( std::string_view task, std::size_t pos, std:
     {
         const unsigned char c = (unsigned char)name[i];
         if( c == '_' ) { hasUnderscore = true; continue; }
-        if( std::islower( c ) ) { hasLower = true; }
-        if( std::isupper( c ) )
+        if( strkern::isAsciiLower( c ) ) { hasLower = true; }
+        if( strkern::isAsciiUpper( c ) )
         {
             hasUpper = true;
-            if( i > 0 && std::islower( (unsigned char)name[i - 1] ) ) { camelSeam = true; }
+            if( i > 0 && strkern::isAsciiLower( name[i - 1] ) ) { camelSeam = true; }
         }
     }
     const bool scoped = name.find( "::" ) != std::string_view::npos || name.find( '.' ) != std::string_view::npos;
@@ -470,7 +465,7 @@ inline SymbolMention symbolMention( std::string_view task, std::string_view lowe
     const bool hasMark = std::any_of( name.begin(), name.end(), []( const char ch )
     {
         const unsigned char c = static_cast<unsigned char>( ch );   // explicit narrowing (K50): a byte >= 0x80 must not convert implicitly
-        return std::isupper( c ) || c == '_' || c == ':' || c == '.' || c == '$';
+        return strkern::isAsciiUpper( c ) || c == '_' || c == ':' || c == '.' || c == '$';
     } );
     if( hasMark )
     {
@@ -514,7 +509,7 @@ inline bool resolvedOnlyViaOfCue( std::string_view lowerTask, const std::vector<
     const bool weakTier = std::none_of( name.begin(), name.end(), []( const char ch )
     {
         const unsigned char c = static_cast<unsigned char>( ch );
-        return std::isupper( c ) || c == '_' || c == ':' || c == '.' || c == '$';   // symbolMention's hasMark set
+        return strkern::isAsciiUpper( c ) || c == '_' || c == ':' || c == '.' || c == '$';   // symbolMention's hasMark set
     } );
     if( !weakTier )
     {
@@ -593,8 +588,6 @@ inline std::string commandWithValue( const std::string& root, const char* flag, 
 // and the team's settings") sits inside identifier characters and must never mint a grep literal.
 inline std::string firstQuotedLiteral( std::string_view task )
 {
-    const auto isWordByte = []( char c ) noexcept
-    { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; };
     for( std::size_t i = 0; i < task.size(); ++i )
     {
         const char quote = task[i];
@@ -602,7 +595,7 @@ inline std::string firstQuotedLiteral( std::string_view task )
         {
             continue;
         }
-        if( quote == '\'' && i > 0 && isWordByte( task[i - 1] ) )
+        if( quote == '\'' && i > 0 && namesplit::isIdentChar( task[i - 1] ) )
         {
             continue;   // word-internal apostrophe (possessive/contraction), not an opening quote
         }
@@ -611,7 +604,7 @@ inline std::string firstQuotedLiteral( std::string_view task )
         {
             continue;
         }
-        if( quote == '\'' && end + 1 < task.size() && isWordByte( task[end + 1] ) )
+        if( quote == '\'' && end + 1 < task.size() && namesplit::isIdentChar( task[end + 1] ) )
         {
             continue;   // the closing candidate is itself word-internal — same apostrophe class
         }
@@ -685,7 +678,7 @@ inline std::string firstFileLineToken( std::string_view task )
             const std::string_view lineDigits = token.substr( colon + 1 );
             const std::string_view fileGuess  = token.substr( 0, colon );
             const bool allDigits = !lineDigits.empty() && std::all_of( lineDigits.begin(), lineDigits.end(),
-                                   []( const char c ) { return std::isdigit( static_cast<unsigned char>( c ) ) != 0; } );   // explicit narrowing (K50)
+                                   []( const char c ) { return strkern::isAsciiDigit( c ); } );   // explicit narrowing (K50)
             if( allDigits && looksLikeFileToken( fileGuess ) )
             {
                 return std::string( fileGuess ) + ":" + std::string( lineDigits );
@@ -705,7 +698,7 @@ inline std::string firstFileLineToken( std::string_view task )
     std::size_t p = linePos + 4;
     while( p < task.size() && task[p] == ' ' ) { ++p; }
     const std::size_t digitsBegin = p;
-    while( p < task.size() && std::isdigit( static_cast<unsigned char>( task[p] ) ) ) { ++p; }
+    while( p < task.size() && strkern::isAsciiDigit( task[p] ) ) { ++p; }
     if( p == digitsBegin )
     {
         return {};
@@ -822,7 +815,7 @@ inline std::string slotCandidate( std::string_view task, std::string_view lowerT
 inline std::string_view identifierRunOf( std::string_view token ) noexcept
 {
     std::size_t n = 0;
-    while( n < token.size() && wordByte( token[n] ) ) { ++n; }
+    while( n < token.size() && namesplit::isIdentChar( token[n] ) ) { ++n; }
     return token.substr( 0, n );
 }
 
@@ -1350,13 +1343,13 @@ inline bool saysSinceWhen( std::string_view lowerTask ) noexcept
         std::size_t begin = p + 5;
         while( begin < lowerTask.size() && lowerTask[begin] == ' ' ) { ++begin; }
         std::size_t end = begin;
-        while( end < lowerTask.size() && wordByte( lowerTask[end] ) ) { ++end; }
+        while( end < lowerTask.size() && namesplit::isIdentChar( lowerTask[end] ) ) { ++end; }
         const std::string_view word = lowerTask.substr( begin, end - begin );
         if( word.empty() )
         {
             continue;
         }
-        if( std::isdigit( static_cast<unsigned char>( word.front() ) ) != 0
+        if( strkern::isAsciiDigit( word.front() )
          || isOneOf( word, kCalendarWords ) )
         {
             return true;

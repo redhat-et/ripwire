@@ -337,7 +337,7 @@ inline void scanCodeTokens( const std::string& src, std::size_t a, std::size_t b
             ++i;
             continue;
         }
-        if( c >= '0' && c <= '9' )
+        if( strkern::isAsciiDigit( c ) )
         {
             const std::size_t begin = i;
             while( i < n && ( idc( static_cast<unsigned char>( src[i] ) ) || src[i] == '.'

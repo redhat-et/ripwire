@@ -33,6 +33,7 @@
 #include "infra/hashutil.h"     // sanitizer-clean modulo-2^64 FNV multiplication
 
 #include "infra/os.h"    // rw::os — stat + the nanosecond stat fields, open/close, flock, and the directory watcher
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 // The FS-event watcher (os::dirwatch_*) exists only where the platform has kqueue: <sys/event.h> does not exist on
 // Linux at all, which is where the first public CI run stopped ("fatal error: sys/event.h: No such file or
@@ -461,7 +462,7 @@ namespace mcpdetail
             {
                 const char c = s[ off + i ];
                 std::uint64_t d;
-                if( c >= '0' && c <= '9' )
+                if( strkern::isAsciiDigit( c ) )
                 {
                     d = std::uint64_t( c - '0' );
                 }

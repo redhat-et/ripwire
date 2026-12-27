@@ -42,7 +42,6 @@
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>   // std::getenv — RIPWIRE_HANDLER_READER_STATS, the reader-hoist counter
@@ -124,7 +123,7 @@ inline std::string snakeOfCamel( std::string_view s )
     {
         const unsigned char c = static_cast<unsigned char>( s[i] );
         out.push_back( strkern::asciiLower( s[i] ) );
-        if( std::islower( c ) && i + 1 < s.size() && std::isupper( static_cast<unsigned char>( s[ i + 1 ] ) ) )
+        if( strkern::isAsciiLower( c ) && i + 1 < s.size() && strkern::isAsciiUpper( s[ i + 1 ] ) )
         {
             out.push_back( '_' );
             out.push_back( strkern::asciiLower( s[ i + 1 ] ) );
@@ -292,7 +291,7 @@ private:
         const std::size_t      open = body.find( '{' );
         if( open == 0 || open == std::string_view::npos || body.back() != '}' || body.find( '{', open + 1 ) != std::string_view::npos || open + 2 >= body.size()
             || !std::ranges::all_of( body.substr( 0, open ), namesplit::isIdentChar ) || !std::ranges::all_of( body.substr( open + 1, body.size() - open - 2 ), namesplit::isIdentChar )
-            || std::isdigit( static_cast<unsigned char>( body[ open + 1 ] ) ) )
+            || strkern::isAsciiDigit( body[ open + 1 ] ) )
         {
             return std::nullopt;
         }
@@ -486,7 +485,7 @@ private:
             return {};
         }
         std::size_t i    = at + r.calleeName.size();
-        const auto  skip = [ & ] { while( i < t.size() && std::isspace( static_cast<unsigned char>( t[i] ) ) ) { ++i; } };
+        const auto  skip = [ & ] { while( i < t.size() && strkern::isAsciiSpace( t[i] ) ) { ++i; } };
         skip();
         if( i >= t.size() || t[i] != '(' )
         {
@@ -502,7 +501,7 @@ private:
             {
                 ++i;
             }
-            if( i == b || std::isdigit( static_cast<unsigned char>( t[b] ) ) )
+            if( i == b || strkern::isAsciiDigit( t[b] ) )
             {
                 return {};
             }
@@ -529,7 +528,7 @@ private:
         const NodeId           caller = r.fromSymbol < m_ing.symbols.size() ? m_classes.ownerOf( r.fromSymbol ) : kNoNode;
         const std::string_view q      = segs.size() >= 2 ? segs[ segs.size() - 2 ] : std::string_view();
         const bool             viaSelf = segs.size() == 2 && ( q == "self" || q == "cls" );
-        const bool             viaOwner = !viaSelf && !q.empty() && std::isupper( static_cast<unsigned char>( q.front() ) );
+        const bool             viaOwner = !viaSelf && !q.empty() && strkern::isAsciiUpper( q.front() );
         std::ranges::copy_if( it->second, std::back_inserter( out ), [ & ]( NodeId c )
         {
             const NodeId owner = m_classes.ownerOf( c );

@@ -28,6 +28,7 @@
 #include "serialize.h"     // escapeXml / jsonStr / symTag / cleanSig / truncateUtf8WithEllipsis
 #include "defsigswitch.h"  // S6 SIG-ON-DEFS: kDefSigMaxBytes
 #include "infra/tablelookup.h"  // findSortedByField — the alias-target side table is ascending by id
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdint>
@@ -353,7 +354,7 @@ inline AliasTargetText aliasTargetText( const IngestResult& ing, const Symbol& s
         {
             continue;
         }
-        const bool ident = ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '$' || c == ':' || c == '.';
+        const bool ident = strkern::isAsciiAlnum( c ) || c == '_' || c == '$' || c == ':' || c == '.';
         if( !ident )
         {
             plain = false;
@@ -366,7 +367,7 @@ inline AliasTargetText aliasTargetText( const IngestResult& ing, const Symbol& s
     // list namesakes and its rows tell them apart
     const std::size_t cut  = name.find_last_of( ":." );
     const std::string leaf = cut == std::string::npos ? name : name.substr( cut + 1 );
-    if( plain && depth == 0 && !leaf.empty() && !( leaf[0] >= '0' && leaf[0] <= '9' ) )
+    if( plain && depth == 0 && !leaf.empty() && !strkern::isAsciiDigit( leaf[0] ) )
     {
         std::string spell = leaf;
         if( cut != std::string::npos && cut > 0 )

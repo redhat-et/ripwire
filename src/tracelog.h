@@ -11,8 +11,8 @@
 
 #include "infra/namesplit.h"   // trimTrailing — the ONE right-trim to a byte set
 #include "tracein.h"           // tracein::trim — the trace readers' whitespace trim
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -41,16 +41,16 @@ inline bool isLevelWord( std::string_view w ) noexcept
 
 inline bool isTimestampToken( std::string_view w ) noexcept
 {
-    if( w.empty() || !std::isdigit( static_cast<unsigned char>( w.front() ) ) ) { return false; }
-    return std::ranges::all_of( w, []( char c ) { return std::isdigit( static_cast<unsigned char>( c ) ) || c == ':' || c == '.' || c == ',' || c == '-'
+    if( w.empty() || !strkern::isAsciiDigit( w.front() ) ) { return false; }
+    return std::ranges::all_of( w, []( char c ) { return strkern::isAsciiDigit( c ) || c == ':' || c == '.' || c == ',' || c == '-'
                                                          || c == '/' || c == 'T' || c == 'Z' || c == '+'; } );
 }
 
 // a dotted/underscored identifier (a logger name or an exception type): letters, digits, '_', '.', no spaces
 inline bool isNameToken( std::string_view w ) noexcept
 {
-    if( w.empty() || !( std::isalpha( static_cast<unsigned char>( w.front() ) ) || w.front() == '_' ) ) { return false; }
-    return std::ranges::all_of( w, []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' || c == '.'; } );
+    if( w.empty() || !( strkern::isAsciiAlpha( w.front() ) || w.front() == '_' ) ) { return false; }
+    return std::ranges::all_of( w, []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_' || c == '.'; } );
 }
 
 // `ValueError`, `django.core.exceptions.ImproperlyConfigured`, `Error`: CamelCase last segment (one lower-case letter at least)
@@ -59,15 +59,15 @@ inline bool isExceptionTypeToken( std::string_view w ) noexcept
     if( !isNameToken( w ) ) { return false; }
     const std::size_t dot = w.rfind( '.' );
     const std::string_view last = dot == std::string_view::npos ? w : w.substr( dot + 1 );
-    return !last.empty() && std::isupper( static_cast<unsigned char>( last.front() ) )
-        && std::ranges::any_of( last, []( char c ) { return std::islower( static_cast<unsigned char>( c ) ) != 0; } );
+    return !last.empty() && strkern::isAsciiUpper( last.front() )
+        && std::ranges::any_of( last, []( char c ) { return strkern::isAsciiLower( c ); } );
 }
 
 // klog's header `I1204 17:00:00.123456   12345 `: a severity letter, four digits, then the time and pid tokens
 inline bool isKlogSeverityToken( std::string_view w ) noexcept
 {
     return w.size() == 5 && ( w[0] == 'I' || w[0] == 'W' || w[0] == 'E' || w[0] == 'F' )
-        && std::ranges::all_of( w.substr( 1 ), []( char c ) { return std::isdigit( static_cast<unsigned char>( c ) ) != 0; } );
+        && std::ranges::all_of( w.substr( 1 ), []( char c ) { return strkern::isAsciiDigit( c ); } );
 }
 
 // The message a log line carries, its prefix (timestamps, [bracket] groups, level, logger name, pid, `ExcType: `) removed.
@@ -149,7 +149,7 @@ inline std::string_view stripLogPrefix( std::string_view line ) noexcept
             continue;
         }
         // a pid / thread number token
-        if( !rest.empty() && std::ranges::all_of( word, []( char c ) { return std::isdigit( static_cast<unsigned char>( c ) ) != 0; } ) )
+        if( !rest.empty() && std::ranges::all_of( word, []( char c ) { return strkern::isAsciiDigit( c ); } ) )
         {
             s = rest;
             continue;
@@ -174,13 +174,13 @@ inline std::vector<char> holeMask( std::string_view m )
     for( std::ptrdiff_t i = 0; i < n; ++i )
     {
         const char q = m[ std::size_t( i ) ];
-        if( ( q != '\'' && q != '"' && q != '`' ) || ( i > 0 && std::isalnum( static_cast<unsigned char>( m[ std::size_t( i - 1 ) ] ) ) ) ) { continue; }
+        if( ( q != '\'' && q != '"' && q != '`' ) || ( i > 0 && strkern::isAsciiAlnum( m[ std::size_t( i - 1 ) ] ) ) ) { continue; }
         bool& exhausted = noClose[ q == '\'' ? 0 : q == '"' ? 1 : 2 ];
         if( exhausted ) { continue; }
         exhausted = true;
         for( std::ptrdiff_t j = i + 1; j < n; ++j )
         {
-            if( m[ std::size_t( j ) ] == q && ( j + 1 == n || !std::isalnum( static_cast<unsigned char>( m[ std::size_t( j + 1 ) ] ) ) ) )
+            if( m[ std::size_t( j ) ] == q && ( j + 1 == n || !strkern::isAsciiAlnum( m[ std::size_t( j + 1 ) ] ) ) )
             {
                 for( std::ptrdiff_t k = i + 1; k < j; ++k ) { hole[ std::size_t( k ) ] = 1; }
                 i = j;
@@ -206,7 +206,7 @@ inline std::vector<char> holeMask( std::string_view m )
         while( a < b && kLead.find( m[ std::size_t( a ) ] ) != std::string_view::npos )      { ++a; }
         while( b > a && kTrail.find( m[ std::size_t( b - 1 ) ] ) != std::string_view::npos ) { --b; }
         const std::string_view core = m.substr( std::size_t( a ), std::size_t( b - a ) );
-        const bool valueShaped = std::ranges::any_of( core, []( char c ) { return std::isdigit( static_cast<unsigned char>( c ) ) || c == '/' || c == '\\'
+        const bool valueShaped = std::ranges::any_of( core, []( char c ) { return strkern::isAsciiDigit( c ) || c == '/' || c == '\\'
                                                                                    || c == '=' || c == '@'; } );
         if( valueShaped )
         {
@@ -236,7 +236,7 @@ inline std::vector<std::string> messageFragments( std::string_view m )
         std::size_t j = i;
         while( j < m.size() && !hole[j] ) { ++j; }
         const std::string_view f = trimFragment( m.substr( i, j - i ) );
-        const auto letters = std::ranges::count_if( f, []( char c ) { return std::isalpha( static_cast<unsigned char>( c ) ) != 0; } );
+        const auto letters = std::ranges::count_if( f, []( char c ) { return strkern::isAsciiAlpha( c ); } );
         if( std::ssize( f ) >= kMinFragmentBytes && letters >= kMinFragmentLetters )
         {
             out.emplace_back( f );
@@ -253,7 +253,7 @@ inline std::string fragmentWithoutEdgeWord( std::string_view f, bool dropLast )
     const std::size_t cut = dropLast ? f.find_last_of( ' ' ) : f.find_first_of( ' ' );
     if( cut == std::string_view::npos ) { return {}; }
     const std::string_view rest = trimFragment( dropLast ? f.substr( 0, cut ) : f.substr( cut + 1 ) );
-    const auto letters = std::ranges::count_if( rest, []( char c ) { return std::isalpha( static_cast<unsigned char>( c ) ) != 0; } );
+    const auto letters = std::ranges::count_if( rest, []( char c ) { return strkern::isAsciiAlpha( c ); } );
     return std::ssize( rest ) >= kMinFragmentBytes && letters >= kMinFragmentLetters ? std::string( rest ) : std::string();
 }
 
@@ -374,7 +374,7 @@ inline std::vector<std::string> templatePieces( std::string_view lit )
                 k = close + 1;
             }
             while( k < n && std::string_view( "-+ #0" ).find( lit[k] ) != std::string_view::npos ) { ++k; }
-            while( k < n && ( std::isdigit( static_cast<unsigned char>( lit[k] ) ) || lit[k] == '*' || lit[k] == '.' ) ) { ++k; }
+            while( k < n && ( strkern::isAsciiDigit( lit[k] ) || lit[k] == '*' || lit[k] == '.' ) ) { ++k; }
             while( k < n && std::string_view( "hlLqjzt" ).find( lit[k] ) != std::string_view::npos ) { ++k; }
             if( k < n && std::string_view( "sdirfFgGeExXocuvqpTwbaA" ).find( lit[k] ) != std::string_view::npos )
             {
