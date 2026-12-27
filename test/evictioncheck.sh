@@ -51,9 +51,12 @@
 #       gives up its oldest variants, not its blob.
 #  (n2) RIPWIRE_CACHE_MAX_BLOBS counts this run's own blob (keepPath) within the limit: a NEWER other blob goes at limit 1.
 #   (v) #1105: a killed run's materialized tree (ripwire-<tag>-<pid> directory) is reclaimed by the sweep
-#       when ancient and its pid is gone (v1); a fresh tree (v2), an ancient tree whose pid is alive (v3,
-#       POSIX pid probe), an ancient symlink with that name (v4), forged names (v5), a regular file with
-#       that name (v6), and a tree just under the age bound (v7) all survive; just over the bound goes (v7).
+#       when it is at least a day old AND its <tree>.owner record names this boot and PID namespace AND no
+#       process holds its pid. A real SIGKILLed run leaves such a tree and record (v0a) and loses both (v0b);
+#       a run that ends normally leaves neither (v12). Seeded: dead owner reclaimed (v1); a fresh tree (v2),
+#       a live pid (v3), a symlink (v4), forged names (v5), a regular file (v6) and a 23 h tree (v7) survive,
+#       25 h goes (v7); no record (v8), another scope's or an empty record (v9) and a pid not ours to signal
+#       (v11, needs a non-root uid) survive; pid 2147483647 is a pid and 2147483648 is not (v10).
 #   (t) CACHE-KEY: least-recently-USED, per root. (t1) a run the snapshot serves refreshes the snapshot's mtime, not
 #       the blob's (the blob's is the stat gate's racy-rule reference); (t2) the sweep dates a root's parse blob by its
 #       group's newest member, so a root served today outlives a root merely written more recently.
@@ -912,13 +915,69 @@ else
 fi
 
 
-# ── (v) #1105 — A KILLED RUN'S MATERIALIZED TREE IS RECLAIMED, NOT LEAKED FOREVER ────────────────────
+# ── (v) #1105 — A KILLED RUN'S MATERIALIZED TREE IS RECLAIMED ONCE ITS OWNER IS GONE ────────────────────
 # commitTreeTmpRoot puts the extracted tree at cacheDirLadder()/ripwire-<tag>-<pid> and TmpTreeGuard's
 # destructor removes it; a signal-killed run never runs the destructor, and listCacheFamily matches only
 # ".bin"/".cache" names, so the sweep never even listed the directory. sweepStaleTmpTrees now joins the
-# once-per-process sweep: age >= 1 day AND (POSIX) pid gone. Own isolated TMPDIR, like the locks section.
+# once-per-process sweep: age >= 1 day AND the owner record beside the tree is this run's scope AND its pid
+# is gone. Every arm that must SURVIVE carries a record that would let it go, so only the guard it names
+# keeps it. Own isolated TMPDIR, like the locks section.
 TMPV="$( mktemp -d )"; trap 'rm -rf "$TMP" "$TMP2" "$TMPV"' EXIT
 CBV2="$TMPV/cachebase"; CDV2="$CBV2/ripwire"; mkdir -p "$CDV2"
+
+# A git repo with an uncommitted change: --quality-delta then materializes HEAD under the cache dir.
+GV="$TMPV/grepo"; mkdir -p "$GV"
+printf 'int one( int a )\n{\n    return a + 1;\n}\n' > "$GV/a.cpp"
+( cd "$GV" && git init -q . && git add -A && git -c user.email=g@g -c user.name=g -c commit.gpgsign=false commit -qm init ) >/dev/null 2>&1
+printf 'int two( int a )\n{\n    return a + 2;\n}\n' >> "$GV/a.cpp"
+
+# A `tar` in front of the real one: after the extraction it copies the owner record it finds beside the
+# tree, notes the tree's path, and with KILLIT=1 SIGKILLs the ripwire that owns it (the pid in the name).
+REALTAR="$( command -v tar )"; mkdir -p "$TMPV/shim"
+cat > "$TMPV/shim/tar" <<SHIM
+#!/usr/bin/env bash
+"$REALTAR" "\$@"; rc=\$?
+tree=""; prev=""
+for a in "\$@"; do [ "\$prev" = "-C" ] && tree="\$a"; prev="\$a"; done
+case "\$tree" in
+    */cachebase/ripwire/ripwire-*)
+        printf '%s' "\$tree" > "$TMPV/tree.path"
+        [ -f "\$tree.owner" ] && cp "\$tree.owner" "$TMPV/owner.copy"
+        [ "\${KILLIT:-0}" = 1 ] && kill -9 "\${tree##*-}" ;;
+esac
+exit \$rc
+SHIM
+chmod +x "$TMPV/shim/tar"
+vrun(){ env -u XDG_CACHE_HOME TMPDIR="$CBV2" PATH="$TMPV/shim:$PATH" "$BIN" "$@" >"$TMPV/run.xml" 2>"$TMPV/run.err"; }
+# The sweep runs from a cache WRITE, so each sweeping run starts cold: a warm run writes nothing, sweeps
+# nothing, and would let every "survives" arm pass without being tested. (v1) is that run's own proof.
+vsweep(){ find "$CDV2" -maxdepth 2 -type f -name 'ripwire-*.bin' -delete; vrun "$REPO"; }
+
+KILLIT=1 vrun "$GV" --quality-delta; krc=$?
+KTREE="$( cat "$TMPV/tree.path" 2>/dev/null )"
+SCOPE="$( cat "$TMPV/owner.copy" 2>/dev/null )"
+if [ "$krc" -eq 137 ] && [ -n "$KTREE" ] && [ -d "$KTREE" ] && [ -s "$KTREE.owner" ] && [ -n "$SCOPE" ]; then
+    ok "(v0a) a run SIGKILLed while its tree exists leaves the tree and its owner record"
+    touch -t 202001010000 "$KTREE"
+    vsweep
+    [ ! -e "$KTREE" ] && [ ! -e "$KTREE.owner" ] && ok "(v0b) the next sweep reclaims the killed run's tree and its record" \
+                       || no "(v0b) the killed run's aged tree or record survived the sweep"
+else
+    no "(v0a) no killed run with tree + owner record (rc=$krc tree='${KTREE:-none}' scope='${SCOPE:-none}')"
+fi
+
+# (v12) the ordinary end of a run removes the tree AND the record it had while extracting.
+rm -f "$TMPV/tree.path" "$TMPV/owner.copy"
+vrun "$GV" --quality-delta
+NTREE="$( cat "$TMPV/tree.path" 2>/dev/null )"
+if [ -n "$NTREE" ] && [ -s "$TMPV/owner.copy" ] && [ ! -e "$NTREE" ] && [ ! -e "$NTREE.owner" ]; then
+    ok "(v12) a run that ends normally leaves neither its tree nor its record"
+else
+    no "(v12) normal run: tree='${NTREE:-none}' left=$( ls -d "$CDV2"/ripwire-* 2>/dev/null | grep -c -v '\.bin$' ) record-seen=$( [ -s "$TMPV/owner.copy" ] && echo yes || echo no )"
+fi
+
+# Seeded arms use the scope string the binary itself wrote above (no second spelling of its format here).
+[ -n "$SCOPE" ] || SCOPE="no-scope-captured"
 # a certainly-dead pid: a child we spawn, kill and reap (retry if the pid is somehow already reused).
 deadpid(){
     local p
@@ -930,31 +989,41 @@ deadpid(){
 }
 DEAD1="$( deadpid )"; DEAD2="$( deadpid )"; DEAD3="$( deadpid )"; DEAD4="$( deadpid )"; DEAD5="$( deadpid )"
 sleep 120 & LIVE=$!
-seedtree(){ mkdir -p "$1/sub"; printf 'extracted' > "$1/sub/f.cpp"; touch -t 202001010000 "$1"; }
-seedtree "$CDV2/ripwire-qdpair-target-$DEAD1"                       # (v1) ancient, dead pid: reclaimed
+baretree(){ mkdir -p "$1/sub"; printf 'extracted' > "$1/sub/f.cpp"; touch -t 202001010000 "$1"; }
+seedtree(){ baretree "$1"; printf '%s' "$SCOPE" > "$1.owner"; }
+seedtree "$CDV2/ripwire-qdpair-target-$DEAD1"                       # (v1) ancient, dead owner: reclaimed
 seedtree "$CDV2/ripwire-qhead-$DEAD2"; touch "$CDV2/ripwire-qhead-$DEAD2"   # (v2) fresh: kept
-seedtree "$CDV2/ripwire-qref-$LIVE"                                 # (v3) ancient, live pid: kept (POSIX)
+seedtree "$CDV2/ripwire-qref-$LIVE"                                 # (v3) ancient, live pid: kept
 mkdir -p "$TMPV/outside"; printf 'not yours' > "$TMPV/outside/keep.cpp"; touch -t 202001010000 "$TMPV/outside"
 ln -s "$TMPV/outside" "$CDV2/ripwire-qhead-$DEAD3"                  # (v4) ancient symlink: link and target kept
 python3 -c 'import os,sys,time; os.utime(sys.argv[1],(time.time()-90000,)*2,follow_symlinks=False)' "$CDV2/ripwire-qhead-$DEAD3"
+printf '%s' "$SCOPE" > "$CDV2/ripwire-qhead-$DEAD3.owner"
 for forged in "ripwire-qhead-abc" "ripwire-qhead-0" "ripwire-qhead-0123" "ripwire-qhead-99999999999" \
               "ripwire-QHEAD-$DEAD4" "ripwire--$DEAD4" "ripwire-qhead-" "ripwire-qhead-$DEAD4.tmp"; do
     seedtree "$CDV2/$forged"                                        # (v5) forged names: all kept
 done
 printf 'a file, not a tree' > "$CDV2/ripwire-dmm-$DEAD5"; touch -t 202001010000 "$CDV2/ripwire-dmm-$DEAD5"  # (v6) regular file: kept
+printf '%s' "$SCOPE" > "$CDV2/ripwire-dmm-$DEAD5.owner"
 seedtree "$CDV2/ripwire-qms-$DEAD5"
 python3 -c 'import os,sys,time; t=time.time()-25*3600; os.utime(sys.argv[1],(t,t))' "$CDV2/ripwire-qms-$DEAD5"  # (v7) 25 h: over the bound
 DEAD6="$( deadpid )"
 seedtree "$CDV2/ripwire-slicediff-$DEAD6"
 python3 -c 'import os,sys,time; t=time.time()-23*3600; os.utime(sys.argv[1],(t,t))' "$CDV2/ripwire-slicediff-$DEAD6"  # (v7) 23 h: under it
+DEAD7="$( deadpid )"
+baretree "$CDV2/ripwire-qhead-$DEAD7"                               # (v8) no record: kept
+baretree "$CDV2/ripwire-qref-$DEAD7"; printf 'x%s' "$SCOPE" > "$CDV2/ripwire-qref-$DEAD7.owner"   # (v9) another scope: kept
+baretree "$CDV2/ripwire-qms-$DEAD7"; : > "$CDV2/ripwire-qms-$DEAD7.owner"                         # (v9) empty record: kept
+seedtree "$CDV2/ripwire-qref-2147483647"                            # (v10) INT_MAX is a pid, and nothing holds it
+seedtree "$CDV2/ripwire-qhead-2147483648"                           # (v10) one past it is not a pid
+seedtree "$CDV2/ripwire-qdpair-base-1"                              # (v11) pid 1: not ours to signal
 
-env -u XDG_CACHE_HOME TMPDIR="$CBV2" "$BIN" "$REPO" >"$TMPV/run.xml" 2>"$TMPV/run.err"
+vsweep
 rcv=$?
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 if [ "$rcv" -eq 0 ]; then ok "(v) run against the seeded tmp-tree dir exits 0"; else { no "(v) run exited $rcv"; cat "$TMPV/run.err"; }; fi
-[ ! -e "$CDV2/ripwire-qdpair-target-$DEAD1" ] && ok "(v1) an ancient dead-pid tree is reclaimed by the sweep (#1105)" \
-                       || no "(v1) ancient dead-pid tree survived — sweepStaleTmpTrees did not reclaim it"
-[ -e "$CDV2/ripwire-qhead-$DEAD2/sub/f.cpp" ] && ok "(v2) a fresh dead-pid tree survives (age bound)" \
+if [ ! -e "$CDV2/ripwire-qdpair-target-$DEAD1" ] && [ ! -e "$CDV2/ripwire-qdpair-target-$DEAD1.owner" ]; then ok "(v1) an ancient tree of a dead owner is reclaimed, record included (#1105)"
+else no "(v1) ancient dead-owner tree or its record survived — sweepStaleTmpTrees did not reclaim it"; fi
+[ -e "$CDV2/ripwire-qhead-$DEAD2/sub/f.cpp" ] && ok "(v2) a fresh dead-owner tree survives (age bound)" \
                        || no "(v2) a fresh tree was removed — the age bound is not binding"
 [ -e "$CDV2/ripwire-qref-$LIVE/sub/f.cpp" ] && ok "(v3) an ancient tree whose pid is alive survives (pid probe)" \
                        || no "(v3) a live peer's tree was removed — the pid probe is not binding"
@@ -971,5 +1040,17 @@ done
                        || no "(v6) a regular file with a tree name was removed"
 if [ ! -e "$CDV2/ripwire-qms-$DEAD5" ] && [ -e "$CDV2/ripwire-slicediff-$DEAD6/sub/f.cpp" ]; then ok "(v7) the age bound is a day: 25 h reclaimed, 23 h kept"
 else no "(v7) age-bound boundary wrong: 25 h tree $( [ -e "$CDV2/ripwire-qms-$DEAD5" ] && echo kept || echo gone ), 23 h tree $( [ -e "$CDV2/ripwire-slicediff-$DEAD6" ] && echo kept || echo gone )"; fi
+[ -e "$CDV2/ripwire-qhead-$DEAD7/sub/f.cpp" ] && ok "(v8) an ancient dead-pid tree with no owner record survives (ownership unknown)" \
+                       || no "(v8) a tree with no owner record was removed — an unknown owner must be kept"
+if [ -e "$CDV2/ripwire-qref-$DEAD7/sub/f.cpp" ] && [ -e "$CDV2/ripwire-qms-$DEAD7/sub/f.cpp" ]; then ok "(v9) another scope's record, or an empty one, keeps the tree (PID namespace / host)"
+else no "(v9) a tree owned outside this scope was removed: foreign $( [ -e "$CDV2/ripwire-qref-$DEAD7" ] && echo kept || echo gone ), empty $( [ -e "$CDV2/ripwire-qms-$DEAD7" ] && echo kept || echo gone )"; fi
+if [ ! -e "$CDV2/ripwire-qref-2147483647" ] && [ -e "$CDV2/ripwire-qhead-2147483648/sub/f.cpp" ]; then ok "(v10) pid bound is INT_MAX: 2147483647 reclaimed, 2147483648 refused"
+else no "(v10) pid bound wrong: 2147483647 $( [ -e "$CDV2/ripwire-qref-2147483647" ] && echo kept || echo gone ), 2147483648 $( [ -e "$CDV2/ripwire-qhead-2147483648" ] && echo kept || echo gone )"; fi
+if [ "$( id -u )" -eq 0 ]; then
+    echo "  SKIP  (v11) running as root: kill( 1, 0 ) succeeds, so the not-ours-to-signal (EPERM) answer cannot be produced"
+else
+    [ -e "$CDV2/ripwire-qdpair-base-1/sub/f.cpp" ] && ok "(v11) a pid that is not ours to signal keeps its tree (EPERM is not gone)" \
+                       || no "(v11) the tree of a pid we may not signal was removed"
+fi
 
 [ "$fail" -eq 0 ] && echo "evictioncheck: ALL PASS" || { echo "evictioncheck: SOME CHECKS FAILED"; exit 1; }

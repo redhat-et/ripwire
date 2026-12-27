@@ -2307,6 +2307,11 @@ pid_t fork_session() { return fail( ENOSYS ); }
 pid_t spawn_self( const char* const*, const std::string&, int ) { return fail( ENOSYS ); }
 pid_t getppid() { return fail( ENOSYS ); }
 
+// process_scope / process_gone: kill() below knows only this process's own children, so a peer's pid cannot be
+// judged here. No scope, and nothing is ever reported gone: a caller keeps what another process may still use.
+std::string process_scope() { return {}; }
+bool        process_gone( std::string_view, long ) { return false; }
+
 int kill( pid_t pid, int sig )
 {
     const std::lock_guard<std::mutex> lock( childMutex() );

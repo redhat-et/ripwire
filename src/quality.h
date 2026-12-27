@@ -5423,15 +5423,75 @@ inline void sweepStaleEditLocks( const std::string& dir )
 // siblings: qhead, qdpair-*, qref, qms, dmm, editpreview, slicediff) and TmpTreeGuard's destructor removes
 // it. A signal-killed run never runs that destructor, and the blob sweep above never sees the directory:
 // listCacheFamily matches only ".bin"/".cache" names, so the tree is never even listed, let alone removed
-// (#1105: 139 MB of extracted trees from dead processes on one machine). Reclaim a tree when it is old
-// enough that no live run can still be materializing into it AND, where the platform can answer, its pid
-// is gone. The age bound mirrors the edit locks above; the pid probe is POSIX-only because os::kill on
-// Windows knows only children this process spawned (src/infra/os_win32.cpp) and would call every peer
-// dead, so there the age bound carries the safety alone. The directory's own mtime is the age signal:
-// extraction writes top-level entries, so it tracks the end of materialization, and a long ingest only
-// reads. A tree killed less than a day ago is not yet reclaimed — that bounded deferral is the price of
-// never deleting a peer's working tree. Silent hygiene like the lock sweep: no output byte changes.
+// (#1105: 139 MB of extracted trees from dead processes on one machine). Reclaim a tree when its directory
+// is at least a day old AND its owner is certainly gone.
+//
+// OWNERSHIP. A pid alone does not name a process: a cache dir on a shared volume holds pids from other PID
+// namespaces and hosts. So each materializer writes a `<tree>.owner` record, its os::process_scope(), before
+// it creates the tree, and the sweep asks os::process_gone about that scope. No record (an older release
+// wrote the tree), another scope, or a platform that cannot say (Windows): the tree is kept, however old.
+// The cost: after a reboot or a container restart the earlier trees are another scope's, and stay.
+//
+// NOT CLOSED: the owner check and remove_all are separate steps. A run in the same scope that reuses the
+// pid AND materializes the same tag between them can lose files; re-reading the mtime after the check only
+// narrows that. Closing it needs a lock that materializers hold while they use the tree.
+//
+// The age is the directory's own mtime (extraction writes its top-level entries, a later ingest only reads),
+// not the time since its process ended. Silent hygiene like the lock sweep: no output byte changes.
 constexpr double kMaxTmpTreeAgeDays = 1.0;
+
+inline std::string tmpTreeOwnerPath( const std::string& tree )
+{
+    return tree + ".owner";
+}
+
+// The one way a materializer gets its temp root: record the owner, then replace whatever is at `tree` (a
+// leftover of a crashed run) with an empty directory. The record goes first, so a tree never exists beside
+// an earlier owner's record. A record that cannot be written leaves the tree unowned, and unowned is kept.
+inline bool makeFreshTmpTree( const std::string& tree )
+{
+    namespace fs = std::filesystem;
+    const std::string record = tmpTreeOwnerPath( tree );
+    const std::string scope  = os::process_scope();
+    os::unlink( record.c_str() );
+    if( !scope.empty() && !( std::ofstream( record, std::ios::binary ) << scope << std::flush ) )
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "quality: the temp tree's owner record was not written - the sweep keeps that tree" );
+    }
+    std::error_code ec;
+    fs::remove_all( fs::path( tree ), ec );
+    return fs::create_directories( fs::path( tree ), ec ) || !ec;
+}
+
+// Remove a tree this run made, then its record. A tree that would not go keeps its record, so a later
+// sweep can still tell whose it was.
+inline void removeTmpTree( const std::string& tree )
+{
+    std::error_code ec;
+    std::filesystem::remove_all( std::filesystem::path( tree ), ec );
+    if( !ec )
+    {
+        os::unlink( tmpTreeOwnerPath( tree ).c_str() );
+    }
+}
+
+// Is the process that made `tree` certainly gone? A record that is missing or unreadable reads as no.
+inline bool tmpTreeOwnerGone( const std::string& tree, long pid )
+{
+    std::ifstream in( tmpTreeOwnerPath( tree ), std::ios::binary );
+    std::string   scope;
+    std::getline( in, scope );
+    return os::process_gone( scope, pid );
+}
+
+// A directory whose mtime is at least kMaxTmpTreeAgeDays old; an unreadable mtime is not old.
+inline bool tmpTreeAgedOut( const std::filesystem::path& tree )
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto      mt = fs::last_write_time( tree, ec );
+    return !ec && std::chrono::duration<double>( fs::file_time_type::clock::now() - mt ).count() / 86400.0 >= kMaxTmpTreeAgeDays;
+}
 
 // ripwire-<tag>-<pid> and nothing else: tag is [a-z0-9-]+ starting with a letter (every materialize tag
 // is), pid is the final all-digit field exactly as std::to_string( os::getpid() ) spells it — no sign, no
@@ -5467,7 +5527,7 @@ inline bool tmpTreePidOf( const std::string& name, long& pidOut )
     long pid = 0;
     for( std::size_t i = dash + 1; i < name.size(); ++i )
     {
-        if( name[i] < '0' || name[i] > '9' || pid > ( 2147483647L - 9 ) / 10 )
+        if( name[i] < '0' || name[i] > '9' || pid > ( 2147483647L - ( name[i] - '0' ) ) / 10 )
         {
             return false;
         }
@@ -5481,7 +5541,6 @@ inline void sweepStaleTmpTrees( const std::string& dir )
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const auto      now = fs::file_time_type::clock::now();
     for( fs::directory_iterator it( fs::path( dir ), ec ), end; !ec && it != end; it.increment( ec ) )
     {
         long pid = 0;
@@ -5495,19 +5554,13 @@ inline void sweepStaleTmpTrees( const std::string& dir )
         {
             continue;
         }
-        const auto mt = fs::last_write_time( it->path(), sec );
-        if( sec || std::chrono::duration<double>( now - mt ).count() / 86400.0 < kMaxTmpTreeAgeDays )
+        const std::string tree = it->path().string();
+        // The age is read again after the owner check: a run that reused the pid and re-made the tree in between
+        // left a fresh directory. It narrows the race described above; it does not close it.
+        if( tmpTreeAgedOut( it->path() ) && tmpTreeOwnerGone( tree, pid ) && tmpTreeAgedOut( it->path() ) )
         {
-            continue;
+            removeTmpTree( tree );   // best-effort; a racing sweeper's already-gone tree is benign
         }
-#if !defined( _WIN32 )
-        if( os::kill( static_cast<pid_t>( pid ), 0 ) == 0 || errno != ESRCH )
-        {
-            continue;   // alive, not ours to signal (EPERM), or unanswerable: a peer may still read its tree
-        }
-#endif
-        std::error_code de;
-        fs::remove_all( it->path(), de );   // best-effort; a racing sweeper's already-gone tree is benign
     }
 }
 
@@ -6482,7 +6535,7 @@ inline int probeSnapshotBlob( const std::string& path, const std::string& sha, S
 struct TmpTreeGuard
 {
     std::string p;
-    ~TmpTreeGuard() { if( !p.empty() ) { std::error_code e; std::filesystem::remove_all( std::filesystem::path( p ), e ); } }
+    ~TmpTreeGuard() { if( !p.empty() ) { removeTmpTree( p ); } }
 };
 
 // Materialize `committish`'s committed tree into a fresh pid-suffixed temp dir under the hardened cache
@@ -6656,9 +6709,7 @@ inline ArchivePipeStatus archivePipeInto( const std::string& archiveCmd, const s
 // the HEAD prefetch (HeadTreePrefetch) only drops a failed attempt so the inline call can fail, and say so, as before.
 inline CommitExtractResult archiveCommitInto( const std::string& root, const std::string& rev, const std::string& tmpRoot, bool pruneCrawlSkipDirs )
 {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const auto      freshDir = [ &tmpRoot, &ec ] { fs::remove_all( fs::path( tmpRoot ), ec ); return fs::create_directories( fs::path( tmpRoot ), ec ) || !ec; };
+    const auto freshDir = [ &tmpRoot ] { return makeFreshTmpTree( tmpRoot ); };
     if( !freshDir() )
     {
         return {};
@@ -6683,8 +6734,7 @@ inline CommitExtractResult archiveCommitInto( const std::string& root, const std
                                                         : CommitExtract::Extracted;
     if( outcome != CommitExtract::Extracted )
     {
-        std::error_code e;
-        fs::remove_all( fs::path( tmpRoot ), e );
+        removeTmpTree( tmpRoot );
     }
     return { outcome, status };
 }
@@ -6832,8 +6882,7 @@ inline void dropParkedTree( Slot& s )
 {
     if( !s.tmpRoot.empty() )
     {
-        std::error_code e;
-        std::filesystem::remove_all( std::filesystem::path( s.tmpRoot ), e );
+        removeTmpTree( s.tmpRoot );
     }
     s.rev.clear();
     s.tmpRoot.clear();
@@ -7652,8 +7701,7 @@ inline std::string materializeCommitSubset( const std::string& root, const std::
     namespace fs = std::filesystem;
     std::error_code   ec;
     const std::string tmpRoot = cacheDirLadder() + "/ripwire-" + tag + "-" + std::to_string( os::getpid() );
-    fs::remove_all( fs::path( tmpRoot ), ec );
-    if( !fs::create_directories( fs::path( tmpRoot ), ec ) && ec )
+    if( !makeFreshTmpTree( tmpRoot ) )
     {
         DISCLOSE( Diagnostics::answerRefused, "the range form refuses with the sha named; nothing is scored", "quality: cannot create the changed-files temp dir" );
         return {};

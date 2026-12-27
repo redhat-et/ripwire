@@ -1817,6 +1817,7 @@ Discloses: **none**
 | `kMaxCacheBlobCount` | `4096` | BOUNDARY | bound every future hygiene scan |
 | `kMaxEditLockAgeDays` | `1.0` | BOUNDARY | — |
 | `kMaxFilesPerCommit` | `30` | — | — |
+| `kMaxTmpTreeAgeDays` | `1.0` | — | — |
 | `kRenameMaxChain` | `8` | INDEXING | a→b→c… chain depth followed from one current path (disclosed) |
 | `kRenameMaxPairs` | `4000` | INDEXING | hard cap on recorded pairs (disclosed when hit) |
 | `kShrinkJudgedMaxMembers` | `4` | — | up to 6 LCS pairs per side; a larger group is judged as before |

@@ -1049,6 +1049,44 @@ inline std::uint64_t mem_available()  { return 0; }
 inline int           mem_pressure()   { return 0; }
 #endif
 
+// ── process identity ───────────────────────────────────────────────────────────────────────────────────────
+// process_scope: names the set of processes a pid from this run belongs to — this boot and, on Linux, this PID
+//   namespace — so a pid written to shared storage can be told apart from the same number elsewhere. "" when this
+//   platform or this run cannot say (no /proc, no boot id).
+// process_gone: true only when `ownerScope` is this process's own scope AND no process holds `pid` in it. Alive, not
+//   ours to signal (EPERM), another or unknown scope, a pid outside 1..INT_MAX: all false.
+#if defined( __linux__ )
+inline std::string process_scope()
+{
+    char              boot[ 64 ];
+    char              pidNamespace[ 64 ];
+    const std::size_t bootBytes = procfs::read_small( "/proc/sys/kernel/random/boot_id", boot, sizeof( boot ) );
+    const ssize_t     nsBytes   = ::readlink( "/proc/self/ns/pid", pidNamespace, sizeof( pidNamespace ) );
+    if( bootBytes < 2 || nsBytes <= 0 || nsBytes >= static_cast<ssize_t>( sizeof( pidNamespace ) ) )
+    {
+        return {};
+    }
+    return std::string( boot, bootBytes - 1 ) + ' ' + std::string( pidNamespace, static_cast<std::size_t>( nsBytes ) );   // boot_id ends in '\n'
+}
+#elif defined( __APPLE__ )
+inline std::string process_scope()
+{
+    char        boot[ 64 ];
+    std::size_t length = sizeof( boot );
+    return ::sysctlbyname( "kern.bootsessionuuid", boot, &length, nullptr, 0 ) == 0 && length > 1 ? std::string( boot, length - 1 ) : std::string();
+}
+#else
+inline std::string process_scope() { return {}; }
+#endif
+inline bool process_gone( std::string_view ownerScope, long pid )
+{
+    if( pid <= 0 || pid > INT_MAX || ownerScope.empty() || ownerScope != process_scope() )
+    {
+        return false;
+    }
+    return ::kill( static_cast<pid_t>( pid ), 0 ) != 0 && errno == ESRCH;
+}
+
 }   // namespace rw::os
 
 #else   // _WIN32 ── DECLARATIONS ONLY: every body below lives out of line in src/infra/os_win32.cpp ──────────────────
@@ -1415,6 +1453,8 @@ inline constexpr long kPipeNothingYet = -2;
 long       pipeReadSome( std::FILE* stream, char* buf, std::size_t size, int timeoutMs );   // the POSIX half's comment
 pid_t      spawn_sh( const std::string& command, const int pipeFds[ 2 ] );
 pid_t      fork_session();   // no fork on Windows: -1 with ENOSYS (the POSIX half's comment)
+std::string process_scope();   // always "" on Windows: no pid scope is established here (the POSIX half's comment)
+bool        process_gone( std::string_view ownerScope, long pid );   // always false on Windows: kill() knows only own children
 pid_t      spawn_self( const char* const argv[], const std::string& extraEnv, int stderrFd );   // no posix_spawn: -1 with ENOSYS, the caller runs in-process
 pid_t      getppid();        // -1 with ENOSYS: nothing here is ever a spawn_self child
 

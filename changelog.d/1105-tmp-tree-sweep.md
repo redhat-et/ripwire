@@ -1,11 +1,16 @@
-### Fixed — a killed run's extracted tree is reclaimed from the cache dir instead of leaking forever (thanks @k0d3r1s, #1105)
+### Fixed — the cache sweep reclaims a killed run's extracted tree once its owner is provably gone (thanks @k0d3r1s, #1105)
 
 A materialized commit tree (`ripwire-<tag>-<pid>` under the cache ladder) is removed by a destructor a
 signal-killed run never executes, and the cache sweep only ever listed `.bin`/`.cache` names, so the
-directory was never seen again — #1105 found 139 MB of them from dead processes. The once-per-process
-sweep now also reclaims such a directory when it is at least a day old and, on POSIX, its pid is gone
-(on Windows the age bound alone carries it, because the pid probe there knows only this process's own
-children). Symlinks are never followed, forged names and the running process's own tree are refused, and
-a live peer's tree survives however old its mtime is. A tree killed less than a day ago is not yet
-reclaimed; that bounded deferral is the price of never deleting a peer's working tree. No output byte
-changes. Gate: `test/evictioncheck.sh` arms (v1)–(v7).
+directory was never seen again — #1105 found 139 MB of them from dead processes. A run that materializes
+a tree now writes a `<tree>.owner` record first (this boot and, on Linux, this PID namespace), and the
+once-per-process sweep removes a tree whose directory mtime is at least a day old, whose record names the
+sweeper's own scope, and whose pid no process holds there. A tree whose directory mtime is less than a
+day old is not yet reclaimed. Symlinks are never followed, and forged names and the running process's
+own tree are refused.
+
+What it does not reclaim: a tree with no record (written by an earlier release, including the ones
+already on disk), a tree from another PID namespace, host or boot (so the trees left behind by a reboot
+or a container restart stay), and any tree on Windows or another platform than Linux and macOS. Still
+open: a run that reuses a dead run's pid and re-creates the same-named tree while the sweep is removing
+it can lose files. No output byte changes. Gate: `test/evictioncheck.sh` arms (v0a)–(v12).

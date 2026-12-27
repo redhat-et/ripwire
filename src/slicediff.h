@@ -387,7 +387,6 @@ inline RevSide sliceAtRev( const std::string& root, const std::string& sha, cons
                            const Symbol& sym, SliceFam fam, const ::TSLanguage* grammar,
                            std::string_view varName, std::size_t maxFileBytes, bool captureValueUses )
 {
-    namespace fs = std::filesystem;
     RevSide r;
     r.sha  = sha;
     r.path = rel;
@@ -402,10 +401,8 @@ inline RevSide sliceAtRev( const std::string& root, const std::string& sha, cons
     }
     r.path = pathAtRev;
 
-    std::error_code   ec;
     const std::string tmpRoot = quality::cacheDirLadder() + "/ripwire-slicediff-" + std::to_string( os::getpid() );
-    fs::remove_all( fs::path( tmpRoot ), ec );                   // a leftover from a crashed prior run
-    if( !fs::create_directories( fs::path( tmpRoot ), ec ) && ec )
+    if( !quality::makeFreshTmpTree( tmpRoot ) )   // also clears a leftover from a crashed prior run
     {
         DISCLOSE( r, RevSide::DisclosureWhy::TempRootUnavailable, "slicediff: cannot create the temp parse root" );
         return r;
