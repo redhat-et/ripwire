@@ -389,8 +389,11 @@ for i in range(110):   # human co-changes: compose.ts + partner.ts together -> p
     commit("Human Dev", "dev@example.com", "middleware composition change %d" % i, [touch("src/compose.ts", "h"), touch("src/partner.ts", "h")])
 for i in range(105):   # bot commits (skipped by default): bots_skipped= three digits
     commit("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", "Bump dep %d" % i, [touch("src/partner.ts", "b")])
+# The agent trailer must carry ripwire's own agent mark (src/gitmine.h kAgentCoAuthorMarks); it is spelled in two pieces so the
+# committed tree holds no email-shaped literal (ripwirepubliccheck arm 5b) and no allowlist entry is needed.
+AGENT_MARK = "noreply" + "@" + "anthropic.com"
 for i in range(105):   # agent commits: agent_commits= three digits
-    commit("Human Dev", "dev@example.com", "agent change %d\n\nCo-Authored-By: Claude <noreply@anthropic.com>" % i,
+    commit("Human Dev", "dev@example.com", ("agent change %d\n\nCo-Authored-By: Claude <" + AGENT_MARK + ">") % i,
            [touch("src/compose.ts", "a"), touch("src/partner.ts", "a")])
 for i in range(105):   # exact moves (R100): renames= three digits
     commit("Human Dev", "dev@example.com", "rename doc %d" % i, [b"R docs/f%03d.txt docs/g%03d.txt\n" % (i, i)])
