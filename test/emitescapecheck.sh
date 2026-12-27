@@ -214,7 +214,7 @@ LINT_ROW='rule="c-style-cast" p='
 h2_arm "--lint (<f> element text)"               "$LINT_ROW"  --lint
 # premise control: on a tree with no cast the tally still names the rule but no row carries the marker
 mkdir -p "$WORK/nocast/cpp"; printf 'int plainFn( int v ) { return v + 1; }\n' > "$WORK/nocast/cpp/a.cpp"
-"$BIN" "$WORK/nocast" --lint > "$WORK/nocast.out" 2> /dev/null
+"$BIN" "$WORK/nocast" --lint > "$WORK/nocast.out" 2> /dev/null || no "--lint exited non-zero on the no-cast tree"
 if LC_ALL=C grep -q 'c-style-cast' "$WORK/nocast.out" && ! LC_ALL=C grep -q -- "$LINT_ROW" "$WORK/nocast.out"; then
     ok "--lint premise control: a zero-row answer names c-style-cast in its tally but carries no '$LINT_ROW' row"
 else
