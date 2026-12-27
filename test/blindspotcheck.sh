@@ -44,10 +44,14 @@
 #       2026-09-11.
 #
 #   (H) audit 1227 F1/F2 — a SOLE caller in a skipped file (one over the 4 MB crawl ceiling, one with an extension no grammar
-#       reads): --safe-delete reads risk="possible-callers" (never none-found) with unindexed_sites="1", --impact carries
-#       unindexed_sites="1", and in both legend dialects a clause DEFINES unindexed_sites= wherever it rides; the control (a true
-#       zero, no text elsewhere) keeps risk="none-found" and carries neither. Red on the 972c96830 binary (none-found). No MCP
-#       twin: safe-delete is CLI-only, and the MCP callers twin is answergradecheck (A12). Premise: answers judged, FAIL on zero.
+#       reads): --safe-delete reads risk="possible-callers" (never none-found) with callers_why= holding unindexed:1 (the callers
+#       verb's own why=), --impact carries unindexed_sites="1", and in both legend dialects a clause DEFINES the attribute wherever it
+#       rides; the control (a true zero, no text elsewhere) keeps risk="none-found" and carries neither. Red on the 972c96830 binary
+#       (none-found). No MCP twin: safe-delete is CLI-only, and the MCP callers twin is answergradecheck (A12). Premise: FAIL on zero.
+#   (H2) X4 A — a call the language makes implicitly (Python `with Res()` -> Res.__enter__, which --callers floors why=zero,lang):
+#       --safe-delete reads risk="possible-callers" with callers_why="zero,lang" and --edit-check (CLI and MCP edit_check) carries
+#       callers_why="zero,lang", each defined in the legend; the neg arm (a plain method nothing calls, same file) keeps none-found and
+#       no callers_why=. Red on the f59375a57 binary (none-found, no callers_why). Premise: answers judged, FAIL on zero.
 #
 # WHAT (F)/(G) DO NOT COVER, said here rather than discovered later. They read XML COMMENTS, so they judge
 # the XML dialects only. --situ's blast-radius report is prose, not XML, and carries the same fact through
@@ -544,19 +548,20 @@ printf 'main = print (only_hs 3)\n' >"$TMP/skip/src/other.hs"
 uDefines(){ python3 -c '
 import re,sys
 d=open(sys.argv[1]).read()
-sys.exit(0 if any(re.search(r"(?<![\w:.-])unindexed_sites\s*=N",c) for c in re.findall(r"<!--(.*?)-->",d,re.S)) else 1)' "$1"; }
+sys.exit(0 if any(re.search(r"(?<![\w:.-])"+sys.argv[2]+r"\s*=[NK:]",c) for c in re.findall(r"<!--(.*?)-->",d,re.S)) else 1)' "$1" "${2:-unindexed_sites}"; }
 H_JUDGED=0
 for sym in only_big only_hs; do
-    for dialect in full compact; do
-        legend=""; [ "$dialect" = compact ] && legend="--legend=compact"
+    for dialect in default full compact; do
+        legend=""; [ "$dialect" = default ] || legend="--legend=$dialect"
         "$BIN" "$TMP/skip" --no-cache --safe-delete=$sym $legend >"$TMP/h_sd.xml" 2>/dev/null
         R="$( rootEl "$TMP/h_sd.xml" safe-delete )"
         nonempty "(H) --safe-delete=$sym [$dialect] root" "$R" || continue
         H_JUDGED=$(( H_JUDGED + 1 ))
-        if [ "$( attr "$R" risk )" = possible-callers ] && [ "$( attr "$R" unindexed_sites )" = 1 ] && uDefines "$TMP/h_sd.xml"; then
-            ok "(H) --safe-delete=$sym [$dialect]: risk=possible-callers unindexed_sites=1, defined in the legend"
+        if [ "$( attr "$R" risk )" = possible-callers ] && case ",$( attr "$R" callers_why )," in *,unindexed:1,*) true ;; *) false ;; esac \
+           && uDefines "$TMP/h_sd.xml" callers_why; then
+            ok "(H) --safe-delete=$sym [$dialect]: risk=possible-callers callers_why=$( attr "$R" callers_why ), defined in the legend"
         else
-            no "(H) --safe-delete=$sym [$dialect]: want risk=possible-callers unindexed_sites=1 + its clause: risk=$( attr "$R" risk ) unindexed_sites=$( attr "$R" unindexed_sites )"
+            no "(H) --safe-delete=$sym [$dialect]: want risk=possible-callers callers_why=..unindexed:1 + its clause: risk=$( attr "$R" risk ) callers_why=$( attr "$R" callers_why )"
         fi
         "$BIN" "$TMP/skip" --no-cache --impact=$sym $legend >"$TMP/h_im.xml" 2>/dev/null
         R="$( rootEl "$TMP/h_im.xml" impact )"
@@ -573,8 +578,8 @@ done
 R="$( rootEl "$TMP/h_c.xml" safe-delete )"
 if nonempty "(H) control --safe-delete=lonely_zz root" "$R"; then
     H_JUDGED=$(( H_JUDGED + 1 ))
-    if [ "$( attr "$R" risk )" = none-found ] && ! grep -q 'unindexed_sites' "$TMP/h_c.xml"; then
-        ok "(H) control lonely_zz (a true zero): risk=none-found, no unindexed_sites= and no clause"
+    if [ "$( attr "$R" risk )" = none-found ] && ! grep -q 'unindexed_sites\|callers_why' "$TMP/h_c.xml"; then
+        ok "(H) control lonely_zz (a true zero): risk=none-found, no unindexed_sites= / callers_why= and no clause"
     else
         no "(H) control lonely_zz: want risk=none-found and no unindexed_sites: risk=$( attr "$R" risk )"
     fi
@@ -584,7 +589,57 @@ printf '<!-- ripwire safe-delete: nothing here -->\n<safe-delete risk="possible-
 uDefines "$TMP/h_m.xml" && no "(H) mutation: the clause reader claims a definition in a legend that has none" \
                         || ok "(H) mutation: an undefined unindexed_sites= is detected"
 echo "  (H) premise: answers judged=$H_JUDGED"
-[ "$H_JUDGED" -ge 9 ] || no "(H) premise: fewer than 9 answers judged ($H_JUDGED)"
+[ "$H_JUDGED" -ge 13 ] || no "(H) premise: fewer than 13 answers judged ($H_JUDGED)"
+
+echo
+echo "=== (H2) X4 A — an implicit call (with -> __enter__) keeps --safe-delete off none-found, --edit-check says why ==="
+mkdir -p "$TMP/impl"
+printf 'from lib import Res\n\n\ndef run_with():\n    with Res() as r:\n        return r\n' >"$TMP/impl/app.py"
+printf 'class Res:\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *exc):\n        return None\n\n    def never_used_zz(self):\n        return None\n' >"$TMP/impl/lib.py"
+( cd "$TMP/impl" && git init -q . && git add -A && git -c user.email=a@b -c user.name=t commit -qm base ) >/dev/null 2>&1
+H2_JUDGED=0
+for dialect in default full compact; do
+    legend=""; [ "$dialect" = default ] || legend="--legend=$dialect"
+    "$BIN" "$TMP/impl" --no-cache --safe-delete=__enter__ $legend >"$TMP/h2_sd.xml" 2>/dev/null
+    R="$( rootEl "$TMP/h2_sd.xml" safe-delete )"
+    if nonempty "(H2) --safe-delete=__enter__ [$dialect] root" "$R"; then
+        H2_JUDGED=$(( H2_JUDGED + 1 ))
+        if [ "$( attr "$R" risk )" = possible-callers ] && [ "$( attr "$R" callers_why )" = "zero,lang" ] && uDefines "$TMP/h2_sd.xml" callers_why; then
+            ok "(H2) --safe-delete=__enter__ [$dialect]: risk=possible-callers callers_why=zero,lang, defined in the legend"
+        else
+            no "(H2) --safe-delete=__enter__ [$dialect]: want possible-callers + callers_why=zero,lang + clause: risk=$( attr "$R" risk ) callers_why=$( attr "$R" callers_why )"
+        fi
+    fi
+    "$BIN" "$TMP/impl" --no-cache --edit-check=__enter__ $legend >"$TMP/h2_ec.xml" 2>/dev/null
+    R="$( rootEl "$TMP/h2_ec.xml" edit-check )"
+    if nonempty "(H2) --edit-check=__enter__ [$dialect] root" "$R"; then
+        H2_JUDGED=$(( H2_JUDGED + 1 ))
+        if [ "$( attr "$R" callers )" = 0 ] && [ "$( attr "$R" callers_why )" = "zero,lang" ] && uDefines "$TMP/h2_ec.xml" callers_why; then
+            ok "(H2) --edit-check=__enter__ [$dialect]: callers=0 callers_why=zero,lang, defined in the legend"
+        else
+            no "(H2) --edit-check=__enter__ [$dialect]: want callers=0 callers_why=zero,lang + clause: callers=$( attr "$R" callers ) callers_why=$( attr "$R" callers_why )"
+        fi
+    fi
+done
+mcp_text edit_check "{\"path\":\"$TMP/impl\",\"symbol\":\"__enter__\"}" >"$TMP/h2_mcp.xml"
+R="$( rootEl "$TMP/h2_mcp.xml" edit-check )"
+if nonempty "(H2) MCP edit_check __enter__ root" "$R"; then
+    H2_JUDGED=$(( H2_JUDGED + 1 ))
+    [ "$( attr "$R" callers_why )" = "zero,lang" ] && ok "(H2) MCP edit_check __enter__: callers_why=zero,lang" \
+        || no "(H2) MCP edit_check __enter__: want callers_why=zero,lang: $R"
+fi
+"$BIN" "$TMP/impl" --no-cache --safe-delete=never_used_zz >"$TMP/h2_neg.xml" 2>/dev/null
+R="$( rootEl "$TMP/h2_neg.xml" safe-delete )"
+if nonempty "(H2) neg --safe-delete=never_used_zz root" "$R"; then
+    H2_JUDGED=$(( H2_JUDGED + 1 ))
+    if [ "$( attr "$R" risk )" = none-found ] && ! grep -q 'callers_why' "$TMP/h2_neg.xml"; then
+        ok "(H2) neg never_used_zz (a plain method nothing calls): risk=none-found, no callers_why="
+    else
+        no "(H2) neg never_used_zz: want none-found and no callers_why: risk=$( attr "$R" risk ) callers_why=$( attr "$R" callers_why )"
+    fi
+fi
+echo "  (H2) premise: answers judged=$H2_JUDGED"
+[ "$H2_JUDGED" -ge 8 ] || no "(H2) premise: fewer than 8 answers judged ($H2_JUDGED)"
 echo
 [ "$fail" -eq 0 ] && { echo "blindspotcheck: ALL PASS"; exit 0; }
 echo "blindspotcheck: FAILURES"; exit 1

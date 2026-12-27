@@ -1388,7 +1388,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "uses_floor", "uses_floor=1: this kind's reads and type mentions are not indexed in this run; uses= does not count them", false, {}, MapHeaderRead::No, {}, "safe-delete" },
     { "risk", "risk=unmodelled: nothing found, but the counts cannot see this kind's uses; next= lists them", false, "safe-delete", MapHeaderRead::No, "unmodelled", "safe-delete" },
     // audit 1227 F1/F2 (graphlegend.h kUnindexedSitesLegend): present-only on the safe-delete and impact roots. TEXT_PENDING.
-    { "unindexed_sites", "unindexed_sites=N: N lines in files the graph did not index name SYM (docs aside); a call there is in no count or edge, so a caller may be missing", false, {}, MapHeaderRead::No, {}, "safe-delete" },
+    { "callers_why", "callers_why=: beside callers=0, the callers verb's why= kinds for this set (unindexed:N lines in skipped files name SYM, lang an implicit call...): a caller may be missing", false, {}, MapHeaderRead::No, {}, "safe-delete" },
+    { "callers_why", "callers_why=: beside callers=0, the callers verb's why= kinds for this set (unindexed:N lines in skipped files name SYM, lang an implicit call...): a caller may be missing", false, {}, MapHeaderRead::No, {}, "edit-check" },
     { "unindexed_sites", "unindexed_sites=N: N lines in files the graph did not index name SYM (docs aside); a call there is in no count or edge, so a caller may be missing", false, {}, MapHeaderRead::No, {}, "impact" },
     // TIER-FOLLOWUP: the value whose meaning a reader cannot guess from untested-radius beside it
     { "risk", "risk=tests-only: every symbol in the transitive radius is a test definition (radius_tests=); no production caller was found in the resolved graph", false, "safe-delete", MapHeaderRead::No, "tests-only", "safe-delete" },

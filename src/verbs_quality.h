@@ -5386,7 +5386,9 @@ std::optional<int> runEditCheck( const MainDispatch& d )
                                                   // idea #11: an unchanged, unflagged contract is its verdict line under EVERY legend
                                                   // posture (L1: the legend dial never moves the payload); --limit lists the rows
                                                   EditCheckPage{ cfg.pageLimit, cfg.pageOffset, /*verdictOnly=*/true, cfg.editCheckSym },
-                                                  ecUnprovenDefs, d.notesDegraded );   // L3 follow-up (CodeRabbit 4053600616)
+                                                  ecUnprovenDefs, d.notesDegraded,   // L3 follow-up (CodeRabbit 4053600616)
+                                                  {}, rw::answergrade::zeroCallerFloorWhy( ing, d.g, resolveAllByNameQualified( ing, cfg.editCheckSym ),
+                                                                                           cfg.editCheckSym, d.root ) );   // audit 1227 X4 A: callers_why=
     if( !cfg.laneTask.empty() )
     {
         // LIKELY TO CHANGE TOO (forgiven.h): the --task's final --for order, SYM the one anchor — spliced after the contract part

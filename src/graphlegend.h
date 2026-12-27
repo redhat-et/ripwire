@@ -947,6 +947,14 @@ inline constexpr const char* kUnindexedSitesLegend =
     "cap) name SYM as a whole word, docs aside. A call there is in no count, edge or row here, so a caller may be missing; the callers "
     "verb lists the same scan as why=unindexed:N. ";
 inline const char* unindexedSitesLegend( bool on ) noexcept { return on ? kUnindexedSitesLegend : ""; }
+// audit 1227 F1 + X4 A (answergrade.h zeroCallerFloorWhy): callers_why= on --safe-delete and --edit-check beside callers="0", present
+// only when the callers grade names a reason beyond the zero. TEXT_PENDING (owner wording).
+inline constexpr const char* kCallersWhyLegend =
+    "callers_why=K[:N],... (absent when the zero is all it says): beside callers=\"0\", the callers verb's own grade of this caller set, its "
+    "why= kinds, each a reason a caller may be missing: unindexed:N lines in files the graph did not index name SYM, lang a call this "
+    "language makes implicitly (with, for, an operator, a constructor), degraded, hook, unread as the callers verb defines them. ";
+inline const char* callersWhyLegend( bool on ) noexcept { return on ? kCallersWhyLegend : ""; }
+
 
 // ONE absent-at-zero count attribute: ` name="N"`, or nothing at all when count is 0. declined_calls= below and
 // --skipped's extent_suspect_files=/macro_blanked_files= (root) and extent_suspect_syms=/macro_blanked= (<h> rows)

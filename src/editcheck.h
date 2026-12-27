@@ -1748,7 +1748,10 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
                                         // matching `ni`'s own nullptr default (the MCP verb passes neither today).
                                         bool notesDegraded = false,
                                         // the pre-apply preview's spliced file: its spans index these bytes, not the disk
-                                        const EditCheckSpliced& spliced = {} )
+                                        const EditCheckSpliced& spliced = {},
+                                        // audit 1227 F1 + X4 A: answergrade.h zeroCallerFloorWhy for this selector ("" = none); printed as
+                                        // callers_why= only when callers="0" (answergrade.h includes this file, so the caller computes it)
+                                        std::string_view callersWhy = {} )
 {
     const int     pageLimit  = page.limit;
     const int     pageOffset = page.offset;
@@ -1911,6 +1914,7 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     // emitted exactly when the root carries unproven_defs= (graphlegend.h unprovenDefsVerbLegend).
     out += unprovenDefsVerbLegend( UnprovenDefsVerb::EditCheck, unprovenDefs > 0 );
     out += declinedCallsLegendWithGates( declinedCalls > 0, g.gateDeclinedCalls > 0, g.stdMemberDeclinedCalls > 0 );   // exactly when the root carries declined_calls=
+    out += callersWhyLegend( callerIds.empty() && !callersWhy.empty() );   // audit 1227 F1 + X4 A: exactly when the root carries callers_why=
     out += arityFacts.legend();
     // §H4 §3.4: the shared floor + counting-unit tail, appended from the ONE constant every graph-count verb
     // splices. It is load-bearing HERE more than anywhere: callers="1" on a symbol with an unmodelled second
@@ -1977,6 +1981,7 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     }
     out += unprovenDefsAttrXml( unprovenDefs );   // H1: beside the incompatible= it qualifies; absent at zero
     out += declinedCallsAttrXml( declinedCalls ); // callers the resolver declined to bind that could have meant it; absent at zero
+    out += textFieldOrEmpty( "callers_why", callerIds.empty() ? callersWhy : std::string_view(), /*json=*/false );   // audit 1227 F1 + X4 A: why a zero may be short
     out += arityFacts.attrs( ex );   // beside the incompatible= they qualify
     // r26-stamp Task A: the HEAD baseline this contract compares against is only meaningful pinned to a
     // commit (+dirty state) — omitted entirely on a non-git root. Appended LAST (after every pre-existing

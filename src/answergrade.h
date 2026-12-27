@@ -1843,6 +1843,25 @@ inline std::string callerSetFields( const IngestResult& ing, const Graph& g, std
     return gr.set == SetGrade::Ranked ? std::string() : gradeAttrs( gr );
 }
 
+// A ZERO caller set's grade, as the callers verb's why= value, when it names a reason beyond the zero itself (unindexed:N, lang,
+// degraded, hook, unread, ...): "" when the zero is all it says, or the selector is not graded. One call over the callers verb's own
+// fields (callerSetFields), so --safe-delete's and --edit-check's callers_why= is the callers root's why= byte for byte (audit 1227
+// F1, X4 A: a sole caller in a skipped file, or a call the language makes implicitly, read risk=none-found / a bare callers="0").
+inline std::string zeroCallerFloorWhy( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym,
+                                       std::string_view rootDir )
+{
+    const std::string      attrs = callerSetFields( ing, g, matches, sym, CallerWindow{ 0, 0 }, rootDir );
+    constexpr std::string_view kWhy = " why=\"";
+    const std::size_t      at    = attrs.find( kWhy );
+    if( at == std::string::npos )
+    {
+        return {};
+    }
+    const std::size_t from = at + kWhy.size();
+    std::string       why  = attrs.substr( from, attrs.find( '"', from ) - from );
+    return why == "zero" ? std::string() : why;
+}
+
 // The --for caller hop's grade: `callersXml` is the rendered <callers> element; `selfHookXml` the answer's <selfhooks> ("" when
 // none). C1: one function by the callers verb's own resolution of of= (a by="rank" seed is ranked).
 inline Grade gradeCallers( const IngestResult& ing, const Graph& g, std::string_view callersXml, std::string_view selfHookXml, std::string_view rootDir )

@@ -1678,7 +1678,7 @@ struct SafeDeleteLegendFlags
     std::size_t radiusTests   = 0;       // IMPACT-TEST-TIER: radius_tests= on the root (graph.h radiusTiers)
     bool        testsIgnored  = false;   // IMPACT-TEST-TIER: tests_ignored= on the root (ignore-tests dropped them before the walk)
     bool        emptyRadius   = false;   // impact_reaches=0: no transitive radius, so risk= reads no coverage (CR676-USES-EXIST-EMPTY)
-    std::size_t unindexedSites = 0;      // audit 1227 F1: unindexed_sites= on the root (answergrade.h unindexedSites), 0 when absent
+    bool        callersWhy     = false;  // audit 1227 F1 + X4 A: callers_why= on the root (answergrade.h zeroCallerFloorWhy)
 };
 
 // count-floor (countfloor.h) + CALLSITE-AT: the safe-delete legend's clauses for callers_floor=, uses_floor=, next= and
@@ -1774,11 +1774,11 @@ inline const char* safeDeleteRisk( bool anyEvidence, bool usesFloor, bool declin
     }
     return contract ? "contract" : "none-found";
 }
-// audit 1227 F1: possible-callers read with no declined call, only unindexed_sites= (a sole caller in an oversize or unsupported-extension
-// file read none-found). TEXT_PENDING (owner wording).
-inline constexpr const char* kPossibleCallersUnindexedSentence =
-    "possible-callers: zero proven callers and zero uses, but unindexed_sites=N lines in files the graph did not index name it; a call "
-    "there could have meant this definition; not a safety reading. ";
+// audit 1227 F1 + X4 A: possible-callers read with no declined call, only callers_why= (a sole caller in an oversize or unsupported-
+// extension file, a call the language makes implicitly: each read none-found). TEXT_PENDING (owner wording).
+inline constexpr const char* kPossibleCallersGradeSentence =
+    "possible-callers: zero proven callers and zero uses, but callers_why= names a reason a caller may be missing (a line in a file the "
+    "graph did not index, a call the language makes implicitly); not a safety reading. ";
 // CR676-USES-EXIST-EMPTY: uses-exist over an EMPTY radius (impact_reaches=0, e.g. a value use and no caller) reads no coverage at
 // all, so the table's sentence (part of the radius is test-covered) would claim what radius_tested=0 does not show.
 inline constexpr const char* kUsesExistEmptyRadiusSentence =
@@ -1811,7 +1811,7 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
     std::string declinedClause = rw::declinedCallsLegendForRows( declinedCalls > 0, flags.gateDeclined, flags.stdDeclined, flags.declinedSites.any )
                                + rw::declinedSitesLegend( flags.declinedSites );
     declinedClause += rw::valueRefsSafeDeleteLegend( flags.valueRefs > 0 );   // exactly when the root carries value_refs=
-    declinedClause += rw::unindexedSitesLegend( flags.unindexedSites > 0 );   // audit 1227 F1: exactly when the root carries unindexed_sites=
+    declinedClause += rw::callersWhyLegend( flags.callersWhy );   // audit 1227 F1 + X4 A: exactly when the root carries callers_why=
     declinedClause += rw::patternDispatchLegend( flags.patternDispatch, true, flags.patternWideRows );     // IX-3: exactly when the root carries pattern_dispatch=/pattern_too_wide=
     declinedClause += rw::slotJoinLegend( flags.slotJoin, true, flags.slotCands );   // IX-1: exactly when a <vr> row carries via=
     declinedClause += rw::valueRefsDepthLegend( flags.valueRefDepthCut );      // exactly when it carries the depth disclosure
@@ -1848,8 +1848,8 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
                     : "",
                 // One risk= value, the one in force. A verdict a reader has to look up in a glossary of three is a
                 // marker string legible only to whoever wrote it.
-                  // audit 1227 F1: possible-callers that no declined call backs reads unindexed_sites= instead
-                  declinedCalls == 0 && flags.unindexedSites > 0 && risk == "possible-callers" ? kPossibleCallersUnindexedSentence
+                  // audit 1227 F1 + X4 A: possible-callers that no declined call backs reads callers_why= instead
+                  declinedCalls == 0 && flags.callersWhy && risk == "possible-callers" ? kPossibleCallersGradeSentence
                                                                                                : safeDeleteRiskReading( risk, flags.emptyRadius ),
                 // H1: what risk= did not read, straight after the sentence for the value it qualifies.
                 ( rw::unprovenDefsVerbLegend( rw::UnprovenDefsVerb::SafeDelete, unprovenDefs > 0 ) + declinedClause ).c_str(),
@@ -2044,11 +2044,13 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // lane declined-sites: declined calls whose candidate lists hold a definition (as --callers counts and lists them) — the
     // <dc> rows, file-first, cut at the callers verb's own cap (one constant, gates review Q6).
     const auto [ sdDeclinedCalls, sdDeclinedSites ] = rw::declinedCallsAndSites( ing, g, defs, /*wantCallers=*/true );
-    // audit 1227 F1: a zero-caller answer reads the files the graph did not index (the callers grade's why=unindexed scan): a sole
-    // caller in an oversize or unsupported-extension file is a possible caller, never none-found. Read only beside callers=0.
-    const std::size_t sdUnindexed = callerIds.empty() ? rw::answergrade::unindexedSites( ing, ing.symbols[ defs[0] ].name ).n : 0;
+    // audit 1227 F1 + X4 A: a zero-caller answer reads the callers verb's own grade of the set: any reason beyond the zero (a sole caller
+    // in an oversize or unsupported-extension file, a call the language makes implicitly) is a possible caller, never none-found.
+    const std::string sdCallersWhy = callerIds.empty() ? rw::answergrade::zeroCallerFloorWhy( ing, g, defs, cfg.safeDeleteSym,
+                                                                                              sdSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view() )
+                                                       : std::string();
     // TIER-FOLLOWUP: untested-radius reads the PRODUCTION rows (radiusTiers): a radius of test definitions alone is tests-only
-    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0 || sdUnindexed > 0, !sdPatterns.empty() || !sdWide.empty(),
+    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0 || !sdCallersWhy.empty(), !sdPatterns.empty() || !sdWide.empty(),
                                               radius.untested > 0 && radiusTested == 0, !reach.empty() && radius.tests == reach.size(),
                                               sdContract.contracts > 0 );
     const bool  sdWideRows  = std::string_view( risk ) == "hedged" && !sdWide.empty();   // the <pdw> rows: exactly when they back risk=hedged
@@ -2107,7 +2109,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                                                  .linkRows = sdHasLink, .anchorRows = sdHasMiss,
                                                  .declinedSites = rw::declinedSitesLegendFlags( sdDc, /*callersForm=*/true, sdDcCut ),
                                                  .contract = sdContract.contracts > 0, .radiusTests = radius.tests, .testsIgnored = cfg.ignoreTests,
-                                                 .emptyRadius = reach.empty(), .unindexedSites = sdUnindexed } );
+                                                 .emptyRadius = reach.empty(), .callersWhy = !sdCallersWhy.empty() } );
 
     if( sdDeclinedLiteralCalls > 0 )
     {
@@ -2138,7 +2140,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                 deadCodeCandidate ? 1 : 0, risk,
                 ( rw::unprovenDefsAttrXml( sdUnprovenDefs ) + rw::implsAttrXml( sdContract.contracts, sdContract.impls ) ).c_str(),   // H1, BODILESS-SEED: beside the verdict they qualify; absent at zero
                 ( rw::declinedCallsAttrXml( sdDeclinedCalls ) + rw::declinedSiteCutAttrXml( sdDcCut ) + rw::declinedLiteralCallsAttrXml( sdDeclinedLiteralCalls )
-                  + rw::countAttrXmlOrEmpty( "unindexed_sites", sdUnindexed ) ).c_str(), // beside risk= too: declined calls that may reach it (+ the <dc> cut), lines in unindexed files (audit 1227 F1); absent at zero
+                  + rw::textFieldOrEmpty( "callers_why", sdCallersWhy, /*json=*/false ) ).c_str(),   // beside risk= too: declined calls that may reach it (+ the <dc> cut), the callers grade's reasons (audit 1227 F1, X4 A); absent at zero
                 ( rw::valueRefsCountAttrXml( sdValueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( ing, sdValueRefs.depthCut, sdVr )
                   + rw::patternDispatchAttrXml( sdPatterns.size(), sdWide.size() ) ), // value uses + IX-3 template lookups: never in callers=/impact_reaches=; absent at zero
                 pageDisclosure( cab, sizeof( cab ), cw.end - cw.begin, callerIds.size(), cw.end, cfg.pageLimit, cfg.pageOffset, true ),
