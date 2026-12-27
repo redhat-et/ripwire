@@ -30,6 +30,19 @@
 #        leading locative clause are not parts)
 #   (O)  OFF: with LOOKUPWIDEN_BASE_BIN set (a build of the parent commit), RIPWIRE_LOOKUP_WIDEN=0 is byte-identical to it on every call
 #   (R)  every run exited 0; (X) every ON page is well formed (xmllint)
+#   (C)  WARM == COLD: three of the calls above (a W question ON, a G question OFF on this repo, an H question on the fixture) asked
+#        again on the warm cache are byte for byte (stdout, stderr, rc) the --no-cache answer; each warm call's cache already holds a
+#        blob (premise, counted). LOOKUPWIDEN_PROVE_ALL=1 makes EVERY call of the gate that check (a one-time proof, ~2x the wall).
+#        One stderr line is exempt, by name: a cached run arms the git STAMP record (gitstampcache.h Session::arm, which --no-cache
+#        never arms), and when the record is in doubt (a git config that mentions `include`, even in a branch name) a plain build
+#        discloses "no STAMP record this run" on stderr. That line says the answer is unchanged; every other byte must match.
+# ONE INDEX PER (BINARY, REPO). Every call used to pass --no-cache, so each of the 38 calls on this repo (82 in all, 123 with the
+# base build) cold-indexed all of it (~13 s a call locally; 620-1140 s on CI, rc=124 at the 1200 s budget on plain legs). Each
+# (binary, repo) pair now gets its own RIPWIRE_CACHE_DIR under $WORK (cachedir.h: it outranks TMPDIR and XDG_CACHE_HOME, so the
+# user's cache is never read or written), and the first call on a pair writes the index the rest read. Separate dirs because a blob
+# another build wrote is refused with a stderr notice (ingest_cache.h), which (O) compares. Nothing goes stale: the fixture is
+# written whole before its first call, and no arm edits a tree it has indexed (a restored blob is re-validated against the tree in
+# any case: the (C) contract).
 # RED FIRST: on the parent build (W), (G)'s premise, (H) and (B) fail; on 58289f5da (F1), (F2), (F3), (F4), (F5) and (I)'s stop fail.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -43,11 +56,12 @@ WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "lookupwidencheck: BIN=$BIN BASE=${LOOKUPWIDEN_BASE_BIN:-<none: (O) is skipped>}"
 unset RIPWIRE_LOOKUP_WIDEN RIPWIRE_CLASS_BUDGET RIPWIRE_PAGE_BUDGET RIPWIRE_LOOKUP_STOP
 cd "$ROOT" || exit 2
-python3 -I - "$BIN" "$WORK" "${LOOKUPWIDEN_BASE_BIN:-}" "$ROOT" <<'PY'
+python3 -I - "$BIN" "$WORK" "${LOOKUPWIDEN_BASE_BIN:-}" "$ROOT" "${LOOKUPWIDEN_PROVE_ALL:-0}" <<'PY'
 import os, re, subprocess, sys
-BIN, WORK, BASE, ROOT = sys.argv[1:5]
+BIN, WORK, BASE, ROOT, PROVE_ALL = sys.argv[1:6]
+PROVE_ALL = PROVE_ALL == "1"
 fails = 0
-seen = {k: 0 for k in ("W", "G", "Hp", "H", "S", "B", "I", "O", "F1", "F2", "F3", "F4", "F5")}
+seen = {k: 0 for k in ("W", "G", "Hp", "H", "S", "B", "I", "O", "F1", "F2", "F3", "F4", "F5", "C", "Cw")}
 def say(good, msg):
     global fails
     print(("  PASS  " if good else "  FAIL  ") + msg)
@@ -58,14 +72,33 @@ def fixture(name, files):
         f = os.path.join(d, p); os.makedirs(os.path.dirname(f), exist_ok=True)
         open(f, "w").write(t)
     return d
-def run(binp, repo, argv, off=False, extra=None):
+caches, colds = {}, [0]
+def cache_of(binp, repo):   # one private cache dir per (binary, repo): no build reads another's index, no repo another's
+    if (binp, repo) not in caches: caches[(binp, repo)] = os.path.join(WORK, "cache", f"c{len(caches)}")
+    return caches[(binp, repo)]
+def warmed(cache):   # the cache already holds an index blob (the warm call below reads it, not a cold parse)
+    return any(fs for _, _, fs in os.walk(os.path.join(cache, "ripwire")))
+def call(binp, repo, argv, off, extra, cache, cold=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
     env.update(extra or {})
-    env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
-    os.makedirs(env["TMPDIR"], exist_ok=True); os.makedirs(env["HOME"], exist_ok=True)
+    env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/", RIPWIRE_CACHE_DIR=cache)
+    for d in (env["TMPDIR"], env["HOME"], cache): os.makedirs(d, exist_ok=True)
     if off: env["RIPWIRE_LOOKUP_WIDEN"] = "0"
-    p = subprocess.run([binp, repo, "--no-cache"] + argv, cwd=repo, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
+    return subprocess.run([binp, repo] + (["--no-cache"] if cold else []) + argv, cwd=repo, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
+def cold_same(binp, repo, argv, off, extra, warm, was_warm, label):   # (C): the warm answer is the --no-cache answer, byte for byte
+    colds[0] += 1   # the cold call gets a fresh empty cache dir too: --no-cache skips the index, and nothing else carries over
+    cold = call(binp, repo, argv, off, extra, os.path.join(WORK, "cold", f"k{colds[0]}"), cold=True)
+    seen["C"] += 1; seen["Cw"] += 1 if was_warm else 0
+    werr = [l for l in warm.stderr.splitlines(keepends=True) if b"no STAMP record this run" not in l]
+    say((warm.stdout, b"".join(werr), warm.returncode) == (cold.stdout, cold.stderr, cold.returncode),
+        f"(C) {label}{' OFF' if off else ''}: the {'warm' if was_warm else 'first (index-writing)'} call is byte-identical to --no-cache"
+        f" (stdout {len(warm.stdout)} B {'=' if warm.stdout == cold.stdout else '!='}, rc {warm.returncode}/{cold.returncode},"
+        f" stderr {len(werr)}/{len(cold.stderr.splitlines())} lines, {len(warm.stderr.splitlines()) - len(werr)} STAMP line exempt)")
+def run(binp, repo, argv, off=False, extra=None):
+    cache = cache_of(binp, repo); was_warm = warmed(cache)
+    p = call(binp, repo, argv, off, extra, cache)
     if p.returncode != 0: say(False, f"(R) rc={p.returncode} {argv[:1]}")
+    if PROVE_ALL: cold_same(binp, repo, argv, off, extra, p, was_warm, argv[0][:70])
     return p
 def root(a):
     body = re.sub(r"<!--.*?-->", "", a, flags=re.S)
@@ -208,10 +241,18 @@ for q in ("Where is `which` defined?", "In the live server, where is `uniqueLook
     on, off = pair(fx, ["--for=" + q], q)
     say(routed_defs(on) and (attr(root(on), "stop") or "").startswith("exact"), f"(F5) {q!r}: ON routed to --defs={routed_defs(on)} stop={attr(root(on), 'stop')!r}")
     seen["F5"] += 1
+# ── (C) WARM == COLD: one call from each tree's families, asked again warm and once with --no-cache (three cold calls) ──
+for repo, argv, off, extra, label in ((ROOT, ["--for=" + W[0][0]], False, {"RIPWIRE_TINY_SHAPE": "0"}, f"(W) {W[0][1]}"),
+                                      (ROOT, ["--for=" + G[1][0]], True, None, f"(G) {G[1][1]}"),
+                                      (fx, ["--for=" + H[0][1]], False, None, f"(H) {H[0][0]}")):
+    cache = cache_of(BIN, repo); was_warm = warmed(cache)
+    say(was_warm, f"(C) {label}: premise: its cache dir already holds the index the arms above wrote")
+    cold_same(BIN, repo, argv, off, extra, call(BIN, repo, argv, off, extra, cache), was_warm, label)
 print("  counts: " + " ".join(f"{k}={v}" for k, v in seen.items()))
 for k, what in (("W", "widened questions"), ("G", "guarded questions"), ("H", "multi-part where-defined questions OFF routes"), ("S", "one-name stop pages"),
                 ("B", "another-part where-defined pages"), ("I", "impact routes"), ("F1", "re-export / multi-part routes"), ("F2", "two-part where-defined pages"),
-                ("F3", "change / prose questions"), ("F4", "multi-part cue-class questions"), ("F5", "one-part stop pages")):
+                ("F3", "change / prose questions"), ("F4", "multi-part cue-class questions"), ("F5", "one-part stop pages"),
+                ("Cw", "warm calls compared with --no-cache")):
     say(seen[k] > 0, f"({k}) {what}: {seen[k]} seen (an arm that saw nothing fails)")
 print("lookupwidencheck: " + ("PASS" if fails == 0 else f"FAIL ({fails})"))
 sys.exit(1 if fails else 0)
