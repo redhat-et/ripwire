@@ -1085,29 +1085,20 @@ struct ScopedToken
     std::string selector;   // the spelling the verbs bind; empty when the token does not resolve
 };
 
-// The task's whitespace-separated tokens with surrounding quotes, backticks and sentence punctuation stripped (parentheses kept:
-// they are part of a receiver spelling).
+// The task's whitespace-separated tokens with surrounding quotes, backticks and sentence punctuation stripped (strkern::stripWordPunct:
+// parentheses kept, they are part of a receiver spelling).
 template< typename Visit >
 inline void walkSelectorTokens( std::string_view task, Visit visit )
 {
     constexpr std::string_view kSpace = " \t\n\r";
     for( std::size_t i = task.find_first_not_of( kSpace ); i != std::string_view::npos; i = task.find_first_not_of( kSpace, i ) )
     {
-        std::size_t end = task.find_first_of( kSpace, i );
-        if( end == std::string_view::npos )
+        const std::size_t      end   = std::min( task.find_first_of( kSpace, i ), task.size() );
+        const std::string_view raw   = task.substr( i, end - i );
+        const std::string_view token = strkern::stripWordPunct( raw );
+        if( !token.empty() )
         {
-            end = task.size();
-        }
-        std::size_t b = i, e = end;
-        while( b < e && ( task[b] == '`' || task[b] == '\'' || task[b] == '"' ) ) { ++b; }
-        while( e > b && ( task[e - 1] == '`' || task[e - 1] == '\'' || task[e - 1] == '"' || task[e - 1] == '?' || task[e - 1] == '!'
-                       || task[e - 1] == ',' || task[e - 1] == ';' || task[e - 1] == '.' || task[e - 1] == ':' ) )
-        {
-            --e;
-        }
-        if( e > b )
-        {
-            visit( b, task.substr( b, e - b ) );
+            visit( i + std::size_t( token.data() - raw.data() ), token );
         }
         i = end;
     }
@@ -1127,6 +1118,66 @@ struct ScopedReading
     std::string field;      // `Owner.field` with Owner indexed and field not: --uses reads that spelling (member=)
 };
 
+// Does `selector` bind a definition through the symbol verbs' own resolver? A scoped selector whose two halves are both indexed but
+// not as an owner-member PAIR (`LLMEngine.schedule` when schedule is Scheduler's) answers "symbol not found" there (FIX-1 d), so it
+// binds nothing here either — no fallback to the bare member or the bare owner.
+inline bool selectorBinds( const IngestResult& ing, std::string_view selector )
+{
+    return !resolveAllByNameQualified( ing, selector ).empty();
+}
+
+// `path:Name` — a code-extensioned path, one colon, an identifier after it. nullopt: not this shape (other readers own a FILE:LINE).
+inline std::optional<ScopedReading> readPathScoped( const std::string& spelled, const IngestResult& ing )
+{
+    const std::size_t colon = spelled.rfind( ':' );
+    if( colon == std::string::npos || colon == 0 || spelled[colon - 1] == ':' )
+    {
+        return std::nullopt;
+    }
+    const std::string_view path = std::string_view( spelled ).substr( 0, colon );
+    if( !looksLikeFileToken( path ) )
+    {
+        return std::nullopt;
+    }
+    if( !namesplit::isIdentWithExtra( std::string_view( spelled ).substr( colon + 1 ), "$" ) )
+    {
+        return ScopedReading{};   // FILE:LINE, or a path with something else after it — other readers own it
+    }
+    return ScopedReading{ true, selectorBinds( ing, spelled ) ? spelled : std::string(), {} };
+}
+
+// The owner and member of a `T::m` / `T.m` spelling, split on the LAST separator; the owner is the identifier run before it.
+struct OwnerMember
+{
+    std::string_view owner;
+    std::string_view member;
+    bool             byDot = false;
+};
+
+inline std::optional<OwnerMember> splitOwnerMember( std::string_view spelled ) noexcept
+{
+    const std::size_t colons = spelled.rfind( "::" );
+    const std::size_t dot    = spelled.rfind( '.' );
+    const bool        byDot  = dot != std::string_view::npos && ( colons == std::string_view::npos || dot > colons );
+    if( colons == std::string_view::npos && !byDot )
+    {
+        return std::nullopt;
+    }
+    const std::size_t      cut  = byDot ? dot : colons;
+    const std::string_view head = spelled.substr( 0, cut );
+    std::size_t            from = head.size();
+    while( from > 0 && ( namesplit::isIdentChar( head[from - 1] ) || head[from - 1] == '$' ) )
+    {
+        --from;
+    }
+    const OwnerMember om{ head.substr( from ), spelled.substr( cut + ( byDot ? 1 : 2 ) ), byDot };
+    if( !namesplit::isIdentWithExtra( om.member, "$" ) || !namesplit::isIdentWithExtra( om.owner, "$" ) )
+    {
+        return std::nullopt;   // `e.g`, `v1.2`, a URL: not an identifier pair
+    }
+    return om;
+}
+
 inline ScopedReading readScopedToken( std::string_view token, const IngestResult& ing )
 {
     std::string spelled( token );
@@ -1134,51 +1185,29 @@ inline ScopedReading readScopedToken( std::string_view token, const IngestResult
     {
         spelled.resize( spelled.size() - 2 );
     }
-    // path:Name — a code-extensioned path, one colon, an identifier after it (a FILE:LINE seed has digits there: not scoped)
-    if( const std::size_t colon = spelled.rfind( ':' ); colon != std::string::npos && colon > 0 && spelled[colon - 1] != ':' )
+    if( std::optional<ScopedReading> path = readPathScoped( spelled, ing ) )
     {
-        const std::string_view path = std::string_view( spelled ).substr( 0, colon );
-        const std::string_view name = std::string_view( spelled ).substr( colon + 1 );
-        if( looksLikeFileToken( path ) && namesplit::isIdentWithExtra( name, "$" ) )
-        {
-            const bool binds = indexedName( ing, name ) && impactPathSelect( ing, path ).file != kNoFile;   // the verbs' own file rule
-            return { true, binds ? spelled : std::string() };
-        }
-        if( looksLikeFileToken( path ) )
-        {
-            return {};   // FILE:LINE, or a path with something else after it — other readers own it
-        }
+        return *path;
     }
     if( const std::string receiver = receiverSpelling( spelled ); !receiver.empty() )
     {
         spelled = receiver;
     }
-    // qualifier/member split on the LAST `::` or `.`; a whole indexed name (a TOML `tool.poetry` table) is the old reading's
-    const std::size_t colons = spelled.rfind( "::" );
-    const std::size_t dot    = spelled.rfind( '.' );
-    const bool        byDot  = dot != std::string::npos && ( colons == std::string::npos || dot > colons );
-    if( ( colons == std::string::npos && !byDot ) || looksLikeFileToken( spelled ) || indexedName( ing, spelled ) )
+    // a whole indexed name (a TOML `tool.poetry` table) is the old reading's
+    if( looksLikeFileToken( spelled ) || indexedName( ing, spelled ) )
     {
         return {};
     }
-    const std::size_t cut       = byDot ? dot : colons;
-    const std::string_view head = std::string_view( spelled ).substr( 0, cut );
-    const std::string_view mem  = std::string_view( spelled ).substr( cut + ( byDot ? 1 : 2 ) );
-    std::size_t qualFrom        = head.size();
-    while( qualFrom > 0 && ( namesplit::isIdentChar( head[qualFrom - 1] ) || head[qualFrom - 1] == '$' ) )
+    const std::optional<OwnerMember> om = splitOwnerMember( spelled );
+    if( !om )
     {
-        --qualFrom;
+        return {};
     }
-    const std::string_view owner = head.substr( qualFrom );
-    if( !namesplit::isIdentWithExtra( mem, "$" ) || !namesplit::isIdentWithExtra( owner, "$" ) )
-    {
-        return {};   // `e.g`, `v1.2`, a URL: not an identifier pair
-    }
-    const bool memberIndexed = indexedName( ing, mem );
-    const bool ownerIndexed  = indexedName( ing, owner );
-    const bool plainDotted   = byDot && spelled == token;   // no receiver spelling, no `()`: the Owner.field shape
-    return { true, memberIndexed && ownerIndexed ? spelled : std::string(),
-             plainDotted && ownerIndexed && !memberIndexed ? spelled : std::string() };
+    const bool memberIndexed = indexedName( ing, om->member );
+    const bool ownerIndexed  = indexedName( ing, om->owner );
+    const bool plainDotted   = om->byDot && spelled == token;   // no receiver spelling, no `()`: the Owner.field shape
+    const bool pair          = memberIndexed && ownerIndexed && selectorBinds( ing, spelled );
+    return { true, pair ? spelled : std::string(), plainDotted && ownerIndexed && !memberIndexed ? spelled : std::string() };
 }
 
 // The first `Owner.field` token of the task whose owner is indexed (see ScopedReading::field), or "".

@@ -378,19 +378,7 @@ inline std::vector<std::string_view> taskWords( std::string_view task )
 }
 
 // a word without the quotes and sentence punctuation around it (never parentheses: `f.g.h()` stays a call, dottedKeyOf refuses it)
-inline std::string_view stripWordPunct( std::string_view w ) noexcept
-{
-    constexpr std::string_view kPunct = "\"'`,;:.!?<>[]{}";
-    while( !w.empty() && kPunct.find( w.front() ) != std::string_view::npos )
-    {
-        w.remove_prefix( 1 );
-    }
-    while( !w.empty() && kPunct.find( w.back() ) != std::string_view::npos )
-    {
-        w.remove_suffix( 1 );
-    }
-    return w;
-}
+using strkern::stripWordPunct;
 
 inline constexpr std::array<std::string_view, 10> kForLiteralSettingCues{ "setting", "settings", "option", "options", "key", "keys", "command", "commands", "flag", "flags" };
 inline constexpr std::array<std::string_view, 6>  kForLiteralMessageCues{ "error", "errors", "notification", "notifications", "message", "messages" };
