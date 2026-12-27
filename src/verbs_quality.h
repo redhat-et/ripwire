@@ -5314,6 +5314,12 @@ std::optional<int> runQualityViews( const MainDispatch& d )
 // one tower pick) — byte-identical on any selector that matched exactly one definition site, and it accepts a
 // canonical id too, which is the spelling the refusal has to offer when a file alone cannot separate two
 // scopes in one file.
+// audit 1227 X4 A: the callers grade of the selector's zero caller set (answergrade.h zeroCallerFloorWhy), the root's callers_why=
+inline std::string editCheckCallersWhy( const MainDispatch& d )
+{
+    return rw::answergrade::zeroCallerFloorWhy( d.ing, d.g, rw::resolveAllByNameQualified( d.ing, d.cfg.editCheckSym ), d.cfg.editCheckSym, d.root );
+}
+
 std::optional<int> runEditCheck( const MainDispatch& d )
 {
     using namespace rw;
@@ -5386,9 +5392,7 @@ std::optional<int> runEditCheck( const MainDispatch& d )
                                                   // idea #11: an unchanged, unflagged contract is its verdict line under EVERY legend
                                                   // posture (L1: the legend dial never moves the payload); --limit lists the rows
                                                   EditCheckPage{ cfg.pageLimit, cfg.pageOffset, /*verdictOnly=*/true, cfg.editCheckSym },
-                                                  ecUnprovenDefs, d.notesDegraded,   // L3 follow-up (CodeRabbit 4053600616)
-                                                  {}, rw::answergrade::zeroCallerFloorWhy( ing, d.g, resolveAllByNameQualified( ing, cfg.editCheckSym ),
-                                                                                           cfg.editCheckSym, d.root ) );   // audit 1227 X4 A: callers_why=
+                                                  ecUnprovenDefs, d.notesDegraded, {}, editCheckCallersWhy( d ) );   // L3 follow-up (CodeRabbit 4053600616); X4 A
     if( !cfg.laneTask.empty() )
     {
         // LIKELY TO CHANGE TOO (forgiven.h): the --task's final --for order, SYM the one anchor — spliced after the contract part
