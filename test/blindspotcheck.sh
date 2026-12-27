@@ -50,7 +50,7 @@
 #       (none-found). No MCP twin: safe-delete is CLI-only, and the MCP callers twin is answergradecheck (A12). Premise: FAIL on zero.
 #   (H2) X4 A, as audit 1227 fix round 1 H1 reads it — a call the language makes implicitly (Python `with Res()` -> Res.__enter__, which --callers floors why=zero,lang):
 #       --safe-delete carries callers_why="zero,lang" and --edit-check (CLI and MCP edit_check) carries callers_why="zero,lang", each
-#       defined in the legend; risk= stays none-found (H1: lang is the definition's property, not a call). The neg arm (a plain method
+#       defined in the legend; risk= is possible-callers for this protocol method (H2) where H1 alone leaves none-found. The neg arm (a plain method
 #       nothing calls, same file) keeps none-found and no callers_why=; the neg TWIN (an ordinary method of an unresolved base, which the
 #       grade floors on lang) keeps none-found with callers_why="zero,lang" (red on 656323d33: possible-callers). Premise: FAIL on zero.
 #
@@ -601,7 +601,9 @@ printf 'import base\n\n\nclass Res:\n    def __enter__(self):\n        return se
 ( cd "$TMP/impl" && git init -q . && git add -A && git -c user.email=a@b -c user.name=t commit -qm base ) >/dev/null 2>&1
 H2_JUDGED=0
 # H1 (audit 1227 fix round 1): callers_why= rides every floored zero, but lang (a property of the DEFINITION) moves no risk= word.
-H2_DUNDER_RISK=none-found
+# H2 (droppable, answergrade.h kImplicitProtocolDefs): a Python protocol method / constructor is reached by syntax ripwire does not
+# bind, so its lang floor reads possible-callers; the ordinary-name twin below stays none-found. Drop H2: set this back to none-found.
+H2_DUNDER_RISK=possible-callers
 for dialect in default full compact; do
     legend=""; [ "$dialect" = default ] || legend="--legend=$dialect"
     "$BIN" "$TMP/impl" --no-cache --safe-delete=__enter__ $legend >"$TMP/h2_sd.xml" 2>/dev/null

@@ -1970,9 +1970,42 @@ struct ZeroCallerFloor
 // a same-named body elsewhere), not a call: they are disclosed in callers_why= and leave risk= as it was (13 X4 negative twins, with
 // no `with`, operator or constructor call anywhere, read possible-callers on lang alone; a static C function named in a .hs file
 // floored while --dead-code listed it dead).
-inline bool zeroFloorEvidence( const Grade& gr, std::span<const NodeId> /*matches*/, const IngestResult& /*ing*/ )
+// H2 (droppable: owner decision): a definition the language calls by SYNTAX ripwire does not bind — a Python protocol method or
+// constructor (`with` -> __enter__/__exit__, `for` -> __iter__, `a + b` -> __add__, `Cls()` -> __init__) — is evidence too when the
+// grade says lang: an unused one can still be reached by that syntax anywhere. Data, one row per (language, name); an ordinary method
+// name the grade floors on lang (an unresolved base, a decorator) stays as H1 reads it.
+struct ImplicitProtocolDef
 {
-    return namesKind( gr, "unindexed" ) || namesKind( gr, "unread" );
+    Lang             lang;
+    std::string_view name;
+};
+inline constexpr ImplicitProtocolDef kImplicitProtocolDefs[] = {
+    { Lang::Python, "__init__" },     { Lang::Python, "__new__" },      { Lang::Python, "__del__" },       { Lang::Python, "__post_init__" },
+    { Lang::Python, "__enter__" },    { Lang::Python, "__exit__" },     { Lang::Python, "__aenter__" },    { Lang::Python, "__aexit__" },
+    { Lang::Python, "__iter__" },     { Lang::Python, "__next__" },     { Lang::Python, "__aiter__" },     { Lang::Python, "__anext__" },
+    { Lang::Python, "__reversed__" }, { Lang::Python, "__await__" },    { Lang::Python, "__call__" },      { Lang::Python, "__len__" },
+    { Lang::Python, "__getitem__" },  { Lang::Python, "__setitem__" },  { Lang::Python, "__delitem__" },   { Lang::Python, "__missing__" },
+    { Lang::Python, "__contains__" }, { Lang::Python, "__bool__" },     { Lang::Python, "__hash__" },      { Lang::Python, "__eq__" },
+    { Lang::Python, "__ne__" },       { Lang::Python, "__lt__" },       { Lang::Python, "__le__" },        { Lang::Python, "__gt__" },
+    { Lang::Python, "__ge__" },       { Lang::Python, "__str__" },      { Lang::Python, "__repr__" },      { Lang::Python, "__format__" },
+    { Lang::Python, "__add__" },      { Lang::Python, "__sub__" },      { Lang::Python, "__mul__" },       { Lang::Python, "__matmul__" },
+    { Lang::Python, "__truediv__" },  { Lang::Python, "__floordiv__" }, { Lang::Python, "__mod__" },       { Lang::Python, "__pow__" },
+    { Lang::Python, "__and__" },      { Lang::Python, "__or__" },       { Lang::Python, "__xor__" },       { Lang::Python, "__lshift__" },
+    { Lang::Python, "__rshift__" },   { Lang::Python, "__neg__" },      { Lang::Python, "__pos__" },       { Lang::Python, "__abs__" },
+    { Lang::Python, "__invert__" },   { Lang::Python, "__radd__" },     { Lang::Python, "__rsub__" },      { Lang::Python, "__rmul__" },
+    { Lang::Python, "__iadd__" },     { Lang::Python, "__isub__" },     { Lang::Python, "__imul__" },      { Lang::Python, "__index__" },
+    { Lang::Python, "__int__" },      { Lang::Python, "__float__" },    { Lang::Python, "__getattr__" },   { Lang::Python, "__getattribute__" },
+    { Lang::Python, "__setattr__" },  { Lang::Python, "__delattr__" },  { Lang::Python, "__get__" },       { Lang::Python, "__set__" },
+    { Lang::Python, "__delete__" },   { Lang::Python, "__set_name__" }, { Lang::Python, "__init_subclass__" }, { Lang::Python, "__class_getitem__" },
+};
+inline bool implicitProtocolDef( const Symbol& s ) noexcept
+{
+    return std::ranges::any_of( kImplicitProtocolDefs, [ & ]( const ImplicitProtocolDef& r ) { return r.lang == s.lang && r.name == s.name; } );
+}
+inline bool zeroFloorEvidence( const Grade& gr, std::span<const NodeId> matches, const IngestResult& ing )
+{
+    return namesKind( gr, "unindexed" ) || namesKind( gr, "unread" )
+        || ( namesKind( gr, "lang" ) && std::ranges::any_of( matches, [ & ]( NodeId id ) { return implicitProtocolDef( ing.symbols[id] ); } ) );
 }
 inline ZeroCallerFloor zeroCallerFloor( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym,
                                         std::string_view rootDir )
