@@ -256,6 +256,35 @@ skill_arm()   # $1=label  $2...=ripwire args (no root: the scan verbs take their
 skill_arm "--scan-skills (C0 in a directory name)" --scan-skills="$WORK/skills"
 skill_arm "--scan-skill (C0 in a directory name)"  --scan-skill="$SKD/SKILL.md"
 
+# FIX1 F7 — --plan-lanes' shared-hotspot warning names a long path whole (it was cut at 639 bytes by a char[640])
+LP="$WORK/longpath"
+python3 - "$LP" <<'PY'
+import os, sys
+r = sys.argv[1]
+d = os.path.join( r, "d" * 200, "e" * 200, "f" * 150 ); os.makedirs( d, exist_ok=True )
+src = "".join( "def sched_step_%d(q):\n    if q:\n        for x in q:\n            if x > %d:\n                q = sched_step_%d(q[1:])\n    return q\n\n" % ( i, i, i + 1 ) for i in range( 40 ) )
+src += "def sched_step_40(q):\n    return q\n"
+open( os.path.join( d, "hot_scheduler_module_with_a_long_name.py" ), "w" ).write( src )
+open( os.path.join( r, "small.py" ), "w" ).write( "def small():\n    return 1\n" )
+PY
+( cd "$LP" || exit 1; git init -q . && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm c0 \
+  && hot="$( find . -name 'hot_*.py' )" && for c in 1 2 3 4 5 6; do echo "# c$c" >> "$hot"; git -c user.name=t -c user.email=t@example.com commit -qam "c$c"; done ) \
+    || no "could not make the long-path fixture a git repo"
+"$BIN" "$LP" --plan-lanes=3 --task="refactor sched_step scheduler step loop" > "$WORK/lanes.out" 2> /dev/null
+python3 - "$WORK/lanes.out" <<'PY' || fail=1
+import json, sys
+try:
+    d = json.load( open( sys.argv[1], encoding="utf-8" ) )
+except ValueError as e:
+    print( "  FAIL  --plan-lanes: not JSON (%s)" % e ); sys.exit( 1 )
+w = [ x for x in d.get( "warnings", [] ) if x.get( "code" ) == "shared-hotspot" ]
+print( ( "  PASS  " if w else "  FAIL  " ) + "--plan-lanes premise: a shared-hotspot warning names the long path (%d)" % len( w ) )
+t = w[0]["text"] if w else ""
+whole = "hot_scheduler_module_with_a_long_name.py is claimed by" in t and t.endswith( "goes wrong." )
+print( ( "  PASS  " if whole else "  FAIL  " ) + "--plan-lanes shared-hotspot: the %d-byte warning keeps the whole path and its sentence (ends %r)" % ( len( t ), t[-40:] ) )
+sys.exit( 0 if w and whole else 1 )
+PY
+
 "$BIN" "$HOST" --report > "$WORK/report.md" 2> "$WORK/report.err" || no "--report exited non-zero on the hostile tree"
 python3 - "$WORK/report.md" <<'PY' || fail=1
 import sys

@@ -977,10 +977,12 @@ inline void buildWarnings( const LanesInputs& in, PlanLanesResult& result )
         {
             continue;
         }
-        rw::formatTo( buf, sizeof( buf ), "{} is claimed by {} lanes and is hotspot rank {} (complexity x churn). Same-file risk "
-                                           "on one of the repo's highest-churn files is the most likely place this plan goes wrong.",
-                       path.c_str(), laneCount, rankOfFile[ path ] );
-        addCountedWarning( result.warnings, "shared-hotspot", "warn", laneCount, buf );
+        // std::format, not buf[640]: the path is unbounded, and a fixed buffer cut a long one mid-path with the sentence
+        // that explains it gone and no marker (FIX1 F7, a 593-byte repo path under a deep root)
+        addCountedWarning( result.warnings, "shared-hotspot", "warn", laneCount,
+                           std::format( "{} is claimed by {} lanes and is hotspot rank {} (complexity x churn). Same-file risk "
+                                        "on one of the repo's highest-churn files is the most likely place this plan goes wrong.",
+                                        path, laneCount, rankOfFile[ path ] ) );
     }
 
     if( result.lanes.empty() )
