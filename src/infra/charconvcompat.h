@@ -50,9 +50,9 @@
 
 #include <cerrno>
 #include "platform.h"   // RW_OPAQUE — the opaque-value barrier the infinity test needs under -ffast-math
+#include "strkern.h"   // isAscii* — the C-locale byte classes
 #include <bit>          // std::bit_cast — the portable spelling of that test's float/uint pun
 #include <charconv>
-#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
@@ -107,7 +107,7 @@ inline std::from_chars_result parseFloatingViaStrtox( const char* first, const c
 
     // The two leading characters strtod would swallow and from_chars refuses. Rejecting them here
     // keeps `ptr` on the first unconsumed character in exactly the cases the std path would.
-    if( std::isspace( static_cast<unsigned char>( *first ) ) || *first == '+' )
+    if( strkern::isAsciiSpace( *first ) || *first == '+' )
     {
         return { first, std::errc::invalid_argument };
     }

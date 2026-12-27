@@ -29,10 +29,10 @@
 #include "model.h"
 #include "resolve.h"   // includerDir; HashMap / SmallVec through it; extent::inSet (extentsuspect.h) through it
 #include "smallvec.h"
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -4669,7 +4669,7 @@ struct ReceiverEvidence
         }
         const Binding&         o         = **it;
         const std::string_view text      = o.importedName;
-        const bool             plainPath = std::ranges::all_of( text, []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' || c == ':'; } );
+        const bool             plainPath = std::ranges::all_of( text, []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_' || c == ':'; } );
         const auto [ path, last ]        = CallResultTypes::splitLast( text, "::" );
         return { plainPath ? types.rustResultClass( o.fileId, o.startByte, path.empty() ? std::string_view{} : text, last ) : kNoNode, 0, false };
     }

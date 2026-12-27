@@ -67,6 +67,7 @@
 #include "questionclass.h"     // S6: questionIsWhereDefined — the class whose page carries the signature line
 #include "nextverb.h"       // nextAttrXml — a continuation attribute
 #include "serialize.h"      // attrOf / pricedRootAttrTokens / kBytesPerTokenDefault
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::tinyshape
 {
@@ -484,8 +485,8 @@ inline constexpr WindowedPhrase kWindowedPhrases[] = {
     const std::size_t first = bare.find_first_not_of( " \t\n\r" );
     if( first == std::string::npos ) { return false; }
     const std::string_view word = std::string_view( bare ).substr( first, bare.find_last_not_of( " \t\n\r" ) - first + 1 );
-    const auto upper = []( char c ) { return c >= 'A' && c <= 'Z'; };
-    const auto upperOrDigit = [ & ]( char c ) { return upper( c ) || ( c >= '0' && c <= '9' ); };
+    const auto upper = []( char c ) { return strkern::isAsciiUpper( c ); };
+    const auto upperOrDigit = [ & ]( char c ) { return upper( c ) || strkern::isAsciiDigit( c ); };
     if( !upper( word.front() ) || !std::ranges::all_of( word, [ & ]( char c ) { return upperOrDigit( c ) || c == '_'; } ) ) { return false; }
     if( word.find( '_' ) == std::string_view::npos ) { return word.size() >= 3 && upper( word[ 1 ] ) && upper( word[ 2 ] ); }
     return word.back() != '_' && word.find( "__" ) == std::string_view::npos;

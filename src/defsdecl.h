@@ -22,10 +22,10 @@
 #include "model.h"            // isTypedDeclLang
 #include "redact.h"           // RedactCounts
 #include "serialize.h"        // defEndLine, lineBreaksOf, truncateUtf8WithEllipsis
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -105,11 +105,11 @@ inline bool typeWrittenAt( const Symbol& s, std::string_view decl, std::size_t a
 // qualifier is dropped (`Dog:` in a Python head).
 inline std::vector<std::pair<std::size_t, std::string_view>> writtenNames( std::string_view decl )
 {
-    const auto identByte = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_' || c == ':' || c == '.'; };
+    const auto identByte = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_' || c == ':' || c == '.'; };
     std::vector<std::pair<std::size_t, std::string_view>> names;
     for( std::size_t at = 0; at < decl.size(); )
     {
-        const bool  starts = ( std::isalpha( static_cast<unsigned char>( decl[ at ] ) ) != 0 || decl[ at ] == '_' ) && ( at == 0 || !identByte( decl[ at - 1 ] ) );
+        const bool  starts = namesplit::isIdentStart( decl[ at ] ) && ( at == 0 || !identByte( decl[ at - 1 ] ) );
         std::size_t end    = at + 1;
         while( starts && end < decl.size() && identByte( decl[ end ] ) )
         {

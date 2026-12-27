@@ -79,7 +79,6 @@
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <climits>
 #include <cstdlib>
@@ -312,7 +311,7 @@ inline std::string_view bindingNameOnLine( std::string_view line, std::size_t ga
     }
 
     std::size_t e = head.size();
-    while( e > 0 && std::isspace( (unsigned char)head[e - 1] ) )
+    while( e > 0 && strkern::isAsciiSpace( head[e - 1] ) )
     {
         --e;
     }
@@ -321,7 +320,7 @@ inline std::string_view bindingNameOnLine( std::string_view line, std::size_t ga
     {
         --s;
     }
-    if( s == e || std::isdigit( (unsigned char)head[s] ) )
+    if( s == e || strkern::isAsciiDigit( head[s] ) )
     {
         return {};
     }
@@ -342,7 +341,7 @@ inline bool declaresConstant( std::string_view line, std::string_view name )
             continue;
         }
         std::size_t j = at + name.size();
-        while( j < line.size() && std::isspace( (unsigned char)line[j] ) )
+        while( j < line.size() && strkern::isAsciiSpace( line[j] ) )
         {
             ++j;
         }

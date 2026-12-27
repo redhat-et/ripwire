@@ -28,6 +28,7 @@
 #include "infra/enumcount.h"   // enumCountIsExact — kDepChangeNames has one row per DepChange value
 #include "gitstamp.h"      // gitstamp::dirtyPorcelainJoined — the at= stamp's own +dirty porcelain (worktreeChangedListing)
 #include "quality.h"       // gitHeadSha, kDefaultMaxFileBytes
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -472,7 +473,7 @@ inline DepManifest readGoMod( std::string_view text )
 // A find_package version argument (`1.2`, `1.2...3`, `1.2...<3`) as the spec a row prints: `>=1.2` (or `==1.2` with EXACT).
 inline std::string findPackageSpec( std::string_view ver, bool exact )
 {
-    if( ver.empty() || ver.front() < '0' || ver.front() > '9' )
+    if( ver.empty() || !strkern::isAsciiDigit( ver.front() ) )
     {
         return {};
     }
@@ -490,7 +491,7 @@ inline std::string findPackageSpec( std::string_view ver, bool exact )
 inline DepDialect fetchTagDialect( std::string_view tag ) noexcept
 {
     const std::string_view v = tag.starts_with( 'v' ) ? tag.substr( 1 ) : tag;
-    const bool shaped = !v.empty() && v.front() >= '0' && v.front() <= '9' && v.contains( '.' )
+    const bool shaped = !v.empty() && strkern::isAsciiDigit( v.front() ) && v.contains( '.' )
                      && v.find_first_not_of( "0123456789." ) == std::string_view::npos;
     return shaped ? DepDialect::Poetry : DepDialect::Opaque;
 }
@@ -615,7 +616,7 @@ inline std::optional<VersionText> parseVersion( std::string_view s )
         }
         out.v[ out.given++ ] = part;
         s = s.substr( digits );
-        s = s.size() > 1 && s.front() == '.' && ( std::isdigit( static_cast<unsigned char>( s[1] ) ) || s[1] == 'x' || s[1] == 'X' || s[1] == '*' ) ? s.substr( 1 ) : std::string_view();
+        s = s.size() > 1 && s.front() == '.' && ( strkern::isAsciiDigit( s[1] ) || s[1] == 'x' || s[1] == 'X' || s[1] == '*' ) ? s.substr( 1 ) : std::string_view();
     }
     return out.given > 0 || out.wildcard ? std::optional( out ) : std::nullopt;
 }

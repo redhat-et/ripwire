@@ -28,9 +28,9 @@
 #include "degradedscan.h" // readWhole / wholeWordAt / crossref's comment tests — the shared lexical helpers (unservedMemberDeclRefusal)
 #include "lexindex.h"     // forEachLexSubtoken / lexSubtokenHash — the per-definition token prefilter
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
@@ -206,7 +206,7 @@ inline bool memberDeclShaped( std::string_view line, std::size_t at, std::size_t
     }
     if( modifiersOnly )
     {
-        const bool goType = langFacts( lang ).memberDecl == MemberDecl::NameThenType && ( std::isalpha( (unsigned char)next ) || next == '*' || next == '[' || next == '_' );
+        const bool goType = langFacts( lang ).memberDecl == MemberDecl::NameThenType && ( strkern::isAsciiAlpha( next ) || next == '*' || next == '[' || next == '_' );
         return binds || goType;
     }
     // TYPE-FIRST: the name sits in the declarator slot right after a type — never inside an initializer (`int seed = valueToken;`
@@ -215,7 +215,7 @@ inline bool memberDeclShaped( std::string_view line, std::size_t at, std::size_t
     const bool             typeFirstLang  = langFacts( lang ).memberDecl == MemberDecl::TypeFirst;
     const std::size_t      lastByte       = prefix.find_last_not_of( " \t" );
     const char             typeEnd        = lastByte == std::string_view::npos ? '\0' : prefix[ lastByte ];
-    const bool             declaratorSlot = std::isalnum( (unsigned char)typeEnd ) || std::string_view( "_$>]?*," ).find( typeEnd ) != std::string_view::npos;
+    const bool             declaratorSlot = strkern::isAsciiAlnum( typeEnd ) || std::string_view( "_$>]?*," ).find( typeEnd ) != std::string_view::npos;
     return typeFirstLang && words >= 1 && prefix.find_first_of( "=(" ) == std::string_view::npos && declaratorSlot
         && ( ( next == '=' && next2 != '=' ) || next == ';' || next == '{' );
 }

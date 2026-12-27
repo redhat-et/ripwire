@@ -31,6 +31,7 @@
 
 #include "defectshape.h"
 #include "infra/sortutil.h"   // sortUnique: the tree's name sets
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::defectshape
 {
@@ -165,7 +166,7 @@ inline std::string_view scopeName( std::string_view src, const std::vector<Tok>&
 
 inline bool isConstName( std::string_view w ) noexcept
 {
-    if( w.size() >= 2 && w[0] == 'k' && w[1] >= 'A' && w[1] <= 'Z' )
+    if( w.size() >= 2 && w[0] == 'k' && strkern::isAsciiUpper( w[1] ) )
     {
         return true;
     }
@@ -521,7 +522,7 @@ private:
                 {
                     continue;
                 }
-                if( !isDigit( ch ) )
+                if( !strkern::isAsciiDigit( ch ) )
                 {
                     break;
                 }

@@ -109,9 +109,7 @@ inline std::optional<std::string> nonPortableRegexEscape( const std::string& pat
 
         const char escaped = pat[ i + 1 ];
         ++i;                                                                          // consume it: `\\Q` is an escaped backslash then a plain Q, not an escaped Q
-        const bool isAsciiLetter =    ( escaped >= 'a' && escaped <= 'z' )
-                                   || ( escaped >= 'A' && escaped <= 'Z' );
-        if( !isAsciiLetter )
+        if( !strkern::isAsciiAlpha( escaped ) )
         {
             continue;
         }
@@ -243,7 +241,7 @@ inline RegexQuantifier regexQuantifierAt( const std::string& pat, std::size_t at
 
     std::size_t cursor         = at + 1;
     std::size_t lowerDigitCount = 0;
-    while( cursor < pat.size() && pat[ cursor ] >= '0' && pat[ cursor ] <= '9' ) { ++cursor; ++lowerDigitCount; }
+    while( cursor < pat.size() && strkern::isAsciiDigit( pat[ cursor ] ) ) { ++cursor; ++lowerDigitCount; }
     if( lowerDigitCount == 0 )
     {
         return { false, false, false, 0 };
@@ -259,7 +257,7 @@ inline RegexQuantifier regexQuantifierAt( const std::string& pat, std::size_t at
 
     ++cursor;
     std::size_t upperDigitCount = 0;
-    while( cursor < pat.size() && pat[ cursor ] >= '0' && pat[ cursor ] <= '9' ) { ++cursor; ++upperDigitCount; }
+    while( cursor < pat.size() && strkern::isAsciiDigit( pat[ cursor ] ) ) { ++cursor; ++upperDigitCount; }
     if( cursor >= pat.size() || pat[cursor] != '}' )
     {
         return { false, false, false, 0 };
@@ -1730,14 +1728,14 @@ inline RegexToken regexEscapeTokenAt( const std::string& pat, std::size_t at ) n
     if( escaped >= '1' && escaped <= '9' )
     {
         token.kind = RegexTokenKind::Backref;
-        while( at + token.lengthCount < pat.size() && pat[ at + token.lengthCount ] >= '0' && pat[ at + token.lengthCount ] <= '9' )
+        while( at + token.lengthCount < pat.size() && strkern::isAsciiDigit( pat[ at + token.lengthCount ] ) )
         {
             ++token.lengthCount;
         }
         return token;
     }
     const unsigned char byte          = static_cast<unsigned char>( escaped );
-    const bool          isPunctuation = byte > 0x20 && byte < 0x7F && byte != '_' && !( byte >= '0' && byte <= '9' )
+    const bool          isPunctuation = byte > 0x20 && byte < 0x7F && byte != '_' && !strkern::isAsciiDigit( byte )
                                         && !( ( byte | 0x20 ) >= 'a' && ( byte | 0x20 ) <= 'z' );
     if( isPunctuation )
     {
@@ -1790,12 +1788,12 @@ inline RegexToken regexTokenAt( const std::string& pat, std::size_t at ) noexcep
         {
             std::size_t cursor = at + 1;
             std::uint64_t lower = 0, upper = 0;
-            for( ; pat[ cursor ] >= '0' && pat[ cursor ] <= '9'; ++cursor ) { lower = std::min( lower * 10 + std::uint64_t( pat[ cursor ] - '0' ), kRegexCountCap ); }
+            for( ; strkern::isAsciiDigit( pat[ cursor ] ); ++cursor ) { lower = std::min( lower * 10 + std::uint64_t( pat[ cursor ] - '0' ), kRegexCountCap ); }
             token.minCount = lower;
             token.maxCount = quant.isUnbounded ? kRegexCountCap : lower;
             if( pat[ cursor ] == ',' && !quant.isUnbounded )
             {
-                for( ++cursor; pat[ cursor ] >= '0' && pat[ cursor ] <= '9'; ++cursor ) { upper = std::min( upper * 10 + std::uint64_t( pat[ cursor ] - '0' ), kRegexCountCap ); }
+                for( ++cursor; strkern::isAsciiDigit( pat[ cursor ] ); ++cursor ) { upper = std::min( upper * 10 + std::uint64_t( pat[ cursor ] - '0' ), kRegexCountCap ); }
                 token.maxCount = std::max( upper, lower );
             }
         }
@@ -1908,7 +1906,7 @@ inline RegexRequiredLiterals regexRequiredLiteralsOf( const std::string& pat, Re
             else
             {
                 const char byte = token.literal;
-                run.push_back( ( isFolded && byte >= 'A' && byte <= 'Z' ) ? char( byte + 0x20 ) : byte );
+                run.push_back( isFolded ? strkern::asciiLower( byte ) : byte );
             }
             break;
         case RegexTokenKind::Alternation:
@@ -2209,7 +2207,7 @@ inline bool regexHoldsFoldedLiteral( const char* p, std::size_t n, const std::st
     strkern::Byteset256 head;
     const unsigned char first = static_cast<unsigned char>( lowered[ 0 ] );
     head.add( first );
-    head.add( ( first >= 'a' && first <= 'z' ) ? static_cast<unsigned char>( first - 0x20 ) : first );
+    head.add( strkern::asciiUpper( first ) );
     for( std::size_t k = 0; k + m <= n; ++k )
     {
         k += strkern::findByteset( p + k, n - m + 1 - k, head );

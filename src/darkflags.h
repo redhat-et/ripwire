@@ -1267,6 +1267,7 @@ struct ShellCompound
     bool        isAfterPipe = false;         // it is a pipeline component (`cmd | while …; do …; done`)
     bool        isLastPipeAtOpen = false;    // ShellScan::isLastPipe when it opened (a child's shopt is undone at its end)
     bool        isLastPipeAtList = false;    // … and when its && / || list started (ShellCommand::isLastPipeAtList)
+    std::uint32_t function = UINT32_MAX;     // the function body this compound command opens (`f() if … fi`), else none
 };
 struct ShellCommand
 {
@@ -1323,8 +1324,9 @@ struct ShellPending
 // word that may name a function, and whether some function body was not a `{ … }` group (then the rule stands down).
 struct ShellCallGraph
 {
-    // A `{` body: its name, where the `{` sits, the function it is nested in (UINT32_MAX = none, ShellScan::kNoFunction),
-    // and whether it was defined at the file's top level (in no function and no subshell). Parallel to functionEnds.
+    // A function body (`{ … }`, or a tracked compound `if … fi` / `while … done` / `case … esac`): its name, where the
+    // body opens, the function it is nested in (UINT32_MAX = none, ShellScan::kNoFunction), and whether it was defined
+    // at the file's top level (in no function and no subshell). Parallel to functionEnds.
     struct FunctionDef
     {
         std::string_view                        name;
@@ -1346,7 +1348,7 @@ struct ShellCallGraph
     std::string_view         headName;             // the head just seen: the name its `{` defines
     std::vector<Call>        calls;                // command words that look like a function name, in scan order
     std::vector<Call>        dynamicCalls;         // command words the scan cannot name (`"$1"`, `$cmd`, `eval`): any function
-    bool                     hasUntrackedBody = false;   // a body that is not a `{ … }` group (`f() if … fi`, `f() ( … )`):
+    bool                     hasUntrackedBody = false;   // a body the call graph cannot name (`f() ( … )`, `f() (( … ))`):
                                                          // its writes look top-level, so the rule cannot trust them
 };
 
@@ -1389,7 +1391,7 @@ struct ShellScan
     struct Brace
     {
         bool          isFunction = false;    // this `{` opened a function body
-        std::uint32_t function = kNoFunction;   // the function the group sits in (its index in functionEnds)
+        std::uint32_t function = kNoFunction;   // a function body's index in functionEnds; a plain group's enclosing function
     };
 
     // The next stop byte at or after a position on one line, memoized: a query from inside the span the previous
@@ -1406,18 +1408,19 @@ struct ShellScan
     bool                       isAnsiC = false;        // the open single quote is `$'…'`: backslash escapes inside it
     bool                       isContinued = false;    // the previous line ended in `\`: the same command goes on
     std::vector<HeredocOpener> heredocs;               // bodies still to come, in opening order (`cat <<A <<B`)
-    bool                       isFunctionNext = false; // `name()` or `function name` seen: the next `{` is its body
+    bool                       isFunctionNext = false; // `name()` or `function name` seen: the next compound command is its body
     bool                       isFunctionName = false; // `function` seen: the next word is the name
     std::vector<Brace>         braces;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> functionEnds;   // per function: its closing `}` (line, col)
-    ShellCallGraph             callGraph;              // what the call-order rule reads (#1015)
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> functionEnds;   // per function: its closing `}`, `fi`, `done` or `esac` (line, col)
+    std::vector<std::uint32_t> functions;              // open function bodies, innermost last (a `{ … }` group or a compound body)
+    ShellCallGraph             callGraph;              // what the call-order rule reads (#1015); defs is parallel to functionEnds, one per entry
     std::vector<std::pair<std::size_t, std::uint32_t>>   scopedWrites;  // (fh.writes index, function) per local write
     std::vector<ShellFunctionWrite> functionWrites;    // every write inside a function body (shellCloseScopes)
     bool                       isLastPipe = false;     // `shopt -s lastpipe` in force here (a child's is undone at its end)
     ShellNarrowChain           narrowed;               // shellNarrowFrom's visit-once chain over fh.writes
     NextStop                   wordEnd, bracket;       // the next blank or `;&|`, the next `]`
 
-    std::uint32_t function() const noexcept { return braces.empty() ? kNoFunction : braces.back().function; }
+    std::uint32_t function() const noexcept { return functions.empty() ? kNoFunction : functions.back(); }
 };
 
 inline constexpr std::string_view kShellCmdSeparators = ";&|";   // the bytes that end a simple command
@@ -1600,14 +1603,17 @@ inline void shellBraceWord( bool isOpen, std::uint32_t lineNo, std::size_t at, S
 {
     if( isOpen )
     {
-        const bool isFunction = std::exchange( st.isFunctionNext, false );
+        const bool    isFunction = std::exchange( st.isFunctionNext, false );
+        std::uint32_t function   = st.function();
         if( isFunction )
         {
+            function = std::uint32_t( st.functionEnds.size() );
             st.functionEnds.emplace_back( UINT32_MAX, UINT32_MAX );
             st.callGraph.defs.push_back( ShellCallGraph::FunctionDef{ std::exchange( st.callGraph.headName, {} ), { lineNo, std::uint32_t( at ) },
-                                                               st.function(), st.function() == ShellScan::kNoFunction && st.frames.size() == 1 } );
+                                                                       st.function(), st.function() == ShellScan::kNoFunction && st.frames.size() == 1 } );
+            st.functions.push_back( function );
         }
-        st.braces.push_back( ShellScan::Brace{ isFunction, isFunction ? std::uint32_t( st.functionEnds.size() - 1 ) : st.function() } );
+        st.braces.push_back( ShellScan::Brace{ isFunction, function } );
         return;
     }
     if( st.braces.empty() )
@@ -1616,7 +1622,12 @@ inline void shellBraceWord( bool isOpen, std::uint32_t lineNo, std::size_t at, S
     }
     if( st.braces.back().isFunction )
     {
-        st.functionEnds[ st.braces.back().function ] = { lineNo, std::uint32_t( at ) };
+        const std::uint32_t function = st.braces.back().function;
+        st.functionEnds[ function ] = { lineNo, std::uint32_t( at ) };
+        if( !st.functions.empty() && st.functions.back() == function )
+        {
+            st.functions.pop_back();
+        }
     }
     st.braces.pop_back();
 }
@@ -1628,7 +1639,8 @@ inline void shellHoldWrite( ShellScan::Frame& f, std::string_view name, std::uin
 }
 
 // A command word that is not `{` / `}`: a function head (`f()`, or `function` whose name comes next), or a word that may
-// call a function (#1015). A head whose body did not open with `{` leaves a body the scanner cannot bound.
+// call a function (#1015). A compound body (`if … fi`, `while … done`, `case … esac`) is bound by shellTrackBodyOpen;
+// any other non-brace spelling (`f() ( … )`, `f() (( … ))`) marks the body untracked, so the rule stands down for the file.
 inline void shellHeadOrCall( std::string_view line, std::size_t at, const ShellWord& w, std::uint32_t lineNo, ShellScan& st )
 {
     st.callGraph.hasUntrackedBody = st.callGraph.hasUntrackedBody || st.isFunctionNext;
@@ -1826,6 +1838,41 @@ inline void shellShoptWord( const ShellWord& w, ShellScan::Frame& f, ShellScan& 
 inline constexpr std::string_view kShellCompoundOpeners[] = { "if", "while", "until", "for", "select", "case", "{" };
 inline constexpr std::string_view kShellCompoundClosers[] = { "fi", "done", "esac", "}" };
 
+// `f() if … fi`, `f() while … done`, `f() case … esac`: the compound command at command position is the function's
+// body, so its closer is where the function's local/declare writes stop shadowing, exactly like a `{ … }` body's `}`.
+// Plain writes stay call-unaware, as they are in a `{ … }` body (#1082). A `{` is left to shellBraceWord, which owns
+// the brace stack. Returns the body's function id, or kNoFunction when this compound opens no body. The callGraph def
+// is appended in lockstep with functionEnds (#1015): the call graph indexes functions by that id.
+inline std::uint32_t shellTrackBodyOpen( ShellScan& st, std::string_view opener, std::uint32_t lineNo, std::size_t at )
+{
+    if( !st.isFunctionNext || opener == "{" )
+    {
+        return ShellScan::kNoFunction;
+    }
+    const std::uint32_t function = std::uint32_t( st.functionEnds.size() );
+    st.functionEnds.emplace_back( UINT32_MAX, UINT32_MAX );
+    st.callGraph.defs.push_back( ShellCallGraph::FunctionDef{ std::exchange( st.callGraph.headName, {} ), { lineNo, std::uint32_t( at ) },
+                                                               st.function(), st.function() == ShellScan::kNoFunction && st.frames.size() == 1 } );
+    st.functions.push_back( function );
+    st.isFunctionNext = false;
+    return function;
+}
+
+// The compound that was a function's body closed at (line, col): record where its local/declare writes stop shadowing
+// and close the body. A compound that opened no body is a no-op.
+inline void shellTrackBodyClose( ShellScan& st, const ShellCompound& closed, std::uint32_t lineNo, std::size_t at )
+{
+    if( closed.function == ShellScan::kNoFunction )
+    {
+        return;
+    }
+    st.functionEnds[ closed.function ] = { lineNo, std::uint32_t( at ) };
+    if( !st.functions.empty() && st.functions.back() == closed.function )
+    {
+        st.functions.pop_back();
+    }
+}
+
 // A compound command opens or closes at command position (an `esac` also where a pattern is due). One that is a
 // pipeline component runs in a child shell: after a `|` it ends at its closer (unless lastpipe runs the pipeline's
 // last command here), and before a `|` or `&` at that separator (ShellCommand::compoundFrom, shellEndCommand).
@@ -1836,8 +1883,9 @@ inline void shellCompoundWord( const ShellWord& w, std::uint32_t lineNo, std::si
     const auto        isIn  = [ & ]( const auto& words ) { return std::find( std::begin( words ), std::end( words ), w.word ) != std::end( words ); };
     if( isCmd && isIn( kShellCompoundOpeners ) )
     {
+        const std::uint32_t function = shellTrackBodyOpen( st, w.word, lineNo, at );
         f.cmd.compounds.push_back( ShellCompound{ fh.writes.size(), f.cmd.listFrom, std::exchange( f.cmd.isPipeTail, false ),
-                                                  st.isLastPipe, f.cmd.isLastPipeAtList } );
+                                                  st.isLastPipe, f.cmd.isLastPipeAtList, function } );
         return;
     }
     const bool isEsac = w.word == "esac" && f.cases > 0 && ( f.isPattern || f.isCmdPos );
@@ -1847,6 +1895,7 @@ inline void shellCompoundWord( const ShellWord& w, std::uint32_t lineNo, std::si
     }
     const ShellCompound closed = f.cmd.compounds.back();
     f.cmd.compounds.pop_back();
+    shellTrackBodyClose( st, closed, lineNo, at );
     if( closed.isAfterPipe && !closed.isLastPipeAtOpen )   // lastpipe as the pipeline started decides where it runs
     {
         shellNarrowFrom( st, fh, closed.writesFrom, lineNo, at );
@@ -2118,6 +2167,20 @@ inline ShellParen shellParenAt( const ShellScan::Frame& f, std::string_view line
     return i > 0 && line[ i - 1 ] == '=' ? ShellParen::List : ShellParen::None;   // X=( … ), X+=( … )
 }
 
+// Whether the `(` at `i` is a pending function head's SPACED SIGNATURE, not a subshell: Bash rejects an empty subshell, so
+// `( )` while a head is pending can only be that head's signature — on the head's own line (`function f ( )`) and on a
+// CONTINUATION line (`function f \` then `( )`) alike (#1083 review + B02 round, joyful).
+inline bool shellIsSignatureParen( const ShellScan& st, ShellParen kind, std::string_view line, std::size_t i ) noexcept
+{
+    if( kind != ShellParen::Command || !st.isFunctionNext )
+    {
+        return false;
+    }
+    const std::size_t close = line.find( ')', i + 1 );
+    return close != std::string_view::npos
+        && std::all_of( line.begin() + i + 1, line.begin() + close, []( char c ) { return c == ' ' || c == '\t'; } );
+}
+
 // Push the frame whatever opens at `i` needs (shellParenAt). Returns the index of its last opening byte, or npos when
 // nothing opens here. `((` is arithmetic (`<<` a shift, words assignments); one `(` is a child shell.
 inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, ShellScan& st )
@@ -2126,6 +2189,12 @@ inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, ShellSc
     const ShellParen  kind = shellParenAt( f, line, i );
     if( kind == ShellParen::None )
     {
+        return std::string_view::npos;
+    }
+    if( shellIsSignatureParen( st, kind, line, i ) )
+    {
+        // `function f ( )`: the pending head's SPACED SIGNATURE, not a subshell — skip it as the tight `f()` spelling's
+        // in-word `()` is skipped, so the body's opener still takes the marker (#1083 re-review + B02 round, joyful)
         return std::string_view::npos;
     }
     if( kind == ShellParen::Subst && f.atWordStart && !f.isDq && !f.isPattern && !f.isDblTest )
@@ -2150,6 +2219,8 @@ inline std::size_t shellOpenFrame( std::string_view line, std::size_t i, ShellSc
     {
         f.kw = ShellScan::Kw::None;   // a `for (( … ))` header is arithmetic, not a NAME list
         f.cmd.hasWords = true;        // `cmd | ( … )`: the subshell IS the pipeline's command, so a new line ends it
+        st.callGraph.hasUntrackedBody = st.callGraph.hasUntrackedBody || st.isFunctionNext;   // `f() ( … )` / `f() (( … ))`: a body the call graph cannot name, so the rule stands down (#1015)
+        st.isFunctionNext = false;    // `f() ( … )`: the subshell IS the body, its writes end at its `)`; the head must not leak onto a later group
     }
     const std::size_t paren   = kind == ShellParen::Subst ? i + 1 : i;   // the first `(`
     const bool        isArith = paren + 1 < line.size() && line[ paren + 1 ] == '(';

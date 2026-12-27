@@ -57,6 +57,7 @@
 #include "lexical.h"                 // routeLower — the ASCII-lowered question
 #include "questionsubjectswitch.h"   // questionSubjectOn
 #include "serialize.h"               // escapeXml — the attribute values
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::qsubject
 {
@@ -164,7 +165,7 @@ static_assert( kReadsPythonFrom && kReadsEsNamed && kReadsRustUse && kReadsParen
 // Python's \s on ASCII: the six whitespace bytes, one set for every test, trim and skip below.
 inline constexpr std::string_view kSpaceBytes = " \t\n\r\f\v";
 [[nodiscard]] constexpr bool isSpace( char c ) noexcept { return c != '\0' && kSpaceBytes.find( c ) != std::string_view::npos; }
-[[nodiscard]] constexpr bool isSegHead( char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '_' || c == '$'; }
+[[nodiscard]] constexpr bool isSegHead( char c ) noexcept { return strkern::isAsciiAlpha( c ) || c == '_' || c == '$'; }
 [[nodiscard]] inline bool isWordOrDollar( std::string_view s, std::size_t i ) noexcept { return s[ i ] == '$' || isWordAt( s, i ); }
 [[nodiscard]] constexpr bool isContinuation( char c ) noexcept { return ( static_cast<unsigned char>( c ) & 0xC0u ) == 0x80u; }
 // Code points in s[a, b).
@@ -268,7 +269,7 @@ inline constexpr std::string_view kSpaceBytes = " \t\n\r\f\v";
 // QSUBJECT v1's code_shaped reads [a-z0-9][A-Z] where rules.py's codeish reads [a-z][A-Z].
 [[nodiscard]] inline bool isCodeShaped( std::string_view s ) noexcept
 {
-    const auto digitUpper = std::ranges::adjacent_find( s, []( char a, char b ) { return a >= '0' && a <= '9' && b >= 'A' && b <= 'Z'; } );
+    const auto digitUpper = std::ranges::adjacent_find( s, []( char a, char b ) { return strkern::isAsciiDigit( a ) && strkern::isAsciiUpper( b ); } );
     return rw::forroute::detail::isCodeShaped( s ) || digitUpper != s.end();
 }
 

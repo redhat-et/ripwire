@@ -480,8 +480,8 @@ private:
     }
     static bool identLike( std::string_view s ) noexcept
     {
-        return !s.empty() && std::ranges::all_of( s, []( char c ) { return c == '_' || c == '$' || ( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || static_cast<unsigned char>( c ) >= 0x80; } )
-            && !( s.front() >= '0' && s.front() <= '9' );
+        return !s.empty() && std::ranges::all_of( s, []( char c ) { return c == '_' || c == '$' || strkern::isAsciiAlnum( c ) || static_cast<unsigned char>( c ) >= 0x80; } )
+            && !strkern::isAsciiDigit( s.front() );
     }
     bool testFile( std::uint32_t f ) const { return isTestPath( rootRelPath( m_ing, f ) ); }
 
@@ -742,7 +742,7 @@ inline std::vector<std::string> taskIdents( std::string_view task )
     std::string              cur;
     for( const char c : std::string( task ) + " " )
     {
-        if( c == '_' || c == '$' || ( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) )
+        if( c == '_' || c == '$' || strkern::isAsciiAlnum( c ) )
         {
             cur += c;
         }
@@ -772,14 +772,14 @@ inline bool sharesWord( std::string_view key, const std::vector<std::string>& wo
     for( std::size_t i = 0; i <= key.size(); ++i )
     {
         const char c     = i < key.size() ? key[i] : '_';
-        const bool split = c == '_' || c == '$' || ( c >= '0' && c <= '9' )
-                        || ( c >= 'A' && c <= 'Z' && !cur.empty() && cur.back() >= 'a' && cur.back() <= 'z' );
+        const bool split = c == '_' || c == '$' || strkern::isAsciiDigit( c )
+                        || ( strkern::isAsciiUpper( c ) && !cur.empty() && strkern::isAsciiLower( cur.back() ) );
         if( split && !cur.empty() )
         {
             subs.push_back( normWord( std::move( cur ) ) );
             cur.clear();
         }
-        if( c != '_' && c != '$' && !( c >= '0' && c <= '9' ) )
+        if( c != '_' && c != '$' && !strkern::isAsciiDigit( c ) )
         {
             cur += c;
         }
@@ -827,8 +827,8 @@ inline bool isRegistrationCallee( std::string_view callee, bool decorator = fals
     for( std::size_t i = 0; i <= name.size(); ++i )
     {
         const char c     = i < name.size() ? name[i] : '_';
-        const bool upper = c >= 'A' && c <= 'Z';
-        const bool split = c == '_' || ( upper && i > 0 && name[i - 1] >= 'a' && name[i - 1] <= 'z' );
+        const bool upper = strkern::isAsciiUpper( c );
+        const bool split = c == '_' || ( upper && i > 0 && strkern::isAsciiLower( name[i - 1] ) );
         if( split && n > 0 )
         {
             take();

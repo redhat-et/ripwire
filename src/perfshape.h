@@ -32,6 +32,7 @@
 #include <string_view>
 
 #include "infra/namesplit.h"   // isIdentChar — the ONE ASCII identifier-byte test
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw::perfshape
 {
@@ -400,7 +401,7 @@ inline CallReceiver receiverOfCall( std::string_view src, std::size_t at, std::s
         --chainStart;
     }
     const std::string_view chain = src.substr( chainStart, chainEnd - chainStart );
-    if( chain.empty() || chain.front() == '.' || ( chain.front() >= '0' && chain.front() <= '9' ) )
+    if( chain.empty() || chain.front() == '.' || strkern::isAsciiDigit( chain.front() ) )
     {
         return CallReceiver::Other;   // `f( x ).name`, `a[ i ].name`, `( 0 ).name`: an expression's value
     }

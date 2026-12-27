@@ -66,9 +66,9 @@
 #include "infra/Diagnostics.h"  // ASSUME / DISCLOSE
 
 #include "btree.hpp"      // gtl::btree_map — sorted iteration (house rule: never std::map)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <functional>
 #include <limits>       // std::numeric_limits — IntEval::apply refuses the one quotient int64 cannot hold
@@ -174,7 +174,7 @@ inline std::string flattenSpace( std::string_view s, std::size_t cap )
         {
             break;
         }
-        if( std::isspace( (unsigned char)c ) != 0 ) { pendingSpace = !out.empty(); continue; }
+        if( strkern::isAsciiSpace( c ) ) { pendingSpace = !out.empty(); continue; }
         if( pendingSpace ) { out.push_back( ' ' ); pendingSpace = false; }
         out.push_back( c );
     }
@@ -358,7 +358,7 @@ inline void forEachKeywordCall( std::string_view text, std::string_view keyword,
             continue;
         }
         std::size_t p = at + keyword.size();
-        while( p < text.size() && std::isspace( (unsigned char)text[p] ) != 0 )
+        while( p < text.size() && strkern::isAsciiSpace( text[p] ) )
         {
             ++p;
         }
@@ -497,7 +497,7 @@ inline void harvestValueConstant( ConstTable& table, std::string_view line )
     const std::string_view lhs     = line.substr( 0, eq );
     const bool             isDecl  = containsWord( lhs, "constexpr" ) || containsWord( lhs, "const" );
     std::size_t            nameEnd = eq;
-    while( nameEnd > 0 && std::isspace( (unsigned char)line[nameEnd - 1] ) != 0 )
+    while( nameEnd > 0 && strkern::isAsciiSpace( line[nameEnd - 1] ) )
     {
         --nameEnd;
     }
@@ -734,7 +734,7 @@ private:
 
     static void skipWs( std::string_view s, std::size_t& i )
     {
-        while( i < s.size() && std::isspace( (unsigned char)s[i] ) != 0 )
+        while( i < s.size() && strkern::isAsciiSpace( s[i] ) )
         {
             ++i;
         }
@@ -804,10 +804,10 @@ private:
             }
             return v;
         }
-        if( std::isdigit( (unsigned char)s[i] ) != 0 )
+        if( strkern::isAsciiDigit( s[i] ) )
         {
             std::int64_t v = 0;
-            while( i < s.size() && std::isdigit( (unsigned char)s[i] ) != 0 )
+            while( i < s.size() && strkern::isAsciiDigit( s[i] ) )
             {
                 if( v > ( 1ll << 40 ) ) { ok = false; return 0; }      // absurd literal — refuse, never wrap
                 v = v * 10 + ( s[ i++ ] - '0' );
@@ -1848,7 +1848,7 @@ inline std::vector<std::string> templateParamsAt( std::string_view src, const De
     else
     {
         std::size_t back = site.headStart;
-        while( back > 0 && std::isspace( (unsigned char)src[back - 1] ) != 0 )
+        while( back > 0 && strkern::isAsciiSpace( src[back - 1] ) )
         {
             --back;
         }
@@ -2823,7 +2823,7 @@ inline bool opensAttrSpecifier( std::string_view s, std::size_t at )
 {
     static constexpr std::string_view kAttrKeywords[] = { "alignas", "__attribute__", "decltype" };
     std::size_t wordEnd = at;
-    while( wordEnd > 0 && std::isspace( (unsigned char)s[wordEnd - 1] ) != 0 ) { --wordEnd; }
+    while( wordEnd > 0 && strkern::isAsciiSpace( s[wordEnd - 1] ) ) { --wordEnd; }
     std::size_t wordStart = wordEnd;
     while( wordStart > 0 && identByte( (unsigned char)s[wordStart - 1] ) ) { --wordStart; }
     const std::string_view word = s.substr( wordStart, wordEnd - wordStart );
@@ -3056,7 +3056,7 @@ inline bool atDirectiveStart( std::string_view body, std::size_t at )
         {
             return true;
         }
-        if( std::isspace( (unsigned char)body[i] ) == 0 )
+        if( !strkern::isAsciiSpace( body[i] ) )
         {
             return false;
         }
@@ -3366,7 +3366,7 @@ inline std::string squeeze( std::string_view s )
     out.reserve( s.size() );
     for( char c : s )
     {
-        if( std::isspace( (unsigned char)c ) == 0 )
+        if( !strkern::isAsciiSpace( c ) )
         {
             out.push_back( c );
         }
@@ -3379,13 +3379,13 @@ inline std::string squeeze( std::string_view s )
 // conflict — so an unterminated literal is a refusal, not a partial answer.
 inline bool wholeIntLiteral( std::string_view compact, std::size_t from, std::size_t stop, std::uint32_t& out )
 {
-    if( from >= stop || std::isdigit( (unsigned char)compact[from] ) == 0 )
+    if( from >= stop || !strkern::isAsciiDigit( compact[from] ) )
     {
         return false;
     }
     std::uint64_t v = 0;
     std::size_t   j = from;
-    while( j < stop && std::isdigit( (unsigned char)compact[j] ) != 0 )
+    while( j < stop && strkern::isAsciiDigit( compact[j] ) )
     {
         v = v * 10 + std::uint64_t( compact[ j++ ] - '0' );
         if( v > 0xFFFFFFFFull )
@@ -3431,7 +3431,7 @@ inline bool extractSizeAssert( std::string_view compact, std::string_view fn, st
         if( at >= 3 && compact.compare( at - 2, 2, "==" ) == 0 )
         {
             std::size_t start = at - 2;
-            while( start > 0 && std::isdigit( (unsigned char)compact[start - 1] ) != 0 )
+            while( start > 0 && strkern::isAsciiDigit( compact[start - 1] ) )
             {
                 --start;
             }

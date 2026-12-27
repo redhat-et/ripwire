@@ -40,6 +40,7 @@
 #include "cppscopechain.h"      // editCheckBlankComments / editCheckParamOpen / editCheckSplitParams / editCheckTypeTokens / the chain readers
 #include "docparse.h"           // detail::readWholeFile — the one whole-file read
 #include "infra/namesplit.h"    // namesplit::isIdentChar
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstdint>
@@ -228,7 +229,7 @@ inline std::optional<std::vector<std::string_view>> callIdentifierArgs( std::str
                 return std::nullopt;
             }
             const std::string_view arg = text.substr( b, e + 1 - b );
-            if( std::ranges::any_of( arg, []( char ch ) { return !namesplit::isIdentChar( ch ); } ) || ( arg[ 0 ] >= '0' && arg[ 0 ] <= '9' ) )
+            if( std::ranges::any_of( arg, []( char ch ) { return !namesplit::isIdentChar( ch ); } ) || strkern::isAsciiDigit( arg[ 0 ] ) )
             {
                 return std::nullopt;   // `a b` (a macro-built argument) or a number
             }

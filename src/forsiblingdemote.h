@@ -39,6 +39,7 @@
 #include "serialize.h" // attrOf
 #include "subjectanchor.h" // subject_detail::hasNameSyntax
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -260,7 +261,7 @@ inline RowWant rowWant( filesyms_detail::FileLookup& files, const AnswerRow& r )
     const std::string_view l = attrOf( r.attrs, "l" );
     std::from_chars( l.data(), l.data() + l.size(), w.line );
     if( const std::size_t colon = p.rfind( ':' ); colon != std::string::npos && colon + 1 < p.size()
-        && std::ranges::all_of( std::string_view( p ).substr( colon + 1 ), []( char c ) { return c >= '0' && c <= '9'; } ) )
+        && std::ranges::all_of( std::string_view( p ).substr( colon + 1 ), []( char c ) { return strkern::isAsciiDigit( c ); } ) )
     {
         const std::string_view tail = std::string_view( p ).substr( colon + 1 );
         std::uint32_t line = 0;

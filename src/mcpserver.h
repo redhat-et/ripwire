@@ -238,7 +238,7 @@ inline Request readRequest( int fd, bool& tooManyHeaderBytes, bool& tooLargeBody
                 std::size_t cl = 0;  bool any = false, bad = false;
                 for( char c : val )
                 {
-                    if( c < '0' || c > '9' ) { bad = true; break; }
+                    if( !strkern::isAsciiDigit( c ) ) { bad = true; break; }
                     any = true;
                     const std::size_t digit = std::size_t( c - '0' );
                     if( cl > ( kMaxBodyBytes + 1 - digit ) / 10 ) { cl = kMaxBodyBytes + 1; break; }   // saturate before multiply/add
@@ -423,7 +423,7 @@ inline int runMcpHttp( const McpHttpConfig& cfg )
     int port = 0;
     {
         bool any = false;
-        for( char c : portStr ) { if( c < '0' || c > '9' ) { port = -1; break; } any = true; port = port * 10 + ( c - '0' ); if( port > 65535 ) { port = -1; break; } }
+        for( char c : portStr ) { if( !strkern::isAsciiDigit( c ) ) { port = -1; break; } any = true; port = port * 10 + ( c - '0' ); if( port > 65535 ) { port = -1; break; } }
         if( !any )
         {
             port = -1;

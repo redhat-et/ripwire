@@ -59,6 +59,7 @@
 #include "model.h"
 #include "questionclass.h"   // T4: questionIsWhereDefined
 #include "search.h"          // grepCollect / grepCollectAux
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -222,10 +223,6 @@ namespace detail
 {
 using rw::qclass::detail::afterLeadingSpace;   // `^\s*` off — the one left trim, shared with the class rule
 
-inline bool isWordByte( char c ) noexcept
-{
-    return rw::namesplit::isIdentChar( c );
-}
 
 // the value of attribute `key` in the open tag `tag` (XML-unescaped), or nullopt
 inline std::optional<std::string> tagAttr( std::string_view tag, std::string_view key )
@@ -272,7 +269,7 @@ inline std::optional<std::string> tagAttr( std::string_view tag, std::string_vie
 inline std::size_t tagNum( std::string_view tag, std::string_view key, std::size_t fallback )
 {
     const std::optional<std::string> v = tagAttr( tag, key );
-    if( !v || v->empty() || v->size() > 12 || !std::ranges::all_of( *v, []( char c ) { return c >= '0' && c <= '9'; } ) )
+    if( !v || v->empty() || v->size() > 12 || !std::ranges::all_of( *v, []( char c ) { return strkern::isAsciiDigit( c ); } ) )
     {
         return fallback;
     }
@@ -359,7 +356,7 @@ inline std::vector<std::string_view> linesAbove( std::string_view text, std::siz
 inline std::string_view headName( std::string_view s ) noexcept
 {
     std::size_t e = 0;
-    while( e < s.size() && ( isWordByte( s[e] ) || s[e] == '.' || s[e] == ':' ) )
+    while( e < s.size() && ( rw::namesplit::isIdentChar( s[e] ) || s[e] == '.' || s[e] == ':' ) )
     {
         ++e;
     }
@@ -641,7 +638,7 @@ inline std::string_view qualifierBefore( std::string_view text, std::size_t at )
         return {};
     }
     std::size_t b = e;
-    while( b > 0 && isWordByte( text[b - 1] ) )
+    while( b > 0 && rw::namesplit::isIdentChar( text[b - 1] ) )
     {
         --b;
     }
@@ -924,7 +921,7 @@ inline bool stringNamesLeaf( std::string_view text, std::size_t at, std::size_t 
         {
             return true;
         }
-        if( !( isWordByte( c ) || c == '.' || c == ':' || c == '/' ) )
+        if( !( rw::namesplit::isIdentChar( c ) || c == '.' || c == ':' || c == '/' ) )
         {
             return false;
         }
@@ -1131,7 +1128,7 @@ inline bool pasteBuildsAt( std::string_view t, std::size_t at, std::string_view 
         --b;
     }
     std::size_t bs = b;
-    while( bs > 0 && isWordByte( t[bs - 1] ) )
+    while( bs > 0 && rw::namesplit::isIdentChar( t[bs - 1] ) )
     {
         --bs;
     }
@@ -1141,7 +1138,7 @@ inline bool pasteBuildsAt( std::string_view t, std::size_t at, std::string_view 
         ++e;
     }
     std::size_t ee = e;
-    while( ee < t.size() && isWordByte( t[ee] ) )
+    while( ee < t.size() && rw::namesplit::isIdentChar( t[ee] ) )
     {
         ++ee;
     }
@@ -1210,8 +1207,8 @@ inline bool tailTemplateAt( std::string_view t, std::size_t at, std::size_t len 
 // the leaf's word-boundary cuts (`do_|thing`, `on|Click|Ts`), both sides at least `minSide` bytes
 inline std::vector<std::size_t> segmentCuts( std::string_view leaf, std::size_t minSide )
 {
-    auto isUpper = []( char c ) { return c >= 'A' && c <= 'Z'; };
-    auto isLower = []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ); };
+    auto isUpper = []( char c ) { return strkern::isAsciiUpper( c ); };
+    auto isLower = []( char c ) { return strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c ); };
     std::vector<std::size_t> cuts;
     for( std::size_t k = minSide; k + minSide <= leaf.size(); ++k )
     {
@@ -1604,7 +1601,7 @@ struct LiteralClosure
         for( std::size_t k = l.find( leaf ); k != std::string_view::npos; k = l.find( leaf, k + 1 ) )
         {
             const std::size_t at = base + k;
-            if( ( at == 0 || !isWordByte( text[at - 1] ) ) && ( at + leaf.size() >= text.size() || !isWordByte( text[at + leaf.size()] ) ) )
+            if( ( at == 0 || !rw::namesplit::isIdentChar( text[at - 1] ) ) && ( at + leaf.size() >= text.size() || !rw::namesplit::isIdentChar( text[at + leaf.size()] ) ) )
             {
                 token( f, lineNo, text, tiers, at );
             }
@@ -1731,7 +1728,7 @@ inline void unindexedHits( Grade& gr, const IngestResult& ing, std::string_view 
         bool                   whole = false;
         for( std::size_t at = l.find( leaf ); at != std::string_view::npos && !whole; at = l.find( leaf, at + 1 ) )
         {
-            whole = ( at == 0 || !isWordByte( l[at - 1] ) ) && ( at + leaf.size() >= l.size() || !isWordByte( l[at + leaf.size()] ) );
+            whole = ( at == 0 || !rw::namesplit::isIdentChar( l[at - 1] ) ) && ( at + leaf.size() >= l.size() || !rw::namesplit::isIdentChar( l[at + leaf.size()] ) );
         }
         n += ( whole && pathTierOf( h.path ) != PathTier::Doc ) ? 1 : 0;
     }

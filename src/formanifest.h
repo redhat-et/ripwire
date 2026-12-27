@@ -60,6 +60,7 @@
 #include "resolve.h" // trimWs
 #include "serialize.h" // escapeXml
 #include "verbfs_seam.h" // VERB-FS: a probed directory whose signature is unchanged answers its names' kinds from the record
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -453,7 +454,7 @@ inline std::string_view goModuleName( std::string_view path ) noexcept
 {
     std::string_view seg = lastSegment( path );
     if( seg.size() >= 2 && seg[0] == 'v' && std::ranges::all_of( seg.substr( 1 ), []( char c )
-                                                                 { return c >= '0' && c <= '9'; } ) )
+                                                                 { return strkern::isAsciiDigit( c ); } ) )
     {
         path = path.substr( 0, path.rfind( '/' ) == std::string_view::npos ? 0 : path.rfind( '/' ) );
         seg = lastSegment( path );
@@ -880,7 +881,7 @@ inline void splitTaskToken( std::string_view tok, Add&& add )
     char lastSep = 0; // the last non-alphanumeric byte after a run: '.' before the final run makes it an extension
     for( const char c : tok )
     {
-        const bool alnum = ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' );
+        const bool alnum = strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c );
         folded += alnum ? std::string( 1, c ) : std::string();
         part += alnum ? std::string( 1, c ) : std::string();
         if( !alnum && !part.empty() )
@@ -930,7 +931,7 @@ inline std::string foldedName( std::string_view name )
     for( const char c : lastSegment( name ) )
     {
         const char l = char( lexLowerByte( static_cast<unsigned char>( c ) ) );
-        if( ( l >= 'a' && l <= 'z' ) || ( l >= '0' && l <= '9' ) )
+        if( strkern::isAsciiLower( l ) || strkern::isAsciiDigit( l ) )
         {
             f.push_back( l );
         }
@@ -946,7 +947,7 @@ inline std::vector<std::string> nameParts( std::string_view name )
     for( std::size_t i = 0; i <= name.size(); ++i )
     {
         const char c = i < name.size() ? char( lexLowerByte( static_cast<unsigned char>( name[i] ) ) ) : ' ';
-        if( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) )
+        if( strkern::isAsciiLower( c ) || strkern::isAsciiDigit( c ) )
         {
             cur.push_back( c );
             continue;
@@ -1226,7 +1227,7 @@ inline bool cfgUseLine( std::string_view line ) noexcept
 inline bool holdsWord( std::string_view line, std::string_view name ) noexcept
 {
     const auto wordByte = []( char c )
-    { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '-'; };
+    { return strkern::isAsciiAlnum( c ) || c == '_' || c == '-'; };
     for( std::size_t at = line.find( name ); at != std::string_view::npos; at = line.find( name, at + 1 ) )
     {
         const bool before = at > 0 && wordByte( line[at - 1] ), after = at + name.size() < line.size() && wordByte( line[at + name.size()] );

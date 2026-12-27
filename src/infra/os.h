@@ -887,7 +887,7 @@ struct procfs
     {
         long long value = 0;
         bool      any   = false;
-        for( std::size_t i = 0; i < text.size() && text[ i ] >= '0' && text[ i ] <= '9'; ++i )
+        for( std::size_t i = 0; i < text.size() && strkern::isAsciiDigit( text[ i ] ); ++i )
         {
             value = value * 10 + ( text[ i ] - '0' );
             any   = true;

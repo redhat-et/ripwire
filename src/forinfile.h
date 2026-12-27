@@ -24,6 +24,7 @@
 #include "mention.h"      // parseCappedCsvPair — the shared "<a>,<b>" env grammar
 #include "model.h"
 #include "siblift.h"      // siblift_detail::dirOf — a type's partner files share its directory
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -62,7 +63,7 @@ inline InFileLiftParams inFileParamsParse( std::string_view s )
             digit = false;
             continue;
         }
-        if( c < '0' || c > '9' ) { return {}; }
+        if( !strkern::isAsciiDigit( c ) ) { return {}; }
         v[field] = v[field] * 10 + std::size_t( c - '0' );
         digit    = true;
         if( v[field] > 100 ) { return {}; }

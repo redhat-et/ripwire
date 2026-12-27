@@ -42,6 +42,7 @@
 #include "rootguard.h"      // #350 layer 1: noProjectRootReason — the launch cwd a server may not assume
 #include "memguard.h"       // #350 layer 3: the per-call hard-limit refusal and the _memory_stop sentence
 #include "gitmine.h"       // gitWalkCutMark/gitWalkCutSentence — the `_history_cut` envelope note (a history walk this request cut)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 namespace rw
 {
@@ -1077,7 +1078,7 @@ consteval bool mcpInstructionHintsCoverTheMiddle() noexcept
         {
             const char before = at == 0 ? ' ' : middle[ at - 1 ];
             const char after  = at + name.size() < middle.size() ? middle[ at + name.size() ] : ' ';
-            const auto isWordChar = []( char c ) { return ( c >= 'a' && c <= 'z' ) || c == '_'; };
+            const auto isWordChar = []( char c ) { return strkern::isAsciiLower( c ) || c == '_'; };
             named = named || ( !isWordChar( before ) && !isWordChar( after ) );
         }
         bool hinted = false;

@@ -48,6 +48,8 @@
 
 #include "foranswerfirst.h"   // topLevelBlocks / rootBody — the one CDATA-safe scanner of a --for answer's blocks
 #include "forrowsform.h"      // rowLinesOn — the switch: --rows= over RIPWIRE_NO_ROWLINES (cli.h reads the same header)
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
 
 namespace rw::rowlines
 {
@@ -85,8 +87,8 @@ struct OpenTag
     std::size_t       size        = 0;   // bytes of the tag, through its '>'
 };
 
-[[nodiscard]] constexpr bool isNameStart( char c ) noexcept { return ( c >= 'A' && c <= 'Z' ) || ( c >= 'a' && c <= 'z' ) || c == '_'; }
-[[nodiscard]] constexpr bool isNameChar( char c ) noexcept { return isNameStart( c ) || ( c >= '0' && c <= '9' ) || c == '.' || c == ':' || c == '-'; }
+[[nodiscard]] constexpr bool isNameStart( char c ) noexcept { return namesplit::isIdentStart( c ); }
+[[nodiscard]] constexpr bool isNameChar( char c ) noexcept { return isNameStart( c ) || strkern::isAsciiDigit( c ) || c == '.' || c == ':' || c == '-'; }
 [[nodiscard]] constexpr bool isSpaceByte( char c ) noexcept { return c == ' ' || ( c >= '\t' && c <= '\r' ); }   // the six ASCII whitespace bytes
 
 // The end of the XML name starting at `at` (== at when none starts there).
@@ -273,7 +275,7 @@ struct LineHead
 };
 [[nodiscard]] inline std::optional<LineHead> definitionHead( std::string_view line ) noexcept
 {
-    const auto digitsEnd = [ & ]( std::size_t i ) { while( i < line.size() && line[ i ] >= '0' && line[ i ] <= '9' ) { ++i; } return i; };
+    const auto digitsEnd = [ & ]( std::size_t i ) { while( i < line.size() && strkern::isAsciiDigit( line[ i ] ) ) { ++i; } return i; };
     for( std::size_t colon = line.find( ':', 1 ); colon != std::string_view::npos; colon = line.find( ':', colon + 1 ) )
     {
         const std::size_t firstEnd = digitsEnd( colon + 1 );

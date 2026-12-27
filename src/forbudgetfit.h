@@ -46,6 +46,7 @@
 #include "answergradeswitch.h" // AnswerGradeMarks — ANSWER-GRADE's after-paging marks ride the ledger
 #include "graphlegend.h" // kForCompactSplitClause / kForSplitClause — the present-only split reading a shed may leave rowless
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <array>
@@ -243,7 +244,7 @@ inline std::size_t attrNumber( std::string_view tag, std::string_view name ) noe
     std::size_t n = 0;
     for( const char c : attrOf( tag, name ) )
     {
-        if( c < '0' || c > '9' )
+        if( !strkern::isAsciiDigit( c ) )
         {
             return 0;
         }

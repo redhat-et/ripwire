@@ -96,7 +96,6 @@
 #include <system_error>
 #include <tuple>
 
-#include <cctype>
 
 #include "infra/Diagnostics.h"
 #include "infra/enumcount.h"    // enumCountIsExact — kPyStatusDisplay has one row per PyStatus value
@@ -214,16 +213,6 @@ namespace detail
 // one-byte punctuator, which no shape below matches.
 using rw::namesplit::isIdentChar;
 using rw::namesplit::isIdentStart;
-
-inline bool isDigit( char c ) noexcept
-{
-    return c >= '0' && c <= '9';
-}
-
-inline bool isSpace( char c ) noexcept
-{
-    return std::isspace( static_cast<unsigned char>( c ) ) != 0;
-}
 
 enum class TokKind : std::uint8_t
 {
@@ -415,7 +404,7 @@ inline std::vector<Tok> lexCpp( std::string_view s, CppPreproc* pp = nullptr )
             ++i;
             continue;
         }
-        if( isSpace( c ) )
+        if( strkern::isAsciiSpace( c ) )
         {
             ++i;
             continue;
@@ -505,7 +494,7 @@ inline std::vector<Tok> lexCpp( std::string_view s, CppPreproc* pp = nullptr )
             i = j;
             continue;
         }
-        if( isDigit( c ) || ( c == '.' && i + 1 < s.size() && isDigit( s[i + 1] ) ) )
+        if( strkern::isAsciiDigit( c ) || ( c == '.' && i + 1 < s.size() && strkern::isAsciiDigit( s[i + 1] ) ) )
         {
             std::size_t j = i + 1;
             while( j < s.size() && ( isIdentChar( s[j] ) || s[j] == '.' || s[j] == '\''
@@ -582,7 +571,7 @@ inline std::vector<Tok> lexPython( std::string_view s )
             ++i;
             continue;
         }
-        if( isSpace( c ) || c == '\\' )
+        if( strkern::isAsciiSpace( c ) || c == '\\' )
         {
             // a backslash-continued newline is skipped with its backslash: one logical line
             i += ( c == '\\' && s.substr( i + 1, 1 ) == "\n" ) ? 2 : ( c == '\\' && s.substr( i + 1, 2 ) == "\r\n" ) ? 3 : 1;
@@ -619,7 +608,7 @@ inline std::vector<Tok> lexPython( std::string_view s )
             i = j;
             continue;
         }
-        if( isDigit( c ) )
+        if( strkern::isAsciiDigit( c ) )
         {
             std::size_t j = i + 1;
             while( j < s.size() && ( isIdentChar( s[j] ) || s[j] == '.' ) )
@@ -753,10 +742,10 @@ struct FieldUse
 inline bool readArgId( std::string_view s, std::size_t& i, FieldUse& use, bool allowNames, bool pythonFieldName )
 {
     const std::size_t b = i;
-    if( i < s.size() && isDigit( s[i] ) )
+    if( i < s.size() && strkern::isAsciiDigit( s[i] ) )
     {
         std::uint32_t v = 0;
-        while( i < s.size() && isDigit( s[i] ) )
+        while( i < s.size() && strkern::isAsciiDigit( s[i] ) )
         {
             if( v > 100000 )
             {
@@ -972,9 +961,9 @@ inline const FormatFamily* formatFamilyAt( std::string_view src, const std::vect
 enum class WordCase : std::uint8_t { Other, Upper, Lower };
 inline WordCase wordCaseOf( std::string_view w ) noexcept
 {
-    const bool upper = !w.empty() && w[0] >= 'A' && w[0] <= 'Z';
-    const bool lower = !w.empty() && w[0] >= 'a' && w[0] <= 'z';
-    const auto fits  = [ & ]( char c ) { return isDigit( c ) || c == '_' || ( upper ? c >= 'A' && c <= 'Z' : ( c >= 'a' && c <= 'z' ) || c == '-' ); };
+    const bool upper = !w.empty() && strkern::isAsciiUpper( w[0] );
+    const bool lower = !w.empty() && strkern::isAsciiLower( w[0] );
+    const auto fits  = [ & ]( char c ) { return strkern::isAsciiDigit( c ) || c == '_' || ( upper ? strkern::isAsciiUpper( c ) : strkern::isAsciiLower( c ) || c == '-' ); };
     return ( upper || lower ) && std::all_of( w.begin(), w.end(), fits ) ? ( upper ? WordCase::Upper : WordCase::Lower ) : WordCase::Other;
 }
 
@@ -1456,7 +1445,7 @@ inline std::vector<std::string> nameTokens( std::string_view w )
     for( std::size_t i = 0; i < w.size(); ++i )
     {
         const char c = w[i];
-        if( c == '_' || isDigit( c ) )
+        if( c == '_' || strkern::isAsciiDigit( c ) )
         {
             if( !cur.empty() )
             {
@@ -1465,8 +1454,8 @@ inline std::vector<std::string> nameTokens( std::string_view w )
             }
             continue;
         }
-        const bool upper = c >= 'A' && c <= 'Z';
-        if( upper && !cur.empty() && !( i > 0 && w[i - 1] >= 'A' && w[i - 1] <= 'Z' ) )
+        const bool upper = strkern::isAsciiUpper( c );
+        if( upper && !cur.empty() && !( i > 0 && strkern::isAsciiUpper( w[i - 1] ) ) )
         {
             out.push_back( cur );
             cur.clear();
@@ -1907,7 +1896,7 @@ inline ShLine shSiteLine( std::string_view s, std::uint32_t pos )
     for( std::size_t i = 0; i < raw.size(); ++i )
     {
         const char c = raw[i];
-        if( quote == 0 && c == '#' && ( i == 0 || isSpace( raw[i - 1] ) ) )
+        if( quote == 0 && c == '#' && ( i == 0 || strkern::isAsciiSpace( raw[i - 1] ) ) )
         {
             const std::size_t nl = raw.find( '\n', i );
             if( nl == std::string_view::npos )
@@ -1944,7 +1933,7 @@ inline std::string collapseSpaces( std::string_view s )
     bool        space = false;
     for( char c : s )
     {
-        if( isSpace( c ) )
+        if( strkern::isAsciiSpace( c ) )
         {
             space = !out.empty();
             continue;
@@ -2182,7 +2171,7 @@ inline bool printfFormat( const sh::Node& n, std::size_t& a, bool& addsLine )
 }
 inline bool positiveCount( std::string_view s )   // digits only, not all zeros
 {
-    return !s.empty() && s.size() <= 9 && std::all_of( s.begin(), s.end(), []( char ch ) { return ch >= '0' && ch <= '9'; } )
+    return !s.empty() && s.size() <= 9 && std::all_of( s.begin(), s.end(), []( char ch ) { return strkern::isAsciiDigit( ch ); } )
         && std::any_of( s.begin(), s.end(), []( char ch ) { return ch != '0'; } );
 }
 // Does the filter hand on a line of a text that has one? cat does; head / tail do for the default count or a plain positive one (-1, -n 2, -n2).
@@ -2500,7 +2489,7 @@ private:
         for( const sh::Redir& r : n.fredirs )
         {
             if( isStdoutRedir( r ) && !r.target.empty() && r.target != "/dev/null" && r.target[0] != '&'
-                && !std::all_of( r.target.begin(), r.target.end(), []( char ch ) { return ch >= '0' && ch <= '9'; } ) )
+                && !std::all_of( r.target.begin(), r.target.end(), []( char ch ) { return strkern::isAsciiDigit( ch ); } ) )
             {
                 writers_.push_back( { normTarget( r.target ), scope, n.pos, c, item, stage, r.op == ">>" || r.op == "&>>" } );
             }
@@ -3132,7 +3121,7 @@ private:
     }
     static bool isFdWord( const sh::Node& n, std::string_view tx )
     {
-        if( tx.empty() || tx.size() > 2 || !std::all_of( tx.begin(), tx.end(), []( char ch ) { return ch >= '0' && ch <= '9'; } ) )
+        if( tx.empty() || tx.size() > 2 || !std::all_of( tx.begin(), tx.end(), []( char ch ) { return strkern::isAsciiDigit( ch ); } ) )
         {
             return false;
         }

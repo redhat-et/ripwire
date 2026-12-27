@@ -36,6 +36,7 @@
 #include "serialize.h"        // findSectionOpenTag — an element's open tag, comments skipped
 #include "pageview.h"        // kCallHierarchyRowCap — the impact page's own default
 #include "typeuse.h"         // typeUseTier / impactReachWithTypes — the impact verb's own walk
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstddef>
@@ -128,7 +129,7 @@ inline HandoffWindow handoffWindowOfVerbDoc( std::string_view doc, std::string_v
     std::size_t total = 0;
     for( const char c : printedAttrOf( root, "total" ) )
     {
-        if( c < '0' || c > '9' )
+        if( !strkern::isAsciiDigit( c ) )
         {
             return {};   // a total that is not a number is not a total: the hand-off stays as it was
         }

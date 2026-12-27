@@ -112,7 +112,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -396,21 +395,21 @@ inline bool codeShaped( std::string_view s ) noexcept
     {
         const unsigned char c = (unsigned char)s[i];
         if( c == '_' ) { hasUnderscore = true; continue; }
-        if( std::islower( c ) )
+        if( strkern::isAsciiLower( c ) )
         {
             hasLower = true;
         }
-        if( std::isupper( c ) )
+        if( strkern::isAsciiUpper( c ) )
         {
             hasUpper = true;
-            if( i > 0 && std::islower( (unsigned char)s[i - 1] ) )
+            if( i > 0 && strkern::isAsciiLower( s[i - 1] ) )
             {
                 camelSeam = true;
             }
         }
     }
     const bool screaming  = hasUpper && !hasLower;
-    const bool kConstIdiom = s.size() > 1 && s[0] == 'k' && std::isupper( (unsigned char)s[1] );
+    const bool kConstIdiom = s.size() > 1 && s[0] == 'k' && strkern::isAsciiUpper( s[1] );
     return hasUnderscore || camelSeam || screaming || kConstIdiom;
 }
 
@@ -419,7 +418,7 @@ inline bool codeShaped( std::string_view s ) noexcept
 // -fsanitize=integer, where a wrap is a hard error, not a quirk).
 inline bool parseIntLiteral( std::string_view s, std::size_t& i, std::uint64_t& out )
 {
-    if( i >= s.size() || !std::isdigit( (unsigned char)s[i] ) )
+    if( i >= s.size() || !strkern::isAsciiDigit( s[i] ) )
     {
         return false;
     }
@@ -429,7 +428,7 @@ inline bool parseIntLiteral( std::string_view s, std::size_t& i, std::uint64_t& 
     if( s[i] == '0' && i + 1 < s.size() && ( s[ i + 1 ] == 'x' || s[ i + 1 ] == 'X' ) )
     {
         i += 2;
-        while( i < s.size() && ( std::isxdigit( (unsigned char)s[i] ) || s[i] == '_' ) )
+        while( i < s.size() && ( strkern::isAsciiXDigit( s[i] ) || s[i] == '_' ) )
         {
             if( s[i] == '_' ) { ++i; continue; }
             if( ++digits > kMaxHexDigits )
@@ -437,7 +436,7 @@ inline bool parseIntLiteral( std::string_view s, std::size_t& i, std::uint64_t& 
                 return false;
             }
             const unsigned char c = strkern::asciiLower( (unsigned char)s[i] );
-            value = value * 16u + std::uint64_t( std::isdigit( c ) ? c - '0' : c - 'a' + 10 );
+            value = value * 16u + std::uint64_t( strkern::isAsciiDigit( c ) ? c - '0' : c - 'a' + 10 );
             ++i;
         }
         if( digits == 0 )
@@ -447,7 +446,7 @@ inline bool parseIntLiteral( std::string_view s, std::size_t& i, std::uint64_t& 
     }
     else
     {
-        while( i < s.size() && ( std::isdigit( (unsigned char)s[i] ) || s[i] == '_' ) )
+        while( i < s.size() && ( strkern::isAsciiDigit( s[i] ) || s[i] == '_' ) )
         {
             if( s[i] == '_' ) { ++i; continue; }
             if( ++digits > kMaxDecDigits )
@@ -488,7 +487,7 @@ inline bool literalTerminates( std::string_view s, std::size_t i )
 // an EXPRESSION (`= 4 << 20`) whose leading integer is not the value being claimed.
 inline bool literalTerminatesInProse( std::string_view s, std::size_t i )
 {
-    if( i < s.size() && ( darkflags::identByte( (unsigned char)s[i] ) || ( s[i] == '.' && i + 1 < s.size() && std::isdigit( (unsigned char)s[i + 1] ) ) ) )
+    if( i < s.size() && ( darkflags::identByte( (unsigned char)s[i] ) || ( s[i] == '.' && i + 1 < s.size() && strkern::isAsciiDigit( s[i + 1] ) ) ) )
     {
         return false;
     }
@@ -658,7 +657,7 @@ inline bool matchFileLine( std::string_view line, std::size_t i, std::size_t& en
     // the file the doc meant nor a file at all; without this they became "missing-file" rows on both repos.
     const std::size_t   slash = path.find_last_of( '/' );
     std::string_view    base  = slash == std::string_view::npos ? path : path.substr( slash + 1 );
-    if( base.empty() || !std::isalnum( (unsigned char)base.front() ) )
+    if( base.empty() || !strkern::isAsciiAlnum( base.front() ) )
     {
         return false;
     }
@@ -683,11 +682,11 @@ inline bool matchFileLine( std::string_view line, std::size_t i, std::size_t& en
     bool extHasAlpha = false;
     for( char c : ext )
     {
-        if( !std::isalnum( (unsigned char)c ) )
+        if( !strkern::isAsciiAlnum( c ) )
         {
             return false;
         }
-        if( std::isalpha( (unsigned char)c ) )
+        if( strkern::isAsciiAlpha( c ) )
         {
             extHasAlpha = true;
         }
@@ -721,7 +720,7 @@ inline bool matchFileLine( std::string_view line, std::size_t i, std::size_t& en
 // digit all degrade to the single-line anchor matchFileLine already found rather than being dropped outright.
 inline std::uint64_t matchLineRangeHi( std::string_view line, std::size_t& end, std::uint64_t lineNo )
 {
-    if( end >= line.size() || line[end] != '-' || end + 1 >= line.size() || !std::isdigit( (unsigned char)line[ end + 1 ] ) )
+    if( end >= line.size() || line[end] != '-' || end + 1 >= line.size() || !strkern::isAsciiDigit( line[ end + 1 ] ) )
     {
         return 0;
     }
@@ -820,14 +819,14 @@ inline std::size_t extendThousandsGroups( std::string_view s, std::size_t begin,
     }
     for( std::size_t i = begin; i < end; ++i )
     {
-        if( !std::isdigit( (unsigned char)s[i] ) )
+        if( !strkern::isAsciiDigit( s[i] ) )
         {
             return end;
         }
     }
     std::size_t digits = leadDigits;
-    while( end + 3 < s.size() && s[end] == ',' && std::isdigit( (unsigned char)s[end + 1] ) && std::isdigit( (unsigned char)s[end + 2] )
-           && std::isdigit( (unsigned char)s[end + 3] ) && ( end + 4 == s.size() || !std::isdigit( (unsigned char)s[end + 4] ) ) )
+    while( end + 3 < s.size() && s[end] == ',' && strkern::isAsciiDigit( s[end + 1] ) && strkern::isAsciiDigit( s[end + 2] )
+           && strkern::isAsciiDigit( s[end + 3] ) && ( end + 4 == s.size() || !strkern::isAsciiDigit( s[end + 4] ) ) )
     {
         if( digits + 3 > kMaxDecDigits )
         {
@@ -1214,14 +1213,14 @@ inline bool isoDateAt( std::string_view s, std::size_t i ) noexcept
     {
         return false;
     }
-    if( i > 0 && ( std::isdigit( (unsigned char)s[i - 1] ) || s[i - 1] == '-' ) )
+    if( i > 0 && ( strkern::isAsciiDigit( s[i - 1] ) || s[i - 1] == '-' ) )
     {
         return false;
     }
     static constexpr std::size_t kDigitOffset[] = { 0, 1, 2, 3, 5, 6, 8, 9 };   // YYYY-MM-DD, minus its two dashes
     for( std::size_t k : kDigitOffset )
     {
-        if( !std::isdigit( (unsigned char)s[i + k] ) )
+        if( !strkern::isAsciiDigit( s[i + k] ) )
         {
             return false;
         }
@@ -1230,7 +1229,7 @@ inline bool isoDateAt( std::string_view s, std::size_t i ) noexcept
     {
         return false;
     }
-    if( i + 10 < s.size() && std::isdigit( (unsigned char)s[i + 10] ) )
+    if( i + 10 < s.size() && strkern::isAsciiDigit( s[i + 10] ) )
     {
         return false;
     }
@@ -1280,7 +1279,7 @@ inline bool namesAMoment( std::string_view rest ) noexcept
     {
         return true;
     }
-    if( i + 4 <= rest.size() && ( rest.compare( i, 2, "19" ) == 0 || rest.compare( i, 2, "20" ) == 0 ) && std::isdigit( (unsigned char)rest[i + 2] ) && std::isdigit( (unsigned char)rest[i + 3] ) )
+    if( i + 4 <= rest.size() && ( rest.compare( i, 2, "19" ) == 0 || rest.compare( i, 2, "20" ) == 0 ) && strkern::isAsciiDigit( rest[i + 2] ) && strkern::isAsciiDigit( rest[i + 3] ) )
     {
         return true;
     }

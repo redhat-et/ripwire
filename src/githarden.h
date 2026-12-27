@@ -708,7 +708,7 @@ inline unsigned long gitConfigCount() noexcept
     unsigned long n = 0;
     for( const char* p = raw; *p != '\0'; ++p )
     {
-        if( *p < '0' || *p > '9' )
+        if( !strkern::isAsciiDigit( *p ) )
         {
             return 0;   // git itself rejects a non-numeric count; we then start our own block at 0 rather than guess
         }

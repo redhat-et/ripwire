@@ -28,6 +28,7 @@
 #include "flipimpact.h"   // buildSymbolLineIndex / innermostAtLine — the shared line → innermost-def lookup
 #include "lintrules.h"    // langOfPath — the file's language, the key the rows are matched on
 #include "graphlegend.h"  // ImpactRollupTypeClauses — the legend's view of the tier
+#include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 
 #include <algorithm>
 #include <cstddef>
@@ -110,8 +111,8 @@ inline std::string_view typeMentionName( std::string_view name ) noexcept
 {
     const std::size_t cut = name.find_last_of( ":." );
     const std::string_view seg = cut == std::string_view::npos ? name : name.substr( cut + 1 );
-    const auto identChar = []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '$'; };
-    if( seg.empty() || ( seg[0] >= '0' && seg[0] <= '9' ) || !std::all_of( seg.begin(), seg.end(), identChar ) )
+    const auto identChar = []( char c ) { return strkern::isAsciiAlnum( c ) || c == '_' || c == '$'; };
+    if( seg.empty() || strkern::isAsciiDigit( seg[0] ) || !std::all_of( seg.begin(), seg.end(), identChar ) )
     {
         return {};
     }

@@ -43,7 +43,6 @@
 #include "infra/strkern.h"   // strkern::asciiLower / lowerAsciiCopy — the house A-Z fold (one place per feature family)
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -107,9 +106,9 @@ inline bool isCreationTask( std::string_view task )
     for( const char ch : task )
     {
         const unsigned char c = static_cast<unsigned char>( ch );
-        const bool          camel = std::isupper( c ) && !word.empty() && std::islower( static_cast<unsigned char>( prev ) );
+        const bool          camel = strkern::isAsciiUpper( c ) && !word.empty() && strkern::isAsciiLower( prev );
         prev = ch;
-        if( !std::isalnum( c ) && ch != '_' )
+        if( !strkern::isAsciiAlnum( c ) && ch != '_' )
         {
             if( flush() )
             {

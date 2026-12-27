@@ -115,7 +115,7 @@ inline std::string_view labelHeadOf( std::string_view line ) noexcept
         const char c = line[k];
         const bool scaffold = c == ' ' || c == '\t' || c == '\r' || c == '#' || c == '*' || c == '-'
                            || c == '_' || c == '>' || c == '|' || c == '+' || c == '.' || c == ')'
-                           || c == ':' || ( c >= '0' && c <= '9' );
+                           || c == ':' || strkern::isAsciiDigit( c );
         if( !scaffold )
         {
             break;

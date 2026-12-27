@@ -113,7 +113,7 @@ inline std::array<std::size_t, 3> fusionEnvValues( const char* name, std::size_t
     bool                       digit = false;
     for( const char* p = env; *p != '\0'; ++p )
     {
-        if( *p >= '0' && *p <= '9' )
+        if( strkern::isAsciiDigit( *p ) )
         {
             vals[which] = vals[which] * 10 + std::size_t( *p - '0' );
             digit       = true;
@@ -150,7 +150,7 @@ inline bool isProseStopword( std::string_view word ) noexcept
         "will", "would", "can", "could", "should", "may", "might", "must", "shall", "not", "no", "there", "here", "when", "where", "which",
         "what", "who", "how", "why", "also", "just", "very", "some", "any", "all", "each", "only", "such", "both", "more", "most", "other",
         "same", "too", "please", "thanks", "hi", "hello" };
-    const auto isLetter = []( char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ); };
+    const auto isLetter = []( char c ) noexcept { return strkern::isAsciiAlpha( c ); };
     while( !word.empty() && !isLetter( word.front() ) && !namesplit::isIdentChar( word.front() ) )
     {
         word.remove_prefix( 1 );
