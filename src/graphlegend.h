@@ -947,10 +947,6 @@ inline constexpr const char* kUnindexedSitesLegend =
     "cap) name SYM as a whole word, docs aside. A call there is in no count, edge or row here, so a caller may be missing; the callers "
     "verb lists the same scan as why=unindexed:N. ";
 inline const char* unindexedSitesLegend( bool on ) noexcept { return on ? kUnindexedSitesLegend : ""; }
-inline std::string unindexedSitesAttrXml( std::size_t n )
-{
-    return n == 0 ? std::string() : " unindexed_sites=\"" + std::to_string( n ) + "\"";
-}
 
 // ONE absent-at-zero count attribute: ` name="N"`, or nothing at all when count is 0. declined_calls= below and
 // --skipped's extent_suspect_files=/macro_blanked_files= (root) and extent_suspect_syms=/macro_blanked= (<h> rows)

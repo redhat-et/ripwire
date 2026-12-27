@@ -1790,14 +1790,9 @@ inline const char* safeDeleteRiskSentence( std::string_view risk ) noexcept
     ASSUME( it != end, "safeDeleteRiskSentence: runSafeDelete assigns only the eight values listed" );
     return it != end ? it->sentence : "";
 }
-// The sentence for the risk= value in force, read against the radius it describes: the table's, except uses-exist over an empty one,
-// and possible-callers that no declined call backs (only unindexed_sites=, audit 1227 F1).
-inline const char* safeDeleteRiskReading( std::string_view risk, bool emptyRadius, bool unindexedOnly ) noexcept
+// The sentence for the risk= value in force, read against the radius it describes: the table's, except uses-exist over an empty one.
+inline const char* safeDeleteRiskReading( std::string_view risk, bool emptyRadius ) noexcept
 {
-    if( unindexedOnly && risk == "possible-callers" )
-    {
-        return kPossibleCallersUnindexedSentence;
-    }
     return emptyRadius && risk == "uses-exist" ? kUsesExistEmptyRadiusSentence : safeDeleteRiskSentence( risk );
 }
 
@@ -1853,7 +1848,9 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
                     : "",
                 // One risk= value, the one in force. A verdict a reader has to look up in a glossary of three is a
                 // marker string legible only to whoever wrote it.
-                  safeDeleteRiskReading( risk, flags.emptyRadius, declinedCalls == 0 && flags.unindexedSites > 0 ),
+                  // audit 1227 F1: possible-callers that no declined call backs reads unindexed_sites= instead
+                  declinedCalls == 0 && flags.unindexedSites > 0 && risk == "possible-callers" ? kPossibleCallersUnindexedSentence
+                                                                                               : safeDeleteRiskReading( risk, flags.emptyRadius ),
                 // H1: what risk= did not read, straight after the sentence for the value it qualifies.
                 ( rw::unprovenDefsVerbLegend( rw::UnprovenDefsVerb::SafeDelete, unprovenDefs > 0 ) + declinedClause ).c_str(),
                 rw::modScopeLegend( hasModScope ),   // #60: exactly when a <c n="<file-scope>"> row is on this page
@@ -2141,7 +2138,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                 deadCodeCandidate ? 1 : 0, risk,
                 ( rw::unprovenDefsAttrXml( sdUnprovenDefs ) + rw::implsAttrXml( sdContract.contracts, sdContract.impls ) ).c_str(),   // H1, BODILESS-SEED: beside the verdict they qualify; absent at zero
                 ( rw::declinedCallsAttrXml( sdDeclinedCalls ) + rw::declinedSiteCutAttrXml( sdDcCut ) + rw::declinedLiteralCallsAttrXml( sdDeclinedLiteralCalls )
-                  + rw::unindexedSitesAttrXml( sdUnindexed ) ).c_str(), // beside risk= too: declined calls that may reach it (+ the <dc> cut), lines in unindexed files (audit 1227 F1); absent at zero
+                  + rw::countAttrXmlOrEmpty( "unindexed_sites", sdUnindexed ) ).c_str(), // beside risk= too: declined calls that may reach it (+ the <dc> cut), lines in unindexed files (audit 1227 F1); absent at zero
                 ( rw::valueRefsCountAttrXml( sdValueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( ing, sdValueRefs.depthCut, sdVr )
                   + rw::patternDispatchAttrXml( sdPatterns.size(), sdWide.size() ) ), // value uses + IX-3 template lookups: never in callers=/impact_reaches=; absent at zero
                 pageDisclosure( cab, sizeof( cab ), cw.end - cw.begin, callerIds.size(), cw.end, cfg.pageLimit, cfg.pageOffset, true ),
@@ -3997,7 +3994,7 @@ int emitImpactXml( const ImpactView& v )
                  ( rw::radiusTestTierFields( v.radius.tests, v.testsIgnored, /*json=*/false ) + rw::declinedCallsAttrXml( v.declinedCalls ) + rw::declinedSiteCutAttrXml( v.dc.cut ) + rw::declinedIfaceAttrXml( v.declinedIface ) ).c_str(),   // tier-3 declines into the radius (+ the <dc> cut)
                  ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
                    + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
-                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) + rw::unindexedSitesAttrXml( v.unindexedSites ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero; VALUE-REF-STOP; audit 1227 F2
+                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) + rw::countAttrXmlOrEmpty( "unindexed_sites", v.unindexedSites ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero; VALUE-REF-STOP; audit 1227 F2
                  std::string( v.rootAttr ).c_str(),
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
