@@ -173,18 +173,16 @@ inline bool cueNegatedAt( std::string_view lower, std::size_t pos ) noexcept
 // Does `cue` occur in `lower` (matched as `how` says) at least once outside a negation?
 inline bool cueAffirmed( std::string_view lower, CueMatch how, std::string_view cue ) noexcept
 {
-    for( std::size_t p = lower.find( cue ); p != std::string_view::npos; p = lower.find( cue, p + 1 ) )
+    const auto occurrence = [&]( const std::size_t from ) noexcept
     {
-        if( how == CueMatch::WordBounded && boundedFind( lower, cue, p ) != p )
-        {
-            continue;
-        }
-        if( !cueNegatedAt( lower, p ) )
-        {
-            return true;
-        }
+        return how == CueMatch::WordBounded ? boundedFind( lower, cue, from ) : lower.find( cue, from );
+    };
+    std::size_t at = occurrence( 0 );
+    while( at != std::string_view::npos && cueNegatedAt( lower, at ) )
+    {
+        at = occurrence( at + 1 );
     }
-    return false;
+    return at != std::string_view::npos;
 }
 
 inline int cueScore( std::string_view lower, CueMatch how,
@@ -1042,15 +1040,17 @@ inline void walkSelectorTokens( std::string_view task, Visit visit )
     }
 }
 
+// Is `name` the name of some indexed definition?
 inline bool indexedName( const IngestResult& ing, std::string_view name ) noexcept
 {
-    return !name.empty() && std::any_of( ing.symbols.begin(), ing.symbols.end(), [name]( const Symbol& s ) { return s.name == name; } );
-}
-
-inline bool identifierText( std::string_view s ) noexcept
-{
-    return !s.empty() && namesplit::isIdentStart( s.front() )
-        && std::all_of( s.begin(), s.end(), []( const char c ) { return namesplit::isIdentChar( c ) || c == '$'; } );
+    for( const Symbol& sym : ing.symbols )
+    {
+        if( sym.name == name )
+        {
+            return !name.empty();
+        }
+    }
+    return false;
 }
 
 // One token read as a scoped selector: {is it scoped at all, the selector it binds ("" when it binds nothing)}.
@@ -1061,7 +1061,7 @@ struct ScopedReading
     std::string field;      // `Owner.field` with Owner indexed and field not: --uses reads that spelling (member=)
 };
 
-inline ScopedReading readScopedToken( std::string_view token, const std::string& root, const IngestResult& ing )
+inline ScopedReading readScopedToken( std::string_view token, const IngestResult& ing )
 {
     std::string spelled( token );
     if( spelled.size() > 2 && spelled.ends_with( "()" ) )
@@ -1073,9 +1073,9 @@ inline ScopedReading readScopedToken( std::string_view token, const std::string&
     {
         const std::string_view path = std::string_view( spelled ).substr( 0, colon );
         const std::string_view name = std::string_view( spelled ).substr( colon + 1 );
-        if( looksLikeFileToken( path ) && identifierText( name ) )
+        if( looksLikeFileToken( path ) && namesplit::isIdentWithExtra( name, "$" ) )
         {
-            const bool binds = indexedName( ing, name ) && fileInCorpus( path, root, ing );
+            const bool binds = indexedName( ing, name ) && impactPathSelect( ing, path ).file != kNoFile;   // the verbs' own file rule
             return { true, binds ? spelled : std::string() };
         }
         if( looksLikeFileToken( path ) )
@@ -1104,7 +1104,7 @@ inline ScopedReading readScopedToken( std::string_view token, const std::string&
         --qualFrom;
     }
     const std::string_view owner = head.substr( qualFrom );
-    if( !identifierText( mem ) || !identifierText( owner ) )
+    if( !namesplit::isIdentWithExtra( mem, "$" ) || !namesplit::isIdentWithExtra( owner, "$" ) )
     {
         return {};   // `e.g`, `v1.2`, a URL: not an identifier pair
     }
@@ -1116,25 +1116,25 @@ inline ScopedReading readScopedToken( std::string_view token, const std::string&
 }
 
 // The first `Owner.field` token of the task whose owner is indexed (see ScopedReading::field), or "".
-inline std::string firstFieldSelector( std::string_view task, const std::string& root, const IngestResult& ing )
+inline std::string firstFieldSelector( std::string_view task, const IngestResult& ing )
 {
     std::string out;
     walkSelectorTokens( task, [&]( const std::size_t, const std::string_view token )
     {
         if( out.empty() )
         {
-            out = readScopedToken( token, root, ing ).field;
+            out = readScopedToken( token, ing ).field;
         }
     } );
     return out;
 }
 
-inline std::vector<ScopedToken> scopedTokens( std::string_view task, const std::string& root, const IngestResult& ing )
+inline std::vector<ScopedToken> scopedTokens( std::string_view task, const IngestResult& ing )
 {
     std::vector<ScopedToken> out;
     walkSelectorTokens( task, [&]( const std::size_t at, const std::string_view token )
     {
-        ScopedReading r = readScopedToken( token, root, ing );
+        ScopedReading r = readScopedToken( token, ing );
         if( r.scoped )
         {
             out.push_back( { at, at + token.size(), std::move( r.selector ) } );
@@ -1161,58 +1161,74 @@ inline bool onlyInsideScopedTokens( std::string_view text, std::string_view name
     return true;
 }
 
-inline std::vector<std::string> resolveTaskSymbols( std::string_view task, const IngestResult& ing, const std::string& root )
+// Every indexed name the task mentions, with where: `strong` (identifier shape, or a scoped selector read whole) and `weak` (an
+// all-lowercase name in a symbol slot). A name met only inside a scoped token is neither.
+struct NameAt
 {
-    struct At { std::size_t pos; std::string name; };
-    std::vector<At>   found;
-    std::vector<At>   weak;
-    const std::string lowerTask = lowerAscii( task );
-    const std::vector<ScopedToken> scoped = scopedTokens( task, root, ing );
+    std::size_t pos = 0;
+    std::string name;
+};
+
+struct TaskMentions
+{
+    std::vector<NameAt> strong;
+    std::vector<NameAt> weak;
+};
+
+inline void addMentionOnce( std::vector<NameAt>& bucket, std::size_t pos, const std::string& name )
+{
+    if( std::none_of( bucket.begin(), bucket.end(), [&]( const NameAt& s ) { return s.name == name; } ) )
+    {
+        bucket.push_back( { pos, name } );
+    }
+}
+
+inline TaskMentions collectMentions( std::string_view task, const IngestResult& ing )
+{
+    TaskMentions out;
+    const std::string              lowerTask = lowerAscii( task );
+    const std::vector<ScopedToken> scoped    = scopedTokens( task, ing );
     for( const ScopedToken& t : scoped )
     {
         if( !t.selector.empty() )
         {
-            found.push_back( { t.begin, t.selector } );
+            out.strong.push_back( { t.begin, t.selector } );
         }
     }
     for( const Symbol& sym : ing.symbols )
     {
         const SymbolMention at = symbolMention( task, lowerTask, sym.name );
-        if( !at.matched )
+        // a heading or config key is no weak evidence (weakEvidenceKind); a part of a scoped selector is no mention of its own
+        const bool counts = at.matched && ( at.strong || weakEvidenceKind( sym.kind ) )
+                         && !onlyInsideScopedTokens( at.strong ? task : std::string_view( lowerTask ), sym.name, scoped );
+        if( counts )
         {
-            continue;
-        }
-        if( onlyInsideScopedTokens( at.strong ? task : std::string_view( lowerTask ), sym.name, scoped ) )
-        {
-            continue;   // a part of a scoped selector, never a mention of its own
-        }
-        if( !at.strong && !weakEvidenceKind( sym.kind ) )
-        {
-            continue;   // this definition is a heading or a config key — no weak evidence (see weakEvidenceKind)
-        }
-        std::vector<At>& bucket = at.strong ? found : weak;
-        const bool duplicate = std::any_of( bucket.begin(), bucket.end(), [&]( const At& s ) { return s.name == sym.name; } );
-        if( !duplicate )
-        {
-            bucket.push_back( { at.pos, sym.name } );
+            addMentionOnce( at.strong ? out.strong : out.weak, at.pos, sym.name );
         }
     }
+    return out;
+}
+
+inline std::vector<std::string> resolveTaskSymbols( std::string_view task, const IngestResult& ing )
+{
+    TaskMentions         mentions = collectMentions( task, ing );
+    std::vector<NameAt>& found    = mentions.strong;
     // The weak tier is consulted only when it is the ONLY reading available: no strong mention anywhere in
     // the task, and exactly one distinct weak name. The original ambiguity worry then holds STRUCTURALLY
     // rather than by heuristic — a single resolved symbol can never satisfy the three-symbol --connect
     // precondition, so ordinary prose still cannot mint a graph route out of dictionary words.
-    if( found.empty() && weak.size() == 1 )
+    if( found.empty() && mentions.weak.size() == 1 )
     {
-        found = std::move( weak );
+        found = std::move( mentions.weak );
     }
-    std::sort( found.begin(), found.end(), []( const At& a, const At& b )
+    std::sort( found.begin(), found.end(), []( const NameAt& a, const NameAt& b )
     {
         if( a.pos != b.pos ) { return a.pos < b.pos; }
         return a.name < b.name;
     } );
     std::vector<std::string> out;
     out.reserve( found.size() );
-    for( At& at : found )
+    for( NameAt& at : found )
     {
         out.push_back( std::move( at.name ) );
     }
@@ -1269,23 +1285,6 @@ inline std::optional<RouteChoice> instrumentedTaskChoice( std::string_view task,
     return std::nullopt;
 }
 
-// Route a named FILE:LINE seed. `what is at F:L` asks what ENCLOSES the line, which --at=FILE:LINE answers (the enclosing symbol, a
-// few hundred bytes); --slice=@FILE:LINE is the data-flow answer, about 4x the bytes there (AUDIT-1227 F8: 1,509 B vs 380 B), and is
-// recommended only when the task asks about a VALUE (assigned, flows, comes from). Zig has no slice family, so it is always --at.
-inline std::string atLineCommand( const std::string& root, std::string_view fileLine, std::string_view lower )
-{
-    const std::size_t      colon = fileLine.rfind( ':' );
-    const std::string_view path  = colon == std::string_view::npos ? fileLine : fileLine.substr( 0, colon );
-    const int valueScore = wordScore( lower, { { "value", 1 }, { "assigned", 1 }, { "assignment", 1 }, { "flow", 1 }, { "flows", 1 },
-                                               { "feeds", 1 }, { "variable", 1 } } )
-                         + phraseScore( lower, { { "come from", 1 }, { "comes from", 1 } } );
-    if( path.ends_with( ".zig" ) || valueScore == 0 )
-    {
-        return commandWithValue( root, "--at=", fileLine );
-    }
-    return commandWithValue( root, "--slice=", "@" + std::string( fileLine ) );
-}
-
 // The read-only view every round-1 L4 card (and directTaskChoice itself) needs: the task in both
 // spellings, the root, the resolved symbols, and the ingest facts a file-structural card checks a name
 // against. One struct instead of a five-parameter argument list at every call site — added in review
@@ -1300,6 +1299,26 @@ struct RouteContext
     const std::vector<std::string>& symbols;
     const IngestResult&             ing;
 };
+
+// Route a named FILE:LINE seed. `what is at F:L` asks what ENCLOSES the line, which --at=FILE:LINE answers (the enclosing symbol, a
+// few hundred bytes); --slice=@FILE:LINE is the data-flow answer, about 4x the bytes there (AUDIT-1227 F8: 1,509 B vs 380 B), and is
+// recommended only when the task asks about a VALUE (assigned, flows, comes from). Zig has no slice family, so it is always --at.
+inline std::string atLineCommand( const RouteContext& ctx, std::string_view fileLine )
+{
+    const std::string_view lower = ctx.lower;
+    const std::string&     root  = ctx.root;
+    const std::size_t      colon = fileLine.rfind( ':' );
+    const std::string_view path  = colon == std::string_view::npos ? fileLine : fileLine.substr( 0, colon );
+    const int valueScore = wordScore( lower, { { "value", 1 }, { "assigned", 1 }, { "assignment", 1 }, { "flow", 1 }, { "flows", 1 },
+                                               { "feeds", 1 }, { "variable", 1 } } )
+                         + phraseScore( lower, { { "come from", 1 }, { "comes from", 1 } } );
+    if( path.ends_with( ".zig" ) || valueScore == 0 )
+    {
+        return commandWithValue( root, "--at=", fileLine );
+    }
+    return commandWithValue( root, "--slice=", "@" + std::string( fileLine ) );
+}
+
 
 // High-confidence additions that need more than the generic phrase scorer, kept out of classify so the
 // central routing ladder stays readable as instrumented intents grow.
@@ -1319,7 +1338,7 @@ inline std::optional<RouteChoice> flowTaskChoice( const RouteContext& ctx )
     if( !fileLine.empty() )
     {
         return RouteChoice{ "at-line", "ripwire-navigate", "a file:line location named in the task",
-                            atLineCommand( root, fileLine, lower ), 100, 84 };
+                            atLineCommand( ctx, fileLine ), 100, 84 };
     }
     // who-writes: "who writes/sets/modifies/assigns SYM" needs exactly one resolved symbol, the same
     // discipline edit-contract uses. --uses=SYM is the closest shipped surface (every resolvable
@@ -1342,7 +1361,7 @@ inline std::optional<RouteChoice> flowTaskChoice( const RouteContext& ctx )
     // stands for the token).
     if( symbols.empty() && whoWritesScore >= 7 )
     {
-        if( const std::string field = firstFieldSelector( task, root, ctx.ing ); !field.empty() )
+        if( const std::string field = firstFieldSelector( task, ctx.ing ); !field.empty() )
         {
             return RouteChoice{ "who-writes", "ripwire-navigate", "an indexed owner's Owner.field plus writer-attribution wording",
                                 commandWithValue( root, "--uses=", field ), 100, 81 };
@@ -2180,7 +2199,7 @@ inline TaskRouteResult classifyRoutesUncapped( std::string_view task, const std:
         return result;
     }
     result.facts.trace           = looksLikeTrace( lowerAscii( task ) );
-    result.facts.resolvedSymbols = resolveTaskSymbols( task, ing, root );
+    result.facts.resolvedSymbols = resolveTaskSymbols( task, ing );
     const std::string lower      = lowerAscii( task );
 
     // Hard structured shapes are contracts, not suggestions. They outrank every lexical card.
