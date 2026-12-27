@@ -933,6 +933,11 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // (moved, not copied: the joint reading space would print a name twice). Still <hit>-qualified and grep-only.
     { "line_bytes", "line_bytes=N: whole line N bytes; text is a cut prefix", true, "hit", MapHeaderRead::No, {}, "grep" },
     { "occ", "occ=N: the pattern occurs N times on this one line; a hit is a line, hits= counts lines; absent = once", true, "hit", MapHeaderRead::No, {}, "grep" },
+    // audit 1227 F1/F2 (graphlegend.h kCallersWhyLegend / kUnindexedSitesLegend), spelled through textFieldOrEmpty / countAttrXmlOrEmpty,
+    // so arm (S) reads them from source and wants a row HERE (moved from kCompactAttributeReadings, not copied). Present-only. TEXT_PENDING.
+    { "callers_why", "callers_why=: beside callers=0, the callers verb's why= kinds for this set (unindexed:N lines in skipped files name SYM, lang an implicit call...): a caller may be missing", false, {}, MapHeaderRead::No, {}, "safe-delete" },
+    { "callers_why", "callers_why=: beside callers=0, the callers verb's why= kinds for this set (unindexed:N lines in skipped files name SYM, lang an implicit call...): a caller may be missing", false, {}, MapHeaderRead::No, {}, "edit-check" },
+    { "unindexed_sites", "unindexed_sites=N: N lines in files the graph did not index name SYM (docs aside); a call there is in no count or edge, so a caller may be missing", false, {}, MapHeaderRead::No, {}, "impact" },
 
 };
 
@@ -1387,10 +1392,6 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "callers_floor", "callers_floor=1: callers= and impact_reaches= may be short (a declined, unbound or value use, or a kind read not called); not proof of more", false, {}, MapHeaderRead::No, {}, "safe-delete" },
     { "uses_floor", "uses_floor=1: this kind's reads and type mentions are not indexed in this run; uses= does not count them", false, {}, MapHeaderRead::No, {}, "safe-delete" },
     { "risk", "risk=unmodelled: nothing found, but the counts cannot see this kind's uses; next= lists them", false, "safe-delete", MapHeaderRead::No, "unmodelled", "safe-delete" },
-    // audit 1227 F1/F2 (graphlegend.h kUnindexedSitesLegend): present-only on the safe-delete and impact roots. TEXT_PENDING.
-    { "callers_why", "callers_why=: beside callers=0, the callers verb's why= kinds for this set (unindexed:N lines in skipped files name SYM, lang an implicit call...): a caller may be missing", false, {}, MapHeaderRead::No, {}, "safe-delete" },
-    { "callers_why", "callers_why=: beside callers=0, the callers verb's why= kinds for this set (unindexed:N lines in skipped files name SYM, lang an implicit call...): a caller may be missing", false, {}, MapHeaderRead::No, {}, "edit-check" },
-    { "unindexed_sites", "unindexed_sites=N: N lines in files the graph did not index name SYM (docs aside); a call there is in no count or edge, so a caller may be missing", false, {}, MapHeaderRead::No, {}, "impact" },
     // TIER-FOLLOWUP: the value whose meaning a reader cannot guess from untested-radius beside it
     { "risk", "risk=tests-only: every symbol in the transitive radius is a test definition (radius_tests=); no production caller was found in the resolved graph", false, "safe-delete", MapHeaderRead::No, "tests-only", "safe-delete" },
     // CALLSITE-AT (2026-10-09): sites_l= became sites_at= (pasteable file:line tokens); the callers verb's s rows carry the same pair.
