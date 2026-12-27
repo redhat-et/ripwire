@@ -1502,52 +1502,99 @@ inline std::optional<RouteChoice> flowTaskChoice( const RouteContext& ctx )
 // carry a user-supplied value fire only when the task supplies it. What is deliberately NOT here, and
 // why: `--scope`, `--slice-depth`, `--slice-flow`, `--allow-dirty`, `--no-ignore`, `--no-post-check` are
 // SHAPING flags on other verbs, not commands a one-command router can recommend on their own.
-// ── symbol-free moments whose verb takes no argument (AUDIT-1227 F2) ───────────────────────────────────────────────────────────
-// The verb's own vocabulary, asked for in so many words: nothing here composes a value, so the command runs as pasted. One row per
-// moment, scored by the house cue scorer (word-bounded, negation-aware); a row fires at its floor. Last of the catalog tier.
-struct MomentCue
-{
-    std::string_view cue;
-    int              weight = 0;
+// ── symbol-free moments whose verb takes no argument (AUDIT-1227 F2; FIX-1 c) ─────────────────────────────────────────────────────
+// The first version fired on the moment's word anywhere: `production traffic hotspots`, `remove the dead-code warning`, `the index is
+// stale? no action needed`, `the main subsystems of a car` all routed. A moment card now fires only when the WHOLE task is the
+// request: a request head, the moment's own noun phrase, a scope tail — `find dead code`, `what are the hotspots in this repo`, `is my
+// ripwire setup healthy`. Anything else in the task (another verb acting on the word, a domain, a no-action aside) leaves the
+// grammar, so the card abstains. Matched on the lower-cased task with surrounding spaces, a trailing `?` `.` `!` and a leading
+// `please` removed. Last of the catalog tier.
+inline constexpr std::string_view kMomentAskHeads[] = {
+    "", "find", "find the", "find all", "find any", "show", "show me", "show me the", "show me all", "show the", "list", "list the",
+    "list all", "list any", "what are the", "where are the", "where is the", "which are the", "is there any", "is there",
+    "are there any", "any", "report", "report the",
 };
+inline constexpr std::string_view kMomentScopeTails[] = {
+    "", " in this repo", " in this repository", " in this codebase", " in this project", " in the repo", " in the codebase",
+    " in the project", " in this tree", " here",
+};
+inline constexpr std::string_view kDeadCodeNouns[]  = { "dead code", "unused code", "unreachable code", "dead functions", "unused functions" };
+inline constexpr std::string_view kHotspotNouns[]   = { "hotspots", "hot spots" };
+inline constexpr std::string_view kUntestedNouns[]  = { "untested code", "untested functions" };
+inline constexpr std::string_view kMapHeads[]       = { "what are the", "show me the", "list the", "which are the" };
+inline constexpr std::string_view kMapNouns[]       = { "main subsystems", "top-level subsystems" };
+inline constexpr std::string_view kMapTails[]       = { "", " of this repo", " of this repository", " of this codebase", " of this project",
+                                                        " in this repo", " in this codebase", " here" };
+inline constexpr std::string_view kHealthHeads[]    = { "is my", "is the", "check my", "check the", "is" };
+inline constexpr std::string_view kHealthNouns[]    = { "ripwire setup", "ripwire index", "ripwire install", "ripwire installation", "ripwire" };
+inline constexpr std::string_view kHealthTails[]    = { "", " healthy", " broken", " ok", " stale", " working", " up to date" };
 
 struct MomentCard
 {
-    const char*                id;
-    const char*                skill;
-    const char*                reason;
-    std::string_view           flags;   // appended to `ripwire ROOT`; empty = the flagless map
-    std::array<MomentCue, 8>   cues;
+    const char*                       id;
+    const char*                       skill;
+    const char*                       reason;
+    std::string_view                  flags;   // appended to `ripwire ROOT`; empty = the flagless map
+    std::span<const std::string_view> heads;
+    std::span<const std::string_view> nouns;
+    std::span<const std::string_view> tails;
 };
 
-inline constexpr std::array<MomentCard, 5> kMomentCards{ {
-    { "dead-code", "ripwire-fresh-eyes", "dead/unused-code wording; the verb takes no argument", "--dead-code",
-      { { { "dead code", 9 }, { "unused code", 8 }, { "unreachable code", 8 }, { "dead functions", 9 } } } },
-    { "hotspots", "ripwire-fresh-eyes", "hotspot wording; the verb takes no argument", "--hotspots",
-      { { { "hotspot", 9 }, { "hotspots", 9 }, { "hot spots", 8 } } } },
-    { "tool-health", "ripwire-mcp", "ripwire index/setup health wording", "--doctor",
-      { { { "index is stale", 9 }, { "index feels stale", 9 }, { "stale index", 9 }, { "setup broken", 9 },
-          { "ripwire setup", 8 }, { "is ripwire broken", 9 }, { "index stale", 9 } } } },
-    { "untested-seams", "ripwire-write-tests", "untested-code wording: the cross-module edges no test reaches", "--seams",
-      { { { "untested code", 9 }, { "untested functions", 9 }, { "nothing tests it", 9 }, { "has no tests", 8 }, { "zero tests", 8 } } } },
-    { "orient-map", "ripwire-orient", "landing-cold wording: the one-call ranked map", "",
-      { { { "landing cold", 9 }, { "landed cold", 9 }, { "new to this repo", 9 }, { "new to this codebase", 9 },
-          { "unfamiliar repo", 9 }, { "unfamiliar codebase", 9 }, { "main subsystems", 9 }, { "top-level subsystems", 9 } } } },
-} };
+inline constexpr MomentCard kMomentCards[] = {
+    { "dead-code", "ripwire-fresh-eyes", "a dead/unused-code request; the verb takes no argument", "--dead-code", kMomentAskHeads, kDeadCodeNouns,
+      kMomentScopeTails },
+    { "hotspots", "ripwire-fresh-eyes", "a hotspot request; the verb takes no argument", "--hotspots", kMomentAskHeads, kHotspotNouns, kMomentScopeTails },
+    { "tool-health", "ripwire-mcp", "a ripwire index/setup health question", "--doctor", kHealthHeads, kHealthNouns, kHealthTails },
+    { "untested-seams", "ripwire-write-tests", "an untested-code request: the cross-module edges no test reaches", "--seams", kMomentAskHeads,
+      kUntestedNouns, kMomentScopeTails },
+    { "orient-map", "ripwire-orient", "a main-subsystems request: the one-call ranked map", "", kMapHeads, kMapNouns, kMapTails },
+};
+
+// The task as a moment grammar reads it: trimmed, a trailing ? . ! and a leading `please ` removed.
+inline std::string_view momentRequestText( std::string_view lower ) noexcept
+{
+    constexpr std::string_view kTrim = " \t\r\n?.!";
+    const std::size_t          b     = lower.find_first_not_of( kTrim );
+    if( b == std::string_view::npos )
+    {
+        return {};
+    }
+    std::string_view text = lower.substr( b, lower.find_last_not_of( kTrim ) - b + 1 );
+    if( text.starts_with( "please " ) )
+    {
+        text.remove_prefix( 7 );
+    }
+    return text;
+}
+
+// Is `text` exactly head + noun + tail for one of the card's rows (a non-empty head is followed by one space)?
+inline bool momentGrammarMatch( std::string_view text, const MomentCard& card ) noexcept
+{
+    for( const std::string_view head : card.heads )
+    {
+        const std::size_t nounAt = head.empty() ? 0 : head.size() + 1;
+        if( !text.starts_with( head ) || ( !head.empty() && ( text.size() <= head.size() || text[head.size()] != ' ' ) ) )
+        {
+            continue;
+        }
+        const std::string_view rest = text.substr( nounAt );
+        for( const std::string_view noun : card.nouns )
+        {
+            if( rest.starts_with( noun ) && isOneOf( rest.substr( noun.size() ), card.tails ) )
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 inline std::optional<RouteChoice> momentTaskChoice( std::string_view lower, const std::string& root )
 {
+    const std::string_view text = momentRequestText( lower );
     for( const MomentCard& card : kMomentCards )
     {
-        int score = 0;
-        for( const MomentCue& c : card.cues )
-        {
-            if( c.weight > 0 && cueAffirmed( lower, CueMatch::WordBounded, c.cue ) )
-            {
-                score += c.weight;
-            }
-        }
-        if( score >= 8 )
+        if( momentGrammarMatch( text, card ) )
         {
             std::string command = "ripwire " + shSingleQuote( root );
             if( !card.flags.empty() )
