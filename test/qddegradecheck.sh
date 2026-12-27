@@ -68,6 +68,10 @@
 #   (W) --quality-kinds with a LOCAL kind under pressure: the kinds the caller left out are skipped_why="selector",
 #       never memory cuts; memory's share (memory_skipped=, skipped_why="selector,memory") is exactly what kinds_next=
 #       replays; no stderr line ends in an empty "skipped" list.
+#   --- LITPATH (found reviewing #1106) ---
+#   (X) GIT_LITERAL_PATHSPECS=1 exported by the caller changes nothing: the unpressured answer, the project:1 changed-files
+#       answer over glob-named files (a[1].py beside a1.py, *star.py) and the export-subst / export-ignore-flip refusals are
+#       byte-identical (stdout, stderr, rc) with the variable unset and set.
 #
 # Usage: bash test/qddegradecheck.sh [BIN]
 set -u
@@ -551,6 +555,57 @@ else no "(N) a failed export-attribute grep: rc=$RC (want 1) stdout=$( wc -c <"$
 qdin "$FC" RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache
 if [ -n "$( attr "$WORK/o" kinds_skipped )" ] && [ "$RC" = "$( degrc "$WORK/o" )" ]; then ok "(N) control: exit 1 from git grep (no hit) still answers degraded (rc=$RC)"
 else no "(N) control: rc=$RC kinds_skipped=$( attr "$WORK/o" kinds_skipped ) stderr: $( grep '^ripwire: [^c]' "$WORK/e" | head -c 200 )"; fi
+
+# ── (X) LITPATH: GIT_LITERAL_PATHSPECS=1 in the caller's environment changes nothing ────────────────────────────
+# Some agent harnesses and CI scripts export GIT_LITERAL_PATHSPECS=1. Git then parses no pathspec magic, so a
+# ':(literal)path' argument is a file literally named ":(literal)path" and a '*.gitattributes' argument names one file
+# called that. Before the fix the changed-files archive (quality.h materializeCommitSubset) passed ':(literal)' paths,
+# so under the variable the archive matched nothing and the degraded answer was lost; and the export-attribute read
+# (changedFilesBetween's git grep over '*.gitattributes') found no attribute, so an export-subst tree was answered
+# from a wrong archive instead of refused. The house form is the global flag: `git --literal-pathspecs` with plain
+# paths (literal under any environment) and `git --no-literal-pathspecs` where a glob is meant. The changed files here
+# carry glob characters in their names (a[1].py beside a1.py, *star.py), the reason the archive asks for literal paths.
+# RED on main f5c5bb7bc (logs in the LITPATH lane): with the variable set, project:1 refused (exit 1, "could not
+# materialize") where the unset run answered (exit 6), and the export-subst and export-ignore-flip pairs refused with that
+# exit-1 line instead of their own exit-5 one. The unpressured pair is a control and passes on main.
+unset GIT_LITERAL_PATHSPECS   # the unset half of each pair must be unset even on a runner that exports it
+FL="$WORK/fl"; mkfx "$FL"
+printf 'def bracket():\n    return 1\n' >"$FL/py/a[1].py"; printf 'def plain():\n    return 2\n' >"$FL/py/a1.py"
+printf 'def star():\n    return 3\n' >"$FL/py/*star.py"; g "$FL" add -A; g "$FL" commit -qm globnames
+printf 'def bracket():\n    # TODO: bracket\n    return 1\n' >"$FL/py/a[1].py"
+printf 'def star():\n    # TODO: star\n    return 3\n' >"$FL/py/*star.py"; g "$FL" add -A; g "$FL" commit -qm todo
+# The projected need is a measurement (~27M one run, ~28M the next, the variable unset both times), so its digits are
+# masked in both streams; every other byte compares.
+litmask(){ sed -E -e 's/(memory_need="|need ~|--max-memory=)[0-9]+M/\1<N>M/g' "$1"; }
+litpair(){ # $1 tag, $2 repo, $3.. extra env: the run with the variable unset, then set; files $WORK/$1.{u,l}.{xml,err}, rcs in LU/LL
+    local tag="$1" R="$2"; shift 2
+    qdin "$R" "$@" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache; LU=$RC
+    litmask "$WORK/o" >"$WORK/$tag.u.xml"; grep -v '^ripwire: cache-stats ' "$WORK/e" | litmask /dev/stdin >"$WORK/$tag.u.err"
+    qdin "$R" GIT_LITERAL_PATHSPECS=1 "$@" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache; LL=$RC
+    litmask "$WORK/o" >"$WORK/$tag.l.xml"; grep -v '^ripwire: cache-stats ' "$WORK/e" | litmask /dev/stdin >"$WORK/$tag.l.err"
+}
+litsame(){ [ "$LU" = "$LL" ] && cmp -s "$WORK/$1.u.xml" "$WORK/$1.l.xml" && cmp -s "$WORK/$1.u.err" "$WORK/$1.l.err"; }
+litdiff(){ echo "rc $LU/$LL; stdout $( wc -c <"$WORK/$1.u.xml" | tr -d ' ' )B/$( wc -c <"$WORK/$1.l.xml" | tr -d ' ' )B; stderr with it set: $( grep '^ripwire: ' "$WORK/$1.l.err" | head -c 240 )"; }
+litpair xfull "$FL"
+if [ -n "$( rows "$WORK/xfull.u.xml" placeholder )" ] && litsame xfull; then ok "(X) control, unpressured: byte-identical with GIT_LITERAL_PATHSPECS=1 (rc=$LU; green on main too)"
+else no "(X) unpressured: $( litdiff xfull )"; fi
+litpair xdeg "$FL" RIPWIRE_TEST_MEMGUARD=project:1
+xrows="$( rows "$WORK/xdeg.u.xml" placeholder )"
+# premise: the unset run is the changed-files answer, and it rows both glob-named files with the unpressured rows
+if [ "$( attr "$WORK/xdeg.u.xml" ingest_scope )" = changed-files ] && [ "$LU" = "$( degrc "$WORK/xdeg.u.xml" )" ] \
+   && printf '%s\n' "$xrows" | grep -qF 'a[1].py' && printf '%s\n' "$xrows" | grep -qF '*star.py' \
+   && [ "$( rows "$WORK/xdeg.u.xml" "$LOCAL_CSV" )" = "$( rows "$WORK/xfull.u.xml" "$LOCAL_CSV" )" ]; then
+    ok "(X) premise: project:1 answers from the changed files, rows a[1].py and *star.py, LOCAL rows = unpressured (rc=$LU)"
+else no "(X) premise: scope=$( attr "$WORK/xdeg.u.xml" ingest_scope ) rc=$LU placeholder rows: $( printf '%s' "$xrows" | head -c 300 )"; fi
+if litsame xdeg; then ok "(X) project:1: the changed-files answer is byte-identical with GIT_LITERAL_PATHSPECS=1 (stdout, stderr, rc=$LL)"
+else no "(X) project:1 under GIT_LITERAL_PATHSPECS=1: $( litdiff xdeg )"; fi
+# the export-attribute read: an export-subst tree and an export-ignore flip refuse by name under the variable too
+for fx in "$FU" "$FA"; do
+    litpair xattr "$fx" RIPWIRE_TEST_MEMGUARD=project:1
+    if [ "$LU" = 5 ] && [ ! -s "$WORK/xattr.u.xml" ] && grep -q '^ripwire: .*changed files' "$WORK/xattr.u.err" && litsame xattr; then
+        ok "(X) ${fx##*/}: refused by name with GIT_LITERAL_PATHSPECS=1 exactly as without it (rc=$LL)"
+    else no "(X) ${fx##*/}: the export-attribute refusal moved under GIT_LITERAL_PATHSPECS=1: $( litdiff xattr )"; fi
+done
 
 # ── (O) R3: ack identity healing reads tree-wide uniqueness, which the changed files cannot see ─────────────────
 # Legacy-scheme ack key of a scope-less name = fnv1a64( bare name ) (quality.h addSchemeAliases: canonicalId degrades to the

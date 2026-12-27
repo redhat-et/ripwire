@@ -6570,7 +6570,9 @@ inline CommitExtractResult archiveCommitInto( const std::string& root, const std
     {
         return {};
     }
-    const std::string archiveCmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " archive --format=tar " + shSingleQuote( rev ) + " -- ";
+    // --no-literal-pathspecs: crawlSkipDirPathspecs is pathspec magic, which an exported GIT_LITERAL_PATHSPECS=1 turns into
+    // literal names that match nothing (the pruned form then always fell back to the whole tree).
+    const std::string archiveCmd = gitCmd( " --no-literal-pathspecs -c core.quotepath=false -C " ) + shSingleQuote( root ) + " archive --format=tar " + shSingleQuote( rev ) + " -- ";
     // The pruned archive is an optimisation, never a new way to fail: git refuses an exclude-only pathspec over an
     // EMPTY tree ("pathspec … did not match any files", measured on git 2.50), which is a legal base. Any refusal of
     // the pruned form falls back to the plain archive, whose exit status then decides as it always did.
@@ -7462,12 +7464,13 @@ inline ChangedFiles changedFilesBetween( const std::string& root, const std::str
         return out;
     }
     // 3. export attributes: "<sha>:<path>\0<match>\n" per hit (exit 1 = no hit, a clean answer; any other exit — a bad
-    //    object, git missing — is a failed read, never "no attribute")
+    //    object, git missing — is a failed read, never "no attribute"). --no-literal-pathspecs keeps the glob a glob when the
+    //    caller exported GIT_LITERAL_PATHSPECS=1, which would read it as one file named "*.gitattributes" and find no attribute.
     const auto exportAttrs = [ & ]( const std::string& sha, std::vector<std::string>& files ) -> bool
     {
         std::string text;
         bool        first = true;
-        const bool  ran   = forEachGitNulRecord( root, "grep -I -z -o -e export-subst -e export-ignore " + shSingleQuote( sha ) + " -- " + shSingleQuote( "*.gitattributes" ),
+        const bool  ran   = forEachGitNulRecord( root, "--no-literal-pathspecs grep -I -z -o -e export-subst -e export-ignore " + shSingleQuote( sha ) + " -- " + shSingleQuote( "*.gitattributes" ),
                                                  [ & ]( std::string_view rec )
                                                  {
                                                      if( !first )
@@ -7550,8 +7553,10 @@ inline ChangedFiles changedFilesBetween( const std::string& root, const std::str
 }
 
 // Materialize `paths` of `sha` (already-resolved, each a file there) into a fresh temp tree: the same archive-then-extract
-// discipline as materializeCommitTree, in chunks so no command line grows with the change. Each path is a :(literal)
-// pathspec, so a name with glob characters is itself. An empty list is an empty tree (an empty diff is a legal question).
+// discipline as materializeCommitTree, in chunks so no command line grows with the change. git runs with --literal-pathspecs
+// and plain paths, so a name with glob characters is itself under any environment (a ':(literal)' prefix is not: with
+// GIT_LITERAL_PATHSPECS=1 exported git parses no magic, matched nothing and the subset was lost — the qdbestsince.h form).
+// An empty list is an empty tree (an empty diff is a legal question).
 // Returns the temp root, or "" on any failure (the guard the caller passes removes a partial tree).
 inline std::string materializeCommitSubset( const std::string& root, const std::string& sha, const std::vector<std::string>& paths,
                                             const char* tag, TmpTreeGuard& guard )
@@ -7570,12 +7575,12 @@ inline std::string materializeCommitSubset( const std::string& root, const std::
     constexpr std::size_t kChunkBytes = 64 * 1024;   // well under every ARG_MAX this builds on
     for( std::size_t at = 0; at < paths.size(); )
     {
-        std::string cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " archive --format=tar --output=" + shSingleQuote( archiveFile )
+        std::string cmd = gitCmd( " --literal-pathspecs -c core.quotepath=false -C " ) + shSingleQuote( root ) + " archive --format=tar --output=" + shSingleQuote( archiveFile )
                         + " " + shSingleQuote( sha ) + " --";
         const std::size_t first = at;
         while( at < paths.size() && ( at == first || cmd.size() + paths[at].size() < kChunkBytes ) )
         {
-            cmd += " " + shSingleQuote( ":(literal)" + paths[at] );
+            cmd += " " + shSingleQuote( paths[at] );
             ++at;
         }
         const bool archived  = os::system( ( cmd + " 2>/dev/null" ).c_str() ) == 0;

@@ -1851,11 +1851,13 @@ struct GitIgnoreProbeRaw
 // One `git -C <root> -c core.quotepath=false ls-files <args>` listing, read whole under kMaxIgnoreProbeBytes and
 // classified — the process half both crawl probes share (the ignore probe below, and TrackedBuildDirs' tracked probe).
 // The caller has already established that the root is under a `.git` (underGitRoot), so `NotGit` never comes from here.
+// --no-literal-pathspecs: the tracked probe's pathspecs are :(glob) magic, which an exported GIT_LITERAL_PATHSPECS=1 reads as
+// literal names that match nothing — every tracked build/ then stayed pruned.
 GitIgnoreProbeRaw runGitLsFiles( const char* rootDir, std::string_view lsFilesArgs )
 {
     GitIgnoreProbeRaw raw;
     const std::string cmd = gitCmd( " -C " ) + shSingleQuote( rootDir == nullptr ? std::string( "." ) : std::string( rootDir ) )
-                          + " -c core.quotepath=false ls-files " + std::string( lsFilesArgs ) + " 2>/dev/null";
+                          + " -c core.quotepath=false --no-literal-pathspecs ls-files " + std::string( lsFilesArgs ) + " 2>/dev/null";
     std::FILE* pipe = os::popen( cmd.c_str(), "r" );
     if( pipe == nullptr )
     {
