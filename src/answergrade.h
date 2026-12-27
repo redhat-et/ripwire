@@ -1399,7 +1399,7 @@ struct UnindexedSites
 };
 // The bytes one scan may read before it stops and says so (readWhole false: the callers grade's why=unread, --impact's
 // unindexed_candidates_capped=). rev-h1 fxbig: 200 x 5 MB unindexed files made every zero answer read 1 GB (26x instructions).
-inline constexpr std::uint64_t kUnindexedScanByteBudget = 64ull << 20;
+inline constexpr std::uint64_t kUnindexedScanByteBudget = 67108864;   // 64 MiB
 namespace detail
 {
 // R2's candidates: the crawl's unsupported-ext rows of a programming language (or an entry-point config, lintrules.h

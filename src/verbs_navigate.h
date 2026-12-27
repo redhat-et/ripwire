@@ -3796,7 +3796,7 @@ struct ImpactView
     rw::ValueRefCut                valueCut {};         // VALUE-REF-STOP (valuerefs.h): of= or a reached function used as a value
     std::string_view               valueCutName;        // ... its first, as the rows spell it (cut_at_value_ref=)
     std::string_view               scopeFlags    = {};  // crawlScopeFlags( cfg ): what rows_next= replays so it indexes the same files
-    rw::answergrade::ImpactUnindexed unindexed {};      // audit 1227 F2 (answergrade.h impactUnindexedSites): unindexed_sites= / _candidates_capped= in every dialect; veto the stop page
+    rw::answergrade::ImpactUnindexed unindexed {};      // audit 1227 F2 (answergrade.h impactUnindexedSites): unindexed_sites= / unindexed_candidates_capped= in every dialect; veto the stop page
 };
 
 
