@@ -183,6 +183,8 @@ open( os.path.join( d, "cpp", "u0.cpp" ), "wb" ).write(
 open( os.path.join( d, "py", "mod.py" ), "wb" ).write( b"def pyfunc():\n    s = \"caf\xe9\"  # hitmark\n    return s\n" )
 open( os.path.join( d, "docs", "readme.md" ), "wb" ).write( b"# Head\xffing\n\ncaf\xe9 text hitmark\n" )
 open( os.path.join( d, "cpp", "n\"<&>\x01\t\nq_tail.cpp" ), "wb" ).write( b"int tailfn( int v ) { return caller1( v ) + helper( v ); }\n" )
+# a test file and a struct, so the sweep's --exercises and --layout rows have something to answer about (FIX1 F5)
+open( os.path.join( d, "cpp", "shape_test.cpp" ), "wb" ).write( b"struct Pt { int x; double y; char c; };\nint testHelper() { Pt p{ 1, 2.0, 'a' }; return helper( p.x ); }\n" )
 PY
 export RIPWIRE_CACHE_DIR="$WORK/cache"; mkdir -p "$RIPWIRE_CACHE_DIR"
 # an author name in Latin-1 for the git verbs (owners, hotspots, cochange)
@@ -382,9 +384,12 @@ PY
 # Reused from the AUDIT-1227 l1 emit sweep (71 CLI argv + the MCP tools). Read-only verbs run on $HOST; the MCP edit
 # tools run on a copy so the read-only rows never see an edited tree.
 cp -R "$HOST" "$WORK/hostedit"
-python3 - "$BIN" "$HOST" "$WORK/hostedit" "$WORK" <<'PY' || fail=1
+python3 - "$BIN" "$HOST" "$WORK/hostedit" "$WORK" "$ROOT" <<'PY' || fail=1
 import json, os, subprocess, sys, xml.parsers.expat
-BIN, HOST, EDIT, WORK = sys.argv[1:5]
+BIN, HOST, EDIT, WORK, ROOT = sys.argv[1:6]
+SKILLS = os.path.join( WORK, "skills" )
+TRACE = os.path.join( WORK, "trace.txt" ); open( TRACE, "w" ).write( "at caller0 (cpp/u0.cpp:4)\nat caller1 (cpp/u0.cpp:5)\n" )
+BATCH = os.path.join( WORK, "batch.txt" ); open( BATCH, "w" ).write( "grep:comment\ncallers:helper\nexpand:caller0\n" )
 CLI = [
     [], ["--tree"], ["--for=fn caller helper comment"], ["--for=where is caf\xe9 defined"], ["--grep=comment"], ["--grep=\"s"],
     ["--regex=caf.*"], ["--grep=hitmark", "--grep-context=1"], ["--grep=hitmark", "--grep-before=1"], ["--grep=hitmark", "--grep-after=1"],
@@ -400,6 +405,13 @@ CLI = [
     ["--pack-task=fix helper caf\xe9", "--json"], ["--quality-delta", "--json"], ["--defs=helper", "--json"],
     ["--callers=helper", "--format=columnar"], ["--impact=helper", "--format=columnar"], ["--grep=comment", "--format=lines"], ["--safe-delete=caller1"], ["--edit-check=caller0"],
     ["--quality-delta"], ["--report"],
+    # FIX1 F5: the verbs the first table missed, so every verb --help=all lists is swept or skipped below for a reason
+    ["--help-task=who calls helper"], ["--lego=helper"], ["--affected=cpp/u0.cpp"], ["--exercises=cpp/shape_test.cpp"], ["--situ"], ["--handoff"],
+    ["--test-gate"], ["--pattern=helper($A)"], ["--community=0"], ["--zoom"], ["--lint-catalog"], ["--naming-calibration"], ["--dmm"],
+    ["--pr-context"], ["--merge-scout=HEAD"], ["--stray-content"], ["--whereis=helper"], ["--layout=Pt"], ["--field-affinity"],
+    ["--plan-lint=docs/readme.md"], ["--from-trace=" + TRACE], ["--notes"], ["--batch=" + BATCH], ["--doctor"],
+    ["--plan-lanes=2", "--task=fix helper caller"], ["--dump-graph", "--role=import"], ["--export=cc.json"],
+    ["--scan-skills=" + SKILLS], ["--scan-skill=" + SKILLS + "/my\x01skill/SKILL.md"],
 ]
 MCP = {   # every tool tools/list names must be here; None = run on the edit copy
     "analyze": {}, "rank_by": {}, "find_symbol": {"symbol": "helper"}, "find_referencing_symbols": {"symbol": "helper"},
@@ -417,6 +429,36 @@ MCP_EDIT = {
     "insert_before_symbol": {"symbol": "caller1", "text": "// café before\n"},
     "insert_after_symbol": {"symbol": "caller1", "text": "// café after\n"},
 }
+# FIX1 F5 — the CLI verb list is DERIVED from the binary (--help=all, read by the docs/COMMANDS.md generator's own
+# parser), so a new verb FAILS this arm until it is swept above or skipped here with a reason. "knobs / modes" is the
+# help section of modifiers and is not a verb list. Keys are an entry's flags joined by a space.
+R_MOD = "modifier of a swept verb: changes which rows print, not the emitter that prints them"
+R_WRITES = "writes a file or the tree (baseline, ack, note, html page), not an answer on stdout"
+R_EDIT = "CLI edit verb: the same edit writer is swept as the MCP edit tool on the copy below"
+SKIP = {
+    "--top-k": R_MOD, "--no-inventory": R_MOD, "--max-tokens": R_MOD, "--token-budget": R_MOD, "--deadline-ms": R_MOD, "--sections": R_MOD,
+    "--signatures-only": R_MOD, "--auto-bodies": R_MOD, "--given": R_MOD, "--no-route": R_MOD, "--adaptive": R_MOD, "--explain-rank": R_MOD,
+    "--no-mention-boost": R_MOD, "--no-doc-mention": R_MOD, "--html": R_WRITES, "--color-by": R_MOD, "--order": R_MOD,
+    "--no-stable": "modifier of --mcp/--listen only (the MCP tools are swept below)",
+    "--and": R_MOD, "--not": R_MOD, "--grep-scope": R_MOD, "--grep-in": R_MOD, "--handles": R_MOD, "--detail": R_MOD, "--compress": R_MOD, "--no-redact": R_MOD,
+    "--naming-locals": R_MOD, "--cochange-recur": R_MOD, "--cochange-groups": R_MOD, "--since": R_MOD, "--include-bots": R_MOD,
+    "--arch": "needs a layering rules FILE the sweep does not author", "--arch --baseline": R_WRITES, "--arch --baseline-update": R_WRITES,
+    "--lint-rules": "needs a user rule YAML directory the sweep does not author", "--lint-select": R_MOD, "--lint-ignore": R_MOD,
+    "--lint-max-per-rule": R_MOD, "--with-profile": R_MOD, "--quality-baseline": R_WRITES, "--allow-dirty": R_MOD, "--show-stale": R_MOD,
+    "--quality-kinds": R_MOD, "--quality-off": R_MOD, "--quality-ack": R_WRITES, "--ack-only": R_MOD, "--scope": R_MOD,
+    "--replace-symbol-body": R_EDIT, "--insert-before-symbol": R_EDIT, "--insert-after-symbol": R_EDIT, "--edit-payload": R_MOD,
+    "--edit-target-file": R_MOD, "--no-post-check": R_MOD, "--edit-plan": R_EDIT, "--dry-run --apply": R_MOD, "--slice-flow": R_MOD,
+    "--slice-depth": R_MOD, "--plan": R_MOD, "--abi": R_MOD, "--whereis-full-text": R_MOD, "--whereis-listing": R_MOD, "--flip": R_MOD,
+    "--with-history": R_MOD, "--run-trace": "runs a shell command; its answer is --from-trace's writer, swept above", "--run-timeout": R_MOD,
+    "--note-add": R_WRITES, "--partition": R_MOD, "--with-graph": R_MOD, "--agent": R_MOD, "--force": R_MOD,
+}
+sys.path.insert( 0, os.path.join( ROOT, "docs" ) )
+import docs_commands_build as gen
+_pre, sections = gen.parse_help( subprocess.run( [ BIN, "--help=all" ], capture_output=True, text=True, timeout=120 ).stdout )
+swept = { a.split( "=" )[0] for argv in CLI for a in argv if a.startswith( "--" ) }
+verbs = [ " ".join( e["flags"] ) for title, entries in sections if not title.startswith( "knobs" ) for e in entries if e["flags"] ]
+uncovered = [ v for v in verbs if not any( f in swept for f in v.split() ) and v not in SKIP ]
+skip_stale = [ k for k in SKIP if k not in verbs or any( f in swept for f in k.split() ) ]
 bad = 0; counts = {"xml": 0, "json": 0, "text": 0}
 def verdict( data, markdown=False ):
     """'' when the bytes are a well-formed document of their kind, else the reason; counts the kind."""
@@ -482,7 +524,7 @@ eresp = mcp_session( EDIT, edit_calls )
 for i, ( name, _ ) in enumerate( edit_calls ):
     d = eresp.get( 100 + i )
     if d is None or "error" in d:
-        mcp_bad.append( "%s (edit copy): no answer" % name ); continue
+        mcp_bad.append( "%s (edit copy): no answer (%s)" % ( name, ( d or {} ).get( "error", {} ).get( "message", "missing" ) ) ); continue
     for part in d.get( "result", {} ).get( "content", [] ):
         why = verdict( part.get( "text", "" ).encode( "utf-8" ) )
         if why:
@@ -492,6 +534,9 @@ def say( ok, m ):
     print( ( "  PASS  " if ok else "  FAIL  " ) + m ); bad |= not ok
 say( not cli_bad, "sweep: %d CLI verbs on the hostile tree, every answer well-formed (%d xml / %d json / %d text so far)" % ( len( CLI ), counts["xml"], counts["json"], counts["text"] ) )
 for m in cli_bad: print( "      " + m )
+say( len( verbs ) >= 100, "sweep premise: --help=all lists %d verb entries outside knobs/modes" % len( verbs ) )
+say( not uncovered, "sweep: every verb --help=all lists is swept or skipped with a reason (uncovered: %s)" % ( ", ".join( uncovered ) or "none" ) )
+say( not skip_stale, "sweep: no skip-list entry is swept or gone from --help=all (stale: %s)" % ( ", ".join( skip_stale ) or "none" ) )
 say( len( listed ) >= 30, "sweep premise: tools/list named %d MCP tools" % len( listed ) )
 say( not unswept, "sweep: every MCP tool tools/list names is in the sweep table (unswept: %s)" % ( ", ".join( unswept ) or "none" ) )
 say( not stale, "sweep: no sweep-table tool is missing from tools/list (stale: %s)" % ( ", ".join( stale ) or "none" ) )
