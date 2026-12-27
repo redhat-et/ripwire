@@ -383,11 +383,14 @@ PY
 
 # ── (E) the sweep: every verb in the table + every MCP tool, one hostile tree, strict parsers ─────────────
 # Reused from the AUDIT-1227 l1 emit sweep (71 CLI argv + the MCP tools). Read-only verbs run on $HOST; the MCP edit
-# tools run on a copy so the read-only rows never see an edited tree.
+# tools run on a copy so the read-only rows never see an edited tree. Every path argument is absolute and every subprocess
+# runs with cwd=WORK (an empty temp directory), so no row can lean on the repo checkout it happens to run from: a relative
+# `docs/readme.md` once passed on macOS only, because APFS is case-insensitive and found the repo's docs/README.md (F9).
 cp -R "$HOST" "$WORK/hostedit"
 python3 - "$BIN" "$HOST" "$WORK/hostedit" "$WORK" "$ROOT" <<'PY' || fail=1
 import json, os, subprocess, sys, xml.parsers.expat
 BIN, HOST, EDIT, WORK, ROOT = sys.argv[1:6]
+BIN = os.path.abspath( BIN )   # the sweep runs with cwd=WORK, so a relative binary path must not be re-read from there
 SKILLS = os.path.join( WORK, "skills" )
 TRACE = os.path.join( WORK, "trace.txt" ); open( TRACE, "w" ).write( "at caller0 (cpp/u0.cpp:4)\nat caller1 (cpp/u0.cpp:5)\n" )
 BATCH = os.path.join( WORK, "batch.txt" ); open( BATCH, "w" ).write( "grep:comment\ncallers:helper\nexpand:caller0\n" )
@@ -410,7 +413,7 @@ CLI = [
     ["--help-task=who calls helper"], ["--lego=helper"], ["--affected=cpp/u0.cpp"], ["--exercises=cpp/shape_test.cpp"], ["--situ"], ["--handoff"],
     ["--test-gate"], ["--pattern=helper($A)"], ["--community=0"], ["--zoom"], ["--lint-catalog"], ["--naming-calibration"], ["--dmm"],
     ["--pr-context"], ["--merge-scout=HEAD"], ["--stray-content"], ["--whereis=helper"], ["--layout=Pt"], ["--field-affinity"],
-    ["--plan-lint=docs/readme.md"], ["--from-trace=" + TRACE], ["--notes"], ["--batch=" + BATCH], ["--doctor"],
+    ["--plan-lint=" + os.path.join( HOST, "docs", "readme.md" )], ["--from-trace=" + TRACE], ["--notes"], ["--batch=" + BATCH], ["--doctor"],
     ["--plan-lanes=2", "--task=fix helper caller"], ["--dump-graph", "--role=import"], ["--export=cc.json"],
     ["--scan-skills=" + SKILLS], ["--scan-skill=" + SKILLS + "/my\x01skill/SKILL.md"],
 ]
@@ -486,7 +489,7 @@ cli_bad = []
 for argv in CLI:
     argv = [ a.encode( "latin-1" ) for a in argv ]
     try:
-        r = subprocess.run( [ BIN.encode(), HOST.encode() ] + argv, capture_output=True, timeout=60 )
+        r = subprocess.run( [ BIN.encode(), HOST.encode() ] + argv, capture_output=True, timeout=60, cwd=WORK )
     except subprocess.TimeoutExpired:
         cli_bad.append( "%s: timeout" % argv ); continue
     if not r.stdout.strip():
@@ -499,7 +502,7 @@ def mcp_session( root, calls ):
     for i, ( name, args ) in enumerate( calls ):
         a = dict( args ); a["path"] = root
         reqs.append( json.dumps( {"jsonrpc": "2.0", "id": 100 + i, "method": "tools/call", "params": {"name": name, "arguments": a}} ) )
-    r = subprocess.run( [ BIN, "--mcp" ], input=( "\n".join( reqs ) + "\n" ).encode(), capture_output=True, timeout=300 )
+    r = subprocess.run( [ BIN, "--mcp" ], input=( "\n".join( reqs ) + "\n" ).encode(), capture_output=True, timeout=300, cwd=WORK )
     out = {}
     for line in r.stdout.splitlines():
         if line.strip():
