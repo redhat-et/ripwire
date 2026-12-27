@@ -1891,6 +1891,29 @@ inline Grade rankedLanguageFloor( const IngestResult& ing, std::span<const NodeI
     gr.add( "lang" );
     return gr;
 }
+// C1 leaves a selector naming several functions (two definitions of one name, C++ overloads) ungraded, but a ZERO over all of them still
+// reads C6's scan (audit 1227 fix round 1, rev-h1 fxr r_multi / r_over: count="0" with no why= while --impact said unindexed_sites=1).
+// A hit, or a scan that stopped short, makes the set a floor (zero, unindexed:N / unread); none leaves `gr` as it was, byte for byte.
+inline void rankedZeroScan( Grade& gr, const IngestResult& ing, std::span<const NodeId> matches, CallerWindow window )
+{
+    const auto callable = [ & ]( NodeId id ) { return ReceiverEvidence::callableKind( ing.symbols[id].kind ); };
+    if( window.total != 0 || matches.empty() || !std::ranges::all_of( matches, callable ) )
+    {
+        return;
+    }
+    Grade z = gr;
+    if( z.set == SetGrade::Ranked )
+    {
+        z.set = SetGrade::Floor;
+        windowFamilies( z, window );
+    }
+    const std::size_t kinds = z.why.size();
+    unindexedHits( z, ing, ing.symbols[matches.front()].name );
+    if( z.why.size() > kinds )
+    {
+        gr = std::move( z );
+    }
+}
 }   // namespace detail
 
 // The callers verb's root attributes (S3 GRADE-REACH): gradeCallerSet over the verb's own resolution `matches` and served `window`,
@@ -1904,6 +1927,7 @@ inline std::string callerSetFields( const IngestResult& ing, const Graph& g, std
     if( gr.set == SetGrade::Ranked )
     {
         gr = detail::rankedLanguageFloor( ing, matches, window );
+        detail::rankedZeroScan( gr, ing, matches, window );
     }
     return gr.set == SetGrade::Ranked ? std::string() : gradeAttrs( gr );
 }

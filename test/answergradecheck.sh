@@ -68,6 +68,8 @@
 #         from a .hs file (a programming-language extension no grammar reads) or an oversize .c still floors unindexed:1 (premise: 8 judged)
 #   (A14) rev-h1 fxcap (red on the 656323d33 binary): past the crawl's 500-row cap the scan cannot see a .hs caller, so a zero is an
 #         UNREAD remainder: --callers why= holds zero and unread, --safe-delete risk=possible-callers (never none-found)
+#   (A15) rev-h1 fxr (red on the 656323d33 binary): a name with two definitions (two .c files) and a C++ overload pair, called only from a
+#         .hs file, are graded too: --callers set="floor" why= holds zero and unindexed:1; the same shapes named nowhere stay ungraded
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -915,6 +917,22 @@ c, st, w = zcallers("r_cap0")
 ra, _ = rootattrs(["--safe-delete=r_cap0"], z, "safe-delete")
 (ok if ra.get("risk") == "possible-callers" and "unread" in ra.get("callers_why", "") else no)(
     "(A14) --safe-delete=r_cap0: risk=%s callers_why=%s (want possible-callers, unread)" % (ra.get("risk"), ra.get("callers_why")))
+
+# (A15) multi-definition names and overloads are graded through the same scan
+z = fixture("multi15", {
+    "src/multi_a.c": "static int r_multi(int v) { return v + 1; }\nstatic int r_mctl(int v) { return v; }\n",
+    "src/multi_b.c": "static int r_multi(int v) { return v + 2; }\nstatic int r_mctl(int v) { return v; }\n",
+    "src/over.cpp": "int r_over(int v) { return v; }\ndouble r_over(double v) { return v; }\nint r_octl(int v) { return v; }\ndouble r_octl(double v) { return v; }\n",
+    "src/other.hs": "main = print (r_multi 1) >> print (r_over 2)\n"})
+judged15 = 0
+for sym, what in (("r_multi", "two .c definitions"), ("r_over", "a C++ overload pair")):
+    c, st, w = zcallers(sym); judged15 += 1
+    (ok if c == "0" and st == "floor" and w and re.search(r"(^|,)unindexed:1(,|$)", w) else no)(
+        "(A15) --callers=%s (%s), called only from a .hs file: count=%s set=%s why=%s (want floor, unindexed:1)" % (sym, what, c, st, w))
+for sym in ("r_mctl", "r_octl"):
+    c, st, w = zcallers(sym); judged15 += 1
+    (ok if c == "0" and not (w and "unindexed" in w) else no)("(A15) control --callers=%s (named nowhere else): count=%s set=%s why=%s (want no unindexed)" % (sym, c, st, w))
+if judged15 < 4: no("(A15) premise: fewer than 4 answers judged")
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):
