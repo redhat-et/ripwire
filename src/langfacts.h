@@ -377,6 +377,12 @@ struct LangFacts
     /// trait impl block as an ImplBlock binding; ifacedispatch.h keeps the candidates inside one).
     bool traitImplBlocks = false;
 
+    /// Swift: an implementation written beside its type (`extension Type: Protocol`, a @reference.base match with @implementor) names
+    /// the type by name, and several in-tree types may carry it. true = the ONE such type the extension's own file declares is
+    /// meant, and otherwise the clause lists no implementor (implementors_floor= says so). false = the lowest id stands for all
+    /// of them (Rust). Read by graph.h siblingImplementorOf. FLOOR: "the file declares it" is by name, nesting is not compared.
+    bool implementorTieNeedsSameFile = false;
+
     /// Go, TypeScript, JavaScript: a type conforms to an interface (TS: to any object type) by its members alone, with no clause
     /// naming it — an object literal, a structurally matching class — so an implements list is never the whole set, and one
     /// candidate is never the only implementor (ifacedispatch.h: a list of two or more is still declined, as a floor).
@@ -973,7 +979,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Rust, .defScopeWalker = DefScopeWalker::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,
       .selectorPathKeywords = true, .instanceReceiver = "self", .scopeDecidesBareCalls = true, .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .outOfLineMembers = true, .armOpeners = ArmOpeners::FatArrow,
       .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true, .subjectDeclKeywords = kRustSubjectKeywords, .subjectImportForm = SubjectImportForm::RustUse, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords, .packageWords = kApiRustPackage, .packageDirs = kApiRustBinDirs, .programFiles = kApiRustProgramFiles, .libraryTarget = true }, .decoratorForm = DecoratorForm::HashBracket, .attributesAboveDef = true },
-    { .lang = Lang::Swift, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
+    { .lang = Lang::Swift, .implementorTieNeedsSameFile = true, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::ObjC, .noNestedNamedFunctions = true, .transitiveIncludes = true, .staticLinkage = true, .fileEdges = FileEdges::Resolved,
       .qualifierNamesScope = true, .outOfLineMembers = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C,

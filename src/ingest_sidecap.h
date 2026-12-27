@@ -3477,16 +3477,14 @@ inline bool isUnboundRaiseCapture( const TagsFile& file, const TagsMatch& m )
 // #446: a @reference.base capture is a base-clause type on the class-def path — queries/<lang>/tags.scm names the clause's
 // type node, so the capture IS the language gate. The clause's parent is the class node (emitBaseRef's `self`), the same
 // pairing the captureBases walk passed; C++ is the first language on this capture.
-// Slice 4d (#489): a match that also carries @implementor is an implementation written as a SIBLING of its type (Rust
-// `impl Trait for Type`): @name is the trait and @implementor the implementing type. The capture's presence selects that
-// reading, so no Lang:: test is spent here; the reader is Rust's (ingest_relations.h emitCapturedRustImplBase), which takes
-// the language from this call site and EXPECTS Rust, the capture's only emitter today. A second language with sibling
-// implementations adds its own reader and dispatch here.
+// Slice 4d (#489): a match that also carries @implementor is an implementation written BESIDE its type (Rust `impl Trait for
+// Type`, Swift `extension Type: Protocol`, #1126): @name is the base and @implementor the implementing type. The capture's
+// presence selects that reading, so no Lang:: test is spent here or in the reader (ingest_relations.h emitCapturedImplBase).
 inline void emitCapturedBase( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m )
 {
     if( !ts_node_is_null( m.implementor ) )
     {
-        emitCapturedRustImplBase( m.name.node, m.implementor, file.fileId, file.le.lang, file.src, sinks.refs );
+        emitCapturedImplBase( m.name.node, m.implementor, parentOf( m.implementor ), file.fileId, file.le.lang, file.src, sinks.refs );
         return;
     }
     emitBaseRef( m.name.node, file.fileId, file.le.lang, file.src, sinks.refs, parentOf( m.roleNode ) );
