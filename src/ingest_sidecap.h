@@ -3802,7 +3802,8 @@ inline void captureTagsMatch( const TagsFile& file, TagsSinks& sinks, const Tags
 // methods — beside each singleton def, which the def capture notes.
 // Parser version 145 (test/rubyclassrecvcheck.sh): the mixins the class object's lookup reaches — an `extend`, an
 // `include` in `class << self` — into binds, beside the inherit reference each mixin already is.
-// Parser version 460 (test/rubygroupselfcheck.sh): an RSpec example group's spans and the modules the groups mix in, into binds.
+// Parser version 462 (test/rubygroupselfcheck.sh): an RSpec example group's spans, the modules the groups mix in
+// and the defs that hand their block on, into binds.
 inline void captureRubyFilePasses( const TagsFile& file, TagsSinks& sinks )
 {
     captureRubyDefs( file.root, file.fileId, file.src, sinks.defs );   // #339: the Definitions-only walker (attr defs + rendered db/schema.rb columns)
@@ -3817,6 +3818,7 @@ inline void captureRubyFilePasses( const TagsFile& file, TagsSinks& sinks )
     captureRubyClassMixins( file.root, file.fileId, file.src, sinks.binds );
     captureRubyMainMixins( file.root, file.fileId, file.src, sinks.binds );
     captureRubyExampleGroups( file.root, file.fileId, file.src, sinks.binds );
+    captureRubyBlockTakers( file.root, file.fileId, file.src, sinks.binds );
     if( file.le.ext == kJbuilderExt )
     {
         typeRubyJbuilderLocal( file.fileId, sinks.refs );

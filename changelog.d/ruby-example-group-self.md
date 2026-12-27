@@ -4,39 +4,50 @@ Inside `RSpec.describe … do`, `create( :user )` is FactoryBot's, `allow( x )` 
 RSpec's. A spec file's top level had no `self`, so such a receiver-less call fell to the name tier and bound whichever in-tree
 method carried the name: an application service's `create`, a module's `def self.allow`, a service's `describe`. A group's
 block now has a `self`, and Ruby's lookup for it answers the call. That lookup reaches the defs written in that file's
-groups, a shared group's defs, top-level defs and a reopened `Object`. It also reaches the modules the groups mix in
-(`config.include M` in `RSpec.configure`, `include M` in a group, a top-level `include M`, and the helper a helper spec
-describes) and their ancestors. An include counts under an `if` / `unless` or a modifier too: the condition is not
-evaluated. Any other in-tree class's method, a def written inside another file's group, and another language's function are
-out of reach. A call left with nothing is refused as `external=`. A block that hands `self` elsewhere (`instance_eval`,
-`Class.new`, `::Class.new` and their kin, and a `FactoryBot.define` written inside a group) keeps the old reading.
+groups, a shared group's defs, top-level defs and a reopened `Object`. It also reaches the instance methods of the modules
+the groups mix in (`config.include M` in `RSpec.configure`, `include M` in a group, `extend` and `prepend` in either, a
+top-level `include M`, and the helper a helper spec describes) and of their ancestors: a module's, never a class's that
+shares its last segment (`class Formula` beside `include Test::Helper::Formula`). An include counts under an `if` / `unless`
+or a modifier too: the condition is not evaluated. Any other in-tree class's method, a def written inside another file's
+group, and another language's function are out of reach. A call left with nothing is refused as `external=`.
+
+A block that another object runs keeps the old reading, less the defs other files' groups hold: `instance_eval`,
+`Class.new`, `::Class.new` and their kin, a `FactoryBot.define` written inside a group, and a block the tree is seen to hand
+to another object. That is `<Const>.new( … ) do` or `described_class.new( … ) do` when the class or an ancestor has an
+`initialize` taking `&block`, and `<Const>.build do` or a helper the group reaches (`formula do … end`) when its def passes
+the block on to such a call. A method that only yields (`Array.new( 3 ) { … }`) leaves `self` alone.
 `test/rubygroupselfcheck.sh`.
 
-Measured with `--pin-census` on two Rails applications, every call site, `main` (b9ee0580) vs this change, 2026-12-24:
+Measured with `--pin-census`, every call site, `main` (36028d41d) vs this change, 2026-12-27, on two Rails applications and
+on the Homebrew tree that ships with every Homebrew install (`Library/Homebrew`, 7.0.22):
 
 | | bound | external | unresolved | declined |
 | --- | ---: | ---: | ---: | ---: |
 | application A, before | 39,728 | 39,805 | 7,642 | 39,256 |
-| application A, after | 38,889 | 60,194 | 3,712 | 23,636 |
-| application B, before | 156,797 | 132,674 | 1,388 | 115,978 |
-| application B, after | 128,151 | 200,171 | 1,388 | 77,127 |
+| application A, after | 38,896 | 60,187 | 3,712 | 23,636 |
+| application B, before | 159,827 | 134,229 | 1,426 | 117,734 |
+| application B, after | 130,893 | 202,422 | 1,426 | 78,475 |
+| Homebrew, before | 97,831 | 58,009 | 508 | 30,739 |
+| Homebrew, after | 77,007 | 79,628 | 483 | 29,969 |
 
-On application B, 29,411 bound sites became `external=`. 25,506 of them are `response`, `allow`, `before`, `get` and
-`describe`, and each was read through its target: an application service's or module's method of the name, or a `def`
-written inside another spec file's group. A further 38,086 sites that `main` declined are `external=` too, 24,423 of them
-`create`. On application A, 876 bound sites became `external=`, 509 of which bound `response` to a `spec/support` module
-that nothing includes, and 19,513 declined ones did. Sampled by hand: 20 of 20 losses right on each application.
+On application B, 29,685 bound sites became `external=`, 25,772 of them `response`, `allow`, `before`, `get` and `describe`,
+and so did 38,477 that `main` declined, 24,669 of them `create`. On application A, 870 bound sites did, 509 of which bound
+`response` to a `spec/support` module that nothing includes, and 19,512 declined ones. On Homebrew 20,495 bound sites did,
+`allow`, `let`, `context`, `raise_error`, `output`, `include` and `sig` 20,159 of them. Sampled by hand: 20 of 20 losses right
+on each of the three (the applications in the first round, Homebrew in this one, outside those seven names).
 
-The gains are calls that now bind the helper Ruby runs: on B 765 newly bound and 749 retargeted from another spec file's
-`def`, on A 37. All 1,514 on B were checked against how the helper reaches the group: 1,453 are a `config.include`d
-module or a shared context the calling file includes, 47 reach a shared context only through another context or shared
-examples, 13 lean on the unread `type:` filter (below), and for 1 no include was found. All 37 on A bind a module
-`RSpec.configure` includes. ActiveRecord and ActiveSupport 7.2.3.2 `lib/` maps and censuses are byte-identical.
+The gains are calls that now bind the helper Ruby runs: on B 783 newly bound and 753 retargeted, on A 38 and 18, on Homebrew
+392 and 810, `formula` and `cask_path` from the configured helpers 1,035 of them. The first round (2026-12-24) checked B's
+1,514 gains of that day against how the helper reaches the group: 1,453 are a `config.include`d module or a shared context the
+calling file includes, 47 reach a shared context only through another context or shared examples, 13 lean on the unread `type:`
+filter (below), and for 1 no include was found. ActiveRecord and ActiveSupport 8.1.4.1 `lib/` maps and censuses are
+byte-identical.
 
 Known floors, each pinned in the gate: a spec file's top level outside every group, and a `FactoryBot.define` block, keep
 the old reading. `config.include M, type: :request` mixes M into every group, because the `type:` filter is not read. A
 `let` is not an indexed definition, so a call to one is `external=` rather than an edge. A shared group's `def` is read as
 reachable from every group, whether or not the calling file includes that group, and so is `include M` written in one
-group's body. A module is known by its final segment, as every Ruby owner in the index is, so a group that includes
-`Admin::Helpers` keeps `Other::Helpers`' methods too. A reopened `Class`'s or `Module`'s method is kept anywhere in a group,
-though only the group's own body is a class object.
+group's body. A module included by its bare name (`include Tools`) keeps the methods of every module of that name. A reopened
+`Class`'s or `Module`'s method, and an extended module's, is kept anywhere in a group, though only the group's own body is a
+class object. Three spellings that mix a module in are not read, and its methods are refused: `RSpec.configuration.include M`,
+`[ A, B ].each { |m| config.include m }`, and an include in a reopened `Minitest::Spec`.

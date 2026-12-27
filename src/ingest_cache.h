@@ -175,7 +175,7 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
 constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-group-self (PLACEHOLDER above main's 65; the landing renumbers) —
-                                                      //     LocalBindKind RubyGroupSelf and RubyGroupMixin (appended; readBind's kind bound moves).
+                                                      //     LocalBindKind RubyGroupSelf, RubyGroupMixin and RubyBlockTaker (appended; readBind's kind bound moves).
                                                       //     A blob of format 65 is refused and rebuilt from source.
                                                       // 65: noise tiers — the FILE record's eighth FileHealth u32 (after minifiedLineBytes) holds
                                                       //     copyrightHolder (ingest_crawl.h copyrightHolderOf; fornoisetier.h's vendored tier reads it).
@@ -434,10 +434,11 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 460;          // bump on any grammar/.scm/extraction change
-                                                      // 460 = 2026-12-24, lane ruby-example-group-self (PLACEHOLDER above main's 458 and its rich file tag 459; rich
-                                                      //   file tag 461; the landing renumbers): a Ruby file's RSpec example groups record LocalBindKind::RubyGroupSelf
-                                                      //   spans and RubyGroupMixin modules (two appended kinds; ingest_ruby.h captureRubyExampleGroups;
+constexpr std::uint32_t kParserVer    = 462;          // bump on any grammar/.scm/extraction change
+                                                      // 462 = 2026-12-27, lane ruby-example-group-self (PLACEHOLDER above main's 458 and its rich file tag 459; rich
+                                                      //   file tag 463; the landing renumbers; 460 was this lane's first round): a Ruby file's RSpec example groups record LocalBindKind::RubyGroupSelf
+                                                      //   spans and RubyGroupMixin modules, and a def that hands its block on RubyBlockTaker
+                                                      //   (three appended kinds; ingest_ruby.h captureRubyExampleGroups, captureRubyBlockTakers;
                                                       //   test/rubygroupselfcheck.sh). kCacheVersion 66 (the kind bound moves).
                                                       // 458 = 2026-12-21, #873 Dart, @thebrownhuman (PLACEHOLDER above main's 448, #1055's 450,
                                                       //   #873 Swift's 452 and #551's 456; the landing renumbers; rich file tag 459): the QD-TANGLE

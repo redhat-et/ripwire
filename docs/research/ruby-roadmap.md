@@ -2,7 +2,8 @@
 
 **Status: PLAN, 2026-10-31, against `main` at `bf412fb6` (0.6.9 plus train 42b).** Every number below was produced by
 running the binary built from that commit; the method is in [Corpora and method](#corpora-and-method). This is
-not a claim surface. A number here is local evidence for a round that has not been written yet, and nothing in it
+not a claim surface. §1, R1's status, R6's figures and §6 were refreshed on 2026-12-27 against `main` at `36028d41d`;
+every other number is as of the plan's date. A number here is local evidence for a round that has not been written yet, and nothing in it
 is quoted on `README.md`.
 
 Since September, ripwire has learned to resolve a Ruby call by Ruby's own method lookup: bare calls, mixins, typed and class-object receivers, RSpec targets, declared callbacks and `send`. What it still gets
@@ -25,9 +26,12 @@ call the graph binds there.
 - Name answers: one ordering tower for every multi-definition name (#432); the Ruby DSL capture lane extracted into
   `src/ingest_ruby.h` (#396).
 
-**Open, and touching Ruby:** #440 (mpapis, the language-first tower and `@lang` selectors; name answers, not call
-edges), #471 (lennix1337, slice 6c: per-language receiver and comment columns in `src/langfacts.h`), #426 (conka8,
-#355: the tags pass evaluates string predicates).
+**Landed since the plan was written:** #471 (lennix1337, slice 6c: per-language receiver and comment columns in
+`src/langfacts.h`) merged on 2026-11-01. #426 (conka8, #355: the tags pass evaluates string predicates) and #440 (mpapis,
+the language-first tower and `@lang` selectors) are closed; their work landed through integration trains #688 (2026-11-18)
+and #702 (2026-11-19).
+
+**Open, and touching Ruby:** #1103 (R1 of this plan), and #519, which holds R2, R4, R3a and R3b until each is its own PR.
 
 **Already fixed, re-measured:** the September note that #338's `described_class` path was cubic in nesting depth
 (400 nested groups took 11 s) no longer holds. The same 400-deep fixture indexes in 0.26 s.
@@ -84,7 +88,7 @@ These are suspects because nothing has been sampled yet. Round 0 samples them be
    non-Ruby repository. A difference outside Ruby is waived only by an `--intended` row that names the arm pinning it.
 3. **Common stays common** (`CONTRIBUTING.md` §3). New lookup code goes in a Ruby-owned file behind a named hook, a
    difference in value goes into a table, and no round adds a `Lang::Ruby` comparison to a shared file. The
-   `langidentitycheck` ratchet may only fall. Today `src/graph.h` has 27 `Lang::Ruby` mentions,
+   `langidentitycheck` ratchet may only fall. On 2026-12-27 `src/graph.h` has 26 `Lang::Ruby` mentions,
    `src/ingest_relations.h` 13, `src/resolve.h` and `src/ingest_binds.h` 9 each.
 4. **Measured on all four corpora**, before and after built back to back (app B moves daily), with 20 sampled sites
    per changed category, read by hand.
@@ -112,7 +116,7 @@ These are suspects because nothing has been sampled yet. Round 0 samples them be
 
 ### R1: an example group's `self` has a lookup (M; the largest verified mass)
 
-**Status, 2026-12-24: done on `feat/ruby-example-group-self`** (kParserVer placeholder 460, gate
+**Status, 2026-12-27: done on `feat/ruby-example-group-self`, PR #1103** (kParserVer placeholder 462, gate
 `test/rubygroupselfcheck.sh`, `changelog.d/ruby-example-group-self.md`). Measured against `main` at b9ee0580, not at this
 document's bf412fb6: app B is live and has grown to 5,719 Ruby files, so §2.1's counts are not this round's "before". App B:
 29,411 bound sites became `external=` (25,506 of them `response`, `allow`, `before`, `get` and `describe`) and 38,086
@@ -123,7 +127,10 @@ and ActiveSupport byte-identical. Measuring found four rules the first cut lacke
 ANOTHER spec file's group is not this group's (`organization`, 3,023 sites, had bound one other spec file's `def`). A shared
 group's defs are everyone's. Another language's function is out of reach (app A's JavaScript `create` had turned 5,714
 declines into `unresolved=`). A helper spec mixes in the module it describes. Floors kept: `type:` filters are not read, a
-`let` is not an indexed definition, and a `FactoryBot.define` block is still read by name.
+`let` is not an indexed definition, and a `FactoryBot.define` block is still read by name. The maintainers' review measured the
+Homebrew tree and found three more rules: only a module's instance methods are mixed in, `extend` counts, and a block an
+in-tree object runs on itself (`Parser.new do`, `formula do`) is not the group's. The counts after it are in the changelog
+fragment.
 
 **Ruby's rule.** Inside `RSpec.describe … do`, the block is class-evaluated on a new `RSpec::Core::ExampleGroup`
 subclass; an `it`, `before` or `let` block runs on an instance of it. That instance looks a method up in this order:
@@ -201,10 +208,10 @@ class in the tree, no in-tree redefinition of the constructor).
 
 ### R6: the Ruby lookup moves out of `src/graph.h` (M; byte-identical)
 
-`src/graph.h` is the repo's first hotspot (17,167 lines, churn 518). It carries about 1,800 lines of Ruby lookup:
-`RubySelfReach`, `RubyTypedReceivers`, `RubyClassObjects`, the side lookup and `RubyTopSelf`, from line 3,831 to
-5,612. Most of it is ours. It is an algorithm, so by `CONTRIBUTING.md`'s rule it belongs behind a hook in a
-Ruby-owned file, as `src/elixir_resolve.h` holds Elixir's.
+`src/graph.h` is about 20,000 lines (17,167 when this plan was written). It carries about 1,750 lines of Ruby lookup:
+`RubySelfReach`, `RubyTypedReceivers`, `RubyClassObjects`, the side lookup and `RubyTopSelf`, from line 5,546 to
+7,304 at `36028d41d` plus R1. Most of it is ours. It is an algorithm, so by `CONTRIBUTING.md`'s rule it belongs behind a hook in a
+Ruby-owned file, as `src/elixir_resolve.h` holds Elixir's and `src/ruby_groupself.h` holds R1's.
 
 A pure move, byte-identical on every language, makes every later round land outside the hottest file. It also keeps
 `--quality-delta`'s short-horizon-churn gate off the Ruby lookup, which gated edits to `buildRubyTypedReceivers`
@@ -216,12 +223,11 @@ moves the rest later.
 
 - **1a, `require`/`require_relative`/`autoload` onto `@import.path`** (#358): the table lists Ruby as M because
   `autoload` carries more meaning. That deletes `rubyRequireTarget`'s arm in `directiveTargetOf`.
-- **Ruby's name tables into `tags.scm`** once #426 lands (#355): `kRubyConstantDirectives`, `kRubyMixinDirectives`,
+- **Ruby's name tables into `tags.scm`** now that the predicates of #426 have landed (#355, train #688): `kRubyConstantDirectives`, `kRubyMixinDirectives`,
   `kRubyAttrFamilyNames`, `kRubyVisibilityNames`, `kRubyCallbackMacros`, `kRubyDelegationCalls`. These are keyword
   lists, which is exactly what the predicates are for.
 - **Ruby's `captureTagsFacts` branches into the hook table** (#374, slice 3a).
-- **Ruby's receiver predicates into `langfacts` columns** after #471 lands (slice 6c). Wait for it rather than
-  racing it.
+- **Ruby's receiver predicates into `langfacts` columns**, beside the ones #471 (slice 6c) moved there.
 
 ## 5. Order, and why
 
@@ -234,16 +240,16 @@ moves the rest later.
 | 5 | R4 receiver evidence | recovers R2's recall cost | M | R2 |
 | 6 | R3 generated methods | recall: associations, scopes, delegates | M | R4's typed receivers make them reachable |
 | 7 | R5 files | Gemfile and friends; the ERB ask | S | a G3 decision for ERB |
-| any | R7 slices | Ruby's shared-file debt falls | S–M each | #426, #471 |
+| any | R7 slices | Ruby's shared-file debt falls | S–M each | nothing: #426 and #471 have landed |
 
 Precision comes before recall on purpose. A new definition reachable from a wrong edge spreads the wrong edge.
 `--impact`, `--dead-code` and `--for`'s callers hop all read the same graph.
 
 ## 6. Coordination
 
-- **mpapis** owns the name-answer tower (#432, #440). R1 to R4 change call edges, not name answers, so they should
+- **mpapis** owns the name-answer tower (#432 and #440, both landed). R1 to R4 change call edges, not name answers, so they should
   not collide. Any round that touches `resolveFocus` or the tower goes through them first.
-- **lennix1337's #471** is moving receiver predicates into `src/langfacts.h`. R2 reads them, so R2 rebases after it.
+- **lennix1337's #471** moved receiver predicates into `src/langfacts.h`. R2 reads them there.
 - **Maintainers:** slice 6a (refusing an unplaced module qualifier) is theirs, and R6 needs their yes. An umbrella
   issue listing these rounds, opened before R1, lets everyone see the lane is taken.
 

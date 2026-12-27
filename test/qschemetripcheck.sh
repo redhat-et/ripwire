@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-27, feat/ruby-example-group-self, review round: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 460 -> 462 (rich 463) and the history comments of kCacheVersion 66 (LocalBindKind RubyBlockTaker is
+#   the third kind it appends). PLACEHOLDERS: the landing renumbers. kQSnapCacheScheme unchanged. Hash 49647420b1…afdeb9b011.
 # 2026-12-24, feat/ruby-example-group-self (on main 36028d41d): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 458 -> 460 (rich 461) and kCacheVersion and kIngestCacheVersionMirror 65 -> 66 (LocalBindKind
 #   RubyGroupSelf and RubyGroupMixin appended), with their history comments. PLACEHOLDERS: the landing renumbers.

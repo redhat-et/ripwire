@@ -1,6 +1,6 @@
 """cacheblob.py — the ONE Python reader of ripwire's parse-cache blob (kCacheVersion 66: format 61's compact row codec, the
 v62 FileHealth minifiedLineBytes slot, the v63 pruned-lex family and the v65 FileHealth copyrightHolder slot; v66 only
-appends two LocalBindKind values, RubyGroupSelf and RubyGroupMixin, so every record walks as at v65).
+appends three LocalBindKind values, RubyGroupSelf, RubyGroupMixin and RubyBlockTaker, so every record walks as at v65).
 
 It mirrors src/ingest_cache.h field by field: readRecordHead, the subtoken dictionary, the record's string table, and each
 family's row reader (readDef, readRef, readInclude, readBind, readFfi, readRouteDef, readRouteUse, readConstOpen,
