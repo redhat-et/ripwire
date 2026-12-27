@@ -305,6 +305,63 @@ say( not split, "--report: the newline in a file name does not split a bullet (%
 sys.exit( bad )
 PY
 
+# FIX1 F4 — every --report site that prints a repo name (Root, module labels, both god-file lines, cycle paths, the
+# top-symbol name and path, both bridge labels) on a tree whose root, directories, file names and one symbol name
+# hold a C0 byte. Each site is checked on its own rows: a premise that the hostile name reached it (scrubbed or not),
+# then no raw C0 byte in it. Reverting mdInlineSafe at any one call turns exactly that site red (FIX1.md mutants).
+REP="$WORK/rep$( printf '\001' )ort"
+python3 - "$REP" <<'PY'
+import os, sys
+R = sys.argv[1]
+def w( p, b ):
+    p = os.path.join( R, p ); os.makedirs( os.path.dirname( p ), exist_ok=True ); open( p, "wb" ).write( b )
+A = "mo\x01dA"; B = "mo\x01dB"
+w( A + "/core\x01.h", b"#pragma once\nint coreA( int );\nint coreB( int );\n" )
+for i in range( 4 ):
+    w( A + "/a%d.c" % i, ( '#include "core\x01.h"\n#include "cyc\x011.h"\nint a%d( int v ) { return coreA( v ) + coreB( v ) + b%d( v ); }\nint aa%d( int v ) { return a%d( v ) + coreA( v ); }\n' % ( i, i, i, i ) ).encode() )
+    w( B + "/b%d.c" % i, ( '#include "../%s/core\x01.h"\nint b%d( int v ) { return coreB( v ) + bb%d( v ); }\nint bb%d( int v ) { return v * %d; }\nint bbb%d( int v ) { return b%d( v ) + bb%d( v ); }\n' % ( A, i, i, i, i + 2, i, i, i ) ).encode() )
+w( A + "/cyc\x011.h", ( '#pragma once\n#include "../%s/cyc\x012.h"\nint cyc1( int );\n' % B ).encode() )
+w( B + "/cyc\x012.h", ( '#pragma once\n#include "../%s/cyc\x011.h"\nint cyc2( int );\n' % A ).encode() )
+w( A + "/core.c", b'#include "core\x01.h"\nint coreA( int v ) { return v + 1; }\nint coreB( int v ) { return coreA( v ) + 2; }\n' )
+w( "tests/he\x01lp.h", b"#pragma once\nint helpT( int );\n" )
+for i in range( 3 ):
+    w( "tests/t%d_test.c" % i, ( '#include "he\x01lp.h"\nint t%d( void ) { return helpT( %d ); }\n' % ( i, i ) ).encode() )
+w( "sh/run.sh", b"fn\x01name() { echo hi; }\nmain() { fn\x01name; fn\x01name; }\nmain\n" )
+PY
+( cd "$REP" || exit 1; git init -q . && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm init ) || no "could not make the report fixture a git repo"
+"$BIN" "$REP" --report > "$WORK/report4.md" 2> /dev/null || no "--report exited non-zero on the per-site fixture"
+python3 - "$WORK/report4.md" <<'PY' || fail=1
+import re, sys
+lines = open( sys.argv[1], "rb" ).read().split( b"\n" )
+sec = {}; cur = b""
+for l in lines:
+    if l.startswith( b"## " ): cur = l[3:].split( b" (" )[0]
+    sec.setdefault( cur, [] ).append( l )
+def rows( name, pat ):
+    return [ m.group( 1 ) for l in sec.get( name, [] ) for m in [ re.match( pat, l ) ] if m ]
+ARROW = "↔".encode()
+sites = {
+    "Root":              [ m.group( 1 ) for l in lines for m in [ re.match( rb"^Root: `(.*)`$", l ) ] if m ],
+    "module label":      rows( b"Modules", rb"^- \*\*(.*)\*\* " ),
+    "god file":          rows( b"God files", rb"^- `(.*)` " ),
+    "god file layer=test": rows( b"God files", rb"^- layer=test: .* top `(.*)` " ),
+    "cycle path":        [ p for r in rows( b"Dependency cycles", rb"^- (`.*`)$" ) for p in r.split( b" " + ARROW + b" " ) ],
+    "top symbol name":   rows( b"Top symbols", rb"^- `(.*)` \(" ),
+    "top symbol path":   rows( b"Top symbols", rb"^- `.*` \((.*):\d+\)$" ),
+    "bridge label a":    rows( b"Cross-module bridges", rb"^- (.*) " + ARROW + rb" .* \(\d+ edges\)$" ),
+    "bridge label b":    rows( b"Cross-module bridges", rb"^- .* " + ARROW + rb" (.*) \(\d+ edges\)$" ),
+}
+bad = 0
+for site, vals in sites.items():
+    hit = [ v for v in vals if re.search( rb"(rep|mo|he|cyc|fn|core)[\x01 ](ort|d[AB]|lp|[12]|name|\.h)", v ) ]
+    raw = [ v for v in hit if re.search( rb"[\x00-\x08\x0b-\x1f]", v ) ]
+    ok = bool( hit ) and not raw
+    bad |= not ok
+    print( ( "  PASS  " if ok else "  FAIL  " ) + "--report %s: %d rows carry the hostile name, %d with a raw C0 byte%s"
+           % ( site, len( hit ), len( raw ), "" if hit else " (premise: the fixture did not reach this site)" ) )
+sys.exit( bad )
+PY
+
 # FIX1 F2 — markdown keeps VALID text: a tab in a file name or heading, and U+FFFE (well-formed UTF-8, legal markdown),
 # print as they are, so the printed path is the path on disk. Only line breaks, other C0 and invalid UTF-8 are mapped.
 MDV="$WORK/mdvalid"; mkdir -p "$MDV/names"
