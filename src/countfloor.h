@@ -19,7 +19,9 @@
 //                 already one of its callers;
 //   * value     — the function is stored or passed as a value (valuerefindex.h), so it is called by another name;
 //   * unmodelled — its KIND is used by reading or naming it (a variable, a struct, an interface, a field), and a
-//                 call count cannot see a read or a type mention at all.
+//                 call count cannot see a read or a type mention at all;
+//   * partial   — a file whose facts are PARTIAL (--skipped why=extract-partial) spells its name: a call there may never
+//                 have been captured (partialfacts.h partialFileNamesWord; audit 12-27 F8).
 // None of these says the missing callers EXIST: an unbound `x.last()` may be a list's own method. The marker is a
 // statement about what was NOT read, which is exactly what a total would have claimed was read.
 //
@@ -28,6 +30,7 @@
 // them, ingest_sidecap.h) and symbol kinds. Read/write/type references — the rich family's extra rows — are never
 // consulted, so the two surfaces cannot disagree about a floor.
 
+#include "partialfacts.h"    // partialFileNamesWord — the extract-partial evidence (F8)
 #include "graph.h"           // Graph, declinedCallsNaming — the declined evidence and the in-edge CSR
 #include "infra/sortutil.h"   // sortUnique
 #include "langfacts.h"       // LangFacts::transitiveIncludes — usesRolesUnindexed's includer-language test
@@ -339,7 +342,7 @@ inline bool hasValueUse( const IngestResult& ing, const ValueRefIndex& vri, std:
 // safe-delete selector's defs). ONE pass over the symbols and ONE over the references, whatever the row count —
 // never a per-row rescan of the reference table (editcheck.h's rule). `vri` may be null: then it is built here, once,
 // and only when a Calls row is still undecided after the cheaper evidence. Evidence, cheapest first: the use form, the
-// declined calls, the unbound same-name calls, the value uses.
+// declined calls, the unbound same-name calls, a partially extracted file spelling the name, the value uses.
 inline std::vector<CallerFloor> callerFloors( const IngestResult& ing, const Graph& g, std::span<const std::vector<NodeId>> sets,
                                               const ValueRefIndex* vri = nullptr )
 {
@@ -382,6 +385,8 @@ inline std::vector<CallerFloor> callerFloors( const IngestResult& ing, const Gra
         std::optional<ValueRefIndex> own;   // one more pass over the table: built only if a row is still open
         for( const std::uint32_t row : pending )
         {
+            // F8: a file whose facts are partial spells the name — a call there may never have been captured
+            out[row].isFloor = out[row].isFloor || partialFileNamesWord( ing, ing.symbols[ sets[row][0] ].name );
             if( out[row].isFloor )
             {
                 continue;

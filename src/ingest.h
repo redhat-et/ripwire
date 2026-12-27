@@ -123,6 +123,14 @@ constexpr std::uint32_t kMaxYamlNestDepth = 64u;
 // deepest real nesting in this repo's own docs is 4.
 constexpr std::uint32_t kMaxMdBlockDepth = 200u;
 
+// Query-engine tree-depth range (companion check: treeDeeperThan in ingest_relations.h, called from the parse worker) — ANSWER-HONESTY
+// load-bearing. The vendored tree-sitter query engine stores each in-flight match's start depth in a 16-bit field
+// (query.c QueryState.start_depth), while the cursor's own depth is 32-bit: a match starting below visible depth 65 535
+// wraps it, and the engine then drops captures with no error (audit 12-27 F8: `x = foo(1) + 1 + 1 …` with 70 000 terms
+// answered `--callers=foo` count=0 in C, Python, TS, Dart, Java and Go; 60 000 terms answered 1). This is not a nesting
+// refusal: the file parses and stays indexed, but its facts are PARTIAL (--skipped why=extract-partial, never cached whole).
+constexpr std::uint32_t kQueryEngineMaxStartDepth = 65535u;
+
 // Kotlin-lane string-template nesting ceiling (companion prescan: kotlinStringsNestTooDeep in ingest_crawl.h) —
 // PROCESS-SURVIVAL load-bearing, the yaml/markdown posture on a different upstream defect. tree-sitter-kotlin's external
 // scanner keeps one 2-byte stack entry per OPEN string literal (a string nests inside another only through a `${ … }`

@@ -45,6 +45,7 @@
 #include "answergradeswitch.h" // answerGradeOn / kOn / kOff — the switch, shared with cli.h
 #include "callhierarchy.h"   // callHierarchyRows / oneHopCallerRows — the callers verb's own rows and residues
 #include "defattrib.h"       // defGroupsOf / defMarkOfEdge
+#include "partialfacts.h"    // partialFileNamesWord — the extract-partial evidence (F8)
 #include "docparse.h"        // detail::readWholeFile
 #include "filter.h"          // pathTierOf
 #include "forliteral.h"      // lit_detail::lineAt — a line from its first byte
@@ -1323,7 +1324,8 @@ inline void cheapFamilies( Grade& gr, const IngestResult& ing, const Graph& g, C
         gr.add( "by-name", n );
     }
     const DefinitionFacts facts = definitionFacts( ing, targets );
-    if( facts.degraded )
+    // F8: a file whose facts are partial (--skipped why=extract-partial) spells the name, so a call there may be uncaptured
+    if( facts.degraded || partialFileNamesWord( ing, ing.symbols[targets.front()].name ) )
     {
         gr.add( "degraded" );
     }

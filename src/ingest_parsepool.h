@@ -1135,6 +1135,11 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 // above), which is why it is computed here and not inside either driver.
                 std::vector<PreprocDeadRange> ppDead = preprocDeadRangesFor( *le, root, bytes );
                 ExtractShortfall shortfall;   // every pass's disclosure for THIS file; noted on its slot once both have run
+                if( treeDeeperThan( root, kQueryEngineMaxStartDepth ) )   // F8: both passes below query this tree, and the engine would drop captures
+                {
+                    DISCLOSE( shortfall, ExtractShortfall::DisclosureWhy::TreeDeeperThanQueryRange,
+                              "ingest: a syntax tree nests deeper than the query engine's depth range — its captures are unreliable (--skipped why=extract-partial)" );
+                }
                 underExtractScope<ExtractPhase::SideFacts>( le->lang, [ & ]
                 {
                     captureSideFacts( *le, static_cast<std::uint32_t>( fileId ), bytes, root, out.refs, out.incs, out.binds, out.ffis, out.routeDefs, out.routeUses, out.constOpens, sh.captureValueUses, ppDead, shortfall );

@@ -105,6 +105,11 @@
 #      convention), rather than passing while unproven. A re-vendor that reintroduces this shape in
 #      any grammar — not just swift — turns this arm red the moment it lands, before it ever reaches
 #      a Windows build.
+#   N  tree depth past the query engine's start-depth range (audit 12-27 F8) — a generated 70 001-term expression chain
+#      in C and in Python. Unpatched engine: --callers=foo must be a disclosed floor (why=…degraded…), --skipped rows the
+#      file why=extract-partial cold and warm, --safe-delete is never none-found. With tree_sitter/002: count=1 and no
+#      disclosure. Either way the run exits 0 (asan flavour: the live tripwire for the uint16 start_depth store), the
+#      ingest constant agrees with the field width, and a 60 000-term control answers 1 undisclosed.
 #
 # Usage:
 #   test/vendorpatchcheck.sh
@@ -1015,6 +1020,95 @@ else
         ok "M: no \`long\` 1 shifted past its 32-bit width (unsigned >= 32, signed >= 31) or by an operand the audit cannot establish under third_party/deps/ ($( wc -l < "$TMP/shiftwidth.out" | tr -d ' ' ) bare-long-1 shift site(s) checked)"
     fi
 fi
+
+# ── N: a tree deeper than the query engine's 16-bit match start depth (audit 12-27 F8) ─────────────────────────
+# query.c's QueryState.start_depth was a uint16_t beside a 32-bit cursor depth: a match starting below visible depth
+# 65 535 wrapped it, and the engine dropped captures with exit 0 — `x = foo(1) + 1 + …` with 70 000 terms answered
+# `--callers=foo` count=0 graph_unresolved=0 in every language tried (60 000 terms answered 1), and the asan build
+# aborted at the store (implicit truncation). Two layers, each gated here on a generated 70 001-term chain in C and in
+# Python: (1) ingest discloses such a tree (--skipped why=extract-partial, cold AND warm), so the callers answer is a
+# floor naming it (why=…degraded…) and safe-delete never reads none-found; (2) tree_sitter/002 widens the field, so the
+# call is captured (count=1) and nothing is disclosed. Which layer is in force is read from the tree (the patch marker),
+# and the ingest constant must agree with the field width. The 60 000-term control must answer 1 with no disclosure.
+qc="$DEPS_DIR/tree_sitter/lib/src/query.c"
+depthPatched=0
+grep -q 'RIPWIRE_VENDOR_PATCH(tree_sitter/002-query-start-depth-u32)' "$qc" && depthPatched=1
+fieldLine="$( grep -E '^\s*uint(16|32)_t start_depth;' "$qc" )"
+constLine="$( grep -E 'constexpr std::uint32_t kQueryEngineMaxStartDepth' "$ROOT/src/ingest.h" )"
+case "$fieldLine:$constLine" in
+    *uint16_t*:*65535u*|*uint32_t*:*UINT32_MAX*)
+        ok "N: QueryState.start_depth's width and src/ingest.h kQueryEngineMaxStartDepth agree ($( echo "$fieldLine" | tr -s ' ' ) / patched=$depthPatched)" ;;
+    *)
+        no "N: QueryState.start_depth ('$fieldLine') and kQueryEngineMaxStartDepth ('$constLine') disagree — re-audit the depth disclosure" ;;
+esac
+python3 - "$TMP/deepq" <<'PYEOF'
+import os, sys
+root = sys.argv[1]
+def chain( n ):
+    return 'foo(1)' + ' + 1' * ( n - 1 )
+for n in ( 70001, 60000 ):
+    for ext, text in ( ( 'c', 'int foo(int x) { return x; }\nint deep(void) { int x = %s; return x; }\n' ),
+                       ( 'py', 'def foo(x):\n    return x\n\ndef deep():\n    x = %s\n    return x\n' ) ):
+        d = os.path.join( root, '%s_%d' % ( ext, n ) )
+        os.makedirs( d, exist_ok = True )
+        with open( os.path.join( d, 'f.' + ext ), 'w' ) as f:
+            f.write( text % chain( n ) )
+PYEOF
+attrOf(){ printf '%s' "$1" | grep -o "<$2 [^>]*>" | head -1 | grep -o " $3=\"[^\"]*\"" | head -1 | sed 's/.*="\(.*\)"/\1/'; }
+for lang in c py; do
+    deep="$TMP/deepq/${lang}_70001"; ctl="$TMP/deepq/${lang}_60000"
+    # premise: the literal scan sees the call site, so a zero below is a capture loss, not an absent call
+    sites="$( "$BIN" "$deep" --grep='foo(1)' --no-cache 2>/dev/null | grep -o '<hit ' | wc -l | tr -d ' ' )"
+    if [ "$sites" -ge 1 ]; then
+        ok "N[$lang]: premise — the grep verb finds the call site in the 70 001-term chain ($sites hit)"
+    else
+        no "N[$lang]: premise — the grep verb found no foo(1) site in the generated chain (arm would judge nothing)"
+    fi
+    out="$( "$BIN" "$deep" --callers=foo --no-cache 2> "$TMP/deepq_$lang.err" )"; rc=$?
+    if [ "$rc" -ne 0 ]; then
+        no "N[$lang]: --callers=foo on the 70 001-term chain exited rc=$rc (asan: the start_depth truncation)"
+        head -3 "$TMP/deepq_$lang.err" | sed 's/^/        /'
+        continue
+    fi
+    count="$( attrOf "$out" callers count )"; set="$( attrOf "$out" callers set )"; why="$( attrOf "$out" callers why )"
+    skc="$( "$BIN" "$deep" --skipped --no-cache 2>/dev/null )"
+    rowed=0; printf '%s' "$skc" | grep -q "<f p=\"f.$lang\" why=\"extract-partial\"" && rowed=1
+    if [ "$depthPatched" = 1 ]; then
+        [ "$count" = 1 ] && ok "N[$lang]: patched engine — --callers=foo count=1 past depth 65 535" \
+                         || no "N[$lang]: patched engine — --callers=foo count=$count (want 1): the widened start_depth does not capture the call"
+        [ "$rowed" = 0 ] && ok "N[$lang]: patched engine — the 70 001-term file is NOT disclosed extract-partial (its facts are whole)" \
+                         || no "N[$lang]: patched engine — the file is still rowed extract-partial: kQueryEngineMaxStartDepth did not follow the field"
+    else
+        if [ "$count" = 1 ]; then
+            ok "N[$lang]: --callers=foo count=1"
+        elif [ "$count" = 0 ] && [ "$set" = floor ] && printf '%s' "$why" | grep -q 'degraded'; then
+            ok "N[$lang]: unpatched engine — count=0 is a disclosed floor (set=floor why=$why)"
+        else
+            no "N[$lang]: unpatched engine — --callers=foo count=$count set=$set why=$why: a bare zero, the capture loss is not disclosed"
+        fi
+        [ "$rowed" = 1 ] && ok "N[$lang]: unpatched engine — --skipped rows f.$lang why=extract-partial (cold)" \
+                         || no "N[$lang]: unpatched engine — --skipped has no extract-partial row for f.$lang (cold)"
+        "$BIN" "$deep" --cache="$TMP/deepq_$lang.cache" >/dev/null 2>&1 || no "N[$lang]: warm — the cache-writing first run exited rc=$?"
+        skw="$( "$BIN" "$deep" --skipped --cache="$TMP/deepq_$lang.cache" 2>/dev/null )"
+        if ! ls "$TMP"/deepq_"$lang".cache* >/dev/null 2>&1; then
+            no "N[$lang]: warm presence — the first run wrote no cache (the warm arm would have run cold)"
+        elif printf '%s' "$skw" | grep -q "<f p=\"f.$lang\" why=\"extract-partial\""; then
+            ok "N[$lang]: unpatched engine — the cached re-run still rows f.$lang why=extract-partial (warm)"
+        else
+            no "N[$lang]: unpatched engine — the cached re-run lost the extract-partial row (warm)"
+        fi
+        sd="$( "$BIN" "$deep" --safe-delete=foo --no-cache 2>/dev/null )"; risk="$( attrOf "$sd" safe-delete risk )"
+        [ -n "$risk" ] && [ "$risk" != none-found ] && ok "N[$lang]: unpatched engine — --safe-delete=foo risk=$risk (not none-found)" \
+                                                   || no "N[$lang]: unpatched engine — --safe-delete=foo risk='$risk' over an uncaptured call"
+    fi
+    cout="$( "$BIN" "$ctl" --callers=foo --no-cache 2>/dev/null )"; crc=$?
+    csk="$( "$BIN" "$ctl" --skipped --no-cache 2>/dev/null )"
+    if [ "$crc" = 0 ] && [ "$( attrOf "$cout" callers count )" = 1 ] && ! printf '%s' "$csk" | grep -q 'extract-partial'; then
+        ok "N[$lang]: control — the 60 000-term chain answers count=1 with no extract-partial disclosure"
+    else
+        no "N[$lang]: control — the 60 000-term chain: rc=$crc count=$( attrOf "$cout" callers count ), or it was disclosed extract-partial"
+    fi
+done
 
 # ── verdict ─────────────────────────────────────────────────────────────────────────────────────
 if [ "$fail" = 0 ]; then
