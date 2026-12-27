@@ -3307,74 +3307,46 @@ void discloseMacroTemplateArgsCap( ExtractShortfall& shortfall )
               "ingest: a #define body's template argument list ran past the scan bound — a call behind it is not captured (--skipped why=extract-partial)" );
 }
 
-// Does a visible node of the tree under `root` sit more than `maxDepth` visible levels below it (root = depth 0)? The query
-// engine counts depth the same way (query.c ts_query_cursor__advance: +1 per VISIBLE child entered). A node at depth d whose
-// subtree holds n visible nodes (itself included, ts_node_descendant_count) reaches depth d + n - 1 at most, so:
-//   * the root's O(1) count settles every tree under maxDepth + 1 visible nodes — every ordinary file;
-//   * past that, the walk enters only a child whose own count could still reach past maxDepth, and stops at the first node
-//     that does. It reads each such "heavy" node's children once, so it is bounded by the tree size and in practice is a
-//     single spine (a 70 000-term expression chain), never a second full walk of the file.
-// 64-bit arithmetic: maxDepth may be UINT32_MAX (a query engine whose depth fields are 32-bit), where + 1 must not wrap.
-inline bool treeDeeperThan( TSNode root, std::uint32_t maxDepth )
+// Does a visible node of the tree under `root` sit more than `limit` visible levels below it (root = depth 0)? The query
+// engine counts depth the same way (query.c ts_query_cursor__advance: +1 per VISIBLE child entered, which is the child set
+// the cursor yields). A node at depth d whose subtree holds n visible nodes (itself included, ts_node_descendant_count, a
+// stored count) reaches depth d + n - 1 at most, so:
+//   * the root's O(1) count settles every tree under limit + 1 visible nodes — every ordinary file;
+//   * past that, only a "heavy" node (one whose own count could still reach past `limit`) is ever entered: each heavy node's
+//     children are read once and its heavy children kept on a work list, so the walk is bounded by the tree size and in
+//     practice is a single spine (a 70 000-term expression chain), never a second full walk of the file.
+// The limit is an argument so a test can ask it at a small depth (vendorpatchcheck arm N, RIPWIRE_TEST_QUERY_DEPTH_LIMIT);
+// 64-bit arithmetic, so limit = UINT32_MAX cannot wrap.
+inline bool treeDeeperThan( TSNode root, std::uint32_t limit )
 {
-    const auto canReachPast = [ maxDepth ]( TSNode node, std::uint64_t depth )
+    const auto canReachPast = [ limit ]( TSNode node, std::uint64_t depth )
     {
-        return depth + std::uint64_t( ts_node_descendant_count( node ) ) - 1u > std::uint64_t( maxDepth );
+        return depth + std::uint64_t( ts_node_descendant_count( node ) ) - 1u > std::uint64_t( limit );
     };
     if( ts_node_is_null( root ) || !canReachPast( root, 0u ) )
     {
         return false;
     }
-    TSTreeCursor  cursor = ts_tree_cursor_new( root );
-    std::uint64_t depth  = 0;   // the cursor's node, always one that canReachPast
-    // step to the first sibling at or after the cursor's node that canReachPast; false = none (cursor left on the last one)
-    const auto seekHeavySibling = [ & ]
+    std::vector<std::pair<TSNode, std::uint64_t>> heavy{ { root, 0u } };   // nodes that canReachPast, with their depth
+    ChildCursor cursor( root );   // one cursor for the whole walk: nothing below recurses
+    while( !heavy.empty() )
     {
-        while( !canReachPast( ts_tree_cursor_current_node( &cursor ), depth ) )
+        const auto [ node, depth ] = heavy.back();
+        heavy.pop_back();
+        if( depth > std::uint64_t( limit ) )
         {
-            if( !ts_tree_cursor_goto_next_sibling( &cursor ) )
+            return true;
+        }
+        forEachChild( node, cursor.cur, [ &, depth = depth ]( TSNode child )
+        {
+            if( canReachPast( child, depth + 1u ) )
             {
-                return false;
+                heavy.emplace_back( child, depth + 1u );
             }
-        }
-        return true;
-    };
-    bool deeper = false;
-    while( !deeper )
-    {
-        if( depth > maxDepth )
-        {
-            deeper = true;
-            break;
-        }
-        if( ts_tree_cursor_goto_first_child( &cursor ) )
-        {
-            ++depth;
-            if( seekHeavySibling() )
-            {
-                continue;   // descend into it
-            }
-            ts_tree_cursor_goto_parent( &cursor );
-            --depth;
-        }
-        // no heavy child: the next heavy sibling of this node or of an ancestor, else the walk is over
-        bool moved = false;
-        while( depth > 0 && !moved )
-        {
-            moved = ts_tree_cursor_goto_next_sibling( &cursor ) && seekHeavySibling();
-            if( !moved )
-            {
-                ts_tree_cursor_goto_parent( &cursor );
-                --depth;
-            }
-        }
-        if( !moved )
-        {
-            break;
-        }
+            return true;
+        } );
     }
-    ts_tree_cursor_delete( &cursor );
-    return deeper;
+    return false;
 }
 
 void captureIncludes( TSNode root, Lang lang, std::uint32_t fileId, std::string_view src, std::vector<Include>& incs, std::vector<RawRef>& refs,

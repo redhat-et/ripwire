@@ -2036,11 +2036,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // <dc> rows, file-first, cut at the callers verb's own cap (one constant, gates review Q6).
     const auto [ sdDeclinedCalls, sdDeclinedSites ] = rw::declinedCallsAndSites( ing, g, defs, /*wantCallers=*/true );
     // TIER-FOLLOWUP: untested-radius reads the PRODUCTION rows (radiusTiers): a radius of test definitions alone is tests-only
-    // F8: a partially extracted file (--skipped why=extract-partial) that spells the name may hold calls and uses the index
-    // never captured, so neither count was read in full there: never none-found. TEXT_PENDING: a risk word of its own; until
-    // the owner words one, it reads unmodelled ("the counts cannot see"), and callers_floor= rides with it (callerFloors).
-    const bool  sdPartial   = !anyEvidence && rw::partialFileNamesWord( ing, ing.symbols[ defs[0] ].name );
-    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor || sdPartial, sdDeclinedCalls > 0, !sdPatterns.empty() || !sdWide.empty(),
+    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0, !sdPatterns.empty() || !sdWide.empty(),
                                               radius.untested > 0 && radiusTested == 0, !reach.empty() && radius.tests == reach.size(),
                                               sdContract.contracts > 0 );
     const bool  sdWideRows  = std::string_view( risk ) == "hedged" && !sdWide.empty();   // the <pdw> rows: exactly when they back risk=hedged

@@ -1687,14 +1687,6 @@ Discloses: `capped`, `count_capped`, `findings_capped`, `hits_capped`, `importer
 | `kZoomBridgeCap` | `12` | — | cut-fix E: --zoom's <bridge> rows (traffic desc), a secondary listing disclosed by secondaryCutAttrs |
 | `kZoomTopModuleCap` | `40` | — | top-level modules, rank-mass desc then size desc then id (massSizeIdLess; their children ride along: shown_levels=2) |
 
-### `src/partialfacts.h`
-
-Discloses: **none**
-
-| constant | value | class | note |
-| --- | --- | --- | --- |
-| `kPartialScanFiles` | `32` | — | degradedscan.h's budget: kDegradedScanFiles / kDegradedScanBytes |
-
 ### `src/partialwarn.h`
 
 Discloses: `hits_capped`
