@@ -54,6 +54,7 @@
 #include "infra/namesplit.h" // isIdentChar
 #include "infra/sortutil.h"  // equalRange / binarySearch — the house ordered search (searchcallcheck)
 #include "infra/tablelookup.h" // inSet — kGapTableLangs membership
+#include "nextverb.h"         // nextFlag — G: the zero-floor follow-up
 #include "lookupstop.h"       // impactGapVetoed — --impact's unindexed scan runs only where no other gap vetoes the stop page
 #include "lintrules.h"        // isUnindexedCodeExt / hyphenIdentPath / langOfPath — R2, which unindexed files the scan reads
 #include "ingest.h"          // spanTiersOfFiles / spanTierAt / kDefaultMaxFileBytes
@@ -1930,6 +1931,14 @@ inline std::string callerSetFields( const IngestResult& ing, const Graph& g, std
         detail::rankedZeroScan( gr, ing, matches, window );
     }
     return gr.set == SetGrade::Ranked ? std::string() : gradeAttrs( gr );
+}
+
+// G (audit 1227 fix round 1): a ZERO caller set whose grade names unindexed sites continues at the literal grep on the name, the verb that
+// lists their file:line (its <unindexed> rows); the uses verb counts indexed files only and answers count="0" there. `grade`: the
+// rendered grade (callerSetFields' attributes, or a why= value), whose unindexed:N is the one place the sites are named. Empty: no change.
+inline std::string zeroFloorGrepNext( std::size_t total, std::string_view grade, std::string_view leaf )
+{
+    return total == 0 && grade.find( "unindexed:" ) != std::string_view::npos ? nextFlag( "--grep=", leaf ) : std::string();
 }
 
 // A ZERO caller set's grade, as the callers verb's why= value, when it names a reason beyond the zero itself (unindexed:N, lang,

@@ -765,11 +765,12 @@ inline std::string symbolQueryDefTableJson( const IngestResult& ing, const DefGr
 }
 
 inline std::string symbolQueryNextField( bool referencingOnly, const PageWindow& pwPrimary, std::size_t rowTotal, const McpPageArgs& page,
-                                       std::string_view name, std::string_view nextSelector )
+                                       std::string_view name, std::string_view nextSelector, std::string_view grepNext = {} )
 {
     // L8 + C2 rider: a capped page names the next page, the direction's own follow-up beside it (the CLI root's pair); any
-    // other answer names the follow-up alone — P3 (L7): the CLI root's next= (mcpattrparitycheck).
-    const std::string hintCall = nextFlag( referencingOnly ? "--uses=" : "--expand=", nextSelector );
+    // other answer names the follow-up alone — P3 (L7): the CLI root's next= (mcpattrparitycheck). `grepNext`: the CLI's
+    // zero-floor follow-up (answergrade.h zeroFloorGrepNext), when the grade names unindexed sites.
+    const std::string hintCall = !grepNext.empty() ? std::string( grepNext ) : nextFlag( referencingOnly ? "--uses=" : "--expand=", nextSelector );
     if( pwPrimary.end < rowTotal )
     {
         return nextFieldJson( callHierarchyPageNext( referencingOnly, name, page.limit, pwPrimary.end ) )
@@ -940,6 +941,11 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
         out += "\"root\":\"" + mcpdetail::jsonEscape( root ) + "\",";
     }
     // DEFS-DECL-TYPED (RIPWIRE_DEFS_DECL): the CLI --defs row's decl / type keys, by the same rule and helper (surface parity)
+    // S3 GRADE-REACH: the CLI --callers root's set=/why=/unproven=, the same call over the same window (callers direction only); read
+    // before next= is spelled, since a zero it floors on unindexed sites continues at the literal grep, as on the CLI (G)
+    const std::string sqGradeAttrs = gradeSet && referencingOnly ? answergrade::callerSetFields( ing, g, chRows.matches, sqSym,
+                                                                    { pwPrimary.end - pwPrimary.begin, rowTotal }, sqSingleRoot ? std::string_view( root ) : std::string_view() )
+                                                                 : std::string();
     out += "\"symbol\":" + symObj( chRows.matches.front(), false,
                                     referencingOnly ? std::string() : defsdecl::symbolKeysJson( ing, g, name, chRows.matches.front(), redact ) );
     // §P10.6 / A6, in the CLI's own key names: defs= = definitions the name resolved to (the rows below are
@@ -966,14 +972,11 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
          + implsKeyJson( chRows.contractSeeds, chRows.implBodies )   // BODILESS-SEED: the CLI root's impls= (callers direction only)
          + stdMemberCallsSpelling( chRows.stdCalls, /*json=*/true )       // the CLI callees answer's <stdm> line (callees direction only; absent when none)
          + unresolvedCallsSpelling( chRows.unresCalls, /*json=*/true )    // CALLEE-GAP: the CLI callees answer's <unres> line (callees direction only; absent when none)
-         + symbolQueryNextField( referencingOnly, pwPrimary, rowTotal, page, sqName, chNextSelector )   // P3 (L7): the CLI root's next= (mcpattrparitycheck)
+         + symbolQueryNextField( referencingOnly, pwPrimary, rowTotal, page, sqName, chNextSelector,
+                                 answergrade::zeroFloorGrepNext( rowTotal, sqGradeAttrs, ing.symbols[ chRows.matches.front() ].name ) )   // P3 (L7): the CLI root's next= (mcpattrparitycheck); G
          + nextFieldJson( referencingOnly ? directRootAllNext( "--callers=", sqName, pwPrimary.end < rowTotal, rowTotal ) : std::string(),
                           "all_next" );   // BAND DC: the CLI root's all_next=, by the same rule (callers direction only)
-    // S3 GRADE-REACH: the CLI --callers root's set=/why=/unproven=, the same call over the same window (callers direction only)
-    const std::string sqGrade = gradeSet && referencingOnly ? answergrade::gradeKeysJson( answergrade::callerSetFields( ing, g, chRows.matches, sqSym,
-                                                                    { pwPrimary.end - pwPrimary.begin, rowTotal }, sqSingleRoot ? std::string_view( root ) : std::string_view() ) )
-                                                            : std::string();
-    out += sqGrade;
+    out += answergrade::gradeKeysJson( sqGradeAttrs );
     if( !referencingOnly && chRows.bodylessDefs > 0 )
     {
         out += ",\"bodyless_defs\":" + std::to_string( chRows.bodylessDefs );
@@ -1017,7 +1020,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     out += declinedSitesJson( sqDc, referencingOnly, /*mcp=*/true );   // lane declined-sites: the CLI <dc> rows, never in calls/calledBy or count
     out += nextFieldJson( declinedSitesLegend( declinedSitesLegendFlags( sqDc, referencingOnly, sqDcCut ), /*mcp=*/true ), "declined_note" );   // their reading, only when they ride
     out += nextFieldJson( callSitesAtLegend( calledBySites.any, calledBySites.anyCut, kCallSitesPerRowCap ), "sites_note" );
-    out += nextFieldJson( sqGrade.empty() ? std::string_view() : answergrade::kCallersSetLegend, "set_note" );   // S3: the CLI legend's set= reading, only with the key   // CALLSITE-AT: its reading, only when a row carries it (nextFieldJson: "" -> no key, JSON-escaped)
+    out += nextFieldJson( sqGradeAttrs.empty() ? std::string_view() : answergrade::kCallersSetLegend, "set_note" );   // S3: the CLI legend's set= reading, only with the key   // CALLSITE-AT: its reading, only when a row carries it (nextFieldJson: "" -> no key, JSON-escaped)
     out += nextFieldJson( anyEnd ? kCallerEndLegend : std::string_view(), "e_note" );   // CALLER-RANGE: its reading, only when a row carries "e"
     // Reference-as-value round: the CLI's <vrs> window, the same rows (callhierarchy.h computed them once): valueRefs =
     // where the symbol is USED AS A VALUE (the --callers side), valueCallees = what it stores/passes and may call

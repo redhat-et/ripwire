@@ -667,6 +667,8 @@ inline constexpr const char* kCallHierarchyLegendCalleesOnly =
 inline constexpr const char* kCallersNextSelectorLegend = "next= is the one pasteable follow-up (the uses verb on this selector: the call sites). ";
 inline constexpr const char* kCallersNextBareNameLegend = "next= is the one pasteable follow-up (the uses verb on the called name: all same-named definitions' call sites, including sites bound to other definitions, because a declined call names no single definition). ";
 // L8 (train 29): the same two readings when next= is the NEXT PAGE of a capped callers answer and the uses verb rides as uses_next=.
+// audit 1227 fix round 1 (G): a zero whose why= names unindexed:N continues at the literal grep (answergrade.h zeroFloorGrepNext). TEXT_PENDING.
+inline constexpr const char* kCallersNextGrepLegend = "next= is the one pasteable follow-up (the literal grep on the name: it lists the file:line of the lines why=unindexed:N counts, in files the graph did not index). ";
 inline constexpr const char* kCallersNextPageLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=); uses_next= is the uses verb on this selector (the call sites). ";
 inline constexpr const char* kCallersNextPageBareNameLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=); uses_next= is the uses verb on the called name (all same-named definitions' call sites, including sites bound to other definitions, because a declined call names no single definition). ";
 // C2 rider (train 31): the callees form's two readings — expand on the selector, or the next page with expand riding as expand_next=.
@@ -686,9 +688,11 @@ inline constexpr const char* testedLensLegend( bool isColumnar ) noexcept
 
 // The composed opener, one call for the caller — keeps the wantCallers/callees branch out of
 // runCallHierarchy (already this file's largest dispatcher) rather than adding a ternary at the call site.
-inline std::string callHierarchyLegendOpen( bool wantCallers, bool nextUsesBareName, bool isColumnar, bool nextIsPage = false, bool anyAsserted = false )
+inline std::string callHierarchyLegendOpen( bool wantCallers, bool nextUsesBareName, bool isColumnar, bool nextIsPage = false, bool anyAsserted = false,
+                                            bool nextIsGrep = false )
 {
-    const char* const callersNextClause = nextIsPage ? ( nextUsesBareName ? kCallersNextPageBareNameLegend : kCallersNextPageLegend )
+    const char* const callersNextClause = nextIsGrep ? kCallersNextGrepLegend
+                                        : nextIsPage ? ( nextUsesBareName ? kCallersNextPageBareNameLegend : kCallersNextPageLegend )
                                                      : ( nextUsesBareName ? kCallersNextBareNameLegend : kCallersNextSelectorLegend );
     const std::string testedClause = std::string( testedLensLegend( isColumnar ) ) + assertedLensLegend( isColumnar, anyAsserted );
     // F-02: the blind-spot clause rides with hop_tested=/hop_untested=, which both forms always carry.

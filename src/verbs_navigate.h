@@ -488,6 +488,9 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         // S3 GRADE-REACH (answergrade.h gradeCallerSet): the served callers answer's set= grade on its root, XML; none when the
         // selector is not one function (C1) or the grade is off / this render is a --for block's (MainDispatch::gradeSet)
         const std::string chGrade = chCallerSetGrade( d, matches, sym, pw.end - pw.begin, result.size() );
+        // G (audit 1227 fix round 1): a zero whose grade names unindexed sites continues at the literal grep (answergrade.h zeroFloorGrepNext)
+        const std::string chGrepNext = wantCallers && !matches.empty() ? rw::answergrade::zeroFloorGrepNext( result.size(), chGrade, ing.symbols[ matches.front() ].name )
+                                                                        : std::string();
 
         // §H4 §3.4: the FIRST legend these two verbs have ever shipped (0 bytes before — which is why every
         // one of their root attributes sits in test/legendcoverage_baseline.txt), and the floor marker that
@@ -524,7 +527,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
             chHasVia = chHasVia || rw::closureBlocksAnyVia( ing, g, chClosures );   // ix2-slice: a closure block's row may carry it too
             // TIER-FOLLOWUP: the test tier's clause beside the partition it splits, exactly when hop_tests= rides
             const std::string chOpen = rw::callHierarchyLegendOpen( wantCallers, chNextIsBare, cfg.columnar, chNextIsPage,
-                                                                    rw::anyAssertedRowIn( ing, chTested.testReach, result, pw.begin, pw.end ) )
+                                                                    rw::anyAssertedRowIn( ing, chTested.testReach, result, pw.begin, pw.end ), !chGrepNext.empty() )
                                      + rw::hopTestTierLegend( chTested.tests, cfg.columnar, rw::anyTestRowIn( ing, result, pw.begin, pw.end ) );
             rw::emitTo( stdout, "{}{}{}{}{}{}{}-->{}{}", chOpen.c_str(),
                          rw::capLegendClause( rw::computePageDisclosure( pw.end - pw.begin, result.size(), pw.end,
@@ -576,7 +579,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         // P3 (L7, nextverb.h): ONE follow-up, shared with MCP. Callers preserve SELECTOR unless a narrowed
         // selector has declined calls: the shared derivation then names their wider bare-name site list.
         // Callees keep expand on the original selector; nextFlag retains quoting and the 120-byte contract.
-        const std::string chHintCall = rw::nextFlag( wantCallers ? "--uses=" : "--expand=", chNextSelector );
+        const std::string chHintCall = !chGrepNext.empty() ? chGrepNext : rw::nextFlag( wantCallers ? "--uses=" : "--expand=", chNextSelector );
         const std::string chNextAttr = ( chNextIsPage
             ? rw::nextAttrXml( rw::callHierarchyPageNext( wantCallers, sym, cfg.pageLimit, pw.end, cfg.columnar )
                                + ( wantCallers ? reportSwitchNext( cfg ) : std::string() ) )   // I6: a spelled --answer-grade= continues
@@ -1679,6 +1682,7 @@ struct SafeDeleteLegendFlags
     bool        testsIgnored  = false;   // IMPACT-TEST-TIER: tests_ignored= on the root (ignore-tests dropped them before the walk)
     bool        emptyRadius   = false;   // impact_reaches=0: no transitive radius, so risk= reads no coverage (CR676-USES-EXIST-EMPTY)
     bool        callersWhy     = false;  // audit 1227 F1 + X4 A: callers_why= on the root (answergrade.h zeroCallerFloorWhy)
+    bool        grepNext       = false;  // audit 1227 fix round 1 (G): next= is the literal grep on the name (answergrade.h zeroFloorGrepNext)
 };
 
 // count-floor (countfloor.h) + CALLSITE-AT: the safe-delete legend's clauses for callers_floor=, uses_floor=, next= and
@@ -1713,6 +1717,10 @@ inline std::string safeDeleteFloorLegend( const SafeDeleteLegendFlags& flags, st
     if( flags.sitesCut && !( flags.callersFloor || flags.usesFloor ) )
     {
         clause += "next= is that uses call. ";   // runSafeDelete names it exactly then (sdNextAttr)
+    }
+    if( flags.grepNext )
+    {
+        clause += "next= is the literal grep on the name: it lists the file:line of the lines callers_why='s unindexed:N counts. ";   // G; TEXT_PENDING
     }
     clause += rw::defTableLegend( { .table = flags.defTable, .cut = flags.defTableCut } ) + rw::splitArmLegend( flags.splitArms );   // attrib-multidef
     clause += rw::viaLinkLegend( flags.linkRows );
@@ -2049,6 +2057,8 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     const std::string sdCallersWhy = callerIds.empty() ? rw::answergrade::zeroCallerFloorWhy( ing, g, defs, cfg.safeDeleteSym,
                                                                                               sdSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view() )
                                                        : std::string();
+    // G (audit 1227 fix round 1): a zero floored on unindexed sites continues at the literal grep that lists them
+    const std::string sdGrepNext = rw::answergrade::zeroFloorGrepNext( callerIds.size(), sdCallersWhy, ing.symbols[ defs.front() ].name );
     // TIER-FOLLOWUP: untested-radius reads the PRODUCTION rows (radiusTiers): a radius of test definitions alone is tests-only
     const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0 || !sdCallersWhy.empty(), !sdPatterns.empty() || !sdWide.empty(),
                                               radius.untested > 0 && radiusTested == 0, !reach.empty() && radius.tests == reach.size(),
@@ -2109,7 +2119,8 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                                                  .linkRows = sdHasLink, .anchorRows = sdHasMiss,
                                                  .declinedSites = rw::declinedSitesLegendFlags( sdDc, /*callersForm=*/true, sdDcCut ),
                                                  .contract = sdContract.contracts > 0, .radiusTests = radius.tests, .testsIgnored = cfg.ignoreTests,
-                                                 .emptyRadius = reach.empty(), .callersWhy = !sdCallersWhy.empty() } );
+                                                 .emptyRadius = reach.empty(), .callersWhy = !sdCallersWhy.empty(),
+                                                 .grepNext = sdFloor.next.empty() && !sdGrepNext.empty() } );
 
     if( sdDeclinedLiteralCalls > 0 )
     {
@@ -2128,8 +2139,8 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     const char* const sdUsesFloorAttr    = usesFloor ? " uses_floor=\"1\"" : "";
     // CALLSITE-AT: a row whose sites_at= list was cut needs the call that lists the rest; when no floor already named one,
     // next= is the uses verb on the same selector (the floor's own next= is that call or the literal scan, both of which list it).
-    const std::string sdNextAttr = rw::nextAttrXml( !sdFloor.next.empty() || !sdSites.anyCut ? sdFloor.next
-                                                                                             : rw::nextFlag( "--uses=", cfg.safeDeleteSym ) );
+    const std::string sdNextAttr = rw::nextAttrXml( !sdFloor.next.empty() || !sdGrepNext.empty() ? ( sdFloor.next.empty() ? sdGrepNext : sdFloor.next )
+                                                    : !sdSites.anyCut ? std::string() : rw::nextFlag( "--uses=", cfg.safeDeleteSym ) );
     rw::emitTo( stdout, "<safe-delete sym=\"{}\" t=\"{}\" p=\"{}:{}\" defs=\"{}\" callers=\"{}\"{} ambiguous_callers=\"{}\" "
                 "impact_reaches=\"{}\" uses=\"{}\"{} tested_self=\"{}\" radius_tested=\"{}\" radius_untested=\"{}\"{} "
                 "dead_code_candidate=\"{}\" risk=\"{}\"{}{}{}{}{}{}{}{}>",

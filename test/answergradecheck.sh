@@ -70,6 +70,8 @@
 #         UNREAD remainder: --callers why= holds zero and unread, --safe-delete risk=possible-callers (never none-found)
 #   (A15) rev-h1 fxr (red on the 656323d33 binary): a name with two definitions (two .c files) and a C++ overload pair, called only from a
 #         .hs file, are graded too: --callers set="floor" why= holds zero and unindexed:1; the same shapes named nowhere stay ungraded
+#   (A16) G (red on the 656323d33 binary): a zero floored on unindexed sites continues at next="--grep=NAME" (CLI --callers, the MCP twin,
+#         --safe-delete), and that grep lists the .hs line; a zero with no unindexed site keeps --callers next="--uses=NAME"
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -933,6 +935,22 @@ for sym in ("r_mctl", "r_octl"):
     c, st, w = zcallers(sym); judged15 += 1
     (ok if c == "0" and not (w and "unindexed" in w) else no)("(A15) control --callers=%s (named nowhere else): count=%s set=%s why=%s (want no unindexed)" % (sym, c, st, w))
 if judged15 < 4: no("(A15) premise: fewer than 4 answers judged")
+
+# (A16) G: the follow-up of a zero floored on unindexed sites is the literal grep that lists them
+ra, _ = rootattrs(["--callers=via_hs"], n13, "callers")
+(ok if ra.get("next") == "--grep=via_hs" else no)("(A16) --callers=via_hs (a .hs caller): next=%s (want --grep=via_hs)" % ra.get("next"))
+ra, _ = rootattrs(["--safe-delete=via_hs"], n13, "safe-delete")
+(ok if ra.get("next") == "--grep=via_hs" else no)("(A16) --safe-delete=via_hs: next=%s (want --grep=via_hs)" % ra.get("next"))
+_, gout = rootattrs(["--grep=via_hs"], n13, "grep")
+(ok if "other.hs" in gout else no)("(A16) premise: --grep=via_hs lists the .hs line (other.hs in the answer: %s)" % ("other.hs" in gout))
+env16 = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
+env16.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
+req = ('{"jsonrpc":"2.0","id":1,"method":"initialize"}\n'
+       '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find_referencing_symbols","arguments":{"path":"%s","symbol":"via_hs"}}}\n' % n13)
+mp = subprocess.run([BIN, "--mcp"], input=req.encode(), env=env16, capture_output=True, timeout=300).stdout.decode("utf8", "replace")
+(ok if '--grep=via_hs' in mp else no)("(A16) MCP find_referencing_symbols via_hs: next names --grep=via_hs (%s)" % ('--grep=via_hs' in mp))
+ra, _ = rootattrs(["--callers=in_lock"], n13, "callers")
+(ok if ra.get("next") == "--uses=in_lock" else no)("(A16) control --callers=in_lock (no unindexed site): next=%s (want --uses=in_lock)" % ra.get("next"))
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):
