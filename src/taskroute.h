@@ -1764,11 +1764,7 @@ inline constexpr std::string_view kExplanatoryCues[] = {
 // (forowner.h forBodySlotAsked) read the one predicate.
 inline bool hasExplanatoryCue( std::string_view lower ) noexcept
 {
-    // the house cue scorer (cueScore), word-bounded, over the six cues — any hit is a cue
-    static_assert( std::size( kExplanatoryCues ) == 6, "hasExplanatoryCue lists every explanatory cue" );
-    return cueScore( lower, CueMatch::WordBounded,
-                     { { kExplanatoryCues[0], 1 }, { kExplanatoryCues[1], 1 }, { kExplanatoryCues[2], 1 },
-                       { kExplanatoryCues[3], 1 }, { kExplanatoryCues[4], 1 }, { kExplanatoryCues[5], 1 } } ) > 0;
+    return std::ranges::any_of( kExplanatoryCues, [&]( const std::string_view cue ) { return boundedFind( lower, cue ) != std::string_view::npos; } );
 }
 
 // `since Monday`, `since 2026-09-01` — structural, because a date has no paraphrase (the same reasoning
@@ -1838,6 +1834,9 @@ inline std::optional<RouteChoice> recencyTaskChoice( std::string_view task, std:
     }
     // …and the pair is still not enough on its own, because the world outside the checkout also has a
     // history: `our supplier changed their terms recently, where is that noted?` carries a time word and a
+// NOT negation-aware, on purpose (AUDIT-1227 FIX-1 f): the --for body slot reads this predicate, and --for is not what the
+// negation rule is about — a `--for` task worded `Don't show me how X works, …` keeps the body slot it had before the rule (pinned
+// byte-identical to main by taskroutecheck HT-FOR). Any word-bounded occurrence is a cue.
     // motion word and is not a question about this repository at all. The third conjunct is what the
     // question is ABOUT — a word naming the corpus, or a directory of it the task actually named. Nothing
     // here is a completeness claim: a history question that names neither abstains, which is the cheap side
