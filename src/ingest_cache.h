@@ -434,20 +434,20 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 462;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 463;          // bump on any grammar/.scm/extraction change
+                                                      // 463 = 2026-12-28, community train 1227, the train's ONE landing number (main's 462 -> 463, rebased onto 7483d2d26; rich file tag 464),
+                                                      //   members in landing order: #1111 / #551 (@thebrownhuman, PR placeholder 456): a Dart `import` / `export` URI is
+                                                      //   an @import.path capture (queries/dart/tags.scm, DepDialect::Dart), so a Dart file's Include records move;
+                                                      //   #1090 / #873 (@Tanay1677, PR placeholder 452 then 460):
+                                                      //   the steering walk reads Swift (tanglelang.h SteerDecl::Swift), so cached Swift steer and tangle scores move;
+                                                      //   #1087 / #1055 (@thebrownhuman, PR placeholder 450): TypeScript and JavaScript class bases are @reference.base
+                                                      //   captures (queries/{typescript,tsx,javascript}/tags.scm, LangFacts::basesAsCaptures); expressionBase is gone.
+                                                      //   kCacheVersion unchanged (66). Caches written by 462 hold none of the three. (The train first landed as 460 on f5c5bb7bc.)
                                                       // 462 = 2026-12-27, lane ruby-example-group-self (PLACEHOLDER above main's 458 and its rich file tag 459; rich
                                                       //   file tag 463; the landing renumbers; 460 was this lane's first round): a Ruby file's RSpec example groups record LocalBindKind::RubyGroupSelf
                                                       //   spans and RubyGroupMixin modules, and a def that hands its block on RubyBlockTaker
                                                       //   (three appended kinds; ingest_ruby.h captureRubyExampleGroups, captureRubyBlockTakers;
                                                       //   test/rubygroupselfcheck.sh). kCacheVersion 66 (the kind bound moves).
-                                                      // 460 = 2026-12-25, #551 landing (#1095 by @thebrownhuman, rebased onto main; the PR's placeholder 456
-                                                      //   renumbered above main's 458; rich file tag 461): a Dart
-                                                      //   `import` / `export` URI is an @import.path capture (queries/dart/tags.scm, DepDialect::Dart), so a
-                                                      //   Dart file's Include records move. kCacheVersion unchanged (65). Caches written by 458 hold none.
-                                                      // 460 = 2026-12-24, Swift steering locals (#873, rich 461): cached Swift steer and tangle scores change.
-                                                      // 450 = 2026-12-22, #1055 (PLACEHOLDER above main's 448; the landing renumbers; rich file tag 451): TypeScript
-                                                      //   and JavaScript class bases are @reference.base captures (queries/{typescript,tsx,javascript}/tags.scm,
-                                                      //   LangFacts::basesAsCaptures); expressionBase is gone. kCacheVersion unchanged (65).
                                                       // 458 = 2026-12-21, #873 Dart, @thebrownhuman (PLACEHOLDER above main's 448, #1055's 450,
                                                       //   #873 Swift's 452 and #551's 456; the landing renumbers; rich file tag 459): the QD-TANGLE
                                                       //   steering walk reads Dart (tanglelang.h SteerDecl::Dart), so a Dart function's steer= moves

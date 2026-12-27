@@ -1,0 +1,3 @@
+### Changed — TypeScript and JavaScript class bases are read from `tags.scm` captures (#1087, thanks @thebrownhuman)
+
+TypeScript, TSX and JavaScript class bases now come from `@reference.base` patterns, as C++, Java, Python and Rust bases already do, and the separate heritage walk is gone. Answers are unchanged except one: a computed base such as `class A extends bases[0]` no longer records the array `bases` as a base, since a computed base names nothing. Measured on vscode, angular, nest and hono: 116 of 116 answers byte-identical (`--for`, `--lego`, `--uses`, `--callers`, `--deps`, `--metrics`). Gate: `test/chacheck.sh` arm 10 on `test/chafix446`.
