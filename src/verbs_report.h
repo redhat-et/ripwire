@@ -185,7 +185,7 @@ void emitReportGodFiles( const rw::IngestResult& ing, const std::vector<std::uin
     rw::emitTo( stdout, "\n## God files (most depended-on; showing {} of {})\n", shown, ranked.size() );
     for( std::size_t i = 0; i < shown; ++i )
     {
-        rw::emitTo( stdout, "- `{}` — {} dependents\n", relPath( ranked[i] ), afferent[ranked[i]] );
+        rw::emitTo( stdout, "- `{}` — {} dependents\n", rw::mdInlineSafe( relPath( ranked[i] ) ), afferent[ranked[i]] );
     }
     if( ranked.empty() )
     {
@@ -194,7 +194,7 @@ void emitReportGodFiles( const rw::IngestResult& ing, const std::vector<std::uin
     if( !testLayer.empty() )
     {
         rw::emitTo( stdout, "- layer=test: {} more depended-on files under a test directory whose dependents are all test paths, by path, not ranked above; top `{}` — {} dependents\n",
-                     testLayer.size(), relPath( testLayer[0] ), afferent[testLayer[0]] );
+                     testLayer.size(), rw::mdInlineSafe( relPath( testLayer[0] ) ), afferent[testLayer[0]] );
     }
 }
 
@@ -4115,7 +4115,7 @@ std::optional<int> runStructureText( const MainDispatch& d )
         // root is spelled, so it stays recoverable from the document per the honesty rule every other verb follows.
         if( stSingleRoot )
         {
-            rw::emitTo( stdout, "Root: `{}`\n\n", std::string_view( cfg.roots[0].data(), cfg.roots[0].size() ) );
+            rw::emitTo( stdout, "Root: `{}`\n\n", rw::mdInlineSafe( cfg.roots[0] ) );
         }
         rw::emitTo( stdout, "Call-graph isolate provenance: {} declaration, {} header, {} source, {} document; {} connected Louvain singletons\n\n",
                      isolates.declaration, isolates.header, isolates.source, isolates.document, isolates.connectedSingletons );
@@ -4142,7 +4142,7 @@ std::optional<int> runStructureText( const MainDispatch& d )
             {
                 break;
             }
-            rw::emitTo( stdout, "- **{}** — {} symbols\n", presentation.label[c].c_str(), std::size_t( members[c].size() ) );
+            rw::emitTo( stdout, "- **{}** — {} symbols\n", rw::mdInlineSafe( presentation.label[c] ), std::size_t( members[c].size() ) );
         }
 
         // arch-honest: files in a language with no file edges are in neither list below, and "none" must not read as a finding about them.
@@ -4195,7 +4195,7 @@ std::optional<int> runStructureText( const MainDispatch& d )
                 for( std::size_t j = 0; j < cycles[i].size(); ++j )
                 {
                     const std::string_view rp = stSingleRoot ? rw::sarif::rootRelativeUri( ing.files[cycles[i][j]], stRootPrefix ) : std::string_view( ing.files[cycles[i][j]] );
-                    rw::emitTo( stdout, "{}`{}`", j ? " ↔ " : "", std::string_view( rp.data(), rp.size() ) );
+                    rw::emitTo( stdout, "{}`{}`", j ? " ↔ " : "", rw::mdInlineSafe( rp ) );
                 }
                 rw::emitTo( stdout, "\n" );
             }
@@ -4213,7 +4213,7 @@ std::optional<int> runStructureText( const MainDispatch& d )
         {
             const Symbol&           s  = ing.symbols[ ts[i] ];
             const std::string_view  rp = stSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ s.fileId ], stRootPrefix ) : std::string_view( ing.files[ s.fileId ] );
-            rw::emitTo( stdout, "- `{}` ({}:{})\n", s.name.c_str(), std::string_view( rp.data(), rp.size() ), s.line );
+            rw::emitTo( stdout, "- `{}` ({}:{})\n", rw::mdInlineSafe( s.name ), rw::mdInlineSafe( rp ), s.line );
         }
 
         HashMap<std::uint64_t, std::uint32_t> bridge;
@@ -4243,7 +4243,7 @@ std::optional<int> runStructureText( const MainDispatch& d )
             for( std::size_t i = 0; i < br.size() && i < 8; ++i )
             {
                 const std::uint32_t a = std::uint32_t( br[i].first >> 32 ), b = std::uint32_t( br[i].first & 0xffffffffu );
-                rw::emitTo( stdout, "- {} ↔ {} ({} edges)\n", presentation.label[a].c_str(), presentation.label[b].c_str(), br[i].second );
+                rw::emitTo( stdout, "- {} ↔ {} ({} edges)\n", rw::mdInlineSafe( presentation.label[a] ), rw::mdInlineSafe( presentation.label[b] ), br[i].second );
             }
         }
         return 0;

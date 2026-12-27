@@ -945,6 +945,50 @@ std::string appendCdataSafeNew( std::string_view s )
     return out;
 }
 
+std::string appendXmlTextNew( std::string_view s )
+{
+    std::string out;
+    appendXmlText( s, out );
+    return out;
+}
+
+// H2 EMIT-WELLFORMED: the element-text escaper --match/--lint printed through before appendXmlText (verbs_lint.h
+// emitEscapedText, frozen here): & < > only, every other byte raw. On input xmlScrubIsLossy calls clean the shared
+// escaper must print exactly this; on lossy input it must apply the escapeXml/appendCdataSafe scrub instead.
+std::string emitEscapedTextOld( std::string_view s )
+{
+    std::string out;
+    for( const char ch : s )
+    {
+        if( ch == '<' ) { out += "&lt;"; }
+        else if( ch == '>' ) { out += "&gt;"; }
+        else if( ch == '&' ) { out += "&amp;"; }
+        else { out += ch; }
+    }
+    return out;
+}
+
+// The same scrub as appendCdataSafeRef (C0 -> ' ', invalid UTF-8 byte -> '?'), with text escaping in place of the ]]> split.
+std::string appendXmlTextRef( std::string_view s )
+{
+    std::string       out;
+    const char*       d = s.data();
+    const std::size_t n = s.size();
+    for( std::size_t i = 0; i < n; )
+    {
+        const char c = d[i];
+        if( c == '&' ) { out += "&amp;"; ++i; }
+        else if( c == '<' ) { out += "&lt;"; ++i; }
+        else if( c == '>' ) { out += "&gt;"; ++i; }
+        else if( c == '\t' || c == '\n' || c == '\r' ) { out += c; ++i; }
+        else if( static_cast<unsigned char>( c ) < 0x80 ) { out += xmlSafeByte( c ); ++i; }
+        else if( const std::size_t nc = rw::jsonesc::xmlNoncharLen( d, i, n ); nc > 0 ) { out += '?'; i += nc; }
+        else if( const int len = rw::jsonesc::utf8SeqLen( d, i, n ); len == 0 ) { out += '?'; ++i; }
+        else { out.append( d + i, std::size_t( len ) ); i += std::size_t( len ); }
+    }
+    return out;
+}
+
 std::string escapeIntoNew( std::string_view s, bool a, bool v, bool r )
 {
     std::string out;
@@ -1133,6 +1177,7 @@ struct EscapeRun
 {
     std::size_t caseCount = 0;
     std::size_t xmlBad = 0, cdataBad = 0, jsonBad = 0, lossyBad = 0, mutDiff = 0;
+    std::size_t textBad = 0, textCleanBad = 0, textClean = 0, textLossy = 0;   // appendXmlText vs its reference / vs the old escaper on clean input
 };
 
 const EscapeRun& escapeRun()
@@ -1154,6 +1199,14 @@ const EscapeRun& escapeRun()
                 if( escapeIntoNew( s, a, v, t ) != escapeIntoRef( s, a, v, t ) ) { ++r.jsonBad; }
             }
             if( lossyDisagrees( s ) ) { ++r.lossyBad; }
+            const std::string text = appendXmlTextNew( s );
+            if( text != appendXmlTextRef( s ) ) { ++r.textBad; }
+            if( xmlScrubIsLossy( s ) ) { ++r.textLossy; }
+            else
+            {
+                ++r.textClean;
+                if( text != emitEscapedTextOld( s ) ) { ++r.textCleanBad; }
+            }
 #if EMITESCAPE_MUTATE_BYTESET
             if( escapeXmlMutatedSet( s ) != escapeXmlRef( s ) ) { ++r.mutDiff; }
 #endif
@@ -1781,6 +1834,17 @@ TEST_CASE( "escape: xmlScrubIsLossy(false) really means appendCdataSafe moved no
     const EscapeRun& e = escapeRun();
     INFO( "inputs: ", e.caseCount, "  disagreements: ", e.lossyBad );
     CHECK( e.lossyBad == 0 );
+}
+
+TEST_CASE( "escape: appendXmlText equals its reference, and the old element-text escape on clean input" )
+{
+    const EscapeRun& e = escapeRun();
+    INFO( "inputs: ", e.caseCount, "  clean: ", e.textClean, "  lossy: ", e.textLossy, "  ref mismatches: ", e.textBad,
+          "  clean-input changes vs the old escaper: ", e.textCleanBad );
+    CHECK( e.textBad == 0 );
+    CHECK( e.textCleanBad == 0 );
+    CHECK( e.textClean > 0 );   // premise: both populations were seen, so neither claim is vacuous
+    CHECK( e.textLossy > 0 );
 }
 
 #if EMITESCAPE_MUTATE_BYTESET

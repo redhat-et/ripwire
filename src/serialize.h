@@ -141,6 +141,34 @@ inline const char* xmlControlCharRef( char c ) noexcept
 // cycle risk). Kept as a `using` so every call site below (escapeXml, appendCdataSafe) is unchanged.
 using jsonesc::utf8SeqLen;
 
+// THE ONE RULE FOR A BYTE THE MARKUP ESCAPING DOES NOT OWN (H2 EMIT-WELLFORMED, 2026-12-27). Every XML emitter
+// routes the bytes outside its own markup set through here, so an invalid byte reads the same in an attribute
+// (escapeXml), a CDATA body (appendCdataSafe) and element text (appendXmlText): a C0 other than \t \n \r becomes
+// a space (xmlSafeByte), U+FFFE/U+FFFF become '?', each byte of an invalid UTF-8 sequence becomes one '?', and a
+// valid sequence is copied. Appends to `out` (std::string or std::vector<char>); returns the input bytes consumed.
+// Before this, --grep-context and --match/--lint text kept their own loops and copied invalid bytes raw.
+template<class Out> inline std::size_t appendXmlSafeChar( const char* d, std::size_t i, std::size_t n, Out& out )
+{
+    if( static_cast<unsigned char>( d[i] ) < 0x80 )
+    {
+        out.push_back( xmlSafeByte( d[i] ) );
+        return 1;
+    }
+    if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 )
+    {
+        out.push_back( '?' );   // U+FFFE/U+FFFF: not an XML Char
+        return nc;
+    }
+    const int len = utf8SeqLen( d, i, n );
+    if( len == 0 )
+    {
+        out.push_back( '?' );   // scrub invalid UTF-8, one '?' per byte
+        return 1;
+    }
+    out.insert( out.end(), d + i, d + i + len );
+    return std::size_t( len );
+}
+
 // escape & < > " ' (ampersand FIRST) into `out`; returns a view into it. Reused per call. Byte < 0x20 is
 // scrubbed to a space (xmlSafeByte) or, for the three legal control chars, written as a numeric character
 // reference (xmlControlCharRef — see M2 above: G4 + attribute-value normalization); an invalid UTF-8 sequence
@@ -217,17 +245,7 @@ inline std::string_view escapeXml( std::string_view s, std::vector<char>& out )
             case '\n':
             case '\r': put( xmlControlCharRef( c ) );  ++i; break;   // M2: verbatim round-trip, no literal control byte
             default:
-                if( static_cast<unsigned char>( c ) < 0x80 ) { out.push_back( xmlSafeByte( c ) ); ++i; }
-                else if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 ) { out.push_back( '?' ); i += nc; }   // U+FFFE/U+FFFF: not an XML Char
-                else if( const int len = utf8SeqLen( d, i, n ); len == 0 ) { out.push_back( '?' ); ++i; }   // scrub invalid UTF-8
-                else
-                {
-                    for( int k = 0; k < len; ++k )
-                    {
-                        out.push_back( d[i + k] );
-                    }
-                    i += std::size_t( len );
-                }
+                i += appendXmlSafeChar( d, i, n, out );
         }
     }
     return std::string_view( out.data(), out.size() );
@@ -454,12 +472,51 @@ inline void appendCdataSafe( std::string_view body, std::string& safe )
     {
         if( i + 2 < n && d[i] == ']' && d[i + 1] == ']' && d[i + 2] == '>' )
         { safe += "]]]]><![CDATA[>";  i += 3;  continue; }
-        const unsigned char c = static_cast<unsigned char>( d[i] );
-        if( c < 0x80 ) { safe += xmlSafeByte( d[i] ); ++i; }
-        else if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 ) { safe += '?'; i += nc; }   // U+FFFE/U+FFFF: not an XML Char
-        else if( const int len = utf8SeqLen( d, i, n ); len == 0 ) { safe += '?'; ++i; }   // scrub invalid UTF-8
-        else { safe.append( d + i, std::size_t( len ) ); i += std::size_t( len ); }
+        i += appendXmlSafeChar( d, i, n, safe );
     }
+}
+
+// Element TEXT, never an attribute value (--match/--pattern <m> rows, --lint <f> rows): & < > are escaped, quotes and
+// \t \n \r stay literal (all legal in text, so valid input prints exactly as before), every other byte through
+// appendXmlSafeChar — the same invalid-byte rule as escapeXml and appendCdataSafe.
+inline void appendXmlText( std::string_view text, std::string& out )
+{
+    const char*       d = text.data();
+    const std::size_t n = text.size();
+    for( std::size_t i = 0; i < n; )
+    {
+        switch( d[i] )
+        {
+            case '&': out += "&amp;";  ++i; break;
+            case '<': out += "&lt;";   ++i; break;
+            case '>': out += "&gt;";   ++i; break;
+            case '\t':
+            case '\n':
+            case '\r': out += d[i];    ++i; break;
+            default:   i += appendXmlSafeChar( d, i, n, out );
+        }
+    }
+}
+
+// A name or path printed on one line of a MARKDOWN document (--report): \t \n \r become a space so a file name cannot split
+// a bullet, and every other byte follows appendXmlSafeChar — the one invalid-byte rule the XML emitters use.
+inline std::string mdInlineSafe( std::string_view text )
+{
+    std::string out;
+    out.reserve( text.size() );
+    const char*       d = text.data();
+    const std::size_t n = text.size();
+    for( std::size_t i = 0; i < n; )
+    {
+        if( d[i] == '\t' || d[i] == '\n' || d[i] == '\r' )
+        {
+            out += ' ';
+            ++i;
+            continue;
+        }
+        i += appendXmlSafeChar( d, i, n, out );
+    }
+    return out;
 }
 
 // streamed writer: fwrite on fill + on flush; one syscall per 64 KB, never per token.
@@ -9316,7 +9373,6 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
     // compressBody pass — a MODE fact, so it rides the flag on every emitter (shown="0" included), and its
     // absence is the flagless byte-identity contract (test/forcompresscheck.sh arm 6). The two hand-formatted
     // <bodies> wrappers in packtask.h restate it for the same reason they restate shown=/total=.
-    char open[ 160 ];
     // 40, not 32: ' bodyless="' + '"' is 12 B and bodylessCount is a std::size_t, 20 digits at absolute most,
     // so 32 B of text needs 33 with the NUL. formatTo truncates rather than overruns, but a cut here drops
     // the closing quote and the document stops being well-formed — 39 usable leaves 7 B of margin and no
@@ -9328,9 +9384,10 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
     }
     // capped="1" also when every requested body is present but one was TRUNCATED: "1 = cut", and a cut body is
     // a cut (METHODOLOGY §9 #3 — never capped="0" on a truncated item). Its own <b truncated="1"> says which.
-    rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}>",
-                   shownCount, requestedCount, ( shownCount + bodylessCount < requestedCount || anyTruncated || anyWindowed ) ? 1 : 0,
-                   rw::cstr( bodylessAttr ), compress ? " compress=\"1\"" : "" );
+    // composed on std::string like its packtask.h twin, so a future optional attribute cannot cut the tag (H2 EMIT-WELLFORMED)
+    const std::string open = std::format( "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}>", shownCount, requestedCount,
+                                          ( shownCount + bodylessCount < requestedCount || anyTruncated || anyWindowed ) ? 1 : 0,
+                                          rw::cstr( bodylessAttr ), compress ? " compress=\"1\"" : "" );
     // §L10: sibs=/inc=/<calls> are only ever emitted when withFileContext is on (--expand's own call sites),
     // so the legend that defines them rides the SAME gate — every other packBodies caller (--for auto-body,
     // --pack-task, --detail, --around, MCP exemplar) stays byte-identical, as withFileContext's own contract

@@ -1176,20 +1176,13 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     const std::vector<GrepHitRef> hitRefs = grepHitRefs( cfg, ing, tierReport, encRows, hits );   // idea #5: ref= (empty off a code+string answer)
     std::vector<char> esc;
     const auto        ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
-    // CDATA-safe a context block: split any ]]> (would prematurely close the CDATA) and scrub XML-illegal
-    // control bytes (G4) — same rule serialize.h applies to <src>/<bodies> bodies, kept local per this
-    // agent's scope (search.h/main.cpp only, serialize.h owned by another concurrent agent).
-    const auto cdataSafe = [ & ]( std::string_view body ) -> std::string
+    // A context block (<b>/<a>) is arbitrary file bytes like the matched line: appendCdataSafe (serialize.h) splits any ]]>,
+    // scrubs C0 AND invalid UTF-8. A local copy that scrubbed only C0 printed Latin-1 bytes raw here (H2 EMIT-WELLFORMED).
+    const auto cdataSafe = []( std::string_view body ) -> std::string
     {
         std::string safe;
         safe.reserve( body.size() );
-        for( std::size_t i = 0; i < body.size(); ++i )
-        {
-            if( i + 2 < body.size() && body[i] == ']' && body[i + 1] == ']' && body[i + 2] == '>' )
-            { safe += "]]]]><![CDATA[>"; i += 2; }
-            else
-            { safe += xmlSafeByte( body[i] ); }
-        }
+        appendCdataSafe( body, safe );
         return safe;
     };
     // P2.1: hits= counted everything, the listing stopped at the row cap, and nothing said so.
@@ -1479,8 +1472,8 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     // printed the lines around the hit and skipped the hit's own line, and without them it printed no
     // text at all, so in either mode the agent had to re-read the file to see what it had searched
     // for). Always emitted, in before → matched → after reading order, so a <hit> is never
-    // self-closing now. appendCdataSafe (serialize.h) rather than the local cdataSafe lambda: the
-    // matched line is arbitrary file bytes, so invalid UTF-8 must be scrubbed too, not just C0.
+    // self-closing now. Every CDATA here goes through appendCdataSafe (serialize.h): the lines are arbitrary file
+    // bytes, so invalid UTF-8 must be scrubbed too, not just C0.
     for( const GrepFileGroup& group : grepGroupByFile( std::span<const GrepHit>( hits ), collapseOn ) )
     {
         // parse_degraded routing (2026-08-30, degradedhintcheck): join the health fact the skipped verb
