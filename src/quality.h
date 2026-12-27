@@ -5419,6 +5419,98 @@ inline void sweepStaleEditLocks( const std::string& dir )
     }
 }
 
+// A materialized commit tree lives at cacheDirLadder()/ripwire-<tag>-<pid> (commitTreeTmpRoot and its
+// siblings: qhead, qdpair-*, qref, qms, dmm, editpreview, slicediff) and TmpTreeGuard's destructor removes
+// it. A signal-killed run never runs that destructor, and the blob sweep above never sees the directory:
+// listCacheFamily matches only ".bin"/".cache" names, so the tree is never even listed, let alone removed
+// (#1105: 139 MB of extracted trees from dead processes on one machine). Reclaim a tree when it is old
+// enough that no live run can still be materializing into it AND, where the platform can answer, its pid
+// is gone. The age bound mirrors the edit locks above; the pid probe is POSIX-only because os::kill on
+// Windows knows only children this process spawned (src/infra/os_win32.cpp) and would call every peer
+// dead, so there the age bound carries the safety alone. The directory's own mtime is the age signal:
+// extraction writes top-level entries, so it tracks the end of materialization, and a long ingest only
+// reads. A tree killed less than a day ago is not yet reclaimed — that bounded deferral is the price of
+// never deleting a peer's working tree. Silent hygiene like the lock sweep: no output byte changes.
+constexpr double kMaxTmpTreeAgeDays = 1.0;
+
+// ripwire-<tag>-<pid> and nothing else: tag is [a-z0-9-]+ starting with a letter (every materialize tag
+// is), pid is the final all-digit field exactly as std::to_string( os::getpid() ) spells it — no sign, no
+// leading zero, no overflow past int. Anything else in the cache dir is not ours to delete.
+inline bool tmpTreePidOf( const std::string& name, long& pidOut )
+{
+    constexpr std::string_view prefix = "ripwire-";
+    if( name.size() <= prefix.size() || name.compare( 0, prefix.size(), prefix ) != 0 )
+    {
+        return false;
+    }
+    const std::size_t dash = name.rfind( '-' );
+    if( dash == std::string::npos || dash < prefix.size() + 1 || dash + 1 >= name.size() )
+    {
+        return false;   // no tag, or no pid field
+    }
+    if( name[prefix.size()] < 'a' || name[prefix.size()] > 'z' || name[dash - 1] == '-' )
+    {
+        return false;
+    }
+    for( std::size_t i = prefix.size(); i < dash; ++i )
+    {
+        const char c = name[i];
+        if( !( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c == '-' ) )
+        {
+            return false;
+        }
+    }
+    if( name[dash + 1] == '0' )
+    {
+        return false;   // pid 0 and leading zeros are never a getpid() spelling
+    }
+    long pid = 0;
+    for( std::size_t i = dash + 1; i < name.size(); ++i )
+    {
+        if( name[i] < '0' || name[i] > '9' || pid > ( 2147483647L - 9 ) / 10 )
+        {
+            return false;
+        }
+        pid = pid * 10 + ( name[i] - '0' );
+    }
+    pidOut = pid;
+    return true;
+}
+
+inline void sweepStaleTmpTrees( const std::string& dir )
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto      now = fs::file_time_type::clock::now();
+    for( fs::directory_iterator it( fs::path( dir ), ec ), end; !ec && it != end; it.increment( ec ) )
+    {
+        long pid = 0;
+        if( !tmpTreePidOf( it->path().filename().string(), pid ) || pid == static_cast<long>( os::getpid() ) )
+        {
+            continue;
+        }
+        std::error_code       sec;
+        const fs::file_status st = it->symlink_status( sec );   // never follow a link out of the cache dir
+        if( sec || fs::is_symlink( st ) || !fs::is_directory( st ) )
+        {
+            continue;
+        }
+        const auto mt = fs::last_write_time( it->path(), sec );
+        if( sec || std::chrono::duration<double>( now - mt ).count() / 86400.0 < kMaxTmpTreeAgeDays )
+        {
+            continue;
+        }
+#if !defined( _WIN32 )
+        if( os::kill( static_cast<pid_t>( pid ), 0 ) == 0 || errno != ESRCH )
+        {
+            continue;   // alive, not ours to signal (EPERM), or unanswerable: a peer may still read its tree
+        }
+#endif
+        std::error_code de;
+        fs::remove_all( it->path(), de );   // best-effort; a racing sweeper's already-gone tree is benign
+    }
+}
+
 // --NO-CACHE RUNS NO DIR-WIDE SWEEP (2026-11-26). A run told not to use the cache still writes the HEAD-side families —
 // qheadsnap/qsnap through computeHeadSnapshot and loadRefTree, qms through --merge-scout, on purpose (test/qsnapcachecheck.sh,
 // test/headsnapcachecheck.sh) — and their ingest's saveCache is what calls the sweep below. So a `--no-cache --edit-check`
@@ -5439,6 +5531,7 @@ inline void sweepStaleCacheBlobsOnce( const std::string& dir, const std::string&
 
     evictOldCacheFamily( dir, "ripwire-", keepPath, cacheMaxBlobCount(), cacheMaxBlobAgeDays(), cacheMaxDirBytes() );
     sweepStaleEditLocks( dir );
+    sweepStaleTmpTrees( dir );
 }
 
 // The HEAD-snapshot INGEST cache family (ripwire-qheadsnap-<repoHex>-<exclHex>-<sha>.bin), capped per (repo,excl).

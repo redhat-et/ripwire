@@ -50,6 +50,10 @@
 #  (s2) ...and inside one group a companion goes before the parse blob: one root over budget with three snapshot variants
 #       gives up its oldest variants, not its blob.
 #  (n2) RIPWIRE_CACHE_MAX_BLOBS counts this run's own blob (keepPath) within the limit: a NEWER other blob goes at limit 1.
+#   (v) #1105: a killed run's materialized tree (ripwire-<tag>-<pid> directory) is reclaimed by the sweep
+#       when ancient and its pid is gone (v1); a fresh tree (v2), an ancient tree whose pid is alive (v3,
+#       POSIX pid probe), an ancient symlink with that name (v4), forged names (v5), a regular file with
+#       that name (v6), and a tree just under the age bound (v7) all survive; just over the bound goes (v7).
 #   (t) CACHE-KEY: least-recently-USED, per root. (t1) a run the snapshot serves refreshes the snapshot's mtime, not
 #       the blob's (the blob's is the stat gate's racy-rule reference); (t2) the sweep dates a root's parse blob by its
 #       group's newest member, so a root served today outlives a root merely written more recently.
@@ -906,5 +910,66 @@ else
     else no "(u) another build's 69-day-old parse blob of the root in use survived the age pass: it borrowed the group's last-use date"; fi
     fi
 fi
+
+
+# ── (v) #1105 — A KILLED RUN'S MATERIALIZED TREE IS RECLAIMED, NOT LEAKED FOREVER ────────────────────
+# commitTreeTmpRoot puts the extracted tree at cacheDirLadder()/ripwire-<tag>-<pid> and TmpTreeGuard's
+# destructor removes it; a signal-killed run never runs the destructor, and listCacheFamily matches only
+# ".bin"/".cache" names, so the sweep never even listed the directory. sweepStaleTmpTrees now joins the
+# once-per-process sweep: age >= 1 day AND (POSIX) pid gone. Own isolated TMPDIR, like the locks section.
+TMPV="$( mktemp -d )"; trap 'rm -rf "$TMP" "$TMP2" "$TMPV"' EXIT
+CBV2="$TMPV/cachebase"; CDV2="$CBV2/ripwire"; mkdir -p "$CDV2"
+# a certainly-dead pid: a child we spawn, kill and reap (retry if the pid is somehow already reused).
+deadpid(){
+    local p
+    while :; do
+        sleep 30 & p=$!
+        kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
+        kill -0 "$p" 2>/dev/null || { echo "$p"; return; }
+    done
+}
+DEAD1="$( deadpid )"; DEAD2="$( deadpid )"; DEAD3="$( deadpid )"; DEAD4="$( deadpid )"; DEAD5="$( deadpid )"
+sleep 120 & LIVE=$!
+seedtree(){ mkdir -p "$1/sub"; printf 'extracted' > "$1/sub/f.cpp"; touch -t 202001010000 "$1"; }
+seedtree "$CDV2/ripwire-qdpair-target-$DEAD1"                       # (v1) ancient, dead pid: reclaimed
+seedtree "$CDV2/ripwire-qhead-$DEAD2"; touch "$CDV2/ripwire-qhead-$DEAD2"   # (v2) fresh: kept
+seedtree "$CDV2/ripwire-qref-$LIVE"                                 # (v3) ancient, live pid: kept (POSIX)
+mkdir -p "$TMPV/outside"; printf 'not yours' > "$TMPV/outside/keep.cpp"; touch -t 202001010000 "$TMPV/outside"
+ln -s "$TMPV/outside" "$CDV2/ripwire-qhead-$DEAD3"                  # (v4) ancient symlink: link and target kept
+python3 -c 'import os,sys,time; os.utime(sys.argv[1],(time.time()-90000,)*2,follow_symlinks=False)' "$CDV2/ripwire-qhead-$DEAD3"
+for forged in "ripwire-qhead-abc" "ripwire-qhead-0" "ripwire-qhead-0123" "ripwire-qhead-99999999999" \
+              "ripwire-QHEAD-$DEAD4" "ripwire--$DEAD4" "ripwire-qhead-" "ripwire-qhead-$DEAD4.tmp"; do
+    seedtree "$CDV2/$forged"                                        # (v5) forged names: all kept
+done
+printf 'a file, not a tree' > "$CDV2/ripwire-dmm-$DEAD5"; touch -t 202001010000 "$CDV2/ripwire-dmm-$DEAD5"  # (v6) regular file: kept
+seedtree "$CDV2/ripwire-qms-$DEAD5"
+python3 -c 'import os,sys,time; t=time.time()-25*3600; os.utime(sys.argv[1],(t,t))' "$CDV2/ripwire-qms-$DEAD5"  # (v7) 25 h: over the bound
+DEAD6="$( deadpid )"
+seedtree "$CDV2/ripwire-slicediff-$DEAD6"
+python3 -c 'import os,sys,time; t=time.time()-23*3600; os.utime(sys.argv[1],(t,t))' "$CDV2/ripwire-slicediff-$DEAD6"  # (v7) 23 h: under it
+
+env -u XDG_CACHE_HOME TMPDIR="$CBV2" "$BIN" "$REPO" >"$TMPV/run.xml" 2>"$TMPV/run.err"
+rcv=$?
+kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
+if [ "$rcv" -eq 0 ]; then ok "(v) run against the seeded tmp-tree dir exits 0"; else { no "(v) run exited $rcv"; cat "$TMPV/run.err"; }; fi
+[ ! -e "$CDV2/ripwire-qdpair-target-$DEAD1" ] && ok "(v1) an ancient dead-pid tree is reclaimed by the sweep (#1105)" \
+                       || no "(v1) ancient dead-pid tree survived — sweepStaleTmpTrees did not reclaim it"
+[ -e "$CDV2/ripwire-qhead-$DEAD2/sub/f.cpp" ] && ok "(v2) a fresh dead-pid tree survives (age bound)" \
+                       || no "(v2) a fresh tree was removed — the age bound is not binding"
+[ -e "$CDV2/ripwire-qref-$LIVE/sub/f.cpp" ] && ok "(v3) an ancient tree whose pid is alive survives (pid probe)" \
+                       || no "(v3) a live peer's tree was removed — the pid probe is not binding"
+if [ -L "$CDV2/ripwire-qhead-$DEAD3" ] && [ -e "$TMPV/outside/keep.cpp" ]; then ok "(v4) an ancient symlink with a tree name is left alone, target untouched"
+else no "(v4) the symlink or its target was touched — the sweep followed a link out of the cache dir"; fi
+v5kept=1
+for forged in "ripwire-qhead-abc" "ripwire-qhead-0" "ripwire-qhead-0123" "ripwire-qhead-99999999999" \
+              "ripwire-QHEAD-$DEAD4" "ripwire--$DEAD4" "ripwire-qhead-" "ripwire-qhead-$DEAD4.tmp"; do
+    [ -e "$CDV2/$forged/sub/f.cpp" ] || v5kept=0
+done
+[ "$v5kept" -eq 1 ] && ok "(v5) forged tree names (non-numeric/zero/leading-zero/overflow pid, uppercase or empty tag, suffix) all survive" \
+                       || no "(v5) a forged tree name was removed — the name parser accepts more than ripwire-<tag>-<pid>"
+[ -e "$CDV2/ripwire-dmm-$DEAD5" ] && ok "(v6) a regular file with a tree name survives (the blob sweep owns files)" \
+                       || no "(v6) a regular file with a tree name was removed"
+if [ ! -e "$CDV2/ripwire-qms-$DEAD5" ] && [ -e "$CDV2/ripwire-slicediff-$DEAD6/sub/f.cpp" ]; then ok "(v7) the age bound is a day: 25 h reclaimed, 23 h kept"
+else no "(v7) age-bound boundary wrong: 25 h tree $( [ -e "$CDV2/ripwire-qms-$DEAD5" ] && echo kept || echo gone ), 23 h tree $( [ -e "$CDV2/ripwire-slicediff-$DEAD6" ] && echo kept || echo gone )"; fi
 
 [ "$fail" -eq 0 ] && echo "evictioncheck: ALL PASS" || { echo "evictioncheck: SOME CHECKS FAILED"; exit 1; }
