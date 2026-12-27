@@ -206,7 +206,19 @@ h2_arm()   # $1=label  $2=marker that proves the hostile line reached the answer
 h2_arm "--grep --grep-context=1 (<b>/<a> CDATA)" 'caf' --grep=hitmark --grep-context=1
 h2_arm "--match comment captures (<m> text)"      'comment'    --match='(comment) @c'
 h2_arm "--match string captures (<m> text)"       'caf'       --match='(string_literal) @s'
-h2_arm "--lint (<f> element text)"               'c-style'    --lint
+# The marker is a FINDING ROW (`<f rule="c-style-cast" p=`), not the bare rule name: every --lint answer prints
+# "c-style-cast" in its rule tally even with zero <f> rows, so a name-only marker passed on nothing (FIX1 F3).
+LINT_ROW='rule="c-style-cast" p='
+h2_arm "--lint (<f> element text)"               "$LINT_ROW"  --lint
+# premise control: on a tree with no cast the tally still names the rule but no row carries the marker
+mkdir -p "$WORK/nocast/cpp"; printf 'int plainFn( int v ) { return v + 1; }\n' > "$WORK/nocast/cpp/a.cpp"
+"$BIN" "$WORK/nocast" --lint > "$WORK/nocast.out" 2> /dev/null
+if LC_ALL=C grep -q 'c-style-cast' "$WORK/nocast.out" && ! LC_ALL=C grep -q -- "$LINT_ROW" "$WORK/nocast.out"; then
+    ok "--lint premise control: a zero-row answer names c-style-cast in its tally but carries no '$LINT_ROW' row"
+else
+    no "--lint premise control: the marker does not separate a finding row from the rule tally"
+fi
+
 "$BIN" "$HOST" --report > "$WORK/report.md" 2> "$WORK/report.err" || no "--report exited non-zero on the hostile tree"
 python3 - "$WORK/report.md" <<'PY' || fail=1
 import sys
