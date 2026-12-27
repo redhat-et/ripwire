@@ -2014,6 +2014,8 @@ struct GrepAuxCollection
     std::uint32_t           oversizeScanned      = 0;   // files the crawl dropped over its size ceiling (corpus_oversize=), read here in pieces
     std::uint32_t           oversizeUnread       = 0;   // …of those, files that could not be read whole (unreadable, or cut short)
     std::uint32_t           filesUnreadable      = 0;   // open/read failed after the crawl saw it (deleted/permission mid-run)
+    std::uint32_t           filesOverBudget      = 0;   // left unread: the caller's byte budget had no room for them (none on --grep)
+    std::uint64_t           byteBudgetLeft       = UINT64_MAX;   // bytes the scan may still read (grepCollectAux's byteBudget)
     bool                    candidatesCapped     = false;
     bool                    degraded             = false;   // regex failed to COMPILE — nothing was scanned, mirrors GrepCollection's construction-failure case
     std::uint32_t           regexAbandonedFiles  = 0;       // the engine abandoned a match in this many unindexed files — every stopped file (see GrepCollection)
@@ -2049,11 +2051,22 @@ struct GrepAuxCollection
         }
     }
     bool hitBudgetSpent() const noexcept { return hitBudgetLeft == 0; }
+    // Charge one file's bytes to the byte budget; false (counted, never read) when they do not fit
+    bool chargeBytes( std::uint64_t bytes ) noexcept
+    {
+        if( bytes > byteBudgetLeft )
+        {
+            ++filesOverBudget;
+            return false;
+        }
+        byteBudgetLeft -= bytes;
+        return true;
+    }
 
     // AG-EDGES-984: every candidate this scan owed was read whole — none past the crawl's row cap, none unreadable, no oversize
     // file left part-read, no budget stop. A short off-index scan may have missed the only hit, so no answer that ran it may say
     // set=exact / complete= / stop= (an unreadable notes.txt, or the 501st unsupported file, holding the literal served stop=).
-    bool readWhole() const noexcept { return !degraded && !candidatesCapped && filesUnreadable == 0 && oversizeUnread == 0; }
+    bool readWhole() const noexcept { return !degraded && !candidatesCapped && filesUnreadable == 0 && oversizeUnread == 0 && filesOverBudget == 0; }
 
     // One stopped --regex candidate: the stopped count, plus the first stopped file's path (what the refusal names).
     // The whole per-file decision lives here, so the scan loop that calls it keeps no branch of its own.
@@ -2160,6 +2173,10 @@ inline void scanUnsupportedFiles( const CrawlSkips& skips, const std::string& pa
         {
             return;   // the shared budget ran out (disclosed where it did): the rest stay unscanned
         }
+        if( !out.chargeBytes( row.sizeBytes ) )
+        {
+            continue;   // over the caller's byte budget: counted (readWhole false), not read
+        }
         if( row.sizeBytes > maxAuxFileBytes )
         {
             (void)scanAuxFileInPieces( row.path, pat, re, linePolicy, out );   // LARGE-PARTIAL-1: read, never skipped
@@ -2217,6 +2234,10 @@ inline void scanOversizeFiles( std::span<const SkippedOversize> oversize, const 
             out.oversizeUnread += 1;   // the shared budget ran out (disclosed where it did): not read
             continue;
         }
+        if( !out.chargeBytes( row.sizeBytes ) )
+        {
+            continue;   // over the caller's byte budget: counted (readWhole false), not read
+        }
         if( scanAuxFileInPieces( row.path, pat, re, linePolicy, out ) )
         {
             ++out.oversizeScanned;
@@ -2236,10 +2257,14 @@ inline void scanUnindexedFiles( const CrawlSkips& skips, std::span<const Skipped
     scanOversizeFiles( oversize, pat, re, linePolicy, out );
 }
 
+// `byteBudget`: the most bytes the scan reads; a file that does not fit is counted (filesOverBudget) and left unread. --grep passes
+// none; the callers grade's scan passes answergrade.h kUnindexedScanByteBudget.
 inline GrepAuxCollection grepCollectAux( const CrawlSkips& skips, const std::string& pat, bool regex, std::size_t maxAuxFileBytes,
-                                         std::size_t stackBytes = kGrepScanStackBytes, std::span<const SkippedOversize> oversize = {} )
+                                         std::size_t stackBytes = kGrepScanStackBytes, std::span<const SkippedOversize> oversize = {},
+                                         std::uint64_t byteBudget = UINT64_MAX )
 {
     GrepAuxCollection out;
+    out.byteBudgetLeft   = byteBudget;
     out.candidatesCapped = skips.unsupported.size() < skips.unsupportedFiles;
 
     const RegexCompile re = regex ? compileGuardedRegex( pat, kGrepRegexSyntax ) : RegexCompile{};

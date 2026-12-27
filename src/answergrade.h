@@ -1383,12 +1383,15 @@ inline void resolverResidues( Grade& gr, const IngestResult& ing, const Graph& g
 // language the crawl dropped over its size ceiling. Lock files,
 // snapshots, .env, minified HTML, oversize JSON and every other text file are never read (0 of 40 hand-graded hits there were a
 // caller). readWhole is false when the scan stopped short (degraded, the crawl's row cap hid a code-ext file, a file it could not
-// read): then n is a floor.
+// read, the byte budget below): then n is a floor.
 struct UnindexedSites
 {
     std::size_t n         = 0;
     bool        readWhole = true;
 };
+// The bytes one scan may read before it stops and says so (readWhole false: the callers grade's why=unread, --impact's
+// unindexed_candidates_capped=). rev-h1 fxbig: 200 x 5 MB unindexed files made every zero answer read 1 GB (26x instructions).
+inline constexpr std::uint64_t kUnindexedScanByteBudget = 64ull << 20;
 namespace detail
 {
 // R2's candidates: the crawl's unsupported-ext rows of a programming language (or an entry-point config, lintrules.h
@@ -1431,7 +1434,7 @@ inline UnindexedSites unindexedSites( const IngestResult& ing, std::string_view 
 {
     const CrawlSkips                   code     = detail::unindexedCodeCandidates( ing.crawlSkips );
     const std::vector<SkippedOversize> oversize = detail::oversizeCodeFiles( ing.skippedOversize );
-    const GrepAuxCollection aux = grepCollectAux( code, std::string( leaf ), false, kDefaultMaxFileBytes, kGrepScanStackBytes, oversize );
+    const GrepAuxCollection aux = grepCollectAux( code, std::string( leaf ), false, kDefaultMaxFileBytes, kGrepScanStackBytes, oversize, kUnindexedScanByteBudget );
     std::size_t             n   = 0;
     for( const GrepAuxHit& h : aux.hits )
     {
