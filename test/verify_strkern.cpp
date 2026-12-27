@@ -1177,7 +1177,7 @@ struct EscapeRun
 void tallyXmlText( EscapeRun& r, const std::string& s )
 {
     std::string text;
-    appendXmlText( s, text );
+    rw::appendXmlText( s, text );
     r.textBad += text != appendXmlTextRef( s ) ? 1 : 0;
     const bool lossy = xmlScrubIsLossy( s );
     r.textLossy += lossy ? 1 : 0;

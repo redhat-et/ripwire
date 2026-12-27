@@ -412,7 +412,7 @@ case "$PTTAG" in
 esac
 check_xml "H2 --pack-task <partners> past 160 bytes" "$PTREPO" --pack-task="$PTASK"
 check_xml "H2 --pack-task --with-graph <partners> past 160 bytes" "$PTREPO" --pack-task="$PTASK" --with-graph
-PTMCP="$( mcp_text explore "{\"path\":\"$PTREPO\",\"task\":\"$PTASK\"}" )"
+PTMCP="$( mcp_text explore "{\"path\":\"$PTREPO\",\"task\":\"$PTASK\"}" )" || no "H2 MCP explore session exited non-zero"
 case "$PTMCP" in
     __ERROR__*|"") no "H2 MCP explore did not answer: ${PTMCP:-empty}" ;;
     *'<partners window='*)
