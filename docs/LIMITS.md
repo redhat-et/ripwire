@@ -162,11 +162,12 @@ Discloses: `alias_depth_capped`
 
 ### `src/answergrade.h`
 
-Discloses: `capped`
+Discloses: `capped`, `unindexed_candidates_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kClosureFileCap` | `64` | — | hit files the closure classifies; past it the grade is set="floor" why="unscanned:N" |
+| `kUnindexedScanByteBudget` | `67108864` | — | 64 MiB |
 
 ### `src/argtypepick.h`
 
@@ -2216,7 +2217,7 @@ Discloses: `capped`, `count_capped`, `ellipsis_capped`, `findings_capped`, `hits
 
 ### `src/verbs_navigate.h`
 
-Discloses: `capped`, `importers_capped`, `to_capped`
+Discloses: `capped`, `importers_capped`, `to_capped`, `unindexed_candidates_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
