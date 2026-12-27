@@ -48,10 +48,11 @@
 #       verb's own why=), --impact carries unindexed_sites="1", and in both legend dialects a clause DEFINES the attribute wherever it
 #       rides; the control (a true zero, no text elsewhere) keeps risk="none-found" and carries neither. Red on the 972c96830 binary
 #       (none-found). No MCP twin: safe-delete is CLI-only, and the MCP callers twin is answergradecheck (A12). Premise: FAIL on zero.
-#   (H2) X4 A — a call the language makes implicitly (Python `with Res()` -> Res.__enter__, which --callers floors why=zero,lang):
-#       --safe-delete reads risk="possible-callers" with callers_why="zero,lang" and --edit-check (CLI and MCP edit_check) carries
-#       callers_why="zero,lang", each defined in the legend; the neg arm (a plain method nothing calls, same file) keeps none-found and
-#       no callers_why=. Red on the f59375a57 binary (none-found, no callers_why). Premise: answers judged, FAIL on zero.
+#   (H2) X4 A, as audit 1227 fix round 1 H1 reads it — a call the language makes implicitly (Python `with Res()` -> Res.__enter__, which --callers floors why=zero,lang):
+#       --safe-delete carries callers_why="zero,lang" and --edit-check (CLI and MCP edit_check) carries callers_why="zero,lang", each
+#       defined in the legend; risk= stays none-found (H1: lang is the definition's property, not a call). The neg arm (a plain method
+#       nothing calls, same file) keeps none-found and no callers_why=; the neg TWIN (an ordinary method of an unresolved base, which the
+#       grade floors on lang) keeps none-found with callers_why="zero,lang" (red on 656323d33: possible-callers). Premise: FAIL on zero.
 #
 # WHAT (F)/(G) DO NOT COVER, said here rather than discovered later. They read XML COMMENTS, so they judge
 # the XML dialects only. --situ's blast-radius report is prose, not XML, and carries the same fact through
@@ -596,19 +597,21 @@ echo
 echo "=== (H2) X4 A — an implicit call (with -> __enter__) keeps --safe-delete off none-found, --edit-check says why ==="
 mkdir -p "$TMP/impl"
 printf 'from lib import Res\n\n\ndef run_with():\n    with Res() as r:\n        return r\n' >"$TMP/impl/app.py"
-printf 'class Res:\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *exc):\n        return None\n\n    def never_used_zz(self):\n        return None\n' >"$TMP/impl/lib.py"
+printf 'import base\n\n\nclass Res:\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *exc):\n        return None\n\n    def never_used_zz(self):\n        return None\n\n\nclass Ext(base.Thing):\n    def plain_zz(self):\n        return None\n' >"$TMP/impl/lib.py"
 ( cd "$TMP/impl" && git init -q . && git add -A && git -c user.email=a@b -c user.name=t commit -qm base ) >/dev/null 2>&1
 H2_JUDGED=0
+# H1 (audit 1227 fix round 1): callers_why= rides every floored zero, but lang (a property of the DEFINITION) moves no risk= word.
+H2_DUNDER_RISK=none-found
 for dialect in default full compact; do
     legend=""; [ "$dialect" = default ] || legend="--legend=$dialect"
     "$BIN" "$TMP/impl" --no-cache --safe-delete=__enter__ $legend >"$TMP/h2_sd.xml" 2>/dev/null
     R="$( rootEl "$TMP/h2_sd.xml" safe-delete )"
     if nonempty "(H2) --safe-delete=__enter__ [$dialect] root" "$R"; then
         H2_JUDGED=$(( H2_JUDGED + 1 ))
-        if [ "$( attr "$R" risk )" = possible-callers ] && [ "$( attr "$R" callers_why )" = "zero,lang" ] && uDefines "$TMP/h2_sd.xml" callers_why; then
-            ok "(H2) --safe-delete=__enter__ [$dialect]: risk=possible-callers callers_why=zero,lang, defined in the legend"
+        if [ "$( attr "$R" risk )" = "$H2_DUNDER_RISK" ] && [ "$( attr "$R" callers_why )" = "zero,lang" ] && uDefines "$TMP/h2_sd.xml" callers_why; then
+            ok "(H2) --safe-delete=__enter__ [$dialect]: risk=$H2_DUNDER_RISK callers_why=zero,lang, defined in the legend"
         else
-            no "(H2) --safe-delete=__enter__ [$dialect]: want possible-callers + callers_why=zero,lang + clause: risk=$( attr "$R" risk ) callers_why=$( attr "$R" callers_why )"
+            no "(H2) --safe-delete=__enter__ [$dialect]: want $H2_DUNDER_RISK + callers_why=zero,lang + clause: risk=$( attr "$R" risk ) callers_why=$( attr "$R" callers_why )"
         fi
     fi
     "$BIN" "$TMP/impl" --no-cache --edit-check=__enter__ $legend >"$TMP/h2_ec.xml" 2>/dev/null
@@ -637,6 +640,17 @@ if nonempty "(H2) neg --safe-delete=never_used_zz root" "$R"; then
         ok "(H2) neg never_used_zz (a plain method nothing calls): risk=none-found, no callers_why="
     else
         no "(H2) neg never_used_zz: want none-found and no callers_why: risk=$( attr "$R" risk ) callers_why=$( attr "$R" callers_why )"
+    fi
+fi
+# the real negative twin: an ORDINARY method name the grade floors on lang (a member of an unresolved base) — disclosed, never possible-callers
+"$BIN" "$TMP/impl" --no-cache --safe-delete=plain_zz >"$TMP/h2_twin.xml" 2>/dev/null
+R="$( rootEl "$TMP/h2_twin.xml" safe-delete )"
+if nonempty "(H2) neg twin --safe-delete=plain_zz root" "$R"; then
+    H2_JUDGED=$(( H2_JUDGED + 1 ))
+    if [ "$( attr "$R" risk )" = none-found ] && [ "$( attr "$R" callers_why )" = "zero,lang" ]; then
+        ok "(H2) neg twin plain_zz (ordinary name, unresolved base, nothing calls it): risk=none-found callers_why=zero,lang"
+    else
+        no "(H2) neg twin plain_zz: want none-found + callers_why=zero,lang: risk=$( attr "$R" risk ) callers_why=$( attr "$R" callers_why )"
     fi
 fi
 echo "  (H2) premise: answers judged=$H2_JUDGED"

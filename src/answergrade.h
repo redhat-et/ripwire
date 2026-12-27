@@ -1958,15 +1958,21 @@ inline std::string zeroFloorGrepNext( std::size_t total, std::string_view grade,
 // degraded, hook, unread, ...): "" when the zero is all it says, or the selector is not graded. One call over the callers verb's own
 // fields (callerSetFields), so --safe-delete's and --edit-check's callers_why= is the callers root's why= byte for byte (audit 1227
 // F1, X4 A: a sole caller in a skipped file, or a call the language makes implicitly, read risk=none-found / a bare callers="0").
-// `evidence`: the grade moves --safe-delete's risk= to possible-callers (a reason beyond the zero today; see zeroFloorEvidence).
+// `evidence`: the grade moves --safe-delete's risk= to possible-callers (zeroFloorEvidence). callers_why= rides on every floored zero
+// (disclosure); the risk word moves on evidence of a caller only.
 struct ZeroCallerFloor
 {
     std::string why;
     bool        evidence = false;
 };
+// H1 (audit 1227 fix round 1, rev-h1 X4 negatives): evidence is a line in an unindexed code file naming the leaf (unindexed:N, after R2)
+// or a remainder the scan could not read (unread). lang / degraded / hook / defs describe the DEFINITION (its language, its decorators,
+// a same-named body elsewhere), not a call: they are disclosed in callers_why= and leave risk= as it was (13 X4 negative twins, with
+// no `with`, operator or constructor call anywhere, read possible-callers on lang alone; a static C function named in a .hs file
+// floored while --dead-code listed it dead).
 inline bool zeroFloorEvidence( const Grade& gr, std::span<const NodeId> /*matches*/, const IngestResult& /*ing*/ )
 {
-    return !gr.why.empty();
+    return namesKind( gr, "unindexed" ) || namesKind( gr, "unread" );
 }
 inline ZeroCallerFloor zeroCallerFloor( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym,
                                         std::string_view rootDir )
