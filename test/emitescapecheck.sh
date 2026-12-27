@@ -305,6 +305,22 @@ say( not split, "--report: the newline in a file name does not split a bullet (%
 sys.exit( bad )
 PY
 
+# FIX1 F2 — markdown keeps VALID text: a tab in a file name or heading, and U+FFFE (well-formed UTF-8, legal markdown),
+# print as they are, so the printed path is the path on disk. Only line breaks, other C0 and invalid UTF-8 are mapped.
+MDV="$WORK/mdvalid"; mkdir -p "$MDV/names"
+printf '# Head \357\277\276 nonchar\n\ntext\n\n## Tab\there heading\n' > "$MDV/NOTES.md"
+printf 'def named_fn():\n    return 0\n\ndef other_fn():\n    return named_fn()\n' > "$MDV/names/tab$( printf '\t' )name.py"
+"$BIN" "$MDV" --report > "$WORK/mdvalid.md" 2> /dev/null || no "--report exited non-zero on the valid-text tree"
+python3 - "$WORK/mdvalid.md" <<'PY' || fail=1
+import sys
+d = open( sys.argv[1], "rb" ).read(); bad = 0
+for want, what in ( ( b"names/tab\tname.py", "a tab in a file name" ), ( b"Tab\there heading", "a tab in a heading" ),
+                    ( b"Head \xef\xbf\xbe nonchar", "U+FFFE in a heading" ) ):
+    ok = want in d; bad |= not ok
+    print( ( "  PASS  " if ok else "  FAIL  " ) + "--report keeps %s verbatim (%r)" % ( what, want ) )
+sys.exit( bad )
+PY
+
 # ── (E) the sweep: every verb in the table + every MCP tool, one hostile tree, strict parsers ─────────────
 # Reused from the AUDIT-1227 l1 emit sweep (71 CLI argv + the MCP tools). Read-only verbs run on $HOST; the MCP edit
 # tools run on a copy so the read-only rows never see an edited tree.

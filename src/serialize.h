@@ -479,20 +479,29 @@ inline void appendXmlText( std::string_view text, std::string& out )
     } );
 }
 
-// A name or path printed on one line of a MARKDOWN document (--report): \t \n \r become a space so a file name cannot split
-// a bullet, and every other byte follows appendXmlSafeChar — the one invalid-byte rule the XML emitters use.
+// A name or path printed on one line of a MARKDOWN document (--report). Markdown is not XML: only what breaks the line or
+// the UTF-8 is mapped — \n \r and the other C0 bytes become a space, an invalid UTF-8 byte becomes '?'. A tab and every
+// valid code point (U+FFFE/U+FFFF included: legal markdown, only XML forbids them) are copied, so on valid input the
+// printed path is the path on disk (FIX1 F2: a tab used to print as a space, and the printed path did not exist).
 inline std::string mdInlineSafe( std::string_view text )
 {
     std::string out;
     out.reserve( text.size() );
-    appendScrubbed( text, out, []( const char* d, std::size_t i, std::size_t, std::string& o ) -> std::size_t
+    appendScrubbed( text, out, []( const char* d, std::size_t i, std::size_t n, std::string& o ) -> std::size_t
     {
-        const bool lineBreak = d[i] == '\t' || d[i] == '\n' || d[i] == '\r';
-        if( lineBreak )
+        if( d[i] == '\t' )
+        {
+            o += '\t';
+            return 1;
+        }
+        if( d[i] == '\n' || d[i] == '\r' )
         {
             o += ' ';
+            return 1;
         }
-        return lineBreak ? 1 : 0;
+        const std::size_t nonchar = jsonesc::xmlNoncharLen( d, i, n );
+        o.append( d + i, nonchar );   // U+FFFE/U+FFFF copied; 0 bytes (the shared rule decides) for anything else
+        return nonchar;
     } );
     return out;
 }
