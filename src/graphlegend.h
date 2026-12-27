@@ -940,6 +940,18 @@ inline const char* valueRefsReachLegend( bool on ) noexcept { return on ? kValue
 inline const char* valueRefsSafeDeleteLegend( bool on ) noexcept { return on ? kValueRefsSafeDeleteLegend : ""; }
 inline const char* toValueRefsLegend( bool on ) noexcept { return on ? kToValueRefsLegend : ""; }
 
+// audit 1227 F1/F2 (answergrade.h unindexedSites, the callers grade's why=unindexed scan): unindexed_sites=N on --impact and
+// --safe-delete, present-only. TEXT_PENDING (owner wording): the two readings below.
+inline constexpr const char* kUnindexedSitesLegend =
+    "unindexed_sites=N (absent when 0): N lines in files the graph did not index (an extension no grammar reads, or a file over the size "
+    "cap) name SYM as a whole word, docs aside. A call there is in no count, edge or row here, so a caller may be missing; the callers "
+    "verb lists the same scan as why=unindexed:N. ";
+inline const char* unindexedSitesLegend( bool on ) noexcept { return on ? kUnindexedSitesLegend : ""; }
+inline std::string unindexedSitesAttrXml( std::size_t n )
+{
+    return n == 0 ? std::string() : " unindexed_sites=\"" + std::to_string( n ) + "\"";
+}
+
 // ONE absent-at-zero count attribute: ` name="N"`, or nothing at all when count is 0. declined_calls= below and
 // --skipped's extent_suspect_files=/macro_blanked_files= (root) and extent_suspect_syms=/macro_blanked= (<h> rows)
 // all spell through it, so the shape has one definition instead of a copy per verb.

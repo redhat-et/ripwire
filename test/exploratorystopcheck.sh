@@ -24,6 +24,9 @@
 #         root stop= (or none, on a vetoed answer), covered_d= and a spelled switch on next= (I6), and the answer outside its legend
 #         comment byte-identical; the full legend adds the stop= reading exactly when stop= rides. Premise: pages compared, stop pages
 #         among them, FAIL on zero. --legend=full OFF carries neither. --json: no stop=, no covered_d. Every ON answer is well formed.
+#   (E7)  audit 1227 F2 (red on the 972c96830 binary): a caller in a file the graph did not index (.hs, and one over the 4 MB crawl
+#         ceiling) vetoes the coverage page: --impact carries unindexed_sites= and no stop=, and the answer is the OFF answer byte for
+#         byte (the plain page, no new wording), in both postures; the control (the same chain, no unindexed text) keeps its stop=.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -257,6 +260,35 @@ else: no("(E6) --legend=full OFF carries the coverage page: stop=%s covered_d=%s
 _, a, _ = run(r, ["--impact=band_tgt", "--json"])
 if "covered_d" not in a and '"stop"' not in a: ok("(E6) --json: no covered_d, no stop")
 else: no("(E6) --json carries the coverage page")
+
+
+# (E7) audit 1227 F2: unindexed callers veto the coverage page
+e7 = fixture("unind7", {
+    "src/core.c": "int tgt7(int v) { return v + 1; }\nint ctl7(int v) { return v + 2; }\n",
+    "src/a.c": "int tgt7(int v);\nint ctl7(int v);\nint a7(int v) { return tgt7(v) + ctl7(v); }\nint b7(int v) { return tgt7(v) - ctl7(v); }\n",
+    "src/other.hs": "main = print (tgt7 3)\n"})
+e7b = fixture("unind7big", {
+    "src/core.c": "int tgt7(int v) { return v + 1; }\n",
+    "src/a.c": "int tgt7(int v);\nint a7(int v) { return tgt7(v); }\n",
+    "src/big.c": "int big7(int v) { return tgt7(v); }\n" + ("/* pad */\n" * 430000)})
+e7_judged = 0
+for repo, what in ((e7, "a .hs caller"), (e7b, "an oversize .c caller")):
+    for posture in ([], ["--legend=full"]):
+        _, on, _ = run(repo, ["--impact=tgt7"] + posture)
+        _, off, _ = run(repo, ["--impact=tgt7"] + posture, env_off=True)
+        ro = root_open(on); e7_judged += 1
+        lbl = "%s%s" % (what, " [full]" if posture else "")
+        if attr(ro, "reaches") in (None, "0"): no("(E7) %s: premise: reaches=%s (want the indexed callers)" % (lbl, attr(ro, "reaches"))); continue
+        if attr(ro, "stop") is None and attr(ro, "unindexed_sites") == "1" and on == off:
+            ok("(E7) %s: unindexed_sites=1, no stop=, the answer is the OFF answer byte for byte" % lbl)
+        else:
+            no("(E7) %s: stop=%s unindexed_sites=%s same-as-OFF=%s" % (lbl, attr(ro, "stop"), attr(ro, "unindexed_sites"), on == off))
+_, a, _ = run(e7, ["--impact=ctl7"])
+e7_judged += 1
+(ok if attr(root_open(a), "stop") is not None and "unindexed_sites" not in a else no)(
+    "(E7) control --impact=ctl7 (no unindexed text): stop=%s unindexed_sites absent=%s" % (attr(root_open(a), "stop") is not None, "unindexed_sites" not in a))
+print("  (E7) premise: answers judged=%d" % e7_judged)
+if e7_judged < 5: no("(E7) premise: fewer than 5 answers judged")
 
 # premise counts
 print("  premise: compared=%(compared)d ON!=OFF=%(differ)d stop pages=%(stop)d vetoed=%(vetoed)d" % seen)

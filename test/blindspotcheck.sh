@@ -43,6 +43,12 @@
 #       hole shaped exactly like the one #66 came through, and the MCP postures were that hole until
 #       2026-09-11.
 #
+#   (H) audit 1227 F1/F2 — a SOLE caller in a skipped file (one over the 4 MB crawl ceiling, one with an extension no grammar
+#       reads): --safe-delete reads risk="possible-callers" (never none-found) with unindexed_sites="1", --impact carries
+#       unindexed_sites="1", and in both legend dialects a clause DEFINES unindexed_sites= wherever it rides; the control (a true
+#       zero, no text elsewhere) keeps risk="none-found" and carries neither. Red on the 972c96830 binary (none-found). No MCP
+#       twin: safe-delete is CLI-only, and the MCP callers twin is answergradecheck (A12). Premise: answers judged, FAIL on zero.
+#
 # WHAT (F)/(G) DO NOT COVER, said here rather than discovered later. They read XML COMMENTS, so they judge
 # the XML dialects only. --situ's blast-radius report is prose, not XML, and carries the same fact through
 # graphlegend.h graphUnindexedTextClause(); the --json dialect carries no legend of any kind by design
@@ -528,6 +534,57 @@ for posture in $MCP_LEGO_POSTURES; do
     esac
 done
 
+
+echo
+echo "=== (H) audit 1227 F1/F2 — a sole caller in a skipped file keeps --safe-delete off none-found ==="
+mkdir -p "$TMP/skip/src"
+printf 'int only_big(int v) { return v + 1; }\nint only_hs(int v) { return v + 2; }\nint lonely_zz(int v) { return v + 3; }\n' >"$TMP/skip/src/core.c"
+{ printf 'int big_caller(int v) { return only_big(v); }\n'; head -c 4300000 /dev/zero | tr '\0' ' '; printf '\n'; } >"$TMP/skip/src/big.c"
+printf 'main = print (only_hs 3)\n' >"$TMP/skip/src/other.hs"
+uDefines(){ python3 -c '
+import re,sys
+d=open(sys.argv[1]).read()
+sys.exit(0 if any(re.search(r"(?<![\w:.-])unindexed_sites\s*=N",c) for c in re.findall(r"<!--(.*?)-->",d,re.S)) else 1)' "$1"; }
+H_JUDGED=0
+for sym in only_big only_hs; do
+    for dialect in full compact; do
+        legend=""; [ "$dialect" = compact ] && legend="--legend=compact"
+        "$BIN" "$TMP/skip" --no-cache --safe-delete=$sym $legend >"$TMP/h_sd.xml" 2>/dev/null
+        R="$( rootEl "$TMP/h_sd.xml" safe-delete )"
+        nonempty "(H) --safe-delete=$sym [$dialect] root" "$R" || continue
+        H_JUDGED=$(( H_JUDGED + 1 ))
+        if [ "$( attr "$R" risk )" = possible-callers ] && [ "$( attr "$R" unindexed_sites )" = 1 ] && uDefines "$TMP/h_sd.xml"; then
+            ok "(H) --safe-delete=$sym [$dialect]: risk=possible-callers unindexed_sites=1, defined in the legend"
+        else
+            no "(H) --safe-delete=$sym [$dialect]: want risk=possible-callers unindexed_sites=1 + its clause: risk=$( attr "$R" risk ) unindexed_sites=$( attr "$R" unindexed_sites )"
+        fi
+        "$BIN" "$TMP/skip" --no-cache --impact=$sym $legend >"$TMP/h_im.xml" 2>/dev/null
+        R="$( rootEl "$TMP/h_im.xml" impact )"
+        nonempty "(H) --impact=$sym [$dialect] root" "$R" || continue
+        H_JUDGED=$(( H_JUDGED + 1 ))
+        if [ "$( attr "$R" unindexed_sites )" = 1 ] && uDefines "$TMP/h_im.xml"; then
+            ok "(H) --impact=$sym [$dialect]: unindexed_sites=1, defined in the legend"
+        else
+            no "(H) --impact=$sym [$dialect]: want unindexed_sites=1 + its clause: unindexed_sites=$( attr "$R" unindexed_sites )"
+        fi
+    done
+done
+"$BIN" "$TMP/skip" --no-cache --safe-delete=lonely_zz >"$TMP/h_c.xml" 2>/dev/null
+R="$( rootEl "$TMP/h_c.xml" safe-delete )"
+if nonempty "(H) control --safe-delete=lonely_zz root" "$R"; then
+    H_JUDGED=$(( H_JUDGED + 1 ))
+    if [ "$( attr "$R" risk )" = none-found ] && ! grep -q 'unindexed_sites' "$TMP/h_c.xml"; then
+        ok "(H) control lonely_zz (a true zero): risk=none-found, no unindexed_sites= and no clause"
+    else
+        no "(H) control lonely_zz: want risk=none-found and no unindexed_sites: risk=$( attr "$R" risk )"
+    fi
+fi
+# mutation: the clause reader goes red on a document whose legend does not define the attribute
+printf '<!-- ripwire safe-delete: nothing here -->\n<safe-delete risk="possible-callers" unindexed_sites="1">' >"$TMP/h_m.xml"
+uDefines "$TMP/h_m.xml" && no "(H) mutation: the clause reader claims a definition in a legend that has none" \
+                        || ok "(H) mutation: an undefined unindexed_sites= is detected"
+echo "  (H) premise: answers judged=$H_JUDGED"
+[ "$H_JUDGED" -ge 9 ] || no "(H) premise: fewer than 9 answers judged ($H_JUDGED)"
 echo
 [ "$fail" -eq 0 ] && { echo "blindspotcheck: ALL PASS"; exit 0; }
 echo "blindspotcheck: FAILURES"; exit 1

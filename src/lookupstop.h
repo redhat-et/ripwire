@@ -100,16 +100,17 @@ inline constexpr std::string_view kGrepOwnNext[] = { "--grep=" };
 // EXPLORATORY-STOP: root attributes that say a caller may be MISSING from an impact answer's reach (a window cut is not one: the
 // band is what survives a cut). declined_calls= (sites left unbound), value_refs= (the function used as a value), impls= /
 // declined_iface= (interface contracts), pattern_dispatch= / slot_calls= (dispatch by table or slot), unproven_defs= /
-// defs_listed= (definitions outside the rows), reaches_hedged= (the slot ring beside reaches=), ring_cut=.
+// defs_listed= (definitions outside the rows), reaches_hedged= (the slot ring beside reaches=), ring_cut=, unindexed_sites= (lines in
+// files the graph did not index name SYM: a caller there is in no edge; audit 1227 F2).
 inline constexpr std::string_view kImpactVetoAttrs[] = {
     "declined_calls", "value_refs", "impls", "declined_iface", "pattern_dispatch", "slot_calls", "unproven_defs", "defs_listed",
-    "reaches_hedged", "ring_cut", "selector",
+    "reaches_hedged", "ring_cut", "selector", "unindexed_sites",
 };
 // VALUE-REF-STOP: the vetoes of the cut page (impactValueCutClause) — every other gap still keeps the page plain; value_refs= (of= is
 // used as a value) is the cut itself, named.
 inline constexpr std::string_view kImpactCutVetoAttrs[] = {
     "declined_calls", "impls", "declined_iface", "pattern_dispatch", "slot_calls", "unproven_defs", "defs_listed",
-    "reaches_hedged", "ring_cut", "selector",
+    "reaches_hedged", "ring_cut", "selector", "unindexed_sites",
 };
 
 [[nodiscard]] inline bool vetoedBy( std::string_view open, std::span<const std::string_view> vetoes )

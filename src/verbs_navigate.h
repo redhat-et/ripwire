@@ -1678,6 +1678,7 @@ struct SafeDeleteLegendFlags
     std::size_t radiusTests   = 0;       // IMPACT-TEST-TIER: radius_tests= on the root (graph.h radiusTiers)
     bool        testsIgnored  = false;   // IMPACT-TEST-TIER: tests_ignored= on the root (ignore-tests dropped them before the walk)
     bool        emptyRadius   = false;   // impact_reaches=0: no transitive radius, so risk= reads no coverage (CR676-USES-EXIST-EMPTY)
+    std::size_t unindexedSites = 0;      // audit 1227 F1: unindexed_sites= on the root (answergrade.h unindexedSites), 0 when absent
 };
 
 // count-floor (countfloor.h) + CALLSITE-AT: the safe-delete legend's clauses for callers_floor=, uses_floor=, next= and
@@ -1773,6 +1774,11 @@ inline const char* safeDeleteRisk( bool anyEvidence, bool usesFloor, bool declin
     }
     return contract ? "contract" : "none-found";
 }
+// audit 1227 F1: possible-callers read with no declined call, only unindexed_sites= (a sole caller in an oversize or unsupported-extension
+// file read none-found). TEXT_PENDING (owner wording).
+inline constexpr const char* kPossibleCallersUnindexedSentence =
+    "possible-callers: zero proven callers and zero uses, but unindexed_sites=N lines in files the graph did not index name it; a call "
+    "there could have meant this definition; not a safety reading. ";
 // CR676-USES-EXIST-EMPTY: uses-exist over an EMPTY radius (impact_reaches=0, e.g. a value use and no caller) reads no coverage at
 // all, so the table's sentence (part of the radius is test-covered) would claim what radius_tested=0 does not show.
 inline constexpr const char* kUsesExistEmptyRadiusSentence =
@@ -1784,9 +1790,14 @@ inline const char* safeDeleteRiskSentence( std::string_view risk ) noexcept
     ASSUME( it != end, "safeDeleteRiskSentence: runSafeDelete assigns only the eight values listed" );
     return it != end ? it->sentence : "";
 }
-// The sentence for the risk= value in force, read against the radius it describes: the table's, except uses-exist over an empty one.
-inline const char* safeDeleteRiskReading( std::string_view risk, bool emptyRadius ) noexcept
+// The sentence for the risk= value in force, read against the radius it describes: the table's, except uses-exist over an empty one,
+// and possible-callers that no declined call backs (only unindexed_sites=, audit 1227 F1).
+inline const char* safeDeleteRiskReading( std::string_view risk, bool emptyRadius, bool unindexedOnly ) noexcept
 {
+    if( unindexedOnly && risk == "possible-callers" )
+    {
+        return kPossibleCallersUnindexedSentence;
+    }
     return emptyRadius && risk == "uses-exist" ? kUsesExistEmptyRadiusSentence : safeDeleteRiskSentence( risk );
 }
 
@@ -1805,6 +1816,7 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
     std::string declinedClause = rw::declinedCallsLegendForRows( declinedCalls > 0, flags.gateDeclined, flags.stdDeclined, flags.declinedSites.any )
                                + rw::declinedSitesLegend( flags.declinedSites );
     declinedClause += rw::valueRefsSafeDeleteLegend( flags.valueRefs > 0 );   // exactly when the root carries value_refs=
+    declinedClause += rw::unindexedSitesLegend( flags.unindexedSites > 0 );   // audit 1227 F1: exactly when the root carries unindexed_sites=
     declinedClause += rw::patternDispatchLegend( flags.patternDispatch, true, flags.patternWideRows );     // IX-3: exactly when the root carries pattern_dispatch=/pattern_too_wide=
     declinedClause += rw::slotJoinLegend( flags.slotJoin, true, flags.slotCands );   // IX-1: exactly when a <vr> row carries via=
     declinedClause += rw::valueRefsDepthLegend( flags.valueRefDepthCut );      // exactly when it carries the depth disclosure
@@ -1841,7 +1853,7 @@ inline void emitSafeDeleteLegend( std::size_t defCount, std::size_t unprovenDefs
                     : "",
                 // One risk= value, the one in force. A verdict a reader has to look up in a glossary of three is a
                 // marker string legible only to whoever wrote it.
-                  safeDeleteRiskReading( risk, flags.emptyRadius ),
+                  safeDeleteRiskReading( risk, flags.emptyRadius, declinedCalls == 0 && flags.unindexedSites > 0 ),
                 // H1: what risk= did not read, straight after the sentence for the value it qualifies.
                 ( rw::unprovenDefsVerbLegend( rw::UnprovenDefsVerb::SafeDelete, unprovenDefs > 0 ) + declinedClause ).c_str(),
                 rw::modScopeLegend( hasModScope ),   // #60: exactly when a <c n="<file-scope>"> row is on this page
@@ -2035,8 +2047,11 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     // lane declined-sites: declined calls whose candidate lists hold a definition (as --callers counts and lists them) — the
     // <dc> rows, file-first, cut at the callers verb's own cap (one constant, gates review Q6).
     const auto [ sdDeclinedCalls, sdDeclinedSites ] = rw::declinedCallsAndSites( ing, g, defs, /*wantCallers=*/true );
+    // audit 1227 F1: a zero-caller answer reads the files the graph did not index (the callers grade's why=unindexed scan): a sole
+    // caller in an oversize or unsupported-extension file is a possible caller, never none-found. Read only beside callers=0.
+    const std::size_t sdUnindexed = callerIds.empty() ? rw::answergrade::unindexedSites( ing, ing.symbols[ defs[0] ].name ).n : 0;
     // TIER-FOLLOWUP: untested-radius reads the PRODUCTION rows (radiusTiers): a radius of test definitions alone is tests-only
-    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0, !sdPatterns.empty() || !sdWide.empty(),
+    const char* risk        = safeDeleteRisk( anyEvidence, usesFloor, sdDeclinedCalls > 0 || sdUnindexed > 0, !sdPatterns.empty() || !sdWide.empty(),
                                               radius.untested > 0 && radiusTested == 0, !reach.empty() && radius.tests == reach.size(),
                                               sdContract.contracts > 0 );
     const bool  sdWideRows  = std::string_view( risk ) == "hedged" && !sdWide.empty();   // the <pdw> rows: exactly when they back risk=hedged
@@ -2095,7 +2110,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                                                  .linkRows = sdHasLink, .anchorRows = sdHasMiss,
                                                  .declinedSites = rw::declinedSitesLegendFlags( sdDc, /*callersForm=*/true, sdDcCut ),
                                                  .contract = sdContract.contracts > 0, .radiusTests = radius.tests, .testsIgnored = cfg.ignoreTests,
-                                                 .emptyRadius = reach.empty() } );
+                                                 .emptyRadius = reach.empty(), .unindexedSites = sdUnindexed } );
 
     if( sdDeclinedLiteralCalls > 0 )
     {
@@ -2125,7 +2140,8 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
                 rw::radiusTestTierFields( radius.tests, cfg.ignoreTests, /*json=*/false ),   // IMPACT-TEST-TIER: absent when inert
                 deadCodeCandidate ? 1 : 0, risk,
                 ( rw::unprovenDefsAttrXml( sdUnprovenDefs ) + rw::implsAttrXml( sdContract.contracts, sdContract.impls ) ).c_str(),   // H1, BODILESS-SEED: beside the verdict they qualify; absent at zero
-                ( rw::declinedCallsAttrXml( sdDeclinedCalls ) + rw::declinedSiteCutAttrXml( sdDcCut ) + rw::declinedLiteralCallsAttrXml( sdDeclinedLiteralCalls ) ).c_str(), // beside risk= too: declined calls that may reach it (+ the <dc> cut); absent at zero
+                ( rw::declinedCallsAttrXml( sdDeclinedCalls ) + rw::declinedSiteCutAttrXml( sdDcCut ) + rw::declinedLiteralCallsAttrXml( sdDeclinedLiteralCalls )
+                  + rw::unindexedSitesAttrXml( sdUnindexed ) ).c_str(), // beside risk= too: declined calls that may reach it (+ the <dc> cut), lines in unindexed files (audit 1227 F1); absent at zero
                 ( rw::valueRefsCountAttrXml( sdValueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( ing, sdValueRefs.depthCut, sdVr )
                   + rw::patternDispatchAttrXml( sdPatterns.size(), sdWide.size() ) ), // value uses + IX-3 template lookups: never in callers=/impact_reaches=; absent at zero
                 pageDisclosure( cab, sizeof( cab ), cw.end - cw.begin, callerIds.size(), cw.end, cfg.pageLimit, cfg.pageOffset, true ),
@@ -3769,6 +3785,7 @@ struct ImpactView
     rw::ValueRefCut                valueCut {};         // VALUE-REF-STOP (valuerefs.h): of= or a reached function used as a value
     std::string_view               valueCutName;        // ... its first, as the rows spell it (cut_at_value_ref=)
     std::string_view               scopeFlags    = {};  // crawlScopeFlags( cfg ): what rows_next= replays so it indexes the same files
+    std::size_t                    unindexedSites = 0;  // audit 1227 F2 (answergrade.h unindexedSites): unindexed_sites=, XML only; vetoes the stop page
 };
 
 
@@ -3980,7 +3997,7 @@ int emitImpactXml( const ImpactView& v )
                  ( rw::radiusTestTierFields( v.radius.tests, v.testsIgnored, /*json=*/false ) + rw::declinedCallsAttrXml( v.declinedCalls ) + rw::declinedSiteCutAttrXml( v.dc.cut ) + rw::declinedIfaceAttrXml( v.declinedIface ) ).c_str(),   // tier-3 declines into the radius (+ the <dc> cut)
                  ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
                    + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() )
-                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero; VALUE-REF-STOP
+                   + rw::valueRefCutField( v.valueCut, v.valueCutName, /*json=*/false ) + rw::unindexedSitesAttrXml( v.unindexedSites ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero; VALUE-REF-STOP; audit 1227 F2
                  std::string( v.rootAttr ).c_str(),
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
@@ -4023,6 +4040,7 @@ struct ImpactRootReadings
     std::size_t radiusTests = 0;       // IMPACT-TEST-TIER: radius_tests= on the root (graph.h radiusTiers)
     bool        anyAsserted = false;   // lane asserted-signal: a shown row carries asserted="1" (callhierarchy.h anyAssertedRowIn)
     rw::ValueRefCut valueCut {};       // VALUE-REF-STOP: cut_at_value_ref= on the root (valuerefs.h valueRefCutBack)
+    std::size_t unindexedSites = 0;    // audit 1227 F2: unindexed_sites= on the root (answergrade.h unindexedSites)
 };
 
 inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing, const rw::Graph& g, const std::vector<rw::NodeId>& reach,
@@ -4073,7 +4091,8 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                    + rw::patternDispatchLegend( !imValueRefs.patternSites.empty() || !imValueRefs.patternWideSites.empty(), true )   // IX-3: exactly when pattern_dispatch=/pattern_too_wide= rides
                    + std::string( rw::slotJoinLegend( imValueRefs.slotCallers, true, imValueRefs.slotCands ) )   // IX-1: exactly when a <vr> row carries via=slot|slot-name
                    + std::string( rw::impactRingLegend( imRing, !cfg.columnar ) )   // HOP1: exactly when reaches_hedged= / <ring> ride
-                   + rw::valueRefCutLegend( imRoot.valueCut, rw::exploratorystop::kValueCutImpactReading ) ).c_str(),   // VALUE-REF-STOP
+                   + rw::valueRefCutLegend( imRoot.valueCut, rw::exploratorystop::kValueCutImpactReading )   // VALUE-REF-STOP
+                   + rw::unindexedSitesLegend( imRoot.unindexedSites > 0 ) ).c_str(),   // audit 1227 F2: exactly when unindexed_sites= rides
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
 }
 
@@ -4325,11 +4344,14 @@ std::optional<int> runImpact( const MainDispatch& d )
         // IMPACT-POINTER-TAIL (impactptrswitch.h): the rows of the window printed as full <s> rows; past them, one <t> row per file
         const rw::PageWindow imRows{ imPage.begin, rw::impactptr::fullRowsEnd( imPage.begin, imPage.end, show.size(), cfg.pageLimit,
                                                                                cfg.pageOffset, !cfg.json && !cfg.columnar ) };
+        // audit 1227 F2: the lines in unindexed files that name SYM (the callers grade's why=unindexed scan), on the XML answer only (JSON
+        // and columnar stay as they were): a caller there is missing from the reach, so the stop page is vetoed (lookupstop.h).
+        const std::size_t imUnindexed = !cfg.json && !cfg.columnar ? rw::answergrade::unindexedSites( ing, ing.symbols[ seeds.front() ].name ).n : 0;
         emitImpactLegend( cfg, ing, g, reach, show, imPage, imRows, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
                           imDeclinedCalls, imDeclinedIface, imFiles, imAttr, imListing, imValueRefs, prD, imDc, imRing,
                           ImpactRootReadings{ .contract = imContract.contracts > 0, .radiusTests = imRadius.tests,
                                               .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imRows.begin, imRows.end ),
-                                              .valueCut = imValueCut } );
+                                              .valueCut = imValueCut, .unindexedSites = imUnindexed } );
         // P2.1 + §P8 G1: the rank-ordered listing's 40 is a DEFAULT now, not a ceiling — see the §P10.3 note
         // above runImpact; pageDisclosure emits the ` shown= capped=` bytes this verb used to hand-roll
         // (src/pageview.h, THE TRUNCATION VOCABULARY, rules 1-3). LB-G: the same NAMED constant
@@ -4343,7 +4365,7 @@ std::optional<int> runImpact( const MainDispatch& d )
                                imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls,
                                imRows.end,     // IMPACT-POINTER-TAIL: the full rows' end, computed once above
                                imValueCut, imValueCutName,   // VALUE-REF-STOP
-                               imScopeFlags };
+                               imScopeFlags, imUnindexed };
 
         if( cfg.columnar ) { return emitImpactColumnar( view ); }
         if( cfg.json     ) { return emitImpactJson( view ); }
