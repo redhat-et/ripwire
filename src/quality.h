@@ -5378,12 +5378,20 @@ inline std::size_t cacheMaxBlobCount()
 // as covered by its re-check-before-rename; the lock is the fast path, never the correctness floor.
 constexpr double kMaxEditLockAgeDays = 1.0;
 
+// Is `path`'s mtime at least `days` old? An unreadable mtime is not old. The age rule of the lock and tree sweeps.
+inline bool olderThanDays( const std::filesystem::path& path, double days )
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto      mt = fs::last_write_time( path, ec );
+    return !ec && std::chrono::duration<double>( fs::file_time_type::clock::now() - mt ).count() / 86400.0 >= days;
+}
+
 inline std::vector<std::string> staleEditLockPaths( const std::string& dir )
 {
     namespace fs = std::filesystem;
     std::vector<std::string> stale;
     std::error_code          ec;
-    const auto               now = fs::file_time_type::clock::now();
     fs::recursive_directory_iterator it( fs::path( dir ) / "locks", fs::directory_options::skip_permission_denied, ec ), end;
     for( ; !ec && it != end; it.increment( ec ) )
     {
@@ -5393,8 +5401,7 @@ inline std::vector<std::string> staleEditLockPaths( const std::string& dir )
         {
             continue;
         }
-        const auto mt = fs::last_write_time( it->path(), sec );
-        if( !sec && std::chrono::duration<double>( now - mt ).count() / 86400.0 >= kMaxEditLockAgeDays )
+        if( olderThanDays( it->path(), kMaxEditLockAgeDays ) )
         {
             stale.push_back( it->path().string() );
         }
@@ -5445,6 +5452,13 @@ inline std::string tmpTreeOwnerPath( const std::string& tree )
     return tree + ".owner";
 }
 
+// The archive materializeCommitSubset stages beside its tree. It removes it after each extraction, so one that
+// outlives its run was left by a killed run, and goes with the tree.
+inline std::string tmpTreeArchivePath( const std::string& tree )
+{
+    return tree + ".tar";
+}
+
 // The one way a materializer gets its temp root: record the owner, then replace whatever is at `tree` (a
 // leftover of a crashed run) with an empty directory. The record goes first, so a tree never exists beside
 // an earlier owner's record. A record that cannot be written leaves the tree unowned, and unowned is kept.
@@ -5463,10 +5477,12 @@ inline bool makeFreshTmpTree( const std::string& tree )
     return fs::create_directories( fs::path( tree ), ec ) || !ec;
 }
 
-// Remove a tree this run made, then its record. A tree that would not go keeps its record, so a later
-// sweep can still tell whose it was.
+// Remove a tree with its staged archive, then its record. The archive goes first, so a removal stopped partway
+// still has the tree a later sweep looks for. A tree that would not go keeps its record, so that sweep can
+// still tell whose it was.
 inline void removeTmpTree( const std::string& tree )
 {
+    os::unlink( tmpTreeArchivePath( tree ).c_str() );
     std::error_code ec;
     std::filesystem::remove_all( std::filesystem::path( tree ), ec );
     if( !ec )
@@ -5484,18 +5500,10 @@ inline bool tmpTreeOwnerGone( const std::string& tree, long pid )
     return os::process_gone( scope, pid );
 }
 
-// A directory whose mtime is at least kMaxTmpTreeAgeDays old; an unreadable mtime is not old.
-inline bool tmpTreeAgedOut( const std::filesystem::path& tree )
-{
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const auto      mt = fs::last_write_time( tree, ec );
-    return !ec && std::chrono::duration<double>( fs::file_time_type::clock::now() - mt ).count() / 86400.0 >= kMaxTmpTreeAgeDays;
-}
-
-// ripwire-<tag>-<pid> and nothing else: tag is [a-z0-9-]+ starting with a letter (every materialize tag
-// is), pid is the final all-digit field exactly as std::to_string( os::getpid() ) spells it — no sign, no
-// leading zero, no overflow past int. Anything else in the cache dir is not ours to delete.
+// ripwire-<tag>-<pid> and nothing else: tag is [a-z0-9-]+ that starts with a letter and does not end in '-'
+// (every materialize tag does), pid is the final field exactly as std::to_string( os::getpid() ) spells it.
+// The round trip refuses a sign, a leading zero, a suffix and a value past int. Anything else in the cache
+// dir is not ours to delete.
 inline bool tmpTreePidOf( const std::string& name, long& pidOut )
 {
     constexpr std::string_view prefix = "ripwire-";
@@ -5520,18 +5528,11 @@ inline bool tmpTreePidOf( const std::string& name, long& pidOut )
             return false;
         }
     }
-    if( name[dash + 1] == '0' )
+    int pid = 0;
+    (void)std::from_chars( name.data() + dash + 1, name.data() + name.size(), pid );   // a failed parse leaves 0
+    if( pid <= 0 || name.compare( dash + 1, std::string::npos, std::to_string( pid ) ) != 0 )
     {
-        return false;   // pid 0 and leading zeros are never a getpid() spelling
-    }
-    long pid = 0;
-    for( std::size_t i = dash + 1; i < name.size(); ++i )
-    {
-        if( name[i] < '0' || name[i] > '9' || pid > ( 2147483647L - ( name[i] - '0' ) ) / 10 )
-        {
-            return false;
-        }
-        pid = pid * 10 + ( name[i] - '0' );
+        return false;
     }
     pidOut = pid;
     return true;
@@ -5557,7 +5558,7 @@ inline void sweepStaleTmpTrees( const std::string& dir )
         const std::string tree = it->path().string();
         // The age is read again after the owner check: a run that reused the pid and re-made the tree in between
         // left a fresh directory. It narrows the race described above; it does not close it.
-        if( tmpTreeAgedOut( it->path() ) && tmpTreeOwnerGone( tree, pid ) && tmpTreeAgedOut( it->path() ) )
+        if( olderThanDays( it->path(), kMaxTmpTreeAgeDays ) && tmpTreeOwnerGone( tree, pid ) && olderThanDays( it->path(), kMaxTmpTreeAgeDays ) )
         {
             removeTmpTree( tree );   // best-effort; a racing sweeper's already-gone tree is benign
         }
@@ -7707,7 +7708,7 @@ inline std::string materializeCommitSubset( const std::string& root, const std::
         return {};
     }
     guard.p = tmpRoot;
-    const std::string archiveFile = tmpRoot + ".tar";
+    const std::string archiveFile = tmpTreeArchivePath( tmpRoot );
     constexpr std::size_t kChunkBytes = 64 * 1024;   // well under every ARG_MAX this builds on
     for( std::size_t at = 0; at < paths.size(); )
     {

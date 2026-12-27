@@ -56,7 +56,9 @@
 #       a run that ends normally leaves neither (v12). Seeded: dead owner reclaimed (v1); a fresh tree (v2),
 #       a live pid (v3), a symlink (v4), forged names (v5), a regular file (v6) and a 23 h tree (v7) survive,
 #       25 h goes (v7); no record (v8), another scope's or an empty record (v9) and a pid not ours to signal
-#       (v11, needs a non-root uid) survive; pid 2147483647 is a pid and 2147483648 is not (v10).
+#       (v11, needs a non-root uid) survive; pid 2147483647 is a pid and 2147483648 is not (v10). A run
+#       SIGKILLed while it stages a changed-files tree also leaves <tree>.tar (v13a), reclaimed with the tree
+#       (v13b); a kept tree keeps its archive (v13c). The lock sweep's age bound is the same day (c4).
 #   (t) CACHE-KEY: least-recently-USED, per root. (t1) a run the snapshot serves refreshes the snapshot's mtime, not
 #       the blob's (the blob's is the stat gate's racy-rule reference); (t2) the sweep dates a root's parse blob by its
 #       group's newest member, so a root served today outlives a root merely written more recently.
@@ -232,6 +234,9 @@ touch -t 202001010000 "$OLDLOCK"
 printf 'ancient-advisory-lock-HELD' > "$HELDLOCK"
 touch -t 202001010000 "$HELDLOCK"
 printf 'fresh-advisory-lock' > "$FRESHLOCK"
+LOCK23="$LOCKDIR/ripwire-edit-0000000000002300.lock"; LOCK25="$LOCKDIR/ripwire-edit-0000000000002500.lock"
+printf 'unheld-23h' > "$LOCK23"; printf 'unheld-25h' > "$LOCK25"
+python3 -c 'import os,sys,time; [os.utime(p,(time.time()-h*3600,)*2) for p,h in ((sys.argv[1],23),(sys.argv[2],25))]' "$LOCK23" "$LOCK25"
 python3 - "$HELDLOCK" <<'PYHOLD' &
 import fcntl, sys, time
 f = open( sys.argv[1], "r+" )
@@ -259,6 +264,8 @@ kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
                        || no "(c2) a HELD lock was removed — the sweep unlinked a live advisory lock"
 [ -e "$FRESHLOCK" ]   && ok "(c3) a fresh lock survives the sweep (age bound)" \
                        || no "(c3) a fresh lock was removed — the age bound is not binding"
+if [ -e "$LOCK23" ] && [ ! -e "$LOCK25" ]; then ok "(c4) the lock age bound is a day: 25 h reclaimed, 23 h kept"
+else no "(c4) lock age-bound wrong: 25 h lock $( [ -e "$LOCK25" ] && echo kept || echo gone ), 23 h lock $( [ -e "$LOCK23" ] && echo kept || echo gone )"; fi
 # (d) .bin behavior unchanged: already covered above by the pre-existing OLD/FILLER/FRESH .bin arms (both
 # flat and sharded layouts), which this section's separate TMPDIR/CACHEDIR does not touch or interact with.
 
@@ -932,7 +939,8 @@ printf 'int one( int a )\n{\n    return a + 1;\n}\n' > "$GV/a.cpp"
 printf 'int two( int a )\n{\n    return a + 2;\n}\n' >> "$GV/a.cpp"
 
 # A `tar` in front of the real one: after the extraction it copies the owner record it finds beside the
-# tree, notes the tree's path, and with KILLIT=1 SIGKILLs the ripwire that owns it (the pid in the name).
+# tree, notes the tree's path, and with KILLIT=1 SIGKILLs the ripwire that owns it (the pid in the name);
+# KILLON=<text> limits the kill to a tree whose name holds that text.
 REALTAR="$( command -v tar )"; mkdir -p "$TMPV/shim"
 cat > "$TMPV/shim/tar" <<SHIM
 #!/usr/bin/env bash
@@ -943,7 +951,9 @@ case "\$tree" in
     */cachebase/ripwire/ripwire-*)
         printf '%s' "\$tree" > "$TMPV/tree.path"
         [ -f "\$tree.owner" ] && cp "\$tree.owner" "$TMPV/owner.copy"
-        [ "\${KILLIT:-0}" = 1 ] && kill -9 "\${tree##*-}" ;;
+        if [ "\${KILLIT:-0}" = 1 ]; then
+            case "\${tree##*/}" in *"\${KILLON:-}"*) kill -9 "\${tree##*-}" ;; esac
+        fi ;;
 esac
 exit \$rc
 SHIM
@@ -976,6 +986,22 @@ else
     no "(v12) normal run: tree='${NTREE:-none}' left=$( ls -d "$CDV2"/ripwire-* 2>/dev/null | grep -c -v '\.bin$' ) record-seen=$( [ -s "$TMPV/owner.copy" ] && echo yes || echo no )"
 fi
 
+# (v13) the changed-files form (RIPWIRE_TEST_MEMGUARD=project:1 sends a range there, qddegradecheck.sh) stages
+# <tree>.tar beside the tree while it extracts; a kill then leaves all three.
+( cd "$GV" && git -c user.email=g@g -c user.name=g -c commit.gpgsign=false commit -qam two ) >/dev/null 2>&1
+rm -f "$TMPV/tree.path"
+RIPWIRE_TEST_MEMGUARD=project:1 KILLIT=1 KILLON=-changed- vrun "$GV" --quality-delta=HEAD~1..HEAD --no-cache; src=$?
+STREE="$( cat "$TMPV/tree.path" 2>/dev/null )"
+if [ "$src" -eq 137 ] && [ -d "$STREE" ] && [ -s "$STREE.owner" ] && [ -s "$STREE.tar" ]; then
+    ok "(v13a) a run SIGKILLed while it stages a changed-files tree leaves the tree, its record and its archive"
+    touch -t 202001010000 "$STREE"
+    vsweep
+    [ ! -e "$STREE" ] && [ ! -e "$STREE.tar" ] && [ ! -e "$STREE.owner" ] && ok "(v13b) the next sweep reclaims the tree, its archive and its record" \
+                       || no "(v13b) left behind:$( for f in "$STREE" "$STREE.tar" "$STREE.owner"; do [ -e "$f" ] && printf ' %s' "${f##*/}"; done )"
+else
+    no "(v13a) no killed run with tree + record + archive (rc=$src tree='${STREE:-none}')"
+fi
+
 # Seeded arms use the scope string the binary itself wrote above (no second spelling of its format here).
 [ -n "$SCOPE" ] || SCOPE="no-scope-captured"
 # a certainly-dead pid: a child we spawn, kill and reap (retry if the pid is somehow already reused).
@@ -998,9 +1024,14 @@ mkdir -p "$TMPV/outside"; printf 'not yours' > "$TMPV/outside/keep.cpp"; touch -
 ln -s "$TMPV/outside" "$CDV2/ripwire-qhead-$DEAD3"                  # (v4) ancient symlink: link and target kept
 python3 -c 'import os,sys,time; os.utime(sys.argv[1],(time.time()-90000,)*2,follow_symlinks=False)' "$CDV2/ripwire-qhead-$DEAD3"
 printf '%s' "$SCOPE" > "$CDV2/ripwire-qhead-$DEAD3.owner"
-for forged in "ripwire-qhead-abc" "ripwire-qhead-0" "ripwire-qhead-0123" "ripwire-qhead-99999999999" \
-              "ripwire-QHEAD-$DEAD4" "ripwire--$DEAD4" "ripwire-qhead-" "ripwire-qhead-$DEAD4.tmp"; do
-    seedtree "$CDV2/$forged"                                        # (v5) forged names: all kept
+# (v5) forged names, all kept. The ones built on $DEAD4 would be reclaimed if their guard were dropped: a tag that
+# starts with a digit, ends in '-' (which is also the only way to spell a negative pid) or holds a capital after
+# its first letter; a signed or zero-padded pid.
+FORGED=( "ripwire-qhead-abc" "ripwire-qhead-0" "ripwire-qhead-0123" "ripwire-qhead-99999999999"
+         "ripwire-QHEAD-$DEAD4" "ripwire--$DEAD4" "ripwire-qhead-" "ripwire-qhead-$DEAD4.tmp"
+         "ripwire-0qhead-$DEAD4" "ripwire-qhead--$DEAD4" "ripwire-qHead-$DEAD4" "ripwire-qhead-+$DEAD4" "ripwire-qhead-0$DEAD4" )
+for forged in "${FORGED[@]}"; do
+    seedtree "$CDV2/$forged"
 done
 printf 'a file, not a tree' > "$CDV2/ripwire-dmm-$DEAD5"; touch -t 202001010000 "$CDV2/ripwire-dmm-$DEAD5"  # (v6) regular file: kept
 printf '%s' "$SCOPE" > "$CDV2/ripwire-dmm-$DEAD5.owner"
@@ -1016,6 +1047,7 @@ baretree "$CDV2/ripwire-qms-$DEAD7"; : > "$CDV2/ripwire-qms-$DEAD7.owner"       
 seedtree "$CDV2/ripwire-qref-2147483647"                            # (v10) INT_MAX is a pid, and nothing holds it
 seedtree "$CDV2/ripwire-qhead-2147483648"                           # (v10) one past it is not a pid
 seedtree "$CDV2/ripwire-qdpair-base-1"                              # (v11) pid 1: not ours to signal
+printf 'staged' > "$CDV2/ripwire-qref-$LIVE.tar"; printf 'staged' > "$CDV2/ripwire-qhead-$DEAD7.tar"   # (v13c) live pid; no record
 
 vsweep
 rcv=$?
@@ -1029,13 +1061,12 @@ else no "(v1) ancient dead-owner tree or its record survived — sweepStaleTmpTr
                        || no "(v3) a live peer's tree was removed — the pid probe is not binding"
 if [ -L "$CDV2/ripwire-qhead-$DEAD3" ] && [ -e "$TMPV/outside/keep.cpp" ]; then ok "(v4) an ancient symlink with a tree name is left alone, target untouched"
 else no "(v4) the symlink or its target was touched — the sweep followed a link out of the cache dir"; fi
-v5kept=1
-for forged in "ripwire-qhead-abc" "ripwire-qhead-0" "ripwire-qhead-0123" "ripwire-qhead-99999999999" \
-              "ripwire-QHEAD-$DEAD4" "ripwire--$DEAD4" "ripwire-qhead-" "ripwire-qhead-$DEAD4.tmp"; do
-    [ -e "$CDV2/$forged/sub/f.cpp" ] || v5kept=0
+v5gone=""
+for forged in "${FORGED[@]}"; do
+    [ -e "$CDV2/$forged/sub/f.cpp" ] || v5gone="$v5gone $forged"
 done
-[ "$v5kept" -eq 1 ] && ok "(v5) forged tree names (non-numeric/zero/leading-zero/overflow pid, uppercase or empty tag, suffix) all survive" \
-                       || no "(v5) a forged tree name was removed — the name parser accepts more than ripwire-<tag>-<pid>"
+[ -z "$v5gone" ] && ok "(v5) forged tree names (non-numeric/zero/signed/leading-zero/overflow pid, malformed or empty tag, suffix) all survive" \
+                       || no "(v5) the name parser accepts more than ripwire-<tag>-<pid>; removed:$v5gone"
 [ -e "$CDV2/ripwire-dmm-$DEAD5" ] && ok "(v6) a regular file with a tree name survives (the blob sweep owns files)" \
                        || no "(v6) a regular file with a tree name was removed"
 if [ ! -e "$CDV2/ripwire-qms-$DEAD5" ] && [ -e "$CDV2/ripwire-slicediff-$DEAD6/sub/f.cpp" ]; then ok "(v7) the age bound is a day: 25 h reclaimed, 23 h kept"
@@ -1046,6 +1077,8 @@ if [ -e "$CDV2/ripwire-qref-$DEAD7/sub/f.cpp" ] && [ -e "$CDV2/ripwire-qms-$DEAD
 else no "(v9) a tree owned outside this scope was removed: foreign $( [ -e "$CDV2/ripwire-qref-$DEAD7" ] && echo kept || echo gone ), empty $( [ -e "$CDV2/ripwire-qms-$DEAD7" ] && echo kept || echo gone )"; fi
 if [ ! -e "$CDV2/ripwire-qref-2147483647" ] && [ -e "$CDV2/ripwire-qhead-2147483648/sub/f.cpp" ]; then ok "(v10) pid bound is INT_MAX: 2147483647 reclaimed, 2147483648 refused"
 else no "(v10) pid bound wrong: 2147483647 $( [ -e "$CDV2/ripwire-qref-2147483647" ] && echo kept || echo gone ), 2147483648 $( [ -e "$CDV2/ripwire-qhead-2147483648" ] && echo kept || echo gone )"; fi
+if [ -e "$CDV2/ripwire-qref-$LIVE.tar" ] && [ -e "$CDV2/ripwire-qhead-$DEAD7.tar" ]; then ok "(v13c) the archive beside a kept tree (live pid, no record) is kept"
+else no "(v13c) the archive beside a kept tree was removed"; fi
 if [ "$( id -u )" -eq 0 ]; then
     echo "  SKIP  (v11) running as root: kill( 1, 0 ) succeeds, so the not-ours-to-signal (EPERM) answer cannot be produced"
 else
