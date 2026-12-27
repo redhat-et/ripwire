@@ -125,6 +125,10 @@ if [ "$seen" != 3 ]; then
     no "python comment run: premise (pyflood_target found in $seen of 3 timed maps, need 3 — a fixture was not parsed)"
 elif [ "$p_small" = FAIL ] || [ "$p_big" = FAIL ] || [ "$p_mod" = FAIL ]; then
     no "python comment run: a timed map failed outright"
+elif awk -v b="$p_big" 'BEGIN { exit !( b < 1.0 ) }'; then
+    # short-circuit as in arm 2: a 16 000-line run costing < 1.0 s of user CPU is already fine, and a slow runner
+    # cannot turn a ~0 small run into a false ratio (the pre-patch binary costs ~17 s here, far above it)
+    ok "python comment run (16000 comments in a function body ${p_big}s user CPU < 1.0s — quadratic run absent; isolation moot)"
 else
     v="$( ratioverdict "$p_small" "$p_big" 8.0 0.02 )"
     case "$v" in
