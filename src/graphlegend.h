@@ -691,9 +691,9 @@ inline constexpr const char* testedLensLegend( bool isColumnar ) noexcept
 inline std::string callHierarchyLegendOpen( bool wantCallers, bool nextUsesBareName, bool isColumnar, bool nextIsPage = false, bool anyAsserted = false,
                                             bool nextIsGrep = false )
 {
-    const char* const callersNextClause = nextIsGrep ? kCallersNextGrepLegend
-                                        : nextIsPage ? ( nextUsesBareName ? kCallersNextPageBareNameLegend : kCallersNextPageLegend )
-                                                     : ( nextUsesBareName ? kCallersNextBareNameLegend : kCallersNextSelectorLegend );
+    const char* const callersNextClause = nextIsGrep   ? kCallersNextGrepLegend
+                                          : nextIsPage ? ( nextUsesBareName ? kCallersNextPageBareNameLegend : kCallersNextPageLegend )
+                                                       : ( nextUsesBareName ? kCallersNextBareNameLegend : kCallersNextSelectorLegend );
     const std::string testedClause = std::string( testedLensLegend( isColumnar ) ) + assertedLensLegend( isColumnar, anyAsserted );
     // F-02: the blind-spot clause rides with hop_tested=/hop_untested=, which both forms always carry.
     // P3 (L7): next= defined where the reader meets it — callers hand over the SITES (the uses verb on the same
@@ -992,8 +992,8 @@ inline std::string radiusTestTierFields( std::size_t radiusTests, bool testsIgno
 // The impact root's two unindexed-scan fields, one spelling for the XML / columnar roots and the JSON object (and the MCP twin)
 inline std::string unindexedSitesFields( std::size_t sites, bool capped, bool json )
 {
-    return countFieldOrEmpty( "unindexed_sites", sites, json )
-         + ( !capped ? std::string() : json ? std::string( ",\"unindexed_candidates_capped\":1" ) : std::string( " unindexed_candidates_capped=\"1\"" ) );
+    return countFieldOrEmpty( "unindexed_sites", sites, json ) + ( !capped ? std::string() : json ? std::string( ",\"unindexed_candidates_capped\":1" )
+                                                                                                  : std::string( " unindexed_candidates_capped=\"1\"" ) );
 }
 // The same absent-when-empty shape for a TEXT value the caller already escaped for its dialect: ` name="v"` or `,"name":"v"`
 // (grep's pattern_meta= and its MCP twin spell through it).
