@@ -27,6 +27,8 @@
 #   (E7)  audit 1227 F2 (red on the 972c96830 binary): a caller in a file the graph did not index (.hs, and one over the 4 MB crawl
 #         ceiling) vetoes the coverage page: --impact carries unindexed_sites= and no stop=, and the answer is the OFF answer byte for
 #         byte (the plain page, no new wording), in both postures; the control (the same chain, no unindexed text) keeps its stop=.
+#   (E8)  rev-h1 mutant M5 (survived round 0): the VALUE-CUT page is vetoed too: of= used as a value (C reg( val_tgt )) and named in a .hs
+#         file -> cut_at_value_ref= and unindexed_sites=1 ride, no stop=; the control without the .hs keeps the cut stop=
 #   (E9)  rev-h1 fxcap (red on the 656323d33 binary): with the only unindexed caller past the crawl's 500-row cap the scan is a floor:
 #         --impact carries unindexed_candidates_capped="1" and no stop= (the same tree without the cap keeps no such attribute)
 set -u
@@ -291,6 +293,19 @@ e7_judged += 1
     "(E7) control --impact=ctl7 (no unindexed text): stop=%s unindexed_sites absent=%s" % (attr(root_open(a), "stop") is not None, "unindexed_sites" not in a))
 print("  (E7) premise: answers judged=%d" % e7_judged)
 if e7_judged < 5: no("(E7) premise: fewer than 5 answers judged")
+
+# (E8) the value-cut page's veto list (lookupstop.h kImpactCutVetoAttrs) holds unindexed_sites too
+e8f = {"lib.c": "int val_tgt(int x)\n{\n    return x + 1;\n}\n", "a.c": "int val_tgt(int x);\nint use_a(void)\n{\n    return val_tgt(1);\n}\n",
+       "tab.c": "int val_tgt(int x);\nvoid reg(int (*f)(int));\nvoid setup(void)\n{\n    reg(val_tgt);\n}\n"}
+e8c = fixture("cut8ctl", dict(e8f))
+e8f["other.hs"] = "main = print (val_tgt 3)\n"
+e8 = fixture("cut8", e8f)
+_, a, _ = run(e8c, ["--impact=val_tgt"]); ro = root_open(a)
+e8_premise = attr(ro, "cut_at_value_ref") == "val_tgt" and attr(ro, "stop") is not None
+(ok if e8_premise else no)("(E8) premise: the control prints the cut page (cut_at_value_ref=%s stop=%s)" % (attr(ro, "cut_at_value_ref"), attr(ro, "stop") is not None))
+_, a, _ = run(e8, ["--impact=val_tgt"]); ro = root_open(a)
+(ok if attr(ro, "cut_at_value_ref") == "val_tgt" and attr(ro, "unindexed_sites") == "1" and attr(ro, "stop") is None else no)(
+    "(E8) a .hs caller beside the value cut: cut_at_value_ref=%s unindexed_sites=%s stop=%s (want val_tgt / 1 / none)" % (attr(ro, "cut_at_value_ref"), attr(ro, "unindexed_sites"), attr(ro, "stop") is not None))
 
 # (E9) a capped scan vetoes the coverage page
 e9f = {"many/f%03d.hs" % i: "main = print %d\n" % i for i in range(600)}
