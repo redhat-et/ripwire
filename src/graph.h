@@ -5921,23 +5921,7 @@ struct RubyTopSelf
         return !owns( self ) && reach.proves( ing, self, c );
     }
 
-    // Does a self outside any class (owns) reach candidate `c`? In a block another object runs, whatever object that is: only
-    // another file's group def is out.
-    bool reaches( const std::string& self, NodeId c ) const
-    {
-        const Symbol& s = ing.symbols[ c ];
-        if( RubyGroupSelf::isBlockKey( self ) )
-        {
-            return !groups.foreignGroupDef( s, RubyGroupSelf::fileOf( self ) );
-        }
-        const bool known = reach.qualifiedOwner.find( c ) != reach.qualifiedOwner.end() || reach.classNames.find( s.scope ) != reach.classNames.end();
-        const bool open  = everyObjects( s.scope ) || !known;
-        if( RubyGroupSelf::isKey( self ) )
-        {
-            return ( open || groups.handedIn( c ) ) && !groups.outOfReach( s, RubyGroupSelf::fileOf( self ) );
-        }
-        return ( open || ( self == "<view>" && viewMethods.find( c ) != viewMethods.end() ) ) && !isTestSymbol( ing, c );
-    }
+    bool reaches( const std::string& self, NodeId c ) const;   // does a self outside any class (owns) reach candidate `c`?
 
     // The candidates of `ids` self reaches, into `out` (cleared first); true when any was left out. A class's self is
     // RubySelfReach's to read; for "<main>", "<view>" and a group's, a candidate owned by no Ruby class or module the tree
@@ -5955,6 +5939,24 @@ struct RubyTopSelf
         return out.size() < ids.size();
     }
 };
+
+// Does a self outside any class (owns) reach candidate `c`? In a block another object runs, whatever object that is: only
+// another file's group def is out.
+inline bool RubyTopSelf::reaches( const std::string& self, NodeId c ) const
+{
+    const Symbol& s = ing.symbols[ c ];
+    if( RubyGroupSelf::isBlockKey( self ) )
+    {
+        return !groups.foreignGroupDef( s, RubyGroupSelf::fileOf( self ) );
+    }
+    const bool known = reach.qualifiedOwner.find( c ) != reach.qualifiedOwner.end() || reach.classNames.find( s.scope ) != reach.classNames.end();
+    const bool open  = everyObjects( s.scope ) || !known;
+    if( RubyGroupSelf::isKey( self ) )
+    {
+        return ( open || groups.handedIn( c ) ) && !groups.outOfReach( s, RubyGroupSelf::fileOf( self ) );
+    }
+    return ( open || ( self == "<view>" && viewMethods.find( c ) != viewMethods.end() ) ) && !isTestSymbol( ing, c );
+}
 
 // Is `path` a helper file Rails' `helper :all` loads — a `*_helper.rb` under an app/helpers/ directory?
 inline bool rubyIsHelperFile( std::string_view path ) noexcept

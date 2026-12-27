@@ -895,12 +895,11 @@ inline void rubyNoteDescribedModule( TSNode call, std::uint32_t fileId, std::str
                                .importedName = rw::InternedText( helper ? kRubyGroupHelperMark : kRubyGroupDescribedMark ), .typeName = rw::InternedText( rubyConstantText( first, src ) ) } );
 }
 
-// One block's RubyGroupSelf span, marked (a shared group's or a configure block's, a hole, one handed to `to`) or not (a group's).
-inline void rubyNoteGroupSpan( TSNode block, std::string_view mark, std::uint32_t fileId, std::vector<RawBind>& binds, std::string_view to = {} )
+// One block's RubyGroupSelf span, marked (a shared group's or a configure block's, a hole, one handed to a call) or not (a group's).
+inline void rubyNoteGroupSpan( TSNode block, std::string_view mark, std::uint32_t fileId, std::vector<RawBind>& binds )
 {
     binds.push_back( RawBind { .fileId = fileId, .startByte = ts_node_start_byte( block ), .lang = Lang::Ruby, .kind = LocalBindKind::RubyGroupSelf,
-                               .spanStart = ts_node_start_byte( block ), .spanEnd = ts_node_end_byte( block ), .importedName = rw::InternedText( mark ),
-                               .typeName = rw::InternedText( to ) } );
+                               .spanStart = ts_node_start_byte( block ), .spanEnd = ts_node_end_byte( block ), .importedName = rw::InternedText( mark ) } );
 }
 
 // A group or configure call `n`: the modules its block's statements mix in, and — when no group encloses it — its span (a
@@ -928,7 +927,8 @@ inline bool rubyNoteBlockTarget( TSNode n, TSNode block, std::uint32_t fileId, s
     const RubyBlockTarget to = ts_node_is_null( block ) ? RubyBlockTarget {} : rubyBlockTarget( n, src );
     if( !to.mark.empty() )
     {
-        rubyNoteGroupSpan( block, to.mark, fileId, binds, to.name );
+        rubyNoteGroupSpan( block, to.mark, fileId, binds );
+        binds.back().typeName = rw::InternedText( to.name );
     }
     return to.mark == kRubyGroupHoleMark;
 }

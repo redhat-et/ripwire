@@ -106,7 +106,7 @@ struct RubyGroupSelf
     // Building, in this order: one span record and one mixin name at a time; the defs the mixins hand over; then,
     // with every hole known, the outermost ones and the per-file keys.
     void noteSpan( const Binding& b );
-    void noteMixin( std::string_view name );
+    std::string noteMixin( std::string_view name );   // → its final segment
     bool sortGroups();   // the group and shared spans in order; false when the tree has none
     void noteMixedDefs( const IngestResult& ing, const HashSet<std::uint64_t>& singletons );
     void finish();
@@ -121,54 +121,41 @@ inline void RubyGroupSelf::noteSpan( const Binding& b )
     into[ b.fileId ].emplace_back( b.spanStart, b.spanEnd );
 }
 
-// The final segment of a constant as written (`Test::Helper::Formula` → `Formula`).
-inline std::string_view rubyFinalSegment( std::string_view name ) noexcept
-{
-    const std::size_t cut = name.rfind( "::" );
-    return cut == std::string_view::npos ? name : name.substr( cut + 2 );
-}
-
-inline void RubyGroupSelf::noteMixin( std::string_view name )
+inline std::string RubyGroupSelf::noteMixin( std::string_view name )
 {
     const std::string_view path  = name.starts_with( "::" ) ? name.substr( 2 ) : name;
-    auto&                  paths = mixins[ std::string( rubyFinalSegment( path ) ) ];
+    const std::size_t      cut   = path.rfind( "::" );
+    const std::string      last( cut == std::string_view::npos ? path : path.substr( cut + 2 ) );
+    auto&                  paths = mixins[ last ];
     if( std::ranges::find( paths, path ) == paths.end() )
     {
         paths.emplace_back( path );
     }
-}
-
-// Is `tail` the last segments of `path`, or all of it?
-inline bool rubyPathTail( std::string_view path, std::string_view tail ) noexcept
-{
-    return path.ends_with( tail ) && ( path.size() == tail.size() || path.substr( 0, path.size() - tail.size() ).ends_with( "::" ) );
+    return last;
 }
 
 inline bool RubyGroupSelf::mixesPath( const std::string& owner, std::string_view path ) const
 {
     const auto at = mixins.find( owner );
-    return at != mixins.end() && std::ranges::any_of( at->second, [ & ]( const std::string& written ) { return rubyPathTail( path, written ) || rubyPathTail( written, path ); } );
+    if( at == mixins.end() )
+    {
+        return false;
+    }
+    for( const std::string_view written : at->second )
+    {
+        const std::string_view longer = written.size() < path.size() ? path : written, tail = written.size() < path.size() ? written : path;
+        if( longer.ends_with( tail ) && ( longer.size() == tail.size() || longer[ longer.size() - tail.size() - 1 ] == ':' ) )
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 // A position in the tree, as one key: a def's own start (Symbol::sigStartByte) joins the binding recorded at it.
 inline std::uint64_t rubySiteKey( std::uint32_t fileId, std::uint32_t startByte ) noexcept
 {
     return ( std::uint64_t( fileId ) << 32 ) | startByte;
-}
-
-// The sites of the tree's singleton defs — `def self.m`, a def or an accessor in `class << self` — which a class or a module
-// answers itself; a concern's class methods, marked as each includer's, are not among them.
-inline HashSet<std::uint64_t> rubyOwnSingletonSites( const IngestResult& ing )
-{
-    HashSet<std::uint64_t> sites;
-    for( const Binding& b : ing.bindings )
-    {
-        if( b.kind == LocalBindKind::RubySingletonDef && b.typeName.empty() && b.importedName.empty() )
-        {
-            sites.insert( rubySiteKey( b.fileId, b.startByte ) );
-        }
-    }
-    return sites;
 }
 
 // The defs the mixed-in modules hand over. Ruby mixes in a MODULE's instance methods: a method of a class whose final segment
@@ -273,8 +260,7 @@ inline bool rubyGroupMixinKept( const IngestResult& ing, const Binding& b ) noex
 template<class Ancestors>
 inline void rubyNoteMixedModule( const std::string& written, const Ancestors& ancestorsOf, RubyGroupSelf& out )
 {
-    const std::string name( rubyFinalSegment( written ) );
-    out.noteMixin( written );
+    const std::string name = out.noteMixin( written );
     for( const std::string& a : ancestorsOf( name ) )   // the module itself first, which `written` states better
     {
         if( a != name )
@@ -389,7 +375,9 @@ inline RubyGroupSelf buildRubyGroupSelf( const IngestResult& ing, const Ancestor
     out.groups.resize( ing.files.size() );
     out.shared.resize( ing.files.size() );
     out.holes.resize( ing.files.size() );
-    std::vector<const Binding*> handed;   // the blocks whose self what they are handed to decides
+    std::vector<const Binding*> handed;       // the blocks whose self what they are handed to decides
+    HashSet<std::uint64_t>      singletons;   // the sites of the defs a class or module answers itself — `def self.m`, a def or an
+                                              // accessor in `class << self`; a concern's class methods, marked as each includer's, are not
     for( const Binding& b : ing.bindings )
     {
         if( rubyGroupMixinKept( ing, b ) )
@@ -400,10 +388,13 @@ inline RubyGroupSelf buildRubyGroupSelf( const IngestResult& ing, const Ancestor
         {
             b.typeName.empty() ? out.noteSpan( b ) : handed.push_back( &b );
         }
+        else if( b.kind == LocalBindKind::RubySingletonDef && b.typeName.empty() && b.importedName.empty() )
+        {
+            singletons.insert( rubySiteKey( b.fileId, b.startByte ) );
+        }
     }
     if( out.sortGroups() )
     {
-        const HashSet<std::uint64_t> singletons = rubyOwnSingletonSites( ing );
         out.noteMixedDefs( ing, singletons );
         rubyNoteHandedBlocks( ing, handed, singletons, ancestorsOf, rooted, out );
     }
