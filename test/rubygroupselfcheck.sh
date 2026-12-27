@@ -10,7 +10,8 @@
 #     groups, and an `RSpec.configure` block, whose hooks run on examples — self is the group's: a receiver-less call
 #     reaches a def written in test code with no class around it (a group's own method, a spec/support top-level def), a
 #     reopened Object, Kernel or BasicObject, a method of a module the groups mix in (`config.include M`, `include M`
-#     written in a group, and the helper a helper spec describes — rspec-rails mixes it in) and of that module's ancestors,
+#     written in a group, `extend` and `prepend` too, and the helper a helper spec describes — rspec-rails mixes it in) and of
+#     that module's ancestors — a module's instance method, never a class's or a module's own `def self.m`,
 #     and any candidate whose owner the tree does not define;
 #   * any other in-tree class's or module's method is no method of the example, and neither is a def written inside
 #     ANOTHER file's group (that group's own) nor another language's definition: it leaves the call's set, and a call left with none is refused as external —
@@ -18,7 +19,11 @@
 #   * a block that hands self to another object (`instance_eval`, `instance_exec`, `class_eval`, `class_exec`,
 #     `module_eval`, `module_exec`, `Class.new`, `Module.new`, `Struct.new`, `Data.define` — `::Class.new` too — and a
 #     `FactoryBot.define` / `FactoryGirl.define` written inside a group) is left as before, and so is a class or module
-#     written inside a group (its own self is RubySelfReach's);
+#     written inside a group (its own self is RubySelfReach's); so is a block an in-tree
+#     object runs on itself: `<Const>.new( … ) do` and `described_class.new( … ) do` when the class or an ancestor defines
+#     an `initialize` taking `&block`, and a helper the group reaches, or a class method (`<Const>.build do`), that hands its
+#     `&block` to one of these spellings or on to another such helper (`formula do … end` → `Class.new( ::Formula, &block )`).
+#     In every one of these blocks a def written inside ANOTHER file's group stays out: no object answers it;
 #   * an include counts wherever the program states it: under an `if` / `unless` or a modifier (`config.include M if …`),
 #     and at a file's top level (`include M` there mixes M into Object, so every example answers it).
 #
@@ -29,8 +34,12 @@
 #   (d) `include M` written in ONE group's body counts for every group, in every file: the including group is not kept.
 #   (e) a method of a reopened Class or Module is kept anywhere in a group, though only the group's own body is a class
 #       object (inside `it` self is an example, which answers neither).
-#   (f) a module is known by its final segment, as every Ruby owner in the index is: a group that includes Admin::Helpers
-#       keeps Other::Helpers' methods too.
+#   (f) a module is known as far as the include writes its path: `include Admin::Helpers` keeps Admin::Helpers (and an
+#       Outer::Admin::Helpers) and not Other::Helpers, but a bare `include Tools` keeps Shed::Tools' methods too. A module
+#       the included one mixes in is known by its final segment alone, as the inheritance graph names it.
+#   (g) `[ A, B ].each { |m| config.include m }` names no constant at the include: A's and B's methods are refused.
+#   (h) `RSpec.configuration.include M`, written outside a configure block, is not read: M's methods are refused.
+#   (i) an include in a reopened Minitest::Spec is that class's, not a group's: its methods are refused in `describe … do`.
 #
 # Usage:  test/rubygroupselfcheck.sh   |   RIPWIRE_BIN=asan/ripwire test/rubygroupselfcheck.sh
 # Exits non-zero on any failure. Self-contained via mktemp.
@@ -109,6 +118,10 @@ RSpec.configure do |config|
   config.include FactoryBot::Syntax::Methods
   config.include NetHelper, type: :request
   config.include FlagHelper if ENV[ "FLAGS" ]
+  config.include Test::Helper::Formula
+  config.extend TableHelper
+  config.prepend FrontHelper
+  [ LoopHelper ].each { |m| config.include m }
   config.before do
     reset_clock # @configure_hook
   end
@@ -217,6 +230,9 @@ class Decoy
   def global_tick; end
   def admin_only; end
   def crumb_for( p ); end
+  def table_each; end
+  def front_row; end
+  def local_table; end
 end
 RUBY
 
@@ -280,6 +296,10 @@ RSpec.describe CrumbHelper do
 end
 RUBY
 
+# a module written bare in the include, and another namespace's of that name (floor f)
+printf 'module Tools\n  def use_top\n    true\n  end\nend\n' > "$FIX/spec/support/tools.rb"
+printf 'module Shed\n  module Tools\n    def use_shed\n      true\n    end\n  end\nend\n' > "$FIX/spec/support/shed_tools.rb"
+
 REV=spec/requests/review_spec.rb
 cat > "$FIX/$REV" <<'RUBY'
 RSpec.describe "review" do
@@ -289,6 +309,7 @@ RSpec.describe "review" do
     include CaseHelper
   end
   include Admin::Helpers
+  include Tools
 
   FactoryBot.define do
     factory :gadget do
@@ -303,6 +324,8 @@ RSpec.describe "review" do
     global_tick # @main_include
     admin_only # @qualified_include
     other_only # @other_qualified
+    use_top # @bare_include
+    use_shed # @bare_namesake
     stamp_group :example # @class_in_example
     ::Class.new( Widget ) do
       spin # @abs_class_new
@@ -310,6 +333,261 @@ RSpec.describe "review" do
     Class.new( Widget ) do
       spin # @class_new
     end
+  end
+end
+RUBY
+
+# ── maintainer review (PR #1103, 2026-12-27) ────────────────────────────────────────────────────────────────────────
+# 1. `config.include Test::Helper::Formula` in a tree that also has `class Formula`: the same final segment, and a class
+# is never mixed in. Nor is a module's own singleton method: `include M` hands over M's instance methods alone.
+cat > "$FIX/app/formula.rb" <<'RUBY'
+class Formula
+  def system( cmd, *args )
+    cmd
+  end
+
+  def self.service( &block )
+    Service.new( &block )
+  end
+end
+RUBY
+
+cat > "$FIX/lib/bundle.rb" <<'RUBY'
+module Bundle
+  def self.system( cmd, *args )
+    cmd
+  end
+end
+RUBY
+
+cat > "$FIX/spec/support/formula_helper.rb" <<'RUBY'
+module Test
+  module Helper
+    module Formula
+      def self.module_only
+        1
+      end
+
+      class << self
+        def eigen_only
+          1
+        end
+      end
+
+      def formula( name = "f", &block )
+        Class.new( ::Formula, &block )
+      end
+
+      def each_twice( &block )
+        [ 1, 2 ].each( &block )
+      end
+
+      def parsed(&)
+        CmdParser.new("x", &)
+      end
+    end
+  end
+end
+RUBY
+
+# 2. extend and prepend mix a module into the groups too; three spellings are not read (floors g, h, i)
+for m in Table:table_each Front:front_row Local:local_table Loop:loop_only Configuration:configuration_only Minispec:minispec_only
+do
+    lower="$( printf '%s' "${m%%:*}" | tr '[:upper:]' '[:lower:]' )"
+    printf 'module %sHelper\n  def %s\n    true\n  end\nend\n' "${m%%:*}" "${m##*:}" > "$FIX/spec/support/${lower}_helper.rb"
+done
+
+cat > "$FIX/spec/support/other_spellings.rb" <<'RUBY'
+RSpec.configuration.include ConfigurationHelper
+
+class Minitest::Spec
+  include MinispecHelper
+end
+RUBY
+
+# 3. in-tree DSL objects that run a block on themselves
+cat > "$FIX/lib/cmd_parser.rb" <<'RUBY'
+class CmdParser
+  def initialize( cmd, &block )
+    instance_eval( &block ) if block
+  end
+
+  def switch( name )
+    name
+  end
+end
+
+class SubParser < CmdParser
+  def flag( name )
+    name
+  end
+end
+RUBY
+
+cat > "$FIX/lib/service.rb" <<'RUBY'
+class Service
+  def initialize( &block )
+    instance_eval( &block ) if block
+  end
+
+  def run_type( type )
+    type
+  end
+end
+RUBY
+
+cat > "$FIX/lib/steps.rb" <<'RUBY'
+class Steps
+  def self.build( &block )
+    steps = new
+    steps.instance_eval( &block )
+    steps
+  end
+
+  class << self
+    def assemble( &block )
+      new.instance_eval( &block )
+    end
+
+    def batch( &block )
+      block.call
+    end
+  end
+
+  def copy_file( from )
+    from
+  end
+end
+RUBY
+
+# controls: a constructor that only yields; a reopened core class, whose `new` yields; an application DSL whose method
+# shares a hook's name — no group reaches it, so `before do` stays RSpec's
+cat > "$FIX/lib/roster.rb" <<'RUBY'
+class Roster
+  def initialize
+    yield self
+  end
+end
+
+class Array
+  def second_last
+    self[ -2 ]
+  end
+end
+
+class Hookset
+  def before( &block )
+    instance_eval( &block )
+  end
+end
+RUBY
+
+# the location rule: a constant described anywhere but under spec/helpers/ is mixed into nothing — a module neither
+cat > "$FIX/lib/ledger.rb" <<'RUBY'
+module Ledger
+  def post_entry
+    true
+  end
+end
+
+class Account
+  def settle
+    true
+  end
+end
+RUBY
+
+cat > "$FIX/spec/models/ledger_spec.rb" <<'RUBY'
+RSpec.describe Ledger do
+  it "posts" do
+    post_entry # @described_module
+  end
+end
+RUBY
+
+cat > "$FIX/spec/models/account_spec.rb" <<'RUBY'
+RSpec.describe Account do
+  it "settles" do
+    settle # @described_class_method
+  end
+end
+RUBY
+
+DSL=spec/requests/dsl_spec.rb
+cat > "$FIX/$DSL" <<'RUBY'
+RSpec.describe CmdParser do
+  extend LocalHelper
+  table_each # @config_extend
+  local_table # @group_extend
+
+  def service_formula( &block )
+    formula( "s" ) do
+      service( &block )
+    end
+  end
+
+  it "calls Kernel" do
+    system "git", "init" # @mixed_name_class
+    module_only # @mixed_singleton
+    eigen_only # @mixed_eigen
+    formula # @mixed_helper
+    front_row # @config_prepend
+    table_each # @extend_in_example
+    loop_only # @loop_include
+    configuration_only # @configuration_include
+    minispec_only # @minispec_include
+  end
+
+  it "builds DSL objects" do
+    CmdParser.new( "x" ) do
+      switch "--a" # @const_new
+    end
+    SubParser.new( "x" ) do
+      switch "--a" # @sub_new
+    end
+    described_class.new( "x" ) do
+      switch "--a" # @described_new
+    end
+    parsed do
+      switch "--a" # @helper_new
+    end
+    formula do
+      service do
+        run_type :cron # @helper_dsl
+      end
+    end
+    service_formula do
+      run_type :cron # @forwarded_dsl
+      model_only_helper # @block_other_group
+    end
+    Steps.build do
+      copy_file "a" # @class_method_dsl
+    end
+    Steps.assemble do
+      copy_file "a" # @eigen_method_dsl
+    end
+  end
+
+  it "yields" do
+    Roster.new do
+      charge # @yielding_new
+    end
+    Array.new( 2 ) do
+      charge # @core_new
+    end
+    Thread.new do
+      charge # @thread_new
+    end
+    each_twice do
+      charge # @yielding_helper
+    end
+    Steps.batch do
+      charge # @calling_class_method
+    end
+  end
+
+  before do
+    charge # @hook_namesake
   end
 end
 RUBY
@@ -472,11 +750,43 @@ reaches flag_on        "FlagHelper::flag_on#"             $REV cond_config_inclu
 reaches tag_on         "TagHelper::tag_on#"               $REV cond_group_include  "include TagHelper unless …, written in the group"
 reaches case_on        "CaseHelper::case_on#"             $REV cond_body_include   "include CaseHelper inside an if's body"
 reaches global_tick    "GlobalHelper::global_tick#"       $REV main_include        "a top-level include mixes the module into Object"
-reaches admin_only     "admin_helpers.rb::Helpers::admin_only#" $REV qualified_include "include Admin::Helpers: the module by its final segment"
+reaches admin_only     "admin_helpers.rb::Helpers::admin_only#" $REV qualified_include "include Admin::Helpers: the module of that path"
+refused other_only     $REV other_qualified      "and not Other::Helpers, whose last segment is the same"
+reaches use_top        "Tools::use_top#"                 $REV bare_include         "include Tools"
 reaches stamp_group    "Class::stamp_group#"              $REV class_body          "at the group's own body self is the group class: Class's method"
 reaches spin           "Widget::spin#"                    $REV abs_class_new       "::Class.new's block is the new class's: left as before"
 reaches spin           "Widget::spin#"                    $REV class_new           "Class.new's block, the same"
 reaches crumb_for      "CrumbHelper::crumb_for#"          spec/helpers/myspec/helpers/crumb_helper_spec.rb helper_nested_dir "spec/helpers/ is matched as a directory, not as the path's last mention of it"
+
+echo "=== maintainer review: a class is never mixed in ==="
+refused system         $DSL mixed_name_class "Kernel#system: include Test::Helper::Formula mixes in no class Formula"
+reaches formula        "formula_helper.rb::Formula::formula#" $DSL mixed_helper "the module of that name is the one mixed in"
+refused module_only    $DSL mixed_singleton  "a mixed-in module's own def self.… is no instance's method"
+refused eigen_only     $DSL mixed_eigen      "nor is a def in its class << self"
+refused post_entry     spec/models/ledger_spec.rb  described_module       "a module described outside spec/helpers/ is mixed into nothing"
+refused settle         spec/models/account_spec.rb described_class_method "nor is a described class"
+
+echo "=== maintainer review: extend and prepend ==="
+reaches table_each     "TableHelper::table_each#" $DSL config_extend  "config.extend M: a method of the group class"
+reaches local_table    "LocalHelper::local_table#" $DSL group_extend  "extend M written in the group"
+reaches front_row      "FrontHelper::front_row#"  $DSL config_prepend "config.prepend M"
+
+echo "=== maintainer review: a block an in-tree object runs on itself ==="
+reaches switch         "CmdParser::switch#"       $DSL const_new      "CmdParser.new do: the constructor takes the block"
+reaches switch         "CmdParser::switch#"       $DSL sub_new        "SubParser.new do: an inherited constructor"
+reaches switch         "CmdParser::switch#"       $DSL described_new  "described_class.new do, the same constructor"
+reaches switch         "CmdParser::switch#"       $DSL helper_new     "a helper that hands its block to the constructor"
+reaches run_type       "Service::run_type#"       $DSL helper_dsl     "formula do … service do: the helper hands its block to Class.new"
+reaches run_type       "Service::run_type#"       $DSL forwarded_dsl  "a helper that hands its block on from inside such a block"
+reaches copy_file      "Steps::copy_file#"        $DSL class_method_dsl "Steps.build do: def self.build runs its block on the new object"
+reaches copy_file      "Steps::copy_file#"        $DSL eigen_method_dsl "the same in class << self"
+refused model_only_helper $DSL block_other_group "whatever object runs the block, another file's group def is not its method"
+refused charge         $DSL calling_class_method "a class method that only calls its block"
+refused charge         $DSL yielding_new    "a constructor that only yields leaves self the example's"
+refused charge         $DSL core_new        "Array.new yields, reopened in the tree or not"
+refused charge         $DSL thread_new      "Thread.new yields"
+refused charge         $DSL yielding_helper "a helper that hands its block to each"
+refused charge         $DSL hook_namesake   "before do is RSpec's: no group reaches Hookset#before"
 
 echo "=== stated floors ==="
 pinned(){
@@ -491,7 +801,18 @@ pinned wire_response $MODEL type_filter   "NetHelper::wire_response#" "c: config
 pinned spin_count    $REV   nested_factory "Widget::spin_count#"     "b: so is a FactoryBot.define block written inside a group"
 pinned cents         $MODEL other_group_include "MoneyHelper::cents#" "d: a group's include counts for every group"
 pinned stamp_group   $REV   class_in_example "Class::stamp_group#"   "e: Class's method is kept inside an example too"
-pinned other_only    $REV   other_qualified "other_helpers.rb::Helpers::other_only#" "f: a module is known by its final segment"
+pinned use_shed      $REV   bare_namesake "shed_tools.rb::Tools::use_shed#" "f: a module included by its bare name keeps every module's of that name"
+pinned table_each    $DSL   extend_in_example "TableHelper::table_each#" "e: an extended module's method is kept inside an example too"
+# lost NAME MARK FLOOR — a helper Ruby does run, refused because the spelling that mixes it in is not read
+lost(){
+    local n r; n="$( line "$DSL" "$2" )"
+    r="$( rows "$DSL" "$n" "$1" )"
+    [ "$r" = "external	" ] && ok "floor ($3) pinned: @$2 :$1 is refused as external" \
+        || no "floor ($3) moved: @$2 ($DSL:$n) :$1 is no longer refused — flip this arm; census: $( printf '%s' "$r" | tr '\t\n' ' ;' )"
+}
+lost   loop_only          loop_include          "g: [ A, B ].each { |m| config.include m } names no constant"
+lost   configuration_only configuration_include "h: RSpec.configuration.include M is not read"
+lost   minispec_only      minispec_include      "i: an include in a reopened Minitest::Spec is not a group's"
 
 echo "=== determinism and warm == cold ==="
 if ! "$BIN" "$FIX" --no-cache >"$DIR/b.xml" 2>"$DIR/b.err"
