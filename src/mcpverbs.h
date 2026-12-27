@@ -3698,6 +3698,8 @@ inline std::optional<std::string> impactText( const std::string& root, const std
     std::vector<NodeId> imCutOrder( seeds.begin(), seeds.end() );
     imCutOrder.insert( imCutOrder.end(), show.begin(), show.end() );
     const ValueRefCut   imValueCut  = valueRefCutBack( valueRefIndexOf( ix ), imCutOrder );
+    // audit 1227 F2: the CLI root's unindexed_sites=, by the same call (answergrade.h impactUnindexedSites)
+    const std::size_t   imUnindexed = answergrade::impactUnindexedSites( ing, seeds );
     const PageWindow    ipw         = pageWindow( show.size(), effectiveRowCap( page.limit, 40 ), page.offset );
     ImpactRing          imRing      = impactSlotRing( ing, imBackHops, seeds, reach, ImpactRingLens{ &impTestReach, rank } );
     sizeImpactRing( imRing, page.limit, ipw.end - ipw.begin, show.size(), symbol );   // hub-fold (c), as on the CLI
@@ -3745,7 +3747,8 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                     + defTableLegend( { .table = imAttr.groups.multi(), .cut = imListing.cut, .sole = imAttr.groups.size() == 1 } )                     // attrib-multidef, as on the CLI; IMPACT-SOLE-DEF
                     + untiedDeclLegend( !imAttr.groups.unattributed.empty() )                                          // BX1 FIX 7, as on the CLI
                     + memberOwnerLegendFor( memberOwnerRows( ing, std::span<const NodeId>( show ).subspan( ipw.begin, ipw.end - ipw.begin ) ) )   // QUALNAME-1, as on the CLI
-                    + valueRefCutLegend( imValueCut, exploratorystop::kValueCutImpactReading ) ).c_str(),   // VALUE-REF-STOP: exactly when the root carries it, as on the CLI
+                    + valueRefCutLegend( imValueCut, exploratorystop::kValueCutImpactReading )   // VALUE-REF-STOP: exactly when the root carries it, as on the CLI
+                    + unindexedSitesLegend( imUnindexed > 0 ) ).c_str(),   // audit 1227 F2: exactly when unindexed_sites= rides, as on the CLI
                   graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), renderDisclosure( prD, DiscloseAs::LegendClause ).c_str() );
     // r27-emitters §P2.1: the listing is capped at 40 by rank. Without shown=/capped= a 40-row answer to
     // "is it safe to change X?" reads as the WHOLE blast radius when it can be 3% of it. Same attributes,
@@ -3763,7 +3766,8 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                   byDepthAttrXml( byDepth ),                                                                        // 0.6.5: the CLI root's by_depth=
                   imports.xmlAttrs.c_str(), radius.tested, radius.untested, ( radiusTestTierFields( radius.tests, /*testsIgnored=*/false, /*json=*/false ) + declinedCallsAttrXml( declinedCalls ) + declinedSiteCutAttrXml( imDc.cut ) + declinedIfaceAttrXml( declinedIface ) ).c_str(),
                   ( valueRefsCountAttrXml( imValueRefs.rows.size() ) + valueRefsDepthAttrXml( ing, imValueRefs.depthCut, VrRender{ imSingleRoot, imRootPrefix } )
-                    + valueRefCutField( imValueCut, valueRefCutName( ing, imValueCut ), /*json=*/false ) ), imRootAttr.c_str(),   // VALUE-REF-STOP, as on the CLI
+                    + valueRefCutField( imValueCut, valueRefCutName( ing, imValueCut ), /*json=*/false )
+                    + countAttrXmlOrEmpty( "unindexed_sites", imUnindexed ) ), imRootAttr.c_str(),   // VALUE-REF-STOP; audit 1227 F2, as on the CLI
                   pageDisclosure( ipab, sizeof( ipab ), shownRows, show.size(), imFullEnd, page.limit, page.offset, true ),   // next_offset= past the full rows
                   graphCountFloorAttrXml( g ).c_str(), renderDisclosure( prD, DiscloseAs::XmlAttrs ).c_str(),   // M15: gauge + marker
                   nextAttrXml( impactRootNext( ing, imRing, VrRender{ imSingleRoot, imRootPrefix }, nextFlag( "--safe-delete=", symbol ) ) )   // P3 (L7): the CLI twin's next=, same rule (mcpclidiffcheck)

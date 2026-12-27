@@ -1400,6 +1400,13 @@ inline UnindexedSites unindexedSites( const IngestResult& ing, std::string_view 
     return { n, aux.readWhole() };
 }
 
+// --impact's unindexed_sites= (audit 1227 F2): the scan above over the seeds' name, one call for the CLI's three dialects and the MCP
+// twin (mcpverbs.h impactText), so the two surfaces cannot disagree on it (impactpartitioncheck TWIN, mcpclidiffcheck LENS1).
+inline std::size_t impactUnindexedSites( const IngestResult& ing, std::span<const NodeId> seeds )
+{
+    return seeds.empty() ? 0 : unindexedSites( ing, ing.symbols[seeds.front()].name ).n;
+}
+
 namespace detail
 {
 // The references that name the leaf, sorted by (file, line, byte), each usable once by the literal scan
