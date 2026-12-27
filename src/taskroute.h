@@ -8,6 +8,8 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <optional>
+#include <span>
 #include <system_error>
 #include <string>
 #include <string_view>
@@ -124,23 +126,46 @@ inline bool has( std::string_view lower, std::string_view phrase ) noexcept
 // a caller that cannot say that of its own cues asks for WordBounded (kExplanatoryCues does).
 enum class CueMatch : std::uint8_t { Substring, WordBounded };
 
-// HT-NEG (AUDIT-1227 F3): an intent the task itself REFUSES is not evidence for that intent. `Do not show me the callers of X - I
-// just want its body` recommended --callers on the callers cue alone. A cue occurrence is NEGATED when, inside its own clause, the
-// words right before it are a negator (`not`, `never`, `without`, a `n't` contraction) followed only by request fillers (`show me
-// the`, `want the`, `need any`). The fillers are the whole discriminator and at least one is required: `did not make it worse`
-// (nothing between) and `I don't know who calls X` (`know` is no filler) keep their cue, because there the negation is about
-// something else. A clause ends at - , . ; : ? ! or a newline.
-inline constexpr std::string_view kNegators[]          = { "not", "never", "without", "dont" };
-inline constexpr std::string_view kNegatedCueFillers[] = { "show", "give", "list", "print", "include", "return", "want", "need",
-                                                           "me", "us", "the", "any", "its", "all", "about", "care" };
-
-inline bool cueNegatedAt( std::string_view lower, std::size_t pos ) noexcept
+// HT-NEG (AUDIT-1227 F3, FIX-1 e): an intent the task itself REFUSES is not evidence for that intent. `Do not show me the callers of X
+// - I just want its body` recommended --callers on the callers cue alone, and so did `instead of the callers`, `rather than the
+// callers`, `not interested in who calls`, `no need for the callers`, `skip the callers`. A cue occurrence is NEGATED when, inside its
+// own clause, the words right before it are a negator (kNegators) followed only by request fillers (`show me the`, `want to see the`).
+// The bare negators (`not`, `never`, `without`, a `n't` contraction) need at least one filler between them and the cue: `did not
+// make it worse` (nothing between) and `I don't know who calls X` (`know` is no filler) keep their cue, because there the negation is
+// about something else. The phrase negators (`instead of`, `rather than`, `other than`, `except`, `skip`, `no need for`, `not
+// interested in`) govern the very next words. A second bare negator within three words before the first (`I don't not want`, `it
+// isn't that I don't want`) is a DOUBLE negative: neither reading is safe, so the cue counts for nothing. A clause ends at
+// - , . ; : ? ! or a newline.
+struct Negator
 {
-    std::size_t end     = pos;
-    int         fillers = 0;
-    for( int hop = 0; hop < 6; ++hop )
+    std::array<std::string_view, 3> words;   // in reading order
+    std::size_t                     len         = 0;
+    bool                            needsFiller = false;
+};
+inline constexpr Negator kNegators[] = {
+    { { "not" }, 1, true },               { { "never" }, 1, true },          { { "without" }, 1, true },
+    { { "dont" }, 1, true },              { { "cannot" }, 1, true },         { { "instead", "of" }, 2, false },
+    { { "rather", "than" }, 2, false },   { { "other", "than" }, 2, false }, { { "except" }, 1, false },
+    { { "skip" }, 1, false },             { { "no", "need", "for" }, 3, false },
+    { { "not", "interested", "in" }, 3, false },
+};
+inline constexpr std::string_view kNegatedCueFillers[] = { "show", "give", "list", "print", "include", "return", "want", "need",
+                                                           "me", "us", "the", "any", "its", "all", "about", "care", "see", "to" };
+
+// The words of the clause that ends at `pos`, nearest first, at most eight. A `n't` contraction is one word read `not`.
+struct ClauseWords
+{
+    std::array<std::string_view, 8> w{};
+    std::size_t                     n = 0;
+};
+
+inline ClauseWords clauseWordsBefore( std::string_view lower, std::size_t pos ) noexcept
+{
+    ClauseWords out;
+    std::size_t end = pos;
+    while( out.n < out.w.size() )
     {
-        while( end > 0 && ( lower[end - 1] == ' ' || lower[end - 1] == '\'' ) )
+        while( end > 0 && ( lower[end - 1] == ' ' || lower[end - 1] == '\'' || lower[end - 1] == '`' ) )
         {
             --end;
         }
@@ -149,25 +174,73 @@ inline bool cueNegatedAt( std::string_view lower, std::size_t pos ) noexcept
         {
             --begin;
         }
-        const std::string_view word = lower.substr( begin, end - begin );
-        if( word.empty() )
+        if( begin == end )
         {
-            return false;   // clause punctuation (or the start of the task) before any negator
+            break;   // clause punctuation, or the start of the task
         }
-        // `don't`: the word is `t` and the one before it ends in `n` (don, doesn, didn, won, isn)
-        const bool contraction = word == "t" && begin >= 2 && lower[begin - 1] == '\'' && lower[begin - 2] == 'n';
-        if( isOneOf( word, kNegators ) || contraction )
+        std::string_view word = lower.substr( begin, end - begin );
+        if( word == "t" && begin >= 2 && lower[begin - 1] == '\'' && lower[begin - 2] == 'n' )
         {
-            return fillers > 0;
+            word = "not";   // don't, isn't, won't: the stem goes with the contraction
+            for( --begin; begin > 0 && namesplit::isIdentChar( lower[begin - 1] ); --begin )
+            {
+            }
         }
-        if( !isOneOf( word, kNegatedCueFillers ) )
+        out.w[out.n++] = word;
+        end            = begin;
+    }
+    return out;
+}
+
+// Does negator `g` end at clause word `i` (its last word is w[i], its first w[i + len - 1])?
+inline bool negatorEndsAt( const ClauseWords& cw, std::size_t i, const Negator& g ) noexcept
+{
+    if( i + g.len > cw.n )
+    {
+        return false;
+    }
+    for( std::size_t k = 0; k < g.len; ++k )
+    {
+        if( cw.w[i + k] != g.words[g.len - 1 - k] )
         {
             return false;
         }
-        ++fillers;
-        end = begin;
     }
-    return false;
+    return true;
+}
+
+enum class CueNegation : std::uint8_t { None, Negated, Double };
+
+inline CueNegation cueNegationAt( std::string_view lower, std::size_t pos ) noexcept
+{
+    const ClauseWords cw = clauseWordsBefore( lower, pos );
+    for( std::size_t i = 0; i < cw.n; ++i )
+    {
+        const auto hit = std::ranges::find_if( kNegators, [&]( const Negator& g ) { return negatorEndsAt( cw, i, g ) && ( i > 0 || !g.needsFiller ); } );
+        if( hit != std::end( kNegators ) )
+        {
+            const std::size_t from  = i + hit->len;
+            const std::size_t until = std::min( cw.n, from + 3 );
+            for( std::size_t k = from; k < until; ++k )
+            {
+                if( isOneOf( cw.w[k], std::array<std::string_view, 4>{ "not", "never", "dont", "cannot" } ) )
+                {
+                    return CueNegation::Double;
+                }
+            }
+            return CueNegation::Negated;
+        }
+        if( !isOneOf( cw.w[i], kNegatedCueFillers ) )
+        {
+            return CueNegation::None;
+        }
+    }
+    return CueNegation::None;
+}
+
+inline bool cueNegatedAt( std::string_view lower, std::size_t pos ) noexcept
+{
+    return cueNegationAt( lower, pos ) != CueNegation::None;
 }
 
 // Does `cue` occur in `lower` (matched as `how` says) at least once outside a negation?
