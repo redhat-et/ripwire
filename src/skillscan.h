@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "infra/Diagnostics.h"
+#include "infra/jsonesc.h"       // appendXmlSafeChar — the one invalid-byte rule every XML emitter shares
 #include "regexguard.h"        // every pattern here is compiled and matched through the one regex boundary
 #include "infra/vecappend.h"   // rw::appendMoved — the code pass's rows moved after the markdown pass's
 #include "infra/sortutil.h"    // rw::sortutil::svLess — string_view order without libstdc++ _S_compare wrap
@@ -3052,21 +3053,25 @@ constexpr std::size_t kSkillScanFindingCap = 200;   // generous for one file or 
 
 // minimal attribute-value XML escape. skillscan.h is intentionally dependency-light (it runs BEFORE the
 // heavy ingest pipeline main.cpp defers to for everything else — see the call site comment), so this does
-// not pull in serialize.h's escapeXml for one small attribute; paths here are filesystem paths, not
-// arbitrary source text, so the 4-case table is enough (no CDATA/UTF-8-scrub machinery needed).
+// not pull in serialize.h's escapeXml for one small attribute: it keeps its 4-case markup table (so a valid
+// path prints the bytes it always did) and sends every other byte through appendXmlSafeChar (infra/jsonesc.h),
+// the one invalid-byte rule. A file name can hold a C0 byte or invalid UTF-8; copied raw, it made the whole
+// <skillscan> document malformed (FIX1 F1: a directory named `my\x01skill`).
 inline std::string escapeXmlAttr( std::string_view s )
 {
-    std::string out;
-    out.reserve( s.size() );
-    for( char c : s )
+    std::string       out;
+    const char*       d = s.data();
+    const std::size_t n = s.size();
+    out.reserve( n );
+    for( std::size_t i = 0; i < n; )
     {
-        switch( c )
+        switch( d[i] )
         {
-            case '&':  out += "&amp;";  break;
-            case '<':  out += "&lt;";   break;
-            case '>':  out += "&gt;";   break;
-            case '"':  out += "&quot;"; break;
-            default:   out += c;        break;
+            case '&':  out += "&amp;";  ++i; break;
+            case '<':  out += "&lt;";   ++i; break;
+            case '>':  out += "&gt;";   ++i; break;
+            case '"':  out += "&quot;"; ++i; break;
+            default:   i += appendXmlSafeChar( d, i, n, out ); break;
         }
     }
     return out;

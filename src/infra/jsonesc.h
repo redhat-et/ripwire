@@ -285,6 +285,44 @@ inline void escapeCc( std::string_view s, std::string& out )
 
 }   // namespace jsonesc
 
+// XML 1.0 forbids the C0 control set even ESCAPED (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F — only \t \n \r
+// are legal Chars): a stray form-feed in an otherwise-legal source file would break the G4 xmllint
+// gate. Substitute a space — deterministic, applied identically in escapeXml and the CDATA copies.
+inline char xmlSafeByte( char c ) noexcept
+{
+    return ( static_cast<unsigned char>( c ) < 0x20 && c != '\t' && c != '\n' && c != '\r' ) ? ' ' : c;
+}
+
+// THE ONE RULE FOR A BYTE THE MARKUP ESCAPING DOES NOT OWN (H2 EMIT-WELLFORMED, 2026-12-27). Every XML emitter
+// routes the bytes outside its own markup set through here, so an invalid byte reads the same in an attribute
+// (serialize.h escapeXml, nextverb.h next= values, skillscan.h paths), a CDATA body (appendCdataSafe) and element text
+// (appendXmlText): a C0 other than \t \n \r becomes a space (xmlSafeByte), U+FFFE/U+FFFF become '?', each byte of an
+// invalid UTF-8 sequence becomes one '?', and a valid sequence is copied. Appends to `out` (std::string or std::vector<char>); returns the input bytes consumed.
+// Before this, --grep-context and --match/--lint text kept their own loops and copied invalid bytes raw; nextverb.h's next=
+// value escaper wrote C0 and DEL as '?' and skillscan.h's attribute escaper scrubbed nothing (FIX1 F1). DEL (0x7F) is a legal
+// XML Char and is copied, as escapeXml always did.
+template<class Out> inline std::size_t appendXmlSafeChar( const char* d, std::size_t i, std::size_t n, Out& out )
+{
+    if( static_cast<unsigned char>( d[i] ) < 0x80 )
+    {
+        out.push_back( xmlSafeByte( d[i] ) );
+        return 1;
+    }
+    if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 )
+    {
+        out.push_back( '?' );   // U+FFFE/U+FFFF: not an XML Char
+        return nc;
+    }
+    const int len = jsonesc::utf8SeqLen( d, i, n );
+    if( len == 0 )
+    {
+        out.push_back( '?' );   // scrub invalid UTF-8, one '?' per byte
+        return 1;
+    }
+    out.insert( out.end(), d + i, d + i + len );
+    return std::size_t( len );
+}
+
 // ── jsonStringEnd / isJsonWs — the canonical JSON SCAN primitives ───────────────────────────────
 //
 // W2-M0: the escape-aware "where does this JSON string end" walk had two homes with two different

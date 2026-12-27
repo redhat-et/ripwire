@@ -53,13 +53,8 @@
 namespace rw
 {
 
-// XML 1.0 forbids the C0 control set even ESCAPED (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F — only \t \n \r
-// are legal Chars): a stray form-feed in an otherwise-legal source file would break the G4 xmllint
-// gate. Substitute a space — deterministic, applied identically in escapeXml and the CDATA copies.
-inline char xmlSafeByte( char c ) noexcept
-{
-    return ( static_cast<unsigned char>( c ) < 0x20 && c != '\t' && c != '\n' && c != '\r' ) ? ' ' : c;
-}
+// xmlSafeByte (a C0 byte other than \t \n \r -> a space) and appendXmlSafeChar (the one invalid-byte rule) live in
+// infra/jsonesc.h beside utf8SeqLen and xmlNoncharLen, so the dependency-light emitters (nextverb.h, skillscan.h) share them.
 
 // ── §B12.7 + CA4 verifier F-MED-1 — THE C0 DIALECT DIVERGENCE, AND ITS TELL ─────────────────────────────
 // The XML and JSON dialects do not agree about C0 controls and invalid UTF-8, and they CANNOT: XML 1.0
@@ -141,33 +136,6 @@ inline const char* xmlControlCharRef( char c ) noexcept
 // cycle risk). Kept as a `using` so every call site below (escapeXml, appendCdataSafe) is unchanged.
 using jsonesc::utf8SeqLen;
 
-// THE ONE RULE FOR A BYTE THE MARKUP ESCAPING DOES NOT OWN (H2 EMIT-WELLFORMED, 2026-12-27). Every XML emitter
-// routes the bytes outside its own markup set through here, so an invalid byte reads the same in an attribute
-// (escapeXml), a CDATA body (appendCdataSafe) and element text (appendXmlText): a C0 other than \t \n \r becomes
-// a space (xmlSafeByte), U+FFFE/U+FFFF become '?', each byte of an invalid UTF-8 sequence becomes one '?', and a
-// valid sequence is copied. Appends to `out` (std::string or std::vector<char>); returns the input bytes consumed.
-// Before this, --grep-context and --match/--lint text kept their own loops and copied invalid bytes raw.
-template<class Out> inline std::size_t appendXmlSafeChar( const char* d, std::size_t i, std::size_t n, Out& out )
-{
-    if( static_cast<unsigned char>( d[i] ) < 0x80 )
-    {
-        out.push_back( xmlSafeByte( d[i] ) );
-        return 1;
-    }
-    if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 )
-    {
-        out.push_back( '?' );   // U+FFFE/U+FFFF: not an XML Char
-        return nc;
-    }
-    const int len = utf8SeqLen( d, i, n );
-    if( len == 0 )
-    {
-        out.push_back( '?' );   // scrub invalid UTF-8, one '?' per byte
-        return 1;
-    }
-    out.insert( out.end(), d + i, d + i + len );
-    return std::size_t( len );
-}
 
 // escape & < > " ' (ampersand FIRST) into `out`; returns a view into it. Reused per call. Byte < 0x20 is
 // scrubbed to a space (xmlSafeByte) or, for the three legal control chars, written as a numeric character
