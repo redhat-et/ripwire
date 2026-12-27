@@ -201,7 +201,8 @@ typedef struct {
   // uint32_t (ts_query_cursor__add_state's `self->depth - step->depth`, TSQueryCursor.depth) and every reader
   // compares it against that 32-bit depth, so a match starting below visible depth 65 535 wrapped (implicit
   // truncation: an abort under -fsanitize=integer) and the engine then lost captures with no error. 32 bits
-  // matches the cursor's own depth. QueryState grows 20 -> 24 bytes (4-byte alignment unchanged).
+  // matches the cursor's own depth. QueryState (private to this file) grows 20 -> 24 bytes on gcc/clang and stays
+  // 24 bytes under the MSVC bitfield layout; 4-byte alignment unchanged.
   uint32_t start_depth;  /* RIPWIRE_VENDOR_PATCH(tree_sitter/002-query-start-depth-u32) */
   uint16_t step_index;
   uint16_t pattern_index;
