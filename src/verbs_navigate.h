@@ -4347,8 +4347,10 @@ std::optional<int> runImpact( const MainDispatch& d )
                                                                                cfg.pageOffset, !cfg.json && !cfg.columnar ) };
         // audit 1227 F2: the lines in unindexed files that name SYM (the callers grade's why=unindexed scan), on every dialect's root
         // (mcpattrparitycheck: the columnar root keeps every XML attribute): a caller there is missing from the reach, so the stop page is
-        // vetoed (lookupstop.h).
-        const rw::answergrade::ImpactUnindexed imUnindexed = rw::answergrade::impactUnindexedSites( ing, seeds );
+        // vetoed (lookupstop.h). Skipped where the root's other gaps already veto it (the MCP twin passes the same attributes).
+        const rw::answergrade::ImpactUnindexed imUnindexed = rw::answergrade::impactUnindexedSites( ing, seeds, reach.empty(),
+            rw::impactRingAttrXml( imRing ) + rw::unprovenDefsAttrXml( imUnprovenDefs ) + rw::implsAttrXml( imContract.contracts, imContract.impls )
+                + rw::defsListedAttrXml( imAttr.groups, imListing ) + rw::declinedCallsAttrXml( imDeclinedCalls ) + rw::declinedIfaceAttrXml( imDeclinedIface ) );
         emitImpactLegend( cfg, ing, g, reach, show, imPage, imRows, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
                           imDeclinedCalls, imDeclinedIface, imFiles, imAttr, imListing, imValueRefs, prD, imDc, imRing,
                           ImpactRootReadings{ .contract = imContract.contracts > 0, .radiusTests = imRadius.tests,

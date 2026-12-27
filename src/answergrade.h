@@ -54,6 +54,7 @@
 #include "infra/namesplit.h" // isIdentChar
 #include "infra/sortutil.h"  // equalRange / binarySearch — the house ordered search (searchcallcheck)
 #include "infra/tablelookup.h" // inSet — kGapTableLangs membership
+#include "lookupstop.h"       // impactGapVetoed — --impact's unindexed scan runs only where no other gap vetoes the stop page
 #include "lintrules.h"        // isUnindexedCodeExt / hyphenIdentPath / langOfPath — R2, which unindexed files the scan reads
 #include "ingest.h"          // spanTiersOfFiles / spanTierAt / kDefaultMaxFileBytes
 #include "mapinventory.h"    // isInventoryCodeSymbol
@@ -1448,9 +1449,12 @@ struct ImpactUnindexed
     std::size_t sites  = 0;
     bool        capped = false;
 };
-inline ImpactUnindexed impactUnindexedSites( const IngestResult& ing, std::span<const NodeId> seeds )
+// Lazy (audit 1227 fix round 1, rev-h1 fxbig): the scan reads files, and its reading only changes an answer that has no other gap. So it
+// runs on a zero reach, or when `gapAttrs` (the root's other caller-may-be-missing attributes, as both surfaces render them) veto no
+// stop page; when they already do, the root says a caller may be missing and the scan is skipped (unindexed_sites= absent).
+inline ImpactUnindexed impactUnindexedSites( const IngestResult& ing, std::span<const NodeId> seeds, bool reachEmpty, std::string_view gapAttrs )
 {
-    if( seeds.empty() )
+    if( seeds.empty() || ( !reachEmpty && rw::lookupstop::impactGapVetoed( gapAttrs ) ) )
     {
         return {};
     }

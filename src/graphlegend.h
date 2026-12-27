@@ -943,7 +943,7 @@ inline const char* toValueRefsLegend( bool on ) noexcept { return on ? kToValueR
 // audit 1227 F1/F2 (answergrade.h unindexedSites, the callers grade's why=unindexed scan): unindexed_sites=N on --impact and
 // --safe-delete, present-only. TEXT_PENDING (owner wording): the two readings below.
 inline constexpr const char* kUnindexedSitesLegend =
-    "unindexed_sites=N (absent when 0): N lines in files the graph did not index (an extension no grammar reads, or a file over the size "
+    "unindexed_sites=N (absent when 0, and not computed when another attribute here already says a caller may be missing): N lines in files the graph did not index (an extension no grammar reads, or a file over the size "
     "cap) name SYM as a whole word, docs aside. A call there is in no count, edge or row here, so a caller may be missing; the callers "
     "verb lists the same scan as why=unindexed:N. ";
 inline const char* unindexedSitesLegend( bool on ) noexcept { return on ? kUnindexedSitesLegend : ""; }

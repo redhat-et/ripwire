@@ -3698,8 +3698,6 @@ inline std::optional<std::string> impactText( const std::string& root, const std
     std::vector<NodeId> imCutOrder( seeds.begin(), seeds.end() );
     imCutOrder.insert( imCutOrder.end(), show.begin(), show.end() );
     const ValueRefCut   imValueCut  = valueRefCutBack( valueRefIndexOf( ix ), imCutOrder );
-    // audit 1227 F2: the CLI root's unindexed_sites=, by the same call (answergrade.h impactUnindexedSites)
-    const answergrade::ImpactUnindexed imUnindexed = answergrade::impactUnindexedSites( ing, seeds );
     const PageWindow    ipw         = pageWindow( show.size(), effectiveRowCap( page.limit, 40 ), page.offset );
     ImpactRing          imRing      = impactSlotRing( ing, imBackHops, seeds, reach, ImpactRingLens{ &impTestReach, rank } );
     sizeImpactRing( imRing, page.limit, ipw.end - ipw.begin, show.size(), symbol );   // hub-fold (c), as on the CLI
@@ -3716,6 +3714,10 @@ inline std::optional<std::string> impactText( const std::string& root, const std
         imAttr.markNamed( imNamed, show[ i ] );
     }
     const DefTableListing imListing = defTableListing( imAttr.groups, imNamed );
+    // audit 1227 F2: the CLI root's unindexed_sites= / unindexed_candidates_capped=, by the same call over the same gap attributes
+    const answergrade::ImpactUnindexed imUnindexed = answergrade::impactUnindexedSites( ing, seeds, reach.empty(),
+        impactRingAttrXml( imRing ) + unprovenDefsAttrXml( unprovenDefs ) + implsAttrXml( imContract.contracts, imContract.impls )
+            + defsListedAttrXml( imAttr.groups, imListing ) + declinedCallsAttrXml( declinedCalls ) + declinedIfaceAttrXml( declinedIface ) );
     // IMPACT-POINTER-TAIL (impactptrswitch.h), as on the CLI: past the window's full rows, one <t> pointer row per file
     const std::size_t   imFullEnd   = impactptr::fullRowsEnd( ipw.begin, ipw.end, show.size(), page.limit, page.offset, true );
     const bool          imHasVia    = std::any_of( show.begin() + ipw.begin, show.begin() + imFullEnd, [ & ]( NodeId n ) { return impactRowNameOnly( proven, n ); } );

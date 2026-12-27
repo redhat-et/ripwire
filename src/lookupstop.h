@@ -121,6 +121,17 @@ inline constexpr std::string_view kImpactCutVetoAttrs[] = {
         return !v.empty() && v != "0";
     } );
 }
+}   // namespace detail
+
+// `attrs` (impact root attributes) veto both the coverage page and the cut page: whatever else the root carries, no stop page prints.
+// answergrade.h impactUnindexedSites reads it to skip a scan whose reading could change nothing (the cut list is the narrower one).
+[[nodiscard]] inline bool impactGapVetoed( std::string_view attrs )
+{
+    return detail::vetoedBy( attrs, detail::kImpactCutVetoAttrs );
+}
+
+namespace detail
+{
 
 // Erases ` name="…"` from the open tag at [begin, end) of `doc`; returns the bytes removed.
 inline std::size_t eraseAttr( std::string& doc, std::size_t begin, std::size_t end, std::string_view name )
