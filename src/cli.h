@@ -3031,8 +3031,9 @@ inline constexpr char kHelpTail[] =
         "                               (with --for/--query) a FLAT top-K export for an EXTERNAL reranker: one\n"
         "                               <cand r= s= n= id= k= p= l=><sig>..</sig></cand> row per result — identity + score +\n"
         "                               signature only, no lens/quality extras, no doc bodies. Composes with --top-k.\n"
-        "    --legend=full|compact|dict|last|first legend posture for every XML verb — compact is the default; dict drops the\n"
-        "                               prose for a pointer; full restores the long form; --for answers ANSWER-FIRST and in\n"
+        "    --legend=full|compact|dict|last|first XML legend (default: compact). For shorter answers use --legend=dict:\n"
+        "                               replace repeated definitions with a pointer, keeping rows and warnings.\n"
+        "                               full restores the long form; --for answers ANSWER-FIRST and in\n"
         "                               pages by default (last spells that; on every other XML verb last moves the legend after\n"
         "                               the rows, nothing else); first is the legend-first order, unpaged\n"
         "                               --legend=dict (item D, 2026-11-17) drops the prose legend of ONE TIER — the core plus\n"
@@ -5398,7 +5399,7 @@ static inline void validateLegendModifier( Config& c ) noexcept
     }
     if( !isLegendPosture( c.legend ) )
     {
-        rw::emitTo( stderr, "ripwire: --legend needs full, compact, dict, last or first — got '{}', e.g. --legend=compact\n", std::string_view( c.legend.data(), c.legend.size() ) );
+        rw::emitTo( stderr, "ripwire: --legend needs full, compact, dict, last or first — got '{}'; for shorter XML answers use --legend=dict\n", std::string_view( c.legend.data(), c.legend.size() ) );
         c.ok = false;
     }
     // P1 (capture-audit 2026-09-04, L7): every XML verb honors --legend=compact (main.cpp's runWithCompactLegend

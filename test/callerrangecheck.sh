@@ -218,7 +218,8 @@ def rows(txt, tag):
     return [dict(ATTR.findall(m.group(1))) for m in re.finditer(r'<' + tag + r' ([^>]*?)/?>', txt)]
 def last(n): return re.split(r"\.|::", n)[-1]
 langs = ["cpp", "py", "ts", "rs", "go"]
-E_CLAUSE, IN_CLAUSE = "so p= to e= is one ranged Read", "in_id='s name line to last line"   # in the full clause and the compact term
+E_CLAUSE, IN_CLAUSE = "so p= to e= is one ranged Read", "in_id='s name line to last line"
+E_COMPACT = "last body line; read p= to e=; absent=unknown, never 0"
 
 # R0 presence
 for lg in langs:
@@ -275,7 +276,7 @@ for lg in langs + ["modonly"]:
         j = 0
         while j < min(len(s), len(off)) - i and s[-1 - j] == off[-1 - j]: j += 1
         ins, rem = s[i:len(s) - j], off[i:len(off) - j]
-        if rem == "" and (E_CLAUSE in ins or IN_CLAUSE in ins) and "-->" not in ins and i < s.find("-->"):
+        if rem == "" and (E_CLAUSE in ins or E_COMPACT in ins or IN_CLAUSE in ins) and "-->" not in ins and i < s.find("-->"):
             continue
         no("(R3) %s_%s differs from its twin beyond the attribute and its legend clause: +%r -%r" % (kind, lg, ins[:160], rem[:160]))
 (ok if checked >= 21 else no)("(R3) %d answers: attribute + clause removed == the kill-switch twin byte for byte (>= 21 checked)" % checked)
@@ -308,7 +309,7 @@ for lg in langs:
 # R5 legend present-only: an answer carrying the attribute defines it; one not carrying it pays no clause
 n = 0; n5bad = False
 for lg in langs:
-    for kind, clause, attr in (("c", E_CLAUSE, "e"), ("cc", E_CLAUSE, "e"), ("u", IN_CLAUSE, "in_at"), ("uc", IN_CLAUSE, "in_at")):
+    for kind, clause, attr in (("c", E_COMPACT, "e"), ("cc", E_CLAUSE, "e"), ("u", IN_CLAUSE, "in_at"), ("uc", IN_CLAUSE, "in_at")):
         txt = rd("%s_%s.on" % (kind, lg))
         carries = any(attr in r for r in rows(txt, "s" if attr == "e" else "u"))
         if carries and clause not in txt: no("(R5) %s_%s carries %s= but not its clause %r" % (kind, lg, attr, clause)); n5bad = True
@@ -317,7 +318,7 @@ for lg in langs:
 mo = rd("c_modonly.on")
 mrows = rows(mo, "s")
 if not mrows: no("(R5) the module-scope-only answer has zero rows")
-elif any("e" in r for r in mrows) or E_CLAUSE in mo: no("(R5) the module-scope-only answer carries e= or its clause")
+elif any("e" in r for r in mrows) or E_COMPACT in mo or E_CLAUSE in mo: no("(R5) the module-scope-only answer carries e= or its clause")
 elif n < 20: no("(R5) only %d answers carry the attribute and define it (>= 20)" % n)
 elif n5bad: no("(R5) an answer's legend disagrees with its rows (above)")
 else: ok("(R5) %d answers define what they carry; the module-scope-only answer (%d rows) pays no clause" % (n, len(mrows)))

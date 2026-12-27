@@ -733,7 +733,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // LEGEND-PRESENT-ALL: one row per VALUE (valueItem), so a set="floor" page carries the floor reading alone and an exact page the
     // exact one; the full dialect (answergrade.h kCallersSetLegend) keeps both.
     { "hop_tested",        "hop_tested=/hop_untested=", false, "callers", MapHeaderRead::No, {}, "callers" },
-    { "set",               "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen)", false, "callers", MapHeaderRead::No, "exact", "callers" },
+    { "set",               "set=exact: all indexed callers (one def, all name sites proven; by-name, framework and outside calls unseen)", false, "callers", MapHeaderRead::No, "exact", "callers" },
     { "set",               "set=floor why=K:N unproven=: at least these, N sites of kind K unproven", false, "callers", MapHeaderRead::No, "floor", "callers" },
     // X2 3b NOTFOUND (src/forgraphverb.h kFileScopeVerbLegend), present-only: a --callers selector that named an indexed FILE
     { "file",              "file=: of= names an indexed FILE, not a symbol: the callers of its definitions another file calls (defs= groups; a same-file caller is a row too)", false, "callers", MapHeaderRead::No, {}, "callers" },
@@ -742,7 +742,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "sites_at",          "<s sites_at=>: its leaf-name calls not proven elsewhere, as [file:]line (p=: def line, default file); not proof each binds", true, "s", MapHeaderRead::No, {}, "callers" },
     { "sites_total",       "<s sites_total=N>: N sites, sites_at= lists the first 16; next= (the uses verb) lists all", true, "s", MapHeaderRead::No, {}, "callers" },
     // CALLER-RANGE (callerrange.h kCallerEndLegend): a callers row's last line, keyed to the callers schema (the map's <s> has none)
-    { "e",                 "<s e=>: its last line, body-inclusive, so p= to e= is one ranged Read; absent=unknown, never 0", true, "s", MapHeaderRead::No, {}, "callers" },
+    { "e",                 "<s e=>: last body line; read p= to e=; absent=unknown, never 0", true, "s", MapHeaderRead::No, {}, "callers" },
     // STRING-IMPORT (fordottedstring.h): the --callers element keeps no comment in the compact layer, so each attribute it prints is defined
     // here, ELEMENT-qualified (<dotted_strings>/<ds>) and keyed to the callers schema; --for keeps the element's own comment.
     { "hedge",             "<dotted_strings hedge=>: the whole claim: a string in the source names a shown symbol; no edge, in no count or est_tokens; whether an import sink loads it is not traced", true, "dotted_strings", MapHeaderRead::No, {}, "callers" },
