@@ -188,6 +188,45 @@ inline constexpr LintExtRow kLintExtRows[] = {
 #endif
 };
 
+// The extensions of PROGRAMMING languages this build may not index: one table for every reader of the crawl's unsupported-ext rows
+// that wants code only (arch.h archUnindexedCodeExt: a FROM-side file no rule could judge; answergrade.h unindexedSites: a line there
+// may be a caller). The unsupported-ext population also holds .txt, .css, .html, lock files, snapshots and every other text file
+// nothing reads; none carries an import a layering rule judges, and a whole-word mention there is not a call (audit 1227 fix round 1:
+// 0 of 40 hand-graded --impact / --callers changes on three trees were code). An entry this build does index is inert (the crawl never
+// rows it as unsupported): .cuh, and .sv / .v under the optional SystemVerilog grammar. .scm is left OUT on purpose: in a code tree it
+// is overwhelmingly tree-sitter query files (`#eq?` predicates), not Scheme. Lower-case with the leading dot: SkippedFile::ext's spelling.
+inline constexpr std::array<std::string_view, 48> kUnindexedCodeExts = {{
+    ".scala", ".sc", ".hs", ".lhs", ".ml", ".mli", ".fs", ".fsi", ".fsx", ".vb", ".zig", ".nim", ".jl", ".r", ".pl", ".pm",
+    ".groovy", ".erl", ".hrl", ".cr", ".d", ".f90", ".f95", ".pas", ".adb", ".ads", ".cob", ".cbl", ".vue", ".svelte", ".astro",
+    ".elm", ".purs", ".rkt", ".lisp", ".el", ".coffee", ".hx", ".sol", ".tcl", ".v", ".sv", ".vhd",
+    ".hip", ".inl", ".ipp", ".tcc", ".cuh",
+}};
+inline bool isUnindexedCodeExt( std::string_view ext ) noexcept
+{
+    return isOneOf( ext, kUnindexedCodeExts );
+}
+// Not code, but read by the callers grade's scan too: config formats whose values name a callable that a tool runs (setuptools
+// `entry_points` in setup.cfg, pytest / tox plugin and hook keys in .ini). answergradecheck (A2) `tool = pkg.lib:cfg_entry`.
+inline constexpr std::array<std::string_view, 2> kUnindexedEntryPointExts = {{ ".cfg", ".ini" }};
+inline bool isUnindexedEntryPointExt( std::string_view ext ) noexcept
+{
+    return isOneOf( ext, kUnindexedEntryPointExts );
+}
+// Of those, the languages whose identifiers may hold `-` (Lisp family, COBOL): there `fetch-http-handler` is one word, not three.
+inline constexpr std::array<std::string_view, 5> kHyphenIdentExts = {{ ".rkt", ".lisp", ".el", ".cob", ".cbl" }};
+inline bool hyphenIdentPath( std::string_view path )
+{
+    const std::size_t dot   = path.rfind( '.' );
+    const std::size_t slash = path.rfind( '/' );
+    if( dot == std::string_view::npos || ( slash != std::string_view::npos && dot < slash ) )
+    {
+        return false;
+    }
+    std::string ext( path.substr( dot ) );
+    strkern::lowerAsciiInPlace( ext );
+    return isOneOf( ext, kHyphenIdentExts );
+}
+
 /// Classify a path by its supported extension, returning Unknown when no extension matches.
 inline Lang langOfPath( std::string_view path ) noexcept
 {

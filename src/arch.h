@@ -672,18 +672,12 @@ inline bool archViolates( const ArchRules& r, int la, int lb )
 // 240 files) — the identity-hashed baseline this verb already has matched 480/480 scenarios where count-only matched 360/480;
 // the gap left was qualifying the observation, which is the honesty rule applied to --arch.
 //
-// The extension table names PROGRAMMING languages only. The unsupported-ext population also holds .txt, .css, .html and every
-// other text file nothing reads, and none of those carries an import a layering rule judges — counting them would read every
-// rule over a ui/ directory UNKNOWN forever, which is noise, not honesty. An entry for an extension this build does index is
-// inert (the crawl never rows it as unsupported). Lower-case with the leading dot: SkippedFile::ext's own spelling.
-inline constexpr std::array<std::string_view, 44> kArchUnindexedCodeExts = {{
-    ".scala", ".sc", ".hs", ".lhs", ".ml", ".mli", ".fs", ".fsi", ".fsx", ".vb", ".zig", ".nim", ".jl", ".r", ".pl", ".pm",
-    ".groovy", ".erl", ".hrl", ".cr", ".d", ".f90", ".f95", ".pas", ".adb", ".ads", ".cob", ".cbl", ".vue", ".svelte", ".astro",
-    ".elm", ".purs", ".rkt", ".scm", ".lisp", ".el", ".coffee", ".hx", ".sol", ".tcl", ".v", ".sv", ".vhd",
-}};
+// The extension table (lintrules.h kUnindexedCodeExts, shared with the callers grade's unindexed-file scan, answergrade.h
+// unindexedSites) names PROGRAMMING languages only: the unsupported-ext population also holds .txt, .css, .html and every other
+// text file nothing reads, and none of those carries an import a layering rule judges.
 inline bool archUnindexedCodeExt( std::string_view ext ) noexcept
 {
-    return isOneOf( ext, kArchUnindexedCodeExts );
+    return isUnindexedCodeExt( ext );
 }
 
 // One rule with an unjudged file on its FROM side: the rule as the rules file spells it, and how many such files.

@@ -54,6 +54,7 @@
 #include "infra/namesplit.h" // isIdentChar
 #include "infra/sortutil.h"  // equalRange / binarySearch — the house ordered search (searchcallcheck)
 #include "infra/tablelookup.h" // inSet — kGapTableLangs membership
+#include "lintrules.h"        // isUnindexedCodeExt / hyphenIdentPath / langOfPath — R2, which unindexed files the scan reads
 #include "ingest.h"          // spanTiersOfFiles / spanTierAt / kDefaultMaxFileBytes
 #include "mapinventory.h"    // isInventoryCodeSymbol
 #include "model.h"
@@ -1374,28 +1375,66 @@ inline void resolverResidues( Grade& gr, const IngestResult& ing, const Graph& g
 
 }   // namespace detail
 
-// C6's scan, one place for every surface that reads it (the callers grade here; --impact's and --safe-delete's unindexed_sites=,
-// verbs_navigate.h): the lines in the files the graph did not index (an unsupported extension the crawl kept as text, or a file
-// over the size cap, read in pieces) that hold `leaf` as a whole word, docs excluded. readWhole is false when the scan stopped
-// short (degraded, a capped candidate list, a file it could not read): then n is a floor.
+// C6's scan, one place for every surface that reads it (the callers grade here; --impact's unindexed_sites=, --safe-delete's and
+// --edit-check's callers_why=): the lines in the files the graph did not index that hold `leaf` as a whole word, docs excluded.
+// R2 (audit 1227 fix round 1): only files that can hold CODE are read: an unsupported-ext file of a programming language
+// (lintrules.h kUnindexedCodeExts) or an entry-point config (setup.cfg, .ini: kUnindexedEntryPointExts), or a file of an indexed code
+// language the crawl dropped over its size ceiling. Lock files,
+// snapshots, .env, minified HTML, oversize JSON and every other text file are never read (0 of 40 hand-graded hits there were a
+// caller). readWhole is false when the scan stopped short (degraded, the crawl's row cap hid a code-ext file, a file it could not
+// read): then n is a floor.
 struct UnindexedSites
 {
     std::size_t n         = 0;
     bool        readWhole = true;
 };
+namespace detail
+{
+// R2's candidates: the crawl's unsupported-ext rows of a programming language (or an entry-point config, lintrules.h
+// kUnindexedEntryPointExts), with their EXACT count from the extension
+// histogram (the rows are capped at 500 a class; a count above the rows is a code file the scan cannot see: a floor)
+inline CrawlSkips unindexedCodeCandidates( const CrawlSkips& skips )
+{
+    CrawlSkips out;
+    const auto read = []( std::string_view ext ) { return isUnindexedCodeExt( ext ) || isUnindexedEntryPointExt( ext ); };
+    std::ranges::copy_if( skips.unsupported, std::back_inserter( out.unsupported ), [ & ]( const SkippedFile& r ) { return read( r.ext ); } );
+    for( const UnindexedExt& e : skips.unindexedExts )
+    {
+        out.unsupportedFiles += read( e.ext ) ? e.files : 0;
+    }
+    out.unsupportedFiles = std::max<std::uint64_t>( out.unsupportedFiles, out.unsupported.size() );
+    return out;
+}
+// ... and the oversize files of an indexed code language (oversize JSON / YAML / data is not read)
+inline std::vector<SkippedOversize> oversizeCodeFiles( std::span<const SkippedOversize> rows )
+{
+    std::vector<SkippedOversize> out;
+    std::ranges::copy_if( rows, std::back_inserter( out ), []( const SkippedOversize& r ) { return isCodeLang( langOfPath( r.path ) ); } );
+    return out;
+}
+// `leaf` as a whole word in `line`; `hyphenIdent`: `-` is an identifier byte there (lintrules.h kHyphenIdentExts)
+inline bool wholeWordIn( std::string_view line, std::string_view leaf, bool hyphenIdent ) noexcept
+{
+    const auto ident = [ & ]( char c ) { return rw::namesplit::isIdentChar( c ) || ( hyphenIdent && c == '-' ); };
+    for( std::size_t at = line.find( leaf ); at != std::string_view::npos; at = line.find( leaf, at + 1 ) )
+    {
+        if( ( at == 0 || !ident( line[at - 1] ) ) && ( at + leaf.size() >= line.size() || !ident( line[at + leaf.size()] ) ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+}   // namespace detail
 inline UnindexedSites unindexedSites( const IngestResult& ing, std::string_view leaf )
 {
-    const GrepAuxCollection aux = grepCollectAux( ing.crawlSkips, std::string( leaf ), false, kDefaultMaxFileBytes, kGrepScanStackBytes, ing.skippedOversize );
+    const CrawlSkips                   code     = detail::unindexedCodeCandidates( ing.crawlSkips );
+    const std::vector<SkippedOversize> oversize = detail::oversizeCodeFiles( ing.skippedOversize );
+    const GrepAuxCollection aux = grepCollectAux( code, std::string( leaf ), false, kDefaultMaxFileBytes, kGrepScanStackBytes, oversize );
     std::size_t             n   = 0;
     for( const GrepAuxHit& h : aux.hits )
     {
-        const std::string_view l     = h.text;
-        bool                   whole = false;
-        for( std::size_t at = l.find( leaf ); at != std::string_view::npos && !whole; at = l.find( leaf, at + 1 ) )
-        {
-            whole = ( at == 0 || !rw::namesplit::isIdentChar( l[at - 1] ) ) && ( at + leaf.size() >= l.size() || !rw::namesplit::isIdentChar( l[at + leaf.size()] ) );
-        }
-        n += ( whole && pathTierOf( h.path ) != PathTier::Doc ) ? 1 : 0;
+        n += ( pathTierOf( h.path ) != PathTier::Doc && detail::wholeWordIn( h.text, leaf, hyphenIdentPath( h.path ) ) ) ? 1 : 0;
     }
     return { n, aux.readWhole() };
 }

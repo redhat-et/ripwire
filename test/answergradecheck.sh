@@ -62,6 +62,10 @@
 #         file over the 4 MB size cap or in a file no grammar reads (.hs) answers --callers count="0" set="floor" with
 #         why= holding unindexed:1 (CLI root and the MCP twin find_referencing_symbols); a true zero (no text anywhere else) stays
 #         why="zero" exactly (premise: both shapes seen, FAIL on zero judged)
+#   (A13) audit 1227 fix round 1, R2 (red on the 656323d33 binary): the scan reads only files that can hold CODE. A name whose only
+#         mention is in a lock file, a jest snapshot, a .env, a minified .html, an oversize .json or a tree-sitter .scm query, or inside
+#         a hyphenated word of a Lisp file (`fetch-http-handler` for handler), answers --callers why="zero" exactly; the same name called
+#         from a .hs file (a programming-language extension no grammar reads) or an oversize .c still floors unindexed:1 (premise: 8 judged)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -864,6 +868,32 @@ c, st, w = zcallers("lonely_zz"); judged += 1
 (ok if c == "0" and st == "floor" and w == "zero" else no)("(A12) control --callers=lonely_zz (a true zero): count=%s set=%s why=%s (want why=zero exactly)" % (c, st, w))
 print("  (A12) premise: zero answers judged=%d" % judged)
 if judged < 5: no("(A12) premise: fewer than 5 zero answers judged")
+
+# (A13) R2: which unindexed files the scan reads (answergrade.h unindexedSites; lintrules.h kUnindexedCodeExts)
+pad_json = '{"rows": [' + ",".join(['{"k": "pad%d"}' % i for i in range(160000)]) + ']}\n'   # > 4 MB: an oversize data file
+n13 = fixture("noise13", {
+    "src/core.c": "".join("int %s(int v) { return v + %d; }\n" % (f, i) for i, f in enumerate(
+        ("in_lock", "in_snap", "in_env", "in_html", "in_json", "in_scm", "handler", "via_hs", "via_big"))),
+    "yarn.lock": "in_lock@^1.0.0:\n  version \"1.0.0\"\n",
+    "test/__snapshots__/a.test.js.snap": "exports[`renders in_snap 1`] = `<div>in_snap</div>`;\n",
+    ".env.sample": "in_env=1\n",
+    "web/index.html": "<script>var a=in_html(1);</script>\n",
+    "bench/data.json": pad_json.replace('"pad7"', '"in_json"'),
+    "queries/tags.scm": "((identifier) @name (#eq? @name \"in_scm\"))\n",
+    "tools/client.el": "(defun run () (fetch-http-handler 3))\n",
+    "src/other.hs": "main = print (via_hs 3)\n",
+    "src/big.c": "int big13(int v) { return via_big(v); }\n" + ("/* pad */\n" * 430000)})
+z = n13
+judged13 = 0
+for sym, where in (("in_lock", "yarn.lock"), ("in_snap", "a jest .snap"), ("in_env", ".env.sample"), ("in_html", "an .html"),
+                   ("in_json", "an oversize .json"), ("in_scm", "a .scm query"), ("handler", "fetch-http-handler in a .el")):
+    c, st, w = zcallers(sym); judged13 += 1
+    (ok if c == "0" and w == "zero" else no)("(A13) --callers=%s, named only in %s: count=%s why=%s (want why=zero exactly: not code)" % (sym, where, c, w))
+for sym, where in (("via_hs", "a .hs file"), ("via_big", "an oversize .c")):
+    c, st, w = zcallers(sym); judged13 += 1
+    (ok if c == "0" and w and re.search(r"(^|,)unindexed:1(,|$)", w) else no)("(A13) --callers=%s, called from %s: why=%s (want unindexed:1 kept)" % (sym, where, w))
+print("  (A13) premise: answers judged=%d" % judged13)
+if judged13 < 8: no("(A13) premise: fewer than 8 answers judged")
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):
