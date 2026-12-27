@@ -2020,30 +2020,217 @@ inline std::optional<RouteChoice> changeImpactTaskChoice( const RouteContext& ct
                         commandWithValue( ctx.root, "--impact=", ctx.symbols[0] ), 100, 63 };
 }
 
-// `who calls SYM` / `callers of SYM` / `what calls SYM` — one exact indexed symbol plus callers wording routes to
-// --callers=SYM (#1027 item 3; abstained with score 0 before). The symbol count is checked first: it is already
-// resolved, so a task without exactly one symbol leaves here before any wording is scored.
-// Is `word` the word right before or right after the task's one resolved symbol (a terse two-word ask: `callers X`, `X body`)?
-inline bool besideSymbol( const RouteContext& ctx, std::string_view word ) noexcept
+// ── request shape for the symbol-grain phrase cards (AUDIT-1227 F2; FIX-1 a) ────────────────────────────────────────────────────
+// The first version scored a card's cue word ANYWHERE in the task, so `a body of evidence that X …`, `in the definition of done … X`
+// and `what does the comment above X call this pattern` routed --expand / --defs / --callees on X. A card now fires only when its cue
+// sits in a REQUEST position next to the symbol, the symbol (or `it`/`its` standing for it) being the cue's object: `body of X`,
+// `X's body`, `definition of X`, `where is X defined`, `which file defines X`, `callees of X`, `what does X call`, `what X calls`.
+// One row per shape: the clause words right BEFORE the symbol (nearest first) and right AFTER it. Further rules:
+//  - a TERSE row (`X body`, `callers X`) holds only in a task of at most kTerseWords words or for a backticked symbol: in a sentence,
+//    the word before the cue is often the subject of something else (`Readme body text …`);
+//  - a task longer than kLongTaskBytes, or with a blank line (an issue, a pasted report) has headings and asides any word of which
+//    can sit next to a name: there only a backticked symbol counts, and no `it`;
+//  - a symbol on a markdown heading line is a heading, never an object;
+//  - a cue phrase that is itself negated (`don't show me X's body`) does not count (cueNegationAt).
+struct RequestShape
 {
-    const std::size_t at = boundedFind( ctx.task, ctx.symbols[0] );
-    if( at == std::string_view::npos )
+    std::array<std::string_view, 3> before{};   // nearest first
+    std::array<std::string_view, 2> after{};    // nearest first
+    bool                            endsClause = false;   // nothing may follow `after` in its clause (`what does X call?`)
+    bool                            terse      = false;
+};
+
+enum class ShapeCard : std::uint8_t { Callers, Callees, Defs, Body };
+
+struct ShapeRow
+{
+    ShapeCard    card;
+    RequestShape shape;
+};
+
+inline constexpr std::size_t kTerseWords    = 4;
+inline constexpr std::size_t kLongTaskBytes = 300;
+
+inline constexpr ShapeRow kShapeRows[] = {
+    { ShapeCard::Callers, { { "callers" }, {}, false, true } },
+    { ShapeCard::Callers, { {}, { "callers" }, true, true } },
+    { ShapeCard::Callees, { { "of", "callees" }, {}, false, false } },
+    { ShapeCard::Callees, { {}, { "callees" }, true, true } },
+    { ShapeCard::Callees, { { "does", "what" }, { "call" }, true, false } },
+    { ShapeCard::Callees, { { "does", "functions", "which" }, { "call" }, true, false } },
+    { ShapeCard::Callees, { { "what" }, { "calls" }, true, false } },
+    { ShapeCard::Defs, { { "of", "definition" }, {}, false, false } },
+    { ShapeCard::Defs, { { "of", "declaration" }, {}, false, false } },
+    { ShapeCard::Defs, { { "is", "where" }, { "defined" }, false, false } },
+    { ShapeCard::Defs, { { "is", "where" }, { "declared" }, false, false } },
+    { ShapeCard::Defs, { { "where" }, { "is", "defined" }, false, false } },
+    { ShapeCard::Defs, { { "defines", "file", "which" }, {}, false, false } },
+    { ShapeCard::Body, { { "of", "body" }, {}, false, false } },
+    { ShapeCard::Body, { { "of", "source", "full" }, {}, false, false } },
+    { ShapeCard::Body, { { "of", "code", "source" }, {}, false, false } },
+    { ShapeCard::Body, { {}, { "body" }, false, true } },
+    { ShapeCard::Body, { {}, { "in", "full" }, true, false } },
+};
+
+// The clause words right after `pos`, nearest first, at most three; a possessive `'s` right after the symbol is skipped.
+inline ClauseWords clauseWordsAfter( std::string_view lower, std::size_t pos ) noexcept
+{
+    ClauseWords out;
+    std::size_t at = pos;
+    while( out.n < 3 )
+    {
+        while( at < lower.size() && ( lower[at] == ' ' || lower[at] == '\'' || lower[at] == '`' ) )
+        {
+            ++at;
+        }
+        std::size_t end = at;
+        while( end < lower.size() && namesplit::isIdentChar( lower[end] ) )
+        {
+            ++end;
+        }
+        if( end == at )
+        {
+            break;
+        }
+        const std::string_view word = lower.substr( at, end - at );
+        if( !( out.n == 0 && word == "s" && at > 0 && lower[at - 1] == '\'' ) )
+        {
+            out.w[out.n++] = word;
+        }
+        at = end;
+    }
+    return out;
+}
+
+// How many words of `seq` (it ends at its first empty slot) the first words of `cw` spell, or npos when they do not.
+template< std::size_t N >
+inline std::size_t sequenceMatch( const ClauseWords& cw, const std::array<std::string_view, N>& seq ) noexcept
+{
+    std::size_t len = 0;
+    while( len < N && !seq[len].empty() )
+    {
+        if( len >= cw.n || cw.w[len] != seq[len] )
+        {
+            return std::string_view::npos;
+        }
+        ++len;
+    }
+    return len;
+}
+
+// One place the task names the symbol: [begin, end), and how.
+struct SymbolSpan
+{
+    std::size_t begin      = 0;
+    std::size_t end        = 0;
+    bool        backticked = false;
+    bool        pronoun    = false;   // `it` / `its` after the symbol's first mention
+};
+
+inline bool onHeadingLine( std::string_view task, std::size_t pos ) noexcept
+{
+    const std::size_t lineStart = task.rfind( '\n', pos == 0 ? 0 : pos - 1 );
+    const std::size_t from      = lineStart == std::string_view::npos ? 0 : lineStart + 1;
+    const std::size_t first     = task.find_first_not_of( " \t", from );
+    return first != std::string_view::npos && first <= pos && task[first] == '#';
+}
+
+// Every span of the task that names its one resolved symbol: word-bounded occurrences, a scoped token that resolved to it (the
+// `(*T).M` spelling), and in a short task `it` / `its` after the first mention.
+inline std::vector<SymbolSpan> symbolSpans( const RouteContext& ctx )
+{
+    std::vector<SymbolSpan> out;
+    const std::string&      sym  = ctx.symbols[0];
+    const auto              push = [&]( const std::size_t b, const std::size_t e, const bool pronoun )
+    {
+        const bool ticked = b > 0 && e < ctx.task.size() && ctx.task[b - 1] == '`' && ctx.task[e] == '`';
+        out.push_back( { b, e, ticked, pronoun } );
+    };
+    for( std::size_t p = boundedFind( ctx.task, sym ); p != std::string_view::npos; p = boundedFind( ctx.task, sym, p + 1 ) )
+    {
+        push( p, p + sym.size(), false );
+    }
+    if( out.empty() )
+    {
+        walkSelectorTokens( ctx.task, [&]( const std::size_t at, const std::string_view token )
+        {
+            if( readScopedToken( token, ctx.ing ).selector == sym )
+            {
+                push( at, at + token.size(), false );
+            }
+        } );
+    }
+    if( out.empty() )
+    {
+        return out;
+    }
+    const std::size_t firstEnd = out.front().end;
+    for( const std::string_view pronoun : { std::string_view( "its" ), std::string_view( "it" ) } )
+    {
+        for( std::size_t p = boundedFind( ctx.lower, pronoun, firstEnd ); p != std::string_view::npos; p = boundedFind( ctx.lower, pronoun, p + 1 ) )
+        {
+            push( p, p + pronoun.size(), true );
+        }
+    }
+    return out;
+}
+
+inline std::size_t taskWordCount( std::string_view task ) noexcept
+{
+    std::size_t n = 0;
+    for( std::size_t i = task.find_first_not_of( " \t\n\r" ); i != std::string_view::npos; i = task.find_first_not_of( " \t\n\r", i ) )
+    {
+        ++n;
+        i = task.find_first_of( " \t\n\r", i );
+    }
+    return n;
+}
+
+// Does the task ask `card`'s question of its one symbol in a request shape (see kShapeRows)?
+inline bool requestShaped( const RouteContext& ctx, ShapeCard card )
+{
+    if( ctx.symbols.size() != 1 || ctx.symbols[0].starts_with( '@' ) )   // an Elixir @attribute: --callers=@x is the line seed
     {
         return false;
     }
-    if( wordBefore( ctx.lower, at ).word == word )
+    const bool        longTask = ctx.task.size() > kLongTaskBytes || ctx.task.find( "\n\n" ) != std::string_view::npos;
+    const std::size_t words    = taskWordCount( ctx.task );
+    for( const SymbolSpan& span : symbolSpans( ctx ) )
     {
-        return true;
+        if( ( longTask && !span.backticked ) || onHeadingLine( ctx.task, span.begin ) )
+        {
+            continue;
+        }
+        const ClauseWords before = clauseWordsBefore( ctx.lower, span.begin );
+        const ClauseWords after  = clauseWordsAfter( ctx.lower, span.end );
+        for( const ShapeRow& row : kShapeRows )
+        {
+            if( row.card != card || ( row.shape.terse && !span.pronoun && !span.backticked && words > kTerseWords ) )
+            {
+                continue;
+            }
+            const std::size_t nb = sequenceMatch( before, row.shape.before );
+            const std::size_t na = sequenceMatch( after, row.shape.after );
+            if( nb == std::string_view::npos || na == std::string_view::npos || ( row.shape.endsClause && after.n != na ) )
+            {
+                continue;
+            }
+            // the phrase starts at its farthest BEFORE word, or at the symbol: a negation in front of it refuses the whole ask
+            const std::size_t phraseAt = nb > 0 ? std::size_t( before.w[nb - 1].data() - ctx.lower.data() ) : span.begin;
+            if( cueNegationAt( ctx.lower, phraseAt ) == CueNegation::None )
+            {
+                return true;
+            }
+        }
     }
-    std::size_t from = at + ctx.symbols[0].size();
-    while( from < ctx.lower.size() && ( ctx.lower[from] == ' ' || ctx.lower[from] == '`' || ctx.lower[from] == '\'' ) )
-    {
-        ++from;
-    }
-    return ctx.lower.substr( from, word.size() ) == word
-        && ( from + word.size() == ctx.lower.size() || !namesplit::isIdentChar( ctx.lower[from + word.size()] ) );
+    return false;
 }
 
+// `who calls SYM` / `callers of SYM` / `what calls SYM` — one exact indexed symbol plus callers wording routes to
+// --callers=SYM (#1027 item 3; abstained with score 0 before). The symbol count is checked first: it is already
+// resolved, so a task without exactly one symbol leaves here before any wording is scored. The terse `callers X` / `X callers` form
+// (AUDIT-1227 A07) is a request shape (kShapeRows). The Spanish/German/Chinese cues the first version added are gone (FIX-1 b): they
+// had no negation, and German capitalises every noun, so `wer ruft … der Server` bound a common noun.
 inline std::optional<RouteChoice> symbolCallersTaskChoice( const RouteContext& ctx )
 {
     if( ctx.symbols.size() != 1 || ctx.symbols[0].starts_with( '@' ) )   // an Elixir @attribute: --callers=@x is the line seed
@@ -2051,11 +2238,8 @@ inline std::optional<RouteChoice> symbolCallersTaskChoice( const RouteContext& c
         return std::nullopt;
     }
     const int callersScore = phraseScore( ctx.lower, { { "who calls", 9 }, { "callers of", 9 }, { "what calls", 8 },
-                                                       { "which functions call", 8 }, { "who invokes", 8 },
-                                                       // the same question in Spanish, German and Chinese (AUDIT-1227 A11, A13)
-                                                       { "quien llama a", 9 }, { "qui\xC3\xA9n llama a", 9 }, { "wer ruft", 9 },
-                                                       { "\xE8\xB0\x81\xE8\xB0\x83\xE7\x94\xA8", 9 } } )
-                           + ( besideSymbol( ctx, "callers" ) ? 8 : 0 );   // the terse `callers X` / `X callers` form (AUDIT-1227 A07)
+                                                       { "which functions call", 8 }, { "who invokes", 8 } } )
+                           + ( requestShaped( ctx, ShapeCard::Callers ) ? 8 : 0 );
     if( callersScore < 8 )
     {
         return std::nullopt;
@@ -2064,78 +2248,39 @@ inline std::optional<RouteChoice> symbolCallersTaskChoice( const RouteContext& c
                         commandWithValue( ctx.root, "--callers=", ctx.symbols[0] ), 100, 62 };
 }
 
-// ── three more symbol-grain readings (AUDIT-1227 F2): the verb exists, the router never named it ───────────────────────────────
-// Each needs exactly one resolved symbol (a leading @ is the line seed, as above) and wording that names the verb's own question;
-// a negated cue does not count (cueNegatedAt), so `not its body` is no body request.
-inline bool oneBindableSymbol( const RouteContext& ctx ) noexcept
+// ── three more symbol-grain readings (AUDIT-1227 F2): the verb exists, the router never named it. Each is a request shape. ────────
+struct ShapeCardRoute
 {
-    return ctx.symbols.size() == 1 && !ctx.symbols[0].starts_with( '@' );
+    ShapeCard   card;
+    const char* id;
+    const char* reason;
+    const char* flag;
+};
+
+inline constexpr ShapeCardRoute kShapeCardRoutes[] = {
+    { ShapeCard::Callees, "symbol-callees", "callees asked of one exact indexed symbol", "--callees=" },
+    { ShapeCard::Defs, "symbol-defs", "where-defined asked of one exact indexed symbol", "--defs=" },
+    { ShapeCard::Body, "symbol-body", "its body asked of one exact indexed symbol", "--expand=" },
+};
+
+inline std::optional<RouteChoice> shapeCardChoice( const RouteContext& ctx, const ShapeCardRoute& route )
+{
+    if( !requestShaped( ctx, route.card ) )
+    {
+        return std::nullopt;
+    }
+    return RouteChoice{ route.id, "ripwire-navigate", route.reason, commandWithValue( ctx.root, route.flag, ctx.symbols[0] ), 100, 62 };
 }
 
-// `what does X call` / `callees of X` — the outward edges, --callees=SYM. The `what does … call` form needs the symbol BETWEEN the
-// two words, so `what does the caller of X return` (no `call` after X) is not it.
-inline std::optional<RouteChoice> symbolCalleesTaskChoice( const RouteContext& ctx )
-{
-    if( !oneBindableSymbol( ctx ) )
-    {
-        return std::nullopt;
-    }
-    const std::size_t at       = boundedFind( ctx.task, ctx.symbols[0] );
-    const std::size_t doesAt   = boundedFind( ctx.lower, "does" );
-    const bool        doesCall = at != std::string_view::npos && doesAt != std::string_view::npos && doesAt < at
-                              && boundedFind( ctx.lower, "call", at ) != std::string_view::npos
-                              && ( boundedFind( ctx.lower, "what" ) < doesAt || boundedFind( ctx.lower, "which" ) < doesAt );
-    const int calleesScore = wordScore( ctx.lower, { { "callees", 9 } } )
-                           + phraseScore( ctx.lower, { { "what it calls", 8 }, { "functions it calls", 8 } } ) + ( doesCall ? 9 : 0 );
-    if( calleesScore < 8 )
-    {
-        return std::nullopt;
-    }
-    return RouteChoice{ "symbol-callees", "ripwire-navigate", "callees wording plus one exact indexed symbol",
-                        commandWithValue( ctx.root, "--callees=", ctx.symbols[0] ), 100, 62 };
-}
-
-// `where is X defined` / `definition of X` / `which file defines X` — the declaration site, --defs=SYM. `implemented` stays with
-// locate-implementation (a feature, often not one indexed name).
-inline std::optional<RouteChoice> symbolDefsTaskChoice( const RouteContext& ctx )
-{
-    if( !oneBindableSymbol( ctx ) )
-    {
-        return std::nullopt;
-    }
-    const bool whereDefined = cueAffirmed( ctx.lower, CueMatch::WordBounded, "where" )
-                           && ( boundedFind( ctx.lower, "defined" ) != std::string_view::npos
-                             || boundedFind( ctx.lower, "declared" ) != std::string_view::npos );
-    const int defsScore = phraseScore( ctx.lower, { { "definition of", 8 }, { "which file defines", 9 }, { "declaration of", 8 } } )
-                        + ( whereDefined ? 9 : 0 );
-    if( defsScore < 8 )
-    {
-        return std::nullopt;
-    }
-    return RouteChoice{ "symbol-defs", "ripwire-navigate", "where-defined wording plus one exact indexed symbol",
-                        commandWithValue( ctx.root, "--defs=", ctx.symbols[0] ), 100, 62 };
-}
-
-// `show me the body of X` / `X body` / `X in full` — the whole definition, --expand=SYM (the understand-symbol card's verb, asked
-// for by the thing it prints rather than by an explanatory cue).
+inline std::optional<RouteChoice> symbolCalleesTaskChoice( const RouteContext& ctx ) { return shapeCardChoice( ctx, kShapeCardRoutes[0] ); }
+inline std::optional<RouteChoice> symbolDefsTaskChoice( const RouteContext& ctx ) { return shapeCardChoice( ctx, kShapeCardRoutes[1] ); }
 inline std::optional<RouteChoice> symbolBodyTaskChoice( const RouteContext& ctx )
 {
-    if( !oneBindableSymbol( ctx ) )
-    {
-        return std::nullopt;
-    }
     if( has( ctx.lower, "understand" ) || has( ctx.lower, "implementation" ) || has( ctx.lower, "how does" ) )
     {
-        return std::nullopt;   // the understand-symbol card's gate: it names the same --expand under its own intent
+        return std::nullopt;   // the understand-symbol card's wording: it names the same --expand under its own intent
     }
-    const int bodyScore = wordScore( ctx.lower, { { "body", 9 } } )
-                        + phraseScore( ctx.lower, { { "source code of", 9 }, { "full source of", 9 }, { "in full", 8 } } );
-    if( bodyScore < 8 )
-    {
-        return std::nullopt;
-    }
-    return RouteChoice{ "symbol-body", "ripwire-navigate", "body wording plus one exact indexed symbol",
-                        commandWithValue( ctx.root, "--expand=", ctx.symbols[0] ), 100, 62 };
+    return shapeCardChoice( ctx, kShapeCardRoutes[2] );
 }
 
 // `how does A reach B` / `call chain from A into B` / `how is A used by B` — two files the task itself
