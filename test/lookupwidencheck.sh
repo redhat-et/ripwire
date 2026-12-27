@@ -90,7 +90,8 @@ def cold_same(binp, repo, argv, off, extra, warm, was_warm, label):   # (C): the
     cold = call(binp, repo, argv, off, extra, os.path.join(WORK, "cold", f"k{colds[0]}"), cold=True)
     seen["C"] += 1; seen["Cw"] += 1 if was_warm else 0
     werr = [l for l in warm.stderr.splitlines(keepends=True) if b"no STAMP record this run" not in l]
-    say((warm.stdout, b"".join(werr), warm.returncode) == (cold.stdout, cold.stderr, cold.returncode),
+    say(warm.returncode == 0 and cold.returncode == 0   # two identical failures (both killed, both refused) are not a match
+        and (warm.stdout, b"".join(werr)) == (cold.stdout, cold.stderr),
         f"(C) {label}{' OFF' if off else ''}: the {'warm' if was_warm else 'first (index-writing)'} call is byte-identical to --no-cache"
         f" (stdout {len(warm.stdout)} B {'=' if warm.stdout == cold.stdout else '!='}, rc {warm.returncode}/{cold.returncode},"
         f" stderr {len(werr)}/{len(cold.stderr.splitlines())} lines, {len(warm.stderr.splitlines()) - len(werr)} STAMP line exempt)")
