@@ -58,6 +58,10 @@
 #   (G6)  INVARIANTS I6: on every graded verb call, each paging next= under a spelled --answer-grade=off|on carries it (premise: one seen)
 #   (G0)  CLASS who-calls: cue AND subject — a who-calls question whose callers hop bound one function prints class="who-calls"
 #         answer="callers" grade=; a who-calls question with no bound subject prints no class (premise: both counts > 0)
+#   (A12) audit 1227 F1 (red on the 972c96830 binary): a ZERO reads the unindexed-file scan too. A function whose ONLY caller is in a
+#         file over the 4 MB size cap or in a file no grammar reads (.hs) answers --callers count="0" set="floor" with
+#         why= holding unindexed:1 (CLI root and the MCP twin find_referencing_symbols); a true zero (no text anywhere else) stays
+#         why="zero" exactly (premise: both shapes seen, FAIL on zero judged)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -821,6 +825,45 @@ if not rt_on_carried:
     no("(A11d) premise: no graded routed answer carried a page")
 else:
     (ok if not rt_on_bad else no)("(A11d) a routed answer's grade (its carried page's too) moves no row: ON minus the grade is the env-off answer")
+
+
+# (A12) audit 1227 F1: the zero path runs the unindexed-file scan (answergrade.h gradeCallerSet)
+z = fixture("zerounind", {
+    "src/core.c": "int only_big(int v) { return v + 1; }\nint only_hs(int v) { return v + 2; }\nint lonely_zz(int v) { return v + 3; }\n",
+    "src/big.c": "int big_caller(int v) { return only_big(v); }\n" + ("/* pad */\n" * 430000),   # 4.3 MB: over the default 4 MB crawl ceiling
+    "src/other.hs": "main = print (only_hs 3)\n"})
+def zcallers(sym, mcp=False):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
+    env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
+    if not mcp:
+        p = subprocess.run([BIN, z, "--no-cache", "--callers=" + sym], cwd=z, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+        m = re.search(r"<callers\b[^>]*>", re.sub(r"<!--.*?-->", "", p.stdout.decode("utf8", "replace"), flags=re.S))
+        t = m.group(0) if m else ""
+        g = lambda k: (re.search(r' %s="([^"]*)"' % k, t) or [None, None])[1]
+        return g("count"), g("set"), g("why")
+    req = ('{"jsonrpc":"2.0","id":1,"method":"initialize"}\n'
+           '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find_referencing_symbols","arguments":{"path":"%s","symbol":"%s"}}}\n' % (z, sym))
+    p = subprocess.run([BIN, "--mcp"], input=req.encode(), env=env, capture_output=True, timeout=300)
+    txt = ""
+    for line in p.stdout.decode("utf8", "replace").splitlines():
+        if '"id":2' in line:
+            try: txt = json.loads(line)["result"]["content"][0]["text"]
+            except Exception: txt = line
+    g = lambda k: (lambda m: m and (m.group(1) if m.group(1) is not None else m.group(2)))(re.search(r'"%s":(?:"([^"]*)"|([^,}]*))' % k, txt))
+    return g("count"), g("set"), g("why")
+import json
+judged = 0
+for sym, where in (("only_big", "an oversize .c"), ("only_hs", "a .hs file")):
+    for mcp in (False, True):
+        c, st, w = zcallers(sym, mcp)
+        judged += 1
+        lbl = "MCP find_referencing_symbols" if mcp else "--callers"
+        (ok if c == "0" and st == "floor" and w and re.search(r"(^|,)unindexed:1(,|$)", w) and re.search(r"(^|,)zero(,|$)", w) else no)(
+            "(A12) %s=%s, sole caller in %s: count=%s set=%s why=%s (want 0 / floor / zero,unindexed:1)" % (lbl, sym, where, c, st, w))
+c, st, w = zcallers("lonely_zz"); judged += 1
+(ok if c == "0" and st == "floor" and w == "zero" else no)("(A12) control --callers=lonely_zz (a true zero): count=%s set=%s why=%s (want why=zero exactly)" % (c, st, w))
+print("  (A12) premise: zero answers judged=%d" % judged)
+if judged < 5: no("(A12) premise: fewer than 5 zero answers judged")
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):

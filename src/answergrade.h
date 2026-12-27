@@ -1372,6 +1372,36 @@ inline void resolverResidues( Grade& gr, const IngestResult& ing, const Graph& g
     }
 }
 
+}   // namespace detail
+
+// C6's scan, one place for every surface that reads it (the callers grade here; --impact's and --safe-delete's unindexed_sites=,
+// verbs_navigate.h): the lines in the files the graph did not index (an unsupported extension the crawl kept as text, or a file
+// over the size cap, read in pieces) that hold `leaf` as a whole word, docs excluded. readWhole is false when the scan stopped
+// short (degraded, a capped candidate list, a file it could not read): then n is a floor.
+struct UnindexedSites
+{
+    std::size_t n         = 0;
+    bool        readWhole = true;
+};
+inline UnindexedSites unindexedSites( const IngestResult& ing, std::string_view leaf )
+{
+    const GrepAuxCollection aux = grepCollectAux( ing.crawlSkips, std::string( leaf ), false, kDefaultMaxFileBytes, kGrepScanStackBytes, ing.skippedOversize );
+    std::size_t             n   = 0;
+    for( const GrepAuxHit& h : aux.hits )
+    {
+        const std::string_view l     = h.text;
+        bool                   whole = false;
+        for( std::size_t at = l.find( leaf ); at != std::string_view::npos && !whole; at = l.find( leaf, at + 1 ) )
+        {
+            whole = ( at == 0 || !rw::namesplit::isIdentChar( l[at - 1] ) ) && ( at + leaf.size() >= l.size() || !rw::namesplit::isIdentChar( l[at + leaf.size()] ) );
+        }
+        n += ( whole && pathTierOf( h.path ) != PathTier::Doc ) ? 1 : 0;
+    }
+    return { n, aux.readWhole() };
+}
+
+namespace detail
+{
 // The references that name the leaf, sorted by (file, line, byte), each usable once by the literal scan
 struct LeafRefs
 {
@@ -1720,25 +1750,14 @@ struct LiteralClosure
 // C6: hits in the files the graph did not index (unsupported extensions the crawl kept as text), docs excluded
 inline void unindexedHits( Grade& gr, const IngestResult& ing, std::string_view leaf )
 {
-    const GrepAuxCollection aux = grepCollectAux( ing.crawlSkips, std::string( leaf ), false, kDefaultMaxFileBytes, kGrepScanStackBytes, ing.skippedOversize );
-    std::size_t             n   = 0;
-    for( const GrepAuxHit& h : aux.hits )
+    const UnindexedSites sites = unindexedSites( ing, leaf );
+    if( sites.n > 0 )
     {
-        const std::string_view l = h.text;
-        bool                   whole = false;
-        for( std::size_t at = l.find( leaf ); at != std::string_view::npos && !whole; at = l.find( leaf, at + 1 ) )
-        {
-            whole = ( at == 0 || !rw::namesplit::isIdentChar( l[at - 1] ) ) && ( at + leaf.size() >= l.size() || !rw::namesplit::isIdentChar( l[at + leaf.size()] ) );
-        }
-        n += ( whole && pathTierOf( h.path ) != PathTier::Doc ) ? 1 : 0;
-    }
-    if( n > 0 )
-    {
-        gr.add( "unindexed", n );   // the sites the scan found, never a site it did not
+        gr.add( "unindexed", sites.n );   // the sites the scan found, never a site it did not
     }
     // a scan that stopped short (degraded, a capped candidate list, a file it could not read) is a floor with no site count
     UnreadSink unread;
-    if( !aux.readWhole() )
+    if( !sites.readWhole )
     {
         DISCLOSE( unread, UnreadSink::DisclosureWhy::AuxScan, "answergrade: the unindexed-file scan did not read every candidate (why=unread)" );
     }
@@ -1767,11 +1786,18 @@ inline Grade gradeCallerSet( const IngestResult& ing, const Graph& g, std::span<
     gr.set                          = SetGrade::Floor;
     const std::vector<NodeId> first = oneHopCallerRows( ing, g, targets );
     cheapFamilies( gr, ing, g, window, targets, first, selfHook );
+    const Symbol& t0 = ing.symbols[targets.front()];
     if( !gr.why.empty() )
     {
-        return gr;   // a cheap family failed: the closure is not read
+        // a cheap family failed: the closure is not read. A zero still reads C6's scan: a caller in a file the graph skipped is the one
+        // site a zero hides (audit 1227 F1: the sole caller in an oversize .c or a .hs read count="0" why="zero"). Its count only: a
+        // zero is a floor already, so a scan that stopped short adds nothing it does not say.
+        if( const std::size_t n = window.total == 0 ? unindexedSites( ing, t0.name ).n : 0; n > 0 )
+        {
+            gr.add( "unindexed", n );
+        }
+        return gr;
     }
-    const Symbol& t0 = ing.symbols[targets.front()];
     resolverResidues( gr, ing, g, of, first.size(), t0.name, t0.lang );
     LiteralClosure( gr, ing, g, targets, t0.name, rootDir ).run();
     unindexedHits( gr, ing, t0.name );
