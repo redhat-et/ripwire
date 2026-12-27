@@ -10748,6 +10748,44 @@ inline bool baseBoundOutsideTree( const BaseEvidenceTables& t, const Reference& 
     return false;
 }
 
+// The derived type of an implementation written BESIDE its type (Rust `impl Trait for Type`, Swift `extension Type: Protocol`):
+// the reference carries the type's name in `qualifier`, and `ids` are the symbols of that name, ascending. `named` counts those
+// `isDerived` accepts. One is the answer. On a tie LangFacts::implementorTieNeedsSameFile decides: false = the lowest id;
+// true = the one the clause's own file declares, or kNoNode when it declares none or several (two modules each with a
+// `Handle`; `Left.Item` and `Right.Item`). test/chacheck.sh sections 10 and 11.
+struct SiblingImplementor
+{
+    NodeId      id    = kNoNode;
+    std::size_t named = 0;
+};
+
+template <typename Ids, typename IsDerived>
+inline SiblingImplementor siblingImplementorOf( const IngestResult& ing, const Reference& r, const Ids& ids, const IsDerived& isDerived )
+{
+    SiblingImplementor out;
+    NodeId             inFile      = kNoNode;
+    std::size_t        inFileCount = 0;
+    for( NodeId cand : ids )
+    {
+        if( !isDerived( cand ) )
+        {
+            continue;
+        }
+        out.id = out.named == 0 ? cand : out.id;   // ids are ascending, so this is the lowest (deterministic)
+        ++out.named;
+        if( ing.symbols[ cand ].fileId == r.fileId )
+        {
+            inFile = cand;
+            ++inFileCount;
+        }
+    }
+    if( out.named > 1 && langFacts( r.lang ).implementorTieNeedsSameFile )
+    {
+        out.id = inFileCount == 1 ? inFile : kNoNode;
+    }
+    return out;
+}
+
 // one implementors edge as drawn, with how its base was bound (merged into Graph::implementorBound after the dedup)
 struct ImplementorBoundEdge
 {
@@ -12545,13 +12583,13 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
 
         // The DERIVED symbol. Normal case (C++/TS/Java/Python/Swift): the ref sits inside the derived class
         // header, so byte-span attribution already set fromSymbol = the derived class — use it directly.
-        // Rust case: `impl Trait for T` is a top-level sibling of `struct T`; the ref sits in the impl HEADER
+        // Sibling case (Rust `impl Trait for T`, Swift `extension T: P`): a top-level sibling of T; the ref sits in the impl HEADER
         // (which is inside the impl body, NOT the struct span), so fromSymbol points at whatever def encloses
-        // the impl (a method, or kNoNode) — NOT T. So the Rust pass stashes the derived type NAME in
+        // the impl (a method, or kNoNode) — NOT T. So emitCapturedImplBase stashes the derived type NAME in
         // `qualifier` (empty for every other lang's inherit ref); when present we resolve THAT by name here:
-        // class-like + lang-compatible, lowest id on a tie. This keeps the C++/TS/Java path byte-identical.
+        // class-like + lang-compatible, a tie by siblingImplementorOf. This keeps the C++/TS/Java path byte-identical.
         NodeId derived = r.fromSymbol;
-        if( !r.qualifier.empty() )                      // Rust impl_item → resolve the derived type by name
+        if( !r.qualifier.empty() )                      // a sibling implementation → resolve the derived type by name
         {
             derived = kNoNode;
             const auto dit = byName.find( r.qualifier );
@@ -12560,17 +12598,14 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
                 markImplementorsOpen( r );
                 continue;
             }
-            std::size_t named = 0;   // lane L6: two same-named types — the lowest id stands for both, so the map cannot list the other
-            for( NodeId cand : dit->second )
+            // same-named types: one id stands for them (or none), so the map cannot list the others (lane L6)
+            const auto isDerived = [ & ]( NodeId cand )
             {
-                if( isClassLike( ing.symbols[ cand ].kind ) && langCompatible( ing.symbols[ cand ].lang, r.lang )
-                    && sameRoot( cand, r.fileId ) )
-                {
-                    derived = derived == kNoNode ? cand : derived;   // ids are ascending → lowest-id match (deterministic)
-                    ++named;
-                }
-            }
-            if( named > 1 )
+                return isClassLike( ing.symbols[ cand ].kind ) && langCompatible( ing.symbols[ cand ].lang, r.lang ) && sameRoot( cand, r.fileId );
+            };
+            const SiblingImplementor sibling = siblingImplementorOf( ing, r, dit->second, isDerived );
+            derived = sibling.id;
+            if( sibling.named > 1 )
             {
                 markImplementorsOpen( r );
             }

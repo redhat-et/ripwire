@@ -52,7 +52,7 @@
 ; trait implementations (family 4, slice 4d, #489) — a ripwire addition, same divergence discipline as the header notes.
 ; `impl Trait for Type { … }` makes Type an implementor of Trait. The impl is a SIBLING of the type's own definition, not
 ; a child of it, so the class-def path cannot see it: the base-relations consumer reads it here instead (ingest_sidecap.h
-; specialReferenceFate, the @reference.base arm -> ingest_relations.h emitCapturedRustImplBase -> emitBaseRef). @name is
+; specialReferenceFate, the @reference.base arm -> ingest_relations.h emitCapturedImplBase -> emitBaseRef). @name is
 ; the trait as written (its final segment is the base name; a qualified path is kept as memberPath), and @implementor is
 ; the implementing type (its final segment rides the reference's qualifier, because the impl lives outside the type's
 ; span). The @implementor capture is named outside the reference./definition./import. families on purpose (roleOf would

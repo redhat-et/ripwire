@@ -67,7 +67,9 @@
 #   captures now (queries/python/tags.scm). Measured with the lane binary by langidentitycheck.
 # 306 -> 305 (#1059, landed with #1060): the Python renamed-import pin's `r.lang == Lang::Python` gate in resolveworker.h became the
 #   LangFacts::renamedImport column. Measured with the landing binary by langidentitycheck (305).
-ceiling	305
+# 305 -> 304 (#1126): the sibling-implementation base reader (ingest_relations.h emitCapturedImplBase) serves Rust and Swift, so its
+#   `lang == Lang::Rust` assertion went. Measured with the head binary by langidentitycheck (304).
+ceiling	304
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h

@@ -431,7 +431,11 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 458;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 460;          // bump on any grammar/.scm/extraction change
+                                                      // 460 = 2026-12-27, #1126, @pfalor (PLACEHOLDER above main's 458; the landing renumbers; rich file tag 461): a
+                                                      //   Swift `extension Type: Protocol` records an inherit reference (queries/swift/tags.scm @reference.base with
+                                                      //   @implementor), so an implementor list and --uses gain its rows (test/chacheck.sh section 11). Rust's
+                                                      //   references are byte-identical. kCacheVersion unchanged (65). Caches written by 458 hold no such reference.
                                                       // 458 = 2026-12-21, #873 Dart, @thebrownhuman (PLACEHOLDER above main's 448, #1055's 450,
                                                       //   #873 Swift's 452 and #551's 456; the landing renumbers; rich file tag 459): the QD-TANGLE
                                                       //   steering walk reads Dart (tanglelang.h SteerDecl::Dart), so a Dart function's steer= moves
@@ -440,7 +444,7 @@ constexpr std::uint32_t kParserVer    = 458;          // bump on any grammar/.sc
                                                       //   members in landing order: Zig 440, Train E 442, tangle 444, community 073c, #1078 446;
                                                       //   rich file tag 449) for #1049 / #489 slice 4d, @pfalor (the PR's 400, a placeholder above the 398 of its day): Rust
                                                       //   `impl Trait for Type` is read through a queries/rust/tags.scm @reference.base capture with @implementor
-                                                      //   (ingest_relations.h emitCapturedRustImplBase) instead of the side-stream visitor rustImplVisitNode, which is
+                                                      //   (ingest_relations.h emitCapturedRustImplBase, since 460 emitCapturedImplBase) instead of the side-stream visitor rustImplVisitNode, which is
                                                       //   deleted. The inherit reference's fields are byte-identical; the extraction path moved, so the number does.
                                                       //   The community train's other members change no extraction. kCacheVersion unchanged (65).
                                                       // 446 = 2026-12-20, #937 (rich file tag 447; landing number above main's 438; the PR's 438, then

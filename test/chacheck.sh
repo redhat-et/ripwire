@@ -291,5 +291,41 @@ else
     no "Rust impl capture: MISSING-type impl — control read=$( grep -c 'role="extends"' "$TMP/rmiss_nope" ), extends rows for 'for'=$( grep -o 'role="extends"' "$TMP/rmiss_for" | wc -l | tr -d ' ' )"
 fi
 
+# ── 11) #1126: Swift `extension Type: Protocol` on the same @reference.base + @implementor path (test/chafix1126, names read by
+# hand). Red on main 972c96830: Bar listed B and S only and no extension had an extends site. The name of an extended type is
+# looked up like Rust's, except on a tie: LangFacts::implementorTieNeedsSameFile takes the ONE candidate the extension's own
+# file declares, and otherwise lists nobody and leaves implementors_floor="1" (Rust keeps its lowest-id rule, section 10).
+FIX1126="$ROOT/test/chafix1126"
+s1126(){ "$BIN" "$FIX1126" --no-cache "$1" 2>/dev/null >"$2" || no "Swift extension conformance: ripwire $1 exited non-zero"; }
+implRows(){ grep -o '<impl n="[^"]*" p="[^"]*"' "$1" | sed 's/^<impl n="\([^"]*\)" p="\([^"]*\)"/\1@\2/' | sort | tr '\n' ' '; }
+for n in Bar Pair Other Boxed Outside Twinned Faraway; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
+wantImpl(){ local got; got=$( implRows "$TMP/slego_$1" ); grep -q "<iface n=\"$1\" " "$TMP/slego_$1" && [ "$got" = "$2" ] && ok "Swift extension conformance: $3" \
+    || no "Swift extension conformance: $1's implementors are [$got], want [$2] ($3)"; }
+wantSites(){ local got; got=$( extendsAt "$TMP/suses_$1" "$2" ); grep -q '<uses ' "$TMP/suses_$1" && [ "$got" = "$3" ] && ok "Swift extension conformance: $4" \
+    || no "Swift extension conformance: $1's extends sites in $2 are [$got], want [$3] ($4)"; }
+wantImpl Bar "B@a.swift:4 E@a.swift:6 S@a.swift:5 " "Bar lists E (extension E: Bar) beside B and S"
+wantSites Bar a.swift "4 5 7 " "the extension's extends site is a.swift:7"
+wantImpl Pair "Attributed@shapes.swift:13 Generic@shapes.swift:10 Inner@shapes.swift:7 Multi@shapes.swift:4 " "a list, a nested type, a conditional conformance and an @unchecked one"
+wantImpl Other "Multi@shapes.swift:4 " "the second protocol of a list; a where clause's constraint is no base"
+wantImpl Boxed "Multi@shapes.swift:4 " "a module-qualified protocol (Mod.Boxed) binds by its last segment"
+# decoys: a type the tree does not define keeps its site and lists nobody; a where clause, an empty extension, a member's
+# parameter type, an array-sugar extension and a suppressed `~Outside` have no extends site at all
+wantImpl Outside "" "an extension of a type not in the tree (String, Array) lists no implementor"
+wantSites Outside decoys.swift "3 4 " "only extension String (:3) and extension Array (:4) are extends sites of Outside"
+grep -q '<iface n="Outside" [^>]*implementors_floor="1"' "$TMP/slego_Outside" && ok "Swift extension conformance: the unlisted String / Array conformances are disclosed (implementors_floor)" \
+    || no "Swift extension conformance: Outside's row does not say implementors_floor=1"
+# two types named Twin: the one in the extension's own file is meant, never the lower id in one/
+wantImpl Twinned "Twin@two/Twin.swift:2 " "a tie goes to the type the extension's own file declares, not to the lowest id"
+# Twin from a third file, and Right.Item beside Left.Item in one file: undecided, so neither is listed; Lone is the control
+wantImpl Faraway "Lone@one/Twin.swift:2 " "an undecided tie lists nobody (Twin from a third file, Item twice in one file)"
+wantSites Faraway far/Far.swift "2 5 6 " "an undecided tie keeps its extends site"
+grep -q '<iface n="Faraway" [^>]*implementors_floor="1"' "$TMP/slego_Faraway" && ok "Swift extension conformance: an undecided tie is disclosed (implementors_floor)" \
+    || no "Swift extension conformance: Faraway's row does not say implementors_floor=1"
+# KNOWN GAP: "the extension's own file declares it" is by name. A bare `extension Deep` means the top-level Deep (one/Twin.swift),
+# but nest/Nest.swift declares only the nested Nest.Deep, which is taken. When this arm fails the gap has moved: flip it.
+s1126 --lego=Nested "$TMP/slego_Nested"
+[ "$( implRows "$TMP/slego_Nested" )" = "Deep@nest/Nest.swift:2 " ] && ok "KNOWN GAP (pinned): a bare extended name takes the same file's nested namesake over a top-level type elsewhere" \
+    || no "KNOWN GAP moved: Nested's implementors are [$( implRows "$TMP/slego_Nested" )]; flip this arm"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

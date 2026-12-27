@@ -4,7 +4,7 @@
 ; ---- definitions ----
 (function_declaration name: (simple_identifier) @name) @definition.function
 (protocol_function_declaration name: (simple_identifier) @name) @definition.method   ; a protocol's contract methods
-(class_declaration name: (type_identifier) @name) @definition.class                  ; class / struct / enum / actor / extension
+(class_declaration name: (type_identifier) @name) @definition.class                  ; class / struct / enum / actor (an extension's name is a user_type: see the conformance pattern below)
 (protocol_declaration name: (type_identifier) @name) @definition.interface           ; the Lego socket
 (property_declaration name: (pattern) @name) @definition.var
 
@@ -45,6 +45,17 @@
 (function_declaration name: [ "==" "!=" "===" "!==" "<" ">" "<=" ">=" "+" "-" "*" "/" "%"
                               "+=" "-=" "*=" "/=" "%=" "&" "|" "^" "<<" ">>" "&&" "||" "??"
                               (custom_operator) ] @name) @definition.function
+
+; ---- conformance added by an extension (#1126): `extension Type: Protocol { … }` ----
+; An extension parses as a class_declaration whose name is a (user_type), so the definition pattern above never matches it and no
+; base walk runs. @name is the protocol and @implementor the extended type, the pair queries/rust/tags.scm captures for
+; `impl Trait for Type` (ingest_sidecap.h emitCapturedBase -> ingest_relations.h emitCapturedImplBase). One match per
+; inheritance_specifier, so `extension E: P, Q` gives two. Not matched: a plain `extension E { }`, a constraint-only
+; `extension E where T: P { }` (a type_constraint is no inheritance_specifier), a suppressed `~Copyable`, and an array- or
+; optional-sugar type (`extension [Int]: P`), whose name is no user_type. Gate: test/chacheck.sh section 11.
+(class_declaration
+    name: (user_type) @implementor
+    (inheritance_specifier (user_type) @name) @reference.base)
 
 ; ---- references (calls): foo()  and  a.b() ----
 (call_expression (simple_identifier) @name) @reference.call
