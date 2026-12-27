@@ -16,6 +16,7 @@
 #include "infra/namesplit.h"    // isIdentChar / isIdentStart — the ONE ASCII identifier-byte pair (scanCodeTokens)
 #include "infra/strkern.h"      // strkern::find — the block-comment close (scanCodeTokens)
 #include "infra/emit.h"         // rw::faultSwitchOnOnce — RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO (Type3PairSearch)
+#include "infra/parallelfor.h"  // rw::parallelFor — the candidate walk's range slots (Type3PairSearch)
 
 #include <algorithm>
 #include <array>
@@ -24,6 +25,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>      // std::getenv — RIPWIRE_LCS_VERIFY
+#include <exception>    // std::exception_ptr — a walk range's throw, held for its slot
 #include <span>         // cloneLcsLen — a clamped token run is a view, not a copy
 #include <limits>       // std::numeric_limits — the mask-width static_assert: an index shifted into a mask must fit it
 #include <cstdio>
@@ -975,6 +977,14 @@ constexpr std::size_t   kType3MaxTokensForLcs = 4096;   // cap the LCS DP dimens
 #define CTX_TYPE3_MAX_PAIRS 200000
 #endif
 constexpr std::size_t   kType3MaxPairs        = CTX_TYPE3_MAX_PAIRS;
+// The candidate walk runs its ia ranges on up to this many workers once the candidate count clears the
+// floor below (#1105: the near-miss pass sat on one core while the host idled). The ceiling mirrors the
+// file walk's (qdfilewalk.h kMaxWorkers): past it the sketch gate's byte traffic, not cores, is the
+// limit, and a long-lived host process must not fan out without bound. Below the floor the whole walk is
+// a few thousand sketch gates at most — cheaper than the threads that would split it — so small corpora
+// run the one-range walk exactly as before.
+constexpr std::size_t   kType3MaxWalkWorkers  = 8;
+constexpr std::size_t   kType3ParallelMinCands = 64;
 // A4-P2 stop-gram rule: a k-gram shared by MORE than this many candidate bodies is ubiquitous boilerplate — it
 // carries no discriminative signal yet generates O(bucket²) pairs into `pairSeen` (the churn P2 measured). Skipping
 // such a bucket only drops a pair whose EVERY shared k-gram is this common (it shares nothing rare); a genuine
@@ -1354,6 +1364,20 @@ using Type3Buckets = HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 4>>;
 // The partner list holds each partner ONCE (CodeRabbit 4542253208): a per-candidate stamp drops a repeat as it is
 // visited, so the list is bounded by the candidate count, not by ia's raw bucket visits. Shipped corpora do not reach the cap, and test/clonebandcheck.sh runs both walks, capped and
 // uncapped, against each other (-DCTX_TYPE3_BUCKET_WALK compiles the candidate walk out).
+// THE PARALLEL WALK (#1105). The candidate walk partitions ia into contiguous ranges gated beside each
+// other (rw::parallelFor over range slots, more ranges than workers so an early, partner-heavy range does
+// not strand the rest) and merged in range order. Pairs are partitioned by ia, so each distinct pair is
+// still gated exactly once; the merged out_ is the serial visit order, the counters are the serial sums
+// (partnersPeak the serial max), and the LCS record concatenates range-ascending into the serial ascending
+// record. The cap keeps its meaning exactly: ranges share one atomic compared counter and stop gating once
+// it reaches the cap, and the parallel result is accepted only when every range completed AND either the
+// compared total is under the cap, or it equals the cap with no distinct pair after the cap-th compared
+// pair in candidate order — the one case the serial walk also accepts without a disclosure. Anything else
+// is discarded and the bucket walk re-runs as today, owning the kept pairs, the counters and the
+// disclosure; the only traces of the discarded walk are the ones the serial capped walk also leaves
+// (partnersPeak, and lcsComputed, already documented non-parity — its overshoot is bounded by the ranges
+// in flight when the cap fired). A range that throws discards the parallel attempt and the walk re-runs
+// as one serial range, so a partial answer is never returned.
 struct FaultType3PairCapZero;   // the fault switch's tag (rw::faultSwitchOnOnce); never defined
 class Type3PairSearch
 {
@@ -1382,13 +1406,38 @@ public:
         // ratios the candidate walk computed are read back, not recomputed (similarityOf).
         out_.clear();
         rerun_            = true;
-        comparedPairs_    = 0;
         st_.rawPairVisits = st_.distinctPairs = st_.sketchRejects = st_.jaccardMerges = st_.lcsRuns = 0;
         walkByBucket();
         return std::move( out_ );
     }
 
 private:
+    // One range's walk state: everything a range writes lives here, so ranges share only the read-only
+    // candidates/buckets and the atomic compared counter. The bucket walk uses one state of its own.
+    struct WalkState
+    {
+        std::vector<CloneGroup>    out;
+        std::uint64_t              rawPairVisits  = 0;
+        std::uint64_t              distinctPairs  = 0;
+        std::uint64_t              sketchRejects  = 0;
+        std::uint64_t              jaccardMerges  = 0;
+        std::uint64_t              lcsRuns        = 0;
+        std::uint64_t              lcsComputed    = 0;
+        std::uint64_t              partnersPeak   = 0;
+        std::uint64_t              lcsVerified    = 0;
+        std::uint64_t              lcsVerifyExits = 0;
+        std::uint64_t              lcsVerifyMismatches = 0;
+        std::size_t                compared       = 0;   // pairs that reached the LCS in this range
+        std::uint64_t              lastDistinctKey = 0;  // the last distinct pair gated, (ia << 32 | ib)
+        bool                       stopped        = false;   // the shared cap stopped this range early
+        CloneLcsBits               lcsBits;          // the bit-parallel LCS, loaded with candidate lcsBitsFor
+        std::uint32_t              lcsBitsFor     = ~std::uint32_t( 0 );
+        std::vector<std::uint32_t> verifyPrevRow, verifyCurRow;   // the RIPWIRE_LCS_VERIFY plain DP's rows
+        std::vector<std::uint64_t> lcsKeys;          // this range's LCS record, ascending (see the class comment)
+        std::vector<float>         lcsSims;
+        std::exception_ptr         error;            // a throw out of this range, held for the serial fallback
+    };
+
     // (a) length band FIRST (B1) — O(1) and a PURE function of the pair, so it runs ahead of any de-dup bookkeeping and
     // drops the common length-mismatched pair with a single float compare. The Jaccard gate (b) is O(|fp|) and
     // DELIBERATELY stays behind the de-dup: a pair recurs in every bucket it shares a k-gram with, so re-running the
@@ -1407,20 +1456,23 @@ private:
 
     // One DISTINCT length-band-surviving pair (ia < ib) through the cap, the sketch, the Jaccard merge and the LCS, in
     // the order the pass has always run them; false = the cap stops the pass before this pair.
-    bool gatePair( std::uint32_t ia, std::uint32_t ib )
+    bool gatePair( std::uint32_t ia, std::uint32_t ib, WalkState& w, std::atomic<std::size_t>* sharedCompared )
     {
-        if( comparedPairs_ >= maxPairs_ )
+        if( sharedCompared != nullptr ? sharedCompared->load( std::memory_order_relaxed ) >= maxPairs_
+                                      : w.compared >= maxPairs_ )
         {
+            w.stopped = true;
             return false;
         }
-        ++st_.distinctPairs;
+        ++w.distinctPairs;
+        w.lastDistinctKey = ( std::uint64_t( ia ) << 32 ) | ib;
 #ifndef CTX_TYPE3_SKETCH_OFF
         // (a′) Y3 minhash pre-gate — O(kSketchHashes) byte compares against the operating point; the grossly
         // dissimilar pairs that dominate real corpora (99 % at J < 0.20 on llama.cpp) die here without ever
         // paying the O(|fp|) exact merge. Pure + deterministic (fixed constants); recall bound at the top.
         if( cloneSketchMatches( candSig_.data() + std::size_t( ia ) * kSketchHashes, candSig_.data() + std::size_t( ib ) * kSketchHashes ) < kSketchMinMatches )
         {
-            ++st_.sketchRejects;
+            ++w.sketchRejects;
             return true;
         }
 #endif
@@ -1428,7 +1480,7 @@ private:
         const Type3Cand& cb = cands_[ib];
         // (b) fingerprint Jaccard — lexical lower bound on similarity, both fp sets sorted → merge count. Behind the
         // de-dup, so it runs once per distinct length-band-surviving pair, not once per recurrence.
-        ++st_.jaccardMerges;
+        ++w.jaccardMerges;
         std::size_t inter = 0;
         for( std::size_t i = 0, j = 0; i < ca.fp.size() && j < cb.fp.size(); )
         {
@@ -1445,24 +1497,28 @@ private:
             return true;
         }
         // (c) the expensive compare: LCS over token sequences, each a view of its first kType3MaxTokensForLcs (T3-LCS).
-        ++comparedPairs_;
-        ++st_.lcsRuns;
+        ++w.compared;
+        if( sharedCompared != nullptr )
+        {
+            sharedCompared->fetch_add( 1, std::memory_order_relaxed );
+        }
+        ++w.lcsRuns;
         const std::span<const std::uint32_t> pa( ca.toks.data(), std::min( ca.toks.size(), kType3MaxTokensForLcs ) );
         const std::span<const std::uint32_t> pb( cb.toks.data(), std::min( cb.toks.size(), kType3MaxTokensForLcs ) );
         const std::size_t den = pa.size() + pb.size();
-        const float       sim = similarityOf( ia, ib, pa, pb );
+        const float       sim = similarityOf( ia, ib, pa, pb, w );
         if( den == 0 || sim < kType3MinSimilarity || sim >= 1.0f )
         {
             return true; // < 1.0: exact would be Type-1/2
         }
         // member order stable by symbol id (small id first) → deterministic emit.
-        out_.push_back( { { std::min( ca.id, cb.id ), std::max( ca.id, cb.id ) }, std::max( candTokens_[ia], candTokens_[ib] ), std::uint8_t( 3 ), sim } );
+        w.out.push_back( { { std::min( ca.id, cb.id ), std::max( ca.id, cb.id ) }, std::max( candTokens_[ia], candTokens_[ib] ), std::uint8_t( 3 ), sim } );
         return true;
     }
 
     // The LCS ratio of (ia, ib): the candidate walk computes and records it; the bucket walk's cap re-run reads the record
     // first (the walk recorded in ascending pair order, so the record is sorted) and computes only a pair it lacks.
-    float similarityOf( std::uint32_t ia, std::uint32_t ib, std::span<const std::uint32_t> pa, std::span<const std::uint32_t> pb )
+    float similarityOf( std::uint32_t ia, std::uint32_t ib, std::span<const std::uint32_t> pa, std::span<const std::uint32_t> pb, WalkState& w )
     {
         const std::uint64_t key = ( std::uint64_t( ia ) << 32 ) | ib;
         if( rerun_ )
@@ -1473,26 +1529,26 @@ private:
                 return lcsSims_[ std::size_t( it - lcsKeys_.begin() ) ];
             }
         }
-        ++st_.lcsComputed;
+        ++w.lcsComputed;
         const std::size_t den = pa.size() + pb.size();
         // below type3LcsNeed the ratio cannot reach kType3MinSimilarity, so the DP may stop early with a smaller value
         const std::size_t need = type3LcsNeed( den );
-        if( lcsBitsFor_ != ia )   // the candidate walk meets every partner of ia in a row: one load serves them all
+        if( w.lcsBitsFor != ia )   // the candidate walk meets every partner of ia in a row: one load serves them all
         {
-            lcsBits_.load( pa );
-            lcsBitsFor_ = ia;
+            w.lcsBits.load( pa );
+            w.lcsBitsFor = ia;
         }
-        const std::size_t lcs = lcsBits_.lcs( pb, need );
+        const std::size_t lcs = w.lcsBits.lcs( pb, need );
         if( verifyLcs_ )
         {
-            verifyLcs( pa, pb, need, lcs );
+            verifyLcs( pa, pb, need, lcs, w );
         }
         const float       sim = den == 0 ? 0.0f : 2.0f * float( lcs ) / float( den );
         if( !rerun_ )
         {
-            ASSUME( lcsKeys_.empty() || lcsKeys_.back() < key, "the candidate walk gates pairs in ascending (ia, ib)" );
-            lcsKeys_.push_back( key );
-            lcsSims_.push_back( sim );
+            ASSUME( w.lcsKeys.empty() || w.lcsKeys.back() < key, "a walk range gates pairs in ascending (ia, ib)" );
+            w.lcsKeys.push_back( key );
+            w.lcsSims.push_back( sim );
         }
         return sim;
     }
@@ -1500,22 +1556,30 @@ private:
     // The identity check behind RIPWIRE_LCS_VERIFY: the fast answer `lcs` for `need` against the plain DP's exact length. A
     // length at or above `need` must be exact; one below it must come from a pair whose exact length is below it too.
     // The bit-parallel LCS run to the end (no need) must equal the plain DP on every pair, exited or not.
-    void verifyLcs( std::span<const std::uint32_t> pa, std::span<const std::uint32_t> pb, std::size_t need, std::size_t lcs )
+    void verifyLcs( std::span<const std::uint32_t> pa, std::span<const std::uint32_t> pb, std::size_t need, std::size_t lcs, WalkState& w )
     {
-        const std::size_t exact = cloneLcsLen( pa, pb, verifyPrevRow_, verifyCurRow_ );
-        const bool        bad   = ( lcs >= need ? lcs != exact : exact >= need ) || lcsBits_.lcs( pb ) != exact;
-        ++st_.lcsVerified;
-        st_.lcsVerifyExits += lcs < need ? 1 : 0;
-        st_.lcsVerifyMismatches += bad ? 1 : 0;
+        const std::size_t exact = cloneLcsLen( pa, pb, w.verifyPrevRow, w.verifyCurRow );
+        const bool        bad   = ( lcs >= need ? lcs != exact : exact >= need ) || w.lcsBits.lcs( pb ) != exact;
+        ++w.lcsVerified;
+        w.lcsVerifyExits += lcs < need ? 1 : 0;
+        w.lcsVerifyMismatches += bad ? 1 : 0;
     }
 
-    // The candidate walk (see the class comment); false = it reached the cap and the bucket walk must answer.
-    bool walkByCandidate()
+    // One contiguous ia range of the candidate walk, into its own state. Stops early once the shared
+    // compared counter reaches the cap: the result is then discarded for the bucket walk anyway, so the
+    // range owes no further gating (its partnersPeak and LCS record stay valid traces, as the serial
+    // capped walk's do).
+    void walkRange( std::uint32_t iaBegin, std::uint32_t iaEnd, WalkState& w, std::atomic<std::size_t>& sharedCompared )
     {
         std::vector<std::uint32_t> partners;
         std::vector<std::uint32_t> stamp( cands_.size(), 0 );   // stamp[ib] == ia + 1: ib is already in ia's list
-        for( std::uint32_t ia = 0; ia < cands_.size(); ++ia )
+        for( std::uint32_t ia = iaBegin; ia < iaEnd; ++ia )
         {
+            if( sharedCompared.load( std::memory_order_relaxed ) >= maxPairs_ )
+            {
+                w.stopped = true;
+                return;
+            }
             partners.clear();
             for( const std::uint64_t g : cands_[ia].fp )
             {
@@ -1526,7 +1590,7 @@ private:
                 }
                 for( auto p = rw::sortutil::upperBound( it->second.begin(), it->second.end(), ia ); p != it->second.end(); ++p )
                 {
-                    ++st_.rawPairVisits;
+                    ++w.rawPairVisits;
                     if( stamp[ *p ] != ia + 1 && inLengthBand( ia, *p ) )
                     {
                         stamp[ *p ] = ia + 1;
@@ -1534,15 +1598,101 @@ private:
                     }
                 }
             }
-            st_.partnersPeak = std::max<std::uint64_t>( st_.partnersPeak, partners.size() );
+            w.partnersPeak = std::max<std::uint64_t>( w.partnersPeak, partners.size() );
             std::sort( partners.begin(), partners.end() );
             for( const std::uint32_t ib : partners )
             {
-                if( !gatePair( ia, ib ) )
+                if( !gatePair( ia, ib, w, &sharedCompared ) )
                 {
-                    return false;
+                    return;
                 }
             }
+        }
+    }
+
+    // The candidate walk (see the class comment); false = it reached the cap and the bucket walk must answer.
+    bool walkByCandidate()
+    {
+        const std::size_t n       = cands_.size();
+        const std::size_t workers = n < kType3ParallelMinCands
+                                        ? 1
+                                        : std::min( { std::size_t( std::max( std::thread::hardware_concurrency(), 1u ) ),
+                                                      kType3MaxWalkWorkers, n / 8 } );
+        // More ranges than workers: early ia carry more partners than late ia, so a worker that finishes a
+        // late range claims another instead of idling behind the first range. Ranges merge in ia order
+        // whatever order they ran in, so the answer does not depend on the claiming.
+        const std::size_t ranges = workers == 1 ? 1 : std::min( n, workers * 8 );
+
+        std::vector<WalkState>   states( ranges );
+        std::atomic<std::size_t> sharedCompared{ 0 };
+        rw::parallelFor( ranges, workers, 1, [ & ]( std::size_t r ) noexcept
+        {
+            const std::uint32_t begin = std::uint32_t( n * r / ranges );
+            const std::uint32_t end   = std::uint32_t( n * ( r + 1 ) / ranges );
+            try
+            {
+                walkRange( begin, end, states[r], sharedCompared );
+            }
+            catch( ... )
+            {
+                states[r].error = std::current_exception();   // held for the serial fallback below
+            }
+        } );
+        if( std::any_of( states.begin(), states.end(), []( const WalkState& w ) { return w.error != nullptr; } ) )
+        {
+            // A range threw (an allocation, in practice): discard the parallel attempt whole — st_ is still
+            // untouched — and walk one serial range, whose own throw, if any, propagates as it always has.
+            states.assign( 1, WalkState{} );
+            sharedCompared.store( 0, std::memory_order_relaxed );
+            walkRange( 0, std::uint32_t( n ), states[0], sharedCompared );
+        }
+
+        // Merge in range order. partnersPeak, lcsComputed and the verify counters land in st_ either way:
+        // the serial capped walk leaves exactly those traces for the bucket re-run (run() resets the rest).
+        std::size_t   totalCompared = 0;
+        std::uint64_t lastDistinct  = 0;
+        bool          anyStopped    = false;
+        std::size_t   recordSize    = 0;
+        for( const WalkState& w : states )
+        {
+            totalCompared += w.compared;
+            lastDistinct = std::max( lastDistinct, w.lastDistinctKey );
+            anyStopped   = anyStopped || w.stopped;
+            recordSize += w.lcsKeys.size();
+            st_.partnersPeak        = std::max( st_.partnersPeak, w.partnersPeak );
+            st_.lcsComputed         += w.lcsComputed;
+            st_.lcsVerified         += w.lcsVerified;
+            st_.lcsVerifyExits      += w.lcsVerifyExits;
+            st_.lcsVerifyMismatches += w.lcsVerifyMismatches;
+        }
+        lcsKeys_.clear();
+        lcsSims_.clear();
+        lcsKeys_.reserve( recordSize );
+        lcsSims_.reserve( recordSize );
+        for( WalkState& w : states )
+        {
+            lcsKeys_.insert( lcsKeys_.end(), w.lcsKeys.begin(), w.lcsKeys.end() );
+            lcsSims_.insert( lcsSims_.end(), w.lcsSims.begin(), w.lcsSims.end() );
+        }
+        ASSUME( std::is_sorted( lcsKeys_.begin(), lcsKeys_.end() ), "the merged LCS record is in ascending pair order" );
+
+        // Accept exactly what the serial walk accepts (see the class comment): under the cap, or at the cap
+        // with the cap-th compared pair the last distinct pair gated — no trailing pair for the serial walk
+        // to stop on, so no disclosure either. Everything else belongs to the bucket walk.
+        const bool atCapEdge = totalCompared == maxPairs_ && maxPairs_ > 0 && !lcsKeys_.empty()
+                               && lcsKeys_.back() == lastDistinct;
+        if( anyStopped || !( totalCompared < maxPairs_ || atCapEdge ) )
+        {
+            return false;
+        }
+        for( WalkState& w : states )
+        {
+            st_.rawPairVisits += w.rawPairVisits;
+            st_.distinctPairs += w.distinctPairs;
+            st_.sketchRejects += w.sketchRejects;
+            st_.jaccardMerges += w.jaccardMerges;
+            st_.lcsRuns       += w.lcsRuns;
+            out_.insert( out_.end(), std::make_move_iterator( w.out.begin() ), std::make_move_iterator( w.out.end() ) );
         }
         return true;
     }
@@ -1551,7 +1701,21 @@ private:
     // membership; the walk is insertion-ordered, so the kept/dropped split on a cap-hitting corpus is deterministic).
     void walkByBucket()
     {
-        HashMap<std::uint64_t, std::uint8_t> pairSeen;
+        WalkState                               w;
+        HashMap<std::uint64_t, std::uint8_t>    pairSeen;
+        const auto                              mergeCounters = [ & ]()
+        {
+            st_.rawPairVisits += w.rawPairVisits;
+            st_.distinctPairs += w.distinctPairs;
+            st_.sketchRejects += w.sketchRejects;
+            st_.jaccardMerges += w.jaccardMerges;
+            st_.lcsRuns       += w.lcsRuns;
+            st_.lcsComputed   += w.lcsComputed;
+            st_.lcsVerified   += w.lcsVerified;
+            st_.lcsVerifyExits += w.lcsVerifyExits;
+            st_.lcsVerifyMismatches += w.lcsVerifyMismatches;
+            out_ = std::move( w.out );
+        };
         for( const auto& [g, idxs] : buckets_ )
         {
             (void)g;
@@ -1564,19 +1728,21 @@ private:
                 for( std::size_t b = a + 1; b < idxs.size(); ++b )
                 {
                     const std::uint32_t ia = idxs[a], ib = idxs[b];   // ia < ib: the bucket is in candidate order
-                    ++st_.rawPairVisits;
+                    ++w.rawPairVisits;
                     if( !inLengthBand( ia, ib ) || !pairSeen.emplace( ( std::uint64_t( ia ) << 32 ) | ib, std::uint8_t( 1 ) ).second )
                     {
                         continue;
                     }
-                    if( !gatePair( ia, ib ) )
+                    if( !gatePair( ia, ib, w, nullptr ) )
                     {
                         DISCLOSE( st_, Type3Stats::DisclosureWhy::PairCapHit, "clones: Type-3 pair cap hit — first N compared (both-gate-surviving) near-misses kept, rest skipped" );
+                        mergeCounters();
                         return;
                     }
                 }
             }
         }
+        mergeCounters();
     }
 
     const std::vector<Type3Cand>&     cands_;
@@ -1585,13 +1751,9 @@ private:
     const Type3Buckets&               buckets_;
     Type3Stats&                       st_;
     std::vector<CloneGroup>           out_;
-    std::size_t                       comparedPairs_ = 0;
     // kType3MaxPairs; 0 under the non-NDEBUG fault switch RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO (test/qdpassoncecheck.sh P: a capped
     // value, served from the clone record, discloses the cap again), so a fixture reaches the cap a shipped corpus does not
     const std::size_t                 maxPairs_ = rw::faultSwitchOnOnce<FaultType3PairCapZero>( "RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO" ) ? 0 : kType3MaxPairs;
-    CloneLcsBits                      lcsBits_;   // the bit-parallel LCS, loaded with candidate lcsBitsFor_ (QD-LCS)
-    std::uint32_t                     lcsBitsFor_ = ~std::uint32_t( 0 );   // the candidate lcsBits_ holds; none at the start
-    std::vector<std::uint32_t>        verifyPrevRow_, verifyCurRow_;   // the RIPWIRE_LCS_VERIFY plain DP's rows
     std::vector<std::uint64_t>        lcsKeys_;   // the candidate walk's LCS record: (ia << 32 | ib), ascending
     std::vector<float>                lcsSims_;   // ... and each pair's similarity
     bool                              rerun_ = false;   // the bucket walk is re-running a capped pass: read the record first
