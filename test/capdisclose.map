@@ -198,6 +198,8 @@ kExtendChainCap	sink:cut
 kGrepLiftCodeFloor	pending:B43 grep lift floor, not audited yet (LARGE-PARTIAL-1 scope widening)
 kGrepLiftRowCap	pending:B43 grep lift row cap, not audited yet (LARGE-PARTIAL-1 scope widening)
 kGrepMatchedLineMaxBytes	sink:cut
+kGrepRespellMaxBytes	none:which zero-hit patterns get a respelled reading (over 128 B is a pasted line, not a name): such a pattern keeps its literal zero answer, no row is cut
+kGrepRespelledShown	legend
 kGrepRefSitesScanned	pending:B43 grep ref-site scan bound, not audited yet (LARGE-PARTIAL-1 scope widening)
 kGrepTierFileBudget	pending:B43 disclosed elsewhere: tier_budget= / tier_partial= on the grep root (Stage 0 row 10)
 kGrepHeldFilesListed	sink:heldFiles

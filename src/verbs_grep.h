@@ -502,6 +502,56 @@ std::string grepMetaAttr( const rw::Config& cfg, std::string_view pat, std::vect
     return rw::textFieldOrEmpty( "pattern_meta", cfg.grepRegex ? std::string_view() : rw::escapeXml( rw::grepPatternMeta( pat ), esc ), /*json=*/false );
 }
 
+// GREP-NEARMISS: which reading of a zero-hit LITERAL an answer is (emitGrepReport picks it; literal_hits="0" on all but None).
+//   Regex     — the pattern reads as regex syntax (grepPatternMeta): its regex reading (grepMetaRegex), served even when it
+//               too matches nothing, so the agent does not spend a call on the --regex re-run the literal's next= would name.
+//   Respelled — the pattern does not: the same words in another case or separator spelling (grepRespellRegex), served only
+//               when that finds something; respelled= names the spellings, pattern= stays the pattern as given.
+enum class GrepZeroReading : std::uint8_t { None, Regex, Respelled };
+
+// GREP-NEARMISS (3): respelled= on a Respelled answer — the spellings its printed rows (indexed page, then off-index page) hold.
+std::string grepRespelledAttr( GrepZeroReading reading, const std::string& respellRegex, const std::vector<rw::GrepHit>& hits,
+                               const rw::GrepAuxCollection& aux, std::vector<char>& esc )
+{
+    if( reading != GrepZeroReading::Respelled )
+    {
+        return {};
+    }
+    std::vector<std::string_view> lines;
+    lines.reserve( hits.size() + aux.hits.size() );
+    for( const rw::GrepHit& h : hits )
+    {
+        lines.emplace_back( h.text );
+    }
+    for( const rw::GrepAuxHit& h : aux.hits )
+    {
+        lines.emplace_back( h.text );
+    }
+    return rw::textFieldOrEmpty( "respelled", rw::escapeXml( rw::grepRespelledSpellings( respellRegex, lines ), esc ), /*json=*/false );
+}
+
+// GREP-NEARMISS (3): a Respelled answer keeps the <suggest near=> the literal zero carried (grepZeroHitSuggestions on the pattern
+// AS GIVEN: the indexed name it nearly spells) unless that name is itself a spelling the respelled regex matches (then rows show
+// it). R2 (tmp/orch-1227/grepnear): `alb_processor` respelled to mentions of an albProcessor local, `ws_context` to wsContext
+// locals, while near=ALBProcessor / near=WSContext named the definitions; without it those answers cost a call more than the
+// literal zero did.
+void emitGrepRespelledNear( const rw::IngestResult& ing, std::string_view given, const std::string& respellRegex, std::vector<char>& esc )
+{
+    const rw::GrepZeroHitSuggestions sug = rw::grepZeroHitSuggestions( ing, std::string( given ), /*regex=*/false );
+    if( sug.near.empty() )
+    {
+        return;
+    }
+    const rw::RegexCompile compiled = rw::compileGuardedRegex( respellRegex, rw::kGrepRegexSyntax );
+    rw::RegexCaptures      captures;
+    if( compiled.refusal || compiled.regex.search( sug.near, captures ) == rw::RegexVerdict::Hit )
+    {
+        return;
+    }
+    const auto nn = rw::escapeXml( sug.near, esc );
+    rw::emitTo( stdout, "<suggest near=\"{}\"/>", std::string_view( nn.data(), nn.size() ) );
+}
+
 // #1064: a LITERAL answer whose pattern reads as regex syntax matched nothing, in the index or off it: the root says hint=.
 bool grepMetaZeroHint( const rw::Config& cfg, std::string_view pat, std::size_t hitCount, const rw::GrepAuxCollection& aux )
 {
@@ -514,10 +564,16 @@ inline constexpr std::string_view kGrepMetaZeroHintClause =
 
 // The present-only legend clauses for honest-lex's two attributes (full legend; the compact one leans on the dict).
 // GREP-WHY: the full-legend clause for literal_hits=, present only on the answer that carries it (emitGrepReport).
+// GREP-NEARMISS: the reading is either the regex one (any pattern_meta= piece, not only a bare |) or the respelled one.
 inline constexpr std::string_view kGrepLiteralHitsClause =
-    "literal_hits= (present only on this kind of answer, value 0) means the pattern, read as a LITERAL, matched nothing, and "
-    "it holds a bare | between words, so THIS answer is its regex reading: pattern= is the regex that ran, and like every regex "
-    "answer it never claims complete=. ";
+    "literal_hits= (present only on this kind of answer, value 0) means the pattern, read as a LITERAL, matched nothing, so THIS "
+    "answer is another reading of it and, like every regex answer, never claims complete=. Without respelled=, the pattern reads "
+    "as regex syntax (a bare | between words, a backslash escape, .* inside it, a leading ^, a bracket class) and pattern= is the "
+    "regex that ran, even when it too matched nothing. With respelled=, pattern= is the pattern as given and the rows hold the "
+    "same words in another case, or with _, - or a space where it has a separator or a camelCase hump (or none there); respelled= "
+    "lists the spellings those rows hold, most frequent first, at most three. ";
+static_assert( rw::kGrepRespelledShown == 3 && kGrepLiteralHitsClause.find( "at most three" ) != std::string_view::npos,
+               "the literal_hits= clause states respelled='s spelling cap" );
 
 std::string grepHonestLexClause( bool metaOn, bool occOn )
 {
@@ -1084,10 +1140,11 @@ std::vector<GrepHitRef> grepHitRefs( const rw::Config& cfg, const rw::IngestResu
 
 // The dispatch context whole: amp/tested are non-null only when a co-run (--metrics) computed them at dispatch build
 // time — grep itself never asks for the analysis (R1's no-new-analysis rule); root and valueUses feed L4's reads pass.
-// The grep answer for `cfg` (d.cfg, or emitGrepReport's regex reading of it). `prefetched` is the scan of THAT cfg when one
-// exists; `literalZero` marks the regex reading of a literal alternation that matched nothing (literal_hits= on the root).
-int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScanPhases* prefetched, bool literalZero )
+// The grep answer for `cfg` (d.cfg, or emitGrepReport's other reading of it). `prefetched` is the scan of THAT cfg when one
+// exists; `reading` says when the answer is another reading of a literal that matched nothing (literal_hits= on the root).
+int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScanPhases* prefetched, GrepZeroReading reading )
 {
+    const bool literalZero = reading != GrepZeroReading::None;
     using namespace rw;
     const IngestResult&               ing        = d.ing;
     const Graph&                      g          = d.g;
@@ -1413,7 +1470,8 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     // G3: terms=/scope=/suppressed= — only when AND/NOT was actually given, so a plain --grep answer
     // stays byte-identical to before G3 landed (the "purely additive" rule every ripwire flag follows).
     const std::string termsAttr = grepTermsAttrs( pat, grepTerms, grepScopeVal, termsSuppressed, esc ) + grepMetaAttr( cfg, pat, esc )
-                                + ( literalZero ? " literal_hits=\"0\"" : "" )   // GREP-WHY: this is the regex reading of a zero-hit literal
+                                + ( literalZero ? " literal_hits=\"0\"" : "" )   // GREP-WHY: this is another reading of a zero-hit literal
+                                + grepRespelledAttr( reading, pat, hits, aux, esc )    // GREP-NEARMISS (3): which spellings the rows hold
                                 + rw::textFieldOrEmpty( "hint", metaZeroHint ? rw::kGrepMetaZeroHint : std::string_view(), /*json=*/false );
     // G4 (2026-08-15 harvest, report-ugrep §F6): corpus_excluded=/corpus_oversize= — so hits="0" can
     // distinguish "not in this repo" from "in a file the crawl never scanned" (an --exclude= match, or a
@@ -1461,7 +1519,8 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
         rw::emitTo( stdout, "<!-- {}-->", rw::answergrade::kGrepSetLegend );
     }
     rw::emitTo( stdout, "<grep pattern=\"{}\"{}{}{} files=\"{}\" hits=\"{}\"{} hits_capped=\"{}\"{}{}{}{}{}{}{}{}>",
-                 ex( pat ).c_str(), schemaAttr, rootAttr.c_str(), termsAttr.c_str(), filesMatched, hitCount,
+                 ex( reading == GrepZeroReading::Respelled ? std::string_view( d.cfg.grep ) : std::string_view( pat ) ).c_str(),   // respelled: the pattern AS GIVEN
+                 schemaAttr, rootAttr.c_str(), termsAttr.c_str(), filesMatched, hitCount,
                  pageDisclosureChained( grab, sizeof( grab ), grepPage.end - grepPage.begin, hitCount, grepPage.end,
                                         cfg.pageLimit, cfg.pageOffset,
                                         /*collectionCapped=*/ hitsCapped != 0,   // H8: the cap hits_capped= names floors the root
@@ -1566,24 +1625,70 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     {
         emitGrepSuggest( ing, pat, cfg.grepRegex, esc );
     }
+    else if( reading == GrepZeroReading::Respelled )
+    {
+        emitGrepRespelledNear( ing, d.cfg.grep, pat, esc );
+    }
     rw::emitTo( stdout, "</grep>" );
     return 0;
 }
 
+// The answer for `pattern`: another reading of d.cfg's zero-hit literal, run as a regex (`phases`: its scan when one was run).
+// Config::grep is a view, so `pattern` owns the bytes for the call.
+int emitGrepOtherReading( const MainDispatch& d, const std::string& pattern, const GrepScanPhases* phases, GrepZeroReading reading )
+{
+    rw::Config readingCfg = d.cfg;
+    readingCfg.grepRegex  = true;
+    readingCfg.grep       = pattern;
+    return emitGrepAnswer( d, readingCfg, phases, reading );
+}
+
+// GREP-NEARMISS (3): the respelled reading of a zero-hit literal that finds something — the word-case spelling first, then the
+// all-capitals one (search.h grepRespellRegex) — with the regex that ran; nullopt when the pattern has no respelling or
+// neither finds anything.
+struct GrepRespelled
+{
+    std::string    pattern;
+    GrepScanPhases phases;
+};
+std::optional<GrepRespelled> findRespelledReading( const rw::Config& cfg, const rw::IngestResult& ing )
+{
+    rw::Config respellCfg = cfg;
+    respellCfg.grepRegex  = true;
+    for( const rw::GrepRespellCase spelling : { rw::GrepRespellCase::Words, rw::GrepRespellCase::Upper } )
+    {
+        GrepRespelled reading{ rw::grepRespellRegex( cfg.grep, spelling ), {} };
+        if( reading.pattern.empty() )
+        {
+            return std::nullopt;
+        }
+        respellCfg.grep = reading.pattern;   // a view, read only by the scan on the next line
+        reading.phases  = collectGrepScanPhases( respellCfg, ing );
+        if( !reading.phases.found.raw.empty() || !reading.phases.aux.hits.empty() )
+        {
+            return reading;
+        }
+    }
+    return std::nullopt;
+}
+
 // GREP-WHY (L4 trace audit 2026-11-29, tmp/orch-1129/grep-why finding 4): MEASURED 4 times in 2 where-defined sessions,
 // an agent sent `--grep="A|B|C"`, the literal scan matched the bars as text and answered hits=0 complete=1, and the
-// agent ignored next=--regex= and re-ran its native Grep. So a LITERAL pattern with a bare | between words
-// (grepPatternMeta's "|" piece) whose literal scan found NOTHING — no indexed hit, no unindexed hit, nothing held back by a
-// span tier, no and/not terms, every indexed file read whole — answers with its regex reading (grepMetaRegex, the same regex next= names) and says so
-// in literal_hits=. The zero is checked on the literal scan itself, so a pattern without that piece, or one the literal
-// reading matched, is answered exactly as before; a pattern with no regex reading the parser accepts keeps the literal
-// zero. complete= stays honest: the regex answer never claims it (emitGrepAnswer's scanExhaustive).
+// agent ignored next=--regex= and re-ran its native Grep. GREP-NEARMISS (tmp/orch-1227/grepnear: 36 zero-hit greps of 206,
+// 23 of them regex-shaped) widened it: a LITERAL pattern whose literal scan found NOTHING — no indexed hit, no unindexed hit,
+// nothing held back by a span tier, no and/not terms, every indexed file read whole — answers with another reading of it,
+// and says so in literal_hits=:
+//   any regex-shaped piece (grepPatternMeta: `\(`, `.*`, `a\|b`, `^(`, `[Tt]`, not only a bare |) → its regex reading
+//   (grepMetaRegex, the same regex next= names), served whatever it finds: a second zero then says both readings are empty;
+//   otherwise → the respelled reading (grepRespellRegex), served only when it finds something.
+// A pattern the literal reading matched, or one with no reading the parser accepts, is answered exactly as before. complete=
+// stays honest: another reading never claims it (emitGrepAnswer's scanExhaustive).
 int emitGrepReport( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
-    if( cfg.grepRegex || rw::grepPatternMeta( cfg.grep ).find( '|' ) == std::string::npos )
+    if( cfg.grepRegex )
     {
-        return emitGrepAnswer( d, cfg, d.grepPhases, false );
+        return emitGrepAnswer( d, cfg, d.grepPhases, GrepZeroReading::None );
     }
     GrepScanPhases        localPhases;
     const GrepScanPhases* literal = ( d.grepPhases != nullptr && d.grepPhases->valid ) ? d.grepPhases : nullptr;
@@ -1592,19 +1697,26 @@ int emitGrepReport( const MainDispatch& d )
         localPhases = collectGrepScanPhases( cfg, d.ing );
         literal     = &localPhases;
     }
-    // the zero must be a TOTAL: a literal scan that skipped an unreadable indexed file, degraded, or left an oversize file unread
-    // (found.cleanScan(), aux.readWhole(): scanExhaustive's read arms) keeps its own answer, which discloses that shortfall
+    // the zero must be a TOTAL over what the scan listed: a literal scan that skipped an unreadable indexed file, degraded, or left
+    // an oversize file unread (found.cleanScan(), aux.readEveryListed()) keeps its own answer, which discloses that shortfall.
+    // GREP-NEARMISS: the unindexed candidate cap alone no longer blocks the other reading. Every repo past 500 unsupported-ext
+    // files sets it (R1: zulip, transmission ×2, the three largest), so the zero-hit fallback never fired where it was needed
+    // most; the other reading's own root carries the same unindexed_candidates_capped= disclosure.
     const bool literalZero = literal->found.raw.empty() && literal->aux.hits.empty() && literal->terms.empty() && literal->found.cleanScan()
-                          && literal->aux.readWhole() && literal->tier.suppressedComment == 0 && literal->tier.suppressedString == 0;
-    const std::string alternation = literalZero ? rw::grepMetaRegex( cfg.grep ) : std::string();
-    if( alternation.empty() )
+                          && literal->aux.readEveryListed() && literal->tier.suppressedComment == 0 && literal->tier.suppressedString == 0;
+    if( !literalZero )
     {
-        return emitGrepAnswer( d, cfg, literal, false );
+        return emitGrepAnswer( d, cfg, literal, GrepZeroReading::None );
     }
-    rw::Config regexCfg = cfg;
-    regexCfg.grepRegex  = true;
-    regexCfg.grep       = alternation;
-    return emitGrepAnswer( d, regexCfg, nullptr, true );
+    if( rw::grepPatternMeta( cfg.grep ).empty() )
+    {
+        const std::optional<GrepRespelled> respelled = findRespelledReading( cfg, d.ing );
+        return respelled ? emitGrepOtherReading( d, respelled->pattern, &respelled->phases, GrepZeroReading::Respelled )
+                         : emitGrepAnswer( d, cfg, literal, GrepZeroReading::None );
+    }
+    const std::string regexPattern = rw::grepMetaRegex( cfg.grep );
+    return regexPattern.empty() ? emitGrepAnswer( d, cfg, literal, GrepZeroReading::None )
+                                : emitGrepOtherReading( d, regexPattern, nullptr, GrepZeroReading::Regex );
 }
 
 std::optional<int> runGrep( const MainDispatch& d )

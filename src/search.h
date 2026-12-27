@@ -31,7 +31,8 @@
 #include "filter.h"             // §P11.1: rw::pathTierOf — the shared source/test/doc ORDERING tier
 #include "ingest.h"             // §R-J: rw::looksBinary / rw::kBinarySniffCap — the shared NUL-sniff, reused by grepCollectAux
 #include "model.h"
-#include "darkflags.h"          // wholeWordAt — a word-bounded literal pattern (FOR θ11) keeps its whole-word sites in the read
+#include "lexindex.h"           // forEachLexSubtoken — the one identifier splitter (camelCase humps, acronyms), for grepRespellRegex
+#include "darkflags.h"         // wholeWordAt — a word-bounded literal pattern (FOR θ11) keeps its whole-word sites in the read
 #include "regexguard.h"         // THE owner of a user's regex: the screens, the compile, and the guarded match
 #include "verbfs_seam.h"        // VERB-FS: a served index's per-file trigram filters let the scan skip files no pattern can occur in
 #include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
@@ -48,6 +49,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -2053,7 +2055,10 @@ struct GrepAuxCollection
     // AG-EDGES-984: every candidate this scan owed was read whole — none past the crawl's row cap, none unreadable, no oversize
     // file left part-read, no budget stop. A short off-index scan may have missed the only hit, so no answer that ran it may say
     // set=exact / complete= / stop= (an unreadable notes.txt, or the 501st unsupported file, holding the literal served stop=).
-    bool readWhole() const noexcept { return !degraded && !candidatesCapped && filesUnreadable == 0 && oversizeUnread == 0; }
+    // every file this scan listed was read whole, though the unsupported-ext population past kMaxSkipRowsPerClass may never
+    // have been listed (a repo with more than 500 data/asset files: transmission, zulip) — GREP-NEARMISS's zero-hit test
+    bool readEveryListed() const noexcept { return !degraded && filesUnreadable == 0 && oversizeUnread == 0; }
+    bool readWhole() const noexcept { return readEveryListed() && !candidatesCapped; }
 
     // One stopped --regex candidate: the stopped count, plus the first stopped file's path (what the refusal names).
     // The whole per-file decision lives here, so the scan loop that calls it keeps no branch of its own.
@@ -3095,8 +3100,19 @@ inline bool grepMetaWord( std::string_view pat, std::size_t i ) noexcept
     return i < pat.size() && ( strkern::isAsciiAlnum( pat[ i ] ) || pat[ i ] == '_' || static_cast<unsigned char>( pat[ i ] ) >= 0x80 );
 }
 
+// GREP-NEARMISS: the case-class idiom `[Tt]imer` — a bracket holding one letter in both cases. No literal spells it (session
+// data: `--grep='[Tt]imer'` answered a confident zero and the agent re-ran it as a native Grep).
+inline bool grepMetaCaseClassAt( std::string_view pat, std::size_t i ) noexcept
+{
+    if( i + 3 >= pat.size() || pat[ i + 3 ] != ']' || !strkern::isAsciiAlpha( pat[ i + 1 ] ) || !strkern::isAsciiAlpha( pat[ i + 2 ] ) )
+    {
+        return false;
+    }
+    return pat[ i + 1 ] != pat[ i + 2 ] && ( pat[ i + 1 ] | 0x20 ) == ( pat[ i + 2 ] | 0x20 );
+}
+
 // Is the `[` at `i` the opening of a bracket CLASS (grepPatternMeta's "[]")? Not a subscript (`[` right after a word byte or
-// `]`), and not a footnote label (`[^` + digits + `]`); `[^…` or a `a-z` range inside a closed bracket is.
+// `]`), and not a footnote label (`[^` + digits + `]`); `[^…`, a `a-z` range or a case pair `[Tt]` inside a closed bracket is.
 inline bool grepMetaClassAt( std::string_view pat, std::size_t i ) noexcept
 {
     if( pat[ i ] != '[' || i + 2 >= pat.size() || pat.find( ']', i + 2 ) == std::string_view::npos )
@@ -3106,6 +3122,10 @@ inline bool grepMetaClassAt( std::string_view pat, std::size_t i ) noexcept
     if( i > 0 && ( grepMetaWord( pat, i - 1 ) || pat[ i - 1 ] == ']' ) )
     {
         return false;
+    }
+    if( grepMetaCaseClassAt( pat, i ) )
+    {
+        return true;
     }
     if( pat[ i + 1 ] != '^' )
     {
@@ -3210,6 +3230,138 @@ inline std::string grepMetaRegex( std::string_view pat )
         re = std::move( bre );
     }
     return regexCompileError( re ) ? std::string() : re;
+}
+
+// GREP-NEARMISS (3): the regexes a zero-hit literal that is NOT regex-shaped is retried as — the same words with `_`, `-`, a
+// space or nothing where the pattern has a separator or a camelCase hump, and `_`/`-` allowed beside other punctuation.
+// Session data (tmp/orch-1227/grepnear): `escape_time` was a tmux option spelled escape-time, `self.degraded =` was
+// `self._degraded = False`, and #1099's 161 respellings (isToolOrVendoredPath typed as is_tool_or_vendored_path) each cost a
+// retry. Words come from forEachLexSubtoken (the index's own splitter), so acronyms split the way the ranker splits them.
+//   Words: each word's first letter in either case, the rest lower case (snake_case, camelCase, PascalCase, kebab-case);
+//   Upper: every letter upper case (SCREAMING_CASE).
+// Two shapes, not one case-blind class per letter: the regex prefilter (RegexInfo trigrams) needs literal runs, and a [xX] on
+// every letter left none: zulip's true zeros took 8-14 s instead of 0.5 s (both shapes together: +0.3 s). So a respelling
+// needs a word of kGrepRespellMinWord letters (its lower-case tail is the trigram run). "" when no word is that long, the
+// pattern is longer than kGrepRespellMaxBytes, reads as regex syntax (that zero gets its regex reading instead), or the regex
+// would not compile — the caller keeps the literal zero.
+enum class GrepRespellCase : std::uint8_t { Words, Upper };
+inline constexpr std::size_t kGrepRespellMinWord  = 4;     // `id`, `ok`, `x_y`: no trigram run, and a 3-letter respelling is noise
+inline constexpr std::size_t kGrepRespellMaxBytes = 128;   // isGrepPatternWordLike's bound: longer is a pasted line, not a name
+
+// `text` as regex literal bytes, onto `re`.
+inline void appendRespellLiteral( std::string& re, std::string_view text )
+{
+    for( const char c : text )
+    {
+        re += std::string_view( "\\^$.|?*+()[]{}/" ).find( c ) != std::string_view::npos ? "\\" : "";
+        re += c;
+    }
+}
+
+// One word of the pattern in `spelling`: Words = first letter in either case, the rest lower case; Upper = all capitals.
+inline void appendRespellWord( std::string& re, std::string_view word, GrepRespellCase spelling )
+{
+    for( std::size_t k = 0; k < word.size(); ++k )
+    {
+        const char c = word[ k ];
+        if( !strkern::isAsciiAlpha( c ) || spelling == GrepRespellCase::Upper )
+        {
+            re += strkern::isAsciiAlpha( c ) ? static_cast<char>( c & ~0x20 ) : c;
+            continue;
+        }
+        const char lower = static_cast<char>( c | 0x20 );
+        re += k == 0 ? std::string{ '[', lower, static_cast<char>( c & ~0x20 ), ']' } : std::string( 1, lower );
+    }
+}
+
+// The bytes between two words (`first`: before the first word). Separator-only (or a bare camelCase hump) → any one separator or
+// none; other punctuation stays literal with an optional `_`/`-` on each side (`self.degraded` finds `self._degraded`).
+inline void appendRespellGap( std::string& re, std::string_view gap, bool first )
+{
+    constexpr std::string_view kSep     = "[-_ ]?";
+    constexpr std::string_view kSepNear = "[-_]?";
+    if( first )
+    {
+        appendRespellLiteral( re, gap );
+        re += gap.empty() ? std::string_view() : kSepNear;
+        return;
+    }
+    if( std::ranges::all_of( gap, []( char c ) { return c == '_' || c == '-' || c == ' '; } ) )
+    {
+        re += kSep;
+        return;
+    }
+    re += kSepNear;
+    appendRespellLiteral( re, gap );
+    re += kSepNear;
+}
+
+inline std::string grepRespellRegex( std::string_view pat, GrepRespellCase spelling )
+{
+    if( pat.size() > kGrepRespellMaxBytes || !grepPatternMeta( pat ).empty() )
+    {
+        return {};
+    }
+    std::string re;
+    std::size_t prevEnd     = std::string_view::npos;   // end of the previous word; npos before the first
+    std::size_t longestWord = 0;
+    forEachLexSubtoken( pat, [ & ]( std::size_t begin, std::size_t end )
+    {
+        const std::size_t gapBegin = prevEnd == std::string_view::npos ? 0 : prevEnd;
+        appendRespellGap( re, pat.substr( gapBegin, begin - gapBegin ), prevEnd == std::string_view::npos );
+        const std::string_view word = pat.substr( begin, end - begin );
+        longestWord = std::max( longestWord, static_cast<std::size_t>( std::ranges::count_if( word, []( char c ) { return strkern::isAsciiAlpha( c ); } ) ) );
+        appendRespellWord( re, word, spelling );
+        prevEnd = end;
+    } );
+    if( longestWord < kGrepRespellMinWord )
+    {
+        return {};
+    }
+    if( prevEnd < pat.size() )
+    {
+        re += "[-_]?";
+        appendRespellLiteral( re, pat.substr( prevEnd ) );
+    }
+    return regexCompileError( re ) ? std::string() : re;
+}
+
+// GREP-NEARMISS (3): the respelled= value — the distinct spellings the respelled reading matched on the rows it prints, most
+// frequent first (ties: first seen), at most kGrepRespelledShown, comma-separated. A spelling holding a comma or a quote is
+// still one entry (the value is escaped where it is printed).
+inline constexpr std::size_t kGrepRespelledShown = 3;   // respelled= names at most this many spellings (the literal_hits= clause says so)
+inline std::string grepRespelledSpellings( const std::string& respellRegex, std::span<const std::string_view> lines )
+{
+    const RegexCompile compiled = compileGuardedRegex( respellRegex, kGrepRegexSyntax );
+    if( compiled.refusal )
+    {
+        return {};
+    }
+    std::vector<std::pair<std::string, std::size_t>> seen;     // spelling, count — first-seen order
+    std::unordered_map<std::string, std::size_t>     slotOf;   // spelling → its index in seen
+    for( const std::string_view line : lines )
+    {
+        RegexCaptures captures;
+        if( compiled.regex.search( line, captures ) != RegexVerdict::Hit || captures.empty() )
+        {
+            continue;
+        }
+        std::string spelling( captures[ 0 ].first, captures[ 0 ].second );
+        const auto [ at, isNew ] = slotOf.try_emplace( spelling, seen.size() );
+        if( isNew )
+        {
+            seen.emplace_back( std::move( spelling ), 0 );
+        }
+        ++seen[ at->second ].second;
+    }
+    std::ranges::stable_sort( seen, std::ranges::greater{}, &std::pair<std::string, std::size_t>::second );
+    std::string out;
+    for( std::size_t k = 0; k < seen.size() && k < kGrepRespelledShown; ++k )
+    {
+        out += k == 0 ? "" : ",";
+        out += seen[ k ].first;
+    }
+    return out;
 }
 
 // ─── R1b: the enclosing-symbol context rows (the 2026-08-12 usage mine) ───────────────────────────

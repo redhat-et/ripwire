@@ -109,11 +109,14 @@ inline NotFoundText notFoundTextEvidence( const IngestResult& ing, std::string_v
     return out;
 }
 
-// The text evidence a not-found answer of --callers / --uses / --impact (and their MCP twins) carries; every other answer — a
-// refusal over several definitions, a path miss, --callees / --defs / --path — is left as it was.
+// The text evidence a not-found answer of --callers / --uses / --impact / --defs (and their MCP twins) carries; every other answer —
+// a refusal over several definitions, a path miss, --callees / --path — is left as it was. GREP-NEARMISS (8): --defs joined the
+// list on session data (tmp/orch-1227/grepnear R4): a name bound by a data declaration --defs does not list (aislop's
+// `export const aislopScanTool = {` at src/mcp/tools.ts:127, transmission's file-scope map `key_to_action` in gtk/Actions.cc)
+// answered found="0" alone and the agent spent a grep or a native Grep to find the line; the <text> rows name it.
 inline void attachNotFoundText( const IngestResult& ing, NotFoundAnswer& a )
 {
-    if( ( a.tag != "callers" && a.tag != "uses" && a.tag != "impact" ) || a.refused != 0 || a.nearMatches != 0 || !a.missing.empty() || a.echo.empty() )
+    if( ( a.tag != "callers" && a.tag != "uses" && a.tag != "impact" && a.tag != "defs" ) || a.refused != 0 || a.nearMatches != 0 || !a.missing.empty() || a.echo.empty() )
     {
         return;
     }

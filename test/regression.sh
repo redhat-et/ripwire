@@ -719,6 +719,7 @@ for _g in \
     grepfastcheck \
     grepfollowupcheck \
     grepignorecheck \
+    grepnearmisscheck \
     grepscancheck \
     grepseamcheck \
     grepslimcheck \
