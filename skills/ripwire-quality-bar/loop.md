@@ -48,8 +48,9 @@ Contents: The loop · 1. Zero-setup path · 2. Make your change · 3. Measure th
    ```
 
    **What exits 2** (the `gating="N"` rows, and nothing else): a finding that is major, unacked AND on code
-   that already existed (`preexisting-worse`); on new code, a `defect-shape` `format-arity` row (a format/argument
-   mismatch is a defect, not debt), a new function at the ceiling, and a new function at tangle 6 or more.
+   that already existed (`preexisting-worse`); on new code, a `defect-shape` `format-arity`, `npos-wrap` or
+   `unsigned-wrap` row (a format/argument mismatch or an unguarded wrap is a defect, not debt), a new function at
+   the ceiling, and a new function at tangle 6 or more.
    Minor-tier findings, acked
    findings and every other `origin="new-symbol"` row are PRINTED but do not gate. The new-symbol rows are the
    debt you are adding — read them; nothing else will make you. And `--help` is explicit that **exit 0 means "nothing that already

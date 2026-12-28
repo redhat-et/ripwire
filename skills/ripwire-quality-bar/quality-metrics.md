@@ -74,18 +74,19 @@ literature studied agent-written code, so the numbers below are prevalence evide
 - **Placeholders** (`placeholder`; not a literature-measured mode): a stub or TODO the change added.
   It never gates; it exists so a change is not called done over a `todo!()` or a `NotImplementedException`.
 - **Defect shapes** (`defect-shape`; measured on this project's own review findings, not the literature): a
-  literal format whose fields do not match its arguments (`format-arity` — the one row that gates on new code
-  too), a byte cap plus an ellipsis with no
-  UTF-8 back-off (`utf8-cut`), a keep-first dedup over a severity field (`dedup-first`), a test
+  literal format whose fields do not match its arguments (`format-arity`; gates on any origin), a byte cap plus
+  an ellipsis with no UTF-8 back-off (`utf8-cut`), a keep-first dedup over a severity field (`dedup-first`), a test
   script's absence assertion that passes on a crash (`vacuous-assert`), and a dropped I/O or child status
   (`unchecked-status`: `pclose`, `rename`, `fclose` of a written stream, `subprocess.run` with no `check=`), a
   classifier that gives a value it does not name no outcome (`unhandled-arm`: a switch with no `default:` missing an
   in-tree enumerator, a shell case with no `*)`, a Python if/elif that falls off to `None`), a test arm that passes on
   a successful run's empty answer with no twin (`zero-evidence`), a count word whose list of names is wrong
   (`count-drift`), a C++ loop or walk that stops at a constant limit and leaves no trace (`silent-cap`; about six
-  of its rows in ten are real, so read the row as a question), and a test script's capture of a command under
-  test whose exit status nothing reads, judged by an arm that needs text (`status-unread`: a run that printed
-  the expected line and then crashed still passes). The last nine are `sev="minor"`.
+  of its rows in ten are real, so read the row as a question), a C++ `x.find( c ) + K` with no npos test of that
+  value (`npos-wrap`) and an unsigned `n-- > 0` (`unsigned-wrap`), which gate in a changed function (one the change
+  added or edited), a stored find result never compared (`npos-stored`, report-only), and a test script's capture
+  of a command under test whose exit status nothing reads, judged by an arm that needs text (`status-unread`: a run
+  that printed the expected line and then crashed still passes). All but the three gating facets are `sev="minor"`.
 - **Pass-rate ≠ design quality**: fewer than half of test-passing agent patches satisfy design constraints
   (DesignBench) — tests passing is not evidence the delta is clean.
 - One-time "write good code" prompting cuts initial verbosity/erosion by about a third but does **not**

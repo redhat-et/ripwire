@@ -6469,11 +6469,14 @@ Replayed on the 20 merges before 8861b0d4d (range form, tangle kind only; record
 leaves the function no worse (or acks it).
 
 The first ten each target a failure mode measured in the literature; `placeholder` (added 0.6.7) is an
-honesty check on "done" — a stub or TODO the change added — and never gates. `defect-shape` carries eleven
+honesty check on "done" — a stub or TODO the change added — and never gates. `defect-shape` carries fourteen
 facets in `defect=` (`format-arity`, `utf8-cut`, `dedup-first`, `vacuous-assert`, `unchecked-status`, `unhandled-arm`,
-`zero-evidence`, `count-drift`, `borrowed-verdict`, `silent-cap`, `status-unread`), shapes this project's own
-code review kept finding; only `format-arity` gates, and on any origin (new-symbol rows never gate, except
-defect-shape format-arity, a new function at the ceiling (QD-ENTRY-CEILING) and a tangled new function (TANGLE-GATE-B)). Measured (2026-10-07): recall 7/8 on the eight review findings it was built
+`zero-evidence`, `count-drift`, `borrowed-verdict`, `silent-cap`, `npos-wrap`, `npos-stored`, `unsigned-wrap`,
+`status-unread`), shapes this project's own code review kept finding; the three wrap facets (0.7.2) are under
+NPOS-WRAP below. Three gate: `format-arity` on any origin, `npos-wrap` and `unsigned-wrap` in a changed function
+(one the change added or edited); the other eleven are report-only. New-symbol rows never gate, except those three
+defect-shape facets, a new function at the ceiling (QD-ENTRY-CEILING) and a tangled new function (TANGLE-GATE-B).
+Measured (2026-10-07): recall 7/8 on the eight review findings it was built
 from; with every site treated as new, 0 format-arity false positives on this tree (1,330 literal-format calls),
 on the Python 3.13 standard library (405 calls) and on libc++'s std::format tests (80 calls; the 24 hits are its
 deliberately ill-formed `.verify.cpp` calls); vacuous-assert sample precision 30/30 on this tree's gates
@@ -6837,6 +6840,50 @@ spread. `kQSnapCacheScheme` stays 55: the facet is unreleased, so no v55 blob ho
 
 **Cost.** One more judgment walk per Bash judgment. The whole `--quality-delta --no-cache` run over the 1,142 scripts takes a median
 5.7 s against 5.2 s on main's binary (five runs each, alternating: 5.1 to 6.2 s against 4.9 to 5.6 s, so the difference sits inside the spread).
+
+### NPOS-WRAP / NPOS-STORED / UNSIGNED-WRAP (0.7.2, 2026-12-14): the three wrap facets — replayed, no blind row yet
+
+Three C++ facets (`src/defectshape.h`) name unsigned arithmetic that wraps. `npos-wrap` is an inline
+`x.find…( … ) + K` — any addend but a literal `0` — with no npos test of that value earlier in the function: on a
+miss, `npos + K` wraps to `K - 1`, which a Release build silently reads as a position. #987 was that line in a new
+function (`rel.substr( rel.rfind( '/' ) + 1 )`), and every sanitizer run over a root-level file aborted until
+ec123a404 added the npos branch. `unsigned-wrap` is `n-- > 0` / `n-- == 0` on a counter the function declares
+unsigned: the final test still decrements, so 0 wraps to the type's maximum; 05f62f5cf's parent aborted CI's UBSan
+leg with `for( std::size_t i = fit.taken; i-- > 0; )` in `writeSites`. Both wraps are defined behavior that
+`-fsanitize=integer` traps, and both **gate in a changed function** (owner rulings 2026-12-04 and 2026-12-10: a
+function the change added or edited); an existing site the change did not touch prints `sev="minor"`. `npos-stored`
+is the stored form, `p = x.find…( … ); … p + K` with `p` never compared earlier in the function, and stays
+report-only: the scan cannot prove that a test it sees dominates the use. Which guards clear a row, and the shapes
+the scan does not read (a guard after the site, `K + x.find( c )`, a member or global counter, `n--` alone,
+`n-- != 0`, `size() - 1`), are in the facet's own header and `test/nposwrapcheck.sh`.
+
+**Evidence: the acted-on replay, not a blind label pass.** No row of the three is a blind row — the ledger's bar
+for a gating cell is a blind pass with `labelled` ≥ 20 and a Wilson lower bound of (valuable + minor) / labelled
+≥ 0.8 (`docs/precision_ledger.py`) — so the tree ships the gate ahead of its proof: `npos-wrap` and `unsigned-wrap`
+carry `status=gate-unproven` in `docs/precision_ledger.tsv`, and `npos-stored` (never gating) `status=minor`. What
+exists is the replay over ripwire's own merged agent PRs, where a finding the review loop acted on counts valuable
+(FIXED) and one it left counts minor (SURVIVED); a replay ranks where to look and cannot estimate precision:
+
+| facet | rows | acted on (FIXED) | survived (minor) | ledger `status` |
+| --- | --- | --- | --- | --- |
+| `npos-wrap` | 14 | 2 | 12 | `gate-unproven` |
+| `npos-stored` | 2 | 1 | 1 | `minor` |
+| `unsigned-wrap` | 1 | 0 | 1 | `gate-unproven` |
+
+Source rows: one per facet in `docs/precision_ledger.tsv`, corpus `ripwire-pr-replay`, sha 3648c0b57, binary
+3648c0b57, 2026-12-15 — 219 merged agent PRs #260-#1053. The rows' own notes: FIXED 2 (2 in review) / SURVIVED 12
+for `npos-wrap`, FIXED 1 (1 in review) / SURVIVED 1 for `npos-stored`, FIXED 0 (0 in review) / SURVIVED 1 for
+`unsigned-wrap`; deleted 0 and other 0 in all three.
+
+**The gate.** `test/nposwrapcheck.sh` asserts, on rows the run saw (§0): the #987 line verbatim in a new function
+(gates, `origin="new-symbol"`) and the same shape added to a function that existed at the baseline (gates,
+`preexisting-worse`), `+ K` with K ≠ 1, `->find`, a `find_last_of`, and the stored form (minor, never gating)
+(§1); the unsigned loop verbatim, `n-- == 0` on an unsigned parameter and `unsigned long long` with `0u`, in a new
+function and in one that existed (§1U); every guarded form a sweep of this tree's own `src/` found (§2), each with
+a mutation twin that must fire when only its guard is removed (§3); and the #1030 CodeRabbit round's negatives and
+the three floors it stated (§3b, §3c).
+
+**Cost.** Not measured: no byte-cost replay of these three rows exists in this record.
 
 ### error-masking widened: log-only and rethrow-only (0.6.7) — hand-labelled precision, and which shapes gate
 
