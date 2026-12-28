@@ -1236,6 +1236,8 @@ for _neg in "I'm not interested in who calls report." "I don't want to see the c
     htArm HT-NEG2 "$ADV" "$_neg" '*status="abstain"*' "a refused (or double-negated) callers request abstains: '$_neg'"
 done
 htArm HT-NEG2 "$ADV" "I don't know who calls parseCorpus - can you find out?" '*status="recommend"*--callers=&apos;parseCorpus&apos;*' "'I don't know who calls X' is still a callers request"
+# FIX-2: `cannot` is no negator: `I cannot see who calls X` is a callers request, as on main f5c5bb7bc (FIX-1's `cannot` entry abstained)
+htArm HT-NEG2 "$ADV" 'I cannot see who calls parseCorpus.' '*status="recommend"*--callers=&apos;parseCorpus&apos;*' "'I cannot see who calls X' routes --callers as on main"
 # (f) HT-FOR: --for is not what the negation rule is about. Its body slot (forowner.h forBodySlotAsked) reads hasExplanatoryCue, which
 # stays negation-UNaware, so a negated explanatory cue keeps the body slot it had on main (a --for page is byte-identical to main there).
 _fa="$( "$BIN" "$ADV" --no-cache --for='Show me the implementation of discoverSkills, I need the files around it' 2>/dev/null | grep -oE ' bodies="[0-9]+"' | head -1 )"

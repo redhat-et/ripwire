@@ -145,7 +145,7 @@ struct Negator
 };
 inline constexpr Negator kNegators[] = {
     { { "not" }, 1, true },               { { "never" }, 1, true },          { { "without" }, 1, true },
-    { { "dont" }, 1, true },              { { "cannot" }, 1, true },         { { "instead", "of" }, 2, false },
+    { { "dont" }, 1, true },              { { "instead", "of" }, 2, false },
     { { "rather", "than" }, 2, false },   { { "other", "than" }, 2, false }, { { "except" }, 1, false },
     { { "skip" }, 1, false },             { { "no", "need", "for" }, 3, false },
     { { "not", "interested", "in" }, 3, false },
