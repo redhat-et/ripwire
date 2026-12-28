@@ -44,11 +44,13 @@
 #include "serialize.h"           // xmlCommentText — a selector is the caller's text, and the note rides an XML comment
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -189,16 +191,39 @@ struct PlainOrder
     std::vector<NodeId>        order;
     std::vector<std::uint32_t> pos;
 };
+// IEEE magnitude increases with absolute value. Keep subnormals ordered even under fast-math,
+// and put NaNs with both signed zeros so unordered comparisons never reach the sort.
+inline std::int32_t plainRankKey( float score ) noexcept
+{
+    const auto bits = std::bit_cast<std::uint32_t>( score );
+    const auto mag  = std::int32_t( bits & 0x7fffffffu );
+    if( mag > 0x7f800000 ) { return 0; }
+    return ( bits >> 31 ) ? -mag : mag;
+}
 inline PlainOrder plainOrder( const std::vector<float>& rank )
 {
     PlainOrder po;
     po.order.resize( rank.size() );
     po.pos.resize( rank.size() );
-    for( NodeId i = 0; i < rank.size(); ++i )
+    std::size_t posEnd = 0, negBegin = rank.size();
+    for( std::size_t i = 0; i < rank.size(); ++i )
     {
-        po.order[i] = i;
+        const auto key = plainRankKey( rank[i] );
+        if( key > 0 ) { po.order[posEnd++] = NodeId( i ); }
+        else if( key < 0 ) { po.order[--negBegin] = NodeId( i ); }
     }
-    std::ranges::sort( po.order, [ & ]( NodeId a, NodeId b ) { return rank[a] != rank[b] ? rank[a] > rank[b] : a < b; } );
+    const auto before = [ &rank ]( NodeId a, NodeId b ) noexcept
+    {
+        const auto x = plainRankKey( rank[a] ), y = plainRankKey( rank[b] );
+        return x != y ? x > y : a < b;
+    };
+    std::ranges::sort( std::span( po.order ).first( posEnd ), before );
+    std::ranges::sort( std::span( po.order ).subspan( negBegin ), before );
+    // The large zero bucket is already in id order when read from rank.
+    for( std::size_t i = 0; i < rank.size(); ++i )
+    {
+        if( plainRankKey( rank[i] ) == 0 ) { po.order[posEnd++] = NodeId( i ); }
+    }
     for( std::uint32_t j = 0; j < po.order.size(); ++j )
     {
         po.pos[ po.order[j] ] = j;

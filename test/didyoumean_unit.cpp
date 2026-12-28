@@ -1,6 +1,7 @@
 // Compare the bounded matcher with a full OSA matrix, then check the read and edit tie-breaks.
 
 #include "didyoumean.h"
+#include "forgiven.h"
 #include "infra/emit.h"
 #include "infra/strkern.h"
 #include "mcpedit.h"
@@ -203,6 +204,26 @@ bool checkNearestNamesDuplicates()
     return got == want && rw::mcpedit::nearestNames( ing, "parseArgh", 0 ).empty();
 }
 
+bool checkPlainOrderSpecialFloats()
+{
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+    const float ninf = -std::numeric_limits<float>::infinity();
+    const float dmin = std::numeric_limits<float>::denorm_min();
+    const std::vector<float> rank = {
+        0.0f, -0.0f, qnan, 1.5f, pinf, -2.0f, ninf, dmin, -dmin, 1.5f, qnan, pinf, ninf
+    };
+    const rw::given_detail::PlainOrder po = rw::given_detail::plainOrder( rank );
+    // Expected order: +inf(4,11), 1.5(3,9), +denorm(7), zero/NaN bucket(0,1,2,10), -denorm(8), -2.0(5), -inf(6,12).
+    const std::vector<rw::NodeId> want = { 4, 11, 3, 9, 7, 0, 1, 2, 10, 8, 5, 6, 12 };
+    if( po.order != want || po.pos.size() != rank.size() ) { return false; }
+    for( std::size_t j = 0; j < po.order.size(); ++j )
+    {
+        if( po.pos[po.order[j]] != std::uint32_t( j ) ) { return false; }
+    }
+    return true;
+}
+
 }   // namespace
 
 int main()
@@ -212,6 +233,7 @@ int main()
     recordCase( "(U) boundedEditDistance matches oracle across 250-270 byte heap fallback", checkOracleHeapFallback() );
     recordCase( "(U) nearestNameByEditDistance prefers a later, longer mixed-case prefix", checkLatePrefixTie() );
     recordCase( "(U) nearestNames excludes headings, deduplicates and replaces a full-list tie", checkNearestNamesDuplicates() );
+    recordCase( "(U) plainOrder ranks infinities and subnormals and keeps NaNs with signed zeros", checkPlainOrderSpecialFloats() );
     rw::emitTo( stdout, "didyoumean_unit: {} case(s), {} failed\n", gCases, gFailures );
     return gFailures == 0 && gCases > 0 ? 0 : 1;
 }
