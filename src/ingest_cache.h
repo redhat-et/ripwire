@@ -434,7 +434,12 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 464;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 468;          // bump on any grammar/.scm/extraction change
+                                                      // 468 = 2026-12-28, #1126, @pfalor (PLACEHOLDER above main's 464 (#1145) and the open branches' 464/465; the PR's 460;
+                                                      //   the landing renumbers; rich file tag 469): a Swift `extension Type: Protocol` records an inherit reference
+                                                      //   (queries/swift/tags.scm @reference.base with @implementor), so an implementor list and --uses gain its rows
+                                                      //   (test/chacheck.sh section 12). Rust's references are byte-identical. kCacheVersion unchanged (66). Caches
+                                                      //   written by 464 hold no such reference.
                                                       // 464 = 2026-12-28, lane ATOMIC-EDGE (#1117; PLACEHOLDER above main's 463 (train #1120), the landing renumbers;
                                                       //   rich file tag 465): a C++ member written as a std class template of externalnames.h
                                                       //   kCppStdReceiverTypes that is neither a smart pointer nor an element container
