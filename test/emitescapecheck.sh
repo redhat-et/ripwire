@@ -503,15 +503,30 @@ def verdict( data, markdown=False ):
         data.decode( "utf-8" ); counts["text"] += 1; return ""
     except UnicodeDecodeError as e:
         return "UTF-8 at byte %d: %r" % ( e.start, data[ max( 0, e.start - 24 ): e.start + 4 ] )
-cli_bad = []
+# THE EXIT STATUS IS PART OF THE ANSWER (CodeRabbit, review of #1150): a row that prints a well-formed document and then
+# exits with an unexpected status must fail. Every row exits 0 on this tree (recorded from a run of the sweep at 1d8fa7eca)
+# except the ones below, each listed with the reason the verb returns that status by design. Keys are the row's first flag.
+RC_OK = {
+    "--doctor": ( {0, 1}, "setup health exits 1 when a check fails; binary-path and cache-dir read the machine (PATH, cache dir), not the tree" ),
+    "--scan-skills": ( {2}, "the fixture SKILL.md carries an injection line: 2 is the CRITICAL-finding verdict" ),
+    "--scan-skill": ( {2}, "the same hostile SKILL.md, scanned as one file: 2 is the CRITICAL-finding verdict" ),
+}
+def rc_problem( key, rc ):
+    """'' when rc is a status the row `key` (its argv joined by a space) is allowed to exit with, else the reason."""
+    allowed, _why = RC_OK.get( key.split( "=" )[0].split( " " )[0], ( {0}, "" ) )
+    return "" if rc in allowed else "exit status %d, allowed %s" % ( rc, sorted( allowed ) )
+cli_bad = []; rc_checked = 0
 for argv in CLI:
-    argv = [ a.encode( "latin-1" ) for a in argv ]
+    key = " ".join( argv ); argv = [ a.encode( "latin-1" ) for a in argv ]
     try:
         r = subprocess.run( [ BIN.encode(), HOST.encode() ] + argv, capture_output=True, timeout=60, cwd=WORK )
     except subprocess.TimeoutExpired:
         cli_bad.append( "%s: timeout" % argv ); continue
     if not r.stdout.strip():
         cli_bad.append( "%s: empty stdout (rc=%d): %s" % ( argv, r.returncode, r.stderr[:160] ) ); continue
+    why = rc_problem( key, r.returncode ); rc_checked += 1
+    if why:
+        cli_bad.append( "%s: %s: %s" % ( key, why, r.stderr[:160] ) ); continue
     why = verdict( r.stdout, markdown=( argv == [ b"--report" ] ) )
     if why:
         cli_bad.append( "%s: %s" % ( b" ".join( argv ).decode( "latin-1" ), why ) )
@@ -533,29 +548,52 @@ listed = sorted( t["name"] for t in resp.get( 2, {} ).get( "result", {} ).get( "
 mcp_bad = []
 unswept = [ n for n in listed if n not in MCP and n not in MCP_EDIT ]
 stale   = [ n for n in list( MCP ) + list( MCP_EDIT ) if n not in listed ]
-for i, ( name, _ ) in enumerate( read_calls ):
-    d = resp.get( 100 + i )
+# A TOOL ANSWER IS A NON-ERROR RESULT WITH NON-EMPTY TEXT (same review): `{"result":{"content":[]}}`, an empty text part
+# and a tool-level `isError` all used to pass, because the loop only validated whatever text parts happened to exist.
+# No tool returns a tool-level error on this fixture, so the allow-list is empty; an entry would need its reason.
+MCP_TOOL_ERROR_OK = {}
+def mcp_problem( name, d ):
+    """'' when d is a tool answer to validate, else the reason; the text parts are validated after this."""
     if d is None or "error" in d:
-        mcp_bad.append( "%s: no answer (%s)" % ( name, ( d or {} ).get( "error", {} ).get( "message", "missing" ) ) ); continue
-    for part in d.get( "result", {} ).get( "content", [] ):
+        return "no answer (%s)" % ( d or {} ).get( "error", {} ).get( "message", "missing" )
+    res = d.get( "result" )
+    if not isinstance( res, dict ):
+        return "no result object"
+    if res.get( "isError" ) and name not in MCP_TOOL_ERROR_OK:
+        return "tool-level error: %r" % str( res.get( "content" ) )[:160]
+    if not any( part.get( "type" ) == "text" and part.get( "text", "" ).strip() for part in res.get( "content", [] ) ):
+        return "no non-empty text content"
+    return ""
+def mcp_check( name, d, where ):
+    why = mcp_problem( name, d )
+    if why:
+        mcp_bad.append( "%s%s: %s" % ( name, where, why ) ); return
+    for part in d["result"].get( "content", [] ):
         why = verdict( part.get( "text", "" ).encode( "utf-8" ) )
         if why:
-            mcp_bad.append( "%s: %s" % ( name, why ) )
+            mcp_bad.append( "%s%s: %s" % ( name, where, why ) )
+for i, ( name, _ ) in enumerate( read_calls ):
+    mcp_check( name, resp.get( 100 + i ), "" )
 edit_calls = sorted( MCP_EDIT.items() )
 eresp = mcp_session( EDIT, edit_calls )
 for i, ( name, _ ) in enumerate( edit_calls ):
-    d = eresp.get( 100 + i )
-    if d is None or "error" in d:
-        mcp_bad.append( "%s (edit copy): no answer (%s)" % ( name, ( d or {} ).get( "error", {} ).get( "message", "missing" ) ) ); continue
-    for part in d.get( "result", {} ).get( "content", [] ):
-        why = verdict( part.get( "text", "" ).encode( "utf-8" ) )
-        if why:
-            mcp_bad.append( "%s: %s" % ( name, why ) )
+    mcp_check( name, eresp.get( 100 + i ), " (edit copy)" )
 def say( ok, m ):
     global bad
     print( ( "  PASS  " if ok else "  FAIL  " ) + m ); bad |= not ok
 say( not cli_bad, "sweep: %d CLI verbs on the hostile tree, every answer well-formed (%d xml / %d json / %d text so far)" % ( len( CLI ), counts["xml"], counts["json"], counts["text"] ) )
 for m in cli_bad: print( "      " + m )
+# planted-failure controls: the two checks above must reject what they claim to reject, and pass a good answer
+say( rc_checked >= 90, "sweep premise: %d CLI rows had their exit status checked against RC_OK" % rc_checked )
+rc_ctl = [ rc_problem( "--tree", 3 ), rc_problem( "--grep=x --json", 1 ), rc_problem( "--scan-skills=" + SKILLS, 0 ) ]
+say( all( rc_ctl ) and not rc_problem( "--tree", 0 ) and not rc_problem( "--scan-skill=x", 2 ),
+     "sweep control: rc_problem rejects a planted unexpected status (%d of 3) and accepts the allowed ones" % sum( map( bool, rc_ctl ) ) )
+GOOD = {"result": {"content": [{"type": "text", "text": "<a/>"}]}}
+mcp_ctl = [ mcp_problem( "grep", {"result": {"content": []}} ), mcp_problem( "grep", {"result": {"content": [{"type": "text", "text": " "}]}} ),
+            mcp_problem( "grep", {"result": {"isError": True, "content": [{"type": "text", "text": "<a/>"}]}} ),
+            mcp_problem( "grep", {"result": {}} ), mcp_problem( "grep", {"error": {"message": "x"}} ) ]
+say( all( mcp_ctl ) and not mcp_problem( "grep", GOOD ),
+     "sweep control: mcp_problem rejects empty content, blank text, isError, no content and a JSON-RPC error (%d of 5) and accepts a text answer" % sum( map( bool, mcp_ctl ) ) )
 say( len( verbs ) >= 100, "sweep premise: --help=all lists %d verb entries outside knobs/modes" % len( verbs ) )
 say( not uncovered, "sweep: every verb --help=all lists is swept or skipped with a reason (uncovered: %s)" % ( ", ".join( uncovered ) or "none" ) )
 say( not skip_stale, "sweep: no skip-list entry is swept or gone from --help=all (stale: %s)" % ( ", ".join( skip_stale ) or "none" ) )
