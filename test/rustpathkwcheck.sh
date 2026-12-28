@@ -13,6 +13,11 @@
 # zed crate — against the Cargo.toml manifest's own root. A candidate survives when it is a FREE item of exactly the module the path
 # names (a top-level fn, or an inline `mod`'s member), in the caller's own crate.
 #
+# §5 (review R1): src/lib.rs, src/main.rs, src/bin/x.rs and each tests/x.rs are separate Cargo targets, so separate crates, though
+# the layout and the manifest table key a crate by its directory. An item of a target's ROOT file is named by a keyword path only from
+# that target (CallResultTypes::keywordSameTarget); a module file belongs to the root whose `mod x;` declares it. RED on the pre-review
+# tip 54cc36b0c: lib.rs's twin also listed binmod (split), lib_only and drop and shared_in_other drew the other targets' calls.
+#
 # EVERY expected count is a literal read by hand off test/rustpathkwfix/*/src/*.rs.
 #
 # RED-FIRST (measured 2026-12-28, plain build at origin/main 7483d2d26): 15 of the 32 checks FAIL — every positive keyword arm of §1
@@ -94,5 +99,22 @@ premise deep_item caller_manifest_wrong
 calleesnone caller_manifest_wrong "crate::deep_item() names three.rs, not deep.rs"
 calleesnone caller_other          "other::rootfn(): \`other\` is no module of crate one, so neither in-tree rootfn answers"
 if [ "$seen" -ge 6 ]; then ok "precision premise: $seen of 6 guarded call sites seen"; else no "precision premise: only $seen of 6 guarded call sites seen (want 6)"; fi
+
+# ── §5 one Cargo package, several targets: each is its own crate (four: src/lib.rs, src/main.rs, src/bin/tool.rs, tests/*.rs) ──
+# The layout and the manifest key a crate by DIRECTORY, so before review R1 every target of a directory read as one crate.
+seen5=0
+premise5(){ premise "$@"; seen5=$(( seen5 + 1 )); }
+callers four/src/lib.rs:twin  1 "lib.rs's twin: crate::twin() in lib.rs; main.rs's binmod is the binary's module" lib_twin_caller
+callers four/src/main.rs:twin 2 "main.rs's twin: crate::twin() in main.rs, super::twin() in binmod (declared by main.rs alone)" main_twin_caller binmod_super_caller
+callers lib_only              1 "super::lib_only() in libmod (declared by lib.rs alone); main.rs and src/bin/tool.rs are other crates" libmod_super_caller
+premise5 drop main_drop_caller
+callers drop                  0 "crate::drop() in main.rs is std's drop through its \`use\`: the library's drop is another crate's"
+premise5 lib_only main_lib_only_caller
+premise5 lib_only tool_lib_caller
+callers tool_helper           1 "self::tool_helper() inside the src/bin/tool.rs target (control: a bin root's own item)" tool_self_caller
+premise5 shared_in_other it_other_caller
+callers shared_in_other       0 "crate::shared_in_other() in tests/it.rs: tests/other.rs is another test crate"
+callers common_helper         1 "crate::common::common_helper() in tests/it.rs, its own module (control)" it_common_caller
+if [ "$seen5" -ge 4 ] && [ "$seen" -ge 10 ]; then ok "target premise: $seen5 of 4 cross-target call sites seen"; else no "target premise: only $seen5 of 4 cross-target call sites seen (want 4)"; fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "rustpathkwcheck: FAILURES above"; exit 1; }
