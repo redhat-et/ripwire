@@ -431,6 +431,13 @@ GATE_BUDGET_SEC = {
     "qdrenameidentitycheck.sh":   900,
     # 2026-11-14 (lane qd-git-rename-heal): the same shape, six calls per language (a --clones premise and five --quality-delta).
     "qdgitrenamehealcheck.sh":    900,
+    # 2026-12-27 (lane lwfix): lookupwidencheck passed --no-cache on all 82 calls, so each of its 38 calls on the repo root
+    # cold-indexed ~6,000 files: 188 s idle local (PASS 101/0), 620-1140 s on CI, rc=124 at the 1200 s scaled default on plain
+    # legs (main's schedule red 12-25 and 12-26). It now indexes each (binary, repo) pair once into a private RIPWIRE_CACHE_DIR
+    # and checks warm == --no-cache on three calls (its (C) arm): 60-77 s idle local, five runs. 240 is ~3x that. It sits under
+    # DEFAULT_TIMEOUT_SEC, so the floor rule leaves the effective budget at 300 s locally and 1200 s under CI's --budget-scale 4;
+    # the row records the measured basis, so a later slowdown past it reads as news rather than as the old normal.
+    "lookupwidencheck.sh":        240,
 }
 parallel_gates = [g for g in gates if g not in exclusive]
 exclusive_gates = [g for g in gates if g in exclusive]
