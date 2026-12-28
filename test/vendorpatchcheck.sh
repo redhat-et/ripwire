@@ -1081,6 +1081,15 @@ hitRows(){   # real rows, never the legend's `<hit l= in=>`; "rc=N" when the gre
     printf '%s' "$g" | grep -o '<hit l="[0-9]' | wc -l | tr -d ' '
 }
 rowedPartial(){ printf '%s' "$1" | grep -q "<f p=\"f.$2\" why=\"extract-partial\"" && echo 1 || echo 0; }
+skippedRow(){   # EXT CMD…: 1/0 = CMD's --skipped answer rows/omits f.EXT; "rc=N" or "malformed" = it did not answer (never 0)
+    local ext="$1" out rc; shift
+    out="$( "$@" 2>/dev/null )"; rc=$?
+    [ "$rc" = 0 ] || { echo "rc=$rc"; return; }
+    if ! printf '%s' "$out" | xmllint --noout - 2>/dev/null || ! printf '%s' "$out" | grep -q '<skipped indexed="1" '; then
+        echo "malformed"; return   # well-formed, and exactly the one generated file indexed, or the absence judges nothing
+    fi
+    rowedPartial "$out" "$ext"
+}
 nocallRows="$( hitRows "$TMP/deepq/nocall_c" )"
 [ "$nocallRows" = 0 ] && ok "N: premise control — a file with no foo(1) call counts 0 hit rows (the premise can go red)" \
                       || no "N: premise control — the no-call file counted $nocallRows hit row(s): the premise counts something other than call sites"
@@ -1100,22 +1109,27 @@ for row in chain_c:c chain_py:py chain_kt:kt chain_rb:rb nest_c:c; do
         continue
     fi
     count="$( attrOf "$out" callers count )"
-    rowed="$( rowedPartial "$( "$BIN" "$deep" --skipped --no-cache 2>/dev/null )" "$ext" )"
+    rowed="$( skippedRow "$ext" "$BIN" "$deep" --skipped --no-cache )"
     if [ "$depthPatched" = 1 ]; then
         [ "$count" = 1 ] && ok "N[$name]: patched engine — --callers=foo count=1 past depth 65 535" \
                          || no "N[$name]: patched engine — --callers=foo count=$count (want 1): the widened start_depth does not capture the call"
-        case "$name" in chain_kt|chain_rb) ;;   # these grammars may row the file for an unrelated nesting bound; the count is the claim
-        *) [ "$rowed" = 0 ] && ok "N[$name]: patched engine — not disclosed extract-partial (its facts are whole)" \
-                            || no "N[$name]: patched engine — still rowed extract-partial: kQueryEngineMaxStartDepth did not follow the field" ;;
+        case "$name:$rowed" in
+            chain_kt:[01]|chain_rb:[01])   # these grammars may row the file for an unrelated nesting bound; the count is the claim
+                ok "N[$name]: patched engine — --skipped answers (exit 0, well-formed; the row itself is not judged)" ;;
+            chain_kt:*|chain_rb:*)
+                no "N[$name]: patched engine — --skipped did not answer ($rowed)" ;;
+            *:0) ok "N[$name]: patched engine — --skipped answers and does not disclose extract-partial (its facts are whole)" ;;
+            *:1) no "N[$name]: patched engine — still rowed extract-partial: kQueryEngineMaxStartDepth did not follow the field" ;;
+            *)   no "N[$name]: patched engine — --skipped did not answer ($rowed), so the missing row proves nothing" ;;
         esac
     else
         [ "$rowed" = 1 ] && ok "N[$name]: unpatched engine — --skipped rows f.$ext why=extract-partial (cold; callers count=$count)" \
-                         || no "N[$name]: unpatched engine — no extract-partial row for f.$ext (cold): the capture loss is silent"
+                         || no "N[$name]: unpatched engine — no extract-partial row for f.$ext (cold; --skipped gave $rowed): the capture loss is silent"
         "$BIN" "$deep" --cache="$TMP/deepq_$name.cache" >/dev/null 2>&1 || no "N[$name]: warm — the cache-writing first run exited rc=$?"
         if ! ls "$TMP"/deepq_"$name".cache* >/dev/null 2>&1; then
             no "N[$name]: warm presence — the first run wrote no cache (the warm row would have run cold)"
         else
-            [ "$( rowedPartial "$( "$BIN" "$deep" --skipped --cache="$TMP/deepq_$name.cache" 2>/dev/null )" "$ext" )" = 1 ] \
+            [ "$( skippedRow "$ext" "$BIN" "$deep" --skipped --cache="$TMP/deepq_$name.cache" )" = 1 ] \
                 && ok "N[$name]: unpatched engine — the cached re-run still rows f.$ext why=extract-partial (warm)" \
                 || no "N[$name]: unpatched engine — the cached re-run lost the extract-partial row (warm)"
         fi
@@ -1123,28 +1137,30 @@ for row in chain_c:c chain_py:py chain_kt:kt chain_rb:rb nest_c:c; do
 done
 ctl="$TMP/deepq/control_c"
 cout="$( "$BIN" "$ctl" --callers=foo --no-cache 2>/dev/null )"; crc=$?
-if [ "$crc" = 0 ] && [ "$( attrOf "$cout" callers count )" = 1 ] \
-   && [ "$( rowedPartial "$( "$BIN" "$ctl" --skipped --no-cache 2>/dev/null )" c )" = 0 ]; then
+crow="$( skippedRow c "$BIN" "$ctl" --skipped --no-cache )"
+if [ "$crc" = 0 ] && [ "$( attrOf "$cout" callers count )" = 1 ] && [ "$crow" = 0 ]; then
     ok "N[control_c]: the 60 000-term chain answers count=1 with no extract-partial disclosure"
 else
-    no "N[control_c]: the 60 000-term chain: rc=$crc count=$( attrOf "$cout" callers count ), or it was disclosed extract-partial"
+    no "N[control_c]: the 60 000-term chain: rc=$crc count=$( attrOf "$cout" callers count ) --skipped=$crow (want 0: answered, not disclosed)"
 fi
 # FALLBACK (the path a re-vendor without 002 runs): nest(20) puts the call at visible depth 26.
 fb="$TMP/deepq/fallback_c"
 fbAt(){ RIPWIRE_TEST_QUERY_DEPTH_LIMIT="$1" "$BIN" "$fb" --skipped "${@:2}" 2>/dev/null; }
-[ "$( rowedPartial "$( fbAt 25 --no-cache )" c )" = 1 ] \
+[ "$( skippedRow c fbAt 25 --no-cache )" = 1 ] \
     && ok "N[fallback]: limit 25 — a tree reaching depth 26 is rowed extract-partial (treeDeeperThan past a dead-end heavy sibling)" \
     || no "N[fallback]: limit 25 — the depth-26 tree is not rowed: the disclosure path is broken"
-[ "$( rowedPartial "$( fbAt 26 --no-cache )" c )" = 0 ] \
-    && ok "N[fallback]: limit 26 — the same tree is not rowed (the bound is exact: depth > limit)" \
-    || no "N[fallback]: limit 26 — rowed at its own depth: treeDeeperThan is off by one"
+fbRow="$( skippedRow c fbAt 26 --no-cache )"
+[ "$fbRow" = 0 ] \
+    && ok "N[fallback]: limit 26 — --skipped answers and the same tree is not rowed (the bound is exact: depth > limit)" \
+    || no "N[fallback]: limit 26 — --skipped gave $fbRow (want 0; 1 = rowed at its own depth: treeDeeperThan is off by one)"
 fbAt 25 --cache="$TMP/deepq_fb.cache" >/dev/null || no "N[fallback]: the cache-writing run exited rc=$?"
-[ "$( rowedPartial "$( fbAt 25 --cache="$TMP/deepq_fb.cache" )" c )" = 1 ] && ls "$TMP"/deepq_fb.cache* >/dev/null 2>&1 \
+[ "$( skippedRow c fbAt 25 --cache="$TMP/deepq_fb.cache" )" = 1 ] && ls "$TMP"/deepq_fb.cache* >/dev/null 2>&1 \
     && ok "N[fallback]: limit 25 — the cached re-run still rows it (never cached whole)" \
     || no "N[fallback]: limit 25 — the cached re-run lost the row, or no cache was written"
-[ "$( rowedPartial "$( RIPWIRE_TEST_QUERY_DEPTH_LIMIT=8 "$BIN" "$TMP/deepq/wide_c" --skipped --no-cache 2>/dev/null )" c )" = 0 ] \
-    && ok "N[fallback]: limit 8 — a wide file of 40 statements (depth 5) is not rowed (node count alone never discloses)" \
-    || no "N[fallback]: limit 8 — the wide shallow file was rowed: treeDeeperThan answered on node count, not depth"
+wideRow="$( skippedRow c env RIPWIRE_TEST_QUERY_DEPTH_LIMIT=8 "$BIN" "$TMP/deepq/wide_c" --skipped --no-cache )"
+[ "$wideRow" = 0 ] \
+    && ok "N[fallback]: limit 8 — --skipped answers and a wide file of 40 statements (depth 5) is not rowed (node count alone never discloses)" \
+    || no "N[fallback]: limit 8 — --skipped gave $wideRow (want 0; 1 = the wide shallow file was rowed: treeDeeperThan answered on node count)"
 
 # ── verdict ─────────────────────────────────────────────────────────────────────────────────────
 if [ "$fail" = 0 ]; then
