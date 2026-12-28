@@ -1274,6 +1274,7 @@ Discloses: `ellipsis_capped`, `hits_capped`, `unmatched_member_capped`
 | `kBinarySniffCap` | `4096` | — | NUL-byte sniff window |
 | `kMaxAstQueryNesting` | `256` | BOUNDARY | — |
 | `kMaxSkipRowsPerClass` | `500` | OUTPUT | — |
+| `kMaxUnindexedCodeRows` | `5000` | — | — |
 | `kUnreachableMaxHits` | `5000` | — | — |
 
 ### `src/ingest_astquery.h`
