@@ -109,6 +109,8 @@ try {
     } | Sort-Object Name)
     if (!$skills.Count) { throw "No user skills found in $PSScriptRoot" }
     $lines = @('version=1')
+    # Stop on the first failure. Keep the previous manifest so a retry can still
+    # identify links we have not refreshed, and never prune after a partial install.
     foreach ($skill in $skills) {
         $old = $existing[$skill.Name]
         $existing.Remove($skill.Name)

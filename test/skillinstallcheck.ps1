@@ -4,7 +4,8 @@ $source = if ($env:RW_DIR) { Join-Path $env:RW_DIR 'skills' } else { Join-Path $
 $installer = Join-Path $source 'install.ps1'
 if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw "Missing $installer" }
 
-$work = Join-Path $env:RUNNER_TEMP ("skills test " + [guid]::NewGuid())
+$temp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+$work = Join-Path $temp ("skills test " + [char]0x00E9 + [guid]::NewGuid())
 $env:HOME = $env:USERPROFILE = (New-Item -ItemType Directory -Path $work).FullName
 $env:CLAUDE_CONFIG_DIR = $env:AGENTS_HOME = $null
 $default = Join-Path $work '.claude/skills'
@@ -39,11 +40,30 @@ Assert-Installed $default $expected
 $mine = New-Item -ItemType Directory -Path (Join-Path $default 'ripwire-mine')
 $sentinel = Join-Path $mine.FullName 'notes'
 [IO.File]::WriteAllText($sentinel, 'mine')
+# Junctions stay user-owned, even with a stale manifest entry. Retiring a
+# managed symbolic link must remove only the link, never its target.
+$outside = New-Item -ItemType Directory -Path (Join-Path $work 'outside')
+$note = Join-Path $outside.FullName 'notes'
+[IO.File]::WriteAllText($note, 'preserve')
+$junction = Join-Path $default 'ripwire-junction'
+$null = New-Item -ItemType Junction -Path $junction -Target $outside.FullName
+$manifest = Join-Path $default '.ripwire-manifest-v1'
+[IO.File]::AppendAllText($manifest, "skill=ripwire-junction`n")
+$canLink = (Get-Item -LiteralPath (Join-Path $default $expected[0])).LinkType -eq 'SymbolicLink'
+if ($canLink) {
+    $retired = Join-Path $default 'ripwire-retired'
+    $null = New-Item -ItemType SymbolicLink -Path $retired -Target $outside.FullName
+    [IO.File]::AppendAllText($manifest, "skill=ripwire-retired`n")
+}
 # Even a stale manifest entry must not confer ownership of a real directory.
 [IO.File]::AppendAllText((Join-Path $default '.ripwire-manifest-v1'), "skill=ripwire-mine`n")
 $again = & pwsh -NoProfile -NonInteractive -File $installer
 if ($LASTEXITCODE -or !($again -match 'kept ripwire-mine')) { throw 'Re-run did not report the user directory' }
 Assert-Installed $default $expected
+
+if ((Get-Item -LiteralPath $junction).LinkType -ne 'Junction') { throw 'Lost user junction' }
+if ($canLink -and (Test-Path -LiteralPath $retired)) { throw 'Retired link remains' }
+if ([IO.File]::ReadAllText($note) -cne 'preserve') { throw 'Changed a file outside skills' }
 
 # Simulate a release without one skill. Keep the original package intact.
 $next = New-Item -ItemType Directory -Path (Join-Path $work 'next release')
@@ -67,13 +87,19 @@ $env:AGENTS_HOME = (New-Item -ItemType Junction -Path (Join-Path $work 'alias') 
     & $installer -Codex
 }
 Assert-Installed $copies $expected -Copies
+# A renamed copy no longer has a matching marker. Leave it alone.
+$renamed = Join-Path $copies 'ripwire-renamed'
+Copy-Item -LiteralPath (Join-Path $copies $expected[0]) -Destination $renamed -Recurse -Force
 # A copy can outlive the manifest if publishing a release was interrupted.
 [IO.File]::Delete((Join-Path $copies '.ripwire-manifest-v1'))
 $env:CLAUDE_CONFIG_DIR = $target.FullName
 & (Join-Path $next.FullName 'install.ps1')
 Assert-Installed $copies $remaining
 if (Test-Path -LiteralPath (Join-Path $copies $expected[0])) { throw 'Retired copy remains' }
+if ([IO.File]::ReadAllText((Join-Path $renamed '.ripwire-installed-copy')) -cne "$($expected[0])`n") {
+    throw 'Changed a renamed copy'
+}
 $env:CLAUDE_CONFIG_DIR = 'relative'
 & pwsh -NoProfile -NonInteractive -File $installer 2>&1 | Out-Null
 if (!$LASTEXITCODE) { throw 'Accepted a relative root' }
-Write-Host "Verified $($expected.Count) user skills, re-run, pruning, user files, junction and copy fallback."
+Write-Host "Verified $($expected.Count) user skills, re-run, pruning, user files, junctions, copy fallback and renamed copy. External link tested: $canLink."
