@@ -1,0 +1,3 @@
+### Fixed — `--uses` no longer credits a Go call into a dependency to the in-tree function of the same name
+
+A Go call through a package whose import path lies outside the module (`uniseg.StringWidth( s )`, `strings.Join( p, "," )`) was listed by `--uses`, `--safe-delete`, `--verify`, the MCP `uses` verb and the LSP references as a use of an in-tree function of that name although `--callers` already refused it, and it is now left out the same way, while a call through the module's own packages and a bare call keep their rows (`test/usesexternalcheck.sh`; on llm-d-inference-scheduler, 40 such names went from 21,424 to 6,253 listed sites with none added, and other languages are unchanged).
