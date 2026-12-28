@@ -18,6 +18,11 @@
 #       one-line pair, and a bare same-package call; count= equals the rows kept.
 #   (P) premise: each fixture symbol has its in-tree definition (defs="1"), and --callers lists in-tree callers and none of the
 #       dependency's callers (the verdict the fix reads exists).
+#   (H) a parameter, local or range variable named like the imported package (`strings util.Splitter`, `strings := …`,
+#       `for _, strings := range xs`, an anonymous-interface parameter) makes `strings.Fields( s )` a call on that value: it is
+#       never recorded as outside the module, so its name-matched row stays (resolveworker.h: recvEv.isLocalName).
+#       The anonymous-interface and range-variable sites are red on the pre-review tip bf22eb976; the typed parameter and :=
+#       local stay because the receiver narrows first; the control `strings.Fields` with no shadow is still dropped.
 #   (W) the warm snapshot round-trips Graph::externalCallSites: a cached run equals the --no-cache run byte for byte.
 #   (S) scope control: the change is Go-only. In test/usesexternalfix/ts, lodash's `_.camelCase` beside an in-tree camelCase keeps
 #       its row, exactly as before this lane (the TS half of #923 is not ported; a known floor, not a contract to keep forever:
@@ -92,6 +97,19 @@ check Join        "app/more.go:11:0"                                   "app/more
 verdict "A premise: $aseen dependency sites checked" "A premise: only $aseen dependency sites checked (want 4)" eq "$aseen" 4
 verdict "N premise: $nseen in-tree sites checked" "N premise: only $nseen in-tree sites checked (want 4)" eq "$nseen" 4
 verdict "P premise: $pseen premise checks held" "P premise: only $pseen premise checks held (want 7)" eq "$pseen" 7
+
+echo "(H) a local binding named like the import: the call is on a value, never recorded as outside"
+ask uses Fields
+hseen=0
+# SITE WANT_ROWS WHY
+hrow(){ hseen=$(( hseen + 1 )); verdict "H Fields: $1 has $2 row(s) — $3" "H Fields: $1 has $( rows Fields "$1" ) rows, want $2 — $3" eq "$( rows Fields "$1" )" "$2"; }
+hrow app/shadow.go:13 1 "an anonymous-interface parameter \`strings\` shadows the import (red on the pre-review tip)"
+hrow app/shadow.go:23 1 "a range variable \`strings\` shadows the import (red on the pre-review tip)"
+hrow app/shadow.go:11 1 "a parameter of the in-tree type: the receiver narrows first"
+hrow app/shadow.go:17 1 "a := local of the in-tree type: the receiver narrows first"
+hrow app/shadow.go:28 0 "control: no shadow, the standard library's strings.Fields is still no use"
+verdict "H premise: $hseen sites checked" "H premise: only $hseen sites checked (want 5)" eq "$hseen" 5
+if has "$( head_of Fields uses )" ' count="4"'; then ok "H Fields: count=4"; else no "H Fields: expected count=4 — got: $( head_of Fields uses )"; fi
 
 echo "(S) scope control: TypeScript keeps the name match"
 ( cd "$TMP/fx/ts" && "$BIN" . --uses=camelCase --no-cache 2>/dev/null ) >"$TMP/camelCase.ts.uses" || no "S: --uses=camelCase exited $?"

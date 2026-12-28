@@ -264,7 +264,8 @@ struct Graph
     std::vector<std::uint32_t> keptForwards;
     // USES-EXTERNAL-CREDIT: the ing.references indices (ascending) of the Go package-qualified calls the resolve loop refused because
     // the package's import path lies outside the module (FalseEdgeRules::goImportProvesOutside: `uniseg.StringWidth( s )` beside an
-    // in-tree StringWidth). --callers lists none of them, so the use-site index skips them too (model.h externalCallSkipped). 4 B each.
+    // in-tree StringWidth) and no parameter or local of the caller is spelled like the package (resolveworker.h). --callers lists none
+    // of them, so the use-site index skips them too (model.h externalCallSkipped). 4 B each.
     std::vector<std::uint32_t> externalCallSites;
     // PROVEN-SITE-KEEPS-NAMESAKES: the proven call sites a by-name site test would misplace, sorted by ( ref, target ). A row's call
     // sites (sites_at=, the --for hop's site, --edit-check's sites) are matched by the callee's NAME (editcheck.h CallSiteCalleeTest),
@@ -8027,7 +8028,7 @@ struct FalseEdgeRules
         return anyKotlin ? Verdict::Narrow : Verdict::External;
     }
     // Go member call `pkg.f()` in a file under a go.mod (goUnderModule, which only Go files set): `pkg` is an import alias whose
-    // path lies outside the module. decide()'s External proof for it, and the one Graph::externalCallSites records (USES-EXTERNAL-CREDIT).
+    // path lies outside the module. decide()'s External proof for it; Graph::externalCallSites records it unless a local binding shadows `pkg` (resolveworker.h).
     bool goImportProvesOutside( const Reference& r ) const
     {
         if( !r.memberCall || r.fileId >= goUnderModule.size() || goUnderModule[ r.fileId ] == 0 )

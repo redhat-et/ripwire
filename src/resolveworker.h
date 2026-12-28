@@ -2639,9 +2639,13 @@ struct ResolveWorker : ResolveRefs
                 switch( recvEv.types.rustBareNarrow( r, falseEdges.decide( r, *baseIds, feKept ), *baseIds, feKept, [ & ] { return falseEdges.isLocalOfCaller( r ); } ) )   // + a Rust bare call's `use`
                 {
                     case FalseEdgeRules::Verdict::External:
-                        if( falseEdges.goImportProvesOutside( r ) )
+                        // USES-EXTERNAL-CREDIT: no use-site of an in-tree namesake. Not when the caller (or a function enclosing it) binds the
+                        // qualifier anywhere — a parameter, `:=`, `var`, range variable, receiver or result spelled like the package makes
+                        // `strings.Fields( s )` a call on that value, which the import proves nothing about: its name-matched --uses row stays
+                        // (the safe direction; test/usesexternalcheck.sh arm H). decide()'s verdict, and so --callers, is unchanged.
+                        if( falseEdges.goImportProvesOutside( r ) && !recvEv.isLocalName( r.fromSymbol, r.memberRoot ) )
                         {
-                            out.externalCallSites.push_back( std::uint32_t( siteIndex ) );   // USES-EXTERNAL-CREDIT: no use-site of an in-tree namesake
+                            out.externalCallSites.push_back( std::uint32_t( siteIndex ) );
                         }
                         disposition = vetoExternal( r );
                         continue;
