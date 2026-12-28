@@ -1241,7 +1241,7 @@ _fn="$( "$BIN" "$ADV" --no-cache --for="Don't show me the implementation of disc
 if [ "$_fa" = ' bodies="1"' ] && [ "$_fn" = "$_fa" ]; then ok "HT-FOR: a negated explanatory cue keeps --for's body slot ($_fn, as the affirmative wording)"
 else no "HT-FOR: --for body slot moved on negated wording: affirmative '$_fa' negated '$_fn' (premise: affirmative must be bodies=\"1\")"; fi
 _ht_seen=$(( _ht_seen + 1 ))
-[ "$_ht_seen" -ge 30 ] && ok "FIX-1 premise: $_ht_seen class arms ran" || no "FIX-1 premise: only $_ht_seen class arms ran"
+if [ "$_ht_seen" -ge 30 ]; then ok "FIX-1 premise: $_ht_seen class arms ran"; else no "FIX-1 premise: only $_ht_seen class arms ran"; fi
 # HT-HELD
 _out="$( htScore held "$BIN" "$REPO" "$ROOT/test/skillevalfix/prompts.tsv" test "$ROOT/skills" )"
 printf '%s\n' "$_out" | grep '^        HARMFUL' || true
