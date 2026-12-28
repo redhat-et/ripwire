@@ -322,6 +322,10 @@ jobs:
             || { echo "windows-package: the warm run was not a cache hit: '$stats'" >&2; exit 1; }
           echo "warm run: cache hit, $reused of $nfiles files reused, 0 re-parsed"
 
+      - name: Install PowerShell skills from the unzipped Windows package
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File test/skillinstallcheck.ps1
+
       # The README's skills route for Windows: skills/install.sh, from the unzipped folder (a path with a space), under
       # Git Bash, into a sandbox HOME. Whether Git Bash's `ln -s` links or not, EVERY user-facing skill must land with
       # a SKILL.md that a NATIVE Windows program (python.exe, not an MSYS tool) can read, and the manifest must declare
