@@ -1069,9 +1069,11 @@ else:
         rows.append((f'L{n}', c[0].replace('\\n', '\n'), allowed, c[1] == 'none'))
 seen = rec = good = harm = answerable = covered = 0
 for rid, prompt, allowed, negative in rows:
-    # `@const=FILE`: a constant router answer for the control arm (the scorer judged on a fixed row, not on live router output)
+    # `@const=FILE`: a constant router answer for the control arm (the scorer judged on a fixed row, not on live router output).
+    # cwd = the scored root (FIX-2): a named file a route checks "as written" (--scan-skill=FILE) is otherwise looked up in the
+    # caller's directory, and one held-out row scored correct from the repo root and an abstention from anywhere else.
     out = open(binary[7:], encoding='utf-8').read() if binary.startswith('@const=') else \
-        subprocess.run([binary, root, '--no-cache', '--help-task=' + prompt], capture_output=True, text=True).stdout
+        subprocess.run([binary, root, '--no-cache', '--help-task=' + prompt], capture_output=True, text=True, cwd=root).stdout
     seen += 1
     answerable += not negative
     st = (re.search(r'<task-route [^>]*status="(\w+)"', out) or [0, '?'])[1]
@@ -1099,8 +1101,11 @@ htScore(){ python3 "$TMP/htscore.py" "$@"; }
 htField(){ printf '%s\n' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 # floors pinned at the counts this commit measures (AUDIT-1227 H4); a later change may raise them. LOWERED ONCE, by FIX-1 after an
 # independent review found the first version's new cards adding wrong recommendations: adv dev 7 -> 5 (A11, A13: the multilingual
-# callers cues are removed) and held-out 18 -> 16 (two moment-card recommends the whole-request grammar no longer makes). Precision
-# over coverage: an abstention beats a wrong verb.
+# callers cues are removed). Precision over coverage: an abstention beats a wrong verb.
+# HT_HELD_FLOOR = 16, measured at this commit (deterministic: 3 of 3 runs). The first version's gate printed 18, from two rows:
+# line 53 (the flagless map) is no longer recommended by the moment cards' whole-request grammar (FIX-1), and line 93
+# (--scan-skill=FILE) counted only when the gate ran from the repo root, where FILE exists "as written"; the scorer now runs each
+# prompt with cwd = the fixture (FIX-2), where it does not. FIX-2's two removals (the callees card, the `cannot` negator) move no row.
 HT_ADV_DEV_FLOOR=5
 HT_ADV_HELD_FLOOR=5
 HT_HELD_FLOOR=16
