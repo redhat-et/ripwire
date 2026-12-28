@@ -84,13 +84,13 @@ premise paint     caller_method_name
 callers paint                 0 "crate::paint(): Widget::paint is a method, never a module item"
 calleesnone(){
     local W; W="$( run "$FIX" "--callees=$1" --no-cache )"
-    [ "$( cnt "$W" )" = 0 ] && ok "--callees=$1 count=0 — $2" || no "$1 bound something: ${W#*-->}"
+    if [ "$( cnt "$W" )" = 0 ]; then ok "--callees=$1 count=0 — $2"; else no "$1 bound something: ${W#*-->}"; fi
 }
 premise rootfn    caller_wrong_self
 calleesnone caller_wrong_self     "self::rootfn() in b names b, not the root"
 premise deep_item caller_manifest_wrong
 calleesnone caller_manifest_wrong "crate::deep_item() names three.rs, not deep.rs"
 calleesnone caller_other          "other::rootfn(): \`other\` is no module of crate one, so neither in-tree rootfn answers"
-[ "$seen" -ge 5 ] && ok "precision premise: $seen of 5 guarded call sites seen" || no "precision premise: only $seen of 5 guarded call sites seen (want 5)"
+if [ "$seen" -ge 5 ]; then ok "precision premise: $seen of 5 guarded call sites seen"; else no "precision premise: only $seen of 5 guarded call sites seen (want 5)"; fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "rustpathkwcheck: FAILURES above"; exit 1; }
