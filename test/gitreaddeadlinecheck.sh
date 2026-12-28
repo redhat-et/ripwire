@@ -153,12 +153,11 @@ check "(F4) src/prcontext.h uses the READ deadline twice and the walk's not at a
       '[ "$( grep -c "gitReadDeadline()" "$PRCTX" )" = 2 ] && ! grep -q "gitWalkDeadline()" "$PRCTX"'
 CLONECO="$ROOT/src/clonecochange.h"
 PRIOR="$ROOT/src/forworktreeprior.h"
-check "(F5) only the registered readers reach either deadline" \
+check "(F5) no other file in src/ reaches either deadline" \
       '[ "$( grep -rl -e "gitWalkDeadline()" -e "gitReadDeadline()" "$ROOT/src" | LC_ALL=C sort | tr "\n" " " )" = "$CLONECO $PRIOR $GITMINE $PRCTX " ]'
-check "(F8) the prior reads one patch under the read deadline and never starts a history walk" \
-      '[ "$( grep -c "gitReadDeadline()" "$PRIOR" )" = 1 ] && ! grep -q "gitWalkDeadline()" "$PRIOR" &&
-       grep -q "deadline = gitReadDeadline()" "$PRIOR" && grep -q "gitCommandLinesBy( .*deadline )" "$PRIOR" &&
-       grep -q "forEachGitLineBy( cmd, deadline," "$PRIOR"'
+check "(F8) the prior shares one read deadline across Git commands and patch batches, never a walk deadline" \
+      '[ "$( grep -Eo "(deadline = )?git(Read|Walk)Deadline\(\)" "$PRIOR" )" = "deadline = gitReadDeadline()" ] &&
+       grep -q "gitCommandLinesBy( .*deadline )" "$PRIOR" && grep -q "forEachGitLineBy( cmd, deadline," "$PRIOR"'
 check "(F7) src/clonecochange.h starts the WALK's deadline once, for its history walk, and never the read's" \
       '[ "$( grep -v "^ *//" "$CLONECO" | grep -c "gitWalkDeadline()" )" = 1 ] && ! grep -q "gitReadDeadline()" "$CLONECO"'
 check "(F6) the read budget has its own constant at 20 s; the walk's total clock is now its 90 s backstop (WALK-CLOCK-SILENCE)" \
