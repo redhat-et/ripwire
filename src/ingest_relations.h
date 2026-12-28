@@ -1283,7 +1283,8 @@ inline void emitCapturedImplBase( TSNode traitNode, TSNode capturedType, TSNode 
     if( langFacts( lang ).implementorWrittenPath && kindIs( ts_node_type( typeNode ), "user_type" ) && ts_node_named_child_count( typeNode ) > 1 )
     {
         const std::string path = swiftWrittenTypePath( typeNode, src );
-        r.setMemberVia( startsWithExtensionWord( typeNode, src ) ? std::string_view( path ).substr( path.find( '.' ) + 1 ) : std::string_view( path ) );
+        const std::size_t dot  = path.find( '.' );   // a recovered header's `extension` word is no segment
+        r.setMemberVia( dot != std::string::npos && startsWithExtensionWord( typeNode, src ) ? std::string_view( path ).substr( dot + 1 ) : std::string_view( path ) );
     }
     // lane L6: the trait's path as written when qualified (`render::Renderer`; generic arguments dropped), which graph.h's
     // base evidence resolves like a written type at the impl (provenBasesOf); "" for a bare trait name (model.h memberPath)

@@ -10849,17 +10849,22 @@ inline SiblingImplementor siblingImplementorOf( const IngestResult& ing, const R
     return out;
 }
 
-// #1153 review: the segments of a dotted written path (`Foundation.PredicateExpressions.Range` → three).
-inline std::vector<std::string_view> writtenPathSegments( std::string_view path )
+// #1153 review: a dotted path cut at its last dot (`A.B.C` → rest "A.B", segment "C") or at its first (rest "B.C", segment "A");
+// without a dot the whole path is the segment and the rest is "".
+struct DottedCut
 {
-    std::vector<std::string_view> out;
-    for( std::size_t at = 0; at <= path.size(); )
+    std::string_view rest;
+    std::string_view segment;
+};
+inline DottedCut cutDotted( std::string_view path, bool atLast ) noexcept
+{
+    const std::size_t dot = atLast ? path.rfind( '.' ) : path.find( '.' );
+    if( dot == std::string_view::npos )
     {
-        const std::size_t dot = std::min( path.find( '.', at ), path.size() );
-        out.push_back( path.substr( at, dot - at ) );
-        at = dot + 1;
+        return { {}, path };
     }
-    return out;
+    const std::string_view before = path.substr( 0, dot ), after = path.substr( dot + 1 );
+    return atLast ? DottedCut{ before, after } : DottedCut{ after, before };
 }
 
 // Does `outer`'s span hold `inner`'s, in one file (a type declared in another's body)?
@@ -10868,23 +10873,23 @@ inline bool declaredInside( const Symbol& inner, const Symbol& outer ) noexcept
     return &inner != &outer && inner.fileId == outer.fileId && outer.sigStartByte <= inner.sigStartByte && inner.endByte <= outer.endByte;
 }
 
-// Is the type `c` declared at the owner path `owners` (outermost first; empty = top level)? Its Symbol::scope (the immediate owner,
+// Is the type `c` declared at the dotted owner path `owners` ("" = top level)? Its Symbol::scope (the immediate owner,
 // ingest_names.h swiftTypeOwnerOf) must be the last owner, and that owner must sit at the rest of the path, recursively. The owner
 // is the innermost type of that name whose body holds c in c's file; with none, c was declared in an extension of it (`extension
 // A.B { struct C {} }`), so any in-tree type of that name at the rest of the path will do, and an owner the tree does not declare
 // (`extension Array { struct H {} }`) leaves the rest unchecked.
 template <typename IdsNamed, typename IsType>
-inline bool declaredAt( const IngestResult& ing, NodeId c, std::span<const std::string_view> owners, const IdsNamed& idsNamed, const IsType& isType )
+inline bool declaredAt( const IngestResult& ing, NodeId c, std::string_view owners, const IdsNamed& idsNamed, const IsType& isType )
 {
-    const Symbol& s = ing.symbols[ c ];
-    if( owners.empty() || s.scope != owners.back() )
+    const Symbol&   s     = ing.symbols[ c ];
+    const DottedCut owner = cutDotted( owners, /*atLast=*/true );
+    if( owners.empty() || s.scope != owner.segment )
     {
         return owners.empty() && s.scope.empty();
     }
-    const std::span<const std::string_view> outer = owners.first( owners.size() - 1 );
-    NodeId                                  body  = kNoNode;   // the innermost enclosing type of that name
-    bool                                    named = false;
-    for( const NodeId o : idsNamed( owners.back() ) )
+    NodeId body  = kNoNode;   // the innermost enclosing type of that name
+    bool   named = false;
+    for( const NodeId o : idsNamed( owner.segment ) )
     {
         if( isType( o ) )
         {
@@ -10894,9 +10899,9 @@ inline bool declaredAt( const IngestResult& ing, NodeId c, std::span<const std::
     }
     if( body != kNoNode )
     {
-        return declaredAt( ing, body, outer, idsNamed, isType );
+        return declaredAt( ing, body, owner.rest, idsNamed, isType );
     }
-    return !named || std::ranges::any_of( idsNamed( owners.back() ), [ & ]( NodeId o ) { return isType( o ) && declaredAt( ing, o, outer, idsNamed, isType ); } );
+    return !named || std::ranges::any_of( idsNamed( owner.segment ), [ & ]( NodeId o ) { return isType( o ) && declaredAt( ing, o, owner.rest, idsNamed, isType ); } );
 }
 
 // LangFacts::implementorWrittenPath (Swift): may the type `extension W: P` writes be the candidate `c`? W is the clause's written path
@@ -10916,13 +10921,13 @@ inline bool siblingPathAdmits( const IngestResult& ing, const Reference& r, Node
     {
         return false;
     }
-    const std::vector<std::string_view>     segs   = writtenPathSegments( r.memberVia().empty() ? std::string_view( r.qualifier ) : std::string_view( r.memberVia() ) );
-    const std::span<const std::string_view> owners = std::span<const std::string_view>( segs ).first( segs.size() - 1 );
+    const std::string_view owners = cutDotted( r.memberVia().empty() ? std::string_view( r.qualifier ) : std::string_view( r.memberVia() ), /*atLast=*/true ).rest;
     if( declaredAt( ing, c, owners, idsNamed, isType ) )
     {
         return true;
     }
-    return !owners.empty() && std::ranges::none_of( idsNamed( owners.front() ), isType ) && declaredAt( ing, c, owners.subspan( 1 ), idsNamed, isType );
+    const DottedCut module = cutDotted( owners, /*atLast=*/false );
+    return !owners.empty() && std::ranges::none_of( idsNamed( module.segment ), isType ) && declaredAt( ing, c, module.rest, idsNamed, isType );
 }
 
 // The sibling implementor of `r` (siblingImplementorOf) among the types its written path admits (siblingPathAdmits). `idsNamed`

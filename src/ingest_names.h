@@ -2033,8 +2033,7 @@ inline std::optional<std::string> swiftOwnerNameOf( TSNode p, std::string_view s
         {
             return std::string( nodeTextOf( name, src ) );
         }
-        const std::string path = swiftWrittenTypePath( name, src );   // an extension
-        return path.substr( path.rfind( '.' ) + 1 );   // npos + 1 == 0: a one-segment path whole
+        return finalSegment( swiftWrittenTypePath( name, src ) );   // an extension
     }
     if( kindIs( t, "function_declaration" ) )
     {
@@ -2058,75 +2057,76 @@ inline constexpr std::array<std::string_view, 6> kSwiftOwnerKeywords = { "struct
 // the words `class` modifies when it is no header (`class func f() {`, `class var v: T {`)
 inline constexpr std::array<std::string_view, 9> kSwiftClassMemberWords = { "func", "var", "let", "subscript", "init", "deinit", "typealias", "override", "final" };
 
+// the next word of a header line at or after `at`, skipping punctuation and an attribute's parenthesised arguments; a dotted path
+// stays one word when `dotted`. {"", line.size()} past the last word.
+struct HeaderWord
+{
+    std::string_view word;
+    std::size_t      end = 0;
+};
+inline HeaderWord nextHeaderWord( std::string_view line, std::size_t at, bool dotted )
+{
+    while( at < line.size() && !rw::strkern::isAsciiAlpha( line[ at ] ) && line[ at ] != '_' )
+    {
+        at = line[ at ] == '(' ? std::min( line.find( ')', at ), line.size() ) : at + 1;
+    }
+    std::size_t end = at;
+    while( end < line.size() && ( rw::strkern::isAsciiAlnum( line[ end ] ) || line[ end ] == '_' || ( dotted && line[ end ] == '.' ) ) )
+    {
+        ++end;
+    }
+    return { line.substr( at, end - at ), end };
+}
+
 // the name a header line declares (`@available(…) public extension Foundation.X<T> : P {` → "X"), "" when it is no header
-inline std::string_view swiftHeaderNameOf( std::string_view line )
+inline std::string swiftHeaderNameOf( std::string_view line )
 {
     const std::size_t last = line.find_last_not_of( " \t\r" );
     if( last == std::string_view::npos || line[ last ] != '{' )
     {
         return {};
     }
-    bool keyword = false;
-    for( std::size_t at = 0; at < line.size(); )
+    for( HeaderWord w = nextHeaderWord( line, 0, false ); !w.word.empty(); w = nextHeaderWord( line, w.end, false ) )
     {
-        if( line[ at ] == '(' )
+        if( isOneOf( w.word, kSwiftOwnerKeywords ) )
         {
-            at = std::min( line.find( ')', at ), line.size() );   // an attribute's arguments are no words
-            continue;
+            const std::string_view name = nextHeaderWord( line, w.end, true ).word;
+            return name.empty() || isOneOf( name, kSwiftClassMemberWords ) ? std::string() : finalSegment( name );
         }
-        if( !rw::strkern::isAsciiAlpha( line[ at ] ) && line[ at ] != '_' )
-        {
-            ++at;
-            continue;
-        }
-        std::size_t end = at;
-        while( end < line.size() && ( rw::strkern::isAsciiAlnum( line[ end ] ) || line[ end ] == '_' || ( keyword && line[ end ] == '.' ) ) )
-        {
-            ++end;
-        }
-        const std::string_view word = line.substr( at, end - at );
-        if( keyword )
-        {
-            return isOneOf( word, kSwiftClassMemberWords ) ? std::string_view() : word.substr( word.rfind( '.' ) + 1 );
-        }
-        keyword = isOneOf( word, kSwiftOwnerKeywords );
-        at      = end;
     }
     return {};
 }
 
-// the start of the line that holds `node`, and how far that line is indented
+// the start of the line that holds byte `at`, and how far that line is indented before `at`
 struct LineIndent
 {
     std::size_t lineStart = 0;
     std::size_t indent    = 0;
 };
-inline LineIndent lineIndentOf( TSNode node, std::string_view src )
+inline LineIndent lineIndentAt( std::string_view src, std::size_t at )
 {
-    const std::size_t start     = std::min<std::size_t>( ts_node_start_byte( node ), src.size() );
-    const std::size_t lineStart = start == 0 ? 0 : src.rfind( '\n', start - 1 ) + 1;   // npos + 1 == 0: the first line
-    return { lineStart, std::min( src.find_first_not_of( " \t", lineStart ), start ) - lineStart };
+    at                          = std::min( at, src.size() );
+    const std::size_t lineStart = lineStartAt( src, at );   // decoratorrun.h
+    return { lineStart, std::min( lintdetail::indentOf( src.substr( lineStart ) ), at - lineStart ) };
 }
 
 inline std::optional<std::string> swiftOwnerFromLayout( TSNode nameNode, std::string_view src )
 {
-    const auto [ lineStart, indent ] = lineIndentOf( nameNode, src );
+    const auto [ lineStart, indent ] = lineIndentAt( src, ts_node_start_byte( nameNode ) );
     if( indent == 0 )
     {
         return std::nullopt;
     }
     for( std::size_t end = lineStart; end > 0; )
     {
-        const std::size_t      lineEnd = end - 1;   // the newline that ends the line above
-        const std::size_t      from    = lineEnd == 0 ? 0 : src.rfind( '\n', lineEnd - 1 ) + 1;
-        const std::string_view line    = src.substr( from, lineEnd - from );
-        const std::size_t      lead    = std::min( line.find_first_not_of( " \t" ), line.size() );
-        if( lead < line.size() && lead < indent )
+        const LineIndent       above = lineIndentAt( src, end - 1 );   // the line whose newline sits at end - 1
+        const std::string_view line  = src.substr( above.lineStart, end - 1 - above.lineStart );
+        if( above.indent < line.size() && above.indent < indent )
         {
-            const std::string_view name = swiftHeaderNameOf( line.substr( lead ) );
-            return name.empty() ? std::nullopt : std::optional<std::string>( name );
+            std::string name = swiftHeaderNameOf( line.substr( above.indent ) );
+            return name.empty() ? std::nullopt : std::optional<std::string>( std::move( name ) );
         }
-        end = from;
+        end = above.lineStart;
     }
     return std::nullopt;
 }
@@ -2153,7 +2153,7 @@ inline std::string swiftTypeOwnerOf( TSNode nameNode, std::string_view src )
         std::optional<std::string> owner = error ? swiftOwnerFromLayout( nameNode, src ) : swiftOwnerNameOf( p, src );
         if( owner )
         {   // recovery can also nest an unindented (top-level) type in the open declaration before it: the layout wins there too
-            return !error && ts_node_has_error( p ) && lineIndentOf( nameNode, src ).indent == 0 ? std::string() : std::move( *owner );
+            return !error && ts_node_has_error( p ) && lineIndentAt( src, ts_node_start_byte( nameNode ) ).indent == 0 ? std::string() : std::move( *owner );
         }
     }
     return {};
