@@ -88,6 +88,9 @@ inline constexpr bool kWindows = kTarget == Target::Windows;
 inline constexpr bool kApple   = kTarget == Target::Apple;
 inline constexpr bool kLinux   = kTarget == Target::Linux;
 
+// Git can precompose paths returned by the directory walk before storing them in the index.
+[[gnu::always_inline]] inline constexpr bool git_may_precompose_paths() noexcept { return kApple; }
+
 // the directory watcher's drain batch: a poll that fills it means "call again".
 inline constexpr int kDirwatchBatch = 32;
 

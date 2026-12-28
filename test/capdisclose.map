@@ -314,6 +314,7 @@ kGivenMaxSites	sink:dropped
 kPathspecBytes	sink:CapExceeded
 kWorktreeDiffMaxBytes	sink:CapExceeded
 kWorktreeDiffMaxHunks	sink:hunkCapped
+kWorktreeMaxSpellingProbes	sink:CapExceeded
 kWorktreePriorMaxPeers	none:limits the number of positive-score neighbours receiving a bonus; all others retain their scores
 kWorktreePriorNamedRows	none:the leading window for name and call overlap, not an answer cut; no rows removed
 kGivenMaxDefsPerSelector	sink:ambiguous

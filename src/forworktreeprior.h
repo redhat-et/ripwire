@@ -8,6 +8,7 @@
 #include "forgiven.h"
 #include "forunused.h"
 #include "gitmine.h"
+#include "ingest.h"   // canonicalCrawlRoot, withinCanonicalRoot
 #include "infra/Diagnostics.h"
 #include "infra/namesplit.h"
 #include "infra/sortutil.h"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <compare>
 #include <filesystem>
@@ -255,9 +257,8 @@ inline std::string gitDirtyTrackedStatusCmd( const std::string& root )
          + " status --porcelain --no-renames --ignore-submodules=dirty --untracked-files=no -- . 2>/dev/null";
 }
 
-// Both porcelain and --no-relative patch headers use repository paths. The prior only handles a single crawl root,
-// so one bounded --show-prefix suffices; the history index's toplevel and spelling probes have no read deadline.
-inline GitPathIndex indexedDirtyPaths( const IngestResult& ing, const std::string& prefix, const std::vector<std::string>& rows, WorktreePatch& patch )
+// Porcelain, ls-files --full-name and --no-relative patch headers all use repository paths. Bind exact spellings first.
+inline GitPathIndex indexedDirtyPaths( const IngestResult& ing, const std::string& prefix, const std::vector<std::string>& rows, std::vector<char>& dirty )
 {
     GitPathIndex paths;
     for( const std::string& row : rows )
@@ -265,23 +266,104 @@ inline GitPathIndex indexedDirtyPaths( const IngestResult& ing, const std::strin
         if( row.size() >= 4 && row[2] == ' ' ) { paths.emplace( gitUnquotePath( row.substr( 3 ) ), UINT32_MAX ); }
     }
     if( paths.empty() ) { return paths; }
-    std::vector<char> dirty( ing.files.size(), 0 );
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
         const auto it = paths.find( prefix + std::string( rootRelPath( ing, f ) ) );
-        if( it == paths.end() || ing.docText.contains( f ) ) { continue; }
+        if( it == paths.end() ) { continue; }
+        it->second = f;
+        dirty[f] = !ing.docText.contains( f );
+    }
+    return paths;
+}
+
+inline bool usableCallable( const Symbol& s ) noexcept
+{
+    return ReceiverEvidence::callableKind( s.kind ) && s.line && !s.extentSuspect && !isDocLang( s.lang );
+}
+
+// Only Git can confirm that a decomposed disk name denotes a different spelling in the index.
+// A successful empty listing is an untracked file. Never bind an ambiguous listing or replace an exact match.
+inline PatchReadStatus bindTrackedSpellings( const IngestResult& ing, const std::string& root, std::span<const std::uint32_t> files,
+                                            GitPathIndex& paths, std::vector<char>& dirty, std::chrono::steady_clock::time_point deadline )
+{
+    constexpr std::size_t kWorktreeMaxSpellingProbes = 64;   // bound Git children even when the read deadline is disabled
+    if( files.size() > kWorktreeMaxSpellingProbes ) { return PatchReadStatus::CapExceeded; }
+    const std::string cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " --literal-pathspecs ls-files --full-name -- ";
+    for( const auto f : files )
+    {
+        if( std::chrono::steady_clock::now() >= deadline ) { return PatchReadStatus::NoDiff; }
+        const auto listed = gitCommandLinesBy( cmd + shSingleQuote( std::string( rootRelPath( ing, f ) ) ) + " 2>/dev/null", deadline );
+        if( !listed.isStarted || listed.timedOut || listed.abandoned || listed.status != 0 || listed.lines.size() > 1 || std::chrono::steady_clock::now() >= deadline )
+        {
+            return PatchReadStatus::NoDiff;
+        }
+        if( listed.lines.empty() ) { continue; }
+        const auto it = paths.find( gitUnquotePath( listed.lines.front() ) );
+        if( it == paths.end() || it->second != UINT32_MAX ) { continue; }
         it->second = f;
         dirty[f] = 1;
     }
-    for( NodeId id = 0; id < ing.symbols.size(); ++id )
+    return PatchReadStatus::Ok;
+}
+
+// Unicode composition also joins letters outside the combining-mark blocks. Git confirms the exact spelling.
+inline bool hasNonAsciiByte( std::string_view path ) noexcept
+{
+    return std::ranges::any_of( path, []( unsigned char c ) { return c >= 0x80; } );
+}
+
+inline GitPathIndex unmatchedCallables( const IngestResult& ing, std::span<const char> dirty )
+{
+    std::vector<char> callable( ing.files.size(), 0 );
+    for( const Symbol& s : ing.symbols )
     {
-        const Symbol& s = ing.symbols[id];
-        if( s.fileId < dirty.size() && dirty[s.fileId] && ReceiverEvidence::callableKind( s.kind ) && s.line && !s.extentSuspect && !isDocLang( s.lang ) )
-        {
-            patch.callables[s.fileId].push_back( id );
-        }
+        if( s.fileId < callable.size() && usableCallable( s ) ) { callable[s.fileId] = 1; }
     }
-    return paths;
+    GitPathIndex candidates;
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        if( dirty[f] || !callable[f] || ing.docText.contains( f ) ) { continue; }
+        const auto rel = rootRelPath( ing, f );
+        if( hasNonAsciiByte( rel ) ) { candidates.emplace( std::string( rel ), f ); }
+    }
+    return candidates;
+}
+
+// realpath selects candidates, never binds them: a symlink can resolve to a different tracked file.
+inline std::optional<std::string> diskSpelling( const std::string& rootReal, const std::string& rel )
+{
+    char resolved[PATH_MAX];
+    if( !os::realpath( ( rootReal + "/" + rel ).c_str(), resolved ) )
+    {
+        if( errno == ENOENT || errno == ENOTDIR ) { return std::string{}; }   // deleted
+        return std::nullopt;
+    }
+    if( !withinCanonicalRoot( resolved, rootReal ) ) { return std::string{}; }
+    return std::string( relForHash( resolved, rootReal ) );
+}
+
+inline PatchReadStatus confirmDirtySpellings( const IngestResult& ing, const std::string& root, std::string_view prefix, GitPathIndex& paths,
+                                              std::vector<char>& dirty, std::chrono::steady_clock::time_point deadline )
+{
+    if constexpr( !os::git_may_precompose_paths() ) { return PatchReadStatus::Ok; }
+    const auto missing = [ prefix ]( const auto& entry ) {
+        return entry.second == UINT32_MAX && entry.first.starts_with( prefix ) && hasNonAsciiByte( entry.first );
+    };
+    if( std::ranges::none_of( paths, missing ) ) { return PatchReadStatus::Ok; }
+    const auto candidates = unmatchedCallables( ing, dirty );
+    if( candidates.empty() ) { return PatchReadStatus::Ok; }
+    const std::string rootReal = canonicalCrawlRoot( root );
+    std::vector<std::uint32_t> files;
+    for( const auto& entry : paths )
+    {
+        if( !missing( entry ) ) { continue; }
+        const auto rel = diskSpelling( rootReal, entry.first.substr( prefix.size() ) );
+        if( !rel || std::chrono::steady_clock::now() >= deadline ) { return PatchReadStatus::NoDiff; }
+        const auto it = candidates.find( *rel );
+        if( it != candidates.end() ) { files.push_back( it->second ); }
+    }
+    sortutil::sortUnique( files );
+    return bindTrackedSpellings( ing, root, files, paths, dirty, deadline );
 }
 
 inline PatchReadStatus readBatches( const IngestResult& ing, const std::string& root, const GitPathIndex& paths, WorktreePatch& patch,
@@ -315,6 +397,18 @@ inline PatchReadStatus readBatches( const IngestResult& ing, const std::string& 
     return PatchReadStatus::Ok;
 }
 
+inline void collectDirtyCallables( const IngestResult& ing, std::span<const char> dirty, WorktreePatch& patch )
+{
+    for( NodeId id = 0; id < ing.symbols.size(); ++id )
+    {
+        const Symbol& s = ing.symbols[id];
+        if( s.fileId < dirty.size() && dirty[s.fileId] && usableCallable( s ) )
+        {
+            patch.callables[s.fileId].push_back( id );
+        }
+    }
+}
+
 inline PatchReadStatus readPatch( const IngestResult& ing, const std::string& root, WorktreePatch& patch )
 {
     if( gitRootProvablyNoRepo( root ) ) { return PatchReadStatus::NoDiff; }
@@ -328,7 +422,12 @@ inline PatchReadStatus readPatch( const IngestResult& ing, const std::string& ro
     if( st.lines.empty() ) { return PatchReadStatus::Ok; }
     const GitCommandLines prefix = gitCommandLinesBy( gitCmd( " -C " ) + shSingleQuote( root ) + " rev-parse --show-prefix 2>/dev/null", deadline );
     if( !prefix.isStarted || prefix.timedOut || prefix.abandoned || prefix.status != 0 || prefix.lines.size() > 1 ) { return PatchReadStatus::NoDiff; }
-    const GitPathIndex paths = indexedDirtyPaths( ing, prefix.lines.empty() ? "" : prefix.lines.front(), st.lines, patch );
+    std::vector<char> dirty( ing.files.size(), 0 );
+    const std::string base = prefix.lines.empty() ? "" : prefix.lines.front();
+    GitPathIndex paths = indexedDirtyPaths( ing, base, st.lines, dirty );
+    const auto status = confirmDirtySpellings( ing, root, base, paths, dirty, deadline );
+    if( status != PatchReadStatus::Ok ) { return status; }
+    collectDirtyCallables( ing, dirty, patch );
     return readBatches( ing, root, paths, patch, deadline );
 }
 

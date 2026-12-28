@@ -71,6 +71,69 @@ with tempfile.TemporaryDirectory() as tmp:
         err = rw(fx, f"--for={Q}", env=env | {"RIPWIRE_WORKTREE_PRIOR": str(1 - int(switch))}).stderr
         assert "could not write the file" in err and target.read_bytes() == before
 
+    # A decomposed filename on disk can have a precomposed Git spelling. Keep the plain neighbour distinct.
+    spellings = (("false", "cafe\u0301", "caf\u00e9"), ("true", "a\u09c7\u09be", "a\u09cb"), ("true", "cafe\u0301", "caf\u00e9"))
+    for case, (mode, disk_name, git_name) in enumerate(spellings):
+        repo = t / f"spelling_{case}"
+        shutil.copytree(fx, repo, ignore=shutil.ignore_patterns(".git"))
+        pkg = repo / "pkg"
+        accent = (pkg / dock.name).rename(pkg / f"{disk_name}_depot.py")
+        plain = pkg / "cafe_depot.py"
+        plain.write_text("def parcel_depot_cost(parcel):\n    return parcel + 1\n")
+        (pkg / "a\u0301.py").write_text("price = 1\n")
+        (pkg / "a\u0301.md").write_text("# Depot\n")
+        (pkg / "b\u0301.py").write_text("def unrelated():\n    return 1\n")
+        (repo / "sibling").mkdir()
+        (repo / "sibling" / accent.name).write_text("def outside_depot(parcel):\n    return parcel\n")
+        g(repo, "init", "-q"); g(repo, "config", "core.precomposeunicode", mode)
+        g(repo, "add", "-A"); g(repo, "commit", "-qm", "path spellings")
+        composed = sys.platform == "darwin" and mode == "true"
+        tracked = f"{git_name}_depot.py" if composed else accent.name
+        originals = {path: path.read_text() for path in (plain, accent)}
+        for changed in ((plain,), (accent,), (plain, accent)):
+            for path in changed: path.write_text(originals[path].replace(" + 1", " + 2"))
+            assert accent.name in os.listdir(pkg), os.listdir(pkg)
+            expected = [tracked if path == accent else plain.name for path in changed]
+            status = g(repo, "status", "--porcelain", "-z").stdout
+            assert sorted(status.split(b"\0")[:-1]) == sorted(f" M pkg/{p}".encode() for p in expected), (mode, status)
+            root = repo if changed == (accent,) else pkg
+            args = (f"--for={Q}", "--format=candidates")
+            before = cands(rw(root, *args).stdout)
+            trace = t / "spelling.trace"; trace.write_text("")
+            env = {"RIPWIRE_WORKTREE_PRIOR": "1", "GIT_LITERAL_PATHSPECS": "1", "GIT_TRACE2_EVENT": str(trace)}
+            xml = rw(root, *args, env=env).stdout
+            after = cands(xml)
+            assert ET.fromstring(xml).get("worktree_prior") == "applied", (mode, expected, after["lease_dock"])
+            for path, name in ((accent, "lease_dock"), (plain, "parcel_depot_cost")):
+                assert (after[name][1] > before[name][1]) == (path in changed), (mode, expected, name, before[name], after[name])
+            # Trace2 includes the global literal flag, unlike the history index's separate spelling check.
+            starts = [e["argv"] for e in map(json.loads, trace.read_text().splitlines()) if e["event"] == "start"]
+            probes = [a[a.index("--") + 1:] for a in starts if "--literal-pathspecs" in a and "ls-files" in a and "--full-name" in a]
+            assert any("--unified=0" in a for a in starts), starts
+            want = [[str(accent.relative_to(root))]] if composed and accent in changed else []
+            assert probes == want, (mode, expected, probes, want)
+            # Checkout can recreate the file under Git's NFC name on APFS.
+            for path in changed: path.write_text(originals[path])
+
+        if composed and case == len(spellings) - 1:
+            # Refuse 65 required confirmations as a unit, even with the time limit disabled.
+            extra = [pkg / f"b{i}_e\u0301.py" for i in range(64)]
+            for i, path in enumerate(extra): path.write_text(f"def helper_{i}():\n    return 1\n")
+            g(repo, "add", "-A"); g(repo, "commit", "-qm", "many decomposed names")
+            for path in [plain, accent, *extra]: path.write_text(path.read_text().replace(" 1\n", " 2\n").replace(" + 1", " + 2"))
+            trace.write_text("")
+            xml = rw(pkg, *args, env=env | {"RIPWIRE_GIT_READ_SECONDS": "0"}).stdout
+            assert ET.fromstring(xml).get("worktree_prior") == "unavailable" and cands(xml) == cands(rw(pkg, *args).stdout)
+            starts = [e["argv"] for e in map(json.loads, trace.read_text().splitlines()) if e["event"] == "start"]
+            assert any("status" in a for a in starts)
+            assert not any("--literal-pathspecs" in a for a in starts)
+            g(pkg, "checkout", "-q", "--", extra[-1].name)
+            trace.write_text("")
+            xml = rw(pkg, *args, env=env | {"RIPWIRE_GIT_READ_SECONDS": "0"}).stdout
+            assert ET.fromstring(xml).get("worktree_prior") == "applied"
+            starts = [e["argv"] for e in map(json.loads, trace.read_text().splitlines()) if e["event"] == "start"]
+            assert sum("--literal-pathspecs" in a and "ls-files" in a for a in starts) == 64
+
     # Exhaustive lexical pruning when all other full-distribution passes are off + warmsnap sharing
     pr = t / "prune"; (pr / "pkg").mkdir(parents=True)
     (pr / "pkg/a_lead.py").write_text('def delayed_parcel_reach(parcel, depot):\n    """Handle a delayed parcel that reaches the depot."""\n    return (parcel, depot)\n\ndef delayed_parcel_check(parcel):\n    """Check whether a delayed parcel reaches destination."""\n    return parcel\n')
