@@ -318,7 +318,7 @@ inline bool skipConfigValue( std::string_view s, std::ptrdiff_t& pos ) noexcept
         const char c = s[ std::size_t( pos ) ];
         if( c == '\n' || c == '\r' )
         {
-            if( inQuotes )
+            if( !VALIDATE( !inQuotes, "gitstampcache: unclosed quote before line break in git config value" ) )
             {
                 return false;
             }
@@ -334,7 +334,7 @@ inline bool skipConfigValue( std::string_view s, std::ptrdiff_t& pos ) noexcept
         if( c == '\\' )
         {
             ++pos;
-            if( pos >= n )
+            if( !VALIDATE( pos < n, "gitstampcache: trailing backslash at end of git config value" ) )
             {
                 return false;
             }
@@ -344,12 +344,13 @@ inline bool skipConfigValue( std::string_view s, std::ptrdiff_t& pos ) noexcept
                 consumeConfigLineBreak( s, pos );
                 continue;
             }
-            if( esc == 'n' || esc == 't' || esc == 'b' || esc == '\\' || esc == '"' )
+            const bool isKnownEsc = esc == 'n' || esc == 't' || esc == 'b' || esc == '\\' || esc == '"';
+            if( !VALIDATE( isKnownEsc, "gitstampcache: unrecognized escape sequence in git config value" ) )
             {
-                ++pos;
-                continue;
+                return false;
             }
-            return false;
+            ++pos;
+            continue;
         }
         if( !inQuotes && ( c == '#' || c == ';' ) )
         {
@@ -358,7 +359,7 @@ inline bool skipConfigValue( std::string_view s, std::ptrdiff_t& pos ) noexcept
         }
         ++pos;
     }
-    return !inQuotes;
+    return VALIDATE( !inQuotes, "gitstampcache: unclosed quote at end of git config value" );
 }
 
 enum class ConfigSection : std::uint8_t
@@ -380,7 +381,7 @@ inline std::optional<ConfigSection> parseConfigHeader( std::string_view s, std::
         ++pos;
     }
     const std::string_view rawSec = s.substr( std::size_t( secStart ), std::size_t( pos - secStart ) );
-    if( rawSec.empty() || pos >= n )
+    if( !VALIDATE( !rawSec.empty() && pos < n, "gitstampcache: empty or unterminated section header in git config" ) )
     {
         return std::nullopt;
     }
@@ -392,7 +393,7 @@ inline std::optional<ConfigSection> parseConfigHeader( std::string_view s, std::
     if( hasSub )
     {
         secName = rawSec.substr( 0, dotPos );
-        if( secName.empty() || rawSec.back() == '.' )
+        if( !VALIDATE( !secName.empty() && rawSec.back() != '.', "gitstampcache: ambiguous dotted section header in git config" ) )
         {
             return std::nullopt;
         }
@@ -403,13 +404,17 @@ inline std::optional<ConfigSection> parseConfigHeader( std::string_view s, std::
     {
         ++pos;
     }
-    else if( strkern::isAsciiBlank( s[ std::size_t( pos ) ] ) )
+    else if( !VALIDATE( strkern::isAsciiBlank( s[ std::size_t( pos ) ] ), "gitstampcache: unexpected character after section name in git config header" ) )
+    {
+        return std::nullopt;
+    }
+    else
     {
         while( pos < n && strkern::isAsciiBlank( s[ std::size_t( pos ) ] ) )
         {
             ++pos;
         }
-        if( pos >= n || s[ std::size_t( pos ) ] != '"' )
+        if( !VALIDATE( pos < n && s[ std::size_t( pos ) ] == '"', "gitstampcache: expected quoted subsection in git config header" ) )
         {
             return std::nullopt;
         }
@@ -424,14 +429,15 @@ inline std::optional<ConfigSection> parseConfigHeader( std::string_view s, std::
                 isClosed = true;
                 break;
             }
-            if( c == '\n' || c == '\r' )
+            if( !VALIDATE( c != '\n' && c != '\r', "gitstampcache: newline inside quoted subsection in git config header" ) )
             {
                 return std::nullopt;
             }
             if( c == '\\' )
             {
                 ++pos;
-                if( pos >= n || ( s[ std::size_t( pos ) ] != '"' && s[ std::size_t( pos ) ] != '\\' ) )
+                const bool isSubEsc = pos < n && ( s[ std::size_t( pos ) ] == '"' || s[ std::size_t( pos ) ] == '\\' );
+                if( !VALIDATE( isSubEsc, "gitstampcache: invalid escape inside quoted subsection in git config header" ) )
                 {
                     return std::nullopt;
                 }
@@ -440,16 +446,12 @@ inline std::optional<ConfigSection> parseConfigHeader( std::string_view s, std::
             }
             ++pos;
         }
-        if( !isClosed || pos >= n || s[ std::size_t( pos ) ] != ']' )
+        if( !VALIDATE( isClosed && pos < n && s[ std::size_t( pos ) ] == ']', "gitstampcache: unclosed quoted subsection or missing ']' in git config header" ) )
         {
             return std::nullopt;
         }
         ++pos;
         hasSub = true;
-    }
-    else
-    {
-        return std::nullopt;
     }
 
     const bool isInclude = ( !hasSub && strkern::equalsIgnoreAsciiCase( secName, "include" ) ) || ( hasSub && strkern::equalsIgnoreAsciiCase( secName, "includeif" ) );
@@ -462,8 +464,9 @@ inline bool configRefusesRecord( std::string_view bytes ) noexcept
     const std::ptrdiff_t n = std::ssize( bytes );
     for( std::ptrdiff_t i = 0; i < n; ++i )
     {
-        const char c = bytes[ std::size_t( i ) ];
-        if( c == '\0' || ( c == '\r' && ( i + 1 >= n || bytes[ std::size_t( i + 1 ) ] != '\n' ) ) )
+        const char c        = bytes[ std::size_t( i ) ];
+        const bool isLineOk = c != '\0' && ( c != '\r' || ( i + 1 < n && bytes[ std::size_t( i + 1 ) ] == '\n' ) );
+        if( !VALIDATE( isLineOk, "gitstampcache: NUL byte or bare CR in git config" ) )
         {
             return true;
         }
@@ -499,7 +502,7 @@ inline bool configRefusesRecord( std::string_view bytes ) noexcept
         if( c == '[' )
         {
             const std::optional<ConfigSection> next = parseConfigHeader( bytes, pos );
-            if( !next )
+            if( !VALIDATE( next.has_value(), "gitstampcache: malformed section header in git config" ) )
             {
                 return true;
             }
@@ -508,7 +511,8 @@ inline bool configRefusesRecord( std::string_view bytes ) noexcept
         }
 
         // Variable line: must appear inside a section and begin with an ASCII letter.
-        if( section == ConfigSection::None || !strkern::isAsciiAlpha( c ) )
+        const bool isKeyStart = section != ConfigSection::None && strkern::isAsciiAlpha( c );
+        if( !VALIDATE( isKeyStart, "gitstampcache: config entry outside a section or key not starting with an ASCII letter" ) )
         {
             return true;
         }
@@ -535,20 +539,21 @@ inline bool configRefusesRecord( std::string_view bytes ) noexcept
             consumeConfigLineBreak( bytes, pos );
             continue;
         }
-        if( bytes[ std::size_t( pos ) ] == '=' )
+        // Unexpected trailing token after key (e.g. dotted key `path.foo`, invalid char, or bare key + text).
+        if( !VALIDATE( bytes[ std::size_t( pos ) ] == '=', "gitstampcache: unexpected trailing token after key in git config" ) )
         {
-            ++pos;
-            if( isIncludePath )
-            {
-                return true;
-            }
-            if( !skipConfigValue( bytes, pos ) )
-            {
-                return true;
-            }
-            continue;
+            return true;
         }
-        return true;   // unexpected trailing token after key (e.g. dotted key `path.foo`, invalid char, or bare key + text)
+        ++pos;
+        if( isIncludePath )
+        {
+            return true;
+        }
+        const bool isValueOk = skipConfigValue( bytes, pos );
+        if( !VALIDATE( isValueOk, "gitstampcache: malformed value in git config" ) )
+        {
+            return true;
+        }
     }
     return false;
 }
