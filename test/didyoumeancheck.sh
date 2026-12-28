@@ -239,12 +239,83 @@ else
         "$TMP/didyoumean_unit" >"$TMP/u_run.log" 2>&1
         urc=$?
         n="$( grep -c '^  PASS  ' "$TMP/u_run.log" )"
-        { [ "$urc" = 0 ] && [ "$n" -ge 7 ]; } \
+        { [ "$urc" = 0 ] && [ "$n" -ge 11 ]; } \
             && ok "(U) didyoumean_unit: $n case(s) hold" \
             || no "(U) didyoumean_unit rc=$urc, $n case(s) passed: $(grep -m6 -E 'FAIL|assert|Assertion|out of bounds' "$TMP/u_run.log")"
     else
         no "(U) didyoumean_unit does not compile: $(grep -m6 'error' "$TMP/u_build.log")"
     fi
+fi
+
+echo; echo "=== casing conventions (#1099) ==="
+CONV="$TMP/convfix"; DUP="$TMP/dup"; TORD1="$TMP/tord1"; TORD2="$TMP/tord2"; mkdir -p "$CONV" "$DUP" "$TORD1" "$TORD2"; printf 'payload\n' >"$TMP/convpayload.txt"
+printf 'function %s(a) { return a; }\n' loadRemoteUserProfileCache flush_pending_write_ahead_log mergeGate merge_gates _ __init__ _init __add__ _add _____save ____save __run run__ perimeter \
+    celsius_to_fahrenheit intToString str2int vec2_normalize atan2_fast bytes_per_second home_vs_away evictCache braceStart a_b_c_d_e_f alpha_beta_go >"$CONV/a.js"
+for pair in "load_remote_user_profile_cache:loadRemoteUserProfileCache" "load-remote-user-profile-cache:loadRemoteUserProfileCache" "flushPendingWriteAheadLog:flush_pending_write_ahead_log" \
+    "merge_gate:mergeGate" "load_remote_user_session_store:" "________:" "__:_" "perimeXYZ:perimeter" "perimWXYZ:" "init:_init" "_add__:__add__" "save:____save" "save_:____save" "run:run__" "saveFile:" \
+    "load_remote_user_profle_cache:loadRemoteUserProfileCache" "load_remote_user_profile_cach:loadRemoteUserProfileCache" "flushPendngWriteAheadLg:flush_pending_write_ahead_log" \
+    "remote_load_user_profile_cache:loadRemoteUserProfileCache" "pendingFlushWriteAheadLog:flush_pending_write_ahead_log" "remxte_load_user_profile_cache:loadRemoteUserProfileCache" \
+    "fahrenheit_to_celsius:" "string_to_int:" "int2str:" "second_per_bytes:" "away_vs_home:" "normalize_vec2:vec2_normalize" "fast_atan2:atan2_fast" \
+    "cache_evict:evictCache" "_start_trace:" "axcdxf:" "beta_alpha_no:"; do
+    flag="${pair%%:*}"; expect="${pair#*:}"; out="$( "$BIN" "$CONV" --callers="$flag" --no-cache 2>&1 1>/dev/null )"; rc=$?
+    got="$( printf '%s' "$out" | sed -n "s/.*did you mean '\([^']*\)'.*/\1/p" )"
+    if [ "$rc" = 1 ] &&
+        [ "$got" = "$expect" ] &&
+        [[ "$out" == *"--callers symbol not found:"* ]]; then
+        ok "conv $flag -> '${got:-<none>}'"
+    else
+        no "conv $flag: want '${expect:-<none>}', got '${got:-<none>}' (rc=$rc): $out"
+    fi
+done
+# Tier-order pin (OneEdit beats SubwordSwap in both file orders)
+printf 'function cache_evicts(a) { return a; }\nfunction evictCache(a) { return a; }\n' >"$TORD1/a.js"
+printf 'function evictCache(a) { return a; }\nfunction cache_evicts(a) { return a; }\n' >"$TORD2/a.js"
+for dir in "$TORD1" "$TORD2"; do
+    out="$( "$BIN" "$dir" --callers=cache_evict --no-cache 2>&1 1>/dev/null )"; rc=$?
+    if [ "$rc" = 1 ] &&
+        printf '%s' "$out" | grep -qF "did you mean 'cache_evicts'"; then
+        ok "tier order ($(basename "$dir")): cache_evict -> cache_evicts"
+    else
+        no "tier order ($(basename "$dir")) failed (rc=$rc): $out"
+    fi
+done
+"$BIN" "$CONV" --defs=load_remote_user_profile_cache --no-cache >"$TMP/defs.xml" 2>/dev/null; rc=$?
+if [ "$rc" = 1 ] &&
+    grep -q '<defs [^>]*found="0"[^>]* near="loadRemoteUserProfileCache"' "$TMP/defs.xml"; then
+    ok "--defs suggests folded name without resolving"
+else
+    no "--defs miss/near failed (rc=$rc)"
+fi
+cp "$CONV/a.js" "$TMP/before.js"
+for pair in "load_remote_user_profile_cache:loadRemoteUserProfileCache" "init:_init, __init__" "_add__:__add__, _add"; do
+    typed="${pair%%:*}"; want="${pair#*:}"; out="$( "$BIN" "$CONV" --replace-symbol-body="$typed" --edit-payload="$TMP/convpayload.txt" --no-cache 2>&1 1>/dev/null )"; rc=$?
+    if [ "$rc" = 1 ] &&
+        [[ "$out," == *"symbol '$typed' not found; nearest: $want,"* ]] &&
+        cmp -s "$TMP/before.js" "$CONV/a.js"; then
+        ok "edit refusal $typed -> $want"
+    else
+        no "edit refusal $typed failed (rc=$rc): $out"
+    fi
+done
+for inv in fahrenheit_to_celsius string_to_int int2str second_per_bytes away_vs_home; do
+    out="$( "$BIN" "$CONV" --replace-symbol-body="$inv" --edit-payload="$TMP/convpayload.txt" --no-cache 2>&1 1>/dev/null )"; rc=$?
+    if [ "$rc" = 1 ] &&
+        [[ "$out" == *"symbol '$inv' not found"* && "$out" != *"nearest:"* ]] &&
+        cmp -s "$TMP/before.js" "$CONV/a.js"; then
+        ok "edit refusal skips inverse $inv"
+    else
+        no "edit refusal $inv leaked inverse (rc=$rc): $out"
+    fi
+done
+printf 'function %s() {}\n' foo_bar foo__bar foo___bar foo____bar foo_____bar foo______bar >"$DUP/a.js"; printf 'function foo_bar() {}\n' >"$DUP/b.js"
+cp "$DUP/a.js" "$TMP/da.js" && cp "$DUP/b.js" "$TMP/db.js"; out="$( "$BIN" "$DUP" --replace-symbol-body=foobar --edit-payload="$TMP/convpayload.txt" --no-cache 2>&1 1>/dev/null )"; rc=$?
+if [ "$rc" = 1 ] &&
+    [[ "$out" == *"symbol 'foobar' not found; nearest: foo_bar, foo__bar, foo___bar, foo____bar, foo_____bar" ]] &&
+    cmp -s "$TMP/da.js" "$DUP/a.js" &&
+    cmp -s "$TMP/db.js" "$DUP/b.js"; then
+    ok "edit refusal deduplicates overloads"
+else
+    no "edit refusal dedup failed (rc=$rc): $out"
 fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"

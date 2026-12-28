@@ -484,10 +484,8 @@ inline void execGrammarQueries( TSQueryCursor* cur, const GrammarQueries& qs, TS
 // defines the same kind name, kLangTable's fixed row order decides which grammar the hint names — a pure
 // function of the table, independent of HashMap iteration order.
 //
-// Deterministic across candidate tokens too: smaller edit distance wins, a tie breaks on the lexicographically
-// smaller resulting KIND NAME — never on which candidate token or which grammar was tried first. Bandwidth
-// cutoff matches didyoumean.h's own kMaxEditDistance (3): beyond that a "hint" is noise, not help, and the
-// hint stays empty (the same honest "no plausible near-miss" contract as didYouMean()).
+// Skip tokens already in the vocabulary. Compare hints across the rest with the same tier and
+// tie-break rules as symbol names, independent of query order and hash-table iteration order.
 struct NodeKindHint { std::string kind; std::string grammar; };   // both empty ⇒ no candidate was close enough
 
 static std::vector<std::string> extractCandidateNodeKinds( std::string_view query )
@@ -523,7 +521,7 @@ static std::vector<std::string> extractCandidateNodeKinds( std::string_view quer
             continue;   // "(#eq?" / "(!decorator" / "(\"literal\"" — none of these is a node-kind token
         }
         const std::size_t start = j;
-        while( j < query.size() && ( std::isalnum( static_cast<unsigned char>( query[j] ) ) || query[j] == '_' ) )
+        while( j < query.size() && ( std::isalnum( static_cast<unsigned char>( query[j] ) ) || query[j] == '_' || query[j] == '-' ) )
         {
             ++j;
         }
@@ -583,23 +581,17 @@ static NodeKindHint nearestNodeKindHint( std::string_view query )
     }
 
     constexpr int kMaxEditDistance = 3;   // same bandwidth as didYouMean()'s symbol-name cutoff
-    int           bestDist = kMaxEditDistance + 1;
+    rw::NameRank best;
     for( const std::string& cand : candidates )
     {
-        const std::string_view nearest = rw::nearestNameByEditDistance( kindGrammar.begin(), kindGrammar.end(), cand, kMaxEditDistance,
-                                                                         []( const auto& kv ) -> std::string_view { return kv.first; } );
-        if( nearest.empty() )
-        {
-            continue;
-        }
-        const int  dist   = rw::boundedEditDistance( nearest, cand, kMaxEditDistance );
-        const bool better = hint.kind.empty() || dist < bestDist || ( dist == bestDist && std::string( nearest ) < hint.kind );
-        if( better )
-        {
-            bestDist    = dist;
-            hint.kind    = std::string( nearest );
-            hint.grammar = std::string( kindGrammar.at( nearest ) );
-        }
+        if( kindGrammar.contains( cand ) ) { continue; }
+        const auto rank = rw::nearestNameRank( kindGrammar, cand, kMaxEditDistance, []( const auto& kv ) { return kv.first; } );
+        if( rw::nameScoreBefore( rank.score, rank.name, best.score, best.name ) ) { best = rank; }
+    }
+    if( !best.name.empty() )
+    {
+        hint.kind    = best.name;
+        hint.grammar = kindGrammar.at( std::string_view( best.name ) );
     }
     return hint;
 }

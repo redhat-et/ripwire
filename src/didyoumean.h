@@ -8,23 +8,23 @@
 // both). Lifting it into a header is what makes ONE suggester serve all three surfaces instead of the MCP
 // arms growing a second, differently-tuned one.
 //
-// Nothing about the algorithm changed in the move; the block below is main.cpp's verbatim, which still
-// calls it through the same three names (main.cpp pulls them in with using-declarations so its 17 call
-// sites are untouched).
+// Symbol and vocabulary hints also consider casing conventions. File names keep basename-only OSA.
 
+#include "infra/sortutil.h"
 #include "infra/strkern.h"
 #include "model.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -98,15 +98,6 @@ inline int boundedOsa( std::string_view a, std::string_view bLo, int maxDist )
     return std::min( prev1[m], tooFar( maxDist ) );
 }
 
-// Fewer unmatched target bytes means a longer folded prefix. Names borrow storage from the index.
-struct Candidate
-{
-    int              dist;
-    std::size_t      unmatched;
-    std::string_view name;
-    auto operator<=>( const Candidate& ) const = default;
-};
-
 struct PreparedTarget
 {
     std::string   lower;
@@ -128,12 +119,6 @@ struct PreparedTarget
         while( p < cand.size() && p < lower.size() && strkern::asciiLower( cand[p] ) == lower[p] ) { ++p; }
         return p;
     }
-    Candidate rank( std::string_view name, int limit ) const
-    {
-        const int dist = distance( name, limit );
-        if( dist > limit ) { return {}; }
-        return { dist, lower.size() - commonPrefix( name ), name };
-    }
 };
 }   // namespace dym_detail
 
@@ -150,12 +135,8 @@ inline int boundedEditDistance( std::string_view a, std::string_view b, int maxD
 // the old shared-prefix*4 - |lenDelta| heuristic — that score let an unrelated symbol whose length happened
 // to be close outscore a genuine one-edit typo whenever the typo landed early/mid-prefix (`parsArgs` scored
 // `parseAlt`, 4+ edits away, over `parseArgs`, 1 edit away).
-// Deterministic tie-break on ties: (a) smaller distance already selects the candidate; (b) longer
-// case-insensitive shared prefix; (c) lexicographic name — same "closest wins, ties resolved reproducibly"
-// contract as before. Empty when nothing in the corpus is within kMaxEditDistance edits (an honest "no
-// plausible near-miss" rather than forcing a bad suggestion — matches the file's honest-limits ethos).
 //
-// (`--flip`'s own suggester, src/flipimpact.h:499 `nearestGateNames`, does NOT generalize here: it is a
+// (`--flip`'s own suggester, src/flipimpact.h `nearestGateNames`, does NOT generalize here: it is a
 // substring-containment-first heuristic tuned for SCREAMING_SNAKE gate families sharing a literal prefix
 // segment, and falls back to the SAME buggy prefix*4-lenDelta score this fix replaces when containment
 // doesn't fire — so it is not "a second correct convention" to reuse, it shares the defect at its edges.)
@@ -167,29 +148,267 @@ inline int boundedEditDistance( std::string_view a, std::string_view b, int maxD
 // mistyped C++ function name) — a confusing, useless hint. Excluded here, once, for every caller; if a
 // future verb genuinely wants Section suggestions (a markdown-title lookup), it needs its own pool, not
 // this shared one.
-// The shared "closest candidate" core behind didYouMean() and any OTHER near-miss finder over a
-// different pool (e.g. lintcatalog.h's rule-name near-miss for --lint-select=/--lint-ignore=): bounded
-// edit distance, tie-broken by (1) smaller distance, (2) longer case-insensitive shared prefix, (3)
-// lexicographic order — one implementation of that contract instead of one per pool. `nameOf` projects
-// one pool item to its comparable name; an item whose projected name is empty is skipped (didYouMean's
-// own "s.name.empty() || Section" exclusion is just a nameOf that returns "" for those).
-template <class It, class NameOf>
-inline std::string_view nearestNameByEditDistance( It first, It last, std::string_view typed, int maxEditDistance, NameOf&& nameOf )
+
+// Tiers are ordered. Within a tier compare effective distance, raw OSA, longer case-insensitive
+// prefix, then spelling. Store the complete score so hints from different queries compare directly.
+enum class NameMatchTier : std::uint8_t { Exact = 0, FoldedExact = 1, OneEdit = 2, SubwordSwap = 3, MultiEdit = 4, NearSubwordSwap = 5, None = 255 };
+
+struct NameScore
 {
-    if( maxEditDistance < 0 ) { return {}; }
-    const dym_detail::PreparedTarget target( typed );
-    dym_detail::Candidate            best{ maxEditDistance, 0, {} };
-    for( It it = first; it != last; ++it )
+    NameMatchTier tier = NameMatchTier::None;
+    int           effDist = 0, rawDist = 0;
+    std::size_t   prefix = 0;
+    bool matched() const noexcept { return tier != NameMatchTier::None; }
+};
+
+inline bool nameScoreBefore( const NameScore& a, std::string_view an, const NameScore& b, std::string_view bn ) noexcept
+{
+    const auto cost = []( const NameScore& s ) { return std::tie( s.tier, s.effDist, s.rawDist ); };
+    if( const auto cmp = cost( a ) <=> cost( b ); cmp != 0 ) { return cmp < 0; }
+    return a.prefix != b.prefix ? a.prefix > b.prefix : an < bn;
+}
+
+struct NameRank
+{
+    std::string name;
+    NameScore   score{};
+};
+
+namespace dym_detail
+{
+// Keep digit runs and single letters. A 2 in str2int denotes direction; the suffix in vec2_normalize does not.
+inline bool isDirectional( std::string_view word, std::string_view text, std::size_t start ) noexcept
+{
+    if( word == "2" )
     {
-        const std::string_view cand = nameOf( *it );
-        if( cand.empty() )
-        {
-            continue;
-        }
-        const auto current = target.rank( cand, best.dist );
-        if( !current.name.empty() && ( best.name.empty() || current < best ) ) { best = current; }
+        return start > 0 && start + 1 < text.size() && strkern::isAsciiAlpha( text[start - 1] ) && strkern::isAsciiAlpha( text[start + 1] );
     }
-    return best.name;
+    return word == "to" || word == "from" || word == "into" || word == "of" || word == "per" || word == "vs";
+}
+
+inline std::size_t subwordEnd( std::string_view text, std::size_t start ) noexcept
+{
+    std::size_t end = start;
+    if( strkern::isAsciiDigit( text[start] ) )
+    {
+        while( end < text.size() && strkern::isAsciiDigit( text[end] ) ) { ++end; }
+        return end;
+    }
+    while( end < text.size() && strkern::isAsciiUpper( text[end] ) ) { ++end; }
+    if( end - start > 1 && end < text.size() && strkern::isAsciiLower( text[end] ) ) { return end - 1; }   // HTTP|Server
+    while( end < text.size() && strkern::isAsciiLower( text[end] ) ) { ++end; }
+    return end;
+}
+
+inline std::vector<std::string> reorderableWords( std::string_view text )
+{
+    std::vector<std::string> words;
+    for( std::size_t i = 0; i < text.size(); )
+    {
+        if( !strkern::isAsciiAlnum( text[i] ) ) { ++i; continue; }
+        const std::size_t end = subwordEnd( text, i );
+        words.push_back( strkern::lowerAsciiCopy( text.substr( i, end - i ) ) );
+        if( isDirectional( words.back(), text, i ) ) { return {}; }
+        i = end;
+    }
+    if( words.size() < 2 ) { return {}; }
+    std::ranges::sort( words );
+    return words;
+}
+
+// Two sorted multisets of equal size may differ by one word on each side. The typo can move
+// that word across any number of neighbours, so comparing words at equal indices is insufficient.
+inline std::string_view unmatchedWord( std::span<const std::string> a, std::span<const std::string> b )
+{
+    std::string_view extra;
+    std::size_t      j = 0;
+    for( const auto& word : a )
+    {
+        while( j < b.size() && b[j] < word ) { ++j; }
+        if( j < b.size() && b[j] == word ) { ++j; continue; }
+        if( !extra.empty() ) { return {}; }
+        extra = word;
+    }
+    return extra;
+}
+
+inline std::string_view foldedKey( std::string_view text, std::string& scratch )
+{
+    if( text.find_first_of( "_-" ) == std::string_view::npos ) { return text; }
+    scratch.assign( text );
+    std::erase_if( scratch, []( char c ) { return c == '_' || c == '-'; } );
+    return scratch;
+}
+}   // namespace dym_detail
+
+struct NameQuery
+{
+    static constexpr std::size_t kSubwordKeyFloor     = 6;   // minimum folded key length for exact subword-reorder matching
+    static constexpr std::size_t kNearSwapKeyFloor    = 8;   // minimum folded key length for 1-typo swapped subwords
+    static constexpr std::size_t kNearSwapWords       = 3;   // minimum subword count for 1-typo swapped subwords
+    static constexpr std::size_t kNearSwapWordFloor   = 4;   // minimum subword length eligible for a 1-edit swap typo
+    static constexpr std::size_t kFoldTypoLengthRatio = 4;   // folded edit budget = min(limit, key.size() / 4)
+    std::string                  text;
+    std::string                  scratch;
+    dym_detail::PreparedTarget   typed, folded;
+    std::vector<std::string>     sortedWords;
+
+    explicit NameQuery( std::string_view input ) : text( input ), typed( input ), folded( dym_detail::foldedKey( input, scratch ) )
+    {
+        if( folded.lower.size() >= kSubwordKeyFloor ) { sortedWords = dym_detail::reorderableWords( input ); }
+    }
+
+    NameMatchTier reorderTier( std::string_view cand, std::size_t delta, bool allowTypo ) const
+    {
+        if( sortedWords.empty() || delta > 1 || ( delta != 0 && !allowTypo ) ) { return NameMatchTier::None; }
+        // A reorder preserves the set of letters and digits. One substitution can change two bits.
+        static const auto alnum = dym_detail::lowerMask( "abcdefghijklmnopqrstuvwxyz0123456789" );
+        const auto changed = alnum & ( folded.mask ^ dym_detail::lowerMask( cand ) );
+        if( std::popcount( changed ) > ( allowTypo ? 2 : 0 ) ) { return NameMatchTier::None; }
+        const auto words = dym_detail::reorderableWords( cand );
+        if( words.size() != sortedWords.size() ) { return NameMatchTier::None; }
+        if( delta == 0 && words == sortedWords ) { return NameMatchTier::SubwordSwap; }
+        if( !allowTypo ) { return NameMatchTier::None; }
+        const auto a = dym_detail::unmatchedWord( words, sortedWords );
+        const auto b = dym_detail::unmatchedWord( sortedWords, words );
+        if( std::min( a.size(), b.size() ) < kNearSwapWordFloor || boundedEditDistance( a, b, 1 ) != 1 ) { return NameMatchTier::None; }
+        return NameMatchTier::NearSubwordSwap;
+    }
+
+    // Both distances use the prepared banded OSA. When no separators were removed the raw pass
+    // already answered both questions. Never promote a narrow band's miss sentinel to a real edit.
+    int editCost( std::string_view cand, std::string_view key, int raw, int limit ) const
+    {
+        if( raw <= 1 || key.empty() || ( key.size() == cand.size() && folded.lower.size() == text.size() ) ) { return raw; }
+        const int budget = int( std::min<std::size_t>( limit, folded.lower.size() / kFoldTypoLengthRatio ) );
+        if( budget == 0 ) { return raw; }
+        const int cost = folded.distance( key, budget );
+        return cost <= budget ? std::min( raw, cost ) : raw;
+    }
+
+    // A folded match can be many separators away. Trim equal ends and widen the band only
+    // until the true distance fits or the candidate loses to the last retained raw distance.
+    int rawDistance( std::string_view cand, std::size_t prefix, int cap ) const
+    {
+        std::string_view target = typed.lower;
+        cand.remove_prefix( prefix );
+        target.remove_prefix( prefix );
+        while( !cand.empty() && !target.empty() && strkern::asciiLower( cand.back() ) == target.back() )
+        {
+            cand.remove_suffix( 1 );
+            target.remove_suffix( 1 );
+        }
+        const auto delta = dym_detail::lengthDelta( cand, target );
+        if( delta > std::size_t( cap ) ) { return dym_detail::tooFar( cap ); }
+        int band = std::min( cap, std::max( 4, int( delta ) ) );
+        for( ;; )
+        {
+            const int dist = dym_detail::boundedOsa( cand, target, band );
+            if( dist <= band || band == cap ) { return dist; }
+            band = band > cap / 2 ? cap : band * 2;
+        }
+    }
+
+    NameScore completeScore( std::string_view cand, NameScore worst, NameMatchTier tier, int edits, std::optional<int> raw ) const
+    {
+        if( tier > worst.tier ) { return {}; }
+        const bool tie = tier == worst.tier && edits == worst.effDist;
+        const int cap = tie ? worst.rawDist : std::numeric_limits<int>::max();
+        const auto prefix = typed.commonPrefix( cand );
+        const int dist = raw ? *raw : rawDistance( cand, prefix, cap );
+        return dist > cap ? NameScore{} : NameScore{ tier, edits, dist, prefix };
+    }
+
+    NameScore editOrSwap( std::string_view cand, std::string_view key, int limit, NameScore worst ) const
+    {
+        const int dist = typed.distance( cand, limit );
+        const int cost = editCost( cand, key, dist, limit );
+        const auto match = [ & ]( NameMatchTier tier, int edits )
+        {
+            return completeScore( cand, worst, tier, edits, dist <= limit ? std::optional{ dist } : std::nullopt );
+        };
+        if( limit > 0 && cost == 1 ) { return match( NameMatchTier::OneEdit, 1 ); }
+        if( worst.tier == NameMatchTier::OneEdit ) { return {}; }
+
+        const bool allowTypo = worst.tier >= NameMatchTier::NearSubwordSwap && limit > 0 && cost > limit
+                            && sortedWords.size() >= kNearSwapWords && folded.lower.size() >= kNearSwapKeyFloor;
+        const auto swap = reorderTier( cand, dym_detail::lengthDelta( key, folded.lower ), allowTypo );
+        if( swap == NameMatchTier::SubwordSwap ) { return match( swap, 0 ); }
+        if( cost <= limit ) { return match( NameMatchTier::MultiEdit, cost ); }
+        if( swap == NameMatchTier::NearSubwordSwap ) { return match( swap, 1 ); }
+        return {};
+    }
+
+    NameScore score( std::string_view cand, int limit, NameScore worst = {} )
+    {
+        if( limit < 0 ) { return {}; }
+        if( cand == text ) { return { NameMatchTier::Exact, 0, 0, cand.size() }; }
+        if( worst.tier == NameMatchTier::Exact ) { return {}; }
+        if( cand.size() < folded.lower.size() && folded.lower.size() - cand.size() > std::size_t( limit ) ) { return {}; }
+
+        const auto key = dym_detail::foldedKey( cand, scratch );
+        if( !key.empty() && strkern::lowerFoldedEquals( key, folded.lower ) )
+        {
+            // Separators on just one side are pure insertions or deletions, even for long keys.
+            std::optional<int> raw;
+            if( key.size() == cand.size() || key.size() == text.size() )
+            {
+                raw = int( std::min<std::size_t>( dym_detail::lengthDelta( cand, text ), std::numeric_limits<int>::max() ) );
+            }
+            return completeScore( cand, worst, NameMatchTier::FoldedExact, 0, raw );
+        }
+        if( worst.tier == NameMatchTier::FoldedExact ) { return {}; }
+        return editOrSwap( cand, key, limit, worst );
+    }
+};
+
+// Overloads have identical sort keys, so the insertion point also finds duplicates. Copy a
+// projected spelling only if it earns a place, before the projection goes out of scope.
+inline void insertNameRank( std::vector<NameRank>& top, std::size_t k, std::string_view cand, NameScore score )
+{
+    const auto pos = sortutil::lowerBound( top, cand, [ & ]( const NameRank& a, std::string_view b )
+    {
+        return nameScoreBefore( a.score, a.name, score, b );
+    } );
+    if( pos == top.end() ? top.size() == k : pos->name == cand ) { return; }
+    top.insert( pos, NameRank{ std::string( cand ), score } );
+    if( top.size() > k ) { top.pop_back(); }
+}
+
+// One bounded walk for single hints and edit refusals. An empty projection skips the item.
+template <class Range, class NameOf>
+inline std::vector<NameRank> topNameRanks( const Range& range, std::string_view typed, int maxEditDistance, std::size_t k, NameOf nameOf )
+{
+    if( k == 0 || maxEditDistance < 0 ) { return {}; }
+    NameQuery             query( typed );
+    std::vector<NameRank> top;
+    top.reserve( std::min( k, range.size() ) + 1 );
+    for( const auto& item : range )
+    {
+        const auto& projected = nameOf( item );   // keep an owning projection alive through insertion
+        const std::string_view cand = projected;
+        if( cand.empty() ) { continue; }
+        const NameScore worst = top.size() == k ? top.back().score : NameScore{};
+        const bool editBound = worst.tier == NameMatchTier::OneEdit || worst.tier == NameMatchTier::MultiEdit;
+        const auto score = query.score( cand, editBound ? worst.effDist : maxEditDistance, worst );
+        if( !score.matched() ) { continue; }
+        insertNameRank( top, k, cand, score );
+        if( k == 1 && score.tier == NameMatchTier::Exact ) { break; }
+    }
+    return top;
+}
+
+template <class Range, class NameOf>
+inline NameRank nearestNameRank( const Range& range, std::string_view typed, int maxEditDistance, NameOf nameOf )
+{
+    auto top = topNameRanks( range, typed, maxEditDistance, 1, nameOf );
+    return top.empty() ? NameRank{} : std::move( top.front() );
+}
+
+template <class Range, class NameOf>
+inline std::string nearestNameByEditDistance( const Range& range, std::string_view typed, int maxEditDistance, NameOf nameOf )
+{
+    return nearestNameRank( range, typed, maxEditDistance, nameOf ).name;
 }
 
 // The nearest INDEXED FILE PATH to a typed path, by bounded edit distance over the BASENAME — empty when
@@ -250,14 +469,14 @@ inline std::string nearestIndexedFileClause( const IngestResult& ing, std::strin
 // that twice is the clone --quality-delta flags (159 shared tokens on the first draft of this pair).
 // `keep` is a plain function pointer, not a template parameter: this is a refusal path, the pools are two,
 // and one non-template definition keeps the header cheap for the ~40 translation units that include it.
-inline std::string_view nearestSymbolNameWhere( const IngestResult& ing, std::string_view typed, bool ( *keep )( const Symbol& ) )
+inline std::string nearestSymbolNameWhere( const IngestResult& ing, std::string_view typed, bool ( *keep )( const Symbol& ) )
 {
     if( typed.empty() )
     {
         return {};   // F10: the nearest name to "" is the shortest name, which is a suggestion about nothing
     }
     constexpr int kMaxEditDistance = 3;   // bandwidth cutoff: beyond this edit distance a "hint" is noise, not help
-    return nearestNameByEditDistance( ing.symbols.begin(), ing.symbols.end(), typed, kMaxEditDistance,
+    return nearestNameByEditDistance( ing.symbols, typed, kMaxEditDistance,
                                       [ keep ]( const Symbol& s ) -> std::string_view
                                       { return keep( s ) ? std::string_view( s.name ) : std::string_view(); } );
 }
@@ -268,12 +487,12 @@ inline std::string_view nearestSymbolNameWhere( const IngestResult& ing, std::st
 // exactly what nearestNameByEditDistance exists to make cheap.
 inline std::string nearestAggregateName( const IngestResult& ing, std::string_view typed )
 {
-    const std::string_view best = nearestSymbolNameWhere( ing, typed, []( const Symbol& s )
-                                                          {
-                                                              return isStructOrNamedType( s.kind ) || s.kind == SymKind::Class
-                                                                  || s.kind == SymKind::Interface;
-                                                          } );
-    return best.empty() || best == typed ? std::string() : ( " (did you mean '" + std::string( best ) + "'?)" );
+    const std::string best = nearestSymbolNameWhere( ing, typed, []( const Symbol& s )
+                                                     {
+                                                         return isStructOrNamedType( s.kind ) || s.kind == SymKind::Class
+                                                             || s.kind == SymKind::Interface;
+                                                     } );
+    return best.empty() || best == typed ? std::string() : ( " (did you mean '" + best + "'?)" );
 }
 
 // F10/F14: an EMPTY item inside a comma-separated selector list. Two verbs met it two wrong ways — --path
@@ -293,8 +512,7 @@ inline std::string emptyListItemMessage( std::string_view flag, std::size_t oneB
 // so every caller that can be handed an empty list item is covered, present and future.
 inline std::string didYouMean( const IngestResult& ing, std::string_view name )
 {
-    const std::string_view best = nearestSymbolNameWhere( ing, name, []( const Symbol& s ) { return s.kind != SymKind::Section; } );
-    return best.empty() ? std::string() : std::string( best );
+    return nearestSymbolNameWhere( ing, name, []( const Symbol& s ) { return s.kind != SymKind::Section; } );
 }
 
 // appends " (did you mean 'Y'?)" to a "not found"-style stderr message when a plausible nearest name
