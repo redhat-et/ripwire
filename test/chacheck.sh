@@ -389,6 +389,16 @@ wantImpl Fits "Shelf@path/Rack.swift:2 " "extension Rack.Shelf (from path/Fit.sw
 wantImpl Modded "Thing@path/Thing.swift:1 " "extension MyModule.Thing drops the module segment and lists the top-level Thing, not Rack.Thing"
 wantImpl Three "Gamma@path/Deep3.swift:3 " "extension Alpha.Beta.Gamma lists Alpha's Beta's Gamma, not Omega's"
 wantImpl Binned "Bin@path/RackExt.swift:2 Bin@path/RackExt.swift:4 " "extension Rack.Bin lists the Bin an extension of Rack declares; bare Bin the top-level one"
+# interface-file shapes (bodyless members, test/chafix1126/iface): extension Swift.Set takes no nested Placement.Set; and parse
+# recovery folds `extension Crate.Inner : Keyed` into the open `extension Box.Inner`, so Keyed is paired with the folded header's
+# own type (recoveredImplementorOf), never Box.Inner; the garbled header names no in-tree path here, so nobody + the floor
+for n in Settable Keyed; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
+wantImpl Settable "" "extension Swift.Set takes no nested Placement.Set"
+wantFloor Settable "the Swift.Set conformance is disclosed"
+got=$( implRows "$TMP/slego_Keyed" ); sites=$( extendsAt "$TMP/suses_Keyed" iface/Keys.swift )
+[ -n "$sites" ] && [ "${got#*Inner@iface/Keys.swift:1}" = "$got" ] && ok "Swift extension conformance: a conformance folded into extension Box.Inner by parse recovery is not Box.Inner's (sites: $sites)" \
+    || no "Swift extension conformance: Keyed lists [$got] (sites [$sites]): Box.Inner (iface/Keys.swift:1) took a folded conformance, or no site was read"
+wantFloor Keyed "the folded Keyed clause stays disclosed"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

@@ -2048,10 +2048,83 @@ inline std::optional<std::string> swiftOwnerNameOf( TSNode p, std::string_view s
     return std::nullopt;
 }
 
+// Swift parse recovery (an interface file's bodyless members): an ERROR node can swallow `struct S {` or `extension A.B {` whole,
+// leaving a type declared inside it with no owner node above. The layout still says it: the owner is the header on the nearest
+// line above that is indented less than the type's own line (`extension Foundation.PredicateExpressions {` above an indented
+// `public struct Range`). Read only under an ERROR; nullopt when that line is no type header, when the type does not start its
+// own line, and for a type at column 0 (top level).
+inline constexpr std::array<std::string_view, 6> kSwiftOwnerKeywords = { "struct", "class", "enum", "actor", "extension", "protocol" };
+
+// the words `class` modifies when it is no header (`class func f() {`, `class var v: T {`)
+inline constexpr std::array<std::string_view, 9> kSwiftClassMemberWords = { "func", "var", "let", "subscript", "init", "deinit", "typealias", "override", "final" };
+
+// the name a header line declares (`@available(…) public extension Foundation.X<T> : P {` → "X"), "" when it is no header
+inline std::string_view swiftHeaderNameOf( std::string_view line )
+{
+    const std::size_t last = line.find_last_not_of( " \t\r" );
+    if( last == std::string_view::npos || line[ last ] != '{' )
+    {
+        return {};
+    }
+    bool keyword = false;
+    for( std::size_t at = 0; at < line.size(); )
+    {
+        if( line[ at ] == '(' )
+        {
+            at = std::min( line.find( ')', at ), line.size() );   // an attribute's arguments are no words
+            continue;
+        }
+        if( !rw::strkern::isAsciiAlpha( line[ at ] ) && line[ at ] != '_' )
+        {
+            ++at;
+            continue;
+        }
+        std::size_t end = at;
+        while( end < line.size() && ( rw::strkern::isAsciiAlnum( line[ end ] ) || line[ end ] == '_' || ( keyword && line[ end ] == '.' ) ) )
+        {
+            ++end;
+        }
+        const std::string_view word = line.substr( at, end - at );
+        if( keyword )
+        {
+            return isOneOf( word, kSwiftClassMemberWords ) ? std::string_view() : word.substr( word.rfind( '.' ) + 1 );
+        }
+        keyword = isOneOf( word, kSwiftOwnerKeywords );
+        at      = end;
+    }
+    return {};
+}
+
+inline std::optional<std::string> swiftOwnerFromLayout( TSNode def, std::string_view src )
+{
+    const std::size_t start     = std::min<std::size_t>( ts_node_start_byte( def ), src.size() );
+    const std::size_t lineStart = start == 0 ? 0 : src.rfind( '\n', start - 1 ) + 1;   // npos + 1 == 0: the first line
+    const std::size_t indent    = start - lineStart;
+    if( indent == 0 || src.substr( lineStart, indent ).find_first_not_of( " \t" ) != std::string_view::npos )
+    {
+        return std::nullopt;
+    }
+    for( std::size_t end = lineStart; end > 0; )
+    {
+        const std::size_t      lineEnd = end - 1;   // the newline that ends the line above
+        const std::size_t      from    = lineEnd == 0 ? 0 : src.rfind( '\n', lineEnd - 1 ) + 1;
+        const std::string_view line    = src.substr( from, lineEnd - from );
+        const std::size_t      lead    = std::min( line.find_first_not_of( " \t" ), line.size() );
+        if( lead < line.size() && lead < indent )
+        {
+            const std::string_view name = swiftHeaderNameOf( line.substr( lead ) );
+            return name.empty() ? std::nullopt : std::optional<std::string>( name );
+        }
+        end = from;
+    }
+    return std::nullopt;
+}
+
 inline constexpr std::array<std::string_view, 4> kSwiftTypeDeclKinds = { "class_declaration", "protocol_declaration", "typealias_declaration",
                                                                         "associatedtype_declaration" };
 
-// Swift (DefScopeWalker::SwiftTypes, #1153 review): a nested TYPE's immediate owner (swiftOwnerNameOf of the nearest owner above it),
+// Swift (DefScopeWalker::SwiftTypes, #1153 review): a nested TYPE's immediate owner (swiftOwnerNameOf of the nearest owner above it,
+// or, under an ERROR node the parse recovered, the header the layout shows: swiftOwnerFromLayout),
 // the IMMEDIATE-segment contract every scope walker keeps (`struct A { struct B { struct C {} } }` → C's "B"). graph.h
 // siblingPathAdmits reads it to match an `extension A.B: P` against the type it names. A function-local type scopes to its
 // function, so it never reads as top-level. "" for a top-level type and for every definition that is no type: a member keeps no
@@ -2065,7 +2138,8 @@ inline std::string swiftTypeOwnerOf( TSNode nameNode, std::string_view src )
     }
     for( TSNode p = parentOf( def ); !ts_node_is_null( p ); p = parentOf( p ) )
     {
-        if( std::optional<std::string> owner = swiftOwnerNameOf( p, src ) )
+        std::optional<std::string> owner = ts_node_is_error( p ) ? swiftOwnerFromLayout( def, src ) : swiftOwnerNameOf( p, src );
+        if( owner )
         {
             return std::move( *owner );
         }
