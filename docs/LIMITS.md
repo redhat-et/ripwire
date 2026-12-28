@@ -1965,7 +1965,7 @@ Discloses: `hits_capped`
 | `kGrepCollectionBudget` | `4000000` | — | — |
 | `kGrepLiftRowCap` | `10` | — | a RANKED code+string answer's default window (CLI and MCP alike) |
 | `kGrepMatchedLineMaxBytes` | `512` | — | — |
-| `kGrepRespellMaxBytes` | `128` | — | isGrepPatternWordLike's bound: longer is a pasted line, not a name |
+| `kGrepRespellMaxBytes` | `128` | — | grepRespellRegex's bound: longer is a pasted line, not a name |
 | `kGrepRespelledShown` | `3` | — | respelled= names at most this many spellings (the literal_hits= clause says so) |
 | `kGrepTierFileBudget` | `128` | — | hit files classified per call |
 | `kHeldAskedHitsMax` | `65536` | — | 768 KiB of rows |

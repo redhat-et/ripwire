@@ -3246,7 +3246,7 @@ inline std::string grepMetaRegex( std::string_view pat )
 // would not compile — the caller keeps the literal zero.
 enum class GrepRespellCase : std::uint8_t { Words, Upper };
 inline constexpr std::size_t kGrepRespellMinWord  = 4;     // `id`, `ok`, `x_y`: no trigram run, and a 3-letter respelling is noise
-inline constexpr std::size_t kGrepRespellMaxBytes = 128;   // isGrepPatternWordLike's bound: longer is a pasted line, not a name
+inline constexpr std::size_t kGrepRespellMaxBytes = 128;   // grepRespellRegex's bound: longer is a pasted line, not a name
 
 // `text` as regex literal bytes, onto `re`.
 inline void appendRespellLiteral( std::string& re, std::string_view text )
