@@ -2806,6 +2806,7 @@ struct DefCodeNodes
     bool        testMacroBlock  = false;   // LB-E: the def is TWO SIBLING nodes (testMacroBlockPartsOf): the macro statement and its block
     bool        spanThroughBody = false;   // the code this symbol owns lives in a SIBLING node: byte/row extents and complexity run through it
     CaptureFate fate            = CaptureFate::Keep;   // Drop: no definition — a body-less C/C++ specifier in a function's signature is a type use
+    bool        adoptedBodyOwner = false;  // the declarator climb took an ENCLOSING declaration's span (adoptBodyOwnerOrTypeUse): its clauses are not the def's
 };
 
 // The declarator climb's STOP set: a type/namespace/file scope — a function's body never lives above one of these, so reaching
@@ -3024,8 +3025,9 @@ inline DefCodeNodes definitionCodeOf( const TagsFile& file, const TagsMatch& m, 
         {
             return DefCodeNodes{ .fate = CaptureFate::Drop };
         }
-        code.defNode = ts_node_is_null( climb.span ) ? code.defNode : climb.span;
-        code.body    = climb.body;
+        code.defNode          = ts_node_is_null( climb.span ) ? code.defNode : climb.span;
+        code.body             = climb.body;
+        code.adoptedBodyOwner = !ts_node_is_null( climb.body );
     }
 
     // MACRO-P1: a prototype adopts its trailing annotation's definition body, its span running THROUGH that sibling
@@ -3385,8 +3387,11 @@ inline void emitLanguageDefinitionFacts( const TagsFile& file, TagsSinks& sinks,
 }
 
 // The reference edges a definition mints (TagsCapture::Full only): a type's IS-A and HAS-A edges, a macro's body calls. On the
-// identity's kind — an Elixir module indexed as a Class/Struct/Interface is an Other capture here and mints none.
-inline void captureDefinitionEdges( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m, const DefIdentity& id, TSNode defNode )
+// identity's kind — an Elixir module indexed as a Class/Struct/Interface is an Other capture here and mints none. `ownClauses`:
+// defNode is the def's own declaration. A bodyless type the declarator climb gave an enclosing declaration's span (a Swift
+// `typealias` parse recovery left in an ERROR before `extension A.B : P {`'s body) has no clauses of its own: the walk of that
+// declaration read `P` as the typealias's base, its derived side whatever def spans the clause (#1164 review).
+inline void captureDefinitionEdges( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m, const DefIdentity& id, TSNode defNode, bool ownClauses )
 {
     const Lang lang = file.le.lang;
     if( id.kind == SymKind::Class || isStructOrNamedType( id.kind ) || id.kind == SymKind::Interface )
@@ -3394,7 +3399,7 @@ inline void captureDefinitionEdges( const TagsFile& file, TagsSinks& sinks, cons
         // #446: a language on the bases-as-captures port reads its bases through the
         // @reference.base reader (LangFacts::basesAsCaptures; C++ is the first). The
         // others keep the walk; C++'s own walk survives for captureSpecializationHeader.
-        if( !langFacts( lang ).basesAsCaptures )
+        if( !langFacts( lang ).basesAsCaptures && ownClauses )
         {
             captureBases( defNode, file.fileId, lang, file.src, sinks.refs );    // IS-A: inheritance edges (derived → base)
         }
@@ -3463,7 +3468,7 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
     sinks.defs.push_back( std::move( d ) );
     if( file.full )   // TagsCapture::DefinitionsOnly: the reference edges feed no definition
     {
-        captureDefinitionEdges( file, sinks, m, id, code.defNode );
+        captureDefinitionEdges( file, sinks, m, id, code.defNode, /*ownClauses=*/!code.adoptedBodyOwner );
     }
 }
 

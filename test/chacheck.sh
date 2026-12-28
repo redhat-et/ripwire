@@ -403,9 +403,13 @@ wantImpl Binned "Bin@path/RackExt.swift:2 Bin@path/RackExt.swift:4 " "extension 
 for n in Settable Keyed; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
 wantImpl Settable "" "extension Swift.Set takes no nested Placement.Set"
 wantFloor Settable "the Swift.Set conformance is disclosed"
+# (the pinned grammar puts the recovered `extension Crate.Inner` user_type in an ERROR child of the declaration, before `: Keyed`;
+# the grammar admits no bare user_type child there outside an ERROR). Nor is it the `init` the
+# folded `public typealias T` spans: that bodyless typealias, inside the ERROR, took the open declaration's span by the declarator
+# climb, whose clause walk read `: Keyed` as its own (#1164 review; listed `init@iface/Keys.swift:8` on 931c15213 and on main)
 got=$( implRows "$TMP/slego_Keyed" ); sites=$( extendsAt "$TMP/suses_Keyed" iface/Keys.swift )
-[ -n "$sites" ] && [ "${got#*Inner@iface/Keys.swift:1}" = "$got" ] && ok "Swift extension conformance: a conformance folded into extension Box.Inner by parse recovery is not Box.Inner's (sites: $sites)" \
-    || no "Swift extension conformance: Keyed lists [$got] (sites [$sites]): Box.Inner (iface/Keys.swift:1) took a folded conformance, or no site was read"
+[ -n "$sites" ] && [ -z "$got" ] && ok "Swift extension conformance: a conformance folded into extension Box.Inner by parse recovery lists nobody, neither Box.Inner nor a member beside it (sites: $sites)" \
+    || no "Swift extension conformance: Keyed lists [$got] (sites [$sites]), want nobody: Box.Inner (iface/Keys.swift:1) or a folded member took a folded conformance, or no site was read"
 wantFloor Keyed "the folded Keyed clause stays disclosed"
 # recovery nests the unindented, top-level `struct Fixed` in the open `extension Dims` (no ERROR above it): it stays top level,
 # so the bare `extension Fixed : Sizing` still lists it (iface/Dims.swift)
