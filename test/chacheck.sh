@@ -399,6 +399,10 @@ got=$( implRows "$TMP/slego_Keyed" ); sites=$( extendsAt "$TMP/suses_Keyed" ifac
 [ -n "$sites" ] && [ "${got#*Inner@iface/Keys.swift:1}" = "$got" ] && ok "Swift extension conformance: a conformance folded into extension Box.Inner by parse recovery is not Box.Inner's (sites: $sites)" \
     || no "Swift extension conformance: Keyed lists [$got] (sites [$sites]): Box.Inner (iface/Keys.swift:1) took a folded conformance, or no site was read"
 wantFloor Keyed "the folded Keyed clause stays disclosed"
+# recovery nests the unindented, top-level `struct Fixed` in the open `extension Dims` (no ERROR above it): it stays top level,
+# so the bare `extension Fixed : Sizing` still lists it (iface/Dims.swift)
+s1126 --lego=Sizing "$TMP/slego_Sizing"
+wantImpl Sizing "Fixed@iface/Dims.swift:9 " "a top-level type parse recovery nested in the declaration before it keeps top level"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

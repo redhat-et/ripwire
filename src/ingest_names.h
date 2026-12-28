@@ -2050,9 +2050,9 @@ inline std::optional<std::string> swiftOwnerNameOf( TSNode p, std::string_view s
 
 // Swift parse recovery (an interface file's bodyless members): an ERROR node can swallow `struct S {` or `extension A.B {` whole,
 // leaving a type declared inside it with no owner node above. The layout still says it: the owner is the header on the nearest
-// line above that is indented less than the type's own line (`extension Foundation.PredicateExpressions {` above an indented
-// `public struct Range`). Read only under an ERROR; nullopt when that line is no type header, when the type does not start its
-// own line, and for a type at column 0 (top level).
+// line above that is indented less than the line that names the type (`extension Foundation.PredicateExpressions {` above an
+// indented `public struct Range`). Read only under an ERROR; nullopt when that line is no type header, and for a name on an
+// unindented line (top level; swiftTypeOwnerOf also reads such a name as top level inside a declaration that holds an error).
 inline constexpr std::array<std::string_view, 6> kSwiftOwnerKeywords = { "struct", "class", "enum", "actor", "extension", "protocol" };
 
 // the words `class` modifies when it is no header (`class func f() {`, `class var v: T {`)
@@ -2095,12 +2095,23 @@ inline std::string_view swiftHeaderNameOf( std::string_view line )
     return {};
 }
 
-inline std::optional<std::string> swiftOwnerFromLayout( TSNode def, std::string_view src )
+// the start of the line that holds `node`, and how far that line is indented
+struct LineIndent
 {
-    const std::size_t start     = std::min<std::size_t>( ts_node_start_byte( def ), src.size() );
+    std::size_t lineStart = 0;
+    std::size_t indent    = 0;
+};
+inline LineIndent lineIndentOf( TSNode node, std::string_view src )
+{
+    const std::size_t start     = std::min<std::size_t>( ts_node_start_byte( node ), src.size() );
     const std::size_t lineStart = start == 0 ? 0 : src.rfind( '\n', start - 1 ) + 1;   // npos + 1 == 0: the first line
-    const std::size_t indent    = start - lineStart;
-    if( indent == 0 || src.substr( lineStart, indent ).find_first_not_of( " \t" ) != std::string_view::npos )
+    return { lineStart, std::min( src.find_first_not_of( " \t", lineStart ), start ) - lineStart };
+}
+
+inline std::optional<std::string> swiftOwnerFromLayout( TSNode nameNode, std::string_view src )
+{
+    const auto [ lineStart, indent ] = lineIndentOf( nameNode, src );
+    if( indent == 0 )
     {
         return std::nullopt;
     }
@@ -2138,10 +2149,11 @@ inline std::string swiftTypeOwnerOf( TSNode nameNode, std::string_view src )
     }
     for( TSNode p = parentOf( def ); !ts_node_is_null( p ); p = parentOf( p ) )
     {
-        std::optional<std::string> owner = ts_node_is_error( p ) ? swiftOwnerFromLayout( def, src ) : swiftOwnerNameOf( p, src );
+        const bool                 error = ts_node_is_error( p );
+        std::optional<std::string> owner = error ? swiftOwnerFromLayout( nameNode, src ) : swiftOwnerNameOf( p, src );
         if( owner )
-        {
-            return std::move( *owner );
+        {   // recovery can also nest an unindented (top-level) type in the open declaration before it: the layout wins there too
+            return !error && ts_node_has_error( p ) && lineIndentOf( nameNode, src ).indent == 0 ? std::string() : std::move( *owner );
         }
     }
     return {};
