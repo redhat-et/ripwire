@@ -5,6 +5,7 @@
 
 #include "model.h"
 #include "elixir_resolve.h"      // lexical module/name/arity resolution; reuses cached Binding records
+#include "ruby_groupself.h"      // an RSpec example group's self: its blocks and the modules it mixes in (RubyTopSelf reads it)
 #include "filter.h"              // isTestPath — for the Q2 tested= post-pass
 #include "pageview.h"            // LB-H: kImportReachRowCap — the import tier's display cap lives with the rest of the truncation vocabulary
 #include "nextverb.h"            // cut-fix E: nextFlag / nextAttrXml — the import tier's importers_next=
@@ -5869,7 +5870,10 @@ inline RubySelfReach::Tables buildRubySelfReach( const IngestResult& ing, const 
 // defines is a method no lookup finds — the call names a partial's local, a route helper, ActionView's own — and so is a
 // def in test code (filter.h isTestSymbol: a def inside an example group's block has no class around it, and is the
 // group's method). A call left with none is refused as external. A `.rb` file's top level is left to RubySelfReach, which leaves it alone: a block
-// there may run with another self (`describe`, `routes.draw`, `FactoryBot.define`).
+// there may run with another self (`routes.draw`, `FactoryBot.define`) — except an RSpec example group's block (parser
+// version 462, ruby_groupself.h): self there is the group's, "<group>N" for file N, which reaches what main reaches, a def
+// in test code — its own file's group defs and the true top-level ones (a spec/support helper) — and an instance method of a module
+// the groups mix in.
 struct RubyTopSelf
 {
     enum class Kind : std::uint8_t { None, Main, View };
@@ -5879,12 +5883,14 @@ struct RubyTopSelf
     {
         std::vector<Kind> byFile;        // per file: what self is outside any class
         HashSet<NodeId>   viewMethods;   // the defs a view answers besides main's: helper modules', helper_methods'
+        RubyGroupSelf     groups;        // where a `.rb` file's self is an example group's, and what the groups mix in
     };
     const IngestResult&   ing;
     const RubySelfReach&  reach;
     Tables&               tbl;
     std::vector<Kind>&    byFile      = tbl.byFile;
     HashSet<NodeId>&      viewMethods = tbl.viewMethods;
+    const RubyGroupSelf&  groups      = tbl.groups;
 
     // the self a Ruby call outside any class runs against in r's file, as a key no class shares; nullptr when not known
     const std::string* selfOf( const Reference& r ) const
@@ -5893,18 +5899,34 @@ struct RubyTopSelf
         const Kind kind = r.fileId < byFile.size() ? byFile[ r.fileId ] : Kind::None;
         const bool call = r.lang == Lang::Ruby && r.role == RefRole::Call && r.qualifier.empty() && r.fromSymbol != kNoNode
                        && ( r.recv == RecvKind::None || r.recv == RecvKind::ThisObj ) && callerSelfScope( ing, r ).empty();
-        return !call || kind == Kind::None ? nullptr : kind == Kind::Main ? &kMain : &kView;
+        if( !call )
+        {
+            return nullptr;
+        }
+        if( kind == Kind::None )
+        {
+            return groups.keyAt( r.fileId, r.startByte );
+        }
+        return kind == Kind::Main ? &kMain : &kView;
     }
-    static bool owns( const std::string& self ) noexcept { return self == "<main>" || self == "<view>"; }
+    // is a def of `owner` every object's — a top-level def, or one of a reopened Object, Kernel or BasicObject?
+    static bool everyObjects( std::string_view owner ) noexcept
+    {
+        return owner.empty() || std::ranges::find( kRubyInstanceRoots, owner ) != std::end( kRubyInstanceRoots );
+    }
+    static bool owns( const std::string& self ) noexcept { return self == "<main>" || self == "<view>" || RubyGroupSelf::isKey( self ) || RubyGroupSelf::isBlockKey( self ); }
     // FE-B: a class's self is RubySelfReach's proof; outside any class nothing is proven (a top-level script's call)
     bool proves( const std::string& self, NodeId c ) const
     {
         return !owns( self ) && reach.proves( ing, self, c );
     }
 
+    bool reaches( const std::string& self, NodeId c ) const;   // does a self outside any class (owns) reach candidate `c`?
+
     // The candidates of `ids` self reaches, into `out` (cleared first); true when any was left out. A class's self is
-    // RubySelfReach's to read; for "<main>" and "<view>", a candidate owned by no Ruby class or module the tree defines is
-    // reachable, as RubySelfReach reads it.
+    // RubySelfReach's to read; for "<main>", "<view>" and a group's, a candidate owned by no Ruby class or module the tree
+    // defines is reachable, as RubySelfReach reads it. A group also reaches test code and the modules the groups mix in, and
+    // never another language's definition or another file's group def (RubyGroupSelf::outOfReach).
     template<class In, class Out>
     bool reachableOf( const std::string& self, const In& ids, Out& out ) const
     {
@@ -5913,26 +5935,33 @@ struct RubyTopSelf
             return reach.reachableOf( ing, self, ids, out );
         }
         out.clear();
-        for( const NodeId c : ids )
-        {
-            const std::string& owner = ing.symbols[ c ].scope;
-            const bool root  = owner.empty() || std::ranges::find( kRubyInstanceRoots, owner ) != std::end( kRubyInstanceRoots );
-            const bool known = reach.qualifiedOwner.find( c ) != reach.qualifiedOwner.end() || reach.classNames.find( owner ) != reach.classNames.end();
-            const bool view  = self == "<view>" && viewMethods.find( c ) != viewMethods.end();
-            if( ( root || !known || view ) && !isTestSymbol( ing, c ) )
-            {
-                out.push_back( c );
-            }
-        }
+        std::copy_if( ids.begin(), ids.end(), std::back_inserter( out ), [ & ]( NodeId c ) { return reaches( self, c ); } );
         return out.size() < ids.size();
     }
 };
 
+// Does a self outside any class (owns) reach candidate `c`? In a block another object runs, whatever object that is: only
+// another file's group def is out.
+inline bool RubyTopSelf::reaches( const std::string& self, NodeId c ) const
+{
+    const Symbol& s = ing.symbols[ c ];
+    if( RubyGroupSelf::isBlockKey( self ) )
+    {
+        return !groups.foreignGroupDef( s, RubyGroupSelf::fileOf( self ) );
+    }
+    const bool known = reach.qualifiedOwner.find( c ) != reach.qualifiedOwner.end() || reach.classNames.find( s.scope ) != reach.classNames.end();
+    const bool open  = everyObjects( s.scope ) || !known;
+    if( RubyGroupSelf::isKey( self ) )
+    {
+        return ( open || groups.handedIn( c ) ) && !groups.outOfReach( s, RubyGroupSelf::fileOf( self ) );
+    }
+    return ( open || ( self == "<view>" && viewMethods.find( c ) != viewMethods.end() ) ) && !isTestSymbol( ing, c );
+}
+
 // Is `path` a helper file Rails' `helper :all` loads — a `*_helper.rb` under an app/helpers/ directory?
 inline bool rubyIsHelperFile( std::string_view path ) noexcept
 {
-    const std::size_t dir = path.rfind( "app/helpers/" );
-    return dir != std::string_view::npos && ( dir == 0 || path[ dir - 1 ] == '/' ) && path.ends_with( "_helper.rb" );
+    return hasDirSegment( path, "app/helpers/" ) && path.ends_with( "_helper.rb" );
 }
 
 // What self is outside any class in the file at `path`: Rake's main in a task file, the view in a Jbuilder template.
@@ -7270,6 +7299,38 @@ inline RubyClassObjects::Tables buildRubyClassObjects( const IngestResult& ing, 
     return tables;   // RESOLVE-WORKERS: the tables are the answer; the shell is the caller's.
 }
 
+// The Ruby constant index as an example group's self reads it (ruby_groupself.h RubyGroupSelf::noteAncestors).
+struct RubyConstantAncestry
+{
+    const RubyBaseScope&                                       bases;
+    const HashMap<std::string, std::vector<RubyAncestorEdge>>& sides;   // RubyClassObjects::fqnSides
+
+    static constexpr auto& kRoots = kRubyImplicitRoots;   // the classes and modules every class object descends from
+
+    // the constant a class or module symbol opens; nullptr when the index has none
+    const std::string* of( const Symbol& s ) const noexcept { return bases.fqnOfSymbol( s ); }
+
+    // the ancestors `from` writes, by constant; none when the tree opens no such constant
+    std::span<const RubyAncestorEdge> edgesOf( const std::string& from ) const
+    {
+        const auto at = sides.find( from );
+        return at != sides.end() ? std::span<const RubyAncestorEdge>( at->second ) : std::span<const RubyAncestorEdge>();
+    }
+
+    // Does what mixes the edge's writer in answer the ancestor's instance methods too: one it includes, or one a concern gives
+    // its includer's class object? What a module extends itself with stays its own, and only a
+    // root has a superclass, itself a root (Class < Module < Object).
+    static bool handsOn( const RubyAncestorEdge& e ) noexcept { return e.how != RubyAncestry::Superclass && e.how != RubyAncestry::Extend; }
+};
+
+// RubyTopSelf's example groups over one graph. RESOLVE-WORKERS: built once, on the caller's thread — reach.ancestorsOf is the
+// builder's own RubySelfReach.
+inline RubyGroupSelf buildRubyExampleGroups( const IngestResult& ing, const RubySelfReach& reach, const RubyBaseScope& bases, const RubyClassObjects& classes )
+{
+    return buildRubyGroupSelf( ing, [ & ]( const std::string& name ) -> const std::vector<std::string>& { return reach.ancestorsOf( name ); },
+                               &RubyTopSelf::everyObjects, RubyConstantAncestry { .bases = bases, .sides = classes.fqnSides } );
+}
+
 // The gate's evidence, built once per graph. Deterministic: class ids follow symbol-id order, and each file's list is
 // sorted and deduplicated before any lookup. Files with no symbol in a gated language get no list (their calls are
 // never gated), which keeps a mostly-C++ corpus from paying for a Python corner of it.
@@ -7338,8 +7399,10 @@ inline void collectFileClassEvidence( const IngestResult& ing, const std::vector
     }
     for( const Binding& b : ing.bindings )
     {
-        // FE-B's receiver evidence is read by ReceiverEvidence alone; a main mixin by --lego alone; a re-export by the --for hop rows alone
-        if( !isReceiverEvidenceKind( b.kind ) && b.kind != LocalBindKind::RubyMainMixin && b.kind != LocalBindKind::ReExport )
+        // FE-B's receiver evidence is read by ReceiverEvidence alone; a main mixin by --lego alone; a re-export by the --for hop rows
+        // alone; an example group's span and mixins, and a def's block hand-ons, by RubyTopSelf alone
+        if( !isReceiverEvidenceKind( b.kind ) && b.kind != LocalBindKind::RubyMainMixin && b.kind != LocalBindKind::ReExport
+            && b.kind != LocalBindKind::RubyGroupSelf && b.kind != LocalBindKind::RubyGroupMixin && b.kind != LocalBindKind::RubyBlockTaker )
         {
             noteBindingClasses( gate, fileGated, b );
         }
@@ -12295,6 +12358,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     RubyClassObjects::Tables       rubyClassTables = buildRubyClassObjects( ing, rubyTypes, rubyBases );   // a receiver that is a class
     const RubyClassObjects         rubyClasses{ .typed = rubyTypes, .ing = ing, .bases = rubyBases, .tbl = rubyClassTables };
     RubyTopSelf::Tables            rubyTopTables = buildRubyTopSelf( ing, rubyReach );   // a task file's or a template's self outside any class
+    rubyTopTables.groups = buildRubyExampleGroups( ing, rubyReach, rubyBases, rubyClasses );
     const RubyTopSelf              rubyTop{ .ing = ing, .reach = rubyReach, .tbl = rubyTopTables };
     const std::vector<std::string> specializationsWithBases = sortedSpecializationNames( chaUp );   // resolve.h: what a C++ specialization inherits
     ClassIdentity      classIds = buildClassIdentity( ing, chaUp );   // Rule 2's class identity: nesting, owners, real inheritance (resolve.h)

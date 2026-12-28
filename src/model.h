@@ -2041,14 +2041,47 @@ enum class LocalBindKind : std::uint8_t
     // (startByte = Symbol::sigStartByte, the ReturnType join), no var (no name is bound). Read by graph.h pythonCollapsedOverloadStubs ONLY,
     // which drops a stub from the call candidates when its file and scope also hold the implementation. APPENDED (cache u8).
     PyOverloadStub,
+    // Parser version 462 (test/rubygroupselfcheck.sh): an RSpec example group's block — the OUTERMOST group of a nest, or an
+    // `RSpec.configure` block, whose hooks run on examples — where a receiver-less call's self is the group's.
+    // spanStart/spanEnd = the block's bytes; var and typeName EMPTY. importedName kRubyGroupSharedMark marks a group whose defs
+    // every group reaches (a shared group, which `include_context` / `it_behaves_like` brings in, and a configure block, whose
+    // defs are main's); kRubyGroupHoleMark instead marks a block INSIDE a group that hands self to another object
+    // (`instance_eval`, `Class.new`): a call there is not the group's. kRubyBlockToMethod / kRubyBlockToNew mark a block that
+    // is such a hole only when what it is handed to runs it on another object — the method (`formula`, a class's own as
+    // `Steps.build`) or the class whose `new` it is, named in typeName — which the whole tree decides (LocalBindKind::RubyBlockTaker, ruby_groupself.h).
+    // Written by ingest_ruby.h captureRubyExampleGroups; read by graph.h RubyTopSelf ONLY. APPENDED (cache u8).
+    RubyGroupSelf,
+    // Parser version 462: a module every example group mixes in — `config.include M` in an `RSpec.configure` block, or
+    // `include M` written as a statement of a group's body; `extend` and `prepend` too. typeName = the constant as written, at its own start byte;
+    // var EMPTY and the record file-scope. importedName kRubyGroupHelperMark / kRubyGroupDescribedMark instead marks the
+    // constant an outermost group describes, which rspec-rails mixes in for a helper spec: one that says `type: :helper`
+    // (always kept) or any other (kept only in a file under spec/helpers/, ruby_groupself.h). Read by graph.h RubyTopSelf
+    // ONLY. APPENDED (cache u8).
+    RubyGroupMixin,
+    // Parser version 462: a Ruby def that takes its block as a value (`&block`, or the anonymous `&`) and hands it on, one
+    // record per place it goes: startByte = the def's own (the Symbol::sigStartByte join), importedName kRubyGroupHoleMark
+    // when it runs on another object there (`instance_eval( &block )`, `Class.new( &block )`; any `initialize`, whose object
+    // is the new one), else kRubyBlockToMethod / kRubyBlockToNew with the method or class in typeName. var EMPTY. Read by
+    // ruby_groupself.h ONLY. APPENDED (cache u8).
+    RubyBlockTaker,
 };
+// LocalBindKind::RubyGroupSelf's importedName on a block inside a group whose self is another object's, and on a group whose
+// defs every group reaches
+inline constexpr std::string_view kRubyGroupHoleMark   = "hole";
+inline constexpr std::string_view kRubyGroupSharedMark = "shared";
+// … and, there and on a RubyBlockTaker, on a block handed to the method or to the constructor of the class typeName names
+inline constexpr std::string_view kRubyBlockToMethod = "to";
+inline constexpr std::string_view kRubyBlockToNew    = "new";
+// LocalBindKind::RubyGroupMixin's importedName on the constant a group describes: with `type: :helper`, and without it
+inline constexpr std::string_view kRubyGroupHelperMark    = "helper";
+inline constexpr std::string_view kRubyGroupDescribedMark = "described";
 // fix round 4: the TypeAlias rows that bind a spelling with no alias target (model.h LocalBindKind::TypeAlias, typeName)
 inline constexpr std::string_view kTypeBindForward  = "forward";
 inline constexpr std::string_view kTypeBindShadow   = "shadow";
 inline constexpr std::string_view kTypeBindUnparsed = "unparsed";
 inline constexpr std::string_view kTypeBindUnrecorded = "unrecorded";
 // The number of LocalBindKind enumerators — the bound readBind validates a cached kind byte against (see kSymKindCount).
-inline constexpr std::size_t kLocalBindKindCount = static_cast<std::size_t>( LocalBindKind::PyOverloadStub ) + 1;
+inline constexpr std::size_t kLocalBindKindCount = static_cast<std::size_t>( LocalBindKind::RubyBlockTaker ) + 1;
 // FE-B: the kinds only graph.h ReceiverEvidence (and, for the two call-result kinds, its resolve loop) reads (see RecvType above).
 // L6's ImplBlock is in the set for the same reason: its var is the TRAIT / interface being implemented, never a name bound in the
 // enclosing function, so the generic binding readers (localNameSet, the fn-pointer tables, nonlocalstate) must skip it (its two
