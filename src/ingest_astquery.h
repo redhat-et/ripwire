@@ -585,8 +585,8 @@ static NodeKindHint nearestNodeKindHint( std::string_view query )
     for( const std::string& cand : candidates )
     {
         if( kindGrammar.contains( cand ) ) { continue; }
-        const auto rank = rw::nearestNameRank( kindGrammar, cand, kMaxEditDistance, []( const auto& kv ) { return kv.first; } );
-        if( rw::nameScoreBefore( rank.score, rank.name, best.score, best.name ) ) { best = rank; }
+        auto top = rw::topNameRanks( kindGrammar, cand, kMaxEditDistance, 1, []( const auto& kv ) { return kv.first; } );
+        if( !top.empty() && top.front().key() < best.key() ) { best = std::move( top.front() ); }
     }
     if( !best.name.empty() )
     {

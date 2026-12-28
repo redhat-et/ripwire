@@ -13,6 +13,7 @@
 #include <functional>
 #include <limits>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -127,12 +128,13 @@ bool checkLateTies()
     return rw::nearestIndexedFile( ing, "z/max.h" ) == "a/mat.h";
 }
 
+bool suggests( std::string_view typed, std::string_view name, int limit )
+{
+    return !rw::nearestNameByEditDistance( std::array{ name }, typed, limit, std::identity{} ).empty();
+}
+
 bool checkNameLimits()
 {
-    const auto suggests = []( std::string_view typed, std::string_view name, int limit )
-    {
-        return !rw::nearestNameByEditDistance( std::array{ name }, typed, limit, std::identity{} ).empty();
-    };
     // At zero the miss sentinel is 1, not a one-edit match. Zero-cost convention changes still qualify.
     return !suggests( "parse", "parse", -1 ) && !suggests( "parse", "parses", 0 ) && !suggests( "parse", "_parses", 0 )
         && suggests( "parse", "parses", 1 ) && suggests( "parse", "_Parse", 0 ) && !suggests( "abc", "___abd", 3 )
@@ -153,8 +155,7 @@ bool checkConnectors()
     } };
     for( const auto& [ a, b ] : inverses )
     {
-        if( !rw::nearestNameByEditDistance( std::array{ a }, b, 3, std::identity{} ).empty() ||
-            !rw::nearestNameByEditDistance( std::array{ b }, a, 3, std::identity{} ).empty() ) { return false; }
+        if( suggests( b, a, 3 ) || suggests( a, b, 3 ) ) { return false; }
     }
     constexpr std::array<std::string_view, 3> names = { "vec2_normalize", "atan2_fast", "str_2_int" };
     return rw::nearestNameByEditDistance( names, "normalize_vec2", 3, std::identity{} ) == "vec2_normalize"
@@ -172,11 +173,7 @@ bool checkTierOrder()
         for( std::size_t k = 1; k <= want.size(); ++k )
         {
             const auto top = rw::topNameRanks( names, typed, 3, k, std::identity{} );
-            if( top.size() != k ) { return false; }
-            for( std::size_t i = 0; i < k; ++i )
-            {
-                if( top[i].name != want[i] ) { return false; }
-            }
+            if( !std::ranges::equal( top, std::span( want ).first( k ), {}, &rw::NameRank::name ) ) { return false; }
         }
         std::ranges::reverse( names );
     }
