@@ -434,7 +434,7 @@ requested function's complete, unmodified body — the ranked-neighborhood addit
 ~22.6 KB regardless of which function you ask for, confirmed on two (a fixed floor, not per-function
 variance); `--callers` on `langOfPath` named its 2 real callers on 2026-08-08, the same ones a `grep` hit-list
 buried under 5 files of comment-only mentions (on 2026-12-28 it has 40 callers and `grep -rn langOfPath src/`
-hits 30 files; that answer was not re-graded); `--impact`+`--uses` on `coversOrEquals` names the same
+hits 30 files; that answer was not re-graded, and the row needs a whole re-measure, naive side included); `--impact`+`--uses` on `coversOrEquals` names the same
 2 direct call sites `--uses` alone would, plus (disclosed) a transitive reach `--uses` doesn't cover
 at all; `--from-trace` resolves all 7 frames of a real call chain by name to the same definitions a
 per-frame grep would eventually find, mixed with call sites and comments; `--situ` on a 2-file diff
