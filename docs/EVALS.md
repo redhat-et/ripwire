@@ -515,9 +515,13 @@ reported, not yet reproducible from this checkout.
 The split is **repo-disjoint and salted** (a per-repository hash decides the side), so a repository
 never appears in both halves: **train 317 instances across 87 repositories; held-out 243 across 78.**
 
-**This split is no longer held out.** It is the `ripwire-a7-v2` split of `bench/learned/TRAINING.md`.
-Both of its halves were tuned on from 2026-12-11, and from 0.7.3 LocBench is reported for comparison
-only (TRAINING.md, "The question sets"; CHANGELOG 0.7.3). The results below were published on
+**These instances are no longer held out.** The 243-instance, 78-repository half came from the
+pre-rename salt; the current salt `ripwire-a7-v2` gives train 254 / 77 repositories and held-out
+306 / 88, so a recount with the current salt does not reproduce the 243 figures
+(`bench/locbench/README.md` gives the recount with `frozen_partition()`; the 2026-07-31 run was not
+repeated on the 306 half). Both halves of the current split were tuned on from 2026-12-11, and they
+cover the same 560 instances, so every one of the 243 has been tuned on since. From 0.7.3 LocBench is
+reported for comparison only (`bench/learned/TRAINING.md`, "The question sets"; CHANGELOG 0.7.3). The results below were published on
 2026-07-31 for the routed `--for` of that date, when the 243-instance half was held out. They are not
 a held-out measurement of the current ranker.
 
