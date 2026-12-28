@@ -26,6 +26,7 @@
 #include "commentcoherence.h" // rw::isCommentStopword — the general-English stoplist, reused rather than duplicated
 #include "infra/strkern.h"   // isAscii* — the C-locale byte classes
 #include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart — the one identifier-byte pair
+#include "querytemplate.h"    // querytemplate::detail::wordCount — the one whitespace-word count
 #include "selectorrecover.h"  // receiverSpelling — the ONE `(*T).m` -> `T.m` reading the symbol verbs bind
 
 namespace rw::taskroute
@@ -258,13 +259,20 @@ inline bool cueAffirmed( std::string_view lower, CueMatch how, std::string_view 
     return at != std::string_view::npos;
 }
 
+// Which occurrences of a cue count: any (the --for body slot's reading, unchanged from before the negation rule) or only one outside
+// a negation (every --help-task card).
+enum class CueRead : std::uint8_t { Any, Affirmed };
+
 inline int cueScore( std::string_view lower, CueMatch how,
-                     std::initializer_list<std::pair<std::string_view, int>> cues ) noexcept
+                     std::initializer_list<std::pair<std::string_view, int>> cues, CueRead read = CueRead::Affirmed ) noexcept
 {
     int score = 0;
     for( const auto& [ cue, weight ] : cues )
     {
-        if( cueAffirmed( lower, how, cue ) )
+        const bool hit = read == CueRead::Affirmed           ? cueAffirmed( lower, how, cue )
+                       : how == CueMatch::WordBounded ? boundedFind( lower, cue ) != std::string_view::npos
+                                                      : has( lower, cue );
+        if( hit )
         {
             score += weight;
         }
@@ -1843,7 +1851,11 @@ inline constexpr std::string_view kExplanatoryCues[] = {
 // byte-identical to main by taskroutecheck HT-FOR). Any word-bounded occurrence is a cue.
 inline bool hasExplanatoryCue( std::string_view lower ) noexcept
 {
-    return std::ranges::any_of( kExplanatoryCues, [&]( const std::string_view cue ) { return boundedFind( lower, cue ) != std::string_view::npos; } );
+    // the house cue scorer (cueScore), word-bounded, over the six cues — any hit is a cue, negated or not (CueRead::Any)
+    static_assert( std::size( kExplanatoryCues ) == 6, "hasExplanatoryCue lists every explanatory cue" );
+    return cueScore( lower, CueMatch::WordBounded,
+                     { { kExplanatoryCues[0], 1 }, { kExplanatoryCues[1], 1 }, { kExplanatoryCues[2], 1 },
+                       { kExplanatoryCues[3], 1 }, { kExplanatoryCues[4], 1 }, { kExplanatoryCues[5], 1 } }, CueRead::Any ) > 0;
 }
 
 // `since Monday`, `since 2026-09-01` — structural, because a date has no paraphrase (the same reasoning
@@ -2175,15 +2187,27 @@ inline std::vector<SymbolSpan> symbolSpans( const RouteContext& ctx )
     return out;
 }
 
-inline std::size_t taskWordCount( std::string_view task ) noexcept
+// Does one span of the symbol carry `card`'s question: a kShapeRows row of that card around it, the cue phrase not negated?
+inline bool spanAsks( const RouteContext& ctx, const SymbolSpan& span, ShapeCard card, bool terseOk )
 {
-    std::size_t n = 0;
-    for( std::size_t i = task.find_first_not_of( " \t\n\r" ); i != std::string_view::npos; i = task.find_first_not_of( " \t\n\r", i ) )
+    const ClauseWords before = clauseWordsBefore( ctx.lower, span.begin );
+    const ClauseWords after  = clauseWordsAfter( ctx.lower, span.end );
+    return std::ranges::any_of( kShapeRows, [&]( const ShapeRow& row )
     {
-        ++n;
-        i = task.find_first_of( " \t\n\r", i );
-    }
-    return n;
+        if( row.card != card || ( row.shape.terse && !terseOk ) )
+        {
+            return false;
+        }
+        const std::size_t nb = sequenceMatch( before, row.shape.before );
+        const std::size_t na = sequenceMatch( after, row.shape.after );
+        if( nb == std::string_view::npos || na == std::string_view::npos || ( row.shape.endsClause && after.n != na ) )
+        {
+            return false;
+        }
+        // the phrase starts at its farthest BEFORE word, or at the symbol: a negation in front of it refuses the whole ask
+        const std::size_t phraseAt = nb > 0 ? std::size_t( before.w[nb - 1].data() - ctx.lower.data() ) : span.begin;
+        return cueNegationAt( ctx.lower, phraseAt ) == CueNegation::None;
+    } );
 }
 
 // Does the task ask `card`'s question of its one symbol in a request shape (see kShapeRows)?
@@ -2194,36 +2218,12 @@ inline bool requestShaped( const RouteContext& ctx, ShapeCard card )
         return false;
     }
     const bool        longTask = ctx.task.size() > kLongTaskBytes || ctx.task.find( "\n\n" ) != std::string_view::npos;
-    const std::size_t words    = taskWordCount( ctx.task );
-    for( const SymbolSpan& span : symbolSpans( ctx ) )
+    const std::size_t words    = querytemplate::detail::wordCount( ctx.task );
+    return std::ranges::any_of( symbolSpans( ctx ), [&]( const SymbolSpan& span )
     {
-        if( ( longTask && !span.backticked ) || onHeadingLine( ctx.task, span.begin ) )
-        {
-            continue;
-        }
-        const ClauseWords before = clauseWordsBefore( ctx.lower, span.begin );
-        const ClauseWords after  = clauseWordsAfter( ctx.lower, span.end );
-        for( const ShapeRow& row : kShapeRows )
-        {
-            if( row.card != card || ( row.shape.terse && !span.pronoun && !span.backticked && words > kTerseWords ) )
-            {
-                continue;
-            }
-            const std::size_t nb = sequenceMatch( before, row.shape.before );
-            const std::size_t na = sequenceMatch( after, row.shape.after );
-            if( nb == std::string_view::npos || na == std::string_view::npos || ( row.shape.endsClause && after.n != na ) )
-            {
-                continue;
-            }
-            // the phrase starts at its farthest BEFORE word, or at the symbol: a negation in front of it refuses the whole ask
-            const std::size_t phraseAt = nb > 0 ? std::size_t( before.w[nb - 1].data() - ctx.lower.data() ) : span.begin;
-            if( cueNegationAt( ctx.lower, phraseAt ) == CueNegation::None )
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+        const bool usable = ( !longTask || span.backticked ) && !onHeadingLine( ctx.task, span.begin );
+        return usable && spanAsks( ctx, span, card, span.pronoun || span.backticked || words <= kTerseWords );
+    } );
 }
 
 // `who calls SYM` / `callers of SYM` / `what calls SYM` — one exact indexed symbol plus callers wording routes to
