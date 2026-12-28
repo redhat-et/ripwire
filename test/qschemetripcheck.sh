@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-28, #1164 CodeRabbit round (train/swift-1153): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 469 -> 470 (placeholder) with their history comments: Swift closure-local and recovery-nested type scopes and
+#   adopted-span inherit references move. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 51b43dde28…5cf860e5f6.
 # 2026-12-28, #1164 review fix round (train/swift-1153): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 468 -> 469 (placeholder above main's 464 (#1145) and the open branches' 464/465) with their history comments, so no
 #   cache an earlier 468 binary of this train wrote is served. kCacheVersion 66 and kQSnapCacheScheme unchanged. Hash 15d50d4aeb…fb8f7ca777.

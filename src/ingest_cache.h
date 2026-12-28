@@ -434,7 +434,11 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 469;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 470;          // bump on any grammar/.scm/extraction change
+                                                      // 470 = 2026-12-28, #1126 train, #1164 CodeRabbit round (PLACEHOLDER above main's 464 (#1145) and the open branches'
+                                                      //   464/465; the landing renumbers): no record format moves. A Swift type local to a closure records scope
+                                                      //   "{closure}"; an unindented nested type keeps its errored owner unless a `}` line closed that owner above it;
+                                                      //   a bodyless type that took an enclosing declaration's span mints no inherit reference from its clauses.
                                                       // 469 = 2026-12-28, #1126 train, #1164 review fix round (PLACEHOLDER above main's 464 (#1145) and the open branches'
                                                       //   464/465; the landing renumbers; one blob family since 56, so no rich tag is derived): no record format
                                                       //   moves. The bump only keeps a cache written by an earlier 468 binary of this train (whose Swift records
