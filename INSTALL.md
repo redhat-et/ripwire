@@ -168,8 +168,15 @@ serves all 33 tools.
 
 #### Zed
 
-Run `ripwire wrap zed`. In **zed: open settings file** (normally `~/.config/zed/settings.json` on macOS),
-merge the printed `ripwire` entry into [`context_servers`](https://zed.dev/docs/ai/mcp).
+Run `ripwire wrap zed`. Zed's agent can use its terminal to run `ripwire . --for="<your task>"`
+without registering a server.
+Paste the rules block into the project's `AGENTS.md` unless a [higher-priority instruction file](https://zed.dev/docs/ai/instructions)
+exists. Zed reads only the first match, so use the first existing file in this order instead:
+`.rules`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `AGENT.md`.
+
+For an optional MCP server with a warm index across calls, open **zed: open settings file**
+(normally `~/.config/zed/settings.json` on macOS/Linux) and merge the printed `ripwire` entry
+into [`context_servers`](https://zed.dev/docs/ai/mcp).
 Keep any other servers. If Zed cannot find `ripwire`, use the executable's absolute path as `command`.
 
 ```json
@@ -180,9 +187,6 @@ Keep any other servers. If Zed cannot find `ripwire`, use the executable's absol
 }
 ```
 
-Paste the rules block into the project's `AGENTS.md` unless a [higher-priority instruction file](https://zed.dev/docs/ai/instructions)
-exists. Zed reads only the first match, so use the first existing file in this order instead:
-`.rules`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `AGENT.md`.
 In a new Zed Agent thread, ask it to use Ripwire's `for` tool on a task and check the tool result.
 
 On 2026-12-28, Zed 1.33.0 on macOS arm64 passed all 33 tools from ripwire 0.7.3-dev.7

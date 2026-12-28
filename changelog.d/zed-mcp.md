@@ -1,5 +1,6 @@
-### Added — Zed MCP recipe
+### Added — Zed recipe
 
-`ripwire wrap zed` prints a `context_servers` entry for Zed and a project
-`AGENTS.md` block. Use `--mcp-tools=core` to expose a smaller set of tools.
+`ripwire wrap zed` recommends the CLI and prints a project `AGENTS.md` block.
+For optional MCP integration it also prints a Zed `context_servers` entry.
+Use `--mcp-tools=core` to expose a smaller set of tools.
 (thanks @RedShiftedLabs, #1133)

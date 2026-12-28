@@ -155,19 +155,33 @@ echo "=== 2c. every MCP-capable NON-claude agent still lists the FULL server's v
 # agents registers the unflagged server, so its recipe must name every verb the FULL tools/list serves and say
 # "(N total)" with that N. aider has no MCP surface and is excluded.
 FULL_COUNT="$( wc -l <"$TMP/full_verbs" | tr -d ' ' )"
-# Zed reads context_servers. Check the entire object, including the filtered argv.
-"$BIN" wrap zed --force | grep -qF '.rules, .cursorrules, .windsurfrules, .clinerules, .github/copilot-instructions.md, AGENT.md' \
-    || no "Zed recipe omits files that take precedence over AGENTS.md"
+# Pin each command/args destination independently of the agent table.
+check_json_path() {
+    "$BIN" wrap "$1" --force >"$TMP/recipe" && grep -Fxq "# ripwire -> add to $2" "$TMP/recipe" \
+        || no "wrong JSON configuration path for $1"
+}
+check_json_path cursor '.cursor/mcp.json  (project)  or  ~/.cursor/mcp.json  (global)'
+check_json_path windsurf '~/.codeium/windsurf/mcp_config.json'
+check_json_path gemini '~/.gemini/settings.json'
+check_json_path zed '~/.config/zed/settings.json (macOS/Linux)'
+
+# Zed recommends the CLI and keeps context_servers as an alternative.
 for spec in full core; do
     "$BIN" wrap zed --force "--mcp-tools=$spec" >"$TMP/zed" 2>&1 || no "wrap zed failed ($spec)"
     if python3 - "$TMP/zed" "$spec" <<'PYZ'
 import json, os, sys
 recipe = open(sys.argv[1]).read()
+note = ".rules, .cursorrules, .windsurfrules, .clinerules, .github/copilot-instructions.md, AGENT.md"
+if recipe.count(note) != 1:
+    sys.exit("expected the Zed instruction precedence note exactly once")
+if not (recipe.startswith("# ripwire -> Zed (CLI-first)") and
+        recipe.index(' . --for="<your task>"') < recipe.index("# ALTERNATIVE") < recipe.index('"context_servers"')):
+    sys.exit("expected Zed CLI before optional MCP")
 config, _ = json.JSONDecoder().raw_decode(recipe[recipe.index("{"):])
 server = config["context_servers"]["ripwire"]
 args = ["--mcp"] + ([] if sys.argv[2] == "full" else ["--mcp-tools=core"])
 command = server["command"]
-if ("~/.config/zed/settings.json" not in recipe or not (command == "ripwire" or os.path.isabs(command)) or
+if (not (command == "ripwire" or os.path.isabs(command)) or
         config != {"context_servers": {"ripwire": {"command": command, "args": args}}}):
     sys.exit("wrong Zed settings path, key or argv")
 PYZ
@@ -478,12 +492,12 @@ for _agent in claude codex cursor windsurf gemini zed opencode openclaw hermes a
         ok "wrap $_agent never pairs --for with --max-tokens"
     fi
 done
-# K29 (2026-10-08): the one-shot --for recipes name NO budget: all five CLI-first agents (claude, opencode, codex,
-# openclaw, hermes) print the same line, plus aider's repo-map line. A budget handed to an agent is a ceiling it
+# K29 (2026-10-08): the one-shot --for recipes name NO budget: all CLI-first agents print
+# the same line, plus aider's repo-map line. A budget handed to an agent is a ceiling it
 # pastes for every task: in round-2 mechanical (provisional) scoring --token-budget=2000 answered fewer of the
 # measured questions than the default, and the owner rule is lean AND answered. The default budget shapes the
 # answer; the recipe must not narrow it.
-for _agent in claude opencode codex openclaw hermes aider; do
+for _agent in claude opencode codex openclaw hermes zed aider; do
     _out="$( "$BIN" wrap "$_agent" 2>/dev/null )"
     if ! echo "$_out" | grep -q -- ' --for="<your task>"'; then
         no "wrap $_agent lost its one-shot --for=\"<your task>\" recipe line"

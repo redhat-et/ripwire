@@ -173,7 +173,7 @@ inline constexpr AgentTarget kAgentTargets[] = {
     { "gemini",   "Gemini CLI",   "GEMINI.md",                   "",
       "~/.gemini",           "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false, "~/.gemini/settings.json" },
     { "zed",      "Zed",          "AGENTS.md",                   "If any of these exist, paste into the first one instead: .rules, .cursorrules, .windsurfrules, .clinerules, .github/copilot-instructions.md, AGENT.md",
-      "~/.config/zed",       "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false, "~/.config/zed/settings.json", "context_servers" },
+      "~/.config/zed",       "",                                 "",            false, WrapPrimary::Cli,     McpForm::Json,       "",                                    "",                    "", "", false, "~/.config/zed/settings.json (macOS/Linux)", "context_servers" },
     { "opencode", "opencode",     "AGENTS.md",                   "also read globally from ~/.config/opencode/AGENTS.md",
       "~/.config/opencode",  "",                                 "",            false, WrapPrimary::Cli,     McpForm::JsonMcpKey, "",                                    "",                    "", "", false },
     // openclaw, corrected 2026-09-08 after review. THE CONTEXT FILE WAS WRONG and it mattered: the first
@@ -537,10 +537,6 @@ inline void wrapPrintBlurb( std::FILE* out, const std::string_view agent )
 
     rw::emitTo( out, "#\n# context wiring — a binary on PATH is invisible to an agent until its rules file says when\n"
                        "# to reach for it. Paste the block below into {}:\n", std::string_view( targetFile.data(), targetFile.size() ) );
-    if( blurbRow->primary == WrapPrimary::Mcp && !blurbRow->contextNote.empty() )
-    {
-        rw::emitTo( out, "# {}\n", blurbRow->contextNote );
-    }
     const std::string_view agentsMdImport = wrapAgentsMdImport( out, targetFile );
     rw::emitTo( out, "# --- paste into {} ---\n{}", std::string_view( targetFile.data(), targetFile.size() ), agentsMdImport );
     const bool routesSubagents = !blurbRow->subagentBrief.empty();
@@ -652,7 +648,6 @@ inline std::string wrapJsonToolsArg( std::string_view toolsArg )
 
 inline void wrapMcpJson( std::string_view configPath, const std::string& token, std::string_view toolsArg, std::string_view serversKey = "mcpServers" )
 {
-    wrapPrintPathNote( token );
     const std::string escapedToken = rw::jsonesc::escapeMcp( token );
     rw::emitTo( stdout,
         "# ripwire -> add to {}\n"
@@ -683,7 +678,7 @@ inline void wrapMcpJsonOpencode( const std::string& token, std::string_view tool
 }
 
 // --mcp-tools pass-through. Written into the server command only where its argument shape is known to be one more
-// plain argument: the JSON args arrays (cursor/windsurf/gemini), opencode's command array, and `claude mcp add`'s
+// plain argument: the JSON args arrays (cursor/windsurf/gemini/zed), opencode's command array, and `claude mcp add`'s
 // trailing argv. codex (a TOML stanza whose enabled_tools list is its own client-side restriction), openclaw and
 // hermes (their `mcp add` spell each argument with a flag of their own) get a NOTE instead of a guessed command.
 inline bool wrapWritesToolsArg( const AgentTarget& row ) noexcept
@@ -1026,6 +1021,8 @@ inline void wrapEmitCliFirst( const AgentTarget& row, const std::string& token,
             wrapMcpJsonOpencode( token, listing.toolsArg );
             break;
         case McpForm::Json:
+            wrapMcpJson( row.jsonConfigPath, token, listing.toolsArg, row.jsonServersKey );
+            break;
         case McpForm::None:
             break;
     }
@@ -1060,6 +1057,7 @@ inline void wrapEmitAgent( const std::string_view agent, const WrapListing& aske
     }
     else if( cliRow != nullptr && cliRow->mcpForm == McpForm::Json )
     {
+        wrapPrintPathNote( token );
         wrapMcpJson( cliRow->jsonConfigPath, token, listing.toolsArg, cliRow->jsonServersKey );
         for( const std::string& line : listing.verbLines )
         {
@@ -1206,7 +1204,9 @@ inline int runWrap( int argc, char** argv, const std::string_view executablePath
 
     rw::emitTo( stderr, "ripwire wrap: unknown agent '{}'\n", std::string_view( agent.data(), agent.size() ) );
     wrapList( stderr );
-    wrapMcpJson( "your client's MCP config (generic stanza)", wrapCommandToken( executablePath ), toolsArg );   // don't leave them stuck
+    const std::string token = wrapCommandToken( executablePath );
+    wrapPrintPathNote( token );
+    wrapMcpJson( "your client's MCP config (generic stanza)", token, toolsArg );   // don't leave them stuck
     return 2;
 }
 
