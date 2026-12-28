@@ -958,8 +958,10 @@ jobs:
       # LeakSanitizer is off in this step on BOTH legs (the gate sets detect_leaks=0 for its own processes; its subject is
       # lifetime, not leaks, and the Linux leg has not yet shown a clean exit-time leak set for it).
       # A failure leaves the gate's sanitizer reports in /tmp/asanlog-mcpreload.* for the upload step below.
+      # The session cap is 2400 s here (the script's default is 1500 s): on 2026-12-27/28 the ubuntu leg was stopped by
+      # the 1500 s cap three times after cycle 19 of 20 with 0 failed checks (about 79 s a cycle on a slow runner).
       - name: Sanitizer-only class — MCP index reloads under ASan (test/mcpreloadasancheck.sh)
-        run: RIPWIRE_BIN=asan/ripwire bash test/mcpreloadasancheck.sh
+        run: RIPWIRE_GATE_SESSION_CAP_SEC=2400 RIPWIRE_BIN=asan/ripwire bash test/mcpreloadasancheck.sh
 
       - name: det-gate — 2-run byte-identical diff (ASan binary)
         run: |
