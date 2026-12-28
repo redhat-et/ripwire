@@ -1040,8 +1040,12 @@ depthPatched=0
 grep -q 'RIPWIRE_VENDOR_PATCH(tree_sitter/002-query-start-depth-u32)' "$qc" && depthPatched=1
 fieldLine="$( grep -E '^\s*uint(16|32)_t start_depth;' "$qc" )"
 constLine="$( grep -E 'constexpr std::uint32_t kQueryEngineMaxStartDepth' "$ROOT/src/ingest.h" )"
-case "$fieldLine:$constLine" in
-    *uint16_t*:*65535u*|*uint32_t*:*UINT32_MAX*)
+# Exact tokens, not substrings: the field's type alone, and the constant's whole initializer (`UINT32_MAX - 1`, `165535u`
+# and a second match line all leave a value that is neither pair).
+fieldType="$( printf '%s\n' "$fieldLine" | sed -nE 's/^[[:space:]]*(uint(16|32)_t)[[:space:]]+start_depth;.*$/\1/p' )"
+constValue="$( printf '%s\n' "$constLine" | sed -nE 's/^[[:space:]]*constexpr std::uint32_t kQueryEngineMaxStartDepth[[:space:]]*=[[:space:]]*([^;]*[^;[:space:]])[[:space:]]*;.*$/\1/p' )"
+case "$fieldType:$constValue" in
+    uint16_t:65535u|uint32_t:UINT32_MAX)
         ok "N: QueryState.start_depth's width and src/ingest.h kQueryEngineMaxStartDepth agree ($( echo "$fieldLine" | tr -s ' ' ) / patched=$depthPatched)" ;;
     *)
         no "N: QueryState.start_depth ('$fieldLine') and kQueryEngineMaxStartDepth ('$constLine') disagree — re-audit the depth disclosure" ;;
