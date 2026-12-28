@@ -210,20 +210,21 @@ namespace mcpedit
     inline std::vector<std::string> nearestNames( const IngestResult& ing, const std::string& name, std::size_t k )
     {
         if( k == 0 ) { return {}; }
-        constexpr int                    kMaxEditDistance = 3;   // the read verbs' bandwidth (didyoumean.h::didYouMean)
+        constexpr int     kMaxEditDistance = 3;   // the read verbs' bandwidth (didyoumean.h::didYouMean)
         const dym_detail::PreparedTarget target( name );
         std::vector<dym_detail::Candidate> top;
         top.reserve( std::min( k, ing.symbols.size() ) + 1 );
         for( const Symbol& s : ing.symbols )
         {
-            if( s.name.empty() || s.kind == SymKind::Section ) { continue; }   // X9(e): never suggest a markdown heading
-            const int limit = top.size() == k ? top.back().dist : kMaxEditDistance;
-            const int dist  = target.distance( s.name, limit );
-            if( dist > limit ) { continue; }
+            if( s.name.empty() || s.kind == SymKind::Section )
+            {
+                continue;   // X9(e): a markdown heading is never the answer to a code-symbol typo
+            }
+            const auto cand = target.rank( s.name, top.size() == k ? top.back().dist : kMaxEditDistance );
+            if( cand.name.empty() ) { continue; }
 
             // Overloads have identical sort keys, so the insertion point also finds a duplicate.
-            const dym_detail::Candidate cand{ dist, target.commonPrefix( s.name ), s.name };
-            const auto pos = sortutil::lowerBound( top, cand, dym_detail::nearer );
+            const auto pos = sortutil::lowerBound( top, cand );
             if( pos == top.end() ? top.size() == k : pos->name == cand.name ) { continue; }
             top.insert( pos, cand );
             if( top.size() > k ) { top.pop_back(); }

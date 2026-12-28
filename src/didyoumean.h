@@ -18,13 +18,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace rw
@@ -32,9 +33,6 @@ namespace rw
 
 namespace dym_detail
 {
-inline constexpr unsigned    kAsciiBase = 32u, kAsciiLowerShift = 64u, kMaskBits = 64u;
-inline constexpr std::size_t kStackCols = 256, kRingRows = 3;
-
 inline constexpr std::size_t lengthDelta( std::string_view a, std::string_view b ) noexcept
 {
     return a.size() > b.size() ? a.size() - b.size() : b.size() - a.size();
@@ -42,21 +40,16 @@ inline constexpr std::size_t lengthDelta( std::string_view a, std::string_view b
 
 inline constexpr int tooFar( int d ) noexcept { return d < std::numeric_limits<int>::max() ? d + 1 : std::numeric_limits<int>::max(); }
 
-// 64-bit presence mask over folded ASCII [32, 64], 'a'..'z' (bits 33..58), and [91, 95]; control bytes (< 32) and
-// bytes >= 96 other than 'a'..'z' (e.g. '`', '{'..'~', DEL, UTF-8) are skipped. Admissible for OSA: an insert, delete,
-// or substitute changes each string's distinct tracked-character set by at most one bit, and an adjacent transposition
-// preserves the set, so both popcount(cm & ~mask) and popcount(mask & ~cm) lower-bound the OSA edit distance.
+// Folding to upper case puts all tracked bytes in [32,95]. Each edit introduces at most one new bit per side.
 inline std::uint64_t lowerMask( std::string_view s ) noexcept
 {
-    std::uint64_t m = 0;
-    for( char c : s )
+    std::uint64_t mask = 0;
+    for( unsigned char c : s )
     {
-        const unsigned u = static_cast<unsigned char>( strkern::asciiLower( c ) );
-        if( u < kAsciiBase ) { continue; }
-        const unsigned idx = ( u >= 'a' && u <= 'z' ) ? ( u - kAsciiLowerShift ) : ( u - kAsciiBase );
-        if( idx < kMaskBits ) { m |= ( std::uint64_t( 1 ) << idx ); }
+        const int bit = strkern::asciiUpper( c ) - 32;
+        if( bit >= 0 && bit < 64 ) { mask |= std::uint64_t( 1 ) << bit; }
     }
-    return m;
+    return mask;
 }
 
 // Banded OSA DP over pre-lowercased `bLo` and raw `a` (lowercased on read), stack-allocated for short strings.
@@ -66,20 +59,16 @@ inline int boundedOsa( std::string_view a, std::string_view bLo, int maxDist )
     if( n == 0 || m == 0 ) { return int( n + m ); }
     if( maxDist == 0 ) { return strkern::lowerFoldedEquals( a, bLo ) ? 0 : 1; }
 
+    constexpr std::size_t kStackCols = 256, kRingRows = 3;
     std::array<int, kRingRows * kStackCols> stackBuf{};
-    std::vector<int>                        heapBuf;
-    std::span<int>                          buf = stackBuf;
-    if( cols > kStackCols )
-    {
-        heapBuf.resize( kRingRows * cols );
-        buf = heapBuf;
-    }
-    std::span<int> prev2 = buf.subspan( 0, cols ), prev1 = buf.subspan( cols, cols ), cur = buf.subspan( cols * 2, cols );
+    std::vector<int> heapBuf( cols > kStackCols ? kRingRows * cols : 0 );
+    std::span<int> buf = heapBuf.empty() ? std::span<int>( stackBuf ) : std::span<int>( heapBuf );
+    auto prev2 = buf.first( cols ), prev1 = buf.subspan( cols, cols ), cur = buf.subspan( 2 * cols, cols );
 
-    // Clamp band/effMax to max(n, m) so INT_MAX avoids +1 overflow.
-    const std::size_t band   = std::min<std::size_t>( std::size_t( maxDist ), std::max( n, m ) );
-    const int         effMax = int( std::min<std::size_t>( band, std::size_t( std::numeric_limits<int>::max() - 2 ) ) ), inf = effMax + 1;
-    for( std::size_t j = 0, hi = std::min( m, band + 1 ); j <= hi; ++j ) { prev1[j] = int( j ); }
+    // Leave room for an edit beyond the sentinel, even for an INT_MAX cutoff.
+    const std::size_t band = std::min( std::size_t( maxDist ), std::max( n, m ) );
+    const int inf = std::min( int( band ), std::numeric_limits<int>::max() - 2 ) + 1;
+    for( std::size_t j = 0; j <= std::min( m, band + 1 ); ++j ) { prev1[j] = int( j ); }
 
     char prevAi = 0;
     for( std::size_t i = 1; i <= n; ++i )
@@ -91,36 +80,42 @@ inline int boundedOsa( std::string_view a, std::string_view bLo, int maxDist )
         int rowMin = inf;
         for( std::size_t j = jLo; j <= jHi; ++j )
         {
-            const char bj  = bLo[j - 1];
-            int        val = std::min( { cur[j - 1] + 1, prev1[j] + 1, prev1[j - 1] + ( ai == bj ? 0 : 1 ) } );
-            if( i > 1 && j > 1 && ai == bLo[j - 2] && prevAi == bj ) { val = std::min( val, prev2[j - 2] + 1 ); }
+            const char bj   = bLo[j - 1];
+            const int  cost = ( ai == bj ) ? 0 : 1;
+            int val = std::min( { cur[j - 1] + 1, prev1[j] + 1, prev1[j - 1] + cost } );
+            if( i > 1 && j > 1 && ai == bLo[j - 2] && prevAi == bj )
+            {
+                val = std::min( val, prev2[j - 2] + 1 );   // adjacent transposition ("teh" -> "the")
+            }
             cur[j] = val;
             rowMin = std::min( rowMin, val );
         }
-        if( rowMin > effMax ) { return tooFar( maxDist ); }
+        if( rowMin >= inf ) { return tooFar( maxDist ); }
         prevAi = ai;
-        const auto tmp = prev2;
-        prev2 = prev1;
-        prev1 = cur;
-        cur   = tmp;
+        std::swap( prev2, prev1 );
+        std::swap( prev1, cur );
     }
-    const int ans = prev1[m];
-    return ans > maxDist ? tooFar( maxDist ) : ans;
+    return std::min( prev1[m], tooFar( maxDist ) );
 }
+
+// Fewer unmatched target bytes means a longer folded prefix. Names borrow storage from the index.
+struct Candidate
+{
+    int              dist;
+    std::size_t      unmatched;
+    std::string_view name;
+    auto operator<=>( const Candidate& ) const = default;
+};
 
 struct PreparedTarget
 {
     std::string   lower;
-    std::uint64_t mask = 0;
-    explicit PreparedTarget( std::string_view s )
-        : lower( strkern::lowerAsciiCopy( s ) ), mask( lowerMask( lower ) )
-    {
-    }
+    std::uint64_t mask = lowerMask( lower );
+    explicit PreparedTarget( std::string_view s ) : lower( strkern::lowerAsciiCopy( s ) ) {}
     int distance( std::string_view cand, int limit ) const
     {
-        if( limit < 0 ) { return limit + 1; }
-        if( lengthDelta( cand, lower ) > std::size_t( limit ) ) { return tooFar( limit ); }
-        if( limit < static_cast<int>( kMaskBits ) )
+        if( limit < 0 || lengthDelta( cand, lower ) > std::size_t( limit ) ) { return tooFar( limit ); }
+        if( limit < 64 )
         {
             const std::uint64_t cm = lowerMask( cand );
             if( std::popcount( cm & ~mask ) > limit || std::popcount( mask & ~cm ) > limit ) { return limit + 1; }
@@ -129,25 +124,17 @@ struct PreparedTarget
     }
     std::size_t commonPrefix( std::string_view cand ) const noexcept
     {
-        const std::string_view lv( lower );
-        std::size_t            p = 0;
-        while( p < cand.size() && p < lv.size() && strkern::asciiLower( cand[p] ) == lv[p] ) { ++p; }
+        std::size_t p = 0;
+        while( p < cand.size() && p < lower.size() && strkern::asciiLower( cand[p] ) == lower[p] ) { ++p; }
         return p;
     }
+    Candidate rank( std::string_view name, int limit ) const
+    {
+        const int dist = distance( name, limit );
+        if( dist > limit ) { return {}; }
+        return { dist, lower.size() - commonPrefix( name ), name };
+    }
 };
-
-// The read and edit paths rank the same names. Views borrow the indexed names until the scan finishes.
-struct Candidate
-{
-    int              dist;
-    std::size_t      prefixLen;
-    std::string_view name;
-};
-inline bool nearer( const Candidate& a, const Candidate& b ) noexcept
-{
-    // Reverse only the prefix key: a longer folded match comes first.
-    return std::tie( a.dist, b.prefixLen, a.name ) < std::tie( b.dist, a.prefixLen, b.name );
-}
 }   // namespace dym_detail
 
 // §P12.1: bounded edit distance (Optimal String Alignment — Levenshtein + adjacent-transposition), case-insensitive.
@@ -195,11 +182,12 @@ inline std::string_view nearestNameByEditDistance( It first, It last, std::strin
     for( It it = first; it != last; ++it )
     {
         const std::string_view cand = nameOf( *it );
-        if( cand.empty() ) { continue; }
-        const int dist = target.distance( cand, best.dist );
-        if( dist > best.dist ) { continue; }   // Equal distances can still improve the prefix or spelling.
-        const dym_detail::Candidate current{ dist, target.commonPrefix( cand ), cand };
-        if( best.name.empty() || dym_detail::nearer( current, best ) ) { best = current; }
+        if( cand.empty() )
+        {
+            continue;
+        }
+        const auto current = target.rank( cand, best.dist );
+        if( !current.name.empty() && ( best.name.empty() || current < best ) ) { best = current; }
     }
     return best.name;
 }
