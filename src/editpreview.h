@@ -444,10 +444,8 @@ inline Outcome run( const IngestResult& ing, const Graph& g, const std::string& 
     const std::string newBytes = mcpedit::applyEdit( mcpedit::Op::ReplaceBody, src, a, b, editText, newStart, newEnd, seam );
 
     const std::string relPath = std::string( rw::sarif::rootRelativeUri( path, rw::sarif::rootPrefixOf( root ) ) );
-    std::error_code   ec;
     const std::string tmpRoot = quality::cacheDirLadder() + "/ripwire-editpreview-" + std::to_string( os::getpid() );
-    fs::remove_all( fs::path( tmpRoot ), ec );                    // a leftover from a crashed prior run
-    if( !fs::create_directories( fs::path( tmpRoot ), ec ) && ec )
+    if( !quality::makeFreshTmpTree( tmpRoot ) )   // also clears a leftover from a crashed prior run
     {
         DISCLOSE( Diagnostics::answerRefused, "the preview refuses by name (no private temp directory); no preview is served",
                   "edit-preview: cannot create the temp parse root" );
