@@ -186,6 +186,7 @@ kSteerStmts	none:the steering-local distance, not a cut: a read 10+ statements a
 kSupport	none:a minimum-commits threshold, not a cut (Stage 0 audit)
 kType3MaxBucket	pending:B43 SILENT CUT by design (quadratic bucket), follow-up card: fires on every clones run
 kType3MaxTokensForLcs	pending:B43 SILENT CUT, follow-up card: fired on 6 of 7 large repos; type3 total +0.15% lifted, shown rows unchanged
+kType3MaxWalkWorkers	none:the thread ceiling of the Type-3 candidate walk (clones.h), not an answer cut: ranges merge in candidate order and the pair cap decides by the candidates alone, so the answer does not depend on it (clonebandcheck), and no row is cut
 # LARGE-PARTIAL-1 (2026-11-14): the lint scope now also reads src/crossref.h, src/ingest*.h, src/search.h and src/binstale.h;
 # the rows below are the caps it then found (sink rows as --draft proposed them, the rest classified by hand).
 kBaseScopeScanCap	sink:cut

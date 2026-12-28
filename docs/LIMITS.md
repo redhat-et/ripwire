@@ -268,6 +268,7 @@ Discloses: `type3_capped`
 | --- | --- | --- | --- |
 | `kType3MaxBucket` | `1024` | INDEXING | skip fingerprint buckets larger than this (stop-gram cut) |
 | `kType3MaxTokensForLcs` | `4096` | INDEXING | cap the LCS DP dimension per body (cost guard) |
+| `kType3MaxWalkWorkers` | `8` | — | — |
 
 ### `src/commentcoherence.h`
 

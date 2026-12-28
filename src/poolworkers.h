@@ -40,27 +40,37 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <thread>
 
 namespace rw
 {
-// `knob`'s whole number in 1..maxWorkers, else one worker per core. A value that is not a whole number in range
-// is refused with ONE stderr line that names the knob and the range, and the pool keeps one per core — a refusal,
-// never a silent clamp, because a knob that quietly means something else is worse than a knob that says no.
-inline unsigned poolWorkersFromEnv( const char* knob, unsigned maxWorkers )
+// `knob`'s whole number in 1..maxWorkers as a pin, or nothing when it names no pin: unset and empty read as no
+// pin, and a value that is not a whole number in range is refused with ONE stderr line that names the knob, the
+// range and what happens instead (`fallback`) — a refusal, never a silent clamp, because a knob that quietly
+// means something else is worse than a knob that says no. A caller whose pin bypasses its ceiling and memory
+// gates needs this form: the refusal must land on its sized count, not on one worker per core past both.
+inline std::optional<unsigned> poolPinFromEnv( const char* knob, unsigned maxWorkers, const char* fallback )
 {
-    const unsigned perCore = std::max( std::thread::hardware_concurrency(), 1u );
-    const EnvNumber asked  = readEnvNumber( knob );
+    const EnvNumber asked = readEnvNumber( knob );
     if( !asked.set || asked.text.empty() )
     {
-        return perCore;
+        return std::nullopt;
     }
     if( VALIDATE( asked.parsed && asked.value >= 1 && asked.value <= maxWorkers, "a pool worker count is a whole number in range" ) )
     {
         return unsigned( asked.value );
     }
-    rw::emitTo( stderr, "ripwire: ignoring {}=\"{}\" (not a whole number in 1..{}) — one worker per core\n", knob, asked.text, maxWorkers );
-    return perCore;
+    rw::emitTo( stderr, "ripwire: ignoring {}=\"{}\" (not a whole number in 1..{}) — {}\n", knob, asked.text, maxWorkers, fallback );
+    return std::nullopt;
+}
+
+// `knob`'s whole number in 1..maxWorkers, else one worker per core (the request choosePoolWorkers then caps by
+// ceiling, work and room, so a refused knob cannot fan a pool out past any of them).
+inline unsigned poolWorkersFromEnv( const char* knob, unsigned maxWorkers )
+{
+    return poolPinFromEnv( knob, maxWorkers, "one worker per core" )
+        .value_or( std::max( std::thread::hardware_concurrency(), 1u ) );
 }
 
 // What a pool may add ON TOP of the footprint already spent. "capped=false" means no memory cap applies at all, which is
