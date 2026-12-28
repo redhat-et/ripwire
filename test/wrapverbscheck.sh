@@ -155,7 +155,26 @@ echo "=== 2c. every MCP-capable NON-claude agent still lists the FULL server's v
 # agents registers the unflagged server, so its recipe must name every verb the FULL tools/list serves and say
 # "(N total)" with that N. aider has no MCP surface and is excluded.
 FULL_COUNT="$( wc -l <"$TMP/full_verbs" | tr -d ' ' )"
-for _agent in codex cursor windsurf gemini opencode openclaw hermes; do
+# Zed reads context_servers. Check the entire object, including the filtered argv.
+for spec in full core; do
+    "$BIN" wrap zed --force "--mcp-tools=$spec" >"$TMP/zed" 2>&1 || no "wrap zed failed ($spec)"
+    if python3 - "$TMP/zed" "$spec" <<'PYZ'
+import json, os, sys
+recipe = open(sys.argv[1]).read()
+config, _ = json.JSONDecoder().raw_decode(recipe[recipe.index("{"):])
+server = config["context_servers"]["ripwire"]
+args = ["--mcp"] + ([] if sys.argv[2] == "full" else ["--mcp-tools=core"])
+command = server["command"]
+if ("~/.config/zed/settings.json" not in recipe or not (command == "ripwire" or os.path.isabs(command)) or
+        config != {"context_servers": {"ripwire": {"command": command, "args": args}}}):
+    sys.exit("wrong Zed settings path, key or argv")
+PYZ
+    then ok "Zed settings ($spec)"
+    else no "invalid Zed settings ($spec)"
+    fi
+done
+
+for _agent in codex cursor windsurf gemini zed opencode openclaw hermes; do
     _out="$( "$BIN" wrap "$_agent" 2>&1 )"
     _miss=""
     while IFS= read -r verb; do
@@ -215,7 +234,7 @@ else
     no "wrap --all missing aider configuration"
 fi
 
-# Check that summary line is present and correct (claude + codex + aider = 3 configured, cursor/windsurf/gemini = 3 skipped)
+# Check that summary line is present and correct (claude + codex + aider = 3 configured)
 if echo "$WRAP_ALL_OUT" | grep -q 'summary: 3 surfaces configured'; then
     ok "wrap --all summary line correct (3 surfaces: claude, codex, aider)"
 else
@@ -270,6 +289,7 @@ check_blurb claude   "CLAUDE.md"
 check_blurb codex    "AGENTS.md"
 check_blurb cursor   ".cursor/rules"
 check_blurb windsurf ".windsurfrules"
+check_blurb zed      "AGENTS.md"
 check_blurb gemini   "GEMINI.md"
 check_blurb opencode "AGENTS.md"
 check_blurb aider    "CONVENTIONS.md"
@@ -288,8 +308,8 @@ echo "=== 6. blurb body — one shared source, byte-identical across agents ==="
 
 "$BIN" wrap claude 2>/dev/null | blurb_body >"$TMP/blurb_claude"
 # EVERY agent row (fix1 N2: cursor/windsurf/openclaw/hermes were never compared, so a one-byte fork of their
-# blurb stayed green). gemini is the reference; the other seven must be byte-identical to it.
-_peers="gemini aider codex opencode cursor windsurf openclaw hermes"
+# blurb stayed green). gemini is the reference; the peers must be byte-identical to it.
+_peers="gemini aider codex opencode cursor windsurf zed openclaw hermes"
 for _peer in $_peers; do
     "$BIN" wrap "$_peer" 2>/dev/null | blurb_body >"$TMP/blurb_$_peer"
     [ -s "$TMP/blurb_$_peer" ] || no "$_peer: wrap printed no blurb body (the comparison below would pass vacuously)"
@@ -299,7 +319,7 @@ for _peer in $_peers; do
     cmp -s "$TMP/blurb_gemini" "$TMP/blurb_$_peer" || _diverged="$_diverged $_peer"
 done
 if [ -z "$_diverged" ]; then
-    ok "blurb body is byte-identical across all 8 non-claude agents (single source of truth)"
+    ok "blurb body is byte-identical across all non-claude agents (single source of truth)"
 else
     no "blurb body DIVERGES from gemini's for:$_diverged — the shared-source contract is broken"
 fi
@@ -424,7 +444,7 @@ echo "=== 8. one-shot --for recipes name no budget (never --max-tokens, never a 
 # --token-budget is the flag that actually shapes --for's output. The wrap recipes are the tool's
 # own advice, so they must not teach the inert pairing (found live 2026-08-20: wrap claude
 # recommended `--for="<task>" --max-tokens=2000`, which produced an unbudgeted map + a warning).
-for _agent in claude codex cursor windsurf gemini opencode openclaw hermes aider; do
+for _agent in claude codex cursor windsurf gemini zed opencode openclaw hermes aider; do
     _out="$( "$BIN" wrap "$_agent" 2>/dev/null )"
     if ! echo "$_out" | grep -q -- '--for='; then
         no "wrap $_agent printed no --for= line — the --max-tokens check below would pass on nothing"

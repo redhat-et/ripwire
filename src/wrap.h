@@ -142,6 +142,8 @@ struct AgentTarget
                                        // the working directory" and register the MCP server WITHOUT the three edit twins
                                        // (kReadBeforeEditToolsProfile); false = the whole-symbol edit verbs skip a Read, so keep them. A COLUMN,
                                        // so a new agent row decides it and no code names the agent. test/agenttablecheck.sh (L) holds both ways.
+    std::string_view jsonConfigPath = {};   // command/args clients (McpForm::Json)
+    std::string_view jsonServersKey = "mcpServers";
 };
 
 // THE THREE-MOMENT BRIEF BLOCK (lane HK2, 2026-11-21): what an orchestrator pastes into a subagent's brief. Three moments,
@@ -165,11 +167,13 @@ inline constexpr AgentTarget kAgentTargets[] = {
     { "codex",    "OpenAI Codex", "AGENTS.md",                   "",
       "~/.codex",            "${AGENTS_HOME:-~/.agents}/skills", " --codex",    true,  WrapPrimary::Cli,     McpForm::Toml,       "",                                    "",                    "", "", false },
     { "cursor",   "Cursor",       ".cursor/rules (a .mdc file)", "",
-      "~/.cursor",           "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false },
+      "~/.cursor",           "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false, ".cursor/mcp.json  (project)  or  ~/.cursor/mcp.json  (global)" },
     { "windsurf", "Windsurf",     ".windsurfrules",              "",
-      "~/.codeium/windsurf", "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false },
+      "~/.codeium/windsurf", "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false, "~/.codeium/windsurf/mcp_config.json" },
     { "gemini",   "Gemini CLI",   "GEMINI.md",                   "",
-      "~/.gemini",           "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false },
+      "~/.gemini",           "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false, "~/.gemini/settings.json" },
+    { "zed",      "Zed",          "AGENTS.md",                   "",
+      "~/.config/zed",       "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false, "~/.config/zed/settings.json", "context_servers" },
     { "opencode", "opencode",     "AGENTS.md",                   "also read globally from ~/.config/opencode/AGENTS.md",
       "~/.config/opencode",  "",                                 "",            false, WrapPrimary::Cli,     McpForm::JsonMcpKey, "",                                    "",                    "", "", false },
     // openclaw, corrected 2026-09-08 after review. THE CONTEXT FILE WAS WRONG and it mattered: the first
@@ -642,17 +646,17 @@ inline std::string wrapJsonToolsArg( std::string_view toolsArg )
     return toolsArg.empty() ? std::string{} : ", \"" + std::string( toolsArg ) + "\"";
 }
 
-inline void wrapMcpJson( const char* configPath, const std::string& token, std::string_view toolsArg = {} )
+inline void wrapMcpJson( std::string_view configPath, const std::string& token, std::string_view toolsArg, std::string_view serversKey = "mcpServers" )
 {
     wrapPrintPathNote( token );
     const std::string escapedToken = rw::jsonesc::escapeMcp( token );
     rw::emitTo( stdout,
         "# ripwire -> add to {}\n"
         "{{\n"
-        "  \"mcpServers\": {{\n"
+        "  \"{}\": {{\n"
         "    \"ripwire\": {{ \"command\": \"{}\", \"args\": [\"--mcp\"{}] }}\n"
         "  }}\n"
-        "}}\n", configPath, escapedToken.c_str(), wrapJsonToolsArg( toolsArg ) );
+        "}}\n", configPath, serversKey, escapedToken.c_str(), wrapJsonToolsArg( toolsArg ) );
 }
 
 // opencode's config is a DIFFERENT shape, not a different path: the top-level key is `mcp` (not
@@ -1050,17 +1054,13 @@ inline void wrapEmitAgent( const std::string_view agent, const WrapListing& aske
     {
         wrapEmitCliFirst( *cliRow, token, executablePath, listing );
     }
-    else if( agent == "cursor" )
+    else if( cliRow != nullptr && cliRow->mcpForm == McpForm::Json )
     {
-        wrapMcpJson( ".cursor/mcp.json  (project)  or  ~/.cursor/mcp.json  (global)", token, listing.toolsArg );
-    }
-    else if( agent == "windsurf" )
-    {
-        wrapMcpJson( "~/.codeium/windsurf/mcp_config.json", token, listing.toolsArg );
-    }
-    else if( agent == "gemini" )
-    {
-        wrapMcpJson( "~/.gemini/settings.json", token, listing.toolsArg );
+        wrapMcpJson( cliRow->jsonConfigPath, token, listing.toolsArg, cliRow->jsonServersKey );
+        for( const std::string& line : listing.verbLines )
+        {
+            rw::emitTo( stdout, "{}\n", line.c_str() );
+        }
     }
     else if( agent == "aider" )
     {
@@ -1069,17 +1069,6 @@ inline void wrapEmitAgent( const std::string_view agent, const WrapListing& aske
             "ripwire . --for=\"<your task>\" > .ripwire-map.txt\n"
             "aider --read .ripwire-map.txt\n"
             "# re-run the first line when the tree changes; the warm cache makes it ~instant.\n" );
-    }
-
-    // every MCP agent recipe also gets the grouped verb list printed as a comment (cursor/windsurf/
-    // gemini/codex use a plain JSON/TOML stanza with no verb comment of their own, so add it here
-    // instead of duplicating the printf calls per-branch); aider has no MCP verbs to list.
-    if( !cliFirst && ( agent == "cursor" || agent == "windsurf" || agent == "gemini" ) )
-    {
-        for( const std::string& line : listing.verbLines )
-        {
-            rw::emitTo( stdout, "{}\n", line.c_str() );
-        }
     }
 
     wrapPrintToolsArgNote( cliRow, listing.toolsArg );   // --mcp-tools given but not written into this agent's form
