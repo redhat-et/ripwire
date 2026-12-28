@@ -216,8 +216,8 @@ Ruby-owned file, as `src/elixir_resolve.h` holds Elixir's and `src/ruby_groupsel
 A pure move, byte-identical on every language, makes every later round land outside the hottest file. It also keeps
 `--quality-delta`'s short-horizon-churn gate off the Ruby lookup, which gated edits to `buildRubyTypedReceivers`
 during #373. **Ordering decision:** the move touches the file every open train touches. It goes first only if the
-maintainers agree in an issue. Otherwise R1 and R2 put their new code straight into `src/ruby_resolve.h` and R6
-moves the rest later.
+maintainers agree in an issue. Otherwise each round puts its new code straight into a Ruby-owned file, as R1 did
+(`src/ruby_groupself.h`), and R6 moves the rest later.
 
 ### R7: common-code slices Ruby can lead (S–M each; claimed on the slice's issue)
 

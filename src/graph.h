@@ -5998,9 +5998,6 @@ inline RubyTopSelf::Tables buildRubyTopSelf( const IngestResult& ing, const Ruby
             top.viewMethods.insert( s.id );
         }
     }
-    // RESOLVE-WORKERS: built here, once, on the caller's thread — reach.ancestorsOf is the builder's own RubySelfReach.
-    tables.groups = buildRubyGroupSelf( ing, [ & ]( const std::string& name ) -> const std::vector<std::string>& { return reach.ancestorsOf( name ); },
-                                        &RubyTopSelf::everyObjects );
     return tables;   // RESOLVE-WORKERS: the tables are the answer; the shell is the caller's.
 }
 
@@ -7300,6 +7297,38 @@ inline RubyClassObjects::Tables buildRubyClassObjects( const IngestResult& ing, 
     out.initializeCall.lang       = Lang::Ruby;
     out.initializeCall.calleeName = kRubyInitialize;
     return tables;   // RESOLVE-WORKERS: the tables are the answer; the shell is the caller's.
+}
+
+// The Ruby constant index as an example group's self reads it (ruby_groupself.h RubyGroupSelf::noteAncestors).
+struct RubyConstantAncestry
+{
+    const RubyBaseScope&                                       bases;
+    const HashMap<std::string, std::vector<RubyAncestorEdge>>& sides;   // RubyClassObjects::fqnSides
+
+    static constexpr auto& kRoots = kRubyImplicitRoots;   // the classes and modules every class object descends from
+
+    // the constant a class or module symbol opens; nullptr when the index has none
+    const std::string* of( const Symbol& s ) const noexcept { return bases.fqnOfSymbol( s ); }
+
+    // the ancestors `from` writes, by constant; none when the tree opens no such constant
+    std::span<const RubyAncestorEdge> edgesOf( const std::string& from ) const
+    {
+        const auto at = sides.find( from );
+        return at != sides.end() ? std::span<const RubyAncestorEdge>( at->second ) : std::span<const RubyAncestorEdge>();
+    }
+
+    // Does what mixes the edge's writer in answer the ancestor's instance methods too: one it includes, or one a concern gives
+    // its includer's class object? What a module extends itself with stays its own, and only a
+    // root has a superclass, itself a root (Class < Module < Object).
+    static bool handsOn( const RubyAncestorEdge& e ) noexcept { return e.how != RubyAncestry::Superclass && e.how != RubyAncestry::Extend; }
+};
+
+// RubyTopSelf's example groups over one graph. RESOLVE-WORKERS: built once, on the caller's thread — reach.ancestorsOf is the
+// builder's own RubySelfReach.
+inline RubyGroupSelf buildRubyExampleGroups( const IngestResult& ing, const RubySelfReach& reach, const RubyBaseScope& bases, const RubyClassObjects& classes )
+{
+    return buildRubyGroupSelf( ing, [ & ]( const std::string& name ) -> const std::vector<std::string>& { return reach.ancestorsOf( name ); },
+                               &RubyTopSelf::everyObjects, RubyConstantAncestry { .bases = bases, .sides = classes.fqnSides } );
 }
 
 // The gate's evidence, built once per graph. Deterministic: class ids follow symbol-id order, and each file's list is
@@ -12329,6 +12358,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     RubyClassObjects::Tables       rubyClassTables = buildRubyClassObjects( ing, rubyTypes, rubyBases );   // a receiver that is a class
     const RubyClassObjects         rubyClasses{ .typed = rubyTypes, .ing = ing, .bases = rubyBases, .tbl = rubyClassTables };
     RubyTopSelf::Tables            rubyTopTables = buildRubyTopSelf( ing, rubyReach );   // a task file's or a template's self outside any class
+    rubyTopTables.groups = buildRubyExampleGroups( ing, rubyReach, rubyBases, rubyClasses );
     const RubyTopSelf              rubyTop{ .ing = ing, .reach = rubyReach, .tbl = rubyTopTables };
     const std::vector<std::string> specializationsWithBases = sortedSpecializationNames( chaUp );   // resolve.h: what a C++ specialization inherits
     ClassIdentity      classIds = buildClassIdentity( ing, chaUp );   // Rule 2's class identity: nesting, owners, real inheritance (resolve.h)

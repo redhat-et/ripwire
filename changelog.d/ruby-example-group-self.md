@@ -6,8 +6,10 @@ method carried the name: an application service's `create`, a module's `def self
 block now has a `self`, and Ruby's lookup for it answers the call. That lookup reaches the defs written in that file's
 groups, a shared group's defs, top-level defs and a reopened `Object`. It also reaches the instance methods of the modules
 the groups mix in (`config.include M` in `RSpec.configure`, `include M` in a group, `extend` and `prepend` in either, a
-top-level `include M`, and the helper a helper spec describes) and of their ancestors: a module's, never a class's that
-shares its last segment (`class Formula` beside `include Test::Helper::Formula`). An include counts under an `if` / `unless`
+top-level `include M`, and the helper a helper spec describes): a module's, never a class's that shares its last segment
+(`class Formula` beside `include Test::Helper::Formula`). It reaches those modules' ancestors too, each by the constant the
+module's own include resolves to, so nothing `class Formula` includes comes along; and what a reopened `Object`, `Module` or
+`Class` includes (`class Module; include T::Sig; end` answers `sig` in a group's body). An include counts under an `if` / `unless`
 or a modifier too: the condition is not evaluated. Any other in-tree class's method, a def written inside another file's
 group, and another language's function are out of reach. A call left with nothing is refused as `external=`.
 
@@ -28,16 +30,16 @@ on the Homebrew tree that ships with every Homebrew install (`Library/Homebrew`,
 | application B, before | 159,827 | 134,229 | 1,426 | 117,734 |
 | application B, after | 130,893 | 202,422 | 1,426 | 78,475 |
 | Homebrew, before | 97,831 | 58,009 | 508 | 30,739 |
-| Homebrew, after | 77,007 | 79,628 | 483 | 29,969 |
+| Homebrew, after | 77,951 | 78,795 | 483 | 29,858 |
 
 On application B, 29,685 bound sites became `external=`, 25,772 of them `response`, `allow`, `before`, `get` and `describe`,
 and so did 38,477 that `main` declined, 24,669 of them `create`. On application A, 870 bound sites did, 509 of which bound
-`response` to a `spec/support` module that nothing includes, and 19,512 declined ones. On Homebrew 20,495 bound sites did,
-`allow`, `let`, `context`, `raise_error`, `output`, `include` and `sig` 20,159 of them. Sampled by hand: 20 of 20 losses right
-on each of the three (the applications in the first round, Homebrew in this one, outside those seven names).
+`response` to a `spec/support` module that nothing includes, and 19,512 declined ones. On Homebrew 19,656 bound sites did,
+`allow`, `let`, `context`, `raise_error`, `output` and `include` 19,310 of them. Sampled by hand: 20 of 20 losses right
+on each of the three (the applications in the first round, Homebrew in the second, outside those six names and `sig`).
 
 The gains are calls that now bind the helper Ruby runs: on B 783 newly bound and 753 retargeted, on A 38 and 18, on Homebrew
-392 and 810, `formula` and `cask_path` from the configured helpers 1,035 of them. The first round (2026-12-24) checked B's
+497 and 800, `formula` and `cask_path` from the configured helpers 1,035 of them and `Kernel`'s `with_env` and `which` 111. The first round (2026-12-24) checked B's
 1,514 gains of that day against how the helper reaches the group: 1,453 are a `config.include`d module or a shared context the
 calling file includes, 47 reach a shared context only through another context or shared examples, 13 lean on the unread `type:`
 filter (below), and for 1 no include was found. ActiveRecord and ActiveSupport 8.1.4.1 `lib/` maps and censuses are
@@ -48,6 +50,6 @@ the old reading. `config.include M, type: :request` mixes M into every group, be
 `let` is not an indexed definition, so a call to one is `external=` rather than an edge. A shared group's `def` is read as
 reachable from every group, whether or not the calling file includes that group, and so is `include M` written in one
 group's body. A module included by its bare name (`include Tools`) keeps the methods of every module of that name. A reopened
-`Class`'s or `Module`'s method, and an extended module's, is kept anywhere in a group, though only the group's own body is a
+`Class`'s or `Module`'s method, one of a module either includes, and an extended module's, is kept anywhere in a group, though only the group's own body is a
 class object. Three spellings that mix a module in are not read, and its methods are refused: `RSpec.configuration.include M`,
 `[ A, B ].each { |m| config.include m }`, and an include in a reopened `Minitest::Spec`.

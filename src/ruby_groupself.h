@@ -2,6 +2,7 @@
 
 #include "model.h"
 #include "filter.h"             // hasDirSegment
+#include "infra/namesplit.h"    // afterLast
 #include "infra/sortutil.h"
 
 #include <algorithm>
@@ -33,8 +34,9 @@ struct RubyGroupSelf
     std::vector<std::vector<Span>> shared;                  // per file: the same for a shared group and a configure block
     std::vector<std::vector<Span>> holes;                   // per file: the outermost blocks inside them whose self is another
                                                             // object's, sorted, disjoint
-    HashMap<std::string, std::vector<std::string>> mixins;  // the modules the groups take in and their ancestors: final segment,
-                                                            // as the index names every Ruby owner → the paths they are written by
+    HashMap<std::string, std::vector<std::string>> mixins;  // the modules the groups take in and their ancestors: final segment, as
+                                                            // the index names every Ruby owner → the paths an include writes
+    HashSet<std::string>           ancestors;               // what those modules and the reopened roots mix in, by constant
     HashSet<NodeId>                mixed;                   // the defs those modules hand an example or a group (noteMixedDefs)
 
     // The last span of `spans` that starts at or before `byte` contains it? (sorted and disjoint: one probe)
@@ -103,12 +105,16 @@ struct RubyGroupSelf
         return file;
     }
 
-    // Building, in this order: one span record and one mixin name at a time; the defs the mixins hand over; then,
-    // with every hole known, the outermost ones and the per-file keys.
+    // Building, in this order: one span record and one mixin name at a time; the mixins' ancestors; the defs they all hand
+    // over; then, with every hole known, the outermost ones and the per-file keys. `constants` is the Ruby constant index
+    // (graph.h RubyConstantAncestry): the constant a class or module opens, and what a constant hands to its includers.
     void noteSpan( const Binding& b );
-    std::string noteMixin( std::string_view name );   // → its final segment
+    void noteMixin( std::string_view name );
     bool sortGroups();   // the group and shared spans in order; false when the tree has none
-    void noteMixedDefs( const IngestResult& ing, const HashSet<std::uint64_t>& singletons );
+    template<class Constants>
+    void noteAncestors( const IngestResult& ing, const Constants& constants );
+    template<class Constants>
+    void noteMixedDefs( const IngestResult& ing, const HashSet<std::uint64_t>& singletons, const Constants& constants );
     void finish();
     std::vector<std::string> keys;        // per file: its groups' self key (empty for a file with none)
     std::vector<std::string> blockKeys;   // per file: the key of a block there another object runs
@@ -121,17 +127,46 @@ inline void RubyGroupSelf::noteSpan( const Binding& b )
     into[ b.fileId ].emplace_back( b.spanStart, b.spanEnd );
 }
 
-inline std::string RubyGroupSelf::noteMixin( std::string_view name )
+inline void RubyGroupSelf::noteMixin( std::string_view name )
 {
     const std::string_view path  = name.starts_with( "::" ) ? name.substr( 2 ) : name;
-    const std::size_t      cut   = path.rfind( "::" );
-    const std::string      last( cut == std::string_view::npos ? path : path.substr( cut + 2 ) );
-    auto&                  paths = mixins[ last ];
+    auto&                  paths = mixins[ std::string( namesplit::afterLast( path, "::" ) ) ];
     if( std::ranges::find( paths, path ) == paths.end() )
     {
         paths.emplace_back( path );
     }
-    return last;
+}
+
+// What the mixed-in modules mix in themselves, and what those do, by constant: from each module an include's written path
+// names (mixesPath) — never from a class or another module that shares its last segment (`class Formula` includes
+// Utils::Shell, `include Test::Helper::Formula` does not) — and from the reopened roots: every object is an Object, and a
+// group's own body is a Module and a Class (`class Module; include T::Sig; end`).
+template<class Constants>
+inline void RubyGroupSelf::noteAncestors( const IngestResult& ing, const Constants& constants )
+{
+    std::vector<std::string> open( std::begin( Constants::kRoots ), std::end( Constants::kRoots ) );
+    for( const Symbol& s : ing.symbols )
+    {
+        const bool         named    = s.lang == Lang::Ruby && s.kind == SymKind::Other && mixes( s.name );
+        const std::string* constant = named ? constants.of( s ) : nullptr;
+        if( constant != nullptr && mixesPath( s.name, *constant ) )
+        {
+            open.push_back( *constant );
+        }
+    }
+    while( !open.empty() )
+    {
+        const std::string from = std::move( open.back() );
+        open.pop_back();
+        for( const auto& edge : constants.edgesOf( from ) )
+        {
+            if( Constants::handsOn( edge ) && ancestors.insert( edge.fqn ).second )
+            {
+                mixins.try_emplace( std::string( namesplit::afterLast( edge.fqn, "::" ) ) );   // a name with no written path: `ancestors` says where
+                open.push_back( edge.fqn );
+            }
+        }
+    }
 }
 
 inline bool RubyGroupSelf::mixesPath( const std::string& owner, std::string_view path ) const
@@ -158,13 +193,31 @@ inline std::uint64_t rubySiteKey( std::uint32_t fileId, std::uint32_t startByte 
     return ( std::uint64_t( fileId ) << 32 ) | startByte;
 }
 
+// The constant the innermost of the `open` class and module bodies opens: `Test::Helper::Formula`, spelled from the nesting where
+// the index has none.
+template<class Constants>
+inline std::string rubyOpenConstant( const std::vector<const Symbol*>& open, const Constants& constants )
+{
+    if( const std::string* constant = constants.of( *open.back() ) )
+    {
+        return *constant;
+    }
+    std::string path;
+    for( const Symbol* o : open )
+    {
+        path += ( path.empty() ? "" : "::" ) + o->name;
+    }
+    return path;
+}
+
 // The defs the mixed-in modules hand over. Ruby mixes in a MODULE's instance methods: a method of a class whose final segment
 // a mixed-in module shares (`class Formula` beside `include Test::Helper::Formula`) is none, nor is one of another module of
 // that name (`Debrew::Formula`), so a def counts when the innermost class or module around it is a `module` body nested where
-// the include says (mixesPath), and a module's own singleton method (`def self.m`, a def in `class << self`)
-// does not. A concern's class methods, which a binding marks as each includer's, do. One sweep over the Ruby symbols in
-// source order, with the open class and module bodies on a stack.
-inline void RubyGroupSelf::noteMixedDefs( const IngestResult& ing, const HashSet<std::uint64_t>& singletons )
+// the include says (mixesPath) or an ancestor of one (noteAncestors), and a module's own singleton method (`def self.m`, a def
+// in `class << self`) does not. A concern's class methods, which a binding marks as each includer's, do. One sweep over the
+// Ruby symbols in source order, with the open class and module bodies on a stack.
+template<class Constants>
+inline void RubyGroupSelf::noteMixedDefs( const IngestResult& ing, const HashSet<std::uint64_t>& singletons, const Constants& constants )
 {
     const auto opens = []( const Symbol& s ) { return s.kind == SymKind::Class || s.kind == SymKind::Other; };   // a class, a module
     std::vector<const Symbol*> order;
@@ -180,15 +233,14 @@ inline void RubyGroupSelf::noteMixedDefs( const IngestResult& ing, const HashSet
         return std::tie( a->fileId, a->sigStartByte, b->endByte, a->id ) < std::tie( b->fileId, b->sigStartByte, a->endByte, b->id );
     } );
     std::vector<const Symbol*> open;
-    std::string                path;
-    const auto                 nested = [ & ]() -> const std::string&   // where the innermost open body sits: `Test::Helper::Formula`
+    const auto                 handsOver = [ & ]( const Symbol& s )
     {
-        path.clear();
-        for( const Symbol* o : open )
+        if( open.empty() || open.back()->kind != SymKind::Other || singletons.find( rubySiteKey( s.fileId, s.sigStartByte ) ) != singletons.end() )
         {
-            path += ( path.empty() ? "" : "::" ) + o->name;
+            return false;
         }
-        return path;
+        const std::string at = rubyOpenConstant( open, constants );
+        return mixesPath( s.scope, at ) || ancestors.find( at ) != ancestors.end();
     };
     for( const Symbol* s : order )
     {
@@ -200,9 +252,7 @@ inline void RubyGroupSelf::noteMixedDefs( const IngestResult& ing, const HashSet
         {
             open.push_back( s );
         }
-        else if( s->scope == std::string_view( "Class" ) || s->scope == std::string_view( "Module" )
-                 || ( !open.empty() && open.back()->kind == SymKind::Other && singletons.find( rubySiteKey( s->fileId, s->sigStartByte ) ) == singletons.end()
-                      && mixesPath( s->scope, nested() ) ) )
+        else if( s->scope == std::string_view( "Class" ) || s->scope == std::string_view( "Module" ) || handsOver( *s ) )
         {
             mixed.insert( s->id );
         }
@@ -256,27 +306,14 @@ inline bool rubyGroupMixinKept( const IngestResult& ing, const Binding& b ) noex
     return b.importedName != kRubyGroupDescribedMark || ( b.fileId < ing.files.size() && hasDirSegment( ing.files[ b.fileId ], "spec/helpers/" ) );
 }
 
-// The module a kept mixin record names, and every name above it, into `out.mixins`.
-template<class Ancestors>
-inline void rubyNoteMixedModule( const std::string& written, const Ancestors& ancestorsOf, RubyGroupSelf& out )
-{
-    const std::string name = out.noteMixin( written );
-    for( const std::string& a : ancestorsOf( name ) )   // the module itself first, which `written` states better
-    {
-        if( a != name )
-        {
-            out.noteMixin( a );
-        }
-    }
-}
-
 // THE BLOCKS AN IN-TREE OBJECT RUNS ON ITSELF. `CmdParser.new( … ) do switch "--a" end` and `formula do service do … end end`
 // are written in an example, and their self is the parser and the new Formula class. A block handed to a call is read as
 // another object's on evidence only: the class (or an ancestor) has an `initialize` that takes a block as a value, or the
 // method — one the group reaches, or a class's own (`Steps.build do … end`) — hands its block to such a call, to
 // `instance_eval` and its kin, or on to another such method. LocalBindKind::RubyBlockTaker states where each def's block goes.
 // A constructor or a method that only yields leaves self alone, and so does one outside the tree (`Array.new( 3 ) { … }`,
-// `travel_to t do … end`).
+// `travel_to t do … end`). An `initialize( name, &block )` is read as running its block on the new object even when its body
+// only yields: the parameter is the evidence, not what the body does with it, and the block keeps the old reading.
 struct RubyBlockHands
 {
     const RubyGroupSelf&                      groups;
@@ -366,10 +403,10 @@ inline void rubyNoteHandedBlocks( const IngestResult& ing, const std::vector<con
 }
 
 // RubyGroupSelf over one ingest. `ancestorsOf( name )` lists a module and every name above it (graph.h RubySelfReach's,
-// over the Ruby inheritance graph with mixins), so a module the groups include brings its own mixins along; `rooted( owner )`
-// says whether a def of that owner is every object's (none, or a reopened instance root).
-template<class Ancestors, class Rooted>
-inline RubyGroupSelf buildRubyGroupSelf( const IngestResult& ing, const Ancestors& ancestorsOf, const Rooted& rooted )
+// over the Ruby inheritance graph with mixins), so a class answers for the constructor it inherits; `rooted( owner )` says
+// whether a def of that owner is every object's (none, or a reopened instance root); `constants` is RubyGroupSelf's.
+template<class Ancestors, class Rooted, class Constants>
+inline RubyGroupSelf buildRubyGroupSelf( const IngestResult& ing, const Ancestors& ancestorsOf, const Rooted& rooted, const Constants& constants )
 {
     RubyGroupSelf out;
     out.groups.resize( ing.files.size() );
@@ -382,7 +419,7 @@ inline RubyGroupSelf buildRubyGroupSelf( const IngestResult& ing, const Ancestor
     {
         if( rubyGroupMixinKept( ing, b ) )
         {
-            rubyNoteMixedModule( std::string( b.typeName.str() ), ancestorsOf, out );
+            out.noteMixin( b.typeName.str() );
         }
         else if( b.kind == LocalBindKind::RubyGroupSelf && b.fileId < ing.files.size() )
         {
@@ -395,7 +432,8 @@ inline RubyGroupSelf buildRubyGroupSelf( const IngestResult& ing, const Ancestor
     }
     if( out.sortGroups() )
     {
-        out.noteMixedDefs( ing, singletons );
+        out.noteAncestors( ing, constants );
+        out.noteMixedDefs( ing, singletons, constants );
         rubyNoteHandedBlocks( ing, handed, singletons, ancestorsOf, rooted, out );
     }
     out.finish();
