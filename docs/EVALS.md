@@ -22,7 +22,7 @@ section, and it is not an afterthought.
 | **Ensemble calibration harness** | `bench/ensemblecal/` | Whether `--ensemble`'s four evidence families are actually orthogonal, how often each fires, how stable each is across commits — and the preset ladder derived from that (§9). |
 | **Differential argv harness** | `test/argvdiffcheck.sh` | That a refactor changed *nothing observable*: two binaries, every argv vector, stdout + stderr + exit code byte-identical. |
 | **The gate suite** | `test/regression.sh`, `test/pargates.py` | 1128 gate scripts (counts snapshot 2026-12-31) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
-| **`--quality-delta`** | `src/quality.h` | Ten measured code-quality failure modes, reported only where a change made them worse. |
+| **`--quality-delta`** | `src/quality.h` | Code-quality failure modes (16 kinds on main at 2026-12-28), each reported only where a change made it worse. |
 
 ### The labeling protocol (why the held-out eval is allowed to disagree with the ranker)
 
@@ -515,13 +515,19 @@ reported, not yet reproducible from this checkout.
 The split is **repo-disjoint and salted** (a per-repository hash decides the side), so a repository
 never appears in both halves: **train 317 instances across 87 repositories; held-out 243 across 78.**
 
+**This split is no longer held out.** It is the `ripwire-a7-v2` split of `bench/learned/TRAINING.md`.
+Both of its halves were tuned on from 2026-12-11, and from 0.7.3 LocBench is reported for comparison
+only (TRAINING.md, "The question sets"; CHANGELOG 0.7.3). The results below were published on
+2026-07-31 for the routed `--for` of that date, when the 243-instance half was held out. They are not
+a held-out measurement of the current ranker.
+
 **Metric.** Strict Acc@k as defined by LocAgent — an instance scores only if **all** gold locations
 fall within the top k. Gold files are the files the fix patch touches; gold functions are the
 dataset's own edit-function list, with added functions excluded from the denominator and reported
 separately. Parse-coverage misses count as automatic misses. A lenient any-gold-in-top-10 and a
 first-hit MRR are reported alongside, always labelled as the lenient variants.
 
-### Held-out results (N = 243, zero exclusions, 564/564 scoped gold functions covered)
+### Results on the then-held-out half (N = 243, zero exclusions, 564/564 scoped gold functions covered; published 2026-07-31)
 
 | Arm | file@1 | file@3 | file@5 | **file@10** | lenient@10 | fn-MRR |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -737,7 +743,8 @@ lifted per task, within the 8 direct-symbol slots `Type.method` also uses) named
 literally in the task text is lifted just below the top hit. It is on by default and byte-identical when the text
 names nothing indexed.
 
-The identifier half was pre-registered and measured once on the 92-question LocBench held-out set
+The identifier half was pre-registered and measured once on a 92-question LocBench set, held out at the time and
+tuned on since 2026-12-11,
 (the served-head grade of `bench/locbench/calibrate_confidence.py`, which lives on the `lane/served-syms-result`
 branch and is not on main; v0.6.4 as base): gold file in head 75 → 76, every gold file 55 → 56, gold function
 51 → 52, first-gold-file MRR 0.6017 → 0.6040, served bytes +0.4% (the lane's own run, on its branch binary).
@@ -1397,7 +1404,8 @@ Two explanations are indistinguishable from the log by construction (it stores n
 classifier's recall is the bottleneck — agents do type ripwire-shaped prompts and `--help-task` misses
 them; (b) the prompt population is the bottleneck — most prompts are chat, git, and edits that no verb
 serves, and the recommend rate is an honest ceiling. Widening the recommend set is only justified
-under (a); under (b) it would spend the classifier's measured precision (1.000 / harmful 0.000) on
+under (a); under (b) it would spend the classifier's precision on its tuning corpus (1.000 / harmful 0.000;
+on new prompts it is lower, see "Outside the tuning corpus, 2026-12-27" below) on
 prompts that never wanted a verb and drag the treatment arm the band above measures.
 
 *Instrument A, run now:* `--help-task` over every labelled prompt of `test/skillevalfix/prompts.tsv`
@@ -2568,6 +2576,20 @@ verb, so a composed expression the verb would refuse fails the gate rather than 
 | the 189 rows that predate this tier, (status, intent, resolved_symbols) | — | **0 differing** |
 
 The accuracy, coverage and precision figures in this table (0.907, 0.918, 1.000) were measured on the tuning corpus, `test/taskroutefix/prompts.tsv`, the corpus the intents were written against. On the held-out prompts, `test/skillevalfix/prompts.tsv`, `--help-task` recommended on 28 of 214 positive prompts (28/214 = 0.131, measured 2026-10-02), below the pre-registered coverage bar of ≥ 0.60; the held-out gate that registration called for is not yet built.
+
+**Outside the tuning corpus, 2026-12-27.** An independent reviewer wrote 60 new prompts (30 where one
+command is right, 30 traps: mentions, negations, long tasks, backticked non-symbols, headings, half of a
+scoped name, non-English) and ran each on two trees, this repository and vllm: 120 runs against main
+`f5c5bb7bc` (`src/taskroute.h` is unchanged from there to `7483d2d26`). `--help-task` recommended a
+correct command on 10 runs, abstained on 90 and recommended a harmful one on 20; 16 of the 20 were graded
+hard (a refused intent routed, a wrong symbol bound, or a command that does not parse). On the 60
+positive runs: 9 correct, 46 abstain, 5 harmful; on the 60 trap runs: 1 correct, 44 abstain, 15 harmful.
+Three reproducers on main: "I just changed the signature on this helper function - does anything
+downstream actually depend on the old shape?" (`test/skillevalfix/prompts.tsv` split=test) →
+`--edit-check='anything'`; "Do not show me the callers of discoverSkills - I just want its body." →
+`--callers='discoverSkills'`; "Who calls (*Server).ServeHTTP?" → `--callers='Server'`. The precision
+1.000 / harmful 0.000 figures in this file were measured on `test/taskroutefix/` and do not describe
+the router on prompts outside it.
 
 The remaining 30 of 39 are declined by design and are gated as such: six SHAPING flags (`--scope`,
 `--slice-depth`, `--slice-flow`, `--allow-dirty`, `--no-ignore`, `--no-post-check`) are modifiers on
@@ -5904,6 +5926,17 @@ T3 terminal-by-default measurement of 2026-08-12 (`bundle="auto" bodies="3"`, 1.
 `--signatures-only` at 7,196 B, and the 7,501 B figure in the row above is the pre-T3 measurement of
 2026-08-08.
 
+**Re-measured 2026-12-28, two rows, ripwire side only** (binary `f59375a57`, on a checkout of that
+commit): `ripwire . --pack-task="add a new lint rule to cachelint.h"` now serves **30,128 B**
+(`est_tokens="12754" budget_tokens="16000"`), **2.2×–10.6×** against the 2026-08-08 naive read; 0.7.3
+raised the default budget from 6,000 to 16,000 tokens (#1086). The bundle still names `cachelint.h`,
+`mergeCachePack` (now `src/verbs_lint.h:831`, its one served body) and `src/lintrules.h`.
+`ripwire . --callers=langOfPath` now serves **5,823 B** (`defs="2" count="40"`), **27.6×–35.6×**
+against the 2026-08-08 naive read. `langOfPath` had 2 callers then; `grep -rn langOfPath src/` is now
+9,354 B over 30 files, so that naive figure no longer describes today's naive read, and the row needs
+a whole re-measure or a symbol that still has 2-3 callers. The table above stays as the 2026-08-08
+record.
+
 **Same-answer verification, one line per row:**
 - **Orient** — both surface the pipeline's own core files (`ingest.cpp`, `graph.h`, `serialize.h`) as
   central: ripwire ranks them into the first screen (positions 5, 7, 11 of the flagless map); the two
@@ -7335,7 +7368,8 @@ signatures at the default 6,000-token budget. Both are measured in §6.
 > properties are now asserted by `test/packtaskmonotoncheck.sh` (a relevance ratchet, and capped ⇒ the
 > budget was spent), each shown red against the binary this verdict describes.
 
-**Strict multi-file localization is hard and stays hard.** Held-out LocBench: single-file gold 73.4%,
+**Strict multi-file localization is hard and stays hard.** LocBench, the 243-instance half held out when measured
+(July 2026): single-file gold 73.4%,
 multi-file **18.2%**. Multi-SWE-bench C++: single-file 86.3%, multi-file **32.9%**. SFML C++:
 single-file 43.1%, multi-file **7.0%** (at `d411f3de4`, split by `primary_files` in
 `bench/cppbench/results/sfml.json`). Every corpus shows the same cliff. Complete-blast-radius
