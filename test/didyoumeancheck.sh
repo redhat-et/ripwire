@@ -243,7 +243,7 @@ else
          "${CXX_INCLUDES[@]}" -I"$ROOT/src" "$ROOT/test/didyoumean_unit.cpp" "${DIAG_LINK[@]}" -o "$TMP/didyoumean_unit" >"$TMP/u_build.log" 2>&1; then
         "$TMP/didyoumean_unit" >"$TMP/u_run.log" 2>&1; urc=$?
         n="$( grep -c '  PASS' "$TMP/u_run.log" | tr -d ' ' )"
-        if [ "$urc" = 0 ] && [ "$n" -ge 6 ]; then ok "(U) didyoumean_unit: $n case(s) hold"
+        if [ "$urc" = 0 ] && [ "$n" -ge 7 ]; then ok "(U) didyoumean_unit: $n case(s) hold"
         else no "(U) didyoumean_unit rc=$urc, $n case(s) passed:"; grep -E 'FAIL|assert|Assertion|out of bounds' "$TMP/u_run.log" | head -6 | sed 's/^/        /'; fi
     else
         no "(U) didyoumean_unit does not compile:"; grep -m6 -E 'error' "$TMP/u_build.log" | sed 's/^/        /'

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -224,6 +225,34 @@ bool checkPlainOrderSpecialFloats()
     return true;
 }
 
+bool checkSiteBodyScores()
+{
+    using namespace rw::given_detail;
+    rw::IngestResult ing;
+    ing.symbols.resize( 6 );
+    for( rw::NodeId i = 0; i < ing.symbols.size(); ++i ) { ing.symbols[i].fileId = i; }
+    ing.hasLexStats        = true;
+    ing.lexTokenDict       = { rw::lexSubtokenHash( "alpha", 5 ), rw::lexSubtokenHash( "beta", 4 ) };
+    std::ranges::sort( ing.lexTokenDict );
+    ing.lexTokenRowOffsets = { 0, 1, 2, 4, 5, 6, 6 };
+    ing.lexTokenIds        = { 0, 1, 0, 1, 0, 1 };
+    ing.symbols[2].name    = "alpha_alpha_beta";   // Name hits must not count twice.
+
+    const rw::Graph               g;
+    const std::vector<rw::NodeId> pool = { 0, 1, 2 };
+    const PoolWords               pw   = poolWords( ing, pool, { 3, 4, 5 } );
+    SiteScan scan{ ing, g, pool, pw, std::vector<std::uint32_t>( 6 ), std::vector<rw::NodeId>( 3, SiteScan::kUnread ) };
+    std::vector<float> rel( 3 );
+    // Equal document frequencies: the two-word row shares 1/sqrt(2) with each nonempty site.
+    scan.scoreSite( 0, 3, rel );
+    if( rel[0] != 1.0f || rel[1] != 0.0f || std::abs( rel[2] - 0.70710678f ) > 1e-6f ) { return false; }
+    scan.scoreSite( 1, 4, rel );
+    if( scan.why[0] != 0 || scan.why[1] != rw::kLikelyText || scan.why[2] != rw::kLikelyText ) { return false; }
+    scan.scoreSite( 2, 5, rel );
+    return rel[0] == 1.0f && rel[1] == 1.0f && std::abs( rel[2] - 0.70710678f ) <= 1e-6f
+        && scan.why == std::vector<std::uint8_t>( 3, 0 );
+}
+
 }   // namespace
 
 int main()
@@ -234,6 +263,7 @@ int main()
     recordCase( "(U) nearestNameByEditDistance prefers a later, longer mixed-case prefix", checkLatePrefixTie() );
     recordCase( "(U) nearestNames excludes headings, deduplicates and replaces a full-list tie", checkNearestNamesDuplicates() );
     recordCase( "(U) plainOrder ranks infinities and subnormals and keeps NaNs with signed zeros", checkPlainOrderSpecialFloats() );
+    recordCase( "(U) site scans isolate word weights and retain the best relation", checkSiteBodyScores() );
     rw::emitTo( stdout, "didyoumean_unit: {} case(s), {} failed\n", gCases, gFailures );
     return gFailures == 0 && gCases > 0 ? 0 : 1;
 }
