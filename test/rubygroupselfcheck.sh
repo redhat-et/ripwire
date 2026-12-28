@@ -11,7 +11,8 @@
 #     reaches a def written in test code with no class around it (a group's own method, a spec/support top-level def), a
 #     reopened Object, Kernel or BasicObject, a method of a module the groups mix in (`config.include M`, `include M`
 #     written in a group, `extend` and `prepend` too, and the helper a helper spec describes — rspec-rails mixes it in) and of
-#     that module's ancestors — a module's instance method, never a class's or a module's own `def self.m`,
+#     that module's ancestors (the constants its own includes resolve to) — a module's instance method, never a class's or a
+#     module's own `def self.m` — or of a module a reopened Object, Kernel, BasicObject, Module or Class includes,
 #     and any candidate whose owner the tree does not define;
 #   * any other in-tree class's or module's method is no method of the example, and neither is a def written inside
 #     ANOTHER file's group (that group's own) nor another language's definition: it leaves the call's set, and a call left with none is refused as external —
@@ -32,11 +33,10 @@
 #   (b) a `FactoryBot.define` block is another self (FactoryBot's definition proxy answers every name); left as before.
 #   (c) `config.include M, type: :request` mixes M into every group, not only request specs: the type filter is not read.
 #   (d) `include M` written in ONE group's body counts for every group, in every file: the including group is not kept.
-#   (e) a method of a reopened Class or Module is kept anywhere in a group, though only the group's own body is a class
+#   (e) a method of a reopened Class or Module, or of a module one includes, is kept anywhere in a group, though only the group's own body is a class
 #       object (inside `it` self is an example, which answers neither).
 #   (f) a module is known as far as the include writes its path: `include Admin::Helpers` keeps Admin::Helpers (and an
-#       Outer::Admin::Helpers) and not Other::Helpers, but a bare `include Tools` keeps Shed::Tools' methods too. A module
-#       the included one mixes in is known by its final segment alone, as the inheritance graph names it.
+#       Outer::Admin::Helpers) and not Other::Helpers, but a bare `include Tools` keeps Shed::Tools' methods too.
 #   (g) `[ A, B ].each { |m| config.include m }` names no constant at the include: A's and B's methods are refused.
 #   (h) `RSpec.configuration.include M`, written outside a configure block, is not read: M's methods are refused.
 #   (i) an include in a reopened Minitest::Spec is that class's, not a group's: its methods are refused in `describe … do`.
@@ -233,6 +233,12 @@ class Decoy
   def table_each; end
   def front_row; end
   def local_table; end
+  def with_env( h ); end
+  def encode_wire; end
+  def frame_wire; end
+  def wire_table; end
+  def sig( a = nil ); end
+  def everywhere; end
 end
 RUBY
 
@@ -592,6 +598,142 @@ RSpec.describe CmdParser do
 end
 RUBY
 
+# ── maintainer review, second pass (PR #1103, 2026-12-27) ───────────────────────────────────────────────────────────
+# 1. the ancestors of the MODULE the include names, by constant: never what a class or another module of its last segment
+# mixes in. `config.include Test::Helper::Formula` beside `class Formula` and `class Resource::Formula < Resource`.
+printf 'module Downloadable\n  def url( val = nil )\n    val\n  end\nend\n' > "$FIX/app/downloadable.rb"
+printf 'class Livecheck\n  def url( val = nil )\n    val\n  end\nend\n' > "$FIX/app/livecheck.rb"
+cat > "$FIX/app/resource.rb" <<'RUBY'
+class Resource
+  include Downloadable
+
+  class Formula < Resource
+  end
+end
+RUBY
+
+cat > "$FIX/app/shell.rb" <<'RUBY'
+module Shell
+  def with_env( hash )
+    hash
+  end
+end
+
+class Formula
+  include Shell
+end
+
+module Kernel
+  def with_env( hash )
+    hash
+  end
+end
+RUBY
+
+# an ancestor is the constant the module's own include resolves to, and what a module extends itself with is not handed on;
+# a concern's ClassMethods are, and what an ancestor mixes in is too
+cat > "$FIX/spec/support/wire_helper.rb" <<'RUBY'
+module Wire
+  module Codec
+    include Wire::Frame
+
+    def encode_wire
+      true
+    end
+  end
+
+  module Frame
+    def frame_wire
+      true
+    end
+  end
+end
+
+module Radio
+  module Codec
+    def encode_radio
+      true
+    end
+  end
+end
+
+module Tuning
+  def tune_only
+    true
+  end
+end
+
+module WireHelper
+  extend ActiveSupport::Concern
+  extend Tuning
+  include Wire::Codec
+
+  module ClassMethods
+    def wire_table
+      true
+    end
+  end
+end
+RUBY
+
+# 2. what a reopened Module or Class includes, every class object answers — a group's body is one — and what a reopened
+# Object includes, every object does. An Os::Module is not Module.
+cat > "$FIX/lib/roots.rb" <<'RUBY'
+module Typed
+  module Sig
+    def sig( arg = nil, &blk )
+    end
+  end
+end
+
+module EveryObject
+  def everywhere
+    true
+  end
+end
+
+module OsOnly
+  def os_only
+    true
+  end
+end
+
+class Module
+  include Typed::Sig
+end
+
+class Object
+  include EveryObject
+end
+
+module Os
+  class Module
+    include OsOnly
+  end
+end
+RUBY
+
+ANC=spec/requests/ancestry_spec.rb
+cat > "$FIX/$ANC" <<'RUBY'
+RSpec.describe "ancestry" do
+  include WireHelper
+  sig { void } # @module_include
+  wire_table # @concern_class_method
+
+  it "reaches" do
+    url "x" # @namesake_ancestor
+    with_env( {} ) # @namesake_ancestor_kernel
+    encode_wire # @ancestor_constant
+    frame_wire # @ancestor_of_ancestor
+    encode_radio # @ancestor_namesake
+    tune_only # @ancestor_extend
+    everywhere # @object_include
+    os_only # @nested_root_name
+    sig { void } # @module_include_in_example
+  end
+end
+RUBY
+
 REQ=spec/requests/widgets_spec.rb
 cat > "$FIX/$REQ" <<'RUBY'
 require "rails_helper"
@@ -788,6 +930,20 @@ refused charge         $DSL thread_new      "Thread.new yields"
 refused charge         $DSL yielding_helper "a helper that hands its block to each"
 refused charge         $DSL hook_namesake   "before do is RSpec's: no group reaches Hookset#before"
 
+echo "=== maintainer review, second pass: a mixed-in module's ancestors, by constant ==="
+refused url            $ANC namesake_ancestor "include Test::Helper::Formula hands over nothing class Formula or Resource::Formula mixes in"
+reaches with_env       "Kernel::with_env#"        $ANC namesake_ancestor_kernel "so Kernel#with_env stands alone, without class Formula's Shell"
+reaches encode_wire    "Codec::encode_wire#"      $ANC ancestor_constant "the module's own include, by the constant it resolves to"
+reaches frame_wire     "Frame::frame_wire#"       $ANC ancestor_of_ancestor "and that module's"
+refused encode_radio   $ANC ancestor_namesake "Radio::Codec is not the Wire::Codec the module includes"
+refused tune_only      $ANC ancestor_extend   "what the module extends itself with stays the module's own"
+reaches wire_table     "ClassMethods::wire_table#" $ANC concern_class_method "a concern's ClassMethods: the group class's"
+
+echo "=== maintainer review, second pass: what a reopened root includes ==="
+reaches sig            "Sig::sig#"                $ANC module_include  "class Module; include Typed::Sig: a group's body is a Module"
+reaches everywhere     "EveryObject::everywhere#" $ANC object_include  "class Object; include EveryObject: every example is an Object"
+refused os_only        $ANC nested_root_name  "Os::Module is not Module"
+
 echo "=== stated floors ==="
 pinned(){
     local n r; n="$( line "$2" "$3" )"
@@ -803,6 +959,7 @@ pinned cents         $MODEL other_group_include "MoneyHelper::cents#" "d: a grou
 pinned stamp_group   $REV   class_in_example "Class::stamp_group#"   "e: Class's method is kept inside an example too"
 pinned use_shed      $REV   bare_namesake "shed_tools.rb::Tools::use_shed#" "f: a module included by its bare name keeps every module's of that name"
 pinned table_each    $DSL   extend_in_example "TableHelper::table_each#" "e: an extended module's method is kept inside an example too"
+pinned sig           $ANC   module_include_in_example "Sig::sig#"    "e: what a reopened Module includes is kept inside an example too"
 # lost NAME MARK FLOOR — a helper Ruby does run, refused because the spelling that mixes it in is not read
 lost(){
     local n r; n="$( line "$DSL" "$2" )"
