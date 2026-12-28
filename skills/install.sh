@@ -6,7 +6,8 @@
 # Agent-Skills-standard SKILL.md files Hermes loads natively, plus the Hermes-native skills under
 # skills/hermes/; no `--hook` support there yet — Hermes exposes hooks: pre_tool_call in config.yaml
 # but hooks/ripwire-nudge.sh still switches on Claude tool names, so the port has not landed). An explicit path remains supported for CI and other clients:
-# skills/install.sh PATH.
+# skills/install.sh PATH. opencode: skills/install.sh --opencode installs to ${XDG_CONFIG_HOME:-~/.config}/opencode/skills,
+# where opencode 2.x's `skill` tool discovers them, plus its legend-seen plugin by default (below).
 # Add --hook explicitly to install the advisory PreToolUse + SessionStart hook for the selected client:
 # (for Claude, --hook also registers the SubagentStart routing note: `ripwire-nudge.sh --subagent-start`, a short
 # factual note for the Explore and Plan subagents, which do not load CLAUDE.md; RIPWIRE_SUBAGENT_ROUTE=0 turns it off)
@@ -82,7 +83,7 @@ abs_home()
 {
     _h="${HOME-}"
     if [ -z "$_h" ]; then
-        echo "skills/install.sh: HOME is unset or empty; refusing to guess a destination. Set HOME, name the destination (an explicit PATH argument), or set CLAUDE_CONFIG_DIR / AGENTS_HOME / CODEX_HOME / HERMES_HOME to an absolute path." >&2
+        echo "skills/install.sh: HOME is unset or empty; refusing to guess a destination. Set HOME, name the destination (an explicit PATH argument), or set CLAUDE_CONFIG_DIR / AGENTS_HOME / CODEX_HOME / HERMES_HOME / XDG_CONFIG_HOME to an absolute path." >&2
         return 1
     fi
     if ! is_abs_path "$_h"; then
@@ -97,7 +98,7 @@ abs_root()
     # $2 = the override variable's own value, "" when the HOME fallback was taken (then HOME itself must be usable)
     if [ -z "$2" ]; then abs_home >/dev/null || return 1; fi
     if [ -z "$1" ] || ! is_abs_path "$1"; then
-        echo "skills/install.sh: the destination root '$1' is not an absolute path (HOME, CLAUDE_CONFIG_DIR, AGENTS_HOME, CODEX_HOME and HERMES_HOME must be absolute); refusing to install relative to the current directory." >&2
+        echo "skills/install.sh: the destination root '$1' is not an absolute path (HOME, CLAUDE_CONFIG_DIR, AGENTS_HOME, CODEX_HOME, HERMES_HOME and XDG_CONFIG_HOME must be absolute); refusing to install relative to the current directory." >&2
         return 1
     fi
     printf '%s\n' "$1"
@@ -647,10 +648,14 @@ install_opencode_legend_seen_hook()
     echo "            word, so its answer leaves out legend definitions this session already received (rows unchanged)."
     echo "            RIPWIRE_LEGEND_SEEN=0 turns it off; delete $loader to remove it."
     mk_tmp "$loader"
+    # ONE export, the plugin module's default (2026-12-28, opencode 2.x): opencode 2.x refuses a module without a default
+    # { id, setup } object, and opencode 1.x calls every exported function as a plugin, so a second (named) export here would
+    # register the hook twice there. The module picks that default's shape from the host opencode's version at load.
     {
-        echo "// ripwire legend-seen loader — written by skills/install.sh --opencode --hook-legend-seen; delete this file to remove it."
+        echo "// ripwire legend-seen loader — written by skills/install.sh --opencode; delete this file to remove it."
         echo "import { pathToFileURL } from \"node:url\";"
-        echo "export const { RipwireLegendSeen } = await import( pathToFileURL( $quoted ).href );"
+        echo "const plugin = await import( pathToFileURL( $quoted ).href );"
+        echo "export default plugin.default;"
     } >"$tmp" && [ -s "$tmp" ] && mv "$tmp" "$loader" || { rm -f "$tmp"; echo "skills/install.sh: could not write $loader" >&2; exit 1; }
     echo "done. Registered ripwire's legend-seen plugin for opencode in $loader."
 }
@@ -854,17 +859,6 @@ if [ "$legendSeenOnly" -eq 1 ]; then
     esac
     exit 0
 fi
-if [ "$mode" = "opencode" ]; then
-    # opencode has no advisory hook slot: the legend-seen plugin is the ONLY thing this installer has for it, and
-    # ruling 111 makes it the default — so --opencode alone now installs it instead of refusing and naming the flag.
-    if [ "$wantLegendSeen" -eq 1 ]; then
-        install_opencode_legend_seen_hook
-        exit 0
-    fi
-    echo "skills/install.sh: --opencode --no-hook-legend-seen leaves nothing to install (the legend-seen plugin is the only thing this installer has for opencode); opencode reads ripwire's skills through AGENTS.md (ripwire wrap opencode)" >&2
-    exit 2
-fi
-
 # Preserve the established hook-only invocation: `--hook` changes settings but does not also install skills.
 if [ "$wantHook" -eq 1 ] && [ "$explicitMode" -eq 0 ]; then
     install_claude_hook
@@ -894,6 +888,10 @@ case "$mode" in
     codex-legacy) dst="$( abs_root "${CODEX_HOME:-$HOME/.codex}" "${CODEX_HOME:-}" )/skills" || exit 2 ;;
     claude) dst="$( abs_root "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CLAUDE_CONFIG_DIR:-}" )/skills" || exit 2 ;;
     hermes) dst="$( abs_root "${HERMES_HOME:-$HOME/.hermes}" "${HERMES_HOME:-}" )/skills" || exit 2 ;;
+    # opencode 2.x has a native `skill` tool that discovers SKILL.md directories under $XDG_CONFIG_HOME/opencode/skills (it
+    # also scans ~/.claude/skills and ~/.agents/skills, which only a Claude or Codex install fills). Measured against
+    # opencode 2.0.29, 2026-12-28: before this, --opencode installed the legend-seen plugin alone and opencode saw no skills.
+    opencode) dst="$( abs_root "${XDG_CONFIG_HOME:-$HOME/.config}" "${XDG_CONFIG_HOME:-}" )/opencode/skills" || exit 2 ;;
     path) dst="$explicitPath" ;;
 esac
 mkdir -p "$dst"
@@ -1250,9 +1248,18 @@ if [ "$wantHook" -eq 1 ]; then
         codex|codex-legacy) install_codex_hook; install_legend_seen_default codex ;;
         claude) install_claude_hook; install_legend_seen_default claude ;;
                 hermes) echo "skills/install.sh: --hook is not ported to the Hermes target yet (Hermes exposes hooks: pre_tool_call in config.yaml, but hooks/ripwire-nudge.sh still switches on Claude tool names); ripwire works via the CLI/MCP server there." >&2; exit 2 ;;
+        opencode) ;;   # opencode has no advisory hook slot; its legend-seen plugin is installed just below, --hook or not
         openclaw) echo "skills/install.sh: --hook is not supported for the openclaw target (openclaw's before_tool_call is a plugin API, not a shell hook slot); ripwire works via the CLI/MCP server there." >&2; exit 2 ;;
         path) echo "skills/install.sh: --hook needs --claude or --codex, not an explicit skill path" >&2; exit 2 ;;
     esac
+fi
+# opencode: the legend-seen plugin is its only hook, ON BY DEFAULT (ruling 111) after the skills; --no-hook-legend-seen skips it.
+if [ "$mode" = "opencode" ]; then
+    if [ "$wantLegendSeen" -eq 1 ]; then
+        install_opencode_legend_seen_hook
+    else
+        echo "skipped the opencode legend-seen plugin (--no-hook-legend-seen); a loader written earlier is left as it is"
+    fi
 fi
 # A Claude skills install registers the workflow hook by default (WORKFLOW-DEFAULT above); after --hook, so its disclosure
 # prints after the advisory hooks' own.

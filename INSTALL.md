@@ -193,7 +193,8 @@ holds a file but not that marker, such as your own. A directory `find` cannot fu
 
 ```bash
 for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" "${AGENTS_HOME:-$HOME/.agents}/skills" \
-         "$HOME/.agents/skills" "${CODEX_HOME:-$HOME/.codex}/skills" "${HERMES_HOME:-$HOME/.hermes}/skills"; do
+         "$HOME/.agents/skills" "${CODEX_HOME:-$HOME/.codex}/skills" "${HERMES_HOME:-$HOME/.hermes}/skills" \
+         "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"; do
   [ -d "$d" ] || continue
   find "$d" -maxdepth 1 -name 'ripwire-*' -type l -delete
   find "$d" -mindepth 1 -maxdepth 1 -name 'ripwire-*' -type d -exec sh -c \

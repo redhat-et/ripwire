@@ -134,6 +134,27 @@ legacyFound=$( find -L "$CODEX_ROOT/skills" -mindepth 2 -maxdepth 2 -name SKILL.
     && ok "--codex-legacy retains the CODEX_HOME/skills compatibility path" \
     || no "--codex-legacy exposed $legacyFound of $shipped skills under CODEX_HOME/skills"
 
+# ---- 2c) opencode 2.x (2026-12-28): --opencode installs the skills where opencode's `skill` tool discovers them ----
+# opencode 2.0.29 scans $XDG_CONFIG_HOME/opencode/skills (default ~/.config/opencode/skills) for SKILL.md directories. Before
+# this, --opencode installed the legend-seen plugin alone, so an opencode-only user's agent saw no ripwire skill, and
+# --opencode --no-hook-legend-seen refused with status 2 having installed nothing: these arms are red on that tree.
+# --no-hook-legend-seen keeps the plugin (gated in legendseenportcheck.sh) out of what is measured here.
+OPENCODE_HOME="$TMP/opencode-home"; OPENCODE_XDG="$TMP/opencode-xdg"
+HOME="$OPENCODE_HOME" XDG_CONFIG_HOME= bash "$SK/install.sh" --opencode --no-hook-legend-seen >"$TMP/oc-default.out" 2>&1; ocRc=$?
+ocFound=$( find -L "$OPENCODE_HOME/.config/opencode/skills" -mindepth 2 -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l | tr -d ' ' )
+ocManifest=$( grep -c '^skill=' "$OPENCODE_HOME/.config/opencode/skills/.ripwire-manifest-v1" 2>/dev/null ); ocManifest="${ocManifest:-0}"
+{ [ "$ocRc" -eq 0 ] && [ "$ocFound" -eq "$shipped" ] && [ "$ocManifest" -eq "$shipped" ]; } \
+    && ok "(2c) --opencode exposes all $shipped skills under ~/.config/opencode/skills, and the manifest lists exactly them" \
+    || no "(2c) --opencode: rc=$ocRc, $ocFound of $shipped skills under ~/.config/opencode/skills, manifest $ocManifest ($( tail -1 "$TMP/oc-default.out" ))"
+{ [ ! -e "$OPENCODE_HOME/.claude" ] && [ ! -e "$OPENCODE_HOME/.agents" ] && [ ! -e "$OPENCODE_HOME/.config/opencode/plugin" ]; } \
+    && ok "(2c) --opencode --no-hook-legend-seen touches no Claude or Codex skill home and writes no plugin" \
+    || no "(2c) --opencode --no-hook-legend-seen wrote outside opencode's skill root: $( ls -A "$OPENCODE_HOME" "$OPENCODE_HOME/.config/opencode" 2>/dev/null | tr '\n' ' ' )"
+HOME="$OPENCODE_HOME" XDG_CONFIG_HOME="$OPENCODE_XDG" bash "$SK/install.sh" --opencode --no-hook-legend-seen >/dev/null 2>&1
+ocXdgFound=$( find -L "$OPENCODE_XDG/opencode/skills" -mindepth 2 -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l | tr -d ' ' )
+[ "$ocXdgFound" -eq "$shipped" ] \
+    && ok "(2c) XDG_CONFIG_HOME relocates the opencode skill root, as opencode itself resolves it" \
+    || no "(2c) --opencode with XDG_CONFIG_HOME: $ocXdgFound of $shipped skills under \$XDG_CONFIG_HOME/opencode/skills"
+
 # ---- 3) ROUTE INTEGRITY: every ripwire-<name> a skill references must be a shipped skill ----
 # Catches a routing header / body that points at a deleted or misspelled skill (the phantom-route bug).
 # A shipped Claude Code subagent (skills/agents/<name>.md, lane LC1: ripwire-locator) is a real route target too; a
@@ -594,7 +615,7 @@ UNINSTALL="$( awk '/^\*\*2\. Skills\.\*\*/{s=1} s&&/^```bash$/{c=1;next} c&&/^``
 if [ -z "$UNINSTALL" ]; then
     no "(U) INSTALL.md has no \`\`\`bash block after \"**2. Skills.**\" — the uninstall this arm runs is gone"
 else
-    ( cd "$U" && env -u AGENTS_HOME -u CODEX_HOME -u HERMES_HOME HOME="$U/home" CLAUDE_CONFIG_DIR="$U/claude" sh -c "$UNINSTALL" ) >"$U.out" 2>&1
+    ( cd "$U" && env -u AGENTS_HOME -u CODEX_HOME -u HERMES_HOME -u XDG_CONFIG_HOME HOME="$U/home" CLAUDE_CONFIG_DIR="$U/claude" sh -c "$UNINSTALL" ) >"$U.out" 2>&1
     U_RC=$?
     leftRw="$( cd "$UD" && ls -d ripwire-* 2>/dev/null | tr '\n' ' ' )"
     { [ "$U_RC" -eq 0 ] && [ ! -e "$UD/ripwire-legacy-gone" ] && [ ! -e "$UD/ripwire-nested-gone" ]; } \
@@ -607,6 +628,15 @@ else
     [ "$leftRw" = "ripwire-mine ripwire-router-bytecopy " ] \
         && ok "(U) every marked copy the installer made is gone; only the two kept directories remain" \
         || no "(U) after the documented uninstall these ripwire-* remain: $leftRw"
+    # opencode (2026-12-28): the same block also clears what --opencode installed under ~/.config/opencode/skills
+    UO="$TMP/uninstall-opencode"; mkdir -p "$UO/home"
+    env -u XDG_CONFIG_HOME HOME="$UO/home" bash "$SK/install.sh" --opencode --no-hook-legend-seen >/dev/null 2>&1
+    uoBefore="$( ls -d "$UO/home/.config/opencode/skills"/ripwire-* 2>/dev/null | wc -l | tr -d ' ' )"
+    ( cd "$UO" && env -u AGENTS_HOME -u CODEX_HOME -u HERMES_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR HOME="$UO/home" sh -c "$UNINSTALL" ) >"$UO.out" 2>&1
+    uoAfter="$( ls -d "$UO/home/.config/opencode/skills"/ripwire-* 2>/dev/null | wc -l | tr -d ' ' )"
+    { [ "$uoBefore" -eq "$shipped" ] && [ "$uoAfter" -eq 0 ] && [ ! -e "$UO/home/.config/opencode/skills/.ripwire-manifest-v1" ]; } \
+        && ok "(U) the documented uninstall removes the $shipped skills --opencode installed, and their manifest" \
+        || no "(U) opencode skills: $uoBefore installed, $uoAfter left after the documented uninstall (want $shipped then 0)"
 fi
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -640,7 +670,7 @@ hd_run J1 HOME= --
 { [ "$HD_RC" -eq 2 ] && printf '%s' "$HD_OUT" | grep -q 'HOME'; } \
     && ok "(J) an empty HOME is refused with status 2 and a message naming HOME" \
     || no "(J) an empty HOME exited $HD_RC (expected 2 + a HOME message): $HD_OUT"
-for _c in "CLAUDE_CONFIG_DIR|relcfg|" "AGENTS_HOME|relagents|--codex" "CODEX_HOME|relcodex|--codex-legacy" "HERMES_HOME|relhermes|--hermes"
+for _c in "CLAUDE_CONFIG_DIR|relcfg|" "AGENTS_HOME|relagents|--codex" "CODEX_HOME|relcodex|--codex-legacy" "HERMES_HOME|relhermes|--hermes" "XDG_CONFIG_HOME|relxdg|--opencode"
 do
     _var="${_c%%|*}"; _rest="${_c#*|}"; _val="${_rest%%|*}"; _flag="${_rest#*|}"
     # shellcheck disable=SC2086
@@ -650,10 +680,10 @@ do
         || no "(J) relative $_var=$_val: rc=$HD_RC, created=$( ls "$HD_CWD" | tr '\n' ' ' ) (expected rc 2 and nothing created)"
 done
 # a relative HOME is refused in EVERY mode that falls back to it, --openclaw's own `$HOME/.agents` included
-for _f in "" --codex --codex-legacy --openclaw --hermes
+for _f in "" --codex --codex-legacy --openclaw --hermes --opencode
 do
     # shellcheck disable=SC2086
-    hd_run "J-relhome${_f:-claude}" HOME=relhome -- $_f
+    hd_run "J-relhome${_f:-claude}" HOME=relhome XDG_CONFIG_HOME= -- $_f
     { [ "$HD_RC" -eq 2 ] && [ ! -e "$HD_CWD/relhome" ] && printf '%s' "$HD_OUT" | grep -q 'HOME'; } \
         && ok "(J) a relative HOME is refused (status 2) for ${_f:-the default Claude install}, nothing created" \
         || no "(J) relative HOME with ${_f:-the default install}: rc=$HD_RC, created=$( ls "$HD_CWD" | tr '\n' ' ' ) (expected rc 2 and nothing created)"
