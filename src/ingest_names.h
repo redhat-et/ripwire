@@ -2018,7 +2018,10 @@ inline TSNode svBodyStart( TSNode defNode )
 
 // The owner a Swift ancestor names for a type declared inside it, or nullopt when the ancestor is no owner: a struct / class / enum /
 // actor / protocol its own name; an extension the last segment of its extended type as written (`extension Foundation.
-// PredicateExpressions` → "PredicateExpressions"); a function, init, deinit or subscript its name (a function-local type).
+// PredicateExpressions` → "PredicateExpressions"); a function, init, deinit or subscript its name (a function-local type); a closure
+// "{closure}", which no written path segment can spell (`let make = { struct Local {} }`: a closure-local type is never top level,
+// #1164 review).
+inline constexpr std::string_view kSwiftClosureOwner = "{closure}";
 inline std::optional<std::string> swiftOwnerNameOf( TSNode p, std::string_view src )
 {
     const char* t = ts_node_type( p );
@@ -2043,6 +2046,10 @@ inline std::optional<std::string> swiftOwnerNameOf( TSNode p, std::string_view s
     {
         const std::string_view kind( t );
         return std::string( kind.substr( 0, kind.find( '_' ) ) );   // the keyword the definition is named by (tags.scm)
+    }
+    if( kindIs( t, "lambda_literal" ) )
+    {
+        return std::string( kSwiftClosureOwner );
     }
     return std::nullopt;
 }
@@ -2138,8 +2145,8 @@ inline constexpr std::array<std::string_view, 4> kSwiftTypeDeclKinds = { "class_
 // or, under an ERROR node the parse recovered, the header the layout shows: swiftOwnerFromLayout),
 // the IMMEDIATE-segment contract every scope walker keeps (`struct A { struct B { struct C {} } }` → C's "B"). graph.h
 // siblingPathAdmits reads it to match an `extension A.B: P` against the type it names. A function-local type scopes to its
-// function, so it never reads as top-level. "" for a top-level type and for every definition that is no type: a member keeps no
-// scope, as before.
+// function and a closure-local one to "{closure}", so neither reads as top-level. "" for a top-level type and for every definition
+// that is no type: a member keeps no scope, as before.
 inline std::string swiftTypeOwnerOf( TSNode nameNode, std::string_view src )
 {
     const TSNode def = parentOf( nameNode );

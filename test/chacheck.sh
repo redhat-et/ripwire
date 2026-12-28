@@ -458,5 +458,18 @@ wantImpl PT1 "" "extension X.B.C lists neither C: an extension-declared C is kno
 wantSites PT1 One.swift "5 " "extension X.B.C keeps its extends site (:5)"
 wantFloor PT1 "the X.B.C conformance is disclosed"
 
+# A type local to a closure scopes to "{closure}", never top level (#1164 review, CodeRabbit T2). `let make = { struct Local {} }`
+# beside a top-level `struct Local` made an undecided same-file tie (nobody); and from another file than the top-level Widget, the
+# same-file rule took the closure's Widget, with no floor. Red on 931c15213 (PT2 nobody + floor; PT2b Widget@Make.swift:2).
+T2D="$TMP/s1164t2"; mkdir -p "$T2D"
+printf 'protocol PT2 {}\nstruct Local {}\nlet make = {\n    struct Local {}\n    return Local()\n}\nextension Local: PT2 {}\n' >"$T2D/Closure.swift"
+printf 'struct Widget {}\n' >"$T2D/Top.swift"
+printf 'let build = {\n    struct Widget {}\n    return Widget()\n}\nprotocol PT2b {}\nextension Widget: PT2b {}\n' >"$T2D/Make.swift"
+for n in PT2 PT2b; do
+    "$BIN" "$T2D" --no-cache --lego=$n 2>/dev/null >"$TMP/slego_$n" || no "Swift closure-local type: ripwire --lego=$n exited non-zero"
+done
+wantImpl PT2 "Local@Closure.swift:2 " "a bare extension Local lists the top-level Local, not the one local to the closure beside it"
+wantImpl PT2b "Widget@Top.swift:1 " "a bare extension Widget lists the top-level Widget, never the closure-local Widget of the clause's own file"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
