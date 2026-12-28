@@ -224,29 +224,26 @@ printf '%s' "$out" | grep -qF "did you mean" \
     && no "M9 --callers=DoesNotExist: the read verb fabricated a candidate too" \
     || ok "M9 --callers=DoesNotExist: no candidate — the same answer the edit verbs now give"
 
-# ═══════════════════════════════════════════════════════════════════════════
-echo
-echo "=== (U) unit oracle: boundedEditDistance (OSA), nearest names and --given ranking ==="
-# ═══════════════════════════════════════════════════════════════════════════
-BUILD_DIR="$( cd "$( dirname "$BIN" )" && pwd )"
-FLAGS_MK="$BUILD_DIR/CMakeFiles/ripwire.dir/flags.make"; LINK_TXT="$BUILD_DIR/CMakeFiles/ripwire.dir/link.txt"
-if [ ! -f "$FLAGS_MK" ] || [ ! -f "$LINK_TXT" ]; then
-    no "(U) cannot find CMake flags under $BUILD_DIR: the unit arm needs a Unix Makefiles build"
-elif ! cxxflags_load "$FLAGS_MK"; then
-    no "(U) cannot parse $FLAGS_MK without executing it"
+OBJ="$(dirname "$BIN")/CMakeFiles/ripwire.dir"
+if [ ! -f "$OBJ/flags.make" ] || [ ! -f "$OBJ/link.txt" ]; then
+    no "(U) missing CMake flags or link command under $OBJ: the unit arm needs a Unix Makefiles build"
+elif ! cxxflags_load "$OBJ/flags.make"; then
+    no "(U) cannot parse $OBJ/flags.make without executing it"
 else
-    CXX="$( awk 'NR==1{ print $1; exit }' "$LINK_TXT" )"
+    CXX="$( awk 'NR==1{ print $1; exit }' "$OBJ/link.txt" )"
     [ -n "$CXX" ] && command -v "$CXX" >/dev/null 2>&1 || CXX="$( command -v c++ || command -v clang++ )"
-    DIAG_OBJ="$BUILD_DIR/CMakeFiles/ripwire.dir/src/infra/diagnostics.cpp.o"
-    DIAG_LINK=(); [ -f "$DIAG_OBJ" ] && DIAG_LINK=( "$DIAG_OBJ" )
+    diag="$OBJ/src/infra/diagnostics.cpp.o"
+    [ -f "$diag" ] || diag=''
     if "$CXX" "${CXX_FLAGS[@]}" "${CXX_DEFINES[@]}" -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG -D_GLIBCXX_ASSERTIONS \
-         "${CXX_INCLUDES[@]}" -I"$ROOT/src" "$ROOT/test/didyoumean_unit.cpp" "${DIAG_LINK[@]}" -o "$TMP/didyoumean_unit" >"$TMP/u_build.log" 2>&1; then
-        "$TMP/didyoumean_unit" >"$TMP/u_run.log" 2>&1; urc=$?
-        n="$( grep -c '  PASS' "$TMP/u_run.log" | tr -d ' ' )"
-        if [ "$urc" = 0 ] && [ "$n" -ge 7 ]; then ok "(U) didyoumean_unit: $n case(s) hold"
-        else no "(U) didyoumean_unit rc=$urc, $n case(s) passed:"; grep -E 'FAIL|assert|Assertion|out of bounds' "$TMP/u_run.log" | head -6 | sed 's/^/        /'; fi
+         "${CXX_INCLUDES[@]}" -I"$ROOT/src" "$ROOT/test/didyoumean_unit.cpp" ${diag:+"$diag"} -o "$TMP/didyoumean_unit" >"$TMP/u_build.log" 2>&1; then
+        "$TMP/didyoumean_unit" >"$TMP/u_run.log" 2>&1
+        urc=$?
+        n="$( grep -c '^  PASS  ' "$TMP/u_run.log" )"
+        { [ "$urc" = 0 ] && [ "$n" -ge 7 ]; } \
+            && ok "(U) didyoumean_unit: $n case(s) hold" \
+            || no "(U) didyoumean_unit rc=$urc, $n case(s) passed: $(grep -m6 -E 'FAIL|assert|Assertion|out of bounds' "$TMP/u_run.log")"
     else
-        no "(U) didyoumean_unit does not compile:"; grep -m6 -E 'error' "$TMP/u_build.log" | sed 's/^/        /'
+        no "(U) didyoumean_unit does not compile: $(grep -m6 'error' "$TMP/u_build.log")"
     fi
 fi
 
