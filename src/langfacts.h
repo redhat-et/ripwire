@@ -389,7 +389,8 @@ struct LangFacts
     /// Swift (#1153 review): the type an `extension A.B: P` extends is the one its WRITTEN path names, not every type with its last
     /// segment. A bare name takes only a top-level type, `A.B` only a B declared directly in A (Symbol::scope, DefScopeWalker::
     /// SwiftTypes; recursively for `A.B.C`), and a leading segment that names no in-tree type (`Swift.`, `Foundation.`) may be
-    /// dropped; a protocol is never
+    /// dropped only where it names a directory of the candidate's path under writtenModule (a module directory: `Kit.Widget` in
+    /// Sources/Kit/; #1164 review: `extension Swift.Result: P` never lists an in-tree `enum Result`); a protocol is never
     /// the extended type. The clause keeps the path in memberVia (ingest_relations.h emitCapturedImplBase). graph.h siblingPathAdmits.
     /// false: the last segment alone (Rust `impl T for a::X`, test/chacheck.sh section 10).
     bool implementorWrittenPath = false;

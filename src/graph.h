@@ -10904,12 +10904,17 @@ inline bool declaredAt( const IngestResult& ing, NodeId c, std::string_view owne
     return !named || std::ranges::any_of( idsNamed( owner.segment ), [ & ]( NodeId o ) { return isType( o ) && declaredAt( ing, o, owner.rest, idsNamed, isType ); } );
 }
 
+inline bool writtenHeadNamesModule( std::span<const std::string_view> head, std::string_view rel, WrittenModuleRule rule );   // defined below
+
 // LangFacts::implementorWrittenPath (Swift): may the type `extension W: P` writes be the candidate `c`? W is the clause's written path
 // (memberVia, ingest_relations.h emitCapturedImplBase; a bare name rides `qualifier` alone). c must be declared at W's owner path
-// (declaredAt), or at that path less a leading segment that names no in-tree type (a module: `Swift.Range`, `Foundation.X.Y`). So a
-// bare name takes only a top-level type, `A.B` only a B declared directly in A, `A.B.C` only a C in that B, and a function-local type
-// never. A protocol is no extended type (`extension P2: P1` does not compile). Every other language admits every candidate (Rust's
-// last segment alone, test/chacheck.sh section 10).
+// (declaredAt), or at that path less a leading segment that names no in-tree type (a module: `Swift.Range`, `Foundation.X.Y`) AND
+// names a directory of c's path under the language's writtenModule rule (Swift DirsOnly: a module directory, `Sources/Kit/` for
+// `Kit.Widget`; verbatim case, `_` for `-`). Without that directory a module qualifier names the module's own type, not the in-tree
+// namesake it was written to avoid (`extension Swift.Result: P` beside an in-tree `enum Result`), and the clause lists nobody, with
+// its floor (#1164 review). So a bare name takes only a top-level type, `A.B` only a B declared directly in A, `A.B.C` only a C in
+// that B, and a function-local type never. A protocol is no extended type (`extension P2: P1` does not compile). Every other language
+// admits every candidate (Rust's last segment alone, test/chacheck.sh section 10).
 template <typename IdsNamed, typename IsType>
 inline bool siblingPathAdmits( const IngestResult& ing, const Reference& r, NodeId c, const IdsNamed& idsNamed, const IsType& isType )
 {
@@ -10926,8 +10931,10 @@ inline bool siblingPathAdmits( const IngestResult& ing, const Reference& r, Node
     {
         return true;
     }
-    const DottedCut module = cutDotted( owners, /*atLast=*/false );
-    return !owners.empty() && std::ranges::none_of( idsNamed( module.segment ), isType ) && declaredAt( ing, c, module.rest, idsNamed, isType );
+    const DottedCut                     module = cutDotted( owners, /*atLast=*/false );
+    const std::array<std::string_view, 1> head   = { module.segment };
+    return !owners.empty() && std::ranges::none_of( idsNamed( module.segment ), isType ) && declaredAt( ing, c, module.rest, idsNamed, isType )
+           && writtenHeadNamesModule( head, rootRelPath( ing, ing.symbols[ c ].fileId ), langFacts( r.lang ).writtenModule );
 }
 
 // The sibling implementor of `r` (siblingImplementorOf) among the types its written path admits (siblingPathAdmits). `idsNamed`

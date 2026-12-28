@@ -333,7 +333,8 @@ NS=$( grep -c 'role="extends"' "$TMP/euses_bases" || true )
 # ── 12) #1126: Swift `extension Type: Protocol` on the same @reference.base + @implementor path (test/chafix1126, names read by
 # hand). Red on main 972c96830: Bar listed B and S only and no extension had an extends site. The name of an extended type is
 # looked up like Rust's, except that its WRITTEN path must name it (LangFacts::implementorWrittenPath, #1153 review: a bare name only
-# a top-level type, `A.B` only a B declared in A, a leading module segment dropped) and that on a tie LangFacts::
+# a top-level type, `A.B` only a B declared in A, a leading module segment dropped only where it names a directory of the
+# candidate's path) and that on a tie LangFacts::
 # implementorTieNeedsSameFile takes the ONE candidate the extension's own file declares; otherwise nobody is listed and
 # implementors_floor="1" stays (Rust keeps its last-segment, lowest-id rule, section 10).
 FIX1126="$ROOT/test/chafix1126"
@@ -389,7 +390,11 @@ wantFloor Ghost "the unmatched Thing.Shelf / Modded clauses are disclosed"
 # positives: a nested type extended from another file beside a top-level namesake, a module-qualified top-level type beside a
 # nested namesake, three levels beside the same two levels under another owner, a type nested by an extension, and its bare namesake
 wantImpl Fits "Shelf@path/Rack.swift:2 " "extension Rack.Shelf (from path/Fit.swift) lists Rack's Shelf, not the top-level Shelf"
-wantImpl Modded "Thing@path/Thing.swift:1 " "extension MyModule.Thing drops the module segment and lists the top-level Thing, not Rack.Thing"
+# a dropped module segment must name a directory of the candidate's path (#1164 review): MyModule names none of path/Thing.swift's,
+# so MyModule.Thing is that module's own Thing, not the in-tree one (and never Rack.Thing): nobody, the floor, the site kept
+wantImpl Modded "" "extension MyModule.Thing lists neither the top-level Thing (MyModule is no directory of path/Thing.swift) nor Rack.Thing"
+wantSites Modded path/Fit.swift "7 " "extension MyModule.Thing keeps its extends site (:7)"
+wantFloor Modded "the MyModule.Thing conformance is disclosed"
 wantImpl Three "Gamma@path/Deep3.swift:3 " "extension Alpha.Beta.Gamma lists Alpha's Beta's Gamma, not Omega's"
 wantImpl Binned "Bin@path/RackExt.swift:2 Bin@path/RackExt.swift:4 " "extension Rack.Bin lists the Bin an extension of Rack declares; bare Bin the top-level one"
 # interface-file shapes (bodyless members, test/chafix1126/iface): extension Swift.Set takes no nested Placement.Set; and parse
@@ -406,6 +411,39 @@ wantFloor Keyed "the folded Keyed clause stays disclosed"
 # so the bare `extension Fixed : Sizing` still lists it (iface/Dims.swift)
 s1126 --lego=Sizing "$TMP/slego_Sizing"
 wantImpl Sizing "Fixed@iface/Dims.swift:9 " "a top-level type parse recovery nested in the declaration before it keeps top level"
+
+# A MODULE qualifier (#1164 review): a leading segment that names no in-tree type is dropped only when it names a directory of the
+# candidate's path (LangFacts::writtenModule, Swift DirsOnly: a module directory, SwiftPM's Sources/<Module>/; verbatim case, `_`
+# for `-`). Otherwise `extension Swift.Result: P` beside an in-tree `enum Result` listed the in-tree Result with no floor: the
+# qualifier is written exactly when the bare name collides. Red on 9fef7717e for Swift.Result and Foundation.Data.
+M1164="$TMP/s1164"; mkdir -p "$M1164/Model" "$M1164/Sources/Kit" "$M1164/Sources/App" "$M1164/lower/kit"
+printf 'enum Result {\n    case ok\n}\nprotocol PShadowMod {}\nextension Swift.Result: PShadowMod {}\n' >"$M1164/Shadow.swift"
+printf 'struct Data {\n    let bytes: [UInt8]\n}\n' >"$M1164/Model/Data.swift"
+printf 'import Foundation\nprotocol PData {}\nextension Foundation.Data: PData {}\n' >"$M1164/Model/FoundationDataExt.swift"
+printf 'public struct Widget {}\n' >"$M1164/Sources/Kit/Widget.swift"
+printf 'protocol PKit {}\nextension Kit.Widget: PKit {}\n' >"$M1164/Sources/App/KitExt.swift"
+printf 'struct Gizmo {}\nprotocol PGizmo {}\nextension Kit.Gizmo: PGizmo {}\n' >"$M1164/Sources/App/Gizmo.swift"
+printf 'struct Bolt {}\n' >"$M1164/lower/kit/Bolt.swift"
+printf 'protocol PBolt {}\nextension Kit.Bolt: PBolt {}\n' >"$M1164/Sources/App/BoltExt.swift"
+# a type nested by `extension Host.Part` is Part's (the extension's LAST segment), so `extension Host.Part.Sub` lists it
+printf 'struct Host {}\nextension Host {\n    struct Part {}\n}\n' >"$M1164/Host.swift"
+printf 'extension Host.Part {\n    struct Sub {}\n}\nstruct Sub {}\nprotocol PDeepExt {}\nextension Host.Part.Sub: PDeepExt {}\n' >"$M1164/HostDeep.swift"
+for n in PShadowMod PData PKit PGizmo PBolt PDeepExt; do
+    "$BIN" "$M1164" --no-cache --lego=$n 2>/dev/null >"$TMP/slego_$n" || no "Swift module qualifier: ripwire --lego=$n exited non-zero"
+    "$BIN" "$M1164" --no-cache --uses=$n 2>/dev/null >"$TMP/suses_$n" || no "Swift module qualifier: ripwire --uses=$n exited non-zero"
+done
+wantImpl PShadowMod "" "extension Swift.Result lists no in-tree Result (Swift names no directory of Shadow.swift)"
+wantSites PShadowMod Shadow.swift "5 " "extension Swift.Result keeps its extends site (:5)"
+wantFloor PShadowMod "the Swift.Result conformance is disclosed"
+wantImpl PData "" "extension Foundation.Data lists no in-tree Data (Model/Data.swift)"
+wantSites PData Model/FoundationDataExt.swift "3 " "extension Foundation.Data keeps its extends site (:3)"
+wantFloor PData "the Foundation.Data conformance is disclosed"
+wantImpl PKit "Widget@Sources/Kit/Widget.swift:1 " "extension Kit.Widget lists the Widget under the module directory Sources/Kit/"
+wantImpl PGizmo "" "extension Kit.Gizmo lists no Gizmo outside a Kit directory (Sources/App/Gizmo.swift)"
+wantFloor PGizmo "the Kit.Gizmo conformance is disclosed"
+wantImpl PBolt "" "extension Kit.Bolt lists no Bolt under lower/kit/ (a module directory is matched verbatim, case included)"
+wantFloor PBolt "the Kit.Bolt conformance is disclosed"
+wantImpl PDeepExt "Sub@HostDeep.swift:2 " "extension Host.Part.Sub lists the Sub that extension Host.Part declares, not the top-level Sub"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
