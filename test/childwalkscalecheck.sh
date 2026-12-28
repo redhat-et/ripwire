@@ -305,6 +305,10 @@ for n in ( 1000, 16000 ):
     # children; the control floods the file after the type
     w( "swiftdecl/n%d/Big.swift" % n, [ "struct" ] + [ C ] * n + [ "Plain {", "    func go() {}", "}" ] )
     w( "swiftdecl_off/n%d/Big.swift" % n, [ "struct Plain {", "    func go() {}", "}" ] + [ C ] * n )
+    # steer_swiftBindingList (CodeRabbit on #1120) and the binds pass's namedChildOfKind — a Swift property declaration whose binding list is N
+    # comments wide; the control floods the function body after the declaration
+    w( "swiftsteer/n%d/Big.swift" % n, [ "func wide() -> Int {", "    var a = 0," ] + [ C ] * n + [ "        b = 1", "    return a + b", "}" ] )
+    w( "swiftsteer_off/n%d/Big.swift" % n, [ "func wide() -> Int {", "    var a = 0, b = 1" ] + [ C ] * n + [ "    return a + b", "}" ] )
     # nodesMatchExactly — two flooded argument_lists joined by a repeated metavariable (`$X == $X`); its
     # control runs the SAME --pattern over the same two floods placed in the body OUTSIDE both argument
     # lists, so both sides execute nodesMatchExactly and only the flooded list differs (CodeRabbit, #130)
@@ -554,6 +558,7 @@ pair "(B33) pyMethodsKeyword"           pyroute      pyroute_off     "a route de
 pair "(B34) jsMethodProperty"           jsfetch      jsfetch_off     "fetch()'s options object 16000 children wide vs the identical flood after the call"
 pair "(B35) captureTagsFacts/objc-body" objcbody     objcbody_off    "an ObjC method_definition 16000 children wide vs the identical flood after the method"
 pair "(B40) swiftDeclCarriesMainAttr"   swiftdecl    swiftdecl_off   "a Swift struct declaration 16000 children wide vs the identical flood after the struct"
+pair "(B43) steer_swiftBindingList+namedChildOfKind" swiftsteer swiftsteer_off "a Swift property declaration 16000 children wide vs the identical flood after it in the body"
 b_pm_off="$(  usercpu "$TMP/patmeta_off/n16000" "$BIN" --pattern='$X == $X' )"
 b_pm_walk="$( usercpu "$TMP/patmeta/n16000"     "$BIN" --pattern='$X == $X' )"
 arm "(B36) nodesMatchExactly" "$b_pm_off" "$b_pm_walk" 8 0.30 "--pattern='\$X == \$X' over two 16000-comment argument lists vs the same pattern with the floods outside both lists"
@@ -885,7 +890,7 @@ else
                  phpuse phpuse_off jsrequire jsrequire_off rubyns rubyns_off rubymixin rubymixin_off exalias exalias_off \
                  cppusing cppusing_off rustattr rustattr_off csattr csattr_off testmacro testmacrosemi testmacro_off \
                  fieldstatic fieldstatic_off pyenum pyenum_off exkw exkw_off excall excall_off pybind pybind_off \
-                 externc externc_off pyroute pyroute_off jsfetch jsfetch_off objcbody objcbody_off swiftdecl swiftdecl_off patmeta patmeta_off; do
+                 externc externc_off pyroute pyroute_off jsfetch jsfetch_off objcbody objcbody_off swiftdecl swiftdecl_off swiftsteer swiftsteer_off patmeta patmeta_off; do
             cmp_pair "$TMP/$d/$n" --top-k=100000
         done
         cmp_pair "$TMP/patmeta/$n"     --pattern='$X == $X'

@@ -434,7 +434,15 @@ constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-g
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 462;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 463;          // bump on any grammar/.scm/extraction change
+                                                      // 463 = 2026-12-28, community train 1227, the train's ONE landing number (main's 462 -> 463, rebased onto 7483d2d26; rich file tag 464),
+                                                      //   members in landing order: #1111 / #551 (@thebrownhuman, PR placeholder 456): a Dart `import` / `export` URI is
+                                                      //   an @import.path capture (queries/dart/tags.scm, DepDialect::Dart), so a Dart file's Include records move;
+                                                      //   #1090 / #873 (@Tanay1677, PR placeholder 452 then 460):
+                                                      //   the steering walk reads Swift (tanglelang.h SteerDecl::Swift), so cached Swift steer and tangle scores move;
+                                                      //   #1087 / #1055 (@thebrownhuman, PR placeholder 450): TypeScript and JavaScript class bases are @reference.base
+                                                      //   captures (queries/{typescript,tsx,javascript}/tags.scm, LangFacts::basesAsCaptures); expressionBase is gone.
+                                                      //   kCacheVersion unchanged (66). Caches written by 462 hold none of the three. (The train first landed as 460 on f5c5bb7bc.)
                                                       // 462 = 2026-12-27, lane ruby-example-group-self (PLACEHOLDER above main's 458 and its rich file tag 459; rich
                                                       //   file tag 463; the landing renumbers; 460 was this lane's first round): a Ruby file's RSpec example groups record LocalBindKind::RubyGroupSelf
                                                       //   spans and RubyGroupMixin modules, and a def that hands its block on RubyBlockTaker
@@ -2276,9 +2284,9 @@ static_assert( quality::kBuildParserVerMirror == kBuildParserVer, "quality.h's k
 // shape facts, so any such edit fails here until the pin moves — in the commit that bumps kParserVer. What this cannot see is
 // a change to the WALK that reads the rows (ingest_metrics.h): that needs its bump by hand, as every extraction change does.
 #ifdef RIPWIRE_HAVE_SYSTEMVERILOG
-static_assert( kTangleLangRowsHash == 0x7c1117b0d14eea6eull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );   // the default rows + the SystemVerilog row
+static_assert( kTangleLangRowsHash == 0x585d1237f77d2e06ull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );   // the default rows + the SystemVerilog row
 #else
-static_assert( kTangleLangRowsHash == 0xe3aab537efd93540ull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );
+static_assert( kTangleLangRowsHash == 0xe85c73c5a440d0e8ull, "a tanglelang.h row changed: bump kParserVer (and quality.h's mirror) and re-pin this hash in the same commit" );
 #endif
 
 // A1 (team-index artifact): architecture/ABI tag for the cache-blob header. The blob is NATIVE-ENDIAN —

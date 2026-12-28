@@ -2,7 +2,7 @@
 """tanglefixtures.py STAGE DIR — write the tanglecheck.sh fixture tree for one history stage.
 
 STAGE: v1 (the tagged release), wip then c2 (two commits of a side branch merged --no-ff after it), wt (the working tree the gate
-judges). lua: the four steer shapes below in Lua, alone (steerluacheck.sh, #873). kotlin: the same in Kotlin (steerkotlincheck.sh).
+judges). lua: the four steer shapes below in Lua, alone (steerluacheck.sh, #873). kotlin and swift: their twins in steerkotlincheck.sh and steerswiftcheck.sh.
 dart: the same in Dart (steerdartcheck.sh).
 Each function lives in its own file so a row's p= names it alone. Shapes (C++):
   tangled   — new in wt: a depth-6 region, a steering flag set inside it and read 60 statements later (a row).
@@ -333,6 +333,73 @@ def armnest():
     return "int armnest( int op, int x )\n{\n    int total = 0;\n" + arms + outside + tail + "    return total;\n}\n"
 
 
+def write_swift(d):
+    # Keep each function above the tangle length floor even when its flag is read immediately.
+    def fixture(name, setup, condition, gap=12, close="", test=None):
+        line = "    total += 1\n"
+        test = test if test is not None else f"    if {condition} {{ total += 1 }}\n"
+        body = (f"func {name}(_ xs: [Int], _ flag: Bool) -> Int {{\n    var total = 0\n"
+                + line * 26 + setup + line * gap
+                + test + close + line * 26 + "    return total\n}\n")
+        write(d, name + ".swift", body)
+
+    loop = "    for x in xs {\n        if x == 0 { seen = true }\n    }\n"
+    flag = "    var seen = false\n" + loop
+    fixture("steerfar", flag, "seen")
+    fixture("steernear", flag, "seen", gap=0)
+    fixture("steercomment", flag + "    // not a step\n" * 12, "seen", gap=2)
+    fixture("steercursor", "    var pos = 0\n    pos += 1\n", "pos < xs.count && xs[pos] == 0")
+    fixture("steerindex", "    var pos = 0\n    pos += 1\n", "xs[pos] == 0")
+    inner = "    do {\n        var flag = false\n        flag = true\n"
+    fixture("steerscope", inner + "    }\n", "flag")
+    fixture("steerscopein", inner, "flag", close="    }\n")
+    fixture("steerlet", flag + "    do {\n        let seen = flag\n", "seen", close="    }\n")
+    fixture("steerfor", flag + "    for seen in [flag] {\n", "seen", close="    }\n")
+    closure = "    let check = { (seen: Bool) in\n"
+    fixture("steerparam", flag + closure, "seen", close="    }\n    check(flag)\n")
+    fixture("steerafter", flag + closure + "        print(seen)\n    }\n    check(flag)\n", "seen")
+    fixture("steertyped", "    var seen: Bool = flag\n" + loop, "seen")
+    fixture("steercount", "    var n = 0\n    n += 1\n", "n == 1")
+    write(d, "accept.swift", "func accept(seen: Bool) -> Bool { seen }\n")
+    fixture("steerlabel", flag, "accept(seen: flag)")
+    fixture("steerarg", flag, "accept(seen: seen)")
+    # An optional binding or a closure capture named like the flag: the inner name hides it, only while it is in scope.
+    maybe = flag + "    let maybe: Bool? = flag\n"
+    fixture("steeriflet", maybe + "    if let seen = maybe {\n", "seen", close="    }\n")
+    fixture("steerwhilelet", maybe + "    while let seen = maybe {\n", "seen", close="    }\n")
+    fixture("steerifafter", maybe + "    if let seen = maybe { print(seen) }\n", "seen")
+    fixture("steerifelse", maybe + "    if let seen = maybe { print(seen) } else {\n", "seen", close="    }\n")
+    fixture("steeriffirst", maybe, "seen, let seen = maybe, seen")
+    guard = "    do {\n        guard let seen = maybe else { return total }\n"
+    fixture("steerguard", maybe + guard, "seen", close="    }\n")
+    fixture("steerguardafter", maybe + guard + "        print(seen)\n    }\n", "seen")
+    capture = "    let check = { [seen = maybe ?? false] in\n"
+    fixture("steercapture", maybe + capture, "seen", close="    }\n    check()\n")
+    fixture("steercaptureafter", maybe + capture + "        print(seen)\n    }\n    check()\n", "seen")
+    # CodeRabbit on #1120. A catch binding hides the flag in its handler; a guard name does not reach its own else body.
+    catch = "    do {\n        try work()\n    } catch let seen"
+    fixture("steercatch", flag + catch + " {\n", "seen", close="    }\n")
+    fixture("steercatchas", flag + catch + " as MyError {\n", "seen", close="    }\n")
+    fixture("steercatchafter", flag + catch + " {\n        print(seen)\n    }\n", "seen")
+    fixture("steerguardelse", maybe + "    do {\n        guard let seen = maybe else {\n", "seen",
+            close="            return total\n        }\n        print(seen)\n    }\n")
+    # A nested function's own parameter name hides the flag in that function; an external label alone does not.
+    fixture("steerfuncparam", flag + "    func inner(_ seen: Bool) -> Int {\n", "seen", close="        return 0\n    }\n    total += inner(flag)\n")
+    fixture("steerfunclabel", flag + "    func inner(seen other: Bool) -> Int {\n", "seen",
+            close="        return 0\n    }\n    total += inner(seen: flag)\n")
+    fixture("steerfuncafter", flag + "    func inner(_ seen: Bool) -> Int {\n        return seen ? 1 : 0\n    }\n    total += inner(flag)\n", "seen")
+    # Each name of a tuple pattern hides the flag.
+    fixture("steertuple", flag + "    do {\n        let (seen, other) = (flag, flag)\n        print(other)\n", "seen", close="    }\n")
+    fixture("steerfortuple", flag + "    for (seen, n) in [(flag, 1)] {\n        print(n)\n", "seen", close="    }\n")
+    fixture("steertupleafter", flag + "    do {\n        let (seen, other) = (flag, flag)\n        print(seen, other)\n    }\n", "seen")
+    # A switch subject and every condition clause are reads; a name an earlier clause binds is not the flag.
+    fixture("steerswitch", flag, "", test="    switch seen {\n    case true: total += 1\n    default: break\n    }\n")
+    fixture("steerclause", flag, "flag, seen")
+    fixture("steerwhileclause", flag, "", test="    while flag, seen {\n        total += 1\n        break\n    }\n")
+    fixture("steerclausebound", maybe, "flag, let seen = maybe, seen")
+    fixture("steerclausetuple", maybe + "    let pair = (flag, 1)\n", "case let (seen, n) = pair, seen, n > 0")
+
+
 def write_kotlin(d):
     # the Kotlin steer shapes (steerkotlincheck.sh)
     write(d, "steerfar.kt", kt_steer("steerfar", 12))
@@ -446,6 +513,9 @@ def main():
         write(d, "steercalls.lua", lua_steercalls())
         write(d, "steercomments.lua", lua_steercomments())
         write(d, "steerelseifgap.lua", lua_steerelseifgap())
+        return
+    if stage == "swift":
+        write_swift(d)
         return
     if stage == "kotlin":
         write_kotlin(d)

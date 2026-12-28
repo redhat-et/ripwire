@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-28, community train 1227 (#1111, #1090, #1087) rebased onto main 7483d2d26: RE-PINNED ONCE with UPDATE_GOLDEN=1.
+#   Watched text: kParserVer and kIngestParserVerMirror 462 -> 463 (rich 464), the train's one landing number (the PRs'
+#   placeholders: #1111 456 then 460, #1090 452 then 460, #1087 450; the train first landed as 460 on f5c5bb7bc). kCacheVersion 66
+#   and kQSnapCacheScheme unchanged. Hash 782da1f2a5…8593954f8e.
 # 2026-12-27, feat/ruby-example-group-self, review round: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 460 -> 462 (rich 463) and the history comments of kCacheVersion 66 (LocalBindKind RubyBlockTaker is
 #   the third kind it appends). PLACEHOLDERS: the landing renumbers. kQSnapCacheScheme unchanged. Hash 49647420b1…afdeb9b011.
@@ -44,6 +48,9 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-21, #873 Dart steer walk (tangle-steer-dart-873): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 448 -> 458 (placeholder above #1055's 450, the Swift PR's 452 and #551's 456; rich 459).
 #   kCacheVersion 65 and kQSnapCacheScheme unchanged. Nothing else moved. Hash d4ff1786b7…dbee1dd756.
+# 2026-12-21, #551 Dart import capture (deps-dart-imports-551, the PR as written; superseded by the 2026-12-25 landing pin above):
+#   RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 448 -> 456 (placeholder; rich 457).
+#   kCacheVersion 65 and kQSnapCacheScheme unchanged. Nothing else moved. Hash 457884c51f…cdebcaf823.
 # 2026-12-21, integration/train-073-final (the combined 0.7.3 train rebased onto main 8b38ad7c4, which holds #1075, #1073, #1074): RE-PINNED
 #   ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 438 -> 448 (rich 449) with one history entry
 #   per member in landing order (Zig #1079 440, Train E #1080 442, tangle lanes 0+1 444, #1078 446, community train 073c 448 for

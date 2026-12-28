@@ -437,6 +437,7 @@ struct CcAccum
     // redeclaration wins). `detail` is null in ingest; tangleDetailOf (--quality-delta time, one function) points it at the names.
     bool                   tangleOn     = false;   // a body over 50 lines: the flat-dispatch tagging below runs, on the kinds the language's tanglelang.h row lists
     bool                   steerOn      = false;   // ... and in a language whose row has a steerDecl: the steering locals too
+    SteerDecl              steerDecl    = SteerDecl::None;   // that row's shape, for the condition read
     bool                   steerDart    = false;   // ... and that row is Dart's: its target and condition shapes are read for no other language (#873)
     bool                   anyRewritten = false;   // some slot was written after its declaration: until then no condition can steer
     std::uint32_t          stmt         = 0;
@@ -447,6 +448,7 @@ struct CcAccum
         std::uint32_t    lastWrite    = 0;   // statement ordinal of the latest write so far (the declaration counts as one)
         std::uint32_t    lastWriteRow = 0;   // 1-based line of that write (detail only)
         std::uint32_t    scopeEnd     = UINT32_MAX;   // end byte of the block that declares it (steer_scopeEndOf): no read or write past it
+        std::uint32_t    scopeStart   = 0;            // first byte it is visible from: a Swift guard's name, after its else body
         bool             prim         = false;
         bool             rewritten    = false;
         bool             steered      = false;
@@ -802,20 +804,20 @@ inline void crossSlot_written( CcAccum& acc, CcAccum::SteerSlot& slot ) noexcept
     }
 }
 
-// The newest slot named `name` whose block is still open at byte `at` (census 11-19: genPathOf's `b == a` read the `a` of a block
-// that had closed 30 lines earlier, the for-head `a` in scope being no slot).
+// The newest slot named `name` that is visible at byte `at`, its block still open there (census 11-19: genPathOf's `b == a` read the
+// `a` of a block that had closed 30 lines earlier, the for-head `a` in scope being no slot).
 inline CcAccum::SteerSlot* steer_find( CcAccum& acc, std::string_view name, std::uint32_t at ) noexcept
 {
     CcAccum::SteerSlot* newest = nullptr;   // slots are declared in document order: the last match is the innermost
     for( CcAccum::SteerSlot& slot : acc.slots )
     {
-        newest = slot.name == name && at < slot.scopeEnd ? &slot : newest;
+        newest = slot.name == name && at < slot.scopeEnd && at >= slot.scopeStart ? &slot : newest;
     }
     return newest;
 }
 
 // The end byte of the block a declaration lives in: the nearest enclosing block or for-loop (a for-head name lives in the loop).
-// Python scopes by function, so its slots never close. Kotlin's braces hold a `statements` list and no block node: the list is
+// Python scopes by function, so its slots never close. Swift and Kotlin braces hold a `statements` list and no block node: the list is
 // the block (a `run { … }` lambda's local closes with it), and a local class or object's member closes with its class_body
 // (its row's scopeEnds).
 inline std::uint32_t steer_scopeEndOf( TSNode n, Lang lang ) noexcept
@@ -837,10 +839,11 @@ inline std::uint32_t steer_scopeEndOf( TSNode n, Lang lang ) noexcept
     return UINT32_MAX;
 }
 
-// A bare name's kinds: `identifier`, or Kotlin's `simple_identifier` (#873; no other steered grammar has that kind).
+// A bare name's kinds: `identifier`, or `simple_identifier` in Kotlin and Swift (#873).
 inline constexpr std::string_view kSteerNameKinds[] = { "identifier", "simple_identifier" };
 
-inline void steer_declare( CcAccum& acc, TSNode nameNode, bool prim, std::string_view src, std::uint32_t scopeEnd = UINT32_MAX )
+inline void steer_declare( CcAccum& acc, TSNode nameNode, bool prim, std::string_view src, std::uint32_t scopeEnd = UINT32_MAX,
+                           std::uint32_t scopeStart = 0 )
 {
     if( ts_node_is_null( nameNode ) || !std::ranges::contains( kSteerNameKinds, std::string_view( ts_node_type( nameNode ) ) ) )
     {
@@ -853,6 +856,7 @@ inline void steer_declare( CcAccum& acc, TSNode nameNode, bool prim, std::string
     slot.lastWriteRow = ts_node_start_point( nameNode ).row + 1u;
     slot.prim         = prim;
     slot.scopeEnd     = scopeEnd;
+    slot.scopeStart   = scopeStart;
     slot.topBlock     = acc.declTop ? acc.blockAt : kNoTangleBlock;   // QD-TANGLE BLOCK FACTS: declared by a top-level statement
     acc.topNames     |= acc.declTop ? crossName_bit( slot.name ) : 0u;
     acc.slots.push_back( slot );
@@ -1030,6 +1034,220 @@ inline void steer_luaDeclaration( CcAccum& acc, TSNode n, Lang lang, std::string
         ++valueAt;
         steer_declare( acc, name, !shadow && !ts_node_is_null( value ) && tangle_isPrimLiteral( ts_node_type( value ) ), src, scopeEnd );
     }
+}
+
+// Swift wraps the name in a pattern. Each binding of `var n = 0, seen = false` has its own annotation and value.
+// A let or a non-scalar var still hides an outer flag until the end of the enclosing statements list.
+inline constexpr std::string_view kSteerSwiftTypes[] = { "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
+                                                        "Float", "Double", "Character", "String" };
+// `next`: the named child after a binding's pattern (its annotation or its value; null when it has neither).
+inline bool steer_swiftPrimitive( TSNode next, std::string_view src )
+{
+    if( ts_node_is_null( next ) )
+    {
+        return false;
+    }
+    const char* t = ts_node_type( next );
+    if( kindIs( t, "type_annotation" ) )
+    {
+        const TSNode type = firstChildOfType( next, "user_type" );
+        return !ts_node_is_null( type ) && std::ranges::contains( kSteerSwiftTypes, nodeTextOf( type, src ) );
+    }
+    return tangle_isPrimLiteral( t ) || kindIs( t, "line_string_literal" );
+}
+
+// Each name a Swift pattern binds, at any nesting, handed to `fn`: a `bound_identifier` (`let seen`, `case let seen?`), or a tuple
+// element's lone name once the pattern binds (`bound`: a declaration's or a loop's pattern, or one after a `let` / `var`):
+// `let (seen, n) = …`, `for (seen, n) in …`, `catch let (a, b)`. A case name (`MyErr.bad(let seen)`'s `bad`) is not a lone child and
+// binds nothing.
+template< class Fn >
+inline void steer_swiftPatternNames( TSNode pattern, bool bound, const Fn& fn )
+{
+    struct Frame
+    {
+        TSNode node;
+        bool   bound;
+    };
+    if( ts_node_is_null( pattern ) )
+    {
+        return;   // `catch { … }`: no pattern, no name
+    }
+    rw::SmallVec<Frame, 16> stack;
+    stack.push_back( { pattern, bound } );
+    while( !stack.empty() )
+    {
+        const Frame at = stack.back();
+        stack.pop_back();
+        bool          binds = at.bound;
+        std::uint32_t named = 0;
+        TSNode        lone  = TSNode{};
+        ChildCursor   cursor( at.node );
+        forEachNamedChild( at.node, cursor.cur, [ & ]( TSNode c ) {
+            if( ts_node_is_extra( c ) )
+            {
+                return true;
+            }
+            ++named;
+            const char* ct    = ts_node_type( c );
+            const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
+            if( kindIs( ct, "value_binding_pattern" ) )
+            {
+                binds = true;
+            }
+            else if( field != nullptr && kindIs( field, "bound_identifier" ) )
+            {
+                fn( c );
+            }
+            else if( kindIs( ct, "pattern" ) )
+            {
+                stack.push_back( { c, binds } );
+            }
+            else if( kindIs( ct, "simple_identifier" ) )
+            {
+                lone = c;
+            }
+            return true;
+        } );
+        if( at.bound && named == 1 && !ts_node_is_null( lone ) )
+        {
+            fn( lone );
+        }
+    }
+}
+
+// The names a condition's `let` binds, handed to `fn`: the bound_identifier after it, or the run of patterns after it
+// (`case let (a, b) = …`). One cursor pass over the statement's children.
+template< class Fn >
+inline void steer_swiftNamesAfterLet( TSNode branch, TSNode let, const Fn& fn )
+{
+    bool        after = false;
+    ChildCursor cursor( branch );
+    forEachChild( branch, cursor.cur, [ & ]( TSNode c ) {
+        if( !after || ts_node_is_extra( c ) )
+        {
+            after = after || ts_node_eq( c, let );
+            return true;
+        }
+        const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
+        if( field != nullptr && kindIs( field, "bound_identifier" ) )
+        {
+            fn( c );
+            return false;
+        }
+        const bool pattern = kindIs( ts_node_type( c ), "pattern" );
+        if( pattern )
+        {
+            steer_swiftPatternNames( c, true, fn );
+        }
+        return pattern;
+    } );
+}
+
+// `if let a = …`, `while let a = …`, `guard let a = …`, `if case let (a, b) = …`: the names follow their `let` as plain children of the
+// statement, a bound_identifier or a run of patterns. An if or while name lives until the else (or the end). A guard name lives from
+// the guard's end, past its else body (which still reads the outer local), until the end of the enclosing statements list. It only
+// hides an outer local. Noted at the `let`, after the branch's condition read: in `if seen, let seen = …` the first `seen` is the outer one.
+inline void steer_swiftConditionalBinding( CcAccum& acc, TSNode let, Lang lang, std::string_view src )
+{
+    const TSNode branch = parentOf( let );
+    const char*  bt     = ts_node_is_null( branch ) ? "" : ts_node_type( branch );
+    const bool   guard  = kindIs( bt, "guard_statement" );
+    if( !guard && !kindIs( bt, "if_statement" ) && !kindIs( bt, "while_statement" ) )
+    {
+        return;
+    }
+    const TSNode        otherwise = guard ? TSNode{} : firstChildOfType( branch, "else" );
+    const std::uint32_t from      = guard ? ts_node_end_byte( branch ) : 0u;
+    const std::uint32_t to        = guard                       ? steer_scopeEndOf( branch, lang )
+                                  : ts_node_is_null( otherwise ) ? ts_node_end_byte( branch )
+                                                                 : ts_node_start_byte( otherwise );
+    steer_swiftNamesAfterLet( branch, let, [ & ]( TSNode name ) { steer_declare( acc, name, false, src, to, from ); } );
+}
+
+// A closure's parameters and captures live in its signature, outside the body's statements list: each hides an outer local in the closure.
+inline void steer_swiftClosureName( CcAccum& acc, TSNode n, std::string_view src )
+{
+    for( TSNode p = parentOf( n ); !ts_node_is_null( p ); p = parentOf( p ) )
+    {
+        if( kindIs( ts_node_type( p ), "lambda_literal" ) )
+        {
+            steer_declare( acc, firstChildOfType( n, "simple_identifier" ), false, src, ts_node_end_byte( p ) );
+            return;
+        }
+    }
+}
+
+// A property declaration's or a for loop's patterns, one pass over its children (comments can make the list arbitrarily wide). A
+// single name is a slot, primitive when a `var` gives it a scalar type or literal; each name of a tuple pattern only hides an outer local.
+inline void steer_swiftBindingList( CcAccum& acc, TSNode n, bool isVar, std::uint32_t scopeEnd, std::string_view src )
+{
+    TSNode      pending = TSNode{};   // a single-name pattern, settled by the named child after it
+    const auto  settle  = [ & ]( TSNode next ) {
+        steer_declare( acc, firstChildOfType( pending, "simple_identifier" ), isVar && steer_swiftPrimitive( next, src ), src, scopeEnd );
+        pending = TSNode{};
+    };
+    ChildCursor cursor( n );
+    forEachNamedChild( n, cursor.cur, [ & ]( TSNode c ) {
+        if( ts_node_is_extra( c ) )
+        {
+            return true;
+        }
+        if( !ts_node_is_null( pending ) )
+        {
+            settle( c );
+        }
+        if( kindIs( ts_node_type( c ), "pattern" ) )
+        {
+            if( ts_node_is_null( firstChildOfType( c, "simple_identifier" ) ) )
+            {
+                steer_swiftPatternNames( c, true, [ & ]( TSNode name ) { steer_declare( acc, name, false, src, scopeEnd ); } );
+            }
+            else
+            {
+                pending = c;
+            }
+        }
+        return true;
+    } );
+    if( !ts_node_is_null( pending ) )
+    {
+        settle( TSNode{} );
+    }
+}
+
+inline bool steer_swiftDeclaration( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
+{
+    if( kindIs( t, "value_binding_pattern" ) )
+    {
+        steer_swiftConditionalBinding( acc, n, lang, src );
+        return true;
+    }
+    if( kindIs( t, "lambda_parameter" ) || kindIs( t, "capture_list_item" ) )
+    {
+        steer_swiftClosureName( acc, n, src );
+        return true;
+    }
+    if( kindIs( t, "catch_block" ) )   // `catch let e`, `catch let e as E`, `catch E.bad(let e)`: each name hides an outer local in the handler
+    {
+        const std::uint32_t end = ts_node_end_byte( n );
+        steer_swiftPatternNames( firstChildOfType( n, "pattern" ), false, [ & ]( TSNode name ) { steer_declare( acc, name, false, src, end ); } );
+        return true;
+    }
+    if( kindIs( t, "parameter" ) )   // a nested function's parameter (`func inner(_ seen: Bool)`): its own name, not the label, hides an outer local
+    {
+        const TSNode callable = parentOf( n );
+        steer_declare( acc, fieldChild( n, NodeField::Name ), false, src, ts_node_is_null( callable ) ? UINT32_MAX : ts_node_end_byte( callable ) );
+        return true;
+    }
+    const bool loop = kindIs( t, "for_statement" );
+    if( !loop && !kindIs( t, "property_declaration" ) )
+    {
+        return false;
+    }
+    const TSNode binding = firstChildOfType( n, "value_binding_pattern" );
+    const bool   isVar   = !loop && !ts_node_is_null( binding ) && nodeTextOf( binding, src ) == "var";
+    steer_swiftBindingList( acc, n, isVar, loop ? ts_node_end_byte( n ) : steer_scopeEndOf( n, lang ), src );
+    return true;
 }
 
 // Kotlin: `var seen = false`, `var n: Int = 0` (#873). The name is the variable_declaration's simple_identifier, its written type
@@ -1327,6 +1545,10 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
         steer_luaDeclaration( acc, n, lang, src );
         return true;
     }
+    if( shape == SteerDecl::Swift )
+    {
+        return steer_swiftDeclaration( acc, n, t, lang, src );
+    }
     if( shape == SteerDecl::Kotlin && kindIs( t, "property_declaration" ) )
     {
         steer_kotlinDeclaration( acc, n, lang, src );
@@ -1377,9 +1599,9 @@ inline bool steer_isStepOf( std::span<const std::string_view> kinds, TSNode n, c
     const std::string_view text = nodeTextOf( n, src );
     return text.starts_with( "++" ) || text.starts_with( "--" ) || text.ends_with( "++" ) || text.ends_with( "--" );
 }
-// The bare name a Kotlin `assignment` writes: its directly_assignable_expression holds the name alone (`this.n = …`, `xs[i] = …`
+// The bare name a Kotlin or Swift `assignment` writes: its directly_assignable_expression holds the name alone (`this.n = …`, `xs[i] = …`
 // hold a suffix too, and write no local).
-inline TSNode steer_kotlinAssignTarget( TSNode n ) noexcept
+inline TSNode steer_directAssignTarget( TSNode n ) noexcept
 {
     const TSNode target = firstChildOfType( n, "directly_assignable_expression" );
     return !ts_node_is_null( target ) && ts_node_named_child_count( target ) == 1u ? ts_node_named_child( target, 0 ) : TSNode{};
@@ -1417,9 +1639,9 @@ inline void steer_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
     {
         steer_write( acc, ts_node_named_child( n, 1 ), src );   // Dart `++a` / `--a`
     }
-    else if( kindIs( t, "assignment" ) )   // Kotlin: `a = …` / `a += …` (Python's assignment is its declaration shape, above)
+    else if( kindIs( t, "assignment" ) )   // Kotlin and Swift: `a = …` / `a += …` (Python's assignment is its declaration shape, above)
     {
-        steer_write( acc, steer_kotlinAssignTarget( n ), src );
+        steer_write( acc, steer_directAssignTarget( n ), src );
     }
 }
 
@@ -1649,7 +1871,7 @@ inline CrossQuiet cross_quietOf( bool blocksOn, bool frameQuiet, TSNode n, const
 }
 
 inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view src );   // a branch's condition reads, below
-inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src );     // the reads of one condition, below
+inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src, std::span<const std::string_view> hidden = {} );   // the reads of one condition, below
 // The statement clock of a grammar that wraps no statement in a `_statement` node (Kotlin: an assignment or a call stands bare in
 // its list, and its declaration's own variable_declaration is no second step): a statement is a named child of one of the row's
 // stepParents — a member of a `statements` list, or the one statement of a braceless body (`if (a) n = 3`) (#873) — that is
@@ -1676,7 +1898,7 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     {
         return;
     }
-    // ts_node_parent descends from the root, scanning each ancestor's children: only a row with stepParents (Kotlin) asks, and
+    // ts_node_parent descends from the root, scanning each ancestor's children: only a row with stepParents asks, and
     // never for an extra, so a node 16000 comments wide stays linear (childwalkscalecheck B35)
     const TangleLang& tl      = tangleLang( lang );
     const bool        byChild = !tl.stepParents.empty();
@@ -1776,11 +1998,51 @@ inline void steer_dartIfCondition( CcAccum& acc, TSNode branch, std::string_view
         steer_readCondition( acc, c, src );
     }
 }
+// Swift: each comma-separated clause of an if / while condition is its own `condition` child, and a switch holds its subject in `expr`.
+// The clauses are read in source order. A name an earlier clause binds (`if let seen = maybe, seen`, `if case let (seen, n) = p, seen`)
+// is that binding, not the outer local, and the binding's own patterns are no reads.
+inline void steer_swiftCondition( CcAccum& acc, TSNode branch, std::string_view src )
+{
+    std::vector<std::string_view> bound;   // allocates only when a clause binds a name
+    bool                          binds = false;   // a `let` / `var` came first: the patterns after it bind
+    ChildCursor                   cursor( branch );
+    forEachNamedChild( branch, cursor.cur, [ & ]( TSNode c ) {
+        const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
+        const char* ct    = ts_node_type( c );
+        if( field != nullptr && kindIs( field, "bound_identifier" ) )
+        {
+            bound.push_back( nodeTextOf( c, src ) );
+        }
+        else if( field == nullptr || ( !kindIs( field, "condition" ) && !kindIs( field, "expr" ) ) )
+        {
+            return true;
+        }
+        else if( kindIs( ct, "value_binding_pattern" ) )
+        {
+            binds = true;
+        }
+        else if( kindIs( ct, "pattern" ) )
+        {
+            steer_swiftPatternNames( c, binds, [ & ]( TSNode name ) { bound.push_back( nodeTextOf( name, src ) ); } );
+        }
+        else
+        {
+            steer_readCondition( acc, c, src, bound );
+            binds = false;
+        }
+        return true;
+    } );
+}
 inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view src )
 {
     if( !acc.steerOn || !acc.anyRewritten )
     {
         return;   // not a steering walk, or nothing written since its declaration yet: no read can be far from a rewrite
+    }
+    if( acc.steerDecl == SteerDecl::Swift )
+    {
+        steer_swiftCondition( acc, branch, src );
+        return;
     }
     TSNode cond = fieldChild( branch, NodeField::Condition );
     if( ts_node_is_null( cond ) )
@@ -1834,7 +2096,8 @@ inline bool steer_dartRead( TSNode c, const char* t, rw::SmallVec<TSNode, 64>& s
 
 // Every pending node is kept: 64 inline slots, the heap past them. A fixed array of 64 dropped the first arguments of a
 // 70-argument call, so a flag passed first was not read and the same flag passed last was (CodeRabbit on #1052).
-inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src )
+// `hidden`: names an earlier Swift clause binds, which are no reads of an outer local (steer_swiftCondition).
+inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src, std::span<const std::string_view> hidden )
 {
     rw::SmallVec<TSNode, 64> stack;
     stack.push_back( cond );
@@ -1849,7 +2112,8 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
         }
         if( std::ranges::contains( kSteerNameKinds, std::string_view( t ) ) )
         {
-            CcAccum::SteerSlot* slot = steer_find( acc, nodeTextOf( c, src ), ts_node_start_byte( c ) );
+            const std::string_view name = nodeTextOf( c, src );
+            CcAccum::SteerSlot*    slot = std::ranges::contains( hidden, name ) ? nullptr : steer_find( acc, name, ts_node_start_byte( c ) );
             if( slot != nullptr && slot->prim && slot->rewritten && !slot->steered && acc.stmt - slot->lastWrite >= kSteerStmts )
             {
                 slot->steered = true;
@@ -1859,6 +2123,12 @@ inline void steer_readCondition( CcAccum& acc, TSNode cond, std::string_view src
                     acc.detail->steer.push_back( { std::string( slot->name ), slot->lastWriteRow, ts_node_start_point( c ).row + 1u } );
                 }
             }
+            continue;
+        }
+        // Swift parses xs[i] as a call with bracketed arguments. Its index and a call's argument label are not decisions.
+        if( acc.steerDecl == SteerDecl::Swift
+            && ( kindIs( t, "value_argument_label" ) || ( kindIs( t, "value_arguments" ) && nodeTextOf( c, src ).starts_with( "[" ) ) ) )
+        {
             continue;
         }
         if( steer_isOrderComparison( c, t, src ) )
@@ -3085,7 +3355,8 @@ inline Complexity complexityOf( TSNode root, std::string_view src, Lang lang, Ta
     CcAccum acc;
     acc.tangleOn = ts_node_end_point( root ).row - ts_node_start_point( root ).row + 1u >= kSteerMinRows;
     const TangleLang& tl = tangleLang( lang );
-    acc.steerOn  = acc.tangleOn && tl.steerDecl != SteerDecl::None;
+    acc.steerOn   = acc.tangleOn && tl.steerDecl != SteerDecl::None;
+    acc.steerDecl = tl.steerDecl;
     acc.steerDart = acc.steerOn && tl.steerDecl == SteerDecl::Dart;
     acc.detail  = detail;
     const bool countLocals = langFacts( lang ).localsCounted;

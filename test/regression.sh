@@ -1313,6 +1313,7 @@ for _g in \
     steerdartcheck \
     steerkotlincheck \
     steerluacheck \
+    steerswiftcheck \
     stemtokcheck \
     straynographcheck \
     strkerncheck \
