@@ -1920,47 +1920,73 @@ struct CallResultTypes
         }
         return c == t || ( ( c == kNoFile || keywordGroupRoot( c ) ) && ( t == kNoFile || keywordGroupRoot( t ) ) );
     }
+    // a layout crate c → c; a manifest directory d → 2^32 + d: the directory key keywordRoot's lookups group a file under
+    static constexpr std::uint64_t kNoKwScope = ~std::uint64_t( 0 );
+    struct KeywordScope
+    {
+        std::uint64_t scope = kNoKwScope;
+        bool          root  = false;   // the file is a target root of that scope (lib.rs / main.rs, a manifest root)
+    };
+    KeywordScope keywordScopeOf( std::uint32_t f, std::string_view path ) const
+    {
+        if( const std::uint32_t crate = rust.crateOf[ f ]; crate != kNoCrate )
+        {
+            return { crate, rust.moduleOf[ f ].empty() && path != "mod.rs" && !path.ends_with( "/mod.rs" ) };
+        }
+        const RustCrateRoots& roots = rustManifestRoots();
+        if( f >= roots.dirOf.size() || roots.dirOf[ f ] == kNoFile )
+        {
+            return {};
+        }
+        return { ( std::uint64_t( 1 ) << 32 ) + roots.dirOf[ f ], roots.isRoot[ f ] != 0 };
+    }
+    // a layout file of module `bin::x…` (src/bin/x.rs and its modules): the target root src/bin/x.rs, kKwNoTarget when the tree lacks it
+    std::uint32_t rustBinRootOf( std::uint32_t crate, std::string_view module ) const
+    {
+        const std::string_view below = module.substr( 5 );
+        const std::string      x( below.substr( 0, below.find( "::" ) ) );
+        const auto             it = rust.filesOf.find( rustModuleKey( crate, "bin::" + x ) );
+        if( it != rust.filesOf.end() )
+        {
+            const auto hit = std::ranges::find_if( it->second, [ & ]( std::uint32_t g ) { return rootRelPath( ing, g ).ends_with( "bin/" + x + ".rs" ); } );
+            return hit == it->second.end() ? kKwNoTarget : *hit;
+        }
+        return kKwNoTarget;
+    }
+    // a module file of a scope with several roots: the root whose `mod x;` declares its first module segment — the path below the
+    // roots' shared directory up to its first `/` or its `.rs` — kNoFile when no one root does
+    std::uint32_t keywordRootByDecl( std::uint32_t f, std::uint64_t scope, std::uint32_t anyRoot, const HashMap<std::string, std::uint32_t>& declaredBy ) const
+    {
+        const std::string_view dir  = includerDir( rootRelPath( ing, anyRoot ) );
+        std::string_view       rest = rootRelPath( ing, f ).substr( dir.empty() ? 0 : dir.size() + 1 );
+        rest                        = rest.substr( 0, rest.find( '/' ) == std::string_view::npos ? rest.size() - 3 : rest.find( '/' ) );
+        const auto it               = declaredBy.find( std::to_string( scope ) + "#" + std::string( rest ) );
+        return it == declaredBy.end() ? kNoFile : it->second;
+    }
     void buildKeywordRoots() const
     {
-        const auto F = std::uint32_t( ing.files.size() );
-        keywordRoot.assign( F, kNoFile );
-        std::vector<std::uint64_t>                         scopeOf( F, ~std::uint64_t( 0 ) );   // a layout crate c → c; a manifest directory d → 2^32 + d
-        HashMap<std::uint64_t, std::vector<std::uint32_t>> rootsOf;                              // scope → its lib/main (or manifest) roots
-        for( std::uint32_t f = 0; f < F && f < rust.crateOf.size(); ++f )
+        const auto F = std::uint32_t( std::min( ing.files.size(), rust.crateOf.size() ) );
+        keywordRoot.assign( ing.files.size(), kNoFile );
+        std::vector<std::uint64_t>                         scopeOf( F, kNoKwScope );
+        HashMap<std::uint64_t, std::vector<std::uint32_t>> rootsOf;   // scope → its lib/main (or manifest) roots
+        for( std::uint32_t f = 0; f < F; ++f )
         {
             const std::string_view path = rootRelPath( ing, f );
             if( !path.ends_with( ".rs" ) )
             {
                 continue;
             }
-            bool root = false;
-            if( const std::uint32_t crate = rust.crateOf[ f ]; crate != kNoCrate )
+            if( rust.crateOf[ f ] != kNoCrate && rust.moduleOf[ f ].starts_with( "bin::" ) )
             {
-                const std::string& module = rust.moduleOf[ f ];
-                if( module.starts_with( "bin::" ) )   // a src/bin/x.rs target and its modules: x.rs itself, when the tree holds it
-                {
-                    const std::string_view below = std::string_view( module ).substr( 5 );
-                    const std::string_view x     = below.substr( 0, below.find( "::" ) );
-                    keywordRoot[ f ]             = kKwNoTarget;
-                    const auto it = rust.filesOf.find( rustModuleKey( crate, "bin::" + std::string( x ) ) );
-                    for( const std::uint32_t g : it == rust.filesOf.end() ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>( it->second ) )
-                    {
-                        keywordRoot[ f ] = rootRelPath( ing, g ).ends_with( "bin/" + std::string( x ) + ".rs" ) ? g : keywordRoot[ f ];
-                    }
-                    continue;
-                }
-                scopeOf[ f ] = crate;
-                root         = module.empty() && path != "mod.rs" && !path.ends_with( "/mod.rs" );
+                keywordRoot[ f ] = rustBinRootOf( rust.crateOf[ f ], rust.moduleOf[ f ] );
+                continue;
             }
-            else if( const RustCrateRoots& roots = rustManifestRoots(); f < roots.dirOf.size() && roots.dirOf[ f ] != kNoFile )
-            {
-                scopeOf[ f ] = ( std::uint64_t( 1 ) << 32 ) + roots.dirOf[ f ];
-                root         = roots.isRoot[ f ] != 0;
-            }
-            if( root )
+            const KeywordScope k = keywordScopeOf( f, path );
+            scopeOf[ f ]         = k.scope;
+            if( k.root )
             {
                 keywordRoot[ f ] = f;
-                rootsOf[ scopeOf[ f ] ].push_back( f );
+                rootsOf[ k.scope ].push_back( f );
             }
         }
         HashMap<std::string, std::uint32_t> declaredBy;   // "<scope>#<name>" → the one root whose `mod name;` declares it, kNoFile for two
@@ -1974,23 +2000,10 @@ struct CallResultTypes
         }
         for( std::uint32_t f = 0; f < F; ++f )
         {
-            const auto roots = scopeOf[ f ] == ~std::uint64_t( 0 ) || keywordRoot[ f ] == f ? rootsOf.end() : rootsOf.find( scopeOf[ f ] );
-            if( roots == rootsOf.end() || roots->second.empty() )
+            const auto roots = scopeOf[ f ] == kNoKwScope || keywordRoot[ f ] == f ? rootsOf.end() : rootsOf.find( scopeOf[ f ] );
+            if( roots != rootsOf.end() && !roots->second.empty() )
             {
-                continue;
-            }
-            if( roots->second.size() == 1 )
-            {
-                keywordRoot[ f ] = roots->second.front();
-                continue;
-            }
-            // the first module segment: the path below the roots' shared directory, up to its first `/` or its `.rs`
-            const std::string_view dir  = includerDir( rootRelPath( ing, roots->second.front() ) );
-            std::string_view       rest = rootRelPath( ing, f ).substr( dir.empty() ? 0 : dir.size() + 1 );
-            rest                        = rest.find( '/' ) == std::string_view::npos ? rest.substr( 0, rest.size() - 3 ) : rest.substr( 0, rest.find( '/' ) );
-            if( const auto it = declaredBy.find( std::to_string( scopeOf[ f ] ) + "#" + std::string( rest ) ); it != declaredBy.end() )
-            {
-                keywordRoot[ f ] = it->second;
+                keywordRoot[ f ] = roots->second.size() == 1 ? roots->second.front() : keywordRootByDecl( f, scopeOf[ f ], roots->second.front(), declaredBy );
             }
         }
     }
