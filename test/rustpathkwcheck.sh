@@ -15,9 +15,9 @@
 #
 # EVERY expected count is a literal read by hand off test/rustpathkwfix/*/src/*.rs.
 #
-# RED-FIRST (measured 2026-12-28, plain build at origin/main 7483d2d26): 15 of the 30 checks FAIL — every positive keyword arm of §1
-# and §2. The 15 that pass on base are the controls (`crate::a::af()`'s two checks, `crate::deep::deep_item()`'s caller row), the six
-# precision arms of §4 and their six premise rows, which pass there since base binds no keyword call at all; they defend the fix against
+# RED-FIRST (measured 2026-12-28, plain build at origin/main 7483d2d26): 15 of the 32 checks FAIL — every positive keyword arm of §1
+# and §2. The 17 that pass on base are the controls (`crate::a::af()`'s two checks, `crate::deep::deep_item()`'s caller row), the seven
+# precision arms of §4 and their seven premise rows, which pass there since base binds no keyword call at all; they defend the fix against
 # over-reach, the way rustqualcheck §5 does. Each precision arm first proves the call it guards was seen (a `--uses` call row from the
 # named caller) and FAILs on zero, so a fixture the parser stops reading cannot pass it vacuously. (A member of an inline mod is named
 # `inner::caller_…` in a row, so §1 matches that spelling.)
@@ -78,6 +78,8 @@ premise(){
 }
 premise rootfn    caller_other
 callers two/src/lib.rs:rootfn 0 "crate two's rootfn: crate one's crate::rootfn() never reaches another crate's root"
+premise only_in_two caller_cross_crate
+callers only_in_two           0 "crate::only_in_two() in crate one: the one def lives at crate two's root, another crate"
 premise only_in_a caller_wrong_module
 callers only_in_a             0 "crate::only_in_a(): the root holds no only_in_a, module a's does not answer"
 premise paint     caller_method_name
@@ -91,6 +93,6 @@ calleesnone caller_wrong_self     "self::rootfn() in b names b, not the root"
 premise deep_item caller_manifest_wrong
 calleesnone caller_manifest_wrong "crate::deep_item() names three.rs, not deep.rs"
 calleesnone caller_other          "other::rootfn(): \`other\` is no module of crate one, so neither in-tree rootfn answers"
-if [ "$seen" -ge 5 ]; then ok "precision premise: $seen of 5 guarded call sites seen"; else no "precision premise: only $seen of 5 guarded call sites seen (want 5)"; fi
+if [ "$seen" -ge 6 ]; then ok "precision premise: $seen of 6 guarded call sites seen"; else no "precision premise: only $seen of 6 guarded call sites seen (want 6)"; fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "rustpathkwcheck: FAILURES above"; exit 1; }

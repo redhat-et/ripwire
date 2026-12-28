@@ -12,6 +12,8 @@ pub fn caller_wrong_self() { self::rootfn(); }
 pub fn caller_method_name() { crate::paint(); }
 // precision: `other` names no module of this crate (an outside crate's path): no in-tree rootfn answers it
 pub fn caller_other() { other::rootfn(); }
+// precision: the only `only_in_two` lives at crate two's root; `crate::` here is crate one's
+pub fn caller_cross_crate() { crate::only_in_two(); }
 
 pub mod inner {
     pub fn inner_helper() {}
