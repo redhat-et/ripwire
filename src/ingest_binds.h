@@ -3550,7 +3550,86 @@ inline void collectPythonNameTargets( TSNode target, std::vector<TSNode>& out )
 // shadow — it rewrites the OUTER binding, same as the declaration statement itself (see the SCOPE doc
 // above capturePythonRebindShadowDecls). `n` with no enclosing function_definition is module scope, where
 // `global`/`nonlocal` cannot appear — always false there.
-inline bool pythonNameIsGlobalOrNonlocalHere( TSNode n, std::string_view name, std::string_view src )
+//
+// COST: the answer is a property of the FUNCTION, not of the site, so it is computed once per function_definition
+// (pythonFunctionGlobalNames) and kept in a PyGlobalScopeMemo for the rest of the file's walk. The earlier form re-walked
+// the whole function body for every rebind/for/walrus/as/pattern site, O(sites x body): one function of 8 000
+// `x = x + 1` lines cost 29 s of user CPU cold (audit 2026-12-27 P2; gate test/childwalkscalecheck.sh arm B43).
+
+// the names every `global`/`nonlocal` statement in `fn`'s OWN body declares (identifier children only), sorted and unique;
+// the walk never enters a nested function_definition, class_definition or lambda, whose statements bind there
+inline std::vector<std::string_view> pythonFunctionGlobalNames( TSNode fn, std::string_view src )
+{
+    std::vector<std::string_view> names;
+    const TSNode                  body = fieldChild( fn, NodeField::Body );
+    if( ts_node_is_null( body ) )
+    {
+        return names;
+    }
+    std::vector<TSNode> stack{ body };
+    ChildCursor         cursor( body );   // shared: the visitor only pushes, it never recurses
+    while( !stack.empty() )
+    {
+        const TSNode cur = stack.back();
+        stack.pop_back();
+        const char* ct     = ts_node_type( cur );
+        const bool  decl   = kindIs( ct, "global_statement" ) || kindIs( ct, "nonlocal_statement" );
+        const bool  nested = kindIs( ct, "function_definition" ) || kindIs( ct, "class_definition" ) || kindIs( ct, "lambda" );
+        if( nested )
+        {
+            continue;   // nested scope — never crossed
+        }
+        forEachNamedChild( cur, cursor.cur, [ & ]( TSNode c )
+        {
+            if( !decl )
+            {
+                stack.push_back( c );
+            }
+            else if( kindIs( ts_node_type( c ), "identifier" ) )
+            {
+                names.push_back( nodeTextOf( c, src ) );
+            }
+            return true;
+        } );
+    }
+    std::ranges::sort( names, rw::sortutil::svLess );   // an explicit byte order, searched in the same one below
+    names.erase( std::ranges::unique( names ).begin(), names.end() );
+    return names;
+}
+
+// The global/nonlocal name sets of the functions enclosing the walk's current position, innermost last, each keyed by its
+// function_definition's byte span (two distinct function_definition nodes never share one: a nested def sits inside its
+// parent's body). One per file walk (BindCtx), over that file's `src`. A lookup first drops every entry that does not contain
+// the asked function — a pre-order walk has left it for good — so each function's set is computed once; an out-of-order
+// lookup only recomputes.
+struct PyGlobalScopeMemo
+{
+    struct Scope
+    {
+        std::uint32_t                 start = 0;
+        std::uint32_t                 end   = 0;
+        std::vector<std::string_view> names;
+    };
+    std::string_view   src;   // the file the walk reads; every name views into it
+    std::vector<Scope> open;
+
+    const std::vector<std::string_view>& namesOf( TSNode fn )
+    {
+        const std::uint32_t start = ts_node_start_byte( fn );
+        const std::uint32_t end   = ts_node_end_byte( fn );
+        while( !open.empty() && !( open.back().start <= start && end <= open.back().end ) )
+        {
+            open.pop_back();
+        }
+        if( open.empty() || open.back().start != start || open.back().end != end )
+        {
+            open.push_back( Scope{ start, end, pythonFunctionGlobalNames( fn, src ) } );
+        }
+        return open.back().names;
+    }
+};
+
+inline bool pythonNameIsGlobalOrNonlocalHere( TSNode n, std::string_view name, PyGlobalScopeMemo& memo )
 {
     const bool nGiven = !ts_node_is_null( n );
     EXPECTS( nGiven, "n is the rebind/for/named_expression/as_pattern node the caller is currently visiting — "
@@ -3566,41 +3645,7 @@ inline bool pythonNameIsGlobalOrNonlocalHere( TSNode n, std::string_view name, s
     {
         return false;   // module scope — global/nonlocal cannot appear there
     }
-    const TSNode body = fieldChild( fn, NodeField::Body );
-    if( ts_node_is_null( body ) )
-    {
-        return false;
-    }
-    std::vector<TSNode> stack{ body };
-    while( !stack.empty() )
-    {
-        const TSNode cur = stack.back();
-        stack.pop_back();
-        const char* ct = ts_node_type( cur );
-        if( kindIs( ct, "global_statement" ) || kindIs( ct, "nonlocal_statement" ) )
-        {
-            const std::uint32_t cc = ts_node_named_child_count( cur );
-            for( std::uint32_t i = 0; i < cc; ++i )
-            {
-                const TSNode id = ts_node_named_child( cur, i );
-                if( kindIs( ts_node_type( id ), "identifier" ) && nodeTextOf( id, src ) == name )
-                {
-                    return true;
-                }
-            }
-            continue;
-        }
-        if( kindIs( ct, "function_definition" ) || kindIs( ct, "class_definition" ) || kindIs( ct, "lambda" ) )
-        {
-            continue;   // nested scope — never crossed
-        }
-        const std::uint32_t cc = ts_node_named_child_count( cur );
-        for( std::uint32_t i = 0; i < cc; ++i )
-        {
-            stack.push_back( ts_node_named_child( cur, i ) );
-        }
-    }
-    return false;
+    return rw::sortutil::binarySearch( memo.namesOf( fn ), name, rw::sortutil::svLess );
 }
 
 // A Python match-statement pattern or a PEP 695 `type` statement binds at most ONE name at the node itself. Grammar shapes (read off the
@@ -3661,14 +3706,15 @@ inline void pushPythonNodeDecl( TSNode id, std::uint32_t at, std::uint32_t fileI
 
 // the name a match pattern or `type` statement binds, as a VarDecl at the statement (veto evidence like capturePythonRebindShadowDecls'),
 // or at byte 0 when the enclosing function declares it global/nonlocal
-inline void capturePythonPatternDecls( TSNode n, std::uint32_t fileId, std::string_view src, std::vector<RawBind>& binds )
+inline void capturePythonPatternDecls( TSNode n, std::uint32_t fileId, PyGlobalScopeMemo& memo, std::vector<RawBind>& binds )
 {
+    const std::string_view src = memo.src;
     const TSNode id = pythonPatternTarget( n, ts_node_type( n ) );
     if( ts_node_is_null( id ) )
     {
         return;
     }
-    const std::uint32_t at = pythonNameIsGlobalOrNonlocalHere( n, nodeTextOf( id, src ), src ) ? 0u : ts_node_start_byte( n );
+    const std::uint32_t at = pythonNameIsGlobalOrNonlocalHere( n, nodeTextOf( id, src ), memo ) ? 0u : ts_node_start_byte( n );
     pushPythonNodeDecl( id, at, fileId, src, binds );
 }
 
@@ -3789,8 +3835,9 @@ inline void capturePythonLocalScopeDecls( TSNode n, const char* t, std::uint32_t
     }
 }
 
-inline void capturePythonRebindShadowDecls( TSNode n, const char* t, std::uint32_t fileId, Lang lang, std::string_view src, std::vector<RawBind>& binds )
+inline void capturePythonRebindShadowDecls( TSNode n, const char* t, std::uint32_t fileId, Lang lang, PyGlobalScopeMemo& memo, std::vector<RawBind>& binds )
 {
+    const std::string_view src = memo.src;
     std::vector<TSNode> targets;   // reused scratch, cleared before each shape below
     // `ownStart` is the fallback attribution (this statement's own position, function-local veto evidence);
     // a name this function has declared global/nonlocal gets the SAME file-wide startByte=0 treatment the
@@ -3800,7 +3847,7 @@ inline void capturePythonRebindShadowDecls( TSNode n, const char* t, std::uint32
     {
         for( const TSNode& id : targets )
         {
-            const std::uint32_t at = pythonNameIsGlobalOrNonlocalHere( site, nodeTextOf( id, src ), src ) ? 0u : ownStart;
+            const std::uint32_t at = pythonNameIsGlobalOrNonlocalHere( site, nodeTextOf( id, src ), memo ) ? 0u : ownStart;
             pushRawBind( fileId, lang, nodeTextOf( id, src ), std::string{}, BindSite{ at, 0u, 0u }, LocalBindKind::VarDecl, binds );
         }
     };
@@ -3825,7 +3872,7 @@ inline void capturePythonRebindShadowDecls( TSNode n, const char* t, std::uint32
         if( !ts_node_is_null( nm ) && kindIs( ts_node_type( nm ), "identifier" ) )
         {
             const std::uint32_t ownStart = ts_node_start_byte( n );
-            const std::uint32_t at       = pythonNameIsGlobalOrNonlocalHere( n, nodeTextOf( nm, src ), src ) ? 0u : ownStart;
+            const std::uint32_t at       = pythonNameIsGlobalOrNonlocalHere( n, nodeTextOf( nm, src ), memo ) ? 0u : ownStart;
             pushRawBind( fileId, lang, nodeTextOf( nm, src ), std::string{}, BindSite{ at, 0u, 0u }, LocalBindKind::VarDecl, binds );
         }
         return;
@@ -3838,7 +3885,7 @@ inline void capturePythonRebindShadowDecls( TSNode n, const char* t, std::uint32
         if( !ts_node_is_null( target ) && kindIs( ts_node_type( target ), "identifier" ) )
         {
             const std::uint32_t ownStart = ts_node_start_byte( n );
-            const std::uint32_t at       = pythonNameIsGlobalOrNonlocalHere( n, nodeTextOf( target, src ), src ) ? 0u : ownStart;
+            const std::uint32_t at       = pythonNameIsGlobalOrNonlocalHere( n, nodeTextOf( target, src ), memo ) ? 0u : ownStart;
             pushRawBind( fileId, lang, nodeTextOf( target, src ), std::string{}, BindSite{ at, 0u, 0u }, LocalBindKind::VarDecl, binds );
         }
         return;
@@ -3938,7 +3985,8 @@ inline void capturePythonCondImportMarks( TSNode n, std::uint32_t fileId, std::s
     } );
 }
 
-inline void captureShadowScopeDecls( TSNode n, const char* t, std::uint32_t fileId, Lang lang, std::string_view src, std::vector<RawBind>& binds )
+inline void captureShadowScopeDecls( TSNode n, const char* t, std::uint32_t fileId, Lang lang, std::string_view src, PyGlobalScopeMemo& pyGlobals,
+                                     std::vector<RawBind>& binds )
 {
     if( lang == Lang::Python )
     {
@@ -3946,10 +3994,10 @@ inline void captureShadowScopeDecls( TSNode n, const char* t, std::uint32_t file
         {
             capturePythonParamShadowDecls( n, fileId, lang, src, binds );   // Phase 4b: veto evidence only (empty span)
         }
-        capturePythonRebindShadowDecls( n, t, fileId, lang, src, binds );   // issue #287 round 2: rebind veto evidence
+        capturePythonRebindShadowDecls( n, t, fileId, lang, pyGlobals, binds );   // issue #287 round 2: rebind veto evidence
         capturePythonCondImportMarks( n, fileId, src, binds );   // MF7: `?:y` for a from-import that may not run
         capturePythonLocalScopeDecls( n, t, fileId, lang, src, binds );   // lambda parameters / comprehension targets (`~name`)
-        capturePythonPatternDecls( n, fileId, src, binds );        // ind4b fix 4: match captures and `type` statements
+        capturePythonPatternDecls( n, fileId, pyGlobals, binds );        // ind4b fix 4: match captures and `type` statements
         capturePythonTypeParamDecls( n, fileId, src, binds );   // ind4b fix 5: PEP 695 type parameters
         return;
     }
@@ -4237,6 +4285,7 @@ struct BindCtx
     // lane std-namesake: every name this Rust file writes a member access on (`m` in `m.get( k )`, in code and in a macro's
     // token tree) — views into src. pruneRustTombstones keeps a standard-type tombstone only for one of these.
     std::vector<std::string_view> rustReceiverRoots;
+    PyGlobalScopeMemo             pyGlobals;   // Python: the enclosing functions' global/nonlocal name sets (pythonNameIsGlobalOrNonlocalHere)
 };
 
 // ── FE-B receiver-evidence capture (model.h LocalBindKind::RecvType / MemberType / MethodAlias) ──────────────────────────
@@ -8466,7 +8515,7 @@ void bindsVisitNode( BindCtx& cx, TSNode n, const char* t )
     // r9 shadow suppression: the local-declaring shapes OUTSIDE `declaration` nodes — a function
     // DEFINITION's named parameters and a range-for's loop variable. Unconditional (the helper gates
     // language and node type itself); disjoint from every branch of the Rule-2 chain above.
-    captureShadowScopeDecls( n, t, fileId, lang, src, binds );
+    captureShadowScopeDecls( n, t, fileId, lang, src, cx.pyGlobals, binds );
     captureReceiverEvidence( cx, n, t );   // FE-B: typed parameters/locals, field types, method aliases (Python, JS/TS, Go, Java, C#, Kotlin, Swift)
 
     // ── L3 fn-pointer/callback capture (C/C++/ObjC) — a SEPARATE if (not part of the Rule-2 chain above):

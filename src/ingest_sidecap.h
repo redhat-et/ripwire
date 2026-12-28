@@ -2211,6 +2211,7 @@ void captureSideFacts( const LangEntry& le, std::uint32_t fileId, std::string_vi
         bindCtx.fileId    = fileId;
         bindCtx.lang      = le.lang;
         bindCtx.src       = src;
+        bindCtx.pyGlobals.src = src;   // the Python global/nonlocal memo reads the same file
         bindCtx.binds     = &binds;
         bindCtx.cFamilyFn = ( le.lang == Lang::Cpp || le.lang == Lang::C || le.lang == Lang::ObjC );
 

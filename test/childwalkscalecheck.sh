@@ -636,6 +636,227 @@ else
     no "(B42) premise: zigbody symbols unexpected: [$zb_syms]"
 fi
 
+# Audit 2026-12-27 P2 — pythonNameIsGlobalOrNonlocalHere (src/ingest_binds.h): every Python rebind / for / walrus / as /
+# match-capture site asked "does my function declare this name global/nonlocal?" by re-walking the WHOLE function body,
+# O(sites x body). Measured on f59375a57: one def holding 1000 / 8000 `x = x + 1` lines = 0.55 s / 32.5 s user+sys CPU cold (59x, load ~35), the same
+# 8000 lines at module scope 0.13 s. The set is now computed once per function (PyGlobalScopeMemo). Not a comment flood: the
+# dimension is SITES x BODY, so ONE dimension grows (assignments in one def) and the isolation pair is the same lines at module
+# scope, where the walk is never entered.
+python3 - "$TMP" <<'PY'
+import os, sys
+def w( rel, text ):
+    p = os.path.join( sys.argv[1], rel ); os.makedirs( os.path.dirname( p ), exist_ok=True )
+    with open( p, "w" ) as f:
+        f.write( text )
+for n in ( 1000, 8000 ):
+    w( "pyrebind/n%d/r.py" % n, "def f(x):\n" + "    x = x + 1\n" * n + "    return x\n" )
+w( "pyrebind_mod/n8000/r.py", "x = 0\n" + "x = x + 1\n" * 8000 )
+# semantics: global/nonlocal declared before and after the rebind, in a nested def (must not leak out), over a class body
+# and a comprehension, walrus / for / with / match targets, a lambda; each u_* calls the t_* it rebinds
+w( "pyglobal/m.py", """def t_local(): return 1
+def t_gbefore(): return 1
+def t_gafter(): return 1
+def t_inner(): return 1
+def t_outer(): return 1
+def t_class(): return 1
+def t_lambda(): return 1
+def t_comp(): return 1
+def t_walrus(): return 1
+def t_for(): return 1
+def t_with(): return 1
+def t_match(): return 1
+def t_plain(): return 1
+def t_clsleak(): return 1
+def t_memo(): return 1
+
+
+def u_local():
+    t_local = 2
+    return t_local()
+
+
+def u_gbefore():
+    global t_gbefore
+    t_gbefore = 2
+    return t_gbefore()
+
+
+def u_gafter():
+    t_gafter = 2
+    global t_gafter
+    return t_gafter()
+
+
+def u_nested():
+    def inner():
+        global t_inner
+        return t_inner()
+    t_inner = 3
+    t_outer = 3
+    return inner() + t_inner() + t_outer()
+
+
+def u_nonlocal():
+    v = 1
+    def inner():
+        nonlocal v
+        v = 2
+        return t_outer()
+    return inner()
+
+
+def u_class():
+    global t_class
+    class K:
+        t_class = 4
+        def m(self):
+            return t_class()
+    return K().m()
+
+
+def u_lambda():
+    f = lambda: t_lambda()
+    t_lambda = 5
+    return f()
+
+
+def u_comp():
+    global t_comp
+    xs = [t_comp() for t_comp in range(3)]
+    return xs, t_comp()
+
+
+def u_walrus():
+    if (t_walrus := 6):
+        return t_walrus()
+    global t_walrus
+
+
+def u_for():
+    for t_for in range(2):
+        pass
+    return t_for()
+
+
+def u_with():
+    with open("x") as t_with:
+        return t_with()
+
+
+def u_match(v):
+    global t_match
+    match v:
+        case t_match:
+            return t_match()
+
+
+def u_plain():
+    return t_plain() + t_local() + t_gbefore() + t_gafter() + t_class() + t_lambda() + t_comp() + t_walrus() + t_for() + t_with() + t_match()
+
+
+def u_clsleak():
+    class K:
+        global t_clsleak
+    t_clsleak = 2
+    return t_clsleak()
+
+
+def u_memo():
+    other = 1
+    def inner():
+        global t_memo
+        t_memo = 2
+        return t_memo()
+    return inner, other
+
+
+def t_nonlocal(): return 1
+def t_nltwin(): return 1
+
+
+def u_nonlocal_rebind():
+    import os as t_nonlocal
+    def nl_inner():
+        nonlocal t_nonlocal
+        t_nonlocal = 2
+        return t_nonlocal()
+    return nl_inner, t_nonlocal
+
+
+def u_nltwin():
+    import os as t_nltwin
+    def nltwin_inner():
+        t_nltwin = 2
+        return t_nltwin()
+    return nltwin_inner, t_nltwin
+""" )
+w( "pyglobal/n.py", """from m import t_plain, t_local, t_gbefore
+
+
+def outer():
+    def mid():
+        lam = lambda: t_plain()
+        free = [t_local() for _ in range(1)]
+        return lam, free
+    t_plain = 1
+    return mid, t_gbefore()
+
+
+class C:
+    global t_local
+    t_local = 9
+
+    def meth(self):
+        return t_local()
+""" )
+PY
+b_pr_1k="$(  usercpu "$TMP/pyrebind/n1000"     perl -e 'alarm shift; exec @ARGV' 120 "$BIN" --top-k=100000 )"
+b_pr_8k="$(  usercpu "$TMP/pyrebind/n8000"     perl -e 'alarm shift; exec @ARGV' 120 "$BIN" --top-k=100000 )"
+b_pr_mod="$( usercpu "$TMP/pyrebind_mod/n8000" perl -e 'alarm shift; exec @ARGV' 120 "$BIN" --top-k=100000 )"
+arm "(B43a) pythonNameIsGlobalOrNonlocalHere/scale" "$b_pr_1k" "$b_pr_8k" 16 0.30 "one def of 8000 rebinds vs one def of 1000 (linear 8x, quadratic 64x)"
+arm "(B43b) pythonNameIsGlobalOrNonlocalHere/isolation" "$b_pr_mod" "$b_pr_8k" 8 0.30 "8000 rebinds inside one def vs the same 8000 lines at module scope"
+# Premise: the def really holds the sites (the map lists f in r.py), so the timing above is not over an empty walk.
+if "$BIN" "$TMP/pyrebind/n8000" --no-cache --top-k=100000 2>/dev/null | grep -q '<s t="fn" n="f"'; then
+    ok "(B43) premise: pyrebind/n8000 maps def f"
+else
+    no "(B43) premise: pyrebind/n8000 did not map def f — the arm timed nothing"
+fi
+# (B44) the answers the set decides, pinned: a name declared global/nonlocal ANYWHERE in the nearest enclosing def (before or after
+# the site, over a nested class body, never leaking out of a nested def) is filed file-wide, so the call through it keeps its edge;
+# a plain local rebind (and a lambda, for, with target) marks the caller via="name". Pinned on f59375a57 (pre-memo), every row.
+# t_clsleak: a class body inside the def holds `global`, which declares nothing for the def (the class skip); t_memo: a nested def's
+# `global` after a sibling statement, so the memo must hit only on the EQUAL span, not on a containing one (review mutants M3, M5).
+# t_nonlocal: nl_inner's `nonlocal` makes its rebind file-wide, so its call joins the enclosing import and lists no caller; the twin
+# t_nltwin (same shape, no `nonlocal` line) keeps nltwin_inner~. A collector that ignores nonlocal_statement gives t_nonlocal:nl_inner~.
+b44_got="$( for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain t_clsleak t_memo t_nonlocal t_nltwin; do
+    printf '%s:' "$t"
+    "$BIN" "$TMP/pyglobal" --no-cache --callers="$t" --legend=compact 2>/dev/null | python3 -c 'import sys, re
+rows = re.findall( r"<s t=\"[^\"]*\" n=\"[^\"]*\"[^>]*/>", sys.stdin.read() )
+print( ",".join( sorted( re.search( r" n=\"([^\"]*)\"", r ).group( 1 ) + ( "~" if " via=\"name\"" in r else "" ) for r in rows ) ) )'
+done )"
+b44_want="t_local:C.meth,mid,u_local~,u_plain
+t_gbefore:outer,u_gbefore,u_plain
+t_gafter:u_gafter,u_plain
+t_inner:inner~,u_nested~
+t_outer:inner,u_nested~
+t_class:K.m,u_plain
+t_lambda:u_lambda~,u_plain
+t_comp:u_comp,u_plain
+t_walrus:u_plain,u_walrus
+t_for:u_for~,u_plain
+t_with:u_plain,u_with~
+t_match:u_match,u_plain
+t_plain:mid~,u_plain
+t_clsleak:u_clsleak~
+t_memo:inner
+t_nonlocal:
+t_nltwin:nltwin_inner~"
+if [ "$b44_got" = "$b44_want" ]; then
+    ok "(B44) global/nonlocal semantics: 17 targets' caller rows and via=name marks match the pre-memo pin"
+else
+    no "(B44) global/nonlocal semantics changed — got:"; printf '%s\n' "$b44_got" | sed 's/^/        /'
+fi
+
 # ── (C) byte-identical against a reference binary ────────────────────────────────────────────────────
 echo
 echo "=== (C) byte-identical output vs RIPWIRE_REF_BIN ==="
@@ -683,6 +904,14 @@ else
         cmp_pair "$TMP/slicerd/$n"  --slice=target:acc --slice-flow=both
         cmp_pair "$TMP/slicepp/$n"  --slice=target:acc --slice-flow=both
     done
+    cmp_pair "$TMP/pyrebind/n1000"     --top-k=100000
+    cmp_pair "$TMP/pyrebind_mod/n8000" --top-k=100000
+    cmp_pair "$TMP/pyglobal"           --top-k=100000
+    for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain t_clsleak t_memo t_nonlocal t_nltwin; do
+        cmp_pair "$TMP/pyglobal" --callers="$t"
+    done
+    cmp_pair "$TMP/pyglobal" --defs=t_class
+    cmp_pair "$TMP/pyglobal" --for="where is t_gbefore rebound"
     [ "$c_fail" = 0 ] && ok "(C1) $c_seen generated fixture x verb pairs are byte-identical to the reference"
     c_fail=0
     c_seen=0
@@ -725,6 +954,14 @@ esac
 case "$( verdict 0.09 1.13 8 0.30 )" in
     quad\ *) ok "(D) the measured pre-change linkage-string pair (0.09s vs 1.13s, the smallest W4 ratio) IS called quad";;
     *)       no "(D) the isolation verdict cannot see the smallest W4 pathology";;
+esac
+case "$( verdict 0.55 32.49 16 0.30 )" in
+    quad\ *) ok "(D) the measured pre-memo pythonNameIsGlobalOrNonlocalHere scale pair (0.55s vs 32.49s) IS called quad";;
+    *)       no "(D) the scale verdict cannot see the pythonNameIsGlobalOrNonlocalHere pathology";;
+esac
+case "$( verdict 0.13 32.49 8 0.30 )" in
+    quad\ *) ok "(D) the measured pre-memo pythonNameIsGlobalOrNonlocalHere isolation pair (0.13s vs 32.49s) IS called quad";;
+    *)       no "(D) the isolation verdict cannot see the pythonNameIsGlobalOrNonlocalHere pathology";;
 esac
 case "$( verdict 0.10 0.70 8 0.30 )" in
     linear\ *) ok "(D) a 7x pair (0.10s vs 0.70s) IS called linear, not quad";;
