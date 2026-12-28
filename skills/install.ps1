@@ -6,7 +6,17 @@ $ErrorActionPreference = 'Stop'
 $marker = '.ripwire-installed-copy'
 $utf8 = [Text.UTF8Encoding]::new($false)
 
-function Test-ManagedSkill($item) {
+# Git Bash can leave a tree of empty directories when it cannot create a link (#334).
+# Inspect each level without following reparse points or treating read errors as an empty tree.
+function Test-EmptySkillTree($dir) {
+    foreach ($child in Get-ChildItem -LiteralPath $dir -Force) {
+        if (!$child.PSIsContainer -or ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        if (!(Test-EmptySkillTree $child.FullName)) { return $false }
+    }
+    return $true
+}
+
+function Test-ManagedSkill($item, [switch]$Shipped) {
     if (!$item.PSIsContainer) { return $false }
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         return $item.LinkType -eq 'SymbolicLink' -and (
@@ -16,9 +26,10 @@ function Test-ManagedSkill($item) {
     }
     # A user can replace a managed link with a real directory. The old manifest alone proves nothing.
     $file = Join-Path $item.FullName $marker
-    if (![IO.File]::Exists($file) -or ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)) {
-        return $false
+    if (![IO.File]::Exists($file)) {
+        return $Shipped -and (Test-EmptySkillTree $item.FullName)
     }
+    if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { return $false }
     return [IO.File]::ReadAllText($file).TrimEnd("`r", "`n") -ceq $item.Name
 }
 
@@ -53,8 +64,16 @@ function Install-Skill($skill, $old) {
             [IO.File]::WriteAllText((Join-Path $stage $marker), "$($skill.Name)`n", $utf8)
             $action = 'copied'
         }
-        if ($old) { Remove-SkillEntry $old }
-        [IO.Directory]::Move($stage, $path)
+        # Keep a working entry until its verified replacement has taken its place.
+        $backup = Join-Path $destination ('.ripwire-old-' + [guid]::NewGuid())
+        if ($old) { [IO.Directory]::Move($old.FullName, $backup) }
+        try {
+            [IO.Directory]::Move($stage, $path)
+        } catch {
+            if ($old) { [IO.Directory]::Move($backup, $old.FullName) }
+            throw
+        }
+        if ($old) { Remove-SkillEntry (Get-Item -LiteralPath $backup -Force) }
         Write-Output "$action $($skill.Name)"
     } finally {
         if (Test-Path -LiteralPath $stage) { Remove-SkillEntry (Get-Item -LiteralPath $stage -Force) }
@@ -79,7 +98,7 @@ try {
         if ($item.Name -eq '.ripwire-manifest-v1') {
             if ($item.PSIsContainer -or $item.LinkType) { throw "Invalid manifest: $manifest" }
             $previous = [IO.File]::ReadAllLines($manifest)
-            if ($previous[0] -cne 'version=1') { throw "Unknown manifest format: $manifest" }
+            if ($previous.Count -and $previous[0] -cne 'version=1') { throw "Unknown manifest format: $manifest" }
         } elseif ($item.Name -like 'ripwire-*') {
             $existing[$item.Name] = $item
         }
@@ -93,7 +112,7 @@ try {
     foreach ($skill in $skills) {
         $old = $existing[$skill.Name]
         $existing.Remove($skill.Name)
-        if ($old -and !(Test-ManagedSkill $old)) {
+        if ($old -and !(Test-ManagedSkill $old -Shipped)) {
             Write-Output "kept $($old.Name) (user-owned)"
             continue
         }
@@ -101,14 +120,24 @@ try {
         $lines += "skill=$($skill.Name)"
     }
     foreach ($old in $existing.Values) {
-        if ($previous -ccontains "skill=$($old.Name)" -and (Test-ManagedSkill $old)) {
+        if (Test-ManagedSkill $old) {
             Remove-SkillEntry $old
             Write-Output "removed $($old.Name)"
         } else {
             Write-Output "kept $($old.Name) (user-owned)"
         }
     }
-    [IO.File]::WriteAllText($manifest, ($lines -join "`n") + "`n", $utf8)
+    $temp = Join-Path $destination ('.ripwire-manifest-' + [guid]::NewGuid())
+    try {
+        [IO.File]::WriteAllText($temp, ($lines -join "`n") + "`n", $utf8)
+        if ([IO.File]::Exists($manifest)) {
+            [IO.File]::Replace($temp, $manifest, [NullString]::Value)
+        } else {
+            [IO.File]::Move($temp, $manifest)
+        }
+    } finally {
+        [IO.File]::Delete($temp)
+    }
     Write-Output "$($lines.Count - 1) ripwire skills active in $destination"
 } catch {
     [Console]::Error.WriteLine('ripwire: ' + ($_.Exception.Message -replace '[\r\n]+', ' '))

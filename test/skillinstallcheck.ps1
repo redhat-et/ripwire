@@ -57,13 +57,18 @@ if ([IO.File]::ReadAllText($sentinel) -cne 'mine') { throw 'User file changed' }
 
 # Force the no-privilege path even on runners that can create symbolic links.
 $target = New-Item -ItemType Directory -Path (Join-Path $work 'real root')
+# An interrupted legacy install may leave a zero-byte manifest and empty directory trees.
+$copies = Join-Path $target.FullName 'skills'
+[void][IO.Directory]::CreateDirectory((Join-Path $copies "$($expected[0])/empty"))
+[IO.File]::WriteAllText((Join-Path $copies '.ripwire-manifest-v1'), '')
 $env:AGENTS_HOME = (New-Item -ItemType Junction -Path (Join-Path $work 'alias') -Target $target.FullName).FullName
 & {
     function New-Item { throw [UnauthorizedAccessException]::new('No symbolic link privilege') }
     & $installer -Codex
 }
-$copies = Join-Path $target.FullName 'skills'
 Assert-Installed $copies $expected -Copies
+# A copy can outlive the manifest if publishing a release was interrupted.
+[IO.File]::Delete((Join-Path $copies '.ripwire-manifest-v1'))
 $env:CLAUDE_CONFIG_DIR = $target.FullName
 & (Join-Path $next.FullName 'install.ps1')
 Assert-Installed $copies $remaining
