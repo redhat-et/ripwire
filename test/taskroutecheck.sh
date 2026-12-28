@@ -387,8 +387,11 @@ AL0="$( route 'what happens around line 10 in the budget calculation' )"
 case "$AL0" in *'--slice='*'@'*) no "'line N' with no code-file token minted an at-line route: $AL0";; *) ok "'line N' alone (no file extension) mints no at-line route";; esac
 WW1="$( route 'who writes to targetSymbol these days' )"
 case "$WW1" in *'status="recommend"'*'intent="who-writes"'*'--uses='*'targetSymbol'*) ok "who-writes wording + one resolved symbol -> --uses=SYM";; *) no "who-writes route wrong: $WW1";; esac
+# targetSymbol is a function with no field `contract`: --uses answers `targetSymbol.contract` with nothing, so the router abstains
+# (CodeRabbit #1158; the 989f30fbc tip recommended --uses='targetSymbol.contract', main --uses='targetSymbol'). A real field routes
+# whole: HT-FIELD below.
 WW2="$( route 'who modifies targetSymbol.contract these days' )"
-case "$WW2" in *'status="recommend"'*'intent="who-writes"'*'--uses='*'targetSymbol'*) ok "Owner.field phrasing resolves the OWNER symbol only, uncoupled from the field";; *) no "who-writes Owner.field route wrong: $WW2";; esac
+case "$WW2" in *'status="abstain"'*) ok "Owner.member wording whose member is no indexed field of the owner abstains";; *) no "who-writes Owner.member (no such field) should abstain: $WW2";; esac
 WW0="$( route 'who writes the release notes each week' )"
 case "$WW0" in *'--uses='*) no "who-writes wording with no resolved symbol invented a --uses command: $WW0";; *) ok "who-writes wording alone (no resolved symbol) abstains rather than invent a SYM";; esac
 # Execution check: the SYM:VAR and @FILE:LINE commands the router just emitted are not placeholders —
@@ -1266,6 +1269,21 @@ htNot HT-TAB "$ADV" "$( printf 'Do not\302\240show me the body of report' )" '*-
 htArm HT-TAB "$ADV" "$( printf 'parseCorpus\tbody' )" '*status="recommend"*--expand=&apos;parseCorpus&apos;*' "the terse 'X<TAB>body' routes --expand as 'X body' does"
 htArm HT-TAB "$ADV" "$( printf 'Do not\nshow me the body of report' )" '*status="recommend"*--expand=&apos;report&apos;*' "a newline still ends the clause: 'Do not<LF>show me the body of X' keeps its body request"
 htRan HT-TAB 5 "$_cr0"; _cr0=$_ht_seen
+# T2 HT-FIELD: `who writes Owner.field` routes --uses only when the field is one --uses resolves (an indexed FIELD of that owner)
+FF="$TMP/field repo"; mkdir -p "$FF"; git -C "$FF" init -q
+cat > "$FF/cfg.cpp" <<'SRC'
+struct config { int port; int retries; };
+void setPort( config& c, int p ) { c.port = p; }
+int readPort( const config& c ) { return c.port; }
+SRC
+git -C "$FF" add -A; git -C "$FF" -c user.email=g@example.invalid -c user.name=g commit -qm fixture
+# premise: the --uses consumer answers config.port with its sites and resolves no config.missing
+_fu="$( "$BIN" "$FF" --no-cache --uses='config.port' 2>&1 )"; _fm="$( "$BIN" "$FF" --no-cache --uses='config.missing' 2>&1 )"
+case "$_fu" in *setPort*) case "$_fm" in *setPort*) no "HT-FIELD premise: --uses='config.missing' lists config.port's sites";; *) ok "HT-FIELD premise: --uses answers config.port (setPort) and not config.missing";; esac;;
+    *) no "HT-FIELD premise: --uses='config.port' lists no setPort site: $( printf '%s' "$_fu" | head -3 )";; esac
+htArm HT-FIELD "$FF" 'Who writes config.missing?' '*status="abstain"*' "'who writes Owner.missing' (owner indexed, no such field) abstains"
+htArm HT-FIELD "$FF" 'Who writes config.port?' '*status="recommend"*--uses=&apos;config.port&apos;*' "'who writes Owner.field' with a real field routes --uses='config.port'"
+htRan HT-FIELD 2 "$_cr0"; _cr0=$_ht_seen
 # (f) HT-FOR: --for is not what the negation rule is about. Its body slot (forowner.h forBodySlotAsked) reads hasExplanatoryCue, which
 # stays negation-UNaware, so a negated explanatory cue keeps the body slot it had on main (a --for page is byte-identical to main there).
 _fa="$( "$BIN" "$ADV" --no-cache --for='Show me the implementation of discoverSkills, I need the files around it' 2>/dev/null | grep -oE ' bodies="[0-9]+"' | head -1 )"

@@ -1155,7 +1155,7 @@ struct ScopedReading
 {
     bool        scoped = false;
     std::string selector;
-    std::string field;      // `Owner.field` with Owner indexed and field not: --uses reads that spelling (member=)
+    std::string field;      // `Owner.field`, Owner indexed, field an indexed FIELD of it: --uses reads that spelling (member=)
 };
 
 // Does `selector` bind a definition through the symbol verbs' own resolver? A scoped selector whose two halves are both indexed but
@@ -1247,10 +1247,13 @@ inline ScopedReading readScopedToken( std::string_view token, const IngestResult
     const bool ownerIndexed  = indexedName( ing, om->owner );
     const bool plainDotted   = om->byDot && spelled == token;   // no receiver spelling, no `()`: the Owner.field shape
     const bool pair          = memberIndexed && ownerIndexed && selectorBinds( ing, spelled );
-    return { true, pair ? spelled : std::string(), plainDotted && ownerIndexed && !memberIndexed ? spelled : std::string() };
+    // an indexed owner is no evidence the field exists (CodeRabbit #1158: `config.missing`): the member must resolve among the index's
+    // fields the way the --uses consumer resolves it (graph.h resolveFieldSelector)
+    const bool usesField = plainDotted && ownerIndexed && !memberIndexed && !resolveFieldSelector( ing, spelled ).empty();
+    return { true, pair ? spelled : std::string(), usesField ? spelled : std::string() };
 }
 
-// The first `Owner.field` token of the task whose owner is indexed (see ScopedReading::field), or "".
+// The first `Owner.field` token of the task naming an indexed owner's indexed field (see ScopedReading::field), or "".
 inline std::string firstFieldSelector( std::string_view task, const IngestResult& ing )
 {
     std::string out;
@@ -1493,7 +1496,7 @@ inline std::optional<RouteChoice> flowTaskChoice( const RouteContext& ctx )
     }
     // `who writes Owner.field`: a field is no indexed definition, so the scoped token resolves no symbol; --uses takes the
     // Owner.field spelling whole (its member= reading), and the owner must be indexed (AUDIT-1227: no name inside a scoped token
-    // stands for the token).
+    // stands for the token) with the member an indexed field of it (readScopedToken; CodeRabbit #1158).
     if( symbols.empty() && whoWritesScore >= 7 )
     {
         if( const std::string field = firstFieldSelector( task, ctx.ing ); !field.empty() )
