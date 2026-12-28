@@ -3263,6 +3263,17 @@ inline DartPackages buildDartPackages( const IngestResult& ing )
     return out;
 }
 
+// Several roots: a package directory of another root is refused before the lookup, whose disk probe joins the directory to the
+// IMPORTER's root (`dep/lib/a.dart` would land on the importer root's own `dep/lib/a.dart`). One root (no `ws`): every directory.
+inline bool dartPackageInImporterRoot( std::string_view dir, const WsIncludeCtx* ws, std::uint32_t includerFileId ) noexcept
+{
+    if( ws == nullptr )
+    {
+        return true;
+    }
+    return includerFileId < ws->fileRoot->size() && pathIsUnder( dir, ws->rootLabels[ ( *ws->fileRoot )[ includerFileId ] ] );
+}
+
 inline std::uint32_t resolveDartImport( std::string_view includerPath, std::string_view target, const HashMap<std::string, std::uint32_t>& fileIndex,
                                         const DartPackages* packages, const WsIncludeCtx* ws = nullptr, std::uint32_t includerFileId = kNoFile )
 {
@@ -3300,7 +3311,7 @@ inline std::uint32_t resolveDartImport( std::string_view includerPath, std::stri
     }
     for( const std::string& dir : dirs->second )
     {
-        if( dirs->second.size() == 1 || ( holders == 1 && under( dir ) ) )
+        if( ( dirs->second.size() == 1 || ( holders == 1 && under( dir ) ) ) && dartPackageInImporterRoot( dir, ws, includerFileId ) )
         {
             p.consider( joinNormalizeLookup( dir.empty() ? std::string( "lib" ) : dir + "/lib", path, fileIndex, ws, includerFileId ) );
         }

@@ -3,6 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${RIPWIRE_BIN:-$ROOT/build/ripwire}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"   # absolute: the several-roots arms run the binary from another directory
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir "$TMP/cache"
@@ -188,7 +189,7 @@ PYDOC
 # commented import and a string that reads like one are not imports. Red on main (8b38ad7c): every positive arm, since main read no
 # Dart import at all (importers="0" and no_file_edges="dart").
 cp -R "$ROOT/test/dartimportfix" "$TMP/dimp"
-importersOf(){ "$BIN" "$TMP/dimp" --no-cache --impact="$1" > "$TMP/dimp_impact.xml"
+importersOf(){ "$BIN" "$TMP/dimp" --no-cache --impact="$1" > "$TMP/dimp_impact.xml" || return
     python3 - "$TMP/dimp_impact.xml" <<'PYIMP'
 import sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
@@ -197,7 +198,7 @@ assert imp is not None and imp.get('selector') == 'file', ('not a file --impact 
 print(' '.join(sorted(f.get('p') for f in imp.iter('f'))) + '|' + imp.get('importers', '?') + '|' + imp.get('no_file_edges', ''))
 PYIMP
 }
-want(){ local label="$1" file="$2" expect="$3" got; got="$( importersOf "$file" )"
+want(){ local label="$1" file="$2" expect="$3" got; got="$( importersOf "$file" )" || { echo "  FAIL $label: --impact=$file failed (exit $?)"; exit 1; }
     if [ "$got" = "$expect" ]; then echo "  PASS $label"; else echo "  FAIL $label: --impact=$file gave [$got], want [$expect]"; exit 1; fi; }
 want "Dart import: lib/a/b.dart is imported relatively, by package:demo, through show/hide and by an export; the commented file is no importer" \
     lib/a/b.dart "lib/barrel.dart lib/use_package.dart lib/use_relative.dart lib/use_show.dart|4|"
@@ -214,6 +215,14 @@ want "Dart import: dart:io names no in-tree lib/io.dart" lib/io.dart "|0|"
 want "Dart import: a conditional import records its first URI" lib/cfg_a.dart "lib/use_cfg.dart|1|"
 want "Dart import: ... and not its configuration URI" lib/cfg_b.dart "|0|"
 want "Dart import: a part directive is no import" lib/p.dart "|0|"
+# The binary's exit status reaches the arm: a binary that prints a well-formed answer and exits 23 fails it (CodeRabbit on #1120). Red
+# before importersOf returned that status (the substitution kept only python's).
+cp "$TMP/dimp_impact.xml" "$TMP/stub_answer.xml"
+printf '#!/bin/sh\ncat "%s"\nexit 23\n' "$TMP/stub_answer.xml" > "$TMP/stubbin"; chmod +x "$TMP/stubbin"
+if ( BIN="$TMP/stubbin"; importersOf lib/p.dart > /dev/null ); then
+    echo "  FAIL Dart import: an --impact run that exits 23 still passed importersOf"; exit 1
+fi
+echo "  PASS Dart import: an --impact run that exits non-zero fails importersOf, whatever it printed"
 # Written here, not in the fixture: a deferred import, the other literal spellings, and a quoted pubspec key.
 mkdir -p "$TMP/dimp/packages/quoted/lib"
 printf "import 'spelt.dart' deferred as s;\n" > "$TMP/dimp/lib/sp_deferred.dart"
@@ -241,6 +250,26 @@ if ( cd "$TMP/mroot" && "$BIN" lib other --no-cache --impact=lib/a.dart ) | grep
 else
     echo "  FAIL Dart import: with several roots, a pubspec.yaml above them was read"; exit 1
 fi
+# Several roots: `package:foo` declared only by root dep is refused from root app, even when app holds its own dep/lib/a.dart (the disk
+# probe joined the package directory to the importer's root). Root app's own package still resolves. Red before the root check:
+# app/lib/main.dart imported app/dep/lib/a.dart (CodeRabbit on #1120).
+mkdir -p "$TMP/xroot/app/lib" "$TMP/xroot/app/dep/lib" "$TMP/xroot/dep/lib"
+printf 'name: foo\n' > "$TMP/xroot/dep/pubspec.yaml"; printf 'name: bar\n' > "$TMP/xroot/app/pubspec.yaml"
+printf 'int a() => 1;\n' > "$TMP/xroot/dep/lib/a.dart"; printf 'int stray() => 2;\n' > "$TMP/xroot/app/dep/lib/a.dart"
+printf 'int y() => 3;\n' > "$TMP/xroot/app/lib/y.dart"
+printf "import 'package:foo/a.dart';\nimport 'package:bar/y.dart';\nint m() => a() + y();\n" > "$TMP/xroot/app/lib/main.dart"
+xrootImpact(){ ( cd "$TMP/xroot" && "$BIN" app dep --no-cache --impact="$1" ) > "$TMP/xroot_impact.xml" || return
+    { grep -oE '<impact [^>]*>|<f p="[^"]*"/>' "$TMP/xroot_impact.xml" || true; } | tr '\n' ' '; }   # no row: the FAIL below
+got="$( xrootImpact app/dep/lib/a.dart )" || { echo "  FAIL Dart import: --impact over roots app and dep failed (exit $?)"; exit 1; }
+case "$got" in
+    *'<impact '*'importers="0"'*) echo "  PASS Dart import: with several roots, package:foo of root dep does not land on root app's own dep/lib/a.dart" ;;
+    *) echo "  FAIL Dart import: package:foo of root dep landed on root app's dep/lib/a.dart: [$got]"; exit 1 ;;
+esac
+got="$( xrootImpact app/lib/y.dart )" || { echo "  FAIL Dart import: --impact over roots app and dep failed (exit $?)"; exit 1; }
+case "$got" in
+    *'<impact '*'importers="1"'*'<f p="app/lib/main.dart"/>'*) echo "  PASS Dart import: with several roots, package:bar of the importer's own root still resolves" ;;
+    *) echo "  FAIL Dart import: package:bar of root app did not resolve from app/lib/main.dart: [$got]"; exit 1 ;;
+esac
 "$BIN" "$TMP/dimp" --no-cache --deps > "$TMP/dimp_deps.xml"
 if grep -q 'no_file_edges="[^"]*dart' "$TMP/dimp_deps.xml" || ! grep -q 'dep_langs="[^"]*dart' "$TMP/dimp_deps.xml"; then
     echo "  FAIL Dart import: --deps still discloses no_file_edges=dart, or dep_langs= does not name dart"; exit 1
