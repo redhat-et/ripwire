@@ -2034,9 +2034,10 @@ inline std::optional<RouteChoice> changeImpactTaskChoice( const RouteContext& ct
 
 // ── request shape for the symbol-grain phrase cards (AUDIT-1227 F2; FIX-1 a) ────────────────────────────────────────────────────
 // The first version scored a card's cue word ANYWHERE in the task, so `a body of evidence that X …`, `in the definition of done … X`
-// and `what does the comment above X call this pattern` routed --expand / --defs / --callees on X. A card now fires only when its cue
-// sits in a REQUEST position next to the symbol, the symbol (or `it`/`its` standing for it) being the cue's object: `body of X`,
-// `X's body`, `definition of X`, `where is X defined`, `which file defines X`, `callees of X`, `what does X call`, `what X calls`.
+// routed --expand / --defs on X. A card now fires only when its cue sits in a REQUEST position next to the symbol, the symbol (or
+// `it`/`its` standing for it) being the cue's object: `body of X`, `X's body`, `definition of X`, `where is X defined`, `which file
+// defines X`. (A callees card was removed in FIX-2: an independent review found it recommending --callees where main's answer was
+// the safer one.)
 // One row per shape: the clause words right BEFORE the symbol (nearest first) and right AFTER it. Further rules:
 //  - a TERSE row (`X body`, `callers X`) holds only in a task of at most kTerseWords words or for a backticked symbol: in a sentence,
 //    the word before the cue is often the subject of something else (`Readme body text …`);
@@ -2052,7 +2053,7 @@ struct RequestShape
     bool                            terse      = false;
 };
 
-enum class ShapeCard : std::uint8_t { Callers, Callees, Defs, Body };
+enum class ShapeCard : std::uint8_t { Callers, Defs, Body };
 
 struct ShapeRow
 {
@@ -2066,11 +2067,6 @@ inline constexpr std::size_t kLongTaskBytes = 300;
 inline constexpr ShapeRow kShapeRows[] = {
     { ShapeCard::Callers, { { "callers" }, {}, false, true } },
     { ShapeCard::Callers, { {}, { "callers" }, true, true } },
-    { ShapeCard::Callees, { { "of", "callees" }, {}, false, false } },
-    { ShapeCard::Callees, { {}, { "callees" }, true, true } },
-    { ShapeCard::Callees, { { "does", "what" }, { "call" }, true, false } },
-    { ShapeCard::Callees, { { "does", "functions", "which" }, { "call" }, true, false } },
-    { ShapeCard::Callees, { { "what" }, { "calls" }, true, false } },
     { ShapeCard::Defs, { { "of", "definition" }, {}, false, false } },
     { ShapeCard::Defs, { { "of", "declaration" }, {}, false, false } },
     { ShapeCard::Defs, { { "is", "where" }, { "defined" }, false, false } },
@@ -2248,7 +2244,7 @@ inline std::optional<RouteChoice> symbolCallersTaskChoice( const RouteContext& c
                         commandWithValue( ctx.root, "--callers=", ctx.symbols[0] ), 100, 62 };
 }
 
-// ── three more symbol-grain readings (AUDIT-1227 F2): the verb exists, the router never named it. Each is a request shape. ────────
+// ── two more symbol-grain readings (AUDIT-1227 F2): the verb exists, the router never named it. Each is a request shape. ────────
 struct ShapeCardRoute
 {
     ShapeCard   card;
@@ -2258,7 +2254,6 @@ struct ShapeCardRoute
 };
 
 inline constexpr ShapeCardRoute kShapeCardRoutes[] = {
-    { ShapeCard::Callees, "symbol-callees", "callees asked of one exact indexed symbol", "--callees=" },
     { ShapeCard::Defs, "symbol-defs", "where-defined asked of one exact indexed symbol", "--defs=" },
     { ShapeCard::Body, "symbol-body", "its body asked of one exact indexed symbol", "--expand=" },
 };
@@ -2272,15 +2267,14 @@ inline std::optional<RouteChoice> shapeCardChoice( const RouteContext& ctx, cons
     return RouteChoice{ route.id, "ripwire-navigate", route.reason, commandWithValue( ctx.root, route.flag, ctx.symbols[0] ), 100, 62 };
 }
 
-inline std::optional<RouteChoice> symbolCalleesTaskChoice( const RouteContext& ctx ) { return shapeCardChoice( ctx, kShapeCardRoutes[0] ); }
-inline std::optional<RouteChoice> symbolDefsTaskChoice( const RouteContext& ctx ) { return shapeCardChoice( ctx, kShapeCardRoutes[1] ); }
+inline std::optional<RouteChoice> symbolDefsTaskChoice( const RouteContext& ctx ) { return shapeCardChoice( ctx, kShapeCardRoutes[0] ); }
 inline std::optional<RouteChoice> symbolBodyTaskChoice( const RouteContext& ctx )
 {
     if( has( ctx.lower, "understand" ) || has( ctx.lower, "implementation" ) || has( ctx.lower, "how does" ) )
     {
         return std::nullopt;   // the understand-symbol card's wording: it names the same --expand under its own intent
     }
-    return shapeCardChoice( ctx, kShapeCardRoutes[2] );
+    return shapeCardChoice( ctx, kShapeCardRoutes[1] );
 }
 
 // `how does A reach B` / `call chain from A into B` / `how is A used by B` — two files the task itself
@@ -2363,13 +2357,13 @@ inline std::optional<RouteChoice> locateImplementationTaskChoice( std::string_vi
 // implementing the same idiom with different names still clone-match on shape. locate-implementation is
 // NOT in this table: it runs after the whole catalog tier (see its own comment), so it stays a separate
 // call in directTaskChoice. The symbol-grain readings (#1027 item 3) ride the same table: change-impact's own
-// symbol fallback (--impact=SYM), then the four symbol-grain cards (callers, callees, defs, body) LAST, so every file-keyed reading
+// symbol fallback (--impact=SYM), then the three symbol-grain cards (callers, defs, body) LAST, so every file-keyed reading
 // keeps first refusal.
 inline std::optional<RouteChoice> roundOneL4Choice( const RouteContext& ctx )
 {
     using Card = std::optional<RouteChoice> ( * )( const RouteContext& );
     static constexpr Card kCards[] = { testCoverageTaskChoice, changeImpactTaskChoice, reachTaskChoice, symbolCallersTaskChoice,
-                                       symbolCalleesTaskChoice, symbolDefsTaskChoice, symbolBodyTaskChoice };
+                                       symbolDefsTaskChoice, symbolBodyTaskChoice };
     for( const Card card : kCards )
     {
         if( std::optional<RouteChoice> choice = card( ctx ) )

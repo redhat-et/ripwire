@@ -1149,16 +1149,16 @@ case "$HP1" in *'status="recommend"'*'--callers=&apos;Server.ServeHTTP&apos;'*) 
 HP2="$( "$BIN" "$ADV" --no-cache --help-task='Who calls Script::evalItem?' 2>/dev/null )"
 case "$HP2" in *'status="recommend"'*'--callers=&apos;Script::evalItem&apos;'*) ok "HT-SCOPE: 'Script::evalItem' routes as ONE selector (abstained on two names before)";;
     *) no "HT-SCOPE: 'Script::evalItem' should route --callers='Script::evalItem': $( printf '%s' "$HP2" | grep -oE '<facts [^>]*>|<run>[^<]*' | tr '\n' ' ' )";; esac
-for _cmd in "$TMP/gofix|--callers=Server.ServeHTTP" "$ADV|--callers=Script::evalItem" "$ADV|--callees=runEvalSkills" "$ADV|--defs=kMaxCacheDirBytes" \
+for _cmd in "$TMP/gofix|--callers=Server.ServeHTTP" "$ADV|--callers=Script::evalItem" "$ADV|--defs=kMaxCacheDirBytes" \
             "$ADV|--expand=bm25Arm" "$ADV|--at=src/skilleval.h:283"; do
     _r="${_cmd%%|*}"; _f="${_cmd#*|}"
     _o="$( "$BIN" "$_r" --no-cache "$_f" 2>/dev/null )"; _st=$?
     case "$_o" in *'found="0"'*|'') no "HT-RUN: $_f binds nothing on its fixture (exit $_st)";;
         *) if [ "$_st" -eq 0 ]; then ok "HT-RUN: the routed $_f answers on its fixture"; else no "HT-RUN: $_f exit $_st"; fi;; esac
 done
-# the new symbol-grain cards, each by its own wording, on the adversarial fixture
-for _row in 'symbol-callees|--callees=&apos;runEvalSkills&apos;|What does runEvalSkills call?' \
-            'symbol-defs|--defs=&apos;kMaxCacheDirBytes&apos;|Where is kMaxCacheDirBytes defined?' \
+# the new symbol-grain cards, each by its own wording, on the adversarial fixture. (No callees card: FIX-2 removed it; an independent
+# review found it recommending --callees where main abstained. `What does X call?` abstains as on main f5c5bb7bc — HT-SHAPE pins it.)
+for _row in 'symbol-defs|--defs=&apos;kMaxCacheDirBytes&apos;|Where is kMaxCacheDirBytes defined?' \
             'symbol-body|--expand=&apos;bm25Arm&apos;|Show me the full body of bm25Arm.' \
             'at-line|--at=&apos;src/skilleval.h:283&apos;|What is at src/skilleval.h:283?'; do
     IFS='|' read -r _intent _want _task <<<"$_row"
@@ -1196,7 +1196,9 @@ htNot HT-SHAPE "$ADV" "$( printf '## Summary\nThe hook misroutes long prompts.\n
     '*--expand=*|*--defs=*|*--callees=*' "an issue-length report (headings, blank lines) mints no phrase-cue symbol card"
 htArm HT-SHAPE "$ADV" 'parseCorpus body' '*status="recommend"*--expand=&apos;parseCorpus&apos;*' "the terse 'X body' still routes --expand"
 htArm HT-SHAPE "$ADV" 'definition of discoverSkills' '*status="recommend"*--defs=&apos;discoverSkills&apos;*' "'definition of X' routes --defs"
-htArm HT-SHAPE "$ADV" 'callees of runEvalSkills' '*status="recommend"*--callees=&apos;runEvalSkills&apos;*' "'callees of X' routes --callees"
+for _t in 'callees of runEvalSkills' 'What does runEvalSkills call?'; do
+    htArm HT-SHAPE "$ADV" "$_t" '*status="abstain"*' "'$_t' abstains as on main (FIX-2: the callees card is removed)"
+done
 htArm HT-SHAPE "$ADV" 'I have been reading the router for a while and the scoring rule is subtle. The comments explain the weights and the gate pins three reproducers. Before I change anything I want to see the whole function rather than guessing from its call sites, because the loop has exact bounds I need to check. Please show me the body of `bm25Arm`.' \
     '*status="recommend"*--expand=&apos;bm25Arm&apos;*' "a long task with a BACKTICKED symbol keeps its body request"
 # (b) HT-ML: the Spanish/German/Chinese callers cues are removed (no negators; German capitalises every noun)
