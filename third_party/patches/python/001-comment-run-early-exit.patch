@@ -1,0 +1,21 @@
+diff --git a/third_party/deps/python/src/scanner.c b/third_party/deps/python/src/scanner.c
+index 4022fccd8..60494590f 100644
+--- a/third_party/deps/python/src/scanner.c
++++ b/third_party/deps/python/src/scanner.c
+@@ -239,6 +239,16 @@ bool tree_sitter_python_external_scanner_scan(void *payload, TSLexer *lexer, con
+             }
+             if (first_comment_indent_length == -1) {
+                 first_comment_indent_length = (int32_t)indent_length;
++                // RIPWIRE_VENDOR_PATCH(python/001-comment-run-early-exit)
++                // Once this first comment is indented at least as deep as the current block, the
++                // result is `false` whatever follows: INDENT and NEWLINE are not valid here, and
++                // DEDENT needs first_comment_indent_length < current_indent_length. Return now
++                // instead of skipping the rest of the comment run, which every comment line of
++                // the run would otherwise re-skip (quadratic in the run length).
++                if (!valid_symbols[INDENT] && !valid_symbols[NEWLINE] && scanner->indents.size > 0 &&
++                    first_comment_indent_length >= (int32_t)*array_back(&scanner->indents)) {
++                    return false;
++                }
+             }
+             while (lexer->lookahead && lexer->lookahead != '\n') {
+                 skip(lexer);

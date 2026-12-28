@@ -1,0 +1,3 @@
+### Fixed — a long run of comment lines inside an indented Python block no longer costs time quadratic in its length
+
+The vendored tree-sitter-python scanner re-read the rest of the run at every comment line; it now stops at the run's first comment when nothing after it can change the result (third_party/patches/python/001), with parse trees unchanged: 16 000 comment lines in a function body went from 17.32 s to 0.06 s of user CPU (`/usr/bin/time -p ripwire DIR --no-cache`, loaded M2), while a run indented shallower than the block it sits in, with the block's own code continuing after it, is still quadratic.
