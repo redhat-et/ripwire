@@ -1212,8 +1212,8 @@ _hc=0
 [ "$( htFirstGlob 'ripwire r --defs=x' '*--expand=*|*--defs=*|*--callees=*' )" = '*--defs=*' ] && _hc=$(( _hc + 1 ))
 [ "$( htFirstGlob 'ripwire r --callees=x' '*--expand=*|*--defs=*|*--callees=*' )" = '*--callees=*' ] && _hc=$(( _hc + 1 ))
 [ -z "$( htFirstGlob 'ripwire r --callers=x' '*--expand=*|*--defs=*|*--callees=*' )" ] && _hc=$(( _hc + 1 ))
-[ "$_hc" -eq 3 ] && ok "HT-NOT helper: each '|'-separated forbidden glob is checked on its own (3/3 controls)" \
-    || no "HT-NOT helper: only $_hc/3 controls held — a forbidden verb joined by '|' can pass"
+if [ "$_hc" -eq 3 ]; then ok "HT-NOT helper: each '|'-separated forbidden glob is checked on its own (3/3 controls)"
+else no "HT-NOT helper: only $_hc/3 controls held — a forbidden verb joined by '|' can pass"; fi
 _ht_seen=0
 # (a) HT-SHAPE: body / defs / callees only in a request position next to the symbol (its grammatical object)
 htNot HT-SHAPE "$ADV" 'We have a body of evidence that parseCorpus is slow; summarize it for the PR.' '*--expand=*' "'a body of evidence that X' is no body request"
@@ -1278,7 +1278,7 @@ htArm HT-NEG2 "$ADV" "I don't know who calls parseCorpus - can you find out?" '*
 htArm HT-NEG2 "$ADV" 'I cannot see who calls parseCorpus.' '*status="recommend"*--callers=&apos;parseCorpus&apos;*' "'I cannot see who calls X' routes --callers as on main"
 # (e2) CodeRabbit #1158: three router defects, each class red on the 989f30fbc tip binary; each class counts the arms it ran
 htRan(){ # class, expected arm count, _ht_seen before the class
-    [ $(( _ht_seen - $3 )) -eq "$2" ] && ok "$1 premise: $2 arms ran" || no "$1 premise: $(( _ht_seen - $3 )) of $2 arms ran"
+    if [ $(( _ht_seen - $3 )) -eq "$2" ]; then ok "$1 premise: $2 arms ran"; else no "$1 premise: $(( _ht_seen - $3 )) of $2 arms ran"; fi
 }
 _cr0=$_ht_seen
 # T1 HT-TAB: a horizontal tab (or a UTF-8 no-break space) between two words of a clause is a word gap, as a space is; a newline still
