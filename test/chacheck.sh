@@ -332,8 +332,10 @@ NS=$( grep -c 'role="extends"' "$TMP/euses_bases" || true )
 
 # ── 12) #1126: Swift `extension Type: Protocol` on the same @reference.base + @implementor path (test/chafix1126, names read by
 # hand). Red on main 972c96830: Bar listed B and S only and no extension had an extends site. The name of an extended type is
-# looked up like Rust's, except on a tie: LangFacts::implementorTieNeedsSameFile takes the ONE candidate the extension's own
-# file declares, and otherwise lists nobody and leaves implementors_floor="1" (Rust keeps its lowest-id rule, section 10).
+# looked up like Rust's, except that its WRITTEN path must name it (LangFacts::implementorWrittenPath, #1153 review: a bare name only
+# a top-level type, `A.B` only a B declared in A, a leading module segment dropped) and that on a tie LangFacts::
+# implementorTieNeedsSameFile takes the ONE candidate the extension's own file declares; otherwise nobody is listed and
+# implementors_floor="1" stays (Rust keeps its last-segment, lowest-id rule, section 10).
 FIX1126="$ROOT/test/chafix1126"
 s1126(){ "$BIN" "$FIX1126" --no-cache "$1" 2>/dev/null >"$2" || no "Swift extension conformance: ripwire $1 exited non-zero"; }
 implRows(){ grep -o '<impl n="[^"]*" p="[^"]*"' "$1" | sed 's/^<impl n="\([^"]*\)" p="\([^"]*\)"/\1@\2/' | sort | tr '\n' ' '; }
@@ -355,8 +357,9 @@ grep -q '<iface n="Outside" [^>]*implementors_floor="1"' "$TMP/slego_Outside" &&
     || no "Swift extension conformance: Outside's row does not say implementors_floor=1"
 # two types named Twin: the one in the extension's own file is meant, never the lower id in one/
 wantImpl Twinned "Twin@two/Twin.swift:2 " "a tie goes to the type the extension's own file declares, not to the lowest id"
-# Twin from a third file, and Right.Item beside Left.Item in one file: undecided, so neither is listed; Lone is the control
-wantImpl Faraway "Lone@one/Twin.swift:2 " "an undecided tie lists nobody (Twin from a third file, Item twice in one file)"
+# Twin from a third file: undecided, so neither is listed; Lone is the control. Right.Item beside Left.Item in one file is decided
+# by its written path (#1153 review): Right's Item (far/Far.swift:4), never Left's
+wantImpl Faraway "Item@far/Far.swift:4 Lone@one/Twin.swift:2 " "an undecided tie lists nobody (Twin from a third file); Right.Item is Right's, not Left's"
 wantSites Faraway far/Far.swift "2 5 6 " "an undecided tie keeps its extends site"
 grep -q '<iface n="Faraway" [^>]*implementors_floor="1"' "$TMP/slego_Faraway" && ok "Swift extension conformance: an undecided tie is disclosed (implementors_floor)" \
     || no "Swift extension conformance: Faraway's row does not say implementors_floor=1"
@@ -365,11 +368,27 @@ grep -q '<iface n="Faraway" [^>]*implementors_floor="1"' "$TMP/slego_Faraway" &&
 wantImpl Echoed "Twin@one/Twin.swift:1 " "a same-file tie is listed (one/Twin.swift), the undecided one in echo/ is not"
 grep -q '<iface n="Echoed" [^>]*implementors_floor="1"' "$TMP/slego_Echoed" && ok "Swift extension conformance: an undecided tie beside a listed namesake is disclosed (implementors_floor)" \
     || no "Swift extension conformance: Echoed's row does not say implementors_floor=1 (the undecided echo/Echo.swift clause was read as bound by the listed namesake)"
-# KNOWN GAP: "the extension's own file declares it" is by name. A bare `extension Deep` means the top-level Deep (one/Twin.swift),
-# but nest/Nest.swift declares only the nested Nest.Deep, which is taken. When this arm fails the gap has moved: flip it.
+# The written path (#1153 review, LangFacts::implementorWrittenPath): a bare `extension Deep` means a TOP-LEVEL Deep, so
+# nest/Nest.swift's own nested Nest.Deep is not taken; the top-level Deep in one/Twin.swift is (this arm pinned the reverse as a known gap)
 s1126 --lego=Nested "$TMP/slego_Nested"
-[ "$( implRows "$TMP/slego_Nested" )" = "Deep@nest/Nest.swift:2 " ] && ok "KNOWN GAP (pinned): a bare extended name takes the same file's nested namesake over a top-level type elsewhere" \
-    || no "KNOWN GAP moved: Nested's implementors are [$( implRows "$TMP/slego_Nested" )]; flip this arm"
+[ "$( implRows "$TMP/slego_Nested" )" = "Deep@nest/Nest.swift:2 " ] && no "a bare extended name took the same file's nested Nest.Deep (the #1153 known gap is back)" \
+    || wantImpl Nested "Deep@one/Twin.swift:3 " "a bare extended name takes the top-level Deep, never the same file's nested Nest.Deep"
+for n in Wire Sided Fits Modded Three Binned Ghost; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
+wantFloor(){ grep -q "<iface n=\"$1\" [^>]*implementors_floor=\"1\"" "$TMP/slego_$1" && ok "Swift extension conformance: $2" || no "Swift extension conformance: $1's row does not say implementors_floor=1 ($2)"; }
+# wrong-row shapes: each lists nobody (or the right type) and keeps its floor; the sites prove the clauses were read
+wantImpl Wire "Data@gap1/Packet.swift:2 " "only extension Packet.Data lists Packet.Data: a bare Data / Local takes no nested Data and no function-local Local"
+wantSites Wire gap1/Wire.swift "2 3 " "extension Data (:2) and extension Local (:3) keep their extends sites"
+wantFloor Wire "the bare Data / Local conformances stay disclosed beside the listed Packet.Data (it answers only for its own clause)"
+wantImpl Sided "Slot@qual2/East.swift:1 " "extension East.Slot in a file that declares West.Slot lists East's Slot"
+wantImpl Ghost "" "a path no in-tree type matches (Thing.Shelf) and a protocol (extension Modded) list nobody"
+wantSites Ghost path/Fit.swift "11 12 " "extension Thing.Shelf (:11) and extension Modded (:12) keep their extends sites"
+wantFloor Ghost "the unmatched Thing.Shelf / Modded clauses are disclosed"
+# positives: a nested type extended from another file beside a top-level namesake, a module-qualified top-level type beside a
+# nested namesake, three levels beside the same two levels under another owner, a type nested by an extension, and its bare namesake
+wantImpl Fits "Shelf@path/Rack.swift:2 " "extension Rack.Shelf (from path/Fit.swift) lists Rack's Shelf, not the top-level Shelf"
+wantImpl Modded "Thing@path/Thing.swift:1 " "extension MyModule.Thing drops the module segment and lists the top-level Thing, not Rack.Thing"
+wantImpl Three "Gamma@path/Deep3.swift:3 " "extension Alpha.Beta.Gamma lists Alpha's Beta's Gamma, not Omega's"
+wantImpl Binned "Bin@path/RackExt.swift:2 Bin@path/RackExt.swift:4 " "extension Rack.Bin lists the Bin an extension of Rack declares; bare Bin the top-level one"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

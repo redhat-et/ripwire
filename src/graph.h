@@ -10815,7 +10815,7 @@ inline bool baseBoundOutsideTree( const BaseEvidenceTables& t, const Reference& 
 // the reference carries the type's name in `qualifier`, and `ids` are the symbols of that name, ascending. `named` counts those
 // `isDerived` accepts. One is the answer. On a tie LangFacts::implementorTieNeedsSameFile decides: false = the lowest id;
 // true = the one the clause's own file declares, or kNoNode when it declares none or several (two modules each with a
-// `Handle`; `Left.Item` and `Right.Item`). test/chacheck.sh sections 10 and 12.
+// `Handle`). test/chacheck.sh sections 10 and 12.
 struct SiblingImplementor
 {
     NodeId      id    = kNoNode;
@@ -10847,6 +10847,92 @@ inline SiblingImplementor siblingImplementorOf( const IngestResult& ing, const R
         out.id = inFileCount == 1 ? inFile : kNoNode;
     }
     return out;
+}
+
+// #1153 review: the segments of a dotted written path (`Foundation.PredicateExpressions.Range` → three).
+inline std::vector<std::string_view> writtenPathSegments( std::string_view path )
+{
+    std::vector<std::string_view> out;
+    for( std::size_t at = 0; at <= path.size(); )
+    {
+        const std::size_t dot = std::min( path.find( '.', at ), path.size() );
+        out.push_back( path.substr( at, dot - at ) );
+        at = dot + 1;
+    }
+    return out;
+}
+
+// Does `outer`'s span hold `inner`'s, in one file (a type declared in another's body)?
+inline bool declaredInside( const Symbol& inner, const Symbol& outer ) noexcept
+{
+    return &inner != &outer && inner.fileId == outer.fileId && outer.sigStartByte <= inner.sigStartByte && inner.endByte <= outer.endByte;
+}
+
+// Is the type `c` declared at the owner path `owners` (outermost first; empty = top level)? Its Symbol::scope (the immediate owner,
+// ingest_names.h swiftTypeOwnerOf) must be the last owner, and that owner must sit at the rest of the path, recursively. The owner
+// is the innermost type of that name whose body holds c in c's file; with none, c was declared in an extension of it (`extension
+// A.B { struct C {} }`), so any in-tree type of that name at the rest of the path will do, and an owner the tree does not declare
+// (`extension Array { struct H {} }`) leaves the rest unchecked.
+template <typename IdsNamed, typename IsType>
+inline bool declaredAt( const IngestResult& ing, NodeId c, std::span<const std::string_view> owners, const IdsNamed& idsNamed, const IsType& isType )
+{
+    const Symbol& s = ing.symbols[ c ];
+    if( owners.empty() || s.scope != owners.back() )
+    {
+        return owners.empty() && s.scope.empty();
+    }
+    const std::span<const std::string_view> outer = owners.first( owners.size() - 1 );
+    NodeId                                  body  = kNoNode;   // the innermost enclosing type of that name
+    bool                                    named = false;
+    for( const NodeId o : idsNamed( owners.back() ) )
+    {
+        if( isType( o ) )
+        {
+            named = true;
+            body  = declaredInside( s, ing.symbols[ o ] ) && ( body == kNoNode || ing.symbols[ body ].sigStartByte < ing.symbols[ o ].sigStartByte ) ? o : body;
+        }
+    }
+    if( body != kNoNode )
+    {
+        return declaredAt( ing, body, outer, idsNamed, isType );
+    }
+    return !named || std::ranges::any_of( idsNamed( owners.back() ), [ & ]( NodeId o ) { return isType( o ) && declaredAt( ing, o, outer, idsNamed, isType ); } );
+}
+
+// LangFacts::implementorWrittenPath (Swift): may the type `extension W: P` writes be the candidate `c`? W is the clause's written path
+// (memberVia, ingest_relations.h emitCapturedImplBase; a bare name rides `qualifier` alone). c must be declared at W's owner path
+// (declaredAt), or at that path less a leading segment that names no in-tree type (a module: `Swift.Range`, `Foundation.X.Y`). So a
+// bare name takes only a top-level type, `A.B` only a B declared directly in A, `A.B.C` only a C in that B, and a function-local type
+// never. A protocol is no extended type (`extension P2: P1` does not compile). Every other language admits every candidate (Rust's
+// last segment alone, test/chacheck.sh section 10).
+template <typename IdsNamed, typename IsType>
+inline bool siblingPathAdmits( const IngestResult& ing, const Reference& r, NodeId c, const IdsNamed& idsNamed, const IsType& isType )
+{
+    if( !langFacts( r.lang ).implementorWrittenPath )
+    {
+        return true;
+    }
+    if( ing.symbols[ c ].kind == SymKind::Interface )
+    {
+        return false;
+    }
+    const std::vector<std::string_view>     segs   = writtenPathSegments( r.memberVia().empty() ? std::string_view( r.qualifier ) : std::string_view( r.memberVia() ) );
+    const std::span<const std::string_view> owners = std::span<const std::string_view>( segs ).first( segs.size() - 1 );
+    if( declaredAt( ing, c, owners, idsNamed, isType ) )
+    {
+        return true;
+    }
+    return !owners.empty() && std::ranges::none_of( idsNamed( owners.front() ), isType ) && declaredAt( ing, c, owners.subspan( 1 ), idsNamed, isType );
+}
+
+// The sibling implementor of `r` (siblingImplementorOf) among the types its written path admits (siblingPathAdmits). `idsNamed`
+// gives the symbols of a name (an empty span for none), `isType` the in-tree types among them that this clause may name. graph.h's
+// inheritance pass and countfloor.h implementorFloors both ask this, so a clause the map leaves unlisted keeps its floor.
+template <typename IdsNamed, typename IsType>
+inline SiblingImplementor resolveSiblingImplementor( const IngestResult& ing, const Reference& r, const IdsNamed& idsNamed, const IsType& isType )
+{
+    const auto isDerived = [ & ]( NodeId cand ) { return isType( cand ) && siblingPathAdmits( ing, r, cand, idsNamed, isType ); };
+    return siblingImplementorOf( ing, r, idsNamed( std::string_view( r.qualifier ) ), isDerived );
 }
 
 // one implementors edge as drawn, with how its base was bound (merged into Graph::implementorBound after the dedup)
@@ -12732,11 +12818,16 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
                 continue;
             }
             // same-named types: one id stands for them (or none), so the map cannot list the others (lane L6)
-            const auto isDerived = [ & ]( NodeId cand )
+            const auto isType = [ & ]( NodeId cand )
             {
                 return isClassLike( ing.symbols[ cand ].kind ) && langCompatible( ing.symbols[ cand ].lang, r.lang ) && sameRoot( cand, r.fileId );
             };
-            const SiblingImplementor sibling = siblingImplementorOf( ing, r, dit->second, isDerived );
+            const auto idsNamed = [ & ]( std::string_view name )
+            {
+                const auto it = byName.find( std::string( name ) );
+                return it == byName.end() ? std::span<const NodeId>() : std::span<const NodeId>( it->second.data(), it->second.size() );
+            };
+            const SiblingImplementor sibling = resolveSiblingImplementor( ing, r, idsNamed, isType );
             derived = sibling.id;
             if( sibling.named > 1 )
             {
