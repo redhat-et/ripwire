@@ -1253,6 +1253,19 @@ done
 htArm HT-NEG2 "$ADV" "I don't know who calls parseCorpus - can you find out?" '*status="recommend"*--callers=&apos;parseCorpus&apos;*' "'I don't know who calls X' is still a callers request"
 # FIX-2: `cannot` is no negator: `I cannot see who calls X` is a callers request, as on main f5c5bb7bc (FIX-1's `cannot` entry abstained)
 htArm HT-NEG2 "$ADV" 'I cannot see who calls parseCorpus.' '*status="recommend"*--callers=&apos;parseCorpus&apos;*' "'I cannot see who calls X' routes --callers as on main"
+# (e2) CodeRabbit #1158: three router defects, each class red on the 989f30fbc tip binary; each class counts the arms it ran
+htRan(){ # class, expected arm count, _ht_seen before the class
+    [ $(( _ht_seen - $3 )) -eq "$2" ] && ok "$1 premise: $2 arms ran" || no "$1 premise: $(( _ht_seen - $3 )) of $2 arms ran"
+}
+_cr0=$_ht_seen
+# T1 HT-TAB: a horizontal tab (or a UTF-8 no-break space) between two words of a clause is a word gap, as a space is; a newline still
+# ends the clause
+htArm HT-TAB "$ADV" "$( printf 'Do not\tshow me the callers of report, just its body.' )" '*status="recommend"*--expand=&apos;report&apos;*' "'Do not<TAB>show me the callers of X, just its body' routes the body (a tab hides no negator)"
+htNot HT-TAB "$ADV" "$( printf 'Do not\tshow me the body of report' )" '*--expand=*' "'Do not<TAB>show me the body of X' recommends no --expand, as with a space"
+htNot HT-TAB "$ADV" "$( printf 'Do not\302\240show me the body of report' )" '*--expand=*' "'Do not<NBSP>show me the body of X' recommends no --expand, as with a space"
+htArm HT-TAB "$ADV" "$( printf 'parseCorpus\tbody' )" '*status="recommend"*--expand=&apos;parseCorpus&apos;*' "the terse 'X<TAB>body' routes --expand as 'X body' does"
+htArm HT-TAB "$ADV" "$( printf 'Do not\nshow me the body of report' )" '*status="recommend"*--expand=&apos;report&apos;*' "a newline still ends the clause: 'Do not<LF>show me the body of X' keeps its body request"
+htRan HT-TAB 5 "$_cr0"; _cr0=$_ht_seen
 # (f) HT-FOR: --for is not what the negation rule is about. Its body slot (forowner.h forBodySlotAsked) reads hasExplanatoryCue, which
 # stays negation-UNaware, so a negated explanatory cue keeps the body slot it had on main (a --for page is byte-identical to main there).
 _fa="$( "$BIN" "$ADV" --no-cache --for='Show me the implementation of discoverSkills, I need the files around it' 2>/dev/null | grep -oE ' bodies="[0-9]+"' | head -1 )"

@@ -160,15 +160,47 @@ struct ClauseWords
     std::size_t                     n = 0;
 };
 
+// The bytes between two words of one clause: a space, a horizontal tab, a UTF-8 no-break space (C2 A0), or a quote / backtick around
+// a word. How many end at `end` (reading backward) or start at `at` (reading forward); 0 at anything else — a word byte, clause
+// punctuation, a newline or a carriage return, which end the clause. CodeRabbit #1158: a tab was read as a clause end, so in
+// `Do not<TAB>show me the body of X` the negator went unseen and the body card recommended the refused --expand.
+inline std::size_t clauseGapEndingAt( std::string_view s, std::size_t end ) noexcept
+{
+    if( end == 0 )
+    {
+        return 0;
+    }
+    const char c = s[end - 1];
+    if( c == ' ' || c == '\t' || c == '\'' || c == '`' )
+    {
+        return 1;
+    }
+    return end >= 2 && s[end - 2] == '\xC2' && c == '\xA0' ? 2 : 0;
+}
+
+inline std::size_t clauseGapStartingAt( std::string_view s, std::size_t at ) noexcept
+{
+    if( at >= s.size() )
+    {
+        return 0;
+    }
+    const char c = s[at];
+    if( c == ' ' || c == '\t' || c == '\'' || c == '`' )
+    {
+        return 1;
+    }
+    return at + 1 < s.size() && c == '\xC2' && s[at + 1] == '\xA0' ? 2 : 0;
+}
+
 inline ClauseWords clauseWordsBefore( std::string_view lower, std::size_t pos ) noexcept
 {
     ClauseWords out;
     std::size_t end = pos;
     while( out.n < out.w.size() )
     {
-        while( end > 0 && ( lower[end - 1] == ' ' || lower[end - 1] == '\'' || lower[end - 1] == '`' ) )
+        for( std::size_t gap = clauseGapEndingAt( lower, end ); gap > 0; gap = clauseGapEndingAt( lower, end ) )
         {
-            --end;
+            end -= gap;
         }
         std::size_t begin = end;
         while( begin > 0 && namesplit::isIdentChar( lower[begin - 1] ) )
@@ -2087,9 +2119,9 @@ inline ClauseWords clauseWordsAfter( std::string_view lower, std::size_t pos ) n
     std::size_t at = pos;
     while( out.n < 3 )
     {
-        while( at < lower.size() && ( lower[at] == ' ' || lower[at] == '\'' || lower[at] == '`' ) )
+        for( std::size_t gap = clauseGapStartingAt( lower, at ); gap > 0; gap = clauseGapStartingAt( lower, at ) )
         {
-            ++at;
+            at += gap;
         }
         std::size_t end = at;
         while( end < lower.size() && namesplit::isIdentChar( lower[end] ) )
