@@ -19,6 +19,7 @@
 
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/cxxflags.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 FIX="$ROOT/test/queryfix"
@@ -222,6 +223,32 @@ out="$( "$BIN" "$EDITFIX" --callers=DoesNotExist --no-cache 2>&1 1>/dev/null )"
 printf '%s' "$out" | grep -qF "did you mean" \
     && no "M9 --callers=DoesNotExist: the read verb fabricated a candidate too" \
     || ok "M9 --callers=DoesNotExist: no candidate — the same answer the edit verbs now give"
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo
+echo "=== (U) unit oracle: boundedEditDistance (OSA) and nearest names ==="
+# ═══════════════════════════════════════════════════════════════════════════
+BUILD_DIR="$( cd "$( dirname "$BIN" )" && pwd )"
+FLAGS_MK="$BUILD_DIR/CMakeFiles/ripwire.dir/flags.make"; LINK_TXT="$BUILD_DIR/CMakeFiles/ripwire.dir/link.txt"
+if [ ! -f "$FLAGS_MK" ] || [ ! -f "$LINK_TXT" ]; then
+    no "(U) cannot find CMake flags under $BUILD_DIR: the unit arm needs a Unix Makefiles build"
+elif ! cxxflags_load "$FLAGS_MK"; then
+    no "(U) cannot parse $FLAGS_MK without executing it"
+else
+    CXX="$( awk 'NR==1{ print $1; exit }' "$LINK_TXT" )"
+    [ -n "$CXX" ] && command -v "$CXX" >/dev/null 2>&1 || CXX="$( command -v c++ || command -v clang++ )"
+    DIAG_OBJ="$BUILD_DIR/CMakeFiles/ripwire.dir/src/infra/diagnostics.cpp.o"
+    DIAG_LINK=(); [ -f "$DIAG_OBJ" ] && DIAG_LINK=( "$DIAG_OBJ" )
+    if "$CXX" "${CXX_FLAGS[@]}" "${CXX_DEFINES[@]}" -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG -D_GLIBCXX_ASSERTIONS \
+         "${CXX_INCLUDES[@]}" -I"$ROOT/src" "$ROOT/test/didyoumean_unit.cpp" "${DIAG_LINK[@]}" -o "$TMP/didyoumean_unit" >"$TMP/u_build.log" 2>&1; then
+        "$TMP/didyoumean_unit" >"$TMP/u_run.log" 2>&1; urc=$?
+        n="$( grep -c '  PASS' "$TMP/u_run.log" | tr -d ' ' )"
+        if [ "$urc" = 0 ] && [ "$n" -ge 5 ]; then ok "(U) didyoumean_unit: $n case(s) hold"
+        else no "(U) didyoumean_unit rc=$urc, $n case(s) passed:"; grep -E 'FAIL|assert|Assertion|out of bounds' "$TMP/u_run.log" | head -6 | sed 's/^/        /'; fi
+    else
+        no "(U) didyoumean_unit does not compile:"; grep -m6 -E 'error' "$TMP/u_build.log" | sed 's/^/        /'
+    fi
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
