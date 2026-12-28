@@ -12,9 +12,9 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 DAY_SECONDS, MAX_FILES, MAX_CHANGED_LINES, NAMES_PER_EPISODE, RESAMPLES = 86400, 12, 1500, 3, 10000
@@ -72,11 +72,11 @@ class Ripwire:
         root = ET.fromstring(text)
         if root.tag != "ctx" or root.get("task") != query or root.find(".//error") is not None or re.search(r"\[working-tree prior:[^\]]*not applied\b", root.get("route", "")):
             raise RuntimeError(f"invalid answer for {query!r}: {text[:300]!r}")
-        if root.find("sigs") is None:
+        if not (sigs := root.findall("sigs")):
             if root.get("early") == "proven":
                 raise NoSigsPage(f"proven early answer without <sigs> for {query!r}")
             raise ValueError(f"missing <sigs> for {query!r}: {text[:300]!r}")
-        rows, blocks = [], root.findall("sigs") + root.findall("tail")
+        rows, blocks = [], sigs + root.findall("tail")
         if any((b.text or "").strip() or any((r.tail or "").strip() for r in b) for b in [root, *blocks]): raise ValueError("expected element rows, received text")
         for b in blocks:
             for r in b:
@@ -91,7 +91,7 @@ class Ripwire:
                     names, ln = [n], line_number(r.get("l", ""))
                 elif r.tag == "t":
                     if len(r) or (r.text or "").strip(): raise ValueError("expected empty tail pointer")
-                    names = list(dict.fromkeys(filter(None, [*(r.get("sym", "").split(",")), *(r.get("tsym", "").split(","))])))
+                    names = dict.fromkeys(filter(None, (r.get("sym", "") + "," + r.get("tsym", "")).split(",")))
                     ln = line_number(r.attrib["l"]) if "l" in r.attrib else 0
                 else: raise ValueError(f"unexpected {b.tag} element: {r.tag}")
                 if "e" in r.attrib and (not ln or line_number(r.attrib["e"]) < ln): raise ValueError("invalid row range")
@@ -110,13 +110,13 @@ class Ripwire:
         return path, bare(name), anchor
 
     def inventory(self, exclude):
-        files, data = {}, json.loads(self.ask("--top-k=1000000", "--json"))
+        files, data = defaultdict(Counter), json.loads(self.ask("--top-k=1000000", "--json"))
         if data["shown"] != data["symbols"]: raise ValueError("truncated symbol inventory")
         for f in data["r"]:
             for s in f["s"]:
                 c = s.get("overloads", 1)
-                if type(c) is not int or c < 1: raise ValueError("invalid overload count")
-                files.setdefault(bare(s["n"]), Counter())[f["p"]] += c
+                if not positive(c): raise ValueError("invalid overload count")
+                files[bare(s["n"])][f["p"]] += c
         amb = {(p, n) for n, ps in files.items() for p, c in ps.items() if c > 1}
         names = sorted((p, n, 0) for n, ps in files.items() if ps.total() == 1 and len(WORDS.findall(n)) > 1 for p in ps if n.isidentifier() and is_code(p) and p not in exclude)
         return names, amb
@@ -195,16 +195,12 @@ def ranks(rows, gold, ambiguous):
 
 def ask_arms(rw, arms, task, gold, amb):
     # Warm the index, but classify every measured arm before dropping an unscorable query.
-    try:
+    with suppress(NoSigsPage):
         rw.page(task)
-    except NoSigsPage:
-        pass
     res = {}
     for name in random.Random(task).sample(list(arms), len(arms)):
-        try:
+        with suppress(NoSigsPage):
             res[name] = rw.page(task, arms[name])
-        except NoSigsPage:
-            continue
     return paired_scores(arms, task, res, gold, amb)
 
 def paired_scores(arms, task, res, gold, amb):
@@ -247,35 +243,34 @@ def run(args):
         scratch = Path(tmp).resolve(); tree, cache = scratch / "tree", scratch / "cache"; cache.mkdir()
         git(scratch, "clone", "--local", "--no-hardlinks", "--no-checkout", "--template=", "--", str(repo), str(tree))
         rw = Ripwire(str(binary), tree, cache); eps = sample(tree, rw, ref, args)
-        skipped_eps, skipped_named = 0, 0
+        skipped = Counter()
+        def probe(kind, detail, task, targets, amb):
+            try:
+                return ask_arms(rw, arms, task, targets, amb)
+            except NoSigsPage as exc:
+                skipped[kind] += 1
+                print(f"skipping {kind} {detail}: {exc}", file=sys.stderr, flush=True)
         with checkpoint(args.out) as out:
             for i, (prev, parent, sha, subj, donors, excl, gold) in enumerate(eps):
                 set_state(tree, prev, parent); names, amb = rw.inventory(excl)
-                try:
-                    nat = ask_arms(rw, arms, subj, gold, amb)
-                except NoSigsPage as exc:
-                    skipped_eps += 1; print(f"skipping episode {sha}: {exc}", file=sys.stderr, flush=True); continue
+                if not (nat := probe("episode", sha, subj, gold, amb)):
+                    continue
                 rec = {**cfg, "prev": prev, "sha": sha, "task": subj, "targets": len(gold), "gold": gold, "natural": nat, "named": []}
                 for p, n, ln in random.Random(sha).sample(names, min(NAMES_PER_EPISODE, len(names))):
-                    try:
-                        got = ask_arms(rw, arms, f"{subj} ({n})", [(p, n, ln)], amb)
-                    except NoSigsPage as exc:
-                        skipped_named += 1; print(f"skipping named probe {n} in {sha}: {exc}", file=sys.stderr, flush=True); continue
-                    rec["named"].append({"name": n, "path": p, "rank": {a: next(iter(r["ranks"]), None) for a, r in got.items()}})
+                    if got := probe("named probe", f"{n} in {sha}", f"{subj} ({n})", [(p, n, ln)], amb):
+                        rec["named"].append({"name": n, "path": p, "rank": {a: next(iter(r["ranks"]), None) for a, r in got.items()}})
                 half = max(1, len(eps) // 2)
                 for step in [*range(half, len(eps)), *range(1, half)]:
                     donor = eps[(i + step) % len(eps)]
                     if ctrl := unrelated_head(tree, prev, donor[4], excl):
                         set_state(tree, prev, ctrl[0])
-                        try:
-                            rec.update(donor=donor[2], control_paths=ctrl[1], control=ask_arms(rw, arms, subj, gold, amb))
-                        except NoSigsPage as exc:
-                            print(f"skipping control for {sha}: {exc}", file=sys.stderr, flush=True)
+                        if scores := probe("control", f"for {sha}", subj, gold, amb):
+                            rec.update(donor=donor[2], control_paths=ctrl[1], control=scores)
                         break
                 out.write(json.dumps(rec, allow_nan=False) + "\n"); out.flush()
                 print(f"{cfg['repo']}: {i + 1}/{len(eps)}", file=sys.stderr, flush=True)
-        if skipped_eps or skipped_named:
-            print(f"{cfg['repo']}: skipped {skipped_eps} episode(s) and {skipped_named} named probe(s) without <sigs>", file=sys.stderr, flush=True)
+        if skipped["episode"] or skipped["named probe"]:
+            print(f"{cfg['repo']}: skipped {skipped['episode']} episode(s) and {skipped['named probe']} named probe(s) without <sigs>", file=sys.stderr, flush=True)
 
 def validate_record(rec):
     arms, ref, gold, roots = rec["arms"], rec["ref"], rec["gold"], rec["repo_id"].split("+")
@@ -284,7 +279,7 @@ def validate_record(rec):
             or ("control" not in rec and ("control_paths" in rec or "donor" in rec))
             or len(ref) not in (40, 64) or roots != sorted(set(roots)) or rec["prev"] == rec["sha"] or any(len(i) != len(ref) or not re.fullmatch("[0-9a-f]+", i) for i in ids)
             or not re.fullmatch("[0-9a-f]{64}", rec["binary_sha256"]) or not nonblank(rec["repo"]) or not nonblank(rec["task"])
-            or not positive(rec["scan"]) or not positive(rec["episodes"]) or not isinstance(gold, list) or not positive(rec["targets"]) or rec["targets"] != len(gold)
+            or not all(positive(rec[k]) for k in ("scan", "episodes", "targets")) or not isinstance(gold, list) or rec["targets"] != len(gold)
             or any(not isinstance(x, list) or len(x) != 3 or not nonblank(x[0]) or not definition_name(x[1]) or not positive(x[2]) for x in gold)
             or len(set(map(tuple, gold))) != len(gold) or not isinstance(rec["named"], list) or len(rec["named"]) > NAMES_PER_EPISODE):
         raise ValueError("invalid replay record")
@@ -306,25 +301,27 @@ def validate_record(rec):
                 raise ValueError(f"invalid measurement for {st_name}/{a}")
 
 def read_records(files):
-    recs, seen, pins, first = [], set(), {}, None
+    recs, pins = {}, {}
     for path in files:
         with open(path, "rb") as src:
             for num, line in enumerate(src, 1):
                 try:
                     rec = json.loads(line.decode("utf-8")); validate_record(rec)
-                    h, cfg = rec["repo_id"], (rec["arms"], rec["binary_sha256"])
-                    if (h, rec["sha"]) in seen or pins.setdefault(h, rec["ref"]) != rec["ref"] or (recs and cfg != first): raise ValueError("duplicate episode or incompatible runs")
-                    first = cfg; seen.add((h, rec["sha"])); recs.append(rec)
+                    h, sha = rec["repo_id"], rec["sha"]
+                    first = next(iter(recs.values()), rec)
+                    if (h, sha) in recs or pins.setdefault(h, rec["ref"]) != rec["ref"] or any(rec[k] != first[k] for k in ("arms", "binary_sha256")):
+                        raise ValueError("duplicate episode or incompatible runs")
+                    recs[h, sha] = rec
                 except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc: raise ValueError(f"{path}:{num}: {exc}") from exc
             if not src.tell(): raise ValueError(f"empty result file: {path}")
-    return sorted(recs, key=lambda r: (r["repo"], r["repo_id"], r["sha"]))
+    return sorted(recs.values(), key=lambda r: (r["repo"], r["repo_id"], r["sha"]))
 
 def interval(by_repo):
     groups = [g for g in by_repo.values() if g]; vals = [v for g in groups for v in g]; est = f"{st.mean(vals) * 100:+.1f}"
     if len(vals) < 3 or len(set(vals)) == 1: return est + " [interval unavailable]"
     rng = random.Random(1099)
-    if len(groups) == 1: draws = (sum(rng.choices(groups[0], k=len(groups[0]))) / len(groups[0]) for _ in range(RESAMPLES))
-    else: draws = (sum(sum(rng.choices(g, k=len(g))) for g in p) / sum(len(g) for g in p) for _ in range(RESAMPLES) for p in [rng.choices(groups, k=len(groups))])
+    samples = (groups if len(groups) == 1 else rng.choices(groups, k=len(groups)) for _ in range(RESAMPLES))
+    draws = (sum(sum(rng.choices(g, k=len(g))) for g in sample) / sum(map(len, sample)) for sample in samples)
     cuts = st.quantiles(draws, n=40, method="inclusive")
     return f"{est} [{cuts[0] * 100:+.1f}, {cuts[-1] * 100:+.1f}]"
 
@@ -335,6 +332,7 @@ def report(args):
         while lbl in repos.values(): lbl += "#"
         repos[k] = lbl
     ctrl = [r for r in recs if "control" in r]
+    names = [n["rank"] for r in recs for n in r["named"]]
     def comp(rows, arm, states):
         def paired(d):
             g = {}
@@ -348,7 +346,6 @@ def report(args):
         for s, rows in (("natural", recs), ("control", ctrl)):
             if rows: print(f"  {s}: {comp(rows, arm, [s])} | answers moved {st.mean(r[s][arm]['moved'] for r in rows) * 100:.0f}%")
         print("  natural effect minus control effect: " + comp(ctrl, arm, ["natural", "control"]) if ctrl else "  control: unavailable")
-        names = [n["rank"] for r in recs for n in r["named"]]
         print(f"  named: {sum(n['off'] == 1 for n in names)} of {len(names)} first with the prior off, {sum(n['off'] == 1 and n[arm] != 1 for n in names)} of those lost")
         for lbl, grp in (("all natural queries", [r["natural"] for r in recs]), ("moved natural answers", [r["natural"] for r in recs if r["natural"][arm]["moved"]])):
             print(f"  {lbl} ({len(grp)}): median paired change {st.median(r[arm]['ms'] - r['off']['ms'] for r in grp):+.1f} ms, median off {st.median(r['off']['ms'] for r in grp):.1f} ms" if grp else "  latency change: unavailable (no natural answers moved)")

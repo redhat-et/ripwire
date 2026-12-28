@@ -1,8 +1,6 @@
 """Run with python3 -B test_replay.py /path/to/ripwire."""
-import argparse
-import contextlib
+import functools
 import hashlib
-import io
 import json
 import os
 import subprocess
@@ -15,6 +13,12 @@ import replay
 
 
 class ReplayTest(unittest.TestCase):
+    def cli(self, *args, cwd=None, env=None, status=0):
+        d = subprocess.run([sys.executable, Path(replay.__file__).resolve(), *args], env=env, cwd=cwd, check=False, capture_output=True, text=True, timeout=60)
+        self.assertEqual(d.returncode, status, d.stderr)
+        self.assertNotIn("Traceback", d.stderr)
+        return d.stderr if status else d.stdout
+
     def test_end_to_end_replay_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve(); repo, out = root / "source", root / "result.jsonl"; repo.mkdir()
@@ -37,9 +41,7 @@ class ReplayTest(unittest.TestCase):
             env = dict(os.environ, MARKER=str(marker), GIT_DIR=str(repo / ".git"), GIT_WORK_TREE=str(repo), GIT_INDEX_FILE=str(repo / ".git/index"),
                        GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(hook.parent), RIPWIRE_WORKTREE_PRIOR="invalid", TMPDIR=str(root))
             snap = lambda: (git("worktree", "list", "--porcelain"), git("show-ref"), git("count-objects"), (repo / ".git/index").read_bytes(), (repo / path).read_bytes())
-            def cli(*a, status=0):
-                d = subprocess.run([sys.executable, str(Path(replay.__file__).resolve()), *a], env=env, cwd=root, check=False, capture_output=True, text=True, timeout=60)
-                self.assertEqual(d.returncode, status, d.stderr); self.assertNotIn("Traceback", d.stderr); return d.stdout if not status else d.stderr
+            cli = functools.partial(self.cli, env=env, cwd=root)
             before, base = snap(), ["run", "--repo", str(repo), "--bin", str(binary), "--out", str(out), "--scan", "6"]
             cli(*base, "--ref", "sample", "--episodes", "2"); saved = out.read_bytes(); a, b = map(json.loads, saved.splitlines())
             self.assertEqual((a["ref"], a["sha"], a["task"], a["repo_id"]), (pin, pin, "@missing-task-file", hist))
@@ -71,11 +73,10 @@ class ReplayTest(unittest.TestCase):
             hdr = "struct Parcel {\n    enum : unsigned {\n        Packed = 1,\n        Delivered = 2\n    };\n};\nint\nrouteParcel(int n) { return n; }\n"
             for subj, txt in (("base", hdr.replace("Delivered = 2", "Delivered = 4")), ("seed", hdr), ("adjust parcel & packed", hdr.replace("Packed = 1", "Packed = 8").replace("int\n", "long\n"))):
                 (repo / "parcel.h").write_text(txt, encoding="utf-8"); replay.git(repo, "add", "parcel.h"); replay.git(repo, "commit", "-qm", subj, env=replay.IDENTITY)
-            cli = [sys.executable, replay.__file__]
-            subprocess.run([*cli, "run", "--repo", repo, "--ref", "HEAD", "--bin", os.environ["RIPWIRE_BIN"], "--out", out], check=True, capture_output=True, timeout=60)
+            self.cli("run", "--repo", repo, "--ref", "HEAD", "--bin", os.environ["RIPWIRE_BIN"], "--out", out)
             row = json.loads(out.read_bytes())
             self.assertEqual((row["gold"], row["natural"]["off"]["ranks"]), ([["parcel.h", "", 2], ["parcel.h", "routeParcel", 8]], [1, 3]))
-            self.assertIn("page 1 100.0%", subprocess.check_output([*cli, "report", out], text=True, timeout=60))
+            self.assertIn("page 1 100.0%", self.cli("report", out))
             tree, cache = root / "ov", root / "c"; tree.mkdir(); cache.mkdir()
             (tree / "w.cpp").write_text("int writeChunk(int n){return n;}\ndouble writeChunk(double n){return n;}\nint endStream(int n){return n;}\n")
             names, amb = replay.Ripwire(str(Path(os.environ["RIPWIRE_BIN"]).resolve()), tree, cache).inventory(set())
@@ -101,10 +102,8 @@ class ReplayTest(unittest.TestCase):
         arms = {"off": {}, "on": {"RIPWIRE_WORKTREE_PRIOR": "1"}}
         rows = replay.Ripwire.parse_page('<ctx task="q"><sigs/></ctx>', "q")
         for name in arms:
-            with self.assertRaisesRegex(ValueError, "inconsistent early answers"):
-                replay.paired_scores(arms, "q", {name: (rows, 1)}, [], set())
-        with self.assertRaises(replay.NoSigsPage):
-            replay.paired_scores(arms, "q", {}, [], set())
+            self.assertRaisesRegex(ValueError, "inconsistent early answers", replay.paired_scores, arms, "q", {name: (rows, 1)}, [], set())
+        self.assertRaises(replay.NoSigsPage, replay.paired_scores, arms, "q", {}, [], set())
 
     def test_dispatch_rejects_a_single_early_arm_in_either_order(self):
         tree = Path(__file__).resolve().parents[3] / "test/forcallerhopfix/py"
@@ -113,24 +112,19 @@ class ReplayTest(unittest.TestCase):
             rw.env["RIPWIRE_QSUBJECT"] = "report"
             task = "Who calls handle_job?"
             full = {"RIPWIRE_NO_CALLER_HOP": "1"}
-            with self.assertRaises(replay.NoSigsPage):
-                rw.page(task)
+            self.assertRaises(replay.NoSigsPage, rw.page, task)
             self.assertTrue(rw.page(task, full)[0])
-            for early, other in (("off", "on"), ("on", "off")):
-                arms = {"off": {}, "on": {}}
-                arms[other] = full
+            for early, arms in (("off", {"off": {}, "on": full}), ("on", {"off": full, "on": {}})):
                 with self.subTest(early=early), self.assertRaisesRegex(ValueError, "inconsistent early answers"):
                     replay.ask_arms(rw, arms, task, [], set())
 
     def test_contracts_and_validation(self):
         for xml in ('<ctx task="q" route="[working-tree prior: no git diff to read, not applied]"><sigs/></ctx>', '<ctx task="q"><sigs><d p="a.py" l="1" n="run"/>stray</sigs></ctx>',
                     '<ctx task="q"><sigs><d p="a" l="1" n=""><doc>i</doc></d></sigs></ctx>', '<ctx task="q"><sigs><d p="a" n="x" l="2" e="1"/></sigs></ctx>'):
-            with self.assertRaises((RuntimeError, ValueError)): replay.Ripwire.parse_page(xml, "q")
+            self.assertRaises((RuntimeError, ValueError), replay.Ripwire.parse_page, xml, "q")
         for xml in ('<ctx task="q"/>', '<ctx task="q" early="other"><subject/></ctx>'):
-            with self.assertRaises(ValueError):
-                replay.Ripwire.parse_page(xml, "q")
-        with self.assertRaises(replay.NoSigsPage):
-            replay.Ripwire.parse_page('<ctx task="q" early="proven"><subject/></ctx>', "q")
+            self.assertRaises(ValueError, replay.Ripwire.parse_page, xml, "q")
+        self.assertRaises(replay.NoSigsPage, replay.Ripwire.parse_page, '<ctx task="q" early="proven"><subject/></ctx>', "q")
         for attr in ('sym="helper" tsym="run_task"', 'sym="helper,run_task"'):
             self.assertEqual(replay.ranks(replay.Ripwire.parse_page(f'<ctx task="q"><sigs/><tail><t p="a.py" {attr}/></tail></ctx>', "q"), [("a.py", "run_task", 5)], set()), [2])
         base = lambda: {"repo": "demo", "repo_id": "a" * 40, "ref": "b" * 40, "sha": "b" * 40, "prev": "d" * 40, "task": "edit code", "scan": 30, "episodes": 3, "binary_sha256": "e" * 64,
@@ -140,13 +134,13 @@ class ReplayTest(unittest.TestCase):
             src = Path(tmp) / "res"; a, b, c = base(), base(), base(); b["sha"] = "c" * 40; c.update(repo_id="f" * 40, ref="b" * 39 + "c", sha="b" * 39 + "c"); c["natural"]["on"]["ranks"] = []
             for r, o, n in ((a, 1, 10), (b, 99, 101), (c, 100, 200)): r["natural"]["off"]["ms"], r["natural"]["on"]["ms"] = o, n
             src.write_text("\n".join(map(json.dumps, (a, b, c))))
-            with contextlib.redirect_stdout(io.StringIO()) as buf: replay.report(argparse.Namespace(files=[src]))
+            report = self.cli("report", src)
             for s in ("natural: page 1 +16.7 [-50.0, +50.0]", "all natural queries (3): median paired change +9.0 ms, median off 99.0 ms", "moved natural answers (3): median paired change +9.0 ms", f"demo@{a['ref']} natural page 1: +50.0"):
-                self.assertIn(s, buf.getvalue())
+                self.assertIn(s, report)
             self.assertIn("[interval unavailable]", replay.interval({"r1": [0.5, 0.5, 0.5]})); self.assertNotIn("[interval unavailable]", replay.interval({"r1": [0.0, 0.0], "r2": [1.0, 1.0]}))
             for k, v in (("ref", ""), ("binary_sha256", "a" * 40), ("arms", {"off": {}, "on": {"PATH": "1"}}), ("donor", "c" * 40)):
                 src.write_text(json.dumps(base() | {k: v}))
-                with self.assertRaises(ValueError): replay.read_records([src])
+                self.assertRaises(ValueError, replay.read_records, [src])
 
 if __name__ == "__main__":
     if len(sys.argv) != 2: sys.exit("usage: test_replay.py RIPWIRE")
