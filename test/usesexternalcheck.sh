@@ -19,6 +19,9 @@
 #   (P) premise: each fixture symbol has its in-tree definition (defs="1"), and --callers lists in-tree callers and none of the
 #       dependency's callers (the verdict the fix reads exists).
 #   (W) the warm snapshot round-trips Graph::externalCallSites: a cached run equals the --no-cache run byte for byte.
+#   (S) scope control: the change is Go-only. In test/usesexternalfix/ts, lodash's `_.camelCase` beside an in-tree camelCase keeps
+#       its row, exactly as before this lane (the TS half of #923 is not ported; a known floor, not a contract to keep forever:
+#       a lane that ports it changes this arm). A recorder that leaked past Go files would drop it.
 #   Every arm group counts what it saw and FAILs on zero.
 #
 # RED-FIRST (measured 2026-12-28, plain build at origin/main 7483d2d26): 6 FAIL (A x4, N count x2).
@@ -35,7 +38,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
-[ -d "$FIX/go" ] || { echo "no fixture at $FIX/go"; exit 2; }
+[ -d "$FIX/go" ] && [ -d "$FIX/ts" ] || { echo "no fixture at $FIX/go and $FIX/ts"; exit 2; }
 echo "usesexternalcheck: BIN=$BIN  FIX=$FIX"
 export HOME="$TMP/home"; mkdir -p "$HOME"
 export RIPWIRE_CACHE_DIR="$TMP/cache"; mkdir -p "$RIPWIRE_CACHE_DIR"
@@ -89,6 +92,16 @@ check Join        "app/more.go:11:0"                                   "app/more
 verdict "A premise: $aseen dependency sites checked" "A premise: only $aseen dependency sites checked (want 4)" eq "$aseen" 4
 verdict "N premise: $nseen in-tree sites checked" "N premise: only $nseen in-tree sites checked (want 4)" eq "$nseen" 4
 verdict "P premise: $pseen premise checks held" "P premise: only $pseen premise checks held (want 7)" eq "$pseen" 7
+
+echo "(S) scope control: TypeScript keeps the name match"
+( cd "$TMP/fx/ts" && "$BIN" . --uses=camelCase --no-cache 2>/dev/null ) >"$TMP/camelCase.ts.uses" || no "S: --uses=camelCase exited $?"
+sseen=0
+for k in src/main.ts:4 src/main.ts:6; do
+    sseen=$(( sseen + 1 ))
+    verdict "S ts: $k kept (name match, unchanged)" "S ts: $k dropped — the recorder reached a non-Go call" \
+        eq "$( sed 's/>/>\n/g' "$TMP/camelCase.ts.uses" | grep -c "<u role=\"call\" p=\"$k\"" )" 1
+done
+verdict "S premise: 2 of 2 TS sites checked" "S premise: $sseen of 2" eq "$sseen" 2
 
 echo "(W) warm snapshot round-trip"
 wseen=0
