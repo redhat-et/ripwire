@@ -60,7 +60,7 @@ struct LensRanking
 {
     std::vector<float> rank;
     std::string        routeNote;
-    enum class WorktreePriorStatus : std::uint8_t { None, Applied, Unavailable };
+    using WorktreePriorStatus = CandidateProvenance::WorktreePriorTag;
     struct WorktreeNote
     {
         enum class DisclosureWhy : std::uint8_t { CapExceeded, NoDiff, SourceDrifted };

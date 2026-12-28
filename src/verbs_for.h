@@ -4363,11 +4363,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             // anchors moved it, and (the signal that used to be XML-comment-only) whether the whole ranking
             // rests on evidence too thin to trust.
             if( lr.worktree.active() ) { rw::emitTo( stdout, "<!-- worktree_prior=applied adds a site bonus, unavailable leaves scores unchanged.{} -->", lr.worktree.text ); }
-            auto wtTag = CandidateProvenance::WorktreePriorTag::None;
-            if( lr.worktree.status == LensRanking::WorktreePriorStatus::Applied ) { wtTag = CandidateProvenance::WorktreePriorTag::Applied; }
-            else if( lr.worktree.status == LensRanking::WorktreePriorStatus::Unavailable ) { wtTag = CandidateProvenance::WorktreePriorTag::Unavailable; }
             emitCandidates( stdout, ing, lensRank, cfg.topK, cfg.adaptive, /*scanFullDistribution=*/true,
-                            CandidateProvenance{ lr.routeTag, lr.anchorLifts, forWeak, lr.docTierTag, &lr.noiseKindOfFile, lr.noiseTierTag, wtTag }, redactPtr, flRootArg );
+                            CandidateProvenance{ lr.routeTag, lr.anchorLifts, forWeak, lr.docTierTag, &lr.noiseKindOfFile, lr.noiseTierTag, lr.worktree.status }, redactPtr, flRootArg );
             reportRedactions( stderr, redactCounts );    // W3-N1: <sig> is now a redacting seam — this export must disclose its own tally
             return 0;
         }
