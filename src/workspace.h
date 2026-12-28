@@ -249,6 +249,7 @@ inline void mergeCrawlDisclosures( IngestResult& m, IngestResult& part, const Wo
     relabel( part.crawlSkips.untrackedBuild, m.crawlSkips.untrackedBuild );   // M1, per root like its siblings
     relabel( part.crawlSkips.extensionless,  m.crawlSkips.extensionless );    // θ11, per root like its siblings
     relabel( part.crawlSkips.unindexedCode,  m.crawlSkips.unindexedCode );    // audit 1227 fix round 2, per root like its siblings
+    m.crawlSkips.unindexedCodeFiles += part.crawlSkips.unindexedCodeFiles;
     m.crawlSkips.extensionlessFiles += part.crawlSkips.extensionlessFiles;
 
     m.crawlSkips.escapedFiles     += part.crawlSkips.escapedFiles;

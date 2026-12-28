@@ -37,7 +37,7 @@ namespace rw::warmsnap
 // re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots and includeAdjMemo (derived on first use), and the five
 // multi-root vectors (MULTIROOT-WARMSNAP: a workspace load rebuilds them, with the labeled files, from each root's replayed crawl
 // and the roots themselves: workspace.h appendLabeledCrawl / setWorkspaceRootTables).
-static_assert( sizeof( IngestResult ) == 1344 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
+static_assert( sizeof( IngestResult ) == 1352 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
                "the model changed shape: store and load the new field in writeModel / readModel below, bump warmsnap::kVersion, then re-pin these sizes" );
 #endif
 

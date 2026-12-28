@@ -1636,31 +1636,16 @@ inline std::array<const LangEntry*, 3> rerouteCandidates( const LangEntry* le ) 
 // to collectSources, which is what ripwire's own --quality-delta said about the first draft of this lane.
 
 void recordCrawlDrop( std::vector<SkippedFile>& rows, std::uint64_t& exactCount,
-                      const std::string& path, std::string_view ext, const fs::directory_entry& entry )
+                      const std::string& path, std::string_view ext, const fs::directory_entry& entry, std::size_t rowCap = kMaxSkipRowsPerClass )
 {
     ++exactCount;
-    if( rows.size() >= kMaxSkipRowsPerClass )
+    if( rows.size() >= rowCap )
     {
         return;
     }
     std::error_code     ec;
     const std::uintmax_t sz = entry.file_size( ec );
     rows.push_back( { path, ec ? 0ull : std::uint64_t( sz ), std::string( ext ) } );
-}
-
-// Audit 1227 fix round 2: an unsupported-ext file the zero-caller scan reads (lintrules.h unindexedCodeCandidateExt) also rows in
-// CrawlSkips::unindexedCode, under its own ceiling, whatever the 500-row unsupported class kept (rev-h1b fxtox: a root tox.ini walked
-// after 600 .txt files set unindexed_candidates_capped on every answer in the tree). The count is the extension histogram's.
-template< typename PathFn >
-void recordUnindexedCode( std::vector<SkippedFile>& rows, PathFn&& fullPath, std::string_view ext, const fs::directory_entry& entry )
-{
-    if( rows.size() >= kMaxUnindexedCodeRows || !unindexedCodeCandidateExt( ext ) )
-    {
-        return;
-    }
-    std::error_code      ec;
-    const std::uintmax_t sz = entry.file_size( ec );
-    rows.push_back( { fullPath(), ec ? 0ull : std::uint64_t( sz ), std::string( ext ) } );
 }
 
 // θ11 (CrawlSkips::extensionless): an extensionless text candidate. The rows keep the kMaxSkipRowsPerClass shallowest paths (depth,
@@ -1750,7 +1735,12 @@ bool recordPreSizeDrop( CrawlSkips& skips, HashMap<std::string, std::uint64_t>& 
         {
             ++extTally[ ext ];
             recordCrawlDrop( skips.unsupported, skips.unsupportedFiles, fullPath(), ext, entry );
-            recordUnindexedCode( skips.unindexedCode, fullPath, ext, entry );
+            if( unindexedCodeCandidateExt( ext ) )
+            {
+                // audit 1227 fix round 2 (rev-h1b fxtox): the zero-caller scan's candidates row again under their own ceiling, so a root
+                // tox.ini walked after 600 .txt files is still read and unindexed_candidates_capped means a candidate went unread
+                recordCrawlDrop( skips.unindexedCode, skips.unindexedCodeFiles, fullPath(), ext, entry, kMaxUnindexedCodeRows );
+            }
         }
         else if( ext.empty() && !excluded && !ignored() )
         {
