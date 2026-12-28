@@ -323,6 +323,37 @@ template<class Out> inline std::size_t appendXmlSafeChar( const char* d, std::si
     return std::size_t( len );
 }
 
+// The single decision behind serialize.h's six scrub markers (`scrubbed="1"` and its JSON twins) and nextFlag's
+// quoting of a value whose bytes the scrub would replace with '?': true iff
+// escapeXml/appendCdataSafe would CHANGE bytes (a C0 other than \t\n\r, or an invalid UTF-8 sequence).
+// Entity-escaping (& < > " ') is NOT lossy — it round-trips exactly — and must not set the flag, or every
+// document on earth would wear it.
+inline bool xmlScrubIsLossy( std::string_view s ) noexcept
+{
+    const char*       d = s.data();
+    const std::size_t n = s.size();
+    for( std::size_t i = 0; i < n; )
+    {
+        const unsigned char c = static_cast<unsigned char>( d[i] );
+        if( c < 0x20 && c != '\t' && c != '\n' && c != '\r' )
+        {
+            return true; // xmlSafeByte -> ' '
+        }
+        if( c < 0x80 ) { ++i; continue; }
+        if( jsonesc::xmlNoncharLen( d, i, n ) > 0 )
+        {
+            return true; // U+FFFE / U+FFFF -> '?' (not an XML Char)
+        }
+        const int len = jsonesc::utf8SeqLen( d, i, n );
+        if( len == 0 )
+        {
+            return true; // escapeXml -> '?', appendCdataSafe -> '?'
+        }
+        i += std::size_t( len );
+    }
+    return false;
+}
+
 // ── jsonStringEnd / isJsonWs — the canonical JSON SCAN primitives ───────────────────────────────
 //
 // W2-M0: the escape-aware "where does this JSON string end" walk had two homes with two different

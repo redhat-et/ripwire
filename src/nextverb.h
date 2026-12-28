@@ -156,7 +156,9 @@ inline std::string nextFlag( std::string_view flag, std::string_view value )
     // function still emits — a space-bearing value, `'\''` around an apostrophe, a word-initial `~` — paste as the
     // shell reads them: `next="--for='x y' --limit=40"`. The tilde narrowing still matters, because it keeps
     // quotes off a value that needs none.
-    bool plain = !value.empty();
+    // A byte the XML scrub replaces with '?' (invalid UTF-8, U+FFFE/U+FFFF) would print as an unquoted glob
+    // character: decide on the bytes as they will print (CodeRabbit, review of #1150).
+    bool plain = !value.empty() && !xmlScrubIsLossy( value );
     for( std::size_t i = 0; i < value.size(); ++i )
     {
         const char c = value[i];

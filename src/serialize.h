@@ -75,35 +75,8 @@ namespace rw
 // `"task_xml_scrubbed"`/`"route_xml_scrubbed"` (ctxRootJsonScrubKeys, right below it — one function, so a
 // call site cannot emit the field and skip the question), and `<b scrubbed="1">` twins `"xml_scrubbed"` on
 // the JSON body object. test/bodydialectcheck.sh arm (H) sweeps that table in BOTH directions rather than
-// the one marker that already worked. This predicate is the single decision behind all six: true iff
-// escapeXml/appendCdataSafe would CHANGE bytes (a C0 other than \t\n\r, or an invalid UTF-8 sequence).
-// Entity-escaping (& < > " ') is NOT lossy — it round-trips exactly — and must not set the flag, or every
-// document on earth would wear it.
-inline bool xmlScrubIsLossy( std::string_view s ) noexcept
-{
-    const char*       d = s.data();
-    const std::size_t n = s.size();
-    for( std::size_t i = 0; i < n; )
-    {
-        const unsigned char c = static_cast<unsigned char>( d[i] );
-        if( c < 0x20 && c != '\t' && c != '\n' && c != '\r' )
-        {
-            return true; // xmlSafeByte -> ' '
-        }
-        if( c < 0x80 ) { ++i; continue; }
-        if( jsonesc::xmlNoncharLen( d, i, n ) > 0 )
-        {
-            return true; // U+FFFE / U+FFFF -> '?' (not an XML Char)
-        }
-        const int len = jsonesc::utf8SeqLen( d, i, n );
-        if( len == 0 )
-        {
-            return true; // escapeXml -> '?', appendCdataSafe -> '?'
-        }
-        i += std::size_t( len );
-    }
-    return false;
-}
+// the one marker that already worked. The single decision behind all six is xmlScrubIsLossy, in
+// infra/jsonesc.h beside appendXmlSafeChar, the per-byte rule it predicts (nextverb.h nextFlag asks it too).
 
 // W3FIX M2 — the three LEGAL control chars (\t \n \r) still cannot be written LITERALLY by escapeXml, for two
 // independent reasons that both bite the §B1.7 verbatim task attribute:
