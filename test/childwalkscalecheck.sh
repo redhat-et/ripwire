@@ -768,6 +768,27 @@ def u_memo():
         t_memo = 2
         return t_memo()
     return inner, other
+
+
+def t_nonlocal(): return 1
+def t_nltwin(): return 1
+
+
+def u_nonlocal_rebind():
+    import os as t_nonlocal
+    def nl_inner():
+        nonlocal t_nonlocal
+        t_nonlocal = 2
+        return t_nonlocal()
+    return nl_inner, t_nonlocal
+
+
+def u_nltwin():
+    import os as t_nltwin
+    def nltwin_inner():
+        t_nltwin = 2
+        return t_nltwin()
+    return nltwin_inner, t_nltwin
 """ )
 w( "pyglobal/n.py", """from m import t_plain, t_local, t_gbefore
 
@@ -805,7 +826,9 @@ fi
 # a plain local rebind (and a lambda, for, with target) marks the caller via="name". Pinned on f59375a57 (pre-memo), every row.
 # t_clsleak: a class body inside the def holds `global`, which declares nothing for the def (the class skip); t_memo: a nested def's
 # `global` after a sibling statement, so the memo must hit only on the EQUAL span, not on a containing one (review mutants M3, M5).
-b44_got="$( for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain t_clsleak t_memo; do
+# t_nonlocal: nl_inner's `nonlocal` makes its rebind file-wide, so its call joins the enclosing import and lists no caller; the twin
+# t_nltwin (same shape, no `nonlocal` line) keeps nltwin_inner~. A collector that ignores nonlocal_statement gives t_nonlocal:nl_inner~.
+b44_got="$( for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain t_clsleak t_memo t_nonlocal t_nltwin; do
     printf '%s:' "$t"
     "$BIN" "$TMP/pyglobal" --no-cache --callers="$t" --legend=compact 2>/dev/null | python3 -c 'import sys, re
 rows = re.findall( r"<s t=\"[^\"]*\" n=\"[^\"]*\"[^>]*/>", sys.stdin.read() )
@@ -825,9 +848,11 @@ t_with:u_plain,u_with~
 t_match:u_match,u_plain
 t_plain:mid~,u_plain
 t_clsleak:u_clsleak~
-t_memo:inner"
+t_memo:inner
+t_nonlocal:
+t_nltwin:nltwin_inner~"
 if [ "$b44_got" = "$b44_want" ]; then
-    ok "(B44) global/nonlocal semantics: 15 targets' caller rows and via=name marks match the pre-memo pin"
+    ok "(B44) global/nonlocal semantics: 17 targets' caller rows and via=name marks match the pre-memo pin"
 else
     no "(B44) global/nonlocal semantics changed — got:"; printf '%s\n' "$b44_got" | sed 's/^/        /'
 fi
@@ -882,7 +907,7 @@ else
     cmp_pair "$TMP/pyrebind/n1000"     --top-k=100000
     cmp_pair "$TMP/pyrebind_mod/n8000" --top-k=100000
     cmp_pair "$TMP/pyglobal"           --top-k=100000
-    for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain t_clsleak t_memo; do
+    for t in t_local t_gbefore t_gafter t_inner t_outer t_class t_lambda t_comp t_walrus t_for t_with t_match t_plain t_clsleak t_memo t_nonlocal t_nltwin; do
         cmp_pair "$TMP/pyglobal" --callers="$t"
     done
     cmp_pair "$TMP/pyglobal" --defs=t_class
