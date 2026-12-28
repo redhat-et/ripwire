@@ -270,6 +270,24 @@ case "$got" in
     *'<impact '*'importers="1"'*'<f p="app/lib/main.dart"/>'*) echo "  PASS Dart import: with several roots, package:bar of the importer's own root still resolves" ;;
     *) echo "  FAIL Dart import: package:bar of root app did not resolve from app/lib/main.dart: [$got]"; exit 1 ;;
 esac
+# A `package:` PATH with a `..` segment is refused: `package:foo/../secret/s.dart` would climb out of foo's lib/ to foo/secret/s.dart. The
+# plain `package:foo/a.dart` beside it still resolves. Red before the refusal: importers="1" (app/lib/main.dart) (CodeRabbit on #1120).
+mkdir -p "$TMP/climb/foo/lib" "$TMP/climb/foo/secret" "$TMP/climb/app/lib"
+printf 'name: foo\n' > "$TMP/climb/foo/pubspec.yaml"; printf 'name: app\n' > "$TMP/climb/app/pubspec.yaml"
+printf 'int a() => 1;\n' > "$TMP/climb/foo/lib/a.dart"; printf 'int s() => 2;\n' > "$TMP/climb/foo/secret/s.dart"
+printf "import 'package:foo/../secret/s.dart';\nimport 'package:foo/a.dart';\nint m() => s() + a();\n" > "$TMP/climb/app/lib/main.dart"
+climbImpact(){ "$BIN" "$TMP/climb" --no-cache --impact="$1" > "$TMP/climb_impact.xml" || return
+    { grep -oE '<impact [^>]*>|<f p="[^"]*"/>' "$TMP/climb_impact.xml" || true; } | tr '\n' ' '; }   # no row: the FAIL below
+got="$( climbImpact foo/secret/s.dart )" || { echo "  FAIL Dart import: --impact over the climb fixture failed (exit $?)"; exit 1; }
+case "$got" in
+    *'<impact '*'importers="0"'*) echo "  PASS Dart import: package:foo/../secret/s.dart does not climb out of foo's lib/" ;;
+    *) echo "  FAIL Dart import: package:foo/../secret/s.dart reached foo/secret/s.dart: [$got]"; exit 1 ;;
+esac
+got="$( climbImpact foo/lib/a.dart )" || { echo "  FAIL Dart import: --impact over the climb fixture failed (exit $?)"; exit 1; }
+case "$got" in
+    *'<impact '*'importers="1"'*'<f p="app/lib/main.dart"/>'*) echo "  PASS Dart import: package:foo/a.dart beside it still resolves" ;;
+    *) echo "  FAIL Dart import: package:foo/a.dart did not resolve from app/lib/main.dart: [$got]"; exit 1 ;;
+esac
 "$BIN" "$TMP/dimp" --no-cache --deps > "$TMP/dimp_deps.xml"
 if grep -q 'no_file_edges="[^"]*dart' "$TMP/dimp_deps.xml" || ! grep -q 'dep_langs="[^"]*dart' "$TMP/dimp_deps.xml"; then
     echo "  FAIL Dart import: --deps still discloses no_file_edges=dart, or dep_langs= does not name dart"; exit 1

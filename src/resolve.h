@@ -3168,7 +3168,8 @@ inline std::uint32_t resolveLuaRequire( std::string_view includerPath, std::stri
 // without a build system:
 //   * a RELATIVE URI (`'a/b.dart'`, `'../c.dart'`): joined to the importing file's directory with `.`/`..` collapsed, one exact
 //     probe. No upward walk and no fallback: `import 'b.dart';` in lib/x/c.dart names lib/x/b.dart and nothing else.
-//   * `package:NAME/PATH`: `<directory of the pubspec.yaml whose name: is NAME>/lib/PATH`. The NAME decides, never where the importer
+//   * `package:NAME/PATH`: `<directory of the pubspec.yaml whose name: is NAME>/lib/PATH`, refused when PATH has a `..` segment (it
+//     could climb out of lib/). The NAME decides, never where the importer
 //     sits: two packages in one tree each answer for their own name. A name two pubspec.yaml files declare resolves only through the
 //     one whose directory holds the importer (a nested example app beside its package), else not at all. `packages` is the census
 //     (buildDartPackages); a caller with none (the call narrow) resolves the relative form only.
@@ -3274,6 +3275,12 @@ inline bool dartPackageInImporterRoot( std::string_view dir, const WsIncludeCtx*
     return includerFileId < ws->fileRoot->size() && pathIsUnder( dir, ws->rootLabels[ ( *ws->fileRoot )[ includerFileId ] ] );
 }
 
+// A `..` segment anywhere in a slash-separated path (`..`, `../a`, `a/..`, `a/../b`); `..x` and `x..` are names, not segments.
+inline bool pathHasDotDotSegment( std::string_view path ) noexcept
+{
+    return path == ".." || path.starts_with( "../" ) || path.ends_with( "/.." ) || path.find( "/../" ) != std::string_view::npos;
+}
+
 inline std::uint32_t resolveDartImport( std::string_view includerPath, std::string_view target, const HashMap<std::string, std::uint32_t>& fileIndex,
                                         const DartPackages* packages, const WsIncludeCtx* ws = nullptr, std::uint32_t includerFileId = kNoFile )
 {
@@ -3302,6 +3309,10 @@ inline std::uint32_t resolveDartImport( std::string_view includerPath, std::stri
         return kNoFile;   // a pub package outside the tree (`package:flutter/…`): unresolved, never guessed
     }
     const std::string_view path = rest.substr( slash + 1 );
+    if( pathHasDotDotSegment( path ) )
+    {
+        return kNoFile;   // `package:foo/../secret/s.dart` would climb out of foo's lib/: no package file, never a guess
+    }
     const auto under = [ & ]( const std::string& dir ) { return dir.empty() || ( includerPath.starts_with( dir ) && includerPath.size() > dir.size() && includerPath[ dir.size() ] == '/' ); };
     UniqueProbe p;
     std::size_t holders = 0;
