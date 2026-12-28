@@ -424,14 +424,14 @@ inline std::string notFoundTextJson( const NotFoundText& t, bool withNext = true
                                          : "\"p\":\"" + jsonStr( t.rows[k].path ) + ":" + std::to_string( t.rows[k].line ) + "\"";
         body += ( k == 0 ? "{" : ",{" ) + at + ",\"n\":" + std::to_string( t.rows[k].lines ) + "}";
     }
-    return body + "]" + ( withNext ? ",\"next\":\"--grep=" + jsonStr( t.term ) + "\"" : std::string() );
+    return body + "]" + ( withNext ? nextFieldJson( nextFlag( "--grep=", t.term ) ) : std::string() );   // quoted when a shell would expand it (`$name`)
 }
 // `withNext` false: an external miss's next= (the host-root retry) takes the slot, so the grep is not offered as next= too
 inline std::string notFoundTextRootXml( const NotFoundText& t, std::vector<char>& esc, bool withNext = true )
 {
     return t.hits == 0 ? std::string()
                        : " text_hits=\"" + std::to_string( t.hits ) + "\" text_files=\"" + std::to_string( t.files ) + "\"" + ( t.floor ? " counts_floor=\"1\"" : "" )
-                             + ( withNext ? " next=\"--grep=" + std::string( escapeXml( t.term, esc ) ) + "\"" : std::string() );
+                             + ( withNext ? nextAttrXml( nextFlag( "--grep=", t.term ) ) : std::string() );
 }
 // The element's close: `/>` with no row, else `>` + the <text> rows + `</tag>`.
 inline std::string notFoundTextCloseXml( const NotFoundText& t, std::string_view tag, std::vector<char>& esc )

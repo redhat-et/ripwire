@@ -188,22 +188,24 @@ if printf '%s' "$o" | grep -q 'hits="2"'; then ok "B4 the named regex finds the 
 o="$( g --grep='hlxa.c' | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B5 a lone literal dot is meta: $o"; else ok "B5 a lone '.' (hlxa.c) is a literal: no pattern_meta"; fi
 if printf '%s' "$o" | grep -q 'next="--at='; then ok "B6 …and keeps the --at next="; else no "B6 $o"; fi
+# GREP-NEARMISS (1): a regex-shaped literal that matched nothing answers with its regex reading (literal_hits="0", pattern= the
+# regex that ran, no pattern_meta=), so B7/B10-B12/B14/B28-B31 read the meta detection off literal_hits= (grepnearmisscheck.sh).
 o="$( g --grep='hlxa\.c' | root )"
-if printf '%s' "$o" | grep -q 'pattern_meta="\\"'; then ok "B7 a backslash escape → pattern_meta=\\"; else no "B7 $o"; fi
+if printf '%s' "$o" | grep -q 'literal_hits="0"' && printf '%s' "$o" | grep -qF 'pattern="hlxa\.c"'; then ok "B7 a backslash escape reads as regex syntax → its regex reading"; else no "B7 $o"; fi
 o="$( g --grep='||' | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B8 '||' read as alternation: $o"; else ok "B8 '||' (an operator) is no alternation"; fi
 o="$( g --grep='java.util.*' | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B9 a trailing .* read as meta: $o"; else ok "B9 a trailing .* (java.util.*) stays literal"; fi
 o="$( g --grep='hlxa.*hlxa' | root )"
-if printf '%s' "$o" | grep -qF 'pattern_meta=".*"'; then ok "B10 .* inside the pattern → pattern_meta=.*"; else no "B10 $o"; fi
+if printf '%s' "$o" | grep -q 'literal_hits="0"'; then ok "B10 .* inside the pattern reads as regex syntax → its regex reading"; else no "B10 $o"; fi
 o="$( g --grep='hlxa\|hlxb' | root )"
-if printf '%s' "$o" | grep -q "next=\"--regex='hlxa|hlxb'\""; then ok "B11 basic-grep a\\|b → next= the ERE a|b"; else no "B11 $o"; fi
+if printf '%s' "$o" | grep -q 'literal_hits="0"' && printf '%s' "$o" | grep -qF 'pattern="hlxa|hlxb"'; then ok "B11 basic-grep a\\|b runs as the ERE a|b"; else no "B11 $o"; fi
 o="$( g --grep='[^h]lxa' | root )"
-if printf '%s' "$o" | grep -q 'pattern_meta="\[\]"'; then ok "B12 a [^…] class → pattern_meta=[]"; else no "B12 $o"; fi
+if printf '%s' "$o" | grep -q 'literal_hits="0"'; then ok "B12 a [^…] class reads as regex syntax → its regex reading"; else no "B12 $o"; fi
 o="$( g --grep='a[0]' | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B13 an index a[0] read as a class: $o"; else ok "B13 a[0] (an index) is no bracket class"; fi
 o="$( g --grep='^hlxb' | root )"
-if printf '%s' "$o" | grep -q 'pattern_meta="^\$"'; then ok "B14 a leading ^ → pattern_meta=^\$"; else no "B14 $o"; fi
+if printf '%s' "$o" | grep -q 'literal_hits="0"'; then ok "B14 a leading ^ reads as regex syntax → its regex reading"; else no "B14 $o"; fi
 # FIX ROUND 2 (review N2): ordinary literals that LOOK like regex syntax must keep their --at hop; unambiguous regex keeps the meta.
 printf 'y = hlxidx[i-1] + hlxidx[i-1];\nz = hlxgrid[0][1-2];\nv.hlxuser$.subscribe();\n"hlxver": "^1.2.3"\nsee [^1] for hlxnote\n' > "$R/n.c"
 for pair in 'B23 a subscript hlxidx[i-1]|hlxidx[i-1]' 'B24 a chained subscript hlxgrid[0][1-2]|hlxgrid[0][1-2]' 'B25 an RxJS suffix hlxuser$|hlxuser$' \
@@ -220,7 +222,7 @@ for pair in 'B28 ^\s*int (escape + anchor)|^\s*int ' 'B29 ^hlxb$ (both anchors)|
     o="$( g --grep="$pat" --grep-in=any | root )"
     case "$lab" in
         B32*) if printf '%s' "$o" | grep -q 'pattern_meta='; then no "$lab: $o"; else ok "$lab"; fi ;;
-        *)    if printf '%s' "$o" | grep -q 'pattern_meta='; then ok "$lab keeps pattern_meta"; else no "$lab lost its pattern_meta: $o"; fi ;;
+        *)    if printf '%s' "$o" | grep -q 'literal_hits="0"'; then ok "$lab reads as regex syntax (its regex reading)"; else no "$lab lost its regex reading: $o"; fi ;;
     esac
 done
 # train 34 CR pre-pass: a UTF-8 lead/continuation byte is part of an identifier (Python, JS, Go, Rust names), so `hlxcaf\xc3\xa9|hlxtea` is an
@@ -236,8 +238,9 @@ if ( cd "$R" && "$BIN" "$R" --legend-dict 2>/dev/null ) | grep 'pattern_meta=:' 
 
 # #1064 (field report): a regex-shaped literal that matched NOTHING answered hits="0" with stop="complete: every occurrence…" — an agent
 # read the stop and quit, or retried twice. Now the root says hint= in one line and carries no stop=; a hit, or a plain literal, is
-# unchanged. RED-FIRST: B37 and B40-B41 and M4 FAIL on base 24e1fcbc8.
-o="$( g --grep='hlxa\.c' | root )"
+# unchanged. RED-FIRST: B37 and B40-B41 and M4 FAIL on base 24e1fcbc8. GREP-NEARMISS (1): a CLI zero-hit regex-shaped literal now
+# answers with its regex reading, so the CLI arms use one the regex parser refuses (an unbalanced paren): it keeps hint=.
+o="$( g --grep='hlxa\.c(' | root )"
 if printf '%s' "$o" | grep -qF 'hint="0 hits as a literal; did you mean --regex?"' && ! printf '%s' "$o" | grep -q ' stop='; then
     ok "B37 a zero-hit regex-shaped literal → hint=, and no stop="; else no "B37 $o"; fi
 o="$( g --grep='hlxp|hlxr' | root )"
@@ -246,12 +249,12 @@ o="$( g --grep='hlxnomatch1064' | root )"
 if printf '%s' "$o" | grep -q ' hint='; then no "B39 a plain zero-hit literal carries hint=: $o"
 elif printf '%s' "$o" | grep -q ' stop="complete'; then ok "B39 a plain zero-hit literal: no hint=, keeps its stop="
 else no "B39 premise: a plain zero-hit literal lost its stop=: $o"; fi
-if g --grep='hlxa\.c' --legend=full | grep -q 'hint= (a zero-hit literal'; then ok "B40 the full legend defines hint= when it rides"; else no "B40 hint= clause missing from the full legend"; fi
+if g --grep='hlxa\.c(' --legend=full | grep -q 'hint= (a zero-hit literal'; then ok "B40 the full legend defines hint= when it rides"; else no "B40 hint= clause missing from the full legend"; fi
 o="$( g --grep='hlxp|hlxr' --legend=full )"
 if ! printf '%s' "$o" | grep -q 'pattern_meta= (present only'; then no "B40b premise: the full legend on hlxp|hlxr carries no honest-lex clause at all"
 elif printf '%s' "$o" | grep -q 'hint= (a zero-hit literal'; then no "B40b the hint= clause rides without the attribute"
 else ok "B40b the hint= clause is present-only (the honest-lex clause rides, the hint= one does not)"; fi
-if g --grep='hlxa\.c' --legend=compact | grep -q 'hint=: on a zero-hit literal'; then ok "B41 the compact legend defines hint="; else no "B41 compact legend lacks hint="; fi
+if g --grep='hlxa\.c(' --legend=compact | grep -q 'hint=: on a zero-hit literal'; then ok "B41 the compact legend defines hint="; else no "B41 compact legend lacks hint="; fi
 
 o="$( g --grep='hlxp|hlxr' --legend=full )"   # status: the answer root/legend text is the verdict; a refusal prints none and the arm FAILs
 if printf '%s' "$o" | grep -q 'pattern_meta= (present only'; then ok "B15 the full legend defines pattern_meta= when it rides"; else no "B15 legend clause missing"; fi

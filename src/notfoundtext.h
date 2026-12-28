@@ -9,11 +9,11 @@
 // stays 1, and nothing here is counted as a call, a use or an edge.
 //
 // HOW. The literal scan --grep runs (grepCollect: every indexed file, tier-then-path order), then a whole-word test on each hit
-// (darkflags::wholeWordAt, the boundary the degraded-parse refusal scan uses), reading each hit file once. Cold path only (the
+// (wholeNameAt: darkflags::wholeWordAt's boundary, `$` a name byte too), reading each hit file once. Cold path only (the
 // command is already failing) and bounded: kNotFoundTextFiles hit files and kNotFoundTextBytes bytes are read at most; a stop,
 // an unreadable file or the grep's own collection budget makes both counts floors (counts_floor=1), never a silent short count.
 // Only a bare-identifier selector seeks anything (notFoundTextTerm): a qualified one, a path or an @FILE:LINE seed does not.
-#include "darkflags.h"        // readWhole / wholeWordAt — the shared lexical helpers
+#include "darkflags.h"        // readWhole / identByte — the shared lexical helpers
 #include "model.h"
 #include "search.h"           // grepCollect — the literal scan --grep runs
 #include "selectorrefuse.h"   // NotFoundText / NotFoundAnswer — the answer this fills
@@ -49,6 +49,14 @@ inline std::string_view notFoundTextTerm( std::string_view name ) noexcept
         }
     }
     return name;
+}
+
+// `hay[at, at+len)` flanked by no NAME byte — darkflags::wholeWordAt's identifier bytes and `$`, which notFoundTextTerm accepts in
+// a name: `gnmScanTool` is not a whole word of `$gnmScanTool`, a different JS/TS name (CodeRabbit #1144).
+inline bool wholeNameAt( std::string_view hay, std::size_t at, std::size_t len ) noexcept
+{
+    const auto nameByte = []( char c ) { return darkflags::identByte( static_cast<unsigned char>( c ) ) || c == '$'; };
+    return ( at == 0 || !nameByte( hay[at - 1] ) ) && ( at + len >= hay.size() || !nameByte( hay[at + len] ) );
 }
 
 inline NotFoundText notFoundTextEvidence( const IngestResult& ing, std::string_view spec )
@@ -87,7 +95,7 @@ inline NotFoundText notFoundTextEvidence( const IngestResult& ing, std::string_v
         for( std::size_t k = h; k < end; ++k )
         {
             const GrepRawHit& hit = found.raw[k];
-            if( hit.byteOffset < bytes->size() && darkflags::wholeWordAt( *bytes, hit.byteOffset, term.size() ) && hit.line != lastLine )
+            if( hit.byteOffset < bytes->size() && wholeNameAt( *bytes, hit.byteOffset, term.size() ) && hit.line != lastLine )
             {
                 lastLine = hit.line;
                 row.line = row.lines == 0 ? hit.line : row.line;
@@ -109,11 +117,14 @@ inline NotFoundText notFoundTextEvidence( const IngestResult& ing, std::string_v
     return out;
 }
 
-// The text evidence a not-found answer of --callers / --uses / --impact (and their MCP twins) carries; every other answer — a
-// refusal over several definitions, a path miss, --callees / --defs / --path — is left as it was.
+// The text evidence a not-found answer of --callers / --uses / --impact / --defs (and their MCP twins) carries; every other answer —
+// a refusal over several definitions, a path miss, --callees / --path — is left as it was. GREP-NEARMISS (8): --defs joined the
+// list on session data (tmp/orch-1227/grepnear R4): a name bound by a data declaration --defs does not list (aislop's
+// `export const aislopScanTool = {` at src/mcp/tools.ts:127, transmission's file-scope map `key_to_action` in gtk/Actions.cc)
+// answered found="0" alone and the agent spent a grep or a native Grep to find the line; the <text> rows name it.
 inline void attachNotFoundText( const IngestResult& ing, NotFoundAnswer& a )
 {
-    if( ( a.tag != "callers" && a.tag != "uses" && a.tag != "impact" ) || a.refused != 0 || a.nearMatches != 0 || !a.missing.empty() || a.echo.empty() )
+    if( ( a.tag != "callers" && a.tag != "uses" && a.tag != "impact" && a.tag != "defs" ) || a.refused != 0 || a.nearMatches != 0 || !a.missing.empty() || a.echo.empty() )
     {
         return;
     }

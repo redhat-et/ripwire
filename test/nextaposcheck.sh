@@ -62,7 +62,7 @@ def verdict( cond, good, bad ):
     else: no( bad )
 
 # quote-carrying calls (Q): each has at least one hint nextFlag quotes; no-quote calls (N): none does
-Q = [ [ "--for=how is the triangle area computed" ], [ "--for=it's the perimeter" ], [ "--grep=total area" ] ]
+Q = [ [ "--for=how is the triangle area computed" ], [ "--for=it's the perimeter" ], [ "--grep=total area computation" ] ]   # a true zero: "total area" respells to the fixture's total_area (GREP-NEARMISS) and gets no <suggest>
 N = [ [ "--for=area" ], [ "--callers=distance" ], [ "--impact=distance" ] ]
 
 def run( b, argv ):

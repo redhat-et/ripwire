@@ -1364,8 +1364,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "tier_budget", "tier_budget=: files|bytes cap hit after tier_parsed= of tier_files= hit files; tier counts floors, every row served", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "pattern_meta", "pattern_meta=: regex-shaped pieces of this LITERAL pattern, matched as text; complete=1 and hits= speak of that literal reading only (a zero may mean a regex was meant); next= is then the regex verb on it", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "hint", "hint=: on a zero-hit literal with pattern_meta=: the zero may only mean a regex was meant (no stop=)", false, "grep", MapHeaderRead::No, {}, "grep" },
-    // GREP-WHY (verbs_grep.h emitGrepReport): present only on the regex reading of a literal alternation that matched nothing.
-    { "literal_hits", "literal_hits=0: the pattern as a LITERAL matched nothing and holds a bare | between words, so this is its regex reading (pattern= ran as a regex; never complete=)", false, "grep", MapHeaderRead::No, {}, "grep" },
+    // GREP-WHY + GREP-NEARMISS (verbs_grep.h emitGrepReport): present only on another reading of a literal that matched nothing.
+    { "literal_hits", "literal_hits=0: the pattern as a LITERAL matched nothing, so this is another reading of it (never complete=): pattern= ran as a regex, unless respelled= rides", false, "grep", MapHeaderRead::No, {}, "grep" },
+    { "respelled", "respelled=: the spellings the rows hold: the pattern's words in another case, or with _ - or a space at a separator or camelCase hump (pattern= as given; empty when no printed row shows one)", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_files_scanned", "unindexed_files_scanned=N: off-index text files also scanned; outside complete=", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_hits", "unindexed_hits=N: hits in off-index files, NOT in hits=/total=; listed in the trailing unindexed element", false, "grep", MapHeaderRead::No, {}, "grep" },
     // GREP-SLIM (verbs_grep.h grepSlimOn): the plain <enc> rows the answer leaves out, named and counted.
@@ -1592,6 +1593,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "modules", "modules=K: K different outside modules bind of=; module= is the one most files import", false, "around", MapHeaderRead::No, {}, "around-miss" },
     { "found", "found=0: no indexed definition matched the selector, nothing listed or counted (zero = none found, not none exists); exit stays 1", false, "defs", MapHeaderRead::No, {}, "defs" },
     { "of", "of=: the name asked for", false, "defs", MapHeaderRead::No, {}, "defs" },
+    // GREP-NEARMISS (8, notfoundtext.h attachNotFoundText): --defs carries the same plain-text evidence as the callers family.
+    { "text_hits", "text_hits=N: beside found=0, the name as a whole word on N lines: PLAIN TEXT, never a call or use", false, "defs", MapHeaderRead::No, {}, "defs" },
+    { "text_files", "text_files=K: the files holding them (<text> rows, at most 20)", false, "defs", MapHeaderRead::No, {}, "defs" },
+    { "n", "<text p=FILE:LINE n=N>: one file of that text, its first such line, n= its lines (text, not a call)", true, "text", MapHeaderRead::No, {}, "defs" },
     { "near", "near=: the indexed name to retry with", false, "defs", MapHeaderRead::No, {}, "defs" },
     { "near_renamed", "near_renamed=1: a definition of the selector left a changed file that now defines near= (a rename, not a mention)", false, "defs", MapHeaderRead::No, {}, "defs" },
     { "refused", "refused=N: N definitions fit the selector and it cannot pick one (a refusal, not an absence; found=0 counts the rows listed)", false, "defs", MapHeaderRead::No, {}, "defs" },
