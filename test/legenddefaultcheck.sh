@@ -68,6 +68,13 @@ else
     pass "(D0b) the flagless answer carries no pointer -- the posture is opt-in"
 fi
 
+# A reader trying to skip repeated prose (#1064) should get the short form tested below.
+"$BIN" . --callers=main --legend=none >"$WORK/none.xml" 2>"$WORK/none.err"
+if [ "$?" -eq 1 ] && [ ! -s "$WORK/none.xml" ] && grep -qF -- '--legend=dict' "$WORK/none.err"; then
+    pass "(D0c) --legend=none is refused with the dictionary alternative"
+else
+    bad "(D0c) expected exit 1, empty stdout and a --legend=dict hint on stderr"
+fi
 def_out="$WORK/default.xml"
 "$BIN" . --callers=main --legend=dict >"$def_out" 2>/dev/null
 if [ ! -s "$def_out" ]; then
