@@ -9,11 +9,11 @@
 // stays 1, and nothing here is counted as a call, a use or an edge.
 //
 // HOW. The literal scan --grep runs (grepCollect: every indexed file, tier-then-path order), then a whole-word test on each hit
-// (darkflags::wholeWordAt, the boundary the degraded-parse refusal scan uses), reading each hit file once. Cold path only (the
+// (wholeNameAt: darkflags::wholeWordAt's boundary, `$` a name byte too), reading each hit file once. Cold path only (the
 // command is already failing) and bounded: kNotFoundTextFiles hit files and kNotFoundTextBytes bytes are read at most; a stop,
 // an unreadable file or the grep's own collection budget makes both counts floors (counts_floor=1), never a silent short count.
 // Only a bare-identifier selector seeks anything (notFoundTextTerm): a qualified one, a path or an @FILE:LINE seed does not.
-#include "darkflags.h"        // readWhole / wholeWordAt — the shared lexical helpers
+#include "darkflags.h"        // readWhole / identByte — the shared lexical helpers
 #include "model.h"
 #include "search.h"           // grepCollect — the literal scan --grep runs
 #include "selectorrefuse.h"   // NotFoundText / NotFoundAnswer — the answer this fills
@@ -49,6 +49,14 @@ inline std::string_view notFoundTextTerm( std::string_view name ) noexcept
         }
     }
     return name;
+}
+
+// `hay[at, at+len)` flanked by no NAME byte — darkflags::wholeWordAt's identifier bytes and `$`, which notFoundTextTerm accepts in
+// a name: `gnmScanTool` is not a whole word of `$gnmScanTool`, a different JS/TS name (CodeRabbit #1144).
+inline bool wholeNameAt( std::string_view hay, std::size_t at, std::size_t len ) noexcept
+{
+    const auto nameByte = []( char c ) { return darkflags::identByte( static_cast<unsigned char>( c ) ) || c == '$'; };
+    return ( at == 0 || !nameByte( hay[at - 1] ) ) && ( at + len >= hay.size() || !nameByte( hay[at + len] ) );
 }
 
 inline NotFoundText notFoundTextEvidence( const IngestResult& ing, std::string_view spec )
@@ -87,7 +95,7 @@ inline NotFoundText notFoundTextEvidence( const IngestResult& ing, std::string_v
         for( std::size_t k = h; k < end; ++k )
         {
             const GrepRawHit& hit = found.raw[k];
-            if( hit.byteOffset < bytes->size() && darkflags::wholeWordAt( *bytes, hit.byteOffset, term.size() ) && hit.line != lastLine )
+            if( hit.byteOffset < bytes->size() && wholeNameAt( *bytes, hit.byteOffset, term.size() ) && hit.line != lastLine )
             {
                 lastLine = hit.line;
                 row.line = row.lines == 0 ? hit.line : row.line;

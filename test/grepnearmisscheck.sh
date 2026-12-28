@@ -12,8 +12,14 @@
 #   (D) --defs=NAME with no parsed definition lists where NAME is written (text_hits=, <text> rows, next= the grep), as the
 #       callers family already did: a name bound by a declaration --defs does not list is one Read away.
 #   (N) negatives: a literal with hits, and a zero whose respelling finds nothing, are answered exactly as before.
+#   (C) CodeRabbit round on PR #1144: C1 tied spellings list by their bytes, whatever the row (path) order; C2 respelled= reads
+#       the off-index rows the page PRINTS (--limit=1), not every off-index hit; C3/C4 respelled= stays (empty) when no printed
+#       row shows a spelling (a line cut before its match, a page past the rows), so literal_hits="0" never reads as "ran as a
+#       regex"; C5 a `$` beside the name is a name byte in the not-found text (`$gnmDollarTool` is not gnmDollarTool); C6 the
+#       text-evidence next= quotes a `$` name for the shell (XML and JSON), and leaves a plain name bare.
 # Every arm counts what it saw; a premise that finds nothing FAILS (no vacuous pass).
-# RED-FIRST: every (R) and (S) positive arm FAILS on main f59375a57 (the literal zero, hint=, no literal_hits=).
+# RED-FIRST: every (R) and (S) positive arm FAILS on main f59375a57 (the literal zero, hint=, no literal_hits=); every (C) arm
+# but C5's control FAILS on the PR head before the CodeRabbit round (18f580cda).
 #
 # Usage:  test/grepnearmisscheck.sh [BIN]   |   RIPWIRE_BIN=asan/ripwire test/grepnearmisscheck.sh
 set -u
@@ -154,6 +160,46 @@ if [ "$( printf '%s' "$o" | attr hits )" = 0 ] && ! printf '%s' "$o" | grep -q '
 o="$( g --regex='gnm_escape_time' | root )"
 if [ "$( printf '%s' "$o" | attr hits )" = 0 ] && ! printf '%s' "$o" | grep -q 'literal_hits=\| respelled='; then ok "N4 --regex is never re-read"; else no "N4 $o"; fi
 
-[ "$pass" -ge 26 ] || no "premise: $pass arms passed, 26 expected"
+echo "── (C) CodeRabbit round ──"
+RT="$TMP/tie"; mkdir -p "$RT/t1" "$RT/t2"
+printf '// the gnm-tie-time option\nint o1;\n' > "$RT/t1/a.c"; printf '// the gnmTieTime knob\nint o2;\n' > "$RT/t1/b.c"
+printf '// the gnmTieTime knob\nint o2;\n' > "$RT/t2/a.c"; printf '// the gnm-tie-time option\nint o1;\n' > "$RT/t2/b.c"
+o1="$( ( cd "$RT/t1" && "$BIN" . --grep=gnm_tie_time 2>/dev/null ) | root )"; o2="$( ( cd "$RT/t2" && "$BIN" . --grep=gnm_tie_time 2>/dev/null ) | root )"
+if [ "$( printf '%s' "$o1" | attr hits )" = 2 ] && [ "$( printf '%s' "$o2" | attr hits )" = 2 ] && printf '%s' "$o1" | grep -q 'respelled="gnm-tie-time,gnmTieTime"' \
+   && printf '%s' "$o2" | grep -q 'respelled="gnm-tie-time,gnmTieTime"'; then
+    ok "C1 two spellings tied at one row each list by their bytes, in either path order"
+else no "C1 t1: $o1 | t2: $o2"; fi
+RA="$TMP/aux"; mkdir -p "$RA"
+printf 'int main(void) { return 0; }\n' > "$RA/m.c"; printf 'set gnm-aux-time 10\ngnmAuxTime = 3\ngnmAuxTime = 4\n' > "$RA/opts.gnmconf"
+o="$( ( cd "$RA" && "$BIN" . --grep=gnm_aux_time --limit=1 2>/dev/null ) )"
+if ! printf '%s' "$o" | grep -q '<unindexed count="3" shown="1"'; then no "C2 premise: the page did not print one of three off-index rows: $( printf '%s' "$o" | root )"
+elif printf '%s' "$o" | root | grep -q 'respelled="gnm-aux-time"'; then ok "C2 --limit=1: respelled= names the one off-index row printed (gnm-aux-time), not the two past the page"
+else no "C2 $( printf '%s' "$o" | root )"; fi
+RL="$TMP/cut"; mkdir -p "$RL"
+python3 -c "print('// ' + 'word ' * 120 + 'the gnm-cut-time option'); print('int o1;')" > "$RL/a.c"
+o="$( ( cd "$RL" && "$BIN" . --grep=gnm_cut_time 2>/dev/null ) )"
+if ! printf '%s' "$o" | grep -q 'line_bytes="'; then no "C3 premise: the matched line was not cut: $( printf '%s' "$o" | root )"
+elif [ "$( printf '%s' "$o" | root | attr hits )" = 1 ] && printf '%s' "$o" | root | grep -q 'literal_hits="0" respelled=""'; then ok "C3 the only match lies past the cut line's printed bytes: respelled=\"\" still marks the respelled reading"
+else no "C3 $( printf '%s' "$o" | root )"; fi
+o="$( ( cd "$RT/t1" && "$BIN" . --grep=gnm_tie_time --offset=5 2>/dev/null ) | root )"
+if printf '%s' "$o" | grep -q 'shown="0"' && printf '%s' "$o" | grep -q 'literal_hits="0" respelled=""'; then ok "C4 a page past the rows keeps respelled=\"\""
+else no "C4 $o"; fi
+RD="$TMP/dollar"; mkdir -p "$RD"
+printf '// see $gnmDollarTool and gnmTrailTool$ here\nexport const z = 1;\n' > "$RD/a.ts"; printf '// gnmDollarPlain is named here\n// see $gnmOnlyText in the docs\nexport const y = 2;\n' > "$RD/b.ts"
+gd() { ( cd "$RD" && "$BIN" . "$@" 2>/dev/null ); }
+o="$( gd --defs=gnmDollarTool )$( gd --defs=gnmTrailTool )"
+if printf '%s' "$o" | grep -q 'found="0"' && ! printf '%s' "$o" | grep -q 'text_hits='; then ok "C5 \$gnmDollarTool / gnmTrailTool\$ are other names: no text rows for gnmDollarTool or gnmTrailTool"
+else no "C5 $( printf '%s' "$o" | tr '\n' ' ' | head -c 400 )"; fi
+o="$( gd --defs=gnmDollarPlain )"
+if printf '%s' "$o" | grep -q 'text_hits="1"' && printf '%s' "$o" | grep -q 'next="--grep=gnmDollarPlain"'; then ok "C5 control: a plain whole word still counts, its next= bare"
+else no "C5 control $( printf '%s' "$o" | tr '\n' ' ' | head -c 400 )"; fi
+o="$( gd --defs='$gnmOnlyText' )"
+if printf '%s' "$o" | grep -q 'text_hits="1"' && printf '%s' "$o" | grep -qF "next=\"--grep='\$gnmOnlyText'\""; then ok "C6 a \$ name's text next= is shell-quoted: --grep='\$gnmOnlyText'"
+else no "C6 $( printf '%s' "$o" | tr '\n' ' ' | head -c 400 )"; fi
+o="$( gd --json --defs='$gnmOnlyText' )"
+if printf '%s' "$o" | grep -qF "\"next\":\"--grep='\$gnmOnlyText'\""; then ok "C6 the JSON twin quotes it too"
+else no "C6 json $( printf '%s' "$o" | head -c 400 )"; fi
+
+[ "$pass" -ge 34 ] || no "premise: $pass arms passed, 34 expected"
 [ "$fail" -eq 0 ] && echo "grepnearmisscheck: ALL PASS ($pass arms)" || echo "grepnearmisscheck: FAILURES"
 exit "$fail"

@@ -509,25 +509,27 @@ std::string grepMetaAttr( const rw::Config& cfg, std::string_view pat, std::vect
 //               when that finds something; respelled= names the spellings, pattern= stays the pattern as given.
 enum class GrepZeroReading : std::uint8_t { None, Regex, Respelled };
 
-// GREP-NEARMISS (3): respelled= on a Respelled answer — the spellings its printed rows (indexed page, then off-index page) hold.
+// GREP-NEARMISS (3): respelled= on a Respelled answer — the spellings its printed rows (indexed page, then the off-index page
+// emitGrepUnindexed prints, `auxPage`) hold. Present on EVERY Respelled answer, empty when no printed row shows a spelling (a line
+// cut before its match, a page past the rows): without it literal_hits="0" would read as "pattern= ran as a regex" (CodeRabbit #1144).
 std::string grepRespelledAttr( GrepZeroReading reading, const std::string& respellRegex, const std::vector<rw::GrepHit>& hits,
-                               const rw::GrepAuxCollection& aux, std::vector<char>& esc )
+                               std::span<const rw::GrepAuxHit> auxPage, std::vector<char>& esc )
 {
     if( reading != GrepZeroReading::Respelled )
     {
         return {};
     }
     std::vector<std::string_view> lines;
-    lines.reserve( hits.size() + aux.hits.size() );
+    lines.reserve( hits.size() + auxPage.size() );
     for( const rw::GrepHit& h : hits )
     {
         lines.emplace_back( h.text );
     }
-    for( const rw::GrepAuxHit& h : aux.hits )
+    for( const rw::GrepAuxHit& h : auxPage )
     {
         lines.emplace_back( h.text );
     }
-    return rw::textFieldOrEmpty( "respelled", rw::escapeXml( rw::grepRespelledSpellings( respellRegex, lines ), esc ), /*json=*/false );
+    return " respelled=\"" + std::string( rw::escapeXml( rw::grepRespelledSpellings( respellRegex, lines ), esc ) ) + "\"";
 }
 
 // GREP-NEARMISS (3): a Respelled answer keeps the <suggest near=> the literal zero carried (grepZeroHitSuggestions on the pattern
@@ -571,7 +573,7 @@ inline constexpr std::string_view kGrepLiteralHitsClause =
     "as regex syntax (a bare | between words, a backslash escape, .* inside it, a leading ^, a bracket class) and pattern= is the "
     "regex that ran, even when it too matched nothing. With respelled=, pattern= is the pattern as given and the rows hold the "
     "same words in another case, or with _, - or a space where it has a separator or a camelCase hump (or none there); respelled= "
-    "lists the spellings those rows hold, most frequent first, at most three. ";
+    "lists the spellings those rows hold, most frequent first, at most three (empty when no printed row shows one). ";
 static_assert( rw::kGrepRespelledShown == 3 && kGrepLiteralHitsClause.find( "at most three" ) != std::string_view::npos,
                "the literal_hits= clause states respelled='s spelling cap" );
 
@@ -1471,7 +1473,7 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     // stays byte-identical to before G3 landed (the "purely additive" rule every ripwire flag follows).
     const std::string termsAttr = grepTermsAttrs( pat, grepTerms, grepScopeVal, termsSuppressed, esc ) + grepMetaAttr( cfg, pat, esc )
                                 + ( literalZero ? " literal_hits=\"0\"" : "" )   // GREP-WHY: this is another reading of a zero-hit literal
-                                + grepRespelledAttr( reading, pat, hits, aux, esc )    // GREP-NEARMISS (3): which spellings the rows hold
+                                + grepRespelledAttr( reading, pat, hits, std::span<const rw::GrepAuxHit>( aux.hits ).subspan( auxWindow.begin, auxWindow.end - auxWindow.begin ), esc )   // GREP-NEARMISS (3): which spellings the printed rows hold
                                 + rw::textFieldOrEmpty( "hint", metaZeroHint ? rw::kGrepMetaZeroHint : std::string_view(), /*json=*/false );
     // G4 (2026-08-15 harvest, report-ugrep §F6): corpus_excluded=/corpus_oversize= — so hits="0" can
     // distinguish "not in this repo" from "in a file the crawl never scanned" (an --exclude= match, or a

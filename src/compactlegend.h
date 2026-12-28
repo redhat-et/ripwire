@@ -1366,7 +1366,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "hint", "hint=: on a zero-hit literal with pattern_meta=: the zero may only mean a regex was meant (no stop=)", false, "grep", MapHeaderRead::No, {}, "grep" },
     // GREP-WHY + GREP-NEARMISS (verbs_grep.h emitGrepReport): present only on another reading of a literal that matched nothing.
     { "literal_hits", "literal_hits=0: the pattern as a LITERAL matched nothing, so this is another reading of it (never complete=): pattern= ran as a regex, unless respelled= rides", false, "grep", MapHeaderRead::No, {}, "grep" },
-    { "respelled", "respelled=: the spellings the rows hold: the pattern's words in another case, or with _ - or a space at a separator or camelCase hump (pattern= as given)", false, "grep", MapHeaderRead::No, {}, "grep" },
+    { "respelled", "respelled=: the spellings the rows hold: the pattern's words in another case, or with _ - or a space at a separator or camelCase hump (pattern= as given; empty when no printed row shows one)", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_files_scanned", "unindexed_files_scanned=N: off-index text files also scanned; outside complete=", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_hits", "unindexed_hits=N: hits in off-index files, NOT in hits=/total=; listed in the trailing unindexed element", false, "grep", MapHeaderRead::No, {}, "grep" },
     // GREP-SLIM (verbs_grep.h grepSlimOn): the plain <enc> rows the answer leaves out, named and counted.

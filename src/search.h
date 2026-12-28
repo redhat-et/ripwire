@@ -3327,7 +3327,8 @@ inline std::string grepRespellRegex( std::string_view pat, GrepRespellCase spell
 }
 
 // GREP-NEARMISS (3): the respelled= value — the distinct spellings the respelled reading matched on the rows it prints, most
-// frequent first (ties: first seen), at most kGrepRespelledShown, comma-separated. A spelling holding a comma or a quote is
+// frequent first (ties: by the spelling's bytes, so a rename that reorders the rows moves nothing), at most kGrepRespelledShown,
+// comma-separated. A spelling holding a comma or a quote is
 // still one entry (the value is escaped where it is printed).
 inline constexpr std::size_t kGrepRespelledShown = 3;   // respelled= names at most this many spellings (the literal_hits= clause says so)
 inline std::string grepRespelledSpellings( const std::string& respellRegex, std::span<const std::string_view> lines )
@@ -3354,7 +3355,7 @@ inline std::string grepRespelledSpellings( const std::string& respellRegex, std:
         }
         ++seen[ at->second ].second;
     }
-    std::ranges::stable_sort( seen, std::ranges::greater{}, &std::pair<std::string, std::size_t>::second );
+    std::ranges::sort( seen, []( const auto& a, const auto& b ) { return a.second != b.second ? a.second > b.second : a.first < b.first; } );
     std::string out;
     for( std::size_t k = 0; k < seen.size() && k < kGrepRespelledShown; ++k )
     {
