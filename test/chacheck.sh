@@ -374,7 +374,10 @@ s1126 --lego=Nested "$TMP/slego_Nested"
 [ "$( implRows "$TMP/slego_Nested" )" = "Deep@nest/Nest.swift:2 " ] && no "a bare extended name took the same file's nested Nest.Deep (the #1153 known gap is back)" \
     || wantImpl Nested "Deep@one/Twin.swift:3 " "a bare extended name takes the top-level Deep, never the same file's nested Nest.Deep"
 for n in Wire Sided Fits Modded Three Binned Ghost; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
-wantFloor(){ grep -q "<iface n=\"$1\" [^>]*implementors_floor=\"1\"" "$TMP/slego_$1" && ok "Swift extension conformance: $2" || no "Swift extension conformance: $1's row does not say implementors_floor=1 ($2)"; }
+wantFloor(){
+    if grep -q "<iface n=\"$1\" [^>]*implementors_floor=\"1\"" "$TMP/slego_$1"; then ok "Swift extension conformance: $2"
+    else no "Swift extension conformance: $1's row does not say implementors_floor=1 ($2)"; fi
+}
 # wrong-row shapes: each lists nobody (or the right type) and keeps its floor; the sites prove the clauses were read
 wantImpl Wire "Data@gap1/Packet.swift:2 " "only extension Packet.Data lists Packet.Data: a bare Data / Local takes no nested Data and no function-local Local"
 wantSites Wire gap1/Wire.swift "2 3 " "extension Data (:2) and extension Local (:3) keep their extends sites"
