@@ -1592,29 +1592,14 @@ struct LintAnswerView
     std::string rowPath( std::uint32_t fileId ) const { return rw::vrPath( ing, fileId, render ); }
 };
 
-// A captured node's text as element content: only the three markup characters are escaped (quotes stay as
-// they are — this is never an attribute value).
+// A captured node's text as element content: rw::appendXmlText (serialize.h) escapes the three markup characters and
+// applies the shared invalid-byte rule; quotes and \t \n \r stay as they are (this is never an attribute value).
 void emitEscapedText( const std::string& s )
 {
-    for( char ch : s )
-    {
-        if( ch == '<' )
-        {
-            std::fputs( "&lt;", stdout );
-        }
-        else if( ch == '>' )
-        {
-            std::fputs( "&gt;", stdout );
-        }
-        else if( ch == '&' )
-        {
-            std::fputs( "&amp;", stdout );
-        }
-        else
-        {
-            std::fputc( ch, stdout );
-        }
-    }
+    std::string text;
+    text.reserve( s.size() );
+    rw::appendXmlText( s, text );
+    rw::emitRaw( stdout, text.c_str() );   // appendXmlText leaves no NUL (xmlSafeByte maps it to a space)
 }
 
 // #157: a file the nesting guard refused is excluded from every walk below, so each answer over a corpus that

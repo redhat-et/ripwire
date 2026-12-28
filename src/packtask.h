@@ -578,10 +578,9 @@ inline PackTaskSection packTaskListSection( std::string_view tag, std::string_vi
     {
         return out;
     }
-    char open[ 160 ];
-    rw::formatTo( open, sizeof( open ), "<{}{} shown=\"{}\" total=\"{}\" capped=\"{}\">", std::string_view( tag.data(), tag.size() ), std::string_view( extraAttr.data(), extraAttr.size() ), out.kept, entries.size(),
-                   out.kept < entries.size() ? 1 : 0 );
-    out.xml = open;
+    // composed on std::string: extraAttr is caller text of no fixed width (the <partners> history attrs pushed a char[160]
+    // past its end on hono and cut the tag's closing '>' — H2 EMIT-WELLFORMED)
+    out.xml = std::format( "<{}{} shown=\"{}\" total=\"{}\" capped=\"{}\">", tag, extraAttr, out.kept, entries.size(), out.kept < entries.size() ? 1 : 0 );
     for( std::size_t i = 0; i < out.kept; ++i )
     {
         out.xml += entries[i];
@@ -1973,13 +1972,12 @@ inline std::string restatePackTaskBodies( std::string_view bodiesXml, PackBodies
     {
         rw::formatTo( givenAttr, sizeof( givenAttr ), " given_sites=\"{}\"", t.givenSites );   // GIVEN, absent at zero
     }
-    char open[ 216 ];
-    rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}{}{}>", t.served, t.servedTotal,
-                  t.served < t.servedTotal || t.servedCut ? 1 : 0, rw::cstr( bodylessAttr ), t.compress ? " compress=\"1\"" : "",
-                  rw::cstr( givenAttr ), t.fileView ? " file_view=\"1\"" : "" );
+    const std::string open = std::format( "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}{}{}>", t.served, t.servedTotal,
+                                          t.served < t.servedTotal || t.servedCut ? 1 : 0, rw::cstr( bodylessAttr ), t.compress ? " compress=\"1\"" : "",
+                                          rw::cstr( givenAttr ), t.fileView ? " file_view=\"1\"" : "" );
     if( bodiesXml.empty() || tag.end == std::string::npos || !closesRight )
     {
-        return std::string( open ) + std::string( keyPointer ) + std::string( pointers ) + "</bodies>";
+        return open + std::string( keyPointer ) + std::string( pointers ) + "</bodies>";
     }
     std::string out( bodiesXml.substr( 0, tag.start ) );
     out += open;
@@ -2531,13 +2529,12 @@ inline PackTaskSection packTaskPartnersSection( const PackPartners& pp, const st
     {
         return {};
     }
-    char extra[ 240 ];
-    rw::formatTo( extra, sizeof( extra ), " window=\"{} commits\" commits=\"{}\" seeds=\"{}\" floor=\"{}\"{}{}{}{}", kCoBoostCommitWindow, pp.commits, pp.seeds, kCoSupportFloor,
-                  pp.tail ? " floor_tail=\"corroborated\"" : "",
-                  pp.bulkSkipped > 0 ? " bulk_skipped=\"" + std::to_string( pp.bulkSkipped ) + "\"" : std::string(),
-                  packTaskPartnersPolicyAttrs( pp.history, "=\"", "\"" ), gitstamp::shallowAttr( pp.shallow ) );
+    const std::string extra = std::format( " window=\"{} commits\" commits=\"{}\" seeds=\"{}\" floor=\"{}\"{}{}{}{}", kCoBoostCommitWindow, pp.commits, pp.seeds,
+                                           kCoSupportFloor, pp.tail ? " floor_tail=\"corroborated\"" : "",
+                                           pp.bulkSkipped > 0 ? " bulk_skipped=\"" + std::to_string( pp.bulkSkipped ) + "\"" : std::string(),
+                                           packTaskPartnersPolicyAttrs( pp.history, "=\"", "\"" ), gitstamp::shallowAttr( pp.shallow ) );
     const std::string cutAttr   = " partners_cut=\"" + std::to_string( rows.size() ) + "\"";
-    const std::string shellOpen = "<partners" + std::string( extra ) + " shown=\"0\" total=\"" + std::to_string( rows.size() ) + "\" capped=\""
+    const std::string shellOpen = "<partners" + extra + " shown=\"0\" total=\"" + std::to_string( rows.size() ) + "\" capped=\""
                                 + ( rows.empty() ? "0\"" : "1\"" + cutAttr ) + ">";
     // the wrapper's worst case: the shell's open tag (its partners_cut= at the widest count) plus the close tag
     const std::size_t wrapReserve = shellOpen.size() + std::string_view( "</partners>" ).size();

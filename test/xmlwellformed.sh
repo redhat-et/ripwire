@@ -340,6 +340,92 @@ case "$MCPTXT" in
 esac
 fi   # end of the python3-dependent #60 section
 
+# ── H2 EMIT-WELLFORMED: the <partners> open tag past 160 bytes (AUDIT-1227 l6 F3) ─────────────────────────────
+# --pack-task's <partners> tag carries the history-policy counts (bulk_skipped=, bots_skipped=, agent_commits=, renames=,
+# floor_tail=); on hono it reached 159 chars + NUL and a char[160] cut its closing '>' (MCP explore the same). The fixture
+# history is generated here with git fast-import, ~100 commits of each kind, so every count is 2-3 digits and the tag is
+# well past 160 bytes. Premise: the tag carries all four counts and is longer than 160 bytes, so the arm is not vacuous.
+if ! command -v python3 >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
+    printf '  SKIP  H2 <partners> width — python3 or git not on PATH (prerequisite, not a failure)\n'
+else
+PTREPO="$TMP/partners"
+python3 - "$PTREPO" <<'PY'
+import os, subprocess, sys
+d = sys.argv[1]
+os.makedirs(d, exist_ok=True)
+subprocess.run(["git", "init", "-q", d], check=True)
+mw = b"export function compose(mw) { return function run(ctx) { return dispatch(0); function dispatch(i) { const fn = mw[i]; return fn ? fn(ctx, () => dispatch(i + 1)) : null; } }; }\n"
+pt = b"import { compose } from './compose';\nexport function partnerNext(ctx, next) { return compose([next])(ctx); }\n"
+out = []
+mark = 0
+t = 1700000000
+def blob(data):
+    global mark
+    mark += 1
+    out.append(b"blob\nmark :%d\ndata %d\n%s\n" % (mark, len(data), data))
+    return mark
+def commit(author, email, msg, ops):
+    global t
+    t += 60
+    m = msg.encode()
+    out.append(b"commit refs/heads/main\nauthor %s <%s> %d +0000\ncommitter %s <%s> %d +0000\ndata %d\n%s\n" %
+               (author.encode(), email.encode(), t, author.encode(), email.encode(), t, len(m), m))
+    for op in ops:
+        out.append(op)
+    out.append(b"\n")
+n = 0
+def touch(path, extra):
+    global n
+    n += 1
+    base = mw if path.endswith("compose.ts") else pt
+    b = blob(base + b"// rev %d %s\n" % (n, extra.encode()))
+    return b"M 100644 :%d %s\n" % (b, path.encode())
+# seed history: the two co-changing files plus 40 docs to rename later and 40 bulk files
+ops = [touch("src/compose.ts", "init"), touch("src/partner.ts", "init")]
+for i in range(130):
+    ops.append(b"M 100644 :%d docs/f%03d.txt\n" % (blob(b"doc %d\n" % i), i))
+commit("Human Dev", "dev@example.com", "init", ops)
+for i in range(110):   # human co-changes: compose.ts + partner.ts together -> partner row
+    commit("Human Dev", "dev@example.com", "middleware composition change %d" % i, [touch("src/compose.ts", "h"), touch("src/partner.ts", "h")])
+for i in range(105):   # bot commits (skipped by default): bots_skipped= three digits
+    commit("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", "Bump dep %d" % i, [touch("src/partner.ts", "b")])
+# The agent trailer must carry ripwire's own agent mark (src/gitmine.h kAgentCoAuthorMarks); the literal is allow-listed for
+# this file in ripwirepubliccheck arm 5b (PAIR_ALLOW), as historyhonestycheck and packpartnerscheck's are.
+AGENT_MARK = "noreply@anthropic.com"
+for i in range(105):   # agent commits: agent_commits= three digits
+    commit("Human Dev", "dev@example.com", ("agent change %d\n\nCo-Authored-By: Claude <" + AGENT_MARK + ">") % i,
+           [touch("src/compose.ts", "a"), touch("src/partner.ts", "a")])
+for i in range(105):   # exact moves (R100): renames= three digits
+    commit("Human Dev", "dev@example.com", "rename doc %d" % i, [b"R docs/f%03d.txt docs/g%03d.txt\n" % (i, i)])
+for i in range(12):    # bulk commits (> 30 files): bulk_skipped= two digits
+    ops = [touch("src/compose.ts", "bulk")] + [b"M 100644 :%d bulk/b%02d_%02d.ts\n" % (blob(b"export const v%d_%d = %d;\n" % (i, k, k)), i, k) for k in range(35)]
+    commit("Human Dev", "dev@example.com", "bulk %d" % i, ops)
+subprocess.run(["git", "-C", d, "fast-import", "--quiet"], input=b"".join(out), check=True)
+subprocess.run(["git", "-C", d, "checkout", "-q", "main"], check=True)
+PY
+[ -d "$PTREPO/.git" ] || no "H2: the generated partners history was not created"
+PTASK='how does middleware composition call next'
+PTOUT="$( "$BIN" "$PTREPO" --no-cache --pack-task="$PTASK" 2>/dev/null )" || no "H2 --pack-task on the generated history exited non-zero ($?)"
+PTTAG="$( printf '%s' "$PTOUT" | grep -oE '<partners window=[^<]*' | head -1 )"
+case "$PTTAG" in
+    *bulk_skipped=*bots_skipped=*agent_commits=*renames=*)
+        [ "${#PTTAG}" -gt 160 ] && ok "H2 premise: the <partners> tag carries every policy count and is ${#PTTAG} bytes (> 160)" \
+                                || no "H2 premise: the <partners> tag is only ${#PTTAG} bytes: cut by a fixed buffer (159 = the old char[160]) or the fixture no longer reaches past it" ;;
+    *) no "H2 premise: no <partners> tag with every policy count: ${PTTAG:-none}" ;;
+esac
+check_xml "H2 --pack-task <partners> past 160 bytes" "$PTREPO" --pack-task="$PTASK"
+check_xml "H2 --pack-task --with-graph <partners> past 160 bytes" "$PTREPO" --pack-task="$PTASK" --with-graph
+PTMCP="$( mcp_text explore "{\"path\":\"$PTREPO\",\"task\":\"$PTASK\"}" )" || no "H2 MCP explore session exited non-zero"
+case "$PTMCP" in
+    __ERROR__*|"") no "H2 MCP explore did not answer: ${PTMCP:-empty}" ;;
+    *'<partners window='*)
+        printf '%s' "$PTMCP" | xmllint --noout - 2>/dev/null \
+            && ok "H2 MCP explore with the wide <partners> tag is well-formed" \
+            || { no "H2 MCP explore with the wide <partners> tag rejected by xmllint"; printf '%s' "$PTMCP" | xmllint --noout - 2>&1 | head -3; } ;;
+    *) no "H2 MCP explore premise: no <partners> block in the answer" ;;
+esac
+fi
+
 # ── FE-B via="name" under --legend=full: --impact's present-only clause (CodeRabbit 5468003465) ──────────
 # viaNameLegend( present, impact = true ) is spliced INSIDE the --impact legend comment, on the CLI and on MCP, and
 # rides only when a shown row is via="name" and the posture is full — the compact default never carries it, which

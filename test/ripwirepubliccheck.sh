@@ -954,6 +954,8 @@ PAIR_ALLOW = frozenset( (
     ( 'test/hotspotsiblingcheck.sh', 'action@github.com' ),
     # #786's fixture commits with one agent trailer, as historyhonestycheck's does
     ( 'test/packpartnerscheck.sh', 'noreply@anthropic.com' ),
+    # the emit-wellformed lane's xmlwellformed H2 fixture commits with one agent trailer, as the two above do
+    ( 'test/xmlwellformed.sh', 'noreply@anthropic.com' ),
 ) )
 
 sys.path.insert(0, os.path.join(ROOT, 'docs'))

@@ -53,13 +53,8 @@
 namespace rw
 {
 
-// XML 1.0 forbids the C0 control set even ESCAPED (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F — only \t \n \r
-// are legal Chars): a stray form-feed in an otherwise-legal source file would break the G4 xmllint
-// gate. Substitute a space — deterministic, applied identically in escapeXml and the CDATA copies.
-inline char xmlSafeByte( char c ) noexcept
-{
-    return ( static_cast<unsigned char>( c ) < 0x20 && c != '\t' && c != '\n' && c != '\r' ) ? ' ' : c;
-}
+// xmlSafeByte (a C0 byte other than \t \n \r -> a space) and appendXmlSafeChar (the one invalid-byte rule) live in
+// infra/jsonesc.h beside utf8SeqLen and xmlNoncharLen, so the dependency-light emitters (nextverb.h, skillscan.h) share them.
 
 // ── §B12.7 + CA4 verifier F-MED-1 — THE C0 DIALECT DIVERGENCE, AND ITS TELL ─────────────────────────────
 // The XML and JSON dialects do not agree about C0 controls and invalid UTF-8, and they CANNOT: XML 1.0
@@ -80,35 +75,8 @@ inline char xmlSafeByte( char c ) noexcept
 // `"task_xml_scrubbed"`/`"route_xml_scrubbed"` (ctxRootJsonScrubKeys, right below it — one function, so a
 // call site cannot emit the field and skip the question), and `<b scrubbed="1">` twins `"xml_scrubbed"` on
 // the JSON body object. test/bodydialectcheck.sh arm (H) sweeps that table in BOTH directions rather than
-// the one marker that already worked. This predicate is the single decision behind all six: true iff
-// escapeXml/appendCdataSafe would CHANGE bytes (a C0 other than \t\n\r, or an invalid UTF-8 sequence).
-// Entity-escaping (& < > " ') is NOT lossy — it round-trips exactly — and must not set the flag, or every
-// document on earth would wear it.
-inline bool xmlScrubIsLossy( std::string_view s ) noexcept
-{
-    const char*       d = s.data();
-    const std::size_t n = s.size();
-    for( std::size_t i = 0; i < n; )
-    {
-        const unsigned char c = static_cast<unsigned char>( d[i] );
-        if( c < 0x20 && c != '\t' && c != '\n' && c != '\r' )
-        {
-            return true; // xmlSafeByte -> ' '
-        }
-        if( c < 0x80 ) { ++i; continue; }
-        if( jsonesc::xmlNoncharLen( d, i, n ) > 0 )
-        {
-            return true; // U+FFFE / U+FFFF -> '?' (not an XML Char)
-        }
-        const int len = jsonesc::utf8SeqLen( d, i, n );
-        if( len == 0 )
-        {
-            return true; // escapeXml -> '?', appendCdataSafe -> '?'
-        }
-        i += std::size_t( len );
-    }
-    return false;
-}
+// the one marker that already worked. The single decision behind all six is xmlScrubIsLossy, in
+// infra/jsonesc.h beside appendXmlSafeChar, the per-byte rule it predicts (nextverb.h nextFlag asks it too).
 
 // W3FIX M2 — the three LEGAL control chars (\t \n \r) still cannot be written LITERALLY by escapeXml, for two
 // independent reasons that both bite the §B1.7 verbatim task attribute:
@@ -140,6 +108,7 @@ inline const char* xmlControlCharRef( char c ) noexcept
 // now forwards to the one canonical core in jsonesc.h (zero project includes, so pulling it in here adds no
 // cycle risk). Kept as a `using` so every call site below (escapeXml, appendCdataSafe) is unchanged.
 using jsonesc::utf8SeqLen;
+
 
 // escape & < > " ' (ampersand FIRST) into `out`; returns a view into it. Reused per call. Byte < 0x20 is
 // scrubbed to a space (xmlSafeByte) or, for the three legal control chars, written as a numeric character
@@ -217,17 +186,7 @@ inline std::string_view escapeXml( std::string_view s, std::vector<char>& out )
             case '\n':
             case '\r': put( xmlControlCharRef( c ) );  ++i; break;   // M2: verbatim round-trip, no literal control byte
             default:
-                if( static_cast<unsigned char>( c ) < 0x80 ) { out.push_back( xmlSafeByte( c ) ); ++i; }
-                else if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 ) { out.push_back( '?' ); i += nc; }   // U+FFFE/U+FFFF: not an XML Char
-                else if( const int len = utf8SeqLen( d, i, n ); len == 0 ) { out.push_back( '?' ); ++i; }   // scrub invalid UTF-8
-                else
-                {
-                    for( int k = 0; k < len; ++k )
-                    {
-                        out.push_back( d[i + k] );
-                    }
-                    i += std::size_t( len );
-                }
+                i += appendXmlSafeChar( d, i, n, out );
         }
     }
     return std::string_view( out.data(), out.size() );
@@ -441,6 +400,20 @@ inline void ctxRootOpenAppendAttrs( std::string& rootOpen, std::string_view attr
     }
 }
 
+// The scrub loop the three non-attribute emitters share: at each byte the dialect's own `markup` step runs first (it
+// appends what it owns and returns the bytes it consumed, or 0 for a byte it does not own); everything else goes through
+// appendXmlSafeChar, so the invalid-byte rule is written once.
+template<class Markup> inline void appendScrubbed( std::string_view text, std::string& out, Markup&& markup )
+{
+    const char*       d = text.data();
+    const std::size_t n = text.size();
+    for( std::size_t i = 0; i < n; )
+    {
+        const std::size_t own = markup( d, i, n, out );
+        i += own != 0 ? own : appendXmlSafeChar( d, i, n, out );
+    }
+}
+
 // CDATA-body scrub shared by packSource / packBodies / packOutline: split any "]]>" so the CDATA section
 // stays valid, scrub forbidden C0 control bytes (xmlSafeByte, G4), AND replace invalid UTF-8 sequences with
 // '?' (A4-F20 — a stray Latin-1 byte in a source body otherwise makes xmllint reject the whole document).
@@ -448,18 +421,62 @@ inline void ctxRootOpenAppendAttrs( std::string& rootOpen, std::string_view attr
 // output is byte-identical to the prior inline loops (golden-neutral).
 inline void appendCdataSafe( std::string_view body, std::string& safe )
 {
-    const char*       d = body.data();
-    const std::size_t n = body.size();
-    for( std::size_t i = 0; i < n; )
+    appendScrubbed( body, safe, []( const char* d, std::size_t i, std::size_t n, std::string& out ) -> std::size_t
     {
         if( i + 2 < n && d[i] == ']' && d[i + 1] == ']' && d[i + 2] == '>' )
-        { safe += "]]]]><![CDATA[>";  i += 3;  continue; }
-        const unsigned char c = static_cast<unsigned char>( d[i] );
-        if( c < 0x80 ) { safe += xmlSafeByte( d[i] ); ++i; }
-        else if( const std::size_t nc = jsonesc::xmlNoncharLen( d, i, n ); nc > 0 ) { safe += '?'; i += nc; }   // U+FFFE/U+FFFF: not an XML Char
-        else if( const int len = utf8SeqLen( d, i, n ); len == 0 ) { safe += '?'; ++i; }   // scrub invalid UTF-8
-        else { safe.append( d + i, std::size_t( len ) ); i += std::size_t( len ); }
-    }
+        {
+            out += "]]]]><![CDATA[>";
+            return 3;
+        }
+        return 0;
+    } );
+}
+
+// Element TEXT, never an attribute value (--match/--pattern <m> rows, --lint <f> rows): & < > are escaped, quotes and
+// \t \n \r stay literal (all legal in text, so valid input prints exactly as before), every other byte through
+// appendXmlSafeChar — the same invalid-byte rule as escapeXml and appendCdataSafe.
+inline void appendXmlText( std::string_view text, std::string& out )
+{
+    appendScrubbed( text, out, []( const char* d, std::size_t i, std::size_t, std::string& o ) -> std::size_t
+    {
+        switch( d[i] )
+        {
+            case '&': o += "&amp;"; return 1;
+            case '<': o += "&lt;";  return 1;
+            case '>': o += "&gt;";  return 1;
+            case '\t':
+            case '\n':
+            case '\r': o += d[i];   return 1;
+            default:   return 0;
+        }
+    } );
+}
+
+// A name or path printed on one line of a MARKDOWN document (--report). Markdown is not XML: only what breaks the line or
+// the UTF-8 is mapped — \n \r and the other C0 bytes become a space, an invalid UTF-8 byte becomes '?'. A tab and every
+// valid code point (U+FFFE/U+FFFF included: legal markdown, only XML forbids them) are copied, so on valid input the
+// printed path is the path on disk (FIX1 F2: a tab used to print as a space, and the printed path did not exist).
+inline std::string mdInlineSafe( std::string_view text )
+{
+    std::string out;
+    out.reserve( text.size() );
+    appendScrubbed( text, out, []( const char* d, std::size_t i, std::size_t n, std::string& o ) -> std::size_t
+    {
+        if( d[i] == '\t' )
+        {
+            o += '\t';
+            return 1;
+        }
+        if( d[i] == '\n' || d[i] == '\r' )
+        {
+            o += ' ';
+            return 1;
+        }
+        const std::size_t nonchar = jsonesc::xmlNoncharLen( d, i, n );
+        o.append( d + i, nonchar );   // U+FFFE/U+FFFF copied; 0 bytes (the shared rule decides) for anything else
+        return nonchar;
+    } );
+    return out;
 }
 
 // streamed writer: fwrite on fill + on flush; one syscall per 64 KB, never per token.
@@ -9316,7 +9333,6 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
     // compressBody pass — a MODE fact, so it rides the flag on every emitter (shown="0" included), and its
     // absence is the flagless byte-identity contract (test/forcompresscheck.sh arm 6). The two hand-formatted
     // <bodies> wrappers in packtask.h restate it for the same reason they restate shown=/total=.
-    char open[ 160 ];
     // 40, not 32: ' bodyless="' + '"' is 12 B and bodylessCount is a std::size_t, 20 digits at absolute most,
     // so 32 B of text needs 33 with the NUL. formatTo truncates rather than overruns, but a cut here drops
     // the closing quote and the document stops being well-formed — 39 usable leaves 7 B of margin and no
@@ -9328,9 +9344,10 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
     }
     // capped="1" also when every requested body is present but one was TRUNCATED: "1 = cut", and a cut body is
     // a cut (METHODOLOGY §9 #3 — never capped="0" on a truncated item). Its own <b truncated="1"> says which.
-    rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}>",
-                   shownCount, requestedCount, ( shownCount + bodylessCount < requestedCount || anyTruncated || anyWindowed ) ? 1 : 0,
-                   rw::cstr( bodylessAttr ), compress ? " compress=\"1\"" : "" );
+    // composed on std::string like its packtask.h twin, so a future optional attribute cannot cut the tag (H2 EMIT-WELLFORMED)
+    const std::string open = std::format( "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}>", shownCount, requestedCount,
+                                          ( shownCount + bodylessCount < requestedCount || anyTruncated || anyWindowed ) ? 1 : 0,
+                                          rw::cstr( bodylessAttr ), compress ? " compress=\"1\"" : "" );
     // §L10: sibs=/inc=/<calls> are only ever emitted when withFileContext is on (--expand's own call sites),
     // so the legend that defines them rides the SAME gate — every other packBodies caller (--for auto-body,
     // --pack-task, --detail, --around, MCP exemplar) stays byte-identical, as withFileContext's own contract
