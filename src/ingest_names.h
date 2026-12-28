@@ -2058,7 +2058,8 @@ inline std::optional<std::string> swiftOwnerNameOf( TSNode p, std::string_view s
 // leaving a type declared inside it with no owner node above. The layout still says it: the owner is the header on the nearest
 // line above that is indented less than the line that names the type (`extension Foundation.PredicateExpressions {` above an
 // indented `public struct Range`). Read only under an ERROR; nullopt when that line is no type header, and for a name on an
-// unindented line (top level; swiftTypeOwnerOf also reads such a name as top level inside a declaration that holds an error).
+// unindented line (top level; swiftTypeOwnerOf also reads such a name as top level inside a declaration that holds an error,
+// where the layout closed that declaration above it: swiftLayoutClosesBefore).
 inline constexpr std::array<std::string_view, 6> kSwiftOwnerKeywords = { "struct", "class", "enum", "actor", "extension", "protocol" };
 
 // the words `class` modifies when it is no header (`class func f() {`, `class var v: T {`)
@@ -2138,6 +2139,26 @@ inline std::optional<std::string> swiftOwnerFromLayout( TSNode nameNode, std::st
     return std::nullopt;
 }
 
+// Did the layout close the declaration starting at byte `ownerStart` above the line holding byte `at`? A line between the two whose
+// first character is `}`, at no deeper indent than the declaration's own first line (iface/Dims.swift: the `}` that closes
+// `extension Dims` above the `struct Fixed` recovery nested in it). An unindented type with no such line (`public struct Outer {`
+// over `public struct Inner {}`, an error later in Outer) sits where the parse put it.
+inline bool swiftLayoutClosesBefore( std::string_view src, std::size_t ownerStart, std::size_t at )
+{
+    const LineIndent owner = lineIndentAt( src, ownerStart );
+    for( std::size_t end = lineIndentAt( src, at ).lineStart; end > owner.lineStart; )
+    {
+        const LineIndent       above = lineIndentAt( src, end - 1 );   // the line whose newline sits at end - 1
+        const std::string_view line  = src.substr( above.lineStart, end - 1 - above.lineStart );
+        if( above.lineStart > owner.lineStart && above.indent <= owner.indent && above.indent < line.size() && line[ above.indent ] == '}' )
+        {
+            return true;
+        }
+        end = above.lineStart;
+    }
+    return false;
+}
+
 inline constexpr std::array<std::string_view, 4> kSwiftTypeDeclKinds = { "class_declaration", "protocol_declaration", "typealias_declaration",
                                                                         "associatedtype_declaration" };
 
@@ -2159,8 +2180,11 @@ inline std::string swiftTypeOwnerOf( TSNode nameNode, std::string_view src )
         const bool                 error = ts_node_is_error( p );
         std::optional<std::string> owner = error ? swiftOwnerFromLayout( nameNode, src ) : swiftOwnerNameOf( p, src );
         if( owner )
-        {   // recovery can also nest an unindented (top-level) type in the open declaration before it: the layout wins there too
-            return !error && ts_node_has_error( p ) && lineIndentAt( src, ts_node_start_byte( nameNode ) ).indent == 0 ? std::string() : std::move( *owner );
+        {   // recovery can also nest an unindented (top-level) type in the open declaration before it: the layout wins there too, but
+            // only where the layout closed that declaration above the type (swiftLayoutClosesBefore, #1164 review)
+            const std::size_t at = ts_node_start_byte( nameNode );
+            const bool displaced = !error && ts_node_has_error( p ) && lineIndentAt( src, at ).indent == 0 && swiftLayoutClosesBefore( src, ts_node_start_byte( p ), at );
+            return displaced ? std::string() : std::move( *owner );
         }
     }
     return {};

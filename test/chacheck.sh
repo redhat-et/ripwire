@@ -471,5 +471,18 @@ done
 wantImpl PT2 "Local@Closure.swift:2 " "a bare extension Local lists the top-level Local, not the one local to the closure beside it"
 wantImpl PT2b "Widget@Top.swift:1 " "a bare extension Widget lists the top-level Widget, never the closure-local Widget of the clause's own file"
 
+# An unindented type the parse keeps inside its owner stays the owner's when an error elsewhere in that owner (a bodyless member)
+# is no recovery that displaced it (#1164 review, CodeRabbit T3): only a `}` line closing the owner above the type moves it to top
+# level (iface/Dims.swift, the Sizing arm). Red on 931c15213: Outer.Inner read as top level, so `extension Outer.Inner: PT3` listed
+# nobody and the bare `extension Inner: PT3b` took Outer's Inner (its own file) over the top-level Inner, with no floor.
+T3D="$TMP/s1164t3"; mkdir -p "$T3D"
+printf 'public struct Outer {\npublic struct Inner {}\npublic func render() -> Swift.String\n}\npublic protocol PT3 {}\nextension Outer.Inner: PT3 {}\npublic protocol PT3b {}\nextension Inner: PT3b {}\n' >"$T3D/Iface.swift"
+printf 'public struct Inner {}\n' >"$T3D/Top.swift"
+for n in PT3 PT3b; do
+    "$BIN" "$T3D" --no-cache --lego=$n 2>/dev/null >"$TMP/slego_$n" || no "Swift recovery owner: ripwire --lego=$n exited non-zero"
+done
+wantImpl PT3 "Inner@Iface.swift:2 " "extension Outer.Inner lists the unindented Inner the parse kept in Outer, despite Outer's bodyless member"
+wantImpl PT3b "Inner@Top.swift:1 " "a bare extension Inner lists the top-level Inner, not Outer's unindented Inner of the clause's own file"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
