@@ -1648,6 +1648,21 @@ void recordCrawlDrop( std::vector<SkippedFile>& rows, std::uint64_t& exactCount,
     rows.push_back( { path, ec ? 0ull : std::uint64_t( sz ), std::string( ext ) } );
 }
 
+// Audit 1227 fix round 2: an unsupported-ext file the zero-caller scan reads (lintrules.h unindexedCodeCandidateExt) also rows in
+// CrawlSkips::unindexedCode, under its own ceiling, whatever the 500-row unsupported class kept (rev-h1b fxtox: a root tox.ini walked
+// after 600 .txt files set unindexed_candidates_capped on every answer in the tree). The count is the extension histogram's.
+template< typename PathFn >
+void recordUnindexedCode( std::vector<SkippedFile>& rows, PathFn&& fullPath, std::string_view ext, const fs::directory_entry& entry )
+{
+    if( rows.size() >= kMaxUnindexedCodeRows || !unindexedCodeCandidateExt( ext ) )
+    {
+        return;
+    }
+    std::error_code      ec;
+    const std::uintmax_t sz = entry.file_size( ec );
+    rows.push_back( { fullPath(), ec ? 0ull : std::uint64_t( sz ), std::string( ext ) } );
+}
+
 // θ11 (CrawlSkips::extensionless): an extensionless text candidate. The rows keep the kMaxSkipRowsPerClass shallowest paths (depth,
 // then path) whatever order the walk meets them in: a max-heap on that order, its top replaced by a shallower path once full.
 inline bool extensionlessRowBefore( const SkippedFile& a, const SkippedFile& b ) noexcept
@@ -1735,6 +1750,7 @@ bool recordPreSizeDrop( CrawlSkips& skips, HashMap<std::string, std::uint64_t>& 
         {
             ++extTally[ ext ];
             recordCrawlDrop( skips.unsupported, skips.unsupportedFiles, fullPath(), ext, entry );
+            recordUnindexedCode( skips.unindexedCode, fullPath, ext, entry );
         }
         else if( ext.empty() && !excluded && !ignored() )
         {
@@ -2381,6 +2397,7 @@ void finalizeCrawlSkips( CrawlSkips& skips, const HashMap<std::string, std::uint
     const auto byPath = []( const SkippedFile& a, const SkippedFile& b ) noexcept { return a.path < b.path; };
     std::sort( skips.excluded.begin(), skips.excluded.end(), byPath );
     std::sort( skips.unsupported.begin(), skips.unsupported.end(), byPath );
+    std::sort( skips.unindexedCode.begin(), skips.unindexedCode.end(), byPath );   // audit 1227 fix round 2, same contract
     std::sort( skips.ignored.begin(), skips.ignored.end(), byPath );               // §N6-C, same contract
     std::sort( skips.ignoredDirRows.begin(), skips.ignoredDirRows.end(), byPath ); // §N6-C, same contract
     std::sort( skips.prunedDirRows.begin(), skips.prunedDirRows.end(), byPath );   // #478 gap 3, same contract

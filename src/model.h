@@ -2507,6 +2507,11 @@ struct CrawlSkips
     // a walk-order-free pick that keeps a root's Makefile ahead of a deep testdata tree — sorted by path; not --exclude'd, not ignored.
     std::vector<SkippedFile>  extensionless;        // capped rows, path-sorted
     std::uint64_t             extensionlessFiles = 0;   // EXACT count (rows may be fewer)
+    // Audit 1227 fix round 2 (rev-h1b fxtox): the unsupported-ext files the callers grade's zero-caller scan reads (lintrules.h
+    // unindexedCodeCandidateExt: a programming language this build does not index, an entry-point config), rowed apart from the
+    // 500-row `unsupported` class above so 600 .txt files walked first cannot hide them; their exact count is unindexedExts'. Capped at
+    // kMaxUnindexedCodeRows (ingest.h), path-sorted; read by answergrade.h only, so every other reader of `unsupported` is unchanged.
+    std::vector<SkippedFile>  unindexedCode;
     // The DISCLOSE sink for a file the crawl refused because its link left the root: the exact count escaped_root= prints.
     enum class DisclosureWhy : std::uint8_t
     {

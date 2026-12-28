@@ -106,7 +106,8 @@ namespace rw::warmsnap
 {
 
 inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x01"
-inline constexpr std::uint32_t kVersion = 24;                       // bump on ANY layout change in the header or the sections
+inline constexpr std::uint32_t kVersion = 25;                       // bump on ANY layout change in the header or the sections
+                                                                    // 25: audit 1227 fix round 2 — CrawlSkips gains the unindexedCode rows (the zero-caller scan's own class)
                                                                     // 24: NOISE-TIERS — the files section's FileHealth rows gain copyrightHolder.
                                                                     // 23: train 072b — ONE bump above every lane number (the lanes held 19-22), for:
                                                                     //     PY-SELFHOOK-VETO: GRAPH stores Graph::renamedImportBases (the self hook's renamed-import base edges).
@@ -529,7 +530,7 @@ inline void writeCrawlSkips( Out& o, const CrawlSkips& s )
 {
     writeSkipRows( o, s.excluded );  writeSkipRows( o, s.unsupported );  writeSkipRows( o, s.prunedDirRows );  writeSkipRows( o, s.prunedPackageRows );
     writeSkipRows( o, s.ignored );   writeSkipRows( o, s.ignoredDirRows ); writeSkipRows( o, s.nestRefused );  writeSkipRows( o, s.extractPartial );
-    writeSkipRows( o, s.escaped );   writeSkipRows( o, s.untrackedBuild );  writeSkipRows( o, s.extensionless );
+    writeSkipRows( o, s.escaped );   writeSkipRows( o, s.untrackedBuild );  writeSkipRows( o, s.extensionless );  writeSkipRows( o, s.unindexedCode );
     for( const std::uint64_t n : { s.excludedFiles, s.unsupportedFiles, s.excludedDirs, s.prunedDirs, s.prunedPackages, s.ignoredFiles, s.ignoredDirs,
                                    s.nestRefusedFiles, s.extractPartialFiles, s.escapedFiles, s.untrackedBuildFiles, s.extensionlessFiles } )
     {
@@ -542,7 +543,7 @@ inline void readCrawlSkips( In& in, CrawlSkips& s )
 {
     readSkipRows( in, s.excluded );  readSkipRows( in, s.unsupported );  readSkipRows( in, s.prunedDirRows );  readSkipRows( in, s.prunedPackageRows );
     readSkipRows( in, s.ignored );   readSkipRows( in, s.ignoredDirRows ); readSkipRows( in, s.nestRefused );  readSkipRows( in, s.extractPartial );
-    readSkipRows( in, s.escaped );   readSkipRows( in, s.untrackedBuild );  readSkipRows( in, s.extensionless );
+    readSkipRows( in, s.escaped );   readSkipRows( in, s.untrackedBuild );  readSkipRows( in, s.extensionless );  readSkipRows( in, s.unindexedCode );
     for( std::uint64_t* n : { &s.excludedFiles, &s.unsupportedFiles, &s.excludedDirs, &s.prunedDirs, &s.prunedPackages, &s.ignoredFiles, &s.ignoredDirs,
                               &s.nestRefusedFiles, &s.extractPartialFiles, &s.escapedFiles, &s.untrackedBuildFiles, &s.extensionlessFiles } )
     {

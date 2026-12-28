@@ -142,6 +142,9 @@ constexpr std::uint32_t kMaxKotlinStringNestDepth = 128u;
 // class is unbounded by construction — an asset-heavy monorepo has hundreds of thousands of members —
 // and holding a std::string per member to print 500 of them is a memory hazard, not a feature.
 constexpr std::size_t kMaxSkipRowsPerClass = 500;
+// CrawlSkips::unindexedCode's own ceiling: code files of a language this build does not index are few next to text and assets (the
+// trees rev-h1b swept held 0-35), and the zero-caller scan that reads them says unread past this many, as past its byte budget
+constexpr std::size_t kMaxUnindexedCodeRows = 5000;
 
 // The leading window sampled for the whitespace-frequency (minified) heuristic, and the threshold it is
 // compared against. 0.07 is semgrep's published minified-file threshold (their `is_minified` check reads

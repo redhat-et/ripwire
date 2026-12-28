@@ -66,8 +66,13 @@
 #         mention is in a lock file, a jest snapshot, a .env, a minified .html, an oversize .json or a tree-sitter .scm query, or inside
 #         a hyphenated word of a Lisp file (`fetch-http-handler` for handler), answers --callers why="zero" exactly; the same name called
 #         from a .hs file (a programming-language extension no grammar reads) or an oversize .c still floors unindexed:1 (premise: 8 judged)
-#   (A14) rev-h1 fxcap (red on the 656323d33 binary): past the crawl's 500-row cap the scan cannot see a .hs caller, so a zero is an
-#         UNREAD remainder: --callers why= holds zero and unread, --safe-delete risk=possible-callers (never none-found)
+#   (A14) rev-h1 fxcap + rev-h1b fxtox (fix round 2: A14a/A14b red on the 174d47b4c binary): the files the zero scan reads row in their
+#         own crawl class (CrawlSkips::unindexedCode), so the 500-row unsupported cap neither hides them nor caps every answer.
+#         A14a: 600 .hs files and the sole .hs caller of r_cap0: --callers why= holds zero and unindexed:1 (the caller is read).
+#         A14b: 1200 .txt files and ten .ini files that name nothing (premise: --skipped says the unsupported rows were capped):
+#         --callers=dead_fn why="zero" exactly, --safe-delete risk=none-found, --impact carries no unindexed_candidates_capped=.
+#         A14c (positive twin, green before and after): 5001 .hs files, more than kMaxUnindexedCodeRows: the scan honestly cannot
+#         read them all: --callers why= holds zero and unread, --safe-delete risk=possible-callers, --impact unindexed_candidates_capped="1"
 #   (A15) rev-h1 fxr (red on the 656323d33 binary): a name with two definitions (two .c files) and a C++ overload pair, called only from a
 #         .hs file, are graded too: --callers set="floor" why= holds zero and unindexed:1; the same shapes named nowhere stay ungraded
 #   (A16) G (red on the 656323d33 binary): a zero floored on unindexed sites continues at next="--grep=NAME" (CLI --callers, the MCP twin,
@@ -915,16 +920,39 @@ def rootattrs(argv, repo, tag):
     m = re.search(r"<%s\b[^>]*>" % tag, re.sub(r"<!--.*?-->", "", out, flags=re.S))
     return dict(re.findall(r' ([a-z_]+)="([^"]*)"', m.group(0))) if m else {}, out
 
-# (A14) the crawl's row cap hides the only caller: an unread remainder, never a confident zero
+# (A14) the crawl's 500-row unsupported cap: the zero scan's own candidate class is not subject to it
 capfiles = {"many/f%03d.hs" % i: "main = print %d\n" % i for i in range(600)}
 capfiles.update({"src/core.c": "int r_cap0(int v) { return v + 1; }\n", "src/zz_last.hs": "main = print (r_cap0 3)\n"})
 z = fixture("cap14", capfiles)
 c, st, w = zcallers("r_cap0")
+(ok if c == "0" and w and re.search(r"(^|,)unindexed:1(,|$)", w) and re.search(r"(^|,)zero(,|$)", w) and "unread" not in w else no)(
+    "(A14a) --callers=r_cap0, sole .hs caller among 600 .hs files: count=%s why=%s (want zero,unindexed:1: the caller is read)" % (c, w))
+toxfiles = {"notes/n%04d.txt" % i: "note %d\n" % i for i in range(1200)}
+toxfiles.update({("zz/t%02d.ini" % i if i else "tox.ini"): "[tox]\nenvlist = py3%d\n" % i for i in range(10)})
+toxfiles.update({"src/core.c": "int dead_fn(int v) { return v + 1; }\n"})
+z = fixture("tox14", toxfiles)
+sk, _ = rootattrs(["--skipped"], z, "skipped")
+(ok if sk.get("rows_capped") == "1" and sk.get("unsupported_ext") == "1210" else no)(
+    "(A14b) premise: --skipped rows_capped=%s unsupported_ext=%s (want 1 / 1210: the 500-row cap is hit)" % (sk.get("rows_capped"), sk.get("unsupported_ext")))
+c, st, w = zcallers("dead_fn")
+(ok if c == "0" and w == "zero" else no)("(A14b) --callers=dead_fn, 1200 .txt + 10 .ini naming nothing: count=%s why=%s (want why=zero exactly)" % (c, w))
+ra, _ = rootattrs(["--safe-delete=dead_fn"], z, "safe-delete")
+(ok if ra.get("risk") == "none-found" and "callers_why" not in ra else no)(
+    "(A14b) --safe-delete=dead_fn: risk=%s callers_why=%s (want none-found, no callers_why)" % (ra.get("risk"), ra.get("callers_why")))
+ra, _ = rootattrs(["--impact=dead_fn"], z, "impact")
+(ok if ra and "unindexed_candidates_capped" not in ra else no)("(A14b) --impact=dead_fn: unindexed_candidates_capped=%s (want absent)" % ra.get("unindexed_candidates_capped"))
+honest = {"many/f%04d.hs" % i: "main = print %d\n" % i for i in range(5001)}
+honest.update({"src/core.c": "int r_cap1(int v) { return v + 1; }\n"})
+z = fixture("cap14c", honest)
+c, st, w = zcallers("r_cap1")
 (ok if c == "0" and w and re.search(r"(^|,)unread(,|$)", w) and re.search(r"(^|,)zero(,|$)", w) else no)(
-    "(A14) --callers=r_cap0, sole caller past the 500-row cap: count=%s why=%s (want zero + unread)" % (c, w))
-ra, _ = rootattrs(["--safe-delete=r_cap0"], z, "safe-delete")
+    "(A14c) --callers=r_cap1, 5001 .hs files (over the code-row ceiling): count=%s why=%s (want zero + unread)" % (c, w))
+ra, _ = rootattrs(["--safe-delete=r_cap1"], z, "safe-delete")
 (ok if ra.get("risk") == "possible-callers" and "unread" in ra.get("callers_why", "") else no)(
-    "(A14) --safe-delete=r_cap0: risk=%s callers_why=%s (want possible-callers, unread)" % (ra.get("risk"), ra.get("callers_why")))
+    "(A14c) --safe-delete=r_cap1: risk=%s callers_why=%s (want possible-callers, unread)" % (ra.get("risk"), ra.get("callers_why")))
+ra, _ = rootattrs(["--impact=r_cap1"], z, "impact")
+(ok if ra.get("unindexed_candidates_capped") == "1" and "stop" not in ra else no)(
+    "(A14c) --impact=r_cap1: unindexed_candidates_capped=%s stop=%s (want 1, none)" % (ra.get("unindexed_candidates_capped"), ra.get("stop")))
 
 # (A15) multi-definition names and overloads are graded through the same scan
 z = fixture("multi15", {

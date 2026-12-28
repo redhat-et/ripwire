@@ -1393,8 +1393,8 @@ inline void resolverResidues( Grade& gr, const IngestResult& ing, const Graph& g
 //          y_pyx / y_hbs / y_sql: a WRONG-STOP).
 //   Code:  R2 (audit 1227 fix round 1), the set every ZERO-caller reading added by audit 1227 uses (a zero's floor, --impact's
 //          unindexed_sites=, callers_why=): only files that can hold CODE: an unsupported-ext file of a programming language
-//          (lintrules.h kUnindexedCodeExts) or an entry-point config (setup.cfg, .ini: kUnindexedEntryPointExts), or a file of an
-//          indexed code language the crawl dropped over its size ceiling.
+//          (lintrules.h kUnindexedCodeExts) or an entry-point config (setup.cfg, .ini: kUnindexedEntryPointExts), from the crawl's own
+//          uncapped class (CrawlSkips::unindexedCode), or a file of an indexed code language the crawl dropped over its size ceiling.
 //          Lock files, snapshots, .env, minified HTML, templates, oversize JSON and every other text file are never read (0 of 40
 //          hand-graded hits there were a caller).
 // readWhole is false when the scan stopped short (degraded, a capped candidate list, a file it could not read, the byte budget below):
@@ -1414,13 +1414,13 @@ struct UnindexedSites
 inline constexpr std::uint64_t kUnindexedScanByteBudget = 67108864;   // 64 MiB
 namespace detail
 {
-// R2's candidates: the crawl's unsupported-ext rows of a programming language (or an entry-point config, lintrules.h
-// kUnindexedEntryPointExts), with their EXACT count from the extension
-// histogram (the rows are capped at 500 a class; a count above the rows is a code file the scan cannot see: a floor)
+// R2's candidates: the crawl's own rows of programming-language / entry-point-config files (CrawlSkips::unindexedCode, kept apart
+// from the 500-row unsupported class so a .txt-heavy tree cannot push them out: fix round 2, rev-h1b fxtox), with their EXACT count
+// from the extension histogram (a count above the rows is a code file the scan cannot see: a floor)
 inline CrawlSkips unindexedCodeCandidates( const CrawlSkips& skips )
 {
     CrawlSkips out;
-    std::ranges::copy_if( skips.unsupported, std::back_inserter( out.unsupported ), []( const SkippedFile& r ) { return unindexedCodeCandidateExt( r.ext ); } );
+    out.unsupported = skips.unindexedCode;
     for( const UnindexedExt& e : skips.unindexedExts )
     {
         out.unsupportedFiles += unindexedCodeCandidateExt( e.ext ) ? e.files : 0;

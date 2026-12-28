@@ -29,8 +29,12 @@
 #         byte (the plain page, no new wording), in both postures; the control (the same chain, no unindexed text) keeps its stop=.
 #   (E8)  rev-h1 mutant M5 (survived round 0): the VALUE-CUT page is vetoed too: of= used as a value (C reg( val_tgt )) and named in a .hs
 #         file -> cut_at_value_ref= and unindexed_sites=1 ride, no stop=; the control without the .hs keeps the cut stop=
-#   (E9)  rev-h1 fxcap (red on the 656323d33 binary): with the only unindexed caller past the crawl's 500-row cap the scan is a floor:
-#         --impact carries unindexed_candidates_capped="1" and no stop= (the same tree without the cap keeps no such attribute)
+#   (E9)  rev-h1 fxcap (red on the 656323d33 binary): with more code files than the scan's candidate class rows (5001 .hs, past
+#         kMaxUnindexedCodeRows) the scan is a floor: --impact carries unindexed_candidates_capped="1" and no stop= (the same tree
+#         without the cap keeps no such attribute)
+#   (E9b) rev-h1b fxtox (fix round 2, red on the 174d47b4c binary): 1200 .txt files and ten .ini files naming nothing fill the crawl's
+#         500-row unsupported cap; the scan's own class still reads every .ini, so a fully-reached chain keeps its stop= and carries no
+#         unindexed_candidates_capped= (premise: the control without the .txt files prints the same stop=)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -308,15 +312,23 @@ _, a, _ = run(e8, ["--impact=val_tgt"]); ro = root_open(a)
     "(E8) a .hs caller beside the value cut: cut_at_value_ref=%s unindexed_sites=%s stop=%s (want val_tgt / 1 / none)" % (attr(ro, "cut_at_value_ref"), attr(ro, "unindexed_sites"), attr(ro, "stop") is not None))
 
 # (E9) a capped scan vetoes the coverage page
-e9f = {"many/f%03d.hs" % i: "main = print %d\n" % i for i in range(600)}
+e9f = {"many/f%04d.hs" % i: "main = print %d\n" % i for i in range(5001)}
 e9f.update({"src/core.c": "int r_cap(int v) { return v + 1; }\n", "src/user.c": "int r_cap(int v);\nint u9(int v) { return r_cap(v); }\n",
             "src/zz_last.hs": "main = print (r_cap 3)\n"})
 e9 = fixture("cap9", e9f)
 _, a, _ = run(e9, ["--impact=r_cap"]); ro = root_open(a)
 (ok if attr(ro, "unindexed_candidates_capped") == "1" and attr(ro, "stop") is None and attr(ro, "reaches") not in (None, "0") else no)(
-    "(E9) caller past the 500-row cap: reaches=%s unindexed_candidates_capped=%s stop=%s (want capped=1, no stop)" % (attr(ro, "reaches"), attr(ro, "unindexed_candidates_capped"), attr(ro, "stop") is not None))
+    "(E9) 5001 .hs files, past the code-row ceiling: reaches=%s unindexed_candidates_capped=%s stop=%s (want capped=1, no stop)" % (attr(ro, "reaches"), attr(ro, "unindexed_candidates_capped"), attr(ro, "stop") is not None))
 _, a, _ = run(e7, ["--impact=ctl7"])
 (ok if "unindexed_candidates_capped" not in a else no)("(E9) control: a tree under the cap carries no unindexed_candidates_capped=")
+e9bc = {"src/core.c": "int r_tox(int v) { return v + 1; }\n", "src/user.c": "int r_tox(int v);\nint u9b(int v) { return r_tox(v); }\n"}
+e9bc.update({("zz/t%02d.ini" % i if i else "tox.ini"): "[tox]\nenvlist = py3%d\n" % i for i in range(10)})
+e9bt = dict(e9bc); e9bt.update({"notes/n%04d.txt" % i: "note %d\n" % i for i in range(1200)})
+_, a, _ = run(fixture("tox9ctl", e9bc), ["--impact=r_tox"]); roc = root_open(a)
+(ok if attr(roc, "stop") is not None else no)("(E9b) premise: the control (no .txt) prints stop=%s" % (attr(roc, "stop") is not None))
+_, a, _ = run(fixture("tox9", e9bt), ["--impact=r_tox"]); ro = root_open(a)
+(ok if attr(ro, "unindexed_candidates_capped") is None and attr(ro, "stop") == attr(roc, "stop") and attr(ro, "stop") is not None else no)(
+    "(E9b) 1200 .txt + 10 .ini naming nothing: unindexed_candidates_capped=%s stop=%s (want absent, the control's stop)" % (attr(ro, "unindexed_candidates_capped"), attr(ro, "stop") is not None))
 
 # premise counts
 print("  premise: compared=%(compared)d ON!=OFF=%(differ)d stop pages=%(stop)d vetoed=%(vetoed)d" % seen)

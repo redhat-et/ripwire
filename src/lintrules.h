@@ -216,7 +216,7 @@ inline bool isUnindexedEntryPointExt( std::string_view ext ) noexcept
 {
     return isOneOf( ext, kUnindexedEntryPointExts );
 }
-// The zero-caller scan's candidates (answergrade.h UnindexedScope::Code)
+// The zero-caller scan's candidates (answergrade.h UnindexedScope::Code), which the crawl rows in CrawlSkips::unindexedCode under its own ceiling
 inline bool unindexedCodeCandidateExt( std::string_view ext ) noexcept
 {
     return isUnindexedCodeExt( ext ) || isUnindexedEntryPointExt( ext );
