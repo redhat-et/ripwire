@@ -1187,13 +1187,33 @@ htArm(){ # label, root, prompt, verdict glob that must MATCH (e.g. '*status="abs
     case "$_o" in $4) ok "$1: $5";; *) no "$1: $5 — got: $( printf '%s' "$_o" | grep -oE '<task-route [^>]*>|<run>[^<]*' | tr '\n' ' ' )";; esac
     _ht_seen=$(( _ht_seen + 1 ))
 }
-htNot(){ # label, root, prompt, glob that must NOT match, what it means
-    local _o; _o="$( "$BIN" "$2" --no-cache --help-task="$3" 2>/dev/null )"
+# CodeRabbit #1158: a `|` that comes out of a parameter expansion is a literal byte in a case pattern, never an alternation, so
+# `case "$_o" in $4)` with $4 = '*--expand=*|*--defs=*' matched nothing and a forbidden verb passed. The first glob of the
+# '|'-separated list that matches text $1, or "" — each glob on its own.
+htFirstGlob(){ # text, 'glob|glob|…'
+    local _rest="$2" _g
+    while :; do
+        _g="${_rest%%|*}"
+        # shellcheck disable=SC2254
+        case "$1" in $_g) printf '%s' "$_g"; return;; esac
+        [ "$_g" = "$_rest" ] && return
+        _rest="${_rest#*|}"
+    done
+}
+htNot(){ # label, root, prompt, globs that must NOT match ('|' separates several; each is checked on its own), what it means
+    local _o _hit; _o="$( "$BIN" "$2" --no-cache --help-task="$3" 2>/dev/null )"
     [ -n "$_o" ] || { no "$1: no output for '$3'"; return; }
-    # shellcheck disable=SC2254
-    case "$_o" in $4) no "$1: $5 — got: $( printf '%s' "$_o" | grep -oE '<run>[^<]*' )";; *) ok "$1: $5";; esac
+    _hit="$( htFirstGlob "$_o" "$4" )"
+    if [ -n "$_hit" ]; then no "$1: $5 — matched $_hit — got: $( printf '%s' "$_o" | grep -oE '<run>[^<]*' )"; else ok "$1: $5"; fi
     _ht_seen=$(( _ht_seen + 1 ))
 }
+# the helper's own control: a forbidden verb in the SECOND or THIRD place of the list is found; none of them is not
+_hc=0
+[ "$( htFirstGlob 'ripwire r --defs=x' '*--expand=*|*--defs=*|*--callees=*' )" = '*--defs=*' ] && _hc=$(( _hc + 1 ))
+[ "$( htFirstGlob 'ripwire r --callees=x' '*--expand=*|*--defs=*|*--callees=*' )" = '*--callees=*' ] && _hc=$(( _hc + 1 ))
+[ -z "$( htFirstGlob 'ripwire r --callers=x' '*--expand=*|*--defs=*|*--callees=*' )" ] && _hc=$(( _hc + 1 ))
+[ "$_hc" -eq 3 ] && ok "HT-NOT helper: each '|'-separated forbidden glob is checked on its own (3/3 controls)" \
+    || no "HT-NOT helper: only $_hc/3 controls held — a forbidden verb joined by '|' can pass"
 _ht_seen=0
 # (a) HT-SHAPE: body / defs / callees only in a request position next to the symbol (its grammatical object)
 htNot HT-SHAPE "$ADV" 'We have a body of evidence that parseCorpus is slow; summarize it for the PR.' '*--expand=*' "'a body of evidence that X' is no body request"
