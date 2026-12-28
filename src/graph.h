@@ -10876,8 +10876,10 @@ inline bool declaredInside( const Symbol& inner, const Symbol& outer ) noexcept
 // Is the type `c` declared at the dotted owner path `owners` ("" = top level)? Its Symbol::scope (the immediate owner,
 // ingest_names.h swiftTypeOwnerOf) must be the last owner, and that owner must sit at the rest of the path, recursively. The owner
 // is the innermost type of that name whose body holds c in c's file; with none, c was declared in an extension of it (`extension
-// A.B { struct C {} }`), so any in-tree type of that name at the rest of the path will do, and an owner the tree does not declare
-// (`extension Array { struct H {} }`) leaves the rest unchecked.
+// A.B { struct C {} }`), whose written path the scope does not keep (its last segment only), so EVERY in-tree type of that name
+// must sit at the rest of the path: with `A.B` and `X.B` both in the tree, a C an extension of some B declares answers for neither
+// `A.B.C` nor `X.B.C` (#1164 review), and the clause lists nobody, with its floor. An owner the tree does not declare (`extension
+// Array { struct H {} }`) leaves the rest unchecked.
 template <typename IdsNamed, typename IsType>
 inline bool declaredAt( const IngestResult& ing, NodeId c, std::string_view owners, const IdsNamed& idsNamed, const IsType& isType )
 {
@@ -10901,7 +10903,7 @@ inline bool declaredAt( const IngestResult& ing, NodeId c, std::string_view owne
     {
         return declaredAt( ing, body, owner.rest, idsNamed, isType );
     }
-    return !named || std::ranges::any_of( idsNamed( owner.segment ), [ & ]( NodeId o ) { return isType( o ) && declaredAt( ing, o, owner.rest, idsNamed, isType ); } );
+    return !named || std::ranges::all_of( idsNamed( owner.segment ), [ & ]( NodeId o ) { return !isType( o ) || declaredAt( ing, o, owner.rest, idsNamed, isType ); } );
 }
 
 inline bool writtenHeadNamesModule( std::span<const std::string_view> head, std::string_view rel, WrittenModuleRule rule );   // defined below

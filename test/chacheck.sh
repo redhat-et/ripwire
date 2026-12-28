@@ -445,5 +445,18 @@ wantImpl PBolt "" "extension Kit.Bolt lists no Bolt under lower/kit/ (a module d
 wantFloor PBolt "the Kit.Bolt conformance is disclosed"
 wantImpl PDeepExt "Sub@HostDeep.swift:2 " "extension Host.Part.Sub lists the Sub that extension Host.Part declares, not the top-level Sub"
 
+# A type an extension declares keeps that extension's LAST segment as its scope (#1164 review, CodeRabbit T1): with `C` declared in
+# `extension A.B` (One.swift) and in `extension X.B` (Two.swift), both read as B's, so `extension X.B.C: PT1` in One.swift cannot
+# tell them apart: nobody and the floor, never A.B's C by the same-file rule. Red on 931c15213 (listed C@One.swift:2, no floor).
+T1164="$TMP/s1164t1"; mkdir -p "$T1164"
+printf 'struct A {\n    struct B {}\n}\nstruct X {\n    struct B {}\n}\n' >"$T1164/Types.swift"
+printf 'extension A.B {\n    struct C {}\n}\nprotocol PT1 {}\nextension X.B.C: PT1 {}\n' >"$T1164/One.swift"
+printf 'extension X.B {\n    struct C {}\n}\n' >"$T1164/Two.swift"
+"$BIN" "$T1164" --no-cache --lego=PT1 2>/dev/null >"$TMP/slego_PT1" || no "Swift extension owner: ripwire --lego=PT1 exited non-zero"
+"$BIN" "$T1164" --no-cache --uses=PT1 2>/dev/null >"$TMP/suses_PT1" || no "Swift extension owner: ripwire --uses=PT1 exited non-zero"
+wantImpl PT1 "" "extension X.B.C lists neither C: an extension-declared C is known as B's alone (A.B's in One.swift, X.B's in Two.swift)"
+wantSites PT1 One.swift "5 " "extension X.B.C keeps its extends site (:5)"
+wantFloor PT1 "the X.B.C conformance is disclosed"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail
