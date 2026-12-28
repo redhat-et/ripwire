@@ -1325,14 +1325,31 @@ inline bool insideFunctionBody( TSNode n ) noexcept
 // argument (externalnames.h cppStdElementArgIndex: `std::map<std::string, EvalString, Less>`, `std::vector<ns::Item>`); "" for
 // every other type, a global `::std::…` included (writtenTypeNamespace reads two segments). graph.h stdElementType
 // reads the argument out of it (parser version 165).
-inline std::string_view stdElementContainerText( TSNode typeNode, std::string_view src ) noexcept
+// The template_type node of a type written `std::NAME< … >` — two segments, so a global `::std::…` is not read
+// (writtenTypeNamespace) — else a null node.
+inline TSNode stdTemplateTypeOf( TSNode typeNode, std::string_view src ) noexcept
 {
     const TSNode tmpl = ( !ts_node_is_null( typeNode ) && writtenTypeNamespace( typeNode, src ) == "std" ) ? fieldChild( typeNode, NodeField::Name ) : TSNode{};
-    if( ts_node_is_null( tmpl ) || !kindIs( ts_node_type( tmpl ), "template_type" ) )
+    return !ts_node_is_null( tmpl ) && kindIs( ts_node_type( tmpl ), "template_type" ) ? tmpl : TSNode{};
+}
+
+inline std::string_view stdElementContainerText( TSNode typeNode, std::string_view src ) noexcept
+{
+    const TSNode tmpl = stdTemplateTypeOf( typeNode, src );
+    if( ts_node_is_null( tmpl ) )
     {
         return {};
     }
     return externalnames::cppStdElementArgIndex( nodeFieldText( tmpl, NodeField::Name, src ) ) < 0 ? std::string_view{} : nodeTextOf( typeNode, src );
+}
+
+// The template's name of a type written `std::NAME< … >` (stdTemplateTypeOf), NAME a row of externalnames.h kCppStdReceiverTypes;
+// "" for every other type.
+inline std::string_view stdReceiverTemplateName( TSNode typeNode, std::string_view src ) noexcept
+{
+    const TSNode           tmpl = stdTemplateTypeOf( typeNode, src );
+    const std::string_view name = ts_node_is_null( tmpl ) ? std::string_view{} : nodeFieldText( tmpl, NodeField::Name, src );
+    return externalnames::inSortedTable( externalnames::kCppStdReceiverTypes, name ) ? name : std::string_view{};
 }
 
 // The std smart pointers whose `->` reaches their FIRST template argument. No other template is read through: an in-repo
@@ -1549,6 +1566,71 @@ inline std::vector<std::string> enclosingTemplateParameterNames( TSNode classNod
     return names;
 }
 
+// Lane ATOMIC-EDGE (#1117): a member written `std::NAME< … >` (stdReceiverTemplateName), neither a smart pointer nor an element
+// container — `std::atomic<uint64_t> calls { 0 };`, `std::atomic<uint64_t> events[ 4 ];`, `std::optional<int> cached_;` — records
+// its OWN std type, so graph.h StdWrittenReceiverRule can prove `calls.store( … )` / `events[ i ].store( … )` the standard
+// library's member, never an in-tree namesake's. The "elem" record's shape: an EMPTY fieldName (Rule 2b's field tables never
+// read it), qualifier `std` (no HAS-A edge), recvVar = the field, name = the template; composeRel kStdFieldRel, or
+// kStdArrayFieldRel for a one-dimensional array of them. A pointer, a reference, a nested array and a second declarator record nothing.
+inline void captureStdTemplateField( TSNode fdecl, std::string_view stdName, std::uint32_t fileId, std::string_view src, std::vector<RawRef>& refs )
+{
+    const TSNode      decl    = fieldChild( fdecl, NodeField::Declarator );
+    const char* const kind    = ts_node_is_null( decl ) ? "" : ts_node_type( decl );
+    const bool        isArray = kindIs( kind, "array_declarator" );
+    const TSNode      field   = isArray ? fieldChild( decl, NodeField::Declarator ) : decl;
+    if( ts_node_is_null( field ) || !kindIs( ts_node_type( field ), "field_identifier" ) )
+    {
+        return;
+    }
+    RawRef r;
+    r.fileId    = fileId;
+    r.startByte = ts_node_start_byte( fdecl );
+    r.lang      = Lang::Cpp;   // captureFields reads C++ alone
+    r.isCompose = true;
+    r.setComposeRel( isArray ? kStdArrayFieldRel : kStdFieldRel );
+    r.name      = std::string( stdName );
+    r.qualifier = "std";
+    r.recvVar   = std::string( nodeTextOf( field, src ) );
+    refs.push_back( std::move( r ) );
+}
+
+inline bool isPreprocBlock( const char* kind ) noexcept
+{
+    return kindIs( kind, "preproc_if" ) || kindIs( kind, "preproc_ifdef" ) || kindIs( kind, "preproc_else" ) || kindIs( kind, "preproc_elif" )
+        || kindIs( kind, "preproc_elifdef" );
+}
+
+// The std-template members (captureStdTemplateField) a class body declares inside a conditional block — `#if PROFILE_PMC` around
+// src/infra/profileScope.h's `std::atomic<uint64_t> events[ … ];`. captureFields reads the body's own children, so every other
+// capture still skips such a member as before; this one record is read under the blocks, nested up to 8 deep. A member declared
+// in two branches as two types is refused by its reader (graph.h StdWrittenReceiverRule: "mixed").
+inline void captureStdTemplateFieldsUnder( TSNode block, std::uint32_t fileId, std::string_view src, std::vector<RawRef>& refs, int depth = 0 )
+{
+    if( depth >= 8 )
+    {
+        return;
+    }
+    const std::uint32_t n = ts_node_named_child_count( block );
+    for( std::uint32_t i = 0; i < n; ++i )
+    {
+        const TSNode      kid  = ts_node_named_child( block, i );
+        const char* const kind = ts_node_type( kid );
+        if( isPreprocBlock( kind ) )
+        {
+            captureStdTemplateFieldsUnder( kid, fileId, src, refs, depth + 1 );
+        }
+        else if( kindIs( kind, "field_declaration" ) )
+        {
+            const TSNode typeNode = fieldChild( kid, NodeField::Type );
+            if( const std::string_view stdName = stdReceiverTemplateName( typeNode, src ); !stdName.empty() && stdSmartPointee( typeNode, src ).name.empty()
+                && stdElementContainerText( typeNode, src ).empty() )
+            {
+                captureStdTemplateField( kid, stdName, fileId, src, refs );
+            }
+        }
+    }
+}
+
 // S5-E HAS-A composition edges: walk a class/struct node's field_declaration_list and emit a
 // compose RawRef for each typed member variable whose type name matches a known class/struct name.
 // Two sub-relations:
@@ -1594,6 +1676,11 @@ void captureFields( TSNode classNode, std::uint32_t fileId, Lang lang, std::stri
         collectChildren( child, cursor.cur, fieldKids );
         for( const TSNode fdecl : fieldKids )
         {
+            if( isPreprocBlock( ts_node_type( fdecl ) ) )
+            {
+                captureStdTemplateFieldsUnder( fdecl, fileId, src, refs );   // `#if PROFILE_PMC … std::atomic<uint64_t> events[ N ]; #endif`
+                continue;
+            }
             if( !kindIs( ts_node_type( fdecl ), "field_declaration" ) )
             {
                 continue;
@@ -1667,6 +1754,11 @@ void captureFields( TSNode classNode, std::uint32_t fileId, Lang lang, std::stri
                     refs.push_back( std::move( r ) );
                 }
                 continue;
+            }
+            else if( const std::string_view stdName = stdReceiverTemplateName( typeNode, src ); !stdName.empty() )
+            {
+                captureStdTemplateField( fdecl, stdName, fileId, src, refs );
+                continue;   // as for the element container above: no other record ever came from such a field
             }
             else
             {

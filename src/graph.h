@@ -11422,6 +11422,10 @@ inline bool rustUseOutsideBareCall( const Reference& r, const RustUseSiteFacts& 
 // the member any other way. The spelling must be `std::NAME` or `std::NAME< … >` and nothing after it, NAME a row of
 // externalnames.h kCppStdReceiverTypes: `std::vector<T>::value_type` and `std::decay_t<T>` name user types. A `->` call is
 // never read here (its pointee is the receiver; StdMemberGate and the receiver rules answer it).
+// Lane ATOMIC-EDGE (#1117, test/stdreceivercheck.sh): a field written as any other std template of that table records its own
+// std type (ingest_relations.h captureStdTemplateField: `std::atomic<uint64_t> calls;`, `std::optional<int> o_;`), and a member
+// ARRAY of one (`std::atomic<uint64_t> events[ 4 ];`) proves its ELEMENT receiver (`events[ i ].store()`, `this->events[ i ]`,
+// `r->events[ i ]`, cppElementHead). Before, `calls.store( … )` in src/infra/profileScope.h bound the unrelated NotedModel::store.
 // buildGraph's own readers come in as callables: fieldTypeIn( class, member ) (Rule 2b's field table), addNamed( out, ref,
 // scope, viaArrow ) (a root's written classes) and ownerIsClass( candidate ).
 template<class FieldTypeIn, class AddNamed, class OwnerIsClass>
@@ -11487,6 +11491,7 @@ private:
     {
         std::string_view head;            // the std type every std declaration of the member spells ("" a smart pointer of an unread template)
         bool             mixed = false;   // a declaration of the member that is not such a type, or two heads
+        bool             array = false;   // `std::atomic<T> events[ 4 ];`: the ELEMENT is the std type (an element receiver reads it)
     };
 
     // `std::NAME` / `std::NAME< … >` with nothing after it, NAME a kCppStdReceiverTypes row: NAME, else ""
@@ -11521,10 +11526,10 @@ private:
     // "Class#member", in ReceiverEvidence's own key buffer (typeKey), read before its next call
     const std::string& keyOf( std::string_view cls, std::string_view member ) const { return recvEv_.typeKey( cls, "#", member ); }
     const std::string& namedKey( NodeId from, std::string_view var ) { return Narrower::appendSymVarKey( key_, from, var ); }
-    void noteStdField( std::string_view cls, std::string_view member, std::string_view head )
+    void noteStdField( std::string_view cls, std::string_view member, std::string_view head, bool array = false )
     {
-        const auto [ it, fresh ] = cppStdFields_.try_emplace( keyOf( cls, member ), CppStdField{ head, false } );
-        it->second.mixed = it->second.mixed || ( !fresh && it->second.head != head );
+        const auto [ it, fresh ] = cppStdFields_.try_emplace( keyOf( cls, member ), CppStdField{ head, false, array } );
+        it->second.mixed = it->second.mixed || ( !fresh && ( it->second.head != head || it->second.array != array ) );
     }
     // every std-written declaration of a member ("Class#field", the bare class name as Rule 2b keys it); then any other
     // declaration of the same key refuses it
@@ -11543,9 +11548,11 @@ private:
                 // `std::unique_ptr<std::string> s_;` (a std pointer of a std pointee) / `std::string name_;`
                 noteStdField( owner, r.fieldName(), r.viaArrow ? std::string_view{} : std::string_view( r.calleeName ) );
             }
-            else if( r.fieldName().empty() && r.composeRel() == "elem" && !r.recvVar.empty() && isCppStdReceiverName( r.calleeName ) )
+            else if( r.fieldName().empty() && !r.recvVar.empty() && isCppStdReceiverName( r.calleeName )
+                     && ( r.composeRel() == "elem" || r.composeRel() == kStdFieldRel || r.composeRel() == kStdArrayFieldRel ) )
             {
-                noteStdField( owner, r.recvVar, r.calleeName );   // `std::map<K, V> items_;`
+                // `std::map<K, V> items_;` / `std::atomic<uint64_t> calls;` / `std::atomic<uint64_t> events[ 4 ];` (lane ATOMIC-EDGE)
+                noteStdField( owner, r.recvVar, r.calleeName, r.composeRel() == kStdArrayFieldRel );
             }
         }
         for( const Reference& r : ing_.references )
@@ -11585,16 +11592,55 @@ private:
         }
     }
 
-    // a member of `cls` (or of the base that declares it, for a smart pointer) as a std-written field: its std type's name
-    std::optional<std::string_view> cppStdFieldHead( const std::string& cls, std::string_view member )
+    // a member of `cls` (or of the base that declares it, for a smart pointer) as a std-written field: its std type's name. `element`:
+    // the receiver is ONE element of the member (`events[ i ]`), proven only for an array of a std type
+    std::optional<std::string_view> cppStdFieldHead( const std::string& cls, std::string_view member, bool element = false )
     {
         if( const FlatRecvType* typed = fieldTypeIn_( cls, member ); typed != nullptr && !typed->type.empty() )
         {
-            return typed->arrowOnly ? std::optional<std::string_view>( std::string_view{} ) : std::nullopt;   // a std smart pointer, else an in-tree type
+            return typed->arrowOnly && !element ? std::optional<std::string_view>( std::string_view{} ) : std::nullopt;   // a std smart pointer, else an in-tree type
         }
         const std::size_t cut = cls.rfind( "::" );
         const auto        it  = cppStdFields_.find( keyOf( cut == std::string::npos ? std::string_view( cls ) : std::string_view( cls ).substr( cut + 2 ), member ) );
-        return it == cppStdFields_.end() || it->second.mixed ? std::nullopt : std::optional<std::string_view>( it->second.head );
+        return it == cppStdFields_.end() || it->second.mixed || it->second.array != element ? std::nullopt : std::optional<std::string_view>( it->second.head );
+    }
+    // does a local or parameter of the caller declare `key` ("<fromSymbol>#var")? Then a bare name is not the class's field
+    bool localDeclares( const std::string& key ) const
+    {
+        if( narrower_.scopedDecls.byName.find( key ) != narrower_.scopedDecls.byName.end() || cppStdVarDecls_.find( key ) != cppStdVarDecls_.end() )
+        {
+            return true;
+        }
+        const auto lit = localNames_.find( key );
+        return lit != localNames_.end() && ( lit->second & kLocalNameDeclared ) != 0;
+    }
+    // Lane ATOMIC-EDGE (#1117): an ELEMENT receiver (model.h kCppElementMark + "field", "this.field" or "root.field": `events[ i ]
+    // .store()`) whose container is a member array of a std type (`std::atomic<uint64_t> events[ 4 ];`). A container a local or
+    // parameter declares, a std container's element and a root with other than one written class prove nothing.
+    std::optional<std::string_view> cppElementHead( const Reference& ref, const std::string& callerScope )
+    {
+        const std::string_view shape = std::string_view( ref.memberPath() ).substr( kCppElementMark.size() );
+        const std::size_t      dot   = shape.find( '.' );
+        if( shape.starts_with( "this." ) )
+        {
+            return cppStdFieldHead( callerScope, shape.substr( 5 ), /*element=*/true );
+        }
+        if( dot == std::string_view::npos )
+        {
+            return localDeclares( namedKey( ref.fromSymbol, shape ) ) ? std::nullopt : cppStdFieldHead( callerScope, shape, /*element=*/true );
+        }
+        rootProbe_.fileId     = ref.fileId;
+        rootProbe_.fromSymbol = ref.fromSymbol;
+        rootProbe_.lang       = ref.lang;
+        rootProbe_.line       = ref.line;
+        rootProbe_.startByte  = ref.startByte;
+        rootProbe_.role       = ref.role;
+        rootProbe_.recv       = RecvKind::NamedVar;
+        rootProbe_.recvVar.assign( shape.substr( 0, dot ) );
+        root_.clear();
+        addNamed_( root_, rootProbe_, callerScope, /*viaArrow=*/true );   // `r->events[ 1 ]`: the root's written classes, a smart pointer's pointee included
+        const bool oneRoot = root_.types.size() == 1 && !root_.opaqueArrow;
+        return oneRoot ? cppStdFieldHead( std::string( root_.types.front() ), shape.substr( dot + 1 ), /*element=*/true ) : std::nullopt;
     }
     // a named local or parameter: its innermost declaration in scope, else every qualified declaration of it in the definition
     std::optional<std::string_view> cppStdLocalHead( const Reference& ref, const std::string& key, bool& declared )
@@ -11636,6 +11682,11 @@ private:
         if( ref.recv == RecvKind::FieldOfThis && !ref.fieldName().empty() )
         {
             return cppStdFieldHead( callerScope, ref.fieldName() );
+        }
+        if( ref.recv == RecvKind::FieldOfVar && ref.recvVar.empty() && !ref.memberCall && ref.memberPath().size() > kCppElementMark.size()
+            && ref.memberPath().starts_with( kCppElementMark ) )
+        {
+            return cppElementHead( ref, callerScope );
         }
         if( ref.recv == RecvKind::FieldOfVar && !ref.recvVar.empty() && !ref.fieldName().empty() && !ref.memberCall )
         {
@@ -11693,6 +11744,7 @@ private:
     HashMap<std::string, CppStdField>                    cppStdFields_;     // "Class#field" (bare class name, as Rule 2b keys it)
     HashMap<std::string, rw::SmallVec<std::uint32_t, 1>> cppStdVarDecls_;   // "<fromSymbol>#var" → VarDecl bytes
     StdMemberGate::Receiver                              root_;             // reused: a FieldOfVar root's written classes
+    Reference                                            rootProbe_;        // reused: an element receiver's container root, as a NamedVar receiver
     std::string                                          key_;              // reused key buffer
     std::vector<NodeId>                                  kept_;             // reused: declineList's answer
     const Reference*                                     ref_ = nullptr;    // the call runsOnlyStd last read

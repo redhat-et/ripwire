@@ -1310,6 +1310,7 @@ for _g in \
     statgatecheck \
     stdmembergatecheck \
     stdqualcheck \
+    stdreceivercheck \
     steerdartcheck \
     steerkotlincheck \
     steerluacheck \

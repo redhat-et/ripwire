@@ -1358,6 +1358,11 @@ struct TangleDetailFacts
 // An unresolved reference (call/usage). Resolved into an edge in the graph stage.
 // The prefix of a C++ call's memberPath that marks an ELEMENT-ACCESS receiver (Reference::memberPath, its C++ reading).
 inline constexpr std::string_view kCppElementMark = "[]";
+// The composeRel of a C++ member field written as a std class template whose `.` members are the template's own (lane
+// ATOMIC-EDGE, #1117; ingest_relations.h captureStdTemplateField): kStdFieldRel for `std::atomic<uint64_t> calls;`,
+// kStdArrayFieldRel for `std::atomic<uint64_t> events[ 4 ];` (its ELEMENT is the template). graph.h StdWrittenReceiverRule reads them.
+inline constexpr std::string_view kStdFieldRel      = "stdfield";
+inline constexpr std::string_view kStdArrayFieldRel = "stdfield[]";
 // TORCH-OP-BRIDGE: a Python call through a PyTorch custom op — `torch.ops.<ns>.<op>( … )`, or `torch.ops.<ns>.<op>.default( … )`
 // — carries this mark + "<ns>.<op>" as its memberPath (recv FieldOfVar, recvVar "", memberCall false; the chain readers gate on
 // memberCall, the element readers on C/C++). resolveworker.h binds it to the BindKind::TorchOp alias "<ns>::<op>"

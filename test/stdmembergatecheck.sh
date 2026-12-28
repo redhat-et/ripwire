@@ -448,7 +448,7 @@ SM='rs/lib.rs:14:Shelf::map'; RM='rs/other.rs:23:Rack::map'; HG='cpp/a.cc:11:Han
 # (N1) the standard library's own member: no in-tree row, no decline
 for sel in local_map param_map param_vec param_string param_slice param_option param_arc_mutex qualified_path \
            Store::field_opt Store::field_vec Store::field_table Deep::two_hop field_of_local payload_some payload_err \
-           Owner::fieldSmartOfHandle Owner::fieldMap Owner::fieldString Owner::fieldThis localSmart paramSmart localOptional paramMap hopField; do
+           Owner::fieldSmart Owner::fieldSmartOfHandle Owner::fieldMap Owner::fieldString Owner::fieldThis localSmart paramSmart localOptional paramMap hopField; do
     nscheck "(N1)" tree "$sel" ""
 done
 # (N2) an in-tree receiver keeps its proven edge
@@ -465,7 +465,9 @@ nscheck "(N3)" tree payload_shadowed "$SM~ rs/lib.rs:40:make_shelf $RM~"
 nscheck "(N3)" tree box_deref "$SM"
 nscheck "(N3)" tree closure_shadow "$SM~ rs/lib.rs:196:Table::text~ rs/lib.rs:20:Shelf::text~ $RM~"
 nscheck "(N3)" tree generic_named_like_std "rs/lib.rs:20:Shelf::text"
-for sel in Owner::fieldSmart untyped Holder::nested Holder::element nestedLocal transformLocal shadowAuto paramShadowed; do
+# Owner::fieldSmart (`std::unique_ptr<int> ptr_; ptr_.get()`) left this list for (N1) with lane ATOMIC-EDGE (#1117): a field written as
+# a std template its smart-pointer reader skips (a builtin pointee) now records its own std type (ingest_relations.h captureStdTemplateField)
+for sel in untyped Holder::nested Holder::element nestedLocal transformLocal shadowAuto paramShadowed; do
     nscheck "(N3)" tree "$sel" "$HG~"
 done
 # shadowTyped's inner `Handle p;` shadows the outer std::unique_ptr p, so `p.get()` IS Handle::get: on main ee8d1a50e (train
