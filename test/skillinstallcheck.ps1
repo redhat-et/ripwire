@@ -39,6 +39,8 @@ Assert-Installed $default $expected
 $mine = New-Item -ItemType Directory -Path (Join-Path $default 'ripwire-mine')
 $sentinel = Join-Path $mine.FullName 'notes'
 [IO.File]::WriteAllText($sentinel, 'mine')
+# Even a stale manifest entry must not confer ownership of a real directory.
+[IO.File]::AppendAllText((Join-Path $default '.ripwire-manifest-v1'), "skill=ripwire-mine`n")
 $again = & pwsh -NoProfile -NonInteractive -File $installer
 if ($LASTEXITCODE -or !($again -match 'kept ripwire-mine')) { throw 'Re-run did not report the user directory' }
 Assert-Installed $default $expected
@@ -46,7 +48,7 @@ Assert-Installed $default $expected
 # Simulate a release without one skill. Keep the original package intact.
 $next = New-Item -ItemType Directory -Path (Join-Path $work 'next release')
 Copy-Item -LiteralPath $installer -Destination $next.FullName
-$remaining = $expected | Select-Object -Skip 1
+$remaining = @($expected | Select-Object -Skip 1)
 foreach ($name in $remaining) { Copy-Item -LiteralPath (Join-Path $source $name) -Destination $next.FullName -Recurse }
 & (Join-Path $next.FullName 'install.ps1')
 Assert-Installed $default $remaining
