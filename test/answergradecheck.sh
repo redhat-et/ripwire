@@ -72,6 +72,12 @@
 #         .hs file, are graded too: --callers set="floor" why= holds zero and unindexed:1; the same shapes named nowhere stay ungraded
 #   (A16) G (red on the 656323d33 binary): a zero floored on unindexed sites continues at next="--grep=NAME" (CLI --callers, the MCP twin,
 #         --safe-delete), and that grep lists the .hs line; a zero with no unindexed site keeps --callers next="--uses=NAME"
+#   (A17) rev-h1b fxy / fxe (fix round 2: A17a and A17b red on the 174d47b4c binary): a caller set WITH indexed callers reads the
+#         scan over the crawl's whole unsupported set, as before audit 1227, so a floor it gave never turns exact + stop: a .pyx caller
+#         (A17a) and a .hbs template caller (A17b) beside one indexed caller answer --callers set="floor" why=unindexed:1 and no stop=.
+#         A ZERO reads code files only, now Cython too: a sole .pyx caller floors zero,unindexed:1 (A17c); a name in a .hbs template only
+#         stays why="zero" exactly (A17d, templates stay out of the zero floor). Negative twin: the same indexed caller and no other
+#         mention is set="exact" with a stop= (premise: each shape judged, FAIL on zero)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -951,6 +957,30 @@ mp = subprocess.run([BIN, "--mcp"], input=req.encode(), env=env16, capture_outpu
 (ok if '--grep=via_hs' in mp else no)("(A16) MCP find_referencing_symbols via_hs: next names --grep=via_hs (%s)" % ('--grep=via_hs' in mp))
 ra, _ = rootattrs(["--callers=in_lock"], n13, "callers")
 (ok if ra.get("next") == "--uses=in_lock" else no)("(A16) control --callers=in_lock (no unindexed site): next=%s (want --uses=in_lock)" % ra.get("next"))
+
+# (A17) the pre-existing path (indexed callers) keeps the whole unsupported set; the zero path reads code, Cython included
+z = fixture("pre17", {
+    "pkg/lib.py": "def y_pyx(v):\n    return v\n\ndef y_hbs(v):\n    return v\n\ndef y_ctl(v):\n    return v\n\ndef z_pyx(v):\n    return v\n\ndef z_hbs(v):\n    return v\n",
+    "pkg/use.py": "from pkg.lib import y_pyx, y_hbs, y_ctl\n\ndef use_all(v):\n    return y_pyx(v) + y_hbs(v) + y_ctl(v)\n",
+    "pkg/fast.pyx": "def go():\n    return y_pyx(1) + z_pyx(2)\n",
+    "web/page.hbs": "<p>{{y_hbs 1}} {{z_hbs 2}}</p>\n"})
+judged17 = {"pre": 0, "zero": 0, "ctl": 0}
+for sym, where, arm in (("y_pyx", "a .pyx file", "A17a"), ("y_hbs", "a .hbs template", "A17b")):
+    ra, _ = rootattrs(["--callers=" + sym], z, "callers")
+    judged17["pre"] += 1 if ra.get("count") == "1" else 0
+    (ok if ra.get("count") == "1" and ra.get("set") == "floor" and re.search(r"(^|,)unindexed:1(,|$)", ra.get("why", "")) and "stop" not in ra else no)(
+        "(%s) --callers=%s, one indexed caller + one in %s: count=%s set=%s why=%s stop=%s (want floor, unindexed:1, no stop)" % (
+            arm, sym, where, ra.get("count"), ra.get("set"), ra.get("why"), ra.get("stop")))
+ra, _ = rootattrs(["--callers=y_ctl"], z, "callers")
+judged17["ctl"] += 1 if ra.get("count") == "1" else 0
+(ok if ra.get("set") == "exact" and "stop" in ra else no)("(A17) twin --callers=y_ctl, the same indexed caller and no other mention: set=%s stop=%s (want exact + stop)" % (
+    ra.get("set"), "stop" in ra))
+c, st, w = zcallers("z_pyx"); judged17["zero"] += 1 if c == "0" else 0
+(ok if c == "0" and st == "floor" and w and re.search(r"(^|,)unindexed:1(,|$)", w) else no)("(A17c) --callers=z_pyx, sole caller in a .pyx file: count=%s set=%s why=%s (want floor, zero,unindexed:1)" % (c, st, w))
+c, st, w = zcallers("z_hbs"); judged17["zero"] += 1 if c == "0" else 0
+(ok if c == "0" and w == "zero" else no)("(A17d) --callers=z_hbs, named only in a .hbs template: count=%s why=%s (want why=zero exactly)" % (c, w))
+print("  (A17) premise: judged pre=%(pre)d zero=%(zero)d ctl=%(ctl)d" % judged17)
+if min(judged17.values()) == 0: no("(A17) premise: a shape was not judged (indexed caller count or zero not as built)")
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):

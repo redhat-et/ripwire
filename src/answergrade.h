@@ -1386,12 +1386,24 @@ inline void resolverResidues( Grade& gr, const IngestResult& ing, const Graph& g
 
 // C6's scan, one place for every surface that reads it (the callers grade here; --impact's unindexed_sites=, --safe-delete's and
 // --edit-check's callers_why=): the lines in the files the graph did not index that hold `leaf` as a whole word, docs excluded.
-// R2 (audit 1227 fix round 1): only files that can hold CODE are read: an unsupported-ext file of a programming language
-// (lintrules.h kUnindexedCodeExts) or an entry-point config (setup.cfg, .ini: kUnindexedEntryPointExts), or a file of an indexed code
-// language the crawl dropped over its size ceiling. Lock files,
-// snapshots, .env, minified HTML, oversize JSON and every other text file are never read (0 of 40 hand-graded hits there were a
-// caller). readWhole is false when the scan stopped short (degraded, the crawl's row cap hid a code-ext file, a file it could not
-// read, the byte budget below): then n is a floor.
+// Two file sets (UnindexedScope), chosen by the path that asks:
+//   Crawl: every unsupported-ext row the crawl kept and every oversize file, whole-word by the identifier byte only, no byte budget.
+//          The callers grade's closure path (a caller set with indexed callers) has read this set since before audit 1227; it keeps
+//          it byte for byte, because narrowing it turns a floor base printed into set="exact" + a stop (fix round 2, rev-h1b fxy
+//          y_pyx / y_hbs / y_sql: a WRONG-STOP).
+//   Code:  R2 (audit 1227 fix round 1), the set every ZERO-caller reading added by audit 1227 uses (a zero's floor, --impact's
+//          unindexed_sites=, callers_why=): only files that can hold CODE: an unsupported-ext file of a programming language
+//          (lintrules.h kUnindexedCodeExts) or an entry-point config (setup.cfg, .ini: kUnindexedEntryPointExts), or a file of an
+//          indexed code language the crawl dropped over its size ceiling.
+//          Lock files, snapshots, .env, minified HTML, templates, oversize JSON and every other text file are never read (0 of 40
+//          hand-graded hits there were a caller).
+// readWhole is false when the scan stopped short (degraded, a capped candidate list, a file it could not read, the byte budget below):
+// then n is a floor.
+enum class UnindexedScope : std::uint8_t
+{
+    Crawl,
+    Code,
+};
 struct UnindexedSites
 {
     std::size_t n         = 0;
@@ -1408,11 +1420,10 @@ namespace detail
 inline CrawlSkips unindexedCodeCandidates( const CrawlSkips& skips )
 {
     CrawlSkips out;
-    const auto read = []( std::string_view ext ) { return isUnindexedCodeExt( ext ) || isUnindexedEntryPointExt( ext ); };
-    std::ranges::copy_if( skips.unsupported, std::back_inserter( out.unsupported ), [ & ]( const SkippedFile& r ) { return read( r.ext ); } );
+    std::ranges::copy_if( skips.unsupported, std::back_inserter( out.unsupported ), []( const SkippedFile& r ) { return unindexedCodeCandidateExt( r.ext ); } );
     for( const UnindexedExt& e : skips.unindexedExts )
     {
-        out.unsupportedFiles += read( e.ext ) ? e.files : 0;
+        out.unsupportedFiles += unindexedCodeCandidateExt( e.ext ) ? e.files : 0;
     }
     out.unsupportedFiles = std::max<std::uint64_t>( out.unsupportedFiles, out.unsupported.size() );
     return out;
@@ -1438,15 +1449,16 @@ inline bool wholeWordIn( std::string_view line, std::string_view leaf, bool hyph
     return false;
 }
 }   // namespace detail
-inline UnindexedSites unindexedSites( const IngestResult& ing, std::string_view leaf )
+inline UnindexedSites unindexedSites( const IngestResult& ing, std::string_view leaf, UnindexedScope scope )
 {
-    const CrawlSkips                   code     = detail::unindexedCodeCandidates( ing.crawlSkips );
-    const std::vector<SkippedOversize> oversize = detail::oversizeCodeFiles( ing.skippedOversize );
-    const GrepAuxCollection aux = grepCollectAux( code, std::string( leaf ), false, kDefaultMaxFileBytes, kGrepScanStackBytes, oversize, kUnindexedScanByteBudget );
-    std::size_t             n   = 0;
+    const bool              code = scope == UnindexedScope::Code;
+    const GrepAuxCollection aux  = code ? grepCollectAux( detail::unindexedCodeCandidates( ing.crawlSkips ), std::string( leaf ), false, kDefaultMaxFileBytes,
+                                                          kGrepScanStackBytes, detail::oversizeCodeFiles( ing.skippedOversize ), kUnindexedScanByteBudget )
+                                        : grepCollectAux( ing.crawlSkips, std::string( leaf ), false, kDefaultMaxFileBytes, kGrepScanStackBytes, ing.skippedOversize );
+    std::size_t             n    = 0;
     for( const GrepAuxHit& h : aux.hits )
     {
-        n += ( pathTierOf( h.path ) != PathTier::Doc && detail::wholeWordIn( h.text, leaf, hyphenIdentPath( h.path ) ) ) ? 1 : 0;
+        n += ( pathTierOf( h.path ) != PathTier::Doc && detail::wholeWordIn( h.text, leaf, code && hyphenIdentPath( h.path ) ) ) ? 1 : 0;
     }
     return { n, aux.readWhole() };
 }
@@ -1469,7 +1481,7 @@ inline ImpactUnindexed impactUnindexedSites( const IngestResult& ing, std::span<
     {
         return {};
     }
-    const UnindexedSites u = unindexedSites( ing, ing.symbols[seeds.front()].name );
+    const UnindexedSites u = unindexedSites( ing, ing.symbols[seeds.front()].name, UnindexedScope::Code );
     return { u.n, !u.readWhole };
 }
 
@@ -1820,10 +1832,10 @@ struct LiteralClosure
     }
 };
 
-// C6: hits in the files the graph did not index (unsupported extensions the crawl kept as text), docs excluded
-inline void unindexedHits( Grade& gr, const IngestResult& ing, std::string_view leaf )
+// C6: hits in the files the graph did not index (unsupported extensions the crawl kept as text), docs excluded, over `scope`'s file set
+inline void unindexedHits( Grade& gr, const IngestResult& ing, std::string_view leaf, UnindexedScope scope )
 {
-    const UnindexedSites sites = unindexedSites( ing, leaf );
+    const UnindexedSites sites = unindexedSites( ing, leaf, scope );
     if( sites.n > 0 )
     {
         gr.add( "unindexed", sites.n );   // the sites the scan found, never a site it did not
@@ -1867,13 +1879,13 @@ inline Grade gradeCallerSet( const IngestResult& ing, const Graph& g, std::span<
         // short (the crawl's row cap hid a code file, rev-h1 fxcap) is an UNREAD remainder: why=unread, as on the closure path below.
         if( window.total == 0 )
         {
-            unindexedHits( gr, ing, t0.name );
+            unindexedHits( gr, ing, t0.name, UnindexedScope::Code );
         }
         return gr;
     }
     resolverResidues( gr, ing, g, of, first.size(), t0.name, t0.lang );
     LiteralClosure( gr, ing, g, targets, t0.name, rootDir ).run();
-    unindexedHits( gr, ing, t0.name );
+    unindexedHits( gr, ing, t0.name, UnindexedScope::Crawl );   // the pre-1227 set: a floor it gave never turns exact
     gr.set = gr.why.empty() ? SetGrade::Exact : SetGrade::Floor;
     return gr;
 }
@@ -1916,7 +1928,7 @@ inline void rankedZeroScan( Grade& gr, const IngestResult& ing, std::span<const 
         windowFamilies( z, window );
     }
     const std::size_t kinds = z.why.size();
-    unindexedHits( z, ing, ing.symbols[matches.front()].name );
+    unindexedHits( z, ing, ing.symbols[matches.front()].name, UnindexedScope::Code );
     if( z.why.size() > kinds )
     {
         gr = std::move( z );

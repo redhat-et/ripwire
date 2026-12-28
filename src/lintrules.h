@@ -194,12 +194,16 @@ inline constexpr LintExtRow kLintExtRows[] = {
 // nothing reads; none carries an import a layering rule judges, and a whole-word mention there is not a call (audit 1227 fix round 1:
 // 0 of 40 hand-graded --impact / --callers changes on three trees were code). An entry this build does index is inert (the crawl never
 // rows it as unsupported): .cuh, and .sv / .v under the optional SystemVerilog grammar. .scm is left OUT on purpose: in a code tree it
-// is overwhelmingly tree-sitter query files (`#eq?` predicates), not Scheme. Lower-case with the leading dot: SkippedFile::ext's spelling.
-inline constexpr std::array<std::string_view, 48> kUnindexedCodeExts = {{
+// is overwhelmingly tree-sitter query files (`#eq?` predicates), not Scheme. Lower-case with the leading dot: SkippedFile::ext's spelling
+// (so `.s` covers `.S`). Fix round 2 (rev-h1b fxe): Cython (.pyx .pxd .pxi), assembly (.s .asm), Bats tests, OpenCL, SWIG interfaces
+// (.i .swg), Gradle / Kotlin scripts, fixed-form and later Fortran, Ada bodies and Perl XS hold calls too. Templates (.jinja .hbs ...)
+// and .sql stay OUT of this table: the zero-caller floor reads code only (zulip .hbs x357, sqlfluff .sql x3026 were its noise).
+inline constexpr std::array<std::string_view, 65> kUnindexedCodeExts = {{
     ".scala", ".sc", ".hs", ".lhs", ".ml", ".mli", ".fs", ".fsi", ".fsx", ".vb", ".zig", ".nim", ".jl", ".r", ".pl", ".pm",
     ".groovy", ".erl", ".hrl", ".cr", ".d", ".f90", ".f95", ".pas", ".adb", ".ads", ".cob", ".cbl", ".vue", ".svelte", ".astro",
     ".elm", ".purs", ".rkt", ".lisp", ".el", ".coffee", ".hx", ".sol", ".tcl", ".v", ".sv", ".vhd",
     ".hip", ".inl", ".ipp", ".tcc", ".cuh",
+    ".pyx", ".pxd", ".pxi", ".s", ".asm", ".bats", ".cl", ".i", ".swg", ".kts", ".gradle", ".f", ".for", ".f03", ".f08", ".ada", ".xs",
 }};
 inline bool isUnindexedCodeExt( std::string_view ext ) noexcept
 {
@@ -211,6 +215,11 @@ inline constexpr std::array<std::string_view, 2> kUnindexedEntryPointExts = {{ "
 inline bool isUnindexedEntryPointExt( std::string_view ext ) noexcept
 {
     return isOneOf( ext, kUnindexedEntryPointExts );
+}
+// The zero-caller scan's candidates (answergrade.h UnindexedScope::Code)
+inline bool unindexedCodeCandidateExt( std::string_view ext ) noexcept
+{
+    return isUnindexedCodeExt( ext ) || isUnindexedEntryPointExt( ext );
 }
 // Of those, the languages whose identifiers may hold `-` (Lisp family, COBOL): there `fetch-http-handler` is one word, not three.
 inline constexpr std::array<std::string_view, 5> kHyphenIdentExts = {{ ".rkt", ".lisp", ".el", ".cob", ".cbl" }};
