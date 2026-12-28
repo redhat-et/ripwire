@@ -1242,6 +1242,9 @@ htArm HT-NEG2 "$ADV" 'Other than the callers of runEvalSkills, show me the body 
 htArm HT-NEG2 "$ADV" 'Never show me the callers of report, just its body.' '*status="recommend"*--expand=&apos;report&apos;*' "'never show me the callers of X' routes the body"
 htArm HT-NEG2 "$ADV" 'Show me the body of report without the callers of report.' '*status="recommend"*--expand=&apos;report&apos;*' "'… without the callers of X' routes the body"
 htArm HT-NEG2 "$ADV" 'I dont want the callers of report, just its body.' '*status="recommend"*--expand=&apos;report&apos;*' "'I dont want the callers' (no apostrophe) routes the body"
+# `I'm not interested in who calls report.` (below) abstains even with the entry removed (`I'm interested in who calls report.`
+# abstains too), so it cannot prove `not interested in`; this arm can.
+htArm HT-NEG2 "$ADV" 'Not interested in the callers of report, just its body.' '*status="recommend"*--expand=&apos;report&apos;*' "'not interested in the callers of X' routes the body"
 htArm HT-NEG2 "$ADV" 'No need for the callers of bm25Arm, just the body of bm25Arm.' '*status="recommend"*--expand=&apos;bm25Arm&apos;*' "'no need for the callers' routes the body"
 for _neg in "I'm not interested in who calls report." "I don't want to see the callers of report." 'Skip the callers of scanSkillText for now.' \
             'Everything except the callers of report, please.' "I don't not want the callers of report."; do
