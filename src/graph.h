@@ -5,6 +5,7 @@
 
 #include "model.h"
 #include "elixir_resolve.h"      // lexical module/name/arity resolution; reuses cached Binding records
+#include "ruby_frameworks.h"     // the Rails rows of the builtin-method gate: which framework tables a tree joins
 #include "ruby_groupself.h"      // an RSpec example group's self: its blocks and the modules it mixes in (RubyTopSelf reads it)
 #include "filter.h"              // isTestPath — for the Q2 tested= post-pass
 #include "pageview.h"            // LB-H: kImportReachRowCap — the import tier's display cap lives with the rest of the truncation vocabulary
@@ -4751,6 +4752,20 @@ inline JsImportTables buildJsImportTables( const IngestResult& ing, const WsIncl
 //       Ruby — a bare call is an implicit-self send and reaches a top-level def: Admit. A call with an explicit
 //         receiver cannot reach one (top-level defs are private methods of Object): Impossible.
 //
+// FRAMEWORK ROWS (test/rubyframeworknamescheck.sh; ruby_frameworks.h). A framework that gives every object, record or
+// relation its methods is a builtin type's twin in a tree that uses it: `scope.where( … )`, `rows.pluck( :id )`,
+// `params[ :q ].present?` and `Time.zone.now` on a receiver no rule typed bound the ONE application method of the name — a
+// test double's `where`, a value class's `present?` — 20 of 20 sampled sites wrong on one Rails application, 18 of 20 on
+// another. Such a framework's table (externalnames.h kRubyActiveSupportMethodNames, kRubyActiveRecordMethodNames) joins
+// Ruby's builtin table (Tables::rubyFrameworks) when the tree writes a constant under one of the framework's
+// namespaces and does not open its home constant (so the Rails gems' own trees keep their maps), and appliesTo reads
+// both. judge() asks the same evidence, except of a method the tree itself gives the framework's objects — one it adds to a
+// reopened framework class (`class ActiveRecord::Relation`) or to a module it hands to one (`ActiveRecord::Base.prepend( M )`)
+// — or every object, in a reopened Object, Kernel or BasicObject (RubyFrameworks::ownDefs). A split with an evidenced arm stays whole (FE-B's name-only narrowing is the builtin table's alone:
+// builtinNamed). Floor (4) below is the price, and it is wider here: the 893 ActiveRecord names include ones an
+// application defines on its own classes (`update`, `save`, `name`), and a call on an object whose class the file never
+// names loses that edge to declined_calls= until a receiver rule types it.
+//
 // STATED FLOORS, each measured or probed:
 //   (1) the evidence is a class NAME, as CHA-lite's is: two same-named classes share it;
 //   (2) the grain is the FILE: a builtin call in a file that also works with the in-repo class keeps its edge (the
@@ -4930,6 +4945,7 @@ struct BuiltinMethodGate
                                                                          // binding or import names the class (sameFileReceiverEvidence)
         SymbolsByFile                                  containersByFile; // fileId → class-like and function-like symbol ids (ownerOf)
         bool                                           active = false;
+        RubyFrameworks                                 rubyFrameworks;   // the framework rows in use in THIS tree (FRAMEWORK ROWS above)
     };
     Tables&                                        tbl;
     HashMap<std::string, std::uint32_t>&           classId        = tbl.classId;
@@ -4970,6 +4986,13 @@ struct BuiltinMethodGate
         {
             return false;
         }
+        return builtinNamed( r ) || tbl.rubyFrameworks.names( r );
+    }
+
+    // Is the call's name in its language's OWN builtin table? A name only a framework row holds asks the same evidence but
+    // never narrows a name-only split (resolveworker.h's FE-B block).
+    static bool builtinNamed( const Reference& r )
+    {
         const std::span<const std::string_view> table = tableFor( r.lang );   // strictly sorted: externalnames.h's static_asserts
         return rw::sortutil::binarySearch( table.begin(), table.end(), std::string_view( r.calleeName ), rw::sortutil::svLess );
     }
@@ -5130,6 +5153,10 @@ struct BuiltinMethodGate
         }
         if( owner != kNoClass )
         {
+            if( !tbl.rubyFrameworks.ownDefs.empty() && tbl.rubyFrameworks.ownDefs.contains( c ) && !builtinNamed( r ) )
+            {
+                return Verdict::Admit;   // the tree itself gives this method to the framework's own objects, or to every one
+            }
             // Python, a receiver other than self/cls: the class being DEFINED in the caller's file is no evidence that
             // this receiver is an instance of it. registry.py defines ConnectionPool and calls `data.get( "repos" )` on
             // a json dict and `entry.get( "alias" )` on a dict row; the file-grain rule bound all four such calls to
@@ -12307,6 +12334,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // cannot reach an unrelated in-tree `Base` — and by the implementor pass below. Empty on a Ruby-free corpus.
     const RubyBaseScope rubyBases = buildRubyBaseScope( ing );
     g.rubyBasesUnscoped = rubyBases.disclosure.unscoped;   // ruby_bases_unscoped= (absent at zero)
+    builtinGateTables.rubyFrameworks = rubyFrameworksInUse( ing, rubyBases, kRubyInstanceRoots );   // before any call is judged
     {
         PROFILE_SCOPE_DESCRIBE( "buildGraph/2h: CHA-lite inheritance name graph" );
         for( const Reference& ir : ing.references )

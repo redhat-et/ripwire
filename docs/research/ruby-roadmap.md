@@ -31,7 +31,7 @@ call the graph binds there.
 the language-first tower and `@lang` selectors) are closed; their work landed through integration trains #688 (2026-11-18)
 and #702 (2026-11-19).
 
-**Open, and touching Ruby:** #1103 (R1 of this plan), and #519, which holds R2, R4, R3a and R3b until each is its own PR.
+**R1 landed** as #1103 on 2026-12-28. **Open, and touching Ruby:** #519, which holds R2, R4, R3a and R3b until each is its own PR.
 
 **Already fixed, re-measured:** the September note that #338's `described_class` path was cubic in nesting depth
 (400 nested groups took 11 s) no longer holds. The same 400-deep fixture indexes in 0.26 s.
@@ -77,7 +77,8 @@ Each name below has exactly one in-tree definition, and that definition absorbs 
 | app A | `where` 569, `blank?` 442, `now` 344 | a model, a search-index class, a `lib/` value class |
 | app A | `click` 549, all from feature specs | a controller action (Capybara's `click` is the one Ruby runs) |
 
-These are suspects because nothing has been sampled yet. Round 0 samples them before Round 2 is written.
+These were suspects until they were sampled on 2026-11-01: on app B the `where`, `pluck`, `blank?` and `present?` bindings were
+wrong 20 of 20, on app A the `where`, `blank?` and `now` ones 18 of 20. Round 2 acts on them.
 
 ## 3. Rules every round follows
 
@@ -154,6 +155,18 @@ subclass; an `it`, `before` or `let` block runs on an instance of it. That insta
 class; R1 measures whether #373's class lookup already answers it.
 
 ### R2: framework methods on untyped receivers (M)
+
+**Status, 2026-12-28: done on `feat/ruby-framework-names`** (no parser version moves: the gate reads the tree at graph time;
+gate `test/rubyframeworknamescheck.sh`, `changelog.d/ruby-framework-names.md`). Two tables generated from the Rails 8.1.4.1
+gems by one recorded command, in `src/externalnames.h`: ActiveSupport's `Object` extensions and `TimeZone` (47 names) and
+ActiveRecord's record, relation and model-class methods (893). The evidence is the tree's, not a `Gemfile.lock`: a constant
+written under a Rails namespace, with the framework's home constant never opened, so the Rails gems keep their own methods.
+Measured against `main` with `--pin-census`: app B lost 12,200 bound sites (8,270 declined, 3,930 external), app A 3,005 (2,943
+and 62), ActiveRecord's `lib/` 239; ActiveSupport's and Homebrew's censuses are identical. Of 80 removed edges sampled, 77 were
+wrong. Measuring found two rules the first cut lacked, each now an arm: a name only a framework table holds never narrows a
+split to the file's own class, and a method the application itself gives the framework's objects (a module it prepends to
+`ActiveRecord::Relation`, a reopened framework class) needs no mention in the caller's file: 1,129 right edges on app B. The
+stated cost: an object whose class the file never names loses its edge until R4 types it (the three true edges sampled).
 
 **Ruby's rule.** An untyped receiver can be any object, so a call to `where` on it reaches the in-tree `where` only
 if the receiver is an instance of that class. When the name is also a method Ruby or Rails defines on the classes the
