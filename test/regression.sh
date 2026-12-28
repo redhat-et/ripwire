@@ -1385,6 +1385,7 @@ for _g in \
     unrescalleescheck \
     unresolvedcheck \
     usescheck \
+    usesexternalcheck \
     usesgqnextcheck \
     usesgroupcheck \
     usesliteralcheck \
