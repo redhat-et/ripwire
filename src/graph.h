@@ -262,6 +262,10 @@ struct Graph
     // Reference::forwarded) whose call the resolve loop kept — bound, proven, to a function or method. Every other forwarded
     // reference stands for no call the code makes, so the use-site index skips it too (verbs_navigate.h collectUseSites).
     std::vector<std::uint32_t> keptForwards;
+    // USES-EXTERNAL-CREDIT: the ing.references indices (ascending) of the Go package-qualified calls the resolve loop refused because
+    // the package's import path lies outside the module (FalseEdgeRules::goImportProvesOutside: `uniseg.StringWidth( s )` beside an
+    // in-tree StringWidth). --callers lists none of them, so the use-site index skips them too (model.h externalCallSkipped). 4 B each.
+    std::vector<std::uint32_t> externalCallSites;
     // PROVEN-SITE-KEEPS-NAMESAKES: the proven call sites a by-name site test would misplace, sorted by ( ref, target ). A row's call
     // sites (sites_at=, the --for hop's site, --edit-check's sites) are matched by the callee's NAME (editcheck.h CallSiteCalleeTest),
     // and a caller with edges to two definitions of one name had each row list every call of that name: envoy's onConnectionClose
@@ -8022,6 +8026,17 @@ struct FalseEdgeRules
         const bool anyKotlin = std::any_of( kept.begin(), kept.end(), [ & ]( NodeId c ) { return langFacts( ing.symbols[ c ].lang ).trailingLambdaScopeFns; } );
         return anyKotlin ? Verdict::Narrow : Verdict::External;
     }
+    // Go member call `pkg.f()` in a file under a go.mod (goUnderModule, which only Go files set): `pkg` is an import alias whose
+    // path lies outside the module. decide()'s External proof for it, and the one Graph::externalCallSites records (USES-EXTERNAL-CREDIT).
+    bool goImportProvesOutside( const Reference& r ) const
+    {
+        if( !r.memberCall || r.fileId >= goUnderModule.size() || goUnderModule[ r.fileId ] == 0 )
+        {
+            return false;
+        }
+        const Alias* a = aliasOf( r.fileId, r.memberRoot );
+        return a != nullptr && goPathOutsideTree( a->source );
+    }
     bool aliasIsForeign( const Alias& a, const Reference& r ) const
     {
         if( a.fromIdentifier )   // `const { x } = G`: foreign iff G is a global object no binding in the file hides
@@ -8062,9 +8077,7 @@ struct FalseEdgeRules
             {
                 if( r.memberCall )
                 {
-                    const Alias* a = aliasOf( r.fileId, r.memberRoot );
-                    const bool known = r.fileId < goUnderModule.size() && goUnderModule[ r.fileId ] != 0;
-                    return ( a != nullptr && known && goPathOutsideTree( a->source ) ) ? Verdict::External : Verdict::Keep;
+                    return goImportProvesOutside( r ) ? Verdict::External : Verdict::Keep;
                 }
                 return kindDecide( r, ids, kept );
             }
