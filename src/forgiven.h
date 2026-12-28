@@ -47,6 +47,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string>
@@ -210,13 +211,9 @@ inline PlainOrder plainOrder( const std::vector<float>& rank )
         if( key > 0 ) { po.order[posEnd++] = NodeId( i ); }
         else if( key < 0 ) { po.order[--negBegin] = NodeId( i ); }
     }
-    const auto before = [ &rank ]( NodeId a, NodeId b ) noexcept
-    {
-        const auto x = plainRankKey( rank[a] ), y = plainRankKey( rank[b] );
-        return x != y ? x > y : a < b;
-    };
-    std::ranges::sort( std::span( po.order ).first( posEnd ), before );
-    std::ranges::sort( std::span( po.order ).subspan( negBegin ), before );
+    const auto keyOf = [ &rank ]( NodeId id ) { return std::pair{ -plainRankKey( rank[id] ), id }; };
+    std::ranges::sort( std::span( po.order ).first( posEnd ), {}, keyOf );
+    std::ranges::sort( std::span( po.order ).subspan( negBegin ), {}, keyOf );
     // The large zero bucket is already in id order when read from rank.
     for( std::size_t i = 0; i < rank.size(); ++i )
     {
@@ -307,6 +304,12 @@ struct PoolWords
         return std::span( wordIds ).subspan( wordOff[r], wordOff[r + 1] - wordOff[r] );
     }
 
+    double sum( std::size_t r, const std::vector<float>& weights ) const
+    {
+        const auto words = row( r );
+        return std::accumulate( words.begin(), words.end(), 0.0, [ & ]( double s, std::uint32_t w ) { return s + weights[w]; } );
+    }
+
     float scoreBodies( std::size_t siteRow, std::size_t poolSize, std::vector<float>& body, std::vector<float>& siteWeight ) const
     {
         body.assign( poolSize, 0.0f );
@@ -317,9 +320,7 @@ struct PoolWords
         float best = 0.0f;
         for( std::size_t k = 0; k < poolSize; ++k )
         {
-            double dot = 0.0;
-            for( const std::uint32_t w : row( k ) ) { dot += siteWeight[w]; }
-            body[k] = float( dot / ( norm[siteRow] * norm[k] ) );
+            body[k] = float( sum( k, siteWeight ) / ( norm[siteRow] * norm[k] ) );
             best    = std::max( best, body[k] );
         }
         for( const std::uint32_t w : words ) { siteWeight[w] = 0.0f; }
@@ -365,9 +366,8 @@ inline PoolWords poolWords( const IngestResult& ing, const std::vector<NodeId>& 
     pw.norm.reserve( rows );
     for( std::size_t r = 0; r < rows; ++r )
     {
-        double sum = 0.0;
-        for( const std::uint32_t w : pw.row( r ) ) { sum += pw.idf2[w]; }
-        pw.norm.push_back( sum > 0.0 ? std::sqrt( sum ) : 1.0 );
+        const double s = pw.sum( r, pw.idf2 );
+        pw.norm.push_back( s > 0.0 ? std::sqrt( s ) : 1.0 );
     }
     return pw;
 }
