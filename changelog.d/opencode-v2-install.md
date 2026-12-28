@@ -6,10 +6,12 @@ Two gaps, found by running opencode 2.0.29 against the shipped recipe (2026-12-2
   export carrying an `id` and a `setup` function ("Plugin must export a default definition with an id and an effect or
   setup function", logged as a warning only). Its hooks also changed: they are registered through
   `api.tool.hook("execute.before" | "execute.after", …)` instead of `tool.execute.before/after`, and the shell tool is
-  named `shell` instead of `bash`. So `--opencode` installed a plugin that never ran. The plugin now ships one default
-  export that serves both APIs. opencode 1.x calls it as its usual factory; opencode 2.x reads its `id` and `setup`.
-  Either tool name is accepted, and the loader the installer writes re-exports only that default, so opencode 1.x does
-  not register the plugin twice.
+  named `shell` instead of `bash`. So `--opencode` installed a plugin that never ran. opencode 2.x refuses a function
+  default, and opencode 1.x calls every exported function, so no single value serves both. The plugin therefore picks
+  its default once, at load, from the host's own `--version`, which costs about 0.13 s. On an opencode 2.x host it
+  exports the `{ id, setup }` object. On anything else, including opencode 1.x and any host the check does not
+  recognize, it exports the 1.x factory. `RIPWIRE_OPENCODE_API=1|2` pins the choice. Either tool name is accepted, and
+  the loader the installer writes re-exports only that default, so opencode 1.x does not register the plugin twice.
 - **`--opencode` installed no skills,** although opencode 2.x has a native `skill` tool that reads
   `${XDG_CONFIG_HOME:-~/.config}/opencode/skills`. It now links the ripwire skills there. It uses the same
   link-verify-copy and manifest rules as every other target: a skill a symlink cannot hold is copied and marked, and a
