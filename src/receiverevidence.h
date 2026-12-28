@@ -1963,12 +1963,15 @@ struct CallResultTypes
         const auto it               = declaredBy.find( std::to_string( scope ) + "#" + std::string( rest ) );
         return it == declaredBy.end() ? kNoFile : it->second;
     }
-    void buildKeywordRoots() const
+    // pass 1: each Rust file's scope, every target root (keywordRoot[ root ] = root), each src/bin/ file's bin root
+    struct KeywordScopes
     {
-        const auto F = std::uint32_t( std::min( ing.files.size(), rust.crateOf.size() ) );
-        keywordRoot.assign( ing.files.size(), kNoFile );
-        std::vector<std::uint64_t>                         scopeOf( F, kNoKwScope );
+        std::vector<std::uint64_t>                         scopeOf;   // fileId → its scope, kNoKwScope for none (or a src/bin/ file)
         HashMap<std::uint64_t, std::vector<std::uint32_t>> rootsOf;   // scope → its lib/main (or manifest) roots
+    };
+    KeywordScopes keywordScopesAndRoots( std::uint32_t F ) const
+    {
+        KeywordScopes out{ std::vector<std::uint64_t>( F, kNoKwScope ), {} };
         for( std::uint32_t f = 0; f < F; ++f )
         {
             const std::string_view path = rootRelPath( ing, f );
@@ -1982,23 +1985,36 @@ struct CallResultTypes
                 continue;
             }
             const KeywordScope k = keywordScopeOf( f, path );
-            scopeOf[ f ]         = k.scope;
+            out.scopeOf[ f ]     = k.scope;
             if( k.root )
             {
                 keywordRoot[ f ] = f;
-                rootsOf[ k.scope ].push_back( f );
+                out.rootsOf[ k.scope ].push_back( f );
             }
         }
-        HashMap<std::string, std::uint32_t> declaredBy;   // "<scope>#<name>" → the one root whose `mod name;` declares it, kNoFile for two
+        return out;
+    }
+    // pass 2: "<scope>#<name>" → the one root whose `mod name;` declares it, kNoFile when two roots do
+    HashMap<std::string, std::uint32_t> keywordModDeclarers( const std::vector<std::uint64_t>& scopeOf ) const
+    {
+        HashMap<std::string, std::uint32_t> declaredBy;
         for( const Include& inc : ing.includes )
         {
-            if( inc.fileId < F && keywordRoot[ inc.fileId ] == inc.fileId && inc.target.starts_with( "mod:" ) )
+            if( inc.fileId < scopeOf.size() && keywordRoot[ inc.fileId ] == inc.fileId && inc.target.starts_with( "mod:" ) )
             {
                 const auto [ it, fresh ] = declaredBy.try_emplace( std::to_string( scopeOf[ inc.fileId ] ) + "#" + inc.target.substr( 4 ), inc.fileId );
                 it->second               = fresh || it->second == inc.fileId ? inc.fileId : kNoFile;
             }
         }
-        for( std::uint32_t f = 0; f < F; ++f )
+        return declaredBy;
+    }
+    void buildKeywordRoots() const
+    {
+        const auto F = std::uint32_t( std::min( ing.files.size(), rust.crateOf.size() ) );
+        keywordRoot.assign( ing.files.size(), kNoFile );
+        const auto [ scopeOf, rootsOf ] = keywordScopesAndRoots( F );
+        const auto declaredBy           = keywordModDeclarers( scopeOf );
+        for( std::uint32_t f = 0; f < F; ++f )   // pass 3: each module file's root
         {
             const auto roots = scopeOf[ f ] == kNoKwScope || keywordRoot[ f ] == f ? rootsOf.end() : rootsOf.find( scopeOf[ f ] );
             if( roots != rootsOf.end() && !roots->second.empty() )
