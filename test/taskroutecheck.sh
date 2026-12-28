@@ -1299,8 +1299,9 @@ SRC
 git -C "$FF" add -A; git -C "$FF" -c user.email=g@example.invalid -c user.name=g commit -qm fixture
 # premise: the --uses consumer answers config.port with its sites and resolves no config.missing
 _fu="$( "$BIN" "$FF" --no-cache --uses='config.port' 2>&1 )"; _fm="$( "$BIN" "$FF" --no-cache --uses='config.missing' 2>&1 )"
-case "$_fu" in *setPort*) case "$_fm" in *setPort*) no "HT-FIELD premise: --uses='config.missing' lists config.port's sites";; *) ok "HT-FIELD premise: --uses answers config.port (setPort) and not config.missing";; esac;;
-    *) no "HT-FIELD premise: --uses='config.port' lists no setPort site: $( printf '%s' "$_fu" | head -3 )";; esac
+if [ "${_fu#*role=\"write\" p=\"cfg.cpp:2\" in_id=\"setPort\"}" != "$_fu" ] && [ "${_fm#*found=\"0\"}" != "$_fm" ]; then
+    ok "HT-FIELD premise: --uses lists config.port's write in setPort and finds nothing for config.missing"
+else no "HT-FIELD premise: --uses should answer config.port (write in setPort) and find nothing for config.missing: $( printf '%s' "$_fu$_fm" | grep -oE '<uses [^>]*>|<u [^>]*>' | tr '\n' ' ' )"; fi
 htArm HT-FIELD "$FF" 'Who writes config.missing?' '*status="abstain"*' "'who writes Owner.missing' (owner indexed, no such field) abstains"
 htArm HT-FIELD "$FF" 'Who writes config.port?' '*status="recommend"*--uses=&apos;config.port&apos;*' "'who writes Owner.field' with a real field routes --uses='config.port'"
 htRan HT-FIELD 2 "$_cr0"; _cr0=$_ht_seen
