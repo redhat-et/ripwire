@@ -264,6 +264,58 @@ inline bool inheritIsBound( const IngestResult& ing, const Reference& r, std::sp
            && std::ranges::any_of( ids, [ & ]( NodeId id ) { return id < ing.symbols.size() && ing.symbols[id].name == derived; } );
 }
 
+// #1153: a clause written beside its type in a language whose name tie is decided by the clause's own file (Swift `extension T: P`,
+// LangFacts::implementorTieNeedsSameFile; graph.h siblingImplementorOf) is listed only when the name is unique in the tree or exactly
+// one type of that name is declared in the clause's file. inheritIsBound's by-name test reads such a clause as bound by ANY listed
+// namesake, so a tie the graph left undecided lost implementors_floor= whenever a namesake was listed through another clause.
+// TieFiles: for each derived name such a clause spells, the files of the class-like types of that name. Every language's types
+// count, which can only add a floor, never drop one.
+using TieFiles = HashMap<std::string_view, std::vector<std::uint32_t>>;
+
+inline bool isTiedSiblingClause( const Reference& r ) noexcept
+{
+    return r.isInherit && !r.qualifier.empty() && langFacts( r.lang ).implementorTieNeedsSameFile;
+}
+
+// ONE pass over the references for the clauses spelled like a row's name, then one over the symbols only when there is any.
+inline TieFiles tieFilesOf( const IngestResult& ing, const RowsOfName& rowsOfName )
+{
+    TieFiles out;
+    for( const Reference& r : ing.references )
+    {
+        if( isTiedSiblingClause( r ) && rowsOfName.find( std::string_view( r.calleeName ) ) != rowsOfName.end() )
+        {
+            out.try_emplace( std::string_view( r.qualifier ) );
+        }
+    }
+    if( out.empty() )
+    {
+        return out;
+    }
+    for( const Symbol& s : ing.symbols )
+    {
+        const auto it = namespaceCompatible( RefRole::Extends, s.kind ) ? out.find( std::string_view( s.name ) ) : out.end();
+        if( it != out.end() )
+        {
+            it->second.push_back( s.fileId );
+        }
+    }
+    return out;
+}
+
+// inheritIsBound, except for a tied clause: bound only by the ONE namesake its own file declares, and only when that one is listed
+inline bool siblingClauseBound( const IngestResult& ing, const TieFiles& tieFiles, const Reference& r, std::span<const NodeId> ids )
+{
+    const auto it = isTiedSiblingClause( r ) ? tieFiles.find( std::string_view( r.qualifier ) ) : tieFiles.end();
+    if( it == tieFiles.end() || it->second.size() <= 1 )
+    {
+        return inheritIsBound( ing, r, ids );
+    }
+    const auto listedInFile = [ & ]( NodeId id )
+    { return id < ing.symbols.size() && ing.symbols[id].fileId == r.fileId && ing.symbols[id].name == r.qualifier; };
+    return std::ranges::count( it->second, r.fileId ) == 1 && std::ranges::any_of( ids, listedInFile );
+}
+
 inline bool isCallSpelling( const Reference& r ) noexcept
 {
     return ( r.role == RefRole::Call || r.role == RefRole::Macro ) && !r.isInherit && !r.isDocLink && !r.isCompose && r.lang != Lang::Markdown;
@@ -380,8 +432,9 @@ inline std::vector<char> implementorFloors( const IngestResult& ing, const std::
     // a clause whose own import binds its base OUTSIDE the tree (Graph::baseOutsideClauses, sorted) is decided, not unbound
     const auto notDecided = [ & ]( const Reference& r )
     { return !rw::sortutil::binarySearch( decidedOutside.begin(), decidedOutside.end(), std::uint32_t( &r - ing.references.data() ) ); };
+    const countfloor::TieFiles tieFiles = countfloor::tieFilesOf( ing, rowsOfName );
     countfloor::markUnboundSpellings( ing, rowsOfName, boundDerived, [ & ]( const Reference& r ) { return ( r.isInherit || r.role == RefRole::Extends ) && notDecided( r ); },
-                                      [ & ]( const Reference& r, std::span<const NodeId> ids ) { return countfloor::inheritIsBound( ing, r, ids ); },
+                                      [ & ]( const Reference& r, std::span<const NodeId> ids ) { return countfloor::siblingClauseBound( ing, tieFiles, r, ids ); },
                                       {},   // an inherit clause is never a forwarded call
                                       [ & ]( std::uint32_t row ) { out[row] = 1; } );
     return out;

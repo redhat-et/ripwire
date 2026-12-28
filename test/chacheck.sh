@@ -337,7 +337,7 @@ NS=$( grep -c 'role="extends"' "$TMP/euses_bases" || true )
 FIX1126="$ROOT/test/chafix1126"
 s1126(){ "$BIN" "$FIX1126" --no-cache "$1" 2>/dev/null >"$2" || no "Swift extension conformance: ripwire $1 exited non-zero"; }
 implRows(){ grep -o '<impl n="[^"]*" p="[^"]*"' "$1" | sed 's/^<impl n="\([^"]*\)" p="\([^"]*\)"/\1@\2/' | sort | tr '\n' ' '; }
-for n in Bar Pair Other Boxed Outside Twinned Faraway; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
+for n in Bar Pair Other Boxed Outside Twinned Faraway Echoed; do s1126 --lego=$n "$TMP/slego_$n"; s1126 --uses=$n "$TMP/suses_$n"; done
 wantImpl(){ local got; got=$( implRows "$TMP/slego_$1" ); grep -q "<iface n=\"$1\" " "$TMP/slego_$1" && [ "$got" = "$2" ] && ok "Swift extension conformance: $3" \
     || no "Swift extension conformance: $1's implementors are [$got], want [$2] ($3)"; }
 wantSites(){ local got; got=$( extendsAt "$TMP/suses_$1" "$2" ); grep -q '<uses ' "$TMP/suses_$1" && [ "$got" = "$3" ] && ok "Swift extension conformance: $4" \
@@ -360,6 +360,11 @@ wantImpl Faraway "Lone@one/Twin.swift:2 " "an undecided tie lists nobody (Twin f
 wantSites Faraway far/Far.swift "2 5 6 " "an undecided tie keeps its extends site"
 grep -q '<iface n="Faraway" [^>]*implementors_floor="1"' "$TMP/slego_Faraway" && ok "Swift extension conformance: an undecided tie is disclosed (implementors_floor)" \
     || no "Swift extension conformance: Faraway's row does not say implementors_floor=1"
+# an undecided tie keeps its floor even when a namesake is listed through another clause (CodeRabbit on #1153): one/Twin.swift's
+# own `extension Twin: Echoed` lists that Twin; echo/Echo.swift's bare `extension Twin: Echoed` names two Twins, neither in its file
+wantImpl Echoed "Twin@one/Twin.swift:1 " "a same-file tie is listed (one/Twin.swift), the undecided one in echo/ is not"
+grep -q '<iface n="Echoed" [^>]*implementors_floor="1"' "$TMP/slego_Echoed" && ok "Swift extension conformance: an undecided tie beside a listed namesake is disclosed (implementors_floor)" \
+    || no "Swift extension conformance: Echoed's row does not say implementors_floor=1 (the undecided echo/Echo.swift clause was read as bound by the listed namesake)"
 # KNOWN GAP: "the extension's own file declares it" is by name. A bare `extension Deep` means the top-level Deep (one/Twin.swift),
 # but nest/Nest.swift declares only the nested Nest.Deep, which is taken. When this arm fails the gap has moved: flip it.
 s1126 --lego=Nested "$TMP/slego_Nested"
