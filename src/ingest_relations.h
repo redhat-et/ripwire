@@ -1571,8 +1571,23 @@ inline std::vector<std::string> enclosingTemplateParameterNames( TSNode classNod
 // its OWN std type, so graph.h StdWrittenReceiverRule can prove `calls.store( … )` / `events[ i ].store( … )` the standard
 // library's member, never an in-tree namesake's. The "elem" record's shape: an EMPTY fieldName (Rule 2b's field tables never
 // read it), qualifier `std` (no HAS-A edge), recvVar = the field, name = the template; composeRel kStdFieldRel, or
-// kStdArrayFieldRel for a one-dimensional array of them. A pointer, a reference, a nested array and a second declarator record nothing.
-inline void captureStdTemplateField( TSNode fdecl, std::string_view stdName, std::uint32_t fileId, std::string_view src, std::vector<RawRef>& refs )
+// kStdArrayFieldRel for a one-dimensional array of them. A pointer, a reference, a nested array and a second declarator record nothing
+// (false).
+// The "stdfield"-shaped compose record of member declaration `fdecl` (composeRel `rel`): an EMPTY fieldName, qualifier `std` (no
+// HAS-A edge); the caller sets recvVar (the field) and name.
+inline RawRef stdShapeFieldRef( TSNode fdecl, std::string_view rel, std::uint32_t fileId )
+{
+    RawRef r;
+    r.fileId    = fileId;
+    r.startByte = ts_node_start_byte( fdecl );
+    r.lang      = Lang::Cpp;   // captureFields reads C++ alone
+    r.isCompose = true;
+    r.setComposeRel( rel );
+    r.qualifier = "std";
+    return r;
+}
+
+inline bool captureStdTemplateField( TSNode fdecl, std::string_view stdName, std::uint32_t fileId, std::string_view src, std::vector<RawRef>& refs )
 {
     const TSNode      decl    = fieldChild( fdecl, NodeField::Declarator );
     const char* const kind    = ts_node_is_null( decl ) ? "" : ts_node_type( decl );
@@ -1580,18 +1595,49 @@ inline void captureStdTemplateField( TSNode fdecl, std::string_view stdName, std
     const TSNode      field   = isArray ? fieldChild( decl, NodeField::Declarator ) : decl;
     if( ts_node_is_null( field ) || !kindIs( ts_node_type( field ), "field_identifier" ) )
     {
-        return;
+        return false;
     }
-    RawRef r;
-    r.fileId    = fileId;
-    r.startByte = ts_node_start_byte( fdecl );
-    r.lang      = Lang::Cpp;   // captureFields reads C++ alone
-    r.isCompose = true;
-    r.setComposeRel( isArray ? kStdArrayFieldRel : kStdFieldRel );
-    r.name      = std::string( stdName );
-    r.qualifier = "std";
-    r.recvVar   = std::string( nodeTextOf( field, src ) );
+    RawRef r  = stdShapeFieldRef( fdecl, isArray ? kStdArrayFieldRel : kStdFieldRel, fileId );
+    r.name    = std::string( stdName );
+    r.recvVar = std::string( nodeTextOf( field, src ) );
     refs.push_back( std::move( r ) );
+    return true;
+}
+
+// The member a field_declaration's declarator names, through array, pointer and reference declarators (`User events[ 4 ]`,
+// `User* p`, `User& r`); "" for any other shape.
+inline std::string_view cppFieldDeclName( TSNode decl, std::string_view src ) noexcept
+{
+    for( int hop = 0; hop < 4 && !ts_node_is_null( decl ); ++hop )
+    {
+        const char* const kind = ts_node_type( decl );
+        if( kindIs( kind, "field_identifier" ) )
+        {
+            return nodeTextOf( decl, src );
+        }
+        const bool isRef = kindIs( kind, "reference_declarator" );
+        if( !isRef && !kindIs( kind, "array_declarator" ) && !kindIs( kind, "pointer_declarator" ) )
+        {
+            return {};
+        }
+        const std::uint32_t named = ts_node_named_child_count( decl );
+        decl = isRef ? ( named == 0 ? TSNode{} : ts_node_named_child( decl, named - 1 ) ) : fieldChild( decl, NodeField::Declarator );
+    }
+    return {};
+}
+
+// CodeRabbit (PR #1145): a member declaration no field table reads — an array of a non-std type, a member under `#if` — still
+// declares its key, so it records model.h kRivalFieldRel (the "stdfield" shape, empty name): StdWrittenReceiverRule then proves no
+// same-key std-template member std. Without it `b::R`'s `User events[ 4 ];` let `a::R`'s `std::atomic<int> events[ 4 ];` drop
+// `events[ 0 ].store()`'s User::store candidate, and an `#else` branch's `User calls;` was invisible beside its `#if` std::atomic.
+inline void captureRivalField( TSNode fdecl, std::uint32_t fileId, std::string_view src, std::vector<RawRef>& refs )
+{
+    if( const std::string_view field = cppFieldDeclName( fieldChild( fdecl, NodeField::Declarator ), src ); !field.empty() )
+    {
+        RawRef r  = stdShapeFieldRef( fdecl, kRivalFieldRel, fileId );   // qualifier std: the HAS-A edges draw none
+        r.recvVar = std::string( field );
+        refs.push_back( std::move( r ) );
+    }
 }
 
 inline bool isPreprocBlock( const char* kind ) noexcept
@@ -1602,8 +1648,9 @@ inline bool isPreprocBlock( const char* kind ) noexcept
 
 // The std-template members (captureStdTemplateField) a class body declares inside a conditional block — `#if PROFILE_PMC` around
 // src/infra/profileScope.h's `std::atomic<uint64_t> events[ … ];`. captureFields reads the body's own children, so every other
-// capture still skips such a member as before; this one record is read under the blocks, nested up to 8 deep. A member declared
-// in two branches as two types is refused by its reader (graph.h StdWrittenReceiverRule: "mixed").
+// capture still skips such a member as before; this one record is read under the blocks, nested up to 8 deep. Every other member
+// declared under them records a rival (captureRivalField), so a member declared in two branches as two types is refused by its
+// reader (graph.h StdWrittenReceiverRule: "mixed"), and two std branches of one template still prove it.
 inline void captureStdTemplateFieldsUnder( TSNode block, std::uint32_t fileId, std::string_view src, std::vector<RawRef>& refs, int depth = 0 )
 {
     if( depth >= 8 )
@@ -1622,10 +1669,11 @@ inline void captureStdTemplateFieldsUnder( TSNode block, std::uint32_t fileId, s
         else if( kindIs( kind, "field_declaration" ) )
         {
             const TSNode typeNode = fieldChild( kid, NodeField::Type );
-            if( const std::string_view stdName = stdReceiverTemplateName( typeNode, src ); !stdName.empty() && stdSmartPointee( typeNode, src ).name.empty()
-                && stdElementContainerText( typeNode, src ).empty() )
+            const std::string_view stdName = stdReceiverTemplateName( typeNode, src );
+            if( stdName.empty() || !stdSmartPointee( typeNode, src ).name.empty() || !stdElementContainerText( typeNode, src ).empty()
+                || !captureStdTemplateField( kid, stdName, fileId, src, refs ) )
             {
-                captureStdTemplateField( kid, stdName, fileId, src, refs );
+                captureRivalField( kid, fileId, src, refs );   // `#else  User calls;` beside `#if  std::atomic<int> calls;`
             }
         }
     }
@@ -1838,7 +1886,12 @@ void captureFields( TSNode classNode, std::uint32_t fileId, Lang lang, std::stri
             }
             else
             {
-                // E.g. init_declarator, abstract_declarator, etc. — skip for now.
+                // E.g. init_declarator, abstract_declarator, etc. — skip for now. An array of a class type (`User events[ 4 ];`)
+                // records only its rival (captureRivalField), which no field table reads.
+                if( kindIs( dt, "array_declarator" ) )
+                {
+                    captureRivalField( fdecl, fileId, src, refs );
+                }
                 continue;
             }
 

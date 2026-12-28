@@ -24,6 +24,10 @@
 #       neither call is proven std, and both keep main's answer: the in-tree one its proven edge, and the std one the SAME proven
 #       FxNotedModel::store row (a pre-existing mis-narrow: Rule 2b keys "FxRecord#calls" by the bare class name, so other::FxRecord's
 #       FxNotedModel field types it; unchanged by this lane, stated here so a fix to the key flips this arm on purpose)
+#   (R) a COMPETING declaration the field tables never read (CodeRabbit, PR #1145): R1 two classes named FxArr, one with an array
+#       of std::atomic and one with an array of FxNotedModel (an array member records no compose record); R2 one member declared
+#       std::atomic under `#if` and FxNotedModel under `#else`. No proof either way: every call keeps main's FxNotedModel::store
+#       by name. R3 a member std::atomic in BOTH branches is still proven std (no row)
 #   (F) STATED FLOOR: two hops off a root (`h.rec.calls.store()`) records no receiver shape: the hedged name row stands
 #   (C) the callers side: FxNotedModel::store's callers are exactly K1 + K2 + K3 + M + F, P none
 #   (Z) premise: every arm's selector matched one definition, the fixture holds the call sites the arms name, and the arm count
@@ -44,7 +48,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
-[ -d "$FIX/tree" ] && [ -d "$FIX/mixed" ] || { echo "fixture missing: $FIX"; exit 2; }
+[ -d "$FIX/tree" ] && [ -d "$FIX/mixed" ] && [ -d "$FIX/rival" ] || { echo "fixture missing: $FIX"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 echo "stdreceivercheck: BIN=$BIN  FIX=$FIX"
 
@@ -93,6 +97,12 @@ check "(K3)" tree FxOwner::keepElement "$ST~"
 echo "=== (M) two classes named FxRecord: no proof either way ==="
 check "(M)" mixed FxRecord::stdSide "$ST"
 check "(M)" mixed other::FxRecord::inTreeSide "$ST"
+# ── (R) a competing declaration the field tables never read ───────────────────────────────────────────────────────────────────
+echo "=== (R) an array of an in-tree type, a member under #if/#else: no proof either way ==="
+check "(R1)" rival FxArr::stdSide "$ST~"
+check "(R1)" rival other::FxArr::inTreeSide "$ST~"
+check "(R2)" rival FxBranch::eitherBranch "$ST~"
+check "(R3)" rival FxBranch::bothStd ""
 # ── (F) the stated floor ──────────────────────────────────────────────────────────────────────────────────────────────────────
 echo "=== (F) two hops off a root: no receiver shape, the name tier stands ==="
 check "(F)" tree twoHops "$ST~"
@@ -112,7 +122,7 @@ if grep -q 'p="record.h' "$TMP/k1.xml"; then no "(C) a record.h caller is still 
 if [ -s "$TMP/k1.xml" ] && cmp -s "$TMP/k1.xml" "$TMP/k2.xml"; then ok "(D) callers answer byte-identical x2"; else no "(D) callers answer empty or differs between two runs"; fi
 
 # ── (Z) the arm count ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-if [ "$arms" -eq 22 ]; then ok "(Z) $arms callees arms ran"; else no "(Z) $arms callees arms ran, want 22"; fi
+if [ "$arms" -eq 26 ]; then ok "(Z) $arms callees arms ran"; else no "(Z) $arms callees arms ran, want 26"; fi
 
 if [ "$fail" -ne 0 ]; then echo "SOME FAILED"; exit 1; fi
 echo "ALL PASS"

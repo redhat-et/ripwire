@@ -1363,6 +1363,11 @@ inline constexpr std::string_view kCppElementMark = "[]";
 // kStdArrayFieldRel for `std::atomic<uint64_t> events[ 4 ];` (its ELEMENT is the template). graph.h StdWrittenReceiverRule reads them.
 inline constexpr std::string_view kStdFieldRel      = "stdfield";
 inline constexpr std::string_view kStdArrayFieldRel = "stdfield[]";
+// A C++ member declaration the field tables never read that may still give a std-template member's key ("Class#field", the bare
+// class name) another type (CodeRabbit, PR #1145; ingest_relations.h captureRivalField): an ARRAY member of a non-std type
+// (`User events[ 4 ];`) and any member declared under `#if` / `#else` other than a std-template one. The "stdfield" record's shape,
+// with an empty name; graph.h StdWrittenReceiverRule refuses (marks "mixed") the std proof of its key, and nothing else reads it.
+inline constexpr std::string_view kRivalFieldRel    = "rivalfield";
 // TORCH-OP-BRIDGE: a Python call through a PyTorch custom op — `torch.ops.<ns>.<op>( … )`, or `torch.ops.<ns>.<op>.default( … )`
 // — carries this mark + "<ns>.<op>" as its memberPath (recv FieldOfVar, recvVar "", memberCall false; the chain readers gate on
 // memberCall, the element readers on C/C++). resolveworker.h binds it to the BindKind::TorchOp alias "<ns>::<op>"

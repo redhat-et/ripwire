@@ -11532,7 +11532,7 @@ private:
         it->second.mixed = it->second.mixed || ( !fresh && ( it->second.head != head || it->second.array != array ) );
     }
     // every std-written declaration of a member ("Class#field", the bare class name as Rule 2b keys it); then any other
-    // declaration of the same key refuses it
+    // declaration of the same key refuses it — a field record, or a rival (model.h kRivalFieldRel) no field table reads
     void collectCppFields()
     {
         for( const Reference& r : ing_.references )
@@ -11564,6 +11564,23 @@ private:
             const bool stdRecord = langFacts( r.lang ).writtenStdReceiver == WrittenStdReceiver::CppStdTemplate && r.qualifier == "std"
                                 && ( r.viaArrow || isCppStdReceiverName( r.calleeName ) );
             if( const auto it = stdRecord ? cppStdFields_.end() : cppStdFields_.find( keyOf( ing_.symbols[ r.fromSymbol ].name, r.fieldName() ) ); it != cppStdFields_.end() )
+            {
+                it->second.mixed = true;
+            }
+        }
+        refuseRivalKeys();
+    }
+    // CodeRabbit (PR #1145): a rival declaration (model.h kRivalFieldRel: an array of a non-std type, a member under `#if`) no field
+    // table reads still gives its key another possible type, so that key proves nothing
+    void refuseRivalKeys()
+    {
+        for( const Reference& r : ing_.references )
+        {
+            if( cppStdFields_.empty() || !r.isCompose || r.fromSymbol == kNoNode || r.composeRel() != kRivalFieldRel )
+            {
+                continue;
+            }
+            if( const auto it = cppStdFields_.find( keyOf( ing_.symbols[ r.fromSymbol ].name, r.recvVar ) ); it != cppStdFields_.end() )
             {
                 it->second.mixed = true;
             }
