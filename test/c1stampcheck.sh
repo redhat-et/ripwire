@@ -29,6 +29,11 @@
 #     C10 a flipped byte, a truncation and another version in the record file: each refused cleanly
 #   D   a directory that is not a git repo: no git process at all, warm or cold, and no record written.
 #   E   the dirty bit is live: an untracked file appears (+dirty on the very next call) and disappears (gone on the next).
+#   F   include-directive config parsing (#1129): real `[include]` / `[includeIf ...]` `path` directives (mixed case,
+#       quoted `gitdir:` / `onbranch:`, tab-indented, odd spacing/comments, one-line, legacy dotted `[includeIf.gitdir]`,
+#       and global `$HOME/.gitconfig`) still disable the record (0 qstamp files); non-directive mentions of `include`
+#       (branch name, remote name, URL, value, comment, `[include]` without `path`, `[include "x"]`, `[includeIf]` without
+#       subsection) stay enabled (1 qstamp file), plus a premise check that total enabled qstamp files > 0.
 #   M   MUTATION CONTROLS — the same arms against the real binary with RIPWIRE_TEST_GITSTAMP_MUTANT set:
 #       trust  (a record served without re-reading its dependencies): C1-C8 must each FAIL;
 #       gitenv (the GIT_* bypass skipped): C9 must FAIL.
@@ -181,6 +186,7 @@ ARMS="commit branch packrefs config shallow detached worktree home gitdir record
 mkfix "$TMP/fixA" >/dev/null || { echo "c1stampcheck: fixture failed"; exit 2; }
 for a in $ARMS; do mkfix "$TMP/n-$a" >/dev/null; [ "$a" = record ] || mkfix "$TMP/m-$a" >/dev/null; done
 mkfix "$TMP/dirty" >/dev/null
+mkfix "$TMP/inc" >/dev/null
 mkdir -p "$TMP/nogit/sub"; cp "$TMP/fixA/a.c" "$TMP/fixA/main.c" "$TMP/nogit/"
 sleep 2
 
@@ -230,6 +236,73 @@ case "$e1" in *+dirty*) ok "E  +dirty on the very next call ($e1)" ;; *) no "E  
 if [ -z "$e2" ]; then no "E  no at= after the file went"
 else case "$e2" in *+dirty*) no "E  still dirty after the file went ($e2)" ;; *) ok "E  clean again on the next call ($e2)" ;; esac; fi
 if [ "$( eqcold E3 E3.cold )" = 1 ] && [ "$( eqcold E4 E4.cold )" = 1 ]; then ok "E  both answers equal cold runs'"; else no "E  a dirty-flip answer differs from a cold run's"; fi
+
+# ── F: include-directive config parsing (#1129) ───────────────────────────────────────────────────────────────────
+echo "F: include-directive config parsing"
+cp "$TMP/inc/.git/config" "$TMP/inc.config.orig"
+INC_ENABLED_TOTAL=0
+
+# inc_arm TAG WANT TARGET SNIPPET — write SNIPPET (appended to repo config or written as global $H/.gitconfig),
+# run two --for calls with a fresh cache dir, and check ripwire-qstamp-* count (WANT=0 disabled, WANT=1 enabled).
+inc_arm()
+{
+    local tag="$1" want="$2" target="$3" snip="$4"
+    local c="$TMP/c-F-$tag"
+    cp "$TMP/inc.config.orig" "$TMP/inc/.git/config"
+    rm -f "$H/.gitconfig"
+    if [ "$target" = global ]; then
+        printf '%s\n' "$snip" >"$H/.gitconfig"
+    else
+        printf '\n%s\n' "$snip" >>"$TMP/inc/.git/config"
+    fi
+    call "$TMP/inc" "$c" "F.$tag.1"
+    call "$TMP/inc" "$c" "F.$tag.2"
+    rm -f "$H/.gitconfig"
+    cp "$TMP/inc.config.orig" "$TMP/inc/.git/config"
+    local n
+    n="$( find "$c" -name 'ripwire-qstamp-*' | wc -l | tr -d ' ' )"
+    if [ "$want" = 1 ]; then
+        INC_ENABLED_TOTAL=$(( INC_ENABLED_TOTAL + n ))
+        if [ "$n" = 1 ] && [ "$LAST_STAMP" = 0 ]; then
+            ok "F  $tag: enabled (qstamp=$n, second-call stamp=$LAST_STAMP)"
+        else
+            no "F  $tag: expected enabled (qstamp=1, stamp=0), got qstamp=$n, stamp=$LAST_STAMP"
+        fi
+    else
+        if [ "$n" = 0 ] && [ "$LAST_STAMP" -gt 0 ]; then
+            ok "F  $tag: disabled (qstamp=$n, second-call stamp=$LAST_STAMP)"
+        else
+            no "F  $tag: expected disabled (qstamp=0, stamp>0), got qstamp=$n, stamp=$LAST_STAMP"
+        fi
+    fi
+}
+
+# Still disabled: real include directives (repo and global config).
+inc_arm dis-include            0 local  $'[include]\n\tpath = /nonexistent/ripwire-inc-1.gitconfig'
+inc_arm dis-mixed-case         0 local  $'[Include]\n\tPath = /nonexistent/ripwire-inc-2.gitconfig'
+inc_arm dis-includeif-gitdir   0 local  $'[includeIf "gitdir:~/w/"]\n\tpath = /nonexistent/ripwire-inc-3.gitconfig'
+inc_arm dis-includeif-onbranch 0 local  $'[includeif "onbranch:main"]\n\tpath=/nonexistent/ripwire-inc-4.gitconfig'
+inc_arm dis-global             0 global $'[include]\n\tpath = /nonexistent/ripwire-inc-global.gitconfig'
+inc_arm dis-spacing-comment    0 local  $'[include]   # trailing comment\n\tpath   =   /nonexistent/ripwire-inc-5.gitconfig ; inline comment'
+inc_arm dis-oneline            0 local  '[include] path = /nonexistent/ripwire-inc-6.gitconfig'
+inc_arm dis-dotted-includeif   0 local  $'[includeIf.gitdir]\n\tpath = /nonexistent/ripwire-inc-7.gitconfig'
+
+# Now enabled: non-directive appearances of `include`.
+inc_arm en-branch              1 local  $'[branch "include-fix"]\n\tremote = origin\n\tmerge = refs/heads/include-fix'
+inc_arm en-remote              1 local  $'[remote "include"]\n\turl = https://example.invalid/repo.git'
+inc_arm en-url                 1 local  $'[remote "origin"]\n\turl = https://example.invalid/include/repo.git'
+inc_arm en-value               1 local  $'[alias]\n\tinc = !echo include'
+inc_arm en-comment             1 local  '# include me later'
+inc_arm en-include-nopath      1 local  $'[include]\n\tother = 1'
+inc_arm en-include-sub         1 local  $'[include "x"]\n\tpath = /nonexistent/ripwire-inc-sub.gitconfig'
+inc_arm en-includeif-nosub     1 local  $'[includeIf]\n\tpath = /nonexistent/ripwire-inc-nosub.gitconfig'
+
+# Premise guard: enabled arms must actually produce qstamp records.
+if [ "$INC_ENABLED_TOTAL" -gt 0 ]; then
+    ok "F  premise: enabled arms produced $INC_ENABLED_TOTAL qstamp file(s) (> 0)"
+else
+    no "F  premise: enabled arms produced 0 qstamp files (arms could not fire)"
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "c1stampcheck: FAILURES above"
 exit "$fail"

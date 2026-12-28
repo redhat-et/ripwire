@@ -18,7 +18,8 @@
 //     present means no record);
 //   * configuration — every config file git itself says it read (warmsnap.h collectGitInputs: the repo's config, the
 //     worktree's config.worktree, the global and system files, the standard ones that do not exist yet); any of them
-//     that mentions `include` means no record, since an include can name a file that does not exist yet;
+//     that carries an include directive (`path` under `[include]` or `[includeIf …]`) or syntax the scanner cannot
+//     parse cleanly means no record, since an include can name a file that does not exist yet;
 //   * the environment — HOME, XDG_CONFIG_HOME, PATH, DEVELOPER_DIR and which git PATH finds; the process uid and the
 //     owners of the top level and the gitdir (git's safe.directory check). Any GIT_* variable outside a short inert list
 //     (tracing, editor, pager, prompt, transport: kInertGitVarPrefixes) means the record is neither read nor written:
@@ -51,12 +52,15 @@
 #include "infra/os.h"
 #include "infra/Diagnostics.h"
 #include "infra/profileScope.h"
+#include "infra/strkern.h"       // strkern::isAscii* / equalsIgnoreAsciiCase — git-config include scanner
 #include "infra/tablelookup.h"   // envChoice — the test hook's one-of-N switch
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -275,8 +279,287 @@ inline bool addHistoryDeps( std::vector<depwatch::Dep>& deps, const std::string&
     return true;
 }
 
+// ── fail-closed git-config include scanner ──────────────────────────────────────────────────────────────────────────
+// Answers true to refuse the STAMP record: either the config defines a real include directive (`path` under `[include]`
+// with no subsection, or under `[includeIf "<condition>"]` / legacy `[includeIf.<condition>]`), or it contains syntax
+// this scanner cannot parse cleanly. Fail-closed is safe because a wrong "enabled" (false) could miss an included file
+// and serve stale STAMP answers, whereas a wrong "disabled" (true) only skips the cache and costs warm-run speed.
+inline void consumeConfigLineBreak( std::string_view s, std::ptrdiff_t& pos ) noexcept
+{
+    const std::ptrdiff_t n = std::ssize( s );
+    if( pos < n && s[ std::size_t( pos ) ] == '\r' )
+    {
+        pos += 2;   // caller verified every '\r' is paired with '\n'
+    }
+    else if( pos < n && s[ std::size_t( pos ) ] == '\n' )
+    {
+        ++pos;
+    }
+}
+
+inline void skipConfigComment( std::string_view s, std::ptrdiff_t& pos ) noexcept
+{
+    const std::ptrdiff_t n = std::ssize( s );
+    while( pos < n && s[ std::size_t( pos ) ] != '\n' && s[ std::size_t( pos ) ] != '\r' )
+    {
+        ++pos;
+    }
+    consumeConfigLineBreak( s, pos );
+}
+
+// Reads a value after `=`, honouring quotes, valid escapes (\n \t \b \\ \"), line continuations (inside or outside
+// quotes), and unquoted #/; comments. Returns false on any syntax error (fail-closed).
+inline bool skipConfigValue( std::string_view s, std::ptrdiff_t& pos ) noexcept
+{
+    const std::ptrdiff_t n        = std::ssize( s );
+    bool                 inQuotes = false;
+    while( pos < n )
+    {
+        const char c = s[ std::size_t( pos ) ];
+        if( c == '\n' || c == '\r' )
+        {
+            if( !VALIDATE( !inQuotes, "gitstampcache: unclosed quote before line break in git config value" ) )
+            {
+                return false;
+            }
+            consumeConfigLineBreak( s, pos );
+            return true;
+        }
+        if( c == '"' )
+        {
+            inQuotes = !inQuotes;
+            ++pos;
+            continue;
+        }
+        if( c == '\\' )
+        {
+            ++pos;
+            if( !VALIDATE( pos < n, "gitstampcache: trailing backslash at end of git config value" ) )
+            {
+                return false;
+            }
+            const char esc = s[ std::size_t( pos ) ];
+            if( esc == '\n' || esc == '\r' )
+            {
+                consumeConfigLineBreak( s, pos );
+                continue;
+            }
+            const bool isKnownEsc = esc == 'n' || esc == 't' || esc == 'b' || esc == '\\' || esc == '"';
+            if( !VALIDATE( isKnownEsc, "gitstampcache: unrecognized escape sequence in git config value" ) )
+            {
+                return false;
+            }
+            ++pos;
+            continue;
+        }
+        if( !inQuotes && ( c == '#' || c == ';' ) )
+        {
+            skipConfigComment( s, pos );
+            return true;
+        }
+        ++pos;
+    }
+    return VALIDATE( !inQuotes, "gitstampcache: unclosed quote at end of git config value" );
+}
+
+enum class ConfigSection : std::uint8_t
+{
+    None,      // before any section header
+    Other,     // any section whose `path` key is not an include directive
+    Include,   // [include] (no subsection), or [includeIf "<condition>"] / legacy [includeIf.<condition>]
+};
+
+// Reads `[section]`, `[section "subsection"]`, or legacy `[section.subsection]` starting at '['. Returns nullopt on any
+// syntax error or ambiguity (fail-closed).
+inline std::optional<ConfigSection> parseConfigHeader( std::string_view s, std::ptrdiff_t& pos ) noexcept
+{
+    const std::ptrdiff_t n = std::ssize( s );
+    ++pos;   // '['
+    const std::ptrdiff_t secStart = pos;
+    while( pos < n && ( strkern::isAsciiAlnum( s[ std::size_t( pos ) ] ) || s[ std::size_t( pos ) ] == '-' || s[ std::size_t( pos ) ] == '.' ) )
+    {
+        ++pos;
+    }
+    const std::string_view rawSec = s.substr( std::size_t( secStart ), std::size_t( pos - secStart ) );
+    if( !VALIDATE( !rawSec.empty() && pos < n, "gitstampcache: empty or unterminated section header in git config" ) )
+    {
+        return std::nullopt;
+    }
+
+    // Legacy dotted syntax (`section.subsection`) splits on the first dot; reject leading/trailing dots as ambiguous.
+    const std::size_t dotPos  = rawSec.find( '.' );
+    bool              hasSub  = dotPos != std::string_view::npos;
+    std::string_view  secName = rawSec;
+    if( hasSub )
+    {
+        secName = rawSec.substr( 0, dotPos );
+        if( !VALIDATE( !secName.empty() && rawSec.back() != '.', "gitstampcache: ambiguous dotted section header in git config" ) )
+        {
+            return std::nullopt;
+        }
+    }
+
+    // Either close immediately (`]`) or read whitespace + quoted subsection + `]`.
+    if( s[ std::size_t( pos ) ] == ']' )
+    {
+        ++pos;
+    }
+    else if( !VALIDATE( strkern::isAsciiBlank( s[ std::size_t( pos ) ] ), "gitstampcache: unexpected character after section name in git config header" ) )
+    {
+        return std::nullopt;
+    }
+    else
+    {
+        while( pos < n && strkern::isAsciiBlank( s[ std::size_t( pos ) ] ) )
+        {
+            ++pos;
+        }
+        if( !VALIDATE( pos < n && s[ std::size_t( pos ) ] == '"', "gitstampcache: expected quoted subsection in git config header" ) )
+        {
+            return std::nullopt;
+        }
+        ++pos;   // opening '"'
+        bool isClosed = false;
+        while( pos < n )
+        {
+            const char c = s[ std::size_t( pos ) ];
+            if( c == '"' )
+            {
+                ++pos;
+                isClosed = true;
+                break;
+            }
+            if( !VALIDATE( c != '\n' && c != '\r', "gitstampcache: newline inside quoted subsection in git config header" ) )
+            {
+                return std::nullopt;
+            }
+            if( c == '\\' )
+            {
+                ++pos;
+                const bool isSubEsc = pos < n && ( s[ std::size_t( pos ) ] == '"' || s[ std::size_t( pos ) ] == '\\' );
+                if( !VALIDATE( isSubEsc, "gitstampcache: invalid escape inside quoted subsection in git config header" ) )
+                {
+                    return std::nullopt;
+                }
+                ++pos;
+                continue;
+            }
+            ++pos;
+        }
+        if( !VALIDATE( isClosed && pos < n && s[ std::size_t( pos ) ] == ']', "gitstampcache: unclosed quoted subsection or missing ']' in git config header" ) )
+        {
+            return std::nullopt;
+        }
+        ++pos;
+        hasSub = true;
+    }
+
+    const bool isInclude = ( !hasSub && strkern::equalsIgnoreAsciiCase( secName, "include" ) ) || ( hasSub && strkern::equalsIgnoreAsciiCase( secName, "includeif" ) );
+    return isInclude ? ConfigSection::Include : ConfigSection::Other;
+}
+
+inline bool configRefusesRecord( std::string_view bytes ) noexcept
+{
+    // Reject NUL bytes and bare CR up front so every helper may treat '\r' as the start of CRLF.
+    const std::ptrdiff_t n = std::ssize( bytes );
+    for( std::ptrdiff_t i = 0; i < n; ++i )
+    {
+        const char c        = bytes[ std::size_t( i ) ];
+        const bool isLineOk = c != '\0' && ( c != '\r' || ( i + 1 < n && bytes[ std::size_t( i + 1 ) ] == '\n' ) );
+        if( !VALIDATE( isLineOk, "gitstampcache: NUL byte or bare CR in git config" ) )
+        {
+            return true;
+        }
+    }
+
+    // Skip an optional UTF-8 BOM at offset 0.
+    std::ptrdiff_t pos = 0;
+    if( bytes.starts_with( "\xEF\xBB\xBF" ) )
+    {
+        pos = 3;
+    }
+
+    ConfigSection section = ConfigSection::None;
+    while( pos < n )
+    {
+        // Skip horizontal whitespace, blank lines, and comments.
+        const char c = bytes[ std::size_t( pos ) ];
+        if( strkern::isAsciiBlank( c ) )
+        {
+            ++pos;
+            continue;
+        }
+        if( c == '\n' || c == '\r' )
+        {
+            consumeConfigLineBreak( bytes, pos );
+            continue;
+        }
+        if( c == '#' || c == ';' )
+        {
+            skipConfigComment( bytes, pos );
+            continue;
+        }
+        if( c == '[' )
+        {
+            const std::optional<ConfigSection> next = parseConfigHeader( bytes, pos );
+            if( !VALIDATE( next.has_value(), "gitstampcache: malformed section header in git config" ) )
+            {
+                return true;
+            }
+            section = *next;
+            continue;
+        }
+
+        // Variable line: must appear inside a section and begin with an ASCII letter.
+        const bool isKeyStart = section != ConfigSection::None && strkern::isAsciiAlpha( c );
+        if( !VALIDATE( isKeyStart, "gitstampcache: config entry outside a section or key not starting with an ASCII letter" ) )
+        {
+            return true;
+        }
+        const std::ptrdiff_t keyStart = pos;
+        ++pos;
+        while( pos < n && ( strkern::isAsciiAlnum( bytes[ std::size_t( pos ) ] ) || bytes[ std::size_t( pos ) ] == '-' ) )
+        {
+            ++pos;
+        }
+        const std::string_view key = bytes.substr( std::size_t( keyStart ), std::size_t( pos - keyStart ) );
+        while( pos < n && strkern::isAsciiBlank( bytes[ std::size_t( pos ) ] ) )
+        {
+            ++pos;
+        }
+
+        // Accept either a bare key (`key\n` / EOF) or `key = value`, refusing any `path` under an include section.
+        const bool isIncludePath = section == ConfigSection::Include && strkern::equalsIgnoreAsciiCase( key, "path" );
+        if( pos == n || bytes[ std::size_t( pos ) ] == '\n' || bytes[ std::size_t( pos ) ] == '\r' )
+        {
+            if( isIncludePath )
+            {
+                return true;
+            }
+            consumeConfigLineBreak( bytes, pos );
+            continue;
+        }
+        // Unexpected trailing token after key (e.g. dotted key `path.foo`, invalid char, or bare key + text).
+        if( !VALIDATE( bytes[ std::size_t( pos ) ] == '=', "gitstampcache: unexpected trailing token after key in git config" ) )
+        {
+            return true;
+        }
+        ++pos;
+        if( isIncludePath )
+        {
+            return true;
+        }
+        const bool isValueOk = skipConfigValue( bytes, pos );
+        if( !VALIDATE( isValueOk, "gitstampcache: malformed value in git config" ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Every row read by THIS record's rules (collectGitInputs read its own without the symlink refusal); false on doubt, and on
-// any configuration that mentions `include`, which can name a file that does not exist yet.
+// any configuration that carries an include directive (which can name a file that does not exist yet) or unparseable syntax.
 inline bool readAllDeps( std::vector<depwatch::Dep>& deps )
 {
     for( depwatch::Dep& d : deps )
@@ -289,7 +572,7 @@ inline bool readAllDeps( std::vector<depwatch::Dep>& deps )
         if( d.seam == depwatch::Seam::WholeFile && d.answer != depwatch::kAbsent && isConfigFile( d.path ) )
         {
             const std::optional<std::string> bytes = pathguard::readRegularFileNoFollow( d.path );
-            if( !bytes || mention_detail::asciiLower( *bytes ).contains( "include" ) )
+            if( !bytes || configRefusesRecord( *bytes ) )
             {
                 return false;
             }
