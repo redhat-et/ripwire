@@ -180,7 +180,9 @@ Keep any other servers. If Zed cannot find `ripwire`, use the executable's absol
 }
 ```
 
-Paste the rules block into the project's [`AGENTS.md`](https://zed.dev/docs/ai/instructions).
+Paste the rules block into the project's `AGENTS.md` unless a [higher-priority instruction file](https://zed.dev/docs/ai/instructions)
+exists. Zed reads only the first match, so use the first existing file in this order instead:
+`.rules`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `AGENT.md`.
 In a new Zed Agent thread, ask it to use Ripwire's `for` tool on a task and check the tool result.
 
 On 2026-12-28, Zed 1.33.0 on macOS arm64 passed all 33 tools from ripwire 0.7.3-dev.7

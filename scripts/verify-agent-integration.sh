@@ -66,7 +66,7 @@ require(command == "ripwire" or os.path.isabs(command), "expected ripwire or an 
 resolved = shutil.which(command)
 require(resolved and os.path.samefile(resolved, binary), "command missing, not executable or resolves to another binary")
 if command == "ripwire":
-    print("ripwire on minimal PATH (/usr/bin:/bin): " + (shutil.which(command, path="/usr/bin:/bin") or "not found"), flush=True)
+    print("minimal PATH (/usr/bin:/bin): " + (shutil.which(command, path="/usr/bin:/bin") or "not found"), end=". ", flush=True)
 
 requests = [
     dict(id=1, method="initialize", params=dict(protocolVersion="2025-11-25", capabilities={}, clientInfo=dict(name="verify", version="1"))),
@@ -80,7 +80,11 @@ require(init["id"] == 1 and init["result"]["serverInfo"]["name"] == "ripwire", "
 tools = listing["result"]["tools"]
 count = re.search(r"\((\d+) total\)", recipe)
 require(listing["id"] == 2 and tools and count and len(tools) == int(count[1]), "tools/list count differs from recipe or empty")
-require(len({t["name"] for t in tools if t["name"]}) == len(tools), "missing or duplicate tool names")
+names = {t["name"] for t in tools if t["name"]}
+require(len(names) == len(tools), "missing or duplicate tool names")
+groups = re.findall(r"^#   (?:read|flagship reflex|edit): +(.+)$", recipe, re.MULTILINE)
+advertised = [name.strip() for group in groups for name in group.split(",")]
+require(len(advertised) == len(tools) and set(advertised) == names, "tools/list names differ from recipe")
 print(f"{key} JSON, executable, initialize and tools/list ({len(tools)} tools)")
 PY
     )"; then
@@ -171,7 +175,7 @@ cat <<EOF
 
 <details><summary><b>verify-agent-integration.sh $AGENT</b> — $( uname -s ) $( uname -m )</summary>
 
-\`ripwire $( "$BIN" --version 2>/dev/null | head -1 )\` · agent version: <!-- paste \`$AGENT --version\` -->
+\`$( "$BIN" --version 2>/dev/null | head -1 )\` · agent version: <!-- paste \`$AGENT --version\` -->
 
 **Phase 1 (automated): $pass passed, $failn failed**
 $RESULTS

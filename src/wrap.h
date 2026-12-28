@@ -172,7 +172,7 @@ inline constexpr AgentTarget kAgentTargets[] = {
       "~/.codeium/windsurf", "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false, "~/.codeium/windsurf/mcp_config.json" },
     { "gemini",   "Gemini CLI",   "GEMINI.md",                   "",
       "~/.gemini",           "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false, "~/.gemini/settings.json" },
-    { "zed",      "Zed",          "AGENTS.md",                   "",
+    { "zed",      "Zed",          "AGENTS.md",                   "If any of these exist, paste into the first one instead: .rules, .cursorrules, .windsurfrules, .clinerules, .github/copilot-instructions.md, AGENT.md",
       "~/.config/zed",       "",                                 "",            false, WrapPrimary::Mcp,     McpForm::Json,       "",                                    "",                    "", "", false, "~/.config/zed/settings.json", "context_servers" },
     { "opencode", "opencode",     "AGENTS.md",                   "also read globally from ~/.config/opencode/AGENTS.md",
       "~/.config/opencode",  "",                                 "",            false, WrapPrimary::Cli,     McpForm::JsonMcpKey, "",                                    "",                    "", "", false },
@@ -537,6 +537,10 @@ inline void wrapPrintBlurb( std::FILE* out, const std::string_view agent )
 
     rw::emitTo( out, "#\n# context wiring — a binary on PATH is invisible to an agent until its rules file says when\n"
                        "# to reach for it. Paste the block below into {}:\n", std::string_view( targetFile.data(), targetFile.size() ) );
+    if( blurbRow->primary == WrapPrimary::Mcp && !blurbRow->contextNote.empty() )
+    {
+        rw::emitTo( out, "# {}\n", blurbRow->contextNote );
+    }
     const std::string_view agentsMdImport = wrapAgentsMdImport( out, targetFile );
     rw::emitTo( out, "# --- paste into {} ---\n{}", std::string_view( targetFile.data(), targetFile.size() ), agentsMdImport );
     const bool routesSubagents = !blurbRow->subagentBrief.empty();

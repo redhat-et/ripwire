@@ -156,6 +156,8 @@ echo "=== 2c. every MCP-capable NON-claude agent still lists the FULL server's v
 # "(N total)" with that N. aider has no MCP surface and is excluded.
 FULL_COUNT="$( wc -l <"$TMP/full_verbs" | tr -d ' ' )"
 # Zed reads context_servers. Check the entire object, including the filtered argv.
+"$BIN" wrap zed --force | grep -qF '.rules, .cursorrules, .windsurfrules, .clinerules, .github/copilot-instructions.md, AGENT.md' \
+    || no "Zed recipe omits files that take precedence over AGENTS.md"
 for spec in full core; do
     "$BIN" wrap zed --force "--mcp-tools=$spec" >"$TMP/zed" 2>&1 || no "wrap zed failed ($spec)"
     if python3 - "$TMP/zed" "$spec" <<'PYZ'
@@ -173,6 +175,28 @@ PYZ
     else no "invalid Zed settings ($spec)"
     fi
 done
+
+# Keep the count intact but replace an advertised name. Put the proxy on PATH so the
+# recipe resolves back to it and both calls still reach the real binary under test.
+mkdir -p "$TMP/proxy"
+cat >"$TMP/proxy/ripwire" <<'PROXY'
+#!/usr/bin/env bash
+if [ "$1" = wrap ] && [ "$MUTATE" = yes ]; then
+    "$REAL_BIN" "$@" | sed 's/^#   read:  *[^,]*/#   read:             unexpected_tool/'
+else
+    exec "$REAL_BIN" "$@"
+fi
+PROXY
+chmod +x "$TMP/proxy/ripwire"
+verify_zed() {
+    PATH="$TMP/proxy:$PATH" RIPWIRE_BIN="$TMP/proxy/ripwire" REAL_BIN="$BIN" MUTATE="$1" \
+        bash "$ROOT/scripts/verify-agent-integration.sh" zed >"$TMP/verify" 2>&1
+}
+if verify_zed no && ! verify_zed yes && grep -qF 'tools/list names differ' "$TMP/verify"; then
+    ok "Zed verification rejects a swapped tool even at the right count"
+else
+    no "Zed verification mutation control: $( head -5 "$TMP/verify" )"
+fi
 
 for _agent in codex cursor windsurf gemini zed opencode openclaw hermes; do
     _out="$( "$BIN" wrap "$_agent" 2>&1 )"
