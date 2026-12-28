@@ -2876,7 +2876,11 @@ struct ReceiverEvidence
         for( std::vector<NodeId>& v : fnsByFile )     { std::sort( v.begin(), v.end(), byStart ); }
         for( const Symbol& s : ing.symbols )
         {
-            if( !s.scope.empty() )
+            // a nested Swift TYPE's scope (DefScopeWalker::SwiftTypes) names where it is declared for `extension A.B: P`, not an
+            // instance owner: as an ownerClass the implicit-receiver ladder bound a bare `Inner(...)` inside `Outer` to a top-level
+            // namesake (#1164 review). Such a type falls through to the classLike skip below, as before #1153.
+            const bool declScopeOnly = classLike( s.kind ) && langFacts( s.lang ).defScopeWalker == DefScopeWalker::SwiftTypes;
+            if( !s.scope.empty() && !declScopeOnly )
             {
                 ownerClass[ s.id ] = s.scope;   // the extractor's own scope (Python, C++, Kotlin, Ruby, JS prototype members)
                 continue;
