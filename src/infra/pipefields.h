@@ -42,6 +42,10 @@ public:
         Clock::duration   silence  = Clock::duration::zero();
     };
 
+    std::size_t     maxBytes       = SIZE_MAX;   // raw pipe bytes, including separators; zero permits only EOF
+    std::size_t     bytesRead      = 0;
+    bool            byteCapped     = false;
+    bool            readFailed     = false;
     bool            timedOut       = false;   // the total deadline passed
     bool            silenced       = false;   // the stream wrote nothing for `silence`
     Clock::duration longestSilence = Clock::duration::zero();
@@ -77,7 +81,7 @@ public:
     }
 
 private:
-    bool stopping() const noexcept { return timedOut || silenced || ( abandon_ != nullptr && abandon_->load( std::memory_order_relaxed ) ); }
+    bool stopping() const noexcept { return timedOut || silenced || byteCapped || readFailed || ( abandon_ != nullptr && abandon_->load( std::memory_order_relaxed ) ); }
 
     // The next moment a clock decides: the total deadline, or the silence limit counted from the last block.
     Clock::time_point nextStop() const noexcept
@@ -106,7 +110,10 @@ private:
             // git wrote meanwhile first (a wait of at least 1 ms), so a starved reader is never mistaken for a silent git.
             const Clock::duration waitFor = std::clamp( nextStop() - now, Clock::duration::zero(), Clock::duration( std::chrono::milliseconds( kPollMs ) ) );
             const std::int64_t    leftMs  = std::chrono::duration_cast<std::chrono::milliseconds>( waitFor ).count() + 1;
-            const long got = os::pipeReadSome( pipe_, block_.data(), block_.size(), static_cast<int>( leftMs ) );
+            // One lookahead byte distinguishes exact EOF from overflow, even when a previous batch spent the entire budget.
+            const auto remaining = maxBytes - bytesRead;
+            const auto request = remaining < block_.size() ? remaining + 1 : block_.size();
+            const long got = os::pipeReadSome( pipe_, block_.data(), request, static_cast<int>( leftMs ) );
             if( got == os::kPipeNothingYet )
             {
                 silenced = silence_ != Clock::duration::zero() && Clock::now() >= lastBlockAt_ + silence_;
@@ -115,14 +122,23 @@ private:
             const auto arrived = Clock::now();
             longestSilence = std::max( longestSilence, arrived - lastBlockAt_ );
             lastBlockAt_   = arrived;
-            if( got <= 0 )
-            {
-                return false;
-            }
-            len_ = static_cast<std::size_t>( got );
-            return true;
+            return acceptBlock( got );
         }
         return false;
+    }
+
+    bool acceptBlock( long got ) noexcept
+    {
+        if( got <= 0 )
+        {
+            readFailed = got < 0;
+            return false;
+        }
+        if( maxBytes != SIZE_MAX ) { bytesRead += static_cast<std::size_t>( got ); }
+        byteCapped = bytesRead > maxBytes;
+        if( byteCapped ) { return false; }
+        len_ = static_cast<std::size_t>( got );
+        return true;
     }
 
     std::FILE*               pipe_;

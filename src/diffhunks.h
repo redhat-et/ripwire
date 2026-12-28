@@ -89,11 +89,14 @@ inline bool parseHunkHeaderLine( const char* buf, DiffHunk& out )
 // and 5 under diff.interHunkContext=3 print as one hunk -2,4 +2,4), so the unchanged lines between two edits read as edited. It
 // sits before --no-ext-diff so the per-path substring qchurnmemocheck pins stays contiguous.
 // `baseRev`: the commit the working tree is diffed against — HEAD, or a resolved sha (#1064: --quality-delta=A.., quoted).
-inline std::string gitDiffHunksCmd( const std::string& root, const std::string& quotedPathspec, std::string_view baseRev = "HEAD" )
+// The working-tree prior supplies a nonempty batch of literal paths. Other readers keep their existing pathspec semantics.
+inline std::string gitDiffHunksCmd( const std::string& root, const std::string& quotedPathspec, std::string_view baseRev = "HEAD", bool literalBatch = false )
 {
-    return gitCmd( " -c core.quotepath=false -c diff.algorithm=myers -C " ) + shSingleQuote( root )
+    EXPECTS( !literalBatch || !quotedPathspec.empty() );
+    return gitCmd( " -c core.quotepath=false -c diff.algorithm=myers -C " ) + shSingleQuote( root ) + ( literalBatch ? " --literal-pathspecs" : "" )
          + " diff --inter-hunk-context=0 --no-ext-diff --no-textconv --ignore-submodules=dirty --unified=0 --no-color"
-         + ( quotedPathspec.empty() ? " --src-prefix=a/ --dst-prefix=b/" : "" )   // whole-tree only: the per-path form is pinned byte-for-byte by qchurnmemocheck
+         + ( quotedPathspec.empty() || literalBatch ? " --src-prefix=a/ --dst-prefix=b/" : "" )   // per-path form pinned by qchurnmemocheck
+         + ( literalBatch ? " --no-relative --no-renames" : "" )
          + " " + ( baseRev == "HEAD" ? std::string( "HEAD" ) : shSingleQuote( std::string( baseRev ) ) ) + quotedPathspec + " 2>/dev/null";
 }
 
