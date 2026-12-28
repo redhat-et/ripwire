@@ -2016,6 +2016,63 @@ inline TSNode svBodyStart( TSNode defNode )
     return body;
 }
 
+// The owner a Swift ancestor names for a type declared inside it, or nullopt when the ancestor is no owner: a struct / class / enum /
+// actor / protocol its own name; an extension the last segment of its extended type as written (`extension Foundation.
+// PredicateExpressions` → "PredicateExpressions"); a function, init, deinit or subscript its name (a function-local type).
+inline std::optional<std::string> swiftOwnerNameOf( TSNode p, std::string_view src )
+{
+    const char* t = ts_node_type( p );
+    if( kindIs( t, "class_declaration" ) || kindIs( t, "protocol_declaration" ) )
+    {
+        const TSNode name = fieldChild( p, NodeField::Name );
+        if( ts_node_is_null( name ) )
+        {
+            return std::nullopt;
+        }
+        if( !kindIs( ts_node_type( name ), "user_type" ) )
+        {
+            return std::string( nodeTextOf( name, src ) );
+        }
+        const std::string path = swiftWrittenTypePath( name, src );   // an extension
+        return path.substr( path.rfind( '.' ) + 1 );   // npos + 1 == 0: a one-segment path whole
+    }
+    if( kindIs( t, "function_declaration" ) )
+    {
+        return std::string( nodeTextOf( fieldChild( p, NodeField::Name ), src ) );
+    }
+    if( kindIs( t, "init_declaration" ) || kindIs( t, "deinit_declaration" ) || kindIs( t, "subscript_declaration" ) )
+    {
+        const std::string_view kind( t );
+        return std::string( kind.substr( 0, kind.find( '_' ) ) );   // the keyword the definition is named by (tags.scm)
+    }
+    return std::nullopt;
+}
+
+inline constexpr std::array<std::string_view, 4> kSwiftTypeDeclKinds = { "class_declaration", "protocol_declaration", "typealias_declaration",
+                                                                        "associatedtype_declaration" };
+
+// Swift (DefScopeWalker::SwiftTypes, #1153 review): a nested TYPE's immediate owner (swiftOwnerNameOf of the nearest owner above it),
+// the IMMEDIATE-segment contract every scope walker keeps (`struct A { struct B { struct C {} } }` → C's "B"). graph.h
+// siblingPathAdmits reads it to match an `extension A.B: P` against the type it names. A function-local type scopes to its
+// function, so it never reads as top-level. "" for a top-level type and for every definition that is no type: a member keeps no
+// scope, as before.
+inline std::string swiftTypeOwnerOf( TSNode nameNode, std::string_view src )
+{
+    const TSNode def = parentOf( nameNode );
+    if( ts_node_is_null( def ) || !isOneOf( ts_node_type( def ), kSwiftTypeDeclKinds ) )
+    {
+        return {};
+    }
+    for( TSNode p = parentOf( def ); !ts_node_is_null( p ); p = parentOf( p ) )
+    {
+        if( std::optional<std::string> owner = swiftOwnerNameOf( p, src ) )
+        {
+            return std::move( *owner );
+        }
+    }
+    return {};
+}
+
 // The scope the language's walker gives the definition named by `nameNode`; "" for a language with no row.
 inline std::string defScopeOf( Lang lang, TSNode nameNode, std::string_view src )
 {
@@ -2027,6 +2084,7 @@ inline std::string defScopeOf( Lang lang, TSNode nameNode, std::string_view src 
     case DefScopeWalker::Proto:  return protoEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::Zig:    return zigEnclosingScopeOf( nameNode, src );
     case DefScopeWalker::SystemVerilog: return svEnclosingScopeOf( nameNode, src );
+    case DefScopeWalker::SwiftTypes: return swiftTypeOwnerOf( nameNode, src );
     case DefScopeWalker::None:   break;
     }
     return {};

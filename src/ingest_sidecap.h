@@ -3312,7 +3312,7 @@ inline DefScope definitionScopeOf( const TagsFile& file, const TagsMatch& m, con
         return DefScope{ qualifier.empty() ? enclosingScopeOf( id.name.node, file.src ) : std::move( qualifier ), cppDefinitionRootsStd( id.name.node, file.src ) };
     }
     if( langFacts( lang ).defScopeWalker != DefScopeWalker::None )
-    { // Python, Go, Rust, Kotlin, Proto: LangFacts::defScopeWalker
+    { // Python, Go, Rust, Kotlin, Proto, Zig, SystemVerilog, Swift (types only): LangFacts::defScopeWalker
         return DefScope{ defScopeOf( lang, id.name.node, file.src ) };
     }
     if( lang == Lang::Elixir )

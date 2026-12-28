@@ -1194,6 +1194,24 @@ void captureBases( TSNode classNode, std::uint32_t fileId, Lang lang, std::strin
     } );
 }
 
+// Swift: a written type path as dotted segments, generic arguments and whitespace dropped (emitCapturedImplBase below; ingest_names.h
+// swiftTypeOwnerPathOf) — `Foundation.PredicateExpressions`,
+// `Array<Int>` → `Array`. A user_type's segments are its type_identifier children (a type_arguments child holds its own).
+inline std::string swiftWrittenTypePath( TSNode userType, std::string_view src )
+{
+    std::string out;
+    const std::uint32_t count = ts_node_named_child_count( userType );
+    for( std::uint32_t i = 0; i < count; ++i )
+    {
+        const TSNode seg = ts_node_named_child( userType, i );
+        if( kindIs( ts_node_type( seg ), "type_identifier" ) )
+        {
+            out.append( out.empty() ? "" : "." ).append( nodeTextOf( seg, src ) );
+        }
+    }
+    return out;
+}
+
 // Rust `impl Trait for Type` (family 4, slice 4d, #489): the base relation a queries/rust/tags.scm @reference.base match
 // names, read here when the match also carries the @implementor capture (ingest_sidecap.h specialReferenceFate). The impl
 // is a SIBLING of `struct Type;`, not a child of it, so the inherit reference cannot name its derived type by byte span
@@ -1223,6 +1241,12 @@ inline void emitCapturedImplBase( TSNode traitNode, TSNode typeNode, TSNode self
     }
     RawRef& r   = refs.back();
     r.qualifier = finalSegment( src.substr( da, db - da ) );   // the DERIVED type name (Car/Bike) — resolved by name in buildGraph
+    // #1153 review: Swift keeps the extended type's written path when it is qualified (`Right.Item`, `Swift.Range`), which
+    // graph.h siblingPathAdmits matches against each candidate's declared owner (LangFacts::implementorWrittenPath); Rust keeps none
+    if( langFacts( lang ).implementorWrittenPath && kindIs( ts_node_type( typeNode ), "user_type" ) && ts_node_named_child_count( typeNode ) > 1 )
+    {
+        r.setMemberVia( swiftWrittenTypePath( typeNode, src ) );
+    }
     // lane L6: the trait's path as written when qualified (`render::Renderer`; generic arguments dropped), which graph.h's
     // base evidence resolves like a written type at the impl (provenBasesOf); "" for a bare trait name (model.h memberPath)
     const std::uint32_t    ta      = ts_node_start_byte( traitNode ), tb = ts_node_end_byte( traitNode );

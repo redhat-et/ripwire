@@ -98,6 +98,9 @@ enum class DefScopeWalker : std::uint8_t
     Proto,    // a nested message's, enum value's or rpc's owner
     Zig,      // methods and nested types inside const-bound struct/enum/union/opaque containers (zigEnclosingScopeOf)
     SystemVerilog,   // the enclosing class/package/module/interface/program, or an out-of-body `Cls::m`'s class (svEnclosingScopeOf)
+    SwiftTypes,      // #1153: a nested TYPE's immediate owner (a type, the extended type of an extension, a function), so an
+                     //   `extension A.B: P` names it (graph.h siblingPathAdmits); a member records none, so P2-D and the other scope
+                     //   readers see Swift members as before (an empty scope proves no package level: Swift records no filePackage)
 };
 
 /// How a bare call written through a RENAMED import (`import a.f as g; g()`) is pinned to what it imports (graph.h, #487). None: the
@@ -380,8 +383,16 @@ struct LangFacts
     /// Swift: an implementation written beside its type (`extension Type: Protocol`, a @reference.base match with @implementor) names
     /// the type by name, and several in-tree types may carry it. true = the ONE such type the extension's own file declares is
     /// meant, and otherwise the clause lists no implementor (implementors_floor= says so). false = the lowest id stands for all
-    /// of them (Rust). Read by graph.h siblingImplementorOf. FLOOR: "the file declares it" is by name, nesting is not compared.
+    /// of them (Rust). Read by graph.h siblingImplementorOf, among the candidates implementorWrittenPath leaves.
     bool implementorTieNeedsSameFile = false;
+
+    /// Swift (#1153 review): the type an `extension A.B: P` extends is the one its WRITTEN path names, not every type with its last
+    /// segment. A bare name takes only a top-level type, `A.B` only a B declared directly in A (Symbol::scope, DefScopeWalker::
+    /// SwiftTypes; recursively for `A.B.C`), and a leading segment that names no in-tree type (`Swift.`, `Foundation.`) may be
+    /// dropped; a protocol is never
+    /// the extended type. The clause keeps the path in memberVia (ingest_relations.h emitCapturedImplBase). graph.h siblingPathAdmits.
+    /// false: the last segment alone (Rust `impl T for a::X`, test/chacheck.sh section 10).
+    bool implementorWrittenPath = false;
 
     /// Go, TypeScript, JavaScript: a type conforms to an interface (TS: to any object type) by its members alone, with no clause
     /// naming it — an object literal, a structurally matching class — so an implements list is never the whole set, and one
@@ -979,7 +990,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Rust, .defScopeWalker = DefScopeWalker::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,
       .selectorPathKeywords = true, .instanceReceiver = "self", .scopeDecidesBareCalls = true, .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .outOfLineMembers = true, .armOpeners = ArmOpeners::FatArrow,
       .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true, .subjectDeclKeywords = kRustSubjectKeywords, .subjectImportForm = SubjectImportForm::RustUse, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiRustWords, .packageWords = kApiRustPackage, .packageDirs = kApiRustBinDirs, .programFiles = kApiRustProgramFiles, .libraryTarget = true }, .decoratorForm = DecoratorForm::HashBracket, .attributesAboveDef = true },
-    { .lang = Lang::Swift, .implementorTieNeedsSameFile = true, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
+    { .lang = Lang::Swift, .defScopeWalker = DefScopeWalker::SwiftTypes, .implementorTieNeedsSameFile = true, .implementorWrittenPath = true, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Keyword, .words = kApiSwiftWords, .privateWords = kApiSwiftPrivate, .packageWords = kApiInternalWords }, .decoratorForm = DecoratorForm::AtSigil },
     { .lang = Lang::ObjC, .noNestedNamedFunctions = true, .transitiveIncludes = true, .staticLinkage = true, .fileEdges = FileEdges::Resolved,
       .qualifierNamesScope = true, .outOfLineMembers = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C,

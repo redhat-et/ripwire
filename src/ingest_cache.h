@@ -439,7 +439,10 @@ constexpr std::uint32_t kParserVer    = 468;          // bump on any grammar/.sc
                                                       //   the landing renumbers; rich file tag 469): a Swift `extension Type: Protocol` records an inherit reference
                                                       //   (queries/swift/tags.scm @reference.base with @implementor), so an implementor list and --uses gain its rows
                                                       //   (test/chacheck.sh section 12). Rust's references are byte-identical. kCacheVersion unchanged (66). Caches
-                                                      //   written by 464 hold no such reference.
+                                                      //   written by 464 hold no such reference. Same number, same train (#1153 review, lane SWIFT-NEST):
+                                                      //   a nested Swift type records its immediate owner in Symbol::scope (DefScopeWalker::SwiftTypes) and
+                                                      //   a qualified extended type its written path in memberVia; no record format moves (both fields were
+                                                      //   already cached), and no 468 cache exists outside this train's own runs.
                                                       // 464 = 2026-12-28, lane ATOMIC-EDGE (#1117; PLACEHOLDER above main's 463 (train #1120), the landing renumbers;
                                                       //   rich file tag 465): a C++ member written as a std class template of externalnames.h
                                                       //   kCppStdReceiverTypes that is neither a smart pointer nor an element container
