@@ -4693,21 +4693,24 @@ inline void pushDeclaratorEvidence( BindCtx& cx, LocalBindKind kind, TSNode type
 
 // the first (or, with `last`, the last) named child of `node` whose kind is one of `kinds`; null when none — Kotlin's grammar
 // carries no field names and Swift's reuses `name` for the parameter, its label and its type
+// One cursor pass, not an indexed loop: a comment is a named child, so a Swift property declaration 16 000 comments wide made the
+// indexed form quadratic (test/childwalkscalecheck.sh arm B43).
 inline TSNode namedChildOfKind( TSNode node, std::initializer_list<std::string_view> kinds, bool last = false )
 {
     TSNode hit{};
-    for( std::uint32_t i = 0, k = ts_node_named_child_count( node ); i < k; ++i )
+    if( ts_node_is_null( node ) )
     {
-        const TSNode c = ts_node_named_child( node, i );
-        if( std::ranges::find( kinds, std::string_view( ts_node_type( c ) ) ) != kinds.end() )
-        {
-            hit = c;
-            if( !last )
-            {
-                break;
-            }
-        }
+        return hit;
     }
+    ChildCursor cursor( node );
+    forEachNamedChild( node, cursor.cur, [ & ]( TSNode c ) {
+        if( std::ranges::find( kinds, std::string_view( ts_node_type( c ) ) ) == kinds.end() )
+        {
+            return true;
+        }
+        hit = c;
+        return last;
+    } );
     return hit;
 }
 

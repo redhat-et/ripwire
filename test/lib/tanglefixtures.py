@@ -335,11 +335,12 @@ def armnest():
 
 def write_swift(d):
     # Keep each function above the tangle length floor even when its flag is read immediately.
-    def fixture(name, setup, condition, gap=12, close=""):
+    def fixture(name, setup, condition, gap=12, close="", test=None):
         line = "    total += 1\n"
+        test = test if test is not None else f"    if {condition} {{ total += 1 }}\n"
         body = (f"func {name}(_ xs: [Int], _ flag: Bool) -> Int {{\n    var total = 0\n"
                 + line * 26 + setup + line * gap
-                + f"    if {condition} {{ total += 1 }}\n" + close + line * 26 + "    return total\n}\n")
+                + test + close + line * 26 + "    return total\n}\n")
         write(d, name + ".swift", body)
 
     loop = "    for x in xs {\n        if x == 0 { seen = true }\n    }\n"
@@ -375,6 +376,28 @@ def write_swift(d):
     capture = "    let check = { [seen = maybe ?? false] in\n"
     fixture("steercapture", maybe + capture, "seen", close="    }\n    check()\n")
     fixture("steercaptureafter", maybe + capture + "        print(seen)\n    }\n    check()\n", "seen")
+    # CodeRabbit on #1120. A catch binding hides the flag in its handler; a guard name does not reach its own else body.
+    catch = "    do {\n        try work()\n    } catch let seen"
+    fixture("steercatch", flag + catch + " {\n", "seen", close="    }\n")
+    fixture("steercatchas", flag + catch + " as MyError {\n", "seen", close="    }\n")
+    fixture("steercatchafter", flag + catch + " {\n        print(seen)\n    }\n", "seen")
+    fixture("steerguardelse", maybe + "    do {\n        guard let seen = maybe else {\n", "seen",
+            close="            return total\n        }\n        print(seen)\n    }\n")
+    # A nested function's own parameter name hides the flag in that function; an external label alone does not.
+    fixture("steerfuncparam", flag + "    func inner(_ seen: Bool) -> Int {\n", "seen", close="        return 0\n    }\n    total += inner(flag)\n")
+    fixture("steerfunclabel", flag + "    func inner(seen other: Bool) -> Int {\n", "seen",
+            close="        return 0\n    }\n    total += inner(seen: flag)\n")
+    fixture("steerfuncafter", flag + "    func inner(_ seen: Bool) -> Int {\n        return seen ? 1 : 0\n    }\n    total += inner(flag)\n", "seen")
+    # Each name of a tuple pattern hides the flag.
+    fixture("steertuple", flag + "    do {\n        let (seen, other) = (flag, flag)\n        print(other)\n", "seen", close="    }\n")
+    fixture("steerfortuple", flag + "    for (seen, n) in [(flag, 1)] {\n        print(n)\n", "seen", close="    }\n")
+    fixture("steertupleafter", flag + "    do {\n        let (seen, other) = (flag, flag)\n        print(seen, other)\n    }\n", "seen")
+    # A switch subject and every condition clause are reads; a name an earlier clause binds is not the flag.
+    fixture("steerswitch", flag, "", test="    switch seen {\n    case true: total += 1\n    default: break\n    }\n")
+    fixture("steerclause", flag, "flag, seen")
+    fixture("steerwhileclause", flag, "", test="    while flag, seen {\n        total += 1\n        break\n    }\n")
+    fixture("steerclausebound", maybe, "flag, let seen = maybe, seen")
+    fixture("steerclausetuple", maybe + "    let pair = (flag, 1)\n", "case let (seen, n) = pair, seen, n > 0")
 
 
 def write_kotlin(d):
