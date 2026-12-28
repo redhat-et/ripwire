@@ -1228,8 +1228,15 @@ htArm HT-PAIR "$TMP/gofix" 'Who calls (*Client).ServeHTTP?' '*status="abstain"*'
 htArm HT-PAIR "$TMP/gofix" 'Who calls Client.Close?' '*status="recommend"*--callers=&apos;Client.Close&apos;*' "the real pair 'Client.Close' routes whole"
 # (e) HT-NEG2: a negation form suppresses the cue it governs; the positively requested intent still routes; double negatives abstain
 htArm HT-NEG2 "$ADV" 'Instead of the callers of discoverSkills, show me its body.' '*status="recommend"*--expand=&apos;discoverSkills&apos;*' "'instead of the callers' routes the body"
-htArm HT-NEG2 "$ADV" 'Rather than the callers, I want the definition of parseCorpus.' '*status="recommend"*--defs=&apos;parseCorpus&apos;*' "'rather than the callers' routes the definition"
-htArm HT-NEG2 "$ADV" 'Other than the callers, what does runEvalSkills call?' '*status="recommend"*--callees=&apos;runEvalSkills&apos;*' "'other than the callers' routes the callees"
+# FIX-2: every kNegators entry has an arm here that goes red when that one entry is removed (each arm carries the `callers of` /
+# `who calls` cue the entry must suppress, and the callers card is tried before defs/body, so an unsuppressed cue wins). Proven by a
+# remove-one mutant run per entry: not (`don't want to see`, `Do not show me` HT-NEG), never, without, dont, instead of, rather than,
+# other than, except, skip, no need for, not interested in.
+htArm HT-NEG2 "$ADV" 'Rather than the callers of parseCorpus, I want the definition of parseCorpus.' '*status="recommend"*--defs=&apos;parseCorpus&apos;*' "'rather than the callers of X' routes the definition"
+htArm HT-NEG2 "$ADV" 'Other than the callers of runEvalSkills, show me the body of runEvalSkills.' '*status="recommend"*--expand=&apos;runEvalSkills&apos;*' "'other than the callers of X' routes the body"
+htArm HT-NEG2 "$ADV" 'Never show me the callers of report, just its body.' '*status="recommend"*--expand=&apos;report&apos;*' "'never show me the callers of X' routes the body"
+htArm HT-NEG2 "$ADV" 'Show me the body of report without the callers of report.' '*status="recommend"*--expand=&apos;report&apos;*' "'… without the callers of X' routes the body"
+htArm HT-NEG2 "$ADV" 'I dont want the callers of report, just its body.' '*status="recommend"*--expand=&apos;report&apos;*' "'I dont want the callers' (no apostrophe) routes the body"
 htArm HT-NEG2 "$ADV" 'No need for the callers of bm25Arm, just the body of bm25Arm.' '*status="recommend"*--expand=&apos;bm25Arm&apos;*' "'no need for the callers' routes the body"
 for _neg in "I'm not interested in who calls report." "I don't want to see the callers of report." 'Skip the callers of scanSkillText for now.' \
             'Everything except the callers of report, please.' "I don't not want the callers of report."; do
