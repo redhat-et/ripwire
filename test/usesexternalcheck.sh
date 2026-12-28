@@ -20,9 +20,10 @@
 #       dependency's callers (the verdict the fix reads exists).
 #   (H) a parameter, local or range variable named like the imported package (`strings util.Splitter`, `strings := …`,
 #       `for _, strings := range xs`, an anonymous-interface parameter) makes `strings.Fields( s )` a call on that value: it is
-#       never recorded as outside the module, so its name-matched row stays (resolveworker.h: recvEv.isLocalName).
+#       never recorded as outside the module, so its name-matched row stays (resolveworker.h: recvEv.localSeenAt).
 #       The anonymous-interface and range-variable sites are red on the pre-review tip bf22eb976; the typed parameter and :=
-#       local stay because the receiver narrows first; the control `strings.Fields` with no shadow is still dropped.
+#       local stay because the receiver narrows first; the control `strings.Fields` with no shadow is still dropped, and so is one
+#       written before the range variable that shadows it later in the same function (the binding counts where it is visible).
 #   (W) the warm snapshot round-trips Graph::externalCallSites: a cached run that LOADED the graph section (RIPWIRE_SNAPSHOT_STATS
 #       graph=loaded, required: a rebuild after a failed load would equal --no-cache and prove nothing) equals the --no-cache run
 #       byte for byte. Red under RIPWIRE_NO_WARMSNAP=1, where the old arm passed.
@@ -110,8 +111,10 @@ hrow app/shadow.go:23 1 "a range variable \`strings\` shadows the import (red on
 hrow app/shadow.go:11 1 "a parameter of the in-tree type: the receiver narrows first"
 hrow app/shadow.go:17 1 "a := local of the in-tree type: the receiver narrows first"
 hrow app/shadow.go:28 0 "control: no shadow, the standard library's strings.Fields is still no use"
-verdict "H premise: $hseen sites checked" "H premise: only $hseen sites checked (want 5)" eq "$hseen" 5
-if has "$( head_of Fields uses )" ' count="4"'; then ok "H Fields: count=4"; else no "H Fields: expected count=4 — got: $( head_of Fields uses )"; fi
+hrow app/shadow.go:31 0 "a call BEFORE the range variable exists is the package's: the binding counts only where it is visible"
+hrow app/shadow.go:33 1 "the same function's call inside the loop is the range variable's"
+verdict "H premise: $hseen sites checked" "H premise: only $hseen sites checked (want 7)" eq "$hseen" 7
+if has "$( head_of Fields uses )" ' count="5"'; then ok "H Fields: count=5"; else no "H Fields: expected count=5 — got: $( head_of Fields uses )"; fi
 
 echo "(S) scope control: TypeScript keeps the name match"
 ( cd "$TMP/fx/ts" && "$BIN" . --uses=camelCase --no-cache 2>/dev/null ) >"$TMP/camelCase.ts.uses" || no "S: --uses=camelCase exited $?"

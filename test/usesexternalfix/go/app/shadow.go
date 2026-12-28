@@ -26,3 +26,11 @@ func RangeShadow(xs []util.Splitter, s string) int {
 }
 
 func StdFields(s string) []string { return strings.Fields(s) } // no shadow: the standard library's Fields, no use
+
+func LaterShadow(s string, xs []util.Splitter) int {
+	n := len(strings.Fields(s)) // before the range variable exists: the standard library's Fields, no use
+	for _, strings := range xs {
+		n += len(strings.Fields(s)) // inside the loop: the range variable's
+	}
+	return n
+}
