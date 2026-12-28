@@ -1330,7 +1330,7 @@ inline TaskMentions collectMentions( std::string_view task, const IngestResult& 
     {
         if( !t.selector.empty() )
         {
-            out.strong.push_back( { t.begin, t.selector } );
+            addMentionOnce( out.strong, t.begin, t.selector );   // a selector repeated is one symbol (CodeRabbit #1158)
         }
     }
     for( const Symbol& sym : ing.symbols )

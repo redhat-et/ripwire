@@ -1284,6 +1284,10 @@ case "$_fu" in *setPort*) case "$_fm" in *setPort*) no "HT-FIELD premise: --uses
 htArm HT-FIELD "$FF" 'Who writes config.missing?' '*status="abstain"*' "'who writes Owner.missing' (owner indexed, no such field) abstains"
 htArm HT-FIELD "$FF" 'Who writes config.port?' '*status="recommend"*--uses=&apos;config.port&apos;*' "'who writes Owner.field' with a real field routes --uses='config.port'"
 htRan HT-FIELD 2 "$_cr0"; _cr0=$_ht_seen
+# T3 HT-DEDUP: a scoped selector named more than once is ONE symbol
+htArm HT-DEDUP "$ADV" 'Who calls Script::evalItem? I mean Script::evalItem.' '*status="recommend"*--callers=&apos;Script::evalItem&apos;*' "a scoped selector named twice routes --callers as named once"
+htNot HT-DEDUP "$ADV" 'How do Script::evalItem, Script::evalItem and Script::evalItem relate?' '*--connect=*' "one scoped selector named three times is no three-symbol --connect"
+htRan HT-DEDUP 2 "$_cr0"
 # (f) HT-FOR: --for is not what the negation rule is about. Its body slot (forowner.h forBodySlotAsked) reads hasExplanatoryCue, which
 # stays negation-UNaware, so a negated explanatory cue keeps the body slot it had on main (a --for page is byte-identical to main there).
 _fa="$( "$BIN" "$ADV" --no-cache --for='Show me the implementation of discoverSkills, I need the files around it' 2>/dev/null | grep -oE ' bodies="[0-9]+"' | head -1 )"
