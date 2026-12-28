@@ -726,7 +726,7 @@ inline MinifiedDropSeam minifiedDropSeam() noexcept
 // THE TEST SEAM: RIPWIRE_TEST_QUERY_DEPTH_LIMIT=N (a decimal uint32) replaces kQueryEngineMaxStartDepth (ingest.h) as the
 // depth past which a tree is disclosed extract-partial. With tree_sitter/002 vendored the real bound is UINT32_MAX and the
 // fallback never fires, so vendorpatchcheck arm N sets a small N to keep the disclosure path (treeDeeperThan's walk, the
-// shortfall, the --skipped row) exercised in CI. Unset, empty or unparsable = the real bound. A cache written under the
+// shortfall, the --skipped row) exercised in CI. Unset, empty or unparsable = the real bound (unparsable fails a VALIDATE). A cache written under the
 // seam never holds a disclosed file whole, but one written without it is served warm: the arm uses its own RIPWIRE_HOME.
 inline std::uint32_t queryDepthLimit() noexcept
 {
@@ -740,7 +740,7 @@ inline std::uint32_t queryDepthLimit() noexcept
         }
         const std::string_view text( value );
         const auto [ end, ec ] = std::from_chars( text.data(), text.data() + text.size(), parsed );
-        return ec == std::errc{} && end == text.data() + text.size() ? parsed : kQueryEngineMaxStartDepth;
+        return VALIDATE( ec == std::errc{} && end == text.data() + text.size(), "RIPWIRE_TEST_QUERY_DEPTH_LIMIT is a decimal uint32" ) ? parsed : kQueryEngineMaxStartDepth;
     }();
     return limit;
 }
