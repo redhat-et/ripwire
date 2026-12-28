@@ -37,7 +37,7 @@
 #       a whitespace-padded ` -0` under the same 90 s stall are each still cut at 20 s. strtoull is not the
 #       screen — it skips space and takes a sign, so the last two parsed as a clean 0, which is "no limit"
 #       (CodeRabbit on #913). The digit screen in front of the conversion is what these three pin.
-#   (F) SOURCE: the walk's deadline reaches only the walk, and the read's deadline only prcontext.h's two
+#   (F) SOURCE: the walk's deadline reaches only the walk, and the read's deadline only the prior and prcontext.h's two
 #       readers. This is the structural guard — an edit that re-couples them fails here even if every
 #       behavioural arm above still passes on that day's defaults. The walks are two: forEachGitLogRecord, and
 #       --clones' cochange= history walk (src/clonecochange.h, one walk deadline over its four reads through
@@ -152,8 +152,13 @@ check "(F3) forEachGitLogRecord's reader is still the WALK's deadline (beside it
 check "(F4) src/prcontext.h uses the READ deadline twice and the walk's not at all" \
       '[ "$( grep -c "gitReadDeadline()" "$PRCTX" )" = 2 ] && ! grep -q "gitWalkDeadline()" "$PRCTX"'
 CLONECO="$ROOT/src/clonecochange.h"
-check "(F5) no other file in src/ reaches either deadline" \
-      '[ "$( grep -rl -e "gitWalkDeadline()" -e "gitReadDeadline()" "$ROOT/src" | LC_ALL=C sort | tr "\n" " " )" = "$CLONECO $GITMINE $PRCTX " ]'
+PRIOR="$ROOT/src/forworktreeprior.h"
+check "(F5) only the registered readers reach either deadline" \
+      '[ "$( grep -rl -e "gitWalkDeadline()" -e "gitReadDeadline()" "$ROOT/src" | LC_ALL=C sort | tr "\n" " " )" = "$CLONECO $PRIOR $GITMINE $PRCTX " ]'
+check "(F8) the prior reads one patch under the read deadline and never starts a history walk" \
+      '[ "$( grep -c "gitReadDeadline()" "$PRIOR" )" = 1 ] && ! grep -q "gitWalkDeadline()" "$PRIOR" &&
+       grep -q "deadline = gitReadDeadline()" "$PRIOR" && grep -q "gitCommandLinesBy( .*deadline )" "$PRIOR" &&
+       grep -q "forEachGitLineBy( cmd, deadline," "$PRIOR"'
 check "(F7) src/clonecochange.h starts the WALK's deadline once, for its history walk, and never the read's" \
       '[ "$( grep -v "^ *//" "$CLONECO" | grep -c "gitWalkDeadline()" )" = 1 ] && ! grep -q "gitReadDeadline()" "$CLONECO"'
 check "(F6) the read budget has its own constant at 20 s; the walk's total clock is now its 90 s backstop (WALK-CLOCK-SILENCE)" \

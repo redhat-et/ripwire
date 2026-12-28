@@ -77,8 +77,9 @@ inline constexpr std::array<std::string_view, 65> kLtrFeatureNames = {
     "loc_log", "cx_log", "body_log", "kind_fn", "kind_class", "kind_data", "is_test", "is_doc", "path_depth", "name_len", "def_count_log",
     "gen_ranked", "gen_callee", "gen_caller", "gen_file", "gen_scope", "route_name_exact",
     "name_exact_in_task", "name_lower_in_task", "name_code_in_task", "scope_in_task", "stem_in_task", "dir_in_task", "file_qcov" };
-inline constexpr std::size_t kLtrFeatureCount = kLtrFeatureNames.size();
-static_assert( std::size_t( RowStage::Count ) == 11, "the d_* stage block above lists RowStage in order" );
+inline constexpr std::size_t kLtrFeatureCount  = kLtrFeatureNames.size();
+inline constexpr std::size_t kLtrRowStageCount = std::size_t( RowStage::FilePrior ) + 1;
+static_assert( kLtrRowStageCount == 11, "the d_* stage block above lists RowStage::Anchor..FilePrior in order" );
 inline constexpr std::array<std::string_view, 9> kLtrIdentityColumns = { "task", "node", "path", "name", "canon", "kind", "line", "rank", "gen" };
 
 // The rows and their features, row-major (ids.size() × kLtrFeatureCount).
@@ -479,7 +480,7 @@ inline void scoreFeatures( const RowContext& x, const RowView& v, FeatureCursor&
     o.put( float( lex ) );
     o.put( v.id < rec.tier.size() ? rec.tier[v.id] : 1.0f );
     double prev = lex;
-    for( std::size_t st = 0; st < std::size_t( RowStage::Count ); ++st )
+    for( std::size_t st = 0; st < kLtrRowStageCount; ++st )
     {
         double d = 0.0;
         if( !rec.after[st].empty() )

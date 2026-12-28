@@ -6,13 +6,14 @@
 // WHICH ROWS: every answer row (the <d>, <y>, <s> and non-`used` <u> rows in output order: grader_fix_1107's answer rows), every
 // tail pointer that kept its r= (a ranked row SIBLING-DEMOTE or a later pass turned into a <t>), then the ranked candidate set
 // (lensSurfaceIds: the top forTopN by score) and the kBeyondRows next ones by score, printed or not; a node listed once, at its first.
-// THE FILE: a new or empty file gets two header lines, `# ripwire.row_features/v1 columns=N` and the column names; every call then
+// THE FILE: a new or empty file gets two header lines, the schema (v1 by default, v2 with RIPWIRE_WORKTREE_PRIOR=1) and column names; every call then
 // appends its lines (the task is the first column, so one file can hold many calls).
 // HOOKS (the answer is never read for anything but placement): armRowFeatures (runForLens), the score after the lexical pass and
 // after each lift pass (computeLensRanking), the candidate set (runForLensPass, once lensSurfaceIds is cut), SIBLING-DEMOTE's verdicts
 // (forsiblingdemote.h demoteVerdictSink), and the final answer bytes (appendForFileSyms) where the file is written.
 // CLI --for in the captured XML posture only (no --json / --format / --limit page / multi-root): any other posture says so on stderr
 // and writes nothing. A path that is not a usable file, or a write that fails, is disclosed on stderr; the answer is never touched.
+#include "cli.h" // worktreePriorOn
 #include "forsiblingdemote.h" // demote_detail::scanAnswer / rowWant / resolveWants / DemoteVerdictRow, kHeadRoundRobinRows (serialize.h)
 #include "graph.h" // Graph CSR + per-edge bytes, declined sites, definitionCountOfName
 #include "infra/Diagnostics.h"
@@ -32,6 +33,7 @@
 #include <deque>
 #include <filesystem>
 #include <format>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -59,13 +61,14 @@ enum class RowStage : std::uint8_t
     CoChange,
     DocMention,
     FilePrior,
+    WorktreePrior,
     Count
 };
 inline constexpr std::array<std::string_view, std::size_t( RowStage::Count )> kRowStageColumns = {
-    "d_anchor", "d_mention", "d_file_subject", "d_path_upstream", "d_graph_pull", "d_siblift", "d_pool", "d_expand", "d_cochange", "d_doc_mention", "d_file_prior" };
+    "d_anchor", "d_mention", "d_file_subject", "d_path_upstream", "d_graph_pull", "d_siblift", "d_pool", "d_expand", "d_cochange", "d_doc_mention", "d_file_prior", "d_worktree_prior" };
 // The source label a lift adds to a row it moved (the RIPWIRE_NO_<NAME> switch that turns it off, where one does).
 inline constexpr std::array<std::string_view, std::size_t( RowStage::Count )> kRowStageSources = {
-    "ANCHOR", "MENTION", "MENTION_FILE", "PATH_UPSTREAM", "GRAPH_PULL", "SIBLIFT", "POOL", "EXPAND", "COCHANGE", "DOC_MENTION", "FILE_PRIOR" };
+    "ANCHOR", "MENTION", "MENTION_FILE", "PATH_UPSTREAM", "GRAPH_PULL", "SIBLIFT", "POOL", "EXPAND", "COCHANGE", "DOC_MENTION", "FILE_PRIOR", "WORKTREE_PRIOR" };
 
 inline constexpr std::array<std::string_view, 15> kRowFeatureLeadColumns = { "task", "node", "name", "scope", "file", "line", "kind", "printed", "ans_pos",
                                                                              "ans_tag", "section", "d_pos", "r", "lens_rank", "cand" };
@@ -78,6 +81,7 @@ inline constexpr std::array<std::string_view, 18> kRowFeatureTrailColumns = { "h
 struct RowFeatureRecorder
 {
     bool armed = false;
+    std::size_t stageCount = std::size_t( RowStage::WorktreePrior );
     std::string path;
     std::vector<float> lex, tier, finalRank;
     std::array<std::vector<float>, std::size_t( RowStage::Count )> after; // the score after each pass; empty: the pass moved nothing
@@ -146,6 +150,7 @@ inline void armRowFeatures( bool captured )
     }
     rec.armed = true;
     rec.path = path;
+    if( worktreePriorOn( false ) ) { rec.stageCount = kRowStageColumns.size(); }
     demote_detail::demoteVerdictSink() = &rec.demotes;
 }
 
@@ -575,7 +580,7 @@ inline std::string renderLine( Context& c, std::string_view task, const std::vec
     number( out, parts.score );
     number( out, parts.lex );
     number( out, parts.tier );
-    std::ranges::for_each( parts.lift, [&]( double v ) { number( out, v ); } );
+    std::ranges::for_each( std::span( parts.lift ).first( c.rec.stageCount ), [&]( double v ) { number( out, v ); } );
     renderGraph( out, c, lines, k, s );
     const TermHits t = s != nullptr ? termHits( c, l.id ) : TermHits {};
     for( const long long v : { t.name, t.any } )
@@ -705,28 +710,34 @@ inline void markHeadRR( std::vector<Line>& lines, const std::vector<std::uint32_
 
 inline std::string headerText()
 {
+    const auto stageCount = rowFeatures().stageCount;
     std::string cols;
     const auto add = [&]( std::string_view c ) { cols += cols.empty() ? "" : "\t"; cols += c; };
     std::ranges::for_each( kRowFeatureLeadColumns, add );
     std::ranges::for_each( kRowFeatureScoreColumns, add );
-    std::ranges::for_each( kRowStageColumns, add );
+    std::ranges::for_each( std::span( kRowStageColumns ).first( stageCount ), add );
     std::ranges::for_each( kRowFeatureTrailColumns, add );
-    const std::size_t n = kRowFeatureLeadColumns.size() + kRowFeatureScoreColumns.size() + kRowStageColumns.size() + kRowFeatureTrailColumns.size();
-    return std::format( "# {} columns={}\n{}\n", kRowFeaturesSchema, n, cols );
+    const std::size_t n = kRowFeatureLeadColumns.size() + kRowFeatureScoreColumns.size() + stageCount + kRowFeatureTrailColumns.size();
+    return std::format( "# {} columns={}\n{}\n", stageCount == kRowStageColumns.size() ? "ripwire.row_features/v2" : kRowFeaturesSchema, n, cols );
 }
 
-// Append `text` to `path` (the two header lines first when the file is new or empty); false when any step failed.
+// Check the two header lines on the same stream we append to. A write-only file cannot prove compatibility.
 inline bool appendFile( const std::string& path, const std::string& text )
 {
-    OwnedFile out = openOwnedFile( path.c_str(), "ab" );
-    if( !out )
-    {
-        return false;
-    }
+    std::error_code ec;
+    const auto st = std::filesystem::status( path, ec );
+    if( st.type() != std::filesystem::file_type::not_found && !std::filesystem::is_regular_file( st ) ) { return false; }
+    OwnedFile out = openOwnedFile( path.c_str(), "a+b" );
+    if( !out ) { return false; }
     std::FILE* f = out.file;
-    const bool fresh = std::fseek( f, 0, SEEK_END ) == 0 && std::ftell( f ) == 0;
-    const std::string head = fresh ? headerText() : std::string();
-    const bool wrote = std::fwrite( head.data(), 1, head.size(), f ) == head.size() && std::fwrite( text.data(), 1, text.size(), f ) == text.size();
+    if( std::fseek( f, 0, SEEK_SET ) != 0 ) { return false; }
+    const std::string head = headerText();
+    std::string prefix( head.size(), '\0' );
+    const auto got = std::fread( prefix.data(), 1, prefix.size(), f );
+    if( std::ferror( f ) || ( got && !VALIDATE( got == head.size() && prefix == head, "RIPWIRE_ROW_FEATURES: incompatible header" ) ) ) { return false; }
+    if( std::fseek( f, 0, SEEK_END ) != 0 ) { return false; }
+    if( !got && std::fwrite( head.data(), 1, head.size(), f ) != head.size() ) { return false; }
+    const bool wrote = std::fwrite( text.data(), 1, text.size(), f ) == text.size();
     const bool flushed = std::fflush( f ) == 0 && std::ferror( f ) == 0;
     return out.close() && wrote && flushed;
 }

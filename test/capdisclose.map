@@ -311,6 +311,11 @@ kGivenTopFiles	none:the scope of the --given pool (forgiven.h): functions outsid
 kGivenFileWindow	none:the leading rows the --given pool reads its top files from (forgiven.h); a permutation, every row still emitted once (forgivencheck B4)
 kGivenHeadRows	none:how many reranked rows --given places under the sites (forgiven.h): every other row keeps its plain order below them, none dropped (forgivencheck B4); givenNote states the count ("the next N")
 kGivenMaxSites	sink:dropped
+kPathspecBytes	sink:CapExceeded
+kWorktreeDiffMaxBytes	sink:CapExceeded
+kWorktreeDiffMaxHunks	sink:hunkCapped
+kWorktreePriorMaxPeers	none:limits the number of positive-score neighbours receiving a bonus; all others retain their scores
+kWorktreePriorNamedRows	none:the leading window for name and call overlap, not an answer cut; no rows removed
 kGivenMaxDefsPerSelector	sink:ambiguous
 kMultiGoldMaxRows	none:the range check of RIPWIRE_MULTIGOLD rows (2-10): a malformed or out-of-range value is reported on stderr and the pass is off; the pass places rows below the top file's best row (a permutation, multiGoldNote says so), no row is cut
 kMultiGoldMaxWindow	none:the range check of RIPWIRE_MULTIGOLD's window and min-close fields (at most 200): a malformed or out-of-range value is reported on stderr and the pass is off; no row is cut

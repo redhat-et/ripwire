@@ -208,6 +208,27 @@ run joff "" . --no-cache --json "--for=$TASK"
 run jon "RIPWIRE_ROW_FEATURES=$TMP/json.tsv" . --no-cache --json "--for=$TASK"
 n="$( seen jon "$NOTDUMPED" )"
 if same2 joff jon && [ "$n" -ge 1 ] && [ ! -e "$TMP/json.tsv" ]; then ok "(j) --json: stdout + rc unchanged, $n notice(s), nothing written"; else no "(j) the --json posture ($n notices)"; fi
+# A nonempty write-only target cannot prove its schema. Skip only when permissions cannot exclude this user.
+cp "$TSV" "$TMP/writeonly.tsv"
+chmod 200 "$TMP/writeonly.tsv"
+if [ ! -r "$TMP/writeonly.tsv" ] && [ -w "$TMP/writeonly.tsv" ]; then
+    run writeonly "RIPWIRE_ROW_FEATURES=$TMP/writeonly.tsv" . --no-cache "--for=$TASK"
+    chmod 600 "$TMP/writeonly.tsv"
+    if [ "$( seen writeonly 'could not write the file' )" -ge 1 ] && cmp -s "$TSV" "$TMP/writeonly.tsv"; then ok "write-only file unchanged"; else no "write-only append"; fi
+fi
+# (i) Even the right version and column count cannot substitute for matching column names.
+printf '# ripwire.row_features/v1 columns=47\ntask\tpath\n' >"$TMP/oldhdr.tsv"
+cp "$TMP/oldhdr.tsv" "$TMP/oldhdr.orig"
+run hdr_off "" . --no-cache "--for=$TASK"
+run hdr_on "RIPWIRE_ROW_FEATURES=$TMP/oldhdr.tsv" . --no-cache "--for=$TASK"
+n="$( seen hdr_on 'could not write the file' )"
+if same2 hdr_off hdr_on && [ "$n" -ge 1 ] && cmp -s "$TMP/oldhdr.tsv" "$TMP/oldhdr.orig"; then ok "(i) incompatible existing TSV header: rejected, notice emitted, file untouched"; else no "(i) incompatible existing TSV header ($n notices)"; fi
+# (f) a FIFO target must be rejected before opening for read (otherwise POSIX open(O_RDONLY) blocks forever)
+if command -v mkfifo >/dev/null 2>&1 && mkfifo "$TMP/rows.fifo" 2>/dev/null; then
+    ( perl -e 'alarm 5; exec @ARGV' env "RIPWIRE_ROW_FEATURES=$TMP/rows.fifo" "$BIN" . --no-cache "--for=$TASK" >"$TMP/fifo.out" 2>"$TMP/fifo.err" ); echo $? >"$TMP/fifo.rc"
+    n="$( seen fifo 'could not write the file' )"
+    if same2 hdr_off fifo && [ "$n" -ge 1 ]; then ok "(f) FIFO target: rejected without blocking, notice emitted"; else no "(f) FIFO target (rc=$( cat "$TMP/fifo.rc" ), $n notices)"; fi
+fi
 # every switch forFileSymsWanted (src/verbs_for.h) ORs in; RIPWIRE_NO_DECL_TWIN is main's DECL-TWIN (a binary without it ignores it)
 SW='RIPWIRE_NO_FILE_SYMS=1 RIPWIRE_NO_ONE_SIDE_REACH=1 RIPWIRE_NO_SIBLING_DEMOTE=1 RIPWIRE_NO_DECL_TWIN=1'
 env $SW "$BIN" . --no-cache "--for=$TASK" >"$TMP/swoff.out" 2>"$TMP/swoff.err"; echo $? >"$TMP/swoff.rc"
