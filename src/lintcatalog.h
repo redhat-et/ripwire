@@ -364,7 +364,21 @@ inline bool splitLintPrefixList( std::string_view raw, std::vector<std::string>&
 inline std::string lintNameNearMiss( const std::vector<std::string_view>& pool, std::string_view typed )
 {
     constexpr int kMaxEditDistance = 3;   // same bandwidth cutoff as didYouMean()
-    return nearestNameByEditDistance( pool, typed, kMaxEditDistance, std::identity{} );
+    auto best = nearestNameByEditDistance( pool, typed, kMaxEditDistance, std::identity{} );
+    if( !best.empty() ) { return best; }
+
+    // Try multi-segment prefixes (cache_vector -> cache-vector) only if no rule or family qualifies.
+    std::vector<std::string_view> prefixes;
+    for( std::string_view name : pool )
+    {
+        const auto first = name.find( '-' );
+        if( first == std::string_view::npos ) { continue; }
+        for( auto dash = name.find( '-', first + 1 ); dash != std::string_view::npos; dash = name.find( '-', dash + 1 ) )
+        {
+            prefixes.push_back( name.substr( 0, dash ) );
+        }
+    }
+    return nearestNameByEditDistance( prefixes, typed, kMaxEditDistance, std::identity{} );
 }
 
 // The three repeated hyphenated family stems in kLintCatalog — read off the registry itself (every name
