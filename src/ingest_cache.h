@@ -431,8 +431,12 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 458;          // bump on any grammar/.scm/extraction change
-                                                      // 458 = 2026-12-21, #873 Dart, @thebrownhuman (PLACEHOLDER above main's 448, #1055's 450,
+constexpr std::uint32_t kParserVer    = 460;          // bump on any grammar/.scm/extraction change
+                                                      // 460 = 2026-12-25, #551 landing (#1095 by @thebrownhuman, rebased onto main; the PR's placeholder 456
+                                                      //   renumbered above main's 458; rich file tag 461): a Dart
+                                                      //   `import` / `export` URI is an @import.path capture (queries/dart/tags.scm, DepDialect::Dart), so a
+                                                      //   Dart file's Include records move. kCacheVersion unchanged (65). Caches written by 458 hold none.
+                                                      // 458 =2026-12-21, #873 Dart, @thebrownhuman (PLACEHOLDER above main's 448, #1055's 450,
                                                       //   #873 Swift's 452 and #551's 456; the landing renumbers; rich file tag 459): the QD-TANGLE
                                                       //   steering walk reads Dart (tanglelang.h SteerDecl::Dart), so a Dart function's steer= moves
                                                       //   (test/steerdartcheck.sh). kCacheVersion unchanged (65). Caches written by 448 hold no Dart steer.
