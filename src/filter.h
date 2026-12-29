@@ -93,15 +93,56 @@ inline bool isTestFileName( std::string_view fn ) noexcept
     return false;
 }
 
+// The test DIRECTORY names every language shares: test/, tests/, Tests/ (SwiftPM's, Symfony's and Cython's spelling of the
+// same tree) and jest's __tests__/. isTestTreeHelperPath asks the same question, so the list lives once.
+inline bool hasTestDirSegment( std::string_view p ) noexcept
+{
+    static constexpr std::string_view kTestDirs[] = { "test/", "tests/", "Tests/", "__tests__/" };
+    return std::ranges::any_of( kTestDirs, [ & ]( std::string_view seg ) { return hasDirSegment( p, seg ); } );
+}
+
+// ── S3 (audit lang-apple): the Apple test-target conventions, for Swift and Objective-C sources only ─────────────
+// XCTest finds tests by class, so the project layout is the only path evidence: SwiftPM puts a target's tests in
+// Tests/<Target>Tests/, Xcode in <App>Tests/ and <App>UITests/, and the files are named <Subject>Tests.swift (some
+// <Subject>Test.swift; ObjC <Subject>Tests.m / .mm). Scoped to .swift/.m/.mm because a `FooTests/` folder or a
+// `FooTests.java` / `FooTest.cs` name is another toolchain's question (Java's isTestTreeHelperPath row reads *Test names
+// only inside a test tree). True when:
+//   - a directory component ends in `Tests` (CoreTests/, ShopUITests/, JSONTests/; not Contests/, TestsSupportKit/), or
+//   - the file stem ends in `Tests` after at least one character (CartTests.swift), or in `Test` after a lowercase
+//     letter or digit (CartTest.swift; XCTest.swift and ABTest.swift stay source, Latest.swift has no capital T).
+// Gate: test/swifttestpathcheck.sh.
+inline bool isAppleTestStem( std::string_view stem ) noexcept
+{
+    if( stem.size() > 5 && stem.ends_with( "Tests" ) )
+    {
+        return true;
+    }
+    if( stem.size() <= 4 || !stem.ends_with( "Test" ) )
+    {
+        return false;
+    }
+    const char before = stem[ stem.size() - 5 ];
+    return ( before >= 'a' && before <= 'z' ) || ( before >= '0' && before <= '9' );
+}
+
+inline bool isAppleTestTargetPath( std::string_view p ) noexcept
+{
+    const std::size_t      sl = p.rfind( '/' );
+    const std::string_view fn = ( sl == std::string_view::npos ) ? p : p.substr( sl + 1 );
+    const std::size_t      dot = fn.rfind( '.' );
+    if( dot == std::string_view::npos || !( endsWithLowerAscii( fn, ".swift" ) || endsWithLowerAscii( fn, ".m" ) || endsWithLowerAscii( fn, ".mm" ) ) )
+    {
+        return false;
+    }
+    // every "Tests/" inside the directory part ends a component, so one find answers "some directory ends in Tests"
+    return isAppleTestStem( fn.substr( 0, dot ) ) || ( sl != std::string_view::npos && p.substr( 0, sl + 1 ).find( "Tests/" ) != std::string_view::npos );
+}
+
 inline bool isTestPath( std::string_view p ) noexcept
 {
-    // directory segment: test/, tests/ or __tests__/  (bounded by '/' or start)
-    for( std::string_view seg : { std::string_view( "test/" ), std::string_view( "tests/" ), std::string_view( "__tests__/" ) } )
+    if( hasTestDirSegment( p ) || isAppleTestTargetPath( p ) )
     {
-        if( hasDirSegment( p, seg ) )
-        {
-            return true;
-        }
+        return true;
     }
     const std::size_t sl = p.rfind( '/' );
     return isTestFileName( ( sl == std::string_view::npos ) ? p : p.substr( sl + 1 ) );
@@ -127,7 +168,7 @@ inline bool isTestPath( std::string_view p ) noexcept
 // still listed) and ADD it as a walk seed, so the classification can only add rows, never hide one.
 inline bool isTestTreeHelperPath( std::string_view p ) noexcept
 {
-    if( hasDirSegment( p, "__tests__/" ) || !( hasDirSegment( p, "test/" ) || hasDirSegment( p, "tests/" ) ) )
+    if( hasDirSegment( p, "__tests__/" ) || !hasTestDirSegment( p ) )
     {
         return false;
     }

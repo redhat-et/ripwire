@@ -1333,6 +1333,7 @@ for _g in \
     swiftcheck \
     swiftmemberscheck \
     swiftshapecheck \
+    swifttestpathcheck \
     tagspredicatecheck \
     tailsymtermscheck \
     tanglecapcheck \
